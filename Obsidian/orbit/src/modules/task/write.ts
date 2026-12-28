@@ -310,9 +310,9 @@ export function writes(work: Work): Writes {
         const nearest = placement?.parents(key).at(-1);
         const parent = nearest && placement?.rows.get(nearest);
         if (!row.archived && !closed(row) && parent && !rights(context, tx, tx.by, parent).may("attach")) {
-          const words = solo ? soloWords["parent-closed"] : restoreTask.refuses!["parent-closed"]!;
+          const code = parent.archived ? "parent-archived" : "parent-closed", words = solo ? soloWords[code] : restoreTask.refuses![code]!;
           const title = context.get(tasks, parent.key)?.title;
-          throw new Refusal("parent-closed", {
+          throw new Refusal(code, {
             zh: words.zh.replace("{parent}", () => title ?? "上级任务"),
             en: words.en.replace("{parent}", () => title ?? "Parent task"),
           });

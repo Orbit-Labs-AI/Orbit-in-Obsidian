@@ -30,10 +30,15 @@ export class Work {
 
   get today() { return localDay(this.context.now()); }
 
+  /** Who may not see a task hears neither that it was deleted nor what it said; `fate` asks for whoever looks. */
+  deleted(look: Look, key: TaskKey): Task | undefined {
+    return look.fate(tasks, key) === "deleted" ? look.deleted(tasks, key) ?? this.context.deleted(tasks, key) : undefined;
+  }
+
   index(look: Look, restoring: readonly Task[] = []) {
     function* rows() { yield* look.all(tasks); yield* restoring; }
     return new TaskIndex<Task, Task>(rows(), {
-      today: this.today, deleted: key => look.fate(tasks, key) === "deleted" ? look.deleted(tasks, key) : undefined, other: key => this.other(key, look),
+      today: this.today, deleted: key => this.deleted(look, key), other: key => this.other(key, look),
     });
   }
 }

@@ -107,6 +107,7 @@ export const taskFields = {
 export const solo = {
   unavailable: { zh: "当前状态下不能执行此操作", en: "Not available in this state" },
   "parent-closed": { zh: "请先重新打开上级任务“{parent}”。", en: "Reopen the parent “{parent}” first." },
+  "parent-archived": { zh: "上级任务“{parent}”已归档。请先取消归档。", en: "The parent “{parent}” is archived. Take it out of the archive first." },
   assignees: { zh: "Agent", en: "Agent" }, assign: { zh: "交给 Agent", en: "Give to an agent" },
   "waits-acceptance": { zh: "等待你验收", en: "Waiting for you to accept" }, "accepted-by": { zh: "你已验收", en: "You accepted" },
   "accepted-for": null, askedBy: null, acceptor: null, editing: null, editors: null,
@@ -356,7 +357,7 @@ export const restoreTask = operation({
   input: shape({ tasks: which }),
   output: written,
   writes: [writes(tasks, { delete: true, only: { archived: [false] } })],
-  refuses: { "parent-closed": { zh: "请先重新打开上级任务“{parent}”，或请有权限的人恢复这项子任务。", en: "Reopen the parent “{parent}” first, or ask someone with access to restore this subtask." } },
+  refuses: { "parent-closed": { zh: "请先重新打开上级任务“{parent}”，或请有权限的人恢复这项子任务。", en: "Reopen the parent “{parent}” first, or ask someone with access to restore this subtask." }, "parent-archived": { zh: "上级任务“{parent}”已归档。请先取消归档，或请有权限的人恢复这项子任务。", en: "The parent “{parent}” is archived. Take it out of the archive first, or ask someone with access to restore this subtask." } },
   says: says({ zh: "恢复任务", en: "Restore" }),
 });
 
@@ -476,7 +477,7 @@ export type InTrash = Of<typeof inTrash>;
 export const listDeleted = operation({
   id: "task.list-deleted", feature: "task.delete", does: "read", agent: "may",
   name: { zh: "查看回收站", en: "List deleted tasks" },
-  what: { zh: "列出已删除的任务，最近删除的在先，写明何时、由谁删除。", en: "The deleted tasks, the latest first, with when and by whom." },
+  what: { zh: "列出已删除的任务，最近删除的在先，写明何时、由谁删除。一起删除的任务不会分到两页，所以一页可能多于或少于 limit。", en: "The deleted tasks, the latest first, with when and by whom. Tasks that were deleted together are never split between two pages, so a page may hold more or fewer than limit." },
   input: shape({ limit: maybe(whole(1, limits.trash)), after }),
   output: shape({ tasks: list(inTrash, limits.trash), more }),
 });

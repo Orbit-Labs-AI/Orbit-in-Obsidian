@@ -97,9 +97,24 @@ function stepOf(id: Doing, row: Task, index: Index): Step {
   return { id, name: { zh, en }, after: after[id], icon: icons[id], item, ...how[id]() };
 }
 
+/** Open subtasks go as long as they hang together with the task and Restore can put them back below it; under one that stays, all stay. */
+function goingWith(row: Task, index: Index, may: (row: Task, action: TaskAction) => boolean) {
+  const along: Task[] = [], stays: Task[] = [], met = new Set([row.key]), next = [row];
+  for (let above = next.pop(); above; above = next.pop()) {
+    if (above !== row) along.push(above);
+    const takes = may(above, "attach"), goes: Task[] = [];
+    for (const one of inOrder((index.children.get(above.key) ?? []).map(child => index.rows.get(child)!))) {
+      if (met.has(one.key)) continue;
+      met.add(one.key);
+      (takes && !one.archived && !closed(one) && may(one, "delete") ? goes : stays).push(one);
+    }
+    next.push(...goes.reverse());
+  }
+  return { along, stays };
+}
+
 function deleting(row: Task, index: Index, may: (row: Task, action: TaskAction) => boolean): Step {
-  const { key, $: { revision } } = row, below = under(index, key, () => true), along = below.filter(one => !one.archived && !closed(one) && may(one, "delete")), goes = new Set([key, ...along.map(one => one.key)]);
-  const stays = below.filter(one => !goes.has(one.key) && goes.has(index.parents(one.key).at(-1)!)), frees = [...new Set([...goes].flatMap(one => index.dependents.get(one) ?? []))].filter(one => !goes.has(one)).map(one => index.rows.get(one)!).filter(one => !one.archived && !closed(one));
+  const { key, $: { revision } } = row, { along, stays } = goingWith(row, index, may), goes = new Set([key, ...along.map(one => one.key)]), frees = [...new Set([...goes].flatMap(one => index.dependents.get(one) ?? []))].filter(one => !goes.has(one)).map(one => index.rows.get(one)!).filter(one => !one.archived && !closed(one));
   const told: Told[] = [
     ...stays.length ? [{ words: stays.length === 1 ? says.staysOne : says.stays, with: { name: stays[0]!.title, n: stays.length } }] : [],
     ...frees.length ? [{ words: frees.length === 1 ? says.freesOne : says.frees, with: { name: frees[0]!.title, n: frees.length - 1 } }] : [],
@@ -185,7 +200,7 @@ class Source {
 
   constructor(work: Work, stay: Stay) { this.work = work; this.stay = stay; }
 
-  get index() { return this.#index ??= this.work.index(this.work.context); }
+  get index() { return this.#index ??= this.work.index(this.stay); }
 
   follow(show: () => void): Stop {
     this.#shows.add(show);
@@ -202,7 +217,7 @@ class Source {
     };
   }
 
-  find(key: TaskKey) { return this.index.rows.get(key) ?? this.work.context.deleted(tasks, key); }
+  find(key: TaskKey) { return this.index.rows.get(key) ?? this.work.deleted(this.stay, key); }
   name(project: Key<"project"> | null) { return project && this.stay.get(projects, project)?.name; }
   held(row: Task) { return rights(this.work.context, this.stay, this.stay.by, row); }
 
@@ -223,7 +238,7 @@ class Source {
     };
     if (!index.rows.has(key)) {
       const { at, by: { person, agent } } = row.$.last, day = { day: localDay(at) as Day }, who = agent ? agent.id : solo ? undefined : { person };
-      return { ...shown, fate: "deleted", steps: restoring(row, new Trash(work, work.context)), lines: [{ words: who ? says.deletedBy : says.deletedOn, with: { day, ...who && { person: who } } }] };
+      return { ...shown, fate: "deleted", steps: restoring(row, new Trash(work, stay, work.context.deletedOf(tasks))), lines: [{ words: who ? says.deletedBy : says.deletedOn, with: { day, ...who && { person: who } } }] };
     }
     const unreadable = row.$.open.flatMap(one => one.is === "unreadable" ? [one.field] : []);
     if (unreadable.length) {
@@ -239,7 +254,7 @@ class Source {
 
   row(key: TaskKey, more: Partial<Row> = {}, page?: TaskKey): Row {
     const { index, stay } = this, row = index.rows.get(key), known = new Set(page && [page, ...index.parents(page)]);
-    if (!row) return { key, title: stay.say(this.work.context.deleted(tasks, key) ? says.gone : says.away), ...more };
+    if (!row) return { key, title: stay.say(this.work.deleted(stay, key) ? says.gone : says.away), ...more };
     const { may } = this.held(row), { title, status, rank, due } = row, id = status === "done" ? "reopen" : status === "in-review" ? "accept" : "finish";
     return {
       key, title, item: seen(row), mark: status !== "in-review" && index.waiting(key).some(one => !("through" in one && one.through && known.has(one.through as TaskKey))) ? "waiting" : status, rank, ...(closed(row) && { over: true }),

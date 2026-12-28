@@ -1,5 +1,6 @@
 import { blanks, dropBlank, keepBlank, type Act, type BlankKey, type ItemCode, type ItemData, type Values } from "../../contracts/detail.ts";
-import type { Gesture, Key, Name, Stay } from "../../kernel/index.ts";
+import type { Key, Name, Stay } from "../../kernel/index.ts";
+import { sends, type Send } from "../../shared/send.ts";
 import { state } from "../../ui/index.ts";
 import { reasonOf, type Ports } from "./page.ts";
 import { changed, hasValue, sameDraft, takenByNew } from "./rules.ts";
@@ -22,6 +23,7 @@ export class Blank {
   readonly trouble = state<Name | null>(null);
   readonly busy = state(false);
   readonly #ports: Ports;
+  readonly #send: Send;
   readonly #end = new AbortController();
   readonly #takes: ReadonlySet<string>;
   readonly #first: string;
@@ -36,6 +38,7 @@ export class Blank {
 
   constructor(ports: Ports, data: ItemData, code: ItemCode, key: BlankKey, values: Values, wait: Wait, kept = false) {
     this.#ports = ports;
+    this.#send = sends(ports.stay, event => ports.pressed(event));
     this.key = key;
     this.data = data;
     this.code = code;
@@ -67,8 +70,8 @@ export class Blank {
   mayMake(name: string): boolean { const { make } = this.data.fields[name]!; return make !== undefined && this.stay.may(make.act("x").by).yes; }
   make(name: string, words: string, event?: unknown): Promise<boolean> {
     if (this.busy.peek()) return Promise.resolve(false);
-    const { act, made } = this.data.fields[name]!.make!, { by, input } = act(words), press = by.agent === "never" ? this.#ports.pressed(event) : undefined;
-    const making = this.#ports.stay.call(by, input, press && { press }).then(
+    const { act, made } = this.data.fields[name]!.make!, { by, input } = act(words);
+    const making = Promise.resolve(this.#send({ by, input }, event)).then(
       ({ out }) => { this.#set(name, (made as (out: unknown) => unknown)(out)); return null; },
       (error: unknown) => this.trouble.value = reasonOf(error),
     );
@@ -82,20 +85,20 @@ export class Blank {
 
   create(event: unknown): Promise<Key | null> {
     if (this.busy.peek()) return Promise.resolve(null);
-    const { by, missing } = this.data.creates!, press = by.agent === "never" ? this.#ports.pressed(event) : undefined;
+    const { missing } = this.data.creates!;
     if (this.missing) { this.trouble.value = missing; return Promise.resolve(null); }
     this.busy.value = true;
     this.trouble.value = null;
-    return this.#creating = this.#create(press);
+    return this.#creating = this.#create(event);
   }
-  async #create(press: Gesture | undefined): Promise<Key | null> {
+  async #create(event: unknown): Promise<Key | null> {
     const { by, act, made } = this.data.creates!;
     try {
       const failed = await this.#making;
       if (failed) { this.trouble.value = failed; return null; }
       await this.#keep(true);
       const values = given(this.values.peek());
-      const { out } = await this.#ports.stay.call(by, (act as unknown as (values: Values) => Act)(values).input, { key: this.key, ...(press && { press }) });
+      const { out } = await this.#send({ by, input: (act as unknown as (values: Values) => Act)(values).input }, event, { key: this.key });
       await this.drop();
       return (made as (out: unknown) => Key)(out);
     } catch (error) {

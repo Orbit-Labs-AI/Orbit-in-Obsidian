@@ -1,7 +1,7 @@
 import { deepStrictEqual, ok, rejects, strictEqual } from "node:assert/strict";
 import { test } from "node:test";
-import { createTask, deletedPlaces, deleteTask, getTask, listDeleted, restoreTask, tasks, updateTask, type TaskKey } from "../../../src/contracts/task.ts";
-import { undo } from "../../../src/kernel/index.ts";
+import { archiveTask, createTask, deletedPlaces, deleteTask, getTask, listDeleted, restoreTask, tasks, updateTask, type TaskKey } from "../../../src/contracts/task.ts";
+import { undo, type Refusal } from "../../../src/kernel/index.ts";
 import { only, people, two } from "./fixture.ts";
 
 type Person = Awaited<ReturnType<typeof two>>["alice"];
@@ -102,4 +102,32 @@ test("an agent reads the trash and deletes or restores only after a yes, and nev
   deepStrictEqual(out.tasks.map((row: { key: string; by: unknown }) => [row.key, row.by]), [[key, { person: "gh-alice", agent: "alphaino" }]]);
   await rejects(alice!.agent(restoreTask, { tasks: [key] }, { expect: out.tasks[0].revision }));
   strictEqual(alice!.get(key), undefined);
+});
+
+test("a family that was deleted together stays together: a page ends between families, the parent comes first, and nothing is lost or shown twice", async () => {
+  const { alice, key } = await two(), make = async (title: string, more = {}) => (await alice.me(createTask, { title, ...more })).out.tasks as TaskKey[];
+  const families: TaskKey[][] = [[key]];
+  for (let at = 0; at < 6; at++) families.push(await make(`Book ${at}`, { subtasks: [{ title: "Cover" }, { title: "Index" }] }));
+  for (const family of families) await alice.me(deleteTask, { tasks: family }, saw(alice, ...family));
+  const found: string[][] = [];
+  for (let after: string | null | undefined; after !== null;) {
+    const page = await trash(alice, { limit: 4, ...after && { after } }), keys = new Set<string>();
+    ok(page.tasks.length <= 4);
+    for (const row of page.tasks) { ok(row.parent === null || keys.has(row.parent), row.title); keys.add(row.key); }
+    found.push([...keys].sort());
+    after = page.more;
+  }
+  deepStrictEqual(found, [families[6]!, families[5]!, families[4]!, families[3]!, families[2]!, [...families[1]!, key]].map(keys => [...keys].sort()));
+  strictEqual((await trash(alice, { limit: 1 })).tasks.length, 3);
+});
+
+test("below an archived parent the refusal to restore an open subtask says that the parent is archived", async () => {
+  const { alice, key } = await two(), { out: { tasks: [page] } } = await alice.me(createTask, { title: "Page", parent: key });
+  await alice.me(deleteTask, { tasks: [page] }, saw(alice, page));
+  await alice.me(archiveTask, { tasks: [key] }, saw(alice, key));
+  await rejects(alice.me(restoreTask, { tasks: [page] }, { expect: (await trash(alice)).tasks[0]!.revision }), (error: Refusal) => {
+    strictEqual(error.code, "parent-archived");
+    strictEqual((error.says as { en: string }).en, "The parent “Print the book” is archived. Take it out of the archive first, or ask someone with access to restore this subtask.");
+    return true;
+  });
 });

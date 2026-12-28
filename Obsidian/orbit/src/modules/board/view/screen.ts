@@ -4,11 +4,11 @@ import type { Screen, Stay } from "../../../kernel/index.ts"
 import {
   AlertBar, Button, columns, component, derived, EmptyState, fill, FootLine, h, list, LoadingState, Page, PlainField, s, Segmented, sentence, state, type Child, type From, type Surface, type Words,
 } from "../../../ui/index.ts"
-import { Board, pair, TRASH_STEP, type Row } from "./board.ts"
+import { Board, pair, type Row } from "./board.ts"
 import { due, finishing, project, steps, who } from "./change.ts"
 import { chips, faces, filters, inEffect, wordsOfFilter } from "./find.ts"
 import { Rows, whens } from "./rows.ts"
-import { Trash, TrashFoot, words as trashWords } from "./trash.ts"
+import { Trash, TrashFoot, words as trashWords, TRASH_STEP } from "./trash.ts"
 
 const words = {
   all: ["全部任务", "All tasks"], search: ["搜索任务", "Search tasks"], create: ["新建任务", "New task"], layout: ["布局", "Layout"], tasks: ["任务", "Tasks"],

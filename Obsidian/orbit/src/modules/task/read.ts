@@ -179,16 +179,19 @@ export function reads(work: Work): Reads {
     },
     listDeleted({ limit = 100, after }, eye) {
       const trash = new Trash(work, eye), solo = context.workspace.kind === "solo";
-      const rows = trash.rows.map(row => ({ row, place: position(row.$.last, row.key) })).sort((a, b) => compare(b.place, a.place)).filter(({ place }) => !after || place < after);
+      const families = trash.families().map(rows => ({ rows, place: position(rows[0].$.last, rows[0].key) })).sort((a, b) => compare(b.place, a.place)).filter(({ place }) => !after || place < after);
+      const found: Task[] = [];
+      let at = 0;
+      for (; at < families.length && (!at || found.length + families[at]!.rows.length <= limit); at++) found.push(...families[at]!.rows);
       return {
-        tasks: rows.slice(0, limit).map(({ row }) => {
+        tasks: found.map(row => {
           const { key, title, status, $: { revision, last: { at, by: { person, agent } } } } = row;
           return {
             key, title, status, revision, at, by: solo && !agent ? null : { person, agent: agent?.id ?? null }, may: trash.may(row), parent: trash.parent(row),
             along: trash.along(row).slice(0, limits.atOnce - 1).map(({ key, $: { revision } }) => ({ key, revision })),
           };
         }),
-        more: rows.length > limit ? rows[limit - 1]!.place : null,
+        more: at < families.length ? families[at - 1]!.place : null,
       };
     },
     async listTasks({ in: scope = "open", search, filters, limit = 100, after }, eye) {

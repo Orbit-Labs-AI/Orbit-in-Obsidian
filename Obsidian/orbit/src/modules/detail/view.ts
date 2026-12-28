@@ -1,6 +1,7 @@
 import { placesOf, type Choice, type ItemNow, type Line, type Row, type Seen, type Step, type Text, type Values, type Workspace } from "../../contracts/detail.ts";
 import type { Day, Key, Name, Stamp, Type } from "../../kernel/index.ts";
 import { localDay } from "../../shared/day.ts";
+import { newsOf, questionWords } from "../../shared/question.ts";
 import {
   ActionRow, Advanced, AlertBar, asWritten, Button, component, dateSlip, derived, Disclosure, EditableWord, fill, formatDay, h, list, menu, Native, Path, PickerList, PlainField, popover, PropertyList, s, Segmented, sentence, state, StateMark, UnfoldingAction,
   type Child, type Form, type From, type Life, type Line as MenuLine, type PickerOption, type Property, type State, type ToolbarAction, type Words,
@@ -24,9 +25,8 @@ const words = {
   loading: ["正在打开…", "Opening…"], away: ["它还没到这台设备。连上同步后会自己出现。", "It isn’t on this device yet. It appears by itself once this device has synced."], unknown: ["找不到这一条。它可能已经删除，或者你看不到它。", "This can’t be found. It may have been deleted, or you may not be able to see it."],
   deleted: ["它已经删除，这里是它最后的内容。", "It has been deleted; this is what it said last."], failed: ["这一部分没能显示。", "This part could not be shown."],
   since: ["打开之后，别人改了：{names}。", "Since you opened it, others have changed: {names}."], sinceAlone: ["打开之后，在别处改过：{names}。", "Since you opened it, this was changed elsewhere: {names}."],
-  anyway: ["仍改成“{value}”", "Change it to {value}"], clearAnyway: ["仍然清空", "Clear it"], seen: ["我看过了", "I have seen it"], again: ["提问之后又有变化：{what}。看过再决定。", "Something changed after the question was asked: {what}. Look at it before you decide."],
-  gone: ["现在不能这样做了，因为它的状态已经变化。", "This can’t be done any more, because its state has changed."], drop: ["先不", "Not now"], withThis: ["{name}，连同这 1 项", "{name}, with this one"], withThese: ["{name}，连同这 {n} 项", "{name}, with these {n}"], withChosen: ["{name}，连同选中的 {n} 项", "{name}, with the {n} chosen"], moved: ["这一行已经变了，请再看一次。", "This line has changed. Look at it again."],
-  changed: ["“{title}”改了", "{title} changed"], came: ["“{title}”是新加的", "{title} was added"], went: ["“{title}”不在了", "{title} is gone"], many: ["还有 {n} 项", "{n} more"],
+  anyway: ["仍改成“{value}”", "Change it to {value}"], clearAnyway: ["仍然清空", "Clear it"],
+  withThis: ["{name}，连同这 1 项", "{name}, with this one"], withThese: ["{name}，连同这 {n} 项", "{name}, with these {n}"], withChosen: ["{name}，连同选中的 {n} 项", "{name}, with the {n} chosen"], moved: ["这一行已经变了，请再看一次。", "This line has changed. Look at it again."],
   done: ["{done} / {all}", "{done} of {all}"], up: ["上移", "Move up"], down: ["下移", "Move down"], next: ["下一条", "Next"], previous: ["上一条", "Previous"], nothing: ["还没有", "Nothing yet"],
   advanced: ["谁可以修改，以及平常用不到的内容。", "Who may change it, and what is rarely needed."], create: ["新建", "Create"], unfinished: ["“{title}”写到一半，还没有新建。", "{title} was begun and isn’t created yet."], untitled: ["没有标题的条目", "An item without a title"],
   goOn: ["接着写", "Go on with it"], discard: ["丢弃", "Throw it away"], elsewhere: ["归到别处", "Put it elsewhere"], belongs: ["归到项目或任务", "Put it in a project or task"], out: ["移出“{title}”", "Take it out of {title}"],
@@ -265,6 +265,10 @@ export class PageView extends View {
       add,
       this.rare().length > 0 && h(Button, { key: "all", icon: "ellipsis", label: words.all, onPress: menu(() => this.rare()) }));
   }
+  states(): readonly MenuLine[] {
+    const now = this.page.now.value;
+    return now?.fate !== "here" ? [] : now.steps.filter(step => !step.destroys).map(step => ({ id: `detail.${step.id}`, icon: step.icon, label: pair(step.name), onPress: (from: From) => this.take(step, from) }));
+  }
   rare(): readonly MenuLine[] {
     const { page, screen: { ui } } = this, now = page.now.value;
     return now?.fate !== "here" ? [] : [...now.steps.filter(step => step.rare).map(step => ({ id: `detail.${step.id}`, icon: step.icon, label: pair(step.name), ...(step.destroys && { section: "danger" as const }), onPress: (from: From) => this.take(step, from) })), ...ui.lines(page.data.kind, { id: page.key })];
@@ -274,19 +278,18 @@ export class PageView extends View {
   question(): Child {
     const question = this.page.question.value;
     if (!question) return undefined;
-    const { step, again, gone, differs, fields } = question, drop = () => { this.page.drop(); }, name = pair(step.name);
-    if (gone) return h(AlertBar, { key: "question", tone: "warn", text: words.gone, exits: [{ label: words.close, onPress: drop }] });
-    const along = step.along?.items ?? [], what = differs.map(one => fill(words[one.is], { title: one.title })), few = what.slice(0, 5), rest = what.length - few.length;
-    const changes: Words = [[...few.map(one => one[0]), ...rest ? [fill(words.many, { n: rest })[0]] : []].join("、"), [...few.map(one => one[1]), ...rest ? [fill(words.many, { n: rest })[1]] : []].join(", ")];
+    const { step, again, gone, fields } = question, drop = () => { this.page.drop(); }, name = pair(step.name);
+    if (gone) return h(AlertBar, { key: "question", tone: "warn", text: pair(questionWords.gone), exits: [{ label: pair(questionWords.close), onPress: drop }] });
+    const along = step.along?.items ?? [];
     return [
-      again ? h(AlertBar, { key: "question", tone: "warn", text: fill(words.again, { what: changes }), exits: [{ label: words.seen, onPress: () => { this.page.look(); } }, { label: words.drop, onPress: drop }] })
+      again ? h(AlertBar, { key: "question", tone: "warn", text: pair(newsOf(question)), exits: [{ label: pair(questionWords.seen), onPress: () => { this.page.look(); } }, { label: pair(questionWords.drop), onPress: drop }] })
         : fields.length > 0 && h(AlertBar, { key: "since", tone: "warn", text: fill(this.workspace === "solo" ? words.sinceAlone : words.since, { names: this.fieldNames(fields) }) }),
       along.length > 0 && sentence(pair(step.along!.name), {}),
       along.length > 0 && list<Seen>({ ...this.along(step), rows: along, ...(!step.along!.whole && { chosen: this.chosen }) }),
       ...(step.says ?? []).map(({ words, with: values }) => sentence(fill(pair(words), values ?? {}), {})),
       !again && (step.words ? this.reason(step) : h(ActionRow, { key: "answer", label: name },
         h(Button, { key: "yes", icon: step.icon, tone: step.destroys ? "danger" : "main", label: this.yes(name, step), onPress: (from: From) => this.page.confirm("", this.chosen.peek(), from.event) }),
-        h(Button, { key: "no", label: words.drop, onPress: drop }))),
+        h(Button, { key: "no", label: pair(questionWords.drop), onPress: drop }))),
     ];
   }
   answer(event: unknown): boolean {
@@ -310,7 +313,7 @@ export class PageView extends View {
       const label = screen.say(pair(asked!.name));
       const composer = screen.writing(life).composer(element, {
         shape: "short", label, hint: label, draft: this.draft(`step:${step.id}`), sendLabel: screen.say(pair(step.name)), ...(!asked!.needed && { sendEmpty: screen.say(pair(step.name)) }), onCancel: () => { page.drop(); },
-        send: async typed => await page.confirm(typed, this.chosen.peek(), null) ? { done: true } : { failed: screen.say(pair(page.troubles.peek().get(step.id)?.says ?? { zh: words.gone[0], en: words.gone[1] })) },
+        send: async typed => await page.confirm(typed, this.chosen.peek(), null) ? { done: true } : { failed: screen.say(pair(page.troubles.peek().get(step.id)?.says ?? questionWords.gone)) },
       });
       life.own(page.writes({ settle: () => composer.settle(), get field() { return !composer.field.empty; } }));
       composer.field.focus();
@@ -374,8 +377,8 @@ export class PageView extends View {
     const { page } = this, now = page.now.value, shown = shownOf(now);
     if (!now) return sentence(words.loading, {});
     if (!shown) return h(AlertBar, { text: now.fate === "on-its-way" ? words.away : words.unknown });
-    const { main, facts, add, advanced, sentence: said } = this.arranged.value, sign = h(StateMark, { state: shown.state.mark, words: "none" }), steps = now.fate === "here" ? now.steps : [];
-    const stateWord = steps.length ? h(EditableWord, { name: words.state, value: pair(shown.state.words), sign, change: { turn: menu(() => steps.map(step => ({ id: `detail.${step.id}`, icon: step.icon, label: pair(step.name), onPress: (from: From) => this.take(step, from) }))) as never } }) : pair(shown.state.words);
+    const { main, facts, add, advanced, sentence: said } = this.arranged.value, sign = h(StateMark, { state: shown.state.mark, words: "none" });
+    const stateWord = this.states().length ? h(EditableWord, { name: words.state, value: pair(shown.state.words), sign, change: { turn: menu(() => this.states()) as never } }) : pair(shown.state.words);
     const parts = (names: readonly string[]) => names.map(name => this.part(page.parts.find(part => part.name === name)!));
     return [
       this.sentence(said.words, stateWord),

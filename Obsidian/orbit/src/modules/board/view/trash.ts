@@ -1,13 +1,17 @@
-import { statuses, type InTrash } from "../../../contracts/task.ts"
+import { limits, statuses, type InTrash } from "../../../contracts/task.ts"
 import { localDay } from "../../../shared/day.ts"
 import { asWritten, Button, component, fill, FootLine, h, list, LoadingState, s, sentence, StateMark, type Fact, type From, type Words } from "../../../ui/index.ts"
-import { pair, TRASH_STEP, type Board } from "./board.ts"
+import { pair, type Board } from "./board.ts"
 import { dayWords } from "./rows.ts"
 
 export const words = {
   title: ["回收站", "Trash"], back: ["回到任务", "Back to the tasks"], restore: ["恢复", "Restore"], state: ["状态", "Status"], who: ["谁删除的", "Deleted by"], day: ["删除的日期", "Deleted on"],
   deleted: ["{n} 项已删除", "{n} deleted"], older: ["显示更早删除的", "Show older ones"], empty: ["回收站是空的", "The trash is empty"],
 } as const satisfies Record<string, Words>
+
+export const TRASH_STEP = 200
+/** How many to ask for next; null where nothing older is left, or where the operation gives no more. */
+export const older = (shown: number, more: boolean): number | null => more && shown < limits.trash ? Math.min(shown + TRASH_STEP, limits.trash) : null
 
 export const Trash = component({
   id: "board-trash", name: ["回收站", "The trash"], purpose: ["已删除的任务，最近删除的在先；可以查看，也可以恢复。", "Deleted tasks, the latest first, to be looked at or restored."],
@@ -32,8 +36,11 @@ export const Trash = component({
 export const TrashFoot = component({
   id: "board-trash-foot", name: ["回收站的最后一行", "Last line of the trash"], purpose: ["说明有多少已删除的任务，并带人回到看板。", "Says how many tasks were deleted, and leads back to the board."],
   props: { board: s.own<Board>() }, words, role: "none", keys: [], states: { rest: ["平时", "At rest"] },
-}, () => ({ board }) => h(FootLine, {}, [
-  sentence(fill(words.deleted, { n: board.deleted.value.all }), {}),
-  !!board.inTrash.value?.more && h(Button, { label: words.older, onPress: () => { board.trash.value += TRASH_STEP } }),
-  h(Button, { label: words.back, onPress: () => { board.trash.value = 0 } }),
-]))
+}, () => ({ board }) => {
+  const next = older(board.trash.value, !!board.inTrash.value?.more)
+  return h(FootLine, {}, [
+    sentence(fill(words.deleted, { n: board.deleted.value.all }), {}),
+    next !== null && h(Button, { label: words.older, onPress: () => { board.trash.value = next } }),
+    h(Button, { label: words.back, onPress: () => { board.trash.value = 0 } }),
+  ])
+})

@@ -4,6 +4,7 @@ import { act, amongOf, openItem, openNew, showing } from "../../../contracts/det
 import { projects as projectRecords, type Project } from "../../../contracts/project.ts"
 import { deletedPlaces, listDeleted, restoreTask, statuses, taskFields, taskItem, tasks as taskRecords, updateTask, type Assignee, type DeletedPlace, type InTrash, type Status, type Task, type TaskKey } from "../../../contracts/task.ts"
 import { Refusal, undo, type ActId, type Revision, type Screen, type Stay } from "../../../kernel/index.ts"
+import { sends, type Send } from "../../../shared/send.ts"
 import { derived, fill, state, toast, type From, type Live, type State, type Surface, type Widths, type Words } from "../../../ui/index.ts"
 import { askedOf, countedIn, layoutOf, lookOf } from "../looks.ts"
 import { asAct, dropOf } from "../moves.ts"
@@ -16,7 +17,6 @@ export type Verdict = Words | { readonly refused: Words }
 type RevisionOf = (key: TaskKey) => Revision
 export type Came = "done" | "changed" | "refused"
 
-export const TRASH_STEP = 200
 const SAVE_MS = 250, CHIPS: Readonly<Record<string, Chip>> = taskKind.chips
 export const pair = (name: Name): Words => [name.zh, name.en]
 const words = {
@@ -66,6 +66,7 @@ export class Board {
   readonly inTrash = state<{ readonly tasks: readonly InTrash[]; readonly more: string | null } | null>(null)
   readonly #projects = state<readonly Project[] | null>(null)
   readonly #rights = state(0)
+  readonly #call: Send
   readonly #moving = new Map<string, Promise<unknown>>()
   #editable = new WeakMap<Item, boolean>()
   #cameFromToday = false
@@ -73,6 +74,7 @@ export class Board {
 
   constructor(surface: Surface<Screen, Stay>, device: string) {
     this.surface = surface
+    this.#call = sends(surface.stay, event => surface.screen.pressed(event))
     const { stay, life, ground, screen } = surface, { host, clock } = ground
     this.stay = stay
     const place = `${stay.me}/all`, input = screen.input as { readonly view?: BoardView } | undefined, sizes = "board.widths", sized = host.keep.read(sizes)
@@ -201,24 +203,27 @@ export class Board {
   }
 
   restore({ key, title, revision, along }: InTrash, event: Event): Promise<Came> {
-    const back = act(restoreTask, { tasks: [key, ...along.map(one => one.key)] }, [revision, ...along.map(one => one.revision)]), n = along.length
-    return this.#send({ key, title }, back, this.surface.screen.pressed(event), () => n ? fill(words.restoredWith, { title, n }) : fill(words.restored, { title }), false)
+    const back = act(restoreTask, { tasks: [key, ...along.map(one => one.key)] }, [revision, ...along.map(one => one.revision)]), n = along.length, keys = [key, ...along.map(one => one.key)]
+    if (keys.some(one => this.#moving.has(one)) || this.stay.fate(taskRecords, key) !== "deleted") return Promise.resolve("refused")
+    return this.#during(keys, this.#send({ key, title }, back, event, () => n ? fill(words.restoredWith, { title, n }) : fill(words.restored, { title }), false))
   }
-  async act(item: Item, make: (revision: RevisionOf) => Act, event: Event | undefined, said: (row: Task | undefined) => Words, asks = false): Promise<Came> {
-    const press = this.surface.screen.pressed(event), tasks = this.tasks.peek(), before = this.#moving.get(item.key)
+  async #during(keys: readonly string[], run: Promise<Came>): Promise<Came> {
+    for (const key of keys) this.#moving.set(key, run)
+    try { return await run } finally { for (const key of keys) if (this.#moving.get(key) === run) this.#moving.delete(key) }
+  }
+  act(item: Item, make: (revision: RevisionOf) => Act, event: Event | undefined, said: (row: Task | undefined) => Words, asks = false): Promise<Came> {
+    const tasks = this.tasks.peek(), before = this.#moving.get(item.key)
     const drawn: RevisionOf = key => (tasks?.byKey.get(key) ?? item).row.$.revision, now: RevisionOf = key => this.stay.get(taskRecords, key)?.$.revision ?? drawn(key)
-    const run = (async () => {
+    return this.#during([item.key], (async (): Promise<Came> => {
       await before
       if (!this.stay.get(taskRecords, item.key)) { toast(this.surface.ground, { key: item.key, text: fill(words.gone, { title: item.title }), tone: "warn" }); return "refused" }
-      return this.#send(item, make(before ? now : drawn), press, said, asks)
-    })()
-    this.#moving.set(item.key, run)
-    try { return await run } finally { if (this.#moving.get(item.key) === run) this.#moving.delete(item.key) }
+      return this.#send(item, make(before ? now : drawn), event, said, asks)
+    })())
   }
-  async #send(item: Pick<Item, "key" | "title">, { by, input, expect }: Act, press: ReturnType<Screen["pressed"]>, said: (row: Task | undefined) => Words, asks: boolean): Promise<Came> {
+  async #send(item: Pick<Item, "key" | "title">, what: Act, event: Event | undefined, said: (row: Task | undefined) => Words, asks: boolean): Promise<Came> {
     const { ground } = this.surface, { key, title } = item
     try {
-      const { act } = await this.stay.call(by, input, { expect, ...press && { press } })
+      const { act } = await this.#call(what, event)
       if (!act) return "done"
       this.#last = act
       toast(ground, { key, text: said(this.stay.get(taskRecords, item.key)), action: { label: words.undo, onPress: (from: From) => this.undo(act, from.event) } })
@@ -234,9 +239,9 @@ export class Board {
     const which = act ?? this.#last
     if (!which) return
     if (which === this.#last) this.#last = null
-    const press = this.surface.screen.pressed(event), say = (text: Words, tone?: "warn") => toast(this.surface.ground, { key: "board.undo", text, ...tone && { tone } })
+    const say = (text: Words, tone?: "warn") => toast(this.surface.ground, { key: "board.undo", text, ...tone && { tone } })
     try {
-      const { out: { undone, kept } } = await this.stay.call(undo, { act: which }, press ? { press } : {})
+      const { out: { undone, kept } } = await this.#call({ by: undo, input: { act: which } }, event)
       if (!kept.length) return say(words.undone)
       say(fill(undone ? words.kept : words.nothingBack, { fields: namesOf(kept.map(path => path.split("/")[2] ?? "")) }), "warn")
     } catch (error) {
