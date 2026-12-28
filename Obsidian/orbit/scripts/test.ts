@@ -1,5 +1,5 @@
 import { execFileSync, spawnSync } from "node:child_process";
-import { existsSync } from "node:fs";
+import { existsSync, statSync } from "node:fs";
 import { join, posix, resolve, sep } from "node:path";
 import { parseArgs } from "node:util";
 import { API } from "typescript/sync";
@@ -7,6 +7,23 @@ import { bundleInputs } from "./build.ts";
 import { imports, paths } from "./imports.ts";
 
 const testPattern = "test/**/*.test.{ts,mts,cts,js,mjs,cjs}";
+
+function isFile(path: string) {
+  try { return statSync(path).isFile(); } catch { return false; }
+}
+
+function isDirectory(path: string) {
+  try { return statSync(path).isDirectory(); } catch { return false; }
+}
+
+function resolveRequire(dir: string, target: string) {
+  const candidates = [
+    target, `${target}.js`, `${target}.cjs`, `${target}.json`,
+    posix.join(target, "index.js"), posix.join(target, "index.cjs"), posix.join(target, "index.json"),
+  ];
+  const found = candidates.find(candidate => isFile(join(dir, candidate)));
+  return found ? [found] : /\.[cm]?[jt]s$|\.json$/.test(target) ? [target] : candidates;
+}
 
 export function namedTests(dir: string, filters: string[]) {
   const tests = paths(dir, testPattern);
@@ -33,10 +50,10 @@ export function affectedTests(dir: string, changed: string[]) {
   try {
     for (const file of queue) {
       if (!/\.[cm]?[jt]s$/.test(file) || !existsSync(join(dir, file))) continue;
-      const dependencies = imports(api, dir, file).map(edge => edge.target);
+      const dependencies = imports(api, dir, file, true)
+        .flatMap(edge => !edge.target ? [] : edge.mode === "require" ? resolveRequire(dir, edge.target) : [edge.target]);
       if (file === "scripts/build.ts") dependencies.push(...bundleInputs(dir, changed));
       for (const target of dependencies) {
-        if (!target) continue;
         queue.add(target);
         if (!callers.has(target)) callers.set(target, new Set());
         callers.get(target)!.add(file);
@@ -45,12 +62,14 @@ export function affectedTests(dir: string, changed: string[]) {
   } finally {
     api.close();
   }
-  const directories = [...callers.keys()].filter(path => path.endsWith("/"));
+  const directories = [...callers.keys()]
+    .filter(entry => entry.endsWith("/") || isDirectory(join(dir, entry)))
+    .map(entry => [entry, entry === "." ? "" : entry.endsWith("/") ? entry : `${entry}/`] as const);
   for (const file of changed) {
     let tracked = queue.has(file);
-    for (const dir of directories) {
-      if (!file.startsWith(dir)) continue;
-      affected.add(dir);
+    for (const [entry, prefix] of directories) {
+      if (prefix ? !file.startsWith(prefix) : file.startsWith("../")) continue;
+      affected.add(entry);
       tracked = true;
     }
     if (tracked || !file.startsWith("test/")) continue;

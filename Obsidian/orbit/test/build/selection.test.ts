@@ -50,6 +50,47 @@ test("changed tests follow JavaScript helpers into sibling packages and read Mar
   assert.deepEqual(affectedTests(root, ["../orbit-collab-core/e2e/env.mjs"]), []);
 });
 
+test("changed tests follow extensionless legacy require() and helper URLs including slashless directories", t => {
+  const merge = "test/shared/merge/legacy.test.ts";
+  const ext = "test/ext/run.test.ts";
+  const other = "test/ext/other.test.ts";
+  const root = join(fixture(t, {
+    [`orbit/${merge}`]: 'import "./legacy.ts"',
+    "orbit/test/shared/merge/legacy.ts": 'const require = createRequire(import.meta.url); require("../../../../orbit-core/collab/task-note-merge.js")',
+    "orbit-core/collab/task-note-merge.js": 'const f = require("./task-note-format"); const d = require("./sub"); const c = require("./data"); const g = require("./gone");',
+    "orbit-core/collab/task-note-format.js": 'require("./common")',
+    "orbit-core/collab/common.cjs": "",
+    "orbit-core/collab/sub/index.js": "",
+    "orbit-core/collab/data.json": "{}",
+    [`orbit/${ext}`]: 'import "../../../orbit-testkit/ext-helper.mjs"; new URL("./local-dir", import.meta.url)',
+    "orbit/test/ext/local-dir/a.md": "",
+    [`orbit/${other}`]: "",
+    "orbit-testkit/ext-helper.mjs": 'new URL("./ext-nested.json", import.meta.url); new URL("ext-bare.json", import.meta.url); new URL("./ext-dir-noslash", import.meta.url); new URL("https://example.invalid/x", import.meta.url);',
+    "orbit-testkit/ext-nested.json": "{}",
+    "orbit-testkit/ext-bare.json": "{}",
+    "orbit-testkit/ext-dir-noslash/item.json": "{}",
+    "orbit-testkit/ext-dir-noslash-other/item.json": "{}",
+  }), "orbit");
+  for (const file of [
+    "../orbit-core/collab/task-note-format.js",
+    "../orbit-core/collab/common.cjs",
+    "../orbit-core/collab/sub/index.js",
+    "../orbit-core/collab/data.json",
+    "../orbit-core/collab/gone.js",
+  ]) {
+    assert.deepEqual(affectedTests(root, [file]), [merge], file);
+  }
+  for (const file of [
+    "../orbit-testkit/ext-nested.json",
+    "../orbit-testkit/ext-bare.json",
+    "../orbit-testkit/ext-dir-noslash/item.json",
+    "test/ext/local-dir/a.md",
+  ]) {
+    assert.deepEqual(affectedTests(root, [file]), [ext], file);
+  }
+  assert.deepEqual(affectedTests(root, ["../orbit-testkit/ext-dir-noslash-other/item.json"]), []);
+});
+
 test("snapshots select their test and unknown fixtures select the nearest enclosing suite only", t => {
   const selected = ["test/content/list.test.ts", "test/content/模块/名称 有空格.test.ts"] as const;
   const root = fixture(t, { [selected[0]]: "", [selected[1]]: "", "test/work/other.test.ts": "" });

@@ -27,12 +27,13 @@ export function paths(dir: string, pattern: string) {
   return globSync(pattern, { cwd: dir }).map(file => file.split(sep).join("/")).sort();
 }
 
-export function imports(api: API, dir: string, file: string): Import[] {
+export function imports(api: API, dir: string, file: string, includeUrls = false): Import[] {
   const lease = api.createSourceFile(file, readFileSync(join(dir, file), "utf8"));
   const edges: Import[] = [];
-  function add(node: ts.Node | undefined, mode: ImportMode, reexport = false) {
+  function add(node: ts.Node | undefined, mode: ImportMode, reexport = false, relativeUrl = false) {
     const name = node && ts.isStringLiteralLikeNode(node) ? node.text : "";
-    const target = name.startsWith(".") ? posix.join(posix.dirname(file), name) : undefined;
+    const local = relativeUrl ? Boolean(name) && !/^(?:[a-zA-Z][a-zA-Z\d+.-]*:|\/)/.test(name) : name.startsWith(".");
+    const target = local ? posix.join(posix.dirname(file), name) : undefined;
     edges.push({ name, mode, target, reexport });
   }
   function walk(node: ts.Node) {
@@ -45,9 +46,9 @@ export function imports(api: API, dir: string, file: string): Import[] {
     } else if (ts.isCallExpression(node)) {
       if (node.expression.kind === ts.SyntaxKind.ImportKeyword) add(node.arguments[0], "dynamic");
       if (isPackageLoader(node.expression)) add(node.arguments[0], "require");
-    } else if (file.startsWith("test/") && ts.isNewExpression(node) && ts.isIdentifier(node.expression)
+    } else if (includeUrls && ts.isNewExpression(node) && ts.isIdentifier(node.expression)
         && node.expression.text === "URL" && node.arguments?.[1]?.getText() === "import.meta.url") {
-      add(node.arguments[0], "static");
+      add(node.arguments[0], "static", false, true);
     } else if (ts.isExternalModuleReference(node)) {
       add(node.expression, "require");
     }
