@@ -1,7 +1,7 @@
 import { deepStrictEqual, rejects, strictEqual } from "node:assert/strict";
 import { test } from "node:test";
 import { Device, World } from "../kit/world/world.ts";
-import { collection, command, contract, event, flag, implement, key, operation, Refusal, resolveConflict, setting, updateSettings, shape, text, undo, view, writes } from "../../src/kernel/index.ts";
+import { collection, command, contract, event, flag, implement, key, operation, Refusal, resolveConflict, service, setting, updateSettings, shape, text, undo, view, writes } from "../../src/kernel/index.ts";
 
 const entries = collection({
   id: "later.entries", feature: "later.list", key: { key: key("later") },
@@ -155,6 +155,10 @@ test("review requests notify the reviewer, respect their switch and expire on ti
   strictEqual([...orbit.me.all(inbox)].length, 2);
   strictEqual(orbit.me.get(reviews, out.id)?.status, "approved");
   strictEqual(orbit.me.get(reviews, next.out.id)?.status, "overdue");
+  const accepted = (await approval).act!;
+  await rejects(world.finish(agent.call(undo, { act: accepted })), { code: "person-only" });
+  await world.finish(orbit.me.call(undo, { act: accepted }, { press: orbit.press() }));
+  strictEqual(orbit.me.get(reviews, out.id)?.status, "pending");
   await mac.close();
 });
 
@@ -182,6 +186,28 @@ test("the first picture uses the nearest setting and a device choice never leave
   strictEqual(again.me.setting(showRead), false);
   await world.finish(again.me.call(updateSettings, { for: "person", set: { [showRead.id]: null } }));
   strictEqual(again.me.setting(showRead), true);
+});
+
+test("a device offers only usable operations, and closed callers cannot act", async () => {
+  const tool = service<string>("tool", name, ["other"]);
+  const hidden = operation({ id: "check.team", feature: "check.team", name, what: name, does: "read", input: shape({}), agent: "may", when: { workspace: "team" } });
+  const blocked = operation({ id: "check.tool", feature: "check.tool", name, what: name, does: "read", input: shape({}), agent: "may", uses: [tool] });
+  const part = contract({ id: "check", name, what: name, operations: { hidden, blocked } });
+  let starts = 0;
+  const device = new Device(new World(), [{ of: part, load: async () => ({ default: implement(part, () => {
+    starts++;
+    return { operations: { hidden() {}, blocked() {} } };
+  }) }) }]);
+  const orbit = await device.open();
+  strictEqual(orbit.me.may(hidden).yes, false);
+  strictEqual(orbit.me.may(blocked).yes, false);
+  strictEqual(orbit.offered({ person: "me" }, "agent").some(op => op.id.startsWith("check.")), false);
+  await rejects(Promise.resolve(orbit.me.call(blocked, {})), { code: "off" });
+  strictEqual(starts, 0);
+  const stop = new AbortController(), caller = orbit.as({ person: "me" }, "window", stop.signal);
+  stop.abort();
+  await rejects(Promise.resolve(caller.call(hidden, {})), { code: "over" });
+  await device.close();
 });
 
 test("choosing a disputed title requires seeing the same alternatives", async () => {

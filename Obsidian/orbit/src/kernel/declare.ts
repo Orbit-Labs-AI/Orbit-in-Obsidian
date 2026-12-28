@@ -38,7 +38,7 @@ export type Spec<I, O, P> = ReadSpec<I, O, P> | WriteSpec<I, O, P> | ReachSpec<I
 type Token = { readonly kind: "operation" };
 export type Operation<I = any, O = any, P = any> = Spec<I, O, P> & Token;
 export type AnyOperation = Operation;
-export type When = { readonly workspace?: "solo" | "team"; readonly device?: "computer" | "phone"; readonly carrier?: "git" | "obsidian-sync"; readonly role?: "maintainer" };
+export type When = { readonly workspace?: "solo" | "team"; readonly device?: "computer" | "phone"; readonly carrier?: "git" | "obsidian-sync"; readonly role?: "maintainer"; readonly module?: { readonly id: string } };
 const empty = checked<void>({ type: "null" }, value => {
   if (value != null) throw new Refusal("invalid", "this operation has no output");
 });
@@ -93,8 +93,8 @@ export interface Point<Data = any, Code = any> extends Meta { readonly kind: "co
 export function point<T>(id: string): Point<T, never> & { legacy: true };
 export function point<Data, Code = never>(spec: Meta & { name?: Words }): Point<Data, Code>;
 export function point(spec: string | Meta): Point { return { kind: "contribution", ...(typeof spec === "string" ? { id: spec, feature: spec as Feature, legacy: true } : spec) }; }
-export interface Service<T = any> { readonly kind: "service"; readonly id: string; readonly missing: Words; readonly holds?: T }
-export const service = <T>(id: string, missing: Words = { en: id, zh: id }): Service<T> => ({ kind: "service", id, missing });
+export interface Service<T = any> { readonly kind: "service"; readonly id: string; readonly missing: Words; readonly only?: readonly string[]; readonly holds?: T }
+export const service = <T>(id: string, missing: Words = { en: id, zh: id }, only?: readonly string[]): Service<T> => ({ kind: "service", id, missing, ...(only && { only }) });
 export interface Gift<T = any> { readonly to: Point<T>; readonly id: string; readonly item: T; readonly feature?: Feature }
 export const gift = <T>(to: Point, id: string, item: T, feature?: Feature): Gift<T> => ({ to, id, item, ...(feature ? { feature } : {}) });
 export interface Given<Code = any> extends Meta { readonly kind: string; readonly to: Point<any, Code>; readonly data: unknown; readonly when?: When; readonly replaces?: readonly string[] }
@@ -155,6 +155,7 @@ export interface Contract {
   readonly settings?: Readonly<Record<string, Option>> | readonly Setting[];
   readonly points?: readonly Point[];
   readonly gives?: readonly (Gift | Given)[];
+  readonly labels?: Readonly<Record<string, Words>>;
   readonly skill?: string | Words;
 }
 export const contract = <const C extends Contract>(spec: C): C => spec;

@@ -1,7 +1,7 @@
-import type { Collection, Contract, Module } from "./declare.ts";
+import type { Collection, Contract, Module, Operation } from "./declare.ts";
 import type { Doing, Guard, Home, Living, Rule } from "./gate.ts";
 import type { Context, Handlers, Speaker } from "./orbit.ts";
-import { Refusal } from "./store/schema.ts";
+import { Refusal, type Words } from "./store/schema.ts";
 import type { Work } from "./work.ts";
 
 const START = 10_000, STOP = 3000;
@@ -21,6 +21,8 @@ export interface Alive extends Living { readonly handlers: Handlers; readonly en
 
 export interface Around {
   part(id: string): Part;
+  missing(id: string, operation: Operation): Words | undefined;
+  changed(): void;
   begin(id: string): Promise<void>;
   began(id: string): Promise<void>;
   open(of: Collection<any>, end: Pick<Ends, "defer">): Promise<void>;
@@ -53,12 +55,17 @@ export class Part implements Home {
   get id(): string { return this.of.id; }
   get state(): "off" | "idle" | "starting" | "running" | "failed" { return this.living ? "running" : this.#starting ? "starting" : !this.on ? "off" : this.failure ? "failed" : "idle"; }
   owns(of: Collection<any>): boolean { return this.names.has(of.name); }
+  missing(op: Operation): Words | undefined { return this.#around.missing(this.id, op); }
 
   start(): Promise<Alive> {
     if (!this.on) return Promise.reject(new Refusal("off", `"${this.id}" is switched off`, { module: this.id }));
     if (this.living) return Promise.resolve(this.living);
     if (this.failure) return Promise.reject(this.failure);
-    return this.#starting ??= this.#begin().finally(() => { this.#starting = undefined; });
+    if (!this.#starting) {
+      this.#starting = this.#begin().finally(() => { this.#starting = undefined; this.#around.changed(); });
+      this.#around.changed();
+    }
+    return this.#starting;
   }
 
   async #begin(): Promise<Alive> {
@@ -111,6 +118,7 @@ export class Part implements Home {
     const alive = this.living, starting = this.#starting;
     if (!alive && !starting) return this.#stopping ?? Promise.resolve();
     this.living = undefined;
+    this.#around.changed();
     this.#pending?.abort();
     return this.#stopping ??= (async () => {
       await Promise.all(this.dependants.map(part => part.stop()));
