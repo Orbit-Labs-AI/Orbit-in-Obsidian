@@ -489,4 +489,87 @@ export const fields: readonly Proof[] = [
     assert.equal(await other.run(() => document.querySelectorAll(".orbit-layer").length), 0);
     await screen.run(() => { delete (window as unknown as { popFields?: unknown }).popFields; });
   } },
+  { name: "plain field keeps Draft rules: debounce+Escape, foreign news while typing, retry after problem/rejection, flush on unmount, cell changed, copy fallback", async run({ screen }) {
+    await screen.run(() => {
+      const deb = orbit.state("30"), debSaved: string[] = [];
+      const failVal = orbit.state("https://a"), failProb = orbit.state<readonly [string, string] | undefined>(undefined), failSaved: string[] = [];
+      const foreignVal = orbit.state("alpha"), foreignSaved: string[] = [];
+      const cellVal = orbit.state("30");
+      const codeVal = orbit.state(".a{}");
+      const pendVal = orbit.state("30"), pendSaved: string[] = [];
+      Object.defineProperty(navigator, "clipboard", { value: { writeText: () => Promise.reject(new Error("denied")) }, configurable: true });
+      const pendMount = orbit.stand("pf-pend", () => orbit.h(orbit.PlainField, { label: ["间隔", "Interval"], value: pendVal, debounceMs: 400, onCommit: x => { pendSaved.push(x); } }), "width:360px");
+      Object.assign(window, { pf1: { deb, debSaved, failVal, failProb, failSaved, foreignVal, foreignSaved, cellVal, pendVal, pendSaved, pendMount } });
+      orbit.stand("pf1", () => [
+        orbit.h(orbit.PlainField, { label: ["防抖间隔", "Debounced"], kind: "number", value: deb, min: 5, max: 600, debounceMs: 120, onCommit: x => { debSaved.push(x); } }),
+        orbit.h(orbit.PlainField, { label: ["地址", "URL"], kind: "url", value: failVal, problem: failProb.value, onCommit: x => { failSaved.push(x); failProb.value = ["保存失败，请重试。", "Not saved; try again."]; } }),
+        orbit.h(orbit.PlainField, { label: ["路径", "Path"], value: foreignVal, onCommit: x => { foreignSaved.push(x); } }),
+        orbit.h(orbit.PlainField, { label: ["单元", "Cell"], value: cellVal, place: "cell", changed: { value: "90", keep() {}, take() { cellVal.value = "90"; } } }),
+        orbit.h(orbit.PlainField, { label: ["样式", "CSS"], kind: "code", value: codeVal }),
+      ], "width:420px;padding:16px");
+    });
+    await screen.rest(40);
+
+    await screen.click(await screen.at("#pf1 .orbit-plain-field:nth-of-type(1) input"));
+    await screen.key("End");
+    await screen.key("Backspace");
+    await screen.key("Backspace");
+    await screen.type("45");
+    await screen.rest(220);
+    await screen.key("Escape");
+    await screen.rest(60);
+    await screen.run(() => { (document.activeElement as HTMLElement | null)?.blur(); });
+    await screen.rest(60);
+    assert.deepEqual(await screen.run(() => ({
+      shown: document.querySelector<HTMLInputElement>("#pf1 .orbit-plain-field:nth-of-type(1) input")!.value,
+      saved: (window as unknown as { pf1: { debSaved: string[] } }).pf1.debSaved.slice(),
+    })), { shown: "45", saved: ["45"] });
+
+    await screen.click(await screen.at("#pf1 .orbit-plain-field:nth-of-type(2) input"));
+    await screen.key("End");
+    await screen.type("b");
+    await screen.key("Enter");
+    await screen.rest(40);
+    await screen.key("Enter");
+    await screen.rest(40);
+    await screen.type("c");
+    await screen.key("Enter");
+    await screen.rest(40);
+    assert.deepEqual(await screen.run(() => ({
+      shown: document.querySelector<HTMLInputElement>("#pf1 .orbit-plain-field:nth-of-type(2) input")!.value,
+      saved: (window as unknown as { pf1: { failSaved: string[] } }).pf1.failSaved.slice(),
+    })), { shown: "https://abc", saved: ["https://ab", "https://ab", "https://abc"] });
+
+    await screen.click(await screen.at("#pf1 .orbit-plain-field:nth-of-type(3) input"));
+    await screen.key("End");
+    await screen.type("-mine");
+    await screen.run(() => { (window as unknown as { pf1: { foreignVal: { value: string } } }).pf1.foreignVal.value = "theirs"; });
+    await screen.rest(50);
+    const duringForeign = await screen.run(() => ({
+      shown: document.querySelector<HTMLInputElement>("#pf1 .orbit-plain-field:nth-of-type(3) input")!.value,
+      quote: document.querySelector("#pf1 .orbit-plain-field:nth-of-type(3) .orbit-field-frame-changed-quote")?.textContent ?? "",
+    }));
+    assert.deepEqual(duringForeign, { shown: "alpha-mine", quote: "theirs" });
+    await screen.key("Escape");
+    await screen.rest(40);
+    assert.deepEqual(await screen.run(() => ({
+      shown: document.querySelector<HTMLInputElement>("#pf1 .orbit-plain-field:nth-of-type(3) input")!.value,
+      bound: (window as unknown as { pf1: { foreignVal: { peek(): string } } }).pf1.foreignVal.peek(),
+      saved: (window as unknown as { pf1: { foreignSaved: string[] } }).pf1.foreignSaved.slice(),
+    })), { shown: "theirs", bound: "theirs", saved: [] });
+
+    assert.match(await screen.run(() => document.querySelector("#pf1 .orbit-plain-field:nth-of-type(4) .orbit-field-frame-changed-quote")?.textContent ?? ""), /90/);
+
+    await screen.click(await screen.at("#pf1 .orbit-plain-field[data-kind=code] button", 1));
+    await screen.rest(80);
+    assert.match(await screen.run(() => document.querySelector(".orbit-toast-text")?.textContent ?? ""), /Cmd\/Ctrl\+C|已选中/);
+
+    await screen.click(await screen.at("#pf-pend input"));
+    await screen.key("End");
+    await screen.type("9");
+    await screen.run(() => { (window as unknown as { pf1: { pendMount: { end(): void } } }).pf1.pendMount.end(); });
+    await screen.rest(60);
+    assert.deepEqual(await screen.run(() => (window as unknown as { pf1: { pendSaved: string[] } }).pf1.pendSaved.slice()), ["309"]);
+    await screen.run(() => { delete (window as unknown as { pf1?: unknown }).pf1; });
+  } },
 ];
