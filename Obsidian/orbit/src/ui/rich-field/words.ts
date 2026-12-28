@@ -96,4 +96,58 @@ export const FIELD_WORDS = {
     "输入框顶部的 --- 可能被当作笔记属性解析。",
     "top --- lines may render as note properties",
   ],
+  send: ["发送", "Send"],
+  cancel: ["取消", "Cancel"],
+  tryAgain: ["重试", "Try again"],
+  keepMine: ["保留我的", "Keep mine"],
+  takeTheirs: ["采用对方的", "Take theirs"],
+  sendWithoutAsking: ["不询问直接发送", "Send without asking"],
+  backToText: ["返回继续编辑", "Back to the text"],
+  askAgain: ["再次询问", "Ask again"],
+  leaveIt: ["暂不处理", "Leave it"],
+  throwAway: ["丢弃", "Throw away"],
+  notSent: ["未发送：", "Not sent:"],
+  notSaved: ["未保存：", "Not saved:"],
+  nobodyAsked: ["无法询问：", "Nobody could be asked:"],
+  waitingForAnswer: ["正在等待确认。", "Waiting for your answer."],
+  changedWhileWriting: [
+    "写作期间有人修改了这段文字。",
+    "Somebody changed this text while you were writing.",
+  ],
+  changingRightNow: [
+    "当前有人正在修改这段文字。",
+    "Somebody is changing it at this moment.",
+  ],
+  changedMeanwhile: [
+    "写作期间已被他人修改。",
+    "Somebody else changed it meanwhile.",
+  ],
+  sentButNobodyAsked: [
+    "已发送，但尚未向对方发起询问：",
+    "Sent, but nobody was asked:",
+  ],
+  sentUnheardNotice: [
+    "已发送，但尚未向对方发起询问。",
+    "sent, but nobody was asked.",
+  ],
+  keptOnlyHere: [
+    "草稿无法保存在此设备上，关闭 Obsidian 前请先发送。",
+    "This draft can\u2019t be kept on this device. Send it before you close Obsidian.",
+  ],
+  keptAndReturns: [
+    "文字已保留，重新打开后仍会恢复。",
+    "Your words are kept and come back when you open it again.",
+  ],
+  loadedEarlierDraft: [
+    "已恢复此设备上的较早草稿，请确认后再发送。",
+    "Loaded an earlier draft from this device. Review it before sending.",
+  ],
+  interruptedSend: [
+    "上次发送中断，未自动重发，草稿已保留。",
+    "Previous send was interrupted. Nothing was sent automatically; your draft is kept.",
+  ],
+  interruptedSendWithoutAsking: [
+    "上次不询问发送中断，未自动重发，草稿已保留。",
+    "Previous send without asking was interrupted. Nothing was sent automatically; your draft is kept.",
+  ],
 } as const satisfies Record<string, FieldWords>;

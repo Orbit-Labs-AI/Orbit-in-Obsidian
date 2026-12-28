@@ -5,11 +5,28 @@ let installed = false;
 const OBSIDIAN_STUB_SOURCE = `
 export class Component {
   _loaded = false;
+  _cleanups = [];
   load() { this._loaded = true; }
-  unload() { this._loaded = false; }
+  unload() {
+    if (!this._loaded) return;
+    this._loaded = false;
+    this.onunload();
+    for (const fn of this._cleanups.splice(0)) fn();
+  }
   onunload() {}
+  register(fn) { this._cleanups.push(fn); }
   addChild(child) { child.load?.(); return child; }
   removeChild(child) { child.unload?.(); return child; }
+}
+export class Notice {
+  static shown = [];
+  message;
+  timeout;
+  constructor(message, timeout) {
+    this.message = String(message);
+    this.timeout = timeout;
+    Notice.shown.push({ message: this.message, timeout });
+  }
 }
 export class Scope {
   parent;

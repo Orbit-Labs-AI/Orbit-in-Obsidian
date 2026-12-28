@@ -48,6 +48,8 @@ export interface Picked {
   readonly to: number;
 }
 
+export type SendingQuestion = "none" | "agreed" | "skipped";
+
 export interface Draft {
   readonly key: DraftKey;
   readonly text: string;
@@ -55,6 +57,7 @@ export interface Draft {
   readonly at: string;
   readonly base?: Base;
   readonly sending?: string;
+  readonly question?: SendingQuestion;
 }
 
 export interface Sending {
@@ -62,6 +65,7 @@ export interface Sending {
   readonly picks: readonly Picked[];
   readonly base: Base | undefined;
   readonly action: string;
+  readonly question: SendingQuestion;
 }
 
 export type Sent =
@@ -86,6 +90,7 @@ export interface ComposerOptions extends WritingOptions {
   readonly sendEmpty?: string;
   readonly more?: readonly FurtherAction[];
   readonly onCancel?: () => void;
+  readonly withoutAsking?: boolean;
 }
 
 export interface Composer extends Component {
@@ -94,6 +99,27 @@ export interface Composer extends Component {
   send(action?: string): Promise<void>;
   discard(): Promise<void>;
   changed(base: Base): void;
+}
+
+export interface Tick {
+  readonly line: number;
+  readonly words: string;
+  readonly checked: boolean;
+  readonly event: Event;
+}
+
+export type Ticked =
+  | { readonly done: true; readonly base?: Base; readonly text?: string }
+  | { readonly failed: string };
+
+export interface TextOptions extends WritingOptions {
+  readonly base: Base;
+  readonly onTick?: (tick: Tick) => Promise<Ticked | void>;
+}
+
+export interface ShowOptions extends Pick<FieldOptions, "shape" | "note"> {
+  readonly text: string;
+  readonly onTick?: (tick: Tick) => Promise<Ticked | void>;
 }
 
 export interface Text extends Component {
@@ -106,12 +132,8 @@ export interface Text extends Component {
 export interface Fields {
   field(host: FieldHost, parent: HTMLElement, options: FieldOptions): Field;
   composer(host: FieldHost, parent: HTMLElement, options: ComposerOptions): Composer;
-  text(host: FieldHost, parent: HTMLElement, options: WritingOptions & { readonly base: Base }): Text;
-  show(
-    host: FieldHost,
-    parent: HTMLElement,
-    options: Pick<FieldOptions, "shape" | "note"> & { readonly text: string },
-  ): Component;
+  text(host: FieldHost, parent: HTMLElement, options: TextOptions): Text;
+  show(host: FieldHost, parent: HTMLElement, options: ShowOptions): Component;
 }
 
 export interface Asking<T = unknown> {

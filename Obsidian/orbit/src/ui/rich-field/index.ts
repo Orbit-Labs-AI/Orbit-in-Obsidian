@@ -1,4 +1,24 @@
+export { createComposer, OrbitComposer } from "./composer.ts";
+export {
+  Writing,
+  Writings,
+  type ForgetOptions,
+  type Kept,
+  type Question,
+  type RestoredSending,
+  type UnheardEntry,
+} from "./drafts.ts";
 export { createField, noteOf, OrbitField, type Inner } from "./field.ts";
+export { bring, diffHunks, mergePicks, remapPicks, type TextHunk } from "./remap.ts";
+export {
+  errorWords,
+  quietly,
+  Writer,
+  type AskOutcome,
+  type BarRenderer,
+  type BarSpec,
+  type Shared,
+} from "./writer.ts";
 export {
   byOrbit,
   flattenOneLine,
@@ -56,7 +76,16 @@ export { addPicks, dropPicks, picked, picksOf, pickStands, repicked } from "./pi
 export { isInsideCodeFence, markdownParser, plainContinuesEnter, plainCore } from "./plain.ts";
 export { choose, literalAt, opened, openedAll, textCommands, Triggers, type Opened } from "./triggers.ts";
 export { detectLanguage, FIELD_WORDS, say, type FieldLanguage, type FieldWords } from "./words.ts";
-export type { ActionButton, BannerHost, ButtonHost, DraftStore, MergeThree } from "./ports.ts";
+export {
+  defaultFieldClock,
+  type ActionButton,
+  type BannerHost,
+  type ButtonHost,
+  type DraftStore,
+  type FieldClock,
+  type MergeThree,
+  type RenderPreview,
+} from "./ports.ts";
 export {
   declarations,
   type Asked,
@@ -75,9 +104,14 @@ export {
   type FurtherAction,
   type Picked,
   type Sending,
+  type SendingQuestion,
   type Sent,
   type Shape,
+  type ShowOptions,
   type Text,
+  type TextOptions,
+  type Tick,
+  type Ticked,
   type Trigger,
   type WritingOptions,
 } from "./types.ts";
