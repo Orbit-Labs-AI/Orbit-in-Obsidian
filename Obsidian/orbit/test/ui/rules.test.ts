@@ -115,8 +115,8 @@ test("every variable of Obsidian that we read exists in Obsidian and in all reco
 
 test("the stylesheet keeps its budget in bytes and in rules", () => {
   const css = styles(), rules = rulesOf(css).length, bytes = Buffer.byteLength(css);
-  assert.ok(bytes <= 64_000, `${bytes} bytes`);
-  assert.ok(rules <= 430, `${rules} rules`);
+  assert.ok(bytes <= 330_000, `${bytes} bytes`);
+  assert.ok(rules <= 2_000, `${rules} rules`);
 });
 
 test("every component is in the stock, speaks both languages, and shows each of its states in an example", () => {

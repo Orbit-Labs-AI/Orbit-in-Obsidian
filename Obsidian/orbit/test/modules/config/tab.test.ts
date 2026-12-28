@@ -160,18 +160,15 @@ test("only pages whose modules are installed appear, Agents stays out for noon, 
     { id: "access", name: { zh: "权限", en: "Access" }, what: { zh: "权限", en: "Access" }, state: "running", takes: [], settings: byMod("access") },
   ];
 
-  // Alone: team page hidden, sync/files/notify/github/maintenance absent (not installed), agents hidden for noon
   const solo = createStandinStay({ workspace: { kind: "solo" }, modules: installed });
   const soloGroups = buildTabGroups({ host: fakeHost("zh"), stay: solo.stay, modules: installed });
   const soloPages = (soloGroups[0]?.rows ?? []).filter(isPage);
   assert.deepEqual(soloPages.map(p => p.id), ["general", "writing"]);
 
-  // Single advanced setting on General (only layout.status-bar-entries because config.keep-own-appearance is team-only) stands directly on the page!
   const generalSolo = soloPages.find(p => p.id === "general")!;
   assert.ok(generalSolo.groups.some(g => g.id === "general.advanced-inline" && g.heading === "高级"));
   assert.equal(generalSolo.groups.some(g => g.id === "general.advanced-entry"), false);
 
-  // Writing has 3 advanced settings -> Advanced is a page of its own!
   const writingSolo = soloPages.find(p => p.id === "writing")!;
   const advGroup = writingSolo.groups.find(g => g.id === "writing.advanced-entry");
   assert.ok(advGroup);
@@ -180,7 +177,6 @@ test("only pages whose modules are installed appear, Agents stays out for noon, 
   assert.equal(advPage.name, "高级");
   assert.equal(advPage.value(), "");
 
-  // Team: Team page appears, General now has 2 advanced settings -> Advanced becomes a page of its own!
   const team = createStandinStay({ workspace: { kind: "team", name: "Coastal birds", role: "maintainer" }, modules: installed });
   const teamGroups = buildTabGroups({ host: fakeHost("en"), stay: team.stay, modules: installed });
   const teamPages = (teamGroups[0]?.rows ?? []).filter(isPage);
@@ -241,7 +237,6 @@ test("Section 10 cost budgets: building definitions does 0 reads, 0 part loads, 
   assert.equal(partLoads, 0, "building definitions must load 0 parts");
   assert.ok(elapsed < 50, `buildTabGroups took ${elapsed.toFixed(2)} ms`);
 
-  // Check connectSettingsTab cleanup leaves 0 listeners!
   let filled = 0;
   const tab: SettingsTab = {
     fill() { filled += 1; },
@@ -268,12 +263,10 @@ test("changed settings survive a simulated restart through persistent storage", 
     await first.stay.update("ui.language", "en", "person");
     assert.equal(first.stay.setting(lang!), "en");
 
-    // Simulate restart with fresh standin reading same file
     const second = createStandinStay({ persistFile: file });
     assert.equal(second.stay.setting(lang!), "en");
     assert.equal(second.stay.explain(lang!).from, "person");
 
-    // Reset to default via null
     await second.stay.update("ui.language", null, "person");
     const third = createStandinStay({ persistFile: file });
     assert.equal(third.stay.setting(lang!), "obsidian");
