@@ -1086,6 +1086,7 @@
 
 ### 流程与规范
 
+- **套件**：审阅过的 Git 钩子副本保护该克隆的每个工作树，合并检查还会逐次复查提交（dev.24）。
 - **套件**：建立 5 层自动化验证体系，新增确定性种子形式化状态机模型检测套件（`formal-*.test.mjs`）、对抗性边界场景套件（`corner-cases.test.mjs`）、10k 条记录的压力与性能门禁（`stress-perf.test.mjs`），以及 10 跳全链路隐藏 Obsidian E2E 旅程测试（`95-journey-team-full.mjs`）：离线测试 `3,905 / 3,905` 全部通过（365 个套件，`ORBIT_REQUIRE_DEV20=1`），`32 / 32` 发布策略测试通过，`10 / 10` `build.mjs --check` 通过（启用动态 `require` 静态门禁），952 个文件中注释为 `0`；真实 Obsidian 隐藏 E2E 测试发现的全部 8 类根因与 9 项精修 100% 通过（累计验证 `43 / 43` 个团队 E2E 场景，含 10 跳 `journey-team-full` `26/26`、`split-view` `81/81`、`board` `72/72`、`kit` `61/61`、`notify-senders` `15/15`、`board-tabs` `12/12`、`board-message-board` `30/30`、`comments-sidebar` `15/15`、`qa-visual`、`qa-bridge`，并重采 9/9 张 `新手指南` 截图）（dev.20）。
 - **套件**：Orbit in Obsidian 迁移到仓库 Orbit-Labs-AI/Orbit-in-Obsidian，历史和标签保持不变：版本在那里发布，一步安装程序从那里下载，文档写明新仓库及其分支，并链接到个人效率版所在分支上的指南（dev.19）。
 - **套件**：插件向页面属性模型添加键时，规则测试会失败，因此新增页面属性需要维护者批准（dev.17）。
