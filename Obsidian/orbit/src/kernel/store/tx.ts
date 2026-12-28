@@ -261,7 +261,10 @@ export class Tx {
     const current = viewed(table.revision(id));
     for (const key of covered) fields.add(key);
     if (judges || fields.has(GONE)) fields.add("$incomplete");
-    const changed = [...fields].filter(key => differs(expected[2], current[2], key));
+    const changed = [...fields].filter(field => {
+      const member = of.fields[field]?.merges === "persons" && !covered.has(field);
+      return differs(expected[2], current[2], member ? field + "/" + this.by.person : field);
+    });
     if (changed.length || (fields.has(GONE) && expected[3] !== current[3])) throw new Refusal("changed", "the record changed since it was shown", { in: of.id, id, fields: changed });
     return true;
   }
