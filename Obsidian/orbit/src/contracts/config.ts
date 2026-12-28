@@ -158,16 +158,21 @@ export interface Group {
   readonly parts?: readonly GroupPartRef[];
 }
 
+/** What the line below the name of a page speaks of, for what stands on it: settings and parts whose ID is one of `of` or begins with it. Without `of` it is always said. */
+export interface Topic extends Name {
+  readonly of?: readonly string[];
+}
+
 export interface Page {
   readonly id: PageId;
   readonly icon: string;
   readonly name: Name;
-  readonly what: Name;
+  readonly what: readonly Topic[];
   readonly when?: When;
   readonly module?: string;
   readonly tells?: string;
   readonly parts?: readonly string[];
-  readonly advanced?: Name;
+  readonly advanced?: readonly Topic[];
   readonly groups: readonly Group[];
 }
 

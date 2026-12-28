@@ -1,6 +1,6 @@
 import { switchModule } from "../../kernel/index.ts";
 import type { Finding, ModuleState, PageId, SettingsStay, SettingsTab } from "../../contracts/config.ts";
-import { Button, component, h, mount, s, SettingCause, SettingFind, SettingFound, SettingIntro, SettingItemRow, state, UnfoldingAction, type Child, type From, type Host, type Line, type State, type Words } from "../../ui/index.ts";
+import { asWritten, Button, component, h, mount, s, SettingCause, SettingFind, SettingFound, SettingIntro, SettingItemRow, state, UnfoldingAction, type Child, type From, type Host, type Line, type State, type Words } from "../../ui/index.ts";
 import { featureOf, finder, judge, levelOf, type Answer, type Hit, type Verdict } from "./finder.ts";
 import type { Reason, Trouble } from "./finds.ts";
 import { SettingRowView } from "./rows.ts";
@@ -29,7 +29,8 @@ export type Search = { readonly query: State<string>; focused: boolean; asked: s
 export const search = (): Search => ({ query: state(""), focused: false, asked: null });
 type Around = {
   readonly stay: SettingsStay; readonly tab: SettingsTab; readonly now: Search; readonly mod: string; env(): SettingEnv;
-  modules(): readonly ModuleState[]; pages(): ReadonlySet<string>; commands(): readonly Line[];
+  modules(): readonly ModuleState[]; /** The pages that are there, each with the line below its name. */
+  pages(): ReadonlyMap<string, string>; commands(): readonly Line[];
 };
 
 const Cause = component({
@@ -99,7 +100,7 @@ const Results = component({
   const go = (page: PageId, advanced = false, row?: string) => () => tab.open(advanced ? [page, `${page}.advanced`] : [page], row);
   const one = (hit: Exclude<Hit, { kind: "complaint" | "setting" }>): Child => {
     switch (hit.kind) {
-      case "page": return h(SettingFound, { key: "page:" + hit.of.id, where: toWords(hit.of.name), onOpen: go(hit.of.id), note: toWords(hit.of.what) });
+      case "page": return h(SettingFound, { key: "page:" + hit.of.id, where: toWords(hit.of.name), onOpen: go(hit.of.id), note: asWritten(around.pages().get(hit.of.id) ?? "") });
       case "feature": return h(SettingFound, { key: "feature:" + hit.of.id, where: toWords(hit.of.name), onOpen: go("features"), note: hit.of.state === "off" ? words.off : words.feature });
       case "command": return h(UnfoldingAction, { key: "command:" + hit.of.id, icon: hit.of.icon ?? "chevron-right", label: hit.of.label, words: "shown", onPress: from => { tab.close(); return hit.of.onPress(from); } });
       case "moved": {
