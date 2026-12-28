@@ -1,7 +1,7 @@
-import { commentRefusals, commentWindowDialog } from "../../contracts/comment.ts";
+import { commentRefusals, comments, commentWindowDialog, threads } from "../../contracts/comment.ts";
 import { ensureFile, fileRegister, type FileKey, type FileRegister } from "../../contracts/document.ts";
-import { fields } from "../../contracts/editor.ts";
-import { Refusal, type Context, type Draw, type Json, type Key, type Speaker, type Stay } from "../../kernel/index.ts";
+import { fields, triggers, type TriggerCode } from "../../contracts/editor.ts";
+import { Refusal, type Context, type Draw, type Json, type Key, type Speaker, type Stamp, type Stay } from "../../kernel/index.ts";
 import { screens, type Screens } from "../../ui/host.ts";
 import { state } from "../../ui/index.ts";
 import { createCommentModule, type TargetPrivacy } from "./index.ts";
@@ -42,6 +42,9 @@ export const wireCommentModule = (context: Context, caller: Speaker) => {
   let readySettled = false;
   let resolveReady: (() => void) | undefined;
   const registerTick = state(0);
+  let mentionTrigger: TriggerCode | undefined;
+  let triggerGeneration = 0;
+  const triggerTick = state(0);
 
   const markReady = () => {
     if (readySettled) return;
@@ -92,12 +95,39 @@ export const wireCommentModule = (context: Context, caller: Speaker) => {
     );
   });
 
+  const stopTriggers = context.items(triggers, items => {
+    const turn = ++triggerGeneration;
+    const item = items.find(one => one.data.opens === "@");
+    if (!item) {
+      mentionTrigger = undefined;
+      triggerTick.value += 1;
+      return;
+    }
+    if (item.code) {
+      mentionTrigger = item.code;
+      triggerTick.value += 1;
+      return;
+    }
+    void item.load().then(
+      code => {
+        if (turn === triggerGeneration && !context.signal.aborted) {
+          mentionTrigger = code;
+          triggerTick.value += 1;
+        }
+      },
+      () => {},
+    );
+  });
+
   context.defer(() => {
     generation += 1;
+    triggerGeneration += 1;
     stopRegister();
+    stopTriggers();
     stopWatch?.();
     stopWatch = undefined;
     register = undefined;
+    mentionTrigger = undefined;
     moduleStay = undefined;
     markReady();
   });
@@ -145,6 +175,36 @@ export const wireCommentModule = (context: Context, caller: Speaker) => {
     },
   });
 
+  const agentName = (wrote: Stamp): string | null => {
+    void triggerTick.value;
+    const id = wrote.by?.agent?.id;
+    if (!id || !mentionTrigger) return null;
+    const asking = { query: "", note: "", where: "short" as const, sends: false, inside: [] as readonly unknown[], signal: context.signal };
+    try {
+      const found = mentionTrigger.find(asking);
+      if (!Array.isArray(found)) return null;
+      for (const row of found as readonly Record<string, unknown>[]) {
+        const raw = mentionTrigger.value?.(row);
+        if (raw) {
+          try {
+            const parsed = JSON.parse(raw) as { readonly target?: { readonly to?: string; readonly agent?: string } };
+            if (parsed.target?.to === "agent" && parsed.target.agent === id) {
+              if (typeof row.name === "string" && row.name.trim()) return row.name.trim();
+              const label = mentionTrigger.text(row, asking)?.replace(/^@/, "").trim();
+              if (label) return label;
+            }
+          } catch {}
+        }
+      }
+    } catch {}
+    return null;
+  };
+
+  const trash = {
+    comments: () => [...context.deletedOf(comments)],
+    threads: () => [...context.deletedOf(threads)],
+  };
+
   const draw: Draw = (screen, stay) => {
     const ui = getScreens();
     const boundFields = context.use(fields);
@@ -153,6 +213,8 @@ export const wireCommentModule = (context: Context, caller: Speaker) => {
       fields: boundFields,
       about,
       same,
+      trash,
+      agentName,
     })(screen, stay);
   };
 
