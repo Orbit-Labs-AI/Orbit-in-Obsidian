@@ -301,14 +301,15 @@ export class Gate {
     run.reads.private ||= changes.some(c => this.#private(c.in, c.id));
     if (!run.reads.private) return;
     if (operation.does === "reach" || operation.does === "write" && key && !changes.length ||
-      changes.some(c => this.#find(c.in)?.place !== "device" && !this.#private(c.in, c.id))) throw privateRun();
+      changes.some(c => !this.#private(c.in, c.id))) throw privateRun();
   }
 
   #effects(caller: Caller, invoked: Map<Operation, unknown[]>, changes: readonly Change[], special: boolean, pressed: boolean, hasSeen: (name: string, key: string) => boolean): boolean {
     const personal = !caller.by.agent && (caller.via === "window" || caller.via === "note");
+    const outer = invoked.keys().next().value;
     let asks = false;
     const need = (op: Operation, input?: unknown, reversed = false) => {
-      allow(reversed ? this.#available(caller, op) : this.may(caller, op, input, changes));
+      allow(reversed ? this.#available(caller, op) : this.may(op === outer ? caller : { by: caller.by, via: caller.via }, op, input, changes));
       if (op.agent === "asks") asks = true;
       if (op.agent === "never" && !("legacy" in op) && !pressed) throw new Refusal("person-only", "a personal confirmation is required");
     };
@@ -598,7 +599,7 @@ export class Gate {
         if (!outer.with?.includes(used) || !doing || doing.look || used.does !== "write") throw new Refusal("failed", `${outer.id} must name an available write in "with"`);
         requirePlan(used, options);
         const given = freeze(used.input.check(value, ""));
-        allow(this.may(caller, used, given));
+        allow(this.may({ by, via }, used, given));
         if (used.shown) shown.push([used, given]);
         const inputs = invoked.get(used);
         if (inputs) inputs.push(given); else invoked.set(used, [given]);

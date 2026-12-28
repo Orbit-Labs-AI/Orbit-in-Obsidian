@@ -141,7 +141,6 @@ export class Orbit {
   readonly #follows: Follows;
   readonly #hears = new Map<Signal<any>, Set<(value: any, from: Caller) => void>>();
   readonly #callers = new WeakMap<Speaker, Caller>();
-  readonly #runs = new WeakMap<By, NonNullable<Caller["run"]>>();
   readonly #turns = new WeakMap<AbortSignal, Set<Caller>>();
   readonly #gifts = new Map<Point, Map<object, unknown>>();
   readonly #watching = new Map<Point, Set<() => void>>();
@@ -331,8 +330,6 @@ export class Orbit {
   #notify(): void { for (const tell of this.#states) this.work.frame(tell, tell); }
 
   #bind(owner: AbortSignal, turn: Caller): Caller {
-    const run = this.#runs.get(turn.by);
-    if (run && !turn.run) turn = { ...turn, run };
     const turns = slot(this.#turns, owner, () => new Set());
     turns.add(turn);
     turn.signal.addEventListener("abort", () => turns.delete(turn), { once: true });
@@ -357,7 +354,7 @@ export class Orbit {
       became: (operation, key) => this.#gate.became(caller, operation, effect ? JSON.stringify([effect, key]) : key),
       may: (operation, input) => this.#gate.may(caller, operation, input),
       call: (operation, input, options) => {
-        const from = options?.press ? caller : this.#drawing.has(signal) ? { ...caller, signal: AbortSignal.abort() } : this.#source(caller);
+        const from = options?.press ? caller : this.#drawing.has(signal) ? { ...caller, signal: AbortSignal.abort() } : via === "window" ? caller : this.#source(caller);
         if (!counts) return this.#gate.call(operation, input, from, options);
         const what = canonical([operation.id, input]), n = counts.get(what) ?? 0;
         counts.set(what, n + 1);
@@ -647,8 +644,6 @@ export class Orbit {
             if (!namedAuthor(by)) throw new Refusal("invalid", "a named agent is required");
             const lifetime = AbortSignal.any([signal, until, ...(parent.run ? [parent.run.signal] : [])]);
             const run = { signal: lifetime, bounds: [...parent.run?.bounds ?? [], bounds], reads: parent.run?.reads ?? { private: false } };
-            this.#runs.set(by, run);
-            lifetime.addEventListener("abort", () => { run.bounds.length = 0; }, { once: true });
             return this.#speaker({ by, via: "agent", signal: lifetime, run, hops: (parent.hops ?? 0) + 1, ...(parent.cause && { cause: parent.cause }) });
           },
         })) as T;
