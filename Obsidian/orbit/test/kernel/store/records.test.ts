@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { collection, patch, type AnyCollection, type Revision } from "../../../src/kernel/store/record.ts";
-import { byPerson, each, flag, key, maybe, named, one, text } from "../../../src/kernel/store/schema.ts";
+import { byPerson, each, flag, key, long, maybe, named, one, text } from "../../../src/kernel/store/schema.ts";
 import { Tx } from "../../../src/kernel/store/tx.ts";
 import { open, type Device } from "./adapter.ts";
 
@@ -74,6 +74,7 @@ test("only the revision that includes all current heads may settle a conflict, e
   assert.notEqual(earlier, row.$.revision);
   assert.ok(row.$.open.some(one => one.is === "other-value"));
   await assert.rejects(decide(a, tx => tx.change(article, id, { title: "third" })), { reason: "conflict" });
+  await assert.rejects(decide(a, tx => tx.change(article, id, { title: "third" }), article, earlier), { reason: "stale" });
   await assert.rejects(decide(a, tx => tx.resolve(article, id, "title", "third", earlier)), { reason: "stale" });
   assert.equal(await decide(a, tx => tx.change(article, id, { title: row.title })), undefined);
   await decide(a, tx => tx.resolve(article, id, "title", row.title, row.$.revision));
@@ -91,6 +92,29 @@ test("withdrawing a deletion does not withdraw another deletion or replace the o
   assert.equal(a.store.lookUp.fate(article, id), "deleted");
   await decide(a, tx => tx.restore(article, id));
   assert.equal(a.store.lookUp.get(article, id)!.$.made.by.person, "ann");
+});
+
+test("live updates name exactly the changed rows and long text stays out of the checkpoint", async () => {
+  const notes = collection({ id: "article.long", feature: "article.read", key: { key: key("note") }, fields: { body: long(2000) } });
+  const a = await open(1), stop = new AbortController();
+  await a.store.load(notes);
+  const seen: unknown[] = [];
+  a.store.live(notes, {}, (rows, act, change) => seen.push([rows.length, act?.op, change]), stop.signal);
+  await a.still();
+  await decide(a, tx => tx.create(notes, { body: "secret phrase" }, { key: id }), notes);
+  await a.still();
+  assert.equal((await a.store.archive.text(notes, id, "body")).text, "secret phrase");
+  await a.save();
+  assert.ok(![...a.local.data.values()].some(text => text.includes("secret phrase")));
+  await decide(a, tx => tx.change(notes, id, { body: "edited" }), notes);
+  await a.still();
+  await decide(a, tx => tx.delete(notes, id), notes);
+  await a.still();
+  stop.abort();
+  assert.deepEqual(seen, [[0, undefined, { all: true }],
+    [1, "article.write", { came: [id], went: [], changed: [] }],
+    [1, "article.write", { came: [], went: [], changed: [id] }],
+    [0, "article.write", { came: [], went: [id], changed: [] }]]);
 });
 
 test("device-only drafts survive restart, evict only older drafts and never reach a shared log", async () => {

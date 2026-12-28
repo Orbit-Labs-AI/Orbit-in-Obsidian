@@ -14,7 +14,7 @@ export class Tx {
   readonly by: By;
   readonly now: string;
   words = "";
-  readonly #expect = new Set<Revision>();
+  readonly #expect = new Map<string, Revision>();
   readonly #store: Store;
   #owned: (of: Collection<any>) => boolean;
   readonly #seed: string | undefined;
@@ -35,7 +35,13 @@ export class Tx {
   }
 
   say(words: string): void { this.#check(); if (words.length > 20_000) throw new Refusal("invalid", "the report is too long"); this.words = words; }
-  expect(revision: Revision): void { this.#check(); this.#expect.add(revision); }
+  expect(revision: Revision): void {
+    this.#check();
+    let parts: unknown;
+    try { parts = JSON.parse(revision); } catch { throw new Refusal("invalid", "a record revision was expected"); }
+    if (!Array.isArray(parts) || parts.length !== 3 || !parts.every(item => typeof item === "string")) throw new Refusal("invalid", "a record revision was expected");
+    this.#expect.set(parts[0] + "/" + parts[1], revision);
+  }
   fate<C extends AnyCollection>(of: C, key: KeyOf<C>) { return this.#store.lookUp.fate(of, key); }
   wrote<C extends AnyCollection>(of: C, key: KeyOf<C>, field: FieldOf<C>, member?: string) { return this.#store.lookUp.wrote(of, key, field, member); }
 
@@ -167,7 +173,8 @@ export class Tx {
     for (const { of, id, values, raw, gone } of this.#edits.values()) {
       const table = this.#store.table(of), row = table.rows.get(id);
       const set: Record<string, unknown> = Object.create(null), over: Record<string, ActId[]> = Object.create(null), off: string[] = [];
-      const revision = table.revision(id);
+      const expected = this.#expect.get(of.name + "/" + id);
+      if (expected && table.revision(id) !== expected) throw new Refusal("stale", "the record changed since it was shown");
       const write = (path: string, value: unknown, anyway = false, only?: ActId): void => {
         const field = path.split("/")[0]!, heads = row?.heads.get(path) ?? [];
         if (path === GONE) {
@@ -177,7 +184,7 @@ export class Tx {
         }
         if (!anyway && heads.length && same(heads[0]!.value, value) && !hidden(row!, heads[0]!.stamp.act) && !of.claims?.[field]) return;
         if (heads.length === 0 && value === null) return;
-        if (!anyway && of.kind && !of.quiet?.includes(field) && heads.length > 1 && !this.#expect.has(revision)) throw new Refusal("conflict", "review every value before replacing it");
+        if (!anyway && of.kind && !of.quiet?.includes(field) && heads.length > 1 && !expected) throw new Refusal("conflict", "review every value before replacing it");
         if (of.fields[field]?.merges === "persons" && path !== field + "/" + this.by.person) throw new Refusal("forbidden", "only the author changes this entry");
         if (only && heads.length > 1) off.push(path); else set[path] = value;
         if (heads.length) over[path] = only ? [only] : heads.map(head => head.stamp.act);

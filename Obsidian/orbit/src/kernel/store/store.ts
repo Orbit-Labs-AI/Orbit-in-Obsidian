@@ -1,6 +1,6 @@
 import { digest, LAST_N, parents, readLine, splitId, type Act, type ActId, type By, type Change } from "./act.ts";
 import type { Rec, Stamp } from "../declare.ts";
-import type { AnyCollection, Collection, Look } from "./record.ts";
+import type { Archive, Collection, Difference, Look } from "./record.ts";
 import { writeWhole, type Host } from "./host.ts";
 import { Log } from "./log.ts";
 import { Refusal } from "./schema.ts";
@@ -36,7 +36,7 @@ export async function memory(host: Host): Promise<Head | undefined> {
 
 class Live {
   readonly #query: Query<any>;
-  readonly #show: (rows: readonly any[], act?: Act) => void;
+  readonly #show: (rows: readonly any[], act: Act | undefined, change: Difference<string>) => void;
   #cause: Act | undefined;
   readonly #dirty = new Set<string>();
   readonly #byId = new Map<string, Rec<any>>();
@@ -44,7 +44,7 @@ class Live {
   #page: readonly Rec<any>[] | undefined;
   #table: Table | undefined;
   #reset = false;
-  constructor(query: Query<any>, show: (rows: readonly any[], act?: Act) => void) { this.#query = query; this.#show = show; }
+  constructor(query: Query<any>, show: (rows: readonly any[], act: Act | undefined, change: Difference<string>) => void) { this.#query = query; this.#show = show; }
 
   attach(table: Table | undefined): void { this.#table = table; this.#reset = true; }
   touch(id: string, act: Act): void { this.#dirty.add(id); this.#cause = act; }
@@ -76,7 +76,15 @@ class Live {
     const cause = this.#cause;
     this.#cause = undefined;
     if (this.#page?.length === page.length && page.every((row, i) => row === this.#page![i])) return;
-    return this.#show(this.#page = Object.freeze(page), cause);
+    let change: Difference<string> = { all: true };
+    if (this.#page) {
+      const was = new Map(this.#page.map(row => [row.id, row])), now = new Set(page.map(row => row.id));
+      const came = page.filter(row => !was.has(row.id)).map(row => row.id);
+      const went = [...was.keys()].filter(id => !now.has(id));
+      const changed = page.filter(row => was.has(row.id) && was.get(row.id) !== row).map(row => row.id);
+      if (came.length + went.length + changed.length <= 200) change = { came, went, changed };
+    }
+    return this.#show(this.#page = Object.freeze(page), cause, change);
   }
 }
 
@@ -94,6 +102,24 @@ export class Store {
       return fate !== "travelling" ? fate : table.missing(id).length ? "on-its-way" : "unknown";
     },
     wrote: (of, id, field, member) => this.table(of).heads(id, member === undefined ? field : field + "/" + member)[0]?.stamp ?? null,
+  };
+  readonly archive: Archive = {
+    text: async (of, id, field) => {
+      const table = this.table(of), heads = table.heads(id, field), revision = table.revision(id);
+      const all = await this.log.findAll(new Set(heads.map(h => h.stamp.act)));
+      const values = heads.map(head => {
+        const value = all.get(head.stamp.act)?.do.find(c => c.in === of.name && c.id === id)?.set[field];
+        if (value === undefined) throw new Refusal("on-its-way", "a text is not here yet");
+        return String(value ?? "");
+      });
+      const text = values[0] ?? "";
+      return { text, revision, clashes: heads.slice(1).flatMap((h, i) => values[i + 1] === text ? [] : [{ mine: text, theirs: values[i + 1]!, wrote: h.stamp }]) };
+    },
+    texts: async (of, ids, field) => {
+      const table = this.table(of), heads = ids.flatMap(id => table.heads(id, field).slice(0, 1).map(head => [id, head.stamp.act] as const));
+      const acts = await this.log.findAll(new Set(heads.map(([, act]) => act)));
+      return new Map(heads.map(([id, act]) => [id, String(acts.get(act)?.do.find(c => c.in === of.name && c.id === id)?.set[field] ?? "")]));
+    },
   };
   readonly keys = new Map<string, Receipt>();
   #seen = new Seen();
@@ -322,7 +348,7 @@ export class Store {
     });
   }
 
-  live<C extends Collection<any>>(of: C, query: Query<Rec<C>>, show: (rows: readonly Rec<C>[], act?: Act) => void, signal: AbortSignal): void {
+  live<C extends Collection<any>>(of: C, query: Query<Rec<C>>, show: (rows: readonly Rec<C>[], act: Act | undefined, change: Difference<string>) => void, signal: AbortSignal): void {
     if (signal.aborted) return;
     const live = new Live(query, show);
     const lives = this.#lives.get(of.name) ?? new Set();
