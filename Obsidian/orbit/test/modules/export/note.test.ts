@@ -516,6 +516,7 @@ describe("fromNote(tree, ways)", () => {
       "## Reusable",
       "Shared paragraph.",
       "",
+      "## Consumer",
       "![[#Reusable]]",
     ].join("\n");
 
