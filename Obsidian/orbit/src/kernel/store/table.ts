@@ -235,7 +235,7 @@ export class Table {
         found[field] = held.map(([, value]) => value);
       } else found[field] = Object.fromEntries(held);
     }
-    const about = { of: this.of.id, revision: this.revision(id), made: row.made ?? row.last, last: row.last, private: this.#order.personal.has(row.last.act), open };
+    const about = { of: this.of.id, revision: this.revision(id), made: row.made ?? row.last, last: row.last, private: this.#order.privateIds.has(id), open };
     return row.shown = freeze({ [Object.keys(this.of.key)[0]!]: id, ...found, $: about }) as Rec<any>;
   }
   #ids(): string[] {

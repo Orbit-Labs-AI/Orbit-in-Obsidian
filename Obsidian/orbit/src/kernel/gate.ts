@@ -357,7 +357,7 @@ export class Gate {
     this.outside();
     const found = this.#homes.get(operation.id);
     if (found?.operation !== operation) throw new Refusal("unknown", `there is no operation "${operation.id}"`);
-    if (operation.does === "reach" && this.#store.privateAct(caller.cause?.act)) throw new Refusal("private", {
+    if (operation.does === "reach" && this.#store.privateEvent(caller.cause)) throw new Refusal("private", {
       en: "A private event cannot send anything outside this device.", zh: "私密事件不能向这台设备以外发送内容。",
     });
     if ((caller.hops ?? 0) >= HOPS) throw new Refusal("loop", `${HOPS} automatic steps followed each other; the chain ends here`);
@@ -598,7 +598,7 @@ export class Gate {
     const deviceOnly = changes.length > 0 && changes.every(change => this.#find(change.in)?.place === "device");
     const act = await this.#store.commit({ by, via, op: undoing?.op ?? operation.id, do: changes, ...(undoing && { undoes: undoing.act }),
       ...(tx.words && { words: tx.words }), ...(key && sum && { req: key, sum, ...(!reaching && { out }) }), ...(because && { cause: because }), ...(skips && { skips }),
-      ...(caller.hops !== undefined ? { hops: caller.hops + 1 } : {}) }, signal, tx.private);
+      ...(caller.hops !== undefined ? { hops: caller.hops + 1 } : {}) }, signal, tx.private || this.#store.privateEvent(cause));
     if (operation === agree) {
       const id = (input as { question: string }).question;
       await this.#store.commit({ by, via, op: operation.id, do: [this.#store.table(questions).change(id, { [GONE]: true })] }, signal);

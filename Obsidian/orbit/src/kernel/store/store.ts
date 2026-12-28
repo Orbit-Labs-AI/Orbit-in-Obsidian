@@ -145,11 +145,12 @@ export class Store {
   #personalN = 0;
   #index = "";
   #indexed = 0;
-  readonly #privateIds = new Set<string>();
+  get #privateIds() { return this.#order.privateIds; }
   readonly #pendingIds = new Set<string>();
   readonly person: string;
   get privateFiles() { return this.log.privacy; }
   privateAct(id?: string): boolean { return !!id && this.#order.personal.has(id); }
+  privateEvent(act?: Act): boolean { return !!act && (this.privateAct(act.act) || act.do.some(c => this.privateRecord(c.id))); }
   privateRecord(id: string): boolean { return this.#privateIds.has(id) || this.#pendingIds.has(id); }
   visible(by: Act["by"], id: string): boolean { return by.person === this.person || !this.privateRecord(id); }
   #began = false;
@@ -366,9 +367,8 @@ export class Store {
     return held;
   }
   #restore(acts: Act[]): void {
-    const { personal } = this.#order;
-    this.#order = new Order();
-    this.#order.personal = personal;
+    const { personal, privateIds } = this.#order;
+    this.#order = Object.assign(new Order(), { personal, privateIds });
     this.#partial.clear();
     this.#since.clear();
     this.#missing.clear();

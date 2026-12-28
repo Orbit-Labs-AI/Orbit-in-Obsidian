@@ -79,6 +79,7 @@ export interface Ready { act: Act; past: boolean; twin: boolean }
 export class Order {
   seen = new Seen();
   personal = new Seen();
+  privateIds = new Set<string>();
   readonly skipped = new Set<ActId>();
   readonly waiting = new Map<ActId, Set<ActId>>();
   readonly blocked = new Map<ActId, [Act, boolean]>();

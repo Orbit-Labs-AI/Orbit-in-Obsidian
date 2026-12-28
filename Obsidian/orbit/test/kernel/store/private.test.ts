@@ -265,6 +265,24 @@ test("joining and a new writer keep the two chains independent", async () => {
   await again.orbit.close();
 });
 
+test("a colliding retry from another device must never turn a private conflict into a shared title", async () => {
+  const left = await start(), right = await start();
+  const made = await left.me.call(write, secret, { key: "independent draft" });
+  const shared = await right.me.call(write, common, { key: "independent draft" });
+  assert.equal(made.out, shared.out);
+  await right.me.call(rename, { id: shared.out, title: "Later public edit" });
+  for (const [name, body] of right.disk.data) left.disk.data.set(name, body);
+  await left.orbit.store.look();
+  const projected = () => JSON.stringify([...left.me.all(notes, "shared")]);
+  assert.ok(!projected().includes(secret.title));
+  assert.equal(left.me.get(notes, made.out)?.$.private, true);
+  await left.orbit.close();
+  const cold = await start({ disk: left.disk.fork() });
+  assert.ok(!JSON.stringify([...cold.me.all(notes, "shared")]).includes(secret.title));
+  await cold.orbit.close();
+  await right.orbit.close();
+});
+
 test("a team machine does not index a foreign private folder, including after a profile changes hands", async () => {
   const source = await start();
   const { out: id } = await source.me.call(write, secret, { key: "diagnosis" });
