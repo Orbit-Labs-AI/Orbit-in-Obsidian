@@ -91,7 +91,10 @@ test("a decision sees only the caller's parents but can still check all records 
   ]);
   hidden = await make("secret");
   await make("parent");
-  assert.deepEqual((await world.finish(orbit.as(helper, "agent").call(choose, {}))).out, ["parent"]);
+  const life = new AbortController(), dialog = orbit.stay(orbit.as(helper, "agent"), life.signal);
+  const call = dialog.call(choose, {}, { key: "parent" });
+  life.abort();
+  assert.deepEqual((await world.finish(call)).out, ["parent"]);
 });
 
 test("only the owner can enumerate trash and only for records the caller may see", async () => {

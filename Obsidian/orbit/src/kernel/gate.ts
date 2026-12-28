@@ -504,7 +504,7 @@ export class Gate {
         finally { outer = previous; }
       }, () => {
         const owner = this.#homes.get(outer.id)!.home;
-        return this.look(by, caller.signal, caller.observe, of => owner.owns(of));
+        return this.look(by, call.signal, caller.observe, of => owner.owns(of));
       });
     this.#expect(options.expect, tx, by);
     const revisions: readonly Revision[] = typeof options.expect === "string" ? [options.expect] : Array.isArray(options.expect) ? options.expect : [];
