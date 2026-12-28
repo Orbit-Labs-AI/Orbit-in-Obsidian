@@ -557,9 +557,32 @@ export function createNoteMarksExtension(runtime: NoteMarksRuntime): Extension {
     },
   );
 
+  const lookupClickByPos = (
+    view: EditorView,
+    event: MouseEvent,
+  ): NonNullable<ReturnType<typeof lookupClick>> | null => {
+    if (!runtime.isActive() || typeof view.posAtCoords !== "function") return null;
+    const info = noteInfoOf(view.state);
+    if (!info) return null;
+    const pos = view.posAtCoords({ x: event.clientX, y: event.clientY });
+    if (pos === null) return null;
+    const state = view.state.field(noteMarksField, false);
+    if (!state?.byOwner.size) return null;
+    for (const contributor of runtime.contributors()) {
+      if (!contributor.code.onClick) continue;
+      const list = state.byOwner.get(contributor.id);
+      if (!list) continue;
+      const tracked = list.find(item => pos >= item.from && pos <= item.to);
+      if (!tracked) continue;
+      const el = findMarkElement(view.dom, contributor.id, tracked.mark.id) ?? view.dom;
+      return { contributor, tracked, el, note: info.note, mode: info.mode };
+    }
+    return null;
+  };
+
   const domHandlers = EditorView.domEventHandlers({
     click(event, view) {
-      const found = lookupClick(view, event.target);
+      const found = lookupClick(view, event.target) ?? lookupClickByPos(view, event);
       if (!found?.contributor.code.onClick) return false;
       found.contributor.code.onClick(makeClickPayload(found, view, event));
       return false;

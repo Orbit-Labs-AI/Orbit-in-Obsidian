@@ -1245,6 +1245,28 @@ test(
     assert.equal(hovers.length, 2, "hovering same mark ID in second pane must fire onHover with second pane ID");
     assert.notEqual(hovers[0]?.pane, hovers[1]?.pane);
 
+    const posClicks: NoteMarkClick[] = [];
+    const ownerPos: ContributedNoteMarks = {
+      id: "mod.pos",
+      data: { order: 3 },
+      code: {
+        watch(h) {
+          h.set([{ id: "m-pos", from: 0, to: 5 }]);
+          return () => {};
+        },
+        onClick(click) {
+          posClicks.push(click);
+        },
+      },
+    };
+    active = [ownerA, ownerPos];
+    host.syncNoteMarks();
+    await flushMicrotasks();
+    (pane1.view as unknown as { posAtCoords: () => number }).posAtCoords = () => 2;
+    pane1.fireDom("click", new MiniEvent("click", { target: pane1.dom }));
+    assert.equal(posClicks.length, 1, "posAtCoords fallback delivers onClick when CM6 re-renders mark span between mousedown and mouseup");
+    assert.equal(posClicks[0]?.mark.id, "m-pos");
+
     pane1.switchNote("B.md", "Different note");
     assert.equal(pane1.collectDecorations().marks.length, 0, "note switch clears previous note marks immediately");
 

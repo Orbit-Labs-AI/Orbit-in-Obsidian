@@ -357,20 +357,41 @@ export async function runEditorNotesAppCheck() {
         await leaf.openFile(file, { state: { mode: "source", source: false } });
       }, NOTE_PATH);
     });
-    await popoutHand.until("note marks rendered inside popout window", () =>
-      Boolean(document.querySelector(".orbit-note-mark[data-orbit-mark-id='thread:comment-1']")),
-    );
+    await popoutHand.until("note marks rendered inside popout window", () => {
+      const mark = document.querySelector(".orbit-note-mark[data-orbit-mark-id='thread:comment-1']") as HTMLElement | null;
+      return Boolean(mark && mark.getBoundingClientRect().width > 0);
+    });
+    await new Promise(r => setTimeout(r, 150));
     const popoutMarkRect = await popoutHand.run(() => {
       const mark = document.querySelector(".orbit-note-mark[data-orbit-mark-id='thread:comment-1']") as HTMLElement;
       const r = mark.getBoundingClientRect();
-      return { x: r.left + r.width / 2, y: r.top + r.height / 2 };
+      return { x: r.left + r.width / 2, y: r.top + r.height / 2, width: r.width, height: r.height };
     });
+    assert.ok(popoutMarkRect.width > 0 && popoutMarkRect.height > 0);
     const clicksBeforePopout = await hand.run(() => (window as any).__orbitEditorNotesProbe.clicks.length);
     await popoutHand.click(popoutMarkRect.x, popoutMarkRect.y);
-    await hand.until("popout mark click delivered with distinct pane ID", (before: number) =>
-      ((window as any).__orbitEditorNotesProbe?.clicks?.length ?? 0) > before,
-      clicksBeforePopout,
-    );
+    try {
+      await hand.until(
+        "popout mark click delivered with distinct pane ID",
+        (before: number) => ((window as any).__orbitEditorNotesProbe?.clicks?.length ?? 0) > before,
+        clicksBeforePopout,
+      );
+    } catch (error) {
+      const pdiag = await popoutHand.run((x: number, y: number) => {
+        const hit = document.elementFromPoint(x, y) as HTMLElement | null;
+        return {
+          x,
+          y,
+          innerW: window.innerWidth,
+          innerH: window.innerHeight,
+          hitTag: hit?.tagName ?? null,
+          hitClass: hit?.className ?? null,
+          hitId: hit?.getAttribute?.("data-orbit-mark-id") ?? null,
+          markCount: document.querySelectorAll(".orbit-note-mark").length,
+        };
+      }, popoutMarkRect.x, popoutMarkRect.y);
+      throw new Error(`${error instanceof Error ? error.message : String(error)} | popoutDiag=${JSON.stringify(pdiag)}`);
+    }
     const popoutClick = await hand.run(() => {
       const c = (window as any).__orbitEditorNotesProbe.clicks.at(-1);
       return { id: c.mark.id, mode: c.mode, note: c.note, pane: c.pane };
