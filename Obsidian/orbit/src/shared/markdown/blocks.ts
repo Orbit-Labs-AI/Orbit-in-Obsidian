@@ -6,7 +6,6 @@ import type { Alignment } from "./tree.ts"
 const blank = /^[ \t]*$/
 const heading = /^ {0,3}(#{1,6})(?:[ \t]+|$)/
 const underline = /^(=+|-+)[ \t]*$/
-const rule = /^ {0,3}([-*_])(?:[ \t]*\1){2,}[ \t]*$/
 const quote = /^ {0,3}>[ \t]?/
 const callout = /^\s*\[!([^\]\s]+)\]([+-]?)[ \t]*/
 const item = /^( {0,3})([-*+]|\d{1,9}[.)])([ \t]+|$)/
@@ -32,14 +31,34 @@ function display(text: string): "formula" | "comment" | null {
   return text.includes(marker, start + 2) ? null : marker === "$$" ? "formula" : "comment"
 }
 
-function interrupts(text: string, context: "item" | "paragraph" | "quote"): boolean {
+function thematic(row: Line, work: Work) {
+  if (!/^ {0,3}([-*_])(?:[ \t]*\1){2}/.test(row.text)) return false
+  if (row.ruleFrom === undefined) {
+    let symbol = "",
+      i = row.text.length
+    while (i) {
+      work.steps++
+      const c = row.text[i - 1]!
+      if (c !== " " && c !== "\t") {
+        if (symbol && c !== symbol) break
+        symbol = c
+      }
+      i--
+    }
+    row.ruleFrom = row.from + i
+  }
+  return row.from >= row.ruleFrom
+}
+
+function interrupts(row: Line, context: "item" | "paragraph" | "quote", work: Work): boolean {
+  const text = row.text
   if (blank.test(text)) return true
   if (codeIndent.test(text)) return context === "quote"
   if (!/^ {0,3}[#>~`%$*+_\d<-]/.test(text)) return false
   if (quote.test(text)) return context !== "item"
   const bullet = item.exec(text)
   if (bullet && (context === "item" || bullet[2]!.length === 1 || Number.parseInt(bullet[2]!) === 1)) return true
-  return heading.test(text) || rule.test(text) || !!openingFence(text) || !!display(text) || htmlStart.test(text)
+  return heading.test(text) || thematic(row, work) || !!openingFence(text) || !!display(text) || htmlStart.test(text)
 }
 
 function indent(text: string, stop = Infinity, initial = 0) {
@@ -143,7 +162,7 @@ function quotation(input: Lines, start: number, jobs: Job[], work: Work) {
       markers++
       work.steps++
     }
-    if (markers < depth && interrupts(next.text, "quote")) {
+    if (markers < depth && interrupts(next, "quote", work)) {
       while (depth > markers) layers[--depth]!.last = last
       if (!depth) break
     }
@@ -187,7 +206,7 @@ function list(input: Lines, start: number, firstMarker: RegExpExecArray, jobs: J
   let i = start,
     last = start
   let match: RegExpExecArray | null = firstMarker
-  while (match && match[2]!.at(-1) === delimiter && !rule.test(input.at(i)!.text)) {
+  while (match && match[2]!.at(-1) === delimiter && !thematic(input.at(i)!, work)) {
     const head = input.at(i)!
     const marker = match[2]!
     const labelWidth = match[1]!.length + marker.length
@@ -195,19 +214,24 @@ function list(input: Lines, start: number, firstMarker: RegExpExecArray, jobs: J
     const width = labelWidth + (padding && padding <= 4 ? padding : 1)
     const body = cut(head, padding > 4 ? labelWidth + 1 : match[0].length)
     const box = checkbox.exec(body.text)
-    const rows = [box ? cut(body, box[0].length) : body]
+    const inherited = i === 0 && input instanceof Interior && input.lazyTail
+    const rows = inherited ? input.rows : []
+    rows[0] = box ? cut(body, box[0].length) : body
     let continuation: string | undefined
-    let j = i + 1
-    last = i
+    let lazy = true
+    let j = i + rows.length
+    last = j - 1
     for (let row; (row = input.at(j)); j++) {
       work.steps++
       if (blank.test(row.text)) {
+        lazy = false
         rows.push(cut(row, row.text.length))
         continue
       }
       const pad = indent(row.text, width)
-      if (pad.width < width && (last + 1 < j || interrupts(row.text, "item")) && !/^ {0,3}\d+[.)]\S/.test(row.text))
+      if (pad.width < width && (last + 1 < j || interrupts(row, "item", work)) && !/^ {0,3}\d+[.)]\S/.test(row.text))
         break
+      if (pad.width > 1) lazy = false
       if (pad.width >= width) continuation ??= row.text.slice(0, pad.count)
       rows.push(cut(row, pad.width < width ? 0 : pad.count))
       last = j
@@ -222,7 +246,9 @@ function list(input: Lines, start: number, firstMarker: RegExpExecArray, jobs: J
       work,
     )
     children.push(parent)
-    jobs.push({ input: new Interior(input.prefix + (continuation ?? " ".repeat(width)), rows), parent })
+    const inside = new Interior(input.prefix + (continuation ?? " ".repeat(width)), rows)
+    if (lazy && rows.length > 1) inside.lazyTail = parent
+    jobs.push({ input: inside, parent })
     i = j
     const row = input.at(i)
     match = row ? item.exec(row.text) : null
@@ -242,7 +268,7 @@ function note(input: Lines, start: number, match: RegExpExecArray, jobs: Job[], 
       rows.push(cut(row, row.text.length))
       continue
     }
-    if (pad.width < 4 && (last < i - 1 || footnote.test(row.text) || interrupts(row.text, "paragraph"))) break
+    if (pad.width < 4 && (last < i - 1 || footnote.test(row.text) || interrupts(row, "paragraph", work))) break
     rows.push(cut(row, pad.count))
     last = i
   }
@@ -287,7 +313,7 @@ function block(input: Lines, start: number, jobs: Job[], work: Work): Entry {
       start,
       work,
     )
-  if (rule.test(text)) return make("rule")
+  if (thematic(first, work)) return make("rule")
   if (quote.test(text)) return quotation(input, start, jobs, work)
   const marker = item.exec(text)
   if (marker) return list(input, start, marker, jobs, work)
@@ -391,7 +417,7 @@ function block(input: Lines, start: number, jobs: Job[], work: Work): Entry {
     if (align) return table(input, start, align, work)
   }
   let last = start
-  for (let next; (next = input.at(last + 1)) && !interrupts(next.text, "paragraph");) last++
+  for (let next; (next = input.at(last + 1)) && !interrupts(next, "paragraph", work);) last++
   return make("paragraph", last)
 }
 

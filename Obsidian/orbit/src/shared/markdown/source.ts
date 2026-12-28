@@ -12,10 +12,11 @@ export interface Line {
   from: number
   line: number
   text: string
+  ruleFrom?: number | undefined
 }
 
 export function cut(row: Line, width: number): Line {
-  return { from: row.from + width, line: row.line, text: row.text.slice(width) }
+  return { from: row.from + width, line: row.line, text: row.text.slice(width), ruleFrom: row.ruleFrom }
 }
 
 export function end(row: Line): number {
@@ -61,6 +62,7 @@ export class Input implements Lines {
 }
 
 export class Interior implements Lines {
+  lazyTail?: Entry
   prefix: string
   rows: Line[]
 
@@ -104,6 +106,8 @@ export class Entry implements Range {
     if (outerQuote) {
       this.quoteDepth = outerQuote.quoteDepth + 1
       this.skips = outerQuote.skips
+    } else if (input instanceof Interior && index === 0 && input.lazyTail?.endLine === last.line) {
+      this.skips = input.lazyTail.skips
     } else if (this.prefix && first.line !== last.line) {
       const skips: Span[] = []
       let previous = first

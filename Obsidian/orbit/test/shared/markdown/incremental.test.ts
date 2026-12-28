@@ -296,6 +296,8 @@ test("doubling hostile input bounds line, container and delimiter steps without 
     [500000, (k) => "a".repeat(k)],
     [5000, (k) => ">".repeat(k) + " - [ ] Ship ^ship\n- [ ] Outside"],
     [2000, (k) => "[](".repeat(k)],
+    [300, (k) => "- ".repeat(k) + "word" + " -".repeat(k)],
+    [110, (k) => "- ".repeat(k) + "body\n" + "lazy\n".repeat(k)],
     [160, (k) => ">".repeat(k) + " start\n" + "lazy\n".repeat(k) + ">".repeat(k) + " end"],
     [160, (k) => "[x](".repeat(k) + "bad address" + ")".repeat(k)],
     [1000, (k) => "- [ ] x\n".repeat(k)],
