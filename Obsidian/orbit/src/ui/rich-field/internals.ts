@@ -4,11 +4,15 @@ import {
   FuzzySuggestModal,
   Keymap,
   MarkdownPreviewRenderer,
+  MarkdownRenderChild,
   MarkdownRenderer,
+  MarkdownView,
   Notice,
   Platform,
   Scope,
   TFile,
+  editorInfoField,
+  editorLivePreviewField,
   htmlToMarkdown,
   parseLinktext,
   prepareFuzzySearch,
@@ -16,6 +20,8 @@ import {
   type App,
   type Editor,
   type Hotkey,
+  type MarkdownPostProcessor,
+  type MarkdownPostProcessorContext,
 } from "obsidian";
 
 export {
@@ -24,15 +30,21 @@ export {
   FuzzySuggestModal,
   Keymap,
   MarkdownPreviewRenderer,
+  MarkdownRenderChild,
   MarkdownRenderer,
+  MarkdownView,
   Notice,
   Platform,
   Scope,
   TFile,
+  editorInfoField,
+  editorLivePreviewField,
   htmlToMarkdown,
   parseLinktext,
   prepareFuzzySearch,
   setIcon,
+  type MarkdownPostProcessor,
+  type MarkdownPostProcessorContext,
 };
 import { Language } from "@codemirror/language";
 import type { ChangeSet, Extension } from "@codemirror/state";
@@ -103,8 +115,11 @@ interface Embed extends Component {
 export interface SuggestList {
   readonly suggestEl?: HTMLElement;
   readonly suggestions?: {
-    readonly values?: readonly unknown[];
-    readonly selectedItem?: number;
+    values?: unknown[];
+    selectedItem?: number;
+    containerEl?: HTMLElement;
+    setSuggestions?(values: unknown[]): void;
+    setSelectedItem?(index: number, event?: Event | boolean): void;
   };
 }
 

@@ -27,7 +27,7 @@ export function agentsFor(agents: readonly AgentRow[], query: string): readonly 
   return index.search(query).flatMap(({ entry }) => entry.data && goesOn(entry.name, query) ? [entry.data] : []);
 }
 
-export function listOf({ host, notes, agents, names, fileOf }: Known): Pick<TriggerCode<Row>, "notAfter" | "find" | "show" | "into" | "text" | "value"> {
+export function listOf({ host, notes, agents, names, fileOf }: Known): Pick<TriggerCode<Row>, "notAfter" | "show" | "into" | "text" | "value"> & { find(asking: TriggerAsking<Row>): readonly Row[] | Promise<readonly Row[]> } {
   const say = (text: Words): string => text[host.language.value === "zh" ? 0 : 1];
   const says = (text: Words): readonly SaysRow[] => [{ is: "says", says: text }];
   const within = (note: NoteRow, query: string): readonly Row[] | Promise<readonly Row[]> => {

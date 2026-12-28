@@ -45,7 +45,7 @@ class Window extends Bench {
     await this.pass();
     return await found!;
   }
-  async rowsFor(query = ""): Promise<readonly Row[]> { return await this.list.find({ query, note: "", where: "short", sends: true, inside: [], signal: new AbortController().signal }); }
+  async rowsFor(query = ""): Promise<readonly Row[]> { return await this.list.find({ query, note: "", where: "short", sends: true, inside: [], signal: new AbortController().signal }) as readonly Row[]; }
   get asks(): Asks { return { asker: this.asker, fileOf: async () => NOTE as Key<"file">, press: (): Gesture | undefined => this.presses ? this.orbit.press() : undefined, now: () => this.world.now }; }
   async pick(text: string, from = 0): Promise<PickedItem> {
     const [row] = await this.rowsFor();
