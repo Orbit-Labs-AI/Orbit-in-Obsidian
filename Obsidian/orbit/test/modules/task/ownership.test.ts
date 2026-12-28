@@ -87,3 +87,48 @@ test("solo explanations do not mention team roles or another person", async () =
     await device.close();
   }
 });
+
+test("the solo owner can return and accept work submitted on the other device, even with different local IDs", async () => {
+  const world = new World(), hub = new Hub(world);
+  const mac = new Device(world, [project, module], "local:mac");
+  const phone = new Device(world, [project, module], "local:phone");
+  const a = await mac.open(), b = await phone.open();
+  await world.finish(b.part("task").start());
+  const key = (await world.finish(a.me.call(createTask, { title: "Review the guide" }))).out.tasks[0]!;
+  const input = { tasks: [key] };
+  await world.finish(a.me.call(submitTask, input));
+  for (const device of [mac, phone]) await world.finish(hub.meet(device, "sync"));
+  const seen = (await world.finish(b.me.call(getTask, { task: key }))).out;
+  assert.equal(seen.step, "accept");
+  await world.finish(b.me.call(updateTask, { ...input, status: "in-progress" }, { expect: seen.revision }));
+  assert.equal(b.me.get(tasks, key)?.status, "in-progress");
+  await world.finish(b.me.call(submitTask, input));
+  for (const device of [phone, mac]) await world.finish(hub.meet(device, "sync"));
+  await world.finish(a.me.call(finishTask, input, { expect: a.me.get(tasks, key)!.$.revision, press: a.press() }));
+  assert.equal(a.me.get(tasks, key)?.accepted, true);
+  await mac.close();
+  await phone.close();
+});
+
+test("the submitting agent follows the writer identity of me, never a matching raw spelling in a team", async () => {
+  for (const team of [true, false]) {
+    const world = new World(), hub = new Hub(world);
+    const Local = team ? Team : Device;
+    const mac = new Local(world, [project, module], "me");
+    const phone = new Local(world, [project, module], team ? "me" : "local:phone");
+    const a = await mac.open(), b = await phone.open();
+    await world.finish(b.part("task").start());
+    const key = (await world.finish(a.me.call(createTask, { title: "Print" }))).out.tasks[0]!;
+    const author = a.as({ person: mac.person, agent: { id: "alpha" } }, "agent");
+    await world.finish(author.call(submitTask, { tasks: [key] }, { expect: a.me.get(tasks, key)!.$.revision }));
+    for (const device of [mac, phone]) await world.finish(hub.meet(device, "sync"));
+    const caller = b.as({ person: phone.person, agent: { id: "alpha" } }, "agent");
+    const { out } = await world.finish(caller.call(getTask, { task: key }));
+    assert.equal(out.step, team ? null : "send-back");
+    const withdraw = () => world.finish(caller.call(updateTask, { tasks: [key], status: "todo" }, { expect: out.revision }));
+    if (team) await assert.rejects(withdraw(), only("not-allowed"));
+    else await withdraw();
+    await mac.close();
+    await phone.close();
+  }
+});
