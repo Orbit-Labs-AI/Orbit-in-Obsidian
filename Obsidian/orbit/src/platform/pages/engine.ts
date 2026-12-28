@@ -21,7 +21,7 @@ export interface ManagedPane {
 export interface LooseWords {
   readonly base: string;
   readonly text: string;
-  saved?(): void;
+  saved?(whole: string): void;
 }
 
 export interface PagesHostAdapter {
@@ -437,7 +437,7 @@ export class PagesEngine {
     const panes = this.#adapter.panesOf(page.path);
     page.base = panes.length ? raw : undefined;
     page.closing = [];
-    for (const words of plan.loose) words.saved?.();
+    for (const words of plan.loose) words.saved?.(plan.text);
     for (const item of panes) item.markSaved?.(raw, plan.text);
     this.#rest.markSaved(page.path, plan.text);
     const lasting = new Set([...clashKeys(plan.clashes).keys(), ...page.settled]);
@@ -489,7 +489,7 @@ export class PagesEngine {
       page.base = disk;
       page.closing = [];
       for (const key of clashKeys(plan.clashes).keys()) page.settled.add(key);
-      for (const words of plan.loose) words.saved?.();
+      for (const words of plan.loose) words.saved?.(plan.text);
       for (const item of panes) item.markSaved?.(disk, plain(disk));
     }
     if (plan.text !== told) this.#rest.schedule(page.path, plan.text, origin, plan.text === plain(disk), told);

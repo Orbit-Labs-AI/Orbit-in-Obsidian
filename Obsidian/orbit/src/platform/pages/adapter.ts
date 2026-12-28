@@ -46,6 +46,8 @@ interface InternalMarkdownView extends Saves {
 
 interface Card extends Saves {
   data: string;
+  before?: string;
+  after?: string;
   text?: string;
   subpath?: string;
   editMode?: { cm?: Editor } | null;
@@ -96,12 +98,16 @@ function isPageMarkdownView(view: unknown, markdownViewClass?: abstract new (...
     && maybe.getViewType?.() === "markdown";
 }
 
+function isEditorIn(owner: Saves, cm: unknown): cm is Editor {
+  const candidate = cm as Partial<EditorView> | null | undefined;
+  return typeof candidate?.dispatch === "function" && typeof candidate.state?.doc?.toString === "function"
+    && owner.containerEl?.isConnected !== false;
+}
+
 function isPageEditorOf(owner: Saves, cm: unknown): cm is Editor {
-  if (!cm || typeof cm !== "object") return false;
-  const candidate = cm as Partial<EditorView>;
-  if (typeof candidate.dispatch !== "function" || typeof candidate.state?.doc?.toString !== "function") return false;
+  if (!isEditorIn(owner, cm)) return false;
   const { containerEl } = owner;
-  if (containerEl && containerEl.isConnected === false) return false;
+  const candidate = cm as Partial<EditorView>;
   const dom = candidate.contentDOM ?? candidate.dom;
   return !dom || (!isInsideDialog(dom) && (typeof containerEl?.contains !== "function" || containerEl.contains(dom)));
 }
@@ -114,6 +120,22 @@ function shownIn(view: InternalMarkdownView): string {
 function saveLater(owner: Saves): void {
   owner.dirty = true;
   owner.requestSave?.();
+}
+
+function bringAround(card: Card, was: string, whole: string): boolean {
+  const from = card.before?.length ?? 0;
+  const tail = card.after?.length ?? 0;
+  const to = was.length - tail;
+  const changes = minimalChanges(was, whole);
+  if (!changes.every(change => change.to <= from || change.from >= to)) return false;
+  const shift = changes.reduce((sum, change) => change.to <= from ? sum + change.insert.length - (change.to - change.from) : sum, 0);
+  const shown = card.data.slice(from, card.data.length - tail);
+  card.before = whole.slice(0, from + shift);
+  card.after = whole.slice(to + shift);
+  card.data = card.before + shown + card.after;
+  card.lastSavedData = whole;
+  card.dirty = card.data !== whole;
+  return true;
 }
 
 function changeEditor(cm: Editor, nextText: string, options: { readonly addToHistory: boolean; readonly userEvent: string }): void {
@@ -165,7 +187,7 @@ export function createObsidianPages(options: {
     && typeof owner.lastSavedData === "string" && !leaving.has(owner);
   const editorOfCard = (card: Card): Editor | undefined => {
     const cm = card.editMode?.cm;
-    return !card.subpath && isPageEditorOf(card, cm) ? cm : undefined;
+    return !card.subpath && isEditorIn(card, cm) && !isInsideDialog(card.containerEl) ? cm : undefined;
   };
 
   const collectOpen = (cleanPath: string): { readonly owner: InternalMarkdownView | Card; readonly cm: Editor }[] => {
@@ -241,7 +263,8 @@ export function createObsidianPages(options: {
     const text = plain(card.data);
     const base = plain(card.lastSavedData ?? "");
     if (text === base) return [];
-    return { base, text, saved: () => {
+    return { base, text, saved: whole => {
+      if (bringAround(card, text, whole)) return;
       card.lastSavedData = text;
       card.dirty = plain(card.data) !== text;
     } };
@@ -292,9 +315,10 @@ export function createObsidianPages(options: {
     pending: PendingTrustedInput | undefined,
     transactions: readonly Transaction[],
     inserted: string,
-    deleted: number,
+    removed: string,
   ): boolean => {
     if (!pending || pending.event.defaultPrevented) return false;
+    const deleted = removed.length;
     const ownerDoc = view.contentDOM?.ownerDocument;
     const focused = view.hasFocus || Boolean(
       ownerDoc && (ownerDoc.activeElement === view.contentDOM || view.contentDOM.contains(ownerDoc.activeElement)),
@@ -313,8 +337,7 @@ export function createObsidianPages(options: {
         && (pending.data ? pending.data.includes(inserted) : deleted > 0 && inserted === "");
     }
     if (pending.kind === "newline") {
-      return docChanging.every(tr => tr.isUserEvent("input.type") || tr.isUserEvent("input"))
-        && deleted === 0 && LINE_BREAK.test(inserted);
+      return LINE_BREAK.test(removed ? "\n" + removed : inserted) && (!removed || !inserted);
     }
     if (pending.kind === "delete") {
       return docChanging.every(tr => (tr.isUserEvent("delete") || tr.isUserEvent("input.type")) && !tr.isUserEvent("delete.cut"))
@@ -346,12 +369,16 @@ export function createObsidianPages(options: {
       return;
     }
     let inserted = "";
-    let deleted = 0;
+    let removed = "";
     update.changes.iterChanges((fromA, toA, _fromB, _toB, text) => {
-      deleted += toA - fromA;
+      removed += update.startState.sliceDoc(fromA, toA);
       inserted += text.toString();
     });
-    const isTyped = classifyTrusted(view, pending, update.transactions, inserted, deleted);
+    while (removed && inserted && removed[0] === inserted[0]) {
+      removed = removed.slice(1);
+      inserted = inserted.slice(1);
+    }
+    const isTyped = classifyTrusted(view, pending, update.transactions, inserted, removed);
     if (!isTyped && !view.hasFocus && engine.isMirroredText(path, view, docText)) {
       engine.onPaneMirrored(view, docText);
       return;
@@ -436,10 +463,10 @@ export function createObsidianPages(options: {
     const [file, data, before] = args as [TFile | undefined, string, string];
     if (!isVaultFile(file) || !isMarkdownPath(file.path) || typeof data !== "string" || typeof before !== "string") return await native.apply(owner, args);
     owner.lastSavedData = before;
-    const isHere = () => owner.file === file && shows(owner, normalizeVaultPath(file.path)) && (!("editMode" in owner) || cards.has(owner as Card));
     const modify = async () => {
-      if (isHere()) {
-        if (!await engine.saveOpen(file.path)) saveLater(owner);
+      const isCard = cards.has(owner as Card);
+      if (isCard || (owner.file === file && shows(owner, normalizeVaultPath(file.path)))) {
+        if (!await (isCard ? engine.onPaneClosing(file.path, plain(data), before) : engine.saveOpen(file.path))) saveLater(owner);
         return;
       }
       let base = before;
@@ -500,6 +527,11 @@ export function createObsidianPages(options: {
     if (!guarded.has(cardProto)) {
       guarded.add(cardProto);
       wrap<Card>(cardProto, "writeData", saveThroughPages(owner => plain((owner as Card).data)));
+      wrap<Card>(cardProto, "loadFileInternal", (card, native, args) => {
+        const [raw] = args;
+        const isAround = card.subpath && card.editMode && !card.dirty && typeof card.lastSavedData === "string" && typeof raw === "string";
+        return isAround && bringAround(card, plain(card.data), plain(raw)) ? undefined : native.apply(card, args);
+      });
     }
     cards.add(card);
     card.register?.(() => {

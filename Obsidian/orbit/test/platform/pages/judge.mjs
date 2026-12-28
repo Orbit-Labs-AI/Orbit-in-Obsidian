@@ -19,6 +19,7 @@ async function start() {
     const { plugins, vault } = window.app;
     if (!native) await plugins.enablePlugin("orbit");
     const plugin = plugins.plugins.orbit;
+    if (!native) await plugin.ready;
     const J = window.J = { events: [], plugin, slow: 0, stop: null };
     if (!native) {
       const { bridge } = plugin.services;

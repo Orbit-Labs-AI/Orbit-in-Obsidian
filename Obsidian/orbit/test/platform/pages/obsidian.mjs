@@ -10,6 +10,7 @@ async function enableOrbit(host) {
     const { plugins } = window.app;
     await plugins.enablePlugin("orbit");
     const plugin = plugins.plugins.orbit;
+    await plugin?.ready;
     if (!plugin?.running || !plugin?.services || !plugin?.pages) {
       throw new Error("Orbit pages failed to start: " + document.querySelector(".notice")?.textContent);
     }

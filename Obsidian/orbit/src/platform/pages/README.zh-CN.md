@@ -1,26 +1,40 @@
-# 写入笔记的唯一入口（`Pages`）
+# 写入笔记（`Pages`）
 
 [English](README.md) | 简体中文
 
 > [!CAUTION]
-> 本文档由智能体编写，尚待人工审阅。
+> 本开发指南由智能体撰写，尚待人工审阅。
 
-`Pages`（服务 ID `host.pages`，仅限 `docmodel` 使用）是 Orbit 写入用户笔记的唯一入口。无论笔记未打开、在单个编辑器打开，还是在多个窗口中打开，所有写入都按规范化路径串行通过 `Pages.turn`，确保从读取到写入之间没有任何改动悄悄插入。
+`Pages`（`host.pages`，仅供 `docmodel` 使用）是 Orbit 写入用户笔记的唯一入口。对同一篇笔记的操作依次执行，中途改名也是如此。
 
-## 契约与保证
+## 保证
 
-- **未打开的笔记（`Vault.process`）**：`turn` 读取文件、执行 `work`，在真正写入前再次检查 `signal.aborted`，并在一次原子 `Vault.process` 中比较并替换；若期间磁盘内容变化，则保持磁盘不动并以最新文本重新调用 `work`。
+- **未打开的笔记**：读取后交给 `work`，再用一步（`Vault.process`）替换。如果文件在此期间变了，就用新文本重新运行 `work`。
 - **已打开的笔记**：
-  1. 若任意打开该笔记的编辑器正在进行输入法组合（IME，如中文拼音），`turn` 会等待组合结束后再执行，在 `compositionend` 时立即唤醒，或在 `signal` 取消时立即返回 `null`。
-  2. 执行 `work` 前，宿主先将自上次已知磁盘基线 `diskBase` 以来的磁盘改动通过 `joinPages`（`join.ts`）合入所有打开的编辑器；若无法无冲突合并，则 `turn` 直接返回 `null`，编辑器与磁盘均保持原样。
-  3. `now.raw` 反映编辑器中尚未保存的文本，并保留原文件的 BOM 与换行符风格（包括未触及行的混合换行）。由 `Pages` 应用的改动通过最小 CodeMirror 事务并附带 `Transaction.addToHistory.of(false)` 派发，不破坏光标位置与用户撤销栈；若 `docmodel` 已在 `work` 内自行向 `now.panes` 派发，`Pages` 不会重复派发；若同页其他编辑器拒绝更新或写入前 `signal` 已取消，`Pages` 会回滚自身派发过的编辑器改动。
-  4. 仅当 `signal` 未取消且磁盘字节仍与本轮开始时读到的一致时，才原子替换磁盘文件；若期间磁盘在打开状态下发生变化，则保持磁盘不动、调用 `then(false)`，且已知基线 `diskBase` 维持旧值。
-  5. 之后的每次保存（`MarkdownView.prototype.writeData`）以及关闭标签页（`onClose` 或切换文件）都会再次比对 `diskBase`，将期间到达的磁盘改动合并而非覆盖，并在最后一个标签页干净关闭后清除 `diskBase`。
-- **多窗口编辑器列表（`panes(path)`）**：返回所有窗口中正在展示 `path` 的已连接 `MarkdownView` CodeMirror 编辑器（最近聚焦者排在最前），绝不包含弹窗或对话框中的文本输入框（即使其背后关联了真实笔记文件），并识别跨窗口编辑器镜像同步而不丢失 `typed` 来源。
-- **静置变更信号（`host.pageChanged`）**：每次文本变动在静置后仅触发一次，携带 `before`、`after`、`saved` 与诚实的 `origin`；凡混入粘贴或外部插件写入的改动或未保存修订，绝不会标记为 `typed`。
+  1. 有人正在组字（例如中文输入）时，`turn` 会等待。
+  2. 文件的改动先合并到所有编辑器。如果与未保存的文字冲突，`turn` 返回 `null`，什么也不改。
+  3. `now.raw` 包含未保存的文字，并沿用文件的字节顺序标记和换行方式。改动以小事务写入编辑器，不进入用户的撤销历史。
+  4. 只有文件仍与本轮开始时一致，才会被替换。否则文件保持原样，改动留在编辑器中，并运行 `then(false)`。
+  5. 如果本轮被取消、写入失败或 `work` 抛出错误，只收回 Orbit 自己的改动，用户在此期间输入的内容会保留。
+- **保存和关闭不会因冲突而拒绝。** 用户的文字连同所有能合并的行一起保存。在此之前，冲突段落的另一个版本会作为一条记录保存在这台设备上，格式与 dev.23 的冲突记录相同。笔记打开期间只提示一次。操作 `pages.both-versions` 可显示两个版本；以后的 `conflict` 模块读取同样的记录。
+- **什么算已打开**：所有窗口中该笔记的每个编辑器，以及白板中显示整篇笔记的卡片。只显示一个小节的卡片没有整页编辑器，因此不在 `panes(path)` 中，但其中未保存的文字同样会合并。对话框中的输入框从不计入。
+- **什么算已消失**：只有文件确实不存在。其他读取失败会让本轮报错，并保留已知内容。
+- **`host.pageChanged`** 在文字静止后发出。编辑器收到 Orbit 的文字时，就按 Orbit 的改动通知，文件写入后再标记为已保存。`typed` 从不包含来自 Orbit、粘贴、其他插件或磁盘的字符。`carrier` 来自文件服务的跟踪器。
 
-## 合并接缝与借用的 Obsidian 内部接口
+## 文件分工
 
-- **三路合并接缝**：`join.ts` 中的 `joinPages(path, base, ours, theirs)` 封装了既有行/词/属性三路合并的纯 TypeScript 轻量实现（无 Node 依赖，手机端可用）；支持通过 `JoinFn` 注入，待 `src/shared/merge` 合入后一行即可切换。
-- **借用的内部接口**：`adapter.ts` 通过 `probePageInternals` 探测 `MarkdownView.prototype.{writeData, loadFileInternal, onClose}`，缺失时平滑降级，并在 `dispose()` 时完整还原所有原型方法。
-- **测试替身**：`test/kit/pages/index.ts`（`MemoryPages`、`MemoryPane`）基于真实 `@codemirror/state`，提供撤销/重做栈、输入法组合态、多窗口、对话框输入框、确定性 `Clock` 以及磁盘竞态/故障钩子。
+| 文件 | 内容 |
+| --- | --- |
+| `engine.ts` | 每篇笔记一个状态；处理写入、保存和外部改动 |
+| `join.ts` | 按行、词和属性合并，并给出每处冲突的位置；新合并库的接入点 |
+| `clash.ts` | 冲突记录、存储方式和查看操作 |
+| `rest.ts` | 来源如实的 `pageChanged` |
+| `adapter.ts` | 来自 Obsidian 的事实，以及受保护的方法 |
+
+冲突记录存放在设备存储的 `private/conflicts/<id>.json` 下，从不写入仓库，因为段落可能来自未共享的页面。`ClashStore` 是接口，以后由 `store.privateFiles` 接替其实现。
+
+适配器保护 `MarkdownView` 的 `save`、`writeData` 和 `loadFileInternal`，嵌入笔记的 `writeData` 和 `loadFileInternal`，以及 `app.embedRegistry` 中创建嵌入笔记的函数。`close()` 会完成正在进行的保存，并恢复所有方法。
+
+## 测试
+
+`test/kit/pages` 在测试中代替 Obsidian。它与适配器一样只交出事实：读取失败或没有找到文件，由引擎判断含义。在隔离的 Obsidian 中，请在桌面端和手机模拟下运行 `test/platform/pages` 中的 `obsidian.mjs`、`judge.mjs` 和 `clashes.mjs`；后两个支持 `--phone` 和 `--only=<用例>`。

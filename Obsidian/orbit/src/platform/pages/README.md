@@ -5,22 +5,36 @@ English | [简体中文](README.zh-CN.md)
 > [!CAUTION]
 > This developer guide was written by an agent and awaits human review.
 
-`Pages` (`host.pages`, restricted to `docmodel`) is the single door through which Orbit writes into a person's notes. Every open or closed write goes through `Pages.turn`, serialized per normalized vault path, so nothing slips in between reading a note and replacing it.
+`Pages` (`host.pages`, only for `docmodel`) is the one door through which Orbit writes into a person's notes. All work on one note runs one after the other, also when the note gets another name meanwhile.
 
-## Contract and guarantees
+## What it promises
 
-- **Closed notes (`Vault.process`)**: `turn` reads the file, runs `work`, checks `signal.aborted` immediately before writing, and compares-and-replaces in one atomic `Vault.process` step. If disk bytes changed meanwhile, disk stays untouched and `work` runs again with the fresh text.
-- **Open notes**:
-  1. `turn` waits while any open pane of the note is composing (IME input such as Chinese Pinyin), waking immediately on `compositionend` or returning `null` cleanly when `signal` aborts.
-  2. Before `work` runs, any disk change since the note's last known `diskBase` is joined into all open panes via `joinPages` (`join.ts`); if panes and disk cannot be joined cleanly, `turn` returns `null` without modifying disk or panes.
-  3. `now.raw` carries the unsaved editor text encoded in the file's exact BOM and line-ending style (preserving untouched mixed endings). Changes applied by `Pages` use minimal CodeMirror transactions with `Transaction.addToHistory.of(false)` so cursor position and the person's undo stack stay intact; if `docmodel` already dispatched into `now.panes` inside `work`, `Pages` skips duplicate dispatch, and if a sibling pane refuses or `signal` aborts before writing, `Pages` rolls back its own pane edits.
-  4. The file is replaced atomically only if `signal` is not aborted and disk bytes still match what was read at turn start. If disk changed meanwhile, disk stays untouched, `then(false)` runs, and `diskBase` remains at the previous base.
-  5. Every later save (`MarkdownView.prototype.writeData`) and pane close (`onClose` / switching files) compares disk against `diskBase` and joins intervening changes instead of overwriting them, clearing `diskBase` once the last pane closes cleanly.
-- **Multi-window panes (`panes(path)`)**: returns all connected `MarkdownView` CodeMirror editors showing `path` across every window (most recently focused first), excludes dialog/modal text fields even when mounted with a note behind them, and recognizes cross-window editor mirrors without losing `typed` origin.
-- **Rested notifications (`host.pageChanged`)**: emits once per logical change after the text rests, with `before`, `after`, `saved`, and an honest `origin`. A burst or unsaved revision that mixes pasted or plugin-inserted text with typed characters is never marked `typed`.
+- **A closed note** is read, given to `work` and replaced in one step (`Vault.process`). If the file changed in between, `work` runs again with the new text.
+- **An open note**:
+  1. `turn` waits while somebody composes (Chinese input, for example).
+  2. A change of the file is first joined into all editors. If it clashes with unsaved words, the turn answers `null` and changes nothing.
+  3. `now.raw` holds the unsaved words, in the byte order mark and line endings of the file. The change goes into the editors as small transactions that stay out of the person's undo history.
+  4. The file is replaced only if it still is what the turn began with. Otherwise it stays, the change remains in the editors, and `then(false)` runs.
+  5. If the turn is cancelled, the write fails or `work` throws, only Orbit's own change is taken back. What the person typed meanwhile stays.
+- **Saving and closing never refuse because of a clash.** The person's text is saved with every line that joins. Before that, the other version of the passage is kept on this device as one record, in the form of the conflict records of dev.23. The person is told once for as long as the note is open. The operation `pages.both-versions` shows both versions; the later module `conflict` reads the same records.
+- **What counts as open**: every editor of the note in every window and a card of a canvas that shows the whole note. A card that shows one section has no editor of the whole page, so it isn't in `panes(path)`, but its unsaved words are joined all the same. A field in a dialog never counts.
+- **What counts as gone**: only a file that doesn't exist. Any other failed read rejects the turn and keeps what is known.
+- **`host.pageChanged`** comes once the text rests. Orbit's words are told as Orbit's when the editors get them, and marked as saved after the file is written. `typed` never contains a letter from Orbit, a paste, another plugin or the disk. `carrier` comes from the tracker of the file service.
 
-## Merge seam and borrowed Obsidian internals
+## Where things are
 
-- **Three-way join seam**: `joinPages(path, base, ours, theirs)` in `join.ts` wraps a compact TypeScript port of the previous line/word/frontmatter three-way merge (zero Node APIs, works on phones). Callers and tests can supply a custom `JoinFn`, and the default swaps in one line once `src/shared/merge` lands.
-- **Borrowed internals**: `adapter.ts` probes `MarkdownView.prototype.{writeData, loadFileInternal, onClose}` via `probePageInternals`, degrades gracefully when absent, and restores every wrapped method on `dispose()`.
-- **Test kit replacement**: `test/kit/pages/index.ts` (`MemoryPages`, `MemoryPane`) runs on real `@codemirror/state` with undo/redo history, composing, multiple windows, dialog fields, deterministic `Clock`, and disk race/fault hooks.
+| File | Holds |
+| --- | --- |
+| `engine.ts` | One state for each note; turns, saves and what comes from outside |
+| `join.ts` | Joining by lines, words and properties, with the place of each clash. The seam for the new merge library |
+| `clash.ts` | The record of a clash, its storage and the operation that shows it |
+| `rest.ts` | `pageChanged` with an honest origin |
+| `adapter.ts` | Facts from Obsidian and its guarded methods |
+
+Records of clashes lie in the storage of the device under `private/conflicts/<id>.json`, never in the vault, because the passage may come from a page that isn't shared. `ClashStore` is the interface behind which `store.privateFiles` takes over.
+
+The adapter guards `save`, `writeData` and `loadFileInternal` of `MarkdownView`, `writeData` and `loadFileInternal` of an embedded note, and the maker of embedded notes in `app.embedRegistry`. `close()` finishes the saves under way and puts everything back.
+
+## Tests
+
+`test/kit/pages` replaces Obsidian in tests. It hands over facts as the adapter does: a read fails or finds nothing, and the engine decides what that means. In the isolated Obsidian, on desktop and in phone emulation, run `obsidian.mjs`, `judge.mjs` and `clashes.mjs` in `test/platform/pages`; the last two take `--phone` and `--only=<case>`.

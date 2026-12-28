@@ -99,6 +99,10 @@ export class PageRestEmitter {
     if (!clean) return;
 
     const existing = this.#pending.get(clean);
+    if (existing?.after === after) {
+      existing.saved ||= saved;
+      return;
+    }
     if (existing) {
       const splitOrigins = ((existing.origin.is === "orbit" || origin.is === "orbit") && !sameOrigin(existing.origin, origin))
         || (existing.origin.is === "typed" && origin.is === "carrier")

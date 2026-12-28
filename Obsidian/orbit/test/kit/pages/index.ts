@@ -328,7 +328,10 @@ export class MemoryPages {
       panesOf: cleanPath => (this.#open.get(cleanPath) ?? []).map(pane => this.#wrapPane(pane)),
       looseOf: path => [...this.#sections].filter(card => card.path === path).map((card): LooseWords => {
         const { data } = card;
-        return { base: plain(card.lastSavedData), text: data, saved: () => { card.lastSavedData = data; } };
+        return { base: plain(card.lastSavedData), text: data, saved: whole => {
+          if (card.data === data) card.data = whole;
+          card.lastSavedData = card.data === whole ? whole : data;
+        } };
       }),
     });
     this.service = this.engine.service;
