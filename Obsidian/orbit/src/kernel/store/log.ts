@@ -6,6 +6,7 @@ import { Seen } from "./seen.ts";
 
 const NAME = /^log\/([a-z0-9-]{1,40})\/(?:([a-z0-9]{12,64})-([1-9]\d*)-([1-9]\d*)|joined)\.([0-9a-f]{20})\.jsonl$/;
 const MANY = 16;
+const ORIGIN = "kernel/origin.";
 const FULL = 512 * 1024;
 const LIMIT = 5_000_000;
 const bytes = (text: string): number => new TextEncoder().encode(text).byteLength;
@@ -28,8 +29,9 @@ export class Log {
   readonly #queue: { act: Act; line: string; length: number; signal: AbortSignal | undefined; done(): void; fail(error: unknown): void }[] = [];
   #staging = "";
   #number = 0;
-  #registered: Promise<void> | undefined;
-  readonly #writers = new Set<string>();
+  origins = new Seen();
+  readonly #markers = new Set<string>();
+  readonly captured = new Set<string>();
   #writing: Promise<void> | undefined;
 
   constructor(host: Host, device: string, stop: AbortSignal, nudge: () => void) {
@@ -40,9 +42,14 @@ export class Log {
     this.#nudge = nudge;
   }
 
-  owns(act: Act): boolean {
-    const writer = act.writer ?? splitId(act.act)[0];
-    return act.device === this.#device && (writer === this.writer || this.#writers.has(writer));
+  owns(act: Act): boolean { return this.origins.has(act.act); }
+
+  async retire(sums: readonly string[]): Promise<void> {
+    for (const sum of sums) {
+      await this.#host.local.remove(ORIGIN + sum);
+      this.captured.delete(sum);
+      this.#markers.delete(sum);
+    }
   }
 
   get waiting(): number { return this.#queue.length; }
@@ -74,25 +81,25 @@ export class Log {
       try {
         const lines = batch.map(item => item.line).join("");
         const { keys } = this.#host;
-        const seal: Seal = { seal: keys?.id ?? "", of: count, sum: await this.#hash(lines), ...(keys && { sig: await keys.sign(lines) }) };
+        const sum = await this.#hash(lines);
+        const seal: Seal = { seal: keys?.id ?? "", of: count, sum, ...(keys && { sig: await keys.sign(lines) }) };
         const text = `${lines}${JSON.stringify(seal)}\n`;
         const from = this.#stored + 1, to = this.#stored + count;
         const name = `log/${this.#device}/${this.writer}-${from}-${to}.${await this.#hash(text)}.jsonl`;
         const length = bytes(text);
         if (length > this.#limit) throw new Refusal("invalid", "the signed act is too large for sync");
         this.#staging = name;
-        await (this.#registered ??= writeWhole(this.#host.local, "kernel/origin." + this.writer, this.#device));
+        await writeWhole(this.#host.local, ORIGIN + sum, this.#device);
         await writeWhole(this.#host.disk, name, text);
         const holds = new Seen();
-        for (const item of batch) holds.add(...splitId(item.act.act));
+        for (const item of batch) { holds.add(...splitId(item.act.act)); this.origins.add(...splitId(item.act.act)); }
+        this.captured.add(sum);
         this.files.set(name, { holds, length });
         this.#stored = to;
         this.#queue.splice(0, count);
         for (const item of batch) item.done();
         void Promise.resolve().then(this.#nudge);
       } catch (error) {
-        this.#registered = undefined;
-        this.#writers.add(this.writer);
         this.#writer = this.#host.random(12);
         this.#number = this.#stored = 0;
         for (const item of this.#queue.splice(0)) item.fail(error instanceof Refusal ? error : new Refusal("failed", String(error)));
@@ -118,10 +125,13 @@ export class Log {
       if (found === "newer") newer++;
       else if (found === "broken") broken.push(i + 1);
       else if ("act" in found) { if (!damaged) acts.push(found); }
-      else if (found.sum && damaged && found.of <= i) {
+      else if (found.sum && (damaged || this.#markers.has(found.sum)) && found.of <= i) {
         const group = lines.slice(i - found.of, i);
         if (await this.#hash(group.join("\n") + "\n") === found.sum) {
-          for (const entry of group.map(readLine)) if (typeof entry === "object" && "act" in entry) acts.push(entry);
+          for (const entry of group.map(readLine)) if (typeof entry === "object" && "act" in entry) {
+            if (damaged) acts.push(entry);
+            if (this.#markers.has(found.sum)) { this.origins.add(...splitId(entry.act)); this.captured.add(found.sum); }
+          }
         }
       }
     }
@@ -259,7 +269,10 @@ export class Log {
   }
 
   async clean(): Promise<void> {
-    for (const path of await this.#host.local.list("kernel")) if (path.startsWith("kernel/origin.")) this.#writers.add(path.slice("kernel/origin.".length));
+    for (const path of await this.#host.local.list("kernel")) {
+      if (path.startsWith(ORIGIN)) this.#markers.add(path.slice(ORIGIN.length));
+      else if (path.startsWith("kernel/.origin.") && path.endsWith(".part")) await this.#host.local.remove(path);
+    }
     const own = `log/${this.#device}/.`;
     for (const name of await this.#host.disk.list("log")) if (name.startsWith(own) && name.endsWith(".part")) await this.#host.disk.remove(name);
   }
