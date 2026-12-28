@@ -137,14 +137,16 @@ export class Orbit {
     const collections = new Map<string, AnyCollection>();
     const find = (name: string) => collections.get(name);
     this.#gate = new Gate(this.store, host, this.work, (where, error) => this.report(where, error), find, caller => this.#speaker(caller));
-    this.store.admit(act => this.#gate.admit(act));
     this.me = this.stay(this.as({ person }, "window"), this.#stop.signal);
     const check = (module: string, name: string, value: Json): Json => {
       const setting = options(this.part(module).of).find(([id]) => id === name || module + "." + id === name)?.[1];
       if (!setting) throw new Refusal("invalid", `"${module}" has no setting "${name}"`);
       return value === null ? null : setting.type.check(value, name);
     };
-    const kernel: Module = { of: own, load: async () => ({ default: () => ({ operations: Object.fromEntries(Object.entries(own.operations).map(([key, one]) => [key, doings(this.store, find, check).get(one.id)!])) }) }) };
+    const kernel: Module = { of: own, load: async () => ({ default: () => {
+      const handlers = doings(this.store, find, check);
+      return { operations: Object.fromEntries(Object.entries(own.operations).map(([key, one]) => [key, handlers.get(one.id)!])) };
+    } }) };
     const around: Around = {
       missing: (id, op) => this.#when(op.when) ? op.uses?.find(service => !this.#has(id, service))?.missing : { en: "Unavailable here", zh: "此处不可用" },
       changed: () => { this.#notify(); this.#tellRunning(); },

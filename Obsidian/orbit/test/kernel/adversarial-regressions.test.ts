@@ -87,7 +87,7 @@ test("an agent cannot undo a person's conflict resolution of a person-only appro
   await syncBoth(world, hub, a, b);
   const row = oa.me.get(reviews, id)!;
   const approvedHead = oa.store.table(reviews).heads(id, "status").find(h => h.value === "approved")!;
-  const resolved = await world.finish(oa.me.call(resolveConflict, { of: reviews.id, key: id, field: "status", take: approvedHead.stamp.act }, { expect: row.$.revision }));
+  const resolved = await world.finish(oa.me.call(resolveConflict, { of: reviews.id, key: id, field: "status", take: approvedHead.stamp.act }, { expect: row.$.revision, press: oa.press() }));
   const annAgent = oa.as({ person: "ann", agent: { id: "bot" } }, "agent");
   await assert.rejects(
     world.finish(annAgent.call(undo, { act: resolved.act! })),

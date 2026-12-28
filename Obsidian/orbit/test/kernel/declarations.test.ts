@@ -216,7 +216,7 @@ test("choosing a disputed title requires seeing the same alternatives", async ()
   const key = out.entry, old = orbit.me.get(entries, key)!.$.revision;
   for (const title of ["first", "second"]) {
     await world.finish(orbit.store.commit({ op: "future.rename", via: "window", by: { person: title },
-      do: [{ in: entries.id, id: key, set: { title }, seen: [act!], over: { title: [act!] } }] }).saved);
+      do: [{ in: entries.id, id: key, set: { title }, seen: [act!], over: { title: [act!] } }] }));
   }
   const now = orbit.me.get(entries, key)!;
   const alternative = now.$.open.find(row => row.is === "other-value");

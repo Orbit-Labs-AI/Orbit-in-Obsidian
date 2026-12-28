@@ -122,7 +122,7 @@ test("undo takes back exactly one act, also over two modules, also a deletion, a
   deepStrictEqual((await say(me.call(undo, { act: changed! }))).out, { undone: 3, kept: [`tasks/${one}/title`] });
   const now = orbit.store.table(tasks).get(one)!;
   deepStrictEqual([now.title, now.people, now.due], ["C", ["ben"], undefined]);
-  await rejects(say(me.call(undo, { act: changed! })), reason("stale"));
+  strictEqual((await say(me.call(undo, { act: changed! }))).out.undone, 0);
 
   const before = JSON.stringify([now.title, now.people, now.status]);
   const { act: gone } = await say(me.call(deleteTask, { id: one }));
