@@ -15,9 +15,10 @@ test("2a.5 2b.5: three devices, Alice and Bob and his agent, all 24 orders of de
     const { all, meet } = await people("gh-alice", "gh-bob", "gh-alice");
     const mac = all[0]!, other = all[1]!, phone = all[2]!;
     const { out: { project } } = await mac.me(createProject, { name: "Guide" });
+    const { out: { project: art } } = await mac.me(createProject, { name: "Art" });
     const { out: { tasks: [root, part] } } = await mac.me(createTask, { title: "Guide", project, subtasks: [{ title: "Chapter" }] });
     const parent = nested ? part : root;
-    const { out: { tasks: [cover] } } = await mac.me(createTask, { title: "Cover", project: "project:art" });
+    const { out: { tasks: [cover] } } = await mac.me(createTask, { title: "Cover", project: art });
     await mac.me(submitTask, { tasks: [cover] }); await meet();
     const shown = finishSeen([phone.get(cover)]), removed = mac.get(parent);
     let child: TaskKey | undefined;
@@ -41,7 +42,7 @@ test("2a.5 2b.5: three devices, Alice and Bob and his agent, all 24 orders of de
       assert.equal(device.get(child).$.made.by.agent.id, "alphaino");
       assert.equal(device.get(child).$.made.act, device.get(child).$.last.act);
       assert.equal(device.get(child).editing, "asker");
-      assert.equal(device.get(cover).beforeMove, "project:art");
+      assert.equal(device.get(cover).beforeMove, art);
     }
     for (const device of all) await device.device.close();
     runs++;

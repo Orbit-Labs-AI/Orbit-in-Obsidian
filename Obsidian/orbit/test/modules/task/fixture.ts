@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { createTask, finishSeen, finishTask, taskModule, tasks, type Assignee, type TaskKey } from "../../../src/contracts/task.ts";
-import { projectModule } from "../../../src/contracts/project.ts";
+import { createProject, projectModule } from "../../../src/contracts/project.ts";
 import type { Setup } from "../../../src/kernel/index.ts";
 import { TaskIndex } from "../../../src/shared/tasks.ts";
 import { accepted } from "../../../src/shared/held.ts";
@@ -38,9 +38,10 @@ export async function people(...names: string[]) {
   return { world, all, meet };
 }
 export const only = (code: string | RegExp) => (error: any) => { assert.match(error.code, typeof code === "string" ? new RegExp(`^(${code})$`) : code, String(error)); return true; };
-export async function two(first: object = {}) {
+export async function two({ project: name, ...first }: { readonly project?: string } & Record<string, unknown> = {}) {
   const { all: [alice, bob], meet, world } = await people("gh-alice", "gh-bob");
-  const { out: { tasks: [key] } } = await alice!.me(createTask, { title: "Print the book", ...first });
+  const inside = name === undefined ? {} : (await alice!.me(createProject, { name })).out;
+  const { out: { tasks: [key] } } = await alice!.me(createTask, { title: "Print the book", ...inside, ...first });
   await meet();
   return { alice: alice!, bob: bob!, key: key as TaskKey, meet, world };
 }
