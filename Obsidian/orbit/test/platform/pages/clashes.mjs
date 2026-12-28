@@ -3,6 +3,7 @@ import { mkdir, readFile, rename, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { createEnv, destroyEnv } from "../../../../orbit-collab-core/e2e/env.mjs";
 import { Host } from "../../../../orbit-collab-core/e2e/host.mjs";
+import { closeFirstStart } from "./first-start.mjs";
 import { buildPlugin, writePlugin } from "../../../scripts/build.ts";
 
 const rest = ms => new Promise(r => setTimeout(r, ms));
@@ -45,6 +46,7 @@ async function start() {
     J.at = (leaf, word) => { const cm = leaf.view.editor.cm; cm.focus(); cm.dispatch({ selection: { anchor: cm.state.doc.toString().indexOf(word) + word.length } }); };
     J.turn = (path, find, by, signal = new AbortController().signal) => plugin.pages.service.turn(path, { is: "orbit", by: { person: "ada" }, module: "docmodel" }, now => ({ write: now.raw.replace(find, by), then: saved => ({ saved, saw: now.raw }) }), signal);
   }, native);
+  if (!native) await closeFirstStart(host);
 }
 
 const disk = path => readFile(join(device.vault, path), "utf8").catch(e => e.code);

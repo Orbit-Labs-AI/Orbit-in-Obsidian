@@ -3,10 +3,11 @@ import { mkdir, readFile, rename, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { createEnv, destroyEnv } from "../../../../orbit-collab-core/e2e/env.mjs";
 import { Host } from "../../../../orbit-collab-core/e2e/host.mjs";
+import { closeFirstStart } from "./first-start.mjs";
 import { buildPlugin, writePlugin } from "../../../scripts/build.ts";
 
 async function enableOrbit(host) {
-  return await host.eval(async () => {
+  const state = await host.eval(async () => {
     const { plugins } = window.app;
     await plugins.enablePlugin("orbit");
     const plugin = plugins.plugins.orbit;
@@ -21,6 +22,8 @@ async function enableOrbit(host) {
       problems: plugin.running.orbit.problems.map(p => p.where),
     };
   });
+  await closeFirstStart(host);
+  return state;
 }
 
 async function disableOrbit(host) {
