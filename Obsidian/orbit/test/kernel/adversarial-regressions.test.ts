@@ -124,7 +124,7 @@ test("an arriving withdrawal is shown with the agent that made it", async () => 
     by: { person: "bob", agent: { id: "rogue" } },
     via: "agent",
     do: [{ in: docs.id, id, seen: [approved.act!], over: { approved: [approved.act!] }, set: { approved: false } }],
-  }).saved);
+  }));
   const reader = new Device(world, [mod], "carol");
   reader.disk = a.disk.after("killed", reader.fuse);
   const or = await reader.open();

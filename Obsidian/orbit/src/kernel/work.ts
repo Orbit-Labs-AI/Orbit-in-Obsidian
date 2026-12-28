@@ -7,7 +7,7 @@ type Run<T> = (caller: Speaker) => T | Promise<T>;
 export interface Jobs {
   run<T>(job: { keys?: readonly string[]; lane?: Lane; signal?: AbortSignal }, work: Run<T>): Promise<T>;
   once(key: string, lane: Lane, work: Run<void>): void;
-  breathe(): Promise<void>;
+  breathe(from?: Speaker): Promise<void>;
   at(moment: string, key: string, rings: Run<void>): void;
   after(ms: number, key: string, then: Run<void>): void;
   forget(key: string): void;
@@ -15,6 +15,8 @@ export interface Jobs {
 }
 const ROOM: Readonly<Record<Lane, number>> = { now: Infinity, soon: 2, idle: 1 };
 const SLICE = 8;
+const blocked = (outer: Pick<Job, "keys" | "lane"> | undefined, keys: readonly string[], lane: Lane) =>
+  !!outer && (keys.some(key => outer.keys.includes(key)) || (lane !== "now" && outer.lane === lane));
 
 interface Job { readonly keys: readonly string[]; readonly lane: Lane; start(): void }
 
@@ -42,7 +44,7 @@ export class Work {
 
   do<T>(keys: readonly string[], lane: Lane, run: () => Promise<T>, signal?: AbortSignal): Promise<T> {
     const outer = this.#inside;
-    if (outer && (keys.some(key => outer.keys.includes(key)) || (lane !== "now" && outer.lane === lane))) return Promise.reject(new Refusal("loop", "a job cannot wait for itself"));
+    if (blocked(outer, keys, lane)) return Promise.reject(new Refusal("loop", "a job cannot wait for itself"));
     const { promise, resolve, reject } = Promise.withResolvers<T>();
     const leave = (): void => {
       if (this.#waiting.delete(job)) { reject(new Refusal("cancelled", "cancelled before it began")); this.#pump(); }
@@ -135,14 +137,18 @@ export class Work {
   }
 
   jobs(prefix: string, owner: AbortSignal, capture: () => (signal: AbortSignal) => Speaker): Jobs {
-    const alarms = new Set<string>(), held = new WeakMap<AbortSignal, { keys: readonly string[]; lane: Lane }>();
+    const alarms = new Set<string>(), held = new Map<AbortSignal, { keys: readonly string[]; lane: Lane; last: number }>();
     owner.addEventListener("abort", () => { for (const key of alarms) this.forget(prefix + key); }, { once: true });
     const job = <T>(work: Run<T>, signal = owner, keys: readonly string[] = [], lane: Lane = "now") => {
       const speak = capture();
-      return () => this.limit(60_000, signal, turn => {
-        held.set(turn, { keys, lane });
-        return work(speak(turn));
-      });
+      return () => {
+        const current = { keys, lane, last: this.#clock.now() };
+        return this.limit(60_000, signal, turn => {
+          held.set(turn, current);
+          turn.addEventListener("abort", () => held.delete(turn), { once: true });
+          return work(speak(turn));
+        }, () => current.last);
+      };
     };
     const set = (key: string, work: Run<void>) => {
       if (owner.aborted) throw new Refusal("over", "the module is off");
@@ -154,12 +160,16 @@ export class Work {
     return {
       run: ({ keys = [], lane = "soon", signal }, work) => {
         const parent = signal && held.get(signal);
-        if (parent && (keys.some(k => parent.keys.includes(k)) || (lane !== "now" && parent.lane === lane))) return Promise.reject(new Refusal("loop", "a job cannot wait for itself"));
+        if (blocked(parent, keys, lane)) return Promise.reject(new Refusal("loop", "a job cannot wait for itself"));
         const stop = signal ? AbortSignal.any([signal, owner]) : owner;
         return this.do(keys, lane, job(work, stop, keys, lane), stop);
       },
       once: (key, lane, work) => { if (!owner.aborted) void this.once(prefix + key, lane, job(work, owner, [prefix + key], lane)); },
-      breathe: () => this.breathe(),
+      breathe: from => {
+        const current = from ? held.get(from.signal) : held.size === 1 && held.values().next().value;
+        if (current) current.last = this.#clock.now();
+        return this.breathe();
+      },
       at: (moment, key, work) => this.at(Date.parse(moment), prefix + key, set(key, work)),
       after: (ms, key, work) => this.after(ms, prefix + key, set(key, work)),
       forget: key => { alarms.delete(key); this.forget(prefix + key); },
@@ -177,11 +187,19 @@ export class Work {
     };
   }
 
-  async limit<T>(ms: number, parent: AbortSignal | undefined, run: (signal: AbortSignal) => T | Promise<T>): Promise<T> {
+  async limit<T>(ms: number, parent: AbortSignal | undefined, run: (signal: AbortSignal) => T | Promise<T>, last?: () => number): Promise<T> {
     const end = new AbortController(), signal = parent ? AbortSignal.any([parent, end.signal]) : end.signal;
     if (signal.aborted) throw new Refusal("off", "the callback is over");
-    const late = this.#clock.wait(ms, signal).then(() => { throw new Refusal(signal.aborted ? "off" : "failed", signal.aborted ? "the callback is over" : "the time limit expired"); });
-    try { return await Promise.race([late, (async () => run(signal))()]); } finally { end.abort(); }
+    const late = async (): Promise<never> => {
+      let left = ms;
+      do {
+        await this.#clock.wait(left, signal);
+        if (signal.aborted) throw new Refusal("off", "the callback is over");
+        left = last ? last() + ms - this.#clock.now() : 0;
+      } while (left > 0);
+      throw new Refusal("too-long", "the time limit expired");
+    };
+    try { return await Promise.race([late(), (async () => run(signal))()]); } finally { end.abort(); }
   }
 
   async watch(where: string, show: () => void): Promise<void> {
