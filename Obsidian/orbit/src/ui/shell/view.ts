@@ -1,7 +1,7 @@
-import { ItemView, type App, type ViewStateResult, type WorkspaceLeaf } from "obsidian";
+import { ItemView, type App, type View, type ViewStateResult, type WorkspaceLeaf } from "obsidian";
 import type { ViewData } from "../../kernel/index.ts";
 import { inLanguage, type Language } from "../words.ts";
-import { restored, taken, type Declared, type Seat } from "./stage.ts";
+import { NEUTRAL, restored, taken, type Declared, type Seat } from "./stage.ts";
 
 export type Stage = (place: HTMLElement, declared: Declared, seat: Seat) => void;
 const same = (a: unknown, b: unknown) => JSON.stringify(a ?? null) === JSON.stringify(b ?? null);
@@ -10,10 +10,9 @@ const dataOf = ({ what }: Declared) => what.data as ViewData;
 export const typeOf = (declared: Declared) => `orbit-${declared.what.id}`;
 
 /** The views of one declaration, for the leaves of Obsidian. Their layout keeps only the name of the view and its input. Obsidian asks for the name before the view is complete. */
-export function viewOf(declared: Declared, language: () => Language, stage: Stage) {
+export function viewOf(declared: Declared, language: () => Language, belongs: () => boolean | undefined, stage: Stage) {
   const { icon, name } = declared.what, data = dataOf(declared);
   return class extends ItemView {
-    override icon = icon;
     override navigation = data.place === "main";
     /** The head of the view, which the types of Obsidian leave out. */
     declare readonly titleEl?: HTMLElement;
@@ -24,7 +23,8 @@ export function viewOf(declared: Declared, language: () => Language, stage: Stag
     #kept: Readonly<Record<string, unknown>> = {};
 
     getViewType() { return typeOf(declared); }
-    getDisplayText() { return this.title ?? inLanguage([name.zh, name.en], language()); }
+    getDisplayText() { return belongs() ? this.title ?? inLanguage([name.zh, name.en], language()) : NEUTRAL.title; }
+    override getIcon() { return belongs() ? icon : NEUTRAL.icon; }
     override getState() { return { ...super.getState(), ...this.#kept }; }
 
     override async setState(state: unknown, result: ViewStateResult) {
@@ -58,6 +58,23 @@ export function viewOf(declared: Declared, language: () => Language, stage: Stag
       });
     }
   };
+}
+
+const saved = new WeakMap<View, { readonly title: string; readonly icon: string }>();
+/** Gives the tabs of these types the name and the sign that they may show now. One that nobody has looked at yet is not a view of ours: Obsidian shows it with those of the last time. */
+export function rename({ workspace }: App, types: readonly string[], { what: { icon, name } }: Declared, language: Language, belongs: boolean) {
+  for (const leaf of types.flatMap(type => workspace.getLeavesOfType(type)) as (WorkspaceLeaf & { updateHeader?(): void })[]) {
+    const view = leaf.view as View & { title: string; titleEl?: HTMLElement };
+    if (leaf.isDeferred) {
+      if ((view.title !== NEUTRAL.title) === belongs) continue;
+      if (!belongs) saved.set(view, { title: view.title, icon: view.icon });
+      Object.assign(view, belongs ? saved.get(view) ?? { title: inLanguage([name.zh, name.en], language), icon } : NEUTRAL);
+    } else {
+      if (view.titleEl?.textContent === view.getDisplayText()) continue;
+      view.titleEl?.setText(view.getDisplayText());
+    }
+    leaf.updateHeader?.();
+  }
 }
 
 /** One leaf for one input: what is open already comes forward, else a view beside the notes takes its place there and one for the middle a tab. */
