@@ -1,0 +1,100 @@
+import type { OldKind, OldRemark, OldSource, RecordHost } from "../../../contracts/old-records.ts";
+import { canonical, plain } from "../../../shared/old.ts";
+
+const team = /^(?:collaboration|agent\/collaboration)\//i, personal = /^Orbit\/(?:data\/|projects\.json$|任务\.md$)/;
+const journal = /^(?:log\/)?(packs\/)?events\/.+\.json$/;
+const lost = { en: "This file has not arrived yet.", zh: "这个文件尚未到达。" };
+const damaged = { en: "This old event is incomplete or has an unknown format.", zh: "旧事件不完整或格式未知。" };
+const unknown = { en: "No reader claims this kind of old record.", zh: "尚无模块接管此类旧记录。" };
+const conflict = { en: "Two events use this ID with different words.", zh: "两个事件共用编号，内容不同。" };
+type Entry = { path: string; event?: string; text?: string };
+type Note = (remark: OldRemark, waiting?: boolean) => void;
+
+function *events(path: string, text: string, pack: boolean, note: Note) {
+  let body: unknown;
+  try { body = JSON.parse(text); } catch { note({ is: "damaged", says: damaged, path, words: text }); return; }
+  if (pack && (!plain(body) || body.schema !== 1 || !Array.isArray(body.events) || !body.events.length)) {
+    note({ is: "damaged", says: damaged, path, words: text });
+    return;
+  }
+  for (const event of pack ? (body as { events: unknown[] }).events : [body]) {
+    const words = pack ? JSON.stringify(event) : text;
+    if (!plain(event) || event.schema !== 1 || typeof event.id !== "string" || !event.id || typeof event.entity !== "string" ||
+      typeof event.entityId !== "string" || !plain(event.patch) || !Array.isArray(event.parents)) {
+      note({ is: "damaged", says: damaged, path, words });
+    } else yield { id: event.id, words: canonical(event), entry: { path, text: words, event: event.entity } };
+  }
+}
+
+export async function sources(host: RecordHost, edition: OldSource["edition"], kinds: readonly OldKind[], note: Note, pause: OldSource["pause"]) {
+  const paths = new Set<string>(), files: Entry[] = [], seen = new Map<string, string>();
+  for await (const path of host.paths()) {
+    await pause();
+    if (!/(^|\/)\./.test(path) && !path.startsWith("/") && !path.includes("\\") && !path.endsWith(".tmp")) paths.add(path);
+  }
+  const load = async (path: string) => {
+    const text = await host.read(path);
+    if (text === undefined) note({ is: "waiting", says: lost, path }, true);
+    return text;
+  };
+  const add = async (entry: Entry, inStore: boolean) => {
+    files.push(entry);
+    if (!inStore || kinds.some(kind => kind.accepts(entry.path, entry.event))) return;
+    const words = entry.text ?? await load(entry.path);
+    if (words !== undefined) note({ is: "unknown", says: unknown, path: entry.path, words, ...(entry.event && { field: entry.event }) });
+  };
+  for (const path of paths) {
+    await pause();
+    const inStore = edition === "team" ? team.test(path) : personal.test(path);
+    if (!inStore && (team.test(path) || path.startsWith("Orbit/") || !/\.md$/i.test(path) && !(edition === "team" && path === "Tools/obsidian/projects.json"))) continue;
+    const packed = edition === "team" && inStore && journal.exec(path.replace(team, ""));
+    if (!packed) {
+      if (!inStore || !path.endsWith("/README.md")) await add({ path }, inStore);
+      continue;
+    }
+    if (packed[1] && path.endsWith(".index.json")) {
+      const body = path.replace(/\.index\.json$/, ".json");
+      if (!paths.has(body)) note({ is: "waiting", says: lost, path: body }, true);
+      continue;
+    }
+    const text = await load(path);
+    if (text === undefined) continue;
+    for (const { id, words, entry } of events(path, text, !!packed[1], note)) {
+      await pause();
+      const had = seen.get(id);
+      if (had === words) continue;
+      if (had !== undefined) note({ is: "version", says: conflict, id, path, words: entry.text });
+      else { seen.set(id, words); await add(entry, true); }
+    }
+  }
+  const resolved = new Map<string, ReturnType<OldSource["file"]>>();
+  let project: OldSource["project"] = () => null;
+  const source = (kind?: OldKind): OldSource => ({
+    edition, roster: host.roster, pause, isHere: path => paths.has(path), private: path => host.private(path),
+    project: text => project(text), person: login => host.person(login),
+    file(path, at) {
+      const key = JSON.stringify([path, at]);
+      if (!resolved.has(key)) {
+        let id = host.file(path, at);
+        if (!id) {
+          const moved = host.moved(path, at);
+          if (moved) id = host.file(moved, at);
+        }
+        resolved.set(key, id);
+      }
+      return resolved.get(key)!;
+    },
+    async *files() {
+      for (const entry of files) {
+        await pause();
+        if (kind && !kind.accepts(entry.path, entry.event)) continue;
+        const text = entry.text ?? await load(entry.path);
+        if (text !== undefined) yield { ...entry, text };
+      }
+    },
+  });
+  const projects = kinds.filter(kind => kind.projects);
+  if (projects.length > 1) throw new Error("More than one old project lookup");
+  if (projects.length) project = await projects[0]!.projects!(source());
+  return source;
+}

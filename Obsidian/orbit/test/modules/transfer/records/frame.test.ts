@@ -1,0 +1,188 @@
+import assert from "node:assert/strict";
+import { test } from "node:test";
+import { oldWriter, type OldKind } from "../../../../src/contracts/old-records.ts";
+import { collection, contract, implement, key, operation, shape, text, writes, type Setup } from "../../../../src/kernel/index.ts";
+import { recordMigrator } from "../../../../src/modules/transfer/records/index.ts";
+import { Device, World } from "../../../kit/world/world.ts";
+import { oldStore } from "./source.ts";
+
+const feature = "transfer.import-records", name = { en: "Take over", zh: "接管" };
+const rows = collection({ id: "example.rows", feature, key: { key: key("entry") }, fields: { title: text(500) } });
+const writer = oldWriter(rows, feature);
+const read = operation({ id: "example.run", feature, name, what: name, does: "reach", imports: true, agent: "never", input: shape({}), says: () => "run" });
+const edit = operation({ id: "example.edit", feature, name, what: name, does: "write", agent: "may", input: shape({ key: key("entry") }), says: () => "edit", writes: [writes(rows, { fields: ["title"] })] });
+const of = contract({ id: "example", name, collections: [rows], operations: { importTeam: writer.team, importSolo: writer.solo, read, edit } });
+const roots: OldKind<typeof rows> = {
+  feature, writer, accepts: (_, event) => event === "comment",
+  async *read(source) {
+    for await (const file of source.files()) {
+      const { entityId, parents, patch, actor, at } = JSON.parse(file.text);
+      if (parents.length || patch.parentId) continue;
+      yield { key: `entry:${entityId}`, record: { from: "team", place: file.path, at, by: { person: actor }, values: { title: patch.text } } };
+    }
+  },
+};
+
+async function setup(store: string, kind = roots) {
+  const state = oldStore(store), { host, expected } = state, world = new World();
+  let result: Awaited<ReturnType<ReturnType<typeof recordMigrator>>>;
+  const device = new Device(world, [{ of, load: async () => ({ default: implement(of, () => ({ operations: {
+    importTeam: writer.take, importSolo: writer.take, edit(tx, { key }) { tx.change(rows, key, { title: "here" }); },
+    read: { async run(_, turn) {
+      result = await recordMigrator(host, turn, [kind])({ edition: expected.edition, missingFields: [], dryRun: false });
+    } },
+  } })) }) }]);
+  device.setup = (): Setup => ({ workspace: { kind: host.workspace, name: "" }, environment: { role: "maintainer" } });
+  await device.open();
+  async function run() {
+    await world.finish(device.orbit.me.call(read, {}, { press: device.orbit.press() }));
+    return result;
+  }
+  return { ...state, device, world, run };
+}
+
+test("pack without index, or beside loose copies, gives each root once and names every undeclared kind", { tags: ["transfer.import-records"] }, async () => {
+  for (const store of ["accident-pack-without-index", "accident-pack-beside-events"]) {
+    const { expected, run, reports, device } = await setup(store);
+    const result = await run();
+    assert.equal(result.status, "partial");
+    assert.equal(result.added.length, expected.collections.comments.length);
+    assert.equal(reports[0]!.counts.find(row => row.kind === rows.id)?.seen, expected.collections.comments.length);
+    assert.ok(reports[0]!.remarks.some(one => one.is === "unknown" && one.field === "decision" && one.words?.includes("decision")));
+    for (const row of expected.collections.comments) assert.equal(device.orbit.me.get(rows, `entry:${row.oldId}`)?.title, row.text);
+    assert.deepEqual((await run()).added, []);
+    await device.close();
+  }
+});
+
+test("a torn loose event is shown verbatim; removing it does not change its neighbour", { tags: ["transfer.import-records"] }, async () => {
+  const { run, files, expected, device, reports } = await setup("accident-cut-file");
+  const path = expected.expectedWarnings.find(one => one.path.includes("/events/"))!.path;
+  assert.equal((await run()).added.length, 1);
+  assert.equal(reports[0]!.remarks.find(one => one.path === path)?.words, files.get(path)!.toString());
+  files.delete(path);
+  assert.deepEqual((await run()).added, []);
+  assert.equal(reports[1]!.remarks.some(one => one.path === path), false);
+  await device.close();
+});
+
+test("the host does not open a store for a teammate, or Personal files before Sync settles", { tags: ["transfer.import-records"] }, async () => {
+  for (const name of ["team-dev23", "personal-0.0.12"]) {
+    const { host, run, device, reads } = await setup(name);
+    Object.assign(host, { maintainer: false, settled: async () => false });
+    assert.equal((await run()).status, "partial");
+    assert.deepEqual(reads, []);
+    await device.close();
+  }
+});
+
+test("after a power cut and a week away the log resumes from the last confirmed record", { tags: ["transfer.import-records"] }, async () => {
+  const { run, host, device, world, expected } = await setup("accident-pack-without-index");
+  const progress = host.progress;
+  host.progress = row => {
+    if (row.added !== 1) return;
+    device.cut("power");
+    throw new Error("power cut");
+  };
+  await assert.rejects(run(), /power cut/);
+  await world.run(world.now + 7 * 24 * 60 * 60 * 1000);
+  host.progress = progress;
+  await device.open();
+  const result = await run();
+  assert.equal(result.keys.length, expected.collections.comments.length);
+  assert.equal(result.added.length, expected.collections.comments.length - 1);
+  assert.deepEqual((await run()).added, []);
+  await device.close();
+});
+
+test("unchanged deleted records stay quiet, but a later old edit is offered, never restored", { tags: ["transfer.import-records"] }, async () => {
+  let late = false;
+  const { run, device, reports, expected } = await setup("accident-cut-file", {
+    ...roots, async *read(source) {
+      for await (const entry of roots.read(source)) if ("record" in entry) {
+        if (late) yield { ...entry, record: { ...entry.record, values: { title: "late words from another device" } } };
+        else yield { ...entry, deletedAt: "2026-12-01T00:00:00Z" };
+      }
+    },
+  });
+  const key = `entry:${expected.collections.comments[0]!.oldId}` as const;
+  assert.deepEqual((await run()).added, [key]);
+  assert.equal(device.orbit.me.fate(rows, key), "deleted");
+  assert.deepEqual((await run()).added, []);
+  assert.ok(!reports.at(-1)!.remarks.some(one => one.is === "deleted-here"));
+  late = true;
+  assert.deepEqual((await run()).added, []);
+  assert.match(reports.at(-1)!.remarks.find(one => one.is === "deleted-here")!.words!, /late words/);
+  assert.equal(device.orbit.me.fate(rows, key), "deleted");
+  await device.close();
+});
+
+test("when both programs edited the same title the choice survives a second reading", { tags: ["transfer.import-records"] }, async () => {
+  let title: string | undefined;
+  const { run, world, device, expected } = await setup("accident-cut-file", {
+    ...roots, async *read(source) {
+      for await (const entry of roots.read(source)) if ("record" in entry) yield title ? { ...entry, record: { ...entry.record, values: { title } } } : entry;
+    },
+  });
+  const key = `entry:${expected.collections.comments[0]!.oldId}` as const;
+  await run();
+  await world.finish(device.orbit.me.call(edit, { key }));
+  title = "there";
+  assert.deepEqual((await run()).added, [key]);
+  assert.deepEqual((await run()).added, []);
+  const rival = device.orbit.store.table(rows).rivals(key).find(r => r.field === "title");
+  assert.ok(rival);
+  assert.deepEqual([rival.value, device.orbit.me.get(rows, key)!.title].sort(), ["here", "there"]);
+  await device.close();
+});
+
+test("only public words enter the log, seven unread rows count once each, paths resolve register first then moves", { tags: ["transfer.import-records"] }, async () => {
+  const lookups: string[] = [];
+  const { run, device, host, reports } = await setup("accident-cut-file", {
+    ...roots, async *read(source) {
+      for (const path of ["today.md", "former.md", "former.md"]) assert.equal(source.file(path, "then"), "file:today");
+      for (let n = 1; n <= 7; n++) yield { remark: { is: "damaged", says: name, words: "word " + n, line: n }, unread: true };
+      for await (const item of roots.read(source)) if ("record" in item) yield { ...item, private: true };
+    },
+  });
+  host.file = path => { lookups.push(path); return path === "today.md" ? "file:today" : null; };
+  host.moved = (path, at) => { lookups.push(path + ":" + at); return "today.md"; };
+  const result = await run(), report = reports[0]!;
+  assert.equal(result.keys.length, 0);
+  assert.deepEqual(lookups, ["today.md", "former.md", "former.md:then", "today.md"]);
+  assert.deepEqual(report.counts.find(r => r.kind === rows.id), { kind: rows.id, seen: 8, here: 0, deleted: 0, added: 0, unread: 7, waiting: 1 });
+  assert.deepEqual(report.remarks.filter(r => r.line).map(r => r.words), Array.from({ length: 7 }, (_, i) => "word " + (i + 1)));
+  assert.ok(!JSON.stringify(result).includes("word "));
+  assert.equal([...device.orbit.me.all(rows)].length, 0);
+  await device.close();
+});
+
+test("10,000 records yield to a person's edit while the import is still running", { tags: ["transfer.import-records"] }, async t => {
+  const size = 10_000;
+  const { run, host, device, world } = await setup("accident-cut-file", {
+    ...roots, async *read(source) {
+      for await (const row of roots.read(source)) if ("record" in row) for (let i = 0; i < size; i++) yield { ...row, key: `entry:${i}` };
+    },
+  });
+  const start = performance.now(), before = process.memoryUsage(), editAt = Math.floor(size / 2);
+  let seen = 0, edited = 0, turns = 0, peak = before.heapUsed;
+  host.progress = row => { seen = row.seen; };
+  host.pause = async () => {
+    turns++;
+    peak = Math.max(peak, process.memoryUsage().heapUsed);
+    if (!edited && seen >= editAt) {
+      await device.orbit.me.call(edit, { key: "entry:0" });
+      edited = seen;
+    }
+    await world.pause(1);
+  };
+  const result = await run();
+  const end = performance.now();
+  assert.equal(result.added.length, size);
+  assert.ok(edited >= editAt && edited < size, "edit was saved at " + edited);
+  assert.ok(turns >= Math.floor(size / 64), "scheduler yields: " + turns);
+  assert.equal(device.orbit.me.get(rows, "entry:0")?.title, "here");
+  assert.equal(device.orbit.me.get(rows, "entry:9999")?.title, device.orbit.me.get(rows, "entry:1")?.title);
+  t.diagnostic(`${size} real writes in ${Math.round(end - start)} ms, ${turns} yields, edit after ${edited}; sampled heap rise ${Math.round((peak - before.heapUsed) / 1048576)} MiB, process max RSS ${Math.round(process.resourceUsage().maxRSS / 1024)} MiB`);
+  await device.close();
+});
