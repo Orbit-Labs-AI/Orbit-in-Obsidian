@@ -1,12 +1,16 @@
 import { execFileSync, spawnSync } from "node:child_process";
-import { existsSync, statSync } from "node:fs";
-import { join, posix, resolve, sep } from "node:path";
+import { existsSync, realpathSync, statSync } from "node:fs";
+import Module, { createRequire } from "node:module";
+import { dirname, join, posix, relative, resolve, sep } from "node:path";
 import { parseArgs } from "node:util";
 import { API } from "typescript/sync";
 import { bundleInputs } from "./build.ts";
 import { imports, paths } from "./imports.ts";
 
 const testPattern = "test/**/*.test.{ts,mts,cts,js,mjs,cjs}";
+const globalFiles = new Set(["../../package.json", "../../package-lock.json", "package.json", "tsconfig.json", "scripts/test.ts"]);
+
+export type Selection = { tests: string[]; unread: string[] };
 
 function isFile(path: string) {
   try { return statSync(path).isFile(); } catch { return false; }
@@ -16,13 +20,52 @@ function isDirectory(path: string) {
   try { return statSync(path).isDirectory(); } catch { return false; }
 }
 
-function resolveRequire(dir: string, target: string) {
-  const candidates = [
-    target, `${target}.js`, `${target}.cjs`, `${target}.json`,
-    posix.join(target, "index.js"), posix.join(target, "index.cjs"), posix.join(target, "index.json"),
-  ];
-  const found = candidates.find(candidate => isFile(join(dir, candidate)));
-  return found ? [found] : /\.[cm]?[jt]s$|\.json$/.test(target) ? [target] : candidates;
+function realRoot(dir: string) {
+  try { return realpathSync(dir); } catch { return resolve(dir); }
+}
+
+function resolveRequire(
+  root: string,
+  importer: string,
+  specifier: string,
+  deleted: readonly (readonly [string, string])[],
+) {
+  const importerAbs = join(root, importer);
+  const targets: string[] = [];
+  const pathCache = (Module as unknown as { _pathCache?: Record<string, string> })._pathCache;
+  if (pathCache) delete pathCache[`${specifier}\0${dirname(importerAbs)}`];
+  try {
+    const resolved = createRequire(importerAbs).resolve(specifier);
+    targets.push(relative(root, resolved).split(sep).join("/"));
+  } catch {
+  }
+  const baseAbs = resolve(dirname(importerAbs), specifier);
+  const pkg = join(baseAbs, "package.json");
+  if (isFile(pkg)) targets.push(relative(root, pkg).split(sep).join("/"));
+  const basePrefix = baseAbs.endsWith(sep) ? baseAbs : baseAbs + sep;
+  const dirOnly = specifier.endsWith("/");
+  for (const [file, abs] of deleted) {
+    if (abs === baseAbs || abs.startsWith(basePrefix)
+      || (!dirOnly && (abs === `${baseAbs}.js` || abs === `${baseAbs}.json` || abs === `${baseAbs}.node`))) {
+      targets.push(file);
+    }
+  }
+  return targets;
+}
+
+function enclosingTests(tests: readonly string[], start: string, floor = "test") {
+  let folder = start;
+  while (folder !== floor && folder.startsWith(floor + "/") && !tests.some(test => test.startsWith(folder + "/"))) {
+    folder = posix.dirname(folder);
+  }
+  return tests.filter(test => test.startsWith(folder + "/"));
+}
+
+function mirroredFloor(file: string) {
+  const parts = file.split("/");
+  if (parts[0] !== "src" || parts.length < 3) return;
+  if (parts[1] === "modules") return parts.length >= 4 ? `test/modules/${parts[2]}` : undefined;
+  return `test/${parts[1]}`;
 }
 
 export function namedTests(dir: string, filters: string[]) {
@@ -39,20 +82,42 @@ export function namedTests(dir: string, filters: string[]) {
   return tests.filter(file => selected.has(file));
 }
 
-export function affectedTests(dir: string, changed: string[]) {
-  if (!changed.length) return [];
-  const tests = paths(dir, testPattern);
+export function selectTests(dir: string, changed: string[]): Selection {
+  if (!changed.length) return { tests: [], unread: [] };
+  const root = realRoot(dir);
+  const tests = paths(root, testPattern);
+  const testSet = new Set(tests);
   const affected = new Set(changed);
-  if (["../../package.json", "../../package-lock.json", "package.json", "tsconfig.json", "scripts/test.ts"].some(file => affected.has(file))) return tests;
+  if (changed.some(file => globalFiles.has(file))) return { tests, unread: [] };
+  const deleted = changed
+    .filter(file => !existsSync(resolve(root, file)))
+    .map(file => [file, resolve(root, file)] as const);
   const callers = new Map<string, Set<string>>();
+  const urlTargets = new Set<string>();
   const queue = new Set(tests);
   const api = new API();
   try {
     for (const file of queue) {
-      if (!/\.[cm]?[jt]s$/.test(file) || !existsSync(join(dir, file))) continue;
-      const dependencies = imports(api, dir, file, true)
-        .flatMap(edge => !edge.target ? [] : edge.mode === "require" ? resolveRequire(dir, edge.target) : [edge.target]);
-      if (file === "scripts/build.ts") dependencies.push(...bundleInputs(dir, changed));
+      if (!/\.[cm]?[jt]s$/.test(file) || !isFile(join(root, file))) continue;
+      const dependencies: string[] = [];
+      for (const edge of imports(api, root, file, true)) {
+        if (edge.mode === "url") {
+          if (edge.target) {
+            urlTargets.add(edge.target);
+            dependencies.push(edge.target);
+          } else if (!edge.name) {
+            const folder = posix.dirname(file);
+            const target = folder === "." ? "." : `${folder}/`;
+            urlTargets.add(target);
+            dependencies.push(target);
+          }
+        } else if (edge.mode === "require" && edge.name.startsWith(".")) {
+          dependencies.push(...resolveRequire(root, file, edge.name, deleted));
+        } else if (edge.target) {
+          dependencies.push(edge.target);
+        }
+      }
+      if (file === "scripts/build.ts") dependencies.push(...bundleInputs(root, changed));
       for (const target of dependencies) {
         queue.add(target);
         if (!callers.has(target)) callers.set(target, new Set());
@@ -62,30 +127,50 @@ export function affectedTests(dir: string, changed: string[]) {
   } finally {
     api.close();
   }
-  const directories = [...callers.keys()]
-    .filter(entry => entry.endsWith("/") || isDirectory(join(dir, entry)))
-    .map(entry => [entry, entry === "." ? "" : entry.endsWith("/") ? entry : `${entry}/`] as const);
+  const directories: [string, string, string][] = [];
+  for (const entry of callers.keys()) {
+    const abs = resolve(root, entry);
+    if (entry.endsWith("/") || isDirectory(abs) || (urlTargets.has(entry) && !existsSync(abs))) {
+      directories.push([entry, abs, abs.endsWith(sep) ? abs : abs + sep]);
+    }
+  }
+  const unread: string[] = [];
   for (const file of changed) {
     let tracked = queue.has(file);
-    for (const [entry, prefix] of directories) {
-      if (prefix ? !file.startsWith(prefix) : file.startsWith("../")) continue;
-      affected.add(entry);
+    const abs = resolve(root, file);
+    for (const [entry, entryAbs, prefix] of directories) {
+      if (abs === entryAbs || abs.startsWith(prefix)) {
+        affected.add(entry);
+        tracked = true;
+      }
+    }
+    const snapshot = file.endsWith(".snapshot") ? file.slice(0, -".snapshot".length) : "";
+    if (snapshot && testSet.has(snapshot)) {
+      affected.add(snapshot);
       tracked = true;
     }
-    if (tracked || !file.startsWith("test/")) continue;
-    const snapshot = file.endsWith(".snapshot") && file.slice(0, -".snapshot".length);
-    if (snapshot && tests.includes(snapshot)) {
-      affected.add(snapshot);
-      continue;
+    if (tracked) continue;
+    unread.push(file);
+    if (file.startsWith("test/")) {
+      for (const test of enclosingTests(tests, posix.dirname(file))) affected.add(test);
+    } else if (file.startsWith("scripts/")) {
+      for (const test of enclosingTests(tests, "test/build")) affected.add(test);
+    } else if (file.startsWith("src/")) {
+      const floor = mirroredFloor(file);
+      if (floor) {
+        const start = posix.dirname("test/" + file.slice("src/".length));
+        for (const test of enclosingTests(tests, start, floor)) affected.add(test);
+      }
     }
-    let folder = posix.dirname(file);
-    while (folder !== "test" && !tests.some(test => test.startsWith(folder + "/"))) folder = posix.dirname(folder);
-    for (const test of tests) if (test.startsWith(folder + "/")) affected.add(test);
   }
   for (const file of affected) {
     for (const caller of callers.get(file) ?? []) affected.add(caller);
   }
-  return tests.filter(file => affected.has(file));
+  return { tests: tests.filter(file => affected.has(file)), unread };
+}
+
+export function affectedTests(dir: string, changed: string[]) {
+  return selectTests(dir, changed).tests;
 }
 
 function changes(base: string) {
@@ -104,7 +189,14 @@ if (import.meta.main) {
     options: { changed: { type: "boolean" }, base: { type: "string" } }, allowPositionals: true,
   });
   if (values.changed && (!values.base || positionals.length)) throw new Error("Use npm run test:changed -- --base <commit>");
-  const files = values.changed ? affectedTests(dir, changes(values.base!)) : namedTests(dir, positionals);
+  let files: string[];
+  if (values.changed) {
+    const selection = selectTests(dir, changes(values.base!));
+    files = selection.tests;
+    if (selection.unread.length) console.log(`Changed files without a known test reader: ${selection.unread.join(", ")}`);
+  } else {
+    files = namedTests(dir, positionals);
+  }
   if (!files.length) console.log("No Orbit tests affected.");
   for (let index = 0; index < files.length; index += 64) {
     const batch = spawnSync(process.execPath, ["--test", "--test-concurrency=2", "--test-timeout=60000", ...files.slice(index, index + 64)],
