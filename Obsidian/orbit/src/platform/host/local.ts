@@ -6,13 +6,19 @@ export interface Local {
 
 const store = "local";
 
-export function database(lost: () => void): Promise<IDBDatabase> {
+export function database(lost: () => void, signal: AbortSignal, blocked: () => void): Promise<IDBDatabase> {
   return new Promise((resolve, reject) => {
+    signal.throwIfAborted();
     const opening = indexedDB.open("orbit:profile", 1);
+    const stop = () => reject(signal.reason);
+    signal.addEventListener("abort", stop, { once: true });
+    opening.onblocked = () => { if (!signal.aborted) blocked(); };
     opening.onupgradeneeded = () => opening.result.createObjectStore(store);
-    opening.onerror = () => reject(opening.error);
+    opening.onerror = () => { signal.removeEventListener("abort", stop); reject(opening.error); };
     opening.onsuccess = () => {
+      signal.removeEventListener("abort", stop);
       const db = opening.result;
+      if (signal.aborted) return db.close();
       db.onversionchange = () => { db.close(); lost(); };
       db.onclose = lost;
       resolve(db);

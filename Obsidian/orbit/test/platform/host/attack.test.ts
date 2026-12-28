@@ -4,11 +4,11 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
 import { Orbit } from "../../../src/kernel/index.ts";
-import { computer, exists } from "../../../src/platform/desktop/disk.ts";
+import { computer } from "../../../src/platform/desktop/disk.ts";
 import { device, hash, random } from "../../../src/platform/host/device.ts";
 import { type Disk, type Storage } from "../../../src/platform/host/disk.ts";
 import { kernel, type Host } from "../../../src/platform/host/kernel.ts";
-import { choose, type Location } from "../../../src/platform/host/location.ts";
+import { register } from "../../../src/platform/host/location.ts";
 import { owner } from "../../../src/platform/host/owner.ts";
 import { offline, projection, recover } from "../../../src/platform/host/storage.ts";
 import { Time } from "../../kernel/store/disk.ts";
@@ -42,20 +42,13 @@ test("an unmounted original vault's stale backup cannot steal its image and orph
   });
 
   const folders = storeFor("folders");
-  const vaultMarker = random(32);
+  const signal = new AbortController().signal;
   async function openVault(vaultPath: string) {
     const files = computer(vaultPath);
-    const hasMarker = await exists(join(vaultPath, "Orbit/.vault"));
-    const line = hasMarker ? await files.read(".vault") : vaultMarker;
-    if (!hasMarker) await files.write(".vault", line);
-    const key = "computer/" + line;
-    const known = ((await folders.read([key])).get(key) as Location[] | undefined) ?? [];
-    const current = await choose(known, vaultPath, exists);
-    if (!known.includes(current)) {
-      await folders.write(new Map([[key, [...known.filter(old => old.image !== current.image), current]]]));
-    }
+    const current = await register(folders, { folder: vaultPath }, await files.devices(), signal);
     const local = storeFor(current.image);
     const identity = await device(local);
+    await current.remember(identity.id);
     const disk: Disk = { ...files, watch() {} };
     const host: Host = { random, hash, local, ...offline(disk), device: identity, clock: new Time(), lacks: null, form: "computer" };
     const orbit = await Orbit.open(kernel(host), modules, new Device(new World(), modules).setup());
@@ -124,8 +117,11 @@ test("a phone copy cannot silently take over the original image and drain its re
   const storageA = await recover(wrap(filesA), sharedLocal, () => {});
   await storageA.write("log/devA/act1.jsonl", "unconfirmed-on-A\n");
   filesA.delete("log/devA/act1.jsonl");
-  const copyChoice = await choose([{ folder: "appA", image: "img1", retired: [] }], "appB");
-  if (copyChoice.image === "img1") await recover(wrap(filesB), sharedLocal, () => {});
+  const registry = projection(), signal = new AbortController().signal;
+  const first = await register(registry, { folder: "appA" }, [], signal);
+  await first.remember("devA");
+  const copyChoice = await register(registry, { folder: "appB" }, ["devA"], signal);
+  if (copyChoice.image === first.image) await recover(wrap(filesB), sharedLocal, () => {});
   assert.equal(filesB.has("log/devA/act1.jsonl"), false);
   assert.equal((await sharedLocal.keys("recover/")).length, 1);
 });
@@ -155,13 +151,16 @@ test("aborting startup does not hang when opening the profile IndexedDB is block
     async write() {},
     async remove() {},
   };
-  const opening = owner({ folder: "/vault", files: storage, here: async () => true }, controller.signal, () => {});
-  setTimeout(() => controller.abort(), 30);
-  const outcome = await Promise.race([
-    opening.then(() => "resolved", () => "aborted"),
-    new Promise<string>(resolve => setTimeout(() => resolve("hung"), 250)),
-  ]);
-  assert.notEqual(outcome, "hung");
+  const notices: string[] = [];
+  const opening = owner({ folder: "/vault", files: storage }, controller.signal, words => notices.push(words.en));
+  await Promise.resolve();
+  controller.abort();
+  await assert.rejects(opening, { name: "AbortError" });
+  assert.match(notices.join(" "), /blocked/i);
+  let closed = false;
+  request.result = { close() { closed = true; } };
+  (request.onsuccess as () => void)();
+  assert.equal(closed, true);
 });
 
 test("on a phone an unreadable recovery entry cannot block startup from reading earlier records", async () => {

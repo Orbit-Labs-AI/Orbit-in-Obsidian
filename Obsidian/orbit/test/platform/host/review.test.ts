@@ -4,7 +4,7 @@ import { registerHooks, syncBuiltinESMExports } from "node:module";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test, type TestContext } from "node:test";
-import { computer, exists } from "../../../src/platform/desktop/disk.ts";
+import { computer } from "../../../src/platform/desktop/disk.ts";
 import { device, hash, random } from "../../../src/platform/host/device.ts";
 import { phone } from "../../../src/platform/host/disk.ts";
 import { kernel, type Host } from "../../../src/platform/host/kernel.ts";
@@ -55,7 +55,7 @@ function profile(t: TestContext) {
 }
 
 function place(root: string) {
-  return { folder: root, files: computer(root), exists, here: () => exists(join(root, "Orbit/.vault")) };
+  return { folder: root, files: computer(root) };
 }
 
 test("a computer that cannot flush a folder, such as Windows, still saves", async t => {
@@ -103,6 +103,7 @@ test("a marker that a carrier brings does not cost this folder its device and dr
   const first = await owner(place(root), life.signal, () => {});
   await first.local.write(new Map([["draft", "unsent"]]));
   await first.close();
+  assert.equal(await computer(root).read(".vault"), undefined);
   await computer(root).write(".vault", "a".repeat(32));
   const second = await owner(place(root), life.signal, () => {});
   const draft = (await second.local.read(["draft"])).get("draft");
@@ -157,13 +158,32 @@ test("a phone can replace a file, although Obsidian refuses to rename onto one",
   assert.deepEqual((await adapter.list("Orbit/log/me")).files, ["Orbit/log/me/one.jsonl"]);
 });
 
-test("one file with an odd name does not stop a phone from listing the others", async () => {
+test("a phone restores a displaced file after a crash, even outside the log", async () => {
   const adapter = obsidian(), disk = phone(adapter);
+  await disk.write("Tasks.md", "old");
+  const move = adapter.rename;
+  let displaced = false;
+  adapter.rename = async (from, to) => {
+    if (displaced) throw new Error("interrupted");
+    await move(from, to);
+    displaced = from === "Orbit/Tasks.md";
+  };
+  await assert.rejects(disk.write("Tasks.md", "new"));
+  assert.equal(displaced, true);
+  adapter.rename = move;
+  await phone(adapter).list("log", 2);
+  assert.equal(await disk.read("Tasks.md"), "old");
+  assert.deepEqual((await adapter.list("Orbit")).files, ["Orbit/Tasks.md"]);
+});
+
+test("one file with an odd name does not stop a phone from listing the others", async () => {
+  const ignored: string[] = [], adapter = obsidian(), disk = phone(adapter, path => ignored.push(path));
   await disk.write("log/me/one.jsonl", "act");
   await adapter.write("Orbit/log/me/one (12:30).jsonl", "foreign");
   await adapter.mkdir("Orbit/log/conflict ");
   await adapter.write("Orbit/log/conflict /x.jsonl", "ignored");
   assert.ok((await disk.list("log")).some(file => file.path === "log/me/one.jsonl"));
+  assert.deepEqual(ignored.sort(), ["log/conflict ", "log/me/one (12:30).jsonl"]);
 });
 
 test("one folder with an odd name does not stop a computer from listing the others", { skip: process.platform === "win32" }, async t => {
