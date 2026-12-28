@@ -277,7 +277,7 @@ try {
     complete(collectText(xml.get("word/document.xml")!));
   });
   await step("export while a notice offers Undo", { needs: ["write a note", "tasks"] }, async () => {
-    const { tasks } = await call("task.create", { title: "Done just before the export" }), task = tasks[0] as string;
+    const { tasks } = await call("task.create", { title: "Done just before the export, with a title so long that its notice is as high as the buttons below" }), task = tasks[0] as string;
     await openNote(path);
     await call("detail.open", { item: task });
     await press("Done");
