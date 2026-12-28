@@ -172,6 +172,12 @@ export class Triggers extends EditorSuggest<Row> {
     this.close();
   }
 
+  override close(): void {
+    this.#asked.abort();
+    this.#open = null;
+    super.close();
+  }
+
   add<T>(trigger: Trigger<T>): () => void {
     this.all.add(trigger as Trigger);
     return () => {
@@ -328,8 +334,14 @@ export class Triggers extends EditorSuggest<Row> {
 
   #take(row: Row, now: boolean): void {
     const open = this.#open;
+    const stillAlive = Boolean(
+      open
+      && !open.asking.signal.aborted
+      && open.view.dom.isConnected
+      && open.main.dom.isConnected,
+    );
     this.close();
-    if (open) {
+    if (open && stillAlive) {
       choose(
         open.view,
         row,
@@ -372,7 +384,7 @@ export class Triggers extends EditorSuggest<Row> {
 export function textCommands(app: App): Trigger<EditorCommand> {
   const commands = (app as InternalApp).commands;
   const usable = (command: EditorCommand | undefined, where: Shape): command is EditorCommand =>
-    isSafeSlashCommand(command, where) && canRunCommand(command);
+    isSafeSlashCommand(command, where, app) && canRunCommand(command);
 
   return {
     id: "editor.text",
@@ -387,7 +399,7 @@ export function textCommands(app: App): Trigger<EditorCommand> {
       }
       const matches = prepareFuzzySearch(query);
       return Object.values(all)
-        .filter(command => isSafeSlashCommand(command, shape))
+        .filter(command => isSafeSlashCommand(command, shape, app))
         .map(command => ({ command, score: matches(command.name)?.score }))
         .filter((found): found is { command: EditorCommand; score: number } =>
           found.score !== undefined && canRunCommand(found.command),

@@ -335,7 +335,9 @@ export function plainCore(
     shape: options.shape,
     allowCommands: false,
     restoreFocus: () => {
-      if (parent.isConnected) view.focus();
+      if (signal.aborted || !parent.isConnected) return false;
+      view.focus();
+      return parent.isConnected && parent.contains(doc.activeElement);
     },
     signal,
   });

@@ -5,6 +5,122 @@ import type { EditorCommand, InternalApp } from "./internals.ts";
 import type { Shape } from "./types.ts";
 import { detectLanguage, FIELD_WORDS, say } from "./words.ts";
 
+export interface FieldMenuSpec {
+  readonly title: string;
+  readonly icon?: string;
+  readonly section?: string;
+}
+
+export interface FieldCommandEntry {
+  readonly id: string;
+  readonly shapes: readonly Shape[];
+  readonly slash: boolean;
+  readonly search?: boolean;
+  readonly menu?: FieldMenuSpec;
+}
+
+export interface FieldCommandRegistration {
+  readonly id: string;
+  readonly shapes?: readonly Shape[];
+  readonly slash?: boolean;
+  readonly menu?: FieldMenuSpec;
+}
+
+export interface InspectableMenuItem {
+  readonly section?: string;
+  readonly icon?: string;
+  readonly dom?: HTMLElement;
+}
+
+const ALL_SHAPES: readonly Shape[] = ["line", "short", "long"];
+const BLOCK_SHAPES: readonly Shape[] = ["short", "long"];
+
+const cmd = (id: string, shapes: readonly Shape[], slash: boolean, search = false): FieldCommandEntry =>
+  search ? { id, shapes, slash, search } : { id, shapes, slash };
+
+export const OBSIDIAN_FIELD_COMMANDS: readonly FieldCommandEntry[] = [
+  cmd("editor:insert-wikilink", ALL_SHAPES, true),
+  cmd("editor:insert-link", ALL_SHAPES, true),
+  cmd("editor:insert-tag", ALL_SHAPES, true),
+  cmd("editor:toggle-bold", ALL_SHAPES, true),
+  cmd("editor:toggle-italics", ALL_SHAPES, true),
+  cmd("editor:toggle-strikethrough", ALL_SHAPES, true),
+  cmd("editor:toggle-highlight", ALL_SHAPES, true),
+  cmd("editor:toggle-code", ALL_SHAPES, true),
+  cmd("editor:toggle-inline-math", ALL_SHAPES, true),
+  cmd("editor:toggle-comments", ALL_SHAPES, true),
+  cmd("editor:clear-formatting", ALL_SHAPES, true),
+  cmd("editor:undo", ALL_SHAPES, false),
+  cmd("editor:redo", ALL_SHAPES, false),
+  cmd("editor:cut", ALL_SHAPES, false),
+  cmd("editor:copy", ALL_SHAPES, false),
+  cmd("editor:paste", ALL_SHAPES, false),
+  cmd("editor:go-start", ALL_SHAPES, false),
+  cmd("editor:go-end", ALL_SHAPES, false),
+  cmd("editor:move-caret-up", ALL_SHAPES, false),
+  cmd("editor:move-caret-down", ALL_SHAPES, false),
+  cmd("editor:move-caret-left", ALL_SHAPES, false),
+  cmd("editor:move-caret-right", ALL_SHAPES, false),
+  cmd("editor:open-search", ALL_SHAPES, false, true),
+  cmd("editor:open-search-replace", ALL_SHAPES, false, true),
+  cmd("editor:set-heading", BLOCK_SHAPES, true),
+  cmd("editor:set-heading-0", BLOCK_SHAPES, true),
+  cmd("editor:set-heading-1", BLOCK_SHAPES, true),
+  cmd("editor:set-heading-2", BLOCK_SHAPES, true),
+  cmd("editor:set-heading-3", BLOCK_SHAPES, true),
+  cmd("editor:set-heading-4", BLOCK_SHAPES, true),
+  cmd("editor:set-heading-5", BLOCK_SHAPES, true),
+  cmd("editor:set-heading-6", BLOCK_SHAPES, true),
+  cmd("editor:toggle-bullet-list", BLOCK_SHAPES, true),
+  cmd("editor:toggle-numbered-list", BLOCK_SHAPES, true),
+  cmd("editor:toggle-checklist-status", BLOCK_SHAPES, true),
+  cmd("editor:cycle-list-checklist", BLOCK_SHAPES, true),
+  cmd("editor:toggle-blockquote", BLOCK_SHAPES, true),
+  cmd("editor:insert-callout", BLOCK_SHAPES, true),
+  cmd("editor:insert-codeblock", BLOCK_SHAPES, true),
+  cmd("editor:insert-mathblock", BLOCK_SHAPES, true),
+  cmd("editor:insert-table", BLOCK_SHAPES, true),
+  cmd("editor:insert-horizontal-rule", BLOCK_SHAPES, true),
+  cmd("editor:insert-footnote", BLOCK_SHAPES, true),
+  cmd("editor:insert-embed", BLOCK_SHAPES, true),
+  cmd("editor:attach-file", BLOCK_SHAPES, true),
+  cmd("editor:table-row-before", BLOCK_SHAPES, true),
+  cmd("editor:table-row-after", BLOCK_SHAPES, true),
+  cmd("editor:table-col-before", BLOCK_SHAPES, true),
+  cmd("editor:table-col-after", BLOCK_SHAPES, true),
+  cmd("editor:table-row-up", BLOCK_SHAPES, true),
+  cmd("editor:table-row-down", BLOCK_SHAPES, true),
+  cmd("editor:table-col-left", BLOCK_SHAPES, true),
+  cmd("editor:table-col-right", BLOCK_SHAPES, true),
+  cmd("editor:table-row-copy", BLOCK_SHAPES, true),
+  cmd("editor:table-col-copy", BLOCK_SHAPES, true),
+  cmd("editor:table-row-delete", BLOCK_SHAPES, true),
+  cmd("editor:table-col-delete", BLOCK_SHAPES, true),
+  cmd("editor:table-col-align-left", BLOCK_SHAPES, true),
+  cmd("editor:table-col-align-center", BLOCK_SHAPES, true),
+  cmd("editor:table-col-align-right", BLOCK_SHAPES, true),
+  cmd("editor:table-col-align-default", BLOCK_SHAPES, true),
+  cmd("editor:table-delete", BLOCK_SHAPES, true),
+  cmd("editor:indent-list", BLOCK_SHAPES, false),
+  cmd("editor:unindent-list", BLOCK_SHAPES, false),
+  cmd("editor:swap-line-up", BLOCK_SHAPES, false),
+  cmd("editor:swap-line-down", BLOCK_SHAPES, false),
+  cmd("editor:delete-paragraph", BLOCK_SHAPES, false),
+  cmd("editor:add-cursor-above", BLOCK_SHAPES, false),
+  cmd("editor:add-cursor-below", BLOCK_SHAPES, false),
+  cmd("editor:toggle-fold", BLOCK_SHAPES, false),
+  cmd("editor:fold-more", BLOCK_SHAPES, false),
+  cmd("editor:fold-less", BLOCK_SHAPES, false),
+  cmd("editor:fold-all", BLOCK_SHAPES, false),
+  cmd("editor:unfold-all", BLOCK_SHAPES, false),
+];
+
+const BUILTIN_FIELD_COMMANDS: ReadonlyMap<string, FieldCommandEntry> = new Map(
+  OBSIDIAN_FIELD_COMMANDS.map(entry => [entry.id, entry]),
+);
+
+const MODULE_FIELD_COMMANDS = new WeakMap<App, Map<string, FieldCommandEntry>>();
+
 export const FIRST_TEXT_COMMANDS: readonly string[] = [
   "insert-wikilink",
   "set-heading-2",
@@ -33,38 +149,68 @@ export const INLINE_TEXT_COMMANDS: readonly string[] = [
   "toggle-inline-math",
 ].map(id => `editor:${id}`);
 
-const SEARCH_COMMANDS: readonly string[] = ["editor:open-search", "editor:open-search-replace"];
-
-const UNSAFE_COMMAND =
-  /^(bookmarks|bases|note-composer|command-palette|file-explorer|workspace|switcher|templates|templater-obsidian|quickadd|app|markdown|window|theme|graph|outline|backlink|outgoing-link|daily-notes|zk-prefixer|random-note|slides|audio-recorder|workspaces|file-recovery|publish|sync|webviewer):|^insert-template$|^editor:(save-file|download-attachments|rename-heading|toggle-source|toggle-fold-properties|toggle-line-numbers|toggle-readable-line-length|toggle-spellcheck|configure-toolbar|toggle-keyboard|focus($|-)|follow-link|open-link-in-|context-menu)/;
-
-const BLOCK_COMMAND =
-  /^editor:(set-heading|toggle-bullet-list|toggle-numbered-list|toggle-checklist-status|cycle-list-checklist|toggle-blockquote|insert-callout|insert-codeblock|insert-horizontal-rule|insert-mathblock|insert-table|insert-footnote|indent-list|unindent-list|table-)/;
-
-const NOT_SLASH_MENU =
-  /^editor:(fold|unfold|toggle-fold|add-cursor|select|swap|delete-paragraph|undo|redo|copy|cut|paste|move-caret|go-start|go-end|indent-list|unindent-list)/;
-
-export function isSafeTextCommand(command: EditorCommand | undefined, shape: Shape): command is EditorCommand {
-  if (!command || (!command.editorCallback && !command.editorCheckCallback)) return false;
-  if (UNSAFE_COMMAND.test(command.id)) return false;
-  if (shape === "line" && BLOCK_COMMAND.test(command.id)) return false;
-  return true;
+export function allowFieldCommand(app: App, registration: FieldCommandRegistration): () => void {
+  let map = MODULE_FIELD_COMMANDS.get(app);
+  if (!map) {
+    map = new Map<string, FieldCommandEntry>();
+    MODULE_FIELD_COMMANDS.set(app, map);
+  }
+  const entry: FieldCommandEntry = {
+    id: registration.id,
+    shapes: registration.shapes ?? ALL_SHAPES,
+    slash: registration.slash ?? true,
+    ...(registration.menu ? { menu: registration.menu } : {}),
+  };
+  map.set(entry.id, entry);
+  return () => {
+    const current = MODULE_FIELD_COMMANDS.get(app);
+    if (current?.get(entry.id) === entry) {
+      current.delete(entry.id);
+      if (current.size === 0) MODULE_FIELD_COMMANDS.delete(app);
+    }
+  };
 }
 
-export function isSafeSlashCommand(command: EditorCommand | undefined, shape: Shape): command is EditorCommand {
-  if (!isSafeTextCommand(command, shape)) return false;
-  if (shape === "line") return INLINE_TEXT_COMMANDS.includes(command.id);
-  return !NOT_SLASH_MENU.test(command.id);
+export function resolveFieldCommand(id: string, app?: App): FieldCommandEntry | undefined {
+  return BUILTIN_FIELD_COMMANDS.get(id) ?? (app ? MODULE_FIELD_COMMANDS.get(app)?.get(id) : undefined);
+}
+
+export function allowedFieldEntries(app?: App): readonly FieldCommandEntry[] {
+  const extra = app ? MODULE_FIELD_COMMANDS.get(app) : undefined;
+  return extra?.size ? [...OBSIDIAN_FIELD_COMMANDS, ...extra.values()] : OBSIDIAN_FIELD_COMMANDS;
+}
+
+export function isSafeTextCommand(
+  command: EditorCommand | undefined,
+  shape: Shape,
+  app?: App,
+): command is EditorCommand {
+  if (!command || (!command.editorCallback && !command.editorCheckCallback)) return false;
+  const entry = resolveFieldCommand(command.id, app);
+  return Boolean(entry && !entry.search && entry.shapes.includes(shape));
+}
+
+export function isSafeSlashCommand(
+  command: EditorCommand | undefined,
+  shape: Shape,
+  app?: App,
+): command is EditorCommand {
+  if (!command || (!command.editorCallback && !command.editorCheckCallback)) return false;
+  const entry = resolveFieldCommand(command.id, app);
+  return Boolean(entry && !entry.search && entry.slash && entry.shapes.includes(shape));
 }
 
 export function isSafePaletteCommand(
   command: EditorCommand | undefined,
   shape: Shape,
   allowSearch: boolean,
+  app?: App,
 ): command is EditorCommand {
   if (!command) return false;
-  if (allowSearch && SEARCH_COMMANDS.includes(command.id)) return true;
-  return isSafeTextCommand(command, shape);
+  const entry = resolveFieldCommand(command.id, app);
+  if (!entry || !entry.shapes.includes(shape)) return false;
+  if (entry.search) return allowSearch;
+  return Boolean(command.editorCallback || command.editorCheckCallback);
 }
 
 export function canRunCommand(command: EditorCommand | undefined): command is EditorCommand {
@@ -77,45 +223,187 @@ export function canRunCommand(command: EditorCommand | undefined): command is Ed
   }
 }
 
+function lookupAppCommand(app: InternalApp, entry: FieldCommandEntry): EditorCommand | undefined {
+  return entry.search
+    ? app.commands?.commands?.[entry.id] ?? app.commands?.editorCommands?.[entry.id]
+    : app.commands?.editorCommands?.[entry.id] ?? app.commands?.commands?.[entry.id];
+}
+
 export function collectSafePaletteCommands(
   app: InternalApp,
   shape: Shape,
   allowSearch: boolean,
 ): readonly EditorCommand[] {
   const byId = new Map<string, EditorCommand>();
-  for (const command of Object.values(app.commands?.editorCommands ?? {})) {
-    if (isSafePaletteCommand(command, shape, allowSearch) && canRunCommand(command)) {
+  for (const entry of allowedFieldEntries(app)) {
+    if (!entry.shapes.includes(shape)) continue;
+    if (entry.search && !allowSearch) continue;
+    const command = lookupAppCommand(app, entry);
+    if (isSafePaletteCommand(command, shape, allowSearch, app) && canRunCommand(command)) {
       byId.set(command.id, command);
-    }
-  }
-  if (allowSearch) {
-    for (const id of SEARCH_COMMANDS) {
-      const command = app.commands?.commands?.[id];
-      if (command && canRunCommand(command)) byId.set(command.id, command);
     }
   }
   return [...byId.values()];
 }
 
+const INLINE_MENU_SECTIONS = new Set([
+  "correction",
+  "spellcheck",
+  "title",
+  "link",
+  "selection",
+  "selection-link",
+  "selection.format",
+  "selection.format.basic",
+  "selection.format.advanced",
+  "selection.format.danger",
+]);
+
+const BLOCK_MENU_SECTIONS = new Set([
+  "selection.paragraph",
+  "selection.paragraph.list",
+  "selection.paragraph.heading",
+  "selection.paragraph.block",
+]);
+
+const INSERT_MENU_SECTIONS = new Set([
+  "selection.insert",
+  "selection.insert.basic",
+  "selection.insert.advanced",
+]);
+
+const ALLOWED_OPEN_ICONS = new Set([
+  "lucide-file-plus",
+  "lucide-separator-vertical",
+  "lucide-picture-in-picture-2",
+  "lucide-globe-2",
+  "lucide-external-link",
+]);
+
+const ALLOWED_CLIPBOARD_ICONS = new Set([
+  "lucide-scissors",
+  "lucide-copy",
+  "lucide-clipboard-check",
+  "lucide-clipboard-type",
+]);
+
+const ALLOWED_INSERT_ICONS = new Set([
+  "lucide-list-plus",
+  "lucide-file-signature",
+  "lucide-table",
+  "lucide-notepad-text",
+  "lucide-minus",
+  "lucide-code",
+  "lucide-sigma-square",
+]);
+
+export function isAllowedBuiltinMenuItem(
+  item: InspectableMenuItem | null | undefined,
+  shape: Shape = "short",
+): boolean {
+  if (!item || !item.section) return false;
+  if (item.dom?.classList?.contains("is-warning")) return false;
+  if (INLINE_MENU_SECTIONS.has(item.section)) return true;
+  if (item.section === "clipboard") return !item.icon || ALLOWED_CLIPBOARD_ICONS.has(item.icon);
+  if (item.section === "open") return Boolean(item.icon && ALLOWED_OPEN_ICONS.has(item.icon));
+  if (item.section === "info") return item.icon === "lucide-link";
+  if (shape === "line") return false;
+  if (BLOCK_MENU_SECTIONS.has(item.section)) return true;
+  if (INSERT_MENU_SECTIONS.has(item.section)) return !item.icon || ALLOWED_INSERT_ICONS.has(item.icon);
+  return false;
+}
+
+export function isUnsafeMenuItem(
+  item: InspectableMenuItem | null | undefined,
+  shape: Shape = "short",
+): boolean {
+  return !isAllowedBuiltinMenuItem(item, shape);
+}
+
+export function sanitizeEditorMenu(menu: unknown, shape: Shape = "short"): void {
+  const items = (menu as { items?: InspectableMenuItem[] } | null | undefined)?.items;
+  if (!Array.isArray(items)) return;
+  for (let i = items.length - 1; i >= 0; i--) {
+    if (!isAllowedBuiltinMenuItem(items[i], shape)) items.splice(i, 1);
+  }
+}
+
+interface MenuItemBuilder {
+  setTitle(title: string): MenuItemBuilder;
+  setIcon(icon: string): MenuItemBuilder;
+  setSection(section: string): MenuItemBuilder;
+  onClick(cb: () => void): MenuItemBuilder;
+}
+
+interface ExtensibleMenu {
+  addItem?(cb: (item: MenuItemBuilder) => void): void;
+}
+
+export function appendFieldMenuItems(
+  app: InternalApp,
+  menu: unknown,
+  shape: Shape,
+  canAct: () => boolean,
+): void {
+  const addItem = (menu as ExtensibleMenu | null | undefined)?.addItem;
+  if (typeof addItem !== "function") return;
+  const entries = MODULE_FIELD_COMMANDS.get(app);
+  if (!entries?.size) return;
+  for (const entry of entries.values()) {
+    if (!entry.menu || !entry.shapes.includes(shape)) continue;
+    const command = lookupAppCommand(app, entry);
+    if (!command || !isSafeTextCommand(command, shape, app) || !canRunCommand(command)) continue;
+    const spec = entry.menu;
+    addItem.call(menu, item => {
+      item.setTitle(spec.title);
+      if (spec.icon) item.setIcon(spec.icon);
+      item.setSection(spec.section ?? "selection");
+      item.onClick(() => {
+        if (!canAct()) return;
+        app.commands?.executeCommandById?.(entry.id);
+      });
+    });
+  }
+}
+
 class TextCommandModal extends FuzzySuggestModal<EditorCommand> {
   readonly #items: readonly EditorCommand[];
-  readonly #restore: () => void;
+  readonly #restore: () => boolean;
   readonly #run: (command: EditorCommand) => void;
+  readonly #signal: AbortSignal;
+  readonly #onAbort: () => void;
+  #aborted = false;
 
   constructor(
     app: App,
     items: readonly EditorCommand[],
     win: Window | null,
-    restore: () => void,
+    restore: () => boolean,
     run: (command: EditorCommand) => void,
+    signal: AbortSignal,
   ) {
     super(app);
     this.#items = items;
     this.#restore = restore;
     this.#run = run;
+    this.#signal = signal;
+    this.#onAbort = () => {
+      this.#aborted = true;
+      this.close();
+    };
     const lang = detectLanguage(win);
     this.setPlaceholder(say(FIELD_WORDS.palettePlaceholder, lang));
     this.emptyStateText = say(FIELD_WORDS.paletteEmpty, lang);
+  }
+
+  override onOpen(): void {
+    super.onOpen();
+    if (this.#signal.aborted) {
+      this.#aborted = true;
+      this.close();
+      return;
+    }
+    this.#signal.addEventListener("abort", this.#onAbort, { once: true });
   }
 
   override getItems(): EditorCommand[] {
@@ -127,13 +415,16 @@ class TextCommandModal extends FuzzySuggestModal<EditorCommand> {
   }
 
   override onChooseItem(item: EditorCommand): void {
-    this.#restore();
+    if (this.#aborted || this.#signal.aborted) return;
+    if (!this.#restore()) return;
+    if (this.#aborted || this.#signal.aborted) return;
     this.#run(item);
   }
 
   override onClose(): void {
     super.onClose();
-    this.#restore();
+    this.#signal.removeEventListener("abort", this.#onAbort);
+    if (!this.#aborted && !this.#signal.aborted) this.#restore();
   }
 }
 
@@ -141,19 +432,31 @@ export function openTextCommandPalette(
   app: InternalApp,
   shape: Shape,
   win: Window | null,
-  restoreFocus: () => void,
-): void {
+  restoreFocus: () => boolean,
+  signal: AbortSignal,
+): FuzzySuggestModal<EditorCommand> | null {
+  if (signal.aborted) return null;
   const items = collectSafePaletteCommands(app, shape, true);
-  const modal = new TextCommandModal(app, items, win, restoreFocus, command => {
-    app.commands?.executeCommandById?.(command.id);
-  });
+  const modal = new TextCommandModal(
+    app,
+    items,
+    win,
+    restoreFocus,
+    command => {
+      if (signal.aborted) return;
+      if (!isSafePaletteCommand(command, shape, true, app)) return;
+      app.commands?.executeCommandById?.(command.id);
+    },
+    signal,
+  );
   modal.open();
+  return modal;
 }
 
 export interface ScopeOptions {
   readonly shape: Shape;
   readonly allowCommands: boolean;
-  readonly restoreFocus: () => void;
+  readonly restoreFocus: () => boolean;
   readonly signal: AbortSignal;
 }
 
@@ -197,15 +500,22 @@ function buildFieldScope(
   if (!options.allowCommands) return scope;
 
   const { commands } = app;
-  const eligible = new Set<string>(SEARCH_COMMANDS);
-  for (const command of Object.values(commands?.editorCommands ?? {})) {
-    if (isSafeTextCommand(command, options.shape)) eligible.add(command.id);
+  const eligible = new Set<string>();
+  for (const entry of allowedFieldEntries(app)) {
+    if (!entry.shapes.includes(options.shape)) continue;
+    if (entry.search) {
+      eligible.add(entry.id);
+      continue;
+    }
+    const command = lookupAppCommand(app, entry);
+    if (isSafeTextCommand(command, options.shape, app)) eligible.add(entry.id);
   }
   for (const id of eligible) {
     for (const { modifiers, key } of hotkeysOf(app, id)) {
       if (key === "Enter" && modifiers.includes("Mod")) continue;
       scope.register(modifiers, key, event => {
         if (isComposingKey(event, view)) return true;
+        if (options.signal.aborted) return false;
         commands?.executeCommandById?.(id);
         return false;
       });
@@ -218,7 +528,7 @@ function buildFieldScope(
   for (const { modifiers, key } of bindings) {
     scope.register(modifiers, key, event => {
       if (isComposingKey(event, view)) return true;
-      openTextCommandPalette(app, options.shape, win, options.restoreFocus);
+      openTextCommandPalette(app, options.shape, win, options.restoreFocus, options.signal);
       return false;
     });
   }
@@ -238,6 +548,7 @@ export function attachFieldScope(
   let rootGuard: KeymapEventHandler | undefined;
 
   const enter = (): void => {
+    if (options.signal.aborted) return;
     if (!scope) {
       scope = buildFieldScope(internal, view, win, options);
       app.keymap.pushScope(scope);

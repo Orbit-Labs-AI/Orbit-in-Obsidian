@@ -292,7 +292,7 @@ export async function run(lab: LabHost, { check, note }: Reporter): Promise<void
     String(ours["picture"] ?? "").startsWith("项目/协作测试/附件/"),
     ours["picture"],
   );
-  check("the menu has no entry that would work on the note", (ours["menu"] as string[]).join() === "Nosy entry", ours["menu"]);
+  check("the menu has no entry from other plugins or acting on the note", (ours["menu"] as string[]).length === 0, ours["menu"]);
   check(
     "nobody hears of an edit of a note",
     none(ours["heard"].sync)
