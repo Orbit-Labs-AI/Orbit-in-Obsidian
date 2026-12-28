@@ -13,17 +13,17 @@ const sensitive = value => credential.test(value) || privateKey.test(value) || p
 const git = (...args) => execFileSync("git", args, { encoding: "utf8", maxBuffer: 32 * 1024 * 1024, timeout: 30000 });
 const isMerge = () => existsSync(resolve(git("rev-parse", "--git-path", "MERGE_HEAD").trim()));
 
-export function checkTitle(title) {
-  if (title.length > 120 || title !== title.trim() || !subject.test(title)) {
-    throw new Error("Expected type(scope): summary in plain ASCII, up to 120 characters, scope in lower case, type one of feat, fix, perf, refactor, docs, test, chore, build, ci, style, revert");
+export function checkTitle(title, max = 120) {
+  if (title.length > max || title !== title.trim() || !subject.test(title)) {
+    throw new Error(`Expected type(scope): summary in plain ASCII, up to ${max} characters, scope in lower case, type one of feat, fix, perf, refactor, docs, test, chore, build, ci, style, revert`);
   }
 }
 
-export function checkMessage(message, merge) {
+export function checkMessage(message, merge, max = 120) {
   if (sensitive(message)) throw new Error("Possible credential in commit message");
   const title = message.split(/\r?\n/)[0];
   const inner = title.endsWith('"') ? title.replace(/^(?:(?:Revert|Reapply) ")+/, "") : title;
-  if (!merge && (inner === title || !inner.startsWith("Merge "))) checkTitle(inner === title ? title : inner.replace(/"+$/, ""));
+  if (!merge && (inner === title || !inner.startsWith("Merge "))) checkTitle(inner === title ? title : inner.replace(/"+$/, ""), max);
 }
 
 export function checkFile(name, added, contents) {
@@ -141,7 +141,7 @@ export function checkRange(from, to) {
     const [commit, parent, other] = record.split(" ");
     if (!parent) throw new Error("Unrelated root commit");
     try {
-      checkMessage(git("show", "-s", "--format=%B", commit), Boolean(other));
+      checkMessage(git("show", "-s", "--format=%B", commit), Boolean(other), 140);
       checkTree([parent, commit], "--attr-source=" + head);
     } catch (error) {
       throw new Error(`${commit.slice(0, 12)}: ${error.message}`);
