@@ -1,7 +1,7 @@
 import type { Act, By } from "./store/act.ts";
 import { Follows, type KeptFollows } from "./follow.ts";
 import { views, type Collection, type Contract, type Follow, type Gift, type Happened, type Module, type Operation, type Point, type Rec, type Service, type Signal, type Stamp } from "./declare.ts";
-import { Gate, type Call, type Caller, type Doing, type May, type Options } from "./gate.ts";
+import { Gate, HOPS, type Call, type Caller, type Doing, type May, type Options } from "./gate.ts";
 import { writeWhole, type Host } from "./store/host.ts";
 import { doings, own, settings } from "./own.ts";
 import { Part, type Alive, type Around, type Ends } from "./part.ts";
@@ -10,6 +10,7 @@ import { memory, Store, type Head, type Query } from "./store/store.ts";
 import { Work, type Lane } from "./work.ts";
 
 export interface Speaker {
+  readonly signal: AbortSignal;
   readonly by: By;
   readonly via: string;
   call<I, O, P>(operation: Operation<I, O, P>, input: I, options?: Options): Call<O, P>;
@@ -20,13 +21,14 @@ export interface Stay extends Speaker {
   items<T>(point: Point<T>, show: (items: readonly T[]) => void): void;
   on<T>(signal: Signal<T>, hear: (value: T) => void): void;
 }
-export interface Context extends Stay {
+export interface Context extends Pick<Stay, "signal" | "live" | "items"> {
   readonly device: string;
   now(): number;
   use<T>(service: Service<T>): T;
   newest(of: Collection<any>): Stamp | undefined;
   after(ms: number, key: string, run: () => void): void;
-  emit<T>(signal: Signal<T>, value: T): void;
+  emit<T>(signal: Signal<T>, value: T, from?: Speaker): void;
+  hear<T>(signal: Signal<T>, heard: (value: T, caller: Speaker) => void | Promise<void>): void;
   give<T>(point: Point<T>, item: T): void;
   setting(name: string): any;
   isOn(module: string): boolean;
@@ -76,7 +78,8 @@ export class Orbit {
   readonly #stop = new AbortController();
   readonly #parts = new Map<string, Part>();
   readonly #follows: Follows;
-  readonly #hears = new Map<Signal, Set<(value: any) => void>>();
+  readonly #hears = new Map<Signal, Set<(value: any, from: Caller) => void>>();
+  readonly #callers = new WeakMap<Speaker, Caller>();
   readonly #gifts = new Map<Point, Map<object, unknown>>();
   readonly #watching = new Map<Point, Set<() => void>>();
   readonly #holds = new Map<string, number>();
@@ -90,7 +93,7 @@ export class Orbit {
     this.#services = new Map(services);
     this.work = new Work(host.clock, (where, error) => this.report(where, error));
     this.store = new Store(host, this.work, device, this.#stop.signal, (act, past) => this.#follows.news(act, past));
-    this.#follows = new Follows(this.store, this.work, (by, via, cause) => this.as(by, via, cause), (where, error) => this.report(where, error));
+    this.#follows = new Follows(this.store, this.work, (by, via, cause, signal, key) => this.#speaker({ by, via, cause, signal, hops: cause.hops ?? 0 }, key), (where, error) => this.report(where, error));
     this.#gate = new Gate(this.store, host, (where, error) => this.report(where, error));
     this.me = this.as({ person }, "window");
     const find = (name: string): Collection<any> | undefined => [...this.#parts.values()].flatMap(part => part.of.collections ?? []).find(of => of.name === name);
@@ -166,8 +169,16 @@ export class Orbit {
   }
 
   as(by: By, via: string, cause?: Act): Speaker {
-    const caller: Caller = { by, via, ...(cause ? { cause } : {}) };
-    return { by, via, call: (operation, input, options) => this.#gate.call(operation, input, caller, options) };
+    return this.#speaker({ by, via, signal: this.#stop.signal, ...(cause ? { cause, hops: cause.hops ?? 0 } : {}) });
+  }
+
+  #speaker(caller: Caller, effect?: string): Speaker {
+    let step = 0;
+    const { by, via, signal } = caller;
+    const speaker: Speaker = { by, via, signal, call: (operation, input, options) =>
+      this.#gate.call(operation, input, caller, effect ? { ...options, key: JSON.stringify([effect, options?.key ?? step++]) } : options) };
+    this.#callers.set(speaker, caller);
+    return speaker;
   }
   named(name: string): Operation { return this.#gate.named(name); }
   operations(): Operation[] { return this.#gate.operations(); }
@@ -227,15 +238,16 @@ export class Orbit {
 
   stay(speaker: Speaker, signal: AbortSignal): Stay {
     const until = (end: () => void): void => { if (signal.aborted) end(); else signal.addEventListener("abort", end, { once: true }); };
+    const bound = this.#speaker({ ...this.#callers.get(speaker)!, signal: AbortSignal.any([speaker.signal, signal]) });
     return {
-      ...speaker, signal,
+      ...bound, signal,
       live: (of, query, show) => {
         this.#hold(of, { defer: until });
         this.store.live(of, query, show, signal);
         void this.store.load(of).catch(error => this.report(of.name, error));
       },
       items: (point, show) => {
-        const tell = (): void => this.work.frame(tell, () => { if (!signal.aborted) show([...this.#gifts.get(point)?.values() ?? []] as any[]); });
+        const tell = (): void => this.work.frame(tell, () => { if (!signal.aborted) return show([...this.#gifts.get(point)?.values() ?? []] as any[]); });
         const all = slot(this.#watching, point, () => new Set());
         all.add(tell);
         until(() => { all.delete(tell); if (!all.size) this.#watching.delete(point); });
@@ -252,7 +264,8 @@ export class Orbit {
   #context(part: Part, alive: Pick<Alive, "signal" | "end" | "jobs">): Context {
     const { signal, end, jobs } = alive, prefix = `${part.id}:`;
     const living = (): void => { if (signal.aborted) throw new Refusal("off", `"${part.id}" is no longer running`, { module: part.id }); };
-    const speaker = this.as({ person: this.person }, `module:${part.id}`);
+    const caller: Caller = { by: { person: this.person }, via: `module:${part.id}`, signal };
+    const { live, items } = this.stay(this.#speaker(caller), signal);
     return {
       device: this.store.device,
       now: () => this.host.clock.now(),
@@ -262,8 +275,22 @@ export class Orbit {
       },
       newest: of => this.store.table(of).last,
       after: (ms, key, run) => { living(); this.work.after(ms, prefix + key, run); end.defer(() => this.work.forget(prefix + key)); },
-      ...this.stay({ ...speaker, call: (operation, input, options) => { living(); return speaker.call(operation, input, options); } }, signal),
-      emit: (heard, value) => { living(); for (const hear of this.#hears.get(heard) ?? []) try { hear(value); } catch (error) { this.report(heard.name, error); } },
+      live, items, signal,
+      emit: (heard, value, from) => {
+        living();
+        const cause = from ? this.#callers.get(from) : caller;
+        if (!cause || cause.signal.aborted) throw new Refusal("off", "the callback is over");
+        if ((cause.hops ?? 0) >= HOPS) throw new Refusal("loop", `${HOPS} automatic steps followed each other`);
+        for (const hear of this.#hears.get(heard) ?? []) void this.work.watch(heard.name, () => hear(value, cause));
+      },
+      hear: (heard, hear) => {
+        living();
+        const all = slot(this.#hears, heard, () => new Set());
+        const tell = (value: any, from: Caller) => this.work.limit(60_000, signal, turn =>
+          hear(value, this.#speaker({ ...from, via: caller.via, signal: turn, hops: (from.hops ?? 0) + 1 })));
+        all.add(tell);
+        end.defer(() => { all.delete(tell); if (!all.size) this.#hears.delete(heard); });
+      },
       give: (point, item) => { living(); const token = {}; this.#place(point, token, item); end.defer(() => this.#take(point, token)); },
       setting: name => this.#value(part.id, name) ?? part.of.settings?.[name]?.normal,
       isOn: id => this.#parts.get(id)?.on ?? false,
