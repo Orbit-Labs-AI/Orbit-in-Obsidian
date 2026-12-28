@@ -30,8 +30,18 @@ const hashOf = (phrase: BinaryLike, salt: string): Promise<Buffer> =>
   new Promise((resolve, reject) => { scrypt(phrase, salt, 32, { N: 32_768, r: 8, p: 1, maxmem: 64 << 20 }, (error, hash) => { if (error) reject(error); else resolve(hash); }); });
 const plain = (phrase: string): string => phrase.normalize("NFKC").trim().split(/\s+/).join(" ");
 
+/** A word that can be spoken for every two bytes: consonant, vowel, consonant, vowel, consonant hold 4, 2, 4, 2 and 4 bits. */
+export function phraseFrom(bytes: Buffer): string {
+  const consonants = "bdfghjklmnprstvz", vowels = "aiou";
+  return Array.from({ length: bytes.length / 2 }, (_, i) => {
+    const n = bytes.readUInt16BE(2 * i);
+    return consonants[n >> 12]! + vowels[n >> 10 & 3]! + consonants[n >> 6 & 15]! + vowels[n >> 4 & 3]! + consonants[n & 15]!;
+  }).join(" ");
+}
+/** Six words, 96 random bits. Nothing slows guesses down, so nobody may choose a phrase himself. */
+export const newPhrase = (): string => phraseFrom(randomBytes(12));
+
 export async function lock(phrase: string): Promise<NonNullable<Settings["phrase"]>> {
-  if (plain(phrase).split(" ").length < 6) throw new Refusal("The pass phrase needs at least six words.");
   const salt = randomBytes(16).toString("hex");
   return { salt, hash: (await hashOf(plain(phrase), salt)).toString("hex"), mark: markOf(traceOf(phrase, salt)) };
 }

@@ -2,16 +2,14 @@ import { randomBytes } from "node:crypto";
 import { access, readFile } from "node:fs/promises";
 import type { Server } from "node:http";
 import { createServer, type Server as Port } from "node:net";
-import { createInterface } from "node:readline/promises";
-import { Writable } from "node:stream";
 import { parseArgs } from "node:util";
 import { isDay } from "../../src/shared/day.ts";
 import { serve } from "./server.ts";
-import { lock, readSettings, usual, writeSettings } from "./settings.ts";
+import { lock, newPhrase, readSettings, usual, writeSettings } from "./settings.ts";
 import { Refusal, Store, Unavailable, type Surroundings } from "./store.ts";
 
 const help = `pulse init FOLDER [--port 8411] [--spare 50]   make the store in a new folder directly on its own disk; spare: GB that stay free
-pulse password                                 set the pass phrase of the maintainer's page, at least six random words
+pulse password                                 make a new pass phrase for the maintainer's page and show it once
 pulse serve                                    receive, on 127.0.0.1 only
 pulse build FILE.json FILE.map ...             add releases, each with its source map
 pulse end VERSION                              stop evaluating a release; its devices stop sending
@@ -25,19 +23,8 @@ const listening = (server: Port, port: number): Promise<void> => new Promise((re
   server.listen(port, "127.0.0.1", resolve);
 });
 
-async function askPhrase(): Promise<string> {
-  const terminal = process.stdin.isTTY, silent = new Writable({ write: (_, __, done) => done() });
-  const lines = createInterface({ input: process.stdin, output: silent, terminal });
-  const ask = async (question: string): Promise<string> => { if (terminal) process.stderr.write(question); const line = await lines.question(""); if (terminal) process.stderr.write("\n"); return line; };
-  try {
-    const phrase = await ask("Pass phrase, not shown: ");
-    if (terminal && await ask("Once more: ") !== phrase) throw new Refusal("The two are not the same.");
-    return phrase;
-  } finally { lines.close(); }
-}
-
 /** Returns the server, if the command started one. */
-export async function run(args: readonly string[], print: (line: string) => void, surroundings: Surroundings = {}): Promise<Server | undefined> {
+export async function run(args: readonly string[], print: (line: string) => void, { terminal = process.stdout.isTTY, ...surroundings }: Surroundings & { readonly terminal?: boolean } = {}): Promise<Server | undefined> {
   const { values, positionals: [command, ...rest] } = parseArgs({
     args: [...args], allowPositionals: true,
     options: { settings: { type: "string", default: usual }, port: { type: "string", default: "8411" }, spare: { type: "string", default: "50" }, from: { type: "string" }, to: { type: "string" }, raw: { type: "boolean" }, day: { type: "string" }, version: { type: "string" }, all: { type: "boolean" } },
@@ -61,8 +48,10 @@ export async function run(args: readonly string[], print: (line: string) => void
   const settings = await readSettings(file), store = new Store(settings, surroundings);
 
   if (command === "password") {
-    await writeSettings(file, { ...settings, phrase: await lock(await askPhrase()) });
-    print("The new pass phrase holds from now on.");
+    if (!terminal) throw new Refusal("Run this in a terminal, so that the pass phrase is written to no file.");
+    const phrase = newPhrase();
+    await writeSettings(file, { ...settings, phrase: await lock(phrase) });
+    print("The new pass phrase, shown only this once:\n\n    " + phrase + "\n\nIt holds from now on, and whoever is signed in has to sign in again.");
   } else if (command === "serve") {
     const server = serve({ store, phrase: async () => (await readSettings(file)).phrase, log: line => print(store.today + " " + line) });
     await listening(server, settings.port);

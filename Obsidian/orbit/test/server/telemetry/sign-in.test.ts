@@ -94,6 +94,12 @@ test("a wrong phrase that passes the mark is hashed once, however often it comes
   strictEqual(await attempts.judge(words, phrase, here), "right");
 });
 
+test("only so many wrong phrases are remembered, and the oldest is forgotten first", { tags: ["telemetry.send"] }, async () => {
+  const attempts = new Attempts(2), [one, two, three] = lucky(3) as [string, string, string], hashed: string[] = [];
+  for (const phrased of [one, two, three, three, two, one, one]) strictEqual(await attempts.judge(phrased, phrase, () => { hashed.push(phrased); return false; }), "wrong");
+  deepStrictEqual(hashed, [one, two, three, one]);
+});
+
 test("who has hung up leaves the line before any work is done", { tags: ["telemetry.send"] }, async () => {
   const attempts = new Attempts(), [first, ...gone] = lucky(4) as [string, ...string[]], one = await timed(attempts.judge(first, phrase, here));
   const left = await timed(Promise.all(gone.map(other => attempts.judge(other, phrase, () => true))));

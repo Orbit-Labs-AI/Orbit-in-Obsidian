@@ -6,10 +6,10 @@ import { join } from "node:path";
 import { test } from "node:test";
 import { fileURLToPath } from "node:url";
 import { run } from "../../../server/telemetry/pulse.ts";
-import { opens } from "../../../server/telemetry/settings.ts";
+import { opens, phraseFrom } from "../../../server/telemetry/settings.ts";
 import { Refusal } from "../../../server/telemetry/store.ts";
 import { today } from "../../shared/usage/examples.ts";
-import { freePort, full, kill, send, start, text, words } from "./http.ts";
+import { freePort, full, kill, send, start, text } from "./http.ts";
 import { at, map, newStore, pin, scratch } from "./kit.ts";
 
 const program = fileURLToPath(new URL("./child.ts", import.meta.url));
@@ -35,23 +35,34 @@ test("whatever was answered with 204 is there after kill -9, once, also when it 
   ok(after.some(count => count > 0 && count < all.length), "No kill came between two answers: " + after);
 });
 
-test("a pass phrase is typed once and kept only as a hash that nobody else can read", { tags: ["telemetry.send"] }, async t => {
-  const file = join(await scratch(t), "settings.json"), type = async (phrase: string): Promise<{ code: number | null; said: string }> => {
-    const child = spawn(process.execPath, [program, "password", "--settings", file], { stdio: ["pipe", "pipe", "pipe"] });
-    let said = "";
-    for (const stream of [child.stdout, child.stderr]) stream.setEncoding("utf8").on("data", (part: string) => { said += part; });
-    child.stdin.end(phrase + "\n");
-    const [code] = await once(child, "close") as [number | null];
-    return { code, said };
-  };
-  const settings = { folder: "/nowhere/orbit-pulse", store: "4f2d", spare: 0, port: 1 };
+test("pulse makes the pass phrase itself, shows it once on a terminal and keeps only its hash and mark", { tags: ["telemetry.send"] }, async t => {
+  const file = join(await scratch(t), "settings.json"), settings = { folder: "/nowhere/orbit-pulse", store: "4f2d", spare: 0, port: 1 }, phrases: string[] = [];
   await writeFile(file, JSON.stringify(settings));
-  strictEqual((await type("only five words are here")).code, 1);
-  deepStrictEqual(JSON.parse(await readFile(file, "utf8")), settings);
-  const { code, said } = await type(words), text = await readFile(file, "utf8"), kept = JSON.parse(text);
-  deepStrictEqual([code, said.includes("lantern"), text.includes("lantern"), (await stat(file)).mode & 0o777], [0, false, false, 0o600]);
-  deepStrictEqual({ ...kept, phrase: undefined }, { ...settings, phrase: undefined });
-  deepStrictEqual([await opens(words, kept.phrase), await opens(words + " x", kept.phrase)], [true, false]);
+  const child = spawn(process.execPath, [program, "password", "--settings", file], { stdio: ["ignore", "pipe", "pipe"] });
+  let said = "";
+  for (const stream of [child.stdout, child.stderr]) stream.setEncoding("utf8").on("data", (part: string) => { said += part; });
+  deepStrictEqual((await once(child, "close"))[0], 1);
+  ok(said.includes("terminal"), said);
+  deepStrictEqual(JSON.parse(await readFile(file, "utf8")), settings, "Without a terminal the phrase would land in a file");
+
+  for (let i = 0; i < 2; i++) {
+    const lines: string[] = [];
+    await run(["password", "--settings", file], line => lines.push(line), { terminal: true });
+    const shown = lines.join("\n").match(/\b[a-z]{5}(?: [a-z]{5}){5}\b/g), text = await readFile(file, "utf8"), kept = JSON.parse(text);
+    strictEqual(shown?.length, 1, lines.join("\n"));
+    phrases.push(shown[0]!);
+    for (const word of shown[0]!.split(" ")) ok(!text.includes(word));
+    deepStrictEqual([Object.keys(kept.phrase), (await stat(file)).mode & 0o777], [["salt", "hash", "mark"], 0o600]);
+    deepStrictEqual({ ...kept, phrase: undefined }, { ...settings, phrase: undefined });
+    deepStrictEqual(await Promise.all(phrases.map(phrase => opens(phrase, kept.phrase))), phrases.map((_, n) => n === i));
+  }
+});
+
+test("each word of a pass phrase carries sixteen random bits", { tags: ["telemetry.send"] }, () => {
+  deepStrictEqual(phraseFrom(Buffer.from("7f000001ffff0000abcd1234", "hex")), "lusab babad zuzuz babab pozat damuh");
+  const seen = new Set<string>();
+  for (let n = 0; n < 65_536; n++) seen.add(phraseFrom(Buffer.from([n >> 8, n & 255])));
+  strictEqual(seen.size, 65_536);
 });
 
 test("the command line makes, feeds, ends, exports and deletes, and never beside a running server", { tags: ["telemetry.send"] }, async t => {
