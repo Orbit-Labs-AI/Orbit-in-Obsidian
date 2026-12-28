@@ -1,0 +1,48 @@
+import { strict as assert } from "node:assert";
+import { mkdtemp, readdir, rm } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { test } from "node:test";
+import { Orbit, settings, switchModule } from "../../../src/kernel/index.ts";
+import { computer } from "../../../src/platform/desktop/disk.ts";
+import { kernel, type Host } from "../../../src/platform/host/kernel.ts";
+import { device, hash, random } from "../../../src/platform/host/device.ts";
+import { offline, projection } from "../../../src/platform/host/storage.ts";
+import { Time } from "../../kernel/store/disk.ts";
+
+test("two windows use one image; another profile reconstructs its view from real acts", async t => {
+  const root = await mkdtemp(join(tmpdir(), "orbit-work-"));
+  t.after(() => rm(root, { force: true, recursive: true }));
+  async function computerHost(): Promise<Host> {
+    const local = projection(), disk = { ...computer(root), watch() {} };
+    return { random, hash, local, ...offline(disk), device: await device(local), clock: new Time(), lacks: null, form: "computer" };
+  }
+  const host = await computerHost(), one = await Orbit.open(kernel(host), []), two = await Orbit.open(kernel(host), []);
+  assert.ok(one === two);
+  await one.settled;
+  assert.equal(one.store.device, host.device.id);
+  await one.close();
+  const done = await two.me.call(switchModule, { module: "demo", on: false, for: "person" }, { press: two.press() });
+  assert.ok(done.act);
+  assert.equal((await readdir(join(root, "Orbit/log", host.device.id))).length, 1);
+  const expected = two.me.get(settings, "orbit@me");
+  assert.ok(expected);
+  await two.close();
+  const other = await computerHost(), three = await Orbit.open(kernel(other), []);
+  assert.notEqual(three.store.device, host.device.id);
+  await three.settled;
+  assert.deepEqual(three.me.get(settings, "orbit@me"), expected);
+  assert.deepEqual((await three.health()).aside, []);
+  await three.close();
+});
+
+test("without a carrier only the exact file read back can retire another", async () => {
+  const disk = { ...computer("."), async read() { return "乔"; }, watch() {} };
+  const { carrier, disk: view } = offline(disk);
+  const piece = { path: "log/group", bytes: 3, sum: (await hash("乔")).slice(0, 20) };
+  assert.notEqual(carrier.arrived(piece), "yes");
+  await view.read(piece.path);
+  assert.equal(carrier.arrived(piece), "yes");
+  assert.notEqual(carrier.arrived({ ...piece, bytes: 1 }), "yes");
+  assert.notEqual(carrier.arrived({ ...piece, sum: "a".repeat(20) }), "yes");
+});
