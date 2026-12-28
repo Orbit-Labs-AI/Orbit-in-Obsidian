@@ -1,7 +1,30 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { contract, signal, updateSettings, type Caller } from "../../../src/kernel/index.ts";
+import { contract, leaving, service, signal, updateSettings, type Caller } from "../../../src/kernel/index.ts";
 import { add, added, count, counted, desk, drive, fetchTitle, hang, notes, rename, send, settle, size, start, title, words } from "./desk.ts";
+
+test("on leaving, a listener can finish a save beside one that stalls, within the same two seconds", async () => {
+  const of = contract({ id: "window" }), missing = service("net", { en: "No network", zh: "没有网络" });
+  let limit = 0, finished = false;
+  const { world, orbit } = await start([drive(of, context => {
+    assert.throws(() => context.use(missing), { code: "off", says: missing.missing });
+    context.hear(leaving, () => new Promise(() => {}));
+    context.hear(leaving, async ({ until }, caller) => {
+      limit = Date.parse(until);
+      await world.pause(100);
+      await caller.call(add, { title: "last" });
+      finished = true;
+    });
+    return {};
+  })]);
+  await world.finish(orbit.part(of.id).start());
+  const now = world.now;
+  const ended = await world.finish(orbit.leaving().then(() => world.now));
+  assert.equal(limit, Math.floor(now + 2000));
+  assert.equal(finished, true);
+  assert.equal(ended, now + 2000);
+  await world.finish(orbit.close());
+});
 
 test("R1 what a person sends is saved although its dialog closes at once", async () => {
   const { world, orbit, me, make } = await start(), key = await make();

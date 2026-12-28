@@ -1,11 +1,11 @@
 import type { Act, By } from "./store/act.ts";
 import { Follows, type KeptFollows } from "./follow.ts";
-import { options, views, type Collection, type Contract, type Follow, type Gesture, type Given, type Setting, type Happened, type Module, type Operation, type Point, type Rec, type Service, type Signal, type Stamp } from "./declare.ts";
+import { options, signal, views, type Collection, type Contract, type Follow, type Gesture, type Given, type Setting, type Happened, type Module, type Operation, type Point, type Rec, type Service, type Signal, type Stamp } from "./declare.ts";
 import { Gate, HOPS, type Call, type Caller, type Doing, type Eye, type Guard, type May, type Options, type Outcome, type Rule } from "./gate.ts";
 import { writeWhole, type Host } from "./store/host.ts";
 import { deviceSettings, doings, own, settings } from "./own.ts";
 import { Part, type Alive, type Around, type Ends } from "./part.ts";
-import { Refusal, type Json } from "./store/schema.ts";
+import { Refusal, type Json, type Moment } from "./store/schema.ts";
 import { memory, Store, type Head, type Query } from "./store/store.ts";
 import { Work, type Lane, type Jobs } from "./work.ts";
 import type { AnyCollection, Archive, Difference, KeyOf, Look } from "./store/record.ts";
@@ -83,6 +83,7 @@ interface Kept { readonly follows: KeptFollows; readonly sound: string[] }
 export interface Setup { readonly person?: string; readonly workspace?: Watch["workspace"]; readonly services?: readonly (readonly [Service, unknown])[] }
 export const offer = <T>(service: Service<T>, it: T): readonly [Service, unknown] => [service, it];
 
+export const leaving = signal<{ readonly until: Moment }>("host.leaving");
 const PATIENCE = 3000;
 const slot = <K, V>(all: { get(k: K): V | undefined; set(k: K, v: V): unknown }, key: K, make: () => V): V => {
   let found = all.get(key);
@@ -389,7 +390,7 @@ export class Orbit {
       has: service => this.#services.has(service),
       now: () => this.host.clock.now(),
       use: <T>(service: Service<T>): T => {
-        if (!this.#services.has(service)) throw new Refusal("off", `"${service.id}" is not available on this device`);
+        if (!this.#services.has(service)) throw new Refusal("off", service.missing);
         return this.#services.get(service) as T;
       },
       newest: of => this.store.table(of).last,
@@ -404,7 +405,7 @@ export class Orbit {
       hear: (heard, hear) => {
         living();
         const all = slot(this.#hears, heard, () => new Set());
-        const tell = (value: any, from: Caller) => this.work.limit(60_000, signal, turn =>
+        const tell = (value: any, from: Caller) => this.work.limit(60_000, heard === leaving ? AbortSignal.any([signal, from.signal]) : signal, turn =>
           hear(value, this.#speaker(this.#bind(signal, { ...from, via: "automatic", signal: turn, hops: (from.hops ?? 0) + 1 }))));
         all.add(tell);
         end.defer(() => { all.delete(tell); if (!all.size) this.#hears.delete(heard); });
@@ -447,6 +448,17 @@ export class Orbit {
   }
 
   async still(): Promise<void> { do { await this.work.rest(); await this.store.log.settle(); await this.host.clock.frame(); } while (this.work.open.jobs > 0 || this.work.open.frames > 0); }
+
+  async leaving(): Promise<void> {
+    const value = Object.freeze({ until: new Date(this.host.clock.now() + 2000).toISOString() });
+    try {
+      await this.work.limit(2000, this.#stop.signal, async signal => {
+        const from = { by: { person: this.person }, via: "automatic", signal };
+        await Promise.all([...this.#hears.get(leaving) ?? []].map(hear => this.work.watch(leaving.id, () => hear(value, from))));
+        await this.store.log.settle();
+      });
+    } catch (error) { this.report(leaving.id, error); }
+  }
 
   async close(): Promise<{ unwritten: number }> {
     if (--this.#owners > 0) return { unwritten: this.store.log.waiting };
