@@ -92,7 +92,7 @@ function isCatalogueSnapshot(source: CatalogueSource): source is CatalogueSnapsh
 }
 
 function randomOpaqueToken(): string {
-  const cryptoObj = globalThis.crypto;
+  const cryptoObj = crypto;
   if (typeof cryptoObj?.randomUUID === "function") {
     return cryptoObj.randomUUID();
   }
