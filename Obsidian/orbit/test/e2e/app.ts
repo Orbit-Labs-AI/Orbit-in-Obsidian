@@ -17,6 +17,7 @@ const repoRoot = resolve(import.meta.dirname, "../../../..");
 const leaseFilename = ".orbit-app-lease.json";
 const defaultDeadlineMs = 120_000;
 const defaultPollMs = 150;
+const storageWaitMs = 15_000;
 
 export class OwnershipError extends Error {
   override readonly name = "OwnershipError";
@@ -142,7 +143,9 @@ export interface OrbitAppOptions {
 }
 
 interface ObsidianAppShape {
+  appId: string;
   plugins: {
+    isEnabled(): boolean;
     manifests: Record<string, { id?: string; name?: string; version?: string; minAppVersion?: string }>;
     plugins: Record<string, { _loaded?: boolean } | undefined>;
     enabledPlugins: Set<string>;
@@ -165,6 +168,8 @@ interface ObsidianAppShape {
 interface ObsidianWindowShape {
   app: ObsidianAppShape;
   navigator: Navigator;
+  localStorage: Storage;
+  require(id: "@electron/remote"): { getCurrentWebContents(): { session: { flushStorageData(): void } } };
 }
 
 export function sha256Of(data: Buffer | string): string {
@@ -493,11 +498,18 @@ export class OrbitAppSession {
       const enableOrbit = options.enableOrbit ?? false;
       const pluginTimeout = Math.max(5_000, Math.min(45_000, this.assertWithinDeadline("plugin load")));
       if (enableOrbit) {
+        const trust = await host.eval(() => {
+          const { app } = globalThis as unknown as ObsidianWindowShape;
+          return { given: app.plugins.isEnabled(), key: "enable-plugin-" + app.appId };
+        });
         const enabled = await host.enablePlugins(["orbit"], { timeout: pluginTimeout });
         assert.deepEqual(enabled.errors, {}, "orbit enable errors: " + JSON.stringify(enabled.errors));
         assert.deepEqual(enabled.enabled, ["orbit"], "orbit must be enabled on first launch");
+        if (!trust.given) await this.keepStored(trust.key);
       } else {
         const settled = await host.waitForPluginLoads(["orbit"], pluginTimeout);
+        const trusted = await host.eval(() => (globalThis as unknown as ObsidianWindowShape).app.plugins.isEnabled());
+        assert.equal(trusted, true, "Obsidian must still trust the vault after restart; it stands in restricted mode");
         assert.equal(settled, true, "Obsidian plugin loads must settle after restart");
       }
 
@@ -523,6 +535,29 @@ export class OrbitAppSession {
       await this.quit().catch(() => {});
       throw error;
     }
+  }
+
+  async keepStored(key: string): Promise<void> {
+    const value = await this.host.eval(key => {
+      const w = globalThis as unknown as ObsidianWindowShape;
+      w.require("@electron/remote").getCurrentWebContents().session.flushStorageData();
+      return w.localStorage.getItem(key);
+    }, key);
+    assert.ok(value !== null, "Obsidian must hold " + key + " before it can be kept");
+    const record = Buffer.concat([Buffer.from(key), Buffer.from([value.length + 1, 1]), Buffer.from(value, "latin1")]);
+    const folder = join(this.userdata, "Local Storage", "leveldb");
+    for (const end = Date.now() + Math.min(storageWaitMs, this.assertWithinDeadline("stored " + key)); Date.now() < end;) {
+      for (const name of await readdir(folder)) {
+        if (name.endsWith(".log") && (await readFile(join(folder, name))).includes(record)) return;
+      }
+      await new Promise(resolvePromise => setTimeout(resolvePromise, defaultPollMs));
+    }
+    throw new Error("Obsidian did not write " + key + " to its profile");
+  }
+
+  async crash(): Promise<QuitProof> {
+    process.kill(this.host.pid, "SIGKILL");
+    return await this.quit();
   }
 
   async quit(): Promise<QuitProof> {

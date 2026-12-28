@@ -1,0 +1,48 @@
+import type { Blocked, Terms } from "../../contracts/model.ts";
+import { digest, type Words } from "../../kernel/index.ts";
+import { blockedBy, dearestOf, type Plan } from "./selection.ts";
+
+export interface Consent { readonly account: Terms["account"] | null; readonly model: string; readonly notice: string }
+
+const cares: Readonly<Record<string, Words>> = {
+  google: { zh: "用免费额度时，Google 可能用这些内容改进产品；Orbit 看不出你的密钥属于哪一种。", en: " On the free tier Google may use them to improve its products; Orbit can't see which kind your key is." },
+};
+
+function disclosureOf({ handle, name, providerName, destination }: Plan, price: Terms["price"], dearest: Terms["price"]): Words {
+  const place = destination.replace("https://", ""), label = handle.accountLabel, care = cares[handle.providerId];
+  const dearer = dearest.read > price.read || dearest.written > price.written, known = dearest.read > 0 || dearest.written > 0;
+  const zh = known
+    ? `每 100 万个 Token，读约 ${price.read} 美元，写约 ${price.written} 美元${dearer ? `，最高 ${dearest.read} 和 ${dearest.written} 美元` : ""}。`
+    : "Orbit 不知道它的价格，所以每月费用上限管不到它。";
+  const en = known
+    ? `about $${price.read} for a million tokens read and $${price.written} for a million written${dearer ? `, at most $${dearest.read} and $${dearest.written}` : ""}.`
+    : "Orbit knows no price for it, so the limit for a month doesn't cover it.";
+  return {
+    zh: `你的问题，以及 AlphainO 为回答而读到的笔记和图片，会发给 ${providerName} 的 ${name}，地址是 ${place}。由“${label}”付费：${zh}${care?.zh ?? ""}`,
+    en: `Your questions, and the notes and pictures that AlphainO reads to answer them, go to ${providerName} (${place}), for ${name}. “${label}” pays: ${en}${care?.en ?? ""}`,
+  };
+}
+
+export function termsOf(plan: Plan, month: Terms["month"]): Terms {
+  const { handle, payer, model, name, providerName, destination, pictures, bytes } = plan, { cost } = handle;
+  const price = { read: cost.input, written: cost.output }, dearest = dearestOf(cost), disclosure = disclosureOf(plan, price, dearest);
+  const answer = handle.answerLimit?.maxOutputTokens ?? null, level = handle.thinkingLevel;
+  const notice = digest(JSON.stringify([model, handle.api, destination, payer.account, payer.method, payer.revision, cost, disclosure]));
+  return {
+    model, name, level, provider: handle.providerId, providerName, account: payer.account, accountLabel: payer.label, destination, price, dearest, answer, month, disclosure, notice,
+    seal: digest(JSON.stringify([notice, level, answer, pictures, bytes])),
+  };
+}
+
+export function withheld(terms: Terms, consents: readonly Consent[], seal?: string): Blocked | null {
+  if (seal !== undefined && seal !== terms.seal) return blockedBy("changed",
+    "模型、账号、密钥、价格或上限在你看过之后变了，所以没有发送。请看过现在的情况再开始。",
+    "Model, account, key, price or limits have changed since you looked, so nothing was sent. Look at what holds now and start again.");
+  if (!consents.some(({ account, model, notice }) => account === terms.account && model === terms.model && notice === terms.notice)) return blockedBy("consent",
+    `内容会发给 ${terms.providerName}，需要你先同意。`, `Text would go to ${terms.providerName}. You have to agree first.`);
+  const { limit, used } = terms.month;
+  if (limit === 0) return null;
+  if (used === null) return blockedBy("usage-off",
+    "Orbit 现在算不出本月用了多少，守不住每月费用上限，所以不会发送。", "Orbit can't tell now what this month has used and couldn't keep to its limit, so nothing is sent.");
+  return used >= limit * 1_000_000 ? blockedBy("month-limit", `这台设备已经达到每月 ${limit} 美元的上限。`, `This device has reached its limit of $${limit} for the month.`) : null;
+}
