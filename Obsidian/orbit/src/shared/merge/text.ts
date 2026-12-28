@@ -1,9 +1,10 @@
+import { parse } from "../markdown/parser.ts"
 import { type Draft, type Three, type Kind, type Work, each, newline } from "./types.ts"
 import { count, raw, read, recount, type Part, type Row } from "./rows.ts"
 import { plan } from "./plan.ts"
 import { preserve, space } from "./keep.ts"
 
-function narrow([b, a, t]: Three<string>, work: Work) {
+function narrow([b, a, t]: Three<string>, work: Work, note: boolean) {
   const limit = Math.min(b.length, a.length, t.length)
   function common(n: number, prefix: boolean) {
     let lo = 0, hi = n + 1
@@ -21,7 +22,17 @@ function narrow([b, a, t]: Three<string>, work: Work) {
   const end = b.indexOf("\n", b.length - common(limit - start, false))
   const tail = end < 0 ? 0 : b.length - end - 1
   const rows = each([b, a, t], s => s.slice(start, s.length - tail))
-  return rows.every(s => s.trim() && !s.trimEnd().includes("\n") && !/^[ \t>#+*-]|^\d+[.)]/.test(s)) ?
+  if (note) {
+    const prefix = b.slice(0, start)
+    if (/^[ \t>\d.)*+-]*<[a-z!?/]/im.test(prefix)) return null
+    const last = Math.max(...["```", "~~~", "$$", "%%"].map(mark => prefix.lastIndexOf(mark)))
+    if (last >= 0) {
+      const proof = prefix.slice(0, prefix.indexOf("\n", last) + 1)
+      work.steps += proof.split("\n").length
+      if (parse(proof).issues.some(i => i.kind.startsWith("unclosed"))) return null
+    }
+  }
+  return rows.every(s => s.trim() && !s.trimEnd().includes("\n") && !/^[ \t>#+*<~-]|^\d+[.)]|^(?:```|\$\$|%%)/.test(s)) ?
     { start, rows, tail: b.slice(b.length - tail) } : null
 }
 
@@ -84,7 +95,7 @@ function render(parts: Part[], nl: boolean, byLine: boolean): Draft {
 
 export function mergeText(input: Three<string>, kind: Kind, work: Work): Draft {
   const [base, a] = input, note = kind === "note", byLine = kind === "lines"
-  const window = base.length > 8192 && (!note || !input.some(s => /[`~$<|]/.test(s))) ? narrow(input, work) : null
+  const window = base.length > 8192 ? narrow(input, work, note) : null
   const v = each(window?.rows ?? input, (s, side) => read(s, side, note))
   if (note) count(v)
   const parts = plan(v, work, byLine)
