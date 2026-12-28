@@ -120,7 +120,7 @@ export const Field = component({
         createElement(Icon, { name: "lock" }),
         createElement("span", { class: "orbit" }, ui.say(locked))),
       cell && locked && createElement("span", { class: "orbit", id: ids.locked, "data-unseen": "" }, ui.say(locked)),
-      !cell && changed && createElement("div", { ...ui.at("changed"), role: "status" },
+      changed && createElement("div", { ...ui.at("changed"), role: "status" },
         createElement("p", ui.at("changed-said"),
           ui.say(changed.who ? fill(ui.words("whoWrote"), { who: changed.who }) : "otherWrote"),
           " ",

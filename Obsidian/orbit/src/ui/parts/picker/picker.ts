@@ -20,6 +20,16 @@ const ROW_ESTIMATE_PX = 42;
 const BUFFER_ROWS = 6;
 const MAX_RECENT = 5;
 
+const encodeOptId = (id: string): string => {
+  let out = "";
+  for (let i = 0; i < id.length; i += 1) {
+    const ch = id[i]!, code = id.charCodeAt(i);
+    if ((code >= 48 && code <= 57) || (code >= 65 && code <= 90) || (code >= 97 && code <= 122) || ch === "-") out += ch;
+    else out += `_${code.toString(16)}_`;
+  }
+  return out;
+};
+
 export type PickerPerson = {
   readonly name: string;
   readonly kind: "person" | "me" | "agent";
@@ -45,6 +55,7 @@ export type PickerOption = {
 };
 
 export type PickerSource = readonly PickerOption[] | (() => readonly PickerOption[]);
+export type PickerName = Words | { readonly label: Words; readonly reason?: Words | undefined };
 
 export function filterWorkspaceOptions(options: readonly PickerOption[], kind: string, workspace: "team" | "personal", wakeableOnly = false): readonly PickerOption[] {
   if (kind !== "people") return options;
@@ -242,6 +253,23 @@ export const PickerList = component({
     if (composing(event)) return;
     const { inline, query, onClose, onBackspaceEmpty } = ui.props.peek().spec;
     const { key } = event;
+    const target = event.target as Node | null;
+    const fromList = target === inputRef.current || Boolean(target && listRef.current?.contains(target));
+    if (key === "Escape") {
+      if (!inline && query.peek() && fromList) {
+        event.preventDefault();
+        event.stopPropagation();
+        query.value = "";
+        activeId.value = null;
+        resetScroll();
+        return;
+      }
+      event.preventDefault();
+      event.stopPropagation();
+      onClose("escape");
+      return;
+    }
+    if (!fromList) return;
     if (inline && (key === " " || key === "Home" || key === "End" || key === "ArrowLeft" || key === "ArrowRight")) {
       return;
     }
@@ -253,20 +281,6 @@ export const PickerList = component({
     if (key === "ArrowUp") {
       event.preventDefault();
       moveActive(-1);
-      return;
-    }
-    if (key === "Escape") {
-      if (!inline && query.peek()) {
-        event.preventDefault();
-        event.stopPropagation();
-        query.value = "";
-        activeId.value = null;
-        resetScroll();
-        return;
-      }
-      event.preventDefault();
-      event.stopPropagation();
-      onClose("escape");
       return;
     }
     if (key === "Backspace" && !query.peek() && onBackspaceEmpty) {
@@ -321,7 +335,9 @@ export const PickerList = component({
     const curId = activeId.value && (activeId.value === "__create__" ? createAllowed : rows.some(r => r.id === activeId.value))
       ? activeId.value
       : (rows[0]?.id ?? (createAllowed ? "__create__" : null));
-    const activeDomId = curId ? ui.id(`opt-${curId.replace(/[^a-zA-Z0-9_-]/g, "_")}`) : undefined;
+    const optIdOf = (id: string) => id === "__create__" ? ui.id("opt-create") : ui.id(`opt-v-${encodeOptId(id)}`);
+    const activeDomId = curId ? optIdOf(curId) : undefined;
+    const searching = query.value.trim().length > 0;
 
     const virtual = rows.length > 40;
     const startIdx = virtual ? Math.max(0, Math.floor(scrollTop.value / ROW_ESTIMATE_PX) - BUFFER_ROWS) : 0;
@@ -390,9 +406,9 @@ export const PickerList = component({
         const refused = effectiveRefused(option);
         const isChosen = selected.has(option.id);
         const isActive = curId === option.id;
-        const optDomId = ui.id(`opt-${option.id.replace(/[^a-zA-Z0-9_-]/g, "_")}`);
+        const optDomId = optIdOf(option.id);
         const grp = option.group ? ui.say(option.group) : null;
-        const showGrp = grp !== null && grp !== lastGroup;
+        const showGrp = !searching && grp !== null && grp !== lastGroup;
         if (grp !== null) lastGroup = grp;
         const p = option.person;
         return [
@@ -426,7 +442,7 @@ export const PickerList = component({
       createAllowed && createElement("div", {
         ...ui.at("option", { on: curId === "__create__", create: true }),
         key: "__create__",
-        id: ui.id("opt-__create__"),
+        id: ui.id("opt-create"),
         "data-opt": "__create__",
         role: "option",
         "aria-selected": false,
@@ -470,6 +486,7 @@ export const Picker = component({
     index: s.optional(s.own<MatchIndex<PickerOption>>()),
     thinking: s.optional(s.bound(s.text())),
     onCreate: s.optional(s.own<(query: string) => PickerOption | string | void>()),
+    nameOf: s.optional(s.own<(id: string) => PickerName | undefined>()),
     onPick: s.optional(s.act<[option: PickerOption]>()),
     onReset: s.optional(s.act()),
     changed: s.optional(s.own<ForeignEdit>()),
@@ -481,6 +498,7 @@ export const Picker = component({
     choose: ["请选择", "Choose"],
     add: ["添加", "Add"],
     clear: ["清除", "Clear"],
+    notFound: ["{id}（找不到）", "{id} (not found)"],
   },
   role: "combobox",
   keys: [
@@ -556,7 +574,11 @@ export const Picker = component({
     const { multiple, selected, locked } = ui.props.peek();
     if (!multiple || !selected || locked) return;
     const cur = selected.peek();
-    if (cur.length > 0) selected.value = cur.slice(0, -1);
+    if (!cur.length) return;
+    const lastId = cur[cur.length - 1]!;
+    const known = new Set(resolvedOptions().map(o => o.id));
+    if (!known.has(lastId)) return;
+    selected.value = cur.slice(0, -1);
   };
 
   const openSlip = () => {
@@ -644,7 +666,21 @@ export const Picker = component({
     const opts = resolvedOptions();
     const byId = new Map(opts.map(o => [o.id, o]));
     const chosenIds = currentIds();
-    const chosen = chosenIds.map(id => byId.get(id)).filter((o): o is PickerOption => Boolean(o));
+    const resolveChosen = (id: string): { readonly option: PickerOption; readonly missing: boolean } => {
+      const found = byId.get(id);
+      if (found) return { option: found, missing: false };
+      const named = props.nameOf?.(id);
+      if (named) {
+        if (Array.isArray(named)) return { option: { id, label: named as Words }, missing: true };
+        const detail = named as { readonly label: Words; readonly reason?: Words | undefined };
+        return {
+          option: { id, label: detail.reason ? fill(["{label}（{reason}）", "{label} ({reason})"], { label: detail.label, reason: detail.reason }) : detail.label },
+          missing: true,
+        };
+      }
+      return { option: { id, label: fill(ui.words("notFound"), { id }) }, missing: true };
+    };
+    const chosen = chosenIds.map(resolveChosen);
     const described = describedOf(ids, { note, locked, problem });
 
     const renderValue = (option: PickerOption) => {
@@ -660,7 +696,8 @@ export const Picker = component({
         createElement("span", { class: "orbit" }, ui.say(option.label)));
     };
 
-    const singleOption = !multiple ? chosen[0] : undefined;
+    const singleEntry = !multiple ? chosen[0] : undefined;
+    const singleOption = singleEntry?.option;
 
     return createElement("div", ui.at(undefined, { multiple, open: open.value }),
       createElement(Field, {
@@ -675,7 +712,7 @@ export const Picker = component({
       },
       multiple
         ? createElement("div", ui.at("tokens"),
-          chosen.map(opt => createElement(FilterChip, {
+          chosen.map(({ option: opt }) => createElement(FilterChip, {
             key: opt.id,
             label: opt.label,
             onRemove: locked ? undefined : () => {
@@ -700,7 +737,6 @@ export const Picker = component({
             onKeyDown: (event: KeyboardEvent) => {
               if (composing(event)) return;
               if (event.key === "ArrowDown" && !open.peek()) { event.preventDefault(); openSlip(); }
-              if (event.key === "Backspace" && !open.peek()) removeLast();
             },
           },
           createElement(Icon, { name: "plus" }),

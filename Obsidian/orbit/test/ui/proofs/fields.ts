@@ -422,7 +422,7 @@ export const fields: readonly Proof[] = [
     assert.deepEqual(await screen.run(() => {
       const df = (window as unknown as { df: { due: { value: string }; rep: { value: string } } }).df;
       return [df.due.value, df.rep.value];
-    }), ["2026-10-14", "every:2:weeks"]);
+    }), ["2026-10-14", "every 2 weeks"]);
     await screen.run(() => { delete (window as unknown as { df?: unknown }).df; });
   } },
   { name: "switch and checkbox leave nothing behind after fifty mounts and respect reduced motion", async run({ screen }) {
@@ -488,5 +488,398 @@ export const fields: readonly Proof[] = [
     assert.equal(await screen.run(() => (window as unknown as { popFields: { due: { value: string } } }).popFields.due.value), "2026-10-06");
     assert.equal(await other.run(() => document.querySelectorAll(".orbit-layer").length), 0);
     await screen.run(() => { delete (window as unknown as { popFields?: unknown }).popFields; });
+  } },
+  { name: "plain field keeps Draft rules: debounce+Escape, foreign news while typing, retry after problem/rejection, flush on unmount, cell changed, copy fallback", async run({ screen }) {
+    await screen.run(() => {
+      const deb = orbit.state("30"), debSaved: string[] = [];
+      const failVal = orbit.state("https://a"), failProb = orbit.state<readonly [string, string] | undefined>(undefined), failSaved: string[] = [];
+      const foreignVal = orbit.state("alpha"), foreignSaved: string[] = [];
+      const cellVal = orbit.state("30");
+      const codeVal = orbit.state(".a{}");
+      const pendVal = orbit.state("30"), pendSaved: string[] = [];
+      Object.defineProperty(navigator, "clipboard", { value: { writeText: () => Promise.reject(new Error("denied")) }, configurable: true });
+      const pendMount = orbit.stand("pf-pend", () => orbit.h(orbit.PlainField, { label: ["间隔", "Interval"], value: pendVal, debounceMs: 400, onCommit: x => { pendSaved.push(x); } }), "width:360px");
+      Object.assign(window, { pf1: { deb, debSaved, failVal, failProb, failSaved, foreignVal, foreignSaved, cellVal, pendVal, pendSaved, pendMount } });
+      orbit.stand("pf1", () => [
+        orbit.h(orbit.PlainField, { label: ["防抖间隔", "Debounced"], kind: "number", value: deb, min: 5, max: 600, debounceMs: 120, onCommit: x => { debSaved.push(x); } }),
+        orbit.h(orbit.PlainField, { label: ["地址", "URL"], kind: "url", value: failVal, problem: failProb.value, onCommit: x => { failSaved.push(x); failProb.value = ["保存失败，请重试。", "Not saved; try again."]; } }),
+        orbit.h(orbit.PlainField, { label: ["路径", "Path"], value: foreignVal, onCommit: x => { foreignSaved.push(x); } }),
+        orbit.h(orbit.PlainField, { label: ["单元", "Cell"], value: cellVal, place: "cell", changed: { value: "90", keep() {}, take() { cellVal.value = "90"; } } }),
+        orbit.h(orbit.PlainField, { label: ["样式", "CSS"], kind: "code", value: codeVal }),
+      ], "width:420px;padding:16px");
+    });
+    await screen.rest(40);
+
+    await screen.click(await screen.at("#pf1 .orbit-plain-field:nth-of-type(1) input"));
+    await screen.key("End");
+    await screen.key("Backspace");
+    await screen.key("Backspace");
+    await screen.type("45");
+    await screen.rest(220);
+    await screen.key("Escape");
+    await screen.rest(60);
+    await screen.run(() => { (document.activeElement as HTMLElement | null)?.blur(); });
+    await screen.rest(60);
+    assert.deepEqual(await screen.run(() => ({
+      shown: document.querySelector<HTMLInputElement>("#pf1 .orbit-plain-field:nth-of-type(1) input")!.value,
+      saved: (window as unknown as { pf1: { debSaved: string[] } }).pf1.debSaved.slice(),
+    })), { shown: "45", saved: ["45"] });
+
+    await screen.click(await screen.at("#pf1 .orbit-plain-field:nth-of-type(2) input"));
+    await screen.key("End");
+    await screen.type("b");
+    await screen.key("Enter");
+    await screen.rest(40);
+    await screen.key("Enter");
+    await screen.rest(40);
+    await screen.type("c");
+    await screen.key("Enter");
+    await screen.rest(40);
+    assert.deepEqual(await screen.run(() => ({
+      shown: document.querySelector<HTMLInputElement>("#pf1 .orbit-plain-field:nth-of-type(2) input")!.value,
+      saved: (window as unknown as { pf1: { failSaved: string[] } }).pf1.failSaved.slice(),
+    })), { shown: "https://abc", saved: ["https://ab", "https://ab", "https://abc"] });
+
+    await screen.click(await screen.at("#pf1 .orbit-plain-field:nth-of-type(3) input"));
+    await screen.key("End");
+    await screen.type("-mine");
+    await screen.run(() => { (window as unknown as { pf1: { foreignVal: { value: string } } }).pf1.foreignVal.value = "theirs"; });
+    await screen.rest(50);
+    const duringForeign = await screen.run(() => ({
+      shown: document.querySelector<HTMLInputElement>("#pf1 .orbit-plain-field:nth-of-type(3) input")!.value,
+      quote: document.querySelector("#pf1 .orbit-plain-field:nth-of-type(3) .orbit-field-frame-changed-quote")?.textContent ?? "",
+    }));
+    assert.deepEqual(duringForeign, { shown: "alpha-mine", quote: "theirs" });
+    await screen.key("Escape");
+    await screen.rest(40);
+    assert.deepEqual(await screen.run(() => ({
+      shown: document.querySelector<HTMLInputElement>("#pf1 .orbit-plain-field:nth-of-type(3) input")!.value,
+      bound: (window as unknown as { pf1: { foreignVal: { peek(): string } } }).pf1.foreignVal.peek(),
+      saved: (window as unknown as { pf1: { foreignSaved: string[] } }).pf1.foreignSaved.slice(),
+    })), { shown: "theirs", bound: "theirs", saved: [] });
+
+    assert.match(await screen.run(() => document.querySelector("#pf1 .orbit-plain-field:nth-of-type(4) .orbit-field-frame-changed-quote")?.textContent ?? ""), /90/);
+
+    await screen.click(await screen.at("#pf1 .orbit-plain-field[data-kind=code] button", 1));
+    await screen.rest(80);
+    assert.match(await screen.run(() => document.querySelector(".orbit-toast-text")?.textContent ?? ""), /Cmd\/Ctrl\+C|已选中/);
+
+    await screen.click(await screen.at("#pf-pend input"));
+    await screen.key("End");
+    await screen.type("9");
+    await screen.run(() => { (window as unknown as { pf1: { pendMount: { end(): void } } }).pf1.pendMount.end(); });
+    await screen.rest(60);
+    assert.deepEqual(await screen.run(() => (window as unknown as { pf1: { pendSaved: string[] } }).pf1.pendSaved.slice()), ["309"]);
+    await screen.run(() => { delete (window as unknown as { pf1?: unknown }).pf1; });
+  } },
+  { name: "picker list rows with notes and wrapped titles never overlap when scrolling", async run({ screen }) {
+    await screen.run(() => {
+      const v = orbit.state("");
+      const opts = Array.from({ length: 14 }, (_, i) => ({
+        id: "t" + i,
+        label: ["整理二〇二六年春季鄱阳湖南矶湿地候鸟同步调查记录 " + i, "Spring migratory bird survey log and band check " + i] as const,
+        note: ["候鸟手册 / 第三章", "Migratory bird guide / Chapter 3"] as const,
+      }));
+      orbit.stand("pk-overlap", () => orbit.h(orbit.Picker, { label: ["前置任务", "Prerequisite"], options: opts, value: v, searchable: true }), "width:360px;padding:16px");
+    });
+    await screen.rest(40);
+    await screen.click(await screen.at("#pk-overlap .orbit-picker-trigger"));
+    await screen.rest(80);
+    const check = await screen.run(() => {
+      const rows = [...document.querySelectorAll<HTMLElement>(".orbit-picker-list-option")];
+      const overlaps: number[] = [];
+      const clipped: number[] = [];
+      for (let i = 0; i < rows.length; i += 1) {
+        const r = rows[i]!.getBoundingClientRect();
+        const b = rows[i]!.querySelector<HTMLElement>(".orbit-picker-list-body")!.getBoundingClientRect();
+        if (r.height + 1 < b.height) clipped.push(i);
+        if (i > 0 && r.top + 0.5 < rows[i - 1]!.getBoundingClientRect().bottom) overlaps.push(i);
+      }
+      return { count: rows.length, overlaps, clipped };
+    });
+    assert.deepEqual(check, { count: 14, overlaps: [], clipped: [] });
+  } },
+  { name: "date field reads dev.23 custom repeats and preserves unrecognized repeat text when changing the date", async run({ screen }) {
+    await screen.run(() => {
+      const d1 = orbit.state("2026-10-08"), r1 = orbit.state("every 3 weeks"), c1: string[][] = [];
+      const d2 = orbit.state("2026-10-08"), r2 = orbit.state("first Monday"), c2: string[][] = [];
+      Object.assign(window, { dr: { d1, r1, c1, d2, r2, c2 } });
+      orbit.stand("dr", () => [
+        orbit.h(orbit.DateField, { label: ["例会", "Meeting"], value: d1, repeat: r1, today: "2026-10-05", onCommit: (a, b, c) => { c1.push([a, b, c]); } }),
+        orbit.h(orbit.DateField, { label: ["月报", "Monthly"], value: d2, repeat: r2, today: "2026-10-05", onCommit: (a, b, c) => { c2.push([a, b, c]); } }),
+      ], "width:360px;padding:16px");
+    });
+    await screen.rest(40);
+    const shown = await screen.run(() => [...document.querySelectorAll("#dr .orbit-date-field-trigger")].map(e => e.textContent ?? ""));
+    assert.match(shown[0]!, /每 3 周/);
+    assert.match(shown[1]!, /first Monday/);
+
+    await screen.click(await screen.at("#dr .orbit-date-field-trigger", 0));
+    await screen.rest(80);
+    await screen.click(await screen.at('[data-day="2026-10-15"]'));
+    await screen.click(await screen.at(".orbit-date-field-slip-foot button:last-child"));
+    await screen.rest(60);
+    assert.deepEqual(await screen.run(() => ({
+      r: (window as unknown as { dr: { r1: { peek(): string }; c1: string[][] } }).dr.r1.peek(),
+      c: (window as unknown as { dr: { r1: { peek(): string }; c1: string[][] } }).dr.c1,
+    })), { r: "every 3 weeks", c: [["2026-10-15", "", "every 3 weeks"]] });
+
+    await screen.click(await screen.at("#dr .orbit-date-field-trigger", 1));
+    await screen.rest(80);
+    await screen.click(await screen.at('[data-day="2026-10-16"]'));
+    await screen.click(await screen.at(".orbit-date-field-slip-foot button:last-child"));
+    await screen.rest(60);
+    assert.deepEqual(await screen.run(() => ({
+      r: (window as unknown as { dr: { r2: { peek(): string }; c2: string[][] } }).dr.r2.peek(),
+      c: (window as unknown as { dr: { r2: { peek(): string }; c2: string[][] } }).dr.c2,
+    })), { r: "first Monday", c: [["2026-10-16", "", "first Monday"]] });
+    await screen.run(() => { delete (window as unknown as { dr?: unknown }).dr; });
+  } },
+  { name: "plain field saves nothing on blur, Tab or pointer press while a conflict is open (both external changed and internal overtaken)", async run({ screen }) {
+    await screen.run(() => {
+      const extVal = orbit.state("mine"), extSolved = orbit.state(false), extCommits: string[] = [];
+      const intVal = orbit.state("mine"), intCommits: string[] = [];
+      Object.assign(window, { pfc: { extVal, extSolved, extCommits, intVal, intCommits } });
+      orbit.stand("pfc", () => [
+        orbit.h(orbit.PlainField, {
+          label: ["外部冲突", "External conflict"], value: extVal,
+          onCommit: x => { extCommits.push(x); },
+          changed: extSolved.value ? undefined : {
+            who: ["沈以宁", "Shen"], value: "theirs",
+            keep: () => { extSolved.value = true; },
+            take: () => { extVal.value = "theirs"; extSolved.value = true; },
+          },
+        }),
+        orbit.h(orbit.PlainField, {
+          label: ["内部冲突", "Internal conflict"], value: intVal,
+          onCommit: x => { intCommits.push(x); },
+        }),
+        orbit.h(orbit.Button, { label: ["别处", "Elsewhere"], onPress: () => {} }),
+      ], "width:420px;padding:16px");
+    });
+    await screen.rest(40);
+
+    await screen.click(await screen.at("#pfc .orbit-plain-field:nth-of-type(1) input"));
+    await screen.key("End");
+    await screen.type("-edited");
+    await screen.key("Tab");
+    await screen.rest(40);
+    assert.deepEqual(await screen.run(() => ({
+      commits: (window as unknown as { pfc: { extCommits: string[] } }).pfc.extCommits.slice(),
+      shown: document.querySelector<HTMLInputElement>("#pfc .orbit-plain-field:nth-of-type(1) input")!.value,
+    })), { commits: [], shown: "mine-edited" });
+
+    await screen.click(await screen.at("#pfc .orbit-plain-field:nth-of-type(1) .orbit-field-frame-changed-acts button", 1));
+    await screen.rest(50);
+    assert.deepEqual(await screen.run(() => ({
+      commits: (window as unknown as { pfc: { extCommits: string[] } }).pfc.extCommits.slice(),
+      val: (window as unknown as { pfc: { extVal: { peek(): string } } }).pfc.extVal.peek(),
+      shown: document.querySelector<HTMLInputElement>("#pfc .orbit-plain-field:nth-of-type(1) input")!.value,
+    })), { commits: [], val: "theirs", shown: "theirs" });
+
+    await screen.click(await screen.at("#pfc .orbit-plain-field:nth-of-type(2) input"));
+    await screen.key("End");
+    await screen.type("-local");
+    await screen.run(() => { (window as unknown as { pfc: { intVal: { value: string } } }).pfc.intVal.value = "remote"; });
+    await screen.rest(40);
+    await screen.key("Tab");
+    await screen.key("Tab");
+    await screen.key("Enter");
+    await screen.rest(50);
+    assert.deepEqual(await screen.run(() => ({
+      commits: (window as unknown as { pfc: { intCommits: string[] } }).pfc.intCommits.slice(),
+      shown: document.querySelector<HTMLInputElement>("#pfc .orbit-plain-field:nth-of-type(2) input")!.value,
+    })), { commits: [], shown: "remote" });
+    await screen.run(() => { delete (window as unknown as { pfc?: unknown }).pfc; });
+  } },
+  { name: "picker list keys stay scoped to search/listbox (Done, Clear search, thinking Segmented work by keyboard) and Chinese option ids never collide", async run({ screen }) {
+    await screen.run(() => {
+      const multi = orbit.state(["b"]);
+      const single = orbit.state("");
+      const model = orbit.state(""), thinking = orbit.state("low");
+      const zh = orbit.state("");
+      const tags = ["a", "b", "c"].map(x => ({ id: x, label: ["标签" + x, "Tag " + x] as const }));
+      const projects = ["alpha", "beta", "gamma"].map(x => ({ id: x, label: [x, x] as const }));
+      const levels = [{ id: "low", label: ["低", "Low"] as const }, { id: "high", label: ["高", "High"] as const }];
+      const models = ["a", "b", "c"].map(x => ({ id: x, label: ["模型" + x, "Model " + x] as const, thinkingLevels: levels }));
+      const people = ["张三", "李四", "王五"].map(x => ({ id: x, label: [x, x] as const }));
+      Object.assign(window, { pk2: { multi, single, model, thinking, zh } });
+      orbit.stand("pk2", () => [
+        orbit.h(orbit.Picker, { label: ["标签", "Tags"], options: tags, selected: multi, multiple: true, searchable: true }),
+        orbit.h(orbit.Picker, { label: ["项目", "Project"], options: projects, value: single, searchable: true }),
+        orbit.h(orbit.Picker, { label: ["模型", "Model"], kind: "models", options: models, value: model, thinking, searchable: true }),
+        orbit.h(orbit.Picker, { label: ["成员", "Who"], options: people, value: zh, searchable: true }),
+      ], "width:400px;padding:16px");
+    });
+    await screen.rest(40);
+
+    await screen.run(() => { document.querySelector<HTMLElement>("#pk2 .orbit-picker-add")!.focus(); });
+    await screen.key("Enter");
+    await screen.rest(80);
+    await screen.key("Tab");
+    await screen.rest(30);
+    await screen.key("Enter");
+    await screen.rest(80);
+    assert.deepEqual(await screen.run(() => ({
+      sel: (window as unknown as { pk2: { multi: { peek(): string[] } } }).pk2.multi.peek(),
+      open: Boolean(document.querySelector(".orbit-picker-list")),
+    })), { sel: ["b"], open: false });
+
+    await screen.click(await screen.at("#pk2 .orbit-picker-trigger", 0));
+    await screen.rest(80);
+    await screen.type("b");
+    await screen.rest(40);
+    await screen.key("Tab");
+    await screen.rest(30);
+    await screen.key("Enter");
+    await screen.rest(80);
+    assert.deepEqual(await screen.run(() => ({
+      val: (window as unknown as { pk2: { single: { peek(): string } } }).pk2.single.peek(),
+      query: document.querySelector<HTMLInputElement>(".orbit-picker-list-search")?.value ?? "",
+      open: Boolean(document.querySelector(".orbit-picker-list")),
+    })), { val: "", query: "", open: true });
+    await screen.key("Escape");
+    await screen.rest(80);
+
+    await screen.click(await screen.at("#pk2 .orbit-picker-trigger", 1));
+    await screen.rest(80);
+    await screen.key("Tab");
+    await screen.rest(30);
+    await screen.key("ArrowRight");
+    await screen.rest(40);
+    await screen.key("Enter");
+    await screen.rest(80);
+    assert.deepEqual(await screen.run(() => ({
+      thinking: (window as unknown as { pk2: { thinking: { peek(): string } } }).pk2.thinking.peek(),
+      model: (window as unknown as { pk2: { model: { peek(): string } } }).pk2.model.peek(),
+      open: Boolean(document.querySelector(".orbit-picker-list")),
+    })), { thinking: "high", model: "", open: true });
+    await screen.key("Escape");
+    await screen.rest(80);
+
+    await screen.click(await screen.at("#pk2 .orbit-picker-trigger", 2));
+    await screen.rest(80);
+    await screen.key("ArrowDown");
+    await screen.rest(40);
+    assert.deepEqual(await screen.run(() => {
+      const input = document.querySelector(".orbit-picker-list input")!;
+      const id = input.getAttribute("aria-activedescendant")!;
+      return {
+        seen: document.querySelector(".orbit-picker-list-option[data-on]")?.textContent,
+        heard: document.getElementById(id)?.textContent,
+        sameIds: document.querySelectorAll("#" + CSS.escape(id)).length,
+      };
+    }), { seen: "李四", heard: "李四", sameIds: 1 });
+    await screen.key("Escape");
+    await screen.rest(80);
+    await screen.run(() => { delete (window as unknown as { pk2?: unknown }).pk2; });
+  } },
+  { name: "picker shows unknown chosen ids by caller nameOf or not-found label and never removes them on accidental Backspace", async run({ screen }) {
+    await screen.run(() => {
+      const gone = orbit.state("gone");
+      const archived = orbit.state("proj-old");
+      const multi = orbit.state(["a", "gone"]);
+      const opts = ["a", "b"].map(x => ({ id: x, label: ["项目" + x, "Project " + x] as const }));
+      Object.assign(window, { pk3: { gone, archived, multi } });
+      orbit.stand("pk3", () => [
+        orbit.h(orbit.Picker, { label: ["负责人", "Assignee"], options: opts, value: gone }),
+        orbit.h(orbit.Picker, {
+          label: ["项目", "Project"], options: opts, value: archived,
+          nameOf: id => id === "proj-old" ? { label: ["旧项目", "Old project"], reason: ["已归档", "Archived"] } : undefined,
+        }),
+        orbit.h(orbit.Picker, { label: ["标签", "Tags"], options: opts, selected: multi, multiple: true, searchable: true }),
+      ], "width:400px;padding:16px");
+    });
+    await screen.rest(40);
+    const initial = await screen.run(() => ({
+      goneText: document.querySelectorAll("#pk3 .orbit-picker-trigger")[0]!.textContent ?? "",
+      goneEmpty: document.querySelectorAll("#pk3 .orbit-picker-trigger")[0]!.hasAttribute("data-empty"),
+      archText: document.querySelectorAll("#pk3 .orbit-picker-trigger")[1]!.textContent ?? "",
+      tokens: [...document.querySelectorAll("#pk3 .orbit-filter-chip")].map(el => el.textContent ?? ""),
+    }));
+    assert.match(initial.goneText, /gone.*找不到/);
+    assert.equal(initial.goneEmpty, false);
+    assert.match(initial.archText, /旧项目.*已归档/);
+    assert.equal(initial.tokens.length, 2);
+    assert.match(initial.tokens[1]!, /gone.*找不到/);
+
+    await screen.run(() => { document.querySelector<HTMLElement>("#pk3 .orbit-picker-add")!.focus(); });
+    await screen.key("Backspace");
+    await screen.rest(40);
+    assert.deepEqual(await screen.run(() => (window as unknown as { pk3: { multi: { peek(): string[] } } }).pk3.multi.peek()), ["a", "gone"]);
+
+    await screen.key("Enter");
+    await screen.rest(80);
+    await screen.key("Backspace");
+    await screen.rest(40);
+    assert.deepEqual(await screen.run(() => (window as unknown as { pk3: { multi: { peek(): string[] } } }).pk3.multi.peek()), ["a", "gone"]);
+    await screen.key("Escape");
+    await screen.rest(80);
+
+    await screen.click(await screen.at("#pk3 .orbit-filter-chip", 1));
+    await screen.rest(40);
+    assert.deepEqual(await screen.run(() => (window as unknown as { pk3: { multi: { peek(): string[] } } }).pk3.multi.peek()), ["a"]);
+    await screen.run(() => { delete (window as unknown as { pk3?: unknown }).pk3; });
+  } },
+  { name: "dateSlip opens directly behind EditableWord in one press, DateField follows untouched external date updates, and EditableWord shows unknown option ids", async run({ screen }) {
+    await screen.run(() => {
+      const due = orbit.state("2026-10-08"), dueCommits: string[] = [];
+      const extDate = orbit.state("2026-10-08"), extTime = orbit.state("09:00"), extCommits: string[][] = [];
+      const unknownOpt = orbit.state("archived-v1");
+      Object.assign(window, { ds: { due, dueCommits, extDate, extTime, extCommits, unknownOpt } });
+      orbit.stand("ds", () => [
+        orbit.h(orbit.EditableWord, {
+          name: ["截止", "Due"],
+          value: [orbit.formatDay(due.value, "zh", { relative: false, base: "2026-10-05" }), orbit.formatDay(due.value, "en", { relative: false, base: "2026-10-05" })],
+          change: {
+            slip: close => orbit.dateSlip({
+              label: ["截止", "Due"],
+              value: due.value,
+              today: "2026-10-05",
+              onCommit: day => { due.value = day; dueCommits.push(day); },
+              onClose: close,
+            }),
+          },
+        }),
+        orbit.h(orbit.DateField, {
+          label: ["提醒", "Reminder"],
+          value: extDate,
+          time: extTime,
+          today: "2026-10-05",
+          onCommit: (d, t, r) => { extCommits.push([d, t, r]); },
+        }),
+        orbit.h(orbit.EditableWord, {
+          name: ["状态", "Status"],
+          change: { options: [{ id: "todo", label: ["待办", "Todo"] }], value: unknownOpt },
+        }),
+      ], "width:400px;padding:40px");
+    });
+    await screen.rest(40);
+
+    assert.match(await screen.run(() => document.querySelectorAll("#ds .orbit-editable-word")[1]!.textContent ?? ""), /archived-v1/);
+
+    await screen.click(await screen.at("#ds .orbit-editable-word", 0));
+    await screen.rest(80);
+    assert.deepEqual(await screen.run(() => ({
+      hasCal: Boolean(document.querySelector(".orbit-date-field-slip")),
+      hasNestedTrigger: Boolean(document.querySelector(".orbit-layer .orbit-date-field-trigger")),
+    })), { hasCal: true, hasNestedTrigger: false });
+    await screen.click(await screen.at('[data-day="2026-10-14"]'));
+    await screen.rest(80);
+    assert.deepEqual(await screen.run(() => ({
+      due: (window as unknown as { ds: { due: { peek(): string }; dueCommits: string[] } }).ds.due.peek(),
+      commits: (window as unknown as { ds: { dueCommits: string[] } }).ds.dueCommits.slice(),
+      openSlips: document.querySelectorAll(".orbit-date-field-slip").length,
+    })), { due: "2026-10-14", commits: ["2026-10-14"], openSlips: 0 });
+
+    await screen.click(await screen.at("#ds .orbit-date-field-trigger"));
+    await screen.rest(80);
+    await screen.run(() => { (window as unknown as { ds: { extDate: { value: string } } }).ds.extDate.value = "2026-10-20"; });
+    await screen.rest(50);
+    assert.equal(await screen.run(() => document.querySelector('.orbit-date-field-slip [aria-selected="true"]')?.getAttribute("data-day")), "2026-10-20");
+    await screen.click(await screen.at(".orbit-date-field-slip-foot button:last-child"));
+    await screen.rest(60);
+    assert.deepEqual(await screen.run(() => (window as unknown as { ds: { extCommits: string[][] } }).ds.extCommits), [["2026-10-20", "09:00", ""]]);
+    await screen.run(() => { delete (window as unknown as { ds?: unknown }).ds; });
   } },
 ];

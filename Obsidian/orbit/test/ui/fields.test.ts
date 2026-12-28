@@ -31,9 +31,13 @@ test("Chinese holidays, adjusted workdays, quick-pick deduplication, and repeat 
   assert.equal(CN_HOLIDAYS["2026-10-10"]?.kind, "workday");
   const friQuicks = quickDateChoices("2026-10-09");
   assert.equal(new Set(friQuicks.map(q => q.day)).size, friQuicks.length);
-  assert.deepEqual(parseRepeat("every:3:days"), { kind: "every", n: 3, unit: "days" });
-  assert.equal(formatRepeat("every:3:days", "zh"), "每 3 天");
-  assert.equal(formatRepeat("every:3:days", "en"), "Every 3 days");
+  assert.deepEqual(parseRepeat("every 3 days"), { kind: "every", n: 3, unit: "days" });
+  assert.deepEqual(parseRepeat("every 1 week"), { kind: "every", n: 1, unit: "weeks" });
+  assert.equal(parseRepeat("every 0 days"), null);
+  assert.equal(formatRepeat("every 3 days", "zh"), "每 3 天");
+  assert.equal(formatRepeat("every 3 days", "en"), "Every 3 days");
+  assert.equal(formatRepeat("every 1 week", "en"), "Every 1 week");
+  assert.equal(formatRepeat("first Monday", "zh"), "first Monday");
   assert.equal(formatRepeat("biweekly", "zh"), "每两周");
   assert.equal(formatDay("2026-10-08", "zh", { relative: false, base: "2026-10-05" }), "10月8日 周四");
   assert.equal(formatDay("2026-10-08", "en", { relative: false, base: "2026-10-05" }), "Thu, Oct 8");
