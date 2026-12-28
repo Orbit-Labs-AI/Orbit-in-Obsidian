@@ -109,7 +109,8 @@ test("a field that is gone stores what waits, or says once why it could not, and
     if (why === "refused") { assert.deepEqual(log, ["one", "two"], where); await answer("no"); }
     assert.equal(told.at(-1), why, where);
     const again = open();
-    assert.deepEqual([again.words.peek(), again.failure.peek() !== null, told.at(-1)], [text, why === "refused", null], where);
+    assert.deepEqual([again.words.peek(), again.failure.peek() !== null], [text, why === "refused"], where);
+    if (why === "refused") { const sent = log.length; again.close(); assert.deepEqual([log.length, open() === again], [sent, true], "closing sends nothing again that was refused"); }
     again.giveUp();
     again.close();
     assert.deepEqual([open().words.peek(), told.at(-1)], [value.peek(), null], where);
@@ -204,9 +205,9 @@ type Does = typeof DOES[number];
  */
 async function live(seed: number, steps: number) {
   const roll = dice(seed), after = roll() < 0.5 ? 0 : 400, { value, clock, log, pending, told, open, answer, type, onSend } = world({ after, keep: roll() < 0.5 }), done: string[] = [];
-  let writer = open(), shown = true, pressed = false, entering = false, serial = 0, sentAt = 0, landed = false, typed = false, news = false;
+  let writer = open(), shown = true, pressed = false, entering = false, closing = false, serial = 0, sentAt = 0, landed = false, typed = false, news = false;
   /** His words, null when he has none; whether somebody has written since he saw what they stand on; whether he has chosen them over that. */
-  let words: string | null = null, unseen = false, chosen = false, refused = false, accepted: string | null = null;
+  let words: string | null = null, unseen = false, chosen = false, refused = false, accepted: string | null = null, lost: string | null = null;
   /** A save that breaks a rule must not pass for one that is refused. */
   let broken: unknown = null;
   const none = () => { words = null; unseen = chosen = refused = false; };
@@ -216,6 +217,7 @@ async function live(seed: number, steps: number) {
     assert.ok(!pressed, say("3: sent between press and release"));
     assert.equal(text, words ?? (entering ? value.peek() : null), say("1 and 3: not his newest words, or given up"));
     assert.ok(!unseen, say("2: sent over what somebody else has written since"));
+    assert.ok(!(closing && refused && text === lost), say("6: refused words sent again by closing"));
     if (!entering && !chosen) assert.notEqual(text, accepted, say("5: sent twice"));
     assert.ok(!text.startsWith("bad"), say("sent although it does not fit"));
     refused = false;
@@ -242,11 +244,11 @@ async function live(seed: number, steps: number) {
     answer: async () => { if (!pending[0]) return; if (!landed) land(); await taken(); },
     "answer unheard": async () => { if (pending[0]) await taken(); },
     land: () => { if (pending[0] && !landed) land(); },
-    refuse: async () => { if (!pending[0] || landed) return; if (words !== null) refused = true; await answer("no"); },
+    refuse: async () => { if (!pending[0] || landed) return; if (words !== null) refused = true; lost = pending[0].value; await answer("no"); },
     foreign: () => { value.value = `f${++serial}`; accepted = null; news = true; if (words !== null) { unseen = true; chosen = false; } },
     "a moment": () => { clock.pass(450); },
     "long silence": () => { clock.pass(10_000); },
-    close: () => { shown = pressed = false; writer.close(); },
+    close: () => { shown = pressed = false; closing = true; writer.close(); closing = false; },
     open: () => { writer = open(); shown = true; },
   };
   const taken = async () => {
@@ -266,7 +268,6 @@ async function live(seed: number, steps: number) {
     const why = told.at(-1);
     if (!shown && !pending.length) assert.equal(why, words === null ? null : words.startsWith("bad") && !refused && !unseen ? "unfit" : why && why, say("4: dropped in silence"));
     if (!shown && words !== null && (!pending.length || writer.silent.peek())) assert.ok(why, say("4: dropped in silence"));
-    if (shown) assert.equal(why, null, say("4: said although he sees it"));
   };
   const act = async (one: Does) => { done.push(one); await does[one](); await calm(); if (broken) throw broken; holds(); };
   for (let step = 0; step < steps; step += 1) {

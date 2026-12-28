@@ -43,6 +43,8 @@ export class Writer {
   #pressed = false;
   /** The person has chosen his words, while they were on their way, over what somebody else had written meanwhile. */
   #chosen = false;
+  /** What the last save took with it. */
+  #last: string | null = null;
   #timer: (() => void) | null = null;
   #following: (() => void) | null = null;
 
@@ -65,16 +67,16 @@ export class Writer {
     writer.#way = way;
     writer.#shown += 1;
     writer.#follow();
-    way.left(null, writer);
     return writer;
   }
 
-  /** Whoever leaves the field wants it stored. */
+  /** Whoever leaves the field wants it stored, but words that were refused are not sent again by themselves. */
   close() {
     this.#shown -= 1;
     if (this.#shown) return;
     this.#pressed = false;
-    this.ask();
+    if (!this.failure.peek() || this.words.peek() !== this.#last) this.ask();
+    this.#stop();
     this.#rest();
   }
 
@@ -141,6 +143,7 @@ export class Writer {
     const { words, failure, silent } = this, { save, clears } = this.#way, typed = words.edit.peek() !== null;
     const waits = this.#clock.after(NO_ANSWER_MS, () => { silent.value = true; this.#rest(); });
     this.#way.left(null, this);
+    this.#last = value;
     this.#chosen = false;
     try { await this.#draft.save(async () => { await save!(value); }); } finally { waits(); silent.value = false; }
     if (failure.peek()) {

@@ -136,9 +136,10 @@ export const PlainField = component({
   };
 
   const quoted = (text: string): Words => !text.trim() ? ui.words("nothing") : asWritten(ui.props.peek().kind === "secret" ? "••••••" : text.length > QUOTED ? `${text.slice(0, QUOTED)}…` : text);
+  const about = ({ id }: Writer) => `plain-field:${id}`;
   /** Nobody sees these words in the field any more, so they are said where the person is now. */
   const left = (why: Unsaved | null, writer: Writer) => {
-    const { home } = ui.host, at = ui.ground.win.peek().closed ? home : ui.ground, key = `plain-field:${writer.id}`, text = writer.words.peek(), says = why === "refused" && saysOf(writer.failure.peek()?.error);
+    const { home } = ui.host, at = ui.ground.win.peek().closed ? home : ui.ground, key = about(writer), text = writer.words.peek(), says = why === "refused" && saysOf(writer.failure.peek()?.error);
     if (!why || why === "unfit" && !text.trim()) return untoast(ui.host, key);
     toast(at, {
       key, tone: "warn", lasting: !ui.props.peek().keep, text: fill(ui.words(says ? "refusedFor" : why), { label: ui.props.peek().label, typed: quoted(text), ...says && { says } }),
@@ -203,8 +204,9 @@ export const PlainField = component({
   ui.drawn(() => {
     if (ground || !wrapBox.current) return;
     ground = wrapBox.current.closest<HTMLElement>(".orbit-layer") ?? wrapBox.current;
+    if (writer) untoast(ui.host, about(writer));
     let pressed: Element | null = null;
-    const down = (target: EventTarget | null) => { pressed = deciding(target); if (pressed) writer?.press(); };
+    const down = (target: EventTarget | null) => { pressed = deciding(target); if (pressed) writer?.press(); else writer?.release(); };
     const up = (event: Event) => { if (pressed && deciding(event.target) !== pressed) writer?.release(); pressed = null; };
     ui.life.on(ground, "pointerdown", event => { down(event.target); }, { capture: true });
     ui.life.on(ground, "keydown", event => { if (event.key === " ") down(event.target); }, { capture: true });

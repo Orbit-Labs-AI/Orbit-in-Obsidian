@@ -703,7 +703,7 @@ export const fields: readonly Proof[] = [
       Object.assign(window, { again: { tried, value, answers } });
     }, list);
     const input = ".orbit-layer .orbit-plain-field input";
-    const open = async () => { await screen.click(await screen.at("#again button")); await screen.rest(300); await screen.click(await screen.at(input)); await screen.key("End"); };
+    const open = async () => { await screen.click(await screen.at("#again button")); await screen.rest(300); assert.equal(await screen.run((input: string) => document.activeElement === document.querySelector(input), input), true, "one can type at once"); await screen.key("End"); };
     const close = async () => { await screen.click(await screen.at("#again button", 1)); await screen.rest(320); };
     const answer = async (how: "ok" | "unheard" | "no") => { await screen.run((how: string) => { const one = (window as unknown as { again: Bench }).again.answers.shift()!; if (how === "no") one.no(); else one.ok(how === "ok"); }, how); await screen.rest(40); };
     const news = (text: string) => screen.run((text: string) => { (window as unknown as { again: Bench }).again.value.value = text; }, text);
