@@ -1,4 +1,4 @@
-import { Button, Composer, EditableWord, EmptyState, FailedState, IconButton, LoadingState, RailPage, TextField, Thread, Toolbar, UnfoldingAction, component, h, openDialog, s, sentence, state, treeTable, type Ground, type Life } from "../../src/ui/index.ts";
+import { Button, Composer, EditableWord, EmptyState, FailedState, FirstStart, IconButton, InteractiveBlock, LoadingState, RailPage, TextField, Thread, Toolbar, UnfoldingAction, Wizard, component, h, openDialog, s, sentence, state, treeTable, type Ground, type Life } from "../../src/ui/index.ts";
 
 /** What must not compile. tsc fails when one of these lines is right after all: then its mark is not needed. */
 export function wrongUses(ground: Ground, life: Life) {
@@ -81,6 +81,15 @@ export function wrongUses(ground: Ground, life: Life) {
   h(Thread, { label, entries: [] });
   // @ts-expect-error a thread with an unknown status
   h(Thread, { label, entries: [], status: "closed" });
+  h(Wizard, { label, steps: [], onFinish: onPress });
+  // @ts-expect-error a wizard without onFinish
+  h(Wizard, { label, steps: [] });
+  h(FirstStart, { onComplete: onPress });
+  // @ts-expect-error first start with an unknown detected mode
+  h(FirstStart, { detected: "welcome", onComplete: onPress });
+  h(InteractiveBlock, { kind: "approval", title: label });
+  // @ts-expect-error interactive block with an unknown kind
+  h(InteractiveBlock, { kind: "iframe", title: label });
 
   // @ts-expect-error a property that may be missing is used as if it were there
   component({ ...more, id: "wrong", props: { size: s.optional(s.number()) }, words }, () => ({ size }) => size.toFixed());

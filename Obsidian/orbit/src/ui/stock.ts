@@ -15,8 +15,12 @@ import { examples as failedState } from "./parts/failed-state/examples.ts";
 import { FailedState } from "./parts/failed-state/failed-state.ts";
 import { examples as filterChip } from "./parts/filter-chip/examples.ts";
 import { FilterChip } from "./parts/filter-chip/filter-chip.ts";
+import { examples as firstStart } from "./parts/first-start/examples.ts";
+import { FirstStart } from "./parts/first-start/first-start.ts";
 import { examples as iconButton } from "./parts/icon-button/examples.ts";
 import { IconButton } from "./parts/icon-button/icon-button.ts";
+import { examples as interactiveBlock } from "./parts/interactive-block/examples.ts";
+import { InteractiveBlock } from "./parts/interactive-block/interactive-block.ts";
 import { examples as itemLink } from "./parts/item-link/examples.ts";
 import { ItemLink } from "./parts/item-link/item-link.ts";
 import { examples as keyHint } from "./parts/key-hint/examples.ts";
@@ -47,6 +51,8 @@ import { examples as treeTable } from "./parts/tree-table/examples.ts";
 import { TreeTable } from "./parts/tree-table/tree-table.ts";
 import { examples as unfoldingAction } from "./parts/unfolding-action/examples.ts";
 import { UnfoldingAction } from "./parts/unfolding-action/unfolding-action.ts";
+import { examples as wizard } from "./parts/wizard/examples.ts";
+import { Wizard } from "./parts/wizard/wizard.ts";
 import type { Words } from "./words.ts";
 
 export const groups = {
@@ -79,4 +85,7 @@ export const stock: readonly { readonly group: keyof typeof groups; readonly dec
   { group: "patterns", declaration: EmptyState.declaration, examples: emptyState },
   { group: "patterns", declaration: FailedState.declaration, examples: failedState },
   { group: "patterns", declaration: LoadingState.declaration, examples: loadingState },
+  { group: "patterns", declaration: Wizard.declaration, examples: wizard },
+  { group: "patterns", declaration: FirstStart.declaration, examples: firstStart },
+  { group: "patterns", declaration: InteractiveBlock.declaration, examples: interactiveBlock },
 ];

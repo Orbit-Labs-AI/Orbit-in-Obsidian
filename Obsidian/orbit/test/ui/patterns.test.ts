@@ -3,6 +3,7 @@ import { test } from "node:test";
 import { filterMentions, findMentionTrigger } from "../../src/ui/parts/composer/composer.ts";
 import { formatFailureDetails } from "../../src/ui/parts/failed-state/failed-state.ts";
 import { isNearBottom } from "../../src/ui/parts/thread/thread.ts";
+import { clampStep } from "../../src/ui/parts/wizard/wizard.ts";
 import { findHighlightRanges, matchCandidate, splitHighlight } from "../../src/ui/parts/rail-page/search.ts";
 import {
   LOAD_DEADLINE_MS,
@@ -97,4 +98,11 @@ test("composer mention trigger detects @ after start or space and filters member
 test("thread near-bottom detection keeps streaming sticky near bottom and pauses when scrolled up", () => {
   assert.equal(isNearBottom(360, 400, 800), true);
   assert.equal(isNearBottom(200, 400, 800), false);
+});
+
+test("wizard clampStep bounds indices safely for empty and multi-step flows", () => {
+  assert.equal(clampStep(-2, 3), 0);
+  assert.equal(clampStep(1.8, 3), 1);
+  assert.equal(clampStep(9, 3), 2);
+  assert.equal(clampStep(1, 0), 0);
 });

@@ -1,0 +1,131 @@
+@layer orbit.parts {
+  .orbit-wizard {
+    display: flex;
+    flex-direction: column;
+    min-block-size: 0;
+    inline-size: 100%;
+    overflow-wrap: anywhere;
+  }
+
+  .orbit-wizard-head {
+    flex: none;
+    display: grid;
+    gap: 8px;
+    padding-block-end: 12px;
+    border-bottom: 1px solid var(--orbit-line);
+  }
+
+  .orbit-wizard-progress-row {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    justify-content: space-between;
+    gap: 6px 14px;
+    font-size: var(--orbit-side);
+    color: var(--orbit-soft);
+  }
+
+  .orbit-wizard-counter {
+    font-variant-numeric: tabular-nums;
+  }
+
+  .orbit-wizard-steps {
+    list-style: none;
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 4px 12px;
+  }
+
+  .orbit-wizard-step-btn,
+  .orbit-wizard-step-label {
+    display: inline-flex;
+    align-items: center;
+    gap: 5px;
+    min-block-size: var(--orbit-target);
+    padding-inline: 6px;
+    border-radius: var(--orbit-round);
+    font-size: var(--orbit-small);
+    color: var(--orbit-soft);
+  }
+
+  .orbit-wizard-step-btn {
+    color: var(--orbit-here);
+    cursor: pointer;
+  }
+
+  .orbit-wizard-step-btn:hover {
+    background: var(--orbit-near);
+  }
+
+  .orbit-wizard-step-item[data-current] .orbit-wizard-step-label {
+    color: var(--orbit-ink);
+    font-weight: 600;
+  }
+
+  .orbit-wizard-step-num {
+    font-variant-numeric: tabular-nums;
+  }
+
+  .orbit-wizard-track {
+    inline-size: 100%;
+    block-size: 2px;
+    border-radius: 1px;
+    background: var(--orbit-line);
+    overflow: hidden;
+  }
+
+  .orbit-wizard-fill {
+    display: block;
+    block-size: 100%;
+    background: var(--orbit-here);
+    transition: inline-size var(--orbit-quick);
+  }
+
+  .orbit-wizard-title {
+    font-size: var(--orbit-part);
+    font-weight: 600;
+    line-height: 1.35;
+    outline: none;
+  }
+
+  .orbit-wizard-summary {
+    color: var(--orbit-soft);
+    font-size: var(--orbit-side);
+  }
+
+  .orbit-wizard-body {
+    flex: 1 1 auto;
+    min-block-size: 0;
+    overflow-y: auto;
+    padding-block: 16px;
+    display: grid;
+    gap: 12px;
+    align-content: start;
+  }
+
+  .orbit-wizard-error {
+    color: var(--orbit-crit);
+    font-size: var(--orbit-side);
+  }
+
+  .orbit-wizard-foot {
+    flex: none;
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px 12px;
+    padding-block-start: 12px;
+    border-top: 1px solid var(--orbit-line);
+  }
+
+  .orbit-wizard-foot-left,
+  .orbit-wizard-foot-right {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 6px 10px;
+    padding-inline-start: 10px;
+  }
+}

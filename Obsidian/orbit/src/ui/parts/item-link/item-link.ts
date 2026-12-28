@@ -17,6 +17,8 @@ export const ItemLink = component({
     number: s.optional(s.text()),
     /** A status in place of the sign. */
     sign: s.optional(s.slot()),
+    /** In a list: the lines of a long name hang under its first word, not under the sign. */
+    hang: s.preset(s.flag(), false),
     /** With the command key or the middle button it opens beside what is there. */
     onOpen: s.act<[beside: boolean]>(),
     /** Why it leads nowhere any more. */
@@ -29,7 +31,7 @@ export const ItemLink = component({
     rest: ["句子里的笔记", "A note in a sentence"],
     status: ["任务，带着它的状态和编号", "A task with its status and number"],
     missing: ["已经不在了", "No longer there"],
-    long: ["很长的名字换行", "A long name wraps"],
+    long: ["很长的名字换行，在列表里对齐文字", "A long name wraps, in a list under its own words"],
   },
 }, ui => {
   const link = createRef<HTMLElement>();
@@ -40,13 +42,14 @@ export const ItemLink = component({
     told = true;
     hint(ui.ground, ui.life, link.current, { text: () => { const { missing } = ui.props.peek(); return missing ? ui.say(missing) : null; } });
   });
-  return ({ title, to, number, sign, missing }) => createElement("span", {
-    ...ui.at(undefined, { to, missing: Boolean(missing) }), ref: link, role: "link", tabIndex: 0, "aria-disabled": missing ? true : undefined, "aria-describedby": missing ? ui.id("why") : undefined,
+  return ({ title, to, number, sign, hang, missing }) => createElement("span", {
+    ...ui.at(undefined, { to, hang, missing: Boolean(missing) }), ref: link, role: "link", tabIndex: 0, "aria-disabled": missing ? true : undefined, "aria-describedby": missing ? ui.id("why") : undefined,
     onClick: (event: MouseEvent) => open(event.metaKey || event.ctrlKey), onAuxClick: (event: MouseEvent) => { if (event.button === 1) open(true); },
     onKeyDown: (event: KeyboardEvent) => { if (event.key === "Enter" && !event.isComposing) { event.preventDefault(); open(event.metaKey || event.ctrlKey); } },
   },
   createElement("span", ui.at("sign"), sign ?? createElement(Icon, { name: SIGNS[to] })),
-  createElement("span", ui.at("title"), to === "note" ? ui.say([`《${title}》`, title]) : title),
-  number && createElement("span", ui.at("number"), " ", number),
+  createElement("span", ui.at("text"),
+    createElement("span", ui.at("title"), to === "note" ? ui.say([`《${title}》`, title]) : title),
+    number && createElement("span", ui.at("number"), " ", number)),
   missing && createElement("span", { class: "orbit", id: ui.id("why"), hidden: true }, ui.say(missing)));
 });

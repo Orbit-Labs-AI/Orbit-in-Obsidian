@@ -82,6 +82,19 @@ export const words: readonly Proof[] = [
     await screen.size(360, 800, true);
     assert.deepEqual(await small(44), []);
   } },
+  { name: "a finger opens the slip of a word, chooses in it, and closes it with a touch beside it", async run({ screen }) {
+    await screen.size(360, 800, true);
+    await shelf(screen, "editable-word", 0, "width:320px;padding:20px");
+    const tap = async (at: { x: number; y: number }) => { await screen.touch("touchStart", at); await screen.touch("touchEnd"); await screen.rest(320); };
+    await tap(await screen.at("#shelf .orbit-editable-word", 2));
+    assert.equal(await slip(screen), "截止日期1月9日1月12日没有截止日期");
+    await tap(await screen.at(".orbit-layer [role=radio]", 1));
+    assert.deepEqual([await slip(screen), await screen.run(() => document.querySelectorAll("#shelf .orbit-editable-word")[2]!.textContent)], [null, "截止日期：1月12日"]);
+    await tap(await screen.at("#shelf .orbit-editable-word", 0));
+    assert.notEqual(await slip(screen), null);
+    await tap({ x: 340, y: 700 });
+    assert.equal(await slip(screen), null);
+  } },
   { name: "choosing another option moves nothing, although the chosen one is bold", async run({ screen }) {
     for (const language of ["zh", "en"] as const) {
       await screen.run((language: "zh" | "en") => { orbit.clear(); orbit.speak(language); }, language);

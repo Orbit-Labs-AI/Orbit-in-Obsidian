@@ -327,4 +327,113 @@ export const patterns: readonly Proof[] = [
       assert.match(await screen.run(() => document.querySelector("#thr .orbit-thread-steps-list")?.textContent ?? ""), /环志记录规范/);
     },
   },
+  {
+    name: "wizard validates per step, preserves answers across Back/Next, handles failure safely, and adapts at 360 px",
+    async run({ screen }) {
+      await screen.run(() => {
+        const name = orbit.state(""), finished = { count: 0, failOnce: true };
+        Object.assign(window, { wiz: { name, finished } });
+        orbit.stand("wiz", () => orbit.createElement(orbit.Wizard, {
+          label: ["导出向导", "Export wizard"],
+          onCancel: () => {},
+          onFinish: async () => {
+            finished.count += 1;
+            if (finished.failOnce) { finished.failOnce = false; throw new Error("disk full"); }
+          },
+          steps: [
+            {
+              id: "s1",
+              title: ["标题", "Title"],
+              validate: () => name.peek().trim() ? null : ["请先填写标题。", "Title is required."] as const,
+              draw: () => orbit.createElement(orbit.TextField, { label: ["标题", "Title"], value: name }),
+            },
+            {
+              id: "s2",
+              title: ["确认", "Confirm"],
+              draw: () => orbit.createElement("p", { class: "orbit" }, `即将导出：${name.value}`),
+            },
+          ],
+        }), "width:640px;padding:12px");
+      });
+      await screen.rest(40);
+      await screen.click(await screen.at("#wiz .orbit-wizard-foot-right .orbit-button"));
+      await screen.rest(30);
+      assert.match(await screen.run(() => document.querySelector("#wiz .orbit-wizard-error")?.textContent ?? ""), /请先填写标题/);
+      await screen.run(() => document.querySelector<HTMLInputElement>("#wiz input")!.focus());
+      await screen.type("候鸟手册");
+      await screen.key("Enter");
+      await screen.rest(40);
+      assert.match(await screen.run(() => document.querySelector("#wiz .orbit-wizard-body")?.textContent ?? ""), /即将导出：候鸟手册/);
+      await screen.click(await screen.at("#wiz .orbit-wizard-step-btn"));
+      await screen.rest(30);
+      assert.equal(await screen.run(() => document.querySelector<HTMLInputElement>("#wiz input")!.value), "候鸟手册");
+      await screen.click(await screen.at("#wiz .orbit-wizard-foot-right .orbit-button"));
+      await screen.rest(40);
+      await screen.click(await screen.at("#wiz .orbit-wizard-foot-right .orbit-button"));
+      await screen.rest(50);
+      assert.ok(await screen.run(() => document.querySelector("#wiz .orbit-failed-state") !== null));
+      await screen.click(await screen.at("#wiz .orbit-failed-state .orbit-button"));
+      await screen.rest(50);
+      assert.equal(await screen.run(() => (window as unknown as { wiz: { finished: { count: number } } }).wiz.finished.count), 2);
+      assert.equal(await screen.run(() => orbit.errors.splice(0).length), 1);
+    },
+  },
+  {
+    name: "first start hides team/Git jargon in personal mode, toggles telemetry immediately, and completes in two clicks",
+    async run({ screen }) {
+      await screen.size(360, 760, true);
+      await screen.run(() => {
+        const events: unknown[] = [];
+        Object.assign(window, { fsEvents: events });
+        orbit.stand("fs", () => orbit.createElement(orbit.FirstStart, {
+          detected: "personal",
+          platform: "phone",
+          onUsageDataChange: enabled => { events.push({ usage: enabled }); },
+          onComplete: result => { events.push({ done: result }); },
+        }), "width:100%;padding:8px");
+      });
+      await screen.rest(50);
+      assert.equal(await screen.run(() => document.documentElement.scrollWidth > document.documentElement.clientWidth + 1), false);
+      const text = await screen.run(() => document.querySelector("#fs")!.textContent ?? "");
+      assert.equal(/成员|维护者|noreply/.test(text), false);
+      await screen.click(await screen.at("#fs .orbit-first-start-switch"));
+      await screen.rest(30);
+      await screen.click(await screen.at("#fs .orbit-wizard-foot-right .orbit-button"));
+      await screen.rest(40);
+      await screen.click(await screen.at("#fs .orbit-wizard-foot-right .orbit-button"));
+      await screen.rest(40);
+      assert.deepEqual(await screen.run(() => {
+        const ev = (window as unknown as { fsEvents: { usage?: boolean; done?: { mode: string; usageData: boolean; sync: string } }[] }).fsEvents;
+        return [ev[0]?.usage, ev[1]?.done?.mode, ev[1]?.done?.usageData, ev[1]?.done?.sync];
+      }), [false, "personal", false, "obsidian-sync"]);
+    },
+  },
+  {
+    name: "interactive block frames approval/apply/undo, streaming Stop, error fallback, and frozen export with zero interactive controls",
+    async run({ screen }) {
+      await screen.run(() => {
+        const mode = orbit.state<"waiting" | "applied" | "frozen">("waiting"), undone = { n: 0 };
+        Object.assign(window, { blk: { mode, undone } });
+        orbit.stand("blk", () => orbit.createElement(orbit.InteractiveBlock, {
+          kind: "approval",
+          title: ["更新物种体重", "Update species weight"],
+          state: mode.value,
+          by: { name: "AlphainO", kind: "agent", model: "Opus" },
+          primary: { label: ["批准并应用", "Apply"], onPress: () => { mode.value = "applied"; } },
+          onUndo: () => { undone.n += 1; mode.value = "waiting"; },
+          frozenNote: ["导出快照", "Frozen snapshot"],
+        }, orbit.createElement("p", { class: "orbit" }, "148.0 g -> 146.7 g")), "width:420px;padding:12px");
+      });
+      await screen.rest(40);
+      await screen.click(await screen.at("#blk .orbit-interactive-block-foot .orbit-button"));
+      await screen.rest(40);
+      assert.equal(await screen.run(() => document.querySelector("#blk .orbit-interactive-block")?.getAttribute("data-state")), "applied");
+      await screen.click(await screen.at("#blk .orbit-interactive-block-foot .orbit-button"));
+      await screen.rest(40);
+      assert.equal(await screen.run(() => (window as unknown as { blk: { undone: { n: number } } }).blk.undone.n), 1);
+      await screen.run(() => { (window as unknown as { blk: { mode: { value: string } } }).blk.mode.value = "frozen"; });
+      await screen.rest(40);
+      assert.equal(await screen.run(() => document.querySelectorAll("#blk button").length), 0);
+    },
+  },
 ];

@@ -34,6 +34,29 @@ export async function unfolds(screen: Screen, box: string, control: string, word
 
 export type Approach = { readonly name: string; readonly moved: readonly string[]; readonly covered: readonly string[]; readonly under: readonly string[]; readonly words: string; readonly on: "the control" | "a slip" | "nothing" };
 
+/** Where the words of a control can be read now, and over which others a slip with them lies. */
+const read = (screen: Screen, box: string, index: number) => screen.run((box: string, index: number, CONTROLS: string) => {
+  const all = [...document.querySelectorAll<HTMLElement>(box + " :is(" + CONTROLS + ")")].filter(element => getComputedStyle(element).visibility === "visible"), control = all[index]!, words = control.querySelector<HTMLElement>("span:not(.orbit-icon)");
+  const at = words?.getBoundingClientRect(), hit = at && document.elementFromPoint(at.left + at.width / 2, at.top + at.height / 2), slip = document.querySelector(".orbit-layer[data-kind=hint]:not([data-leaving])");
+  if (words && at && at.width > 4 && hit && control.contains(hit)) return { words: words.textContent!, on: "the control" as const, under: [] };
+  if (!slip) return { words: "", on: "nothing" as const, under: [] };
+  const its = slip.getBoundingClientRect(), under = all.filter(other => { const { left, right, top, bottom } = (other.querySelector(".orbit-icon") ?? other).getBoundingClientRect(); return other !== control && left < its.right - 1 && right > its.left + 1 && top < its.bottom - 1 && bottom > its.top + 1; });
+  return { words: slip.textContent!, on: "a slip" as const, under: under.map(other => other.textContent!) };
+}, box, index, CONTROLS);
+
+/** The keyboard goes through all controls of a group. For each: its own words, those that can be read, and what they lie over. */
+export async function focuses(screen: Screen, box: string): Promise<readonly Omit<Approach, "moved" | "covered">[]> {
+  await screen.move({ x: 1, y: 1 });
+  await screen.key("Tab");
+  const names = await screen.run((box: string) => [...document.querySelectorAll<HTMLElement>(box + " button")].filter(button => getComputedStyle(button).visibility === "visible").map(button => button.textContent!), box), found: Omit<Approach, "moved" | "covered">[] = [];
+  for (const [index, name] of names.entries()) {
+    await screen.run((box: string, index: number) => { [...document.querySelectorAll<HTMLElement>(box + " button")].filter(button => getComputedStyle(button).visibility === "visible")[index]!.focus(); }, box, index);
+    await screen.rest(240);
+    found.push({ name, ...await read(screen, box, index) });
+  }
+  return found;
+}
+
 /** A pointer goes from one control of a group straight to the next. For each: who moved, whom it can no longer press, and where its words can be read. */
 export async function approaches(screen: Screen, box: string): Promise<readonly Approach[]> {
   const look = () => screen.run((box: string, CONTROLS: string) => [...document.querySelectorAll<HTMLElement>(box + " :is(" + CONTROLS + ")")].filter(element => getComputedStyle(element).visibility === "visible").map(element => {
@@ -41,14 +64,6 @@ export async function approaches(screen: Screen, box: string): Promise<readonly 
     const at = element.getBoundingClientRect(), spots = [[0.5, 0.5], [0.15, 0.5], [0.85, 0.5], [0.5, 0.15], [0.5, 0.85]].map(([x, y]) => document.elementFromPoint(at.left + at.width * x!, at.top + at.height * y!));
     return { name: element.textContent!, place: [at.left, at.top, at.width, at.height].map(Math.round).join(), reach: spots.filter(spot => spot && element.contains(spot)).length, ...middle(element.querySelector(".orbit-icon") ?? element) };
   }), box, CONTROLS);
-  const read = (index: number) => screen.run((box: string, index: number, CONTROLS: string) => {
-    const all = [...document.querySelectorAll<HTMLElement>(box + " :is(" + CONTROLS + ")")].filter(element => getComputedStyle(element).visibility === "visible"), control = all[index]!, words = control.querySelector<HTMLElement>("span:not(.orbit-icon)");
-    const at = words?.getBoundingClientRect(), hit = at && document.elementFromPoint(at.left + at.width / 2, at.top + at.height / 2), slip = document.querySelector(".orbit-layer[data-kind=hint]:not([data-leaving])");
-    if (words && at && at.width > 4 && hit && control.contains(hit)) return { words: words.textContent!, on: "the control" as const, under: [] };
-    if (!slip) return { words: "", on: "nothing" as const, under: [] };
-    const its = slip.getBoundingClientRect(), under = all.filter(other => { const { left, right, top, bottom } = (other.querySelector(".orbit-icon") ?? other).getBoundingClientRect(); return other !== control && left < its.right - 1 && right > its.left + 1 && top < its.bottom - 1 && bottom > its.top + 1; });
-    return { words: slip.textContent!, on: "a slip" as const, under: under.map(other => other.textContent!) };
-  }, box, index, CONTROLS);
   await screen.move({ x: 1, y: 1 });
   await screen.rest(260);
   const before = await look(), found: Approach[] = [];
@@ -60,8 +75,8 @@ export async function approaches(screen: Screen, box: string): Promise<readonly 
       if (one.place !== after[at]?.place) moved.push(`${one.name}: ${one.place} to ${after[at]?.place}`);
       if (at !== index && after[at] && after[at].reach < one.reach) covered.push(one.name);
     });
-    let shown = await read(index);
-    if (shown.on === "nothing") { await screen.rest(300); shown = await read(index); }
+    let shown = await read(screen, box, index);
+    if (shown.on === "nothing") { await screen.rest(300); shown = await read(screen, box, index); }
     found.push({ name: own.name, moved, covered, ...shown });
   }
   return found;

@@ -1,0 +1,66 @@
+@layer orbit.parts {
+  .orbit-first-start {
+    inline-size: 100%;
+    max-inline-size: 560px;
+  }
+
+  .orbit-first-start-panel {
+    display: grid;
+    gap: 14px;
+  }
+
+  .orbit-first-start-group {
+    display: grid;
+    gap: 6px;
+  }
+
+  .orbit-first-start-group-label,
+  .orbit-first-start-usage-title,
+  .orbit-first-start-module-name {
+    font-size: var(--orbit-side);
+    font-weight: 600;
+    color: var(--orbit-ink);
+  }
+
+  .orbit-first-start-hint,
+  .orbit-first-start-usage-note,
+  .orbit-first-start-module-note {
+    font-size: var(--orbit-side);
+    color: var(--orbit-soft);
+    line-height: 1.55;
+  }
+
+  .orbit-first-start-usage,
+  .orbit-first-start-module {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) auto;
+    align-items: center;
+    gap: 8px 16px;
+    padding-block: 8px;
+    border-top: 1px solid var(--orbit-line);
+  }
+
+  .orbit-first-start-switch {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    min-block-size: var(--orbit-target);
+    padding: 4px 10px;
+    border: 1px solid var(--orbit-line);
+    border-radius: var(--orbit-round);
+    color: var(--orbit-soft);
+    font-size: var(--orbit-side);
+    cursor: pointer;
+  }
+
+  .orbit-first-start-switch[data-on] {
+    border-color: var(--orbit-here);
+    background: var(--orbit-near);
+    color: var(--orbit-here);
+    font-weight: 600;
+  }
+
+  .orbit-first-start-mode-switch {
+    padding-inline-start: 10px;
+  }
+}

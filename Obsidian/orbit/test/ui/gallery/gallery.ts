@@ -38,7 +38,7 @@ export function openGallery(host: Host, place: HTMLElement, only?: readonly stri
       shelves.push({ part: declaration.id, index, example, element: ground, mounted: mount(host, ground, () => h(Shown, { example })) });
     });
     const foot = add(part, "footer", "foot");
-    if (declaration.keys.length) add(foot, "p", "keys", `${say(words.keys)}${language === "zh" ? "：" : ": "}${declaration.keys.map(key => `${key.press === " " ? "Space" : key.press} ${say(key.does)}`).join(language === "zh" ? "，" : ", ")}`);
+    if (declaration.keys.length) add(foot, "p", "keys", `${say(words.keys)} ${declaration.keys.map(key => `${key.press === " " ? "Space" : key.press}${language === "zh" ? "：" : ": "}${say(key.does)}`).join(language === "zh" ? "；" : "; ")}`);
     const link = add(foot, "p", "keys", say(words.more)), page = add(link, "a", "page", `library/ui/design/stock/${declaration.id}.md`) as HTMLAnchorElement;
     page.href = `../design/stock/${declaration.id}.md`;
   }

@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { approaches } from "../checks.ts";
+import { approaches, focuses, moves } from "../checks.ts";
 import type { Bench } from "../gallery/bench.ts";
 import type { Proof } from "../kit/prove.ts";
 
@@ -33,4 +33,16 @@ export const actions: readonly Proof[] = [
     assert.ok(found.length > 0);
     assert.deepEqual(wrong, []);
   } }))),
+  ...groups.map((which): Proof => ({ name: `the keyboard shows the words of every action as well: ${which}, zh`, async run({ screen }) {
+    await screen.run(group, which);
+    await screen.rest(60);
+    const found = await focuses(screen, "#group");
+    assert.deepEqual(found.filter(one => one.words !== one.name || which !== "column beside a control" && one.under.length), []);
+  } })),
+  { name: "for whoever wants no movement the words stand there at once", async run({ screen }) {
+    await screen.run(group, "row at the right edge" as Group);
+    const at = await screen.at("#group .orbit-icon");
+    assert.notDeepEqual(await screen.run(() => getComputedStyle(document.querySelector("#group .orbit-unfolding-action-words")!).transitionDuration), "0s");
+    assert.deepEqual(await moves(screen, () => screen.move(at)), []);
+  } },
 ];
