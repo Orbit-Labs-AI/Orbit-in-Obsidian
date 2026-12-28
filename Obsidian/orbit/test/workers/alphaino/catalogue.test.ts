@@ -5,6 +5,7 @@ import { Worker } from "node:worker_threads";
 import { getSupportedThinkingLevels, isModelType, type Provider } from "@earendil-works/pi-ai";
 import { anthropicProvider } from "@earendil-works/pi-ai/providers/anthropic";
 import { googleProvider } from "@earendil-works/pi-ai/providers/google";
+import { getBuiltinModelDataGeneratedAt } from "@earendil-works/pi-ai/providers/model-data-generated-at";
 import { openaiProvider } from "@earendil-works/pi-ai/providers/openai";
 import { createModelCapabilityAdapter, type AccountInput } from "../../../src/modules/model/index.ts";
 import type { CatalogueSnapshot } from "../../../src/shared/model/catalogue.ts";
@@ -56,6 +57,7 @@ function adapterFor(catalogue: CatalogueSnapshot) {
 test("the bundled worker lists what Pi's own providers offer without storage, network or environment", async () => {
   const { snapshot, missing } = await ask({ kind: "list" });
   assert.deepEqual(missing, []);
+  assert.equal(snapshot.revision, getBuiltinModelDataGeneratedAt());
   const providers: Provider[] = [anthropicProvider(), googleProvider(), openaiProvider()];
   assert.deepEqual(snapshot.providers.map(({ models: _, ...provider }) => provider), providers.map(({ id, name, auth }) => ({
     id, name,
