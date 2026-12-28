@@ -293,7 +293,7 @@ try {
   await rename(join(probe, "src/main.ts"), join(probe, "src/runtime.ts"));
   await writeFile(join(probe, "src/main.ts"), `
     import OrbitPlugin from "./runtime.ts";
-    import { leaving } from "./platform/services/contract.ts";
+    import { leaving } from "./kernel/index.ts";
     import { createHostServices } from "./platform/services/obsidian.ts";
     export default class extends OrbitPlugin {
       leavingSignal = leaving;

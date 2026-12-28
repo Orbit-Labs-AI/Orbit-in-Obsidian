@@ -1,14 +1,5 @@
-import { Refusal, type By, type Clock } from "../../../src/kernel/index.ts";
-import {
-  FileEventBatcher,
-  fileAccess,
-  filesChanged,
-  normalizeVaultPath,
-  type FileChange,
-  type FileInfo,
-  type Files,
-  type Origin,
-} from "../../../src/platform/services/index.ts";
+import { Refusal, type By, type Clock, filesChanged, type FileChange, type FileInfo, type Files, type Origin } from "../../../src/kernel/index.ts";
+import { FileEventBatcher, fileAccess, normalizeVaultPath } from "../../../src/platform/services/index.ts";
 
 interface Entry {
   readonly folder: boolean;

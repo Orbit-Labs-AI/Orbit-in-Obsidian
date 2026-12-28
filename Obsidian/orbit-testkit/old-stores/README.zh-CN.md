@@ -23,7 +23,7 @@ updated: 2026-12-29
 `collections` 内的每条记录都带有 `oldId`（旧版标识）和 `oldFile`（存放该记录的库内相对路径）以及可读字段：
 
 - 成员与设备（`people`、`devices`）：严格从库内已存储文件推导（`members.json`、日志中的 `member` 事件、成员目录文件、设备文件、`sync.json` 维护者列表、名册 Markdown，以及评论/通知中实际出现的 `observedAgents`）；绝不凭空编造未落盘的代理标识。
-- 任务（`tasks`）：`origin`、`title`、`state`（`open`、`in-progress`、`in-review`、`done`、`cancelled`）、`priority`、`due`、`parent`、`blockedBy`、`related`、`relatedPages`、`archived`、`when`、`updatedAt`、`text`。团队版任务额外包含 `who`、`assignees`、`permission`、`editors` 与 `relatedDecisions`；个人版任务不含任何成员字段，带有 `labels`、`project`、`cycle`、`related` 与 `rank`，并且对 `note-checkbox` 与 `document-task` 显式输出 `timestampsRecorded: false` 与空 `when`/`updatedAt`，确保换一天扫描不会改变持久化事实。
+- 任务（`tasks`）：`origin`、`title`、`state`（`open`、`in-progress`、`in-review`、`done`、`cancelled`）、`priority`、`due`、`parent`、`blockedBy`、`related`、`relatedPages`、`archived`、`when`、`updatedAt`、`text`。团队版任务额外包含 `who`、`assignees`、`permission`、`editors` 与 `relatedDecisions`；个人版任务不含任何成员字段，带有 `labels`、`project`、`cycle`、`related` 与 `rank`，并且对 `note-checkbox` 与 `document-task` 显式输出 `timestampsRecorded: false`、`when: ""` 与 `updatedAt: ""`，确保换一天扫描不会改变持久化事实。
 - 评论（`comments`）：`page`、`quote`、`anchorMoved`、`anchorStatus`、`state`、`agent`、`when`、`text` 以及 `answers`（每条回复含 `oldId`、`oldFile`、`when`、`text` 及可选的 `who` / `agent`）。团队版评论额外包含 `packed`、`who`、`adminBy`、`hintFiles`、`reactions` 与 `fieldConflicts`（仅在并发写入同一字段产生冲突时出现）。
 - 决策（`decisions`，团队版）与选择（`choices`，个人版）：团队版决策包含 `title`、`text`、`state`（`draft`、`open`、`ended`、`concluded`、`archived`）、`phase`、`waiting`、`counting`、`resolution`（`resolved`，或在缺少必需分片包时为 `open` 并附 `missing`）、`mode`、`allowOther`、`eligible`、`quorum`、`permission`、`editors`、`priority`、`taskId`、`links`、`options`、`who`、`outcome`、`decidedBy`、`tiebreak`、`closesAt`、`votes`（含 `choices`、`otherText`、`withdrawn`、`who`、`when`）、`answers`、`referenceNote`、`packed`、`when` 及可选 `fieldConflicts`；个人版选择包含 `title`、`text`、`state`、`options`、`chosenOption`、`rationale`、`priority`、`revisitAt`、`when`、`updatedAt` 与 `links`。
 - 通知消息（`messages`，团队版）：`title`、`text`、`who`、`agent`、`to`、`recipientsStatus`（`resolved`，或在地址文件缺失时为 `open` 并附 `missing`、`notify: false`、`wake: false`）、`state`、`readBy`、`unreadBy`、`when`、`expires`、`addressFile`、`pages`、`tasks` 与 `decisions`。已读与未读接收人由对应标签版本的 `Notices` 与 `Lists` 读取器结合 `accountState` 标记计算得出。
@@ -49,7 +49,7 @@ try {
   assert.deepEqual(
     byId(actualDecisions),
     byId(expected.collections.decisions),
-    "新读取器必须完整保留每条决策的字段、投票规则、投票资格与结果",
+    "new reader must preserve every decision field, vote rule, eligibility, and outcome",
   );
 } finally {
   await host.dispose();
@@ -58,10 +58,10 @@ try {
 
 编写比对测试时遵循四条原则：
 
-1. **始终传入 `FIXTURE_CLOCK`**（或在 `openUnpackedObsidian` 中省略 `now`，默认使用 `bundle.meta.referenceClock ?? FIXTURE_CLOCK`）以核对依赖时间的视图，例如 `messages[].state`（`active` 与 `expired`）或 `decisions[].phase`。换一天重读同一份存储，持久化事实必须保持完全一致。
-2. **绝不猜测缺失事实。** 当 `expected` 将记录标记为未决（`accident-pack-deletions-first` 的 `resolution: "open"` 或 `accident-notice-missing-address` 的 `recipientsStatus: "open"`）时，断言新读取器保留记录正文、将未知字段保持开放、不编造胜出结果或人类投递，并在配套的 `-stage2` 样本送达缺失文件后对同一个 `oldId` 完成精确收敛。
-3. **按文件核对告警，不只看计数。** 按 `path` 与 `kind` 将新读取器上报的告警或隔离文件与 `expected.expectedWarnings` 逐条对照，并验证同一集合内所有未受损的兄弟记录与 `expected` 完全一致。
-4. **证明测试能够失败。** 单独篡改一条落盘记录（移除投票人、清空 `editors`、调低 `quorum`、互换两条回复、打乱移动链、删去或损坏一条记录），确认比对测试会明确拒绝该样本。
+1. 始终传入 `FIXTURE_CLOCK`（或在 `openUnpackedObsidian` 中省略 `now`，默认使用 `bundle.meta.referenceClock ?? FIXTURE_CLOCK`）以核对依赖时间的视图，例如 `messages[].state`（`active` 与 `expired`）或 `decisions[].phase`。换一天重读同一份存储，持久化事实必须保持完全一致。
+2. 绝不猜测缺失事实。 当 `expected` 将记录标记为未决（`accident-pack-deletions-first` 的 `resolution: "open"` 或 `accident-notice-missing-address` 的 `recipientsStatus: "open"`）时，断言新读取器保留记录正文、将未知字段保持开放、不编造胜出结果或人类投递，并在配套的 `-stage2` 样本送达缺失文件后对同一个 `oldId` 完成精确收敛。
+3. 按文件核对告警，不只看计数。 按 `path` 与 `kind` 将新读取器上报的告警或隔离文件与 `expected.expectedWarnings` 逐条对照，并验证同一集合内所有未受损的兄弟记录与 `expected` 完全一致。
+4. 证明测试能够失败。 单独篡改一条落盘记录（移除投票人、清空 `editors`、调低 `quorum`、互换两条回复、打乱移动链、删去或损坏一条记录），确认比对测试会明确拒绝该样本。
 
 ## 解包方式与接口
 
@@ -97,17 +97,17 @@ node Obsidian/orbit-testkit/old-stores/generate.mjs --check
 `--tags-dir` 安全规则：
 
 - `generate.mjs` 与 `extractBuildTags` 会拒绝任何缺少 `.orbit-old-stores-tags.json` 归属标记或包含外部文件的现有非空 `--tags-dir`，调用方原有文件一概不受影响。
-- 当传入已存在的空目录或带标记目录且未指定 `--keep-tags` 时，`generate.mjs` 会在其下新建私有子目录用于解包，退出时只删除该子目录，绝不删除调用方目录。
+- 当 `--tags-dir` 传入已存在的空目录或带标记目录且未指定 `--keep-tags` 时，`generate.mjs` 会在其下新建私有子目录用于解包，退出时只删除该子目录，绝不删除调用方目录。
 - 可传入 `--only`（逗号分隔样本名）重建子集、`--keep-tags` 保留解出的标签目录，或结合 `--tags-dir` 使用 `--skip-extract` 复用已有标签目录。执行 `--check` 可在不修改仓库文件的前提下验证逐字节确定性。
 
-## 历史版本、老化样本与设备叠加样本
+## 旧版本
 
 10 份正常、老化与设备叠加样本基于 6 个 Git 标签生成：`orbit-collab-v0.1.0-dev.20`、`orbit-collab-v0.1.0-dev.21`、`orbit-collab-v0.1.0-dev.22`、`orbit-collab-v0.1.0-dev.23`、`orbit-personal-v0.0.11` 与 `orbit-personal-v0.0.12`：
 
-- 4 份团队版（`team-dev20`–`team-dev23`）及 `team-mixed-dev20-dev23`（由 `dev.20` 与 `dev.23` 设备交替写入）：包含 3 位虚构成员（含中文名）、每人 2 台设备、记录中真实出现过的代理、中文文本、表情符号与共享的 205 KiB 长文档。
-- 2 份个人版（`personal-0.0.11`、`personal-0.0.12`）：包含 2 台设备、零成员字段、已取消任务、跨设备更新后删除的任务与共享的 205 KiB 长文档。
-- 1 份老化团队样本（`team-dev23-aged`）：包含 2 代压缩事件包及打包后对已打包评论线程的再次修订、2 代压缩历史包、改名成员及其保留别名、超过 180 天未活跃的退役设备、历经两次更名的页面与指向旧路径的任务链接、1 条已取消任务与 1 条已归档任务，以及携带全部 12 个调研旧版前置属性的笔记。
-- 2 份设备/配置叠加样本：`team-dev23-device-overlay`（覆盖 `Tools/obsidian/` 下全部 6 个托管配置文件，含 `layout.json`、`protection.json`、`projects.json`、`registries.json`；插件本地 `orbit-sync/{device,local,config-state}.json` 及自定义 `gitBinary`；生命周期重试队列；已验证布局缓存与工作区闩锁；分栏区段/私有历史/清理水位与库外 `.split-explorer-history/`；上次登录账号；按成员隔离的决策草稿；以及发布发件箱）与 `personal-0.0.12-device-overlay`（含 `sent` 与 `deleted` 条目的已删除发布缓存、未发送草稿与可重建快照缓存）。
+- 四份团队版（`team-dev20`–`team-dev23`）及 `team-mixed-dev20-dev23`（由 `dev.20` 与 `dev.23` 设备交替写入）：包含 3 位虚构成员（含中文名）、每人 2 台设备、记录中真实出现过的代理、中文文本、表情符号与共享的 205 KiB 长文档。
+- 两份个人版（`personal-0.0.11`、`personal-0.0.12`）：包含 2 台设备、零成员字段、已取消任务、跨设备更新后删除的任务与共享的 205 KiB 长文档。
+- 一份老化团队样本（`team-dev23-aged`）：包含 2 代压缩事件包及打包后对已打包评论线程的再次修订、2 代压缩历史包、改名成员及其保留别名、超过 180 天未活跃的退役设备、历经两次更名的页面与指向旧路径的任务链接、一条已取消任务与一条已归档任务，以及携带全部 12 个调研旧版前置属性的笔记。
+- 两份设备/配置叠加样本：`team-dev23-device-overlay`（覆盖 `Tools/obsidian/` 下全部 6 个托管配置文件，含 `layout.json`、`protection.json`、`projects.json`、`registries.json`；插件本地 `orbit-sync/{device,local,config-state}.json` 及自定义 `gitBinary`；生命周期重试队列；已验证布局缓存与工作区闩锁；分栏区段/私有历史/清理水位与库外 `.split-explorer-history/`；上次登录账号；按成员隔离的决策草稿；以及发布发件箱）与 `personal-0.0.12-device-overlay`（含 `sent` 与 `deleted` 条目的已删除发布缓存、未发送草稿与可重建快照缓存）。
 
 ### 各版本集合计数
 
@@ -149,7 +149,7 @@ node Obsidian/orbit-testkit/old-stores/generate.mjs --check
 | `deviceState.localStorage` | 7 | 7 | 7 | 9 | 9 | 1 | 11 | 5 | 5 | 5 | — |
 | `deviceState.secretRefs` | 1 | 1 | 1 | 1 | 1 | 0 | 1 | 1 | 1 | 1 | — |
 
-主要版本差异：`team-mixed-dev20-dev23` 含 6 个受跟踪 `pages`（`dev.20` 对端设备额外跟踪 1 页）；`team-dev23` 与 `team-mixed-dev20-dev23` 含 13 个 `deviceState.syncState` 文件与 4 个 `recoveryState` 键，而 `dev.20`–`dev.22` 为 8 个与 2 个（`dev.23` 新增 `disk-names.json`、`half-moves.json`、`held-config.json`、`held-since.json`、`renames.json`、`keptSettings` 与 `storeRemovals`）；`personal-0.0.12` 记有 12 条 `history`，`personal-0.0.11` 为 10 条（且 `0.0.12` 将投递状态存放在按设备拆分的独立文件而非 `data.json` 内）。
+主要版本差异：`team-mixed-dev20-dev23` 含 6 个受跟踪 `pages`（`dev.20` 对端设备额外跟踪一页）；`team-dev23` 与 `team-mixed-dev20-dev23` 含 13 个 `deviceState.syncState` 文件与 4 个 `recoveryState` 键，而 `dev.20`–`dev.22` 为 8 个与 2 个（`dev.23` 新增 `disk-names.json`、`half-moves.json`、`held-config.json`、`held-since.json`、`renames.json`、`keptSettings` 与 `storeRemovals`）；`personal-0.0.12` 记有 12 条 `history`，`personal-0.0.11` 为 10 条（且前者将投递状态存放在按设备拆分的独立文件而非 `data.json` 内）。
 
 ### 损坏与事故样本
 
@@ -184,6 +184,6 @@ node Obsidian/orbit-testkit/old-stores/generate.mjs --check
 
 ## 样本未证明的边界
 
-- **缺失地址文件与代理发给人类成员的普通通知无法仅凭磁盘区分：** 在 `dev.23` 中，当发送者为单一主体且接收人全为人类时，`needsAddresses` 为 `false`，`orbit-notify` 同样不会写出配套地址文件。磁盘形态上 `accident-notice-missing-address` 与该情形一致，因此新读取器只有将这类缺少地址文件的旧通知一律保持未决，直到收件方得以确认，才能满足预期。
-- **手动放入 `--keep-tags` 解包目录内的外部文件：** 通过 `--keep-tags` 保留的 `--tags-dir` 由生成器归属并标记；若有人在其中的某个版本解包目录内手动放入额外文件，下次重新解包到该目录时会将其一并清理。
-- **Windows 原生宿主文件系统行为：** Windows 下不区分大小写的路径冲突预检通过 `createMemoryDisk(..., { platform: "win32", ignoresCase: true })` 验证，未在 Windows 真机上执行。
+- 缺失地址文件与代理发给人类成员的普通通知无法仅凭磁盘区分： 在最后一个团队版中，当发送者为单一主体且接收人全为人类时，`needsAddresses` 为 `false`，`orbit-notify` 同样不会写出配套地址文件。磁盘形态上 `accident-notice-missing-address` 与该情形一致，因此新读取器只有将这类缺少地址文件的旧通知一律保持未决，直到收件方得以确认，才能满足预期。
+- 手动放入 `--keep-tags` 解包目录内的外部文件： 通过 `--keep-tags` 保留的 `--tags-dir` 由生成器归属并标记；若有人在其中的某个版本解包目录内手动放入额外文件，下次重新解包到该目录时会将其一并清理。
+- Windows 原生宿主文件系统行为： Windows 下不区分大小写的路径冲突预检通过 `createMemoryDisk(..., { platform: "win32", ignoresCase: true })` 验证，未在 Windows 真机上执行。

@@ -1,0 +1,47 @@
+{"old":"discuss/conflict.inbox","to":"sync.conflict-todo"}
+{"old":"discuss/presence.editor-indicators","to":"sync.presence-editing"}
+{"old":"identity/presence.editing-identity","to":"sync.presence-editing"}
+{"old":"kernel/jobs.sync-hold","to":"sync.holds"}
+{"old":"kernel/sync.bootstrap-plugin","why":"Orbit in Obsidian is one plugin with an explicit sync method choice, so silently enabling a separate sync plugin is retired."}
+{"old":"kernel/sync.bridge-control","to":"sync.control-commands","why":"Separate Pause sync and Resume sync commands merge into one toggle alongside Sync now and Sync status; local cleanup moves to Diagnostics and maintenance."}
+{"old":"kernel/sync.service-status","to":"sync.events-and-api"}
+{"old":"settings/config.sync-settings","to":"sync.method-choice","why":"The per-device Git sync switch expands into the unified choice of Obsidian Sync, Git, both or neither."}
+{"old":"settings/sync.commands","to":"sync.control-commands","why":"Separate Pause sync and Resume sync commands merge into one toggle alongside Sync now and Sync status; local cleanup moves to Diagnostics and maintenance."}
+{"old":"store/conflict.records","to":"sync.conflict-records"}
+{"old":"sync/conflict.card","to":"sync.conflict-card"}
+{"old":"sync/conflict.copies","to":"sync.conflict-copies"}
+{"old":"sync/conflict.follows-page","to":"sync.conflict-follows-note"}
+{"old":"sync/conflict.record","to":"sync.conflict-records"}
+{"old":"sync/conflict.safe-choice","to":"sync.conflict-safe-choice"}
+{"old":"sync/conflict.todo","to":"sync.conflict-todo"}
+{"old":"sync/presence.editing","to":"sync.presence-editing"}
+{"old":"sync/sync.api","to":"sync.events-and-api"}
+{"old":"sync/sync.auto-enable","why":"Orbit in Obsidian is one plugin with an explicit sync method choice, so silently enabling a separate sync plugin is retired."}
+{"old":"sync/sync.damaged-device-choice","to":"sync.damaged-device-choice"}
+{"old":"sync/sync.delivery","to":"sync.delivery-status"}
+{"old":"sync/sync.device-switch","to":"sync.method-choice","why":"The per-device Git sync switch expands into the unified choice of Obsidian Sync, Git, both or neither."}
+{"old":"sync/sync.emptied-files","to":"sync.emptied-files"}
+{"old":"sync/sync.events","to":"sync.events-and-api"}
+{"old":"sync/sync.exact-commit","to":"sync.exact-commit"}
+{"old":"sync/sync.holds","to":"sync.holds"}
+{"old":"sync/sync.long-pause-reminder","to":"sync.long-pause-reminder"}
+{"old":"sync/sync.merge-json","to":"sync.merge-json"}
+{"old":"sync/sync.merge-lists","to":"sync.merge-lists"}
+{"old":"sync/sync.merge-properties","to":"sync.merge-properties"}
+{"old":"sync/sync.merge-reviews","to":"sync.merge-reviews"}
+{"old":"sync/sync.merge-store","to":"sync.merge-store"}
+{"old":"sync/sync.merge-tasks","to":"sync.merge-tasks"}
+{"old":"sync/sync.merge-text","to":"sync.merge-text"}
+{"old":"sync/sync.now","to":"sync.control-commands","why":"Separate Pause sync and Resume sync commands merge into one toggle alongside Sync now and Sync status; local cleanup moves to Diagnostics and maintenance."}
+{"old":"sync/sync.offline-retry","to":"sync.offline-retry"}
+{"old":"sync/sync.open-canvas","to":"sync.open-canvas-merge"}
+{"old":"sync/sync.panel","to":"sync.panel"}
+{"old":"sync/sync.pause","to":"sync.control-commands","why":"Separate Pause sync and Resume sync commands merge into one toggle alongside Sync now and Sync status; local cleanup moves to Diagnostics and maintenance."}
+{"old":"sync/sync.resume","to":"sync.control-commands","why":"Separate Pause sync and Resume sync commands merge into one toggle alongside Sync now and Sync status; local cleanup moves to Diagnostics and maintenance."}
+{"old":"sync/sync.second-window","to":"sync.second-window-lock"}
+{"old":"sync/sync.settled-check","to":"sync.settled-check"}
+{"old":"sync/sync.skipped-files","to":"sync.skipped-files"}
+{"old":"sync/sync.status-bar","to":"sync.status-bar"}
+{"old":"sync/sync.status-op","to":"sync.status-op"}
+{"old":"sync/sync.wake","to":"sync.wake"}
+{"old":"work/task.merge-devices","to":"sync.merge-tasks"}
