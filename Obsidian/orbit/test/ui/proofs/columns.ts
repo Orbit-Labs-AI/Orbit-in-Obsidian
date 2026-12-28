@@ -286,7 +286,7 @@ export const columns: readonly Proof[] = [
     await screen.run(() => {
       const names = ["校对", "Recalculate the autumn body-condition index for five affected shorebird species", "核对二零二六年秋季环志数据里缺少环号的记录，能从照片认出的补上"], widths = orbit.state<Readonly<Record<string, number>>>({});
       const list = Array.from({ length: 24 }, (_, index) => ({ id: `t${index}`, title: names[index % 3]!, lane: "abc"[index % 3]! }));
-      orbit.stand("board", () => orbit.columns({ label: ["看板", "Board"], place: "wide", empty: ["空", "Empty"], rows: list, id: r => r.id, name: r => r.title, facts: [], lane: r => r.lane, widths, lanes: [{ id: "a", name: ["甲", "A"] }, { id: "b", name: ["乙", "Awaiting acceptance"], more: ["逾期 3", "3 overdue"] }, { id: "c", name: ["丙", "C"] }, { id: "done", name: ["完", "Done"], folded: true }] }), "height:500px;width:1040px;overflow:auto");
+      orbit.stand("board", () => orbit.columns({ label: ["看板", "Board"], place: "wide", empty: ["空", "Empty"], rows: list, id: r => r.id, name: r => r.title, facts: [], lane: r => r.lane, widths, lanes: [{ id: "a", name: ["甲", "A"] }, { id: "b", name: ["乙", "Awaiting acknowledgement"], sign: orbit.h(orbit.StateMark, { state: "in-review", words: "none" }), more: ["逾期 3", "3 overdue"] }, { id: "c", name: ["丙", "C"] }, { id: "done", name: ["完", "Done"], folded: true }] }), "height:500px;width:1040px;overflow:auto");
       Object.assign(window, { held: { widths } });
     });
     await screen.rest(90);
@@ -328,7 +328,7 @@ export const columns: readonly Proof[] = [
     const even = await screen.run(seen);
     assert.ok(Math.abs(even.a - first.a) <= 1 && Math.abs(even.b - first.b) <= 1 && even.kept === "", JSON.stringify(even));
 
-    for (const width of [12, 15, 17]) {
+    for (const width of [12, 14, 17]) {
       await screen.run((width: number) => { orbit.speak("en"); (held as unknown as { widths: { value: unknown } }).widths.value = { a: 24, b: width }; }, width);
       await screen.rest(60);
       const over = await screen.run(() => { const lane = document.querySelector('.orbit-columns-lane[data-lane="b"]')!, edge = lane.getBoundingClientRect().right; return [...lane.querySelectorAll(".orbit-columns-top *")].filter(one => one.getBoundingClientRect().right > edge + 1).map(one => one.className); });

@@ -190,7 +190,7 @@ export const table: readonly Proof[] = [
     await screen.move(await screen.at('[data-id="r1"] .orbit-table-words'));
     await screen.rest(550);
     assert.equal(await screen.run(() => document.querySelector(".orbit-layer[data-kind=hint]")?.textContent), await screen.run(() => held.rows.peek()[1]!.name));
-    await screen.move(await screen.at('[data-id="r2"] .orbit-table-words'));
+    await screen.move(await screen.at('[data-id="r5"] .orbit-table-words'));
     await screen.rest(800);
     assert.equal(await screen.run(() => document.querySelector(".orbit-layer[data-kind=hint]")), null);
   } },

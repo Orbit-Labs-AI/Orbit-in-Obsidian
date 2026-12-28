@@ -63,6 +63,7 @@
   }
 
   .orbit-columns-top {
+    container: orbit-columns-top / inline-size;
     display: flex;
     align-items: center;
     justify-content: space-between;
@@ -105,6 +106,16 @@
     color: var(--orbit-soft);
     font-size: 0.875em;
     font-variant-numeric: tabular-nums;
+  }
+
+  .orbit-columns-head {
+    min-inline-size: 0;
+  }
+
+  @container orbit-columns-top (inline-size < 15em) {
+    .orbit-columns-late {
+      display: none;
+    }
   }
 
   .orbit-columns-strip {
