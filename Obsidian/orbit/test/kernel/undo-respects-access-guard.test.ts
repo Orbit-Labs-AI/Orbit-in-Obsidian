@@ -24,6 +24,32 @@ test("before judging a change the guard can read a collection whose module has n
   assert.equal(started, false);
 });
 
+test("a saved answer is checked for visibility, not for permission to make the same change again", { tags: ["ops.check-access"] }, async () => {
+  const access = contract({ id: "access", name: words("access"), guards: true });
+  let changed = false, visible = true, past = 0;
+  const { world, me } = await start([drive(access, () => ({
+    guard: {
+      sees: () => visible,
+      may: (asked: Asked) => {
+        if (asked.changes?.length) {
+          if (asked.past) past++;
+          else if (changed) return { yes: false, code: "not-allowed", says: words("already changed") };
+        }
+        return { yes: true };
+      },
+    },
+  }))]);
+  const call = () => world.finish(me.call(add, { title: "one" }, { key: "once" }));
+  const first = await call();
+  changed = true;
+  assert.equal((await call()).act, first.act);
+  assert.deepEqual(await world.finish(me.became(add, "once")), { is: "done", act: first.act, out: first.out });
+  assert.equal(past, 2);
+  visible = false;
+  await assert.rejects(call(), { code: "not-allowed" });
+  await assert.rejects(world.finish(me.became(add, "once")), { code: "not-allowed" });
+});
+
 function maintainerOnlyGuard() {
   const access = contract({ id: "access", name: words("access"), guards: true });
   return drive(access, () => ({

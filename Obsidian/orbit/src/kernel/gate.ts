@@ -37,7 +37,7 @@ export interface Doing<I = any, O = any, P = any, S = any> {
 }
 export const looking = <I, O = void, P = never, S = unknown>(doing: { look(input: I, eye: Eye): Promise<S> | AsyncGenerator<P, S, void>; do(tx: Tx, input: I, seen: S): O }): Doing<I, O, P> => doing;
 
-export interface Asked { readonly by: By; readonly via: string; readonly operation: Operation; readonly input: unknown; readonly changes?: readonly Change[] }
+export interface Asked { readonly by: By; readonly via: string; readonly operation: Operation; readonly input: unknown; readonly changes?: readonly Change[]; readonly past?: true }
 export type May = { readonly yes: true } | { readonly yes: false; readonly code: string; readonly says: Words; readonly decides?: string };
 export interface Guard {
   reads?(of: AnyCollection): readonly AnyCollection[];
@@ -180,7 +180,7 @@ export class Gate {
     return { yes: true };
   }
 
-  may({ by, via }: Pick<Caller, "by" | "via">, operation: Operation, input?: unknown, changes?: readonly Change[]): May {
+  may({ by, via }: Pick<Caller, "by" | "via">, operation: Operation, input?: unknown, changes?: readonly Change[], past?: true): May {
     const allowed = this.#available({ by, via }, operation);
     if (!allowed.yes) return allowed;
     for (const home of this.#guards) {
@@ -188,7 +188,7 @@ export class Gate {
       const living = home.living;
       if (!living && operation.id === "runtime.switch-module" && (input as any)?.module === home.id && (input as any)?.on === false) continue;
       if (living) try {
-        const asked = freeze({ by, via, operation, input, ...(changes ? { changes } : {}) });
+        const asked = freeze({ by, via, operation, input, ...(changes ? { changes } : {}), ...(past && { past }) });
         if (living.guard) {
           const result = living.guard.may(asked);
           if (result instanceof Promise) void result.catch(error => this.#report(home.id, error));
@@ -350,7 +350,7 @@ export class Gate {
     if (operation.id !== "ops.undo" ? operation.id !== act.op : !act.undoes) return false;
     await this.#openRules(act.do);
     const effective = operation === undo ? undo : this.named(act.op);
-    if (!this.may(caller, effective, input, act.do).yes || (operation !== effective && !this.may(caller, operation, input).yes)) throw new Refusal("not-allowed", "this answer is private");
+    if (!this.may(caller, effective, input, act.do, true).yes || (operation !== effective && !this.may(caller, operation, input, undefined, true).yes)) throw new Refusal("not-allowed", "this answer is private");
     if (this.#guards.length) for (const change of act.do) {
       const of = this.#find(change.in);
       if (!of || !this.sees(caller.by, of, change.id)) throw new Refusal("not-allowed", "this answer is private");
