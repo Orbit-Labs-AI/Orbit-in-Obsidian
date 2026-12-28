@@ -1,13 +1,14 @@
-import { Component, Notice } from "obsidian";
 import { Transaction, type TransactionSpec } from "@codemirror/state";
 import type { EditorView, ViewUpdate } from "@codemirror/view";
+import type { Life } from "../life.ts";
 import { byOrbit, flattenOneLine } from "./core.ts";
 import type { Writing, Writings } from "./drafts.ts";
 import { noteOf, OrbitField, type Inner } from "./field.ts";
-import { frameBarParent, resolveFrame, syncFrameError } from "./frame.ts";
+import { frameBarParent, resolveFrame, setAccessibleLabel, syncFrameError } from "./frame.ts";
+import { Component, Notice } from "./internals.ts";
 import { addPicks, dropPicks, picksOf } from "./picks.ts";
 import {
-  defaultFieldClock,
+  fieldLife,
   type ActionButton,
   type BannerHost,
   type ButtonHost,
@@ -66,22 +67,27 @@ export function errorWords(error: unknown): string {
 }
 
 function randomKey(): string {
-  return globalThis.crypto.randomUUID();
+  return crypto.randomUUID();
 }
 
 export function joinColon(prefix: string, detail: string, language: FieldLanguage): string {
   return language === "zh" ? `${prefix}${detail}` : `${prefix} ${detail}`;
 }
 
-function createButton(parent: HTMLElement, action: ActionButton, host?: ButtonHost): HTMLButtonElement {
+function createButton(
+  parent: HTMLElement,
+  action: ActionButton,
+  life: Life,
+  host?: ButtonHost,
+): HTMLButtonElement {
   if (host) return host.create(parent, action);
   const button = parent.ownerDocument.createElement("button");
   button.type = "button";
   button.textContent = action.label;
   if (action.primary) button.classList.add("mod-cta");
-  if (action.ariaLabel) button.setAttribute("aria-label", action.ariaLabel);
+  if (!action.label && action.ariaLabel) setAccessibleLabel(button, action.ariaLabel, button);
   if (action.disabled) button.disabled = true;
-  button.addEventListener("click", action.onClick);
+  life.on(button, "click", action.onClick);
   parent.appendChild(button);
   return button;
 }
@@ -93,6 +99,7 @@ export abstract class Writer extends Component {
   protected readonly writing: Writing;
   protected readonly note: () => string;
   protected readonly clock: FieldClock;
+  protected readonly life: Life;
   protected abstract readonly action: string;
   readonly ready: Promise<void>;
   protected gone = false;
@@ -108,12 +115,14 @@ export abstract class Writer extends Component {
     this.host = host;
     this.options = options;
     this.shared = shared;
-    this.clock = shared.clock ?? defaultFieldClock;
+    this.clock = shared.clock ?? shared.writings.clock;
+    this.life = fieldLife(null, this.clock);
     this.note = noteOf(host.app, options.note);
     const { writing, first, leave } = shared.writings.take(options.draft);
     this.writing = writing;
     this.#first = first;
     this.#goodbye = leave;
+    this.register(() => this.life.end());
     this.register(writing.watch(() => this.refresh()));
     this.ready = Promise.resolve().then(() => this.#start());
   }
@@ -240,6 +249,7 @@ export abstract class Writer extends Component {
       {
         triggers: this.shared.triggers,
         sends: this.action === "send",
+        clock: this.clock,
         onUpdate: (typed, update) => this.#mirror(typed, update),
       },
     );
@@ -262,6 +272,7 @@ export abstract class Writer extends Component {
 
   protected goodbye(): void {
     this.gone = true;
+    this.life.end();
     void this.#goodbye();
   }
 
@@ -274,12 +285,12 @@ export abstract class Writer extends Component {
   }
 
   protected async runSettle(work: () => Promise<SettleResult>): Promise<SettleResult> {
-    let timer: unknown = undefined;
+    let cancel: (() => void) | undefined;
     const timeout = new Promise<SettleResult>(resolve => {
-      timer = this.clock.setTimeout(() => {
-        timer = undefined;
+      cancel = this.clock.after(SETTLE_TIMEOUT_MS, () => {
+        cancel = undefined;
         resolve(this.unsettledResult());
-      }, SETTLE_TIMEOUT_MS);
+      });
     });
     try {
       return await Promise.race([
@@ -287,7 +298,7 @@ export abstract class Writer extends Component {
         timeout,
       ]);
     } finally {
-      if (timer !== undefined) this.clock.clearTimeout(timer);
+      cancel?.();
     }
   }
 
@@ -530,12 +541,13 @@ export abstract class Writer extends Component {
     const mine = writing.read();
     const composing = [...writing.views].find(view => view.composing);
     if (composing) {
-      composing.contentDOM.addEventListener(
+      this.life.on(
+        composing.contentDOM,
         "compositionend",
         () => {
-          this.clock.setTimeout(() => {
+          this.life.after(0, () => {
             this.changed(theirs);
-          }, 0);
+          });
         },
         { once: true },
       );
@@ -619,6 +631,7 @@ export abstract class Writer extends Component {
     bar.setAttribute("role", "status");
     hostParent.appendChild(bar);
     const renderPreview = this.shared.render ?? draw;
+    let barLife = this.life.child();
     let said = "";
     return spec => {
       const normalized = spec && spec.message ? spec : null;
@@ -629,6 +642,8 @@ export abstract class Writer extends Component {
         : "";
       if (signature === said) return;
       said = signature;
+      barLife.end();
+      barLife = this.life.child();
       syncFrameError(this.#activeTextbox(), this.fieldFrame, normalized?.tone === "error");
       if (this.fieldFrame?.onStatus?.(normalized) === true) {
         bar.replaceChildren();
@@ -648,7 +663,7 @@ export abstract class Writer extends Component {
         const span = doc.createElement("span");
         span.textContent = normalized.message;
         bar.appendChild(span);
-        for (const action of actions) createButton(bar, action, this.shared.button);
+        for (const action of actions) createButton(bar, action, barLife, this.shared.button);
       }
       if (theirs) {
         const preview = doc.createElement("div");

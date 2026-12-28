@@ -1,13 +1,9 @@
-import {
-  EditorSuggest,
-  Platform,
-  prepareFuzzySearch,
-  setIcon,
-  type App,
-  type Editor,
-  type EditorPosition,
-  type EditorSuggestTriggerInfo,
-  type Modifier,
+import type {
+  App,
+  Editor,
+  EditorPosition,
+  EditorSuggestTriggerInfo,
+  Modifier,
 } from "obsidian";
 import { isolateHistory } from "@codemirror/commands";
 import { syntaxTree } from "@codemirror/language";
@@ -21,7 +17,18 @@ import {
   prependScopeHandler,
 } from "./commands.ts";
 import { isComposingKey } from "./core.ts";
-import type { EditorCommand, InternalApp, SuggestList } from "./internals.ts";
+import { setAccessibleLabel } from "./frame.ts";
+import {
+  EditorSuggest,
+  Platform,
+  prepareFuzzySearch,
+  setIcon,
+  type EditorCommand,
+  type InternalApp,
+  type SuggestList,
+} from "./internals.ts";
+import { fieldLife } from "./ports.ts";
+import type { Life } from "../life.ts";
 import { addPicks, picksOf } from "./picks.ts";
 import type { Asking, Picked, Shape, Trigger } from "./types.ts";
 import { detectLanguage, FIELD_WORDS, say } from "./words.ts";
@@ -171,7 +178,8 @@ export function choose(
 export class Triggers extends EditorSuggest<Row> {
   readonly all = new Set<Trigger>();
   #asked = new AbortController();
-  #detachField: (() => void) | undefined;
+  #openLife: Life | undefined;
+  #wayLife: Life | undefined;
   #open: Open | null = null;
   #inside: (Pick<Open, "trigger" | "view" | "from"> & { readonly items: readonly unknown[] }) | null = null;
   #way: HTMLElement | null = null;
@@ -205,13 +213,17 @@ export class Triggers extends EditorSuggest<Row> {
   }
 
   #abortAsked(): void {
-    this.#detachField?.();
-    this.#detachField = undefined;
+    this.#openLife?.end();
+    this.#openLife = undefined;
     this.#asked.abort();
   }
 
   override close(): void {
     this.#abortAsked();
+    this.#wayLife?.end();
+    this.#wayLife = undefined;
+    this.#way?.remove();
+    this.#way = null;
     this.#open = null;
     this.#inside = null;
     super.close();
@@ -226,10 +238,12 @@ export class Triggers extends EditorSuggest<Row> {
 
   #wayEl(doc: Document): HTMLElement {
     if (!this.#way || this.#way.ownerDocument !== doc) {
+      this.#wayLife?.end();
       this.#way?.remove();
       const way = doc.createElement("div");
       way.className = "orbit-suggest-way";
-      way.addEventListener("click", () => {
+      this.#wayLife = fieldLife(way);
+      this.#wayLife.on(way, "click", () => {
         this.#back();
       });
       this.#way = way;
@@ -303,12 +317,11 @@ export class Triggers extends EditorSuggest<Row> {
       if (place.signal?.aborted) return null;
       const asked = new AbortController();
       this.#asked = asked;
+      this.#openLife = fieldLife(view.dom);
       if (place.signal) {
-        const onFieldAbort = (): void => {
+        this.#openLife.on(place.signal, "abort", () => {
           this.close();
-        };
-        place.signal.addEventListener("abort", onFieldAbort, { once: true });
-        this.#detachField = () => place.signal?.removeEventListener("abort", onFieldAbort);
+        }, { once: true });
       }
       const asking: Asking = { query, ...at, inside, signal: asked.signal };
       const found = trigger.find(asking);
@@ -349,11 +362,16 @@ export class Triggers extends EditorSuggest<Row> {
     const button = (label: string, icon: string | null, run: () => void): void => {
       const made = el.createEl("button", {
         cls: `orbit-suggest-button${icon ? " clickable-icon" : ""}`,
-        attr: { "aria-label": label, tabindex: "-1" },
+        attr: { tabindex: "-1" },
       });
-      if (icon) setIcon(made, icon);
-      else made.setText(label);
-      made.addEventListener("click", event => {
+      if (icon) {
+        setIcon(made, icon);
+        setAccessibleLabel(made, label, made);
+      } else {
+        made.setText(label);
+      }
+      this.#openLife ??= fieldLife(el);
+      this.#openLife.on(made, "click", event => {
         event.stopPropagation();
         run();
       });

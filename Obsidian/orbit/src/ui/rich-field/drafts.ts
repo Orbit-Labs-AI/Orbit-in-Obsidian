@@ -1,6 +1,6 @@
 import type { EditorView } from "@codemirror/view";
 import { picksOf } from "./picks.ts";
-import { defaultFieldClock, type DraftStore, type FieldClock } from "./ports.ts";
+import type { DraftStore, FieldClock } from "./ports.ts";
 import type { Base, Draft, DraftKey, Picked, SendingQuestion } from "./types.ts";
 
 const PAUSE_MS = 250;
@@ -57,7 +57,7 @@ export class Writing {
 
   #due = false;
   #writingLoop: Promise<void> | undefined;
-  #pauseHandle: unknown = undefined;
+  #pauseCancel: (() => void) | undefined;
   #pauseWake: (() => void) | undefined;
   #queue: Promise<void> = Promise.resolve();
   #forgetGen = 0;
@@ -68,7 +68,7 @@ export class Writing {
   #join: ((found: Draft) => void) | undefined;
   readonly #withdrawnKeys = new Set<string>();
 
-  constructor(store: DraftStore, key: DraftKey, clock: FieldClock = defaultFieldClock) {
+  constructor(store: DraftStore, key: DraftKey, clock: FieldClock) {
     this.#store = store;
     this.key = key;
     this.#clock = clock;
@@ -189,10 +189,9 @@ export class Writing {
   }
 
   #cancelPause(): void {
-    if (this.#pauseHandle !== undefined) {
-      this.#clock.clearTimeout(this.#pauseHandle);
-      this.#pauseHandle = undefined;
-    }
+    const cancel = this.#pauseCancel;
+    this.#pauseCancel = undefined;
+    cancel?.();
     const wake = this.#pauseWake;
     this.#pauseWake = undefined;
     wake?.();
@@ -211,11 +210,11 @@ export class Writing {
         if (!this.mine && !this.#due) break;
         await new Promise<void>(resolve => {
           this.#pauseWake = resolve;
-          this.#pauseHandle = this.#clock.setTimeout(() => {
-            this.#pauseHandle = undefined;
+          this.#pauseCancel = this.#clock.after(PAUSE_MS, () => {
+            this.#pauseCancel = undefined;
             this.#pauseWake = undefined;
             resolve();
-          }, PAUSE_MS);
+          });
         });
       }
     } finally {
@@ -331,12 +330,12 @@ export class Writing {
 
 export class Writings {
   readonly store: DraftStore;
-  readonly #clock: FieldClock;
+  readonly clock: FieldClock;
   readonly #open = new Map<string, { writing: Writing; users: number }>();
 
-  constructor(store: DraftStore, clock: FieldClock = defaultFieldClock) {
+  constructor(store: DraftStore, clock: FieldClock) {
     this.store = store;
-    this.#clock = clock;
+    this.clock = clock;
   }
 
   async flush(): Promise<void> {
@@ -352,7 +351,7 @@ export class Writings {
 
   take(key: DraftKey): { readonly writing: Writing; readonly first: boolean; readonly leave: () => Promise<void> } {
     const name = JSON.stringify(key);
-    const known = this.#open.get(name) ?? { writing: new Writing(this.store, key, this.#clock), users: 0 };
+    const known = this.#open.get(name) ?? { writing: new Writing(this.store, key, this.clock), users: 0 };
     const first = known.users === 0;
     this.#open.set(name, known);
     known.users++;
@@ -369,7 +368,7 @@ export class Writings {
     return { writing: known.writing, first, leave };
   }
 
-  async tidy(now = this.#clock.now()): Promise<void> {
+  async tidy(now = this.clock.now()): Promise<void> {
     const cutoff = now - RETENTION_DAYS * DAY_MS;
     for (const { key, at } of await this.store.list()) {
       if (this.#open.has(JSON.stringify(key))) continue;

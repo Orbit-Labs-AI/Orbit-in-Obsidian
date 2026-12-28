@@ -5,7 +5,7 @@ import { installObsidianStub } from "./obsidian-stub.ts";
 installObsidianStub();
 
 const { Writing, Writings } = await import("../../../src/ui/rich-field/drafts.ts");
-import { standInMergeThree } from "./test-standins.ts";
+import { standInMergeThree, systemClock } from "./test-standins.ts";
 const { Writer } = await import("../../../src/ui/rich-field/writer.ts");
 import type { DraftStore } from "../../../src/ui/rich-field/ports.ts";
 import type { Base, Draft, DraftKey, Sent, WritingOptions } from "../../../src/ui/rich-field/types.ts";
@@ -134,7 +134,7 @@ test("standInMergeThree handles identity edits, disjoint edits, and returns null
 test("Writing serializes saves so a slow put never resurrects a forgotten draft and settled increments monotonically", async () => {
   const { store, map } = makeMemoryStore({ putDelayMs: 25 });
   const key: DraftKey = ["task", "ser-1", "title"];
-  const writing = new Writing(store, key);
+  const writing = new Writing(store, key, systemClock);
   assert.equal(writing.settled, 0);
 
   writing.text = "should be deleted";
@@ -150,7 +150,7 @@ test("Writing serializes saves so a slow put never resurrects a forgotten draft 
 
 test("B2.7: closing a dialog with unresolved conflict or failed save never auto-sends behind the user's back", async () => {
   const { store, map } = makeMemoryStore();
-  const writings = new Writings(store);
+  const writings = new Writings(store, systemClock);
   const shared: Shared = { triggers: [], writings, notify: () => {} };
   const calls: string[] = [];
   const key: DraftKey = ["task", "b27", "description"];
@@ -206,7 +206,7 @@ test("B2.7: closing a dialog with unresolved conflict or failed save never auto-
 
 test("B2.8: Escape on a line title while save is in flight does not wipe the draft or close the box", async () => {
   const { store, map } = makeMemoryStore();
-  const writings = new Writings(store);
+  const writings = new Writings(store, systemClock);
   const shared: Shared = { triggers: [], writings, notify: () => {} };
   const key: DraftKey = ["task", "b28", "title"];
   let finishSend!: (res: Sent) => void;
@@ -244,7 +244,7 @@ test("B2.8: Escape on a line title while save is in flight does not wipe the dra
 
 test("B2.3: two text boxes sharing one draft key close and sync base when either saves, while untouched open box stays open", async () => {
   const { store } = makeMemoryStore();
-  const writings = new Writings(store);
+  const writings = new Writings(store, systemClock);
   const shared: Shared = { triggers: [], writings, notify: () => {} };
   const key: DraftKey = ["task", "b23", "title"];
   const base: Base = { text: "Original Title", revision: "1" };
@@ -288,7 +288,7 @@ test("B2.3: two text boxes sharing one draft key close and sync base when either
 
 test("blocker 1: finishing a save forgets only the sent text and keeps newer text as a draft on the new base", async () => {
   const { store, map } = makeMemoryStore();
-  const writings = new Writings(store);
+  const writings = new Writings(store, systemClock);
   const shared: Shared = { triggers: [], writings, notify: () => {} };
   const key: DraftKey = ["task", "b1-keep", "desc"];
   let finishSend!: (res: Sent) => void;

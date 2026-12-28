@@ -1,8 +1,8 @@
-import { Component, Keymap, type App } from "obsidian";
+import type { App } from "obsidian";
 import { parse } from "../../shared/markdown/parser.ts";
 import { inDialog } from "./core.ts";
 import { noteOf } from "./field.ts";
-import type { InternalApp } from "./internals.ts";
+import { Component, Keymap, type InternalApp } from "./internals.ts";
 import {
   flattenLineBlocks,
   joinBreaks,
@@ -186,7 +186,7 @@ export async function draw(
     const blocks = Array.from(next.children).slice(1) as HTMLElement[];
     if (before.length === blocks.length) {
       blocks.forEach((block, at) => {
-        if (before[at] !== 1) block.style.setProperty("--gap", String(before[at]));
+        if (before[at] !== 1) block.style.setProperty("--orbit-field-gap", String(before[at]));
       });
     }
   }

@@ -98,6 +98,7 @@ class SimpleEl {
   }
 
   addEventListener(): void {}
+  removeEventListener(): void {}
 
   closest(selector: string): SimpleEl | null {
     const cls = selector.startsWith(".") ? selector.slice(1) : "";
@@ -165,15 +166,19 @@ test("resolveFrame discovers enclosing ui/field Field DOM structure and bindFram
   assert.equal(textbox.getAttribute("aria-errormessage"), null);
 });
 
-test("bindFrameControl falls back to aria-label and aria-description when standalone without FieldFrame", () => {
+test("bindFrameControl uses aria-labelledby with an unseen label and never aria-label when standalone", () => {
   const standalone = new SimpleEl("div");
   assert.equal(resolveFrame(standalone as unknown as HTMLElement), undefined);
 
-  const textbox = new SimpleEl("div");
-  bindFrameControl(textbox as unknown as HTMLElement, "Comment", true, "Tab indents.", undefined);
+  const textbox = standalone.appendChild(new SimpleEl("div"));
+  bindFrameControl(textbox as unknown as HTMLElement, "Comment", true, "Tab indents.", undefined, standalone as unknown as HTMLElement);
   assert.equal(textbox.getAttribute("id"), null);
-  assert.equal(textbox.getAttribute("aria-label"), "Comment");
-  assert.equal(textbox.getAttribute("aria-labelledby"), null);
+  assert.equal(textbox.getAttribute("aria-label"), null);
+  const labelId = textbox.getAttribute("aria-labelledby");
+  assert.ok(labelId);
+  const hiddenLabel = standalone.children.find(child => child.getAttribute("id") === labelId);
+  assert.equal(hiddenLabel?.textContent, "Comment");
+  assert.equal(hiddenLabel?.getAttribute("data-unseen"), "");
   assert.equal(textbox.getAttribute("aria-multiline"), "true");
   assert.equal(textbox.getAttribute("aria-description"), "Tab indents.");
   assert.equal(frameBarParent(standalone as unknown as HTMLElement, undefined), standalone);

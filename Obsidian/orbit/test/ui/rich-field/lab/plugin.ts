@@ -367,7 +367,13 @@ export default class RichFieldLab extends Plugin {
     this.registerEditorExtension([picked, unders]);
     this.shared = {
       triggers: this.triggers.all,
-      writings: new Writings(createLabDraftStore(this.app)),
+      writings: new Writings(createLabDraftStore(this.app), {
+        now: () => Date.now(),
+        after(ms, run) {
+          const h = setTimeout(run, ms);
+          return () => clearTimeout(h);
+        },
+      }),
       merge: standInMergeThree,
     };
     void this.shared.writings.tidy();
@@ -541,7 +547,7 @@ export default class RichFieldLab extends Plugin {
       dialog.titleEl.setText(title);
       if (width) dialog.modalEl.style.width = width;
       if (height) dialog.modalEl.style.height = height;
-      dialog.contentEl.addClass("orbit-dialog-body");
+      dialog.contentEl.addClass("orbit-lab-body");
       if (!bare) dialog.contentEl.createEl("input", { type: "text", cls: "before" });
       made = build(dialog.contentEl, component);
       if (!bare) dialog.contentEl.createEl("button", { text: "After", cls: "after" });

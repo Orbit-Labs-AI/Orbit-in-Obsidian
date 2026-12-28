@@ -1,6 +1,7 @@
-import { Component } from "obsidian";
 import { isComposingKey } from "./core.ts";
 import type { OrbitField } from "./field.ts";
+import { setAccessibleLabel } from "./frame.ts";
+import { Component } from "./internals.ts";
 import { draw, handleCheckboxTick, lively, sourceAt } from "./show.ts";
 import type { Base, FieldHost, Picked, SettleResult, Text, TextOptions, Tick, Ticked } from "./types.ts";
 import { FIELD_WORDS, say } from "./words.ts";
@@ -67,6 +68,7 @@ export class OrbitText extends Writer implements Text {
   #drawn: Component | undefined;
   #openedAt = 0;
   #tickError: string | undefined;
+  #stopFocusOut: (() => void) | undefined;
 
   constructor(host: FieldHost, parent: HTMLElement, options: TextOptions, shared: Shared) {
     super(host, options, shared);
@@ -81,7 +83,8 @@ export class OrbitText extends Writer implements Text {
     this.el.setAttribute("data-shape", shape);
     this.el.setAttribute("tabindex", "0");
     this.el.setAttribute("role", "group");
-    this.el.setAttribute("aria-label", options.label);
+    if (this.fieldFrame?.ids?.label) this.el.setAttribute("aria-labelledby", this.fieldFrame.ids.label);
+    else setAccessibleLabel(this.el, options.label, this.el);
     this.el.setAttribute("aria-description", say(FIELD_WORDS.enterToEdit, this.language));
     parent.appendChild(this.el);
 
@@ -261,7 +264,8 @@ export class OrbitText extends Writer implements Text {
     this.el.prepend(field.el);
     this.#rest.style.display = "none";
     this.el.classList.add("is-edited");
-    this.el.addEventListener("focusout", this.#left);
+    this.#stopFocusOut?.();
+    this.#stopFocusOut = this.life.on(this.el, "focusout", this.#left);
     return field;
   }
 
@@ -302,7 +306,8 @@ export class OrbitText extends Writer implements Text {
     await this.#draw();
     if (!field || field !== this.field || this.writing.mine) return;
     const editSnap = captureScroll(field.view.scrollDOM ?? null, this.el);
-    this.el.removeEventListener("focusout", this.#left);
+    this.#stopFocusOut?.();
+    this.#stopFocusOut = undefined;
     const had = this.el.contains(this.el.ownerDocument.activeElement);
     this.shut(field);
     this.field = null;
@@ -406,7 +411,8 @@ export class OrbitText extends Writer implements Text {
 
   override onunload(): void {
     const { field, writing } = this;
-    this.el.removeEventListener("focusout", this.#left);
+    this.#stopFocusOut?.();
+    this.#stopFocusOut = undefined;
     if (field) {
       if (
         writing.mine

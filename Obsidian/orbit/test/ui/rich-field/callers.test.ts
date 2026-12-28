@@ -233,7 +233,7 @@ test("createFields builds a coherent Fields door for comment box, title, descrip
   };
   const shared: Shared = {
     triggers: [],
-    writings: new Writings(store),
+    writings: new Writings(store, { now: () => Date.now(), after: (ms, run) => { const h = setTimeout(run, ms); return () => clearTimeout(h); } }),
   };
   const fields = createFields(shared);
   assert.equal(typeof fields.field, "function");

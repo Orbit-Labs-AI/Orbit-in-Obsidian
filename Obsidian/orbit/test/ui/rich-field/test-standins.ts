@@ -37,14 +37,12 @@ export class FakeClock implements FieldClock {
     return this.#timers.size;
   }
 
-  setTimeout(fn: () => void, ms: number): unknown {
+  after(ms: number, fn: () => void): () => void {
     const id = this.#nextId++;
     this.#timers.set(id, { at: this.#now + Math.max(0, ms), fn });
-    return id;
-  }
-
-  clearTimeout(handle: unknown): void {
-    this.#timers.delete(handle as number);
+    return () => {
+      this.#timers.delete(id);
+    };
   }
 
   async flushMicrotasks(turns = 24): Promise<void> {
@@ -73,6 +71,14 @@ export class FakeClock implements FieldClock {
     await this.flushMicrotasks();
   }
 }
+
+export const systemClock: FieldClock = {
+  now: () => Date.now(),
+  after(ms, run) {
+    const handle = setTimeout(run, ms);
+    return () => clearTimeout(handle);
+  },
+};
 
 export class MemoryDraftStore implements DraftStore {
   readonly data = new Map<string, Draft>();

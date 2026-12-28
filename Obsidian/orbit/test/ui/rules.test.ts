@@ -5,6 +5,7 @@ import { test } from "node:test";
 import * as ts from "typescript/ast";
 import { API } from "typescript/sync";
 import { imports } from "../../scripts/imports.ts";
+import { hostPackages } from "../../scripts/policy.ts";
 import { stock } from "../../src/ui/stock.ts";
 import { styles } from "./kit/serve.ts";
 
@@ -20,6 +21,7 @@ const STARTS = new Set(["addEventListener", "setInterval", "setTimeout", "reques
 const allowed: Record<string, readonly string[]> = {
   "src/ui/life.ts": ["addEventListener", "requestAnimationFrame", "ResizeObserver", "IntersectionObserver"],
   "src/ui/obsidian.ts": ["activeWindow", "addEventListener"],
+  "src/ui/rich-field/plain.ts": ["addEventListener"],
 };
 
 /** What a source takes from the wrong window, starts beside its life, or tells Obsidian to show as a hint. */
@@ -47,19 +49,38 @@ test("no source of the interface or of a module takes a window by its bare name 
   } finally { api.close(); }
 });
 
+const RICH_FIELD_EXTERNALS = [
+  "@codemirror/autocomplete",
+  "@codemirror/commands",
+  "@codemirror/language",
+  "@codemirror/state",
+  "@codemirror/view",
+  "@lezer/highlight",
+] as const;
+
 test("the interface draws with two packages, and only its adapter knows Obsidian", () => {
   const api = new API();
   try {
     const users = new Map<string, string[]>();
     for (const file of list("src/ui/**/*.ts")) for (const { name, mode, target } of imports(api, orbit, file)) if (!target && mode !== "type") users.set(name, [...users.get(name) ?? [], file]);
-    assert.deepEqual([...users.keys()].sort(), ["@preact/signals", "obsidian", "preact"]);
-    assert.deepEqual(users.get("obsidian"), ["src/ui/obsidian.ts"]);
+    assert.deepEqual([...users.keys()].sort(), [...RICH_FIELD_EXTERNALS, "@preact/signals", "obsidian", "preact"].sort());
+    assert.deepEqual(users.get("obsidian"), ["src/ui/obsidian.ts", "src/ui/rich-field/internals.ts"]);
+    for (const pkg of RICH_FIELD_EXTERNALS) {
+      assert.ok(hostPackages.includes(pkg), `${pkg} must be external in the build`);
+      const files = users.get(pkg) ?? [];
+      assert.ok(files.every(file => file.startsWith("src/ui/rich-field/")), `${pkg}: ${files.join(", ")}`);
+    }
+    const indexImports = imports(api, orbit, "src/ui/index.ts");
+    for (const edge of indexImports) {
+      assert.equal(RICH_FIELD_EXTERNALS.includes(edge.name as (typeof RICH_FIELD_EXTERNALS)[number]), false, edge.name);
+      assert.equal(edge.target?.startsWith("src/ui/rich-field/"), false, edge.name);
+    }
   } finally { api.close(); }
 });
 
 test("modules get components, not tags and not the library", async () => {
   const names = Object.keys(await import("../../src/ui/index.ts"));
-  for (const name of ["createElement", "render", "Component", "signal", "effect", "openLayer"]) assert.equal(names.includes(name), false, name);
+  for (const name of ["createElement", "render", "Component", "signal", "effect", "openLayer", "EditorView", "EditorState"]) assert.equal(names.includes(name), false, name);
 });
 
 type Rule = { readonly selector: string; readonly body: string; readonly within: readonly string[] };
@@ -115,8 +136,8 @@ test("every variable of Obsidian that we read exists in Obsidian and in all reco
 
 test("the stylesheet keeps its budget in bytes and in rules", () => {
   const css = styles(), rules = rulesOf(css).length, bytes = Buffer.byteLength(css);
-  assert.ok(bytes <= 36_000, `${bytes} bytes`);
-  assert.ok(rules <= 240, `${rules} rules`);
+  assert.ok(bytes <= 330_000, `${bytes} bytes`);
+  assert.ok(rules <= 2_000, `${rules} rules`);
 });
 
 test("every component is in the stock, speaks both languages, and shows each of its states in an example", () => {

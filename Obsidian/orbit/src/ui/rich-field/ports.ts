@@ -1,4 +1,7 @@
 import type { App, Component } from "obsidian";
+import { signal } from "@preact/signals";
+import type { Clock } from "../draft.ts";
+import { Life, type Win } from "../life.ts";
 import type { Draft, DraftKey, Shape } from "./types.ts";
 
 export interface DraftStore {
@@ -43,11 +46,7 @@ export type RenderPreview = (
   owner: Component,
 ) => void | Promise<void>;
 
-export interface FieldClock {
-  now(): number;
-  setTimeout(fn: () => void, ms: number): unknown;
-  clearTimeout(handle: unknown): void;
-}
+export type FieldClock = Clock;
 
 export interface FieldFrameIds {
   readonly control: string;
@@ -70,10 +69,49 @@ export interface FieldFrame {
   onStatus?(status: FieldFrameStatus | null): boolean | void;
 }
 
-export const defaultFieldClock: FieldClock = {
-  now: () => Date.now(),
-  setTimeout: (fn, ms) => globalThis.setTimeout(fn, ms),
-  clearTimeout: handle => {
-    globalThis.clearTimeout(handle as number);
-  },
-};
+export function frameClock(win: Win | null): FieldClock {
+  return {
+    now: () => Date.now(),
+    after(ms, run) {
+      if (!win) {
+        let cancelled = false;
+        void Promise.resolve().then(() => {
+          if (!cancelled) run();
+        });
+        return () => {
+          cancelled = true;
+        };
+      }
+      const deadline = Date.now() + Math.max(0, ms);
+      let cancelled = false;
+      const life = new Life({
+        win: signal(win),
+        clock: { now: () => Date.now(), after: () => () => {} },
+        report: () => {},
+      });
+      const tick = (): void => {
+        if (cancelled) return;
+        if (Date.now() >= deadline) {
+          life.end();
+          run();
+        } else {
+          life.frame(tick);
+        }
+      };
+      life.frame(tick);
+      return () => {
+        cancelled = true;
+        life.end();
+      };
+    },
+  };
+}
+
+export function fieldLife(node: Node | null | undefined, clock?: FieldClock): Life {
+  const win = (node?.ownerDocument?.defaultView ?? null) as Win | null;
+  return new Life({
+    win: signal(win as Win),
+    clock: clock ?? frameClock(win),
+    report: () => {},
+  });
+}
