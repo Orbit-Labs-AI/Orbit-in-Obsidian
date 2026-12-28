@@ -304,7 +304,7 @@ async function plugin(t: TestContext, adapter?: ReturnType<typeof obsidian>) {
     iterateAllLeaves() {},
     containerEl: { ownerDocument: { defaultView: window } },
   };
-  const app = { appId: "vault", viewRegistry: { viewByType: {} }, commands: { commands: {} }, hotkeyManager: { customKeys: {}, defaultKeys: {} }, workspace, vault: { on() {}, offref() {}, getAllLoadedFiles() { return []; }, adapter: adapter ?? { stat() { asked.resolve(); return never; } } } };
+  const app = { appId: "vault", viewRegistry: { viewByType: {} }, commands: { commands: {} }, hotkeyManager: { customKeys: {}, defaultKeys: {} }, workspace, vault: { configDir: ".obsidian", getName() { return "Vault"; }, on() {}, offref() {}, getAllLoadedFiles() { return []; }, adapter: adapter ?? { stat() { asked.resolve(); return never; } } } };
   const orbit = new (OrbitPlugin as unknown as new (app: unknown) => { onload(): Promise<void>; close(): Promise<void>; ready?: Promise<void>; running?: { orbit: Orbit } })(app);
   const quit = async () => {
     const tasks: Promise<void>[] = [];
