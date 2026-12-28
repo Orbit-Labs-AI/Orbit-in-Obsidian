@@ -39,7 +39,7 @@ export function watchRefs(gitDir: string, commonDir: string, storage: string, si
   return close;
 }
 
-export async function ignored(git: GitProcess, paths: readonly string[], options: { signal?: AbortSignal; noIndex?: boolean } = {}) {
+export async function ignored(git: GitProcess, paths: readonly string[], options: { signal?: AbortSignal; noIndex?: boolean } = {}): Promise<string[]> {
   git.check(options.signal);
   if (!paths.length) return [];
   const blocked = new Set<string>(), folders = new Set<string>();
@@ -49,7 +49,10 @@ export async function ignored(git: GitProcess, paths: readonly string[], options
       const dir = parts.slice(0, i).join("/");
       if (!folders.has(dir)) {
         git.check(options.signal);
-        try { if ((await lstat(join(git.root, dir))).isSymbolicLink()) blocked.add(dir); }
+        try {
+          const folder = join(git.root, dir);
+          if ((await lstat(folder)).isSymbolicLink() || await lstat(join(folder, ".git"))) blocked.add(dir);
+        }
         catch (error) {
           if ((error as NodeJS.ErrnoException).code !== "ENOENT") throw new GitError("failed");
         }
@@ -61,8 +64,20 @@ export async function ignored(git: GitProcess, paths: readonly string[], options
   const check = paths.filter(path => !blocked.has(path));
   if (check.length) {
     const input = check.map(path => "./" + path + "\0").join("");
-    const fields = (await git.read(["check-ignore", ...(options.noIndex ? ["--no-index"] : []), "--verbose", "--non-matching", "-z", "--stdin"],
-      { signal: options.signal, input, ok: [0, 1] })).toString().split("\0");
+    let output;
+    try { output = await git.read(["check-ignore", ...(options.noIndex ? ["--no-index"] : []), "--verbose", "--non-matching", "-z", "--stdin"],
+      { signal: options.signal, input, ok: [0, 1] }); }
+    catch (error) {
+      if (!(error instanceof GitError && error.kind === "submodule")) throw error;
+      const index = await git.text(["ls-files", "--stage", "-z"], { signal: options.signal });
+      const links = index.split("\0").filter(row => row.startsWith("160000 ")).map(row => row.slice(row.indexOf("\t") + 1) + "/");
+      const rest = check.filter(path => !links.some(link => path.startsWith(link)));
+      if (rest.length === check.length) throw error;
+      const keep = new Set(rest);
+      const skipped = new Set(await ignored(git, rest, options));
+      return paths.filter(path => !keep.has(path) || skipped.has(path));
+    }
+    const fields = output.toString().split("\0");
     if (fields.length !== check.length * 4 + 1) throw new GitError("failed");
     check.forEach((path, index) => {
       if (fields[index * 4 + 3] !== "./" + path) throw new GitError("failed");

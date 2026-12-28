@@ -1,33 +1,42 @@
 import { spawn, spawnSync } from "node:child_process";
+import { stat } from "node:fs/promises";
 import { devNull } from "node:os";
 import { setTimeout as delay } from "node:timers/promises";
 
 export type FailureKind =
   | "no-git" | "too-old" | "offline" | "authentication" | "rejected" | "locked" | "hook-refused"
   | "not-repository" | "damaged" | "cancelled" | "disposed" | "output-limit"
+  | "forbidden" | "branch-missing" | "ownership" | "no-space" | "checked-out" | "submodule"
   | "timeout" | "invalid-input" | "unsupported" | "shallow" | "failed";
 
 export class GitError extends Error {
   readonly kind: FailureKind;
-  constructor(kind: FailureKind) {
-    super("Git: " + kind);
+  constructor(kind: FailureKind, detail = "") {
+    super("Git: " + kind + detail);
     this.name = "GitError";
     this.kind = kind;
   }
 }
 
-export function failure(message: string) {
+export function failure(message: string, args: string[] = [], code?: number | null) {
+  const command = args.find(arg => /^(?:fetch|push|rev-parse|log|cat-file|ls-tree|update-ref|check-ignore|worktree|fast-import|init|diff|for-each-ref|merge-base)$/.test(arg));
   const kind =
-    /^fatal: not a git repository/im.test(message) ? "not-repository"
-    : /^fatal: Unable to create '.+\.lock': File exists|cannot lock ref .*\.lock.*File exists|another git process|unable to lock .*\.lock/im.test(message) ? "locked"
+    /^fatal: (?:not a git repository|.* does not appear to be a git repository)/im.test(message) ? "not-repository"
+    : /detected dubious ownership/i.test(message) ? "ownership"
+    : /no space left on device|disk quota exceeded/i.test(message) ? "no-space"
+    : /fatal: Pathspec .* is in submodule /i.test(message) ? "submodule"
+    : /^fatal: couldn't find remote ref refs\/heads\//im.test(message) ? "branch-missing"
+    : /^fatal: Unable to create '.+\.lock': File exists|cannot lock ref .*\.lock.*File exists|cannot lock references|another git process|unable to lock .*\.lock/im.test(message) ? "locked"
     : /^(?:fatal|error): (?:unable to|cannot|could not|failed to) (?:unlink|open|l?stat|remove|write|read file|create file) /im.test(message) ? "failed"
     : /hook declined|pre-receive hook|protected branch|GH006|GH013/i.test(message) ? "hook-refused"
-    : /authentication failed|could not read (?:Username|Password)|terminal prompts disabled|permission denied \(publickey|host key verification failed|HTTP (?:401|403)\b/i.test(message) ? "authentication"
+    : /permission to .* denied to|write access .*not granted|not allowed to push|not permitted to push/i.test(message)
+      || (command === "push" && /(?:HTTP |returned error: )403\b/i.test(message)) ? "forbidden"
+    : /invalid credentials|HTTP Basic: Access denied|returned error: 40[13]|repository not found|authentication failed|could not read (?:Username|Password)|terminal prompts disabled|permission denied \(publickey|host key verification failed|HTTP (?:401|403)\b/i.test(message) ? "authentication"
     : /non-fast-forward|fetch first|\[(?:remote )?rejected\]|stale info|cannot lock ref .*is at .*expected/i.test(message) ? "rejected"
-    : /could not resolve (?:host|proxy|hostname)|failed to connect|connection (?:timed out|reset|refused|closed)|network is unreachable|no route to host|HTTP\/2 stream|curl (?:6|7|16|18|28|35|52|55|56|92)\b|HTTP (?:408|429|5\d\d)\b|operation too slow/i.test(message) ? "offline"
+    : /operation timed out|early EOF|SSL_|gnutls|schannel|unexpected disconnect|remote end hung up|could not read from remote repository|returned error: (?:5\d\d|429)|expected flush after ref listing|could not resolve (?:host|proxy|hostname)|failed to connect|connection (?:timed out|reset|refused|closed)|network is unreachable|no route to host|HTTP\/2 stream|curl (?:6|7|16|18|28|35|52|55|56|92)\b|HTTP (?:408|429|5\d\d)\b|operation too slow/i.test(message) ? "offline"
     : /no such ref: HEAD|corrupt|bad (?:object|tree|config|revision|ref)|invalid object|unable to read (?:tree|object)|broken ref|missing (?:blob|tree|commit)|not a valid object/i.test(message) ? "damaged"
     : "failed";
-  return new GitError(kind);
+  return new GitError(kind, code === undefined ? "" : " (" + (command ?? "git") + ", exit " + (code ?? "signal") + ")");
 }
 
 const safeConfig = [
@@ -230,7 +239,8 @@ export class GitProcess {
           if (!groups.size) process.off("exit", endGroups);
         }
         signal.removeEventListener("abort", cancel);
-        if (code === null || !(options.ok ?? [0]).includes(code)) error ??= failure(stderr);
+        if (code === null || !(options.ok ?? [0]).includes(code)) error ??= failure(stderr, args, code);
+        if (error?.kind === "no-git" && !await stat(this.root).then(s => s.isDirectory(), () => false)) error = new GitError("not-repository");
         if (/^warning: ignoring broken ref|^error: (?:inflate|object .* is corrupt)/im.test(stderr)) error ??= new GitError("damaged");
         if (inputFailed) error ??= new GitError("failed");
         this.#release(slots);
@@ -267,6 +277,7 @@ export class GitProcess {
       if (error) throw error;
       this.check(signal);
     } catch (cause) {
+      if (error?.kind === "no-git") await done;
       throw error ?? (cause instanceof GitError ? cause : new GitError("failed"));
     } finally {
       if (!closed) end("cancelled");

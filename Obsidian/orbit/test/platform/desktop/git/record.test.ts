@@ -130,11 +130,13 @@ test("ref updates compare the expected tip, wait for Git locks and never unlink 
   t.after(() => repo.dispose());
   const next = await repo.build(base, [page("a", "b")], meta);
   assert.ok(next);
-  await repo.updateRef("refs/heads/main", next, base);
-  await assert.rejects(repo.updateRef("refs/heads/main", base, base), { kind: "rejected" });
-  const lock = join(root, ".git/refs/heads/main.lock");
+  await assert.rejects(repo.updateRef("refs/heads/main", next, base), { kind: "checked-out" });
+  await repo.updateRef("refs/heads/record", base, null);
+  await repo.updateRef("refs/heads/record", next, base);
+  await assert.rejects(repo.updateRef("refs/heads/record", base, base), { kind: "rejected" });
+  const lock = join(root, ".git/refs/heads/record.lock");
   await writeFile(lock, "owned elsewhere");
-  await assert.rejects(repo.updateRef("refs/heads/main", base, next), { kind: "locked" });
+  await assert.rejects(repo.updateRef("refs/heads/record", base, next), { kind: "locked" });
   assert.equal(await readFile(lock, "utf8"), "owned elsewhere");
-  assert.equal(await repo.head(), next);
+  assert.equal(await repo.head(), base);
 });

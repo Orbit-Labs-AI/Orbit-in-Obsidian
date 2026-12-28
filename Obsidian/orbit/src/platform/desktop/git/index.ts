@@ -159,8 +159,12 @@ class Repository {
   }
 
   async updateRef(ref: string, value: string, expected: string | null, signal?: AbortSignal) {
+    refName(ref);
+    if (ref.startsWith("refs/heads/")) {
+      for await (const worktree of this.worktrees(signal)) if (worktree.branch === ref) throw new GitError("checked-out");
+    }
     const old = expected === null ? "0".repeat(value.length) : oid(expected, this.objectFormat);
-    await this.#git.read(["update-ref", "--no-deref", refName(ref), oid(value, this.objectFormat), old], { signal });
+    await this.#git.read(["update-ref", "--no-deref", ref, oid(value, this.objectFormat), old], { signal });
   }
 
   fetch(remote: string, branch: string, options?: Transfer) {

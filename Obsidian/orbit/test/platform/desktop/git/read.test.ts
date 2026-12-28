@@ -226,3 +226,11 @@ test("names read from Git are independent of the local filesystem's reserved cha
   assert.equal(pathOf("Meeting 10:30.md"), "Meeting 10:30.md");
   assert.throws(() => pathOf("Meeting 10:30.md", true), { kind: "invalid-input" });
 });
+
+test("the vault disappeared, not the Git executable", async t => {
+  const { root, home } = await lab(t);
+  const repo = await openGit(root);
+  t.after(() => repo.dispose());
+  await rename(root, join(home, "away"));
+  await assert.rejects(repo.head(), { kind: "not-repository" });
+});

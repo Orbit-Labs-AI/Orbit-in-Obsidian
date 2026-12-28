@@ -68,9 +68,12 @@ test("paths inside a nested repository count as ignored without failing the batc
   await git("clone", "-q", sub, "Module");
   await git("add", "Module");
   await write("Module/One.md", "nested\n");
+  await git("update-index", "--add", "--cacheinfo", "160000," + await git("rev-parse", "HEAD") + ",Unbuilt");
+  await git("init", "-q", "Nested");
   const repo = await openGit(root);
   t.after(() => repo.dispose());
-  assert.deepEqual(await repo.ignored(["Module/One.md", "ok.md", "skip.md"]), ["Module/One.md", "skip.md"]);
+  const paths = ["Module/One.md", "ok.md", "skip.md", "Unbuilt/a", "Nested/sub/page"];
+  assert.deepEqual(await repo.ignored(paths), paths.filter(p => p !== "ok.md"));
 });
 
 test("a held reftable lock reports locked and leaves the lock file intact", async t => {
@@ -81,9 +84,10 @@ test("a held reftable lock reports locked and leaves the lock file intact", asyn
   t.after(() => repo.dispose());
   const next = await repo.build(base, [{ path: "a.md", bytes: Buffer.from("two\n") }], meta("two"));
   assert.ok(next);
+  await repo.updateRef("refs/heads/record", base, null);
   const lock = join(root, ".git/reftable/tables.list.lock");
   await writeFile(lock, "other-writer");
-  await assert.rejects(repo.updateRef("refs/heads/main", next, base), { kind: "locked" });
+  await assert.rejects(repo.updateRef("refs/heads/record", next, base), { kind: "locked" });
   assert.equal(await readFile(lock, "utf8"), "other-writer");
 });
 
