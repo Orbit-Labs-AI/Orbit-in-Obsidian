@@ -50,7 +50,7 @@ export const reasons = {
   model: { zh: "模型服务出错", en: "The model provider reported an error" },
   steps: { zh: "达到步数上限", en: "It reached the number of steps one run may take" },
   time: { zh: "超过时间上限", en: "It took longer than one run may take" },
-  changed: { zh: "提问之后，Agent 要读的内容有改动，没有发出任何内容", en: "What the agent was to read has changed since the question; nothing was sent" },
+  changed: { zh: "提问之后，条件或 Agent 要读的内容有变化，没有发出任何内容", en: "The terms or what the agent was to read have changed since the question; nothing was sent" },
   cut: { zh: "回答到了长度上限，没有写完", en: "The answer reached its longest length before it was finished" },
   "no-answer": { zh: "Agent 结束了，但没有给出回答", en: "The agent ended without an answer" },
   "not-placed": { zh: "回答没有写入原处", en: "The answer couldn’t be written in its place" },
