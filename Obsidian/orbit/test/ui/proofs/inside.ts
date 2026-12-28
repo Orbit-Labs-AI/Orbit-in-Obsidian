@@ -10,6 +10,29 @@ const openDialog = async (screen: Screen) => { await screen.run(view); await scr
 
 /** What only the real program can show. */
 export const inside: readonly Proof[] = [
+  { name: "an exception while keeping a draft on Save does not leave the dialog permanently busy", async run({ screen }) {
+    const sent = await screen.run(async () => {
+      const titles: string[] = [], rest = () => new Promise(done => setTimeout(done, 80));
+      const press = () => document.querySelector<HTMLButtonElement>(".orbit-dialog-foot button")?.click();
+      orbit.stand("retry", () => null);
+      orbit.taskDialog(orbit.grounds.get("retry")!, orbit.lives.get("retry")!, "task:retry", async ({ title }) => { titles.push(title); });
+      await rest();
+      const { app } = window.orbitProof, save = app.saveLocalStorage;
+      const input = document.querySelector<HTMLInputElement>(".orbit-dialog input")!;
+      input.value = "Retry me";
+      input.dispatchEvent(new Event("input", { bubbles: true }));
+      app.saveLocalStorage = (key, value) => {
+        if (key.endsWith("draft:task:retry")) throw new DOMException("Storage full", "QuotaExceededError");
+        save.call(app, key, value);
+      };
+      try { press(); await rest(); } finally { app.saveLocalStorage = save; }
+      press();
+      await rest();
+      return titles;
+    });
+    assert.deepEqual(sent, ["Retry me"]);
+    assert.ok((await screen.run(() => orbit.errors.splice(0))).every(error => error.includes("Storage full") || error.includes("draft:task:retry")));
+  } },
   { name: "when the storage of the device is really full, the member hears it while he types, the words stay, and they are kept once there is room", async run({ screen }) {
     await openDialog(screen);
     await screen.run(() => {

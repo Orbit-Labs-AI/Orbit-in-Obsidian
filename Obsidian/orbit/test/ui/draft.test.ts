@@ -84,6 +84,21 @@ test("a draft brings back only what was typed; the other fields show what others
   assert.deepEqual([both.values.value.title, both.overtaken.value], ["Mine", ["title"]], "both have changed it: the member has to know");
 });
 
+test("editing a restored field that started empty still needs a choice before overwriting another person's value", async () => {
+  const keep = fakeKeep(), clock = fakeClock();
+  const first = new Draft<{ due: string | null }>("task", { due: null }, keep, clock);
+  first.fields.due.value = "Monday";
+  first.flush();
+  const again = new Draft("task", { due: "Tuesday" }, keep, clock);
+  assert.deepEqual(again.overtaken.value, ["due"]);
+  again.fields.due.value = "Wednesday";
+  const sent: string[] = [];
+  const send = async ({ due }: { due: string }) => { sent.push(due); };
+  assert.deepEqual([await again.save(send), sent], ["overtaken", []]);
+  again.fields.due.insist();
+  assert.deepEqual([await again.save(send), sent], ["stored", ["Wednesday"]]);
+});
+
 test("while a dialog is open, untouched fields follow what others write and typed ones stay", () => {
   const clock = fakeClock(), keep = fakeKeep(), draft = new Draft("task:1", { title: "Old", owner: "Lin" }, keep, clock);
   draft.fields.title.value = "Mine";
