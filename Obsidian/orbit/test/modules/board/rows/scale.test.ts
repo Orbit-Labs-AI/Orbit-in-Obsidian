@@ -25,7 +25,8 @@ test("10,000 things, five levels, two groupings: one edited leaf replaces only i
   assert.equal(first.count, 10_000)
   assert.equal(first.cells.length, 14)
   assert.equal(Math.max(...first.cells.flatMap(cell => cell.rows.map(row => row.level))), 4)
-  const edited = items.with(-1, { ...items.at(-1)!, title: "周报修订" })
+  const edited = items.slice()
+  edited[edited.length - 1] = { ...items.at(-1)!, title: "周报修订" }
   const edit = performance.now()
   const next = boardRows(edited, source, view, first)
   const update = performance.now() - edit

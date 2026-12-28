@@ -5,7 +5,7 @@ import { rankBetween, rankKey } from "../../../../src/modules/board/rows/rank.ts
 test("A drop among tied, neighbouring or extreme dev.23 ranks rewrites no neighbour", () => {
   const values = [-Number.MAX_VALUE, -1, -Number.MIN_VALUE, 0, 0, Number.MIN_VALUE, 1, 1 + Number.EPSILON, Number.MAX_VALUE]
   const keys = values.map((value, index) => rankKey(value, String(index)))
-  assert.deepEqual(keys.toSorted(), keys)
+  assert.deepEqual(keys.slice().sort(), keys)
   for (let i = 0; i <= keys.length; i++) {
     const after = keys[i - 1] ?? null
     const before = keys[i] ?? null

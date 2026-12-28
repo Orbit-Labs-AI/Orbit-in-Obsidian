@@ -21,7 +21,7 @@ const source: BoardSource<Thing> = {
 }
 
 function reference(items: Thing[], waiting: boolean, levels: boolean, descending: boolean, limit: number) {
-  const sorted = items.toSorted((a, b) => (descending ? -1 : 1) * (a.estimate - b.estimate) || (a.id < b.id ? -1 : 1))
+  const sorted = items.slice().sort((a, b) => (descending ? -1 : 1) * (a.estimate - b.estimate) || (a.id < b.id ? -1 : 1))
   const candidates = sorted.filter(t => !waiting || t.waiting)
   const done = candidates.filter(t => t.status === "done")
   const matches = candidates.filter(t => t.status !== "done" || done.indexOf(t) < limit)
@@ -69,7 +69,7 @@ test("Seeded workspaces agree with checking each possible cell and tracing every
       version: 1, group: "project", swimlane: "status", done, levels,
       filters: waiting ? { waiting: [true] } : {}, order: [{ field: "estimate", direction: descending ? "desc" : "asc" }],
     }
-    const result = boardRows(items.toReversed(), source, view)
+    const result = boardRows(items.slice().reverse(), source, view)
     const cells = result.cells.map(cell => ({
       project: cell.group, status: cell.swimlane, count: cell.count, estimate: cell.sums.estimate,
       rows: cell.rows.map(row => [row.id, row.context, row.level, row.path]),

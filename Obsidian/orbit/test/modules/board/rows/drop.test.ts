@@ -72,7 +72,7 @@ test("Concurrent drops between tied siblings land inside the same gap on both de
   })
   assert.notEqual(changed[3]!.rank, changed[4]!.rank)
   assert.deepEqual(records.map(task => task.rank), [1, 2, 2, 3, 4])
-  for (const input of [changed, changed.toReversed()]) {
+  for (const input of [changed, changed.slice().reverse()]) {
     const result = boardRows(input, source, view)
     assert.deepEqual(result.cells[0]!.rows.map(row => row.id), ["top", "a", "x", "y", "b"])
   }
