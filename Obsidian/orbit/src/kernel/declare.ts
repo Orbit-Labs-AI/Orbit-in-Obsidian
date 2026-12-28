@@ -3,7 +3,7 @@ import type { Context, Handlers, Speaker, Stay } from "./orbit.ts";
 import type { AnyCollection, Collection, FieldOf, KeyOf, Patch, Rec, Values } from "./store/record.ts";
 export { collection } from "./store/record.ts";
 export type { Collection, Rec, Values } from "./store/record.ts";
-import { type Json, type Type, type Words } from "./store/schema.ts";
+import { checked, Refusal, type Json, type Type, type Words } from "./store/schema.ts";
 
 export type Feature = `${string}.${string}`;
 export interface Stamp { readonly act: ActId; readonly n: number; readonly at: string; readonly by: By; readonly device: string }
@@ -19,7 +19,7 @@ interface Base<I, O, P> {
   readonly name: Words;
   readonly what: Words;
   readonly input: Type<I>;
-  readonly output?: Type<O>;
+  readonly output: Type<O>;
   readonly progress?: Type<P>;
   readonly with?: readonly Operation[];
   readonly feature: Feature;
@@ -39,16 +39,21 @@ type Token = { readonly kind: "operation" };
 export type Operation<I = any, O = any, P = any> = Spec<I, O, P> & Token;
 export type AnyOperation = Operation;
 export type When = { readonly workspace?: "solo" | "team"; readonly device?: "computer" | "phone"; readonly carrier?: "git" | "obsidian-sync"; readonly role?: "maintainer" };
-type Legacy<I, O, P> = Pick<Base<I, O, P>, "input" | "output" | "progress" | "with"> & {
+const empty = checked<void>({ type: "null" }, value => {
+  if (value != null) throw new Refusal("invalid", "this operation has no output");
+});
+type Out<O> = { readonly output?: Type<O> };
+type Declaration<S> = S extends Spec<any, any, any> ? Omit<S, "output"> & Out<any> : never;
+type Legacy<I, O, P> = Pick<Base<I, O, P>, "input" | "progress" | "with"> & Out<O> & {
   name: string; words: Words; who?: "person"; does: "read" | "write" | "reach"; feature?: Feature; writes?: readonly Writes[];
 };
-export function operation<I, O = void, P = never>(spec: ReadSpec<I, O, P>): ReadSpec<I, O, P> & Token;
-export function operation<I, O = void, P = never>(spec: WriteSpec<I, O, P>): WriteSpec<I, O, P> & Token;
-export function operation<I, O = void, P = never>(spec: ReachSpec<I, O, P>): ReachSpec<I, O, P> & Token;
+export function operation<I, O = void, P = never>(spec: Omit<ReadSpec<I, O, P>, "output"> & Out<O>): ReadSpec<I, O, P> & Token;
+export function operation<I, O = void, P = never>(spec: Omit<WriteSpec<I, O, P>, "output"> & Out<O>): WriteSpec<I, O, P> & Token;
+export function operation<I, O = void, P = never>(spec: Omit<ReachSpec<I, O, P>, "output"> & Out<O>): ReachSpec<I, O, P> & Token;
 export function operation<I, O = void, P = never>(spec: Legacy<I, O, P>): Operation<I, O, P> & { readonly legacy: true };
-export function operation(spec: Spec<any, any, any> | Legacy<any, any, any>): Operation {
-  if ("id" in spec) return { ...spec, kind: "operation" };
-  return { ...spec, kind: "operation", legacy: true, id: spec.name, name: spec.words, what: spec.words, feature: spec.feature ?? spec.name,
+export function operation(spec: Declaration<Spec<any, any, any>> | Legacy<any, any, any>): Operation {
+  if ("id" in spec) return { ...spec, output: spec.output ?? empty, kind: "operation" };
+  return { ...spec, output: spec.output ?? empty, kind: "operation", legacy: true, id: spec.name, name: spec.words, what: spec.words, feature: spec.feature ?? spec.name,
     agent: spec.who === "person" ? "never" : "may", says: (_: unknown, language: keyof Words) => spec.words[language] } as Operation;
 }
 

@@ -5,7 +5,7 @@ export { writeWhole } from "./store/host.ts";
 export { collection, command, contract, dialog, dialogs, entries, event, fact, gift, give, operation, point, service, setting, settingsPart, settingsParts, signal, view, views, way, ways, writes } from "./declare.ts";
 export type { AnyOperation, ReachSpec, ReadSpec, Spec, When, Writes, WriteSpec, Changed, DialogData, Draw, Event, Gesture, Given, PageData, Screen, ViewData, Way, Code, Collection, Contract, Entry, Fact, Feature, Follow, Gift, Happened, Module, Operation, Point, Rec, Service, Setting, Signal, Stamp, Values } from "./declare.ts";
 export { looking } from "./gate.ts";
-export type { Asked, Call, Doing, Done, Eye, Guard, May, Options, Plan } from "./gate.ts";
+export type { Asked, Call, Doing, Done, Eye, Guard, May, Options, Outcome, Plan } from "./gate.ts";
 export { implement, offer, Orbit } from "./orbit.ts";
 export type { Context, Handlers, HandlersOf as Implementation, Item, Read, Reach, Setup, Speaker, Speaker as Caller, Stay, Stop, Watch, Write } from "./orbit.ts";
 export { resolveConflict, settings, switchModule, undo, updateSettings } from "./own.ts";

@@ -1,7 +1,7 @@
 import type { Act, By } from "./store/act.ts";
 import { Follows, type KeptFollows } from "./follow.ts";
 import { options, views, type Collection, type Contract, type Follow, type Gesture, type Given, type Setting, type Happened, type Module, type Operation, type Point, type Rec, type Service, type Signal, type Stamp } from "./declare.ts";
-import { Gate, HOPS, type Call, type Caller, type Doing, type Eye, type Guard, type May, type Options, type Rule } from "./gate.ts";
+import { Gate, HOPS, type Call, type Caller, type Doing, type Eye, type Guard, type May, type Options, type Outcome, type Rule } from "./gate.ts";
 import { writeWhole, type Host } from "./store/host.ts";
 import { deviceSettings, doings, own, settings } from "./own.ts";
 import { Part, type Alive, type Around, type Ends } from "./part.ts";
@@ -15,6 +15,7 @@ export interface Speaker {
   readonly signal: AbortSignal;
   readonly by: By;
   readonly via: string;
+  became<O>(operation: Operation<any, O, any>, key: string): Promise<Outcome<O>>;
   may<I>(operation: Operation<I, any, any>, input?: I): May;
   call<I, O, P>(operation: Operation<I, O, P>, input: I, options?: Options): Call<O, P>;
 }
@@ -123,7 +124,7 @@ export class Orbit {
     this.#follows = new Follows(this.store, this.work, (here, cause, signal, key) => this.#speaker({ by: here ? cause.by : { person }, via: "automatic", cause, signal, hops: cause.hops ?? 0 }, key), (where, error) => this.report(where, error));
     const collections = new Map<string, AnyCollection>();
     const find = (name: string) => collections.get(name);
-    this.#gate = new Gate(this.store, host, (where, error) => this.report(where, error), find);
+    this.#gate = new Gate(this.store, host, (where, error) => this.report(where, error), find, caller => this.#speaker(caller));
     this.store.admit(act => this.#gate.admit(act));
     this.me = this.stay(this.as({ person }, "window"), this.#stop.signal);
     const check = (module: string, name: string, value: Json): Json => {
@@ -189,6 +190,7 @@ export class Orbit {
       part.failure = new Refusal("failed", `Orbit ended ${times} times while "${id}" was starting; it stays off until you start it again`, { module: id });
       await this.host.local.remove(file);
     }
+    await this.#gate.open();
     await this.store.load(settings);
     await this.store.load(deviceSettings);
     this.#apply();
@@ -217,7 +219,7 @@ export class Orbit {
   #speaker(caller: Caller, effect?: string): Speaker {
     let step = 0;
     const { by, via, signal } = caller;
-    const speaker: Speaker = { by, via, signal, may: (operation, input) => this.#gate.may(caller, operation, input), call: (operation, input, options) =>
+    const speaker: Speaker = { by, via, signal, became: (operation, key) => this.#gate.became(caller, operation, effect ? JSON.stringify([effect, key]) : key), may: (operation, input) => this.#gate.may(caller, operation, input), call: (operation, input, options) =>
       this.#gate.call(operation, input, caller, effect ? { ...options, key: JSON.stringify([effect, options?.key ?? step++]) } : options) };
     this.#callers.set(speaker, caller);
     return speaker;
