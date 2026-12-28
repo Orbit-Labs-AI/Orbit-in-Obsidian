@@ -511,6 +511,7 @@ export class Host {
   }
   async quit() {
     const { userdata, port } = this.device, report = { name: this.name, pid: this.pid, how: 'none', gone: false, portClosed: false };
+    if (!live.has(this)) return { ...report, gone: true, portClosed: true };
     const quit = `setTimeout(() => { try { require('@electron/remote').app.quit(); } catch { window.app.commands.executeCommandById('app:quit'); } }, 50); true`;
     if (this.cdp && !this.cdp.closed) { this.cdp.send('Runtime.evaluate', { expression: quit }, 5000).catch(() => {}); report.how = 'app.quit'; }
     const gone = async () => !(await profileProcesses(userdata)).length && !(this.pid && alive(this.pid));
