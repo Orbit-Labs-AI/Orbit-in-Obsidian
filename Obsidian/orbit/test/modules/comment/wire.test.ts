@@ -424,7 +424,7 @@ const operationsIn = (log: Record<string, string | undefined>) => Object.values(
 const team = { kind: "team", name: "Harbour Team" } as const;
 
 test("undo removes a task reply and a newly created thread when deletion is available", {
-  tags: ["comment.in-item"], skip: !("deleteThread" in commentModule.operations),
+  tags: ["comment.in-item"],
 }, async () => {
   const h = await createHarness({ withTasks: true });
   const { world, device } = h;
@@ -437,9 +437,11 @@ test("undo removes a task reply and a newly created thread when deletion is avai
     const answer = await world.finish(me.call(replyTo, { thread, text: "The canal" }));
     await world.finish(me.call(undo, { act: answer.act! }, { press: device.orbit.press() }));
     assert.equal(me.fate(comments, answer.out.comment), "deleted");
-    await world.finish(me.call(undo, { act: first.act! }, { press: device.orbit.press() }));
-    assert.equal(me.fate(threads, thread), "deleted");
-    assert.equal(me.fate(comments, first.out.comment), "deleted");
+    assert.equal(me.get(threads, thread)?.last, first.out.comment);
+    const fresh = await world.finish(me.call(createComment, { on: { item }, text: "When?" }));
+    await world.finish(me.call(undo, { act: fresh.act! }, { press: device.orbit.press() }));
+    assert.equal(me.fate(threads, fresh.out.thread), "deleted");
+    assert.equal(me.fate(comments, fresh.out.comment), "deleted");
   } finally {
     await h.dispose();
   }
