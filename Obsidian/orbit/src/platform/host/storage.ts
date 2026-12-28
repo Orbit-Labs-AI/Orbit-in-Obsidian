@@ -2,6 +2,34 @@ import { hash } from "./device.ts";
 import type { Disk, Storage } from "./disk.ts";
 import type { Host } from "./kernel.ts";
 import type { Local } from "./local.ts";
+import { lost, writeError, type Tell } from "./messages.ts";
+
+class UnconfirmedSave extends Error {}
+
+export function guarded(files: Storage, writable: () => boolean, tell: Tell): Storage {
+  async function save(change: () => Promise<void>) {
+    if (!writable()) { tell(lost); throw new UnconfirmedSave(lost.en); }
+    try { await change(); }
+    catch (cause) {
+      const message = writeError(cause);
+      tell(message);
+      throw new UnconfirmedSave(message.en, { cause });
+    }
+  }
+  return {
+    ...files,
+    async list(folder, cleanFor) {
+      if (!cleanFor || !writable()) return files.list(folder);
+      try { return await files.list(folder, cleanFor); }
+      catch (error) {
+        tell(writeError(error));
+        return files.list(folder);
+      }
+    },
+    write: (path, text) => save(() => files.write(path, text)),
+    remove: path => save(() => files.remove(path)),
+  };
+}
 
 export function projection(): Local {
   const data = new Map<string, unknown>();
@@ -28,9 +56,14 @@ export async function recover(files: Storage, local: Local, changed: () => void)
       if (typeof text !== "string" || !path.startsWith("log/")) { changed(); continue; }
       const saved = await files.read(path).catch(async error => {
         if (!(error instanceof Error && error.message.startsWith("ENOENT "))) throw error;
-        await files.write(path, text);
+        try { await files.write(path, text); }
+        catch (failure) {
+          if (failure instanceof UnconfirmedSave) return undefined;
+          throw failure;
+        }
         return files.read(path);
       });
+      if (saved === undefined) continue;
       if (saved !== text) { changed(); continue; }
       await local.write(new Map(), [key]);
     }

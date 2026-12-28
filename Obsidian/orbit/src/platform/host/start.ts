@@ -2,11 +2,11 @@ import { Platform, type App, type FileSystemAdapter } from "obsidian";
 import { Orbit, type Clock, type Module, type Setup } from "../../kernel/index.ts";
 import { clock } from "./clock.ts";
 import { device, hash, random } from "./device.ts";
-import { phone, type Disk, type Storage } from "./disk.ts";
+import { phone, type Disk } from "./disk.ts";
 import { kernel, type Host } from "./kernel.ts";
-import { changed, lost, writeError, type Tell } from "./messages.ts";
+import { changed, type Tell } from "./messages.ts";
 import { marker, owner } from "./owner.ts";
-import { offline, recover } from "./storage.ts";
+import { guarded, offline, recover } from "./storage.ts";
 
 function watch(app: App, time: Clock): Disk["watch"] {
   return (changed, signal) => {
@@ -37,19 +37,6 @@ async function location(app: App) {
   const { computer, exists } = await import("../desktop/disk.ts");
   const folder = (adapter as FileSystemAdapter).getBasePath();
   return { folder, files: computer(folder), exists, here: () => exists(folder + "/Orbit/" + marker) };
-}
-
-function guarded(files: Storage, writable: () => boolean, tell: Tell): Storage {
-  async function save(change: () => Promise<void>) {
-    if (!writable()) { tell(lost); throw new Error(lost.en); }
-    try { await change(); }
-    catch (error) { tell(writeError(error)); throw error; }
-  }
-  return {
-    ...files,
-    write: (path, text) => save(() => files.write(path, text)),
-    remove: path => save(() => files.remove(path)),
-  };
 }
 
 export interface Running {
