@@ -1,0 +1,78 @@
+import assert from "node:assert/strict"
+import { test } from "node:test"
+import { parse } from "../../../src/shared/markdown/parser.ts"
+
+test("links expose syntax, never task or mention semantics; literals cover exactly the hidden addresses", () => {
+  const raw =
+    '中文 **bold** [[Plan#讨论|说明]] ![[图#^part|200]] [@label](https://host/@target_(x) "title") https://h/@bare. [read][id] [^1] ^[side] #标签/one ==mark== *note* ~~cut~~\n\n[id]: url'
+  const tree = parse(raw)
+  const first = tree.roots[0]
+  const parts = tree.inline(first)
+  assert.ok(parts === tree.inline(first))
+  assert.deepEqual(
+    parts.map((p) => p.kind),
+    [
+      "emphasis",
+      "wikilink",
+      "wikilink",
+      "link",
+      "address",
+      "reference",
+      "footnote",
+      "footnote",
+      "tag",
+      "highlight",
+      "emphasis",
+      "emphasis",
+    ],
+  )
+  const [, a, b, link, address, ref, foot, side, tag] = parts
+  assert.deepEqual(
+    [a.target, a.heading, a.alias, a.embed, b.target, b.block, b.alias, b.embed],
+    ["Plan", "讨论", "说明", false, "图", "part", "200", true],
+  )
+  assert.deepEqual(
+    [link.label, link.address, link.title, address.address, ref.reference, foot.label, side.inline, tag.name],
+    ["@label", "https://host/@target_(x)", "title", "https://h/@bare", "id", "1", true, "标签/one"],
+  )
+  const masked = (name) =>
+    tree.literals(first).some(({ from, to }) => from <= raw.indexOf(name) && raw.indexOf(name) < to)
+  assert.ok(masked("@bare") && masked("@target") && !masked("@label"))
+  assert.equal(tree.plainText(first), "中文 bold 说明 200 @label https://h/@bare. read 1 side #标签/one mark note cut")
+})
+
+test("collab-markdown: code, math, comments and escaped delimiters never leak a live link", () => {
+  const text = "start `%% [[code]]` $[[math]]$ %% [[comment]] %% <!-- [[html]] --> [[live]] \\[[escaped]] #123 #真实"
+  const tree = parse(text)
+  const block = tree.roots[0]
+  assert.deepEqual(
+    tree.inline(block).map((p) => p.kind),
+    ["code", "formula", "comment", "comment", "wikilink", "tag"],
+  )
+  assert.deepEqual(
+    tree.literals(block).map((p) => text.slice(p.from, p.to)),
+    ["`%% [[code]]`", "$[[math]]$", "%% [[comment]] %%", "<!-- [[html]] -->", "live"],
+  )
+  assert.equal(tree.inline(block).find((p) => p.kind === "wikilink").target, "live")
+})
+
+test("markdown: inline comments stop at a paragraph break; an opener by itself protects later blocks", () => {
+  const tree = parse("hello %% hidden\n[[x]]\n\n[[y]]\n\n%%\n- [ ] hidden\n%%\n\n- [x] live")
+  const all = [...tree.blocks()]
+  assert.deepEqual(
+    all
+      .flatMap((b) => tree.inline(b))
+      .filter((p) => p.kind === "wikilink")
+      .map((p) => p.target),
+    ["y"],
+  )
+  assert.deepEqual(
+    all.filter((b) => b.kind === "item").map((b) => b.checkbox),
+    ["x"],
+  )
+})
+
+test("plain text visits container children once, without list, quote, heading or mark syntax", () => {
+  const tree = parse("> [!info] **News**\n> - [ ] see [[Plan|plan]] ^one\n> - [x] done")
+  assert.equal(tree.plainText(tree.roots[0]), "News\nsee plan\ndone")
+})

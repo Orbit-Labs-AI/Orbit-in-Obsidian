@@ -1,0 +1,151 @@
+import type { Block, Issue, Range, Span } from "./tree.ts"
+
+export interface Work {
+  characters: number
+  blocks: number
+  steps: number
+}
+
+export interface Line {
+  from: number
+  line: number
+  text: string
+}
+
+export function cut(row: Line, width: number): Line {
+  return { from: row.from + width, line: row.line, text: row.text.slice(width) }
+}
+
+export function end(row: Line): number {
+  return row.from + row.text.length
+}
+
+export interface Lines {
+  at(index: number): Line | undefined
+  prefix: string
+}
+
+export class Input implements Lines {
+  prefix = ""
+  private rows: Line[] = []
+  private boundary = /\r\n?|\n/g
+  private text: string
+  private offset: number
+  private line: number
+  private work: Work
+
+  constructor(text: string, from: number, line: number, work: Work) {
+    this.text = text
+    this.offset = !from && text.charCodeAt(0) === 0xfeff ? 1 : from
+    this.line = line
+    this.work = work
+  }
+
+  at(index: number): Line | undefined {
+    if (index < this.rows.length) return this.rows[index]
+    while (index >= this.rows.length && this.offset <= this.text.length) {
+      const from = this.offset
+      this.boundary.lastIndex = from
+      const next = this.boundary.exec(this.text)
+      const to = next?.index ?? this.text.length
+      this.rows.push({ from, line: this.line++, text: this.text.slice(from, to) })
+      this.offset = next ? this.boundary.lastIndex : to + 1
+      this.work.characters += Math.min(this.offset, this.text.length) - from
+      this.work.steps++
+    }
+    return this.rows[index]
+  }
+}
+
+export class Interior implements Lines {
+  prefix: string
+  rows: Line[]
+
+  constructor(prefix: string, rows: Line[]) {
+    this.prefix = prefix
+    this.rows = rows
+  }
+
+  at(index: number): Line | undefined {
+    return this.rows[index]
+  }
+}
+
+type Shape<B extends Block = Block> = B extends Block ? Omit<B, "children"> : never
+
+const empty: never[] = Object.freeze([]) as never[]
+
+export class Entry implements Range {
+  from: number
+  to: number
+  line: number
+  endLine: number
+  block: Block
+  children: Entry[] = empty
+  prefix: string
+  skips: Span[] | null = null
+  problem: Issue["kind"] | null = null
+  firstEnd: number
+
+  constructor(shape: Shape, first: Line, last: Line, input: Lines, index: number, work: Work) {
+    work.blocks++
+    this.block = { ...shape, children: empty } as Block
+    this.from = first.from
+    this.line = first.line
+    this.firstEnd = end(first)
+    this.to = end(last)
+    this.endLine = last.line
+    this.prefix = input.prefix
+    if (this.prefix && first.line !== last.line) {
+      const skips: Span[] = []
+      let previous = first
+      for (let i = index + 1; previous.line < last.line; i++) {
+        const row = input.at(i)!
+        skips.push({ from: end(previous), to: row.from })
+        previous = row
+      }
+      this.skips = skips
+    }
+  }
+
+  append(child: Entry) {
+    if (this.children === empty) {
+      this.children = []
+      Object.assign(this.block, { children: [] })
+    }
+    this.children.push(child)
+    ;(this.block.children as Block[]).push(child.block)
+  }
+
+  syncChildren() {
+    const children = this.block.children as Block[]
+    for (let i = 0; i < this.children.length; i++) children[i] = this.children[i]!.block
+  }
+}
+
+export interface Position {
+  entry: Entry
+  offset: number
+  lines: number
+  index: number
+  parent: Block | null
+}
+
+export function range({ entry, offset, lines }: Position): Range {
+  return { from: entry.from + offset, to: entry.to + offset, line: entry.line + lines, endLine: entry.endLine + lines }
+}
+
+export function source(text: string, pos: Position): string {
+  const { entry, offset } = pos
+  let start = entry.from + offset
+  if (!entry.skips) return text.slice(start, entry.to + offset)
+  const pieces = []
+  for (const skip of entry.skips) {
+    const at = skip.from + offset
+    const eol = text.startsWith("\r\n", at) ? 2 : 1
+    pieces.push(text.slice(start, at + eol))
+    start = skip.to + offset
+  }
+  pieces.push(text.slice(start, entry.to + offset))
+  return pieces.join("")
+}

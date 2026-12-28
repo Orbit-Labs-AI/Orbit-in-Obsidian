@@ -1,0 +1,187 @@
+import assert from "node:assert/strict"
+import { test } from "node:test"
+import { parse, reparse } from "../../../src/shared/markdown/parser.ts"
+import { actual, differences, examples } from "./compare.mjs"
+
+for (const { name, text, ...expected } of examples) {
+  test("Obsidian 1.16.2: " + name, () => {
+    const exceptions = []
+    assert.deepEqual(
+      actual(text, expected, (reason) => exceptions.push(reason)),
+      expected,
+    )
+    assert.deepEqual(
+      exceptions,
+      name === "nested list followed by its parent's second paragraph" ? [differences[0].reason] : [],
+    )
+  })
+}
+
+const find = (tree, kind) => [...tree.blocks()].filter((block) => block.kind === kind)
+
+test("raw line endings, BOM, properties, and top-level key spans survive mixed input", () => {
+  const text = '\ufeff---\r\na: x\n键: |\r\n  b: c\n"my:key": 2\rlist:\n- a\n- b\r\n---  \t\r# 👩‍👩‍👧 𠮷\n'
+  const tree = parse(text)
+  const { from, to, body, keys } = tree.properties
+  assert.equal(from, 1)
+  assert.equal(text.slice(from, to), text.slice(1, text.indexOf("\r#")))
+  assert.equal(text.slice(body.from, body.to), text.slice(text.indexOf("a:"), text.indexOf("--- ")))
+  assert.deepEqual(
+    keys.map((k) => [k.key, k.line, k.endLine]),
+    [
+      ["a", 1, 1],
+      ["键", 2, 3],
+      ["my:key", 4, 4],
+      ["list", 5, 7],
+    ],
+  )
+  assert.equal(tree.locate(tree.roots[1]).line, 9)
+  assert.equal(tree.source(tree.roots[1]), "# 👩‍👩‍👧 𠮷")
+})
+
+test("frontmatter-end: three closing dashes accept trailing space and tabs, but no text", () => {
+  for (const end of ["---", "--- ", "---  \t"])
+    for (const eol of ["\n", "\r\n"]) {
+      const text = ["---", "Author:", "  - alice", "Owner: alice", end, "Plan", ""].join(eol)
+      const tree = parse(text)
+      assert.equal(tree.locate(tree.roots[1]).line, 5)
+      assert.equal(tree.properties.endLine, 4)
+    }
+  for (const closer of ["--- Plan", "..."]) assert.equal(parse("---\na: b\n" + closer).properties, null)
+})
+
+test("nested blocks retain a continuation prefix, source, parent and ordinal", () => {
+  const raw = "> [!Note]- Title\r\n> 1. [x] first\n>    more\r\n>    - [/] nested\n>    - [ ] last\n\nend"
+  const tree = parse(raw)
+  const [callout] = tree.roots
+  const [item, nested, last] = find(tree, "item")
+  assert.deepEqual([callout.type, callout.title, callout.fold], ["note", "Title", "-"])
+  assert.deepEqual([item.marker, item.number, item.checkbox], ["1.", 1, "x"])
+  assert.equal(tree.source(item), "1. [x] first\n   more\r\n   - [/] nested\n   - [ ] last")
+  assert.equal(tree.source(item.children[0]), "first\nmore")
+  assert.equal(tree.prefix(nested), ">    ")
+  assert.equal(tree.locate(last).index, 1)
+  assert.ok(tree.locate(last).parent === tree.locate(nested).parent)
+  assert.equal(tree.locate(item).own.endLine, 2)
+  assert.ok(tree.blockAt(raw.indexOf("nested")) === nested.children[0])
+  assert.deepEqual(
+    [...tree.blocks(raw.indexOf("last"), raw.indexOf("last") + 1)].map((b) => b.kind),
+    ["callout", "list", "item", "list", "item", "paragraph"],
+  )
+  assert.ok(tree.blockAt(raw.indexOf("\n\n") + 1) === null)
+})
+
+test("structure-parser: list headings work in both forms; sections stop at their own container", () => {
+  for (const [text, title] of [
+    ["1. 准备环境\n\n   ### 说明\n\n   先装好依赖。\n\n2. 运行\n", "说明"],
+    ["- 第一点\n  ## 小标题\n  内容\n", "小标题"],
+    ["- 第一点\n\n  小标题\n  ---\n  内容\n", "小标题"],
+    ["- 第一点\n  - 第二层\n   ## 更深的标题\n", "更深的标题"],
+  ]) {
+    const tree = parse(text)
+    const [heading] = find(tree, "heading")
+    assert.equal(heading.title, title)
+    assert.equal(tree.blockAt(0).kind, "item")
+    assert.equal(tree.section(heading).to, tree.locate(heading).to)
+  }
+  const text = "# A\n\nintro\n## B\nbody\n# C\ntail"
+  const tree = parse(text)
+  assert.equal(tree.section(tree.roots[0]).to, text.indexOf("\n# C"))
+})
+
+test("markdown: keep escaped and code pipes in cells and keep following code out of prose", () => {
+  const text = "| a \\| b | `c|d` | e |\n| :- | :-: | -: |\n| 1 | 2 | 3 |\n\n^tbl\n\nIntro\n```js one\nexample\n```"
+  const tree = parse(text)
+  const [table, paragraph, code] = tree.roots
+  assert.deepEqual(table.align, ["left", "center", "right"])
+  assert.deepEqual(
+    table.children.map((row) => row.header),
+    [true, false],
+  )
+  assert.deepEqual(
+    table.children[0].children.map((cell) => tree.source(cell)),
+    ["a \\| b", "`c|d`", "e"],
+  )
+  assert.ok(tree.named("tbl")[0] === table)
+  assert.equal(tree.source(paragraph), "Intro")
+  assert.deepEqual([code.kind, code.fence, code.info, code.closed], ["code", "```", "js one", true])
+})
+
+test("collab-markdown: marks identify the intended occurrence, never examples", () => {
+  const text =
+    '# H\n<!-- orbit-id:heading -->\n\n- [ ] todo <!-- orbit-task:{"a":1} --> ^id\n  - child ^child\n\n^all\n\nother ^id\n\n~~~\n<!-- orbit-id:wrong -->\n^child'
+  const tree = parse(text)
+  const [first, child] = find(tree, "item")
+  assert.ok(tree.named("heading")[0] === tree.roots[0])
+  assert.deepEqual(
+    tree.marks(first).map((m) => [m.kind, m.value]),
+    [
+      ["orbit-task", '{"a":1}'],
+      ["id", "id"],
+    ],
+  )
+  assert.ok(tree.named("child").length === 1 && tree.named("child")[0] === child)
+  assert.equal(tree.named("all")[0].kind, "list")
+  assert.equal(tree.named("id").length, 2)
+  assert.equal(tree.named("wrong").length, 0)
+  assert.deepEqual(
+    tree.issues.map((i) => i.kind),
+    ["duplicate-id", "unclosed-fence"],
+  )
+  for (const [sample, kind] of [
+    ["|a|b|\n|-|", "table-width"],
+    ["%%\nopen", "unclosed-comment"],
+    ["$$\nopen", "unclosed-formula"],
+  ]) {
+    const { issues } = parse(sample)
+    assert.deepEqual(
+      issues.map((i) => i.kind),
+      [kind],
+    )
+  }
+})
+
+test("code-in-lists: tabbed examples do not introduce another item or a live link", () => {
+  for (const [prefix, indent, next] of [
+    ["- ", "\t", "- "],
+    ["1. ", "\t", "2. "],
+    ["> - ", "> \t", "> - "],
+    ["- [ ] Release\n\t- ", "\t\t", "- "],
+  ]) {
+    for (const mark of ["```", "~~~", "$$", "%%"])
+      for (const eol of ["\n", "\r\n"]) {
+        const raw = [
+          prefix + "[ ] Ship",
+          indent + mark,
+          indent + "- [ ] @bob [[Page]]",
+          indent + mark,
+          next + "[ ] Next",
+        ].join(eol)
+        const tree = parse(raw)
+        assert.equal(find(tree, "item").length, prefix.includes("Release") ? 3 : 2, raw)
+        assert.ok(![...tree.blocks()].flatMap((b) => tree.inline(b)).some((t) => t.kind === "wikilink"), raw)
+        const inside = tree.blockAt(raw.indexOf("@bob"))
+        assert.ok(
+          tree.literals(inside).some((s) => s.from <= raw.indexOf("@bob") && s.to > raw.indexOf("@bob")),
+          raw,
+        )
+      }
+  }
+})
+
+test("unchanged occurrences keep distinct identities at shifted positions without mutating snapshots", () => {
+  const tree = parse("same\n\n- a\n- b\n- c\n\nsame")
+  const items = find(tree, "item")
+  const [a, , b] = tree.roots
+  assert.ok(a !== b)
+  const next = reparse(tree, [
+    { from: 0, to: 0, insert: "前\n\n" },
+    { from: 12, to: 13, insert: "longer" },
+  ])
+  const after = find(next, "item")
+  assert.ok(next.roots[1] === a && next.roots.at(-1) === b)
+  assert.ok(items[0] === after[0] && items[1] !== after[1] && items[2] === after[2])
+  assert.equal(tree.locate(b).line, 6)
+  assert.equal(next.locate(b).line, 8)
+  assert.throws(() => next.locate(items[1]), RangeError)
+})

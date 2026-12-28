@@ -1,0 +1,90 @@
+import { closeSync, openSync, readFileSync, readSync, writeFileSync } from "node:fs"
+import { execFileSync } from "node:child_process"
+import { createContext, runInContext } from "node:vm"
+import { actual, examples, fixture } from "./compare.mjs"
+import { generated } from "./samples.mjs"
+
+function worker(archive) {
+  const file = openSync(archive, "r")
+  function read(position, length) {
+    const bytes = Buffer.alloc(length)
+    if (readSync(file, bytes, 0, length, position) !== length) throw new Error("Incomplete application archive")
+    return bytes
+  }
+  try {
+    const head = read(0, 16)
+    const files = JSON.parse(read(16, head.readUInt32LE(12))).files
+    const script = files["worker.js"]
+    return read(8 + head.readUInt32LE(4) + Number(script.offset), script.size).toString()
+  } finally {
+    closeSync(file)
+  }
+}
+
+const [archive, command, seed = "42", count = "1000"] = process.argv.slice(2)
+if (!archive || !["--record", "--compare"].includes(command)) {
+  throw new Error("Usage: node record.mjs PATH_TO_OBSIDIAN_ASAR --record | --compare [seed] [count]")
+}
+let answer
+const self = {
+  postMessage: (value) => {
+    answer = value
+  },
+}
+const context = createContext({ self, console, TextEncoder, TextDecoder, URL, setTimeout, clearTimeout })
+runInContext(worker(archive), context)
+const ask = runInContext("typeof onmessage === 'function' ? onmessage : self.onmessage", context)
+function expected(text) {
+  answer = null
+  ask({ data: { metadataCache: new TextEncoder().encode(text).buffer } })
+  const { sections = [], listItems = [], headings = [] } = answer
+  const sourceSections = sections.filter(
+    ({ type, position }) => !(["text", "element"].includes(type) && position.start.offset === position.end.offset),
+  )
+  return {
+    sections: sourceSections.map((s) => [s.type, s.position.start.line, s.position.end.line, s.id ?? null]),
+    items: listItems.map((i) => [i.position.start.line, i.parent < 0 ? null : i.parent, i.task ?? null, i.id ?? null]),
+    headings: headings.map((h) => [h.position.start.line, h.level]),
+  }
+}
+
+if (command === "--record") {
+  const lines = examples.map(({ name, text }) => "  " + JSON.stringify({ name, text, ...expected(text) }))
+  writeFileSync(fixture, "[\n" + lines.join(",\n") + "\n]\n")
+} else {
+  let differences = 0,
+    files = 0,
+    samples = 0
+  const exceptions = new Map()
+  function compare(name, text) {
+    const oracle = expected(text),
+      parsed = actual(text, oracle, (reason) => exceptions.set(reason, (exceptions.get(reason) ?? 0) + 1))
+    for (const key of Object.keys(oracle)) {
+      const a = oracle[key],
+        b = parsed[key]
+      let i = 0
+      while (i < Math.max(a.length, b.length) && JSON.stringify(a[i]) === JSON.stringify(b[i])) i++
+      if (i === Math.max(a.length, b.length)) continue
+      const line = (a[i] ?? b[i])[key === "sections" ? 1 : 0]
+      const excerpt = text
+        .split(/\r\n?|\n/)
+        .slice(Math.max(0, line - 1), line + 4)
+        .join("\n")
+      differences++
+      if (differences <= 15)
+        console.log(JSON.stringify({ name, key, expected: a[i], actual: b[i], excerpt: excerpt.slice(0, 260) }))
+      return
+    }
+  }
+  for (const { name, text } of examples) compare(name, text)
+  const cwd = new URL("../../../../../", import.meta.url)
+  const paths = execFileSync("git", ["ls-files", "-z", "*.md"], { cwd, encoding: "utf8" })
+  for (const path of paths.split("\0").filter(Boolean)) {
+    compare(path, readFileSync(new URL(path, cwd), "utf8"))
+    files++
+  }
+  console.log({ examples: examples.length, files, differences })
+  for (const text of generated(Number(seed), Number(count))) compare(seed + ":" + samples++, text)
+  console.log({ samples, differences, exceptions: Object.fromEntries(exceptions) })
+  if (differences) process.exitCode = 1
+}
