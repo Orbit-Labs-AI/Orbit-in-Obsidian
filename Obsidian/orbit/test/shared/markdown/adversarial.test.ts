@@ -193,6 +193,20 @@ test("duplicate block IDs with a first ID on the line below, plus plainText stri
   )
   const quoteId = parse("> quote line\n> ^qid")
   assert.equal(quoteId.plainText(quoteId.roots[0]!), "quote line")
+  for (const [text, id, plain] of [
+    ["> quote line\n>^qid", "qid", "quote line"],
+    ["> > nested\n> >^nid", "nid", "nested"],
+    ["> [!note] T\n> body\n>^cid", "cid", "T\nbody"],
+    ["# H ^hid ###", "hid", "H"],
+    ["# ^hid ###", "hid", ""],
+  ] as const) {
+    const t = parse(text)
+    assert.equal(t.named(id).length, 1, text)
+    assert.equal(t.plainText(t.roots[0]!), plain, text)
+    const mark = t.marks(t.named(id)[0]!)[0]!
+    assert.equal(t.text.slice(mark.from, mark.to), "^" + id, text)
+  }
+  assert.equal(parse("a>^qid").named("qid").length, 0)
   const crlfId = parse("line 1\r\n^pid")
   assert.equal(crlfId.plainText(crlfId.roots[0]!), "line 1")
   assert.equal(parse("line 1\n^bad_id").named("bad_id").length, 0)
@@ -255,6 +269,13 @@ test("block grammar siblings: column-0 HTML in lists, bare $$, heading titles/of
   assert.equal(dupInline[0]!.from, 2)
   assert.equal(parse(" \t# H").roots[0]!.kind, "heading")
   assert.equal(parse(" \t---").roots[0]!.kind, "rule")
+  for (const text of ["```js\n[[in]]\n \t```\n[[out]]", "~~~js\n[[in]]\n \t~~~\n[[out]]"]) {
+    const t = parse(text)
+    assert.equal(t.roots.length, 1, text)
+    assert.equal(t.roots[0]!.kind, "code", text)
+    assert.equal(t.issues[0]?.kind, "unclosed-fence", text)
+    assert.deepEqual(allLinks(t), [], text)
+  }
   assert.equal(parse("a\n \t~~~\n \t[[in]]").roots[0]!.kind, "paragraph")
   assert.deepEqual(allLinks(parse("a\n \t~~~\n \t[[in]]")), ["in"])
   assert.equal(parse("---\t").roots[0]!.kind, "paragraph")

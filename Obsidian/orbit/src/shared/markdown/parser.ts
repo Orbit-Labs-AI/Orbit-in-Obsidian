@@ -160,7 +160,7 @@ class Snapshot implements MarkdownTree {
   }
 
   private catalog(): Catalog {
-    return (this.info ??= catalog(this, (b) => this.position(b).entry.problem))
+    return (this.info ??= catalog(this, (b) => this.position(b).entry))
   }
 
   get issues() {

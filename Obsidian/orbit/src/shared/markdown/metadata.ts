@@ -1,4 +1,5 @@
 import { findTrailingId } from "./inline.ts"
+import type { Entry } from "./source.ts"
 import type { Block, Issue, MarkdownTree, Mark, Properties, Range } from "./tree.ts"
 
 const keyLine = /^(?:"((?:[^"\\]|\\.)*)"|'((?:[^']|'')*)'|([^\s#\[\]{}'"][^\r\n]*?)):(?=[ \t]|$)/
@@ -42,7 +43,7 @@ export interface Catalog {
 
 const orbit = /^<!--[ \t]*orbit-(id|container-id|task):([\s\S]*?)-->$/
 
-export function catalog(tree: MarkdownTree, problem: (block: Block) => Issue["kind"] | null): Catalog {
+export function catalog(tree: MarkdownTree, entryOf: (block: Block) => Entry): Catalog {
   const marks = new Map<Block, Mark[]>(),
     names = new Map<string, Block[]>(),
     issues: Issue[] = []
@@ -110,7 +111,8 @@ export function catalog(tree: MarkdownTree, problem: (block: Block) => Issue["ki
   }
   for (const block of tree.blocks()) {
     const { from, to, line, endLine, parent } = tree.locate(block)
-    const issue = problem(block)
+    const entry = entryOf(block)
+    const issue = entry.problem
     if (issue) issues.push({ block, kind: issue, from, to, line, endLine })
     if (!parent) {
       gaps(from)
@@ -144,9 +146,14 @@ export function catalog(tree: MarkdownTree, problem: (block: Block) => Issue["ki
       }
     }
     if (!raw.includes("^")) continue
-    const m = findTrailingId(raw)
-    if (!m || (!parent && raw.trim() === "^" + m.value)) continue
-    const at = from + m.caret
+    const atx = block.kind === "heading" && !block.setext
+    const idText = atx ? block.title : raw
+    const idBase = atx ? from + entry.titleOffset : from
+    const lastSkip = block.kind === "paragraph" ? entry.skips?.at(-1) : undefined
+    const skipEnd = lastSkip ? lastSkip.to - entry.from : -1
+    const m = findTrailingId(idText, skipEnd)
+    if (!m || (!parent && block.kind === "paragraph" && raw.trim() === "^" + m.value)) continue
+    const at = idBase + m.caret
     if (tree.literals(block).some((s) => s.from <= at && s.to > at)) continue
     const n = firstOnly ? line : endLine
     add(owner(block, raw.trim() === "^" + m.value, "obsidian"), {

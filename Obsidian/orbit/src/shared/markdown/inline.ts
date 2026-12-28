@@ -215,14 +215,14 @@ export interface TrailingId {
   hideFrom: number
 }
 
-export function findTrailingId(text: string): TrailingId | null {
+export function findTrailingId(text: string, skipEnd = -1): TrailingId | null {
   let end = text.length
   while (end > 0 && (text[end - 1] === " " || text[end - 1] === "\t")) end--
   let start = end
   while (start > 0 && /[A-Za-z0-9-]/.test(text[start - 1]!)) start--
   if (start === end || start === 0 || text[start - 1] !== "^") return null
   const caret = start - 1
-  if (caret > 0) {
+  if (caret > 0 && caret !== skipEnd) {
     const before = text[caret - 1]!
     if (before !== " " && before !== "\t" && before !== "\n" && before !== "\r") return null
   }
@@ -254,14 +254,13 @@ export function readInline(
   if (entry.block.kind === "paragraph" && entry.skips) {
     for (const skip of entry.skips) hide(skip.from - entry.from, skip.to - entry.from, "\n")
   }
-  const id = findTrailingId(text)
+  const lastSkip = entry.block.kind === "paragraph" ? entry.skips?.at(-1) : undefined
+  const skipEnd = lastSkip ? lastSkip.to - entry.from : -1
+  const id = findTrailingId(text, skipEnd)
   if (id) {
     let hideAt = id.hideFrom
-    if (entry.block.kind === "paragraph" && entry.skips) {
-      const lastSkip = entry.skips.at(-1)
-      if (lastSkip && lastSkip.to - entry.from >= hideAt && lastSkip.to - entry.from <= id.caret) {
-        hideAt = lastSkip.from - entry.from
-      }
+    if (lastSkip && skipEnd >= hideAt && skipEnd <= id.caret) {
+      hideAt = lastSkip.from - entry.from
     }
     hide(hideAt, text.length)
   }

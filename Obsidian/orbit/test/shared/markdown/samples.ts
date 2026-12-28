@@ -47,7 +47,7 @@ export function* generated(seed: number, count: number) {
     const more = depth < 3
     switch (next(more ? 22 : 14)) {
       case 0:
-        return ["#".repeat(1 + next(6)) + " " + pick([words(), "# #", "# ##", "a # #"])]
+        return ["#".repeat(1 + next(6)) + " " + pick([words(), "# #", "# ##", "a # #", "H " + blockId() + " ###"])]
       case 1:
         return [words(), pick(["===", "---", "--- ", "=== ", "---\t"])]
       case 2:
@@ -63,7 +63,7 @@ export function* generated(seed: number, count: number) {
       case 7:
         return [pick(["---", "--- ", "---\t", " \t---"])]
       case 8:
-        return ["~~~js", words(), "~~~"]
+        return ["~~~js", words(), pick(["~~~", " \t~~~"])]
       case 9:
         return ["[^r]: " + words(), "", "    " + words()]
       case 10:
@@ -71,7 +71,11 @@ export function* generated(seed: number, count: number) {
       case 11:
         return [pick(["100. a", "   - a"]), "    ~~~", "    [[inside]]", pick(["100. [[next]]", "   - [[next]]"])]
       case 12:
-        return ["> [!note]" + pick(["title", "+title", " title", "+ title", ""]), "> " + words(), ...(next(2) ? [blockId()] : [])]
+        return [
+          "> [!note]" + pick(["title", "+title", " title", "+ title", ""]),
+          "> " + words(),
+          ...(next(2) ? [pick([blockId(), ">" + blockId()])] : []),
+        ]
       case 13:
         return [">  [!note] " + words(), "> " + words()]
       case 14:
