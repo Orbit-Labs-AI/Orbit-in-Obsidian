@@ -21,7 +21,7 @@ export async function within<T>(ms: number, what: string, work: Promise<T>): Pro
 }
 
 /** Chrome without a window. Only a call that waits keeps this program running, never the open Chrome; it ends with the program. Every call has an end after `patience`; when Chrome itself is silent or gone, all calls end at once, also those that come later. */
-export async function openChrome({ patience = 10_000 } = {}) {
+export async function openChrome({ patience = 20_000 } = {}) {
   const program = places.find(place => place && existsSync(place));
   if (!program) throw new Error("Chrome not found; set CHROME_PATH");
   const profile = mkdtempSync(join(tmpdir(), "orbit-ui-"));

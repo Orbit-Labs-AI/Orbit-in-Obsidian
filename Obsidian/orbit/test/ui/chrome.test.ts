@@ -84,7 +84,7 @@ describe("every wait for Chrome ends", { concurrency: 2 }, () => {
 
   test("a stuck proof fails by itself, and the file ends and leaves nothing", async () => {
     const { said, processes, files } = await program(["--test"]);
-    assert.match(said, /not ok \d+ - stuck: a page that never answers[\s\S]*?the window did not answer Runtime\.evaluate within 10 s/);
+    assert.match(said, /not ok \d+ - stuck: a page that never answers[\s\S]*?the window did not answer Runtime\.evaluate within 4 s/);
     assert.match(said, /not ok \d+ - stuck: a window that never opens[\s\S]*?no window was opened/);
     assert.match(said, /^ +ok \d+ - stuck: sound beside them/m);
     assert.match(said, /^ +ok \d+ - stuck: sound after them/m);
