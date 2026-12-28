@@ -191,7 +191,7 @@ export const SettingFind = component({
     found.focus();
   };
   return ({ value, label, placeholder, children }) => createElement("div", { ...ui.at(), ref: place, role: "search" },
-    createElement("div", { ...ui.at("line"), onKeyDown: down }, 
+    createElement("div", { ...ui.at("line"), onKeyDown: down },
       createElement("label", ui.at("field"),
         createElement("span", { class: "orbit", id: ui.id("label"), hidden: true }, ui.say(label)),
         createElement(Icon, { name: "search" }),
