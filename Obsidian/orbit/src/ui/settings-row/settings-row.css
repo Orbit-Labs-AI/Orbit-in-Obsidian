@@ -32,6 +32,18 @@
     font-size: var(--orbit-text);
   }
 
+  .orbit-setting-sheet {
+    display: grid;
+    gap: 10px;
+    line-height: 1.6;
+  }
+
+  .orbit-setting-sheet-act {
+    display: grid;
+    justify-content: end;
+    margin-block-start: 10px;
+  }
+
   .orbit-setting-line {
     display: grid;
     grid-template-columns: minmax(0, 13em) minmax(0, 1fr);

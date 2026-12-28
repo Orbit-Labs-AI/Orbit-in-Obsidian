@@ -1,4 +1,4 @@
-// The settings on the real kernel in the real Obsidian, with a module of the tests: node test/modules/config/connected.app.check.ts [kept|off] [folder for pictures]
+// The settings on the real kernel in the real Obsidian, with a module of the tests: node test/modules/config/connected.app.check.ts [kept|off|first|again|looks-en|looks-zh] [folder for pictures]
 import assert from "node:assert/strict";
 import { join } from "node:path";
 import { Hand, installWith } from "../../e2e/hand.ts";
@@ -19,7 +19,71 @@ const open = async (page?: string) => {
 };
 const close = () => hand.run(() => { (window as any).app.setting.close(); });
 
-if (scenario === "kept") {
+const page = () => document.querySelector<HTMLElement>(".orbit-setting-sheet")?.innerText.replace(/\s+/g, " ") ?? "";
+const stands = (words: string) => (document.querySelector<HTMLElement>(".orbit-setting-sheet")?.innerText ?? "").includes(words);
+const gone = () => !document.querySelector(".orbit-setting-sheet, .orbit-dialog");
+/** Long enough for a page that should not come: the kernel runs and has nothing left to do. */
+const quiet = async () => { await hand.run(async () => { await (window as any).app.plugins.plugins.orbit.running.orbit.still(); }); await new Promise(done => setTimeout(done, 500)); };
+
+if (scenario === "first") {
+  step("a new vault shows the page once, with everything running behind it", async () => {
+    await hand.until("the page stands", stands, "never text, titles, paths or names");
+    const words = await hand.run(page);
+    assert.match(words, /Orbit speaks .* Orbit sends/);
+    assert.doesNotMatch(words, /team|member|colleague/i);
+    assert.ok(await hand.run(() => "orbit:card.refresh" in (window as any).app.commands.commands));
+  });
+  step("the line on usage data is changed there, and Escape closes the page", async () => {
+    await hand.press("the word", "sends");
+    await hand.press("no", "sends no");
+    await hand.until("the sentence follows", stands, "sends no usage data");
+    await hand.until("the slip has closed", () => document.querySelectorAll(".orbit-layer").length === 1);
+    await hand.key("Escape", "Escape", 27);
+    await hand.until("the page is gone", gone);
+  });
+  step("after a restart it does not come again, and the word is kept", async () => {
+    await session.relaunch();
+    await ready();
+    await quiet();
+    assert.ok(await hand.run(gone));
+    await open("maintenance");
+    await hand.until("the word is kept", said, "Orbit sends no usage data.");
+  });
+} else if (scenario === "again") {
+  step("Obsidian ends while the page stands: it comes once more, and a press outside closes it", async () => {
+    await hand.until("the page stands", stands, "Orbit speaks");
+    await session.relaunch();
+    await ready();
+    await hand.until("the page stands again", stands, "Orbit speaks");
+    for (const type of ["mousePressed", "mouseReleased"]) await session.host.cdp!.send("Input.dispatchMouseEvent", { type, x: 8, y: 300, button: "left", clickCount: 1 });
+    await hand.until("the page is gone", gone);
+    await session.relaunch();
+    await ready();
+    await quiet();
+    assert.ok(await hand.run(gone));
+  });
+} else if (scenario.startsWith("looks-")) {
+  step("the page holds at three widths, light and dark", async () => {
+    const zh = scenario.endsWith("zh");
+    if (zh) { await hand.run(() => { localStorage.setItem("language", "zh"); }); await session.relaunch(); await ready(); }
+    await hand.until("the page stands", stands, zh ? "开始使用" : "Start");
+    for (const dark of [false, true]) {
+      await hand.run(dark => { (window as any).app.changeTheme(dark ? "obsidian" : "moonstone"); }, dark);
+      for (const width of [360, 580, 700]) {
+        await session.host.cdp!.send("Emulation.setDeviceMetricsOverride", { width, height: 720, deviceScaleFactor: 1, mobile: false });
+        await new Promise(done => setTimeout(done, 350));
+        const wrong = await hand.run(() => {
+          const frame = document.querySelector(".orbit-dialog")!.getBoundingClientRect(), found: string[] = [];
+          if (frame.left < 0 || frame.right > innerWidth || frame.bottom > innerHeight) found.push("the page leaves the window");
+          for (const one of document.querySelectorAll(".orbit-setting-sheet *")) { const box = one.getBoundingClientRect(); if (box.width > 1 && (box.left < frame.left - 1 || box.right > frame.right + 1)) found.push(one.className + " sticks out"); }
+          return found;
+        });
+        assert.deepEqual(wrong, [], String(width));
+        await hand.picture(`${dark ? "dark" : "light"}-${width}`);
+      }
+    }
+  });
+} else if (scenario === "kept") {
   step("the command opens the list of pages, with nothing about a team", async () => {
     await hand.run(() => { (window as any).app.vault.setConfig("settingsPopoutWindow", false); (window as any).app.commands.executeCommandById("orbit:config.open"); });
     await hand.until("the pages stand", said, "Features");
@@ -77,6 +141,7 @@ let failed = 0;
 try {
   await session.launch({ enableOrbit: true });
   steps.unshift(["the kernel runs", ready]);
+  if (scenario === "kept" || scenario === "off") steps.splice(1, 0, ["the first page is there and leaves with its button", async () => { await hand.press("start", "Start"); await hand.until("it is gone", gone); }]);
   for (const [name, work] of steps) {
     const began = Date.now();
     try { await work(); console.log(`✔ ${name} (${Date.now() - began} ms)`); }

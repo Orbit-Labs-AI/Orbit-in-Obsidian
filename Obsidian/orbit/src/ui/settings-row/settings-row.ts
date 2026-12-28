@@ -1,5 +1,5 @@
 import { createElement } from "preact";
-import { component, state } from "../component.ts";
+import { component, state, type Child } from "../component.ts";
 import { Icon } from "../icon.ts";
 import { PlainField } from "../parts/plain-field/plain-field.ts";
 import { UnfoldingAction } from "../parts/unfolding-action/unfolding-action.ts";
@@ -139,3 +139,14 @@ export const SettingListEditor = component({
           onPress: addEntry,
         })));
 });
+
+export const SettingSheet = component({
+  id: "setting-sheet",
+  name: ["设置句子页", "Settings sheet"],
+  purpose: ["在弹窗里排几句设置，末尾一个按钮。", "A few sentences of settings in a dialog, with one button at the end."],
+  props: { act: s.own<Child>(), children: s.optional(s.slot()) },
+  words: {},
+  role: "group",
+  keys: [],
+  states: { rest: ["平时", "At rest"] },
+}, ui => ({ act, children }) => createElement("div", ui.at(), children, createElement("div", ui.at("act"), act)));

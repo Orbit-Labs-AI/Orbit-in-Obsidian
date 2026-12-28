@@ -23,3 +23,9 @@ export function cards(register: readonly unknown[]): readonly Module[] {
     { of: thumbs, load: async () => ({ default: implement(thumbs, () => ({})) }) },
   ];
 }
+
+/** A module that holds nothing but its settings of the register. */
+export function holds(register: readonly unknown[], id: string, name: string): Module {
+  const of = contract({ id, name: { zh: name, en: name }, fixed: true, settings: registered(register, id) });
+  return { of, load: async () => ({ default: implement(of, () => ({})) }) };
+}

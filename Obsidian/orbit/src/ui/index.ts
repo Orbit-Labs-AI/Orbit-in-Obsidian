@@ -43,7 +43,7 @@ export { popover } from "./parts/popover/popover.ts";
 export { PropertyList, type Property } from "./parts/property-list/property-list.ts";
 export { Segmented, type Option } from "./parts/segmented/segmented.ts";
 export { sentence, type Place } from "./parts/sentence-pattern/sentence-pattern.ts";
-export { SettingIntro, SettingItemRow, SettingListEditor, SettingRow, SettingTodoRow } from "./settings-row/index.ts";
+export { SettingIntro, SettingItemRow, SettingListEditor, SettingRow, SettingSheet, SettingTodoRow } from "./settings-row/index.ts";
 export { StateMark } from "./parts/state-mark/state-mark.ts";
 export { table, type Sort, type TableProps } from "./parts/table/table.ts";
 export { Switch } from "./parts/switch/switch.ts";

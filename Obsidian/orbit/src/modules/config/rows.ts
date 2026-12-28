@@ -127,7 +127,7 @@ function errorWords(error: unknown): Words {
   return SAVE_FAILED;
 }
 
-const SettingRowView = component({
+export const SettingRowView = component({
   id: "config-setting-row",
   name: ["设置项", "Setting row"],
   purpose: ["将一条声明的设置绘制为完整句子、键值行或勾选项。", "Renders one declared setting as a whole sentence, key-value line, or check."],
@@ -453,7 +453,7 @@ function renderLineWord(word: LineWord, stay: SettingsStay): Place {
   return toWords(word.words);
 }
 
-const PartRowView = component({
+export const PartRowView = component({
   id: "config-part-row",
   name: ["设置页部件", "Settings page part"],
   purpose: ["展示模块提供的结构化设置行，并在加载缓慢或失败时保持页面完整。", "Renders structured lines from a module part while keeping the page intact on delay or failure."],
