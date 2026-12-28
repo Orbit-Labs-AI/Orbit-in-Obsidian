@@ -45,6 +45,7 @@ step("what is written in the text is kept when the page closes", async () => {
   assert.equal(await hand.run(shows, "can’t be kept"), false, "the draft is kept while one writes");
   await hand.picture("text");
   await hand.key(...ESCAPE);
+  await hand.until("the words are at rest", () => !document.querySelector(".orbit-dialog .is-edited"));
   await hand.key(...ESCAPE);
   await hand.until("it is closed", none);
   await hand.until("the words are stored", async (task: string) => { const { orbit } = (window as any).app.plugins.plugins.orbit.running; return (await orbit.me.call(orbit.named("task.get-description"), { task })).out.text === "Every ring twice."; }, made);
@@ -76,7 +77,29 @@ step("it is put into a new project by its name, and taken out again", async () =
   await hand.until("the calendar stands", () => document.querySelector('[role="grid"]'));
   await hand.picture("due");
   await hand.key(...ESCAPE);
+  await hand.until("the calendar is gone", () => !document.querySelector('[role="grid"]'));
   await hand.key(...ESCAPE);
+  await hand.until("it is closed", none);
+});
+step("a reason that isn’t sent is kept with its task and step, offered again and never sent by itself", async () => {
+  await call("detail.open", { item: made });
+  await hand.press("all", "All actions");
+  await hand.press("cancel", "Cancel");
+  await hand.until("the field stands", () => document.activeElement?.closest(".orbit-composer"));
+  await hand.type("No birds this winter");
+  await hand.picture("reason");
+  await new Promise(done => setTimeout(done, 700));
+  await hand.click(5, 500);
+  await hand.until("it is closed", none);
+  await call("detail.open", { item: made });
+  await hand.until("the page stands", dialog);
+  assert.equal(await hand.run(shows, "No birds this winter"), false);
+  assert.equal((await call("task.get", { task: made }) as any).fields.status, "todo");
+  await hand.press("all", "All actions");
+  await hand.press("cancel", "Cancel");
+  await hand.until("the words are there", shows, "No birds this winter");
+  await hand.press("not now", "Cancel").catch(() => {});
+  await hand.click(5, 500);
   await hand.until("it is closed", none);
 });
 step("killed in the middle of a title, the words are offered in the same field again", async () => {

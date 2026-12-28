@@ -179,8 +179,8 @@ export class PageView extends View {
     const { page, screen } = this, field = page.data.fields[name]!, base = page.text(name), label = this.nameOf(name), at = screen.say(label);
     const hint = field.in === "text" ? page.data.parts[name]?.empty : undefined, asked = hint && screen.say(pair(hint));
     if (!base) return sentence(words.loading, {}, "side");
-    if (!field.write || !page.may(name)) return h(Native, { key: `${name}:${base.revision}`, mount: (element: HTMLElement, life: Life) => { screen.writing(life).show(element, { text: base.text, shape }); } });
-    return h(Native, { key: name, mount: (element: HTMLElement, life: Life) => {
+    if (!field.write || !page.may(name)) return h(Native, { key: `${page.key}:${name}:${base.revision}`, mount: (element: HTMLElement, life: Life) => { screen.writing(life).show(element, { text: base.text, shape }); } });
+    return h(Native, { key: `${page.key}:${name}`, mount: (element: HTMLElement, life: Life) => {
       const kept = screen.writing(life).text(element, {
         shape, label: at, draft: this.draft(name), base, ...(asked && { hint: asked }),
         send: async (typed, { base: from }) => screen.sent(await page.save(name, typed, (from ?? base) as Text)),
@@ -349,7 +349,7 @@ export class BlankView extends View {
 
   typing(name: string, shape: "line" | "long", hint: Name | undefined): Child {
     const { blank, screen } = this, label = screen.say(this.nameOf(name));
-    return h(Native, { key: name, mount: (element: HTMLElement, life: Life) => {
+    return h(Native, { key: `${blank.key}:${name}`, mount: (element: HTMLElement, life: Life) => {
       const both = { label, text: String(blank.values.peek()[name] ?? ""), hint: hint ? screen.say(pair(hint)) : label, onInput: () => { blank.change(name, field.text); } };
       const field = screen.writing(life).field(element, shape === "line" ? { ...both, shape, onSubmit: () => { this.#text?.focus(); } } : { ...both, shape });
       if (shape === "line") element.querySelector("textarea, [contenteditable='true']")?.setAttribute("data-first", ""); else this.#text = field;
