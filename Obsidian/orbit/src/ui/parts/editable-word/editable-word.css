@@ -77,6 +77,54 @@
     padding: 4px 8px;
   }
 
+  .orbit-editable-word-slip {
+    display: grid;
+    gap: 8px;
+    min-inline-size: min(220px, calc(100vw - 32px));
+    max-inline-size: min(320px, calc(100vw - 32px));
+    padding: 4px;
+  }
+
+  .orbit-editable-word-about {
+    margin: 0 4px;
+    color: var(--orbit-soft);
+    font-size: var(--orbit-side);
+    line-height: 1.5;
+  }
+
+  .orbit-editable-word-notice {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    justify-content: space-between;
+    gap: 4px 10px;
+    margin: 0 4px;
+  }
+
+  .orbit-editable-word-note {
+    margin: 0;
+    color: var(--orbit-soft);
+    font-size: var(--orbit-small);
+    line-height: 1.45;
+  }
+
+  .orbit-editable-word-foot {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    justify-content: space-between;
+    gap: 4px 12px;
+    margin: 2px 4px 0;
+    padding-top: 6px;
+    border-top: 1px solid var(--orbit-line);
+    color: var(--orbit-soft);
+    font-size: var(--orbit-small);
+  }
+
+  .orbit-editable-word-counts {
+    line-height: 1.4;
+  }
+
   @media (hover: none) {
     .orbit-editable-word {
       --orbit-below: calc((45px - 1.2em) / 2);

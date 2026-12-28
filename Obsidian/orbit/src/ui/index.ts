@@ -14,7 +14,7 @@ export { Chip } from "./parts/chip/chip.ts";
 export { confirm, type ConfirmSpec } from "./parts/confirm/confirm.ts";
 export { dialog, openDialog, type DialogSpec, type Form } from "./parts/dialog/matter.ts";
 export { Disclosure } from "./parts/disclosure/disclosure.ts";
-export { EditableWord, type Change } from "./parts/editable-word/editable-word.ts";
+export { EditableWord, type Change, type SlipAction } from "./parts/editable-word/editable-word.ts";
 export { FilterChip } from "./parts/filter-chip/filter-chip.ts";
 export { ItemLink } from "./parts/item-link/item-link.ts";
 export { KeyHint } from "./parts/key-hint/key-hint.ts";
