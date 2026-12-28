@@ -4,6 +4,8 @@ import type { FieldOf, Key, Language, Name, Of, Rec, Revision } from "../kernel/
 export type ProjectKey = Key<"project">;
 
 const file = key("file"), person = text<string>(80);
+export const noProject: Name = { zh: "找不到项目", en: "Project not found." };
+export const noPerson: Name = { zh: "找不到这个人，请选择一位成员", en: "Nobody is known by that name. Choose a member." };
 export const projectLimits = { name: 100, members: 100, files: 500 } as const;
 
 export const projects = collection({
@@ -45,7 +47,6 @@ const authority = <K extends keyof typeof projectRights>(action: K) => ({ id: pr
 
 const which = key("project", { zh: "哪个项目", en: "Which project" });
 const written = shape({ project: key("project") });
-export type ProjectWritten = Of<typeof written>;
 const says = (verb: Name) => ({ project, ...more }: { readonly project: string }, language: Language, nameOf: (key: string) => string): string =>
   [`${verb[language]}${language === "zh" ? "：" : ": "}${nameOf(project)}`, ...Object.entries(more).filter(([, value]) => value !== undefined).map(([name, value]) => `${(projectFields as Record<string, Name>)[name]?.[language] ?? name}: ${JSON.stringify(value)}`)].join(language === "zh" ? "；" : "; ");
 const taken: Name = { zh: "已有这个名称的项目", en: "A project has this name already" };
@@ -81,6 +82,7 @@ export const setPeople = operation({
   input: shape({ project: which, set: patch(projects, ["lead", "members"], { zh: "只写要改的", en: "Only what changes" }) }),
   output: written,
   writes: [writes(projects, { fields: ["lead", "members"] })],
+  refuses: { "unknown-person": noPerson },
   says: says({ zh: "设置项目成员", en: "Set the people of" }),
 });
 const alone = shape({ project: which });

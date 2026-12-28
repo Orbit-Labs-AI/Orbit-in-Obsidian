@@ -122,6 +122,7 @@ export const stock: readonly { readonly group: keyof typeof groups; readonly dec
   { group: "layers", declaration: FootLine.declaration, examples: footLine },
   { group: "layers", declaration: AlertBar.declaration, examples: alertBar },
   { group: "layers", declaration: Confirm.declaration, examples: confirm },
+  { group: "patterns", declaration: Dialog.declaration, examples: dialog },
   { group: "patterns", declaration: Disclosure.declaration, examples: disclosure },
   { group: "patterns", declaration: Advanced.declaration, examples: advanced },
   { group: "lists", declaration: List.declaration, examples: list },

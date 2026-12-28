@@ -76,6 +76,29 @@ test("an agent creates freely alone; naming its owner as a team project lead req
   await solo.close();
 });
 
+test("lead and members are stored as who they mean, so every device of a person and every teammate reads the same", async () => {
+  const world = new World(), hub = new Hub(world), devices = ["gh-ada", "gh-ada", "gh-bob"].map(name => new Team(world, [module], name));
+  for (const device of devices) { await device.open(); await world.finish(device.orbit.part("project").start()); }
+  const [ada, phone] = devices as [Team, Team], { me } = ada.orbit;
+  const { out: { project } } = await world.finish(me.call(createProject, { name: "Guide" }));
+  await world.finish(me.call(setPeople, { project, set: { lead: "me", members: { add: ["me", "gh-bob"] } } }));
+  for (let round = 0; round < 2; round++) for (const device of devices) await world.finish(hub.meet(device, "sync"));
+  for (const { orbit } of devices) {
+    const { out } = await world.finish(orbit.me.call(getProject, { project }));
+    assert.deepEqual([out.lead, out.members.toSorted()], ["gh-ada", ["gh-ada", "gh-bob"]]);
+  }
+  for (const set of [{ lead: "" }, { lead: " " }, { members: { add: [""] } }]) {
+    await assert.rejects(world.finish(me.call(setPeople, { project, set })), { code: "unknown-person" });
+  }
+  await world.finish(phone.orbit.me.call(setPeople, { project, set: { members: { remove: ["me"] } } }));
+  assert.deepEqual(phone.orbit.me.get(projects, project)!.members, ["gh-bob"]);
+  await world.finish(phone.orbit.me.call(archiveProject, { project }));
+  await assert.rejects(world.finish(phone.orbit.me.call(archiveProject, { project })), { code: "unavailable" });
+  await world.finish(phone.orbit.me.call(restoreProject, { project }, { expect: phone.orbit.me.get(projects, project)!.$.revision }));
+  await world.finish(phone.orbit.me.call(deleteProject, { project }, { expect: phone.orbit.me.get(projects, project)!.$.revision }));
+  for (const device of devices) await device.close();
+});
+
 test("a team device cannot claim an identically named local lead on another device", async () => {
   const world = new World(), hub = new Hub(world);
   const a = new Team(world, [module], "me"), b = new Team(world, [module], "me");

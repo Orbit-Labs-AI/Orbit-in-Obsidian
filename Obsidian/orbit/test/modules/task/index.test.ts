@@ -44,6 +44,19 @@ test("offline parent circles cut at the smallest key, keep its old project and b
   assert.deepEqual(index.waiting("task:b"), [{ on: "circle", tasks: ["task:a", "task:b"] }]);
 });
 
+test("a circle whose smallest key never moved takes the project it stood in through its parent, from whichever task it is read", () => {
+  const rows = [
+    { ...task("task:a"), parent: "task:b" as const },
+    { ...task("task:b"), parent: "task:c" as const, beforeMove: "project:alpha" as const },
+    { ...task("task:c"), parent: "task:a" as const, beforeMove: "project:beta" as const },
+    { ...task("task:d"), parent: "task:c" as const },
+  ];
+  for (let from = 0; from < rows.length; from++) {
+    const index = new TaskIndex([...rows.slice(from), ...rows.slice(0, from)], { today });
+    assert.deepEqual(rows.map(row => index.project(row.key)), rows.map(() => "project:alpha"));
+  }
+});
+
 test("a canceled or deleted prerequisite releases a task; an unknown one does not", () => {
   const index = new TaskIndex([
     { ...task("task:a"), prerequisites: ["task:b", "task:c"] },

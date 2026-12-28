@@ -11,7 +11,7 @@ const words = {
   tasks: ["任务", "Tasks"], none: ["没有任务", "No tasks"], about: ["进展", "Progress"],
   late: ["逾期 {n} 天", "{n} days overdue"], lateOne: ["逾期 1 天", "1 day overdue"],
   waits: ["等“{title}”完成", "Waits for {title}"], more: ["等“{title}”和另外 {n} 项完成", "Waits for {title} and {n} more"], start: ["{day}起可以做", "Can begin on {day}"], away: ["等的内容还没到这台设备", "Waits for something that isn’t here yet"], circle: ["在互相等待，请选择", "They wait for each other; choose"],
-  broken: ["{fields}读不出来，请打开查看", "{fields} can’t be read; open the task"], twice: ["{fields}在两台设备上改得不同，请确认现在的值", "{fields} was changed differently on two devices; check what it is now"],
+  broken: ["{fields}读不出来，请打开查看", "{fields} can’t be read; open the task"], twice: ["{fields}在两台设备上改得不同，请打开选择", "{fields}: changed differently on two devices; open the task and choose"],
   accept: ["等 {person} 验收", "Waits for {person} to accept"], mine: ["等你验收", "Waits for you to accept"], again: ["验收后又改过，等你再看", "Changed since it was accepted; look again"],
   progress: ["{all} 项中完成 {done} 项", "{done} of {all} done"], progressLate: ["{all} 项中完成 {done} 项，逾期 {late} 项", "{done} of {all} done, {late} overdue"], lateIn: ["逾期 {n}", "{n} overdue"],
   all: ["在列表中查看全部 {n} 项", "See all {n} in the list"],

@@ -2,10 +2,12 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import type { Task, TaskKey } from "../../../src/contracts/task.ts";
 import {
-  archiveTask, assignTask, cancelTask, createTask, deleteTask, finishSeen, finishTask, moveTask, reopenTask,
-  restoreTask, setAcceptor, splitTask, submitTask, tasks, updateTask,
+  archiveTask, assignTask, cancelTask, createTask, deleteTask, finishSeen, finishTask, getTask, moveTask, reopenTask,
+  restoreTask, setAcceptor, setPermission, splitTask, submitTask, tasks, updateTask,
 } from "../../../src/contracts/task.ts";
-import { helper, judged, only, two } from "./fixture.ts";
+import { createProject, deleteProject, projects } from "../../../src/contracts/project.ts";
+import { rankKey } from "../../../src/shared/rank.ts";
+import { helper, judged, only, people, two } from "./fixture.ts";
 
 const one = (key: TaskKey) => ({ tasks: [key] });
 const saw = (who: any, key: TaskKey) => ({ expect: who.get(key).$.revision });
@@ -40,7 +42,7 @@ test("2a.6 2b.3: move and creation need edit at the destination, detach needs on
 });
 
 test("2b.3: a parent's deletion never writes a colleague's child; archived may reopen, deleted fails closed", async () => {
-  const { alice, bob, key: parent, meet } = await two({ project: "project:guide" });
+  const { alice, bob, key: parent, meet } = await two({ project: "Guide" });
   const { out: { tasks: [child] } } = await bob.me(createTask, { title: "Locked", parent, editing: "asker" });
   await meet();
   const childRevision = alice.get(child).$.revision;
@@ -62,6 +64,143 @@ test("2a.6 2b.3: remove the editable end of a dual tie; report exactly the remai
   await tie(alice, key, mine, "add"); await tie(bob, mine, key, "add"); await meet();
   const { out } = await tie(bob, mine, key, "remove"); await meet();
   assert.deepEqual([out.stillRelated, alice.get(key).related, alice.get(mine).related], [[key], [mine], []]);
+});
+
+test("an agent takes a link off the task it has read and names the end that still holds it; a person clears both ends", async () => {
+  const { alice, key, meet } = await two();
+  const { out: { tasks: [other] } } = await alice.me(createTask, { title: "Other", related: [key] });
+  await alice.me(updateTask, { ...one(key), set: { related: { add: [other] } } });
+  await meet();
+  const set = { related: { remove: [other] } };
+  const { out } = await alice.agent(updateTask, { ...one(key), set }, saw(alice, key));
+  assert.deepEqual([out.stillRelated, alice.get(key).related, alice.get(other).related], [[other], [], [key]]);
+  assert.equal((await alice.me(updateTask, { ...one(key), set })).out.stillRelated, undefined);
+  assert.deepEqual(alice.get(other).related, []);
+  await alice.me(updateTask, { ...one(key), set: { related: { add: [other] } } });
+  await alice.me(updateTask, { ...one(other), set: { related: { add: [key] } } });
+  const both = await alice.agent(updateTask, { tasks: [key, other], set: { related: { remove: [key, other] } } }, { expect: [key, other].map(id => alice.get(id).$.revision) });
+  assert.deepEqual([both.out.stillRelated, alice.get(key).related, alice.get(other).related], [undefined, [], []]);
+});
+
+test("a rank that isn't ours stops nobody from making a task, stays as it is and is refused when it is written new", async () => {
+  const { alice, key, world } = await two();
+  const project = (await alice.me(createProject, { name: "Guide" })).out.project;
+  const { out: { tasks: [bad] } } = await alice.me(createTask, { title: "Old", project });
+  const { store } = alice.orbit, table = store.table(tasks);
+  await world.finish(store.commit({ by: { person: "gh-alice" }, via: "window", op: "task.move", do: [table.change(bad, { rank: "z-1" })] }));
+  const { out: { tasks: [next] } } = await alice.me(createTask, { title: "New", project });
+  assert.equal(alice.get(bad).rank, "z-1");
+  assert.ok(rankKey(alice.get(bad).rank, bad) < rankKey(alice.get(next).rank, next));
+  for (const rank of ["z-1", "", "z".repeat(150)]) await assert.rejects(alice.me(moveTask, { ...one(key), rank }), only("invalid"));
+  await assert.rejects(alice.me(createTask, { title: "Bad", rank: "z-1" }), only("invalid"));
+});
+
+test("every identity is stored as who it means, so all devices read the same; an empty one is refused and nothing is written", async () => {
+  const { all: [alice, bob, phone], meet } = await people("gh-alice", "gh-bob", "gh-alice");
+  const mine = { title: "Print", editing: "participants", editors: ["me", "gh-alice"] };
+  const { out: { tasks: [key] } } = await alice!.me(createTask, mine);
+  const { out: { tasks: [part] } } = await alice!.me(splitTask, { task: key, into: [mine] });
+  assert.deepEqual([alice!.get(key).editors, alice!.get(part).editors], [["gh-alice"], ["gh-alice"]]);
+  await alice!.me(setAcceptor, { ...one(key), acceptor: "me" });
+  await alice!.me(setPermission, { ...one(key), add: ["me", "gh-bob"] });
+  await meet();
+  for (const who of [alice!, bob!, phone!]) assert.deepEqual([who.get(key).acceptor, who.get(key).editors.toSorted()], ["gh-alice", ["gh-alice", "gh-bob"]]);
+  await phone!.me(setPermission, { ...one(key), remove: ["me"] });
+  assert.deepEqual(phone!.get(key).editors, ["gh-bob"]);
+  const before = alice!.get(key).$.revision;
+  for (const [operation, input] of [
+    [setAcceptor, { ...one(key), acceptor: " " }], [setPermission, { ...one(key), add: [""] }], [createTask, { title: "No", editors: [" "] }],
+    [splitTask, { task: key, into: [{ title: "No", editors: [""] }] }], [createTask, { title: "No", assignees: [{ to: "person", person: " " }] }],
+  ] as const) await assert.rejects(alice!.me(operation, input), only("unknown-person"));
+  assert.deepEqual([alice!.get(key).$.revision, [...alice!.orbit.me.all(tasks)].length], [before, 2]);
+  await alice!.me(setAcceptor, { ...one(key), acceptor: null });
+  assert.equal(alice!.get(key).acceptor, null);
+});
+
+test("an agent can't make a task as running that it couldn't start; a person can", async () => {
+  const { alice, key } = await two();
+  const { out: { tasks: [waits] } } = await alice.me(createTask, { title: "Waits", prerequisites: [key] });
+  for (const more of [{ prerequisites: [key] }, { start: "2099-01-01" }]) {
+    const input = { title: "Bind", status: "in-progress", ...more };
+    await assert.rejects(alice.agent(createTask, input), only("waiting"));
+    await assert.rejects(alice.agent(createTask, { title: "Whole", subtasks: [input] }), only("waiting"));
+    await assert.rejects(alice.agent(splitTask, { task: key, into: [input] }), only("waiting"));
+    await alice.me(createTask, input);
+  }
+  await assert.rejects(alice.agent(splitTask, { task: waits, into: [{ title: "Part", status: "in-progress" }] }), only("waiting"));
+  const { out: { tasks: [free] } } = await alice.agent(createTask, { title: "Free", status: "in-progress" });
+  assert.equal(alice.get(free).status, "in-progress");
+});
+
+test("a wrong state is called one, and a missing right is called one", async () => {
+  const { alice, bob, key, meet } = await two({ editing: "asker" });
+  await assert.rejects(alice.me(reopenTask, one(key), saw(alice, key)), only("unavailable"));
+  await alice.me(archiveTask, one(key));
+  for (const [operation, input] of [[archiveTask, {}], [updateTask, { set: { title: "New" } }], [updateTask, { status: "in-progress" }],
+    [moveTask, { parent: null }], [assignTask, { add: [helper("gh-alice")] }]] as const) {
+    await assert.rejects(alice.me(operation, { ...one(key), ...input }), (error: any) => only("unavailable")(error) && !/permission|cannot change/i.test(error.message));
+  }
+  const { mayNot } = (await alice.me(getTask, { task: key })).out;
+  assert.deepEqual(["task.create" in mayNot, "task.archive" in mayNot], [false, true]);
+  await meet();
+  await assert.rejects(bob.me(updateTask, { ...one(key), set: { title: "New" } }), only("not-allowed"));
+});
+
+test("a second report while the task awaits acceptance is kept with new files, and else refused rather than lost", async () => {
+  const { alice, key } = await two();
+  const names = () => alice.device.disk.names().map((name: string) => alice.device.disk.peek(name)).join("");
+  await alice.agent(submitTask, { ...one(key), report: "First" }, saw(alice, key));
+  await assert.rejects(alice.agent(submitTask, { ...one(key), report: "The second" }, saw(alice, key)), only("already-submitted"));
+  await alice.agent(submitTask, { ...one(key), report: "The third", files: ["file:tables"] }, saw(alice, key));
+  assert.ok(names().includes("The third"));
+  await alice.agent(updateTask, { ...one(key), status: "in-progress" }, saw(alice, key));
+  await alice.agent(submitTask, { ...one(key), report: "The fourth" }, saw(alice, key));
+  assert.ok(names().includes("The fourth"));
+});
+
+test("a newly named task or project that isn't there is missing, in the same words as a deleted one; what was stored stays", async () => {
+  const { alice, key } = await two();
+  const { out: { tasks: [gone] } } = await alice.me(createTask, { title: "Gone" });
+  const { out: { project } } = await alice.me(createProject, { name: "Over" });
+  await alice.me(updateTask, { ...one(key), set: { related: { add: [gone] } } });
+  await alice.me(deleteTask, one(gone), saw(alice, gone));
+  await alice.me(deleteProject, { project }, { expect: alice.orbit.me.get(projects, project).$.revision });
+  const said = new Set<string>();
+  const refused = (call: Promise<unknown>) => assert.rejects(call, (error: any) => { said.add(error.message); return only("missing")(error); });
+  for (const other of ["task:aaaaaaaaaaaaaaaa", gone]) {
+    for (const field of ["prerequisites", "related"]) {
+      if (field !== "related" || other !== gone) await refused(alice.me(updateTask, { ...one(key), set: { [field]: { add: [other] } } }));
+      await refused(alice.agent(createTask, { title: "New", [field]: [other] }));
+      await refused(alice.me(splitTask, { task: key, into: [{ title: "New", [field]: [other] }] }));
+    }
+    await refused(alice.me(moveTask, { ...one(key), parent: other }));
+  }
+  assert.equal(said.size, 1);
+  for (const other of ["project:aaaaaaaaaaaaaaaa", project]) {
+    await refused(alice.me(moveTask, { ...one(key), project: other }));
+    await refused(alice.me(createTask, { title: "New", project: other }));
+  }
+  assert.equal(said.size, 2);
+  await alice.me(updateTask, { ...one(key), set: { title: "Still here", related: { add: [gone] } } });
+  assert.deepEqual(alice.get(key).related, [gone]);
+});
+
+test("a description that changes between the look and the split is reviewed again: no line is lost and no step stands twice", async () => {
+  const answers = new Set<string>();
+  for (let gap = 0; gap <= 10; gap++) {
+    const { alice: { device }, key, world } = await two({ description: "- [ ] cover" });
+    await device.close();
+    const { me } = await device.open(), said = (call: Promise<unknown>) => call.then(() => "done", (error: any) => error.code);
+    const update = said(me.call(updateTask, { ...one(key), set: { description: "- [ ] cover\n- [ ] pages" } }));
+    const split = said(world.pause(gap).then(() => me.call(splitTask, { task: key, into: [{ title: "Cover", step: "- [ ] cover" }] })));
+    const [first, answer] = await world.finish(Promise.all([update, split]));
+    const { text } = await world.finish(me.text(tasks, key, "description")) as { text: string };
+    const all = [...me.all(tasks)].length;
+    assert.deepEqual([first, text, all], answer === "done" ? ["done", "- [ ] pages", 2] : ["done", "- [ ] cover\n- [ ] pages", 1], `${gap}: ${answer}`);
+    answers.add(answer);
+    await device.close();
+  }
+  assert.deepEqual([...answers].toSorted(), ["changed", "done"]);
 });
 
 test("2a.6 2b.3: no privilege escalation through a status change, and an agent removes only itself", async () => {
