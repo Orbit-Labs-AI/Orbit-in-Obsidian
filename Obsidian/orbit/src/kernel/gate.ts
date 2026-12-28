@@ -8,7 +8,7 @@ import type { Store } from "./store/store.ts";
 import { same } from "./store/table.ts";
 import { Tx } from "./store/tx.ts";
 
-export interface Caller { readonly by: By; readonly via: string; readonly cause?: Act; readonly hops?: number; readonly signal: AbortSignal }
+export interface Caller { readonly by: By; readonly via: string; readonly cause?: Act; readonly hops?: number; readonly automaticKey?: true; readonly signal: AbortSignal }
 export interface Options {
   readonly key?: string;
   readonly expect?: Revision | readonly Revision[] | Readonly<Record<string, Readonly<Record<string, unknown>>>>;
@@ -423,7 +423,7 @@ export class Gate {
         await record(JSON.stringify({ out }));
       } finally { end.abort(); }
     }
-    if (!changes.length && (!key || operation.does === "read")) return { out };
+    if (!changes.length && (!key || operation.does === "read" || (caller.automaticKey && !reaching && out === undefined))) return { out };
     const { act, saved } = this.#store.commit({ by, via, op: effective.id, do: changes, ...(undoing ? { undoes: undoing.act } : {}),
       ...(tx.words ? { words: tx.words } : {}), ...(key && sum ? { key, sum, ...(!reaching && { out }) } : {}), ...(cause ? { cause: cause.act } : {}),
       ...(caller.hops !== undefined ? { hops: caller.hops + 1 } : {}) }, signal);

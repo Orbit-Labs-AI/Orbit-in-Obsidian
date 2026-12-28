@@ -269,8 +269,17 @@ export class Orbit {
   #speaker(caller: Caller, effect?: string): Speaker {
     let step = 0;
     const { by, via, signal } = caller;
-    const speaker: Speaker = { by, via, signal, became: (operation, key) => this.#gate.became(caller, operation, effect ? JSON.stringify([effect, key]) : key), may: (operation, input) => this.#gate.may(caller, operation, input), call: (operation, input, options) =>
-      this.#gate.call(operation, input, this.#source(caller), effect ? { ...options, key: JSON.stringify([effect, options?.key ?? step++]) } : options) };
+    const speaker: Speaker = {
+      by, via, signal,
+      became: (operation, key) => this.#gate.became(caller, operation, effect ? JSON.stringify([effect, key]) : key),
+      may: (operation, input) => this.#gate.may(caller, operation, input),
+      call: (operation, input, options) => {
+        const from = this.#source(caller);
+        if (!effect) return this.#gate.call(operation, input, from, options);
+        const key = JSON.stringify([effect, options?.key ?? step++]);
+        return this.#gate.call(operation, input, options?.key ? from : { ...from, automaticKey: true }, { ...options, key });
+      },
+    };
     this.#callers.set(speaker, caller);
     return speaker;
   }

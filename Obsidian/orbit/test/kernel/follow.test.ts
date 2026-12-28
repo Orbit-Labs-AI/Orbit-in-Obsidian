@@ -119,6 +119,20 @@ test("a part catches up with everything it missed, if it asks for the past", asy
   strictEqual(index.size, 28);
 });
 
+test("completing unrelated tasks produces no empty replies or extra files", async () => {
+  const world = new World(), mac = new Device(world, modules), orbit = await mac.open();
+  const made = await world.finish(orbit.me.call(createTask, { title: "no comment" }));
+  const done = await world.finish(orbit.me.call(changeTask, { id: made.out.id, status: "done" }));
+  await world.finish(orbit.still());
+  const delivered = await world.finish((async () => {
+    const ids: string[] = [];
+    for await (const batch of orbit.store.log.all()) for (const act of batch) ids.push(act.act);
+    return ids;
+  })());
+  deepStrictEqual(new Set(delivered), new Set([made.act, done.act]));
+  await mac.close();
+});
+
 test("a follower on Ann's device credits Ann, not Bob who sent the news", async () => {
   const world = new World(), hub = new Hub(world), bob = new Device(world, modules, "bob");
   let reply: string | undefined;
