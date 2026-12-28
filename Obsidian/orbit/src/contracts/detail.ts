@@ -30,9 +30,10 @@ export interface PartData {
   readonly as: "text" | "rows" | "own";
   readonly for?: Workspace;
   readonly empty?: Name;
-  readonly add?: { readonly name: Name; readonly typed?: (item: never, words: string) => Act; readonly chosen?: (item: never, one: never) => Act };
-  readonly move?: (item: never, moved: Row, order: readonly Row[]) => Act;
+  readonly add?: { readonly name: Name; readonly typed?: (item: never, words: string, rank: string) => Act; readonly chosen?: (item: never, one: Seen<never>, rank: string) => Act };
+  readonly move?: (item: never, moved: Seen<never>, to: Moved) => Act;
 }
+export interface Moved { readonly rank: string; readonly order: readonly string[] }
 
 export interface ItemData {
   readonly kind: string;
@@ -41,7 +42,15 @@ export interface ItemData {
   readonly fields: Readonly<Record<string, FieldData>>;
   readonly sentences: readonly Sentence[];
   readonly parts: Readonly<Record<string, PartData>>;
-  readonly creates?: { readonly by: AnyOperation; readonly name: Name; readonly needs: readonly string[]; readonly missing: Name; readonly act: (values: never) => Act };
+  readonly creates?: {
+    readonly by: AnyOperation;
+    readonly name: Name;
+    readonly needs: readonly string[];
+    readonly missing: Name;
+    readonly states?: { readonly field: string; readonly options: Readonly<Record<string, Name>>; readonly normal: string };
+    readonly act: (values: never) => Act;
+    readonly made: (out: never) => Key;
+  };
 }
 
 export const placesOf = (words: string): readonly string[] => [...words.matchAll(/\{([a-zA-Z-]+)\}/g)].map(found => found[1]!);
@@ -64,9 +73,9 @@ function sound(data: ItemData): ItemData {
 
 export const itemKind = <const K extends string>(kind: K) => ({
   field: <const T extends Type<any>>(type: T, more: Omit<FieldData, "type" | "write"> & { readonly write?: (item: Seen<Key<K>>, change: Change<T>) => Act }) => ({ type, ...more }) as FieldData,
-  part: <const Chosen = never>(more: Omit<PartData, "add" | "move"> & {
-    readonly add?: { readonly name: Name; readonly typed?: (item: Seen<Key<K>>, words: string) => Act; readonly chosen?: (item: Seen<Key<K>>, one: Chosen) => Act };
-    readonly move?: (item: Seen<Key<K>>, moved: Row, order: readonly Row[]) => Act;
+  part: <const C extends string = K>(more: Omit<PartData, "add" | "move"> & {
+    readonly add?: { readonly name: Name; readonly typed?: (item: Seen<Key<K>>, words: string, rank: string) => Act; readonly chosen?: (item: Seen<Key<K>>, one: Seen<Key<C>>, rank: string) => Act };
+    readonly move?: (item: Seen<Key<K>>, moved: Seen<Key<C>>, to: Moved) => Act;
   }) => more as PartData,
   item: (data: Omit<ItemData, "kind">) => sound({ kind, ...data }),
 });
@@ -86,22 +95,24 @@ export interface Step {
   readonly act: (answer: Answer) => Act;
 }
 
+export interface Text { readonly text: string; readonly revision: Revision }
 interface Shown {
   readonly item: Seen;
   readonly values: Values;
+  readonly texts: Readonly<Record<string, Text>>;
   readonly path: readonly { readonly title: string; readonly item?: Key }[];
   readonly state: { readonly words: Name; readonly icon: string; readonly tone?: "crit" | "warn" | "ai" };
   readonly lines: readonly Line[];
 }
 export type ItemNow =
-  | Shown & { readonly fate: "here"; readonly steps: readonly Step[]; readonly next?: string; readonly open?: readonly Open[] }
+  | Shown & { readonly fate: "here"; readonly steps: readonly Step[]; readonly next?: string; readonly mayNot: readonly string[]; readonly open: readonly Open[] }
   | Shown & { readonly fate: "damaged" | "deleted" }
   | { readonly fate: "on-its-way" | "unknown" };
 
 export interface Row {
   readonly key: string;
   readonly title: string;
-  readonly item?: Key;
+  readonly item?: Seen;
   readonly mark?: { readonly icon: string; readonly words: Name; readonly tone?: "crit" | "warn" | "ai" };
   readonly under?: Line;
   readonly rank?: string;
@@ -117,7 +128,7 @@ export interface Choice { readonly value: unknown; readonly title: string; reado
 export interface ItemCode {
   readonly watch: (item: Key, stay: Stay, show: (now: ItemNow) => void) => Stop;
   readonly parts: Readonly<Record<string, PartCode>>;
-  readonly choices: (of: string, item: Key | null, asked: string, stay: Stay) => readonly Choice[];
+  readonly choices: (of: string, item: Key | null, stay: Stay) => readonly Choice[];
   readonly nameOf: (of: string, value: unknown, stay: Stay) => string;
 }
 
