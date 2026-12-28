@@ -1,16 +1,13 @@
 import { computed, untracked } from "@preact/signals";
 import { createElement, createRef } from "preact";
-import { component, h, state, type Child, type Ground, type Live, type State } from "../../component.ts";
+import { component, h, state, type Child } from "../../component.ts";
 import { drag } from "../../drag.ts";
-import { Draft, type Plain, type Values } from "../../draft.ts";
-import type { Host } from "../../host.ts";
-import { composing, openLayer, roomOf, tabbable, type Layer, type Reason } from "../../layers.ts";
-import type { Life } from "../../life.ts";
+import { roomOf, tabbable, type Layer } from "../../layers.ts";
 import { clamp, fit, px, stretch, type Box, type Edge } from "../../place.ts";
 import { s } from "../../schema.ts";
-import { fill, inLanguage, type Words } from "../../words.ts";
+import { fill, type Words } from "../../words.ts";
 import { Button } from "../button/button.ts";
-import { toast, untoast } from "../toast/toast.ts";
+import { Toolbar, type ToolbarAction } from "../toolbar/toolbar.ts";
 import { UnfoldingAction } from "../unfolding-action/unfolding-action.ts";
 
 const WIDTH_PX = { small: 420, medium: 640, large: 920 }, LEAST = { width: 300, height: 180 };
@@ -30,6 +27,18 @@ export type News = {
   readonly actions?: Child;
 };
 
+/** One matter in the window. Those below the last one keep their place in the text and wait. */
+export type Page = {
+  readonly key: string;
+  readonly body: Child;
+  /** The facts and the talk: beside the text where there is room, and scrolled by themselves; else below it. */
+  readonly aside?: Child;
+  /** What had the focus when the next page came. */
+  readonly returns: HTMLElement | null;
+};
+/** Only the free part of the head moves the window: words can be selected, controls pressed. */
+const HELD_BY_OTHERS = "button, a, input, textarea, [role], [contenteditable], .orbit-dialog-words";
+
 const isKept = (value: unknown): value is Kept => typeof value === "object" && value !== null
   && ["dx", "top", "width"].every(name => Number.isFinite((value as Record<string, unknown>)[name]));
 
@@ -46,10 +55,20 @@ export const Dialog = component({
     layer: s.own<Layer>(),
     news: s.preset(s.own<readonly News[]>(), []),
     foot: s.optional(s.slot()),
-    children: s.optional(s.slot()),
+    /** Drawn in the place of the title, for one that can be changed. */
+    heading: s.optional(s.slot()),
+    /** Where the matter belongs: a path, above the title. */
+    path: s.optional(s.slot()),
+    /** What one can do with it, beside Close. */
+    tools: s.preset(s.own<readonly ToolbarAction[]>(), []),
+    /** The matter from which one came to this one, in the same window. */
+    back: s.optional(s.own<{ readonly title: Words; readonly onPress: () => void }>()),
+    pages: s.own<readonly Page[]>(),
   },
   words: {
     close: ["关闭", "Close"],
+    tools: ["可以做的事", "What one can do"],
+    back: ["回到“{title}”", "Back to {title}"],
     move: ["移动窗口：方向键移动，按住 Shift 改变大小", "Move the window: arrow keys move it, with Shift they change its size"],
   },
   role: "dialog",
@@ -63,18 +82,21 @@ export const Dialog = component({
     trouble: ["没有保存成功", "Could not be saved"],
     restored: ["找回了上次没有保存的内容", "Brought back what was not saved"],
     both: ["别人也改了同一处", "Somebody else has changed the same"],
+    wide: ["事实和讨论在正文旁边，窄的时候在下面", "Facts and talk beside the text, below it where it is narrow"],
+    followed: ["从一项到另一项，窗口不变，可以返回", "From one matter to the next in the same window, with a way back"],
   },
 }, ui => {
   const { layer, place, width } = ui.props.peek(), { life, host } = ui, { win } = ui.ground;
-  const frame = createRef<HTMLElement>(), head = createRef<HTMLElement>(), body = createRef<HTMLElement>();
+  const frame = createRef<HTMLElement>(), head = createRef<HTMLElement>(), heading = createRef<HTMLElement>();
   const answer = createRef<HTMLElement>();
   const key = `place:${place}`, found = host.keep.read(key), kept = isKept(found) ? found : null;
   const room = state(roomOf(win.peek())), letter = state(16), page = computed(() => room.value.width < PAGE_BELOW_PX);
   const middle = (at: Box) => at.left + at.width / 2;
   const box = state<Box>({ left: 0, top: 0, width: kept?.width ?? WIDTH_PX[width], height: 0 });
-  const height = state(kept?.height ?? null), placed = state(false);
+  /** `still` holds the height while the matters change in a window that was as high as its first one. */
+  const height = state(kept?.height ?? null), still = state<number | null>(null), tall = computed(() => height.value ?? still.value), placed = state(false);
   const least = () => ({ width: Math.min(LEAST.width, room.peek().width), height: Math.min(LEAST.height, room.peek().height) });
-  const seen = computed(() => fit({ ...box.value, height: height.value ?? 0 }, room.value, { width: LEAST.width, height: height.value === null ? 0 : LEAST.height }, EDGE_PX));
+  const seen = computed(() => fit({ ...box.value, height: tall.value ?? 0 }, room.value, { width: LEAST.width, height: tall.value === null ? 0 : LEAST.height }, EDGE_PX));
 
   const remember = () => {
     const at = box.peek();
@@ -83,6 +105,19 @@ export const Dialog = component({
   const real = (): Box => { const at = frame.current!.getBoundingClientRect(); return { left: at.left, top: at.top, width: at.width, height: at.height }; };
   const move = (from: Box, dx: number, dy: number) => { box.value = fit({ ...from, left: from.left + dx, top: from.top + dy }, room.peek(), least(), EDGE_PX); };
   const pull = (from: Box, edge: Edge, dx: number, dy: number) => { const to = stretch(from, edge, dx, dy, room.peek(), least()); box.value = to; height.value = to.height; };
+  /** As large as the window allows, and back again. */
+  let before: readonly [Box, number | null] | null = null;
+  const grow = () => {
+    if (page.peek()) return;
+    if (before) { [box.value, height.value] = before; before = null; } else {
+      const { left, top, width: wide, height: high } = room.peek();
+      before = [box.peek(), height.peek()];
+      box.value = { left: left + wide * 0.05, top: top + high * 0.05, width: wide * 0.9, height: high * 0.9 };
+      height.value = high * 0.9;
+    }
+    remember();
+  };
+  const isFree = (event: Event) => { const held = (event.target as Element).closest(HELD_BY_OTHERS); return !held || !head.current!.contains(held); };
   const gesture = (change: (from: Box, dx: number, dy: number) => void) => () => {
     if (page.peek()) return null;
     const from = real(), before = [box.peek(), height.peek()] as const;
@@ -102,16 +137,22 @@ export const Dialog = component({
     untracked(look);
     return () => { for (const end of ends) end(); };
   });
-  let begun = false, focused = false, answered: string | undefined;
+  const shownPage = () => frame.current!.querySelector<HTMLElement>(".orbit-dialog-body:not([inert])")!;
+  let begun = false, focused = false, answered: string | undefined, shown = ui.props.peek().pages.at(-1)!.key;
   ui.drawn(() => {
     const said = answer.current?.textContent ?? undefined;
     if (said !== answered && said) answer.current!.scrollIntoView({ block: "nearest" });
     answered = said;
+    const { pages } = ui.props.peek(), last = pages.at(-1)!;
+    if (last.key !== shown) {
+      shown = last.key;
+      (last.returns?.isConnected ? last.returns : heading.current!).focus({ preventScroll: true });
+    }
     const { activeElement, body: page } = layer.element.ownerDocument;
     if (focused && layer.open && activeElement === page) layer.element.focus({ preventScroll: true });
     if (placed.peek() && !focused && frame.current?.style.visibility === "visible") {
       focused = true;
-      const inside = body.current!, touch = win.peek().matchMedia("(hover: none)").matches;
+      const inside = shownPage(), touch = win.peek().matchMedia("(hover: none)").matches;
       (touch ? layer.element : inside.querySelector<HTMLElement>("[data-first]") ?? tabbable(inside)[0] ?? layer.element).focus({ preventScroll: true });
     }
     if (begun || !frame.current || !head.current) return;
@@ -120,176 +161,38 @@ export const Dialog = component({
     box.value = { left: left + (wide - across) / 2 + (kept?.dx ?? 0), top: top + (kept?.top ?? Math.max(EDGE_PX, (high - own) * 0.4)), width: box.peek().width, height: own };
     placed.value = true;
     layer.element.setAttribute("aria-labelledby", ui.id("title"));
-    drag(ui.ground, life, head.current, event => (event.target as Element).closest("button") ? null : gesture(move)());
+    drag(ui.ground, life, head.current, event => isFree(event) ? gesture(move)() : null);
     for (const edge of frame.current.querySelectorAll<HTMLElement>("[data-edge]")) drag(ui.ground, life, edge, gesture((from, dx, dy) => pull(from, edge.dataset.edge as Edge, dx, dy)));
   });
 
   let armed = false;
-  return ({ title, news, foot, children }) => {
+  return ({ title, news, foot, heading: drawn, path, tools, back, pages }) => {
+    if (pages.length > 1 && tall.peek() === null && frame.current) still.value = frame.current.offsetHeight;
     const { left, top, width: wide } = page.value ? room.value : seen.value;
-    const high = page.value ? room.value.height : height.value === null ? null : seen.value.height;
+    const high = page.value ? room.value.height : tall.value === null ? null : seen.value.height;
     const most = high ?? clamp(room.value.top + room.value.height - EDGE_PX - top, LEAST.height, room.value.height);
-    const short = most < SHORT_BELOW_EM * letter.value, first = news.find(({ answers }) => answers);
+    const short = most < SHORT_BELOW_EM * letter.value, first = news.find(({ answers }) => answers), leads = Boolean(back || path);
     const style = { left: px(left), top: px(top), width: px(wide), height: high === null ? "auto" : px(high), maxHeight: px(most), visibility: placed.value ? "visible" : "hidden" };
     return [
       createElement("div", { ...ui.at("cover"), onPointerDown: () => { armed = true; }, onClick: () => { if (armed) layer.close("outside"); } }),
       createElement("section", { ...ui.at(undefined, { page: page.value, short }), ref: frame, style },
         createElement("div", ui.at("inside"),
-          createElement("header", { ...ui.at("head"), ref: head },
-            createElement("h2", { ...ui.at("title"), id: ui.id("title") }, ui.say(title)),
-            !page.value && createElement("div", { ...ui.at("move"), onKeyDown: byKey }, h(UnfoldingAction, { icon: "move", label: ui.words("move"), toward: "start", onPress: () => {} })),
-            h(UnfoldingAction, { icon: "x", label: ui.words("close"), toward: "start", onPress: () => layer.close("closed") })),
+          createElement("header", { ...ui.at("head", { leads }), ref: head, onDblClick: (event: MouseEvent) => { if (isFree(event)) grow(); } },
+            leads && createElement("div", ui.at("path"), back && h(Button, { icon: "arrow-left", label: fill(ui.words("back"), { title: back.title }), onPress: back.onPress }), path),
+            createElement("h2", { ...ui.at("title"), id: ui.id("title"), ref: heading, tabIndex: -1 }, drawn ?? createElement("span", ui.at("words"), ui.say(title))),
+            tools.length > 0 && createElement("div", ui.at("tools"), createElement(Toolbar, { label: ui.words("tools"), actions: tools, edge: page.value ? "start" : "end" })),
+            createElement("div", ui.at("controls"),
+              !page.value && createElement("div", { ...ui.at("move"), onKeyDown: byKey }, h(UnfoldingAction, { icon: "move", label: ui.words("move"), toward: "start", onPress: () => {} })),
+              h(UnfoldingAction, { icon: "x", label: ui.words("close"), toward: "start", onPress: () => layer.close("closed") }))),
           news.map(one => createElement("div", { ...ui.at("news", { tone: one.tone }), key: one.key, ref: one === first ? answer : undefined, role: one.tone ? "alert" : "status" },
             createElement("p", ui.at("said"), ui.say(one.text)),
             one.quote !== undefined && createElement("blockquote", ui.at("quote"), one.quote),
             one.actions && createElement("div", ui.at("choice"), one.actions))),
-          createElement("div", { ...ui.at("body"), ref: body }, children)),
+          createElement("div", ui.at("pages"), pages.map(({ key, body, aside }, index) => createElement("div", { ...ui.at("body", { beside: Boolean(aside) }), key, inert: index < pages.length - 1 },
+            createElement("div", ui.at("text"), body),
+            aside && createElement("aside", ui.at("aside"), aside))))),
         foot && createElement("footer", ui.at("foot"), foot),
         !page.value && EDGES.map(edge => createElement("i", { ...ui.at("edge", { edge }), key: edge }))),
     ];
   };
 });
-
-export type Form<V extends Values> = Pick<Draft<V>, "values" | "changed" | "busy"> & { readonly fields: { readonly [K in keyof V]: State<V[K]> }; readonly layer: Layer };
-
-export type DialogSpec<V extends Values> = {
-  /** What it is about, such as `task:T-42`. The same matter is never open twice, and its draft goes by this name. */
-  readonly key: string;
-  readonly title: Words;
-  /** What is stored. As a live value it also brings what others write while the dialog is open. */
-  readonly start: V | Live<V>;
-  readonly draw: (form: Form<V>) => Child;
-  readonly save?: {
-    readonly label: Words;
-    /**
-     * `changes` holds only what the member has typed: writing that alone never undoes the work of others. It runs only when he
-     * has decided about every field that others have changed too. If it rejects, nothing may have been stored.
-     */
-    readonly run: (values: V, changes: Partial<V>) => Promise<unknown>;
-    readonly refuse?: (values: V) => Words | null;
-  };
-  readonly width?: "small" | "medium" | "large";
-  readonly onClose?: (reason: Reason) => void;
-};
-
-const words = {
-  unsaved: ["没有保存。{where}", "Not saved. {where}"],
-  failed: ["没有保存成功：{reason}。{where}", "Could not be saved: {reason}. {where}"],
-  kept: ["输入的内容还留着。", "What you typed is kept."],
-  unkept: ["这台设备存不下输入的内容，关闭程序后它就没有了。请先保存或复制。", "This device has no room for what you typed; it is gone when the program closes. Save it or copy it first."],
-  newer: ["已保存；之后输入的内容还没有保存。", "Saved; what you typed since is not saved yet."],
-  restored: ["这是上次没有保存的内容。", "This is what was not saved last time."],
-  both: ["别人也改了你正在写的内容。", "Somebody has changed what you are writing."],
-  bothTo: ["别人也改了你正在写的内容，现在是：", "Somebody has changed what you are writing. It now says:"],
-  choose: ["先选好用哪一份，再保存。", "Choose which version to keep, then save."],
-  mine: ["用我的", "Keep mine"],
-  theirs: ["用对方的", "Take theirs"],
-  saving: ["正在保存…", "Saving…"],
-  again: ["重新打开", "Open again"],
-  discard: ["放弃这些内容", "Discard it"],
-} satisfies Record<string, Words>;
-
-/** One matter: its draft and the dialog that shows it now. It lives as long as one of them, or words that only it still holds, are needed. */
-type Matter<V extends Values> = {
-  readonly draft: Draft<V>;
-  readonly restored: State<boolean>;
-  /** The last write took what was typed before it, and more was typed since. */
-  readonly newer: State<boolean>;
-  /** The member wanted to save, and something has to be put right first. */
-  readonly held: State<boolean>;
-  layer: Layer | null;
-};
-const desks = new WeakMap<Host, Map<string, Matter<Values>>>();
-const isLive = <V extends Values>(start: V | Live<V>): start is Live<V> => typeof (start as Live<V>).peek === "function";
-const quoteOf = (value: Plain) => typeof value === "string" || typeof value === "number" ? String(value) : undefined;
-
-function deskOf(host: Host) {
-  let desk = desks.get(host);
-  if (!desk) desks.set(host, desk = new Map());
-  return desk;
-}
-
-/** Opens the dialog of one matter. However it closes, what was typed and not stored is still there next time. */
-export function openDialog<V extends Values>(ground: Ground, owner: Life, spec: DialogSpec<V>): Layer | null {
-  const { host } = ground, matters = deskOf(host), about = `dialog:${spec.key}`, start = isLive(spec.start) ? spec.start.peek() : spec.start;
-  const known = matters.get(spec.key) as Matter<V> | undefined;
-  if (known?.layer?.open) { known.layer.focus(); return known.layer; }
-  untoast(host, about);
-  known?.draft.follow(start);
-  const make = (): Matter<V> => { const draft = new Draft(spec.key, start, host.keep, host.clock); return { draft, restored: state(draft.restored), newer: state(false), held: state(false), layer: null }; };
-  const matter = known ?? make(), { draft, restored, newer, held } = matter, resumed = known !== undefined;
-  const release = () => {
-    if (!matter.layer?.open && !draft.busy.peek() && !draft.unkept.peek() && matters.get(spec.key) === matter as unknown as Matter<Values>) matters.delete(spec.key);
-  };
-  const where = () => draft.unkept.peek() ? words.unkept : words.kept;
-  const reason = (error: unknown) => error instanceof Error ? error.message : String(error);
-
-  /** Said in the corner after the dialog has closed. It stays if the words would be lost with the program. */
-  const tell = (text: Words) => {
-    if (owner.ended) return;
-    const { close } = toast(ground, { key: about, text, lasting: draft.unkept.peek(), action: { label: words.again, onPress: () => { openDialog(ground, owner, spec); } } });
-    owner.own(close);
-  };
-
-  const save = async () => {
-    if (!spec.save) return;
-    if (spec.save.refuse?.(draft.values.peek())) { held.value = true; return; }
-    if (!draft.busy.peek()) newer.value = false;
-    const began = matter.layer, outcome = await draft.save(spec.save.run);
-    if (outcome === "busy") return;
-    held.value = outcome === "overtaken";
-    if (outcome === "overtaken") return;
-    restored.value = false;
-    newer.value = outcome === "stored, but newer input waits";
-    const now = matter.layer?.open ? matter.layer : null, failure = draft.failure.peek();
-    if (failure) host.report(failure.error);
-    if (outcome === "stored" && now === began) now?.close("done");
-    if (outcome !== "stored" && !now) tell(failure ? fill(words.failed, { reason: reason(failure.error), where: where() }) : words.newer);
-    release();
-  };
-
-  /** Everything that holds now, each for itself, so that no line hides another. */
-  const news = (): News[] => {
-    const lines: News[] = [], failure = draft.failure.value, refused = held.value ? spec.save?.refuse?.(draft.values.value) : null, both = draft.overtaken.value;
-    if (refused) lines.push({ key: "refused", tone: "danger", answers: true, text: refused });
-    if (held.value && both.length) lines.push({ key: "choose", tone: "danger", answers: true, text: words.choose });
-    if (failure) lines.push({ key: "failed", tone: "danger", answers: true, text: fill(words.failed, { reason: reason(failure.error), where: draft.unkept.value ? ["", ""] : words.kept }) });
-    for (const name of both) {
-      const field = draft.fields[name], quote = quoteOf(field.stored.value);
-      lines.push({ key: `both:${name}`, tone: "notice", text: quote === undefined ? words.both : words.bothTo, ...quote === undefined ? {} : { quote }, actions: [
-        h(Button, { icon: "check", label: words.mine, onPress: () => field.insist() }),
-        h(Button, { icon: "undo-2", label: words.theirs, onPress: () => field.yield() }),
-      ] });
-    }
-    if (draft.unkept.value) lines.push({ key: "unkept", tone: "danger", text: words.unkept });
-    if (newer.value && draft.changed.value) lines.push({ key: "newer", text: words.newer });
-    if (resumed && draft.busy.value) lines.push({ key: "saving", text: words.saving });
-    if (restored.value && draft.changed.value) lines.push({ key: "restored", text: words.restored, actions: h(Button, { icon: "trash-2", label: words.discard, onPress: () => draft.discard() }) });
-    return lines;
-  };
-
-  const layer = openLayer(ground, owner, {
-    kind: "dialog",
-    draw: layer => h(Dialog, {
-      title: spec.title, layer, place: spec.key.split(":")[0]!, width: spec.width, news: news(),
-      foot: spec.save && h(Button, { label: spec.save.label, tone: "main", onPress: save }),
-    }, spec.draw({ fields: draft.fields, values: draft.values, changed: draft.changed, busy: draft.busy, layer })),
-    onClose: reason => {
-      draft.flush();
-      if (reason !== "done" && reason !== "window" && !draft.busy.peek() && draft.changed.peek()) tell(fill(words.unsaved, { where: where() }));
-      release();
-      spec.onClose?.(reason);
-    },
-  });
-  if (!layer) return null;
-  matter.layer = layer;
-  matters.set(spec.key, matter as unknown as Matter<Values>);
-  const { start: stored } = spec;
-  if (isLive(stored)) layer.life.effect(() => { draft.follow(stored.value); });
-  layer.life.on(layer.element, "keydown", event => {
-    if (event.key !== "Enter" || !(event.metaKey || event.ctrlKey) || composing(event)) return;
-    event.preventDefault();
-    void save();
-  });
-  return layer;
-}

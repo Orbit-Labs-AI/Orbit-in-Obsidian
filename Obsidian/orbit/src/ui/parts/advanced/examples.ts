@@ -11,7 +11,7 @@ const skipped = () => sentence(["{which}都会同步，超过 {size} 的除外�
   which: createElement(EditableWord, { name: ["同步哪些文件", "Which files"], change: { value: where, options: [{ id: "all", label: ["所有文件", "All files"] }, { id: "notes", label: ["只有笔记", "Notes only"] }] } }),
   size: createElement(EditableWord, { name: ["最大的文件", "Largest file"], value: asWritten("50 MB"), change: { turn: nothing } }),
 });
-const page = (...parts: Child[]) => createElement("div", { class: "orbit", style: { display: "grid", gap: "14px" } }, sentence(["这个仓库由 {how} 保持同步。", "This vault is kept in sync by {how}."], { how: createElement(EditableWord, { name: ["同步方式", "Way of syncing"], value: ["Obsidian 同步", "Obsidian Sync"], change: { turn: nothing } }) }), parts);
+const page = (...parts: Child[]) => createElement("div", { class: "orbit", style: { display: "grid", gap: "14px" } }, sentence(["这个仓库由 {how} 保持同步。", "This vault is kept in sync by {how}."], { how: createElement(EditableWord, { name: ["同步方式", "Way of syncing"], value: asWritten("Obsidian Sync"), change: { turn: nothing } }) }), parts);
 const holds = ["隔多久看一次，哪些文件不同步。", "How often it looks, and which files stay out."] as const;
 
 export const examples: readonly Example[] = [

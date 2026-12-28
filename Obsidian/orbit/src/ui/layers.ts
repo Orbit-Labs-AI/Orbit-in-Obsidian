@@ -294,7 +294,7 @@ export class Layer {
     this.#moved = null;
     element.inert = true;
     element.dataset.leaving = "";
-    const fading = now ? [] : element.getAnimations({ subtree: true }).filter(animation => animation.effect?.getComputedTiming().iterations !== Infinity);
+    const fading = now ? [] : element.getAnimations({ subtree: true }).filter(animation => !("transitionProperty" in animation) && animation.effect?.getComputedTiming().iterations !== Infinity);
     if (!fading.length) {
       render(null, element);
       element.remove();

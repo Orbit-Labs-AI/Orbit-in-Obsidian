@@ -264,7 +264,7 @@ export const layers: readonly Proof[] = [
     assert.equal(await screen.run(() => (document.activeElement as HTMLInputElement).value), "把旧的任务页迁移到新的存储格式", "a dialog begins in its first field");
     const seen = new Set<string>();
     for (let step = 0; step < 14; step += 1) { await screen.key(step < 7 ? "Tab" : "Shift+Tab"); assert.equal(await screen.run(() => document.activeElement!.closest(".orbit-dialog") !== null), true); seen.add(await screen.run(() => document.activeElement!.textContent || document.activeElement!.id) ?? ""); }
-    assert.equal(seen.size, 6, "three fields and three buttons");
+    assert.equal(seen.size, 7, "three fields and four buttons");
     await screen.run(() => document.querySelector<HTMLElement>("#aside-button")!.focus());
     await screen.rest(30);
     assert.equal(await screen.run(() => document.activeElement!.closest(".orbit-dialog") !== null), true);

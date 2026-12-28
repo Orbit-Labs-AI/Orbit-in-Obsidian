@@ -29,7 +29,7 @@ export function pageHost(language: Language = "zh"): Watched {
   const clock: Clock = { now: () => Date.now(), after(ms, run) { const id = window.setTimeout(() => { waiting.delete(id); run(); }, ms); waiting.add(id); return () => { window.clearTimeout(id); waiting.delete(id); }; } };
   const first = { win: signal(window as Win), clock, report: (error: unknown) => host.report(error) };
   const host: Host = {
-    get home() { return { ...first, host }; },
+    get home() { return { ...first, host, view: host.life }; },
     life: new Life(first),
     language: tongue,
     clock,

@@ -17,7 +17,7 @@ type Edit<T = Plain> = {
   /** Words of his own that went out, in this order, and were not seen as stored yet. */
   readonly sent: readonly T[];
 };
-type Held = { readonly values: Record<string, Plain>; readonly since: Record<string, Plain>; readonly sent: Record<string, Plain> };
+export type Held = { readonly values: Record<string, Plain>; readonly since: Record<string, Plain>; readonly sent: Record<string, Plain> };
 
 const KEEP_AFTER_MS = 400;
 const same = (a: unknown, b: unknown) => JSON.stringify(a) === JSON.stringify(b);
@@ -173,6 +173,19 @@ export class Draft<V extends Values> {
   /** What is stored now, as somebody has just heard. */
   follow(next: V) {
     batch(() => { for (const name of this.#names) this.fields[name].hear(next[name]); });
+  }
+
+  /** The member's words with what they began from, so that giving them up can be taken back. */
+  typed(): Held {
+    const held: Held = { values: {}, since: {}, sent: {} };
+    for (const name of this.#names) put(held, name, this.fields[name].edit.peek());
+    return held;
+  }
+
+  /** Takes back that he gave them up. What others have stored since is a conflict, as after any other pause. */
+  retype(held: Held) {
+    batch(() => { for (const name of this.#names) { const edit = editIn(held, name); if (edit) (this.fields[name].edit as Signal<Edit | null>).value = edit; } });
+    this.flush();
   }
 
   discard() {

@@ -22,7 +22,7 @@ function fakeHost() {
     above: () => false,
     report: error => { errors.push(error instanceof Error ? error.message : String(error)); },
   };
-  const ground: Ground = { ...around, host };
+  const ground: Ground = { ...around, host, view: host.life };
   return { host, language, errors, ground, life: new Life(around) };
 }
 

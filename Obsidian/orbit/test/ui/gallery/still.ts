@@ -7,7 +7,7 @@ const HELD = ["left", "top", "maxWidth", "maxHeight", "visibility"] as const;
 
 /** The same program with a life of its own: what outlives a view, such as a message in the corner, ends with it. */
 export function lent(host: Host): Host {
-  const own: Host = { ...host, life: new Life(host.home), get home() { return { ...host.home, host: own }; } };
+  const own: Host = { ...host, life: new Life(host.home), get home() { return { ...host.home, host: own, view: own.life }; } };
   return own;
 }
 

@@ -32,7 +32,7 @@ function watchLengths(report: (error: unknown) => void) {
 /** What the proofs use inside a window, the same outside Obsidian and in it. */
 export function bench(around: Watched) {
   let program = lent(around.host);
-  const host: Host = { ...around.host, get life() { return program.life; }, get home() { return { ...around.host.home, host }; } }, grounds = new Map<string, component.Ground>(), lives = new Map<string, ui.Life>(), mounts = new Set<ui.Mounted>();
+  const host: Host = { ...around.host, get life() { return program.life; }, get home() { return { ...around.host.home, host, view: program.life }; } }, grounds = new Map<string, component.Ground>(), lives = new Map<string, ui.Life>(), mounts = new Set<ui.Mounted>();
   watchLengths(error => host.report(error));
   const box = (id: string, style = "", view: Document = document) => {
     const element = view.createElement("div");

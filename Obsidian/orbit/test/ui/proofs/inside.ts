@@ -32,7 +32,7 @@ export const inside: readonly Proof[] = [
         save.call(app, key, value);
       };
       try {
-        document.querySelector<HTMLButtonElement>(".orbit-dialog-head > button")!.click();
+        document.querySelector<HTMLButtonElement>(".orbit-dialog-controls > button")!.click();
         return orbit.errors.splice(0);
       } finally { app.saveLocalStorage = save; }
     });

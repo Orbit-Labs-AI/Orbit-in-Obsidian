@@ -10,6 +10,7 @@ import { sizes } from "./proofs/sizes.ts";
 import { table } from "./proofs/table.ts";
 import { toasts } from "./proofs/toast.ts";
 import { tones } from "./proofs/tones.ts";
+import { windows } from "./proofs/window.ts";
 import { words } from "./proofs/words.ts";
 
-provePages({ above, toasts, folds, actions, words, sizes, tones, dialog, layers, parts, table, mistakes });
+provePages({ above, windows, toasts, folds, actions, words, sizes, tones, dialog, layers, parts, table, mistakes });

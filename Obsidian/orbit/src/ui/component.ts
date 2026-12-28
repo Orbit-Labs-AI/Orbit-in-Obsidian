@@ -28,7 +28,11 @@ export type Declaration<P extends Props = Props, W extends Dictionary = Dictiona
 };
 
 /** Where a tree of components stands: its program and its window. */
-export type Ground = Around & { readonly host: Host };
+export type Ground = Around & {
+  readonly host: Host;
+  /** Ends with the view. It owns a dialog, which stays when the button that opened it is drawn no longer. */
+  readonly view: Life;
+};
 
 /** Written once: the gallery shows it, the checks run on it, the wiki prints it. */
 export type Example = {

@@ -315,7 +315,7 @@ export const parts: readonly Proof[] = [
       const gallery = orbit.openGallery(orbit.host, orbit.box("all", "width:800px"));
       const frame = () => new Promise(done => requestAnimationFrame(() => setTimeout(done)));
       await frame();
-      for (const shelf of gallery.shelves) if (shelf.example.press && shelf.part === "dialog") { shelf.element.querySelector("button")!.click(); await frame(); document.querySelector<HTMLElement>(".orbit-dialog-head .orbit-unfolding-action:last-of-type")!.click(); await frame(); }
+      for (const shelf of gallery.shelves) if (shelf.example.press && shelf.part === "dialog") { shelf.element.querySelector("button")!.click(); await frame(); document.querySelector<HTMLElement>(".orbit-dialog-controls > .orbit-unfolding-action")!.click(); await frame(); }
       gallery.end();
       orbit.clear();
     });

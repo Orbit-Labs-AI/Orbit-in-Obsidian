@@ -17,7 +17,7 @@ export function obsidianHost(app: App, around: { readonly language: Host["langua
   const first = { win: signal(app.workspace.containerEl.ownerDocument.defaultView as Win), clock: around.clock, report: (error: unknown) => around.report(error) }, life = new Life(first);
   if (around.leaving.aborted) life.end(); else life.on(around.leaving as EventTarget, "abort", () => life.end());
   const host: Host = {
-    get home() { return { ...first, host }; },
+    get home() { return { ...first, host, view: life }; },
     life,
     language: around.language,
     clock: around.clock,
