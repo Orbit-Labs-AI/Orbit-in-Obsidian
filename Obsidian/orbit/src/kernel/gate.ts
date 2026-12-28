@@ -39,7 +39,11 @@ export const looking = <I, O = void, P = never, S = unknown>(doing: { look(input
 
 export interface Asked { readonly by: By; readonly via: string; readonly operation: Operation; readonly input: unknown; readonly changes?: readonly Change[] }
 export type May = { readonly yes: true } | { readonly yes: false; readonly code: string; readonly says: Words; readonly decides?: string };
-export interface Guard { may(asked: Asked): May; sees(by: By, of: Collection<any>, key: string): boolean }
+export interface Guard {
+  reads?(of: AnyCollection): readonly AnyCollection[];
+  may(asked: Asked): May;
+  sees(by: By, of: Collection<any>, key: string): boolean;
+}
 export type Rule = (asked: Asked) => void;
 const no = (code: string, en: string, zh: string): May => ({ yes: false, code, says: { en, zh } });
 function allow(answer: May): void {
@@ -323,10 +327,28 @@ export class Gate {
     return asks;
   }
 
+  #openRules(changes: readonly Change[]) {
+    if (!this.#guards.length || !changes.length) return;
+    const cold = new Set<AnyCollection>();
+    for (const name of new Set(changes.map(c => c.in))) {
+      const of = this.#find(name);
+      if (!of) continue;
+      for (const home of this.#guards) if (home.on) {
+        const guard = home.living?.guard;
+        for (const read of guard?.reads?.(of) ?? []) {
+          if (this.#find(read.id) !== read) throw new Refusal("failed", "unknown collection in access rule");
+          if (!this.#store.has(read)) cold.add(read);
+        }
+      }
+    }
+    if (cold.size) return Promise.all([...cold].map(of => this.#store.load(of)));
+  }
+
   async #access(caller: Caller, operation: Operation, id: ActId, input?: unknown): Promise<boolean> {
     const act = await this.#store.log.find(id);
     if (!act) return false;
     if (operation.id !== "ops.undo" ? operation.id !== act.op : !act.undoes) return false;
+    await this.#openRules(act.do);
     const effective = operation === undo ? undo : this.named(act.op);
     if (!this.may(caller, effective, input, act.do).yes || (operation !== effective && !this.may(caller, operation, input).yes)) throw new Refusal("not-allowed", "this answer is private");
     if (this.#guards.length) for (const change of act.do) {
@@ -499,7 +521,7 @@ export class Gate {
       }
       throw error;
     }));
-    const busy = this.#store.busy(changes);
+    const busy = this.#store.busy(changes) ?? step(() => this.#openRules(changes));
     if (busy) { await busy; return this.#run(home, operation, input, caller, options, call, key, sum, pressed); }
     stopped();
     if (operation.does === "read" && changes.length) throw new Refusal("failed", `${operation.id} says that it only reads`);
