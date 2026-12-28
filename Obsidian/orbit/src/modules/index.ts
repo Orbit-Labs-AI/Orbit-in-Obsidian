@@ -11,6 +11,7 @@ import { editorModule } from "../contracts/editor.ts";
 import { exportModule } from "../contracts/export.ts";
 import { identityModule } from "../contracts/identity.ts";
 import { mentionModule } from "../contracts/mention.ts";
+import { modelModule } from "../contracts/model.ts";
 import { projectModule } from "../contracts/project.ts";
 import { taskModule } from "../contracts/task.ts";
 import type { Module } from "../kernel/index.ts";
@@ -29,6 +30,7 @@ export const modules: readonly Module[] = [
   { of: exportModule, load: () => import("./export/settings.ts") },
   { of: identityModule, load: () => import("./identity/index.ts") },
   { of: mentionModule, load: () => import("./mention/index.ts") },
+  { of: modelModule, load: () => import("./model/index.ts") },
   { of: projectModule, load: () => import("./project/index.ts") },
   { of: taskModule, load: () => import("./task/index.ts") },
 ];

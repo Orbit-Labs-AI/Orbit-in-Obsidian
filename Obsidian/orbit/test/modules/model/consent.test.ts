@@ -66,7 +66,53 @@ test("without room in the month, or without knowing it, nothing is released", { 
   strictEqual(at(20, 19_999_999), null);
   strictEqual(at(20, 20_000_000), "month-limit");
   strictEqual(at(20, null), "usage-off");
+  strictEqual(at(20, Number.NaN), "usage-off");
+  strictEqual(at(20, -1), "usage-off");
+  strictEqual(at(20, Number.POSITIVE_INFINITY), "usage-off");
   strictEqual(at(0, null), null);
+});
+
+test("changing destination, route api, cached read price or tier step invalidates consent even when disclosure text is unchanged", { tags: ["model.disclosure"] }, () => {
+  const basePlan = selection(facts()).plan({});
+  if ("why" in basePlan) throw new Error(basePlan.says.en);
+  const base = termsOf(basePlan, month);
+  const sameTextScheme = termsOf({ ...basePlan, destination: basePlan.destination.replace("https://", "") }, month);
+  strictEqual(sameTextScheme.disclosure.en, base.disclosure.en);
+  notStrictEqual(sameTextScheme.notice, base.notice);
+  strictEqual(withheld(sameTextScheme, yes(base))?.why, "consent");
+
+  const otherHost = termsOf({ ...basePlan, destination: "https://other.example/v1/messages" }, month);
+  notStrictEqual(otherHost.notice, base.notice);
+  strictEqual(withheld(otherHost, yes(base))?.why, "consent");
+
+  const otherApi = termsOf({ ...basePlan, handle: { ...basePlan.handle, api: "openai-responses" } }, month);
+  strictEqual(otherApi.disclosure.en, base.disclosure.en);
+  notStrictEqual(otherApi.notice, base.notice);
+  strictEqual(withheld(otherApi, yes(base))?.why, "consent");
+
+  const otherCacheRead = termsOf({ ...basePlan, handle: { ...basePlan.handle, cost: { ...basePlan.handle.cost, cacheRead: basePlan.handle.cost.cacheRead + 0.5 } } }, month);
+  strictEqual(otherCacheRead.disclosure.en, base.disclosure.en);
+  notStrictEqual(otherCacheRead.notice, base.notice);
+  strictEqual(withheld(otherCacheRead, yes(base))?.why, "consent");
+
+  const tieredModel = catalogue.providers.flatMap(p => p.models.map(m => ({ p, m }))).find(({ m }) => m.type === "chat" && m.cost.tiers?.length)!;
+  const tieredAccount = { ...work, provider: tieredModel.p.id };
+  const tieredPlan = selection(facts({ accounts: [tieredAccount], payers: [{ provider: tieredModel.p.id, account: tieredAccount.account, label: tieredAccount.label }] })).plan({ model: `${tieredModel.p.id}/${tieredModel.m.id}`, level: tieredModel.m.type === "chat" ? tieredModel.m.supportedThinkingLevels[0] : undefined });
+  if ("why" in tieredPlan) throw new Error(tieredPlan.says.en);
+  const tieredBase = termsOf(tieredPlan, month);
+  const movedStep = termsOf({
+    ...tieredPlan,
+    handle: {
+      ...tieredPlan.handle,
+      cost: {
+        ...tieredPlan.handle.cost,
+        tiers: tieredPlan.handle.cost.tiers!.map((tier, index) => index === 0 ? { ...tier, inputTokensAbove: tier.inputTokensAbove + 10_000 } : tier),
+      },
+    },
+  }, month);
+  strictEqual(movedStep.disclosure.en, tieredBase.disclosure.en);
+  notStrictEqual(movedStep.notice, tieredBase.notice);
+  strictEqual(withheld(movedStep, yes(tieredBase))?.why, "consent");
 });
 
 test("the words name recipient, address, payer and the highest price in both languages", { tags: ["model.disclosure"] }, () => {
