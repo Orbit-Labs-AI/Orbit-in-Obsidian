@@ -3,7 +3,7 @@ import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import test from "node:test";
 import { checkLicenses, plan } from "./ci-plan.mjs";
-import { reproduce } from "./ci.mjs";
+import { packageTestArgs, reproduce } from "./ci.mjs";
 
 const old = [
   "kit/tools/test/run-suites.mjs", "kit/tools/test/startup-budget.test.mjs",
@@ -59,12 +59,53 @@ test("a TypeScript package beside the old suite runs its own changed tests, not 
   const mixed = [...old, "package.json", "kit/unified/tsconfig.json", "kit/unified/test/features.test.ts"];
   const unified = plan(mixed, ["kit/unified/src/main.ts", "kit/unified/test/features.test.ts"]);
   assert.ok(unified.scripts && unified.docs);
+  assert.equal(unified.fullTests, false);
+  assert.deepEqual(packageTestArgs(unified, "base123"), ["run", "test:changed", "--", "--base", "base123"]);
   assert.equal(unified.oldBuild, null);
   assert.deepEqual(unified.tests, []);
   const legacy = plan(mixed, ["kit/alpha/src/input.js"]);
   assert.equal(legacy.oldBuild, "kit/tools/build.mjs");
   assert.ok(legacy.scripts && legacy.docs);
+  assert.equal(legacy.fullTests, false);
   assert.deepEqual(legacy.tests, [old[3], old[1]]);
+});
+
+test("changing scripts, manifests, lockfiles or TypeScript configs switches unified checks to full npm test", () => {
+  const repo = [
+    ...old, "package.json", "package-lock.json",
+    "Obsidian/orbit/package.json", "Obsidian/orbit/tsconfig.json", "Obsidian/orbit/tsconfig.mobile.json",
+    "Obsidian/orbit/scripts/test.ts", "Obsidian/orbit/src/main.ts", "Obsidian/orbit/test/main.test.ts"
+  ];
+  const triggers = [
+    "scripts/ci.mjs",
+    "scripts/repo-check.mjs",
+    "Obsidian/orbit/scripts/test.ts",
+    "package.json",
+    "package-lock.json",
+    "Obsidian/orbit/package.json",
+    "tsconfig.json",
+    "Obsidian/orbit/tsconfig.json",
+    "Obsidian/orbit/tsconfig.mobile.json"
+  ];
+  for (const file of triggers) {
+    const job = plan(repo, [file]);
+    assert.equal(job.scripts, true, file);
+    assert.equal(job.fullTests, true, file);
+    assert.deepEqual(packageTestArgs(job, "base123"), ["test"], file);
+  }
+  for (const file of ["Obsidian/orbit/src/main.ts", "Obsidian/orbit/test/main.test.ts"]) {
+    const job = plan(repo, [file]);
+    assert.equal(job.scripts, true, file);
+    assert.equal(job.fullTests, false, file);
+    assert.deepEqual(packageTestArgs(job, "base123"), ["run", "test:changed", "--", "--base", "base123"], file);
+  }
+  const docsOnly = plan(repo, ["README.md", "README.zh-CN.md"]);
+  assert.equal(docsOnly.scripts, false);
+  assert.equal(docsOnly.fullTests, false);
+  assert.equal(docsOnly.docs, true);
+  const withoutRoot = plan(old, ["scripts/ci.mjs"]);
+  assert.equal(withoutRoot.scripts, false);
+  assert.equal(withoutRoot.fullTests, false);
 });
 
 test("unlocked, unlicensed and unapproved dependencies need explicit review, including transitive ones", () => {

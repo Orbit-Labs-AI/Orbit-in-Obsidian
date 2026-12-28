@@ -5,6 +5,7 @@ const docs = /(?:\.md$|^docs\/|^\.github\/(?:ISSUE_TEMPLATE\/|pull_request_templ
 const legacySuite = /\/test\/run-suites\.mjs$/;
 const selection = /\/(?:run-suites|impact|record-inputs|helpers\/affected)\.mjs$/;
 const budget = /\/(?:bundle-architecture|startup-budget|rule-core-boundaries|rule-import-cycles|rule-unbound-names)\.test\.mjs$/;
+const fullTestTrigger = /^(?:(?:Obsidian\/orbit\/)?scripts\/|(?:Obsidian\/orbit\/)?package\.json$|package-lock\.json$|(?:.+\/)?tsconfig[^/]*\.json$)/;
 
 export function checkLicenses(manifests, lock) {
   const packages = lock?.packages ?? {};
@@ -40,6 +41,9 @@ export function plan(files, changed, reads = () => "") {
   const policy = changed.some(file => infra.test(file));
   const documents = changed.some(file => docs.test(file));
   const self = changed.some(file => /^scripts\/ci(?:-plan)?\.mjs$|^\.github\/workflows\/verify\.yml$/.test(file));
+  const unifiedControl = file =>
+    fullTestTrigger.test(file) || tsRoots.some(dir => file.startsWith(dir + "scripts/") || file === dir + "package.json");
+  const fullTests = root && changed.some(unifiedControl);
   const product = changed.filter(file => !docs.test(file) && !infra.test(file) && file !== "LICENSE");
   if (policy) select("repository automation", file => file.startsWith("scripts/"));
   const checkDocs = documents || self || product.length > 0;
@@ -62,7 +66,7 @@ export function plan(files, changed, reads = () => "") {
     for (const area of areas) select(area, file => file.startsWith(area + "/test/"));
   }
   return {
-    scripts: root && (self || product.length > 0), docs: root && checkDocs,
+    scripts: root && (self || fullTests || product.length > 0), docs: root && checkDocs, fullTests,
     oldBuild: runner && (self || legacy.length > 0) ? runner.replace(/test\/run-suites\.mjs$/, "build.mjs") : null,
     tests: [...selected].sort(), reasons
   };

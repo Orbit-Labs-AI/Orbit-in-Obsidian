@@ -50,6 +50,10 @@ export function reproduce(build) {
   }
 }
 
+export function packageTestArgs(job, base) {
+  return job.fullTests ? ["test"] : ["run", "test:changed", "--", "--base", base];
+}
+
 function test(files) {
   for (let i = 0; i < files.length; i += 64) {
     run(process.execPath, "--test", "--test-timeout=60000", "--test-concurrency=2", ...files.slice(i, i + 64));
@@ -67,7 +71,13 @@ function verify(ref) {
   const job = plan(files, changed, file => readFileSync(file, "utf8"));
   console.log("Base", base, "|", changed.length, "changed paths;", job.reasons.join("; "));
   if (job.docs) console.log("Documentation: npm run check:docs");
-  if (job.scripts) console.log("Package source or CI changed: type, boundary, build, budget and affected-test scripts");
+  if (job.scripts) {
+    console.log(
+      job.fullTests
+        ? "Package scripts, manifests, lockfile or TypeScript config changed: type, boundary, build, budget and full package test scripts"
+        : "Package source or CI changed: type, boundary, build, budget and affected-test scripts"
+    );
+  }
   for (const file of changed.filter(file => files.includes(file) && /\.[cm]?js$/.test(file))) {
     run(process.execPath, "--check", file);
   }
@@ -83,7 +93,7 @@ function verify(ref) {
       npm("run", "check:boundaries");
       reproduce(out => npm("run", "build", "--", "--out", out));
       npm("run", "check:budgets");
-      npm("run", "test:changed", "--", "--base", base);
+      npm(...packageTestArgs(job, base));
     }
   }
   test(job.tests);
