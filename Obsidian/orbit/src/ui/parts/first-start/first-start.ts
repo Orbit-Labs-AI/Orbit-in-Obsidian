@@ -1,6 +1,5 @@
 import { createElement } from "preact";
 import { component, state } from "../../component.ts";
-import { Icon } from "../../icon.ts";
 import { s } from "../../schema.ts";
 import { fill, inLanguage, type Language, type Words } from "../../words.ts";
 import { Button } from "../button/button.ts";
@@ -137,7 +136,7 @@ export const FirstStart = component({
       "aria-checked": usageData.value,
       onClick: toggleUsage,
     },
-    createElement("span", ui.at("switch-knob"), createElement(Icon, { name: usageData.value ? "check" : "minus" })),
+    createElement("span", { ...ui.at("switch-ring"), "aria-hidden": "true" }),
     createElement("span", { class: "orbit" }, ui.say(usageData.value ? "on" : "off"))));
 
   return ({ platform, oldPluginCount, oldEdition, detectedAccount, modules, onTestBanner, onSkip }) => {
@@ -241,7 +240,7 @@ export const FirstStart = component({
                   "aria-checked": checked,
                   onClick: () => toggleModule(mod.id),
                 },
-                createElement("span", ui.at("switch-knob"), createElement(Icon, { name: checked ? "check" : "minus" })),
+                createElement("span", { ...ui.at("switch-ring"), "aria-hidden": "true" }),
                 createElement("span", { class: "orbit" }, ui.say(checked ? "on" : "off"))));
             })),
         },

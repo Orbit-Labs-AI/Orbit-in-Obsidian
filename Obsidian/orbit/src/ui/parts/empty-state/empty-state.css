@@ -4,13 +4,13 @@
     justify-items: start;
     align-content: center;
     gap: 8px;
-    padding: 36px 16px;
+    padding: 28px 0;
     max-inline-size: 46ch;
     overflow-wrap: anywhere;
   }
 
   .orbit-empty-state[data-density="inline"] {
-    padding: 16px 12px;
+    padding: 12px 0;
     gap: 6px;
     max-inline-size: 38ch;
   }

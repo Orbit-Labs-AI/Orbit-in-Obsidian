@@ -9,7 +9,6 @@ export const patterns: readonly Proof[] = [
   {
     name: "empty state names why nothing is shown, runs its exit, stays quiet when locked, and fits 360 px",
     async run({ screen }) {
-      await screen.size(360, 640);
       await screen.run(() => {
         Object.assign(window, { clicks: 0 });
         orbit.stand("empty", () => [
@@ -25,10 +24,13 @@ export const patterns: readonly Proof[] = [
             reason: ["外部抓取已停用。", "External fetching is off."],
             primary: { label: ["启用", "Enable"], blocked: ["由维护者锁定", "Locked by maintainer"], onPress: () => { (window as unknown as { clicks: number }).clicks += 100; } },
           }),
-        ], "width:100%");
+        ], "width:360px");
       });
       await screen.rest(40);
-      const spill = await screen.run(() => document.documentElement.scrollWidth > document.documentElement.clientWidth + 1);
+      const spill = await screen.run(() => {
+        const box = document.querySelector<HTMLElement>("#empty")!;
+        return box.scrollWidth > box.clientWidth + 1;
+      });
       assert.equal(spill, false);
       assert.equal(await screen.run(() => document.querySelector("#empty .orbit-empty-state")!.getAttribute("role")), "status");
       await screen.click(await screen.at("#empty .orbit-button", 0));
@@ -144,12 +146,15 @@ export const patterns: readonly Proof[] = [
   {
     name: "rail page adapts between 1100 px rail and 360 px slide-in sub-page with Back, Escape, IME guard, search marks, and Advanced auto-expand",
     async run({ screen }) {
-      await screen.size(1100, 800);
       await screen.run(() => {
         const pages = orbit.stock.find(one => one.declaration.id === "rail-page")!.examples[0]!.draw;
-        orbit.stand("rail", (ground, life) => pages(ground, life), "width:100%;padding:12px");
+        orbit.stand("rail", (ground, life) => pages(ground, life), "width:820px;padding:12px");
       });
       await screen.rest(60);
+      assert.deepEqual(await screen.run(() => {
+        const off = document.querySelector<HTMLElement>("#rail .orbit-rail-page-nav-item[data-off]")!;
+        return [getComputedStyle(off).opacity, Boolean(off.textContent?.includes("已停用"))];
+      }), ["1", true]);
       assert.equal(await screen.run(() => document.querySelector("#rail .orbit-rail-page-nav") !== null), true);
       assert.equal(await screen.run(() => document.querySelector("#rail .orbit-rail-page-page-title")?.textContent), "同步与备份");
       await screen.click(await screen.at("#rail .orbit-rail-page-advanced-head"));
@@ -172,9 +177,12 @@ export const patterns: readonly Proof[] = [
       await screen.rest(40);
       assert.equal(await screen.run(() => document.querySelector("#rail .orbit-empty-state")), null);
 
-      await screen.size(360, 760, true);
+      await screen.run(() => { document.querySelector<HTMLElement>("#rail")!.style.width = "360px"; });
       await screen.rest(80);
-      assert.equal(await screen.run(() => document.documentElement.scrollWidth > document.documentElement.clientWidth + 1), false);
+      assert.equal(await screen.run(() => {
+        const box = document.querySelector<HTMLElement>("#rail")!;
+        return box.scrollWidth > box.clientWidth + 1;
+      }), false);
       assert.equal(await screen.run(() => document.querySelector("#rail .orbit-rail-page-nav") !== null), true);
       await screen.click(await screen.at("#rail .orbit-rail-page-nav-item", 1));
       await screen.rest(60);
@@ -274,8 +282,83 @@ export const patterns: readonly Proof[] = [
 
       await screen.run(() => { (window as unknown as { comp: { streaming: { value: boolean } } }).comp.streaming.value = true; });
       await screen.rest(40);
+      assert.equal(await screen.run(() => document.querySelector("#comp .orbit-composer-commit .orbit-button")!.getAttribute("data-tone")), "quiet");
       await screen.click(await screen.at("#comp .orbit-composer-commit .orbit-button"));
       assert.equal(await screen.run(() => (window as unknown as { comp: { stopped: { n: number } } }).comp.stopped.n), 1);
+    },
+  },
+  {
+    name: "composer warns honestly when device storage refuses drafts, resolves overtaken edits with insist/yield, keeps newer input during send, and pins Send to the right edge at 360 px",
+    async run({ screen }) {
+      await screen.run(() => {
+        const base = orbit.state("原始评论内容"), sent: unknown[] = [], model = orbit.state("opus"), thinking = orbit.state("high");
+        const finishRef: { resolve?: () => void } = {};
+        Object.assign(window, { compDraft: { base, sent, finishRef } });
+        orbit.stand("comp-draft", () => orbit.createElement(orbit.Composer, {
+          label: ["编辑评论", "Edit comment"],
+          draftKey: "comment:C-7",
+          draftBase: base,
+          models: [{ id: "opus", label: orbit.asWritten("Claude Opus") }],
+          model,
+          thinkingLevels: [{ id: "high", label: ["深入思考", "High thinking"] }],
+          thinking,
+          onAttach: () => {},
+          mentions: [{ id: "a1", name: "AlphainO", kind: "agent" }],
+          onSend: payload => new Promise<void>(resolve => {
+            sent.push(payload);
+            if (sent.length === 2) { finishRef.resolve = resolve; } else resolve();
+          }),
+        }), "width:360px;padding:12px");
+      });
+      await screen.rest(50);
+      assert.equal(await screen.run(() => {
+        const comp = document.querySelector<HTMLElement>("#comp-draft .orbit-composer")!.getBoundingClientRect();
+        const send = document.querySelector<HTMLElement>("#comp-draft .orbit-composer-commit")!.getBoundingClientRect();
+        return comp.right - send.right <= 2 && send.left > comp.left + comp.width / 2;
+      }), true);
+
+      await screen.run(() => {
+        const keep = orbit.host.keep as { write: (key: string, value: unknown) => boolean };
+        Object.assign(window, { origKeepWrite: keep.write.bind(keep) });
+        keep.write = () => false;
+      });
+      await screen.run(() => {
+        const input = document.querySelector<HTMLTextAreaElement>("#comp-draft .orbit-composer-input")!;
+        input.focus();
+        input.select();
+      });
+      await screen.type("我的修改");
+      await screen.rest(460);
+      assert.equal(await screen.run(() => document.querySelector("#comp-draft .orbit-composer-saved-hint")), null);
+      assert.match(await screen.run(() => document.querySelector("#comp-draft .orbit-composer-error")?.textContent ?? ""), /存不下草稿/);
+
+      await screen.run(() => {
+        const keep = orbit.host.keep as { write: (key: string, value: unknown) => boolean };
+        keep.write = (window as unknown as { origKeepWrite: (k: string, v: unknown) => boolean }).origKeepWrite;
+        (window as unknown as { compDraft: { base: { value: string } } }).compDraft.base.value = "沈以宁改过的版本";
+      });
+      await screen.rest(40);
+      assert.match(await screen.run(() => document.querySelector("#comp-draft .orbit-composer-overtaken")?.textContent ?? ""), /沈以宁改过的版本/);
+      await screen.key("Meta+Enter");
+      await screen.rest(40);
+      assert.equal(await screen.run(() => (window as unknown as { compDraft: { sent: unknown[] } }).compDraft.sent.length), 0);
+      assert.match(await screen.run(() => document.querySelector("#comp-draft .orbit-composer-overtaken-choose")?.textContent ?? ""), /先选好用哪一份/);
+      await screen.click(await screen.at("#comp-draft .orbit-composer-overtaken .orbit-button", 0));
+      await screen.rest(40);
+      assert.equal(await screen.run(() => document.querySelector("#comp-draft .orbit-composer-overtaken")), null);
+      await screen.run(() => document.querySelector<HTMLTextAreaElement>("#comp-draft .orbit-composer-input")!.focus());
+      await screen.key("Meta+Enter");
+      await screen.rest(40);
+      assert.equal(await screen.run(() => (window as unknown as { compDraft: { sent: unknown[] } }).compDraft.sent.length), 1);
+
+      await screen.type("第二轮补充");
+      await screen.rest(30);
+      await screen.key("Meta+Enter");
+      await screen.rest(30);
+      await screen.type("和发送中继续写的字");
+      await screen.run(() => { (window as unknown as { compDraft: { finishRef: { resolve?: () => void } } }).compDraft.finishRef.resolve?.(); });
+      await screen.rest(50);
+      assert.match(await screen.run(() => document.querySelector<HTMLTextAreaElement>("#comp-draft .orbit-composer-input")!.value), /和发送中继续写的字/);
     },
   },
   {
@@ -322,6 +405,8 @@ export const patterns: readonly Proof[] = [
       await screen.rest(80);
       assert.equal(await screen.run(() => document.querySelector("#thr .orbit-thread-latest-wrap")), null);
       assert.equal(await screen.run(() => document.querySelector("#thr .orbit-thread-entry[data-author='agent']") !== null), true);
+      assert.equal(await screen.run(() => [...document.querySelectorAll("#thr button")].filter(b => b.textContent?.includes("停止")).length), 1);
+      assert.equal(await screen.run(() => getComputedStyle(document.querySelector("#thr .orbit-thread-entry[data-author='agent']")!).borderLeftWidth), "0px");
       await screen.click(await screen.at("#thr .orbit-thread-steps-head"));
       await screen.rest(40);
       assert.match(await screen.run(() => document.querySelector("#thr .orbit-thread-steps-list")?.textContent ?? ""), /环志记录规范/);
@@ -381,7 +466,6 @@ export const patterns: readonly Proof[] = [
   {
     name: "first start hides team/Git jargon in personal mode, toggles telemetry immediately, and completes in two clicks",
     async run({ screen }) {
-      await screen.size(360, 760, true);
       await screen.run(() => {
         const events: unknown[] = [];
         Object.assign(window, { fsEvents: events });
@@ -390,10 +474,13 @@ export const patterns: readonly Proof[] = [
           platform: "phone",
           onUsageDataChange: enabled => { events.push({ usage: enabled }); },
           onComplete: result => { events.push({ done: result }); },
-        }), "width:100%;padding:8px");
+        }), "width:360px;padding:8px");
       });
       await screen.rest(50);
-      assert.equal(await screen.run(() => document.documentElement.scrollWidth > document.documentElement.clientWidth + 1), false);
+      assert.equal(await screen.run(() => {
+        const box = document.querySelector<HTMLElement>("#fs")!;
+        return box.scrollWidth > box.clientWidth + 1;
+      }), false);
       const text = await screen.run(() => document.querySelector("#fs")!.textContent ?? "");
       assert.equal(/成员|维护者|noreply/.test(text), false);
       await screen.click(await screen.at("#fs .orbit-first-start-switch"));

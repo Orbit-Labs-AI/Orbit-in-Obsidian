@@ -286,14 +286,7 @@ export const Thread = component({
           })),
         entry.streaming
           ? createElement("span", ui.at("writing"), ui.say("writing"))
-          : createElement(Time, { at: entry.at }),
-        entry.streaming && ui.props.peek().onStop && createElement(UnfoldingAction, {
-          icon: "square",
-          label: ["停止", "Stop"],
-          tone: "danger",
-          words: "shown",
-          onPress: () => ui.props.peek().onStop?.(),
-        }),
+          : createElement("span", ui.at("time"), createElement(Time, { at: entry.at })),
         entry.actions && entry.actions.length > 0 && createElement("div", ui.at("entry-actions"),
           entry.actions.map(action => createElement(UnfoldingAction, {
             key: action.id,
@@ -381,6 +374,7 @@ export const Thread = component({
       passage && createElement("div", ui.at("passage", { state: passage.state ?? "anchored" }),
         passage.state === "detached"
           ? [
+            createElement(Icon, { name: "circle-alert" }),
             createElement("span", ui.at("detached-text"), ui.say("detached")),
             passage.onReattach && createElement(Button, { label: ["重新锚定", "Reattach"], tone: "quiet", icon: "pin", onPress: passage.onReattach }),
           ]
@@ -397,7 +391,7 @@ export const Thread = component({
       createElement("div", ui.at("head-tools"),
         status === "working" && createElement(StateMark, { state: "running" }),
         status === "waiting" && createElement(StateMark, { state: "waiting", label: ["等待批准", "Waiting approval"] }),
-        status === "working" && onStop && createElement(UnfoldingAction, { icon: "square", label: ["停止", "Stop"], tone: "danger", words: "shown", onPress: onStop }),
+        status === "working" && onStop && !footer && createElement(UnfoldingAction, { icon: "square", label: ["停止", "Stop"], words: "shown", onPress: onStop }),
         onResolve && createElement(UnfoldingAction, { icon: "check", label: ["解决", "Resolve"], words: "unfold", toward: "start", onPress: onResolve }))),
     createElement("div", {
       ...ui.at("stream"),

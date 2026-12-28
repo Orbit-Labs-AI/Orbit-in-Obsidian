@@ -94,12 +94,4 @@
     font-variant-numeric: tabular-nums;
   }
 
-  .orbit-loading-state-dot {
-    inline-size: 0.55em;
-    block-size: 0.55em;
-    border-radius: 50%;
-    background: var(--orbit-here);
-    animation: orbit-loading-pulse 900ms ease-in-out infinite alternate;
-  }
-
 }

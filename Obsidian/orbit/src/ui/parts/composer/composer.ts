@@ -11,6 +11,7 @@ import { FilterChip } from "../filter-chip/filter-chip.ts";
 import { KeyHint } from "../key-hint/key-hint.ts";
 import { PersonMark } from "../person-mark/person-mark.ts";
 import { Segmented, type Option } from "../segmented/segmented.ts";
+import { Toolbar, type ToolbarAction } from "../toolbar/toolbar.ts";
 import { UnfoldingAction } from "../unfolding-action/unfolding-action.ts";
 
 export type ComposerAttachment = {
@@ -160,8 +161,11 @@ export const Composer = component({
   const pendingRemote = state<ComposerPick | null>(null);
   const statusNotice = state<string>("");
   const sending = state(false);
+  const rootRef = createRef<HTMLDivElement>();
   const areaRef = createRef<HTMLTextAreaElement>();
   const mentionBtnRef = createRef<HTMLElement>();
+  const widthEm = state(40);
+  let measured = false;
 
   const mentionQuery = state("");
   const mentionStart = state(-1);
@@ -395,7 +399,20 @@ export const Composer = component({
     }
   };
 
-  ui.drawn(grow);
+  ui.drawn(() => {
+    grow();
+    if (!measured && rootRef.current) {
+      measured = true;
+      const el = rootRef.current;
+      const update = (width: number) => {
+        if (width <= 0) return;
+        const font = parseFloat(ui.ground.win.peek().getComputedStyle(el).fontSize) || 16;
+        widthEm.value = width / font;
+      };
+      update(el.getBoundingClientRect().width);
+      ui.life.size(el, ({ width }) => update(width));
+    }
+  });
 
   return ({ label, placeholder, workspace, audience, attachments, onAttach, mentions, models, model, thinkingLevels, thinking, sendMode, sendLabel, streaming, failed, onStop, onCancel, field }) => {
     const lang = ui.host.language.value;
@@ -412,8 +429,57 @@ export const Composer = component({
     const isOvertaken = Boolean(draft && draft.overtaken.value.length > 0);
     const showDraftBar = restored.value && Boolean(draft?.changed.value);
 
+    const hasAgentLine = Boolean(modelChoice || thinkingChoice);
+    const foldTools = hasAgentLine ? widthEm.value < 36 : widthEm.value < 24;
+    const stackAgent = hasAgentLine && widthEm.value < 27;
+    const triggerMention = () => {
+      const current = textSignal.peek();
+      const needsSpace = current.length > 0 && !/\s$/.test(current);
+      const next = `${current}${needsSpace ? " " : ""}@`;
+      textSignal.value = next;
+      mentionStart.value = next.length - 1;
+      mentionQuery.value = "";
+      openMentions(areaRef.current ?? mentionBtnRef.current);
+      ui.life.frame(() => {
+        grow();
+        areaRef.current?.focus();
+      });
+    };
+    const toolActions: ToolbarAction[] = [
+      ...(onAttach ? [{ id: "attach", icon: "plus", label: ["附带内容", "Attach"] as const, onPress: onAttach }] : []),
+      ...(mentions && mentions.length > 0 ? [{ id: "mention", icon: "user", label: ["提及", "Mention"] as const, onPress: triggerMention }] : []),
+    ];
+    const agentLine = hasAgentLine ? createElement("div", ui.at("agent-line"),
+      models && model && createElement(EditableWord, {
+        name: ["模型", "Model"],
+        value: modelChoice?.label,
+        change: {
+          slip: close => createElement(Segmented, {
+            label: ["模型", "Model"],
+            options: models,
+            value: model,
+            along: "column",
+            onPick: close,
+          }),
+        },
+      }),
+      thinkingLevels && thinking && createElement(EditableWord, {
+        name: ["思考档位", "Thinking"],
+        value: thinkingChoice?.label,
+        change: {
+          slip: close => createElement(Segmented, {
+            label: ["思考档位", "Thinking"],
+            options: thinkingLevels,
+            value: thinking,
+            along: "column",
+            onPick: close,
+          }),
+        },
+      })) : null;
+
     return createElement("div", {
       ...ui.at(undefined, { streaming, failed: Boolean(activeError), busy: sending.value }),
+      ref: rootRef,
       role: "form",
       "aria-labelledby": ui.id("label"),
     },
@@ -504,59 +570,24 @@ export const Composer = component({
       createElement("div", ui.at("confirm-actions"),
         createElement(Button, { label: ["确认发送", "Send now"], tone: "main", onPress: () => dispatchSend(true) }),
         createElement(Button, { label: ["取消", "Cancel"], tone: "quiet", onPress: () => { pendingRemote.value = null; } }))),
+    stackAgent && agentLine,
     createElement("div", ui.at("bar"),
       createElement("div", { ...ui.at("tools"), ref: mentionBtnRef },
-        onAttach && createElement(UnfoldingAction, {
-          icon: "plus",
-          label: ["附带内容", "Attach"],
-          words: "shown",
-          onPress: onAttach,
-        }),
-        mentions && mentions.length > 0 && createElement(UnfoldingAction, {
-          icon: "user",
-          label: ["提及", "Mention"],
-          words: "shown",
-          onPress: () => {
-            const current = textSignal.peek();
-            const needsSpace = current.length > 0 && !/\s$/.test(current);
-            const next = `${current}${needsSpace ? " " : ""}@`;
-            textSignal.value = next;
-            mentionStart.value = next.length - 1;
-            mentionQuery.value = "";
-            openMentions(areaRef.current ?? mentionBtnRef.current);
-            ui.life.frame(() => {
-              grow();
-              areaRef.current?.focus();
-            });
-          },
-        }),
-        (modelChoice || thinkingChoice) && createElement("div", ui.at("agent-line"),
-          models && model && createElement(EditableWord, {
-            name: ["模型", "Model"],
-            value: modelChoice?.label,
-            change: {
-              slip: close => createElement(Segmented, {
-                label: ["模型", "Model"],
-                options: models,
-                value: model,
-                along: "column",
-                onPick: close,
-              }),
-            },
-          }),
-          thinkingLevels && thinking && createElement(EditableWord, {
-            name: ["思考档位", "Thinking"],
-            value: thinkingChoice?.label,
-            change: {
-              slip: close => createElement(Segmented, {
-                label: ["思考档位", "Thinking"],
-                options: thinkingLevels,
-                value: thinking,
-                along: "column",
-                onPick: close,
-              }),
-            },
+        toolActions.length > 0 && (foldTools
+          ? createElement(Toolbar, {
+            label: ["撰写工具", "Composer tools"],
+            actions: toolActions,
+            along: "row",
+            edge: "start",
+          })
+          : toolActions.map(action => createElement(UnfoldingAction, {
+            key: action.id,
+            icon: action.icon,
+            label: action.label,
+            words: "shown",
+            onPress: action.onPress,
           }))),
+        !stackAgent && agentLine),
       createElement("div", ui.at("commit"),
         draft && draft.changed.value && !restored.value && !isUnkept && createElement("span", ui.at("saved-hint"), ui.say("draftSaved")),
         onCancel && createElement(Button, { label: ["取消", "Cancel"], tone: "quiet", onPress: onCancel }),
@@ -568,7 +599,7 @@ export const Composer = component({
         streaming
           ? createElement(Button, {
             label: ["停止", "Stop"],
-            tone: "danger",
+            tone: "quiet",
             icon: "square",
             onPress: () => onStop?.(),
           })

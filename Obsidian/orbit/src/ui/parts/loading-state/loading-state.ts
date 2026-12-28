@@ -4,6 +4,7 @@ import { s } from "../../schema.ts";
 import { asWritten, type Words } from "../../words.ts";
 import { Button } from "../button/button.ts";
 import { FailedState } from "../failed-state/failed-state.ts";
+import { StateMark } from "../state-mark/state-mark.ts";
 import {
   LOAD_DEADLINE_MS,
   LOADING_ANNOUNCE_MS,
@@ -188,7 +189,7 @@ export const LoadingState = component({
       createElement("span", { class: "orbit", "data-unseen": "", role: "status", "aria-live": "polite" }, announce.value ? ui.say(statusWords) : ""),
       kind === "inline"
         ? createElement("div", ui.at("inline"),
-          createElement("span", { ...ui.at("dot"), "aria-hidden": "true" }),
+          createElement(StateMark, { state: "running", words: "none" }),
           createElement("span", ui.at("status"), ui.say(statusWords)),
           countText && createElement("span", ui.at("count"), ui.say(countText)),
           now === "slow" && onCancel && createElement(Button, { label: ["取消", "Cancel"], tone: "quiet", onPress: onCancel }))

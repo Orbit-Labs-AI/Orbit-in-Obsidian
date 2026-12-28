@@ -3,20 +3,15 @@
     display: grid;
     justify-items: start;
     gap: 10px;
-    padding: 28px 16px;
+    padding: 24px 0;
     max-inline-size: 52ch;
     overflow-wrap: anywhere;
   }
 
   .orbit-failed-state[data-density="inline"] {
-    padding: 12px 14px;
+    padding: 8px 0;
     gap: 8px;
-    border-inline-start: 2px solid var(--orbit-crit);
     max-inline-size: 100%;
-  }
-
-  .orbit-failed-state[data-density="inline"][data-tone="warn"] {
-    border-inline-start-color: var(--orbit-warn);
   }
 
   .orbit-failed-state-head {
@@ -64,7 +59,8 @@
     align-items: center;
     gap: 6px;
     min-block-size: var(--orbit-target);
-    padding-inline: 2px 8px;
+    margin-inline-start: -4px;
+    padding-inline: 4px 8px;
     border-radius: var(--orbit-round);
     color: var(--orbit-soft);
     font-size: var(--orbit-side);
@@ -93,7 +89,7 @@
 
   .orbit-failed-state-copy {
     display: flex;
-    justify-content: flex-end;
+    justify-content: flex-start;
   }
 
   .orbit-failed-state-raw {
@@ -101,7 +97,6 @@
     padding: 8px 10px;
     max-block-size: 160px;
     overflow: auto;
-    border: 1px solid var(--orbit-line);
     border-radius: var(--orbit-round);
     background: var(--orbit-near);
     color: var(--orbit-ink);

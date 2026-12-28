@@ -43,24 +43,34 @@
   .orbit-first-start-switch {
     display: inline-flex;
     align-items: center;
-    gap: 6px;
+    gap: 8px;
     min-block-size: var(--orbit-target);
-    padding: 4px 10px;
-    border: 1px solid var(--orbit-line);
+    padding: 4px 8px;
     border-radius: var(--orbit-round);
     color: var(--orbit-soft);
     font-size: var(--orbit-side);
     cursor: pointer;
   }
 
-  .orbit-first-start-switch[data-on] {
-    border-color: var(--orbit-here);
+  .orbit-first-start-switch:hover {
     background: var(--orbit-near);
-    color: var(--orbit-here);
+    color: var(--orbit-ink);
+  }
+
+  .orbit-first-start-switch[data-on] {
+    color: var(--orbit-ink);
     font-weight: 600;
   }
 
-  .orbit-first-start-mode-switch {
-    padding-inline-start: 10px;
+  .orbit-first-start-switch-ring {
+    flex: none;
+    inline-size: 0.875em;
+    block-size: 0.875em;
+    border-radius: 50%;
+    box-shadow: inset 0 0 0 1.5px var(--orbit-soft);
+  }
+
+  .orbit-first-start-switch[data-on] > .orbit-first-start-switch-ring {
+    box-shadow: inset 0 0 0 0.28em var(--orbit-here);
   }
 }

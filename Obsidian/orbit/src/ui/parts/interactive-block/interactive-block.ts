@@ -142,7 +142,6 @@ export const InteractiveBlock = component({
     "aria-labelledby": `${ui.id("kind")} ${ui.id("title")}`,
     "aria-busy": blockState === "streaming" || undefined,
   },
-  blockState === "streaming" && createElement("div", { ...ui.at("stream-line"), "aria-hidden": "true" }),
   createElement("header", ui.at("head"),
     createElement("div", ui.at("head-left"),
       createElement("span", ui.at("icon"), createElement(Icon, { name: KIND_ICON[kind] })),
@@ -153,7 +152,6 @@ export const InteractiveBlock = component({
       blockState === "streaming" && onStop && createElement(UnfoldingAction, {
         icon: "square",
         label: ["停止", "Stop"],
-        tone: "danger",
         words: "shown",
         onPress: onStop,
       }),

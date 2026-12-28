@@ -28,10 +28,6 @@
   }
 
   .orbit-thread-passage[data-state="detached"] {
-    padding: 6px 10px;
-    border-inline-start: 2px solid var(--orbit-warn);
-    background: var(--orbit-near);
-    border-radius: var(--orbit-round);
     color: var(--orbit-warn);
     font-size: var(--orbit-side);
   }
@@ -40,8 +36,10 @@
   .orbit-thread-quote {
     display: inline-flex;
     align-items: center;
+    justify-self: start;
     gap: 6px;
     min-block-size: var(--orbit-target);
+    margin-inline-start: -6px;
     padding: 4px 6px;
     border-radius: var(--orbit-round);
     color: var(--orbit-soft);
@@ -62,7 +60,6 @@
     flex-wrap: wrap;
     align-items: center;
     gap: 4px 8px;
-    padding-inline-start: 14px;
   }
 
   .orbit-thread-stream {
@@ -83,25 +80,25 @@
     flex: none;
     display: grid;
     gap: 6px;
-    padding: 6px 8px;
-    border-radius: var(--orbit-round);
+    padding: 6px 0;
     outline: none;
-  }
-
-  .orbit-thread-entry[data-author="agent"] {
-    border-inline-start: 2px solid var(--orbit-ai);
-    padding-inline-start: 12px;
   }
 
   .orbit-thread-entry-head {
     display: flex;
     flex-wrap: wrap;
-    align-items: center;
+    align-items: baseline;
     gap: 4px 10px;
     font-size: var(--orbit-side);
   }
 
+  .orbit-thread-time {
+    color: var(--orbit-soft);
+    font-size: var(--orbit-small);
+  }
+
   .orbit-thread-entry-actions {
+    align-self: center;
     margin-inline-start: auto;
   }
 
@@ -153,8 +150,10 @@
   .orbit-thread-divider-btn {
     display: inline-flex;
     align-items: center;
+    justify-self: start;
     gap: 6px;
     min-block-size: var(--orbit-target);
+    margin-inline-start: -4px;
     padding-inline: 4px 8px;
     border-radius: var(--orbit-round);
     color: var(--orbit-soft);
@@ -181,7 +180,7 @@
     list-style: none;
     display: grid;
     gap: 4px;
-    padding-inline-start: 20px;
+    padding-inline-start: var(--orbit-step);
     font-size: var(--orbit-small);
     color: var(--orbit-soft);
   }
@@ -209,7 +208,7 @@
   }
 
   .orbit-thread-divider-body {
-    padding-inline-start: 20px;
+    padding-inline-start: var(--orbit-step);
     color: var(--orbit-soft);
     font-size: var(--orbit-side);
   }
@@ -220,18 +219,27 @@
     gap: 4px;
     min-inline-size: var(--orbit-target);
     min-block-size: var(--orbit-target);
-    padding-inline: 8px;
-    border: 1px solid var(--orbit-line);
+    padding-inline: 6px;
     border-radius: var(--orbit-round);
+    color: var(--orbit-soft);
     font-size: var(--orbit-small);
     font-variant-numeric: tabular-nums;
     cursor: pointer;
   }
 
-  .orbit-thread-reaction[data-mine] {
-    border-color: var(--orbit-here);
+  .orbit-thread-reaction:first-child {
+    margin-inline-start: -6px;
+  }
+
+  .orbit-thread-reaction:hover {
     background: var(--orbit-near);
-    color: var(--orbit-here);
+    color: var(--orbit-ink);
+  }
+
+  .orbit-thread-reaction[data-mine] {
+    background: var(--orbit-near);
+    color: var(--orbit-ink);
+    font-weight: 600;
   }
 
   .orbit-thread-latest-wrap {

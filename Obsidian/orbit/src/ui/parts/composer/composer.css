@@ -16,7 +16,6 @@
     flex-wrap: wrap;
     align-items: center;
     gap: 4px 10px;
-    padding-inline-start: 8px;
     font-size: var(--orbit-side);
   }
 
@@ -29,20 +28,30 @@
 
   .orbit-composer-draft-bar,
   .orbit-composer-error,
-  .orbit-composer-confirm {
+  .orbit-composer-confirm,
+  .orbit-composer-overtaken {
     display: flex;
     flex-wrap: wrap;
     align-items: center;
     justify-content: space-between;
     gap: 6px 10px;
-    padding: 6px 10px;
-    border-radius: var(--orbit-round);
-    background: var(--orbit-near);
+    padding: 4px 0;
     font-size: var(--orbit-side);
   }
 
-  .orbit-composer-error {
+  .orbit-composer-error,
+  .orbit-composer-overtaken-choose {
     color: var(--orbit-crit);
+  }
+
+  .orbit-composer-overtaken-copy {
+    display: grid;
+    gap: 4px;
+  }
+
+  .orbit-composer-overtaken-quote {
+    padding-inline-start: var(--orbit-step);
+    color: var(--orbit-soft);
   }
 
   .orbit-composer-draft-note,
@@ -62,7 +71,7 @@
     inline-size: 100%;
     min-block-size: 44px;
     max-block-size: 220px;
-    padding: 6px 4px;
+    padding: 6px 0;
     color: var(--orbit-ink);
     font-size: var(--orbit-text);
     line-height: 1.55;
@@ -82,12 +91,28 @@
     display: flex;
     flex-wrap: wrap;
     align-items: center;
-    justify-content: space-between;
     gap: 6px 12px;
   }
 
-  .orbit-composer-tools,
-  .orbit-composer-commit,
+  .orbit-composer-tools {
+    flex: 1 1 auto;
+    min-inline-size: 0;
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 4px 10px;
+  }
+
+  .orbit-composer-commit {
+    flex: none;
+    margin-inline-start: auto;
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    justify-content: flex-end;
+    gap: 4px 10px;
+  }
+
   .orbit-composer-agent-line,
   .orbit-composer-send-wrap {
     display: flex;
@@ -96,14 +121,9 @@
     gap: 4px 10px;
   }
 
-  .orbit-composer-tools {
-    padding-inline-start: 14px;
-  }
-
   .orbit-composer-agent-line {
     font-size: var(--orbit-side);
     color: var(--orbit-soft);
-    padding-inline: 2px;
   }
 
   .orbit-composer-mention-list {

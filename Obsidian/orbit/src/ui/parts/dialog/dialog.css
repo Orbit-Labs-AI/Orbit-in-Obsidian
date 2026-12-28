@@ -97,7 +97,7 @@
     max-block-size: 6em;
     margin: 0;
     padding-inline-start: 8px;
-    border-inline-start: 2px solid var(--orbit-line);
+    border-inline-start: 1px solid var(--orbit-line);
     overflow: auto;
     overflow-wrap: anywhere;
     white-space: pre-wrap;

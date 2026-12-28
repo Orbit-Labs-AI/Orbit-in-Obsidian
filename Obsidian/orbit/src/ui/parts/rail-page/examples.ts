@@ -144,7 +144,7 @@ export const examples: readonly Example[] = [
   {
     name: ["窄屏 360 px 目录与二级页返回", "Narrow 360 px index and slide-in sub-page"],
     shows: ["narrow"],
-    draw: () => createElement("div", { class: "orbit", style: { maxWidth: "360px" } },
+    draw: () => createElement("div", { class: "orbit", style: { inlineSize: "min(360px, 100%)", maxInlineSize: "360px" } },
       createElement(RailPage, {
         label: ["Orbit 设置", "Orbit Settings"],
         pages: settingsPages,
