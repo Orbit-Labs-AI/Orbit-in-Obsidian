@@ -15,8 +15,8 @@
     --orbit-line: var(--background-modifier-border);
     --orbit-cover: var(--background-modifier-cover);
     --orbit-ink: var(--text-normal);
-    --orbit-soft: color-mix(in srgb, var(--text-normal) 78%, var(--background-primary));
-    --orbit-danger: color-mix(in srgb, var(--text-error) 70%, var(--text-normal));
+    --orbit-soft: color-mix(in srgb, var(--text-normal) 82%, var(--background-primary));
+    --orbit-danger: color-mix(in srgb, var(--text-error) 60%, var(--text-normal));
     --orbit-focus: var(--text-normal);
     --orbit-shadow: var(--shadow-l);
     --orbit-round: var(--radius-m);
