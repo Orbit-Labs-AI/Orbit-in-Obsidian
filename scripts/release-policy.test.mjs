@@ -274,6 +274,7 @@ for (const file of ['AGENTS.zh-CN.md', 'CONTRIBUTING.zh-CN.md']) {
 test('the repository line endings, lint settings and shared notification source may accompany a release', t => {
   const f = fixture(t); f.tool('orbit-personal', '0.0.1');
   f.write('.gitattributes', '*.js text eol=lf\n');
+  f.write('.editorconfig', 'root = true\n');
   for (const file of ['.oxlintrc.json', '.markdownlint.jsonc', '.markdownlint-cli2.jsonc', '.yamllint.yaml', '.jscpd.json']) f.write(file, '{}\n');
   f.write('Pi/pi-notify/shared/notification.js', 'module.exports = 1;\n');
   f.commit();
