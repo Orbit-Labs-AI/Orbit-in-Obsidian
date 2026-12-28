@@ -86,6 +86,7 @@ export class Entry implements Range {
   skips: Span[] | null = null
   problem: Issue["kind"] | null = null
   firstEnd: number
+  private shifts?: { index: number; offset: number }[]
 
   constructor(shape: Shape, first: Line, last: Line, input: Lines, index: number, work: Work) {
     work.blocks++
@@ -115,6 +116,39 @@ export class Entry implements Range {
     }
     this.children.push(child)
     ;(this.block.children as Block[]).push(child.block)
+  }
+
+  shift(index: number): number {
+    if (!this.shifts) return 0
+    let lo = 0,
+      hi = this.shifts.length
+    while (lo < hi) {
+      const mid = (lo + hi) >>> 1
+      if (this.shifts[mid]!.index <= index) lo = mid + 1
+      else hi = mid
+    }
+    return this.shifts[lo - 1]?.offset ?? 0
+  }
+
+  edited(at: number, delta: number, index: number, child?: Entry): Entry {
+    const copy = Object.assign(Object.create(Entry.prototype) as Entry, this)
+    copy.to += delta
+    if (at <= this.firstEnd) copy.firstEnd += delta
+    if (delta && this.skips)
+      copy.skips = this.skips.map((s) => (s.from < at ? s : { from: s.from + delta, to: s.to + delta }))
+    if (!child) copy.block = { ...this.block }
+    else {
+      copy.children = this.children.with(index, child)
+      copy.block = { ...this.block, children: this.block.children.with(index, child.block) }
+      if (delta && index + 1 < this.children.length) {
+        const shifts = (this.shifts ?? []).filter((s) => s.index <= index)
+        shifts.push({ index: index + 1, offset: this.shift(index + 1) + delta })
+        for (const s of this.shifts ?? [])
+          if (s.index > index + 1) shifts.push({ index: s.index, offset: s.offset + delta })
+        copy.shifts = shifts
+      }
+    }
+    return copy
   }
 
   syncChildren() {

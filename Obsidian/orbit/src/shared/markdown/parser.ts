@@ -1,7 +1,7 @@
 import { scan } from "./blocks.ts"
 import { readInline } from "./inline.ts"
 import { catalog, properties } from "./metadata.ts"
-import { Runs, childIndex, update } from "./runs.ts"
+import { Runs, child, childIndex, update } from "./runs.ts"
 import { range, source } from "./source.ts"
 import type { InlineContent } from "./inline.ts"
 import type { Catalog } from "./metadata.ts"
@@ -10,10 +10,6 @@ import type { Block, Change, Heading, Location, MarkdownTree, Piece, Properties,
 
 function counts(): Work {
   return { blocks: 0, characters: 0, steps: 0 }
-}
-
-function child(pos: Position, index: number): Position {
-  return { entry: pos.entry.children[index]!, parent: pos.entry.block, index, offset: pos.offset, lines: pos.lines }
 }
 
 const empty: InlineContent = { parts: [], literals: [], plain: "" }
@@ -84,14 +80,13 @@ class Snapshot implements MarkdownTree {
     const index = this.runs.before(offset)
     if (index < 0) return null
     let pos = this.runs.get(index)
-    const at = offset - pos.offset
-    if (at >= pos.entry.to) return null
+    if (offset >= pos.entry.to + pos.offset) return null
     while (true) {
       const block = this.remember(pos)
-      const kids = pos.entry.children
-      const i = childIndex(kids, at)
-      if (i < 0 || at >= kids[i]!.to) return block
+      const i = childIndex(pos.entry, offset - pos.offset)
+      if (i < 0) return block
       pos = child(pos, i)
+      if (offset >= pos.entry.to + pos.offset) return block
     }
   }
 
@@ -108,10 +103,11 @@ class Snapshot implements MarkdownTree {
         const pos = stack.pop()!
         yield this.remember(pos)
         const kids = pos.entry.children
-        const first = full ? 0 : Math.max(0, childIndex(kids, from - pos.offset))
-        const last = full ? kids.length - 1 : childIndex(kids, to - 1 - pos.offset)
+        const first = full ? 0 : Math.max(0, childIndex(pos.entry, from - pos.offset))
+        const last = full ? kids.length - 1 : childIndex(pos.entry, to - 1 - pos.offset)
         for (let j = last; j >= first; j--) {
-          if (full || kids[j]!.to + pos.offset > from) stack.push(child(pos, j))
+          const next = child(pos, j)
+          if (full || next.entry.to + next.offset > from) stack.push(next)
         }
       }
     }
@@ -267,8 +263,9 @@ export function reparse(tree: MarkdownTree, changes: Change | readonly Change[])
       throw new RangeError("Invalid or overlapping changes")
     limit = from
     if (to - from === insert.length && text.startsWith(insert, from)) continue
-    text = text.slice(0, from) + insert + text.slice(to)
-    runs = update(runs, text, change, work)
+    const old = text
+    text = old.slice(0, from) + insert + old.slice(to)
+    runs = update(runs, old, text, change, work)
   }
   return runs === tree.runs ? tree : new Snapshot(text, runs, work)
 }
