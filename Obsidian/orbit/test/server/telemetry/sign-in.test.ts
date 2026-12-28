@@ -50,7 +50,7 @@ test("a stranger who tries one phrase after the other doesn't keep the right one
 test("who hangs up, sends too much or nothing at all doesn't keep the maintainer out", { tags: ["telemetry.send"] }, async t => {
   const { port } = await world(t);
   strictEqual((await ask(port, "POST", "/sign-in", { body: "phrase=" + "x".repeat(1_000) })).status, 413);
-  for (const path of ["/sign-in", "/sign-out", "/health", "/nothing"]) silent(t, port, path, 15);
+  for (const path of ["/sign-in", "/sign-out", "/health", "/nothing"]) silent(t, port, path, 40);
   await pause(300);
   const { got, ms } = await timed(patient(port));
   deepStrictEqual([got, ms < soon], [303, true], Math.round(ms) + " ms");
