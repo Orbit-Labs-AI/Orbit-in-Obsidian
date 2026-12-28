@@ -5,7 +5,8 @@ import { sendQuestion } from "../../../src/contracts/alphaino.ts";
 import type { NewRequest } from "../../../src/contracts/mention.ts";
 import { Refusal } from "../../../src/kernel/index.ts";
 import { refused } from "../agent/desk.ts";
-import { Lab, piece, type Sent } from "./lab.ts";
+import { piece, type Sent } from "./door.ts";
+import { Lab } from "./lab.ts";
 
 const nothing = (): void => undefined;
 const idle = (lab: Lab, ms = 1_000) => lab.until("the worker goes", () => lab.workers.activeCount === 0 && lab.locks.size === 0, ms);
