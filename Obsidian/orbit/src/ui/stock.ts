@@ -13,6 +13,8 @@ import { examples as itemLink } from "./parts/item-link/examples.ts";
 import { ItemLink } from "./parts/item-link/item-link.ts";
 import { examples as keyHint } from "./parts/key-hint/examples.ts";
 import { KeyHint } from "./parts/key-hint/key-hint.ts";
+import { examples as list } from "./parts/list/examples.ts";
+import { List } from "./parts/list/list.ts";
 import { examples as metric } from "./parts/metric/examples.ts";
 import { Metric } from "./parts/metric/metric.ts";
 import { examples as personMark } from "./parts/person-mark/examples.ts";
@@ -59,5 +61,6 @@ export const stock: readonly { readonly group: keyof typeof groups; readonly dec
   { group: "actions", declaration: FilterChip.declaration, examples: filterChip },
   { group: "fields", declaration: TextField.declaration, examples: textField },
   { group: "layers", declaration: Dialog.declaration, examples: dialog },
+  { group: "lists", declaration: List.declaration, examples: list },
   { group: "lists", declaration: TreeTable.declaration, examples: treeTable },
 ];

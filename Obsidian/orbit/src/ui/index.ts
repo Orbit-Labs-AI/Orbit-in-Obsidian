@@ -1,6 +1,7 @@
 /** All that a module gets from the interface. Neither tags nor the library below are among it. */
 export { component, derived, h, state, together, type Child, type Declaration, type Example, type Ground, type Live, type State, type Ui } from "./component.ts";
 export type { Clock, Keep, Plain, Values } from "./draft.ts";
+export type { Entries, Fact, Group } from "./entries.ts";
 export type { Host } from "./host.ts";
 export { Life, type End } from "./life.ts";
 export { mount, type Mounted } from "./mount.ts";
@@ -13,6 +14,7 @@ export { EditableWord, type Change } from "./parts/editable-word/editable-word.t
 export { FilterChip } from "./parts/filter-chip/filter-chip.ts";
 export { ItemLink } from "./parts/item-link/item-link.ts";
 export { KeyHint } from "./parts/key-hint/key-hint.ts";
+export { list, type ListProps } from "./parts/list/list.ts";
 export { Metric } from "./parts/metric/metric.ts";
 export { PersonMark } from "./parts/person-mark/person-mark.ts";
 export { Segmented, type Option } from "./parts/segmented/segmented.ts";

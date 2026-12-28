@@ -54,6 +54,10 @@
     to { rotate: 1turn; }
   }
 
+  .orbit-unfolding-action[data-words="icon"] {
+    padding-inline: var(--orbit-inset);
+  }
+
   .orbit-unfolding-action[data-words="folded"] {
     position: absolute;
     inset-inline-end: 0;

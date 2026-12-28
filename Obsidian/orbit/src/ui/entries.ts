@@ -1,0 +1,85 @@
+import type { Child } from "./component.ts";
+import type { ToolbarAction } from "./parts/toolbar/toolbar.ts";
+import { s } from "./schema.ts";
+import type { Words } from "./words.ts";
+
+/** What a place in a row may hold: components, words of ours, or data as it was written. */
+export type Cell = Child | Words | string | number;
+
+export const isWords = (value: unknown): value is Words => Array.isArray(value) && value.length === 2 && typeof value[0] === "string" && typeof value[1] === "string";
+/** What a drawing takes: words in the language of the person, everything else as it is. */
+export const drawCell = (say: (words: Words) => string, cell: Cell): Child | string | number => isWords(cell) ? say(cell) : cell as Child | string | number;
+export const isNothing = (cell: Cell) => cell === null || cell === undefined || typeof cell === "boolean" || cell === "";
+
+/** One thing that is known of every row: who, when, where. */
+export type Fact<T> = {
+  readonly id: string;
+  readonly name: Words;
+  /** In pixels at a text size of 16; it grows with the text. */
+  readonly width: number;
+  /** Nothing (null) where a row has no such fact. */
+  readonly draw: (row: T) => Cell;
+  /** Numbers and dates stand at the end of their column. */
+  readonly end?: boolean;
+  /** Below a title the name stands before the value, for what does not explain itself. */
+  readonly named?: boolean;
+};
+
+export type Group = {
+  readonly id: string;
+  readonly name: Words;
+  /** What is said beside the name instead of the counts. */
+  readonly more?: Cell;
+  /** Collapsed until somebody opens it. */
+  readonly folded?: boolean;
+};
+
+/**
+ * Rows, declared once for List, Table and Columns: whoever switches between them passes the same object, so nothing is lost.
+ * Declare the functions outside of a drawing: a row is drawn again when its object or one of them is another.
+ */
+export type Entries<T> = {
+  /** What stands here, such as "Tasks"; read aloud. */
+  readonly label: Words;
+  /** The name under which this device remembers what is collapsed. */
+  readonly place: string;
+  readonly rows: readonly T[];
+  readonly id: (row: T) => string;
+  /** The name as text, also for a screen reader and for what a move says. */
+  readonly name: (row: T) => string;
+  /** The name as it is drawn, for example with what a search has found. */
+  readonly title?: ((row: T) => Cell) | undefined;
+  /** A small sign before the name: a status, a person. */
+  readonly sign?: ((row: T) => Child) | undefined;
+  /** Small facts right behind the name: a number, three comments. */
+  readonly after?: ((row: T) => Cell) | undefined;
+  /** Whole lines below the name, such as the passage that was found. */
+  readonly more?: ((row: T) => Cell) | undefined;
+  /** In the order in which they are read. Where room gets short the first ones give way first, so the most important comes last. */
+  readonly facts: readonly Fact<T>[];
+  /** What the row is a part of. A part whose whole is not here is kept and says so with `belongs`. */
+  readonly parent?: ((row: T) => string | null) | undefined;
+  readonly belongs?: ((row: T) => Cell) | undefined;
+  /** Under which heading the row stands; parts stand with their whole. */
+  readonly group?: ((row: T) => string | null) | undefined;
+  readonly groups?: readonly Group[] | undefined;
+  /** Finished rows are quiet, and more than two of a level collapse into one line. */
+  readonly done?: ((row: T) => boolean) | undefined;
+  readonly unread?: ((row: T) => boolean) | undefined;
+  /** A click, a tap or Enter; with the command key or the middle button it opens beside what is there. */
+  readonly onOpen?: ((row: T, beside: boolean) => unknown) | undefined;
+  /** What one can do with a row: a single action stands there, several open from one sign. */
+  readonly actions?: ((row: T) => readonly ToolbarAction[]) | undefined;
+  /** What is said when there are no rows; a component where there is a way out. */
+  readonly empty: Cell;
+};
+/** Whatever a row is: only the functions of its owner look into it. */
+export type Row = unknown;
+type Of<K extends keyof Entries<Row>> = NonNullable<Entries<Row>[K]>;
+
+export const entryProps = {
+  label: s.words(), place: s.text(), rows: s.own<readonly Row[]>(), id: s.own<Of<"id">>(), name: s.own<Of<"name">>(), facts: s.own<Of<"facts">>(), empty: s.own<Cell>(),
+  title: s.optional(s.own<Of<"title">>()), sign: s.optional(s.own<Of<"sign">>()), after: s.optional(s.own<Of<"after">>()), more: s.optional(s.own<Of<"more">>()),
+  parent: s.optional(s.own<Of<"parent">>()), belongs: s.optional(s.own<Of<"belongs">>()), group: s.optional(s.own<Of<"group">>()), groups: s.optional(s.own<Of<"groups">>()),
+  done: s.optional(s.own<Of<"done">>()), unread: s.optional(s.own<Of<"unread">>()), onOpen: s.optional(s.own<Of<"onOpen">>()), actions: s.optional(s.own<Of<"actions">>()),
+};

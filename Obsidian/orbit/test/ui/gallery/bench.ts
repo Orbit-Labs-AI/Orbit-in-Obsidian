@@ -13,6 +13,7 @@ import { openGallery } from "./gallery.ts";
 import type { Watched } from "./host.ts";
 import { Rules } from "./rules.ts";
 import { Sample } from "./sample.ts";
+import { ugly, uglyEntries } from "./ugly.ts";
 
 const LENGTHS = /^(?!line-?height$|font-?weight$|z-?index$|opacity$|flex|order$|--)/i;
 
@@ -39,7 +40,7 @@ export function bench(around: Watched) {
     return element;
   };
   return {
-    ...around, ...component, ...dragging, ...hints, ...ui, ...layers, createElement, stock, broken, openGallery, Rules, Sample, taskActions, taskDialog, columns, moved, tasks, box, grounds, lives,
+    ...around, ...component, ...dragging, ...hints, ...ui, ...layers, createElement, stock, broken, openGallery, Rules, Sample, taskActions, taskDialog, ugly, uglyEntries, columns, moved, tasks, box, grounds, lives,
     /** Mounts a drawing into a new box and keeps its ground at hand under the same name. */
     stand(id: string, draw: (ground: component.Ground, life: ui.Life) => ui.Child, style = "", view: Document = document) {
       const Stand = ui.component({ id: `bench-${id}`, name: ["台", "Stand"], purpose: ["", ""], role: "group", props: {}, words: {}, keys: [], states: {} }, own => { grounds.set(id, own.ground); lives.set(id, own.life); return () => draw(own.ground, own.life); });
