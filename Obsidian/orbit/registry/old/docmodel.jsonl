@@ -1,0 +1,9 @@
+{"old":"content/docmodel.block-id","to":"docmodel.block-id","why":"An ID is written only when the person gives the block a role or a name, never just to be able to point at it."}
+{"old":"content/docmodel.block-parse","to":"docmodel.block-parse","why":"Reading text as shown, the tree of blocks for comments and the parsed note in memory were three readers of one note that disagreed at the edges; with one reader a task and a comment on the same line can no longer mean different blocks."}
+{"old":"content/docmodel.block-tree","to":"docmodel.block-parse","why":"Reading text as shown, the tree of blocks for comments and the parsed note in memory were three readers of one note that disagreed at the edges; with one reader a task and a comment on the same line can no longer mean different blocks."}
+{"old":"content/docmodel.excerpt","to":"docmodel.excerpt"}
+{"old":"content/docmodel.render-guard","to":"docmodel.render-guard"}
+{"old":"content/docmodel.safe-render","to":"docmodel.safe-render","why":"Comments were shown by Obsidian's renderer with cleaning, texts from GitHub by an own one without tables; with one renderer a table in an issue is a table."}
+{"old":"content/docmodel.structure-cache","to":"docmodel.block-parse","why":"Reading text as shown, the tree of blocks for comments and the parsed note in memory were three readers of one note that disagreed at the edges; with one reader a task and a comment on the same line can no longer mean different blocks."}
+{"old":"content/editor.agent-insert","to":"docmodel.insert"}
+{"old":"content/editor.undo-own","to":"docmodel.undo-own"}

@@ -1,0 +1,24 @@
+{"old":"identity/identity.agent-credit","to":"identity.writer","why":"One by-line for one person and for a team."}
+{"old":"identity/identity.agent-directory","to":"identity.agents"}
+{"old":"identity/identity.agent-tags","to":"identity.writer","why":"One by-line for one person and for a team."}
+{"old":"identity/identity.alias","to":"identity.alias","why":"Each device writes its own card and nobody else does, so two names can no longer clash and nothing has to be resolved."}
+{"old":"identity/identity.avatar","to":"identity.avatar"}
+{"old":"identity/identity.device-retention","to":"identity.silent-devices"}
+{"old":"identity/identity.directory","to":"identity.members"}
+{"old":"identity/identity.folder-rename","to":"identity.member-folders","why":"Creating, renaming and finding are one promise about the same folder."}
+{"old":"identity/identity.folder-repair","to":"identity.member-folders","why":"Creating, renaming and finding are one promise about the same folder."}
+{"old":"identity/identity.folders","to":"identity.member-folders","why":"Creating, renaming and finding are one promise about the same folder."}
+{"old":"identity/identity.git-login","to":"identity.me","why":"One answer for one person and for a team; Git only suggests a username."}
+{"old":"identity/identity.join","to":"identity.join"}
+{"old":"identity/identity.overview","to":"identity.overview","why":"One page serves the settings and the status bar, and every operation is a command."}
+{"old":"identity/identity.profile","to":"identity.member-card"}
+{"old":"identity/identity.resolve-alias","to":"identity.alias","why":"Each device writes its own card and nobody else does, so two names can no longer clash and nothing has to be resolved."}
+{"old":"identity/identity.resume-login","to":"identity.me","why":"One answer for one person and for a team; Git only suggests a username."}
+{"old":"identity/identity.roster-page","to":"identity.expected-members"}
+{"old":"identity/identity.solo-agent","to":"identity.writer","why":"One by-line for one person and for a team."}
+{"old":"identity/identity.solo-local","to":"identity.me","why":"One answer for one person and for a team; Git only suggests a username."}
+{"old":"identity/identity.solo-people-free","to":"identity.me","why":"One answer for one person and for a team; Git only suggests a username."}
+{"old":"identity/identity.status","to":"identity.status"}
+{"old":"kernel/identity.bridge-actor","to":"identity.me","why":"One answer for one person and for a team; Git only suggests a username."}
+{"old":"kernel/runtime.actor-preview","to":"identity.me","why":"One answer for one person and for a team; Git only suggests a username."}
+{"old":"settings/identity.commands-and-menus","to":"identity.overview","why":"One page serves the settings and the status bar, and every operation is a command."}

@@ -1,0 +1,4 @@
+{"old":"kernel/events.frame-render","to":"jobs.frame-batch"}
+{"old":"kernel/jobs.frame-failure","to":"jobs.contain-failures"}
+{"old":"kernel/jobs.startup-limits","to":"jobs.git-budget"}
+{"old":"kernel/jobs.visible-work","to":"jobs.visible-work"}
