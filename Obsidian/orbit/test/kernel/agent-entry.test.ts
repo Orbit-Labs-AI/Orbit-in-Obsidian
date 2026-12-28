@@ -386,3 +386,27 @@ test("two runs of the same agent with the same key get separate reads", { tags: 
   wait.resolve();
   assert.deepEqual((await world.finish(Promise.all([first, second]))).map(result => result.out), ["first", "another"]);
 });
+
+test("a private context read ends an overlapping reach before its result can be published", { tags: ["ops.check-access"] }, async () => {
+  const read = operation({ ...base("peek"), id: "reader.peek", does: "read", agent: "may", input: given, output: kernel.text(100) });
+  const readModule = contract({ id: "reader", name: words("reader"), reads: [notes], operations: { read } });
+  const transmit = operation({ ...base("share"), id: "outgoing.share", does: "reach", agent: "may", input: given, says: () => "share" });
+  const sender = contract({ id: "outgoing", name: words("outgoing"), operations: { transmit } });
+  const hold = Promise.withResolvers<void>();
+  let active: AbortSignal | undefined;
+  const { world, me, make, orbit, run } = await setup([
+    drive(readModule, ctx => ({ operations: { read: ({ id }: { id: string }) => ctx.get(notes, id)?.title } })),
+    drive(sender, () => ({ operations: { transmit: { async run(_: unknown, turn: kernel.Caller) { active = turn.signal; await hold.promise; } } } })),
+  ]);
+  const key = await make("secret"), row = me.get(notes, key)!;
+  orbit.store.table(notes).rows.get(key)!.shown = { ...row, $: { ...row.$, private: true } };
+  const pending = Promise.resolve(run.call(transmit, { id: "message" })).then(() => "sent", error => error.code);
+  await world.run(world.now + 25);
+  assert.equal(active?.aborted, false);
+  const content = Promise.resolve(run.call(read, { id: key }));
+  await world.run(world.now + 25);
+  assert.equal((await content).out, "secret");
+  hold.resolve();
+  assert.equal(await world.finish(pending), "private");
+  assert.equal(active?.aborted, true);
+});
