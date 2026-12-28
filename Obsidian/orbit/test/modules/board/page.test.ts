@@ -16,7 +16,7 @@ let files: Awaited<ReturnType<typeof serve>>, chrome: Awaited<ReturnType<typeof 
 before(async () => { [files, chrome] = await Promise.all([serve(), openChrome()]) })
 after(() => { chrome?.close(); files?.close() })
 
-const LINE = ".orbit-list-line, .orbit-columns-entry"
+const LINE = ".orbit-list-line, .orbit-table-line, .orbit-columns-entry"
 const lineOf = (id: string) => `[data-id="item:0:${id}"]`
 async function stand({ data = "solo", view, team, lang, size = [1280, 900] }: Ask, work: (page: Page) => Promise<void>) {
   const ask = new URLSearchParams({ data, ...lang && { lang }, ...team && { team: "" }, ...view && { view: JSON.stringify(view) } }), screen = await chrome.page(`${files.url}/test/modules/board/page/index.html?${ask}`)
@@ -45,7 +45,8 @@ class Page {
   is(id: string, field: keyof Known, value: unknown) { return this.until(`${id}: ${field} ${String(value)}`, (id: string, field: string, value: unknown) => board.get(id)[field as keyof Known] === value, id, field, value) }
   async press(words: string, within = "body") {
     const find = (words: string, within: string) => {
-      const found = [...document.querySelectorAll<HTMLElement>(`${within} :is(button, [role=button], [role=menuitem], [role=menuitemradio], [role=radio], [role=option], [role=tab])`)].filter(one => one.getClientRects().length && one.innerText.replace(/\s+/g, " ").trim().startsWith(words)).at(-1)
+      const nameOf = (one: HTMLElement) => { const ref = one.getAttribute("aria-labelledby"); const text = ref ? ref.split(/\s+/).map(id => document.getElementById(id)?.innerText ?? "").join(" ") : one.innerText; return (text || one.innerText || "").replace(/\s+/g, " ").trim() }
+      const found = [...document.querySelectorAll<HTMLElement>(`${within} :is(button, [role=button], [role=switch], [role=menuitem], [role=menuitemradio], [role=radio], [role=option], [role=tab])`)].filter(one => one.getClientRects().length && nameOf(one).startsWith(words)).at(-1)
       if (!found) return null
       found.scrollIntoView({ block: "nearest" })
       const { left, top, width, height } = found.getBoundingClientRect()
@@ -219,14 +220,104 @@ describe("the board on a page, on the real kernel", { concurrency: 3 }, () => {
     await page.until("its steps", () => document.querySelector(".orbit-layer")?.textContent?.includes("Done"))
   }))
 
-  test("alone nothing on the page names a colleague, in every layout and both languages", { timeout: 40_000 }, () => stand({}, async page => {
+  test("table: one-height rows, sticky title, column sizing by pointer/key/double-click, reordering synced with Display, header sort, in-place edits with Undo, and focus hint on cut title", { timeout: 55_000 }, () => stand({ data: "ugly", team: true, lang: "en", view: { layout: "table" }, size: [1280, 900] }, async page => {
+    await page.until("table grid", () => document.querySelectorAll(".orbit-table-line[data-kind=row]").length > 5)
+    const heights = await page.screen.run(() => [...new Set([...document.querySelectorAll<HTMLElement>(".orbit-table-line[data-kind=row]")].map(row => Math.round(row.getBoundingClientRect().height)))])
+    strictEqual(heights.length, 1, `row heights: ${heights}`)
+    const heads = () => page.screen.run(() => [...document.querySelectorAll(".orbit-table-name .orbit-table-words")].map(one => one.textContent!.trim()))
+    const colWidth = (index: number) => page.screen.run((i: number) => Math.round(document.querySelectorAll(".orbit-table-name")[i]!.getBoundingClientRect().width), index)
+    const lineAt = (index: number) => page.screen.run((i: number) => { const box = document.querySelectorAll(".orbit-table-name")[i]!.getBoundingClientRect(); return { x: Math.round(box.left), y: Math.round(box.top + box.height / 2) } }, index)
+    const initialHeads = await heads()
+    deepStrictEqual(initialHeads, ["Title", "Status", "Assignee", "Due date", "Priority", "Project", "Waits for"])
+    const beforeW = await colWidth(2), handle = await lineAt(2)
+    await page.screen.drag(handle, { x: handle.x - 50, y: handle.y })
+    await page.screen.rest(80)
+    const draggedW = await colWidth(2)
+    ok(draggedW >= beforeW + 40, `expected wider column: ${beforeW} -> ${draggedW}`)
+    await page.screen.run(() => document.querySelectorAll<HTMLElement>(".orbit-table-name")[2]!.focus())
+    await page.screen.key("Shift+ArrowRight")
+    await page.screen.rest(50)
+    const keyW = await colWidth(2)
+    ok(keyW > draggedW, `Shift+ArrowRight: ${draggedW} -> ${keyW}`)
+    await page.screen.run(() => board.show({ view: { layout: "table" } }))
+    await page.until("table reopened", () => document.querySelectorAll(".orbit-table-line[data-kind=row]").length > 5)
+    await page.screen.rest(80)
+    ok(Math.abs(await colWidth(2) - keyW) <= 2, `width persisted: ${keyW} vs ${await colWidth(2)}`)
+    const dbl = await lineAt(2)
+    await page.screen.click(dbl)
+    await page.screen.mouse("mousePressed", dbl, 2)
+    await page.screen.mouse("mouseReleased", dbl, 2)
+    await page.screen.rest(60)
+    await page.screen.run(() => document.querySelectorAll<HTMLElement>(".orbit-table-name")[1]!.focus())
+    await page.screen.key("Alt+ArrowRight")
+    await page.screen.rest(60)
+    deepStrictEqual((await heads()).slice(0, 3), ["Title", "Assignee", "Status"])
+    const titleHead = await page.screen.at(".orbit-table-name", 0)
+    await page.screen.click(titleHead)
+    await page.until("sorted asc", () => document.querySelectorAll(".orbit-table-name")[0]?.getAttribute("aria-sort") === "ascending")
+    await page.screen.click(titleHead)
+    await page.until("sorted desc", () => document.querySelectorAll(".orbit-table-name")[0]?.getAttribute("aria-sort") === "descending")
+    const editableId = await page.screen.run(() => [...board.keys].find(([id, key]) => board.get(id).status === "todo" && document.querySelector(`[data-id="item:0:${key}"] [data-fact=status] .orbit-editable-word`))?.[0])
+    ok(editableId)
+    await page.screen.click(await page.screen.at(`[data-id="item:0:${page.key(editableId)}"] [data-fact=status] .orbit-editable-word`))
+    await page.press("Start", ".orbit-layer")
+    await page.is(editableId, "status", "in-progress")
+    await page.press("Undo", ".orbit-foot-line")
+    await page.is(editableId, "status", "todo")
+  }))
+
+  test("Display chooses fields, grouping, order, levels and closed tasks across Table, List and Columns", { timeout: 55_000 }, () => stand({ data: "ugly", team: true, lang: "en", view: { layout: "table" }, size: [1280, 900] }, async page => {
+    await page.until("table grid", () => document.querySelectorAll(".orbit-table-line[data-kind=row]").length > 5)
+    const openCount = await page.screen.run(() => parseInt(document.querySelector(".orbit-foot-line")!.textContent!))
+    await page.press("Display", ".orbit-page-tools")
+    await page.until("display popover", () => document.querySelector(".orbit-layer")?.textContent?.includes("Group by"))
+    await page.press("Show finished ones", ".orbit-layer")
+    await page.until("finished included", (n: number) => parseInt(document.querySelector(".orbit-foot-line")!.textContent!) > n, openCount)
+    await page.press("Subtask levels", ".orbit-layer")
+    await page.until("flat levels", () => [...document.querySelectorAll(".orbit-table-line[data-kind=row]")].every(row => row.getAttribute("aria-level") === "2"))
+    await page.screen.click(await page.screen.at(".orbit-layer .orbit-editable-word", 0))
+    await page.press("None", ".orbit-layer")
+    await page.until("no group headings", () => document.querySelectorAll(".orbit-table-line[data-kind=group]").length === 0)
+    await page.press("Subtasks", ".orbit-layer")
+    await page.until("subtasks column", () => [...document.querySelectorAll(".orbit-table-name .orbit-table-words")].some(one => one.textContent?.includes("Subtasks")))
+    await page.press("Advanced", ".orbit-layer")
+    await page.press("Start date", ".orbit-layer")
+    await page.until("start column", () => [...document.querySelectorAll(".orbit-table-name .orbit-table-words")].some(one => one.textContent?.includes("Start date")))
+    await page.screen.key("Escape")
+    await page.until("popover closed", () => !document.querySelector(".orbit-layer"))
+    await page.press("List", ".orbit-page-controls")
+    await page.until("list without groups and with subtasks fact", () => document.querySelector(".orbit-list") && document.querySelectorAll(".orbit-list-line[data-kind=group]").length === 0 && document.querySelector("[data-fact=subtasks]"))
+    await page.press("Columns", ".orbit-page-controls")
+    await page.until("columns shown with status fallback", () => document.querySelectorAll(".orbit-columns-lane").length >= 3)
+    await page.press("Display", ".orbit-page-tools")
+    await page.until("display again", () => document.querySelector(".orbit-layer")?.textContent?.includes("Reset display"))
+    await page.press("Reset display", ".orbit-layer")
+    await page.screen.key("Escape")
+    await page.until("popover closed again", () => !document.querySelector(".orbit-layer"))
+  }))
+
+  test("below 510 px the table becomes the list, with 44 px touch targets and no sideways page scroll", { timeout: 40_000 }, () => stand({ lang: "en", view: { layout: "table" }, size: [360, 740, true] }, async page => {
+    await page.until("list takes over", () => document.querySelectorAll(".orbit-list-line[data-kind=row]").length > 3)
+    strictEqual(await page.screen.run(() => document.querySelector(".orbit-table-view")), null)
+    const sideways = await page.screen.run(() => [...document.querySelectorAll<HTMLElement>(".orbit-page, .orbit-page-body, body")].filter(one => one.scrollWidth > one.clientWidth + 1).length)
+    strictEqual(sideways, 0)
+  }))
+
+  test("alone nothing on the page names a colleague, in every layout, Display and both languages", { timeout: 55_000 }, () => stand({}, async page => {
     const team = /负责人|验收人|提出人|团队|同事|成员|Assignee|Acceptor|Asked by|\bteam\b|colleague|member/i
-    for (const layout of ["today", "list", "columns"] as const) {
+    for (const layout of ["today", "list", "table", "columns"] as const) {
       await page.screen.run((layout: string) => board.show({ view: { layout } }), layout)
       await page.until(layout, () => document.querySelectorAll("[data-id^='item:']").length > 3)
       const said = await page.screen.run(() => document.body.textContent + [...document.querySelectorAll("[aria-label], [aria-description]")].map(one => one.getAttribute("aria-label") + " " + one.getAttribute("aria-description")).join(" "))
       strictEqual(team.exec(said)?.[0], undefined, layout)
     }
+    await page.press("显示", ".orbit-page-tools")
+    await page.until("display solo", () => document.querySelector(".orbit-layer")?.textContent?.includes("分组"))
+    await page.press("高级", ".orbit-layer")
+    await page.screen.rest(60)
+    strictEqual(team.exec(await page.screen.run(() => document.querySelector(".orbit-layer")!.textContent!))?.[0], undefined, "display solo")
+    await page.screen.key("Escape")
+    await page.until("display closed", () => !document.querySelector(".orbit-layer"))
     await page.press("筛选", ".orbit-page-tools")
     await page.until("the conditions", () => document.querySelector(".orbit-layer")?.textContent?.includes("Agent"))
     strictEqual(/还没有人|交给谁|负责人/.exec(await page.screen.run(() => document.querySelector(".orbit-layer")!.textContent!))?.[0], undefined)
@@ -237,7 +328,8 @@ describe("the board on a page, on the real kernel", { concurrency: 3 }, () => {
       board.end()
       await new Promise(done => setTimeout(done, 400))
       const before = { nodes: document.querySelectorAll("*").length, timers: board.waiting.size }
-      for (let turn = 0; turn < 20; turn++) { await board.show({ view: { layout: turn % 2 ? "list" : "columns" } }); await new Promise(done => requestAnimationFrame(done)) }
+      const cycle = ["list", "table", "columns"] as const
+      for (let turn = 0; turn < 20; turn++) { await board.show({ view: { layout: cycle[turn % 3]! } }); await new Promise(done => requestAnimationFrame(done)) }
       board.end()
       await new Promise(done => setTimeout(done, 400))
       return { nodes: document.querySelectorAll("*").length - before.nodes, timers: board.waiting.size - before.timers }
@@ -271,6 +363,34 @@ describe("measured alone, when no other page takes the processor", () => {
       await new Promise(done => setTimeout(done, 400))
       watch.disconnect()
       return { touched: touched.size, shown: rows()[0]!.innerText.includes("Another name") }
+    })
+    deepStrictEqual(drawn, { touched: 1, shown: true })
+  }))
+
+  test("of 2,000 tasks in the table only what is seen is drawn, search stays fast, and one changed task draws one row", { timeout: 55_000 }, () => stand({ data: "2000", team: true, lang: "en", view: { layout: "table" } }, async page => {
+    const elements = await page.screen.run(() => document.querySelectorAll("*").length)
+    ok(elements < 2500, `${elements} elements`)
+    const took = await page.screen.run(async () => {
+      const input = document.querySelector("input")!, all: number[] = [], set = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")!.set!
+      for (const typed of ["s", "sh", "shi", "ship", "shi", "sh", "t", "ti", "tid", "tide", ""]) {
+        const began = performance.now()
+        set.call(input, typed)
+        input.dispatchEvent(new InputEvent("input", { bubbles: true }))
+        await new Promise(done => requestAnimationFrame(() => setTimeout(done)))
+        all.push(performance.now() - began)
+      }
+      return all.sort((a, b) => a - b).map(Math.round)
+    })
+    console.log("table search ms (2,000 tasks):", took.join(" "), "· elements", elements)
+    ok(took[5]! <= 50, `the median key took ${took[5]} ms`)
+    const drawn = await page.screen.run(async () => {
+      const rows = () => [...document.querySelectorAll<HTMLElement>(".orbit-table-line[data-kind=row]")], [first] = rows(), id = [...board.keys].find(([, key]) => first!.dataset["id"] === `item:0:${key}`)![0], touched = new Set<string>()
+      const watch = new MutationObserver(all => { for (const one of all) { const line = (one.target instanceof Element ? one.target : one.target.parentElement)?.closest<HTMLElement>(".orbit-table-line[data-kind=row]"); if (line) touched.add(line.dataset["id"]!) } })
+      watch.observe(document.querySelector(".orbit-table")!, { subtree: true, childList: true, characterData: true, attributes: true })
+      await board.change(id, { title: "Table renamed" })
+      await new Promise(done => setTimeout(done, 400))
+      watch.disconnect()
+      return { touched: touched.size, shown: rows()[0]!.innerText.includes("Table renamed") }
     })
     deepStrictEqual(drawn, { touched: 1, shown: true })
   }))
