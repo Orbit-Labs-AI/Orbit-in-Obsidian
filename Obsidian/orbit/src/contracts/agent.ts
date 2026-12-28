@@ -1,9 +1,10 @@
 import {
   agentEntry, collection, contract, give, key, list, maybe, moment, one, operation, orNull, point, Refusal, shape, text, writes,
-  type By, type Gesture, type Key, type Of, type Rec, type Speaker, type Stop, type Watch, type Words,
+  type By, type Draw, type Gesture, type Key, type Of, type Rec, type Speaker, type Stop, type Watch, type Words,
 } from "../kernel/index.ts";
 import { answerGift, answering, answers, dropAnswer, keepAnswer, placeAnswer, viewAnswer } from "./answer.ts";
 import { below, comments } from "./comment.ts";
+import { parts } from "./detail.ts";
 import { asked, isWhole, type Ask, type CannotAsk, type NewRequest, type RequestKey, type Requests } from "./mention.ts";
 
 export const BUILT_IN = "alphaino";
@@ -171,6 +172,12 @@ export const desk = point<Record<never, never>, { readonly session: string }>({
   id: "agent.desk", feature: "agent.progress", name: { zh: "正在处理请求的地方", en: "Where requests are worked on" },
 });
 
+/** Draws what holds for the requests about `on`, or for the one request that `on` names. `done`: also those whose answer stands elsewhere and needs nothing more. */
+export interface RequestsShown { readonly on: Key; readonly done?: true }
+export const requestsView = point<Record<never, never>, { readonly draw: Draw }>({
+  id: "agent.requests-view", feature: "agent.progress", name: { zh: "请求进行到哪一步", en: "How far a request came" }, eager: true,
+});
+
 export const agentModule = contract({
   id: "agent",
   name: { zh: "Agent", en: "Agents" },
@@ -179,8 +186,14 @@ export const agentModule = contract({
   reads: [comments],
   uses: [agentEntry],
   operations: { createRequest, dropAnswer, forgetRequests, keepAnswer, moveRequest, placeAnswer, settleRequest, stopRequest, viewAnswer },
-  points: [answering, desk, drivers],
-  gives: [answerGift, give(below, { id: "agent.below-comment", feature: "agent.progress", data: {} }), give(desk, { id: "agent.here", feature: "agent.progress", data: {} })],
+  points: [answering, desk, drivers, requestsView],
+  gives: [
+    answerGift,
+    give(requestsView, { id: "agent.requests-here", feature: "agent.progress", data: {} }),
+    give(parts, { id: "agent.on-task", feature: "agent.progress", data: { on: ["task"], name: { zh: "AlphainO", en: "AlphainO" }, place: "main", order: 90, as: "own" } }),
+    give(below, { id: "agent.below-comment", feature: "agent.progress", data: {} }),
+    give(desk, { id: "agent.here", feature: "agent.progress", data: {} }),
+  ],
 });
 
 export interface RequestSeen {
@@ -205,7 +218,7 @@ export function requestsOn(stay: Watch, on: Key, show: (found: readonly RequestS
   const tell = (): void => { if (rows && session !== undefined) show(rows.map(row => seen(row, session!))); };
   const stops = [
     stay.items(desk, ([here]) => { session = here?.code?.session ?? null; tell(); }),
-    stay.live(requests, { where: row => row.on.includes(on) }, found => { rows = found; tell(); }),
+    stay.live(requests, { where: row => row.request === on || row.on.includes(on) }, found => { rows = found; tell(); }),
   ];
   return () => { for (const stop of stops) stop(); };
 }
