@@ -1,4 +1,5 @@
-import { createSecrets, type Secrets } from "../../../src/platform/services/index.ts";
+import { createSecrets } from "../../../src/platform/services/index.ts";
+import type { Secrets } from "../../../src/contracts/services.ts";
 
 export interface FakeSecrets {
   readonly service: Secrets;

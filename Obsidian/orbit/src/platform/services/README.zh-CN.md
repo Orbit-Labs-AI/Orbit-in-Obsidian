@@ -5,7 +5,7 @@
 > [!CAUTION]
 > 本开发指南由智能体编写，尚待人工审阅。
 
-模块通过 [contract.ts](contract.ts) 中的服务令牌调用 `context.use(service)` 和 `context.has(service)` 获取设备能力，并通过 `context.hear(signal, handler)` 或 `stay.on(signal, handler)` 订阅宿主信号（`filesChanged`、`surroundingsChanged`、`leaving`）。所有依赖 Node 或 Electron 的代码都位于 [`src/platform/desktop/`](../desktop/)，且仅在桌面端通过字面量动态 `import()` 加载。
+服务令牌及其类型在 [`src/contracts/services.ts`](../../contracts/services.ts) 中声明；`files`、`filesChanged` 和 `leaving` 来自内核。模块在操作的 `uses` 中列出所需的每项服务，然后通过 `context.use(service)` 获取；`context.has(service)` 说明该服务是否可用。除 `files` 外，未在任何 `uses` 中列出的服务会以 `off` 拒绝。模块通过 `context.hear(signal, handler)` 或 `stay.on(signal, handler)` 订阅宿主信号（`filesChanged`、`surroundingsChanged`、`leaving`）。所有依赖 Node 或 Electron 的代码都位于 [`src/platform/desktop/`](../desktop/)，且仅在桌面端通过字面量动态 `import()` 加载。
 
 ## 服务可用性与缺失提示
 

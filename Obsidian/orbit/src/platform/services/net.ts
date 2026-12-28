@@ -1,5 +1,5 @@
 import { Refusal } from "../../kernel/index.ts";
-import type { Net, NetAnswer, NetRequest } from "./contract.ts";
+import type { Net, NetAnswer, NetRequest } from "../../contracts/services.ts";
 
 const DEFAULT_MAX_CONCURRENT = 6;
 const DEFAULT_MAX_BYTES = 20 * 1024 * 1024;

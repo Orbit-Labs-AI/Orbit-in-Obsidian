@@ -5,7 +5,7 @@ English | [简体中文](README.zh-CN.md)
 > [!CAUTION]
 > This developer guide was written by an agent and awaits human review.
 
-Modules request device capabilities by service token from [contract.ts](contract.ts) through `context.use(service)` and `context.has(service)`, and subscribe to host signals (`filesChanged`, `surroundingsChanged`, `leaving`) through `context.hear(signal, handler)` or `stay.on(signal, handler)`. Every Node or Electron dependency lives under [`src/platform/desktop/`](../desktop/) and is loaded only on desktop through a literal dynamic `import()`.
+The service tokens and their types are declared in [`src/contracts/services.ts`](../../contracts/services.ts); `files`, `filesChanged` and `leaving` come from the kernel. A module names each service it needs in the `uses` of an operation and then gets it through `context.use(service)`; `context.has(service)` says whether it is there. Except for `files`, a service that the module does not name in any `uses` is refused with `off`. Modules subscribe to host signals (`filesChanged`, `surroundingsChanged`, `leaving`) through `context.hear(signal, handler)` or `stay.on(signal, handler)`. Every Node or Electron dependency lives under [`src/platform/desktop/`](../desktop/) and is loaded only on desktop through a literal dynamic `import()`.
 
 ## Availability and missing messages
 

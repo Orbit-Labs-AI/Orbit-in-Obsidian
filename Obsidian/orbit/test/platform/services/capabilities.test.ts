@@ -1,12 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { Refusal, type Gesture } from "../../../src/kernel/index.ts";
-import {
-  createBrowserSaveAs,
-  createClipboard,
-  detectImageMime,
-  sanitizeSaveName,
-} from "../../../src/platform/services/index.ts";
+import { createBrowserSaveAs, createClipboard, detectImageMime, sanitizeSaveName } from "../../../src/platform/services/index.ts";
 import { createFakeClipboard, createFakePrinting, createFakeSaveAs } from "../../kit/services/capabilities.ts";
 
 const gesture = {} as Gesture;

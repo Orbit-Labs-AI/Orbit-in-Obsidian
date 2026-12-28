@@ -291,7 +291,9 @@ export class Orbit {
   #when(when?: When): boolean { return this.unmet(when) === undefined; }
 
   #has(id: string, service: Service): boolean {
-    return this.#services.has(service) && (!service.only || service.only.includes(id));
+    if (!this.#services.has(service)) return false;
+    if (service.only !== "named") return !service.only || service.only.includes(id);
+    return Object.values(this.#parts.get(id)?.of.operations ?? {}).some(operation => operation.uses?.includes(service));
   }
 
   #notify(): void { for (const tell of this.#states) this.work.frame(tell, tell); }
@@ -585,7 +587,7 @@ export class Orbit {
       now: () => this.host.clock.now(),
       use: <T>(service: Service<T>, from?: Speaker): T => {
         living();
-        if (!this.#has(part.id, service)) throw new Refusal("off", service.missing);
+        if (!this.#has(part.id, service)) throw new Refusal("off", service.missing, this.#services.has(service) ? { module: part.id, unnamed: service.id } : null);
         const provider = this.#services.get(service) as Provider<T>;
         if (!provider || typeof provider !== "object" || !("for" in provider) || typeof provider.for !== "function") return provider as T;
         const turn = source(from);

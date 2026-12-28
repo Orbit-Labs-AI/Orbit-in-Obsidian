@@ -6,7 +6,8 @@ import tls from "node:tls";
 import { test, type TestContext } from "node:test";
 import { setTimeout as delay } from "node:timers/promises";
 import { contract, implement, operation, Orbit, Refusal, shape, text } from "../../../src/kernel/index.ts";
-import { createObsidianNet, net as netService, type NetRequest } from "../../../src/platform/services/index.ts";
+import { createObsidianNet } from "../../../src/platform/services/index.ts";
+import { net as netService, type NetRequest } from "../../../src/contracts/services.ts";
 import { Device, World } from "../../kit/world/world.ts";
 import { createTestServices } from "../../kit/services/index.ts";
 

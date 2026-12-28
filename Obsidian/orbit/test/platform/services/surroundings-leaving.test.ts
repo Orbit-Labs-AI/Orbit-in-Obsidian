@@ -1,11 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import {
-  createLeavingController,
-  createObsidianSurroundings,
-  probeBorrowed,
-  type Surroundings,
-} from "../../../src/platform/services/index.ts";
+import { createLeavingController, createObsidianSurroundings, probeBorrowed } from "../../../src/platform/services/index.ts";
+import type { Surroundings } from "../../../src/contracts/services.ts";
 import { createFakeSurroundings } from "../../kit/services/surroundings.ts";
 import { Device, World } from "../../kit/world/world.ts";
 
