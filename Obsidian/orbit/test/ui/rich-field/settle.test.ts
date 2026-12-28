@@ -635,3 +635,119 @@ test("blocker 1: a field opened while its text is being saved is locked immediat
   host2.owner.unload();
   host3.owner.unload();
 });
+
+test("blocker 2: only-here drafts stay in memory across close, retry read and write, and settle returns only here", async () => {
+  const clock = new FakeClock();
+  const store = new MemoryDraftStore();
+  const writings = new Writings(store, clock);
+  const shared: Shared = { triggers: [], writings, clock, merge: standInMergeThree, notify: () => {} };
+
+  {
+    const key: DraftKey = ["comment", "b2-put-fail"];
+    store.failPuts("QuotaExceededError");
+    const host1 = makeHost();
+    const c1 = host1.owner.addChild(
+      new TestableComposer(
+        host1,
+        new TestEl("div", "en") as unknown as HTMLElement,
+        { label: "Reply", draft: key, send: async () => ({ done: true }) },
+        shared,
+      ),
+    );
+    await c1.ready;
+    c1.headlessField.type("Ten minutes of work");
+    assert.equal(await c1.settle(), "only here");
+    host1.owner.unload();
+    await clock.flushMicrotasks();
+
+    const host2 = makeHost();
+    const c2 = host2.owner.addChild(
+      new TestableComposer(
+        host2,
+        new TestEl("div", "en") as unknown as HTMLElement,
+        { label: "Reply", draft: key, send: async () => ({ done: true }) },
+        shared,
+      ),
+    );
+    await c2.ready;
+    assert.equal(c2.headlessField.text, "Ten minutes of work");
+    assert.equal(await c2.settle(), "only here");
+
+    store.failPuts(null);
+    assert.equal(await c2.settle(), "kept");
+    assert.equal((await store.get(key))?.text, "Ten minutes of work");
+    host2.owner.unload();
+    await clock.flushMicrotasks();
+  }
+
+  {
+    const key: DraftKey = ["comment", "b2-get-once"];
+    store.failNextGet("IDB transient");
+    const host1 = makeHost();
+    const c1 = host1.owner.addChild(
+      new TestableComposer(
+        host1,
+        new TestEl("div", "en") as unknown as HTMLElement,
+        { label: "Reply", draft: key, send: async () => ({ done: true }) },
+        shared,
+      ),
+    );
+    await c1.ready;
+    c1.headlessField.type("Ten minutes of work");
+    assert.equal(await c1.settle(), "kept");
+    assert.equal((await store.get(key))?.text, "Ten minutes of work");
+    host1.owner.unload();
+    await clock.flushMicrotasks();
+  }
+
+  {
+    const key: DraftKey = ["task", "b2-text-get-fail", "desc"];
+    store.seed({ key, text: "Earlier on disk", at: new Date(clock.now()).toISOString() });
+    store.failGets("IDB offline");
+    const host1 = makeHost();
+    const t1 = host1.owner.addChild(
+      new TestableText(
+        host1,
+        new TestEl("div", "en") as unknown as HTMLElement,
+        {
+          label: "Description",
+          draft: key,
+          base: { text: "Base", revision: "1" },
+          send: async () => ({ failed: "Offline" }),
+        },
+        shared,
+      ),
+    );
+    await t1.ready;
+    t1.edit();
+    t1.headlessField!.type(" + unsaved");
+    assert.equal(await t1.settle(), "only here");
+    assert.equal(store.data.get(JSON.stringify(key))?.text, "Earlier on disk");
+    host1.owner.unload();
+    await clock.flushMicrotasks();
+
+    const host2 = makeHost();
+    const t2 = host2.owner.addChild(
+      new TestableText(
+        host2,
+        new TestEl("div", "en") as unknown as HTMLElement,
+        {
+          label: "Description",
+          draft: key,
+          base: { text: "Base", revision: "1" },
+          send: async () => ({ failed: "Offline" }),
+        },
+        shared,
+      ),
+    );
+    await t2.ready;
+    assert.ok(t2.headlessField, "OrbitText should reopen with its in-memory only-here draft");
+    assert.equal(t2.headlessField!.text, "Base + unsaved");
+
+    store.failGets(null);
+    assert.equal(await t2.settle(), "kept");
+    assert.equal((await store.get(key))?.text, "Earlier on disk + unsaved");
+    host2.owner.unload();
+    await clock.flushMicrotasks();
+  }
+});

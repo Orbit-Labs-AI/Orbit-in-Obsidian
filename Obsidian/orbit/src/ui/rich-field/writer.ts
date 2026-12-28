@@ -169,8 +169,17 @@ export abstract class Writer extends Component {
 
   async #start(): Promise<void> {
     const { writing, options } = this;
+    const retained = this.#first && writing.mine;
     if (this.#first) {
       writing.base ??= options.base;
+      await writing.load(found => this.#join(found));
+      if (retained && writing.mine && writing.kept === "only here") {
+        await writing.flush();
+      }
+      if (retained && writing.mine) {
+        this.restore(writing.text, writing.picks);
+      }
+    } else if (writing.unread) {
       await writing.load(found => this.#join(found));
     } else {
       await writing.whenLoaded();
@@ -260,17 +269,21 @@ export abstract class Writer extends Component {
     while (this.writing.away) await this.writing.away;
   }
 
+  protected unsettledResult(): SettleResult {
+    return this.writing.kept === "only here" ? "only here" : "kept";
+  }
+
   protected async runSettle(work: () => Promise<SettleResult>): Promise<SettleResult> {
     let timer: unknown = undefined;
     const timeout = new Promise<SettleResult>(resolve => {
       timer = this.clock.setTimeout(() => {
         timer = undefined;
-        resolve("kept");
+        resolve(this.unsettledResult());
       }, SETTLE_TIMEOUT_MS);
     });
     try {
       return await Promise.race([
-        work().catch((): SettleResult => "kept"),
+        work().catch((): SettleResult => this.unsettledResult()),
         timeout,
       ]);
     } finally {

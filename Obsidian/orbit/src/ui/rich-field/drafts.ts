@@ -65,6 +65,7 @@ export class Writing {
   #loaded: Promise<void> | undefined;
   #isLoaded = false;
   #unread = false;
+  #join: ((found: Draft) => void) | undefined;
   readonly #withdrawnKeys = new Set<string>();
 
   constructor(store: DraftStore, key: DraftKey, clock: FieldClock = defaultFieldClock) {
@@ -75,6 +76,10 @@ export class Writing {
 
   get loaded(): boolean {
     return this.#isLoaded;
+  }
+
+  get unread(): boolean {
+    return this.#unread;
   }
 
   get loadVersion(): number {
@@ -119,9 +124,11 @@ export class Writing {
   }
 
   load(join: (found: Draft) => void): Promise<void> {
-    if (this.#loaded) return this.#loaded;
+    this.#join = join;
+    if (this.#loaded && !this.#unread) return this.#loaded;
     if (this.#forgetGen > 0) {
       this.#isLoaded = true;
+      this.#unread = false;
       this.#loaded = Promise.resolve();
       return this.#loaded;
     }
@@ -129,9 +136,10 @@ export class Writing {
     this.#loaded = this.#store.get(this.key).then(
       found => {
         this.#isLoaded = true;
+        this.#unread = false;
         if (found && gen === this.#forgetGen) {
           this.#loadVersion++;
-          join(found);
+          this.#join?.(found);
         }
       },
       () => {
@@ -140,6 +148,20 @@ export class Writing {
       },
     );
     return this.#loaded;
+  }
+
+  async #retryRead(targetForgetGen: number): Promise<void> {
+    if (!this.#unread) return;
+    try {
+      const found = await this.#store.get(this.key);
+      this.#unread = false;
+      if (found && targetForgetGen === this.#forgetGen) {
+        this.#loadVersion++;
+        this.#join?.(found);
+      }
+    } catch {
+      this.#unread = true;
+    }
   }
 
   adopt({ text, picks = [], base, sending, question, at }: Draft): void {
@@ -209,9 +231,14 @@ export class Writing {
         if (targetForgetGen !== this.#forgetGen) return;
       }
       if (!isForget && this.mine) this.read();
+      const prevKept = this.kept;
+      if (!isForget && this.#unread) {
+        await this.#retryRead(targetForgetGen);
+        if (targetForgetGen !== this.#forgetGen) return;
+        if (this.mine) this.read();
+      }
       const { key, text, picks, base, sending, sendingQuestion } = this;
       const own = !isForget && this.mine && (Boolean(sending) || (base ? text !== base.text : Boolean(text.trim())));
-      const prevKept = this.kept;
       if (own) {
         if (this.#unread) {
           if (targetForgetGen === this.#forgetGen && this.mine) this.kept = "only here";
@@ -235,11 +262,9 @@ export class Writing {
       } else {
         try {
           if (!this.#unread) await this.#store.delete(key);
-          if (targetForgetGen === this.#forgetGen && !this.mine) this.kept = "nothing";
+          if (targetForgetGen === this.#forgetGen) this.kept = "nothing";
         } catch {
-          if (targetForgetGen === this.#forgetGen && !this.mine) {
-            this.kept = isForget ? "nothing" : "only here";
-          }
+          if (targetForgetGen === this.#forgetGen) this.kept = "nothing";
         }
       }
       if (prevKept !== this.kept) this.tell();
@@ -315,7 +340,14 @@ export class Writings {
   }
 
   async flush(): Promise<void> {
-    await Promise.all([...this.#open.values()].map(({ writing }) => writing.flush()));
+    await Promise.all(
+      [...this.#open.entries()].map(async ([name, known]) => {
+        await known.writing.flush();
+        if (known.users === 0 && known.writing.kept !== "only here") {
+          this.#open.delete(name);
+        }
+      }),
+    );
   }
 
   take(key: DraftKey): { readonly writing: Writing; readonly first: boolean; readonly leave: () => Promise<void> } {
@@ -332,7 +364,7 @@ export class Writings {
       while (known.writing.away) await known.writing.away;
       if (known.writing.mine) await known.writing.flush();
       if (known.users === 1) known.writing.stopPendingTimer();
-      if (!--known.users) this.#open.delete(name);
+      if (!--known.users && known.writing.kept !== "only here") this.#open.delete(name);
     };
     return { writing: known.writing, first, leave };
   }

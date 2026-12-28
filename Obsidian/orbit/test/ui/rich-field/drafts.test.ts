@@ -71,7 +71,7 @@ test("B2.4: failed store.get prevents clobbering while typing and forget() clear
   const store = new MemoryDraftStore();
   const key: DraftKey = ["atk", "unread"];
   store.seed({ key, text: "older on disk", at: new Date(clock.now()).toISOString() });
-  store.failNextGet("IDB busy");
+  store.failGets("IDB busy");
 
   const writing = new Writing(store, key, clock);
   await writing.load(() => {});

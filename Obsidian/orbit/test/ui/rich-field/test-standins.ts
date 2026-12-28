@@ -81,6 +81,7 @@ export class MemoryDraftStore implements DraftStore {
   #putGates: Array<() => Promise<void>> = [];
   #deleteGates: Array<() => Promise<void>> = [];
   #failGetError: Error | null = null;
+  #failAllGetsError: Error | null = null;
   #failPutError: Error | null = null;
   #failDeleteError: Error | null = null;
 
@@ -110,6 +111,10 @@ export class MemoryDraftStore implements DraftStore {
     this.#failGetError = new Error(message);
   }
 
+  failGets(message: string | null): void {
+    this.#failAllGetsError = message === null ? null : new Error(message);
+  }
+
   failPuts(message: string | null): void {
     this.#failPutError = message === null ? null : new Error(message);
   }
@@ -123,6 +128,10 @@ export class MemoryDraftStore implements DraftStore {
     this.events.push(`get:start:${id}`);
     const gate = this.#getGates.shift();
     if (gate) await gate();
+    if (this.#failAllGetsError) {
+      this.events.push(`get:error:${id}`);
+      throw this.#failAllGetsError;
+    }
     if (this.#failGetError) {
       const err = this.#failGetError;
       this.#failGetError = null;

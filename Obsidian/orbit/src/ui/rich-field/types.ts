@@ -106,7 +106,7 @@ export interface ComposerOptions extends WritingOptions {
   readonly withoutAsking?: boolean;
 }
 
-export type SettleResult = "saved" | "kept";
+export type SettleResult = "saved" | "kept" | "only here";
 
 export interface Composer extends Component {
   readonly field: Field;

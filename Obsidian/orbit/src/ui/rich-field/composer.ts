@@ -240,7 +240,7 @@ export class OrbitComposer extends Writer implements Composer {
         && !writing.theirs
         && !writing.restoredSending
         && !writing.mergedNotice;
-      return clean ? "saved" : "kept";
+      return clean ? "saved" : this.unsettledResult();
     });
   }
 

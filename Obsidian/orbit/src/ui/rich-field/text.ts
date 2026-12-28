@@ -144,7 +144,7 @@ export class OrbitText extends Writer implements Text {
 
   protected override restore(text: string, picks?: readonly Picked[]): void {
     super.restore(text, picks);
-    if (!this.field && !this.gone && text !== this.#base.text) this.#open();
+    if (!this.field && !this.gone && (text !== this.#base.text || this.writing.sending)) this.#open();
   }
 
   edit(at?: { readonly x: number; readonly y: number }): OrbitField {
@@ -238,7 +238,7 @@ export class OrbitText extends Writer implements Text {
       } else if (this.field) {
         if (writing.theirs || writing.failed || writing.restored || writing.mergedNotice) {
           if (writing.mine) await writing.flush();
-          return "kept";
+          return this.unsettledResult();
         }
         if (this.#same) {
           await this.#back();
@@ -255,7 +255,7 @@ export class OrbitText extends Writer implements Text {
         && !writing.failed
         && !writing.restored
         && !writing.mergedNotice;
-      return clean ? "saved" : "kept";
+      return clean ? "saved" : this.unsettledResult();
     });
   }
 
