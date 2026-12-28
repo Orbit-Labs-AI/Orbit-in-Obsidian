@@ -6,7 +6,7 @@ import type { Store } from "./store/store.ts";
 import { same } from "./store/table.ts";
 import { Tx } from "./store/tx.ts";
 
-export interface Caller { readonly by: By; readonly via: string; readonly cause?: Act }
+export interface Caller { readonly by: By; readonly via: string; readonly cause?: Act; readonly hops?: number; readonly signal: AbortSignal }
 export interface Options {
   readonly key?: string;
   readonly expect?: Readonly<Record<string, Readonly<Record<string, unknown>>>>;
@@ -38,7 +38,7 @@ export interface Home {
   owns(of: Collection<any>): boolean;
 }
 
-const HOPS = 8;
+export const HOPS = 8;
 const STEPS = 1000;
 
 export class Call<O, P = never> implements PromiseLike<Done<O>>, AsyncIterable<P> {
@@ -111,16 +111,17 @@ export class Gate {
   operations(): Operation[] { return [...this.#homes.values()].filter(({ home }) => home.on).map(({ operation }) => operation); }
 
   call<I, O, P>(operation: Operation<I, O, P>, input: I, caller: Caller, options: Options = {}): Call<O, P> {
-    const call = new Call<O, P>(options.signal);
+    const call = new Call<O, P>(options.signal ? AbortSignal.any([options.signal, caller.signal]) : caller.signal);
     return call.run(this.#once(operation, input, caller, options, call));
   }
 
   async #once<O>(operation: Operation, given: unknown, caller: Caller, options: Options, call: Call<O, any>): Promise<Done<O>> {
+    if (caller.signal.aborted) throw new Refusal("off", "the callback is over");
     const found = this.#homes.get(operation.name);
     if (found?.operation !== operation) throw new Refusal("unknown", `there is no operation "${operation.name}"`);
     if (!found.home.on) throw new Refusal("off", `"${found.home.id}" is switched off`, { module: found.home.id });
     if (operation.who === "person" && (caller.by.agent || caller.via !== "window")) throw new Refusal("person", `${operation.name} is done by the person in the window, by nobody else`);
-    if ((caller.cause?.hops ?? 0) >= HOPS) throw new Refusal("loop", `${HOPS} automatic steps followed each other; the chain ends here`);
+    if ((caller.hops ?? 0) >= HOPS) throw new Refusal("loop", `${HOPS} automatic steps followed each other; the chain ends here`);
     const input = operation.input.check(given, "");
     if (!options.key || options.dry) return this.#run(found.home, operation, input, caller, options, call);
 
@@ -183,7 +184,7 @@ export class Gate {
     ask(changes);
     if (options.dry) return { out, would: changes };
     if (!changes.length) return { out };
-    const { act, saved } = this.#store.commit({ by, via, op: operation.name, do: changes, ...(key && sum ? { key, sum, out } : {}), ...(cause ? { cause: cause.act, hops: (cause.hops ?? 0) + 1 } : {}) });
+    const { act, saved } = this.#store.commit({ by, via, op: operation.name, do: changes, ...(key && sum ? { key, sum, out } : {}), ...(cause ? { cause: cause.act } : {}), ...(caller.hops !== undefined ? { hops: caller.hops + 1 } : {}) }, AbortSignal.any([call.signal, living.signal]));
     await saved;
     return { out, act: act.act };
   }

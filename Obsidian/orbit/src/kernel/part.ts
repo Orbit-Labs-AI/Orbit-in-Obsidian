@@ -2,14 +2,18 @@ import type { Collection, Contract, Module } from "./declare.ts";
 import type { Doing, Home, Living, May } from "./gate.ts";
 import type { Handlers } from "./orbit.ts";
 import { Refusal } from "./store/schema.ts";
+import type { Work } from "./work.ts";
 
-const PATIENCE = 3000;
+const START = 10_000, STOP = 3000;
 
 export class Ends {
   readonly #ends: (() => void | Promise<void>)[] = [];
   defer(end: () => void | Promise<void>): void { this.#ends.push(end); }
-  async run(report: (error: unknown) => void): Promise<void> {
-    for (const end of this.#ends.splice(0).reverse()) try { await end(); } catch (error) { report(error); }
+  async run(around: Around, id: string): Promise<void> {
+    const until = around.now() + STOP;
+    for (const end of this.#ends.splice(0).reverse()) try {
+      await around.work.limit(Math.max(0, until - around.now()), undefined, end);
+    } catch (error) { around.report(id, error); }
   }
 }
 
@@ -21,7 +25,8 @@ export interface Around {
   began(id: string): Promise<void>;
   open(of: Collection<any>, end: Pick<Ends, "defer">): Promise<void>;
   give(part: Part, alive: Alive): unknown;
-  wait(ms: number, signal: AbortSignal): Promise<void>;
+  readonly work: Work;
+  now(): number;
   report(where: string, error: unknown): void;
 }
 
@@ -33,7 +38,9 @@ export class Part implements Home {
   on = false;
   living: Alive | undefined;
   failure: Refusal | undefined;
+  readonly dependants: Part[] = [];
   #starting: Promise<Alive> | undefined;
+  #pending: AbortController | undefined;
   #stopping: Promise<void> | undefined;
 
   constructor(around: Around, module: Module) {
@@ -48,22 +55,30 @@ export class Part implements Home {
   owns(of: Collection<any>): boolean { return this.names.has(of.name); }
 
   start(): Promise<Alive> {
-    if (this.living) return Promise.resolve(this.living);
     if (!this.on) return Promise.reject(new Refusal("off", `"${this.id}" is switched off`, { module: this.id }));
+    if (this.living) return Promise.resolve(this.living);
     if (this.failure) return Promise.reject(this.failure);
     return this.#starting ??= this.#begin().finally(() => { this.#starting = undefined; });
   }
 
   async #begin(): Promise<Alive> {
-    const around = this.#around, stop = new AbortController(), end = new Ends(), jobs = new Set<Promise<unknown>>();
+    const around = this.#around, stop = this.#pending = new AbortController(), end = new Ends(), jobs = new Set<Promise<unknown>>();
     const doing = new Map<string, Doing>();
     const alive = { signal: stop.signal, stop, end, jobs, doing, handlers: {} as Handlers, may: undefined as May | undefined };
     try {
-      await this.#stopping;
-      for (const need of this.of.needs ?? []) await around.part(need.id).start();
-      await around.begin(this.id);
-      for (const used of [...this.of.collections ?? [], ...this.of.reads ?? []]) await around.open(used, end);
-      alive.handlers = await (await this.#load()).default(around.give(this, alive) as any);
+      alive.handlers = await around.work.limit(START, stop.signal, async signal => {
+        await this.#stopping;
+        for (const need of this.of.needs ?? []) await around.part(need.id).start();
+        signal.throwIfAborted();
+        await around.begin(this.id);
+        for (const used of [...this.of.collections ?? [], ...this.of.reads ?? []]) {
+          signal.throwIfAborted();
+          await around.open(used, end);
+        }
+        const code = await this.#load();
+        signal.throwIfAborted();
+        return code.default(around.give(this, alive) as any);
+      });
       for (const [name, operation] of Object.entries(this.of.operations ?? {})) {
         const found = alive.handlers.operations?.[name];
         if (!found) throw new Error(`${operation.name} is declared, but nothing does it`);
@@ -73,30 +88,32 @@ export class Part implements Home {
       if (this.of.guards && !alive.handlers.may) throw new Error("this part guards, but has no rule");
       alive.may = alive.handlers.may;
       await around.began(this.id);
-      if (!this.on) throw new Refusal("off", `"${this.id}" was switched off`, { module: this.id });
+      if (!this.on || stop.signal.aborted) throw new Refusal("off", `"${this.id}" was switched off`, { module: this.id });
       return this.living = alive;
     } catch (error) {
       stop.abort();
-      await end.run(late => around.report(this.id, late));
+      await end.run(around, this.id);
       await around.began(this.id);
       if (error instanceof Refusal && error.reason === "off") throw error;
       this.failure = new Refusal("failed", `"${this.id}" could not start: ${error instanceof Error ? error.message : String(error)}`, { module: this.id });
       around.report(this.id, error);
       throw this.failure;
-    }
+    } finally { this.#pending = undefined; }
   }
 
-  async stop(): Promise<void> {
-    if (this.#starting) await this.#starting.catch(() => undefined);
-    const alive = this.living;
-    if (!alive) return this.#stopping;
+  stop(): Promise<void> {
+    const alive = this.living, starting = this.#starting;
+    if (!alive && !starting) return this.#stopping ?? Promise.resolve();
     this.living = undefined;
-    return this.#stopping = (async () => {
-      alive.stop.abort();
-      const late = new AbortController();
-      await Promise.race([Promise.allSettled(alive.jobs), this.#around.wait(PATIENCE, late.signal)]);
-      late.abort();
-      await alive.end.run(error => this.#around.report(this.id, error));
-    })();
+    this.#pending?.abort();
+    return this.#stopping ??= (async () => {
+      await Promise.all(this.dependants.map(part => part.stop()));
+      if (starting) await Promise.allSettled([starting]);
+      if (alive) {
+        alive.stop.abort();
+        await Promise.allSettled(alive.jobs);
+        await alive.end.run(this.#around, this.id);
+      }
+    })().finally(() => { this.#stopping = undefined; });
   }
 }
