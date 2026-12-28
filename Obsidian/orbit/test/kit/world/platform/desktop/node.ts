@@ -61,7 +61,7 @@ export const clock: Clock = {
 };
 
 const LETTERS = "abcdefghijklmnopqrstuvwxyz0123456789";
-export const setup = (vault: string): Setup => ({ services: [offer(notes, notesIn(vault))] });
+export const setup = (vault: string): Setup => ({ workspace: { kind: "solo", name: "" }, services: [offer(notes, notesIn(vault))] });
 export const host = (vault: string, local: string): Host => ({
   disk: folder(vault), local: folder(local), clock,
   random: length => Array.from({ length }, () => LETTERS[randomInt(36)]).join(""),

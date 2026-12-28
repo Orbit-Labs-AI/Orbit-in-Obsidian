@@ -47,7 +47,7 @@ export interface TestServicesKit {
   readonly clipboard: FakeClipboard;
   readonly saveAs: FakeSaveAs;
   readonly printing: FakePrinting;
-  setup(base?: Setup): Setup;
+  setup(base: Setup): Setup;
   attach(orbit: Orbit): Promise<void>;
   dispose(): Promise<void>;
 }
@@ -133,7 +133,7 @@ export function createTestServices(options: {
     clipboard: fakeClipboard,
     saveAs: fakeSaveAs,
     printing: fakePrinting,
-    setup(base = {}) {
+    setup(base) {
       return {
         ...base,
         services: [...entries, ...(base.services ?? [])],

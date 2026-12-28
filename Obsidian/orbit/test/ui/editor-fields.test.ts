@@ -208,6 +208,7 @@ test("offerEditorServices binds real OrbitField/OrbitComposer/OrbitText/Shown to
   const device = new Device(world, [editor, probe], "ada");
   const orbit = await world.finish(
     Orbit.open(device.host(), [editor, probe], {
+      workspace: { kind: "solo", name: "" },
       person: "ada",
       language: "zh",
       services: [...offerEditorServices(app)],

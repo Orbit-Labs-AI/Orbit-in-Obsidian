@@ -132,6 +132,7 @@ async function openDevice(
   const device = options.device ?? new Device(world, modules, person, { person: { id: person, name: personName } });
   const fake = createFakeEditorServices();
   const setup = {
+    workspace: { kind: "solo", name: "" } as const,
     person,
     language: options.language ?? "zh",
     services: [...fake.services],
