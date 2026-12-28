@@ -1,5 +1,5 @@
 import type { Collection, Contract, Module } from "./declare.ts";
-import type { Doing, Home, Living, May } from "./gate.ts";
+import type { Doing, Guard, Home, Living, Rule } from "./gate.ts";
 import type { Handlers } from "./orbit.ts";
 import { Refusal } from "./store/schema.ts";
 import type { Work } from "./work.ts";
@@ -64,7 +64,7 @@ export class Part implements Home {
   async #begin(): Promise<Alive> {
     const around = this.#around, stop = this.#pending = new AbortController(), end = new Ends(), jobs = new Set<Promise<unknown>>();
     const doing = new Map<string, Doing>();
-    const alive = { signal: stop.signal, stop, end, jobs, doing, handlers: {} as Handlers, may: undefined as May | undefined };
+    const alive = { signal: stop.signal, stop, end, jobs, doing, handlers: {} as Handlers, may: undefined as Rule | undefined, guard: undefined as Guard | undefined };
     try {
       alive.handlers = await around.work.limit(START, stop.signal, async signal => {
         await this.#stopping;
@@ -81,12 +81,13 @@ export class Part implements Home {
       });
       for (const [name, operation] of Object.entries(this.of.operations ?? {})) {
         const found = alive.handlers.operations?.[name];
-        if (!found) throw new Error(`${operation.name} is declared, but nothing does it`);
-        doing.set(operation.name, found);
+        if (!found) throw new Error(`${operation.id} is declared, but nothing does it`);
+        doing.set(operation.id, found);
       }
       for (const name of Object.keys(this.of.follows ?? {})) if (!alive.handlers.follows?.[name]) throw new Error(`${name} is declared, but nothing follows`);
-      if (this.of.guards && !alive.handlers.may) throw new Error("this part guards, but has no rule");
+      if (this.of.guards && !alive.handlers.guard && !alive.handlers.may) throw new Error("this part guards, but has no rule");
       alive.may = alive.handlers.may;
+      alive.guard = alive.handlers.guard;
       await around.began(this.id);
       if (!this.on || stop.signal.aborted) throw new Refusal("off", `"${this.id}" was switched off`, { module: this.id });
       return this.living = alive;

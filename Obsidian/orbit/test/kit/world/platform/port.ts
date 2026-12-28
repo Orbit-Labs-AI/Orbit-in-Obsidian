@@ -17,7 +17,7 @@ export function serve(orbit: Orbit, speaker: Speaker, port: Port): void {
     const { id } = data;
     try {
       if ("cancel" in data) return void open.get(id)?.cancel();
-      if ("list" in data) return say({ id, done: orbit.operations().map(({ name, words, does, who, input, output }) => ({ name, words, does, ...(who ? { who } : {}), input: input.json, ...(output ? { output: output.json } : {}) })) });
+      if ("list" in data) return say({ id, done: orbit.operations().map(({ id: name, name: words, does, agent, input, output }) => ({ name, words, does, ...(agent === "never" ? { who: "person" } : {}), input: input.json, ...(output ? { output: output.json } : {}) })) });
       const { key, dry, expect } = data;
       const call = speaker.call(orbit.named(data.call), data.input, { ...(key ? { key } : {}), ...(dry ? { dry } : {}), ...(expect ? { expect } : {}) });
       open.set(id, call);

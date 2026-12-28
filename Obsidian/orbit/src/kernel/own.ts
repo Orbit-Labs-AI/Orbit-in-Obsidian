@@ -4,7 +4,7 @@ import type { Doing } from "./gate.ts";
 import { looking } from "./gate.ts";
 import { flag, json, map, maybe, one, Refusal, shape, text } from "./store/schema.ts";
 import type { Store } from "./store/store.ts";
-import { APART, GONE } from "./store/table.ts";
+import { GONE } from "./store/table.ts";
 
 export const settings = collection("settings", { values: map(json()) });
 
@@ -41,38 +41,39 @@ export function doings(store: Store, find: (name: string) => Collection<any> | u
     if (had) tx.put(settings, id, { values }); else tx.add(settings, { values }, id);
   };
   type Step = { readonly change: Change; readonly path: string; readonly before: unknown };
-  const back = async (change: Change): Promise<Step[]> => {
-    const of = find(change.in);
-    if (!of || !store.has(of)) return [];
-    return Promise.all([...store.table(of).rows.get(change.id)?.heads ?? []].filter(([, heads]) => heads.length > 0).map(async ([path, [head]]) => {
-      const value = head!.value === APART ? (await store.log.find(head!.stamp.act))?.do.find(one => one.in === change.in && one.id === change.id)?.set[path] : head!.value;
-      return { change, path, before: value };
-    }));
-  };
   return new Map<string, Doing>([
-    [undo.name, looking<{ act: string }, { undone: number; kept: number }, never, { act: Act; steps: Step[] }>({
+    [undo.id, looking<{ act: string }, { undone: number; kept: number }, never, { act: Act; steps: Step[] }>({
       async look({ act: id }) {
         const act = await store.log.find(id);
         if (!act) throw new Refusal("missing", "this act is not here", { act: id });
-        const steps = await Promise.all(act.do.map(change => GONE in change.set ? back(change)
-          : Promise.all(Object.keys(change.set).map(async path => ({ change, path, before: await previous(store, change, path) })))));
+        const steps = await Promise.all(act.do.map(async change => {
+          const of = find(change.in);
+          if (of && !store.has(of)) await store.load(of);
+          if (change.made || change.off?.includes(GONE)) return [{ change, path: GONE, before: null }];
+          return Promise.all(Object.keys(change.set).map(async path => ({ change, path, before: await previous(store, change, path) })));
+        }));
         return { act, steps: steps.flat() };
       },
       do(tx, _, { act, steps }) {
         let undone = 0, kept = 0;
         for (const { change, path, before } of steps) {
           const of = find(change.in), row = of && store.has(of) ? store.table(of).rows.get(change.id) : undefined;
-          const deleted = GONE in change.set;
-          if (!of || !row || (deleted ? store.table(of).fate(change.id) !== "deleted" : row.heads.get(path)?.[0]?.stamp.act !== act.act)) { kept++; continue; }
-          if (!deleted && [...row.heads.values()].every(heads => heads.every(head => head.stamp.act === act.act))) { if (tx.get(of, change.id)) tx.remove(of, change.id); }
-          else tx.restore(of, change.id, path, before ?? null);
+          if (!of || !row) { kept++; continue; }
+          if (change.made || change.off?.includes(GONE)) {
+            const later = [...row.heads.values()].some(heads => heads.some(head => head.stamp.act !== act.act && !change.seen?.includes(head.stamp.act)));
+            if (row.last.act !== act.act || row.gone?.size || later || !tx.get(of, change.id)) { kept++; continue; }
+            tx.remove(of, change.id);
+          } else {
+            if (path === GONE ? !row.gone?.has(act.act) : !tx.get(of, change.id) || !row.heads.get(path)?.some(head => head.stamp.act === act.act)) { kept++; continue; }
+            tx.restore(of, change.id, path, before ?? null, act.act);
+          }
           undone++;
         }
         if (!undone) throw new Refusal("stale", "everything this act changed has been changed again since");
         return { undone, kept };
       },
     })],
-    [setSetting.name, { do: (tx, { module, name, value, for: whose }) => put(tx, whose === "me" ? `${module}@${tx.by.person}` : module, name, check(module, name, value)) }],
-    [switchModule.name, { do: (tx, { module, on, for: whose }) => put(tx, whose === "me" ? `orbit@${tx.by.person}` : "orbit", `on.${module}`, on) }],
+    [setSetting.id, { do: (tx, { module, name, value, for: whose }) => put(tx, whose === "me" ? `${module}@${tx.by.person}` : module, name, check(module, name, value)) }],
+    [switchModule.id, { do: (tx, { module, on, for: whose }) => put(tx, whose === "me" ? `orbit@${tx.by.person}` : "orbit", `on.${module}`, on) }],
   ]);
 }

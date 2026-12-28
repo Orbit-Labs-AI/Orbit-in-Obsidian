@@ -1,7 +1,7 @@
 import type { Act, By } from "./store/act.ts";
 import { Follows, type KeptFollows } from "./follow.ts";
 import { views, type Collection, type Contract, type Follow, type Gift, type Happened, type Module, type Operation, type Point, type Rec, type Service, type Signal, type Stamp } from "./declare.ts";
-import { Gate, HOPS, type Call, type Caller, type Doing, type May, type Options } from "./gate.ts";
+import { Gate, HOPS, type Call, type Caller, type Doing, type Guard, type May, type Options, type Rule } from "./gate.ts";
 import { writeWhole, type Host } from "./store/host.ts";
 import { doings, own, settings } from "./own.ts";
 import { Part, type Alive, type Around, type Ends } from "./part.ts";
@@ -13,6 +13,7 @@ export interface Speaker {
   readonly signal: AbortSignal;
   readonly by: By;
   readonly via: string;
+  may<I>(operation: Operation<I, any, any>, input?: I): May;
   call<I, O, P>(operation: Operation<I, O, P>, input: I, options?: Options): Call<O, P>;
 }
 export interface Stay extends Speaker {
@@ -42,12 +43,13 @@ export interface Handlers {
   readonly operations?: Readonly<Record<string, Doing>>;
   readonly follows?: Readonly<Record<string, FollowDoing>>;
   readonly views?: Readonly<Record<string, (screen: any, stay: Stay) => void | Promise<void>>>;
-  readonly may?: May;
+  readonly may?: Rule;
+  readonly guard?: Guard;
 }
 type Doings<C extends Contract> = { readonly [K in keyof NonNullable<C["operations"]>]: NonNullable<C["operations"]>[K] extends Operation<infer I, infer O, infer P> ? Doing<I, O, P> : never };
 type Heard<F> = F extends Follow<infer C> ? C : never;
 type Hearings<C extends Contract> = { readonly [K in keyof NonNullable<C["follows"]>]: (happened: Happened<Heard<NonNullable<C["follows"]>[K]>>, speaker: Speaker) => void | Promise<void> };
-export type HandlersOf<C extends Contract> = Pick<Handlers, "views" | "may">
+export type HandlersOf<C extends Contract> = Pick<Handlers, "views" | "may" | "guard">
   & (C["operations"] extends object ? { readonly operations: Doings<C> } : unknown)
   & (C["follows"] extends object ? { readonly follows: Hearings<C> } : unknown);
 export const implement = <C extends Contract>(_: C, code: (context: Context) => HandlersOf<C> | Promise<HandlersOf<C>>): ((context: Context) => Promise<Handlers>) =>
@@ -94,15 +96,20 @@ export class Orbit {
     this.work = new Work(host.clock, (where, error) => this.report(where, error));
     this.store = new Store(host, this.work, device, this.#stop.signal, (act, past) => this.#follows.news(act, past));
     this.#follows = new Follows(this.store, this.work, (by, via, cause, signal, key) => this.#speaker({ by, via, cause, signal, hops: cause.hops ?? 0 }, key), (where, error) => this.report(where, error));
-    this.#gate = new Gate(this.store, host, (where, error) => this.report(where, error));
-    this.me = this.as({ person }, "window");
     const find = (name: string): Collection<any> | undefined => [...this.#parts.values()].flatMap(part => part.of.collections ?? []).find(of => of.name === name);
+    this.#gate = new Gate(this.store, host, (where, error) => this.report(where, error), name => {
+      const of = find(name);
+      if (!of) throw new Refusal("unknown", `no collection "${name}"`);
+      return of;
+    });
+    this.store.admit(act => this.#gate.admit(act));
+    this.me = this.as({ person }, "window");
     const check = (module: string, name: string, value: unknown): unknown => {
       const setting = this.#parts.get(module)?.of.settings?.[name];
       if (!setting) throw new Refusal("invalid", `"${module}" has no setting "${name}"`);
       return value === null ? null : setting.type.check(value, name);
     };
-    const kernel: Module = { of: own, load: async () => ({ default: () => ({ operations: Object.fromEntries(Object.entries(own.operations).map(([key, one]) => [key, doings(this.store, find, check).get(one.name)!])) }) }) };
+    const kernel: Module = { of: own, load: async () => ({ default: () => ({ operations: Object.fromEntries(Object.entries(own.operations).map(([key, one]) => [key, doings(this.store, find, check).get(one.id)!])) }) }) };
     const around: Around = {
       part: id => this.part(id), begin: id => this.#begin(id), began: id => this.#began(id), report: (where, error) => this.report(where, error),
       open: (of, end) => { this.#hold(of, end); return this.store.load(of); },
@@ -158,6 +165,7 @@ export class Orbit {
     }
     await this.store.load(settings);
     this.#apply();
+    await Promise.allSettled([...this.#parts.values()].filter(part => part.on && part.of.guards).map(part => part.start()));
     this.store.live(settings, {}, () => this.#apply(), this.#stop.signal);
     this.host.disk.watch(path => void this.store.look(path), this.#stop.signal);
   }
@@ -175,7 +183,7 @@ export class Orbit {
   #speaker(caller: Caller, effect?: string): Speaker {
     let step = 0;
     const { by, via, signal } = caller;
-    const speaker: Speaker = { by, via, signal, call: (operation, input, options) =>
+    const speaker: Speaker = { by, via, signal, may: (operation, input) => this.#gate.may(caller, operation, input), call: (operation, input, options) =>
       this.#gate.call(operation, input, caller, effect ? { ...options, key: JSON.stringify([effect, options?.key ?? step++]) } : options) };
     this.#callers.set(speaker, caller);
     return speaker;
@@ -236,6 +244,8 @@ export class Orbit {
     });
   }
 
+  rightsChanged(): void { this.store.refresh(); }
+
   stay(speaker: Speaker, signal: AbortSignal): Stay {
     const until = (end: () => void): void => { if (signal.aborted) end(); else signal.addEventListener("abort", end, { once: true }); };
     const bound = this.#speaker({ ...this.#callers.get(speaker)!, signal: AbortSignal.any([speaker.signal, signal]) });
@@ -243,7 +253,8 @@ export class Orbit {
       ...bound, signal,
       live: (of, query, show) => {
         this.#hold(of, { defer: until });
-        this.store.live(of, query, show, signal);
+        const key = Object.keys(of.key ?? {})[0] ?? "id";
+        this.store.live(of, { ...query, where: row => this.#gate.sees(speaker.by, of, (row as Record<string, any>)[key]) && (query.where?.(row) ?? true) }, show, signal);
         void this.store.load(of).catch(error => this.report(of.name, error));
       },
       items: (point, show) => {

@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import { open } from "./store/adapter.ts";
 import { Device, World } from "../kit/world/world.ts";
 import { modules } from "../kit/world/modules/index.ts";
-import { createTask } from "../kit/world/contracts/tasks.ts";
+import { createTask, changeTask, tasks } from "../kit/world/contracts/tasks.ts";
 import { contract, implement, Refusal } from "../../src/kernel/index.ts";
 
 test("only a person may reinstate a human acceptance after it was withdrawn", async () => {
@@ -64,4 +64,70 @@ test("a retry passes the current access check before returning a cached result",
   await retry();
   allowed = false;
   await assert.rejects(retry(), { reason: "forbidden" });
+});
+
+test("a guarded view forgets revoked rows before filters see them, even without a task edit", async () => {
+  let allowed = true, evaluated = 0;
+  const world = new World(), of = contract({ id: "access", words: { en: "Access", zh: "权限" }, guards: true });
+  const mac = new Device(world, [...modules, { of, load: async () => ({ default: implement(of, () => ({
+    guard: {
+      may: ({ by }) => by.person !== "bob" || allowed ? { yes: true } : { yes: false, code: "forbidden", says: { en: "Private", zh: "私有" } },
+      sees: (by, _, id) => by.person !== "bob" || (allowed && id !== secret),
+    },
+  })) }) }]);
+  let secret = "";
+  const orbit = await mac.open(), reader = orbit.as({ person: "bob" }, "window"), stop = new AbortController();
+  const { out: { id } } = await world.finish(orbit.me.call(createTask, { title: "ordinary" }));
+  secret = (await world.finish(orbit.me.call(createTask, { title: "private" }))).out.id;
+  const pages: string[][] = [];
+  orbit.stay(reader, stop.signal).live(tasks, { where: row => { evaluated++; return row.title.length > 0; } }, rows => pages.push(rows.map(row => row.id)));
+  await world.run();
+  assert.deepEqual(pages, [[id]]);
+  assert.equal(reader.may(changeTask, { id, title: "edit" }).yes, true);
+  allowed = false;
+  orbit.rightsChanged();
+  await world.run();
+  assert.equal(reader.may(changeTask, { id, title: "edit" }).yes, false);
+  assert.deepEqual(pages, [[id], []]);
+  assert.equal(evaluated, 1);
+  await assert.rejects(world.finish(reader.call(changeTask, { id, title: "edit" })), { reason: "forbidden" });
+  stop.abort();
+  await mac.close();
+});
+
+test("an agent cannot withdraw a decision that only a person may make", async () => {
+  const phone = await open(8);
+  const { out: { id } } = await phone.create("review");
+  await phone.edit(id, { status: "done" });
+  const acceptance = await phone.accept(id);
+  await assert.rejects(Promise.resolve(phone.undo(acceptance.act!, "agent")), { reason: "person" });
+  assert.equal(phone.task(id)?.accepted, "ann");
+});
+
+test("a saved preview binds the request and the actual changed heads, not just the final value", async () => {
+  const a = await open(1);
+  const preview = await a.create("original", { dry: true });
+  assert.ok(preview.plan?.seal);
+  assert.equal(a.tasks().length, 0);
+  const { out: { id } } = await a.create("original", { plan: preview.plan.seal });
+  assert.equal(id, preview.out.id);
+  const rename = await a.edit(id, { title: "new" }, { dry: true });
+  assert.ok(rename.plan);
+  const seal = rename.plan.seal;
+  await assert.rejects(Promise.resolve(a.edit(id, { title: "different" }, { plan: seal })));
+  await a.edit(id, { title: "changed" });
+  await a.edit(id, { title: "original" });
+  await assert.rejects(Promise.resolve(a.edit(id, { title: "new" }, { plan: seal })));
+  assert.equal(a.task(id)?.title, "original");
+});
+
+test("dry runs check a request key and never offer a duplicate write", async () => {
+  const a = await open(1);
+  const first = await a.create("one", { key: "once" });
+  const again = await a.create("one", { key: "once", dry: true });
+  assert.equal(again.again, true);
+  assert.equal(again.out.id, first.out.id);
+  assert.deepEqual(again.would, []);
+  await assert.rejects(Promise.resolve(a.create("another", { key: "once", dry: true })), { reason: "reused" });
+  assert.equal(a.tasks().length, 1);
 });

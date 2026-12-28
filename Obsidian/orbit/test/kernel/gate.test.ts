@@ -181,7 +181,7 @@ test("a decision that waits, writes another part's records or throws is refused 
 test("rights are asked before every act with what it would change, and if they cannot be asked nothing is written", async () => {
   const asked: string[] = [], guard = contract({ id: "access", words: { en: "Rights", zh: "权限" }, guards: true, reads: [tasks] });
   let broken = false;
-  const { world, orbit } = await start(9, [{ of: guard, load: async () => { if (broken) throw new Error("rules cannot be read"); return { default: implement(guard, () => ({ may: ({ by, operation: { name }, changes }) => {
+  const { world, orbit } = await start(9, [{ of: guard, load: async () => { if (broken) throw new Error("rules cannot be read"); return { default: implement(guard, () => ({ may: ({ by, operation: { id: name }, changes }) => {
     asked.push(`${name}:${changes?.length ?? "?"}`);
     if (by.person !== "ada" && changes?.some(change => change.in === "tasks" && "title" in change.set)) throw new Refusal("forbidden", "only Ada names tasks");
   } })) }; } }]);

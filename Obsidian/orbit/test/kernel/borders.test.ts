@@ -43,7 +43,7 @@ test("every declaration can be read without starting anything, has one ID, and n
   const contracts: readonly Contract[] = [taskPart, commentPart, cardPart], all = contracts.flatMap(entries);
   strictEqual(new Set(all.map(one => one.id)).size, all.length);
   deepStrictEqual(all.filter(one => !one.feature).map(one => one.id), [], "entries that nobody owns");
-  for (const one of contracts) for (const operation of Object.values(one.operations ?? {})) ok(operation.name.startsWith(`${one.id}.`) && operation.input.json["type"] === "object", operation.name);
+  for (const one of contracts) for (const operation of Object.values(one.operations ?? {})) ok(operation.id.startsWith(`${one.id}.`) && operation.input.json["type"] === "object", operation.id);
   deepStrictEqual(modules.map(one => one.of.id), contracts.map(one => one.id));
 });
 

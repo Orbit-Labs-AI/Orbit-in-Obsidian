@@ -9,10 +9,10 @@ export interface Tool {
 }
 
 export function toolsOf(orbit: Orbit, speaker: Speaker): Tool[] {
-  return orbit.operations().filter(operation => operation.who !== "person").map(operation => ({
-    name: operation.name.replaceAll(".", "_"),
-    label: operation.words.en,
-    description: `${operation.words.en}. ${operation.does === "read" ? "Only reads." : "Changes records; can be undone with orbit_undo."}`,
+  return orbit.operations().filter(operation => operation.agent !== "never").map(operation => ({
+    name: operation.id.replaceAll(".", "_"),
+    label: operation.name.en,
+    description: `${operation.name.en}. ${operation.does === "read" ? "Only reads." : "Changes records; can be undone with orbit_undo."}`,
     parameters: operation.input.json,
     async execute(id, input, signal, step) {
       try {
