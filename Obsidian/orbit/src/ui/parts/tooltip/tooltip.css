@@ -1,0 +1,5 @@
+@layer orbit.parts {
+  .orbit-tooltip {
+    cursor: help;
+  }
+}
