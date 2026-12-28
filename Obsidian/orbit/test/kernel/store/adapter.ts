@@ -1,5 +1,5 @@
 import {
-  Orbit, Refusal, offer, switchModule, undo, type Act, type Keys, type Module, type Options, type Rec, type Speaker,
+  Orbit, offer, switchModule, undo, type Act, type Keys, type Module, type Options, type Rec, type Speaker,
 } from "../../../src/kernel/index.ts";
 import { notes, type Notes } from "../../kit/world/contracts/platform.ts";
 import { modules } from "../../kit/world/modules/index.ts";
@@ -11,27 +11,11 @@ import {
 } from "../../kit/world/contracts/comments.ts";
 import { Disk, hash, random, Time, type File } from "./disk.ts";
 
-type Hooks = {
-  guard?: () => boolean;
-  follow?: (act: Act, post: (text: string) => Promise<void>) => Promise<void>;
-  limit?: number;
-  start?: () => Promise<void>;
-};
+type Hooks = { follow: (act: Act) => Promise<void> };
 function probe(h: Hooks, id: string): Module {
   return {
-    of: { id, words: { en: id, zh: id }, ...(h.guard && { guards: true }),
-      ...((h.follow || h.limit) && { follows: { notify: { fact: created, from: "everywhere" } } }) },
-    load: async () => ({ default: async ctx => {
-      if (h.start) await h.start();
-      let left = h.limit ?? 0;
-      return {
-        may() { if (h.guard && !h.guard()) throw new Refusal("forbidden", "denied"); },
-        follows: { notify: async ({ act }, speaker) => {
-          if (h.limit && left-- > 0) await ctx.call(createTask, { title: "follow" });
-          else if (h.follow) await h.follow(act, async text => { await speaker.call(postComment, { on: "note", text }); });
-        } },
-      };
-    } }),
+    of: { id, words: { en: id, zh: id }, follows: { notify: { fact: created, from: "everywhere" } } },
+    load: async () => ({ default: () => ({ follows: { notify: ({ act }) => h.follow(act) } }) }),
   };
 }
 export type Setup = { person?: string; disk?: Disk; local?: Disk; clock?: Time; hooks?: Hooks[]; keys?: Keys; sent?: (name: string) => boolean };
