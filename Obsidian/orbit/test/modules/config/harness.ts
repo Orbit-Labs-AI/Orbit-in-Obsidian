@@ -115,7 +115,7 @@ export function buildSettingsFromRows(rawRows: readonly RawRegisterRow[], ids?: 
   }
   const modules: ModuleState[] = [...byMod.entries()].map(([id, listItems]) => ({
     id,
-    name: { zh: id, en: id },
+    name: id === "sync" ? { zh: "同步", en: "Sync" } : { zh: id, en: id },
     what: { zh: id, en: id },
     state: "running",
     takes: [],
@@ -142,6 +142,8 @@ export function createBrowserStandin(options: BrowserStandinOptions = {}) {
   let modules: readonly ModuleState[] = options.modules ?? [];
   const parts: readonly SettingsPartItem[] = options.parts ?? [];
   let refuseFn: ((id: string, value: Json, scope: string) => Error | null) | null = null;
+
+  let actsRefused: Name | null = null;
 
   const settingListeners = new Map<string, Set<() => void>>();
   const moduleListeners = new Set<(all: readonly ModuleState[]) => void>();
@@ -268,6 +270,7 @@ export function createBrowserStandin(options: BrowserStandinOptions = {}) {
     },
     async invoke(act) {
       stats.invokeCalls.push(act);
+      if (actsRefused) throw Object.assign(new Error("refused"), { says: actsRefused });
       options.onInvoke?.(act);
     },
   };
@@ -275,6 +278,11 @@ export function createBrowserStandin(options: BrowserStandinOptions = {}) {
   return {
     stay,
     stats,
+    refuseActs(says: Name | null) { actsRefused = says; },
+    reset(ids: readonly string[]) {
+      for (const id of ids) stored.delete(id);
+      stats.updateCalls.length = 0;
+    },
     setRefuse(fn: ((id: string, value: Json, scope: string) => Error | null) | null) {
       refuseFn = fn;
     },

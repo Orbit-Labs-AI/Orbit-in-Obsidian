@@ -276,7 +276,7 @@ describe("config settings pages in Chrome", () => {
             by: { kind: "person", id: "linche", name: "林澈" },
             device: "d2",
           });
-          return new Error("locked by maintainer");
+          return Object.assign(new Error("setting.locked"), { says: { zh: "维护者刚锁定了这项设置。", en: "A maintainer has just locked this setting." } });
         });
       });
       await screen.click(await screen.at(".orbit-layer [role=radio]", 0));
@@ -288,7 +288,7 @@ describe("config settings pages in Chrome", () => {
       }));
       assert.equal(afterRefusal.state, "locked");
       assert.ok(afterRefusal.word?.includes("简体中文"));
-      assert.ok(afterRefusal.toast.includes("locked by maintainer"));
+      assert.ok(afterRefusal.toast.includes("维护者刚锁定了这项设置。"));
 
       await screen.run(() => { (window as any).refTest.standin.setRefuse(null); });
       await screen.run(() => { (window as any).refTest.openPage("team"); });
@@ -309,7 +309,7 @@ describe("config settings pages in Chrome", () => {
         pageValue: (window as any).refTest.pages.find((p: any) => p.id === "sync").value(),
       }));
       assert.equal(pendingSync.slipStillOpen, true);
-      assert.ok(pendingSync.note.includes("重新启动"));
+      assert.equal(pendingSync.note, "同步重新启动后生效。");
       assert.equal(pendingSync.restartBtn, "立即重新启动");
       assert.ok(pendingSync.sentence.includes("当前为 Obsidian Sync，重新启动后"));
       assert.equal(pendingSync.pageValue, "Git（重启后生效）");
@@ -346,12 +346,12 @@ describe("config settings pages in Chrome", () => {
       await screen.rest(60);
       const draftCheck = await screen.run(() => ({
         inputVal: document.querySelector<HTMLInputElement>('.orbit-layer input[type="text"]')?.value,
-        note: document.querySelector(".orbit-layer .orbit-editable-word-note")?.textContent ?? "",
-        action: document.querySelector(".orbit-layer .orbit-editable-word-notice button")?.textContent ?? "",
+        note: document.querySelector(".orbit-layer .orbit-field-frame-changed-said")?.textContent ?? "",
+        actions: [...document.querySelectorAll(".orbit-layer .orbit-field-frame-changed-acts button")].map(one => one.textContent),
       }));
       assert.equal(draftCheck.inputVal, "feature/draft-safe");
-      assert.ok(draftCheck.note.includes("Marta"));
-      assert.equal(draftCheck.action, "采用对方");
+      assert.equal(draftCheck.note, "Marta刚改为了： release");
+      assert.deepEqual(draftCheck.actions, ["保留我的", "采用对方"]);
 
       await screen.run(() => {
         (window as any).refTest.standin.lockOnly("git.branch", "main", {

@@ -10,10 +10,10 @@ import type {
   SettingsPartItem,
   SettingsStay,
 } from "../../contracts/config.ts";
+import { SettingField, unsavedWords } from "./field.ts";
 import {
   Checkbox,
   EditableWord,
-  PlainField,
   Segmented,
   SettingIntro,
   SettingItemRow,
@@ -31,11 +31,13 @@ import {
   toast,
   type Child,
   type From,
+  type Ground,
   type Host,
+  type Keep,
   type Option,
   type Place,
-  type PlainKind,
   type SlipAction,
+  type State,
   type Words,
 } from "../../ui/index.ts";
 import {
@@ -55,13 +57,15 @@ import {
   writeScopeOf,
   type SettingEnv,
 } from "./sentence.ts";
+import { entriesOf, problemOf } from "./value.ts";
 
 const DEFAULT_NOTE: Words = ["默认", "Default"];
-const RESTART_NOTE: Words = ["重新启动相关模块后生效。", "Counts once this module starts again."];
+const restartNote = ({ zh, en }: Name): Words => [`${zh}${/\w$/.test(zh) ? " " : ""}重新启动后生效。`, `Counts once ${en} starts again.`];
 const RESTART_ACT: Words = ["立即重新启动", "Start again now"];
-const TAKE_THEIRS: Words = ["采用对方", "Take theirs"];
 const REMOVE_CHOICE: Words = ["移除我的选择", "Remove my choice"];
-const SAVE_FAILED: Words = ["未能保存这项设置。", "Could not save this setting."];
+const SAVE_FAILED: Words = ["未能保存这项设置，可以再试一次。", "Could not save this setting. You can try again."];
+const ACT_FAILED: Words = ["这一步没有完成，可以再试一次。", "That did not work. You can try again."];
+const UNDO: Words = ["撤销", "Undo"];
 const LOADING_PART: Words = ["正在加载…", "Loading…"];
 const FAILED_PART: Words = ["这一部分暂时无法显示。", "This section could not be shown right now."];
 
@@ -112,19 +116,37 @@ export function readExplain(stay: SettingsStay, setting: Setting): SettingExplai
   };
 }
 
-function textKindOf(setting: Setting): PlainKind {
-  const type = setting.type as { readonly multiline?: boolean };
-  if (type.multiline) return "code";
-  if (setting.id.includes("address") || setting.id.includes("url")) return "url";
-  if (setting.id.includes("path") || setting.id.includes("program") || setting.id.includes("folder")) return "path";
-  return "literal";
+/** The person, or the end of what he looked at, has stopped it: that needs no words. */
+const QUIET = new Set(["cancelled", "stopped", "over"]);
+
+/** Tells the person in his language why something failed; what was written for developers goes to the log only. */
+function tellFailure(ground: Ground, error: unknown, unsaid: Words): void {
+  const { says, reason } = (error ?? {}) as { readonly says?: Name; readonly reason?: string };
+  if (reason !== undefined && QUIET.has(reason)) return;
+  if (!says) ground.report(error);
+  toast(ground, { text: says ? toWords(says) : unsaid, tone: "crit" });
 }
 
-function errorWords(error: unknown): Words {
-  const says = (error as { readonly says?: Name } | null)?.says;
-  if (says?.zh && says?.en) return [says.zh, says.en];
-  if (error instanceof Error && error.message) return [error.message, error.message];
-  return SAVE_FAILED;
+async function attempt(ground: Ground, run: () => unknown): Promise<boolean> {
+  try {
+    await run();
+    return true;
+  } catch (error) {
+    tellFailure(ground, error, ACT_FAILED);
+    return false;
+  }
+}
+
+type Typed = { readonly values: { readonly value?: string } };
+const waiting = new WeakMap<SettingsStay, Map<string, State<Typed | null>>>();
+
+/** What was typed into a setting and isn't saved. It outlives the slip and the page. */
+function waitingFor(stay: SettingsStay, id: string): State<Typed | null> {
+  let all = waiting.get(stay);
+  if (!all) waiting.set(stay, all = new Map());
+  let one = all.get(id);
+  if (!one) all.set(id, one = state<Typed | null>(null));
+  return one;
 }
 
 export const SettingRowView = component({
@@ -136,6 +158,8 @@ export const SettingRowView = component({
     as: s.preset(s.choice("sentences", "lines", "checks"), "sentences"),
     stay: s.own<SettingsStay>(),
     mod: s.preset(s.text(), "⌘"),
+    /** What starts again when a change needs it, in the words of the features. */
+    feature: s.own<Name>(),
     onChanged: s.optional(s.act()),
   },
   words: {},
@@ -147,8 +171,17 @@ export const SettingRowView = component({
   const initialExp = readExplain(initialProps.stay, initialProps.setting);
   rememberRunningValue(initialProps.stay, initialProps.setting, initialExp.value);
   const current = state<SettingExplain>(initialExp);
-  let savedDraft = String(initialExp.value ?? "");
-  const draft = state(savedDraft);
+  const stored = state(String(initialExp.value ?? ""));
+  const typed = waitingFor(initialProps.stay, initialProps.setting.id);
+  const typing = state(false);
+  const keep: Keep = {
+    read: () => typed.peek(),
+    write: (_, held) => {
+      const text = (held as Typed | null)?.values.value;
+      typed.value = text === undefined || !text.trim() && problemOf(ui.props.peek().setting, text) ? null : held as Typed;
+      return true;
+    },
+  };
   const checked = state(Boolean(initialExp.value));
   const chosen = state(
     settingKind(initialProps.setting) === "flag"
@@ -159,22 +192,11 @@ export const SettingRowView = component({
   const restartTick = state(0);
   let committing = false;
 
-  const syncFromExplain = (exp: SettingExplain, setting: Setting, forceDraft: boolean) => {
+  const show = (exp: SettingExplain) => {
     current.value = exp;
-    const kind = settingKind(setting);
-    if (kind === "flag") {
-      checked.value = Boolean(exp.value);
-      chosen.value = exp.value ? "on" : "off";
-    } else if (kind === "one") {
-      chosen.value = String(exp.value ?? "");
-    } else if (kind === "whole" || kind === "text") {
-      const nextText = String(exp.value ?? "");
-      const dirty = draft.peek() !== savedDraft;
-      savedDraft = nextText;
-      if (forceDraft || !dirty) {
-        draft.value = nextText;
-      }
-    }
+    checked.value = Boolean(exp.value);
+    chosen.value = settingKind(ui.props.peek().setting) === "flag" ? (exp.value ? "on" : "off") : String(exp.value ?? "");
+    stored.value = String(exp.value ?? "");
   };
 
   ui.life.own(initialProps.stay.settings([initialProps.setting], () => {
@@ -182,16 +204,9 @@ export const SettingRowView = component({
     const { stay, setting } = ui.props.peek();
     const prev = current.peek();
     const latest = readExplain(stay, setting);
-    const kind = settingKind(setting);
-    const dirty = (kind === "whole" || kind === "text") && draft.peek() !== savedDraft;
-    syncFromExplain(latest, setting, false);
-    if (latest.locked) {
-      foreign.value = null;
-    } else if (!equalValue(latest.value, prev.value)) {
-      foreign.value = latest;
-    } else if (!dirty) {
-      foreign.value = null;
-    }
+    show(latest);
+    if (latest.locked) foreign.value = null;
+    else if (!equalValue(latest.value, prev.value)) foreign.value = latest;
   }));
 
   const commit = async (next: Json, isReset = false): Promise<boolean> => {
@@ -199,41 +214,29 @@ export const SettingRowView = component({
     const prev = current.peek();
     const target = targetScopeOf(setting, stay.workspace);
     if (prev.locked || !target.writable) return false;
+    if (!isReset && equalValue(next, prev.value)) return true;
     rememberRunningValue(stay, setting, prev.value);
     const scope: "team" | "person" | "device" = isReset && prev.from !== "normal"
       ? prev.from
       : target.scope;
-    const optimistic: SettingExplain = isReset
+    const kind = settingKind(setting);
+    if (kind !== "whole" && kind !== "text") show(isReset
       ? (prev.team !== undefined && setting.for !== "team"
           ? { value: prev.team, from: "team", locked: false, wrote: null }
           : { value: setting.normal as Json, from: "normal", locked: false, wrote: null })
-      : {
-          ...prev,
-          value: next,
-          from: scope,
-        };
-    const submittedDraft = String(optimistic.value ?? "");
-    syncFromExplain(optimistic, setting, true);
+      : { ...prev, value: next, from: scope });
     committing = true;
     try {
       await stay.update(setting.id, isReset ? null : next, scope);
-      const authoritative = readExplain(stay, setting);
-      const kind = settingKind(setting);
-      const typedInFlight = !authoritative.locked && (kind === "whole" || kind === "text") && draft.peek() !== submittedDraft;
-      syncFromExplain(authoritative, setting, !typedInFlight);
-      if (!typedInFlight) foreign.value = null;
+      show(readExplain(stay, setting));
+      foreign.value = null;
       onChanged?.();
       return true;
     } catch (error) {
       const authoritative = readExplain(stay, setting);
-      const kind = settingKind(setting);
-      const isTextLike = kind === "whole" || kind === "text";
-      const typedInFlight = !isReset && isTextLike && draft.peek() !== submittedDraft;
-      const keepDraftOnLock = authoritative.locked && !isReset && isTextLike;
-      syncFromExplain(authoritative, setting, !(typedInFlight || keepDraftOnLock));
-      if (authoritative.locked) foreign.value = null;
-      else if (!equalValue(authoritative.value, prev.value)) foreign.value = authoritative;
-      toast(ui.ground, { text: errorWords(error), tone: "crit" });
+      show(authoritative);
+      foreign.value = !authoritative.locked && !equalValue(authoritative.value, prev.value) ? authoritative : null;
+      tellFailure(ui.ground, error, SAVE_FAILED);
       onChanged?.();
       return false;
     } finally {
@@ -241,15 +244,37 @@ export const SettingRowView = component({
     }
   };
 
-  return ({ setting, as, stay, mod, onChanged }) => {
+  const entries = () => {
+    const { value } = current.peek();
+    return Array.isArray(value) ? value as readonly string[] : [];
+  };
+  const removeEntry = async (at: number) => {
+    const before = entries(), entry = before[at], fromNormal = current.peek().from === "normal";
+    if (entry === undefined) return;
+    const left = before.filter((_, index) => index !== at);
+    if (!await commit(left)) return;
+    toast(ui.ground, {
+      text: [`已移除“${entry}”`, `Removed “${entry}”`],
+      action: { label: UNDO, onPress: () => {
+        const { stay, setting } = ui.props.peek();
+        show(readExplain(stay, setting));
+        const now = entries();
+        if (now.includes(entry)) return undefined;
+        return fromNormal && equalValue(now, left) ? commit(setting.normal as Json, true) : commit([...now.slice(0, at), entry, ...now.slice(at)]);
+      } },
+    });
+  };
+
+  return ({ setting, as, stay, mod, feature, onChanged }) => {
     void restartTick.value;
     const exp = current.value;
     const kind = settingKind(setting);
     const target = targetScopeOf(setting, stay.workspace);
-    const draftDirty = (kind === "whole" || kind === "text") && draft.value !== savedDraft;
+    const isText = kind === "whole" || kind === "text";
+    const unsaved = isText && typed.value && String(typed.value.values.value ?? "") || undefined;
     const baseLocked = lockWords(exp) ?? target.readOnlyReason;
-    const locked: Words | undefined = baseLocked && draftDirty
-      ? [`${baseLocked[0]}（未保存输入：${draft.value}）`, `${baseLocked[1]} (unsaved draft: ${draft.value})`]
+    const locked: Words | undefined = baseLocked && unsaved
+      ? [`${baseLocked[0]}（未保存输入：${unsaved}）`, `${baseLocked[1]} (unsaved draft: ${unsaved})`]
       : baseLocked;
     const resettable = target.writable && canReset(setting, exp);
     const running = runningValueOf(stay, setting);
@@ -270,29 +295,21 @@ export const SettingRowView = component({
     const about = toWords(setting.what);
     const counts = target.words;
     const teamNote = teamSuggestionWords(setting, exp, mod);
-    const note = pendingRestart ? RESTART_NOTE : foreignWords ?? teamNote;
+    const note = pendingRestart ? restartNote(feature) : (isText ? undefined : foreignWords) ?? teamNote;
     const moduleId = setting.id.split(".")[0]!;
     const action: SlipAction | undefined = pendingRestart && stay.restart
       ? {
           label: RESTART_ACT,
           icon: "refresh-cw",
           onPress: async () => {
-            await stay.restart!(moduleId);
+            if (!await attempt(ui.ground, () => stay.restart!(moduleId))) return false;
             clearRestartPending(stay, moduleId, setting, current.peek().value);
             restartTick.value += 1;
             onChanged?.();
+            return true;
           },
         }
-      : foreignWords && draftDirty
-        ? {
-            label: TAKE_THEIRS,
-            icon: "check",
-            onPress: () => {
-              draft.value = savedDraft;
-              foreign.value = null;
-            },
-          }
-        : undefined;
+      : undefined;
     const onDefault = resettable ? () => commit(setting.normal as Json, true) : undefined;
     const defaultLabel = exp.team !== undefined && setting.for !== "team" ? REMOVE_CHOICE : undefined;
 
@@ -316,60 +333,26 @@ export const SettingRowView = component({
           },
         });
       }
-      if (kind === "whole") {
-        const t = setting.type as {
-          readonly min?: number;
-          readonly max?: number;
-          readonly step?: number;
-          readonly unit?: Name;
-          readonly json?: { readonly minimum?: number; readonly maximum?: number };
-        };
-        const min = t.min ?? t.json?.minimum ?? 0;
-        const max = t.max ?? t.json?.maximum ?? 100;
-        return h(PlainField, {
-          label: toWords(setting.name),
-          value: draft,
-          kind: "slider",
-          place: "cell",
-          min,
-          max,
-          step: t.step ?? 1,
-          ...(t.unit ? { unit: toWords(t.unit) } : {}),
-          first: true,
-          onCommit: raw => {
-            const parsed = Number(raw);
-            if (!Number.isInteger(parsed) || parsed < min || parsed > max) return;
-            if (!equalValue(parsed, current.peek().value)) void commit(parsed);
-          },
+      if (isText) {
+        const who = foreignExplain?.wrote?.by;
+        return h(SettingField, {
+          setting,
+          stored,
+          keep,
+          ...(who ? { changedBy: [who.name ?? who.id, who.name ?? who.id] } : {}),
+          onSave: next => commit(next),
+          ...(resettable ? {} : { onDefault: () => {} }),
+          onOpen: open => { typing.value = open; },
         });
       }
-      if (kind === "text") {
-        const t = setting.type as {
-          readonly max?: number;
-          readonly placeholder?: Name;
-          readonly json?: { readonly maxLength?: number };
-        };
-        const maxLen = t.max ?? t.json?.maxLength ?? 2000;
-        return h(PlainField, {
-          label: toWords(setting.name),
-          value: draft,
-          kind: textKindOf(setting),
-          place: "cell",
-          ...(t.placeholder ? { placeholder: toWords(t.placeholder) } : {}),
-          first: true,
-          onCommit: raw => {
-            if (raw.length > maxLen) return;
-            if (!equalValue(raw, current.peek().value)) void commit(raw);
-          },
-        });
-      }
-      const t = setting.type as { readonly max?: number; readonly json?: { readonly maxItems?: number } };
-      const items = Array.isArray(exp.value) ? (exp.value as readonly string[]) : [];
+      const { max, length } = entriesOf(setting);
       return h(SettingListEditor, {
         label: toWords(setting.name),
-        items,
-        max: t.max ?? t.json?.maxItems ?? 100,
-        onChange: next => { void commit(next as unknown as Json); },
+        items: Array.isArray(exp.value) ? exp.value as readonly string[] : [],
+        max,
+        length,
+        onAdd: entry => commit([...entries(), entry]),
+        onRemove: removeEntry,
       });
     };
 
@@ -390,6 +373,7 @@ export const SettingRowView = component({
       ...(defaultLabel ? { defaultLabel } : {}),
       ...(locked ? { locked } : {}),
       ...(foreignWords ? { changed: foreignWords } : {}),
+      ...(unsaved && !typing.value ? { wrong: unsavedWords(unsaved) } : {}),
       change: { slip: slipBody },
     });
 
@@ -428,7 +412,7 @@ const PartChoiceWord = component({
           options: word.choose.map(c => ({ id: c.id, label: toWords(c.caption) })),
           onPick: id => {
             const picked = word.choose.find(c => c.id === id);
-            if (picked && stay.invoke) void stay.invoke(picked.act);
+            if (picked) void attempt(ui.ground, () => stay.invoke?.(picked.act));
             close();
           },
         }),
@@ -437,7 +421,7 @@ const PartChoiceWord = component({
   };
 });
 
-function renderLineWord(word: LineWord, stay: SettingsStay): Place {
+function renderLineWord(word: LineWord, stay: SettingsStay, ground: Ground): Place {
   if ("choose" in word) {
     return h(PartChoiceWord, { word, stay });
   }
@@ -447,7 +431,7 @@ function renderLineWord(word: LineWord, stay: SettingsStay): Place {
       icon: act.icon ?? "chevron-right",
       label: toWords(word.words),
       words: "shown",
-      onPress: from => stay.invoke?.(act, from),
+      onPress: from => attempt(ground, () => stay.invoke?.(act, from)),
     });
   }
   return toWords(word.words);
@@ -519,12 +503,12 @@ export const PartRowView = component({
         return h(SettingTodoRow, {
           key: line.id,
           says: toWords(line.says),
-          ...(act?.name ? { actionLabel: toWords(act.name), onAction: (from: From) => currentStay.invoke?.(act, from) } : {}),
+          ...(act?.name ? { actionLabel: toWords(act.name), onAction: (from: From) => attempt(ui.ground, () => currentStay.invoke?.(act, from)) } : {}),
         });
       }
       if (line.kind === "says") {
         const placeMap: Record<string, Place> = {};
-        for (const [k, v] of Object.entries(line.places)) placeMap[k] = renderLineWord(v, currentStay);
+        for (const [k, v] of Object.entries(line.places)) placeMap[k] = renderLineWord(v, currentStay, ui.ground);
         return sentence(toWords(line.says) as unknown as readonly [`${string}`, `${string}`], placeMap as never);
       }
       const actNodes: Child[] = (line.acts ?? []).map((act: Press, index) =>
@@ -534,7 +518,7 @@ export const PartRowView = component({
           label: act.name ? toWords(act.name) : ["打开", "Open"],
           toward: "start",
           words: currentStay.form === "phone" ? "slip" : "unfold",
-          onPress: from => currentStay.invoke?.(act, from),
+          onPress: from => attempt(ui.ground, () => currentStay.invoke?.(act, from)),
         }));
       return h(SettingItemRow, {
         key: line.id,
@@ -555,7 +539,7 @@ export const PartRowView = component({
           id: a.id,
           icon: a.act.icon ?? "chevron-right",
           label: a.act.name ? toWords(a.act.name) : ["执行", "Run"],
-          onPress: from => currentStay.invoke?.(a.act, from),
+          onPress: from => attempt(ui.ground, () => currentStay.invoke?.(a.act, from)),
         })),
       }));
     }
@@ -575,12 +559,13 @@ export function drawSettingRow(
   stay: SettingsStay,
   setting: Setting,
   as: As,
+  feature: Name,
   mod = "⌘",
   onChanged?: () => void,
 ): (into: unknown) => () => void {
   return into => {
     const mounted = mount(host, into as Element, () =>
-      h(SettingRowView, { setting, as, stay, mod, ...(onChanged ? { onChanged } : {}) }));
+      h(SettingRowView, { setting, as, stay, mod, feature, ...(onChanged ? { onChanged } : {}) }));
     return () => mounted.end();
   };
 }

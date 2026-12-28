@@ -105,6 +105,14 @@ class Stack {
     return event.key === "Tab" && dialog?.kind === "dialog" && this.#cycle(dialog, event.shiftKey);
   }
 
+  /** The layer in which something stands, the one from which that was opened, and so on down to the page. */
+  holding(from: Element | null): readonly Layer[] {
+    const all: Layer[] = [];
+    let at = from;
+    for (const layer of [...this.layers].reverse()) if (at && layer.holds(at)) { all.push(layer); at = layer.anchor ?? at; }
+    return all;
+  }
+
   /** A dialog and the one that belongs to it, the first one first. */
   both(layer: Layer): readonly Layer[] {
     return layer.partner ? [layer.first ? layer : layer.partner, layer.first ? layer.partner : layer] : [layer];
@@ -192,8 +200,8 @@ export class Layer {
     if (this.kind === "dialog") this.element.setAttribute("aria-modal", "true");
     if (this.kind !== "hint" && this.kind !== "message") this.element.tabIndex = -1;
     stack.hold(() => {
-      const from = options.anchor ?? (this.kind === "dialog" ? view.activeElement : null), holders = stack.layers.filter(layer => from && layer.holds(from));
-      this.#before = [view.activeElement as HTMLElement | null, options.anchor as HTMLElement ?? null, ...holders.reverse().map(layer => layer.anchor as HTMLElement | null)];
+      const holders = stack.holding(options.anchor ?? (this.kind === "dialog" ? view.activeElement : null));
+      this.#before = [view.activeElement as HTMLElement | null, options.anchor as HTMLElement ?? null, ...holders.map(layer => layer.anchor as HTMLElement | null)];
       this.#replace(holders);
       if (owner.ended) { this.life.end(); return; }
       stack.layers.push(this);

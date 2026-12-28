@@ -40,15 +40,34 @@ export function createObsidianSettingsTab(
   let currentGroups: readonly TabGroup[] = [];
   let registered = false;
   let disposed = false;
-  const active = new Set<() => void>();
+  type Standing = { readonly draw: TabRow["draw"]; readonly nodes: readonly Node[]; readonly stop: () => void };
+  const active = new Map<HTMLElement, Standing>();
+  /** Obsidian empties every row before it draws it again. During an update a row that is drawn by the same `draw` gets its own elements back, with its state. */
+  let left: Map<HTMLElement, Standing> | null = null;
   const defsById = new Map<string, SettingDefinitionItem>();
 
+  const end = (stop: () => void) => {
+    try { stop(); } catch (error) { console.error(error); }
+  };
+
   const drainActive = () => {
-    const cleanups = [...active];
+    const all = [...active.values()];
     active.clear();
-    for (const stop of cleanups) {
-      try { stop(); } catch (error) { console.error(error); }
+    for (const { stop } of all) end(stop);
+  };
+
+  const update = () => {
+    if (left) return;
+    const doc = tab.containerEl.ownerDocument, focused = doc.activeElement;
+    left = new Map();
+    try {
+      tab.update();
+    } finally {
+      const gone = left;
+      left = null;
+      for (const { stop } of gone.values()) end(stop);
     }
+    if (focused instanceof (doc.defaultView ?? window).HTMLElement && focused.isConnected && doc.activeElement !== focused) focused.focus({ preventScroll: true });
   };
 
   const toItem = (row: TabRow | TabPage): SettingGroupItem => {
@@ -80,15 +99,22 @@ export function createObsidianSettingsTab(
         setting.setClass("orbit-settings-row");
         setting.settingEl.classList.add("orbit");
         setting.controlEl.classList.add("orbit");
-        const stop = row.draw(setting.controlEl);
-        let ended = false;
+        const into = setting.controlEl, before = left?.get(into);
+        let standing: Standing;
+        if (before && before.draw === row.draw) {
+          left!.delete(into);
+          into.append(...before.nodes);
+          standing = before;
+        } else {
+          standing = { draw: row.draw, nodes: [], stop: row.draw(into) };
+        }
+        active.set(into, standing);
         const cleanup = () => {
-          if (ended) return;
-          ended = true;
-          active.delete(cleanup);
-          stop();
+          if (active.get(into) !== standing) return;
+          active.delete(into);
+          if (left) left.set(into, { ...standing, nodes: [...into.childNodes] });
+          else end(standing.stop);
         };
-        active.add(cleanup);
         return cleanup;
       },
     };
@@ -101,6 +127,7 @@ export function createObsidianSettingsTab(
       type: "group",
       ...(group.id ? { id: group.id } : {}),
       ...(group.heading ? { heading: group.heading } : {}),
+      ...(group.plain ? { cls: "orbit-settings-plain" } : {}),
       items: group.rows.map(toItem),
     };
     return def;
@@ -143,7 +170,7 @@ export function createObsidianSettingsTab(
     fill(groups) {
       if (disposed) return;
       currentGroups = groups;
-      if (registered) tab.update();
+      if (registered) update();
     },
 
     refresh() {
@@ -152,7 +179,7 @@ export function createObsidianSettingsTab(
       if ((setting?.pageStack?.length ?? 0) > 0) {
         tab.refreshDomState();
       } else {
-        tab.update();
+        update();
       }
     },
 

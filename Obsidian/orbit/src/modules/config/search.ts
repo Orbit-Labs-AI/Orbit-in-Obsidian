@@ -1,7 +1,7 @@
 import { switchModule } from "../../kernel/index.ts";
 import type { Finding, ModuleState, PageId, SettingsStay, SettingsTab } from "../../contracts/config.ts";
 import { Button, component, h, mount, s, SettingCause, SettingFind, SettingFound, SettingIntro, SettingItemRow, state, UnfoldingAction, type Child, type From, type Host, type Line, type State, type Words } from "../../ui/index.ts";
-import { finder, judge, levelOf, type Answer, type Hit, type Verdict } from "./finder.ts";
+import { featureOf, finder, judge, levelOf, type Answer, type Hit, type Verdict } from "./finder.ts";
 import type { Reason, Trouble } from "./finds.ts";
 import { SettingRowView } from "./rows.ts";
 import { matchesWhen, targetScopeOf, toWords, writeSentence, type SettingEnv } from "./sentence.ts";
@@ -29,7 +29,7 @@ export type Search = { readonly query: State<string>; focused: boolean; asked: s
 export const search = (): Search => ({ query: state(""), focused: false, asked: null });
 type Around = {
   readonly stay: SettingsStay; readonly tab: SettingsTab; readonly now: Search; readonly mod: string; env(): SettingEnv;
-  readonly modules: readonly ModuleState[]; readonly pages: ReadonlySet<string>; commands(): readonly Line[];
+  modules(): readonly ModuleState[]; pages(): ReadonlySet<string>; commands(): readonly Line[];
 };
 
 const Cause = component({
@@ -43,14 +43,15 @@ const Cause = component({
   states: { rest: ["平时", "At rest"] },
 }, ui => {
   const { of, around: { stay, modules, tab } } = ui.props.peek(), verdict = state<Verdict | "failed" | null>(null), mended = state(false);
-  const settings = modules.flatMap(({ settings = [] }) => settings), concerned = settings.filter(({ id }) => of.causes.some(cause => "setting" in cause && cause.setting === id));
+  const settings = modules().flatMap(({ settings = [] }) => settings), concerned = settings.filter(({ id }) => of.causes.some(cause => "setting" in cause && cause.setting === id));
   let turn = 0;
   const look = () => {
     const mine = turn += 1;
-    void judge(of, modules, stay).then(next => { if (mine === turn && !ui.life.ended) verdict.value = next; }, error => { if (mine === turn) verdict.value = "failed"; ui.host.report(error); });
+    void judge(of, modules(), stay).then(next => { if (mine === turn && !ui.life.ended) verdict.value = next; }, error => { if (mine === turn) verdict.value = "failed"; ui.host.report(error); });
   };
   look();
   if (concerned.length) ui.life.own(stay.settings(concerned, look));
+  ui.life.own(stay.modules(look));
   const mend = async (by: Reason | Finding, from: From) => {
     if ("off" in by) await stay.invoke?.({ by: switchModule, input: { module: by.off, on: true, for: "device" } }, from);
     else if ("setting" in by) {
@@ -87,7 +88,7 @@ const Results = component({
   states: { rest: ["平时", "At rest"] },
 }, ui => {
   const { around } = ui.props.peek(), { now, stay, tab, mod } = around, asked = state(now.asked);
-  let ask: ((words: string) => Answer) | null = null, shown = Boolean(now.query.peek().trim());
+  let ask: ((words: string) => Answer) | null = null, asks: readonly ModuleState[] | null = null, shown = Boolean(now.query.peek().trim());
   ui.life.effect(() => {
     const typed = Boolean(now.query.value.trim());
     if (typed === shown) return;
@@ -114,11 +115,16 @@ const Results = component({
     return [...groups].map(([key, all]) => {
       const { page, advanced } = levelOf(all[0]!), [zh, en] = toWords(page.name);
       return h(SettingFound, { key, where: advanced ? [`${zh} › 高级`, `${en} › Advanced`] : [zh, en], onOpen: go(page.id, advanced, all[0]!.id) },
-        ...all.map((of): Child => matchesWhen(of.when, around.env()) ? h(SettingRowView, { key: of.id, setting: of, stay, mod }) : h(SettingItemRow, { key: of.id, name: filled(words.computer, toWords(of.name)) })));
+        ...all.map((of): Child => matchesWhen(of.when, around.env()) ? h(SettingRowView, { key: of.id, setting: of, stay, mod, feature: featureOf(around.modules(), of) }) : h(SettingItemRow, { key: of.id, name: filled(words.computer, toWords(of.name)) })));
     });
   };
   const found = (typed: string): Child => {
-    const { trouble, hits } = (ask ??= finder({ env: around.env(), modules: around.modules, pages: around.pages, commands: around.commands().filter(({ id }) => id !== "config.open") }))(typed);
+    const modules = around.modules();
+    if (!ask || asks !== modules) {
+      asks = modules;
+      ask = finder({ env: around.env(), modules, pages: around.pages(), commands: around.commands().filter(({ id }) => id !== "config.open") });
+    }
+    const { trouble, hits } = ask(typed);
     const leads = trouble && (trouble.leads || asked.value === trouble.of.id), causes = leads ? trouble.of.causes.flatMap(cause => "setting" in cause ? [cause.setting] : []) : [];
     const near = hits.filter(hit => hit.kind !== "setting" || !causes.includes(hit.of.id)), others = near.filter(hit => hit.kind !== "setting");
     return [
@@ -138,7 +144,12 @@ const Results = component({
 export const drawSearch = (host: Host, around: Around) => (into: unknown) => {
   const place = into as HTMLElement, { now } = around, mounted = mount(host, place, () => h(Results, { around }));
   const follow = () => { now.focused = place.querySelector("input") === place.ownerDocument.activeElement; };
-  if (now.focused) mounted.life.after(0, () => { const field = place.querySelector("input"); field?.focus(); field?.setSelectionRange(field.value.length, field.value.length); });
+  mounted.life.seen(place, seen => {
+    const field = place.querySelector("input");
+    if (!seen || !now.focused || !field) return;
+    field.focus();
+    field.setSelectionRange(field.value.length, field.value.length);
+  });
   mounted.life.on(place, "focusin", follow);
   mounted.life.on(place, "focusout", event => { if (event.relatedTarget) now.focused = false; });
   return () => { mounted.end(); };

@@ -30,8 +30,8 @@ export type Pressing = {
   popup(inColumn?: boolean): { readonly "aria-haspopup"?: Opens["opens"]; readonly "aria-expanded"?: boolean; readonly onKeyDown?: ((event: KeyboardEvent) => void) | undefined };
 };
 
-/** One press does the work once: while a promise is under way it takes no second one, and a failure is told, not swallowed. What a press has opened, the next one closes. */
-export function pressing(ui: { readonly life: Life; readonly ground: Ground }, now: () => Pressed): Pressing {
+/** One press does the work once: while a promise is under way it takes no second one, and a failure is told, not swallowed. What a press has opened, the next one closes; a menu also ends when its button is blocked meanwhile. */
+export function pressing(ui: { readonly life: Life; readonly ground: Ground; drawn(run: () => void): void }, now: () => Pressed): Pressing {
   const busy = state(false), slow = state(false), open = state(false);
   let layer: Layer | null = null;
   const press = (event: Event) => {
@@ -51,6 +51,7 @@ export function pressing(ui: { readonly life: Life; readonly ground: Ground }, n
     const waits = ui.life.after(SLOW_MS, () => { slow.value = true; });
     void Promise.resolve(work).catch(error => ui.ground.host.report(error, ui.ground)).finally(() => { waits(); busy.value = slow.value = false; });
   };
+  ui.drawn(() => { const { onPress, blocked } = now(); if (blocked && layer?.open && opensOf(onPress) === "menu") layer.close("closed"); });
   const byArrow = (event: KeyboardEvent) => {
     if (event.key !== "ArrowDown" || event.altKey || layer?.open) return;
     event.preventDefault();

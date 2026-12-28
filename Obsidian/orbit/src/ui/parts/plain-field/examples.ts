@@ -11,10 +11,12 @@ const width = state("900");
 const css = state(".orbit-card { max-width: 68ch; }\n.orbit-note { line-height: 1.65; }");
 const badNum = state("三天");
 const locked = state("Attachments/orbit");
+const emptied = state("");
 const conflicted = state("60");
 const resolved = state(false);
 const settingsVal = state("24");
 const cellVal = state("45");
+const searched = state("");
 
 export const examples: readonly Example[] = [
   {
@@ -154,5 +156,22 @@ export const examples: readonly Example[] = [
       value: cellVal,
       unit: ["分", "min"],
     }),
+  },
+  {
+    name: ["浮卡里", "In a slip"],
+    shows: ["slip"],
+    draw: () => createElement(PlainField, {
+      label: ["归档文件夹", "Archive folder"],
+      kind: "path",
+      place: "slip",
+      value: emptied,
+      validate: raw => raw.trim() ? undefined : ["不能留空，所以没有保存。", "This can't be empty, so it wasn't saved."],
+      onReset: () => { emptied.value = "Archive"; },
+    }),
+  },
+  {
+    name: ["搜索", "A search"],
+    shows: ["words"],
+    draw: () => createElement(PlainField, { label: ["搜索任务", "Search tasks"], placeholder: ["搜索任务", "Search tasks"], kind: "words", place: "cell", icon: "search", value: searched }),
   },
 ];

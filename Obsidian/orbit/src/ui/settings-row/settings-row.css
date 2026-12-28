@@ -7,6 +7,13 @@
     background: transparent;
   }
 
+  .orbit-settings-plain > .setting-items {
+    padding: 0 !important;
+    border: 0 !important;
+    background: transparent !important;
+    box-shadow: none !important;
+  }
+
   .setting-item.orbit-settings-row.is-flashing {
     background: color-mix(in oklab, var(--orbit-here) 16%, transparent);
     border-radius: var(--radius-s);
@@ -192,7 +199,7 @@
     display: grid;
     grid-template-columns: minmax(0, 1fr) auto;
     gap: 6px;
-    align-items: center;
+    align-items: start;
   }
 
   @container orbit (max-width: 520px) {

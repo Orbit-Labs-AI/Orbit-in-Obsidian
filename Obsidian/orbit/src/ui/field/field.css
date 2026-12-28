@@ -126,12 +126,28 @@
     grid-row: 1 / span 2;
   }
 
-  .orbit-field-frame[data-place="settings"] > :is(.orbit-field-frame-locked, .orbit-field-frame-changed, .orbit-field-frame-problem) {
+  .orbit-field-frame[data-place="settings"] > :is(.orbit-field-frame-below, .orbit-field-frame-locked, .orbit-field-frame-changed, .orbit-field-frame-trouble) {
     grid-column: 2;
   }
 
   .orbit-field-frame[data-place="cell"] {
     gap: 0;
+  }
+
+  .orbit-field-frame[data-place="slip"] {
+    gap: 4px;
+  }
+
+  .orbit-field-frame[data-place="slip"] .orbit-field-frame-trouble {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    justify-content: space-between;
+    gap: 4px 12px;
+  }
+
+  .orbit-field-frame[data-place="slip"] .orbit-field-frame-problem {
+    min-block-size: 0;
   }
 
   @container orbit (max-width: 520px) {
@@ -140,7 +156,7 @@
     }
 
     .orbit-field-frame[data-place="settings"] > .orbit-field-frame-control,
-    .orbit-field-frame[data-place="settings"] > :is(.orbit-field-frame-locked, .orbit-field-frame-changed, .orbit-field-frame-problem) {
+    .orbit-field-frame[data-place="settings"] > :is(.orbit-field-frame-below, .orbit-field-frame-locked, .orbit-field-frame-changed, .orbit-field-frame-trouble) {
       grid-column: 1;
       grid-row: auto;
     }

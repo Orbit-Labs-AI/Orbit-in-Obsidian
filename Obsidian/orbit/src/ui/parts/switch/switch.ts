@@ -76,7 +76,7 @@ export const Switch = component({
     };
     void Promise.resolve(work).then(done, error => {
       done();
-      on.value = prev;
+      if (on.peek() === next) on.value = prev;
       toast(ui.ground, { text: ui.words("failed"), tone: "crit" });
       ui.ground.report(error);
     });
