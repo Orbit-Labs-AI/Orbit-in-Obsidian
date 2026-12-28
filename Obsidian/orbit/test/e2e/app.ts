@@ -151,7 +151,7 @@ interface ObsidianAppShape {
     enabledPlugins: Set<string>;
   };
   commands: {
-    commands: Record<string, { id?: string; name?: string }>;
+    listCommands(): { id: string }[];
   };
   setting?: {
     pluginTabs?: Array<{ id?: string; name?: string; plugin?: unknown }>;
