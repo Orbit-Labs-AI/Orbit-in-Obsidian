@@ -54,12 +54,15 @@ body { margin: 0; background: var(--background-primary); }
   .gallery-note { margin-block-end: 22px; }
   .gallery-note-more { color: var(--orbit-soft); }
   .gallery-lines { list-style: none; }
-  .gallery-line { display: grid; grid-template-columns: auto minmax(24px, 1fr) auto; align-items: last baseline; column-gap: 10px; padding-block: 5px; }
-  .gallery-line-name { max-inline-size: 30em; }
-  .gallery-dots { block-size: 1.5px; background: repeating-linear-gradient(to left, color-mix(in srgb, var(--orbit-ink) 34%, var(--orbit-ground)) 0 1.5px, transparent 1.5px 7px); }
+  .gallery-line { display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: last baseline; column-gap: 8px; padding-block: 5px; }
+  .gallery-line-name { position: relative; }
+  .gallery-line-name::after { content: ""; position: absolute; inset-inline: 1.5em 0; inset-block-end: 0.6em; z-index: -1; block-size: 1.5px; background: repeating-linear-gradient(to left, color-mix(in srgb, var(--orbit-ink) 34%, var(--orbit-ground)) 0 1.5px, transparent 1.5px 7px); }
+  .gallery-line-name .orbit-item-link-title { padding-inline-end: 8px; background: var(--orbit-ground); }
+  .gallery-line-name .orbit-item-link-sign { background: var(--orbit-ground); }
+  .gallery-task { isolation: isolate; }
   .gallery-ways { display: flex; flex-wrap: wrap; gap: 6px 14px; margin-block-start: 20px; }
 
-  @media (hover: none) { .gallery-line, .gallery-note-line { padding-block: 9px; } }
+  @media (hover: none) { .gallery-line { padding-block: 0; } }
 
   @container orbit (inline-size < 860px) {
     .gallery-task { grid-template-columns: minmax(0, 1fr) 32px; column-gap: 20px; }
@@ -73,8 +76,7 @@ body { margin: 0; background: var(--background-primary); }
   @container orbit (inline-size < 480px) {
     .gallery-task { grid-template-columns: minmax(0, 1fr); }
     .gallery-task > .orbit-toolbar { grid-area: auto; justify-self: start; margin-block-start: 20px; }
-    .gallery-line { grid-template-columns: minmax(0, 1fr) auto; }
-    .gallery-dots { display: none; }
+    .gallery-line-name::after { display: none; }
   }
 }
 

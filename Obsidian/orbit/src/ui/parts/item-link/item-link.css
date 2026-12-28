@@ -10,7 +10,13 @@
     color: var(--orbit-ink);
   }
 
-  .orbit-item-link:hover > .orbit-item-link-title {
+  .orbit-item-link[data-hang] {
+    display: grid;
+    grid-template-columns: auto minmax(0, 1fr);
+    inline-size: fit-content;
+  }
+
+  .orbit-item-link:hover .orbit-item-link-title {
     text-decoration: underline 1px;
     text-underline-offset: 0.25em;
   }
@@ -20,6 +26,10 @@
     margin-inline-end: 0.3em;
     font-size: 0.85em;
     vertical-align: -0.12em;
+  }
+
+  .orbit-item-link[data-hang] > .orbit-item-link-sign {
+    margin-block-start: 0.32em;
   }
 
   .orbit-item-link-number {
@@ -34,8 +44,8 @@
     cursor: default;
   }
 
-  .orbit-item-link[data-missing] > .orbit-item-link-title,
-  .orbit-item-link[data-missing]:hover > .orbit-item-link-title {
+  .orbit-item-link[data-missing] .orbit-item-link-title,
+  .orbit-item-link[data-missing]:hover .orbit-item-link-title {
     text-decoration: line-through 1px;
   }
 

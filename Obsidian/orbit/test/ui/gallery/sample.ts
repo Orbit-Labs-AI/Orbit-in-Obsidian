@@ -16,7 +16,7 @@ export const Sample = component({ id: "gallery-sample", name: ["一项任务", "
   const pick = (name: Words, options: readonly Option[], value: typeof who, sign?: Child) => createElement(EditableWord, { name, sign, change: { options, value } });
   const e = (tag: string, name: string, ...kids: unknown[]) => createElement(tag, { class: `orbit gallery-${name}` }, ...kids as never[]);
   const subtask = (mark: "in-progress" | "todo" | "done", title: string, due: string, share?: number) => e("li", "line",
-    e("span", "line-name", createElement(ItemLink, { title, to: "task", sign: createElement(StateMark, { state: mark, share, words: "hidden" }), onOpen: nothing })), e("i", "dots"), createElement(Time, { at: due, as: "due", closed: mark === "done" }));
+    e("span", "line-name", createElement(ItemLink, { title, to: "task", sign: createElement(StateMark, { state: mark, share, words: "hidden" }), hang: true, onOpen: nothing })), createElement(Time, { at: due, as: "due", closed: mark === "done" }));
   return () => e("article", "task",
     e("div", "task-text",
       e("h1", "title", "定稿第三章：鸻鹬类 28 个物种页"),
@@ -30,7 +30,7 @@ export const Sample = component({ id: "gallery-sample", name: ["一项任务", "
       e("div", "ways", createElement(Button, { label: ["提交验收", "Hand in"], tone: "main", blocked: ["还有 3 项子任务没有完成", "3 subtasks are not done yet"], onPress: nothing }), createElement(Button, { label: ["添加子任务", "Add a subtask"], icon: "plus", onPress: nothing }))),
     e("aside", "task-side",
       e("section", "note", createElement(StateMark, { state: "waiting", label: ["要先等", "Waits for"] }),
-        e("p", "note-line", createElement(ItemLink, { title: "核对 2026 年秋季环志数据里 312 条缺少环号的记录", to: "task", number: "T-103", sign: createElement(StateMark, { state: "in-review", words: "hidden" }), onOpen: nothing })), e("p", "note-more", createElement(PersonMark, { name: "周牧远" }), " ", createElement(Time, { at: day(-2), as: "due" }))),
+        e("p", "note-line", createElement(ItemLink, { title: "核对 2026 年秋季环志数据里 312 条缺少环号的记录", to: "task", number: "T-103", hang: true, sign: createElement(StateMark, { state: "in-review", words: "hidden" }), onOpen: nothing })), e("p", "note-more", createElement(PersonMark, { name: "周牧远" }), " ", createElement(Time, { at: day(-2), as: "due" }))),
       e("section", "note", e("p", "note-more", createElement(PersonMark, { name: "AlphainO", kind: "agent" }), " ", createElement(Time, { at: ago(9) })),
         e("p", "note-line", ui.say(["受影响的有五种。勺嘴鹬只剩三个可用样本，平均值不可靠，建议逐只列出。", "Five species are affected. Only three samples of the spoon-billed sandpiper are left, so its mean is not reliable; better list each bird."]))),
       createElement(FilterChip, { label: ["只看没解决的讨论", "Unresolved threads only"], count: 2, on: open })),

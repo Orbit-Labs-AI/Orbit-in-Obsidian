@@ -64,9 +64,14 @@ export const Toolbar = component({
     fits.value = count;
     tight.value = all.slice(0, count).reduce((sum, button) => sum + wide(button), wide(more) + said(more)) > room;
   };
+  const look = () => {
+    const { along, edge, words } = ui.props.peek();
+    if (along === "column" && words === "unfold" && bar.current && group.current) together.value = freeBeside(bar.current, group.current.offsetWidth - bar.current.offsetWidth, edge === "end" ? "start" : "end");
+  };
   let watched = false;
   ui.drawn(() => {
     measure();
+    look();
     if (watched || !bar.current) return;
     watched = true;
     ui.life.size(bar.current, measure);
@@ -90,10 +95,6 @@ export const Toolbar = component({
     all[(to + all.length) % all.length]!.focus();
   };
   const come = (event: FocusEvent) => { const at = buttons().indexOf((event.target as Element).closest("button")!); if (at >= 0) stop.value = at; };
-  const look = () => {
-    const { along, edge, words } = ui.props.peek();
-    if (along === "column" && words === "unfold" && bar.current && group.current) together.value = freeBeside(bar.current, group.current.offsetWidth - bar.current.offsetWidth, edge === "end" ? "start" : "end");
-  };
   return ({ label, actions, along, edge, words }) => {
     const column = along === "column", count = column ? actions.length : Math.min(fits.value, actions.length), rest = count < actions.length, toward = edge === "end" ? "start" as const : "end" as const;
     const last = rest ? actions.length : count - 1, current = stop.value > last || stop.value >= count && stop.value < actions.length ? 0 : stop.value;

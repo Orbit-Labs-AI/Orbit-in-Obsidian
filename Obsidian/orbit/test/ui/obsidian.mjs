@@ -16,7 +16,7 @@ import { words } from "./proofs/words.ts";
 
 const PORT = Number(process.env.ORBIT_UI_PORT ?? 9785), ID = "orbit-ui-proof";
 /** Proofs that change the size of the window itself or need a touch screen run only on the page. */
-const PAGE_ONLY = /above a keyboard|by a finger|moved and stretched|for a finger/;
+const PAGE_ONLY = /above a keyboard|by a finger|moved and stretched|for a finger|a finger opens/;
 const MAIN = `const obsidian = require("obsidian");
 class ProofView extends obsidian.ItemView { getViewType() { return "${ID}"; } getDisplayText() { return "Proof"; } }
 module.exports = class extends obsidian.Plugin {
