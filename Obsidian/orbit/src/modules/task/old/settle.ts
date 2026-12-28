@@ -27,7 +27,8 @@ export function settle(pages: readonly OldPage[], logs: OldTasks = { tasks: [], 
     remarks.push(...page.remarks);
     for (const task of page.tasks) versions.set(task.id, [...versions.get(task.id) ?? [], { task, isCopy: page.copyOf !== null }]);
   }
-  for (const task of logs.tasks) tasks.set(task.id, task);
+  const isOlder = (task: OldTask) => task.kind === "journal" && versions.has(task.id);
+  for (const task of logs.tasks) if (!isOlder(task)) tasks.set(task.id, task);
   const taken = new Set([...versions.keys(), ...tasks.keys()]);
   const about = (task: OldTask) => ({ ...task.place, id: task.id });
   const offer = (kept: OldTask, other: OldTask) => {
@@ -59,6 +60,7 @@ export function settle(pages: readonly OldPage[], logs: OldTasks = { tasks: [], 
       tasks.set(own, { ...kept!, id: own });
       for (const other of others) offer({ ...kept!, id: own }, other);
     }
+    for (const other of logs.tasks) if (other.id === id && isOlder(other) && time(other.updatedAt) > time(first.task.updatedAt)) offer(tasks.get(id)!, other);
     if (all.every(one => one.isCopy)) remarks.push({ is: "guess", says: says.copy, words: first.task.title, ...about(first.task) });
   }
   relate(tasks, ordered, renamed, remarks);

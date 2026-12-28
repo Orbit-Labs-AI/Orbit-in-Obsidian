@@ -7,7 +7,7 @@ export interface OldPlace { readonly path: string; readonly line: number; readon
 export interface OldTask {
   readonly id: string;
   readonly edition: Edition;
-  readonly kind: "page" | "events" | "note" | "document" | "line";
+  readonly kind: "page" | "events" | "journal" | "note" | "document" | "line";
   readonly place: OldPlace;
   readonly at?: string;
   readonly title: string;
@@ -116,5 +116,10 @@ export function titled<T extends Pick<OldTask, "title">>(fields: T, about: About
   }
   if (oneLine(fields.title).length > 300) remarks.push({ is: "value", says: says.title, words: fields.title, field: "title", ...about });
   return title === fields.title ? fields : { ...fields, title };
+}
+export interface JournalTask extends Partial<Pick<OldTask, "createdAt" | "createdBy" | "updatedAt" | "updatedBy">> { readonly id: string; readonly path: string; readonly values: Given }
+export function readJournalTask({ id, path, values: { assignee, ...values }, ...signed }: JournalTask, remarks: Remark[]): OldTask {
+  const place = { path, line: 0, endLine: 0 };
+  return { ...readFields({ ...values, ...signed, ...(typeof assignee === "string" && { assignees: assignee ? [assignee] : [] }) }, { ...place, id }, remarks), id, edition: "team", kind: "journal", place };
 }
 export const isGiven = (value: unknown): value is Given => plain(value);

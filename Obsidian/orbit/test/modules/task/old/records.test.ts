@@ -2,8 +2,9 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import { tasks as collection, type FileKey } from "../../../../src/contracts/task.ts";
 import { Tx } from "../../../../src/kernel/store/tx.ts";
-import { readNote, readTaskLogs, repeatOf, settle, toRecords, type Known, type OldPage, type TakenTask } from "../../../../src/modules/task/old/index.ts";
+import { readJournalTask, readNote, readTaskLogs, repeatOf, settle, toRecords, type Known, type OldPage, type TakenTask } from "../../../../src/modules/task/old/index.ts";
 import { open, type Device } from "../../../kernel/store/adapter.ts";
+import type { Remark } from "../../../../src/shared/old.ts";
 import { seeded } from "../../../kit/world/world.ts";
 import { anyPage, old, pageOf, path, uuid } from "./old-build.ts";
 
@@ -88,6 +89,12 @@ test("what Personal deleted stays deleted though a page still shows it, and is n
   const { tasks, remarks } = toRecords(settle([readNote("Orbit/任务.md", shown, "personal")], logs), known);
   assert.deepEqual(tasks.map(one => [one.deletedAt, one.record.values.askedBy, one.record.by]), [["2026-09-05T00:00:00.000Z", null, undefined], [undefined, null, undefined]]);
   assert.deepEqual(remarks.map(one => one.is), ["decided"]);
+});
+
+test("a task that only the journal of an early build holds is taken, and a page that has it goes first", () => {
+  const remarks: Remark[] = [], early = (n: number, title: string) => readJournalTask({ id: uuid(n), path: "Collaboration/log/events", values: { title, status: "todo", assignee: "maya", note: "Docs/A.md" }, createdAt: "2026-07-01T00:00:00.000Z", createdBy: "linwei" }, remarks);
+  const { tasks } = settle([page([old(1)])], { tasks: [early(1, "Older"), early(7, "Only here")], remarks });
+  assert.deepEqual([tasks.map(one => [one.title, one.assignees]), remarks], [[["Print map 1", ["linwei"]], ["Only here", ["maya"]]], []]);
 });
 
 async function take(device: Device, all: readonly TakenTask[], previous = new Map<string, string>()) {
