@@ -17,6 +17,12 @@ Before opening the kernel, the host checks the [Team store and settings paths](l
 
 [IndexedDB](local.ts) stores the local image, drafts, author ID and device key outside the vault. If the database cannot open, Orbit reads files without allowing changes. Shared files cannot restore a missing local draft or key. A device without Ed25519 support has no signing key.
 
+## Private work
+
+In a solo workspace, Obsidian Sync can carry `Orbit/private/` to the owner’s devices. Git backup must omit it unless the owner explicitly includes it. Sharing this vault or its history later exposes whatever it contains, including older copies of that folder. Show `beforeSharing` before connecting a team. Separating folders is not encryption.
+
+Team Git never carries the folder, including attachments. Before a private write the host must prove the folder is ignored, absent from the index and absent from history. The [Git check](../desktop/git/private.ts) accepts an explicit directory rule such as `/Orbit/private/`, not a wildcard for its children. Without a verified `privacy.git` result, writing is blocked. With a shared Obsidian Sync vault, the host instead tells the person before the first write and keeps private work on this device. If a phone starts in a team after a solo save, pending private recovery stays on the phone.
+
 ## Which device opens the folder
 
 [The profile](location.ts) recognises the same desktop volume and folder number. A different number at the old path requires confirmation. Where no number is available, including on phones, the same location must also have an intact log file written by this device. Otherwise Orbit asks before reusing private data. No marker travels with the files. The local author ID stays the same when the displayed name changes. A missing name displays as **Me** in English and **我** in Chinese.

@@ -19,6 +19,8 @@ Reuse a request key only for the same work. Ask `caller.became` for an earlier r
 
 ## What remains visible
 
+The owner sees shared and private records in one view. Follow the [private record rules](store/README.md) before saving or sending anything. When undoing a change to one record, Orbit repeats the original `look` if its entire input was that record’s typed key. If access changed, the check can stop undo without saving anything.
+
 Read through the caller’s view. `live` follows rows and `answer` follows a read operation. Draw synchronously and use the callback’s caller for automatic actions. A click belongs to the person. Closing a view ends the watches, not a call already sent. Use `signal` or `stop()` to cancel. A view has one second in `leaving` to save its draft.
 
 In a read operation, `eye.deletedOf(tasks)` lists the caller’s visible trash in creation order for a collection the module owns. A deleted record stays in the trash with an `incomplete` question while an edit waits for a missing act. Restore it with `tx.restore(tasks, key)` and no other field change on that record. If a parent must be reopened, do that first.

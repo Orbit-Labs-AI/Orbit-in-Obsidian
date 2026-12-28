@@ -7,6 +7,8 @@ English | [简体中文](README.zh-CN.md)
 
 The `orbit` plugin loads on desktop and phone from Obsidian 1.15.0. Its [host](src/platform/host/README.md) opens one kernel per vault and profile. [Device services](src/platform/services/README.md) explain which capabilities are unavailable on a phone and how file changes and shutdown are handled. Only the [module registry](src/modules/index.ts) imports individual modules. The ten existing plugins build separately. The npm registry has no 1.15 typings, so the type check uses the preceding release, 1.14.4, to exclude newer APIs.
 
+The [store](src/kernel/store/README.md) keeps private work separate. The [file register](src/modules/document/README.md) checks the path before assigning a key.
+
 ## Build and test
 
 Run these commands at the repository root with Node.js 22.19 or newer and npm. Tests run directly on TypeScript sources. The strict type check includes `noUncheckedIndexedAccess`. The phone check excludes Node globals even when a desktop package references Node types.
