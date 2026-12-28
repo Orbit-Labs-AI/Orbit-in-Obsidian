@@ -7,7 +7,7 @@
 - `modules.jsonl`：已登记的模块 ID、双语名称、职责、分区、批次和默认依赖。
 - `words.jsonl`：共享词汇表、禁用词、混用配对、日常例外短语以及仅限团队的词语。
 - `origins.txt`：冻结的 1,270 条旧版调研与功能盘点来源键。
-- `released-team.txt` 与 `released-personal.txt`：冻结的 dev.23（499 条）与个人版 0.0.12（285 条）九类已发布键。
+- `released-team.txt` 与 `released-personal.txt`：冻结的旧团队版（499 条）与旧个人版（285 条）9 类已发布键。
 - `old/<module>.jsonl`：按模块拆分的来源映射与退役说明，按 `old` 键排序，避免并行分支合并时在单一文件冲突。
 - `old.jsonl`：可选的共享来源/退役文件（各模块拆分到 `old/` 目录后保持为空）。
 
@@ -21,7 +21,7 @@
 node Obsidian/orbit/scripts/registry/import.ts <staging-registry-dir> <module> [<module>...]
 ```
 
-导入脚本至少需要指定一个模块名，且在未传 `--replace` 时会拒绝覆盖已存在 `features.ts` 的模块。若暂存区的 `words.jsonl` 或 `modules.jsonl` 一并有更新，追加 `--sync-vocab`。随后校验产品功能条目与旧来源键的一一对应关系，并运行登记表检查：
+导入脚本至少需要指定一个模块名，且在未传 `--replace` 时会拒绝覆盖已存在 `features.ts` 的模块。若暂存区的 `words.jsonl` 或 `modules.jsonl` 一并有更新，追加 `--sync-vocab`。随后校验产品功能条目与旧来源键的 1:1 对应关系，并运行登记表检查：
 
 ```sh
 node Obsidian/orbit/scripts/registry/import.ts --verify <staging-registry-dir> <module> [<module>...]
