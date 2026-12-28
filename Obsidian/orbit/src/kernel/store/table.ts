@@ -63,11 +63,11 @@ export class Table {
     if (!origin) {
       if (namedAuthor(stamp.by)) return stamp;
       const { by, ...unknown } = stamp;
-      return unknown;
+      return unknown as Stamp;
     }
     const { from, place } = origin, { by, at } = (made ? origin.made : origin) ?? {};
     return { act: stamp.act, n: stamp.n, device: null, old: { from, place, ...(namedAuthor(stamp.by) && { broughtBy: stamp.by }) },
-      ...(namedAuthor(by) && { by }), ...(at !== undefined && { at }) };
+      ...(namedAuthor(by) && { by }), ...(at !== undefined && { at }) } as unknown as Stamp;
   }
   get last(): Stamp | undefined {
     if (!this.#last) for (const row of this.rows.values()) if (!this.#last || created(this.#last, row.last) < 0) this.#last = this.#shown(row, row.last);
