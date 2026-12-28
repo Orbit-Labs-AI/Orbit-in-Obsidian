@@ -42,4 +42,4 @@
 ## 验证方式
 
 - 离线测试与测试替身：[`test/kit/services/`](../../../test/kit/services/) 与 [`test/platform/services/`](../../../test/platform/services/)。
-- 隔离的桌面端与手机模拟环境：[服务检查](../../../test/platform/services/obsidian.mjs)和[并发保存、输入、工作线程及卸载](../../../test/platform/services/device-races.mjs)，以及[使用服务时被关闭的模块](../../../test/platform/services/module-off.mjs)。
+- 隔离的桌面端与手机模拟环境：[服务检查](../../../test/platform/services/obsidian.mjs)、[并发保存、输入、工作线程及卸载](../../../test/platform/services/device-races.mjs)，以及[使用服务时被关闭的模块](../../../test/platform/services/module-off.mjs)。

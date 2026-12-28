@@ -136,7 +136,7 @@ for (const desktop of [true, false]) {
     });
     const { made, open } = await service(desktop);
     t.mock.timers.enable({ apis: ["setTimeout"] });
-    const settle = async (true_: () => boolean) => { for (let i = 0; !true_() && i < 20_000; i++) await new Promise(setImmediate); assert.ok(true_()); };
+    const settle = async (true_: () => boolean) => { for (const limit = performance.now() + 5000; !true_() && performance.now() < limit;) await new Promise(setImmediate); assert.ok(true_()); };
     let before = closed;
     const silent = refused(open(url + "silent"));
     await settle(() => made.stats.starts === 1);

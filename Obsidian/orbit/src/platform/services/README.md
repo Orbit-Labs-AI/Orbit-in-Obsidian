@@ -42,4 +42,4 @@ The service tokens and their types are declared in [`src/contracts/services.ts`]
 ## Verification
 
 - Offline tests and replacements: [`test/kit/services/`](../../../test/kit/services/) and [`test/platform/services/`](../../../test/platform/services/).
-- Isolated desktop and phone emulation: [service checks](../../../test/platform/services/obsidian.mjs) [concurrent saves, input, workers and unload](../../../test/platform/services/device-races.mjs), and [a module that is switched off while it uses services](../../../test/platform/services/module-off.mjs).
+- Isolated desktop and phone emulation: [service checks](../../../test/platform/services/obsidian.mjs), [concurrent saves, input, workers and unload](../../../test/platform/services/device-races.mjs), and [a module that is switched off while it uses services](../../../test/platform/services/module-off.mjs).

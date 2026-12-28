@@ -31,7 +31,7 @@ async function on(work: (context: Context, turn: Speaker) => unknown) {
   await world.finish(orbit.caughtUp());
   await world.finish(orbit.part("holder").start());
   return {
-    kit, context, answer,
+    kit, context, answer, run: <T>(work: PromiseLike<T>) => world.finish(work),
     go: () => world.finish(orbit.me.call(go, {})),
     off: () => world.finish(orbit.me.call(switchModule, { module: "holder", on: false, for: "person" }, { press: orbit.press() })),
     close: async () => { await world.finish(orbit.close()); await kit.dispose(); },
@@ -97,14 +97,16 @@ test("what arrives after the module went off is not handed over", async () => {
   await close();
 });
 
-test("a handle lives as long as whoever asked: the operation that is named, otherwise the module", async () => {
+test("a handle lives as long as whoever asked: the operation that is named, otherwise the module, not the job that happens to run", async () => {
   const kept: { mine?: { get(name: string): Promise<unknown> }; own?: { get(name: string): Promise<unknown> } } = {};
-  const { go, close } = await on((context, turn) => {
+  const { context, run, go, close } = await on((context, turn) => {
     kept.mine = context.use(secrets, turn);
     kept.own = context.use(secrets);
   });
   await go();
   await assert.rejects(kept.mine!.get("model"), { code: "over", sent: false });
+  assert.equal(await kept.own!.get("model"), undefined);
+  await run(context.work.run({}, async () => { kept.own = context.use(secrets); }));
   assert.equal(await kept.own!.get("model"), undefined);
   await close();
 });
