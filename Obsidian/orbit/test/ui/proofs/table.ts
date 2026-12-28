@@ -21,11 +21,11 @@ const focus = () => (document.activeElement as HTMLElement).dataset.id ?? (docum
 const cuts = (index: number) => [...document.querySelectorAll('.orbit-table-line[data-kind="row"]')].filter(row => { const cell = row.children[index]!, words = cell.querySelector(".orbit-table-words") ?? cell; return words.scrollWidth > words.clientWidth + 1; }).length;
 
 export const table: readonly Proof[] = [
-  { name: "the hard workspace with its columns made wide: the title stays in sight and readable, every row has one height, more is shown to be there, and no task or fact is lost", async run({ screen }) {
+  { name: "the hard workspace with eight columns that a person has made wide: the title stays in sight and readable, every row has one height, more is shown to be there, and no task or fact is lost", async run({ screen }) {
     await screen.size(1500, 900);
     const wrong = await screen.run(async () => {
-      const wrong: string[] = [], tasks = orbit.ugly().tasks, rest = (ms = 40) => new Promise(done => setTimeout(done, ms)), given = orbit.uglyEntries("hard"), facts = given.facts.map(fact => ({ ...fact, width: 260 }));
-      facts.push({ id: "number", name: ["编号", "Number"], width: 90, draw: (task: Task) => task.id });
+      const wrong: string[] = [], tasks = orbit.ugly().tasks, rest = (ms = 40) => new Promise(done => setTimeout(done, ms)), given = orbit.uglyEntries("hard"), facts = [...given.facts, { id: "number", name: ["编号", "Number"] as const, width: 90, draw: (task: Task) => task.id }];
+      orbit.host.keep.write("table:hard", { widths: Object.fromEntries(facts.map(fact => [fact.id, 260])), order: [] });
       orbit.stand("table", () => orbit.table<Task>({ ...given, facts, done: undefined }), "height:800px;width:1440px;overflow:auto");
       const box = document.querySelector<HTMLElement>("#table")!;
       for (const width of [1440, 1100, 760, 500]) {
@@ -66,6 +66,25 @@ export const table: readonly Proof[] = [
     const [title, other, view, all] = await screen.run(() => { const row = document.querySelector('[data-id="r2"]')!, wide = (cell: Element) => Math.round(cell.getBoundingClientRect().width); return [wide(row.children[0]!), wide(row.children[1]!), document.querySelector(".orbit-table-view")!.clientWidth, Math.round([...row.children].reduce((sum, cell) => sum + cell.getBoundingClientRect().width, 0))]; }) as [number, number, number, number];
     assert.ok(other < 120 && title >= 256, `${other} and ${title}`);
     assert.ok(all >= view - 2, `${view - all} px stand empty`);
+  } },
+  { name: "when it is first shown its columns share the place: from 1440 down to 760 px nothing scrolls, no date is cut and the title can be read", async run({ screen }) {
+    await screen.size(1500, 900);
+    const wrong = await screen.run(async () => {
+      const wrong: string[] = [], given = orbit.uglyEntries("shared"), facts = given.facts.filter(fact => ["page", "state", "who", "due"].includes(fact.id)), actions = () => [{ id: "a", icon: "check", label: ["通过", "Accept"] as const, onPress: () => {} }];
+      orbit.stand("table", () => orbit.table<Task>({ ...given, facts, actions }), "height:800px;width:1440px;overflow:auto");
+      for (const language of ["zh", "en"] as const) for (const width of [1440, 1100, 760]) {
+        orbit.speak(language);
+        document.querySelector<HTMLElement>("#table")!.style.width = `${width}px`;
+        await new Promise(done => setTimeout(done, 120));
+        const view = document.querySelector(".orbit-table-view")!, title = document.querySelector('[data-kind="row"] .orbit-table-title')!.getBoundingClientRect().width;
+        if (view.scrollWidth > view.clientWidth) wrong.push(`${language} ${width}: scrolls by ${view.scrollWidth - view.clientWidth}`);
+        if (title < 254) wrong.push(`${language} ${width}: the title has ${title}`);
+        const cut = [...document.querySelectorAll('.orbit-table-cell[data-fact="due"], .orbit-table-cell[data-fact="state"]')].filter(cell => cell.scrollWidth > cell.clientWidth + 1);
+        if (cut.length) wrong.push(`${language} ${width}: ${cut.length} cut, such as ${cut[0]!.textContent}`);
+      }
+      return wrong;
+    });
+    assert.deepEqual(wrong, []);
   } },
   { name: "the line before a column is its handle: it stays under the pointer, Escape gives the old width back, keys do the same, a double click fits the column, and all is remembered", async run({ screen }) {
     await screen.run(stand, 20);

@@ -1,4 +1,3 @@
-import { batch } from "@preact/signals";
 import { createElement, createRef } from "preact";
 import { component, derived, state, type Child, type Live, type State, type Ui } from "../../component.ts";
 import { drag } from "../../drag.ts";
@@ -16,6 +15,7 @@ import { stem, stemming, stems } from "../../stem.ts";
 import { PATH_PX, whereabouts } from "../../whereabouts.ts";
 import { fill, inLanguage, type Language, type Words } from "../../words.ts";
 import { list, type ListProps } from "../list/list.ts";
+import { TITLE_LEAST, goodTitle, shares } from "./widths.ts";
 import { UnfoldingAction } from "../unfolding-action/unfolding-action.ts";
 
 /** By which column the rows are ordered; the title is "". Its owner orders the rows. */
@@ -24,9 +24,7 @@ export type Sort = { readonly id: string; readonly down: boolean } | null;
 type Look = { readonly widths: Readonly<Record<string, number>>; readonly order: readonly string[] };
 const isLook = (value: unknown): value is Look => typeof value === "object" && value !== null && "widths" in value && typeof value.widths === "object" && "order" in value && Array.isArray(value.order);
 
-const TEXT_PX = 16, NARROW = 34, HIGH = 2.25, LEAST_HIGH = 16, LEAST = 4, MOST = 80, FIT_MOST = 40, STEP = 1, TITLE = "";
-/** The title is never narrower than this, and leaves something of the others in sight. */
-const leastTitle = (room: number) => Math.max(16, Math.min(26, room * 0.45));
+const TEXT_PX = 16, NARROW = 34, HIGH = 2.25, LEAST_HIGH = 16, LEAST = 4, READABLE = 6.5, MOST = 80, FIT_MOST = 40, STEP = 1, TITLE = "";
 const WORDS = {
   title: ["标题", "Title"], count: ["{count} 项", "{count}"], counts: ["{count} 项，已完成 {done} 项", "{count}, {done} finished"], rest: ["已完成 {count} 项", "{count} finished"], more: ["更多", "More"], unread: ["未读", "Unread"],
 } as const satisfies Record<string, Words>;
@@ -86,9 +84,12 @@ export const Table = component({
   const look = state<Look>(isLook(found) ? found : { widths: {}, order: [] }), column = state(0), place = state<number | null>(null), edges = state<"none" | "start" | "end" | "both">("none");
   const facts = steady(() => { const { facts } = ui.props.value, { order } = look.value, at = (fact: Fact<Row>) => { const found = order.indexOf(fact.id); return found < 0 ? order.length : found; }; return order.length ? [...facts].sort((a, b) => at(a) - at(b)) : facts; });
   const needs = needing(ui, root, em, () => facts.peek(), 1);
-  /** In letters: what a person has given a column, else what its entries need. The title takes all that the others leave. */
-  const widthOf = (fact: Fact<Row>) => { const own = look.value.widths[fact.id]; return own === undefined ? needs.widthOf(fact) : own / TEXT_PX; };
-  const titleWidth = derived(() => Math.max((look.value.widths[TITLE] ?? 0) / TEXT_PX, leastTitle(room.value), room.value - facts.value.reduce((sum, fact) => sum + widthOf(fact), 0) - (ui.props.value.actions ? HIGH : 0)));
+  /** What a person has given a column stays as it is; the others share the place. */
+  const shared = derived(() => shares(facts.value.map(fact => {
+    const own = look.value.widths[fact.id], need = own === undefined ? needs.widthOf(fact) : own / TEXT_PX;
+    return { need, least: own !== undefined || fact.end && fact.least === undefined ? need : Math.min(need, fact.least === undefined ? READABLE : fact.least / TEXT_PX) };
+  }), room.value - (ui.props.value.actions ? HIGH : 0), { fixed: Object.keys(look.value.widths).length > 0, title: (look.value.widths[TITLE] ?? 0) / TEXT_PX }));
+  const widthOf = (fact: Fact<Row>) => shared.value.facts[facts.value.indexOf(fact)] ?? fact.width / TEXT_PX, titleWidth = derived(() => shared.value.title);
   const up = () => name(column.peek())?.focus();
   const set = rowset(ui, {
     guess: derived(() => Math.round(em.value * HIGH)), lid: () => (head.current?.offsetHeight ?? 0) + PATH_PX, parts: ".orbit-stem-fold", up,
@@ -100,7 +101,9 @@ export const Table = component({
   const name = (index: number) => head.current?.children[index] as HTMLElement | undefined;
   const idOf = (index: number) => index === 0 ? TITLE : facts.peek()[index - 1]?.id;
   const keep = () => { host.keep.write(key, look.peek()); };
-  const pull = (id: string, width: number) => { look.value = { ...look.peek(), widths: { ...look.peek().widths, [id]: Math.round(Math.max(id === TITLE ? leastTitle(room.peek()) : LEAST, Math.min(width, MOST)) * TEXT_PX) } }; };
+  /** From the first width that a person sets on, all of them stay as they stand now, so that nothing but his column moves. */
+  const settled = () => { const { widths } = look.peek(); return Object.keys(widths).length ? widths : Object.fromEntries([[TITLE, Math.min(titleWidth.peek(), goodTitle(room.peek()))] as const, ...facts.peek().map(fact => [fact.id, widthOf(fact)] as const)].map(([id, width]) => [id, Math.round(width * TEXT_PX)])); };
+  const pull = (id: string, width: number) => { look.value = { ...look.peek(), widths: { ...settled(), [id]: Math.round(Math.max(id === TITLE ? TITLE_LEAST : LEAST, Math.min(width, MOST)) * TEXT_PX) } }; };
   const now = (index: number) => index === 0 ? titleWidth.peek() : widthOf(facts.peek()[index - 1]!);
   /** As wide as the widest thing in the rows that are drawn and in its own name. */
   const fit = (index: number) => {
@@ -151,10 +154,10 @@ export const Table = component({
     const index = Number(at.dataset.column), before = look.peek(), id = idOf(index)!;
     if (edge) {
       const from = now(index), title = titleWidth.peek(), scrolled = view.current!.scrollLeft, cancel = () => { look.value = before; };
-      const set = (id: string, width: number | null) => { const { [id]: _, ...widths } = look.peek().widths; look.value = { ...look.peek(), widths: width === null ? widths : { ...widths, [id]: Math.round(width * TEXT_PX) } }; };
+      look.value = { ...before, widths: settled() };
       if (index === 1) return { drop: keep, cancel, move(dx: number) {
-        const line = title + dx / em.peek(), rest = room.peek() - facts.peek().reduce((sum, fact) => sum + (fact.id === id ? from : widthOf(fact)), 0) - (ui.props.peek().actions ? HIGH : 0), least = leastTitle(room.peek());
-        batch(() => { set(TITLE, line > rest ? Math.max(least, line) : null); set(id, line < rest ? Math.min(MOST, from + rest - Math.max(least, line)) : from); });
+        const line = Math.max(TITLE_LEAST, title + dx / em.peek());
+        look.value = { ...look.peek(), widths: { ...look.peek().widths, [TITLE]: Math.round(line * TEXT_PX), [id]: Math.round(Math.max(LEAST, Math.min(MOST, from + Math.max(0, title - line))) * TEXT_PX) } };
       } };
       return { drop: keep, cancel, move(dx: number) { pull(id, from - dx / em.peek()); turned = scrolled + (now(index) - from - title + titleWidth.peek()) * em.peek(); } };
     }

@@ -218,8 +218,9 @@
     inset-block: 0;
     inset-inline-end: 0;
     z-index: 4;
-    inline-size: 28px;
-    background: linear-gradient(to left, color-mix(in srgb, var(--orbit-ink) 14%, transparent), transparent);
+    inline-size: 20px;
+    border-inline-end: 1px solid var(--orbit-line);
+    background: linear-gradient(to left, color-mix(in srgb, var(--orbit-ink) 7%, transparent), transparent);
     opacity: 0;
     transition: opacity var(--orbit-quick);
     pointer-events: none;

@@ -332,15 +332,15 @@ export const parts: readonly Proof[] = [
     assert.deepEqual(result.afterSettingsStop, [0, 0]);
     assert.deepEqual(result.abortedState, [0, 0, 0]);
   } },
-  { name: "after fifty times open and closed the engine holds nothing more, for every example", async run({ screen }) {
-    const once = () => screen.run(async () => {
-      const gallery = orbit.openGallery(orbit.host, orbit.box("all", "width:800px"));
+  ...["words", "actions", "lists", "others"].map((group): Proof => ({ name: `after fifty times open and closed the engine holds nothing more, for every example of ${group}`, async run({ screen }) {
+    const once = () => screen.run(async (group: string) => {
+      const own = orbit.stock.filter(one => group === "others" ? !["words", "actions", "lists"].includes(one.group) : one.group === group).map(one => one.declaration.id), gallery = orbit.openGallery(orbit.host, orbit.box("all", "width:800px"), own);
       const frame = () => new Promise(done => requestAnimationFrame(() => setTimeout(done)));
       await frame();
       for (const shelf of gallery.shelves) if (shelf.example.press && shelf.part === "dialog") { shelf.element.querySelector("button")!.click(); await frame(); document.querySelector<HTMLElement>(".orbit-dialog-head .orbit-unfolding-action:last-of-type")!.click(); await frame(); }
       gallery.end();
       orbit.clear();
-    });
+    }, group);
     assert.deepEqual(await remains(screen, once), []);
-  } },
+  } })),
 ];
