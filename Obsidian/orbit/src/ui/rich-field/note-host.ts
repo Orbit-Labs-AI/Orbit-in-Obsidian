@@ -1,0 +1,108 @@
+import type { Extension } from "@codemirror/state";
+import type { ContributedNoteMarks, ContributedNotePanels } from "../../contracts/editor.ts";
+import type { MarkdownPostProcessor } from "./internals.ts";
+import { createNoteMarksExtension, type NoteMarksPaneHandle } from "./note-marks.ts";
+import { createNotePanelsExtension, type NotePanelsPaneHandle } from "./note-panels.ts";
+import { createNotePicksExtension, type NotePicksPaneHandle } from "./note-picks.ts";
+import { createNoteReadingHost } from "./note-reading.ts";
+import type { Trigger } from "./types.ts";
+
+export type NoteExtension = Extension;
+
+export interface NoteHostPorts {
+  readonly triggers: () => readonly Trigger[];
+  readonly noteMarks: () => readonly ContributedNoteMarks[];
+  readonly notePanels: () => readonly ContributedNotePanels[];
+  readonly isSuggestOpen: () => boolean;
+}
+
+export interface NoteHostController {
+  readonly extension: Extension;
+  readonly postProcessor: MarkdownPostProcessor;
+  activate(ports: NoteHostPorts): void;
+  syncTriggers(): void;
+  syncNoteMarks(): void;
+  syncNotePanels(): void;
+  deactivate(): void;
+}
+
+export function createNoteHost(): NoteHostController {
+  let active = false;
+  let ports: NoteHostPorts | null = null;
+  const pickPanes = new Set<NotePicksPaneHandle>();
+  const markPanes = new Set<NoteMarksPaneHandle>();
+  const panelPanes = new Set<NotePanelsPaneHandle>();
+
+  const isActive = (): boolean => active;
+  const getTriggers = (): readonly Trigger[] => (active && ports ? ports.triggers() : []);
+  const getNoteMarks = (): readonly ContributedNoteMarks[] => (active && ports ? ports.noteMarks() : []);
+  const getNotePanels = (): readonly ContributedNotePanels[] => (active && ports ? ports.notePanels() : []);
+  const isSuggestOpen = (): boolean => (active && ports ? ports.isSuggestOpen() : false);
+
+  const picksExtension = createNotePicksExtension({
+    isActive,
+    triggers: getTriggers,
+    isSuggestOpen,
+    registerPane(handle) {
+      pickPanes.add(handle);
+      return () => {
+        pickPanes.delete(handle);
+      };
+    },
+  });
+
+  const marksExtension = createNoteMarksExtension({
+    isActive,
+    contributors: getNoteMarks,
+    registerPane(handle) {
+      markPanes.add(handle);
+      return () => {
+        markPanes.delete(handle);
+      };
+    },
+  });
+
+  const panelsExtension = createNotePanelsExtension({
+    isActive,
+    contributors: getNotePanels,
+    registerPane(handle) {
+      panelPanes.add(handle);
+      return () => {
+        panelPanes.delete(handle);
+      };
+    },
+  });
+
+  const readingHost = createNoteReadingHost(isActive, getNoteMarks);
+
+  return {
+    extension: [picksExtension, marksExtension, panelsExtension],
+    postProcessor: readingHost.processor,
+    activate(nextPorts) {
+      ports = nextPorts;
+      active = true;
+      for (const pane of [...pickPanes]) pane.refresh();
+      for (const pane of [...markPanes]) pane.sync();
+      for (const pane of [...panelPanes]) pane.sync();
+      readingHost.sync();
+    },
+    syncTriggers() {
+      for (const pane of [...pickPanes]) pane.refresh();
+    },
+    syncNoteMarks() {
+      for (const pane of [...markPanes]) pane.sync();
+      readingHost.sync();
+    },
+    syncNotePanels() {
+      for (const pane of [...panelPanes]) pane.sync();
+    },
+    deactivate() {
+      active = false;
+      ports = null;
+      for (const pane of [...pickPanes]) pane.clear();
+      for (const pane of [...markPanes]) pane.clear();
+      for (const pane of [...panelPanes]) pane.clear();
+      readingHost.dispose();
+    },
+  };
+}

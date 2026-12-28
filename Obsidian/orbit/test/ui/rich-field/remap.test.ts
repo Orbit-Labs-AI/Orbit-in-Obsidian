@@ -91,7 +91,7 @@ test("remapPicks preserves both sides across fallback newline concatenation", ()
   assert.equal(merged.slice(combined[1]!.from, combined[1]!.to), "@陈一");
 });
 
-test("standInMergeThree handles B2.12 identity and EOF edits cleanly", () => {
+test("standInMergeThree handles B2.12 identity and EOF edits cleanly", { tags: ["editor.join-changes"] }, () => {
   assert.equal(standInMergeThree("hello", "hello", "hello world"), "hello world");
   assert.equal(standInMergeThree("hello", "hi", "hi"), "hi");
   assert.equal(standInMergeThree("hello", "hello world", "hello"), "hello world");

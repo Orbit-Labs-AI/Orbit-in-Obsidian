@@ -32,11 +32,14 @@ import {
   type Shared,
   type Trigger,
 } from "./rich-field/index.ts";
-import { Component, look, Notice } from "./rich-field/internals.ts";
+import { Component, look, Notice, type MarkdownPostProcessor } from "./rich-field/internals.ts";
+import { createNoteHost, type NoteExtension } from "./rich-field/note-host.ts";
 
 export interface EditorServiceOptions {
   readonly registerEditorSuggest?: (suggest: EditorSuggest<unknown>) => void;
   readonly unregisterEditorSuggest?: (suggest: EditorSuggest<unknown>) => void;
+  readonly registerEditorExtension?: (extension: NoteExtension) => void;
+  readonly registerMarkdownPostProcessor?: (processor: MarkdownPostProcessor) => void;
   readonly merge?: MergeThree;
   readonly banner?: BannerHost;
   readonly button?: ButtonHost;
@@ -77,6 +80,9 @@ function adaptTrigger(item: ContributedTrigger, language: () => "zh" | "en"): Tr
             }),
         }
       : {}),
+    ...(code.onPicks ? { onPicks: update => code.onPicks!(update) } : {}),
+    ...(code.waiting ? { waiting: query => code.waiting!(query) } : {}),
+    ...(code.act ? { act: run => code.act!(run) } : {}),
     ...(code.strip ? { strip: (picks, line, change) => code.strip!(picks, line, change) } : {}),
     ...(code.before ? { before: (asked, signal) => code.before!(asked, signal) } : {}),
     ...(code.sent ? { sent: (asked, made) => code.sent!(asked, made) } : {}),
@@ -95,6 +101,9 @@ export function createEditorServices(
 ): OfferedEditorServices {
   let activeService: FieldsService | undefined;
   let activeDispose: (() => void) | undefined;
+  const noteHost = createNoteHost();
+  options.registerEditorExtension?.(noteHost.extension);
+  options.registerMarkdownPostProcessor?.(noteHost.postProcessor);
 
   const bridge: EditorHostBridge = {
     mount(runtime: EditorRuntimePort): EditorMountedHost {
@@ -112,8 +121,21 @@ export function createEditorServices(
         for (const item of runtime.triggers()) {
           triggerSuggest.add(adaptTrigger(item, runtime.language));
         }
+        noteHost.syncTriggers();
+      };
+      const syncNoteMarks = () => {
+        noteHost.syncNoteMarks();
+      };
+      const syncNotePanels = () => {
+        noteHost.syncNotePanels();
       };
       syncTriggers();
+      noteHost.activate({
+        triggers: () => [...triggerSuggest.all],
+        noteMarks: () => runtime.noteMarks?.() ?? [],
+        notePanels: () => runtime.notePanels?.() ?? [],
+        isSuggestOpen: () => triggerSuggest.isOpen,
+      });
 
       const shared: Shared = {
         triggers: triggerSuggest.all,
@@ -193,6 +215,7 @@ export function createEditorServices(
           owner.unload();
         }
         openFields.clear();
+        noteHost.deactivate();
         triggerSuggest.close();
         triggerSuggest.all.clear();
         unregisterSuggest(triggerSuggest as unknown as EditorSuggest<unknown>);
@@ -204,6 +227,8 @@ export function createEditorServices(
       return {
         fields: fieldsService,
         syncTriggers,
+        syncNoteMarks,
+        syncNotePanels,
         flush: () => writings.flush(),
         tidy: now => writings.tidy(now),
         isOpen: key => writings.isOpen(key),
