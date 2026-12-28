@@ -41,7 +41,7 @@ export const longestAnswer = setting({
   id: "model.longest-answer", feature: "model.longest-answer", type: whole(0, 1_000_000), normal: 0, for: "person", level: "advanced", when: { device: "computer" },
   at: "agents/runs", order: 5,
   name: { zh: "一次回答的 Token 上限", en: "Most tokens in one answer" }, short: { zh: "一次回答最长", en: "Longest answer" },
-  what: { zh: "思考也算在内。0 表示由模型决定。", en: "Thinking counts too. 0 leaves it to the model." },
+  what: { zh: "思考也算在内，0 表示由模型决定。", en: "Thinking counts too, and 0 leaves the length to the model." },
   words: [
     { zh: "输出长度 最大输出 token 限制", en: "output length max tokens limit" },
     { zh: "回答写到一半就断了", en: "answer is cut off in the middle" },
@@ -55,8 +55,8 @@ export const longestAnswer = setting({
 export const monthLimit = setting({
   id: "model.month-limit", feature: "model.cost-limit", type: whole(0, 10_000), normal: 20, for: "device", level: "main", when: { device: "computer" },
   at: "agents/answers", order: 30,
-  name: { zh: "每月费用上限（估算）", en: "Most that a month may cost, by estimate" }, short: { zh: "每月费用上限", en: "Most per month" },
-  what: { zh: "由 Orbit 按公开价格估算，不是服务商的账单。0 表示不限制。", en: "Orbit's estimate from published prices, not the provider's bill. 0 means no limit." },
+  name: { zh: "每月费用上限（估算）", en: "Most per month, by estimate" }, short: { zh: "每月费用上限", en: "Most per month" },
+  what: { zh: "由 Orbit 按公开价格估算，不是服务商的账单，0 表示不限制。", en: "Orbit estimates it from published prices, so the provider's bill can differ; 0 means no limit." },
   words: [
     { zh: "费用 花钱 预算 限额 账单 美元", en: "cost money budget limit bill dollars" },
     { zh: "担心模型花太多钱", en: "afraid of a high bill for models" },
@@ -163,7 +163,7 @@ export const modelModule = contract({
   name: { zh: "模型", en: "Models" },
   what: { zh: "规定用哪个模型、哪个账号、多少限额。", en: "Says which model is used, through which account and within which limits." },
   collections: [choices, consents, payers],
-  operations: { choose, chooseAccount, createConsent, deleteConsent, listAccounts, listModels, status },
+  operations: { choose, chooseAccount, createConsent, deleteConsent, listModels, listAccounts, status },
   settings: [longestAnswer, monthLimit],
   points: [supplies],
   skill: {

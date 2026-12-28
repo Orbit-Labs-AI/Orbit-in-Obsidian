@@ -1,0 +1,72 @@
+import { match, notStrictEqual, ok, strictEqual } from "node:assert/strict";
+import { test } from "node:test";
+import { termsOf, withheld } from "../../../src/modules/model/consent.ts";
+import { selection, type Facts, type Wanted } from "../../../src/modules/model/selection.ts";
+import { catalogue, facts, opus, own, work } from "./pi.ts";
+
+const month = { limit: 20, used: 0 };
+const terms = (more: Partial<Facts> = {}, wanted: Wanted = {}, spent: { limit: number; used: number | null } = month) => {
+  const plan = selection(facts(more)).plan(wanted);
+  if ("why" in plan) throw new Error(plan.says.en);
+  return termsOf(plan, spent);
+};
+const yes = (to = terms()) => [{ account: to.account, model: to.model, notice: to.notice }];
+const priced = (change: { output?: number; cacheWrite?: number }) => ({ catalogue: { ...catalogue, providers: catalogue.providers.map(one => ({
+  ...one, models: one.models.map(model => ({ ...model, cost: { ...model.cost, ...change } })),
+})) } });
+
+test("nothing goes out before a person has agreed to exactly these terms", { tags: ["model.disclosure"] }, () => {
+  strictEqual(withheld(terms(), [])?.why, "consent");
+  strictEqual(withheld(terms(), yes()), null);
+});
+
+test("another key, account, price or model takes the yes away", { tags: ["model.disclosure"] }, () => {
+  const changed = [
+    terms({ accounts: [{ ...work, revision: 2 }] }),
+    terms({ accounts: [own], payers: [{ provider: "anthropic", account: own.account, label: own.label }] }),
+    terms(priced({ output: 999 })),
+    terms(priced({ cacheWrite: 999 })),
+    terms({}, { model: "anthropic/claude-sonnet-5-6", level: "high" }),
+  ];
+  for (const one of changed) {
+    strictEqual(withheld(one, yes())?.why, "consent");
+    notStrictEqual(one.seal, terms().seal);
+  }
+  strictEqual(new Set(changed.map(({ notice }) => notice)).size, changed.length);
+});
+
+test("a yes for one model or account cannot be moved to another by its record", { tags: ["model.disclosure"] }, () => {
+  const { notice } = terms();
+  strictEqual(withheld(terms(), [{ account: own.account, model: opus.model, notice }])?.why, "consent");
+  strictEqual(withheld(terms(), [{ account: work.account, model: "anthropic/claude-sonnet-5-6", notice }])?.why, "consent");
+});
+
+test("another level, limit of an answer or input changes the seal but not the yes", { tags: ["model.disclosure"] }, () => {
+  const { seal } = terms();
+  for (const one of [terms({}, { level: "low" }), terms({ longest: 2_000 }), terms({}, { pictures: 1 }), terms({}, { bytes: 10 })]) {
+    strictEqual(withheld(one, yes()), null);
+    strictEqual(withheld(one, yes(), seal)?.why, "changed");
+  }
+  strictEqual(withheld(terms(), yes(), seal), null);
+});
+
+test("a changed key is told as a change to whoever holds the old seal, also after a new yes", { tags: ["model.disclosure"] }, () => {
+  const { seal } = terms(), now = terms({ accounts: [{ ...work, revision: 2 }] });
+  strictEqual(withheld(now, yes(now), seal)?.why, "changed");
+});
+
+test("without room in the month, or without knowing it, nothing is released", { tags: ["model.cost-limit"] }, () => {
+  const at = (limit: number, used: number | null) => withheld(terms({}, {}, { limit, used }), yes())?.why ?? null;
+  strictEqual(at(20, 19_999_999), null);
+  strictEqual(at(20, 20_000_000), "month-limit");
+  strictEqual(at(20, null), "usage-off");
+  strictEqual(at(0, null), null);
+});
+
+test("the words name recipient, address, payer and the highest price in both languages", { tags: ["model.disclosure"] }, () => {
+  const { disclosure, dearest } = terms();
+  for (const text of [disclosure.zh, disclosure.en]) for (const part of ["Anthropic", "api.anthropic.com/v1/messages", "Claude Opus 5.6", "Work key", String(dearest.written)]) ok(text.includes(part), part);
+  const google = { accounts: [{ ...work, provider: "google" }], payers: [{ provider: "google", account: work.account, label: work.label }] };
+  match(terms(google, { model: "google/gemma-4-31b-it", level: "high" }).disclosure.en, /knows no price/);
+  match(terms(google, { model: "google/gemma-4-31b-it", level: "high" }).disclosure.en, /improve its products/);
+});
