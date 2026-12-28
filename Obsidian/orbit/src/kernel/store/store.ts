@@ -136,8 +136,8 @@ export class Store {
       }));
     },
   };
-  readonly #order = new Order();
-  readonly keys = this.#order.keys;
+  #order = new Order();
+  get keys() { return this.#order.keys; }
   #n = 0;
   #began = false;
   ready = false;
@@ -214,6 +214,10 @@ export class Store {
         for (const act of acts) try { this.#receive(act, first && !this.origin(act)); }
         catch (error) { this.log.unread.set(name, "invalid act " + act.act + ": " + String(error)); }
         await this.#work.breathe();
+      }
+      if (!this.ready && this.log.mine) {
+        const held = this.#held();
+        this.#late ||= [...this.log.origins.runs()].some(run => this.#order.seen.covers(...run) && !held.covers(...run));
       }
       if (this.#late || this.#retry.size) await this.#rebuild();
       this.#began = this.ready = true;
@@ -319,6 +323,26 @@ export class Store {
     this.#tables.set(name, table);
     this.#attach(name, table);
   }
+  #held(): Seen {
+    const held = new Seen();
+    for (const file of this.log.files.values()) for (const run of file.holds.runs()) held.add(...run);
+    return held;
+  }
+  #restore(acts: Act[]): void {
+    this.#order = new Order();
+    this.#partial.clear();
+    this.#since.clear();
+    this.#missing.clear();
+    let mine: Act | undefined;
+    for (const line of acts) for (const { act } of this.#order.take(line, true, this.#mark)) {
+      if (act.after && this.#order.absent(act.after)) this.#missing.add(act.after);
+      this.#missing.delete(act.act);
+      this.#since.delete(act.act);
+      if (this.origin(act) && (!mine || created(mine, act) < 0)) mine = act;
+    }
+    this.log.mine = mine?.act;
+  }
+
   async #rebuild(): Promise<void> {
     await this.#work.do([IMAGES], "now", async () => {
       const acts: Act[] = this.#during = [];
@@ -327,6 +351,7 @@ export class Store {
       finally { this.#during = undefined; }
       if (failed) return;
       if (this.#late) {
+        if (!this.ready) this.#restore(acts);
         this.#order.repair(acts);
         for (const image of this.#images.values()) this.#obsolete.add(image.file);
         this.#images.clear();
@@ -526,10 +551,8 @@ export class Store {
 
   async check(): Promise<{ unread: [string, string][]; missing: string[]; unwritten: number }> {
     await this.look(undefined, true);
-    const held = new Seen();
-    for (const file of this.log.files.values()) for (const [writer, from, to] of file.holds.runs()) held.add(writer, from, to);
-    const seen = this.#order.seen;
-    const lost = [...seen.runs()].filter(([writer, from, to]) => !held.covers(writer, from, to)).map(([writer, from, to]) => `${writer}:${from}-${to}`);
+    const held = this.#held(), seen = this.#order.seen;
+    const lost = [...seen.runs(), ...this.log.origins.runs()].filter(run => !held.covers(...run)).map(([writer, from, to]) => `${writer}:${from}-${to}`);
     const missing = [...new Set([...seen.gaps(), ...this.#missing, ...this.#order.waiting.keys(), ...lost])];
     return { unread: [...this.log.unread], missing, unwritten: this.log.waiting };
   }
