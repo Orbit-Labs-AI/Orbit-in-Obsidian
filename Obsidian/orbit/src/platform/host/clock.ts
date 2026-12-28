@@ -12,7 +12,7 @@ export function lacks(): Name | null {
   return null;
 }
 
-export function clock(win: EventTarget, page: EventTarget & { hidden?: boolean }, life: AbortSignal): Clock {
+export function clock(win: EventTarget, page: EventTarget & { hidden?: boolean }, life: AbortSignal, mobile = false): Clock {
   const listeners = new Set<() => void>();
   const offset = () => Date.now() - performance.now();
   let last = offset(), zone = new Date().getTimezoneOffset();
@@ -24,10 +24,9 @@ export function clock(win: EventTarget, page: EventTarget & { hidden?: boolean }
   const options = { signal: life };
   for (const event of ["pageshow", "timechange", "timezonechange"]) win.addEventListener(event, wake, options);
   page.addEventListener("resume", wake, options);
-  page.addEventListener("visibilitychange", () => { if (!page.hidden) wake(); }, options);
-  win.addEventListener("focus", () => {
-    if (Math.abs(offset() - last) > 1000 || new Date().getTimezoneOffset() !== zone) wake();
-  }, options);
+  const check = () => { if (Math.abs(offset() - last) > 1000 || new Date().getTimezoneOffset() !== zone) wake(); };
+  page.addEventListener("visibilitychange", () => { if (!page.hidden) mobile ? wake() : check(); }, options);
+  win.addEventListener("focus", check, options);
 
   function schedule(signal: AbortSignal, start: (done: () => void) => () => void) {
     return new Promise<void>(resolve => {
@@ -43,7 +42,14 @@ export function clock(win: EventTarget, page: EventTarget & { hidden?: boolean }
   };
   return {
     now: Date.now,
-    wait: (ms, signal) => schedule(AbortSignal.any([life, signal]), timeout(ms)),
+    async wait(ms, signal) {
+      const stop = AbortSignal.any([life, signal]), limit = 2_147_483_647;
+      while (ms > limit && !stop.aborted) {
+        await schedule(stop, timeout(limit));
+        ms -= limit;
+      }
+      await schedule(stop, timeout(ms));
+    },
     woke(tell, signal) {
       if (signal.aborted || life.aborted) return;
       listeners.add(tell);

@@ -72,13 +72,14 @@ test("a repeated request cannot recreate a deleted task after a fresh disk-only 
   await fresh.close();
 });
 
-test("without a carrier only the exact file read back can retire another", async () => {
+test("reading back a local file never proves delivery to another device", async () => {
   const disk = { ...computer("."), async read() { return "乔"; }, watch() {} };
   const { carrier, disk: view } = offline(disk);
   const piece = { path: "log/group", bytes: 3, sum: (await hash("乔")).slice(0, 20) };
   assert.notEqual(carrier.arrived(piece), "yes");
   await view.read(piece.path);
-  assert.equal(carrier.arrived(piece), "yes");
+  assert.equal(carrier.kind, "folder");
+  assert.equal(carrier.arrived(piece), "not-yet");
   assert.notEqual(carrier.arrived({ ...piece, bytes: 1 }), "yes");
   assert.notEqual(carrier.arrived({ ...piece, sum: "a".repeat(20) }), "yes");
 });

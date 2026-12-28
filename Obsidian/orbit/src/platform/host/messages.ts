@@ -15,8 +15,12 @@ export const rebuilt = {
   zh: "找不到本机副本。Orbit 将重新读取记录。请先确认本机身份，再请求其他设备执行操作。",
 };
 export const busy = {
-  en: "Another window owns this device’s records. Orbit will start here when you close it.",
-  zh: "另一窗口正在使用本机记录。关闭该窗口后，Orbit 会在这里启动。",
+  en: "Orbit is waiting for the previous session to finish using this device’s records.",
+  zh: "Orbit 正在等待上一次会话释放本机记录。",
+};
+export const blocked = {
+  en: "Opening device storage is blocked. Close other windows using this vault.",
+  zh: "本机存储的打开请求受阻。请关闭使用此仓库的其他窗口。",
 };
 export const changed = {
   en: "A saved record differs from this device’s copy. Orbit kept both. Check the file in Orbit/log before restoring it.",

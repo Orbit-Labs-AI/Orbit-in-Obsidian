@@ -1,5 +1,5 @@
 import { strict as assert } from "node:assert";
-import { mkdtemp, mkdir, readFile, readdir, rm, symlink, writeFile } from "node:fs/promises";
+import { mkdtemp, mkdir, readFile, readdir, rm, symlink, utimes, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test, type TestContext } from "node:test";
@@ -14,7 +14,8 @@ async function vault(t: TestContext) {
 
 test("a completed write is a whole UTF-8 file; a crash leaves no visible fragment", async t => {
   const { root, disk } = await vault(t);
-  assert.equal(disk.keeps, "power");
+  assert.equal(disk.keeps, process.platform === "win32" ? "app" : "power");
+  assert.equal(await disk.read("log/missing.jsonl"), undefined);
   assert.deepEqual(await disk.list("log"), []);
   const path = "log/device/one.jsonl";
   const text = "你好🌻\n";
@@ -26,9 +27,14 @@ test("a completed write is a whole UTF-8 file; a crash leaves no visible fragmen
   const abandoned = partial();
   await writeFile(join(dir, abandoned), "cut");
   const after = computer(root);
-  await after.list("log", "other");
+  const elsewhere = join(root, "Orbit", partial());
+  await writeFile(elsewhere, "cut");
+  await utimes(elsewhere, 1, 1);
+  await after.list("log", 2_000);
   assert.ok((await readdir(dir)).includes(abandoned));
-  const entries = await after.list("log", "device");
+  await assert.rejects(readFile(elsewhere), { code: "ENOENT" });
+  await utimes(join(dir, abandoned), 1, 1);
+  const entries = await after.list("log", 2_000);
   assert.deepEqual((await readdir(dir)).sort(), [".unpublished.part", "one.jsonl"]);
   assert.deepEqual(entries.map(e => [e.path, e.bytes, e.changed > 0]), [[path, Buffer.byteLength(text), true]]);
   assert.equal(await after.read(path), text);

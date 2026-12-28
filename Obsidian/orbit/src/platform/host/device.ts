@@ -7,6 +7,14 @@ const base64 = (bytes: ArrayBuffer) => btoa(String.fromCharCode(...new Uint8Arra
 export const random = (length: number) => hex(crypto.getRandomValues(new Uint8Array(Math.ceil(length / 2)))).slice(0, length);
 export const hash = async (text: string) => hex(new Uint8Array(await crypto.subtle.digest("SHA-256", utf8.encode(text))));
 
+export async function person(local: Local, name: unknown, language: "en" | "zh") {
+  const saved = (await local.read(["person"])).get("person");
+  const id = typeof saved === "string" ? saved : random(32);
+  if (saved === undefined) await local.write(new Map([["person", id]]));
+  else if (id !== saved) throw new Error("Invalid local person");
+  return { id, name: (typeof name === "string" && name.trim()) || (language === "zh" ? "我" : "Me") };
+}
+
 interface Identity {
   readonly id: string;
   readonly key: string | null;
