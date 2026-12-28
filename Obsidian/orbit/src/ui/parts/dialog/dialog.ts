@@ -1,14 +1,14 @@
 import { computed } from "@preact/signals";
 import { createElement, createRef } from "preact";
-import { component, h, state, type Child, type Ground } from "../../component.ts";
+import { component, h, state, type Child, type Ground, type Live, type State } from "../../component.ts";
 import { drag } from "../../drag.ts";
 import { Draft, type Values } from "../../draft.ts";
 import type { Host } from "../../host.ts";
-import { openLayer, roomOf, tabbable, type Layer, type Reason } from "../../layers.ts";
+import { composing, openLayer, roomOf, tabbable, type Layer, type Reason } from "../../layers.ts";
 import type { Life } from "../../life.ts";
 import { clamp, fit, px, stretch, type Box, type Edge } from "../../place.ts";
 import { s } from "../../schema.ts";
-import { fill, type Words } from "../../words.ts";
+import { fill, inLanguage, type Words } from "../../words.ts";
 import { IconButton } from "../icon-button/icon-button.ts";
 
 const WIDTH_PX = { small: 420, medium: 640, large: 920 }, LEAST = { width: 300, height: 180 };
@@ -113,7 +113,7 @@ export const Dialog = component({
         createElement("header", { ...ui.at("head"), ref: head },
           createElement("h2", { ...ui.at("title"), id: ui.id("title") }, ui.say(title)),
           !page.value && createElement("span", { onKeyDown: byKey }, h(IconButton, { icon: "move", label: [ui.say("move"), ui.say("move")], toward: "start", onPress: () => {} })),
-          h(IconButton, { icon: "x", label: [ui.say("close"), ui.say("close")], toward: "start", onPress: () => layer.close("outside") })),
+          h(IconButton, { icon: "x", label: [ui.say("close"), ui.say("close")], toward: "start", onPress: () => layer.close("closed") })),
         news && createElement("div", { ...ui.at("news", { tone: trouble ? "danger" : null }), role: trouble ? "alert" : "status" }, news),
         createElement("div", { ...ui.at("body"), ref: body }, children),
         foot && createElement("footer", ui.at("foot"), foot),
@@ -128,9 +128,15 @@ export type DialogSpec<V extends Values> = {
   /** What it is about, such as `task:T-42`. The same matter is never open twice, and its draft goes by this name. */
   readonly key: string;
   readonly title: Words;
-  readonly start: V;
+  /** What is stored. As a live value it also brings what others write while the dialog is open. */
+  readonly start: V | Live<V>;
   readonly draw: (form: Form<V>) => Child;
-  readonly save?: { readonly label: Words; readonly run: (values: V) => Promise<unknown>; readonly refuse?: (values: V) => Words | null };
+  readonly save?: {
+    readonly label: Words;
+    /** `changes` holds only what the member has typed: writing that alone never undoes the work of others. */
+    readonly run: (values: V, changes: Partial<V>) => Promise<unknown>;
+    readonly refuse?: (values: V) => Words | null;
+  };
   readonly width?: "small" | "medium" | "large";
   readonly onClose?: (reason: Reason) => void;
 };
@@ -140,72 +146,82 @@ const words = {
   failed: ["没有保存成功：{reason}。输入的内容还留着。", "Could not be saved: {reason}. What you typed is kept."],
   newer: ["已保存；之后输入的内容还没有保存。", "Saved; what you typed since is not saved yet."],
   restored: ["这是上次没有保存的内容。", "This is what was not saved last time."],
+  overtaken: ["别人刚改了你正在写的内容，保存会用你的版本。", "Somebody has changed what you are writing; saving takes your version."],
+  saving: ["正在保存…", "Saving…"],
   again: ["重新打开", "Open again"],
   discard: ["放弃这些内容", "Discard it"],
 } satisfies Record<string, Words>;
 
-const opened = new WeakMap<Host, Map<string, Layer>>();
+/** One matter: its draft, its news and the dialog that shows it now. It lives as long as one of them is needed. */
+type Matter<V extends Values> = { readonly draft: Draft<V>; readonly news: State<Words | null>; readonly trouble: State<boolean>; layer: Layer | null };
+const matters = new WeakMap<Host, Map<string, Matter<Values>>>();
 const MESSAGE_MS = 10_000;
+const isLive = <V extends Values>(start: V | Live<V>): start is Live<V> => typeof (start as Live<V>).peek === "function";
 
 /** Opens the dialog of one matter. However it closes, what was typed and not stored is still there next time. */
 export function openDialog<V extends Values>(ground: Ground, owner: Life, spec: DialogSpec<V>): Layer | null {
-  const { host } = ground;
-  let all = opened.get(host);
-  if (!all) opened.set(host, all = new Map());
-  const there = all.get(spec.key);
-  if (there?.open) { there.focus(); return there; }
+  const { host } = ground, start = isLive(spec.start) ? spec.start.peek() : spec.start;
+  let all = matters.get(host);
+  if (!all) matters.set(host, all = new Map());
+  const known = all.get(spec.key) as Matter<V> | undefined;
+  if (known?.layer?.open) { known.layer.focus(); return known.layer; }
+  const make = (): Matter<V> => { const draft = new Draft(spec.key, start, host.keep, host.clock); return { draft, news: state(draft.restored ? words.restored : null), trouble: state(false), layer: null }; };
+  const matter = known ?? make(), { draft, news, trouble } = matter, resumed = known !== undefined;
+  const release = () => { if (!matter.layer?.open && !draft.busy.peek() && all.get(spec.key) === matter as unknown as Matter<Values>) all.delete(spec.key); };
 
-  const draft = new Draft(spec.key, spec.start, host.keep, host.clock);
-  const news = state<Words | null>(draft.restored ? words.restored : null), trouble = state(false);
   const tell = (text: Words) => {
     if (owner.ended) return;
     const message = openLayer(ground, owner, { kind: "message", draw: layer => [
-      createElement("span", { class: "orbit" }, text[host.language.value === "zh" ? 0 : 1], " "),
+      createElement("span", { class: "orbit" }, inLanguage(text, host.language.value), " "),
       h(IconButton, { icon: "undo-2", label: words.again, words: "shown", onPress: () => { layer.close(); openDialog(ground, owner, spec); } }),
     ] });
     message?.life.after(MESSAGE_MS, () => message.close());
   };
-  const save = async (layer: Layer) => {
+  const save = async () => {
     const refused = spec.save?.refuse?.(draft.values.peek());
     if (!spec.save || refused) { if (refused) { news.value = refused; trouble.value = true; } return; }
-    news.value = null;
-    trouble.value = false;
-    const outcome = await draft.save(spec.save.run);
+    if (!draft.busy.peek()) { news.value = null; trouble.value = false; }
+    const began = matter.layer, outcome = await draft.save(spec.save.run);
     if (outcome === "busy") return;
-    if (outcome === "stored") { if (layer.open) layer.close("done"); return; }
+    const now = matter.layer?.open ? matter.layer : null;
+    if (outcome === "stored") { if (now && now === began) now.close("done"); return release(); }
     const failure = draft.failure.peek(), reason = failure instanceof Error ? failure.message : String(failure);
     const text = outcome === "failed" ? fill(words.failed, { reason }) : words.newer;
     if (outcome === "failed") host.report(failure);
-    if (!layer.open) return tell(text);
-    news.value = text;
-    trouble.value = outcome === "failed";
+    if (now) { news.value = text; trouble.value = outcome === "failed"; } else { tell(text); release(); }
   };
 
   const layer = openLayer(ground, owner, {
     kind: "dialog",
-    draw: layer => h(Dialog, {
-      title: spec.title, layer, place: spec.key.split(":")[0]!, width: spec.width, trouble: trouble.value,
-      news: news.value && [
-        createElement("span", { class: "orbit" }, news.value[host.language.value === "zh" ? 0 : 1]),
-        news.value === words.restored && h(IconButton, { icon: "trash-2", label: words.discard, words: "shown", onPress: () => { draft.discard(); news.value = null; } }),
-      ],
-      foot: spec.save && h(IconButton, { icon: "check", label: spec.save.label, words: "shown", tone: "strong", onPress: () => save(layer) }),
-    }, spec.draw({ fields: draft.fields, values: draft.values, changed: draft.changed, busy: draft.busy, layer })),
+    draw: layer => {
+      const told = news.value ?? (draft.overtaken.value.length ? words.overtaken : resumed && draft.busy.value ? words.saving : null);
+      return h(Dialog, {
+        title: spec.title, layer, place: spec.key.split(":")[0]!, width: spec.width, trouble: trouble.value,
+        news: told && [
+          createElement("span", { class: "orbit" }, inLanguage(told, host.language.value)),
+          told === words.restored && h(IconButton, { icon: "trash-2", label: words.discard, words: "shown", onPress: () => { draft.discard(); news.value = null; } }),
+        ],
+        foot: spec.save && h(IconButton, { icon: "check", label: spec.save.label, words: "shown", tone: "strong", onPress: save }),
+      }, spec.draw({ fields: draft.fields, values: draft.values, changed: draft.changed, busy: draft.busy, layer }));
+    },
     onClose: reason => {
       draft.flush();
-      if (reason !== "done" && !draft.busy.peek() && draft.changed.peek() && reason !== "window") tell(words.kept);
+      if (reason !== "done" && reason !== "window" && !draft.busy.peek() && draft.changed.peek()) tell(words.kept);
+      release();
       spec.onClose?.(reason);
     },
   });
   if (!layer) return null;
-  all.set(spec.key, layer);
-  layer.life.own(() => { if (all.get(spec.key) === layer) all.delete(spec.key); });
+  matter.layer = layer;
+  all.set(spec.key, matter as unknown as Matter<Values>);
+  const { start: stored } = spec;
+  if (isLive(stored)) layer.life.effect(() => { draft.follow(stored.value); });
   let first = true;
   layer.life.effect(() => { draft.values.value; if (first) first = false; else draft.touch(); });
   layer.life.on(layer.element, "keydown", event => {
-    if (event.key !== "Enter" || !(event.metaKey || event.ctrlKey) || event.isComposing) return;
+    if (event.key !== "Enter" || !(event.metaKey || event.ctrlKey) || composing(event)) return;
     event.preventDefault();
-    void save(layer);
+    void save();
   });
   return layer;
 }

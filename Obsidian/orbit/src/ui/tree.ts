@@ -19,17 +19,22 @@ export function flatten<T>(rows: readonly T[], idOf: (row: T) => string, parentO
     if (list) list.push(row); else below.set(key, [row]);
   }
   const items: Item<T>[] = [], reached = new Set<string>();
-  const walk = (list: readonly T[], parent: string | null, level: number, shown: boolean) => {
-    const fresh = list.filter(row => !reached.has(idOf(row)));
-    fresh.forEach((row, index) => {
+  /** With a stack of its own: a chain of any depth is a tree like any other. */
+  const walk = (roots: readonly T[]) => {
+    const fresh = (rows: readonly T[]) => rows.filter(row => !reached.has(idOf(row)));
+    const lists = [{ rows: fresh(roots), next: 0, parent: null as string | null, shown: true }];
+    for (let list = lists.at(-1); list; list = lists.at(-1)) {
+      const row = list.rows[list.next];
+      if (row === undefined) { lists.pop(); continue; }
+      list.next += 1;
       const id = idOf(row), kids = below.get(id), open = kids ? !closed.has(id) : null;
       reached.add(id);
-      if (shown) items.push({ row, id, level, parent, open, position: index + 1, of: fresh.length });
-      if (kids) walk(kids, id, level + 1, shown && open === true);
-    });
+      if (list.shown) items.push({ row, id, level: lists.length - 1, parent: list.parent, open, position: list.next, of: list.rows.length });
+      if (kids) lists.push({ rows: fresh(kids), next: 0, parent: id, shown: list.shown && open === true });
+    }
   };
-  walk(below.get(null) ?? [], null, 0, true);
-  for (const row of rows) if (!reached.has(idOf(row))) walk([row], null, 0, true);
+  walk(below.get(null) ?? []);
+  for (const row of rows) if (!reached.has(idOf(row))) walk([row]);
   return items;
 }
 

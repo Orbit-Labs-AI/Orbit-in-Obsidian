@@ -19,7 +19,7 @@ export function obsidianHost(app: App, around: { readonly language: Host["langua
     report: error => around.report(error),
     keep: {
       read: key => app.loadLocalStorage(KEPT + key) as unknown,
-      write: (key, value) => app.saveLocalStorage(KEPT + key, value),
+      write(key, value) { try { app.saveLocalStorage(KEPT + key, value); } catch (error) { around.report(error); } },
     },
     icon: name => getIcon(name),
     keys(win, alone, take) {

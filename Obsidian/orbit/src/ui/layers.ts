@@ -7,7 +7,7 @@ import { Life, type End, type Win } from "./life.ts";
 import { place, px, type Align, type Box, type Side } from "./place.ts";
 
 export type Kind = "dialog" | "popover" | "menu" | "hint" | "message";
-export type Reason = "done" | "escape" | "outside" | "anchor" | "replaced" | "owner" | "window";
+export type Reason = "done" | "closed" | "escape" | "outside" | "anchor" | "replaced" | "owner" | "window";
 
 export type LayerOptions = {
   readonly kind: Kind;
