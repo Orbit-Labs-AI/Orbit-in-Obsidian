@@ -1,0 +1,157 @@
+import { commentWindowDialog } from "../../contracts/comment.ts";
+import { ensureFile, fileRegister, type FileKey, type FileRegister } from "../../contracts/document.ts";
+import { fields } from "../../contracts/editor.ts";
+import type { Context, Draw, Json, Key, Speaker, Stay } from "../../kernel/index.ts";
+import { screens, type Screens } from "../../ui/host.ts";
+import { state } from "../../ui/index.ts";
+import { createCommentModule, type TargetPrivacy } from "./index.ts";
+import { commentWindow, drawWindow, type WindowInput } from "./window/index.ts";
+
+const noteNameOf = (path: string): string => {
+  const file = path.split("/").at(-1) ?? path;
+  return file.endsWith(".md") ? file.slice(0, -3) : file;
+};
+
+const dialogInput = (input: WindowInput): Record<string, Json> => {
+  const payload: Record<string, Json> = {};
+  if (input.on !== undefined && input.on !== null) payload.on = input.on;
+  if (input.selected !== undefined && input.selected !== null) payload.selected = input.selected;
+  if (input.thread !== undefined && input.thread !== null) payload.thread = input.thread;
+  if (input.comment !== undefined && input.comment !== null) payload.comment = input.comment;
+  return payload;
+};
+
+export function classifyTarget(
+  workspace: Context["workspace"] | undefined,
+  register: FileRegister | undefined,
+  target: Key,
+): TargetPrivacy {
+  if (workspace?.kind !== "solo") return "unknown";
+  if (!register || !target.startsWith("file:")) return "unknown";
+  const info = register.about(target as FileKey);
+  if (info.is !== "here" || !info.path) return "unknown";
+  return "shared";
+}
+
+export const wireCommentModule = (context: Context, caller: Speaker) => {
+  let register: FileRegister | undefined;
+  let stopWatch: (() => void) | undefined;
+  let moduleStay: Stay | undefined;
+  let generation = 0;
+  let readySettled = false;
+  let resolveReady: (() => void) | undefined;
+  const registerTick = state(0);
+
+  const markReady = () => {
+    if (readySettled) return;
+    readySettled = true;
+    resolveReady?.();
+    resolveReady = undefined;
+  };
+  const registerReady = new Promise<void>(resolve => {
+    resolveReady = resolve;
+  });
+  if (context.signal.aborted) markReady();
+  else context.signal.addEventListener("abort", markReady, { once: true });
+
+  const setRegister = (next: FileRegister | undefined) => {
+    if (register === next) return;
+    stopWatch?.();
+    stopWatch = undefined;
+    register = next;
+    if (register) {
+      stopWatch = register.watch(() => {
+        registerTick.value += 1;
+      });
+    }
+    registerTick.value += 1;
+  };
+
+  const stopRegister = context.items(fileRegister, items => {
+    const turn = ++generation;
+    const item = items[0];
+    if (!item) {
+      setRegister(undefined);
+      markReady();
+      return;
+    }
+    if (item.code) {
+      setRegister(item.code);
+      markReady();
+      return;
+    }
+    setRegister(undefined);
+    void item.load().then(
+      code => {
+        if (turn === generation && !context.signal.aborted) setRegister(code);
+        markReady();
+      },
+      () => {
+        markReady();
+      },
+    );
+  });
+
+  context.defer(() => {
+    generation += 1;
+    stopRegister();
+    stopWatch?.();
+    stopWatch = undefined;
+    register = undefined;
+    moduleStay = undefined;
+    markReady();
+  });
+
+  const getScreens = (): Screens => context.use(screens);
+  const getStay = (ui: Screens): Stay => (moduleStay ??= ui.stay(context.signal));
+
+  const privacy = (target: Key): TargetPrivacy | Promise<TargetPrivacy> => {
+    if (readySettled) return classifyTarget(context.workspace, register, target);
+    return registerReady.then(() => classifyTarget(context.workspace, register, target));
+  };
+
+  const about = (on: Key): { readonly name: string; readonly path: string; readonly keys: readonly FileKey[] } | null => {
+    void registerTick.value;
+    if (!register || !on.startsWith("file:")) return null;
+    const info = register.about(on as FileKey);
+    if (info.is === "unknown" || !info.path) return null;
+    return { path: info.path, name: noteNameOf(info.path), keys: info.keys };
+  };
+
+  const same = (one: Key, other: Key): boolean => {
+    void registerTick.value;
+    if (one === other) return true;
+    if (!register || !one.startsWith("file:") || !other.startsWith("file:")) return false;
+    return register.same(one as FileKey, other as FileKey);
+  };
+
+  const window = commentWindow({
+    async here() {
+      const ui = getScreens();
+      const current = ui.note.value;
+      if (!current) return null;
+      await registerReady;
+      const existing = register?.keyOf(current.path);
+      const on = existing ?? (await getStay(ui).call(ensureFile, { path: current.path })).out.file;
+      return { on, selected: current.selected };
+    },
+    async open(input) {
+      await getScreens().open(commentWindowDialog, dialogInput(input));
+    },
+  });
+
+  const draw: Draw = (screen, stay) => {
+    const ui = getScreens();
+    const boundFields = context.use(fields);
+    return drawWindow({
+      host: screen.host ?? ui.host,
+      fields: boundFields,
+      about,
+      same,
+    })(screen, stay);
+  };
+
+  return createCommentModule({ window, draw, privacy, same })(context, caller);
+};
+
+export default wireCommentModule;

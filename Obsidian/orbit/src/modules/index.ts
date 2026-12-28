@@ -1,4 +1,5 @@
 import { boardModule } from "../contracts/board.ts";
+import { commentModule } from "../contracts/comment.ts";
 import { config } from "../contracts/config.ts";
 import { detailModule } from "../contracts/detail.ts";
 import { documentModule } from "../contracts/document.ts";
@@ -9,6 +10,7 @@ import type { Module } from "../kernel/index.ts";
 
 export const modules: readonly Module[] = [
   { of: boardModule, load: () => import("./board/index.ts") },
+  { of: commentModule, load: () => import("./comment/wire.ts") },
   { of: config, load: () => import("./config/main.ts") },
   { of: detailModule, load: () => import("./detail/index.ts") },
   { of: documentModule, load: () => import("./document/index.ts") },
