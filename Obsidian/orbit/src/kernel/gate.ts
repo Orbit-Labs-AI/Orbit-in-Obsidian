@@ -10,7 +10,7 @@ import { freeze, GONE, ORDER, same, type DeviceAnswer } from "./store/table.ts";
 import { reviewed, Tx } from "./store/tx.ts";
 import type { Work } from "./work.ts";
 
-export interface Caller { readonly by: By; readonly via: string; readonly cause?: Act; readonly hops?: number; readonly automaticKey?: true; readonly skipped?: Set<string>; readonly observe?: (of: string, id?: string) => void; readonly signal: AbortSignal }
+export interface Caller { readonly importing?: boolean; readonly by: By; readonly via: string; readonly cause?: Act; readonly hops?: number; readonly automaticKey?: true; readonly skipped?: Set<string>; readonly observe?: (of: string, id?: string) => void; readonly signal: AbortSignal }
 export interface Options {
   readonly key?: string;
   readonly expect?: Revision | readonly Revision[] | Readonly<Record<string, Readonly<Record<string, unknown>>>>;
@@ -150,7 +150,9 @@ export class Gate {
     for (const operation of Object.values(contract.operations ?? {})) {
       if (this.#homes.has(operation.id)) throw new Error(`two operations are called ${operation.id}`);
       this.#homes.set(operation.id, { operation, home });
-      if (operation.does === "write") for (const rule of operation.writes ?? []) {
+      if ("imports" in operation && operation.imports) {
+        if (operation.agent !== "never" || operation.inNotes) throw new TypeError("an import needs a person in the window");
+      } else if (operation.does === "write") for (const rule of operation.writes ?? []) {
         const rules = this.#rules.get(rule.in) ?? [];
         rules.push([operation, rule]);
         this.#rules.set(rule.in, rules);
@@ -283,6 +285,10 @@ export class Gate {
       if (!of || (!change.made && !this.sees(caller.by, of, change.id, disabling))) throw privateRead();
     }
     for (const [op, input] of invoked) need(op, input, invoked.has(undo) && op !== undo);
+    if (!special) for (const op of invoked.keys()) if (op.does === "write" && "imports" in op && op.imports) {
+      if (invoked.size !== 1 || changes.some(c => !c.old || !op.writes.some(rule => rule.in === c.in))) throw new Refusal("forbidden", "only the declared old records may be taken over");
+      return asks;
+    }
     for (const change of changes) {
       const of = this.#find(change.in)!;
       const rules = this.#rules.get(change.in) ?? [], direct = rules.filter(([op]) => invoked.has(op));
@@ -407,8 +413,9 @@ export class Gate {
     allow(this.may(caller, operation, input));
     if (options.press && !this.#presses.has(options.press)) throw new Refusal("person-only", "this click is not valid");
     const binding = options.press && this.#presses.get(options.press);
-    const pressed = !!options.press && typeof binding !== "string" && this.#presses.delete(options.press) &&
-      (!binding || (caller.via === "note" && !options.dry && options.plan === binding.note));
+    const pressed = options.press ? typeof binding !== "string" && this.#presses.delete(options.press) &&
+      (!binding || (caller.via === "note" && !options.dry && options.plan === binding.note)) :
+      !!caller.importing && operation.does === "write" && "imports" in operation && !!operation.imports;
     if (!pressed && (caller.via === "note" || (operation.agent === "never" && !("legacy" in operation) && !options.dry))) throw new Refusal("person-only", "a personal confirmation is required");
     if (operation === resolveConflict && !options.expect) throw new Refusal("unseen", "review the alternatives first");
     if (!this.#store.ready && (operation.does === "write" || options.key)) await this.#store.look();
@@ -619,7 +626,7 @@ export class Gate {
       const reach = doing as unknown as Reach<unknown, O, any>;
       let last = this.#host.clock.now();
       try {
-        const result = await this.#work.limit(60_000, signal, turn => this.#look(reach.run(input, Object.freeze({ ...this.#speak({ ...caller, signal: turn, hops: (caller.hops ?? 0) + 1 }), ...this.look(by, turn), key: options.key ?? this.#host.random(16) })), call, () => { last = this.#host.clock.now(); }), () => last);
+        const result = await this.#work.limit(60_000, signal, turn => this.#look(reach.run(input, Object.freeze({ ...this.#speak({ ...caller, importing: pressed && !!operation.imports, signal: turn, hops: (caller.hops ?? 0) + 1 }), ...this.look(by, turn), key: options.key ?? this.#host.random(16) })), call, () => { last = this.#host.clock.now(); }), () => last);
         out = freeze(operation.output.check(result, "out")) as O;
         await record(JSON.stringify({ out }));
       } catch (error) {

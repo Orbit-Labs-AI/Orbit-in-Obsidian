@@ -103,6 +103,7 @@ export class Tx {
     if (typeof id !== "string" || !id || id.length > 200) throw new Refusal("invalid", "an ID has 1 to 200 characters");
     const key = of.id + "/" + id, table = this.#store.table(of);
     let edit = this.#edits.get(key);
+    if (edit?.old) throw new Refusal("forbidden", "an old record must stand as it was");
     if (!edit) this.#edits.set(key, edit = { table, id, set: Object.create(null), original: Object.create(null), shown: table.get(id), force: new Set() });
     return edit;
   }
