@@ -31,7 +31,9 @@ test("a provider binds the device by default, and uses a named caller only for t
   const { world, device, orbit } = await start();
   await device.close();
   let who = "";
-  const bound = await world.finish(Orbit.open(device.host(), [drive(of, (context, caller) => {
+  const host = { ...device.host(), person: { id: orbit.person, name: "Ada Chen" } };
+  const bound = await world.finish(Orbit.open(host, [drive(of, (context, caller) => {
+    assert.equal(context.nameOf(context.me), host.person.name);
     const local = context.use(port);
     const scoped = context.use(port, caller);
     assert.notEqual(scoped.signal === local.signal, true);
@@ -41,6 +43,8 @@ test("a provider binds the device by default, and uses a named caller only for t
   })], { person: orbit.person, services: [offer(port, { for: ({ by, signal }) => ({ person: by.person, signal }) })] }));
   await world.finish(bound.part(of.id).start());
   assert.equal(who, orbit.person);
+  assert.equal(bound.me.nameOf(orbit.person), "Ada Chen");
+  assert.equal(bound.me.nameOf("other"), "other");
   await world.finish(bound.close());
 });
 
