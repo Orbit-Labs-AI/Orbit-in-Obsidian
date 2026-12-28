@@ -8,7 +8,7 @@ import {
   type StillText,
 } from "../../../shared/still.ts";
 import type { StillTheme } from "../../../shared/still-theme.ts";
-import { normalizeHex, ptToHalfPt } from "./sanitize.ts";
+import { ptToHalfPt } from "./sanitize.ts";
 
 function visualCharWidth(text: string): number {
   let w = 0;
@@ -50,28 +50,225 @@ function hasTallInlineRun(content: StillText): boolean {
   return false;
 }
 
-export function tableColumnCount(table: StillTableData): number {
-  let count = table.head.length;
-  for (const row of table.rows) {
-    let rowCols = 0;
-    for (const cell of row) {
-      rowCols += isStillCellObject(cell) && cell.colSpan && cell.colSpan > 1 ? Math.floor(cell.colSpan) : 1;
+type PlacedCell =
+  | {
+      readonly kind: "cell";
+      readonly colIdx: number;
+      readonly colSpan: number;
+      readonly rowSpan: number;
+      readonly content: StillText;
+      readonly align: StillAlign | undefined;
     }
-    if (rowCols > count) count = rowCols;
+  | {
+      readonly kind: "continue";
+      readonly colIdx: number;
+      readonly colSpan: number;
+    };
+
+type ActiveMerge = {
+  remaining: number;
+  readonly colSpan: number;
+};
+
+type GridPlan = {
+  readonly cols: number;
+  readonly headCells: readonly PlacedCell[];
+  readonly bodyRows: readonly (readonly PlacedCell[])[];
+  readonly warnings: readonly TableWarning[];
+};
+
+export type TableWarning = {
+  readonly code: "header-rowspan-ignored" | "table-cell-overflow";
+  readonly message: string;
+  readonly detail?: string;
+};
+
+function planTableGrid(table: StillTableData): GridPlan {
+  const warnings: TableWarning[] = [];
+
+  let headCols = 0;
+  for (const cell of table.head) {
+    const isObj = isStillCellObject(cell);
+    const span = isObj && cell.colSpan && cell.colSpan > 1 ? Math.floor(cell.colSpan) : 1;
+    if (isObj && cell.rowSpan && Math.floor(cell.rowSpan) > 1) {
+      warnings.push({
+        code: "header-rowspan-ignored",
+        message: "rowSpan on a table header cell is not supported in repeating headers and was treated as 1",
+        detail: cellPlain(cell),
+      });
+    }
+    headCols += span;
   }
-  return count;
+
+  const probeMerges = new Map<number, ActiveMerge>();
+  const isOccupied = (map: Map<number, ActiveMerge>, col: number): boolean => {
+    for (const [start, m] of map) {
+      if (col >= start && col < start + m.colSpan) return true;
+    }
+    return false;
+  };
+  const nextFreeAfter = (map: Map<number, ActiveMerge>, startCol: number): number => {
+    let c = startCol;
+    while (isOccupied(map, c)) c++;
+    return c;
+  };
+
+  let maxCols = headCols;
+  for (const row of table.rows) {
+    let colIdx = 0;
+    const rowMerges = new Map<number, ActiveMerge>();
+    for (const [k, v] of probeMerges) rowMerges.set(k, { remaining: v.remaining, colSpan: v.colSpan });
+
+    let maxInRow = 0;
+    for (const [k, v] of rowMerges) {
+      if (k + v.colSpan > maxInRow) maxInRow = k + v.colSpan;
+    }
+    for (const rawCell of row) {
+      colIdx = nextFreeAfter(rowMerges, colIdx);
+      const isObj = isStillCellObject(rawCell);
+      let span = isObj && rawCell.colSpan && rawCell.colSpan > 1 ? Math.floor(rawCell.colSpan) : 1;
+      const rowSpan = isObj && rawCell.rowSpan && rawCell.rowSpan > 1 ? Math.floor(rawCell.rowSpan) : 1;
+      for (let s = 1; s < span; s++) {
+        if (isOccupied(rowMerges, colIdx + s)) {
+          span = s;
+          break;
+        }
+      }
+      if (rowSpan > 1) {
+        rowMerges.set(colIdx, { remaining: rowSpan, colSpan: span });
+      }
+      colIdx += span;
+      if (colIdx > maxInRow) maxInRow = colIdx;
+    }
+    if (maxInRow > maxCols) maxCols = maxInRow;
+
+    probeMerges.clear();
+    for (const [k, v] of rowMerges) {
+      if (v.remaining > 1) {
+        probeMerges.set(k, { remaining: v.remaining - 1, colSpan: v.colSpan });
+      }
+    }
+  }
+
+  const cols = maxCols;
+  const headCells: PlacedCell[] = [];
+  if (table.head.length > 0 && cols > 0) {
+    let colIdx = 0;
+    for (const rawCell of table.head) {
+      const isObj = isStillCellObject(rawCell);
+      const requestedSpan = isObj && rawCell.colSpan && rawCell.colSpan > 1 ? Math.floor(rawCell.colSpan) : 1;
+      const span = Math.max(1, Math.min(cols - colIdx, requestedSpan));
+      headCells.push({
+        kind: "cell",
+        colIdx,
+        colSpan: span,
+        rowSpan: 1,
+        content: isObj ? rawCell.content : rawCell,
+        align: (isObj ? rawCell.align : undefined) ?? table.align[colIdx],
+      });
+      colIdx += span;
+    }
+    while (colIdx < cols) {
+      headCells.push({ kind: "cell", colIdx, colSpan: 1, rowSpan: 1, content: "", align: table.align[colIdx] });
+      colIdx++;
+    }
+  }
+
+  const bodyRows: PlacedCell[][] = [];
+  const activeMerges = new Map<number, ActiveMerge>();
+  for (let r = 0; r < table.rows.length; r++) {
+    const rawRow = table.rows[r]!;
+    const placed: PlacedCell[] = [];
+    const nextMerges = new Map<number, ActiveMerge>();
+    let colIdx = 0;
+    let srcIdx = 0;
+
+    while (colIdx < cols) {
+      const ongoing = activeMerges.get(colIdx);
+      if (ongoing) {
+        placed.push({ kind: "continue", colIdx, colSpan: ongoing.colSpan });
+        if (ongoing.remaining > 1) {
+          nextMerges.set(colIdx, { remaining: ongoing.remaining - 1, colSpan: ongoing.colSpan });
+        }
+        colIdx += ongoing.colSpan;
+        continue;
+      }
+
+      const rawCell = rawRow[srcIdx++];
+      if (rawCell === undefined) {
+        placed.push({ kind: "cell", colIdx, colSpan: 1, rowSpan: 1, content: "", align: table.align[colIdx] });
+        colIdx++;
+        continue;
+      }
+
+      const isObj = isStillCellObject(rawCell);
+      const requestedSpan = isObj && rawCell.colSpan && rawCell.colSpan > 1 ? Math.floor(rawCell.colSpan) : 1;
+      let maxAvail = cols - colIdx;
+      for (let s = 1; s < Math.min(requestedSpan, maxAvail); s++) {
+        if (isOccupied(activeMerges, colIdx + s)) {
+          maxAvail = s;
+          break;
+        }
+      }
+      const span = Math.max(1, Math.min(requestedSpan, maxAvail));
+      if (span < requestedSpan) {
+        warnings.push({
+          code: "table-cell-overflow",
+          message: "Table cell colSpan collided with a vertical merge and was narrowed to fit",
+          detail: cellPlain(rawCell),
+        });
+      }
+      const rowSpan = Math.max(1, isObj && rawCell.rowSpan ? Math.floor(rawCell.rowSpan) : 1);
+      if (rowSpan > 1) {
+        nextMerges.set(colIdx, { remaining: rowSpan - 1, colSpan: span });
+      }
+      placed.push({
+        kind: "cell",
+        colIdx,
+        colSpan: span,
+        rowSpan,
+        content: isObj ? rawCell.content : rawCell,
+        align: (isObj ? rawCell.align : undefined) ?? table.align[colIdx],
+      });
+      colIdx += span;
+    }
+
+    while (srcIdx < rawRow.length) {
+      const extra = rawRow[srcIdx++]!;
+      warnings.push({
+        code: "table-cell-overflow",
+        message: "Extra table cell could not fit in row grid",
+        detail: cellPlain(extra),
+      });
+    }
+
+    bodyRows.push(placed);
+    activeMerges.clear();
+    for (const [k, v] of nextMerges) activeMerges.set(k, v);
+  }
+
+  return { cols, headCells, bodyRows, warnings };
+}
+
+export function tableColumnCount(table: StillTableData): number {
+  return planTableGrid(table).cols;
 }
 
 export function estimateMinTableWidthTwip(table: StillTableData): number {
-  const cols = tableColumnCount(table);
-  if (cols === 0) return 0;
+  const plan = planTableGrid(table);
+  if (plan.cols === 0) return 0;
   let totalMin = 0;
-  for (let c = 0; c < cols; c++) {
-    const headLen = visualCharWidth(cellPlain(table.head[c]));
+  for (let c = 0; c < plan.cols; c++) {
     let sampleNumeric = true;
-    let maxRowLen = headLen;
-    for (const row of table.rows) {
-      const txt = cellPlain(row[c]);
+    let maxRowLen = 0;
+    const headCell = plan.headCells.find((p) => p.kind === "cell" && p.colIdx === c && p.colSpan === 1);
+    if (headCell && headCell.kind === "cell") {
+      maxRowLen = visualCharWidth(stillTextToPlain(headCell.content).trim());
+    }
+    for (const row of plan.bodyRows) {
+      const cell = row.find((p) => p.kind === "cell" && p.colIdx === c && p.colSpan === 1);
+      if (!cell || cell.kind !== "cell") continue;
+      const txt = stillTextToPlain(cell.content).trim();
       if (txt && !isNumericLike(txt)) sampleNumeric = false;
       const w = visualCharWidth(txt);
       if (w > maxRowLen) maxRowLen = w;
@@ -103,6 +300,7 @@ export function computeTableColumnWidths(
   availableWidthTwip: number,
   fontPt = 9.5,
   cellPadH = 120,
+  existingPlan?: GridPlan,
 ): number[] {
   if (cols <= 0) return [];
   if (table.widths && table.widths.length >= cols) {
@@ -115,13 +313,15 @@ export function computeTableColumnWidths(
     }
   }
 
+  const plan = existingPlan ?? planTableGrid(table);
   const halfEmTwip = Math.round(fontPt * 11.2);
   const padTotal = cellPadH * 2 + 120;
   const minWidths: number[] = [];
   const extraWeights: number[] = [];
 
   for (let c = 0; c < cols; c++) {
-    const headText = cellPlain(table.head[c]);
+    const headSingle = plan.headCells.find((p) => p.kind === "cell" && p.colIdx === c && p.colSpan === 1);
+    const headText = headSingle && headSingle.kind === "cell" ? stillTextToPlain(headSingle.content).trim() : "";
     const headW = visualCharWidth(headText);
     const headTok = longestTokenWidth(headText);
     const rowLens: number[] = [];
@@ -129,8 +329,11 @@ export function computeTableColumnWidths(
     let maxTok = headTok;
     let numericCount = 0;
     let nonEmptyCount = 0;
-    for (const row of table.rows) {
-      const txt = cellPlain(row[c]);
+
+    for (const row of plan.bodyRows) {
+      const cell = row.find((p) => p.kind === "cell" && p.colIdx === c && p.colSpan === 1);
+      if (!cell || cell.kind !== "cell") continue;
+      const txt = stillTextToPlain(cell.content).trim();
       const w = visualCharWidth(txt);
       if (txt) {
         nonEmptyCount++;
@@ -141,6 +344,18 @@ export function computeTableColumnWidths(
       if (w > maxShortCell) maxShortCell = w;
       rowLens.push(w);
     }
+
+    if (nonEmptyCount === 0 && headW === 0) {
+      for (const row of plan.bodyRows) {
+        const spanCell = row.find((p) => p.kind === "cell" && p.colIdx <= c && c < p.colIdx + p.colSpan && p.colSpan > 1);
+        if (spanCell && spanCell.kind === "cell") {
+          const share = Math.ceil(visualCharWidth(stillTextToPlain(spanCell.content).trim()) / spanCell.colSpan);
+          rowLens.push(share);
+          if (share > maxShortCell) maxShortCell = share;
+        }
+      }
+    }
+
     rowLens.sort((a, b) => a - b);
     const p85 = rowLens.length > 0 ? rowLens[Math.min(rowLens.length - 1, Math.floor(rowLens.length * 0.85))]! : 0;
     const maxLen = rowLens.length > 0 ? rowLens[rowLens.length - 1]! : 0;
@@ -176,7 +391,7 @@ export function computeTableColumnWidths(
 
 function adjustWidthsToExactSum(widths: number[], target: number) {
   let sum = widths.reduce((a, b) => a + b, 0);
-  let diff = target - sum;
+  const diff = target - sum;
   if (diff === 0 || widths.length === 0) return;
   let widestIdx = 0;
   for (let i = 1; i < widths.length; i++) {
@@ -202,12 +417,13 @@ function toDocxAlign(docx: typeof DocxModule, align: StillAlign | undefined): (t
 
 export type BuildRunsFn = (
   text: StillText,
-  overrides?: { readonly sizeHalfPt?: number; readonly bold?: boolean },
+  overrides?: { readonly sizeHalfPt?: number; readonly mathSizeHalfPt?: number; readonly bold?: boolean },
 ) => DocxModule.ParagraphChild[];
 
 export type BuiltTableResult = {
   readonly elements: DocxModule.FileChild[];
   readonly scaled: boolean;
+  readonly warnings: readonly TableWarning[];
 };
 
 export function buildTable(
@@ -216,141 +432,102 @@ export function buildTable(
   theme: StillTheme,
   availableWidthTwip: number,
   buildRuns: BuildRunsFn,
-  keepAllWithNext?: boolean,
+  options?: {
+    readonly keepAllWithNext?: boolean;
+    readonly bookmarkId?: string;
+    readonly pageBreakBefore?: boolean;
+    readonly captionSizeHalfPt?: number;
+  },
 ): BuiltTableResult {
-  const cols = tableColumnCount(table);
-  if (cols === 0) {
-    return { elements: [], scaled: false };
+  const plan = planTableGrid(table);
+  if (plan.cols === 0) {
+    return { elements: [], scaled: false, warnings: plan.warnings };
   }
 
   const minEstimated = estimateMinTableWidthTwip(table);
   const compressedRatio = minEstimated > availableWidthTwip ? availableWidthTwip / minEstimated : 1;
   const scaled = compressedRatio < 0.92;
   const fontPt = scaled ? Math.max(7.5, Number((theme.sizes.tablePt * Math.max(0.76, compressedRatio)).toFixed(1))) : theme.sizes.tablePt;
-  const fontHalfPt = scaled ? ptToHalfPt(fontPt) : undefined;
+  const cellMathSizeHalfPt = ptToHalfPt(fontPt);
+  const explicitTextSizeHalfPt = scaled ? cellMathSizeHalfPt : undefined;
   const cellPadH = scaled ? 60 : 120;
   const cellPadV = scaled ? 60 : 90;
-  const colWidths = computeTableColumnWidths(table, cols, availableWidthTwip, fontPt, cellPadH);
+  const colWidths = computeTableColumnWidths(table, plan.cols, availableWidthTwip, fontPt, cellPadH, plan);
 
-  const textCol = normalizeHex(theme.colors.text, "1F2328");
-  const borderCol = normalizeHex(theme.colors.border, "CBD5E1");
-  const headerBg = normalizeHex(theme.colors.tableHeaderBg, "F1F5F9");
-  const stripeBg = normalizeHex(theme.colors.tableStripeBg, "F8FAFC");
-
-  const noneBorder = { style: docx.BorderStyle.NONE, size: 0, color: "auto" } as const;
   const styleKind = theme.tableStyle;
-
-  const tableBorders =
+  const tableStyleId =
     styleKind === "three-line"
-      ? {
-          top: { style: docx.BorderStyle.SINGLE, size: 12, color: textCol },
-          bottom: { style: docx.BorderStyle.SINGLE, size: 12, color: textCol },
-          left: noneBorder,
-          right: noneBorder,
-          insideHorizontal: noneBorder,
-          insideVertical: noneBorder,
-        }
+      ? "OrbitTableThreeLine"
       : styleKind === "minimal"
-        ? {
-            top: { style: docx.BorderStyle.SINGLE, size: 8, color: borderCol },
-            bottom: { style: docx.BorderStyle.SINGLE, size: 8, color: borderCol },
-            left: noneBorder,
-            right: noneBorder,
-            insideHorizontal: { style: docx.BorderStyle.SINGLE, size: 4, color: borderCol },
-            insideVertical: noneBorder,
-          }
-        : {
-            top: { style: docx.BorderStyle.SINGLE, size: 6, color: borderCol },
-            bottom: { style: docx.BorderStyle.SINGLE, size: 6, color: borderCol },
-            left: { style: docx.BorderStyle.SINGLE, size: 6, color: borderCol },
-            right: { style: docx.BorderStyle.SINGLE, size: 6, color: borderCol },
-            insideHorizontal: { style: docx.BorderStyle.SINGLE, size: 4, color: borderCol },
-            insideVertical: { style: docx.BorderStyle.SINGLE, size: 4, color: borderCol },
-          };
+        ? "OrbitTableMinimal"
+        : "OrbitTableGrid";
 
   const rows: DocxModule.TableRow[] = [];
+  let bookmarkPending = options?.bookmarkId;
+  let breakPending = Boolean(options?.pageBreakBefore && !table.caption);
 
-  if (table.head.length > 0) {
+  const spanWidth = (colIdx: number, colSpan: number): number => {
+    let w = 0;
+    for (let s = 0; s < colSpan; s++) w += colWidths[colIdx + s] ?? 720;
+    return w;
+  };
+
+  if (plan.headCells.length > 0) {
     const headerCells: DocxModule.TableCell[] = [];
-    let colIdx = 0;
-    for (let i = 0; i < table.head.length && colIdx < cols; i++) {
-      const rawCell = table.head[i]!;
-      const isObj = isStillCellObject(rawCell);
-      const span = Math.max(1, Math.min(cols - colIdx, isObj && rawCell.colSpan ? Math.floor(rawCell.colSpan) : 1));
-      const content = isObj ? rawCell.content : rawCell;
-      const align = (isObj ? rawCell.align : undefined) ?? table.align[colIdx];
-      let width = 0;
-      for (let s = 0; s < span; s++) width += colWidths[colIdx + s] ?? 720;
-
-      const cellBorders =
-        styleKind === "three-line"
-          ? {
-              top: { style: docx.BorderStyle.SINGLE, size: 12, color: textCol },
-              bottom: { style: docx.BorderStyle.SINGLE, size: 6, color: textCol },
-              left: noneBorder,
-              right: noneBorder,
-            }
-          : undefined;
+    for (const cell of plan.headCells) {
+      if (cell.kind !== "cell") continue;
+      const runs = buildRuns(cell.content, {
+        ...(explicitTextSizeHalfPt !== undefined ? { sizeHalfPt: explicitTextSizeHalfPt } : {}),
+        mathSizeHalfPt: cellMathSizeHalfPt,
+      });
+      const children: DocxModule.ParagraphChild[] =
+        bookmarkPending && !table.caption
+          ? [new docx.Bookmark({ id: bookmarkPending, children: runs })]
+          : runs;
+      if (!table.caption) bookmarkPending = undefined;
+      const paraBreak = breakPending;
+      breakPending = false;
 
       headerCells.push(
         new docx.TableCell({
-          ...(span > 1 ? { columnSpan: span } : {}),
-          width: { size: width, type: docx.WidthType.DXA },
+          ...(cell.colSpan > 1 ? { columnSpan: cell.colSpan } : {}),
+          width: { size: spanWidth(cell.colIdx, cell.colSpan), type: docx.WidthType.DXA },
           verticalAlign: docx.VerticalAlign.CENTER,
-          ...(cellBorders ? { borders: cellBorders } : {}),
-          ...(styleKind === "grid"
-            ? { shading: { type: docx.ShadingType.CLEAR, fill: headerBg } }
-            : {}),
-          margins: { top: cellPadV, bottom: cellPadV, left: cellPadH, right: cellPadH },
+          ...(scaled ? { margins: { top: cellPadV, bottom: cellPadV, left: cellPadH, right: cellPadH } } : {}),
           children: [
             new docx.Paragraph({
               style: "TableHeader",
-              alignment: toDocxAlign(docx, align),
-              ...(hasTallInlineRun(content) ? { spacing: { before: 20, after: 20, line: 276, lineRule: docx.LineRuleType.AUTO } } : {}),
-              children: buildRuns(content, fontHalfPt ? { sizeHalfPt: fontHalfPt } : undefined),
+              alignment: toDocxAlign(docx, cell.align),
+              ...(paraBreak ? { pageBreakBefore: true } : {}),
+              ...(hasTallInlineRun(cell.content) ? { spacing: { before: 20, after: 20, line: 276, lineRule: docx.LineRuleType.AUTO } } : {}),
+              children,
             }),
           ],
         }),
       );
-      colIdx += span;
-    }
-    while (colIdx < cols) {
-      headerCells.push(
-        new docx.TableCell({
-          width: { size: colWidths[colIdx] ?? 720, type: docx.WidthType.DXA },
-          verticalAlign: docx.VerticalAlign.CENTER,
-          margins: { top: cellPadV, bottom: cellPadV, left: cellPadH, right: cellPadH },
-          children: [new docx.Paragraph({ style: "TableHeader", children: [] })],
-        }),
-      );
-      colIdx++;
     }
     rows.push(new docx.TableRow({ tableHeader: true, cantSplit: true, children: headerCells }));
   }
 
-  const activeRowSpans: number[] = Array(cols).fill(0);
-  for (let r = 0; r < table.rows.length; r++) {
-    const rawRow = table.rows[r]!;
+  for (let r = 0; r < plan.bodyRows.length; r++) {
+    const rowCells = plan.bodyRows[r]!;
     const rowLevel = Math.max(0, Math.min(6, Math.floor(table.levels?.[r] ?? 0)));
-    const isStriped = styleKind === "grid" && r % 2 === 1;
-    const isLastRow = r === table.rows.length - 1;
+    const isLastRow = r === plan.bodyRows.length - 1;
     const keepRowWithNext =
       !isLastRow &&
-      (Boolean(keepAllWithNext) ||
-        (table.rows.length >= 2 && (r === 0 || r === table.rows.length - 2)));
+      (Boolean(options?.keepAllWithNext) ||
+        (plan.bodyRows.length >= 2 && (r === 0 || r === plan.bodyRows.length - 2)));
     const cells: DocxModule.TableCell[] = [];
-    let colIdx = 0;
-    let srcIdx = 0;
 
-    while (colIdx < cols) {
-      if (activeRowSpans[colIdx]! > 0) {
-        activeRowSpans[colIdx] = activeRowSpans[colIdx]! - 1;
+    for (const cell of rowCells) {
+      const width = spanWidth(cell.colIdx, cell.colSpan);
+      if (cell.kind === "continue") {
         cells.push(
           new docx.TableCell({
-            width: { size: colWidths[colIdx] ?? 720, type: docx.WidthType.DXA },
+            ...(cell.colSpan > 1 ? { columnSpan: cell.colSpan } : {}),
+            width: { size: width, type: docx.WidthType.DXA },
             verticalMerge: docx.VerticalMergeType.CONTINUE,
-            ...(isStriped ? { shading: { type: docx.ShadingType.CLEAR, fill: stripeBg } } : {}),
-            margins: { top: cellPadV, bottom: cellPadV, left: cellPadH, right: cellPadH },
+            ...(scaled ? { margins: { top: cellPadV, bottom: cellPadV, left: cellPadH, right: cellPadH } } : {}),
             children: [
               new docx.Paragraph({
                 style: "TableCell",
@@ -360,57 +537,42 @@ export function buildTable(
             ],
           }),
         );
-        colIdx++;
         continue;
       }
 
-      const rawCell = rawRow[srcIdx++];
-      const isObj = rawCell !== undefined && isStillCellObject(rawCell);
-      const span = Math.max(1, Math.min(cols - colIdx, isObj && rawCell.colSpan ? Math.floor(rawCell.colSpan) : 1));
-      const rowSpan = Math.max(1, isObj && rawCell.rowSpan ? Math.floor(rawCell.rowSpan) : 1);
-      if (rowSpan > 1) {
-        for (let s = 0; s < span; s++) {
-          activeRowSpans[colIdx + s] = rowSpan - 1;
-        }
-      }
-      const content: StillText = rawCell === undefined ? "" : isObj ? rawCell.content : rawCell;
-      const align = (isObj ? rawCell.align : undefined) ?? table.align[colIdx];
-      let width = 0;
-      for (let s = 0; s < span; s++) width += colWidths[colIdx + s] ?? 720;
-
-      const indentLeft = colIdx === 0 && rowLevel > 0 ? rowLevel * 220 : undefined;
-      const cellBorders =
-        styleKind === "three-line" && isLastRow
-          ? {
-              top: noneBorder,
-              bottom: { style: docx.BorderStyle.SINGLE, size: 12, color: textCol },
-              left: noneBorder,
-              right: noneBorder,
-            }
-          : undefined;
+      const indentLeft = cell.colIdx === 0 && rowLevel > 0 ? rowLevel * 220 : undefined;
+      const runs = buildRuns(cell.content, {
+        ...(explicitTextSizeHalfPt !== undefined ? { sizeHalfPt: explicitTextSizeHalfPt } : {}),
+        mathSizeHalfPt: cellMathSizeHalfPt,
+      });
+      const children: DocxModule.ParagraphChild[] =
+        bookmarkPending && !table.caption
+          ? [new docx.Bookmark({ id: bookmarkPending, children: runs })]
+          : runs;
+      if (!table.caption) bookmarkPending = undefined;
+      const paraBreak = breakPending;
+      breakPending = false;
 
       cells.push(
         new docx.TableCell({
-          ...(span > 1 ? { columnSpan: span } : {}),
-          ...(rowSpan > 1 ? { verticalMerge: docx.VerticalMergeType.RESTART } : {}),
+          ...(cell.colSpan > 1 ? { columnSpan: cell.colSpan } : {}),
+          ...(cell.rowSpan > 1 ? { verticalMerge: docx.VerticalMergeType.RESTART } : {}),
           width: { size: width, type: docx.WidthType.DXA },
           verticalAlign: docx.VerticalAlign.CENTER,
-          ...(cellBorders ? { borders: cellBorders } : {}),
-          ...(isStriped ? { shading: { type: docx.ShadingType.CLEAR, fill: stripeBg } } : {}),
-          margins: { top: cellPadV, bottom: cellPadV, left: cellPadH, right: cellPadH },
+          ...(scaled ? { margins: { top: cellPadV, bottom: cellPadV, left: cellPadH, right: cellPadH } } : {}),
           children: [
             new docx.Paragraph({
               style: "TableCell",
-              alignment: toDocxAlign(docx, align),
+              alignment: toDocxAlign(docx, cell.align),
               ...(indentLeft ? { indent: { left: indentLeft } } : {}),
+              ...(paraBreak ? { pageBreakBefore: true } : {}),
               ...(keepRowWithNext ? { keepNext: true } : {}),
-              ...(hasTallInlineRun(content) ? { spacing: { before: 20, after: 20, line: 276, lineRule: docx.LineRuleType.AUTO } } : {}),
-              children: buildRuns(content, fontHalfPt ? { sizeHalfPt: fontHalfPt } : undefined),
+              ...(hasTallInlineRun(cell.content) ? { spacing: { before: 20, after: 20, line: 276, lineRule: docx.LineRuleType.AUTO } } : {}),
+              children,
             }),
           ],
         }),
       );
-      colIdx += span;
     }
 
     rows.push(new docx.TableRow({ cantSplit: true, children: cells }));
@@ -418,30 +580,40 @@ export function buildTable(
 
   const elements: DocxModule.FileChild[] = [];
   if (table.caption) {
+    const captionRuns = buildRuns(table.caption, options?.captionSizeHalfPt !== undefined ? { mathSizeHalfPt: options.captionSizeHalfPt } : undefined);
+    const captionChildren: DocxModule.ParagraphChild[] = bookmarkPending
+      ? [new docx.Bookmark({ id: bookmarkPending, children: captionRuns })]
+      : captionRuns;
     elements.push(
       new docx.Paragraph({
         style: "Caption",
         keepNext: true,
-        children: buildRuns(table.caption),
+        ...(options?.pageBreakBefore ? { pageBreakBefore: true } : {}),
+        children: captionChildren,
       }),
     );
   }
   elements.push(
     new docx.Table({
+      style: tableStyleId,
+      tableLook: {
+        firstRow: plan.headCells.length > 0,
+        lastRow: true,
+        noHBand: styleKind !== "grid",
+        noVBand: true,
+      },
       width: { size: availableWidthTwip, type: docx.WidthType.DXA },
       columnWidths: colWidths,
       layout: docx.TableLayoutType.FIXED,
       alignment: docx.AlignmentType.CENTER,
-      borders: tableBorders,
       rows,
     }),
   );
   elements.push(
     new docx.Paragraph({
-      style: "BodyNoIndent",
-      spacing: { before: 0, after: 80 },
+      style: "SpacerAfterTable",
       children: [],
     }),
   );
-  return { elements, scaled };
+  return { elements, scaled, warnings: plan.warnings };
 }

@@ -22,10 +22,11 @@ export function textHeightTwip(theme: StillTheme, orientationOverride?: "portrai
   return Math.max(2880, mmToTwip(contentMm));
 }
 
-export function buildStylesXml(theme: StillTheme): string {
-  const cjk = isCjkLanguage(theme.language);
-  const bodyLang = cjk ? "en-US" : theme.language;
-  const eastAsiaLang = cjk ? theme.language : "zh-CN";
+export function buildStylesXml(theme: StillTheme, languageOverride?: string): string {
+  const effectiveLang = (languageOverride ?? theme.language).trim() || "en-US";
+  const cjk = isCjkLanguage(effectiveLang);
+  const bodyLang = cjk ? "en-US" : effectiveLang;
+  const eastAsiaLang = cjk ? effectiveLang : "zh-CN";
 
   const latinBody = theme.fonts.latin.primary;
   const eastBody = theme.fonts.eastAsia.primary;
@@ -41,6 +42,7 @@ export function buildStylesXml(theme: StillTheme): string {
   const monoFont = theme.fonts.mono.primary;
   const quoteEast = cjk ? "Kaiti SC" : eastBody;
   const tableExactLine = Math.max(220, Math.round(theme.sizes.tablePt * 20 * 1.42));
+  const coverTitleLine = Math.max(360, Math.round(theme.sizes.coverTitlePt * 20 * 1.24));
 
   const textCol = normalizeHex(theme.colors.text, "1F2328");
   const mutedCol = normalizeHex(theme.colors.muted, "59636E");
@@ -48,10 +50,14 @@ export function buildStylesXml(theme: StillTheme): string {
   const accentCol = normalizeHex(theme.colors.accent, "1D4ED8");
   const linkCol = normalizeHex(theme.colors.link, "1D4ED8");
   const borderCol = normalizeHex(theme.colors.border, "CBD5E1");
+  const subtleBg = normalizeHex(theme.colors.subtleBg, "F8FAFC");
   const codeBg = normalizeHex(theme.colors.codeBg, "F4F6F8");
   const codeText = normalizeHex(theme.colors.codeText, "1F2328");
+  const tableHeaderBg = normalizeHex(theme.colors.tableHeaderBg, "F1F5F9");
+  const tableStripeBg = normalizeHex(theme.colors.tableStripeBg, "F8FAFC");
 
   const lineVal = Math.round(theme.spacing.lineHeight * 240);
+  const listLineVal = Math.round(theme.spacing.lineHeight * 212);
   const pBefore = ptToTwip(theme.spacing.paragraphBeforePt);
   const pAfter = ptToTwip(theme.spacing.paragraphAfterPt);
   const bodyHalfPt = ptToHalfPt(theme.sizes.bodyPt);
@@ -117,12 +123,12 @@ export function buildStylesXml(theme: StillTheme): string {
     .join("\n");
 
   const tocRightTab = textWidthTwip(theme);
-  const tocStyles = [1, 2, 3]
+  const tocStyles = [1, 2, 3, 4, 5, 6]
     .map((lvl) => {
-      const left = (lvl - 1) * 320;
+      const left = (lvl - 1) * 280;
       const bold = lvl === 1 ? "<w:b/><w:bCs/>" : "";
-      const before = lvl === 1 ? 80 : 30;
-      const sz = ptToHalfPt(lvl === 1 ? theme.sizes.bodyPt : theme.sizes.bodyPt - 0.5);
+      const before = lvl === 1 ? 80 : 28;
+      const sz = ptToHalfPt(lvl === 1 ? theme.sizes.bodyPt : Math.max(8.5, theme.sizes.bodyPt - 0.5));
       return `<w:style w:type="paragraph" w:styleId="TOC${lvl}">
   <w:name w:val="toc ${lvl}"/>
   <w:basedOn w:val="Normal"/>
@@ -156,6 +162,7 @@ export function buildStylesXml(theme: StillTheme): string {
       <w:sz w:val="${bodyHalfPt}"/>
       <w:szCs w:val="${bodyHalfPt}"/>
       <w:lang w:val="${escapeXml(bodyLang)}" w:eastAsia="${escapeXml(eastAsiaLang)}"/>
+      <w14:numForm w14:val="lining"/>
     </w:rPr>
   </w:rPrDefault>
   <w:pPrDefault>
@@ -187,6 +194,7 @@ export function buildStylesXml(theme: StillTheme): string {
     <w:sz w:val="${bodyHalfPt}"/>
     <w:szCs w:val="${bodyHalfPt}"/>
     <w:lang w:val="${escapeXml(bodyLang)}" w:eastAsia="${escapeXml(eastAsiaLang)}"/>
+    <w14:numForm w14:val="lining"/>
   </w:rPr>
 </w:style>
 
@@ -213,6 +221,227 @@ export function buildStylesXml(theme: StillTheme): string {
   </w:tblPr>
 </w:style>
 
+<w:style w:type="table" w:styleId="OrbitTableThreeLine">
+  <w:name w:val="Orbit Three-Line Table"/>
+  <w:basedOn w:val="TableNormal"/>
+  <w:uiPriority w:val="40"/>
+  <w:tblPr>
+    <w:tblBorders>
+      <w:top w:val="single" w:sz="12" w:space="0" w:color="${textCol}"/>
+      <w:left w:val="none" w:sz="0" w:space="0" w:color="auto"/>
+      <w:bottom w:val="single" w:sz="12" w:space="0" w:color="${textCol}"/>
+      <w:right w:val="none" w:sz="0" w:space="0" w:color="auto"/>
+      <w:insideH w:val="none" w:sz="0" w:space="0" w:color="auto"/>
+      <w:insideV w:val="none" w:sz="0" w:space="0" w:color="auto"/>
+    </w:tblBorders>
+    <w:tblCellMar>
+      <w:top w:w="90" w:type="dxa"/>
+      <w:left w:w="120" w:type="dxa"/>
+      <w:bottom w:w="90" w:type="dxa"/>
+      <w:right w:w="120" w:type="dxa"/>
+    </w:tblCellMar>
+  </w:tblPr>
+  <w:tblStylePr w:type="firstRow">
+    <w:rPr>
+      <w:b/>
+      <w:bCs/>
+    </w:rPr>
+    <w:tcPr>
+      <w:tcBorders>
+        <w:top w:val="single" w:sz="12" w:space="0" w:color="${textCol}"/>
+        <w:bottom w:val="single" w:sz="6" w:space="0" w:color="${textCol}"/>
+      </w:tcBorders>
+    </w:tcPr>
+  </w:tblStylePr>
+  <w:tblStylePr w:type="lastRow">
+    <w:tcPr>
+      <w:tcBorders>
+        <w:bottom w:val="single" w:sz="12" w:space="0" w:color="${textCol}"/>
+      </w:tcBorders>
+    </w:tcPr>
+  </w:tblStylePr>
+</w:style>
+
+<w:style w:type="table" w:styleId="OrbitTableGrid">
+  <w:name w:val="Orbit Grid Table"/>
+  <w:basedOn w:val="TableNormal"/>
+  <w:uiPriority w:val="41"/>
+  <w:tblPr>
+    <w:tblStyleRowBandSize w:val="1"/>
+    <w:tblBorders>
+      <w:top w:val="single" w:sz="6" w:space="0" w:color="${borderCol}"/>
+      <w:left w:val="single" w:sz="6" w:space="0" w:color="${borderCol}"/>
+      <w:bottom w:val="single" w:sz="6" w:space="0" w:color="${borderCol}"/>
+      <w:right w:val="single" w:sz="6" w:space="0" w:color="${borderCol}"/>
+      <w:insideH w:val="single" w:sz="4" w:space="0" w:color="${borderCol}"/>
+      <w:insideV w:val="single" w:sz="4" w:space="0" w:color="${borderCol}"/>
+    </w:tblBorders>
+    <w:tblCellMar>
+      <w:top w:w="90" w:type="dxa"/>
+      <w:left w:w="120" w:type="dxa"/>
+      <w:bottom w:w="90" w:type="dxa"/>
+      <w:right w:w="120" w:type="dxa"/>
+    </w:tblCellMar>
+  </w:tblPr>
+  <w:tblStylePr w:type="firstRow">
+    <w:rPr>
+      <w:b/>
+      <w:bCs/>
+    </w:rPr>
+    <w:tcPr>
+      <w:shd w:val="clear" w:color="auto" w:fill="${tableHeaderBg}"/>
+    </w:tcPr>
+  </w:tblStylePr>
+  <w:tblStylePr w:type="band2Horz">
+    <w:tcPr>
+      <w:shd w:val="clear" w:color="auto" w:fill="${tableStripeBg}"/>
+    </w:tcPr>
+  </w:tblStylePr>
+</w:style>
+
+<w:style w:type="table" w:styleId="OrbitTableMinimal">
+  <w:name w:val="Orbit Minimal Table"/>
+  <w:basedOn w:val="TableNormal"/>
+  <w:uiPriority w:val="42"/>
+  <w:tblPr>
+    <w:tblBorders>
+      <w:top w:val="single" w:sz="8" w:space="0" w:color="${borderCol}"/>
+      <w:left w:val="none" w:sz="0" w:space="0" w:color="auto"/>
+      <w:bottom w:val="single" w:sz="8" w:space="0" w:color="${borderCol}"/>
+      <w:right w:val="none" w:sz="0" w:space="0" w:color="auto"/>
+      <w:insideH w:val="single" w:sz="4" w:space="0" w:color="${borderCol}"/>
+      <w:insideV w:val="none" w:sz="0" w:space="0" w:color="auto"/>
+    </w:tblBorders>
+    <w:tblCellMar>
+      <w:top w:w="90" w:type="dxa"/>
+      <w:left w:w="120" w:type="dxa"/>
+      <w:bottom w:w="90" w:type="dxa"/>
+      <w:right w:w="120" w:type="dxa"/>
+    </w:tblCellMar>
+  </w:tblPr>
+  <w:tblStylePr w:type="firstRow">
+    <w:rPr>
+      <w:b/>
+      <w:bCs/>
+    </w:rPr>
+  </w:tblStylePr>
+</w:style>
+
+<w:style w:type="table" w:styleId="OrbitCodeBox">
+  <w:name w:val="Orbit Code Box"/>
+  <w:basedOn w:val="TableNormal"/>
+  <w:uiPriority w:val="43"/>
+  <w:tblPr>
+    <w:tblBorders>
+      <w:top w:val="single" w:sz="4" w:space="0" w:color="${borderCol}"/>
+      <w:left w:val="single" w:sz="12" w:space="0" w:color="${accentCol}"/>
+      <w:bottom w:val="single" w:sz="4" w:space="0" w:color="${borderCol}"/>
+      <w:right w:val="single" w:sz="4" w:space="0" w:color="${borderCol}"/>
+      <w:insideH w:val="single" w:sz="4" w:space="0" w:color="${borderCol}"/>
+      <w:insideV w:val="none" w:sz="0" w:space="0" w:color="auto"/>
+    </w:tblBorders>
+    <w:shd w:val="clear" w:color="auto" w:fill="${codeBg}"/>
+    <w:tblCellMar>
+      <w:top w:w="100" w:type="dxa"/>
+      <w:left w:w="160" w:type="dxa"/>
+      <w:bottom w:w="100" w:type="dxa"/>
+      <w:right w:w="160" w:type="dxa"/>
+    </w:tblCellMar>
+  </w:tblPr>
+</w:style>
+
+<w:style w:type="table" w:styleId="OrbitCallout">
+  <w:name w:val="Orbit Callout"/>
+  <w:basedOn w:val="TableNormal"/>
+  <w:uiPriority w:val="44"/>
+  <w:tblPr>
+    <w:tblBorders>
+      <w:top w:val="none" w:sz="0" w:space="0" w:color="auto"/>
+      <w:left w:val="single" w:sz="24" w:space="0" w:color="${accentCol}"/>
+      <w:bottom w:val="none" w:sz="0" w:space="0" w:color="auto"/>
+      <w:right w:val="none" w:sz="0" w:space="0" w:color="auto"/>
+      <w:insideH w:val="none" w:sz="0" w:space="0" w:color="auto"/>
+      <w:insideV w:val="none" w:sz="0" w:space="0" w:color="auto"/>
+    </w:tblBorders>
+    <w:shd w:val="clear" w:color="auto" w:fill="${subtleBg}"/>
+    <w:tblCellMar>
+      <w:top w:w="100" w:type="dxa"/>
+      <w:left w:w="180" w:type="dxa"/>
+      <w:bottom w:w="100" w:type="dxa"/>
+      <w:right w:w="160" w:type="dxa"/>
+    </w:tblCellMar>
+  </w:tblPr>
+</w:style>
+
+<w:style w:type="table" w:styleId="OrbitQuote">
+  <w:name w:val="Orbit Quote"/>
+  <w:basedOn w:val="TableNormal"/>
+  <w:uiPriority w:val="45"/>
+  <w:tblPr>
+    <w:tblBorders>
+      <w:top w:val="none" w:sz="0" w:space="0" w:color="auto"/>
+      <w:left w:val="single" w:sz="18" w:space="0" w:color="${accentCol}"/>
+      <w:bottom w:val="none" w:sz="0" w:space="0" w:color="auto"/>
+      <w:right w:val="none" w:sz="0" w:space="0" w:color="auto"/>
+      <w:insideH w:val="none" w:sz="0" w:space="0" w:color="auto"/>
+      <w:insideV w:val="none" w:sz="0" w:space="0" w:color="auto"/>
+    </w:tblBorders>
+    <w:shd w:val="clear" w:color="auto" w:fill="${subtleBg}"/>
+    <w:tblCellMar>
+      <w:top w:w="80" w:type="dxa"/>
+      <w:left w:w="180" w:type="dxa"/>
+      <w:bottom w:w="80" w:type="dxa"/>
+      <w:right w:w="160" w:type="dxa"/>
+    </w:tblCellMar>
+  </w:tblPr>
+</w:style>
+
+<w:style w:type="table" w:styleId="OrbitNumbers">
+  <w:name w:val="Orbit Numbers"/>
+  <w:basedOn w:val="TableNormal"/>
+  <w:uiPriority w:val="46"/>
+  <w:tblPr>
+    <w:tblBorders>
+      <w:top w:val="single" w:sz="12" w:space="0" w:color="${accentCol}"/>
+      <w:left w:val="single" w:sz="4" w:space="0" w:color="${borderCol}"/>
+      <w:bottom w:val="single" w:sz="4" w:space="0" w:color="${borderCol}"/>
+      <w:right w:val="single" w:sz="4" w:space="0" w:color="${borderCol}"/>
+      <w:insideH w:val="single" w:sz="4" w:space="0" w:color="${borderCol}"/>
+      <w:insideV w:val="single" w:sz="4" w:space="0" w:color="${borderCol}"/>
+    </w:tblBorders>
+    <w:shd w:val="clear" w:color="auto" w:fill="${subtleBg}"/>
+    <w:tblCellMar>
+      <w:top w:w="100" w:type="dxa"/>
+      <w:left w:w="100" w:type="dxa"/>
+      <w:bottom w:w="100" w:type="dxa"/>
+      <w:right w:w="100" w:type="dxa"/>
+    </w:tblCellMar>
+  </w:tblPr>
+</w:style>
+
+<w:style w:type="table" w:styleId="OrbitEquationTable">
+  <w:name w:val="Orbit Equation Layout"/>
+  <w:basedOn w:val="TableNormal"/>
+  <w:uiPriority w:val="99"/>
+  <w:semiHidden/>
+  <w:tblPr>
+    <w:tblBorders>
+      <w:top w:val="none" w:sz="0" w:space="0" w:color="auto"/>
+      <w:left w:val="none" w:sz="0" w:space="0" w:color="auto"/>
+      <w:bottom w:val="none" w:sz="0" w:space="0" w:color="auto"/>
+      <w:right w:val="none" w:sz="0" w:space="0" w:color="auto"/>
+      <w:insideH w:val="none" w:sz="0" w:space="0" w:color="auto"/>
+      <w:insideV w:val="none" w:sz="0" w:space="0" w:color="auto"/>
+    </w:tblBorders>
+    <w:tblCellMar>
+      <w:top w:w="40" w:type="dxa"/>
+      <w:left w:w="40" w:type="dxa"/>
+      <w:bottom w:w="40" w:type="dxa"/>
+      <w:right w:w="40" w:type="dxa"/>
+    </w:tblCellMar>
+  </w:tblPr>
+</w:style>
+
 <w:style w:type="paragraph" w:styleId="BodyNoIndent">
   <w:name w:val="Body No Indent"/>
   <w:basedOn w:val="Normal"/>
@@ -221,6 +450,21 @@ export function buildStylesXml(theme: StillTheme): string {
   <w:pPr>
     <w:ind w:firstLine="0" w:firstLineChars="0"/>
   </w:pPr>
+</w:style>
+
+<w:style w:type="paragraph" w:styleId="SpacerAfterTable">
+  <w:name w:val="Spacer After Block"/>
+  <w:basedOn w:val="BodyNoIndent"/>
+  <w:uiPriority w:val="99"/>
+  <w:semiHidden/>
+  <w:pPr>
+    <w:spacing w:before="0" w:after="60" w:line="80" w:lineRule="exact"/>
+    <w:jc w:val="left"/>
+  </w:pPr>
+  <w:rPr>
+    <w:sz w:val="4"/>
+    <w:szCs w:val="4"/>
+  </w:rPr>
 </w:style>
 
 ${headingStyles}
@@ -252,15 +496,29 @@ ${headingStyles}
   <w:uiPriority w:val="29"/>
   <w:qFormat/>
   <w:pPr>
-    <w:pBdr><w:left w:val="single" w:sz="18" w:space="10" w:color="${accentCol}"/></w:pBdr>
-    <w:shd w:val="clear" w:color="auto" w:fill="${normalizeHex(theme.colors.subtleBg, "F8FAFC")}"/>
-    <w:spacing w:before="100" w:after="100" w:line="${Math.round(theme.spacing.lineHeight * 230)}" w:lineRule="auto"/>
-    <w:ind w:left="360" w:right="240" w:firstLine="0" w:firstLineChars="0"/>
+    <w:spacing w:before="40" w:after="60" w:line="${Math.round(theme.spacing.lineHeight * 224)}" w:lineRule="auto"/>
+    <w:ind w:firstLine="0" w:firstLineChars="0"/>
+    <w:jc w:val="left"/>
   </w:pPr>
   <w:rPr>
     <w:rFonts ${fontAttrs(latinBody, quoteEast)}/>
     ${quoteItalic}
     <w:color w:val="${mutedCol}"/>
+  </w:rPr>
+</w:style>
+
+<w:style w:type="paragraph" w:styleId="QuoteAttribution">
+  <w:name w:val="Quote Attribution"/>
+  <w:basedOn w:val="Quote"/>
+  <w:uiPriority w:val="29"/>
+  <w:pPr>
+    <w:spacing w:before="40" w:after="20" w:line="264" w:lineRule="auto"/>
+    <w:jc w:val="right"/>
+  </w:pPr>
+  <w:rPr>
+    <w:color w:val="${mutedCol}"/>
+    <w:sz w:val="${ptToHalfPt(theme.sizes.captionPt)}"/>
+    <w:szCs w:val="${ptToHalfPt(theme.sizes.captionPt)}"/>
   </w:rPr>
 </w:style>
 
@@ -271,7 +529,7 @@ ${headingStyles}
   <w:pPr>
     <w:keepNext/>
     <w:keepLines/>
-    <w:spacing w:before="40" w:after="60" w:line="276" w:lineRule="auto"/>
+    <w:spacing w:before="20" w:after="60" w:line="276" w:lineRule="auto"/>
     <w:jc w:val="left"/>
   </w:pPr>
   <w:rPr>
@@ -288,7 +546,7 @@ ${headingStyles}
   <w:basedOn w:val="BodyNoIndent"/>
   <w:uiPriority w:val="31"/>
   <w:pPr>
-    <w:spacing w:before="20" w:after="60" w:line="${Math.round(theme.spacing.lineHeight * 228)}" w:lineRule="auto"/>
+    <w:spacing w:before="20" w:after="60" w:line="${Math.round(theme.spacing.lineHeight * 224)}" w:lineRule="auto"/>
     <w:jc w:val="left"/>
   </w:pPr>
   <w:rPr>
@@ -305,7 +563,7 @@ ${headingStyles}
   <w:pPr>
     <w:keepNext/>
     <w:keepLines/>
-    <w:spacing w:before="60" w:after="20" w:line="240" w:lineRule="auto"/>
+    <w:spacing w:before="40" w:after="20" w:line="240" w:lineRule="auto"/>
     <w:jc w:val="left"/>
   </w:pPr>
   <w:rPr>
@@ -338,13 +596,33 @@ ${headingStyles}
   </w:rPr>
 </w:style>
 
+<w:style w:type="paragraph" w:styleId="Picture">
+  <w:name w:val="Picture"/>
+  <w:basedOn w:val="BodyNoIndent"/>
+  <w:uiPriority w:val="34"/>
+  <w:pPr>
+    <w:spacing w:before="120" w:after="120" w:line="240" w:lineRule="auto"/>
+    <w:jc w:val="center"/>
+  </w:pPr>
+</w:style>
+
+<w:style w:type="paragraph" w:styleId="PictureWithCaption">
+  <w:name w:val="Picture With Caption"/>
+  <w:basedOn w:val="Picture"/>
+  <w:uiPriority w:val="34"/>
+  <w:pPr>
+    <w:keepNext/>
+    <w:spacing w:before="120" w:after="40" w:line="240" w:lineRule="auto"/>
+  </w:pPr>
+</w:style>
+
 <w:style w:type="paragraph" w:styleId="Caption">
   <w:name w:val="Caption"/>
   <w:basedOn w:val="BodyNoIndent"/>
   <w:uiPriority w:val="35"/>
   <w:qFormat/>
   <w:pPr>
-    <w:spacing w:before="60" w:after="100" w:line="264" w:lineRule="auto"/>
+    <w:spacing w:before="60" w:after="140" w:line="264" w:lineRule="auto"/>
     <w:jc w:val="center"/>
   </w:pPr>
   <w:rPr>
@@ -369,6 +647,17 @@ ${headingStyles}
     <w:sz w:val="${ptToHalfPt(theme.sizes.captionPt)}"/>
     <w:szCs w:val="${ptToHalfPt(theme.sizes.captionPt)}"/>
   </w:rPr>
+</w:style>
+
+<w:style w:type="paragraph" w:styleId="Rule">
+  <w:name w:val="Horizontal Rule"/>
+  <w:basedOn w:val="BodyNoIndent"/>
+  <w:uiPriority w:val="36"/>
+  <w:pPr>
+    <w:pBdr><w:bottom w:val="single" w:sz="6" w:space="1" w:color="${borderCol}"/></w:pBdr>
+    <w:spacing w:before="140" w:after="140" w:line="120" w:lineRule="exact"/>
+    <w:jc w:val="left"/>
+  </w:pPr>
 </w:style>
 
 <w:style w:type="paragraph" w:styleId="TableHeader">
@@ -418,7 +707,17 @@ ${headingStyles}
   <w:uiPriority w:val="34"/>
   <w:qFormat/>
   <w:pPr>
-    <w:spacing w:before="0" w:after="60" w:line="${lineVal}" w:lineRule="auto"/>
+    <w:spacing w:before="0" w:after="40" w:line="${listLineVal}" w:lineRule="auto"/>
+    <w:jc w:val="left"/>
+  </w:pPr>
+</w:style>
+
+<w:style w:type="paragraph" w:styleId="ChecklistItem">
+  <w:name w:val="Checklist Item"/>
+  <w:basedOn w:val="ListParagraph"/>
+  <w:uiPriority w:val="34"/>
+  <w:pPr>
+    <w:ind w:left="360" w:hanging="240"/>
   </w:pPr>
 </w:style>
 
@@ -494,7 +793,10 @@ ${headingStyles}
   <w:basedOn w:val="BodyNoIndent"/>
   <w:uiPriority w:val="48"/>
   <w:pPr>
-    <w:spacing w:before="60" w:after="60" w:line="252" w:lineRule="auto"/>
+    <w:pBdr><w:left w:val="single" w:sz="18" w:space="10" w:color="${accentCol}"/></w:pBdr>
+    <w:shd w:val="clear" w:color="auto" w:fill="${subtleBg}"/>
+    <w:spacing w:before="100" w:after="120" w:line="252" w:lineRule="auto"/>
+    <w:ind w:left="240" w:firstLine="0" w:firstLineChars="0"/>
     <w:jc w:val="left"/>
   </w:pPr>
   <w:rPr>
@@ -537,7 +839,7 @@ ${headingStyles}
   <w:qFormat/>
   <w:pPr>
     <w:keepNext/>
-    <w:spacing w:before="1600" w:after="200" w:line="300" w:lineRule="auto"/>
+    <w:spacing w:before="1600" w:after="200" w:line="${coverTitleLine}" w:lineRule="exact"/>
     <w:jc w:val="left"/>
   </w:pPr>
   <w:rPr>
@@ -742,6 +1044,7 @@ export function buildFontTableXml(theme: StillTheme): string {
   addPair(theme.fonts.mono.primary, theme.fonts.mono.fallback);
   addPair("Kaiti SC", "KaiTi");
   addPair("Cambria Math", "STIX Two Math");
+  addPair("Arial Unicode MS", "Segoe UI Symbol");
 
   const entries = decls
     .map(

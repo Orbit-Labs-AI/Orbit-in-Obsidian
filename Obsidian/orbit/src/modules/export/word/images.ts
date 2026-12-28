@@ -1,9 +1,13 @@
-import type { StillImageData } from "../../../shared/still.ts";
+import type { StillImageData, StillRasterKind } from "../../../shared/still.ts";
 
 export type ClampedSize = {
   readonly widthPx: number;
   readonly heightPx: number;
 };
+
+export type ImageValidationResult =
+  | { readonly ok: true }
+  | { readonly ok: false; readonly reason: string };
 
 export function clampPictureSize(
   widthPx: number,
@@ -136,4 +140,56 @@ export function makeSolidPng(width: number, height: number, rgb: readonly [numbe
 export function isImageDataEmpty(data: StillImageData): boolean {
   if (data.kind === "svg") return data.svg.trim().length === 0;
   return data.bytes.byteLength === 0;
+}
+
+export function hasValidRasterSignature(kind: StillRasterKind, bytes: Uint8Array): boolean {
+  if (kind === "png") {
+    return (
+      bytes.byteLength >= 8 &&
+      bytes[0] === 0x89 &&
+      bytes[1] === 0x50 &&
+      bytes[2] === 0x4e &&
+      bytes[3] === 0x47 &&
+      bytes[4] === 0x0d &&
+      bytes[5] === 0x0a &&
+      bytes[6] === 0x1a &&
+      bytes[7] === 0x0a
+    );
+  }
+  if (kind === "jpg") {
+    return bytes.byteLength >= 3 && bytes[0] === 0xff && bytes[1] === 0xd8 && bytes[2] === 0xff;
+  }
+  if (kind === "gif") {
+    return (
+      bytes.byteLength >= 6 &&
+      bytes[0] === 0x47 &&
+      bytes[1] === 0x49 &&
+      bytes[2] === 0x46 &&
+      bytes[3] === 0x38 &&
+      (bytes[4] === 0x37 || bytes[4] === 0x39) &&
+      bytes[5] === 0x61
+    );
+  }
+  if (kind === "bmp") {
+    return bytes.byteLength >= 2 && bytes[0] === 0x42 && bytes[1] === 0x4d;
+  }
+  return false;
+}
+
+export function validateImageData(data: StillImageData): ImageValidationResult {
+  if (data.kind === "svg") {
+    const trimmed = data.svg.trim();
+    if (!trimmed) return { ok: false, reason: "Empty SVG markup" };
+    if (!/^<(?:\?xml\b[\s\S]*?<svg\b|svg\b)/i.test(trimmed) || !/<\/svg\s*>$/i.test(trimmed)) {
+      return { ok: false, reason: "Markup is not a valid <svg> document" };
+    }
+    return { ok: true };
+  }
+  if (data.bytes.byteLength === 0) {
+    return { ok: false, reason: "Empty image bytes" };
+  }
+  if (!hasValidRasterSignature(data.kind, data.bytes)) {
+    return { ok: false, reason: "Image bytes do not match declared " + data.kind.toUpperCase() + " format" };
+  }
+  return { ok: true };
 }

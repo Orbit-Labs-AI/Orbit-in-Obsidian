@@ -29,12 +29,87 @@ export type StillThemePatch = {
   readonly tableStyle?: StillTheme["tableStyle"];
 };
 
+export type LocaleKind = "zh-CN" | "zh-TW" | "en";
+
+export type LocaleLabels = {
+  readonly kind: LocaleKind;
+  readonly unsupportedLanguage?: string;
+  readonly tocTitle: string;
+  readonly authorPrefix: string;
+  readonly datePrefix: string;
+  readonly pagePrefix: string;
+  readonly pageSuffix: string;
+  readonly totalPagesPrefix: string;
+  readonly totalPagesSuffix: string;
+  readonly defaultStateLabel: string;
+  readonly defaultStateValue: string;
+};
+
+export function isCjkLanguage(language: string | undefined): boolean {
+  if (!language) return false;
+  const low = language.trim().toLowerCase();
+  return low.startsWith("zh") || low.startsWith("ja") || low.startsWith("ko");
+}
+
+export function defaultPaperForLanguage(language: string | undefined): StillPaperSize {
+  const low = (language ?? "").trim().toLowerCase();
+  if (low === "en-us" || low === "en-ca") return "Letter";
+  return "A4";
+}
+
+export function resolveLocale(language: string | undefined): LocaleLabels {
+  const raw = (language ?? "").trim();
+  const low = raw.toLowerCase();
+  if (low === "zh-tw" || low === "zh-hk" || low === "zh-mo" || low.startsWith("zh-hant")) {
+    return {
+      kind: "zh-TW",
+      tocTitle: "目錄",
+      authorPrefix: "作者：",
+      datePrefix: "日期：",
+      pagePrefix: "第 ",
+      pageSuffix: " 頁",
+      totalPagesPrefix: " / 共 ",
+      totalPagesSuffix: " 頁",
+      defaultStateLabel: "狀態",
+      defaultStateValue: "快照",
+    };
+  }
+  if (low === "zh" || low.startsWith("zh-")) {
+    return {
+      kind: "zh-CN",
+      tocTitle: "目录",
+      authorPrefix: "作者：",
+      datePrefix: "日期：",
+      pagePrefix: "第 ",
+      pageSuffix: " 页",
+      totalPagesPrefix: " / 共 ",
+      totalPagesSuffix: " 页",
+      defaultStateLabel: "状态",
+      defaultStateValue: "快照",
+    };
+  }
+  const isEnglish = !raw || low === "en" || low.startsWith("en-");
+  return {
+    kind: "en",
+    ...(isEnglish ? {} : { unsupportedLanguage: raw }),
+    tocTitle: "Contents",
+    authorPrefix: "Author: ",
+    datePrefix: "Date: ",
+    pagePrefix: "Page ",
+    pageSuffix: "",
+    totalPagesPrefix: " of ",
+    totalPagesSuffix: "",
+    defaultStateLabel: "State",
+    defaultStateValue: "Snapshot",
+  };
+}
+
 export const zhReportTheme: StillTheme = {
   id: "zh-report",
   name: "中文报告",
   language: "zh-CN",
   fonts: {
-    latin: { primary: "Georgia", fallback: "Times New Roman" },
+    latin: { primary: "Times New Roman", fallback: "Georgia" },
     eastAsia: { primary: "Songti SC", fallback: "SimSun" },
     headingLatin: { primary: "Helvetica Neue", fallback: "Calibri" },
     headingEastAsia: { primary: "PingFang SC", fallback: "Microsoft YaHei" },
@@ -103,7 +178,8 @@ export const zhReportTheme: StillTheme = {
     style: "accent-bar",
   },
   contents: {
-    enabled: true,
+    enabled: "auto",
+    minHeadings: 5,
     title: "目录",
     maxLevel: 3,
     pageBreakAfter: true,
@@ -115,6 +191,13 @@ export const zhGridTheme: StillTheme = mergeTheme(zhReportTheme, {
   id: "zh-grid",
   name: "中文网格报告",
   tableStyle: "grid",
+});
+
+export const zhNoteTheme: StillTheme = mergeTheme(zhReportTheme, {
+  id: "zh-note",
+  name: "中文笔记",
+  cover: { enabled: false },
+  contents: { enabled: "auto", minHeadings: 5, pageBreakAfter: true },
 });
 
 export const enReportTheme: StillTheme = {
@@ -191,7 +274,8 @@ export const enReportTheme: StillTheme = {
     style: "clean",
   },
   contents: {
-    enabled: true,
+    enabled: "auto",
+    minHeadings: 5,
     title: "Contents",
     maxLevel: 3,
     pageBreakAfter: true,
@@ -199,14 +283,21 @@ export const enReportTheme: StillTheme = {
   tableStyle: "grid",
 };
 
+export const enNoteTheme: StillTheme = mergeTheme(enReportTheme, {
+  id: "en-note",
+  name: "English Note",
+  cover: { enabled: false },
+  contents: { enabled: "auto", minHeadings: 5, pageBreakAfter: true },
+});
+
 export const academicPaperTheme: StillTheme = {
   id: "academic-paper",
   name: "Academic Paper",
   language: "en-US",
   fonts: {
-    latin: { primary: "Georgia", fallback: "Times New Roman" },
+    latin: { primary: "Times New Roman", fallback: "Georgia" },
     eastAsia: { primary: "Songti SC", fallback: "SimSun" },
-    headingLatin: { primary: "Georgia", fallback: "Times New Roman" },
+    headingLatin: { primary: "Times New Roman", fallback: "Georgia" },
     headingEastAsia: { primary: "Songti SC", fallback: "SimSun" },
     tableLatin: { primary: "Times New Roman", fallback: "Times New Roman" },
     tableEastAsia: { primary: "Songti SC", fallback: "SimSun" },
@@ -281,14 +372,15 @@ export const academicPaperTheme: StillTheme = {
   tableStyle: "three-line",
 };
 
-export function isCjkLanguage(language: string | undefined): boolean {
-  if (!language) return false;
-  const low = language.toLowerCase();
-  return low.startsWith("zh") || low.startsWith("ja") || low.startsWith("ko");
-}
-
 export function themeForLanguage(language: StillLanguage | undefined): StillTheme {
-  return isCjkLanguage(language) ? zhReportTheme : enReportTheme;
+  const effectiveLang = language?.trim() || "en-US";
+  const base = isCjkLanguage(effectiveLang) ? zhNoteTheme : enNoteTheme;
+  const locale = resolveLocale(effectiveLang);
+  return mergeTheme(base, {
+    language: effectiveLang,
+    paper: { size: defaultPaperForLanguage(effectiveLang) },
+    contents: { title: locale.tocTitle },
+  });
 }
 
 export function mergeTheme(base: StillTheme, patch: StillThemePatch): StillTheme {
