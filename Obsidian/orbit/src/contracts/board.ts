@@ -148,7 +148,7 @@ export const boardView: Type<BoardView> = shape({
 })
 
 export const todayParts = {
-  "for-me": { zh: "等我处理", en: "Waiting for you" }, overdue: { zh: "逾期", en: "Overdue" }, going: { zh: "接着做", en: "Go on with" }, ready: { zh: "可以开始", en: "Ready to begin" },
+  "for-me": { zh: "等我处理", en: "Waiting for you" }, overdue: { zh: "逾期", en: "Overdue" }, going: { zh: "接着做", en: "Go on with" }, ready: { zh: "可开始", en: "Ready" },
   waiting: { zh: "在等待", en: "Waiting" }, later: { zh: "待规划", en: "Backlog" },
 } as const satisfies Record<string, Name>
 export type TodayPart = keyof typeof todayParts
