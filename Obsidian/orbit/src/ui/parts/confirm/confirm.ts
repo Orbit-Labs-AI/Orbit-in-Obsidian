@@ -53,10 +53,10 @@ export const Confirm = component({
     buttons[spec.tone === "main" ? 1 : 0]!.focus({ preventScroll: true });
   });
   claimKeys(ui.ground, ui.life, event => event.key === "Escape" && busy.peek());
-  const act = async () => {
+  const act = async ({ event }: From) => {
     busy.value = true;
     failure.value = null;
-    try { await spec.act.onPress(from); layer.close("done"); } catch (error) {
+    try { await spec.act.onPress({ ...from, event }); layer.close("done"); } catch (error) {
       ui.host.report(error);
       const text = fill(ui.words("failed"), { reason: error instanceof Error ? error.message : String(error) });
       if (layer.open) failure.value = text; else toast(ui.host.home, { tone: "crit", text });

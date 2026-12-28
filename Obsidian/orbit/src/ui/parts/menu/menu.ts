@@ -59,21 +59,21 @@ export const Menu = component({
   let inner: Layer | null = null, crossing: End | null = null, typed = "", forget: End | null = null, last = "";
   const elementOf = (line: Line) => list.current?.querySelector<HTMLElement>(`[data-line="${CSS.escape(line.id)}"]`) ?? null;
 
-  const openBeside = (line: Line, keys: boolean) => {
+  const openBeside = (line: Line, keys: boolean, event: Event) => {
     const at = elementOf(line);
     if (!at || line.blocked || opensOf(line.onPress) !== "menu" || beside.peek() === line.id) return;
-    const below: Nested = { at, ground: ui.ground, life, above: { root, origin, keys } }, opened = (line.onPress as Opens)(below);
+    const below: Nested = { at, ground: ui.ground, life, event, above: { root, origin, keys } }, opened = (line.onPress as Opens)(below);
     if (!opened) return;
     inner = opened;
     beside.value = on.value = line.id;
     opened.life.own(() => { if (inner === opened) { inner = null; beside.value = null; } });
   };
-  const choose = (line: Line | undefined, keys: boolean) => {
+  const choose = (line: Line | undefined, keys: boolean, event: Event) => {
     if (!line || line.blocked) return;
-    if (opensOf(line.onPress) === "menu") return openBeside(line, keys);
+    if (opensOf(line.onPress) === "menu") return openBeside(line, keys, event);
     const stays = line.checked !== undefined && typeof ui.props.peek().lines === "function";
     if (!stays) root.close("done");
-    try { void Promise.resolve(line.onPress(origin)).catch(error => origin.ground.report(error)); } catch (error) { origin.ground.report(error); }
+    try { void Promise.resolve(line.onPress({ ...origin, event })).catch(error => origin.ground.report(error)); } catch (error) { origin.ground.report(error); }
   };
   const go = (line: Line | undefined) => {
     if (!line) return;
@@ -90,8 +90,8 @@ export const Menu = component({
     else if (key === "ArrowUp") go(lines.at(at < 0 ? -1 : at - 1));
     else if (key === "Home" && !field) go(lines[0]);
     else if (key === "End" && !field) go(lines.at(-1));
-    else if (key === "Enter" || key === " " && !field) { if (!event.repeat) choose(line, true); }
-    else if (key === "ArrowRight" && line && opensOf(line.onPress) === "menu" && (!field || field.selectionStart === field.value.length)) openBeside(line, true);
+    else if (key === "Enter" || key === " " && !field) { if (!event.repeat) choose(line, true, event); }
+    else if (key === "ArrowRight" && line && opensOf(line.onPress) === "menu" && (!field || field.selectionStart === field.value.length)) openBeside(line, true, event);
     else if (key === "ArrowLeft" && from.above && !field) layer.close("closed");
     else if (key.length === 1 && !field) {
       forget?.();
@@ -108,7 +108,7 @@ export const Menu = component({
     keyed.value = false;
     on.value = line.id;
     crossing?.();
-    crossing = life.after(CROSS_MS, () => { if (beside.peek() !== line.id) inner?.close("closed"); openBeside(line, false); });
+    crossing = life.after(CROSS_MS, () => { if (beside.peek() !== line.id) inner?.close("closed"); openBeside(line, false, event); });
   };
   const leave = () => { crossing?.(); crossing = null; last = ""; if (!searched) on.value = beside.peek(); };
 
@@ -128,7 +128,7 @@ export const Menu = component({
         key: one.id, id, role: searched ? "option" : one.checked === undefined ? "menuitem" : "menuitemcheckbox",
         "aria-labelledby": `${id}-name`, "aria-describedby": more ? `${id}-more` : undefined, "aria-disabled": one.blocked ? true : undefined, "aria-checked": one.checked, "aria-selected": searched ? current === one : undefined,
         "aria-haspopup": opens ? "menu" : undefined, "aria-expanded": opens ? beside.value === one.id : undefined,
-        onPointerMove: cross(one), onClick: () => choose(one, false),
+        onPointerMove: cross(one), onClick: (event: MouseEvent) => choose(one, false, event),
       },
       marks && createElement("span", ui.at("sign"), one.checked ? createElement(Icon, { name: "check" }) : one.icon ? createElement(Icon, { name: one.icon }) : null),
       createElement("span", ui.at("words"), createElement("span", { class: "orbit", id: `${id}-name` }, ui.say(one.label)), more && createElement("span", { ...ui.at("note"), id: `${id}-more` }, ui.say(more))),

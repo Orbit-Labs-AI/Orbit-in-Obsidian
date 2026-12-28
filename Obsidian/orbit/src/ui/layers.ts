@@ -23,6 +23,8 @@ export type LayerOptions = {
   /** Where the focus goes when what had it is gone. */
   readonly back?: () => HTMLElement | null;
   readonly onClose?: (reason: Reason) => void;
+  /** The dialog to which this one belongs: a press in one is no press outside the other, and Tab goes through both. */
+  readonly partner?: Layer | undefined;
   /** The focus stays where it is, as in a field with suggestions below it. */
   readonly beside?: true;
 };
@@ -100,11 +102,22 @@ class Stack {
     if (!top) return false;
     if (event.key === "Escape") { top.close("escape"); return true; }
     const dialog = this.#top("message", "hint");
-    return event.key === "Tab" && dialog?.kind === "dialog" && this.#cycle(dialog.element, event.shiftKey);
+    return event.key === "Tab" && dialog?.kind === "dialog" && this.#cycle(dialog, event.shiftKey);
   }
 
-  #cycle(within: HTMLElement, back: boolean): boolean {
-    const stops = tabbable(within), active = this.win.document.activeElement, at = stops.indexOf(active as HTMLElement);
+  /** A dialog and the one that belongs to it, the first one first. */
+  both(layer: Layer): readonly Layer[] {
+    return layer.partner ? [layer.first ? layer : layer.partner, layer.first ? layer.partner : layer] : [layer];
+  }
+
+  /** The one that was used last is the one that Escape and a press outside close. */
+  use(layer: Layer) {
+    const { layers } = this, { partner } = layer, at = layers.indexOf(layer), other = partner ? layers.indexOf(partner) : -1;
+    if (at >= 0 && other > at) [layers[at], layers[other]] = [layers[other]!, layers[at]!];
+  }
+
+  #cycle(dialog: Layer, back: boolean): boolean {
+    const within = dialog.element, stops = this.both(dialog).flatMap(({ element }) => tabbable(element)), active = this.win.document.activeElement, at = stops.indexOf(active as HTMLElement);
     if (stops.length && at >= 0 && at !== (back ? 0 : stops.length - 1)) return false;
     (stops.at(back ? -1 : 0) ?? within).focus();
     return true;
@@ -113,7 +126,7 @@ class Stack {
   #keepFocus(target: Element) {
     const dialog = this.#top("popover", "menu", "hint", "message");
     if (!dialog || target === this.win.document.body || this.host.above(target, dialog.element)) return;
-    if (this.layers.slice(this.layers.indexOf(dialog)).some(layer => layer.element.contains(target))) return;
+    if (dialog.partner?.element.contains(target) || this.layers.slice(this.layers.indexOf(dialog)).some(layer => layer.element.contains(target))) return;
     dialog.focus();
   }
 
@@ -146,6 +159,9 @@ function stackOf(host: Host, win: Win) {
 
 export class Layer {
   readonly kind: Kind;
+  /** Whether it was there before its partner. */
+  readonly first: boolean;
+  readonly #partner = signal<Layer | null>(null);
   readonly element: HTMLElement;
   readonly anchor: Element | null;
   readonly life: Life;
@@ -165,6 +181,7 @@ export class Layer {
     this.anchor = options.anchor ?? null;
     this.#stack = stack;
     this.#options = options;
+    this.first = !options.partner;
     const box = options.spot && options.anchor?.getBoundingClientRect();
     this.#spot = box ? { x: options.spot!.x - box.left, y: options.spot!.y - box.top } : null;
     this.life = new Life(ground);
@@ -181,6 +198,7 @@ export class Layer {
       if (owner.ended) { this.life.end(); return; }
       stack.layers.push(this);
       view.body.append(this.element);
+      if (options.partner?.open) { this.#pair(options.partner); options.partner.#pair(this); }
       this.#release = owner.own(() => this.#endOwner());
       this.life.effect(() => {
         const next = ground.win.value;
@@ -198,6 +216,26 @@ export class Layer {
     this.#moved = this.life.moved(this.anchor, () => this.lay());
     this.#lay();
     if ((this.kind === "popover" || this.kind === "menu") && !options.beside) this.focus();
+  }
+
+  /** The dialog beside it, as long as both are open. */
+  get partner() { return this.#partner.peek(); }
+  /** For the drawing: follows whether there is one. */
+  get paired() { return this.#partner.value !== null; }
+
+  /** Somebody works in it now, not in its partner. */
+  use() { this.#stack.use(this); }
+
+  /** A press outside of it and of its partner closes the one that was used last. */
+  outside() {
+    const { layers } = this.#stack, { partner } = this;
+    (partner && layers.indexOf(partner) > layers.indexOf(this) ? partner : this).close("outside");
+  }
+
+  #pair(partner: Layer | null) {
+    this.#partner.value = partner;
+    if (this.kind === "dialog") this.element.setAttribute("aria-modal", String(!partner));
+    this.element.style.pointerEvents = partner && !this.first ? "none" : "";
   }
 
   get open() { return this.#stack.layers.includes(this); }
@@ -224,6 +262,8 @@ export class Layer {
     const view = this.element.ownerDocument, active = view.activeElement;
     const hadFocus = !active || active === view.body || this.element.contains(active);
     layers.splice(layers.indexOf(this), 1);
+    const { partner } = this;
+    if (partner) partner.#pair(null);
     this.#leave(reason === "owner" || reason === "window");
     if (hadFocus && this.kind !== "hint" && this.kind !== "message" && reason !== "window" && reason !== "replaced") this.#focusBack();
     stack.settle();

@@ -46,17 +46,22 @@ const task = ({ id, title, facts, text, parts }: Task): DialogSpec<object & { re
   draw: form => [sentence(facts, {}), sentence(text, {}), ...parts.map(part => createElement(ItemLink, { key: part.id, to: "task", title: part.title, onOpen: () => { form.go(task(part)); } }))],
   aside: (): Child => [sentence(["沈以宁：图注的写法定了，就按第二章来。", "沈以宁: the captions follow chapter two, that is settled."], {}, "side"), sentence(["林澈：好，我今天补完前十页。", "林澈: good, I will finish the first ten pages today."], {}, "side")],
 });
-/** Opens a task and goes on to one of its subtasks at once, as after a press on it. */
-const follow = (ground: Ground) => {
-  let form: Pick<Form<Record<string, never>>, "go"> | null = null;
+/** Opens a task and goes on at once, as after a press in it: to a subtask, or to the chat with an agent beside it. */
+const follow = (ground: Ground, to: "go" | "beside") => {
+  let form: Pick<Form<Record<string, never>>, "go" | "beside"> | null = null;
   const spec = task(chapter);
-  openDialog(ground, ground.view, { ...spec, key: "example-follow:chapter", draw: own => { form = own; return spec.draw(own); } });
-  form!.go(task(chapter.parts[0]!));
+  openDialog(ground, ground.view, { ...spec, key: `example-${to}:chapter`, ...to === "beside" ? { width: "medium" as const } : {}, draw: own => { form = own; return spec.draw(own); } });
+  if (to === "go") form!.go(task(chapter.parts[0]!));
+  else form!.beside({ key: "example-chat:chapter", title: ["AlphainO 谈这项任务", "AlphainO on this task"], start: {}, width: "small", draw: () => [
+    sentence(["林澈：第三章还缺哪些图注？", "林澈: which captions are still missing in chapter three?"], {}),
+    sentence(["AlphainO：还缺 6 个，都是黑嘴鸥那一组。要我先写草稿吗？", "AlphainO: six, all in the group of the black-billed gull. Shall I draft them?"], {}),
+  ] });
 };
 
 export const examples: readonly Example[] = [
   { name: ["一项任务", "A task"], shows: ["wide"], press: true, draw: () => createElement(Button, { icon: "file-text", label: ["打开任务", "Open the task"], onPress: dialog(task(chapter)) }) },
-  { name: ["从任务到它的子任务，窗口不变", "From a task to its subtask, in the same window"], shows: ["followed"], press: true, draw: ground => createElement(Button, { icon: "list-tree", label: ["打开子任务", "Open the subtask"], onPress: () => { follow(ground); } }) },
+  { name: ["从任务到它的子任务，窗口不变", "From a task to its subtask, in the same window"], shows: ["followed"], press: true, draw: ground => createElement(Button, { icon: "list-tree", label: ["打开子任务", "Open the subtask"], onPress: () => { follow(ground, "go"); } }) },
+  { name: ["任务和旁边的 Agent", "A task with an agent beside it"], shows: ["pair"], press: true, draw: ground => createElement(Button, { icon: "send", label: ["和 Agent 谈这项任务", "Talk to an agent about it"], onPress: () => { follow(ground, "beside"); } }) },
   { name: ["几个字段", "A few fields"], shows: ["rest"], press: true, draw: (ground, life) => open(ground, life, "example:short", async () => {}) },
   { name: ["内容比窗口长", "More than fits"], shows: ["long"], press: true, draw: (ground, life) => open(ground, life, "example:long", async () => {}, 24) },
   { name: ["别人也改了", "Changed by somebody else too"], shows: ["both"], press: true, draw: (ground, life) => createElement(Button, { icon: "pencil", label: ["编辑任务", "Edit task"], onPress: () => {

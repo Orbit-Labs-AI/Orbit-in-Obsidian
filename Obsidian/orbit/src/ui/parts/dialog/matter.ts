@@ -2,20 +2,22 @@ import { createElement } from "preact";
 import { h, state, type Child, type Ground, type Live, type State } from "../../component.ts";
 import { Draft, type Keep, type Plain, type Values } from "../../draft.ts";
 import type { Host } from "../../host.ts";
-import { composing, openLayer, type Layer, type Reason } from "../../layers.ts";
+import { composing, openLayer, roomOf, type Layer, type Reason } from "../../layers.ts";
 import type { Life } from "../../life.ts";
 import type { From, Opens } from "../../press.ts";
 import { fill, type Words } from "../../words.ts";
 import { Button } from "../button/button.ts";
 import { toast, untoast } from "../toast/toast.ts";
 import type { ToolbarAction } from "../toolbar/toolbar.ts";
-import { Dialog, type News } from "./dialog.ts";
+import { Dialog, PAGE_BELOW_PX, type News } from "./dialog.ts";
 
 export type Form<V extends Values> = Pick<Draft<V>, "values" | "changed" | "busy"> & {
   readonly fields: { readonly [K in keyof V]: State<V[K]> };
   readonly layer: Layer;
   /** Shows another matter in this window, such as a subtask. Size and place stay, what was typed here is kept, and there is a way back. */
   go<N extends Values>(next: DialogSpec<N>): void;
+  /** Opens a second window that belongs to this one, such as an agent beside its task. A narrow window shows it in this one, with a way back. */
+  beside<N extends Values>(next: DialogSpec<N>): void;
 };
 
 export type DialogSpec<V extends Values> = {
@@ -123,7 +125,7 @@ class Matter<V extends Values> {
     this.#owner = owner;
     this.#resumed = again;
     this.#life = layer.life.child();
-    this.form = { fields: draft.fields, values: draft.values, changed: draft.changed, busy: draft.busy, layer, go: next => { pane.go(next); } };
+    this.form = { fields: draft.fields, values: draft.values, changed: draft.changed, busy: draft.busy, layer, go: next => { pane.go(next); }, beside: next => { pane.beside(next); } };
     if (again) draft.follow(isLive(start) ? start.peek() : start);
     if (isLive(start)) this.#life.effect(() => { draft.follow(start.value); });
   }
@@ -231,13 +233,14 @@ class DialogWindow {
   readonly #ground: Ground;
   readonly #owner: Life;
   readonly #pages = state<readonly Matter<Values>[]>([]);
+  #second: DialogWindow | null = null;
 
-  constructor(ground: Ground, owner: Life, spec: DialogSpec<Values>) {
+  constructor(ground: Ground, owner: Life, spec: DialogSpec<Values>, partner?: Layer) {
     this.#ground = ground;
     this.#owner = owner;
     const place = spec.key.split(":")[0]!, { width } = spec, enter = this.#take(spec);
     this.layer = openLayer(ground, owner, {
-      kind: "dialog",
+      kind: "dialog", partner,
       draw: layer => {
         if (!this.#pages.peek().length) enter(layer);
         const pages = this.#pages.value, top = pages.at(-1)!, below = pages.at(-2);
@@ -266,6 +269,15 @@ class DialogWindow {
     const top = pages.at(-1), active = this.layer.element.ownerDocument.activeElement as HTMLElement | null;
     if (top) top.returns = active && this.layer.element.contains(active) ? active : null;
     this.#take(next)(this.layer);
+  }
+
+  beside<V extends Values>(spec: DialogSpec<V>) {
+    const { layer } = this, open = deskOf(this.#ground.host).get(spec.key)?.pane?.layer;
+    if (!layer?.open) return;
+    if (open?.open) open.focus();
+    else if (this.#second?.layer?.open) this.#second.go(spec);
+    else if (layer.partner || roomOf(this.#ground.win.peek()).width < PAGE_BELOW_PX) this.go(spec);
+    else this.#second = new DialogWindow(this.#ground, this.#owner, spec as unknown as DialogSpec<Values>, layer);
   }
 
   /** Back to the matter before, or out of the window if this was the only one. */

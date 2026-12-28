@@ -13,7 +13,7 @@ const holder = (screen: Screen) => screen.run(() => { const at = document.active
 
 /** A button with a menu that has a switched-off line, a menu beside and what destroys, and a second button after it. */
 const stand = () => {
-  const did: string[] = [], does = (what: string) => (from: { at: Element }) => { did.push(`${what} at ${from.at.textContent}`); };
+  const did: string[] = [], does = (what: string) => (from: { at: Element; event: Event }) => { did.push(`${what} at ${from.at.textContent}`); if (!from.event.isTrusted) did.push("not pressed by a person"); };
   Object.assign(window, { did });
   const { createElement: e, Button, menu } = orbit;
   orbit.stand("menus", () => [
