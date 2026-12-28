@@ -91,6 +91,18 @@ export const actions: readonly Proof[] = [
     }
     assert.deepEqual(over, []);
   } }))),
+  ...(["column beside text", "column beside a control"] as const).map((which): Proof => ({ name: `a name on a slip stands right beside its icon: ${which}`, async run({ screen }) {
+    await screen.run(group, which);
+    await screen.rest(60);
+    const far: unknown[] = [];
+    for (const index of [0, 4]) {
+      await screen.move(await screen.at("#group .orbit-toolbar .orbit-icon", index));
+      await screen.rest(560);
+      const gap = await screen.run((index: number) => document.querySelectorAll("#group .orbit-toolbar .orbit-icon")[index]!.getBoundingClientRect().left - document.querySelector(".orbit-layer[data-kind=hint]:not([data-leaving])")!.getBoundingClientRect().right, index);
+      if (gap < 0 || gap > 16) far.push({ index, gap });
+    }
+    assert.deepEqual(far, []);
+  } })),
   { name: "a row keeps place for the name of what cannot be used, also after the language or the name has changed", async run({ screen }) {
     await screen.run(() => {
       const label = orbit.state<readonly [string, string]>(["复制", "Copy"]);
