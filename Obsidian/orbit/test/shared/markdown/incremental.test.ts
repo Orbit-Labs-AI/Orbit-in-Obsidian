@@ -1,7 +1,8 @@
 import assert from "node:assert/strict"
 import { test } from "node:test"
 import { parse, reparse } from "../../../src/shared/markdown/parser.ts"
-import { generated, random } from "./samples.mjs"
+import type { Block, MarkdownTree } from "../../../src/shared/markdown/tree.ts"
+import { cost, generated, random } from "./samples.ts"
 
 const pieces = [
   "",
@@ -51,7 +52,7 @@ const pieces = [
   "[[x]]",
 ]
 
-function verify(tree) {
+function verify(tree: MarkdownTree) {
   let at = 0
   const parts = []
   for (const { from, to, block } of tree.pieces()) {
@@ -78,9 +79,9 @@ function verify(tree) {
   }
 }
 
-function summary(tree) {
+function summary(tree: MarkdownTree) {
   const blocks = [...tree.blocks()]
-  const ids = new Map(blocks.map((b, i) => [b, i]))
+  const ids = new Map<Block | null, number>(blocks.map((b, i) => [b, i]))
   const shape = blocks.map((block) => {
     const { parent, ...where } = tree.locate(block)
     const { children, ...syntax } = block
@@ -149,7 +150,7 @@ test("6000 random edits including broken fences and split CRLF give exactly a fu
       const text = current.text,
         from = n(text.length + 1),
         to = Math.min(text.length, from + n(8))
-      const change = { from, to, insert: n(3) ? inserts[n(inserts.length)] : pieces[n(pieces.length)] }
+      const change = { from, to, insert: n(3) ? inserts[n(inserts.length)]! : pieces[n(pieces.length)]! }
       const input = text.slice(0, from) + change.insert + text.slice(to)
       const incremental = reparse(current, change)
       const expected = parse(input)
@@ -182,7 +183,7 @@ test("fence edits propagate until the next valid boundary, not to a guessed line
   for (const [text, change] of [
     ["---\nfoo\n\n# a\n# b\n# c\nend", { from: 21, to: 21, insert: "\n---\n" }],
     ["\ufeff---\na: b\n---\n", { from: 0, to: 1, insert: "" }],
-  ]) {
+  ] as const) {
     const edited = reparse(parse(text), change)
     assert.ok(summary(edited) === summary(parse(edited.text)))
   }
@@ -195,9 +196,9 @@ test("tree boundaries, identity and order do not depend on edit history", () => 
     { from: text.indexOf("first"), to: text.indexOf("first") + 5, insert: "longer" },
     { from: text.indexOf(" c ") + 1, to: text.indexOf(" c ") + 2, insert: "yes" },
   ])
-  assert.ok(copy.roots[1].children[1] === tree.roots[1].children[1])
-  assert.ok(copy.roots[2].children[1].children[1] === tree.roots[2].children[1].children[1])
-  assert.ok(copy.roots[2].children[2] === tree.roots[2].children[2])
+  assert.ok(copy.roots[1]!.children[1] === tree.roots[1]!.children[1])
+  assert.ok(copy.roots[2]!.children[1]!.children[1] === tree.roots[2]!.children[1]!.children[1])
+  assert.ok(copy.roots[2]!.children[2] === tree.roots[2]!.children[2])
   assert.ok(summary(copy) === summary(parse(copy.text)))
   assert.ok(reparse(tree, []) === tree)
   assert.throws(
@@ -215,9 +216,10 @@ test("a key in a large note revisits only a bounded window of blocks", () => {
     const tree = parse("alpha\n\nbeta\n\n".repeat(n))
     const from = tree.text.length / 2 + 2
     const edited = reparse(tree, { from, to: from, insert: "!" })
-    assert.ok(edited.work.characters < 60 && edited.work.blocks < 6, JSON.stringify(edited.work))
+    const work = cost(edited)
+    assert.ok(work.characters < 60 && work.blocks < 6, JSON.stringify(work))
     assert.ok(edited.blockAt(from + 12) === tree.blockAt(from + 11))
-    assert.equal(edited.locate(edited.blockAt(from + 12)).from, tree.locate(tree.blockAt(from + 11)).from + 1)
+    assert.equal(edited.locate(edited.blockAt(from + 12)!).from, tree.locate(tree.blockAt(from + 11)!).from + 1)
   }
 })
 
@@ -230,13 +232,14 @@ test("typing within one item, cell or callout paragraph touches its ancestors, n
     const tree = parse(text)
     const from = text.indexOf("alpha", text.length >> 1) + 3
     const edited = reparse(tree, { from, to: from, insert: "中" })
-    assert.ok(edited.work.characters < 64 && edited.work.blocks < 8, JSON.stringify(edited.work))
+    const work = cost(edited)
+    assert.ok(work.characters < 64 && work.blocks < 8, JSON.stringify(work))
     const after = text.indexOf("alpha", from)
     assert.ok(edited.blockAt(after + 1) === tree.blockAt(after))
-    assert.equal(edited.locate(edited.blockAt(after + 1)).from, tree.locate(tree.blockAt(after)).from + 1)
-    assert.equal([...edited.blocks(after + 1, after + 2)].at(-1).kind, tree.blockAt(after).kind)
-    assert.equal(tree.source(tree.blockAt(from)), "alphabet")
-    assert.equal(edited.source(edited.blockAt(from)), "alp中habet")
+    assert.equal(edited.locate(edited.blockAt(after + 1)!).from, tree.locate(tree.blockAt(after)!).from + 1)
+    assert.equal([...edited.blocks(after + 1, after + 2)].at(-1)!.kind, tree.blockAt(after)!.kind)
+    assert.equal(tree.source(tree.blockAt(from)!), "alphabet")
+    assert.equal(edited.source(edited.blockAt(from)!), "alp中habet")
   }
 })
 
@@ -250,7 +253,7 @@ test("typing through a series of siblings preserves both their ranges and tree e
     let current = parse("One\n\nTwo\n\nThree\n\n" + rows + "\nNext\n\nAfter")
     for (let i = 0; i < 50; i++) {
       const words = Array.from(current.text.matchAll(/[A-Za-z]{2,}/g))
-      const word = words[n(words.length)]
+      const word = words[n(words.length)]!
       const from = word.index + 1
       const change = i % 7 ? { from, to: from, insert: "x" } : { from: 0, to: 0, insert: "# h\n" }
       current = reparse(current, change)
@@ -267,10 +270,11 @@ test("a deep quote can resume at each shallower sibling without discarding lazy 
   const source = "> > > alpha\r\nlazy\n> > > beta\n> > # second\n> # first\n\noutside"
   const tree = parse(source)
   const [a, b, c] = [...tree.blocks()].filter((b) => b.kind === "quote")
+  assert.ok(a && b && c && a.children[1]?.kind === "heading" && b.children[1]?.kind === "heading")
   assert.equal(tree.source(a), source.slice(0, source.indexOf("\n\n")))
   assert.equal(tree.source(b), "> > alpha\r\nlazy\n> > beta\n> # second")
   assert.equal(tree.source(c), "> alpha\r\nlazy\n> beta")
-  assert.equal(tree.source(c.children[0]), "alpha\r\nlazy\nbeta")
+  assert.equal(tree.source(c.children[0]!), "alpha\r\nlazy\nbeta")
   assert.deepEqual([a.children[1].title, b.children[1].title], ["first", "second"])
   verify(tree)
 })
@@ -285,8 +289,8 @@ test("doubling hostile input bounds line, container and delimiter steps without 
     [160, (k) => "[x](".repeat(k) + "bad address" + ")".repeat(k)],
     [1000, (k) => "- [ ] x\n".repeat(k)],
     [1000, (k) => "# hi\n".repeat(k)],
-  ]) {
-    const measure = (k) => {
+  ] satisfies [number, (size: number) => string][]) {
+    const measure = (k: number) => {
       const tree = parse(make(k))
       for (const b of tree.blocks()) tree.inline(b)
       if (tree.text.includes("^ship"))
@@ -294,7 +298,8 @@ test("doubling hostile input bounds line, container and delimiter steps without 
           [...tree.blocks()].filter((b) => b.kind === "item").map((b) => b.checkbox),
           [" ", " "],
         )
-      return tree.work.characters + tree.work.steps + tree.work.blocks
+      const work = cost(tree)
+      return work.characters + work.steps + work.blocks
     }
     const small = measure(n),
       big = measure(2 * n)

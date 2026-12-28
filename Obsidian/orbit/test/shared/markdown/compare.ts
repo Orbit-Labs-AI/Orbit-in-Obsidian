@@ -1,10 +1,21 @@
 import { readFileSync } from "node:fs"
 import { parse } from "../../../src/shared/markdown/parser.ts"
 
-export const fixture = new URL("./worker.json", import.meta.url)
-export const examples = JSON.parse(readFileSync(fixture, "utf8"))
+import type { Block } from "../../../src/shared/markdown/tree.ts"
 
-const types = {
+export interface Projection {
+  sections: [string, number, number, string | null][]
+  items: [number, number | null, string | null, string | null][]
+  headings: [number, number, string][]
+  links: [number, string][]
+  embeds: [number, string][]
+  tags: [number, string][]
+}
+
+export const fixture = new URL("./worker.json", import.meta.url)
+export const examples: (Projection & { name: string; text: string })[] = JSON.parse(readFileSync(fixture, "utf8"))
+
+const types: Partial<Record<Block["kind"], string>> = {
   properties: "yaml",
   quote: "blockquote",
   formula: "math",
@@ -19,13 +30,13 @@ export const differences = {
   comment: "The metadata cache indexes links and tags in %% comments. They are not visible or actionable in Orbit.",
 }
 
-export function compareNote(text, oracle, report) {
+export function compareNote(text: string, oracle: Projection, report: (reason: string) => void) {
   const tree = parse(text)
-  const id = (block) => {
+  const id = (block: Block) => {
     const marks = tree.marks(block).filter((mark) => mark.kind === "id")
     return (block.kind === "item" ? marks[0] : marks.at(-1))?.value ?? null
   }
-  const actual = { sections: [], items: [], headings: [], links: [], embeds: [], tags: [] }
+  const actual: Projection = { sections: [], items: [], headings: [], links: [], embeds: [], tags: [] }
   const expected = { ...oracle, items: oracle.items.slice() }
   for (const block of tree.blocks()) {
     const { parent, line, endLine } = tree.locate(block)
@@ -34,12 +45,12 @@ export function compareNote(text, oracle, report) {
       if (block.kind === "heading") actual.headings.push([line, block.level, block.title])
     }
     if (block.kind === "item") {
-      const outer = tree.locate(parent).parent
+      const outer = tree.locate(parent!).parent
       const parentLine = outer?.kind === "item" ? tree.locate(outer).line : null
       const index = actual.items.length
       if (outer?.kind === "item" && outer.children.at(-1) !== parent && expected.items[index]?.[1] === null) {
         report(differences.parent)
-        const [line, , task, id] = expected.items[index]
+        const [line, , task, id] = expected.items[index]!
         expected.items[index] = [line, parentLine, task, id]
       }
       actual.items.push([line, parentLine, block.checkbox, id(block)])
@@ -51,7 +62,7 @@ export function compareNote(text, oracle, report) {
       }
     }
   }
-  for (const key of ["links", "embeds", "tags"]) {
+  for (const key of ["links", "embeds", "tags"] as const) {
     expected[key] = oracle[key].filter(([offset]) => {
       const block = tree.blockAt(offset)
       const hidden =

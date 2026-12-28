@@ -1,19 +1,27 @@
-export function random(seed) {
-  return (n) => {
+import type { Work } from "../../../src/shared/markdown/source.ts"
+import type { MarkdownTree } from "../../../src/shared/markdown/tree.ts"
+
+export function cost(tree: MarkdownTree): Readonly<Work> {
+  if (!("work" in tree)) throw new Error("Expected a parser snapshot")
+  return tree.work as Work
+}
+
+export function random(seed: number) {
+  return (n: number) => {
     seed = (Math.imul(seed, 1664525) + 1013904223) >>> 0
     return Math.floor((seed / 4294967296) * n)
   }
 }
 
-export function* generated(seed, count) {
+export function* generated(seed: number, count: number) {
   const next = random(seed)
-  const pick = (values) => values[next(values.length)]
+  const pick = (values: string[]) => values[next(values.length)]!
   const words = () =>
     pick(["中文 𠮷", "prepare", "👩‍👩‍👧 早上好", "[[链接#^a|显示]]", "**bold**", "他说：好", "@name #标签", "a+b"])
   const bullet = () => pick(["- ", "* ", "1. ", "1) ", "-\t"])
   const task = () => pick(["[x] ", "[ ] ", "[/] ", ""])
-  const quoted = (rows) => rows.map((x) => "> " + x)
-  function part(depth) {
+  const quoted = (rows: string[]) => rows.map((x) => "> " + x)
+  function part(depth: number): string[] {
     const more = depth < 3
     switch (next(more ? 15 : 10)) {
       case 0:
