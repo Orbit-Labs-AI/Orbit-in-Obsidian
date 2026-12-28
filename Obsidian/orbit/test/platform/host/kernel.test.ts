@@ -4,6 +4,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test, type TestContext } from "node:test";
 import { Orbit, settings, switchModule } from "../../../src/kernel/index.ts";
+import { clock } from "../../../src/platform/host/clock.ts";
 import { computer } from "../../../src/platform/desktop/disk.ts";
 import { kernel, type Host } from "../../../src/platform/host/kernel.ts";
 import { device, hash, random } from "../../../src/platform/host/device.ts";
@@ -51,6 +52,52 @@ test("two windows use one image; another profile reconstructs its view from real
   assert.deepEqual((await three.health()).aside, []);
   assert.equal(await three.store.log.proven(done.act), false);
   await three.close();
+});
+
+test("the real host clock makes no new waits or scans in the quiet hour after a save", async t => {
+  t.mock.timers.enable({ apis: ["Date", "setTimeout"], now: Date.UTC(2026, 0) });
+  const folder = await vault(t), host = await folder.computerHost();
+  const life = new AbortController(), page = new EventTarget();
+  const time = clock(new EventTarget(), page, life.signal);
+  const waits = t.mock.method(time, "wait");
+  const orbit = await Orbit.open(kernel({ ...host, clock: { ...time, frame: host.clock.frame, idle: host.clock.idle } }), []);
+  await orbit.settled;
+  await orbit.me.call(switchModule, { module: "quiet", on: false, for: "person" }, { press: orbit.press() });
+  await orbit.still();
+  t.mock.timers.tick(300_000);
+  await orbit.still();
+  const before = { waits: waits.mock.callCount(), scans: folder.scans };
+  assert.equal(orbit.count().timers, 0);
+  t.mock.timers.tick(3_600_000);
+  await orbit.still();
+  assert.deepEqual({ waits: waits.mock.callCount(), scans: folder.scans }, before);
+  await orbit.close();
+  life.abort();
+});
+
+test("a copied profile sees an unfamiliar writer, renews its key and reopens under the new device", async t => {
+  const { computerHost } = await vault(t);
+  const first = await computerHost(), copy = await computerHost();
+  await copy.local.write(await first.local.read(["device"]));
+  const writer = await Orbit.open(kernel(first), []);
+  await writer.settled;
+  await writer.me.call(switchModule, { module: "profile", on: false, for: "person" }, { press: writer.press() });
+  await writer.close();
+  const reasons: string[] = [];
+  const copied = await device(copy.local, async (_, why) => { reasons.push(why); });
+  assert.equal(copied.id, first.device.id);
+  const detected = await Orbit.open(kernel({ ...copy, device: copied }), []);
+  await detected.settled;
+  await detected.close();
+  assert.deepEqual(reasons, ["copied"]);
+  const renewed = await device(copy.local);
+  assert.notEqual(renewed.key, first.device.key);
+  assert.notEqual(renewed.id, first.device.id);
+  const reopened = await Orbit.open(kernel({ ...copy, device: renewed }), []);
+  await reopened.settled;
+  assert.equal(reopened.store.device, renewed.id);
+  assert.ok((await reopened.me.call(switchModule, { module: "profile", on: true, for: "person" }, { press: reopened.press() })).act);
+  await reopened.close();
 });
 
 test("a repeated request cannot recreate a deleted task after a fresh disk-only start", async t => {

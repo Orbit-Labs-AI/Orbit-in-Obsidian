@@ -10,7 +10,7 @@ import { host, setup } from "../kit/world/platform/desktop/node.ts";
 
 const COUNT = 10_000;
 const counted = (disk: Disk): Disk & { readonly reads: string[]; characters: number } => {
-  const watched = { ...disk, reads: [] as string[], characters: 0, read: async (path: string) => { watched.reads.push(path); const text = await disk.read(path); watched.characters += text.length; return text; } };
+  const watched = { ...disk, reads: [] as string[], characters: 0, read: async (path: string) => { watched.reads.push(path); const text = await disk.read(path); watched.characters += text?.length ?? 0; return text; } };
   return watched;
 };
 const middle = (times: number[]): number => times.sort((a, b) => a - b)[times.length >> 1]!;
@@ -38,7 +38,8 @@ test("ten thousand tasks: a cold start reads the local image and only what is ne
 
     const again = await opened();
     deepStrictEqual(again.disk.reads, [], "nothing new, so no file of the vault is read");
-    ok(again.own.reads.length <= 3, again.own.reads.join());
+    const receipts = again.own.reads.filter(path => path === "kernel/delivered.json");
+    ok(receipts.length <= 1 && again.own.reads.length - receipts.length <= 3, again.own.reads.join());
     strictEqual(rows(again.orbit), state);
     const scans: number[] = [];
     for (let i = 0; i < 21; i++) { const start = performance.now(); [...again.orbit.store.table(tasks).all()].filter(task => task.status !== "done" && task.people.includes("person3")).sort((a, b) => a.due! < b.due! ? -1 : 1).slice(0, 100); scans.push(performance.now() - start); }

@@ -40,9 +40,9 @@ test("cut each disk step of reply, conversion, completion, import and image repl
       if (ack >= 1) assert.equal(b.comment(root.out.id)?.text, "root", step);
       if (ack >= 2) {
         assert.equal(c?.answers, root.out.id, step);
-        assert.equal(c?.made.by.agent?.id, "helper", step);
+        assert.equal(c?.$.made.by.agent?.id, "helper", step);
       }
-      assert.equal(c?.task, row?.id, "partial conversion at " + step);
+      assert.equal(c?.task ?? null, row?.id ?? null, "partial conversion at " + step);
       if (ack >= 3) assert.equal(row?.title, "reply", step);
       if (ack >= 4) assert.equal(row?.status, "done", step);
       if (ack >= 5) assert.equal(b.task(oldId)?.title, "old", step);

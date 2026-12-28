@@ -84,6 +84,26 @@ test("a vault renamed only in upper and lower case keeps its device", async t =>
   assert.equal(draft, "unsent");
 });
 
+test("a different vault in the old folder cannot open its predecessor's drafts", async t => {
+  profile(t);
+  const root = await folder(t), path = join(root, "vault"), parked = join(root, "backup"), life = new AbortController();
+  await mkdir(path);
+  const first = await owner(place(path), life.signal, () => {});
+  await first.local.write(new Map([["draft", "private"]]));
+  await first.close();
+  await rename(path, parked);
+  await mkdir(path);
+  const replacement = await owner(place(path), life.signal, () => {});
+  const leaked = (await replacement.local.read(["draft"])).has("draft");
+  assert.equal(replacement.registration?.offer?.from, path);
+  assert.equal(replacement.registration?.offer?.samePath, true);
+  await replacement.close();
+  const original = await owner(place(parked), life.signal, () => {});
+  assert.equal((await original.local.read(["draft"])).get("draft"), "private");
+  await original.close();
+  assert.equal(leaked, false);
+});
+
 test("an old folder that cannot be looked at does not make this one read-only", async t => {
   profile(t);
   const root = await folder(t), old = join(root, "archive/team"), copy = join(root, "copy"), life = new AbortController();

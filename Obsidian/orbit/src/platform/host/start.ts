@@ -4,7 +4,7 @@ import { clock } from "./clock.ts";
 import { device, hash, person, random } from "./device.ts";
 import { phone, type Disk } from "./disk.ts";
 import { kernel, type Host } from "./kernel.ts";
-import { busy, changed, failed, type Tell } from "./messages.ts";
+import { busy, changed, failed, lost, type Tell } from "./messages.ts";
 import { owner } from "./owner.ts";
 import { guarded, offline, recover } from "./storage.ts";
 
@@ -49,16 +49,19 @@ async function location(app: App, tell: Tell, desktop?: boolean) {
   return { folder, files: computer(folder, skip), mobile: false };
 }
 
-async function askMove(offer: { from: string; accept(): Promise<boolean> }, options: Options, signal: AbortSignal, tell: Tell) {
+async function askMove(offer: { from: string; samePath: boolean; accept(): Promise<boolean> }, options: Options, signal: AbortSignal, tell: Tell) {
   const { Notice, ButtonComponent } = await import("obsidian");
   if (signal.aborted) return;
   const zh = options.language === "zh", fragment = document.createDocumentFragment();
-  fragment.createDiv({ text: zh ? `此仓库是从 ${offer.from} 移来的吗？如果是，请接续原来的草稿和密钥。`
-    : `Did this vault move here from ${offer.from}? If so, bring your drafts and key with it.` });
-  const actions = fragment.createDiv();
+  const question = offer.samePath
+    ? { en: "Did you restore the vault that was here?", zh: "你恢复了原来位于这里的仓库吗？" }
+    : { en: `Did this vault move here from ${offer.from}?`, zh: `此仓库是从 ${offer.from} 移来的吗？` };
+  fragment.createDiv({ text: zh ? question.zh + "如果是，请接续原来的草稿和密钥。" : question.en + " If so, bring your drafts and key with it." });
+  const actions = fragment.createDiv({ cls: "setting-item-control" });
   const notice = new Notice(fragment, 30_000);
   signal.addEventListener("abort", () => notice.hide(), { once: true });
-  new ButtonComponent(actions).setButtonText(zh ? "这是副本" : "Keep as copy").onClick(() => notice.hide());
+  const keep = offer.samePath ? { en: "New vault", zh: "这是新仓库" } : { en: "Keep as copy", zh: "这是副本" };
+  new ButtonComponent(actions).setButtonText(keep[options.language]).onClick(() => notice.hide());
   new ButtonComponent(actions).setButtonText(zh ? "接续原设备" : "Use previous device").setCta().onClick(async event => {
     if (!event.isTrusted || signal.aborted) return;
     notice.hide();
@@ -101,6 +104,10 @@ async function run(app: App, modules: readonly Module[], setup: Setup, tell: Tel
     let cleanBefore = memory.writable() ? time.now() - 86_400_000 : undefined;
     const disk: Disk = {
       ...files, watch: watch(app, time),
+      async write(path, text) {
+        await files.write(path, text);
+        await memory.registration?.written(path, text).catch(() => tell(lost));
+      },
       async list(folder) {
         const before = cleanBefore;
         cleanBefore = undefined;

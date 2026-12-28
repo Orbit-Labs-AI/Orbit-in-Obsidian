@@ -1,15 +1,14 @@
 import { deepStrictEqual, match, ok, strictEqual } from "node:assert";
-import { createHash } from "node:crypto";
+import { encode } from "./store/adapter.ts";
 import { test } from "node:test";
 import { comments, postComment } from "../kit/world/contracts/comments.ts";
 import { changeTask, createTask, tasks } from "../kit/world/contracts/tasks.ts";
-import { collection, contract, implement, one, operation, shape, text, type Change, type Collection, type Module } from "../../src/kernel/index.ts";
+import { collection, contract, implement, one, operation, shape, text, type Collection, type Module } from "../../src/kernel/index.ts";
 import { modules } from "../kit/world/modules/index.ts";
 import { keysOf, newKeys } from "../kit/world/platform/keys.ts";
 import { carrier, Hub } from "../kit/world/carriers.ts";
 import { Device, Fuse, World } from "../kit/world/world.ts";
 
-const named = (name: string, text: string): string => name.replace(/[0-9a-f]{20}(?=\.jsonl$)/, createHash("sha256").update(text).digest("hex").slice(0, 20));
 const copy = (from: Device, to: Device): void => { for (const name of from.disk.names("log")) to.disk.put(name, from.disk.peek(name)!); };
 
 test("a file that is cut, emptied, zeroed or edited is not believed; it is named, and counts again when it is whole", async () => {
@@ -34,18 +33,22 @@ test("nonsense in the folder harms nobody", async () => {
   await mac.open();
   await world.finish(mac.orbit.me.call(createTask, { title: "Good" }));
   const name = mac.disk.names("log")[0]!, act = JSON.parse(mac.disk.peek(name)!.split("\n")[0]!);
-  const put = (change: (act: any) => unknown, i: number): void => { const line = `${JSON.stringify(change(structuredClone(act)))}\n`; mac.disk.put(named(name.replace(/[a-z0-9]{12}-1-1/, `stranger000${i}-1-1`), line), line); };
+  const put = (change: (act: any) => unknown, i: number): void => {
+    const [path, text] = encode([change(structuredClone(act))], "log/import/stranger000" + i + "-1-1");
+    mac.disk.put(path, text);
+  };
   const strange: ((act: any) => unknown)[] = [
     () => 7, () => null, () => [], a => ({ ...a, n: -1 }), a => ({ ...a, n: 1e300 }), a => ({ ...a, act: "../x.1" }), a => ({ ...a, do: "x" }), a => ({ ...a, by: null }),
-    a => ({ ...a, act: "stranger0008.1", do: [{ in: "tasks", id: "__proto__", set: { title: "p", status: "open", ["__proto__"]: { polluted: 1 }, constructor: 1 } }] }),
-    a => ({ ...a, act: "stranger0009.1", do: [{ in: "tasks", id: "bad", set: { title: 7, status: "nonsense", "people/": "x", "title/x": 1, "people/ok": true } }, { in: "nowhere", id: "x", set: { a: 1 } }] }),
+    a => ({ ...a, act: "stranger0008.1", do: [{ in: "tasks", id: "__proto__", made: true, seen: [], set: { title: "p", status: "open", ["__proto__"]: { polluted: 1 }, constructor: 1 } }] }),
+    a => ({ ...a, act: "stranger0009.1", do: [{ in: "tasks", id: "bad", made: true, seen: [], set: { title: 7, status: "nonsense", "people/": "x", "title/x": 1, "people/ok": true } }, { in: "nowhere", id: "x", seen: [], set: { a: 1 } }] }),
   ];
   strange.forEach(put);
   mac.disk.put("log/readme.txt", "hello");
   mac.disk.put(name.replace(".jsonl", " (conflicted copy).jsonl"), mac.disk.peek(name)!);
   await world.run();
   const { store } = mac.orbit;
-  deepStrictEqual([...store.table(tasks).all()].map(task => task.title).sort(), ["Good", "p"]);
+  deepStrictEqual([...store.table(tasks).all()].map(task => task.title).sort(), ["", "Good", "p"]);
+  ok(store.table(tasks).get("bad")?.$.open.some(q => q.is === "unreadable" && q.field === "title"));
   strictEqual(({} as any).polluted, undefined);
   const unread = (await world.finish(store.check())).unread;
   strictEqual(unread.length, 9);
@@ -88,24 +91,25 @@ test("a copied Mac, a restored backup and a vault set back lose nothing and writ
 
 test("an older Orbit leaves what it does not know, says so, and reads it after its update", async () => {
   const state = one("open", "closed"), said = { in: "x", y: 1 };
-  const first = collection("things", { name: text(20) }), second = collection("things", { title: text(20), state }, { version: 2, upgrade: ({ set: { name, ...set }, ...change }: Change) => ({ ...change, set: { ...set, ...(name === undefined ? {} : { title: name, state: "open" }) } }) });
+  const base = { id: "things", key: { id: text(40) }, feature: "things.add" } as const;
+  const first = collection({ ...base, fields: { title: text(20) } }), second = collection({ ...base, fields: { title: text(20), state } });
   const build = (of: Collection<any>, values: (name: string) => object): { part: Module; add: ReturnType<typeof operation> } => {
     const add = operation({ name: "things.add", does: "write", words: { en: "Add", zh: "加" }, input: shape({ name: text(20) }) }), part = contract({ id: "things", words: { en: "Things", zh: "东西" }, collections: [of], operations: { add } });
-    return { add: add as any, part: { of: part, load: async () => ({ default: implement(part, () => ({ operations: { add: { do: (tx, { name }) => { tx.add(of, values(name) as any); } } } })) }) } };
+    return { add: add as any, part: { of: part, load: async () => ({ default: implement(part, () => ({ operations: { add: { do: (tx, { name }) => { tx.create(of, values(name) as any); } } } })) }) } };
   };
-  const [before, after] = [build(first, name => ({ name })), build(second, name => ({ title: name, state: "closed" }))] as const;
+  const [before, after] = [build(first, name => ({ title: name })), build(second, name => ({ title: name, state: "closed" }))] as const;
   const world = new World(4), old = new Device(world, [before.part]), young = new Device(world, [after.part]);
   await old.open(); await young.open();
   await world.finish(old.orbit.me.call(before.add, { name: "A" } as any));
   await world.finish(young.orbit.me.call(after.add, { name: "B" } as any));
   copy(old, young); copy(young, old);
   await world.run();
-  const rows = (device: Device, of: Collection<any>): unknown[] => [...device.orbit.store.table(of).all()].map(({ name, title, state }: any) => name ?? [title, state]).sort();
-  deepStrictEqual(rows(old, first), ["A"]);
+  const rows = (device: Device, of: Collection<any>): unknown[] => [...device.orbit.store.table(of).all()].map(({ title, state }: any) => state === undefined ? title : [title, state]).sort();
+  deepStrictEqual(rows(old, first), ["A", "B"]);
   deepStrictEqual(rows(young, second), [["A", "open"], ["B", "closed"]]);
-  strictEqual((await world.finish(old.orbit.store.check())).newer, 1);
+  ok([...old.orbit.store.table(first).all()].some(row => row.$.open.some(q => q.is === "unreadable" && q.field === "state")));
 
-  const line = `${JSON.stringify({ v: 2, act: "tomorrow0000.1", ...said })}\n`, name = named(`log/tomorrow/tomorrow0000-1-1.${"0".repeat(20)}.jsonl`, line);
+  const [name, line] = encode([{ v: 2, act: "tomorrow0000.1", ...said }], "log/tomorrow/tomorrow0000-1-1");
   old.disk.put(name, line);
   await world.run();
   match((await world.finish(old.orbit.store.check())).unread.join(), /1 acts of a newer Orbit/);
@@ -120,7 +124,7 @@ test("an older Orbit leaves what it does not know, says so, and reads it after i
 test("who made an act can be proven, also after files were joined; a borrowed name cannot", async () => {
   const world = new World(5), [ada, eve] = [await newKeys(), await newKeys()], owners = new Map([[ada.id, { person: "ada", open: ada.open }], [eve.id, { person: "eve", open: eve.open }]]);
   const vouched = (key: string, act: { by: { person: string } }) => { const owner = owners.get(key); return owner?.person === act.by.person ? owner : undefined; };
-  const mac = new Device(world, modules, "ada", { keys: keysOf(ada, vouched) }), forger = new Device(world, modules, "ada", { keys: keysOf(eve, vouched) });
+  const mac = new Device(world, modules, "ada", { keys: keysOf(ada, vouched), carrier: carrier(() => true) }), forger = new Device(world, modules, "ada", { keys: keysOf(eve, vouched) });
   await real(world, mac.open()); await real(world, forger.open());
   const acts: string[] = [];
   for (let i = 0; i < 20; i++) acts.push((await real(world, mac.orbit.me.call(createTask, { title: `T${i}` }))).act!);
