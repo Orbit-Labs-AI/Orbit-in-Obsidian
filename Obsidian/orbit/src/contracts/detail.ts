@@ -166,17 +166,17 @@ export const openNew = operation({
   what: { zh: "打开空白的详情，填好后新建；此时还没有写入任何内容。", en: "Shows the empty page of a new item. Nothing is written before the person creates it." },
   input: shape({
     by: text(200, { zh: "用哪个操作新建，例如 task.create", en: "The operation that creates it, such as task.create" }),
-    with: maybe(json(1_000_000, { zh: "已经知道的内容，与该操作的输入相同", en: "What is known already, as in the input of that operation" })),
+    with: maybe(json(1_000_000, { zh: "已经知道的内容，与该操作的输入相同；只能写空白页会显示的内容", en: "What is known already, as in the input of that operation; only what the empty page shows" })),
   }),
   output: shape({ shown: one(["dialog", "offered"]) }),
-  refuses: { "no-page": { zh: "这个操作没有对应的详情页", en: "No page belongs to this operation" } },
+  refuses: { "no-page": { zh: "这个操作没有对应的详情页", en: "No page belongs to this operation" }, "no-place": { zh: "空白页上没有地方显示这些内容", en: "The empty page has no place for this" } },
   example: { input: { by: "task.create", with: { title: "Order the labels" } }, output: { shown: "dialog" } },
 });
 
 export const blanks = collection({
   id: "detail.blanks", feature: "detail.new", name: { zh: "还没有新建的条目", en: "New items that aren’t created yet" }, place: "device", most: 100,
   key: { key: key("blank") },
-  fields: { by: text(200), values: json(1_000_000), sent: flag() },
+  fields: { by: text(200), workspace: text(400), values: json(1_000_000), sent: flag() },
 });
 export type BlankKey = Key<"blank">;
 
