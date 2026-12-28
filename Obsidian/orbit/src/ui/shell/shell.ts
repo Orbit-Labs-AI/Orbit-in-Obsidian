@@ -12,8 +12,8 @@ import type { Win } from "../life.ts";
 import type { Language, Words } from "../words.ts";
 import { presses } from "./press.ts";
 import { isUnsaid, pair, refusals } from "./refusal.ts";
-import { giftKey, stage, type Declared, type Seat } from "./stage.ts";
-import { reveal, taken, typeOf, viewOf } from "./view.ts";
+import { giftKey, stage, taken, type Declared, type Seat } from "./stage.ts";
+import { reveal, typeOf, viewOf } from "./view.ts";
 import { goes, intoMenu, linesOf, Ways, type AnyWay, type Offers } from "./ways.ts";
 
 const missing: Words = ["打开它还缺少内容：{what}", "Something is missing to open it: {what}"];

@@ -212,7 +212,7 @@ test("of values that did not know of each other the one further along comes firs
   for (const one of [c, d]) await one.receive(a.files());
   await c.edit(task.out.id, { title: "by a person" });
   await d.create("later number");
-  await d.edit(task.out.id, { title: "by an agent" }, undefined, "helper");
+  await d.edit(task.out.id, { title: "by an agent" }, { expect: d.task(task.out.id)!.$.revision }, "helper");
   await c.receive(d.files());
   assert.equal(c.task(task.out.id)?.title, "by a person");
 });

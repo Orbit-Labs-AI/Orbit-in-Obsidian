@@ -94,11 +94,13 @@ const openWith = async (filter: string) => {
   await hand.run(filter => { const { orbit } = (window as any).app.plugins.plugins.orbit.running; void orbit.me.call(orbit.named("sample.open"), { filter }); }, filter);
   await hand.until("the view stands", shows, "List " + filter);
 };
+const begun = Date.now();
 const steps: [string, () => Promise<void>][] = [];
 const step = (name: string, work: () => Promise<void>) => steps.push([name, work]);
 const session = await openOrbitApp({ name: "shell-" + scenario, deadlineMs: 170_000, seedFiles: {
   "Alpha.md": "# Alpha\n\n```orbit-sample\nhello\n```\n", ".obsidian/hotkeys.json": JSON.stringify({ "orbit-old:open-list": [{ modifiers: ["Mod", "Shift"], key: "9" }] }),
 } });
+const installed = Date.now();
 await withSample(session.pluginDir);
 const hand = new Hand((method, params) => session.host.cdp!.send(method, params));
 
@@ -223,7 +225,7 @@ if (scenario === "ways") {
   });
 } else {
   step("in Chinese, dark and on a phone the ways lead to the same", async () => {
-    await hand.run(() => { localStorage.setItem("language", "zh"); (window as any).app.changeTheme?.("obsidian"); });
+    await hand.run(() => { localStorage.setItem("language", "zh"); (window as any).app.vault.setConfig("theme", "obsidian"); return (window as any).app.vault.saveConfig?.(); });
     await session.host.cdp!.send("Emulation.setDeviceMetricsOverride", { width: 390, height: 780, deviceScaleFactor: 2, mobile: true });
     await hand.run(() => { setTimeout(() => (window as any).app.emulateMobile(true), 0); });
     await new Promise(done => setTimeout(done, 2500));
@@ -253,7 +255,7 @@ const start = Date.now();
 try {
   await session.launch({ enableOrbit: true });
   await ready(hand);
-  console.log(`${scenario}: Obsidian stands after ${Date.now() - start} ms`);
+  console.log(`${scenario}: built and installed in ${installed - begun} ms, Obsidian stands after ${Date.now() - start} ms`);
   for (const [name, work] of steps) {
     const began = Date.now();
     try { await work(); console.log(`✔ ${name} (${Date.now() - began} ms)`); }

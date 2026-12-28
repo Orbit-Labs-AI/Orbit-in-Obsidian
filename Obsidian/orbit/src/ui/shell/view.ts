@@ -1,20 +1,9 @@
 import { ItemView, type App, type ViewStateResult, type WorkspaceLeaf } from "obsidian";
-import type { Type, ViewData } from "../../kernel/index.ts";
+import type { ViewData } from "../../kernel/index.ts";
 import { inLanguage, type Language } from "../words.ts";
-import type { Declared, Seat } from "./stage.ts";
+import { taken, type Declared, type Seat } from "./stage.ts";
 
-export type Taken = { readonly ok: true; readonly value: unknown } | { readonly ok: false };
 export type Stage = (place: HTMLElement, declared: Declared, seat: Seat) => void;
-
-/** Input that was given or kept, if the surface still takes it. One that takes everything as optional opens without any. */
-export function taken(type: Type<unknown> | undefined, given: unknown): Taken {
-  if (!type) return { ok: true, value: undefined };
-  for (const one of given === undefined || given === null ? [undefined, {}] : [given]) {
-    const found = type.check(one);
-    if (found.ok) return found;
-  }
-  return { ok: false };
-}
 const same = (a: unknown, b: unknown) => JSON.stringify(a ?? null) === JSON.stringify(b ?? null);
 
 const dataOf = ({ what }: Declared) => what.data as ViewData;

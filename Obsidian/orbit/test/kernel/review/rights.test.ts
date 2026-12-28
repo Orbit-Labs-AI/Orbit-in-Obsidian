@@ -35,6 +35,25 @@ test("R12 a refusal does not tell the values of a record that the caller may not
   assert.doesNotMatch(refusal.message + JSON.stringify(refusal.detail), /secret/);
 });
 
+test("an agent allowed to edit but not see a task gets missing, including a nested write, and the whole act stays unsaved", async () => {
+  const move = operation({ ...base("move"), id: "board.move", does: "write", agent: "may", says: () => "move", input: shape({ visible: text(100), hidden: text(100) }), writes: [], with: [rename] });
+  const board = contract({ id: "board", needs: [desk], operations: { move } });
+  let hidden = "";
+  const { world, orbit, me, make } = await start([
+    guard({ sees: (by, _, key) => !by.agent || key !== hidden }),
+    { of: board, load: async () => ({ default: implement(board, () => ({ operations: {
+      move(tx, { visible, hidden }) { for (const id of [visible, hidden]) tx.do(rename, { id, title: "changed" }); },
+    } })) }) },
+  ]);
+  hidden = await make("secret");
+  const visible = await make(), agent = orbit.as(helper, "agent");
+  const expect = [visible, hidden].map(id => me.get(notes, id)!.$.revision);
+  assert.ok(agent.may(rename).yes);
+  await assert.rejects(world.finish(agent.call(rename, { id: hidden, title: "changed" }, { expect })), { code: "missing" });
+  await assert.rejects(world.finish(agent.call(move, { hidden, visible }, { expect })), { code: "missing" });
+  assert.deepEqual([title(orbit, visible), title(orbit, hidden)], ["first", "secret"]);
+});
+
 test("R13 finishing by mistake can be undone", async () => {
   const { world, orbit, me, make } = await start(), key = await make();
   const { act } = await world.finish(me.call(finish, { id: key }));
@@ -66,6 +85,18 @@ test("a yes is for one agent, request and plan, and the resulting act names it",
   const done = await world.finish(agent.call(stamp, { id }, options));
   assert.equal((await world.finish(orbit.store.log.find(done.act!)))!.cause, yes.act);
   assert.equal(me.get(notes, id)!.at, question.at);
+  assert.equal([...me.all(questions)].length, 0);
+  await assert.rejects(world.finish(me.call(agree, { question: question.key }, { press: orbit.press() })));
+});
+
+test("an unanswered plan is private to this person and disappears after one day", async () => {
+  const { world, device, orbit, me, make } = await start(), id = await make();
+  const agent = orbit.as(helper, "agent");
+  await assert.rejects(world.finish(agent.call(stamp, { id }, { key: "day" })), { code: "ask-first" });
+  const question = [...me.all(questions)][0]!;
+  const other = orbit.stay(orbit.as({ person: "bob" }, "window"), new AbortController().signal);
+  assert.equal(other.get(questions, question.key), undefined);
+  device.skew += 86_400_000;
   assert.equal([...me.all(questions)].length, 0);
   await assert.rejects(world.finish(me.call(agree, { question: question.key }, { press: orbit.press() })));
 });

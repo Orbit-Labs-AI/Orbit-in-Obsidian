@@ -166,21 +166,35 @@ export class Tx {
     const all = this.#store.table(of);
     if (all.fate(key) === "deleted") return "deleted-here";
     if (this.#edits.size) throw new Refusal("invalid", "one old record belongs in one act");
-    const edit = this.#edit(of, key), table = edit.table = all.source(old.from), row = table.rows.get(key);
-    edit.old = old;
+    const { previous, values, ...source } = old;
+    const snapshots = all.rows.get(key)?.snapshots?.filter(s => s.origin.from === source.from) ?? [];
+    const candidates = snapshots.filter(s => s.origin.sum === previous);
+    const prior = candidates.length === 1 ? candidates[0] : undefined;
+    if (values === null && !prior) return "nothing-new";
+    const edit = this.#edit(of, key);
+    edit.table = all.source(key, prior);
+    edit.old = { ...source, values };
     edit.shown = undefined;
-    if (old.values === null) {
-      if (row && table.fate(key) !== "deleted") edit.set[GONE] = true;
-    } else {
-      if (!row) edit.made = true;
-      this.#write(edit, old.values, true);
-      for (const path of row?.heads.keys() ?? []) if (!Object.hasOwn(edit.set, path)) edit.set[path] = null;
+    if (values === null) edit.set[GONE] = true;
+    else this.#write(edit, values, true);
+    const active = (path: string, value: unknown) => Boolean(of.fields[fieldOf(path)]?.apart && typeof value === "string") ? digest(String(value)) : value;
+    for (const snapshot of prior ? [prior] : snapshots) {
+      const { sum, ...known } = snapshot.origin;
+      const paths = new Set([...Object.keys(snapshot.values), ...Object.keys(edit.set)]);
+      if (same(known, source) && [...paths].every(p => same(snapshot.values[p]?.value ?? null, active(p, edit.set[p] ?? null)))) {
+        this.#edits.delete(of.id + "/" + key);
+        return "nothing-new";
+      }
     }
-    for (const [path, value] of Object.entries(edit.set)) {
-      const heads = table.heads(key, path);
-      if (heads.length <= 1 && same(heads[0]?.value ?? null, value)) delete edit.set[path]; else edit.force.add(path);
+    if (!prior) edit.made = true;
+    else if (values !== null) {
+      for (const [p, head] of Object.entries(prior.values)) {
+        if (!Object.hasOwn(edit.set, p)) edit.set[p] = null;
+        if (same(active(p, edit.set[p]), head.value)) delete edit.set[p];
+      }
     }
-    return edit.made || Object.keys(edit.set).length ? "taken" : "nothing-new";
+    for (const path of Object.keys(edit.set)) edit.force.add(path);
+    return "taken";
   }
   do<I, O>(operation: Operation<I, O>, input: I): O {
     this.#check();
@@ -256,10 +270,10 @@ export class Tx {
         if (!heads.length && value === null || (heads.length && !table.of.countsFor?.[field] && same(heads[0]!.value, type?.apart && value !== null && table.of.place !== "device" ? digest(String(value)) : value))) { delete set[path]; continue; }
         if (!seen && heads.length > 1 && table.rivals(id).some(r => r.field === path)) throw new Refusal("conflict", "review every value before replacing it", { in: table.of.id, id, field: path, values: heads.map(h => h.stamp.act) });
       }
-      if (!made && !Object.keys(set).length || (made && set[GONE])) continue;
+      if ((!made && !old && !Object.keys(set).length) || (made && set[GONE])) continue;
       const change = table.change(id, set, made, original);
       if (old) {
-        const { values, ...source } = old, sum = await this.#store.hash(values);
+        const { values, ...source } = old, sum = await this.#store.hash([old.place, old.by ?? null, old.at ?? null, old.made ?? null, values]);
         this.old = "old:" + old.from + ":" + id + ":" + sum;
         changes.push({ ...change, old: { ...source, sum } });
       } else changes.push(change);

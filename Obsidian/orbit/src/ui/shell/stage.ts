@@ -1,5 +1,5 @@
 import { computed, untracked } from "@preact/signals";
-import { Refusal, switchModule, type Given, type Orbit, type Screen, type Stay } from "../../kernel/index.ts";
+import { Refusal, switchModule, type Given, type Orbit, type Screen, type Stay, type Type } from "../../kernel/index.ts";
 import { h, state, type Child, type Live } from "../component.ts";
 import type { Host } from "../host.ts";
 import type { Life } from "../life.ts";
@@ -36,6 +36,18 @@ const words = {
   failed: ["“{name}”没有打开。", "{name} did not open."],
   again: ["再试一次", "Try again"],
 } satisfies Record<string, Words>;
+
+export type Taken = { readonly ok: true; readonly value: unknown } | { readonly ok: false };
+
+/** Input that was given or kept, if the surface still takes it. One that takes everything as optional opens without any. */
+export function taken(type: Type<unknown> | undefined, given: unknown): Taken {
+  if (!type) return { ok: true, value: undefined };
+  for (const one of given === undefined || given === null ? [undefined, {}] : [given]) {
+    const found = type.check(one);
+    if (found.ok) return found;
+  }
+  return { ok: false };
+}
 
 export const giftKey = (what: Pick<Given, "kind" | "id">) => `${what.kind}:${what.id}`;
 const isWords = (value: unknown): value is Words => Array.isArray(value);

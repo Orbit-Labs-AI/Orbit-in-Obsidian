@@ -2,7 +2,9 @@ import type { Gesture } from "../../kernel/index.ts";
 
 export type Pressed = (event: unknown) => Gesture | undefined;
 
-const trusted = Object.getOwnPropertyDescriptor(new Event("press"), "isTrusted")!.get!;
+const sample = new Event("press");
+/** A browser keeps it on the event itself, Node on its class. */
+const trusted = (Object.getOwnPropertyDescriptor(sample, "isTrusted") ?? Object.getOwnPropertyDescriptor(Event.prototype, "isTrusted"))!.get!;
 function byPerson(event: unknown): event is Event {
   try { return trusted.call(event) === true; } catch { return false; }
 }
