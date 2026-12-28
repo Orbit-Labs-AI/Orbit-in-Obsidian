@@ -142,18 +142,23 @@ export const inside: readonly Proof[] = [
     await screen.rest(100);
   } },
   { name: "none of Obsidian's rules for bare elements reaches a component, its variables do, and so does the member's own layer", async run({ screen }) {
-    const result = await screen.run(() => {
+    const result = await screen.run(async () => {
+      const sheets = [...document.styleSheets].filter(sheet => ![...sheet.cssRules].some(rule => rule.cssText.includes("orbit."))), rules = sheets.flatMap(sheet => [...sheet.cssRules]), faces = document.createElement("style");
+      faces.textContent = rules.filter(rule => rule instanceof CSSFontFaceRule).map(rule => rule.cssText).join("\n");
+      document.head.prepend(faces);
+      await Promise.allSettled([...document.fonts].map(face => face.load()));
       const gallery = orbit.openGallery(orbit.host, orbit.box("all", "position:fixed;left:0;top:60px;width:800px;height:600px;overflow:hidden"));
-      const own = [...document.querySelectorAll<HTMLElement>("#all .orbit")], plain = document.createElement("style");
+      orbit.stand("keys", () => orbit.createElement("div", { class: "orbit", style: { display: "flex" } }, orbit.createElement(orbit.KeyHint, { keys: "Mod+Enter" })), "position:fixed;left:0;top:0;width:400px");
+      const own = [...document.querySelectorAll<HTMLElement>("#all .orbit, #keys .orbit")], plain = document.createElement("style");
       const look = () => own.map(element => { const style = getComputedStyle(element); return [...style].filter(name => !name.startsWith("--") && name !== "app-region").map(name => `${name}:${style.getPropertyValue(name)}`); });
-      const before = look(), sheets = [...document.styleSheets].filter(sheet => ![...sheet.cssRules].some(rule => rule.cssText.includes("orbit.")));
-      const keep = sheets.flatMap(sheet => [...sheet.cssRules]).filter(rule => rule instanceof CSSStyleRule && /^(body|:root|html|\.theme-|\.mod-macos|\*)/.test(rule.selectorText) && !/[ >+~]/.test(rule.selectorText)).map(rule => rule.cssText);
+      const before = look(), keep = rules.filter(rule => rule instanceof CSSStyleRule && /^(body|:root|html|\.theme-|\.mod-macos|\*)/.test(rule.selectorText) && !/[ >+~]/.test(rule.selectorText)).map(rule => rule.cssText);
       plain.textContent = keep.join("\n");
       document.head.prepend(plain);
       for (const sheet of sheets) sheet.disabled = true;
       const after = look(), wrong = new Set<string>();
       for (const sheet of sheets) sheet.disabled = false;
       plain.remove();
+      faces.remove();
       before.forEach((values, index) => values.forEach((value, at) => { const other = after[index]![at]!; if (value !== other) wrong.add(`${own[index]!.getAttribute("class")!.replaceAll("orbit ", "")} ${value} | ${other.split(":")[1]}`); }));
       const label = getComputedStyle(document.querySelector(".orbit-text-field-label")!), mine = [label.letterSpacing, label.wordSpacing], count = own.length;
       gallery.end();

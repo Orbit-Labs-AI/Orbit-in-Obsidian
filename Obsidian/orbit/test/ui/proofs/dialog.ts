@@ -216,7 +216,7 @@ export const dialog: readonly Proof[] = [
   { name: "at large type and above a keyboard an error leaves Save and every field in reach, and is seen itself", async run({ screen }) {
     for (const [width, height] of [[390, 300], [900, 320]] as const) {
       await screen.size(width, height, width < 600);
-      await screen.run(() => { document.body.style.fontSize = "24px"; });
+      await screen.run(() => { document.body.style.setProperty("--font-text-size", "24px"); });
       await screen.run(view);
       await openIt(screen);
       assert.equal(await screen.run(() => getComputedStyle(document.querySelector(".orbit-dialog-title")!).fontSize), "24px");
