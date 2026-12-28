@@ -1,4 +1,5 @@
-import { nameOfAssignee, taskRights, tasks, type Assignee, type StoredAssignee, type Task, type TaskAction, type TaskRole } from "../../contracts/task.ts";
+import { noPerson } from "../../contracts/project.ts";
+import { nameOfAssignee, solo as soloWords, taskRights, tasks, type Assignee, type StoredAssignee, type Task, type TaskAction, type TaskRole } from "../../contracts/task.ts";
 import { Refusal, type By, type Context, type Look } from "../../kernel/index.ts";
 import { acceptorOf, address, assigned, heldOf, identities, type Held as HeldBy, type Who, type WroteOf } from "../../shared/held.ts";
 
@@ -6,7 +7,7 @@ export interface Held extends HeldBy { readonly submitted?: By | undefined; read
 
 export function stored(one: Assignee, device: string, who: Who, solo = false): StoredAssignee {
   const person = who(one.person, { device });
-  if (!person) throw denied();
+  if (!person) throw solo ? denied() : unknownPerson();
   return solo || person === "me" ? { ...one, person: "me", device } : { ...one, person };
 }
 export function assignments(current: readonly StoredAssignee[], who: Who, wrote: WroteOf, solo = false) {
@@ -53,6 +54,7 @@ export function eligible(action: TaskAction, actor: Actor, task: Held, removed: 
   if (taskRights.policy[task.editing ?? "team"].some(role => roles.has(role))) roles.add("edits");
   return row.roles.some(role => roles.has(role));
 }
+export const unknownPerson = () => new Refusal("unknown-person", noPerson);
 export const denied = () => new Refusal("not-allowed", { en: "You cannot change this task.", zh: "没有权限修改这个任务。" });
 
 export const actorOf = (by: By): Actor => ({ person: by.person, ...(by.agent && { agent: by.agent.id }) });
@@ -68,6 +70,8 @@ export function rights(context: Context, look: Look, by: By, row: Task, deleted 
   const owner = solo && by.person === context.me;
   const actor = { ...actorOf(by), maintains: owner, solo: owner };
   const may = (action: TaskAction, remove?: readonly Assignee[]) => allows(action, actor, held, remove);
-  return { held, may, change: (add?: readonly Assignee[], remove?: readonly Assignee[]) =>
+  const refusal = (action: TaskAction, remove?: readonly Assignee[]) =>
+    eligible(action, actor, held, remove) ? new Refusal("unavailable", soloWords.unavailable) : denied();
+  return { held, may, refusal, change: (add?: readonly Assignee[], remove?: readonly Assignee[]) =>
     assignments(row.assignees, who, wrote, solo).change(context.device, add, remove) };
 }
