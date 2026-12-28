@@ -13,6 +13,7 @@ import {
   type TriggerData,
 } from "../../contracts/editor.ts";
 import { implement, leaving, Refusal, type Item } from "../../kernel/index.ts";
+import { writtenAt } from "../../shared/author.ts";
 import { createKernelDraftPort, draftPartsOf } from "./drafts.ts";
 
 export default implement(editorModule, context => {
@@ -139,8 +140,8 @@ export default implement(editorModule, context => {
         const rows = [...eye.all(drafts)]
           .filter(row => !input.module || row.module === input.module)
           .sort((a, b) => {
-            const atA = a.at ?? a.$.last.at;
-            const atB = b.at ?? b.$.last.at;
+            const atA = a.at ?? writtenAt(a.$.last) ?? "";
+            const atB = b.at ?? writtenAt(b.$.last) ?? "";
             return atB.localeCompare(atA) || a.key.localeCompare(b.key);
           })
           .slice(0, limit);
@@ -150,7 +151,7 @@ export default implement(editorModule, context => {
             module: row.module,
             preview: row.preview,
             length: row.text.length,
-            updatedAt: row.at ?? row.$.last.at,
+            updatedAt: row.at ?? writtenAt(row.$.last) ?? "",
             sending: row.sending ?? null,
           })),
         };
