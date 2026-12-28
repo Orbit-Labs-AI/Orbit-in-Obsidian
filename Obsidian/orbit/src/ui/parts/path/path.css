@@ -29,6 +29,10 @@
     overflow-wrap: anywhere;
   }
 
+  .orbit-path-item:last-child > .orbit-path-step {
+    max-inline-size: 100%;
+  }
+
   .orbit-path-step[data-leads],
   .orbit-path-more {
     cursor: pointer;

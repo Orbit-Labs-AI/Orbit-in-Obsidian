@@ -189,7 +189,7 @@ export const taskKind = {
   views: {
     today: { layout: "today" },
     list: { layout: "list", group: "project", order: [{ field: "due" }, { field: "rank" }], levels: true, done: 0 },
-    columns: { layout: "columns", group: "status", order: [{ field: "due" }, { field: "rank" }], levels: true, done: "all" },
+    columns: { layout: "columns", group: "status", order: [{ field: "due" }, { field: "rank" }], levels: true, done: "all", showCanceled: true },
   },
 } as const satisfies { readonly of: string; readonly name: Name; readonly fields: Readonly<Record<string, ShownField>>; readonly chips: Readonly<Record<string, Chip>>; readonly views: Readonly<Record<Layout, BoardView>> }
 export type BoardField = keyof typeof taskKind.fields

@@ -16,39 +16,48 @@ const words = {
   all: ["在列表中查看全部 {n} 项", "See all {n} in the list"],
 } as const satisfies Record<string, Words>
 
-const dayWords = (day: string): Words => [formatDay(day, "zh"), formatDay(day, "en")]
+const NEAR = 7, FAR = 180
+export function dayWords(day: string, today: string): Words {
+  const away = daysBetween(today, day), at = new Date(`${day}T12:00:00`), year = Math.abs(away) > FAR && day.slice(0, 4) !== today.slice(0, 4)
+  if (Math.abs(away) < 2) return [formatDay(day, "zh", { base: today }), formatDay(day, "en", { base: today })]
+  const say = (locale: string) => new Intl.DateTimeFormat(locale, { month: "short", day: "numeric", ...away > 0 && away < NEAR && { weekday: "short" }, ...year && { year: "numeric" } }).format(at)
+  return [say("zh-CN"), say("en")]
+}
+
+const LONG = 60, short = (title: string) => title.length > LONG ? `${title.slice(0, LONG).trimEnd()}…` : title
 
 export function lineOf(board: Board, item: Item): { readonly state: "in-review" | "waiting" | "ready"; readonly label: Words } | null {
   if (item.acceptance === "again") return { state: "in-review", label: words.again }
   if (item.status === "in-review") return { state: "in-review", label: item.acceptor === board.stay.me || item.acceptor === null ? words.mine : fill(words.accept, { person: board.personOf(item.acceptor) }) }
   const on = item.waiting.filter(one => one.on === "prerequisite"), first = on[0], [other] = item.waiting
-  if (first?.on === "prerequisite") return { state: "waiting", label: on.length > 1 ? fill(words.more, { title: first.title, n: on.length - 1 }) : fill(words.waits, { title: first.title }) }
+  if (first?.on === "prerequisite") return { state: "waiting", label: on.length > 1 ? fill(words.more, { title: short(first.title), n: on.length - 1 }) : fill(words.waits, { title: short(first.title) }) }
   if (!other) return null
-  return { state: "waiting", label: other.on === "start" ? fill(words.start, { day: dayWords(other.day) }) : other.on === "circle" ? words.circle : words.away }
+  return { state: "waiting", label: other.on === "start" ? fill(words.start, { day: dayWords(other.day, board.today.value) }) : other.on === "circle" ? words.circle : words.away }
 }
 
 export function dueOf(item: Item, today: string): { readonly said: Words | undefined; readonly late: boolean } {
   if (!item.due) return { said: undefined, late: false }
   const late = item.overdue ? daysBetween(item.due, today) : 0
-  return { said: !late ? dayWords(item.due) : late === 1 ? words.lateOne : fill(words.late, { n: late }), late: late > 0 }
+  return { said: !late ? dayWords(item.due, today) : late === 1 ? words.lateOne : fill(words.late, { n: late }), late: late > 0 }
 }
 
 export class Rows {
   readonly board: Board
-  readonly facts: readonly Fact<Row>[]
+  readonly facts: Live<readonly Fact<Row>[]>
+  readonly #about: Fact<Row>
   readonly projects: Live<readonly Group[]>
   constructor(board: Board) {
     this.board = board
     this.projects = derived(() => board.projects.value.map(one => ({ id: one.key as string, name: asWritten(one.name) })))
     const fact = (id: string, name: Name | Words, width: number, draw: (item: Item) => Child, more: Partial<Fact<Row>> = {}): Fact<Row> => ({ id, name: "zh" in name ? pair(name) : name, width, draw: row => draw(row.item), ...more })
     const { fields } = taskKind
-    this.facts = [
-      fact("about", words.about, 230, item => { const line = lineOf(board, item); return line && h(StateMark, line) }),
+    this.#about = fact("about", words.about, 230, item => { const line = lineOf(board, item); return line && h(StateMark, line) })
+    this.facts = derived(() => [
       fact("priority", fields.priority.name, 72, item => priorityWord(board, item)),
       ...board.people ? [fact("who", board.alone ? fields.assignees.alone : fields.assignees.name, 120, item => whoWord(board, item))] : [],
-      fact("status", fields.status.name, 104, item => stateWord(board, item)),
-      fact("due", fields.due.name, 128, item => { const { said, late } = dueOf(item, board.today.value); return dueWord(board, item, said, late) }, { end: true }),
-    ]
+      fact("status", fields.status.name, board.surface.ground.host.language.value === "zh" ? 92 : 150, item => stateWord(board, item)),
+      fact("due", fields.due.name, 124, item => { const { said, late } = dueOf(item, board.today.value); return dueWord(board, item, said, late) }, { end: true }),
+    ])
   }
 
   id = (row: Row) => row.key
@@ -67,6 +76,7 @@ export class Rows {
     ]
     return steps.length > 0 && h(Path, { steps })
   }
+  about = (row: Row) => this.#about.draw(row)
   under = (row: Row) => this.#place(row.item, null)
   whole = (row: Row) => this.#place(row.item, row.item.project)
   project = (row: Row) => String(row.item.project ?? "")
@@ -74,7 +84,7 @@ export class Rows {
   entries(rows: readonly Row[], view: BoardView, empty: Child): Entries<Row> {
     const { board } = this, today = view.layout === "today", cell = (row: Row, id: string) => view.layout === "columns" ? id : `${String(row.group)}\n${id}`, keys = new Map(rows.map(row => [cell(row, row.id), row.key]))
     return {
-      label: words.tasks, place: `board/${view.layout}`, rows, empty, facts: this.facts, id: this.id, name: this.name, sign: this.sign, done: today ? undefined : this.done, actions: this.actions, onOpen: this.open,
+      label: words.tasks, place: `board/${view.layout}`, rows, empty, facts: view.layout === "columns" ? [this.#about, ...this.facts.value] : this.facts.value, ...view.layout !== "columns" && { more: this.about }, id: this.id, name: this.name, sign: this.sign, done: today ? undefined : this.done, actions: this.actions, onOpen: this.open,
       parent: row => row.item.parent && keys.get(cell(row, row.item.parent)) || (row.item.parent || today && row.item.project ? "\naway" : null),
       belongs: today ? this.whole : this.under,
       ...view.group && { group: this.group, groups: today ? this.parts(rows) : this.heads(board.shown.value?.groups ?? []) },

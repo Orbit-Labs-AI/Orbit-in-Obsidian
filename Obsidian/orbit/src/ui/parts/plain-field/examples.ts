@@ -16,6 +16,7 @@ const resolved = state(false);
 const settingsVal = state("24");
 const cellVal = state("45");
 
+const searched = state("");
 export const examples: readonly Example[] = [
   {
     name: ["路径输入", "Path literal"],
@@ -154,5 +155,10 @@ export const examples: readonly Example[] = [
       value: cellVal,
       unit: ["分", "min"],
     }),
+  },
+  {
+    name: ["搜索", "A search"],
+    shows: ["words"],
+    draw: () => createElement(PlainField, { label: ["搜索任务", "Search tasks"], placeholder: ["搜索任务", "Search tasks"], kind: "words", place: "cell", icon: "search", value: searched }),
   },
 ];

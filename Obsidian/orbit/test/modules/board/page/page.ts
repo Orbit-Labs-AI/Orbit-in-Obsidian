@@ -55,11 +55,10 @@ export async function start() {
     shown?.abort()
     const { signal } = shown = new AbortController()
     place.replaceChildren()
-    let code: Draw | undefined
-    const stop = orbit.me.items(views, all => { code = all.find(one => one.id === "board.main")?.code as Draw | undefined })
-    for (let turn = 0; !code && turn < 100; turn++) await new Promise(done => setTimeout(done, 10))
-    stop()
-    await code!({ el: place, signal, input, title() {}, close() {}, pressed, host } as never, orbit.stay(orbit.me, signal))
+    const code = await new Promise<Draw>((done, fail) => {
+      const stop = orbit.me.items(views, all => { const found = all.find(one => one.id === "board.main"); if (found) { void (found.load() as Promise<Draw>).then(done, fail); queueMicrotask(() => stop()) } })
+    })
+    await code({ el: place, signal, input, title() {}, close() {}, pressed, host } as never, orbit.stay(orbit.me, signal))
   }
   orbit = await Orbit.open(kernel(), modules, {
     person: me, language: around.host.language.value, workspace: { kind: team ? "team" : "solo", name: "Spring guide" },

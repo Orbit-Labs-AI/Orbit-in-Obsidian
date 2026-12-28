@@ -47,6 +47,10 @@
     gap: 8px;
   }
 
+  .orbit-page-tools > .orbit-button {
+    flex: none;
+  }
+
   .orbit-page-says {
     grid-area: says;
   }
@@ -107,6 +111,18 @@
   @container orbit (inline-size < 510px) {
     .orbit-page {
       --orbit-page-edge: 14px;
+    }
+
+    .orbit-page-top {
+      grid-template: "head" auto "tools" auto "says" auto "controls" auto / minmax(0, 1fr);
+    }
+
+    .orbit-page-tools {
+      justify-content: start;
+    }
+
+    .orbit-page-tools > :first-child:not(:last-child) {
+      flex: 1 1 0;
     }
 
     .orbit-page-control:last-child:not(:first-child) {
