@@ -1,12 +1,12 @@
 import { comments, openNew, reopenThread, resolveThread, threads, type CommentKey, type ThreadKey } from "../../../contracts/comment.ts";
+import type { FieldsService } from "../../../contracts/editor.ts";
 import { Refusal, type Draw, type Key, type Rec, type Stay } from "../../../kernel/index.ts";
 import {
   AlertBar, Button, Disclosure, EmptyState, ItemLink, Native, Thread, asWritten, derived, fill, h, mount, state,
   type Child, type Host, type Life, type Surface, type ThreadEntry, type Words,
 } from "../../../ui/index.ts";
-import type { Composer, ComposerOptions, ShowOptions } from "../../../ui/rich-field/index.ts";
 import { standingOf } from "../rules.ts";
-import { replyIn, startOn, type Writes } from "./sending.ts";
+import { draftedOn, replyIn, startOn, type Writes } from "./sending.ts";
 import { reasonOf, words } from "./words.ts";
 
 export interface WindowInput {
@@ -16,14 +16,9 @@ export interface WindowInput {
   readonly comment?: CommentKey | null;
 }
 
-export interface Fields {
-  composer(parent: HTMLElement, options: ComposerOptions): Composer;
-  show(parent: HTMLElement, options: ShowOptions): unknown;
-}
-
 export interface Around {
   readonly host: Host;
-  fields(life: Life): Fields;
+  readonly fields: FieldsService;
   about(on: Key): { readonly name: string; readonly path: string } | null;
   same(one: Key, other: Key): boolean;
 }
@@ -57,9 +52,9 @@ function windowOf({ host, fields, about, same }: Around, { stay, life, title, li
   };
 
   const path = () => note.peek()?.path ?? "";
-  const writer = (writes: Writes, hint: Words, send: Words, calm: boolean) => (element: HTMLElement, own: Life) => {
+  const writer = (writes: Writes, hint: Words, send: Words, focusedFrom: number) => (element: HTMLElement, own: Life) => {
     const { field } = fields(own).composer(element, { ...writes, shape: "short", label: say(hint), hint: say(hint), sendLabel: say(send), note: path }), focus = () => field.focus("end");
-    if (!calm || element.ownerDocument.defaultView!.innerWidth >= NARROW_PX) own.frame(focus);
+    if (element.ownerDocument.defaultView!.innerWidth >= focusedFrom) own.frame(focus);
     return focus;
   };
   const entry = (row: CommentRow): ThreadEntry => {
@@ -84,27 +79,28 @@ function windowOf({ host, fields, about, same }: Around, { stay, life, title, li
     return [
       selected.value
         ? h(AlertBar, { key: "selected", tone: "warn", text: words.selected, exits: [{ label: words.whole, onPress: () => { selected.value = false; } }] })
-        : h(Native, { key: about, mount: writer(startOn(stay, about, show), words.placeholder, words.send, false) }),
+        : h(Native, { key: about, mount: (element, own) => writer(startOn(stay, draftedOn(stay, about, same), show), words.placeholder, words.send, 0)(element, own) }),
       list("open", words.open, rows.filter(row => !resolved.includes(row)), true),
       list("resolved", words.resolved, resolved, false),
     ];
   };
   const threadPage = (thread: ThreadKey): Child => {
     const row = all.value.find(one => one.thread === thread), rows = said.value.filter(one => one.thread === thread);
+    const at = thread === wanted ? input.comment : null, back = on.value && h(Button, { key: "back", icon: "arrow-left", label: words.back, onPress: () => show(null) });
     if (!row || !rows.length) {
       const fate = stay.fate(threads, thread);
-      return fate !== "here" && h(EmptyState, { key: "absent", reason: fate === "deleted" ? words.deleted : words.absent });
+      return fate !== "here" && [back, h(EmptyState, { key: "absent", reason: fate === "deleted" ? words.deleted : words.absent })];
     }
     const standing = standingOf(row).is;
     return [
-      on.value && h(Button, { key: "back", icon: "arrow-left", label: words.back, onPress: () => show(null) }),
+      back,
       standing === "resolved" && h(AlertBar, { key: "resolved", text: words.isResolved, exits: [{ label: words.reopen, onPress: press(reopenThread, row) }] }),
       standing === "resolved-unseen" && h(AlertBar, { key: "unseen", tone: "warn", text: words.unseen, exits: [{ label: words.resolveAnyway, onPress: press(resolveThread, row) }] }),
       problem.value && h(AlertBar, { key: "problem", tone: "crit", text: problem.value }),
       h(Thread, {
-        key: thread, label: name.value ? fill(words.thread, { name: name.value }) : words.bare, entries: rows.map(entry), place: thread, ...input.comment && thread === wanted ? { at: input.comment } : {},
+        key: thread, label: name.value ? fill(words.thread, { name: name.value }) : words.bare, entries: rows.map(entry), place: thread, ...at ? { at } : {},
         ...standing === "resolved" ? {} : { onResolve: press(resolveThread, row) },
-        composer: { key: thread, mount: writer(replyIn(stay, thread), words.answer, words.reply, true) },
+        composer: { key: thread, mount: writer(replyIn(stay, thread), words.answer, words.reply, at ? Infinity : NARROW_PX) },
       }),
     ];
   };

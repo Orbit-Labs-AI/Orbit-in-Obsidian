@@ -9,11 +9,11 @@ const FIELD = '[role="dialog"] .orbit-composer .cm-content';
 
 function hands(lab: LabHost) {
   const seen = () => lab.eval(() => {
-    const box = document.querySelector<HTMLElement>('[role="dialog"]'), writing = box?.querySelector<HTMLElement>(".orbit-composer .cm-content"), sideways = [...box?.querySelectorAll<HTMLElement>("*") ?? []].filter(one => one.getBoundingClientRect().right > innerWidth + 1 && !one.closest(".cm-editor, .orbit-shown")).length;
+    const box = document.querySelector<HTMLElement>('[role="dialog"]'), writing = box?.querySelector<HTMLElement>(".orbit-composer .cm-content"), sideways = [...box?.querySelectorAll<HTMLElement>("*") ?? []].filter(one => one.getBoundingClientRect().right > innerWidth + 1).length;
     return {
       text: box?.innerText ?? "", draft: writing ? writing.querySelector(".cm-placeholder") ? "" : writing.innerText.trim() : null,
       strong: [...box?.querySelectorAll(".orbit-shown strong") ?? []].map(one => one.textContent), entries: box?.querySelectorAll("[data-entry]").length ?? 0,
-      focused: Boolean(document.activeElement?.closest(".orbit-composer")), sideways,
+      focused: Boolean(document.activeElement?.closest(".orbit-composer")), at: document.activeElement?.closest<HTMLElement>("[data-entry]")?.dataset["entry"] ?? null, sideways,
       over: [...box?.querySelectorAll<HTMLElement>(".orbit-dialog-body") ?? []].reduce((most, one) => Math.max(most, one.scrollHeight - one.clientHeight), 0),
     };
   });
@@ -190,4 +190,91 @@ const looks: Part = async (lab, { check, note }) => {
   check("and keeps what was written", (await until(now => now.draft === "kept")).draft === "kept", kept);
 };
 
-export const parts = { route, apart, looks };
+const refused: Part = async (lab, { check }) => {
+  const { until, press, open, lines } = hands(lab), WHY = "Private notes can’t have comments yet";
+  const privacy = (is: "shared" | "private") => lab.eval((now: string) => { (globalThis as any).labPrivacy = now; }, is);
+  const send = () => lab.enter({ mod: true, wait: 0 });
+  const close = async () => { await lab.escape({ wait: 0 }); await until(now => now.text === ""); };
+  await open(NOTE);
+  await privacy("private");
+  await lab.type("40 crowns", 2);
+  await send();
+  const kept = await until(now => now.text.includes(WHY));
+  check("a comment on a private note is refused in plain words and stays in the box", kept.text.includes(WHY) && kept.draft === "40 crowns" && (await lines()).length === 0, kept);
+  await lab.picture("refused-comment");
+  await close();
+  const first = await lab.eval((path: string) => { const { lab: own } = globalThis as any, before = own.keyOf(path); own.rekey(path); return before as string; }, NOTE);
+  await privacy("shared");
+  await open(NOTE);
+  const found = await until(now => now.draft === "40 crowns");
+  check("the note has got another key, and the draft is found under the one it was begun with", found.draft === "40 crowns", found);
+  await send();
+  await until(now => now.entries === 1);
+  const written = await lines();
+  check("sent again it is one comment under the key of its draft", written.length === 1 && written[0]!.do?.some(({ set }) => set["on"] === first) === true, [first, written]);
+
+  await lab.click(FIELD);
+  await privacy("private");
+  await lab.type("For every boat", 2);
+  await send();
+  const answer = await until(now => now.text.includes(WHY));
+  check("so is a reply", answer.text.includes("Not sent: " + WHY) && answer.draft === "For every boat" && answer.entries === 1, answer);
+  await press("Resolve");
+  const open1 = await until(now => now.text.includes("Not done"));
+  await lab.picture("refused-resolve");
+  check("resolving is refused as well, and the reply stays in its box", open1.text.includes("Not done: " + WHY) && !open1.text.includes("is resolved") && open1.draft === "For every boat", open1);
+  await privacy("shared");
+  await press("Resolve");
+  const done = await until(now => now.text.includes("is resolved"));
+  check("once it may be done, the refusal is gone", !done.text.includes("Not done") && done.draft === "For every boat", done);
+  await privacy("private");
+  await press("Reopen");
+  const still = await until(now => now.text.includes("Not done"));
+  check("so is reopening", still.text.includes("Not done: " + WHY) && still.text.includes("is resolved") && still.draft === "For every boat", still);
+  check("and none of it was written", (await lines()).map(({ op }) => op).join() === "comment.create,comment.resolve", (await lines()).map(({ op }) => op));
+  await privacy("shared");
+  await lab.click(FIELD);
+  await send();
+  const sent = await until(now => now.entries === 2 && now.draft === "");
+  check("the reply goes out in the end, once", sent.entries === 2 && sent.draft === "" && !sent.text.includes("is resolved") && (await lines()).length === 3, sent);
+};
+
+const late: Part = async (lab, { check }) => {
+  const { until, open, lines } = hands(lab);
+  const hold = () => lab.eval(() => { const { promise, resolve } = Promise.withResolvers<void>(); Object.assign(globalThis, { labHeld: promise, labLetGo: () => { (globalThis as any).labHeld = undefined; resolve(); } }); });
+  await open(NOTE);
+  await lab.eval(() => { (globalThis as any).labPrivacy = "private"; });
+  await lab.type("40 crowns", 2);
+  await lab.enter({ mod: true, wait: 0 });
+  await until(now => now.text.includes("Not sent"));
+  await lab.escape({ wait: 0 });
+  await until(now => now.text === "");
+  await lab.eval(() => { (globalThis as any).labPrivacy = "shared"; });
+  await sleep(500);
+  await hold();
+  const empty = await open(NOTE);
+  await lab.enter({ mod: true, wait: 0 });
+  await sleep(200);
+  check("the box is open before its draft has come from the disk", empty.draft === "" && (await until(() => true)).entries === 0, empty);
+  await lab.eval(() => { (globalThis as any).labLetGo(); });
+  const back = await until(now => now.draft === "40 crowns" && now.text.includes("Review it before sending"));
+  await lab.picture("late");
+  check("Mod+Enter pressed before the draft has come sends nothing: the words are there and the box says so", back.draft === "40 crowns" && back.text.includes("Loaded an earlier draft from this device. Review it before sending.") && (await lines()).length === 0, back);
+  await lab.enter({ mod: true, wait: 0 });
+  await until(now => now.entries === 1);
+  check("pressed again it is sent, once", (await lines()).length === 1, await until(() => true));
+
+  const [thread, comment] = await lab.eval(async () => {
+    const { lab: own } = globalThis as any, thread = await own.answer(40), early = own.orbit.me.all(own.comments);
+    const wanted = [...early].find((row: any) => row.said.text.includes("**3**")).comment as string;
+    own.close();
+    await own.openThread(thread, wanted);
+    return [thread as string, wanted];
+  });
+  await until(now => now.at === comment);
+  await sleep(400);
+  const there = await until(() => true);
+  check("opened at one comment the keyboard stands there, not in the box", there.at === comment && !there.focused, [thread, comment, there]);
+};
+
+export const parts = { route, apart, looks, refused, late };
