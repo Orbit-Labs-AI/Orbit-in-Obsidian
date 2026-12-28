@@ -13,7 +13,7 @@ export interface Receipt { readonly act: ActId; readonly sum: string; readonly o
 export type News = (act: Act, past: boolean) => void;
 interface Image { readonly print: string; readonly file: string; readonly since: Act[]; readonly delta?: string }
 export interface Head {
-  readonly v: 1; readonly device: string; readonly began: boolean; readonly seen: string; readonly n: number; readonly mine?: ActId; readonly missing: ActId[];
+  readonly v: 1; readonly device: string; readonly began: boolean; readonly origins: string; readonly seen: string; readonly n: number; readonly mine?: ActId; readonly missing: ActId[];
   readonly files: [name: string, holds: string, length: number][]; readonly unread: [string, string][]; readonly incoming: [Act, boolean][];
   readonly blocked: [Act, boolean][];
   readonly denied: [ActId, string][];
@@ -164,6 +164,7 @@ export class Store {
     if (!head) return this.saveNow();
     this.#began = head.began;
     this.#seen = Seen.from(head.seen);
+    this.log.origins = Seen.from(head.origins ?? "");
     this.#n = head.n;
     this.#mine = head.mine;
     for (const id of head.missing) this.#missing.add(id);
@@ -450,8 +451,9 @@ export class Store {
       }
     }
     const images = [...this.#images].filter(([name]) => !fresh.has(name)).concat([...fresh].map(([name, { image }]) => [name, image]));
+    const captured = [...this.log.captured];
     const head: Head = {
-      v: 1, device: this.device, began: this.#began, seen: this.#seen.toString(), n: this.#n, ...(this.#mine ? { mine: this.#mine } : {}), missing: [...this.#missing],
+      v: 1, device: this.device, began: this.#began, origins: this.log.origins.toString(), seen: this.#seen.toString(), n: this.#n, ...(this.#mine ? { mine: this.#mine } : {}), missing: [...this.#missing],
       files: [...this.log.files].map(([name, file]) => [name, file.holds.toString(), file.length]), unread: [...this.log.unread], incoming: this.#incoming,
       denied: [...this.#denied], since: [...this.#since], keys: [...this.keys], blocked: [...this.#blocked.values()], images, more: this.#more(),
     };
@@ -464,6 +466,7 @@ export class Store {
       for (const name of fresh.keys()) this.#images.delete(name);
       throw error;
     }
+    await this.log.retire(captured);
     const used = new Set(images.map(([, image]) => image.file));
     for (const file of old) if (file && !used.has(file)) await local.remove(file).catch(() => undefined);
   }
