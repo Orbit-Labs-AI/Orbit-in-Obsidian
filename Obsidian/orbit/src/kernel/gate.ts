@@ -119,14 +119,14 @@ export class Gate {
   readonly #host: Host;
   readonly #work: Work;
   readonly #find: (name: string) => Collection<any> | undefined;
-  readonly #speak: (caller: Caller) => Speaker;
+  readonly #speak: <More extends object>(caller: Caller, more: More) => Speaker & More;
   readonly #aliases = new Map<string, Operation>();
   readonly #homes = new Map<string, { readonly operation: Operation; readonly home: Home }>();
   readonly #guards: Home[] = [];
   readonly #running = new Map<string, { readonly sum: string; readonly done: Promise<Done<any>> }>();
   readonly #report: (where: string, error: unknown, unheard?: Caller) => void;
 
-  constructor(store: Store, host: Host, work: Work, report: (where: string, error: unknown, unheard?: Caller) => void, find: (name: string) => Collection<any> | undefined, speak: (caller: Caller) => Speaker) {
+  constructor(store: Store, host: Host, work: Work, report: (where: string, error: unknown, unheard?: Caller) => void, find: (name: string) => Collection<any> | undefined, speak: <More extends object>(caller: Caller, more: More) => Speaker & More) {
     this.#speak = speak;
     this.#find = find;
     this.#store = store;
@@ -556,7 +556,7 @@ export class Gate {
       const reach = doing as unknown as Reach<unknown, O, any>;
       let last = this.#host.clock.now();
       try {
-        const result = await this.#work.limit(60_000, signal, turn => this.#look(reach.run(input, Object.freeze({ ...this.#speak({ ...caller, signal: turn, hops: (caller.hops ?? 0) + 1 }), ...this.look(by, turn) })), call, () => { last = this.#host.clock.now(); }), () => last);
+        const result = await this.#work.limit(60_000, signal, turn => this.#look(reach.run(input, this.#speak({ ...caller, signal: turn, hops: (caller.hops ?? 0) + 1 }, this.look(by, turn))), call, () => { last = this.#host.clock.now(); }), () => last);
         out = freeze(operation.output.check(result, "out")) as O;
         await record(JSON.stringify({ out }));
       } catch (error) {

@@ -35,6 +35,8 @@ export class Desk {
   readonly #unkept = new Map<BlankKey, { readonly by: string; readonly values: unknown; readonly sent: boolean }>();
   readonly #made = new WeakSet<Shown>();
   readonly #ready: Promise<unknown>;
+  #turn = 0;
+  #unwinding = false;
 
   constructor(ports: DeskPorts, stage: Stage) {
     this.ports = ports;
@@ -66,17 +68,19 @@ export class Desk {
       this.ports.tell({ key: `${item}:offered`, title: this.name(item), says: offered, item });
       return "offered";
     }
+    const turn = ++this.#turn;
     if (among || !this.top) this.trail.value = { among: among ?? [], anchor: item };
-    await this.#show(kind, item, this.top ? "into" : "open", at ?? null);
+    await this.#show(kind, item, this.top ? "into" : "open", at ?? null, turn);
     return "dialog";
   }
 
   async go(step: 1 | -1): Promise<boolean> {
     const trail = this.trail.peek(), item = trail && along(trail, step), kind = item && this.#kinds.find(one => one.data.kind === item.split(":", 1)[0]);
-    if (!kind || this.top && !await this.stage.leaves(this.top)) return false;
+    if (!kind) return false;
+    const turn = ++this.#turn;
+    if (this.top && !await this.stage.leaves(this.top) || this.#turn !== turn) return false;
     this.trail.value = { ...trail, anchor: item };
-    await this.#show(kind, item, "instead", null);
-    return true;
+    return this.#show(kind, item, "instead", null, turn);
   }
 
   async openNew(by: string, values: Values, byAgent = false): Promise<"dialog" | "offered"> {
@@ -139,10 +143,13 @@ export class Desk {
     const ground = this.#ground.peek().filter(one => one !== shown);
     if (ground.length === this.#ground.peek().length) return;
     this.#ground.value = ground;
+    if (!this.#unwinding) this.#turn++;
     const below = ground.at(-1);
     if (shown instanceof Page && !ground.length) this.ports.say({ item: shown.key, open: false });
     else if (below instanceof Page) this.ports.say({ item: below.key, open: true });
+    const trail = this.trail.peek();
     if (!ground.length) this.trail.value = null;
+    else if (below instanceof Page && trail && trail.among.includes(below.key)) this.trail.value = { ...trail, anchor: below.key };
     this.#clear();
     await this.#leave(shown);
   }
@@ -154,19 +161,33 @@ export class Desk {
     if (left === "kept" || left === "only here") this.ports.tell({ key: shown.key, title: shown.title, blank: shown.key, ...(left === "kept" ? { says: kept } : { says: onlyHere, tone: "warn", lasting: true }) });
   }
 
-  async #show(kind: Kind, item: Key, how: "open" | "into" | "instead", at: string | null): Promise<void> {
+  async #show(kind: Kind, item: Key, how: "open" | "into" | "instead", at: string | null, turn: number): Promise<boolean> {
     const ground = this.#ground.peek(), found = ground.findIndex(shown => shown.key === item);
-    if (found >= 0) { for (const _ of ground.slice(found + 1)) this.stage.back(); this.at.value = at; return; }
+    if (found >= 0) {
+      while (this.#ground.peek().length > found + 1 && this.#ground.peek()[found]?.key === item) {
+        const top = this.top!;
+        if (!await this.stage.leaves(top) || this.#turn !== turn) return false;
+        this.#unwinding = true;
+        try { this.stage.back(); } finally { this.#unwinding = false; }
+        if (this.top === top) break;
+      }
+      this.at.value = at;
+      return true;
+    }
     const code = kind.code ?? await kind.load(), others: Part[] = [];
     for (const other of this.#others) if (other.data.on === "every" || other.data.on.includes(kind.data.kind)) {
       others.push({ name: other.id, data: other.data, code: other.code ?? await other.load().catch((error: unknown) => { this.ports.report(error); return undefined; }) });
     }
+    if (this.#turn !== turn) return false;
     const page = new Page(this.ports, item, kind.data, code, others, this.#homes.get(kind.data.kind));
     await page.ready();
+    if (this.#turn !== turn) { await page.leave(); return false; }
     this.at.value = at;
     this.#place(page, how === "open" && this.top ? "into" : how !== "open" && !this.top ? "open" : how);
+    return true;
   }
   #place(shown: Shown, how: "open" | "into" | "instead"): void {
+    this.#turn++;
     const before = this.#ground.peek();
     this.#ground.value = [...how === "instead" ? before.slice(0, -1) : before, shown];
     if (how === "instead" && before.length) void this.#leave(before.at(-1)!);

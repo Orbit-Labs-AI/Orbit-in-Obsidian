@@ -151,7 +151,7 @@ interface ObsidianAppShape {
     enabledPlugins: Set<string>;
   };
   commands: {
-    commands: Record<string, { id?: string; name?: string }>;
+    listCommands(): { id: string }[];
   };
   setting?: {
     pluginTabs?: Array<{ id?: string; name?: string; plugin?: unknown }>;
@@ -638,7 +638,7 @@ export class OrbitAppSession {
         ...enabledPlugins,
       ]);
       const legacyOrbitIds = [...allKnownIds].filter(id => id.startsWith("orbit-")).sort();
-      const orbitCommands = Object.keys(commands.commands)
+      const orbitCommands = commands.listCommands().map(({ id }) => id)
         .filter(id => id === "orbit" || id.startsWith("orbit:") || id.startsWith("orbit-"))
         .sort();
       const settingTabs = (setting?.pluginTabs ?? [])
