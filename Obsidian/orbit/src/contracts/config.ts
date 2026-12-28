@@ -536,11 +536,11 @@ export const config = declare({
   fixed: true,
   settings: [keepOwnAppearance],
   collections: [start],
-  operations: { open: openSettings, beginStart, finishStart },
+  operations: { beginStart, finishStart, open: openSettings },
   gives: [
+    command(openSettings, { icon: "settings" }),
     give(startsWithOrbit, { id: "config.pages", feature: "config.unified-settings", data: null }),
     switchOff,
-    command(openSettings, { icon: "settings" }),
   ],
   skill: {
     zh: "用户说设置不对或某个功能不工作时，先用 config.list 或 config.explain，再用 config.update。",
