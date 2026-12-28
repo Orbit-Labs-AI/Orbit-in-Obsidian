@@ -120,7 +120,7 @@ export class Orbit {
     this.#services = new Map(services);
     this.work = new Work(host.clock, (where, error) => this.report(where, error));
     this.store = new Store(host, this.work, device, this.#stop.signal, (act, past) => this.#follows.news(act, past));
-    this.#follows = new Follows(this.store, this.work, (by, via, cause, signal, key) => this.#speaker({ by, via, cause, signal, hops: cause.hops ?? 0 }, key), (where, error) => this.report(where, error));
+    this.#follows = new Follows(this.store, this.work, (here, cause, signal, key) => this.#speaker({ by: here ? cause.by : { person }, via: "automatic", cause, signal, hops: cause.hops ?? 0 }, key), (where, error) => this.report(where, error));
     const collections = new Map<string, AnyCollection>();
     const find = (name: string) => collections.get(name);
     this.#gate = new Gate(this.store, host, (where, error) => this.report(where, error), find);
@@ -166,7 +166,7 @@ export class Orbit {
 
   static async open(host: Host, modules: readonly Module[], setup: Setup = {}): Promise<Orbit> {
     const opening = slot(Orbit.#homes, host.local, async () => {
-      const head = await memory(host), orbit = new Orbit(host, head?.device ?? host.random(10), modules, setup);
+      const head = await memory(host), orbit = new Orbit(host, head?.device ?? host.device?.id ?? host.random(10), modules, setup);
       try { await orbit.#open(head); return orbit; } catch (error) { orbit.#stop.abort(); orbit.work.end(); throw error; }
     });
     const orbit = await opening.catch(error => { Orbit.#homes.delete(host.local); throw error; });
@@ -199,6 +199,10 @@ export class Orbit {
     }, this.#stop.signal);
     this.host.disk.watch(path => void this.store.look(path), this.#stop.signal);
   }
+
+  #settled: Promise<void> | undefined;
+  get settled(): Promise<void> { return this.#settled ??= this.caughtUp(); }
+  health() { return this.store.health(); }
 
   async caughtUp(): Promise<void> {
     await this.store.log.clean();

@@ -1,4 +1,4 @@
-import type { Act, By } from "./store/act.ts";
+import type { Act } from "./store/act.ts";
 import type { Changed, Event, Follow } from "./declare.ts";
 import type { Speaker } from "./orbit.ts";
 import { previous } from "./own.ts";
@@ -15,13 +15,13 @@ const TRIES = 5;
 export class Follows {
   readonly #store: Store;
   readonly #work: Work;
-  readonly #speak: (by: By, via: string, cause: Act, signal: AbortSignal, key: string) => Speaker;
+  readonly #speak: (here: boolean, cause: Act, signal: AbortSignal, key: string) => Speaker;
   readonly #report: (where: string, error: unknown) => void;
   readonly #all = new Map<string, { part: Part; follow: Follow<any>; name: string }>();
   readonly #todo = new Map<string, Todo[]>();
   #known: readonly string[] | undefined;
 
-  constructor(store: Store, work: Work, speak: (by: By, via: string, cause: Act, signal: AbortSignal, key: string) => Speaker, report: (where: string, error: unknown) => void) {
+  constructor(store: Store, work: Work, speak: (here: boolean, cause: Act, signal: AbortSignal, key: string) => Speaker, report: (where: string, error: unknown) => void) {
     this.#store = store;
     this.#work = work;
     this.#speak = speak;
@@ -53,7 +53,7 @@ export class Follows {
 
   #note(name: string, act: Act): void {
     const { follow } = this.#all.get(name)!;
-    if ((local(follow) && !this.#store.origin(act)) || act.via === `follow:${name}`) return;
+    if (local(follow) && !this.#store.origin(act)) return;
     for (const [at, change] of act.do.entries()) {
       const declaration = "event" in follow ? follow.event : follow.fact;
       if (change.in !== declaration.of.name || ("event" in follow && !matches(follow.event, change))) continue;
@@ -76,7 +76,7 @@ export class Follows {
         const alive = await part.start();
         await this.#work.limit(60_000, alive.signal, signal => {
           const effect = JSON.stringify([name, act.act, at]);
-          const speaker = this.#speak(act.by, `follow:${name}`, act, signal, effect);
+          const speaker = this.#speak(local(follow), act, signal, effect);
           const of = "event" in follow ? follow.event.of : follow.fact.of;
           return alive.handlers.follows![key]!({
             ...changed(change), act, n: act.n, by: act.by, device: act.device, at: act.at, record: change.id, operation: act.op,

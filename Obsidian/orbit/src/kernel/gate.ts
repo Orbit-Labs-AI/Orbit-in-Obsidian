@@ -174,6 +174,7 @@ export class Gate {
     const { lookUp, archive } = this.#store;
     const allowed = (of: AnyCollection, id: string) => !signal.aborted && this.sees(by, of, id);
     return {
+      travel: act => archive.travel(act),
       get: (of, id) => allowed(of, id) ? lookUp.get(of, id) : undefined,
       all: function* (of) {
         const key = Object.keys(of.key ?? {})[0] ?? "id";

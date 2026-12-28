@@ -12,6 +12,6 @@ export { resolveConflict, settings, switchModule, undo, updateSettings } from ".
 export { byPerson, day, each, either, flag, json, key, list, long, map, maybe, moment, named, number, one, orNull, Refusal, set, shape, text, whole } from "./store/schema.ts";
 export type { ByPerson, Checked, Day, Each, Fields, Json, JsonSchema, Key, Language, ListChange, Long, LongText, Maybe, Mistake, Moment, Name, Named, Of, Reason, Shape, Solid, Type, Words } from "./store/schema.ts";
 export { patch } from "./store/record.ts";
-export type { About, AnyCollection, Archive, Difference, Fate, FieldOf, KeyOf, Look, Open, Patch, Revision } from "./store/record.ts";
+export type { About, AnyCollection, Archive, Difference, Fate, FieldOf, Health, KeyOf, Look, Open, Patch, Revision } from "./store/record.ts";
 export type { Tx } from "./store/tx.ts";
 export type { Jobs as Work, Lane } from "./work.ts";

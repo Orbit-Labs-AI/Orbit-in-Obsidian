@@ -119,6 +119,23 @@ test("a part catches up with everything it missed, if it asks for the past", asy
   strictEqual(index.size, 28);
 });
 
+test("a follower on Ann's device credits Ann, not Bob who sent the news", async () => {
+  const world = new World(), hub = new Hub(world), bob = new Device(world, modules, "bob");
+  let reply: string | undefined;
+  const ann = new Device(world, [...modules, listener("react", { fact: completed, from: "everywhere" }, async (_, caller) => {
+    reply = (await caller.call(postComment, { on: "bob", text: "read" })).act;
+  })], "ann");
+  await bob.open();
+  await ann.open();
+  const { out } = await world.finish(bob.orbit.me.call(createTask, { title: "ask" }));
+  const changed = await world.finish(bob.orbit.me.call(changeTask, { id: out.id, status: "done" }));
+  for (const device of [bob, ann]) await world.finish(hub.meet(device, "sync"));
+  await world.finish(ann.orbit.still());
+  ok(reply);
+  const act = await world.finish(ann.orbit.store.log.find(reply));
+  deepStrictEqual([act?.by.person, act?.via, act?.cause, act?.hops], ["ann", "automatic", changed.act, 1]);
+});
+
 test("a chain of automatic acts ends by itself, on one device and between two", async () => {
   const flip: Follow<typeof comments> = { fact: fact(comments, change => "solved" in change.set), from: "everywhere" };
   const world = new World(23), hub = new Hub(world);
