@@ -1,0 +1,109 @@
+export type Value = string | number | boolean | null
+
+export type Filter =
+  | readonly Value[]
+  | { readonly not: readonly Value[] }
+  | { readonly from: string | number; readonly to?: string | number }
+  | { readonly from?: string | number; readonly to: string | number }
+
+export interface BoardView {
+  readonly version: 1
+  readonly search?: string
+  readonly filters?: Readonly<Record<string, Filter>>
+  readonly group?: string | null
+  readonly band?: string | null
+  readonly order?: readonly Order[]
+  readonly levels?: boolean
+  readonly folded?: Readonly<Record<string, boolean>>
+  readonly done?: "all" | number
+  readonly showCanceled?: boolean
+  readonly layout?: string
+  readonly fields?: readonly string[]
+  readonly density?: string
+  readonly [extension: string]: unknown
+}
+
+export interface Order {
+  readonly field: string
+  readonly direction?: "asc" | "desc"
+  readonly [extension: string]: unknown
+}
+
+export interface BoardSource<T> {
+  id(item: T): string
+  parent?(item: T): string | null | undefined
+  readonly fields: Readonly<Record<string, Field<T>>>
+  match?(item: T, search: string): boolean
+  state?(item: T): "open" | "done" | "canceled" | "archived"
+  readonly reparent?: boolean
+  canEdit?(item: T, field: string): boolean
+}
+
+export interface Field<T> {
+  read(item: T): Value | readonly Value[] | undefined
+  readonly values?: readonly { value: Value; label: string }[]
+  readonly none?: string
+  readonly sum?: boolean
+  readonly writable?: boolean
+  readonly multiple?: boolean
+}
+
+export interface Place {
+  readonly group: Value
+  readonly band: Value
+}
+
+export interface ItemRow<T> extends Place {
+  readonly kind: "item"
+  readonly key: string
+  readonly id: string
+  readonly item: T
+  readonly context: boolean
+  readonly home: Place | null
+  readonly level: number
+  readonly path: readonly string[]
+  readonly children: readonly string[]
+  readonly elsewhere: readonly (Place & { id: string })[]
+  readonly folded: boolean
+}
+
+export interface Totals {
+  readonly count: number
+  readonly sums: Readonly<Record<string, number>>
+}
+
+export interface Head extends Totals {
+  readonly kind: "group" | "band"
+  readonly key: string
+  readonly field: string
+  readonly value: Value
+  readonly label: string
+  readonly empty: boolean
+  readonly folded: boolean
+}
+
+export interface Cell<T> extends Place, Totals {
+  readonly rows: readonly ItemRow<T>[]
+  readonly cards: readonly { row: ItemRow<T>; parts: readonly ItemRow<T>[] }[]
+}
+
+export type BoardIssue =
+  | { kind: "missing-parent" | "ambiguous-parent" | "cycle"; id: string; parent: string }
+  | { kind: "duplicate-id"; id: string }
+  | { kind: "unknown-field"; field: string }
+
+export interface BoardRows<T> extends Totals {
+  readonly rows: readonly (Head | ItemRow<T>)[]
+  readonly groups: readonly Head[]
+  readonly bands: readonly Head[]
+  readonly cells: readonly Cell<T>[]
+  readonly hidden: {
+    readonly done: number
+    readonly canceled: number
+    readonly archived: number
+    readonly search: number
+    readonly filters: Readonly<Record<string, number>>
+    readonly folded: number
+  }
+  readonly issues: readonly BoardIssue[]
+}
