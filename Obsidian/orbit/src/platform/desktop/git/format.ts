@@ -81,20 +81,22 @@ export interface Change {
   mode: string;
   before: string | null;
   after: string | null;
+  similarity?: number;
 }
 
 export const diffOptions = [
-  "--no-abbrev", "-z", "--raw", "-M", "-C75%", "-l4000", "--no-ext-diff", "--no-textconv", "--no-color",
+  "--no-abbrev", "-z", "--raw", "-C50%", "-l4000", "--no-ext-diff", "--no-textconv", "--no-color",
 ];
 
 export async function raw(header: string, frames: Frames): Promise<Change> {
-  const match = /^:(\d{6}) (\d{6}) (\w+) (\w+) ([ACDMRT])\d*$/.exec(header);
+  const match = /^:(\d{6}) (\d{6}) (\w+) (\w+) ([ACDMRT])(\d*)$/.exec(header);
   if (!match) throw new GitError("damaged");
   const [, oldMode, mode, before, after, status] = match;
   const oldPath = await frames.name();
   const path = status === "C" || status === "R" ? await frames.name() : oldPath;
   return {
     oldMode: oldMode!, mode: mode!, status: status as Change["status"], oldPath, path,
+    ...(match[6] ? { similarity: Number(match[6]) } : {}),
     before: /^0+$/.test(before!) ? null : oid(before!), after: /^0+$/.test(after!) ? null : oid(after!),
   };
 }

@@ -5,6 +5,9 @@ import { GitError, GitProcess } from "./process.ts";
 import { oid } from "./format.ts";
 import { blobId, diff, objects, tree, type ObjectSpec, type Page } from "./objects.ts";
 import { ignored, refs, watchRefs } from "./refs.ts";
+import { history, lineAuthors, type HistoryOptions } from "./history.ts";
+
+export type { Commit, Edit, Hunk, ParentDiff, HistoryOptions } from "./history.ts";
 
 export { GitError } from "./process.ts";
 export type { FailureKind } from "./process.ts";
@@ -101,6 +104,14 @@ class Repository {
 
   diff(base: string, head: string, signal?: AbortSignal) {
     return diff(this.#git, oid(base, this.objectFormat), oid(head, this.objectFormat), signal);
+  }
+
+  history(head: string, options?: HistoryOptions) {
+    return history(this.#git, oid(head, this.objectFormat), options);
+  }
+
+  lineAuthors(head: string, wanted: ReadonlyMap<string, readonly number[]>, signal?: AbortSignal) {
+    return lineAuthors(this.#git, oid(head, this.objectFormat), wanted, signal);
   }
 
   async changed(commit: string, pages: readonly Page[], signal?: AbortSignal) {

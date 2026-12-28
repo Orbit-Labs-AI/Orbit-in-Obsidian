@@ -1,0 +1,102 @@
+import { test } from "node:test";
+import assert from "node:assert/strict";
+import { lab, all } from "./lab.ts";
+import { openGit } from "../../../../src/platform/desktop/git/index.ts";
+
+test("one walk gives whole history, exact paths, blobs, authors and an incremental boundary", async t => {
+  const { root, write, commit, git } = await lab(t);
+  const from = "第[12]章.md", to = "commit 000\nmoved\t*.md";
+  await write(from, "one\ntwo\nthree\nfour\n");
+  await write("第1章.md", "not this one");
+  const first = await commit("start\n\n:fake raw entry\ncommit fake", "First");
+  await git("mv", "--", from, to);
+  const moved = await commit("rename");
+  await write(from, "a different page\n");
+  const reused = await commit("reuse");
+  await write(to, "one\nnew two\nthree\nfour\nfive\n");
+  const last = await commit("edit", "Last");
+  const repo = await openGit(root);
+  t.after(() => repo.dispose());
+  const history = await all(repo.history(last));
+  assert.deepEqual(history.map(c => c.oid), [last, reused, moved, first]);
+  assert.equal(history[3]?.message, "start\n\n:fake raw entry\ncommit fake");
+  assert.deepEqual(history[0]?.parents, [reused]);
+  assert.equal(history[0]?.author.name, "Last");
+  assert.equal(history[2]?.diffs[0]?.changes[0]?.oldPath, from);
+  assert.equal(history[2]?.diffs[0]?.changes[0]?.before, history[0]?.diffs[0]?.changes[0]?.before);
+  assert.equal(repo.stats.starts, 3);
+  const page = await all(repo.history(last, { paths: [to] }));
+  assert.deepEqual(page.map(c => c.oid), [last, moved, first]);
+  assert.deepEqual((await all(repo.history(last, { paths: [from] }))).map(c => c.oid), [reused]);
+  const start = repo.stats.starts;
+  const recent = await all(repo.history((await repo.head())!, { after: moved, paths: [from, to] }));
+  assert.deepEqual(recent.map(c => c.oid), [last, reused]);
+  assert.equal(repo.stats.starts - start, 2);
+  const credits = await all(repo.lineAuthors(last, new Map([[from, [1]], [to, [1, 2, 3, 4, 5]]])));
+  assert.deepEqual(credits.filter(c => c.path === to).sort((a, b) => a.line - b.line).map(c => c.oid), [first, last, first, first, last]);
+  assert.equal(credits.find(c => c.path === from)?.oid, reused);
+  assert.equal(repo.stats.starts - start, 3);
+});
+
+test("a merge keeps both parent diffs and does not claim unchanged lines from a renamed branch", async t => {
+  const { root, git, write, commit } = await lab(t);
+  await write("a", "one\ntwo\nthree\nfour\nfive\n");
+  const base = await commit("initial");
+  await git("switch", "-qc", "other");
+  await git("mv", "a", "b");
+  const renamed = await commit("rename");
+  await write("b", "one\ntwo\nthree\nfour\nlast change\n");
+  const last = await commit("last line", "Bob");
+  await git("switch", "-q", "main");
+  await write("a", "first change\ntwo\nthree\nfour\nfive\n");
+  const first = await commit("first line", "Alice");
+  await git("merge", "-qm", "both", "other");
+  const merged = await git("rev-parse", "HEAD");
+  const repo = await openGit(root);
+  t.after(() => repo.dispose());
+  const history = await all(repo.history(merged, { paths: ["b"] }));
+  assert.deepEqual(new Set(history.map(c => c.oid)), new Set([base, renamed, first, last, merged]));
+  assert.deepEqual(history[0]!.diffs.map(d => d.parent), [first, last]);
+  const authors = await all(repo.lineAuthors(merged, new Map([["b", [1, 2, 5]]])));
+  assert.deepEqual(authors.sort((a, b) => a.line - b.line).map(c => c.oid), [first, base, last]);
+});
+
+test("a copy starts its own history; moving away and replacing the source at once keeps two separate histories", async t => {
+  const { root, write, commit, git } = await lab(t);
+  const text = "原来的页面\n".repeat(60);
+  await write("source", text);
+  const original = await commit();
+  await write("copy", text);
+  const copy = await commit();
+  await git("mv", "source", "moved");
+  await write("source", "a new page\n");
+  const replaced = await commit();
+  await git("commit", "--allow-empty", "-qm", "empty");
+  const head = await git("rev-parse", "HEAD");
+  const repo = await openGit(root);
+  t.after(() => repo.dispose());
+  const history = async (path: string) => (await all(repo.history(head, { paths: [path] }))).map(c => c.oid);
+  assert.deepEqual(await history("moved"), [replaced, original]);
+  assert.deepEqual(await history("copy"), [copy]);
+  assert.deepEqual(await history("source"), [replaced]);
+  assert.equal((await all(repo.history(head))).length, 4);
+});
+
+test("large binary data, an interrupted history and a consumer returning early do not poison the next walk", async t => {
+  const { root, write, commit } = await lab(t);
+  await write("binary", Buffer.alloc(128000));
+  await write("x", "x\n".repeat(40000));
+  const first = await commit("a".repeat(30000));
+  await write("x", "x\nsecond\n");
+  const head = await commit("second");
+  const repo = await openGit(root);
+  t.after(() => repo.dispose());
+  const cancelled = new AbortController();
+  const stream = repo.history(head, { signal: cancelled.signal, hunks: true });
+  assert.equal((await stream.next()).value?.oid, head);
+  cancelled.abort();
+  await assert.rejects(stream.next(), { kind: "cancelled" });
+  for await (const item of repo.history(head)) { assert.equal(item.oid, head); break; }
+  assert.equal(repo.stats.active, 0);
+  assert.deepEqual((await all(repo.history(head))).map(c => c.oid), [head, first]);
+});
