@@ -1,160 +1,17 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { commentModule, createComment, replyTo } from "../../../src/contracts/comment.ts";
-import {
-  contextModule, packContext, privacy,
-  type Ask, type ContextPacket, type PrivacyClassifier, type Visibility,
-} from "../../../src/contracts/context.ts";
-import { documentModule, ensureFile, files } from "../../../src/contracts/document.ts";
-import { asks, type Handle } from "../../../src/contracts/mention.ts";
-import { createProject, projectModule } from "../../../src/contracts/project.ts";
-import { createTask, taskModule, updateTask } from "../../../src/contracts/task.ts";
-import {
-  contract, digest, give, implement, offer, Refusal,
-  type By, type Guard, type Key, type Module, type Operation, type Options, type Setup,
-} from "../../../src/kernel/index.ts";
-import { modules as registeredModules } from "../../../src/modules/index.ts";
-import { createCommentModule } from "../../../src/modules/comment/index.ts";
+import { createProject } from "../../../src/contracts/project.ts";
 import { parse } from "../../../src/shared/markdown/parser.ts";
 import { hashOf, placeOf, spotOf } from "../../../src/shared/markdown/place.ts";
-import { Device, World } from "../../kit/world/world.ts";
-import { VaultFiles } from "../document/harness.ts";
-
-interface HarnessOptions {
-  readonly person?: string;
-  readonly workspace?: "solo" | "team";
-  readonly classify?: (target: Key, path?: string) => Visibility;
-  readonly guard?: Guard;
-}
-
-async function openHarness(options: HarnessOptions = {}) {
-  const world = new World(42);
-  const person = options.person ?? "me";
-  const workspace = options.workspace ?? "solo";
-  const vault = new VaultFiles(() => Math.floor(world.now), () => undefined);
-
-  const privacyMod: Module | null = options.classify ? {
-    of: contract({
-      id: "test-privacy",
-      name: { zh: "测试隐私", en: "Test privacy" },
-      gives: [give(privacy, { id: "test-privacy.classifier", feature: "context.privacy", data: {} })],
-    }),
-    load: async () => ({
-      default: implement(
-        contract({
-          id: "test-privacy",
-          name: { zh: "测试隐私", en: "Test privacy" },
-          gives: [give(privacy, { id: "test-privacy.classifier", feature: "context.privacy", data: {} })],
-        }),
-        () => ({
-          gives: {
-            "test-privacy.classifier": {
-              classify: (target: Key, path?: string) => options.classify!(target, path),
-            } satisfies PrivacyClassifier,
-          },
-        }),
-      ),
-    }),
-  } : null;
-
-  const guardMod: Module | null = options.guard ? {
-    of: contract({
-      id: "test-guard",
-      guards: true,
-      name: { zh: "测试权限", en: "Test guard" },
-    }),
-    load: async () => ({
-      default: implement(
-        contract({
-          id: "test-guard",
-          guards: true,
-          name: { zh: "测试权限", en: "Test guard" },
-        }),
-        () => ({ guard: options.guard! }),
-      ),
-    }),
-  } : null;
-
-  const docMod: Module = { of: documentModule, load: () => import("../../../src/modules/document/index.ts") };
-  const projMod: Module = { of: projectModule, load: () => import("../../../src/modules/project/index.ts") };
-  const taskMod: Module = { of: taskModule, load: () => import("../../../src/modules/task/index.ts") };
-  const commentMod: Module = {
-    of: commentModule,
-    load: async () => ({ default: createCommentModule({ privacy: () => "shared" }) }),
-  };
-  const ctxMod: Module = { of: contextModule, load: () => import("../../../src/modules/context/index.ts") };
-
-  const allModules: Module[] = [
-    docMod,
-    projMod,
-    taskMod,
-    commentMod,
-    ctxMod,
-    ...(privacyMod ? [privacyMod] : []),
-    ...(guardMod ? [guardMod] : []),
-  ];
-
-  class TestDevice extends Device {
-    override setup(): Setup {
-      return {
-        ...super.setup(),
-        workspace: { kind: workspace, name: workspace === "solo" ? "Personal" : "Orbit Team" },
-        services: [offer(files, vault.service)],
-      };
-    }
-  }
-
-  const device = new TestDevice(world, allModules, person);
-  const orbit = await device.open();
-  for (const mod of allModules) {
-    await world.finish(orbit.part(mod.of.id).start());
-  }
-
-  const call = <I, O>(operation: Operation<I, O, any>, input: I, callOptions: Options = {}) =>
-    world.finish(orbit.me.call(operation, input, callOptions));
-  const as = (by: By, via = "agent") => <I, O>(operation: Operation<I, O, any>, input: I, callOptions: Options = {}) =>
-    world.finish(orbit.as(by, via).call(operation, input, callOptions));
-
-  const addNote = async (path: string, text: string) => {
-    vault.seed(path, text);
-    const { out } = await call(ensureFile, { path });
-    return out.file;
-  };
-
-  return {
-    world,
-    device,
-    orbit,
-    vault,
-    call,
-    as,
-    addNote,
-    close: () => device.close(),
-  };
-}
-
-function makeAsk(
-  words: string,
-  about: readonly [Handle, ...Handle[]],
-  options: { readonly key?: string; readonly asker?: string; readonly toPerson?: string; readonly agent?: string } = {},
-): Ask {
-  const asker = options.asker ?? "me";
-  const toPerson = options.toPerson ?? asker;
-  const agent = options.agent ?? "alphaino";
-  return asks({
-    key: options.key ?? `send:${digest(words + JSON.stringify(about))}`,
-    asker,
-    words,
-    names: [],
-    to: [{ agent: { person: toPerson, agent }, wish: null }],
-    about,
-    answer: "reply",
-  })[0]!;
-}
+import { makeAsk, openHarness } from "./harness.ts";
+import { contextModule, type Ask, type ContextPacket } from "../../../src/contracts/context.ts";
+import { createTask, updateTask } from "../../../src/contracts/task.ts";
+import { digest, Refusal, type Key } from "../../../src/kernel/index.ts";
+import { modules as registeredModules } from "../../../src/modules/index.ts";
 
 function assertPacketAccounting(packet: ContextPacket): void {
-  const counted = packet.words.length + packet.sources.reduce((sum, src) => sum + src.chars, 0);
-  assert.equal(packet.used, counted, "packet.used must equal words.length + sum(source.chars)");
+  assert.equal(packet.used, JSON.stringify(packet).length);
   assert.ok(packet.used <= packet.limit, `packet.used (${packet.used}) must not exceed limit (${packet.limit})`);
   assert.equal(packet.hasPrivate, packet.sources.some(src => src.private));
   packet.sources.forEach((src, index) => {
@@ -204,7 +61,7 @@ test("packs Chinese and English note passage with ancestor headings and bounded 
     ]);
 
     const t0 = performance.now();
-    const { out: packet } = await env.call(packContext, { ask, limit: 4_000 });
+    const packet = await env.pack(ask, 4_000);
     const ms = performance.now() - t0;
 
     assertPacketAccounting(packet);
@@ -265,7 +122,7 @@ test("packs a Markdown table cell or row with its column headers intact", { tags
     ]);
 
     const t0 = performance.now();
-    const { out: packet } = await env.call(packContext, { ask, limit: 3_000 });
+    const packet = await env.pack(ask, 3_000);
     const ms = performance.now() - t0;
 
     assertPacketAccounting(packet);
@@ -308,7 +165,7 @@ test("packs a passage from a 500 KB note within budget without mid-sentence trun
     ]);
 
     const t0 = performance.now();
-    const { out: packet } = await env.call(packContext, { ask, limit: 6_000 });
+    const packet = await env.pack(ask, 6_000);
     const ms = performance.now() - t0;
 
     assertPacketAccounting(packet);
@@ -368,7 +225,7 @@ test("reports deleted passages and deleted files as omitted gone, and marks chan
       { on: { to: "file", file: "file:doesnotexist" as Key<"file"> }, seen: null, words: null, why: "chosen" },
     ]);
 
-    const { out: packet } = await env.call(packContext, { ask, limit: 5_000 });
+    const packet = await env.pack(ask, 5_000);
     assertPacketAccounting(packet);
 
     const changedPassage = packet.sources.find(s => s.kind === "passage");
@@ -416,7 +273,7 @@ test("packs a comment thread with replies and the passage or note it hangs on, a
     ]);
 
     const t0 = performance.now();
-    const { out: packet } = await env.call(packContext, { ask, limit: 6_000 });
+    const packet = await env.pack(ask, 6_000);
     const ms = performance.now() - t0;
 
     assertPacketAccounting(packet);
@@ -470,7 +327,7 @@ test("packs a task with full description, state, dates, parent, project, direct 
     ]);
 
     const t0 = performance.now();
-    const { out: packet } = await env.call(packContext, { ask, limit: 16_000 });
+    const packet = await env.pack(ask, 16_000);
     const ms = performance.now() - t0;
 
     assertPacketAccounting(packet);
@@ -529,10 +386,7 @@ test("marks private notes for the owner's own agent and refuses private or forbi
       { on: { to: "file", file: secretFileKey }, seen: null, words: null, why: "here" },
     ], { asker: "alice", toPerson: "alice" });
 
-    const { out: ownerPacket } = await env.as({ person: "alice", agent: { id: "alphaino" } })(packContext, {
-      ask: ownerAsk,
-      limit: 4_000,
-    });
+    const ownerPacket = await env.pack(ownerAsk, 4_000, env.orbit.as({ person: "alice", agent: { id: "alphaino" } }, "agent"));
     assertPacketAccounting(ownerPacket);
     assert.equal(ownerPacket.hasPrivate, true);
     assert.equal(ownerPacket.sources.length, 1);
@@ -544,10 +398,7 @@ test("marks private notes for the owner's own agent and refuses private or forbi
       { on: { to: "item", item: secretTaskKey }, seen: null, words: null, why: "chosen" },
     ], { asker: "bob", toPerson: "bob" });
 
-    const { out: otherPacket } = await env.as({ person: "bob", agent: { id: "alphaino" } })(packContext, {
-      ask: otherAsk,
-      limit: 4_000,
-    });
+    const otherPacket = await env.pack(otherAsk, 4_000, env.orbit.as({ person: "bob", agent: { id: "alphaino" } }, "agent"));
     assertPacketAccounting(otherPacket);
     assert.equal(otherPacket.sources.length, 0);
     assert.equal(otherPacket.hasPrivate, false);
@@ -575,13 +426,13 @@ test("refuses request words that exceed limit and refuses tampered ask digest", 
       { on: { to: "file", file }, seen: null, words: null, why: "here" },
     ]);
     await assert.rejects(
-      env.call(packContext, { ask, limit: 10 }),
+      env.pack(ask, 10),
       (error: unknown) => error instanceof Refusal && error.code === "too-long",
     );
 
     const tampered: Ask = { ...ask, digest: "0".repeat(43) };
     await assert.rejects(
-      env.call(packContext, { ask: tampered, limit: 1_000 }),
+      env.pack(tampered, 1_000),
       (error: unknown) => error instanceof Refusal && error.code === "invalid",
     );
   } finally {
@@ -596,7 +447,7 @@ test("detects task edits after seen and returns the new state with changed=true 
     const firstAsk = makeAsk("@AlphainO review", [
       { on: { to: "item", item: taskKey! }, seen: null, words: null, why: "here" },
     ]);
-    const { out: firstPacket } = await env.call(packContext, { ask: firstAsk, limit: 4_000 });
+    const firstPacket = await env.pack(firstAsk, 4_000);
     const rev1 = firstPacket.sources[0]!.revision;
 
     await env.call(updateTask, { tasks: [taskKey!], set: { description: "Version 2 with updated figures" } });
@@ -604,7 +455,7 @@ test("detects task edits after seen and returns the new state with changed=true 
     const secondAsk = makeAsk("@AlphainO review again", [
       { on: { to: "item", item: taskKey! }, seen: rev1, words: null, why: "here" },
     ]);
-    const { out: secondPacket } = await env.call(packContext, { ask: secondAsk, limit: 4_000 });
+    const secondPacket = await env.pack(secondAsk, 4_000);
     assertPacketAccounting(secondPacket);
     assert.equal(secondPacket.sources[0]!.changed, true);
     assert.equal(secondPacket.sources[0]!.seen, rev1);

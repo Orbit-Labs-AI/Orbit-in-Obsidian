@@ -1,334 +1,132 @@
-import { hashOf, placeOf, read, spanOf, spotOf, type FileKey, type Place, type Spot } from "../../shared/markdown/place.ts";
-import { columnName, tableOf } from "../../shared/markdown/table.ts";
+import type { InclusionReason } from "../../contracts/context.ts";
+import { digest } from "../../kernel/index.ts";
+import { parse } from "../../shared/markdown/parser.ts";
+import { find, hashOf, placeOf, spanOf, type FileKey, type Place, type Spot } from "../../shared/markdown/place.ts";
 import type { Block, Heading, MarkdownTree } from "../../shared/markdown/tree.ts";
+import type { Citation, Packet } from "./budget.ts";
 
-export interface BoundedBlocks {
-  readonly text: string;
-  readonly spot: Spot | null;
-  readonly included: number;
-  readonly omittedBlocks: number;
-  readonly omittedChars: number;
+export interface Picked {
+  readonly address: string;
+  readonly why: InclusionReason;
+  readonly seen: string | null;
+  readonly words: string | null;
 }
 
-export interface AroundSlice {
-  readonly before: BoundedBlocks | null;
-  readonly after: BoundedBlocks | null;
-  readonly omittedBlocks: number;
-  readonly omittedChars: number;
-}
-
-export interface TableSlice {
-  readonly text: string;
-  readonly includedRows: number;
-  readonly omittedRows: number;
-  readonly omittedChars: number;
-}
-
-export function noteTitleOf(path: string): string {
-  const leaf = path.split("/").at(-1) ?? path;
-  return leaf.endsWith(".md") ? leaf.slice(0, -3) : leaf;
-}
-
-export function fileKeyOfPlace(place: string): FileKey | null {
-  const parsed = read(place as Place);
-  if (!parsed || !parsed.file.startsWith("file:")) return null;
-  return parsed.file as FileKey;
-}
-
-export function rootOfBlock(tree: MarkdownTree, block: Block): Block {
-  let current = block;
-  for (;;) {
-    const parent = tree.locate(current).parent;
-    if (!parent) return current;
-    current = parent;
+function above(tree: MarkdownTree, spot: Spot): Heading[] {
+  const stack: Heading[] = [], first = spot.blocks[0], level = first.kind === "heading" ? first.level : 7;
+  for (const block of tree.roots) {
+    if (tree.locate(block).from >= tree.locate(first).from) break;
+    if (block.kind !== "heading") continue;
+    while (stack.length && stack.at(-1)!.level >= block.level) stack.pop();
+    if (block.level < level) stack.push(block);
   }
-}
-
-export function headingsAbove(tree: MarkdownTree, spot: Spot): readonly Heading[] {
-  const first = spot.blocks[0];
-  const targetFrom = spanOf(tree, spot).from;
-  const targetLevel = first.kind === "heading" ? first.level : 7;
-  const stack: Heading[] = [];
-  for (const root of tree.roots) {
-    const loc = tree.locate(root);
-    if (loc.from >= targetFrom) break;
-    if (root.kind !== "heading") continue;
-    while (stack.length > 0 && stack.at(-1)!.level >= root.level) stack.pop();
-    stack.push(root);
-  }
-  while (stack.length > 0 && stack.at(-1)!.level >= targetLevel) stack.pop();
   return stack;
 }
 
-export function formatHeadings(tree: MarkdownTree, headings: readonly Heading[]): string {
-  return headings
-    .map(heading => `${"#".repeat(heading.level)} ${tree.plainText(heading) || heading.title}`)
-    .join("\n");
-}
-
-function escapeCell(value: string): string {
-  return value.replace(/\r?\n/g, " ").replace(/\|/g, "\\|").trim();
-}
-
-function formatTableRow(cells: readonly string[]): string {
-  return `| ${cells.map(escapeCell).join(" | ")} |`;
-}
-
-function enclosingTable(tree: MarkdownTree, spot: Spot): {
-  readonly table: Block;
-  readonly targetRows: readonly number[];
-  readonly targetCell: { readonly rowIndex: number; readonly column: string; readonly value: string } | null;
-} | null {
-  const first = spot.blocks[0];
-  if (first.kind === "table") {
-    const allRows = first.children.map((_, index) => index).slice(1);
-    return { table: first, targetRows: allRows, targetCell: null };
+function* nearby(tree: MarkdownTree, first: Block, last: Block): Generator<Block> {
+  for (;;) {
+    const { index, parent } = tree.locate(first), end = tree.locate(last).index;
+    const siblings = parent ? parent.children : tree.roots;
+    for (let i = 1; index >= i || end + i < siblings.length; i++) {
+      if (index >= i) yield siblings[index - i]!;
+      if (end + i < siblings.length) yield siblings[end + i]!;
+    }
+    if (!parent) break;
+    first = last = parent;
   }
-  if (first.kind === "row") {
-    const parent = tree.locate(first).parent;
-    if (!parent || parent.kind !== "table") return null;
-    const indices: number[] = [];
+}
+
+function* rows(tree: MarkdownTree, table: Block, picked: readonly Block[]) {
+  const header = table.children[0]!, first = table.children[1];
+  yield first ? tree.text.slice(tree.locate(header).from, tree.locate(first).from).trimEnd() : tree.source(header);
+  for (const row of picked) if (row !== header) yield tree.source(row);
+}
+
+export class Note {
+  readonly #tree: MarkdownTree;
+  readonly #version: string;
+  readonly #file: FileKey;
+  readonly #title: string;
+  readonly #private: boolean;
+  readonly #used = new Set<Block>();
+  readonly #neighbours: Generator<Block>[] = [];
+  readonly #headings = new Set<Heading>();
+  #whole = false;
+
+  constructor(file: FileKey, path: string, text: string, privateNote: boolean) {
+    this.#file = file;
+    this.#tree = parse(text);
+    this.#version = digest(text);
+    this.#title = path.split("/").at(-1)!.replace(/\.md$/i, "") || path;
+    this.#private = privateNote;
+  }
+
+  add(packet: Packet, { address, why, seen, words }: Picked) {
+    const tree = this.#tree, revision = this.#version;
+    const base = { address, why, seen, title: this.#title, private: this.#private, revision };
+    if (address === this.#file) {
+      this.#whole = true;
+      const changed = (!!seen && seen !== revision) || (!!words && !tree.text.includes(words));
+      packet.add({ ...base, kind: "note", changed }, tree.roots.map(b => tree.source(b)));
+      return;
+    }
+    const found = find(tree, address as Place, seen === revision || !!seen?.startsWith(revision + ":"));
+    if (found.state === "gone" || found.state === "unsure") {
+      packet.omit("passage", address, found.state === "gone" ? "gone" : "changed", found.state, seen);
+      return;
+    }
+    const spot = found.at, hash = hashOf(tree, spot), current = revision + ":" + hash;
+    const { from, to } = spanOf(tree, spot), text = tree.text.slice(from, to);
+    const first = spot.blocks[0], last = spot.blocks.at(-1)!;
+    const changed = found.state === "changed" || (!!seen && ![hash, current, revision].includes(seen))
+      || (!!words && words !== text && words !== tree.plainText(first));
+    const at = { ...base, address: placeOf(tree, this.#file, spot), revision: current, changed };
+    const start = first.kind === "cell" ? tree.locate(first).parent! : first;
+    const end = last.kind === "cell" ? tree.locate(last).parent! : last;
+    if (start.kind === "table" || start.kind === "row") {
+      const table = start.kind === "row" ? tree.locate(start).parent! : start;
+      this.#used.add(table.children[0]!);
+      const picked = start === table ? table.children : first.kind === "cell" ? [start] : spot.blocks;
+      packet.add({ ...at, kind: "table" }, rows(tree, table, picked), "\n", "table rows");
+    } else {
+      const block = tree.source(first);
+      const selected = spot.words && block !== text && block.includes(text) ? `Selected: ${text}\n\n${block}` : text;
+      packet.add({ ...at, kind: "passage" }, [selected]);
+    }
     for (const block of spot.blocks) {
-      if (block.kind === "row" && tree.locate(block).parent === parent) {
-        indices.push(tree.locate(block).index);
-      }
+      for (let at: Block | null = block; at; at = tree.locate(at).parent) this.#used.add(at);
     }
-    return { table: parent, targetRows: indices, targetCell: null };
-  }
-  if (first.kind === "cell") {
-    const rowLoc = tree.locate(first);
-    const row = rowLoc.parent;
-    if (!row || row.kind !== "row") return null;
-    const tableLoc = tree.locate(row);
-    const table = tableLoc.parent;
-    if (!table || table.kind !== "table") return null;
-    return {
-      table,
-      targetRows: [tableLoc.index],
-      targetCell: {
-        rowIndex: tableLoc.index,
-        column: columnName(tree, first),
-        value: tree.plainText(first).trim(),
-      },
-    };
-  }
-  return null;
-}
-
-export function isTableSpot(tree: MarkdownTree, spot: Spot): boolean {
-  return enclosingTable(tree, spot) !== null;
-}
-
-export function formatTableSpot(tree: MarkdownTree, spot: Spot, budget: number): TableSlice | null {
-  const info = enclosingTable(tree, spot);
-  if (!info) return null;
-  const parsed = tableOf(tree, info.table);
-  if (!parsed) return null;
-
-  const headerLine = formatTableRow(parsed.columns);
-  const sepLine = `| ${parsed.columns.map(() => "---").join(" | ")} |`;
-  const prefixLines: string[] = [];
-  if (info.targetCell) {
-    const label = info.targetCell.column ? `${info.targetCell.column}: ${info.targetCell.value}` : info.targetCell.value;
-    prefixLines.push(`Cell [${label}]`, "");
-  }
-  const headText = [...prefixLines, headerLine, sepLine].join("\n");
-  if (headText.length > budget) {
-    const total = tree.source(info.table).length;
-    return { text: "", includedRows: 0, omittedRows: parsed.rows.length, omittedChars: total };
+    for (const h of above(tree, spot)) this.#headings.add(h);
+    this.#neighbours.push(nearby(tree, start, end));
   }
 
-  const targetDataIndices = info.targetRows
-    .map(rowIdx => rowIdx - 1)
-    .filter(idx => idx >= 0 && idx < parsed.rows.length);
-
-  const selectedIndices: number[] = [];
-  let used = headText.length;
-  let omittedRows = 0;
-  let omittedChars = 0;
-
-  if (targetDataIndices.length === 0) {
-    return { text: headText, includedRows: 0, omittedRows: 0, omittedChars: 0 };
+  headings(packet: Packet) {
+    if (this.#whole) return;
+    const headings = [...this.#headings].filter(h => !this.#used.has(h));
+    for (const h of headings) this.#used.add(h);
+    if (headings.length) packet.add(this.#citation("headings"), headings.map(h => this.#tree.source(h)), "\n");
   }
 
-  for (const idx of targetDataIndices) {
-    const rowLine = formatTableRow(parsed.rows[idx]!);
-    const needed = 1 + rowLine.length;
-    if (used + needed <= budget) {
-      selectedIndices.push(idx);
-      used += needed;
-    } else {
-      omittedRows += 1;
-      omittedChars += needed;
-    }
+  around(packet: Packet) {
+    if (!this.#whole) packet.add(this.#citation("around"), this.#nearby());
   }
 
-  if (selectedIndices.length === 0) {
-    return { text: "", includedRows: 0, omittedRows: targetDataIndices.length, omittedChars: headText.length + omittedChars };
+  #citation(kind: "headings" | "around"): Citation {
+    return { kind, address: this.#file, title: this.#title, private: this.#private, revision: this.#version,
+      seen: null, changed: false, why: kind === "headings" ? "parent" : "around" };
   }
 
-  const lines = [headText, ...selectedIndices.map(idx => formatTableRow(parsed.rows[idx]!))];
-  return {
-    text: lines.join("\n"),
-    includedRows: selectedIndices.length,
-    omittedRows,
-    omittedChars,
-  };
-}
-
-export function extractPassageText(tree: MarkdownTree, spot: Spot): string {
-  const span = spanOf(tree, spot);
-  if (spot.words) {
-    const selected = tree.text.slice(spot.words.from, spot.words.to);
-    const block = spot.blocks[0];
-    const blockText = tree.source(block);
-    if (blockText !== selected && blockText.includes(selected)) {
-      return `Selected: ${selected}\n\n${blockText}`;
-    }
-    return selected;
-  }
-  return tree.text.slice(span.from, span.to);
-}
-
-export function passageMatchesWords(tree: MarkdownTree, spot: Spot, words: string): boolean {
-  const span = spanOf(tree, spot);
-  const exact = tree.text.slice(span.from, span.to);
-  if (exact === words) return true;
-  if (spot.blocks.length === 1) {
-    const single = spot.blocks[0];
-    if (tree.source(single) === words || tree.plainText(single) === words) return true;
-  }
-  return false;
-}
-
-export function revisionOfSpot(tree: MarkdownTree, noteVersion: string, spot: Spot): string {
-  return `${noteVersion}:${hashOf(tree, spot)}`;
-}
-
-export function canonicalPlace(tree: MarkdownTree, file: FileKey, spot: Spot): string {
-  return placeOf(tree, file, spot);
-}
-
-export function fitLeadingBlocks(tree: MarkdownTree, budget: number): BoundedBlocks {
-  const roots = tree.roots;
-  if (roots.length === 0) {
-    return { text: "", spot: null, included: 0, omittedBlocks: 0, omittedChars: 0 };
-  }
-  const chosen: Block[] = [];
-  const parts: string[] = [];
-  let used = 0;
-  let omittedBlocks = 0;
-  let omittedChars = 0;
-  let stopped = false;
-
-  for (const block of roots) {
-    const text = tree.source(block);
-    const sep = parts.length > 0 ? 2 : 0;
-    if (!stopped && used + sep + text.length <= budget) {
-      chosen.push(block);
-      parts.push(text);
-      used += sep + text.length;
-    } else {
-      stopped = true;
-      omittedBlocks += 1;
-      omittedChars += text.length;
-    }
-  }
-
-  return {
-    text: parts.join("\n\n"),
-    spot: chosen.length > 0 ? spotOf(chosen) : null,
-    included: chosen.length,
-    omittedBlocks,
-    omittedChars,
-  };
-}
-
-export function collectAroundBlocks(tree: MarkdownTree, spot: Spot, budget: number): AroundSlice {
-  const roots = tree.roots;
-  if (roots.length === 0) {
-    return { before: null, after: null, omittedBlocks: 0, omittedChars: 0 };
-  }
-  const firstRoot = rootOfBlock(tree, spot.blocks[0]);
-  const lastRoot = rootOfBlock(tree, spot.blocks.at(-1)!);
-  let startIdx = roots.indexOf(firstRoot);
-  let endIdx = roots.indexOf(lastRoot);
-  if (startIdx < 0) startIdx = 0;
-  if (endIdx < 0) endIdx = startIdx;
-
-  if (spot.section && firstRoot.kind === "heading") {
-    const sectionEnd = tree.section(firstRoot).to;
-    while (endIdx + 1 < roots.length && tree.locate(roots[endIdx + 1]!).from < sectionEnd) {
-      endIdx += 1;
-    }
-  }
-
-  const beforeIdx: number[] = [];
-  const afterIdx: number[] = [];
-  const omittedIdx = new Set<number>();
-  let remaining = budget;
-  let left = startIdx - 1;
-  let right = endIdx + 1;
-  let leftBlocked = false;
-  let rightBlocked = false;
-
-  while ((left >= 0 && !leftBlocked) || (right < roots.length && !rightBlocked)) {
-    if (left >= 0 && !leftBlocked) {
-      const block = roots[left]!;
-      if (block.kind === "properties") {
-        left -= 1;
-      } else {
-        const text = tree.source(block);
-        const sep = beforeIdx.length > 0 ? 2 : 0;
-        if (text.length + sep <= remaining) {
-          beforeIdx.unshift(left);
-          remaining -= text.length + sep;
-          left -= 1;
-        } else {
-          leftBlocked = true;
+  *#nearby(): Generator<string> {
+    const active = new Set(this.#neighbours);
+    while (active.size) {
+      for (const iter of active) {
+        const next = iter.next();
+        if (next.done) active.delete(iter);
+        else if (!this.#used.has(next.value)) {
+          this.#used.add(next.value);
+          yield this.#tree.source(next.value);
         }
       }
     }
-    if (right < roots.length && !rightBlocked) {
-      const block = roots[right]!;
-      const text = tree.source(block);
-      const sep = afterIdx.length > 0 ? 2 : 0;
-      if (text.length + sep <= remaining) {
-        afterIdx.push(right);
-        remaining -= text.length + sep;
-        right += 1;
-      } else {
-        rightBlocked = true;
-      }
-    }
   }
-
-  for (let i = 0; i <= left; i++) {
-    if (roots[i]!.kind !== "properties") omittedIdx.add(i);
-  }
-  for (let i = right; i < roots.length; i++) {
-    omittedIdx.add(i);
-  }
-
-  let omittedChars = 0;
-  for (const i of omittedIdx) omittedChars += tree.source(roots[i]!).length;
-
-  const makeGroup = (indices: readonly number[]): BoundedBlocks | null => {
-    if (indices.length === 0) return null;
-    const blocks = indices.map(i => roots[i]!);
-    return {
-      text: blocks.map(b => tree.source(b)).join("\n\n"),
-      spot: spotOf(blocks),
-      included: blocks.length,
-      omittedBlocks: 0,
-      omittedChars: 0,
-    };
-  };
-
-  return {
-    before: makeGroup(beforeIdx),
-    after: makeGroup(afterIdx),
-    omittedBlocks: omittedIdx.size,
-    omittedChars,
-  };
 }
