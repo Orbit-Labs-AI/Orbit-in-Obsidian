@@ -5,6 +5,7 @@ import type { Words } from "../../words.ts";
 
 /** What stands in a place: a control, a mark, or words that are read in the language of the sentence. */
 export type Place = Child | Words;
+const HAN = /\p{Script=Han}/u;
 const isWords = (place: Place): place is Words => Array.isArray(place) && place.length === 2 && place.every(part => typeof part === "string");
 
 export const SentencePattern = component({
@@ -20,12 +21,12 @@ export const SentencePattern = component({
   role: "paragraph",
   keys: [],
   states: { rest: ["句子里有几个可改词", "A sentence with editable words"], side: ["边上的小字", "Beside the text, smaller"] },
-}, ui => ({ text, places, size }) => createElement("p", ui.at(undefined, { size }), ui.say(text).split(/(\{\w+\})/).map(part => {
+}, ui => ({ text, places, size }) => createElement("p", ui.at(undefined, { size }), ui.say(text).split(/(\{\w+\})/).map((part, index, parts) => {
   const name = /^\{(\w+)\}$/.exec(part)?.[1];
   if (!name) return part;
   if (!(name in places)) throw new Error(`No value for ${part} in "${ui.say(text)}"`);
   const place = places[name];
-  return createElement("span", { key: name, class: "orbit" }, isWords(place) ? ui.say(place) : place);
+  return createElement("span", { ...ui.at("place", { after: HAN.test(parts[index - 1]!.slice(-1)), before: HAN.test(parts[index + 1]!.slice(0, 1)) }), key: name }, isWords(place) ? ui.say(place) : place);
 })));
 
 type Places<T extends string> = T extends `${string}{${infer Name}}${infer Rest}` ? Name | Places<Rest> : never;

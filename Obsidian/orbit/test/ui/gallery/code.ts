@@ -20,5 +20,5 @@ export function codeOf(draw: (...given: never[]) => unknown): string {
     found.push(text.slice(match.index, end));
     call.lastIndex = end;
   }
-  return found.map(one => one.replaceAll("createElement(", "h(").replace(/\bkey: \w+, /g, "").replace(/onPress: nothing/g, "onPress")).join("\n") || text.replace(/^\(.*?\) => /, "");
+  return found.map(one => one.replaceAll("createElement(", "h(").replace(/\bkey: \w+, /g, "").replace(/ (?=,)|,(?= \})/g, "").replace(/onPress: nothing/g, "onPress")).join("\n") || text.replace(/^\(.*?\) => /, "");
 }

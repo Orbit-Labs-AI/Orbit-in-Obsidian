@@ -1,6 +1,9 @@
 @layer orbit.parts {
   .orbit-sentence-pattern {
     max-inline-size: 47em;
+  }
+
+  .orbit-sentence-pattern:has(.orbit-editable-word) {
     line-height: 1.85;
   }
 
@@ -9,6 +12,9 @@
     font-size: var(--orbit-side);
   }
 
+  .orbit-sentence-pattern-place[data-after] { margin-inline-start: 0.125em; }
+  .orbit-sentence-pattern-place[data-before] { margin-inline-end: 0.125em; }
+
   @supports (text-wrap: pretty) {
     .orbit-sentence-pattern {
       text-wrap: pretty;
@@ -16,8 +22,8 @@
   }
 
   @media (hover: none) {
-    .orbit-sentence-pattern {
-      line-height: 2.5;
+    .orbit-sentence-pattern:has(.orbit-editable-word, .orbit-item-link) {
+      line-height: max(44px, 1.85em);
     }
   }
 }

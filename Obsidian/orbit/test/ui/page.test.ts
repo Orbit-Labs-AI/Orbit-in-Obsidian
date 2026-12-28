@@ -4,8 +4,9 @@ import { layers } from "./proofs/layers.ts";
 import { mistakes } from "./proofs/mistakes.ts";
 import { parts } from "./proofs/parts.ts";
 import { patterns } from "./proofs/patterns.ts";
+import { sizes } from "./proofs/sizes.ts";
 import { table } from "./proofs/table.ts";
 import { tones } from "./proofs/tones.ts";
 import { words } from "./proofs/words.ts";
 
-provePages({ actions, words, tones, layers, parts, table, mistakes, patterns });
+provePages({ actions, words, sizes, tones, layers, parts, patterns, table, mistakes });

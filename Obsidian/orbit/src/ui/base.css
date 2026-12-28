@@ -41,6 +41,22 @@
     }
   }
 
+  .orbit {
+    box-sizing: border-box;
+    min-inline-size: 0;
+    margin: 0;
+    padding: 0;
+    border: 0;
+    border-radius: 0;
+    background: none;
+    color: inherit;
+    font: inherit;
+    letter-spacing: inherit;
+    text-align: inherit;
+    text-decoration: none;
+    appearance: none;
+  }
+
   .orbit-root,
   .orbit-layer {
     --orbit-ground: var(--background-primary);
@@ -84,22 +100,6 @@
 
   .orbit-layer[data-kind="dialog"] {
     --orbit-ground: var(--modal-background);
-  }
-
-  .orbit {
-    box-sizing: border-box;
-    min-inline-size: 0;
-    margin: 0;
-    padding: 0;
-    border: 0;
-    border-radius: 0;
-    background: none;
-    color: inherit;
-    font: inherit;
-    letter-spacing: inherit;
-    text-align: inherit;
-    text-decoration: none;
-    appearance: none;
   }
 
   .orbit:focus-visible {

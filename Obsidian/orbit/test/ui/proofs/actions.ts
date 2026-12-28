@@ -1,8 +1,7 @@
 import assert from "node:assert/strict";
-import { approach, type Approach } from "../checks.ts";
+import { approaches } from "../checks.ts";
 import type { Bench } from "../gallery/bench.ts";
 import type { Proof } from "../kit/prove.ts";
-import type { Screen } from "../kit/screen.ts";
 
 declare const orbit: Bench;
 type Group = "row at the right edge" | "row at the left edge" | "column at the right edge" | "column beside a control" | "row of a table" | "head of a dialog" | "alone at the right edge";
@@ -22,8 +21,6 @@ const group = (which: Group) => {
   }[which];
   orbit.stand("group", drawn as never, "width:560px;margin:40px 0 200px 20px");
 };
-const count = (screen: Screen) => screen.run(() => [...document.querySelectorAll<HTMLElement>("#group button")].filter(button => getComputedStyle(button).visibility === "visible").length);
-
 const groups: readonly Group[] = ["row at the right edge", "row at the left edge", "column at the right edge", "column beside a control", "row of a table", "head of a dialog", "alone at the right edge"];
 
 export const actions: readonly Proof[] = [
@@ -31,12 +28,9 @@ export const actions: readonly Proof[] = [
     await screen.run((language: "zh" | "en") => { orbit.speak(language); }, language);
     await screen.run(group, which);
     await screen.rest(60);
-    const wrong: string[] = [];
-    for (let index = 0; index < await count(screen); index += 1) {
-      const found: Approach = await approach(screen, "#group", index), name = await screen.run((index: number) => [...document.querySelectorAll<HTMLElement>("#group button")].filter(button => getComputedStyle(button).visibility === "visible")[index]!.textContent, index);
-      const under = found.under.filter(other => which !== "column beside a control" || !/再加一项前置|Add a prerequisite/.test(other));
-      if (found.moved.length || found.covered.length || under.length || found.words !== name) wrong.push(`${name}: ${JSON.stringify(found)}`);
-    }
+    const found = await approaches(screen, "#group"), beside = which === "column beside a control" ? /再加一项前置|Add a prerequisite/ : /^$/;
+    const wrong = found.filter(one => one.moved.length || one.covered.length || one.under.some(other => !beside.test(other)) || one.words !== one.name);
+    assert.ok(found.length > 0);
     assert.deepEqual(wrong, []);
   } }))),
 ];

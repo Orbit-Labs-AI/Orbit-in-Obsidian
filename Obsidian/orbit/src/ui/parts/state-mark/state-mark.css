@@ -1,5 +1,5 @@
 @layer orbit.parts {
-  .orbit-state-mark {
+  .orbit-state-mark[data-short] {
     white-space: nowrap;
   }
 

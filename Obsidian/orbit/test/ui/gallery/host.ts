@@ -2,10 +2,11 @@ import { signal } from "@preact/signals";
 import type { End, Win } from "../../../src/ui/life.ts";
 import type { Host } from "../../../src/ui/host.ts";
 import type { Language } from "../../../src/ui/words.ts";
+import icons from "./icons.json" with { type: "json" };
 
 type Shapes = Readonly<Record<string, readonly (readonly [tag: string, values: Readonly<Record<string, string | number>>])[]>>;
 /** Lucide, as Obsidian 1.16.2 carries it (ISC licence). */
-const shapes = await (await fetch(new URL("./icons.json", import.meta.url))).json() as Shapes;
+const shapes = icons as unknown as Shapes;
 
 /** A host whose memory, errors and running timers the proofs can read. */
 export type Watched = {

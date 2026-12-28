@@ -1,33 +1,46 @@
-import { h, component, mount, s, type Host, type Mounted } from "../../../src/ui/index.ts";
-import { stock } from "../../../src/ui/stock.ts";
-import { inLanguage } from "../../../src/ui/words.ts";
+import { component, h, mount, s, type Host, type Mounted } from "../../../src/ui/index.ts";
 import type { Example } from "../../../src/ui/component.ts";
+import { stock } from "../../../src/ui/stock.ts";
+import { inLanguage, type Words } from "../../../src/ui/words.ts";
+import { codeOf } from "./code.ts";
 
 const Shown = component({
   id: "gallery-example", name: ["样例", "Example"], purpose: ["显示一个样例。", "Shows one example."], role: "group",
   props: { example: s.own<Example>() }, words: {}, keys: [], states: { rest: ["平时", "At rest"] },
 }, ui => ({ example }) => example.draw(ui.ground, ui.life));
 
+/** These need the whole width; the others stand beside each other. */
+const WIDE = new Set(["toolbar", "tree-table", "text-field"]);
+const words = { keys: ["按键", "Keys"], more: ["何时用它，何时不用：", "When to use it, and when not: "] } satisfies Record<string, Words>;
+
 export type Shelf = { readonly part: string; readonly index: number; readonly example: Example; readonly mounted: Mounted; readonly element: HTMLElement };
 
-/** Every component with every example, each mounted by itself. It knows nothing of the program around it but its Host. */
-export function openGallery(host: Host, place: HTMLElement): { readonly shelves: readonly Shelf[]; end(): void } {
-  const view = place.ownerDocument, shelves: Shelf[] = [];
-  const add = (parent: HTMLElement, tag: string, name: string, text = "") => { const element = view.createElement(tag); element.className = name; element.textContent = text; parent.append(element); return element; };
-  const root = add(place, "main", "gallery");
+/** Every component with every example, or only some, each example mounted by itself. It knows nothing of the program around it but its Host. */
+export function openGallery(host: Host, place: HTMLElement, only?: readonly string[]): { readonly shelves: readonly Shelf[]; end(): void } {
+  const view = place.ownerDocument, shelves: Shelf[] = [], language = host.language.peek(), say = (text: Words) => inLanguage(text, language);
+  const add = (parent: HTMLElement, tag: string, name: string, text = "") => { const element = view.createElement(tag); element.className = `orbit gallery-${name}`; element.textContent = text; parent.append(element); return element; };
+  const root = add(place, "div", "parts");
   for (const { declaration, examples } of stock) {
-    const part = add(root, "section", "gallery-part"); part.dataset.id = declaration.id;
-    const language = host.language.peek();
-    add(part, "h2", "gallery-name", inLanguage(declaration.name, language));
-    add(part, "p", "gallery-text", inLanguage(declaration.purpose, language));
+    if (only && !only.includes(declaration.id)) continue;
+    const part = add(root, "section", "part"), head = add(part, "header", "head");
+    part.dataset.id = declaration.id;
+    const name = add(head, "h1", "name", say(declaration.name));
+    add(name, "span", "other", declaration.name[language === "zh" ? 1 : 0]);
+    add(head, "p", "purpose", say(declaration.purpose));
+    const states = add(part, "div", "states");
+    states.toggleAttribute("data-wide", WIDE.has(declaration.id));
     examples.forEach((example, index) => {
-      const box = add(part, "div", "gallery-example");
+      const box = add(states, "figure", "example"), caption = add(box, "figcaption", "caption", say(example.name)), ground = add(box, "div", "ground");
+      caption.title = example.shows.map(state => say(declaration.states[state]!)).join(language === "zh" ? "；" : "; ");
       box.dataset.part = declaration.id;
-      add(box, "p", "gallery-text", inLanguage(example.name, language));
-      const ground = add(box, "div", "gallery-ground");
       ground.id = `${declaration.id}-${index}`;
+      add(box, "pre", "code", codeOf(example.draw));
       shelves.push({ part: declaration.id, index, example, element: ground, mounted: mount(host, ground, () => h(Shown, { example })) });
     });
+    const foot = add(part, "footer", "foot");
+    if (declaration.keys.length) add(foot, "p", "keys", `${say(words.keys)}${language === "zh" ? "：" : ": "}${declaration.keys.map(key => `${key.press === " " ? "Space" : key.press} ${say(key.does)}`).join(language === "zh" ? "，" : ", ")}`);
+    const link = add(foot, "p", "keys", say(words.more)), page = add(link, "a", "page", `library/ui/design/stock/${declaration.id}.md`) as HTMLAnchorElement;
+    page.href = `../design/stock/${declaration.id}.md`;
   }
   return { shelves, end() { for (const shelf of shelves) shelf.mounted.end(); root.remove(); } };
 }

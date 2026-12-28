@@ -41,7 +41,7 @@
 
   @media (hover: none) {
     .orbit-item-link {
-      padding-block: calc((45px - 1.15em) / 2);
+      padding-block: calc((45px - 1.2em) / 2);
     }
   }
 }

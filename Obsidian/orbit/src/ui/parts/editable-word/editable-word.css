@@ -15,6 +15,11 @@
     white-space: nowrap;
   }
 
+  .orbit-editable-word[data-tiny] {
+    margin-inline: -4px;
+    padding-inline: 7px;
+  }
+
   .orbit-editable-word:is(:hover, [aria-expanded="true"]) {
     background-color: var(--orbit-near);
   }
@@ -53,7 +58,7 @@
     display: inline-block;
     margin-inline-end: 0.3em;
     font-size: 0.875em;
-    vertical-align: -0.16em;
+    vertical-align: -0.11em;
   }
 
   .orbit-editable-word-sign[data-after] {
@@ -63,7 +68,12 @@
 
   @media (hover: none) {
     .orbit-editable-word {
-      --orbit-below: calc((45px - 1.15em) / 2);
+      --orbit-below: calc((45px - 1.2em) / 2);
+    }
+
+    .orbit-editable-word[data-tiny="1"] {
+      margin-inline: -7px;
+      padding-inline: 14px;
     }
   }
 }
