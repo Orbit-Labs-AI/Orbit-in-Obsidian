@@ -14,7 +14,7 @@ const allowed: Record<string, readonly string[]> = {
   platform: ["platform", "kernel", "shared", "obsidian", "desktop:dynamic"],
   desktop: ["desktop", "platform", "kernel", "shared", "obsidian", "node"],
   ui: ["ui", "kernel", "shared", "obsidian"],
-  modules: ["self", "kernel", "ui", "shared", "platform:type"],
+  modules: ["self", "kernel", "ui", "shared", "platform:type", "npm:docx:dynamic", "npm:docx:type", "npm:docx/math:dynamic", "npm:docx/math:type"],
   workers: ["workers", "kernel", "shared"],
 };
 
