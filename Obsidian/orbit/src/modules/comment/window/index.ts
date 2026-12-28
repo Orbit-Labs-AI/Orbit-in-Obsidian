@@ -1,9 +1,9 @@
-import { comments, openNew, reopenThread, resolveThread, threads, type CommentKey, type ThreadKey } from "../../../contracts/comment.ts";
+import { below, type BelowComment, comments, openNew, reopenThread, resolveThread, threads, type CommentKey, type ThreadKey } from "../../../contracts/comment.ts";
 import type { FieldsService } from "../../../contracts/editor.ts";
 import type { Asker } from "../../../contracts/mention.ts";
-import { Refusal, type Draw, type Gesture, type Key, type Rec, type Stay } from "../../../kernel/index.ts";
+import { Refusal, type Draw, type Gesture, type Item, type Key, type Rec, type Stay } from "../../../kernel/index.ts";
 import {
-  ActionRow, AlertBar, Button, Disclosure, EmptyState, ItemLink, Native, Thread, asWritten, derived, fill, h, mount, state,
+  ActionRow, AlertBar, Button, Disclosure, EmptyState, ItemLink, Native, Thread, asWritten, derived, fill, h, inlay, mount, state,
   type Child, type Host, type Life, type Live, type Surface, type ThreadEntry, type Words,
 } from "../../../ui/index.ts";
 import { standingOf } from "../rules.ts";
@@ -37,7 +37,7 @@ const agentsIn = ({ said }: CommentRow, me: boolean, say: (text: Words) => strin
   return agent?.to === "agent" ? [{ from, to, title: say(me ? words.myAgent : words.agent) }] : [];
 });
 
-function windowOf({ host, fields, about, same, asker, fileOf }: Around, { screen, stay, life, title, live }: Surface<any, Stay>, input: WindowInput): () => Child {
+function windowOf({ host, fields, about, same, asker, fileOf }: Around, { screen, stay, life, title, live, watch }: Surface<any, Stay>, input: WindowInput): () => Child {
   const wanted = input.thread ?? null, say = (text: Words) => text[host.language.value === "zh" ? 0 : 1];
   const on = state<Key | null>(input.on ?? (wanted && stay.get(threads, wanted)?.on) ?? null);
   const shown = state<ThreadKey | null>(wanted), selected = state(input.selected === true), problem = state<Words | null>(null);
@@ -74,12 +74,17 @@ function windowOf({ host, fields, about, same, asker, fileOf }: Around, { screen
     pressed = false;
     return focus;
   };
+  const others = watch<readonly Item<unknown, { readonly draw: Draw }>[]>(show => stay.items(below, show), []);
+  const beneath = (on: CommentKey): Child => [
+    unasked.under(on),
+    ...others.value.flatMap(({ id, code }) => code ? h(Native, { key: id, mount: (element: HTMLElement, own: Life) => inlay(code.draw, element, own, stay, { host, input: { on } satisfies BelowComment, pressed: byPerson }) }) : []),
+  ];
   const entry = (row: CommentRow): ThreadEntry => {
     const { made } = row.$, { person, agent } = made.by ?? {}, me = person === stay.me && !("old" in made && made.old), known = person === undefined ? say(words.somebody) : stay.nameOf(person), name = me && known === person ? say(words.me) : known;
     return {
       id: row.comment, at: made.at ?? "",
       body: { key: row.$.revision, draw: (element, own) => { fields(own).show(element, { text: row.said.text, shape: "short", note: path, names: agentsIn(row, me, say) }); } },
-      block: unasked.under(row.comment),
+      block: beneath(row.comment),
       author: agent ? { kind: "agent", name: agent.id, ...me ? {} : { behalf: name } } : { kind: me ? "me" : "person", name },
     };
   };
