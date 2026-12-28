@@ -4,7 +4,7 @@ import { moveInOrder, rankAfter } from "../../shared/rank.ts";
 import { state, type State } from "../../ui/index.ts";
 import { controlOf } from "./rules.ts";
 
-export interface Note { readonly key: string; readonly title: string; readonly says: Name; readonly tone?: "warn"; readonly lasting?: true; readonly item?: Key; readonly undo?: () => Promise<unknown> }
+export interface Note { readonly key: string; readonly title: string; readonly says: Name; readonly tone?: "warn"; readonly lasting?: true; readonly item?: Key; readonly undo?: (event: unknown) => Promise<unknown> }
 export interface Ports {
   readonly stay: Stay;
   during(signal: AbortSignal): Stay;
@@ -15,6 +15,7 @@ export interface Ports {
 }
 export interface Part { readonly name: string; readonly data: PartData; readonly code: PartCode | undefined }
 export interface Trouble { readonly says: Name; readonly wanted?: { readonly value: unknown } }
+type Undoing = (event: unknown) => Promise<unknown>;
 export interface Writing { readonly field?: unknown; settle(): Promise<unknown> }
 export interface Home { readonly of: Collection<any>; readonly labels: Readonly<Record<string, Name>> }
 export interface Version { readonly value: unknown; readonly text?: string; readonly wrote: Stamp | null }
@@ -27,6 +28,7 @@ type Shown = Extract<ItemNow, { readonly item: Seen }>;
 const words = {
   failed: { zh: "没有完成，请再试一次。", en: "It did not work. Try again." },
   changed: { zh: "它刚刚在别处改过，这里显示的是新的内容。请看过再决定。", en: "It has just been changed elsewhere, and what stands here now is new. Look at it before you decide." },
+  notUndone: { zh: "之后又有改动，所以没有撤销。", en: "It has been changed since, so nothing was undone." },
   conflict: { zh: "它有两个版本，请先选定一个。", en: "It has two versions. Choose one of them first." },
   onlyHere: { zh: "这台设备存不下刚写的内容。请在关闭 Obsidian 之前再打开它，保存或复制。", en: "This device has no room for what you just wrote. Open it again and save or copy it before Obsidian closes." },
 } satisfies Record<string, Name>;
@@ -68,7 +70,7 @@ export class Page {
   mayLeave = false;
   #writing: string[] = [];
   #queue: Promise<unknown> = Promise.resolve();
-  #last: (() => Promise<unknown>) | null = null;
+  #last: Undoing | null = null;
   #settled: Shown | null = null;
   #confirming = false;
   #left = false;
@@ -188,11 +190,11 @@ export class Page {
     return true;
   }
 
-  async undo(): Promise<boolean> {
+  async undo(event?: unknown): Promise<boolean> {
     const last = this.#last;
     this.#last = null;
     if (!last) return false;
-    try { await last(); return true; } catch (error) { this.#fail("undo", error); return false; }
+    try { await last(event); return true; } catch (error) { this.#fail("undo", error); return false; }
   }
 
   settle({ path, field, other, revision }: Rival, take: "this" | "other", event?: unknown): Promise<boolean> {
@@ -233,9 +235,16 @@ export class Page {
     try {
       const undoing = await this.#do(act, step.item.key === this.key ? ["state"] : [], event);
       if (step.item.key === this.key) this.news.value = [];
-      if (undoing) this.#ports.tell({ key: `${step.item.key}:done`, title: step.item.title, says: step.after, undo: undoing });
+      if (undoing) this.#ports.tell({ key: `${step.item.key}:done`, title: step.item.title, says: step.after, undo: event => this.#undoTold(step, undoing, event) });
       return true;
     } catch (error) { this.#fail(step.id, error); return false; }
+  }
+  async #undoTold(step: Step, undoing: Undoing, event: unknown): Promise<void> {
+    if (this.#last === undoing) this.#last = null;
+    try { await undoing(event); } catch (error) {
+      if (!(error instanceof Refusal)) this.#ports.report(error);
+      this.#ports.tell({ key: `${step.item.key}:undo`, title: step.item.title, says: reasonOf(error), tone: "warn", item: step.item.key });
+    }
   }
   async #try(spot: string, act: Act, writes: readonly string[], event?: unknown, wanted?: { readonly value: unknown }): Promise<boolean> {
     if (!this.writable) return false;
@@ -243,20 +252,31 @@ export class Page {
     try { await this.#do(act, writes, event); return true; } catch (error) { this.#fail(spot, error, wanted); return false; }
   }
 
-  #do(act: Act, writes: readonly string[], event?: unknown): Promise<(() => Promise<unknown>) | null> {
+  #do(act: Act, writes: readonly string[], event?: unknown): Promise<Undoing | null> {
     const press = act.by.agent === "never" ? this.#ports.pressed(event) : undefined, { stay } = this.#ports;
+    return this.#inTurn(writes, async () => {
+      const { act: id } = await stay.call(act.by, act.input, { expect: act.expect.map(revision => this.#newest(revision)), ...(press && { press }) });
+      return !id ? null : this.#last = event => {
+        const press = this.#ports.pressed(event);
+        return this.#inTurn(writes, async () => {
+          if (!(await stay.call(undo, { act: id }, press && { press })).out.undone) throw new Refusal("changed-since", words.notUndone);
+          return true;
+        });
+      };
+    });
+  }
+  #inTurn<T>(writes: readonly string[], write: () => Promise<T>): Promise<T> {
     const work = this.#queue.then(async () => {
-      const before = this.#settled?.item.revision, expect = act.expect.map(revision => this.#newest(revision));
+      const before = this.#settled?.item.revision;
       this.#writing = [...writes];
       try {
-        const done = await stay.call(act.by, act.input, { expect, ...(press && { press }) });
-        if (!done.act) return null;
+        const done = await write();
+        if (!done || !writes.length) return done;
         let late = false;
-        const stop = writes.length ? this.#ports.wait(SHOWN_AFTER_MS, () => { late = true; this.#wake(); }) : null;
-        while (writes.length && !late && !this.#left && (this.#settled?.item.revision === before || !this.#isSettled())) await this.#next();
-        stop?.();
-        const { act: id } = done;
-        return this.#last = async () => { await stay.call(undo, { act: id }); };
+        const stop = this.#ports.wait(SHOWN_AFTER_MS, () => { late = true; this.#wake(); });
+        while (!late && !this.#left && (this.#settled?.item.revision === before || !this.#isSettled())) await this.#next();
+        stop();
+        return done;
       } finally { this.#writing = []; }
     });
     this.#queue = work.catch(() => {});

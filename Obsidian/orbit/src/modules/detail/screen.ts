@@ -1,6 +1,6 @@
 import type { FieldsService } from "../../contracts/editor.ts";
 import type { Draw, Screen as Surface, Stay } from "../../kernel/index.ts";
-import { asWritten, confirm, fill, menu, openDialog, toast, type Child, type DialogSpec, type Life, type Screens, type Words } from "../../ui/index.ts";
+import { asWritten, confirm, fill, menu, openDialog, toast, type Child, type DialogSpec, type From, type Life, type Screens, type Words } from "../../ui/index.ts";
 import { Blank } from "./blank.ts";
 import type { Desk, DeskPorts, Shown, Stage } from "./desk.ts";
 import type { Saved } from "./page.ts";
@@ -56,7 +56,7 @@ export class Screen implements Stage {
   close(): void { this.#form?.layer.close("done"); }
 
   tell({ key, title, says, tone, lasting, item, undo, blank }: Told): void {
-    const action = undo ? { label: words.undo, onPress: undo } : item ? { label: words.open, onPress: () => this.desk.open({ item }) } : blank ? { label: words.goOn, onPress: () => this.desk.resume(blank) } : undefined;
+    const action = undo ? { label: words.undo, onPress: ({ event }: From) => undo(event) } : item ? { label: words.open, onPress: () => this.desk.open({ item }) } : blank ? { label: words.goOn, onPress: () => this.desk.resume(blank) } : undefined;
     toast(this.ui.here, { key, text: fill(words.said, { title: title ? asWritten(title) : words.untitled, says: pair(says) }), ...(tone && { tone }), ...(lasting && { lasting }), ...(action && { action }) });
   }
 
@@ -102,7 +102,7 @@ export class Screen implements Stage {
       if (command === "next" || command === "previous") void desk.go(command === "next" ? 1 : -1);
       else if (command === "up" || command === "down") void top.shift(row!.closest('[role="region"]')?.querySelector<HTMLElement>("[data-part]")?.dataset["part"] ?? "", row!.dataset["id"]!, command === "down" ? 1 : -1, event);
       else if (command === "back") this.back();
-      else if (command === "undo") void top.undo();
+      else if (command === "undo") void top.undo(event);
       else if (command === "actions") menu(() => this.#pages.get(top)?.rare() ?? [])({ at: layer.element.ownerDocument.activeElement ?? layer.element, ground: this.ui.here, life: layer.life, event });
       else if (command === "step" && !this.#pages.get(top)?.answer(event)) { const now = top.now.peek(), step = now?.fate === "here" && now.steps.find(one => one.id === now.next); if (step) void top.take(step, event); }
     }, { capture: true });
