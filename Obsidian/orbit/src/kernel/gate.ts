@@ -359,12 +359,12 @@ export class Gate {
       (!binding || (caller.via === "note" && !options.dry && options.plan === binding.note));
     if (!pressed && (caller.via === "note" || (operation.agent === "never" && !("legacy" in operation) && !options.dry))) throw new Refusal("person-only", "a personal confirmation is required");
     if (operation === resolveConflict && !options.expect) throw new Refusal("unseen", "review the alternatives first");
+    if (!this.#store.ready && (operation.does === "write" || options.key)) await this.#store.look();
     if (!options.key) return this.#run(found.home, operation, input, caller, options, call, undefined, undefined, pressed);
 
     const [key, sum] = await Promise.all([request(this.#store, caller.by, options.key), this.#store.hash([operation.id, input])]);
     if (caller.skipped?.has(key)) return { out: undefined as O, again: true };
     const differs = (): never => { throw new Refusal("reused", "this key was used for another call", { key: options.key }); };
-    if (!this.#store.ready) await this.#store.look();
     const replay = async (done: Done<O>): Promise<Done<O>> => {
       if (done.act && !await this.#access(caller, operation, done.act, input)) throw new Refusal("missing", "the saved answer is not available");
       if (call.stopped) throw new Refusal("cancelled", "stopped");

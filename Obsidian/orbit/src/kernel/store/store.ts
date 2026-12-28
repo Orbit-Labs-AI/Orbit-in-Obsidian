@@ -206,7 +206,8 @@ export class Store {
     else return Promise.resolve();
     this.#audit ||= audit;
     return this.#work.once("kernel:look", "now", async () => {
-      const first = !this.#began, paths = this.#scan ? undefined : [...this.#paths], verify = this.#audit;
+      if (!this.ready) await this.log.clean();
+      const first = !this.#began, paths = !this.ready || this.#scan ? undefined : [...this.#paths], verify = this.#audit;
       this.#scan = this.#audit = false;
       this.#paths.clear();
       for await (const [name, acts] of this.log.look(paths, verify)) {
@@ -321,9 +322,10 @@ export class Store {
   async #rebuild(): Promise<void> {
     await this.#work.do([IMAGES], "now", async () => {
       const acts: Act[] = this.#during = [];
-      try { for await (const batch of this.log.all()) { acts.push(...batch); await this.#work.breathe(); } }
+      let failed = false;
+      try { for await (const batch of this.log.all(() => { failed = true; })) { acts.push(...batch); await this.#work.breathe(); } }
       finally { this.#during = undefined; }
-      if (this.log.failed.size) return;
+      if (failed) return;
       if (this.#late) {
         this.#order.repair(acts);
         for (const image of this.#images.values()) this.#obsolete.add(image.file);
@@ -334,6 +336,7 @@ export class Store {
         table.replay(acts);
         this.#publish(table);
       }
+      this.#work.forget("kernel:retry-load");
       this.#retry.clear();
       this.#late = false;
       this.keep();
@@ -376,13 +379,13 @@ export class Store {
         table = new Table(of, this.#order);
         const acts: Act[] = this.#during = [];
         try {
-          for await (const batch of this.log.all()) {
+          for await (const batch of this.log.all(() => this.#retry.add(name))) {
             for (const act of batch) if (act.do.some(c => c.in === name)) acts.push(act);
             await this.#work.breathe();
           }
         } finally { this.#during = undefined; }
         table.replay(acts);
-        if (this.log.failed.size) this.#retry.add(name);
+        if (this.#retry.has(name)) this.#work.after(1000, "kernel:retry-load", () => this.#rebuild());
       }
       this.#publish(table);
     });
