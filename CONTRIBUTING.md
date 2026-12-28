@@ -30,6 +30,14 @@ npm test
 
 Behaviour inside Obsidian is checked only in the isolated end-to-end harness, which starts its own Obsidian instances with synthetic vaults ([testing guide](Obsidian/orbit-collab-core/docs/testing.md)), never in a shared or personal vault. The [development conventions](Obsidian/orbit-collab-core/docs/development.md) describe compatibility between devices that update at different times, the rules that tests enforce, and the budgets.
 
+## Checking a change to next
+
+With Node.js 26, run `node scripts/ci.mjs origin/next` on a clean topic branch after fetching the latest `next`. The command checks committed changes. Set `PR_TITLE` to the proposed title; otherwise it checks the last non-merge subject. The same command runs in the read-only `Verify` job. A new commit cancels the outdated job. Maintainers can apply `ci: cross-platform` for additional Windows and macOS checks.
+
+The log lists the merge base and selected checks. A guide change runs documentation checks without rebuilding. For the existing suite, a source change checks JavaScript syntax, module boundaries, byte limits, the checked-in bundles, two clean builds and the affected package tests. Once the root npm package exists, install its locked dependencies with `npm ci --ignore-scripts --no-audit --no-fund`. CI then uses its own type, boundary, budget, build and changed-test scripts. Unknown dependency licenses need review.
+
+As of 2026-12-29, [GitHub's shared compute allowance](https://docs.github.com/en/billing/concepts/product-billing/github-actions) for a free organization is USD 12 per month. Standard Linux, Windows and macOS runners cost USD 0.006, 0.010 and 0.062 per minute respectively. At the 6-minute job limit, 200 Linux jobs use USD 7.20; 5 extra pairs of Windows and macOS jobs use USD 2.16. This leaves USD 2.64 for other work, not a guarantee of availability. Keep the organization’s paid Actions budget at zero with spending blocked.
+
 ## Local checks and branch protection
 
 Check `git config --get core.hooksPath` first. In a new clone with no existing hooks, run `git config --local core.hooksPath .githooks`. This setting affects all worktrees of that clone. With existing hooks, call the two scripts in `.githooks` from them instead. Never install hooks from unreviewed branches.

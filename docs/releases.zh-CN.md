@@ -1,6 +1,6 @@
 ---
 added: 2026-10-09
-updated: 2026-12-23
+updated: 2026-12-29
 ---
 
 # Orbit in Obsidian 的发布
@@ -86,7 +86,7 @@ node Obsidian/orbit-collab-core/test/run-suites.mjs
 - 插件的 `main.js`、`styles.css` 或 `manifest.json` 变了而版本号没变，或者反过来；
 - 任何一种语言的更新日志里没有这个版本带日期的一节，或者这一节是空的。
 
-这里没有 CI：GitHub Actions 是关闭的，所以不会自动检查、打标签或发布。本地检查就是发布的依据：把命令和结果写进发布用的拉取请求。和其他拉取请求一样，先写英文，再给出完整的中文。
+[持续集成](../CONTRIBUTING.zh-CN.md#检查面向-next-的改动)检查向 `next` 提交的拉取请求，不会打标签或发布版本。发布前的本地检查要单独执行，把命令和结果写进发布用的拉取请求，先写英文，再给出完整的中文。
 
 ### 里程碑的明确批准
 

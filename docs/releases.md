@@ -1,6 +1,6 @@
 ---
 added: 2026-10-09
-updated: 2026-12-23
+updated: 2026-12-29
 ---
 
 # Releases of Orbit in Obsidian
@@ -86,7 +86,7 @@ The validator takes the files that changed since the last commit the line shares
 - a plugin whose `main.js`, `styles.css` or `manifest.json` changed while its version did not, or the other way round;
 - a changelog that lacks a dated section for the version in either language, or in which that section is empty.
 
-There is no CI: GitHub Actions is off, so nothing is checked, tagged or published automatically. The local checks are the release evidence: list the commands and their results in the release pull request, which is written in English first and then completely in Chinese, like every pull request.
+[Continuous integration](../CONTRIBUTING.md#checking-a-change-to-next) checks pull requests into `next`. It does not tag or publish a release. Record the separate local release checks and their results in the release pull request, in English first and then completely in Chinese.
 
 ### Explicit milestone approval
 

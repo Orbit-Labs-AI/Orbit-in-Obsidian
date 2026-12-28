@@ -30,6 +30,14 @@ npm test
 
 插件在 Obsidian 里的表现，只在隔离的端到端测试环境里检查：它自己启动 Obsidian，用虚构的知识库（[测试指南](Obsidian/orbit-collab-core/docs/testing.zh-CN.md)）；绝不在共享或个人的知识库里检查。[开发约定](Obsidian/orbit-collab-core/docs/development.zh-CN.md)说明各台设备先后更新时怎样保持兼容、哪些规则由测试把关，以及各项上限。
 
+## 检查面向 next 的改动
+
+获取最新的 `next` 后，在工作区干净的主题分支上用 Node.js 26 运行 `node scripts/ci.mjs origin/next`。该命令检查已提交的改动。通过 `PR_TITLE` 指定拟用的标题；否则检查最后一次非合并提交的标题。只读的 `Verify` 任务运行相同命令。新提交会取消旧任务。维护者可添加 `ci: cross-platform` 标签，额外检查 Windows 和 macOS。
+
+日志列出合并基点和选中的检查。只改指南时检查文档，不重新构建。现有套件的源码改动会检查 JavaScript 语法、模块边界、字节上限、已提交的插件包、两次全新构建和受影响包的测试。根目录的 npm 包就绪后，用 `npm ci --ignore-scripts --no-audit --no-fund` 安装锁定的依赖。届时 CI 使用该包自身的类型、边界、预算、构建和选测脚本。未知的依赖许可证须经审查。
+
+截至 2026-12-29，免费组织每月共享的 [GitHub 计算额度](https://docs.github.com/en/billing/concepts/product-billing/github-actions)是 12 美元。标准 Linux、Windows 和 macOS 运行器每分钟分别计 0.006、0.010 和 0.062 美元。按每个任务 6 分钟的上限计算，200 个 Linux 任务用去 7.20 美元，另加 5 对 Windows 和 macOS 任务用去 2.16 美元。其余工作可用 2.64 美元，但不保证额度仍有结余。组织应维持 Actions 零付费预算并禁止超额支出。
+
 ## 本地检查和分支保护
 
 先用 `git config --get core.hooksPath` 查看当前设置。新克隆且没有现有钩子时，运行 `git config --local core.hooksPath .githooks`。这会影响该克隆的所有工作树。如果已有钩子，改为从中调用 `.githooks` 下对应的两个脚本。不要安装未经审阅的分支中的钩子。
