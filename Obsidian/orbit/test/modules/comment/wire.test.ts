@@ -376,11 +376,11 @@ test("solo registered note supports rapid double-send, reply, resolve, reopen, r
 
     await assert.rejects(
       () => h.world.finish(h.device.orbit.me.call(createComment, { on: { selection: "selection:abc123" }, text: "Selected passage" })),
-      (err: unknown) => err instanceof Refusal && err.reason === "no-passage",
+      (err: unknown) => err instanceof Refusal && err.reason === "off",
     );
     await assert.rejects(
-      () => h.world.finish(h.device.orbit.me.call(createComment, { on: { at: "p:1", since: "rev:1" }, text: "Passage range" })),
-      (err: unknown) => err instanceof Refusal && err.reason === "no-passage",
+      () => h.world.finish(h.device.orbit.me.call(createComment, { on: { passages: [{ at: "p:1", since: "rev:1" }] }, text: "Passage range" })),
+      (err: unknown) => err instanceof Refusal && err.reason === "off",
     );
     assert.equal([...h.device.orbit.me.all(threads)].length, 1);
   } finally {
