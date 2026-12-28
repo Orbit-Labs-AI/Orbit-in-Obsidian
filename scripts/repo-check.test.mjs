@@ -212,6 +212,22 @@ test("range checks inspect intermediate commits, invalid subjects and a merge's 
   check(["range", clean, "HEAD"], /credential: merge-only/);
 });
 
+test("range checks allow up to 140-character subjects while hooks and PR titles keep 120", t => {
+  const { commit, check, write } = fixture(t);
+  const long121 = "feat(ui): " + "a".repeat(111);
+  const long140 = "feat(ui): " + "a".repeat(130);
+  const long141 = "feat(ui): " + "a".repeat(131);
+  assert.throws(() => checkTitle(long121), /up to 120 characters/);
+  assert.throws(() => checkMessage(long121, false), /up to 120 characters/);
+  check(["title", long121], /up to 120 characters/);
+  write(long121 + "\n", "message");
+  check(["message", "message"], /up to 120 characters/);
+  commit(long140);
+  check(["range", "HEAD^", "HEAD"]);
+  commit(long141);
+  check(["range", "HEAD^", "HEAD"], /up to 140 characters/);
+});
+
 test("public rules require reviewed merges and the integration check, never activate on private repositories", () => {
   const all = rulesets.find(row => row.rules.some(rule => rule.type === "pull_request"));
   for (const row of rulesets) {
