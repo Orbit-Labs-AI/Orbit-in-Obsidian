@@ -17225,6 +17225,7 @@ const { EmptiedFiles, EMPTIED } = __orbitUse("orbit-sync/src/emptied-files.js");
 const { HeldConflicts } = __orbitUse("orbit-sync/src/held-conflicts.js");
 const { PullPart, NOT_HERE_YET } = __orbitUse("orbit-sync/src/engine-pull.js");
 const { VaultFiles } = __orbitUse("orbit-sync/src/vault-files.js");
+const { IndexChecks } = __orbitUse("orbit-sync/src/index-checks.js");
 const { FoldersOnTheWay } = __orbitUse("orbit-sync/src/folders-on-the-way.js");
 const { fileNumber, sameFile, isHalfCopy, removeEmptyFolders } = __orbitUse("orbit-sync/src/replace-file.js");
 const { PauseFile, isTaken, takeTurn, vaultLockOf } = __orbitUse("orbit-sync/src/holds.js");
@@ -17512,7 +17513,7 @@ class SyncEngine {
       },
       held: new Set(), accessHeld: new Map(), privateLogged: new Set(), privateNames: new Set([pathKey(PRIVATE_FOLDER)]),
       heldDeletions: new Set(), deleteGrant: new Set(), selfWritten: new Map(), lent: new Set(), unsettled: new Set(), missing: new Set(), unspelt: [],
-      storeStateSince: new Map(), deliveries: new Map(), failedHooks: new Set(),
+      storeStateSince: new Map(), deliveries: new Map(), namedEdits: new Set(), indexChecks: new IndexChecks(), failedHooks: new Set(),
       privateDue: true, privateSeen: "", privateRetryAt: 0, privateFailures: 0,
       failures: 0, running: null, again: false, stopped: true,
       timer: null, touchTimer: null, firstTouch: 0, dirty: true, lastFull: 0, lazyTimer: null, changedDuring: false,
@@ -17709,7 +17710,7 @@ class SyncEngine {
     if (this.privatePath(p)) return;
     if (!this.isSelfWrite(p)) act(); else void this.holdsSelfWrite(p).then(own => { if (!own) act(); });
   }
-  markDirty(p = "") { this.onEdit(p, () => { this.dirty = true; }); }
+  markDirty(p = "") { this.onEdit(p, () => this.noteEdit(p, true)); }
   isActive() { try { return this.hooks.active ? this.hooks.active() !== false : true; } catch { return true; } }
   idleDelay(active = this.isActive()) {
     const base = active ? this.settings.fetchMs : Math.max(this.settings.fetchMs, this.settings.idleFetchMs ?? IDLE_FETCH_MS);
@@ -17722,12 +17723,16 @@ class SyncEngine {
     this.lazyTimer = null;
   }
   touch(p = "") { if (!layoutMod.temporaryPath(p)) this.onEdit(p, () => this.noteEdit(p)); }
-  noteEdit(p) {
+  noteEdit(p, raw = false) {
     this.dirty = true;
-    if (p) { this.writeSeq += 1; this.setDelivery(p, "local", this.writeSeq); }
+    if (p) { this.namedEdits.add(p); this.setDelivery(p, "local", ++this.writeSeq); }
+    if (raw) return;
     if (p && !this.isOwnFile(p)) this.diskNames.note(p);
     const waitMs = storeStateWaitMs(p);
-    if (!waitMs) this.activity();
+    if (!waitMs) {
+      this.activity();
+      if (p && this.state.state === "synced") this.working();
+    }
     if (this.stopped || this.parked()) return;
     if (waitMs) { if (!this.storeStateSince.has(waitMs)) this.storeStateSince.set(waitMs, this.clock.now()); this.armStoreState(); return; }
     const rec = RECORD.test(storeCanon(p));
@@ -17785,7 +17790,7 @@ class SyncEngine {
           } while (this.again && !this.stopped);
         }
       } finally { this.running = null; }
-      if (delay === this.settings.fetchMs && this.state.state === "synced") {
+      if (delay === this.settings.fetchMs && (this.state.state === "synced" || (this.state.state === "waiting" && !this.state.message))) {
         const active = this.isActive(), now = this.clock.now();
         delay = this.idleDelay(active);
         if (active && this.teamActive()) delay = Math.min(delay, 5000);
@@ -18053,7 +18058,12 @@ class SyncEngine {
         try { await this.checkCrossed(""); } catch (err) { this._log("warn", "sync.access-audit-failed", { error: String(err?.name || "Error") }); }
       }
       this.failures = 0; this.lastFailure = "";
-      this.set({ state: "synced", message: "", detail: "", at: this.clock.now(), ...counts });
+      if (!counts.ahead && !counts.behind) {
+        for (const [p, e] of this.deliveries) if (e.state === "committed") this.setDelivery(p, "pushed", e.seq);
+      }
+      const late = this.writeSeq > this.commitSeq && [...this.namedEdits].some(p => !storeStateWaitMs(p));
+      const pending = late || [...this.accessHeld].some(([p, e]) => e.reason === "typing" && this.deliveries.get(p)?.state === "local");
+      this.set({ state: pending ? "waiting" : "synced", message: "", detail: "", at: pending ? this.state.at : this.clock.now(), ...counts });
       return this.settings.fetchMs;
     } catch (err) { return await this.fail(err); }
     finally {
@@ -18368,8 +18378,15 @@ class SyncEngine {
     this.lastFetch = { tracking: repo.tracking, url: repo.url, at: this.clock.now(), empty };
   }
 
-  commitLocal(repo, options) { return this.withCommitIndex(index => this.commitThrough(index, repo, options)).finally(() => this.renames.endStep()); }
-  async commitThrough(index, repo, { flush = false } = {}) {
+  async commitLocal(repo, options) {
+    const named = this.namedEdits;
+    for (const item of this.state.skipped) if (item.reason === UNREADABLE) named.add(item.path);
+    this.namedEdits = new Set();
+    try { return await this.withCommitIndex(index => this.commitThrough(index, repo, options, named)); }
+    catch (err) { for (const p of named) this.namedEdits.add(p); throw err; }
+    finally { this.renames.endStep(); }
+  }
+  async commitThrough(index, repo, { flush = false } = {}, notices) {
     this.dirty = this.unsavedNotes.size > 0; this.lastFull = this.clock.now(); this.windowOpen = this.windowRecordsOnly = false; this.commitSeq = this.writeSeq; this.heldConflicts.beginStep();
     await this.readPrivateNames();
     await this.settleNotes();
@@ -18377,7 +18394,9 @@ class SyncEngine {
     await this.heldConflicts.sort();
     if (!this.auditState) await this.loadAudit().catch(() => {});
     const respelt = await this.commitSpelling(repo), kept = await this.keptConfig(), { turn } = this.renames;
-    const entries = parseStatus(await this.git.text(["status", "--porcelain=v1", "-z", "--untracked-files=all"])), listed = new Set(entries.map(e => e.path));
+    const entries = parseStatus(await this.git.text(["status", "--porcelain=v1", "-z", "--untracked-files=all"]));
+    await this.indexChecks.check(this, index, entries, notices);
+    const listed = new Set(entries.map(e => e.path));
     this.noteCommitted(respelt.filter(p => !listed.has(p)));
     this.missing = new Set(entries.flatMap(e => [...(deletedOf(e) ? [e.path] : []), ...(e.from ? [e.from] : [])]));
     this.hooks.removals?.settle([...this.missing]);
@@ -18561,10 +18580,10 @@ class SyncEngine {
     const inStage = new Set(stage), here = [...candidates.keys()].filter(p => tracked.has(p) && !deletedOf(candidates.get(p))), stays = [...skipped.map(i => i.path), ...candidates.keys(), ...waiting(now)].filter(p => index.left.has(p) || !inStage.has(p));
     const { half, tied } = await this.halfMoves.find(this, { ...movesOf(stage.filter(p => now.get(p) === null), now), changed: here, going: stage.filter(p => now.has(p)), stays, tracked });
     await this.halfMoves.end(this, waiting(now));
+    if (skipped.some(i => i.reason === UNREADABLE)) this.dirty = true;
     if (half.size || tied.length) {
       const left = new Set([...half, ...tied]);
       stage = stage.filter(p => !left.has(p));
-      if (skipped.some(i => i.reason === UNREADABLE)) this.dirty = true;
       skipped.push(...[...half].map(path => ({ path, reason: HALF_MOVE })), ...tied.map(path => ({ path, reason: TIED })));
       this.setSkipped(skipped);
     }
@@ -18770,14 +18789,21 @@ class SyncEngine {
     for (const [p, e] of await lsTreeBlobs(this.git, "HEAD", paths)) out.set(p, e.sha);
     return out;
   }
-  async hashFiles(paths) {
+  async hashFiles(paths, index) {
     const out = new Map(), odd = paths.filter(p => /[\r\n]/.test(p)), list = paths.filter(p => !odd.includes(p));
     if (!paths.length) return out;
-    if (list.length) try {
-      const shas = (await this.git.text(["hash-object", "--stdin-paths"], { input: Buffer.from(list.map(p => `${p}\n`).join(""), "utf8") })).split("\n").filter(Boolean);
-      if (shas.length === list.length) list.forEach((p, i) => out.set(p, shas[i]));
-    } catch {}
-    for (const p of out.size ? odd : paths) { try { out.set(p, (await this.git.trimmed(["hash-object", "--", p])) || ""); } catch {} }
+    const batch = async files => {
+      try {
+        const shas = (await this.git.text(["hash-object", "--stdin-paths"], { input: Buffer.from(files.map(p => `${p}\n`).join(""), "utf8") })).split("\n").filter(Boolean);
+        if (shas.length === files.length) files.forEach((p, i) => out.set(p, shas[i]));
+      } catch {}
+    };
+    if (list.length) await batch(list);
+    if (index && list.length && !out.size) {
+      const refused = await index.unreadable(list);
+      if (refused.size && refused.size < list.length) await batch(list.filter(p => !refused.has(p)));
+    }
+    for (const p of out.size || index ? odd : paths) { try { out.set(p, (await this.git.trimmed(["hash-object", "--", p])) || ""); } catch {} }
     return out;
   }
 
@@ -18910,7 +18936,10 @@ class SyncEngine {
   async meetNotes() {
     const met = await this.hooks.saveEditors?.(), { saved = [], failed = [] } = met || {};
     this.unsavedNotes = new Set(failed);
-    if (saved.length) this.dirty = this.changedDuring = true;
+    if (saved.length) {
+      for (const p of saved) this.namedEdits.add(p);
+      this.dirty = this.changedDuring = true;
+    }
     if (failed.length) { this.dirty = true; this.announce("logPages", { level: "warn", event: "sync.notes-unsaved", paths: failed }); }
   }
   async meetPulledNotes(changed, before, alone) {
@@ -20691,6 +20720,114 @@ class FoldersOnTheWay {
 module.exports = { FoldersOnTheWay };
 
 },
+"orbit-sync/src/index-checks.js": (module, exports) => {
+"use strict";
+
+const { blobOid, pathKey } = __orbitUse("orbit-sync/src/git.js");
+const { FoldersOnTheWay } = __orbitUse("orbit-sync/src/folders-on-the-way.js");
+const { isGone } = __orbitUse("orbit-sync/src/replace-file.js");
+
+const STAGE_OR_VALID = 0xb000, EXTENDED = 0x4000, SKIP_WORKTREE = 0x4000;
+const SECOND = 1000000000n;
+const ns = (second, fraction) => BigInt(second) * SECOND + BigInt(fraction);
+
+function readEntries(data, oidBytes) {
+  const word = offset => data.readUInt32BE(offset);
+  if (data.toString("ascii", 0, 4) !== "DIRC" || ![2, 3].includes(word(4))) return null;
+  const entries = [], count = word(8), end = data.length - oidBytes;
+  let pos = 12;
+  for (let i = 0; i < count; i++) {
+    const flagsAt = pos + 40 + oidBytes, flags = data.readUInt16BE(flagsAt);
+    const extended = flags & EXTENDED ? data.readUInt16BE(flagsAt + 2) : 0;
+    const start = flagsAt + (flags & EXTENDED ? 4 : 2), zero = data.indexOf(0, start);
+    if (zero <= start || zero >= end) return null;
+    const mode = word(pos + 24);
+    if ((mode & 0o170000) === 0o100000 && !(flags & STAGE_OR_VALID) && !(extended & SKIP_WORKTREE)) {
+      entries.push({ path: data.toString("utf8", start, zero), mode: mode.toString(8), sha: data.toString("hex", pos + 40, flagsAt),
+        ctime: ns(word(pos), word(pos + 4)), mtime: ns(word(pos + 8), word(pos + 12)) });
+    }
+    pos += Math.ceil((zero + 1 - pos) / 8) * 8;
+  }
+  while (pos + 8 <= end) {
+    if (data.toString("ascii", pos, pos + 4) === "link") return null;
+    pos += 8 + word(pos + 4);
+  }
+  return pos === end ? entries : null;
+}
+
+async function gitEntries(git) {
+  const output = await git.text(["ls-files", "-z", "--stage", "--debug"]), entries = [];
+  const row = /([0-7]+) ([a-f0-9]+) ([0-3])\t([^\0]+)\0  ctime: (\d+):(\d+)\n  mtime: (\d+):(\d+)\n.*\n.*\n.*flags: ([a-f0-9]+)\n/y;
+  while (row.lastIndex < output.length) {
+    const match = row.exec(output);
+    if (!match) throw new Error("Cannot read the Git index metadata");
+    const [, mode, sha, stage, path, c, cn, m, mn, flags] = match;
+    if (stage === "0" && mode.startsWith("100") && !(parseInt(flags, 16) & (STAGE_OR_VALID | SKIP_WORKTREE << 16))) {
+      entries.push({ path, mode, sha, ctime: ns(c, cn), mtime: ns(m, mn) });
+    }
+  }
+  return entries;
+}
+
+class IndexChecks {
+  async records(engine, file) {
+    const { fs, git, lastTips } = engine;
+    const st = await fs.stat(file, { bigint: true }).catch(err => { if (!isGone(err)) throw err; });
+    if (!st) { this.byName = new Map(); this.key = ""; return []; }
+    const key = `${st.ino}:${st.mtimeNs}:${st.ctimeNs}:${st.size}`;
+    if (this.key !== key) {
+      const entries = readEntries(await fs.readFile(file), lastTips.head.length === 64 ? 32 : 20) || await gitEntries(git);
+      this.backdated = entries.filter(e => e.mtime < e.ctime);
+      this.byName = new Map(entries.map(e => [pathKey(e.path), e]));
+      this.key = key;
+    }
+    return this.backdated;
+  }
+
+  async check(engine, index, entries, named) {
+    const listed = new Map(entries.map(e => [e.path, e])), folders = new FoldersOnTheWay(engine);
+    const backdated = await this.records(engine, index.source), compare = [], inspect = [];
+    const touched = new Set([...named].map(p => this.byName.get(pathKey(p))).filter(Boolean));
+    const modified = item => {
+      const p = item.path, shown = listed.get(p);
+      if (engine.deliveries.get(p)?.state !== "local") engine.setDelivery(p, "local", engine.commitSeq);
+      index.refresh.set(p, item);
+      if (shown) shown.y = "M";
+      else entries.push({ path: p, x: " ", y: "M" });
+    };
+    for (const item of new Set([...backdated, ...touched])) {
+      const p = item.path, shown = listed.get(p);
+      if ((shown && shown.y !== " ") || engine.privatePath(p)) continue;
+      let st;
+      try {
+        if (await folders.obstacle(p)) continue;
+        st = await engine.fs.lstat(engine.workFile(p), { bigint: true });
+      } catch (err) {
+        if (!isGone(err)) modified(item);
+        continue;
+      }
+      if (!st.isFile()) continue;
+      if (!touched.has(item) && st.ctimeNs === item.ctime && st.mtimeNs === item.mtime && item.ctime % SECOND) continue;
+      if (st.size > engine.settings.maxBytes) { modified(item); continue; }
+      const data = await engine.readBounded(p), same = data && blobOid(data, item.sha.length) === item.sha;
+      if (!same) compare.push(p);
+      inspect.push({ item, st, same });
+    }
+    const hashes = await engine.hashFiles(compare, index);
+    for (const { item, st, same } of inspect) {
+      const p = item.path;
+      if (!same && hashes.get(p) !== item.sha) { modified(item); continue; }
+      item.ctime = st.ctimeNs;
+      item.mtime = st.mtimeNs;
+      const e = engine.deliveries.get(p);
+      if (!listed.has(p) && e?.state === "local" && e.seq <= engine.commitSeq) engine.setDelivery(p, "committed", e.seq);
+    }
+  }
+}
+
+module.exports = { IndexChecks };
+
+},
 "orbit-sync/src/vault-files.js": (module, exports) => {
 "use strict";
 
@@ -21688,7 +21825,7 @@ async function canRead(fs, file) {
 
 class CommitIndex {
   constructor({ fs, git, root, file, source, maxBytes = Infinity }) {
-    Object.assign(this, { fs, git, root, file, source, maxBytes, env: { GIT_INDEX_FILE: file }, base: "", taken: new Set(), changes: new Map(), left: new Map() });
+    Object.assign(this, { fs, git, root, file, source, maxBytes, env: { GIT_INDEX_FILE: file }, base: "", refresh: new Map(), taken: new Set(), changes: new Map(), left: new Map() });
   }
 
   begin({ parent, staged = new Set(), deleted = new Set(), leaving = new Set() }) { Object.assign(this, { parent, staged, deleted, leaving }); }
@@ -21708,6 +21845,8 @@ class CommitIndex {
       const renamed = fresh.filter(p => this.leaving.has(p)), others = fresh.filter(p => !this.leaving.has(p));
       try {
         if (renamed.length) await this.update(["--force-remove", "--stdin"], pathLines(renamed));
+        const reset = others.filter(p => this.refresh.has(p)).map(p => [p, this.refresh.get(p)]);
+        if (reset.length) await this.update(["--index-info"], entryLines(reset, this.base.length));
         if (others.length) await this.read(others);
         for (const p of fresh) this.taken.add(p);
       } finally {

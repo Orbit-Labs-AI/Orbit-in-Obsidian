@@ -1,6 +1,6 @@
 ---
 added: 2026-10-09
-updated: 2026-12-23
+updated: 2026-12-29
 ---
 
 # Releases of Orbit in Obsidian
@@ -16,7 +16,7 @@ For maintainers and their agents: how versions are numbered, what a changelog ho
 | Team edition, released as Orbit in Obsidian Team | `orbit-collab` | `Obsidian/orbit-core` and its test kit `Obsidian/orbit-testkit` (both shared by both editions), `Obsidian/orbit-collab-core`, the 10 plugins that its `plugins.mjs` lists, and the installers `Obsidian/install.sh` and `Obsidian/installer/` | One version for the suite and one for each plugin ([rules](#orbit-collab-versions)); `orbit-collab-v<suite version>` |
 | Personal edition, released as Orbit Personal | `orbit-personal` | `Obsidian/orbit-personal` | One version; `orbit-personal-v<version>` |
 
-`main` is the default branch and holds released versions only. Commit small, complete improvements to the edition's line often; a topic branch starts from the line and merges back into it. What members see goes into the edition's changelog, under `## Unreleased` ([Changelogs](#changelogs)). When the line is ready, open a version-release pull request from it to `main` and merge it with a merge commit. After publication, merge the released `main` back into the line. Change an edition's folders only on its own line: a release never mixes the work of both.
+`main` is the default branch and holds released versions only. Commit small, complete improvements to the edition's line often; a topic branch starts from the line and merges back into it. What members see goes into the edition's changelog, under `## Unreleased` ([Changelogs](#changelogs)). When the line is ready, open a version-release pull request from it to `main` and merge it with a merge commit. After publication, merge the released `main` back into the line. Change an edition's folders only on its own line, or on `next` for the unified plugin: a release never mixes the work of both.
 
 `Obsidian/orbit-core/` and `Obsidian/orbit-testkit/`, which the core's tests load, are the same on both lines and come from `orbit-collab`. On `orbit-personal`, `node scripts/sync-orbit-core.mjs --from orbit-collab` takes both over, and with `--check` the script changes nothing and fails when the two differ. The Personal edition keeps its own storage and product rules.
 
@@ -86,7 +86,7 @@ The validator takes the files that changed since the last commit the line shares
 - a plugin whose `main.js`, `styles.css` or `manifest.json` changed while its version did not, or the other way round;
 - a changelog that lacks a dated section for the version in either language, or in which that section is empty.
 
-There is no CI: GitHub Actions is off, so nothing is checked, tagged or published automatically. The local checks are the release evidence: list the commands and their results in the release pull request, which is written in English first and then completely in Chinese, like every pull request.
+[Continuous integration](../CONTRIBUTING.md#checking-a-change-to-next) checks pull requests into `next`. It does not tag or publish a release. Record the separate local release checks and their results in the release pull request, in English first and then completely in Chinese.
 
 ### Explicit milestone approval
 
@@ -107,6 +107,14 @@ When the comment is confirmed, pass its tag to the validator: `MILESTONE_APPROVA
 These rules are instructions and local checks. Do not count on GitHub to stop a direct push to `main`, a tag made by hand or an administrator, and do not claim that a protection is on before you have checked it.
 
 Do not merge a release whose local checks fail. Distinguish a problem of the environment from a failing test, and record what really happened in the pull request. Never bypass a failing check or a missing approval, rewrite a tag, force-push `main` or merge a pull request of the other edition to unblock a release.
+
+## Drafts for the unified plugin
+
+The [draft workflow](../.github/workflows/draft-release.yml) runs only when a maintainer dispatches it for an existing tag. It does not run on merges and never creates or moves a tag. The workflow must be on the default branch and the tagged commit. The tag is the bare version in the `orbit` manifest. A development tag belongs on the first-parent history of `next`; a stable tag must name a merge on `main`.
+
+After checking the tag locally, run `gh workflow run draft-release.yml --ref "$TAG"`. The read-only builder verifies the tag, installs locked dependencies without install scripts, checks types, boundaries and budgets, and runs `npm run build -- --out bundle`. Preview the same safeguards locally with `node scripts/release-draft.mjs source "$TAG"` and `node scripts/release-draft.mjs files "$TAG" bundle`. Only `main.js`, `manifest.json` and optional `styles.css` are accepted.
+
+[GitHub attestations](https://github.com/actions/attest/tree/v4.2.2#usage) require a public repository or Enterprise Cloud for a private repository. While this repository is private on the free plan the workflow stops after validation, without a draft. Once public, a separate job attests the files and creates a draft only if the tag still points to the same commit. Before publishing by hand, inspect each file, verify its provenance with `gh attestation verify main.js --repo Orbit-Labs-AI/Orbit-in-Obsidian` and complete the bilingual release notes.
 
 ## Publishing a release by hand
 

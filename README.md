@@ -6,11 +6,11 @@ English | [简体中文](README.zh-CN.md)
 [![Obsidian](https://img.shields.io/badge/Obsidian-desktop-7C3AED?logo=obsidian&logoColor=white)](https://obsidian.md/)
 [![Documentation](https://img.shields.io/badge/docs-English%20%7C%20Simplified%20Chinese-blue)](docs/README.md)
 
-Obsidian plugins that turn a vault into a workspace, for a team or for one person.
+Turn a mention in an Obsidian note into a task, discuss it beside the text, and review the page before handing it over. Orbit keeps the work in your vault. Your notes remain ordinary Markdown files on your computer. Agents use the same permissions as other participants.
 
-Your notes stay ordinary Markdown files on your own computer. The plugins add what a workplace needs: tasks, comments, page reviews, notifications, a file list in panes. Agents can work in the same vault, under the same rules.
+For an existing vault, follow the installation guide for its edition below. The `next` branch is where we are bringing both editions into one plugin. It is not an upgrade for a live vault. Follow the [development milestone](https://github.com/Orbit-Labs-AI/Orbit-in-Obsidian/milestone/1) or [contribute a change](CONTRIBUTING.md).
 
-## Two editions
+## Available editions
 
 | | Team (团队协作版) | Personal (个人效率版) |
 | --- | --- | --- |
@@ -48,6 +48,8 @@ node Obsidian/orbit-collab-core/install.mjs "/path/to/your vault" --enable
 | Look after the vault of a team | [Guide for maintainers](docs/human/en-US/orbit-collab/maintainers.md) |
 | Let an agent work with Orbit | [Bridge reference](docs/agent/orbit-collab/agent-bridge-reference.md) |
 | Report a problem or change the code | [CONTRIBUTING.md](CONTRIBUTING.md); coding agents also [AGENTS.md](AGENTS.md) |
+| Report a security problem | [Private reporting instructions](.github/SECURITY.md) |
+| Take part in a discussion | [Code of conduct](.github/CODE_OF_CONDUCT.md) |
 | Know what is new | [Changelog of the Team edition](Obsidian/orbit-collab-core/CHANGELOG.md) |
 | Find anything else | [All documents](docs/README.md) |
 
