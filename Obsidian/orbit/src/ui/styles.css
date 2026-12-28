@@ -48,3 +48,4 @@
 @import "./parts/interactive-block/interactive-block.css";
 @import "../modules/export/pdf/styles.css";
 @import "../modules/export/styles.css";
+@import "../modules/split/styles.css";
