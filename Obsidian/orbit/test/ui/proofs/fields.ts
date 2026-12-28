@@ -223,6 +223,98 @@ export const fields: readonly Proof[] = [
     });
     assert.deepEqual(fits, { boxOverflow: false, inputScrolls: true });
   } },
+  { name: "picker searches hundreds of entries by Chinese, pinyin and typo, shows away in team, hides colleagues alone, refuses loops, creates missing tags, and keeps Space out of inline completion", async run({ screen }) {
+    await screen.run(() => {
+      const many = [
+        { id: "me", label: ["沈以宁", "Shen Yining"] as const, person: { name: "沈以宁", kind: "me" as const }, keywords: ["syn"] },
+        { id: "zhou", label: ["周牧远", "Zhou Muyuan"] as const, person: { name: "周牧远", kind: "person" as const, away: ["本周休假", "Away this week"] as const } },
+        { id: "marta", label: ["Marta Okafor", "Marta Okafor"] as const, person: { name: "Marta Okafor", kind: "person" as const } },
+        { id: "alpha", label: ["AlphainO", "AlphainO"] as const, person: { name: "AlphainO", kind: "agent" as const, status: "ready" as const } },
+        { id: "lin-bot", label: ["检索助手", "Researcher"] as const, person: { name: "检索助手", kind: "agent" as const, behalf: "林澈", status: "ready" as const } },
+        { id: "bad-bot", label: ["未配置助手", "Unresolved bot"] as const, person: { name: "未配置助手", kind: "agent" as const, unresolved: true, status: "off" as const } },
+        { id: "loop", label: ["循环项", "Loop item"] as const, refused: ["会造成循环。", "Would create a loop."] as const },
+        ...Array.from({ length: 420 }, (_, i) => ({ id: `n-${i}`, label: [`观测记录 ${i}`, `Observation ${i}`] as const })),
+      ];
+      const one = orbit.state(""), soloVal = orbit.state("me"), aloneVal = orbit.state(""), multi = orbit.state<readonly string[]>(["birds"]), inlineVal = orbit.state(""), inlineQ = orbit.state("");
+      const tags = [{ id: "birds", label: ["候鸟", "Birds"] as const }, { id: "sync", label: ["同步", "Sync"] as const }];
+      const inlinePicked: string[] = [];
+      Object.assign(window, { pk: { one, multi, inlineVal, inlineQ, inlinePicked } });
+      orbit.stand("pk", () => [
+        orbit.h(orbit.Picker, { label: ["负责人", "Assignee"], kind: "people", workspace: "team", options: many, value: one, searchable: true }),
+        orbit.h(orbit.Picker, { label: ["个人执行者", "Personal runner"], kind: "people", workspace: "personal", options: many, value: soloVal }),
+        orbit.h(orbit.Picker, { label: ["团队专属", "Team only"], kind: "people", workspace: "personal", omitWhenAlone: true, options: many, value: aloneVal }),
+        orbit.h(orbit.Picker, { label: ["标签", "Tags"], kind: "tags", multiple: true, options: tags, selected: multi, searchable: true, onCreate: q => ({ id: `new-${q}`, label: [q, q] as const }) }),
+        orbit.h(orbit.Picker, { label: ["行内补全", "Inline"], kind: "people", workspace: "team", options: many.slice(0, 6), value: inlineVal, inline: true, inlineQuery: inlineQ, onPick: o => { inlinePicked.push(o.id); } }),
+      ], "width:420px;padding:16px");
+    });
+    await screen.rest(50);
+
+    assert.equal(await screen.run(() => document.querySelectorAll("#pk .orbit-picker").length), 3);
+
+    await screen.click(await screen.at("#pk .orbit-picker-trigger", 0));
+    await screen.rest(60);
+    const virtualCount = await screen.run(() => document.querySelectorAll(".orbit-layer .orbit-picker-list-option").length);
+    assert.ok(virtualCount > 5 && virtualCount < 40, `expected virtualized rows, got ${virtualCount}`);
+
+    await screen.type("zmy");
+    await screen.rest(40);
+    assert.match(await screen.run(() => document.querySelector(".orbit-layer .orbit-picker-list-option")?.textContent ?? ""), /周牧远.*本周休假/);
+
+    await screen.key("Escape");
+    await screen.rest(40);
+    assert.equal(await screen.run(() => Boolean(document.querySelector(".orbit-layer"))), true);
+    assert.equal(await screen.run(() => document.querySelector<HTMLInputElement>(".orbit-layer .orbit-picker-list-search")!.value), "");
+
+    await screen.type("mrata");
+    await screen.rest(40);
+    assert.match(await screen.run(() => document.querySelector(".orbit-layer .orbit-picker-list-option")?.textContent ?? ""), /Marta Okafor/);
+    await screen.key("Enter");
+    await screen.rest(60);
+    assert.equal(await screen.run(() => (window as unknown as { pk: { one: { value: string } } }).pk.one.value), "marta");
+
+    await screen.click(await screen.at("#pk .orbit-picker-trigger", 0));
+    await screen.rest(50);
+    await screen.type("未配置");
+    await screen.rest(40);
+    await screen.key("Enter");
+    await screen.rest(40);
+    assert.equal(await screen.run(() => (window as unknown as { pk: { one: { value: string } } }).pk.one.value), "marta");
+    await screen.key("Escape");
+    await screen.key("Escape");
+    await screen.rest(80);
+
+    await screen.click(await screen.at("#pk .orbit-picker-trigger", 1));
+    await screen.rest(50);
+    const personalNames = await screen.run(() => [...document.querySelectorAll(".orbit-layer .orbit-picker-list-option")].map(el => el.textContent));
+    assert.ok(personalNames.some(t => t?.includes("沈以宁")));
+    assert.ok(personalNames.some(t => t?.includes("AlphainO")));
+    assert.ok(!personalNames.some(t => t?.includes("周牧远") || t?.includes("Marta") || t?.includes("检索助手")));
+    await screen.key("Escape");
+    await screen.rest(80);
+
+    await screen.click(await screen.at("#pk .orbit-picker-add"));
+    await screen.rest(50);
+    await screen.type("湿地");
+    await screen.rest(40);
+    await screen.key("Enter");
+    await screen.rest(40);
+    assert.deepEqual(await screen.run(() => (window as unknown as { pk: { multi: { value: string[] } } }).pk.multi.value), ["birds", "new-湿地"]);
+    await screen.key("Backspace");
+    await screen.rest(40);
+    assert.deepEqual(await screen.run(() => (window as unknown as { pk: { multi: { value: string[] } } }).pk.multi.value), ["birds"]);
+    await screen.key("Escape");
+    await screen.rest(80);
+
+    await screen.run(() => { document.querySelector<HTMLElement>("#pk .orbit-picker-inline-wrap .orbit-picker-list-listbox")!.focus(); });
+    await screen.key(" ");
+    await screen.rest(30);
+    assert.deepEqual(await screen.run(() => (window as unknown as { pk: { inlinePicked: string[] } }).pk.inlinePicked), []);
+    await screen.key("ArrowDown");
+    await screen.key("Tab");
+    await screen.rest(30);
+    assert.deepEqual(await screen.run(() => (window as unknown as { pk: { inlinePicked: string[] } }).pk.inlinePicked), ["zhou"]);
+    await screen.run(() => { delete (window as unknown as { pk?: unknown }).pk; });
+  } },
   { name: "switch and checkbox leave nothing behind after fifty mounts and respect reduced motion", async run({ screen }) {
     const left = await remains(screen, async () => {
       await screen.run(() => {

@@ -23,6 +23,8 @@ export { menu, type Lines } from "./parts/menu/menu.ts";
 export type { Line, Section } from "./parts/menu/lines.ts";
 export { Metric } from "./parts/metric/metric.ts";
 export { PersonMark } from "./parts/person-mark/person-mark.ts";
+export { createMatcher, type MatchEntry, type MatchHit, type MatchIndexLike } from "./parts/picker/match.ts";
+export { filterWorkspaceOptions, Picker, PickerList, type PickerOption, type PickerPerson, type PickerSource } from "./parts/picker/picker.ts";
 export { PlainField, type PlainKind } from "./parts/plain-field/plain-field.ts";
 export { popover } from "./parts/popover/popover.ts";
 export { Segmented, type Option } from "./parts/segmented/segmented.ts";

@@ -2,7 +2,7 @@ import { createElement, createRef } from "preact";
 import { component, state } from "../../component.ts";
 import { describedOf, Field, fieldIds, type ForeignEdit } from "../../field/field.ts";
 import { Icon } from "../../icon.ts";
-import { composing } from "../../layers.ts";
+import { claimKeys, composing } from "../../layers.ts";
 import type { End } from "../../life.ts";
 import { clamp } from "../../place.ts";
 import { s } from "../../schema.ts";
@@ -93,7 +93,9 @@ export const PlainField = component({
   let beforeFocus: string | null = null;
   let timer: End | null = null;
   const cancelTimer = () => { timer?.(); timer = null; };
-  ui.life.own(cancelTimer);
+  let unclaim: End | null = null;
+  const releaseKeys = () => { unclaim?.(); unclaim = null; };
+  ui.life.own(() => { cancelTimer(); releaseKeys(); });
 
   const check = (raw: string): Words | undefined => {
     const { kind, min, max, validate, problem } = ui.props.peek();
@@ -180,11 +182,22 @@ export const PlainField = component({
 
   const onFocusIn = () => {
     if (beforeFocus === null) beforeFocus = ui.props.peek().value.peek();
+    unclaim ??= claimKeys(ui.ground, ui.life, event => {
+      if (event.key !== "Escape" || composing(event)) return false;
+      const { value } = ui.props.peek();
+      if (beforeFocus !== null && value.peek() !== beforeFocus) {
+        cancelTimer();
+        value.value = beforeFocus;
+        return true;
+      }
+      return false;
+    });
   };
 
   const onFocusOut = (event: FocusEvent) => {
     const next = event.relatedTarget as Node | null;
     if (next && wrapBox.current?.contains(next)) return;
+    releaseKeys();
     if (revealed.peek()) revealed.value = false;
     const current = ui.props.peek().value.peek();
     if (beforeFocus !== null && current !== beforeFocus) commitNow(current);
