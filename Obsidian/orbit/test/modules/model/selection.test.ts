@@ -4,9 +4,13 @@ import { stream } from "@earendil-works/pi-ai/api/anthropic-messages";
 import { stream as streamGoogle } from "@earendil-works/pi-ai/api/google-generative-ai";
 import { stream as streamOpenai } from "@earendil-works/pi-ai/api/openai-responses";
 import type { TranscriptContext } from "@earendil-works/pi-ai";
+import { ANTHROPIC_MODELS } from "@earendil-works/pi-ai/providers/anthropic.models";
+import { GOOGLE_MODELS } from "@earendil-works/pi-ai/providers/google.models";
+import { OPENAI_MODELS } from "@earendil-works/pi-ai/providers/openai.models";
 import { accountsOf, selection, type Facts, type Wanted } from "../../../src/modules/model/selection.ts";
-import { catalogue, facts, opus, own, piModels, work } from "./pi.ts";
+import { catalogue, facts, opus, own, work } from "./pi.ts";
 
+const piModels = [...Object.values(ANTHROPIC_MODELS), ...Object.values(GOOGLE_MODELS), ...Object.values(OPENAI_MODELS)];
 const plan = (more: Partial<Facts> = {}, wanted: Wanted = {}) => selection(facts(more)).plan(wanted);
 const why = (more?: Partial<Facts>, wanted?: Wanted) => { const found = plan(more, wanted); return "why" in found ? found.why : null; };
 const planned = (more?: Partial<Facts>, wanted?: Wanted) => { const found = plan(more, wanted); if ("why" in found) throw new Error(found.says.en); return found; };
@@ -94,6 +98,19 @@ test("the list has every chat model once, with its own levels and the reason why
   deepStrictEqual(all.filter(({ chosen }) => chosen).map(({ model, blocked }) => [model, blocked]), [[opus.model, null]]);
   deepStrictEqual([...new Set(all.map(({ provider, blocked }) => `${provider} ${blocked?.why}`))].sort(), ["anthropic undefined", "google no-account", "openai no-account"]);
   deepStrictEqual(selection(facts()).models("OPUS 5.6").map(({ name }) => name), ["Claude Opus 5.6"]);
+});
+
+test("the highest price counts the dearest tier and writing to the cache", { tags: ["model.disclosure"] }, () => {
+  const all = selection(facts()).models(), highest = (provider: string, id: string) => {
+    const { cost } = piModels.find(one => one.provider === provider && one.id === id)!, rates = [cost, ...cost.tiers ?? []];
+    return { read: Math.max(...rates.map(({ input, cacheWrite }) => Math.max(input, cacheWrite))), written: Math.max(...rates.map(({ output }) => output)) };
+  };
+  const tiered = piModels.find(({ cost }) => cost.tiers?.some(({ output }) => output > cost.output))!;
+  for (const [provider, id] of [["anthropic", "claude-opus-5-6"], [tiered.provider, tiered.id]] as const) {
+    const { price, dearest } = all.find(({ model }) => model === `${provider}/${id}`)!;
+    deepStrictEqual(dearest, highest(provider, id));
+    ok(dearest.read > price.read);
+  }
 });
 
 test("the shown address is where Pi itself would send, for every model", { tags: ["model.disclosure"] }, async () => {

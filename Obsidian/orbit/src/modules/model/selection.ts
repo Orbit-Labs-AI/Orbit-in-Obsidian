@@ -1,7 +1,7 @@
 import type { AccountFacts, Blocked } from "../../contracts/model.ts";
 import type { Words } from "../../kernel/index.ts";
 import { createModelCapabilityAdapter } from "./adapter.ts";
-import type { CatalogueSnapshot, PiModelCost, PiThinkingLevel } from "./pi-port.ts";
+import type { CatalogueSnapshot, PiModelCost, PiThinkingLevel } from "../../shared/model/catalogue.ts";
 import type { AccountInput, ModelCapability, ResolvedModelHandle } from "./types.ts";
 
 export interface Choice { readonly model: string; readonly name: string; readonly level: string | null }

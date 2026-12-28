@@ -35,6 +35,12 @@ test("another key, account, price or model takes the yes away", { tags: ["model.
   strictEqual(new Set(changed.map(({ notice }) => notice)).size, changed.length);
 });
 
+test("two accounts of the same name are still two payers", { tags: ["model.account-in-use"] }, () => {
+  const twin = { ...own, label: work.label }, other = terms({ accounts: [work, twin], payers: [{ provider: "anthropic", account: twin.account, label: twin.label }] });
+  strictEqual(withheld(other, yes())?.why, "consent");
+  strictEqual(withheld(other, yes(other), terms().seal)?.why, "changed");
+});
+
 test("a yes for one model or account cannot be moved to another by its record", { tags: ["model.disclosure"] }, () => {
   const { notice } = terms();
   strictEqual(withheld(terms(), [{ account: own.account, model: opus.model, notice }])?.why, "consent");
