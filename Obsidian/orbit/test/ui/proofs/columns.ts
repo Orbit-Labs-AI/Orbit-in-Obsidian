@@ -1,0 +1,442 @@
+import assert from "node:assert/strict";
+import type { Bench } from "../gallery/bench.ts";
+import type { Task } from "../gallery/ugly.ts";
+import type { Proof } from "../kit/prove.ts";
+import type { Screen } from "../kit/screen.ts";
+
+declare const orbit: Bench;
+type Row = { readonly id: string; readonly lane: string; readonly of?: string };
+type Held = { rows: { value: readonly Row[]; peek(): readonly Row[] }; log: string[]; drawn: string[] };
+declare const held: Held;
+
+/** Four columns; nothing may go to "shut", and going to "b" means something. */
+const board = (rows: readonly Row[], style = "height:600px;width:1000px;overflow:auto", more: { few?: true } = {}) => {
+  const list = orbit.state(rows), log: string[] = [], drawn: string[] = [], id = (row: Row) => row.id, of = (row: Row) => row.of ?? null, lane = (row: Row) => row.lane;
+  const facts = [{ id: "who", name: ["谁", "Who"] as const, width: 90, draw: (row: Row) => { drawn.push(row.id); return "沈以宁"; } }, { id: "due", name: ["截止", "Due"] as const, width: 90, draw: () => "1月9日" }];
+  const means = (_: Row, to: string) => to === "shut" ? { refused: ["它的笔记读不出来", "Its note cannot be read"] as const } : to === "b" ? ["提交，请人验收", "Hands it in"] as const : ["改到这一列", "Changes the column"] as const;
+  const onMove = (row: Row, to: string, event: Event) => { log.push(`${row.id} to ${to}${event.isTrusted ? "" : " by nobody"}`); list.value = list.peek().map(one => one.id === row.id ? { ...one, lane: to } : one); };
+  orbit.stand("board", () => [
+    orbit.createElement("button", { class: "orbit before", type: "button" }, "before"),
+    orbit.columns<Row>({ label: ["看板", "Board"], place: "board", empty: ["没有", "None"], rows: list.value, id, name: id, parent: of, facts, lane, lanes: [{ id: "a", name: ["甲", "A"] }, { id: "b", name: ["乙", "B"] }, ...more.few ? [] : [{ id: "shut", name: ["丙", "C"] as const }], { id: "done", name: ["完", "Done"], folded: true }], means, onMove, onOpen: row => { log.push(`open ${row.id}`); } }),
+    orbit.createElement("button", { class: "orbit after", type: "button" }, "after"),
+  ], style);
+  Object.assign(window, { held: { rows: list, log, drawn } });
+};
+const rows: readonly Row[] = [{ id: "a1", lane: "a" }, { id: "a2", lane: "a" }, { id: "a3", lane: "a", of: "a2" }, { id: "b1", lane: "b" }, { id: "b2", lane: "b" }, { id: "c1", lane: "shut" }, { id: "d1", lane: "done" }];
+const many: readonly Row[] = Array.from({ length: 3000 }, (_, index) => ({ id: `n${index}`, lane: "ab"[index % 2]! }));
+const focus = () => (document.activeElement as HTMLElement).dataset.id ?? document.activeElement!.className.replaceAll("orbit ", "").trim();
+const said = () => document.querySelector(".orbit-columns-said")!.textContent;
+const ghost = () => document.querySelector(".orbit-columns-ghost-says")?.textContent ?? null;
+const log = () => held.log;
+const laneOf = (id: string) => document.querySelector(`[data-id="${id}"]`)?.closest<HTMLElement>("[data-lane]")?.dataset.lane ?? null;
+const middle = (selector: string) => { const box = document.querySelector(selector)!.getBoundingClientRect(); return { x: box.left + box.width / 2, y: box.top + Math.min(box.height / 2, 120) }; };
+const start = async (screen: Screen, ...given: Parameters<typeof board>) => { await screen.run(board, ...given); await screen.rest(80); };
+
+export const columns: readonly Proof[] = [
+  { name: "the hard workspace: every one of its 200 tasks can be reached, nothing lies outside, and each column says how far it goes", async run({ screen }) {
+    await screen.size(1500, 900);
+    const wrong = await screen.run(async () => {
+      const wrong: string[] = [], tasks = orbit.ugly().tasks, rest = (ms = 30) => new Promise(done => setTimeout(done, ms));
+      orbit.stand("board", () => orbit.columns<Task>(orbit.uglyColumns("hard")), "width:1440px;height:800px;overflow:auto");
+      const box = document.querySelector<HTMLElement>("#board")!;
+      for (const width of [1440, 1100, 760, 360]) {
+        box.style.width = `${width}px`;
+        await rest(80);
+        const seen = new Set<string>(), root = box.querySelector(".orbit-columns")!, edge = box.getBoundingClientRect().right;
+        for (const lane of ["backlog", "todo", "in-progress", "in-review", "done", "canceled"]) {
+          const shut = box.querySelector<HTMLElement>(`.orbit-columns-strip[data-lane="${lane}"], .orbit-columns-tab[data-lane="${lane}"]`);
+          if (shut && shut.getAttribute("aria-selected") !== "true") { shut.click(); await rest(80); }
+          const body = () => box.querySelector<HTMLElement>(`.orbit-columns-lane[data-lane="${lane}"] .orbit-columns-body`)!, scroller = () => width === 360 ? box : body(), foot = () => box.querySelector(`.orbit-columns-lane[data-lane="${lane}"] .orbit-columns-foot`)?.textContent ?? "";
+          const count = tasks.filter(task => task.status === lane).length;
+          scroller().scrollTop = 0;
+          await rest();
+          for (let turn = 0; turn < 400; turn += 1) {
+            for (const more of body().querySelectorAll<HTMLElement>('[data-kind="more"]')) { const at = scroller().scrollTop; more.click(); await rest(20); scroller().scrollTop = at; await rest(20); }
+            for (const row of body().querySelectorAll<HTMLElement>('[data-kind="row"]')) seen.add(row.dataset.id!);
+            for (const part of root.querySelectorAll(".orbit-columns-entry, .orbit-columns-strip, .orbit-columns-lane")) if (part.getBoundingClientRect().right > edge + 1) { wrong.push(`${width} ${lane}: ${part.className} lies outside`); break; }
+            const at = scroller(), before = at.scrollTop;
+            at.scrollTop += at.clientHeight * 0.8;
+            await new Promise(done => requestAnimationFrame(() => setTimeout(() => requestAnimationFrame(done))));
+            if (Math.abs(at.scrollTop - before) < 1) break;
+          }
+          if (foot() !== `一共 ${count} 项，到底了`) wrong.push(`${width} ${lane}: the foot says "${foot()}" at the end of ${count}`);
+        }
+        const missing = tasks.filter(task => !seen.has(task.id)).map(task => task.id);
+        if (missing.length) wrong.push(`${width}: ${missing.length} missing, such as ${missing.slice(0, 5)}`);
+      }
+      return wrong.slice(0, 12);
+    });
+    assert.deepEqual(wrong, []);
+  } },
+  { name: "several parts whose whole stands in another column share a card under the path to it, and only they are counted, carried and have actions", async run({ screen }) {
+    await start(screen, [{ id: "top", lane: "b" }, { id: "whole", lane: "b", of: "top" }, { id: "p1", lane: "a", of: "whole" }, { id: "p2", lane: "a", of: "whole" }, { id: "p3", lane: "a", of: "whole" }, { id: "alone", lane: "a" }]);
+    const seen = await screen.run(() => {
+      const lane = document.querySelector('.orbit-columns-lane[data-lane="a"]')!, card = lane.querySelector('[data-id="p1"]')!.closest("[data-card]")!;
+      return { count: lane.querySelector(".orbit-columns-count")!.textContent, rows: [...card.querySelectorAll<HTMLElement>("[data-id]")].map(row => row.dataset.id), path: [...card.querySelectorAll(".orbit-path-step")].map(step => `${step.getAttribute("role")} ${step.textContent}`), actions: card.querySelectorAll(".orbit-unfolding-action").length };
+    });
+    assert.deepEqual(seen, { count: "4", rows: ["p1", "p2", "p3"], path: ["link top", "link whole"], actions: 3 });
+    await screen.click(await screen.at(".orbit-path-step", 1));
+    assert.deepEqual(await screen.run(log), ["open whole"]);
+  } },
+  { name: "while a card is carried, what the drop means is said at the pointer; a refused one changes nothing, a strip takes it too, Escape puts it back", async run({ screen }) {
+    await start(screen, rows);
+    const from = await screen.run(middle, '[data-id="a1"] .orbit-columns-name');
+    await screen.drag(from, await screen.run(middle, '.orbit-columns-lane[data-lane="b"]'), { drop: false });
+    assert.deepEqual([await screen.run(ghost), await screen.run(() => document.querySelector('[data-lane="b"]')!.getAttribute("data-target"))], ["提交，请人验收", "yes"]);
+    const shut = await screen.run(middle, '[data-lane="shut"]');
+    await screen.send("Input.dispatchMouseEvent", { type: "mouseMoved", ...shut, button: "left", buttons: 1 });
+    await screen.rest(20);
+    assert.deepEqual([await screen.run(ghost), await screen.run(() => document.querySelector('[data-lane="shut"]')!.getAttribute("data-target"))], ["它的笔记读不出来", "no"]);
+    await screen.mouse("mouseReleased", shut);
+    await screen.rest(30);
+    assert.deepEqual([await screen.run(log), await screen.run(said), await screen.run(ghost)], [[], "它的笔记读不出来", null]);
+    await screen.drag(from, await screen.run(middle, '[data-lane="b"]'), { drop: false });
+    await screen.key("Escape");
+    await screen.mouse("mouseReleased", from);
+    await screen.rest(20);
+    assert.deepEqual([await screen.run(log), await screen.run(ghost)], [[], null], "and the click that is left opens nothing");
+    await screen.drag(from, await screen.run(middle, '.orbit-columns-strip[data-lane="done"]'));
+    await screen.rest(40);
+    assert.deepEqual([await screen.run(log), await screen.run(said)], [["a1 to done"], ""]);
+  } },
+  { name: "with the keys alone one goes through all columns, picks a row up, hears what each column means, and stays on it where it lands", async run({ screen }) {
+    await start(screen, rows);
+    await screen.run(() => document.querySelector<HTMLElement>(".before")!.focus());
+    await screen.key("Tab");
+    assert.equal(await screen.run(focus), "lane\na");
+    await screen.key("ArrowDown"); await screen.key("ArrowDown"); await screen.key("ArrowDown");
+    assert.equal(await screen.run(focus), "a3");
+    await screen.key("ArrowRight");
+    assert.equal(await screen.run(() => (document.activeElement as HTMLElement).closest<HTMLElement>("[data-lane]")!.dataset.lane), "b");
+    await screen.key("ArrowLeft"); await screen.key("Home"); await screen.key("ArrowDown");
+    assert.equal(await screen.run(focus), "a1");
+    await screen.key(" ");
+    assert.match(await screen.run(said) ?? "", /^拿起“a1”/);
+    await screen.key("ArrowRight");
+    await screen.rest(20);
+    assert.deepEqual([await screen.run(said), await screen.run(ghost)], ["提交，请人验收", "提交，请人验收"]);
+    await screen.key("ArrowRight");
+    assert.equal(await screen.run(said), "它的笔记读不出来");
+    await screen.key("ArrowLeft"); await screen.key(" ");
+    await screen.rest(60);
+    assert.deepEqual([await screen.run(log), await screen.run(focus), await screen.run(laneOf, "a1")], [["a1 to b"], "a1", "b"]);
+    await screen.key(" "); await screen.key("ArrowLeft"); await screen.key("Escape");
+    await screen.rest(20);
+    assert.deepEqual([await screen.run(log), await screen.run(focus), await screen.run(ghost)], [["a1 to b"], "a1", null]);
+    await screen.key("Enter");
+    assert.deepEqual(await screen.run(log), ["a1 to b", "open a1"]);
+    await screen.key("Tab"); await screen.key("Tab");
+    assert.equal(await screen.run(focus), "after");
+  } },
+  { name: "columns open and collapse by press and by key, and the one used longest ago gives way", async run({ screen }) {
+    await start(screen, rows, "height:600px;width:700px;overflow:auto");
+    const open = () => [...document.querySelectorAll<HTMLElement>(".orbit-columns-lane")].map(lane => lane.dataset.lane);
+    assert.deepEqual(await screen.run(open), ["a", "b"]);
+    await screen.click(await screen.run(middle, '.orbit-columns-strip[data-lane="shut"]'));
+    await screen.rest(60);
+    const second = await screen.run(open);
+    assert.ok(second.length === 2 && second.includes("shut"), second.join());
+    await screen.click(await screen.run(middle, '.orbit-columns-strip[data-lane="done"]'));
+    await screen.rest(60);
+    assert.deepEqual(await screen.run(open), ["shut", "done"]);
+    await screen.key("c");
+    await screen.rest(60);
+    assert.equal((await screen.run(open)).includes("done"), false);
+  } },
+  { name: "Move to lists every column with what it means, and why one is shut", async run({ screen }) {
+    await start(screen, rows);
+    await screen.click(await screen.at('[data-id="a1"] .orbit-unfolding-action'));
+    await screen.rest(40);
+    await screen.key("Enter");
+    await screen.rest(300);
+    const choices = await screen.run(() => [...document.querySelectorAll(".orbit-layer[data-kind=popover] [role=radio]")].map(choice => [(choice as HTMLElement).innerText.replace(/\s+/g, " ").trim(), choice.getAttribute("aria-disabled")]));
+    assert.equal(choices.length, 4);
+    assert.ok(choices[1]![0]!.includes("提交，请人验收") && choices[2]![0]!.includes("它的笔记读不出来") && choices[2]![1] === "true", JSON.stringify(choices));
+    await screen.click(await screen.at(".orbit-layer[data-kind=popover] [role=radio]", 1));
+    await screen.rest(60);
+    assert.deepEqual(await screen.run(log), ["a1 to b"]);
+  } },
+  { name: "on a phone a finger that rests carries a card onto the name of a column, one that rests and stays opens what can be done, a tap opens it, and one that goes on scrolls", async run({ screen }) {
+    await screen.size(360, 760, true);
+    await start(screen, rows, "height:700px;width:340px;overflow:auto");
+    const at = await screen.run(middle, '[data-id="a1"] .orbit-columns-name');
+    await screen.touch("touchStart", at); await screen.touch("touchEnd");
+    await screen.rest(40);
+    assert.deepEqual(await screen.run(log), ["open a1"]);
+    await screen.touch("touchStart", at); await screen.rest(450);
+    const tab = await screen.run(middle, '.orbit-columns-tab[data-lane="b"]');
+    await screen.touch("touchMove", { x: at.x, y: at.y - 20 }); await screen.touch("touchMove", tab);
+    await screen.rest(30);
+    assert.equal(await screen.run(ghost), "提交，请人验收");
+    await screen.touch("touchEnd");
+    await screen.rest(60);
+    assert.deepEqual(await screen.run(log), ["open a1", "a1 to b"]);
+    const next = await screen.run(middle, '[data-id="a2"] .orbit-columns-name');
+    await screen.touch("touchStart", next); await screen.rest(450); await screen.touch("touchEnd");
+    await screen.rest(60);
+    assert.equal(await screen.run(() => document.querySelector(".orbit-layer[data-kind=popover]")?.textContent?.includes("移到…")), true);
+    await screen.key("Escape");
+    await screen.rest(300);
+    const small = await screen.run(() => [...document.querySelectorAll<HTMLElement>(".orbit-columns-tab, .orbit-columns-entry, .orbit-columns button")].map(one => [one.className.replaceAll("orbit ", ""), Math.round(one.getBoundingClientRect().height)] as const).filter(([, high]) => high < 44));
+    assert.deepEqual(small, []);
+  } },
+  { name: "of three thousand items few are in the page, one that changes draws one, scrolling draws none again, and End reaches the last", async run({ screen }) {
+    await start(screen, many);
+    assert.ok(await screen.run(() => document.querySelectorAll(".orbit-columns-entry").length) < 60);
+    const drawn = await screen.run(async () => {
+      const rest = () => new Promise(done => setTimeout(done, 80)), there = () => new Set([...document.querySelectorAll<HTMLElement>(".orbit-columns-entry")].map(row => row.dataset.id!));
+      held.drawn.length = 0;
+      held.rows.value = held.rows.peek().map(row => row.id === "n2" ? { ...row } : row);
+      await rest();
+      const one = held.drawn.splice(0), was = there();
+      document.querySelector(".orbit-columns-body")!.scrollTop = 300;
+      await rest();
+      return [one, held.drawn.splice(0).filter(id => was.has(id))];
+    });
+    assert.deepEqual(drawn, [["n2"], []]);
+    await screen.run(() => document.querySelector<HTMLElement>('[data-lane="a"] .orbit-columns-entry')!.focus());
+    await screen.key("End");
+    await screen.rest(80);
+    const seen = await screen.run(() => { const row = document.activeElement as HTMLElement, body = row.closest(".orbit-columns-body")!.getBoundingClientRect(), box = row.getBoundingClientRect(); return { last: Number(row.dataset.id!.slice(1)) > 2990, above: Math.max(0, Math.round(body.top - box.top)), below: Math.max(0, Math.round(box.bottom - body.bottom)) }; });
+    assert.deepEqual(seen, { last: true, above: 0, below: 0 });
+  } },
+  { name: "what a press must not do: open while text is marked, or when the press was for something on the card", async run({ screen }) {
+    await start(screen, rows);
+    await screen.click(await screen.at('[data-id="a1"] .orbit-unfolding-action'));
+    await screen.rest(40);
+    assert.deepEqual(await screen.run(log), []);
+    await screen.key("Escape");
+    await screen.rest(300);
+    const opened = await screen.run(() => { const row = document.querySelector<HTMLElement>('[data-id="a1"]')!; row.focus(); for (const init of [{ key: "Enter", isComposing: true }, { key: " ", keyCode: 229 }]) row.dispatchEvent(new KeyboardEvent("keydown", { bubbles: true, cancelable: true, ...init })); return [held.log, document.querySelector(".orbit-columns")!.hasAttribute("data-moving")]; });
+    assert.deepEqual(opened, [[], false]);
+  } },
+  { name: "a board that moves into a second window while a card is carried lets go of it, and moving works there", async run({ screen, popout }) {
+    const other = await popout();
+    await start(screen, rows, "height:560px;width:680px;overflow:auto", { few: true });
+    const from = await screen.run(middle, '[data-id="a1"] .orbit-columns-name');
+    await screen.drag(from, await screen.run(middle, '[data-lane="b"]'), { drop: false });
+    await screen.run(() => { const { other } = window as unknown as { other: Window }; orbit.stage(other.document).append(document.querySelector("#board")!); });
+    await screen.mouse("mouseReleased", from);
+    await other.rest(80);
+    assert.deepEqual([await other.run(ghost), await screen.run(log)], [null, []]);
+    await other.drag(await other.run(middle, '[data-id="a1"] .orbit-columns-name'), await other.run(middle, '.orbit-columns-lane[data-lane="b"]'));
+    await other.rest(60);
+    assert.deepEqual(await screen.run(log), ["a1 to b"]);
+    await other.run(() => { document.querySelector("#board")!.remove(); });
+  } },
+  { name: "a move re-checks the row and target by ID at drop time, survives deletion, says when it failed, and leaves the outcome to whoever runs it", async run({ screen }) {
+    await screen.run(() => {
+      type Item = { readonly id: string; readonly title: string; readonly lane: string; readonly locked?: boolean };
+      const list = orbit.state<readonly Item[]>([{ id: "1", title: "First", lane: "a" }, { id: "2", title: "Second", lane: "b" }]);
+      const cols = orbit.state([{ id: "a", name: ["甲", "A"] as const }, { id: "b", name: ["乙", "B"] as const }]);
+      const log: string[] = [];
+      let mode: "ok" | "throw" | "reject" | "no" = "ok";
+      orbit.stand("board", () => orbit.columns<Item>({
+        label: ["看板", "Board"], place: "fresh", empty: ["空", "Empty"], rows: list.value, lanes: cols.value,
+        id: r => r.id, name: r => r.title, facts: [], lane: r => r.lane,
+        means: (r, to) => r.locked ? { refused: ["已锁定", "Locked"] as const } : [`移到${to}`, `Move to ${to}`] as const,
+        onMove: (r, to) => {
+          log.push(`${r.id}:${r.title}:${to}`);
+          if (mode === "throw") throw new Error("blocked");
+          if (mode === "reject") return Promise.reject(new Error("async blocked"));
+          if (mode === "no") return Promise.resolve(false);
+        },
+      }), "height:420px;width:720px;overflow:auto");
+      Object.assign(window, { held: { rows: list, cols, log, setMode: (next: typeof mode) => { mode = next; } } });
+    });
+    await screen.rest(80);
+    await screen.run(() => document.querySelector<HTMLElement>('[data-id="1"]')!.focus());
+    await screen.key(" "); await screen.key("ArrowRight");
+    await screen.run(() => { held.rows.value = [{ id: "1", title: "Now locked", lane: "a", locked: true } as unknown as Row, held.rows.peek()[1]!]; });
+    await screen.rest(50);
+    await screen.key("Enter");
+    await screen.rest(40);
+    assert.deepEqual([await screen.run(log), await screen.run(said)], [[], "已锁定"]);
+
+    await screen.run(() => { held.rows.value = [{ id: "1", title: "First", lane: "a" } as unknown as Row, { id: "2", title: "Second", lane: "b" } as unknown as Row]; (held as unknown as { setMode(m: string): void }).setMode("throw"); });
+    await screen.rest(50);
+    await screen.run(() => document.querySelector<HTMLElement>('[data-id="1"]')!.focus());
+    await screen.key(" "); await screen.key("ArrowRight"); await screen.key("Enter");
+    await screen.rest(40);
+    assert.deepEqual([await screen.run(said), await screen.run(() => orbit.errors.splice(0).length)], ["没有移动", 1]);
+
+    await screen.run(() => { (held as unknown as { setMode(m: string): void }).setMode("reject"); });
+    await screen.run(() => document.querySelector<HTMLElement>('[data-id="1"]')!.focus());
+    await screen.key(" "); await screen.key("ArrowRight"); await screen.key("Enter");
+    await screen.rest(60);
+    assert.deepEqual([await screen.run(said), await screen.run(() => orbit.errors.splice(0).length)], ["没有移动", 1]);
+
+    await screen.run(() => { (held as unknown as { setMode(m: string): void }).setMode("no"); held.log.length = 0; });
+    await screen.run(() => document.querySelector<HTMLElement>('[data-id="1"]')!.focus());
+    await screen.key(" "); await screen.key("ArrowRight"); await screen.key("Enter");
+    await screen.rest(60);
+    assert.deepEqual([(await screen.run(log)).length, await screen.run(laneOf, "1"), await screen.run(said)], [1, "a", ""], "whoever runs the move says what came of it");
+
+    await screen.run(() => { (held as unknown as { setMode(m: string): void }).setMode("ok"); held.log.length = 0; });
+    await screen.run(() => document.querySelector<HTMLElement>('[data-id="1"]')!.focus());
+    await screen.key(" "); await screen.key("ArrowRight");
+    await screen.run(() => { held.rows.value = []; (held as unknown as { cols: { value: readonly unknown[] } }).cols.value = []; });
+    await screen.rest(50);
+    await screen.key("ArrowRight"); await screen.key("Enter");
+    await screen.rest(40);
+    assert.deepEqual([await screen.run(log), await screen.run(said), await screen.run(() => orbit.errors.slice())], [[], "没有移动", []]);
+  } },
+  { name: "the line after a column gives it the width that a person wants: by pointer, by key, kept by its owner, and never outside of the place", async run({ screen }) {
+    await screen.size(1100, 700);
+    await screen.run(() => {
+      const names = ["校对", "Recalculate the autumn body-condition index for five affected shorebird species", "核对二零二六年秋季环志数据里缺少环号的记录，能从照片认出的补上"], widths = orbit.state<Readonly<Record<string, number>>>({});
+      const list = Array.from({ length: 24 }, (_, index) => ({ id: `t${index}`, title: names[index % 3]!, lane: "abc"[index % 3]! }));
+      orbit.stand("board", () => orbit.columns({ label: ["看板", "Board"], place: "wide", empty: ["空", "Empty"], rows: list, id: r => r.id, name: r => r.title, facts: [], lane: r => r.lane, widths, lanes: [{ id: "a", name: ["甲", "A"] }, { id: "b", name: ["乙", "Awaiting acknowledgement"], sign: orbit.h(orbit.StateMark, { state: "in-review", words: "none" }), more: ["逾期 3", "3 overdue"] }, { id: "c", name: ["丙", "C"] }, { id: "done", name: ["完", "Done"], folded: true }] }), "height:500px;width:1040px;overflow:auto");
+      Object.assign(window, { held: { widths } });
+    });
+    await screen.rest(90);
+    const seen = () => { const box = document.querySelector("#board")!, wide = (lane: string) => Math.round(document.querySelector(`.orbit-columns-lane[data-lane="${lane}"]`)?.getBoundingClientRect().width ?? 0); return { a: wide("a"), b: wide("b"), c: wide("c"), outside: box.scrollWidth > box.clientWidth, kept: Object.keys((held as unknown as { widths: { value: object } }).widths.value).sort().join() }; };
+    const line = (lane: string) => screen.at(`.orbit-columns-edge[data-line="${lane}"]`), first = await screen.run(seen);
+    assert.ok(Math.abs(first.a - first.b) <= 1 && Math.abs(first.b - first.c) <= 1 && first.kept === "" && !first.outside, JSON.stringify(first));
+
+    const edge = await line("a");
+    await screen.drag(edge, { x: edge.x + 60, y: edge.y });
+    await screen.rest(60);
+    const pulled = await screen.run(seen);
+    assert.ok(Math.abs(pulled.a - first.a - 60) <= 1 && Math.abs(first.b - pulled.b - 60) <= 1 && Math.abs(pulled.c - first.c) <= 1 && !pulled.outside, JSON.stringify([first, pulled]));
+    assert.equal(pulled.kept, "a,b");
+
+    const there = await line("a");
+    await screen.drag(there, { x: there.x - 90, y: there.y }, { drop: false });
+    await screen.key("Escape");
+    await screen.mouse("mouseReleased", there);
+    await screen.rest(60);
+    assert.deepEqual(await screen.run(seen), pulled, "Escape puts it back");
+
+    await screen.run(() => document.querySelector<HTMLElement>('.orbit-columns-lane[data-lane="c"] .orbit-columns-head')!.focus());
+    await screen.key("Shift+ArrowRight"); await screen.key("Shift+ArrowRight");
+    await screen.rest(40);
+    const keyed = await screen.run(seen);
+    assert.ok(Math.abs(keyed.c - pulled.c - 32) <= 2 && Math.abs(keyed.a - pulled.a) <= 34 && !keyed.outside, `the last column takes from the one before it: ${JSON.stringify([pulled, keyed])}`);
+    assert.match(await screen.run(said) ?? "", /^“丙”宽 \d+ 个字$/);
+
+    const far = await line("a");
+    await screen.drag(far, { x: far.x + 400, y: far.y });
+    await screen.rest(80);
+    const shut = await screen.run(seen);
+    assert.ok(shut.b === 0 && shut.c > 0 && shut.a > keyed.a + 100 && !shut.outside, `pulled over it, a column is a strip: ${JSON.stringify(shut)}`);
+    await screen.click(await screen.at('.orbit-columns-strip[data-lane="b"]'));
+    await screen.rest(80);
+    assert.ok((await screen.run(seen)).b >= 16 * 16 - 1, "and comes back at a click");
+
+    for (const lane of ["a", "b"]) { await screen.run((lane: string) => { document.querySelector(`.orbit-columns-edge[data-line="${lane}"]`)!.dispatchEvent(new MouseEvent("dblclick", { bubbles: true })); }, lane); await screen.rest(50); }
+    const even = await screen.run(seen);
+    assert.ok(Math.abs(even.a - first.a) <= 1 && Math.abs(even.b - first.b) <= 1 && even.kept === "", JSON.stringify(even));
+
+    for (const width of [12, 14, 17]) {
+      await screen.run((width: number) => { orbit.speak("en"); (held as unknown as { widths: { value: unknown } }).widths.value = { a: 24, b: width }; }, width);
+      await screen.rest(60);
+      const over = await screen.run(() => { const lane = document.querySelector('.orbit-columns-lane[data-lane="b"]')!, edge = lane.getBoundingClientRect().right; return [...lane.querySelectorAll(".orbit-columns-top *")].filter(one => one.getBoundingClientRect().right > edge + 1).map(one => one.className); });
+      assert.deepEqual(over, [], `the head of a column of ${width} letters`);
+    }
+    await screen.run(() => { orbit.speak("zh"); (held as unknown as { widths: { value: unknown } }).widths.value = { a: 40 }; });
+    for (const width of [1040, 820, 620, 420]) {
+      await screen.run((width: number) => { document.querySelector<HTMLElement>("#board")!.style.width = `${width}px`; }, width);
+      await screen.rest(80);
+      const now = await screen.run(seen);
+      assert.ok(!now.outside, `${width}: ${JSON.stringify(now)}`);
+      if (width === 420) assert.equal(await screen.run(() => document.querySelector(".orbit-columns-edge")), null, "nothing to size where one column is shown");
+    }
+  } },
+  { name: "an explicit empty-ID lane still includes rows whose lane is unknown so total counts match rows", async run({ screen }) {
+    await screen.run(() => {
+      const items = [{ id: "1", lane: "a" }, { id: "2", lane: "b" }, { id: "3", lane: "lost" }];
+      orbit.stand("board", () => orbit.columns({
+        label: ["看板", "Board"], place: "orphans", empty: ["空", "Empty"], rows: items,
+        id: r => r.id, name: r => r.id, facts: [], lane: r => r.lane,
+        lanes: [{ id: "a", name: ["甲", "A"] }, { id: "b", name: ["乙", "B"] }, { id: "", name: ["未分配", "Unassigned"] }],
+      }), "height:420px;width:820px;overflow:auto");
+    });
+    await screen.rest(60);
+    const counts = await screen.run(() => [...document.querySelectorAll(".orbit-columns-count")].map(el => Number(el.textContent)));
+    assert.deepEqual(counts, [1, 1, 1]);
+  } },
+  { name: "on a phone or with many lanes, tabs stay bounded in one row and keyboard focus stays clear of sticky tabs and foot", async run({ screen }) {
+    await screen.size(760, 640);
+    await screen.run(() => {
+      const keys = Array.from({ length: 14 }, (_, index) => `Project-${index}`);
+      orbit.stand("board", () => orbit.columns({
+        label: ["看板", "Board"], place: "many-lanes", empty: ["空", "Empty"],
+        rows: keys.map((lane, index) => ({ id: `p${index}`, lane })),
+        id: r => r.id, name: r => r.id, facts: [], lane: r => r.lane,
+        lanes: keys.map(id => ({ id, name: [id, id] as const })),
+      }), "height:520px;width:740px;overflow:auto");
+    });
+    await screen.rest(90);
+    const wideMany = await screen.run(() => {
+      const box = document.querySelector<HTMLElement>("#board")!, lane = box.querySelector<HTMLElement>(".orbit-columns-lane")!, tabs = box.querySelector<HTMLElement>(".orbit-columns-tabs")!;
+      return { spill: box.scrollWidth > box.clientWidth, laneWidth: lane.offsetWidth, tabsHeight: Math.round(tabs.getBoundingClientRect().height) };
+    });
+    assert.ok(!wideMany.spill && wideMany.laneWidth >= 700 && wideMany.tabsHeight <= 72, JSON.stringify(wideMany));
+
+    await screen.size(360, 640, true);
+    await screen.run(() => {
+      (orbit as unknown as { wear(theme: string, size: string): void }).wear("orbit-light", "20");
+      orbit.clear();
+      const items: readonly Row[] = [
+        { id: "p0", lane: "a" },
+        ...Array.from({ length: 5 }, (_, i) => ({ id: `c${i}`, lane: "a", of: "p0" })),
+        ...Array.from({ length: 54 }, (_, i) => ({ id: `t${i}`, lane: "a" })),
+      ];
+      const keys = Array.from({ length: 14 }, (_, i) => `Shorebird guide ${i}`);
+      orbit.stand("board", () => orbit.columns({
+        label: ["看板", "Board"], place: "phone-focus", empty: ["空", "Empty"], rows: items,
+        id: r => r.id, name: r => `Order proofs ${r.id}`, parent: r => r.of ?? null, facts: [], lane: r => r.lane,
+        lanes: [{ id: "a", name: ["甲", "Shorebird guide A"] }, ...keys.map(id => ({ id, name: [id, id] as const }))],
+      }), "height:550px;width:340px;overflow:auto");
+    });
+    await screen.rest(130);
+    const phoneTabs = await screen.run(() => Math.round(document.querySelector(".orbit-columns-tabs")!.getBoundingClientRect().height));
+    assert.ok(phoneTabs <= 72, `tabs height ${phoneTabs}`);
+    await screen.run(() => document.querySelector<HTMLElement>(".orbit-columns-entry")!.focus());
+    const occluded: string[] = [];
+    for (let step = 0; step < 20; step += 1) {
+      await screen.key("ArrowDown");
+      await screen.rest(25);
+      const bad = await screen.run(() => {
+        const el = document.activeElement as HTMLElement, r = el.getBoundingClientRect(), hit = document.elementFromPoint(r.left + 30, r.top + Math.min(20, r.height / 2));
+        return hit && el.contains(hit) ? null : `down ${el.dataset.id} hit ${hit?.className}`;
+      });
+      if (bad) occluded.push(bad);
+    }
+    for (let step = 0; step < 12; step += 1) {
+      await screen.key("ArrowUp");
+      await screen.rest(25);
+      const bad = await screen.run(() => {
+        const el = document.activeElement as HTMLElement, r = el.getBoundingClientRect(), hit = document.elementFromPoint(r.left + 30, r.top + Math.min(20, r.height / 2));
+        return hit && el.contains(hit) ? null : `up ${el.dataset.id} hit ${hit?.className}`;
+      });
+      if (bad) occluded.push(bad);
+    }
+    await screen.run(() => {
+      orbit.clear();
+      type Item = { readonly id: string; readonly title: string; readonly lane: string; readonly locked?: boolean };
+      const list = orbit.state<readonly Item[]>([{ id: "1", title: "First", lane: "a" }, { id: "2", title: "Second", lane: "b" }]);
+      const log: string[] = [];
+      orbit.stand("board", () => orbit.columns<Item>({
+        label: ["看板", "Board"], place: "touch-lock", empty: ["空", "Empty"], rows: list.value,
+        id: r => r.id, name: r => r.title, facts: [], lane: r => r.lane,
+        lanes: [{ id: "a", name: ["甲", "A"] }, { id: "b", name: ["乙", "B"] }],
+        means: (r, to) => r.locked ? { refused: ["已锁定", "Locked"] as const } : [`移到${to}`, `Move to ${to}`] as const,
+        onMove: (r, to) => { log.push(`${r.id}:${to}`); },
+      }), "height:550px;width:340px;overflow:auto");
+      Object.assign(window, { held: { rows: list, log } });
+    });
+    await screen.rest(90);
+    const start = await screen.run(middle, '[data-id="1"] .orbit-columns-name'), tabB = await screen.run(middle, '.orbit-columns-tab[data-lane="b"]');
+    await screen.touch("touchStart", start); await screen.rest(450);
+    await screen.touch("touchMove", tabB); await screen.rest(50);
+    await screen.run(() => { held.rows.value = [{ id: "1", title: "Now locked", lane: "a", locked: true } as unknown as Row, held.rows.peek()[1]!]; });
+    await screen.rest(50);
+    await screen.touch("touchEnd"); await screen.rest(70);
+    const touchRes = await screen.run(() => [held.log, document.querySelector(".orbit-columns-said")!.textContent]);
+    await screen.run(() => { (orbit as unknown as { wear(theme: string, size: string): void }).wear("default-light", "16"); });
+    assert.deepEqual(occluded, []);
+    assert.deepEqual(touchRes, [[], "已锁定"]);
+  } },
+];

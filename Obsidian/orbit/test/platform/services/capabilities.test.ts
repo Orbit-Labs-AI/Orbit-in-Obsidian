@@ -1,0 +1,88 @@
+import assert from "node:assert/strict";
+import { test } from "node:test";
+import { Refusal, type Gesture } from "../../../src/kernel/index.ts";
+import {
+  createBrowserSaveAs,
+  createClipboard,
+  detectImageMime,
+  sanitizeSaveName,
+} from "../../../src/platform/services/index.ts";
+import { createFakeClipboard, createFakePrinting, createFakeSaveAs } from "../../kit/services/capabilities.ts";
+
+const gesture = {} as Gesture;
+
+test("clipboard detects image types, falls back cleanly, and can be absent alone", async () => {
+  assert.equal(detectImageMime(new Uint8Array([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a])), "image/png");
+  assert.equal(detectImageMime(new Uint8Array([0xff, 0xd8, 0xff, 0xe0])), "image/jpeg");
+  assert.equal(detectImageMime(new Uint8Array([0x47, 0x49, 0x46, 0x38, 0x39, 0x61])), "image/gif");
+  assert.equal(detectImageMime(new Uint8Array([0x52, 0x49, 0x46, 0x46, 0, 0, 0, 0, 0x57, 0x45, 0x42, 0x50])), "image/webp");
+
+  assert.equal(createClipboard({}), undefined);
+
+  const written: string[] = [];
+  const clip = createClipboard({
+    web: {
+      async writeText(text) { written.push(text); },
+    },
+  });
+  assert.ok(clip);
+  await clip.write({ text: "plain", html: "<b>plain</b>" });
+  assert.deepEqual(written, ["plain"]);
+
+  const fake = createFakeClipboard();
+  await fake.service.write({ text: "hello", html: "<p>hello</p>", picture: new Uint8Array([1, 2, 3]) });
+  assert.equal(fake.written.length, 1);
+  assert.equal(fake.written[0]!.text, "hello");
+  assert.equal(fake.written[0]!.html, "<p>hello</p>");
+  assert.deepEqual([...fake.written[0]!.picture!], [1, 2, 3]);
+});
+
+test("saveAs requires a user gesture, sanitizes file names, supports cancel, and can be absent alone", async () => {
+  assert.equal(sanitizeSaveName("  ../bad:name*?.pdf  "), "_bad_name__.pdf");
+  assert.equal(sanitizeSaveName("   "), "export");
+  assert.equal(createBrowserSaveAs({}), undefined);
+
+  const chunks: Uint8Array[] = [];
+  const browserSave = createBrowserSaveAs({
+    async showSaveFilePicker(opts) {
+      if (opts?.suggestedName === "cancel.pdf") throw new DOMException("cancelled", "AbortError");
+      return {
+        name: opts?.suggestedName ?? "file.bin",
+        async createWritable() {
+          return {
+            async write(data) { chunks.push(new Uint8Array(data as ArrayBuffer)); },
+            async close() {},
+          };
+        },
+      };
+    },
+  });
+  assert.ok(browserSave);
+  await assert.rejects(
+    browserSave.save("a.pdf", new Uint8Array([1]), undefined as unknown as Gesture),
+    err => err instanceof Refusal && err.code === "not-allowed",
+  );
+  assert.equal(await browserSave.save("cancel.pdf", new Uint8Array([1]), gesture), null);
+  assert.equal(await browserSave.save("report.pdf", new Uint8Array([9, 8]), gesture), "report.pdf");
+  assert.deepEqual([...chunks[0]!], [9, 8]);
+
+  const fake = createFakeSaveAs();
+  fake.setNextPath(null);
+  assert.equal(await fake.service.save("x.pdf", new Uint8Array([1]), gesture), null);
+  fake.setNextPath("/tmp/custom.pdf");
+  assert.equal(await fake.service.save("x.pdf", new Uint8Array([7]), gesture), "/tmp/custom.pdf");
+  assert.equal(fake.saved.length, 1);
+});
+
+test("printing returns PDF bytes and honors AbortSignal", async () => {
+  const fake = createFakePrinting();
+  const pdf = await fake.service.pdf("<h1>Title</h1>", { landscape: false }, new AbortController().signal);
+  assert.match(new TextDecoder().decode(pdf), /^%PDF-1.4/);
+
+  const stopped = new AbortController();
+  stopped.abort();
+  await assert.rejects(
+    fake.service.pdf("<h1>Title</h1>", {}, stopped.signal),
+    err => err instanceof Refusal && err.code === "stopped",
+  );
+});

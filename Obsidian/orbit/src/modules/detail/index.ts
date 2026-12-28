@@ -1,0 +1,37 @@
+import { blanks, detailModule, showing, type BlankKey, type Values } from "../../contracts/detail.ts";
+import { fields } from "../../contracts/editor.ts";
+import { implement, Refusal, type Look } from "../../kernel/index.ts";
+import { screens } from "../../ui/host.ts";
+import { Desk } from "./desk.ts";
+import { sameDraft } from "./rules.ts";
+import { Screen } from "./screen.ts";
+
+export default implement(detailModule, context => {
+  let desk: Desk | undefined;
+  const start = () => {
+    if (desk) return desk;
+    const ui = context.use(screens), screen = new Screen(ui, context.use(fields));
+    return desk = screen.desk = new Desk({
+      stay: ui.stay(context.signal), during: signal => ui.stay(AbortSignal.any([context.signal, signal])), pressed: event => ui.pressed(event),
+      tell: note => { screen.tell(note); }, report: error => { ui.host.report(error); }, say: shown => { context.emit(showing, shown); },
+      wait: (ms, run) => ui.host.clock.after(ms, run), random: () => [...crypto.getRandomValues(new Uint32Array(4))].map(part => part.toString(36)).join(""),
+    }, screen);
+  };
+  const { name: workspace } = context.workspace;
+  const own = (look: Look, blank: BlankKey) => {
+    const row = look.get(blanks, blank);
+    if (row && !sameDraft(row, look.by.person, workspace)) throw new Refusal("missing", { zh: "找不到这份草稿。", en: "This draft is not here." });
+    return row !== undefined;
+  };
+  return {
+    operations: {
+      keepBlank(tx, { blank, by, values, sent }) {
+        if (own(tx, blank)) tx.change(blanks, blank, { values, sent });
+        else tx.create(blanks, { by, workspace, values, sent }, { key: blank });
+      },
+      dropBlank(tx, { blank }) { if (own(tx, blank)) tx.delete(blanks, blank); },
+      async openItem(input, eye) { return { shown: await start().open(input, eye.by.agent !== undefined) }; },
+      async openNew({ by, with: values }, eye) { return { shown: await start().openNew(by, (values ?? {}) as Values, eye.by.agent !== undefined) }; },
+    },
+  };
+});

@@ -1,0 +1,161 @@
+import type { App } from "obsidian";
+import type { EditorView, ViewUpdate } from "@codemirror/view";
+import { setLocked, type Core, type CoreOptions } from "./core.ts";
+import { bindFrameControl, resolveFrame } from "./frame.ts";
+import { Component, giveUp, look, Platform } from "./internals.ts";
+import type { FieldClock } from "./ports.ts";
+import { nativeCore } from "./native.ts";
+import { plainCore } from "./plain.ts";
+import { registeredTriggers } from "./triggers.ts";
+import type { Field, FieldHost, FieldOptions, Trigger } from "./types.ts";
+import { detectLanguage, FIELD_WORDS, say } from "./words.ts";
+
+export function noteOf(app: App, note: FieldOptions["note"] = ""): () => string {
+  if (typeof note !== "string") return note;
+  const file = app.vault.getFileByPath(note);
+  return () => file?.path ?? note;
+}
+
+export interface Inner {
+  readonly triggers?: Iterable<Trigger>;
+  readonly sends?: boolean;
+  readonly clock?: FieldClock;
+  onUpdate?(typed: boolean, update: ViewUpdate): void;
+}
+
+export class OrbitField extends Component implements Field {
+  readonly el: HTMLElement;
+  readonly #core: Core;
+  #locked = false;
+
+  constructor(host: Pick<FieldHost, "app">, parent: HTMLElement, options: FieldOptions, inner: Inner) {
+    super();
+    const { app } = host;
+    const { shape = "short" } = options;
+    this.el = parent.createDiv({ cls: "orbit-field", attr: { "data-shape": shape } });
+    const core: CoreOptions = {
+      parent,
+      shape,
+      text: options.text ?? "",
+      hint: options.hint ?? "",
+      enterSends: shape === "line" || options.enter === "send",
+      sends: inner.sends ?? false,
+      ...(inner.clock ? { clock: inner.clock } : {}),
+      note: noteOf(app, options.note),
+      onChange: (typed, update) => {
+        inner.onUpdate?.(typed, update);
+        if (typed) options.onInput?.();
+      },
+      onSubmit: () => {
+        options.onSubmit?.();
+        return Boolean(options.onSubmit);
+      },
+      onEscape: () => {
+        if (options.onEscape) options.onEscape();
+        else this.#core.replay({ key: "Escape", code: "Escape" });
+        return true;
+      },
+    };
+    const { Base } = look(app);
+    let made: Core | undefined;
+    if (Base) {
+      try {
+        made = nativeCore(app, this.el, core, Base);
+      } catch (error) {
+        giveUp(app, error);
+        this.el.empty();
+      }
+    }
+    this.#core = made ?? plainCore(app, this.el, core, inner.triggers ?? registeredTriggers(app));
+    this.el.dataset.kind = this.#core.kind;
+    const box = this.#core.view.contentDOM;
+    const lang = detectLanguage(parent.ownerDocument.defaultView);
+    const tabDesc = say(
+      Platform.isMacOS ? FIELD_WORDS.tabDescriptionMac : FIELD_WORDS.tabDescriptionOther,
+      lang,
+    );
+    const frame = resolveFrame(parent, options.frame);
+    bindFrameControl(box, options.label, shape !== "line", shape === "line" ? undefined : tabDesc, frame, this.el);
+  }
+
+  get kind(): "native" | "plain" {
+    return this.#core.kind;
+  }
+
+  get view(): EditorView {
+    return this.#core.view;
+  }
+
+  get text(): string {
+    return this.#core.text;
+  }
+
+  set text(value: string) {
+    this.#core.text = value;
+    if (this.#locked) setLocked(this.view, true);
+  }
+
+  get empty(): boolean {
+    return (
+      !/\S/.test(this.view.state.doc.sliceString(0, 2000))
+      && (this.view.state.doc.length <= 2000 || !this.text.trim())
+    );
+  }
+
+  get composing(): boolean {
+    return this.view.composing;
+  }
+
+  get locked(): boolean {
+    return this.#locked;
+  }
+
+  set locked(value: boolean) {
+    if (value === this.#locked) return;
+    this.#locked = value;
+    setLocked(this.view, value);
+    this.el.toggleClass("is-locked", value);
+    this.view.contentDOM.setAttribute("aria-busy", String(value));
+  }
+
+  focus(at: "end" | number | { readonly x: number; readonly y: number } = "end"): void {
+    const { view } = this;
+    this.#core.focus();
+    const len = view.state.doc.length;
+    const pos =
+      at === "end"
+        ? len
+        : typeof at === "number"
+          ? Math.max(0, Math.min(at, len))
+          : (view.posAtCoords(at, false) ?? len);
+    view.dispatch({ selection: { anchor: pos }, userEvent: "select" });
+  }
+
+  insert(text: string): void {
+    this.view.dispatch({
+      ...this.view.state.replaceSelection(text),
+      userEvent: "input.paste",
+      scrollIntoView: true,
+    });
+  }
+
+  search(replace = false): void {
+    this.#core.search(replace);
+  }
+
+  override onunload(): void {
+    this.#core.close();
+    this.el.remove();
+  }
+}
+
+export function createField(
+  host: FieldHost,
+  parent: HTMLElement,
+  options: FieldOptions,
+  triggers?: Iterable<Trigger>,
+): Field {
+  return host.owner.addChild(
+    new OrbitField(host, parent, options, { triggers: triggers ?? registeredTriggers(host.app) }),
+  );
+}

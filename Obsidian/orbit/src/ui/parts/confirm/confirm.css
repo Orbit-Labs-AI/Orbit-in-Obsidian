@@ -1,0 +1,59 @@
+@layer orbit.parts {
+  .orbit-confirm-cover {
+    position: absolute;
+    inset: 0;
+    background: var(--orbit-cover);
+  }
+
+  .orbit-confirm {
+    position: absolute;
+    inset: 0;
+    display: grid;
+    align-content: start;
+    gap: 10px;
+    inline-size: min(27.5em, calc(100% - 24px));
+    block-size: fit-content;
+    max-block-size: calc(100% - 24px);
+    margin: auto;
+    overflow: auto;
+    padding: 20px 24px 0;
+    border: 1px solid var(--orbit-line);
+    border-radius: var(--orbit-round);
+    background: var(--orbit-ground);
+    box-shadow: var(--orbit-shadow);
+  }
+
+  .orbit-confirm-title {
+    font-size: var(--orbit-part);
+    font-weight: 600;
+    line-height: 1.4;
+    overflow-wrap: anywhere;
+  }
+
+  .orbit-confirm-says {
+    overflow-wrap: anywhere;
+  }
+
+  .orbit-confirm-items {
+    max-block-size: 12em;
+    overflow: auto;
+    list-style: none;
+  }
+
+  .orbit-confirm-item {
+    padding-block: 2px;
+    color: var(--orbit-soft);
+    overflow-wrap: anywhere;
+  }
+
+  .orbit-confirm-foot {
+    display: flex;
+    flex-wrap: wrap;
+    justify-content: flex-end;
+    gap: 8px;
+    position: sticky;
+    inset-block-end: 0;
+    padding-block: 8px 16px;
+    background: var(--orbit-ground);
+  }
+}

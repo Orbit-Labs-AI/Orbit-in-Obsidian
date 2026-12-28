@@ -8,25 +8,28 @@ export const hostPackages = [
 ];
 
 const allowed: Record<string, readonly string[]> = {
-  main: ["kernel", "platform", "ui", "shared", "modules", "obsidian"],
-  shared: ["shared"],
+  main: ["kernel", "contracts", "platform", "ui", "shared", "registry", "obsidian"],
+  registry: ["kernel", "contracts", "modules"],
+  shared: ["shared", "contracts:type"],
+  contracts: ["contracts", "kernel"],
   kernel: ["kernel", "shared"],
-  platform: ["platform", "kernel", "shared", "obsidian", "desktop:dynamic"],
-  desktop: ["desktop", "platform", "kernel", "shared", "obsidian", "node"],
-  ui: ["ui", "kernel", "shared", "obsidian"],
-  modules: ["self", "kernel", "ui", "shared", "platform:type"],
+  platform: ["platform", "kernel", "contracts", "shared", "obsidian", "desktop:dynamic"],
+  desktop: ["desktop", "platform", "kernel", "contracts", "shared", "obsidian", "node"],
+  ui: ["ui", "kernel", "contracts", "shared", "obsidian", "npm:preact", "npm:@preact/signals"],
+  modules: ["self", "kernel", "contracts", "ui", "shared", "platform:type", "npm:docx:dynamic", "npm:docx:type", "npm:docx/math:dynamic", "npm:docx/math:type"],
   workers: [
-    "workers", "kernel", "shared", "npm:@earendil-works/pi-durable", "npm:@earendil-works/pi-ai",
+    "workers", "kernel", "shared", "contracts:type", "npm:@earendil-works/pi-durable", "npm:@earendil-works/pi-ai",
     "npm:@earendil-works/pi-schema", "npm:@earendil-works/chord",
   ],
 };
 
 export function layer(file: string) {
   if (file === "src/main.ts") return "main";
+  if (file === "src/modules/index.ts") return "registry";
   if (file.startsWith("src/platform/desktop/")) return "desktop";
   const [src, folder, name, child] = file.split("/");
   if (src !== "src" || !folder || !name || folder === "modules" && !child) return;
-  if (folder !== "main" && folder !== "desktop" && Object.hasOwn(allowed, folder)) return folder;
+  if (folder !== "main" && folder !== "desktop" && folder !== "registry" && Object.hasOwn(allowed, folder)) return folder;
 }
 
 export function desktopPackage(name: string) {
