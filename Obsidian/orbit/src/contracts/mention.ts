@@ -157,8 +157,9 @@ export interface Syntax<Block extends { readonly kind: string }> {
   literals(block: Block): readonly Span[];
 }
 
-export const PROTECTED: ReadonlySet<string> = new Set(["properties", "code", "formula", "comment", "html", "quote", "linkDefinition"]);
-export const BEFORE_NAME = /(?:^|[^\p{L}\p{N}_@/\\.+-]|[\p{Script=Han}\p{Script=Hiragana}\p{Script=Katakana}\p{Script=Hangul}])$/u;
+const PROTECTED: ReadonlySet<string> = new Set(["properties", "code", "formula", "comment", "html", "quote", "linkDefinition"]);
+export const BEFORE_NAME = String.raw`^|[^\p{L}\p{N}_@/\\.+-]|[\p{Script=Han}\p{Script=Hiragana}\p{Script=Katakana}\p{Script=Hangul}]`;
+const AT_START = new RegExp(`(?:${BEFORE_NAME})$`, "u");
 const MORE_OF_NAME = /^(?:[A-Za-z0-9_/-]|\.[\p{L}\p{N}])/u;
 const overlap = (a: Span, b: Span): boolean => a.from < b.to && b.from < a.to;
 const within = (inner: Span, outer: Span): boolean => outer.from <= inner.from && inner.to <= outer.to;
@@ -188,7 +189,7 @@ function stands<Block extends { readonly kind: string }>(pick: Picked, agent: Ag
       && parts.every(part => part === link || part.kind === "emphasis" || part.kind === "highlight" || part.kind === "footnote");
   }
   const before = syntax.text.slice(Math.max(0, name.from - 2), name.from), after = syntax.text.slice(name.to, name.to + 3);
-  return written.startsWith("@") && BEFORE_NAME.test(before) && (written.endsWith("}") || !MORE_OF_NAME.test(after))
+  return written.startsWith("@") && AT_START.test(before) && (written.endsWith("}") || !MORE_OF_NAME.test(after))
     && !literals.length && parts.every(part => part.kind === "emphasis" || part.kind === "highlight" || part.kind === "footnote");
 }
 

@@ -1,4 +1,4 @@
-import { linkTo, sameAddress, type Address, type Name, type Reference, type Span, type Target } from "../../contracts/mention.ts";
+import { BEFORE_NAME, linkTo, sameAddress, type Address, type Name, type Reference, type Span, type Target } from "../../contracts/mention.ts";
 import type { Key } from "../../kernel/index.ts";
 import type { Block, MarkdownTree } from "../../shared/markdown/tree.ts";
 
@@ -48,7 +48,7 @@ export class Names {
 
 export interface Found { readonly names: readonly Name[]; readonly unclear: readonly Unclear[] }
 
-const AT = /(?<=^|[^\p{L}\p{N}_@/\\.+-]|[\p{Script=Han}\p{Script=Hiragana}\p{Script=Katakana}\p{Script=Hangul}])@(?:\{([^{}\r\n]+)\}|([\p{L}\p{N}_-]+)(?![\p{L}\p{N}_/-]|\.[\p{L}\p{N}]))/gu;
+const AT = new RegExp(String.raw`(?<=${BEFORE_NAME})@(?:\{([^{}\r\n]+)\}|([\p{L}\p{N}_-]+)(?![\p{L}\p{N}_/-]|\.[\p{L}\p{N}]))`, "gu");
 const LATIN_THEN_CJK = /^([A-Za-z0-9_-]+)(?=[\p{Script=Han}\p{Script=Hiragana}\p{Script=Katakana}\p{Script=Hangul}])/u;
 
 interface Beginning { readonly could: readonly Address[]; readonly length: number }
