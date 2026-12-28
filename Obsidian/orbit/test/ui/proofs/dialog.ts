@@ -128,7 +128,7 @@ export const dialog: readonly Proof[] = [
     await other("Old", "Lin", "By Ada");
     assert.deepEqual([await fields(), await lines()], [["Mine", "Me", "By Ada"], []]);
     await other("Theirs", "Ada", "By Ada");
-    const both = (text: string) => `别人刚把你正在写的内容改成了：${text}用我的用对方的`;
+    const both = (text: string) => `别人也改了你正在写的内容，现在是：${text}用我的用对方的`;
     assert.deepEqual([await fields(), await lines()], [["Mine", "Me", "By Ada"], [both("Theirs"), both("Ada")]]);
     await screen.key("Meta+Enter");
     await screen.rest(30);
