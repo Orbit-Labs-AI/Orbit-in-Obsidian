@@ -274,10 +274,10 @@ export const boardModule = contract({
   collections: [looks],
   operations: { countWaiting, moveCard, openBoard, updateLook },
   gives: [
+    way("link", openBoard, { id: "board.link", replaces: ["personal/orbit-board/link/obsidian://orbit-board", "team/orbit-board/link/obsidian://orbit-board"] }),
     boardMain,
     command(openBoard, { icon: "square-kanban", replaces: ["personal/orbit-board/command/open-board", "team/orbit-board/command/open-board"] }),
     way("ribbon", openBoard, { id: "board.ribbon", icon: "square-kanban" }),
-    way("link", openBoard, { id: "board.link", replaces: ["personal/orbit-board/link/obsidian://orbit-board", "team/orbit-board/link/obsidian://orbit-board"] }),
   ],
   labels: refusals,
   skill: {
