@@ -197,11 +197,20 @@
   }
 
   .orbit-table-counts,
-  .orbit-table-after {
+  .orbit-table-after,
+  .orbit-table-belongs {
     margin-inline-start: 0.75em;
     color: var(--orbit-soft);
     font-size: 0.875em;
     font-weight: 400;
+  }
+
+  .orbit-table-belongs {
+    flex: 0 0 auto;
+    max-inline-size: 45%;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
   }
 
   .orbit-table-actions {

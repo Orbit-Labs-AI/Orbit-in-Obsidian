@@ -13,6 +13,7 @@ export type Walk = {
   readonly after: RefObject<HTMLElement | null>;
   /** Index of the row that Tab leads to; -1 without rows. */
   here(): number;
+  inside(): boolean;
   to(index: number): void;
   onKeyDown(event: KeyboardEvent): void;
   onFocusIn(event: FocusEvent): void;
@@ -58,7 +59,7 @@ export function walk({ ground, life }: { readonly ground: Ground; readonly life:
   };
   const leave = (through: RefObject<HTMLElement | null>) => { leaving = true; through.current?.focus({ preventScroll: true }); leaving = false; };
   return {
-    current, before, after, here, to,
+    current, before, after, here, inside: () => inside, to,
     onKeyDown(event) {
       const target = event.target as HTMLElement, row = target.closest<HTMLElement>("[data-id]"), id = row?.dataset.id;
       if (!row || id === undefined || rows.element(id) !== row || composing(event)) return;

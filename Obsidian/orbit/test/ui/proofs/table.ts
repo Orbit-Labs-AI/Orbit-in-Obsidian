@@ -225,4 +225,68 @@ export const table: readonly Proof[] = [
     assert.ok(Math.abs(await other.run(width, 2) - before - 50) <= 1);
     await other.run(() => { document.querySelector("#table")!.remove(); });
   } },
+  { name: "a title made wide in a wider place still leaves readable facts at any width, and keeps its width when widened again", async run({ screen }) {
+    await screen.size(1100, 640);
+    await screen.run(() => {
+      const rows = [{ id: "1", name: "First" }, { id: "2", name: "Second" }];
+      const facts = Array.from({ length: 8 }, (_, index) => ({ id: `f${index}`, name: [`列${index}`, `Field ${index}`] as const, width: 180, draw: () => `Value ${index}` }));
+      orbit.stand("table", () => orbit.table({ label: ["表", "Table"], empty: ["空", "Empty"], place: "cap", rows, id: r => r.id, name: r => r.name, facts }), "height:420px;width:1060px;overflow:auto");
+    });
+    await screen.rest(90);
+    const edge = await screen.at(".orbit-table-edge");
+    await screen.drag(edge, { x: 1020, y: edge.y });
+    await screen.rest(80);
+    const wideTitle = await screen.run(width, 0);
+    await screen.run(() => { document.querySelector<HTMLElement>("#table")!.style.width = "740px"; });
+    await screen.rest(110);
+    const narrowed = await screen.run(() => {
+      const view = document.querySelector<HTMLElement>(".orbit-table-view")!;
+      view.scrollLeft = 1e6;
+      const frame = view.getBoundingClientRect(), title = document.querySelector(".orbit-table-title")!.getBoundingClientRect();
+      const hit = document.elementFromPoint(frame.right - 80, title.top + title.height / 2);
+      return { title: Math.round(title.width), visibleRest: Math.round(frame.right - title.right), hitFact: hit?.closest(".orbit-table-cell")?.textContent ?? null };
+    });
+    assert.ok(narrowed.visibleRest >= 240, `only ${narrowed.visibleRest} px left for facts`);
+    assert.match(narrowed.hitFact ?? "", /^Value /);
+    await screen.run(() => { document.querySelector<HTMLElement>("#table")!.style.width = "1060px"; });
+    await screen.rest(110);
+    assert.ok(Math.abs(await screen.run(width, 0) - wideTitle) <= 2, "restores the wider width");
+  } },
+  { name: "a filtered table shows what apart rows belong to beside their titles, on one-height rows", async run({ screen }) {
+    await screen.run(() => {
+      const rows = [{ id: "1", name: "Check text", of: "b1" }, { id: "2", name: "Check text", of: "b2" }];
+      orbit.stand("table", () => orbit.table({ label: ["表", "Table"], empty: ["空", "Empty"], place: "apart", rows, id: r => r.id, name: r => r.name, parent: r => r.of, belongs: r => `Parent: ${r.of}`, facts: [] }), "height:300px;width:720px;overflow:auto");
+    });
+    await screen.rest(60);
+    const seen = await screen.run(() => {
+      const lines = [...document.querySelectorAll<HTMLElement>('.orbit-table-line[data-kind="row"]')];
+      return { texts: lines.map(line => line.textContent), heights: [...new Set(lines.map(line => Math.round(line.getBoundingClientRect().height)))] };
+    });
+    assert.deepEqual(seen.texts, ["Check textParent: b1", "Check textParent: b2"]);
+    assert.equal(seen.heights.length, 1);
+  } },
+  { name: "switching between wide and narrow keeps End working on a thousand rows and leaks neither nodes nor listeners at any width", async run({ screen }) {
+    await screen.run(stand, 1000, 120, "height:500px;width:900px;overflow:auto");
+    await screen.rest(100);
+    const resize = async (times: number) => {
+      for (let turn = 0; turn < times; turn += 1) {
+        await screen.run(() => { document.querySelector<HTMLElement>("#table")!.style.width = "360px"; });
+        await screen.rest(45);
+        await screen.run(() => { document.querySelector<HTMLElement>("#table")!.style.width = "760px"; });
+        await screen.rest(45);
+      }
+      await screen.rest(100);
+      return screen.held();
+    };
+    const once = await resize(1), ten = await resize(10);
+    assert.ok(ten.nodes - once.nodes <= 4 && ten.listeners - once.listeners <= 4, `leaked: ${JSON.stringify([once, ten])}`);
+    await screen.run(() => document.querySelector<HTMLElement>('[data-id="r0"]')!.focus());
+    await screen.key("End");
+    await screen.rest(150);
+    const end = await screen.run(() => {
+      const view = document.querySelector<HTMLElement>(".orbit-table-view")!, row = document.activeElement as HTMLElement, frame = view.getBoundingClientRect(), box = row.getBoundingClientRect();
+      return { id: row.dataset.id, scrolled: view.scrollTop > 20_000, visible: box.top >= frame.top && box.bottom <= frame.bottom + 1 };
+    });
+    assert.deepEqual(end, { id: "r999", scrolled: true, visible: true });
+  } },
 ];
