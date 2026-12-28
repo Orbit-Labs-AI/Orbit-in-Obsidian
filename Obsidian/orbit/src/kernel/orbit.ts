@@ -121,12 +121,9 @@ export class Orbit {
     this.work = new Work(host.clock, (where, error) => this.report(where, error));
     this.store = new Store(host, this.work, device, this.#stop.signal, (act, past) => this.#follows.news(act, past));
     this.#follows = new Follows(this.store, this.work, (by, via, cause, signal, key) => this.#speaker({ by, via, cause, signal, hops: cause.hops ?? 0 }, key), (where, error) => this.report(where, error));
-    const find = (name: string): Collection<any> | undefined => [...this.#parts.values()].flatMap(part => part.of.collections ?? []).find(of => of.name === name);
-    this.#gate = new Gate(this.store, host, (where, error) => this.report(where, error), name => {
-      const of = find(name);
-      if (!of) throw new Refusal("unknown", `no collection "${name}"`);
-      return of;
-    });
+    const collections = new Map<string, AnyCollection>();
+    const find = (name: string) => collections.get(name);
+    this.#gate = new Gate(this.store, host, (where, error) => this.report(where, error), find);
     this.store.admit(act => this.#gate.admit(act));
     this.me = this.stay(this.as({ person }, "window"), this.#stop.signal);
     const check = (module: string, name: string, value: unknown): unknown => {
@@ -142,6 +139,10 @@ export class Orbit {
     };
     for (const module of [kernel, ...modules]) {
       if (this.#parts.has(module.of.id)) throw new Error(`two parts are called ${module.of.id}`);
+      for (const of of module.of.collections ?? []) {
+        if (collections.has(of.name)) throw new Error(`two collections are called ${of.name}`);
+        collections.set(of.name, of);
+      }
       const part = new Part(around, module);
       this.#parts.set(module.of.id, part);
       this.#gate.add(part, Object.values(module.of.operations ?? {}), module.of.guards ?? false);

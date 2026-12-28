@@ -102,13 +102,14 @@ export class Gate {
   }
   readonly #store: Store;
   readonly #host: Host;
-  readonly #find: (name: string) => Collection<any>;
+  readonly #find: (name: string) => Collection<any> | undefined;
+  readonly #aliases = new Map<string, Operation>();
   readonly #homes = new Map<string, { readonly operation: Operation; readonly home: Home }>();
   readonly #guards: Home[] = [];
   readonly #running = new Map<string, { readonly sum: string; readonly done: Promise<Done<any>> }>();
   readonly #report: (where: string, error: unknown) => void;
 
-  constructor(store: Store, host: Host, report: (where: string, error: unknown) => void, find: (name: string) => Collection<any>) {
+  constructor(store: Store, host: Host, report: (where: string, error: unknown) => void, find: (name: string) => Collection<any> | undefined) {
     this.#find = find;
     this.#store = store;
     this.#host = host;
@@ -119,20 +120,25 @@ export class Gate {
     for (const operation of operations) {
       if (this.#homes.has(operation.id)) throw new Error(`two operations are called ${operation.id}`);
       this.#homes.set(operation.id, { operation, home });
+      for (const old of operation.replaces ?? []) {
+        const id = old.split("/").at(-1)!;
+        if (this.#aliases.has(id)) throw new Error(`two operations replace ${id}`);
+        this.#aliases.set(id, operation);
+      }
     }
     if (guards) this.#guards.push(home);
   }
 
   named(name: string): Operation {
-    const found = this.#homes.get(name);
+    const found = this.#homes.get(name)?.operation ?? this.#aliases.get(name);
     if (!found) throw new Refusal("unknown", `there is no operation "${name}"`);
-    return found.operation;
+    return found;
   }
   operations(): Operation[] { return [...this.#homes.values()].filter(({ home }) => home.on).map(({ operation }) => operation); }
 
-  may({ by, via }: Pick<Caller, "by" | "via">, operation: Operation, input?: unknown, changes?: readonly Change[], arrived = false): May {
+  may({ by, via }: Pick<Caller, "by" | "via">, operation: Operation, input?: unknown, changes?: readonly Change[]): May {
     const found = this.#homes.get(operation.id);
-    if (found?.operation !== operation || (!arrived && !found.home.on)) return no("off", `${operation.id} is switched off`, "模块未开启");
+    if (found?.operation !== operation || !found.home.on) return no("off", `${operation.id} is switched off`, "模块未开启");
     if (operation.agent === "never" && (by.agent || via !== "window")) return no("legacy" in operation ? "person" : "person-only", `${operation.id} is done by the person in the window, by nobody else`, "只有本人可以在窗口中操作");
     for (const home of this.#guards) {
       if (!home.on) continue;
@@ -188,36 +194,49 @@ export class Gate {
     };
   }
 
-  #check(operation: Operation, changes: readonly Change[], reverse: boolean): void {
-    const permits = (op: Operation, change: Change, field: string, value: unknown): boolean => {
-      if ("legacy" in op && !("writes" in op)) return op.does !== "read";
-      if (op.does !== "write") return false;
-      return op.writes.some(rule => {
-        if (rule.in !== change.in) return false;
-        if (field === "$gone") return !!(rule.delete || (reverse && rule.create));
-        if (change.made && !rule.create) return false;
-        const values = rule.only?.[field];
-        return values ? values.some(wanted => same(wanted, value)) : !!(change.made || rule.fields?.includes(field));
-      });
-    };
-    for (const change of changes) for (const path of [...Object.keys(change.set), ...change.off ?? []]) {
-      const value = change.set[path];
-      if (![operation, ...operation.with ?? []].some(op => permits(op, change, path.split("/")[0]!, value))) throw new Refusal("forbidden", `${operation.id} cannot write ${change.in}.${path}`);
+  #check(operation: Operation | undefined, changes: readonly Change[], reverse: boolean, personal: boolean): void {
+    const permitted = operation && [operation, ...operation.with ?? []];
+    for (const change of changes) {
+      if (change.made && permitted && !permitted.some(op => "legacy" in op || (op.does === "write" && op.writes.some(rule => rule.in === change.in && rule.create)))) throw new Refusal("forbidden", `${operation!.id} cannot create ${change.in}`);
+      for (const path of [...Object.keys(change.set), ...change.off ?? []]) {
+        const field = path.split("/")[0]!, value = change.set[path];
+        const permits = (op: Operation, explicit = false): boolean => {
+          if ("legacy" in op && !("writes" in op)) return !explicit && op.does !== "read";
+          if (op.does !== "write") return false;
+          return op.writes.some(rule => {
+            if (rule.in !== change.in) return false;
+            if (field === "$gone") return !!(rule.delete || (reverse && rule.create));
+            if (!explicit && change.made && !rule.create) return false;
+            const values = Object.hasOwn(rule.only ?? {}, field) ? rule.only![field] : undefined;
+            return values ? values.some(wanted => same(wanted, value)) : !!((!explicit && change.made) || rule.fields?.includes(field));
+          });
+        };
+        if (permitted && !permitted.some(op => permits(op))) throw new Refusal("forbidden", `${operation!.id} cannot write ${change.in}.${path}`);
+        if (!personal && (!permitted || change.made || permitted.length > 1)) {
+          let restricted = false;
+          for (const { operation: op } of this.#homes.values()) if (permits(op, true)) {
+            restricted = op.agent === "never";
+            if (!restricted) break;
+          }
+          if (restricted) throw new Refusal("person-only", `only a person may write ${change.in}.${path}`);
+        }
+      }
     }
   }
 
   admit(act: Act): true {
-    const operation = this.named(act.op);
+    const operation = this.#homes.get(act.op)?.operation ?? this.#aliases.get(act.op);
+    const personal = act.via === "window" && !act.by.agent;
+    if (operation?.agent === "never" && !personal) throw new Refusal("person-only", `only a person may do ${act.op}`);
     for (const change of act.do) {
       const of = this.#find(change.in);
-      if (of.place === "device") throw new Refusal("not-allowed", "this collection stays on its device");
+      if (of?.place === "device") throw new Refusal("not-allowed", "this collection stays on its device");
       for (const path of [...Object.keys(change.set), ...change.off ?? []]) {
         const field = path.split("/")[0]!;
-        if (of.fields[field]?.merges === "persons" && path !== `${field}/${act.by.person}`) throw new Refusal("not-allowed", "only the author changes this entry");
+        if (of?.fields[field]?.merges === "persons" && path !== `${field}/${act.by.person}`) throw new Refusal("not-allowed", "only the author changes this entry");
       }
     }
-    this.#check(operation, act.do, "undoes" in act);
-    allow(this.may(act, operation, undefined, act.do, true));
+    this.#check(operation, act.do, !!act.undoes, personal);
     return true;
   }
 
@@ -244,7 +263,10 @@ export class Gate {
       if (call.stopped) throw new Refusal("cancelled", "stopped");
       if (act) {
         allow(this.may(caller, this.named(act.op), input, act.do));
-        for (const change of act.do) if (this.#guards.length && !this.sees(caller.by, this.#find(change.in), change.id)) throw new Refusal("forbidden", "this answer is private");
+        if (this.#guards.length) for (const change of act.do) {
+          const of = this.#find(change.in);
+          if (!of || !this.sees(caller.by, of, change.id)) throw new Refusal("forbidden", "this answer is private");
+        }
       }
       return { ...done, again: true, ...(options.dry ? { would: [] } : {}) };
     };
@@ -306,7 +328,7 @@ export class Gate {
     if (typeof (out as any)?.then === "function") throw new Refusal("failed", `${operation.id} has to decide in one step, without waiting`);
     const changes = tx.end();
     if (operation.does === "read" && changes.length) throw new Refusal("failed", `${operation.id} says that it only reads`);
-    this.#check(effective, changes, !!undoing);
+    this.#check(effective, changes, !!undoing, !by.agent && via === "window");
     allow(this.may(caller, effective, input, changes));
     if (options.dry || options.plan !== undefined) {
       const say = (language: keyof Words) => operation.does === "read" ? operation.name[language] : operation.says(input, language, key => key);
