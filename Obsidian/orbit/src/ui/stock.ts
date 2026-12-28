@@ -9,8 +9,6 @@ import { examples as editableWord } from "./parts/editable-word/examples.ts";
 import { EditableWord } from "./parts/editable-word/editable-word.ts";
 import { examples as filterChip } from "./parts/filter-chip/examples.ts";
 import { FilterChip } from "./parts/filter-chip/filter-chip.ts";
-import { examples as iconButton } from "./parts/icon-button/examples.ts";
-import { IconButton } from "./parts/icon-button/icon-button.ts";
 import { examples as itemLink } from "./parts/item-link/examples.ts";
 import { ItemLink } from "./parts/item-link/item-link.ts";
 import { examples as keyHint } from "./parts/key-hint/examples.ts";
@@ -45,7 +43,6 @@ export const groups = {
 
 /** Every component with its examples, for the gallery, the checks, the wiki and agents. The product itself does not load it. */
 export const stock: readonly { readonly group: keyof typeof groups; readonly declaration: Declaration; readonly examples: readonly Example[] }[] = [
-  { group: "actions", declaration: IconButton.declaration, examples: iconButton },
   { group: "words", declaration: EditableWord.declaration, examples: editableWord },
   { group: "words", declaration: SentencePattern.declaration, examples: sentencePattern },
   { group: "words", declaration: ItemLink.declaration, examples: itemLink },

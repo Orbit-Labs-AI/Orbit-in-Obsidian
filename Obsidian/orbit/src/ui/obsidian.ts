@@ -20,10 +20,14 @@ export function obsidianHost(app: App, around: { readonly language: Host["langua
     keep: {
       read: key => app.loadLocalStorage(KEPT + key) as unknown,
       write(key, value) {
-        app.saveLocalStorage(KEPT + key, value);
-        const kept = JSON.stringify(app.loadLocalStorage(KEPT + key)) === JSON.stringify(value);
-        if (!kept) around.report(new Error(`This device did not keep ${key}`));
-        return kept;
+        try {
+          app.saveLocalStorage(KEPT + key, value);
+          if (JSON.stringify(app.loadLocalStorage(KEPT + key)) === JSON.stringify(value)) return true;
+          throw new Error(`This device did not keep ${key}`);
+        } catch (error) {
+          around.report(error);
+          return false;
+        }
       },
     },
     icon: name => getIcon(name),

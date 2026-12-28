@@ -1,0 +1,67 @@
+import assert from "node:assert/strict";
+import { execFileSync, spawnSync } from "node:child_process";
+import { cpSync, existsSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import { join } from "node:path";
+import { test } from "node:test";
+import { fileURLToPath } from "node:url";
+import { gitEnvironment } from "../../../orbit-testkit/quiet-git.cjs";
+import { fixture } from "./fixture.ts";
+
+test("the npm commands fail on broken inputs and only a successful default build replaces dist", t => {
+  const root = fixture(t, {
+    ".gitignore": "node_modules\n",
+    "package.json": readFileSync(new URL("../../../../package.json", import.meta.url)),
+    "Obsidian/orbit/package.json": readFileSync(new URL("../../package.json", import.meta.url)),
+    "Obsidian/orbit/tsconfig.json": readFileSync(new URL("../../tsconfig.json", import.meta.url)),
+    "Obsidian/orbit/tsconfig.mobile.json": readFileSync(new URL("../../tsconfig.mobile.json", import.meta.url)),
+    "Obsidian/orbit/manifest.json": JSON.stringify({ name: "x".repeat(6000) }),
+    "Obsidian/orbit/src/main.ts": 'export default "桌面"',
+    "Obsidian/orbit/src/ui/styles.css": ".orbit {color: red}",
+    "Obsidian/orbit/src/ui/probe.ts": 'import type { Port } from "../platform/port.ts"; export const bad = process.pid',
+    "Obsidian/orbit/src/platform/port.ts": "export type Port = string",
+    "Obsidian/orbit-collab-core/test/rule-docs-broken.test.mjs": 'throw new Error("broken docs")',
+    "Obsidian/orbit/test/first.test.mjs": 'throw new Error("first batch failed")',
+  });
+  const dir = join(root, "Obsidian/orbit");
+  cpSync(new URL("../../scripts/", import.meta.url), join(dir, "scripts"), { recursive: true });
+  symlinkSync(fileURLToPath(new URL("../../../../node_modules", import.meta.url)), join(root, "node_modules"), "junction");
+  const options = { cwd: root, env: gitEnvironment(), encoding: "utf8", timeout: 20_000 };
+  const git = (...args) => execFileSync("git", args, options);
+  git("init", "-q");
+  git("add", ".");
+  git("-c", "user.name=Orbit", "-c", "user.email=orbit@example.invalid", "commit", "-qm", "fixture");
+  const npm = (command, expected, ...args) => {
+    const run = spawnSync("npm", ["run", "--silent", command, "--", ...args], options);
+    if (run.error) throw run.error;
+    const output = run.stdout + run.stderr;
+    assert.equal(run.status, expected ? 1 : 0, `${command}: ${output.slice(-1200)}`);
+    if (expected) assert.match(output, expected);
+    return output;
+  };
+
+  npm("typecheck", /Cannot find name 'process'/);
+  npm("check:boundaries", /probe\.ts: .*port\.ts: ui permits/);
+  npm("check:budgets", /manifest\.json: .*exceed/);
+  npm("build", /manifest\.json: .*exceed/);
+  assert.ok(!existsSync(join(dir, "dist")));
+  npm("check:docs", /broken docs/);
+
+  writeFileSync(join(dir, "test/untracked.test.js"), 'throw new Error("untracked test failed")');
+  const changed = npm("test:changed", /untracked test failed/, "--base", "HEAD");
+  assert.doesNotMatch(changed, /first batch failed/);
+  writeFileSync(join(dir, "test/untracked.test.js"), 'console.log("second batch ran")');
+  for (let i = 0; i < 63; i++) writeFileSync(join(dir, `test/middle-${i}.test.js`), "");
+  const all = npm("test", /first batch failed/);
+  assert.match(all, /second batch ran/);
+
+  writeFileSync(join(dir, "manifest.json"), "{}");
+  npm("build");
+  const css = join(dir, "dist/styles.css");
+  assert.match(readFileSync(css, "utf8"), /\.orbit/);
+  rmSync(join(dir, "src/ui/styles.css"));
+  npm("build", /empty output folder/, "--out", "Obsidian/orbit/dist");
+  assert.ok(existsSync(css));
+  npm("build");
+  assert.ok(!existsSync(css));
+  assert.match(readFileSync(join(dir, "dist/main.js"), "utf8"), /桌面/);
+});

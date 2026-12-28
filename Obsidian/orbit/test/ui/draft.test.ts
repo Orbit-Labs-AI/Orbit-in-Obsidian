@@ -109,13 +109,14 @@ const FIELDS: readonly Field[] = ["a", "b"];
 
 /**
  * The slow and simple reference. It remembers everything that was ever stored and by whom, and what the member did last in
- * each field. From this alone it says what has to be seen; it knows nothing of how a draft keeps its books.
+ * each field. From this alone it says what has to be seen; it knows nothing of how a draft keeps its books. Nothing typed may
+ * ever be lost. Of the warning it says nothing where two writes had the same words, because nobody can tell these apart.
  */
 async function world(seed: number, steps: number) {
   const { below, one, of } = chance(seed), keep = fakeKeep(), trace: string[] = [];
   const stored: Record<Field, Commit[]> = { a: [{ word: "a0", mine: false }], b: [{ word: "b0", mine: false }] };
   const known: Record<Field, number> = { a: 0, b: 0 }, acts: Record<Field, Act | null> = { a: null, b: null };
-  let heard: Record<Field, number> = { a: 0, b: 0 }, safe = structuredClone(acts), words = 0;
+  let heard: Record<Field, number> = { a: 0, b: 0 }, safe = structuredClone(acts), refusals = 0, words = 0;
   const wentOut = new Map<string, number>();
   let write: { sent: Partial<Record<Field, string>>; landed: boolean; news: Set<Field>; done(): void; fail(): void; outcome: Promise<string> } | null = null;
   const underWay = (field: Field) => write !== null && field in write.sent;
@@ -168,7 +169,7 @@ async function world(seed: number, steps: number) {
     yield() { const field = one(FIELDS), before = draft.fields[field].edit.peek(); draft.fields[field].yield(); if (before) act(field, stored[field][known[field]]!.word, known[field]); return field; },
     time() { clock.pass(100 + below(500)); return ""; },
     crash() {
-      if (draft.unkept.peek() || !of(0.5)) return;
+      if (keep.refusals !== refusals || !of(0.5)) return;
       write = null;
       acts.a = safe.a && { ...safe.a }; acts.b = safe.b && { ...safe.b };
       for (const field of FIELDS) { known[field] = heard[field] = last(field); const doing = acts[field]; if (doing?.word === now()[field]) acts[field] = null; }
@@ -198,12 +199,14 @@ async function world(seed: number, steps: number) {
       if (!doing || changes[field] === undefined) continue;
       const back = truth.word === stored[field][doing.seen]!.word;
       const ours = stored[field].slice(doing.seen + 1).some(({ word, mine }) => mine || wentOut.has(word));
-      if (back && ours || (truth.mine ? (wentOut.get(doing.word) ?? 0) > 1 : wentOut.has(truth.word))) continue;
+      const twice = truth.mine && ((wentOut.get(doing.word) ?? 0) > 1 || stored[field].filter(({ word }) => word === truth.word).length > 1);
+      if (back && ours || twice || !truth.mine && wentOut.has(truth.word)) continue;
       const foreign = !truth.mine && last(field) > Math.max(doing.seen, own) && truth.word !== doing.word && !back;
       assert.equal(draft.overtaken.peek().includes(field), foreign, `he hears of the words of others, and only of theirs; ${where}`);
     }
     if (clock.waiting() || draft.unkept.peek()) continue;
     safe = structuredClone(acts);
+    refusals = keep.refusals;
     const never = { a: "never", b: "never" }, again = new Draft("x", never, keep, clock).changes();
     assert.deepEqual(again, changes, `what is said to be kept is on the device; ${where}`);
   }
@@ -299,6 +302,16 @@ test("the same words stored by somebody else are no reason to forget the member'
   assert.deepEqual(later.now(), ["Ada", true, true]);
 });
 
+test("what was sent and stored is typed again after more was typed, and nothing is left to save", async () => {
+  const { type, send, now } = owner("Lin");
+  type("Ada");
+  const writing = send();
+  type("Bo");
+  await writing.done();
+  type("Ada");
+  assert.deepEqual(now(), ["Ada", false, false]);
+});
+
 test("a choice made while older words of the member are on their way is not undone when these arrive", async () => {
   const { draft, type, send, news, now } = owner("Lin");
   type("Ada");
@@ -322,4 +335,23 @@ test("old news told again is not taken for the echo of a write, and the echo is 
   type("Bo");
   news("Ada");
   assert.deepEqual(now(), ["Bo", true, false]);
+  const again = owner("Lin");
+  again.type("Ada");
+  await again.send().done();
+  again.type("Lin");
+  const writing = again.send();
+  again.type("Bo");
+  again.news("Lin");
+  await writing.done();
+  assert.deepEqual(again.now(), ["Bo", true, false], "his own words, although they read like the oldest news");
+  const twice = owner("Lin");
+  twice.type("Ada");
+  await twice.send().done();
+  twice.news("Lin");
+  twice.type("Ada");
+  const second = twice.send();
+  twice.type("Bo");
+  await second.fail();
+  twice.news("Ada");
+  assert.deepEqual(twice.now(), ["Bo", true, false], "a refused write takes back only itself, not the same words that were stored before");
 });

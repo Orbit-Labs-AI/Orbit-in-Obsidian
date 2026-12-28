@@ -4,7 +4,7 @@ import type { Proof } from "../kit/prove.ts";
 
 declare const orbit: Bench & { wear(theme: string, size: string): void };
 /** The sessions of the layers and of the data views bring their own parts here. */
-const LATER = ["icon-button", "text-field", "dialog", "tree-table"];
+const LATER = ["text-field", "dialog", "tree-table"];
 const THEMES = ["default", "minimal", "blue-topaz", "orbit"].flatMap(name => [`${name}-light`, `${name}-dark`]);
 
 /** Everything stands in the page once; theme, language and size of text change while it stands there. */
