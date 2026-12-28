@@ -9,11 +9,13 @@ test("concurrent windows sharing the same local directory never replace each oth
   await a.save();
   const b = await open(2, { disk, local });
   await b.start("tasks");
-  await Promise.all([a.edit(id, { title: "A" }), b.edit(id, { title: "B" })]);
+  const edits = await Promise.allSettled([a.edit(id, { title: "A" }), b.edit(id, { title: "B" })]);
   disk.notify();
   await Promise.all([a.still(), b.still()]);
   const saves = await Promise.allSettled([a.save(), b.save()]);
   const reopened = await open(3, { disk: disk.fork(), local: local.fork() });
-  assert.equal(reopened.conflicts(id).length, 1);
+  assert.deepEqual(edits.map(e => e.status === "fulfilled" ? "ok" : e.reason.reason).sort(), ["ok", "stale"]);
+  assert.equal(reopened.conflicts(id).length, 0);
+  assert.equal(reopened.task(id)?.title, a.task(id)?.title);
   assert.deepEqual(saves.map(s => s.status === "rejected" ? String(s.reason) : "ok"), ["ok", "ok"]);
 });
