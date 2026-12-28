@@ -143,7 +143,11 @@ test("only a resumable reach sees the original key again after a crash, with the
   allowed = true;
   assert.deepEqual((await world.finish(writer.call(patch, input, options))).out, secret);
   assert.equal((await world.finish(writer.call(patch, input, options))).again, true);
-  assert.deepEqual(keys, [options.key, options.key]);
+  assert.equal(keys.length, 2);
+  assert.equal(keys[0], keys[1]);
+  await world.finish(reopened.as({ person: "ada", agent: { id: "other" } }, "agent").call(patch, input, options));
+  await world.finish(reopened.as({ person: "ben", agent: by.agent }, "agent").call(patch, input, options));
+  assert.equal(new Set(keys).size, 3);
   assert.equal(writes, 1);
 });
 
