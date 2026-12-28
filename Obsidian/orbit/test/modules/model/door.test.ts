@@ -108,8 +108,8 @@ test("the program's own request goes to the address that was agreed, with the ke
   post({ kind: "submit", callId: "call", revision: "1", model: NEON.model, text: "How do whales sleep?", route: answer.route });
   await it.until(() => it.providers.answers.length === 1, "the request");
   const [asking] = it.providers.answers;
-  deepStrictEqual([asking!.path, asking!.headers["x-goog-api-key"], asking!.body.generationConfig.maxOutputTokens], [NEON.path, sampleKeys.google, NEON.longest]);
-  match(JSON.stringify(asking!.body.contents), /How do whales sleep\?/);
+  deepStrictEqual([asking!.path, asking!.headers["x-goog-api-key"], asking!.parsed.generationConfig.maxOutputTokens], [NEON.path, sampleKeys.google, NEON.longest]);
+  match(JSON.stringify(asking!.parsed.contents), /How do whales sleep\?/);
   strictEqual(it.rows()[0]!.counted, false);
   asking!.say("In ");
   await it.until(() => draft() === "In ", "the first word");
@@ -226,13 +226,13 @@ test("all exchanges of a request share one allowance, over later openings and a 
   strictEqual(first.answer.route.longest, 2_000);
   const one = await answered(it, first, id => known(id, { written: 1_200, cost: 18_036 }));
   const two = await answered(it, first, id => known(id, { written: 300, cost: 4_536 }));
-  deepStrictEqual([one, two].map(({ body }) => body.generationConfig.maxOutputTokens), [2_000, 800]);
-  strictEqual(two.body.generationConfig.thinkingConfig.thinkingLevel, "HIGH");
+  deepStrictEqual([one, two].map(({ parsed }) => parsed.generationConfig.maxOutputTokens), [2_000, 800]);
+  strictEqual(two.parsed.generationConfig.thinkingConfig.thinkingLevel, "HIGH");
   await it.world.finish(first.answer.close());
   await it.world.finish(it.here.orbit.close());
   await it.begin();
   const again = await it.begun(), three = await answered(it, again, unknown);
-  strictEqual(three.body.generationConfig.maxOutputTokens, 500);
+  strictEqual(three.parsed.generationConfig.maxOutputTokens, 500);
   again.send();
   await it.settle();
   deepStrictEqual(again.no(), ["answer-full"]);
@@ -309,6 +309,21 @@ test("no more than one window of bytes waits unread", { tags: ["alphaino.live-an
   strictEqual(size(), 2 * STREAM_WINDOW_BYTES);
   for (let turn = 0; turn < 3; turn++) { answer.take({ kind: "read", callId: "call", exchangeId: id, bytes: STREAM_WINDOW_BYTES }); await it.settle(); }
   strictEqual(said.at(-1)?.kind, "end");
+});
+
+test("a program that is gone ends its stream, and closing says so", { tags: ["model.usage", "alphaino.live-answer"] }, async t => {
+  const it = await open(t), lost: unknown[] = [], hear = (error: unknown) => { lost.push(error); };
+  process.on("unhandledRejection", hear);
+  t.after(() => process.off("unhandledRejection", hear));
+  const answer = await it.world.finish(it.got.door!.open({
+    request: "request:one", model: NEON.model, level: NEON.level, seal: it.terms.seal, signal: new AbortController().signal, reply: () => { throw new Error("the worker is gone"); },
+  }));
+  const body = bodyOf(100);
+  answer.take({ kind: "send", callId: "call", exchangeId: "one", handle: answer.route.handle, model: answer.route.model, api: NEON.api, headers: {}, bytes: sizeOf(body), body });
+  await it.until(() => it.providers.answers[0]?.left === true, "the end of the stream");
+  await it.settle();
+  await rejects(it.world.finish(answer.close()), /the worker is gone/);
+  deepStrictEqual([lost, it.rows().map(({ counted }) => counted)], [[], [false]]);
 });
 
 test("an agent can't reserve or settle by itself", { tags: ["model.cost-limit"] }, async t => {

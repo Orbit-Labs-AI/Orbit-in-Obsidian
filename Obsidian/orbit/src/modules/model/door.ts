@@ -160,9 +160,10 @@ export function doorOf<Known>(context: Context, { known, stands }: Rules<Known>)
           switch (event.kind) {
             case "send": {
               if (closed || flow) return;
-              const next = new Flow(), done = send(event, next).finally(() => open.delete(done));
+              const next = new Flow(), done = send(event, next);
               flows.set(event.exchangeId, next);
               open.add(done);
+              done.then(() => open.delete(done), () => undefined);
               return;
             }
             case "read": return flow?.read(event.bytes);
@@ -180,8 +181,8 @@ export function doorOf<Known>(context: Context, { known, stands }: Rules<Known>)
         async close() {
           closed = true;
           for (const flow of flows.values()) flow.stop.abort();
-          await Promise.all(open);
-          await Promise.all(counts);
+          await Promise.allSettled(open);
+          await Promise.all([...open, ...counts]);
         },
       };
     },
