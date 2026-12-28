@@ -1,0 +1,51 @@
+import assert from "node:assert/strict";
+import { createTask, finishSeen, finishTask, taskModule, tasks, type Assignee, type TaskKey } from "../../../src/contracts/task.ts";
+import { projectModule } from "../../../src/contracts/project.ts";
+import type { Setup } from "../../../src/kernel/index.ts";
+import { TaskIndex } from "../../../src/shared/tasks.ts";
+import { accepted } from "../../../src/shared/held.ts";
+import { Device as Alone, World } from "../../kit/world/world.ts";
+import { Hub, type Kind } from "../../kit/world/carriers.ts";
+
+export class Device extends Alone {
+  override setup(): Setup { return { ...super.setup(), workspace: { kind: "team", name: "Spring guide" } }; }
+}
+export const module = { of: taskModule, load: () => import("../../../src/modules/task/index.ts") };
+export const project = { of: projectModule, load: () => import("../../../src/modules/project/index.ts") };
+export const helper = (person: string): Assignee => ({ to: "agent", person, agent: "alphaino" });
+export async function people(...names: string[]) {
+  const world = new World(names.length * 7), hub = new Hub(world), devices: any[] = [];
+  for (const name of names) { const device = new Device(world, [project, module], name); await device.open(); await world.finish(device.orbit.part("task").start()); devices.push(device); }
+  const all = devices.map(device => {
+    const { orbit } = device, agent = orbit.as({ person: device.person, agent: { id: "alphaino" } }, "agent");
+    const run = (who: any) => async (operation: any, input: any, options: any = {}): Promise<any> => world.finish(who.call(operation, input, operation.agent === "never" ? { press: orbit.press(), ...options } : options));
+    const finish = (which: TaskKey[], options = {}) => {
+      const seen = finishSeen(which.map(key => orbit.me.get(tasks, key)));
+      return run(orbit.me)(finishTask, seen.input, { ...seen.options, ...options });
+    };
+    return {
+      device, orbit, finish, me: run(orbit.me), agent: run(agent), get: (key: TaskKey): any => orbit.me.get(tasks, key), open: (key: TaskKey): any[] => orbit.me.get(tasks, key).$.open,
+
+      yes: async (operation: any, input: any, key: string, options = {}) => {
+        const { plan } = await run(agent)(operation, input, { key, ...options, dry: true });
+        return run(agent)(operation, input, { key, ...options, plan: plan.seal, press: orbit.press(plan.seal) });
+      },
+    };
+  });
+  const meet = async (order: number[] = devices.map((_, n) => n), kind: Kind = "git") => {
+    for (let round = 0; round < 2; round++) for (const n of order) { await world.finish(hub.meet(devices[n], kind)); await world.run(); }
+  };
+  return { world, all, meet };
+}
+export const only = (code: string | RegExp) => (error: any) => { assert.match(error.code, typeof code === "string" ? new RegExp(`^(${code})$`) : code, String(error)); return true; };
+export async function two(first: object = {}) {
+  const { all: [alice, bob], meet, world } = await people("gh-alice", "gh-bob");
+  const { out: { tasks: [key] } } = await alice!.me(createTask, { title: "Print the book", ...first });
+  await meet();
+  return { alice: alice!, bob: bob!, key: key as TaskKey, meet, world };
+}
+
+export const index = (look: import("../../../src/kernel/index.ts").Look) =>
+  new TaskIndex(look.all(tasks), { today: "2026-12-29", deleted: key => look.deleted(tasks, key) });
+export const judged = (one: Awaited<ReturnType<typeof two>>["alice"], key: TaskKey) =>
+  accepted(one.get(key), index(one.orbit.me).openBelow(key));

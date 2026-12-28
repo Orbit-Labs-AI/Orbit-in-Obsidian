@@ -1,6 +1,6 @@
 import type { BoardSource, BoardView, Place, Value } from "./types.ts"
 import { fieldOf, first, positionOf } from "./fields.ts"
-import { rankBetween, validGap } from "./rank.ts"
+import { rankBetween, validGap } from "../../../shared/rank.ts"
 
 export type DropTarget =
   | { kind: "group" | "swimlane"; value: Value }
