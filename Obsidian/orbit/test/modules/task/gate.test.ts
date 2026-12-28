@@ -104,3 +104,18 @@ for (const [id, from, to] of [
   assert.deepEqual([a.orbit.me.get(tasks, key)!.status, a.orbit.me.wrote(tasks, key, "status")!.by.agent?.id], [to, "alphaino"]);
   for (const device of [a, b]) await device.close();
 });
+
+test("undo cannot bypass the current editing policy or delete a task made by someone else", { skip: "Team release requires the access guard for undo and conflict resolution" }, async () => {
+  const { alice, bob, key, meet } = await two({ editing: "asker" });
+  const { act } = await alice.me(updateTask, { tasks: [key], set: { title: "New words" } });
+  await meet();
+  const undoByBob = (act: string) => bob.me(undo, { act }, { expect: bob.get(key).$.revision, press: bob.orbit.press() });
+  await assert.rejects(undoByBob(act), only("not-allowed|forbidden"));
+  assert.equal(bob.get(key).title, "New words");
+  await alice.me(undo, { act }, { press: alice.orbit.press() });
+  await meet();
+  const { out: { tasks: [other] }, act: create } = await alice.me(createTask, { title: "Another" });
+  await meet();
+  await assert.rejects(bob.me(undo, { act: create }, { expect: bob.get(other).$.revision, press: bob.orbit.press() }), only("not-allowed|forbidden"));
+  assert.equal(bob.get(other).title, "Another");
+});

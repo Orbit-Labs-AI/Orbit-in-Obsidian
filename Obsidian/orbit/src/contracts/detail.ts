@@ -1,4 +1,5 @@
 import { collection, contract, flag, json, key, list, maybe, one, operation, point, shape, signal, text, writes } from "../kernel/index.ts";
+import { editorModule } from "./editor.ts";
 import type { AnyOperation, Day, Draw, Each, Key, ListChange, Name, Of, Open, Operation, Revision, Stay, Stop, Type } from "../kernel/index.ts";
 
 export interface Seen<K extends Key = Key> { readonly key: K; readonly title: string; readonly revision: Revision }
@@ -202,6 +203,7 @@ export const detailModule = contract({
   collections: [blanks],
   operations: { dropBlank, keepBlank, openItem, openNew },
   signals: [showing],
+  needs: [editorModule],
   points: [items, parts],
   skill: {
     zh: "只有在使用者想看某一条时才用 detail.open；回答里提到条目时写链接就够了。需要他自己填写时用 detail.open-new 带上已知内容，不要替他新建。",

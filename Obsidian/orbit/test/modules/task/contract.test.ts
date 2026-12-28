@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { createTask, finishSeen, finishTask, tasks, updateTask } from "../../../src/contracts/task.ts";
+import { listProjects } from "../../../src/contracts/project.ts";
+import { createTask, finishSeen, finishTask, getTask, listTasks, tasks, updateTask } from "../../../src/contracts/task.ts";
 import { modules } from "../../../src/modules/index.ts";
 import { undo } from "../../../src/kernel/index.ts";
 import { Device, World } from "../../kit/world/world.ts";
@@ -26,4 +27,14 @@ test("both editions' aliases register together; ordinary creation never needs an
   await world.finish(reopened.part("task").start());
   assert.deepEqual([reopened.me.get(tasks, row.key)?.status, reopened.me.get(tasks, row.key)?.due], ["todo", "2027-01-10"]);
   await device.close();
+});
+
+test("unavailable note, history and trash reads are not advertised or accepted", () => {
+  assert.equal(createTask.input.check({ title: "Book", passages: [] }).ok, false);
+  assert.equal(createTask.input.check({ title: "Book", repeat: { rule: "FREQ=DAILY", from: "done" } }).ok, false);
+  assert.equal(getTask.input.check({ task: "task:book", part: "history" }).ok, false);
+  assert.equal(listTasks.input.check({ checkboxes: "all" }).ok, false);
+  assert.equal(listTasks.input.check({ in: "trash" }).ok, false);
+  assert.equal(listProjects.input.check({ in: "trash" }).ok, false);
+  assert.ok(!Object.hasOwn(listTasks.output.fields!, "checkboxes"));
 });

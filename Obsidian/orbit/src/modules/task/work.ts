@@ -34,7 +34,7 @@ export class Work {
 
   index(look: Look) {
     return new TaskIndex(look.all(tasks), {
-      today: this.today, deleted: key => look.deleted(tasks, key), other: key => this.other(key, look),
+      today: this.today, deleted: key => look.fate(tasks, key) === "deleted" ? look.deleted(tasks, key) : undefined, other: key => this.other(key, look),
     });
   }
 }

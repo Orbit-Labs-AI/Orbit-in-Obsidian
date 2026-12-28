@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { archiveProject, createProject, deleteProject, getProject, listProjects, projectModule, projects, restoreProject, updateProject } from "../../../src/contracts/project.ts";
+import { archiveProject, createProject, deleteProject, getProject, listProjects, projectModule, projects, restoreProject, setPeople, updateProject } from "../../../src/contracts/project.ts";
+import { Device as Team } from "../task/fixture.ts";
 import { Device, World } from "../../kit/world/world.ts";
 import { Hub } from "../../kit/world/carriers.ts";
 
@@ -45,4 +46,45 @@ test("offline projects with the same name do not combine, even beside a name wit
     assert.equal([...device.orbit.me.all(projects)].length, 3);
     await device.close();
   }
+});
+
+test("the person creating a team project leads it, can hand it over, and alone has no lead", async () => {
+  const world = new World();
+  const team = new Team(world, [module], "gh-ada");
+  const orbit = await team.open(), { me } = orbit;
+  const { out: { project } } = await world.finish(me.call(createProject, { name: "Guide", note: "file:unknown", files: ["file:other"] }));
+  const read = (await world.finish(me.call(getProject, { project }))).out;
+  assert.deepEqual([read.lead, read.note, read.files], ["gh-ada", null, []]);
+  assert.equal((await world.finish(me.call(listProjects, {}))).out.projects[0]?.note, null);
+  await world.finish(me.call(deleteProject, { project }, { expect: me.get(projects, project)!.$.revision }));
+  await world.finish(me.call(restoreProject, { project }, { expect: orbit.store.table(projects).revision(project) }));
+  await world.finish(me.call(setPeople, { project, set: { lead: "gh-bob" } }));
+  await assert.rejects(world.finish(me.call(deleteProject, { project }, { expect: me.get(projects, project)!.$.revision })), { code: "not-allowed" });
+  const agent = orbit.as({ person: "gh-ada", agent: { id: "alpha" } }, "agent");
+  const input = { name: "Handbook" };
+  const { plan } = await world.finish(agent.call(createProject, input, { key: "agent", dry: true }));
+  const { out } = await world.finish(agent.call(createProject, input, { key: "agent", plan: plan!.seal, press: orbit.press(plan!.seal) }));
+  assert.equal(me.get(projects, out.project)?.lead, "gh-ada");
+  await team.close();
+  const solo = new Device(world, [module], "ada");
+  const local = await solo.open();
+  const created = await world.finish(local.me.call(createProject, { name: "Manual" }));
+  assert.equal(local.me.get(projects, created.out.project)?.lead, null);
+  await solo.close();
+});
+
+test("a team device cannot claim an identically named local lead on another device", async () => {
+  const world = new World(), hub = new Hub(world);
+  const a = new Team(world, [module], "me"), b = new Team(world, [module], "me");
+  await a.open();
+  await b.open();
+  const { out: { project } } = await world.finish(a.orbit.me.call(createProject, { name: "Guide" }));
+  await world.finish(b.orbit.part("project").start());
+  for (const device of [a, b]) await world.finish(hub.meet(device, "sync"));
+  const reader = b.orbit.me;
+  assert.equal((await world.finish(reader.call(getProject, { project }))).out.lead, null);
+  await assert.rejects(world.finish(reader.call(setPeople, { project, set: { lead: "gh-bob" } })), { code: "not-allowed" });
+  await assert.rejects(world.finish(reader.call(updateProject, { project, set: { name: "Claimed" } })), { code: "not-allowed" });
+  await a.close();
+  await b.close();
 });

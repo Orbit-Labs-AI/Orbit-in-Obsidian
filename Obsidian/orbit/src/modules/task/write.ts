@@ -65,14 +65,14 @@ export function writes(work: Work): Writes {
     if (personal || parent?.$?.private) refuse("off");
     if (status === "done" && tx.by.agent) throw new Refusal("person-only", { zh: "只有人能完成任务", en: "Only a person can finish a task." });
     if (solo && (editing || editors)) throw denied();
-    const inherited = parent?.assignees.length === 1 ? (parent.$ ? rights(context, tx, tx.by, parent).held.assignees : parent.assignees) : [];
-    const offered = assignees ?? inherited;
-    const assigneesToStore = assignments([], who, () => null).change(context.device, offered).add;
+    const inherited = parent?.$ ? rights(context, tx, tx.by, parent).held : parent;
+    const offered = assignees ?? (inherited?.assignees.length === 1 ? inherited.assignees : []);
+    const assigneesToStore = assignments([], who, () => null, solo).change(context.device, offered).add;
     const key = tx.create(tasks, {
       ...rest, title: title.trim(), status: status ?? "todo", priority: priority ?? parent?.priority ?? "none",
       rank: rank ?? "", archived: false, askedBy: tx.by.person, parent: parent?.key ?? null,
       editing: editing === "team" ? null : editing ?? parent?.editing ?? null,
-      editors: editors ?? (editing === undefined ? parent?.editors ?? [] : []), assignees: assigneesToStore,
+      editors: editors ?? (editing === undefined ? inherited?.editors ?? [] : []), assignees: assigneesToStore,
     });
     if (!rank) (next ?? append(tx, parent, input.project))(key);
     return key;
@@ -209,22 +209,29 @@ export function writes(work: Work): Writes {
     submitTask(tx, { tasks: keys, report, files }) {
       return apply(tx, keys, "submit", { status: "in-review", ...(files && { files: { add: files } }) }, report);
     },
-    finishTask(tx, { tasks: keys, reason }) {
-      unique(keys);
-      const index = work.index(tx), omitted = index.omitted(keys);
-      if (omitted.length) {
-        const visible = omitted.map(key => context.get(tasks, key));
-        const detail = visible.every(row => row !== undefined) ? { tasks: visible.map(({ key, title }) => ({ key, title })) } : null;
-        throw new Refusal("open-below", finishTask.refuses!["open-below"]!, detail);
-      }
-      for (const key of keys) {
-        const row = need(tx, key);
-        if (row.status === "canceled") refuse("closed");
-        check(tx, row, row.status === "in-review" ? "accept" : row.status === "done" ? "accept-again" : "finish");
-        tx.change(tasks, key, { status: "done", accepted: accepted(row, index.openBelow(key)) ? true : null });
-      }
-      if (reason) tx.say(reason);
-      return { tasks: keys };
+    finishTask: {
+      async look({ tasks: keys }, eye) {
+        unique(keys);
+        for (const key of keys) need(eye, key);
+        const visible = work.index(eye);
+        return new Map(visible.omitted(keys).map(key => [key, visible.rows.get(key)!]));
+      },
+      do(tx, { tasks: keys, reason }, visible: ReadonlyMap<TaskKey, Task>) {
+        const index = work.index(tx), omitted = index.omitted(keys);
+        if (omitted.length) {
+          const known = omitted.every(key => visible.get(key)?.$.revision === index.rows.get(key)!.$.revision);
+          const detail = known ? { tasks: omitted.map(key => ({ key, title: visible.get(key)!.title })) } : null;
+          throw new Refusal("open-below", finishTask.refuses!["open-below"]!, detail);
+        }
+        for (const key of keys) {
+          const row = need(tx, key);
+          if (row.status === "canceled") refuse("closed");
+          check(tx, row, row.status === "in-review" ? "accept" : row.status === "done" ? "accept-again" : "finish");
+          tx.change(tasks, key, { status: "done", accepted: accepted(row, index.openBelow(key)) ? true : null });
+        }
+        if (reason) tx.say(reason);
+        return { tasks: keys };
+      },
     },
     cancelTask: (tx, input) => apply(tx, input.tasks, "cancel", { status: "canceled", accepted: null }, input.reason),
     reopenTask: (tx, input) => apply(tx, input.tasks, "reopen", { status: "todo", accepted: null }, input.reason),

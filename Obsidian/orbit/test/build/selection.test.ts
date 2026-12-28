@@ -1,7 +1,9 @@
 import assert from "node:assert/strict";
+import { rmSync } from "node:fs";
+import { createRequire } from "node:module";
 import { join } from "node:path";
 import { test } from "node:test";
-import { affectedTests, namedTests } from "../../scripts/test.ts";
+import { affectedTests, namedTests, selectTests } from "../../scripts/test.ts";
 import { fixture } from "./fixture.ts";
 
 test("changed tests follow re-exports, type and dynamic imports, helper cycles, and deletions, never unrelated tests", t => {
@@ -48,6 +50,151 @@ test("changed tests follow JavaScript helpers into sibling packages and read Mar
   assert.deepEqual(affectedTests(root, ["test/notes/note.md"]), [note]);
   assert.deepEqual(affectedTests(root, ["test/notes/store/more.canvas"]), [note]);
   assert.deepEqual(affectedTests(root, ["../orbit-collab-core/e2e/env.mjs"]), []);
+});
+
+test("changed tests follow extensionless legacy require() and helper URLs including slashless directories", t => {
+  const merge = "test/shared/merge/legacy.test.ts";
+  const ext = "test/ext/run.test.ts";
+  const other = "test/ext/other.test.ts";
+  const root = join(fixture(t, {
+    [`orbit/${merge}`]: 'import "./legacy.ts"',
+    "orbit/test/shared/merge/legacy.ts": 'const require = createRequire(import.meta.url); require("../../../../orbit-core/collab/task-note-merge.js")',
+    "orbit-core/collab/task-note-merge.js": 'const f = require("./task-note-format"); const d = require("./sub"); const c = require("./data"); const g = require("./gone");',
+    "orbit-core/collab/task-note-format.js": 'require("./common.cjs")',
+    "orbit-core/collab/common.cjs": "",
+    "orbit-core/collab/sub/index.js": "",
+    "orbit-core/collab/data.json": "{}",
+    [`orbit/${ext}`]: 'import "../../../orbit-testkit/ext-helper.mjs"; new URL("./local-dir", import.meta.url)',
+    "orbit/test/ext/local-dir/a.md": "",
+    [`orbit/${other}`]: "",
+    "orbit-testkit/ext-helper.mjs": 'new URL("./ext-nested.json", import.meta.url); new URL("ext-bare.json", import.meta.url); new URL("./ext-dir-noslash", import.meta.url); new URL("https://example.invalid/x", import.meta.url);',
+    "orbit-testkit/ext-nested.json": "{}",
+    "orbit-testkit/ext-bare.json": "{}",
+    "orbit-testkit/ext-dir-noslash/item.json": "{}",
+    "orbit-testkit/ext-dir-noslash-other/item.json": "{}",
+  }), "orbit");
+  for (const file of [
+    "../orbit-core/collab/task-note-format.js",
+    "../orbit-core/collab/common.cjs",
+    "../orbit-core/collab/sub/index.js",
+    "../orbit-core/collab/data.json",
+    "../orbit-core/collab/gone.js",
+  ]) {
+    assert.deepEqual(affectedTests(root, [file]), [merge], file);
+  }
+  for (const file of [
+    "../orbit-testkit/ext-nested.json",
+    "../orbit-testkit/ext-bare.json",
+    "../orbit-testkit/ext-dir-noslash/item.json",
+    "test/ext/local-dir/a.md",
+  ]) {
+    assert.deepEqual(affectedTests(root, [file]), [ext], file);
+  }
+  assert.deepEqual(affectedTests(root, ["../orbit-testkit/ext-dir-noslash-other/item.json"]), []);
+});
+
+test("changed snapshots select their owner alongside directory readers, never unrelated tests", t => {
+  const root = fixture(t, {
+    "test/data/read.test.mjs": 'import { readdirSync } from "node:fs"; readdirSync(new URL(".", import.meta.url))',
+    "test/data/check.test.mjs": 'export const ok = true',
+    "test/data/check.test.mjs.snapshot": "ok",
+    "test/data/unrelated.test.mjs": "",
+  });
+  assert.deepEqual(
+    affectedTests(root, ["test/data/check.test.mjs.snapshot"]),
+    ["test/data/check.test.mjs", "test/data/read.test.mjs"],
+  );
+});
+
+test("percent-encoded local URLs resolve to decoded paths without matching siblings", t => {
+  const root = join(fixture(t, {
+    "orbit/test/space.test.mjs": 'import "../../helper/space.mjs"',
+    "orbit/test/other.test.mjs": "",
+    "helper/space.mjs": 'import { readFileSync } from "node:fs"; readFileSync(new URL("some%20file.md", import.meta.url), "utf8")',
+    "helper/some file.md": "ok",
+  }), "orbit");
+  assert.deepEqual(affectedTests(root, ["../helper/some file.md"]), ["test/space.test.mjs"]);
+  assert.deepEqual(affectedTests(root, ["../helper/some file.md.bak"]), []);
+});
+
+test("deleted slashless URL folders still select their reader without matching similarly named siblings", t => {
+  const root = join(fixture(t, {
+    "orbit/test/disk.test.mjs": 'import "../../helper/disk.mjs"',
+    "orbit/test/other.test.mjs": "",
+    "helper/disk.mjs": 'import { readdirSync } from "node:fs"; readdirSync(new URL("notes", import.meta.url))',
+    "helper/notes/a.md": "ok",
+  }), "orbit");
+  assert.deepEqual(affectedTests(root, ["../helper/notes/a.md"]), ["test/disk.test.mjs"]);
+  rmSync(join(root, "../helper/notes"), { recursive: true });
+  assert.deepEqual(affectedTests(root, ["../helper/notes/a.md"]), ["test/disk.test.mjs"]);
+  assert.deepEqual(affectedTests(root, ["../helper/notes-other/a.md"]), []);
+});
+
+test("CommonJS require uses Node resolution order and keeps deleted candidates when a fallback exists", t => {
+  const order = join(fixture(t, {
+    "orbit/test/legacy.test.cjs": 'require("../../helper/legacy.cjs")',
+    "orbit/test/other.test.cjs": "",
+    "helper/legacy.cjs": 'module.exports = require("./task")',
+    "helper/task.cjs": 'module.exports = "cjs"',
+    "helper/task.json": '"json"',
+  }), "orbit");
+  assert.equal(createRequire(join(order, "../helper/legacy.cjs"))("./task"), "json");
+  assert.deepEqual(affectedTests(order, ["../helper/task.json"]), ["test/legacy.test.cjs"]);
+  assert.deepEqual(affectedTests(order, ["../helper/task.cjs"]), []);
+
+  const fallback = join(fixture(t, {
+    "orbit/test/legacy.test.cjs": 'require("../../helper/legacy.cjs")',
+    "orbit/test/other.test.cjs": "",
+    "helper/legacy.cjs": 'module.exports = require("./task")',
+    "helper/task.js": 'module.exports = "file"',
+    "helper/task/index.js": 'module.exports = "dir"',
+  }), "orbit");
+  const req = createRequire(join(fallback, "../helper/legacy.cjs"));
+  const before = req.resolve("./task");
+  assert.equal(req(before), "file");
+  assert.deepEqual(affectedTests(fallback, ["../helper/task.js"]), ["test/legacy.test.cjs"]);
+  assert.deepEqual(affectedTests(fallback, ["../helper/task/index.js"]), []);
+  delete req.cache[before];
+  rmSync(join(fallback, "../helper/task.js"));
+  assert.deepEqual(affectedTests(fallback, ["../helper/task.js"]), ["test/legacy.test.cjs"]);
+  assert.equal(createRequire(join(fallback, "../helper/legacy.cjs"))("./task"), "dir");
+  assert.deepEqual(affectedTests(fallback, ["../helper/task-other.js"]), []);
+  assert.deepEqual(affectedTests(fallback, ["../helper/task.cjs"]), []);
+});
+
+test("in doubt selects the next larger suite and names changed files with no known reader", t => {
+  const root = fixture(t, {
+    "test/modules/a/read.test.ts": 'import "../../../src/modules/a/known.ts"',
+    "test/modules/b/edit.test.ts": "",
+    "test/dyn/load.test.ts": 'export const read = (name: string) => new URL(name, import.meta.url)',
+    "src/modules/a/known.ts": "",
+    "src/modules/a/sub/extra.ts": "",
+    "src/modules/c/other.ts": "",
+  });
+  assert.deepEqual(selectTests(root, ["src/modules/a/known.ts"]), {
+    tests: ["test/modules/a/read.test.ts"],
+    unread: [],
+  });
+  assert.deepEqual(selectTests(root, ["src/modules/a/sub/extra.ts"]), {
+    tests: ["test/modules/a/read.test.ts"],
+    unread: ["src/modules/a/sub/extra.ts"],
+  });
+  assert.deepEqual(selectTests(root, ["src/modules/c/other.ts", "README.md"]), {
+    tests: [],
+    unread: ["src/modules/c/other.ts", "README.md"],
+  });
+  assert.deepEqual(selectTests(root, ["test/orphan/data.json"]), {
+    tests: ["test/dyn/load.test.ts", "test/modules/a/read.test.ts", "test/modules/b/edit.test.ts"],
+    unread: ["test/orphan/data.json"],
+  });
+  assert.deepEqual(selectTests(root, ["scripts/new.ts"]), {
+    tests: ["test/dyn/load.test.ts", "test/modules/a/read.test.ts", "test/modules/b/edit.test.ts"],
+    unread: ["scripts/new.ts"],
+  });
+  assert.deepEqual(selectTests(root, ["test/dyn/fixture.txt"]), {
+    tests: ["test/dyn/load.test.ts"],
+    unread: [],
+  });
 });
 
 test("snapshots select their test and unknown fixtures select the nearest enclosing suite only", t => {

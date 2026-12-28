@@ -26,6 +26,8 @@ export function viewOf(declared: Declared, language: () => Language, stage: Stag
   return class extends ItemView {
     override icon = icon;
     override navigation = data.place === "main";
+    /** The head of the view, which the types of Obsidian leave out. */
+    declare readonly titleEl?: HTMLElement;
     title: string | undefined;
     #shown: AbortController | null = null;
     #input: unknown;
@@ -56,6 +58,7 @@ export function viewOf(declared: Declared, language: () => Language, stage: Stag
         signal: this.#shown.signal, input,
         title: words => {
           this.title = words;
+          this.titleEl?.setText(words);
           (this.leaf as WorkspaceLeaf & { updateHeader?(): void }).updateHeader?.();
         },
         close: () => this.leaf.detach(),

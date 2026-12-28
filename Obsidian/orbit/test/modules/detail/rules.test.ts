@@ -2,7 +2,7 @@ import { deepStrictEqual, ok, strictEqual, throws } from "node:assert/strict";
 import { test } from "node:test";
 import { act, amongOf, detailModule, itemKind, openItem, openNew, placesOf, type FieldData, type ItemData, type PartData, type Seen } from "../../../src/contracts/detail.ts";
 import { day, each, flag, key, long, maybe, number, one, operation, shape, text, type Key, type Revision } from "../../../src/kernel/index.ts";
-import { along, arrange, back, commandOf, controlOf, forward, go, hasValue, here, leads, nameOfField, opened, sentenceOf, type Trail } from "../../../src/modules/detail/rules.ts";
+import { along, arrange, changed, commandOf, controlOf, hasValue, nameOfField, sentenceOf } from "../../../src/modules/detail/rules.ts";
 import { seeded } from "../../kit/world/world.ts";
 
 const chance = seeded(7), pick = <T>(from: readonly T[]): T => from[Math.floor(chance() * from.length)]!;
@@ -36,7 +36,7 @@ test("a page that could not be drawn is refused where it is declared", () => {
   throws(() => lamp.item({ ...spec, sentences: [{ words: { zh: "{state}", en: "{state}, {due}" } }] }), /other places in Chinese/);
   throws(() => lamp.item({ ...spec, sentences: [{ words: { zh: "{color}", en: "{color}" } }] }), /no word of a sentence/);
   throws(() => lamp.item({ ...spec, sentences: [{ has: ["due"], words: { zh: "{due}", en: "{due}" } }] }), /no sentence without values/);
-  throws(() => lamp.item({ ...spec, creates: { by: set, name: name("New lamp"), needs: ["shade"], missing: name("Shade"), act: () => act(set, { lamp: "lamp:a" }, []) } }), /a new one needs shade/);
+  throws(() => lamp.item({ ...spec, creates: { by: set, name: name("New lamp"), needs: ["shade"], missing: name("Shade"), made: () => "lamp:a", act: () => act(set, { lamp: "lamp:a" }, []) } }), /a new one needs shade/);
 });
 
 test("every field stands in exactly one place or is offered, whatever has a value, and only what he may change is offered", () => {
@@ -70,34 +70,15 @@ test("the control follows from the type, also of a value that may be missing", (
   throws(() => controlOf(shape({ a: flag() })), /no control/);
 });
 
-test("back and forward lead where one was, in any order of steps, and the list one came from stays the same", () => {
-  const item = (n: number) => `task:t${n}` as Key, among = [item(0), item(1), item(2)];
-  for (let round = 0; round < 1_000; round++) {
-    let trail: Trail = opened({ item: item(0) }, among);
-    const past: Key[] = [];
-    let ahead: Key[] = [];
-    for (let step = 0; step < 40; step++) {
-      const from = here(trail).item, way = chance();
-      if (way < 0.6) {
-        const to = item(Math.floor(chance() * 9));
-        trail = go(trail, { item: to });
-        if (to !== from) { past.push(from); ahead = []; }
-      } else if (way < 0.8) { trail = back(trail); const was = past.pop(); if (was) ahead.push(from); strictEqual(here(trail).item, was ?? from); }
-      else { trail = forward(trail); const next = ahead.pop(); if (next) past.push(from); strictEqual(here(trail).item, next ?? from); }
-    }
-    strictEqual(here(along(trail, 1)!).item, item(1));
-  }
+test("next and previous follow the list as it was when one opened the item, and end where it ends", () => {
+  const among = ["task:a", "task:b", "task:c"] as const;
+  deepStrictEqual([along({ among, anchor: "task:b" }, 1), along({ among, anchor: "task:b" }, -1), along({ among, anchor: "task:c" }, 1), along({ among, anchor: "task:a" }, -1), along({ among: [], anchor: "task:b" }, 1)], ["task:c", "task:a", null, null, null]);
 });
 
-test("next goes on from the item of the list, also after a hundred links, and passes over what is gone", () => {
-  const among = ["task:a", "task:b", "task:c", "task:d"] as const, from = opened({ item: "task:b" }, among);
-  let astray = from;
-  for (let n = 0; n < 100; n++) astray = go(astray, { item: `task:far${n}` });
-  strictEqual(astray.stops.length, 50);
-  strictEqual(here(along(astray, 1)!).item, "task:c");
-  strictEqual(here(along(from, 1, item => item === "task:c")!).item, "task:d");
-  strictEqual(along(opened({ item: "task:d" }, among), 1), null);
-  strictEqual(along(opened({ item: "task:x" }), 1), null);
+test("a list on an empty page takes and gives back whole members, each once", () => {
+  const writer = { to: "agent", agent: "writer" }, critic = { to: "agent", agent: "critic" };
+  deepStrictEqual(changed([writer], { add: [{ ...writer }, critic] }), [writer, critic]);
+  deepStrictEqual(changed([writer, critic], { remove: [{ ...writer }] }), [critic]);
 });
 
 test("a list of any length hands over the neighbours of its item, and that is always taken", () => {
@@ -105,14 +86,14 @@ test("a list of any length hands over the neighbours of its item, and that is al
   for (const at of [0, 1, 500, 1_998, 1_999]) {
     const among = amongOf(all, all[at]!);
     ok(among.includes(all[at]!) && among.length <= 401 && openItem.input.check({ item: all[at]!, among }).ok);
-    if (at < 1_999) strictEqual(here(along(opened({ item: all[at]! }, among), 1)!).item, all[at + 1]);
+    if (at < 1_999) strictEqual(along({ among, anchor: all[at]! }, 1), all[at + 1]);
   }
   deepStrictEqual(amongOf(all, "task:other"), []);
   ok(openNew.input.check({ by: "task.create", with: { title: "Large", description: "字".repeat(200_000) } }).ok);
 });
 
 test("a key belongs to the input method first, then to the text, then to the row that is moved with it, then to the page", () => {
-  const keys = [[{ key: "Enter", mod: true }, "step"], [{ key: "k", mod: true }, "actions"], [{ key: "ArrowDown", alt: true }, "next"], [{ key: "ArrowUp", alt: true }, "previous"], [{ key: "ArrowLeft", alt: true }, "back"], [{ key: "ArrowRight", alt: true }, "forward"]] as const;
+  const keys = [[{ key: "Enter", mod: true }, "step"], [{ key: "k", mod: true }, "actions"], [{ key: "ArrowDown", alt: true }, "next"], [{ key: "ArrowUp", alt: true }, "previous"], [{ key: "ArrowLeft", alt: true }, "back"], [{ key: "z", mod: true }, "undo"]] as const;
   for (const [press, command] of keys) {
     strictEqual(commandOf(press, "page"), command);
     strictEqual(commandOf(press, "row"), command === "next" || command === "previous" ? null : command);
@@ -120,10 +101,6 @@ test("a key belongs to the input method first, then to the text, then to the row
     strictEqual(commandOf({ ...press, composing: true }, "page"), null);
   }
   strictEqual(commandOf({ key: "ArrowDown" }, "page"), null);
-});
-
-test("an agent never takes the place of what a person has before him", () => {
-  deepStrictEqual([leads({ open: true, byAgent: true }), leads({ open: false, byAgent: true }), leads({ open: true, byAgent: false })], ["offered", "dialog", "dialog"]);
 });
 
 test("the contract: its examples pass its own checks, and a change can't be made without saying what was seen", () => {

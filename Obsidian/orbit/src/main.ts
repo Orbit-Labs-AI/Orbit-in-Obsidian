@@ -1,8 +1,10 @@
 import { getLanguage, Notice, Plugin } from "obsidian";
+import type { FieldsService } from "./contracts/editor.ts";
 import type { Name, Setup } from "./kernel/index.ts";
 import { lacks } from "./platform/host/clock.ts";
 import type { Running, start } from "./platform/host/start.ts";
 import { failed } from "./platform/host/messages.ts";
+import type { OfferedEditorServices } from "./ui/editor-fields.ts";
 import type { Shell } from "./ui/shell/shell.ts";
 import type { HostServicesRuntime } from "./platform/services/obsidian.ts";
 
@@ -10,11 +12,13 @@ export default class OrbitPlugin extends Plugin {
   readonly setup: Setup = {};
   running: Running | undefined;
   services: HostServicesRuntime | undefined;
+  fields: FieldsService | undefined;
   ready: Promise<void> | undefined;
   shell: Shell | undefined;
   readonly #opening = new AbortController();
   #window: ReturnType<typeof start> | undefined;
   #services: HostServicesRuntime | undefined;
+  #editor: OfferedEditorServices | undefined;
   #closing: Promise<void> | undefined;
 
   override async onload() {
@@ -34,7 +38,8 @@ export default class OrbitPlugin extends Plugin {
       import("./modules/index.ts"),
       import("./platform/services/obsidian.ts"),
       import("./ui/shell/shell.ts"),
-    ]).then(async ([{ start }, { modules }, { createHostServices, mergeSetup }, { Shell }]) => {
+      import("./ui/editor-fields.ts"),
+    ]).then(async ([{ start }, { modules }, { createHostServices, mergeSetup }, { Shell }, { createEditorServices }]) => {
       if (this.#closing) return;
       const shell = this.shell = this.addChild(new Shell(this, modules, language));
       const services = await createHostServices({
@@ -48,13 +53,14 @@ export default class OrbitPlugin extends Plugin {
         return;
       }
       this.#services = services;
-      const setup = mergeSetup(this.setup, services);
-      return { start, modules: [...services.modules, ...modules], setup: { ...setup, services: [...setup.services ?? [], shell.service], refused: shell.refused }, services, shell };
+      const setup = mergeSetup(this.setup, services), editor = this.#editor = createEditorServices(this.app);
+      return { start, modules: [...services.modules, ...modules], setup: { ...setup, services: [...editor.entries, ...setup.services ?? [], shell.service], refused: shell.refused }, services, shell, editor };
     });
     const restart = () => {
       const previous = this.#window;
       this.running = undefined;
       this.services = undefined;
+      this.fields = undefined;
       this.shell?.detach();
       const opening = this.ready = loaded.then(async runtime => {
         if (!runtime || this.#closing || this.ready !== opening) return;
@@ -63,7 +69,7 @@ export default class OrbitPlugin extends Plugin {
           await previous.close();
         }
         if (this.#closing || this.ready !== opening) return;
-        const { start, modules, setup, services, shell } = runtime;
+        const { start, modules, setup, services, shell, editor } = runtime;
         this.#window = start(this.app, modules, setup, tell, { language, desktop: services.desktop, restart });
         const running = await this.#window.ready;
         if (this.#closing || this.ready !== opening) return;
@@ -71,6 +77,7 @@ export default class OrbitPlugin extends Plugin {
         if (!this.#closing && this.ready === opening) {
           shell.attach(running.orbit);
           this.services = services;
+          this.fields = editor.fields;
           this.running = running;
         }
       }).catch(async () => {
@@ -86,6 +93,7 @@ export default class OrbitPlugin extends Plugin {
   close(): Promise<void> {
     this.running = undefined;
     this.services = undefined;
+    this.fields = undefined;
     return this.#closing ??= (async () => {
       if (!this.#services) this.#opening.abort();
       try {
@@ -93,6 +101,8 @@ export default class OrbitPlugin extends Plugin {
       } finally {
         try { await this.#window?.close(); }
         finally {
+          this.#editor?.dispose();
+          this.#editor = undefined;
           await this.#services?.dispose();
           this.#services = undefined;
         }

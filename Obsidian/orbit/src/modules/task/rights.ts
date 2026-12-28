@@ -4,18 +4,18 @@ import { acceptorOf, address, assigned, heldOf, identities, type Held as HeldBy,
 
 export interface Held extends HeldBy { readonly submitted?: By | undefined; readonly deleted?: boolean }
 
-export function stored(one: Assignee, device: string, who: Who): StoredAssignee {
+export function stored(one: Assignee, device: string, who: Who, solo = false): StoredAssignee {
   const person = who(one.person, { device });
   if (!person) throw denied();
-  return person === "me" ? { ...one, person, device } : { ...one, person };
+  return solo || person === "me" ? { ...one, person: "me", device } : { ...one, person };
 }
-export function assignments(current: readonly StoredAssignee[], who: Who, wrote: WroteOf) {
+export function assignments(current: readonly StoredAssignee[], who: Who, wrote: WroteOf, solo = false) {
   const entries = assigned(current, who, wrote, nameOfAssignee);
   return {
     visible: [...entries.values()].map(entry => entry.one),
     change(device: string, add: readonly Assignee[] = [], remove: readonly Assignee[] = []) {
       const keys = (items: readonly Assignee[]) => new Map(items.map(item => {
-        const one = stored(item, device, who);
+        const one = stored(item, device, who, solo);
         return [nameOfAssignee(address(one, who, { device })!), one];
       }));
       const plus = keys(add), minus = keys(remove);
@@ -37,10 +37,11 @@ export function allows(action: TaskAction, actor: Actor, task: Held, removed: re
   if (actor.maintains) roles.add("maintains");
   if ((task.askedBy ?? task.madeBy) === person) roles.add("asked");
   if (task.submitted?.person === person && (!agent || task.submitted.agent?.id === agent)) roles.add("submitted");
-  if (agent && action === "pause" && !task.assignees.some(one => one.to === "agent" && one.person === person && one.agent === agent)) return false;
+  const assigned = task.assignees.some(one => one.person === person && (!agent || one.to === "agent" && one.agent === agent));
+  if (agent && action === "pause" && !assigned) return false;
   if (task.madeBy === person) roles.add("made");
-  if (acceptorOf(task) === person) roles.add("accepts");
-  if (task.assignees.some(one => one.person === person)) roles.add("has");
+  if (!agent && acceptorOf(task) === person) roles.add("accepts");
+  if (assigned) roles.add("has");
   if (task.editors.includes(person)) roles.add("editor");
   if (self && roles.has("has")) roles.add("self");
   if (taskRights.policy[task.editing ?? "team"].some(role => roles.has(role))) roles.add("edits");
@@ -55,8 +56,9 @@ export function rights(context: Context, look: Look, by: By, row: Task, deleted 
   const wrote: WroteOf = (field, member) => look.wrote(tasks, row.key, field, member);
   const submitted = row.status === "in-review" ? look.wrote(tasks, row.key, "status")?.by : undefined;
   const held = { ...heldOf(row, who, wrote, nameOfAssignee), deleted, submitted };
-  const actor = actorOf(by);
+  const solo = context.workspace.kind === "solo";
+  const actor = { ...actorOf(by), maintains: solo && by.person === context.me };
   const may = (action: TaskAction, remove?: readonly Assignee[]) => allows(action, actor, held, remove);
   return { held, may, change: (add?: readonly Assignee[], remove?: readonly Assignee[]) =>
-    assignments(row.assignees, who, wrote).change(context.device, add, remove) };
+    assignments(row.assignees, who, wrote, solo).change(context.device, add, remove) };
 }
