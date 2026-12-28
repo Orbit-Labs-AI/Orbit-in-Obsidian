@@ -217,21 +217,35 @@ export interface Pane {
   dispatch(spec: { readonly changes?: unknown; readonly effects?: unknown; readonly annotations?: unknown; readonly userEvent?: string }): void;
 }
 export interface PageNow { readonly raw: string; readonly panes: readonly Pane[] }
-export type Origin = { readonly is: "typed" | "carrier" | "other" } | { readonly is: "orbit"; readonly by: By; readonly module: string };
+export type Origin =
+  | { readonly is: "typed" }
+  | { readonly is: "orbit"; readonly by: By; readonly module: string }
+  | { readonly is: "carrier" }
+  | { readonly is: "other" };
+
 export interface Pages {
   turn<T>(path: string, origin: Origin, work: (now: PageNow) => { readonly write: string | null; then(saved: boolean): T }, signal: AbortSignal): Promise<T | null>;
   panes(path: string): readonly Pane[];
 }
+export interface NetMove {
+  readonly from: string;
+  readonly to: string;
+  readonly folder: boolean;
+  readonly origin: Origin;
+}
+
 export interface FileChange {
   readonly files: readonly { readonly path: string; readonly is: "created" | "changed" | "deleted"; readonly origin: Origin }[];
-  readonly moved: readonly { readonly from: string; readonly to: string; readonly folder: boolean; readonly origin: Origin }[];
+  readonly moved: readonly NetMove[];
 }
+
 export interface FileInfo {
   readonly path: string;
   readonly bytes: number;
   readonly changed: number;
   readonly folder: boolean;
 }
+
 export interface Files {
   all(): Iterable<FileInfo>;
   get(path: string): FileInfo | undefined;
@@ -241,11 +255,14 @@ export interface Files {
   move(from: string, to: string): Promise<boolean>;
   trash(path: string): Promise<void>;
 }
+
 export const files: Service<Files> = service<Files>("files", {
   en: "Vault files are not available on this device.",
   zh: "当前设备无法访问笔记库文件。",
 });
+
 export const filesChanged: Signal<FileChange> = signal<FileChange>("host.filesChanged");
+
 export const pages = service<Pages>("host.pages", { en: "Notes cannot be read or written here.", zh: "当前无法读写笔记。" }, ["docmodel"]) as Service<Pages> & { readonly only: readonly ["docmodel"] };
 
 interface Option<T = any> { readonly words: Words; readonly type: Type<T>; readonly normal: T; readonly feature?: Feature }
