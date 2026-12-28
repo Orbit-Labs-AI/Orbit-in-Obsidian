@@ -3,6 +3,7 @@ import type { FoldedText, MatchRange } from "./types.ts";
 
 const CJK_START = 0x4e00;
 const CJK_LEN = 0x9fff - CJK_START + 1;
+const T2S_EXTRA_SENTINEL = 0xffff;
 
 let t2sBmp: Uint16Array | null = null;
 let t2sExtra: Map<number, number> | null = null;
@@ -17,8 +18,13 @@ function ensureT2S(): void {
   for (let i = 0; i < count; i++) {
     const t = tradCps[i]!.codePointAt(0)!;
     const s = simpCps[i]!.codePointAt(0)!;
-    if (t >= CJK_START && t <= 0x9fff && s <= 0xffff) {
-      bmp[t - CJK_START] = s;
+    if (t >= CJK_START && t <= 0x9fff) {
+      if (s <= 0xfffe) {
+        bmp[t - CJK_START] = s;
+      } else {
+        bmp[t - CJK_START] = T2S_EXTRA_SENTINEL;
+        extra.set(t, s);
+      }
     } else {
       extra.set(t, s);
     }
@@ -31,7 +37,8 @@ export function foldHanCodePoint(cp: number): number {
   ensureT2S();
   if (cp >= CJK_START && cp <= 0x9fff) {
     const mapped = t2sBmp![cp - CJK_START];
-    return mapped !== undefined && mapped !== 0 ? mapped : cp;
+    if (mapped === undefined || mapped === 0) return cp;
+    return mapped === T2S_EXTRA_SENTINEL ? (t2sExtra!.get(cp) ?? cp) : mapped;
   }
   const ext = t2sExtra!.get(cp);
   return ext !== undefined ? ext : cp;
@@ -102,18 +109,26 @@ export function foldText(raw: string): string {
   }
   if (fastAsciiOrHan) {
     let out = "";
+    let last = 0;
     const bmp = t2sBmp!;
-    for (let i = 0; i < raw.length; i++) {
+    const len = raw.length;
+    for (let i = 0; i < len; i++) {
       const c = raw.charCodeAt(i);
       if (c >= 0x41 && c <= 0x5a) {
+        if (i > last) out += raw.slice(last, i);
         out += String.fromCharCode(c + 32);
+        last = i + 1;
       } else if (c >= CJK_START && c <= 0x9fff) {
         const m = bmp[c - CJK_START];
-        out += m !== undefined && m !== 0 ? String.fromCharCode(m) : raw[i]!;
-      } else {
-        out += raw[i]!;
+        if (m !== undefined && m !== 0) {
+          if (i > last) out += raw.slice(last, i);
+          out += m === T2S_EXTRA_SENTINEL ? String.fromCodePoint(t2sExtra!.get(c) ?? c) : String.fromCharCode(m);
+          last = i + 1;
+        }
       }
     }
+    if (last === 0) return raw;
+    if (last < len) out += raw.slice(last);
     return out;
   }
 
@@ -130,7 +145,9 @@ export function foldText(raw: string): string {
       out += cp >= 0x41 && cp <= 0x5a ? String.fromCharCode(cp + 32) : raw[i]!;
     } else if (end - i === 1 && cp >= CJK_START && cp <= 0x9fff) {
       const m = t2sBmp![cp - CJK_START];
-      out += m !== undefined && m !== 0 ? String.fromCharCode(m) : raw[i]!;
+      if (m === undefined || m === 0) out += raw[i]!;
+      else if (m === T2S_EXTRA_SENTINEL) out += String.fromCodePoint(t2sExtra!.get(cp) ?? cp);
+      else out += String.fromCharCode(m);
     } else {
       out += foldSingleCluster(raw.slice(i, end));
     }
@@ -163,11 +180,11 @@ export function foldWithMap(raw: string): FoldedText {
       text += String.fromCharCode(lc);
     } else if (end - i === 1 && cp >= CJK_START && cp <= 0x9fff) {
       const m = t2sBmp![cp - CJK_START];
-      const fc = m !== undefined && m !== 0 ? m : cp;
+      const fc = m === undefined || m === 0 ? cp : m === T2S_EXTRA_SENTINEL ? (t2sExtra!.get(cp) ?? cp) : m;
       codes.push(fc);
       starts.push(i);
       ends.push(end);
-      text += String.fromCharCode(fc);
+      text += fc > 0xffff ? String.fromCodePoint(fc) : String.fromCharCode(fc);
     } else {
       const piece = foldSingleCluster(raw.slice(i, end));
       for (let j = 0; j < piece.length; ) {
