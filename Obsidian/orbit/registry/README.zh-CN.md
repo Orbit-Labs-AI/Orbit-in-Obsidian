@@ -1,0 +1,29 @@
+# Orbit 功能登记表
+
+[English](README.md) | 简体中文
+
+本目录保存 `npm run check:registry` 使用的仓库内权威数据：
+
+- `modules.jsonl`：已登记的模块 ID、双语名称、职责、分区、批次和默认依赖。
+- `words.jsonl`：共享词汇表、禁用词、混用配对、日常例外短语以及仅限团队的词语。
+- `origins.txt`：冻结的 1,270 条旧版调研与功能盘点来源键。
+- `released-team.txt` 与 `released-personal.txt`：冻结的旧团队版（499 条）与旧个人版（285 条）9 类已发布键。
+- `old/<module>.jsonl`：按模块拆分的来源映射与退役说明，按 `old` 键排序，避免并行分支合并时在单一文件冲突。
+- `old.jsonl`：可选的共享来源/退役文件（各模块拆分到 `old/` 目录后保持为空）。
+
+各模块的产品功能清单位于 `Obsidian/orbit/src/modules/<module>/features.ts`。位于 `src/contracts/<module>.ts`、`src/modules/<module>/contract.ts` 或 `src/kernel/own.ts` 的契约文件也可导出 `retired: readonly { key: OldKey; why: string }[]` 来声明已退役的发布键。
+
+## 导入下一个已完成的模块清单
+
+任何模块都不生成空白或虚构的 `features.ts`。当其余模块在暂存区完成合并清单（`<staging>/features/<module>.jsonl`）后，用一条命令导入仓库：
+
+```sh
+node Obsidian/orbit/scripts/registry/import.ts <staging-registry-dir> <module> [<module>...]
+```
+
+导入脚本至少需要指定一个模块名，且在未传 `--replace` 时会拒绝覆盖已存在 `features.ts` 的模块。若暂存区的 `words.jsonl` 或 `modules.jsonl` 一并有更新，追加 `--sync-vocab`。随后校验产品功能条目与旧来源键的 1:1 对应关系，并运行登记表检查：
+
+```sh
+node Obsidian/orbit/scripts/registry/import.ts --verify <staging-registry-dir> <module> [<module>...]
+npm run check:registry
+```

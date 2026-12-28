@@ -5,11 +5,11 @@ import { writeWhole, type Host } from "./host.ts";
 import { Log } from "./log.ts";
 import { Refusal } from "./schema.ts";
 import { created, Order, Seen, stampOf, type Receipt } from "./seen.ts";
-import { Table } from "./table.ts";
+import { Table, type DeviceAnswer } from "./table.ts";
 import type { Work } from "../work.ts";
 
 export interface Query<T> { readonly where?: (row: T) => boolean; readonly order?: (a: T, b: T) => number; readonly limit?: number }
-export type News = (act: Act, past: boolean) => void;
+export type News = (act: Act, past: boolean, local?: boolean) => void;
 type Write = Omit<Act, "v" | "act" | "device" | "n" | "at" | "after">;
 interface Image { readonly print: string; readonly file: string; readonly since: string[]; readonly delta?: string }
 type File = [name: string, holds: string | null, length: number, joined?: number];
@@ -43,7 +43,7 @@ class Live {
   #reset = false;
   constructor(query: Query<any>, show: (rows: readonly any[], act: Act | undefined, change: Difference<string>) => void) { this.#query = query; this.#show = show; }
 
-  attach(table: Table | undefined): void { this.#table = table; if (table) this.#key = row => table.key(row); this.#reset = true; }
+  attach(table: Table | undefined, act?: Act): void { this.#table = table; if (table) this.#key = row => table.key(row); if (act) this.#cause = act; this.#reset = true; }
   touch(id: string, act: Act): void { this.#dirty.add(id); this.#cause = act; }
   #key = (row: Rec<any>): string => row.id as string;
   #order = (a: Rec<any>, b: Rec<any>): number => this.#key(a) === this.#key(b) ? 0 : this.#query.order?.(a, b) || created(a.$.made, b.$.made) || (this.#key(a) < this.#key(b) ? -1 : 1);
@@ -139,6 +139,20 @@ export class Store {
   };
   #order = new Order();
   get keys() { return this.#order.keys; }
+  readonly deviceAnswers = new Map<string, DeviceAnswer>();
+  #indexed = false;
+  async indexAnswers(): Promise<void> {
+    if (this.#indexed) return;
+    await this.#work.do([IMAGES], "now", async () => {
+      if (this.#indexed) return;
+      const local = this.#host.local, prefix = "kernel/device.";
+      for (const path of await local.list("kernel")) if (path.startsWith(prefix) && !this.#tables.has(path.slice(prefix.length))) {
+        const text = await local.read(path);
+        if (text?.includes('"answers":')) for (const [key, answer] of JSON.parse(text).answers ?? []) this.deviceAnswers.set(key, answer);
+      }
+      this.#indexed = true;
+    });
+  }
   #n = 0;
   #began = false;
   ready = false;
@@ -268,16 +282,17 @@ export class Store {
     const pending = changes.map(c => this.#reserved.get(c.in + "/" + c.id)).filter(p => p !== undefined);
     return pending.length ? Promise.allSettled(pending).then(() => undefined) : undefined;
   }
-  commit(what: Write, signal?: AbortSignal): Promise<Act> {
+  commit(what: Write, signal?: AbortSignal, device?: string): Promise<Act> {
     if (!namedAuthor(what.by) || what.do.some(({ old }) => old && [old.by, old.made?.by].some(author => author !== undefined && !namedAuthor(author))))
       throw new Refusal("invalid", "an author needs a person and, for an agent, its ID");
-    const local = what.do.find(c => this.#tables.get(c.in)?.of.place === "device");
-    if (local && (what.req || what.do.some(c => c.in !== local.in))) throw new Refusal("invalid", "a device change must stay in one device collection without a request");
+    const local = what.do.find(c => this.#tables.get(c.in)?.of.place === "device")?.in ?? device;
+    if (local && (this.#tables.get(local)?.of.place !== "device" || what.do.some(c => c.in !== local))) throw new Refusal("invalid", "a device change must stay in one device collection");
     if (this.busy(what.do)) throw new Refusal("stale", "an earlier change is being saved");
     const draft = { v: 1 as const, n: this.#n = Math.min(LAST_N, this.#n + 1), at: when(this.#host.clock.now()), device: this.device, ...what };
-    const write = local ? this.#draft({ ...draft, act: this.#host.random(12) + ".1" }, local.in, signal) : this.log.append(draft, signal);
+    const write = local ? this.#draft({ ...draft, act: this.#host.random(12) + ".1" }, local, signal) : this.log.append(draft, signal);
     const saved = write.then(act => {
       if (!local) { this.#receive(act, false); this.#tell(); }
+      else try { this.#news(act, false, true); } catch (error) { this.#work.report(act.op, error); }
       return act;
     }).finally(() => { for (const c of what.do) this.#reserved.delete(c.in + "/" + c.id); });
     for (const c of what.do) this.#reserved.set(c.in + "/" + c.id, saved);
@@ -289,9 +304,11 @@ export class Store {
       for (const change of act.do) next.fold(stampOf(act), change);
       for (const id of next.rows.keys()) if (next.fate(id) === "deleted") next.rows.delete(id);
       if (of.most && next.rows.size > of.most) for (const row of [...next.all()].slice(0, -of.most)) next.rows.delete(next.key(row));
+      if (act.req) next.answers.set(act.req, { op: act.op, sum: act.sum!, out: act.out, targets: act.do.map(({ in: of, id }) => ({ in: of, id })) });
       await writeWhole(this.#host.local, "kernel/device." + name, next.toText());
+      if (act.req) this.deviceAnswers.set(act.req, next.answers.get(act.req)!);
       this.#tables.set(name, next);
-      this.#attach(name, next);
+      this.#attach(name, next, act);
     }, signal);
     return act;
   }
@@ -384,6 +401,7 @@ export class Store {
       if (of.place === "device") {
         const path = "kernel/device." + name, text = (await local.list("kernel")).includes(path) ? await local.read(path) : undefined;
         const table = text === undefined ? new Table(of) : Table.from(of, text);
+        for (const [key, answer] of table.answers) this.deviceAnswers.set(key, answer);
         this.#publish(table);
         if (table.last) this.#n = Math.max(this.#n, table.last.n);
         return;
@@ -455,8 +473,8 @@ export class Store {
 
   get watched(): number { return [...this.#lives.values()].reduce((sum, lives) => sum + lives.size, 0); }
 
-  #attach(name: string, table: Table | undefined): void {
-    for (const live of this.#lives.get(name) ?? []) { live.attach(table); this.#show(name, live); }
+  #attach(name: string, table: Table | undefined, act?: Act): void {
+    for (const live of this.#lives.get(name) ?? []) { live.attach(table, act); this.#show(name, live); }
   }
   refresh(): void { for (const name of this.#lives.keys()) this.#attach(name, this.#tables.get(name)); }
   #touch(name: string, id: string, act: Act): void {
