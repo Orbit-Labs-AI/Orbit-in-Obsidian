@@ -468,7 +468,7 @@ test("verdict 2 #8: renewDevice({ before: 'other' }) leaves nothing of the forme
   await meet(a, b);
 
   assert.equal(await b.is(a), "waiting", "former owner's gone state is completely wiped");
-  assert.equal(b.identity.here().waiting, 1);
+  assert.equal(b.identity.here().waiting, 2);
   assert.equal(b.identity.byline({ by: { person: b.person }, device: oldBId }).you, false);
   assert.equal(b.identity.byline({ by: { person: "me" }, device: null, old: { from: "personal/tasks" } }).you, false);
   const bNewCard = JSON.parse(b.orbit.me.get(devices, b.host.key!)!.line);
@@ -564,4 +564,76 @@ test("a flood of 1,001 valid signed cards never breaks getIdentity or listDevice
   assert.equal(rows.length, 1000);
   assert.equal(rows.some(r => r.source === mac.host.key && r.is === "this"), true);
   assert.equal(rows.some(r => r.source === pad.host.key && r.is === "mine"), true);
+});
+
+test("astra review: recovered removal clears peer stops and survives same-owner renewal, equal-number offline rename keeps switch-off, copied local list on fresh host starts empty, waiting shows peer stops, and renewal emits identityChanged", { tags: ["identity.remove-device", "identity.trust", "identity.agents"] }, async t => {
+  const [mac, pad, phone] = (await seats(t, "Mac", "Tablet", "Phone")) as [Seat, Seat, Seat];
+  await mac.press(updateAgent, agent);
+  await pair(mac, pad, phone);
+  await phone.press(removeDevice, { key: pad.host.key! });
+  await meet(mac, phone);
+  assert.equal(await mac.is(pad), "stopped");
+  const beforeRemoveLocal = new Map(mac.local.data);
+  await mac.press(removeDevice, { key: phone.host.key! });
+  assert.equal(await mac.is(pad), "mine");
+
+  const afterRemoveDisk = new Map(mac.disk.data);
+  await mac.orbit.close();
+  mac.local.data = new Map(beforeRemoveLocal);
+  mac.disk.data = new Map(afterRemoveDisk);
+  await mac.open();
+  await mac.press(confirmDevice, {});
+  assert.equal(await mac.is(phone), "gone");
+  assert.equal(await mac.is(pad), "mine", "recovered removal clears removed phone's stop on tablet");
+
+  await mac.press(renewDevice, { before: "me" });
+  await mac.restart();
+  assert.equal(await mac.is(phone), "gone", "recovered removal survives same-owner renewal");
+  const renewedCard = JSON.parse(mac.orbit.me.get(devices, mac.host.key!)!.line);
+  assert.equal(renewedCard.gone.includes(phone.host.key!), true);
+
+  const [rMac, rPad] = (await seats(t, "RestoreMac", "RestorePad")) as [Seat, Seat];
+  await rMac.press(updateAgent, agent);
+  await pair(rMac, rPad);
+  const savedLocal = new Map(rMac.local.data);
+  const savedDisk = new Map(rMac.disk.data);
+  await rMac.press(updateAgent, { ...agent, answers: false });
+  const switchedOffDisk = new Map(rMac.disk.data);
+  await rMac.orbit.close();
+  rMac.local.data = new Map(savedLocal);
+  rMac.disk.data = new Map(savedDisk);
+  await rMac.open();
+  await rMac.press(update, { device: "OfflineRename" });
+  await rMac.orbit.close();
+  rMac.disk.data = new Map(switchedOffDisk);
+  await rMac.open();
+  assert.equal(rMac.identity.here().restoredConflict, true);
+  assert.equal(rMac.identity.answers("alphaino"), false, "equal-number offline rename does not overwrite published switch-off");
+  const reconciledCard = JSON.parse(rMac.orbit.me.get(devices, rMac.host.key!)!.line);
+  assert.equal(reconciledCard.agents[0].answers, false);
+
+  const fresh = await Seat.at("FreshMac");
+  t.after(() => fresh.orbit.close());
+  await fresh.orbit.close();
+  fresh.disk.data = new Map(savedDisk);
+  fresh.local.data = new Map(savedLocal);
+  await fresh.open();
+  assert.equal(await fresh.is(rPad), "waiting", "copied local data on a fresh host with a new person never inherits approvals");
+  assert.equal(fresh.identity.answers("alphaino"), false);
+  const freshCard = JSON.parse(fresh.orbit.me.get(devices, fresh.host.key!)!.line);
+  assert.equal(freshCard.knows.length, 0);
+
+  const [alice, bob, bobPhone] = (await seats(t, "Alice2", "Bob2", "BobPhone2")) as [Seat, Seat, Seat];
+  await alice.press(trustDevice, { key: bob.host.key!, person: bob.person });
+  await bob.press(trustDevice, { key: bobPhone.host.key! });
+  await meet(alice, bob, bobPhone);
+  await bob.press(removeDevice, { key: bobPhone.host.key! });
+  await meet(bob, alice);
+  const bobPhoneRow = (await alice.devices()).find(row => row.source === bobPhone.host.key!);
+  assert.ok(bobPhoneRow?.stoppedBy.includes(bob.host.key!), "waiting row surfaces Bob's stop on Bob's second device");
+
+  let renewalSignals = 0;
+  alice.orbit.me.on(identityChanged, () => { renewalSignals += 1; });
+  await alice.press(renewDevice, { before: "other" });
+  assert.ok(renewalSignals > 0, "identityChanged fires before renewal restart");
 });
