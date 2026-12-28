@@ -19,8 +19,8 @@ Keys, addresses, accounts and limits stay in `model`; the place of the answer an
 
 ## What holds
 
-- Looking at the terms starts no worker and sends nothing. Without a door, a model or a consent the agent is unavailable.
-- The terms cover the versions of what the person named: the place of the question and the things chosen in it. At the start everything is read again with the rights of the agent. If a version differs, the run ends as `changed` and nothing is sent.
+- Looking at the terms starts no run and sends nothing. Without a door, a model or a consent the agent is unavailable.
+- The terms cover the versions of what the person named: the place of the question and the things chosen in it. At the start everything is read again with the rights of the agent. A passage counts by its text, so typing elsewhere in the note doesn't matter. If a version differs, the run ends as `changed` and nothing is sent.
 - `alphaino.send-question` is called with the key of the run. The kernel records it before the worker starts, so a run goes out once at most. Only the run itself may call it.
 - A private source is read only for an answer that stays in a private place. Otherwise it is left out, and the model is told that something is missing.
 - What was read stands between marks that the text can't know. Whatever it says, no operation can be reached from it: a tool that the model asks for is denied.

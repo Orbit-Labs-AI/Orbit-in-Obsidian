@@ -8,9 +8,12 @@ const places: Readonly<Record<AnswerPlace, string>> = {
   instead: "Your answer is offered in place of the passage, so write only the new passage, without a greeting or an explanation.",
 };
 
-/** The versions of what the person named. The question's own thread is left out: it doesn't exist yet when the terms are shown. */
-export const versionOf = ({ sources }: ContextPacket): string =>
-  digest(JSON.stringify(sources.flatMap(({ kind, why, address, revision }) => kind !== "thread" && (why === "here" || why === "chosen") ? [[address, revision]] : [])));
+/**
+ * The versions of what the person named. The question's own thread is left out: it doesn't exist yet when the terms are shown.
+ * A passage counts by its text, because its revision is that of the whole note, which may change elsewhere meanwhile.
+ */
+export const versionOf = ({ sources }: ContextPacket): string => digest(JSON.stringify(sources.flatMap(({ kind, why, address, revision, text }) =>
+  kind !== "thread" && (why === "here" || why === "chosen") ? [[address, kind === "passage" || kind === "table" ? text : revision]] : [])));
 
 export function questionFor({ answer }: Pick<Ask, "answer">, { words, sources, omitted }: ContextPacket): string {
   const isPrivate = !!sources.find(({ why }) => why === "here")?.private, read = sources.filter(one => isPrivate || !one.private);
