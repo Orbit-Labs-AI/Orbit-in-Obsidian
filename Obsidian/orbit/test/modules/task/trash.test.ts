@@ -6,7 +6,7 @@ import { only, people, two } from "./fixture.ts";
 
 type Person = Awaited<ReturnType<typeof two>>["alice"];
 const saw = (one: Person, ...keys: TaskKey[]) => ({ expect: keys.map(key => one.get(key).$.revision) });
-const trash = async (one: Person, input = {}) => (await one.me(listDeleted, input)).out as { tasks: { key: TaskKey; title: string; revision: string; by: unknown; may: boolean; along: { key: TaskKey; revision: string }[] }[]; more: string | null };
+const trash = async (one: Person, input = {}) => (await one.me(listDeleted, input)).out as { tasks: { key: TaskKey; title: string; parent: TaskKey | null; revision: string; by: unknown; may: boolean; along: { key: TaskKey; revision: string }[] }[]; more: string | null };
 const places = async (one: Person) => (await one.me(deletedPlaces, {})).out as { all: number; places: { key: TaskKey; title: string }[] };
 
 test("the trash lists what was deleted on either device, the latest first, with who did it, and goes on where it stopped", async () => {
@@ -36,6 +36,7 @@ test("a task and the subtasks that were deleted with it come back together, othe
   await alice.me(deleteTask, { tasks: [key, cover] }, saw(alice, key, cover));
   const row = (await trash(alice)).tasks.find(row => row.key === key)!;
   deepStrictEqual(row.along.map(one => one.key), [cover]);
+  deepStrictEqual((await trash(alice)).tasks.map(one => [one.title, one.parent]).sort(), [["Cover", key], ["Index", null], ["Print the book", null]]);
   await alice.me(restoreTask, { tasks: [key, cover] }, { expect: [row.revision, row.along[0]!.revision] });
   strictEqual(alice.get(cover).parent, key);
   deepStrictEqual((await trash(alice)).tasks.map(one => one.key), [index]);

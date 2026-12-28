@@ -184,7 +184,7 @@ export function reads(work: Work): Reads {
         tasks: rows.slice(0, limit).map(({ row }) => {
           const { key, title, status, $: { revision, last: { at, by: { person, agent } } } } = row;
           return {
-            key, title, status, revision, at, by: solo && !agent ? null : { person, agent: agent?.id ?? null }, may: trash.may(row),
+            key, title, status, revision, at, by: solo && !agent ? null : { person, agent: agent?.id ?? null }, may: trash.may(row), parent: trash.parent(row),
             along: trash.along(row).slice(0, limits.atOnce - 1).map(({ key, $: { revision } }) => ({ key, revision })),
           };
         }),

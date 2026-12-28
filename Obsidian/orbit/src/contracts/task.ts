@@ -468,6 +468,7 @@ const deletedBy = shape({ person, agent: orNull(agent) });
 const inTrash = shape({
   key: task, title: text(limits.title), status: one(statuses), revision: text<Revision>(1_600, { zh: "恢复时作为 expect 交回", en: "Give it back as expect when you restore it" }), at: moment({ zh: "删除的时间", en: "When it was deleted" }),
   by: orNull(deletedBy, { zh: "谁删除的；个人空间里由本人删除的不写", en: "Who deleted it; null in a personal workspace unless it was an agent" }),
+  parent: orNull(task, { zh: "同一次删除的父任务", en: "Its parent, if that was deleted in the same step" }),
   along: list(shape({ key: task, revision: text<Revision>(1_600) }), limits.atOnce, { zh: "同一次删除的子任务，可以一起恢复", en: "Subtasks deleted in the same step, which can come back with it" }),
   may: flag({ zh: "调用者可以恢复", en: "The caller may restore it" }),
 });

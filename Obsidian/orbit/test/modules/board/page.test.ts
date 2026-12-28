@@ -149,6 +149,41 @@ describe("the board on a page, on the real kernel", { concurrency: 3 }, () => {
     await page.until("away again", (line: string) => !document.querySelector(line), line)
   }))
 
+  test("Delete stands apart in the menu and asks with the names of the open subtasks; Undo in the message, the trash and Restore bring them back", { timeout: 40_000 }, () => stand({ data: "ugly", team: true, lang: "en", view: { layout: "list" } }, async page => {
+    const [parent, child] = await page.screen.run(() => { const keys = [...board.keys], open = (id: string) => !["done", "canceled"].includes(board.get(id).status); for (const [id, key] of keys) if (open(id) && document.querySelector(`[data-id="item:0:${key}"]`)) { const below = keys.filter(([one]) => board.get(one).parent === key); const child = below.find(([one]) => open(one)); if (child) return [id, child[0]] as const } throw new Error("no such family") })
+    const line = lineOf(page.key(parent)), names = { parent: (await page.get(parent)).title, child: (await page.get(child)).title }, gone = (id: string, is: boolean) => page.until(`${id} gone: ${is}`, (id: string, is: boolean) => (board.get(id) === undefined) === is, id, is)
+    const remove = async () => {
+      await page.until("the row", (line: string) => { const at = document.querySelector(line), body = document.querySelector(".orbit-page-body")!; if (at) at.scrollIntoView({ block: "center" }); else body.scrollTop = body.scrollTop + body.clientHeight < body.scrollHeight - 2 ? body.scrollTop + body.clientHeight * 0.7 : 0; return at }, line)
+      await page.screen.rest(120)
+      await page.screen.click(await page.screen.at(`${line} .orbit-unfolding-action`))
+      await page.until("Delete is the last and stands by itself", () => { const last = [...document.querySelectorAll<HTMLElement>(".orbit-layer button")].filter(one => one.getClientRects().length).at(-1); return last?.innerText.trim() === "Delete" && getComputedStyle(last).borderTopWidth === "1px" })
+      await page.press("Delete", ".orbit-layer")
+      await page.until("the question", (child: string) => { const words = document.querySelector(".orbit-layer")?.textContent ?? ""; return words.includes(child) && words.includes("can be restored from the trash") }, names.child)
+      ok((await page.get(parent)) && (await page.get(child)))
+      const all = await page.screen.run(() => Number([...document.querySelectorAll<HTMLElement>(".orbit-layer button")].map(one => /^Delete all (\d+)/.exec(one.innerText)?.[1]).find(Boolean)))
+      await page.press("Delete all", ".orbit-layer")
+      await gone(parent, true)
+      await gone(child, true)
+      return all
+    }
+    await remove()
+    await page.until("the message", (title: string) => document.querySelector(".orbit-foot-line")!.textContent!.includes(`${title} is in the trash`), names.parent)
+    await page.press("Undo", ".orbit-foot-line")
+    await gone(parent, false)
+    await gone(child, false)
+    const all = await remove()
+    await page.until("the foot after its messages", () => { const close = [...document.querySelectorAll<HTMLElement>(".orbit-foot-line button")].find(one => one.innerText.startsWith("Close")); close?.click(); return !close && document.querySelector(".orbit-foot-line")!.textContent!.includes("shown") })
+    await page.press(`${all} deleted`, ".orbit-foot-line")
+    await page.until("the trash with both, the day and who did it", (names: { parent: string; child: string }, all: number) => { const words = document.body.innerText; return document.querySelector("h2")!.innerText === "Trash" && [names.parent, names.child, "today", `${all} deleted`].every(one => words.toLowerCase().includes(one.toLowerCase())) && document.querySelector<HTMLElement>(".orbit-list-line[data-kind=row]")!.innerText.startsWith(names.parent) }, names, all)
+    await page.screen.run((title: string) => { [...document.querySelectorAll<HTMLElement>(".orbit-list-line[data-kind=row]")].find(one => one.innerText.startsWith(title))!.setAttribute("data-try", "") }, names.parent)
+    await page.screen.click(await page.screen.at("[data-try] .orbit-unfolding-action"))
+    await gone(parent, false)
+    await gone(child, false)
+    await page.until("empty", () => document.querySelector(".orbit-page-body")!.textContent!.includes("The trash is empty"))
+    await page.press("Back to the tasks", ".orbit-page-tools")
+    await page.until("the list again", () => document.querySelector("h2")!.innerText === "All tasks")
+  }))
+
   test("Undo after somebody else has changed the same field says that nothing was taken back, and why", { timeout: 40_000 }, () => stand({ lang: "en", view: { layout: "list" } }, async page => {
     const id = await page.screen.run(() => [...board.keys].find(([id]) => board.get(id).priority === "high" && document.querySelector(`[data-id="item:0:${board.keys.get(id)}"]`))![0])
     await page.screen.click(await page.screen.at(`${lineOf(page.key(id))} [data-fact=priority] .orbit-editable-word`))

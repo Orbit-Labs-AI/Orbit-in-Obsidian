@@ -20,7 +20,7 @@ export const Trash = component({
     { id: "day", name: words.day, width: 124, end: true, draw: row => dayWords(localDay(row.at), board.today.value) },
   ]
   const own = {
-    label: words.title, place: "board/trash", facts, empty: words.empty, id: (row: InTrash) => row.key, name: (row: InTrash) => row.title, sign: (row: InTrash) => h(StateMark, { state: row.status, words: "none" }), onOpen: (row: InTrash) => board.open(row),
+    label: words.title, place: "board/trash", facts, empty: words.empty, id: (row: InTrash) => row.key, name: (row: InTrash) => row.title, parent: (row: InTrash) => row.parent, sign: (row: InTrash) => h(StateMark, { state: row.status, words: "none" }), onOpen: (row: InTrash) => board.open(row),
     actions: (row: InTrash) => row.may ? [{ id: "restore", icon: "archive-restore", label: words.restore, onPress: ({ event }: From) => board.restore(row, event) }] : [],
   }
   return () => {
