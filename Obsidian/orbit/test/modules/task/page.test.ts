@@ -54,7 +54,7 @@ test("every field of a task that is set on its page is stored by its operation, 
 test("in a team who accepts and who may change it are set and taken back through their own operations", async () => {
   const { on, open, make, me } = await desk("ada", Member), [key] = await make({ title: "One" }), page = await open(key!), stored = (name: string) => (me.get(tasks, key!) as unknown as Record<string, unknown>)[name];
   const values: readonly [name: string, set: unknown, stored: unknown, clear: unknown, empty: unknown][] = [
-    ["editing", "asker", "asker", null, null], ["editors", { add: ["bob", "cy"] }, ["bob", "cy"], { remove: ["cy", "bob"] }, []], ["acceptor", "bob", "bob", null, ""],
+    ["editing", "asker", "asker", null, null], ["editors", { add: ["bob", "cy"] }, ["bob", "cy"], { remove: ["cy", "bob"] }, []], ["acceptor", "bob", "bob", null, null],
   ];
   for (const [name, set, wanted, clear, empty] of values) {
     await on(field(name)(page.here.item, set));
@@ -178,7 +178,7 @@ test("a subtask that waits only because its parent does isn’t marked for it on
 });
 
 test("what it waits for is said, leads there, and takes the filled button away; what isn’t on this device breaks nothing", async () => {
-  const { on, open, make, me, world } = await desk(), [first] = await make({ title: "Sketch" }), [key] = await make({ title: "Print", prerequisites: [first] }), page = await open(key!);
+  const { on, open, make, orbit, world } = await desk(), [first] = await make({ title: "Sketch" }), [key] = await make({ title: "Print", prerequisites: [first] }), page = await open(key!);
   deepStrictEqual(page.here.lines.map(line => line.words.en), ["It waits until {name} is finished."]);
   deepStrictEqual(page.here.lines[0]!.with!["name"], { item: first, title: "Sketch" });
   strictEqual(page.here.next, undefined);
@@ -186,7 +186,7 @@ test("what it waits for is said, leads there, and takes the filled button away; 
   deepStrictEqual([page.seen.parts["prerequisites"]!.map(row => row.title), (await open(first!)).seen.parts["dependents"]!.map(row => row.title)], [["Sketch"], ["Print"]]);
   await on(page.seen.parts["prerequisites"]![0]!.remove!.act);
   deepStrictEqual([page.here.next, page.here.lines, page.seen.parts["prerequisites"]], ["start", [], []]);
-  await world.finish(me.call(updateTask, { tasks: [key!], set: { prerequisites: { add: ["task:nowhere"] } } }));
+  await world.finish(orbit.store.commit({ by: { person: "ada" }, via: "window", op: updateTask.id, do: [orbit.store.table(tasks).change(key!, { "prerequisites/task:nowhere": true })] }));
   deepStrictEqual([page.here.lines[0]!.words.en, page.seen.parts["prerequisites"]![0]!.item], ["What it waits for isn’t on this device yet.", undefined]);
   strictEqual((await open("task:unknown")).seen.now.fate, "unknown");
 });
