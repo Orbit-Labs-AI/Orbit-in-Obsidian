@@ -414,7 +414,8 @@ export class Gate {
     if (this.#store.has(reaches)) {
       const local = this.#store.lookUp.get(reaches, key);
       if (local && (local.sum !== sum || local.op !== operation.id)) differs();
-      if (local && (!local.answer || !had)) throw new Refusal("uncertain", "this call may have been sent; check before trying again");
+      const resumes = operation.does === "reach" && !("legacy" in operation) && operation.resumes && !had;
+      if (local && (!local.answer || !had) && !resumes) throw new Refusal("uncertain", "this call may have been sent; check before trying again");
       if (had && operation.does === "reach" && !("legacy" in operation)) {
         if (!local) throw new Refusal("not-allowed", "the answer stayed on the other device");
         return replay({ out: JSON.parse(local.answer).out as O, act: had.act });
@@ -570,13 +571,13 @@ export class Gate {
         const table = this.#store.table(reaches);
         await this.#store.commit({ by, via, op: operation.id, do: [table.change(key, answer ? { answer } : { op: operation.id, sum, answer }, !answer)] }, signal);
       };
-      await record("");
+      if (key && !this.#store.lookUp.get(reaches, key)) await record("");
       stopped();
       allow(this.may(caller, operation, input, changes));
       const reach = doing as unknown as Reach<unknown, O, any>;
       let last = this.#host.clock.now();
       try {
-        const result = await this.#work.limit(60_000, signal, turn => this.#look(reach.run(input, Object.freeze({ ...this.#speak({ ...caller, signal: turn, hops: (caller.hops ?? 0) + 1 }), ...this.look(by, turn) })), call, () => { last = this.#host.clock.now(); }), () => last);
+        const result = await this.#work.limit(60_000, signal, turn => this.#look(reach.run(input, Object.freeze({ ...this.#speak({ ...caller, signal: turn, hops: (caller.hops ?? 0) + 1 }), ...this.look(by, turn), key: options.key ?? this.#host.random(16) })), call, () => { last = this.#host.clock.now(); }), () => last);
         out = freeze(operation.output.check(result, "out")) as O;
         await record(JSON.stringify({ out }));
       } catch (error) {
