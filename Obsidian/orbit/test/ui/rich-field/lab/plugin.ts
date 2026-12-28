@@ -57,6 +57,7 @@ export interface OpenSpec extends Partial<Omit<ComposerOptions, "send">> {
   readonly fail?: string;
   readonly delay?: number;
   readonly escape?: boolean;
+  readonly cancel?: boolean;
   readonly into?: string;
   readonly at?: number;
   readonly made?: string;
@@ -454,6 +455,7 @@ export default class RichFieldLab extends Plugin {
       fail,
       delay = 0,
       escape,
+      cancel,
       into,
       at: line = 0,
       made: madeId,
@@ -502,6 +504,13 @@ export default class RichFieldLab extends Plugin {
       const writing: ComposerOptions = {
         ...common,
         ...options,
+        ...(cancel
+          ? {
+              onCancel: () => {
+                log.push("cancel");
+              },
+            }
+          : {}),
         draft: options.draft ?? ["lab", String(at)],
         send,
       };

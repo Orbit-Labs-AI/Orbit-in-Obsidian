@@ -343,7 +343,7 @@ export async function run(lab: LabHost, { check }: Reporter): Promise<void> {
         title: c.lang === "zh" ? "回复讨论" : "Reply",
         width: "min(92vw, 560px)",
         fail: c.lang === "zh" ? "网络已断开" : "Network offline",
-        onCancel: () => {},
+        cancel: true,
       });
       await focus(id);
       await lab.type("@alph", 12);

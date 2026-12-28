@@ -103,6 +103,10 @@ export async function run(lab: LabHost, { check }: Reporter): Promise<void> {
   await trigger({ before: "throws" });
   await lab.enter({ mod: true, wait: 200 });
   now = await state();
+  for (let i = 0; i < 10 && now.state === "sending"; i++) {
+    await sleep(100);
+    now = await state();
+  }
   check(
     "the question fails: it says so and the words can still go",
     now.state === "asking" && now.bar.includes("the agent is away") && now.bar.includes("Send without asking"),
