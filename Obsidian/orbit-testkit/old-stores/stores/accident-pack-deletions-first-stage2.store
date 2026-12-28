@@ -1,0 +1,328 @@
+ORBIT-STORE v1
+store: accident-pack-deletions-first-stage2
+files: 17
+sha256: 2eb4925c1392c32c1b02d5acad55b6987bb60755f337570210bb0b4614db6e97
+meta: {"accident":"accident-pack-deletions-first-stage2","build":"orbit-collab-v0.1.0-dev.23","edition":"team","layout":2,"referenceClock":"2026-09-15T12:00:00.000Z","storeRoot":"Collaboration"}
+localStorage: {"orbit-identity-device":"11111111-1111-4111-8111-000000000001"}
+secretStorage: {}
+
+--- FILE path="Collaboration/log/events/2026-08/0000038f-0000-4000-8000-000000000005.json" encoding="utf8" eof="lf" bytes=325 sha256=465acdf44a805724fc027276433462d4c695bcf45cc6a2a54edd8cfa38ca6f7d
+{
+  "schema": 1,
+  "id": "0000038f-0000-4000-8000-000000000005",
+  "entity": "decision",
+  "entityId": "90000000-0000-4000-8000-000000000002",
+  "actor": "linwei",
+  "at": "2026-08-21T10:00:00.000Z",
+  "parents": [
+    "0000038f-0000-4000-8000-000000000004"
+  ],
+  "patch": {
+    "status": "closed",
+    "outcome": "a"
+  }
+}
+--- END FILE
+
+--- FILE path="Collaboration/log/events/2026-08/0000038f-0000-4000-8000-000000000006.json" encoding="utf8" eof="lf" bytes=837 sha256=47b3f77d2e3e3c5faa5c9f850a62c848e37cbaaebf414973420b98ac29aa133b
+{
+  "schema": 1,
+  "id": "0000038f-0000-4000-8000-000000000006",
+  "entity": "decision",
+  "entityId": "90000000-0000-4000-8000-000000000003",
+  "actor": "linwei",
+  "at": "2026-08-21T11:00:00.000Z",
+  "parents": [],
+  "patch": {
+    "owner": "linwei",
+    "title": "结案事件先被删除的决议",
+    "options": [
+      {
+        "id": "x",
+        "label": "选项 X"
+      },
+      {
+        "id": "y",
+        "label": "选项 Y"
+      }
+    ],
+    "mode": "single",
+    "allowOther": false,
+    "eligible": [
+      "linwei",
+      "mayabrooks"
+    ],
+    "quorum": 1,
+    "closesAt": "2026-08-25T12:00:00.000Z",
+    "status": "open",
+    "outcome": "",
+    "rationale": "结案事件在 pack 到达前先被删除。",
+    "taskId": "",
+    "priority": "low",
+    "permission": "team",
+    "editors": [],
+    "links": []
+  }
+}
+--- END FILE
+
+--- FILE path="Collaboration/log/events/2026-09/0000038f-0000-4000-8000-000000000001.json" encoding="utf8" eof="lf" bytes=863 sha256=41c16cd5be491cfacb5e35a76df0d18778f1f4e491ba895638ffe31ede359d6f
+{
+  "schema": 1,
+  "id": "0000038f-0000-4000-8000-000000000001",
+  "entity": "decision",
+  "entityId": "90000000-0000-4000-8000-000000000001",
+  "actor": "linwei",
+  "at": "2026-09-01T09:00:00.000Z",
+  "parents": [],
+  "patch": {
+    "owner": "linwei",
+    "title": "基准有效决议",
+    "options": [
+      {
+        "id": "keep",
+        "label": "保留"
+      },
+      {
+        "id": "change",
+        "label": "调整"
+      }
+    ],
+    "mode": "single",
+    "allowOther": false,
+    "eligible": [
+      "linwei",
+      "mayabrooks",
+      "chenmo"
+    ],
+    "quorum": 2,
+    "closesAt": "2026-09-30T12:00:00.000Z",
+    "status": "open",
+    "outcome": "",
+    "rationale": "用于验证受损文件旁边的有效决议仍完整可读。",
+    "taskId": "",
+    "priority": "medium",
+    "permission": "team",
+    "editors": [],
+    "links": []
+  }
+}
+--- END FILE
+
+--- FILE path="Collaboration/log/events/2026-09/0000038f-0000-4000-8000-000000000002.json" encoding="utf8" eof="lf" bytes=416 sha256=8b0d151045d791929a73044428df55bc544aa5a34d09e26d14eb61107db596c3
+{
+  "schema": 1,
+  "id": "0000038f-0000-4000-8000-000000000002",
+  "entity": "ballot",
+  "entityId": "90000000-0000-4000-8000-000000000001--mayabrooks",
+  "actor": "mayabrooks",
+  "at": "2026-09-02T09:00:00.000Z",
+  "parents": [],
+  "patch": {
+    "owner": "mayabrooks",
+    "decisionId": "90000000-0000-4000-8000-000000000001",
+    "choices": [
+      "keep"
+    ],
+    "otherText": "",
+    "withdrawn": false
+  }
+}
+--- END FILE
+
+--- FILE path="Collaboration/log/events/2026-09/0000038f-0000-4000-8000-000000000003.json" encoding="utf8" eof="lf" bytes=1153 sha256=d2c57a100500a3267b3403e37afaf2fbeb54d8fb388f45146640e25c957c2c9c
+{
+  "schema": 1,
+  "id": "0000038f-0000-4000-8000-000000000003",
+  "entity": "comment",
+  "entityId": "91000000-0000-4000-8000-000000000001",
+  "actor": "linwei",
+  "at": "2026-09-03T09:00:00.000Z",
+  "parents": [],
+  "patch": {
+    "owner": "linwei",
+    "taskId": "",
+    "decisionId": "",
+    "documentId": "91000000-0000-4000-8000-000000000001",
+    "parentId": "",
+    "text": "基准有效批注：不应受损坏文件影响。",
+    "resolved": false,
+    "deleted": false,
+    "anchor": {
+      "kind": "range",
+      "path": "Docs/季度方案.md",
+      "documentKey": "",
+      "documentHash": "c083b7d9a3affb5ca3fcf563d6ccdf9be5ac8f82f03ff12240697f8ef8951cff",
+      "textHash": "c083b7d9a3affb5ca3fcf563d6ccdf9be5ac8f82f03ff12240697f8ef8951cff",
+      "from": 48,
+      "to": 75,
+      "quote": "无论相邻文件出现何种损坏，有效批注与任务都应继续可见。",
+      "prefix": "---\nOwner: linwei\n---\n# 事故验证基准页 🧪\n\n本段落用于事故恢复验证：",
+      "suffix": "\n\n- [ ] 核对事故样例中的有效待办 ✅ @linwei 📅 2026-09-25\n"
+    },
+    "authors": [
+      "linwei"
+    ]
+  }
+}
+--- END FILE
+
+--- FILE path="Collaboration/log/packs/events/0000038f-0000-4000-8000-000000000008.index.json" encoding="utf8" eof="lf" bytes=500 sha256=8f93c614059c25aa1a3180504774bf7b5eee2184b0595910a202543525347f09
+{"schema":1,"id":"0000038f-0000-4000-8000-000000000008","actor":"linwei","at":"2026-09-12T09:00:00.000Z","topics":[{"kind":"decision","id":"90000000-0000-4000-8000-000000000002","last":"2026-08-21T10:00:00.000Z","records":[["decision","90000000-0000-4000-8000-000000000002"]],"status":"closed"},{"kind":"decision","id":"90000000-0000-4000-8000-000000000003","last":"2026-08-21T12:00:00.000Z","records":[["decision","90000000-0000-4000-8000-000000000003"]],"status":"closed"}],"count":4,"bytes":2252}
+--- END FILE
+
+--- FILE path="Collaboration/log/packs/events/0000038f-0000-4000-8000-000000000008.json" encoding="utf8" eof="lf" bytes=2252 sha256=06bc48b979de83cef10d427236fb5d0ad3b898dfdefdafd1661c511b38397efa
+{"schema":1,"id":"0000038f-0000-4000-8000-000000000008","actor":"linwei","at":"2026-09-12T09:00:00.000Z","topics":[{"kind":"decision","id":"90000000-0000-4000-8000-000000000002","last":"2026-08-21T10:00:00.000Z","records":[["decision","90000000-0000-4000-8000-000000000002"]],"status":"closed"},{"kind":"decision","id":"90000000-0000-4000-8000-000000000003","last":"2026-08-21T12:00:00.000Z","records":[["decision","90000000-0000-4000-8000-000000000003"]],"status":"closed"}],"events":[{"schema":1,"id":"0000038f-0000-4000-8000-000000000004","entity":"decision","entityId":"90000000-0000-4000-8000-000000000002","actor":"linwei","at":"2026-08-21T09:00:00.000Z","parents":[],"patch":{"owner":"linwei","title":"起始事件先被删除的决议","options":[{"id":"a","label":"选项 A"},{"id":"b","label":"选项 B"}],"mode":"single","allowOther":false,"eligible":["linwei","mayabrooks"],"quorum":1,"closesAt":"2026-08-25T12:00:00.000Z","status":"open","outcome":"","rationale":"起始事件在 pack 到达前先被删除。","taskId":"","priority":"low","permission":"team","editors":[],"links":[]}},{"schema":1,"id":"0000038f-0000-4000-8000-000000000005","entity":"decision","entityId":"90000000-0000-4000-8000-000000000002","actor":"linwei","at":"2026-08-21T10:00:00.000Z","parents":["0000038f-0000-4000-8000-000000000004"],"patch":{"status":"closed","outcome":"a"}},{"schema":1,"id":"0000038f-0000-4000-8000-000000000006","entity":"decision","entityId":"90000000-0000-4000-8000-000000000003","actor":"linwei","at":"2026-08-21T11:00:00.000Z","parents":[],"patch":{"owner":"linwei","title":"结案事件先被删除的决议","options":[{"id":"x","label":"选项 X"},{"id":"y","label":"选项 Y"}],"mode":"single","allowOther":false,"eligible":["linwei","mayabrooks"],"quorum":1,"closesAt":"2026-08-25T12:00:00.000Z","status":"open","outcome":"","rationale":"结案事件在 pack 到达前先被删除。","taskId":"","priority":"low","permission":"team","editors":[],"links":[]}},{"schema":1,"id":"0000038f-0000-4000-8000-000000000007","entity":"decision","entityId":"90000000-0000-4000-8000-000000000003","actor":"linwei","at":"2026-08-21T12:00:00.000Z","parents":["0000038f-0000-4000-8000-000000000006"],"patch":{"status":"closed","outcome":"x"}}]}
+--- END FILE
+
+--- FILE path="Collaboration/records/notices/2026-09/92000000-0000-4000-8000-000000000001.json" encoding="utf8" eof="lf" bytes=380 sha256=30daef89120c44b8a3e0c96dfe634f555df5bb14f11068e4a69c1409edbe83e0
+{
+  "schema": 1,
+  "id": "92000000-0000-4000-8000-000000000001",
+  "at": "2026-09-04T09:00:00.000Z",
+  "by": "linwei",
+  "authors": [
+    "linwei"
+  ],
+  "to": [
+    "mayabrooks",
+    "chenmo"
+  ],
+  "title": "基准有效通知",
+  "body": "确认有效通知在事故场景下仍可见。",
+  "paths": [
+    "Docs/季度方案.md"
+  ],
+  "expires": "2026-10-04T09:00:00.000Z"
+}
+--- END FILE
+
+--- FILE path="Collaboration/state/devices/chenmo--11111111-1111-4111-8111-000000000005.json" encoding="utf8" eof="lf" bytes=188 sha256=19252e375b6d24f306f4c00fc34947435471563c9276958e6d7433c1965a3291
+{
+  "schema": 1,
+  "login": "chenmo",
+  "device": "11111111-1111-4111-8111-000000000005",
+  "build": "0.1.0+2026.09.15-dev.23",
+  "decisionFormat": 2,
+  "at": "2026-09-14T10:00:00.000Z"
+}
+--- END FILE
+
+--- FILE path="Collaboration/state/devices/linwei--11111111-1111-4111-8111-000000000001.json" encoding="utf8" eof="lf" bytes=188 sha256=aeb459eaefa5297cc47ee2b2bcfe2c16b20c240a949c81ba9d9acc136e71fade
+{
+  "schema": 1,
+  "login": "linwei",
+  "device": "11111111-1111-4111-8111-000000000001",
+  "build": "0.1.0+2026.09.15-dev.23",
+  "decisionFormat": 2,
+  "at": "2026-09-14T10:00:00.000Z"
+}
+--- END FILE
+
+--- FILE path="Collaboration/state/devices/mayabrooks--11111111-1111-4111-8111-000000000003.json" encoding="utf8" eof="lf" bytes=192 sha256=f654ba0f2b93887fc4189184b517e4c26e9fb6d7c21f37a236029ecd733443ff
+{
+  "schema": 1,
+  "login": "mayabrooks",
+  "device": "11111111-1111-4111-8111-000000000003",
+  "build": "0.1.0+2026.09.15-dev.23",
+  "decisionFormat": 2,
+  "at": "2026-09-14T10:00:00.000Z"
+}
+--- END FILE
+
+--- FILE path="Collaboration/store.json" encoding="utf8" eof="lf" bytes=97 sha256=ffbb2c2e4a94e77d74086b97b1db4c078e841c83449d3c2acc0e3a06ed0d6dc0
+{
+  "schema": 1,
+  "layout": 2,
+  "movedBy": "linwei",
+  "movedAt": "2026-08-18T09:00:00.000Z"
+}
+--- END FILE
+
+--- FILE path="Collaboration/team/members.json" encoding="utf8" eof="lf" bytes=299 sha256=9bf14665968ccfd2daddcb0fb5fa836dba630498396a93fbefabef6d3fd2cd2a
+{
+  "schema": 1,
+  "members": [
+    {
+      "id": "linwei",
+      "label": "林微",
+      "role": "maintainer"
+    },
+    {
+      "id": "mayabrooks",
+      "label": "Maya Brooks",
+      "role": "member"
+    },
+    {
+      "id": "chenmo",
+      "label": "陈默",
+      "role": "member"
+    }
+  ]
+}
+--- END FILE
+
+--- FILE path="Collaboration/team/scope.json" encoding="utf8" eof="lf" bytes=432 sha256=2a3641efd0f749dab6c25baa4738cf83e61cf330fd04bb3dcb8239b47ca242e7
+{
+  "version": 1,
+  "rosterSource": "团队/成员名册.md",
+  "watchedFolders": [
+    ""
+  ],
+  "excludedFolders": [
+    "Templates",
+    "Attachments",
+    "Tools",
+    "Memory",
+    "Guides",
+    "Collaboration",
+    "templates",
+    "attachments",
+    "tools",
+    "memory",
+    "guides",
+    "materials",
+    "collaboration",
+    "Agent/templates",
+    "Agent/attachments"
+  ],
+  "maxFiles": 5000,
+  "maxFileBytes": 1048576
+}
+--- END FILE
+
+--- FILE path="Collaboration/team/team.json" encoding="utf8" eof="lf" bytes=217 sha256=5f04facb843081406020181318aa139226cb92f1974d0d8bdb268421c31501c3
+{
+  "schema": 1,
+  "tieBreaker": "linwei",
+  "decisionFormat": 2,
+  "decisionFormatBy": "linwei",
+  "decisionFormatAt": "2026-08-18T09:00:00.000Z",
+  "changedBy": "linwei",
+  "changedAt": "2026-08-18T09:00:00.000Z"
+}
+--- END FILE
+
+--- FILE path="Docs/季度方案.md" encoding="utf8" eof="lf" bytes=242 sha256=c083b7d9a3affb5ca3fcf563d6ccdf9be5ac8f82f03ff12240697f8ef8951cff
+---
+Owner: linwei
+---
+# 事故验证基准页 🧪
+
+本段落用于事故恢复验证：无论相邻文件出现何种损坏，有效批注与任务都应继续可见。
+
+- [ ] 核对事故样例中的有效待办 ✅ @linwei 📅 2026-09-25
+--- END FILE
+
+--- FILE path="团队/成员名册.md" encoding="utf8" eof="lf" bytes=199 sha256=e2a25ebae259432f390da5dd6419003737d49e1a9d3922afb224ce8745c24545
+---
+Owner: linwei
+---
+# 团队成员名册
+
+| GitHub | 姓名 | 角色 |
+| --- | --- | --- |
+| `linwei` | 林微 | maintainer |
+| `mayabrooks` | Maya Brooks | member |
+| `chenmo` | 陈默 | member |
+--- END FILE

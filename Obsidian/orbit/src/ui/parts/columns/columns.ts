@@ -183,7 +183,7 @@ export const Columns = component({
   },
 }, ui => {
   const { life, ground, host } = ui, { folds, set } = folding(host, ui.props.peek().place);
-  const root = createRef<HTMLElement>(), tabs = createRef<HTMLElement>(), { em, room, high, watch } = filling(ui, root, LEAST_HIGH_EM), all = state<ReadonlySet<string>>(new Set()), said = state<Words | null>(null);
+  const root = createRef<HTMLElement>(), tabs = createRef<HTMLElement>(), { em, room, high, watch, measure } = filling(ui, root, LEAST_HIGH_EM), all = state<ReadonlySet<string>>(new Set()), said = state<Words | null>(null);
   const moving = state<{ readonly id: string; readonly from: string; readonly to: string | null; readonly x: number; readonly y: number } | null>(null);
   const tracks = state<ReadonlySet<Joined>>(new Set());
 
@@ -498,9 +498,10 @@ export const Columns = component({
     };
   };
 
-  let begun = false, lastTab: string | null = null;
+  let begun = false, lastTab: string | null = null, letter: HTMLElement | null = null, letters: ReturnType<typeof life.child> | null = null;
   ui.drawn(() => {
     const at = root.current;
+    if (steps.before.current !== letter) { letter = steps.before.current; letters?.end(); letters = letter && life.child(); letters?.size(letter!, measure); }
     if (at && !begun) {
       begun = true;
       watch();

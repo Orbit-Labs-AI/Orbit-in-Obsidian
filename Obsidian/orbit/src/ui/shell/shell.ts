@@ -17,7 +17,7 @@ import { absence, pair } from "./absence.ts";
 import { isUnsaid, refusals } from "./refusal.ts";
 import { giftKey, stage, taken, type Declared, type Seat } from "./stage.ts";
 import { reveal, typeOf, viewOf } from "./view.ts";
-import { ask, intoMenu, lacking, linesOf, Ways, type AnyWay, type Offers, type Press } from "./ways.ts";
+import { ask, frontOf, intoMenu, lacking, linesOf, Ways, type AnyWay, type Offers, type Press } from "./ways.ts";
 
 const notReady = () => new Refusal("off", { zh: "Orbit 还在启动，请稍后再试。", en: "Orbit is still starting. Try again in a moment." });
 
@@ -158,7 +158,7 @@ export class Shell extends Component {
 
   readonly #stage = (place: HTMLElement, declared: Declared, seat: Seat) => stage(this.host, {
     orbit: this.#orbit, given: this.#given, broken: this.#broken, turn: this.#turn, go: (way, event) => this.#press(way, undefined, event),
-    front: module => { const offers = this.#offers.value; return offers ? this.#ways.value.find(way => way.module === module && way.data.kind === "ribbon" && way.data.invokes.does === "read" && !(ask(offers, way) instanceof Refusal)) : undefined; },
+    front: module => { const offers = this.#offers.value; return offers ? frontOf(offers, this.#ways.value, module) : undefined; },
   }, this.#pressed, place, declared, seat);
 
   #dialog(declared: Declared, input: unknown) {
