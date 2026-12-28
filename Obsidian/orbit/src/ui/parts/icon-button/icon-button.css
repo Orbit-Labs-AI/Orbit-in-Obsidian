@@ -1,0 +1,94 @@
+@layer orbit.parts {
+  .orbit-icon-button {
+    position: relative;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    gap: 6px;
+    min-inline-size: var(--orbit-target);
+    block-size: var(--orbit-target);
+    border-radius: var(--orbit-round);
+    color: var(--orbit-soft);
+    white-space: nowrap;
+    cursor: pointer;
+  }
+
+  .orbit-icon-button[data-words="shown"] {
+    padding-inline: 8px 10px;
+  }
+
+  .orbit-icon-button[data-words="unfold"] > .orbit-icon-button-words {
+    position: absolute;
+    inset-block: 0;
+    inset-inline-start: 100%;
+    z-index: 1;
+    display: flex;
+    align-items: center;
+    padding-inline: 2px 10px;
+    border-radius: var(--orbit-round);
+    background: var(--orbit-ground);
+    opacity: 0;
+    pointer-events: none;
+    transition: opacity var(--orbit-quick);
+  }
+
+  .orbit-icon-button[data-words="unfold"][data-toward="start"] > .orbit-icon-button-words {
+    inset-inline: auto 100%;
+    padding-inline: 10px 2px;
+  }
+
+  .orbit-icon-button:is(:hover, :focus-visible, [aria-pressed="true"]) {
+    color: var(--orbit-ink);
+  }
+
+  .orbit-icon-button:is(:hover, [aria-pressed="true"]),
+  .orbit-icon-button:hover > .orbit-icon-button-words {
+    background-color: var(--orbit-ground);
+    background-image: linear-gradient(var(--orbit-near), var(--orbit-near));
+  }
+
+  .orbit-icon-button:is(:hover, :focus-visible) > .orbit-icon-button-words {
+    opacity: 1;
+    pointer-events: auto;
+  }
+
+  .orbit-icon-button[data-tone="danger"] {
+    color: var(--orbit-danger);
+  }
+
+  .orbit-icon-button[data-tone="strong"],
+  .orbit-icon-button[data-tone="strong"]:hover {
+    background: var(--orbit-ink);
+    color: var(--orbit-ground);
+  }
+
+  .orbit-icon-button:is([data-blocked], [data-busy]) {
+    cursor: default;
+  }
+
+  .orbit-icon-button[data-blocked] > .orbit-icon {
+    opacity: 0.6;
+  }
+
+  .orbit-icon-button[data-busy] > .orbit-icon {
+    animation: orbit-turn 900ms linear infinite;
+  }
+
+  @keyframes orbit-turn {
+    to { rotate: 1turn; }
+  }
+
+  @media (hover: none) {
+    .orbit-icon-button[data-words="unfold"] {
+      padding-inline: 8px 10px;
+    }
+
+    .orbit-icon-button[data-words="unfold"] > .orbit-icon-button-words {
+      position: static;
+      padding: 0;
+      background: none;
+      opacity: 1;
+      pointer-events: auto;
+    }
+  }
+}

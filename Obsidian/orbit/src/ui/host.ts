@@ -1,0 +1,21 @@
+import type { ReadonlySignal } from "@preact/signals";
+import type { Clock, Keep } from "./draft.ts";
+import type { End, Win } from "./life.ts";
+import type { Language } from "./words.ts";
+
+/** All that the interface needs from the program around it. Obsidian is one, a page with the gallery another. */
+export interface Host {
+  readonly language: ReadonlySignal<Language>;
+  readonly clock: Clock;
+  /** Values of this device: places of windows, widths of columns, drafts. */
+  readonly keep: Keep;
+  icon(name: string): SVGElement | null;
+  /**
+   * Shows every key pressed in this window to `take` before anybody else gets it; true takes it away from the others.
+   * `alone`: the hotkeys of the program rest meanwhile, as below a dialog.
+   */
+  keys(win: Win, alone: boolean, take: (event: KeyboardEvent) => boolean): End;
+  /** Whether this belongs to something that the program itself has put above ours, such as its menu or its suggestions. */
+  above(target: Element): boolean;
+  report(error: unknown): void;
+}

@@ -1,0 +1,97 @@
+@layer orbit.parts {
+  .orbit-layer[data-kind="dialog"] {
+    inset: 0;
+    inline-size: auto;
+    max-inline-size: none;
+    overflow: visible;
+    border: 0;
+    border-radius: 0;
+    background: none;
+    box-shadow: none;
+  }
+
+  .orbit-dialog-cover {
+    position: absolute;
+    inset: 0;
+    background: var(--orbit-cover);
+  }
+
+  .orbit-dialog {
+    position: absolute;
+    display: flex;
+    flex-direction: column;
+    border: 1px solid var(--orbit-line);
+    border-radius: var(--orbit-round);
+    background: var(--orbit-ground);
+    box-shadow: var(--orbit-shadow);
+    container: orbit / inline-size;
+  }
+
+  .orbit-dialog[data-page] {
+    border: 0;
+    border-radius: 0;
+  }
+
+  .orbit-dialog-head {
+    flex: none;
+    display: flex;
+    align-items: center;
+    gap: 4px;
+    padding: 8px 8px 8px 16px;
+    touch-action: none;
+    cursor: grab;
+    user-select: none;
+  }
+
+  .orbit-dialog[data-page] > .orbit-dialog-head {
+    cursor: default;
+  }
+
+  .orbit-dialog-title {
+    flex: 1;
+    overflow-wrap: anywhere;
+    font-weight: 600;
+  }
+
+  .orbit-dialog-body {
+    flex: 1 1 auto;
+    min-block-size: 0;
+    overflow: auto;
+    padding: 4px 16px 12px;
+  }
+
+  .orbit-dialog-news {
+    flex: none;
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    padding: 4px 16px;
+  }
+
+  .orbit-dialog-news[data-tone="danger"] {
+    color: var(--orbit-danger);
+  }
+
+  .orbit-dialog-foot {
+    flex: none;
+    display: flex;
+    flex-wrap: wrap;
+    justify-content: flex-end;
+    gap: 8px;
+    padding: 8px 16px 12px;
+  }
+
+  .orbit-dialog-edge {
+    position: absolute;
+    touch-action: none;
+  }
+
+  .orbit-dialog-edge:is([data-edge="n"], [data-edge="s"]) { inset-inline: 8px; block-size: 8px; cursor: ns-resize; }
+  .orbit-dialog-edge:is([data-edge="e"], [data-edge="w"]) { inset-block: 8px; inline-size: 8px; cursor: ew-resize; }
+  .orbit-dialog-edge:is([data-edge="ne"], [data-edge="sw"]) { inline-size: 14px; block-size: 14px; cursor: nesw-resize; }
+  .orbit-dialog-edge:is([data-edge="nw"], [data-edge="se"]) { inline-size: 14px; block-size: 14px; cursor: nwse-resize; }
+  .orbit-dialog-edge:is([data-edge="n"], [data-edge="ne"], [data-edge="nw"]) { top: -4px; }
+  .orbit-dialog-edge:is([data-edge="s"], [data-edge="se"], [data-edge="sw"]) { bottom: -4px; }
+  .orbit-dialog-edge:is([data-edge="e"], [data-edge="ne"], [data-edge="se"]) { right: -4px; }
+  .orbit-dialog-edge:is([data-edge="w"], [data-edge="nw"], [data-edge="sw"]) { left: -4px; }
+}
