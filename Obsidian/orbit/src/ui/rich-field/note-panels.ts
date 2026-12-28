@@ -9,6 +9,7 @@ import type {
   NoteParagraph,
   NoteViewMode,
 } from "../../contracts/editor.ts";
+import { seatOf } from "../note-layer/index.ts";
 import { setAccessibleLabel } from "./frame.ts";
 import { noteInfoOf, paneIdOf, paragraphAt } from "./paragraph.ts";
 import { picksOf } from "./picks.ts";
@@ -173,12 +174,9 @@ function buildPanelDecorations(
         if (pick) anchorPos = clamp(pick.to, doc.length);
       }
       const paragraph = paragraphAt(doc, anchorPos);
+      const { at, side } = seatOf(state, { ...paragraph, where: "after" });
       ranges.push(
-        Decoration.widget({
-          block: true,
-          side: 1,
-          widget: new NotePanelWidget(ownerId, tracked.spec, note, paragraph),
-        }).range(paragraph.to),
+        Decoration.widget({ block: true, side, widget: new NotePanelWidget(ownerId, tracked.spec, note, paragraph) }).range(at),
       );
     }
   }
