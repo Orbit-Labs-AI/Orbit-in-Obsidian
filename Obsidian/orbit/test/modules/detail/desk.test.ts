@@ -784,7 +784,7 @@ test("the word for the state offers only states; Delete stands in All actions al
 
 test("unknown writers and times say unknown in a team and never mention others alone", async () => {
   const solo = await alone(), [sKey] = await solo.make({ title: "Solo" }) as [TaskKey], sView = viewOf(solo, await solo.open(sKey));
-  const unknownStamp = { act: "a.1", n: 1, device: null, old: { from: "dev23", place: "old.md", broughtBy: { person: "gh-bob" } } };
+  const unknownStamp: any = { act: "a.1", n: 1, device: null, old: { from: "dev23", place: "old.md", broughtBy: { person: "gh-bob" } } };
   const datedUnknown = { ...unknownStamp, at: "2027-01-05T09:30:00Z" };
   deepStrictEqual(sView.wrote(unknownStamp), ["未知", "unknown"]);
   ok(!sView.wrote(datedUnknown)[1]!.includes("unknown"));

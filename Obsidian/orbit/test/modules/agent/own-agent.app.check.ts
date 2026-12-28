@@ -36,8 +36,9 @@ const steps: [string, () => Promise<void>][] = [
     const { models, blocked } = done(await call("model.list", { find: "gemini" })), mine = models.filter((one: any) => one.provider === "google");
     console.log(`    ${models.length} models, ${mine.length} of Google; blocked: ${JSON.stringify(blocked)}`);
     assert.ok(mine.length, "no model of Google");
-    model = (mine.find((one: any) => /flash/i.test(one.model)) ?? mine[0]).model;
-    done(await call("model.choose", { model }, true));
+    const chosen = mine.find((one: any) => /flash/i.test(one.model)) ?? mine[0], [level] = chosen.levels;
+    model = chosen.model;
+    done(await call("model.choose", { model, ...level && { level } }, true));
   }],
   ["the terms are shown, and with the yes of the person nothing stands in the way", async () => {
     const before = done(await call("model.status", {}));
