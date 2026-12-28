@@ -298,3 +298,28 @@ test("open work below a finished task stays when that is deleted, because Restor
   await on(answer(step));
   deepStrictEqual([me.fate(tasks, root), me.fate(tasks, late)], ["deleted", "here"]);
 });
+
+test("an imported deleted task without writer or time says unknown in a team and stays quiet alone", async () => {
+  for (const mode of ["solo", "team"] as const) {
+    const { open, orbit, world } = await desk("ada", mode === "team" ? Member : Alone);
+    const key = "task:old-gone" as TaskKey;
+    const set = { title: "Old gone", status: "todo", priority: "none", rank: "m", archived: false };
+    const sum1 = await orbit.store.hash(["old.md", null, null, null, set]);
+    const first = await world.finish(orbit.store.commit({
+      by: { person: "gh-bob" }, via: "window", op: "task.import",
+      do: [{ in: tasks.id, id: key, made: true, seen: [], set, old: { from: "dev23", place: "old.md", sum: sum1 } }],
+    }));
+    const sum2 = await orbit.store.hash(["old.md", null, null, null, null]);
+    await world.finish(orbit.store.commit({
+      by: { person: "gh-bob" }, via: "window", op: "task.import",
+      do: [{ in: tasks.id, id: key, seen: [first.act], set: { $gone: true }, for: { $gone: { "*": [first.act] } }, old: { from: "dev23", place: "old.md", sum: sum2 } }],
+    }));
+    await world.run();
+    const shown = (await open(key)).seen.now as unknown as { fate: string; lines: readonly { words: { en: string; zh: string } }[] };
+    strictEqual(shown.fate, "deleted");
+    strictEqual(shown.lines[0]!.words.en, mode === "team" ? "Deleted by unknown. This is what it said last." : "Deleted. This is what it said last.");
+    ok(!shown.lines[0]!.words.en.includes("gh-bob"));
+    const listed = (await world.finish(orbit.me.call(listDeleted, {}))).out.tasks.find(one => one.key === key)!;
+    deepStrictEqual([listed.at, listed.by], [null, null]);
+  }
+});
