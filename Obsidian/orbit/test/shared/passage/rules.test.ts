@@ -537,7 +537,9 @@ test("moved selection via chosen invalidates prior steps while preserving read, 
     others: [{ is: "evidence", evidence: northern }],
   });
   assert.equal(sameTwice.is, "here");
-  assert.equal(sameTwice.proven, true);
+  assert.equal(textOf(tree, sameTwice.at), "northern gate");
+  assert.equal(sameTwice.proven, false);
+  assert.equal(engine.targetOf(tree, v, FILE, sameTwice), null);
 
   const resetVsChoiceA = engine.stand(tree, v, {
     ...kept,
@@ -566,7 +568,8 @@ test("moved selection via chosen invalidates prior steps while preserving read, 
   });
   assert.equal(bothReset.is, "here");
   assert.equal(textOf(tree, bothReset.at), "40 crowns");
-  assert.equal(bothReset.proven, true);
+  assert.equal(bothReset.proven, false);
+  assert.equal(engine.targetOf(tree, v, FILE, bothReset), null);
 
   const threeWay: readonly Choice[] = [{ is: "original" }, { is: "evidence", evidence: pump }];
   const triple = engine.stand(tree, v, { ...kept, chosen: northern, others: threeWay });
@@ -574,6 +577,101 @@ test("moved selection via chosen invalidates prior steps while preserving read, 
   assert.equal(triple.why, "two-choices");
   assert.equal(triple.among.length, 3);
   assert.equal(engine.targetOf(tree, v, FILE, triple), null);
+});
+
+test("open choice never proves or yields a write target even when all competing choices land on the same span (talk-10)", () => {
+  const before = makeTree("Rent is 40, food is 40. ^budget\n");
+  const after = makeTree("Rent is 50, food is 40. ^budget\n");
+  const vBefore = versionOf(before);
+  const vAfter = versionOf(after);
+  const rent = engine.evidenceOf(before, FILE, select(before, "40", 0), vBefore);
+  const food = engine.evidenceOf(after, FILE, select(after, "40", 0), vAfter);
+
+  const chosenFoodVsOriginal = engine.stand(after, vAfter, {
+    read: rent,
+    old: null,
+    chosen: food,
+    others: [{ is: "original" }],
+    step: null,
+    seen: null,
+  });
+  assert.equal(chosenFoodVsOriginal.is, "here");
+  assert.deepEqual(locator.spanOf(after, chosenFoodVsOriginal.at!), { from: 20, to: 22 });
+  assert.equal(chosenFoodVsOriginal.proven, false);
+  assert.equal(engine.targetOf(after, vAfter, FILE, chosenFoodVsOriginal), null);
+
+  const originalVsChosenFood = engine.stand(after, vAfter, {
+    read: rent,
+    old: null,
+    chosen: null,
+    others: [{ is: "evidence", evidence: food }],
+    step: null,
+    seen: null,
+  });
+  assert.equal(originalVsChosenFood.is, "here");
+  assert.deepEqual(locator.spanOf(after, originalVsChosenFood.at!), { from: 20, to: 22 });
+  assert.equal(originalVsChosenFood.proven, false);
+  assert.equal(engine.targetOf(after, vAfter, FILE, originalVsChosenFood), null);
+
+  const wholeNoteOpen = engine.stand(after, vAfter, {
+    ...point(before, null),
+    others: [{ is: "original" }],
+  });
+  assert.equal(wholeNoteOpen.is, "here");
+  assert.equal(wholeNoteOpen.at, null);
+  assert.equal(wholeNoteOpen.proven, false);
+  assert.equal(engine.targetOf(after, vAfter, FILE, wholeNoteOpen), null);
+});
+
+test("when one of two steps is lost, the surviving step proves only for the version it was recorded for (#2415)", () => {
+  const copy = PAY.replace("40", "45");
+  const rewritten = "Nobody likes this idea any more and it waits for spring with everything else that was planned.";
+  const unrelated = "Tulips, cheese and windmills by the sea.";
+  const t0 = makeTree(HEAD + PAY + TAIL);
+  const t1 = makeTree(HEAD + copy + TAIL);
+  const t2 = makeTree(HEAD + rewritten + TAIL + "\n" + copy + "\n");
+  const t3 = makeTree(HEAD + unrelated + TAIL + "\n" + copy + "\n");
+  const v3 = versionOf(t3);
+  const kept = point(t0, select(t0, PAY));
+  const basis = kept.read!;
+  const olderStep = engine.stepOf(t1, FILE, versionOf(t1), basis, select(t1, copy), true);
+  const lostStep = engine.stepOf(t2, FILE, versionOf(t2), basis, select(t2, rewritten), true);
+
+  const seenLostOlderSurvives = engine.stand(t3, v3, { ...kept, step: olderStep, seen: lostStep });
+  assert.equal(seenLostOlderSurvives.is, "here");
+  assert.equal(textOf(t3, seenLostOlderSurvives.at), copy);
+  assert.equal(seenLostOlderSurvives.proven, false);
+  assert.equal(engine.targetOf(t3, v3, FILE, seenLostOlderSurvives), null);
+
+  const stepLostOlderSurvives = engine.stand(t3, v3, { ...kept, seen: olderStep, step: lostStep });
+  assert.equal(stepLostOlderSurvives.is, "here");
+  assert.equal(textOf(t3, stepLostOlderSurvives.at), copy);
+  assert.equal(stepLostOlderSurvives.proven, false);
+  assert.equal(engine.targetOf(t3, v3, FILE, stepLostOlderSurvives), null);
+
+  const currentStep = engine.stepOf(t3, FILE, v3, basis, select(t3, unrelated), true);
+  const currentSeenSurvives = engine.stand(t3, v3, { ...kept, seen: currentStep, step: lostStep });
+  assert.equal(currentSeenSurvives.is, "here");
+  assert.equal(textOf(t3, currentSeenSurvives.at), unrelated);
+  assert.equal(currentSeenSurvives.proven, true);
+  assert.ok(engine.targetOf(t3, v3, FILE, currentSeenSurvives));
+
+  const currentStepSurvives = engine.stand(t3, v3, { ...kept, step: currentStep, seen: lostStep });
+  assert.equal(currentStepSurvives.is, "here");
+  assert.equal(textOf(t3, currentStepSurvives.at), unrelated);
+  assert.equal(currentStepSurvives.proven, true);
+  assert.ok(engine.targetOf(t3, v3, FILE, currentStepSurvives));
+
+  const unsureCurrentSurvives = engine.stand(t3, v3, { ...kept, seen: { ...currentStep, sure: false }, step: lostStep });
+  assert.equal(unsureCurrentSurvives.is, "here");
+  assert.equal(unsureCurrentSurvives.proven, false);
+  assert.equal(engine.targetOf(t3, v3, FILE, unsureCurrentSurvives), null);
+
+  const onlyOlderStep = engine.stand(t3, v3, { ...kept, step: olderStep });
+  assert.equal(onlyOlderStep.is, "here");
+  assert.equal(textOf(t3, onlyOlderStep.at), copy);
+  assert.equal(onlyOlderStep.proven, true);
+  assert.ok(engine.targetOf(t3, v3, FILE, onlyOlderStep));
 });
 
 test("disagreeing steps become unsure, agreeing proven step upgrades unproven seen, and fallback to older basis never writes", () => {
