@@ -11,6 +11,8 @@ import { examples as chip } from "./parts/chip/examples.ts";
 import { Chip } from "./parts/chip/chip.ts";
 import { Confirm } from "./parts/confirm/confirm.ts";
 import { examples as confirm } from "./parts/confirm/examples.ts";
+import { DateField } from "./parts/date-field/date-field.ts";
+import { examples as dateField } from "./parts/date-field/examples.ts";
 import { examples as dialog } from "./parts/dialog/examples.ts";
 import { Dialog } from "./parts/dialog/dialog.ts";
 import { Disclosure } from "./parts/disclosure/disclosure.ts";
@@ -84,6 +86,7 @@ export const stock: readonly { readonly group: keyof typeof groups; readonly dec
   { group: "fields", declaration: TextField.declaration, examples: textField },
   { group: "fields", declaration: PlainField.declaration, examples: plainField },
   { group: "fields", declaration: Picker.declaration, examples: picker },
+  { group: "fields", declaration: DateField.declaration, examples: dateField },
   { group: "fields", declaration: Switch.declaration, examples: switchExamples },
   { group: "fields", declaration: Checkbox.declaration, examples: checkbox },
   { group: "layers", declaration: Menu.declaration, examples: menu },

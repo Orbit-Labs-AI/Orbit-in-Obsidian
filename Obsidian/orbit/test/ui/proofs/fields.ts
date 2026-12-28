@@ -315,6 +315,84 @@ export const fields: readonly Proof[] = [
     assert.deepEqual(await screen.run(() => (window as unknown as { pk: { inlinePicked: string[] } }).pk.inlinePicked), ["zhou"]);
     await screen.run(() => { delete (window as unknown as { pk?: unknown }).pk; });
   } },
+  { name: "date field parses natural language without committing mid-phrase, shows one month with Chinese holidays/workdays and cues, supports keyboard grid + repeat, and preserves saved value on Escape", async run({ screen }) {
+    await screen.run(() => {
+      const due = orbit.state("2026-10-08"), time = orbit.state("09:00"), rep = orbit.state("weekly"), simple = orbit.state("2026-10-08");
+      Object.assign(window, { df: { due, time, rep, simple } });
+      orbit.stand("df", () => [
+        orbit.h(orbit.DateField, {
+          label: ["截止日期", "Due date"],
+          value: simple,
+          today: "2026-10-05",
+          cues: [{ day: "2026-10-12", label: ["前置：申请底图", "Prerequisite: Map"] }],
+        }),
+        orbit.h(orbit.DateField, {
+          label: ["例会提醒", "Meeting reminder"],
+          value: due,
+          time,
+          repeat: rep,
+          today: "2026-10-05",
+        }),
+      ], "width:360px;padding:12px");
+    });
+    await screen.rest(50);
+
+    await screen.click(await screen.at("#df .orbit-date-field-trigger", 0));
+    await screen.rest(60);
+    const slipStats = await screen.run(() => ({
+      grids: document.querySelectorAll(".orbit-layer [role=grid]").length,
+      holiday: document.querySelector(".orbit-layer [data-day='2026-10-01']")?.hasAttribute("data-holiday"),
+      workday: document.querySelector(".orbit-layer [data-day='2026-10-10']")?.hasAttribute("data-workday"),
+      cued: document.querySelector(".orbit-layer [data-day='2026-10-12']")?.hasAttribute("data-cued"),
+      mono: getComputedStyle(document.querySelector(".orbit-layer [data-day='2026-10-08']")!).fontFamily,
+      noScroll: document.querySelector<HTMLElement>(".orbit-layer")!.scrollWidth <= document.querySelector<HTMLElement>(".orbit-layer")!.clientWidth + 1,
+    }));
+    assert.deepEqual([slipStats.grids, slipStats.holiday, slipStats.workday, slipStats.cued, slipStats.noScroll], [1, true, true, true, true]);
+
+    await screen.type("不是日期");
+    await screen.rest(40);
+    assert.equal(await screen.run(() => (window as unknown as { df: { simple: { value: string } } }).df.simple.value), "2026-10-08");
+    assert.match(await screen.run(() => document.querySelector(".orbit-layer .orbit-date-field-slip-preview")?.textContent ?? ""), /无法识别/);
+
+    await screen.key("Escape");
+    await screen.rest(40);
+    assert.equal(await screen.run(() => Boolean(document.querySelector(".orbit-layer"))), true);
+    assert.equal(await screen.run(() => document.querySelector<HTMLInputElement>(".orbit-layer .orbit-date-field-slip-phrase")!.value), "");
+
+    await screen.type("next fri");
+    await screen.rest(40);
+    assert.equal(await screen.run(() => (window as unknown as { df: { simple: { value: string } } }).df.simple.value), "2026-10-08");
+    assert.match(await screen.run(() => document.querySelector(".orbit-layer .orbit-date-field-slip-preview-date")?.textContent ?? ""), /10月16日/);
+    await screen.key("Enter");
+    await screen.rest(60);
+    assert.equal(await screen.run(() => (window as unknown as { df: { simple: { value: string } } }).df.simple.value), "2026-10-16");
+
+    await screen.click(await screen.at("#df .orbit-date-field-trigger", 0));
+    await screen.rest(50);
+    await screen.key("ArrowDown");
+    await screen.rest(30);
+    await screen.key("ArrowRight");
+    await screen.rest(30);
+    await screen.key("Escape");
+    await screen.rest(80);
+    assert.equal(await screen.run(() => (window as unknown as { df: { simple: { value: string } } }).df.simple.value), "2026-10-16");
+
+    await screen.click(await screen.at("#df .orbit-date-field-trigger", 1));
+    await screen.rest(60);
+    await screen.click(await screen.at(".orbit-layer [data-day='2026-10-14']"));
+    await screen.rest(30);
+    assert.equal(await screen.run(() => Boolean(document.querySelector(".orbit-layer"))), true);
+    assert.equal(await screen.run(() => (window as unknown as { df: { due: { value: string } } }).df.due.value), "2026-10-08");
+    await screen.click(await screen.at(".orbit-layer .orbit-date-field-slip-rep-btn", 6));
+    await screen.rest(30);
+    await screen.click(await screen.at(".orbit-layer .orbit-date-field-slip-foot [data-tone=main]"));
+    await screen.rest(60);
+    assert.deepEqual(await screen.run(() => {
+      const df = (window as unknown as { df: { due: { value: string }; rep: { value: string } } }).df;
+      return [df.due.value, df.rep.value];
+    }), ["2026-10-14", "every:2:weeks"]);
+    await screen.run(() => { delete (window as unknown as { df?: unknown }).df; });
+  } },
   { name: "switch and checkbox leave nothing behind after fifty mounts and respect reduced motion", async run({ screen }) {
     const left = await remains(screen, async () => {
       await screen.run(() => {
