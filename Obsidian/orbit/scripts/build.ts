@@ -1,4 +1,4 @@
-import { existsSync, globSync, mkdirSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
+import { existsSync, globSync, mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { builtinModules } from "node:module";
 import { basename, join, relative, resolve, sep } from "node:path";
 import { parseArgs } from "node:util";
@@ -88,6 +88,10 @@ export function writePlugin(dir: string, files: Map<string, Buffer>) {
 if (import.meta.main) {
   const { values } = parseArgs({ options: { out: { type: "string" }, check: { type: "boolean" } } });
   const files = await buildPlugin();
-  if (!values.check) writePlugin(values.out || join(root, "dist"), files);
+  if (!values.check) {
+    const out = values.out ?? join(root, "dist");
+    if (values.out === undefined) rmSync(out, { recursive: true, force: true });
+    writePlugin(out, files);
+  }
   for (const [file, data] of files) console.log(`${file}: ${data.length} bytes (budget ${budgets.get(file)})`);
 }

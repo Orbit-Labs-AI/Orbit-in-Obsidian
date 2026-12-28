@@ -9,27 +9,29 @@ The `orbit` plugin loads on desktop and phone from Obsidian 1.15.0. It registers
 
 ## Build and test
 
-Run these commands at the repository root with Node.js 22.19 or newer and npm. Tests run directly on TypeScript sources.
+Run these commands at the repository root with Node.js 22.19 or newer and npm. Tests run directly on TypeScript sources. The strict type check includes `noUncheckedIndexedAccess`. The phone check excludes Node globals even when a desktop package references Node types.
 
 ```sh
 npm ci --ignore-scripts
 npm run typecheck
 npm run check:boundaries
 npm run check:budgets
-npm run build -- --out Obsidian/orbit/dist
+npm run build
 npm test -- bundle
 npm run test:changed -- --base HEAD~1
 npm run check:docs
 node Obsidian/orbit/test/e2e/lifecycle.mjs
 ```
 
-Build into a new or empty folder. Only `main.js`, `manifest.json` and, when present, `styles.css` ship. Do not commit them from the build folder. [The build](scripts/build.ts) checks each file against its reviewed byte budget and the 5,000,000-byte sync limit. Put an optional `styles.css` in `src/ui/`; local `@import` rules are bundled.
+`npm run build` replaces `Obsidian/orbit/dist/`. For another destination, use `npm run build -- --out <folder>` with a new or empty folder. Only `main.js`, `manifest.json` and, when present, `styles.css` ship. Do not commit them from the build folder. [The build](scripts/build.ts) checks each file against its reviewed byte budget and the 5,000,000-byte sync limit. Put an optional `styles.css` in `src/ui/`; local `@import` rules are bundled.
 
-Pass test files or parts of filenames after `npm test --`; omit filters for all offline tests. The changed-test command follows imports through source files and test helpers, including types and dynamic imports. The last command requires Obsidian Desktop. It runs only in the [isolated harness](../orbit-collab-core/docs/testing.md), alone, in phone emulation and beside the existing plugins.
+Pass test files or parts of filenames after `npm test --`; omit filters for all offline tests. The runner accepts `*.test.*` in TypeScript and JavaScript, including `.mjs` and `.cjs`, and finishes all batches before reporting failure. `test:changed` follows imports, including types and dynamic imports, through helpers in this package and its siblings. Refer to fixtures with `new URL("./note.md", import.meta.url)`; a changed fixture under `test/` with no known importer selects the nearest enclosing suite.
+
+The last command needs Obsidian Desktop. The [isolated harness](../orbit-collab-core/docs/testing.md) checks desktop imports and looks for leftover nodes, listeners and globals after repeated reloads alone, in phone emulation and beside the existing plugins.
 
 ## Where code goes
 
-`src/main.ts` wires the plugin together. Each folder can import its own files. [The import rules](scripts/policy.ts) allow these additional dependencies:
+`src/main.ts` wires the plugin together. Each folder can import its own files. [The import rules](scripts/policy.ts) list the CodeMirror and Lezer packages provided by Obsidian. They follow the same rules as `obsidian` and stay out of the bundle. Do not re-export packages. Each folder may also import the following:
 
 | Under `src/` | May also import |
 | --- | --- |
@@ -41,5 +43,5 @@ Pass test files or parts of filenames after `npm test --`; omit filters for all 
 | `workers/` | `kernel`, `shared` |
 
 - Module: Add `src/modules/<id>/` and matching `*.test.ts` files in `test/modules/<id>/`. Use ES modules, explicit `.ts` imports and syntax that Node can strip.
-- Worker: Add `src/workers/<id>.ts`. Platform code passes the ID to [the worker factory](src/platform/worker.ts) and terminates the worker on disposal. Its code is embedded in `main.js` and runs from a Blob.
+- Worker: Add `src/workers/<id>.ts`. Put helpers in subfolders; only files directly under `src/workers/` become worker entries. Platform code passes the ID to [the worker factory](src/platform/worker.ts) and terminates the worker on disposal. Its code is embedded in `main.js` and runs from a Blob.
 - Dependency: Check the license, phone compatibility and bundle size. Run `npm install --save-exact --ignore-scripts <name>@<version>` at the root. Add `--save-dev` for tooling. Allow each runtime import as `npm:<specifier>` only in its owning layer, test that boundary and commit the root manifest and lockfile together.
