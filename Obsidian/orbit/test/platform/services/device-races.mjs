@@ -49,7 +49,7 @@ async function concurrentWrite(host) {
   return await host.eval(async () => {
     const { vault } = app;
     const { service } = app.plugins.plugins.orbit.services.files;
-    const file = await vault.create("shared.txt", "base");
+    const file = await vault.create(app.plugins.plugins.orbit.services.desktop ? "shared.txt" : "phone-shared.txt", "base");
     const process = vault.process;
     const read = vault.read;
     let intervened = false;
@@ -81,7 +81,7 @@ async function concurrentWrite(host) {
 
 async function cancelledInput(host) {
   await host.eval(async () => {
-    const file = await app.vault.create("editor.md", "base");
+    const file = await app.vault.create(app.plugins.plugins.orbit.services.desktop ? "editor.md" : "phone-editor.md", "base");
     await app.workspace.getLeaf().openFile(file, { state: { mode: "source" } });
     const { files, bridge } = app.plugins.plugins.orbit.services;
     files.flush();
@@ -121,7 +121,7 @@ async function cancelledInput(host) {
 
 async function committedInput(host) {
   await host.eval(async () => {
-    const file = await app.vault.create("actual.md", "start");
+    const file = await app.vault.create(app.plugins.plugins.orbit.services.desktop ? "actual.md" : "phone-actual.md", "start");
     await app.workspace.getLeaf().openFile(file, { state: { mode: "source" } });
     const { files, bridge } = app.plugins.plugins.orbit.services;
     files.flush();
@@ -256,6 +256,21 @@ async function phoneNet(host) {
   }
 }
 
+async function checkDevice(host, prefix) {
+  const write = await concurrentWrite(host);
+  const input = await cancelledInput(host);
+  const edit = await committedInput(host);
+  const departure = await leaving(host);
+  const worker = await workerChecks(host);
+  const partial = await failedStartup(host);
+  assert.deepEqual(write, { wrote: false, intervened: true, result: "newer" });
+  assert.ok(input.trusted && input.active === prefix + "editor.md", JSON.stringify(input));
+  assert.ok(["other", "carrier"].includes(input.origin), JSON.stringify(input));
+  assert.ok(edit.origins.includes("typed") && edit.text.includes("human"), JSON.stringify(edit));
+  assert.deepEqual(departure, { started: true, saved: true, timedOut: false });
+  return { write, input, edit, departure, worker, partial };
+}
+
 const env = await createEnv({ devices: [{ name: "device-races", login: "maint" }] });
 const results = {};
 try {
@@ -291,12 +306,7 @@ try {
     await host.openVault();
     await enable(host);
     results.batches = await incomingFolder(host, device);
-    results.write = await concurrentWrite(host);
-    results.input = await cancelledInput(host);
-    results.edit = await committedInput(host);
-    results.leaving = await leaving(host);
-    results.worker = await workerChecks(host);
-    results.partial = await failedStartup(host);
+    results.desktop = await checkDevice(host, "");
     await host.eval(async () => {
       const plugin = app.plugins.plugins.orbit;
       await app.plugins.disablePlugin("orbit");
@@ -307,8 +317,7 @@ try {
     await host.eval(() => app.emulateMobile(true));
     await host.waitFor(origin => performance.timeOrigin !== origin && window.app?.workspace?.layoutReady, [before], { timeout: 30000, label: "phone emulation" });
     await enable(host);
-    results.phoneWorker = await workerChecks(host);
-    results.phonePartial = await failedStartup(host);
+    results.phone = await checkDevice(host, "phone-");
     results.net = await phoneNet(host);
   } finally {
     console.log("Device race observations:", JSON.stringify(results));
@@ -320,18 +329,8 @@ try {
 }
 assert.deepEqual({
   oneBatch: results.batches.length === 1 && results.batches[0] === 200,
-  keptConcurrentEdit: results.write.intervened && !results.write.wrote && results.write.result === "newer",
-  cancelledInputWasTrusted: results.input.trusted && results.input.active === "editor.md",
-  markedEditorRevision: results.edit.origins.includes("typed") && results.edit.text.includes("human"),
-  honestOrigin: ["other", "carrier"].includes(results.input.origin),
-  waitedForSave: results.leaving.started && results.leaving.saved && !results.leaving.timedOut,
   phoneTransportClosed: results.net.received && results.net.before === 1 && results.net.closed && results.net.active === 0,
 }, {
   oneBatch: true,
-  keptConcurrentEdit: true,
-  cancelledInputWasTrusted: true,
-  markedEditorRevision: true,
-  honestOrigin: true,
-  waitedForSave: true,
   phoneTransportClosed: true,
 });

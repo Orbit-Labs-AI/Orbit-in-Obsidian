@@ -26,7 +26,9 @@ export function createSignalBridge(): SignalBridge {
           startup = undefined;
           for (const deliver of pending ?? []) deliver(ctx);
           ctx.defer(() => {
-            if (context === ctx) context = undefined;
+            if (context !== ctx) return;
+            context = undefined;
+            startup = [];
           });
           return {};
         }),
