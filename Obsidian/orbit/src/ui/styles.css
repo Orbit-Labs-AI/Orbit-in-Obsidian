@@ -21,5 +21,6 @@
 @import "./parts/toast/toast.css";
 @import "./parts/alert-bar/alert-bar.css";
 @import "./parts/disclosure/disclosure.css";
+@import "./parts/confirm/confirm.css";
 @import "./parts/dialog/dialog.css";
 @import "./parts/tree-table/tree-table.css";

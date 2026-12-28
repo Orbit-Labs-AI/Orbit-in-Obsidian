@@ -2,6 +2,16 @@
 export function faults(box: HTMLElement, { edge, page, few = false }: { readonly edge: { readonly left: number; readonly right: number }; readonly page: string; readonly few?: boolean }): { readonly wrong: string[]; readonly looked: number } {
   const wrong: string[] = [], say = (element: Element, what: string) => wrong.push(`${what}: ${(element.closest("[data-from]") as HTMLElement | null)?.dataset.from ?? ""} ${element.getAttribute("class")?.replaceAll("orbit ", "")} ${element.textContent!.slice(0, 30)}`);
   let looked = 0;
+  const known = new Map<Element, readonly string[] | null>();
+  /** The colors below an element, the lowest first; null where something is faded and no color can be named. */
+  const below = (element: Element): readonly string[] | null => {
+    let found = known.get(element);
+    if (found === undefined) {
+      const { opacity, backgroundColor } = getComputedStyle(element), above = element.parentElement ? below(element.parentElement) : [];
+      known.set(element, found = opacity !== "1" || !above ? null : backgroundColor === "rgba(0, 0, 0, 0)" ? above : [...above, backgroundColor]);
+    }
+    return found;
+  };
   for (const element of box.querySelectorAll<HTMLElement>(".orbit")) {
     const style = getComputedStyle(element);
     if (style.visibility !== "visible" || style.display === "none" || element.closest("[data-unseen], [hidden]") || element.parentElement!.closest("svg")) continue;
@@ -12,10 +22,8 @@ export function faults(box: HTMLElement, { edge, page, few = false }: { readonly
     if (style.overflowX !== "visible" && element.scrollWidth > element.clientWidth + 1) say(element, "cut off");
     if (few && element.matches("button, input, [role=menuitem], [role=option], [role=menuitemcheckbox]") && !hidden && Math.min(at.width, at.height) < (matchMedia("(hover: none)").matches ? 44 : 24)) say(element, `a target of ${Math.round(at.width)} by ${Math.round(at.height)}`);
     if (![...element.childNodes].some(node => node.nodeType === 3 && node.textContent!.trim())) continue;
-    const grounds: string[] = [];
-    let faded = false;
-    for (let up: HTMLElement | null = element; up; up = up.parentElement) { const own = getComputedStyle(up); if (own.opacity !== "1") faded = true; if (own.backgroundColor !== "rgba(0, 0, 0, 0)") grounds.unshift(own.backgroundColor); }
-    if (faded) continue;
+    const grounds = below(element);
+    if (!grounds) continue;
     const value = contrast(paint([page, ...grounds, style.color]), paint([page, ...grounds]));
     if (value < 4.5) say(element, `contrast ${value.toFixed(2)}`);
   }

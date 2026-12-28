@@ -30,13 +30,13 @@ const stand = () => {
 const first = "#menus button";
 
 /** The parts whose examples open a layer. */
-const ABOVE = ["menu", "popover", "tooltip", "toast"];
+const ABOVE = { slip: ["menu", "popover", "tooltip"], message: ["toast"], dialog: ["confirm", "dialog"] };
 const THEMES = ["default", "minimal", "blue-topaz", "orbit"].flatMap(name => [`${name}-light`, `${name}-dark`]);
 
-/** The dark half of a look has the same fonts and sizes as the light one, so only its first half waits until the layer has found its place again. */
-const everywhere = [1440, 1100, 760, 360].map((width): Proof => ({ name: `every layer is whole, inside the window and easy to read at ${width} px, while the look, the language and the size of the text change around it`, async run({ screen }) {
+/** The strips by which a dialog is stretched reach 4 px over its edge. The dark half of a look has the same fonts and sizes as the light one, so only its first half waits until the layer has found its place again. */
+const everywhere = [1440, 1100, 760, 360].flatMap(width => Object.entries(ABOVE).map(([kind, parts]): Proof => ({ name: `every ${kind} is whole, inside the window and easy to read at ${width} px, while the look, the language and the size of the text change around it`, async run({ screen }) {
   await screen.size(width, 700, width === 360);
-  const shows = await screen.run((ABOVE: string[]) => orbit.stock.filter(one => ABOVE.includes(one.declaration.id)).flatMap(one => one.examples.map((_, index) => [one.declaration.id, index] as const)), ABOVE);
+  const shows = await screen.run((parts: string[]) => orbit.stock.filter(one => parts.includes(one.declaration.id)).flatMap(one => one.examples.map((_, index) => [one.declaration.id, index] as const)), parts);
   const wrong: string[] = [];
   let looked = 0;
   for (const [id, index] of shows) {
@@ -48,7 +48,7 @@ const everywhere = [1440, 1100, 760, 360].map((width): Proof => ({ name: `every 
     await screen.run(() => document.querySelector<HTMLElement>("#one button, #one [role=button], #one [role=note]")!.click());
     await screen.rest(200);
     const found = await screen.run(async (THEMES: string[], at: string) => {
-      const wrong = new Set<string>(), layers = [...document.querySelectorAll<HTMLElement>(".orbit-layer")];
+      const GRAB = 4, wrong = new Set<string>(), layers = [...document.querySelectorAll<HTMLElement>(".orbit-layer")];
       let looked = 0;
       document.querySelector(".orbit-toast")?.dispatchEvent(new PointerEvent("pointerenter"));
       if (!layers.length) wrong.add("nothing has opened");
@@ -57,10 +57,10 @@ const everywhere = [1440, 1100, 760, 360].map((width): Proof => ({ name: `every 
         orbit.wear(theme, size);
         if (theme.endsWith("light")) await new Promise(done => requestAnimationFrame(() => requestAnimationFrame(() => setTimeout(done))));
         for (const layer of layers) {
-          const { left, right, top, bottom } = (layer.querySelector(".orbit-dialog, .orbit-toast") ?? layer).getBoundingClientRect(), say = (what: string) => wrong.add(`${at} ${theme} ${language} ${size}: ${what}`);
+          const frame = layer.querySelector<HTMLElement>(".orbit-dialog, .orbit-confirm, .orbit-toast") ?? layer, { left, right, top, bottom } = frame.getBoundingClientRect(), say = (what: string) => wrong.add(`${at} ${theme} ${language} ${size}: ${what}`);
           if (!layer.isConnected) { say("it has closed"); continue; }
           if (left < -1 || top < -1 || right > innerWidth + 1 || bottom > innerHeight + 1) say(`outside of the window: ${[left, top, right, bottom].map(Math.round)}`);
-          const seen = orbit.faults(layer, { edge: { left: left - 1, right: right + 1 }, page: getComputedStyle(document.body).getPropertyValue("--background-primary"), few: true });
+          const seen = orbit.faults(frame, { edge: { left: left - GRAB, right: right + GRAB }, page: getComputedStyle(document.body).getPropertyValue("--background-primary"), few: true });
           looked += seen.looked;
           for (const one of seen.wrong) say(one);
         }
@@ -74,8 +74,8 @@ const everywhere = [1440, 1100, 760, 360].map((width): Proof => ({ name: `every 
     await screen.run(() => { orbit.clear(); });
   }
   assert.deepEqual(wrong.slice(0, 20), []);
-  assert.ok(looked > 1000);
-} }));
+  assert.ok(looked > 500);
+} })));
 
 export const above: readonly Proof[] = [
   ...everywhere,

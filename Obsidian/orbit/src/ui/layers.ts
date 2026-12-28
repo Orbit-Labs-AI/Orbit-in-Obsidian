@@ -175,7 +175,7 @@ export class Layer {
     if (this.kind === "dialog") this.element.setAttribute("aria-modal", "true");
     if (this.kind !== "hint" && this.kind !== "message") this.element.tabIndex = -1;
     stack.hold(() => {
-      const holders = stack.layers.filter(layer => options.anchor && layer.holds(options.anchor));
+      const from = options.anchor ?? (this.kind === "dialog" ? view.activeElement : null), holders = stack.layers.filter(layer => from && layer.holds(from));
       this.#before = [view.activeElement as HTMLElement | null, options.anchor as HTMLElement ?? null, ...holders.reverse().map(layer => layer.anchor as HTMLElement | null)];
       this.#replace(holders);
       if (owner.ended) { this.life.end(); return; }

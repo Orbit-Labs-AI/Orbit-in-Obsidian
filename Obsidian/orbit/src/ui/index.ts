@@ -10,6 +10,7 @@ export { Advanced } from "./parts/advanced/advanced.ts";
 export { AlertBar, type Exit } from "./parts/alert-bar/alert-bar.ts";
 export { Button } from "./parts/button/button.ts";
 export { Chip } from "./parts/chip/chip.ts";
+export { confirm, type ConfirmSpec } from "./parts/confirm/confirm.ts";
 export { dialog, openDialog, type DialogSpec, type Form } from "./parts/dialog/matter.ts";
 export { Disclosure } from "./parts/disclosure/disclosure.ts";
 export { EditableWord, type Change } from "./parts/editable-word/editable-word.ts";
