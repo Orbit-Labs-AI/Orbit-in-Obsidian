@@ -25,7 +25,7 @@ node Obsidian/orbit/test/e2e/lifecycle.mjs
 
 `npm run build` 会替换 `Obsidian/orbit/dist/`。如需指定其他输出目录，请运行 `npm run build -- --out <folder>`，指定新目录或空目录。只分发 `main.js`、`manifest.json` 和可选的 `styles.css`，不要提交构建目录中的这些文件。[构建脚本](scripts/build.ts)会逐一检查文件是否超出已审核的字节预算或 5,000,000 字节的同步上限。可在 `src/ui/` 下添加样式表入口 `styles.css`，本地 `@import` 引用的样式会一同打包。
 
-在 `npm test --` 后指定测试文件或文件名片段，不筛选时运行全部离线测试。测试程序支持 TypeScript 和 JavaScript 的 `*.test.*` 文件，包括 `.mjs` 与 `.cjs`，会在跑完所有批次后再报告失败。`test:changed` 会沿导入关系追踪本包和相邻包的辅助文件，包括类型导入和动态导入。用 `new URL("./note.md", import.meta.url)` 引用测试数据；如果 `test/` 下改动的数据文件找不到导入者，就运行最近一级包含测试的目录下的测试。
+在 `npm test --` 后指定测试文件或文件名片段，不筛选时运行全部离线测试。测试程序支持 TypeScript 和 JavaScript 的 `*.test.*` 文件，包括 `.mjs` 与 `.cjs`，会在跑完所有批次后再报告失败。`test:changed` 会沿导入关系追踪本包和相邻包的辅助文件，包括类型导入、动态导入、相邻包中省略后缀的 CommonJS `require()` 以及 `new URL(..., import.meta.url)` 引用的文件或目录。用 `new URL("./note.md", import.meta.url)` 引用测试数据；如果 `test/` 下改动的数据文件找不到导入者，就运行最近一级包含测试的目录下的测试。
 
 最后一条命令需要 Obsidian 桌面端。[隔离测试环境](../orbit-collab-core/docs/testing.zh-CN.md)会检查桌面端的导入，并在单独加载、模拟手机以及与原有插件同时加载时，检查反复重载后是否残留节点、监听器或全局变量。
 
@@ -35,13 +35,15 @@ node Obsidian/orbit/test/e2e/lifecycle.mjs
 
 | `src/` 下的目录 | 还可以导入 |
 | --- | --- |
-| `shared/` | 无。只用标准 ECMAScript，不使用 DOM、Obsidian 或 Node 全局对象。 |
+| `shared/` | 通过 `import type` 从 `contracts` 导入的类型。只用标准 ECMAScript，不使用 DOM、Obsidian、Node 全局对象或三斜线引用。 |
 | `kernel/` | `shared` |
-| `platform/` | `kernel`、`shared`、Obsidian。只有 `platform/desktop/` 可导入 Node 或 Electron。仅在桌面端从平台代码用路径为字面量的 `import()` 加载该目录的代码。 |
-| `ui/` | `kernel`、`shared`、Obsidian |
-| `modules/<id>/` | `kernel`、`ui`、`shared`，以及通过 `import type` 从 `platform` 导入的类型。禁止导入其他模块。 |
-| `workers/` | `kernel`、`shared` |
+| `contracts/` | `kernel`。仅含数据的模块声明。 |
+| `platform/` | `kernel`、`contracts`、`shared`、Obsidian。只有 `platform/desktop/` 可导入 Node 或 Electron。仅在桌面端从平台代码用路径为字面量的 `import()` 加载该目录的代码。 |
+| `ui/` | `kernel`、`contracts`、`shared`、Obsidian |
+| `modules/<id>/` | `kernel`、`contracts`、`ui`、`shared`，以及通过 `import type` 从 `platform` 导入的类型。禁止导入其他模块。 |
+| `workers/` | `kernel`、`shared`，以及通过 `import type` 从 `contracts` 导入的类型 |
 
+- 契约： 新建 `src/contracts/<id>.ts`，放置仅含数据的模块声明和服务令牌。
 - 模块： 新建 `src/modules/<id>/`，在对应的 `test/modules/<id>/` 中添加 `*.test.ts` 文件。使用 ES 模块，显式写出导入路径的 `.ts` 后缀，只用 Node 可直接剥离类型的语法。
 - 工作线程： 新建 `src/workers/<id>.ts`。辅助文件放在子目录中，只有直接放在 `src/workers/` 下的文件才会成为工作线程入口。平台代码将线程 ID 传给[工作线程创建函数](src/platform/worker.ts)，释放资源时终止线程。线程代码内嵌于 `main.js`，通过 Blob 运行。
 - 依赖： 检查许可证、手机端兼容性和打包体积。在根目录运行 `npm install --save-exact --ignore-scripts <name>@<version>`。开发工具加上 `--save-dev`。每个运行时导入只在所属层通过 `npm:<specifier>` 放行，为该边界添加测试，并一同提交根目录的包清单和锁文件。
