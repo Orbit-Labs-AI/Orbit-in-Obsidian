@@ -32,6 +32,9 @@ const { account, state, blocked } = await entry.connect({ provider, label, key }
 
 ```sh
 node --test Obsidian/orbit/test/modules/auth/auth.test.ts
+node Obsidian/orbit/test/modules/auth/keychain.app.check.ts
 ```
+
+第二条需要 Obsidian 桌面版。它在隔离的仓库里，用替身代替系统的钥匙串，连接账号、重启、在磁盘上查找密钥，再移除账号。
 
 [`test/kit/accounts.ts`](../../../test/kit/accounts.ts) 用示例密钥代替三家服务商：在测试里作为 `createFakeNet` 的回应，或者作为这台机器上的服务器（`serve`），由 `routeToStandIn` 把隔离的 Obsidian 引过去。没有任何测试会连接真正的服务商。

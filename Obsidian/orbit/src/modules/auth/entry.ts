@@ -2,7 +2,7 @@ import { accounts, checkAccount, createAccount, updateAccount, type AccountKey, 
 import { Refusal, type Context } from "../../kernel/index.ts";
 import type { Keychain } from "./keychain.ts";
 import { ownerOf } from "./providers.ts";
-import { badKey, nameOf, notKept, othersKey, standingOf } from "./words.ts";
+import { badKey, nameOf, notKept, notNoted, othersKey } from "./words.ts";
 
 const whole = /^[\x21-\x7e]{8,1000}$/;
 
@@ -24,7 +24,12 @@ export function keyEntryFor(context: Context, chain: Keychain): KeyEntry {
       const { label, state } = rowOf(account);
       return await chain.keep(account, revision, key) ? null : { account, state, blocked: notKept(label) };
     });
-    return failed ?? context.work.run({ lane: "now" }, async caller => ({ account, ...(await caller.call(checkAccount, { account })).out }));
+    if (failed) return failed;
+    try { return await context.work.run({ lane: "now" }, async caller => ({ account, ...(await caller.call(checkAccount, { account })).out })); }
+    catch {
+      const { label, state } = rowOf(account);
+      return { account, state, blocked: notNoted(label) };
+    }
   };
   return {
     async connect({ provider, label, key: typed }, { caller, press }) {

@@ -40,6 +40,9 @@ export const noKeychain: Blocked = {
 export const notKept = (label: string): Blocked => ({
   why: "not-kept", says: { zh: `“${label}”的密钥没能存进钥匙串，请再试一次。`, en: `The key of “${label}” couldn't be put into the keychain. Try again.` },
 });
+export const notNoted = (label: string): Blocked => ({
+  why: "not-noted", says: { zh: `“${label}”的密钥已经存好，但没能记下检查结果。请再检查一次。`, en: `The key of “${label}” is stored, but the result of its check couldn't be saved. Check it again.` },
+});
 export const badKey: Words = { zh: "这不像一个完整的密钥，请重新复制。它不含空格，也不换行。", en: "This doesn't look like a whole key. Copy it again: it has no spaces and no line breaks." };
 export const othersKey = (owner: string, provider: string): Words => ({
   zh: `这像是 ${owner} 的密钥，不会发给 ${provider}。请检查选的服务商。`, en: `This looks like a key of ${owner} and won't be sent to ${provider}. Check which provider is chosen.`,

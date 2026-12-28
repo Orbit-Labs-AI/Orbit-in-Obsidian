@@ -32,6 +32,9 @@ Only the module `model` is given `Keys`, through its contribution to `auth.key-u
 
 ```sh
 node --test Obsidian/orbit/test/modules/auth/auth.test.ts
+node Obsidian/orbit/test/modules/auth/keychain.app.check.ts
 ```
+
+The second needs Obsidian Desktop. In an isolated vault and with a stand-in for the keychain of the system, it connects, restarts, looks for the key on the disk and removes the account.
 
 [`test/kit/accounts.ts`](../../../test/kit/accounts.ts) stands in for the three providers, with sample keys: inside a test as the answer of `createFakeNet`, or as a server on this machine (`serve`) to which an isolated Obsidian is led with `routeToStandIn`. No test reaches a provider.

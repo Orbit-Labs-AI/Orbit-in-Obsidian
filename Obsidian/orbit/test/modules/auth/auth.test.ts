@@ -316,6 +316,15 @@ test("a full disk while adding, changing or removing leaves what was there", { t
   deepStrictEqual([(await it.facts()).map(({ revision, state }) => [revision, state]), it.kept()], [[[1, "ready"]], kept]);
 });
 
+test("a disk that fills up while the provider answers leaves an account that a later check finishes", { tags: ["auth.api-key"] }, async () => {
+  const it = await open();
+  it.web.setHandler((request, signal) => { it.here.local.fails = 1; return it.providers.answer(request, signal); });
+  const { account, state, blocked } = await it.connect();
+  deepStrictEqual([state, blocked?.why], ["missing", "not-noted"]);
+  it.web.setHandler((request, signal) => it.providers.answer(request, signal));
+  deepStrictEqual(await it.call(checkAccount, { account }), { state: "ready", blocked: null });
+});
+
 test("whenever Orbit dies, no key is left that no account knows, and no account is ready without its key", { tags: ["auth.api-key", "auth.remove-account"] }, async () => {
   const works = {
     connect: async (it: Awaited<ReturnType<typeof open>>) => { await (await it.entry()).connect({ provider: "anthropic", label: "Second", key: other }, it.by()); },
