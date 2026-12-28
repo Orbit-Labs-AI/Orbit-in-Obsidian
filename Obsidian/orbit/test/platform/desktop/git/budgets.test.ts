@@ -1,10 +1,9 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { join } from "node:path";
-import { lab } from "./lab.ts";
+import { lab, openLocalGit as openGit } from "./lab.ts";
 import { paths, populate } from "./scale.ts";
 import { type GitRepository } from "../../../../src/platform/desktop/git/index.ts";
-import { openLocalGit as openGit } from "./lab.ts";
 
 test("20,000 commits, 1,501 pages and all line authors fit the Git process budgets", { timeout: 150000 }, async t => {
   const fixture = await lab(t);

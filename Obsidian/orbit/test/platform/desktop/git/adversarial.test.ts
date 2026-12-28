@@ -1,10 +1,9 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { readFile, symlink, unlink, writeFile } from "node:fs/promises";
+import { readFile, readdir, symlink, unlink, writeFile } from "node:fs/promises";
 import { join } from "node:path";
-import { lab, all } from "./lab.ts";
-import { GitError, openGit } from "../../../../src/platform/desktop/git/index.ts";
-import { openLocalGit as openGit } from "./lab.ts";
+import { lab, all, openLocalGit as openGit } from "./lab.ts";
+import { GitError } from "../../../../src/platform/desktop/git/index.ts";
 
 const who = { name: "Recorder", email: "recorder@example.invalid" };
 const meta = (message: string) => ({ author: who, message });
@@ -44,19 +43,14 @@ test("editing and copying a note in the same commit keeps the original history a
 });
 
 test("disposing a repository while private recorder setup is in flight does not reject dispose", async t => {
-  const { root, home, at, write, commit } = await lab(t);
-  await write("a.md", "a\n");
-  await commit("init");
-  const remote = join(home, "remote.git");
-  await at(home, "clone", "-q", "--bare", root, remote);
-  for (const ms of [0, 1, 2, 5]) {
-    const repo = await openGit(root);
-    const pending = repo.fetch(remote, "main").catch(err => err);
-    if (ms > 0) await new Promise(resolve => setTimeout(resolve, ms));
-    await repo.dispose();
-    const err = await pending;
-    assert.ok(err instanceof GitError && err.kind === "disposed");
-  }
+  const { root, home } = await lab(t);
+  const repo = await openGit(root);
+  const pending = repo.build(null, [{ path: "a", bytes: Buffer.from("body") }], meta("write")).catch(error => error);
+  await repo.dispose();
+  const err = await pending;
+  assert.ok(err instanceof GitError && err.kind === "disposed");
+  assert.equal(repo.stats.active, 0);
+  assert.equal((await readdir(home)).some(name => name.startsWith("orbit-git-")), false);
 });
 
 test("paths inside a nested repository count as ignored without failing the batch", async t => {

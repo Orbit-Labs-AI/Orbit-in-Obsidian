@@ -43,7 +43,7 @@ const safeConfig = [
   "core.hooksPath=" + devNull, "core.fsmonitor=false", "core.untrackedCache=false",
   "core.attributesFile=" + devNull, "core.precomposeUnicode=false", "core.pager=",
   "color.ui=false", "log.showSignature=false", "commit.gpgSign=false", "push.gpgSign=false",
-  "credential.helper=", "credential.interactive=false", "protocol.ext.allow=never",
+  "credential.interactive=false", "protocol.ext.allow=never",
   "fetch.recurseSubmodules=false", "push.recurseSubmodules=no", "submodule.recurse=false",
   "gc.auto=0", "maintenance.auto=false", "core.filesRefLockTimeout=1000", "core.packedRefsTimeout=1000",
 ];
@@ -51,15 +51,23 @@ const safeConfig = [
 const prefix = ["--no-pager", "--no-replace-objects", "--no-optional-locks",
   ...safeConfig.flatMap(value => ["-c", value])];
 
-function environment() {
+function environment(network = false) {
   const env: NodeJS.ProcessEnv = {};
   for (const key of ["PATH", "HOME", "USERPROFILE", "SystemRoot", "TEMP", "TMP", "TMPDIR", "SSH_AUTH_SOCK"]) {
     if (process.env[key]) env[key] = process.env[key];
   }
+  if (network) {
+    for (const key of ["XDG_CONFIG_HOME", "HTTP_PROXY", "HTTPS_PROXY", "NO_PROXY", "ALL_PROXY", "http_proxy", "https_proxy", "no_proxy", "all_proxy"]) {
+      if (process.env[key]) env[key] = process.env[key];
+    }
+  } else {
+    env.GIT_CONFIG_GLOBAL = devNull;
+    env.GIT_CONFIG_NOSYSTEM = "1";
+  }
   return {
-    ...env, LC_ALL: "C", LANG: "C", GIT_CONFIG_NOSYSTEM: "1", GIT_CONFIG_GLOBAL: devNull,
+    ...env, LC_ALL: "C", LANG: "C",
     GIT_NO_LAZY_FETCH: "1", GIT_TERMINAL_PROMPT: "0", GIT_ASKPASS: "", SSH_ASKPASS_REQUIRE: "never",
-    GIT_SSH_COMMAND: "ssh -F " + devNull + " -oBatchMode=yes -oStrictHostKeyChecking=yes",
+    GIT_SSH_COMMAND: "ssh -oBatchMode=yes -oStrictHostKeyChecking=yes",
     GIT_ALLOW_PROTOCOL: "file:https:ssh", GIT_ATTR_NOSYSTEM: "1",
   };
 }
@@ -67,6 +75,7 @@ function environment() {
 export interface Run {
   signal?: AbortSignal | undefined;
   walk?: boolean;
+  network?: boolean;
   input?: string | Uint8Array | undefined;
   limit?: number;
   timeout?: number;
@@ -180,7 +189,7 @@ export class GitProcess {
       this.check(signal);
       const cmd = this.#options.binary ?? "git";
       child = spawn(cmd, [...(this.#options.prefix ?? prefix), ...args], {
-        cwd: this.root, env: { ...environment(), ...options.env },
+        cwd: options.network ? options.env?.GIT_DIR : this.root, env: { ...environment(options.network), ...options.env },
         detached: process.platform !== "win32", windowsHide: true, stdio: "pipe",
       });
     } catch (error) {

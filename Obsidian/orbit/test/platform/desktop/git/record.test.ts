@@ -1,10 +1,12 @@
 import { test } from "node:test";
+import { execFile } from "node:child_process";
+import { createServer } from "node:https";
+import { promisify } from "node:util";
 import { randomBytes } from "node:crypto";
 import assert from "node:assert/strict";
 import { join } from "node:path";
 import { readdir, readFile, rm, writeFile, stat } from "node:fs/promises";
-import { lab, all } from "./lab.ts";
-import { openLocalGit as openGit } from "./lab.ts";
+import { lab, all, openLocalGit as openGit } from "./lab.ts";
 
 const who = { name: "Writer", email: "writer@example.invalid" };
 const meta = { message: "记录\n\nAn isolated commit", author: who };
@@ -209,4 +211,54 @@ test("a caller can cancel shared private setup without poisoning the other write
   controller.abort();
   await assert.rejects(first, { kind: "cancelled" });
   assert.ok(await other);
+});
+
+test("only the user's URL rewrites, proxy and helper run for SSH and HTTPS addresses", async t => {
+  const { root, home, git, at, write, commit } = await lab(t);
+  const old = process.env.HOME;
+  process.env.HOME = home;
+  t.after(() => { if (old === undefined) delete process.env.HOME; else process.env.HOME = old; });
+  await write("a", "a");
+  const head = await commit();
+  const remote = join(home, "peer.git");
+  await at(home, "clone", "-q", "--bare", root, remote);
+  const config = (...args: string[]) => at(home, "config", "--file", join(home, ".gitconfig"), ...args);
+  const marker = join(home, "unexpected");
+  await git("config", "credential.helper", "!echo local >> " + marker);
+  await git("config", "core.sshCommand", "echo local >> " + marker);
+  await git("config", "http.proxy", "http://127.0.0.1:1");
+  const urls = ["git@127.0.0.1:org/repo.git", "ssh://alice@127.0.0.1:1/org/repo.git", "https://127.0.0.1:1/org/My%20Repo.git"];
+  for (const url of urls) await config("--add", "url.file://" + remote + ".insteadOf", url);
+  const repo = await openGit(root);
+  t.after(() => repo.dispose());
+  for (const url of urls) assert.equal(await repo.fetch(url, "main"), head);
+  const key = join(home, "key.pem"), cert = join(home, "server.pem"), options = join(home, "local.conf");
+  await writeFile(options, "[req]\ndistinguished_name=dn\nprompt=no\nx509_extensions=ext\n[dn]\nCN=127.0.0.1\n[ext]\nsubjectAltName=IP:127.0.0.1\nbasicConstraints=critical,CA:TRUE\n");
+  await promisify(execFile)("openssl", ["req", "-x509", "-nodes", "-newkey", "rsa:2048", "-days", "1", "-config", options,
+    "-keyout", key, "-out", cert], { timeout: 5000 });
+  await config("http.sslCAInfo", cert);
+  await config("http.proxy", "");
+  await config("credential.helper", "");
+  await config("--add", "credential.helper", "!f() { echo username=reader; echo password=invented; }; f");
+  let authenticated = 0;
+  const server = createServer({ key: await readFile(key), cert: await readFile(cert) }, (req, res) => {
+    if (req.headers.authorization === "Basic " + Buffer.from("reader:invented").toString("base64")) {
+      authenticated++;
+      res.writeHead(403).end("private-server-text");
+    } else res.writeHead(401, { "WWW-Authenticate": 'Basic realm="offline"' }).end();
+  });
+  await new Promise<void>((resolve, reject) => server.once("error", reject).listen(0, "127.0.0.1", resolve));
+  t.after(() => { server.closeAllConnections(); server.close(); });
+  const address = server.address();
+  assert.ok(address && typeof address !== "string");
+  const url = "https://127.0.0.1:" + address.port + "/org/repo.git";
+  await assert.rejects(repo.push(url, "main", head), err => {
+    assert.ok(err instanceof Error && "kind" in err);
+    assert.equal(err.kind, "forbidden");
+    assert.match(err.message, /push, exit \d+/);
+    assert.doesNotMatch(String(err) + JSON.stringify(err), /127\.0|invented|reader|private-server-text/);
+    return true;
+  });
+  assert.equal(authenticated, 1);
+  await assert.rejects(stat(marker), { code: "ENOENT" });
 });

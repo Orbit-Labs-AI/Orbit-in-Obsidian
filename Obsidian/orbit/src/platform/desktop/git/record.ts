@@ -27,7 +27,9 @@ export function refName(value: string) {
 function remoteUrl(remote: string) {
   if (/[\x00-\x1f\x7f]/.test(remote)) throw new GitError("invalid-input");
   if (isAbsolute(remote)) return remote;
-  if (!/^(?:https:\/\/|ssh:\/\/(?:git@)?)[\w.-]+(?::\d+)?\/[\w./-]+$/.test(remote)) throw new GitError("invalid-input");
+  if (!/^(?:(?:https:\/\/|ssh:\/\/(?:[\w.][\w.-]*@)?)[\w.][\w.-]*(?::\d+)?\/|[\w.][\w.-]*@[\w.][\w.-]*:)(?:[\w./-]|%20)+$/.test(remote)) {
+    throw new GitError("invalid-input");
+  }
   return remote;
 }
 
@@ -163,7 +165,7 @@ export class Recorder {
   async #transfer(remote: string, args: string[], { signal, progress }: Transfer) {
     const url = remoteUrl(remote);
     const env = { ...await this.isolated(signal), GIT_CONFIG_COUNT: "1", GIT_CONFIG_KEY_0: "remote.orbit.url", GIT_CONFIG_VALUE_0: url };
-    return this.#git.text(args, { signal, progress, env, timeout: 900_000, idleTimeout: 120_000 });
+    return this.#git.text(args, { signal, progress, env, network: !isAbsolute(url), timeout: 900_000, idleTimeout: 120_000 });
   }
 
   async fetch(remote: string, branch: string, options: Transfer = {}) {

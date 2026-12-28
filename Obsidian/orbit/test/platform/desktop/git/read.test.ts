@@ -127,7 +127,7 @@ test("an old timestamp and equal size cannot conceal changed bytes, even when gi
   await save("the folder is back\n");
   const status = await git("status", "--porcelain");
   t.diagnostic("status saw the edit: " + Boolean(status));
-  const repo = await openGit(root);
+  const repo = await openGit(root, undefined, { deviceDir: home });
   t.after(() => repo.dispose());
   const changed = await repo.changed(oid, [
     { path, bytes: await readFile(file) }, { path: "deleted", bytes: null }, { path: "new", bytes: Buffer.alloc(0) },
