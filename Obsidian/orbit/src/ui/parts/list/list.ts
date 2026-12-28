@@ -4,7 +4,7 @@ import { drawCell, entryProps, isNothing, type Entries, type Row } from "../../e
 import { named } from "../../named.ts";
 import { needing } from "../../needs.ts";
 import { standing, type Line } from "../../outline.ts";
-import { rowset } from "../../rowset.ts";
+import { rowset, type RowStay } from "../../rowset.ts";
 import { s } from "../../schema.ts";
 import { steady } from "../../steady.ts";
 import { stem, stemming, stems } from "../../stem.ts";
@@ -88,7 +88,8 @@ export const List = component({
   const { life, ground, host } = ui;
   const root = createRef<HTMLElement>(), top = createRef<HTMLElement>(), em = state(TEXT_PX), room = state(0);
   const slim = derived(() => room.value < SLIM);
-  const set = rowset(ui, { guess: derived(() => Math.round(em.value * (slim.value ? 4 : 2.25))), lid: () => (top.current?.offsetHeight ?? 0) + PATH_PX, parts: ".orbit-stem-fold" }), { rows, steps } = set;
+  const stay = (ui.props.peek() as { readonly stay?: RowStay }).stay;
+  const set = rowset(ui, { guess: derived(() => Math.round(em.value * (slim.value ? 4 : 2.25))), lid: () => (top.current?.offsetHeight ?? 0) + PATH_PX, parts: ".orbit-stem-fold", ...stay ? { stay } : {} }), { rows, steps } = set;
   const { widthOf, measure } = needing(ui, root, em, () => ui.props.peek().facts);
   const how = steady<How>(() => {
     const { name, title, sign, after, more, belongs, facts, unread, actions, chosen } = ui.props.value;

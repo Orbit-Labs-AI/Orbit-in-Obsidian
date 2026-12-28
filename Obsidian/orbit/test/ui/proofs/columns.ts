@@ -224,4 +224,150 @@ export const columns: readonly Proof[] = [
     assert.deepEqual(await screen.run(log), ["a1 to b"]);
     await other.run(() => { document.querySelector("#board")!.remove(); });
   } },
+  { name: "a move re-checks the row and target by ID at drop time, survives deletion, and announces only what succeeded", async run({ screen }) {
+    await screen.run(() => {
+      type Item = { readonly id: string; readonly title: string; readonly lane: string; readonly locked?: boolean };
+      const list = orbit.state<readonly Item[]>([{ id: "1", title: "First", lane: "a" }, { id: "2", title: "Second", lane: "b" }]);
+      const cols = orbit.state([{ id: "a", name: ["甲", "A"] as const }, { id: "b", name: ["乙", "B"] as const }]);
+      const log: string[] = [];
+      let mode: "ok" | "throw" | "reject" = "ok";
+      orbit.stand("board", () => orbit.columns<Item>({
+        label: ["看板", "Board"], place: "fresh", empty: ["空", "Empty"], rows: list.value, lanes: cols.value,
+        id: r => r.id, name: r => r.title, facts: [], lane: r => r.lane,
+        means: (r, to) => r.locked ? { refused: ["已锁定", "Locked"] as const } : [`移到${to}`, `Move to ${to}`] as const,
+        onMove: (r, to) => {
+          log.push(`${r.id}:${r.title}:${to}`);
+          if (mode === "throw") throw new Error("blocked");
+          if (mode === "reject") return Promise.reject(new Error("async blocked"));
+        },
+      }), "height:420px;width:720px;overflow:auto");
+      Object.assign(window, { held: { rows: list, cols, log, setMode: (next: typeof mode) => { mode = next; } } });
+    });
+    await screen.rest(80);
+    await screen.run(() => document.querySelector<HTMLElement>('[data-id="1"]')!.focus());
+    await screen.key(" "); await screen.key("ArrowRight");
+    await screen.run(() => { held.rows.value = [{ id: "1", title: "Now locked", lane: "a", locked: true } as unknown as Row, held.rows.peek()[1]!]; });
+    await screen.rest(50);
+    await screen.key("Enter");
+    await screen.rest(40);
+    assert.deepEqual([await screen.run(log), await screen.run(said)], [[], "已锁定"]);
+
+    await screen.run(() => { held.rows.value = [{ id: "1", title: "First", lane: "a" } as unknown as Row, { id: "2", title: "Second", lane: "b" } as unknown as Row]; (held as unknown as { setMode(m: string): void }).setMode("throw"); });
+    await screen.rest(50);
+    await screen.run(() => document.querySelector<HTMLElement>('[data-id="1"]')!.focus());
+    await screen.key(" "); await screen.key("ArrowRight"); await screen.key("Enter");
+    await screen.rest(40);
+    assert.deepEqual([await screen.run(said), await screen.run(() => orbit.errors.splice(0).length)], ["没有移动", 1]);
+
+    await screen.run(() => { (held as unknown as { setMode(m: string): void }).setMode("reject"); });
+    await screen.run(() => document.querySelector<HTMLElement>('[data-id="1"]')!.focus());
+    await screen.key(" "); await screen.key("ArrowRight"); await screen.key("Enter");
+    await screen.rest(60);
+    assert.deepEqual([await screen.run(said), await screen.run(() => orbit.errors.splice(0).length)], ["没有移动", 1]);
+
+    await screen.run(() => { (held as unknown as { setMode(m: string): void }).setMode("ok"); held.log.length = 0; });
+    await screen.run(() => document.querySelector<HTMLElement>('[data-id="1"]')!.focus());
+    await screen.key(" "); await screen.key("ArrowRight");
+    await screen.run(() => { held.rows.value = []; (held as unknown as { cols: { value: readonly unknown[] } }).cols.value = []; });
+    await screen.rest(50);
+    await screen.key("ArrowRight"); await screen.key("Enter");
+    await screen.rest(40);
+    assert.deepEqual([await screen.run(log), await screen.run(said), await screen.run(() => orbit.errors.slice())], [[], "没有移动", []]);
+  } },
+  { name: "an explicit empty-ID lane still includes rows whose lane is unknown so total counts match rows", async run({ screen }) {
+    await screen.run(() => {
+      const items = [{ id: "1", lane: "a" }, { id: "2", lane: "b" }, { id: "3", lane: "lost" }];
+      orbit.stand("board", () => orbit.columns({
+        label: ["看板", "Board"], place: "orphans", empty: ["空", "Empty"], rows: items,
+        id: r => r.id, name: r => r.id, facts: [], lane: r => r.lane,
+        lanes: [{ id: "a", name: ["甲", "A"] }, { id: "b", name: ["乙", "B"] }, { id: "", name: ["未分配", "Unassigned"] }],
+      }), "height:420px;width:820px;overflow:auto");
+    });
+    await screen.rest(60);
+    const counts = await screen.run(() => [...document.querySelectorAll(".orbit-columns-count")].map(el => Number(el.textContent)));
+    assert.deepEqual(counts, [1, 1, 1]);
+  } },
+  { name: "on a phone or with many lanes, tabs stay bounded in one row and keyboard focus stays clear of sticky tabs and foot", async run({ screen }) {
+    await screen.size(760, 640);
+    await screen.run(() => {
+      const keys = Array.from({ length: 14 }, (_, index) => `Project-${index}`);
+      orbit.stand("board", () => orbit.columns({
+        label: ["看板", "Board"], place: "many-lanes", empty: ["空", "Empty"],
+        rows: keys.map((lane, index) => ({ id: `p${index}`, lane })),
+        id: r => r.id, name: r => r.id, facts: [], lane: r => r.lane,
+        lanes: keys.map(id => ({ id, name: [id, id] as const })),
+      }), "height:520px;width:740px;overflow:auto");
+    });
+    await screen.rest(90);
+    const wideMany = await screen.run(() => {
+      const box = document.querySelector<HTMLElement>("#board")!, lane = box.querySelector<HTMLElement>(".orbit-columns-lane")!, tabs = box.querySelector<HTMLElement>(".orbit-columns-tabs")!;
+      return { spill: box.scrollWidth > box.clientWidth, laneWidth: lane.offsetWidth, tabsHeight: Math.round(tabs.getBoundingClientRect().height) };
+    });
+    assert.ok(!wideMany.spill && wideMany.laneWidth >= 700 && wideMany.tabsHeight <= 72, JSON.stringify(wideMany));
+
+    await screen.size(360, 640, true);
+    await screen.run(() => {
+      (orbit as unknown as { wear(theme: string, size: string): void }).wear("orbit-light", "20");
+      orbit.clear();
+      const items: readonly Row[] = [
+        { id: "p0", lane: "a" },
+        ...Array.from({ length: 5 }, (_, i) => ({ id: `c${i}`, lane: "a", of: "p0" })),
+        ...Array.from({ length: 54 }, (_, i) => ({ id: `t${i}`, lane: "a" })),
+      ];
+      const keys = Array.from({ length: 14 }, (_, i) => `Shorebird guide ${i}`);
+      orbit.stand("board", () => orbit.columns({
+        label: ["看板", "Board"], place: "phone-focus", empty: ["空", "Empty"], rows: items,
+        id: r => r.id, name: r => `Order proofs ${r.id}`, parent: r => r.of ?? null, facts: [], lane: r => r.lane,
+        lanes: [{ id: "a", name: ["甲", "Shorebird guide A"] }, ...keys.map(id => ({ id, name: [id, id] as const }))],
+      }), "height:550px;width:340px;overflow:auto");
+    });
+    await screen.rest(130);
+    const phoneTabs = await screen.run(() => Math.round(document.querySelector(".orbit-columns-tabs")!.getBoundingClientRect().height));
+    assert.ok(phoneTabs <= 72, `tabs height ${phoneTabs}`);
+    await screen.run(() => document.querySelector<HTMLElement>(".orbit-columns-entry")!.focus());
+    const occluded: string[] = [];
+    for (let step = 0; step < 20; step += 1) {
+      await screen.key("ArrowDown");
+      await screen.rest(25);
+      const bad = await screen.run(() => {
+        const el = document.activeElement as HTMLElement, r = el.getBoundingClientRect(), hit = document.elementFromPoint(r.left + 30, r.top + Math.min(20, r.height / 2));
+        return hit && el.contains(hit) ? null : `down ${el.dataset.id} hit ${hit?.className}`;
+      });
+      if (bad) occluded.push(bad);
+    }
+    for (let step = 0; step < 12; step += 1) {
+      await screen.key("ArrowUp");
+      await screen.rest(25);
+      const bad = await screen.run(() => {
+        const el = document.activeElement as HTMLElement, r = el.getBoundingClientRect(), hit = document.elementFromPoint(r.left + 30, r.top + Math.min(20, r.height / 2));
+        return hit && el.contains(hit) ? null : `up ${el.dataset.id} hit ${hit?.className}`;
+      });
+      if (bad) occluded.push(bad);
+    }
+    await screen.run(() => {
+      orbit.clear();
+      type Item = { readonly id: string; readonly title: string; readonly lane: string; readonly locked?: boolean };
+      const list = orbit.state<readonly Item[]>([{ id: "1", title: "First", lane: "a" }, { id: "2", title: "Second", lane: "b" }]);
+      const log: string[] = [];
+      orbit.stand("board", () => orbit.columns<Item>({
+        label: ["看板", "Board"], place: "touch-lock", empty: ["空", "Empty"], rows: list.value,
+        id: r => r.id, name: r => r.title, facts: [], lane: r => r.lane,
+        lanes: [{ id: "a", name: ["甲", "A"] }, { id: "b", name: ["乙", "B"] }],
+        means: (r, to) => r.locked ? { refused: ["已锁定", "Locked"] as const } : [`移到${to}`, `Move to ${to}`] as const,
+        onMove: (r, to) => { log.push(`${r.id}:${to}`); },
+      }), "height:550px;width:340px;overflow:auto");
+      Object.assign(window, { held: { rows: list, log } });
+    });
+    await screen.rest(90);
+    const start = await screen.run(middle, '[data-id="1"] .orbit-columns-name'), tabB = await screen.run(middle, '.orbit-columns-tab[data-lane="b"]');
+    await screen.touch("touchStart", start); await screen.rest(450);
+    await screen.touch("touchMove", tabB); await screen.rest(50);
+    await screen.run(() => { held.rows.value = [{ id: "1", title: "Now locked", lane: "a", locked: true } as unknown as Row, held.rows.peek()[1]!]; });
+    await screen.rest(50);
+    await screen.touch("touchEnd"); await screen.rest(70);
+    const touchRes = await screen.run(() => [held.log, document.querySelector(".orbit-columns-said")!.textContent]);
+    await screen.run(() => { (orbit as unknown as { wear(theme: string, size: string): void }).wear("default-light", "16"); });
+    assert.deepEqual(occluded, []);
+    assert.deepEqual(touchRes, [[], "已锁定"]);
+  } },
 ];

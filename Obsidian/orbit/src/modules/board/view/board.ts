@@ -165,6 +165,11 @@ export class Board {
     return may
   }
 
+  from(key: string, event: Event): From {
+    const { ground, screen: { el }, life } = this.surface
+    return { at: el.querySelector(`[data-id="${ground.win.peek().CSS.escape(key)}"]`) ?? el, ground, life, event }
+  }
+
   open(item: Item) {
     const keys = this.shown.peek()?.rows.flatMap(row => row.kind === "item" && !row.context ? [row.item.key] : []) ?? []
     return this.stay.call(openItem, { item: item.key, among: amongOf(keys, item.key) })

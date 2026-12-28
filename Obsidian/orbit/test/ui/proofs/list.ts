@@ -119,7 +119,8 @@ export const list: readonly Proof[] = [
     await screen.rest(60);
     const now = await screen.run((id: string) => Math.round(document.querySelector(`[data-id="${id}"]`)!.getBoundingClientRect().top), id);
     assert.ok(Math.abs(now - y) <= 1, `${id} moved from ${y} to ${now}`);
-    assert.equal(await screen.run(() => document.querySelector(".orbit-whereabouts-news")!.textContent), "上面有 7 条新的");
+    const newsCheck = await screen.run(() => { const button = document.querySelector(".orbit-whereabouts-news")!; return { text: button.textContent, hidden: button.closest('[aria-hidden="true"]') !== null, tag: button.tagName, status: document.querySelector('.orbit-list-path [role="status"]')?.textContent }; });
+    assert.deepEqual(newsCheck, { text: "上面有 7 条新的", hidden: false, tag: "BUTTON", status: "上面有 7 条新的" });
     await screen.click(await screen.run(() => { const box = document.querySelector(".orbit-whereabouts-news")!.getBoundingClientRect(); return { x: box.left + box.width / 2, y: box.top + box.height / 2 }; }));
     await screen.rest(60);
     assert.deepEqual([await screen.run(visible, "new0"), await screen.run(() => document.querySelector(".orbit-whereabouts-news"))], [true, null]);
@@ -226,6 +227,11 @@ export const list: readonly Proof[] = [
     await screen.key("Escape");
     await screen.rest(300);
     assert.equal(await screen.run(() => document.activeElement!.closest<HTMLElement>("[data-id]")?.dataset.id), "r2");
+    await screen.click(await screen.at('[data-id="r1"] .orbit-list-actions .orbit-icon'));
+    await screen.rest(30);
+    await screen.run(() => { held.rows.value = held.rows.peek().filter(row => row.id !== "r1"); });
+    await screen.rest(50);
+    assert.equal(await screen.run(() => document.querySelector(".orbit-layer[data-kind=popover]")), null, "deleting a row closes its open actions menu");
   } },
   { name: "the hard workspace loses no task and no fact, and never runs sideways, from 1440 px down to a sidebar", async run({ screen }) {
     await screen.size(1500, 900);

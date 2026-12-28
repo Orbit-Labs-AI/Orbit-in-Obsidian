@@ -4,7 +4,7 @@ import { act } from "../../../contracts/detail.ts"
 import { asWritten, Button, component, DateField, EditableWord, fill, h, ItemLink, menu, PickerList, PlainField, popover, s, Segmented, sentence, state, StateMark, Toolbar, type Child, type From, type Opens, type PickerOption, type ToolbarAction, type Words } from "../../../ui/index.ts"
 import { taskKind } from "../../../contracts/board.ts"
 import type { Item } from "../tasks.ts"
-import { pair, type Board } from "./board.ts"
+import { pair, type Board, type Row } from "./board.ts"
 
 const words = {
   state: ["改变状态", "Change the state"], due: ["设置截止日期", "Set the due date"], priority: ["设置优先级", "Set the priority"], project: ["移到项目", "Move to a project"], who: ["交给谁做", "Give it to somebody"], agent: ["交给 Agent", "Give it to an agent"],
@@ -89,17 +89,18 @@ export const priorityWord = (board: Board, item: Item): Child => {
 }
 export const mark = (item: Item) => h(StateMark, { state: item.row.status, words: "none" })
 
-export function actionsOf(board: Board, item: Item): readonly ToolbarAction[] {
-  const { row } = item, seen = () => [row.$.revision], put = (by: typeof archiveTask | typeof restoreTask) => (from: From) => board.act(item, revision => act(by, { tasks: [item.key] }, [revision(item.key) ?? seen()[0]!]), from.event, board.isNow(item))
+export function actionsOf(board: Board, { key, item }: Row): readonly ToolbarAction[] {
+  const put = (by: typeof archiveTask | typeof restoreTask) => (from: From) => board.act(item, revision => act(by, { tasks: [item.key] }, [revision(item.key)]), from.event, board.isNow(item))
+  const at = (opens: Opens) => ({ event }: From) => opens(board.from(key, event))
   const change: ToolbarAction[] = [
-    { id: "due", icon: "calendar", label: words.due, onPress: due(board, item) }, { id: "priority", icon: "flag", label: words.priority, onPress: priority(board, item) },
-    ...board.people ? [{ id: "who", icon: "user", label: board.alone ? words.agent : words.who, onPress: who(board, item) }] : [],
-    ...board.projects.peek().length ? [{ id: "project", icon: "folder", label: words.project, onPress: project(board, item) }] : [],
+    { id: "due", icon: "calendar", label: words.due, onPress: at(due(board, item)) }, { id: "priority", icon: "flag", label: words.priority, onPress: at(priority(board, item)) },
+    ...board.people ? [{ id: "who", icon: "user", label: board.alone ? words.agent : words.who, onPress: at(who(board, item)) }] : [],
+    ...board.projects.peek().length ? [{ id: "project", icon: "folder", label: words.project, onPress: at(project(board, item)) }] : [],
   ]
   return [
     { id: "open", icon: "external-link", label: words.open, onPress: () => board.open(item) },
     ...item.status === "archived" ? [{ id: "unarchive", icon: "archive-restore", label: words.unarchive, onPress: put(restoreTask) }] : [
-      { id: "state", icon: "circle-dot", label: words.state, onPress: steps(board, item) }, ...board.mayEdit(item) ? change : [], { id: "archive", icon: "archive", label: words.archive, onPress: put(archiveTask) },
+      { id: "state", icon: "circle-dot", label: words.state, onPress: at(steps(board, item)) }, ...board.mayEdit(item) ? change : [], { id: "archive", icon: "archive", label: words.archive, onPress: put(archiveTask) },
     ],
   ]
 }

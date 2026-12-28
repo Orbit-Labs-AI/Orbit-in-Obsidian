@@ -28,3 +28,12 @@ test("what a person has set is never touched: the title keeps the width that he 
   assert.deepEqual(shares(fixed, 50, { fixed: true, title: 18 }), { title: 18, facts: [13, 5, 8, 10] });
   assert.equal(shares(fixed, 90, { fixed: true, title: 18 }).title, 54);
 });
+
+test("a title made wide in a wider place is capped when room shrinks so facts stay readable, and comes back when widened", () => {
+  const eight = Array.from({ length: 8 }, () => ({ need: 11.25, least: 11.25 }));
+  const narrow = shares(eight, 46, { fixed: true, title: 63.5 });
+  assert.ok(narrow.title <= 46 - 16 && narrow.title >= 16, `46 em: title ${narrow.title}`);
+  assert.equal(shares(eight, 70, { fixed: true, title: 50 }).title, 50);
+  const single = shares([{ need: 5, least: 5 }], 46, { fixed: true, title: 60 });
+  assert.equal(single.title, 41);
+});

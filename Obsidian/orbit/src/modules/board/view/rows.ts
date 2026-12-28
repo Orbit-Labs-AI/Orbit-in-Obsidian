@@ -56,7 +56,7 @@ export class Rows {
   sign = (row: Row) => mark(row.item)
   done = (row: Row) => row.item.status === "done" || row.item.status === "canceled"
   open = (row: Row) => this.board.open(row.item)
-  actions = (row: Row) => actionsOf(this.board, row.item)
+  actions = (row: Row) => actionsOf(this.board, row)
   group = (row: Row) => String(row.group ?? "")
 
   #place(item: Item, project: Item["project"]): Child {

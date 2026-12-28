@@ -67,6 +67,24 @@ test("ten thousand rows are laid out in the time of a few frames", () => {
   assert.ok(best < 120, `${best.toFixed(1)} ms`);
 });
 
+test("random rows with cycles, duplicates, missing parents and explicit empty-ID groups lose no row", () => {
+  let seed = 0x13579bdf;
+  const next = (max: number) => { seed = (seed * 1664525 + 1013904223) >>> 0; return seed % max; };
+  const pool = ["", "a", "b", "c", "lost"];
+  for (let round = 0; round < 500; round += 1) {
+    const declared: Group[] = Array.from({ length: next(6) }, () => { const id = pool[next(pool.length)]!; return { id, name: [id || "无", id || "None"] }; });
+    const rowCount = next(35), rows: Row[] = Array.from({ length: rowCount }, (_, i) => ({
+      id: next(6) === 0 && i > 0 ? `r${next(i)}` : `r${i}`,
+      project: pool[next(pool.length)]!,
+      ...next(3) === 0 ? { parent: next(4) === 0 ? "missing" : `r${next(Math.max(1, rowCount))}` } : {},
+      ...next(4) === 0 ? { done: true as const } : {},
+    }));
+    const lines = outline(shape(rows, { group: row => row.project ?? null, groups: declared, done: row => row.done === true }), open);
+    const total = lines.filter(line => line.kind === "group").reduce((sum, line) => sum + line.count, 0);
+    assert.equal(total, rows.length, `round ${round}: headings counted ${total} of ${rows.length}`);
+  }
+});
+
 test("the last facts keep their column longest, and the name keeps what it needs", () => {
   const widths = [180, 96, 128, 112];
   assert.deepEqual([1200, 800, 700, 560, 480, 400].map(room => standing(widths, room, 330, 16)), [4, 3, 2, 1, 1, 0]);

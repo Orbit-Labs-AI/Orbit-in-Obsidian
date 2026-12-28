@@ -36,12 +36,8 @@ const Shown = component({
 }, ui => {
   const { board, rows } = ui.props.peek()
   const today = derived(() => rows.today()), items = derived(() => rows.items())
-  const ask = (row: Row, event: Event) => {
-    const { ground, screen, life } = board.surface, { el } = screen
-    steps(board, row.item, "done")({ at: el.querySelector(`[data-id="${ground.win.peek().CSS.escape(row.key)}"]`) ?? el, ground, life, event })
-  }
   const means = (row: Row, lane: string) => board.means(row.item, lane as Status, refusals)
-  const move = (row: Row, lane: string, event: Event) => { const going = board.move(row.item, lane as Status, event); return going === "ask" ? ask(row, event) : going }
+  const move = (row: Row, lane: string, event: Event) => { const going = board.move(row.item, lane as Status, event); return going === "ask" ? steps(board, row.item, "done")(board.from(row.key, event)) : going }
   const nothing = (): Child => board.tasks.value!.items.length === 0 ? h(First, { board })
     : board.layout.value === "today" ? h(EmptyState, { reason: words.nothing, primary: { label: words.open, onPress: () => board.show("list") } })
     : h(EmptyState, { reason: words.fits, kind: "filtered", primary: { label: words.clear, onPress: () => board.clear() } })
