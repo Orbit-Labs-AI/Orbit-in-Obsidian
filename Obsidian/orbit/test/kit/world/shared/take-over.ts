@@ -1,6 +1,6 @@
 import type { Caller } from "../../../../src/kernel/index.ts";
 import { takeOverTasks } from "../contracts/tasks.ts";
-import { readOldPage } from "../modules/tasks/old.ts";
+import { readOldPage } from "./old.ts";
 
 export async function takeOver(caller: Caller, page: string) {
   const { tasks, unread } = readOldPage(page);

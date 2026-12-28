@@ -1,11 +1,11 @@
-import { byPerson, collection, contract, fact, flag, gift, key, long, maybe, operation, point, shape, text, type Type } from "../../../../src/kernel/index.ts";
+import { named, collection, contract, fact, flag, gift, key, long, maybe, operation, point, shape, text, type Type } from "../../../../src/kernel/index.ts";
 import { completed, createTask, tasks } from "./tasks.ts";
 
 const ref = text(200);
 const words = text(20_000);
 
 export const comments = collection({ id: "comments", feature: "comment.records", key: { id: key("comment") as Type<string> }, fields: {
-  on: ref, text: words, answers: maybe(ref), quote: maybe(text(2000)), solved: maybe(flag()), task: maybe(ref), mood: byPerson(text(16)), page: long(200_000),
+  on: ref, text: words, answers: maybe(ref), quote: maybe(text(2000)), solved: maybe(flag()), task: maybe(ref), mood: named(text(16), 10000), page: long(200_000),
 } });
 export const posted = fact(comments, change => change.made);
 

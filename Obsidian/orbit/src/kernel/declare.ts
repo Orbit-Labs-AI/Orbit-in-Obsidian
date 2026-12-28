@@ -51,12 +51,12 @@ interface Base<I, O, P> {
   readonly replaces?: readonly string[];
   readonly example?: { readonly input: I; readonly output?: O };
 }
-type Says<I> = (input: I, language: keyof Words, nameOf: (key: string) => string) => string;
-interface Action<I> { readonly says: Says<I>; readonly inNotes?: true }
+type ActionSays<I> = (input: I, language: keyof Words, nameOf: (key: string) => string) => string;
+interface Action<I> { readonly says: ActionSays<I>; readonly inNotes?: true }
 export type ReadSpec<I, O, P> = Base<I, O, P> & { readonly does: "read"; readonly properties?: never };
 export type WriteSpec<I, O, P> = Base<I, O, P> & Action<I> & { readonly does: "write"; readonly writes: readonly Writes[]; readonly silent?: never; readonly properties?: never };
 export type SilentWriteSpec<I, O, P> = Base<I, O, P> & {
-  readonly does: "write"; readonly silent?: true; readonly writes: readonly [Writes<"device">, ...Writes<"device">[]]; readonly says?: Says<I>; readonly inNotes?: never; readonly properties?: never;
+  readonly does: "write"; readonly silent?: true; readonly writes: readonly [Writes<"device">, ...Writes<"device">[]]; readonly says?: ActionSays<I>; readonly inNotes?: never; readonly properties?: never;
 };
 export type ReachSpec<I, O, P> = Base<I, O, P> & Action<I> & { readonly does: "reach"; readonly properties?: readonly AnyProperty[]; readonly resumes?: true };
 export type Spec<I, O, P> = ReadSpec<I, O, P> | WriteSpec<I, O, P> | SilentWriteSpec<I, O, P> | ReachSpec<I, O, P>;
@@ -106,6 +106,7 @@ export type Happened<C = any> = Changed<C> & Omit<Stamp, "act"> & {
   readonly act: Act; readonly record: KeyOf<C>; readonly operation: string; readonly via: string;
   readonly here: boolean; readonly undoes?: ActId; readonly key: string;
   was(path: string): Promise<unknown>;
+  asOf(): Promise<Rec<C> | undefined>;
   now(): Rec<C> | undefined;
 };
 export type Follow<C extends AnyCollection = AnyCollection> = { readonly past?: true; readonly feature?: Feature } & (
@@ -155,7 +156,17 @@ export type Fence = (text: string, screen: Screen, stay: Stay) => void | Promise
 interface Surface extends Meta { readonly name: Words; readonly icon: string; readonly when?: When; readonly replaces?: readonly string[] }
 export interface ViewData extends Surface { readonly place: "main" | "side"; readonly input?: Type<unknown>; readonly type?: string }
 export interface DialogData extends Surface { readonly size: "small" | "medium" | "large"; readonly input?: Type<unknown>; readonly main?: AnyOperation }
-export interface PageData extends Surface { readonly order?: number }
+export interface PageData extends Surface { readonly at?: string; readonly order?: number; readonly first?: number }
+export type Press = { readonly input?: Json; readonly name?: Words; readonly icon?: string } & ({ readonly by: AnyOperation } | { readonly opens: Given });
+export type LineWord =
+  | { readonly words: Words; readonly act?: Press }
+  | { readonly now: string; readonly name: Words; readonly choose: readonly { readonly id: string; readonly words: Words; readonly caption: Words; readonly act: Press }[] };
+export type Line =
+  | { readonly kind: "says"; readonly id: string; readonly says: Words; readonly places: Readonly<Record<string, LineWord>> }
+  | { readonly kind: "item"; readonly id: string; readonly icon?: string; readonly name: Words; readonly beside?: Words; readonly waits?: true; readonly opens?: Press; readonly acts?: readonly Press[] }
+  | { readonly kind: "todo"; readonly id: string; readonly says: Words; readonly act?: Press }
+  | { readonly kind: "act"; readonly id: string; readonly act: Press };
+export type Lines = (stay: Stay, show: (lines: readonly Line[]) => void) => (() => void) | void;
 export interface StatusData extends Surface { readonly opens?: Given }
 export interface FenceData extends Surface { readonly fence: string }
 export interface Way {
@@ -166,7 +177,7 @@ export interface Way {
 const surface = <Data, Code = Draw, const K extends string = string>(id: string, gives: K) => point<Data, Code, K>({ id, feature: `ui.${id}`, gives });
 export const views = surface<ViewData, Draw, "view">("views", "view");
 export const dialogs = surface<DialogData, Draw, "dialog">("dialogs", "dialog");
-export const settingsParts = surface<PageData, Draw, "settings">("settings", "settings");
+export const settingsParts = surface<PageData, Lines, "settings">("settings", "settings");
 export const statusItems = surface<StatusData, (stay: Stay, show: (state: { readonly words: string; readonly tone?: "quiet" | "attention" }) => void) => void, "status">("status", "status");
 export const fences = surface<FenceData, Fence, "fence">("fences", "fence");
 export const ways = point<Way, never, Way["kind"]>({ id: "ways", feature: "ui.ways" });
@@ -214,12 +225,19 @@ export interface Pages {
 export const pages = service<Pages>("host.pages", { en: "Notes cannot be read or written here.", zh: "当前无法读写笔记。" }, ["docmodel"]) as Service<Pages> & { readonly only: readonly ["docmodel"] };
 
 interface Option<T = any> { readonly words: Words; readonly type: Type<T>; readonly normal: T; readonly feature?: Feature }
+export type Says<T> =
+  0 extends 1 & T ? Readonly<Record<string, Words | undefined>>
+  : [T] extends [boolean] ? { readonly on: Words; readonly off: Words }
+  : [T] extends [string] ? (string extends T ? { readonly some: Words; readonly none?: Words } : { readonly [Option in T]: Words })
+  : [T] extends [number] ? { readonly some: Words; readonly none?: Words }
+  : { readonly none: Words; readonly one: Words; readonly some: Words };
 export interface Setting<T = any> extends Meta {
+  readonly at?: `${string}/${string}`; readonly order?: number; readonly says?: Says<T>; readonly short?: Words; readonly first?: number;
   readonly kind: "setting"; readonly name: Words; readonly what: Words; readonly type: Type<T>; readonly normal: T;
   readonly for: "team" | "person" | "device"; readonly level: "main" | "advanced"; readonly words?: readonly Words[];
   readonly when?: When; readonly restarts?: true; readonly replaces?: readonly { readonly key: string; readonly read?: (old: Json) => T | undefined }[];
 }
-export const setting = <T>(spec: Omit<Setting<T>, "kind" | "normal"> & { normal: NoInfer<T> }): Setting<T> => ({ ...spec, kind: "setting" });
+export const setting = <T, const M extends Meta = Meta>(spec: Omit<Setting<T>, "kind" | "normal" | "type"> & { type: Type<T>; normal: NoInfer<T> } & M): Setting<T> & M => ({ ...spec, kind: "setting" });
 export function options(of: Contract): [string, Option | Setting][] {
   const values = of.settings ?? {};
   return Array.isArray(values) ? values.map(one => [one.id, one]) : Object.entries(values);

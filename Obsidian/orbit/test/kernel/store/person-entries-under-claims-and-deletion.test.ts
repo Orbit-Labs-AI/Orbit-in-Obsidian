@@ -10,8 +10,8 @@ async function decide(d: Device, of: ReturnType<typeof collection>, fn: (tx: Tx)
   const by = { person: d.person };
   const tx = new Tx(d.store, by, d.clock.now(), undefined, () => "fixedid000000001", c => c === of, () => assert.fail("no nested decision"));
   fn(tx);
-  const { act, saved } = d.store.commit({ by, via: "window", op: "work.decide", do: tx.end() });
-  await saved;
+  const act = await d.store.commit({ by, via: "window", op: "work.decide", do: await tx.end() });
+
   return act;
 }
 

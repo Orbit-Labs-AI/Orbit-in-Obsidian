@@ -48,6 +48,7 @@ export async function open(seed: number, setup: Setup = {}, preload = true) {
   const { person = "ann", disk = new Disk(), local = new Disk(), clock = new Time(), hooks = [] } = setup;
   const pick = random(seed), extra = hooks.map((h, i) => probe(h, "probe" + i));
   const pages: Notes = {
+    review: async () => false,
     read: async path => disk.data.has(path) ? disk.read(path) : undefined,
     replace: async (path, seen, text) => {
       if (disk.data.get(path) !== seen) return false;

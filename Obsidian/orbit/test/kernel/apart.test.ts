@@ -21,8 +21,16 @@ async function life(seed: number, kind: Kind): Promise<{ acts: number; rivals: n
     for (const id of ["tasks", "comments"]) await world.finish(device.orbit.part(id).start());
   }
   const saw = new Map<string, Seen>(), ids: string[] = [], notes: string[] = [];
+  for (const { orbit: { store } } of devices) {
+    const commit = store.commit.bind(store);
+    store.commit = async (write, signal) => {
+      const known = Seen.from(store.known), act = await commit(write, signal);
+      saw.set(act.act, known);
+      return act;
+    };
+  }
   const act = async (device: Device): Promise<void> => {
-    const { me } = device.orbit, id = world.pick(ids.slice(-4)), note = world.pick(notes.slice(-3)), before = Seen.from(device.orbit.store.known);
+    const { me } = device.orbit, id = world.pick(ids.slice(-4)), note = world.pick(notes.slice(-3));
     const word = `w${world.below(1000)}`;
     const said = world.pick([
       () => me.call(createTask, { title: word }).then(done => { ids.push(done.out.id); return done; }),
@@ -42,7 +50,6 @@ async function life(seed: number, kind: Kind): Promise<{ acts: number; rivals: n
       if (!done.act) return;
       ok(!decided.has(done.act), "a decision is not published until its file is durable");
       ok(device.orbit.store.knows(done.act), "a confirmed act is visible");
-      saw.set(done.act, before);
     } catch (error) { if (!(error instanceof Refusal)) throw error; }
   };
   for (let turn = 0; turn < 50; turn++) {
@@ -61,8 +68,8 @@ async function life(seed: number, kind: Kind): Promise<{ acts: number; rivals: n
   for (const other of others) strictEqual(other, first, `${where}: the devices differ`);
   for (const device of devices) {
     deepStrictEqual(device.orbit.problems, [], where);
-    const { unread, missing, refused } = await world.finish(device.orbit.store.check());
-    deepStrictEqual([unread, missing, refused], [[], [], 0], where);
+    const { unread, missing } = await world.finish(device.orbit.store.check());
+    deepStrictEqual([unread, missing], [[], []], where);
   }
 
   const { store } = devices[0]!.orbit, acts = new Map<string, Act>();
@@ -71,7 +78,7 @@ async function life(seed: number, kind: Kind): Promise<{ acts: number; rivals: n
   let rivals = 0, revived = 0;
   for (const kept of [tasks, comments] as Collection<any>[]) {
     const left = new Map<string, Act[]>();
-    const writes = Map.groupBy([...acts.values()].flatMap(one => one.do.filter(change => change.in === kept.name).flatMap(change => Object.keys(change.set).filter(path => path !== "$gone").map(path => ({ act: one, at: `${change.id} ${path}`, id: change.id, path })))), write => write.at);
+    const writes = Map.groupBy([...acts.values()].flatMap(one => one.do.filter(change => change.in === kept.id).flatMap(change => Object.keys(change.set).filter(path => path !== "$gone").map(path => ({ act: one, at: `${change.id} ${path}`, id: change.id, path })))), write => write.at);
     for (const group of writes.values()) {
       const { id, path } = group[0]!, stand = group.filter(write => !group.some(other => saw.get(other.act.act)?.has(write.act.act)));
       left.set(id, [...left.get(id) ?? [], ...stand.map(write => write.act)]);
@@ -82,7 +89,7 @@ async function life(seed: number, kind: Kind): Promise<{ acts: number; rivals: n
     }
     for (const row of store.table(kept).rows.values()) {
       const deletions = [...acts.values()].filter(one => one.do.some(change => change.id === row.id && change.set["$gone"]));
-      const unseen = left.get(row.id)?.some(one => deletions.every(deletion => !saw.get(deletion.act)?.has(one.act))) ?? false;
+      const unseen = !deletions.some(deletion => left.get(row.id)?.every(one => saw.get(deletion.act)?.has(one.act)));
       if (deletions.length) { strictEqual(store.table(kept).get(row.id) !== undefined, unseen, `${where}: a deletion took an edit that it had not seen, or did not delete`); if (unseen) revived++; }
     }
   }
