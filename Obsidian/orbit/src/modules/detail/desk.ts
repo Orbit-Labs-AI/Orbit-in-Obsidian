@@ -6,7 +6,7 @@ import { onlyHere, Page, type Home, type Note, type Part, type Ports } from "./p
 import { along, fitting, sameDraft } from "./rules.ts";
 
 export type Shown = Page | Blank;
-export interface Stage { show(shown: Shown, how: "open" | "into" | "instead"): void; back(): void; close(): void }
+export interface Stage { leaves(shown: Shown): Promise<boolean>; show(shown: Shown, how: "open" | "into" | "instead"): void; back(): void; close(): void }
 export interface DeskPorts extends Omit<Ports, "tell"> {
   tell(note: Note & { readonly blank?: BlankKey }): void;
   say(shown: { readonly item: Key; readonly open: boolean }): void;
@@ -73,7 +73,7 @@ export class Desk {
 
   async go(step: 1 | -1): Promise<boolean> {
     const trail = this.trail.peek(), item = trail && along(trail, step), kind = item && this.#kinds.find(one => one.data.kind === item.split(":", 1)[0]);
-    if (!kind) return false;
+    if (!kind || this.top && !await this.stage.leaves(this.top)) return false;
     this.trail.value = { ...trail, anchor: item };
     await this.#show(kind, item, "instead", null);
     return true;

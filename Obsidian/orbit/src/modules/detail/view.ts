@@ -310,10 +310,12 @@ export class PageView extends View {
     const { page, screen } = this, { words: asked } = step;
     return h(Native, { key: `reason:${step.id}`, mount: (element: HTMLElement, life: Life) => {
       const label = screen.say(pair(asked!.name));
-      screen.writing(life).composer(element, {
+      const composer = screen.writing(life).composer(element, {
         shape: "short", label, hint: label, draft: this.draft(`step:${step.id}`), sendLabel: screen.say(pair(step.name)), ...(!asked!.needed && { sendEmpty: screen.say(pair(step.name)) }), onCancel: () => { page.drop(); },
         send: async typed => await page.confirm(typed, this.chosen.peek(), null) ? { done: true } : { failed: screen.say(pair(page.troubles.peek().get(step.id)?.says ?? { zh: words.gone[0], en: words.gone[1] })) },
-      }).field.focus();
+      });
+      life.own(page.writes({ settle: () => composer.settle(), get field() { return !composer.field.empty; } }));
+      composer.field.focus();
     } });
   }
 

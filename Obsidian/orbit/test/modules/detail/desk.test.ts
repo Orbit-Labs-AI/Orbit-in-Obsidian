@@ -25,6 +25,7 @@ async function begin(device: Device) {
   const { world } = device, orbit: Orbit = await device.open(), end = new AbortController();
   for (const name of ["project", "task", "detail"]) await world.finish(orbit.part(name).start());
   const told: Told[] = [], said: { item: Key; open: boolean }[] = [], shown: { how: string; what: Shown }[] = [], errors: unknown[] = [];
+  const stays = { now: false };
   let full = false;
   const during = (signal: AbortSignal): Stay => {
     const one = orbit.stay(orbit.me, signal), call = (of: { readonly id: string }, ...more: readonly unknown[]) => full && of.id === keepBlank.id ? Promise.reject(new Error("no room")) : (one.call as (...all: readonly unknown[]) => unknown)(of, ...more);
@@ -33,11 +34,11 @@ async function begin(device: Device) {
   const desk: Desk = new Desk({
     stay: during(end.signal), during: signal => during(AbortSignal.any([end.signal, signal])), pressed: event => event === "click" ? orbit.press() : undefined, tell: note => { told.push(note); }, report: error => { errors.push(error); },
     say: one => { said.push(one); }, wait: (ms, run) => world.later(ms, run), random: () => String(world.below(1e9)),
-  }, { show: (what, how) => { shown.push({ how, what }); }, close: () => { void desk.closed(desk.top!); }, back: () => { void desk.closed(desk.top!); } });
+  }, { leaves: async what => what.mayLeave = !what.writing || await what.keeps() || stays.now, show: (what, how) => { shown.push({ how, what }); }, close: () => { void desk.closed(desk.top!); }, back: () => { void desk.closed(desk.top!); } });
   const make = async (input: object) => (await world.finish(orbit.me.call(createTask, input as never))).out.tasks as TaskKey[];
   const change = (key: TaskKey, set: object) => world.finish(orbit.me.call(updateTask, { tasks: [key], set } as never));
   const open = async (item: Key, among?: readonly Key[]) => { await world.finish(desk.open({ item, ...(among && { among }) })); await world.run(); return desk.top as Page; };
-  return { world, device, orbit, me: orbit.me, desk, told, said, shown, errors, make, change, open, blank: () => desk.top as Blank, fill: (now: boolean) => { full = now; } };
+  return { world, device, orbit, stays, me: orbit.me, desk, told, said, shown, errors, make, change, open, blank: () => desk.top as Blank, fill: (now: boolean) => { full = now; } };
 }
 type Here = Awaited<ReturnType<typeof begin>>;
 const alone = () => begin(new Device(new World(5), modules, "ada"));
@@ -556,4 +557,24 @@ test("a page that one has emptied again is not kept", async () => {
   blank().change("title", "");
   await world.finish(desk.closed(blank()));
   deepStrictEqual([[...me.all(blanks)].length, told], [0, []]);
+});
+
+test("words that this device can't keep hold the page: Next stays there until one has said yes, and then nothing is told again", async () => {
+  const { world, desk, told, stays, make, open } = await alone(), [a] = await make({ title: "A" }), [b] = await make({ title: "B" }), page = await open(a!, [a!, b!]);
+  page.writes({ field: {}, settle: async () => "only here" });
+  deepStrictEqual([await world.finish(desk.go(1)), desk.top?.key, told], [false, a, []]);
+  stays.now = true;
+  deepStrictEqual([await world.finish(desk.go(1)), desk.top?.key, told], [true, b, []]);
+});
+
+test("an empty page knows whether its words are kept: it asks only while they aren't", async () => {
+  const { world, desk, blank, fill } = await alone();
+  await world.finish(desk.openNew("task.create", {}));
+  strictEqual(blank().writing, false);
+  blank().change("title", "A");
+  deepStrictEqual([blank().writing, await world.finish(blank().keeps()), blank().writing], [true, true, false]);
+  fill(true);
+  blank().change("title", "AB");
+  deepStrictEqual([await world.finish(blank().keeps()), blank().writing], [false, true]);
+  strictEqual(typeof await world.finish(desk.create(blank(), click)), "string");
 });

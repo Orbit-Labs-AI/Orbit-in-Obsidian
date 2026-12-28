@@ -1,6 +1,6 @@
 import type { FieldsService } from "../../contracts/editor.ts";
 import type { Draw, Screen as Surface, Stay } from "../../kernel/index.ts";
-import { asWritten, fill, menu, openDialog, toast, type Child, type DialogSpec, type Life, type Screens, type Words } from "../../ui/index.ts";
+import { asWritten, confirm, fill, menu, openDialog, toast, type Child, type DialogSpec, type Life, type Screens, type Words } from "../../ui/index.ts";
 import { Blank } from "./blank.ts";
 import type { Desk, DeskPorts, Shown, Stage } from "./desk.ts";
 import type { Saved } from "./page.ts";
@@ -8,7 +8,8 @@ import { commandOf } from "./rules.ts";
 import { BlankView, pair, PageView, sentOf, type DetailForm } from "./view.ts";
 
 type Told = Parameters<DeskPorts["tell"]>[0];
-const words = { said: ["“{title}”：{says}", "{title}: {says}"], untitled: ["没有标题的条目", "An item without a title"], undo: ["撤销", "Undo"], open: ["打开", "Open"], goOn: ["接着写", "Go on with it"] } satisfies Record<string, Words>;
+const words = { said: ["“{title}”：{says}", "{title}: {says}"], untitled: ["没有标题的条目", "An item without a title"], undo: ["撤销", "Undo"], open: ["打开", "Open"], goOn: ["接着写", "Go on with it"],
+  full: ["这台设备存不下刚写的内容", "This device has no room for what you just wrote"], fullSays: ["关闭后，它只保留到 Obsidian 退出为止。可以先不关闭，把它复制到别处。", "If you close this, it is kept only until Obsidian quits. You can stay and copy it to another place first."], leave: ["仍然关闭", "Close anyway"] } satisfies Record<string, Words>;
 const TEXT = "input, textarea, [contenteditable='true'], .cm-content";
 
 export class Screen implements Stage {
@@ -17,6 +18,7 @@ export class Screen implements Stage {
   desk!: Desk;
   #form: DetailForm | null = null;
   readonly #pages = new WeakMap<Shown, PageView>();
+  readonly #leaving = new Map<Shown, Promise<boolean>>();
 
   constructor(ui: Screens, writing: FieldsService) { this.ui = ui; this.writing = writing; }
 
@@ -28,6 +30,27 @@ export class Screen implements Stage {
     if (how === "open" || !form?.layer.open) openDialog(this.ui.here, this.ui.host.life, spec);
     else if (how === "into") form.go(spec);
     else form.instead(spec);
+  }
+  async leaves(shown: Shown): Promise<boolean> {
+    if (shown.mayLeave || !shown.writing) return true;
+    let leaving = this.#leaving.get(shown);
+    if (!leaving) {
+      leaving = shown.keeps().then(kept => kept || this.#ask()).finally(() => { this.#leaving.delete(shown); });
+      this.#leaving.set(shown, leaving);
+    }
+    return shown.mayLeave = await leaving;
+  }
+  #ask(): Promise<boolean> {
+    const { layer } = this.#form!, { promise, resolve } = Promise.withResolvers<boolean>();
+    if (!layer.open) return Promise.resolve(true);
+    const asked = confirm({ title: words.full, says: words.fullSays, act: { label: words.leave, onPress: () => { resolve(true); } } })({ at: layer.element, ground: this.ui.here, life: layer.life, event: new Event("close") });
+    if (asked) asked.life.own(() => { resolve(false); }); else resolve(false);
+    return promise;
+  }
+  #holds(shown: Shown, go: () => void): boolean {
+    if (shown.mayLeave || !shown.writing) return false;
+    this.leaves(shown).then(yes => { if (yes) go(); }).catch(error => { this.ui.host.report(error); });
+    return true;
   }
   back(): void { if (this.#form?.layer.open) this.#form.back(); }
   close(): void { this.#form?.layer.close("done"); }
@@ -59,7 +82,7 @@ export class Screen implements Stage {
       key: `detail:${shown.key}`, title: shown.title ? asWritten(shown.title) : pair(shown instanceof Blank ? shown.data.creates!.name : shown.data.name), start: {}, width: shown instanceof Blank ? "medium" : "large",
       heading: form => viewOf(form).heading(), path: form => viewOf(form).path(), tools: form => viewOf(form).tools(), draw: (form): Child => viewOf(form).body(),
       ...(!(shown instanceof Blank) && { aside: (form: DetailForm) => viewOf(form).aside() }),
-      onClose: () => { void this.desk.closed(shown); },
+      holds: go => this.#holds(shown, go), onClose: () => { void this.desk.closed(shown); },
     };
   }
 

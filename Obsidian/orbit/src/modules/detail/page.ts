@@ -15,6 +15,7 @@ export interface Ports {
 }
 export interface Part { readonly name: string; readonly data: PartData; readonly code: PartCode | undefined }
 export interface Trouble { readonly says: Name; readonly wanted?: { readonly value: unknown } }
+export interface Writing { readonly field?: unknown; settle(): Promise<unknown> }
 export interface Home { readonly of: Collection<any>; readonly labels: Readonly<Record<string, Name>> }
 export interface Version { readonly value: unknown; readonly text?: string; readonly wrote: Stamp | null }
 export interface Rival { readonly path: string; readonly field: string; readonly name: Name; readonly long: boolean; readonly here: Version; readonly other: Version & { readonly wrote: Stamp }; readonly revision: Revision }
@@ -63,7 +64,8 @@ export class Page {
   readonly #end = new AbortController();
   readonly #newer = new Map<Revision, Revision>();
   readonly #waiting = new Set<() => void>();
-  readonly #texts = new Set<{ settle(): Promise<unknown> }>();
+  readonly #texts = new Set<Writing>();
+  mayLeave = false;
   #writing: string[] = [];
   #queue: Promise<unknown> = Promise.resolve();
   #last: (() => Promise<unknown>) | null = null;
@@ -214,13 +216,14 @@ export class Page {
     if (texts.size && this.item?.revision === revision) this.rivals.value = found();
   }
 
-  writes(text: { settle(): Promise<unknown> }): () => void { this.#texts.add(text); return () => { this.#texts.delete(text); }; }
+  writes(text: Writing): () => void { this.#texts.add(text); return () => { this.#texts.delete(text); }; }
+  get writing(): boolean { return [...this.#texts].some(({ field }) => field); }
+  async keeps(): Promise<boolean> { return (await Promise.allSettled([...this.#texts].map(text => text.settle()))).every(one => one.status === "fulfilled" && one.value !== "only here"); }
   async leave(): Promise<void> {
     if (this.#left) return;
     this.#left = true;
     this.#wake();
-    const settled = await Promise.allSettled([...this.#texts].map(text => text.settle()));
-    if (settled.some(one => one.status === "rejected" || one.value === "only here")) this.#ports.tell({ key: `${this.key}:only-here`, title: this.title, says: onlyHere, tone: "warn", lasting: true, item: this.key });
+    if (!await this.keeps() && !this.mayLeave) this.#ports.tell({ key: `${this.key}:only-here`, title: this.title, says: onlyHere, tone: "warn", lasting: true, item: this.key });
     await this.#queue;
     this.#end.abort();
   }
