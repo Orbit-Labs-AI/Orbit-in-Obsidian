@@ -24,7 +24,7 @@ export type FieldShape = "line" | "short" | "long";
 export type TriggerWhere = "note" | FieldShape;
 export type DraftKey = readonly [module: string, ...rest: string[]];
 export type SendingQuestion = "none" | "agreed" | "skipped";
-export type SettleResult = "saved" | "kept";
+export type SettleResult = "saved" | "kept" | "only here";
 
 export interface PickedItem {
   readonly id: string;
