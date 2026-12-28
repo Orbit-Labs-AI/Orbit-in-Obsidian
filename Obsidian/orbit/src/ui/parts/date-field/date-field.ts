@@ -347,6 +347,12 @@ const DateSlip = component({
   };
 });
 
+/** The calendar itself, for a slip that has been opened for this one day. An empty day clears it. */
+export const dateSlip = ({ label, value, onCommit, onClose }: { readonly label: Words; readonly value: Day; readonly onCommit: (day: Day) => void; readonly onClose: () => void }) => createElement(DateSlip, { spec: {
+  label, savedDate: value, savedTime: "", savedRepeat: "", today: todayDay(), withTime: false, withRepeat: false, clearable: true, chineseHolidays: true, cues: [],
+  onCommit: day => onCommit(day), onClear: () => onCommit(""), onClose,
+} });
+
 export const DateField = component({
   id: "date-field",
   name: ["日期与重复", "Date field"],

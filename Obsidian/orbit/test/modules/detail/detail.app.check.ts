@@ -13,12 +13,15 @@ const hand = new Hand((method, params) => session.host.cdp!.send(method, params)
 const ready = () => hand.until("the kernel runs", () => (window as any).app.plugins.plugins.orbit?.running && (window as any).app.commands.commands["orbit:task.new"]);
 const call = (name: string, input: unknown) => hand.run(async (name: string, input: unknown) => { const { orbit } = (window as any).app.plugins.plugins.orbit.running; return (await orbit.me.call(orbit.named(name), input)).out; }, name, input);
 const dialog = () => document.querySelector(".orbit-dialog"), none = () => !document.querySelector(".orbit-dialog");
-const field = (place: string) => { const all = [...document.querySelectorAll<HTMLElement>(".orbit-dialog .cm-content, .orbit-dialog textarea")]; return place === "title" ? all[0] : all.at(-1); };
-const into = async (place: "title" | "text") => {
-  await hand.until("no field for the " + place, field, place);
-  const at = await hand.run((place: string) => { const all = [...document.querySelectorAll<HTMLElement>(".orbit-dialog .cm-content, .orbit-dialog textarea")], one = place === "title" ? all[0]! : all.at(-1)!; one.scrollIntoView({ block: "nearest" }); const { left, top, width, height } = one.getBoundingClientRect(); return { x: left + Math.min(width - 4, 200), y: top + height - 6 }; }, place);
-  await hand.click(at.x, at.y);
+const rests = (at: number) => document.querySelectorAll(".orbit-dialog .orbit-text").length > at && document.querySelectorAll(".orbit-dialog .orbit-text")[at]!.getBoundingClientRect().height > 0;
+/** Presses the title (0) or the text (1) where it stands, and waits for its field. */
+const into = async (at: 0 | 1) => {
+  await hand.until("it stands there", rests, at);
+  const { x, y } = await hand.run((at: number) => { const { left, top, width, height } = document.querySelectorAll(".orbit-dialog .orbit-text")[at]!.getBoundingClientRect(); return { x: left + width - 30, y: top + height / 2 }; }, at);
+  await hand.click(x, y);
+  await hand.until("it can be written in", (at: number) => document.querySelectorAll(".orbit-dialog .orbit-text")[at]?.contains(document.activeElement), at);
 };
+const titles = async () => ((await call("task.list", {})) as any).tasks.map((one: any) => one.title).sort();
 let made = "";
 
 step("the command opens an empty page, and the title is where one writes at once", async () => {
@@ -36,7 +39,7 @@ step("the command opens an empty page, and the title is where one writes at once
 step("what is written in the text is kept when the page closes", async () => {
   await call("detail.open", { item: made });
   await hand.until("the page stands", dialog);
-  await into("text");
+  await into(1);
   await hand.type("Every ring twice.");
   await hand.picture("text");
   await hand.key(...ESCAPE);
@@ -44,15 +47,45 @@ step("what is written in the text is kept when the page closes", async () => {
   await hand.until("it is closed", none);
   await hand.until("the words are stored", async (task: string) => { const { orbit } = (window as any).app.plugins.plugins.orbit.running; return (await orbit.me.call(orbit.named("task.get-description"), { task })).out.text === "Every ring twice."; }, made);
 });
+step("a title is written, and the next task comes at once: the words are those of the first, and the second is untouched", async () => {
+  const [other] = (await call("task.create", { title: "Second" }) as any).tasks;
+  await call("detail.open", { item: made, among: [made, other] });
+  await into(0);
+  await hand.type(" twice");
+  await hand.press("next", "Next");
+  await hand.until("the next one stands", () => document.querySelector(".orbit-dialog .orbit-text")?.textContent?.trim() === "Second");
+  await hand.picture("next");
+  assert.deepEqual(await titles(), ["Second", TEXT + " twice"]);
+  await hand.key(...ESCAPE);
+  await hand.until("it is closed", none);
+});
+step("it is put into a new project by its name, and taken out again", async () => {
+  await call("detail.open", { item: made });
+  await hand.press("place", "Put it in a project or task");
+  await hand.press("project", "Project");
+  await hand.type("Guide");
+  await hand.picture("project");
+  await hand.key(...ENTER);
+  await hand.until("the path names it", () => document.querySelector(".orbit-dialog-path")?.textContent?.includes("Guide"));
+  await hand.press("place", "Put it elsewhere");
+  await hand.press("out", "Take it out of Guide");
+  await hand.until("it is out", () => !document.querySelector(".orbit-dialog-path")?.textContent?.includes("Guide"));
+  await hand.press("due", "no due date");
+  await hand.until("the calendar stands", () => document.querySelector('[role="grid"]'));
+  await hand.picture("due");
+  await hand.key(...ESCAPE);
+  await hand.key(...ESCAPE);
+  await hand.until("it is closed", none);
+});
 step("killed in the middle of a title, the words are offered in the same field again", async () => {
   await call("detail.open", { item: made });
-  await into("title");
+  await into(0);
   await hand.type(", half");
   await new Promise(done => setTimeout(done, 1200));
   process.kill(session.host.pid, "SIGKILL");
   await session.relaunch();
   await ready();
-  assert.equal((await call("task.get", { task: made }) as any).fields.title, TEXT);
+  assert.equal((await call("task.get", { task: made }) as any).fields.title, TEXT + " twice");
   await call("detail.open", { item: made });
   await hand.until("the words are there", shows, ", half");
   await hand.picture("after-kill");

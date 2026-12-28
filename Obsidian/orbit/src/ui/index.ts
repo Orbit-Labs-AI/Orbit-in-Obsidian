@@ -15,7 +15,7 @@ export { Checkbox } from "./parts/checkbox/checkbox.ts";
 export { Chip } from "./parts/chip/chip.ts";
 export { confirm, type ConfirmSpec } from "./parts/confirm/confirm.ts";
 export { CN_HOLIDAYS, formatDay, formatRepeat, parseNaturalDate, parseRepeat, quickDateChoices, type DateCue, type Day, type DayMark, type RepeatSpec } from "./parts/date-field/calendar.ts";
-export { DateField } from "./parts/date-field/date-field.ts";
+export { DateField, dateSlip } from "./parts/date-field/date-field.ts";
 export { dialog, openDialog, type DialogSpec, type Form } from "./parts/dialog/matter.ts";
 export { Disclosure } from "./parts/disclosure/disclosure.ts";
 export { columns, type ColumnsProps, type Lane, type Verdict } from "./parts/columns/columns.ts";

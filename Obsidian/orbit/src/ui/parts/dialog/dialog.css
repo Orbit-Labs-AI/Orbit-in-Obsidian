@@ -125,6 +125,11 @@
     padding: 6px 24px 20px;
   }
 
+  /* What is written where it stands keeps the line of the page; the edge of its field stands outside. */
+  .orbit-dialog .orbit-text {
+    margin-inline: -11px;
+  }
+
   .orbit-dialog-text,
   .orbit-dialog-aside {
     display: grid;
@@ -159,8 +164,8 @@
     .orbit-dialog-body[data-beside] > :is(.orbit-dialog-text, .orbit-dialog-aside) {
       overflow: auto;
       overscroll-behavior: contain;
-      margin: 0;
-      padding-block-end: 20px;
+      margin: 0 -12px;
+      padding: 0 12px 20px;
     }
   }
 

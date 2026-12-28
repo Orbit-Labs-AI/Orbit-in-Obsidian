@@ -1,8 +1,8 @@
 import { placesOf, type Choice, type Line, type Row, type Seen, type Step, type Text, type Values, type Workspace } from "../../contracts/detail.ts";
 import type { Day, Key, Name, Type } from "../../kernel/index.ts";
 import {
-  ActionRow, Advanced, AlertBar, asWritten, Button, DateField, derived, Disclosure, EditableWord, fill, formatDay, h, list, menu, Native, Path, PickerList, PlainField, popover, PropertyList, Segmented, sentence, state, StateMark, UnfoldingAction,
-  type Child, type Form, type From, type Life, type PickerOption, type Property, type State, type ToolbarAction, type Words,
+  ActionRow, Advanced, AlertBar, asWritten, Button, dateSlip, derived, Disclosure, EditableWord, fill, formatDay, h, list, menu, Native, Path, PickerList, PlainField, popover, PropertyList, Segmented, sentence, state, StateMark, UnfoldingAction,
+  type Child, type Form, type From, type Life, type Line as MenuLine, type PickerOption, type Property, type State, type ToolbarAction, type Words,
 } from "../../ui/index.ts";
 import { Blank } from "./blank.ts";
 import { Page, shownOf, type Part, type Saved } from "./page.ts";
@@ -91,7 +91,7 @@ abstract class View {
   control(name: string, close: () => void): Child {
     const { type } = this.source.data.fields[name]!, label = this.nameOf(name), typed = this.typed[name]!, control = controlOf(type), value = () => this.source.values()[name];
     if (control === "choice") return h(Segmented, { label, along: "column", value: typed, options: Object.entries(this.options(type)).map(([id, one]) => ({ id, label: pair(one) })), onPick: (id: string) => { void this.commit(name, id); close(); } });
-    if (control === "day") return h(DateField, { label, value: typed, first: true, onCommit: (day: string) => { void this.commit(name, day || null); close(); } });
+    if (control === "day") return dateSlip({ label, value: String(value() ?? ""), onCommit: day => { void this.commit(name, day || null); }, onClose: close });
     if (control === "one" || control === "line") return this.picks(name, label, () => this.source.choices(name), () => hasValue(value()) ? [value()] : [], (one, had) => { void this.commit(name, had ? null : one); }, close,
       this.source.mayMake(name) ? { make: words => { void this.source.make(name, words); } } : {});
     if (control === "many" || control === "words") {
@@ -187,6 +187,7 @@ export class PageView extends View {
       });
       let last = base.revision;
       page.writes(kept);
+      if (field.in === "title") kept.el.setAttribute("data-first", "");
       life.effect(() => { page.now.value; const now = page.text(name); if (now && now.revision !== last) { last = now.revision; kept.changed(now); } });
     } });
   }
@@ -212,11 +213,15 @@ export class PageView extends View {
   steps(add: Child): Child {
     const now = this.page.now.value;
     if (now?.fate !== "here") return undefined;
-    const rare = now.steps.filter(step => step.rare), press = (step: Step) => (from: From) => this.take(step, from), { ui } = this.screen, others = () => ui.lines(this.page.data.kind, { id: this.page.key });
+    const press = (step: Step) => (from: From) => this.take(step, from);
     return h(ActionRow, { label: words.doable },
       ...now.steps.filter(step => !step.rare).map(step => h(Button, { key: step.id, icon: step.icon, label: pair(step.name), tone: step.id === now.next ? "main" : "quiet", onPress: press(step) })),
       add,
-      rare.length + others().length > 0 && h(Button, { key: "all", icon: "ellipsis", label: words.all, onPress: menu(() => [...rare.map(step => ({ id: `detail.${step.id}`, icon: step.icon, label: pair(step.name), onPress: press(step) })), ...others()]) }));
+      this.rare().length > 0 && h(Button, { key: "all", icon: "ellipsis", label: words.all, onPress: menu(() => this.rare()) }));
+  }
+  rare(): readonly MenuLine[] {
+    const { page, screen: { ui } } = this, now = page.now.value;
+    return now?.fate !== "here" ? [] : [...now.steps.filter(step => step.rare).map(step => ({ id: `detail.${step.id}`, icon: step.icon, label: pair(step.name), onPress: (from: From) => this.take(step, from) })), ...ui.lines(page.data.kind, { id: page.key })];
   }
 
   fieldNames(names: readonly string[]): Words { const all = names.map(name => name === "state" ? words.state : this.nameOf(name)); return [all.map(one => one[0]).join("、"), all.map(one => one[1]).join(", ")]; }
@@ -268,7 +273,7 @@ export class PageView extends View {
     };
     found = {
       label: pair(data.name), place: `detail.${page.data.kind}.${name}`, id: row => row.key, name: row => row.title, done: row => row.over === true, empty: pair(data.empty ?? { zh: words.nothing[0], en: words.nothing[1] }), actions,
-      facts: [{ id: "under", name: words.facts, width: 120, end: true, draw: row => row.under ? this.lineWords(row.under) : null }],
+      facts: [{ id: "under", name: words.facts, width: 168, end: true, draw: row => row.under ? this.lineWords(row.under) : null }],
       sign: row => row.tick?.step ? h(UnfoldingAction, { icon: row.tick.done ? "circle-check" : "circle", words: "icon", label: pair(row.tick.step.name), onPress: (from: From) => this.take(row.tick!.step!, from) }) : row.mark && h(StateMark, { state: row.mark, words: "hidden" }),
       after: row => row.mark && row.tick?.step && !["todo", "done"].includes(row.mark) ? h(StateMark, { state: row.mark }) : null,
       onOpen: row => row.item && this.go(row.item.key),
@@ -279,6 +284,11 @@ export class PageView extends View {
   add(part: Part, close: () => void): Child {
     const { page } = this, { data, name } = part, can = data.add as { readonly typed?: unknown; readonly chosen?: unknown };
     return this.picks(name, pair(data.add!.name), () => can.chosen ? page.choices(name) : [], () => [], value => { void page.add(name, { one: value as Seen }); }, close, can.typed ? { make: typed => { void page.add(name, { words: typed }); } } : {});
+  }
+  mark(name: string): Child {
+    return h(Native, { key: "mark", mount: (element: HTMLElement, life: Life) => {
+      life.effect(() => { if (this.screen.desk.at.value?.split("/")[0] === name) { this.#open[name]!.value = true; element.scrollIntoView({ block: "center" }); } });
+    } });
   }
   part(part: Part): Child {
     const { page, screen } = this, { name, data, code } = part, title = pair(data.name);
@@ -292,7 +302,7 @@ export class PageView extends View {
     return h(Disclosure, {
       key: name, title, open: this.#open[name]!, ...(rows.length > 0 && { summary: over ? fill(words.done, { done: over, all: rows.length }) : asWritten(String(rows.length)) }),
       ...(can && { action: h(Button, { icon: "plus", label: pair(data.add!.name), onPress: popover({ title: pair(data.add!.name), head: "heard", draw: close => this.add(part, close) }) }) }),
-    }, list({ ...this.rows(part), rows }));
+    }, this.mark(name), list({ ...this.rows(part), rows }));
   }
 
   readonly arranged = derived(() => {

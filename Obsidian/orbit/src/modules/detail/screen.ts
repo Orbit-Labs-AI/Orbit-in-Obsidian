@@ -1,6 +1,6 @@
 import type { FieldsService } from "../../contracts/editor.ts";
 import type { Draw, Screen as Surface, Stay } from "../../kernel/index.ts";
-import { asWritten, fill, openDialog, toast, type Child, type DialogSpec, type Life, type Screens, type Words } from "../../ui/index.ts";
+import { asWritten, fill, menu, openDialog, toast, type Child, type DialogSpec, type Life, type Screens, type Words } from "../../ui/index.ts";
 import { Blank } from "./blank.ts";
 import type { Desk, DeskPorts, Shown, Stage } from "./desk.ts";
 import type { Saved } from "./page.ts";
@@ -16,6 +16,7 @@ export class Screen implements Stage {
   readonly writing: FieldsService;
   desk!: Desk;
   #form: DetailForm | null = null;
+  readonly #pages = new WeakMap<Shown, PageView>();
 
   constructor(ui: Screens, writing: FieldsService) { this.ui = ui; this.writing = writing; }
 
@@ -48,7 +49,8 @@ export class Screen implements Stage {
     const viewOf = (form: DetailForm) => {
       if (view) return view;
       this.#form = form;
-      view = shown instanceof Blank ? new BlankView(this, shown, form.layer.life) : new PageView(this, shown, form.layer.life);
+      if (shown instanceof Blank) view = new BlankView(this, shown, form.layer.life);
+      else this.#pages.set(shown, view = new PageView(this, shown, form.layer.life));
       view.form = form;
       this.#keys(form);
       return view;
@@ -77,6 +79,7 @@ export class Screen implements Stage {
       if (command === "next" || command === "previous") void desk.go(command === "next" ? 1 : -1);
       else if (command === "back") this.back();
       else if (command === "undo") void top.undo();
+      else if (command === "actions") menu(() => this.#pages.get(top)?.rare() ?? [])({ at: layer.element.ownerDocument.activeElement ?? layer.element, ground: this.ui.here, life: layer.life, event });
       else if (command === "step") { const now = top.now.peek(), step = now?.fate === "here" && now.steps.find(one => one.id === now.next); if (step) void top.take(step, event); }
     }, { capture: true });
   }
