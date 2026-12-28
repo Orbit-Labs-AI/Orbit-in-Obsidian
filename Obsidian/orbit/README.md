@@ -7,6 +7,12 @@ English | [简体中文](README.zh-CN.md)
 
 The `orbit` plugin loads on desktop and phone from Obsidian 1.15.0. Its [host](src/platform/host/README.md) opens one kernel per vault and profile. [Device services](src/platform/services/README.md) explain which capabilities are unavailable on a phone and how file changes and shutdown are handled. Only the [module registry](src/modules/index.ts) imports individual modules. The ten existing plugins build separately. The npm registry has no 1.15 typings, so the type check uses the preceding release, 1.14.4, to exclude newer APIs.
 
+## Older builds
+
+A confirmed import reads old records without changing the source. In a team, only a maintainer may start it. The [reader contract](src/contracts/old-records.ts) lets each module contribute to `oldKinds` and write only its own collection. The [task reader](src/modules/task/old/import.ts) joins pages, task logs and whole-note permissions. A checkbox stays in its note unless a task references it.
+
+The [importer](src/modules/transfer/records/index.ts) resumes from the log. The local report counts live, deleted, waiting and unread records separately and keeps unread words with their location. An edit found after a deletion is offered for review, not restored. Private records wait. Integration with the takeover dialog is separate.
+
 ## Build and test
 
 Run these commands at the repository root with Node.js 22.19 or newer and npm. Tests run directly on TypeScript sources. The strict type check includes `noUncheckedIndexedAccess`. The phone check excludes Node globals even when a desktop package references Node types.

@@ -7,6 +7,12 @@
 
 `orbit` 插件可在 Obsidian 1.15.0 及以上版本的桌面端和手机端加载。[宿主](src/platform/host/README.zh-CN.md)为每个仓库和应用配置文件的组合打开一个内核。[设备服务](src/platform/services/README.zh-CN.md)说明了手机端不支持哪些功能，以及如何处理文件变动和退出。只有[模块清单](src/modules/index.ts)可以直接导入各模块。原有的十个插件仍单独构建。npm 仓库没有 1.15 版的类型声明，因此类型检查使用此前发布的 1.14.4 版，防止误用新版接口。
 
+## 旧版本
+
+确认接管后，Orbit 只读取旧记录，不改动原件。在团队中，只有维护者可以发起接管。各模块按照[读取约定](src/contracts/old-records.ts)向 `oldKinds` 提供读取器，只写入自己管理的记录集合。[任务读取器](src/modules/task/old/import.ts)会合并任务页、任务日志和整篇笔记作为任务时的权限。除非有任务引用，复选框仍留在笔记中。
+
+[接管程序](src/modules/transfer/records/index.ts)依据日志继续上次的工作。本机报告分别统计现有、已删除、待处理和无法读取的记录，并保留无法读取的原文及其位置。删除后发现的修改会列出供人核对，不会自动恢复。私有记录暂缓接管。接入接管对话框的工作另行处理。
+
 ## 构建与测试
 
 在仓库根目录用 Node.js 22.19 或更高版本及 npm 运行以下命令。测试直接运行 TypeScript 源文件。严格类型检查启用了 `noUncheckedIndexedAccess`。即使桌面端的依赖引用了 Node 类型，手机端的检查仍会排除 Node 全局变量。
