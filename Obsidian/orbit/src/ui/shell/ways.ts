@@ -33,6 +33,12 @@ export function ask({ orbit, dialogs, open }: Offers, { data: { invokes, input }
 }
 const offered = (offers: Offers, way: AnyWay, about?: Json) => !(ask(offers, way, about) instanceof Refusal);
 
+/** The one sign of this module that only shows something, which is where one chooses. With several nobody says which it is, so there is none. */
+export function frontOf(offers: Offers, ways: readonly AnyWay[], module: string): AnyWay | undefined {
+  const [front, ...more] = ways.filter(way => way.module === module && way.data.kind === "ribbon" && way.data.invokes.does === "read");
+  return front && !more.length && offered(offers, front) ? front : undefined;
+}
+
 /** The lines of all modules for the menu of one place. `about` is what the menu belongs to; it is laid over the input of the way. */
 export function linesOf(offers: Offers, ways: readonly AnyWay[], at: string, about: Json | undefined, press: Press): readonly Line[] {
   return ways.filter(way => way.data.kind === "menu" && way.data.at === at && offered(offers, way, about)).map((way): Line => {
