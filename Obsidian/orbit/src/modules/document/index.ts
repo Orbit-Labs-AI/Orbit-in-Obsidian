@@ -26,6 +26,7 @@ import {
 import { RegisterIndex, type FileRecord } from "./index-state.ts";
 import { assertValidPath, findFileInfo, isFolderOnDisk, normalizePath, samePath } from "./paths.ts";
 import {
+  canRestore,
   parseSnapshot,
   planLiveFileChange,
   planStartupReconciliation,
@@ -60,7 +61,7 @@ function chunk<T>(items: readonly T[], size: number): T[][] {
 
 export default implement(documentModule, context => {
   const vault: Files | undefined = context.has(files) ? context.use(files) : undefined;
-  const index = new RegisterIndex();
+  const index = new RegisterIndex(row => context.wrote(registeredFiles, row.file, "path")?.act === row.$.made.act);
   index.rebuild(context.all(registeredFiles));
   let broadcastRows: Map<FileKey, FileRecord> | undefined;
   const ensureBroadcast = (): Map<FileKey, FileRecord> => (broadcastRows ??= index.cloneRows());
@@ -126,8 +127,7 @@ export default implement(documentModule, context => {
       pendingBaseClean = false;
       if (allValid && matchedNewest) {
         ensureBroadcast();
-        for (const row of rowsToUpsert) index.upsert(row);
-        for (const k of keysToRemove) index.remove(k);
+        index.apply(rowsToUpsert, keysToRemove);
         lastIndexedAct = newest;
         return;
       }
@@ -148,6 +148,7 @@ export default implement(documentModule, context => {
       if (snapshot.delete(root)) snapshotDirty = true;
       return;
     }
+    if (index.ambiguous(row.path)) return;
     const info = findFileInfo(vault, row.path);
     if (!info) return;
     if (!snapshot.matches(root, row.path, info.bytes, info.changed)) {
@@ -177,30 +178,39 @@ export default implement(documentModule, context => {
     }
   };
 
-  const scheduleMergeDuplicates = (): void => {
-    const merges = index.pendingAliasSyncFor(context.device);
-    if (merges.length === 0 || context.signal.aborted) return;
-    void context.work.once("document:merge", "soon", async speaker => {
-      syncIndexFromStore();
-      const pending = index.pendingAliasSyncFor(context.device);
-      if (pending.length === 0) return;
-      for (const part of chunk(pending, MAX_BATCH)) {
-        await speaker.call(updateRegister, { merged: part });
-      }
-    });
+  const pendingRestores = new Set<FileKey>();
+  const scheduleRepairs = (touched: ReadonlySet<FileKey>): void => {
+    for (const key of touched) {
+      if (index.rowOf(key)?.missingAt && canRestore(index, vault, key)) pendingRestores.add(key);
+    }
+    if (!pendingRestores.size && !index.pendingAliasSyncFor(context.device).length) return;
+    context.work.once("repair", "soon", () =>
+      context.work.run({ keys: [RECONCILE], lane: "now" }, async speaker => {
+        syncIndexFromStore();
+        const restored: string[] = [];
+        for (const key of pendingRestores) {
+          if (index.rowOf(key)?.missingAt && canRestore(index, vault, key)) restored.push(index.rowOf(key)!.path);
+        }
+        pendingRestores.clear();
+        for (const part of chunk(restored, MAX_BATCH)) await speaker.call(updateRegister, { restored: part });
+        syncIndexFromStore();
+        for (const part of chunk(index.pendingAliasSyncFor(context.device), MAX_BATCH)) await speaker.call(updateRegister, { merged: part });
+      }));
   };
 
   const applyPlan = async (plan: ReconcilePlan, speaker: Speaker, afterEdit = false): Promise<void> => {
-    const total = plan.moved.length + plan.deleted.length + plan.restored.length + plan.merged.length;
+    const total = plan.moved.length + plan.deleted.length + plan.missing.length + plan.restored.length + plan.merged.length;
     if (total > 0) {
       if (total <= MAX_BATCH) {
         await speaker.call(updateRegister, {
           ...(plan.moved.length ? { moved: plan.moved } : {}),
           ...(plan.deleted.length ? { deleted: plan.deleted } : {}),
+          ...(plan.missing.length ? { missing: plan.missing } : {}),
           ...(plan.restored.length ? { restored: plan.restored } : {}),
           ...(plan.merged.length ? { merged: plan.merged } : {}),
         });
       } else {
+        for (const part of chunk(plan.missing, MAX_BATCH)) await speaker.call(updateRegister, { missing: part });
         for (const part of chunk(plan.deleted, MAX_BATCH)) await speaker.call(updateRegister, { deleted: part });
         for (const part of chunk(plan.moved, MAX_BATCH)) await speaker.call(updateRegister, { moved: part });
         for (const part of chunk(plan.restored, MAX_BATCH)) await speaker.call(updateRegister, { restored: part });
@@ -217,24 +227,18 @@ export default implement(documentModule, context => {
   };
 
   const refreshKeyFromContext = (key: FileKey): void => {
-    const liveRow = context.get(registeredFiles, key);
-    if (liveRow && liveRow !== index.rowOf(key)) {
-      ensureBroadcast();
-      index.upsert(liveRow);
-    } else if (!liveRow && index.rowOf(key)) {
-      ensureBroadcast();
-      index.remove(key);
-    }
     const root = index.canonical(key);
-    if (root !== key) {
-      const rootRow = context.get(registeredFiles, root);
-      if (rootRow && rootRow !== index.rowOf(root)) {
-        ensureBroadcast();
-        index.upsert(rootRow);
-      } else if (!rootRow && index.rowOf(root)) {
-        ensureBroadcast();
-        index.remove(root);
-      }
+    const changed: FileRecord[] = [];
+    const removed: FileKey[] = [];
+    for (const member of root === key ? [key] : [key, root]) {
+      const row = context.get(registeredFiles, member);
+      if (row === index.rowOf(member)) continue;
+      if (row) changed.push(row);
+      else removed.push(member);
+    }
+    if (changed.length || removed.length) {
+      ensureBroadcast();
+      index.apply(changed, removed);
     }
   };
 
@@ -275,67 +279,39 @@ export default implement(documentModule, context => {
       }
     }
     const movedList: { readonly key: FileKey; readonly from: string; readonly to: string }[] = [];
-    const movedKeys = new Set<FileKey>();
     const touchedKeys = new Set<FileKey>();
-
     const seenBroadcast = ensureBroadcast();
+    let changed: readonly FileRecord[], removed: readonly FileKey[];
     if ("all" in diff) {
       index.rebuild(rows);
-      lastIndexedAct = newest;
-      pendingKeys.clear();
-      pendingBaseClean = false;
-      for (const row of rows) {
-        const prev = seenBroadcast.get(row.file);
-        if (prev === row) continue;
-        seenBroadcast.set(row.file, row);
-        const root = index.canonical(row.file);
-        touchedKeys.add(root);
-        if (row.file === root && prev && !prev.gone && !row.gone && prev.path !== row.path && !movedKeys.has(root)) {
-          movedKeys.add(root);
-          movedList.push({ key: root, from: prev.path, to: row.path });
-        }
-        refreshSnapshotFor(root);
-      }
-      if (seenBroadcast.size > rows.length) {
-        for (const key of [...seenBroadcast.keys()]) {
-          if (!index.rowOf(key)) {
-            seenBroadcast.delete(key);
-            const root = index.canonical(key);
-            touchedKeys.add(root);
-            if (snapshot.delete(root)) snapshotDirty = true;
-          }
-        }
-      }
+      changed = rows;
+      removed = [...seenBroadcast.keys()].filter(key => !index.rowOf(key));
     } else {
-      for (const id of diff.went) {
-        const root = index.canonical(id);
-        seenBroadcast.delete(id);
-        if (index.remove(id)) {
-          touchedKeys.add(root);
-          if (snapshot.delete(root)) snapshotDirty = true;
-        }
-      }
-      for (const id of [...diff.came, ...diff.changed]) {
-        const row = context.get(registeredFiles, id);
-        if (!row) continue;
-        const prev = seenBroadcast.get(id);
-        seenBroadcast.set(id, row);
-        index.upsert(row);
-        const root = index.canonical(id);
-        touchedKeys.add(root);
-        if (id === root && prev && !prev.gone && !row.gone && prev.path !== row.path && !movedKeys.has(root)) {
-          movedKeys.add(root);
-          movedList.push({ key: root, from: prev.path, to: row.path });
-        }
-        refreshSnapshotFor(root);
-      }
-      lastIndexedAct = newest;
-      pendingKeys.clear();
-      pendingBaseClean = false;
+      changed = [...diff.came, ...diff.changed].map(id => context.get(registeredFiles, id)).filter((row): row is FileRecord => !!row);
+      removed = diff.went;
+      index.apply(changed, removed);
     }
-
+    lastIndexedAct = newest;
+    pendingKeys.clear();
+    pendingBaseClean = false;
+    for (const key of removed) {
+      seenBroadcast.delete(key);
+      touchedKeys.add(key);
+      if (snapshot.delete(key)) snapshotDirty = true;
+    }
+    for (const row of changed) {
+      const prev = seenBroadcast.get(row.file);
+      if (prev === row) continue;
+      seenBroadcast.set(row.file, row);
+      const root = index.canonical(row.file);
+      touchedKeys.add(root);
+      if (row.file === root && prev && !prev.gone && !row.gone && prev.path !== row.path) {
+        movedList.push({ key: root, from: prev.path, to: row.path });
+      }
+    }
+    for (const key of touchedKeys) refreshSnapshotFor(key);
     scheduleSnapshot();
-    scheduleMergeDuplicates();
+    scheduleRepairs(touchedKeys);
     if (touchedKeys.size > 0 || movedList.length > 0) {
       emitChange({ moved: movedList, keys: [...touchedKeys] });
     }
@@ -356,6 +332,7 @@ export default implement(documentModule, context => {
   const startupHasWrites =
     startupPlan.moved.length > 0
     || startupPlan.deleted.length > 0
+    || startupPlan.missing.length > 0
     || startupPlan.restored.length > 0
     || startupPlan.merged.length > 0;
   if (startupPlan.snapshotDirty) snapshotDirty = true;
@@ -418,14 +395,17 @@ export default implement(documentModule, context => {
     map.set(path, key);
   };
 
-  const writeGroupState = (tx: Tx, canonicalKey: FileKey, path: string, gone: boolean): void => {
+  const writeGroupState = (tx: Tx, canonicalKey: FileKey, path: string, gone: boolean, inferred = false): void => {
     const members = index.groupMembers(canonicalKey);
     for (const member of members) {
       const row = tx.get(registeredFiles, member);
       if (!row) continue;
-      const patch: { path?: string; gone?: boolean; sameAs?: FileKey | null } = {};
+      const patch: { path?: string; gone?: boolean; missingAt?: string | null; sameAs?: FileKey | null } = {};
       if (row.path !== path) patch.path = path;
-      if (row.gone !== gone) patch.gone = gone;
+      if (row.gone !== gone) {
+        patch.gone = gone;
+        patch.missingAt = inferred ? path : null;
+      }
       if (member === canonicalKey) {
         if (row.sameAs !== null) patch.sameAs = null;
       } else if (row.sameAs !== canonicalKey) {
@@ -452,6 +432,9 @@ export default implement(documentModule, context => {
         if (vault && !findFileInfo(vault, clean)) {
           throw new Refusal("missing", { en: "No file exists at this path.", zh: "该路径下没有文件。" });
         }
+        if (index.ambiguous(clean)) {
+          throw new Refusal("changed", { en: "Two files claim this path. Resolve the move first.", zh: "两个文件指向同一路径，请先解决移动冲突。" });
+        }
         const existing = liveKeyInTx(tx, clean);
         if (existing) {
           const existingRow = tx.get(registeredFiles, existing);
@@ -461,7 +444,7 @@ export default implement(documentModule, context => {
             if (member === existing) continue;
             const row: FileRecord | undefined = tx.get(registeredFiles, member);
             if (row && (row.sameAs !== existing || row.path !== storedPath || row.gone)) {
-              tx.change(registeredFiles, member, { sameAs: existing, path: storedPath, gone: false });
+              tx.change(registeredFiles, member, { sameAs: existing, path: storedPath, gone: false, missingAt: null });
               noteTxTouch(member);
             }
           }
@@ -515,7 +498,7 @@ export default implement(documentModule, context => {
           if (eyeRow.gone) {
             return { is: "deleted", key: root, path: eyeRow.path, keys: visibleKeys };
           }
-          const info = findFileInfo(vault, eyeRow.path);
+          const info = index.ambiguous(eyeRow.path) ? undefined : findFileInfo(vault, eyeRow.path);
           if (info) {
             return {
               is: "here",
@@ -564,7 +547,8 @@ export default implement(documentModule, context => {
 
         const resolvedDeletes: { readonly key: FileKey; readonly path: string }[] = [];
         const deletingKeys = new Set<FileKey>();
-        for (const rawPath of input.deleted ?? []) {
+        const missing = new Set(input.missing);
+        for (const rawPath of [...(input.deleted ?? []), ...missing]) {
           const clean = normalizePath(rawPath);
           if (!clean) continue;
           const key = liveKeyInTx(tx, clean);
@@ -583,7 +567,7 @@ export default implement(documentModule, context => {
         }
 
         for (const { key, path } of resolvedDeletes) {
-          writeGroupState(tx, key, path, true);
+          writeGroupState(tx, key, path, true, missing.has(path));
           deletedCount++;
         }
 
@@ -616,7 +600,8 @@ export default implement(documentModule, context => {
             tx.change(registeredFiles, targetKey, { sameAs: null });
             noteTxTouch(targetKey);
           }
-          const patch: { path?: string; gone?: boolean; sameAs?: FileKey | null } = {};
+          const patch: { path?: string; gone?: boolean; missingAt?: string | null; sameAs?: FileKey | null } = {};
+          if (aliasRow.missingAt !== targetRow.missingAt) patch.missingAt = targetRow.missingAt;
           if (aliasRow.sameAs !== targetKey) patch.sameAs = targetKey;
           if (aliasRow.path !== targetRow.path) patch.path = targetRow.path;
           if (aliasRow.gone !== targetRow.gone) patch.gone = targetRow.gone;
