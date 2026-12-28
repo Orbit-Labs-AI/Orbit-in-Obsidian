@@ -71,7 +71,7 @@
     max-inline-size: 100%;
   }
 
-  .orbit-page-control:last-child:not(:first-child) {
+  .orbit-page-control[data-end] {
     margin-inline-start: auto;
   }
 
@@ -125,7 +125,7 @@
       flex: 1 1 0;
     }
 
-    .orbit-page-control:last-child:not(:first-child) {
+    .orbit-page-control[data-end] {
       margin-inline-start: 0;
     }
   }

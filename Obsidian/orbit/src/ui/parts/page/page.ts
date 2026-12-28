@@ -14,6 +14,8 @@ export const Page = component({
     tools: s.optional(s.slot()),
     /** Each stands in a place of its own; what has no room goes to the next line. */
     controls: s.optional(s.own<readonly unknown[]>()),
+    /** At the end of the line of controls, such as the people. */
+    end: s.optional(s.slot()),
     margin: s.optional(s.slot()),
     foot: s.optional(s.slot()),
     children: s.optional(s.slot()),
@@ -24,14 +26,16 @@ export const Page = component({
   states: {
     rest: ["标题、工具、控件和正文", "Heading, tools, controls and what is shown"], margin: ["旁边还有一栏", "With a margin beside it"], long: ["正文很长，只有它滚动", "Long, and only that scrolls"], narrow: ["窄处：工具在标题下面，旁边一栏在正文之后", "In a narrow place the margin follows below"],
   },
-}, ui => ({ title, beside, says, tools, controls = [], margin, foot, children }) => createElement("section", { ...ui.at(undefined, { margin: Boolean(margin) }), "aria-labelledby": ui.id("title") },
+}, ui => ({ title, beside, says, tools, controls = [], end, margin, foot, children }) => createElement("section", { ...ui.at(undefined, { margin: Boolean(margin) }), "aria-labelledby": ui.id("title") },
   createElement("header", ui.at("top"),
     createElement("div", ui.at("head"),
       createElement("h2", { ...ui.at("title"), id: ui.id("title") }, ui.say(title)),
       beside && createElement("span", ui.at("beside"), ui.say(beside))),
     tools && createElement("div", ui.at("tools"), tools),
     says && createElement("div", ui.at("says"), says),
-    controls.some(Boolean) && createElement("div", ui.at("controls"), controls.map((control, at) => Boolean(control) && createElement("div", { ...ui.at("control"), key: at }, control as never)))),
+    (controls.some(Boolean) || Boolean(end)) && createElement("div", ui.at("controls"),
+      controls.map((control, at) => Boolean(control) && createElement("div", { ...ui.at("control"), key: at }, control as never)),
+      end && createElement("div", { ...ui.at("control", { end: true }), key: "end" }, end))),
   createElement("div", ui.at("body"),
     createElement("div", ui.at("main"), children),
     margin && createElement("aside", ui.at("margin"), margin)),

@@ -114,7 +114,7 @@ const BoardPage = component({
   const options = Object.entries(layouts).map(([id, name]) => ({ id, label: pair(name) }))
   const date = derived((): Words => { const day = new Date(`${board.today.value}T12:00:00`), at = (locale: string) => new Intl.DateTimeFormat(locale, { month: "long", day: "numeric", weekday: "long" }).format(day); return [at("zh-CN"), at("en")] })
   return () => {
-    const today = board.layout.value === "today", some = (board.tasks.value?.items.length ?? 0) > 0
+    const today = board.layout.value === "today", some = (board.tasks.value?.items.length ?? 0) > 0, found = some && !today ? [...chips(board), ...inEffect(board)] : [], who = some ? faces(board) : []
     return h(Page, {
       title: today ? pair(layouts.today) : words.all, ...today && { beside: date.value },
       tools: [
@@ -122,7 +122,7 @@ const BoardPage = component({
         some && h(Button, { label: wordsOfFilter, icon: "list-filter", onPress: filters(board) }),
         h(Button, { label: words.create, icon: "plus", tone: "main", onPress: () => board.create() }),
       ],
-      controls: some ? [h(Segmented, { label: words.layout, value: layout, options }), !today && [...chips(board), ...inEffect(board)], !narrow.value && faces(board)].filter(one => one && (!Array.isArray(one) || one.length > 0)) : [],
+      controls: some ? [h(Segmented, { label: words.layout, value: layout, options }), !today && found.length > 0 && found] : [], ...some && !narrow.value && who.length > 0 && { end: who },
       foot: h(Foot, { board }),
     }, h(Faults, { board }), h(Shown, { board, rows }))
   }

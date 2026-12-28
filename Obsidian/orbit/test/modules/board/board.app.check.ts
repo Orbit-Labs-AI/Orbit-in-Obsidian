@@ -15,15 +15,15 @@ const all = async () => ((await call("task.list", { in: "all" })) as { tasks: { 
 const one = async (title: string) => (await all()).find(task => task.title === title)!
 const until = async (what: string, test: () => Promise<boolean>) => { for (const end = Date.now() + 8000; Date.now() < end; await new Promise(done => setTimeout(done, 80))) if (await test()) return; throw new Error("never came: " + what) }
 const open = async () => { await hand.run(() => { (window as any).app.commands.executeCommandById("orbit:board.open") }); await hand.until("the board", () => document.querySelector(".orbit-page")) }
-const word = async (title: string, fact: string) => {
-  const at = (title: string, fact: string) => {
-    const line = [...document.querySelectorAll<HTMLElement>(".orbit-list-line[data-kind=row]")].find(one => one.innerText.includes(title)), found = line?.querySelector<HTMLElement>(`[data-fact=${fact}] .orbit-editable-word`)
+const word = async (title: string, said: RegExp) => {
+  const at = (title: string, said: string) => {
+    const line = [...document.querySelectorAll<HTMLElement>(".orbit-list-line[data-kind=row]")].find(one => one.innerText.includes(title)), found = [...line?.querySelectorAll<HTMLElement>(".orbit-editable-word") ?? []].find(one => new RegExp(said).test(one.innerText))
     if (!found) return null
     const box = found.getBoundingClientRect()
     return { x: box.left + box.width / 2, y: box.top + box.height / 2 }
   }
-  await hand.until(`${fact} of ${title}`, at, title, fact)
-  const { x, y } = (await hand.run(at, title, fact))!
+  await hand.until(`${said.source} of ${title}`, at, title, said.source)
+  const { x, y } = (await hand.run(at, title, said.source))!
   await hand.click(x, y)
 }
 
@@ -47,14 +47,14 @@ step("a subtask and a task that waits stand in the list with their place and wha
   await hand.picture("list")
 })
 step("the state changes at the word in the row, and Undo in the last line takes it back", async () => {
-  await word("Check the maps", "status")
+  await word("Check the maps", /Todo|待处理/)
   await hand.press("start", "Start").catch(() => hand.press("start", "开始"))
   await until("in progress", async () => (await one("Check the maps")).status === "in-progress")
   await hand.press("undo", "Undo").catch(() => hand.press("undo", "撤销"))
   await until("todo again", async () => (await one("Check the maps")).status === "todo")
 })
 step("a parent is done together with the open subtask that was named", async () => {
-  await word("Print the guide", "status")
+  await word("Print the guide", /Todo|待处理/)
   await hand.press("done", "Done").catch(() => hand.press("done", "完成"))
   await hand.until("the name of the subtask", () => document.querySelector(".orbit-layer")?.textContent?.includes("Check the maps"))
   await hand.picture("done")
