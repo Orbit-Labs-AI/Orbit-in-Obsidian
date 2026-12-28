@@ -443,8 +443,11 @@ export default implement(documentModule, context => {
           throw new Refusal("changed", { en: "Two files claim this path. Resolve the move first.", zh: "两个文件指向同一路径，请先解决移动冲突。" });
         }
         const existing = liveKeyInTx(tx, clean);
+        const moving = snapshot.movingFrom(clean);
+        if ((existing && awaitingFile(existing)) || (moving && awaitingFile(moving))) {
+          throw new Refusal("on-its-way", { en: "The file move has not reached this device yet.", zh: "文件移动尚未同步到本机。" });
+        }
         if (existing) {
-          if (awaitingFile(existing)) throw new Refusal("on-its-way", { en: "The file move has not reached this device yet.", zh: "文件移动尚未同步到本机。" });
           const existingRow = tx.get(registeredFiles, existing);
           const storedPath = existingRow?.path ?? clean;
           const members = index.groupMembers(existing);
