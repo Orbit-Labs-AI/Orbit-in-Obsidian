@@ -187,16 +187,58 @@ test("a newly named task or project that isn't there is missing, in the same wor
 
 test("a description that changes between the look and the split is reviewed again: no line is lost and no step stands twice", async () => {
   const answers = new Set<string>();
-  for (let gap = 0; gap <= 10; gap++) {
+  for (const mode of ["between-look-and-do", "while-write-held", "after-write"] as const) {
     const { alice: { device }, key, world } = await two({ description: "- [ ] cover" });
     await device.close();
-    const { me } = await device.open(), said = (call: Promise<unknown>) => call.then(() => "done", (error: any) => error.code);
-    const update = said(me.call(updateTask, { ...one(key), set: { description: "- [ ] cover\n- [ ] pages" } }));
-    const split = said(world.pause(gap).then(() => me.call(splitTask, { task: key, into: [{ title: "Cover", step: "- [ ] cover" }] })));
-    const [first, answer] = await world.finish(Promise.all([update, split]));
+    const orbit = await device.open(), { me } = orbit;
+    await world.finish(orbit.part("task").start());
+    const said = (call: Promise<unknown>) => call.then(() => "done", (error: any) => error.code);
+    const edit = () => said(me.call(updateTask, { ...one(key), set: { description: "- [ ] cover\n- [ ] pages" } }));
+    const split = () => said(me.call(splitTask, { task: key, into: [{ title: "Cover", step: "- [ ] cover" }] }));
+    let first: string, answer: string;
+    if (mode === "between-look-and-do") {
+      const read = device.disk.read.bind(device.disk);
+      let held = false, pendingUpdate: Promise<string> | undefined;
+      device.disk.read = async (path: string) => {
+        if (!held && path.startsWith("log/")) {
+          held = true;
+          pendingUpdate = edit();
+          await pendingUpdate;
+        }
+        return read(path);
+      };
+      answer = await world.finish(split());
+      first = await pendingUpdate!;
+      assert.equal(answer, "changed");
+    } else if (mode === "while-write-held") {
+      const write = device.disk.write.bind(device.disk), read = device.disk.read.bind(device.disk);
+      const looked = Promise.withResolvers<void>();
+      let heldWrite = false, logReads = 0, pendingSplit: Promise<string> | undefined;
+      device.disk.read = async (path: string) => {
+        const result = await read(path);
+        if (path.startsWith("log/") && ++logReads === 1) looked.resolve();
+        return result;
+      };
+      device.disk.write = async (path: string, text: string) => {
+        if (!heldWrite && path.startsWith("log/")) {
+          heldWrite = true;
+          pendingSplit = split();
+          await looked.promise;
+        }
+        return write(path, text);
+      };
+      first = await world.finish(edit());
+      answer = await world.finish(pendingSplit!);
+      assert.equal(logReads, 2);
+      assert.equal(answer, "done");
+    } else {
+      first = await world.finish(edit());
+      answer = await world.finish(split());
+      assert.equal(answer, "done");
+    }
     const { text } = await world.finish(me.text(tasks, key, "description")) as { text: string };
     const all = [...me.all(tasks)].length;
-    assert.deepEqual([first, text, all], answer === "done" ? ["done", "- [ ] pages", 2] : ["done", "- [ ] cover\n- [ ] pages", 1], `${gap}: ${answer}`);
+    assert.deepEqual([first, text, all], answer === "done" ? ["done", "- [ ] pages", 2] : ["done", "- [ ] cover\n- [ ] pages", 1], `${mode}: ${answer}`);
     answers.add(answer);
     await device.close();
   }

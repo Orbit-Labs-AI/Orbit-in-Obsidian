@@ -1,5 +1,6 @@
 import { Refusal, type Gesture, type Json } from "../../../src/kernel/index.ts";
-import { sanitizeSaveName, type Clipboard, type ClipboardData, type Printing, type SaveAs } from "../../../src/platform/services/index.ts";
+import { sanitizeSaveName } from "../../../src/platform/services/index.ts";
+import type { Clipboard, ClipboardData, Printing, SaveAs } from "../../../src/contracts/services.ts";
 
 export interface FakeClipboard {
   readonly service: Clipboard;

@@ -1,6 +1,7 @@
 import { collection, command, contract, dialog, each, either, flag, json, key, list, maybe, named, number, one, operation, orNull, shape, text, view, way, whole, writes } from "../kernel/index.ts"
 import type { Key, Language, Of, Rec, Type } from "../kernel/index.ts"
 import { detailModule } from "./detail.ts"
+import { clipboard } from "./services.ts"
 import { projects } from "./project.ts"
 import { assignee, assignTask, limits as taskLimits, moveTask, priorities, reopenTask, statuses, submitTask, taskModule, tasks, updateTask } from "./task.ts"
 
@@ -439,7 +440,7 @@ export const countWaiting = operation({
 })
 
 export const copyViewLink = operation({
-  id: "board.copy-link", feature: "board.visit-view", does: "reach", agent: "may",
+  id: "board.copy-link", feature: "board.visit-view", does: "reach", agent: "may", uses: [clipboard],
   name: { zh: "复制视图链接", en: "Copy a link to a view" }, what: { zh: "复制一个链接，点开后看到同样的筛选、分组和布局。", en: "Copies a link that opens the same filters, groups and layout." },
   input: shape({ of: kindOf, start, view: maybe(boardView) }), output: shape({ link: text(8_000) }),
   says: (_, language) => language === "zh" ? "复制这个视图的链接" : "Copy a link to this view", example: { input: { start: "mine" } },

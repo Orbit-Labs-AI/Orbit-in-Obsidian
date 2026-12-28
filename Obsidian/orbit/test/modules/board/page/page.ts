@@ -2,9 +2,9 @@ import { boardModule, createView, listViews, updateLook, type BoardView } from "
 import { detailModule } from "../../../../src/contracts/detail.ts"
 import { editorModule, fields, type FieldsService } from "../../../../src/contracts/editor.ts"
 import { projectModule } from "../../../../src/contracts/project.ts"
-import { taskModule, tasks, updateTask, type Task, type TaskKey } from "../../../../src/contracts/task.ts"
+import { createTask, taskModule, tasks, updateTask, type Task, type TaskKey } from "../../../../src/contracts/task.ts"
 import { offer, Orbit, views, type Disk, type Draw, type Host as Kernel, type Json, type Module } from "../../../../src/kernel/index.ts"
-import { clipboard } from "../../../../src/platform/services/contract.ts"
+import { clipboard } from "../../../../src/contracts/services.ts"
 import { screens } from "../../../../src/ui/host.ts"
 import type { Host } from "../../../../src/ui/index.ts"
 import { pageHost } from "../../../ui/gallery/host.ts"
@@ -89,6 +89,7 @@ export async function start() {
     clearLook: () => orbit.me.call(updateLook, { place: me, opened: null, changed: null, at: null }),
     get: (id: string) => { const row = orbit.me.get(tasks, keys.get(id)!) as Task | undefined; return row && { status: row.status, due: row.due, title: row.title, project: row.project, parent: row.parent, priority: row.priority, archived: row.archived, assignees: row.assignees.length } },
     all: () => [...orbit.me.all(tasks)].map(row => ({ title: row.title, status: row.status, parent: row.parent })),
+    add: (title: string, parent: string) => orbit.me.call(createTask, { title, parent: keys.get(parent)! }).then(() => null),
     change: (id: string, set: object) => orbit.me.call(updateTask, { tasks: [keys.get(id)!], set } as never).then(() => null),
     end: () => { shown?.abort(); place.replaceChildren() },
   } })

@@ -1,6 +1,7 @@
 import { boardMain, boardModule, looks, openBoard, refusals } from "../../contracts/board.ts"
+import { clipboard } from "../../contracts/services.ts"
 import { tasks as taskRecords } from "../../contracts/task.ts"
-import { clipboard, implement, Refusal, type Json } from "../../kernel/index.ts"
+import { implement, Refusal, type Json } from "../../kernel/index.ts"
 import { screens } from "../../ui/host.ts"
 import { mount, toast, type Words } from "../../ui/index.ts"
 import { listBoardRows } from "./list.ts"

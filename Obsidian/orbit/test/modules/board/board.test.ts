@@ -1,13 +1,14 @@
 import { deepEqual, equal, ok } from "node:assert/strict"
 import { test } from "node:test"
 import { boardModule, boardView, moveCard, refusals, taskKind, todayParts, type BoardView, type Put } from "../../../src/contracts/board.ts"
-import { finishTask, statuses, steps, taskModule, type Status, type Task, type TaskKey } from "../../../src/contracts/task.ts"
+import { finishTask, limits, statuses, steps, taskModule, type Status, type Task, type TaskKey } from "../../../src/contracts/task.ts"
 import { askedOf, countedIn, lookOf } from "../../../src/modules/board/looks.ts"
 import { callsOf, dropOf, stepsTo } from "../../../src/modules/board/moves.ts"
 import { planDrop } from "../../../src/modules/board/rows/drop.ts"
 import { boardRows, tally } from "../../../src/modules/board/rows/rows.ts"
 import { knownIn, lateIn, Tasks } from "../../../src/modules/board/tasks.ts"
 import { partsOfToday, type ForToday } from "../../../src/modules/board/today.ts"
+import { older } from "../../../src/modules/board/view/trash.ts"
 import { data, reading } from "./world.ts"
 
 const all = Object.keys(statuses) as Status[], key = "task:one" as TaskKey
@@ -182,4 +183,10 @@ test("alone, no word of the board names a colleague and no field of the team can
   for (const chip of Object.values(taskKind.chips)) if (!("for" in chip)) ok(!team.test(chip.name.zh + chip.name.en), chip.name.en)
   const { source } = reading(data("solo"))
   deepEqual(["acceptor", "concerns"].filter(name => name in source.fields), [])
+})
+
+test("the trash asks for older ones up to what the operation gives, and offers no more than that", () => {
+  const asked = [200]
+  for (let next; (next = older(asked.at(-1)!, true)) !== null;) asked.push(next)
+  deepEqual([asked.at(-1), Math.max(...asked) <= limits.trash, older(200, false)], [limits.trash, true, null])
 })

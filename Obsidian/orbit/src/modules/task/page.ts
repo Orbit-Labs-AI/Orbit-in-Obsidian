@@ -1,18 +1,20 @@
-import type { Choice, ItemCode, ItemNow, Line, Mark, Row, Seen, Step } from "../../contracts/detail.ts";
+import type { Choice, ItemCode, ItemNow, Line, Mark, Row, Seen, Step, Told } from "../../contracts/detail.ts";
 import { act } from "../../contracts/detail.ts";
 import { projects } from "../../contracts/project.ts";
 import {
-  archiveTask, cancelTask, finishTask, moveTask, reopenTask, restoreTask, statuses, steps, submitTask, taskFields, tasks, updateTask,
+  archiveTask, cancelTask, deleteTask, finishTask, moveTask, reopenTask, restoreTask, statuses, steps, submitTask, taskFields, tasks, updateTask,
   type Assignee, type Prerequisite, type Related, type Status, type Task, type TaskAction, type TaskKey,
 } from "../../contracts/task.ts";
 import type { Day, Key, LongText, Name, Stay, Stop } from "../../kernel/index.ts";
+import { localDay } from "../../shared/day.ts";
 import { rankKey } from "../../shared/rank.ts";
 import { closed, type TaskIndex } from "../../shared/tasks.ts";
 import { accepted, acceptorOf } from "../../shared/held.ts";
 import { rights } from "./rights.ts";
+import { Trash } from "./trash.ts";
 import type { Work } from "./work.ts";
 
-type Index = TaskIndex<Task>;
+type Index = TaskIndex<Task, Task>;
 type Held = ReturnType<typeof rights>;
 type Doing = keyof typeof steps;
 
@@ -37,6 +39,13 @@ const says = {
   reason: { zh: "原因", en: "The reason" },
   archive: { zh: "归档", en: "Archive" }, unarchive: { zh: "取消归档", en: "Take out of the archive" },
   below: { zh: "要一起归档的子任务，请在这里选中：", en: "Choose the subtasks that go into the archive with it:" },
+  delete: { zh: "删除", en: "Delete" }, restore: { zh: "恢复", en: "Restore" },
+  goesOne: { zh: "这个还没完成的子任务会一起删除：", en: "This open subtask is deleted with it:" }, goes: { zh: "这 {n} 个还没完成的子任务会一起删除：", en: "These {n} open subtasks are deleted with it:" },
+  staysOne: { zh: "子任务“{name}”会留下，移到上一级。", en: "The subtask “{name}” stays and moves up a level." }, stays: { zh: "另有 {n} 个子任务会留下，移到上一级。", en: "{n} other subtasks stay and move up a level." },
+  freesOne: { zh: "“{name}”在等它，删除后不再等。", en: "“{name}” waits for it and won’t wait any longer." }, frees: { zh: "“{name}”和另外 {n} 项在等它，删除后不再等。", en: "“{name}” and {n} more wait for it and won’t wait any longer." },
+  kept: { zh: "它会从所有设备上消失，可以从回收站恢复。写过的内容留在历史里。", en: "It disappears from all devices and can be restored from the trash. Its words stay in the history." },
+  deletedOn: { zh: "{day}删除，这里是它最后的内容。", en: "Deleted: {day}. This is what it said last." }, deletedBy: { zh: "{person} 在{day}删除，这里是它最后的内容。", en: "Deleted by {person}: {day}. This is what it said last." },
+  orphan: { zh: "它的上级任务“{name}”已删除，所以它现在在最上层。", en: "Its parent “{name}” was deleted, so it now stands at the top level." }, orphanBelow: { zh: "它的上级任务“{name}”已删除，所以它现在归到“{up}”下面。", en: "Its parent “{name}” was deleted, so it now stands below “{up}”." },
   out: { zh: "移出这个任务", en: "Take it out of this task" }, off: { zh: "移除", en: "Remove" },
   gone: { zh: "已删除的任务", en: "A deleted task" }, away: { zh: "还没到这台设备的内容", en: "Something that isn’t on this device yet" },
   due: { zh: "{day}截止", en: "due {day}" },
@@ -88,11 +97,41 @@ function stepOf(id: Doing, row: Task, index: Index): Step {
   return { id, name: { zh, en }, after: after[id], icon: icons[id], item, ...how[id]() };
 }
 
+/** Open subtasks go as long as they hang together with the task and Restore can put them back below it; under one that stays, all stay. */
+function goingWith(row: Task, index: Index, may: (row: Task, action: TaskAction) => boolean) {
+  const along: Task[] = [], stays: Task[] = [], met = new Set([row.key]), next = [row];
+  for (let above = next.pop(); above; above = next.pop()) {
+    if (above !== row) along.push(above);
+    const takes = may(above, "attach"), goes: Task[] = [];
+    for (const one of inOrder((index.children.get(above.key) ?? []).map(child => index.rows.get(child)!))) {
+      if (met.has(one.key)) continue;
+      met.add(one.key);
+      (takes && !one.archived && !closed(one) && may(one, "delete") ? goes : stays).push(one);
+    }
+    next.push(...goes.reverse());
+  }
+  return { along, stays };
+}
+
+function deleting(row: Task, index: Index, may: (row: Task, action: TaskAction) => boolean): Step {
+  const { key, $: { revision } } = row, { along, stays } = goingWith(row, index, may), goes = new Set([key, ...along.map(one => one.key)]), frees = [...new Set([...goes].flatMap(one => index.dependents.get(one) ?? []))].filter(one => !goes.has(one)).map(one => index.rows.get(one)!).filter(one => !one.archived && !closed(one));
+  const told: Told[] = [
+    ...stays.length ? [{ words: stays.length === 1 ? says.staysOne : says.stays, with: { name: stays[0]!.title, n: stays.length } }] : [],
+    ...frees.length ? [{ words: frees.length === 1 ? says.freesOne : says.frees, with: { name: frees[0]!.title, n: frees.length - 1 } }] : [],
+    { words: says.kept },
+  ];
+  return {
+    id: "delete", name: says.delete, after: { zh: "已移到回收站", en: "Moved to the trash" }, icon: "trash-2", item: seen(row), rare: true, destroys: true, says: told,
+    ...along.length && { along: { name: along.length === 1 ? says.goesOne : { zh: says.goes.zh.replace("{n}", String(along.length)), en: says.goes.en.replace("{n}", String(along.length)) }, items: along.map(seen), whole: true as const } },
+    act: ({ along }) => act(deleteTask, { tasks: [key, ...along.map(one => one.key as TaskKey)] }, [revision, ...along.map(one => one.revision)]),
+  };
+}
+
 const states = (row: Task) => (Object.keys(steps) as Doing[]).filter(id => (steps[id].from as readonly string[]).includes(row.status));
 
-function stepsOf(row: Task, index: Index, { may }: Held, solo: boolean): Step[] {
-  const { key, $: { revision } } = row, only = { tasks: [key] }, item = seen(row);
-  if (row.archived) return may("unarchive") ? [{ id: "unarchive", name: says.unarchive, after: { zh: "已取消归档", en: "Out of the archive" }, icon: "archive-restore", item, act: () => act(restoreTask, only, [revision]) }] : [];
+function stepsOf(row: Task, index: Index, held: (row: Task) => Held, solo: boolean): Step[] {
+  const { key, $: { revision } } = row, only = { tasks: [key] }, item = seen(row), { may } = held(row), last = may("delete") ? [deleting(row, index, (one, action) => held(one).may(action))] : [];
+  if (row.archived) return [...may("unarchive") ? [{ id: "unarchive", name: says.unarchive, after: { zh: "已取消归档", en: "Out of the archive" }, icon: "archive-restore", item, act: () => act(restoreTask, only, [revision]) }] : [], ...last];
   const shown = inSight[row.status], place = (id: Doing) => { const at = shown.indexOf(id); return at < 0 ? shown.length : at; };
   const found = states(row).filter(id => may(id) && !(id === "submit" && (solo || row.status === "in-review")) && !(id === "accept-again" && accepted(row, index.openBelow(key)) !== "again"));
   const all: Step[] = found.sort((a, b) => place(a) - place(b)).map(id => ({ ...stepOf(id, row, index), ...(!shown.includes(id) && { rare: true as const }) }));
@@ -103,7 +142,15 @@ function stepsOf(row: Task, index: Index, { may }: Held, solo: boolean): Step[] 
       act: ({ along }) => act(archiveTask, { tasks: [key, ...along.map(one => one.key as TaskKey)] }, [revision, ...along.map(one => one.revision)]),
     });
   }
-  return all;
+  return [...all, ...last];
+}
+
+function restoring(row: Task, trash: Trash): Step[] {
+  const along = trash.along(row), n = along.length;
+  return !trash.may(row) ? [] : [{
+    id: "restore", name: says.restore, icon: "archive-restore", item: seen(row), act: () => act(restoreTask, { tasks: [row.key, ...along.map(one => one.key)] }, [row, ...along].map(one => one.$.revision)),
+    after: n ? { zh: `已恢复，连同 ${n} 个子任务`, en: `Restored, with ${n} ${n === 1 ? "subtask" : "subtasks"}` } : { zh: "已恢复", en: "Restored" },
+  }];
 }
 
 function nextOf(row: Task, { held }: Held, solo: boolean, me: string, waits: boolean, again: boolean): string | undefined {
@@ -123,6 +170,8 @@ const daysBetween = (from: Day, to: string) => Math.round((Date.parse(to) - Date
 function linesOf(row: Task, index: Index, work: Work, held: Held, me: string, overdue: boolean, again: boolean): Line[] {
   const lines: Line[] = [], waits = closed(row) ? [] : index.waiting(row.key), solo = work.context.workspace.kind === "solo";
   if (row.archived) lines.push({ words: says.isArchived });
+  const above = index.goneAbove(row.key), up = index.parents(row.key).at(-1);
+  if (above) lines.push({ words: up ? says.orphanBelow : says.orphan, with: { name: { item: above.key, title: above.title }, ...up && { up: index.rows.get(up)!.title } } });
   if (index.circles.has(row.key) || waits.some(one => one.on === "circle") || waits.length > 0 && index.graph.task(row.key)?.issues.some(one => one.code === "cycle")) lines.push({ tone: "warn", words: says.circle });
   if (overdue) { const days = daysBetween(row.due!, work.today); lines.push({ tone: "crit", words: days === 1 ? says.late : says.overdue, with: { days } }); }
   const named = waits.filter(one => one.on === "prerequisite"), first = named[0];
@@ -158,7 +207,7 @@ class Source {
     if (this.#shows.size > 1) show();
     else {
       const tell = () => { this.#index = undefined; for (const each of [...this.#shows]) each(); };
-      this.#stops = [this.stay.live(tasks, {}, tell), this.stay.live(projects, {}, tell)];
+      this.#stops = [this.stay.live(tasks, {}, tell), this.stay.live(projects, {}, tell), this.stay.rights(tell)];
     }
     return () => {
       if (!this.#shows.delete(show) || this.#shows.size) return;
@@ -168,11 +217,12 @@ class Source {
     };
   }
 
+  find(key: TaskKey) { return this.stay.get(tasks, key) ? this.index.rows.get(key) : this.work.deleted(this.stay, key); }
   name(project: Key<"project"> | null) { return project && this.stay.get(projects, project)?.name; }
   held(row: Task) { return rights(this.work.context, this.stay, this.stay.by, row); }
 
   now(key: TaskKey, text: { readonly text: string; readonly revision: Task["$"]["revision"] } | undefined): ItemNow {
-    const { index, stay, work } = this, row = index.rows.get(key) ?? stay.deleted(tasks, key);
+    const { index, stay, work } = this, row = this.find(key);
     if (!row) { const fate = stay.fate(tasks, key); return { fate: fate === "on-its-way" ? fate : "unknown" }; }
     const held = this.held(row), solo = work.context.workspace.kind === "solo", project = index.project(key), projectName = this.name(project);
     const overdue = !closed(row) && !!row.due && row.due < work.today, again = accepted(row, index.openBelow(key)) === "again", waits = index.waiting(key).length > 0;
@@ -186,13 +236,16 @@ class Source {
       path: [...projectName ? [{ title: projectName }] : [], ...index.parents(key).map(at => ({ title: index.rows.get(at)!.title, item: at }))],
       state: { words: statuses[status], mark: overdue ? "overdue" as Mark : waits && !closed(row) && status !== "in-review" ? "waiting" as Mark : status },
     };
-    if (!index.rows.has(key)) return { ...shown, fate: "deleted", lines: [] };
+    if (!index.rows.has(key)) {
+      const { at, by: { person, agent } } = row.$.last, day = { day: localDay(at) as Day }, who = agent ? agent.id : solo ? undefined : { person };
+      return { ...shown, fate: "deleted", steps: restoring(row, new Trash(work, stay, work.context.deletedOf(tasks))), lines: [{ words: who ? says.deletedBy : says.deletedOn, with: { day, ...who && { person: who } } }] };
+    }
     const unreadable = row.$.open.flatMap(one => one.is === "unreadable" ? [one.field] : []);
     if (unreadable.length) {
       const names = unreadable.map(field => (taskFields as Record<string, Name>)[field] ?? { zh: field, en: field });
       return { ...shown, fate: "damaged", lines: [{ tone: "crit", words: says.broken, with: { fields: stay.say({ zh: names.map(one => one.zh).join("、"), en: names.map(one => one.en).join(", ") }) } }] };
     }
-    const all = stepsOf(row, index, held, solo), next = nextOf(row, held, solo, stay.me, waits, again);
+    const all = stepsOf(row, index, one => one === row ? held : this.held(one), solo), next = nextOf(row, held, solo, stay.me, waits, again);
     return {
       ...shown, fate: "here", steps: all, lines: linesOf(row, index, work, held, stay.me, overdue, again), open: row.$.open,
       ...(next && all.some(step => step.id === next) && { next }), mayNot: Object.keys(actionOf).filter(name => !held.may(actionOf[name]!)),
@@ -200,8 +253,8 @@ class Source {
   }
 
   row(key: TaskKey, more: Partial<Row> = {}, page?: TaskKey): Row {
-    const { index, stay } = this, row = index.rows.get(key), known = new Set(page && [page, ...index.parents(page)]);
-    if (!row) return { key, title: stay.say(stay.deleted(tasks, key) ? says.gone : says.away), ...more };
+    const { index, stay } = this, row = stay.get(tasks, key) && index.rows.get(key), known = new Set(page && [page, ...index.parents(page)]);
+    if (!row) return { key, title: stay.say(this.work.deleted(stay, key) ? says.gone : says.away), ...more };
     const { may } = this.held(row), { title, status, rank, due } = row, id = status === "done" ? "reopen" : status === "in-review" ? "accept" : "finish";
     return {
       key, title, item: seen(row), mark: status !== "in-review" && index.waiting(key).some(one => !("through" in one && one.through && known.has(one.through as TaskKey))) ? "waiting" : status, rank, ...(closed(row) && { over: true }),
@@ -262,7 +315,7 @@ export function page(work: Work): ItemCode {
       let text: { readonly text: string; readonly revision: Task["$"]["revision"] } | undefined, last = "", asked = "", over = false;
       const tell = () => {
         if (over) return;
-        const row = source.index.rows.get(key);
+        const row = source.find(key);
         if (row && row.$.revision !== text?.revision) {
           if ((row.description as LongText).length === 0) text = { text: "", revision: row.$.revision };
           else if (asked !== row.$.revision) {

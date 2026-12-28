@@ -101,6 +101,11 @@ test("a key belongs to the input method first, then to the text, then to the row
     strictEqual(commandOf({ ...press, composing: true }, "page"), null);
   }
   strictEqual(commandOf({ key: "ArrowDown" }, "page"), null);
+  strictEqual(commandOf({ key: "Enter", mod: true }, "blank"), "step");
+  strictEqual(commandOf({ key: "Enter", mod: true, shift: true }, "blank"), null);
+  strictEqual(commandOf({ key: "Enter", mod: true, alt: true }, "blank"), null);
+  strictEqual(commandOf({ key: "Enter", mod: true, prevented: true }, "blank"), null);
+  strictEqual(commandOf({ key: "Enter", mod: true, prevented: true }, "page"), null);
 });
 
 test("the contract: its examples pass its own checks, and a change can't be made without saying what was seen", () => {
