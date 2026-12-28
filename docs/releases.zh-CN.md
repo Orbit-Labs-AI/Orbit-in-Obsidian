@@ -108,6 +108,14 @@ Agent 绝不能自作主张写这条批准，也不能为了让检查通过而�
 
 本地检查没有通过的发布不要合并。先分清是环境问题还是测试失败，再把真实情况写进拉取请求。绝不为了让发布继续而绕过没有通过的检查或缺少的批准、改写标签、强制推送 `main`，或者合并另一个版本的拉取请求。
 
+## 统一插件的发布草稿
+
+只有维护者指定已有标签并手动触发时，[草稿工作流](../.github/workflows/draft-release.yml)才会运行。合并不会触发它，它也不会创建或移动标签。默认分支和带标签的提交中都须有这份工作流。标签就是 `orbit` 清单里的版本号，不加前缀。开发版标签应指向 `next` 第一父提交链上的提交，正式版标签须指向 `main` 上的合并提交。
+
+在本地核对标签后，运行 `gh workflow run draft-release.yml --ref "$TAG"`。只读构建任务核对标签，按锁文件安装依赖且不执行安装脚本，检查类型、模块边界和预算，然后运行 `npm run build -- --out bundle`。在本地用 `node scripts/release-draft.mjs source "$TAG"` 和 `node scripts/release-draft.mjs files "$TAG" bundle` 预先执行相同的保护检查。只接受 `main.js`、`manifest.json` 和可选的 `styles.css`。
+
+[GitHub 构建证明](https://github.com/actions/attest/tree/v4.2.2#usage)适用于公开仓库，私有仓库则需要 Enterprise Cloud。仓库仍为免费套餐下的私有仓库时，工作流在验证后停止，不生成草稿。公开后，由单独的任务生成文件证明，只有标签仍指向同一提交时才创建草稿。手工发布前请检查每个文件，用 `gh attestation verify main.js --repo Orbit-Labs-AI/Orbit-in-Obsidian` 核实来源，补全双语发布说明。
+
 ## 手工发布
 
 由合并发布拉取请求的 Agent 创建标签和 GitHub Release。绝不给未完成的提交打标签，也绝不在拉取请求合并之前发布一个版本；唯一的例外是[作为预发布公开的开发版](#作为预发布公开的开发版)。

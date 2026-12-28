@@ -108,6 +108,14 @@ These rules are instructions and local checks. Do not count on GitHub to stop a 
 
 Do not merge a release whose local checks fail. Distinguish a problem of the environment from a failing test, and record what really happened in the pull request. Never bypass a failing check or a missing approval, rewrite a tag, force-push `main` or merge a pull request of the other edition to unblock a release.
 
+## Drafts for the unified plugin
+
+The [draft workflow](../.github/workflows/draft-release.yml) runs only when a maintainer dispatches it for an existing tag. It does not run on merges and never creates or moves a tag. The workflow must be on the default branch and the tagged commit. The tag is the bare version in the `orbit` manifest. A development tag belongs on the first-parent history of `next`; a stable tag must name a merge on `main`.
+
+After checking the tag locally, run `gh workflow run draft-release.yml --ref "$TAG"`. The read-only builder verifies the tag, installs locked dependencies without install scripts, checks types, boundaries and budgets, and runs `npm run build -- --out bundle`. Preview the same safeguards locally with `node scripts/release-draft.mjs source "$TAG"` and `node scripts/release-draft.mjs files "$TAG" bundle`. Only `main.js`, `manifest.json` and optional `styles.css` are accepted.
+
+[GitHub attestations](https://github.com/actions/attest/tree/v4.2.2#usage) require a public repository or Enterprise Cloud for a private repository. While this repository is private on the free plan the workflow stops after validation, without a draft. Once public, a separate job attests the files and creates a draft only if the tag still points to the same commit. Before publishing by hand, inspect each file, verify its provenance with `gh attestation verify main.js --repo Orbit-Labs-AI/Orbit-in-Obsidian` and complete the bilingual release notes.
+
 ## Publishing a release by hand
 
 The agent that merged the release pull request creates the tag and the GitHub Release. Never tag unfinished commits or publish a version before its pull request is merged; the one exception is a [development build published as a pre-release](#development-builds-as-pre-releases).
