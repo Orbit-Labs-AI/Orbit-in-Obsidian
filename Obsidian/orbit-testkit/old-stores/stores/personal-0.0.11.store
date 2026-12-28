@@ -1,0 +1,1012 @@
+ORBIT-STORE v1
+store: personal-0.0.11
+files: 49
+sha256: 65063b0ae5a167974e4348c4635cb54ba1a7f938e3b395d3878955ccded02289
+meta: {"build":"orbit-personal-v0.0.11","edition":"personal","layout":1,"storeRoot":"Orbit"}
+localStorage: {"orbit-comments-drafts":{"Docs/学习计划.md":{"text":"草稿：待补充个人版双设备冲突验证","updatedAt":"2026-09-14T15:00:00.000Z"}},"orbit-personal-device":"22222222-2222-4222-8222-000000000001","orbit-personal-started":"1","orbit-ui-draft:choice":{"title":"未保存选择草稿"},"split-explorer-device":"22222222"}
+secretStorage: {"orbit-projects-token":"synthetic-personal-token-placeholder"}
+
+--- FILE path=".obsidian/plugins/orbit-board/data.json" encoding="utf8" eof="lf" bytes=71 sha256=6550b8314f273a52c15fafefbfb35bf08ad968fac5ce0b961c1bb3fffb880c3b
+{
+  "defaultView": "list",
+  "showDone": true,
+  "groupBy": "status"
+}
+--- END FILE
+
+--- FILE path=".obsidian/plugins/orbit-diagrams/data.json" encoding="utf8" eof="lf" bytes=22 sha256=cd81c05aa1fb87212a07a74ef60107d9551ed9f2319a4775bedf7fd8ba16d10e
+{
+  "theme": "auto"
+}
+--- END FILE
+
+--- FILE path=".obsidian/plugins/orbit-notify/data.json" encoding="utf8" eof="lf" bytes=537 sha256=db28fef97d5b2fef26fff5cb9b4f1978695984c9bc42b43292b3fc23969685b1
+{
+  "enabled": true,
+  "previews": true,
+  "kinds": {
+    "review": true,
+    "agent": true
+  },
+  "notices": [
+    {
+      "id": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+      "at": 1789286400000,
+      "summary": "合成助手完成了学习计划锚点校验",
+      "paths": [
+        "Docs/学习计划.md"
+      ],
+      "tasks": [
+        "80000000-0000-4000-8000-000000000001"
+      ]
+    }
+  ],
+  "receipts": {
+    "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa": "submitted"
+  }
+}
+--- END FILE
+
+--- FILE path=".obsidian/plugins/orbit-pdf/data.json" encoding="utf8" eof="lf" bytes=46 sha256=89334d82e27212dc1bb4234ae13b2a1126e18e9761866b973ffacbe03fa62ae5
+{
+  "pageSize": "A4",
+  "margins": "normal"
+}
+--- END FILE
+
+--- FILE path=".obsidian/plugins/orbit-personal/data.json" encoding="utf8" eof="lf" bytes=74 sha256=ce1e86d5f7f6fc17c525d3fa0b232c0b14df3575b0561415b8dad11a2f22ab4d
+{
+  "language": "zh-CN",
+  "remindersEnabled": true,
+  "textWidth": 760
+}
+--- END FILE
+
+--- FILE path=".obsidian/plugins/orbit-personal/diagnostics/2026-09.jsonl" encoding="utf8" eof="lf" bytes=568 sha256=6c44dc4f80d9835664be1cbb9860596bfdf066fb2917dad1ef2471b3fd6a8ccd
+{"v":1,"ts":"2026-09-14T12:00:00.000Z","device":"22222222","plugin":"orbit-personal","build":"0.0.11+2026.09.01","level":"warn","event":"personal.sync-check","data":{"device":"22222222"}}
+{"v":1,"ts":"2026-09-14T12:00:00.000Z","device":"22222222","plugin":"orbit-personal","build":"0.0.11+2026.09.01","level":"error","event":"personal.store-check","data":{"layout":1,"error":{"name":"Error","message":"Synthetic personal diagnostic check","code":"E_SYNTHETIC_PERSONAL","stack":"Error: Synthetic personal diagnostic check\n    at check (orbit-personal/main.js:1:1)"}}}
+--- END FILE
+
+--- FILE path=".obsidian/plugins/orbit-projects/data.json" encoding="utf8" eof="lf" bytes=34 sha256=caef0024f426baa11638269088ff3a11c27a0022c8c811f336e3be9200574378
+{
+  "defaultHost": "github.com"
+}
+--- END FILE
+
+--- FILE path=".obsidian/plugins/orbit-projects/snapshots/cache.json" encoding="utf8" eof="lf" bytes=116 sha256=836879e720216a47b3945eb68d050aa374db3db3697a60387c1fa763f1bd099d
+{
+  "schema": 1,
+  "updatedAt": "2026-09-13T10:00:00.000Z",
+  "repos": [
+    "orbit-synthetic/personal-notes"
+  ]
+}
+--- END FILE
+
+--- FILE path=".obsidian/plugins/orbit-split-explorer/data.json" encoding="utf8" eof="lf" bytes=85 sha256=a5e03d72b9d3923b39686b1b11692f8fb60e0bf89885a9db09324b7a1d7cbd66
+{
+  "history": true,
+  "property": "section",
+  "rules": [
+    "Docs/ : Notes"
+  ]
+}
+--- END FILE
+
+--- FILE path=".obsidian/plugins/orbit-tweet-card/data.json" encoding="utf8" eof="lf" bytes=22 sha256=cd81c05aa1fb87212a07a74ef60107d9551ed9f2319a4775bedf7fd8ba16d10e
+{
+  "theme": "auto"
+}
+--- END FILE
+
+--- FILE path=".split-explorer" encoding="utf8" eof="lf" bytes=33 sha256=8438336a2d777020dc86abbab50ddff166f0387fe4776111b31d7ef057553e75
+Docs/ : Notes
+Archive/ : Archive
+--- END FILE
+
+--- FILE path="Archive/2026-09/待归档笔记.md" encoding="utf8" eof="lf" bytes=81 sha256=ba753a1f0aeed2aa8dfdda76f48a4a7cf774fd17e6f2193b5740910a7c4b6112
+---
+added: 2026-08-26
+---
+# 待归档笔记
+
+归档后移入 Archive/2026-09/。
+--- END FILE
+
+--- FILE path="Attachments/架构简图.svg" encoding="utf8" eof="lf" bytes=146 sha256=5f52d62a15e0c15494382f056b919554dc2a2ca7274d0ec377c2e31ca2557657
+<svg xmlns="http://www.w3.org/2000/svg" width="120" height="60"><rect width="120" height="60" fill="#eef"/><text x="12" y="34">Orbit</text></svg>
+--- END FILE
+
+--- FILE path="Docs/公开随笔.md" encoding="utf8" eof="lf" bytes=95 sha256=d47ec6ec248a69532511678d0e2feee9131e338fe49ec7900f42c8be0232c6e2
+---
+added: 2026-08-25
+---
+# 个人公开随笔 ✍️
+
+发布到合成仓库的个人笔记。
+--- END FILE
+
+--- FILE path="Docs/半途中断归档.md" encoding="utf8" eof="lf" bytes=94 sha256=77c53b8bde20f5cce79d4c3c47920fec3d0cf3253c71cf7aabd1fd656cad9d3d
+---
+added: 2026-08-29
+---
+# 半途中断归档
+
+归档操作在中途中断的样例页面。
+--- END FILE
+
+--- FILE path="Docs/学习计划.md" encoding="utf8" eof="lf" bytes=546 sha256=85639de9932b59a87b46541c13859e9106c2e76c669787c10f47bdbd40264c79
+---
+added: 2026-08-20
+updated: 2026-09-10
+orbit_review: pending
+---
+# 个人学习与存储迁移笔记 📚
+
+> 新增前置说明：用于制造正文偏移，验证个人版评论锚点追踪。
+
+本段落用于个人版评论锚点测试：即使顶部插入导语，批注依然可以准确跟随段落位置。
+
+第二段用于已解决批注测试：记录双设备离线编辑与历史留痕的边界情形。
+
+架构参考图：![[架构简图.svg]]
+
+- [ ] 整理双设备离线合并清单
+- [x] 核对个人版任务数据库字段 ✅
+--- END FILE
+
+--- FILE path="Docs/已整理笔记.md" encoding="utf8" eof="lf" bytes=92 sha256=31f384122ce112944e5b2157e2db2c78aea6590e81ad9c01feed9a082ef1afd5
+---
+added: 2026-08-24
+---
+# 已整理笔记
+
+由 Docs/原名草稿.md 更名迁移而来。
+--- END FILE
+
+--- FILE path="Docs/曾归档后恢复.md" encoding="utf8" eof="lf" bytes=82 sha256=c3680fbb9737b6ac18c5edc0df51674af31cc8b078de437bd3e9af15811b300f
+---
+added: 2026-08-27
+---
+# 曾归档后恢复
+
+归档后再恢复回原路径。
+--- END FILE
+
+--- FILE path="Docs/独立任务页.md" encoding="utf8" eof="lf" bytes=299 sha256=cf931dddad557147edc1ab62fca5ecc6953774cb15fa4c1bec1b0f5921d49e5f
+---
+added: 2026-08-22
+orbit_kind: document-task
+orbit_id: 80000000-0000-4000-8000-000000000006
+orbit_status: in-progress
+orbit_priority: high
+orbit_due: 2026-09-28
+---
+# 独立文档任务：验证个人版导出与属性整理
+
+本笔记作为 document-task 存在，不依赖团队成员字段。
+--- END FILE
+
+--- FILE path="Docs/长文档规格.md" encoding="blob" blob="blobs/7ff77e3ca2627211.txt" bytes=210360 sha256=7ff77e3ca26272114ced7c715482e35df10a1ebe545622e543408468eaf9f3a2
+--- END FILE
+
+--- FILE path="Orbit/README.md" encoding="utf8" eof="lf" bytes=1059 sha256=48914fcd479791dda4be292c17bfa3e274ec00a65a4cf24bd98882274ddc36b7
+---
+added: 2026-08-20
+updated: 2026-08-20
+workspace: agent
+---
+
+# Orbit
+
+Orbit 插件在这个库里保存的内容都在这个文件夹里。
+
+- `任务.md`：旧版任务清单，存在时自动导入任务库。
+- `projects.json`：Orbit Projects 的 GitHub 仓库绑定配置。
+- `画布/`：从 Orbit Board 导出的画布。
+- `data/`：插件读写的数据，请不要手动修改。
+  - `scope.json`：读取复选框的文件夹，改过默认设置后才有。
+  - `tasks/`：结构化任务数据库，按月按设备存储。
+  - `choices/`：选择记录与方案日志。
+  - `comments/`：文档批注记录，按月存储。
+  - `publications/`：已发布到 GitHub 仓库的页面记录。
+  - `attachments.json`：自动维护的附件注册清单。
+  - `history/`：任务改动历史，每台设备每月一个文件。
+  - `explorer/`：Orbit Split View 移动与撤销历史。
+  - `state/`：跨设备状态：提醒回执、已读标记、稍后提醒和白板位置。
+- `store.json`：标明这个文件夹是 Orbit 的存储。
+--- END FILE
+
+--- FILE path="Orbit/data/attachments.json" encoding="utf8" eof="lf" bytes=284 sha256=a5616629a2be5a605e555dacc62673df839e306b6e8dcededdf92b6dd5091424
+{
+  "schema": 1,
+  "updatedAt": "2026-09-10T13:00:00.000Z",
+  "assets": [
+    {
+      "path": "Attachments/架构简图.svg",
+      "original_names": [
+        "架构简图.svg"
+      ],
+      "related_notes": [
+        "Docs/学习计划.md"
+      ],
+      "bytes": 146
+    }
+  ]
+}
+--- END FILE
+
+--- FILE path="Orbit/data/choices/81000000-0000-4000-8000-000000000001.json" encoding="utf8" eof="lf" bytes=1033 sha256=d947fc7e56e6e105978cfbc17b7315513b37b5e1ff19981cd68c7fce382ca9fa
+{
+  "schema": 1,
+  "id": "81000000-0000-4000-8000-000000000001",
+  "title": "个人笔记同步方式选择",
+  "context": "评估本地优先与跨端同步方案。",
+  "options": [
+    {
+      "id": "obsidian-sync",
+      "label": "Obsidian Sync",
+      "pros": "手机端开箱即用",
+      "cons": "需要开启同步全部文件类型"
+    },
+    {
+      "id": "git-backup",
+      "label": "Git 实时备份",
+      "pros": "完整历史版本",
+      "cons": "移动端配置较复杂"
+    }
+  ],
+  "chosenId": "",
+  "rationale": "",
+  "status": "open",
+  "priority": "high",
+  "revisitAt": "2026-09-24",
+  "links": {
+    "tasks": [
+      "80000000-0000-4000-8000-000000000001"
+    ],
+    "notes": [
+      "Docs/学习计划.md"
+    ],
+    "choices": []
+  },
+  "createdAt": "2026-09-07T09:00:00.000Z",
+  "updatedAt": "2026-09-07T09:00:00.000Z",
+  "history": [
+    {
+      "at": "2026-09-07T09:00:00.000Z",
+      "type": "created",
+      "summary": "个人笔记同步方式选择"
+    }
+  ],
+  "deleted": false,
+  "rev": 1
+}
+--- END FILE
+
+--- FILE path="Orbit/data/choices/81000000-0000-4000-8000-000000000002.json" encoding="utf8" eof="lf" bytes=1074 sha256=9be0ca4706d3966dabb689035bca8ddc4aaf97ce88fb6fdeb6d5af0e16424f13
+{
+  "schema": 1,
+  "id": "81000000-0000-4000-8000-000000000002",
+  "title": "附件目录命名规范",
+  "context": "统一图片与 SVG 附件保存目录。",
+  "options": [
+    {
+      "id": "attachments-root",
+      "label": "统一放在 Attachments/",
+      "pros": "",
+      "cons": ""
+    },
+    {
+      "id": "colocate",
+      "label": "按笔记同级存放",
+      "pros": "",
+      "cons": ""
+    }
+  ],
+  "chosenId": "attachments-root",
+  "rationale": "集中目录便于清单维护与孤儿附件检查。",
+  "status": "settled",
+  "priority": "none",
+  "revisitAt": "",
+  "links": {
+    "tasks": [],
+    "notes": [
+      "Docs/学习计划.md"
+    ],
+    "choices": []
+  },
+  "createdAt": "2026-09-07T11:00:00.000Z",
+  "updatedAt": "2026-09-07T15:00:00.000Z",
+  "history": [
+    {
+      "at": "2026-09-07T11:00:00.000Z",
+      "type": "created",
+      "summary": "附件目录命名规范"
+    },
+    {
+      "at": "2026-09-07T15:00:00.000Z",
+      "type": "updated",
+      "summary": "settled:attachments-root"
+    }
+  ],
+  "deleted": false,
+  "rev": 2
+}
+--- END FILE
+
+--- FILE path="Orbit/data/choices/81000000-0000-4000-8000-000000000003.json" encoding="utf8" eof="lf" bytes=1024 sha256=e885c85e5b43cc9848317fb73f67519c4e5c67b3f079c147d6fe8c0e4bcb1180
+{
+  "schema": 1,
+  "id": "81000000-0000-4000-8000-000000000003",
+  "title": "已归档旧方案备选",
+  "context": "",
+  "options": [
+    {
+      "id": "opt-a",
+      "label": "保留旧草稿",
+      "pros": "",
+      "cons": ""
+    },
+    {
+      "id": "opt-b",
+      "label": "直接清理",
+      "pros": "",
+      "cons": ""
+    }
+  ],
+  "chosenId": "",
+  "rationale": "",
+  "status": "archived",
+  "priority": "none",
+  "revisitAt": "",
+  "links": {
+    "tasks": [],
+    "notes": [
+      "Docs/待归档笔记.md"
+    ],
+    "choices": []
+  },
+  "createdAt": "2026-09-08T09:00:00.000Z",
+  "updatedAt": "2026-09-10T09:00:00.000Z",
+  "history": [
+    {
+      "at": "2026-09-08T09:00:00.000Z",
+      "type": "created",
+      "summary": "已归档旧方案备选"
+    },
+    {
+      "at": "2026-09-08T10:00:00.000Z",
+      "type": "updated",
+      "summary": "archived"
+    },
+    {
+      "at": "2026-09-10T09:00:00.000Z",
+      "type": "updated",
+      "summary": "archived"
+    }
+  ],
+  "deleted": false,
+  "rev": 3
+}
+--- END FILE
+
+--- FILE path="Orbit/data/choices/81000000-0000-4000-8000-000000000004.json" encoding="utf8" eof="lf" bytes=878 sha256=884e71182de73edb45ff685274091f1d2373ae33f32ccf463741251ba0a605a9
+{
+  "schema": 1,
+  "id": "81000000-0000-4000-8000-000000000004",
+  "title": "已软删除的测试选择项",
+  "context": "",
+  "options": [
+    {
+      "id": "opt-1",
+      "label": "方案一",
+      "pros": "",
+      "cons": ""
+    },
+    {
+      "id": "opt-2",
+      "label": "方案二",
+      "pros": "",
+      "cons": ""
+    }
+  ],
+  "chosenId": "",
+  "rationale": "",
+  "status": "open",
+  "priority": "none",
+  "revisitAt": "",
+  "links": {
+    "tasks": [],
+    "notes": [],
+    "choices": []
+  },
+  "createdAt": "2026-09-08T11:00:00.000Z",
+  "updatedAt": "2026-09-08T12:00:00.000Z",
+  "history": [
+    {
+      "at": "2026-09-08T11:00:00.000Z",
+      "type": "created",
+      "summary": "已软删除的测试选择项"
+    },
+    {
+      "at": "2026-09-08T12:00:00.000Z",
+      "type": "deleted",
+      "summary": "deleted"
+    }
+  ],
+  "deleted": true,
+  "rev": 2
+}
+--- END FILE
+
+--- FILE path="Orbit/data/comments/2026-09/0000000b-0000-4000-8000-000000000002.json" encoding="utf8" eof="lf" bytes=3000 sha256=eb48e11a9345a387ddc429a68933ff881b0474f295abd3c1da2153e5ad9a3881
+{
+  "schema": 1,
+  "id": "0000000b-0000-4000-8000-000000000002",
+  "entity": "comment",
+  "entityId": "0000000b-0000-4000-8000-000000000001",
+  "at": "2026-09-09T09:00:00.000Z",
+  "parents": [],
+  "patch": {
+    "documentId": "0000000b-0000-4000-8000-000000000001",
+    "text": "确认正文位移后批注仍能稳定附着 📍",
+    "resolved": false,
+    "deleted": false,
+    "anchor": {
+      "kind": "range",
+      "path": "Docs/学习计划.md",
+      "documentKey": "",
+      "documentHash": "0ea8aecff845cac601ce635fd15de920dddfd483e6a445bbd76179fd0ea39c55",
+      "textHash": "0ea8aecff845cac601ce635fd15de920dddfd483e6a445bbd76179fd0ea39c55",
+      "from": 101,
+      "to": 125,
+      "quote": "即使顶部插入导语，批注依然可以准确跟随段落位置。",
+      "prefix": "9-10\norbit_review: pending\n---\n# 个人学习与存储迁移笔记 📚\n\n本段落用于个人版评论锚点测试：",
+      "suffix": "\n\n第二段用于已解决批注测试：记录双设备离线编辑与历史留痕的边界情形。\n\n架构参考图：![[架构简图.svg]]\n\n- [ ] "
+    },
+    "origin": {
+      "version": {
+        "hash": "0ea8aecff845cac601ce635fd15de920dddfd483e6a445bbd76179fd0ea39c55",
+        "blob": "eede9ae1d101ac59b14eacdc9f6109baa8a699f5"
+      },
+      "state": "range",
+      "quote": "即使顶部插入导语，批注依然可以准确跟随段落位置。",
+      "length": 24,
+      "from": 101,
+      "to": 125,
+      "line": 7,
+      "endLine": 7,
+      "headings": [
+        "个人学习与存储迁移笔记 📚"
+      ],
+      "block": "paragraph"
+    },
+    "authors": [
+      "me"
+    ],
+    "range": {
+      "anchor": "2c1fdcdfce0294e59658661fd61098c772b3b9ca272e40e6cf51e90804161769",
+      "mode": "text",
+      "length": 24,
+      "start": {
+        "offset": 101,
+        "line": 7,
+        "quote": "即使顶部插入导语，批注依然可以准确跟随段落位置。\n\n第二段用于已解决批注测试：记录双设备离线编辑",
+        "context": "w: pending\n---\n# 个人学习与存储迁移笔记 📚\n\n本段落用于个人版评论锚点测试：",
+        "inner": 15,
+        "block": {
+          "kind": "paragraph",
+          "headings": [
+            "个人学习与存储迁移笔记 📚"
+          ],
+          "index": 0,
+          "ordinal": 0
+        }
+      },
+      "end": {
+        "offset": 125,
+        "line": 7,
+        "quote": "迁移笔记 📚\n\n本段落用于个人版评论锚点测试：即使顶部插入导语，批注依然可以准确跟随段落位置。",
+        "context": "\n\n第二段用于已解决批注测试：记录双设备离线编辑与历史留痕的边界情形。\n\n架构参考图：![[架构",
+        "inner": 39,
+        "block": {
+          "kind": "paragraph",
+          "headings": [
+            "个人学习与存储迁移笔记 📚"
+          ],
+          "index": 0,
+          "ordinal": 0
+        }
+      },
+      "structure": null
+    }
+  }
+}
+--- END FILE
+
+--- FILE path="Orbit/data/comments/2026-09/0000000b-0000-4000-8000-000000000004.json" encoding="utf8" eof="lf" bytes=955 sha256=683e2b17b9ff1e4c603098b96ef9a1c1cae653f9f9125eaffddc4fb39d8f95f2
+{
+  "schema": 1,
+  "id": "0000000b-0000-4000-8000-000000000004",
+  "entity": "comment",
+  "entityId": "0000000b-0000-4000-8000-000000000003",
+  "at": "2026-09-09T10:00:00.000Z",
+  "parents": [],
+  "patch": {
+    "documentId": "0000000b-0000-4000-8000-000000000001",
+    "parentId": "0000000b-0000-4000-8000-000000000001",
+    "text": "补充一条人工回复，记录验证步骤。",
+    "deleted": false,
+    "origin": {
+      "version": {
+        "hash": "0ea8aecff845cac601ce635fd15de920dddfd483e6a445bbd76179fd0ea39c55",
+        "blob": "eede9ae1d101ac59b14eacdc9f6109baa8a699f5"
+      },
+      "state": "range",
+      "quote": "即使顶部插入导语，批注依然可以准确跟随段落位置。",
+      "length": 24,
+      "from": 101,
+      "to": 125,
+      "line": 7,
+      "endLine": 7,
+      "headings": [
+        "个人学习与存储迁移笔记 📚"
+      ],
+      "block": "paragraph"
+    },
+    "authors": [
+      "me"
+    ]
+  }
+}
+--- END FILE
+
+--- FILE path="Orbit/data/comments/2026-09/0000000b-0000-4000-8000-000000000006.json" encoding="utf8" eof="lf" bytes=1055 sha256=f4e5c21bcbe80c89efc22d933eed15a2e08a5a3103522c66fb79f32749721ee0
+{
+  "schema": 1,
+  "id": "0000000b-0000-4000-8000-000000000006",
+  "entity": "comment",
+  "entityId": "0000000b-0000-4000-8000-000000000005",
+  "at": "2026-09-09T11:00:00.000Z",
+  "parents": [],
+  "patch": {
+    "documentId": "0000000b-0000-4000-8000-000000000001",
+    "parentId": "0000000b-0000-4000-8000-000000000001",
+    "text": "个人助手已完成段落锚点偏移校验。",
+    "deleted": false,
+    "origin": {
+      "version": {
+        "hash": "0ea8aecff845cac601ce635fd15de920dddfd483e6a445bbd76179fd0ea39c55",
+        "blob": "eede9ae1d101ac59b14eacdc9f6109baa8a699f5"
+      },
+      "state": "range",
+      "quote": "即使顶部插入导语，批注依然可以准确跟随段落位置。",
+      "length": 24,
+      "from": 101,
+      "to": 125,
+      "line": 7,
+      "endLine": 7,
+      "headings": [
+        "个人学习与存储迁移笔记 📚"
+      ],
+      "block": "paragraph"
+    },
+    "authors": [
+      "agent",
+      "me"
+    ],
+    "agent": {
+      "harness": "Orbit Agent",
+      "model": "Synthetic-Pro"
+    }
+  }
+}
+--- END FILE
+
+--- FILE path="Orbit/data/comments/2026-09/0000000b-0000-4000-8000-000000000008.json" encoding="utf8" eof="lf" bytes=2985 sha256=865cc4ea9d617d4183c8c3cf16eb6093db5a42bab11c9bfda02ba7b2f052976a
+{
+  "schema": 1,
+  "id": "0000000b-0000-4000-8000-000000000008",
+  "entity": "comment",
+  "entityId": "0000000b-0000-4000-8000-000000000007",
+  "at": "2026-09-09T12:00:00.000Z",
+  "parents": [],
+  "patch": {
+    "documentId": "0000000b-0000-4000-8000-000000000007",
+    "text": "这段已核对完成，可以标记解决。",
+    "resolved": false,
+    "deleted": false,
+    "anchor": {
+      "kind": "range",
+      "path": "Docs/学习计划.md",
+      "documentKey": "",
+      "documentHash": "0ea8aecff845cac601ce635fd15de920dddfd483e6a445bbd76179fd0ea39c55",
+      "textHash": "0ea8aecff845cac601ce635fd15de920dddfd483e6a445bbd76179fd0ea39c55",
+      "from": 140,
+      "to": 160,
+      "quote": "记录双设备离线编辑与历史留痕的边界情形。",
+      "prefix": "储迁移笔记 📚\n\n本段落用于个人版评论锚点测试：即使顶部插入导语，批注依然可以准确跟随段落位置。\n\n第二段用于已解决批注测试：",
+      "suffix": "\n\n架构参考图：![[架构简图.svg]]\n\n- [ ] 整理双设备离线合并清单\n- [x] 核对个人版任务数据库字段 ✅\n"
+    },
+    "origin": {
+      "version": {
+        "hash": "0ea8aecff845cac601ce635fd15de920dddfd483e6a445bbd76179fd0ea39c55",
+        "blob": "eede9ae1d101ac59b14eacdc9f6109baa8a699f5"
+      },
+      "state": "range",
+      "quote": "记录双设备离线编辑与历史留痕的边界情形。",
+      "length": 20,
+      "from": 140,
+      "to": 160,
+      "line": 9,
+      "endLine": 9,
+      "headings": [
+        "个人学习与存储迁移笔记 📚"
+      ],
+      "block": "paragraph"
+    },
+    "authors": [
+      "me"
+    ],
+    "range": {
+      "anchor": "ac4a2f614f59591b884a7bd25cc9243bfeb64d2a088505ec7a61457e244f0093",
+      "mode": "text",
+      "length": 20,
+      "start": {
+        "offset": 140,
+        "line": 9,
+        "quote": "记录双设备离线编辑与历史留痕的边界情形。\n\n架构参考图：![[架构简图.svg]]\n\n- [ ]",
+        "context": "人版评论锚点测试：即使顶部插入导语，批注依然可以准确跟随段落位置。\n\n第二段用于已解决批注测试：",
+        "inner": 13,
+        "block": {
+          "kind": "paragraph",
+          "headings": [
+            "个人学习与存储迁移笔记 📚"
+          ],
+          "index": 1,
+          "ordinal": 1
+        }
+      },
+      "end": {
+        "offset": 160,
+        "line": 9,
+        "quote": "依然可以准确跟随段落位置。\n\n第二段用于已解决批注测试：记录双设备离线编辑与历史留痕的边界情形。",
+        "context": "\n\n架构参考图：![[架构简图.svg]]\n\n- [ ] 整理双设备离线合并清单\n- [x] 核",
+        "inner": 33,
+        "block": {
+          "kind": "paragraph",
+          "headings": [
+            "个人学习与存储迁移笔记 📚"
+          ],
+          "index": 1,
+          "ordinal": 1
+        }
+      },
+      "structure": null
+    }
+  }
+}
+--- END FILE
+
+--- FILE path="Orbit/data/comments/2026-09/0000000b-0000-4000-8000-00000000000a.json" encoding="utf8" eof="lf" bytes=928 sha256=c3734708b869c7f62d86b3583e73247798c31de1963c0c3a97c973df39a635bd
+{
+  "schema": 1,
+  "id": "0000000b-0000-4000-8000-00000000000a",
+  "entity": "comment",
+  "entityId": "0000000b-0000-4000-8000-000000000009",
+  "at": "2026-09-09T12:30:00.000Z",
+  "parents": [],
+  "patch": {
+    "documentId": "0000000b-0000-4000-8000-000000000007",
+    "parentId": "0000000b-0000-4000-8000-000000000007",
+    "text": "收到，关闭该批注线索。",
+    "deleted": false,
+    "origin": {
+      "version": {
+        "hash": "0ea8aecff845cac601ce635fd15de920dddfd483e6a445bbd76179fd0ea39c55",
+        "blob": "eede9ae1d101ac59b14eacdc9f6109baa8a699f5"
+      },
+      "state": "range",
+      "quote": "记录双设备离线编辑与历史留痕的边界情形。",
+      "length": 20,
+      "from": 140,
+      "to": 160,
+      "line": 9,
+      "endLine": 9,
+      "headings": [
+        "个人学习与存储迁移笔记 📚"
+      ],
+      "block": "paragraph"
+    },
+    "authors": [
+      "me"
+    ]
+  }
+}
+--- END FILE
+
+--- FILE path="Orbit/data/comments/2026-09/0000000b-0000-4000-8000-00000000000b.json" encoding="utf8" eof="lf" bytes=316 sha256=7ecc12b4291102e6b5feb9dc2f563e488bcd9222870bed22ff73d0af117b8d1b
+{
+  "schema": 1,
+  "id": "0000000b-0000-4000-8000-00000000000b",
+  "entity": "comment",
+  "entityId": "0000000b-0000-4000-8000-000000000007",
+  "at": "2026-09-09T13:00:00.000Z",
+  "parents": [
+    "0000000b-0000-4000-8000-000000000008"
+  ],
+  "patch": {
+    "resolved": true,
+    "authors": [
+      "me"
+    ]
+  }
+}
+--- END FILE
+
+--- FILE path="Orbit/data/explorer/2026-09/22222222.jsonl" encoding="utf8" eof="lf" bytes=189 sha256=a80803015c24e8641a61243380e6b0d01c9c9cc1ce8b3a85fe802e1a5f87e4d3
+{"v":1,"id":"pexp-0001","time":"2026-09-04T09:00:00.000Z","sequence":1,"clock":1,"refs":[],"device":"22222222","type":"rename","from":"Docs/原名草稿.md","to":"Docs/已整理笔记.md"}
+--- END FILE
+
+--- FILE path="Orbit/data/history/2026-09/22222222-2222-4222-8222-000000000001.jsonl" encoding="utf8" eof="lf" bytes=905 sha256=a1c9a996b4561076b95e0b528540f2f802797b5a50a936b116b8363593653954
+{"v":1,"at":"2026-09-02T09:00:00.000Z","id":"80000000-0000-4000-8000-000000000001","event":"created","after":{"title":"完成个人版数据迁移核对 🚀","description":"验证双设备 JSONL 任务日志合并与字段完整性。","status":"todo","priority":"high","due":"2026-09-25","labels":["migration","personal"],"links":["Docs/长文档规格.md"],"note":"Docs/学习计划.md","path":"Orbit/data/tasks/2026-09/local--22222222-2222-4222-8222-000000000001.jsonl"}}
+{"v":1,"at":"2026-09-02T11:00:00.000Z","id":"80000000-0000-4000-8000-000000000003","event":"created","after":{"title":"搭建个人版基准样例 ✅","status":"done","priority":"low","note":"Docs/学习计划.md","path":"Orbit/data/tasks/2026-09/local--22222222-2222-4222-8222-000000000001.jsonl"}}
+{"v":1,"at":"2026-09-10T09:00:00.000Z","id":"80000000-0000-4000-8000-000000000005","event":"changed","after":{"archived":true}}
+--- END FILE
+
+--- FILE path="Orbit/data/history/2026-09/22222222-2222-4222-8222-000000000002.jsonl" encoding="utf8" eof="lf" bytes=1141 sha256=c34576f9a373a095d8173ef7f1e954cd0d5d181d19d14849fef5fa943e5000f2
+{"v":1,"at":"2026-09-03T12:00:00.000Z","id":"80000000-0000-4000-8000-000000000005","event":"created","after":{"title":"待归档页面的关联任务","status":"todo","priority":"low","note":"Docs/待归档笔记.md","path":"Orbit/data/tasks/2026-09/local--22222222-2222-4222-8222-000000000001.jsonl"}}
+{"v":1,"at":"2026-09-05T14:00:00.000Z","id":"80000000-0000-4000-8000-000000000004","event":"created","after":{"title":"第二台设备新建的离线任务 📱","description":"由平板设备写入，检验跨设备任务文件合并。","status":"todo","priority":"medium","due":"2026-09-29","labels":["pad"],"note":"Docs/已整理笔记.md","path":"Orbit/data/tasks/2026-09/local--22222222-2222-4222-8222-000000000002.jsonl"}}
+{"v":1,"at":"2026-09-06T09:30:00.000Z","id":"80000000-0000-4000-8000-000000000001","event":"changed","before":{"priority":"high","labels":["migration","personal"],"path":"Orbit/data/tasks/2026-09/local--22222222-2222-4222-8222-000000000001.jsonl"},"after":{"priority":"urgent","labels":["migration","personal","verified"],"path":"Orbit/data/tasks/2026-09/local--22222222-2222-4222-8222-000000000002.jsonl"}}
+--- END FILE
+
+--- FILE path="Orbit/data/publications/82000000-0000-4000-8000-000000000001.json" encoding="utf8" eof="lf" bytes=334 sha256=f17082e839b1779d41333a484f73344698011e7884ef3d5fe967e3255361b57a
+{
+  "schema": 1,
+  "id": "82000000-0000-4000-8000-000000000001",
+  "path": "Docs/公开随笔.md",
+  "repo": "orbit-synthetic/personal-notes",
+  "number": 7,
+  "kind": "pr",
+  "url": "https://github.com/orbit-synthetic/personal-notes/pull/7",
+  "title": "Publish synthetic personal essay",
+  "updatedAt": "2026-09-11T09:30:00.000Z"
+}
+--- END FILE
+
+--- FILE path="Orbit/data/scope.json" encoding="utf8" eof="lf" bytes=86 sha256=cee96ec48a6c3725c1b8e97da52284f4a349d503b8e1d3ebb9e20d029f63ed2a
+{
+  "schema": 1,
+  "watchedFolders": [],
+  "excludedFolders": [
+    "Templates"
+  ]
+}
+--- END FILE
+
+--- FILE path="Orbit/data/state/lifecycle-ops.json" encoding="utf8" eof="lf" bytes=1446 sha256=a05fbaae6c1c3261e28b54863f9689ba1f9b2bf00941dc35b66509b8df2db0d2
+[
+  {
+    "id": "0000000b-0000-4000-8000-00000000000c",
+    "action": "archive",
+    "at": "2026-09-10T09:00:00.000Z",
+    "moves": [
+      {
+        "from": "Docs/待归档笔记.md",
+        "to": "Archive/2026-09/待归档笔记.md"
+      }
+    ],
+    "archivedTasks": [
+      "80000000-0000-4000-8000-000000000005"
+    ],
+    "archivedChoices": [
+      "81000000-0000-4000-8000-000000000003"
+    ]
+  },
+  {
+    "id": "0000000b-0000-4000-8000-00000000000d",
+    "action": "archive",
+    "at": "2026-09-10T10:00:00.000Z",
+    "moves": [
+      {
+        "from": "Docs/曾归档后恢复.md",
+        "to": "Archive/2026-09/曾归档后恢复.md"
+      }
+    ],
+    "archivedTasks": [],
+    "archivedChoices": []
+  },
+  {
+    "id": "0000000b-0000-4000-8000-00000000000e",
+    "action": "delete",
+    "at": "2026-09-10T12:00:00.000Z",
+    "moves": [
+      {
+        "from": "Docs/待删除笔记.md",
+        "to": ""
+      }
+    ],
+    "archivedTasks": [],
+    "archivedChoices": []
+  },
+  {
+    "id": "83000000-0000-4000-8000-000000000001",
+    "action": "archive",
+    "at": "2026-09-10T13:00:00.000Z",
+    "state": "started",
+    "roots": [
+      {
+        "from": "Docs/半途中断归档.md",
+        "to": "Archive/2026-09/半途中断归档.md"
+      }
+    ],
+    "moves": [
+      {
+        "from": "Docs/半途中断归档.md",
+        "to": "Archive/2026-09/半途中断归档.md"
+      }
+    ],
+    "tasks": [],
+    "choices": []
+  }
+]
+--- END FILE
+
+--- FILE path="Orbit/data/state/notify--22222222-2222-4222-8222-000000000001.json" encoding="utf8" eof="lf" bytes=190 sha256=5ec32e837719945aef21b72ad746a2f79be1d95de9d83f772a9cf6aae8b90138
+{"schema":1,"namespace":"notify","device":"22222222-2222-4222-8222-000000000001","entries":{"r:notice-agent-1":[1,1789290000000],"t:80000000-0000-4000-8000-000000000001":[1,1789290000000]}}
+--- END FILE
+
+--- FILE path="Orbit/data/state/notify--22222222-2222-4222-8222-000000000002.json" encoding="utf8" eof="lf" bytes=131 sha256=3eaf3995329ca2bd0e74a38611f3e551fb0853991ca950f588e31f58b4cf6f2e
+{"schema":1,"namespace":"notify","device":"22222222-2222-4222-8222-000000000002","entries":{"b:notice-agent-1":[1,1789290000000]}}
+--- END FILE
+
+--- FILE path="Orbit/data/state/personal--22222222-2222-4222-8222-000000000001.json" encoding="utf8" eof="lf" bytes=214 sha256=f93f79da702aeba645cefabd964ac90baebc6eef872e0c3a7cb9582061dd7747
+{"schema":1,"namespace":"personal","device":"22222222-2222-4222-8222-000000000001","entries":{"onboarding.v1":[1,1789290000000],"reminder.shown:80000000-0000-4000-8000-000000000001":[1789290000000,1789290000000]}}
+--- END FILE
+
+--- FILE path="Orbit/data/state/whiteboard--22222222-2222-4222-8222-000000000001.jsonl" encoding="utf8" eof="lf" bytes=187 sha256=5fac6130548d0e50100e6b866cca80a4faf00f8ae13bf29ccdbfe495fcfc3cc1
+{"id":"80000000-0000-4000-8000-000000000001","x":100,"y":80,"at":"2026-09-12T09:00:00.000Z"}
+{"id":"80000000-0000-4000-8000-000000000002","x":380,"y":160,"at":"2026-09-12T09:05:00.000Z"}
+--- END FILE
+
+--- FILE path="Orbit/data/state/whiteboard--22222222-2222-4222-8222-000000000002.jsonl" encoding="utf8" eof="lf" bytes=94 sha256=4ec7d7d6bca04d4c41b6158ce1a7c7b2e7dc672699ab2aac2b08a0c4406ebd9c
+{"id":"80000000-0000-4000-8000-000000000004","x":120,"y":320,"at":"2026-09-12T10:00:00.000Z"}
+--- END FILE
+
+--- FILE path="Orbit/data/tasks/2026-09/local--22222222-2222-4222-8222-000000000001.jsonl" encoding="utf8" eof="lf" bytes=2995 sha256=ea7d8d20bc154c1be820805683112f6882e052fc971695236518624cef6490e1
+{"schema":1,"op":"create","id":"80000000-0000-4000-8000-000000000001","at":"2026-09-02T09:00:00.000Z","rev":1,"values":{"title":"完成个人版数据迁移核对 🚀","description":"验证双设备 JSONL 任务日志合并与字段完整性。","status":"todo","priority":"high","due":"2026-09-25","labels":["migration","personal"],"project":"","cycle":"","parentId":"","related":[],"blockedBy":[],"links":["Docs/长文档规格.md"],"note":"Docs/学习计划.md","rank":0,"archived":false,"createdAt":"2026-09-02T09:00:00.000Z","updatedAt":"2026-09-02T09:00:00.000Z"},"source":{"kind":"db","path":"Orbit/data/tasks","line":-1,"ref":"80000000-0000-4000-8000-000000000001"}}
+{"schema":1,"op":"create","id":"80000000-0000-4000-8000-000000000003","at":"2026-09-02T11:00:00.000Z","rev":1,"values":{"title":"搭建个人版基准样例 ✅","description":"","status":"done","priority":"low","due":"","labels":[],"project":"","cycle":"","parentId":"","related":[],"blockedBy":[],"links":[],"note":"Docs/学习计划.md","rank":0,"archived":false,"createdAt":"2026-09-02T11:00:00.000Z","updatedAt":"2026-09-02T11:00:00.000Z"},"source":{"kind":"db","path":"Orbit/data/tasks","line":-1,"ref":"80000000-0000-4000-8000-000000000003"}}
+{"schema":1,"op":"migrate","id":"80000000-0000-4000-8000-000000000002","at":"2026-09-03T10:00:00.000Z","rev":1,"values":{"title":"检查子任务嵌套与依赖关系","description":"","status":"in-progress","priority":"medium","due":"2026-09-22","labels":[],"project":"","cycle":"","parentId":"80000000-0000-4000-8000-000000000001","related":[],"blockedBy":["80000000-0000-4000-8000-000000000003"],"links":[],"note":"Docs/学习计划.md","rank":0,"archived":false,"createdAt":"2026-09-03T10:00:00.000Z","updatedAt":"2026-09-03T10:00:00.000Z"},"source":{"kind":"db","path":"Orbit/data/tasks","line":-1,"ref":"80000000-0000-4000-8000-000000000002","personal":true}}
+{"schema":1,"op":"create","id":"80000000-0000-4000-8000-000000000005","at":"2026-09-03T12:00:00.000Z","rev":1,"values":{"title":"待归档页面的关联任务","description":"","status":"todo","priority":"low","due":"","labels":[],"project":"","cycle":"","parentId":"","related":[],"blockedBy":[],"links":[],"note":"Docs/待归档笔记.md","rank":0,"archived":false,"createdAt":"2026-09-03T12:00:00.000Z","updatedAt":"2026-09-03T12:00:00.000Z"},"source":{"kind":"db","path":"Orbit/data/tasks","line":-1,"ref":"80000000-0000-4000-8000-000000000005"}}
+{"schema":1,"op":"update","id":"80000000-0000-4000-8000-000000000005","at":"2026-09-10T09:00:00.000Z","rev":2,"values":{"title":"待归档页面的关联任务","description":"","status":"todo","priority":"low","due":"","labels":[],"project":"","cycle":"","parentId":"","related":[],"blockedBy":[],"links":[],"note":"Docs/待归档笔记.md","rank":0,"archived":true,"createdAt":"2026-09-03T12:00:00.000Z","updatedAt":"2026-09-10T09:00:00.000Z"},"source":{"kind":"db","path":"Orbit/data/tasks","line":-1,"ref":"80000000-0000-4000-8000-000000000005"}}
+--- END FILE
+
+--- FILE path="Orbit/data/tasks/2026-09/local--22222222-2222-4222-8222-000000000002.jsonl" encoding="utf8" eof="lf" bytes=1330 sha256=b982ba0d2ec27116cd7f1e123329d38bb2df5696b937452c4eaab52f8fe07477
+{"schema":1,"op":"create","id":"80000000-0000-4000-8000-000000000004","at":"2026-09-05T14:00:00.000Z","rev":1,"values":{"title":"第二台设备新建的离线任务 📱","description":"由平板设备写入，检验跨设备任务文件合并。","status":"todo","priority":"medium","due":"2026-09-29","labels":["pad"],"project":"","cycle":"","parentId":"","related":[],"blockedBy":[],"links":[],"note":"Docs/已整理笔记.md","rank":0,"archived":false,"createdAt":"2026-09-05T14:00:00.000Z","updatedAt":"2026-09-05T14:00:00.000Z"},"source":{"kind":"db","path":"Orbit/data/tasks","line":-1,"ref":"80000000-0000-4000-8000-000000000004"}}
+{"schema":1,"op":"update","id":"80000000-0000-4000-8000-000000000001","at":"2026-09-06T09:30:00.000Z","rev":2,"values":{"title":"完成个人版数据迁移核对 🚀","description":"验证双设备 JSONL 任务日志合并与字段完整性。","status":"todo","priority":"urgent","due":"2026-09-25","labels":["migration","personal","verified"],"project":"","cycle":"","parentId":"","related":[],"blockedBy":[],"links":["Docs/长文档规格.md"],"note":"Docs/学习计划.md","rank":0,"archived":false,"createdAt":"2026-09-02T09:00:00.000Z","updatedAt":"2026-09-06T09:30:00.000Z"},"source":{"kind":"db","path":"Orbit/data/tasks","line":-1,"ref":"80000000-0000-4000-8000-000000000001"}}
+--- END FILE
+
+--- FILE path="Orbit/projects.json" encoding="utf8" eof="lf" bytes=277 sha256=a7e5cccb7c2167522b51f7ba3b07bef9eacb362623523084ec6d5eeebff7add3
+{
+  "schema": 1,
+  "projects": [
+    {
+      "id": "orbit-synthetic/personal-notes",
+      "name": "Personal Notes",
+      "repo": "orbit-synthetic/personal-notes",
+      "folder": "Docs",
+      "branch": "main",
+      "host": "github.com",
+      "isDefault": true
+    }
+  ]
+}
+--- END FILE
+
+--- FILE path="Orbit/store.json" encoding="utf8" eof="lf" bytes=85 sha256=a9412d51adb58b24b822e83db009022a8dd3a2fdf437de7eb0097ef4c5153360
+{
+  "schema": 1,
+  "store": "orbit-personal",
+  "layout": 1,
+  "migratedSchema": 2
+}
+--- END FILE
+
+--- FILE path="Orbit/任务.md" encoding="utf8" eof="lf" bytes=63 sha256=ed59017c63b5f2a31d93007382c752ffad6f14a3c08a9790e7f37caa11b5e4d5
+---
+orbit_kind: tasks
+---
+> [!info] Managed by Orbit.
+
+# Tasks
+--- END FILE
+
+--- FILE path="Orbit/画布/个人任务总览 2026-09-12T12-00-00.canvas" encoding="utf8" eof="lf" bytes=2102 sha256=82ea9e087c26b0426adf408d2436ea91b2b9e1ff7b9bc858258da047c4607530
+{
+  "nodes": [
+    {
+      "id": "snapshot",
+      "type": "text",
+      "x": 0,
+      "y": -210,
+      "width": 760,
+      "height": 170,
+      "text": "# 个人任务总览\n\nSnapshot. Move cards freely; positions and captions do not change the tasks. Edit the linked Markdown file or use Orbit Board. Export again for a fresh layout; this file is never overwritten."
+    },
+    {
+      "id": "group-todo",
+      "type": "group",
+      "x": 0,
+      "y": 0,
+      "width": 420,
+      "height": 770,
+      "label": "todo"
+    },
+    {
+      "id": "group-in-progress",
+      "type": "group",
+      "x": 440,
+      "y": 0,
+      "width": 420,
+      "height": 420,
+      "label": "in-progress"
+    },
+    {
+      "id": "task-80000000-0000-4000-8000-000000000001",
+      "type": "text",
+      "x": 20,
+      "y": 50,
+      "width": 380,
+      "height": 110,
+      "text": "**完成个人版数据迁移核对 🚀**\n\ntodo\n\nLinked source below"
+    },
+    {
+      "id": "source-80000000-0000-4000-8000-000000000001",
+      "type": "file",
+      "x": 20,
+      "y": 170,
+      "width": 380,
+      "height": 200,
+      "file": "Docs/学习计划.md"
+    },
+    {
+      "id": "task-80000000-0000-4000-8000-000000000004",
+      "type": "text",
+      "x": 20,
+      "y": 400,
+      "width": 380,
+      "height": 110,
+      "text": "**第二台设备新建的离线任务 📱**\n\ntodo\n\nLinked source below"
+    },
+    {
+      "id": "source-80000000-0000-4000-8000-000000000004",
+      "type": "file",
+      "x": 20,
+      "y": 520,
+      "width": 380,
+      "height": 200,
+      "file": "Docs/已整理笔记.md"
+    },
+    {
+      "id": "task-80000000-0000-4000-8000-000000000002",
+      "type": "text",
+      "x": 460,
+      "y": 50,
+      "width": 380,
+      "height": 110,
+      "text": "**检查子任务嵌套与依赖关系**\n\nin-progress\n\nLinked source below"
+    },
+    {
+      "id": "source-80000000-0000-4000-8000-000000000002",
+      "type": "file",
+      "x": 460,
+      "y": 170,
+      "width": 380,
+      "height": 200,
+      "file": "Docs/学习计划.md"
+    }
+  ],
+  "edges": []
+}
+--- END FILE
