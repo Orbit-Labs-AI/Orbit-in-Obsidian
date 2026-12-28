@@ -3,7 +3,7 @@ import { test } from "node:test";
 import { Hub } from "../kit/world/carriers.ts";
 import { Device, World } from "../kit/world/world.ts";
 import {
-  collection, command, contract, day, dialog, either, event, fence, flag, give, implement, key, list, maybe, offer, one, operation, Orbit, orNull, pages, point, property, setting, settingsPart, shape, signal, text, view, way, whole, writes,
+  collection, command, contract, day, dialog, either, event, fence, flag, give, implement, key, list, maybe, offer, one, operation, Orbit, orNull, pages, point, property, setting, settingsPart, settingsParts, shape, signal, text, view, way, whole, writes,
 } from "../../src/kernel/index.ts";
 import type { Gesture, Pages, Type } from "../../src/kernel/index.ts";
 
@@ -76,6 +76,17 @@ test("via note always needs a person's single-use Gesture and inNotes, whatever 
 
   strictEqual(noteCaller.may(fromNoteMay).yes, true);
   strictEqual(noteCaller.may(fromNoteNever).yes, true);
+  const preview = async (key: string) => {
+    const press = orbit.press();
+    const dry = await world.finish(noteCaller.call(fromNoteMay, { title: "reviewed" }, { press, key, dry: true }));
+    return { key, press, plan: dry.plan!.seal };
+  };
+  const reserved = await preview("once");
+  await world.finish(noteCaller.call(fromNoteMay, { title: "reviewed" }, reserved));
+  await rejects(world.finish(noteCaller.call(fromNoteMay, { title: "reviewed" }, reserved)), { code: "person-only" });
+  const changed = await preview("changed");
+  await rejects(world.finish(noteCaller.call(fromNoteMay, { title: "changed" }, changed)), { code: "plan-changed" });
+  await rejects(world.finish(noteCaller.call(fromNoteMay, { title: "reviewed" }, changed)), { code: "person-only" });
   const click = orbit.press();
   const added = await world.finish(noteCaller.call(fromNoteMay, { title: "clicked" }, { press: click }));
   await rejects(Promise.resolve(noteCaller.call(fromNoteMay, { title: "replay" }, { press: click })), { code: "person-only" });
@@ -95,6 +106,26 @@ test("via note always needs a person's single-use Gesture and inNotes, whatever 
 
   await alice.close();
   await bob.close();
+});
+
+test("a settings contribution supplies sentences at the declared place, not a drawing function", async () => {
+  const name = zh("Note width", "笔记宽度"), feature = "sample.width", at = "general/window";
+  const width = setting({ id: "sample.width", feature, name, what: name, for: "person", level: "main", at, order: 4, short: name, first: 1,
+    type: one("fixed", "fluid"), normal: "fluid", says: { fixed: zh("Fixed width", "固定宽度"), fluid: zh("Fit window", "适应窗口") } });
+  const part = settingsPart({ id: "sample.lines", feature, name, icon: "sliders", at, order: 5, first: 2 });
+  const of = contract({ id: "sample", settings: [width], gives: [part] });
+  const world = new World(), device = new Device(world, [{ of, load: async () => ({ default: implement(of, () => ({ gives: {
+    "sample.lines": (stay, show) => show([{ kind: "says", id: width.id, says: width.says![stay.setting(width)], places: {} }]),
+  } })) }) }]);
+  const orbit = await device.open();
+  await world.finish(orbit.part(of.id).start());
+  let sentence = "";
+  orbit.me.items(settingsParts, items => {
+    items[0]!.code!(orbit.me, lines => { if (lines[0]?.kind === "says") sentence = lines[0].says.zh; });
+  });
+  await world.run();
+  deepStrictEqual([width.at, width.order, width.first, width.short.zh, sentence], [at, 4, 1, "笔记宽度", "适应窗口"]);
+  await device.close();
 });
 
 test("declarations carry stable register kinds, own way IDs, bilingual collection names, properties and signals", () => {

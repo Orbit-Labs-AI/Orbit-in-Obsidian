@@ -109,7 +109,7 @@ export class Gate {
   outside(): void { if (this.#deciding) throw new Refusal("forbidden", "a decision may use only its transaction"); }
   readonly #agreements = new Map<string, ActId>();
   readonly #rules = new Map<string, [Operation, Writes][]>();
-  readonly #presses = new WeakMap<Gesture, string | undefined>();
+  readonly #presses = new WeakMap<Gesture, string | { note: string } | undefined>();
   press(plan?: string): Gesture {
     const press = Object.freeze({}) as Gesture;
     this.#presses.set(press, plan);
@@ -332,7 +332,9 @@ export class Gate {
     const input = freeze(operation.input.check(given, ""));
     allow(this.may(caller, operation, input));
     if (options.press && !this.#presses.has(options.press)) throw new Refusal("person-only", "this click is not valid");
-    const pressed = !!options.press && this.#presses.get(options.press) === undefined && this.#presses.delete(options.press);
+    const binding = options.press && this.#presses.get(options.press);
+    const pressed = !!options.press && typeof binding !== "string" && this.#presses.delete(options.press) &&
+      (!binding || (caller.via === "note" && !options.dry && options.plan === binding.note));
     if (!pressed && (caller.via === "note" || (operation.agent === "never" && !("legacy" in operation) && !options.dry))) throw new Refusal("person-only", "a personal confirmation is required");
     if (operation === resolveConflict && !options.expect) throw new Refusal("unseen", "review the alternatives first");
     if (!options.key) return this.#run(found.home, operation, input, caller, options, call, undefined, undefined, pressed);
@@ -487,10 +489,13 @@ export class Gate {
         return undoing || resolving ? title + ": " + list.map(c => c.what + " = " + c.after).join(", ") : title;
       };
       const says = { en: say("en"), zh: say("zh") };
-      const seal = [now, salt, await this.#store.hash([now, salt, by, via, key ?? null, operation.id, input, says, changes, out ?? null])].join(".");
+      const seal = [now, salt, await this.#store.hash([now, salt, by, via, key ?? null, operation.id, input, options.expect ?? null, says, changes, out ?? null])].join(".");
       if (options.plan !== undefined && options.plan !== seal) throw new Refusal("plan-changed", { en: "The plan changed; review it again.", zh: "方案有变化，请重新确认。" });
       const plan = freeze({ says, changes: list, records: structuredClone(changes), seal, destroys: changes.some(c => c.set[GONE] === true), reaches: reaching, exact: !reaching });
-      if (options.dry) return { out, would: plan.records, plan };
+      if (options.dry) {
+        if (via === "note" && options.press) this.#presses.set(options.press, { note: seal });
+        return { out, would: plan.records, plan };
+      }
       if (asks && by.agent) {
         const yes = this.#agreements.get(seal);
         const click = options.press && this.#presses.get(options.press) === seal && this.#presses.delete(options.press);
