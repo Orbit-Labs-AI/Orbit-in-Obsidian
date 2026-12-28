@@ -32,6 +32,18 @@ const GATHER = 3;
 const OTHERS: Group = { id: "", name: ["其他", "Other"] };
 const groupKey = (id: string) => `group\n${id}`, restKey = (parent: string | null) => `rest\n${parent ?? ""}`;
 
+/** A key of its own for every row, also when two have the same ID, so that none is lost. */
+export function keysOf<T>(rows: readonly T[], id: (row: T) => string): readonly string[] {
+  const used = new Set<string>();
+  return rows.map(row => {
+    const own = id(row);
+    let key = own;
+    for (let turn = 2; used.has(key); turn += 1) key = `${own}\n${turn}`;
+    used.add(key);
+    return key;
+  });
+}
+
 type Node<T> = { readonly kind: Line<T>["kind"]; readonly key: string; readonly row: T | null; readonly group: Group | null; parent: string | null; count: number; done: number; readonly whole: string | null };
 
 const KEYS = ["kind", "id", "row", "group", "count", "done", "level", "depth", "parent", "open", "position", "of", "apart"] as const;
@@ -39,14 +51,7 @@ const same = <T>(a: Line<T>, b: Line<T>) => KEYS.every(key => a[key] === b[key])
 
 /** Every row once, under its heading and its whole. A line that has not changed is the same object as `before`, so that only what changed is drawn again. */
 export function outline<T>({ rows, id, parent, group, groups = [], done }: Shape<T>, folds: Folds, before: ReadonlyMap<string, Line<T>> = new Map()): Line<T>[] {
-  const nodes = new Map<string, Node<T>>(), keys: string[] = [];
-  for (const row of rows) {
-    const own = id(row);
-    let key = own;
-    for (let turn = 2; nodes.has(key); turn += 1) key = `${own}\n${turn}`;
-    nodes.set(key, { kind: "row", key, row, group: null, parent: null, count: 0, done: 0, whole: parent?.(row) ?? null });
-    keys.push(key);
-  }
+  const keys = keysOf(rows, id), nodes = new Map<string, Node<T>>(keys.map((key, at) => [key, { kind: "row", key, row: rows[at]!, group: null, parent: null, count: 0, done: 0, whole: parent?.(rows[at]!) ?? null }]));
   for (const key of keys) { const node = nodes.get(key)!; node.parent = node.whole !== null && node.whole !== key && nodes.has(node.whole) ? node.whole : null; }
 
   const finished = new Set(done ? keys.filter(key => done(nodes.get(key)!.row!)) : []);

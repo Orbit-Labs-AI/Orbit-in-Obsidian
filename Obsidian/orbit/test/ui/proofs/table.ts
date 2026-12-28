@@ -45,7 +45,7 @@ export const table: readonly Proof[] = [
     const result = await screen.run(async () => {
       const drawn: string[] = [];
       const { rows } = orbit.table("scroll-draws", 2000, "height:400px;width:700px", {
-        columns: [{ ...orbit.columns[0]!, draw: row => { drawn.push(row.id); return orbit.host.language.value === "zh" ? row.title : "EN:" + row.title; } }],
+        columns: [{ ...orbit.taskColumns[0]!, draw: row => { drawn.push(row.id); return orbit.host.language.value === "zh" ? row.title : "EN:" + row.title; } }],
       });
       await new Promise(done => setTimeout(done, 100));
       const before = [...document.querySelectorAll<HTMLElement>("[data-id]")].map(el => el.dataset.id!);
@@ -102,7 +102,7 @@ export const table: readonly Proof[] = [
     const calls = await screen.run(async () => {
       const drawn: string[] = [];
       const { rows } = orbit.table("draws", 2000, "height:400px;width:700px", {
-        columns: [{ ...orbit.columns[0]!, draw: row => { drawn.push(row.id); return row.title; } }],
+        columns: [{ ...orbit.taskColumns[0]!, draw: row => { drawn.push(row.id); return row.title; } }],
       });
       await new Promise(done => setTimeout(done, 100));
       drawn.length = 0;

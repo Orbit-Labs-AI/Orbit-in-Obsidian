@@ -9,6 +9,7 @@ export type { AnswerState, KernelScreen, KernelStay, Stop, Surface } from "./sur
 export { Native } from "./native.ts";
 export { Button } from "./parts/button/button.ts";
 export { Chip } from "./parts/chip/chip.ts";
+export { columns, type ColumnsProps, type Lane, type Verdict } from "./parts/columns/columns.ts";
 export { openDialog, type DialogSpec, type Form } from "./parts/dialog/dialog.ts";
 export { EditableWord, type Change } from "./parts/editable-word/editable-word.ts";
 export { FilterChip } from "./parts/filter-chip/filter-chip.ts";

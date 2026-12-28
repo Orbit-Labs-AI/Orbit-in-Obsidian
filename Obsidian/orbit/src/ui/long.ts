@@ -8,6 +8,7 @@ import { steady } from "./steady.ts";
 /** Which rows are drawn, and the space that the others take. */
 export type Span = { readonly from: number; readonly to: number; readonly above: number; readonly below: number };
 export type Long = {
+  /** Holds the rows, each with its key as `data-id`, or as `data-card` when it holds rows of its own. */
   readonly body: RefObject<HTMLElement | null>;
   /** The first and the last child of the body: they are as high as the rows that are not drawn. */
   readonly above: RefObject<HTMLElement | null>;
@@ -15,6 +16,8 @@ export type Long = {
   readonly span: Live<Span>;
   /** The first row that nothing covers. */
   readonly first: Live<number>;
+  /** How many rows can be seen or lie above, with the part of the last one: 3.4 when six tenths of the fourth are cut off. */
+  readonly rest: Live<number>;
   /** Whether rows lie above what can be seen. */
   readonly under: Live<boolean>;
   index(key: string): number;
@@ -30,20 +33,24 @@ export type Long = {
 };
 
 const MORE_ROWS = 6;
+/** Where our own scrolling has left each place, whichever list did it: any other movement is a person's, and nothing holds him then. */
+const left = new WeakMap<Element, number>();
 
 /**
  * Draws of a long list only what can be seen. It has no scroll bar of its own: it follows whatever scrolls around it,
  * a tab, a dialog or a column, so a page never gets a second place to scroll in.
  */
-export function long({ life, ground }: { readonly life: Life; readonly ground: Ground }, keys: Live<readonly string[]>, { guess, lid = () => 0, more = MORE_ROWS }: {
+export function long({ life, ground }: { readonly life: Life; readonly ground: Ground }, keys: Live<readonly string[]>, { guess, lid = () => 0, more = MORE_ROWS, steers = () => true }: {
   /** How high a row is before it was drawn. */
   readonly guess: Live<number>;
   /** How much of the view is covered by what sticks to its edge. */
   readonly lid?: () => number;
   readonly more?: number;
+  /** Of several lists beside each other in one place only one may move it when heights change. */
+  readonly steers?: () => boolean;
 }): Long {
   const body = createRef<HTMLElement>(), above = createRef<HTMLElement>(), below = createRef<HTMLElement>();
-  const top = state(0), high = state(0), laid = state(0), first = state(0), names = new WeakMap<Element, string>();
+  const top = state(0), high = state(0), laid = state(0), first = state(0), rest = state(0), names = new WeakMap<Element, string>();
   let heights = new Heights<string>(guess.peek()), guessed = guess.peek(), places = new Map<string, number>(), elements = new Map<string, HTMLElement>();
   let around: readonly HTMLElement[] = [], kept: string | null = null, mark: { readonly key: string; readonly y: number } | null = null, settled: readonly string[] | null = null, begun = false;
 
@@ -75,6 +82,9 @@ export function long({ life, ground }: { readonly life: Life; readonly ground: G
       top.value = y;
       high.value = Math.max(0, to - Math.max(from, box.top));
       first.value = heights.at(y + lid());
+      const end = y + high.peek(), last = heights.at(end);
+      const start = heights.top(last), tall = heights.top(last + 1) - start;
+      rest.value = last >= list.length - 1 && start + tall <= end + 1 ? list.length : last + (tall ? Math.round(Math.max(0, Math.min(end - start, tall)) / tall * 10) / 10 : 0);
     });
     const key = list[heights.at(y)];
     mark = y > 0 && key !== undefined ? { key, y: heights.top(heights.at(y)) - y } : null;
@@ -87,6 +97,7 @@ export function long({ life, ground }: { readonly life: Life; readonly ground: G
       if (Math.abs(rest) < 0.5) return;
       const before = one.scrollTop;
       one.scrollTo({ top: before + rest, behavior: "instant" });
+      left.set(one, one.scrollTop);
       rest -= one.scrollTop - before;
     }
   };
@@ -95,25 +106,30 @@ export function long({ life, ground }: { readonly life: Life; readonly ground: G
     const { from, to } = view(), box = row.getBoundingClientRect(), under = from + lid() - box.top, over = box.bottom - to;
     if (under > 0) scroll(-under); else if (over > 0) scroll(Math.min(over, -under));
   };
+  /** Keeps the row in sight. Where the places stand after our own drawing is no movement of a person either. */
+  const hold = (row: HTMLElement) => {
+    reveal(row);
+    for (const one of [...around, row.ownerDocument.scrollingElement]) if (one) left.set(one, one.scrollTop);
+  };
   /** Takes the real heights of rows; what one sees stays where it is while those above it change. */
   const learn = (found: readonly (readonly [string, number])[]) => {
     const { changed, moved } = heights.measure(found, heights.at(top.peek()));
     if (!changed) return false;
     laid.value += 1;
-    if (moved && top.peek() > 0) scroll(moved);
+    if (moved && top.peek() > 0 && steers()) scroll(moved);
     return true;
   };
   const sizes = life.sizes(entries => {
     if (!learn(entries.flatMap(([element, size]) => { const key = names.get(element); return key === undefined ? [] : [[key, size.height] as const]; }))) return;
     look();
     const row = elements.get(kept ?? "");
-    if (row) reveal(row);
+    if (row) hold(row);
   });
   /** Which rows are in the page now. A new one is measured at once: with a guess, the end of the list would move with every drawing and ask for the next one. */
   const count = () => {
     const now = new Map<string, HTMLElement>(), fresh: (readonly [string, number])[] = [];
     for (const row of body.current!.children as Iterable<HTMLElement> & HTMLCollection) {
-      const { id } = row.dataset;
+      const id = row.dataset.card ?? row.dataset.id;
       if (id === undefined) continue;
       now.set(id, row);
       if (elements.get(id) === row) continue;
@@ -131,16 +147,23 @@ export function long({ life, ground }: { readonly life: Life; readonly ground: G
       const win = ground.win.value, here = life.child(), cuts: HTMLElement[] = [], { documentElement, body: page } = win.document;
       for (let up = body.current?.parentElement; up && up !== documentElement && up !== page; up = up.parentElement) if (win.getComputedStyle(up).overflowY !== "visible") cuts.push(up);
       around = cuts;
-      here.on(win, "scroll", event => { if ((event.target as Node).contains(body.current)) look(); }, { capture: true, passive: true });
+      here.on(win, "scroll", event => {
+        const place = event.target === win.document ? documentElement : event.target as Element;
+        if (!place.contains(body.current)) return;
+        const was = left.get(place) ?? 0, now = place.scrollTop, shortened = now < was && now >= place.scrollHeight - place.clientHeight - 1;
+        if (was !== now && !shortened) kept = null;
+        look();
+        const row = elements.get(kept ?? "");
+        if (row && was !== now) hold(row);
+      }, { capture: true, passive: true });
       here.on(win, "resize", look);
-      for (const type of ["wheel", "pointerdown", "touchmove"] as const) here.on(win, type, () => { kept = null; }, { capture: true, passive: true });
       for (const one of cuts) here.size(one, look);
       return () => here.end();
     });
     for (const end of [above.current, below.current]) if (end) life.seen(end, seen => { if (seen) look(); });
   };
   return {
-    body, above, below, span, first, scroll,
+    body, above, below, span, first, rest, scroll,
     under: computed(() => top.value > 0),
     index: key => { laidOut.peek(); return places.get(key) ?? -1; },
     top: index => { laidOut.value; laid.value; return heights.top(index); },
@@ -160,14 +183,14 @@ export function long({ life, ground }: { readonly life: Life; readonly ground: G
       if (!body.current) return;
       if (!begun) begin();
       const { list } = laidOut.peek(), was = mark, other = settled !== list;
-      if (settled && other && was) {
+      if (settled && other && was && steers()) {
         const index = places.get(was.key);
         if (index !== undefined) { const off = heights.top(index) - was.y - top.peek(); if (Math.abs(off) >= 1) scroll(off); }
       }
       settled = list;
       if (count() || other) look();
       const row = elements.get(kept ?? "");
-      if (row) reveal(row);
+      if (row) hold(row);
     },
   };
 }

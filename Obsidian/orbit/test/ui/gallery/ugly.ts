@@ -1,6 +1,6 @@
 import { createElement } from "preact";
 import type { Entries, Fact } from "../../../src/ui/entries.ts";
-import { Chip, ItemLink, PersonMark, StateMark, Time, asWritten, type Words } from "../../../src/ui/index.ts";
+import { Chip, ItemLink, PersonMark, StateMark, Time, asWritten, type ColumnsProps, type Lane, type Words } from "../../../src/ui/index.ts";
 import data from "./ugly.json" with { type: "json" };
 
 export type Task = {
@@ -36,3 +36,7 @@ const idOf = (task: Task) => task.id, nameOf = (task: Task) => task.title, paren
 const signOf = (task: Task) => createElement(StateMark, { state: task.status, share: task.progress && task.progress[0] / task.progress[1], words: "none" });
 const afterOf = (task: Task) => task.comments !== undefined && createElement(Chip, { label: ["条评论", "comments"], icon: "message-square", words: "hidden", count: task.comments });
 const belongsOf = (task: Task): Words => [`属于《${tasks.get(task.parent!)!.title}》`, `Part of “${tasks.get(task.parent!)!.title}”`];
+const lanes: readonly Lane[] = Object.entries(STATES).map(([id, name]) => ({ id, name, sign: createElement(StateMark, { state: id as Task["status"], words: "none" }), folded: id === "done" || id === "canceled" }));
+const laneOf = (task: Task) => task.status;
+/** The same rows in columns: what List has, and how they are divided. */
+export const uglyColumns = (place: string, rows: readonly Task[] = all.tasks): ColumnsProps<Task> => ({ ...uglyEntries(place, rows), lanes, lane: laneOf, by: "state" });

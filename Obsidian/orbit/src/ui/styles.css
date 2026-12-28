@@ -18,5 +18,6 @@
 @import "./parts/text-field/text-field.css";
 @import "./parts/dialog/dialog.css";
 @import "./parts/list/list.css";
+@import "./parts/columns/columns.css";
 @import "./parts/property-list/property-list.css";
 @import "./parts/tree-table/tree-table.css";

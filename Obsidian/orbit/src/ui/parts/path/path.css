@@ -21,7 +21,11 @@
   }
 
   .orbit-path-step {
-    padding-block: 4px;
+    display: inline-block;
+    min-inline-size: 24px;
+    max-inline-size: calc(100% - 2em);
+    padding-block: 2px;
+    vertical-align: top;
     overflow-wrap: anywhere;
   }
 
@@ -57,16 +61,13 @@
 
   @media (hover: none) {
     .orbit-path-step {
-      padding-block: calc((45px - 1.2em) / 2);
+      min-inline-size: 44px;
+      padding-block: calc((45px - 1.6em) / 2);
     }
 
     .orbit-path-more {
       min-inline-size: 44px;
       min-block-size: 44px;
-    }
-
-    .orbit-path-steps {
-      line-height: 2.2;
     }
   }
 }

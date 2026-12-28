@@ -127,7 +127,8 @@ export const list: readonly Proof[] = [
   { name: "the focus goes to the row that takes the place of one that is gone, and stays on one that moves", async run({ screen }) {
     await screen.run(long, 60);
     await screen.rest(60);
-    await screen.run(() => document.querySelector<HTMLElement>('[data-id="r6"]')!.focus());
+    await screen.run(() => document.querySelector<HTMLElement>('[data-id="r5"]')!.focus());
+    await screen.key("ArrowDown");
     await screen.run(() => { held.rows.value = [...held.rows.peek()].reverse().map(({ of: _, ...row }) => row); });
     await screen.rest(60);
     assert.equal(await screen.run(focus), "r6");

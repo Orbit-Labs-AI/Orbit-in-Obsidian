@@ -15,6 +15,7 @@ export type Walk = {
   to(index: number): void;
   onKeyDown(event: KeyboardEvent): void;
   onFocusIn(event: FocusEvent): void;
+  /** A row that is taken away loses the focus as well; only the moment after it tells this from somebody leaving. */
   onFocusOut(event: FocusEvent): void;
   onGuard(event: FocusEvent): void;
   /** Belongs into `drawn`. */
@@ -22,7 +23,7 @@ export type Walk = {
 };
 
 /** One row has the focus. Arrows go through the rows, Tab through what stands in this row and then out of the list. */
-export function walk({ ground }: { readonly ground: Ground }, rows: Long, steps: Live<readonly Step[]>, does: {
+export function walk({ ground }: { readonly ground: Ground }, rows: Pick<Long, "index" | "go" | "page" | "element" | "settle">, steps: Live<readonly Step[]>, does: {
   fold(id: string, open: boolean): void;
   enter(id: string, event: KeyboardEvent): void;
   /** Takes keys before the walk does; true when it has used one. */
@@ -39,6 +40,12 @@ export function walk({ ground }: { readonly ground: Ground }, rows: Long, steps:
     wanted = true;
     current.value = step.id;
     rows.go(rows.index(step.id));
+    take();
+  };
+  /** Gives the focus to the row that is wanted, now or, when it is not drawn yet, after the next drawing. */
+  const take = () => {
+    const row = rows.element(current.peek() ?? "");
+    if (row) { wanted = false; row.focus({ preventScroll: true }); }
   };
   const leave = (through: RefObject<HTMLElement | null>) => { leaving = true; through.current?.focus({ preventScroll: true }); leaving = false; };
   return {
@@ -74,16 +81,16 @@ export function walk({ ground }: { readonly ground: Ground }, rows: Long, steps:
       if (id !== undefined && rows.index(id) >= 0) current.value = id;
     },
     onFocusOut(event) {
-      const left = event.target as Element;
-      void Promise.resolve().then(() => { if (left.isConnected && !left.contains(left.ownerDocument.activeElement)) inside = false; });
+      const left = event.target as Element, list = event.currentTarget as Element;
+      void Promise.resolve().then(() => { if (left.isConnected && !list.contains(list.ownerDocument.activeElement)) inside = false; });
     },
     onGuard() { if (!leaving) to(here()); },
     settle() {
       rows.settle();
       const list = steps.peek(), index = current.peek() === null ? -1 : rows.index(current.peek()!);
       if (index >= 0) lastIndex = index; else if (current.peek() !== null && list.length) current.value = list[Math.min(lastIndex, list.length - 1)]!.id;
-      const row = rows.element(current.peek() ?? ""), active = ground.win.peek().document.activeElement;
-      if (row && (wanted || inside && (active === null || active === row.ownerDocument.body))) { wanted = false; row.focus({ preventScroll: true }); }
+      const { activeElement, body } = ground.win.peek().document;
+      if (wanted || inside && (activeElement === null || activeElement === body)) take();
     },
   };
 }

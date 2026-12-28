@@ -3,6 +3,8 @@ import { examples as button } from "./parts/button/examples.ts";
 import { Button } from "./parts/button/button.ts";
 import { examples as chip } from "./parts/chip/examples.ts";
 import { Chip } from "./parts/chip/chip.ts";
+import { examples as columns } from "./parts/columns/examples.ts";
+import { Columns } from "./parts/columns/columns.ts";
 import { examples as dialog } from "./parts/dialog/examples.ts";
 import { Dialog } from "./parts/dialog/dialog.ts";
 import { examples as editableWord } from "./parts/editable-word/examples.ts";
@@ -67,6 +69,7 @@ export const stock: readonly { readonly group: keyof typeof groups; readonly dec
   { group: "fields", declaration: TextField.declaration, examples: textField },
   { group: "layers", declaration: Dialog.declaration, examples: dialog },
   { group: "lists", declaration: List.declaration, examples: list },
+  { group: "lists", declaration: Columns.declaration, examples: columns },
   { group: "lists", declaration: PropertyList.declaration, examples: propertyList },
   { group: "lists", declaration: TreeTable.declaration, examples: treeTable },
 ];
