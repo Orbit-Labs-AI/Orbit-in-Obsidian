@@ -997,3 +997,90 @@ test("boundary tolerances, line-clamp reveal, editable input value vs crushed he
   const detached = doc.el({ rect: { left: 0, top: 0, width: 100, height: 100 } });
   assert.deepEqual(runInspect(detached), []);
 });
+
+test("a truncated text passes only when its reveal holds the full text, also from the control around it", () => {
+  const doc = new FakeDocument(420, 640, false);
+  const root = doc.el({ rect: { left: 0, top: 0, width: 420, height: 200 } });
+  const fullText = "Quarterly planning notes";
+  const line = (name: string, top: number, attrs: Readonly<Record<string, string>>) => doc.el({
+    classes: [name],
+    attrs,
+    text: fullText,
+    textRects: [{ left: 16, top: top + 3, width: 180, height: 18 }],
+    rect: { left: 16, top, width: 80, height: 24 },
+    clientWidth: 80,
+    clientHeight: 24,
+    scrollWidth: 180,
+    scrollHeight: 24,
+    style: { overflowX: "hidden", textOverflow: "ellipsis" },
+  });
+  const button = doc.el({
+    tag: "button",
+    attrs: { title: fullText },
+    rect: { left: 16, top: 88, width: 100, height: 28 },
+  });
+  button.append(line("inside-titled-button", 90, {}));
+  root.append(
+    line("full-title", 16, { title: fullText }),
+    line("unrelated-title", 52, { title: "Open" }),
+    button,
+  );
+  doc.body.append(root);
+
+  const selectors = runInspect(root, { checks: ["unreachable-clipping"] }).map(f => f.target.selector);
+  assert.equal(selectors.some(s => s.includes("full-title")), false);
+  assert.equal(selectors.some(s => s.includes("unrelated-title")), true, "title=Open does not show the cut text");
+  assert.equal(selectors.some(s => s.includes("inside-titled-button")), false, "the button shows the full text");
+});
+
+test("a box that clips only decoration is not reported as clipping its text", () => {
+  const doc = new FakeDocument(420, 640, false);
+  const root = doc.el({ rect: { left: 0, top: 0, width: 420, height: 200 } });
+  const card = (name: string, top: number, textWidth: number) => {
+    const box = doc.el({
+      classes: [name],
+      text: "Fits well",
+      textRects: [{ left: 16, top: top + 8, width: textWidth, height: 18 }],
+      rect: { left: 16, top, width: 200, height: 60 },
+      clientWidth: 200,
+      clientHeight: 60,
+      scrollWidth: 240,
+      scrollHeight: 60,
+      style: { overflowX: "hidden", overflowY: "hidden" },
+    });
+    box.append(doc.el({
+      tag: "i",
+      attrs: { "aria-hidden": "true" },
+      rect: { left: 166, top: top + 10, width: 90, height: 40 },
+      style: { position: "absolute" },
+    }));
+    return box;
+  };
+  root.append(card("glow", 16, 60), card("cut", 96, 230));
+  doc.body.append(root);
+
+  const selectors = runInspect(root, { checks: ["unreachable-clipping"] }).map(f => f.target.selector);
+  assert.equal(selectors.some(s => s.includes("cut")), true);
+  assert.equal(selectors.some(s => s.includes("glow")), false, "every word is inside the box");
+});
+
+test("a control that bursts out of its painted card is reported although the surface has room for it", () => {
+  const doc = new FakeDocument(420, 640, false);
+  const root = doc.el({ rect: { left: 0, top: 0, width: 420, height: 200 } });
+  const card = doc.el({
+    classes: ["card"],
+    rect: { left: 16, top: 16, width: 200, height: 60 },
+    style: { backgroundColor: "rgb(240, 240, 240)" },
+  });
+  card.append(
+    doc.el({ tag: "button", classes: ["inside"], rect: { left: 24, top: 24, width: 80, height: 28 } }),
+    doc.el({ tag: "button", classes: ["burst"], rect: { left: 120, top: 24, width: 140, height: 28 } }),
+  );
+  root.append(card);
+  doc.body.append(root);
+
+  const spills = runInspect(root, { checks: ["horizontal-spill"] });
+  assert.deepEqual(spills.map(f => f.code), ["element-horizontal-spill"]);
+  assert.equal(spills[0]?.target.selector.includes("burst"), true);
+  assert.equal(spills[0]?.metrics.overflowPx, 44);
+});
