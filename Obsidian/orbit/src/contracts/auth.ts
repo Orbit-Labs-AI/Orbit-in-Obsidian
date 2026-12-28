@@ -125,11 +125,11 @@ export const keyUsers = point<Record<never, never>, (keys: Keys) => void>({
 export const authModule = contract({
   id: "auth", name: { zh: "账号", en: "Accounts" }, what: { zh: "连接模型服务商，把密钥保存在钥匙串里。", en: "Connects model providers and keeps the keys in the keychain." },
   collections: [accounts],
-  operations: { listWays, listAccounts, createAccount, updateAccount, checkAccount, deleteAccount, finishRemoval },
+  operations: { checkAccount, createAccount, deleteAccount, finishRemoval, listAccounts, listWays, updateAccount },
   points: [keyEntry, keyUsers],
   gives: [
-    give(supplies, { id: "auth.model-accounts", feature: "auth.api-key", data: {} }),
     give(keyEntry, { id: "auth.keychain", feature: "auth.api-key", data: {} }),
+    give(supplies, { id: "auth.model-accounts", feature: "auth.api-key", data: {} }),
   ],
   skill: {
     zh: "账号和 API 密钥只由本人在 Orbit 的设置里填写。不要在对话里索要密钥；用 auth.list-accounts 说明哪里不能用。",

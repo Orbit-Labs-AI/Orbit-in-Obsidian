@@ -1,0 +1,37 @@
+# 模块 `auth`
+
+[English](README.md) | 简体中文
+
+保管这台设备上的模型账号，声明写在[契约](../../contracts/auth.ts)里。目前只有一种连接方式：Anthropic、OpenAI 或 Google 的 API 密钥。订阅会列出来，但不能选，并各自说明原因。
+
+## 它做什么
+
+- 账号是这台设备上的一条记录：服务商、名字、状态、现在这个密钥的编号，以及服务商上次答复的时间。记录里没有密钥，没有它的片段，也没有由它算出的任何内容。
+- 密钥通过服务 `secrets` 存进钥匙串。同一个仓库里的其他插件也能读取 Obsidian 的钥匙串，所以不要承诺只有 Orbit 能读到。没有钥匙串就不能连接账号。
+- 只有服务商确认过，账号才是 `ready`。检查时请求模型列表，不产生费用，最多等 20 秒。没有明确答复时，新密钥保持 `unchecked` 并附上原因；原本可用的密钥保留上次的答复。
+- 换密钥时先增加 `revision` 再保存，所以即使没能存进去，对旧密钥的同意也全部失效。
+- 如果密钥在钥匙串里被直接换掉，或者属于更早的时候或别的账号，就不会使用，账号会要求重新填写。
+- 移除的账号马上停用。钥匙串删掉密钥之后，这一行才消失；在那之前会写明情况，下次点按或启动时再试。
+- 由哪个账号付费是 `model.choose-account` 的事，这个模块从不替人选择。
+
+## 填写密钥
+
+密钥从不作为操作的输入。窗口把它交给扩展点 `auth.key-entry`：
+
+```ts
+const { account, state, blocked } = await entry.connect({ provider, label, key }, { caller: stay, press: screen.pressed(event) });
+```
+
+调用被拒绝，说明什么都没有建立。只要有返回，账号就已经存在，`blocked` 说明它有什么问题。`replace({ account, key }, …)` 为账号换一个密钥。每次调用都需要本人单独点按一次。换选服务商时请清空输入框。明显属于别家服务商的密钥，在发送任何内容之前就会被拒绝。
+
+## 用密钥发送
+
+只有模块 `model` 能通过它对 `auth.key-users` 的贡献拿到 `Keys`。`use({ account, revision, address }, send, signal)` 带着登录用的请求头调用 `send`。账号、密钥或状态有变化，或者地址不在服务商自己的主机上，都会被拒绝。`send` 得到的信号在账号变化时立即结束，所以请在 `send` 里读完整个回应。
+
+## 测试
+
+```sh
+node --test Obsidian/orbit/test/modules/auth/auth.test.ts
+```
+
+[`test/kit/accounts.ts`](../../../test/kit/accounts.ts) 用示例密钥代替三家服务商：在测试里作为 `createFakeNet` 的回应，或者作为这台机器上的服务器（`serve`），由 `routeToStandIn` 把隔离的 Obsidian 引过去。没有任何测试会连接真正的服务商。

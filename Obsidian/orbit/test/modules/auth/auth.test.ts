@@ -6,11 +6,12 @@ import {
 import { supplies, type AccountFacts, type Supply } from "../../../src/contracts/model.ts";
 import { net, secrets, type Secrets } from "../../../src/contracts/services.ts";
 import { contract, give, implement, offer, Orbit, Refusal, type AnyOperation, type Module, type Speaker } from "../../../src/kernel/index.ts";
+import { modules as own } from "../../../src/modules/index.ts";
 import { sampleKeys, StandInProviders, type Mood } from "../../kit/accounts.ts";
 import { createFakeNet } from "../../kit/services/net.ts";
 import { Device, World } from "../../kit/world/world.ts";
 
-const auth: Module = { of: authModule, load: () => import("../../../src/modules/auth/index.ts") };
+const auth = own.find(({ of }) => of === authModule)!;
 const other = "sk-ant-sample-0002-not-a-key", third = "sk-ant-sample-0003-not-a-key";
 const everyKey = [...Object.values(sampleKeys), other, third];
 
@@ -254,6 +255,20 @@ test("removing one of two accounts leaves the other as it was and chooses nobody
   await it.remove(back.account);
   await it.remove(home.account);
   deepStrictEqual([await it.list(), await it.facts(), it.vault.raw.size], [[], [], 0]);
+});
+
+test("whoever watches the accounts sees each change without asking again", { tags: ["auth.api-key"] }, async () => {
+  const it = await open(), seen: string[] = [];
+  const stop = it.orbit.me.live(accounts, {}, rows => { seen.push(rows.map(({ label, state }) => `${label} ${state}`).join(", ")); });
+  const { account } = await it.connect();
+  await it.world.run();
+  it.providers.accepted.delete(sampleKeys.anthropic);
+  await it.call(checkAccount, { account });
+  await it.world.run();
+  await it.remove(account);
+  stop();
+  const steps = ["", "Work key ready", "Work key refused", ""];
+  deepStrictEqual(seen.filter(one => steps.includes(one)).filter((one, i, all) => one !== all[i - 1]), steps);
 });
 
 test("a key that the keychain won't let go of is out of use, stays visible, and goes with the next press or start", { tags: ["auth.remove-account"] }, async () => {
