@@ -6,6 +6,7 @@ import {
   type Assignee, type Prerequisite, type Related, type Status, type Task, type TaskAction, type TaskKey,
 } from "../../contracts/task.ts";
 import type { Day, Key, LongText, Name, Stay, Stop } from "../../kernel/index.ts";
+import { authorOf, writtenAt } from "../../shared/author.ts";
 import { localDay } from "../../shared/day.ts";
 import { rankKey } from "../../shared/rank.ts";
 import { closed, type TaskIndex } from "../../shared/tasks.ts";
@@ -45,6 +46,8 @@ const says = {
   freesOne: { zh: "“{name}”在等它，删除后不再等。", en: "“{name}” waits for it and won’t wait any longer." }, frees: { zh: "“{name}”和另外 {n} 项在等它，删除后不再等。", en: "“{name}” and {n} more wait for it and won’t wait any longer." },
   kept: { zh: "它会从所有设备上消失，可以从回收站恢复。写过的内容留在历史里。", en: "It disappears from all devices and can be restored from the trash. Its words stay in the history." },
   deletedOn: { zh: "{day}删除，这里是它最后的内容。", en: "Deleted: {day}. This is what it said last." }, deletedBy: { zh: "{person} 在{day}删除，这里是它最后的内容。", en: "Deleted by {person}: {day}. This is what it said last." },
+  deletedNoDay: { zh: "已删除，这里是它最后的内容。", en: "Deleted. This is what it said last." }, deletedByNoDay: { zh: "{person} 删除，这里是它最后的内容。", en: "Deleted by {person}. This is what it said last." },
+  deletedByUnknown: { zh: "未知作者在{day}删除，这里是它最后的内容。", en: "Deleted by unknown: {day}. This is what it said last." }, deletedUnknown: { zh: "未知作者删除，这里是它最后的内容。", en: "Deleted by unknown. This is what it said last." },
   orphan: { zh: "它的上级任务“{name}”已删除，所以它现在在最上层。", en: "Its parent “{name}” was deleted, so it now stands at the top level." }, orphanBelow: { zh: "它的上级任务“{name}”已删除，所以它现在归到“{up}”下面。", en: "Its parent “{name}” was deleted, so it now stands below “{up}”." },
   out: { zh: "移出这个任务", en: "Take it out of this task" }, off: { zh: "移除", en: "Remove" },
   gone: { zh: "已删除的任务", en: "A deleted task" }, away: { zh: "还没到这台设备的内容", en: "Something that isn’t on this device yet" },
@@ -237,8 +240,12 @@ class Source {
       state: { words: statuses[status], mark: overdue ? "overdue" as Mark : waits && !closed(row) && status !== "in-review" ? "waiting" as Mark : status },
     };
     if (!index.rows.has(key)) {
-      const { at, by: { person, agent } } = row.$.last, day = { day: localDay(at) as Day }, who = agent ? agent.id : solo ? undefined : { person };
-      return { ...shown, fate: "deleted", steps: restoring(row, new Trash(work, stay, work.context.deletedOf(tasks))), lines: [{ words: who ? says.deletedBy : says.deletedOn, with: { day, ...who && { person: who } } }] };
+      const by = authorOf(row.$.last), at = writtenAt(row.$.last), day = at ? { day: localDay(at) as Day } : undefined;
+      const who = by?.agent ? by.agent.id : solo ? undefined : by ? { person: by.person } : undefined;
+      const line: Line = day
+        ? { words: who ? says.deletedBy : !solo && !by ? says.deletedByUnknown : says.deletedOn, with: { day, ...who && { person: who } } }
+        : { words: who ? says.deletedByNoDay : !solo && !by ? says.deletedUnknown : says.deletedNoDay, with: { ...who && { person: who } } };
+      return { ...shown, fate: "deleted", steps: restoring(row, new Trash(work, stay, work.context.deletedOf(tasks))), lines: [line] };
     }
     const unreadable = row.$.open.flatMap(one => one.is === "unreadable" ? [one.field] : []);
     if (unreadable.length) {

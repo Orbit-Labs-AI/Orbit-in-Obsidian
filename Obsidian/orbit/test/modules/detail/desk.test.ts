@@ -11,6 +11,7 @@ import { Page, type Rival } from "../../../src/modules/detail/page.ts";
 import { controlOf } from "../../../src/modules/detail/rules.ts";
 import type { Screen } from "../../../src/modules/detail/screen.ts";
 import { BlankView, PageView } from "../../../src/modules/detail/view.ts";
+import { authorOf } from "../../../src/shared/author.ts";
 import { Life } from "../../../src/ui/life.ts";
 import { encode } from "../../kernel/store/adapter.ts";
 import { Hub } from "../../kit/world/carriers.ts";
@@ -500,7 +501,7 @@ test("what two devices wrote without knowing of each other stands there in both 
   deepStrictEqual(Object.keys(seen).toSorted(), ["description", "title"]);
   const { title, description } = seen as Record<string, Rival>;
   deepStrictEqual([both(title!.here, title!.other, one => one.value), both(description!.here, description!.other, one => one.text)], [["Title A", "Title B"], ["First text", "Second text"]]);
-  deepStrictEqual([title!.here.wrote?.by.person, title!.other.wrote.by.person].toSorted(), ["ada", "bob"]);
+  deepStrictEqual([authorOf(title!.here.wrote)?.person, authorOf(title!.other.wrote)?.person].toSorted(), ["ada", "bob"]);
   const bars = (view.rivals() as readonly (readonly unknown[])[]).map(([bar]) => given(bar) as { text: readonly string[]; exits: readonly { label: readonly string[]; onPress: (from: { event: Event }) => Promise<boolean> }[] });
   for (const word of ["Title has two versions", "Title A", "Title B", "bob", "我"]) ok(bars.some(bar => bar.text[1]!.includes(word)), word);
   strictEqual(await world.finish(page.take(step(page, "finish"), click)), false);
