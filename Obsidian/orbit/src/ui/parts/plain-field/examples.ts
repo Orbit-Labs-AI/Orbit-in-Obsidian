@@ -15,6 +15,7 @@ const conflicted = state("60");
 const resolved = state(false);
 const settingsVal = state("24");
 const cellVal = state("45");
+const searched = state("");
 
 const searched = state("");
 export const examples: readonly Example[] = [
