@@ -128,6 +128,34 @@ test("a device whose memory throws while saving fails this one save and leaves n
   assert.deepEqual([await draft.save(send), sent, draft.changed.value], ["stored", [{ a: "words" }], false]);
 });
 
+test("after reopening twice, a failed device read on Save loses neither the conflict decision nor an unrelated edit", async () => {
+  for (const before of EMPTY) {
+    const keep = fakeKeep(), clock = fakeClock(), sent: unknown[] = [];
+    let failRead = false;
+    const open = (due: Value) => new Draft("task", { due, title: "Old" }, {
+      read(key) {
+        if (failRead) { failRead = false; throw new Error("Unavailable"); }
+        return keep.read(key);
+      },
+      write: keep.write.bind(keep),
+    }, clock);
+    const first = open(before);
+    first.fields.due.value = "Monday";
+    first.flush();
+    const second = open("Tuesday");
+    second.fields.due.value = "Wednesday";
+    second.flush();
+    const third = open("Tuesday"), send = async (_: unknown, changes: unknown) => { sent.push(changes); };
+    third.fields.title.value = "标题";
+    assert.deepEqual([await third.save(send), sent], ["overtaken", []]);
+    third.fields.due.yield();
+    failRead = true;
+    assert.deepEqual([await third.save(send), third.busy.value, sent], ["failed", false, []]);
+    assert.deepEqual([await third.save(send), sent], ["stored", [{ title: "标题" }]]);
+    assert.equal(open("Tuesday").changed.value, false);
+  }
+});
+
 test("while a dialog is open, untouched fields follow what others write and typed ones stay", () => {
   const clock = fakeClock(), keep = fakeKeep(), draft = new Draft("task:1", { title: "Old", owner: "Lin" }, keep, clock);
   draft.fields.title.value = "Mine";

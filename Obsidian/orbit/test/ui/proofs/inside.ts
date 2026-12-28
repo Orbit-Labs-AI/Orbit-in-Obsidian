@@ -183,7 +183,7 @@ export const inside: readonly Proof[] = [
       await leaf.setViewState({ type: "orbit-ui-proof", active: true });
       Object.assign(window, { leaf });
       const text = orbit.state("");
-      orbit.table("real", 2000, "height:300px;width:600px");
+      orbit.treeOf("real", 2000, "height:300px;width:600px");
       orbit.stand("field", () => orbit.createElement(orbit.TextField, { label: ["标题", "Title"], value: text }));
       leaf.view.containerEl.querySelector(".view-content")!.append(document.querySelector("#field")!, document.querySelector("#real")!);
       document.querySelector(".orbit-proof-stage")!.remove();
@@ -211,7 +211,7 @@ export const inside: readonly Proof[] = [
       const leaf = window.orbitProof.app.workspace.getLeaf("tab");
       await leaf.setViewState({ type: "orbit-ui-proof", active: true });
       Object.assign(window, { leaf });
-      orbit.table("real-drag", 24, "height:300px;width:600px");
+      orbit.treeOf("real-drag", 24, "height:300px;width:600px");
       orbit.stand("real-menu", (ground, life) => orbit.createElement("button", {
         id: "leaf-menu-btn",
         onClick: (event: Event) => { orbit.openLayer(ground, life, { kind: "menu", anchor: event.currentTarget as Element, draw: () => "choices", beside: true }); },

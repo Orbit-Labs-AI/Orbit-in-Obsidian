@@ -9,6 +9,8 @@ import { examples as chip } from "./parts/chip/examples.ts";
 import { Chip } from "./parts/chip/chip.ts";
 import { Confirm } from "./parts/confirm/confirm.ts";
 import { examples as confirm } from "./parts/confirm/examples.ts";
+import { examples as columns } from "./parts/columns/examples.ts";
+import { Columns } from "./parts/columns/columns.ts";
 import { examples as dialog } from "./parts/dialog/examples.ts";
 import { Dialog } from "./parts/dialog/dialog.ts";
 import { Disclosure } from "./parts/disclosure/disclosure.ts";
@@ -25,18 +27,26 @@ import { examples as keyHint } from "./parts/key-hint/examples.ts";
 import { KeyHint } from "./parts/key-hint/key-hint.ts";
 import { examples as menu } from "./parts/menu/examples.ts";
 import { Menu } from "./parts/menu/menu.ts";
+import { examples as list } from "./parts/list/examples.ts";
+import { List } from "./parts/list/list.ts";
 import { examples as metric } from "./parts/metric/examples.ts";
 import { Metric } from "./parts/metric/metric.ts";
+import { examples as path } from "./parts/path/examples.ts";
+import { Path } from "./parts/path/path.ts";
 import { examples as personMark } from "./parts/person-mark/examples.ts";
 import { PersonMark } from "./parts/person-mark/person-mark.ts";
 import { examples as popover } from "./parts/popover/examples.ts";
 import { Popover } from "./parts/popover/popover.ts";
+import { examples as propertyList } from "./parts/property-list/examples.ts";
+import { PropertyList } from "./parts/property-list/property-list.ts";
 import { examples as segmented } from "./parts/segmented/examples.ts";
 import { Segmented } from "./parts/segmented/segmented.ts";
 import { examples as sentencePattern } from "./parts/sentence-pattern/examples.ts";
 import { SentencePattern } from "./parts/sentence-pattern/sentence-pattern.ts";
 import { examples as stateMark } from "./parts/state-mark/examples.ts";
 import { StateMark } from "./parts/state-mark/state-mark.ts";
+import { examples as table } from "./parts/table/examples.ts";
+import { Table } from "./parts/table/table.ts";
 import { examples as textField } from "./parts/text-field/examples.ts";
 import { TextField } from "./parts/text-field/text-field.ts";
 import { examples as time } from "./parts/time/examples.ts";
@@ -64,6 +74,7 @@ export const stock: readonly { readonly group: keyof typeof groups; readonly dec
   { group: "words", declaration: EditableWord.declaration, examples: editableWord },
   { group: "words", declaration: SentencePattern.declaration, examples: sentencePattern },
   { group: "words", declaration: ItemLink.declaration, examples: itemLink },
+  { group: "words", declaration: Path.declaration, examples: path },
   { group: "words", declaration: StateMark.declaration, examples: stateMark },
   { group: "words", declaration: PersonMark.declaration, examples: personMark },
   { group: "words", declaration: Time.declaration, examples: time },
@@ -86,5 +97,10 @@ export const stock: readonly { readonly group: keyof typeof groups; readonly dec
   { group: "patterns", declaration: Dialog.declaration, examples: dialog },
   { group: "patterns", declaration: Disclosure.declaration, examples: disclosure },
   { group: "patterns", declaration: Advanced.declaration, examples: advanced },
+  { group: "layers", declaration: Dialog.declaration, examples: dialog },
+  { group: "lists", declaration: List.declaration, examples: list },
+  { group: "lists", declaration: Table.declaration, examples: table },
+  { group: "lists", declaration: Columns.declaration, examples: columns },
+  { group: "lists", declaration: PropertyList.declaration, examples: propertyList },
   { group: "lists", declaration: TreeTable.declaration, examples: treeTable },
 ];

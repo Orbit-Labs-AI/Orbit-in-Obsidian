@@ -1,8 +1,10 @@
 @layer orbit.base, orbit.parts, orbit.user;
 @import "./base.css";
+@import "./stem.css";
 @import "./parts/editable-word/editable-word.css";
 @import "./parts/sentence-pattern/sentence-pattern.css";
 @import "./parts/item-link/item-link.css";
+@import "./parts/path/path.css";
 @import "./parts/state-mark/state-mark.css";
 @import "./parts/person-mark/person-mark.css";
 @import "./parts/time/time.css";
@@ -24,4 +26,8 @@
 @import "./parts/disclosure/disclosure.css";
 @import "./parts/confirm/confirm.css";
 @import "./parts/dialog/dialog.css";
+@import "./parts/list/list.css";
+@import "./parts/table/table.css";
+@import "./parts/columns/columns.css";
+@import "./parts/property-list/property-list.css";
 @import "./parts/tree-table/tree-table.css";

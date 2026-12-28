@@ -1,0 +1,2536 @@
+{
+  "today": "2026-12-29",
+  "about": "Synthetic ugly workspace (200 tasks) across three teams: shorebird field guide, estuary micro-lab, and TideLog software product. Exercises 5 levels, 31-child parent, 142 closed (71%) with linche at 44 done and yining at 30 todo, 7 uneven projects (one empty), 9-task chain, 1-blocks-11 hub, diamond, 4 disjoint groups, 80 standalone tasks, multi-page links, date contradictions, and bilingual edge-case titles.",
+  "workspace": {
+    "name": "潮汐联合工作区",
+    "me": "linche"
+  },
+  "people": [
+    {
+      "id": "linche",
+      "name": "林澈",
+      "maintainer": true
+    },
+    {
+      "id": "yining",
+      "name": "沈以宁"
+    },
+    {
+      "id": "marta",
+      "name": "Marta Okafor"
+    },
+    {
+      "id": "muyuan",
+      "name": "周牧远",
+      "away": "2027-01-04"
+    },
+    {
+      "id": "kenji",
+      "name": "Kenji Takahashi"
+    },
+    {
+      "id": "shuxian",
+      "name": "顾书贤"
+    },
+    {
+      "id": "elena",
+      "name": "Elena Novak"
+    }
+  ],
+  "agents": [
+    {
+      "id": "alphaino.linche",
+      "name": "AlphainO · 林澈",
+      "of": "linche",
+      "state": "working",
+      "doing": "U-009, 第 14 页，共 28 页"
+    },
+    {
+      "id": "alphaino.yining",
+      "name": "AlphainO · 沈以宁",
+      "of": "yining",
+      "state": "asleep"
+    },
+    {
+      "id": "alphaino.marta",
+      "name": "AlphainO · Marta",
+      "of": "marta",
+      "state": "waiting",
+      "doing": "U-092, Waiting for threshold confirmation on 12S primer filter"
+    }
+  ],
+  "projects": [
+    {
+      "id": "guide",
+      "name": "候鸟手册",
+      "note": "projects/候鸟手册.md"
+    },
+    {
+      "id": "tidelog",
+      "name": "TideLog Client",
+      "note": "projects/TideLog Client.md",
+      "github": "tidewing/tidelog"
+    },
+    {
+      "id": "water-lab",
+      "name": "水质理化实验室",
+      "note": "projects/水质理化实验室.md"
+    },
+    {
+      "id": "rings",
+      "name": "环志数据库",
+      "note": "projects/环志数据库.md"
+    },
+    {
+      "id": "dna-assay",
+      "name": "eDNA Assay",
+      "note": "projects/eDNA Assay.md",
+      "github": "tidewing/edna-pipeline"
+    },
+    {
+      "id": "coast-map",
+      "name": "潮滩测绘",
+      "note": "projects/潮滩测绘.md"
+    },
+    {
+      "id": "exhibits",
+      "name": "巡展与印后规划",
+      "note": "projects/巡展与印后规划.md"
+    }
+  ],
+  "tasks": [
+    {
+      "id": "U-001",
+      "title": "交付《长江口海岸候鸟手册》第一版给印厂",
+      "status": "in-progress",
+      "priority": "high",
+      "created": "2026-09-15",
+      "start": "2026-10-01",
+      "due": "2027-01-29",
+      "estimate": 18,
+      "project": "guide",
+      "owner": "linche",
+      "people": [
+        "yining",
+        "marta"
+      ],
+      "page": "手册/第三章 鸻鹬类.md",
+      "pages": [
+        "手册/第三章 鸻鹬类.md",
+        "手册/潮沟地图 2026 版.canvas",
+        "手册/Style guide for species pages.md",
+        "数据/环志记录规范 v2.md",
+        "印务/第一版纸样与油墨要求.md",
+        "附录/中文鸟类标准名与拉丁学名对照表.md"
+      ],
+      "comments": 9,
+      "labels": [
+        "里程碑",
+        "印刷"
+      ],
+      "progress": [
+        29,
+        36
+      ]
+    },
+    {
+      "id": "U-002",
+      "title": "定稿第三章：鸻鹬类 28 个物种页",
+      "status": "in-progress",
+      "priority": "high",
+      "created": "2026-10-12",
+      "start": "2026-11-01",
+      "due": "2027-01-09",
+      "estimate": 10,
+      "project": "guide",
+      "parent": "U-001",
+      "owner": "yining",
+      "people": [
+        "linche"
+      ],
+      "page": "手册/第三章 鸻鹬类.md",
+      "comments": 5,
+      "labels": [
+        "正文"
+      ],
+      "progress": [
+        12,
+        28
+      ]
+    },
+    {
+      "id": "U-003",
+      "title": "勺嘴鹬物种页文字与形态图重编",
+      "status": "todo",
+      "priority": "high",
+      "created": "2026-11-03",
+      "start": "2026-12-10",
+      "due": "2027-01-18",
+      "estimate": 5,
+      "project": "guide",
+      "parent": "U-002",
+      "owner": "yining",
+      "page": "手册/第三章 鸻鹬类.md",
+      "comments": 3,
+      "labels": [
+        "正文",
+        "重点物种"
+      ]
+    },
+    {
+      "id": "U-004",
+      "title": "补齐勺嘴鹬繁殖羽与冬羽的翅长对比表（mm 与 g 保留一位小数）",
+      "status": "todo",
+      "priority": "medium",
+      "created": "2026-11-20",
+      "start": "2027-01-02",
+      "due": "2027-01-14",
+      "estimate": 3,
+      "project": "guide",
+      "parent": "U-003",
+      "owner": "yining",
+      "page": "手册/第三章 鸻鹬类.md"
+    },
+    {
+      "id": "U-005",
+      "title": "核对 2024–2026 年如东滩涂 14 条勺嘴鹬幼鸟实测环志记录",
+      "status": "in-review",
+      "priority": "urgent",
+      "created": "2026-11-28",
+      "start": "2026-12-12",
+      "due": "2026-12-27",
+      "estimate": 2,
+      "project": "rings",
+      "parent": "U-004",
+      "owner": "muyuan",
+      "page": "数据/环志记录规范 v2.md",
+      "comments": 2,
+      "labels": [
+        "数据核验"
+      ]
+    },
+    {
+      "id": "U-006",
+      "title": "核对 2026 年秋季环志数据里 312 条缺少环号的记录，能从照片认出的补上，不能确认的标成“待核”",
+      "status": "in-progress",
+      "priority": "urgent",
+      "created": "2026-12-01",
+      "start": "2026-12-18",
+      "due": "2026-12-26",
+      "estimate": 3,
+      "project": "rings",
+      "owner": "muyuan",
+      "page": "数据/环志记录规范 v2.md",
+      "comments": 4,
+      "labels": [
+        "环志"
+      ]
+    },
+    {
+      "id": "U-007",
+      "title": "Match recapture photographs to recover metal-ring and leg-flag serials",
+      "status": "todo",
+      "priority": "high",
+      "created": "2026-12-04",
+      "start": "2026-12-29",
+      "due": "2027-01-16",
+      "estimate": 2,
+      "project": "rings",
+      "owner": "muyuan",
+      "page": "数据/环志记录规范 v2.md",
+      "blockedBy": [
+        "U-006"
+      ]
+    },
+    {
+      "id": "U-008",
+      "title": "Recalculate autumn body-condition index (m/L³) for five affected shorebird species",
+      "status": "todo",
+      "priority": "high",
+      "created": "2026-12-05",
+      "start": "2027-01-04",
+      "due": "2027-01-08",
+      "estimate": 3,
+      "project": "guide",
+      "owner": "yining",
+      "page": "手册/第三章 鸻鹬类.md",
+      "blockedBy": [
+        "U-007"
+      ]
+    },
+    {
+      "id": "U-009",
+      "title": "Unify measurements in all species pages: wing length in mm, weight in g, one decimal, and name the season",
+      "status": "todo",
+      "priority": "medium",
+      "created": "2026-12-06",
+      "start": "2027-01-10",
+      "due": "2027-01-14",
+      "estimate": 2,
+      "project": "guide",
+      "parent": "U-001",
+      "owner": "alphaino.linche",
+      "page": "手册/Style guide for species pages.md",
+      "blockedBy": [
+        "U-008"
+      ],
+      "progress": [
+        14,
+        28
+      ]
+    },
+    {
+      "id": "U-010",
+      "title": "Export CMYK 300 dpi plate proofs for chapter-three distribution maps",
+      "status": "todo",
+      "priority": "medium",
+      "created": "2026-12-08",
+      "start": "2027-01-15",
+      "due": "2027-01-19",
+      "estimate": 2,
+      "project": "guide",
+      "parent": "U-001",
+      "owner": "marta",
+      "page": "印务/第一版纸样与油墨要求.md",
+      "blockedBy": [
+        "U-009"
+      ]
+    },
+    {
+      "id": "U-011",
+      "title": "选定封面与彩插纸样：120 g 轻型纸还是 140 g 哑粉纸",
+      "status": "in-review",
+      "priority": "medium",
+      "created": "2026-12-10",
+      "start": "2027-01-20",
+      "due": "2027-01-22",
+      "estimate": 2,
+      "project": "guide",
+      "parent": "U-001",
+      "owner": "linche",
+      "blockedBy": [
+        "U-010"
+      ],
+      "decision": {
+        "voted": 2,
+        "of": 4,
+        "closes": "2027-01-03"
+      }
+    },
+    {
+      "id": "U-012",
+      "title": "校对全书索引、拉丁学名斜体与附录页码",
+      "status": "todo",
+      "priority": "high",
+      "created": "2026-12-12",
+      "start": "2027-01-23",
+      "due": "2027-01-25",
+      "estimate": 1,
+      "project": "guide",
+      "parent": "U-001",
+      "owner": "yining",
+      "blockedBy": [
+        "U-011"
+      ]
+    },
+    {
+      "id": "U-013",
+      "title": "Generate PDF/X-4 press master and verify 3.0 mm trim bleed",
+      "status": "backlog",
+      "priority": "high",
+      "created": "2026-12-13",
+      "start": "2027-01-26",
+      "due": "2027-01-27",
+      "estimate": 1,
+      "project": "guide",
+      "parent": "U-001",
+      "owner": "marta",
+      "blockedBy": [
+        "U-012"
+      ]
+    },
+    {
+      "id": "U-014",
+      "title": "签收印厂首印 2,000 册样书并完成色彩密度抽检",
+      "status": "backlog",
+      "priority": "high",
+      "created": "2026-12-14",
+      "start": "2027-01-28",
+      "due": "2027-02-04",
+      "estimate": 2,
+      "project": "guide",
+      "parent": "U-001",
+      "owner": "linche",
+      "blockedBy": [
+        "U-013"
+      ],
+      "related": [
+        "U-001"
+      ]
+    },
+    {
+      "id": "U-015",
+      "title": "审校第三章 31 个鸻鹬类物种单页终稿与图注",
+      "status": "in-progress",
+      "priority": "medium",
+      "created": "2026-10-05",
+      "start": "2026-10-15",
+      "due": "2027-01-11",
+      "estimate": 12,
+      "project": "guide",
+      "parent": "U-001",
+      "owner": "yining",
+      "page": "手册/第三章 鸻鹬类.md",
+      "blockedBy": [
+        "U-006"
+      ],
+      "progress": [
+        9,
+        31
+      ]
+    },
+    {
+      "id": "U-016",
+      "title": "黑腹滨鹬物种页：统一冬羽与夏羽翅长（117.4 mm）排版",
+      "status": "done",
+      "created": "2026-10-10",
+      "due": "2026-11-15",
+      "completed": "2026-11-10",
+      "project": "guide",
+      "parent": "U-015",
+      "owner": "linche",
+      "labels": [
+        "正文"
+      ]
+    },
+    {
+      "id": "U-017",
+      "title": "大滨鹬物种页：更新 41 只成鸟秋季体重均值（146.7 g）",
+      "status": "todo",
+      "created": "2026-10-11",
+      "due": "2027-01-10",
+      "estimate": 1,
+      "project": "guide",
+      "parent": "U-015",
+      "owner": "yining",
+      "labels": [
+        "正文"
+      ]
+    },
+    {
+      "id": "U-018",
+      "title": "Spoon-billed Sandpiper plate: check winter bill-width scale bar (10.5 mm)",
+      "status": "todo",
+      "created": "2026-10-12",
+      "due": "2027-01-06",
+      "estimate": 1,
+      "project": "guide",
+      "parent": "U-015",
+      "owner": "yining",
+      "labels": [
+        "正文",
+        "图版"
+      ]
+    },
+    {
+      "id": "U-019",
+      "title": "红颈滨鹬物种页：核对繁殖地迁徙路线图注",
+      "status": "todo",
+      "created": "2026-10-13",
+      "due": "2027-01-10",
+      "estimate": 1,
+      "project": "guide",
+      "parent": "U-015",
+      "owner": "yining",
+      "labels": [
+        "正文"
+      ]
+    },
+    {
+      "id": "U-020",
+      "title": "Ruddy Turnstone species sheet: verify rocky-groin foraging note",
+      "status": "todo",
+      "created": "2026-10-14",
+      "due": "2027-01-10",
+      "estimate": 1,
+      "project": "guide",
+      "parent": "U-015",
+      "owner": "yining",
+      "labels": [
+        "正文"
+      ]
+    },
+    {
+      "id": "U-021",
+      "title": "黑尾塍鹬物种页：补上繁殖羽与非繁殖羽的对比图",
+      "status": "todo",
+      "created": "2026-10-15",
+      "due": "2027-01-10",
+      "estimate": 1,
+      "project": "guide",
+      "parent": "U-015",
+      "owner": "yining",
+      "labels": [
+        "图版"
+      ]
+    },
+    {
+      "id": "U-022",
+      "title": "Bar-tailed Godwit species sheet: reconcile East Asian–Australasian stopover dates",
+      "status": "todo",
+      "created": "2026-10-16",
+      "due": "2027-01-10",
+      "estimate": 1,
+      "project": "guide",
+      "parent": "U-015",
+      "owner": "yining"
+    },
+    {
+      "id": "U-023",
+      "title": "白腰杓鹬物种页：标注崇明东滩十月最大单群计数（1,480 只）",
+      "status": "todo",
+      "created": "2026-10-17",
+      "due": "2027-01-10",
+      "estimate": 1,
+      "project": "guide",
+      "parent": "U-015",
+      "owner": "yining"
+    },
+    {
+      "id": "U-024",
+      "title": "Far Eastern Curlew species sheet: verify IUCN status citation (2026)",
+      "status": "todo",
+      "created": "2026-10-18",
+      "due": "2027-01-10",
+      "estimate": 1,
+      "project": "guide",
+      "parent": "U-015",
+      "owner": "yining"
+    },
+    {
+      "id": "U-025",
+      "title": "环颈鸻物种页：核对沙洲营巢期（4 月下旬至 6 月中旬）",
+      "status": "todo",
+      "created": "2026-10-19",
+      "due": "2027-01-10",
+      "estimate": 1,
+      "project": "guide",
+      "parent": "U-015",
+      "owner": "yining"
+    },
+    {
+      "id": "U-026",
+      "title": "Little Ringed Plover plate: adjust yellow eye-ring CMYK swatch",
+      "status": "todo",
+      "created": "2026-10-20",
+      "due": "2027-01-10",
+      "estimate": 1,
+      "project": "guide",
+      "parent": "U-015",
+      "owner": "yining"
+    },
+    {
+      "id": "U-027",
+      "title": "蒙古沙鸻物种页：补充与铁嘴沙鸻的嘴峰比例辨识图",
+      "status": "todo",
+      "created": "2026-10-21",
+      "due": "2027-01-10",
+      "estimate": 1,
+      "project": "guide",
+      "parent": "U-015",
+      "owner": "yining"
+    },
+    {
+      "id": "U-028",
+      "title": "Greater Sand Plover species sheet: update tidal-flat acoustic spectrogram",
+      "status": "todo",
+      "created": "2026-10-22",
+      "due": "2027-01-10",
+      "estimate": 1,
+      "project": "guide",
+      "parent": "U-015",
+      "owner": "yining"
+    },
+    {
+      "id": "U-029",
+      "title": "灰斑鸻物种页：确认冬季停歇期与繁殖羽退换时间",
+      "status": "todo",
+      "created": "2026-10-23",
+      "due": "2027-01-10",
+      "estimate": 1,
+      "project": "guide",
+      "parent": "U-015",
+      "owner": "yining"
+    },
+    {
+      "id": "U-030",
+      "title": "Grey-tailed Tattler species sheet: check rocky-revetment habitat photo credit",
+      "status": "todo",
+      "created": "2026-10-24",
+      "due": "2027-01-10",
+      "estimate": 1,
+      "project": "guide",
+      "parent": "U-015",
+      "owner": "yining"
+    },
+    {
+      "id": "U-031",
+      "title": "青脚鹬物种页：补录三拍鸣声声谱图（kHz 标尺）",
+      "status": "todo",
+      "created": "2026-10-25",
+      "due": "2027-01-10",
+      "estimate": 1,
+      "project": "guide",
+      "parent": "U-015",
+      "owner": "yining"
+    },
+    {
+      "id": "U-032",
+      "title": "Marsh Sandpiper species sheet: tighten field-ID bullet points to 90 words",
+      "status": "todo",
+      "created": "2026-10-26",
+      "due": "2027-01-10",
+      "estimate": 1,
+      "project": "guide",
+      "parent": "U-015",
+      "owner": "yining"
+    },
+    {
+      "id": "U-033",
+      "title": "林鹬物种页：核对稻田与淡水苇塘记录占比",
+      "status": "todo",
+      "created": "2026-10-27",
+      "due": "2027-01-10",
+      "estimate": 1,
+      "project": "guide",
+      "parent": "U-015",
+      "owner": "yining"
+    },
+    {
+      "id": "U-034",
+      "title": "Spotted Redshank plate: remove draft bleed guide left on layer 4",
+      "status": "todo",
+      "created": "2026-10-28",
+      "due": "2027-01-10",
+      "estimate": 1,
+      "project": "guide",
+      "parent": "U-015",
+      "owner": "yining"
+    },
+    {
+      "id": "U-035",
+      "title": "红脚鹬物种页：核验崇明北湖环志重捕距离（3,420 km）",
+      "status": "todo",
+      "created": "2026-10-29",
+      "due": "2027-01-10",
+      "estimate": 1,
+      "project": "guide",
+      "parent": "U-015",
+      "owner": "yining"
+    },
+    {
+      "id": "U-036",
+      "title": "Terek Sandpiper species sheet: verify upturned-bill silhouette caption",
+      "status": "done",
+      "created": "2026-10-30",
+      "due": "2026-12-05",
+      "completed": "2026-11-30",
+      "project": "guide",
+      "parent": "U-015",
+      "owner": "marta"
+    },
+    {
+      "id": "U-037",
+      "title": "矶鹬物种页：统一河口堤岸微生境插画线宽（0.35 pt）",
+      "status": "done",
+      "created": "2026-10-31",
+      "due": "2026-12-06",
+      "completed": "2026-12-01",
+      "project": "guide",
+      "parent": "U-015",
+      "owner": "linche"
+    },
+    {
+      "id": "U-038",
+      "title": "Curlew Sandpiper species sheet: cross-check juvenile wing-covert pattern",
+      "status": "done",
+      "created": "2026-11-01",
+      "due": "2026-12-07",
+      "completed": "2026-12-02",
+      "project": "guide",
+      "parent": "U-015",
+      "owner": "marta"
+    },
+    {
+      "id": "U-039",
+      "title": "三趾滨鹬物种页：校对浪线奔跑觅食行为描述",
+      "status": "done",
+      "created": "2026-11-02",
+      "due": "2026-12-08",
+      "completed": "2026-12-03",
+      "project": "guide",
+      "parent": "U-015",
+      "owner": "linche"
+    },
+    {
+      "id": "U-040",
+      "title": "Sharp-tailed Sandpiper plate: check autumn crown-rufous colour proof",
+      "status": "done",
+      "created": "2026-11-03",
+      "due": "2026-12-09",
+      "completed": "2026-12-04",
+      "project": "guide",
+      "parent": "U-015",
+      "owner": "marta"
+    },
+    {
+      "id": "U-041",
+      "title": "长趾滨鹬物种页：更新南汇东滩浅水滩涂目击年份",
+      "status": "done",
+      "created": "2026-11-04",
+      "due": "2026-12-10",
+      "completed": "2026-12-05",
+      "project": "guide",
+      "parent": "U-015",
+      "owner": "linche"
+    },
+    {
+      "id": "U-042",
+      "title": "Broad-billed Sandpiper species sheet: confirm split supercilium diagram",
+      "status": "done",
+      "created": "2026-11-05",
+      "due": "2026-12-11",
+      "completed": "2026-12-06",
+      "project": "guide",
+      "parent": "U-015",
+      "owner": "marta"
+    },
+    {
+      "id": "U-043",
+      "title": "流苏鹬物种页：改为偶见记录附录卡片（不占正文章节）",
+      "status": "canceled",
+      "created": "2026-11-06",
+      "project": "guide",
+      "parent": "U-015",
+      "owner": "yining",
+      "note": "经编委会讨论移出第三章正编"
+    },
+    {
+      "id": "U-044",
+      "title": "Pied Avocet species sheet: verify winter flock count along Nanhui seawall",
+      "status": "done",
+      "created": "2026-11-07",
+      "due": "2026-12-13",
+      "completed": "2026-12-08",
+      "project": "guide",
+      "parent": "U-015",
+      "owner": "linche"
+    },
+    {
+      "id": "U-045",
+      "title": "黑翅长脚鹬物种页：删除旧版鱼塘分布底图",
+      "status": "canceled",
+      "created": "2026-11-08",
+      "project": "guide",
+      "parent": "U-015",
+      "owner": "linche",
+      "note": "经编委会讨论移出第三章正编"
+    },
+    {
+      "id": "U-046",
+      "title": "Eurasian Oystercatcher species sheet: drop duplicate inset map",
+      "status": "canceled",
+      "created": "2026-11-09",
+      "project": "guide",
+      "parent": "U-015",
+      "owner": "marta",
+      "note": "经编委会讨论移出第三章正编"
+    },
+    {
+      "id": "U-047",
+      "title": "撰写英文前言与湿地保护区致谢辞",
+      "status": "done",
+      "created": "2026-11-01",
+      "due": "2026-12-10",
+      "completed": "2026-12-08",
+      "project": "guide",
+      "parent": "U-001",
+      "owner": "marta"
+    },
+    {
+      "id": "U-048",
+      "title": "Copy-edit English preface for natural phrasing and estuary place names",
+      "status": "done",
+      "created": "2026-11-15",
+      "due": "2026-12-06",
+      "completed": "2026-12-05",
+      "project": "guide",
+      "parent": "U-047",
+      "owner": "elena"
+    },
+    {
+      "id": "U-049",
+      "title": "补拍勺嘴鹬起飞展翅侧逆光照片（至少 4,000 px 宽）",
+      "status": "done",
+      "kind": "checkbox",
+      "created": "2026-12-12",
+      "due": "2027-01-05",
+      "project": "guide",
+      "parent": "U-001",
+      "owner": "linche",
+      "page": "手册/第三章 鸻鹬类.md",
+      "completed": "2026-12-20"
+    },
+    {
+      "id": "U-050",
+      "title": "潮沟地图 2026 版图例与比例尺修订页",
+      "status": "done",
+      "kind": "page",
+      "created": "2026-12-02",
+      "due": "2026-12-30",
+      "project": "guide",
+      "parent": "U-001",
+      "owner": "marta",
+      "page": "手册/潮沟地图 2026 版.md",
+      "comments": 3,
+      "completed": "2026-12-20"
+    },
+    {
+      "id": "U-051",
+      "title": "Ship TideLog 2.4 offline-first sync release",
+      "status": "in-progress",
+      "priority": "high",
+      "created": "2026-10-01",
+      "start": "2026-10-15",
+      "due": "2027-02-12",
+      "estimate": 22,
+      "project": "tidelog",
+      "owner": "marta",
+      "people": [
+        "kenji",
+        "elena"
+      ],
+      "page": "设计/TideLog 离线同步协议 v2.md",
+      "pages": [
+        "设计/TideLog 离线同步协议 v2.md",
+        "设计/SQLite Schema v4 Migration Plan.md",
+        "设计/Concurrent Tablet Replay Invariants.md",
+        "测试/Field Tablet Battery & Cold-Start Budget.md",
+        "文档/GPS Elevation & WGS84 Datum Notes.md",
+        "发布/TideLog 2.4 Release Checklist.md"
+      ],
+      "labels": [
+        "release"
+      ],
+      "progress": [
+        14,
+        28
+      ],
+      "github": "tidewing/tidelog#410"
+    },
+    {
+      "id": "U-052",
+      "title": "Replace legacy SQLite full-table flush with incremental WAL journal",
+      "status": "done",
+      "priority": "high",
+      "created": "2026-10-20",
+      "start": "2026-11-10",
+      "due": "2027-01-20",
+      "estimate": 10,
+      "project": "tidelog",
+      "parent": "U-051",
+      "owner": "kenji",
+      "page": "设计/TideLog 离线同步协议 v2.md",
+      "github": "tidewing/tidelog#411",
+      "completed": "2026-12-20"
+    },
+    {
+      "id": "U-053",
+      "title": "Implement deterministic conflict replay for concurrent field tablets",
+      "status": "done",
+      "priority": "high",
+      "created": "2026-11-05",
+      "start": "2026-12-01",
+      "due": "2027-01-12",
+      "estimate": 6,
+      "project": "tidelog",
+      "parent": "U-052",
+      "owner": "kenji",
+      "page": "设计/TideLog 离线同步协议 v2.md",
+      "comments": 6,
+      "completed": "2026-12-20"
+    },
+    {
+      "id": "U-054",
+      "title": "Preserve GPS elevation precision when merging offline transects",
+      "status": "done",
+      "priority": "medium",
+      "created": "2026-11-18",
+      "start": "2027-01-04",
+      "due": "2027-01-24",
+      "estimate": 4,
+      "project": "tidelog",
+      "parent": "U-053",
+      "owner": "elena",
+      "page": "设计/TideLog 离线同步协议 v2.md",
+      "completed": "2026-12-20"
+    },
+    {
+      "id": "U-055",
+      "title": "Fix IEEE-754 rounding drift on sub-meter WGS84 tidal benchmarks (±0.5 mm)",
+      "status": "done",
+      "priority": "high",
+      "created": "2026-11-26",
+      "start": "2027-01-06",
+      "due": "2027-01-19",
+      "estimate": 2,
+      "project": "water-lab",
+      "parent": "U-054",
+      "owner": "shuxian",
+      "page": "设计/TideLog 离线同步协议 v2.md",
+      "completed": "2026-12-20"
+    },
+    {
+      "id": "U-056",
+      "title": "Freeze TideLog SQLite schema v4 migration contract",
+      "status": "in-progress",
+      "priority": "urgent",
+      "created": "2026-12-01",
+      "start": "2026-12-22",
+      "due": "2027-01-05",
+      "estimate": 3,
+      "project": "tidelog",
+      "parent": "U-051",
+      "owner": "kenji",
+      "page": "设计/TideLog 离线同步协议 v2.md",
+      "comments": 8,
+      "labels": [
+        "schema",
+        "blocker"
+      ],
+      "github": "tidewing/tidelog#412"
+    },
+    {
+      "id": "U-057",
+      "title": "Update iOS background sync worker for WAL journal chunks",
+      "status": "todo",
+      "created": "2026-12-03",
+      "due": "2027-01-12",
+      "estimate": 3,
+      "project": "tidelog",
+      "parent": "U-051",
+      "owner": "kenji",
+      "page": "设计/TideLog 离线同步协议 v2.md",
+      "blockedBy": [
+        "U-056"
+      ],
+      "github": "tidewing/tidelog#413"
+    },
+    {
+      "id": "U-058",
+      "title": "适配桌面端批量导入工具的 schema v4 字段映射",
+      "status": "todo",
+      "created": "2026-12-04",
+      "due": "2027-01-02",
+      "estimate": 2,
+      "project": "tidelog",
+      "parent": "U-051",
+      "owner": "yining",
+      "page": "设计/TideLog 离线同步协议 v2.md",
+      "blockedBy": [
+        "U-056"
+      ],
+      "github": "tidewing/tidelog#414"
+    },
+    {
+      "id": "U-059",
+      "title": "Rebuild full-text pinyin & Latin binomial search index on v4 tables",
+      "status": "todo",
+      "created": "2026-12-05",
+      "due": "2027-01-14",
+      "estimate": 3,
+      "project": "tidelog",
+      "parent": "U-051",
+      "owner": "kenji",
+      "page": "设计/TideLog 离线同步协议 v2.md",
+      "blockedBy": [
+        "U-056"
+      ],
+      "github": "tidewing/tidelog#415"
+    },
+    {
+      "id": "U-060",
+      "title": "编写 10,000 条观测记录从 v3 到 v4 的零丢数回归迁移测试",
+      "status": "todo",
+      "created": "2026-12-06",
+      "due": "2027-01-16",
+      "estimate": 2,
+      "project": "tidelog",
+      "parent": "U-051",
+      "owner": "elena",
+      "blockedBy": [
+        "U-056"
+      ],
+      "github": "tidewing/tidelog#416"
+    },
+    {
+      "id": "U-061",
+      "title": "Update CSV / GeoJSON exporter for multi-page attachment arrays",
+      "status": "todo",
+      "created": "2026-12-07",
+      "due": "2027-01-18",
+      "estimate": 2,
+      "project": "tidelog",
+      "parent": "U-051",
+      "owner": "yining",
+      "blockedBy": [
+        "U-056"
+      ],
+      "github": "tidewing/tidelog#417"
+    },
+    {
+      "id": "U-062",
+      "title": "重构离线队列重传退避策略（384 kbps 弱网环境验证）",
+      "status": "canceled",
+      "created": "2026-12-08",
+      "due": "2027-01-17",
+      "estimate": 2,
+      "project": "tidelog",
+      "parent": "U-051",
+      "owner": "kenji",
+      "blockedBy": [
+        "U-056"
+      ]
+    },
+    {
+      "id": "U-063",
+      "title": "Verify cold-start memory stays under 95 MB after v4 index load",
+      "status": "todo",
+      "created": "2026-12-09",
+      "due": "2027-01-21",
+      "estimate": 1,
+      "project": "tidelog",
+      "parent": "U-051",
+      "owner": "yining",
+      "blockedBy": [
+        "U-056"
+      ]
+    },
+    {
+      "id": "U-064",
+      "title": "为野外平板增量备份新增断点续传校验码",
+      "status": "canceled",
+      "created": "2026-12-10",
+      "due": "2027-01-22",
+      "estimate": 2,
+      "project": "tidelog",
+      "parent": "U-051",
+      "owner": "kenji",
+      "blockedBy": [
+        "U-056"
+      ]
+    },
+    {
+      "id": "U-065",
+      "title": "Update field-guide attachment resolver to read v4 media table",
+      "status": "todo",
+      "created": "2026-12-11",
+      "due": "2027-01-23",
+      "estimate": 1,
+      "project": "tidelog",
+      "parent": "U-051",
+      "owner": "yining",
+      "blockedBy": [
+        "U-056"
+      ]
+    },
+    {
+      "id": "U-066",
+      "title": "校验双设备并发写入同一断面编号时的幂等去重逻辑",
+      "status": "in-review",
+      "created": "2026-12-12",
+      "due": "2027-01-13",
+      "estimate": 2,
+      "project": "tidelog",
+      "parent": "U-051",
+      "owner": "elena",
+      "blockedBy": [
+        "U-056"
+      ]
+    },
+    {
+      "id": "U-067",
+      "title": "Support deprecated v2 binary sync framing alongside v4",
+      "status": "canceled",
+      "created": "2026-12-13",
+      "due": "2027-01-15",
+      "project": "tidelog",
+      "parent": "U-051",
+      "owner": "kenji",
+      "blockedBy": [
+        "U-056"
+      ],
+      "note": "All active tablets upgraded past v2"
+    },
+    {
+      "id": "U-068",
+      "title": "Audit offline encryption key storage on iPadOS field tablets",
+      "status": "done",
+      "created": "2026-10-18",
+      "due": "2026-11-20",
+      "completed": "2026-11-18",
+      "project": "tidelog",
+      "parent": "U-051",
+      "owner": "kenji"
+    },
+    {
+      "id": "U-069",
+      "title": "Verify Keychain accessibility flags after cold reboot without cellular signal",
+      "status": "done",
+      "created": "2026-10-25",
+      "due": "2026-11-16",
+      "completed": "2026-11-15",
+      "project": "tidelog",
+      "parent": "U-068",
+      "owner": "kenji"
+    },
+    {
+      "id": "U-070",
+      "title": "完成 WAL 日志分段压缩基准测试（压缩率 62%）",
+      "status": "done",
+      "created": "2026-10-12",
+      "due": "2026-11-25",
+      "completed": "2026-11-23",
+      "project": "tidelog",
+      "parent": "U-051",
+      "owner": "linche",
+      "related": [
+        "U-052"
+      ]
+    },
+    {
+      "id": "U-071",
+      "title": "Pin SQLite busy_timeout to 250 ms for concurrent background reads",
+      "status": "done",
+      "created": "2026-10-14",
+      "due": "2026-11-27",
+      "completed": "2026-11-25",
+      "project": "tidelog",
+      "parent": "U-051",
+      "owner": "kenji"
+    },
+    {
+      "id": "U-072",
+      "title": "修复中文标点在潮位备注搜索框中的高亮偏移",
+      "status": "done",
+      "created": "2026-10-16",
+      "due": "2026-11-29",
+      "completed": "2026-11-27",
+      "project": "tidelog",
+      "parent": "U-051",
+      "owner": "linche"
+    },
+    {
+      "id": "U-073",
+      "title": "Add unit tests for UTC-vs-local tide-table midnight boundary",
+      "status": "done",
+      "created": "2026-10-18",
+      "due": "2026-12-01",
+      "completed": "2026-11-29",
+      "project": "tidelog",
+      "parent": "U-051",
+      "owner": "elena"
+    },
+    {
+      "id": "U-074",
+      "title": "设计断网重连横幅与手动重试按钮交互稿",
+      "status": "done",
+      "kind": "page",
+      "created": "2026-10-20",
+      "due": "2026-12-03",
+      "completed": "2026-12-01",
+      "project": "tidelog",
+      "parent": "U-051",
+      "owner": "marta"
+    },
+    {
+      "id": "U-075",
+      "title": "Reduce cold-launch bundle size below 420 KB gzipped",
+      "status": "done",
+      "created": "2026-10-22",
+      "due": "2026-12-05",
+      "completed": "2026-12-03",
+      "project": "tidelog",
+      "parent": "U-051",
+      "owner": "kenji"
+    },
+    {
+      "id": "U-076",
+      "title": "清理旧版 IndexedDB 迁移脚本中的死代码",
+      "status": "done",
+      "created": "2026-10-24",
+      "due": "2026-12-07",
+      "completed": "2026-12-05",
+      "project": "tidelog",
+      "parent": "U-051",
+      "owner": "linche"
+    },
+    {
+      "id": "U-077",
+      "title": "Support drag-to-resize column widths in transect log table",
+      "status": "done",
+      "created": "2026-10-26",
+      "due": "2026-12-09",
+      "completed": "2026-12-07",
+      "project": "tidelog",
+      "parent": "U-051",
+      "owner": "elena"
+    },
+    {
+      "id": "U-078",
+      "title": "核对导出 GeoJSON 的右手螺旋多边形绕序",
+      "status": "done",
+      "created": "2026-10-28",
+      "due": "2026-12-11",
+      "completed": "2026-12-09",
+      "project": "tidelog",
+      "parent": "U-051",
+      "owner": "linche"
+    },
+    {
+      "id": "U-079",
+      "title": "Fix silent crash when importing empty 0-byte GPX track",
+      "status": "done",
+      "created": "2026-10-30",
+      "due": "2026-12-13",
+      "completed": "2026-12-11",
+      "project": "tidelog",
+      "parent": "U-051",
+      "owner": "kenji"
+    },
+    {
+      "id": "U-080",
+      "title": "补充平板手套操作模式下的 44 px 最小触控热区检查",
+      "status": "done",
+      "kind": "checkbox",
+      "created": "2026-11-01",
+      "due": "2026-12-15",
+      "completed": "2026-12-13",
+      "project": "tidelog",
+      "parent": "U-051",
+      "owner": "linche"
+    },
+    {
+      "id": "U-081",
+      "title": "Log sync conflict telemetry counters locally without cloud upload",
+      "status": "done",
+      "created": "2026-11-03",
+      "due": "2026-12-17",
+      "completed": "2026-12-15",
+      "project": "tidelog",
+      "parent": "U-051",
+      "owner": "elena"
+    },
+    {
+      "id": "U-082",
+      "title": "Integrate automatic Instagram share card for bird sightings",
+      "status": "canceled",
+      "created": "2026-11-05",
+      "project": "tidelog",
+      "parent": "U-051",
+      "owner": "marta",
+      "note": "Trimmed from 2.4 milestone scope"
+    },
+    {
+      "id": "U-083",
+      "title": "接入第三方商业云盘同步适配层",
+      "status": "canceled",
+      "created": "2026-11-07",
+      "project": "tidelog",
+      "parent": "U-051",
+      "owner": "kenji",
+      "note": "Trimmed from 2.4 milestone scope"
+    },
+    {
+      "id": "U-084",
+      "title": "Build custom OCR scanner for handwritten mudflat tally cards",
+      "status": "canceled",
+      "created": "2026-11-09",
+      "project": "tidelog",
+      "parent": "U-051",
+      "owner": "elena",
+      "note": "Trimmed from 2.4 milestone scope"
+    },
+    {
+      "id": "U-085",
+      "title": "完成 2026 冬季长江口盐度与重金属基线报告",
+      "status": "in-progress",
+      "priority": "high",
+      "created": "2026-11-01",
+      "due": "2027-02-05",
+      "project": "water-lab",
+      "owner": "shuxian",
+      "people": [
+        "elena"
+      ],
+      "page": "实验室/ICP-MS 痕量金属测定 SOP v3.md",
+      "progress": [
+        11,
+        20
+      ]
+    },
+    {
+      "id": "U-086",
+      "title": "ICP-MS 痕量镉与砷批次复测（S01–S18 断面）",
+      "status": "done",
+      "priority": "high",
+      "created": "2026-11-10",
+      "due": "2027-01-22",
+      "project": "water-lab",
+      "parent": "U-085",
+      "owner": "shuxian",
+      "page": "实验室/ICP-MS 痕量金属测定 SOP v3.md",
+      "completed": "2026-12-20"
+    },
+    {
+      "id": "U-087",
+      "title": "重配 0.05 μg/L 至 20 μg/L 混合标准曲线",
+      "status": "done",
+      "priority": "medium",
+      "created": "2026-11-22",
+      "due": "2027-01-16",
+      "project": "water-lab",
+      "parent": "U-086",
+      "owner": "elena",
+      "page": "实验室/ICP-MS 痕量金属测定 SOP v3.md",
+      "completed": "2026-12-20"
+    },
+    {
+      "id": "U-088",
+      "title": "校准低盐度基体（3.2 PSU）下的内标回收率",
+      "status": "done",
+      "priority": "medium",
+      "created": "2026-12-01",
+      "due": "2027-01-12",
+      "project": "water-lab",
+      "parent": "U-087",
+      "owner": "elena",
+      "completed": "2026-12-20"
+    },
+    {
+      "id": "U-089",
+      "title": "重测 S07 号空白滤膜并记录背景计数（counts/s）",
+      "status": "done",
+      "priority": "urgent",
+      "created": "2026-12-08",
+      "due": "2026-12-28",
+      "project": "water-lab",
+      "parent": "U-088",
+      "owner": "shuxian",
+      "comments": 2,
+      "completed": "2026-12-20"
+    },
+    {
+      "id": "U-090",
+      "title": "解冻并分装冬季 18 个断面水样（-18.5 °C 低温库）",
+      "status": "in-progress",
+      "priority": "high",
+      "created": "2026-12-10",
+      "due": "2027-01-04",
+      "project": "water-lab",
+      "parent": "U-085",
+      "owner": "shuxian"
+    },
+    {
+      "id": "U-091",
+      "title": "Measure dissolved oxygen (mg/L) and turbidity (NTU) for winter batch",
+      "status": "todo",
+      "priority": "medium",
+      "created": "2026-12-11",
+      "due": "2027-01-11",
+      "project": "water-lab",
+      "parent": "U-085",
+      "owner": "elena",
+      "blockedBy": [
+        "U-090"
+      ]
+    },
+    {
+      "id": "U-092",
+      "title": "Extract 12S eDNA amplicon library and verify Qubit concentration (ng/μL)",
+      "status": "todo",
+      "priority": "medium",
+      "created": "2026-12-11",
+      "due": "2027-01-13",
+      "project": "dna-assay",
+      "parent": "U-085",
+      "owner": "alphaino.marta",
+      "blockedBy": [
+        "U-090"
+      ],
+      "github": "tidewing/edna-pipeline#88"
+    },
+    {
+      "id": "U-093",
+      "title": "合并理化指标与 eDNA 物种丰度矩阵并生成冬季断面主成分图",
+      "status": "backlog",
+      "priority": "high",
+      "created": "2026-12-12",
+      "due": "2027-01-10",
+      "project": "water-lab",
+      "parent": "U-085",
+      "owner": "shuxian",
+      "blockedBy": [
+        "U-091",
+        "U-092"
+      ],
+      "related": [
+        "U-086"
+      ]
+    },
+    {
+      "id": "U-094",
+      "title": "Update COI barcode reference database to 2026-Q4 release",
+      "status": "done",
+      "created": "2026-11-02",
+      "due": "2026-12-02",
+      "completed": "2026-12-01",
+      "project": "dna-assay",
+      "parent": "U-085",
+      "owner": "marta",
+      "github": "tidewing/edna-pipeline#74"
+    },
+    {
+      "id": "U-095",
+      "title": "Run regression check on 40 Yangtze estuary control sequences",
+      "status": "done",
+      "created": "2026-11-12",
+      "due": "2026-11-30",
+      "completed": "2026-11-29",
+      "project": "dna-assay",
+      "parent": "U-094",
+      "owner": "elena",
+      "github": "tidewing/edna-pipeline#75"
+    },
+    {
+      "id": "U-096",
+      "title": "完成 S01–S09 断面冬季过滤膜真空抽滤（0.45 μm）",
+      "status": "done",
+      "created": "2026-10-20",
+      "due": "2026-12-01",
+      "completed": "2026-11-30",
+      "project": "water-lab",
+      "parent": "U-085",
+      "owner": "shuxian"
+    },
+    {
+      "id": "U-097",
+      "title": "Log salinity refractometer zero-point check with 35.0 PSU standard",
+      "status": "done",
+      "created": "2026-10-22",
+      "due": "2026-12-03",
+      "completed": "2026-12-02",
+      "project": "water-lab",
+      "parent": "U-085",
+      "owner": "elena"
+    },
+    {
+      "id": "U-098",
+      "title": "清洗酸泡消化罐并做空白本底抽检",
+      "status": "done",
+      "kind": "checkbox",
+      "created": "2026-10-24",
+      "due": "2026-12-05",
+      "completed": "2026-12-04",
+      "project": "water-lab",
+      "parent": "U-085",
+      "owner": "linche"
+    },
+    {
+      "id": "U-099",
+      "title": "Verify chlorophyll-a acetone extraction absorbance at 664 nm",
+      "status": "done",
+      "created": "2026-10-26",
+      "due": "2026-12-07",
+      "completed": "2026-12-06",
+      "project": "water-lab",
+      "parent": "U-085",
+      "owner": "shuxian"
+    },
+    {
+      "id": "U-100",
+      "title": "核对低温冰箱双探头温度记录曲线（连续 30 天无断档）",
+      "status": "done",
+      "created": "2026-10-28",
+      "due": "2026-12-09",
+      "completed": "2026-12-08",
+      "project": "water-lab",
+      "parent": "U-085",
+      "owner": "linche"
+    },
+    {
+      "id": "U-101",
+      "title": "Upload demultiplexed autumn eDNA reads to internal checksum vault",
+      "status": "done",
+      "created": "2026-10-30",
+      "due": "2026-12-11",
+      "completed": "2026-12-10",
+      "project": "dna-assay",
+      "parent": "U-085",
+      "owner": "marta"
+    },
+    {
+      "id": "U-102",
+      "title": "Trim adapter primers from 18S benthic macrofauna sequencing run",
+      "status": "done",
+      "created": "2026-11-01",
+      "due": "2026-12-13",
+      "completed": "2026-12-12",
+      "project": "dna-assay",
+      "parent": "U-085",
+      "owner": "elena"
+    },
+    {
+      "id": "U-103",
+      "title": "核验试剂库硝酸与高纯氩气安全余量",
+      "status": "done",
+      "kind": "checkbox",
+      "created": "2026-11-03",
+      "due": "2026-12-15",
+      "completed": "2026-12-14",
+      "project": "water-lab",
+      "parent": "U-085",
+      "owner": "shuxian"
+    },
+    {
+      "id": "U-104",
+      "title": "Archive QC electropherograms for autumn eDNA plate #03",
+      "status": "done",
+      "created": "2026-11-05",
+      "due": "2026-12-17",
+      "completed": "2026-12-16",
+      "project": "dna-assay",
+      "parent": "U-085",
+      "owner": "marta"
+    },
+    {
+      "id": "U-105",
+      "title": "整理秋季 S10–S18 断面总磷（TP）与总氮（TN）汇总表",
+      "status": "done",
+      "created": "2026-11-07",
+      "due": "2026-12-19",
+      "completed": "2026-12-18",
+      "project": "water-lab",
+      "parent": "U-085",
+      "owner": "linche"
+    },
+    {
+      "id": "U-106",
+      "title": "Cross-check nitrite colorimetric drift after lamp replacement",
+      "status": "done",
+      "created": "2026-11-09",
+      "due": "2026-12-21",
+      "completed": "2026-12-20",
+      "project": "water-lab",
+      "parent": "U-085",
+      "owner": "elena"
+    },
+    {
+      "id": "U-107",
+      "title": "追加 16S 沉积物古菌全基因组测序实验",
+      "status": "canceled",
+      "created": "2026-11-11",
+      "project": "dna-assay",
+      "parent": "U-085",
+      "owner": "shuxian",
+      "note": "超出本季实验室耗材预算"
+    },
+    {
+      "id": "U-108",
+      "title": "Build automated robotic autosampler rack for 2 L field carboys",
+      "status": "canceled",
+      "created": "2026-11-13",
+      "project": "water-lab",
+      "parent": "U-085",
+      "owner": "elena",
+      "note": "超出本季实验室耗材预算"
+    },
+    {
+      "id": "U-109",
+      "title": "发布 2026 崇明东滩潮沟演变矢量底图（24.5 km²）",
+      "status": "in-progress",
+      "priority": "medium",
+      "created": "2026-10-15",
+      "due": "2027-01-15",
+      "project": "coast-map",
+      "owner": "marta",
+      "people": [
+        "muyuan"
+      ],
+      "page": "手册/潮沟地图 2026 版.canvas",
+      "progress": [
+        5,
+        10
+      ]
+    },
+    {
+      "id": "U-110",
+      "title": "向保护区申请 2026 秋季 0.15 m 分辨率航拍正射影像",
+      "status": "done",
+      "priority": "high",
+      "created": "2026-10-18",
+      "due": "2026-12-20",
+      "completed": "2026-12-18",
+      "project": "coast-map",
+      "parent": "U-109",
+      "owner": "muyuan"
+    },
+    {
+      "id": "U-111",
+      "title": "Digitize main tidal creeks and mudflat elevation contours in QGIS",
+      "status": "in-progress",
+      "priority": "high",
+      "created": "2026-11-02",
+      "start": "2026-12-19",
+      "due": "2027-01-06",
+      "estimate": 5,
+      "project": "coast-map",
+      "parent": "U-109",
+      "owner": "marta",
+      "blockedBy": [
+        "U-110"
+      ]
+    },
+    {
+      "id": "U-112",
+      "title": "Overlay 2020–2026 banding recapture coordinates onto updated mudflat contours",
+      "status": "todo",
+      "priority": "medium",
+      "created": "2026-11-12",
+      "start": "2027-01-07",
+      "due": "2027-01-25",
+      "estimate": 3,
+      "project": "rings",
+      "parent": "U-109",
+      "owner": "linche",
+      "blockedBy": [
+        "U-111"
+      ]
+    },
+    {
+      "id": "U-113",
+      "title": "Export GeoJSON & Shapefile bundle with CC-BY-4.0 metadata card",
+      "status": "todo",
+      "priority": "low",
+      "created": "2026-11-14",
+      "start": "2027-01-08",
+      "due": "2027-01-18",
+      "estimate": 2,
+      "project": "rings",
+      "parent": "U-109",
+      "owner": "yining",
+      "blockedBy": [
+        "U-111"
+      ],
+      "related": [
+        "U-114"
+      ]
+    },
+    {
+      "id": "U-114",
+      "title": "Publish open estuary transect & banding archive v3 to Zenodo",
+      "status": "backlog",
+      "priority": "low",
+      "created": "2026-11-18",
+      "due": "2028-02-10",
+      "project": "rings",
+      "parent": "U-109",
+      "owner": "linche",
+      "blockedBy": [
+        "U-112",
+        "U-113"
+      ]
+    },
+    {
+      "id": "U-115",
+      "title": "核对 2020–2025 历史潮沟矢量边界的坐标系转换参数（CGCS2000 → WGS84）",
+      "status": "done",
+      "created": "2026-10-20",
+      "due": "2026-11-30",
+      "completed": "2026-11-28",
+      "project": "rings",
+      "parent": "U-109",
+      "owner": "linche"
+    },
+    {
+      "id": "U-116",
+      "title": "Validate seven-parameter Helmert shift against 6 seawall benchmarks",
+      "status": "done",
+      "created": "2026-10-22",
+      "due": "2026-11-22",
+      "completed": "2026-11-20",
+      "project": "rings",
+      "parent": "U-115",
+      "owner": "marta"
+    },
+    {
+      "id": "U-117",
+      "title": "在底图图例中补标高潮线与理论最低潮面说明",
+      "status": "done",
+      "kind": "checkbox",
+      "created": "2026-11-05",
+      "due": "2026-12-08",
+      "completed": "2026-12-07",
+      "project": "rings",
+      "parent": "U-109",
+      "owner": "linche",
+      "page": "手册/潮沟地图 2026 版.md#图例"
+    },
+    {
+      "id": "U-118",
+      "title": "Archive raw drone flight logs & RTK base-station RINEX files",
+      "status": "done",
+      "created": "2026-11-08",
+      "due": "2026-12-10",
+      "completed": "2026-12-09",
+      "project": "rings",
+      "parent": "U-109",
+      "owner": "muyuan"
+    },
+    {
+      "id": "U-119",
+      "title": "生成 1:10,000 崇明北滩加密测绘分区切片",
+      "status": "done",
+      "created": "2026-11-10",
+      "due": "2026-12-12",
+      "completed": "2026-12-11",
+      "project": "rings",
+      "parent": "U-109",
+      "owner": "linche"
+    },
+    {
+      "id": "U-120",
+      "title": "制作 3D 潮滩淹没实时 WebGL 演示页",
+      "status": "canceled",
+      "created": "2026-10-28",
+      "project": "rings",
+      "parent": "U-109",
+      "owner": "marta",
+      "note": "静态矢量底图已满足印刷与公开数据需求"
+    },
+    {
+      "id": "U-121",
+      "title": "定稿",
+      "status": "in-review",
+      "priority": "high",
+      "created": "2026-12-01",
+      "due": "2026-12-30",
+      "project": "guide",
+      "owner": "linche",
+      "note": "封面勒口最终字数核对"
+    },
+    {
+      "id": "U-122",
+      "title": "验样",
+      "status": "done",
+      "priority": "medium",
+      "created": "2026-12-20",
+      "due": "2027-01-04",
+      "project": "water-lab",
+      "owner": "shuxian",
+      "completed": "2026-12-20"
+    },
+    {
+      "id": "U-123",
+      "title": "复核 2026 年秋季全部 18 个潮间带观测断面的原始记录表、电子称重校准日志与无人机正射影像坐标偏差，把超出 ±1.5 cm 阈值的站点单独标红并在周五组会前同步给测绘和实验室两边负责人",
+      "status": "in-progress",
+      "priority": "urgent",
+      "created": "2026-11-18",
+      "due": "2026-12-24",
+      "project": "guide",
+      "owner": "linche",
+      "comments": 7,
+      "labels": [
+        "质量复核",
+        "跨组"
+      ]
+    },
+    {
+      "id": "U-124",
+      "title": "Reconcile all 2026 autumn intertidal transect notebooks against the TideLog offline journal export, flag any GPS elevation discrepancy larger than ±1.5 cm, and circulate the signed variance memo to both the lab and cartography leads before print lock",
+      "status": "done",
+      "priority": "high",
+      "created": "2026-12-05",
+      "due": "2027-01-07",
+      "project": "tidelog",
+      "owner": "marta",
+      "labels": [
+        "data-integrity"
+      ],
+      "github": "tidewing/tidelog#431",
+      "completed": "2026-12-20"
+    },
+    {
+      "id": "U-125",
+      "title": "https://archive.tidewing.example/specs/intertidal-grid-2026.pdf",
+      "status": "todo",
+      "priority": "low",
+      "created": "2026-12-10",
+      "due": "2027-01-19",
+      "owner": "yining",
+      "note": "External hydrographic datum reference for next season"
+    },
+    {
+      "id": "U-126",
+      "title": "https://github.com/tidewing/tidelog/issues/389",
+      "status": "done",
+      "created": "2026-12-15",
+      "project": "tidelog",
+      "owner": "kenji",
+      "github": "tidewing/tidelog#389",
+      "completed": "2026-12-20"
+    },
+    {
+      "id": "U-127",
+      "title": "🌊 核查崇明东滩大潮期的水位传感器漂移（±1.5 cm）与 120 g/m² 沉降泥沙附着",
+      "status": "done",
+      "priority": "high",
+      "created": "2026-12-02",
+      "due": "2026-12-26",
+      "project": "water-lab",
+      "owner": "shuxian",
+      "labels": [
+        "传感器"
+      ],
+      "completed": "2026-12-20"
+    },
+    {
+      "id": "U-128",
+      "title": "🧪 Calibrate pH & conductivity probes at -18.5 °C cold-room edge cases before winter transect ❄️",
+      "status": "done",
+      "priority": "medium",
+      "created": "2026-12-14",
+      "due": "2027-01-06",
+      "project": "water-lab",
+      "owner": "elena",
+      "labels": [
+        "lab-qa"
+      ],
+      "completed": "2026-12-20"
+    },
+    {
+      "id": "U-129",
+      "title": "🔁 每周一汇总各站点潮位与环志周报（确认完成后是否仍可正常关闭）",
+      "status": "done",
+      "created": "2026-11-01",
+      "due": "2026-12-28",
+      "owner": "linche",
+      "labels": [
+        "例行"
+      ],
+      "completed": "2026-12-20"
+    },
+    {
+      "id": "U-130",
+      "title": "Refactor deterministicConflictReplayJournalDeserializerWithoutBlockingMainThread for 384 kbps field links",
+      "status": "done",
+      "priority": "high",
+      "created": "2026-12-08",
+      "due": "2027-01-03",
+      "project": "tidelog",
+      "owner": "kenji",
+      "github": "tidewing/tidelog#419",
+      "completed": "2026-12-20"
+    },
+    {
+      "id": "U-131",
+      "title": "排查超长无空格标识符_estuary_salinity_conductivity_temperature_depth_profile_calibration_2026Q4_v12.json 导入截断",
+      "status": "todo",
+      "priority": "urgent",
+      "created": "2026-12-11",
+      "due": "2026-12-25",
+      "project": "tidelog",
+      "owner": "yining",
+      "labels": [
+        "bug"
+      ],
+      "github": "tidewing/tidelog#425"
+    },
+    {
+      "id": "U-132",
+      "title": "核对原始采样表并归档电子版",
+      "status": "done",
+      "created": "2026-12-16",
+      "due": "2027-01-11",
+      "project": "water-lab",
+      "owner": "shuxian",
+      "page": "实验室/ICP-MS 痕量金属测定 SOP v3.md",
+      "completed": "2026-12-20"
+    },
+    {
+      "id": "U-133",
+      "title": "核对原始采样表并归档电子版",
+      "status": "done",
+      "created": "2026-11-28",
+      "due": "2026-12-12",
+      "completed": "2026-12-11",
+      "project": "rings",
+      "owner": "linche",
+      "page": "数据/环志记录规范 v2.md"
+    },
+    {
+      "id": "U-134",
+      "title": "Verify calibration logs and sign off batch",
+      "status": "done",
+      "created": "2026-12-12",
+      "due": "2026-12-27",
+      "project": "water-lab",
+      "owner": "elena",
+      "page": "实验室/ICP-MS 痕量金属测定 SOP v3.md",
+      "completed": "2026-12-20"
+    },
+    {
+      "id": "U-135",
+      "title": "Verify calibration logs and sign off batch",
+      "status": "done",
+      "created": "2026-12-01",
+      "due": "2026-12-15",
+      "completed": "2026-12-14",
+      "project": "dna-assay",
+      "owner": "marta"
+    },
+    {
+      "id": "U-136",
+      "title": "整理“待核”与「潮滩基线」两套术语表，避免中英文混用时出现歧义",
+      "status": "done",
+      "created": "2026-12-03",
+      "due": "2027-01-04",
+      "project": "guide",
+      "owner": "yining",
+      "page": "手册/第三章 鸻鹬类.md",
+      "comments": 4,
+      "completed": "2026-12-20"
+    },
+    {
+      "id": "U-137",
+      "title": "Document \"offline-only\" & 'low-bandwidth' mode fallback banners in user handbook",
+      "status": "done",
+      "created": "2026-12-19",
+      "due": "2027-03-18",
+      "project": "tidelog",
+      "owner": "elena",
+      "labels": [
+        "docs"
+      ],
+      "completed": "2026-12-20"
+    },
+    {
+      "id": "U-138",
+      "title": "计划 2028 年春季环志站太阳能供电扩容评估（预算 18,500 元）",
+      "status": "done",
+      "created": "2026-12-20",
+      "due": "2028-01-20",
+      "owner": "muyuan",
+      "completed": "2026-12-20"
+    },
+    {
+      "id": "U-139",
+      "title": "续租保护区南堤工具房 2027 年度存放协议",
+      "status": "done",
+      "created": "2026-12-01",
+      "due": "2027-01-15",
+      "owner": "linche",
+      "completed": "2026-12-20"
+    },
+    {
+      "id": "U-140",
+      "title": "Renew wet-lab deionized water cartridge service contract",
+      "status": "done",
+      "created": "2026-11-15",
+      "completed": "2026-12-10",
+      "owner": "shuxian"
+    },
+    {
+      "id": "U-141",
+      "title": "核对团队 2025 年秋季野外差旅票据归档",
+      "status": "done",
+      "created": "2025-11-12",
+      "due": "2025-12-19",
+      "completed": "2025-12-18",
+      "owner": "linche"
+    },
+    {
+      "id": "U-142",
+      "title": "Replace cracked waterproof case on field tablet #04",
+      "status": "done",
+      "kind": "checkbox",
+      "created": "2026-11-29",
+      "completed": "2026-12-03",
+      "owner": "kenji",
+      "page": "运维/野外设备台账.md#平板"
+    },
+    {
+      "id": "U-143",
+      "title": "备份 2025 全年原始声学录音至异地冷存储（4.2 TB）",
+      "status": "done",
+      "created": "2025-12-02",
+      "due": "2025-12-30",
+      "completed": "2025-12-28",
+      "owner": "linche"
+    },
+    {
+      "id": "U-144",
+      "title": "Draft onboarding checklist for spring graduate volunteers",
+      "status": "done",
+      "kind": "page",
+      "created": "2026-12-18",
+      "due": "2027-02-20",
+      "owner": "yining",
+      "page": "行政/春季志愿者入组清单.md",
+      "completed": "2026-12-20"
+    },
+    {
+      "id": "U-145",
+      "title": "采购 200 支 50 mL 无菌离心管与备用冰袋",
+      "status": "done",
+      "kind": "checkbox",
+      "created": "2026-12-01",
+      "completed": "2026-12-09",
+      "owner": "shuxian",
+      "page": "实验室/耗材采购记录.md#十二月"
+    },
+    {
+      "id": "U-146",
+      "title": "Audit team GitHub backup SSH keys before New Year rotation",
+      "status": "done",
+      "created": "2026-12-15",
+      "due": "2026-12-31",
+      "owner": "kenji",
+      "labels": [
+        "ops"
+      ],
+      "completed": "2026-12-20"
+    },
+    {
+      "id": "U-147",
+      "title": "清理工作间过期硅胶干燥剂并更换湿度指示卡",
+      "status": "done",
+      "kind": "checkbox",
+      "created": "2026-11-25",
+      "completed": "2026-12-05",
+      "owner": "linche",
+      "page": "运维/野外设备台账.md#镜头防潮箱"
+    },
+    {
+      "id": "U-148",
+      "title": "Retire legacy Trello board links from shared bookmarks",
+      "status": "canceled",
+      "created": "2026-10-12",
+      "owner": "marta",
+      "note": "Old workspace already archived"
+    },
+    {
+      "id": "U-149",
+      "title": "整理 2026 年度保护区联合考察致谢名单",
+      "status": "done",
+      "created": "2026-12-04",
+      "completed": "2026-12-20",
+      "owner": "linche"
+    },
+    {
+      "id": "U-150",
+      "title": "Calibrate office monitor sRGB / AdobeRGB profile for proof review",
+      "status": "done",
+      "created": "2026-11-10",
+      "completed": "2026-11-22",
+      "owner": "marta"
+    },
+    {
+      "id": "U-151",
+      "title": "报修东滩观察棚屋顶漏雨接缝",
+      "status": "canceled",
+      "created": "2026-09-18",
+      "owner": "muyuan",
+      "note": "保护区基建队已统一修缮"
+    },
+    {
+      "id": "U-152",
+      "title": "Archive 2025 quarterly grant progress memos",
+      "status": "done",
+      "kind": "page",
+      "created": "2025-12-01",
+      "due": "2025-12-22",
+      "completed": "2025-12-21",
+      "owner": "linche",
+      "page": "行政/2025 季度简报归档.md"
+    },
+    {
+      "id": "U-153",
+      "title": "Check spare tripod quick-release plates before January count",
+      "status": "done",
+      "kind": "checkbox",
+      "created": "2026-12-14",
+      "completed": "2026-12-19",
+      "owner": "linche",
+      "page": "运维/野外设备台账.md#望远镜"
+    },
+    {
+      "id": "U-154",
+      "title": "校对第一章潮滩地貌术语的英文对照",
+      "status": "done",
+      "created": "2026-11-02",
+      "completed": "2026-11-18",
+      "project": "guide",
+      "owner": "linche"
+    },
+    {
+      "id": "U-155",
+      "title": "Review Chapter 2 migration-flyway inset maps at 1:500,000 scale",
+      "status": "done",
+      "created": "2026-11-08",
+      "completed": "2026-11-24",
+      "project": "guide",
+      "owner": "marta"
+    },
+    {
+      "id": "U-156",
+      "title": "核实附录中 14 位野外摄影师的署名拼写与授权年份",
+      "status": "done",
+      "created": "2026-11-19",
+      "completed": "2026-12-02",
+      "project": "guide",
+      "owner": "linche"
+    },
+    {
+      "id": "U-157",
+      "title": "Unify footnote numbering style across chapters one through four",
+      "status": "done",
+      "created": "2026-11-25",
+      "completed": "2026-12-06",
+      "project": "guide",
+      "owner": "yining"
+    },
+    {
+      "id": "U-158",
+      "title": "确认封底 ISBN 条码清晰度与 120 g 轻型纸吸墨测试",
+      "status": "done",
+      "created": "2026-11-27",
+      "completed": "2026-12-08",
+      "project": "guide",
+      "owner": "linche"
+    },
+    {
+      "id": "U-159",
+      "title": "Draft glossary entry for \"intertidal wrack line\" and high-water roost",
+      "status": "done",
+      "created": "2026-11-01",
+      "completed": "2026-11-14",
+      "project": "guide",
+      "owner": "marta"
+    },
+    {
+      "id": "U-160",
+      "title": "删去第二章关于 2019 年旧航道的过期脚注",
+      "status": "done",
+      "created": "2026-11-20",
+      "completed": "2026-11-29",
+      "project": "guide",
+      "owner": "linche"
+    },
+    {
+      "id": "U-161",
+      "title": "Verify scale-bar units (km vs nmi) on Yangtze estuary overview chart",
+      "status": "done",
+      "created": "2026-11-21",
+      "completed": "2026-12-01",
+      "project": "guide",
+      "owner": "marta"
+    },
+    {
+      "id": "U-162",
+      "title": "补拍冬季芦苇荡高潮栖息地环境横幅照片",
+      "status": "done",
+      "created": "2026-11-28",
+      "completed": "2026-12-12",
+      "project": "guide",
+      "owner": "linche",
+      "page": "手册/第三章 鸻鹬类.md"
+    },
+    {
+      "id": "U-163",
+      "title": "Convert all hand-drawn feather-tract sketches to clean SVG outlines",
+      "status": "done",
+      "created": "2026-11-30",
+      "completed": "2026-12-15",
+      "project": "guide",
+      "owner": "yining"
+    },
+    {
+      "id": "U-164",
+      "title": "核对第四章鸥类冬季换羽时间轴的月份标注",
+      "status": "done",
+      "created": "2026-12-03",
+      "completed": "2026-12-17",
+      "project": "guide",
+      "owner": "linche"
+    },
+    {
+      "id": "U-165",
+      "title": "Replace low-res 72 dpi heron photo on page 64 with 300 dpi RAW export",
+      "status": "done",
+      "created": "2026-12-05",
+      "completed": "2026-12-18",
+      "project": "guide",
+      "owner": "marta"
+    },
+    {
+      "id": "U-166",
+      "title": "随书附赠手绘书签与塑料防水袋",
+      "status": "canceled",
+      "created": "2026-10-20",
+      "project": "guide",
+      "owner": "linche",
+      "note": "控制单册印刷成本，取消赠品"
+    },
+    {
+      "id": "U-167",
+      "title": "Add QR audio codes beside every shorebird page",
+      "status": "canceled",
+      "created": "2026-10-25",
+      "project": "guide",
+      "owner": "yining",
+      "note": "Deferred to second edition"
+    },
+    {
+      "id": "U-168",
+      "title": "统一正文中公制面积单位（hm² 与 km² 换算口径）",
+      "status": "done",
+      "created": "2026-12-07",
+      "completed": "2026-12-19",
+      "project": "guide",
+      "owner": "linche"
+    },
+    {
+      "id": "U-169",
+      "title": "Check Chinese punctuation kerning around inline Latin binomials",
+      "status": "done",
+      "created": "2026-12-10",
+      "completed": "2026-12-21",
+      "project": "guide",
+      "owner": "yining"
+    },
+    {
+      "id": "U-170",
+      "title": "校对目录页码与章节眉题一致性",
+      "status": "done",
+      "created": "2026-12-12",
+      "completed": "2026-12-22",
+      "project": "guide",
+      "owner": "linche"
+    },
+    {
+      "id": "U-171",
+      "title": "Verify copyright page CC-BY-NC-SA notice for citizen-science maps",
+      "status": "done",
+      "created": "2026-12-14",
+      "completed": "2026-12-23",
+      "project": "guide",
+      "owner": "marta"
+    },
+    {
+      "id": "U-172",
+      "title": "补录黑脸琵鹭 2026 年 11 月启东沿海越冬新记录",
+      "status": "done",
+      "created": "2026-12-16",
+      "completed": "2026-12-24",
+      "project": "guide",
+      "owner": "linche"
+    },
+    {
+      "id": "U-173",
+      "title": "Export accessible tagged PDF draft for screen-reader review",
+      "status": "done",
+      "kind": "page",
+      "created": "2026-12-17",
+      "completed": "2026-12-25",
+      "project": "guide",
+      "owner": "marta",
+      "page": "手册/无障碍 PDF 审阅说明.md"
+    },
+    {
+      "id": "U-174",
+      "title": "核对后记中保护区管理站旧称与现行机构名称",
+      "status": "done",
+      "created": "2026-12-18",
+      "completed": "2026-12-26",
+      "project": "guide",
+      "owner": "linche"
+    },
+    {
+      "id": "U-175",
+      "title": "印刷精装布面纪念版 300 册",
+      "status": "canceled",
+      "created": "2026-11-04",
+      "project": "guide",
+      "owner": "linche",
+      "note": "仅印平装软精装版"
+    },
+    {
+      "id": "U-176",
+      "title": "Species search ignores traditional/simplified variants (鷸 / 鹬)",
+      "status": "done",
+      "created": "2026-11-18",
+      "completed": "2026-12-04",
+      "project": "tidelog",
+      "owner": "kenji",
+      "labels": [
+        "bug"
+      ],
+      "github": "tidewing/tidelog#374"
+    },
+    {
+      "id": "U-177",
+      "title": "修复低电量模式（<15%）下后台定位采样频率未降档的问题",
+      "status": "done",
+      "created": "2026-11-22",
+      "completed": "2026-12-07",
+      "project": "tidelog",
+      "owner": "linche",
+      "github": "tidewing/tidelog#381"
+    },
+    {
+      "id": "U-178",
+      "title": "Add dark-mode high-contrast tide chart palette for dawn fieldwork",
+      "status": "done",
+      "created": "2026-11-26",
+      "completed": "2026-12-09",
+      "project": "tidelog",
+      "owner": "elena",
+      "github": "tidewing/tidelog#385"
+    },
+    {
+      "id": "U-179",
+      "title": "优化 10,000 条观测记录列表的虚拟滚动帧率至 60 fps（<12.8 ms/帧）",
+      "status": "done",
+      "created": "2026-11-28",
+      "completed": "2026-12-11",
+      "project": "tidelog",
+      "owner": "linche",
+      "github": "tidewing/tidelog#392"
+    },
+    {
+      "id": "U-180",
+      "title": "Support keyboard-only quick entry for species count tally sheet",
+      "status": "done",
+      "created": "2026-12-01",
+      "completed": "2026-12-13",
+      "project": "tidelog",
+      "owner": "elena",
+      "github": "tidewing/tidelog#396"
+    },
+    {
+      "id": "U-181",
+      "title": "移除废弃的 CSV v1 导出器及其遗留兼容开关",
+      "status": "done",
+      "created": "2026-12-04",
+      "completed": "2026-12-15",
+      "project": "tidelog",
+      "owner": "linche",
+      "github": "tidewing/tidelog#401"
+    },
+    {
+      "id": "U-182",
+      "title": "Build native Apple Watch tide-alert companion prototype",
+      "status": "canceled",
+      "created": "2026-10-15",
+      "project": "tidelog",
+      "owner": "kenji",
+      "note": "Out of scope for 2.4"
+    },
+    {
+      "id": "U-183",
+      "title": "修复 iPad 分屏宽度 360 px 下顶部筛选栏按钮遮挡标题的布局问题",
+      "status": "done",
+      "created": "2026-12-06",
+      "completed": "2026-12-17",
+      "project": "tidelog",
+      "owner": "linche",
+      "github": "tidewing/tidelog#405"
+    },
+    {
+      "id": "U-184",
+      "title": "Add automated snapshot check for bilingual date formatting (2025–2028)",
+      "status": "done",
+      "created": "2026-12-09",
+      "completed": "2026-12-19",
+      "project": "tidelog",
+      "owner": "elena",
+      "github": "tidewing/tidelog#408"
+    },
+    {
+      "id": "U-185",
+      "title": "在离线导出包中附带 SHA-256 校验清单",
+      "status": "done",
+      "created": "2026-12-11",
+      "completed": "2026-12-21",
+      "project": "tidelog",
+      "owner": "linche",
+      "github": "tidewing/tidelog#411"
+    },
+    {
+      "id": "U-186",
+      "title": "Drop legacy WebSQL fallback shim from browser build",
+      "status": "done",
+      "created": "2026-12-13",
+      "completed": "2026-12-22",
+      "project": "tidelog",
+      "owner": "kenji"
+    },
+    {
+      "id": "U-187",
+      "title": "支持通过拖拽 CSV 文件批量导入历史潮位站数据",
+      "status": "done",
+      "created": "2026-12-14",
+      "completed": "2026-12-23",
+      "project": "tidelog",
+      "owner": "linche"
+    },
+    {
+      "id": "U-188",
+      "title": "Implement live Bluetooth laser-rangefinder pairing on Android",
+      "status": "canceled",
+      "created": "2026-11-01",
+      "project": "tidelog",
+      "owner": "kenji",
+      "note": "Hardware vendor SDK discontinued"
+    },
+    {
+      "id": "U-189",
+      "title": "整理 TideLog 2.4 升级迁移说明（中英双语）",
+      "status": "done",
+      "kind": "page",
+      "created": "2026-12-18",
+      "completed": "2026-12-25",
+      "project": "tidelog",
+      "owner": "linche",
+      "page": "发布/TideLog 2.4 Release Checklist.md"
+    },
+    {
+      "id": "U-190",
+      "title": "核验 2026 夏季水样氨氮测定空白值（<0.02 mg/L）",
+      "status": "done",
+      "created": "2026-11-03",
+      "completed": "2026-11-16",
+      "project": "water-lab",
+      "owner": "linche",
+      "page": "实验室/ICP-MS 痕量金属测定 SOP v3.md"
+    },
+    {
+      "id": "U-191",
+      "title": "Document acid-wash protocol for 1 L HDPE trace-metal bottles",
+      "status": "done",
+      "kind": "page",
+      "created": "2026-11-12",
+      "completed": "2026-11-28",
+      "project": "water-lab",
+      "owner": "shuxian",
+      "page": "实验室/ICP-MS 痕量金属测定 SOP v3.md"
+    },
+    {
+      "id": "U-192",
+      "title": "更换超纯水机 UV 杀菌灯并记录电阻率（18.2 MΩ·cm）",
+      "status": "done",
+      "kind": "checkbox",
+      "created": "2026-12-01",
+      "completed": "2026-12-06",
+      "project": "water-lab",
+      "owner": "shuxian",
+      "page": "实验室/仪器维护日志.md#超纯水"
+    },
+    {
+      "id": "U-193",
+      "title": "Retire mercury-barometer manual correction worksheet",
+      "status": "canceled",
+      "created": "2026-10-10",
+      "project": "water-lab",
+      "owner": "elena",
+      "note": "Replaced by digital pressure logger"
+    },
+    {
+      "id": "U-194",
+      "title": "整理 2026 秋季 S01–S18 断面悬浮泥沙粒径分布表",
+      "status": "done",
+      "created": "2026-12-02",
+      "completed": "2026-12-14",
+      "project": "water-lab",
+      "owner": "elena"
+    },
+    {
+      "id": "U-195",
+      "title": "清洗 2021–2025 历史环志 Excel 表中的重复脚环编码",
+      "status": "done",
+      "created": "2026-11-05",
+      "completed": "2026-11-25",
+      "project": "rings",
+      "owner": "shuxian",
+      "page": "数据/环志记录规范 v2.md"
+    },
+    {
+      "id": "U-196",
+      "title": "Verify leg-flag colour code table against East Asian Flyway registry",
+      "status": "done",
+      "created": "2026-11-18",
+      "completed": "2026-12-03",
+      "project": "rings",
+      "owner": "muyuan",
+      "page": "数据/环志记录规范 v2.md"
+    },
+    {
+      "id": "U-197",
+      "title": "为环志照片归档目录补齐 EXIF 拍摄时间与经纬度索引",
+      "status": "done",
+      "created": "2026-11-26",
+      "completed": "2026-12-10",
+      "project": "rings",
+      "owner": "kenji"
+    },
+    {
+      "id": "U-198",
+      "title": "Migrate old Access MDB banding table from 2014 survey",
+      "status": "canceled",
+      "created": "2026-09-22",
+      "project": "rings",
+      "owner": "muyuan",
+      "note": "Source records already imported in 2023"
+    },
+    {
+      "id": "U-199",
+      "title": "Benchmark DADA2 denoising runtime on 24 winter eDNA FASTQ pairs",
+      "status": "done",
+      "created": "2026-11-29",
+      "completed": "2026-12-12",
+      "project": "dna-assay",
+      "owner": "marta",
+      "github": "tidewing/edna-pipeline#79"
+    },
+    {
+      "id": "U-200",
+      "title": "核对 eDNA 阴性对照批次中出现的微量人源污染读段",
+      "status": "done",
+      "created": "2026-12-08",
+      "completed": "2026-12-20",
+      "project": "dna-assay",
+      "owner": "marta",
+      "github": "tidewing/edna-pipeline#83"
+    }
+  ],
+  "states": {
+    "backlog": "待规划",
+    "todo": "待处理",
+    "in-progress": "进行中",
+    "in-review": "待验收",
+    "done": "已完成",
+    "canceled": "已取消"
+  },
+  "relations": "parent = belongs under; blockedBy = can start only when that one is done. A parent never waits for its own subtasks. No parent and no blockedBy: stands alone."
+}
