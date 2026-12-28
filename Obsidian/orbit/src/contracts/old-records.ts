@@ -15,6 +15,25 @@ export interface OldSource {
   private(path: string): boolean;
   pause(): Promise<void>;
 }
+export interface RecordHost extends Pick<OldSource, "person" | "private" | "pause" | "roster"> {
+  readonly workspace: "solo" | "team";
+  readonly maintainer: boolean;
+  settled(): Promise<boolean>;
+  paths(): AsyncIterable<string> | Iterable<string>;
+  read(path: string): Promise<string | undefined>;
+  file(path: string, at: string): Key<"file"> | null;
+  moved(path: string, at: string): string | null;
+  progress(count: Readonly<ImportCount>): void;
+  report(result: ImportReport): void;
+}
+export interface ImportCount {
+  kind: string; seen: number; here: number; added: number; deleted: number; waiting: number; unread: number;
+}
+export interface ImportReport {
+  readonly counts: readonly ImportCount[];
+  readonly remarks: readonly OldRemark[];
+  readonly later: ReadonlyMap<string, unknown>;
+}
 export interface OldRemark {
   readonly is: string; readonly says: Words; readonly words?: string; readonly id?: string;
   readonly path?: string; readonly line?: number; readonly endLine?: number; readonly field?: string;
@@ -26,6 +45,7 @@ export interface OldKind<C extends AnyCollection = AnyCollection> {
   readonly feature: Feature;
   readonly writer: OldWriter<C>;
   accepts(path: string, event?: string): boolean;
+  projects?(source: OldSource): Promise<OldSource["project"]>;
   read(source: OldSource): AsyncIterable<Reading<C>> | Iterable<Reading<C>>;
 }
 export const oldKinds = point<{ feature: Feature }, OldKind>({
