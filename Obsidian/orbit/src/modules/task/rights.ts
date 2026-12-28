@@ -107,7 +107,8 @@ const byField = {
 const step = (from: string, to: string): TaskAction => to === "done" ? "finish" : to === "canceled" ? "cancel" : to === "in-review" ? "submit"
   : from === "done" || from === "canceled" ? "reopen" : from === "in-review" ? "send-back" : to === "in-progress" ? "start" : from === "in-progress" && to === "todo" ? "pause" : "update";
 
-function parentRefusal(parent: Task, solo: boolean): May {
+export function checkTaskRestoreParent(row: Task, parent: Task | null | undefined, solo: boolean): May {
+  if (row.archived || closed(row) || !parent || (!parent.archived && !closed(parent))) return yes;
   const code = parent.archived ? "parent-archived" : "parent-closed";
   const words = solo ? soloWords[code] : restoreTask.refuses![code]!;
   return {
@@ -137,7 +138,8 @@ export function mayChangeTask(change: TaskRecordChange, by: GuardActor): May {
     if (change.is === "restore" && !before.archived && !closed(before) && before.parent) {
       const at = change.other(tasks, before.parent);
       if (at && at !== "new") {
-        if (at.before.archived || closed(at.before)) return parentRefusal(at.before, by.solo);
+        const parentCheck = checkTaskRestoreParent(before, at.before, by.solo);
+        if (!parentCheck.yes) return parentCheck;
         if (!eligible("attach", actor, heldBy(at))) return notYours;
       }
     }
