@@ -48,7 +48,7 @@ test("offline projects with the same name do not combine, even beside a name wit
   }
 });
 
-test("the person creating a team project leads it, can hand it over, and alone has no lead", async () => {
+test("an agent creates freely alone; naming its owner as a team project lead requires one confirmation", async () => {
   const world = new World();
   const team = new Team(world, [module], "gh-ada");
   const orbit = await team.open(), { me } = orbit;
@@ -62,13 +62,15 @@ test("the person creating a team project leads it, can hand it over, and alone h
   await assert.rejects(world.finish(me.call(deleteProject, { project }, { expect: me.get(projects, project)!.$.revision })), { code: "not-allowed" });
   const agent = orbit.as({ person: "gh-ada", agent: { id: "alpha" } }, "agent");
   const input = { name: "Handbook" };
+  await assert.rejects(world.finish(agent.call(createProject, input)), { code: "ask-first" });
   const { plan } = await world.finish(agent.call(createProject, input, { key: "agent", dry: true }));
   const { out } = await world.finish(agent.call(createProject, input, { key: "agent", plan: plan!.seal, press: orbit.press(plan!.seal) }));
   assert.equal(me.get(projects, out.project)?.lead, "gh-ada");
   await team.close();
   const solo = new Device(world, [module], "ada");
   const local = await solo.open();
-  const created = await world.finish(local.me.call(createProject, { name: "Manual" }));
+  const ownAgent = local.as({ person: "ada", agent: { id: "alpha" } }, "agent");
+  const created = await world.finish(ownAgent.call(createProject, { name: "Manual" }));
   assert.equal(local.me.get(projects, created.out.project)?.lead, null);
   await solo.close();
 });
