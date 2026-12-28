@@ -168,3 +168,15 @@ test("moveCard refuses a hidden task as missing without leaking archived state a
   deepStrictEqual([row.status, row.project, row.assignees.map(one => one.person)], ["in-progress", proj, ["bob"]])
   await device.close()
 })
+
+test("#4371: an imported in-review task with unknown acceptor does not credit the viewer on a team board and stays quiet alone", async () => {
+  for (const mode of ["team", "solo"] as const) {
+    const { world, orbit, me } = await desk(mode === "team" ? Member : Alone), key = "task:old-review" as TaskKey
+    const set = { title: "Old review", status: "in-review", priority: "none", rank: "s", archived: false }
+    const sum = await orbit.store.hash(["book.md", null, null, null, set])
+    await world.finish(orbit.store.commit({ by: { person: "ada" }, via: "window", op: "task.import", do: [{ in: tasks.id, id: key, made: true, seen: [], set, old: { from: "dev23", place: "book.md", sum } }] }))
+    const { items } = new Tasks([...me.all(tasks)], { look: me, me: me.me, device: orbit.store.device, workspace: mode, today: "2026-12-29" })
+    const line = lineOf({ alone: mode === "solo", stay: me, today: { value: "2026-12-29" }, personOf: (id: string) => id } as unknown as Board, items[0]!)
+    strictEqual(line?.label[1], mode === "team" ? "Waits for acceptance; acceptor unknown" : "Waits for you to accept")
+  }
+})
