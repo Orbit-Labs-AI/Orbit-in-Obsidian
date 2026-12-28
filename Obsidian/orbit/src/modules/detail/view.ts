@@ -117,12 +117,12 @@ abstract class View {
     return h(PlainField, { label, value: typed, kind: "number", min: 0, first: true, onCommit: (entered: string) => { void this.commit(name, entered.trim() ? Number(entered) : null); close(); } });
   }
 
-  word(name: string): Child {
+  word(name: string): Child | Words {
     const field = this.source.data.fields[name]!, said = this.said(name, this.source.values()[name]), missing = pair(field.empty ?? nameOfField(field, this.workspace));
-    if (!field.write || !this.source.may(name)) return sentence(said ?? missing, {});
+    if (!field.write || !this.source.may(name)) return said ?? missing;
     return h(EditableWord, { name: this.nameOf(name), ...(said && { value: said }), missing, change: { slip: (close: () => void) => this.opened(name, close) } });
   }
-  sentence(words: Name, stateWord: Child): Child {
+  sentence(words: Name, stateWord: Child | Words): Child {
     return sentence(pair(words), Object.fromEntries(placesOf(words.en).map(place => [place, place === "state" ? stateWord : this.word(place)])) as never);
   }
   facts(names: readonly string[], label: Words = words.facts): Child {
@@ -284,9 +284,9 @@ export class PageView extends View {
     return [
       again ? h(AlertBar, { key: "question", tone: "warn", text: fill(words.again, { what: changes }), exits: [{ label: words.seen, onPress: () => { this.page.look(); } }, { label: words.drop, onPress: drop }] })
         : fields.length > 0 && h(AlertBar, { key: "since", tone: "warn", text: fill(this.workspace === "solo" ? words.sinceAlone : words.since, { names: this.fieldNames(fields) }) }),
-      ...(step.says ?? []).map(({ words, with: values }) => sentence(fill(pair(words), values ?? {}), {})),
       along.length > 0 && sentence(pair(step.along!.name), {}),
       along.length > 0 && list<Seen>({ ...this.along(step), rows: along, ...(!step.along!.whole && { chosen: this.chosen }) }),
+      ...(step.says ?? []).map(({ words, with: values }) => sentence(fill(pair(words), values ?? {}), {})),
       !again && (step.words ? this.reason(step) : h(ActionRow, { key: "answer", label: name },
         h(Button, { key: "yes", icon: step.icon, tone: step.destroys ? "danger" : "main", label: this.yes(name, step), onPress: (from: From) => this.page.confirm("", this.chosen.peek(), from.event) }),
         h(Button, { key: "no", label: words.drop, onPress: drop }))),
@@ -378,7 +378,7 @@ export class PageView extends View {
     if (!now) return sentence(words.loading, {});
     if (!shown) return h(AlertBar, { text: now.fate === "on-its-way" ? words.away : words.unknown });
     const { main, facts, add, advanced, sentence: said } = this.arranged.value, sign = h(StateMark, { state: shown.state.mark, words: "none" }), steps = now.fate === "here" ? now.steps : [];
-    const stateWord = steps.length ? h(EditableWord, { name: words.state, value: pair(shown.state.words), sign, change: { turn: menu(() => steps.map(step => ({ id: `detail.${step.id}`, icon: step.icon, label: pair(step.name), onPress: (from: From) => this.take(step, from) }))) as never } }) : sentence(pair(shown.state.words), {});
+    const stateWord = steps.length ? h(EditableWord, { name: words.state, value: pair(shown.state.words), sign, change: { turn: menu(() => steps.map(step => ({ id: `detail.${step.id}`, icon: step.icon, label: pair(step.name), onPress: (from: From) => this.take(step, from) }))) as never } }) : pair(shown.state.words);
     const parts = (names: readonly string[]) => names.map(name => this.part(page.parts.find(part => part.name === name)!));
     return [
       this.sentence(said.words, stateWord),

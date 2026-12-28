@@ -15,7 +15,7 @@ const words = {
   broken: ["{fields}读不出来，请打开查看", "{fields} can’t be read; open the task"], twice: ["{fields}在两台设备上改得不同，请打开选择", "{fields}: changed differently on two devices; open the task and choose"],
   accept: ["等 {person} 验收", "Waits for {person} to accept"], mine: ["等你验收", "Waits for you to accept"], again: ["验收后又改过，等你再看", "Changed since it was accepted; look again"],
   progress: ["{all} 项中完成 {done} 项", "{done} of {all} done"], progressLate: ["{all} 项中完成 {done} 项，逾期 {late} 项", "{done} of {all} done, {late} overdue"], lateIn: ["逾期 {n}", "{n} overdue"],
-  goneAbove: ["上级任务“{title}”已删除", "Its parent {title} was deleted"],
+  goneAbove: ["上级任务“{title}”已删除", "Its parent “{title}” was deleted"],
   all: ["在列表中查看全部 {n} 项", "See all {n} in the list"],
 } as const satisfies Record<string, Words>
 

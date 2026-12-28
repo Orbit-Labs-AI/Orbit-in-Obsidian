@@ -210,14 +210,14 @@ test("the question before deleting names what goes along, what stays, what waits
   const [send] = await make({ title: "Send", prerequisites: [cover] }) as [TaskKey], page = await open(book), below = await open(index), step = page.step("delete");
   deepStrictEqual([step.rare, step.destroys, step.along!.whole, step.along!.items.map(one => one.title)], [true, true, true, ["Cover"]]);
   deepStrictEqual(step.says!.map(({ words, with: values }) => [words.en, values?.["name"]]), [
-    ["The subtask {name} stays and moves up a level.", "Index"], ["{name} waits for it and won’t wait any longer.", "Send"], ["It disappears from all devices and can be restored from the trash. Its words stay in the history.", undefined],
+    ["The subtask “{name}” stays and moves up a level.", "Index"], ["“{name}” waits for it and won’t wait any longer.", "Send"], ["It disappears from all devices and can be restored from the trash. Its words stay in the history.", undefined],
   ]);
   await on(answer(step));
   deepStrictEqual([book, cover, index].map(key => me.fate(tasks, key)), ["deleted", "deleted", "here"]);
   const { now } = page.seen;
   if (now.fate !== "deleted") throw new Error(now.fate);
-  deepStrictEqual([now.item.title, now.texts["description"]!.text, now.lines[0]!.words.en], ["Book", "All of it", "Deleted on {day}; this is what it said last."]);
-  deepStrictEqual([below.here.lines[0]!.words.en, below.here.lines[0]!.with!["name"]], ["Its parent {name} was deleted, so it now stands at the top level.", { item: book, title: "Book" }]);
+  deepStrictEqual([now.item.title, now.texts["description"]!.text, now.lines[0]!.words.en], ["Book", "All of it", "Deleted: {day}. This is what it said last."]);
+  deepStrictEqual([below.here.lines[0]!.words.en, below.here.lines[0]!.with!["name"]], ["Its parent “{name}” was deleted, so it now stands at the top level.", { item: book, title: "Book" }]);
   strictEqual((await open(send)).here.lines.length, 0);
   await on(answer(now.steps[0]!));
   deepStrictEqual([page.here.fate, me.get(tasks, cover)!.parent, below.here.lines], ["here", book, []]);

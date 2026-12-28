@@ -9,7 +9,7 @@ import { pair, type Board, type Row } from "./board.ts"
 const words = {
   state: ["改变状态", "Change the state"], due: ["设置截止日期", "Set the due date"], priority: ["设置优先级", "Set the priority"], project: ["移到项目", "Move to a project"], who: ["交给谁做", "Give it to somebody"], agent: ["交给 Agent", "Give it to an agent"],
   open: ["打开任务", "Open the task"], archive: ["归档", "Archive"], unarchive: ["取回", "Take it out of the archive"],
-  cancel: ["取消", "Cancel"], together: ["{name}：", "{name}:"], finishAll: ["全部完成（{n} 项）", "Finish all {n}"], acceptAll: ["全部验收通过（{n} 项）", "Accept all {n}"], archiveAll: ["全部归档（{n} 项）", "Archive all {n}"], delete: ["删除", "Delete"], deleteAll: ["全部删除（{n} 项）", "Delete all {n}"],
+  cancel: ["取消", "Cancel"], finishAll: ["全部完成（{n} 项）", "Finish all {n}"], acceptAll: ["全部验收通过（{n} 项）", "Accept all {n}"], archiveAll: ["全部归档（{n} 项）", "Archive all {n}"], delete: ["删除", "Delete"], deleteAll: ["全部删除（{n} 项）", "Delete all {n}"],
   notYours: ["只有提出或创建它的人可以删除", "Only who asked for it or made it can delete it"],
   news: ["刚被改过：{titles}。下面是现在的内容，请再确认", "Just changed: {titles}. This is how it is now; confirm it again"],
 } as const satisfies Record<string, Words>
@@ -41,9 +41,9 @@ const StepSlip = component({
     const along = asked.along?.items ?? [], blocked = asked.words?.needed && !typed.value.trim() ? pair(asked.words.name) : undefined
     return [
       news(asked),
-      (asked.says ?? []).map(({ words, with: values }) => sentence(fill(pair(words), values ?? {}), {})),
-      along.length > 0 && sentence(fill(words.together, { name: pair(asked.along!.name) }), {}),
+      along.length > 0 && sentence(pair(asked.along!.name), {}),
       along.map(one => h(ItemLink, { key: one.key, title: one.title, to: "task", onOpen: () => { const found = board.tasks.peek()?.byKey.get(one.key); if (found) void board.open(found) } })),
+      (asked.says ?? []).map(({ words, with: values }) => sentence(fill(pair(words), values ?? {}), {})),
       asked.words && h(PlainField, { label: pair(asked.words.name), value: typed }),
       h(Button, { label: along.length ? fill(asked.id === "accept" ? words.acceptAll : asked.id === "archive" ? words.archiveAll : asked.destroys ? words.deleteAll : words.finishAll, { n: along.length + 1 }) : pair(asked.name), tone: asked.destroys ? "danger" : "main", blocked, onPress: (from: From) => go(asked, along, from.event) }),
       h(Button, { label: words.cancel, onPress: close }),

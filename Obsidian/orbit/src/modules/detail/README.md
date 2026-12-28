@@ -10,6 +10,7 @@ Opens any item in one dialog, the same from everywhere. A new item is the same p
 - `detail.open-new` shows the empty page of an operation, such as `task.create`. It takes only what that page shows and the operation accepts, and refuses anything else by name. Each empty page keeps its words and its key for sending on this device, for its author and workspace, until the item exists.
 - Two versions of a field, written on devices that did not know of each other, stand on the page with who and when. The choice goes through `ops.resolve-conflict`, with the revision that was shown.
 - A slip that stays open keeps the value and version with which it opened. A change in between is said, and the choice is asked for anew.
+- A step with `says` or `along` always asks first. One that `destroys` stands last among all actions, and its button is red. A deleted item opens with its last words, when and by whom it was deleted, and the step that restores it.
 - Over words that the device can't keep, the dialog asks before it closes.
 - `detail.showing` tells the list behind which item is shown, and with `open: false` which row gets the focus back.
 

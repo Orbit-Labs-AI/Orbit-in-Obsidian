@@ -64,7 +64,6 @@ export class Board {
   readonly deleted = state<{ readonly all: number; readonly places: ReadonlyMap<string, DeletedPlace> }>({ all: 0, places: new Map() })
   readonly trash = state(0)
   readonly inTrash = state<{ readonly tasks: readonly InTrash[]; readonly more: string | null } | null>(null)
-  readonly sight: { readonly today: State<string | null>; readonly list: State<string | null> }
   readonly #projects = state<readonly Project[] | null>(null)
   readonly #rights = state(0)
   readonly #moving = new Map<string, Promise<unknown>>()
@@ -81,9 +80,6 @@ export class Board {
     this.widths = state<Widths>(isWidths(sized) ? sized : {})
     life.effect(() => { if (this.widths.value !== sized) host.keep.write(sizes, this.widths.value) })
     this.today = state(dayOf(clock.now()))
-
-    const read = input?.view ? undefined : host.keep.read("board.sight") as { readonly today?: unknown; readonly list?: unknown } | null | undefined, startAt = (line: unknown) => state(typeof line === "string" ? line : null)
-    this.sight = { today: startAt(read?.today), list: startAt(read?.list) }
 
     let seen = true
     const late = new Map<State<never>, unknown>()
@@ -144,14 +140,7 @@ export class Board {
       waits?.()
       waits = life.after(SAVE_MS, () => { waits = null; save() })
     })
-    const keepSight = () => { host.keep.write("board.sight", { today: this.sight.today.peek(), list: this.sight.list.peek() }) }
-    let scrolled: (() => void) | null = null
-    life.effect(() => {
-      if (this.sight.today.value === (read?.today ?? null) && this.sight.list.value === (read?.list ?? null) || input?.view) return
-      scrolled?.()
-      scrolled = life.after(SAVE_MS, keepSight)
-    })
-    stay.leaving(() => { if (waits) save(); if (!input?.view) keepSight() })
+    stay.leaving(() => { if (waits) save() })
   }
 
   get alone() { return this.stay.workspace.kind === "solo" }

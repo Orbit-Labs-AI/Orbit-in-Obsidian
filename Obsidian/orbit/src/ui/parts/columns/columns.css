@@ -8,6 +8,7 @@
 
   .orbit-columns-guard {
     position: absolute;
+    inline-size: 1em;
     outline: none;
   }
 

@@ -497,9 +497,10 @@ export const fields: readonly Proof[] = [
       const cellVal = orbit.state("30");
       const codeVal = orbit.state(".a{}");
       const pendVal = orbit.state("30"), pendSaved: string[] = [];
-      Object.defineProperty(navigator, "clipboard", { value: { writeText: () => Promise.reject(new Error("denied")) }, configurable: true });
+      const realWrite = navigator.clipboard.writeText;
+      navigator.clipboard.writeText = () => Promise.reject(new Error("denied"));
       const pendMount = orbit.stand("pf-pend", () => orbit.h(orbit.PlainField, { label: ["间隔", "Interval"], value: pendVal, debounceMs: 400, onCommit: x => { pendSaved.push(x); } }), "width:360px");
-      Object.assign(window, { pf1: { deb, debSaved, failVal, failProb, failSaved, foreignVal, foreignSaved, cellVal, pendVal, pendSaved, pendMount } });
+      Object.assign(window, { pf1: { deb, debSaved, failVal, failProb, failSaved, foreignVal, foreignSaved, cellVal, pendVal, pendSaved, pendMount, realWrite } });
       orbit.stand("pf1", () => [
         orbit.h(orbit.PlainField, { label: ["防抖间隔", "Debounced"], kind: "number", value: deb, min: 5, max: 600, debounceMs: 120, onCommit: x => { debSaved.push(x); } }),
         orbit.h(orbit.PlainField, { label: ["地址", "URL"], kind: "url", value: failVal, problem: failProb.value, onCommit: x => { failSaved.push(x); failProb.value = ["保存失败，请重试。", "Not saved; try again."]; } }),
@@ -570,7 +571,114 @@ export const fields: readonly Proof[] = [
     await screen.run(() => { (window as unknown as { pf1: { pendMount: { end(): void } } }).pf1.pendMount.end(); });
     await screen.rest(60);
     assert.deepEqual(await screen.run(() => (window as unknown as { pf1: { pendSaved: string[] } }).pf1.pendSaved.slice()), ["309"]);
-    await screen.run(() => { delete (window as unknown as { pf1?: unknown }).pf1; });
+    await screen.run(() => { navigator.clipboard.writeText = (window as unknown as { pf1: { realWrite: Clipboard["writeText"] } }).pf1.realWrite; delete (window as unknown as { pf1?: unknown }).pf1; });
+  } },
+  { name: "a field that is stored letter by letter can be emptied after its owner has drawn again while one typed", async run({ screen }) {
+    await screen.run(() => {
+      const value = orbit.state("");
+      Object.assign(window, { bound: value });
+      orbit.stand("field", () => orbit.h(orbit.PlainField, { label: ["搜索", "Search"], note: [`${value.value.length} 个字`, `${value.value.length} letters`], value }));
+    });
+    const text = () => (window as unknown as { bound: { value: string } }).bound.value;
+    await screen.click(await screen.at("#field input"));
+    await screen.type("ink");
+    await screen.rest(40);
+    assert.equal(await screen.run(text), "ink");
+    for (let turn = 0; turn < 3; turn += 1) await screen.key("Backspace");
+    await screen.rest(40);
+    assert.equal(await screen.run(text), "");
+  } },
+  { name: "plain field stores what was typed during a save once that save has answered, or keeps it and says why", async run({ screen }) {
+    type Bench = { stored: string[]; tried: string[]; answers: { ok(): void; no(): void }[]; mount: { end(): void } };
+    const begin = (debounceMs = 0) => screen.run((debounceMs: number) => {
+      orbit.clear();
+      const value = orbit.state("alpha"), stored: string[] = [], tried: string[] = [], answers: Bench["answers"] = [];
+      const onCommit = (text: string) => new Promise<void>((done, refuse) => {
+        tried.push(text);
+        answers.push({ ok() { stored.push(text); value.value = text; done(); }, no() { refuse(new Error("refused")); } });
+      });
+      const mount = orbit.stand("busy", () => [
+        orbit.h(orbit.PlainField, { label: ["分支", "Branch"], value, debounceMs, onCommit }),
+        orbit.h(orbit.Button, { label: ["别处", "Elsewhere"], onPress() {} }),
+      ], "width:420px;padding:16px");
+      Object.assign(window, { busy: { stored, tried, answers, mount } });
+    }, debounceMs);
+    const answer = async (how: "ok" | "no") => {
+      await screen.run((how: "ok" | "no") => { (window as unknown as { busy: Bench }).busy.answers.shift()![how](); }, how);
+      await screen.rest(40);
+    };
+    const seen = () => screen.run(() => {
+      const { stored, tried, answers } = (window as unknown as { busy: Bench }).busy;
+      return { shown: document.querySelector<HTMLInputElement>("#busy input")?.value, stored: [...stored], tried: [...tried], waiting: answers.length, problem: document.querySelector("#busy .orbit-field-frame-problem")?.textContent ?? "" };
+    });
+    const typeDuringSave = async () => {
+      await screen.click(await screen.at("#busy input"));
+      await screen.key("End");
+      await screen.type("-one");
+      await screen.key("Enter");
+      await screen.type("-two");
+    };
+
+    await begin();
+    await typeDuringSave();
+    await screen.key("Tab");
+    await answer("ok");
+    await answer("ok");
+    assert.deepEqual(await seen(), { shown: "alpha-one-two", stored: ["alpha-one", "alpha-one-two"], tried: ["alpha-one", "alpha-one-two"], waiting: 0, problem: "" }, "a slow save");
+
+    await begin(60);
+    await typeDuringSave();
+    await screen.rest(120);
+    await answer("ok");
+    await answer("ok");
+    assert.deepEqual((await seen()).stored, ["alpha-one", "alpha-one-two"], "a slow save of a field that stores by itself");
+
+    await begin();
+    await typeDuringSave();
+    await screen.run(() => { (window as unknown as { busy: Bench }).busy.mount.end(); });
+    await answer("ok");
+    await answer("ok");
+    assert.deepEqual((await seen()).stored, ["alpha-one", "alpha-one-two"], "a slow save whose field has gone");
+
+    await begin();
+    await typeDuringSave();
+    await screen.key("Tab");
+    await answer("no");
+    assert.deepEqual((await seen()).tried, ["alpha-one", "alpha-one-two"], "the newer words get a try of their own");
+    await answer("no");
+    const refused = await seen();
+    assert.deepEqual([refused.shown, refused.stored, refused.waiting], ["alpha-one-two", [], 0]);
+    assert.match(refused.problem, /未能保存/);
+
+    await begin();
+    await screen.click(await screen.at("#busy input"));
+    await screen.key("End");
+    await screen.type("-one");
+    await screen.key("Enter");
+    await screen.key("Tab");
+    await answer("no");
+    assert.deepEqual((await seen()).tried, ["alpha-one"], "refused words are not sent again by themselves");
+
+    await screen.run(() => {
+      const real = window.setTimeout.bind(window);
+      Object.assign(window, { realTimeout: window.setTimeout });
+      window.setTimeout = ((run: () => void, ms?: number) => real(run, ms === 10_000 ? 100 : ms)) as typeof window.setTimeout;
+    });
+    try {
+      await begin();
+      await typeDuringSave();
+      await screen.key("Tab");
+      assert.equal((await seen()).problem, "");
+      await screen.rest(200);
+      const silent = await seen();
+      assert.deepEqual([silent.shown, silent.stored, silent.waiting], ["alpha-one-two", [], 1]);
+      assert.match(silent.problem, /没有回应/);
+      await answer("ok");
+      await answer("ok");
+      assert.deepEqual(await seen(), { shown: "alpha-one-two", stored: ["alpha-one", "alpha-one-two"], tried: ["alpha-one", "alpha-one-two"], waiting: 0, problem: "" }, "an answer that comes after all");
+    } finally {
+      await screen.run(() => { const held = window as unknown as { realTimeout?: typeof window.setTimeout; busy?: unknown }; window.setTimeout = held.realTimeout!; delete held.realTimeout; delete held.busy; });
+    }
   } },
   { name: "a field that is stored letter by letter can be emptied after its owner has drawn again while one typed", async run({ screen }) {
     await screen.run(() => {

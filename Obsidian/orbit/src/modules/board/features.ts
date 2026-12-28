@@ -18,7 +18,7 @@ export const features = [
   {"id":"board.open","zh":"打开看板","en":"Open the board","what":"A tab in the main area that opens as it was left, the first time with Today.","solo":"changed: his own tasks and those of his agents"},
   {"id":"board.progress","zh":"完成进度","en":"Progress","what":"The head of every project says how many of its tasks are done and overdue, also while these are not shown."},
   {"id":"board.search","zh":"在看板中搜索","en":"Search on the board","what":"Rows that carry all the words in title, tag or project, while one types."},
-  {"id":"board.show-closed","zh":"显示已完成、已取消和已归档的","en":"Show done, canceled and archived","what":"Finished, canceled and archived tasks stay out of the list until one asks for them in its last line; an archived one says so and can't be moved."},
+  {"id":"board.show-closed","zh":"显示已完成、已取消、已归档和已删除的","en":"Show done, canceled, archived and deleted","what":"Finished, canceled and archived tasks stay out of the list until one asks for them in its last line; an archived one says so and can't be moved. The count of deleted ones there opens the trash, the latest first, with day and author and Restore."},
   {"id":"board.today","zh":"今天","en":"Today","what":"One page of what concerns me: what waits for me, what is overdue, what to go on with, what can begin and what waits, each task once and with its place. It takes no filter.","solo":"changed: everything is his, and his agents stand in a line of their own"},
   {"id":"board.waiting","zh":"等我处理","en":"Waiting for you","what":"What only this person can accept, each with its reason, and the same number for the navigation while no board is open.","solo":"changed: his own tasks and those of his agents"},
 ] as const satisfies readonly Feature<"board">[]
