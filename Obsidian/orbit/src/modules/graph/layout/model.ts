@@ -3,7 +3,8 @@ import { indexTasks } from "../input.ts";
 export type Size = { width: number; height: number };
 export type Point = { x: number; y: number };
 export type Rect = Point & Size;
-export type Space = Size & { direction: "right" | "down" };
+export type Anchor = Point & { id: string };
+export type Space = Size & { direction: "right" | "down"; anchors?: readonly Anchor[] };
 export type LayoutTask = Size & {
   id: string;
   parent?: string;

@@ -1,4 +1,4 @@
-import type { Item, Space, Wire } from "./model.ts";
+import type { Anchor, Item, Space, Wire } from "./model.ts";
 
 export const padding = 18;
 export const passage = 68;
@@ -13,27 +13,45 @@ function move(items: Item[], u: number, v: number) {
   }
 }
 
-function pack(groups: Band[], aspect: number) {
-  const tiles = groups.map(group => ({ ...group, count: group.items.reduce((n, t) => n + t.count, 0) }));
-  tiles.sort((a, b) => b.count - a.count);
+function pack(groups: Band[], aspect: number, space?: Space) {
+  const down = space?.direction === "down";
+  const previous = new Map(space?.anchors?.map(({ id, x, y }) => [id, down ? { u: y, v: x } : { u: x, v: y }]));
+  const anchors: Anchor[] = [];
+  const tiles = groups.map(group => {
+    const id = group.items[0].task.id;
+    const count = group.items.reduce((n, t) => n + t.count, 0);
+    return { ...group, id, count, pin: previous.get(id) };
+  });
+  tiles.sort((a, b) => {
+    if (a.pin && b.pin) return a.pin.v - b.pin.v || a.pin.u - b.pin.u;
+    return Number(!!b.pin) - Number(!!a.pin) || b.count - a.count;
+  });
   let area = 0, widest = 0;
   for (const t of tiles) {
     area += (t.length + gap) * (t.breadth + gap);
     widest = Math.max(widest, t.length);
   }
   const target = Math.max(widest, Math.sqrt(area * aspect) - gap);
-  let u = 0, v = 0, length = 0, breadth = 0;
+  let u = 0, v = 0, length = 0, breadth = 0, row = -1;
   for (const t of tiles) {
-    if (u && u + t.length / 2 > target) {
+    if (t.pin) {
+      if (t.pin.v !== row) {
+        u = 0;
+        row = t.pin.v;
+        v = Math.max(row, breadth ? breadth + gap : 0);
+      }
+      u = Math.max(u, t.pin.u);
+    } else if (u && u + t.length / 2 > target) {
       u = 0;
       v = breadth + gap;
     }
+    if (space) anchors.push({ id: t.id, x: down ? v : u, y: down ? u : v });
     move(t.items, u, v);
     breadth = Math.max(breadth, v + t.breadth);
     length = Math.max(length, u + t.length);
     u += t.length + gap;
   }
-  return { length, breadth };
+  return { length, breadth, anchors };
 }
 
 function layers(items: Item[]) {
@@ -127,7 +145,7 @@ function flow(roots: Item[], down: boolean, flows: Flow[]): Band {
   return { items: roots, length: length - passage + margin, breadth: breadth + 2 * gutter };
 }
 
-function components(items: Item[], aspect: number, down: boolean, flows: Flow[]) {
+function components(items: Item[], down: boolean, flows: Flow[]) {
   const joined = items.filter(t => t.external);
   const seen = new Set(joined), groups: Band[] = [];
   function expand(group: Item[]) {
@@ -149,7 +167,7 @@ function components(items: Item[], aspect: number, down: boolean, flows: Flow[])
       ? flow(group, down, flows)
       : { items: group, length: t.length, breadth: t.breadth });
   }
-  return { joined, ...pack(groups, aspect) };
+  return { joined, groups };
 }
 
 export function arrange(visible: Item[], roots: Item[], space: Space) {
@@ -163,8 +181,9 @@ export function arrange(visible: Item[], roots: Item[], space: Space) {
     t.length = down ? t.task.height : t.task.width;
     t.breadth = down ? t.task.width : t.task.height;
     if (!t.children.length) continue;
-    const inside = components(t.children, aspect, down, flows);
-    t.open = inside.joined;
+    const { joined, groups } = components(t.children, down, flows);
+    t.open = joined;
+    const inside = pack(groups, aspect);
     const start = padding + (down ? t.titleHeight : 0);
     const top = padding + (down ? 0 : t.titleHeight);
     let breadth = 0;
@@ -189,10 +208,10 @@ export function arrange(visible: Item[], roots: Item[], space: Space) {
     t.length = start + Math.max(down ? 0 : t.task.width, inside.length) + padding;
     t.breadth = top + Math.max(down ? t.task.width : 0, breadth + inside.breadth) + padding;
   }
-  const { length, breadth } = components(roots, aspect, down, flows);
+  const { length, breadth, anchors } = pack(components(roots, down, flows).groups, aspect, space);
   for (const t of visible) if (t.parent) {
     t.u += t.parent.u;
     t.v += t.parent.v;
   }
-  return { flows, width: down ? breadth : length, height: down ? length : breadth };
+  return { anchors, flows, width: down ? breadth : length, height: down ? length : breadth };
 }

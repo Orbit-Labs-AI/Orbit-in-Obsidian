@@ -92,6 +92,22 @@ test("the largest group comes first and the independent cards do not stretch its
   }
 });
 
+test("an edit can keep the other groups in place; a fresh fit closes the space left by folding", () => {
+  const parts = [task("p"), ...Array.from({ length: 31 }, (_, i) => task(String(i), "p"))];
+  const others = Array.from({ length: 23 }, (_, i) => task("t" + i));
+  const tasks = [...parts, ...others];
+  const before = layoutGraph(tasks, space);
+  const edited = tasks.map(t => ({ ...t, folded: t.id === "p" }));
+  const folded = layoutGraph(edited, { ...space, anchors: structuredClone(before.anchors) });
+  const fit = layoutGraph(edited, space);
+  assert.ok(fit.height * fit.width < folded.height * folded.width);
+  for (const other of others) {
+    const a = before.cards.find(c => c.id === other.id)!;
+    const b = folded.cards.find(c => c.id === other.id)!;
+    assert.deepEqual([a.x, a.y], [b.x, b.y]);
+  }
+});
+
 test("permutation, finishing a task, and a worker round trip do not change positions or routes", () => {
   const records = [task("A"), task("中", "A"), task("a", "", "中"), task("Å", "", "a", "中")];
   const initial = layoutGraph(records, space);

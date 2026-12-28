@@ -1,7 +1,7 @@
 import { arrange, padding, passage } from "./arrange.ts";
 import { prepare, type Item, type LayoutTask, type Rect, type Space, type Wire } from "./model.ts";
 
-export type { LayoutTask, Point, Rect, Space } from "./model.ts";
+export type { Anchor, LayoutTask, Point, Rect, Space } from "./model.ts";
 
 function lane(roots: Item[], u: number, end: number, desired: number) {
   const low = Math.min(u, end), high = Math.max(u, end);
@@ -55,7 +55,7 @@ function place(t: Item, down: boolean) {
 export function layoutGraph(tasks: readonly LayoutTask[], space: Space) {
   const { visible, roots, issues } = prepare(tasks);
   const down = space.direction === "down";
-  const { flows, width, height } = arrange(visible, roots, space);
+  const { anchors, flows, width, height } = arrange(visible, roots, space);
   const cards = [], frames = [];
   for (const item of visible) {
     const box = place(item, down);
@@ -67,7 +67,7 @@ export function layoutGraph(tasks: readonly LayoutTask[], space: Space) {
     }
   }
   const lines = flows.flatMap(flow => flow.wires.map(wire => route(wire, flow.roots, down)));
-  return { width, height, cards, frames, lines, issues };
+  return { width, height, cards, frames, lines, issues, anchors };
 }
 
 export type GraphLayout = ReturnType<typeof layoutGraph>;
