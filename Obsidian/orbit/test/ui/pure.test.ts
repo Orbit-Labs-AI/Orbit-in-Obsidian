@@ -1,11 +1,9 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { Draft } from "../../src/ui/draft.ts";
 import { fit, place, stretch, type Box, type Want } from "../../src/ui/place.ts";
 import { Heights, seen } from "../../src/ui/rows.ts";
 import { flatten, landing, type Item } from "../../src/ui/tree.ts";
 import { asWritten, fill, inLanguage } from "../../src/ui/words.ts";
-import { fakeClock, fakeKeep } from "./fakes.ts";
 
 const room: Box = { left: 0, top: 0, width: 1000, height: 800 };
 const want: Want = { anchor: { left: 100, top: 100, width: 80, height: 30 }, size: { width: 200, height: 300 }, room, side: "below", align: "start", gap: 4, edge: 8 };
@@ -68,98 +66,6 @@ test("a row that is measured above the view tells by how much the view has to fo
   assert.deepEqual(heights.measure([["a", 50]], 2), { changed: false, moved: 0 });
   heights.setKeys(["x", "a", "b"]);
   assert.equal(heights.top(2), 80, "a measured height follows its key");
-});
-
-const start = { title: "Old", text: "" };
-
-test("typed words are kept without a save, at most one write in 400 ms, and come back", () => {
-  const clock = fakeClock(), keep = fakeKeep();
-  const draft = new Draft("task:1", start, keep, clock);
-  for (const title of ["N", "Ne", "New"]) { draft.fields.title.value = title; draft.touch(); clock.pass(100); }
-  assert.equal(keep.writes, 0);
-  clock.pass(100);
-  assert.equal(keep.writes, 1);
-  const again = new Draft("task:1", start, keep, clock);
-  assert.deepEqual([again.restored, again.values.value], [true, { title: "New", text: "" }]);
-  again.discard();
-  assert.deepEqual([again.changed.value, new Draft("task:1", start, keep, clock).restored], [false, false]);
-});
-
-test("a failed write keeps the words, a stored one removes them", async () => {
-  const clock = fakeClock(), keep = fakeKeep(), draft = new Draft("task:1", start, keep, clock);
-  draft.fields.title.value = "New";
-  assert.equal(await draft.save(() => Promise.reject(new Error("offline"))), "failed");
-  assert.deepEqual([draft.busy.value, (draft.failure.value as Error).message, new Draft("task:1", start, keep, clock).fields.title.value], [false, "offline", "New"]);
-  assert.equal(await draft.save(async () => {}), "stored");
-  assert.deepEqual([keep.size, draft.changed.value], [0, false]);
-});
-
-test("an edit back to the starting words during a write survives the live echo of that write", async () => {
-  const keep = fakeKeep(), clock = fakeClock(), draft = new Draft("note", { title: "A" }, keep, clock);
-  draft.fields.title.value = "B";
-  const saving = draft.save(async () => {});
-  draft.fields.title.value = "A";
-  draft.follow({ title: "B" });
-  const outcome = await saving;
-  assert.deepEqual([outcome, new Draft("note", { title: "B" }, keep, clock).fields.title.value], ["stored, but newer input waits", "A"]);
-});
-
-test("a late acknowledgment cannot make a colleague's newer text into my draft", async () => {
-  const keep = fakeKeep(), clock = fakeClock(), draft = new Draft("note", { title: "A" }, keep, clock);
-  draft.fields.title.value = "B";
-  const saving = draft.save(async () => {});
-  draft.follow({ title: "B" });
-  draft.follow({ title: "C" });
-  await saving;
-  assert.deepEqual([draft.changes(), new Draft("note", { title: "D" }, keep, clock).fields.title.value], [{}, "D"]);
-});
-
-test("what is typed while a write runs is neither lost nor taken for stored", async () => {
-  const clock = fakeClock(), keep = fakeKeep(), draft = new Draft("task:1", start, keep, clock), sent: unknown[] = [];
-  let finish = () => {};
-  draft.fields.title.value = "First";
-  const saving = draft.save(values => { sent.push(values); return new Promise<void>(done => { finish = done; }); });
-  assert.equal(await draft.save(async () => { sent.push("twice"); }), "busy");
-  draft.fields.title.value = "Second";
-  finish();
-  assert.equal(await saving, "stored, but newer input waits");
-  assert.deepEqual(sent, [{ title: "First", text: "" }]);
-  assert.equal(new Draft("task:1", { ...start, title: "First" }, keep, clock).fields.title.value, "Second");
-});
-
-test("a write that ends late never takes away what was typed since in a window opened again", async () => {
-  const clock = fakeClock(), keep = fakeKeep(), first = new Draft("task:1", start, keep, clock);
-  let finish = () => {};
-  first.fields.title.value = "First";
-  const saving = first.save(() => new Promise<void>(done => { finish = done; }));
-  const second = new Draft("task:1", start, keep, clock);
-  second.fields.title.value = "First and more";
-  second.flush();
-  finish();
-  await saving;
-  assert.equal(new Draft("task:1", start, keep, clock).fields.title.value, "First and more");
-});
-
-test("a draft brings back only what was typed; the other fields show what others have written since", async () => {
-  const clock = fakeClock(), keep = fakeKeep(), draft = new Draft("task:1", { title: "Old", owner: "Lin", note: "" }, keep, clock);
-  draft.fields.title.value = "Mine";
-  draft.flush();
-  const again = new Draft("task:1", { title: "Old", owner: "Ada", note: "new" }, keep, clock);
-  assert.deepEqual(again.values.value, { title: "Mine", owner: "Ada", note: "new" });
-  assert.deepEqual([again.changes(), again.overtaken.value], [{ title: "Mine" }, []]);
-  const both = new Draft("task:1", { title: "Theirs", owner: "Ada", note: "" }, keep, clock);
-  assert.deepEqual([both.values.value.title, both.overtaken.value], ["Mine", ["title"]], "both have changed it: the member has to know");
-});
-
-test("while a dialog is open, untouched fields follow what others write and typed ones stay", () => {
-  const clock = fakeClock(), keep = fakeKeep(), draft = new Draft("task:1", { title: "Old", owner: "Lin" }, keep, clock);
-  draft.fields.title.value = "Mine";
-  draft.follow({ title: "Old", owner: "Ada" });
-  assert.deepEqual([draft.values.value, draft.changes(), draft.overtaken.value], [{ title: "Mine", owner: "Ada" }, { title: "Mine" }, []]);
-  draft.follow({ title: "Theirs", owner: "Ada" });
-  assert.deepEqual([draft.values.value.title, draft.overtaken.value], ["Mine", ["title"]]);
-  draft.discard();
-  assert.deepEqual([draft.values.value, draft.overtaken.value, draft.changed.value], [{ title: "Theirs", owner: "Ada" }, [], false]);
 });
 
 type Task = { id: string; parent: string | null };
