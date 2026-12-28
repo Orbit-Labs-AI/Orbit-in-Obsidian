@@ -1,0 +1,128 @@
+ORBIT-STORE v1
+store: personal-0.0.12-device-overlay
+files: 11
+sha256: dfa7b5b56e39bfb4f856a44ffdcda4517604af4a25128c62cf6c4f45d219f71f
+meta: {"build":"orbit-personal-v0.0.12","edition":"personal","layout":1,"referenceClock":"2026-09-15T12:00:00.000Z","storeRoot":"Orbit"}
+localStorage: {"orbit-comments-drafts":{"compose":{"Docs/已发笔记.md::document":"未发送的个人评论草稿"},"replies":{},"version":1},"orbit-personal-device":"22222222-2222-4222-8222-000000000001","orbit-personal-started":"1","orbit-projects-publications":{"deleted":[{"id":"c2000000-0000-4000-8000-000000000001","path":"Docs/已删除发布页.md"}],"sent":[{"hash":"0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef","number":11,"path":"Docs/已发笔记.md","repo":"orbit-synthetic/personal-notes"}]},"orbit-ui-draft:choice":{"at":1789402200000,"text":"个人版叠加样例中未发送的选择草稿。"}}
+secretStorage: {"orbit-projects-token":"synthetic-personal-overlay-token"}
+
+--- FILE path=".obsidian/plugins/orbit-projects/snapshots/notes.json" encoding="utf8" eof="lf" bytes=116 sha256=fbb71f5b37fee731f63264b908910d709b3df0f73b243a45fa67f7f4749b5d70
+{
+  "schema": 1,
+  "updatedAt": "2026-09-14T09:00:00.000Z",
+  "repos": [
+    "orbit-synthetic/personal-notes"
+  ]
+}
+--- END FILE
+
+--- FILE path=".split-explorer" encoding="utf8" eof="lf" bytes=14 sha256=da77192003fa62039c577b1b015b056fc011defc7f72cfb77f0ff69c52a93b18
+Docs/ : Notes
+--- END FILE
+
+--- FILE path="Docs/已发笔记.md" encoding="utf8" eof="lf" bytes=117 sha256=49723a23d55522371981f49b96fdd6d3cdb46532f7bf2e1a22e617b9074b3ac3
+---
+tags: [personal]
+---
+# 已发布笔记
+
+此笔记仍保留在库中，且有一条待同步的发送中记录。
+--- END FILE
+
+--- FILE path="Orbit/README.md" encoding="utf8" eof="lf" bytes=1059 sha256=1031336274a5dd162622b951326158ffe775a30426ee5ccc9fd9eddf65be9ade
+---
+added: 2026-09-01
+updated: 2026-09-01
+workspace: agent
+---
+
+# Orbit
+
+Orbit 插件在这个库里保存的内容都在这个文件夹里。
+
+- `任务.md`：旧版任务清单，存在时自动导入任务库。
+- `projects.json`：Orbit Projects 的 GitHub 仓库绑定配置。
+- `画布/`：从 Orbit Board 导出的画布。
+- `data/`：插件读写的数据，请不要手动修改。
+  - `scope.json`：读取复选框的文件夹，改过默认设置后才有。
+  - `tasks/`：结构化任务数据库，按月按设备存储。
+  - `choices/`：选择记录与方案日志。
+  - `comments/`：文档批注记录，按月存储。
+  - `publications/`：已发布到 GitHub 仓库的页面记录。
+  - `attachments.json`：自动维护的附件注册清单。
+  - `history/`：任务改动历史，每台设备每月一个文件。
+  - `explorer/`：Orbit Split View 移动与撤销历史。
+  - `state/`：跨设备状态：提醒回执、已读标记、稍后提醒和白板位置。
+- `store.json`：标明这个文件夹是 Orbit 的存储。
+--- END FILE
+
+--- FILE path="Orbit/data/devices/22222222-2222-4222-8222-000000000001.json" encoding="utf8" eof="lf" bytes=138 sha256=fa1a7c689dc0c3a04a190aa5c81a0548609e19dfa99f368112358eb8eaf63a04
+{
+  "schema": 1,
+  "device": "22222222-2222-4222-8222-000000000001",
+  "build": "0.0.12+2026.09.15",
+  "at": "2026-09-14T10:00:00.000Z"
+}
+--- END FILE
+
+--- FILE path="Orbit/data/history/2026-09/22222222-2222-4222-8222-000000000001.jsonl" encoding="utf8" eof="lf" bytes=283 sha256=eb0adb91a157dcf45a6d8cc3d3c1129aa94d6f77acaf16adecbca01d32ee3f67
+{"v":1,"at":"2026-09-11T09:00:00.000Z","id":"c1000000-0000-4000-8000-000000000001","event":"created","after":{"title":"核对个人版发布缓存与草稿恢复","status":"todo","priority":"medium","due":"2026-09-22","links":["Docs/已发笔记.md"],"note":"Docs/已发笔记.md"}}
+--- END FILE
+
+--- FILE path="Orbit/data/publications/c2000000-0000-4000-8000-000000000001.json" encoding="utf8" eof="lf" bytes=331 sha256=d3ad284ca9c433e4412e02c13864f3f3645010b6d50e35300c14331a304d129e
+{
+  "schema": 1,
+  "id": "c2000000-0000-4000-8000-000000000001",
+  "path": "Docs/已删除发布页.md",
+  "repo": "orbit-synthetic/personal-notes",
+  "number": 9,
+  "kind": "issue",
+  "url": "https://github.com/orbit-synthetic/personal-notes/issues/9",
+  "title": "已删除发布页",
+  "updatedAt": "2026-09-10T09:00:00.000Z"
+}
+--- END FILE
+
+--- FILE path="Orbit/data/publications/c2000000-0000-4000-8000-000000000002.json" encoding="utf8" eof="lf" bytes=324 sha256=c73c0e4f9a0deeed51aca330beff895b4d5bb8e0da7fad6a240a1d1534965449
+{
+  "schema": 1,
+  "id": "c2000000-0000-4000-8000-000000000002",
+  "path": "Docs/已发笔记.md",
+  "repo": "orbit-synthetic/personal-notes",
+  "number": 11,
+  "kind": "issue",
+  "url": "https://github.com/orbit-synthetic/personal-notes/issues/11",
+  "title": "已发布笔记",
+  "updatedAt": "2026-09-12T09:00:00.000Z"
+}
+--- END FILE
+
+--- FILE path="Orbit/data/tasks/2026-09/local--22222222-2222-4222-8222-000000000001.jsonl" encoding="utf8" eof="lf" bytes=596 sha256=06286233e217e7a62acdad17fa6370e5a89c21da76065e563a83eadfd891d1c9
+{"schema":1,"op":"create","id":"c1000000-0000-4000-8000-000000000001","at":"2026-09-11T09:00:00.000Z","rev":1,"values":{"title":"核对个人版发布缓存与草稿恢复","description":"","status":"todo","priority":"medium","due":"2026-09-22","labels":[],"project":"","cycle":"","parentId":"","related":[],"blockedBy":[],"links":["Docs/已发笔记.md"],"note":"Docs/已发笔记.md","rank":0,"archived":false,"createdAt":"2026-09-11T09:00:00.000Z","updatedAt":"2026-09-11T09:00:00.000Z"},"source":{"kind":"db","path":"Orbit/data/tasks","line":-1,"ref":"c1000000-0000-4000-8000-000000000001"}}
+--- END FILE
+
+--- FILE path="Orbit/projects.json" encoding="utf8" eof="lf" bytes=277 sha256=a7e5cccb7c2167522b51f7ba3b07bef9eacb362623523084ec6d5eeebff7add3
+{
+  "schema": 1,
+  "projects": [
+    {
+      "id": "orbit-synthetic/personal-notes",
+      "name": "Personal Notes",
+      "repo": "orbit-synthetic/personal-notes",
+      "folder": "Docs",
+      "branch": "main",
+      "host": "github.com",
+      "isDefault": true
+    }
+  ]
+}
+--- END FILE
+
+--- FILE path="Orbit/store.json" encoding="utf8" eof="lf" bytes=85 sha256=a9412d51adb58b24b822e83db009022a8dd3a2fdf437de7eb0097ef4c5153360
+{
+  "schema": 1,
+  "store": "orbit-personal",
+  "layout": 1,
+  "migratedSchema": 2
+}
+--- END FILE

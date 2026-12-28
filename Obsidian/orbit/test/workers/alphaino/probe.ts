@@ -7,7 +7,11 @@ export async function workerBundle() {
     platform: "browser", format: "esm", bundle: true, target: "es2022", minify: true, charset: "utf8",
     write: false, metafile: true,
   });
-  return { source: outputFiles[0]!.text, imports: Object.values(metafile.outputs).flatMap(file => file.imports) };
+  const outputs = Object.values(metafile.outputs);
+  return {
+    source: outputFiles[0]!.text, imports: outputs.flatMap(file => file.imports),
+    shipped: outputs.flatMap(file => Object.entries(file.inputs)).filter(([, { bytesInOutput }]) => bytesInOutput).map(([file]) => file),
+  };
 }
 
 export async function probeWorker(source: string) {
