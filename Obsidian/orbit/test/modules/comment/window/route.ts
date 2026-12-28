@@ -84,7 +84,7 @@ const route: Part = async (lab, { check, note }) => {
   await lab.eval(async () => { for (let turn = 0; turn < 100 && !(globalThis as any).lab; turn += 1) await new Promise(done => setTimeout(done, 50)); });
   await open(NOTE);
   const list = await until(now => now.text.includes("fee"));
-  check("after a kill the note lists its thread", list.text.includes("fee"), list);
+  check("after a kill the note lists its thread in plain words", list.text.includes("The fee is 40 crowns"), list);
   await lab.click('[role="dialog"] .orbit-item-link');
   const again = await until(now => now.entries === 2 && now.draft === "half a reply");
   check("the thread, its order and the unsent reply are there", again.entries === 2 && /fee[\s\S]*boat/.test(again.text) && again.draft === "half a reply", again);

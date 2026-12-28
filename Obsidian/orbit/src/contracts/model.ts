@@ -1,0 +1,173 @@
+import { collection, contract, flag, key, list, maybe, number, one, operation, orNull, point, setting, shape, text, whole, writes, type Look, type Of } from "../kernel/index.ts";
+
+const most = Number.MAX_SAFE_INTEGER;
+const modelName = text(200, { zh: "哪个模型，如 anthropic/claude-opus-5-6", en: "Which model, such as anthropic/claude-opus-5-6" });
+const level = text(20, { zh: "思考档位，必须是这个模型提供的", en: "Thinking level, one that this model offers" });
+const account = key("account", { zh: "哪个账号", en: "Which account" });
+const provider = text(80, { zh: "哪家模型服务商", en: "Which model provider" });
+const words = shape({ zh: text(1_000), en: text(1_000) });
+
+export const accountStates = ["ready", "missing", "unchecked", "refused"] as const;
+export const accountFacts = shape({
+  account, provider, label: text(60), method: one(["api-key"]), state: one(accountStates), revision: whole(0, most),
+});
+export type AccountFacts = Of<typeof accountFacts>;
+
+export interface Supply {
+  accounts?(look: Look): readonly AccountFacts[];
+  used?(look: Look): number;
+}
+export const supplies = point<Record<never, never>, Supply>({
+  id: "model.supplies", feature: "model.why-not", name: { zh: "模型的账号和用量来源", en: "Where models get their accounts and usage from" },
+});
+
+export const choices = collection({
+  id: "model.choices", feature: "model.choose", name: { zh: "选定的模型", en: "Chosen model" }, key: { key: key("choice") }, place: "device", shownAs: "name",
+  fields: { model: modelName, name: text(120), level: maybe(level) },
+});
+export const theChoice = "choice:answers";
+
+export const payers = collection({
+  id: "model.payers", feature: "model.account-in-use", name: { zh: "使用中的账号", en: "Account in use" }, key: { key: key("payer") }, place: "device", shownAs: "label",
+  fields: { provider, account: maybe(account), label: text(60) },
+});
+
+export const consents = collection({
+  id: "model.consents", feature: "model.disclosure", name: { zh: "同意发送", en: "Consent to send" }, key: { key: key("consent") }, place: "device",
+  fields: { account: maybe(account), model: modelName, notice: text(80) },
+});
+
+export const longestAnswer = setting({
+  id: "model.longest-answer", feature: "model.longest-answer", type: whole(0, 1_000_000), normal: 0, for: "person", level: "advanced", when: { device: "computer" },
+  at: "agents/runs", order: 5,
+  name: { zh: "一次回答的 Token 上限", en: "Most tokens in one answer" }, short: { zh: "一次回答最长", en: "Longest answer" },
+  what: { zh: "思考也算在内，0 表示由模型决定。", en: "Thinking counts too, and 0 leaves the length to the model." },
+  words: [
+    { zh: "输出长度 最大输出 token 限制", en: "output length max tokens limit" },
+    { zh: "回答写到一半就断了", en: "answer is cut off in the middle" },
+  ],
+  says: {
+    none: { zh: "一次回答最长多少，{由模型决定}。", en: "How long an answer may get {is up to the model}." },
+    some: { zh: "一次回答连同思考，最多 {<n> 个 Token}。", en: "An answer has at most {<n|token|tokens>}, with its thinking." },
+  },
+});
+
+export const monthLimit = setting({
+  id: "model.month-limit", feature: "model.cost-limit", type: whole(0, 10_000), normal: 20, for: "device", level: "main", when: { device: "computer" },
+  at: "agents/answers", order: 30,
+  name: { zh: "每月费用上限（估算）", en: "Most per month, by estimate" }, short: { zh: "每月费用上限", en: "Most per month" },
+  what: { zh: "由 Orbit 按公开价格估算，不是服务商的账单，0 表示不限制。", en: "Orbit estimates it from published prices, so the provider's bill can differ; 0 means no limit." },
+  words: [
+    { zh: "费用 花钱 预算 限额 账单 美元", en: "cost money budget limit bill dollars" },
+    { zh: "担心模型花太多钱", en: "afraid of a high bill for models" },
+  ],
+  says: {
+    none: { zh: "这台设备{不限制}模型每月的费用。", en: "This device {sets no limit} on what models may cost a month." },
+    some: { zh: "按 Orbit 的估算，这台设备每月最多在模型上花 {<n> 美元}。", en: "By Orbit's estimate, this device spends at most {<n|US dollar|US dollars>} a month on models." },
+  },
+});
+
+const price = shape({ read: number(0, most), written: number(0, most) }, { zh: "每 100 万个 Token 的美元价格", en: "US dollars for a million tokens" });
+const blocked = orNull(shape({ why: text(60), says: words }));
+export type Blocked = NonNullable<Of<typeof blocked>>;
+
+const terms = shape({
+  model: modelName, name: text(120), level: orNull(level), provider, providerName: text(80), account, accountLabel: text(60),
+  destination: text(600), price, dearest: price,
+  answer: orNull(whole(1, most, { zh: "一次回答最多多少 Token，连同思考", en: "Most tokens in one answer, with its thinking" })),
+  month: shape({
+    limit: whole(0, 10_000, { zh: "每月上限，美元，0 为不限", en: "Limit of a month in US dollars, 0 for none" }),
+    used: orNull(whole(0, most, { zh: "本月已用，百万分之一美元", en: "Used this month, in millionths of a US dollar" })),
+  }),
+  disclosure: words, notice: text(80), seal: text(80),
+});
+export type Terms = Of<typeof terms>;
+
+const wanted = {
+  model: maybe(modelName), level: maybe(level),
+  pictures: maybe(whole(0, 100_000, { zh: "一条消息带几张图片", en: "How many pictures one message carries" })),
+  bytes: maybe(whole(0, most, { zh: "请求有多少字节", en: "How many bytes the request has" })),
+};
+const option = shape({
+  model: modelName, name: text(120), provider, providerName: text(80), levels: list(level, 20),
+  seesPictures: flag(), window: whole(0, most), longest: whole(0, most), price, dearest: price, chosen: flag(), blocked,
+});
+const payer = shape({ account, provider, label: text(60), state: one(accountStates), inUse: flag(), blocked });
+
+const computer = { device: "computer" } as const;
+const unready = { zh: "模型目录现在读不到。", en: "The list of models can't be read now." };
+
+export const status = operation({
+  id: "model.status", feature: "model.why-not", does: "read", agent: "may", when: computer,
+  name: { zh: "查看模型是否可用", en: "See whether a model is ready" },
+  what: { zh: "说明现在会用哪个模型和账号，内容发到哪里、多少钱；用不了时说明原因。不联网。", en: "Which model and account would be used now, where text would go and at which price, or why not. Doesn't use the network." },
+  input: shape({ ...wanted, seal: maybe(text(80, { zh: "之前看过的条件，任何一项变了就不能用", en: "The terms seen before; if any of them changed, they no longer hold" })) }),
+  output: shape({
+    choice: orNull(shape({ model: modelName, name: text(120), level: orNull(level) })), terms: orNull(terms), blocked,
+  }),
+  example: { input: {} },
+});
+export const listModels = operation({
+  id: "model.list", feature: "model.choose", does: "read", agent: "may", when: computer,
+  name: { zh: "列出模型", en: "List models" },
+  what: { zh: "列出能回答问题的模型、各自的思考档位和价格，以及用不了的原因。", en: "The models that can answer, their thinking levels and prices, and why one can't be used." },
+  input: shape({ find: maybe(text(80, { zh: "名字里的字", en: "Words of its name" })) }),
+  output: shape({ models: list(option, 2_000), blocked }),
+  example: { input: { find: "opus" } },
+});
+export const listAccounts = operation({
+  id: "model.list-accounts", feature: "model.account-in-use", does: "read", agent: "may", when: computer,
+  name: { zh: "列出可付费的账号", en: "List accounts that can pay" },
+  what: { zh: "列出这台设备上的模型账号，每家正在用哪一个，以及用不了的原因。", en: "The model accounts on this device, which one is in use at each provider, and why one can't be used." },
+  input: shape({ provider: maybe(provider) }),
+  output: shape({ accounts: list(payer, 100), blocked }),
+  example: { input: { provider: "anthropic" } },
+});
+export const choose = operation({
+  id: "model.choose", feature: "model.choose", does: "write", silent: true, agent: "never", when: computer,
+  name: { zh: "选择模型", en: "Choose a model" },
+  what: { zh: "选定这台设备回答时用的模型和思考档位。内容要等你同意后才会发送。", en: "Sets the model and thinking level that answer on this device. Text is sent only after you agree." },
+  input: shape({ model: modelName, level: maybe(level) }),
+  writes: [writes(choices, { create: true, fields: ["model", "name", "level"] })],
+  refuses: {
+    unready, gone: { zh: "这个模型不在目录里。", en: "This model isn't in the list." },
+    level: { zh: "请选择这个模型提供的思考档位。", en: "Choose a thinking level that this model offers." },
+  },
+});
+export const chooseAccount = operation({
+  id: "model.choose-account", feature: "model.account-in-use", does: "write", silent: true, agent: "never", when: computer,
+  name: { zh: "选择付费的账号", en: "Choose the account that pays" },
+  what: { zh: "选定这台设备在一家服务商用哪个账号。别的账号不会自动顶替。", en: "Sets which account this device uses at a provider. Another one never steps in by itself." },
+  input: shape({ account }),
+  writes: [writes(payers, { create: true, fields: ["account", "label"] })],
+  refuses: { gone: { zh: "这台设备上没有这个账号了。", en: "This account is no longer on this device." } },
+});
+export const createConsent = operation({
+  id: "model.create-consent", feature: "model.disclosure", does: "write", silent: true, agent: "never", when: computer,
+  name: { zh: "同意把内容发给服务商", en: "Agree to send text to a provider" },
+  what: { zh: "在这台设备上同意：经这个账号把内容发给这个模型，去向和价格如所读。", en: "Agrees, on this device, that text goes to this model through this account, to the place and at the price that were read." },
+  input: shape({ account, model: modelName, notice: text(80, { zh: "所读说明的编号", en: "Number of the notice that was read" }) }),
+  writes: [writes(consents, { create: true, fields: ["notice"] })],
+  refuses: { unready, changed: { zh: "去向、账号、密钥或价格刚刚变了，请再看一遍。", en: "The recipient, account, key or price has just changed. Please read it again." } },
+});
+export const deleteConsent = operation({
+  id: "model.delete-consent", feature: "model.disclosure", does: "write", silent: true, agent: "never", when: computer,
+  name: { zh: "不再把内容发给服务商", en: "Stop sending text to a provider" },
+  what: { zh: "收回这台设备对这个账号的所有同意。", en: "Takes back everything this device has agreed to for this account." },
+  input: shape({ account }),
+  writes: [writes(consents, { fields: ["notice"] })],
+});
+
+export const modelModule = contract({
+  id: "model",
+  name: { zh: "模型", en: "Models" },
+  what: { zh: "规定用哪个模型、哪个账号、多少限额。", en: "Says which model is used, through which account and within which limits." },
+  collections: [choices, consents, payers],
+  operations: { choose, chooseAccount, createConsent, deleteConsent, listModels, listAccounts, status },
+  settings: [longestAnswer, monthLimit],
+  points: [supplies],
+  skill: {
+    zh: "想知道能用哪些模型、为什么用不了，用 model.list、model.status。不要替人换模型或换账号。",
+    en: "To learn which models can be used and why one can't, call model.list and model.status. Never change model or account for a person.",
+  },
+});

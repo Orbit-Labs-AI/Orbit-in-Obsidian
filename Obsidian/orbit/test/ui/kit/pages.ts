@@ -5,7 +5,7 @@ import type { Screen } from "./screen.ts";
 import { serve } from "./serve.ts";
 
 /** Every proof gets a fresh page of one Chrome, three at a time. */
-export function provePages(groups: Readonly<Record<string, readonly Proof[]>>) {
+export function provePages(groups: Readonly<Record<string, readonly Proof[]>>, options: Parameters<typeof openChrome>[0] = {}) {
   /** The same as Obsidian does: a window of its own realm with the styles and the classes of the first one. */
   const openOther = () => {
     const other = window.open("about:blank", "", "popup,width=700,height=600")!;
@@ -16,7 +16,7 @@ export function provePages(groups: Readonly<Record<string, readonly Proof[]>>) {
   };
   describe("on a page", { concurrency: 3 }, () => {
     let files: Awaited<ReturnType<typeof serve>>, chrome: Awaited<ReturnType<typeof openChrome>>;
-    before(async () => { files = await serve(); chrome = await openChrome(); });
+    before(async () => { files = await serve(); chrome = await openChrome(options); });
     after(async () => { files?.close(); await chrome?.close(); });
 
     const start = async (screen: Screen) => {

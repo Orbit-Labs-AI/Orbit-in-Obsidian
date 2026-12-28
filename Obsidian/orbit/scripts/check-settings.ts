@@ -2,7 +2,7 @@ import { execFileSync } from "node:child_process";
 import fs from "node:fs";
 import path from "node:path";
 import vm from "node:vm";
-import { speaksOf } from "../src/modules/config/pages.ts";
+import { speaksOf } from "../src/modules/config/speaks.ts";
 
 export interface RegisterSetting {
   readonly id: string;
