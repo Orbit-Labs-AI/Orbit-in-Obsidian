@@ -1,8 +1,8 @@
 ORBIT-STORE v1
 store: accident-cloud-conflict-copies
 files: 17
-sha256: 563875cb448f1711e0752cfcbd8fb2189a37316059d5507285b4654eaa4e7cf7
-meta: {"accident":"accident-cloud-conflict-copies","build":"orbit-collab-v0.1.0-dev.23","edition":"team","layout":2,"storeRoot":"Collaboration"}
+sha256: 6fa13e1d9b0847df9aa548a3478e134b34a076548c383809c7367089d6765f1a
+meta: {"accident":"accident-cloud-conflict-copies","build":"orbit-collab-v0.1.0-dev.23","edition":"team","layout":2,"referenceClock":"2026-09-15T12:00:00.000Z","storeRoot":"Collaboration"}
 localStorage: {"orbit-identity-device":"11111111-1111-4111-8111-000000000001"}
 secretStorage: {}
 
@@ -325,18 +325,19 @@ secretStorage: {}
 }
 --- END FILE
 
---- FILE path="Collaboration/team/team.json" encoding="utf8" eof="lf" bytes=172 sha256=8629e7bf87a96b1baeda5a8aec7fd1c7b0d346686f9c4421585e6c07c507fca4
+--- FILE path="Collaboration/team/team.json" encoding="utf8" eof="lf" bytes=217 sha256=5f04facb843081406020181318aa139226cb92f1974d0d8bdb268421c31501c3
 {
+  "schema": 1,
   "tieBreaker": "linwei",
   "decisionFormat": 2,
   "decisionFormatBy": "linwei",
   "decisionFormatAt": "2026-08-18T09:00:00.000Z",
-  "changedBy": "",
-  "changedAt": ""
+  "changedBy": "linwei",
+  "changedAt": "2026-08-18T09:00:00.000Z"
 }
 --- END FILE
 
---- FILE path="Docs/季度方案 (Conflict 2026-09-12).md" encoding="utf8" eof="lf" bytes=242 sha256=c083b7d9a3affb5ca3fcf563d6ccdf9be5ac8f82f03ff12240697f8ef8951cff
+--- FILE path="Docs/季度方案 (Conflict 2026-09-12).md" encoding="utf8" eof="lf" bytes=319 sha256=1b7a69aed3e60505eed820d971840c300af5f59f8839891aa101bf645d2b7522
 ---
 Owner: linwei
 ---
@@ -345,6 +346,8 @@ Owner: linwei
 本段落用于事故恢复验证：无论相邻文件出现何种损坏，有效批注与任务都应继续可见。
 
 - [ ] 核对事故样例中的有效待办 ✅ @linwei 📅 2026-09-25
+
+冲突副本独有补充：云盘离线设备追加了回滚检查说明。
 --- END FILE
 
 --- FILE path="Docs/季度方案.md" encoding="utf8" eof="lf" bytes=242 sha256=c083b7d9a3affb5ca3fcf563d6ccdf9be5ac8f82f03ff12240697f8ef8951cff

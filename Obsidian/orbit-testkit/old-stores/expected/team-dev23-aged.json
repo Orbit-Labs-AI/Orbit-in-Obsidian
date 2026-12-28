@@ -1,0 +1,577 @@
+{
+  "store": "team-dev23-aged",
+  "edition": "team",
+  "build": "orbit-collab-v0.1.0-dev.23",
+  "layout": 2,
+  "storeRoot": "Collaboration",
+  "referenceClock": "2026-09-15T12:00:00.000Z",
+  "description": "Aged Team dev.23 store with two event pack generations, a post-pack edit to a packed comment thread, two history pack generations, a renamed member, a retired device, a two-step moved page with old links, cancelled and archived tasks, and all 12 surveyed legacy frontmatter keys.",
+  "peopleMustStillSee": null,
+  "knownReaderDefects": [],
+  "expectedWarnings": [],
+  "collections": {
+    "people": [
+      {
+        "oldId": "chenmo",
+        "oldFile": "Collaboration/log/events/2026-06/000008fd-0000-4000-8000-000000000003.json",
+        "name": "陈默",
+        "aliases": [
+          "Chen Mo"
+        ],
+        "role": "member",
+        "folder": "团队/成员与分工/陈默 (@chenmo)",
+        "weeklyFolder": "团队/进展汇报/周报/陈默 (@chenmo)",
+        "observedAgents": [],
+        "devices": []
+      },
+      {
+        "oldId": "linwei",
+        "oldFile": "Collaboration/log/events/2026-06/000008fd-0000-4000-8000-000000000001.json",
+        "name": "林微",
+        "aliases": [
+          "Lin Wei"
+        ],
+        "role": "maintainer",
+        "folder": "团队/成员与分工/林微 (@linwei)",
+        "weeklyFolder": "团队/进展汇报/周报/林微 (@linwei)",
+        "observedAgents": [],
+        "devices": [
+          "11111111-1111-4111-8111-000000000001",
+          "11111111-1111-4111-8111-000000000099"
+        ]
+      },
+      {
+        "oldId": "mayabrooks",
+        "oldFile": "Collaboration/log/events/2026-06/000008fd-0000-4000-8000-000000000002.json",
+        "name": "Maya Brooks",
+        "aliases": [
+          "MB",
+          "Maya B."
+        ],
+        "role": "member",
+        "folder": "团队/成员与分工/Maya Brooks (@mayabrooks)",
+        "weeklyFolder": "团队/进展汇报/周报/Maya Brooks (@mayabrooks)",
+        "observedAgents": [],
+        "devices": []
+      }
+    ],
+    "devices": [
+      {
+        "oldId": "linwei--11111111-1111-4111-8111-000000000001",
+        "oldFile": "Collaboration/state/devices/linwei--11111111-1111-4111-8111-000000000001.json",
+        "who": "linwei",
+        "device": "11111111-1111-4111-8111-000000000001",
+        "build": "0.1.0+2026.09.15-dev.23",
+        "decisionFormat": 2,
+        "when": "2026-09-14T10:00:00.000Z"
+      },
+      {
+        "oldId": "linwei--11111111-1111-4111-8111-000000000099",
+        "oldFile": "Collaboration/state/devices/linwei--11111111-1111-4111-8111-000000000099.json",
+        "who": "linwei",
+        "device": "11111111-1111-4111-8111-000000000099",
+        "build": "0.1.0+2026.01.10-dev.18",
+        "decisionFormat": 2,
+        "when": "2026-01-10T08:00:00.000Z"
+      }
+    ],
+    "tasks": [
+      {
+        "oldId": "a1000000-0000-4000-8000-000000000001",
+        "oldFile": "团队/成员与分工/林微 (@linwei)/任务与待办.md",
+        "origin": "managed-note",
+        "title": "已取消的旧方案验证任务",
+        "state": "cancelled",
+        "priority": "low",
+        "who": "linwei",
+        "assignees": [
+          "linwei"
+        ],
+        "permission": "team",
+        "editors": [],
+        "due": "",
+        "parent": null,
+        "blockedBy": [],
+        "related": [],
+        "relatedPages": [],
+        "relatedDecisions": [],
+        "archived": false,
+        "when": "2026-07-02T09:00:00.000Z",
+        "updatedAt": "2026-07-10T11:00:00.000Z",
+        "text": "改用新架构后取消此任务。"
+      },
+      {
+        "oldId": "a1000000-0000-4000-8000-000000000002",
+        "oldFile": "团队/成员与分工/林微 (@linwei)/任务与待办.md",
+        "origin": "managed-note",
+        "title": "已归档的季度复盘任务",
+        "state": "done",
+        "priority": "medium",
+        "who": "linwei",
+        "assignees": [
+          "mayabrooks"
+        ],
+        "permission": "team",
+        "editors": [
+          "mayabrooks"
+        ],
+        "due": "",
+        "parent": null,
+        "blockedBy": [],
+        "related": [],
+        "relatedPages": [],
+        "relatedDecisions": [],
+        "archived": true,
+        "when": "2026-06-15T09:00:00.000Z",
+        "updatedAt": "2026-07-01T10:00:00.000Z",
+        "text": "季度结束后显式归档。"
+      },
+      {
+        "oldId": "a1000000-0000-4000-8000-000000000003",
+        "oldFile": "团队/成员与分工/林微 (@linwei)/任务与待办.md",
+        "origin": "managed-note",
+        "title": "跟进两步更名文档的旧路径引用",
+        "state": "open",
+        "priority": "high",
+        "who": "linwei",
+        "assignees": [
+          "chenmo"
+        ],
+        "permission": "team",
+        "editors": [],
+        "due": "",
+        "parent": null,
+        "blockedBy": [],
+        "related": [],
+        "relatedPages": [
+          "Drafts/旧草案.md"
+        ],
+        "relatedDecisions": [],
+        "archived": false,
+        "when": "2026-08-01T09:00:00.000Z",
+        "updatedAt": "2026-09-05T10:00:00.000Z",
+        "text": "任务仍保留最初指向 Drafts/旧草案.md 的旧链接。"
+      }
+    ],
+    "comments": [
+      {
+        "oldId": "a3000000-0000-4000-8000-000000000001",
+        "oldFile": "Collaboration/log/events/2026-06/000008fd-0000-4000-8000-000000000008.json",
+        "packed": false,
+        "page": "Docs/最终命名页.md",
+        "quote": "此段落承载了第一代打包评论并在打包之后再次修订。",
+        "anchorMoved": false,
+        "anchorStatus": "attached",
+        "hintFiles": [],
+        "state": "open",
+        "who": "linwei",
+        "agent": null,
+        "adminBy": null,
+        "when": "2026-06-14T10:00:00.000Z",
+        "text": "第一代打包后的修订正文：确认已打包线程可被后续事件更新。",
+        "reactions": [],
+        "answers": [
+          {
+            "oldId": "a3000000-0000-4000-8000-000000000002",
+            "oldFile": "Collaboration/log/events/2026-06/000008fd-0000-4000-8000-000000000009.json",
+            "packed": false,
+            "who": "mayabrooks",
+            "agent": null,
+            "when": "2026-06-15T10:00:00.000Z",
+            "text": "First-generation reply before compaction."
+          }
+        ]
+      },
+      {
+        "oldId": "a3000000-0000-4000-8000-000000000003",
+        "oldFile": "Collaboration/log/packs/events/000008fd-0000-4000-8000-000000000012.json",
+        "packed": true,
+        "page": "Docs/最终命名页.md",
+        "quote": "第二段用于第二代事件包的独立归档验证。",
+        "anchorMoved": false,
+        "anchorStatus": "attached",
+        "hintFiles": [],
+        "state": "resolved",
+        "who": "linwei",
+        "agent": null,
+        "adminBy": null,
+        "when": "2026-07-22T10:00:00.000Z",
+        "text": "第二代事件包内的独立已解决评论。",
+        "reactions": [],
+        "answers": []
+      }
+    ],
+    "decisions": [
+      {
+        "oldId": "a2000000-0000-4000-8000-000000000001",
+        "oldFile": "Collaboration/log/packs/events/000008fd-0000-4000-8000-00000000000b.json",
+        "referenceNote": null,
+        "packed": true,
+        "title": "第一代归档决议：日志保留周期",
+        "text": "第一代事件包样本。",
+        "mode": "single",
+        "allowOther": false,
+        "eligible": [
+          "chenmo",
+          "linwei",
+          "mayabrooks"
+        ],
+        "quorum": 2,
+        "permission": "team",
+        "editors": [],
+        "priority": "low",
+        "taskId": null,
+        "links": [],
+        "state": "concluded",
+        "phase": "closed",
+        "waiting": "",
+        "counting": false,
+        "resolution": "resolved",
+        "outcome": "90d",
+        "decidedBy": "owner",
+        "who": "linwei",
+        "when": "2026-06-12T09:00:00.000Z",
+        "closesAt": "2026-06-20T12:00:00.000Z",
+        "options": [
+          {
+            "id": "90d",
+            "label": "保留 90 天"
+          },
+          {
+            "id": "180d",
+            "label": "保留 180 天"
+          }
+        ],
+        "votes": [
+          {
+            "oldId": "a2000000-0000-4000-8000-000000000001--chenmo",
+            "oldFile": "Collaboration/log/packs/events/000008fd-0000-4000-8000-00000000000b.json",
+            "packed": true,
+            "who": "chenmo",
+            "choices": [
+              "90d"
+            ],
+            "withdrawn": false,
+            "when": "2026-06-12T09:00:00.000Z"
+          },
+          {
+            "oldId": "a2000000-0000-4000-8000-000000000001--mayabrooks",
+            "oldFile": "Collaboration/log/packs/events/000008fd-0000-4000-8000-00000000000b.json",
+            "packed": true,
+            "who": "mayabrooks",
+            "choices": [
+              "90d"
+            ],
+            "withdrawn": false,
+            "when": "2026-06-12T09:00:00.000Z"
+          }
+        ],
+        "answers": []
+      },
+      {
+        "oldId": "a2000000-0000-4000-8000-000000000002",
+        "oldFile": "Collaboration/log/packs/events/000008fd-0000-4000-8000-000000000012.json",
+        "referenceNote": null,
+        "packed": true,
+        "title": "第二代归档决议：附件校验方式",
+        "text": "第二代事件包样本。",
+        "mode": "single",
+        "allowOther": false,
+        "eligible": [
+          "chenmo",
+          "linwei",
+          "mayabrooks"
+        ],
+        "quorum": 2,
+        "permission": "team",
+        "editors": [],
+        "priority": "medium",
+        "taskId": null,
+        "links": [],
+        "state": "concluded",
+        "phase": "closed",
+        "waiting": "",
+        "counting": false,
+        "resolution": "resolved",
+        "outcome": "sha256",
+        "decidedBy": "owner",
+        "who": "linwei",
+        "when": "2026-07-20T09:00:00.000Z",
+        "closesAt": "2026-07-28T12:00:00.000Z",
+        "options": [
+          {
+            "id": "sha256",
+            "label": "SHA-256 摘要"
+          },
+          {
+            "id": "size-only",
+            "label": "仅比对大小"
+          }
+        ],
+        "votes": [
+          {
+            "oldId": "a2000000-0000-4000-8000-000000000002--chenmo",
+            "oldFile": "Collaboration/log/packs/events/000008fd-0000-4000-8000-000000000012.json",
+            "packed": true,
+            "who": "chenmo",
+            "choices": [
+              "sha256"
+            ],
+            "withdrawn": false,
+            "when": "2026-07-20T09:00:00.000Z"
+          },
+          {
+            "oldId": "a2000000-0000-4000-8000-000000000002--mayabrooks",
+            "oldFile": "Collaboration/log/packs/events/000008fd-0000-4000-8000-000000000012.json",
+            "packed": true,
+            "who": "mayabrooks",
+            "choices": [
+              "sha256"
+            ],
+            "withdrawn": false,
+            "when": "2026-07-20T09:00:00.000Z"
+          }
+        ],
+        "answers": []
+      }
+    ],
+    "messages": [],
+    "pages": [
+      {
+        "oldId": "a4000000-0000-4000-8000-000000000002",
+        "oldFile": "Docs/旧版属性样例.md",
+        "previousPaths": [],
+        "state": "active",
+        "permission": "team",
+        "editors": [
+          "chenmo",
+          "mayabrooks"
+        ],
+        "priority": "none",
+        "assignees": [],
+        "linkedDecision": null,
+        "legacyProperties": {
+          "orbit_folder_token": "legacy-folder-token-01",
+          "orbit_document_id": "a4000000-0000-4000-8000-000000000002",
+          "orbit_published": true,
+          "orbit_owner": "linwei",
+          "orbit_member": "mayabrooks",
+          "orbit_editors": [
+            "mayabrooks",
+            "chenmo"
+          ],
+          "orbit_reviewers": [
+            "chenmo"
+          ],
+          "orbit_review_round": 2,
+          "orbit_review_decision": "approved",
+          "orbit_related": [
+            "Drafts/旧草案.md"
+          ],
+          "orbit_period": "2026 Q3",
+          "orbit_author": "linwei"
+        },
+        "lifecycleFiles": []
+      },
+      {
+        "oldId": "a4000000-0000-4000-8000-000000000001",
+        "oldFile": "Docs/最终命名页.md",
+        "previousPaths": [
+          "Drafts/旧草案.md",
+          "Docs/过渡页面.md"
+        ],
+        "moves": [
+          {
+            "from": "Drafts/旧草案.md",
+            "to": "Docs/过渡页面.md",
+            "when": "2026-06-10T09:00:00.000Z",
+            "who": "linwei"
+          },
+          {
+            "from": "Docs/过渡页面.md",
+            "to": "Docs/最终命名页.md",
+            "when": "2026-07-15T09:00:00.000Z",
+            "who": "mayabrooks"
+          }
+        ],
+        "state": "active",
+        "permission": "team",
+        "editors": [],
+        "priority": "none",
+        "assignees": [],
+        "linkedDecision": null,
+        "lifecycleFiles": [
+          "Collaboration/log/documents/2026-06/345b0642-3794-4bc8-a77c-b50985dbfd85.json",
+          "Collaboration/log/documents/2026-07/92b69618-97ef-4fcd-a015-05b26d20d66f.json"
+        ]
+      }
+    ],
+    "lifecycleOps": [],
+    "lifecycleActions": [],
+    "attachments": [],
+    "purged": [],
+    "history": [
+      {
+        "oldId": "a5000000-0000-4000-8000-000000000001",
+        "oldFile": "Collaboration/log/packs/history/000008fd-0000-4000-8000-000000000016.json",
+        "packed": true,
+        "action": "created",
+        "who": "linwei",
+        "observedBy": "linwei",
+        "when": "2026-06-16T09:00:00.000Z",
+        "targetIds": [
+          "a1000000-0000-4000-8000-000000000002"
+        ],
+        "note": "第一代历史包记录 1。"
+      },
+      {
+        "oldId": "a5000000-0000-4000-8000-000000000002",
+        "oldFile": "Collaboration/log/packs/history/000008fd-0000-4000-8000-000000000016.json",
+        "packed": true,
+        "action": "completed",
+        "who": "mayabrooks",
+        "observedBy": "linwei",
+        "when": "2026-06-20T09:00:00.000Z",
+        "targetIds": [
+          "a1000000-0000-4000-8000-000000000002"
+        ],
+        "note": "第一代历史包记录 2。"
+      },
+      {
+        "oldId": "a5000000-0000-4000-8000-000000000003",
+        "oldFile": "Collaboration/log/packs/history/000008fd-0000-4000-8000-000000000018.json",
+        "packed": true,
+        "action": "created",
+        "who": "linwei",
+        "observedBy": "linwei",
+        "when": "2026-07-08T09:00:00.000Z",
+        "targetIds": [
+          "a1000000-0000-4000-8000-000000000001"
+        ],
+        "note": "第二代历史包记录 1。"
+      },
+      {
+        "oldId": "a5000000-0000-4000-8000-000000000004",
+        "oldFile": "Collaboration/log/packs/history/000008fd-0000-4000-8000-000000000018.json",
+        "packed": true,
+        "action": "canceled",
+        "who": "linwei",
+        "observedBy": "linwei",
+        "when": "2026-07-10T11:00:00.000Z",
+        "targetIds": [
+          "a1000000-0000-4000-8000-000000000001"
+        ],
+        "note": "第二代历史包记录 2。"
+      },
+      {
+        "oldId": "a5000000-0000-4000-8000-000000000005",
+        "oldFile": "Collaboration/log/history/2026-09/a5000000-0000-4000-8000-000000000005.json",
+        "packed": false,
+        "action": "updated",
+        "who": "chenmo",
+        "observedBy": "linwei",
+        "when": "2026-09-12T09:00:00.000Z",
+        "targetIds": [
+          "a1000000-0000-4000-8000-000000000003"
+        ],
+        "note": "最近活跃历史记录。"
+      }
+    ],
+    "publications": [],
+    "releases": [],
+    "views": [],
+    "accountState": [],
+    "whiteboards": [],
+    "canvases": [],
+    "conflicts": [],
+    "explorer": [],
+    "diagnostics": [],
+    "reports": [],
+    "teamConfig": {
+      "scopeFile": "Collaboration/team/scope.json",
+      "teamFile": "Collaboration/team/team.json",
+      "tieBreaker": "linwei",
+      "decisionFormat": 2,
+      "watchedFolders": [
+        ""
+      ],
+      "excludedFolders": [
+        "Templates",
+        "Attachments",
+        "Tools",
+        "Memory",
+        "Guides",
+        "Collaboration",
+        "templates",
+        "attachments",
+        "tools",
+        "memory",
+        "guides",
+        "materials",
+        "collaboration",
+        "Agent/templates",
+        "Agent/attachments"
+      ],
+      "rosterSource": "团队/团队成员名册.md",
+      "sectionRulesFile": null,
+      "sectionRules": [],
+      "teamRulesFiles": [
+        "Tools/obsidian/access.json",
+        "Tools/obsidian/sync.json"
+      ],
+      "syncPolicy": {
+        "maintainers": [
+          "linwei"
+        ],
+        "plugins": {
+          "orbit-identity": {
+            "defaults": {},
+            "keys": [
+              "memberRoot",
+              "weeklyFolder"
+            ],
+            "local": [
+              "language"
+            ],
+            "policy": "keys"
+          }
+        },
+        "schema": 1,
+        "startup": []
+      },
+      "accessRules": {
+        "enforce": true,
+        "rules": {
+          "Docs/": {
+            "duty": "Shared docs",
+            "editors": [
+              "chenmo",
+              "mayabrooks"
+            ],
+            "owners": [
+              "linwei"
+            ]
+          }
+        }
+      }
+    },
+    "deviceState": {
+      "pluginSettings": [],
+      "delivery": [],
+      "historyBaseline": [],
+      "syncDeviceFiles": [],
+      "syncState": [],
+      "recoveryState": {},
+      "rebuildableCaches": [],
+      "localStorage": {
+        "orbit-identity-device": "11111111-1111-4111-8111-000000000001"
+      },
+      "secretRefs": []
+    }
+  },
+  "readerHealth": {
+    "journalErrors": 0,
+    "heldFiles": 0,
+    "heldRecords": 0
+  }
+}

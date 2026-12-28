@@ -4,9 +4,11 @@
   "build": "orbit-personal-v0.0.12",
   "layout": 1,
   "storeRoot": "Orbit",
+  "referenceClock": "2026-09-15T12:00:00.000Z",
   "description": "Personal vault written by orbit-personal-v0.0.12 with 2 devices and every Personal collection.",
   "peopleMustStillSee": null,
   "knownReaderDefects": [],
+  "expectedWarnings": [],
   "collections": {
     "devices": [
       {
@@ -32,8 +34,9 @@
           "Docs/学习计划.md"
         ],
         "archived": false,
-        "when": "2026-09-15T12:00:00.000Z",
-        "updatedAt": "2026-09-15T12:00:00.000Z",
+        "timestampsRecorded": false,
+        "when": "",
+        "updatedAt": "",
         "text": ""
       },
       {
@@ -51,8 +54,9 @@
           "Docs/学习计划.md"
         ],
         "archived": false,
-        "when": "2026-09-15T12:00:00.000Z",
-        "updatedAt": "2026-09-15T12:00:00.000Z",
+        "timestampsRecorded": false,
+        "when": "",
+        "updatedAt": "",
         "text": ""
       },
       {
@@ -70,8 +74,9 @@
           "Docs/独立任务页.md"
         ],
         "archived": false,
-        "when": "2026-09-15T12:00:00.000Z",
-        "updatedAt": "2026-09-15T12:00:00.000Z",
+        "timestampsRecorded": false,
+        "when": "",
+        "updatedAt": "",
         "text": ""
       },
       {
@@ -94,6 +99,7 @@
           "Docs/长文档规格.md"
         ],
         "archived": false,
+        "timestampsRecorded": true,
         "when": "2026-09-02T09:00:00.000Z",
         "updatedAt": "2026-09-06T09:30:00.000Z",
         "text": "验证双设备 JSONL 任务日志合并与字段完整性。"
@@ -115,6 +121,7 @@
           "Docs/学习计划.md"
         ],
         "archived": false,
+        "timestampsRecorded": true,
         "when": "2026-09-03T10:00:00.000Z",
         "updatedAt": "2026-09-03T10:00:00.000Z",
         "text": ""
@@ -134,6 +141,7 @@
           "Docs/学习计划.md"
         ],
         "archived": false,
+        "timestampsRecorded": true,
         "when": "2026-09-02T11:00:00.000Z",
         "updatedAt": "2026-09-02T11:00:00.000Z",
         "text": ""
@@ -153,9 +161,32 @@
           "Archive/2026-09/待归档笔记.md"
         ],
         "archived": true,
+        "timestampsRecorded": true,
         "when": "2026-09-03T12:00:00.000Z",
         "updatedAt": "2026-09-10T09:00:00.001Z",
         "text": ""
+      },
+      {
+        "oldId": "80000000-0000-4000-8000-000000000007",
+        "oldFile": "Orbit/data/tasks/2026-09/local--22222222-2222-4222-8222-000000000001.jsonl",
+        "origin": "task-db",
+        "title": "已取消的旧版备选任务",
+        "state": "cancelled",
+        "priority": "low",
+        "due": "",
+        "parent": null,
+        "blockedBy": [],
+        "labels": [
+          "cancelled"
+        ],
+        "relatedPages": [
+          "Docs/学习计划.md"
+        ],
+        "archived": false,
+        "timestampsRecorded": true,
+        "when": "2026-09-04T09:00:00.000Z",
+        "updatedAt": "2026-09-04T09:00:00.000Z",
+        "text": "在规划阶段取消，保留在任务日志中。"
       },
       {
         "oldId": "80000000-0000-4000-8000-000000000004",
@@ -174,6 +205,7 @@
           "Docs/已整理笔记.md"
         ],
         "archived": false,
+        "timestampsRecorded": true,
         "when": "2026-09-05T14:00:00.000Z",
         "updatedAt": "2026-09-05T14:00:00.000Z",
         "text": "由平板设备写入，检验跨设备任务文件合并。"
@@ -530,6 +562,39 @@
         }
       },
       {
+        "oldId": "80000000-0000-4000-8000-000000000007@2026-09-04T09:00:00.000Z@created",
+        "oldFile": "Orbit/data/history/2026-09/22222222-2222-4222-8222-000000000002.jsonl",
+        "action": "created",
+        "targetId": "80000000-0000-4000-8000-000000000007",
+        "when": "2026-09-04T09:00:00.000Z",
+        "before": null,
+        "after": {
+          "title": "已取消的旧版备选任务",
+          "description": "在规划阶段取消，保留在任务日志中。",
+          "status": "canceled",
+          "priority": "low",
+          "labels": [
+            "cancelled"
+          ],
+          "note": "Docs/学习计划.md"
+        }
+      },
+      {
+        "oldId": "80000000-0000-4000-8000-000000000008@2026-09-04T10:00:00.000Z@created",
+        "oldFile": "Orbit/data/history/2026-09/22222222-2222-4222-8222-000000000002.jsonl",
+        "action": "created",
+        "targetId": "80000000-0000-4000-8000-000000000008",
+        "when": "2026-09-04T10:00:00.000Z",
+        "before": null,
+        "after": {
+          "title": "跨设备更新后删除的临时任务",
+          "description": "由设备 1 创建，设备 2 更新后再删除。",
+          "status": "todo",
+          "priority": "medium",
+          "note": "Docs/已整理笔记.md"
+        }
+      },
+      {
         "oldId": "80000000-0000-4000-8000-000000000004@2026-09-05T14:00:00.000Z@created",
         "oldFile": "Orbit/data/history/2026-09/22222222-2222-4222-8222-000000000002.jsonl",
         "action": "created",
@@ -547,6 +612,36 @@
           ],
           "note": "Docs/已整理笔记.md"
         }
+      },
+      {
+        "oldId": "80000000-0000-4000-8000-000000000008@2026-09-05T16:00:00.000Z@changed",
+        "oldFile": "Orbit/data/history/2026-09/22222222-2222-4222-8222-000000000002.jsonl",
+        "action": "changed",
+        "targetId": "80000000-0000-4000-8000-000000000008",
+        "when": "2026-09-05T16:00:00.000Z",
+        "before": {
+          "description": "由设备 1 创建，设备 2 更新后再删除。",
+          "priority": "medium"
+        },
+        "after": {
+          "description": "设备 2 已补充备注，随后确认删除。",
+          "priority": "high"
+        }
+      },
+      {
+        "oldId": "80000000-0000-4000-8000-000000000008@2026-09-05T17:00:00.000Z@removed",
+        "oldFile": "Orbit/data/history/2026-09/22222222-2222-4222-8222-000000000002.jsonl",
+        "action": "removed",
+        "targetId": "80000000-0000-4000-8000-000000000008",
+        "when": "2026-09-05T17:00:00.000Z",
+        "before": {
+          "title": "跨设备更新后删除的临时任务",
+          "description": "设备 2 已补充备注，随后确认删除。",
+          "status": "todo",
+          "priority": "high",
+          "note": "Docs/已整理笔记.md"
+        },
+        "after": null
       },
       {
         "oldId": "80000000-0000-4000-8000-000000000001@2026-09-06T09:30:00.000Z@changed",
@@ -669,8 +764,14 @@
         "device": "22222222-2222-4222-8222-000000000001",
         "namespace": "notify",
         "entries": {
-          "r:notice-agent-1": {},
-          "t:80000000-0000-4000-8000-000000000001": {}
+          "r:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa": {
+            "value": 1,
+            "at": 1789290000000
+          },
+          "t:80000000-0000-4000-8000-000000000001": {
+            "value": 1,
+            "at": 1789290000000
+          }
         }
       },
       {
@@ -679,7 +780,10 @@
         "device": "22222222-2222-4222-8222-000000000002",
         "namespace": "notify",
         "entries": {
-          "b:notice-agent-1": {}
+          "b:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa": {
+            "value": 1,
+            "at": 1789290000000
+          }
         }
       },
       {
@@ -688,8 +792,14 @@
         "device": "22222222-2222-4222-8222-000000000001",
         "namespace": "personal",
         "entries": {
-          "onboarding.v1": {},
-          "reminder.shown:80000000-0000-4000-8000-000000000001": {}
+          "onboarding.v1": {
+            "value": 1,
+            "at": 1789290000000
+          },
+          "reminder.shown:80000000-0000-4000-8000-000000000001": {
+            "value": 1789290000000,
+            "at": 1789290000000
+          }
         }
       }
     ],
@@ -719,7 +829,17 @@
       "excludedFolders": [
         "Templates"
       ],
-      "sectionRulesFile": ".split-explorer"
+      "sectionRulesFile": ".split-explorer",
+      "sectionRules": [
+        {
+          "pattern": "Docs/",
+          "section": "Notes"
+        },
+        {
+          "pattern": "Archive/",
+          "section": "Archive"
+        }
+      ]
     },
     "deviceState": {
       "pluginSettings": [
@@ -799,20 +919,56 @@
           "oldId": "22222222-2222-4222-8222-000000000001",
           "oldFile": ".obsidian/plugins/orbit-notify/delivery/22222222-2222-4222-8222-000000000001.json",
           "noticeCount": 1,
-          "receiptCount": 1
+          "receiptCount": 1,
+          "notices": [
+            {
+              "id": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+              "at": 1789286400000,
+              "summary": "合成助手完成了学习计划锚点校验",
+              "paths": [
+                "Docs/学习计划.md"
+              ],
+              "tasks": [
+                "80000000-0000-4000-8000-000000000001"
+              ]
+            }
+          ],
+          "receipts": {
+            "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa": "submitted"
+          }
         }
+      ],
+      "recoveryState": {
+        "uiDrafts": {
+          "choice": {
+            "text": "未保存选择草稿",
+            "at": 1789399800000
+          }
+        },
+        "commentDrafts": {
+          "compose": {
+            "Docs/学习计划.md::document": "草稿：待补充个人版双设备冲突验证"
+          },
+          "replies": {},
+          "version": 1
+        }
+      },
+      "rebuildableCaches": [
+        ".obsidian/plugins/orbit-projects/snapshots/cache.json"
       ],
       "localStorage": {
         "orbit-comments-drafts": {
-          "Docs/学习计划.md": {
-            "text": "草稿：待补充个人版双设备冲突验证",
-            "updatedAt": "2026-09-14T15:00:00.000Z"
-          }
+          "compose": {
+            "Docs/学习计划.md::document": "草稿：待补充个人版双设备冲突验证"
+          },
+          "replies": {},
+          "version": 1
         },
         "orbit-personal-device": "22222222-2222-4222-8222-000000000001",
         "orbit-personal-started": "1",
         "orbit-ui-draft:choice": {
-          "title": "未保存选择草稿"
+          "at": 1789399800000,
+          "text": "未保存选择草稿"
         },
         "split-explorer-device": "22222222"
       },

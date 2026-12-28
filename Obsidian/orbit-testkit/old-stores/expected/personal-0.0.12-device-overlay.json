@@ -1,0 +1,207 @@
+{
+  "store": "personal-0.0.12-device-overlay",
+  "edition": "personal",
+  "build": "orbit-personal-v0.0.12",
+  "layout": 1,
+  "storeRoot": "Orbit",
+  "referenceClock": "2026-09-15T12:00:00.000Z",
+  "description": "Personal 0.0.12 device overlay covering the deleted-publication cache (sent + deleted entries via deviceNotes), surviving UI/comment drafts, and rebuildable project snapshot cache.",
+  "peopleMustStillSee": null,
+  "knownReaderDefects": [],
+  "expectedWarnings": [],
+  "collections": {
+    "devices": [
+      {
+        "oldId": "22222222-2222-4222-8222-000000000001"
+      }
+    ],
+    "tasks": [
+      {
+        "oldId": "c1000000-0000-4000-8000-000000000001",
+        "oldFile": "Orbit/data/tasks/2026-09/local--22222222-2222-4222-8222-000000000001.jsonl",
+        "origin": "task-db",
+        "title": "核对个人版发布缓存与草稿恢复",
+        "state": "open",
+        "priority": "medium",
+        "due": "2026-09-22",
+        "parent": null,
+        "blockedBy": [],
+        "labels": [],
+        "relatedPages": [
+          "Docs/已发笔记.md"
+        ],
+        "archived": false,
+        "timestampsRecorded": true,
+        "when": "2026-09-11T09:00:00.000Z",
+        "updatedAt": "2026-09-11T09:00:00.000Z",
+        "text": ""
+      }
+    ],
+    "comments": [],
+    "choices": [],
+    "lifecycleOps": [],
+    "attachments": [],
+    "history": [
+      {
+        "oldId": "c1000000-0000-4000-8000-000000000001@2026-09-11T09:00:00.000Z@created",
+        "oldFile": "Orbit/data/history/2026-09/22222222-2222-4222-8222-000000000001.jsonl",
+        "action": "created",
+        "targetId": "c1000000-0000-4000-8000-000000000001",
+        "when": "2026-09-11T09:00:00.000Z",
+        "before": null,
+        "after": {
+          "title": "核对个人版发布缓存与草稿恢复",
+          "status": "todo",
+          "priority": "medium",
+          "due": "2026-09-22",
+          "links": [
+            "Docs/已发笔记.md"
+          ],
+          "note": "Docs/已发笔记.md"
+        }
+      }
+    ],
+    "projects": [
+      {
+        "oldId": "orbit-synthetic/personal-notes",
+        "oldFile": "Orbit/projects.json",
+        "name": "Personal Notes",
+        "repo": "orbit-synthetic/personal-notes",
+        "folder": "Docs",
+        "branch": "main",
+        "host": "github.com",
+        "isDefault": true
+      }
+    ],
+    "publications": [
+      {
+        "oldId": "c2000000-0000-4000-8000-000000000001",
+        "oldFile": "Orbit/data/publications/c2000000-0000-4000-8000-000000000001.json",
+        "when": "2026-09-10T09:00:00.000Z",
+        "page": "Docs/已删除发布页.md",
+        "repo": "orbit-synthetic/personal-notes",
+        "kind": "issue",
+        "number": 9,
+        "title": "已删除发布页",
+        "url": "https://github.com/orbit-synthetic/personal-notes/issues/9"
+      },
+      {
+        "oldId": "c2000000-0000-4000-8000-000000000002",
+        "oldFile": "Orbit/data/publications/c2000000-0000-4000-8000-000000000002.json",
+        "when": "2026-09-12T09:00:00.000Z",
+        "page": "Docs/已发笔记.md",
+        "repo": "orbit-synthetic/personal-notes",
+        "kind": "issue",
+        "number": 11,
+        "title": "已发布笔记",
+        "url": "https://github.com/orbit-synthetic/personal-notes/issues/11"
+      }
+    ],
+    "whiteboards": [],
+    "canvases": [],
+    "accountState": [],
+    "explorer": [],
+    "diagnostics": [],
+    "personalConfig": {
+      "markerFile": "Orbit/store.json",
+      "scopeFile": null,
+      "projectsFile": "Orbit/projects.json",
+      "watchedFolders": [],
+      "excludedFolders": [],
+      "sectionRulesFile": ".split-explorer",
+      "sectionRules": [
+        {
+          "pattern": "Docs/",
+          "section": "Notes"
+        }
+      ]
+    },
+    "deviceState": {
+      "pluginSettings": [
+        {
+          "oldId": "orbit-projects",
+          "oldFile": ".obsidian/plugins/orbit-projects/data.json",
+          "values": {
+            "defaultHost": "github.com"
+          }
+        }
+      ],
+      "delivery": [],
+      "recoveryState": {
+        "uiDrafts": {
+          "choice": {
+            "text": "个人版叠加样例中未发送的选择草稿。",
+            "at": 1789402200000
+          }
+        },
+        "commentDrafts": {
+          "compose": {
+            "Docs/已发笔记.md::document": "未发送的个人评论草稿"
+          },
+          "replies": {},
+          "version": 1
+        },
+        "publicationsCache": {
+          "deleted": [
+            {
+              "id": "c2000000-0000-4000-8000-000000000001",
+              "path": "Docs/已删除发布页.md"
+            }
+          ],
+          "sent": [
+            {
+              "hash": "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef",
+              "number": 11,
+              "path": "Docs/已发笔记.md",
+              "repo": "orbit-synthetic/personal-notes"
+            }
+          ]
+        }
+      },
+      "rebuildableCaches": [
+        ".obsidian/plugins/orbit-projects/snapshots/notes.json"
+      ],
+      "localStorage": {
+        "orbit-comments-drafts": {
+          "compose": {
+            "Docs/已发笔记.md::document": "未发送的个人评论草稿"
+          },
+          "replies": {},
+          "version": 1
+        },
+        "orbit-personal-device": "22222222-2222-4222-8222-000000000001",
+        "orbit-personal-started": "1",
+        "orbit-projects-publications": {
+          "deleted": [
+            {
+              "id": "c2000000-0000-4000-8000-000000000001",
+              "path": "Docs/已删除发布页.md"
+            }
+          ],
+          "sent": [
+            {
+              "hash": "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef",
+              "number": 11,
+              "path": "Docs/已发笔记.md",
+              "repo": "orbit-synthetic/personal-notes"
+            }
+          ]
+        },
+        "orbit-ui-draft:choice": {
+          "at": 1789402200000,
+          "text": "个人版叠加样例中未发送的选择草稿。"
+        }
+      },
+      "secretRefs": [
+        "orbit-projects-token"
+      ]
+    }
+  },
+  "readerHealth": {
+    "commentSetAside": 0,
+    "commentHeld": 0,
+    "choiceUnreadable": 0,
+    "publicationUnreadable": 0,
+    "taskDamagedLines": 0
+  }
+}

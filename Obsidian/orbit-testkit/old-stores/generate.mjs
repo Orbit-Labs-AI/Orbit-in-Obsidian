@@ -5,16 +5,19 @@ import { fileURLToPath } from "node:url";
 
 import {
   ACCIDENT_STORES,
+  AGED_STORES,
   BLOBS_DIR,
   EXPECTED_DIR,
   MIXED_STORES,
   OLD_STORES_ROOT,
+  OVERLAY_STORES,
   PERSONAL_STORES,
   STORES_DIR,
   TEAM_STORES,
   serializeStoreBundle,
 } from "./index.mjs";
 import { buildAccidentStore } from "./lib/build-accidents.mjs";
+import { buildAgedTeamStore, buildPersonalDeviceOverlayStore, buildTeamDeviceOverlayStore } from "./lib/build-extras.mjs";
 import { buildPersonalStore } from "./lib/build-personal.mjs";
 import { buildTeamStore } from "./lib/build-team.mjs";
 import { assertSafeTagsDir, extractBuildTags, markTagsDir, removeMarkedTagsDir } from "./lib/env.mjs";
@@ -22,6 +25,8 @@ import { assertSafeTagsDir, extractBuildTags, markTagsDir, removeMarkedTagsDir }
 export const ALL_STORE_NAMES = Object.freeze([
   ...TEAM_STORES,
   ...MIXED_STORES,
+  ...AGED_STORES,
+  ...OVERLAY_STORES,
   ...PERSONAL_STORES,
   ...ACCIDENT_STORES,
 ]);
@@ -38,8 +43,10 @@ export function requiredTagsFor(names) {
     } else if (name === "team-mixed-dev20-dev23") {
       tags.add("team-dev20");
       tags.add("team-dev23");
-    } else if (ACCIDENT_SET.has(name)) {
+    } else if (name === "team-dev23-aged" || name === "team-dev23-device-overlay" || ACCIDENT_SET.has(name)) {
       tags.add("team-dev23");
+    } else if (name === "personal-0.0.12-device-overlay") {
+      tags.add("personal-0.0.12");
     } else {
       throw new Error(`Unknown store name: ${name}`);
     }
@@ -57,6 +64,15 @@ export async function buildStoreByName(name, tagsDir) {
       obsidianRoot: path.join(tagsDir, "team-dev23", "Obsidian"),
       peerObsidianRoot: path.join(tagsDir, "team-dev20", "Obsidian"),
     });
+  }
+  if (name === "team-dev23-aged") {
+    return buildAgedTeamStore({ obsidianRoot: path.join(tagsDir, "team-dev23", "Obsidian") });
+  }
+  if (name === "team-dev23-device-overlay") {
+    return buildTeamDeviceOverlayStore({ obsidianRoot: path.join(tagsDir, "team-dev23", "Obsidian") });
+  }
+  if (name === "personal-0.0.12-device-overlay") {
+    return buildPersonalDeviceOverlayStore({ obsidianRoot: path.join(tagsDir, "personal-0.0.12", "Obsidian") });
   }
   if (PERSONAL_SET.has(name)) {
     return buildPersonalStore({ name, obsidianRoot: path.join(tagsDir, name, "Obsidian") });

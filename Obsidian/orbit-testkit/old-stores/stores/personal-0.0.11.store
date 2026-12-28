@@ -1,9 +1,9 @@
 ORBIT-STORE v1
 store: personal-0.0.11
 files: 49
-sha256: 65063b0ae5a167974e4348c4635cb54ba1a7f938e3b395d3878955ccded02289
-meta: {"build":"orbit-personal-v0.0.11","edition":"personal","layout":1,"storeRoot":"Orbit"}
-localStorage: {"orbit-comments-drafts":{"Docs/学习计划.md":{"text":"草稿：待补充个人版双设备冲突验证","updatedAt":"2026-09-14T15:00:00.000Z"}},"orbit-personal-device":"22222222-2222-4222-8222-000000000001","orbit-personal-started":"1","orbit-ui-draft:choice":{"title":"未保存选择草稿"},"split-explorer-device":"22222222"}
+sha256: 6bd3450f026b96da7ec520a70d25e653265d885ca4c633739300eb8266557b94
+meta: {"build":"orbit-personal-v0.0.11","edition":"personal","layout":1,"referenceClock":"2026-09-15T12:00:00.000Z","storeRoot":"Orbit"}
+localStorage: {"orbit-comments-drafts":{"compose":{"Docs/学习计划.md::document":"草稿：待补充个人版双设备冲突验证"},"replies":{},"version":1},"orbit-personal-device":"22222222-2222-4222-8222-000000000001","orbit-personal-started":"1","orbit-ui-draft:choice":{"at":1789399800000,"text":"未保存选择草稿"},"split-explorer-device":"22222222"}
 secretStorage: {"orbit-projects-token":"synthetic-personal-token-placeholder"}
 
 --- FILE path=".obsidian/plugins/orbit-board/data.json" encoding="utf8" eof="lf" bytes=71 sha256=6550b8314f273a52c15fafefbfb35bf08ad968fac5ce0b961c1bb3fffb880c3b
@@ -749,15 +749,19 @@ Orbit 插件在这个库里保存的内容都在这个文件夹里。
 {"v":1,"id":"pexp-0001","time":"2026-09-04T09:00:00.000Z","sequence":1,"clock":1,"refs":[],"device":"22222222","type":"rename","from":"Docs/原名草稿.md","to":"Docs/已整理笔记.md"}
 --- END FILE
 
---- FILE path="Orbit/data/history/2026-09/22222222-2222-4222-8222-000000000001.jsonl" encoding="utf8" eof="lf" bytes=905 sha256=a1c9a996b4561076b95e0b528540f2f802797b5a50a936b116b8363593653954
+--- FILE path="Orbit/data/history/2026-09/22222222-2222-4222-8222-000000000001.jsonl" encoding="utf8" eof="lf" bytes=1208 sha256=bdd2a764cda4224036fc82bd790698d836a134343ea7dcc65038cf3784e870bf
 {"v":1,"at":"2026-09-02T09:00:00.000Z","id":"80000000-0000-4000-8000-000000000001","event":"created","after":{"title":"完成个人版数据迁移核对 🚀","description":"验证双设备 JSONL 任务日志合并与字段完整性。","status":"todo","priority":"high","due":"2026-09-25","labels":["migration","personal"],"links":["Docs/长文档规格.md"],"note":"Docs/学习计划.md","path":"Orbit/data/tasks/2026-09/local--22222222-2222-4222-8222-000000000001.jsonl"}}
 {"v":1,"at":"2026-09-02T11:00:00.000Z","id":"80000000-0000-4000-8000-000000000003","event":"created","after":{"title":"搭建个人版基准样例 ✅","status":"done","priority":"low","note":"Docs/学习计划.md","path":"Orbit/data/tasks/2026-09/local--22222222-2222-4222-8222-000000000001.jsonl"}}
+{"v":1,"at":"2026-09-03T12:00:00.000Z","id":"80000000-0000-4000-8000-000000000005","event":"created","after":{"title":"待归档页面的关联任务","status":"todo","priority":"low","note":"Docs/待归档笔记.md","path":"Orbit/data/tasks/2026-09/local--22222222-2222-4222-8222-000000000001.jsonl"}}
 {"v":1,"at":"2026-09-10T09:00:00.000Z","id":"80000000-0000-4000-8000-000000000005","event":"changed","after":{"archived":true}}
 --- END FILE
 
---- FILE path="Orbit/data/history/2026-09/22222222-2222-4222-8222-000000000002.jsonl" encoding="utf8" eof="lf" bytes=1141 sha256=c34576f9a373a095d8173ef7f1e954cd0d5d181d19d14849fef5fa943e5000f2
-{"v":1,"at":"2026-09-03T12:00:00.000Z","id":"80000000-0000-4000-8000-000000000005","event":"created","after":{"title":"待归档页面的关联任务","status":"todo","priority":"low","note":"Docs/待归档笔记.md","path":"Orbit/data/tasks/2026-09/local--22222222-2222-4222-8222-000000000001.jsonl"}}
+--- FILE path="Orbit/data/history/2026-09/22222222-2222-4222-8222-000000000002.jsonl" encoding="utf8" eof="lf" bytes=2457 sha256=ea65159b55219a8f1b4cf8285ff62517c2fd365d1216667cfb3593bf18fd25e3
 {"v":1,"at":"2026-09-05T14:00:00.000Z","id":"80000000-0000-4000-8000-000000000004","event":"created","after":{"title":"第二台设备新建的离线任务 📱","description":"由平板设备写入，检验跨设备任务文件合并。","status":"todo","priority":"medium","due":"2026-09-29","labels":["pad"],"note":"Docs/已整理笔记.md","path":"Orbit/data/tasks/2026-09/local--22222222-2222-4222-8222-000000000002.jsonl"}}
+{"v":1,"at":"2026-09-04T09:00:00.000Z","id":"80000000-0000-4000-8000-000000000007","event":"created","after":{"title":"已取消的旧版备选任务","description":"在规划阶段取消，保留在任务日志中。","status":"canceled","priority":"low","labels":["cancelled"],"note":"Docs/学习计划.md","path":"Orbit/data/tasks/2026-09/local--22222222-2222-4222-8222-000000000001.jsonl"}}
+{"v":1,"at":"2026-09-04T10:00:00.000Z","id":"80000000-0000-4000-8000-000000000008","event":"created","after":{"title":"跨设备更新后删除的临时任务","description":"由设备 1 创建，设备 2 更新后再删除。","status":"todo","priority":"medium","note":"Docs/已整理笔记.md","path":"Orbit/data/tasks/2026-09/local--22222222-2222-4222-8222-000000000001.jsonl"}}
+{"v":1,"at":"2026-09-05T16:00:00.000Z","id":"80000000-0000-4000-8000-000000000008","event":"changed","before":{"description":"由设备 1 创建，设备 2 更新后再删除。","priority":"medium","path":"Orbit/data/tasks/2026-09/local--22222222-2222-4222-8222-000000000001.jsonl"},"after":{"description":"设备 2 已补充备注，随后确认删除。","priority":"high","path":"Orbit/data/tasks/2026-09/local--22222222-2222-4222-8222-000000000002.jsonl"}}
+{"v":1,"at":"2026-09-05T17:00:00.000Z","id":"80000000-0000-4000-8000-000000000008","event":"removed","before":{"title":"跨设备更新后删除的临时任务","description":"设备 2 已补充备注，随后确认删除。","status":"todo","priority":"high","note":"Docs/已整理笔记.md","path":"Orbit/data/tasks/2026-09/local--22222222-2222-4222-8222-000000000002.jsonl"}}
 {"v":1,"at":"2026-09-06T09:30:00.000Z","id":"80000000-0000-4000-8000-000000000001","event":"changed","before":{"priority":"high","labels":["migration","personal"],"path":"Orbit/data/tasks/2026-09/local--22222222-2222-4222-8222-000000000001.jsonl"},"after":{"priority":"urgent","labels":["migration","personal","verified"],"path":"Orbit/data/tasks/2026-09/local--22222222-2222-4222-8222-000000000002.jsonl"}}
 --- END FILE
 
@@ -853,12 +857,12 @@ Orbit 插件在这个库里保存的内容都在这个文件夹里。
 ]
 --- END FILE
 
---- FILE path="Orbit/data/state/notify--22222222-2222-4222-8222-000000000001.json" encoding="utf8" eof="lf" bytes=190 sha256=5ec32e837719945aef21b72ad746a2f79be1d95de9d83f772a9cf6aae8b90138
-{"schema":1,"namespace":"notify","device":"22222222-2222-4222-8222-000000000001","entries":{"r:notice-agent-1":[1,1789290000000],"t:80000000-0000-4000-8000-000000000001":[1,1789290000000]}}
+--- FILE path="Orbit/data/state/notify--22222222-2222-4222-8222-000000000001.json" encoding="utf8" eof="lf" bytes=240 sha256=5ebb9f27a0f7857b02d466c5d111c62b31d2473fdcdc02e48f1a872834935803
+{"schema":1,"namespace":"notify","device":"22222222-2222-4222-8222-000000000001","entries":{"r:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa":[1,1789290000000],"t:80000000-0000-4000-8000-000000000001":[1,1789290000000]}}
 --- END FILE
 
---- FILE path="Orbit/data/state/notify--22222222-2222-4222-8222-000000000002.json" encoding="utf8" eof="lf" bytes=131 sha256=3eaf3995329ca2bd0e74a38611f3e551fb0853991ca950f588e31f58b4cf6f2e
-{"schema":1,"namespace":"notify","device":"22222222-2222-4222-8222-000000000002","entries":{"b:notice-agent-1":[1,1789290000000]}}
+--- FILE path="Orbit/data/state/notify--22222222-2222-4222-8222-000000000002.json" encoding="utf8" eof="lf" bytes=181 sha256=2428f12937cf6d8cfc61833fbaffbb25c2b4b127b62e7a5c715b90ddca591a46
+{"schema":1,"namespace":"notify","device":"22222222-2222-4222-8222-000000000002","entries":{"b:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa":[1,1789290000000]}}
 --- END FILE
 
 --- FILE path="Orbit/data/state/personal--22222222-2222-4222-8222-000000000001.json" encoding="utf8" eof="lf" bytes=214 sha256=f93f79da702aeba645cefabd964ac90baebc6eef872e0c3a7cb9582061dd7747
@@ -874,16 +878,20 @@ Orbit 插件在这个库里保存的内容都在这个文件夹里。
 {"id":"80000000-0000-4000-8000-000000000004","x":120,"y":320,"at":"2026-09-12T10:00:00.000Z"}
 --- END FILE
 
---- FILE path="Orbit/data/tasks/2026-09/local--22222222-2222-4222-8222-000000000001.jsonl" encoding="utf8" eof="lf" bytes=2995 sha256=ea7d8d20bc154c1be820805683112f6882e052fc971695236518624cef6490e1
+--- FILE path="Orbit/data/tasks/2026-09/local--22222222-2222-4222-8222-000000000001.jsonl" encoding="utf8" eof="lf" bytes=4225 sha256=b07d00333f4b64ce547d2daa2689856a971c6a236f1a0059fb815802bd715e27
 {"schema":1,"op":"create","id":"80000000-0000-4000-8000-000000000001","at":"2026-09-02T09:00:00.000Z","rev":1,"values":{"title":"完成个人版数据迁移核对 🚀","description":"验证双设备 JSONL 任务日志合并与字段完整性。","status":"todo","priority":"high","due":"2026-09-25","labels":["migration","personal"],"project":"","cycle":"","parentId":"","related":[],"blockedBy":[],"links":["Docs/长文档规格.md"],"note":"Docs/学习计划.md","rank":0,"archived":false,"createdAt":"2026-09-02T09:00:00.000Z","updatedAt":"2026-09-02T09:00:00.000Z"},"source":{"kind":"db","path":"Orbit/data/tasks","line":-1,"ref":"80000000-0000-4000-8000-000000000001"}}
 {"schema":1,"op":"create","id":"80000000-0000-4000-8000-000000000003","at":"2026-09-02T11:00:00.000Z","rev":1,"values":{"title":"搭建个人版基准样例 ✅","description":"","status":"done","priority":"low","due":"","labels":[],"project":"","cycle":"","parentId":"","related":[],"blockedBy":[],"links":[],"note":"Docs/学习计划.md","rank":0,"archived":false,"createdAt":"2026-09-02T11:00:00.000Z","updatedAt":"2026-09-02T11:00:00.000Z"},"source":{"kind":"db","path":"Orbit/data/tasks","line":-1,"ref":"80000000-0000-4000-8000-000000000003"}}
 {"schema":1,"op":"migrate","id":"80000000-0000-4000-8000-000000000002","at":"2026-09-03T10:00:00.000Z","rev":1,"values":{"title":"检查子任务嵌套与依赖关系","description":"","status":"in-progress","priority":"medium","due":"2026-09-22","labels":[],"project":"","cycle":"","parentId":"80000000-0000-4000-8000-000000000001","related":[],"blockedBy":["80000000-0000-4000-8000-000000000003"],"links":[],"note":"Docs/学习计划.md","rank":0,"archived":false,"createdAt":"2026-09-03T10:00:00.000Z","updatedAt":"2026-09-03T10:00:00.000Z"},"source":{"kind":"db","path":"Orbit/data/tasks","line":-1,"ref":"80000000-0000-4000-8000-000000000002","personal":true}}
 {"schema":1,"op":"create","id":"80000000-0000-4000-8000-000000000005","at":"2026-09-03T12:00:00.000Z","rev":1,"values":{"title":"待归档页面的关联任务","description":"","status":"todo","priority":"low","due":"","labels":[],"project":"","cycle":"","parentId":"","related":[],"blockedBy":[],"links":[],"note":"Docs/待归档笔记.md","rank":0,"archived":false,"createdAt":"2026-09-03T12:00:00.000Z","updatedAt":"2026-09-03T12:00:00.000Z"},"source":{"kind":"db","path":"Orbit/data/tasks","line":-1,"ref":"80000000-0000-4000-8000-000000000005"}}
+{"schema":1,"op":"create","id":"80000000-0000-4000-8000-000000000007","at":"2026-09-04T09:00:00.000Z","rev":1,"values":{"title":"已取消的旧版备选任务","description":"在规划阶段取消，保留在任务日志中。","status":"canceled","priority":"low","due":"","labels":["cancelled"],"project":"","cycle":"","parentId":"","related":[],"blockedBy":[],"links":[],"note":"Docs/学习计划.md","rank":0,"archived":false,"createdAt":"2026-09-04T09:00:00.000Z","updatedAt":"2026-09-04T09:00:00.000Z"},"source":{"kind":"db","path":"Orbit/data/tasks","line":-1,"ref":"80000000-0000-4000-8000-000000000007"}}
+{"schema":1,"op":"create","id":"80000000-0000-4000-8000-000000000008","at":"2026-09-04T10:00:00.000Z","rev":1,"values":{"title":"跨设备更新后删除的临时任务","description":"由设备 1 创建，设备 2 更新后再删除。","status":"todo","priority":"medium","due":"","labels":[],"project":"","cycle":"","parentId":"","related":[],"blockedBy":[],"links":[],"note":"Docs/已整理笔记.md","rank":0,"archived":false,"createdAt":"2026-09-04T10:00:00.000Z","updatedAt":"2026-09-04T10:00:00.000Z"},"source":{"kind":"db","path":"Orbit/data/tasks","line":-1,"ref":"80000000-0000-4000-8000-000000000008"}}
 {"schema":1,"op":"update","id":"80000000-0000-4000-8000-000000000005","at":"2026-09-10T09:00:00.000Z","rev":2,"values":{"title":"待归档页面的关联任务","description":"","status":"todo","priority":"low","due":"","labels":[],"project":"","cycle":"","parentId":"","related":[],"blockedBy":[],"links":[],"note":"Docs/待归档笔记.md","rank":0,"archived":true,"createdAt":"2026-09-03T12:00:00.000Z","updatedAt":"2026-09-10T09:00:00.000Z"},"source":{"kind":"db","path":"Orbit/data/tasks","line":-1,"ref":"80000000-0000-4000-8000-000000000005"}}
 --- END FILE
 
---- FILE path="Orbit/data/tasks/2026-09/local--22222222-2222-4222-8222-000000000002.jsonl" encoding="utf8" eof="lf" bytes=1330 sha256=b982ba0d2ec27116cd7f1e123329d38bb2df5696b937452c4eaab52f8fe07477
+--- FILE path="Orbit/data/tasks/2026-09/local--22222222-2222-4222-8222-000000000002.jsonl" encoding="utf8" eof="lf" bytes=2051 sha256=0a60ab54f38fa4e00f76bc6a5060a933d62a4cd9fdce8e150628a9b7372605fb
 {"schema":1,"op":"create","id":"80000000-0000-4000-8000-000000000004","at":"2026-09-05T14:00:00.000Z","rev":1,"values":{"title":"第二台设备新建的离线任务 📱","description":"由平板设备写入，检验跨设备任务文件合并。","status":"todo","priority":"medium","due":"2026-09-29","labels":["pad"],"project":"","cycle":"","parentId":"","related":[],"blockedBy":[],"links":[],"note":"Docs/已整理笔记.md","rank":0,"archived":false,"createdAt":"2026-09-05T14:00:00.000Z","updatedAt":"2026-09-05T14:00:00.000Z"},"source":{"kind":"db","path":"Orbit/data/tasks","line":-1,"ref":"80000000-0000-4000-8000-000000000004"}}
+{"schema":1,"op":"update","id":"80000000-0000-4000-8000-000000000008","at":"2026-09-05T16:00:00.000Z","rev":2,"values":{"title":"跨设备更新后删除的临时任务","description":"设备 2 已补充备注，随后确认删除。","status":"todo","priority":"high","due":"","labels":[],"project":"","cycle":"","parentId":"","related":[],"blockedBy":[],"links":[],"note":"Docs/已整理笔记.md","rank":0,"archived":false,"createdAt":"2026-09-04T10:00:00.000Z","updatedAt":"2026-09-05T16:00:00.000Z"},"source":{"kind":"db","path":"Orbit/data/tasks","line":-1,"ref":"80000000-0000-4000-8000-000000000008"}}
+{"schema":1,"op":"delete","id":"80000000-0000-4000-8000-000000000008","at":"2026-09-05T17:00:00.000Z","rev":3}
 {"schema":1,"op":"update","id":"80000000-0000-4000-8000-000000000001","at":"2026-09-06T09:30:00.000Z","rev":2,"values":{"title":"完成个人版数据迁移核对 🚀","description":"验证双设备 JSONL 任务日志合并与字段完整性。","status":"todo","priority":"urgent","due":"2026-09-25","labels":["migration","personal","verified"],"project":"","cycle":"","parentId":"","related":[],"blockedBy":[],"links":["Docs/长文档规格.md"],"note":"Docs/学习计划.md","rank":0,"archived":false,"createdAt":"2026-09-02T09:00:00.000Z","updatedAt":"2026-09-06T09:30:00.000Z"},"source":{"kind":"db","path":"Orbit/data/tasks","line":-1,"ref":"80000000-0000-4000-8000-000000000001"}}
 --- END FILE
 

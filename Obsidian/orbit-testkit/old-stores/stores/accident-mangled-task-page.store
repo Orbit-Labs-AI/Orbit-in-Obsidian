@@ -1,8 +1,8 @@
 ORBIT-STORE v1
 store: accident-mangled-task-page
 files: 14
-sha256: 7f84ee59ffc2a54a531b1ec1d86183e2d81414c757fb39e40ec1348013a49ddd
-meta: {"accident":"accident-mangled-task-page","build":"orbit-collab-v0.1.0-dev.23","edition":"team","layout":2,"storeRoot":"Collaboration"}
+sha256: a30aaf48f7cb208e2d3888c4eed6c54cb9ed0b0a39f38b90045cf7a9e6a64776
+meta: {"accident":"accident-mangled-task-page","build":"orbit-collab-v0.1.0-dev.23","edition":"team","layout":2,"referenceClock":"2026-09-15T12:00:00.000Z","storeRoot":"Collaboration"}
 localStorage: {"orbit-identity-device":"11111111-1111-4111-8111-000000000001"}
 secretStorage: {}
 
@@ -223,14 +223,15 @@ secretStorage: {}
 }
 --- END FILE
 
---- FILE path="Collaboration/team/team.json" encoding="utf8" eof="lf" bytes=172 sha256=8629e7bf87a96b1baeda5a8aec7fd1c7b0d346686f9c4421585e6c07c507fca4
+--- FILE path="Collaboration/team/team.json" encoding="utf8" eof="lf" bytes=217 sha256=5f04facb843081406020181318aa139226cb92f1974d0d8bdb268421c31501c3
 {
+  "schema": 1,
   "tieBreaker": "linwei",
   "decisionFormat": 2,
   "decisionFormatBy": "linwei",
   "decisionFormatAt": "2026-08-18T09:00:00.000Z",
-  "changedBy": "",
-  "changedAt": ""
+  "changedBy": "linwei",
+  "changedAt": "2026-08-18T09:00:00.000Z"
 }
 --- END FILE
 

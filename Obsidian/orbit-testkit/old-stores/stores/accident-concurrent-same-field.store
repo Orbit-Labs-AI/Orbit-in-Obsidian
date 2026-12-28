@@ -1,8 +1,8 @@
 ORBIT-STORE v1
 store: accident-concurrent-same-field
 files: 17
-sha256: 985390454b223a85e1f4d5bb878028d6caad055cea77a0dafdd4bcaf271c84fb
-meta: {"accident":"accident-concurrent-same-field","build":"orbit-collab-v0.1.0-dev.23","edition":"team","layout":2,"storeRoot":"Collaboration"}
+sha256: 6266f377d982c1aab7d06ba2f01714dbb5b72b900f59fd174e51eb8c6ba01472
+meta: {"accident":"accident-concurrent-same-field","build":"orbit-collab-v0.1.0-dev.23","edition":"team","layout":2,"referenceClock":"2026-09-15T12:00:00.000Z","storeRoot":"Collaboration"}
 localStorage: {"orbit-identity-device":"11111111-1111-4111-8111-000000000001"}
 secretStorage: {}
 
@@ -294,14 +294,15 @@ secretStorage: {}
 }
 --- END FILE
 
---- FILE path="Collaboration/team/team.json" encoding="utf8" eof="lf" bytes=172 sha256=8629e7bf87a96b1baeda5a8aec7fd1c7b0d346686f9c4421585e6c07c507fca4
+--- FILE path="Collaboration/team/team.json" encoding="utf8" eof="lf" bytes=217 sha256=5f04facb843081406020181318aa139226cb92f1974d0d8bdb268421c31501c3
 {
+  "schema": 1,
   "tieBreaker": "linwei",
   "decisionFormat": 2,
   "decisionFormatBy": "linwei",
   "decisionFormatAt": "2026-08-18T09:00:00.000Z",
-  "changedBy": "",
-  "changedAt": ""
+  "changedBy": "linwei",
+  "changedAt": "2026-08-18T09:00:00.000Z"
 }
 --- END FILE
 

@@ -4,23 +4,29 @@
   "build": "orbit-collab-v0.1.0-dev.20+dev.23",
   "layout": 2,
   "storeRoot": "Collaboration",
+  "referenceClock": "2026-09-15T12:00:00.000Z",
   "description": "Team vault where a dev.20 device (mayabrooks) and a dev.23 device (linwei/chenmo) wrote alternately.",
   "peopleMustStillSee": null,
   "knownReaderDefects": [],
+  "expectedWarnings": [],
   "collections": {
     "people": [
       {
         "oldId": "chenmo",
         "oldFile": "Collaboration/log/events/2026-08/000007e7-0000-4000-8000-000000000003.json",
         "name": "陈默",
+        "aliases": [
+          "chenmo"
+        ],
         "role": "member",
         "folder": "团队/成员与分工/陈默 (@chenmo)",
-        "agent": {
-          "oldId": "chenmo-bot",
-          "name": "陈默助手",
-          "harness": "Orbit Agent",
-          "model": "Synthetic-Lite"
-        },
+        "weeklyFolder": "团队/进展汇报/周报/陈默 (@chenmo)",
+        "observedAgents": [
+          {
+            "harness": "Orbit Agent",
+            "model": "Synthetic-Lite"
+          }
+        ],
         "devices": [
           "11111111-1111-4111-8111-000000000005",
           "11111111-1111-4111-8111-000000000006"
@@ -30,14 +36,18 @@
         "oldId": "linwei",
         "oldFile": "Collaboration/log/events/2026-08/000007e7-0000-4000-8000-000000000001.json",
         "name": "林微",
+        "aliases": [
+          "linwei"
+        ],
         "role": "maintainer",
         "folder": "团队/成员与分工/林微 (@linwei)",
-        "agent": {
-          "oldId": "linwei-bot",
-          "name": "林微助手",
-          "harness": "Orbit Agent",
-          "model": "Synthetic-Pro"
-        },
+        "weeklyFolder": "团队/进展汇报/周报/林微 (@linwei)",
+        "observedAgents": [
+          {
+            "harness": "Orbit Agent",
+            "model": "Synthetic-Pro"
+          }
+        ],
         "devices": [
           "11111111-1111-4111-8111-000000000001",
           "11111111-1111-4111-8111-000000000002"
@@ -47,14 +57,13 @@
         "oldId": "mayabrooks",
         "oldFile": "Collaboration/log/events/2026-08/000007e7-0000-4000-8000-000000000002.json",
         "name": "Maya Brooks",
+        "aliases": [
+          "mayabrooks"
+        ],
         "role": "member",
         "folder": "团队/成员与分工/Maya Brooks (@mayabrooks)",
-        "agent": {
-          "oldId": "maya-agent",
-          "name": "Maya Helper",
-          "harness": "Orbit Agent",
-          "model": "Synthetic-Fast"
-        },
+        "weeklyFolder": "团队/进展汇报/周报/Maya Brooks (@mayabrooks)",
+        "observedAgents": [],
         "devices": [
           "11111111-1111-4111-8111-000000000003",
           "11111111-1111-4111-8111-000000000004"
@@ -68,6 +77,7 @@
         "who": "chenmo",
         "device": "11111111-1111-4111-8111-000000000005",
         "build": "0.1.0+2026.09.15-dev.23",
+        "decisionFormat": 2,
         "when": "2026-09-15T10:00:00.000Z"
       },
       {
@@ -76,6 +86,7 @@
         "who": "chenmo",
         "device": "11111111-1111-4111-8111-000000000006",
         "build": "0.1.0+2026.09.15-dev.23",
+        "decisionFormat": 2,
         "when": "2026-09-15T10:01:00.000Z"
       },
       {
@@ -84,6 +95,7 @@
         "who": "linwei",
         "device": "11111111-1111-4111-8111-000000000001",
         "build": "0.1.0+2026.09.15-dev.23",
+        "decisionFormat": 2,
         "when": "2026-09-15T10:00:00.000Z"
       },
       {
@@ -92,6 +104,7 @@
         "who": "linwei",
         "device": "11111111-1111-4111-8111-000000000002",
         "build": "0.1.0+2026.09.15-dev.23",
+        "decisionFormat": 2,
         "when": "2026-09-15T10:01:00.000Z"
       },
       {
@@ -100,6 +113,7 @@
         "who": "mayabrooks",
         "device": "11111111-1111-4111-8111-000000000003",
         "build": "0.1.0+2026.08.20-dev.20",
+        "decisionFormat": 2,
         "when": "2026-09-15T10:00:00.000Z"
       },
       {
@@ -108,6 +122,7 @@
         "who": "mayabrooks",
         "device": "11111111-1111-4111-8111-000000000004",
         "build": "0.1.0+2026.08.20-dev.20",
+        "decisionFormat": 2,
         "when": "2026-09-15T10:01:00.000Z"
       }
     ],
@@ -123,9 +138,12 @@
         "assignees": [
           "mayabrooks"
         ],
+        "permission": "team",
+        "editors": [],
         "due": "2026-09-28",
         "parent": null,
         "blockedBy": [],
+        "related": [],
         "relatedPages": [],
         "relatedDecisions": [],
         "archived": false,
@@ -144,9 +162,12 @@
         "assignees": [
           "mayabrooks"
         ],
+        "permission": "team",
+        "editors": [],
         "due": "2026-09-25",
         "parent": null,
         "blockedBy": [],
+        "related": [],
         "relatedPages": [
           "Docs/季度方案.md"
         ],
@@ -167,9 +188,12 @@
         "assignees": [
           "chenmo"
         ],
+        "permission": "team",
+        "editors": [],
         "due": "",
         "parent": null,
         "blockedBy": [],
+        "related": [],
         "relatedPages": [
           "Docs/季度方案.md"
         ],
@@ -190,9 +214,14 @@
         "assignees": [
           "mayabrooks"
         ],
+        "permission": "team",
+        "editors": [
+          "linwei"
+        ],
         "due": "2026-09-20",
         "parent": null,
         "blockedBy": [],
+        "related": [],
         "relatedPages": [],
         "relatedDecisions": [
           "40000000-0000-4000-8000-000000000001"
@@ -213,9 +242,16 @@
         "assignees": [
           "linwei"
         ],
+        "permission": "team",
+        "editors": [
+          "mayabrooks"
+        ],
         "due": "2026-09-25",
         "parent": null,
         "blockedBy": [],
+        "related": [
+          "30000000-0000-4000-8000-000000000005"
+        ],
         "relatedPages": [
           "Docs/季度方案.md"
         ],
@@ -237,11 +273,14 @@
           "chenmo",
           "linwei"
         ],
+        "permission": "team",
+        "editors": [],
         "due": "2026-09-22",
         "parent": "30000000-0000-4000-8000-000000000001",
         "blockedBy": [
           "30000000-0000-4000-8000-000000000005"
         ],
+        "related": [],
         "relatedPages": [],
         "relatedDecisions": [],
         "archived": false,
@@ -260,9 +299,12 @@
         "assignees": [
           "linwei"
         ],
+        "permission": "team",
+        "editors": [],
         "due": "",
         "parent": null,
         "blockedBy": [],
+        "related": [],
         "relatedPages": [],
         "relatedDecisions": [],
         "archived": false,
@@ -281,9 +323,12 @@
         "assignees": [
           "linwei"
         ],
+        "permission": "team",
+        "editors": [],
         "due": "",
         "parent": null,
         "blockedBy": [],
+        "related": [],
         "relatedPages": [],
         "relatedDecisions": [],
         "archived": false,
@@ -302,11 +347,14 @@
         "assignees": [
           "chenmo"
         ],
+        "permission": "team",
+        "editors": [],
         "due": "2026-09-26",
         "parent": null,
         "blockedBy": [
           "30000000-0000-4000-8000-000000000001"
         ],
+        "related": [],
         "relatedPages": [],
         "relatedDecisions": [],
         "archived": false,
@@ -419,7 +467,32 @@
         "packed": false,
         "title": "统一存储文件夹命名策略",
         "text": "避免旧设备因目录搬迁受损。",
+        "mode": "single",
+        "allowOther": true,
+        "eligible": [
+          "chenmo",
+          "linwei",
+          "mayabrooks"
+        ],
+        "quorum": 2,
+        "permission": "team",
+        "editors": [
+          "mayabrooks"
+        ],
+        "priority": "high",
+        "taskId": null,
+        "links": [
+          {
+            "kind": "page",
+            "relation": "link",
+            "target": "Docs/季度方案.md"
+          }
+        ],
         "state": "open",
+        "phase": "voting",
+        "waiting": "",
+        "counting": false,
+        "resolution": "resolved",
         "outcome": null,
         "decidedBy": null,
         "who": "linwei",
@@ -466,7 +539,30 @@
         "packed": true,
         "title": "历史打包验证：选择基准测试时钟格式",
         "text": "全票通过，采用 ISO-8601 UTC 格式。",
+        "mode": "single",
+        "allowOther": false,
+        "eligible": [
+          "chenmo",
+          "linwei",
+          "mayabrooks"
+        ],
+        "quorum": 2,
+        "permission": "team",
+        "editors": [],
+        "priority": "medium",
+        "taskId": null,
+        "links": [
+          {
+            "kind": "page",
+            "relation": "link",
+            "target": "Docs/季度方案.md"
+          }
+        ],
         "state": "concluded",
+        "phase": "closed",
+        "waiting": "",
+        "counting": false,
+        "resolution": "resolved",
         "outcome": "iso-utc",
         "decidedBy": "owner",
         "who": "linwei",
@@ -515,7 +611,23 @@
         "packed": false,
         "title": "已撤回并归档的备选提案",
         "text": "后续撤回并归档。",
+        "mode": "single",
+        "allowOther": false,
+        "eligible": [
+          "linwei",
+          "mayabrooks"
+        ],
+        "quorum": 1,
+        "permission": "team",
+        "editors": [],
+        "priority": "low",
+        "taskId": null,
+        "links": [],
         "state": "archived",
+        "phase": "voting",
+        "waiting": "",
+        "counting": false,
+        "resolution": "resolved",
         "outcome": null,
         "decidedBy": null,
         "who": "mayabrooks",
@@ -551,9 +663,30 @@
         "packed": false,
         "title": "平票裁决示例：默认打包阈值",
         "text": "用于验证平票裁决标志（tiebreak flag）。",
+        "mode": "single",
+        "allowOther": false,
+        "eligible": [
+          "chenmo",
+          "mayabrooks"
+        ],
+        "quorum": 2,
+        "permission": "team",
+        "editors": [],
+        "priority": "medium",
+        "taskId": null,
+        "links": [],
         "state": "concluded",
+        "phase": "ended",
+        "waiting": "",
+        "counting": false,
+        "resolution": "resolved",
         "outcome": "limit-4mb",
         "decidedBy": "tiebreak",
+        "tiebreak": {
+          "choice": "limit-4mb",
+          "who": "linwei",
+          "when": "2026-09-06T12:00:00.000Z"
+        },
         "who": "linwei",
         "when": "2026-09-03T09:00:00.000Z",
         "closesAt": "2026-09-05T09:00:00.000Z",
@@ -607,6 +740,7 @@
           "mayabrooks",
           "chenmo"
         ],
+        "recipientsStatus": "resolved",
         "state": "active",
         "readBy": [],
         "unreadBy": [
@@ -637,10 +771,10 @@
           "linwei",
           "chenmo"
         ],
+        "recipientsStatus": "resolved",
         "state": "active",
         "readBy": [
-          "linwei",
-          "mayabrooks"
+          "linwei"
         ],
         "unreadBy": [
           "chenmo"
@@ -668,6 +802,7 @@
           "chenmo@Orbit Agent@Synthetic-Lite",
           "chenmo"
         ],
+        "recipientsStatus": "resolved",
         "state": "active",
         "readBy": [],
         "unreadBy": [
@@ -692,11 +827,13 @@
         "to": [
           "*"
         ],
+        "recipientsStatus": "resolved",
         "state": "expired",
-        "readBy": [],
-        "unreadBy": [
-          "linwei",
+        "readBy": [
           "mayabrooks"
+        ],
+        "unreadBy": [
+          "linwei"
         ],
         "when": "2026-08-20T09:00:00.000Z",
         "expires": "2026-08-25T09:00:00.000Z",
@@ -706,6 +843,23 @@
       }
     ],
     "pages": [
+      {
+        "oldId": "75000000-0000-4000-8000-000000000003",
+        "oldFile": "Archive/2026-09-12-归档/Docs/已归档页面.md",
+        "previousPaths": [
+          "Docs/已归档页面.md"
+        ],
+        "archivedFrom": "Docs/已归档页面.md",
+        "state": "archived",
+        "permission": "team",
+        "editors": [],
+        "priority": "none",
+        "assignees": [],
+        "linkedDecision": null,
+        "lifecycleFiles": [
+          "Collaboration/log/lifecycle/2026-09/74000000-0000-4000-8000-000000000001.json"
+        ]
+      },
       {
         "oldId": "Docs/公开手册.md",
         "oldFile": "Docs/公开手册.md",
@@ -717,23 +871,6 @@
         "assignees": [],
         "linkedDecision": null,
         "lifecycleFiles": []
-      },
-      {
-        "oldId": "75000000-0000-4000-8000-000000000002",
-        "oldFile": "Docs/原名页面.md",
-        "previousPaths": [
-          "Drafts/草稿.md"
-        ],
-        "state": "deleted",
-        "permission": "team",
-        "editors": [],
-        "priority": "none",
-        "assignees": [],
-        "linkedDecision": null,
-        "lifecycleFiles": [
-          "Collaboration/log/documents/2026-09/93a29793-5a6b-4dde-ab1d-6d5844c7c992.json",
-          "Collaboration/log/documents/2026-09/b04c7606-5302-4c7e-ab29-a91eae0d84eb.json"
-        ]
       },
       {
         "oldId": "75000000-0000-4000-8000-000000000001",
@@ -785,7 +922,22 @@
         "oldId": "75000000-0000-4000-8000-000000000002",
         "oldFile": "Docs/更名后页面.md",
         "previousPaths": [
+          "Drafts/草稿.md",
           "Docs/原名页面.md"
+        ],
+        "moves": [
+          {
+            "from": "Drafts/草稿.md",
+            "to": "Docs/原名页面.md",
+            "when": "2026-09-02T09:00:00.000Z",
+            "who": "chenmo"
+          },
+          {
+            "from": "Docs/原名页面.md",
+            "to": "Docs/更名后页面.md",
+            "when": "2026-09-04T09:00:00.000Z",
+            "who": "chenmo"
+          }
         ],
         "state": "active",
         "permission": "participants",
@@ -796,21 +948,8 @@
         "assignees": [],
         "linkedDecision": null,
         "lifecycleFiles": [
+          "Collaboration/log/documents/2026-09/93a29793-5a6b-4dde-ab1d-6d5844c7c992.json",
           "Collaboration/log/documents/2026-09/b04c7606-5302-4c7e-ab29-a91eae0d84eb.json"
-        ]
-      },
-      {
-        "oldId": "75000000-0000-4000-8000-000000000002",
-        "oldFile": "Drafts/草稿.md",
-        "previousPaths": [],
-        "state": "deleted",
-        "permission": "team",
-        "editors": [],
-        "priority": "none",
-        "assignees": [],
-        "linkedDecision": null,
-        "lifecycleFiles": [
-          "Collaboration/log/documents/2026-09/93a29793-5a6b-4dde-ab1d-6d5844c7c992.json"
         ]
       }
     ],
@@ -826,7 +965,17 @@
         "targets": [
           "Docs/已归档页面.md"
         ],
-        "pendingItems": []
+        "documents": [
+          {
+            "path": "Docs/已归档页面.md",
+            "to": "Archive/2026-09-12-归档/Docs/已归档页面.md",
+            "documentId": "75000000-0000-4000-8000-000000000003"
+          }
+        ],
+        "items": [],
+        "pendingItems": [],
+        "restores": [],
+        "errors": []
       },
       {
         "oldId": "74000000-0000-4000-8000-000000000002",
@@ -839,7 +988,17 @@
         "targets": [
           "Docs/已恢复页面.md"
         ],
-        "pendingItems": []
+        "documents": [
+          {
+            "path": "Docs/已恢复页面.md",
+            "to": "",
+            "documentId": "75000000-0000-4000-8000-000000000005"
+          }
+        ],
+        "items": [],
+        "pendingItems": [],
+        "restores": [],
+        "errors": []
       },
       {
         "oldId": "74000000-0000-4000-8000-000000000003",
@@ -852,7 +1011,19 @@
         "targets": [
           "Docs/已恢复页面.md"
         ],
-        "pendingItems": []
+        "documents": [
+          {
+            "path": "Docs/已恢复页面.md",
+            "to": "",
+            "documentId": "75000000-0000-4000-8000-000000000005"
+          }
+        ],
+        "items": [],
+        "pendingItems": [],
+        "restores": [
+          "74000000-0000-4000-8000-000000000002"
+        ],
+        "errors": []
       },
       {
         "oldId": "74000000-0000-4000-8000-000000000004",
@@ -865,12 +1036,73 @@
         "targets": [
           "Docs/半途中断页面.md"
         ],
+        "documents": [
+          {
+            "path": "Docs/半途中断页面.md",
+            "to": "Archive/2026-09-13-归档/Docs/半途中断页面.md",
+            "documentId": "75000000-0000-4000-8000-000000000006"
+          }
+        ],
+        "items": [
+          {
+            "kind": "decision",
+            "oldId": "40000000-0000-4000-8000-000000000003",
+            "choice": "archive",
+            "step": "flag",
+            "done": true,
+            "ref": "40000000-0000-4000-8000-000000000003"
+          },
+          {
+            "kind": "comment",
+            "oldId": "50000000-0000-4000-8000-000000000001",
+            "choice": "archive",
+            "step": "fact",
+            "done": false,
+            "ref": ""
+          }
+        ],
         "pendingItems": [
           {
             "kind": "comment",
             "oldId": "50000000-0000-4000-8000-000000000001"
           }
+        ],
+        "restores": [],
+        "errors": [
+          {
+            "error": "Process interrupted before final move.",
+            "target": "Docs/半途中断页面.md"
+          }
         ]
+      }
+    ],
+    "lifecycleActions": [
+      {
+        "oldId": "act-001",
+        "oldFile": "Collaboration/log/lifecycle/2026-09/11111111-1111-4111-8111-000000000001.actions.jsonl",
+        "action": "operation.resume",
+        "who": "linwei",
+        "device": "11111111-1111-4111-8111-000000000001",
+        "when": "2026-09-13T16:05:00.000Z",
+        "target": "74000000-0000-4000-8000-000000000004",
+        "cause": "partial-archive",
+        "summary": "Pending resume of interrupted archive operation.",
+        "changes": [
+          {
+            "path": "Docs/半途中断页面.md",
+            "state": "partial"
+          }
+        ]
+      }
+    ],
+    "attachments": [
+      {
+        "oldId": "Attachments/架构简图.svg",
+        "oldFile": "Attachments/清单.json",
+        "linkedFrom": [
+          "Docs/季度方案.md"
+        ],
+        "bytes": 102
       }
     ],
     "purged": [
@@ -974,12 +1206,12 @@
         "device": "11111111-1111-4111-8111-000000000001",
         "namespace": "notify",
         "entries": {
-          "read:comment:50000000-0000-4000-8000-000000000004": {
-            "value": true,
+          "r:c1593f8868b64562020d98e9ac2797fb652f852d36418e13aad656ccec56ab4c": {
+            "value": 1,
             "at": 1787415000000
           },
-          "read:notice:70000000-0000-4000-8000-000000000002": {
-            "value": true,
+          "r:f80515bae51e40f45d88c0573998282f8fecf09cebfbc06ea7b6e60f0c183091": {
+            "value": 1,
             "at": 1789117200000
           }
         }
@@ -991,9 +1223,9 @@
         "device": "11111111-1111-4111-8111-000000000003",
         "namespace": "notify",
         "entries": {
-          "read:notice:70000000-0000-4000-8000-000000000002": {
-            "value": true,
-            "at": 1789027500000
+          "r:438e0b3c570972a4d72143f7154bf2cbe9314d5ae93e5582465e7e7ff090a364": {
+            "value": 1,
+            "at": 1787303100000
           }
         }
       }
@@ -1110,10 +1342,60 @@
       ],
       "rosterSource": "Team/成员名册.md",
       "sectionRulesFile": ".split-explorer",
+      "sectionRules": [
+        {
+          "pattern": "Docs/",
+          "section": "shared"
+        },
+        {
+          "pattern": "Archive/",
+          "section": "archive"
+        }
+      ],
       "teamRulesFiles": [
         "Tools/obsidian/access.json",
         "Tools/obsidian/sync.json"
-      ]
+      ],
+      "syncPolicy": {
+        "maintainers": [
+          "linwei"
+        ],
+        "plugins": {
+          "orbit-board": {
+            "defaults": {},
+            "keys": [
+              "defaultView"
+            ],
+            "local": [],
+            "policy": "keys"
+          },
+          "orbit-identity": {
+            "defaults": {},
+            "keys": [
+              "memberRoot",
+              "weeklyFolder"
+            ],
+            "local": [],
+            "policy": "keys"
+          }
+        },
+        "schema": 1,
+        "startup": []
+      },
+      "accessRules": {
+        "enforce": true,
+        "rules": {
+          "Docs/": {
+            "duty": "Shared documentation",
+            "editors": [
+              "*"
+            ],
+            "owners": [
+              "linwei"
+            ]
+          }
+        }
+      }
     },
     "deviceState": {
       "pluginSettings": [
@@ -1122,16 +1404,16 @@
           "oldFile": ".obsidian/plugins/orbit-board/data.json",
           "values": {
             "defaultView": "list",
-            "showDone": true,
-            "groupBy": "status"
+            "groupBy": "status",
+            "showDone": true
           }
         },
         {
           "oldId": "orbit-comments",
           "oldFile": ".obsidian/plugins/orbit-comments/data.json",
           "values": {
-            "showResolved": false,
-            "marginIndicators": true
+            "marginIndicators": true,
+            "showResolved": false
           }
         },
         {
@@ -1152,26 +1434,46 @@
           "oldId": "orbit-identity",
           "oldFile": ".obsidian/plugins/orbit-identity/data.json",
           "values": {
-            "schema": 1,
+            "language": "zh-CN",
             "login": "linwei",
             "memberRoot": "团队/成员与分工",
-            "weeklyFolder": "团队/进展汇报/周报/{name}",
-            "language": "zh-CN"
+            "schema": 1,
+            "weeklyFolder": "团队/进展汇报/周报/{name}"
           }
         },
         {
           "oldId": "orbit-notify",
           "oldFile": ".obsidian/plugins/orbit-notify/data.json",
           "values": {
-            "nativeNotifications": true,
-            "pollIntervalSec": 30
+            "actors": {},
+            "enabled": true,
+            "foldMinutes": 30,
+            "kinds": {
+              "agent": true,
+              "comment": true,
+              "decision": true,
+              "edit": true,
+              "mention": true,
+              "review": true
+            },
+            "previews": true,
+            "schema": 3,
+            "threadFoldMinutes": 5
           }
         },
         {
           "oldId": "orbit-projects",
           "oldFile": ".obsidian/plugins/orbit-projects/data.json",
           "values": {
-            "defaultRepo": "orbit-synthetic/handbook"
+            "lastProject": "handbook",
+            "openIn": "tab",
+            "source": "auto"
+          },
+          "validated": {
+            "apiBase": "https://api.github.com",
+            "lastProject": "handbook",
+            "openIn": "tab",
+            "source": "auto"
           }
         },
         {
@@ -1189,9 +1491,7 @@
           "oldId": "orbit-sync",
           "oldFile": ".obsidian/plugins/orbit-sync/data.json",
           "values": {
-            "enabled": true,
-            "branch": "collab",
-            "autoSync": true
+            "remoteHeadProbe": false
           }
         },
         {
@@ -1206,109 +1506,318 @@
         {
           "oldId": "11111111-1111-4111-8111-000000000001",
           "oldFile": ".obsidian/plugins/orbit-notify/delivery/11111111-1111-4111-8111-000000000001/state.json",
-          "actors": [
-            "linwei"
-          ],
-          "seenCount": 1
+          "settings": {
+            "enabled": true,
+            "previews": true,
+            "foldMinutes": 30,
+            "threadFoldMinutes": 5,
+            "kinds": {
+              "agent": true,
+              "comment": true,
+              "decision": true,
+              "edit": true,
+              "mention": true,
+              "review": true,
+              "task": true
+            }
+          },
+          "actors": {
+            "linwei": {
+              "cursor": null,
+              "feed": 2,
+              "rebaseline": true,
+              "inboxIds": [
+                "f80515bae51e40f45d88c0573998282f8fecf09cebfbc06ea7b6e60f0c183091"
+              ],
+              "receipts": [
+                {
+                  "id": "f80515bae51e40f45d88c0573998282f8fecf09cebfbc06ea7b6e60f0c183091",
+                  "status": "baseline",
+                  "at": 1789117200000,
+                  "until": 0
+                }
+              ]
+            }
+          }
+        }
+      ],
+      "historyBaseline": [
+        {
+          "oldId": "linwei",
+          "oldFile": ".obsidian/plugins/orbit-identity/index/linwei.json",
+          "observer": "linwei",
+          "observedAt": "2026-09-14T10:00:00.000Z",
+          "items": [
+            {
+              "id": "30000000-0000-4000-8000-000000000001",
+              "status": "todo",
+              "title": "完成旧版存储兼容验证 🚀",
+              "path": "团队/成员与分工/林微 (@linwei)/任务与待办.md"
+            },
+            {
+              "id": "30000000-0000-4000-8000-000000000002",
+              "status": "in-progress",
+              "title": "校验子任务嵌套与阻塞依赖",
+              "path": "团队/成员与分工/林微 (@linwei)/任务与待办.md"
+            },
+            {
+              "id": "30000000-0000-4000-8000-000000000003",
+              "status": "done",
+              "title": "建立合成数据生成流水线 ✅",
+              "path": "团队/成员与分工/林微 (@linwei)/任务与待办.md"
+            }
+          ]
+        }
+      ],
+      "syncDeviceFiles": [
+        {
+          "oldId": "config-state.json",
+          "oldFile": ".obsidian/plugins/orbit-sync/config-state.json",
+          "values": {
+            "appliedHead": "6666666666666666666666666666666666666666",
+            "schema": 1
+          }
+        },
+        {
+          "oldId": "device.json",
+          "oldFile": ".obsidian/plugins/orbit-sync/device.json",
+          "values": {
+            "branch": "collab",
+            "enabled": true,
+            "fetchSeconds": 10,
+            "gitBinary": "",
+            "letObsidianGit": false,
+            "obsidianGit": null,
+            "upstream": "origin/collab"
+          }
         }
       ],
       "syncState": [
         {
           "oldId": "access-audit.json",
           "oldFile": ".git/orbit-sync/access-audit.json",
-          "bytes": 35
+          "bytes": 203,
+          "parsed": {
+            "cursor": "6666666666666666666666666666666666666666",
+            "crossed": [
+              {
+                "commit": "5555555555555555555555555555555555555555",
+                "path": "Docs/公开手册.md"
+              }
+            ]
+          }
         },
         {
           "oldId": "disk-names.json",
           "oldFile": ".git/orbit-sync/disk-names.json",
-          "bytes": 87
+          "bytes": 67,
+          "parsed": {
+            "following": [
+              "docs/季度方案.md"
+            ]
+          }
         },
         {
           "oldId": "half-moves.json",
           "oldFile": ".git/orbit-sync/half-moves.json",
-          "bytes": 200
+          "bytes": 125,
+          "parsed": {
+            "moves": [
+              {
+                "from": "Docs/半途中断页面.md",
+                "to": "Archive/2026-09-13-归档/Docs/半途中断页面.md"
+              }
+            ]
+          }
         },
         {
           "oldId": "held-config.json",
           "oldFile": ".git/orbit-sync/held-config.json",
-          "bytes": 35
+          "bytes": 290,
+          "parsed": {
+            "entries": {
+              ".obsidian/plugins/orbit-board/data.json": {
+                "at": 1789390800000,
+                "disk": "7777777777777777777777777777777777777777",
+                "head": "6666666666666666666666666666666666666666",
+                "reason": "waiting"
+              }
+            },
+            "ran": {},
+            "pending": {}
+          }
         },
         {
           "oldId": "held-deletes.json",
           "oldFile": ".git/orbit-sync/held-deletes.json",
-          "bytes": 33
+          "bytes": 33,
+          "parsed": {
+            "paths": {},
+            "schema": 1
+          }
         },
         {
           "oldId": "held-merges.json",
           "oldFile": ".git/orbit-sync/held-merges.json",
-          "bytes": 148
+          "bytes": 142,
+          "parsed": {
+            "paths": {
+              "Docs/同步冲突页.md": {
+                "at": 1789398000000,
+                "from": "Docs/同步冲突页.md"
+              }
+            }
+          }
         },
         {
           "oldId": "held-since.json",
           "oldFile": ".git/orbit-sync/held-since.json",
-          "bytes": 94
+          "bytes": 128,
+          "parsed": {
+            "paths": {
+              "Docs/同步冲突页.md": {
+                "action": "edit",
+                "since": 1789398000000
+              }
+            }
+          }
         },
         {
           "oldId": "maintenance.json",
           "oldFile": ".git/orbit-sync/maintenance.json",
-          "bytes": 61
+          "bytes": 26,
+          "parsed": {
+            "at": 1789344000000
+          }
         },
         {
           "oldId": "private-moves.jsonl",
           "oldFile": ".git/orbit-sync/private-moves.jsonl",
-          "bytes": 88
+          "bytes": 88,
+          "parsed": {
+            "entries": [
+              {
+                "at": "2026-09-02T09:00:00.000Z",
+                "from": "Drafts/草稿.md",
+                "to": "Docs/原名页面.md"
+              }
+            ]
+          }
         },
         {
           "oldId": "renames.json",
           "oldFile": ".git/orbit-sync/renames.json",
-          "bytes": 126
+          "bytes": 133,
+          "parsed": {
+            "renames": [
+              {
+                "from": "Docs/原名页面.md",
+                "to": "Docs/更名后页面.md",
+                "at": 1788512400000
+              }
+            ]
+          }
         },
         {
           "oldId": "signers-pin.json",
           "oldFile": ".git/orbit-sync/signers-pin.json",
-          "bytes": 97
+          "bytes": 252,
+          "parsed": {
+            "at": 1788220800000,
+            "commit": "6666666666666666666666666666666666666666",
+            "fingerprints": [
+              "SHA256:syntheticKeyLinwei0000000000000000000000000"
+            ],
+            "how": "pinned",
+            "root": "1111111111111111111111111111111111111111",
+            "schema": 1
+          }
         },
         {
           "oldId": "transport.json",
           "oldFile": ".git/orbit-sync/transport.json",
-          "bytes": 107
+          "bytes": 52,
+          "parsed": {
+            "proactiveAuth": false,
+            "at": 1789465800000
+          }
         },
         {
           "oldId": "trust-cache.json",
           "oldFile": ".git/orbit-sync/trust-cache.json",
-          "bytes": 80
+          "bytes": 80,
+          "parsed": {
+            "schema": 1,
+            "verifiedHead": "6666666666666666666666666666666666666666"
+          }
         }
+      ],
+      "recoveryState": {
+        "keptSettings": {
+          "Docs/季度方案.md": [
+            "75000000-0000-4000-8000-000000000001"
+          ]
+        },
+        "storeRemovals": [
+          "collaboration/records/notices/2026-09/70000000-0000-4000-8000-000000000005.json"
+        ],
+        "uiDrafts": {
+          "notice": {
+            "text": "下周例会同步 dev.24 进展",
+            "at": 1789403400000
+          }
+        },
+        "commentDrafts": {
+          "orbit-comments-drafts:linwei": {
+            "compose": {
+              "Docs/季度方案.md::document": "草稿：待补充离线冲突测试用例"
+            },
+            "replies": {},
+            "version": 1
+          }
+        }
+      },
+      "rebuildableCaches": [
+        ".obsidian/plugins/orbit-identity/history-entries.json",
+        ".obsidian/plugins/orbit-identity/index/sources.cache.json",
+        ".obsidian/plugins/orbit-identity/journal-cache/events.json",
+        ".obsidian/plugins/orbit-identity/rollover.json",
+        ".obsidian/plugins/orbit-identity/snapshots/moves-index.11111111-1111-4111-8111-000000000001.json"
       ],
       "localStorage": {
         "orbit-comments-device": "11111111",
         "orbit-comments-drafts:linwei": {
-          "Docs/季度方案.md": {
-            "text": "草稿：待补充离线冲突测试用例",
-            "updatedAt": "2026-09-14T16:00:00.000Z"
-          }
+          "compose": {
+            "Docs/季度方案.md::document": "草稿：待补充离线冲突测试用例"
+          },
+          "replies": {},
+          "version": 1
         },
         "orbit-identity-device": "11111111-1111-4111-8111-000000000001",
         "orbit-identity-team": {
           "tieBreaker": "linwei"
         },
         "orbit-kept-settings": {
-          "schema": 1,
           "pages": {
-            "Docs/季度方案.md": {
-              "permission": "team"
-            }
-          }
+            "Docs/季度方案.md": [
+              "75000000-0000-4000-8000-000000000001"
+            ]
+          },
+          "schema": 1
         },
         "orbit-projects-device": "11111111-1111-4111-8111-000000000001",
         "orbit-store-removals": {
-          "schema": 1,
           "files": {
-            "Collaboration/records/notices/2026-09/70000000-0000-4000-8000-000000000005.json": 1789198200000
-          }
+            "collaboration/records/notices/2026-09/70000000-0000-4000-8000-000000000005.json": [
+              1789198200000,
+              "e219310bf8206a6aafb5dc725c958af2"
+            ]
+          },
+          "schema": 1
         },
         "orbit-ui-draft:notice": {
-          "title": "未发送草稿",
-          "body": "下周例会同步 dev.24 进展"
+          "at": 1789403400000,
+          "text": "下周例会同步 dev.24 进展"
         },
         "split-explorer-device": "11111111"
       },

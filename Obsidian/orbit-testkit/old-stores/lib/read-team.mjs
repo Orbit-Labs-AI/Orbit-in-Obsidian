@@ -295,7 +295,7 @@ export async function readTeamStore({
     const { DeliveryStore } = requireFromBuild("orbit-notify/src/delivery-store.js");
     const { parseSync } = requireFromBuild("orbit-sync/src/config-policy.js");
     const { parseAccess } = requireFromBuild("orbit-core/collab/access.js");
-    const { validLayoutFile, readVerifiedLayout } = requireFromBuild("orbit-sync/src/layout-sync.js");
+    const { LAYOUT_SCHEMA, readVerifiedLayout, rememberVerifiedLayout } = requireFromBuild("orbit-sync/src/layout-sync.js");
 
     const splitHistory = requireFromBuild("orbit-core/split-explorer/history.js");
     const { DocumentLifecycle } = requireFromBuild("orbit-collab-core/document-lifecycle.js");
@@ -349,9 +349,20 @@ export async function readTeamStore({
     let teamLayout = null;
     if (await adapter.exists("Tools/obsidian/layout.json")) {
       try {
-        const parsed = validLayoutFile(JSON.parse(await adapter.read("Tools/obsidian/layout.json")));
-        if (parsed) teamLayout = stableJson(parsed);
-      } catch {}
+        const rawLayout = JSON.parse(await adapter.read("Tools/obsidian/layout.json"));
+        const probe = new Map();
+        const probeApp = {
+          loadLocalStorage: k => probe.get(k) ?? null,
+          saveLocalStorage: (k, v) => probe.set(k, v),
+        };
+        if (rawLayout?.schema === LAYOUT_SCHEMA && rememberVerifiedLayout(probeApp, rawLayout, "Tools/obsidian/layout.json")) {
+          teamLayout = stableJson(readVerifiedLayout(probeApp));
+        } else {
+          addWarning("Tools/obsidian/layout.json", "layout", "Invalid team layout file.");
+        }
+      } catch (err) {
+        addWarning("Tools/obsidian/layout.json", "layout", err.message);
+      }
     }
 
     let teamProjects = null;
@@ -362,9 +373,26 @@ export async function readTeamStore({
 
     let teamRegistries = null;
     if (await adapter.exists("Tools/obsidian/registries.json")) {
-      try {
-        teamRegistries = stableJson(JSON.parse(await adapter.read("Tools/obsidian/registries.json")));
-      } catch {}
+      const rawReg = await adapter.read("Tools/obsidian/registries.json");
+      if (hasFile(obsidianRoot, "orbit-collab-core/lifecycle-registries.js")) {
+        const { parseDeclarations } = requireFromBuild("orbit-collab-core/lifecycle-registries.js");
+        const parsed = parseDeclarations(rawReg);
+        if (parsed.errors?.length) {
+          addWarning("Tools/obsidian/registries.json", "registries", parsed.errors.join("; "));
+        } else {
+          teamRegistries = stableJson({
+            version: parsed.version,
+            retentionDays: parsed.retentionDays,
+            registries: parsed.registries,
+          });
+        }
+      } else {
+        try {
+          teamRegistries = stableJson(JSON.parse(rawReg));
+        } catch (err) {
+          addWarning("Tools/obsidian/registries.json", "registries", err.message);
+        }
+      }
     }
 
     const maintainers = new Set(syncPolicy?.maintainers || []);
@@ -517,7 +545,7 @@ export async function readTeamStore({
       const observedAgents = sortedBy([...(observedAgentsByLogin.get(login)?.values() || [])], a => `${a.harness}:${a.model}`);
       return {
         oldId: login,
-        oldFile: card?.history?.[0] ? (findEventFile(bundle, card.history[0].id) || "Collaboration/team/members.json") : "Collaboration/team/members.json",
+        oldFile: card?.history?.[0] ? (findEventFile(bundle, card.history[0].id) || findPackForEvent(bundle, card.history[0].id) || "Collaboration/team/members.json") : "Collaboration/team/members.json",
         name: card?.values?.label || rosterTable?.name || rosterEntry?.label || login,
         aliases: [...(card?.values?.aliases || [])].sort(),
         role,
@@ -1465,6 +1493,33 @@ export async function readTeamStore({
       } catch {}
     }
     if (Object.keys(publishOutbox).length) recoveryState.publishOutbox = publishOutbox;
+    if (hasFile(obsidianRoot, "orbit-collab-core/lifecycle-retries.js")) {
+      const { Retries } = requireFromBuild("orbit-collab-core/lifecycle-retries.js");
+      const retries = new Retries(host.app);
+      retries.read();
+      if (retries.open.size) {
+        recoveryState.lifecycleRetries = Object.fromEntries([...retries.open.entries()].sort());
+      }
+    }
+    if (typeof bundle.localStorage?.["orbit-projects-last-login"] === "string" && bundle.localStorage["orbit-projects-last-login"]) {
+      recoveryState.lastLogin = bundle.localStorage["orbit-projects-last-login"];
+    }
+    const splitSections = {};
+    for (const key of Object.keys(bundle.localStorage || {}).sort()) {
+      if (key === "split-explorer-sections" || key.startsWith("split-explorer-sections:")) {
+        splitSections[key] = stableJson(bundle.localStorage[key]);
+      }
+    }
+    if (Object.keys(splitSections).length) recoveryState.splitSections = splitSections;
+    if (typeof bundle.localStorage?.["split-explorer-sections-account"] === "string" && bundle.localStorage["split-explorer-sections-account"]) {
+      recoveryState.splitSectionsAccount = bundle.localStorage["split-explorer-sections-account"];
+    }
+    if (Array.isArray(bundle.localStorage?.["split-explorer-own-history"]) && bundle.localStorage["split-explorer-own-history"].length) {
+      recoveryState.splitOwnHistory = stableJson(bundle.localStorage["split-explorer-own-history"]);
+    }
+    if (typeof bundle.localStorage?.["split-explorer-history-pruned"] === "string" && bundle.localStorage["split-explorer-history-pruned"]) {
+      recoveryState.splitHistoryPruned = bundle.localStorage["split-explorer-history-pruned"];
+    }
 
     const rebuildableCaches = [];
     for (const rel of [...bundle.files.keys()].sort()) {
