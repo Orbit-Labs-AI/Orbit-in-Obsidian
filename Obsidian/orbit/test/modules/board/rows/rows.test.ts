@@ -149,3 +149,13 @@ test("Reordering flat rows keeps unchanged rows by key, not by index, even with 
   const next = boardRows(records, source, { version: 1, order: [{ field: "estimate", direction: "desc" }] }, first)
   assert.ok(first.rows.every((row, i) => row === next.rows.at(-1 - i)))
 })
+
+test("A saved note filter cannot expand a list when its context is unavailable, even for an exclusion", () => {
+  const view: BoardView = { version: 1, filters: { pages: { not: [{ ref: "note" }] } } }
+  const unavailable = boardRows(tasks, source, view)
+  assert.equal(unavailable.count, 0)
+  assert.deepEqual(unavailable.issues, [{ kind: "unresolved-filter", field: "pages", ref: "note" }])
+  assert.equal(unavailable.hidden.filters.pages, 5)
+  const available = boardRows(tasks, { ...source, context: { note: "a" } }, view)
+  assert.equal(available.count, 3)
+})

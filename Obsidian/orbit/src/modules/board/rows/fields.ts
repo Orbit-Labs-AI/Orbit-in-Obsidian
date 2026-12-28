@@ -1,4 +1,5 @@
-import type { BoardIssue, BoardSource, BoardView, Field, Filter, Value } from "./types.ts"
+import { compileFilter } from "../../../shared/filter.ts"
+import type { BoardIssue, BoardSource, BoardView, Field, Value } from "./types.ts"
 import { rankKey } from "./rank.ts"
 
 export function fieldOf<T>(source: BoardSource<T>, name: string): Field<T> | undefined {
@@ -32,29 +33,6 @@ export function valueOrder<T>(field: Field<T>, reverse = false) {
   }
 }
 
-function isList(value: Filter): value is readonly Value[] {
-  return Array.isArray(value)
-}
-
-function accepts<T>(field: Field<T>, filter: Filter) {
-  const excluded = !isList(filter) && "not" in filter
-  const values = isList(filter) ? filter : excluded ? filter.not : null
-  if (values?.length === 0) return () => true
-  const choices = values && new Set(values)
-  const match = (v: Value) => {
-    if (choices) return choices.has(v)
-    if (isList(filter) || "not" in filter || (typeof v !== "number" && typeof v !== "string")) return false
-    const { from, to } = filter
-    return (from === undefined || (typeof from === typeof v && v >= from))
-      && (to === undefined || (typeof to === typeof v && v <= to))
-  }
-  return (item: T) => {
-    const raw = field.read(item)
-    const found = Array.isArray(raw) && raw.length ? raw.some(v => match(first(v))) : match(first(raw))
-    return excluded !== found
-  }
-}
-
 export function query<T>(source: BoardSource<T>, view: BoardView, issues: BoardIssue[]) {
   const unknown = new Set<string>()
   function resolve(name: string) {
@@ -67,7 +45,8 @@ export function query<T>(source: BoardSource<T>, view: BoardView, issues: BoardI
   }
   const filters = Object.entries(view.filters ?? {}).map(([name, filter]) => {
     const field = resolve(name)
-    return { name, test: field ? accepts(field, filter) : () => false }
+    const accepts = compileFilter(filter, source.context, issue => issues.push({ ...issue, field: name }))
+    return { name, test: (item: T) => !!field && accepts(field.read(item)) }
   })
   const hidden = {
     done: 0, canceled: 0, archived: 0, search: 0, folded: 0,
@@ -81,7 +60,7 @@ export function query<T>(source: BoardSource<T>, view: BoardView, issues: BoardI
   })
   const status = fieldOf(source, "status")
   const explicit = view.filters?.status
-  const requested = (state: string) => explicit && isList(explicit) && explicit.includes(state)
+  const requested = (state: string) => Array.isArray(explicit) && explicit.includes(state)
   const done = view.done === "all" || requested("done") ? Infinity : Math.max(0, Math.floor(view.done ?? 0))
   const canceled = view.showCanceled || requested("canceled")
   const archived = requested("archived")
