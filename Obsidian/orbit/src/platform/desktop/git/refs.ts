@@ -8,6 +8,7 @@ export async function* refs(git: GitProcess, signal?: AbortSignal) {
   const frames = new Frames(git.stream(["for-each-ref", "--include-root-refs", "--format=%(refname)%00%(objectname)%00%(symref)%00"], { signal }));
   try {
     for (let field; (field = await frames.field(true));) {
+      git.check(signal);
       const name = decode(field).replace(/^\n/, "");
       if (!name) break;
       const value = await frames.field(), target = await frames.field();

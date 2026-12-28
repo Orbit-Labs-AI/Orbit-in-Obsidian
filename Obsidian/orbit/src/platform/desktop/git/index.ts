@@ -45,6 +45,7 @@ export function requireVersion(version: string) {
 }
 
 export async function openGit(folder: string, signal?: AbortSignal) {
+  if (signal?.aborted) throw new GitError("cancelled");
   const root = await realpath(folder).catch(() => { throw new GitError("not-repository"); });
   const git = new GitProcess(root, { binary: await binary(root) });
   requireVersion(await git.text(["--version"], { signal }));
@@ -88,7 +89,16 @@ class Repository {
 
   async head(signal?: AbortSignal) {
     const value = await this.#git.text(["rev-parse", "--verify", "--quiet", "HEAD^{commit}"], { signal, ok: [0, 1] });
-    return value ? oid(value, this.objectFormat) : null;
+    if (value) return oid(value, this.objectFormat);
+    const unpeeled = await this.#git.text(["rev-parse", "--verify", "--quiet", "HEAD"], { signal, ok: [0, 1] });
+    if (!unpeeled) {
+      await this.#git.read(["symbolic-ref", "HEAD"], { signal });
+      return null;
+    }
+    for await (const row of this.objects([{ oid: unpeeled }], { signal, check: true })) {
+      if (row?.type === "commit") return row.oid;
+    }
+    throw new GitError("damaged");
   }
 
   refs(signal?: AbortSignal) { return refs(this.#git, signal); }

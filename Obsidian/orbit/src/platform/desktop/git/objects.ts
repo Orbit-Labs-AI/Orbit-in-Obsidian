@@ -19,6 +19,7 @@ export async function* objects(git: GitProcess, format: string, specs: readonly 
   const frames = new Frames(git.stream(["cat-file", check ? "--batch-check" : "--batch", "-Z"], { signal, input }));
   try {
     for (const request of requests) {
+      git.check(signal);
       const field = await frames.field();
       if (!field) throw new GitError("damaged");
       const header = decode(field);
@@ -39,6 +40,7 @@ export async function* tree(git: GitProcess, id: string, signal?: AbortSignal, p
   const frames = new Frames(git.stream(["--literal-pathspecs", "ls-tree", "-r", "-z", "--full-tree", id, "--", ...only], { signal }));
   try {
     for (let field; (field = await frames.field());) {
+      git.check(signal);
       const match = /^(\d{6}) (blob|commit) ([0-9a-f]+)\t(.+)$/s.exec(decode(field));
       if (!match) throw new GitError("damaged");
       yield { path: pathOf(match[4]!), mode: match[1]!, type: match[2]!, oid: oid(match[3]!) };
@@ -49,6 +51,9 @@ export async function* tree(git: GitProcess, id: string, signal?: AbortSignal, p
 export async function* diff(git: GitProcess, base: string, head: string, signal?: AbortSignal) {
   const frames = new Frames(git.stream(["diff", ...diffOptions, base, head, "--"], { signal }));
   try {
-    for (let field; (field = await frames.field());) yield await raw(decode(field), frames);
+    for (let field; (field = await frames.field());) {
+      git.check(signal);
+      yield await raw(decode(field), frames);
+    }
   } finally { await frames.close(); }
 }

@@ -84,6 +84,24 @@ for (const [format, refs] of [["sha1", "files"], ["sha256", "reftable"]] as cons
   });
 }
 
+test("a broken branch is not an unborn branch, and a cancelled batch stops even with the next blob buffered", async t => {
+  const { root, write, commit } = await lab(t);
+  await write("x", "first");
+  const head = await commit();
+  const repo = await openGit(root);
+  t.after(() => repo.dispose());
+  const controller = new AbortController();
+  const stream = repo.objects([{ oid: head, path: "x" }, { oid: head, path: "x" }], { signal: controller.signal });
+  assert.equal((await stream.next()).value?.bytes.toString(), "first");
+  controller.abort();
+  await assert.rejects(stream.next(), { kind: "cancelled" });
+  const branch = join(root, ".git/refs/heads/main");
+  await writeFile(branch, "8".repeat(40) + "\n");
+  await assert.rejects(repo.head(), { kind: "damaged" });
+  await writeFile(branch, "broken\n");
+  await assert.rejects(repo.head(), { kind: "damaged" });
+});
+
 test("a shallow boundary cannot be reported as the original author", async t => {
   const { root, home, at, write, commit } = await lab(t);
   await write("a", "first");
@@ -96,7 +114,7 @@ test("a shallow boundary cannot be reported as the original author", async t => 
 });
 
 test("an old timestamp and equal size cannot conceal changed bytes, even when git status is clean (core-01)", async t => {
-  const { root, write, commit, git } = await lab(t);
+  const { root, write, commit, git, home, at } = await lab(t);
   const when = Math.floor(Date.now() / 1000) - 3600;
   const path = "note.md", file = join(root, path);
   const save = async (value: string) => {
@@ -115,6 +133,13 @@ test("an old timestamp and equal size cannot conceal changed bytes, even when gi
     { path, bytes: await readFile(file) }, { path: "deleted", bytes: null }, { path: "new", bytes: Buffer.alloc(0) },
   ]);
   assert.deepEqual(changed.map(item => item.path), [path, "new"]);
+  const remote = join(home, "backup");
+  await at(home, "clone", "-q", "--bare", root, remote);
+  const next = await repo.build(oid, changed, { message: "copy", author: { name: "A", email: "a@example.invalid" } });
+  assert.ok(next);
+  await repo.push(remote, "main", next);
+  assert.equal(await at(remote, "show", "HEAD:" + path), "the folder is back");
+  assert.equal(await git("show", ":" + path), "bob works on still");
   assert.equal((await repo.changed(oid, [{ path, bytes: Buffer.from("bob works on still\n") }])).length, 0);
 });
 

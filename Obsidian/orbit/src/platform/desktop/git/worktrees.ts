@@ -18,6 +18,7 @@ export async function* worktrees(git: GitProcess, signal?: AbortSignal) {
   let current: Worktree | undefined;
   try {
     for (let field; (field = await frames.field());) {
+      git.check(signal);
       const record = decode(field);
       if (record.startsWith("worktree ")) {
         current = { path: record.slice(9), head: null, branch: null, bare: false, locked: false, prunable: false };

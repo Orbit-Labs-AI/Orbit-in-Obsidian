@@ -1,5 +1,6 @@
 import { spawn, spawnSync } from "node:child_process";
 import { devNull } from "node:os";
+import { setTimeout as delay } from "node:timers/promises";
 
 export type FailureKind =
   | "no-git" | "too-old" | "offline" | "authentication" | "rejected" | "locked"
@@ -23,7 +24,7 @@ export function failure(message: string) {
     : /authentication failed|could not read (?:Username|Password)|terminal prompts disabled|permission denied \(publickey|host key verification failed|HTTP (?:401|403)\b/i.test(message) ? "authentication"
     : /non-fast-forward|fetch first|\[(?:remote )?rejected\]|stale info|cannot lock ref .*is at .*expected/i.test(message) ? "rejected"
     : /could not resolve (?:host|proxy|hostname)|failed to connect|connection (?:timed out|reset|refused|closed)|network is unreachable|no route to host|HTTP\/2 stream|curl (?:6|7|18|28|35|52|55|56|92)\b|HTTP (?:408|429|5\d\d)\b|operation too slow/i.test(message) ? "offline"
-    : /corrupt|bad (?:object|tree|config|revision|ref)|invalid object|unable to read (?:tree|object)|broken ref|missing (?:blob|tree|commit)|not a valid object/i.test(message) ? "damaged"
+    : /no such ref: HEAD|corrupt|bad (?:object|tree|config|revision|ref)|invalid object|unable to read (?:tree|object)|broken ref|missing (?:blob|tree|commit)|not a valid object/i.test(message) ? "damaged"
     : "failed";
   return new GitError(kind);
 }
@@ -71,16 +72,30 @@ interface Options {
 
 const groups = new Set<number>();
 
+function signalGroup(pid: number, signal: NodeJS.Signals | 0) {
+  try { return process.kill(-pid, signal); }
+  catch (error) {
+    const code = (error as NodeJS.ErrnoException).code;
+    if (code === "ESRCH" || (process.platform === "darwin" && code === "EPERM")) return false;
+    throw new GitError("failed");
+  }
+}
+
+async function finishGroup(pid: number) {
+  if (process.platform === "win32" || !signalGroup(pid, "SIGKILL")) return;
+  for (const ms of [1, 2, 4, 8, 16, 32, 64, 128]) {
+    await delay(ms);
+    if (!signalGroup(pid, 0)) return;
+  }
+  throw new GitError("failed");
+}
+
 function stop(pid: number, force: boolean) {
   if (process.platform === "win32") {
     spawnSync("taskkill.exe", ["/PID", String(pid), "/T", "/F"], { windowsHide: true, timeout: 2000 });
     return;
   }
-  try { process.kill(-pid, force ? "SIGKILL" : "SIGTERM"); }
-  catch (error) {
-    const code = (error as NodeJS.ErrnoException).code;
-    if (code !== "ESRCH" && !(process.platform === "darwin" && code === "EPERM")) throw error;
-  }
+  signalGroup(pid, force ? "SIGKILL" : "SIGTERM");
 }
 
 function endGroups() {
@@ -179,17 +194,25 @@ export class GitProcess {
     };
     const done = new Promise<void>(resolve => {
       child.on("error", cause => end((cause as NodeJS.ErrnoException).code === "ENOENT" ? "no-git" : "failed"));
-      child.once("close", code => {
+      const reapAfterOutput = () => {
+        if (pid && process.platform !== "win32" && child.stdout.readableEnded &&
+          (child.exitCode !== null || child.signalCode !== null)) stop(pid, true);
+      };
+      child.once("exit", reapAfterOutput);
+      child.stdout.once("end", reapAfterOutput);
+      child.once("close", async code => {
         closed = true;
         clearTimeout(timer);
         clearTimeout(grace);
         if (pid) {
-          if (process.platform !== "win32") stop(pid, true);
+          try { await finishGroup(pid); }
+          catch { error = new GitError("failed"); }
           groups.delete(pid);
           if (!groups.size) process.off("exit", endGroups);
         }
         signal.removeEventListener("abort", cancel);
         if (code === null || !(options.ok ?? [0]).includes(code)) error ??= failure(stderr);
+        if (/^warning: ignoring broken ref|^error: (?:inflate|object .* is corrupt)/im.test(stderr)) error ??= new GitError("damaged");
         if (inputFailed) error ??= new GitError("failed");
         this.#release();
         resolve();

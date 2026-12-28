@@ -58,6 +58,20 @@ test("abort and disposal end the whole process group before releasing a slot; a 
   assert.equal(runner.stats.active, 0);
 });
 
+test("an inherited error pipe cannot hide a completed command, but an inherited output pipe is not a complete answer", { skip: process.platform === "win32" }, async t => {
+  const { root } = await lab(t);
+  const runner = new GitProcess(root, { binary: process.execPath, prefix: [] });
+  t.after(() => runner.dispose());
+  const hold = (fd: number) => [
+    "-e",
+    "const stdio=['ignore','ignore','ignore'];stdio[" + fd + "]='inherit';" +
+      "require('child_process').spawn(process.execPath,['-e','setInterval(()=>{},1000)'],{stdio}).unref();console.log('one');",
+  ];
+  assert.equal(await runner.text(hold(2), { timeout: 5000 }), "one");
+  await assert.rejects(runner.text(hold(1), { timeout: 1000 }), { kind: "timeout" });
+  assert.equal(runner.stats.active, 0);
+});
+
 test("returning from a stream does not leave Git blocked on its stdout", async t => {
   const { root } = await lab(t);
   const runner = new GitProcess(root, { binary: process.execPath, prefix: [] });
