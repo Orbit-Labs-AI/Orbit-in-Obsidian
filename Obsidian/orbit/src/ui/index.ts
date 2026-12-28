@@ -27,6 +27,7 @@ export { PlainField, type PlainKind } from "./parts/plain-field/plain-field.ts";
 export { popover } from "./parts/popover/popover.ts";
 export { Segmented, type Option } from "./parts/segmented/segmented.ts";
 export { sentence, type Place } from "./parts/sentence-pattern/sentence-pattern.ts";
+export { SettingIntro, SettingItemRow, SettingListEditor, SettingRow, SettingTodoRow } from "./settings-row/index.ts";
 export { StateMark } from "./parts/state-mark/state-mark.ts";
 export { Switch } from "./parts/switch/switch.ts";
 export { TextField } from "./parts/text-field/text-field.ts";

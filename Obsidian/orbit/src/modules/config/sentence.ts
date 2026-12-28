@@ -1,0 +1,225 @@
+import type { Json, Name, Setting, SettingExplain, When, Workspace } from "../../contracts/config.ts";
+import { asWritten, type Language, type Words } from "../../ui/index.ts";
+
+export type SettingKind = "flag" | "one" | "whole" | "text" | "list";
+
+export interface SettingEnv {
+  readonly workspace: Workspace;
+  readonly form: "computer" | "phone";
+  readonly carrier?: "git" | "obsidian-sync" | null | undefined;
+  readonly activeModules?: ReadonlySet<string> | undefined;
+}
+
+export const toWords = (name: Name): Words => [name.zh, name.en];
+export const sayName = (name: Name, language: Language): string => name[language];
+
+export function settingKind(setting: Setting): SettingKind {
+  const type = setting.type as { readonly kind?: SettingKind; readonly json?: { readonly type?: string; readonly enum?: readonly string[] } };
+  if (type.kind) return type.kind;
+  const schema = type.json;
+  if (schema?.type === "boolean") return "flag";
+  if (schema?.type === "string" && Array.isArray(schema.enum)) return "one";
+  if (schema?.type === "integer" || schema?.type === "number") return "whole";
+  if (schema?.type === "array") return "list";
+  return "text";
+}
+
+export function equalValue(a: unknown, b: unknown): boolean {
+  if (Object.is(a, b)) return true;
+  if (Array.isArray(a) && Array.isArray(b)) {
+    return a.length === b.length && a.every((item, index) => equalValue(item, b[index]));
+  }
+  return false;
+}
+
+export function writeSentence(template: string, value: Json, mod = "⌘"): string {
+  const items = Array.isArray(value) ? value : [value];
+  return template
+    .replaceAll("<mod>", mod)
+    .replace(/<(n|more|first|text)(?:\|([^|>]*)\|([^>]*))?>/g, (_, part: string, one?: string, many?: string) => {
+      const said = part === "first"
+        ? items[0]
+        : part === "more"
+          ? items.length - 1
+          : Array.isArray(value)
+            ? value.length
+            : value;
+      return one === undefined ? String(said ?? "") : `${said} ${said === 1 ? one : many}`;
+    });
+}
+
+export function saysKeyOf(setting: Setting, value: Json): string {
+  const kind = settingKind(setting);
+  const says = (setting.says ?? {}) as Readonly<Record<string, Name | undefined>>;
+  if (kind === "flag") return value ? "on" : "off";
+  if (kind === "one") return String(value);
+  if (kind === "list") {
+    const len = Array.isArray(value) ? value.length : 0;
+    return len > 1 ? "some" : len === 1 ? "one" : "none";
+  }
+  if ((value === "" || value === 0) && says.none) return "none";
+  return "some";
+}
+
+export interface SplitSentence {
+  readonly template: readonly [`${string}{word}${string}`, `${string}{word}${string}`];
+  readonly word: Words;
+  readonly plain: Name;
+}
+
+function splitOne(raw: string, value: Json, mod: string): { readonly template: `${string}{word}${string}`; readonly word: string; readonly plain: string } {
+  const start = raw.indexOf("{");
+  const end = start >= 0 ? raw.indexOf("}", start + 1) : -1;
+  if (start < 0 || end < 0) {
+    const word = String(value ?? "");
+    const written = writeSentence(raw, value, mod);
+    return { template: `${written}{word}`, word, plain: `${written}${word}` };
+  }
+  const before = writeSentence(raw.slice(0, start), value, mod);
+  const word = writeSentence(raw.slice(start + 1, end), value, mod);
+  const after = writeSentence(raw.slice(end + 1), value, mod);
+  return {
+    template: `${before}{word}${after}`,
+    word,
+    plain: `${before}${word}${after}`,
+  };
+}
+
+export function splitSentence(setting: Setting, value: Json, mod = "⌘"): SplitSentence {
+  const says = (setting.says ?? {}) as Readonly<Record<string, Name | undefined>>;
+  const key = saysKeyOf(setting, value);
+  const text = says[key] ?? { zh: `${setting.name.zh}：{${String(value)}}。`, en: `${setting.name.en}: {${String(value)}}.` };
+  const zh = splitOne(text.zh, value, mod);
+  const en = splitOne(text.en, value, mod);
+  return {
+    template: [zh.template, en.template],
+    word: [zh.word || " ", en.word || " "],
+    plain: { zh: zh.plain, en: en.plain },
+  };
+}
+
+function braceWord(raw: string): string {
+  const start = raw.indexOf("{");
+  const end = start >= 0 ? raw.indexOf("}", start + 1) : -1;
+  return start >= 0 && end > start ? raw.slice(start + 1, end) : raw;
+}
+
+export interface ChoiceItem {
+  readonly id: string;
+  readonly label: Words;
+  readonly isDefault: boolean;
+}
+
+export function optionsOf(setting: Setting): readonly ChoiceItem[] {
+  const kind = settingKind(setting);
+  const says = (setting.says ?? {}) as Readonly<Record<string, Name | undefined>>;
+  if (kind === "flag") {
+    const normalId = setting.normal ? "on" : "off";
+    return (["on", "off"] as const).map(id => {
+      const entry = says[id];
+      const label: Words = entry ? [braceWord(entry.zh), braceWord(entry.en)] : id === "on" ? ["开启", "On"] : ["关闭", "Off"];
+      return { id, label, isDefault: id === normalId };
+    });
+  }
+  if (kind === "one") {
+    const type = setting.type as { readonly options?: Readonly<Record<string, Name>>; readonly json?: { readonly enum?: readonly string[] } };
+    const keys = type.options ? Object.keys(type.options) : (type.json?.enum ?? Object.keys(says));
+    return keys.map(id => {
+      const opt = type.options?.[id];
+      const entry = says[id];
+      const label: Words = opt ? toWords(opt) : entry ? [braceWord(entry.zh), braceWord(entry.en)] : asWritten(id);
+      return { id, label, isDefault: id === String(setting.normal) };
+    });
+  }
+  return [];
+}
+
+export function shortValueOf(setting: Setting, value: Json, mod = "⌘"): Words {
+  const kind = settingKind(setting);
+  if (kind === "flag") return value ? ["开", "On"] : ["关", "Off"];
+  if (kind === "one") {
+    const type = setting.type as { readonly options?: Readonly<Record<string, Name>> };
+    const opt = type.options?.[String(value)];
+    if (opt) return toWords(opt);
+  }
+  return splitSentence(setting, value, mod).word;
+}
+
+export function scopeWords(setting: Setting, workspace: Workspace): Words {
+  if (setting.for === "device") return ["只在这台设备上", "On this device only"];
+  if (setting.for === "team" && workspace.kind === "team") return ["对整个团队", "For the whole team"];
+  return ["在你的所有设备上", "On all your devices"];
+}
+
+function formatDay(at: number, language: Language): string {
+  const d = new Date(at);
+  if (Number.isNaN(d.getTime())) return "";
+  const month = d.getUTCMonth() + 1;
+  const day = d.getUTCDate();
+  const months = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
+  return language === "zh" ? `${month} 月 ${day} 日` : `${day} ${months[month - 1]}`;
+}
+
+export function lockWords(explain: SettingExplain): Words | undefined {
+  if (!explain.locked) return undefined;
+  const wrote = explain.wrote;
+  const who = wrote?.by.name ?? wrote?.by.id;
+  if (who && wrote?.at) {
+    return [
+      `${who}在 ${formatDay(wrote.at, "zh")} 为整个团队定下，可以请他修改`,
+      `${who} set this for the whole team on ${formatDay(wrote.at, "en")}; ask them to change it`,
+    ];
+  }
+  if (who) {
+    return [
+      `${who}为整个团队定下，可以请他修改`,
+      `${who} set this for the whole team; ask them to change it`,
+    ];
+  }
+  return ["这项设置由团队定下，可以请维护者修改", "Set by the team; ask a maintainer to change it"];
+}
+
+export function teamSuggestionWords(setting: Setting, explain: SettingExplain, mod = "⌘"): Words | undefined {
+  if (explain.locked || explain.team === undefined || equalValue(explain.team, explain.value)) return undefined;
+  const suggested = shortValueOf(setting, explain.team, mod);
+  return [`团队建议：${suggested[0]}`, `The team suggests: ${suggested[1]}`];
+}
+
+export function isChanged(setting: Setting, explain: SettingExplain): boolean {
+  if (explain.locked) return false;
+  if (explain.from === "normal") return false;
+  return !equalValue(explain.value, setting.normal);
+}
+
+export function writeScopeOf(setting: Setting, workspace: Workspace): "team" | "person" | "device" {
+  if (setting.for === "device") return "device";
+  if (setting.for === "team" && workspace.kind === "team" && workspace.role === "maintainer") return "team";
+  return "person";
+}
+
+export function matchesWhen(when: When | undefined, env: SettingEnv): boolean {
+  if (!when) return true;
+  if (when.workspace && when.workspace !== env.workspace.kind) return false;
+  if (when.device && when.device !== env.form) return false;
+  if (when.carrier && env.carrier !== undefined && when.carrier !== env.carrier) return false;
+  if (when.role === "maintainer" && (env.workspace.kind !== "team" || env.workspace.role !== "maintainer")) return false;
+  if (when.module && env.activeModules && !env.activeModules.has(when.module.id)) return false;
+  return true;
+}
+
+export function aliasesOf(setting: Setting): readonly string[] {
+  const out = new Set<string>();
+  out.add(setting.name.zh);
+  out.add(setting.name.en);
+  out.add(setting.what.zh);
+  out.add(setting.what.en);
+  for (const w of setting.words ?? []) {
+    if (w.zh) out.add(w.zh);
+    if (w.en) out.add(w.en);
+  }
+  for (const key of setting.replaces ?? []) {
+    const tail = key.split("/").at(-1);
+    if (tail) out.add(tail);
+  }
+  return [...out];
+}

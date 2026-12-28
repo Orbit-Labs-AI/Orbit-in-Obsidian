@@ -1,0 +1,476 @@
+import type {
+  As,
+  Json,
+  Line,
+  LineWord,
+  Name,
+  Press,
+  Setting,
+  SettingExplain,
+  SettingsPartItem,
+  SettingsStay,
+} from "../../contracts/config.ts";
+import {
+  Checkbox,
+  EditableWord,
+  PlainField,
+  Segmented,
+  SettingIntro,
+  SettingItemRow,
+  SettingListEditor,
+  SettingRow,
+  SettingTodoRow,
+  Toolbar,
+  UnfoldingAction,
+  component,
+  h,
+  mount,
+  s,
+  sentence,
+  state,
+  toast,
+  type Child,
+  type Host,
+  type Option,
+  type Place,
+  type PlainKind,
+  type SlipAction,
+  type Words,
+} from "../../ui/index.ts";
+import {
+  equalValue,
+  isChanged,
+  lockWords,
+  optionsOf,
+  scopeWords,
+  settingKind,
+  shortValueOf,
+  splitSentence,
+  teamSuggestionWords,
+  toWords,
+  writeScopeOf,
+} from "./sentence.ts";
+
+const DEFAULT_NOTE: Words = ["默认", "Default"];
+const RESTART_NOTE: Words = ["重新启动相关模块后生效。", "Counts once this module starts again."];
+const RESTART_ACT: Words = ["立即重新启动", "Start again now"];
+const SAVE_FAILED: Words = ["未能保存这项设置。", "Could not save this setting."];
+const LOADING_PART: Words = ["正在加载…", "Loading…"];
+const FAILED_PART: Words = ["这一部分暂时无法显示。", "This section could not be shown right now."];
+
+export function readExplain(stay: SettingsStay, setting: Setting): SettingExplain {
+  if (typeof stay.explain === "function") return stay.explain(setting);
+  const value = stay.setting(setting) as Json;
+  return {
+    value,
+    from: equalValue(value, setting.normal) ? "normal" : writeScopeOf(setting, stay.workspace),
+    locked: false,
+    wrote: null,
+  };
+}
+
+function textKindOf(setting: Setting): PlainKind {
+  const type = setting.type as { readonly multiline?: boolean };
+  if (type.multiline) return "code";
+  if (setting.id.includes("address") || setting.id.includes("url")) return "url";
+  if (setting.id.includes("path") || setting.id.includes("program") || setting.id.includes("folder")) return "path";
+  return "literal";
+}
+
+function errorWords(error: unknown): Words {
+  const says = (error as { readonly says?: Name } | null)?.says;
+  if (says?.zh && says?.en) return [says.zh, says.en];
+  if (error instanceof Error && error.message) return [error.message, error.message];
+  return SAVE_FAILED;
+}
+
+const SettingRowView = component({
+  id: "config-setting-row",
+  name: ["设置项", "Setting row"],
+  purpose: ["将一条声明的设置绘制为完整句子、键值行或勾选项。", "Renders one declared setting as a whole sentence, key-value line, or check."],
+  props: {
+    setting: s.own<Setting>(),
+    as: s.preset(s.choice("sentences", "lines", "checks"), "sentences"),
+    stay: s.own<SettingsStay>(),
+    mod: s.preset(s.text(), "⌘"),
+    onChanged: s.optional(s.act()),
+  },
+  words: {},
+  role: "group",
+  keys: [],
+  states: { rest: ["平时", "At rest"] },
+}, ui => {
+  const initialProps = ui.props.peek();
+  const current = state<SettingExplain>(readExplain(initialProps.stay, initialProps.setting));
+  const draft = state(String(current.peek().value ?? ""));
+  const checked = state(Boolean(current.peek().value));
+  const chosen = state(
+    settingKind(initialProps.setting) === "flag"
+      ? (current.peek().value ? "on" : "off")
+      : String(current.peek().value ?? ""),
+  );
+  const needsRestart = state(false);
+
+  const syncFromExplain = (exp: SettingExplain, setting: Setting) => {
+    current.value = exp;
+    const kind = settingKind(setting);
+    if (kind === "flag") {
+      checked.value = Boolean(exp.value);
+      chosen.value = exp.value ? "on" : "off";
+    } else if (kind === "one") {
+      chosen.value = String(exp.value ?? "");
+    } else if (kind === "whole" || kind === "text") {
+      draft.value = String(exp.value ?? "");
+    }
+  };
+
+  ui.life.own(initialProps.stay.settings([initialProps.setting], () => {
+    const { stay, setting } = ui.props.peek();
+    syncFromExplain(readExplain(stay, setting), setting);
+  }));
+
+  const commit = async (next: Json, isReset = false) => {
+    const { stay, setting, onChanged } = ui.props.peek();
+    const prev = current.peek();
+    const scope = writeScopeOf(setting, stay.workspace);
+    const optimistic: SettingExplain = {
+      ...prev,
+      value: isReset ? (setting.normal as Json) : next,
+      from: isReset ? "normal" : scope,
+    };
+    syncFromExplain(optimistic, setting);
+    if (setting.restarts && !equalValue(optimistic.value, prev.value)) needsRestart.value = true;
+    try {
+      await stay.update(setting.id, isReset ? null : next, scope);
+      syncFromExplain(readExplain(stay, setting), setting);
+      onChanged?.();
+    } catch (error) {
+      syncFromExplain(prev, setting);
+      toast(ui.ground, { text: errorWords(error), tone: "crit" });
+    }
+  };
+
+  return ({ setting, as, stay, mod }) => {
+    const exp = current.value;
+    const kind = settingKind(setting);
+    const locked = lockWords(exp);
+    const changed = isChanged(setting, exp);
+
+    if (as === "checks" && kind === "flag") {
+      return h(Checkbox, {
+        label: toWords(setting.name),
+        checked,
+        blocked: locked,
+        onChange: next => { void commit(next); },
+      });
+    }
+
+    const about = toWords(setting.what);
+    const counts = scopeWords(setting, stay.workspace);
+    const teamNote = teamSuggestionWords(setting, exp, mod);
+    const note = needsRestart.value ? RESTART_NOTE : teamNote;
+    const moduleId = setting.id.split(".")[0]!;
+    const action: SlipAction | undefined = needsRestart.value && stay.restart
+      ? {
+          label: RESTART_ACT,
+          icon: "refresh-cw",
+          onPress: async () => {
+            await stay.restart!(moduleId);
+            needsRestart.value = false;
+          },
+        }
+      : undefined;
+    const onDefault = !locked && changed ? () => commit(setting.normal as Json, true) : undefined;
+
+    const slipBody = (close: () => void): Child => {
+      if (kind === "flag" || kind === "one") {
+        const opts: readonly Option[] = optionsOf(setting).map(option => ({
+          id: option.id,
+          label: option.label,
+          ...(option.isDefault ? { note: DEFAULT_NOTE } : {}),
+        }));
+        return h(Segmented, {
+          label: toWords(setting.name),
+          along: "column",
+          value: chosen,
+          options: opts,
+          onPick: id => {
+            const next: Json = kind === "flag" ? id === "on" : id;
+            if (!equalValue(next, current.peek().value)) void commit(next);
+            close();
+          },
+        });
+      }
+      if (kind === "whole") {
+        const t = setting.type as {
+          readonly min?: number;
+          readonly max?: number;
+          readonly step?: number;
+          readonly unit?: Name;
+          readonly json?: { readonly minimum?: number; readonly maximum?: number };
+        };
+        const min = t.min ?? t.json?.minimum ?? 0;
+        const max = t.max ?? t.json?.maximum ?? 100;
+        return h(PlainField, {
+          label: toWords(setting.name),
+          value: draft,
+          kind: "slider",
+          place: "cell",
+          min,
+          max,
+          step: t.step ?? 1,
+          ...(t.unit ? { unit: toWords(t.unit) } : {}),
+          first: true,
+          onCommit: raw => {
+            const parsed = Number(raw);
+            if (!Number.isInteger(parsed) || parsed < min || parsed > max) return;
+            if (!equalValue(parsed, current.peek().value)) void commit(parsed);
+          },
+        });
+      }
+      if (kind === "text") {
+        const t = setting.type as {
+          readonly max?: number;
+          readonly placeholder?: Name;
+          readonly json?: { readonly maxLength?: number };
+        };
+        const maxLen = t.max ?? t.json?.maxLength ?? 2000;
+        return h(PlainField, {
+          label: toWords(setting.name),
+          value: draft,
+          kind: textKindOf(setting),
+          place: "cell",
+          ...(t.placeholder ? { placeholder: toWords(t.placeholder) } : {}),
+          first: true,
+          onCommit: raw => {
+            if (raw.length > maxLen) return;
+            if (!equalValue(raw, current.peek().value)) void commit(raw);
+          },
+        });
+      }
+      const t = setting.type as { readonly max?: number; readonly json?: { readonly maxItems?: number } };
+      const items = Array.isArray(exp.value) ? (exp.value as readonly string[]) : [];
+      return h(SettingListEditor, {
+        label: toWords(setting.name),
+        items,
+        max: t.max ?? t.json?.maxItems ?? 100,
+        onChange: next => { void commit(next as unknown as Json); },
+      });
+    };
+
+    const split = splitSentence(setting, exp.value, mod);
+    const wordValue = as === "lines" ? shortValueOf(setting, exp.value, mod) : split.word;
+    const wordNode = h(EditableWord, {
+      name: toWords(setting.name),
+      value: wordValue,
+      about,
+      counts,
+      ...(note ? { note } : {}),
+      ...(action ? { action } : {}),
+      ...(onDefault ? { onDefault } : {}),
+      ...(locked ? { locked } : {}),
+      change: { slip: slipBody },
+    });
+
+    if (as === "lines") {
+      return h(SettingRow, { label: toWords(setting.short ?? setting.name) }, wordNode);
+    }
+    return sentence(split.template, { word: wordNode });
+  };
+});
+
+const PartChoiceWord = component({
+  id: "config-part-choice",
+  name: ["部件选项词", "Part choice word"],
+  purpose: ["设置页部件句子里的可改选项词。", "Editable choice word inside a settings page part sentence."],
+  props: {
+    word: s.own<Extract<LineWord, { readonly choose: readonly unknown[] }>>(),
+    stay: s.own<SettingsStay>(),
+  },
+  words: {},
+  role: "button",
+  keys: [],
+  states: { rest: ["平时", "At rest"] },
+}, ui => {
+  const active = state(ui.props.peek().word.now);
+  return ({ word, stay }) => {
+    if (active.peek() !== word.now) active.value = word.now;
+    const currentOpt = word.choose.find(c => c.id === word.now) ?? word.choose[0];
+    return h(EditableWord, {
+      name: toWords(word.name),
+      value: currentOpt ? toWords(currentOpt.words) : [" ", " "],
+      change: {
+        slip: close => h(Segmented, {
+          label: toWords(word.name),
+          along: "column",
+          value: active,
+          options: word.choose.map(c => ({ id: c.id, label: toWords(c.caption) })),
+          onPick: id => {
+            const picked = word.choose.find(c => c.id === id);
+            if (picked && stay.invoke) void stay.invoke(picked.act);
+            close();
+          },
+        }),
+      },
+    });
+  };
+});
+
+function renderLineWord(word: LineWord, stay: SettingsStay): Place {
+  if ("choose" in word) {
+    return h(PartChoiceWord, { word, stay });
+  }
+  if (word.act) {
+    const act = word.act;
+    return h(UnfoldingAction, {
+      icon: act.icon ?? "chevron-right",
+      label: toWords(word.words),
+      words: "shown",
+      onPress: () => stay.invoke?.(act),
+    });
+  }
+  return toWords(word.words);
+}
+
+const PartRowView = component({
+  id: "config-part-row",
+  name: ["设置页部件", "Settings page part"],
+  purpose: ["展示模块提供的结构化设置行，并在加载缓慢或失败时保持页面完整。", "Renders structured lines from a module part while keeping the page intact on delay or failure."],
+  props: {
+    part: s.own<SettingsPartItem>(),
+    stay: s.own<SettingsStay>(),
+  },
+  words: {},
+  role: "group",
+  keys: [],
+  states: { rest: ["平时", "At rest"] },
+}, ui => {
+  const lines = state<readonly Line[] | null>(null);
+  const slow = state(false);
+  const failed = state(false);
+  const { part, stay } = ui.props.peek();
+
+  const attach = (fn: NonNullable<SettingsPartItem["code"]>) => {
+    try {
+      const stop = fn(stay, next => {
+        lines.value = next;
+        slow.value = false;
+      });
+      if (stop) ui.life.own(stop);
+    } catch (error) {
+      failed.value = true;
+      ui.ground.report(error);
+    }
+  };
+
+  if (part.code) {
+    attach(part.code);
+  } else {
+    let alive = true;
+    const timer = ui.life.after(300, () => {
+      if (alive && lines.value === null && !failed.value) slow.value = true;
+    });
+    ui.life.own(() => {
+      alive = false;
+      timer();
+    });
+    void part.load().then(fn => {
+      timer();
+      if (!alive) return;
+      attach(fn);
+    }, error => {
+      timer();
+      if (!alive) return;
+      failed.value = true;
+      ui.ground.report(error);
+    });
+  }
+
+  return ({ stay: currentStay }) => {
+    if (failed.value) return h(SettingIntro, { text: FAILED_PART });
+    const current = lines.value;
+    if (current === null) return slow.value ? h(SettingIntro, { text: LOADING_PART }) : null;
+    const acts = current.filter((line): line is Extract<Line, { kind: "act" }> => line.kind === "act");
+    const rest = current.filter(line => line.kind !== "act");
+    const nodes: Child[] = rest.map(line => {
+      if (line.kind === "todo") {
+        const act = line.act;
+        return h(SettingTodoRow, {
+          key: line.id,
+          says: toWords(line.says),
+          ...(act?.name ? { actionLabel: toWords(act.name), onAction: () => currentStay.invoke?.(act) } : {}),
+        });
+      }
+      if (line.kind === "says") {
+        const placeMap: Record<string, Place> = {};
+        for (const [k, v] of Object.entries(line.places)) placeMap[k] = renderLineWord(v, currentStay);
+        return sentence(toWords(line.says) as unknown as readonly [`${string}`, `${string}`], placeMap as never);
+      }
+      const actNodes: Child[] = (line.acts ?? []).map((act: Press, index) =>
+        h(UnfoldingAction, {
+          key: String(index),
+          icon: act.icon ?? "chevron-right",
+          label: act.name ? toWords(act.name) : ["打开", "Open"],
+          toward: "start",
+          words: currentStay.form === "phone" ? "slip" : "unfold",
+          onPress: () => currentStay.invoke?.(act),
+        }));
+      return h(SettingItemRow, {
+        key: line.id,
+        ...(line.icon ? { icon: line.icon } : {}),
+        name: toWords(line.name),
+        ...(line.beside ? { beside: toWords(line.beside) } : {}),
+        waits: Boolean(line.waits),
+      }, ...actNodes);
+    });
+    if (acts.length > 0) {
+      nodes.push(h(Toolbar, {
+        key: "acts",
+        label: ["操作", "Actions"],
+        words: "shown",
+        edge: "start",
+        along: "column",
+        actions: acts.map(a => ({
+          id: a.id,
+          icon: a.act.icon ?? "chevron-right",
+          label: a.act.name ? toWords(a.act.name) : ["执行", "Run"],
+          onPress: () => currentStay.invoke?.(a.act),
+        })),
+      }));
+    }
+    return nodes;
+  };
+});
+
+export function drawIntroRow(host: Host, words: Words): (into: unknown) => () => void {
+  return into => {
+    const mounted = mount(host, into as Element, () => h(SettingIntro, { text: words }));
+    return () => mounted.end();
+  };
+}
+
+export function drawSettingRow(
+  host: Host,
+  stay: SettingsStay,
+  setting: Setting,
+  as: As,
+  mod = "⌘",
+  onChanged?: () => void,
+): (into: unknown) => () => void {
+  return into => {
+    const mounted = mount(host, into as Element, () =>
+      h(SettingRowView, { setting, as, stay, mod, ...(onChanged ? { onChanged } : {}) }));
+    return () => mounted.end();
+  };
+}
+
+export function drawPartRow(
+  host: Host,
+  stay: SettingsStay,
+  part: SettingsPartItem,
+): (into: unknown) => () => void {
+  return into => {
+    const mounted = mount(host, into as Element, () => h(PartRowView, { part, stay }));
+    return () => mounted.end();
+  };
+}
