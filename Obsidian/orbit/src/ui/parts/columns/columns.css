@@ -235,7 +235,7 @@
     -webkit-line-clamp: none;
   }
 
-  .orbit-columns-entry[data-lead] .orbit-columns-name {
+  .orbit-columns-entry:not([data-depth]) .orbit-columns-name {
     font-weight: 500;
   }
 
@@ -243,7 +243,7 @@
     font-weight: 700;
   }
 
-  .orbit-columns-entry:is([data-kind="whole"], [data-done]) {
+  .orbit-columns-entry[data-done] {
     color: var(--orbit-soft);
   }
 

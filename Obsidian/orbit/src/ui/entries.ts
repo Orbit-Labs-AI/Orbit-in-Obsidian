@@ -9,6 +9,8 @@ export type Cell = Child | Words | string | number;
 export const isWords = (value: unknown): value is Words => Array.isArray(value) && value.length === 2 && typeof value[0] === "string" && typeof value[1] === "string";
 /** What a drawing takes: words in the language of the person, everything else as it is. */
 export const drawCell = (say: (words: Words) => string, cell: Cell): Child | string | number => isWords(cell) ? say(cell) : cell as Child | string | number;
+/** The last word of a name, or its last two signs in Chinese: what follows the name stays on one line with it. */
+export const lastWord = (name: string) => /[\p{L}\p{N}][^\s\p{Script=Han}]{0,15}$/u.exec(name)?.[0] ?? [...name].slice(-2).join("");
 export const isNothing = (cell: Cell) => cell === null || cell === undefined || typeof cell === "boolean" || cell === "";
 
 /** One thing that is known of every row: who, when, where. */

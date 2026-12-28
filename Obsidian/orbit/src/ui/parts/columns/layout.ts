@@ -7,13 +7,11 @@ export const TRACK = 16, WIDEST = 27, GAP = 1, STRIP = 3, SINGLE = 34;
 export const PARTS = 6;
 
 export type Part<T> = { readonly id: string; readonly row: T; readonly depth: number };
-/** One family: a task with those of its parts that stand in the same column, or the parts alone when their whole stands elsewhere. */
+/** One family: a task with those of its parts that stand in the same column, or several parts whose whole stands elsewhere. */
 export type Card<T> = {
   readonly id: string;
-  /** Stands in another column and has several parts in this one: its name heads the card. */
-  readonly whole: Part<T> | null;
   readonly parts: readonly Part<T>[];
-  /** What the head of the card is a part of, from the outermost on. */
+  /** What the card is a part of, from the outermost on. It is a way there, not a row of this column. */
   readonly path: readonly Part<T>[];
   /** It is a part of something that is not among the rows. */
   readonly apart: boolean;
@@ -51,13 +49,13 @@ export function families<T>({ rows, id, name, parent }: Pick<Entries<T>, "rows" 
   for (const [key, lane] of order) {
     const tops = cards.get(key)!, parts: Part<T>[] = [], open: (readonly [index: number, depth: number])[] = tops.map(index => [index, 0] as const).reverse();
     for (let next = open.pop(); next; next = open.pop()) { const [index, depth] = next; parts.push(part(index, depth)); for (const kid of [...below.get(index) ?? []].reverse()) open.push([kid, depth + 1]); }
-    const first = tops[0]!, whole = tops.length > 1 && over[first]! >= 0 ? over[first]! : -1, path: Part<T>[] = [];
-    for (let up = over[whole >= 0 ? whole : first]!; up >= 0; up = over[up]!) path.unshift(part(up, 0));
+    const first = tops[0]!, path: Part<T>[] = [];
+    for (let up = over[first]!; up >= 0; up = over[up]!) path.unshift(part(up, 0));
     const card: Card<T> = {
-      id: `${lane}\n${keys[first]}`, whole: whole >= 0 ? part(whole, 0) : null, parts, path, apart: above[first] !== null && over[first]! < 0 && above[first] !== keys[first],
-      high: 3 + (path.length ? 1.4 : 0) + (whole >= 0 ? lines(name(rows[whole]!), 3) * 1.5 + 1.4 : 0) + parts.slice(0, PARTS).reduce((sum, { row }) => sum + lines(name(row), 5) * 1.5 + 1.6, 0),
+      id: `${lane}\n${keys[first]}`, parts, path, apart: above[first] !== null && over[first]! < 0 && above[first] !== keys[first],
+      high: 3 + (path.length ? 1.4 : 0) + parts.slice(0, PARTS).reduce((sum, { row }) => sum + lines(name(row), 5) * 1.5 + 1.6, 0),
     };
-    const old = before.get(card.id), list = result.get(lane), shown = old && old.apart === card.apart && same(old.parts, parts) && same(old.path, path) && same(old.whole ? [old.whole] : [], card.whole ? [card.whole] : []) ? old : card;
+    const old = before.get(card.id), list = result.get(lane), shown = old && old.apart === card.apart && same(old.parts, parts) && same(old.path, path) ? old : card;
     if (list) list.push(shown); else result.set(lane, [shown]);
   }
   return result;

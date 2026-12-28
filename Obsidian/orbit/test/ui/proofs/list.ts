@@ -119,10 +119,10 @@ export const list: readonly Proof[] = [
     await screen.rest(60);
     const now = await screen.run((id: string) => Math.round(document.querySelector(`[data-id="${id}"]`)!.getBoundingClientRect().top), id);
     assert.ok(Math.abs(now - y) <= 1, `${id} moved from ${y} to ${now}`);
-    assert.equal(await screen.run(() => document.querySelector(".orbit-list-news")!.textContent), "上面有 7 条新的");
-    await screen.click(await screen.run(() => { const box = document.querySelector(".orbit-list-news")!.getBoundingClientRect(); return { x: box.left + box.width / 2, y: box.top + box.height / 2 }; }));
+    assert.equal(await screen.run(() => document.querySelector(".orbit-whereabouts-news")!.textContent), "上面有 7 条新的");
+    await screen.click(await screen.run(() => { const box = document.querySelector(".orbit-whereabouts-news")!.getBoundingClientRect(); return { x: box.left + box.width / 2, y: box.top + box.height / 2 }; }));
     await screen.rest(60);
-    assert.deepEqual([await screen.run(visible, "new0"), await screen.run(() => document.querySelector(".orbit-list-news"))], [true, null]);
+    assert.deepEqual([await screen.run(visible, "new0"), await screen.run(() => document.querySelector(".orbit-whereabouts-news"))], [true, null]);
   } },
   { name: "the focus goes to the row that takes the place of one that is gone, and stays on one that moves", async run({ screen }) {
     await screen.run(long, 60);
@@ -145,7 +145,7 @@ export const list: readonly Proof[] = [
     await screen.key("ArrowLeft");
     await screen.rest(20);
     assert.deepEqual([(await screen.run(ids)).slice(0, 2), await screen.run(focus), await screen.run(() => document.activeElement!.getAttribute("aria-expanded"))], [["r0", "r5"], "r0", "false"]);
-    await screen.click(await screen.at('[data-id="r5"] .orbit-list-fold'));
+    await screen.click(await screen.at('[data-id="r5"] .orbit-stem-fold'));
     await screen.rest(20);
     assert.deepEqual([(await screen.run(ids)).slice(0, 3), await screen.run(focus), await screen.run(() => held.opened)], [["r0", "r5", "r10"], "r5", []]);
     await screen.run(() => held.end());
@@ -163,13 +163,13 @@ export const list: readonly Proof[] = [
   { name: "while a heading or a whole is out of sight its name stands above, and a press on it goes there", async run({ screen }) {
     await screen.run(() => { orbit.stand("list", () => orbit.list<Task>(orbit.uglyEntries("path")), "height:400px;width:900px;overflow:auto"); });
     await screen.rest(60);
-    assert.equal(await screen.run(() => document.querySelector(".orbit-list-path")), null);
+    assert.equal(await screen.run(() => document.querySelector(".orbit-whereabouts")), null);
     await screen.run(() => { const row = document.querySelector('[data-id="U-005"]')!; document.querySelector("#list")!.scrollTop += row.getBoundingClientRect().top - document.querySelector("#list")!.getBoundingClientRect().top - 31; });
     await screen.rest(60);
-    const path = await screen.run(() => [...document.querySelectorAll(".orbit-list-step")].map(step => step.textContent));
+    const path = await screen.run(() => [...document.querySelectorAll(".orbit-whereabouts-step")].map(step => step.textContent));
     assert.equal(path[0], "候鸟手册");
     assert.ok(path.length >= 4, path.join(" > "));
-    await screen.click(await screen.run(() => { const box = document.querySelector(".orbit-list-step")!.getBoundingClientRect(); return { x: box.left + 5, y: box.top + 5 }; }));
+    await screen.click(await screen.run(() => { const box = document.querySelector(".orbit-whereabouts-step")!.getBoundingClientRect(); return { x: box.left + 5, y: box.top + 5 }; }));
     await screen.rest(60);
     assert.equal(await screen.run(focus), "group\nguide");
   } },
@@ -199,7 +199,7 @@ export const list: readonly Proof[] = [
     await screen.run(long, 40, { picks: true });
     await screen.rest(40);
     const chosen = () => [...held.chosen.value].sort();
-    await screen.click(await screen.at('[data-id="r1"] .orbit-list-pick'));
+    await screen.click(await screen.at('[data-id="r1"] .orbit-stem-pick'));
     assert.deepEqual([await screen.run(chosen), await screen.run(() => held.opened)], [["r1"], []]);
     await screen.run(() => document.querySelector<HTMLElement>('[data-id="r1"]')!.focus());
     await screen.key("Shift+ArrowDown"); await screen.key("Shift+ArrowDown");
@@ -299,7 +299,7 @@ export const list: readonly Proof[] = [
     await screen.touch("touchStart", at); await screen.touch("touchEnd");
     await screen.rest(40);
     assert.deepEqual(await screen.run(() => held.opened), ["r1"]);
-    const small = await screen.run(() => [...document.querySelectorAll<HTMLElement>(".orbit-list-line, .orbit-list-line button, .orbit-list-fold")].map(one => [one.className.replaceAll("orbit ", ""), Math.round(one.getBoundingClientRect().height)] as const).filter(([, height]) => height < 44));
+    const small = await screen.run(() => [...document.querySelectorAll<HTMLElement>(".orbit-list-line, .orbit-list-line button, .orbit-stem-fold")].map(one => [one.className.replaceAll("orbit ", ""), Math.round(one.getBoundingClientRect().height)] as const).filter(([, height]) => height < 44));
     assert.deepEqual(small, []);
   } },
 ];

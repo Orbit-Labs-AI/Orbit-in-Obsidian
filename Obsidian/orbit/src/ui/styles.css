@@ -1,5 +1,6 @@
 @layer orbit.base, orbit.parts, orbit.user;
 @import "./base.css";
+@import "./stem.css";
 @import "./parts/editable-word/editable-word.css";
 @import "./parts/sentence-pattern/sentence-pattern.css";
 @import "./parts/item-link/item-link.css";

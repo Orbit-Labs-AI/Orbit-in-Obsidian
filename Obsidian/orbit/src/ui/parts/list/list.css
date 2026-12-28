@@ -1,27 +1,7 @@
 @layer orbit.parts {
   .orbit-list {
-    --orbit-in: var(--orbit-step);
-    --orbit-fold: 0px;
-    --orbit-pick: 0px;
-    --orbit-sign: 0px;
     position: relative;
     overflow-anchor: none;
-  }
-
-  .orbit-list[data-folds] {
-    --orbit-fold: calc(var(--orbit-text) * 1.5);
-  }
-
-  .orbit-list[data-picks] {
-    --orbit-pick: calc(var(--orbit-text) * 1.75);
-  }
-
-  .orbit-list[data-signs] {
-    --orbit-sign: calc(var(--orbit-text) * 1.625);
-  }
-
-  .orbit-list[data-slim] {
-    --orbit-in: calc(var(--orbit-text) * 0.75);
   }
 
   .orbit-list-guard {
@@ -64,47 +44,6 @@
   .orbit-list-path {
     position: absolute;
     inset-inline: 0;
-    display: flex;
-    align-items: center;
-    gap: 2px;
-    block-size: 30px;
-    border-block-end: 1px solid var(--orbit-line);
-    background: var(--orbit-ground);
-    color: var(--orbit-soft);
-    font-size: var(--orbit-small);
-    white-space: nowrap;
-  }
-
-  .orbit-list-step {
-    overflow: hidden;
-    text-overflow: ellipsis;
-    line-height: 24px;
-    cursor: pointer;
-  }
-
-  .orbit-list-step:first-child {
-    flex: none;
-    max-inline-size: 45%;
-    color: var(--orbit-ink);
-    font-weight: 600;
-  }
-
-  .orbit-list-step:hover,
-  .orbit-list-news:hover {
-    text-decoration: underline 1px;
-    text-underline-offset: 0.25em;
-  }
-
-  .orbit-list-news {
-    flex: none;
-    display: inline-flex;
-    align-items: center;
-    gap: 4px;
-    margin-inline-start: auto;
-    padding-inline-start: 1em;
-    color: var(--orbit-here);
-    font-weight: 600;
-    cursor: pointer;
   }
 
   .orbit-list-body {
@@ -117,20 +56,9 @@
 
   .orbit-list-line {
     --orbit-bed: var(--orbit-ground);
-    --orbit-from: calc(var(--orbit-fold) + var(--orbit-pick) + min(var(--orbit-level), 5) * var(--orbit-in));
-    position: relative;
     align-items: last baseline;
     padding-block: 0.3125em;
     background: var(--orbit-bed);
-  }
-
-  .orbit-list-line::before {
-    content: "";
-    position: absolute;
-    inset-block: 0;
-    inset-inline-start: calc(var(--orbit-fold) + var(--orbit-pick) + var(--orbit-text) * 0.5);
-    inline-size: calc(min(var(--orbit-level), 5) * var(--orbit-in));
-    background: repeating-linear-gradient(to right, var(--orbit-line) 0 1px, transparent 1px var(--orbit-in));
   }
 
   .orbit-list-line:hover {
@@ -211,61 +139,6 @@
     font-weight: 400;
   }
 
-  .orbit-list-fold,
-  .orbit-list-sign,
-  .orbit-list-pick {
-    position: absolute;
-    display: grid;
-    place-items: center;
-    block-size: 1.6em;
-    inset-block-start: 0;
-  }
-
-  .orbit-list-fold {
-    inline-size: calc(var(--orbit-text) * 1.5);
-    inset-inline-start: calc(var(--orbit-from) - var(--orbit-text) * 1.625);
-    color: var(--orbit-soft);
-    cursor: pointer;
-  }
-
-  .orbit-list-fold:hover {
-    color: var(--orbit-ink);
-  }
-
-  .orbit-list-fold > .orbit-icon {
-    transition: rotate var(--orbit-quick);
-  }
-
-  .orbit-list-line[aria-expanded="true"] .orbit-list-fold > .orbit-icon {
-    rotate: 90deg;
-  }
-
-  .orbit-list-sign {
-    inline-size: 1em;
-    inset-inline-start: var(--orbit-from);
-  }
-
-  .orbit-list-pick {
-    inline-size: 1.125em;
-    block-size: 1.125em;
-    inset-block-start: 0.2375em;
-    inset-inline-start: 0.125em;
-    border: 1.5px solid var(--orbit-soft);
-    border-radius: 4px;
-    cursor: pointer;
-  }
-
-  .orbit-list-line[data-chosen] .orbit-list-pick {
-    border-color: var(--orbit-here);
-    background: var(--orbit-here);
-    color: var(--orbit-ground);
-  }
-
-  .orbit-list-pick > .orbit-icon {
-    inline-size: 0.875em;
-    block-size: 0.875em;
-  }
-
   .orbit-list-cell[data-end],
   .orbit-list-head[data-end] {
     text-align: end;
@@ -337,12 +210,6 @@
   @media (hover: none) {
     .orbit-list-line:not([data-kind="group"]) {
       padding-block: 0.65em;
-    }
-
-    .orbit-list-fold,
-    .orbit-list-pick::after {
-      block-size: 44px;
-      inset-block-start: calc((1.6em - 44px) / 2);
     }
 
     .orbit-list-actions {

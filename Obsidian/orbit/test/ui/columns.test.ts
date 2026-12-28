@@ -5,11 +5,11 @@ import { ugly, type Task } from "./gallery/ugly.ts";
 
 type Row = { readonly id: string; readonly lane: string; readonly of?: string };
 const shape = (rows: readonly Row[]) => ({ rows, id: (row: Row) => row.id, name: (row: Row) => row.id, parent: (row: Row) => row.of ?? null });
-const drawn = (cards: ReadonlyMap<string, readonly Card<Row>[]>, lane: string) => (cards.get(lane) ?? []).map(card => `${card.path.map(step => `${step.id} > `).join("")}${card.whole ? `(${card.whole.id}) ` : ""}${card.parts.map(part => ".".repeat(part.depth) + part.id).join(" ")}${card.apart ? " apart" : ""}`);
+const drawn = (cards: ReadonlyMap<string, readonly Card<Row>[]>, lane: string) => (cards.get(lane) ?? []).map(card => `${card.path.map(step => `${step.id} > `).join("")}${card.parts.map(part => ".".repeat(part.depth) + part.id).join(" ")}${card.apart ? " apart" : ""}`);
 
-test("parts stand on the card of their whole in the same column; several whose whole stands elsewhere share a card under its name; one alone carries its path", () => {
+test("parts stand on the card of their whole in the same column; several whose whole stands elsewhere share a card under the path to it", () => {
   const cards = families(shape([{ id: "a", lane: "todo" }, { id: "b", lane: "todo", of: "a" }, { id: "c", lane: "doing", of: "a" }, { id: "d", lane: "todo", of: "c" }, { id: "e", lane: "doing" }, { id: "f", lane: "todo", of: "e" }, { id: "g", lane: "todo" }, { id: "h", lane: "todo", of: "e" }, { id: "i", lane: "todo", of: "b" }]), row => row.lane);
-  assert.deepEqual(drawn(cards, "todo"), ["a .b ..i", "a > c > d", "(e) f h", "g"]);
+  assert.deepEqual(drawn(cards, "todo"), ["a .b ..i", "a > c > d", "e > f h", "g"]);
   assert.deepEqual(drawn(cards, "doing"), ["a > c", "e"]);
 });
 

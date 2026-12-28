@@ -1,11 +1,12 @@
-import { batch } from "@preact/signals";
 import { createElement, createRef } from "preact";
 import { component, derived, state, type Child, type Live, type State, type Ui } from "../../component.ts";
 import { drag } from "../../drag.ts";
 import { drawCell, entryProps, isNothing, type Cell, type Entries, type Group, type Row } from "../../entries.ts";
+import { filling } from "../../filling.ts";
 import { folding } from "../../folds.ts";
 import { isCut } from "../../hint.ts";
 import { Icon } from "../../icon.ts";
+import { named } from "../../named.ts";
 import { claimKeys, composing, openLayer } from "../../layers.ts";
 import { long, type Long } from "../../long.ts";
 import { byKeys } from "../../press.ts";
@@ -36,7 +37,7 @@ const TEXT_PX = 16, LEAST_HIGH_EM = 24, HEADED = 8, PAGE = 0.85;
 const CONTROL = 'button, a, input, select, textarea, [role="button"], [role="link"], [contenteditable="true"]';
 const OTHERS: Lane = { id: "", name: ["其他", "Other"] };
 const WORDS = {
-  below: ["下面还有 {count} 项", "{count} more below"], all: ["一共 {count} 项，到底了", "That is all {count}"], none: ["这里还没有内容", "Nothing here yet"], parts: ["另有 {count} 项", "{count} more"], here: ["{count} 项在这一列", "{count} of its parts are here"],
+  below: ["下面还有 {count} 项", "{count} more below"], all: ["一共 {count} 项，到底了", "That is all {count}"], none: ["这里还没有内容", "Nothing here yet"], parts: ["另有 {count} 项", "{count} more"],
   whole: ["全文", "Full name"], more: ["更多", "More"], move: ["移到…", "Move to…"], to: ["移到“{name}”", "Move to “{name}”"], is: ["现在就在这里", "It is here now"], add: ["新建", "Add"], unread: ["未读", "Unread"],
   lift: ["拿起“{name}”。左右键选一列，空格放下，Esc 取消。", "Picked up “{name}”. Left and right choose a column, Space drops it, Escape cancels."], moved: ["已移到“{name}”", "Moved to “{name}”"], back: ["没有移动", "Not moved"],
 } as const satisfies Record<string, Words>;
@@ -44,8 +45,8 @@ const WORDS = {
 const laneKey = (id: string) => `lane\n${id}`;
 const isRefused = (verdict: Verdict): verdict is { readonly refused: Words } => !Array.isArray(verdict);
 
-/** What one can stand on: the head of a column, a row, the whole that heads a card, or the line for its other parts. */
-type Entry = { readonly id: string; readonly kind: "row" | "whole" | "more"; readonly part: Part<Row>; readonly count: number; readonly lead: boolean };
+/** What one can stand on in a card: a row, or the line for its other parts. */
+type Entry = { readonly id: string; readonly kind: "row" | "more"; readonly part: Part<Row>; readonly count: number; readonly lead: boolean };
 type How = Pick<Entries<Row>, "name" | "title" | "sign" | "after" | "more" | "belongs" | "facts" | "unread" | "done" | "group"> & { readonly groups: ReadonlyMap<string, Words>; readonly dense: boolean; readonly acts: boolean };
 type Doing = {
   readonly at: Ui<{}, {}>["at"];
@@ -63,10 +64,9 @@ type Doing = {
 type Joined = { readonly lane: string; readonly column: string; readonly long: Long; readonly cards: Live<readonly Card<Row>[]> };
 
 const entriesOf = (card: Card<Row>, all: boolean): readonly Entry[] => {
-  const { whole, parts } = card, some = all || parts.length <= PARTS + 1 ? parts : parts.slice(0, PARTS);
+  const { parts } = card, some = all || parts.length <= PARTS + 1 ? parts : parts.slice(0, PARTS);
   return [
-    ...whole ? [{ id: `${card.id}\nwhole`, kind: "whole", part: whole, count: parts.length, lead: true } as const] : [],
-    ...some.map((part, at) => ({ id: part.id, kind: "row", part, count: 0, lead: at === 0 && !whole }) as const),
+    ...some.map((part, at) => ({ id: part.id, kind: "row", part, count: 0, lead: at === 0 }) as const),
     ...some.length < parts.length ? [{ id: `${card.id}\nmore`, kind: "more", part: parts[some.length]!, count: parts.length - some.length, lead: false } as const] : [],
   ];
 };
@@ -78,26 +78,30 @@ const EntryView = component({
 }, ui => {
   const { doing } = ui.props.peek(), name = createRef<HTMLElement>(), whole = state(false), cut = state(false);
   const stop = derived(() => doing.here.value === ui.props.value.id), lifted = derived(() => doing.lifted.value === ui.props.value.id);
-  ui.drawn(() => { if (name.current && !whole.peek()) cut.value = isCut(name.current); });
+  /** A name is folded only when that saves two lines at least: the word that unfolds it takes one itself. */
+  ui.drawn(() => {
+    const at = name.current;
+    if (!at || whole.peek()) return;
+    if (isCut(at) && at.scrollHeight - at.clientHeight < 1.5 * parseFloat(ui.ground.win.peek().getComputedStyle(at).lineHeight)) whole.value = true; else cut.value = isCut(at);
+  });
   return ({ card, row, id, kind, depth, count, lead, how, doing }) => {
     const { at } = doing, say = (words: Words) => ui.say(words), { path } = card, done = kind === "row" && how.done?.(row) === true;
     const cell = (part: string, ...kids: unknown[]) => createElement("div", { ...at(part), role: "gridcell" }, ...kids as Child[]);
-    const about = { ...at("entry", { kind, done, lead, depth: depth > 0, lifted: lifted.value, unread: kind === "row" && how.unread?.(row) === true }), role: "row", tabIndex: stop.value ? 0 : -1, "data-id": id, "aria-level": lead ? 1 : 2, style: { "--orbit-level": depth } };
+    const about = { ...at("entry", { kind, done, depth: depth > 0, lifted: lifted.value, unread: kind === "row" && how.unread?.(row) === true }), role: "row", tabIndex: stop.value ? 0 : -1, "data-id": id, "aria-level": depth + 1, style: { "--orbit-level": depth } };
     if (kind === "more") return createElement("div", about, cell("rest", say(fill(WORDS.parts, { count }))));
-    const root = path[0]?.row ?? card.whole?.row ?? row, project = (one: Row) => how.group ? how.groups.get(how.group(one) ?? "") : undefined, own = project(row), top = project(root);
+    const root = path[0]?.row ?? row, project = (one: Row) => how.group ? how.groups.get(how.group(one) ?? "") : undefined, own = project(row), top = project(root);
     const steps: Step[] = [...top ? [{ id: "\ngroup", name: top }] : [], ...path.map(step => ({ id: step.id, name: asWritten(how.name(step.row)), onOpen: (beside: boolean) => doing.open(step.row, beside) }))];
-    const facts = kind === "whole" ? [] : how.facts, last = facts.slice(-2).map(fact => [fact, fact.draw(row)] as const).filter(([, cell]) => !isNothing(cell)), before = how.dense || depth > 0 || !lead && card.parts.length > 1 ? [] : facts.slice(0, -2).map(fact => [fact, fact.draw(row)] as const).filter(([, cell]) => !isNothing(cell));
-    const after = how.after?.(row), more = lead && !how.dense ? how.more?.(row) : null, belongs = lead && card.apart ? how.belongs?.(row) : null;
+    const { facts } = how, last = facts.slice(-2).map(fact => [fact, fact.draw(row)] as const).filter(([, cell]) => !isNothing(cell)), before = how.dense || depth > 0 ? [] : facts.slice(0, -2).map(fact => [fact, fact.draw(row)] as const).filter(([, cell]) => !isNothing(cell));
+    const more = lead && !how.dense ? how.more?.(row) : null, belongs = lead && card.apart ? how.belongs?.(row) : null;
     const fact = ([one, cell]: typeof last[number]) => createElement("span", { ...at("fact", { end: one.end === true }), key: one.id }, createElement("span", { ...at("fact-name"), "data-unseen": one.named ? undefined : "" }, say(one.name), " "), drawCell(say, cell));
     return createElement("div", about,
       lead && steps.length > 0 && cell("path", createElement(Path, { steps, most: 1 })),
       !isNothing(belongs) && cell("path", drawCell(say, belongs)),
       cell("line",
         how.sign && createElement("span", at("sign"), how.sign(row)),
-        createElement("span", { ...at("name", { whole: whole.value }), ref: name }, how.unread?.(row) && createElement("span", { class: "orbit", "data-unseen": "" }, say(WORDS.unread), " "), how.title ? drawCell(say, how.title(row)) : how.name(row), !isNothing(after) && createElement("span", at("after"), drawCell(say, after))),
-        how.acts && kind === "row" && createElement(UnfoldingAction, { icon: "ellipsis", label: WORDS.more, words: "icon", toward: "start", onPress: () => doing.menu({ id, kind, part: { id, row, depth }, count, lead }) })),
+        createElement("span", { ...at("name", { whole: whole.value }), ref: name }, how.unread?.(row) && createElement("span", { class: "orbit", "data-unseen": "" }, say(WORDS.unread), " "), ...named(how, row, say, at("after")) as Child[]),
+        how.acts && createElement(UnfoldingAction, { icon: "ellipsis", label: WORDS.more, words: "icon", toward: "start", onPress: () => doing.menu({ id, kind, part: { id, row, depth }, count, lead }) })),
       cut.value && !whole.value && cell("full", createElement("span", { ...at("full-word"), role: "button", tabIndex: 0, onClick: () => { whole.value = true; }, onKeyDown: byKeys(() => { whole.value = true; }) }, say(WORDS.whole))),
-      kind === "whole" && cell("quiet", say(fill(WORDS.here, { count }))),
       last.length > 0 && cell("main", last.map(fact)),
       (before.length > 0 || own !== top && own !== undefined) && cell("quiet", own !== top && own !== undefined && createElement("span", at("fact"), say(own)), before.map(fact)),
       !isNothing(more) && cell("quiet", drawCell(say, more)));
@@ -170,7 +174,7 @@ export const Columns = component({
   },
 }, ui => {
   const { life, ground, host } = ui, { folds, set } = folding(host, ui.props.peek().place);
-  const root = createRef<HTMLElement>(), em = state(TEXT_PX), room = state(0), high = state(0), all = state<ReadonlySet<string>>(new Set()), said = state<Words | null>(null);
+  const root = createRef<HTMLElement>(), { em, room, high, watch } = filling(ui, root, LEAST_HIGH_EM), all = state<ReadonlySet<string>>(new Set()), said = state<Words | null>(null);
   const moving = state<{ readonly row: Row; readonly id: string; readonly from: string; readonly to: string | null; readonly verdict: Verdict | null; readonly x: number; readonly y: number } | null>(null);
   const tracks = state<ReadonlySet<Joined>>(new Set());
   const measured = derived(() => room.value > 0), single = derived(() => room.value < SINGLE);
@@ -318,7 +322,7 @@ export const Columns = component({
     },
     drawn: () => steps.settle(),
     steers(column) { const at = here.peek(), own = at === null ? undefined : ways.peek().columnOf.get(at), lane = (key: string) => key.slice(0, key.lastIndexOf("\n")); return own !== undefined && ways.peek().entryOf.has(at!) && lane(own) === lane(column) ? own === column : column.endsWith("\n0"); },
-    join(track) { batch(() => { tracks.value = new Set(tracks.peek()).add(track); }); return () => { const next = new Set(tracks.peek()); next.delete(track); tracks.value = next; }; },
+    join(track) { tracks.value = new Set(tracks.peek()).add(track); return () => { const next = new Set(tracks.peek()); next.delete(track); tracks.value = next; }; },
   };
 
   const entryAt = (event: Event) => { const target = event.target as Element, at = target.closest<HTMLElement>("[data-id]"), id = at?.dataset.id; return at && id !== undefined ? { target, at, id, entry: ways.peek().entryOf.get(id) } : null; };
@@ -347,25 +351,12 @@ export const Columns = component({
     };
   };
 
-  /** As high as what can be seen from its place on, so a column scrolls and the page around it does not; far down on a page it takes most of a view. */
-  const measure = () => {
-    const at = root.current, win = ground.win.peek();
-    if (!at) return;
-    const size = parseFloat(win.getComputedStyle(at).fontSize), box = at.getBoundingClientRect();
-    let around: HTMLElement | null = at.parentElement;
-    while (around && around !== win.document.body && around !== win.document.documentElement && win.getComputedStyle(around).overflowY === "visible") around = around.parentElement;
-    const own = around !== null && around !== win.document.body && around !== win.document.documentElement, frame = own ? around!.getBoundingClientRect() : { top: -win.scrollY }, view = own ? around!.clientHeight : win.innerHeight;
-    const offset = box.top - frame.top + (own ? around!.scrollTop : 0), left = view - offset - (own ? parseFloat(win.getComputedStyle(around!).paddingBlockEnd) || 0 : 0);
-    batch(() => { em.value = size; room.value = Math.floor(box.width / size * 10) / 10; high.value = Math.round(Math.max(LEAST_HIGH_EM * size, left >= view * 0.4 ? left : view * 0.8)); });
-  };
   let begun = false;
   ui.drawn(() => {
     const at = root.current;
     if (at && !begun) {
       begun = true;
-      life.size(at, measure);
-      life.effect(() => { const win = ground.win.value; measure(); return life.on(win, "resize", measure); });
-      life.moved(at, measure);
+      watch();
       drag(ground, life, at, carry, { hold: true });
     }
     steps.settle();
