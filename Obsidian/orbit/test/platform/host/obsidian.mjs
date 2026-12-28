@@ -12,9 +12,8 @@ async function open(host) {
   return await enable(host);
 }
 
-let desktopPerson;
 async function enable(host) {
-  return await host.eval(async desktopPerson => {
+  return await host.eval(async () => {
     const { plugins } = window.app;
     await plugins.enablePlugin("orbit");
     const plugin = plugins.plugins.orbit;
@@ -26,11 +25,10 @@ async function enable(host) {
     return {
       form: host.form, keeps: host.disk.keeps, id: host.device.id, key: host.device.key,
       person: orbit.person, author: host.person.id, name: host.person.name,
-      stored: orbit.me.get(settings, "orbit@" + (desktopPerson ?? orbit.person))?.values ?? {},
-      own: orbit.me.get(settings, "orbit@" + orbit.person)?.values ?? {},
+      stored: orbit.me.get(settings, "orbit@me")?.values ?? {},
       problems: orbit.problems.map(problem => problem.where),
     };
-  }, desktopPerson);
+  });
 }
 
 async function disable(host) {
@@ -230,7 +228,6 @@ try {
 
   let first;
   await session(device, async (host, initial) => {
-    desktopPerson = initial.person;
     assert.equal(initial.person, initial.author);
     assert.ok(initial.name);
     assert.equal(initial.keeps, "power");
@@ -286,7 +283,7 @@ try {
     await disable(host);
     const next = await enable(host);
     assert.equal(next.id, phone.id);
-    assert.equal(next.own["on.phone"], false);
+    assert.equal(next.stored["on.phone"], false);
     assert.equal(next.stored["on.desktop"], false);
     await disable(host);
     console.log("Phone emulation: local checkpoint, act, reload, no live lock or timer after unload");

@@ -70,9 +70,14 @@ export async function previous(store: Store, change: Change, path: string): Prom
   return heads[0]?.value ?? null;
 }
 
-export function doings(store: Store, find: (name: string) => Collection<any> | undefined, check: (module: string, name: string, value: Json) => Json): Map<string, Doing> {
+export function personSettings(module: string, solo: boolean, person: string): string | undefined {
+  return solo ? `${module}@me` : person === "me" ? undefined : `${module}@${person}`;
+}
+
+export function doings(store: Store, find: (name: string) => Collection<any> | undefined, check: (module: string, name: string, value: Json) => Json, solo: boolean): Map<string, Doing> {
   const put = (tx: Parameters<Doing["do"]>[0], layer: string, module: string, name: string, value: Json): void => {
-    const table = layer === "device" ? deviceSettings : settings, id = layer === "person" ? `${module}@${tx.by.person}` : module;
+    const table = layer === "device" ? deviceSettings : settings, id = layer === "person" ? personSettings(module, solo, tx.by.person) : module;
+    if (!id) throw new Refusal("not-allowed", "a team setting needs a named person");
     const values = { [name]: value };
     if (tx.get(table, id)) tx.change(table, id, { values }); else if (value !== null) tx.create(table, { values }, { key: id });
   };
