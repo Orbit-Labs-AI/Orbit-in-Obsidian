@@ -117,6 +117,42 @@ test("percent-encoded local URLs resolve to decoded paths without matching sibli
   assert.deepEqual(affectedTests(root, ["../helper/some file.md.bak"]), []);
 });
 
+test("template URLs with a literal leading folder watch that sibling folder, including deletions, without matching similarly named folders", t => {
+  const root = join(fixture(t, {
+    "orbit/test/styles.test.mjs": 'import "../../helper/test/styles.mjs"',
+    "orbit/test/styles-other.test.mjs": 'import "../../helper/test/styles-other.mjs"',
+    "orbit/test/prefix.test.mjs": 'import "../../helper/test/prefix.mjs"',
+    "orbit/test/dynamic.test.mjs": 'export const read = (file) => new URL(`item-${file}`, import.meta.url)',
+    "helper/test/styles.mjs": 'import { readFileSync } from "node:fs"; export const read = (file) => readFileSync(new URL(`../styles/${file}`, import.meta.url), "utf8")',
+    "helper/test/styles-other.mjs": 'import { readFileSync } from "node:fs"; export const read = (file) => readFileSync(new URL(`../styles-other/${file}`, import.meta.url), "utf8")',
+    "helper/test/prefix.mjs": 'import { readFileSync } from "node:fs"; export const read = (file) => readFileSync(new URL(`../themes/dark-${file}.css`, import.meta.url), "utf8")',
+    "helper/styles/timeline.css": ".orbit-ui-row {}",
+    "helper/styles-other/timeline.css": ".orbit-ui-row {}",
+    "helper/themes/dark-base.css": ".orbit-ui-base {}",
+  }), "orbit");
+  assert.deepEqual(affectedTests(root, ["../helper/styles/timeline.css"]), ["test/styles.test.mjs"]);
+  assert.deepEqual(affectedTests(root, ["../helper/styles-other/timeline.css"]), ["test/styles-other.test.mjs"]);
+  assert.deepEqual(affectedTests(root, ["../helper/themes/dark-base.css"]), ["test/prefix.test.mjs"]);
+  rmSync(join(root, "../helper/styles/timeline.css"));
+  assert.deepEqual(affectedTests(root, ["../helper/styles/timeline.css"]), ["test/styles.test.mjs"]);
+  assert.deepEqual(affectedTests(root, ["../helper/styles-other/missing.css"]), ["test/styles-other.test.mjs"]);
+  assert.deepEqual(affectedTests(root, ["test/local.txt"]), ["test/dynamic.test.mjs"]);
+});
+
+test("URLs without a local disk path do not abort selection or match local files", t => {
+  const root = fixture(t, {
+    "test/link.test.mjs": 'export const href = new URL("./a%2Fb.md", import.meta.url).href',
+    "test/other.test.mjs": 'import "../src/a.ts"',
+    "src/a.ts": "export const a = 1",
+  });
+  assert.deepEqual(selectTests(root, ["src/a.ts"]), { tests: ["test/other.test.mjs"], unread: [] });
+  assert.deepEqual(selectTests(root, ["test/link.test.mjs"]), { tests: ["test/link.test.mjs"], unread: [] });
+  assert.deepEqual(selectTests(root, ["test/unrelated.md"]), {
+    tests: ["test/link.test.mjs", "test/other.test.mjs"],
+    unread: ["test/unrelated.md"],
+  });
+});
+
 test("deleted slashless URL folders still select their reader without matching similarly named siblings", t => {
   const root = join(fixture(t, {
     "orbit/test/disk.test.mjs": 'import "../../helper/disk.mjs"',

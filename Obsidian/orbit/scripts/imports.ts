@@ -53,18 +53,27 @@ function isImportMetaUrl(expression: ts.Expression | undefined) {
     && ts.isMetaProperty(node.expression) && node.expression.keywordToken === ts.SyntaxKind.ImportKeyword;
 }
 
+function urlSpecifier(node: ts.Node | undefined) {
+  if (!node) return "";
+  const expr = ts.isExpression(node) ? unwrap(node) : node;
+  if (ts.isStringLiteralLikeNode(expr)) return expr.text;
+  if (!ts.isTemplateExpression(expr)) return "";
+  const path = expr.head.text.split(/[?#]/, 1)[0] ?? "";
+  const slash = path.lastIndexOf("/");
+  return slash >= 0 ? path.slice(0, slash + 1) : "";
+}
+
 function resolveUrl(dir: string, file: string, name: string) {
   if (!name) return;
-  let url: URL;
   try {
-    url = new URL(name, pathToFileURL(join(dir, file)));
+    const url = new URL(name, pathToFileURL(join(dir, file)));
+    if (url.protocol !== "file:") return;
+    const path = relative(dir, fileURLToPath(url)).split(sep).join("/");
+    if (!path) return ".";
+    return url.pathname.endsWith("/") && !path.endsWith("/") ? `${path}/` : path;
   } catch {
     return;
   }
-  if (url.protocol !== "file:") return;
-  const path = relative(dir, fileURLToPath(url)).split(sep).join("/");
-  if (!path) return ".";
-  return url.pathname.endsWith("/") && !path.endsWith("/") ? `${path}/` : path;
 }
 
 export function paths(dir: string, pattern: string) {
@@ -76,7 +85,8 @@ export function imports(api: API, dir: string, file: string, includeUrls = false
   const edges: Import[] = [];
   const handled = new Set<ts.Node>();
   function add(node: ts.Node | undefined, mode: ImportMode, reexport = false) {
-    const name = node && ts.isStringLiteralLikeNode(node) ? node.text : "";
+    const name = mode === "url" ? urlSpecifier(node)
+      : node && ts.isStringLiteralLikeNode(node) ? node.text : "";
     const target = mode === "url" ? resolveUrl(dir, file, name)
       : name.startsWith(".") ? posix.join(posix.dirname(file), name) : undefined;
     edges.push({ name, mode, target, reexport });
