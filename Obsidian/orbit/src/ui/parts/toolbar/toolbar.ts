@@ -19,6 +19,8 @@ export type ToolbarAction = {
 };
 
 const MORE = "more";
+/** The free end of an action behind its words, as in unfolding-action.css. */
+const AFTER_WORDS_PX = 10;
 
 /** How many actions fit beside the place for the words. All of them, or fewer and the one that opens the rest. */
 export function fitting(widths: readonly number[], words: readonly number[], more: number, moreWords: number, room: number): number {
@@ -58,17 +60,18 @@ export const Toolbar = component({
 }, ui => {
   const bar = createRef<HTMLElement>(), group = createRef<HTMLElement>(), stop = state(0), fits = state(Infinity), tight = state(false), together = state(true);
   const buttons = () => [...group.current?.querySelectorAll<HTMLButtonElement>("button") ?? []];
+  const wordsOf = (button: HTMLElement) => button.querySelector<HTMLElement>(".orbit-unfolding-action-words")!;
   const measure = () => {
     if (!bar.current || ui.props.peek().along === "column") return;
     const all = buttons(), wide = (button: HTMLElement) => button.offsetWidth;
-    const win = bar.current.ownerDocument.defaultView!, said = (button: HTMLElement) => { const words = button.lastElementChild as HTMLElement; return win.getComputedStyle(words).position === "absolute" ? words.offsetWidth : 0; };
+    const win = bar.current.ownerDocument.defaultView!, said = (button: HTMLElement) => { const words = wordsOf(button); return win.getComputedStyle(words).position === "absolute" ? words.offsetWidth : 0; };
     const more = all.pop()!, room = bar.current.clientWidth, count = fitting(all.map(wide), all.map(said), wide(more), said(more), room);
     fits.value = count;
     tight.value = all.slice(0, count).reduce((sum, button) => sum + wide(button), wide(more) + said(more)) > room;
   };
   const look = () => {
     const { along, edge, words } = ui.props.peek();
-    if (along === "column" && words === "unfold" && bar.current && group.current) together.value = freeBeside(bar.current, group.current.offsetWidth - bar.current.offsetWidth, edge === "end" ? "start" : "end");
+    if (along === "column" && words === "unfold" && bar.current && group.current) together.value = freeBeside(bar.current, Math.max(0, ...buttons().map(button => wordsOf(button).offsetWidth)) + AFTER_WORDS_PX, edge === "end" ? "start" : "end");
   };
   let watched = false;
   ui.drawn(() => {

@@ -37,7 +37,7 @@ export const windows: readonly Proof[] = [
     assert.equal(await screen.run(() => document.activeElement!.closest("[inert]")), null, "what lies below is no stop");
     await screen.click(await screen.at(".orbit-dialog-path .orbit-button"));
     await screen.rest(60);
-    assert.deepEqual([await title(screen), await focused(screen), await screen.run(() => document.querySelector(".orbit-dialog-body")!.scrollTop > 200), await screen.run((field: string) => document.querySelector<HTMLInputElement>(field)!.value, field), await count(screen, ".orbit-dialog-path")], ["任务 A", "B", true, "aaa", 0]);
+    assert.deepEqual([await title(screen), await focused(screen), await screen.run(() => document.querySelector(".orbit-dialog-body")!.scrollTop > 200), await screen.run((field: string) => document.querySelector<HTMLInputElement>(field)!.value, field), await count(screen, ".orbit-dialog-path")], ["任务 A", "任务：B", true, "aaa", 0]);
     await screen.key("Escape");
   } },
   { name: "a link back to where one came from goes back instead of further, and saving the second matter returns to the first", async run({ screen }) {

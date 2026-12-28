@@ -23,7 +23,9 @@ export function obsidianHost(app: App, around: { readonly language: Host["langua
     clock: around.clock,
     report: error => around.report(error),
     keep: {
-      read: key => app.loadLocalStorage(KEPT + key) as unknown,
+      read(key) {
+        try { return app.loadLocalStorage(KEPT + key) as unknown; } catch (error) { around.report(error); return null; }
+      },
       write(key, value) {
         try {
           app.saveLocalStorage(KEPT + key, value);
@@ -39,7 +41,7 @@ export function obsidianHost(app: App, around: { readonly language: Host["langua
     keys(win, alone, take) {
       const scope = alone ? new Scope() : new Scope(app.scope);
       scope.register(null, null, event => take(event) ? false : undefined);
-      return whenActive(win, () => { app.keymap.pushScope(scope); return () => app.keymap.popScope(scope); });
+      return whenActive(app, around.clock, win, () => { app.keymap.pushScope(scope); return () => app.keymap.popScope(scope); });
     },
     above(target, layer) {
       if (target.closest(HIGHER)) return true;
@@ -50,11 +52,16 @@ export function obsidianHost(app: App, around: { readonly language: Host["langua
   return host;
 }
 
-/** Obsidian puts a scope on the window that is active at that moment, so one for another window has to wait for it. */
-function whenActive(win: Win, start: () => End): End {
+/**
+ * Obsidian puts a scope on the window that is active at that moment, so one for another window has to wait for it. The window
+ * that comes forward because another one was closed gets no focus event, and Obsidian names it only after it has told of the closing.
+ */
+function whenActive(app: App, clock: Clock, win: Win, start: () => End): End {
   if (activeWindow === win) return start();
-  let end: End | null = null;
-  const begin = () => { win.removeEventListener("focus", begin); end = start(); };
+  let end: End | null = null, waits: End | null = null;
+  const stop = () => { win.removeEventListener("focus", begin); app.workspace.offref(closed); waits?.(); };
+  const begin = () => { stop(); end = start(); };
+  const closed = app.workspace.on("window-close", () => { waits?.(); waits = clock.after(0, () => { if (activeWindow === win) begin(); }); });
   win.addEventListener("focus", begin);
-  return () => { win.removeEventListener("focus", begin); end?.(); };
+  return () => { stop(); end?.(); };
 }

@@ -29,8 +29,8 @@ export function pressing(ui: { readonly life: Life; readonly ground: Ground }, n
   let layer: Layer | null = null;
   const press = (event: Event) => {
     const { onPress, blocked } = now();
-    if (busy.peek() || blocked) return;
     if (layer?.open) return layer.close("closed");
+    if (busy.peek() || blocked) return;
     let work: unknown;
     try { work = onPress({ at: event.currentTarget as Element, ground: ui.ground, life: ui.life }); } catch (error) { return ui.ground.report(error); }
     if (work instanceof Layer) {

@@ -216,9 +216,10 @@ export const dialog: readonly Proof[] = [
   { name: "at large type and above a keyboard an error leaves Save and every field in reach, and is seen itself", async run({ screen }) {
     for (const [width, height] of [[390, 300], [900, 320]] as const) {
       await screen.size(width, height, width < 600);
-      await screen.run(() => { document.body.style.setProperty("--font-ui-small", "24px"); });
+      await screen.run(() => { document.body.style.setProperty("--font-text-size", "24px"); });
       await screen.run(view);
       await openIt(screen);
+      assert.equal(await screen.run(() => getComputedStyle(document.querySelector(".orbit-dialog-text")!).fontSize), "24px");
       await write(screen, "Mine");
       await screen.run(() => { document.querySelector(".orbit-dialog-inside")!.scrollTop = 9999; document.querySelector<HTMLElement>(".orbit-dialog-foot [data-tone=main]")!.click(); });
       await screen.run(() => { writes.fail!(new Error("the connection to the shared folder was lost while the task was written")); });

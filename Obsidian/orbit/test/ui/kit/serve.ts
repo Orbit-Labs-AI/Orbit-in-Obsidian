@@ -25,6 +25,9 @@ export function fileOf(name: string): { readonly file: string; readonly type: st
   return { file, type: types[extname(file)] ?? "text/plain" };
 }
 
+/** `import source from "./x.ts?text"`: the file as it was written, for a page that shows it. */
+export const asText = (text: string) => `export default ${JSON.stringify(text)};`;
+
 /** The one stylesheet as text: what the build does with its imports, without a build. */
 export function styles(file = join(orbit, "src/ui/styles.css")): string {
   return readFileSync(file, "utf8").replace(/@import "(.+?)";/g, (_, name: string) => styles(join(dirname(file), name)));
@@ -33,12 +36,13 @@ export function styles(file = join(orbit, "src/ui/styles.css")): string {
 /** Our sources as a browser takes them: types stripped, packages by address, nothing bundled. */
 export async function serve() {
   const server = createServer((request, response) => {
-    const name = decodeURIComponent(new URL(request.url ?? "/", "http://orbit").pathname);
+    const { pathname, search } = new URL(request.url ?? "/", "http://orbit"), name = decodeURIComponent(pathname);
     response.setHeader("access-control-allow-origin", "*");
     response.setHeader("cache-control", "no-store");
     try {
       const { file, type } = fileOf(name);
       let body: string = name === "/styles.css" ? styles() : readFileSync(file, "utf8");
+      if (search === "?text") { response.setHeader("content-type", "text/javascript").end(asText(body)); return; }
       if (extname(file) === ".ts") body = stripTypeScriptTypes(body);
       if (type === "text/javascript") body = body.replace(/((?:from|import)\s*)(["'])([^"'./][^"']*)\2/g, (all, start: string, quote: string, key: string) => packages[key] || given[key] ? `${start}${quote}${given[key] ?? `/npm/${key}`}${quote}` : all);
       response.setHeader("content-type", type).end(body);

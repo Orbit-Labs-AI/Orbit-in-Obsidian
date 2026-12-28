@@ -5,12 +5,14 @@ import { groups, stock } from "../../../src/ui/stock.ts";
 import { openGallery } from "./gallery.ts";
 import { Rules } from "./rules.ts";
 import { Sample } from "./sample.ts";
+import { open as openWhole } from "./whole.ts";
+import whole from "./whole.ts?text";
 
 export type Settings = { readonly theme: State<string>; readonly language: State<string>; readonly size: State<string>; readonly width: State<string>; readonly page: State<string> };
 const THEMES: Readonly<Record<string, Words>> = {
   orbit: ["Orbit", "Orbit"], default: ["Obsidian 默认", "Obsidian’s default"], minimal: ["Minimal", "Minimal"], "blue-topaz": ["Blue Topaz", "Blue Topaz"], things: ["Things", "Things"], anuppuccin: ["AnuPpuccin", "AnuPpuccin"], border: ["Border", "Border"],
 };
-const PAGES: Readonly<Record<string, Words>> = { start: ["样子", "How it looks"], rules: ["规则", "Rules"] };
+const PAGES: Readonly<Record<string, Words>> = { start: ["样子", "How it looks"], rules: ["规则", "Rules"], whole: ["整段例子", "A whole example"] };
 const plain = (text: string) => text.toLowerCase().replace(/[\s-]+/g, "");
 
 /** A place to look things up: a list that finds by name and purpose, and beside it one page. */
@@ -42,7 +44,11 @@ export const Book = component({
           width: pick(["宽度", "Width"], [{ id: "", label: ["占满整个窗口", "as wide as the window"] }, ...["1100", "760", "360"].map(id => ({ id, label: [`宽 ${id} 像素`, `${id} pixels wide`] as Words }))], width),
         }, "side")),
         createElement("div", { class: "orbit gallery-stage", style: width.value ? { maxInlineSize: `${width.value}px` } : {} },
-          page.value === "start" ? createElement(Sample, {}) : page.value === "rules" ? createElement(Rules, {}) : createElement(Native, { key: `${page.value} ${language.value}`, mount: (element, life) => { const shown = openGallery(ui.host, element, page.peek().split(","), true); life.own(() => shown.end()); } }))));
+          page.value === "start" ? createElement(Sample, {}) : page.value === "rules" ? createElement(Rules, {}) : page.value === "whole" ? e("article", "whole",
+            e("h1", "title", ui.say(["从引入到显示，整段可以照抄", "From the import to the page, ready to copy"])),
+            e("p", "purpose", ui.say(["这一段就是下面显示的东西，项目每次检查类型时都会查它。在模块里把最后一行换成 mount(screen, stay, surface => …)，状态就来自 surface.live 和 surface.setting。", "This is the source of what stands below it, and every type check of the project covers it. In a module the last line is mount(screen, stay, surface => …), and the state comes from surface.live and surface.setting."])),
+            createElement(Native, { key: language.value, mount: (element, life) => { const shown = openWhole(ui.host, element); life.own(shown.end); } }),
+            createElement("pre", { class: "orbit gallery-code gallery-code-whole" }, whole)) : createElement(Native, { key: `${page.value} ${language.value}`, mount: (element, life) => { const shown = openGallery(ui.host, element, page.peek().split(","), true); life.own(() => shown.end()); } }))));
   };
 });
 /** The looks without their two modes, which are a word of their own. */

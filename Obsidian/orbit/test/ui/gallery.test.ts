@@ -28,7 +28,7 @@ test("the gallery is one file that opens from the disk, finds by purpose, and dr
     assert.deepEqual(await screen.run(() => [location.hash, document.querySelector(".gallery-name")!.firstChild!.textContent, document.querySelector(".gallery-code")!.textContent!.startsWith("sentence(")]), ["#editable-word", "可改词", true]);
     const drawn = await screen.run(async (ids: string[]) => {
       const { settings, errors } = (window as unknown as Book).orbit, empty: string[] = [];
-      for (const language of ["en", "zh"]) for (const id of ["start", "rules", ...ids]) {
+      for (const language of ["en", "zh"]) for (const id of ["start", "rules", "whole", ...ids]) {
         settings.language.value = language; settings.page.value = id;
         await new Promise(done => requestAnimationFrame(() => setTimeout(done)));
         const stage = document.querySelector(".gallery-stage")!, grounds = [...stage.querySelectorAll(".gallery-ground")];

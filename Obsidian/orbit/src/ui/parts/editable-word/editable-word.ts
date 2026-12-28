@@ -52,10 +52,12 @@ export const EditableWord = component({
 }, ui => {
   const word = createRef<HTMLElement>();
   let told = false;
-  /** Reads what holds now: the options may change while the slip is open. */
+  /** What stands on the slip. It follows what holds now, so nothing can be chosen that was locked, blocked or taken away since it opened. */
   const choices = (close: () => void): Child => {
-    const { change, name } = ui.props.value;
-    return "slip" in change ? change.slip(close) : "options" in change ? createElement(Segmented, { label: name, along: "column", ...change, onPick: close }) : null;
+    const { change, name, locked } = ui.props.value;
+    if (locked) return createElement("p", { ...ui.at("reason"), role: "alert", tabIndex: -1, ref: (reason: HTMLElement | null) => reason?.focus({ preventScroll: true }) }, ui.say(locked));
+    if ("turn" in change) return null;
+    return "slip" in change ? change.slip(close) : createElement(Segmented, { label: name, along: "column", ...change, onPick: close });
   };
   const { busy, open, press, popup } = pressing(ui, () => {
     const { change, name, locked } = ui.props.peek();

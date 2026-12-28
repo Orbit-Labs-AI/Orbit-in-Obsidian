@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { approaches, remains } from "../checks.ts";
+import { approaches, remains, names } from "../checks.ts";
 import type { Bench } from "../gallery/bench.ts";
 import type { Proof } from "../kit/prove.ts";
 import { openIt, view } from "./dialog.ts";
@@ -12,6 +12,28 @@ export const parts: readonly Proof[] = [
     await screen.run(() => orbit.speak("en"));
     await openIt(screen);
     assert.deepEqual((await approaches(screen, ".orbit-dialog-head")).filter(one => one.moved.length || one.covered.length || one.under.length || one.words !== one.name), []);
+  } },
+  { name: "in the head of a real dialog no name covers its title, short or long", async run({ screen }) {
+    const found: unknown[] = [];
+    for (const title of ["Unify measurements in all species pages", "Task"]) for (const width of [1100, 760]) {
+      await screen.size(width, 700);
+      await screen.run((title: string) => {
+        orbit.speak("en");
+        orbit.stand("title", () => null);
+        orbit.openDialog(orbit.grounds.get("title")!, orbit.lives.get("title")!, { key: "test:title", title: [title, title], start: {}, draw: () => null });
+      }, title);
+      await screen.rest(120);
+      for (const index of [0, 1]) {
+        await screen.move(await screen.at(".orbit-dialog-head button", index));
+        await screen.rest(560);
+        const { names: shown, over } = await names(screen, ".orbit-dialog-head");
+        if (over.length || shown.join() !== await screen.run((index: number) => document.querySelectorAll(".orbit-dialog-head .orbit-unfolding-action-words")[index]!.textContent, index)) found.push({ title, width, shown, over });
+      }
+      await screen.move({ x: 1, y: 1 });
+      await screen.run(() => { orbit.clear(); });
+      await screen.rest(300);
+    }
+    assert.deepEqual(found, []);
   } },
   { name: "a broken component leaves its siblings in the same mount usable", async run({ screen }) {
     await screen.run(() => {

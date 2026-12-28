@@ -4,6 +4,9 @@ import { Draft } from "../../src/ui/draft.ts";
 import { fakeClock, fakeKeep } from "./fakes.ts";
 
 const start = { title: "Old", text: "" };
+/** What a field can hold. The empty ones are easily taken for "nothing there". */
+type Value = string | number | boolean | null;
+const EMPTY: readonly Value[] = ["", null, 0, false];
 
 test("typed words are kept without a save, at most one write in 400 ms, and come back", () => {
   const clock = fakeClock(), keep = fakeKeep();
@@ -84,6 +87,47 @@ test("a draft brings back only what was typed; the other fields show what others
   assert.deepEqual([both.values.value.title, both.overtaken.value], ["Mine", ["title"]], "both have changed it: the member has to know");
 });
 
+test("editing a restored field that started empty still needs a choice before overwriting another person's value", async () => {
+  const keep = fakeKeep(), clock = fakeClock();
+  const first = new Draft<{ due: string | null }>("task", { due: null }, keep, clock);
+  first.fields.due.value = "Monday";
+  first.flush();
+  const again = new Draft("task", { due: "Tuesday" }, keep, clock);
+  assert.deepEqual(again.overtaken.value, ["due"]);
+  again.fields.due.value = "Wednesday";
+  const sent: string[] = [];
+  const send = async ({ due }: { due: string }) => { sent.push(due); };
+  assert.deepEqual([await again.save(send), sent], ["overtaken", []]);
+  again.fields.due.insist();
+  assert.deepEqual([await again.save(send), sent], ["stored", ["Wednesday"]]);
+});
+
+test("a field that was, is or becomes empty in any way warns like every other, before and after it was kept", async () => {
+  for (const before of [...EMPTY, "Old"]) for (const theirs of [...EMPTY, "Theirs"]) for (const mine of [...EMPTY, "Mine"]) for (const kept of [false, true]) {
+    if (new Set([before, theirs, mine]).size < 3) continue;
+    const keep = fakeKeep(), clock = fakeClock(), first = new Draft<{ a: Value }>("x", { a: before }, keep, clock);
+    first.fields.a.value = "typed first";
+    if (kept) first.flush();
+    const draft = kept ? new Draft<{ a: Value }>("x", { a: theirs }, keep, clock) : first, sent: Value[] = [], send = async ({ a }: { a: Value }) => { sent.push(a); }, where = JSON.stringify({ before, theirs, mine, kept });
+    draft.follow({ a: theirs });
+    draft.fields.a.value = mine;
+    assert.deepEqual([draft.fields.a.value, draft.overtaken.value, await draft.save(send), sent], [mine, ["a"], "overtaken", []], where);
+    draft.fields.a.insist();
+    assert.deepEqual([await draft.save(send), sent, draft.changed.value], ["stored", [mine], false], where);
+  }
+});
+
+test("a device whose memory throws while saving fails this one save and leaves nothing under way", async () => {
+  const keep = fakeKeep(), draft = new Draft<{ a: string | null }>("x", { a: null }, { read: key => keep.read(key), write: (key, value) => { if (broken) throw new Error("Storage full"); return keep.write(key, value); } }, fakeClock()), sent: unknown[] = [];
+  const send = async (_: unknown, changes: unknown) => { sent.push(changes); };
+  let broken = true;
+  draft.fields.a.value = "words";
+  await assert.rejects(draft.save(send), /Storage full/);
+  assert.deepEqual([draft.busy.value, String(draft.failure.value?.error), draft.changes(), sent], [false, "Error: Storage full", { a: "words" }, []]);
+  broken = false;
+  assert.deepEqual([await draft.save(send), sent, draft.changed.value], ["stored", [{ a: "words" }], false]);
+});
+
 test("while a dialog is open, untouched fields follow what others write and typed ones stay", () => {
   const clock = fakeClock(), keep = fakeKeep(), draft = new Draft("task:1", { title: "Old", owner: "Lin" }, keep, clock);
   draft.fields.title.value = "Mine";
@@ -102,9 +146,9 @@ function chance(seed: number) {
 }
 
 type Field = "a" | "b";
-type Commit = { readonly word: string; readonly mine: boolean };
+type Commit = { readonly word: Value; readonly mine: boolean };
 /** The member's last word in a field: `firm` if it differed from all he knew to be stored, `seen` the last commit he knew when he began. */
-type Act = { word: string; firm: boolean; seen: number };
+type Act = { word: Value; firm: boolean; seen: number };
 const FIELDS: readonly Field[] = ["a", "b"];
 
 /**
@@ -114,16 +158,19 @@ const FIELDS: readonly Field[] = ["a", "b"];
  */
 async function world(seed: number, steps: number) {
   const { below, one, of } = chance(seed), keep = fakeKeep(), trace: string[] = [];
-  const stored: Record<Field, Commit[]> = { a: [{ word: "a0", mine: false }], b: [{ word: "b0", mine: false }] };
+  const first = (field: Field): Value => of(0.5) ? one(EMPTY) : `${field}0`;
+  const stored: Record<Field, Commit[]> = { a: [{ word: first("a"), mine: false }], b: [{ word: first("b"), mine: false }] };
   const known: Record<Field, number> = { a: 0, b: 0 }, acts: Record<Field, Act | null> = { a: null, b: null };
   let heard: Record<Field, number> = { a: 0, b: 0 }, safe = structuredClone(acts), refusals = 0, words = 0;
-  const wentOut = new Map<string, number>();
-  let write: { sent: Partial<Record<Field, string>>; landed: boolean; news: Set<Field>; done(): void; fail(): void; outcome: Promise<string> } | null = null;
+  const wentOut = new Map<Value, number>();
+  /** He was told words that he had sent himself, but twice, or that somebody else had stored as well. What comes next may then look foreign though it is his own. */
+  const unclear: Record<Field, boolean> = { a: false, b: false };
+  let write: { sent: Partial<Record<Field, Value>>; landed: boolean; news: Set<Field>; done(): void; fail(): void; outcome: Promise<string> } | null = null;
   const underWay = (field: Field) => write !== null && field in write.sent;
   const live = of(0.8), last = (field: Field) => stored[field].length - 1, now = () => ({ a: stored.a.at(-1)!.word, b: stored.b.at(-1)!.word });
-  let clock = fakeClock(), draft = new Draft("x", now(), keep, clock);
-  const act = (field: Field, word: string, seen = acts[field]?.seen ?? known[field]) => { acts[field] = { word, seen, firm: word !== stored[field][known[field]]!.word }; };
-  const word = (field: Field) => of(0.5) ? `${field}${++words}` : of(0.5) ? stored[field][known[field]]!.word : one(stored[field]).word;
+  let clock = fakeClock(), draft = new Draft<Record<Field, Value>>("x", now(), keep, clock);
+  const act = (field: Field, word: Value, seen = acts[field]?.seen ?? known[field]) => { acts[field] = { word, seen, firm: word !== stored[field][known[field]]!.word }; };
+  const word = (field: Field): Value => of(0.2) ? one(EMPTY) : of(0.5) ? `${field}${++words}` : of(0.5) ? stored[field][known[field]]!.word : one(stored[field]).word;
 
   const events: Record<string, () => unknown> = {
     type() { const field = one(FIELDS), text = word(field); act(field, text); draft.fields[field].value = text; return `${field}=${text}`; },
@@ -135,6 +182,7 @@ async function world(seed: number, steps: number) {
         known[field] = next[field];
         write?.news.add(field);
         const { word, mine } = stored[field][next[field]]!, doing = acts[field];
+        if (wentOut.has(word) && (!mine || wentOut.get(word)! > 1)) unclear[field] = true;
         if (doing && word === doing.word && (mine || wentOut.has(word))) doing.firm = false;
       }
       heard = next;
@@ -159,7 +207,7 @@ async function world(seed: number, steps: number) {
       const said = await outcome;
       if (!landed) { assert.equal(said, "failed"); return said; }
       for (const field of Object.keys(sent) as Field[]) {
-        if (!news.has(field)) known[field] = stored[field].findLastIndex(commit => commit.mine);
+        if (!news.has(field)) { known[field] = stored[field].findLastIndex(commit => commit.mine); unclear[field] = false; }
         if (acts[field]!.word === sent[field]) acts[field] = null;
       }
       if (said === "stored") assert.deepEqual(FIELDS.filter(field => acts[field]?.firm), [], "stored means that nothing typed waits");
@@ -174,7 +222,7 @@ async function world(seed: number, steps: number) {
       acts.a = safe.a && { ...safe.a }; acts.b = safe.b && { ...safe.b };
       for (const field of FIELDS) { known[field] = heard[field] = last(field); const doing = acts[field]; if (doing?.word === now()[field]) acts[field] = null; }
       clock = fakeClock();
-      draft = new Draft("x", now(), keep, clock);
+      draft = new Draft<Record<Field, Value>>("x", now(), keep, clock);
       return "";
     },
     device() { keep.full = !keep.full && of(0.3); return String(keep.full); },
@@ -202,7 +250,9 @@ async function world(seed: number, steps: number) {
       const twice = truth.mine && ((wentOut.get(doing.word) ?? 0) > 1 || stored[field].filter(({ word }) => word === truth.word).length > 1);
       if (back && ours || twice || !truth.mine && wentOut.has(truth.word)) continue;
       const foreign = !truth.mine && last(field) > Math.max(doing.seen, own) && truth.word !== doing.word && !back;
-      assert.equal(draft.overtaken.peek().includes(field), foreign, `he hears of the words of others, and only of theirs; ${where}`);
+      const warned = draft.overtaken.peek().includes(field);
+      if (warned && unclear[field]) continue;
+      assert.equal(warned, foreign, `he hears of the words of others, and only of theirs; ${where}`);
     }
     if (clock.waiting() || draft.unkept.peek()) continue;
     safe = structuredClone(acts);
@@ -310,6 +360,19 @@ test("what was sent and stored is typed again after more was typed, and nothing 
   await writing.done();
   type("Ada");
   assert.deepEqual(now(), ["Ada", false, false]);
+});
+
+test("words typed after news had come stay when the write before them is refused, even if somebody else stores the same", async () => {
+  const { type, send, news, now } = owner("Lin");
+  type("Ada");
+  const writing = send();
+  news("Bo");
+  type("Lin");
+  news("Lin");
+  await writing.fail();
+  assert.deepEqual(now(), ["Lin", true, false]);
+  news("Cy");
+  assert.deepEqual(now(), ["Lin", true, true]);
 });
 
 test("a choice made while older words of the member are on their way is not undone when these arrive", async () => {
