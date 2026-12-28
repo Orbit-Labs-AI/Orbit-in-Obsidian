@@ -1,12 +1,14 @@
-import { canonical, digest, parents, type AboutPaths, type Act, type ActId, type Change } from "./act.ts";
+import { canonical, digest, parents, type AboutPaths, type Act, type ActId, type Change, type Origin } from "./act.ts";
 import type { Stamp } from "../declare.ts";
 import type { AnyCollection, Open, Rec, Revision } from "./record.ts";
 import type { Fields, Json, Solid, Type } from "./schema.ts";
 import { created, Order, stampOf } from "./seen.ts";
 
 export { created };
-export interface Head { readonly stamp: Stamp; readonly value: unknown; readonly about?: AboutPaths; readonly length?: number; readonly unreadable?: true }
+export interface Head { readonly stamp: Stamp; readonly value: unknown; readonly about?: AboutPaths; readonly length?: number; readonly unreadable?: true; readonly unverified?: true }
+interface Snapshot { origin: Origin; stamp: Stamp; values: Record<string, Head> }
 export interface Row {
+  snapshots?: Snapshot[];
   id: string; made?: Stamp; last: Stamp; tips: Stamp[]; heads: Map<string, Head[]>;
   first?: Map<string, Stamp>; holes?: Set<string>; shown?: Rec<any> | undefined; deleted?: boolean | undefined;
 }
@@ -34,7 +36,6 @@ export class Table {
   readonly dirty = new Set<string>();
   readonly #order: Order;
   readonly #fields: Map<string, Type<any>>;
-  readonly #sources = new Map<string, Table>();
   #ordered: string[] | undefined;
   #last: Stamp | undefined;
   missing: (id: string) => readonly { device: string; since: string }[] = () => NONE;
@@ -48,9 +49,14 @@ export class Table {
 
   name = (id: string) => this.#order.name(id);
   key(row: Rec<any>): string { return row[Object.keys(this.of.key)[0]!] as string; }
-  source(from: string): Table {
-    if (!this.#sources.has(from)) this.#sources.set(from, new Table(this.of, this.#order));
-    return this.#sources.get(from)!;
+  source(id: string, snapshot?: Snapshot): Table {
+    const table = new Table(this.of, this.#order);
+    if (snapshot) {
+      const { stamp, values } = snapshot, entries = Object.entries(values);
+      table.rows.set(id, { id, made: stamp, last: stamp, tips: [stamp], heads: new Map(entries.map(([p, h]) => [p, [h]])),
+        first: new Map(entries.map(([p, h]) => [p, h.stamp])) });
+    }
+    return table;
   }
   get last(): Stamp | undefined {
     if (!this.#last) for (const row of this.rows.values()) this.#last = this.#last ? later(this.#last, row.last) : row.last;
@@ -68,7 +74,6 @@ export class Table {
 
   fold(stamp: Stamp, change: Change, twin = false): void {
     const { id, made, set, old } = change;
-    if (old) this.source(old.from).fold(stamp, { in: change.in, id, ...(made && { made }), set, seen: change.seen, ...(change.over && { over: change.over }), ...(change.for && { for: change.for }) }, twin);
     const chosen = this.#order.stamp(stamp);
     let row = this.rows.get(id);
     if (!row) this.rows.set(id, row = { id, heads: new Map(), tips: [], last: chosen });
@@ -76,6 +81,8 @@ export class Table {
     if (made || twin || !row.made) this.#ordered = undefined;
     this.dirty.add(id);
     row.shown = row.deleted = undefined;
+    const source = old && !twin ? row.snapshots?.find(one => one.origin.from === old.from && change.seen.some(id => this.name(id) === this.name(one.stamp.act))) : undefined;
+    const state: Record<string, Head> | undefined = old && !twin ? Object.assign(Object.create(null), source?.values) : undefined;
     for (const [path, value] of Object.entries(set)) {
       const type = this.#fields.get(first(path));
       if (type?.merges === "each" && value !== null && path.includes("/")) {
@@ -87,9 +94,11 @@ export class Table {
       const heads = (row.heads.get(path) ?? []).filter(h => !removed.includes(this.name(h.stamp.act)) && this.name(h.stamp.act) !== this.name(stamp.act));
       const about = change.for && Object.hasOwn(change.for, path) ? change.for[path] : undefined;
       const keep = type?.apart && typeof value === "string", valid = this.accepts(path, value);
-      heads.push({ stamp: chosen, value: keep && this.of.place !== "device" ? digest(value) : value, ...(keep && { length: value.length }), ...(about && { about }), ...(!valid && { unreadable: true }) });
+      heads.push({ stamp: chosen, value: keep && this.of.place !== "device" ? digest(value) : value, ...(keep && { length: value.length }), ...(about && { about }), ...(about && old && !change.seen.length && { unverified: true }), ...(!valid && { unreadable: true }) });
       row.heads.set(path, heads);
+      if (state) state[path] = heads.at(-1)!;
     }
+    if (old && state) (row.snapshots ??= []).push({ origin: old, stamp: chosen, values: state });
     if (this.#order.skipped.size) for (const parent of parents(change)) if (!this.#order.seen.has(parent)) (row.holes ??= new Set()).add(parent);
     if (!twin && (made || Object.keys(set).some(path => path !== GONE))) {
       const seen = change.seen.map(this.name);
@@ -135,6 +144,7 @@ export class Table {
   }
 
   #since(id: string, head: Head): string[] {
+    if (head.unverified) return Object.keys(head.about!);
     return Object.entries(head.about ?? {}).filter(([key, then]) => !equal(new Set(this.#standing(id, key).map(this.name)),
       new Set(then.map(one => this.name(one === "this" ? head.stamp.act : one))))).map(([key]) => key).sort();
   }
@@ -234,19 +244,19 @@ export class Table {
     const rows = [...ids ?? this.rows.keys()].flatMap(id => {
       const r = this.rows.get(id);
       return r ? [[id, r.made ? index(r.made) : null, index(r.last), r.tips.map(index), [...r.heads].map(([p, hs]) => [p, hs.map(({ stamp, ...h }) => [index(stamp), h])]),
-        r.first && [...r.first].map(([p, s]) => [p, index(s)]), r.holes && [...r.holes]]] : [];
+        r.first && [...r.first].map(([p, s]) => [p, index(s)]), r.holes && [...r.holes], r.snapshots]] : [];
     });
-    return JSON.stringify({ rows, stamps, sources: [...this.#sources].map(([from, table]) => [from, table.toText(ids)]) });
+    return JSON.stringify({ rows, stamps });
   }
   overlay(text: string, delta = false): void {
-    const { stamps, rows, sources } = JSON.parse(text) as { stamps: Stamp[]; rows: [string, number | null, number, number[], [string, [number, Omit<Head, "stamp">][]][], [string, number][] | null, string[] | null][]; sources: [string, string][] };
-    for (const [id, made, last, tips, heads, first, holes] of rows) this.rows.set(id, {
+    const { stamps, rows } = JSON.parse(text) as { stamps: Stamp[]; rows: [string, number | null, number, number[], [string, [number, Omit<Head, "stamp">][]][], [string, number][] | null, string[] | null, Snapshot[] | null][] };
+    for (const [id, made, last, tips, heads, first, holes, snapshots] of rows) this.rows.set(id, {
+      ...(snapshots && { snapshots }),
       id, ...(made !== null && { made: stamps[made]! }), last: stamps[last]!, tips: tips.map(i => stamps[i]!),
       heads: new Map(heads.map(([p, hs]) => [p, hs.map(([i, h]) => ({ ...h, stamp: stamps[i]! }))])),
       ...(first && { first: new Map(first.map(([p, i]) => [p, stamps[i]!])) }), ...(holes && { holes: new Set(holes) }),
     });
     if (delta) for (const [id] of rows) this.dirty.add(id);
-    for (const [from, data] of sources) this.source(from).overlay(data, delta);
     this.#ordered = this.#last = undefined;
   }
   static from(of: AnyCollection, text: string, order?: Order): Table {

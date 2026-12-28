@@ -211,8 +211,29 @@ test("an old source may know the original date and only the last author, neither
   await b.receive(a.files());
   const origin = (await b.act(taken!.act))!.do[0]!.old!;
   const { sum, ...given } = origin;
-  assert.match(sum, /^[a-f0-9]{20}$/);
+  assert.equal(sum, await a.store.hash([source.place, source.by, null, source.made, { title: "first", stage: "draft" }]));
   assert.deepEqual(given, source);
+});
+
+test("a proven old predecessor can replace its own fields but not an unrelated branch, and an unproven deletion hides nothing", async () => {
+  const a = await open(88), b = await open(89);
+  const source = { from: "team/articles", place: "a.md" };
+  const first = await decide(a, tx => tx.takeOver(article, id, { ...source, values: { title: "initial", stage: "draft", point: "old", approved: true } }));
+  assert.equal(a.store.lookUp.get(article, id)?.approved, null);
+  const other = await decide(a, tx => tx.takeOver(article, id, { ...source, values: { title: "another source head", stage: "ready" } }));
+  await b.receive(a.files());
+  const previous = first!.do[0]!.old!.sum;
+  const next = await decide(b, tx => tx.takeOver(article, id, { ...source, previous, values: { title: "next", stage: "draft" } }));
+  const change = next!.do[0]!;
+  assert.deepEqual(change.seen, [first!.act]);
+  assert.deepEqual(change.over?.title, [first!.act]);
+  assert.equal(change.set.point, null);
+  assert.ok(!("previous" in change.old!));
+  assert.deepEqual(b.store.table(article).heads(id, "title").map(h => h.stamp.act).sort(), [next!.act, other!.act].sort());
+  assert.equal(await decide(b, tx => { assert.equal(tx.takeOver(article, id, { ...source, values: null }), "nothing-new"); }), undefined);
+  await decide(b, tx => tx.takeOver(article, id, { ...source, previous: next!.do[0]!.old!.sum, values: null }));
+  assert.equal(b.store.lookUp.fate(article, id), "here");
+  assert.ok(b.store.lookUp.get(article, id)!.$.open.some(q => q.is === "deleted-unseen"));
 });
 
 test("device-only drafts survive restart, evict only older drafts and never reach a shared log", async () => {

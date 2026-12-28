@@ -5,7 +5,7 @@ import { open } from "./adapter.ts";
 test("a parent arriving from an agent is shown with its author and releases the children", async () => {
   const a = await open(1), b = await open(2);
   const first = await a.create("original"), id = first.out.id;
-  const bad = await a.edit(id, { title: "from agent" }, {}, "helper");
+  const bad = await a.edit(id, { title: "from agent" }, { expect: a.task(id)!.$.revision }, "helper");
   const next = await a.edit(id, { status: "doing" });
 
 
