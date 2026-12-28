@@ -11,7 +11,7 @@ import { toast } from "../parts/toast/toast.ts";
 import type { Win } from "../life.ts";
 import type { Language, Words } from "../words.ts";
 import { presses } from "./press.ts";
-import { pair, refusals } from "./refusal.ts";
+import { isUnsaid, pair, refusals } from "./refusal.ts";
 import { giftKey, stage, type Declared, type Seat } from "./stage.ts";
 import { reveal, taken, typeOf, viewOf } from "./view.ts";
 import { goes, intoMenu, linesOf, Ways, type AnyWay, type Offers } from "./ways.ts";
@@ -44,7 +44,7 @@ export class Shell extends Component {
       language: signal(language), leaving: this.#ending.signal,
       clock: { now: () => Date.now(), after: (ms, run) => { const id = window.setTimeout(run, ms); return () => window.clearTimeout(id); } },
       report: (error, at) => {
-        if (!(error instanceof Refusal)) { console.error(error); this.#running?.report("ui", error); }
+        if (isUnsaid(error)) console.error(error);
         if (at) this.#refused(error, at);
       },
     });

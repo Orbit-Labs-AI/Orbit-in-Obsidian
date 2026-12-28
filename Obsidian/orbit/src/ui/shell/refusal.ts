@@ -6,6 +6,7 @@ import { fill, type Words } from "../words.ts";
 import type { Pressed } from "./press.ts";
 
 const words = {
+  unsaid: ["没有完成。请检查输入，以及你在这里能做什么。", "That was not done. Check the input and what you may do here."],
   unexpected: ["这一步没有完成，可以再试一次。原因记在开发者控制台里。", "That did not work. You can try again. The developer console says why."],
   off: ["“{name}”已关闭。", "{name} is switched off."],
   on: ["开启", "Switch on"],
@@ -14,6 +15,10 @@ const words = {
 } satisfies Record<string, Words>;
 /** The person, or the end of what he looked at, has stopped it: that needs no words. */
 const QUIET = new Set(["cancelled", "stopped", "over"]);
+
+/** The kernel gives these words to a refusal that was written for developers, and it wraps every other error in one. */
+const UNSAID = new Refusal("failed", "").says.zh;
+export const isUnsaid = (error: unknown) => !(error instanceof Refusal) || error.says.zh === UNSAID;
 
 export const pair = ({ zh, en }: Name): Words => [zh, en];
 export const reasonOf = (error: unknown) => error instanceof Error ? error.message : String(error);
@@ -30,6 +35,7 @@ export function refusals(orbit: () => Orbit | null, pressed: Pressed) {
         ? { label: words.on, onPress: from => now.me.call(switchModule, { module: of.id, on: true, for: "device" }, { press: pressed(from.event) }) }
         : { label: words.again, onPress: () => now.retry(of.id) } };
     }
+    if (isUnsaid(error)) return error.reason === "failed" ? { text: words.unexpected, tone: "crit" } : { text: words.unsaid, tone: "warn" };
     return { text: pair(error.says), tone: "warn" };
   };
   return (error: unknown, ground: Ground) => {
