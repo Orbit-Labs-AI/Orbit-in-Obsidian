@@ -1,4 +1,5 @@
 import type { ReadonlySignal } from "@preact/signals";
+import { service, type Gesture, type Stay } from "../kernel/index.ts";
 import type { Clock, Keep } from "./draft.ts";
 import type { Ground } from "./component.ts";
 import type { End, Life, Win } from "./life.ts";
@@ -24,3 +25,13 @@ export interface Host {
   /** Ends when the program lets go of us: the owner of what outlives the view that began it. */
   readonly life: Life;
 }
+
+/** What a module gets that opens layers itself, without a view of its own. */
+export interface Screens {
+  readonly host: Host;
+  /** What the person does in such a layer is his own act, as in a view. It ends with the signal. */
+  stay(signal: AbortSignal): Stay;
+  /** His click, for an operation that only a person may start. */
+  pressed(event: unknown): Gesture | undefined;
+}
+export const screens = service<Screens>("ui.host", { zh: "这里没有可以打开弹窗的窗口。", en: "There is no window here in which a dialog could open." });
