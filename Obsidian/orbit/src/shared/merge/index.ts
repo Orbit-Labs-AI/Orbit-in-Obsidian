@@ -45,7 +45,7 @@ const covers = (a: string, b: string) => {
 export const merge = (kind: Kind, input: Versions) => run(kind, input, false)
 export const preview = (kind: Kind, input: Versions) => run(kind, input, true)
 
-function run(kind: Kind, { base, ours, theirs, unrelated, tasks }: Versions, local: boolean): Result {
+function run(kind: Kind, { base, ours, theirs, unrelated, tasks }: Versions, local: boolean, verify = !local): Result {
   const work = { steps: 0, local }
   let origin: Result["origin"] = base === null ? "missing" : unrelated ? "unrelated" : "given"
   const done = (text: string, clashes: Clash[] = []): Result => ({ text, clashes, origin, steps: work.steps })
@@ -75,6 +75,11 @@ function run(kind: Kind, { base, ours, theirs, unrelated, tasks }: Versions, loc
   const bom = style(raw, work, s => s.startsWith("\uFEFF")) ? "\uFEFF" : "", cr = style(raw, work, s => s.includes("\r\n"))
   const show = (s: string) => cr ? s.replaceAll("\n", "\r\n") : s
   const text = bom + show(draft.text)
+  if (verify && !managed && text !== ours && text !== theirs) for (const side of [first, second]) {
+    const replay = run(kind, { base, ours: text, theirs: side }, false, false)
+    work.steps += replay.steps
+    if (replay.text !== text) return hold("unsafe")
+  }
   const at = (n: number) => bom.length + (cr ? show(draft.text.slice(0, n)).length : n)
   return done(text, draft.conflicts.map((c, i, all) => {
     const pos = locate(text, at(c.from), at(c.to), at(all[i - 1]?.to ?? 0), at(all[i + 1]?.from ?? draft.text.length))

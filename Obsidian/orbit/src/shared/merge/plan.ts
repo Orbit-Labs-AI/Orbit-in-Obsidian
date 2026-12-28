@@ -254,9 +254,11 @@ export function plan(v: Region, work: Work, lines: boolean): Part[] {
   if (base.length && a.length && b.length && !(work.local && ambiguous) && !v.some(rows => rows.some(r => r.list))) {
     const same = link(a.map(r => r.text), b.map(r => r.text), work)
     const shared = new Set(same)
-    const covers = (before: number[], after: number[], edits: Row[], matched: (i: number) => boolean) =>
-      base.every((r, i) => before[i]! >= 0 || after[i]! < 0 || !edits.length && !word(r.text) && (before[i - 1]! < 0 || before[i + 1]! < 0))
-      && edits.every(r => matched(r.index))
+    const covers = (before: number[], after: number[], edits: Row[], matched: (i: number) => boolean) => {
+      const lost = base.filter((r, i) => before[i]! < 0 && word(r.text)).length > edits.filter(r => word(r.text)).length
+      return edits.every(r => matched(r.index)) && base.every((r, i) => before[i]! >= 0 || after[i]! < 0 ||
+        lost && !word(r.text) && (before[i - 1]! < 0 || before[i + 1]! < 0))
+    }
     const left = covers(x, y, remaining[0]!, i => same[i]! >= 0)
     const right = covers(y, x, remaining[1]!, i => shared.has(i))
     if (left !== right) {

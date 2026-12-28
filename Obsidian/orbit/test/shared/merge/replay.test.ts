@@ -17,6 +17,17 @@ test("changing a delimiter is an edit, even next to a changed line", () => {
   }
 })
 
+test("an unstable mix of a new line and two rewrites cannot publish a draft that changes on retry", () => {
+  const base = "Note 0 before\n## Module 1 before\n- 子项 2 before\n"
+  const ours = "Note 0 local\n## Module 1 local\n- 子项 2 before\n"
+  const theirs = "Note 0 before\n插入 2 1\n## Module 1 remote\n- 子项 2 before\n"
+  const { text, clashes } = merge("note", { base, ours, theirs })
+  for (const side of [ours, theirs]) assert.equal(merge("note", { base, ours: text, theirs: side }).text, text)
+  for (const phrase of ["Note 0 local", "插入", "Module 1 remote", "Module 1 local"]) {
+    assert.ok([text, ...clashes.flatMap(c => [c.ours, c.theirs])].some(s => s.includes(phrase)))
+  }
+})
+
 for (const kind of ["note", "text", "lines", "json", "canvas"] as const) test(kind + ": replay after edits, insertions, deletions and formatting", t => {
   const seed = 24073
   t.diagnostic("seed " + seed)
@@ -52,6 +63,7 @@ for (const kind of ["note", "text", "lines", "json", "canvas"] as const) test(ki
         return (body + (final ? "\n" : "")).replaceAll("\n", eol)
       }) as [string, string, string]
       const joined = merge(kind, { base, ours, theirs })
+      if (!omit.size) assert.ok(!joined.clashes.some(c => c.reason === "unsafe"), "whole file held on trial " + trial)
       for (const side of [ours, theirs]) {
         const again = merge(kind, { base, ours: joined.text, theirs: side })
         if (again.text !== joined.text) return { trial, base, ours, theirs, joined: joined.text, side, again: again.text }
