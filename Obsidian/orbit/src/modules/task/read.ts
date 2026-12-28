@@ -127,7 +127,7 @@ async function profile(work: Work, input: Request, eye: Eye): Promise<TaskProfil
     },
     project: part ? null : belongs(row, index, eye),
     parents: part ? [] : path.slice(-limits.levels).map(key => ({ key, title: index.rows.get(key)!.title })),
-    facts: part ? null : { ...facts(row, index, work.today), checklist: null },
+    facts: part ? null : facts(row, index, work.today),
     people: part || context.workspace.kind === "solo" || !acceptor ? null : { askedBy: held.askedBy, acceptor, editing: row.editing ?? "team" },
     ...(part ? { step: null, mayNot: {} } : guidance(row, !!waiting.length, may, work)),
     tags: page(input, "tags", () => row.tags.map(row => ({ row, place: JSON.stringify(row) }))),
@@ -147,7 +147,6 @@ async function profile(work: Work, input: Request, eye: Eye): Promise<TaskProfil
     })),
     threads: page(input, "threads", () => threads.flat().map(row => ({ row, place: row.key }))),
     runs: page(input, "runs", () => (runsFor(work, [key], eye).get(key) ?? []).map(row => ({ row, place: row.key }))),
-    history: { rows: [], more: null },
     partial: missing(row) || path.some(key => missing(index.rows.get(key)!)),
   };
   return bounded(result);
@@ -164,7 +163,6 @@ export function reads(work: Work): Reads {
       return { text, revision, clashes: clashes.map(({ mine, theirs }) => ({ mine, theirs })) };
     },
     async listTasks({ in: scope = "open", search, filters, limit = 100, after }, eye) {
-      if (scope === "trash") throw new Refusal("off", { zh: "暂时无法列出回收站中的任务", en: "Listing deleted tasks is unavailable." });
       const index = work.index(eye), today = work.today;
       const tests = Object.entries(filters ?? {}).map(([field, filter]) => {
         if (!isFilter(filter)) throw new Refusal("invalid", { zh: "筛选条件有误", en: "Invalid filter." });
@@ -210,7 +208,7 @@ export function reads(work: Work): Reads {
           parents: path.slice(-limits.levels).map(at => index.rows.get(at)!.title),
         });
       }
-      return { tasks: found, more, checkboxes: [] };
+      return { tasks: found, more };
     },
   };
 }

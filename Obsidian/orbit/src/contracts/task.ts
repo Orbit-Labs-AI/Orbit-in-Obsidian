@@ -1,6 +1,6 @@
 import { projects } from "./project.ts";
 import {
-  collection, command, contract, day, each, either, event, flag, json, key, list, long, maybe, moment, named, number, one, operation, orNull, patch, point, shape, text, whole, writes,
+  collection, command, contract, day, each, either, event, flag, key, list, long, maybe, moment, named, number, one, operation, orNull, patch, point, shape, text, whole, writes,
 } from "../kernel/index.ts";
 import type { By, Eye, FieldOf, Key, Language, Look, Name, Of, Patch, Rec, Revision, Type } from "../kernel/index.ts";
 
@@ -24,7 +24,7 @@ export const priorities = {
 } as const satisfies Record<string, Name>;
 export type Priority = keyof typeof priorities;
 
-export const limits = { title: 300, description: 200_000, words: 20_000, passage: 2_000, members: 100, levels: 8, atOnce: 1_000, trashDays: 30, page: 10, pageBytes: 4_000, firstWords: 4_000, profileBytes: 64_000 } as const;
+export const limits = { title: 300, description: 200_000, words: 20_000, passage: 2_000, members: 100, levels: 8, atOnce: 1_000, page: 10, pageBytes: 4_000, firstWords: 4_000, profileBytes: 64_000 } as const;
 
 const person = text<By["person"]>(80);
 const agent = text<NonNullable<By["agent"]>["id"]>(80);
@@ -141,7 +141,6 @@ export interface TaskFacts {
 
   readonly subtasks: Count | null;
 
-  readonly checklist: Count | null;
 
   readonly waiting: readonly Waiting[];
 
@@ -156,13 +155,6 @@ export interface TaskFacts {
 
   readonly run: RunState | null;
 }
-
-const checkbox = shape({
-  at: text(400), text: text(limits.passage), status: one(["todo", "in-progress", "done", "canceled"]), due: orNull(day()), priority: one(priorities), names: list(person, 100),
-  of: orNull(key("task", { zh: "它算在哪项任务的清单里", en: "The task in whose checklist it counts" })),
-  repeats: flag({ zh: "由 Tasks 插件负责重复，只由它打勾", en: "Repeats through the Tasks plugin, which alone ticks it" }),
-});
-export type Checkbox = Of<typeof checkbox>;
 
 export type TaskRole = "member" | "asked" | "made" | "has" | "accepts" | "editor" | "maintains" | "edits" | "self" | "submitted";
 const open = ["backlog", "todo", "in-progress", "in-review"] as const, all = [...open, "done", "canceled"] as const;
@@ -424,19 +416,12 @@ const page = <T>(row: Type<T>) => shape({ rows: list(row, limits.page), more });
 const line = shape({ key: task, title: text(limits.title), status: one(statuses), due: orNull(day()), ready: flag() });
 export type TaskLine = Of<typeof line>;
 const tie = shape({ key: text(200), title: text(limits.title), state: one(["open", "finished", "canceled"]) });
-const entry = shape({
-  act: text(100), at: moment(), person, agent: maybe(agent), operation: text(100), words: text(500, { zh: "说明或原因，最多 500 字", en: "Report or reason, its first 500 characters" }),
-
-  changes: list(shape({ field: text(40), member: maybe(text(200)), from: json(200), to: json(200) }), 20),
-});
-export const parts = ["tags", "assignees", "subtasks", "waiting", "dependents", "related", "files",
-
-      "threads", "runs", "history"] as const;
+export const parts = ["tags", "assignees", "subtasks", "waiting", "dependents", "related", "files", "threads", "runs"] as const;
 
 export const getTask = operation({
   id: "task.get", feature: "task.profile", does: "read", agent: "may",
   name: { zh: "查看任务", en: "Get a task" },
-  what: { zh: "一次给出任务的一切：字段、归属、关系、笔记、讨论、历史，以及现在能做什么。笔记和讨论只给编号，用各自的操作读取。", en: "Everything about a task in one answer: fields, place, relations, notes, threads, history and what can be done now. Notes and threads come as keys, to be read with their own operations." },
+  what: { zh: "一次给出任务的一切：字段、归属、关系、笔记、讨论，以及现在能做什么。笔记和讨论只给编号，用各自的操作读取。", en: "Everything about a task in one answer: fields, place, relations, notes, threads and what can be done now. Notes and threads come as keys, to be read with their own operations." },
   input: shape({
     task: key("task", { zh: "哪一个任务", en: "Which task" }),
     part: maybe(one(parts, { zh: "只继续这一部分", en: "Go on with this part only" })), after,
@@ -450,12 +435,11 @@ export const getTask = operation({
     })),
     project: orNull(shape({ key: key("project"), name: text(100), note: orNull(file) })),
     parents: list(shape({ key: task, title: text(limits.title) }), limits.levels),
-    facts: orNull(shape({ ready: flag(), next: flag(), overdue: flag(), acceptance: orNull(one(["asked", "accepted", "again"])), checklist: orNull(count) })),
+    facts: orNull(shape({ ready: flag(), next: flag(), overdue: flag(), acceptance: orNull(one(["asked", "accepted", "again"])) })),
     tags: page(text(100)), assignees: page(assignee), subtasks: page(line), waiting: page(waiting), dependents: page(line), related: page(tie),
     files: page(shape({ key: file, name: text(300) })),
 
     threads: page(shape({ key: key("thread"), open: flag() })), runs: page(shape({ key: key("run"), state: one(["working", "waiting", "failed", "ended"]) })),
-    history: page(entry),
     people: orNull(shape({ askedBy: orNull(person), acceptor: person, editing: one(["team", "participants", "asker"]) }, { zh: "个人空间里没有", en: "null in a personal workspace" })),
     step: orNull(one(["start", "submit", "accept", "send-back"], { zh: "现在轮到调用者做的一步", en: "The step that is up to the caller now" })),
     mayNot: named(text(100), 30, text(50), { zh: "当前不可用的操作编号与原因；实际修改时仍会检查", en: "Unavailable operation IDs and reasons now; changes are checked again" }),
@@ -492,7 +476,7 @@ export const listTasks = operation({
   what: { zh: "按文字和任何字段查找任务。", en: "Finds tasks by words and by any field." },
   input: shape({
     search: maybe(text(200, { zh: "标题、标签或说明里的文字", en: "Words in title, tags or description" })),
-    in: maybe(one(["open", "closed", "archive", "trash", "all"], { zh: "不写就是未完成的", en: "Without it: those that are open" })),
+    in: maybe(one(["open", "closed", "archive", "all"], { zh: "不写就是未完成的", en: "Without it: those that are open" })),
     filters: maybe(named<Filter, string>(filter, filterFields.length, one(filterFields), { zh: "每个字段要满足什么", en: "What each field has to be" })),
     limit: maybe(whole(1, 500)), after,
   }),
@@ -501,7 +485,7 @@ export const listTasks = operation({
       key: task, title, status: one(statuses), priority, due: orNull(day()), assignees, project: orNull(shape({ key: key("project"), name: text(100) })), parents: list(text(limits.title), limits.levels),
       ready: flag(), next: flag(), overdue: flag(), acceptance: orNull(one(["asked", "accepted", "again"])), run: orNull(one(["working", "waiting", "failed"])),
     }), 500),
-    checkboxes: list(checkbox, 500), more,
+    more,
   }),
   replaces: ["team/orbit-identity/operation/workspace.query", "personal/orbit-personal/operation/workspace.query"],
   example: { input: { filters: { next: [true] } } },
@@ -561,7 +545,7 @@ export const taskModule = contract({
     "changed-since": { zh: "验收后又改了{fields}", en: "Changed since it was accepted: {fields}" }, "made-task": { zh: "已转为任务", en: "Now a task" },
   },
   skill: {
-    zh: "先用 task.get 看任务全貌，修改时把 revision 作为 expect 交回。自己计划的步骤写成说明里的复选框，不要建成任务；只有需要别人单独负责或等待的部分才用 task.split。做完用 task.submit，由人验收。取消、重新打开、归档、删除、和恢复要先得到同意。",
+    zh: "先用 task.get 看任务全貌，修改时把 revision 作为 expect 交回。自己计划的步骤写成说明里的复选框，不要建成任务；只有需要别人单独负责或等待的部分才用 task.split。做完用 task.submit，由人验收。取消、重新打开、归档、删除和恢复要先得到同意。",
     en: "Read the whole task with task.get and give its revision back as expect when you change it. Write the steps that you plan for yourself as checkboxes in the description, not as tasks; use task.split only for parts that somebody else does or something waits for. When you are finished use task.submit; a person accepts. Canceling, reopening, archiving, deleting and restoring need a yes first.",
   },
 });

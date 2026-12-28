@@ -90,12 +90,11 @@ export default implement(projectModule, context => {
       return { ...fields, revision: $.revision, ...(solo && { lead: null, members: [] }) };
     },
     listProjects({ search, called, in: scope }, eye) {
-      if (scope === "trash") throw new Refusal("off", { zh: "暂时无法列出回收站中的项目", en: "Listing deleted projects is unavailable." });
       const query = fold(search ?? "");
       const rows = [...eye.all(projects)].filter(row => (scope === "all" || row.archived === (scope === "archive")) && fold(row.name).includes(query));
       const found = called === undefined ? rows : matches(rows, called);
       found.sort((a, b) => a.key < b.key ? -1 : a.key > b.key ? 1 : 0);
-      return { projects: found.slice(0, 500).map(({ key, name, note, archived }) => ({ key, name, note, archived })), home: null };
+      return { projects: found.slice(0, 500).map(({ key, name, note, archived }) => ({ key, name, note, archived })) };
     },
   } };
 });
