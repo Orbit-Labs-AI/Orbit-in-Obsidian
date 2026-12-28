@@ -13,6 +13,7 @@ export interface Collection<K extends string = string, N extends string = string
   readonly key?: Readonly<Record<N, Type<K>>>;
   readonly label?: Words;
   readonly place?: "space" | "device";
+  readonly shownAs?: keyof F;
   readonly most?: number;
   readonly countsFor?: Readonly<Partial<Record<keyof F, readonly (keyof F & string)[]>>>;
   readonly furthest?: { readonly [P in keyof F]?: readonly Of<F[P]>[] };
@@ -73,6 +74,7 @@ export interface Health {
 }
 export type Fate = "here" | "deleted" | "on-its-way" | "unknown";
 export interface Look {
+  nameOf(key: string): string;
   get<C extends AnyCollection>(of: C, key: KeyOf<C>): Rec<C> | undefined;
   all<C extends AnyCollection>(of: C): Iterable<Rec<C>>;
   fate<C extends AnyCollection>(of: C, key: KeyOf<C>): Fate;

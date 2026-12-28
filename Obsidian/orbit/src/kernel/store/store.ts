@@ -11,7 +11,7 @@ import type { Work } from "../work.ts";
 export interface Query<T> { readonly where?: (row: T) => boolean; readonly order?: (a: T, b: T) => number; readonly limit?: number }
 export interface Receipt { readonly act: ActId; readonly sum: string; readonly out: unknown; readonly source?: string }
 export type News = (act: Act, past: boolean) => void;
-interface Image { readonly print: string; readonly file: string; readonly since: Act[] }
+interface Image { readonly print: string; readonly file: string; readonly since: Act[]; readonly delta?: string }
 export interface Head {
   readonly v: 1; readonly device: string; readonly began: boolean; readonly seen: string; readonly n: number; readonly mine?: ActId; readonly missing: ActId[];
   readonly files: [name: string, holds: string, length: number][]; readonly unread: [string, string][]; readonly incoming: [Act, boolean][];
@@ -23,7 +23,7 @@ export interface Head {
 
 const HEAD = "kernel/head.json";
 export const IMAGES = "kernel:images";
-const SAVE_ACTS = 200;
+const DELTA_ROWS = 200;
 const SAVE_QUIET = 300_000;
 const source = (act: Act): string => act.n.toString().padStart(16, "0") + ":" + act.device + ":" + (act.writer ?? "");
 const when = (ms: number) => new Date(Math.min(8.64e15, Math.max(0, Number.isFinite(ms) ? ms : 0))).toISOString();
@@ -99,6 +99,7 @@ export class Store {
   readonly device: string;
   readonly log: Log;
   readonly lookUp: Look = {
+    nameOf: key => this.nameOf(key),
     get: (of, id) => this.table(of).get(id) as any,
     all: of => this.table(of).all() as any,
     fate: (of, id) => {
@@ -280,7 +281,7 @@ export class Store {
         this.#touch(change.in, change.id, act);
       }
       const tail = this.#images.get(change.in)?.since;
-      if (tail && tail.at(-1) !== act && (!table || tail.length <= SAVE_ACTS)) tail.push(act);
+      if (!table && tail && tail.at(-1) !== act) tail.push(act);
     }
     this.#seen.add(...splitId(act.act));
     this.#missing.delete(act.act);
@@ -326,6 +327,16 @@ export class Store {
     }, signal);
   }
 
+  nameOf(key: string, sees?: (of: Collection<any>, id: string) => boolean): string {
+    for (const table of this.#tables.values()) {
+      const of = table.of, field = of.shownAs, prefix = Object.values(of.key ?? {})[0]?.prefix;
+      if (typeof field !== "string" || !prefix || !key.startsWith(prefix + ":") || (sees && !sees(of, key))) continue;
+      const label = table.get(key)?.[field];
+      if (typeof label === "string" && label) return label;
+    }
+    return key;
+  }
+
   table(of: Collection<any>): Table {
     const table = this.#tables.get(of.name);
     if (!table) throw new Refusal("failed", `the records "${of.name}" are not open here; name them in "reads"`);
@@ -349,10 +360,13 @@ export class Store {
         return;
       }
       const image = this.#images.get(of.name), empty = new Table(of);
-      const text = image?.print === empty.print ? await this.#host.local.read(image.file).catch(() => undefined) : undefined;
-      let table = empty, acts: Act[] = [], since = image?.since ?? [];
-      if (text !== undefined) table = Table.from(of, text);
-      else {
+      let table: Table | undefined, acts: Act[] = [], since = image?.since ?? [];
+      if (image?.print === empty.print) try {
+        table = Table.from(of, await this.#host.local.read(image.file));
+        if (image.delta) table.overlay(image.delta);
+      } catch (error) { table = undefined; this.#work.report(image.file, error); }
+      if (!table) {
+        table = empty;
         this.#images.set(of.name, { print: "", file: "", since: since = [] });
         for await (const some of this.log.all()) acts.push(...some.filter(act => act.do.some(change => change.in === of.name)));
         acts = acts.filter(act => this.#accepted(act));
@@ -425,8 +439,15 @@ export class Store {
     await this.log.tidy();
     if (this.log.waiting) return;
     const { local } = this.#host, old = [...this.#images.values()].map(image => image.file), fresh = new Map<string, { image: Image; text: string }>();
-    for (const [name, table] of this.#tables) if (table.of.place !== "device" && (!this.#images.get(name)?.file || this.#images.get(name)!.since.length > SAVE_ACTS)) {
-      fresh.set(name, { image: { print: table.print, file: `kernel/${name}.${this.#host.random(8)}.json`, since: [] }, text: table.toText() });
+    for (const [name, table] of this.#tables) {
+      if (table.of.place === "device") continue;
+      const image = this.#images.get(name);
+      if (!image?.file || table.dirty.size > DELTA_ROWS) {
+        fresh.set(name, { image: { print: table.print, file: `kernel/${name}.${this.#host.random(8)}.json`, since: [] }, text: table.toText() });
+        table.dirty.clear();
+      } else if (table.dirty.size || image.since.length) {
+        this.#images.set(name, { ...image, delta: table.toText(table.dirty), since: [] });
+      }
     }
     const images = [...this.#images].filter(([name]) => !fresh.has(name)).concat([...fresh].map(([name, { image }]) => [name, image]));
     const head: Head = {
