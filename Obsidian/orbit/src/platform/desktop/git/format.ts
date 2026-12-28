@@ -59,7 +59,7 @@ export interface Change {
 }
 
 export const diffOptions = [
-  "--no-abbrev", "-z", "--raw", "--submodule=short", "-B", "-C50%", "-l4000", "--no-ext-diff", "--no-textconv", "--no-color",
+  "--no-abbrev", "-z", "--raw", "--submodule=short", "-l4000", "--no-ext-diff", "--no-textconv", "--no-color",
 ];
 
 export function raw(header: string, frames: Frames): Change {

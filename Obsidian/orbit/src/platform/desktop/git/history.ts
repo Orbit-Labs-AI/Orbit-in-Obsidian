@@ -1,5 +1,6 @@
 import { setImmediate } from "node:timers/promises";
 import { GitError, type FailureKind, type GitProcess } from "./process.ts";
+import { diff as compare } from "./objects.ts";
 import { diffOptions, Frames, oid, pathOf, raw, type Change } from "./format.ts";
 
 export interface HistoryOptions {
@@ -107,9 +108,10 @@ async function lineMap(git: GitProcess, head: string, paths: string[], signal?: 
     return prior ? line + delta : "invalid-input";
   };
 }
-async function* commits(git: GitProcess, head: string, { after, offset = 0, signal }: HistoryOptions) {
+
+async function* commits(git: GitProcess, head: string, { after, offset = 0, signal, paths, lines }: HistoryOptions) {
   const args = ["--root", "--pretty=raw", "--topo-order", "--always", "--no-show-signature", "--no-decorate", "--no-notes",
-    "--encoding=UTF-8", "--diff-merges=separate", ...diffOptions,
+    "--encoding=UTF-8", "--diff-merges=separate", ...diffOptions, ...(paths || lines ? ["-M"] : ["-B", "-C50%"]),
     after ? after + ".." + head : head, "--"];
   for (let size = 20480; ; ) {
     let frames: Frames;
@@ -148,6 +150,15 @@ async function* commits(git: GitProcess, head: string, { after, offset = 0, sign
   }
 }
 
+async function refine(git: GitProcess, commit: Commit, wanted: { has(path: string): boolean }, signal?: AbortSignal) {
+  for (const diff of commit.diffs) {
+    if (!diff.parent || !diff.changes.some(edit => wanted.has(edit.path)) || !diff.changes.some(edit => edit.status === "M")
+      || !diff.changes.some(edit => edit.status === "A" || edit.status === "R")) continue;
+    diff.changes = [];
+    for await (const edit of compare(git, diff.parent, commit.oid, signal)) diff.changes.push(edit);
+  }
+}
+
 function replaced(changes: Change[]) {
   const rewritten = new Set(changes.filter(edit => edit.status === "M" && edit.similarity !== undefined).map(edit => edit.path));
   return new Set(changes.filter(edit => edit.status === "C" && (edit.similarity ?? 0) >= 75 && rewritten.has(edit.oldPath)).map(edit => edit.oldPath));
@@ -171,6 +182,7 @@ export async function* history(git: GitProcess, head: string, options: HistoryOp
   for await (const commit of commits(git, head, options)) {
     const names = pending.get(commit.oid);
     if (!names) continue;
+    await refine(git, commit, names, options.signal);
     pending.delete(commit.oid);
     let matched = false;
     for (const diff of commit.diffs) {
@@ -230,12 +242,13 @@ async function* attributed(git: GitProcess, head: string, wanted: ReadonlyMap<st
   if (!start.size && !invalid.length && stopWhenResolved) return;
   const previousLine = await lineMap(git, head, [...start.keys()], signal);
   const pending = new Map([[head, start]]);
-  for await (const commit of commits(git, head, { signal })) {
+  for await (const commit of commits(git, head, { signal, lines: wanted })) {
     const lines = pending.get(commit.oid);
     if (!lines) {
       if (!stopWhenResolved) yield commit;
       continue;
     }
+    await refine(git, commit, lines, signal);
     const credits = invalid.splice(0);
     pending.delete(commit.oid);
     const inherited = new Map<string, Lines>();

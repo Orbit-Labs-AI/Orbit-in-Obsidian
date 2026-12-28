@@ -91,7 +91,7 @@ export async function* tree(git: GitProcess, id: string, signal?: AbortSignal, p
 }
 
 export async function* diff(git: GitProcess, base: string, head: string, signal?: AbortSignal) {
-  const frames = new Frames(await git.read(["diff", ...diffOptions, base, head, "--"], { signal }));
+  const frames = new Frames(await git.read(["diff", ...diffOptions, "-B", "-C50%", base, head, "--"], { signal }));
   for (let field; (field = frames.field());) {
     git.check(signal);
     yield raw(decode(field), frames);
