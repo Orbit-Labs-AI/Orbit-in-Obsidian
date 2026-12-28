@@ -117,6 +117,35 @@ test("every variable of Obsidian that we read exists in Obsidian and in all reco
   assert.deepEqual([...styles().matchAll(/var\((--orbit-[a-z-]+)/g)].map(match => match[1]!).filter(name => !own.has(name) && !inline.has(name)), []);
 });
 
+type Colour = readonly [red: number, green: number, blue: number];
+/** The numbers of `hsl(232, calc(40% / 5), 21%)`: some themes let the browser calculate. */
+function partsOf(text: string): number[] {
+  const inner = text.slice(text.indexOf("(") + 1, text.lastIndexOf(")")).replace(/calc|%|deg/g, "");
+  return inner.split(",").map(part => { if (!/^[\d\s.+*/()-]+$/.test(part)) throw new Error(`a colour that cannot be read: ${text}`); return Number(new Function(`return (${part})`)()); });
+}
+/** As the recorded themes write them: `#rrggbb`, `rgb()`, `hsl()` or a name. */
+function colour(text: string): Colour {
+  if (text === "white" || text === "black") return text === "white" ? [255, 255, 255] : [0, 0, 0];
+  const hex = /^#([0-9a-f]{3,8})$/i.exec(text)?.[1], numbers = hex ? [] : partsOf(text);
+  if (hex) { const full = hex.length < 6 ? [...hex].map(sign => sign + sign).join("") : hex; return [0, 2, 4].map(at => parseInt(full.slice(at, at + 2), 16)) as unknown as Colour; }
+  if (text.startsWith("rgb") && numbers.length >= 3) return numbers.slice(0, 3) as unknown as Colour;
+  if (text.startsWith("hsl") && numbers.length >= 3) { const [hue, full, light] = [numbers[0]!, Math.max(0, numbers[1]! / 100), numbers[2]! / 100], part = (n: number) => { const k = (n + hue / 30) % 12; return 255 * (light - full * Math.min(light, 1 - light) * Math.max(-1, Math.min(k - 3, 9 - k, 1))); }; return [part(0), part(8), part(4)]; }
+  throw new Error(`a colour that cannot be read: ${text}`);
+}
+const mix = (a: Colour, share: number, b: Colour) => a.map((value, at) => value * share + b[at]! * (1 - share)) as unknown as Colour;
+const light = (rgb: Colour) => { const [r, g, b] = rgb.map(value => { const part = value / 255; return part <= 0.04045 ? part / 12.92 : ((part + 0.055) / 1.055) ** 2.4; }) as unknown as Colour; return 0.2126 * r + 0.7152 * g + 0.0722 * b; };
+const contrast = (a: Colour, b: Colour) => { const [high, low] = [light(a), light(b)].sort((x, y) => y - x) as [number, number]; return (high + 0.05) / (low + 0.05); };
+
+test("the text colours that we mix can be read on the ground of every recorded theme", () => {
+  const share = (name: string) => Number(new RegExp(`--orbit-${name}: color-mix\\(in srgb, var\\(--text-[a-z]+\\) (\\d+)%`).exec(styles())![1]) / 100;
+  const themes = JSON.parse(read("test/ui/host/themes.json")) as Record<string, Record<string, string>>, low: string[] = [];
+  for (const [theme, values] of Object.entries(themes)) {
+    const of = (name: string) => colour(values[name]!), ground = of("--background-primary"), ink = of("--text-normal");
+    for (const [name, text] of Object.entries({ soft: mix(ink, share("soft"), ground), danger: mix(of("--text-error"), share("danger"), ink) })) if (contrast(text, ground) < 4.5) low.push(`${theme} ${name} ${contrast(text, ground).toFixed(2)}`);
+  }
+  assert.deepEqual(low, []);
+});
+
 test("the stylesheet keeps its budget in bytes and in rules", () => {
   const css = styles(), rules = rulesOf(css).length, bytes = Buffer.byteLength(css);
   assert.ok(bytes <= 14_000, `${bytes} bytes`);

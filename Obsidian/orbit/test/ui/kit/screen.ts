@@ -6,7 +6,9 @@ const CODES: Record<string, number> = { Enter: 13, Escape: 27, Tab: 9, " ": 32, 
 
 export class Screen {
   readonly send: Send;
-  constructor(send: Send) { this.send = send; }
+  /** Closes the window and gives its memory back. */
+  readonly close: () => Promise<unknown>;
+  constructor(send: Send, close: () => Promise<unknown> = async () => {}) { this.send = send; this.close = close; }
 
   /** Runs a function in the window. It takes and gives plain data. */
   async run<A extends unknown[], R>(work: (...args: A) => R, ...args: A): Promise<Awaited<R>> {

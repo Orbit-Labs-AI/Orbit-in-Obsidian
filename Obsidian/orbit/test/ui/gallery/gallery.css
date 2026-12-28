@@ -7,4 +7,4 @@ body { margin: 0; background: var(--background-primary); }
 .gallery-example { margin: 0 0 24px; }
 .gallery-ground { padding: 8px 8px 8px 160px; }
 .gallery-example[data-part="tree-table"] .gallery-ground, .gallery-example[data-part="text-field"] .gallery-ground { padding: 0; }
-@media (hover: none) { .gallery-ground { padding: 8px 0; } }
+@media (hover: none) { .gallery-ground { padding: 8px 0; } .gallery-bar select { min-height: 44px; font-size: 16px; } }

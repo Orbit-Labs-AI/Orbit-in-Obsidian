@@ -42,8 +42,8 @@ export async function openChrome() {
   });
   const close = () => { chrome.kill("SIGKILL"); rmSync(profile, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 }); };
   process.once("exit", close);
-  const screenOf = async (sessionId: string) => {
-    const screen = new Screen(send(sessionId));
+  const screenOf = async (sessionId: string, targetId: string) => {
+    const screen = new Screen(send(sessionId), () => send()("Target.closeTarget", { targetId }));
     await screen.send("Page.enable");
     await screen.send("Runtime.enable");
     await screen.send("Emulation.setFocusEmulationEnabled", { enabled: true });
@@ -54,7 +54,7 @@ export async function openChrome() {
     async page(url: string): Promise<Screen> {
       const { targetId } = await send()("Target.createTarget", { url: "about:blank" }) as { targetId: string };
       const { sessionId } = await send()("Target.attachToTarget", { targetId, flatten: true }) as { sessionId: string };
-      const screen = await screenOf(sessionId);
+      const screen = await screenOf(sessionId, targetId);
       await screen.send("Page.navigate", { url });
       return screen;
     },
@@ -66,7 +66,7 @@ export async function openChrome() {
       const target = targetInfos.find(info => info.type === "page" && !known.has(info.targetId));
       if (!target) throw new Error("no window was opened");
       const { sessionId } = await send()("Target.attachToTarget", { targetId: target.targetId, flatten: true }) as { sessionId: string };
-      return screenOf(sessionId);
+      return screenOf(sessionId, target.targetId);
     },
   };
 }
