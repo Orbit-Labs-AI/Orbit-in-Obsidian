@@ -1,0 +1,30 @@
+{"old":"discuss/config.comment-policy","to":"config.team-policy","why":"Per-plugin sync.json sharing policies merge into one layered settings policy with scope badges and live apply; duplicate language settings and the standalone history fallback author name go because global language and identity always supply them."}
+{"old":"identity/config.project-account","to":"config.per-person-device"}
+{"old":"identity/config.shared-role","to":"config.team-policy","why":"Per-plugin sync.json sharing policies merge into one layered settings policy with scope badges and live apply; duplicate language settings and the standalone history fallback author name go because global language and identity always supply them."}
+{"old":"kernel/config.safe-settings","to":"config.team-policy","why":"Per-plugin sync.json sharing policies merge into one layered settings policy with scope badges and live apply; duplicate language settings and the standalone history fallback author name go because global language and identity always supply them."}
+{"old":"kernel/config.settings-recovery","to":"config.corrupt-guard"}
+{"old":"kernel/system.update-configuration","to":"config.team-policy","why":"Per-plugin sync.json sharing policies merge into one layered settings policy with scope badges and live apply; duplicate language settings and the standalone history fallback author name go because global language and identity always supply them."}
+{"old":"settings/config.appearance-keep","to":"config.own-appearance"}
+{"old":"settings/config.board-project-root","to":"config.project-root","why":"Replaced by project records; design of project says \"Settings: none\"."}
+{"old":"settings/config.corrupt-settings-guard","to":"config.corrupt-guard"}
+{"old":"settings/config.identity-member-folders","to":"config.member-folders","why":"Duplicate memberRoot settings in Identity and Split View merge into one workspace folder setting."}
+{"old":"settings/config.identity-settings-tab","to":"config.unified-settings","why":"Separate per-plugin settings tabs merge into one Orbit Settings page organized by module and level."}
+{"old":"settings/config.personal-settings-tab","to":"config.unified-settings","why":"Separate per-plugin settings tabs merge into one Orbit Settings page organized by module and level."}
+{"old":"settings/config.setting-flip-guard","to":"config.loop-stop"}
+{"old":"settings/config.split-view-settings","to":"config.unified-settings","why":"Separate per-plugin settings tabs merge into one Orbit Settings page organized by module and level."}
+{"old":"settings/config.team-plugin-sharing","to":"config.team-policy","why":"Per-plugin sync.json sharing policies merge into one layered settings policy with scope badges and live apply; duplicate language settings and the standalone history fallback author name go because global language and identity always supply them."}
+{"old":"split/config.split-settings-tab","to":"config.unified-settings","why":"Separate per-plugin settings tabs merge into one Orbit Settings page organized by module and level."}
+{"old":"split/config.split-team-sync","to":"config.team-policy","why":"Per-plugin sync.json sharing policies merge into one layered settings policy with scope badges and live apply; duplicate language settings and the standalone history fallback author name go because global language and identity always supply them."}
+{"old":"store/config.device-sync-choice","to":"config.device-sync-choice"}
+{"old":"store/config.per-member","to":"config.per-person-device"}
+{"old":"store/config.settings-file","to":"config.corrupt-guard"}
+{"old":"store/config.team-values","to":"config.team-policy","why":"Per-plugin sync.json sharing policies merge into one layered settings policy with scope badges and live apply; duplicate language settings and the standalone history fallback author name go because global language and identity always supply them."}
+{"old":"sync/config.apply-now","to":"config.team-policy","why":"Per-plugin sync.json sharing policies merge into one layered settings policy with scope badges and live apply; duplicate language settings and the standalone history fallback author name go because global language and identity always supply them."}
+{"old":"sync/config.loop-stop","to":"config.loop-stop"}
+{"old":"sync/config.maintainers-join","to":"config.maintainers-join"}
+{"old":"sync/config.no-secrets","to":"config.no-secrets"}
+{"old":"sync/config.own-appearance","to":"config.own-appearance"}
+{"old":"sync/config.share-now","to":"config.team-policy","why":"Per-plugin sync.json sharing policies merge into one layered settings policy with scope badges and live apply; duplicate language settings and the standalone history fallback author name go because global language and identity always supply them."}
+{"old":"sync/config.team-plugin-settings","to":"config.team-policy","why":"Per-plugin sync.json sharing policies merge into one layered settings policy with scope badges and live apply; duplicate language settings and the standalone history fallback author name go because global language and identity always supply them."}
+{"old":"sync/sync.obsidian-settings","to":"config.obsidian-shared"}
+{"old":"work/config.project-root","to":"config.project-root","why":"Replaced by project records; design of project says \"Settings: none\"."}

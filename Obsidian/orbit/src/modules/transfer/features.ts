@@ -1,3 +1,5 @@
+import type { Feature } from "../../shared/registry.ts";
+
 export const features = [
   {"id":"transfer.announce-build","zh":"记录本机运行版本","en":"Record each device's Orbit build","what":"Record each device's persistent ID, running Orbit build and supported format version whenever a device first connects or upgrades.","solo":"changed: record my own devices locally without publishing a team login","level":"advanced"},
   {"id":"transfer.decision-format-readiness","zh":"检查决策格式升级条件","en":"Check readiness for decision format 2","what":"Verify that every member has at least one compatible device before upgrading a team space to decision format 2.","solo":"hidden","level":"advanced"},
@@ -6,9 +8,9 @@ export const features = [
   {"id":"transfer.import-task-list","zh":"导入旧版任务清单","en":"Import legacy Markdown task lists","what":"Move tasks from older Markdown task lists into the unified task store on startup or on demand, with a rehearsal preview first.","level":"advanced"},
   {"id":"transfer.keep-both-tasks","zh":"旧版重复转换冲突时保留两个任务","en":"Keep both tasks after an old ID collision","what":"Let the owner of a set-aside legacy task note assign a fresh ID to a duplicate converted task and update its links without rewriting the other task.","solo":"changed: offer recovery only for imported legacy records","level":"advanced"},
   {"id":"transfer.legacy-personal-preflight","zh":"升级前识别不兼容的极早期仓库","en":"Stop before touching an unsupported 0.0.1 vault","what":"Detect an unsupported 0.0.1 installation or conflicting legacy plugin ID during preflight and refuse unsafe conversion.","level":"advanced"},
-  {"id":"transfer.legacy-task-fields","zh":"读取旧任务笔记的作者与权限字段","en":"Preserve people and permissions in legacy task notes","what":"Read and validate owner, editor, assignee, permission and discussion metadata when importing or projecting legacy task notes."},
+  {"id":"transfer.legacy-task-fields","zh":"读取旧任务笔记的作者与权限字段","en":"Preserve people and permissions in legacy task notes","what":"Read and validate owner, editor, assignee, permission and discussion metadata when importing or projecting legacy task notes.","solo":"changed: omit team permission fields and keep personal task fields"},
   {"id":"transfer.personal-device-id","zh":"承接原有单人设备编号","en":"Carry over personal device identifiers","what":"Carry over a personal vault's existing device ID and per-device file mapping into the unified device registry without creating a team account.","level":"advanced"},
   {"id":"transfer.plugin-takeover","zh":"一次性接管旧版多插件","en":"Take over legacy Orbit plugins in one step","what":"Detect earlier Team or Personal plugins, disable them and carry over their settings, hotkeys, device keys and records without loss.","level":"advanced"},
   {"id":"transfer.quarantine-unreadable-note","zh":"隔离损坏的旧任务笔记并指出位置","en":"Quarantine unreadable legacy task notes","what":"Quarantine a damaged legacy task note with its line and reason while keeping its last known tasks and leaving all other notes working."},
   {"id":"transfer.quarterly-task-archive","zh":"读取按季度归档的旧已完成任务笔记","en":"Read legacy quarterly archived task notes","what":"Continue reading tasks archived in quarterly Markdown notes and restore them when reopened without breaking existing links.","level":"advanced"},
-] as const;
+] as const satisfies readonly Feature<"transfer">[];

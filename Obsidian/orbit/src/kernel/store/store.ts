@@ -9,7 +9,7 @@ import { Table } from "./table.ts";
 import type { Work } from "../work.ts";
 
 export interface Query<T> { readonly where?: (row: T) => boolean; readonly order?: (a: T, b: T) => number; readonly limit?: number }
-export type News = (act: Act, past: boolean) => void;
+export type News = (act: Act, past: boolean, local?: boolean) => void;
 type Write = Omit<Act, "v" | "act" | "device" | "n" | "at" | "after">;
 interface Image { readonly print: string; readonly file: string; readonly since: string[]; readonly delta?: string }
 type File = [name: string, holds: string | null, length: number, joined?: number];
@@ -43,7 +43,7 @@ class Live {
   #reset = false;
   constructor(query: Query<any>, show: (rows: readonly any[], act: Act | undefined, change: Difference<string>) => void) { this.#query = query; this.#show = show; }
 
-  attach(table: Table | undefined): void { this.#table = table; if (table) this.#key = row => table.key(row); this.#reset = true; }
+  attach(table: Table | undefined, act?: Act): void { this.#table = table; if (table) this.#key = row => table.key(row); if (act) this.#cause = act; this.#reset = true; }
   touch(id: string, act: Act): void { this.#dirty.add(id); this.#cause = act; }
   #key = (row: Rec<any>): string => row.id as string;
   #order = (a: Rec<any>, b: Rec<any>): number => this.#key(a) === this.#key(b) ? 0 : this.#query.order?.(a, b) || created(a.$.made, b.$.made) || (this.#key(a) < this.#key(b) ? -1 : 1);
@@ -276,6 +276,7 @@ export class Store {
     const write = local ? this.#draft({ ...draft, act: this.#host.random(12) + ".1" }, local.in, signal) : this.log.append(draft, signal);
     const saved = write.then(act => {
       if (!local) { this.#receive(act, false); this.#tell(); }
+      else try { this.#news(act, false, true); } catch (error) { this.#work.report(act.op, error); }
       return act;
     }).finally(() => { for (const c of what.do) this.#reserved.delete(c.in + "/" + c.id); });
     for (const c of what.do) this.#reserved.set(c.in + "/" + c.id, saved);
@@ -289,7 +290,7 @@ export class Store {
       if (of.most && next.rows.size > of.most) for (const row of [...next.all()].slice(0, -of.most)) next.rows.delete(next.key(row));
       await writeWhole(this.#host.local, "kernel/device." + name, next.toText());
       this.#tables.set(name, next);
-      this.#attach(name, next);
+      this.#attach(name, next, act);
     }, signal);
     return act;
   }
@@ -453,8 +454,8 @@ export class Store {
 
   get watched(): number { return [...this.#lives.values()].reduce((sum, lives) => sum + lives.size, 0); }
 
-  #attach(name: string, table: Table | undefined): void {
-    for (const live of this.#lives.get(name) ?? []) { live.attach(table); this.#show(name, live); }
+  #attach(name: string, table: Table | undefined, act?: Act): void {
+    for (const live of this.#lives.get(name) ?? []) { live.attach(table, act); this.#show(name, live); }
   }
   refresh(): void { for (const name of this.#lives.keys()) this.#attach(name, this.#tables.get(name)); }
   #touch(name: string, id: string, act: Act): void {

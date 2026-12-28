@@ -2,12 +2,12 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import { createTask, getDescription, splitTask, tasks } from "../../../src/contracts/task.ts";
 import { Device, World } from "../../kit/world/world.ts";
-import { module, project } from "./fixture.ts";
+import { taskModules } from "./fixture.ts";
 
 for (const cut of ["power", "killed"] as const) test(`a split never loses a step or makes half a branch after ${cut}`, async t => {
   const step = "- [ ] Print", description = `# Next\n${step}`;
   for (let at = 0; at < 50; at++) {
-    const world = new World(at + 1), device = new Device(world, [project, module]);
+    const world = new World(at + 1), device = new Device(world, [...taskModules]);
     const orbit = await device.open();
     const { out } = await world.finish(orbit.me.call(createTask, { title: "Guide", description }));
     const task = out.tasks[0]!;
