@@ -17,8 +17,16 @@ export interface NetResponse {
   readonly body: Uint8Array;
 }
 
+export interface NetAnswer {
+  readonly status: number;
+  readonly headers: Readonly<Record<string, string>>;
+  readonly out: AsyncIterable<Uint8Array>;
+}
+
 export interface Net {
   fetch(request: NetRequest, signal: AbortSignal): Promise<NetResponse>;
+  open(request: NetRequest, signal: AbortSignal): Promise<NetAnswer>;
+  readonly streams: boolean;
   readonly online: boolean;
 }
 
