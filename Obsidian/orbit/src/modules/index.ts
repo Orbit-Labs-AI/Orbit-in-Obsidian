@@ -1,3 +1,4 @@
+import { agentModule } from "../contracts/agent.ts";
 import { authModule } from "../contracts/auth.ts";
 import { boardModule } from "../contracts/board.ts";
 import { commentModule } from "../contracts/comment.ts";
@@ -15,6 +16,7 @@ import { taskModule } from "../contracts/task.ts";
 import type { Module } from "../kernel/index.ts";
 
 export const modules: readonly Module[] = [
+  { of: agentModule, load: () => import("./agent/index.ts") },
   { of: authModule, load: () => import("./auth/index.ts") },
   { of: boardModule, load: () => import("./board/index.ts") },
   { of: commentModule, load: () => import("./comment/wire.ts") },
