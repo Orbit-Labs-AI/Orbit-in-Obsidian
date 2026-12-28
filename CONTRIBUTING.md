@@ -87,6 +87,8 @@ Chinese text that is a regression fixture or matching data is intentional; prese
 
 The Personal edition describes itself in its [README](Obsidian/orbit-personal/README.md), its [design](Obsidian/orbit-personal/docs/design.md) and its [development guide](Obsidian/orbit-personal/docs/development.md).
 
+When adding or changing a feature in `Obsidian/orbit/`, update its row in `Obsidian/orbit/src/modules/<module>/features.ts`, its contract in `Obsidian/orbit/src/contracts/<module>.ts`, and its test tags, then run `npm run check:registry` at the repository root.
+
 ## Design and iteration guidelines
 
 ### Design

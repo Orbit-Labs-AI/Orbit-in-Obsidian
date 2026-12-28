@@ -87,6 +87,8 @@ npm test
 
 个人效率版的说明在它自己的 [README](Obsidian/orbit-personal/README.zh-CN.md)、[设计](Obsidian/orbit-personal/docs/design.md)（英文）和[开发指南](Obsidian/orbit-personal/docs/development.md)（英文）里。
 
+在 `Obsidian/orbit/` 中新增或修改功能时，更新 `Obsidian/orbit/src/modules/<module>/features.ts` 中的功能行、`Obsidian/orbit/src/contracts/<module>.ts` 中的契约以及测试标签，然后在仓库根目录运行 `npm run check:registry`。
+
 ## 设计与迭代准则
 
 ### 设计
