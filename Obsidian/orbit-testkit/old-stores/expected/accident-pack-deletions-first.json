@@ -18,7 +18,9 @@
     {
       "path": "",
       "kind": "held-record",
-      "reason": "Missing or ambiguous record creation."
+      "reason": "Missing or ambiguous record creation.",
+      "entity": "decision",
+      "entityId": "90000000-0000-4000-8000-000000000002"
     },
     {
       "path": "Collaboration/log/packs/events",
@@ -197,6 +199,7 @@
             "choices": [
               "keep"
             ],
+            "otherText": "",
             "withdrawn": false,
             "when": "2026-09-02T09:00:00.000Z"
           }

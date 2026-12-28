@@ -134,6 +134,41 @@ describe("old-stores blocker fidelity checks (blockers 1-8 and aged/overlay cove
       ["damage-message-record", b => {
         b.files.set(targetMsg.oldFile, Buffer.from("{damaged-json", "utf8"));
       }],
+      ["vote-other-text", b => {
+        const otherVote = targetDec.votes.find(v => v.choices.includes("other"));
+        assert.ok(otherVote && otherVote.otherText, "open decision must include an other vote with text");
+        const obj = JSON.parse(b.files.get(otherVote.oldFile).toString("utf8"));
+        obj.patch.otherText = "替换为另一条自由填写意见";
+        b.files.set(otherVote.oldFile, Buffer.from(`${JSON.stringify(obj, null, 2)}\n`, "utf8"));
+      }],
+      ["history-before-after", b => {
+        const activeHist = c.history.find(h => !h.packed);
+        assert.ok(activeHist && activeHist.after.length > 0, "active history entry must expose after");
+        const obj = JSON.parse(b.files.get(activeHist.oldFile).toString("utf8"));
+        obj.before[0].priority = "low";
+        obj.after[0].priority = "medium";
+        b.files.set(activeHist.oldFile, Buffer.from(`${JSON.stringify(obj, null, 2)}\n`, "utf8"));
+      }],
+      ["inbox-read-flag", b => {
+        const obj = JSON.parse(b.files.get(deliveryFile).toString("utf8"));
+        obj.actors.linwei.inbox[0].read = true;
+        b.files.set(deliveryFile, Buffer.from(`${JSON.stringify(obj, null, 2)}\n`, "utf8"));
+      }],
+      ["conflict-base-and-line", b => {
+        const cf = c.conflicts[0];
+        assert.ok(cf && cf.base && cf.line > 0, "open conflict must expose base and line");
+        const obj = JSON.parse(b.files.get(cf.oldFile).toString("utf8"));
+        obj.base = "已篡改的基线文本";
+        obj.line = 1;
+        b.files.set(cf.oldFile, Buffer.from(`${JSON.stringify(obj, null, 2)}\n`, "utf8"));
+      }],
+      ["release-summary", b => {
+        const rel = c.releases[0];
+        assert.ok(rel && rel.summary, "release must expose summary");
+        const obj = JSON.parse(b.files.get(rel.oldFile).toString("utf8"));
+        obj.summary = "Changed release summary.";
+        b.files.set(rel.oldFile, Buffer.from(`${JSON.stringify(obj, null, 2)}\n`, "utf8"));
+      }],
     ];
 
     for (const [label, mutate] of mutations) {
@@ -630,6 +665,37 @@ describe("old-stores blocker fidelity checks (blockers 1-8 and aged/overlay cove
         err => err instanceof Error,
         `Personal reader must reject ${label}`,
       );
+    }
+
+    const p12Exp = readExpected("personal-0.0.12");
+    const padTask = p12Exp.collections.tasks.find(x => x.oldId === "80000000-0000-4000-8000-000000000004");
+    assert.equal(padTask?.project, "个人知识库");
+    assert.equal(padTask?.cycle, "2026-W38");
+    assert.deepEqual(padTask?.related, ["80000000-0000-4000-8000-000000000002"]);
+    assert.equal(padTask?.rank, 4096);
+    for (const [field, nextVal] of [
+      ["project", "乙项目"],
+      ["cycle", "2026-W39"],
+      ["related", ["80000000-0000-4000-8000-000000000001"]],
+      ["rank", 8192],
+    ]) {
+      const b = cloneBundle(base12);
+      const raw = b.files.get(padTask.oldFile).toString("utf8");
+      const edited = raw.trim().split("\n").map(line => {
+        const obj = JSON.parse(line);
+        if (obj.values && obj.id === padTask.oldId) obj.values[field] = nextVal;
+        return JSON.stringify(obj);
+      }).join("\n") + "\n";
+      b.files.set(padTask.oldFile, Buffer.from(edited, "utf8"));
+      const proj = await readPersonalStore({
+        obsidianRoot: root12,
+        bundle: b,
+        now: NOW,
+        description: p12Exp.description,
+        peopleMustStillSee: p12Exp.peopleMustStillSee,
+        knownReaderDefects: p12Exp.knownReaderDefects,
+      });
+      assert.notDeepEqual(proj, p12Exp, `Personal task mutation ${field} must change expected projection`);
     }
   });
 });

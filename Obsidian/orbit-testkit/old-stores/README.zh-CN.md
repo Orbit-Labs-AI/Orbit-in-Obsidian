@@ -23,12 +23,12 @@ updated: 2026-12-29
 `collections` 内的每条记录都带有 `oldId`（旧版标识）和 `oldFile`（存放该记录的库内相对路径）以及可读字段：
 
 - 成员与设备（`people`、`devices`）：严格从库内已存储文件推导（`members.json`、日志中的 `member` 事件、成员目录文件、设备文件、`sync.json` 维护者列表、名册 Markdown，以及评论/通知中实际出现的 `observedAgents`）；绝不凭空编造未落盘的代理标识。
-- 任务（`tasks`）：`origin`、`title`、`state`（`open`、`in-progress`、`in-review`、`done`、`cancelled`）、`priority`、`due`、`parent`、`blockedBy`、`related`、`relatedPages`、`archived`、`when`、`updatedAt`、`text`。团队版任务额外包含 `who`、`assignees`、`permission`、`editors` 与 `relatedDecisions`；个人版任务不含任何成员字段，带有 `labels`，并且对 `note-checkbox` 与 `document-task` 显式输出 `timestampsRecorded: false` 与空 `when`/`updatedAt`，确保换一天扫描不会改变持久化事实。
+- 任务（`tasks`）：`origin`、`title`、`state`（`open`、`in-progress`、`in-review`、`done`、`cancelled`）、`priority`、`due`、`parent`、`blockedBy`、`related`、`relatedPages`、`archived`、`when`、`updatedAt`、`text`。团队版任务额外包含 `who`、`assignees`、`permission`、`editors` 与 `relatedDecisions`；个人版任务不含任何成员字段，带有 `labels`、`project`、`cycle`、`related` 与 `rank`，并且对 `note-checkbox` 与 `document-task` 显式输出 `timestampsRecorded: false` 与空 `when`/`updatedAt`，确保换一天扫描不会改变持久化事实。
 - 评论（`comments`）：`page`、`quote`、`anchorMoved`、`anchorStatus`、`state`、`agent`、`when`、`text` 以及 `answers`（每条回复含 `oldId`、`oldFile`、`when`、`text` 及可选的 `who` / `agent`）。团队版评论额外包含 `packed`、`who`、`adminBy`、`hintFiles`、`reactions` 与 `fieldConflicts`（仅在并发写入同一字段产生冲突时出现）。
-- 决策（`decisions`，团队版）与选择（`choices`，个人版）：团队版决策包含 `title`、`text`、`state`（`draft`、`open`、`ended`、`concluded`、`archived`）、`phase`、`waiting`、`counting`、`resolution`（`resolved`，或在缺少必需分片包时为 `open` 并附 `missing`）、`mode`、`allowOther`、`eligible`、`quorum`、`permission`、`editors`、`priority`、`taskId`、`links`、`options`、`who`、`outcome`、`decidedBy`、`tiebreak`、`closesAt`、`votes`、`answers`、`referenceNote`、`packed`、`when` 及可选 `fieldConflicts`；个人版选择包含 `title`、`text`、`state`、`options`、`chosenOption`、`rationale`、`priority`、`revisitAt`、`when`、`updatedAt` 与 `links`。
+- 决策（`decisions`，团队版）与选择（`choices`，个人版）：团队版决策包含 `title`、`text`、`state`（`draft`、`open`、`ended`、`concluded`、`archived`）、`phase`、`waiting`、`counting`、`resolution`（`resolved`，或在缺少必需分片包时为 `open` 并附 `missing`）、`mode`、`allowOther`、`eligible`、`quorum`、`permission`、`editors`、`priority`、`taskId`、`links`、`options`、`who`、`outcome`、`decidedBy`、`tiebreak`、`closesAt`、`votes`（含 `choices`、`otherText`、`withdrawn`、`who`、`when`）、`answers`、`referenceNote`、`packed`、`when` 及可选 `fieldConflicts`；个人版选择包含 `title`、`text`、`state`、`options`、`chosenOption`、`rationale`、`priority`、`revisitAt`、`when`、`updatedAt` 与 `links`。
 - 通知消息（`messages`，团队版）：`title`、`text`、`who`、`agent`、`to`、`recipientsStatus`（`resolved`，或在地址文件缺失时为 `open` 并附 `missing`、`notify: false`、`wake: false`）、`state`、`readBy`、`unreadBy`、`when`、`expires`、`addressFile`、`pages`、`tasks` 与 `decisions`。已读与未读接收人由对应标签版本的 `Notices` 与 `Lists` 读取器结合 `accountState` 标记计算得出。
 - 页面与生命周期（`pages`、`lifecycleOps`、`lifecycleActions`、`purged`、`attachments`）：被移动的文档保留为一条存活记录并附有序 `previousPaths` 与 `moves` 别名（绝不把旧路径伪造为删除），已归档页面暴露 `state: "archived"` 与 `archivedFrom`，旧版前置属性记录在 `legacyProperties` 中，另含生命周期操作与动作日志、彻底删除凭据及附件清单。
-- 共享日志、配置与设备状态（`history`、`publications`、`releases`、`views`、`accountState`、`whiteboards`、`canvases`、`conflicts`、`explorer`、`diagnostics`、`reports`、`teamConfig` / `personalConfig`，以及包含 `pluginSettings`、`delivery`、`historyBaseline`、`syncDeviceFiles`、`syncState`、`recoveryState`、`rebuildableCaches`、`localStorage`、`secretRefs` 的 `deviceState`）。
+- 共享日志、配置与设备状态（含 `before` 与 `after` 的 `history`、`publications`、含 `summary` 的 `releases`、`views`、`accountState`、`whiteboards`、`canvases`、含 `base` 与 `line` 的 `conflicts`、`explorer`、`diagnostics`、`reports`、`teamConfig` / `personalConfig`，以及包含经对应版本读取器校验 `validated` 的 `pluginSettings`、含完整 `inbox` 行的 `delivery`、`historyBaseline`、`syncDeviceFiles`、`syncState`、`recoveryState`、`rebuildableCaches`、`localStorage`、`secretRefs` 的 `deviceState`）。
 
 ## 如何比对某一类记录
 
@@ -181,3 +181,9 @@ node Obsidian/orbit-testkit/old-stores/generate.mjs --check
 - core-07（`dev23-pack-deletions-first-hides-incomplete-close`）：结案事件在分片包到达前被删除时，`Journal` 仅将决策显示为 `ended` / `waiting: "owner"` 且无不完整历史标记。
 - core-08（`dev23-cloud-conflict-copy-duplicates-note-tasks`）：`scanMarkdown` 会扫描 Obsidian Sync 的冲突副本 Markdown 文件并重复生成其中的任务。
 - core-09（`dev23-obsidian-nfc-collapses-nfd-sibling-note`）：NFC 路径规范化将 NFD 兄弟笔记折叠到 NFC 笔记上并隐藏其任务。
+
+## 样本未证明的边界
+
+- **缺失地址文件与代理发给人类成员的普通通知无法仅凭磁盘区分：** 在 `dev.23` 中，当发送者为单一主体且接收人全为人类时，`needsAddresses` 为 `false`，`orbit-notify` 同样不会写出配套地址文件。磁盘形态上 `accident-notice-missing-address` 与该情形一致，因此新读取器只有将这类缺少地址文件的旧通知一律保持未决，直到收件方得以确认，才能满足预期。
+- **手动放入 `--keep-tags` 解包目录内的外部文件：** 通过 `--keep-tags` 保留的 `--tags-dir` 由生成器归属并标记；若有人在其中的某个版本解包目录内手动放入额外文件，下次重新解包到该目录时会将其一并清理。
+- **Windows 原生宿主文件系统行为：** Windows 下不区分大小写的路径冲突预检通过 `createMemoryDisk(..., { platform: "win32", ignoresCase: true })` 验证，未在 Windows 真机上执行。

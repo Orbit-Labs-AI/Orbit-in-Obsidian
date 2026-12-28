@@ -29,7 +29,11 @@
         "due": "",
         "parent": null,
         "blockedBy": [],
+        "related": [],
         "labels": [],
+        "project": "",
+        "cycle": "",
+        "rank": 0,
         "relatedPages": [
           "Docs/学习计划.md"
         ],
@@ -49,7 +53,11 @@
         "due": "",
         "parent": null,
         "blockedBy": [],
+        "related": [],
         "labels": [],
+        "project": "",
+        "cycle": "",
+        "rank": 0,
         "relatedPages": [
           "Docs/学习计划.md"
         ],
@@ -69,7 +77,11 @@
         "due": "2026-09-28",
         "parent": null,
         "blockedBy": [],
+        "related": [],
         "labels": [],
+        "project": "",
+        "cycle": "",
+        "rank": 0,
         "relatedPages": [
           "Docs/独立任务页.md"
         ],
@@ -89,11 +101,15 @@
         "due": "2026-09-25",
         "parent": null,
         "blockedBy": [],
+        "related": [],
         "labels": [
           "migration",
           "personal",
           "verified"
         ],
+        "project": "",
+        "cycle": "",
+        "rank": 0,
         "relatedPages": [
           "Docs/学习计划.md",
           "Docs/长文档规格.md"
@@ -116,7 +132,11 @@
         "blockedBy": [
           "80000000-0000-4000-8000-000000000003"
         ],
+        "related": [],
         "labels": [],
+        "project": "",
+        "cycle": "",
+        "rank": 0,
         "relatedPages": [
           "Docs/学习计划.md"
         ],
@@ -136,7 +156,11 @@
         "due": "",
         "parent": null,
         "blockedBy": [],
+        "related": [],
         "labels": [],
+        "project": "",
+        "cycle": "",
+        "rank": 0,
         "relatedPages": [
           "Docs/学习计划.md"
         ],
@@ -156,7 +180,11 @@
         "due": "",
         "parent": null,
         "blockedBy": [],
+        "related": [],
         "labels": [],
+        "project": "",
+        "cycle": "",
+        "rank": 0,
         "relatedPages": [
           "Archive/2026-09/待归档笔记.md"
         ],
@@ -176,9 +204,13 @@
         "due": "",
         "parent": null,
         "blockedBy": [],
+        "related": [],
         "labels": [
           "cancelled"
         ],
+        "project": "",
+        "cycle": "",
+        "rank": 0,
         "relatedPages": [
           "Docs/学习计划.md"
         ],
@@ -198,9 +230,15 @@
         "due": "2026-09-29",
         "parent": null,
         "blockedBy": [],
+        "related": [
+          "80000000-0000-4000-8000-000000000002"
+        ],
         "labels": [
           "pad"
         ],
+        "project": "个人知识库",
+        "cycle": "2026-W38",
+        "rank": 4096,
         "relatedPages": [
           "Docs/已整理笔记.md"
         ],
@@ -609,6 +647,11 @@
           "due": "2026-09-29",
           "labels": [
             "pad"
+          ],
+          "project": "个人知识库",
+          "cycle": "2026-W38",
+          "related": [
+            "80000000-0000-4000-8000-000000000002"
           ],
           "note": "Docs/已整理笔记.md"
         }

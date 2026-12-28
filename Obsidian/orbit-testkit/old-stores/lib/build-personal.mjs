@@ -223,6 +223,10 @@ export async function buildPersonalStore({ name, obsidianRoot }) {
       priority: "medium",
       due: "2026-09-29",
       labels: ["pad"],
+      project: "个人知识库",
+      cycle: "2026-W38",
+      related: [FIXED_IDS.taskChild],
+      rank: 4096,
       note: "Docs/已整理笔记.md",
     }, FIXED_IDS.taskPad);
 

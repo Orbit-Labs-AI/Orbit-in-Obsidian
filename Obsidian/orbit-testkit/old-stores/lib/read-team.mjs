@@ -777,6 +777,7 @@ export async function readTeamStore({
             packed: bLoc.packed,
             who: b.values.owner,
             choices: [...b.values.choices],
+            otherText: b.values.otherText || "",
             withdrawn: Boolean(b.values.withdrawn),
             when: b.history?.[0]?.at || "",
           };
@@ -1129,6 +1130,8 @@ export async function readTeamStore({
           observedBy: rec.observedBy,
           when: rec.at,
           targetIds: [...(rec.ids || [])].sort(),
+          before: stableJson(rec.before || []),
+          after: stableJson(rec.after || []),
           note: rec.note || "",
         };
       }),
@@ -1176,6 +1179,7 @@ export async function readTeamStore({
               who: rec.by,
               when: rec.at,
               title: rec.title,
+              summary: rec.summary || "",
             });
           }
         } catch (err) {
@@ -1228,6 +1232,8 @@ export async function readTeamStore({
         page: c.path,
         kind: c.kind,
         state: "open",
+        line: Number.isInteger(c.line) ? c.line : 0,
+        base: c.base || "",
         ours: c.ours,
         theirs: c.theirs,
         oursBy: c.oursLogin,
@@ -1420,7 +1426,7 @@ export async function readTeamStore({
               cursor: bucket.cursor ? { ...bucket.cursor } : null,
               feed: bucket.feed,
               rebaseline: Boolean(bucket.rebaseline),
-              inboxIds: (bucket.inbox || []).map(r => r.id).sort(),
+              inbox: sortedBy(bucket.inbox || [], r => r.id).map(r => stableJson(r)),
               receipts: Object.keys(bucket.receipts || {}).sort().map(id => ({
                 id,
                 status: bucket.receipts[id].status,
@@ -1619,9 +1625,12 @@ export async function readTeamStore({
       addWarning(hf.path || "", "held-file", hf.reason || hf.message || "Held file.");
     }
     for (const hr of journalHeld.records || []) {
-      addWarning(hr.path || "", "held-record", hr.reason || hr.message || "Held record.", {
-        ...(hr.entity ? { entity: hr.entity } : {}),
-        ...(hr.entityId ? { entityId: hr.entityId } : {}),
+      const hrPath = hr.path || (Array.isArray(hr.paths) && hr.paths[0]) || "";
+      const hrEntity = hr.entity || hr.kind || "";
+      const hrEntityId = hr.entityId || hr.id || "";
+      addWarning(hrPath, "held-record", hr.reason || hr.message || "Held record.", {
+        ...(hrEntity ? { entity: hrEntity } : {}),
+        ...(hrEntityId ? { entityId: hrEntityId } : {}),
       });
     }
     journal.dispose();

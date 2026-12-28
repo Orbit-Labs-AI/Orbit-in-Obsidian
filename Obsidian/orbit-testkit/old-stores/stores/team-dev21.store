@@ -1,7 +1,7 @@
 ORBIT-STORE v1
 store: team-dev21
-files: 124
-sha256: d591bd3643d34362e2644ee72da7a3582f5a70040be469582fbb8ff7ad6e47b4
+files: 125
+sha256: e2055eef36824161a9822478a5eb20e237046ad37c70728f50e2d93f6c8b3108
 meta: {"build":"orbit-collab-v0.1.0-dev.21","buildVersion":"0.1.0+2026.08.28-dev.21","edition":"team","layout":2,"mixed":false,"referenceClock":"2026-09-15T12:00:00.000Z","storeRoot":"Collaboration"}
 localStorage: {"orbit-comments-device":"11111111","orbit-comments-drafts:linwei":{"compose":{"Docs/季度方案.md::document":"草稿：待补充离线冲突测试用例"},"replies":{},"version":1},"orbit-identity-device":"11111111-1111-4111-8111-000000000001","orbit-identity-team":{"tieBreaker":"linwei"},"orbit-projects-device":"11111111-1111-4111-8111-000000000001","orbit-ui-draft:notice":{"at":1789403400000,"text":"下周例会同步 dev.24 进展"},"split-explorer-device":"11111111"}
 secretStorage: {"orbit-projects-github-linwei":"synthetic-token-placeholder-linwei"}
@@ -108,11 +108,11 @@ secretStorage: {"orbit-projects-github-linwei":"synthetic-token-placeholder-linw
 }
 --- END FILE
 
---- FILE path=".obsidian/plugins/orbit-identity/history-entries.json" encoding="utf8" eof="lf" bytes=81 sha256=a858215a5c34caa71348aad858a9eddead8928bdfab774986c9b1fbf7d176bbc
+--- FILE path=".obsidian/plugins/orbit-identity/history-entries.json" encoding="utf8" eof="lf" bytes=81 sha256=ccbfe422a7d6a6939c640be659964291deacd4109063e6f4492e717ae639d16e
 {
   "schema": 1,
   "entries": [
-    "00000015-0000-4000-8000-000000000026"
+    "00000015-0000-4000-8000-000000000027"
   ]
 }
 --- END FILE
@@ -1036,10 +1036,10 @@ The Team edition of Orbit in Obsidian keeps its shared records here, grouped by 
 }
 --- END FILE
 
---- FILE path="Collaboration/log/admin/2026-09/00000015-0000-4000-8000-00000000001d.json" encoding="utf8" eof="lf" bytes=228 sha256=af9fef133980371cc6445c95b68b459724600355f3acccf36ab4092840f89c2e
+--- FILE path="Collaboration/log/admin/2026-09/00000015-0000-4000-8000-00000000001e.json" encoding="utf8" eof="lf" bytes=228 sha256=ced8c669eeeddfed038296088aaada624e8e678c735f49ec51e7f88839261fc4
 {
   "schema": 1,
-  "event": "00000015-0000-4000-8000-00000000001d",
+  "event": "00000015-0000-4000-8000-00000000001e",
   "entity": "comment",
   "entityId": "50000000-0000-4000-8000-000000000007",
   "admin": "linwei",
@@ -1274,14 +1274,35 @@ The Team edition of Orbit in Obsidian keeps its shared records here, grouped by 
 }
 --- END FILE
 
---- FILE path="Collaboration/log/events/2026-09/00000015-0000-4000-8000-00000000000f.json" encoding="utf8" eof="lf" bytes=567 sha256=6dd07b06d01dead7a23a14ea39d5fe78b6095e4edff8cfe636c3f9cbba29435b
+--- FILE path="Collaboration/log/events/2026-09/00000015-0000-4000-8000-00000000000f.json" encoding="utf8" eof="lf" bytes=465 sha256=040314a74df4bf708cc12045ccb8beb9c3dca1535e29382091c72b47fcb975ff
 {
   "schema": 1,
   "id": "00000015-0000-4000-8000-00000000000f",
+  "entity": "ballot",
+  "entityId": "40000000-0000-4000-8000-000000000001--chenmo",
+  "actor": "chenmo",
+  "at": "2026-09-06T11:00:00.000Z",
+  "parents": [],
+  "patch": {
+    "owner": "chenmo",
+    "decisionId": "40000000-0000-4000-8000-000000000001",
+    "choices": [
+      "other"
+    ],
+    "otherText": "保留既有目录，并为新仓库提供一键别名引导",
+    "withdrawn": false
+  }
+}
+--- END FILE
+
+--- FILE path="Collaboration/log/events/2026-09/00000015-0000-4000-8000-000000000010.json" encoding="utf8" eof="lf" bytes=567 sha256=bbdc677954b720f9789379587ccf59297fccbba02abe2619fd8a014ff929b4ac
+{
+  "schema": 1,
+  "id": "00000015-0000-4000-8000-000000000010",
   "entity": "comment",
   "entityId": "50000000-0000-4000-8000-000000000008",
   "actor": "mayabrooks",
-  "at": "2026-09-06T10:00:00.000Z",
+  "at": "2026-09-06T11:30:00.000Z",
   "parents": [],
   "patch": {
     "owner": "mayabrooks",
@@ -1300,10 +1321,10 @@ The Team edition of Orbit in Obsidian keeps its shared records here, grouped by 
 }
 --- END FILE
 
---- FILE path="Collaboration/log/events/2026-09/00000015-0000-4000-8000-000000000010.json" encoding="utf8" eof="lf" bytes=889 sha256=cbbc65c2d0d01a1b8de44a62a6b38043ad422cd1f7b5bf0ca250bf886276d49a
+--- FILE path="Collaboration/log/events/2026-09/00000015-0000-4000-8000-000000000011.json" encoding="utf8" eof="lf" bytes=889 sha256=6eb715045d1dcd0201b39956a4a91f102dfb656c7287265b356f24f7f41d1102
 {
   "schema": 1,
-  "id": "00000015-0000-4000-8000-000000000010",
+  "id": "00000015-0000-4000-8000-000000000011",
   "entity": "decision",
   "entityId": "40000000-0000-4000-8000-000000000004",
   "actor": "linwei",
@@ -1342,10 +1363,10 @@ The Team edition of Orbit in Obsidian keeps its shared records here, grouped by 
 }
 --- END FILE
 
---- FILE path="Collaboration/log/events/2026-09/00000015-0000-4000-8000-000000000011.json" encoding="utf8" eof="lf" bytes=421 sha256=6138d9094591c3a8a12bebeabb0bd1a5a0d715de079149a0b472c8ffec3affc2
+--- FILE path="Collaboration/log/events/2026-09/00000015-0000-4000-8000-000000000012.json" encoding="utf8" eof="lf" bytes=421 sha256=cd425bf9eba68dc284984c8b4cbbee987ee6bee8690d25fca0a984f0668b00cd
 {
   "schema": 1,
-  "id": "00000015-0000-4000-8000-000000000011",
+  "id": "00000015-0000-4000-8000-000000000012",
   "entity": "ballot",
   "entityId": "40000000-0000-4000-8000-000000000004--mayabrooks",
   "actor": "mayabrooks",
@@ -1363,10 +1384,10 @@ The Team edition of Orbit in Obsidian keeps its shared records here, grouped by 
 }
 --- END FILE
 
---- FILE path="Collaboration/log/events/2026-09/00000015-0000-4000-8000-000000000012.json" encoding="utf8" eof="lf" bytes=409 sha256=80faf51f802f691c99cb75ad0f533d2654b48e95bd3663d299e7b6885bab5384
+--- FILE path="Collaboration/log/events/2026-09/00000015-0000-4000-8000-000000000013.json" encoding="utf8" eof="lf" bytes=409 sha256=b8225baf0b847584c07180e81ab8be506bacfb44689b2189f2fe2c039e82efa9
 {
   "schema": 1,
-  "id": "00000015-0000-4000-8000-000000000012",
+  "id": "00000015-0000-4000-8000-000000000013",
   "entity": "ballot",
   "entityId": "40000000-0000-4000-8000-000000000004--chenmo",
   "actor": "chenmo",
@@ -1384,10 +1405,10 @@ The Team edition of Orbit in Obsidian keeps its shared records here, grouped by 
 }
 --- END FILE
 
---- FILE path="Collaboration/log/events/2026-09/00000015-0000-4000-8000-000000000014.json" encoding="utf8" eof="lf" bytes=832 sha256=9a3f37d57dd02857490d204fcfc8f89892988623f92fca422653d6842644593e
+--- FILE path="Collaboration/log/events/2026-09/00000015-0000-4000-8000-000000000015.json" encoding="utf8" eof="lf" bytes=832 sha256=cf94aa1780ed22c0682005fb0538641a79e780435f3c2264242fedc8d759373e
 {
   "schema": 1,
-  "id": "00000015-0000-4000-8000-000000000014",
+  "id": "00000015-0000-4000-8000-000000000015",
   "entity": "decision",
   "entityId": "40000000-0000-4000-8000-000000000003",
   "actor": "mayabrooks",
@@ -1426,10 +1447,10 @@ The Team edition of Orbit in Obsidian keeps its shared records here, grouped by 
 }
 --- END FILE
 
---- FILE path="Collaboration/log/events/2026-09/00000015-0000-4000-8000-000000000015.json" encoding="utf8" eof="lf" bytes=405 sha256=d5bed01ecf09d414729f5570f60292b3662c0d98d7ac87d5180aa3c50173b30b
+--- FILE path="Collaboration/log/events/2026-09/00000015-0000-4000-8000-000000000016.json" encoding="utf8" eof="lf" bytes=405 sha256=4fec48b3f111e691cbafd962c30621ef70459daae96efb5502f9343ef5cdc567
 {
   "schema": 1,
-  "id": "00000015-0000-4000-8000-000000000015",
+  "id": "00000015-0000-4000-8000-000000000016",
   "entity": "ballot",
   "entityId": "40000000-0000-4000-8000-000000000003--linwei",
   "actor": "linwei",
@@ -1447,16 +1468,16 @@ The Team edition of Orbit in Obsidian keeps its shared records here, grouped by 
 }
 --- END FILE
 
---- FILE path="Collaboration/log/events/2026-09/00000015-0000-4000-8000-000000000016.json" encoding="utf8" eof="lf" bytes=350 sha256=0b688259c8e76c049fa5afd7b9eae9fdb337d0c241f26c9bef699ff06dcab13e
+--- FILE path="Collaboration/log/events/2026-09/00000015-0000-4000-8000-000000000017.json" encoding="utf8" eof="lf" bytes=350 sha256=31efd59e28001035cc025cc103b26cc0369f4a0664e0b12a03fb2cb952a6393e
 {
   "schema": 1,
-  "id": "00000015-0000-4000-8000-000000000016",
+  "id": "00000015-0000-4000-8000-000000000017",
   "entity": "ballot",
   "entityId": "40000000-0000-4000-8000-000000000003--linwei",
   "actor": "linwei",
   "at": "2026-09-07T12:00:00.000Z",
   "parents": [
-    "00000015-0000-4000-8000-000000000015"
+    "00000015-0000-4000-8000-000000000016"
   ],
   "patch": {
     "choices": [],
@@ -1466,10 +1487,10 @@ The Team edition of Orbit in Obsidian keeps its shared records here, grouped by 
 }
 --- END FILE
 
---- FILE path="Collaboration/log/events/2026-09/00000015-0000-4000-8000-000000000018.json" encoding="utf8" eof="lf" bytes=1261 sha256=63750394cedcf454caeaad16ff8365d542b198f8658a08ab430c103b9063e656
+--- FILE path="Collaboration/log/events/2026-09/00000015-0000-4000-8000-000000000019.json" encoding="utf8" eof="lf" bytes=1261 sha256=494b3f594302a518634c9bb7cba89b4def29e1a64c12d065c532c535216fe26a
 {
   "schema": 1,
-  "id": "00000015-0000-4000-8000-000000000018",
+  "id": "00000015-0000-4000-8000-000000000019",
   "entity": "comment",
   "entityId": "50000000-0000-4000-8000-000000000001",
   "actor": "linwei",
@@ -1503,10 +1524,10 @@ The Team edition of Orbit in Obsidian keeps its shared records here, grouped by 
 }
 --- END FILE
 
---- FILE path="Collaboration/log/events/2026-09/00000015-0000-4000-8000-000000000019.json" encoding="utf8" eof="lf" bytes=600 sha256=87a3afd741b512bd8b149aac7f4dbe94be6db3758697392498056643687fc1a0
+--- FILE path="Collaboration/log/events/2026-09/00000015-0000-4000-8000-00000000001a.json" encoding="utf8" eof="lf" bytes=600 sha256=06576904747d6e6528d47eba693ec3620daf05065a88b549e6597e0312c88bf2
 {
   "schema": 1,
-  "id": "00000015-0000-4000-8000-000000000019",
+  "id": "00000015-0000-4000-8000-00000000001a",
   "entity": "comment",
   "entityId": "50000000-0000-4000-8000-000000000002",
   "actor": "mayabrooks",
@@ -1529,10 +1550,10 @@ The Team edition of Orbit in Obsidian keeps its shared records here, grouped by 
 }
 --- END FILE
 
---- FILE path="Collaboration/log/events/2026-09/00000015-0000-4000-8000-00000000001a.json" encoding="utf8" eof="lf" bytes=695 sha256=ba6fc48a64b7a1103fce735412a87a4aa082a2797db1ad272fcd7d73ab493cbf
+--- FILE path="Collaboration/log/events/2026-09/00000015-0000-4000-8000-00000000001b.json" encoding="utf8" eof="lf" bytes=695 sha256=7380698f2b5a922805679691a35a217f2f7590e3f6aecc0c7355ca3fee0f0fc6
 {
   "schema": 1,
-  "id": "00000015-0000-4000-8000-00000000001a",
+  "id": "00000015-0000-4000-8000-00000000001b",
   "entity": "comment",
   "entityId": "50000000-0000-4000-8000-000000000003",
   "actor": "chenmo",
@@ -1560,10 +1581,10 @@ The Team edition of Orbit in Obsidian keeps its shared records here, grouped by 
 }
 --- END FILE
 
---- FILE path="Collaboration/log/events/2026-09/00000015-0000-4000-8000-00000000001b.json" encoding="utf8" eof="lf" bytes=344 sha256=1624a9337ac290e959960f711db28fbda7b9deb862d6bb4097df17b847539cb5
+--- FILE path="Collaboration/log/events/2026-09/00000015-0000-4000-8000-00000000001c.json" encoding="utf8" eof="lf" bytes=344 sha256=3cdae907a98250ece3781a74eae573b23ca105858619bbcfca0912f80f4fb47b
 {
   "schema": 1,
-  "id": "00000015-0000-4000-8000-00000000001b",
+  "id": "00000015-0000-4000-8000-00000000001c",
   "entity": "reaction",
   "entityId": "50000000-0000-4000-8000-000000000001--chenmo",
   "actor": "chenmo",
@@ -1577,10 +1598,10 @@ The Team edition of Orbit in Obsidian keeps its shared records here, grouped by 
 }
 --- END FILE
 
---- FILE path="Collaboration/log/events/2026-09/00000015-0000-4000-8000-00000000001c.json" encoding="utf8" eof="lf" bytes=898 sha256=e1a0c5ca79cf01141c108576a09579a874371c5914e8d3580b5063156295b01e
+--- FILE path="Collaboration/log/events/2026-09/00000015-0000-4000-8000-00000000001d.json" encoding="utf8" eof="lf" bytes=898 sha256=b224e6cec4e6f503df6dd8072dc1eacb7d8c56b45a9a7f60cdf34df1f83af465
 {
   "schema": 1,
-  "id": "00000015-0000-4000-8000-00000000001c",
+  "id": "00000015-0000-4000-8000-00000000001d",
   "entity": "comment",
   "entityId": "50000000-0000-4000-8000-000000000007",
   "actor": "mayabrooks",
@@ -1614,16 +1635,16 @@ The Team edition of Orbit in Obsidian keeps its shared records here, grouped by 
 }
 --- END FILE
 
---- FILE path="Collaboration/log/events/2026-09/00000015-0000-4000-8000-00000000001d.json" encoding="utf8" eof="lf" bytes=345 sha256=09ecdaa2cb1730ea5e6f9bcf51eac80cee923dcd798bacf855434eb0bc6bfd13
+--- FILE path="Collaboration/log/events/2026-09/00000015-0000-4000-8000-00000000001e.json" encoding="utf8" eof="lf" bytes=345 sha256=b654354f9bfa23a4c469fe7e385afb8e483d1b7671b9e382b357f807c4204b8c
 {
   "schema": 1,
-  "id": "00000015-0000-4000-8000-00000000001d",
+  "id": "00000015-0000-4000-8000-00000000001e",
   "entity": "comment",
   "entityId": "50000000-0000-4000-8000-000000000007",
   "actor": "mayabrooks",
   "at": "2026-09-09T11:00:00.000Z",
   "parents": [
-    "00000015-0000-4000-8000-00000000001c"
+    "00000015-0000-4000-8000-00000000001d"
   ],
   "patch": {
     "resolved": true,
@@ -1634,10 +1655,10 @@ The Team edition of Orbit in Obsidian keeps its shared records here, grouped by 
 }
 --- END FILE
 
---- FILE path="Collaboration/log/events/2026-09/00000015-0000-4000-8000-00000000001e.json" encoding="utf8" eof="lf" bytes=909 sha256=eb19ff4313b8041b00dd7d607beb61cb9a652668ea04fd7783e7e990e9523685
+--- FILE path="Collaboration/log/events/2026-09/00000015-0000-4000-8000-00000000001f.json" encoding="utf8" eof="lf" bytes=909 sha256=040c2329f9f9a353104bae70e294bc98eb6c0612e787b15e3851ae0e92b6a760
 {
   "schema": 1,
-  "id": "00000015-0000-4000-8000-00000000001e",
+  "id": "00000015-0000-4000-8000-00000000001f",
   "entity": "comment",
   "entityId": "50000000-0000-4000-8000-000000000006",
   "actor": "chenmo",
@@ -1676,10 +1697,10 @@ The Team edition of Orbit in Obsidian keeps its shared records here, grouped by 
 {"v":1,"id":"exp-0002","time":"2026-09-12T09:00:00.000Z","sequence":2,"clock":2,"refs":["exp-0001"],"device":"11111111","type":"rename","from":"Docs/已归档页面.md","to":"Archive/2026-09-12-归档/Docs/已归档页面.md"}
 --- END FILE
 
---- FILE path="Collaboration/log/flags/00000015-0000-4000-8000-000000000013.json" encoding="utf8" eof="lf" bytes=266 sha256=0d152c7663171009191e4bf8c59443121e6925109809bf42b2f727a8ef16414f
+--- FILE path="Collaboration/log/flags/00000015-0000-4000-8000-000000000014.json" encoding="utf8" eof="lf" bytes=266 sha256=d2ffd1378e062f2601041bf85a6dee18db7e0d06c605531783e854a1215676a6
 {
   "schema": 1,
-  "id": "00000015-0000-4000-8000-000000000013",
+  "id": "00000015-0000-4000-8000-000000000014",
   "actor": "linwei",
   "at": "2026-09-06T12:00:00.000Z",
   "flag": "tiebreak",
@@ -1693,10 +1714,10 @@ The Team edition of Orbit in Obsidian keeps its shared records here, grouped by 
 }
 --- END FILE
 
---- FILE path="Collaboration/log/flags/00000015-0000-4000-8000-000000000017.json" encoding="utf8" eof="lf" bytes=245 sha256=3756314b46e76f2c7f0b394b04bc09cb1407747a05791df324095063373fcb38
+--- FILE path="Collaboration/log/flags/00000015-0000-4000-8000-000000000018.json" encoding="utf8" eof="lf" bytes=245 sha256=b7ee873c8d7374b216e6737cf0556e7449dc6a16de05ba2c000018fd6beae272
 {
   "schema": 1,
-  "id": "00000015-0000-4000-8000-000000000017",
+  "id": "00000015-0000-4000-8000-000000000018",
   "actor": "mayabrooks",
   "at": "2026-09-08T09:00:00.000Z",
   "flag": "archived",
@@ -1709,10 +1730,10 @@ The Team edition of Orbit in Obsidian keeps its shared records here, grouped by 
 }
 --- END FILE
 
---- FILE path="Collaboration/log/history/2026-09/00000015-0000-4000-8000-000000000026.json" encoding="utf8" eof="lf" bytes=495 sha256=b2bc1c22c66b1a396f4d9a8975dbf3a4c84abeb15589466e1c355ef3676578ef
+--- FILE path="Collaboration/log/history/2026-09/00000015-0000-4000-8000-000000000027.json" encoding="utf8" eof="lf" bytes=495 sha256=4e06d7b49a036c44410d10c4dc3abdb5da4c5662ed7a7ffbf4baf2306e770c85
 {
   "schema": 1,
-  "id": "00000015-0000-4000-8000-000000000026",
+  "id": "00000015-0000-4000-8000-000000000027",
   "observedBy": "linwei",
   "at": "2026-09-12T10:00:00.000Z",
   "action": "task-updated",
@@ -1868,18 +1889,18 @@ The Team edition of Orbit in Obsidian keeps its shared records here, grouped by 
 {"schema":1,"id":"00000015-0000-4000-8000-00000000000c","actor":"linwei","at":"2026-09-02T10:00:00.000Z","topics":[{"kind":"decision","id":"40000000-0000-4000-8000-000000000002","last":"2026-08-22T12:00:00.000Z","records":[["decision","40000000-0000-4000-8000-000000000002"],["ballot","40000000-0000-4000-8000-000000000002--mayabrooks"],["ballot","40000000-0000-4000-8000-000000000002--chenmo"]],"status":"closed"},{"kind":"thread","id":"50000000-0000-4000-8000-000000000004","last":"2026-08-22T16:00:00.000Z","records":[["comment","50000000-0000-4000-8000-000000000004"],["comment","50000000-0000-4000-8000-000000000005"]],"path":"Docs/季度方案.md","taskId":""}],"events":[{"schema":1,"id":"00000015-0000-4000-8000-000000000005","entity":"decision","entityId":"40000000-0000-4000-8000-000000000002","actor":"linwei","at":"2026-08-20T10:00:00.000Z","parents":[],"patch":{"owner":"linwei","title":"历史打包验证：选择基准测试时钟格式","options":[{"id":"iso-utc","label":"统一使用 ISO-8601 UTC"},{"id":"epoch-ms","label":"毫秒时间戳"}],"mode":"single","allowOther":false,"eligible":["linwei","mayabrooks","chenmo"],"quorum":2,"closesAt":"2026-08-25T10:00:00.000Z","status":"open","outcome":"","rationale":"用于验证已结案投票进入打包分片。","taskId":"","priority":"medium","permission":"team","editors":[],"links":[{"kind":"page","relation":"link","target":"Docs/季度方案.md"}]}},{"schema":1,"id":"00000015-0000-4000-8000-000000000006","entity":"ballot","entityId":"40000000-0000-4000-8000-000000000002--mayabrooks","actor":"mayabrooks","at":"2026-08-21T10:00:00.000Z","parents":[],"patch":{"owner":"mayabrooks","decisionId":"40000000-0000-4000-8000-000000000002","choices":["iso-utc"],"otherText":"","withdrawn":false}},{"schema":1,"id":"00000015-0000-4000-8000-000000000007","entity":"ballot","entityId":"40000000-0000-4000-8000-000000000002--chenmo","actor":"chenmo","at":"2026-08-21T10:00:00.000Z","parents":[],"patch":{"owner":"chenmo","decisionId":"40000000-0000-4000-8000-000000000002","choices":["iso-utc"],"otherText":"","withdrawn":false}},{"schema":1,"id":"00000015-0000-4000-8000-000000000008","entity":"decision","entityId":"40000000-0000-4000-8000-000000000002","actor":"linwei","at":"2026-08-22T12:00:00.000Z","parents":["00000015-0000-4000-8000-000000000005"],"patch":{"status":"closed","outcome":"iso-utc","rationale":"全票通过，采用 ISO-8601 UTC 格式。"}},{"schema":1,"id":"00000015-0000-4000-8000-000000000009","entity":"comment","entityId":"50000000-0000-4000-8000-000000000004","actor":"linwei","at":"2026-08-20T14:00:00.000Z","parents":[],"patch":{"owner":"linwei","taskId":"","decisionId":"","documentId":"50000000-0000-4000-8000-000000000004","parentId":"","text":"确认七天窗口后的打包与索引校验逻辑。","deleted":false,"anchor":{"kind":"range","path":"Docs/季度方案.md","documentKey":"","documentHash":"8e324632c00298bd4becc4f12edbb9ef90b6f42b38b3b1d715e7467b8e82c14e","textHash":"8e324632c00298bd4becc4f12edbb9ef90b6f42b38b3b1d715e7467b8e82c14e","from":254,"to":273,"quote":"旧版日志在归档七天后应进入稳定分片包。","prefix":"与跨端协作 🧭\n\n本段落是评论锚点的原始位置：跨端同步必须保证离线写入与因果折叠不丢数据。\n\n第二段用于已解决评论的打包测试：","suffix":"\n\n- [ ] 核对数据迁移方案 @mayabrooks 📅 2026-09-25\n- [x] 确认表情符号与中文编码 🚀 "},"resolved":false,"authors":["linwei"]}},{"schema":1,"id":"00000015-0000-4000-8000-00000000000a","entity":"comment","entityId":"50000000-0000-4000-8000-000000000005","actor":"mayabrooks","at":"2026-08-21T15:00:00.000Z","parents":[],"patch":{"owner":"mayabrooks","taskId":"","decisionId":"","documentId":"50000000-0000-4000-8000-000000000004","parentId":"50000000-0000-4000-8000-000000000004","text":"Confirmed, ready to resolve and compact.","deleted":false,"anchor":null,"resolved":false,"authors":["mayabrooks"]}},{"schema":1,"id":"00000015-0000-4000-8000-00000000000b","entity":"comment","entityId":"50000000-0000-4000-8000-000000000004","actor":"linwei","at":"2026-08-22T16:00:00.000Z","parents":["00000015-0000-4000-8000-000000000009"],"patch":{"resolved":true,"authors":["linwei"]}}]}
 --- END FILE
 
---- FILE path="Collaboration/log/packs/history/00000015-0000-4000-8000-000000000025.index.json" encoding="utf8" eof="lf" bytes=469 sha256=282995434217d2ed0782e4a772170f959ec0776100ca0e8433652d30ed09db32
-{"schema":1,"id":"00000015-0000-4000-8000-000000000025","observer":"linwei","at":"2026-09-14T10:00:00.000Z","entries":[{"id":"00000015-0000-4000-8000-000000000022","at":"2026-08-19T08:05:00.000Z","action":"task-created","items":["30000000-0000-4000-8000-000000000003"],"taskId":""},{"id":"00000015-0000-4000-8000-000000000023","at":"2026-08-25T10:05:00.000Z","action":"task-updated","items":["30000000-0000-4000-8000-000000000004"],"taskId":""}],"count":2,"bytes":892}
+--- FILE path="Collaboration/log/packs/history/00000015-0000-4000-8000-000000000026.index.json" encoding="utf8" eof="lf" bytes=469 sha256=2345f524b864e73a1786d10eb1e4949688d2fd416132daba17240510b677ece1
+{"schema":1,"id":"00000015-0000-4000-8000-000000000026","observer":"linwei","at":"2026-09-14T10:00:00.000Z","entries":[{"id":"00000015-0000-4000-8000-000000000023","at":"2026-08-19T08:05:00.000Z","action":"task-created","items":["30000000-0000-4000-8000-000000000003"],"taskId":""},{"id":"00000015-0000-4000-8000-000000000024","at":"2026-08-25T10:05:00.000Z","action":"task-updated","items":["30000000-0000-4000-8000-000000000004"],"taskId":""}],"count":2,"bytes":892}
 --- END FILE
 
---- FILE path="Collaboration/log/packs/history/00000015-0000-4000-8000-000000000025.json" encoding="utf8" eof="lf" bytes=892 sha256=8364e755b57155df66845e235ea77a41c6686f48b42ea75457b326e6984353c1
-{"schema":1,"id":"00000015-0000-4000-8000-000000000025","observer":"linwei","at":"2026-09-14T10:00:00.000Z","records":[{"schema":1,"id":"00000015-0000-4000-8000-000000000022","observedBy":"linwei","at":"2026-08-19T08:05:00.000Z","action":"task-created","actor":"linwei","before":[],"after":[{"id":"30000000-0000-4000-8000-000000000003","title":"建立合成数据生成流水线 ✅","status":"todo"}],"ids":["30000000-0000-4000-8000-000000000003"],"note":"初始任务创建观测记录。"},{"schema":1,"id":"00000015-0000-4000-8000-000000000023","observedBy":"linwei","at":"2026-08-25T10:05:00.000Z","action":"task-updated","actor":"linwei","before":[{"id":"30000000-0000-4000-8000-000000000004","status":"in-progress"}],"after":[{"id":"30000000-0000-4000-8000-000000000004","status":"done"}],"ids":["30000000-0000-4000-8000-000000000004"],"note":"季度任务完成并进入打包。"}]}
+--- FILE path="Collaboration/log/packs/history/00000015-0000-4000-8000-000000000026.json" encoding="utf8" eof="lf" bytes=892 sha256=d02b598877dd951937e0394f87dde6dbd97799eef2200ec2a55131dd812c36f3
+{"schema":1,"id":"00000015-0000-4000-8000-000000000026","observer":"linwei","at":"2026-09-14T10:00:00.000Z","records":[{"schema":1,"id":"00000015-0000-4000-8000-000000000023","observedBy":"linwei","at":"2026-08-19T08:05:00.000Z","action":"task-created","actor":"linwei","before":[],"after":[{"id":"30000000-0000-4000-8000-000000000003","title":"建立合成数据生成流水线 ✅","status":"todo"}],"ids":["30000000-0000-4000-8000-000000000003"],"note":"初始任务创建观测记录。"},{"schema":1,"id":"00000015-0000-4000-8000-000000000024","observedBy":"linwei","at":"2026-08-25T10:05:00.000Z","action":"task-updated","actor":"linwei","before":[{"id":"30000000-0000-4000-8000-000000000004","status":"in-progress"}],"after":[{"id":"30000000-0000-4000-8000-000000000004","status":"done"}],"ids":["30000000-0000-4000-8000-000000000004"],"note":"季度任务完成并进入打包。"}]}
 --- END FILE
 
---- FILE path="Collaboration/log/purged/00000015-0000-4000-8000-00000000001f.json" encoding="utf8" eof="lf" bytes=218 sha256=1041b2eb8c4b2a71dd765e8d1f14cf324a838f03636a2cdd562f5c504ef0fe70
+--- FILE path="Collaboration/log/purged/00000015-0000-4000-8000-000000000020.json" encoding="utf8" eof="lf" bytes=218 sha256=bfc235751e17ebafb05c3d41bfffcf7d457109e4ea93642a07521fe5f66a32a9
 {
   "schema": 1,
-  "id": "00000015-0000-4000-8000-00000000001f",
+  "id": "00000015-0000-4000-8000-000000000020",
   "actor": "chenmo",
   "at": "2026-09-10T09:30:00.000Z",
   "entities": [
@@ -2170,9 +2191,9 @@ orbit_decision: 40000000-0000-4000-8000-000000000002
 }
 --- END FILE
 
---- FILE path="Collaboration/records/tasks-db/2026-09/linwei--11111111-1111-4111-8111-000000000001.jsonl" encoding="utf8" eof="lf" bytes=801 sha256=ed5de8f40c5cdf84fc83e0cc1e7855a9eb6c05d95e4190a3d88189c818f448bf
-{"schema":1,"eventId":"00000015-0000-4000-8000-000000000020","kind":"doc-meta","op":"update","path":"Docs/季度方案.md","at":"2026-09-11T10:00:00.000Z","seq":1,"actor":"linwei","device":"11111111-1111-4111-8111-000000000001","patch":{"permission":"team","editors":["linwei","mayabrooks"],"priority":"high","assignees":["linwei"],"decisionId":"40000000-0000-4000-8000-000000000001","documentId":"75000000-0000-4000-8000-000000000001"}}
-{"schema":1,"eventId":"00000015-0000-4000-8000-000000000021","kind":"doc-meta","op":"update","path":"Docs/更名后页面.md","at":"2026-09-11T10:00:00.000Z","seq":2,"actor":"linwei","device":"11111111-1111-4111-8111-000000000001","patch":{"permission":"participants","editors":["chenmo"],"priority":"medium","documentId":"75000000-0000-4000-8000-000000000002"}}
+--- FILE path="Collaboration/records/tasks-db/2026-09/linwei--11111111-1111-4111-8111-000000000001.jsonl" encoding="utf8" eof="lf" bytes=801 sha256=74b7f9ced492b0817845e0756579e0a9a0462239f79dab5d0d069f2f0e8c6e3d
+{"schema":1,"eventId":"00000015-0000-4000-8000-000000000021","kind":"doc-meta","op":"update","path":"Docs/季度方案.md","at":"2026-09-11T10:00:00.000Z","seq":1,"actor":"linwei","device":"11111111-1111-4111-8111-000000000001","patch":{"permission":"team","editors":["linwei","mayabrooks"],"priority":"high","assignees":["linwei"],"decisionId":"40000000-0000-4000-8000-000000000001","documentId":"75000000-0000-4000-8000-000000000001"}}
+{"schema":1,"eventId":"00000015-0000-4000-8000-000000000022","kind":"doc-meta","op":"update","path":"Docs/更名后页面.md","at":"2026-09-11T10:00:00.000Z","seq":2,"actor":"linwei","device":"11111111-1111-4111-8111-000000000001","patch":{"permission":"participants","editors":["chenmo"],"priority":"medium","documentId":"75000000-0000-4000-8000-000000000002"}}
 --- END FILE
 
 --- FILE path="Collaboration/records/tasks/30000000-0000-4000-8000-000000000007.md" encoding="utf8" eof="lf" bytes=446 sha256=0f40a67582a58e36c50964f4d79660c27eb48a70d0318d9131549ab00bbe7cba

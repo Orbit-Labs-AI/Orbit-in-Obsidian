@@ -578,6 +578,18 @@ export async function buildTeamStore({ name, obsidianRoot, peerObsidianRoot = nu
       otherText: "",
       withdrawn: false,
     });
+    clock.setWallClock("2026-09-06T11:00:00.000Z");
+    currentActor = "chenmo";
+    await journalPrimary.refresh();
+    await journalPrimary.mutate("ballot", `${FIXED_IDS.decisionOpen}--chenmo`, {
+      decisionId: FIXED_IDS.decisionOpen,
+      choices: ["other"],
+      otherText: "保留既有目录，并为新仓库提供一键别名引导",
+      withdrawn: false,
+    });
+    clock.setWallClock("2026-09-06T11:30:00.000Z");
+    currentActor = "mayabrooks";
+    await journalPeer.refresh();
     await journalPeer.mutate("comment", FIXED_IDS.commentOnDecision, {
       taskId: "",
       decisionId: FIXED_IDS.decisionOpen,

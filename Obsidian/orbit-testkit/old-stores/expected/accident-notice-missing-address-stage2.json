@@ -188,6 +188,7 @@
             "choices": [
               "keep"
             ],
+            "otherText": "",
             "withdrawn": false,
             "when": "2026-09-02T09:00:00.000Z"
           }

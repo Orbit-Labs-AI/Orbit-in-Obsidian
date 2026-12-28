@@ -196,6 +196,7 @@
             "choices": [
               "keep"
             ],
+            "otherText": "",
             "withdrawn": false,
             "when": "2026-09-02T09:00:00.000Z"
           }
@@ -251,6 +252,7 @@
             "choices": [
               "alpha"
             ],
+            "otherText": "",
             "withdrawn": false,
             "when": "2026-08-20T11:00:00.000Z"
           },
@@ -262,6 +264,7 @@
             "choices": [
               "alpha"
             ],
+            "otherText": "",
             "withdrawn": false,
             "when": "2026-08-20T10:00:00.000Z"
           }

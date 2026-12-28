@@ -366,7 +366,7 @@
     "comments": [
       {
         "oldId": "50000000-0000-4000-8000-000000000001",
-        "oldFile": "Collaboration/log/events/2026-09/00000014-0000-4000-8000-000000000018.json",
+        "oldFile": "Collaboration/log/events/2026-09/00000014-0000-4000-8000-000000000019.json",
         "packed": false,
         "page": "Docs/季度方案.md",
         "quote": "跨端同步必须保证离线写入与因果折叠不丢数据。",
@@ -391,7 +391,7 @@
         "answers": [
           {
             "oldId": "50000000-0000-4000-8000-000000000002",
-            "oldFile": "Collaboration/log/events/2026-09/00000014-0000-4000-8000-000000000019.json",
+            "oldFile": "Collaboration/log/events/2026-09/00000014-0000-4000-8000-00000000001a.json",
             "packed": false,
             "who": "mayabrooks",
             "agent": null,
@@ -400,7 +400,7 @@
           },
           {
             "oldId": "50000000-0000-4000-8000-000000000003",
-            "oldFile": "Collaboration/log/events/2026-09/00000014-0000-4000-8000-00000000001a.json",
+            "oldFile": "Collaboration/log/events/2026-09/00000014-0000-4000-8000-00000000001b.json",
             "packed": false,
             "who": "chenmo",
             "agent": {
@@ -442,7 +442,7 @@
       },
       {
         "oldId": "50000000-0000-4000-8000-000000000007",
-        "oldFile": "Collaboration/log/events/2026-09/00000014-0000-4000-8000-00000000001c.json",
+        "oldFile": "Collaboration/log/events/2026-09/00000014-0000-4000-8000-00000000001d.json",
         "packed": false,
         "page": "Docs/公开手册.md",
         "quote": "",
@@ -510,6 +510,18 @@
         ],
         "votes": [
           {
+            "oldId": "40000000-0000-4000-8000-000000000001--chenmo",
+            "oldFile": "Collaboration/log/events/2026-09/00000014-0000-4000-8000-00000000000f.json",
+            "packed": false,
+            "who": "chenmo",
+            "choices": [
+              "other"
+            ],
+            "otherText": "保留既有目录，并为新仓库提供一键别名引导",
+            "withdrawn": false,
+            "when": "2026-09-06T11:00:00.000Z"
+          },
+          {
             "oldId": "40000000-0000-4000-8000-000000000001--mayabrooks",
             "oldFile": "Collaboration/log/events/2026-09/00000014-0000-4000-8000-00000000000e.json",
             "packed": false,
@@ -517,6 +529,7 @@
             "choices": [
               "keep-existing"
             ],
+            "otherText": "",
             "withdrawn": false,
             "when": "2026-09-06T10:00:00.000Z"
           }
@@ -524,10 +537,10 @@
         "answers": [
           {
             "oldId": "50000000-0000-4000-8000-000000000008",
-            "oldFile": "Collaboration/log/events/2026-09/00000014-0000-4000-8000-00000000000f.json",
+            "oldFile": "Collaboration/log/events/2026-09/00000014-0000-4000-8000-000000000010.json",
             "packed": false,
             "who": "mayabrooks",
-            "when": "2026-09-06T10:00:00.000Z",
+            "when": "2026-09-06T11:30:00.000Z",
             "text": "Keeping Collaboration/ avoids breaking older dev.20 laptops."
           }
         ]
@@ -587,6 +600,7 @@
             "choices": [
               "iso-utc"
             ],
+            "otherText": "",
             "withdrawn": false,
             "when": "2026-08-21T10:00:00.000Z"
           },
@@ -598,6 +612,7 @@
             "choices": [
               "iso-utc"
             ],
+            "otherText": "",
             "withdrawn": false,
             "when": "2026-08-21T10:00:00.000Z"
           }
@@ -606,7 +621,7 @@
       },
       {
         "oldId": "40000000-0000-4000-8000-000000000003",
-        "oldFile": "Collaboration/log/events/2026-09/00000014-0000-4000-8000-000000000014.json",
+        "oldFile": "Collaboration/log/events/2026-09/00000014-0000-4000-8000-000000000015.json",
         "referenceNote": null,
         "packed": false,
         "title": "已撤回并归档的备选提案",
@@ -646,10 +661,11 @@
         "votes": [
           {
             "oldId": "40000000-0000-4000-8000-000000000003--linwei",
-            "oldFile": "Collaboration/log/events/2026-09/00000014-0000-4000-8000-000000000015.json",
+            "oldFile": "Collaboration/log/events/2026-09/00000014-0000-4000-8000-000000000016.json",
             "packed": false,
             "who": "linwei",
             "choices": [],
+            "otherText": "",
             "withdrawn": true,
             "when": "2026-09-07T11:00:00.000Z"
           }
@@ -658,7 +674,7 @@
       },
       {
         "oldId": "40000000-0000-4000-8000-000000000004",
-        "oldFile": "Collaboration/log/events/2026-09/00000014-0000-4000-8000-000000000010.json",
+        "oldFile": "Collaboration/log/events/2026-09/00000014-0000-4000-8000-000000000011.json",
         "referenceNote": null,
         "packed": false,
         "title": "平票裁决示例：默认打包阈值",
@@ -703,23 +719,25 @@
         "votes": [
           {
             "oldId": "40000000-0000-4000-8000-000000000004--chenmo",
-            "oldFile": "Collaboration/log/events/2026-09/00000014-0000-4000-8000-000000000012.json",
+            "oldFile": "Collaboration/log/events/2026-09/00000014-0000-4000-8000-000000000013.json",
             "packed": false,
             "who": "chenmo",
             "choices": [
               "limit-2mb"
             ],
+            "otherText": "",
             "withdrawn": false,
             "when": "2026-09-04T09:00:00.000Z"
           },
           {
             "oldId": "40000000-0000-4000-8000-000000000004--mayabrooks",
-            "oldFile": "Collaboration/log/events/2026-09/00000014-0000-4000-8000-000000000011.json",
+            "oldFile": "Collaboration/log/events/2026-09/00000014-0000-4000-8000-000000000012.json",
             "packed": false,
             "who": "mayabrooks",
             "choices": [
               "limit-4mb"
             ],
+            "otherText": "",
             "withdrawn": false,
             "when": "2026-09-04T09:00:00.000Z"
           }
@@ -1095,8 +1113,8 @@
     ],
     "purged": [
       {
-        "oldId": "00000014-0000-4000-8000-00000000001f",
-        "oldFile": "Collaboration/log/purged/00000014-0000-4000-8000-00000000001f.json",
+        "oldId": "00000014-0000-4000-8000-000000000020",
+        "oldFile": "Collaboration/log/purged/00000014-0000-4000-8000-000000000020.json",
         "who": "chenmo",
         "when": "2026-09-10T09:30:00.000Z",
         "targets": [
@@ -1109,8 +1127,8 @@
     ],
     "history": [
       {
-        "oldId": "00000014-0000-4000-8000-000000000022",
-        "oldFile": "Collaboration/log/packs/history/00000014-0000-4000-8000-000000000025.json",
+        "oldId": "00000014-0000-4000-8000-000000000023",
+        "oldFile": "Collaboration/log/packs/history/00000014-0000-4000-8000-000000000026.json",
         "packed": true,
         "action": "task-created",
         "who": "linwei",
@@ -1119,11 +1137,19 @@
         "targetIds": [
           "30000000-0000-4000-8000-000000000003"
         ],
+        "before": [],
+        "after": [
+          {
+            "id": "30000000-0000-4000-8000-000000000003",
+            "status": "todo",
+            "title": "建立合成数据生成流水线 ✅"
+          }
+        ],
         "note": "初始任务创建观测记录。"
       },
       {
-        "oldId": "00000014-0000-4000-8000-000000000023",
-        "oldFile": "Collaboration/log/packs/history/00000014-0000-4000-8000-000000000025.json",
+        "oldId": "00000014-0000-4000-8000-000000000024",
+        "oldFile": "Collaboration/log/packs/history/00000014-0000-4000-8000-000000000026.json",
         "packed": true,
         "action": "task-updated",
         "who": "linwei",
@@ -1132,11 +1158,23 @@
         "targetIds": [
           "30000000-0000-4000-8000-000000000004"
         ],
+        "before": [
+          {
+            "id": "30000000-0000-4000-8000-000000000004",
+            "status": "in-progress"
+          }
+        ],
+        "after": [
+          {
+            "id": "30000000-0000-4000-8000-000000000004",
+            "status": "done"
+          }
+        ],
         "note": "季度任务完成并进入打包。"
       },
       {
-        "oldId": "00000014-0000-4000-8000-000000000026",
-        "oldFile": "Collaboration/log/history/2026-09/00000014-0000-4000-8000-000000000026.json",
+        "oldId": "00000014-0000-4000-8000-000000000027",
+        "oldFile": "Collaboration/log/history/2026-09/00000014-0000-4000-8000-000000000027.json",
         "packed": false,
         "action": "task-updated",
         "who": "chenmo",
@@ -1144,6 +1182,18 @@
         "when": "2026-09-12T10:00:00.000Z",
         "targetIds": [
           "30000000-0000-4000-8000-000000000006"
+        ],
+        "before": [
+          {
+            "id": "30000000-0000-4000-8000-000000000006",
+            "priority": "high"
+          }
+        ],
+        "after": [
+          {
+            "id": "30000000-0000-4000-8000-000000000006",
+            "priority": "urgent"
+          }
         ],
         "note": "优先级上调至 urgent。"
       }
@@ -1169,7 +1219,8 @@
         "build": "0.1.0+2026.08.20-dev.20",
         "who": "linwei",
         "when": "2026-09-14T12:00:00.000Z",
-        "title": "Orbit Team orbit-collab-v0.1.0-dev.20"
+        "title": "Orbit Team orbit-collab-v0.1.0-dev.20",
+        "summary": "Synthetic release record for migration and reader verification."
       }
     ],
     "views": [
@@ -1261,6 +1312,8 @@
         "page": "Docs/同步冲突页.md",
         "kind": "text",
         "state": "open",
+        "line": 7,
+        "base": "初始版本：按设备分文件写入。",
         "ours": "本地保留版本：按设备分文件追加写入。",
         "theirs": "远端版本：按主题合并写入。",
         "oursBy": "linwei",
@@ -1618,8 +1671,21 @@
               "cursor": null,
               "feed": 2,
               "rebaseline": true,
-              "inboxIds": [
-                "f80515bae51e40f45d88c0573998282f8fecf09cebfbc06ea7b6e60f0c183091"
+              "inbox": [
+                {
+                  "at": 1789027200000,
+                  "count": 1,
+                  "group": "message:70000000-0000-4000-8000-000000000002",
+                  "id": "f80515bae51e40f45d88c0573998282f8fecf09cebfbc06ea7b6e60f0c183091",
+                  "kind": "message",
+                  "path": "Collaboration/records/notices/2026-09/70000000-0000-4000-8000-000000000002.json",
+                  "read": false,
+                  "reason": "notice-you",
+                  "sender": "mayabrooks",
+                  "senders": [
+                    "mayabrooks"
+                  ]
+                }
               ],
               "receipts": [
                 {

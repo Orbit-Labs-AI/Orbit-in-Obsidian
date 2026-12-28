@@ -10,14 +10,16 @@
   "knownReaderDefects": [],
   "expectedWarnings": [
     {
-      "path": "",
-      "kind": "held-record",
+      "path": "Collaboration/log/events/2026-09/94000000-0000-4000-8000-000000000001.json",
+      "kind": "held-file",
       "reason": "Written by a newer Orbit build; update Orbit on this device to read it."
     },
     {
       "path": "Collaboration/log/events/2026-09/94000000-0000-4000-8000-000000000001.json",
-      "kind": "held-file",
-      "reason": "Written by a newer Orbit build; update Orbit on this device to read it."
+      "kind": "held-record",
+      "reason": "Written by a newer Orbit build; update Orbit on this device to read it.",
+      "entity": "comment",
+      "entityId": "91000000-0000-4000-8000-000000000002"
     },
     {
       "path": "Collaboration/records/notices/2026-09/94000000-0000-4000-8000-000000000002.json",
@@ -194,6 +196,7 @@
             "choices": [
               "keep"
             ],
+            "otherText": "",
             "withdrawn": false,
             "when": "2026-09-02T09:00:00.000Z"
           }
