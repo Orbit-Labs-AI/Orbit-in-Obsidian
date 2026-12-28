@@ -2,6 +2,7 @@ import { createHash, randomUUID } from "node:crypto";
 import { mkdir, readdir, readFile, realpath, rename, rm, writeFile } from "node:fs/promises";
 import { join, isAbsolute, relative, sep } from "node:path";
 import { GitError, type GitProcess } from "./process.ts";
+import { transport } from "./settings.ts";
 import { oid, pathOf } from "./format.ts";
 import { blobId, objects, tree, type Page } from "./objects.ts";
 
@@ -25,12 +26,13 @@ export function refName(value: string) {
 }
 
 function remoteUrl(remote: string) {
-  if (/[\x00-\x1f\x7f]/.test(remote)) throw new GitError("invalid-input");
+  if (/^[\s-]|[\x00-\x1f\x7f]/.test(remote)) throw new GitError("invalid-input");
   if (isAbsolute(remote)) return remote;
-  if (!/^(?:(?:https:\/\/|ssh:\/\/(?:[\w.][\w.-]*@)?)[\w.][\w.-]*(?::\d+)?\/|[\w.][\w.-]*@[\w.][\w.-]*:)(?:[\w./-]|%20)+$/.test(remote)) {
-    throw new GitError("invalid-input");
-  }
-  return remote;
+  if (/^(?:ssh|https):\/\//i.test(remote)) {
+    const address = URL.parse(remote);
+    if (address?.hostname && !address.password) return remote;
+  } else if (/^(?:[^\s@/:]+@)?(?:\[[^\]]+\]|[^\s@/:]+):(?!:|\/\/).+$/u.test(remote)) return remote;
+  throw new GitError("invalid-input");
 }
 
 function quote(path: string) {
@@ -163,9 +165,9 @@ export class Recorder {
   }
 
   async #transfer(remote: string, args: string[], { signal, progress }: Transfer) {
-    const url = remoteUrl(remote);
-    const env = { ...await this.isolated(signal), GIT_CONFIG_COUNT: "1", GIT_CONFIG_KEY_0: "remote.orbit.url", GIT_CONFIG_VALUE_0: url };
-    const run = () => this.#git.text(args, { signal, progress, env, network: !isAbsolute(url), timeout: 900_000, idleTimeout: 120_000 });
+    const auth = await transport(this.#git, remoteUrl(remote), signal);
+    const env = { ...await this.isolated(signal), ...auth };
+    const run = () => this.#git.text(args, { signal, progress, env, timeout: 900_000, idleTimeout: 120_000 });
     try { return await run(); }
     catch (error) {
       if (args[0] !== "fetch" || !(error instanceof GitError && error.kind === "damaged")) throw error;

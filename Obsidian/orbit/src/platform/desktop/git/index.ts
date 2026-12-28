@@ -7,16 +7,12 @@ import { blobId, diff, objects, tree, type ObjectSpec, type Page } from "./objec
 import { ignored, refs, watchRefs } from "./refs.ts";
 import { addWorktree, worktrees } from "./worktrees.ts";
 import { converted, settings } from "./settings.ts";
-
 export type { Settings } from "./settings.ts";
-export { blobId } from "./objects.ts";
-
+export { blobId };
 export type { Worktree } from "./worktrees.ts";
 import { Recorder, refName, type CommitInfo, type Transfer } from "./record.ts";
 import { history, lineAuthors, type HistoryOptions } from "./history.ts";
-
 export type { Commit, ParentDiff, HistoryOptions, LineCredit } from "./history.ts";
-
 export type { CommitInfo, Transfer } from "./record.ts";
 export { GitError } from "./process.ts";
 export type { FailureKind } from "./process.ts";
@@ -65,12 +61,13 @@ export async function openGit(folder: string, signal?: AbortSignal, options: { d
   const root = await realpath(folder).catch(() => { throw new GitError("not-repository"); });
   const git = await binary(root, options.gitPath, signal);
   const info = await git.text(["rev-parse", "--show-object-format", "--show-ref-format", "--is-shallow-repository",
-    "--show-prefix", "--path-format=absolute", "--absolute-git-dir", "--git-common-dir"], { signal });
+    "--show-prefix", "--path-format=absolute", "--absolute-git-dir", "--git-common-dir"], { signal, profile: true });
   const [format, storage, shallow, prefix, gitDir, commonDir, extra] = info.split("\n");
   if (prefix) throw new GitError("not-repository");
   if (shallow === "true") throw new GitError("shallow");
   if ((format !== "sha1" && format !== "sha256") || (storage !== "files" && storage !== "reftable")
     || shallow !== "false" || !gitDir || !commonDir || extra !== undefined) throw new GitError("unsupported");
+  await git.bind(gitDir, commonDir, format, storage);
   return new Repository(git, format, storage, gitDir, commonDir, options.deviceDir);
 }
 
@@ -173,10 +170,10 @@ class Repository {
     return this.#recorder.build(parent, pages, info, signal);
   }
 
-  worktrees(signal?: AbortSignal) { return worktrees(this.#git, signal); }
+  worktrees(signal?: AbortSignal) { return worktrees(this.#git, this.#commonDir, signal); }
 
   addWorktree(path: string, commit: string, signal?: AbortSignal) {
-    return addWorktree(this.#git, this.#recorder, path, oid(commit, this.objectFormat), signal);
+    return addWorktree(this.#git, this.#recorder, this.#commonDir, path, oid(commit, this.objectFormat), signal);
   }
 
   async updateRef(ref: string, value: string, expected: string | null, signal?: AbortSignal) {

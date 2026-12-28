@@ -1,7 +1,9 @@
-import { spawn, spawnSync } from "node:child_process";
-import { stat } from "node:fs/promises";
-import { devNull } from "node:os";
-import { setTimeout as delay } from "node:timers/promises";
+import { spawn } from "node:child_process";
+import { rmSync } from "node:fs";
+import { mkdtemp, rm, stat, symlink, writeFile } from "node:fs/promises";
+import { devNull, tmpdir } from "node:os";
+import { join } from "node:path";
+import { finishGroup, stopPid, trackGroup, untrackGroup } from "../processes.ts";
 
 export type FailureKind =
   | "no-git" | "too-old" | "offline" | "authentication" | "rejected" | "locked" | "hook-refused"
@@ -40,41 +42,33 @@ export function failure(message: string, args: string[] = [], code?: number | nu
 }
 
 const safeConfig = [
-  "core.hooksPath=" + devNull, "core.fsmonitor=false", "core.untrackedCache=false",
-  "core.attributesFile=" + devNull, "core.precomposeUnicode=false", "core.pager=",
-  "color.ui=false", "log.showSignature=false", "commit.gpgSign=false", "push.gpgSign=false",
-  "credential.interactive=false", "protocol.ext.allow=never",
-  "fetch.recurseSubmodules=false", "push.recurseSubmodules=no", "submodule.recurse=false",
+  "core.hooksPath=" + devNull, "core.fsmonitor=false", "core.precomposeUnicode=false", "credential.interactive=false",
   "gc.auto=0", "maintenance.auto=false", "core.filesRefLockTimeout=1000", "core.packedRefsTimeout=1000",
 ];
 
 const prefix = ["--no-pager", "--no-replace-objects", "--no-optional-locks",
   ...safeConfig.flatMap(value => ["-c", value])];
 
-function environment(network = false) {
+function environment(profile = false) {
   const env: NodeJS.ProcessEnv = {};
-  for (const key of ["PATH", "HOME", "USERPROFILE", "SystemRoot", "TEMP", "TMP", "TMPDIR", "SSH_AUTH_SOCK"]) {
+  for (const key of ["PATH", "HOME", "USERPROFILE", "SystemRoot", "TEMP", "TMP", "TMPDIR", "SSH_AUTH_SOCK",
+    "XDG_CONFIG_HOME", "HTTP_PROXY", "HTTPS_PROXY", "NO_PROXY", "ALL_PROXY", "http_proxy", "https_proxy", "no_proxy", "all_proxy"]) {
     if (process.env[key]) env[key] = process.env[key];
   }
-  if (network) {
-    for (const key of ["XDG_CONFIG_HOME", "HTTP_PROXY", "HTTPS_PROXY", "NO_PROXY", "ALL_PROXY", "http_proxy", "https_proxy", "no_proxy", "all_proxy"]) {
-      if (process.env[key]) env[key] = process.env[key];
-    }
-  } else {
+  if (!profile) {
     env.GIT_CONFIG_GLOBAL = devNull;
     env.GIT_CONFIG_NOSYSTEM = "1";
   }
   return {
     ...env, LC_ALL: "C", LANG: "C",
     GIT_NO_LAZY_FETCH: "1", GIT_TERMINAL_PROMPT: "0", GIT_ASKPASS: "", SSH_ASKPASS_REQUIRE: "never",
-    GIT_SSH_COMMAND: "ssh -oBatchMode=yes -oStrictHostKeyChecking=yes",
     GIT_ALLOW_PROTOCOL: "file:https:ssh", GIT_ATTR_NOSYSTEM: "1",
   };
 }
 
 export interface Run {
   signal?: AbortSignal | undefined;
-  network?: boolean;
+  profile?: boolean;
   input?: string | Uint8Array | undefined;
   limit?: number;
   timeout?: number;
@@ -90,43 +84,16 @@ interface Options {
   concurrency?: number;
 }
 
-const groups = new Set<number>();
-
-
-function signalGroup(pid: number, signal: NodeJS.Signals | 0) {
-  try { return process.kill(-pid, signal); }
-  catch (error) {
-    const code = (error as NodeJS.ErrnoException).code;
-    if (code === "ESRCH" || (process.platform === "darwin" && code === "EPERM")) return false;
-    throw new GitError("failed");
-  }
-}
-
-async function finishGroup(pid: number) {
-  if (process.platform === "win32" || !signalGroup(pid, "SIGKILL")) return;
-  for (const ms of [1, 2, 4, 8, 16, 32, 64, 128]) {
-    await delay(ms);
-    if (!signalGroup(pid, 0)) return;
-  }
-  throw new GitError("failed");
-}
-
-function stop(pid: number, force: boolean) {
-  if (process.platform === "win32") {
-    spawnSync("taskkill.exe", ["/PID", String(pid), "/T", "/F"], { windowsHide: true, timeout: 2000 });
-    return;
-  }
-  signalGroup(pid, force ? "SIGKILL" : "SIGTERM");
-}
-
-function endGroups() {
-  for (const pid of groups) stop(pid, true);
+const views = new Set<string>();
+function removeViews() {
+  for (const view of views) rmSync(view, { recursive: true, force: true });
 }
 
 export class GitProcess {
   readonly stats = { starts: 0, active: 0, peak: 0, bytesIn: 0, bytesOut: 0 };
   readonly root: string;
   readonly #options: Options;
+  #view?: { GIT_DIR: string; GIT_COMMON_DIR: string; GIT_WORK_TREE: string };
   readonly #lifetime = new AbortController();
   readonly #queue = new Set<() => void>();
   readonly #running = new Set<Promise<void>>();
@@ -136,9 +103,31 @@ export class GitProcess {
     this.#options = options;
   }
 
+  async bind(gitDir: string, common: string, format: string, storage: string) {
+    const view = await mkdtemp(join(tmpdir(), "orbit-refs-")).catch(() => { throw new GitError("failed"); });
+    if (!views.size) process.once("exit", removeViews);
+    views.add(view);
+    this.#view = { GIT_DIR: gitDir, GIT_COMMON_DIR: view, GIT_WORK_TREE: this.root };
+    try {
+      const config = "[core]\nrepositoryformatversion=1\n[extensions]\nobjectformat=" + format + "\nrefstorage=" + storage + "\n";
+      await writeFile(join(view, "config"), config);
+      for (const name of ["HEAD", "packed-refs", "objects", "refs", "reftable", "logs", "info", "worktrees"]) {
+        await symlink(join(common, name), join(view, name), /^(HEAD|packed-refs)$/.test(name) ? "file" : "dir");
+      }
+    } catch {
+      await this.dispose();
+      throw new GitError("unsupported");
+    }
+  }
+
   async dispose() {
     this.#lifetime.abort();
     await Promise.all(this.#running);
+    if (this.#view) {
+      await rm(this.#view.GIT_COMMON_DIR, { recursive: true, force: true });
+      views.delete(this.#view.GIT_COMMON_DIR);
+      if (!views.size) process.off("exit", removeViews);
+    }
   }
 
   check(signal?: AbortSignal) {
@@ -182,7 +171,8 @@ export class GitProcess {
       this.check(signal);
       const cmd = this.#options.binary ?? "git";
       child = spawn(cmd, [...(this.#options.prefix ?? prefix), ...args], {
-        cwd: options.network ? options.env?.GIT_DIR : this.root, env: { ...environment(options.network), ...options.env },
+        cwd: options.env?.GIT_DIR ?? this.root,
+        env: { ...environment(options.profile), ...(!options.env?.GIT_DIR && this.#view), ...options.env },
         detached: process.platform !== "win32", windowsHide: true, stdio: "pipe",
       });
     } catch (error) {
@@ -191,18 +181,15 @@ export class GitProcess {
     }
     this.stats.starts++;
     const pid = child.pid;
-    if (pid) {
-      if (!groups.size) process.once("exit", endGroups);
-      groups.add(pid);
-    }
+    if (pid) trackGroup(pid);
     let error: GitError | undefined, closed = false, inputFailed = false, stderr = "", bytes = 0;
     let grace: ReturnType<typeof setTimeout> | undefined;
     const end = (kind: FailureKind) => {
       if (closed || error) return;
       error = new GitError(kind);
       if (pid) {
-        stop(pid, false);
-        grace = setTimeout(() => stop(pid, true), 400);
+        stopPid(pid, false);
+        grace = setTimeout(() => stopPid(pid, true), 400);
       }
       child.stdout.destroy();
     };
@@ -225,7 +212,7 @@ export class GitProcess {
       child.on("error", cause => end((cause as NodeJS.ErrnoException).code === "ENOENT" ? "no-git" : "failed"));
       const reapAfterOutput = () => {
         if (pid && process.platform !== "win32" && child.stdout.readableEnded &&
-          (child.exitCode !== null || child.signalCode !== null)) stop(pid, true);
+          (child.exitCode !== null || child.signalCode !== null)) stopPid(pid, true);
       };
       child.once("exit", reapAfterOutput);
       child.stdout.once("end", reapAfterOutput);
@@ -235,10 +222,8 @@ export class GitProcess {
         clearTimeout(idle);
         clearTimeout(grace);
         if (pid) {
-          try { await finishGroup(pid); }
-          catch { error = new GitError("failed"); }
-          groups.delete(pid);
-          if (!groups.size) process.off("exit", endGroups);
+          if (!await finishGroup(pid, Boolean(error))) error = new GitError("failed");
+          untrackGroup(pid);
         }
         signal.removeEventListener("abort", cancel);
         if (code === null || !(options.ok ?? [0]).includes(code)) error ??= failure(stderr, args, code);

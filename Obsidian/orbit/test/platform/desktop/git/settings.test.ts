@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { readFile, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { test } from "node:test";
 import { lab, openLocalGit } from "./lab.ts";
@@ -38,4 +39,38 @@ test("files that a filter such as Git LFS converts are named", async t => {
   const repo = await openLocalGit(root);
   t.after(() => repo.dispose());
   assert.deepEqual(await repo.converted(["图 1.png", "Plan.md"]), new Set(["图 1.png"]));
+});
+
+test("local includes and config hooks never cross the boundary; the person's own rewrite still works", async t => {
+  const { home, root, write, git, at, commit } = await lab(t);
+  await write("note", "hello");
+  const base = await commit(), peer = join(home, "peer"), marker = join(home, "marker");
+  await at(home, "clone", "-q", "--bare", root, peer);
+  const old = process.env.HOME;
+  process.env.HOME = home;
+  t.after(() => { if (old === undefined) delete process.env.HOME; else process.env.HOME = old; });
+  const hook = '[hook "gate"]\n\tevent = reference-transaction\n\tcommand = "echo ran >> \'' + marker + '\' #"\n';
+  await writeFile(join(home, ".gitconfig"), hook + '[url "file://' + peer + '"]\n\tinsteadOf = work:team/vault\n');
+  const extra = join(home, "extra");
+  await writeFile(extra, hook + '[user]\n\tname = from-include\n\temail = bad@example.invalid\n');
+  await git("config", "include.path", extra);
+  const repo = await openLocalGit(root);
+  t.after(() => repo.dispose());
+  assert.notEqual((await repo.settings()).author?.name, "from-include");
+  await repo.updateRef("refs/heads/test", base, null);
+  await repo.addWorktree(join(home, "copy"), base);
+  assert.equal(await repo.fetch("work:team/vault", "main"), base);
+  await assert.rejects(readFile(marker), { code: "ENOENT" });
+  assert.equal(await git("rev-parse", "test"), base);
+});
+
+test("control characters, option-like or password-bearing addresses and other protocols are refused", async t => {
+  const { root, write, commit } = await lab(t);
+  await write("note", "hello");
+  const base = await commit();
+  const repo = await openLocalGit(root);
+  t.after(() => repo.dispose());
+  for (const url of ["-work:repo", "work:repo\n", "http://127.0.0.1:1/r", "git://127.0.0.1:1/r", "ext::echo", "file:///not-a-remote", "https://name:secret@127.0.0.1:1/r", "ssh://name:secret@127.0.0.1:1/r"]) {
+    await assert.rejects(repo.push(url, "main", base), { kind: "invalid-input" });
+  }
 });
