@@ -70,7 +70,7 @@ export function query<T>(source: RowSource<T>, view: BoardView, issues: BoardIss
   const stateOf = stateMatcher(source)
   const doneLimit = view.done === "all" || stateRequested(source, view.filters, "done") ? Infinity : Math.max(0, Math.floor(view.done ?? 0))
   const canceled = view.showCanceled || stateRequested(source, view.filters, "canceled")
-  const archived = stateRequested(source, view.filters, "archived")
+  const archived = view.showArchived || stateRequested(source, view.filters, "archived")
   const finished = source.finished ? fieldOf(source, source.finished) : undefined
   function classify(item: T): "open" | HiddenState | null {
     for (const filter of filters) {

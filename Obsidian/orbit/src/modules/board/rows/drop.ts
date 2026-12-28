@@ -1,5 +1,6 @@
-import type { BoardView, Name, Place, RowSource, Value } from "../../../contracts/board.ts"
+import type { Name, Place, RowSource, Value } from "../../../contracts/board.ts"
 import { fieldOf, first, positionOf } from "./fields.ts"
+import type { RowView } from "./rows.ts"
 import { rankBetween, validGap } from "../../../shared/rank.ts"
 
 export type DropTarget =
@@ -15,7 +16,7 @@ export type DropPlan =
   | { ok: true; id: string; set: Readonly<Record<string, Value | readonly Value[]>> }
   | { ok: false; reason: DropRefusal; field?: string; says?: Name }
 
-export function planDrop<T>(items: readonly T[], source: RowSource<T>, view: BoardView, id: string, target: DropTarget): DropPlan {
+export function planDrop<T>(items: readonly T[], source: RowSource<T>, view: RowView, id: string, target: DropTarget): DropPlan {
   const index = new Map<string, T>()
   const duplicates = new Set<string>()
   for (const item of items) {

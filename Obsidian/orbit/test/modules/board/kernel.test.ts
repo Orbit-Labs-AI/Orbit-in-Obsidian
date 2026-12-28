@@ -4,7 +4,7 @@ import { boardModule, countWaiting, looks, moveCard, updateLook } from "../../..
 import { detailModule } from "../../../src/contracts/detail.ts"
 import { editorModule } from "../../../src/contracts/editor.ts"
 import { createProject } from "../../../src/contracts/project.ts"
-import { createTask, submitTask, tasks, updateTask, type TaskKey } from "../../../src/contracts/task.ts"
+import { archiveTask, createTask, submitTask, tasks, updateTask, type TaskKey } from "../../../src/contracts/task.ts"
 import { undo, type Module, type Orbit, type Refusal } from "../../../src/kernel/index.ts"
 import { asAct, dropOf } from "../../../src/modules/board/moves.ts"
 import { Tasks } from "../../../src/modules/board/tasks.ts"
@@ -49,6 +49,16 @@ test("a card with open subtasks goes to Done only together with those that were 
   deepStrictEqual([row(book).status, row(page).status], ["todo", "todo"])
   await drop(book, { status: "done" })
   deepStrictEqual([row(book).status, row(page).status], ["done", "done"])
+})
+
+test("moveCard refuses what is not here, what is archived and what changes nothing", async () => {
+  const { world, orbit, me, make, row } = await desk(), key = await make({ title: "One" }), move = (task: TaskKey, to: object) => world.finish(me.call(moveCard, { task, to }, { press: orbit.press() }))
+  await rejects(move("task:nowhere" as TaskKey, { priority: "high" }), code("missing"))
+  await rejects(move(key, {}), code("no-change"))
+  await rejects(move(key, { status: "todo" }), code("no-change"))
+  await world.finish(me.call(archiveTask, { tasks: [key] }, { press: orbit.press() }))
+  await rejects(move(key, { status: "in-progress" }), code("archived"))
+  deepStrictEqual([row(key).status, row(key).archived], ["todo", true])
 })
 
 test("no agent moves a card, whatever it changes", async () => {

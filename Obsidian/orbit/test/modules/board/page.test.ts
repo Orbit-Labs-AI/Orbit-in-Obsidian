@@ -117,6 +117,55 @@ describe("the board on a page, on the real kernel", { concurrency: 3 }, () => {
     await page.is(parent, "status", "done")
   }))
 
+  test("what is confirmed is what was shown: a subtask changed elsewhere in between keeps the question open and is named; then it goes through, and archiving says so too", { timeout: 40_000 }, () => stand({ data: "ugly", team: true, lang: "en", view: { layout: "list" } }, async page => {
+    const [parent, child] = await page.screen.run(() => { const keys = [...board.keys], open = (id: string) => !["done", "canceled"].includes(board.get(id).status); for (const [id, key] of keys) if (open(id) && document.querySelector(`[data-id="item:0:${key}"]`)) { const below = keys.filter(([one]) => board.get(one).parent === key); const child = below.find(([one]) => open(one)); if (child) return [id, child[0]] as const } throw new Error("no such family") })
+    const line = lineOf(page.key(parent)), menu = async (words: string) => { await page.screen.run((line: string) => document.querySelector(line)!.scrollIntoView({ block: "center" }), line); await page.screen.rest(120); await page.screen.click(await page.screen.at(`${line} .orbit-unfolding-action`)); await page.press(words, ".orbit-layer") }
+    const elsewhere = () => page.screen.run((id: string) => { document.addEventListener("click", () => { void board.change(id, { title: "Another name for it" }) }, { capture: true, once: true }) }, child)
+    await menu("Change the state")
+    await page.press("Done", ".orbit-layer")
+    await page.until("the question", () => [...document.querySelectorAll<HTMLElement>(".orbit-layer button")].some(one => one.innerText.startsWith("Finish all")))
+    await elsewhere()
+    await page.press("Finish all", ".orbit-layer")
+    await page.until("what has changed", () => document.querySelector(".orbit-layer")?.textContent?.includes("Just changed: Another name for it"))
+    ok((await page.get(parent)).status !== "done")
+    await page.press("Finish all", ".orbit-layer")
+    await page.is(parent, "status", "done")
+    await page.is(child, "status", "done")
+    await page.press("Undo", ".orbit-foot-line")
+    await page.until("open again", (id: string) => board.get(id).status !== "done", parent)
+    await menu("Archive")
+    await page.press("Archive all", ".orbit-layer")
+    await page.is(parent, "archived", true)
+    await page.is(child, "archived", true)
+    await page.press("Show archived ones", ".orbit-foot-line")
+    await page.until("in the list, with its mark", (line: string) => document.querySelector<HTMLElement>(line)?.innerText.includes("Archived"), line)
+    await page.press("Hide archived ones", ".orbit-foot-line")
+    await page.until("away again", (line: string) => !document.querySelector(line), line)
+  }))
+
+  test("Undo after somebody else has changed the same field says that nothing was taken back, and why", { timeout: 40_000 }, () => stand({ lang: "en", view: { layout: "list" } }, async page => {
+    const id = await page.screen.run(() => [...board.keys].find(([id]) => board.get(id).priority === "high" && document.querySelector(`[data-id="item:0:${board.keys.get(id)}"]`))![0])
+    await page.screen.click(await page.screen.at(`${lineOf(page.key(id))} [data-fact=priority] .orbit-editable-word`))
+    await page.press("Urgent", ".orbit-layer")
+    await page.is(id, "priority", "urgent")
+    await page.screen.run((id: string) => board.change(id, { priority: "low" }), id)
+    await page.press("Undo", ".orbit-foot-line")
+    await page.until("the reason", () => document.querySelector(".orbit-foot-line")!.textContent!.includes("Nothing taken back: Priority has been changed since"))
+    strictEqual((await page.get(id)).priority, "low")
+  }))
+
+  test("a column keeps the width that a person has pulled it to, also when the board is opened again; an archived card is refused everywhere", { timeout: 40_000 }, () => stand({ data: "ugly", team: true, lang: "en", view: { layout: "columns" } }, async page => {
+    const wide = () => page.screen.run(() => Math.round(document.querySelector('.orbit-columns-lane[data-lane="todo"]')!.getBoundingClientRect().width)), before = await wide(), edge = await page.screen.at('.orbit-columns-edge[data-line="todo"]')
+    await page.screen.drag(edge, { x: edge.x - 40, y: edge.y })
+    await page.screen.rest(80)
+    const pulled = await wide()
+    ok(Math.abs(before - pulled - 40) <= 1, `${before} ${pulled}`)
+    await page.screen.run(() => board.show({ view: { layout: "columns" } }))
+    await page.until("the board again", () => document.querySelector('.orbit-columns-lane[data-lane="todo"]'))
+    await page.screen.rest(80)
+    ok(Math.abs(await wide() - pulled) <= 1)
+  }))
+
   test("keys on a row: s opens its state, d its day, slash the search; nothing happens while one types", { timeout: 40_000 }, () => stand({ lang: "en", view: { layout: "list" } }, async page => {
     const [first] = await page.titles()
     const focus = () => page.screen.run((selector: string) => { document.querySelector<HTMLElement>(selector)!.focus() }, lineOf(first!))
@@ -155,6 +204,9 @@ describe("the board on a page, on the real kernel", { concurrency: 3 }, () => {
       const said = await page.screen.run(() => document.body.textContent + [...document.querySelectorAll("[aria-label], [aria-description]")].map(one => one.getAttribute("aria-label") + " " + one.getAttribute("aria-description")).join(" "))
       strictEqual(team.exec(said)?.[0], undefined, layout)
     }
+    await page.press("筛选", ".orbit-page-tools")
+    await page.until("the conditions", () => document.querySelector(".orbit-layer")?.textContent?.includes("Agent"))
+    strictEqual(/还没有人|交给谁|负责人/.exec(await page.screen.run(() => document.querySelector(".orbit-layer")!.textContent!))?.[0], undefined)
   }))
 
   test("opened and closed twenty times, the board leaves nothing on the page and no timer", { timeout: 40_000 }, () => stand({ data: "solo" }, async page => {

@@ -2,10 +2,11 @@ import { deepEqual, equal, ok } from "node:assert/strict"
 import { test } from "node:test"
 import { boardModule, boardView, moveCard, refusals, taskKind, todayParts, type BoardView, type Put } from "../../../src/contracts/board.ts"
 import { finishTask, statuses, steps, taskModule, type Status, type Task, type TaskKey } from "../../../src/contracts/task.ts"
+import { askedOf, countedIn, lookOf } from "../../../src/modules/board/looks.ts"
 import { callsOf, dropOf, stepsTo } from "../../../src/modules/board/moves.ts"
 import { planDrop } from "../../../src/modules/board/rows/drop.ts"
 import { boardRows, tally } from "../../../src/modules/board/rows/rows.ts"
-import { Tasks } from "../../../src/modules/board/tasks.ts"
+import { knownIn, lateIn, Tasks } from "../../../src/modules/board/tasks.ts"
 import { partsOfToday, type ForToday } from "../../../src/modules/board/today.ts"
 import { data, reading } from "./world.ts"
 
@@ -50,6 +51,17 @@ test("what a drop does, act by act", () => {
   const drop = (from: Status, to: Parameters<typeof dropOf>[1]) => { const did = dropOf({ key, status: from }, to); return "refused" in did ? did.refused : did.by.id }
   deepEqual([drop("in-review", { status: "done" }), drop("todo", { status: "canceled" }), drop("todo", { status: "in-progress" }), drop("todo", { project: null }), drop("done", { status: "in-progress" })], ["task.finish", "task.cancel", "task.update", "task.move", "board.move-card"])
   deepEqual([drop("done", { status: "canceled" }), drop("todo", { status: "todo" }), drop("todo", {}), drop("todo", { status: "done", project: null })], ["closed", "no-change", "no-change", "only-done"])
+})
+
+test("a card that is archived goes nowhere until it is out of the archive, and none is archived by dropping it", () => {
+  for (const status of all) deepEqual(dropOf({ key, status: "todo", archived: true }, { status }), { refused: "archived" })
+  ok(refusals.archived.en)
+})
+
+test("a look that this version can't read whole keeps what it can read, and an unknown layout is the list", () => {
+  deepEqual(lookOf({ layout: "table", search: "ink", fields: ["due"], filters: { status: ["todo"] } }), { layout: "list", search: "ink", filters: { status: ["todo"] } })
+  deepEqual(lookOf({ layout: "columns", done: "some", levels: false }), { layout: "columns", levels: false })
+  for (const kept of [undefined, null, "list", 3, []]) deepEqual(lookOf(kept), {})
 })
 
 test("what judges stays with task: moveCard holds no Done, and no agent moves cards", () => {
@@ -108,6 +120,26 @@ test("a finished task moved to the archive is found by asking for the archive, a
   equal(shown({ done: "all", showCanceled: true }).includes(away), false)
 })
 
+test("finished, canceled and archived tasks are each shown at a word, and counted as hidden until then", () => {
+  const away = "task:U-001", { items, source } = reading(data("ugly"), "linche", rows => rows.map(row => row.key === away ? { ...row, archived: true } : row)), view = { ...taskKind.views.columns, levels: false }
+  equal(boardRows(items, source, view).hidden.archived, 1)
+  const shown = boardRows(items, source, { ...view, showArchived: true })
+  deepEqual([shown.hidden.archived, shown.rows.some(row => row.kind === "item" && row.id === away)], [0, true])
+  equal(tally(items, source, { ...taskKind.views.list, showArchived: true }, { chips: { all: {} } }).chips["all"], boardRows(items, source, { ...taskKind.views.list, showArchived: true }).count)
+})
+
+test("the overdue number of a column counts the cards that stand in it", () => {
+  const { items, source } = reading(data("ugly")), shown = (view: BoardView) => boardRows(items, source, { ...taskKind.views.columns, ...view }).rows.flatMap(row => row.kind === "item" && !row.context ? [row.item] : [])
+  ok(lateIn(shown({})).get("in-progress")! > 0)
+  deepEqual([...lateIn(shown({ filters: { status: ["todo"] } })).keys()], ["todo"])
+})
+
+for (const name of ["ugly", "solo"] as const) test(`on Today of ${name} the number at a person or agent is what a press on it shows`, () => {
+  const { items, source, known } = reading(data(name)), counts = tally(items, source, countedIn({ layout: "today" }), { fields: ["assignees"] }).values["assignees"]!
+  ok(known.length > 1)
+  for (const { value, open } of counts) equal(open, boardRows(items, source, askedOf({ layout: "list", filters: { assignees: [value] } })).count, String(value))
+})
+
 test("a drop is refused before it is let go", () => {
   const { items, source } = reading(data("ugly")), view = taskKind.views.columns
   const into = planDrop(items, source, view, "task:U-001", { kind: "onto", id: "task:U-005" })
@@ -143,6 +175,10 @@ test("every view that is always there, every chip and every example is one that 
 test("alone, no word of the board names a colleague and no field of the team can be filtered", () => {
   const team = /负责人|验收人|提出人|团队|同事|成员|Assignee|Acceptor|Asked by|\bteam\b|colleague|member/i
   for (const [id, field] of Object.entries(taskKind.fields)) if (!("for" in field)) { const name = "alone" in field ? field.alone : field.name; ok(!team.test(name.zh + name.en), id) }
+  const nobody = /还没有人|nobody|somebody|谁/i, alone = reading(data("solo"))
+  ok(alone.source.fields["assignees"]!.none && !nobody.test(alone.source.fields["assignees"]!.none))
+  ok(alone.items.some(item => item.assignees.some(one => one.to === "person")) || alone.items.length > 0)
+  deepEqual(knownIn([{ ...alone.items[0]!, assignees: [{ to: "person", person: "linche" as never }] }], "linche", "solo"), [])
   for (const chip of Object.values(taskKind.chips)) if (!("for" in chip)) ok(!team.test(chip.name.zh + chip.name.en), chip.name.en)
   const { source } = reading(data("solo"))
   deepEqual(["acceptor", "concerns"].filter(name => name in source.fields), [])

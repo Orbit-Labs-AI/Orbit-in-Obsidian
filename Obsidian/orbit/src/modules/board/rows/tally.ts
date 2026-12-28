@@ -76,7 +76,7 @@ export function tally<T>(items: readonly T[], source: RowSource<T>, view: BoardV
       replaces: new Set(Object.keys(filters)),
       doneLimit: view.done === "all" || stateRequested(source, clicked, "done") ? Infinity : Math.max(0, Math.floor(view.done ?? 0)),
       canceled: view.showCanceled || stateRequested(source, clicked, "canceled"),
-      archived: stateRequested(source, clicked, "archived"),
+      archived: view.showArchived || stateRequested(source, clicked, "archived"),
       shown: 0,
       done: 0,
     }

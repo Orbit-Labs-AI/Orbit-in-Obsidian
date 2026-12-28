@@ -1,7 +1,7 @@
 import { strict as assert } from "node:assert"
 import { test } from "node:test"
-import { boardRows } from "../../../../src/modules/board/rows/rows.ts"
-import type { BoardView, RowSource } from "../../../../src/contracts/board.ts"
+import { boardRows, type RowView } from "../../../../src/modules/board/rows/rows.ts"
+import type { RowSource } from "../../../../src/contracts/board.ts"
 
 interface Thing {
   id: string
@@ -66,7 +66,7 @@ test("Seeded workspaces agree with checking each possible cell and tracing every
     const levels = !!draw(2)
     const descending = !!draw(2)
     const done = draw(6)
-    const view: BoardView = {
+    const view: RowView = {
       group: "project", swimlane: "status", done, levels,
       filters: waiting ? { waiting: [true] } : {}, order: [{ field: "estimate", direction: descending ? "desc" : "asc" }],
     }

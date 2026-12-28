@@ -2,15 +2,16 @@ import { taskKind, todayParts, type BoardView, type Head, type Name, type TodayP
 import { statuses, type Status } from "../../../contracts/task.ts"
 import { daysBetween } from "../../../shared/day.ts"
 import { asWritten, Button, counted, derived, fill, formatDay, h, Path, sentence, StateMark, type Child, type Entries, type Fact, type Group, type Lane, type Live, type Step, type Words } from "../../../ui/index.ts"
-import { whenOf, type Item } from "../tasks.ts"
+import { archived, lateIn, whenOf, type Item } from "../tasks.ts"
 import { actionsOf, dueWord, mark, priorityWord, stateWord, whoWord } from "./change.ts"
-import { pair, type Board, type Row } from "./board.ts"
+import { namesOf, pair, type Board, type Row } from "./board.ts"
 
 const MANY = 200, SEVEN = 7
 const words = {
   tasks: ["任务", "Tasks"], none: ["没有任务", "No tasks"], about: ["进展", "Progress"],
   late: ["逾期 {n} 天", "{n} days overdue"], lateOne: ["逾期 1 天", "1 day overdue"],
   waits: ["等“{title}”完成", "Waits for {title}"], more: ["等“{title}”和另外 {n} 项完成", "Waits for {title} and {n} more"], start: ["{day}起可以做", "Can begin on {day}"], away: ["等的内容还没到这台设备", "Waits for something that isn’t here yet"], circle: ["在互相等待，请选择", "They wait for each other; choose"],
+  broken: ["{fields}读不出来，请打开查看", "{fields} can’t be read; open the task"], twice: ["{fields}在两台设备上改得不同，请确认现在的值", "{fields} was changed differently on two devices; check what it is now"],
   accept: ["等 {person} 验收", "Waits for {person} to accept"], mine: ["等你验收", "Waits for you to accept"], again: ["验收后又改过，等你再看", "Changed since it was accepted; look again"],
   progress: ["{all} 项中完成 {done} 项", "{done} of {all} done"], progressLate: ["{all} 项中完成 {done} 项，逾期 {late} 项", "{done} of {all} done, {late} overdue"], lateIn: ["逾期 {n}", "{n} overdue"],
   all: ["在列表中查看全部 {n} 项", "See all {n} in the list"],
@@ -26,7 +27,9 @@ export function dayWords(day: string, today: string): Words {
 
 const LONG = 60, short = (title: string) => title.length > LONG ? `${title.slice(0, LONG).trimEnd()}…` : title
 
-export function lineOf(board: Board, item: Item): { readonly state: "in-review" | "waiting" | "ready"; readonly label: Words } | null {
+export function lineOf(board: Board, item: Item): { readonly state: "in-review" | "waiting" | "ready" | "failed"; readonly label: Words } | null {
+  const torn = (is: "unreadable" | "other-value") => item.row.$.open.flatMap(one => one.is === is ? [one.field.split("/", 1)[0]!] : []), broken = torn("unreadable"), twice = torn("other-value")
+  if (broken.length || twice.length) return { state: "failed", label: fill(broken.length ? words.broken : words.twice, { fields: namesOf(broken.length ? broken : twice) }) }
   if (item.acceptance === "again") return { state: "in-review", label: words.again }
   if (item.status === "in-review") return { state: "in-review", label: item.acceptor === board.stay.me || item.acceptor === null ? words.mine : fill(words.accept, { person: board.personOf(item.acceptor) }) }
   const on = item.waiting.filter(one => one.on === "prerequisite"), first = on[0], [other] = item.waiting
@@ -119,13 +122,13 @@ export class Rows {
   items(): readonly Row[] { return this.board.shown.value?.rows.filter((row): row is Row => row.kind === "item" && !row.context) ?? [] }
 
   lanes(): readonly Lane[] {
-    const late = new Map(this.board.counts.value.values["status"]?.map(one => [one.value, one.overdue]))
-    return Object.entries(statuses).map(([id, name]) => {
-      const n = late.get(id) ?? 0
+    const items = this.items().map(row => row.item), late = lateIn(items), lanes = Object.entries(statuses).map(([id, name]): Lane => {
+      const n = late.get(id as Status) ?? 0
       return { id, name: pair(name), sign: h(StateMark, { state: id as Status, words: "none" }), folded: id === "done" || id === "canceled", ...n > 0 && { more: fill(words.lateIn, { n }) } }
     })
+    return items.some(item => item.status === "archived") ? [...lanes, { id: "archived", name: pair(archived) }] : lanes
   }
-  lane = (row: Row) => row.item.row.status
+  lane = (row: Row) => row.item.status
   part = (row: Row) => whenOf(row.item, this.board.today.peek())
 }
 export const whens: readonly Group[] = [

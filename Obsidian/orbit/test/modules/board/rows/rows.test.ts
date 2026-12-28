@@ -1,7 +1,7 @@
 import { strict as assert } from "node:assert"
 import { test } from "node:test"
-import { boardRows } from "../../../../src/modules/board/rows/rows.ts"
-import type { BoardView, RowSource } from "../../../../src/contracts/board.ts"
+import { boardRows, type RowView } from "../../../../src/modules/board/rows/rows.ts"
+import type { RowSource } from "../../../../src/contracts/board.ts"
 
 interface Task {
   id: string
@@ -39,7 +39,7 @@ const tasks: Task[] = [
 ]
 
 test("A part stands in its own cell, its parents travel as context and each thing counts once", () => {
-  const view: BoardView = { group: "project", swimlane: "status", order: [{ field: "estimate" }] }
+  const view: RowView = { group: "project", swimlane: "status", order: [{ field: "estimate" }] }
   const result = boardRows(tasks, source, view)
   assert.deepEqual(result.rows.map(row => row.kind === "item" ? [row.id, row.level, row.context] : row.label), [
     "book", "open", ["guide", 0, false], ["map", 1, false],
@@ -114,7 +114,7 @@ test("Missing parents, cycles and duplicate IDs cannot hide a thing, even after 
 })
 
 test("Collapsing a branch hides just its cell's descendants; collapsing a group does not change counts and sums", () => {
-  const view: BoardView = { group: "status" }
+  const view: RowView = { group: "status" }
   const initial = boardRows(tasks, source, view)
   const collapsed = { [initial.cells[0]!.rows[0]!.key]: true }
   const result = boardRows(tasks, source, { ...view, collapsed }, initial)
@@ -128,7 +128,7 @@ test("Collapsing a branch hides just its cell's descendants; collapsing a group 
 })
 
 test("When just one thing changes, the table reuses every unchanged row; the cards point to those very rows", () => {
-  const view: BoardView = { group: "status" }
+  const view: RowView = { group: "status" }
   const first = boardRows(tasks, source, view)
   const changed = tasks.map(task => task.id === "人" ? { ...task, waiting: false } : task)
   const second = boardRows(changed, source, view, first)
@@ -152,7 +152,7 @@ test("Reordering flat rows keeps unchanged rows by key, not by index, even with 
 })
 
 test("A saved note filter cannot expand a list when its context is unavailable, even for an exclusion", () => {
-  const view: BoardView = { filters: { files: { not: [{ ref: "note" }] } } }
+  const view: RowView = { filters: { files: { not: [{ ref: "note" }] } } }
   const unavailable = boardRows(tasks, source, view)
   assert.equal(unavailable.count, 0)
   assert.deepEqual(unavailable.issues, [{ kind: "unresolved-filter", field: "files", ref: "note" }])
@@ -173,7 +173,7 @@ test("A parent declaration gives human labels and unparented rows keep the sourc
 })
 
 test("Reloading plain data after an edit does not redraw unaffected records or conceal nested field edits", () => {
-  const view: BoardView = { group: "status" }
+  const view: RowView = { group: "status" }
   const first = boardRows(tasks, source, view)
   const copy = structuredClone(tasks)
   copy[2]!.files!.push("c")
@@ -259,13 +259,13 @@ test("Input order never leaks: empty order sorts by id, duplicate IDs tie-break 
     { id: "amb", parent: "dup", status: "open", estimate: 1 },
   ]
   const reversed = items.slice().reverse()
-  const view: BoardView = { done: 1 }
+  const view: RowView = { done: 1 }
   const left = boardRows(items, source, view)
   const right = boardRows(reversed, source, view)
   assert.deepEqual(left.rows.map(r => r.kind === "item" ? [r.key, r.item.project ?? null] : r.key),
     right.rows.map(r => r.kind === "item" ? [r.key, r.item.project ?? null] : r.key))
   assert.deepEqual(left.issues, right.issues)
-  const sortedView: BoardView = { order: [{ field: "estimate" }] }
+  const sortedView: RowView = { order: [{ field: "estimate" }] }
   const leftSorted = boardRows(items, source, sortedView)
   const rightSorted = boardRows(reversed, source, sortedView)
   assert.deepEqual(leftSorted.rows.map(r => r.kind === "item" ? [r.key, r.item.project ?? null] : r.key),
@@ -318,7 +318,7 @@ test("With finished declared, view.done picks the latest-finished items regardle
     { id: "recent", status: "done", estimate: 30, finished: "2026-12-25" },
     { id: "undated", status: "done", estimate: 0, finished: null },
   ]
-  const view: BoardView = { done: 2, order: [{ field: "estimate", direction: "asc" }] }
+  const view: RowView = { done: 2, order: [{ field: "estimate", direction: "asc" }] }
   const forward = boardRows(records, timedSource, view)
   const backward = boardRows(records.slice().reverse(), timedSource, view)
   assert.deepEqual(forward.cells[0]!.rows.map(r => r.id), ["open1", "recent", "newest"])

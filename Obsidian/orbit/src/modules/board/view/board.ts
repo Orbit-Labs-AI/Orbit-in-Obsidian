@@ -1,10 +1,11 @@
-import { boardView, looks, taskKind, todayParts, updateLook, type BoardView, type Chip, type Filter, type ItemRow, type Layout, type Name, type RowSource, type Tally, type TodayPart } from "../../../contracts/board.ts"
+import { looks, refusals, taskKind, updateLook, type BoardView, type Chip, type Filter, type ItemRow, type Layout, type Name, type RowSource, type Tally, type TodayPart } from "../../../contracts/board.ts"
 import { items as itemPages, type Act, type ItemCode } from "../../../contracts/detail.ts"
 import { amongOf, openItem, openNew, showing } from "../../../contracts/detail.ts"
 import { projects as projectRecords, type Project } from "../../../contracts/project.ts"
-import { statuses, taskItem, tasks as taskRecords, updateTask, type Assignee, type Status, type Task, type TaskKey } from "../../../contracts/task.ts"
+import { statuses, taskFields, taskItem, tasks as taskRecords, updateTask, type Assignee, type Status, type Task, type TaskKey } from "../../../contracts/task.ts"
 import { Refusal, undo, type ActId, type Revision, type Screen, type Stay } from "../../../kernel/index.ts"
-import { derived, fill, state, toast, type From, type Live, type State, type Surface, type Words } from "../../../ui/index.ts"
+import { derived, fill, state, toast, type From, type Live, type State, type Surface, type Widths, type Words } from "../../../ui/index.ts"
+import { askedOf, countedIn, layoutOf, lookOf } from "../looks.ts"
 import { asAct, dropOf } from "../moves.ts"
 import { planDrop } from "../rows/drop.ts"
 import { boardRows, tally, type BoardRows } from "../rows/rows.ts"
@@ -13,17 +14,14 @@ import { knownIn, sourceOf, Tasks, valueOf, type Item } from "../tasks.ts"
 export type Row = ItemRow<Item>
 export type Verdict = Words | { readonly refused: Words }
 type RevisionOf = (key: TaskKey) => Revision
+export type Came = "done" | "changed" | "refused"
 
 const SAVE_MS = 250, CHIPS: Readonly<Record<string, Chip>> = taskKind.chips
-const TODAY: BoardView = {
-  layout: "today", group: "today", levels: false, done: "all", order: [{ field: "due" }, { field: "priority" }, { field: "rank" }],
-  filters: { today: Object.keys(todayParts).filter(part => part !== "later") },
-}
 export const pair = (name: Name): Words => [name.zh, name.en]
 const words = {
-  undo: ["撤销", "Undo"], undone: ["已撤销", "Undone"], anyway: ["仍然这样做", "Do it anyway"],
-  kept: ["已撤销，另有 {n} 处之后又被改过，没有动", "Undone; {n} changes made since then stay"],
-  changed: ["“{title}”刚被改过，请再看一眼", "{title} has just been changed; look at it again"],
+  undo: ["撤销", "Undo"], undone: ["已撤销", "Undone"], notBack: ["没有撤销：{why}", "Nothing taken back: {why}"], some: ["有些内容", "Some of it"],
+  kept: ["已撤销；{fields}之后又被改过，没有动", "Undone; {fields}: changed since then and left as it is"], nothingBack: ["没有撤销：{fields}之后又被改过", "Nothing taken back: {fields} has been changed since"],
+  changed: ["“{title}”刚被改过，这次没有动它，请再看一眼", "{title} has just been changed, so nothing was done; look at it again"], gone: ["“{title}”已不在这里", "{title} is no longer here"],
   now: ["“{title}”现在是：{state}", "{title} is now: {state}"], saved: ["“{title}”已修改", "{title} is changed"],
   archived: ["“{title}”已归档", "{title} is archived"], back: ["“{title}”已从归档取回", "{title} is out of the archive"],
   to: ["移到“{state}”", "Move to {state}"], along: ["移到“{state}”，连同 {n} 项未完成的子任务", "Move to {state}, together with {n} open subtasks"],
@@ -38,6 +36,11 @@ const untilMidnight = (now: number) => {
   next.setHours(24, 0, 0, 0)
   return next.getTime() - now + 50
 }
+export const namesOf = (fields: readonly string[]): Words => {
+  const names = [...new Set(fields)].flatMap(field => field in taskFields ? [taskFields[field as keyof typeof taskFields]] : [])
+  return names.length ? [names.map(one => one.zh).join("、"), names.map(one => one.en).join(", ")] : words.some
+}
+const isWidths = (value: unknown): value is Widths => typeof value === "object" && value !== null && Object.values(value).every(one => typeof one === "number")
 const same = (a: unknown, b: unknown) => JSON.stringify(a) === JSON.stringify(b)
 
 export class Board {
@@ -55,7 +58,7 @@ export class Board {
   readonly asked: Live<BoardView>
   readonly shown: Live<BoardRows<Item> | null>
   readonly counts: Live<Tally>
-  readonly values: Live<Tally["values"]>
+  readonly widths: State<Widths>
   readonly #projects = state<readonly Project[]>([])
   readonly #rights = state(0)
   readonly #moving = new Map<string, Promise<unknown>>()
@@ -67,8 +70,10 @@ export class Board {
     this.surface = surface
     const { stay, life, ground, screen } = surface, { host, clock } = ground
     this.stay = stay
-    const place = `${stay.me}/all`, input = screen.input as { readonly view?: BoardView } | undefined, kept = boardView.check(stay.get(looks, place)?.changed ?? {})
-    this.view = state<BoardView>(input?.view ?? (kept.ok ? kept.value : {}))
+    const place = `${stay.me}/all`, input = screen.input as { readonly view?: BoardView } | undefined, sizes = "board.widths", sized = host.keep.read(sizes)
+    this.view = state<BoardView>(input?.view ?? lookOf(stay.get(looks, place)?.changed))
+    this.widths = state<Widths>(isWidths(sized) ? sized : {})
+    life.effect(() => { if (this.widths.value !== sized) host.keep.write(sizes, this.widths.value) })
     this.today = state(dayOf(clock.now()))
 
     let seen = true
@@ -105,12 +110,11 @@ export class Board {
       const language = host.language.value
       return sourceOf({ say: name => name[language], person: one => this.person(one), projects: this.projects.value, known: this.known.value }, { me: stay.me, today: this.today.value, workspace: stay.workspace.kind })
     })
-    this.layout = derived(() => (this.view.value.layout ?? "today") as Layout)
-    this.asked = derived(() => this.layout.value === "today" ? TODAY : { ...taskKind.views[this.layout.value], ...this.view.value })
+    this.layout = derived(() => layoutOf(this.view.value))
+    this.asked = derived(() => askedOf(this.view.value))
     let drawn: BoardRows<Item> | undefined
     this.shown = derived(() => this.tasks.value && (drawn = boardRows(this.tasks.value.items, this.source.value, this.asked.value, drawn)))
-    this.counts = derived(() => tally(this.tasks.value?.items ?? [], this.source.value, this.asked.value, { chips: Object.fromEntries(this.chips().map(([id, chip]) => [id, chip.filters])), fields: ["project", "status", "assignees"] }))
-    this.values = derived(() => tally(this.tasks.value?.items ?? [], this.source.value, this.asked.value, { fields: ["status", "project", "priority", "assignees"] }).values)
+    this.counts = derived(() => tally(this.tasks.value?.items ?? [], this.source.value, countedIn(this.view.value), { chips: Object.fromEntries(this.chips().map(([id, chip]) => [id, chip.filters])), fields: ["status", "project", "priority", "assignees"] }))
 
     stay.on(showing, ({ item, open }) => {
       const row = !open && this.shown.peek()?.rows.find(row => row.kind === "item" && !row.context && row.id === item)
@@ -160,7 +164,7 @@ export class Board {
     const on = this.isOn(chip)
     for (const [name, filter] of Object.entries(chip.filters)) this.filter(name, on ? undefined : filter)
   }
-  clear() { this.#cameFromToday = false; this.set({ search: undefined, filters: undefined, done: undefined }) }
+  clear() { this.#cameFromToday = false; this.set({ search: undefined, filters: undefined, done: undefined, showCanceled: undefined, showArchived: undefined }) }
   all(part: TodayPart) { this.#cameFromToday = false; this.set({ layout: "list", search: undefined, filters: { today: [part] }, done: "all" }) }
 
   mayEdit(item: Item) {
@@ -185,37 +189,45 @@ export class Board {
     return this.stay.call(openNew, { by: taskItem.creates!.by.id, with: { ...project && { project }, ...status && { status } } })
   }
 
-  async act(item: Item, make: (revision: RevisionOf) => Act, event: Event | undefined, said: (row: Task | undefined) => Words): Promise<boolean> {
+  async act(item: Item, make: (revision: RevisionOf) => Act, event: Event | undefined, said: (row: Task | undefined) => Words, asks = false): Promise<Came> {
     const press = this.surface.screen.pressed(event), tasks = this.tasks.peek(), before = this.#moving.get(item.key)
-    const now: RevisionOf = key => this.stay.get(taskRecords, key)!.$.revision, drawn: RevisionOf = key => tasks?.byKey.get(key)?.row.$.revision ?? now(key)
+    const drawn: RevisionOf = key => (tasks?.byKey.get(key) ?? item).row.$.revision, now: RevisionOf = key => this.stay.get(taskRecords, key)?.$.revision ?? drawn(key)
     const run = (async () => {
       await before
-      return this.#send(item, make(before ? now : drawn), press, said, () => make(now))
+      return this.#send(item, make(before ? now : drawn), press, said, asks)
     })()
     this.#moving.set(item.key, run)
     try { return await run } finally { if (this.#moving.get(item.key) === run) this.#moving.delete(item.key) }
   }
-  async #send(item: Item, { by, input, expect }: Act, press: ReturnType<Screen["pressed"]>, said: (row: Task | undefined) => Words, again: () => Act): Promise<boolean> {
-    const { ground } = this.surface, key = item.key
+  async #send(item: Item, { by, input, expect }: Act, press: ReturnType<Screen["pressed"]>, said: (row: Task | undefined) => Words, asks: boolean): Promise<Came> {
+    const { ground } = this.surface, { key, title } = item
+    if (!this.stay.get(taskRecords, key)) { toast(ground, { key, text: fill(words.gone, { title }), tone: "warn" }); return "refused" }
     try {
       const { act } = await this.stay.call(by, input, { expect, ...press && { press } })
-      if (!act) return true
+      if (!act) return "done"
       this.#last = act
       toast(ground, { key, text: said(this.stay.get(taskRecords, item.key)), action: { label: words.undo, onPress: (from: From) => this.undo(act, from.event) } })
-      return true
+      return "done"
     } catch (error) {
       if (!(error instanceof Refusal)) throw error
-      if (error.code !== "changed") toast(ground, { key, text: pair(error.says), tone: "warn" })
-      else toast(ground, { key, text: fill(words.changed, { title: item.title }), tone: "warn", action: { label: words.anyway, onPress: (from: From) => this.#send(item, again(), this.surface.screen.pressed(from.event), said, again) } })
-      return false
+      const changed = error.code === "changed"
+      if (!changed || !asks) toast(ground, { key, text: changed ? fill(words.changed, { title }) : pair(error.says), tone: "warn" })
+      return changed ? "changed" : "refused"
     }
   }
   async undo(act: ActId | null, event: Event) {
     const which = act ?? this.#last
     if (!which) return
     if (which === this.#last) this.#last = null
-    const press = this.surface.screen.pressed(event), { out } = await this.stay.call(undo, { act: which }, press ? { press } : {})
-    toast(this.surface.ground, { key: "board.undo", text: out.kept.length ? fill(words.kept, { n: out.kept.length }) : words.undone })
+    const press = this.surface.screen.pressed(event), say = (text: Words, tone?: "warn") => toast(this.surface.ground, { key: "board.undo", text, ...tone && { tone } })
+    try {
+      const { out: { undone, kept } } = await this.stay.call(undo, { act: which }, press ? { press } : {})
+      if (!kept.length) return say(words.undone)
+      say(fill(undone ? words.kept : words.nothingBack, { fields: namesOf(kept.map(path => path.split("/")[2] ?? "")) }), "warn")
+    } catch (error) {
+      if (!(error instanceof Refusal)) throw error
+      say(fill(words.notBack, { why: pair(error.says) }), "warn")
+    }
   }
 
   write(item: Item, name: keyof typeof taskItem.fields & string, change: unknown, event?: Event) {
@@ -230,23 +242,24 @@ export class Board {
     }
   }
 
-  #drop(item: Item, status: Status) {
+  #drop(item: Item, status: Status | "archived") {
+    if (item.status === "archived" || status === "archived") return { refused: item.status === "archived" ? "archived" : "to-archive", says: undefined } as const
     const plan = planDrop(this.tasks.peek()!.items, this.source.peek(), this.asked.peek(), item.key, { kind: "group", value: status })
     if (!plan.ok) return { refused: plan.reason, says: plan.says } as const
     const along = status === "done" ? this.tasks.peek()!.openBelow(item.key) : [], drop = dropOf({ key: item.key, status: item.row.status }, { status }, along.map(one => one.key))
     return "refused" in drop ? { refused: drop.refused, says: undefined } as const : { drop, along }
   }
-  means(item: Item, status: Status, refusals: Readonly<Record<string, Name>>): Verdict {
+  means(item: Item, status: Status | "archived"): Verdict {
     const found = this.#drop(item, status)
-    if ("refused" in found) return { refused: pair(found.says ?? refusals[found.refused]!) }
+    if ("refused" in found || status === "archived") return { refused: pair("refused" in found && found.says || refusals["refused" in found ? found.refused : "to-archive"]) }
     const may = this.stay.may(found.drop.by, found.drop.input)
     if (!may.yes) return { refused: pair(may.says) }
     const state = pair(statuses[status])
     return found.along.length ? fill(words.along, { state, n: found.along.length }) : fill(words.to, { state })
   }
-  move(item: Item, status: Status, event: Event): Promise<boolean> | "ask" {
+  move(item: Item, status: Status | "archived", event: Event): Promise<Came> | "ask" {
     const found = this.#drop(item, status)
-    if ("refused" in found) return Promise.resolve(false)
+    if ("refused" in found) return Promise.resolve("refused")
     if (found.along.length) return "ask"
     return this.act(item, revision => asAct(found.drop, [revision(item.key)]), event, this.isNow(item))
   }

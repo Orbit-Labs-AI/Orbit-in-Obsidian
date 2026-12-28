@@ -1,7 +1,7 @@
 import { strict as assert } from "node:assert"
 import { test } from "node:test"
-import { boardRows } from "../../../../src/modules/board/rows/rows.ts"
-import type { BoardView, RowSource } from "../../../../src/contracts/board.ts"
+import { boardRows, type RowView } from "../../../../src/modules/board/rows/rows.ts"
+import type { RowSource } from "../../../../src/contracts/board.ts"
 
 test("10,000 things, five levels, two groupings: one edited leaf replaces only its own row", t => {
   const items = Array.from({ length: 10_000 }, (_, i) => ({
@@ -16,7 +16,7 @@ test("10,000 things, five levels, two groupings: one edited leaf replaces only i
       estimate: { read: item => item.estimate, sum: true },
     },
   }
-  const view: BoardView = {
+  const view: RowView = {
     group: "project", swimlane: "status", order: [{ field: "estimate" }], filters: { estimate: { from: 0 } },
   }
   const start = performance.now()

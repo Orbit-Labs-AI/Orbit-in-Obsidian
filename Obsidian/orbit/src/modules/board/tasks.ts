@@ -90,13 +90,13 @@ export function sourceOf({ say, person, projects, known }: Naming, { me, today, 
   const names = new Map<string, string>(projects.map(one => [one.key, one.name])), hay = new WeakMap<Item, string>()
   const words = (options: Readonly<Record<string, Name>>) => Object.entries(options).map(([value, name]) => ({ value, label: say(name) }))
   const plain = (read: (item: Item) => Value | readonly Value[], more: Partial<Field<Item>> = {}): Field<Item> => ({ read, ...more })
-  const none = (field: "status" | "due" | "assignees" | "project") => say(taskKind.fields[field].none)
+  const none = (field: "status" | "due" | "project") => say(taskKind.fields[field].none)
   const context: FilterContext = { me, today, myAgents: known.filter(one => one.to === "agent" && one.person === me).map(valueOf), weekStartsOn: 1 }
   const fields: Record<BoardField, Field<Item>> = {
     title: plain(item => item.title),
     status: plain(item => item.status, { writable: true, values: [...words(statuses), { value: "archived", label: say(archived) }], none: none("status") }),
     due: plain(item => item.due, { none: none("due") }),
-    assignees: plain(item => item.who, { multiple: true, none: none("assignees"), values: known.map(one => ({ value: valueOf(one), label: person(one) })) }),
+    assignees: plain(item => item.who, { multiple: true, none: say(taskKind.fields.assignees[workspace === "solo" ? "noneAlone" : "none"]), values: known.map(one => ({ value: valueOf(one), label: person(one) })) }),
     project: plain(item => item.project, { writable: true, none: none("project"), values: projects.map(one => ({ value: one.key, label: one.name })) }),
     priority: plain(item => item.row.priority, { writable: true, values: words(priorities).reverse() }),
     waits: plain(item => item.waits),
@@ -125,8 +125,14 @@ export const archived: Name = { zh: "已归档", en: "Archived" }
 export function knownIn(items: readonly Item[], me: string, workspace: "solo" | "team"): Assignee[] {
   const found = new Map<string, Assignee>()
   if (workspace === "team") found.set(me, { to: "person", person: me })
-  for (const item of items) for (const one of item.assignees) found.set(valueOf(one), one)
+  for (const item of items) for (const one of item.assignees) if (workspace === "team" || one.to === "agent") found.set(valueOf(one), one)
   return [...found.values()]
+}
+
+export function lateIn(items: readonly Item[]): ReadonlyMap<Item["status"], number> {
+  const found = new Map<Item["status"], number>()
+  for (const { status, overdue } of items) if (overdue) found.set(status, (found.get(status) ?? 0) + 1)
+  return found
 }
 
 const WEEK = 7

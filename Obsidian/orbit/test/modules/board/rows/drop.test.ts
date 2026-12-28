@@ -1,8 +1,8 @@
 import { strict as assert } from "node:assert"
 import { test } from "node:test"
 import { planDrop } from "../../../../src/modules/board/rows/drop.ts"
-import { boardRows } from "../../../../src/modules/board/rows/rows.ts"
-import type { BoardView, RowSource } from "../../../../src/contracts/board.ts"
+import { boardRows, type RowView } from "../../../../src/modules/board/rows/rows.ts"
+import type { RowSource } from "../../../../src/contracts/board.ts"
 
 interface Task {
   id: string
@@ -28,7 +28,7 @@ const source: RowSource<Task> = {
     waiting: { read: () => true },
   },
 }
-const view: BoardView = { group: "project", swimlane: "assignees", order: [{ field: "rank" }] }
+const view: RowView = { group: "project", swimlane: "assignees", order: [{ field: "rank" }] }
 
 test("A drop onto a group, a swimlane or both asks for just the changed fields, never discarding other assignees", () => {
   assert.deepEqual(planDrop(records, source, view, "x", { kind: "group", value: "guide" }), {
@@ -113,7 +113,7 @@ test("A protected destination is refused with says and a drop above the first ro
     ...source, mayEdit: (_task, field, value) => field === "project" && value === "restricted" ? restricted : true,
   }, view, "x", { kind: "group", value: "restricted" })
   assert.deepEqual(protectedTarget, { ok: false, reason: "read-only", field: "project", says: restricted })
-  const descending: BoardView = { ...view, order: [{ field: "rank", direction: "desc" }] }
+  const descending: RowView = { ...view, order: [{ field: "rank", direction: "desc" }] }
   const move = planDrop(records, source, descending, "x", {
     kind: "between", after: null, before: "b", changeId: "first",
   })
@@ -132,7 +132,7 @@ test("With levels off, between drops ignore parents and only set rank and target
     { id: "c", parent: "p1", project: "guide", assignees: ["mei"], rank: 7 },
     { id: "x", parent: null, project: "map", assignees: ["mei"], rank: 6 },
   ]
-  const flatView: BoardView = { group: "project", levels: false, order: [{ field: "rank" }] }
+  const flatView: RowView = { group: "project", levels: false, order: [{ field: "rank" }] }
   const crossParent = planDrop(flatItems, source, flatView, "x", { kind: "between", after: "a", before: "b", changeId: "c1" })
   assert.equal(crossParent.ok, true)
   if (crossParent.ok) {

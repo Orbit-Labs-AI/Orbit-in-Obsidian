@@ -21,7 +21,7 @@ export function stepsTo(from: Status, to: Status): readonly StepName[] | null {
 }
 
 export interface Doing { readonly by: AnyOperation; readonly input: Readonly<Record<string, unknown>> }
-export interface Moved { readonly key: TaskKey; readonly status: Status }
+export interface Moved { readonly key: TaskKey; readonly status: Status; readonly archived?: boolean }
 
 export function callsOf(task: Moved, to: Put): readonly Doing[] {
   const tasks = [task.key], way = to.status === undefined ? [] : stepsTo(task.status, to.status) ?? [], calls: Doing[] = [], last = way.at(-1)
@@ -37,9 +37,10 @@ export function callsOf(task: Moved, to: Put): readonly Doing[] {
 }
 
 export type Drop = Omit<Put, "status"> & { readonly status?: Status }
-export type NoDrop = { readonly refused: "no-change" | "closed" | "only-done" }
+export type NoDrop = { readonly refused: "no-change" | "closed" | "only-done" | "archived" }
 export function dropOf(task: Moved, to: Drop, along: readonly TaskKey[] = []): Doing | NoDrop {
   const { status, ...rest } = to
+  if (task.archived) return { refused: "archived" }
   if (status === "done" || status === "canceled") {
     if (task.status === status) return { refused: "no-change" }
     if (closed(task.status)) return { refused: "closed" }

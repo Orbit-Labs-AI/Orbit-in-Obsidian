@@ -46,7 +46,7 @@ const Filters = component({
   props: { board: s.own<Board>() }, words, role: "group", keys: [], states: { rest: ["平时", "At rest"] },
 }, () => ({ board }) => h(PropertyList, { label: words.filter, properties: (Object.keys(NAMES) as Asked[]).filter(field => field !== "assignees" || board.people).map(field => ({
   id: field, name: nameOf(board, field),
-  draw: (board.values.value[field] ?? []).filter(one => one.open > 0 || board.has(field, one.value as string | null) || CLOSED.has(one.value)).map(one => h(Toggle, {
+  draw: (board.counts.value.values[field] ?? []).filter(one => one.open > 0 || board.has(field, one.value as string | null) || CLOSED.has(one.value)).map(one => h(Toggle, {
     key: String(one.value), label: asWritten(one.label), count: CLOSED.has(one.value) ? undefined : one.open, on: derived(() => board.has(field, one.value as string | null)), press: () => board.toggle(field, one.value as string | null),
   })),
 })) }))

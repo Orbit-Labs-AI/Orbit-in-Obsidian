@@ -1,11 +1,11 @@
-import { layouts, refusals, type Layout } from "../../../contracts/board.ts"
+import { layouts, type Layout } from "../../../contracts/board.ts"
 import { createTask, type Status } from "../../../contracts/task.ts"
 import type { Screen, Stay } from "../../../kernel/index.ts"
 import {
   AlertBar, Button, columns, component, derived, EmptyState, fill, FootLine, h, list, LoadingState, Page, PlainField, s, Segmented, sentence, state, type Child, type From, type Surface, type Words,
 } from "../../../ui/index.ts"
 import { Board, pair, type Row } from "./board.ts"
-import { due, project, steps, who } from "./change.ts"
+import { due, finishing, project, steps, who } from "./change.ts"
 import { chips, faces, filters, inEffect, wordsOfFilter } from "./find.ts"
 import { Rows, whens } from "./rows.ts"
 
@@ -14,7 +14,7 @@ const words = {
   first: ["写下第一项任务，按回车", "Write the first task and press Enter"], firstLabel: ["第一项任务", "The first task"], nothing: ["今天没有要处理的事", "Nothing for today"], fits: ["没有符合的任务", "No task fits"], clear: ["全部清除", "Clear all"],
   backlog: ["另有 {n} 项待规划", "{n} more in the backlog"], open: ["看全部任务", "See all tasks"],
   shown: ["共 {n} 项", "{n} shown"], hiding: ["共 {n} 项，未显示：{parts}", "{n} shown, not shown: {parts}"], done: ["{n} 项已完成", "{n} done"], canceled: ["{n} 项已取消", "{n} canceled"], away: ["{n} 项已归档", "{n} archived"], filtered: ["{n} 项被筛选掉", "{n} left out by filters"], searched: ["{n} 项不含“{words}”", "{n} without “{words}”"],
-  showDone: ["显示已完成的", "Show finished ones"], hideDone: ["隐藏已完成的", "Hide finished ones"], showCanceled: ["显示已取消的", "Show canceled ones"], today: ["{n} 项在今天的页面上", "{n} on today’s page"],
+  showDone: ["显示已完成的", "Show finished ones"], hideDone: ["隐藏已完成的", "Hide finished ones"], showCanceled: ["显示已取消的", "Show canceled ones"], hideCanceled: ["隐藏已取消的", "Hide canceled ones"], showArchived: ["显示已归档的", "Show archived ones"], hideArchived: ["隐藏已归档的", "Hide archived ones"], today: ["{n} 项在今天的页面上", "{n} on today’s page"],
   circle: ["“{a}”和“{b}”互相放到了对方下面，请打开其中一项，选择它属于哪里。", "{a} and {b} were each put below the other. Open one of them and choose where it belongs."], choose: ["打开“{title}”", "Open {title}"],
 } as const satisfies Record<string, Words>
 
@@ -38,8 +38,8 @@ const Shown = component({
 }, ui => {
   const { board, rows } = ui.props.peek()
   const today = derived(() => rows.today()), items = derived(() => rows.items())
-  const means = (row: Row, lane: string) => board.means(row.item, lane as Status, refusals)
-  const move = (row: Row, lane: string, event: Event) => { const going = board.move(row.item, lane as Status, event); return going === "ask" ? steps(board, row.item, "done")(board.from(row.key, event)) : going }
+  const means = (row: Row, lane: string) => board.means(row.item, lane as Status | "archived")
+  const move = (row: Row, lane: string, event: Event) => { const going = board.move(row.item, lane as Status | "archived", event); return going === "ask" ? finishing(board, row.item)(board.from(row.key, event)) : going }
   const nothing = (): Child => board.tasks.value!.items.length === 0 ? h(First, { board })
     : board.layout.value === "today" ? h(EmptyState, { reason: words.nothing, primary: { label: words.open, onPress: () => board.show("list") } })
     : h(EmptyState, { reason: words.fits, kind: "filtered", primary: { label: words.clear, onPress: () => board.clear() } })
@@ -49,7 +49,7 @@ const Shown = component({
     const drawn = layout === "today" ? today.value : items.value, entries = rows.entries(drawn, view, drawn.length ? null : nothing())
     if (!drawn.length) return nothing()
     if (layout !== "columns") return list<Row>(entries)
-    return columns<Row>({ ...entries, lanes: rows.lanes(), lane: rows.lane, by: "status", part: rows.part, parts: whens, group: rows.project, groups: rows.projects.value, means, onMove: move })
+    return columns<Row>({ ...entries, lanes: rows.lanes(), lane: rows.lane, by: "status", part: rows.part, parts: whens, group: rows.project, groups: rows.projects.value, widths: board.widths, means, onMove: move })
   }
 })
 
@@ -66,7 +66,8 @@ const Foot = component({
   return h(FootLine, {}, [
     sentence(parts.length ? fill(words.hiding, { n: shown.count, parts: [parts.map(one => one[0]).join("，"), parts.map(one => one[1]).join(", ")] }) : fill(words.shown, { n: shown.count }), {}),
     hidden.done > 0 ? h(Button, { label: words.showDone, onPress: () => board.set({ done: "all" }) }) : board.layout.value === "list" && view.done === "all" && h(Button, { label: words.hideDone, onPress: () => board.set({ done: undefined }) }),
-    hidden.canceled > 0 && h(Button, { label: words.showCanceled, onPress: () => board.set({ showCanceled: true }) }),
+    hidden.canceled > 0 ? h(Button, { label: words.showCanceled, onPress: () => board.set({ showCanceled: true }) }) : board.layout.value === "list" && view.showCanceled && h(Button, { label: words.hideCanceled, onPress: () => board.set({ showCanceled: undefined }) }),
+    hidden.archived > 0 ? h(Button, { label: words.showArchived, onPress: () => board.set({ showArchived: true }) }) : view.showArchived && h(Button, { label: words.hideArchived, onPress: () => board.set({ showArchived: undefined }) }),
     (view.search !== undefined || view.filters !== undefined) && h(Button, { label: words.clear, onPress: () => board.clear() }),
   ])
 })

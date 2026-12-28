@@ -39,22 +39,16 @@ export interface Order {
   readonly direction?: "asc" | "desc"
 }
 
-export type Density = "comfortable" | "compact"
-export type CheckboxChoice = "none" | "marked" | "all"
-
 export interface BoardView {
   readonly layout?: string
   readonly search?: string
   readonly filters?: Filters
   readonly group?: string | null
-  readonly swimlane?: string | null
   readonly order?: readonly Order[]
-  readonly fields?: readonly string[]
   readonly levels?: boolean
   readonly done?: "all" | number
   readonly showCanceled?: boolean
-  readonly checkboxes?: CheckboxChoice
-  readonly density?: Density
+  readonly showArchived?: boolean
 }
 
 export type HiddenState = "done" | "canceled" | "archived"
@@ -139,7 +133,7 @@ export const layouts = {
 export type Layout = keyof typeof layouts
 
 const field = text(60)
-export const boardView = shape({
+export const boardView: Type<BoardView> = shape({
   layout: maybe(one(layouts, { zh: "布局：今天、列表或分列", en: "The layout: today, list or columns" })),
   search: maybe(text(200, { zh: "标题、标签或项目里的文字", en: "Words in title, tags or project" })),
   filters: maybe(named(filter, boardLimits.filters, field, { zh: "每个字段要满足什么；同一字段的值满足一个即可", en: "What each field has to be; one of its values is enough" })),
@@ -148,7 +142,8 @@ export const boardView = shape({
   levels: maybe(flag({ zh: "子任务缩进在父任务下", en: "Subtasks stand below their parent" })),
   done: maybe(either(one(["all"]), whole(0, 100_000)), { zh: "显示多少已完成的，最近完成的在先", en: "How many finished ones are shown, the latest first" }),
   showCanceled: maybe(flag({ zh: "显示已取消的", en: "Show canceled ones" })),
-}) as Type<BoardView>
+  showArchived: maybe(flag({ zh: "显示已归档的", en: "Show archived ones" })),
+})
 
 export const todayParts = {
   "for-me": { zh: "等我处理", en: "Waiting for you" }, overdue: { zh: "逾期", en: "Overdue" }, going: { zh: "接着做", en: "Go on with" }, ready: { zh: "可以开始", en: "Ready to begin" },
@@ -156,7 +151,7 @@ export const todayParts = {
 } as const satisfies Record<string, Name>
 export type TodayPart = keyof typeof todayParts
 
-export interface ShownField { readonly name: Name; readonly alone?: Name; readonly for?: "team"; readonly none?: Name }
+export interface ShownField { readonly name: Name; readonly alone?: Name; readonly for?: "team"; readonly none?: Name; readonly noneAlone?: Name }
 export interface Chip { readonly name: Name; readonly filters: Filters; readonly tone?: "crit" | "warn" | "ai"; readonly for?: "team" }
 const said = (zh: string, en: string): Name => ({ zh, en })
 export const taskKind = {
@@ -166,7 +161,7 @@ export const taskKind = {
     title: { name: said("标题", "Title") },
     status: { name: said("状态", "Status"), none: said("状态无法读取", "State can't be read") },
     due: { name: said("截止日期", "Due date"), none: said("没有日期", "No date") },
-    assignees: { name: said("负责人", "Assignee"), alone: said("Agent", "Agent"), none: said("还没有人", "Nobody yet") },
+    assignees: { name: said("负责人", "Assignee"), alone: said("Agent", "Agent"), none: said("还没有人", "Nobody yet"), noneAlone: said("没有交给 Agent", "With no agent") },
     project: { name: said("项目", "Project"), none: said("没有项目", "No project") },
     priority: { name: said("优先级", "Priority") },
     waits: { name: said("在等什么", "Waits for") },
@@ -219,19 +214,20 @@ export const moveCard = operation({
     ].filter(Boolean)
     return language === "zh" ? `移动“${nameOf(task)}”：${parts.join("，")}` : `Move ${nameOf(task)}: ${parts.join(", ")}`
   },
-  refuses: { "no-change": { zh: "它已经在这里了", en: "It is here already" } },
+  refuses: { "no-change": { zh: "它已经在这里了", en: "It is here already" }, archived: { zh: "它已归档，请先取回", en: "It is archived; take it out of the archive first" } },
 })
 const noParent = said("没有父任务", "No parent task")
 export type MoveInput = Of<typeof moveCard.input>
 
 export const refusals = {
+  ...moveCard.refuses, "to-archive": { zh: "归档请用任务的“更多”", en: "Archive it under More of the task" },
   sorted: { zh: "按手动排序时才能调整先后", en: "The order can be changed only in manual order" },
   "different-parents": { zh: "这两行属于不同的父任务", en: "These two rows have different parents" }, "different-cells": { zh: "这两行在不同的分组里", en: "These two rows stand in different groups" },
   "no-group": { zh: "这里没有分组", en: "There are no groups here" }, "would-clear-others": { zh: "它在这个字段里有几个值，请在任务里修改", en: "It has several values here; change them in the task" },
   closed: { zh: "它已经结束，请先重新打开", en: "It is closed; reopen it first" }, "only-done": { zh: "放到这里只会改状态，其他请另外修改", en: "Here only the state changes; change the rest by itself" },
   cycle: { zh: "不能放到它自己的子任务下面", en: "It can't go below its own subtask" }, "read-only": { zh: "这里不能修改", en: "This can't be changed here" },
   "missing-id": { zh: "它已不在这里", en: "It is no longer here" }, "ambiguous-id": { zh: "有两项用了同一个编号，请先处理", en: "Two items have the same ID; settle that first" },
-  "no-gap": { zh: "两项的顺序相同，请先移动其中一项", en: "The two have the same place; move one of them first" }, "no-change": { zh: "它已经在这里了", en: "It is here already" },
+  "no-gap": { zh: "两项的顺序相同，请先移动其中一项", en: "The two have the same place; move one of them first" }, 
 } as const satisfies Record<string, Name>
 
 export const looks = collection({

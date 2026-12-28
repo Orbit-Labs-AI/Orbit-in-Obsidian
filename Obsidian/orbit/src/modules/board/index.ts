@@ -1,9 +1,9 @@
-import { boardMain, boardModule, looks } from "../../contracts/board.ts"
+import { boardMain, boardModule, looks, refusals } from "../../contracts/board.ts"
 import { tasks as taskRecords } from "../../contracts/task.ts"
-import { implement, type Json } from "../../kernel/index.ts"
+import { implement, Refusal, type Json } from "../../kernel/index.ts"
 import { screens } from "../../ui/host.ts"
 import { mount, toast, type Words } from "../../ui/index.ts"
-import { asAct, callsOf } from "./moves.ts"
+import { callsOf } from "./moves.ts"
 import { Tasks } from "./tasks.ts"
 import { draw } from "./view/screen.ts"
 
@@ -23,8 +23,12 @@ export default implement(boardModule, context => ({
       return { count: items.reduce((sum, item) => sum + Number(item.today === "for-me"), 0) }
     },
     moveCard(tx, { task, to }) {
-      const row = tx.get(taskRecords, task)
-      if (row) for (const doing of callsOf({ key: task, status: row.status }, to)) { const { by, input } = asAct(doing, []); tx.do(by, input) }
+      const row = tx.get(taskRecords, task), refuse = (code: keyof typeof refusals, as: string = code): never => { throw new Refusal(as, refusals[code]) }
+      if (!row) return refuse("missing-id", "missing")
+      if (row.archived) return refuse("archived")
+      const calls = callsOf({ key: task, status: row.status }, to)
+      if (!calls.length) return refuse("no-change")
+      for (const { by, input } of calls) tx.do(by, input)
       return { task }
     },
     updateLook(tx, { place, changed }) {

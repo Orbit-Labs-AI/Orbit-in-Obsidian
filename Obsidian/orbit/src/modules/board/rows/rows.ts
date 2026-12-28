@@ -8,6 +8,7 @@ import type { BoardView, Field, Head, HiddenState, ItemRow, Place, RowSource, To
 import type { FilterIssue } from "../../../shared/filter.ts"
 
 export type RowView = BoardView & {
+  readonly swimlane?: string | null
   readonly collapsed?: Readonly<Record<string, boolean>>
 }
 
