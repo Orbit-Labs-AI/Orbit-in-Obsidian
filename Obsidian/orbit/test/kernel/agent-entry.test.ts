@@ -172,3 +172,26 @@ test("a launch from a reach preserves its caller, count and every parent restric
   stop.abort();
   assert.equal(child.signal.aborted, true);
 });
+
+test("closing a run while its act is being signed prevents even the queued write, without cancelling its neighbour", { tags: ["ops.operator-attribution"] }, async () => {
+  const world = new World(), host = client(), stop = new AbortController(), wait = Promise.withResolvers<string>();
+  let signing = false;
+  const device = new Device(world, [deskModule, host.module], "ada", { keys: {
+    id: "ada", check: async () => true, sign: async line => {
+      if (!line.includes('"agent":')) return "signed";
+      signing = true;
+      return wait.promise;
+    },
+  } });
+  const orbit = await device.open();
+  const entry = (await host.load(orbit, world)).use(agentEntry);
+  const run = entry.open({ from: orbit.me, signal: stop.signal, agent, bounds: allow });
+  const attempt = assert.rejects(Promise.resolve(run.call(add, { title: "cancelled" })), { code: /^(cancelled|over)$/ });
+  await world.run(world.now + 30);
+  assert.ok(signing);
+  const person = orbit.me.call(add, { title: "kept" });
+  stop.abort();
+  wait.resolve("signed");
+  await world.finish(Promise.all([attempt, person]));
+  assert.deepEqual([...orbit.me.all(notes)].map(row => row.title), ["kept"]);
+});
