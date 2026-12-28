@@ -1101,6 +1101,7 @@ You install nothing. When your inbox names the new version, restart Obsidian onc
 
 ### For developers and agents
 
+- **Suite**: The unified plugin can be built from a verified tag and attested before a maintainer reviews a release draft; publication remains manual (dev.24).
 - **Suite**: Identity's `api.reviews.pageOf(id)` returns the live page whose agent callout carries a review decision's hook; `boundDecision` binds a review decision to a deleted page only while no live page carries its hook, and `reviewPage(app, record)` gives that page before the rationale's (dev.22).
 - **Suite**: `lifecycle.scan` reports `unused-file` (written `derived`) for a file without a user outside the attachment folder and the registries' folders, as `lifecycle.health` does, never lists the private folder of `protection.json` or `orbit-member-folder.json`, and hides a ballot, reply or reaction whose owner was purged (dev.22).
 - **Suite**: Development build 0.1.0-dev.22 is orbit-collab at the commit tagged orbit-collab-v0.1.0-dev.22, after pull request #17; the byte budgets of five bundles rise by 474 to 1,914 bytes for these fixes, and the rule test of the language links accepts links that start with `./` (dev.22).
