@@ -1,10 +1,10 @@
-import { createElement } from "preact";
+import { createElement, createRef } from "preact";
 import { component, state } from "../component.ts";
 import { Icon } from "../icon.ts";
 import { PlainField } from "../parts/plain-field/plain-field.ts";
 import { UnfoldingAction } from "../parts/unfolding-action/unfolding-action.ts";
 import { s } from "../schema.ts";
-import { asWritten, type Words } from "../words.ts";
+import { fill, type Words } from "../words.ts";
 
 export const SettingIntro = component({
   id: "setting-intro",
@@ -88,29 +88,62 @@ export const SettingListEditor = component({
     label: s.words(),
     items: s.own<readonly string[]>(),
     max: s.preset(s.number({ min: 1 }), 100),
-    placeholder: s.optional(s.words()),
-    onChange: s.act<[next: readonly string[]]>(),
+    /** The most characters that one entry may have. */
+    length: s.preset(s.number({ min: 1 }), 200),
+    /** Answers whether it was taken. */
+    onAdd: s.own<(entry: string) => Promise<boolean>>(),
+    onRemove: s.act<[at: number]>(),
   },
   words: {
-    remove: ["移除", "Remove"],
+    remove: ["移除 {entry}", "Remove {entry}"],
     add: ["添加", "Add"],
     empty: ["目前没有条目。", "No entries yet."],
     entry: ["新条目", "New entry"],
+    known: ["列表里已经有这一条。", "The list has this entry already."],
+    long: ["最多 {length} 个字符，现在有 {now} 个。", "At most {length} characters. This has {now}."],
+    full: ["最多 {max} 条，请先移除一条。", "At most {max} entries. Remove one first."],
   },
   role: "group",
-  keys: [],
-  states: { rest: ["平时", "At rest"] },
+  keys: [{ press: "Enter", does: ["添加这一条，可以接着写下一条", "Adds the entry; the next can follow"] }],
+  states: { rest: ["平时，焦点在新条目上", "At rest, with the focus on a new entry"], full: ["已满，不能再添加", "Full, nothing more can be added"] },
 }, ui => {
-  const draft = state("");
-  const addEntry = () => {
-    const { items, max, onChange } = ui.props.peek();
-    const trimmed = draft.peek().trim();
-    if (!trimmed || items.length >= max || items.includes(trimmed)) return;
-    draft.value = "";
-    onChange([...items, trimmed]);
+  const box = createRef<HTMLDivElement>(), stored = state("");
+  const field = () => box.current?.querySelector<HTMLElement>("[data-first]");
+  const check = (raw: string): Words | undefined => {
+    const { items, length } = ui.props.peek(), entry = raw.trim();
+    if (items.includes(entry)) return ui.words("known");
+    return entry.length > length ? fill(ui.words("long"), { length, now: entry.length }) : undefined;
   };
-  return ({ label, items, max, placeholder, onChange }) =>
-    createElement("div", ui.at(),
+  const add = async (raw: string) => {
+    const entry = raw.trim();
+    if (entry && !await ui.props.peek().onAdd(entry)) throw new Error("The entry was not taken");
+  };
+  const remove = (at: number) => {
+    ui.props.peek().onRemove(at);
+    (ui.ground.win.peek().matchMedia("(hover: none)").matches ? box.current : field())?.focus({ preventScroll: true });
+  };
+  return ({ label, items, max }) => {
+    const full = items.length >= max;
+    return createElement("div", { ...ui.at(), ref: box, tabIndex: -1 },
+      createElement("div", ui.at("add"),
+        createElement(PlainField, {
+          label,
+          value: stored,
+          kind: "literal",
+          place: "slip",
+          placeholder: ui.words("entry"),
+          first: true,
+          clears: true,
+          validate: check,
+          ...full ? { locked: fill(ui.words("full"), { max }) } : {},
+          onCommit: add,
+        }),
+        !full && createElement(UnfoldingAction, {
+          icon: "plus",
+          label: ui.words("add"),
+          words: "shown",
+          onPress: () => { field()?.blur(); field()?.focus(); },
+        })),
       items.length === 0
         ? createElement("p", ui.at("empty"), ui.say("empty"))
         : createElement("ul", ui.at("items"),
@@ -118,23 +151,9 @@ export const SettingListEditor = component({
               createElement("span", ui.at("text"), entry),
               createElement(UnfoldingAction, {
                 icon: "x",
-                label: [`${ui.say("remove")} ${entry}`, `${ui.say("remove")} ${entry}`] as Words,
+                label: fill(ui.words("remove"), { entry }),
                 words: "icon",
-                onPress: () => onChange(items.filter((_, i) => i !== index)),
-              })))),
-      items.length < max && createElement("div", ui.at("add"),
-        createElement(PlainField, {
-          label,
-          value: draft,
-          kind: "literal",
-          place: "cell",
-          placeholder: placeholder ?? asWritten(ui.say("entry")),
-          onCommit: () => addEntry(),
-        }),
-        createElement(UnfoldingAction, {
-          icon: "plus",
-          label: ui.words("add"),
-          words: "shown",
-          onPress: addEntry,
-        })));
+                onPress: () => remove(index),
+              })))));
+  };
 });

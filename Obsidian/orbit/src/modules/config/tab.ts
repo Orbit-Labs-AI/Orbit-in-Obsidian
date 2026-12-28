@@ -1,6 +1,7 @@
 import type {
   Group,
   ModuleState,
+  Name,
   Page,
   PageId,
   Setting,
@@ -35,6 +36,24 @@ export interface BuildTabOptions {
   readonly hiddenPages?: ReadonlySet<PageId> | undefined;
   readonly mod?: string | undefined;
   readonly onChanged?: (() => void) | undefined;
+  /** What was drawn for the rows before. A row that is still the same keeps its `draw`, and so its slip and what is typed in it. */
+  readonly before?: Drawn | undefined;
+}
+
+type Draw = TabRow["draw"];
+export type Drawn = Map<string, { readonly from: readonly unknown[]; readonly draw: Draw }>;
+
+/** Two builds in a row share it: the rows of the first are looked up, those of the second are written down. */
+class Rows {
+  readonly now: Drawn = new Map();
+  readonly #before: Drawn;
+  constructor(before: Drawn = new Map()) { this.#before = before; }
+  draw(id: string, from: readonly unknown[], make: () => Draw): Draw {
+    const old = this.#before.get(id), same = old && old.from.length === from.length && old.from.every((one, at) => Object.is(one, from[at]));
+    const draw = same ? old.draw : make();
+    this.now.set(id, { from: same ? old.from : from, draw });
+    return draw;
+  }
 }
 
 const DEFAULT_HIDDEN_PAGES: ReadonlySet<PageId> = new Set<PageId>(["agents"]);
@@ -66,6 +85,8 @@ function makeSettingRow(
   options: BuildTabOptions,
   env: SettingEnv,
   language: Language,
+  rows: Rows,
+  feature: Name,
 ): TabRow {
   return {
     id: setting.id,
@@ -74,7 +95,7 @@ function makeSettingRow(
     aliases: aliasesOf(setting),
     searchable: true,
     shown: () => matchesWhen(setting.when, env),
-    draw: drawSettingRow(options.host, options.stay, setting, as ?? "sentences", options.mod ?? "⌘", options.onChanged),
+    draw: rows.draw(setting.id, [setting, as, feature.zh, feature.en], () => drawSettingRow(options.host, options.stay, setting, as ?? "sentences", feature, options.mod ?? "⌘", options.onChanged)),
   };
 }
 
@@ -82,6 +103,7 @@ function makePartRow(
   part: SettingsPartItem,
   options: BuildTabOptions,
   env: SettingEnv,
+  rows: Rows,
 ): TabRow {
   return {
     id: `part:${part.id}`,
@@ -90,7 +112,7 @@ function makePartRow(
     aliases: [],
     searchable: false,
     shown: () => matchesWhen(part.data.when, env),
-    draw: drawPartRow(options.host, options.stay, part),
+    draw: rows.draw(`part:${part.id}`, [part.data, part.module, options.stay], () => drawPartRow(options.host, options.stay, part)),
   };
 }
 
@@ -103,6 +125,8 @@ function buildGroupRows(
   options: BuildTabOptions,
   env: SettingEnv,
   language: Language,
+  drawn: Rows,
+  features: ReadonlyMap<string, Name>,
 ): TabRow[] {
   const place = `${page.id}/${group.id}`;
   const settings = [...(settingsByPlace.get(place) ?? [])]
@@ -117,14 +141,14 @@ function buildGroupRows(
       const part = partsById.get(ref.part);
       if (part && matchesWhen(part.data.when, env)) {
         emittedParts.add(ref.part);
-        rows.push(makePartRow(part, options, env));
+        rows.push(makePartRow(part, options, env, drawn));
         emitPartsAfter(ref.part);
       }
     }
   };
 
   for (const s of settings) {
-    rows.push(makeSettingRow(s, group.as, options, env, language));
+    rows.push(makeSettingRow(s, group.as, options, env, language, drawn, features.get(s.id) ?? s.name));
     emitPartsAfter(s.id);
   }
 
@@ -133,7 +157,7 @@ function buildGroupRows(
     const part = partsById.get(ref.part);
     if (part && matchesWhen(part.data.when, env)) {
       emittedParts.add(ref.part);
-      rows.push(makePartRow(part, options, env));
+      rows.push(makePartRow(part, options, env, drawn));
     }
   }
 
@@ -142,13 +166,19 @@ function buildGroupRows(
     .sort((a, b) => (a.order ?? a.data.order) - (b.order ?? b.data.order) || a.id.localeCompare(b.id));
   for (const part of extraParts) {
     emittedParts.add(part.id);
-    rows.push(makePartRow(part, options, env));
+    rows.push(makePartRow(part, options, env, drawn));
   }
 
   return rows;
 }
 
 export function buildTabGroups(options: BuildTabOptions): readonly TabGroup[] {
+  return buildTab(options).groups;
+}
+
+function buildTab(options: BuildTabOptions): { readonly groups: readonly TabGroup[]; readonly drawn: Drawn } {
+  const drawn = new Rows(options.before);
+  const features = new Map<string, Name>();
   const language: Language = options.language ?? options.host.language.peek();
   const hidden = options.hiddenPages ?? DEFAULT_HIDDEN_PAGES;
   const env = envOf(options.stay, options.modules);
@@ -162,6 +192,7 @@ export function buildTabGroups(options: BuildTabOptions): readonly TabGroup[] {
       if (!s.at) continue;
       allSettings.push(s);
       settingsById.set(s.id, s);
+      features.set(s.id, modState.name);
       const list = settingsByPlace.get(s.at);
       if (list) list.push(s);
       else settingsByPlace.set(s.at, [s]);
@@ -189,13 +220,13 @@ export function buildTabGroups(options: BuildTabOptions): readonly TabGroup[] {
       const part = partsById.get(partId);
       if (part && matchesWhen(part.data.when, env)) {
         seenTop.add(part.id);
-        pageTopParts.push(makePartRow(part, options, env));
+        pageTopParts.push(makePartRow(part, options, env, drawn));
       }
     }
     for (const part of partsByPlace.get(page.id) ?? []) {
       if (!seenTop.has(part.id) && matchesWhen(part.data.when, env)) {
         seenTop.add(part.id);
-        pageTopParts.push(makePartRow(part, options, env));
+        pageTopParts.push(makePartRow(part, options, env, drawn));
       }
     }
 
@@ -204,7 +235,7 @@ export function buildTabGroups(options: BuildTabOptions): readonly TabGroup[] {
     const advancedSettings: Setting[] = [];
 
     for (const group of page.groups) {
-      const rows = buildGroupRows(page, group, settingsByPlace, partsById, partsByPlace, options, env, language);
+      const rows = buildGroupRows(page, group, settingsByPlace, partsById, partsByPlace, options, env, language, drawn, features);
       if (rows.length === 0) continue;
       const tabGroup: TabGroup = {
         id: `${page.id}/${group.id}`,
@@ -226,6 +257,7 @@ export function buildTabGroups(options: BuildTabOptions): readonly TabGroup[] {
     const groups: TabGroup[] = [
       {
         id: `${page.id}.intro`,
+        plain: true,
         rows: [
           {
             id: `${page.id}.what`,
@@ -234,11 +266,11 @@ export function buildTabGroups(options: BuildTabOptions): readonly TabGroup[] {
             aliases: [],
             searchable: false,
             shown: () => true,
-            draw: drawIntroRow(options.host, toWords(page.what)),
+            draw: drawn.draw(`${page.id}.what`, [], () => drawIntroRow(options.host, toWords(page.what))),
           },
-          ...pageTopParts,
         ],
       },
+      ...(pageTopParts.length > 0 ? [{ id: `${page.id}.top`, rows: pageTopParts }] : []),
       ...mainGroups,
     ];
 
@@ -262,6 +294,7 @@ export function buildTabGroups(options: BuildTabOptions): readonly TabGroup[] {
         groups: [
           {
             id: `${page.id}.advanced.intro`,
+            plain: true,
             rows: [{
               id: `${page.id}.advanced.what`,
               name: "",
@@ -269,7 +302,7 @@ export function buildTabGroups(options: BuildTabOptions): readonly TabGroup[] {
               aliases: [],
               searchable: false,
               shown: () => true,
-              draw: drawIntroRow(options.host, advancedIntro(page)),
+              draw: drawn.draw(`${page.id}.advanced.what`, [], () => drawIntroRow(options.host, advancedIntro(page))),
             }],
           },
           ...advancedGroups,
@@ -309,7 +342,7 @@ export function buildTabGroups(options: BuildTabOptions): readonly TabGroup[] {
     });
   }
 
-  return pageEntries.length > 0 ? [{ id: "orbit.pages", rows: pageEntries }] : [];
+  return { groups: pageEntries.length > 0 ? [{ id: "orbit.pages", rows: pageEntries }] : [], drawn: drawn.now };
 }
 
 export interface ConnectSettingsTabOptions {
@@ -324,10 +357,12 @@ export function connectSettingsTab(options: ConnectSettingsTabOptions): Stop {
   let latestModules: readonly ModuleState[] = [];
   let latestParts: readonly SettingsPartItem[] = [];
   let active = true;
+  let before: Drawn | undefined;
+  const onChanged = () => options.tab.refresh();
 
   const rebuild = () => {
     if (!active) return;
-    const groups = buildTabGroups({
+    const { groups, drawn } = buildTab({
       host: options.host,
       stay: options.stay,
       modules: latestModules,
@@ -335,8 +370,10 @@ export function connectSettingsTab(options: ConnectSettingsTabOptions): Stop {
       language: options.host.language.peek(),
       hiddenPages: options.hiddenPages,
       mod: options.mod,
-      onChanged: () => options.tab.refresh(),
+      onChanged,
+      before,
     });
+    before = drawn;
     options.tab.fill(groups);
   };
 

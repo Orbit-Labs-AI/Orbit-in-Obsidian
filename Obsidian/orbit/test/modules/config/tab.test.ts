@@ -16,6 +16,7 @@ import {
   pendingShortValueOf,
   saysKeyOf,
   scopeWords,
+  settingKind,
   shortValueOf,
   splitPendingSentence,
   targetScopeOf,
@@ -24,6 +25,7 @@ import {
   writeSentence,
 } from "../../../src/modules/config/sentence.ts";
 import { buildTabGroups, connectSettingsTab } from "../../../src/modules/config/tab.ts";
+import { mayBeEmpty, problemOf, rangeOf, readTyped } from "../../../src/modules/config/value.ts";
 import { state, type Host } from "../../../src/ui/index.ts";
 import { createStandinStay, loadRegisterSettings } from "./standin.ts";
 
@@ -274,4 +276,61 @@ test("changed settings survive a simulated restart through persistent storage", 
   } finally {
     fs.rmSync(dir, { recursive: true, force: true });
   }
+});
+
+test("every text, number and list of the register says why it can't be saved, and what can be stored has a sentence", () => {
+  const settings = loadRegisterSettings();
+  for (const setting of settings.filter(one => settingKind(one) === "text" || settingKind(one) === "whole")) {
+    const says = (setting.says ?? {}) as Record<string, unknown>;
+    for (const blank of ["", "  "]) {
+      const problem = problemOf(setting, blank);
+      assert.equal(problem === undefined, settingKind(setting) === "text" && Boolean(says.none), `${setting.id} emptied`);
+      assert.equal(problem === undefined, mayBeEmpty(setting));
+      if (!problem) assert.equal(readTyped(setting, blank), "");
+    }
+    if (settingKind(setting) === "whole") {
+      const { min, max } = rangeOf(setting);
+      for (const good of [min, max, setting.normal]) assert.equal(problemOf(setting, String(good)), undefined, `${setting.id} ${good}`);
+      for (const bad of [min - 1, max + 1, min + 0.5, "x"]) assert.ok(problemOf(setting, String(bad))?.every(Boolean), `${setting.id} ${bad}`);
+    } else {
+      const { max } = setting.type as unknown as { max: number };
+      assert.equal(problemOf(setting, "x".repeat(max)), undefined);
+      assert.ok(problemOf(setting, "x".repeat(max + 1))?.every(said => said.includes(String(max))), setting.id);
+    }
+  }
+});
+
+test("any stored value of any setting shows a word that can be pressed", () => {
+  for (const setting of loadRegisterSettings()) {
+    for (const value of [setting.normal, "", "  ", 0, 1.5, true, false, null, [], ["x"], ["x", "y"], "from-an-old-version", { of: "another device" }]) {
+      const { template, word, plain } = splitSentence(setting, value);
+      for (const at of [0, 1] as const) {
+        assert.ok(word[at].trim(), `${setting.id} = ${JSON.stringify(value)} has no word`);
+        assert.equal(template[at].split("{word}").length, 2, `${setting.id} = ${JSON.stringify(value)}: ${template[at]}`);
+      }
+      assert.ok(plain.zh.trim() && plain.en.trim());
+    }
+  }
+});
+
+test("a row that is still the same keeps what draws it when modules come and go", () => {
+  const settings = loadRegisterSettings(["git.branch", "git.program", "sync.method"]);
+  const modulesOf = (ids: readonly string[]): ModuleState[] => [{ id: "sync", name: { zh: "同步", en: "Sync" }, what: { zh: "", en: "" }, state: "running", takes: [], settings: settings.filter(one => ids.includes(one.id)) }];
+  let tell: (all: readonly ModuleState[]) => void = () => {};
+  const { stay } = createStandinStay({ carrier: "git", modules: modulesOf(["git.branch", "git.program", "sync.method"]) }), filled: (readonly TabGroup[])[] = [];
+  const watched = { ...stay, modules: (show: typeof tell) => { tell = show; show(modulesOf(["git.branch", "git.program", "sync.method"])); return () => {}; } };
+  const stop = connectSettingsTab({ host: fakeHost(), stay: watched, tab: { fill: groups => { filled.push(groups); }, refresh() {}, async open() {} } });
+  const draws = () => {
+    const found = new Map<string, TabRow["draw"]>(), walk = (groups: readonly TabGroup[]) => { for (const { rows } of groups) for (const row of rows) if (isPage(row)) walk(row.groups); else found.set(row.id, row.draw); };
+    walk(filled.at(-1)!);
+    return found;
+  };
+  const first = draws();
+  tell(modulesOf(["git.branch", "sync.method"]));
+  const second = draws();
+  assert.equal(second.has("git.program"), false);
+  for (const [id, draw] of second) if (first.has(id)) assert.ok(draw === first.get(id), `${id} is drawn anew`);
+  tell(modulesOf(["git.branch", "git.program", "sync.method"]));
+  assert.ok(draws().get("git.program") !== first.get("git.program"));
+  stop();
 });
