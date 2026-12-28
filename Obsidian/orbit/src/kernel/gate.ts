@@ -5,7 +5,7 @@ import type { Host } from "./store/host.ts";
 import { collection, type AnyCollection, type Archive, type Look, type Revision } from "./store/record.ts";
 import { Refusal, text, type Words } from "./store/schema.ts";
 import type { Store } from "./store/store.ts";
-import { agree, expired, questions, resolveConflict, stopWaiting, undo } from "./own.ts";
+import { agree, expired, questions, resolveConflict, stopWaiting, switchModule, undo } from "./own.ts";
 import { freeze, GONE, ORDER, same } from "./store/table.ts";
 import { reviewed, Tx } from "./store/tx.ts";
 import type { Work } from "./work.ts";
@@ -24,7 +24,7 @@ export interface Done<O> { readonly out: O; readonly plan?: Plan; readonly act?:
 
 export type Outcome<O> = { readonly is: "never" } | { readonly is: "uncertain" } | { readonly is: "done"; readonly out: O; readonly act: ActId | null };
 const request = (store: Store, by: By, key: string) => store.hash([by.person, by.agent?.id ?? null, key]);
-const privateRead = () => new Refusal("not-allowed", "this record is private");
+const privateRead = () => new Refusal("missing", { en: "The record is not here.", zh: "找不到这条记录。" });
 const reaches = collection({ id: "ops.reaches", feature: "ops.dispatch", place: "device", key: { id: text(80) },
   fields: { op: text(200), sum: text(80), answer: text(5_000_000) } });
 export interface Eye extends Look, Archive {
@@ -200,14 +200,14 @@ export class Gate {
     return { yes: true };
   }
 
-  sees(by: By, of: Collection<any>, id: string): boolean {
+  sees(by: By, of: Collection<any>, id: string, disabling?: string): boolean {
     if (of === questions) {
       const key = questions.key.key.check(id);
       const row = key.ok && this.#store.lookUp.get(questions, key.value);
       if (!row || row.by.person !== by.person || (by.agent && by.agent.id !== row.by.agent?.id) || expired(row.at, this.#host.clock.now())) return false;
     }
     return this.#guards.every(home => {
-      if (!home.on) return true;
+      if (!home.on || (!home.living && home.id === disabling)) return true;
       try {
         if (home.living?.guard) {
           const result: unknown = home.living.guard.sees(by, of, id);
@@ -263,10 +263,15 @@ export class Gate {
       if (op.agent === "asks") asks = true;
       if (op.agent === "never" && !("legacy" in op) && !pressed) throw new Refusal("person-only", "a personal confirmation is required");
     };
-    for (const [op, input] of invoked) need(op, input);
+    const toggle = invoked.get(switchModule) as { module: string; on: boolean } | undefined;
+    const disabling = toggle?.on === false ? toggle.module : undefined;
     for (const change of changes) {
       const of = this.#find(change.in);
-      if (!of || (special && !this.sees(caller.by, of, change.id))) throw privateRead();
+      if (!of || (!change.made && !this.sees(caller.by, of, change.id, disabling))) throw privateRead();
+    }
+    for (const [op, input] of invoked) need(op, input);
+    for (const change of changes) {
+      const of = this.#find(change.in)!;
       const rules = this.#rules.get(change.in) ?? [], direct = rules.filter(([op]) => invoked.has(op));
       const legacy = [...invoked.keys()].some(op => "legacy" in op && !("writes" in op) && op.does !== "read");
       const allowed = (ok: boolean, path: string) => {
