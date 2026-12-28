@@ -124,11 +124,14 @@
     --orbit-field-gap: 1;
     min-width: 0;
     max-width: 100%;
-    padding: 7px 10px !important;
+    padding: 0 !important;
     font-size: var(--font-ui-medium) !important;
     line-height: var(--line-height-normal) !important;
     overflow-wrap: anywhere;
     overflow-x: auto;
+  }
+  :is(.orbit-text, .orbit-writing-bar) > .orbit-shown.markdown-rendered {
+    padding: 7px 10px !important;
   }
   .orbit-shown.markdown-rendered > :is(p, ul, ol, table, pre, blockquote, div, hr, h1, h2, h3, h4, h5, h6) {
     margin-block: 0 !important;
