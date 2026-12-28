@@ -1,4 +1,4 @@
-import { Button, Composer, EditableWord, EmptyState, FailedState, FirstStart, InteractiveBlock, LoadingState, RailPage, TextField, Thread, Toolbar, UnfoldingAction, Wizard, component, h, mount, openDialog, s, sentence, state, treeTable, type Ground, type Host, type Life } from "../../src/ui/index.ts";
+import { Button, EditableWord, EmptyState, FailedState, InteractiveBlock, LoadingState, TextField, Thread, Toolbar, UnfoldingAction, component, h, mount, openDialog, s, sentence, state, treeTable, type Ground, type Host, type Life } from "../../src/ui/index.ts";
 
 /** What must not compile. tsc fails when one of these lines is right after all: then its mark is not needed. */
 export function wrongUses(ground: Ground, life: Life, host: Host, place: Element) {
@@ -85,21 +85,9 @@ export function wrongUses(ground: Ground, life: Life, host: Host, place: Element
   h(LoadingState, { kind: "line", progress: 0.5 });
   // @ts-expect-error an unknown loading kind
   h(LoadingState, { kind: "spinner" });
-  h(RailPage, { label, pages: [] });
-  // @ts-expect-error a rail page with an unknown workspace kind
-  h(RailPage, { label, pages: [], workspace: "enterprise" });
-  h(Composer, { label, onSend: onPress });
-  // @ts-expect-error a composer without an onSend handler
-  h(Composer, { label });
   h(Thread, { label, entries: [] });
   // @ts-expect-error a thread with an unknown status
   h(Thread, { label, entries: [], status: "closed" });
-  h(Wizard, { label, steps: [], onFinish: onPress });
-  // @ts-expect-error a wizard without onFinish
-  h(Wizard, { label, steps: [] });
-  h(FirstStart, { onComplete: onPress });
-  // @ts-expect-error first start with an unknown detected mode
-  h(FirstStart, { detected: "welcome", onComplete: onPress });
   h(InteractiveBlock, { kind: "approval", title: label });
   // @ts-expect-error interactive block with an unknown kind
   h(InteractiveBlock, { kind: "iframe", title: label });

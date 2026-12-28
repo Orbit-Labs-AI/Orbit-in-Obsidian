@@ -1,6 +1,6 @@
 import { createElement } from "preact";
 import type { Example } from "../../component.ts";
-import { Composer } from "../composer/composer.ts";
+import { Button } from "../button/button.ts";
 import { Thread, type ThreadEntry } from "./thread.ts";
 
 const nothing = () => {};
@@ -68,7 +68,7 @@ export const examples: readonly Example[] = [
       passage: { text: "体重只取秋季环志的成鸟，幼鸟另列。", onJump: nothing },
       entries: guideEntries,
       onResolve: nothing,
-      footer: createElement(Composer, { label: ["回复讨论", "Reply to thread"], onSend: nothing }),
+      footer: createElement(Button, { label: ["回复讨论", "Reply to thread"], tone: "quiet", onPress: nothing }),
     }),
   },
   {
@@ -79,7 +79,7 @@ export const examples: readonly Example[] = [
       status: "working",
       entries: streamingEntries,
       onStop: nothing,
-      footer: createElement(Composer, { label: ["追问", "Follow up"], streaming: true, onStop: nothing, onSend: nothing }),
+      footer: createElement(Button, { label: ["追问", "Follow up"], tone: "quiet", onPress: nothing }),
     }),
   },
   {
@@ -89,7 +89,7 @@ export const examples: readonly Example[] = [
       createElement(Thread, {
         label: ["长讨论", "Long thread"],
         entries: fortyEntries,
-        footer: createElement(Composer, { label: ["回复长讨论", "Reply to long thread"], onSend: nothing }),
+        footer: createElement(Button, { label: ["回复长讨论", "Reply to long thread"], tone: "quiet", onPress: nothing }),
       })),
   },
   {
@@ -121,7 +121,7 @@ export const examples: readonly Example[] = [
         reason: ["这条讨论还没有内容，可以直接提问或附上笔记。", "Nothing in this thread yet — ask a question or attach a note."],
         starters: [{ label: ["核对本章数据口径", "Check chapter measurement units"], onPick: nothing }],
       },
-      footer: createElement(Composer, { label: ["开始讨论", "Start thread"], onSend: nothing }),
+      footer: createElement(Button, { label: ["开始讨论", "Start thread"], tone: "quiet", onPress: nothing }),
     }),
   },
 ];

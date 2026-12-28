@@ -7,8 +7,6 @@ import { examples as button } from "./parts/button/examples.ts";
 import { Button } from "./parts/button/button.ts";
 import { examples as chip } from "./parts/chip/examples.ts";
 import { Chip } from "./parts/chip/chip.ts";
-import { Composer } from "./parts/composer/composer.ts";
-import { examples as composer } from "./parts/composer/examples.ts";
 import { Confirm } from "./parts/confirm/confirm.ts";
 import { examples as confirm } from "./parts/confirm/examples.ts";
 import { examples as dialog } from "./parts/dialog/examples.ts";
@@ -23,8 +21,6 @@ import { examples as failedState } from "./parts/failed-state/examples.ts";
 import { FailedState } from "./parts/failed-state/failed-state.ts";
 import { examples as filterChip } from "./parts/filter-chip/examples.ts";
 import { FilterChip } from "./parts/filter-chip/filter-chip.ts";
-import { examples as firstStart } from "./parts/first-start/examples.ts";
-import { FirstStart } from "./parts/first-start/first-start.ts";
 import { examples as footLine } from "./parts/foot-line/examples.ts";
 import { FootLine } from "./parts/foot-line/foot-line.ts";
 import { examples as interactiveBlock } from "./parts/interactive-block/examples.ts";
@@ -43,8 +39,6 @@ import { examples as personMark } from "./parts/person-mark/examples.ts";
 import { PersonMark } from "./parts/person-mark/person-mark.ts";
 import { examples as popover } from "./parts/popover/examples.ts";
 import { Popover } from "./parts/popover/popover.ts";
-import { examples as railPage } from "./parts/rail-page/examples.ts";
-import { RailPage } from "./parts/rail-page/rail-page.ts";
 import { examples as segmented } from "./parts/segmented/examples.ts";
 import { Segmented } from "./parts/segmented/segmented.ts";
 import { examples as sentencePattern } from "./parts/sentence-pattern/examples.ts";
@@ -67,8 +61,6 @@ import { examples as treeTable } from "./parts/tree-table/examples.ts";
 import { TreeTable } from "./parts/tree-table/tree-table.ts";
 import { examples as unfoldingAction } from "./parts/unfolding-action/examples.ts";
 import { UnfoldingAction } from "./parts/unfolding-action/unfolding-action.ts";
-import { examples as wizard } from "./parts/wizard/examples.ts";
-import { Wizard } from "./parts/wizard/wizard.ts";
 import type { Words } from "./words.ts";
 
 export const groups = {
@@ -103,13 +95,9 @@ export const stock: readonly { readonly group: keyof typeof groups; readonly dec
   { group: "patterns", declaration: Disclosure.declaration, examples: disclosure },
   { group: "patterns", declaration: Advanced.declaration, examples: advanced },
   { group: "lists", declaration: TreeTable.declaration, examples: treeTable },
-  { group: "patterns", declaration: RailPage.declaration, examples: railPage },
   { group: "patterns", declaration: Thread.declaration, examples: thread },
-  { group: "patterns", declaration: Composer.declaration, examples: composer },
   { group: "patterns", declaration: EmptyState.declaration, examples: emptyState },
   { group: "patterns", declaration: FailedState.declaration, examples: failedState },
   { group: "patterns", declaration: LoadingState.declaration, examples: loadingState },
-  { group: "patterns", declaration: Wizard.declaration, examples: wizard },
-  { group: "patterns", declaration: FirstStart.declaration, examples: firstStart },
   { group: "patterns", declaration: InteractiveBlock.declaration, examples: interactiveBlock },
 ];
