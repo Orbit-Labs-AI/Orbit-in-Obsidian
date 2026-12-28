@@ -375,7 +375,7 @@ describe("config settings pages in Chrome", () => {
         const phone = harness.createBrowserStandin({ workspace: { kind: "solo" }, form: "phone", modules });
         const groups = harness.buildTabGroups({ host: orbit.host, stay: phone.stay, modules });
         const box = document.querySelector<HTMLElement>("div")!;
-        (window as any).phoneStop = harness.renderTabPageInto(box, groups[0].rows[0]);
+        (window as any).phoneStop = harness.renderTabPageInto(box, groups[0].rows.find((row: { id: string }) => row.id === "sync"));
       }, RAW_ROWS);
       await screen.rest(60);
       await screen.click(await screen.at('[data-row-id="sync.method"] .orbit-editable-word'));
@@ -408,7 +408,7 @@ describe("config settings pages in Chrome", () => {
 
         const box = document.createElement("div");
         document.body.append(box);
-        const stop = harness.renderTabPageInto(box, groups[0].rows[0]);
+        const stop = harness.renderTabPageInto(box, groups[0].rows.find((row: { id: string }) => row.id === "writing"));
         await new Promise(done => requestAnimationFrame(() => setTimeout(done, 40)));
         const explainOnOpen = { ...standin.stats.explainById };
 
