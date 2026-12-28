@@ -62,12 +62,13 @@ node Obsidian/orbit/test/ui/shell/obsidian.app.check.ts ways
 [`server/telemetry/`](server/telemetry/pulse.ts) 是在维护者的机器上单独运行的程序，从不属于插件。两者只共用 `src/shared/usage.ts`，即每条消息在两端都要通过的同一个检查。它需要 macOS、Node.js 26 和一块专门存放消息的磁盘，并且只监听 `127.0.0.1`。
 
 ```sh
-node Obsidian/orbit/server/telemetry/pulse.ts                                    # 列出所有命令
-node Obsidian/orbit/server/telemetry/pulse.ts init /Volumes/<disk>/orbit-pulse   # 只需一次
-node Obsidian/orbit/server/telemetry/pulse.ts password                           # 维护者页面的口令
-node Obsidian/orbit/server/telemetry/pulse.ts build <version>.json <version>.map # 每次发布之前
+node Obsidian/orbit/server/telemetry/pulse.ts init /Volumes/<disk>/orbit-pulse
+node Obsidian/orbit/server/telemetry/pulse.ts password
+node Obsidian/orbit/server/telemetry/pulse.ts build <version>.json <version>.map
 node Obsidian/orbit/server/telemetry/pulse.ts serve
 ```
+
+前两个命令只需运行一次：建立存储，并设置维护者页面的口令。`build` 在版本发布之前登记它，`serve` 开始接收。不带命令运行时，程序会列出全部命令。
 
 `npm test -- telemetry` 运行它的测试。另有三项较重的检查，用 `node --test` 按文件名运行：[`disk.load.check.ts`](test/server/telemetry/disk.load.check.ts) 会拔出、调换并写满一个磁盘映像，[`flood.load.check.ts`](test/server/telemetry/flood.load.check.ts) 用大量请求冲击服务器，[`day.load.check.ts`](test/server/telemetry/day.load.check.ts) 汇总数据最多的日子。
 

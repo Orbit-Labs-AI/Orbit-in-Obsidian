@@ -62,12 +62,13 @@ The last two commands need Obsidian Desktop. The second one takes one of the par
 [`server/telemetry/`](server/telemetry/pulse.ts) is a program of its own for the maintainer's machine and never part of the plugin. It shares only `src/shared/usage.ts`, the one check that every message has to pass on both sides. It needs macOS, Node.js 26 and a disk of its own for the messages, and listens on `127.0.0.1` only.
 
 ```sh
-node Obsidian/orbit/server/telemetry/pulse.ts                                    # lists all commands
-node Obsidian/orbit/server/telemetry/pulse.ts init /Volumes/<disk>/orbit-pulse   # once
-node Obsidian/orbit/server/telemetry/pulse.ts password                           # for the maintainer's page
-node Obsidian/orbit/server/telemetry/pulse.ts build <version>.json <version>.map # before each release
+node Obsidian/orbit/server/telemetry/pulse.ts init /Volumes/<disk>/orbit-pulse
+node Obsidian/orbit/server/telemetry/pulse.ts password
+node Obsidian/orbit/server/telemetry/pulse.ts build <version>.json <version>.map
 node Obsidian/orbit/server/telemetry/pulse.ts serve
 ```
+
+The first two commands are needed once: they make the store and set the pass phrase of the maintainer's page. `build` announces a release before it goes out, and `serve` receives. Without a command the program lists all of them.
 
 `npm test -- telemetry` runs its tests. Three heavier checks run by name with `node --test`: [`disk.load.check.ts`](test/server/telemetry/disk.load.check.ts) tears out, exchanges and fills a disk image, [`flood.load.check.ts`](test/server/telemetry/flood.load.check.ts) floods the server, and [`day.load.check.ts`](test/server/telemetry/day.load.check.ts) adds up the fullest days.
 
