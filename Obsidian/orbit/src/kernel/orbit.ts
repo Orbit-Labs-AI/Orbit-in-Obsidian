@@ -182,7 +182,7 @@ export class Orbit {
       missing: (id, op) => this.#when(op.when) ? op.uses?.find(service => !this.#has(id, service))?.missing : { en: "Unavailable here", zh: "此处不可用" },
       changed: () => { this.#notify(); this.#tellRunning(); },
       part: id => this.part(id), begin: id => this.#begin(id), began: id => this.#began(id), report: (where, error) => this.report(where, error),
-      open: (of, end) => { this.#hold(of, end); return this.store.load(of); },
+      open: (of, end) => { this.#hold(of, end); return this.#gate.openForSight(of); },
       give: (part, alive, signal) => [this.#context(part, alive), this.#speaker({ by: { person }, via: "automatic", signal })], work: this.work, now: () => host.clock.now(),
     };
     for (const module of [kernel, ...modules]) {
@@ -554,7 +554,7 @@ export class Orbit {
         const key = Object.keys(of.key ?? {})[0] ?? "id";
         this.store.live(of, { ...query, where: row => this.#gate.sees(by, of, (row as Record<string, any>)[key]) && (query.where?.(row) ?? true) },
           (rows, act, difference) => draw(scope, of.id, caller => show(rows, freeze(difference) as Difference<KeyOf<typeof of>>, caller), act, of.place === "device"), scope);
-        void this.store.load(of).catch(error => this.report(of.id, error));
+        void this.#gate.openForSight(of).catch(error => this.report(of.id, error));
       }),
       items: (point: Point, show: (items: readonly any[], caller: Speaker) => void) => watch(scope => {
         const ordered = (): readonly any[] => {
