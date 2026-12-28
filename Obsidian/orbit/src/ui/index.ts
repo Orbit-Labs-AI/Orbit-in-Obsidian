@@ -24,8 +24,6 @@ export { EditableWord, type Change, type SlipAction } from "./parts/editable-wor
 export { EmptyState, type EmptyExit } from "./parts/empty-state/empty-state.ts";
 export { FailedState, formatFailureDetails, type FailedDetails, type FailedExit } from "./parts/failed-state/failed-state.ts";
 export { LoadingState } from "./parts/loading-state/loading-state.ts";
-export { describedOf, Field, FieldContext, fieldIds, type FieldIds, type FieldPlace, type ForeignEdit } from "./field/index.ts";
-export { EditableWord, type Change, type SlipAction } from "./parts/editable-word/editable-word.ts";
 export { FilterChip } from "./parts/filter-chip/filter-chip.ts";
 export { FootLine } from "./parts/foot-line/foot-line.ts";
 export { InteractiveBlock, type BlockFooterAction, type BlockHeaderAction, type BlockKind, type BlockState } from "./parts/interactive-block/interactive-block.ts";
@@ -59,6 +57,5 @@ export { Tooltip } from "./parts/tooltip/tooltip.ts";
 export { treeTable, type Cell, type Column, type Move, type TreeTableProps } from "./parts/tree-table/tree-table.ts";
 export { UnfoldingAction } from "./parts/unfolding-action/unfolding-action.ts";
 export type { From, Opens } from "./press.ts";
-export { screens, type Screens } from "./host.ts";
 export { s } from "./schema.ts";
 export { asWritten, counted, fill, type Language, type Words } from "./words.ts";
