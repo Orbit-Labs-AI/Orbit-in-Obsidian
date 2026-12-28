@@ -97,5 +97,7 @@
   {"name":"inline footnote and link label tokens","text":"Text ^[note [[Foot]] #ftag] and [lbl [[InLink]] #ltag](https://a.b) and ![alt [[No]] #no](https://a.b)","sections":[["paragraph",0,0,null]],"items":[],"headings":[],"links":[[37,"[[InLink]]"],[12,"[[Foot]]"]],"embeds":[],"tags":[[48,"#ltag"],[21,"#ftag"]]},
   {"name":"wikilink edge shapes","text":"[[]] [[a\nb]] [[a]b]] [[[c]]] [[a[[b]] ![[d]e]]","sections":[["paragraph",0,1,null]],"items":[],"headings":[],"links":[[13,"[[a]b]]"],[21,"[[[c]]"],[32,"[[b]]"]],"embeds":[[38,"![[d]e]]"]],"tags":[]},
   {"name":"comment and math interaction with inline code","text":"Before `<!--` <!-- [[Hidden]] --> [[Visible]] and $`a$` [[Live]] $b$ and ==#htag==","sections":[["paragraph",0,0,null]],"items":[],"headings":[],"links":[[34,"[[Visible]]"],[56,"[[Live]]"]],"embeds":[],"tags":[[75,"#htag"]]},
-  {"name":"bare double dollar at EOF and repeated heading hashes","text":"# # #\n\n# a # #\n\n$$","sections":[["heading",0,0,null],["heading",2,2,null],["paragraph",4,4,null]],"items":[],"headings":[[0,1,""],[2,1,"a"]],"links":[],"embeds":[],"tags":[]}
+  {"name":"bare double dollar at EOF and repeated heading hashes","text":"# # #\n\n# a # #\n\n$$","sections":[["heading",0,0,null],["heading",2,2,null],["paragraph",4,4,null]],"items":[],"headings":[[0,1,""],[2,1,"a"]],"links":[],"embeds":[],"tags":[]},
+  {"name":"inline code tag keeps inner wikilink","text":"a <code>[[Bob]]</code> b","sections":[["paragraph",0,0,null]],"items":[],"headings":[],"links":[[8,"[[Bob]]"]],"embeds":[],"tags":[]},
+  {"name":"backtick inside inline code tag pairs with later backtick","text":"<code>`</code> [[Bob]] `x`","sections":[["paragraph",0,0,null]],"items":[],"headings":[],"links":[],"embeds":[],"tags":[]}
 ]

@@ -1,4 +1,4 @@
-import { Transaction, type TransactionSpec } from "@codemirror/state";
+import { Text, Transaction, type TransactionSpec } from "@codemirror/state";
 import type { EditorView, ViewUpdate } from "@codemirror/view";
 import type { Life } from "../life.ts";
 import { byOrbit, flattenOneLine } from "./core.ts";
@@ -6,7 +6,7 @@ import type { Writing, Writings } from "./drafts.ts";
 import { noteOf, OrbitField, type Inner } from "./field.ts";
 import { frameBarParent, resolveFrame, setAccessibleLabel, syncFrameError } from "./frame.ts";
 import { Component, Notice } from "./internals.ts";
-import { addPicks, dropPicks, picksOf } from "./picks.ts";
+import { addPicks, dropPicks, lapsePicks, partitionPicks, picksOf, pickStands, retiredPicks } from "./picks.ts";
 import {
   fieldLife,
   type ActionButton,
@@ -18,7 +18,7 @@ import {
   type MergeThree,
   type RenderPreview,
 } from "./ports.ts";
-import { bring, mergePicks, remapPicks } from "./remap.ts";
+import { bring, mergePicks, remapAllPicks } from "./remap.ts";
 import { draw } from "./show.ts";
 import type {
   Asked,
@@ -187,7 +187,7 @@ export abstract class Writer extends Component {
         await writing.flush();
       }
       if (retained && writing.mine) {
-        this.restore(writing.text, writing.picks);
+        this.restore(writing.text, writing.picks, writing.lapsed);
       }
     } else if (writing.unread) {
       await writing.load(found => this.#join(found));
@@ -203,14 +203,22 @@ export abstract class Writer extends Component {
   #join(found: Draft): void {
     const { writing, fresh } = this;
     const typed = writing.mine ? writing.read() : null;
-    const typedPicks = writing.mine ? [...writing.picks] : [];
+    const typedPicks = writing.mine ? [...writing.picks, ...writing.lapsed] : [];
+    const typedForced = writing.mine ? new Set(writing.forced) : new Set<string>();
     const foundPicks = found.picks ?? [];
+    const foundLapsed = found.lapsed ?? [];
+    const foundDoc = Text.of(found.text.split("\n"));
+    const foundForced = new Set<string>();
+    for (const pick of foundLapsed) {
+      if (pickStands(foundDoc, pick)) foundForced.add(pick.id);
+    }
+    const allFound = foundLapsed.length ? [...foundPicks, ...foundLapsed] : foundPicks;
     writing.adopt(found);
     if (typed === null) {
       const finalFound = this.options.shape === "line" ? flattenOneLine(found.text) : found.text;
-      const validFound = remapPicks(found.text, finalFound, foundPicks);
-      writing.picks = validFound;
-      this.restore(finalFound, validFound);
+      const remapped = remapAllPicks(found.text, finalFound, allFound, foundForced);
+      writing.forced = foundForced;
+      this.restore(finalFound, remapped.picks, remapped.lapsed);
       return;
     }
     writing.restored = undefined;
@@ -219,21 +227,37 @@ export abstract class Writer extends Component {
     writing.sendingQuestion = undefined;
     const rawMerged = this.#mergeTexts(fresh, typed, found.text) ?? `${found.text}\n${typed}`;
     const merged = this.options.shape === "line" ? flattenOneLine(rawMerged) : rawMerged;
-    const picks = mergePicks(
-      remapPicks(found.text, merged, foundPicks),
-      remapPicks(typed, merged, typedPicks),
+    const mergedForced = new Set<string>([...foundForced, ...typedForced]);
+    const fromFound = remapAllPicks(found.text, merged, allFound, foundForced);
+    const fromTyped = remapAllPicks(typed, merged, typedPicks, typedForced);
+    const combined = mergePicks(
+      [...fromFound.picks, ...fromFound.lapsed],
+      [...fromTyped.picks, ...fromTyped.lapsed],
     );
-    writing.picks = picks;
-    this.restore(merged, picks);
+    const remapped = partitionPicks(Text.of(merged.split("\n")), combined, mergedForced);
+    writing.forced = mergedForced;
+    this.restore(merged, remapped.picks, remapped.lapsed);
     writing.touch();
   }
 
-  protected restore(text: string, picks: readonly Picked[] = this.writing.picks): void {
+  protected restore(
+    text: string,
+    picks: readonly Picked[] = this.writing.picks,
+    lapsed: readonly Picked[] = this.writing.lapsed,
+  ): void {
     const { writing } = this;
     writing.text = text;
     writing.picks = picks;
+    writing.lapsed = lapsed;
+    const forced = writing.forced;
+    const normal = [...picks, ...lapsed.filter(pick => !forced.has(pick.id))];
+    const stuck = lapsed.filter(pick => forced.has(pick.id));
+    const effects = [
+      ...(normal.length ? [addPicks.of(normal)] : []),
+      ...(stuck.length ? [lapsePicks.of(stuck)] : []),
+    ];
     for (const view of writing.views) {
-      bring(view, text, { effects: addPicks.of(picks), ...quietly("draft") });
+      bring(view, text, { ...(effects.length ? { effects } : {}), ...quietly("draft") });
     }
   }
 
@@ -256,8 +280,15 @@ export abstract class Writer extends Component {
     );
     field.load();
     const { writing } = this;
-    if (writing.mine && writing.picks.length) {
-      field.view.dispatch({ effects: addPicks.of(writing.picks), ...quietly("box") });
+    const forced = writing.forced;
+    const normal = [...writing.picks, ...writing.lapsed.filter(pick => !forced.has(pick.id))];
+    const stuck = writing.lapsed.filter(pick => forced.has(pick.id));
+    const effects = [
+      ...(normal.length ? [addPicks.of(normal)] : []),
+      ...(stuck.length ? [lapsePicks.of(stuck)] : []),
+    ];
+    if (writing.mine && effects.length) {
+      field.view.dispatch({ effects, ...quietly("box") });
     }
     writing.views.add(field.view);
     if (writing.away) field.locked = true;
@@ -306,9 +337,10 @@ export abstract class Writer extends Component {
   #mirror(typed: boolean, { changes, transactions, view }: ViewUpdate): void {
     if (transactions.some(tr => tr.annotation(byOrbit))) return;
     const { writing } = this;
-    const effects = transactions.flatMap(tr =>
-      tr.effects.filter(effect => effect.is(addPicks) || effect.is(dropPicks)),
-    );
+    const effects = transactions.flatMap(tr => [
+      ...tr.effects.filter(effect => effect.is(addPicks) || effect.is(dropPicks)),
+      ...retiredPicks(tr),
+    ]);
     for (const other of writing.views) {
       if (other !== view) other.dispatch({ changes, effects, ...quietly("box") });
     }
@@ -383,6 +415,7 @@ export abstract class Writer extends Component {
 
     const text = writing.read();
     const picks = [...writing.picks];
+    const lapsed = [...writing.lapsed];
     const base = writing.base;
     if (!text.trim() && !options.base && !this.empty) return release();
 
@@ -427,13 +460,20 @@ export abstract class Writer extends Component {
       question = "skipped";
     }
 
-    if (going.length < picks.length) {
-      const keptIds = new Set(going.map(pick => pick.id));
-      const dropped = picks.filter(pick => !keptIds.has(pick.id));
+    const keptIds = new Set(going.map(pick => pick.id));
+    const dropped = [
+      ...picks.filter(pick => !keptIds.has(pick.id)),
+      ...(question === "skipped" ? lapsed : []),
+    ];
+    if (dropped.length) {
       for (const view of writing.views) {
         view.dispatch({ effects: dropPicks.of(dropped), ...quietly("box") });
       }
       writing.picks = going;
+      if (question === "skipped") {
+        writing.lapsed = [];
+        writing.forced = new Set();
+      }
       writing.sending = sendingKey = randomKey();
     }
 
@@ -457,13 +497,26 @@ export abstract class Writer extends Component {
     });
     const sendCall: Promise<{ readonly value: Sent }> = Promise.resolve()
       .then(() =>
-        options.send(text, {
-          key,
-          picks: going,
-          base,
-          action,
-          question,
-        }),
+        options.send(
+          text,
+          question === "skipped"
+            ? {
+                key,
+                picks: [],
+                lapsed: [],
+                base,
+                action,
+                question: "skipped",
+              }
+            : {
+                key,
+                picks: going,
+                lapsed,
+                base,
+                action,
+                question,
+              },
+        ),
       )
       .then(
         raw => ({
@@ -617,7 +670,9 @@ export abstract class Writer extends Component {
       writing.read();
     } else {
       const finalText = this.options.shape === "line" ? flattenOneLine(text) : text;
-      writing.picks = remapPicks(writing.text, finalText, writing.picks);
+      const remapped = remapAllPicks(writing.text, finalText, [...writing.picks, ...writing.lapsed], writing.forced);
+      writing.picks = remapped.picks;
+      writing.lapsed = remapped.lapsed;
       writing.text = finalText;
     }
     if (writing.mine) writing.touch();

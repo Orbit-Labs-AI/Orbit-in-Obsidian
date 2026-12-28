@@ -172,6 +172,7 @@ export function createFakeEditorServices() {
                 const res = await options.send(field.text, {
                   key: "req",
                   picks: writing.picks,
+                  lapsed: [],
                   base: writing.base,
                   action,
                   question: "none",

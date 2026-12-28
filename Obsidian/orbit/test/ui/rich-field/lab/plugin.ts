@@ -29,7 +29,7 @@ import { OrbitComposer } from "../../../../src/ui/rich-field/composer.ts";
 import { byOrbit } from "../../../../src/ui/rich-field/core.ts";
 import { noteOf, OrbitField } from "../../../../src/ui/rich-field/field.ts";
 import { look, lookAgain, type ObsidianEditor, type Owner } from "../../../../src/ui/rich-field/internals.ts";
-import { picksOf } from "../../../../src/ui/rich-field/picks.ts";
+import { lapsedOf, picksOf } from "../../../../src/ui/rich-field/picks.ts";
 import { Shown } from "../../../../src/ui/rich-field/show.ts";
 import { OrbitText } from "../../../../src/ui/rich-field/text.ts";
 
@@ -300,6 +300,7 @@ export default class RichFieldLab extends Plugin {
   told: unknown[] = [];
   mention!: Trigger;
   readonly picksOf = picksOf;
+  readonly lapsedOf = lapsedOf;
   readonly byOrbit = byOrbit;
   readonly allowFieldCommand = (reg: Parameters<typeof allowFieldCommand>[1]) => allowFieldCommand(this.app, reg);
   readonly createField = (parent: HTMLElement, options: FieldOptions) =>
