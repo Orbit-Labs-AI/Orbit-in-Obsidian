@@ -76,6 +76,7 @@ interface LinkTargetInfo {
   path: string;
   sub: string;
   anc: string;
+  elsewhere: boolean;
 }
 
 interface FontPatch {
@@ -538,7 +539,12 @@ export class PrintDocument {
         const fromPath = sourcePathOf(anchor, entry);
         const destPath = resolveTarget(parsed, fromPath);
         const emb = embedOf(anchor);
-        const info: LinkTargetInfo = { path: destPath || "", sub: parsed.subpath || "", anc: "" };
+        const info: LinkTargetInfo = {
+          path: destPath || "",
+          sub: parsed.subpath || "",
+          anc: "",
+          elsewhere: Boolean(destPath) && destPath !== entry.file.path,
+        };
         const known = destPath ? anchors.get(destPath) : undefined;
         const headingKey = info.sub && !info.sub.startsWith("#^")
           ? normH(info.sub.split("#").filter(Boolean).pop())
@@ -551,6 +557,7 @@ export class PrintDocument {
         if (near) {
           if (!near.id) near.id = "pe-" + this.links.length;
           info.anc = near.id;
+          info.elsewhere = false;
         } else if (known) {
           info.anc = (headingKey && known.hs.get(headingKey)) || known.doc;
         }
@@ -583,6 +590,13 @@ export class PrintDocument {
       styleEl.textContent = css;
       this.doc.head.insertBefore(styleEl, this.baseS);
     }
+  }
+
+  vaultLinks(separate: boolean): number {
+    return this.links.filter(anchor => {
+      const info = this.linkInfo.get(anchor);
+      return Boolean(info?.path) && (separate ? info!.elsewhere : !info!.anc);
+    }).length;
   }
 
   async apply(settings: PdfSettings): Promise<void> {

@@ -7,6 +7,7 @@ import type {
   PdfDesktopBackend,
   PrintWindowHandle,
 } from "../export-adapter.ts";
+import { replaceFile } from "./replace-file.ts";
 
 export interface DesktopPdfBackendDeps {
   readonly requireApiVersion?: (version: string) => boolean;
@@ -235,9 +236,7 @@ export function createDesktopPdfBackend(deps: DesktopPdfBackendDeps = {}): PdfDe
         .catch(err => console.error("Orbit PDF", err));
     },
 
-    async writeFile(targetPath: string, bytes: Uint8Array): Promise<void> {
-      await fs.promises.writeFile(targetPath, bytes);
-    },
+    writeFile: (targetPath: string, bytes: Uint8Array): Promise<void> => replaceFile(targetPath, bytes),
 
     async listDirNames(dirPath: string): Promise<string[]> {
       return fs.promises.readdir(dirPath);

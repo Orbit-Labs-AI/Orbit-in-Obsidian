@@ -14,6 +14,17 @@ import { DEFAULT_SETTINGS, MAX_PAGE_MM, PLUGIN_KEYS, clamp, settingsKey } from "
 
 export type ExportDialogFormat = "pdf" | "docx";
 
+interface Bilingual {
+  readonly zh: string;
+  readonly en: string;
+}
+
+interface ExportDialogOmission {
+  readonly kind: string;
+  readonly count: number;
+  readonly message: Bilingual;
+}
+
 export interface ExportDialogWordSummary {
   readonly title: string;
   readonly language: string;
@@ -26,11 +37,7 @@ export interface ExportDialogWordSummary {
     readonly pictures: number;
     readonly footnotes: number;
   };
-  readonly omissions: readonly {
-    readonly kind: string;
-    readonly count: number;
-    readonly message: { readonly zh: string; readonly en: string };
-  }[];
+  readonly omissions: readonly ExportDialogOmission[];
 }
 
 export interface ExportDialogWordSupport {
@@ -44,7 +51,12 @@ export interface ExportDialogWordSupport {
     readonly openAfterExport: boolean;
     readonly onProgress?: (done: number, total: number) => void;
     readonly signal?: AbortSignal;
-  }): Promise<{ readonly written: readonly string[]; readonly bytes: number }>;
+  }): Promise<{
+    readonly written: readonly string[];
+    readonly bytes: number;
+    readonly omissions: readonly ExportDialogOmission[];
+    readonly remarks: readonly Bilingual[];
+  }>;
 }
 
 export interface ExportDialogOwner {
@@ -88,8 +100,7 @@ type RowSpec =
   | readonly ["m4"]
   | readonly ["scale"]
   | readonly ["hf"]
-  | readonly ["fnt", string, keyof PdfSettings, string, 0 | 1, string?]
-  | readonly ["mul"];
+  | readonly ["fnt", string, keyof PdfSettings, string, 0 | 1, string?];
 
 type SectionSpec = readonly [title: string, open: 0 | 1, rows: readonly RowSpec[]];
 
@@ -130,8 +141,6 @@ const SPEC: readonly SectionSpec[] = [
   ["More", 0, [
     ["seg", "Links to other notes", "internalLinks", "obsidian|Open the note in Obsidian,plain|Text only"],
     ["tog", "Print styles of the theme", "usePrintStyles", "Off: the PDF looks like the note on screen. On: styles that the theme and your snippets keep for printing apply as well."],
-    ["tog", "Open the PDF when it is saved", "openAfterExport"],
-    ["mul"],
   ]],
 ];
 
@@ -287,11 +296,10 @@ export function buildOptions(
   options: {
     adapter: ExportHostAdapter;
     t: TranslateFn;
-    multiple: boolean;
     onChange?: (key: keyof PdfSettings) => void;
   },
-): void {
-  const { adapter, t, multiple, onChange } = options;
+): () => void {
+  const { adapter, t, onChange } = options;
   const updaters: (() => void)[] = [];
   const refreshAll = () => {
     for (const fn of updaters) fn();
@@ -420,12 +428,13 @@ export function buildOptions(
             body,
             label,
             wrap => {
-              addSegmented(wrap, adapter, {
+              const control = addSegmented(wrap, adapter, {
                 options: pairs(spec).map(([id, text]) => ({ id: asNum ? Number(id) : id, label: t(text) })),
                 value: settings[key] as string | number,
                 label: t(label),
                 onChange: val => setValue(key, val as never),
               });
+              updaters.push(() => control.set(settings[key] as string | number));
             },
             "",
             "div",
@@ -608,25 +617,6 @@ export function buildOptions(
           );
           break;
         }
-        case "mul": {
-          if (multiple) {
-            field(
-              body,
-              "Several notes",
-              wrap => {
-                addSegmented(wrap, adapter, {
-                  options: pairs("merge|One PDF,separate|One PDF for each note").map(([id, text]) => ({ id, label: t(text) })),
-                  value: settings.multiMode,
-                  label: t("Several notes"),
-                  onChange: val => setValue("multiMode", val as PdfSettings["multiMode"]),
-                });
-              },
-              "",
-              "div",
-            );
-          }
-          break;
-        }
       }
     }
   }
@@ -636,6 +626,7 @@ export function buildOptions(
     if (typeof settings.hfFontSize === "string") settings.hfFontSize = num(settings.hfFontSize, 9);
   });
   refreshAll();
+  return refreshAll;
 }
 
 interface CachedPreviewPdf {
@@ -676,7 +667,11 @@ export class ExportDialogController {
   private lt!: HTMLSpanElement;
   private sd!: HTMLDivElement;
   private pdfOptsEl!: HTMLDivElement;
-  private wordOptsEl!: HTMLDivElement;
+  private wordOptsEl: HTMLParagraphElement | null = null;
+  private sharedEl!: HTMLDivElement;
+  private linksEl!: HTMLDivElement;
+  private vaultLinks = 0;
+  private refreshOptions: () => void = () => {};
   private resetBtn!: HTMLButtonElement;
   private eb!: HTMLButtonElement;
   private rg!: HTMLDivElement;
@@ -767,6 +762,20 @@ export class ExportDialogController {
     this.sd = el(bd, "div", "sd");
     this.drawOptions();
 
+    this.linksEl = el(this.contentEl, "div", "orbit-vault-links");
+    this.linksEl.setAttribute("role", "note");
+    el(this.linksEl, "span", "", t("The PDF will hold the name of the vault and the paths of the linked notes."));
+    addButton(this.linksEl, adapter, {
+      label: t("Text only"),
+      size: "small",
+      onClick: () => {
+        this.s.internalLinks = "plain";
+        this.refreshOptions();
+        this.showVaultLinks();
+        this.schedule();
+      },
+    });
+
     const ft = el(this.contentEl, "footer", "orbit-ui-modal-footer ft");
     this.resetBtn = addButton(ft, adapter, { label: t("Reset the options"), variant: "quiet", onClick: () => this.reset() });
     el(ft, "span", "orbit-ui-spacer");
@@ -809,6 +818,8 @@ export class ExportDialogController {
     this.wordPane.hidden = !isWord;
     if (this.pdfOptsEl) this.pdfOptsEl.hidden = isWord;
     if (this.wordOptsEl) this.wordOptsEl.hidden = !isWord;
+    this.drawShared();
+    this.showVaultLinks();
     if (this.resetBtn) this.resetBtn.hidden = isWord;
     if (isWord) {
       this.ab.hidden = true;
@@ -909,6 +920,8 @@ export class ExportDialogController {
       });
     }
 
+    this.sharedEl = el(this.sd, "div", "orbit-export-shared");
+    this.drawShared();
     this.pdfOptsEl = el(this.sd, "div", "orbit-pdf-opts");
     this.rg = el(this.pdfOptsEl, "div", "orbit-ui-field fld rng");
     el(this.rg, "span", "orbit-ui-field-label", t("Pages to export"));
@@ -941,54 +954,62 @@ export class ExportDialogController {
     );
     this.rh.hidden = !this.pageRange;
 
-    buildOptions(el(this.pdfOptsEl, "div", "opts"), this.s, {
+    this.refreshOptions = buildOptions(el(this.pdfOptsEl, "div", "opts"), this.s, {
       adapter,
       t,
-      multiple: this.files.length > 1,
       onChange: key => {
+        if (key === "internalLinks") this.showVaultLinks();
         if (key === "theme") void this.rebuild();
-        else if (key === "multiMode") this.modeChanged();
         else this.schedule();
       },
     });
 
-    if (word) {
-      this.wordOptsEl = el(this.sd, "div", "orbit-word-opts");
-      if (this.files.length > 1) {
-        const mulWrap = el(this.wordOptsEl, "div", "orbit-ui-field fld");
-        el(mulWrap, "span", "orbit-ui-field-label", t("Several notes"));
-        addSegmented<"merge" | "separate">(mulWrap, adapter, {
-          options: [
-            { id: "merge", label: t("One Word file") },
-            { id: "separate", label: t("One Word file for each note") },
-          ],
-          value: this.s.multiMode,
-          label: t("Several notes"),
-          onChange: val => {
-            this.s.multiMode = val;
-          },
-        });
-      }
-      if (word.canOpenAfterExport) {
-        const row = el(this.wordOptsEl, "div", "row");
-        const rt = el(row, "div", "rt");
-        el(rt, "span", "rl", t("Open the file when it is saved"));
-        const sw = addSwitch(row, {
-          value: this.s.openAfterExport,
-          label: t("Open the file when it is saved"),
-          onChange: val => {
-            this.s.openAfterExport = val;
-          },
-        });
-        row.addEventListener("click", ev => {
-          if (!sw.contains(ev.target as Node | null)) sw.click();
-        });
-      } else {
-        el(this.wordOptsEl, "p", "orbit-ui-field-help nt", t("This file will be saved in your vault."));
-      }
-    }
-
+    this.wordOptsEl = word && !word.canOpenAfterExport
+      ? el(this.sd, "p", "orbit-ui-field-help nt", t("This file will be saved in your vault."))
+      : null;
     this.modeChanged();
+  }
+
+  private drawShared(): void {
+    const { adapter, t, word } = this.owner;
+    const isWord = this.format === "docx" && Boolean(word);
+    this.sharedEl.replaceChildren();
+    if (this.files.length > 1) {
+      const wrap = el(this.sharedEl, "div", "orbit-ui-field fld");
+      el(wrap, "span", "orbit-ui-field-label", t("Several notes"));
+      addSegmented<"merge" | "separate">(wrap, adapter, {
+        options: [
+          { id: "merge", label: t(isWord ? "One Word file" : "One PDF") },
+          { id: "separate", label: t(isWord ? "One Word file for each note" : "One PDF for each note") },
+        ],
+        value: this.s.multiMode,
+        label: t("Several notes"),
+        onChange: value => {
+          this.s.multiMode = value;
+          this.modeChanged();
+          this.showVaultLinks();
+        },
+      });
+    }
+    if (word && !word.canOpenAfterExport) return;
+    const label = t(isWord ? "Open the file when it is saved" : "Open the PDF when it is saved");
+    const row = el(this.sharedEl, "div", "row");
+    el(el(row, "div", "rt"), "span", "rl", label);
+    const control = addSwitch(row, {
+      value: this.s.openAfterExport,
+      label,
+      onChange: value => {
+        this.s.openAfterExport = value;
+      },
+    });
+    row.addEventListener("click", ev => {
+      if (!control.contains(ev.target as Node | null)) control.click();
+    });
+  }
+
+  private showVaultLinks(): void {
+    if (this.job?.ready) this.vaultLinks = this.job.vaultLinks(this.separate());
+    this.linksEl.hidden = this.format !== "pdf" || this.s.internalLinks !== "obsidian" || this.vaultLinks === 0;
   }
 
   separate(): boolean {
@@ -1009,6 +1030,7 @@ export class ExportDialogController {
     this.s = { ...DEFAULT_SETTINGS, ...kept };
     this.pageRange = "";
     this.drawOptions();
+    this.showVaultLinks();
     this.updateRange();
     if (themeChanged) void this.rebuild();
     else this.schedule();
@@ -1097,6 +1119,7 @@ export class ExportDialogController {
         return;
       }
       this.eb.disabled = this.exporting;
+      this.showVaultLinks();
       await this.refresh();
     } catch (err) {
       if (!job || this.job === job) this.fail(err);
@@ -1207,6 +1230,7 @@ export class ExportDialogController {
             const dirLabel = slash > 0 ? firstPath.slice(0, slash) : firstPath;
             adapter.showNotice(t("{n} Word files saved in {path}", { n: result.written.length, path: dirLabel }));
           }
+          this.showRemarks(result);
           this.close();
         }
       } catch (err) {
@@ -1243,6 +1267,14 @@ export class ExportDialogController {
       this.eb.disabled = !this.job?.ready;
       this.eb.classList.remove("is-loading");
     }
+  }
+
+  private showRemarks(result: { readonly omissions: readonly ExportDialogOmission[]; readonly remarks: readonly Bilingual[] }): void {
+    const { adapter, t } = this.owner;
+    const foretold = new Map(this.wordSummary?.omissions.map(item => [item.kind, item.count]));
+    const unforeseen = result.omissions.filter(item => item.count > (foretold.get(item.kind) ?? 0)).map(item => item.message);
+    const said = [...unforeseen, ...result.remarks].map(item => (isZhLanguage(adapter.getLanguage()) ? item.zh : item.en));
+    if (said.length > 0) adapter.showNotice([t("Look at this in the Word file:"), ...said].join("\n"), 0);
   }
 
   private async exportEach(): Promise<void> {

@@ -1,6 +1,7 @@
 import fs from "node:fs";
 import path from "node:path";
 import type { WordDesktopBackend } from "../word-adapter.ts";
+import { replaceFile } from "./replace-file.ts";
 
 interface ActiveWindowOwner {
   activeWindow?: { electronWindow?: unknown };
@@ -54,9 +55,7 @@ export function createDesktopWordBackend(): WordDesktopBackend {
       });
     },
 
-    async writeWordFile(targetPath: string, bytes: Uint8Array): Promise<void> {
-      await fs.promises.writeFile(targetPath, bytes);
-    },
+    writeWordFile: (targetPath: string, bytes: Uint8Array): Promise<void> => replaceFile(targetPath, bytes),
 
     async listDirNames(dirPath: string): Promise<string[]> {
       return fs.promises.readdir(dirPath);

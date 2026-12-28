@@ -144,6 +144,8 @@ const ZH_CATALOG: Readonly<Record<string, string>> = Object.freeze({
   "One Word file": "合并为一个 Word 文档",
   "One Word file for each note": "每篇笔记一个 Word 文档",
   "Open the file when it is saved": "保存后打开文件",
+  "The PDF will hold the name of the vault and the paths of the linked notes.": "这份 PDF 会包含仓库的名称和所链接笔记的路径。",
+  "Look at this in the Word file:": "请留意 Word 文件中的这些地方：",
   "What will be left out or couldn't be drawn": "以下内容将被移除、转为纯文字或无法绘制",
   "Nothing private or unsupported was left out.": "没有需要移除或省略的内容，可直接导出。",
   "This file will be saved in your vault.": "导出的 Word 文档将直接保存到当前仓库中。",

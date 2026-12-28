@@ -16,7 +16,7 @@ import { describeOmission, fromNote, type ExportOmission, type ExportOmissionKin
 import { walkStill } from "./still-walk.ts";
 import { parsePageRange } from "./pdf/layout.ts";
 import { cleanName } from "./pdf/settings.ts";
-import type { WordExportResult, WordExportWarning } from "./word/index.ts";
+import type { WordExportResult, WordExportWarning, WordExportWarningCode } from "./word/index.ts";
 
 export type ExportFormat = "pdf" | "docx" | "markdown";
 export type ExportMultiMode = "merge" | "separate";
@@ -423,6 +423,44 @@ export async function inspectNotesForWord(
     omissions,
     stats: countStillStats(doc, files.length),
   };
+}
+
+const WARNINGS: Readonly<Record<WordExportWarningCode, { readonly zh: string; readonly en: string } | null>> = {
+  "math-fallback": { zh: "公式无法转换，保留为 LaTeX", en: "Formulas kept as LaTeX because Word can't show them" },
+  "math-partial": { zh: "公式只有一部分能够转换", en: "Formulas converted only in part" },
+  "invalid-url": { zh: "链接地址无效，只保留文字", en: "Links with an invalid address kept as text" },
+  "missing-bookmark": { zh: "文档内链接找不到目标，只保留文字", en: "Links inside the document without a target kept as text" },
+  "missing-footnote": { zh: "脚注标记找不到对应的脚注", en: "Footnote marks without a footnote" },
+  "duplicate-footnote": { zh: "重复的脚注只保留第一条", en: "Of repeated footnotes only the first was kept" },
+  "unsupported-in-footnote": { zh: "脚注中有 Word 不支持的内容", en: "Content in footnotes that Word doesn't support" },
+  "svg-without-fallback": { zh: "SVG 图片在旧版 Word 中可能不显示", en: "SVG pictures that older versions of Word may not show" },
+  "empty-image": { zh: "图片没有内容", en: "Pictures without content" },
+  "invalid-image": { zh: "图片无法读取", en: "Pictures that could not be read" },
+  "wide-table-scaled": null,
+  "header-rowspan-ignored": { zh: "表头中的合并单元格已拆开", en: "Merged cells in table headers were split" },
+  "table-cell-overflow": { zh: "表格的合并单元格已缩小", en: "Merged table cells were narrowed" },
+  "unsupported-language-labels": null,
+  "unknown-block": { zh: "有内容无法写入", en: "Content that could not be written" },
+};
+
+export function describeWarnings(warnings: readonly WordExportWarning[]): readonly { readonly zh: string; readonly en: string }[] {
+  const groups = new Map<WordExportWarningCode, { count: number; readonly samples: Set<string> }>();
+  for (const { code, detail } of warnings) {
+    const group = groups.get(code) ?? { count: 0, samples: new Set<string>() };
+    group.count++;
+    if (detail && group.samples.size < 3) group.samples.add(detail.length > 60 ? detail.slice(0, 59) + "…" : detail);
+    groups.set(code, group);
+  }
+  return Array.from(groups).flatMap(([code, { count, samples }]) => {
+    const said = WARNINGS[code];
+    const words = Array.from(samples);
+    return said
+      ? [{
+          zh: said.zh + "（" + count + " 处）" + (words.length ? "：" + words.join("、") : ""),
+          en: said.en + " (" + count + ")" + (words.length ? ": " + words.join(", ") : ""),
+        }]
+      : [];
+  });
 }
 
 export async function renderStillToWordBytes(doc: StillDocument): Promise<WordExportResult> {

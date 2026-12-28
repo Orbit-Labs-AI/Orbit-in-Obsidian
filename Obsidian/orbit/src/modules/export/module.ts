@@ -19,6 +19,7 @@ import { createTranslator, type TranslateFn } from "./pdf/i18n.ts";
 import { ExportPdfModule, type ExportFileResult, type ExportNoteInput } from "./pdf/module.ts";
 import { cleanName } from "./pdf/settings.ts";
 import {
+  describeWarnings,
   inspectNotesForWord,
   runExportOperation,
   type ExportRunInput,
@@ -79,7 +80,7 @@ export class ExportModule {
             ...(opts.onProgress ? { onProgress: p => opts.onProgress!(p.done, p.total) } : {}),
           },
         );
-        return { written: res.written, bytes: res.bytes };
+        return { written: res.written, bytes: res.bytes, omissions: res.omissions, remarks: describeWarnings(res.warnings) };
       },
     };
 

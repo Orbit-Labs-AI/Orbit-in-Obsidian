@@ -107,6 +107,7 @@ describe("the standalone PDF print engine", () => {
       assert.ok(headings[1]!.id);
       assert.equal(anchor("own").anc, headings[1]!.id);
       assert.deepEqual([anchor("missing").anc, anchor("missing").path, anchor("missing").sub], ["", "Notes/Other.md", "#Elsewhere"]);
+      assert.deepEqual([job.vaultLinks(false), job.vaultLinks(true)], [2, 2], "links to Other, not those inside the file or to nothing");
       assert.equal(page.querySelector("#there")!.classList.contains("is-unresolved"), false);
       assert.equal(page.querySelector("#nowhere")!.classList.contains("is-unresolved"), true);
     } finally {
