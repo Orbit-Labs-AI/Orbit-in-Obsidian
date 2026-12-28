@@ -8,7 +8,8 @@ import {
 import type { Day, Key, LongText, Name, Stay, Stop } from "../../kernel/index.ts";
 import { rankKey } from "../../shared/rank.ts";
 import { closed, type TaskIndex } from "../../shared/tasks.ts";
-import { accepted, acceptorOf, rights } from "./rights.ts";
+import { accepted, acceptorOf } from "../../shared/held.ts";
+import { rights } from "./rights.ts";
 import type { Work } from "./work.ts";
 
 type Index = TaskIndex<Task>;
