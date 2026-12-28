@@ -4,7 +4,7 @@ export type { ChipSpec, TallyAsk } from "./tally.ts"
 import { reuseRows } from "./reuse.ts"
 import { forest, preorder } from "./tree.ts"
 import type { Branch } from "./tree.ts"
-import type { BoardView, Field, Head, ItemRow, Place, RowSource, Totals, Value } from "../../../contracts/board.ts"
+import type { BoardView, Field, Head, HiddenState, ItemRow, Place, RowSource, Totals, Value } from "../../../contracts/board.ts"
 import type { FilterIssue } from "../../../shared/filter.ts"
 
 export type RowView = BoardView & {
@@ -115,7 +115,6 @@ function compareIssues(a: BoardIssue, b: BoardIssue): number {
 
 interface DoneCandidate<T> {
   readonly node: Branch<T>
-  readonly index: number
   readonly value: Value
 }
 
@@ -123,7 +122,8 @@ function latestDone<T>(candidates: DoneCandidate<T>[], limit: number, compareDes
   if (candidates.length <= limit) return candidates
   const better = (a: DoneCandidate<T>, b: DoneCandidate<T>) => {
     const delta = compareDesc(a.value, b.value)
-    return delta !== 0 ? delta < 0 : a.index < b.index
+    if (delta !== 0) return delta < 0
+    return a.node.id !== b.node.id ? a.node.id < b.node.id : a.node.occurrence < b.node.occurrence
   }
   const heap: DoneCandidate<T>[] = []
   for (const candidate of candidates) {
@@ -183,26 +183,17 @@ export function boardRows<T>(items: readonly T[], source: RowSource<T>, view: Ro
     return cell
   }
 
-  function accept(node: Branch<T>, isDone: boolean) {
+  function accept(node: Branch<T>, state: "open" | HiddenState) {
     const group = groups.value(node.item)
     const swimlane = lanes.value(node.item)
     const cell = cellOf(group, swimlane)
     node.home = cell.place
     const columnTotal = groups.buckets.get(group)!
     const laneTotal = lanes.buckets.get(swimlane)!
-    total.count++
-    columnTotal.count++
-    laneTotal.count++
-    cell.count++
-    total.all++
-    columnTotal.all++
-    laneTotal.all++
-    cell.all++
-    if (isDone) {
-      total.done++
-      columnTotal.done++
-      laneTotal.done++
-      cell.done++
+    for (const totals of [total, columnTotal, laneTotal, cell]) {
+      totals.count++
+      if (state !== "canceled") totals.all++
+      if (state === "done") totals.done++
     }
     for (const [name, field] of sums) {
       const value = field.read(node.item)
@@ -234,8 +225,7 @@ export function boardRows<T>(items: readonly T[], source: RowSource<T>, view: Ro
   let shownDone = 0
   const doneCandidates: DoneCandidate<T>[] = []
   const rankFinished = finished !== undefined && doneLimit > 0 && doneLimit < Infinity
-  for (let i = 0; i < nodes.length; i++) {
-    const node = nodes[i]!
+  for (const node of nodes) {
     const state = classify(node.item)
     if (state === null) continue
     if (state === "canceled" && !canceled) {
@@ -252,7 +242,7 @@ export function boardRows<T>(items: readonly T[], source: RowSource<T>, view: Ro
         continue
       }
       if (rankFinished) {
-        doneCandidates.push({ node, index: i, value: first(finished.read(node.item)) })
+        doneCandidates.push({ node, value: first(finished.read(node.item)) })
         continue
       }
       if (shownDone >= doneLimit) {
@@ -260,19 +250,19 @@ export function boardRows<T>(items: readonly T[], source: RowSource<T>, view: Ro
         continue
       }
       shownDone++
-      accept(node, true)
+      accept(node, state)
       continue
     }
-    accept(node, false)
+    accept(node, state)
   }
   if (doneCandidates.length) {
     const kept = latestDone(doneCandidates, doneLimit, valueOrder(finished!, true))
     if (kept.length === doneCandidates.length) {
-      for (const entry of kept) accept(entry.node, true)
+      for (const entry of kept) accept(entry.node, "done")
     } else {
       const keptNodes = new Set(kept.map(entry => entry.node))
       for (const entry of doneCandidates) {
-        if (keptNodes.has(entry.node)) accept(entry.node, true)
+        if (keptNodes.has(entry.node)) accept(entry.node, "done")
         else recordHiddenDone(entry.node)
       }
     }

@@ -162,3 +162,8 @@ test("Migrating old saved views one at a time isolates a corrupt record without 
   assert.deepEqual(failed, [1])
   assert.deepEqual(loaded.map(v => [v.name, v.group, v.done]), [["Good A", "project", 0], ["Good B", "status", "all"]])
 })
+
+test("A saved view that is no record, or whose values or filters are none, is refused instead of becoming an ordinary view", () => {
+  for (const saved of [null, "garbage", 7, [], { filters: "x" }, { values: "x" }, { values: { filters: [] } }]) assert.throws(() => migrateView({ saved }), TypeError, JSON.stringify(saved))
+  assert.deepEqual(migrateView({ saved: { filters: { status: "todo" } } }).filters, { status: ["todo"] })
+})

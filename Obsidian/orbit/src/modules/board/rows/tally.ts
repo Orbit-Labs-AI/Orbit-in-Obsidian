@@ -61,13 +61,10 @@ export function tally<T>(items: readonly T[], source: RowSource<T>, view: BoardV
     const accepts = compileFilter(filter, source.context)
     return { name, test: (item: T) => !!field && accepts(field.read(item)) }
   })
-  const viewDoneRequested = view.done === "all" || stateRequested(source, view.filters, "done")
-  const baseDoneLimit = viewDoneRequested ? Infinity : Math.max(0, Math.floor(view.done ?? 0))
-  const baseCanceled = Boolean(view.showCanceled) || stateRequested(source, view.filters, "canceled")
-  const baseArchived = stateRequested(source, view.filters, "archived")
 
   const compiledChips = Object.entries(ask.chips ?? {}).map(([name, spec]) => {
     const filters = chipFilters(spec)
+    const clicked = { ...view.filters, ...filters }
     const tests = Object.entries(filters).map(([fieldName, filter]) => {
       const field = fieldOf(source, fieldName)
       const accepts = compileFilter(filter, source.context)
@@ -76,9 +73,10 @@ export function tally<T>(items: readonly T[], source: RowSource<T>, view: BoardV
     return {
       name,
       tests,
-      doneLimit: viewDoneRequested || stateRequested(source, filters, "done") ? Infinity : baseDoneLimit,
-      canceled: baseCanceled || stateRequested(source, filters, "canceled"),
-      archived: baseArchived || stateRequested(source, filters, "archived"),
+      replaces: new Set(Object.keys(filters)),
+      doneLimit: view.done === "all" || stateRequested(source, clicked, "done") ? Infinity : Math.max(0, Math.floor(view.done ?? 0)),
+      canceled: view.showCanceled || stateRequested(source, clicked, "canceled"),
+      archived: stateRequested(source, clicked, "archived"),
       shown: 0,
       done: 0,
     }
@@ -106,42 +104,25 @@ export function tally<T>(items: readonly T[], source: RowSource<T>, view: BoardV
     return typeof raw === "object" && raw !== null ? raw.includes(true) : raw === true
   }
 
+  const failed: string[] = []
   for (const item of items) {
     if (search && !match(item, search)) continue
-    let failedField: string | undefined
-    let failCount = 0
-    for (const filter of viewFilters) {
-      if (filter.test(item)) continue
-      failCount++
-      if (failCount === 1) {
-        failedField = filter.name
-        if (!fieldByName.has(failedField)) break
-      } else {
-        break
-      }
-    }
-    if (failCount > 1 || (failCount === 1 && !fieldByName.has(failedField!))) continue
+    failed.length = 0
+    for (const filter of viewFilters) if (!filter.test(item)) failed.push(filter.name)
     const state = stateOf(item)
-    if (failCount === 0) {
-      for (const chip of compiledChips) {
-        if ((state === "canceled" && !chip.canceled) || (state === "archived" && !chip.archived) || (state === "done" && chip.doneLimit === 0)) continue
-        let ok = true
-        for (const test of chip.tests) {
-          if (!test(item)) {
-            ok = false
-            break
-          }
-        }
-        if (!ok) continue
-        if (state === "done") chip.done++
-        else chip.shown++
-      }
-      if (state === "open" && fieldEntries.length) {
-        const late = isOverdue(item)
-        for (const entry of fieldEntries) recordField(entry, item, late)
-      }
-    } else if (state === "open") {
-      recordField(fieldByName.get(failedField!)!, item, isOverdue(item))
+    for (const chip of compiledChips) {
+      if ((state === "canceled" && !chip.canceled) || (state === "archived" && !chip.archived) || (state === "done" && chip.doneLimit === 0)) continue
+      if (!failed.every(name => chip.replaces.has(name)) || !chip.tests.every(test => test(item))) continue
+      if (state === "done") chip.done++
+      else chip.shown++
+    }
+    if (state !== "open" || failed.length > 1 || !fieldEntries.length) continue
+    if (!failed.length) {
+      const late = isOverdue(item)
+      for (const entry of fieldEntries) recordField(entry, item, late)
+    } else {
+      const own = fieldByName.get(failed[0]!)
+      if (own) recordField(own, item, isOverdue(item))
     }
   }
 

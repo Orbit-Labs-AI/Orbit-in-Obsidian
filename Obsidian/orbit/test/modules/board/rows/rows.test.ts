@@ -387,7 +387,13 @@ test("Every head, cell and total carry all and done beside count, including done
   assert.deepEqual([filteredOut.count, filteredOut.all, filteredOut.done], [33, 33, 0])
 
   const withCanceled = boardRows(items, src, { group: "project", showCanceled: true, done: 0 })
-  assert.deepEqual([withCanceled.count, withCanceled.all, withCanceled.done], [34, 68, 34])
+  assert.deepEqual([withCanceled.count, withCanceled.all, withCanceled.done], [34, 67, 34])
+
+  const bands = boardRows(items, src, { group: "status", swimlane: "project", done: 0 })
+  assert.deepEqual(bands.swimlanes.map(g => [g.value, g.count, g.all, g.done]), [["a", 33, 66, 33], ["b", 0, 1, 1]])
+
+  const reopened = boardRows(items.map(x => x.id === "b1" ? { ...x, status: "todo" } : x), src, { group: "project", done: "all" }, boardRows(items, src, { group: "project", done: "all" }))
+  assert.deepEqual([reopened.groups[1]!.all, reopened.groups[1]!.done], [1, 0])
 
   const beforeReuse = boardRows(items, src, { group: "project", done: 0 })
   const moreDone = [...items, { id: "d-extra", project: "a", status: "done", finished: "2026-12-29" }]
@@ -459,4 +465,16 @@ test("Duplicate IDs are told apart by parent and declared fields alone, never wa
   ]
   const byParent = boardRows(parentDiff, linkedSource, {})
   assert.deepEqual(byParent.cells[0]!.rows.map(r => [r.key, r.item.parent]), [["item:0:dup", "p1"], ["item:1:dup", "p2"]])
+})
+
+test("Of tasks finished on the same day the same ones are shown, whatever the order of the view", () => {
+  interface Item { id: string; status: string; finished: string }
+  const src: RowSource<Item> = {
+    id: x => x.id, finished: "finished", states: { done: { status: ["done"] } },
+    fields: { status: { read: x => x.status }, finished: { read: x => x.finished }, title: { read: x => x.id } },
+  }
+  const items = Array.from({ length: 30 }, (_, i): Item => ({ id: "d" + String(i).padStart(2, "0"), status: "done", finished: i < 8 ? "2026-12-20" : "2026-12-12" }))
+  const shown = (direction: "asc" | "desc") => boardRows(items, src, { done: 20, order: [{ field: "title", direction }] }).rows.map(row => row.kind === "item" ? row.id : "").sort()
+  assert.deepEqual(shown("asc"), shown("desc"))
+  assert.deepEqual(shown("asc"), items.slice(0, 20).map(x => x.id))
 })

@@ -34,6 +34,11 @@ function data(v: unknown): Data {
   return record(v) ? v : {}
 }
 
+function whole(v: unknown): Data {
+  if (v !== undefined && !record(v)) throw new TypeError("Invalid saved board view")
+  return data(v)
+}
+
 function checked(v: Data): StoredView {
   const { search, filters, group, swimlane, order, levels, collapsed, done, showCanceled, layout, fields, density, checkboxes } = v
   if ((search !== undefined && typeof search !== "string")
@@ -170,7 +175,9 @@ function legacyFilters(raw: Data): Data {
 }
 
 export function migrateView({ team, device, saved, visit }: Dev23Views = {}, tab: BoardTab = "tasks"): StoredView {
-  const shared = data(saved)
+  const shared = whole(saved)
+  whole(shared.filters)
+  whole(whole(shared.values).filters)
   const layers = [
     defaults[tab], preferences(team, tab), preferences(device, tab),
     preferences(shared.values ?? shared, tab), preferences(visit, tab),

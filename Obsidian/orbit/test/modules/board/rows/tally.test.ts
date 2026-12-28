@@ -83,6 +83,8 @@ test("tally chip counts agree with boardRows across open, done limits, search, a
     loose: { project: [null] },
     note: { files: [{ ref: "note" }] },
     finished: { status: ["done"] },
+    book: { project: ["book"] },
+    away: { archived: [true] },
   }
   const chipObjects = Object.fromEntries(Object.entries(chipFilters).map(([k, filters]) => [k, { filters }]))
 
@@ -93,17 +95,19 @@ test("tally chip counts agree with boardRows across open, done limits, search, a
     { showCanceled: true },
     { filters: { project: ["book"] }, done: 1 },
     { search: "t1" },
+    { filters: { status: ["canceled"] } },
+    { filters: { project: ["book"], status: ["done"] } },
   ] as BoardView[]) {
     const result = tally(tasks, source, view, { chips: chipFilters })
     const fromObjects = tally(tasks.slice().reverse(), source, view, { chips: chipObjects })
     assert.deepEqual(result, fromObjects)
     for (const [name, filters] of Object.entries(chipFilters)) {
-      if (view.filters && Object.keys(filters).some(f => f in view.filters!)) continue
       const expected = boardRows(tasks, source, { ...view, filters: { ...view.filters, ...filters } }).count
       assert.equal(result.chips[name], expected, name + " in " + JSON.stringify(view))
     }
   }
-  assert.equal(tally(tasks, source, { filters: { project: ["book"] } }, { chips: { loose: { project: [null] } } }).chips.loose, 0)
+  assert.equal(tally(tasks, source, { filters: { project: ["book"] } }, { chips: { loose: { project: [null] } } }).chips.loose, 1)
+  assert.deepEqual(tally(tasks, source, { done: 1 }, { chips: { book: { project: ["book"] }, away: { archived: [true] } } }).chips, { book: 3, away: 1 })
 })
 
 test("tally field values report open and overdue in field order, deduplicating multi-values and ignoring only own field filter", () => {
