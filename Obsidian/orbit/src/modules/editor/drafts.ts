@@ -11,7 +11,7 @@ import {
 } from "../../contracts/editor.ts";
 import { digest, Refusal, type Context, type Rec } from "../../kernel/index.ts";
 
-const MAX_KEY_LENGTH = 240;
+const MAX_KEY_LENGTH = 200;
 const MAX_PREVIEW_LENGTH = 240;
 
 export function draftKeyToId(key: DraftKey): string {

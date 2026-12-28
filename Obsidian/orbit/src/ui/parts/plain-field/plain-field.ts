@@ -11,6 +11,8 @@ import { fill, type Words } from "../../words.ts";
 import { toast } from "../toast/toast.ts";
 import { UnfoldingAction } from "../unfolding-action/unfolding-action.ts";
 
+const NO_ANSWER_MS = 10_000;
+
 export type PlainKind = "words" | "literal" | "url" | "path" | "secret" | "number" | "slider" | "code";
 
 const decimalsOf = (step: number) => {
@@ -67,6 +69,7 @@ export const PlainField = component({
     copied: ["已复制", "Copied"],
     copyFallback: ["已选中文本，请按 Cmd/Ctrl+C 复制", "Selected; press Cmd/Ctrl+C to copy"],
     saveFailed: ["未能保存更改，请重试。", "Could not save; try again."],
+    noAnswer: ["保存一直没有回应。输入的内容尚未存下，仍留在这里。", "The save has not answered. What you typed is not stored yet; it stays here."],
     slider: ["{label}滑块", "{label} slider"],
     notNumber: ["请输入有效数字。", "Enter a valid number."],
     tooSmall: ["不能小于 {min}。", "Must be at least {min}."],
@@ -108,6 +111,11 @@ export const PlainField = component({
   const field = () => draft.fields.value;
   let syncing = false;
   let ended = false;
+  /** He has asked to store while a save was on its way. */
+  let again = false;
+  /** He has given up his words while a save was on its way: what is stored counts then, whatever the answer. */
+  let given = false;
+  const unanswered = state(false);
   let timer: End | null = null;
   const cancelTimer = () => { timer?.(); timer = null; };
 
@@ -126,12 +134,14 @@ export const PlainField = component({
     if (syncing) return;
     if (bound !== boundRef) {
       boundRef = bound;
+      again = given = unanswered.value = false;
       draft = new Draft("plain", { value: incoming }, waiting, ui.host.clock);
       return;
     }
     /** Where every letter is stored at once, what the member reads back when the owner draws again are his own words and no news. */
     const own = !ui.props.peek().onCommit && incoming === field().peek();
     if (!externalDraft() && !own) draft.follow({ value: incoming });
+    if (given) field().yield();
   });
 
   const localCheck = (raw: string): Words | undefined => {
@@ -158,12 +168,22 @@ export const PlainField = component({
       return;
     }
     draft.failure.value = null;
+    given = false;
     field().value = next;
     if (onCommit) {
       scheduleCommit(next);
     } else if (!localCheck(next) && !hasConflict()) {
       syncBound(next);
     }
+  };
+
+  const giveUp = () => {
+    cancelTimer();
+    if (externalDraft()) return;
+    again = false;
+    given = draft.busy.peek();
+    draft.failure.value = null;
+    field().yield();
   };
 
   const revertToStored = (): boolean => {
@@ -191,11 +211,13 @@ export const PlainField = component({
       }
       return;
     }
-    if (!explicit && f.edit.peek() === null && !problem && !draft.failure.peek()) return;
+    const saving = draft, busy = saving.busy.peek();
+    if (given || !explicit && !busy && raw === f.stored.peek() && !problem && !draft.failure.peek()) return;
+    if (busy) { again = true; return; }
     const boundBefore = ui.props.peek().value.peek();
     let isAsync = false;
     let syncOk = false;
-    const run = draft.save(async () => {
+    const run = saving.save(async () => {
       const res = onCommit(raw);
       if (res && typeof (res as PromiseLike<unknown>).then === "function") {
         isAsync = true;
@@ -207,13 +229,19 @@ export const PlainField = component({
     if (syncOk && !isAsync && !ui.props.peek().clears && ui.props.peek().value.peek() === boundBefore && !ui.props.peek().problem) {
       syncBound(raw);
     }
+    const waits = isAsync ? ui.life.after(NO_ANSWER_MS, () => { if (draft === saving) unanswered.value = true; }) : null;
     void run.then(outcome => {
-      if (ended || (outcome !== "stored" && outcome !== "stored, but newer input waits")) return;
-      if (ui.props.peek().clears) {
+      waits?.();
+      if (draft !== saving) return;
+      unanswered.value = false;
+      const taken = outcome === "stored" || outcome === "stored, but newer input waits";
+      if (!ended && ui.props.peek().clears) {
         if (outcome === "stored") draft.follow({ value: "" });
-        return;
-      }
-      if (isAsync && ui.props.peek().value.peek() === boundBefore && !ui.props.peek().problem) syncBound(raw);
+      } else if (!ended && taken && isAsync && ui.props.peek().value.peek() === boundBefore && !ui.props.peek().problem) syncBound(raw);
+      if (given) return giveUp();
+      const newer = again && f.peek() !== raw;
+      again = false;
+      if (newer) commitNow(false);
     });
   };
 
@@ -235,10 +263,15 @@ export const PlainField = component({
     return revertToStored();
   });
 
+  let slip: HTMLElement | null = null;
+  /** A button beside the field in its slip, whose press decides about this field, such as "Use default". */
+  const decides = (target: EventTarget | null) => Boolean((target as Element | null)?.closest("button")?.closest("[data-decides]"));
+
   ui.life.own(() => {
-    const hasPendingDebounce = timer !== null;
+    const active = slip?.ownerDocument.activeElement ?? null;
+    const waits = timer !== null || slip?.contains(active) && decides(active);
     cancelTimer();
-    if (!ended && hasPendingDebounce && !externalDraft() && field().edit.peek() !== null && ui.props.peek().onCommit && !hasConflict()) {
+    if (!ended && waits && !externalDraft() && field().edit.peek() !== null && ui.props.peek().onCommit && !hasConflict()) {
       commitNow(false);
     }
     draft.flush();
@@ -293,10 +326,18 @@ export const PlainField = component({
 
   const onFocusOut = (event: FocusEvent) => {
     const next = event.relatedTarget as Node | null;
-    if (next && wrapBox.current?.contains(next)) return;
+    if (next && (wrapBox.current?.contains(next) || slip?.contains(next) && decides(next))) return;
     if (revealed.peek()) revealed.value = false;
     if (hasPendingEdit() && !hasConflict()) commitNow(false);
   };
+
+  ui.drawn(() => {
+    if (slip) return;
+    slip = wrapBox.current?.closest<HTMLElement>(".orbit-layer") ?? null;
+    if (!slip) return;
+    ui.life.on(slip, "click", event => { if (decides(event.target) && !(event.target as Element).closest("[aria-disabled]")) giveUp(); }, { capture: true });
+    ui.life.on(slip, "focusout", event => { if (decides(event.target)) onFocusOut(event); });
+  });
 
   return props => {
     const { label, value, kind, place, note, placeholder, problem, locked, icon, unit, min, max, step, clearable, keychain, scope, onReset, changed, first } = props;
@@ -304,7 +345,7 @@ export const PlainField = component({
     const f = field();
     const raw = ext ? value.value : f.value;
     const localErr = localCheck(raw);
-    const err = localErr ?? problem ?? (!ext && draft.failure.value ? ui.words("saveFailed") : undefined);
+    const err = localErr ?? problem ?? (!ext && draft.failure.value ? ui.words("saveFailed") : !ext && unanswered.value && raw !== f.stored.value ? ui.words("noAnswer") : undefined);
     const shownChanged: ForeignEdit | undefined = changed
       ? {
         ...changed,
@@ -313,9 +354,7 @@ export const PlainField = component({
           changed.keep();
         },
         take: () => {
-          cancelTimer();
-          draft.failure.value = null;
-          if (!ext) f.yield();
+          giveUp();
           changed.take();
         },
       }
@@ -329,9 +368,7 @@ export const PlainField = component({
             (kind === "code" ? areaRef.current : inputRef.current)?.focus();
           },
           take: () => {
-            cancelTimer();
-            draft.failure.value = null;
-            f.yield();
+            giveUp();
             if (!props.onCommit) syncBound(f.stored.peek());
             (kind === "code" ? areaRef.current : inputRef.current)?.focus();
           },
@@ -465,9 +502,10 @@ export const PlainField = component({
     createElement(Field, {
       label, place, note, problem: err, locked, scope, changed: shownChanged,
       onReset: onReset && (() => {
-        revertToStored();
-        onReset();
+        giveUp();
+        const work = onReset();
         (kind === "code" ? areaRef.current : inputRef.current)?.focus();
+        return work;
       }),
       framed: kind !== "code" && kind !== "slider",
       invalid: Boolean(err),

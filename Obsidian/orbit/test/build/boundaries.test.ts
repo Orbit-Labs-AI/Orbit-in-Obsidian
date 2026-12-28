@@ -79,7 +79,7 @@ test("every source layer enforces its row for each target and import form", t =>
     ["desktop", "src/platform/desktop/from.ts", "desktop platform kernel contracts shared host node electron"],
     ["ui", "src/ui/from.ts", "ui kernel contracts shared host drawing"],
     ["modules", "src/modules/a/from.ts", "modules kernel contracts ui shared platform:type"],
-    ["workers", "src/workers/from.ts", "workers kernel shared contracts:type"],
+    ["workers", "src/workers/from.ts", "workers kernel shared contracts:type pi"],
   ] as const;
   const targets = [
     ...rows.map(([layer, file]) => [layer, file.replace("/from.ts", "/to.ts")] as const),
@@ -87,6 +87,12 @@ test("every source layer enforces its row for each target and import form", t =>
     ["host", "obsidian"], ["host", "@codemirror/view"], ["host", "@lezer/common"],
     ["node", "node:fs"], ["node", "path"], ["electron", "electron"], ["npm", "some-package"],
     ["drawing", "preact"], ["drawing", "@preact/signals"], ["npm", "@preact/signals-core"], ["npm", "preact/hooks"],
+    ["pi", "@earendil-works/pi-durable"], ["pi", "@earendil-works/pi-durable/storage/indexeddb"],
+    ["pi", "@earendil-works/pi-ai"], ["pi", "@earendil-works/pi-ai/utils/event-stream"],
+    ["pi", "@earendil-works/pi-schema"], ["pi", "@earendil-works/chord"], ["pi", "@earendil-works/chord/context"],
+    ["npm", "@earendil-works/pi-durable-other"], ["npm", "@another/pi-durable"], ["npm", "@earendil-works/pi-coding-agent"],
+    ["npm", "@earendil-works/pi-ai/../pi-coding-agent"], ["npm", "@earendil-works/pi-ai/..\\\\pi-coding-agent"],
+    ["npm", "@earendil-works/chord//context"], ["npm", "@earendil-works/chord/./context"],
   ] as const;
   const forms = [
     ["static", 'import { x } from "$"'], ["static", 'import "$"'],

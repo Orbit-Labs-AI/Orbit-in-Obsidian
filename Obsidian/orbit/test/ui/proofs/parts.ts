@@ -152,8 +152,9 @@ export const parts: readonly Proof[] = [
     assert.equal(seen.errors.length, 3);
     assert.ok(seen.errors.every(msg => /must not be empty/.test(msg)), JSON.stringify(seen.errors));
   } },
-  { name: "every example in stock renders non-empty accessible names, non-empty disabled reasons, and changes text with language", async run({ screen }) {
-    const check = await screen.run(async () => {
+  ...[0, 1, 2, 3].map((part): Proof => ({ name: `every example in stock renders non-empty accessible names, non-empty disabled reasons, and changes text with language, part ${part + 1} of 4`, async run({ screen }) {
+    const count = await screen.run(() => orbit.stock.length), check: string[] = [];
+    for (let index = part; index < count; index += 4) check.push(...await screen.run(async (at: number) => {
       const problems: string[] = [];
       const frame = () => new Promise(done => requestAnimationFrame(() => setTimeout(done)));
       const accessibleName = (el: Element): string => {
@@ -179,7 +180,7 @@ export const parts: readonly Proof[] = [
         }
       };
       const snapshot = (root: Element) => (root.textContent ?? "").replace(/\s+/g, " ").trim();
-      for (const { declaration, examples } of orbit.stock) {
+      for (const { declaration, examples } of orbit.stock.slice(at, at + 1)) {
         let changedForPart = false;
         for (let index = 0; index < examples.length; index += 1) {
           const example = examples[index]!;
@@ -205,9 +206,9 @@ export const parts: readonly Proof[] = [
       }
       orbit.speak("zh");
       return problems;
-    });
+    }, index));
     assert.deepEqual(check, []);
-  } },
+  } })),
   { name: "mount takes kernel (screen, stay) for views, dialogs and settings parts, updates by subscription, and ends with its module", async run({ screen }) {
     const result = await screen.run(async () => {
       const frame = () => new Promise(done => requestAnimationFrame(() => setTimeout(done, 20)));
