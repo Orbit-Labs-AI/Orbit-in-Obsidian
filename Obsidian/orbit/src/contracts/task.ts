@@ -581,7 +581,7 @@ export const taskModule = contract({
 
   collections: [tasks], reads: [projects],
   operations: {
-    archiveTask, assignTask, cancelTask, createTask, deletedPlaces, deleteTask, finishTask, getTask, getDescription, listDeleted, listTasks, moveTask, reopenTask, restoreTask, setAcceptor, setPermission, splitTask, submitTask,
+    archiveTask, assignTask, cancelTask, createTask, deleteTask, deletedPlaces, finishTask, getTask, getDescription, listTasks, listDeleted, moveTask, reopenTask, restoreTask, setAcceptor, setPermission, splitTask, submitTask,
     updateTask,
   },
   events: [created, deleted, finished, moved, restored, submitted, updated],
