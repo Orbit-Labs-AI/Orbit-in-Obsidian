@@ -1,8 +1,9 @@
-import { canonical, digest, LAST_N, parents, type Act, type ActId } from "./act.ts";
+import { canonical, digest, LAST_N, parents, splitId, type Act, type ActId } from "./act.ts";
 import type { Rec, Stamp } from "../declare.ts";
 import type { AnyCollection, Archive, Difference, Health, Look } from "./record.ts";
 import { writeWhole, type Host } from "./host.ts";
 import { Log } from "./log.ts";
+import { personal, refers, separate } from "./private.ts";
 import { Refusal } from "./schema.ts";
 import { created, Order, Seen, stampOf, type Receipt } from "./seen.ts";
 import { Table } from "./table.ts";
@@ -15,6 +16,7 @@ interface Image { readonly print: string; readonly file: string; readonly since:
 type File = [name: string, holds: string | null, length: number, joined?: number];
 export interface Head {
   v: 1; device: string; began: boolean; origins: string; seen: string; n: number; mine?: ActId; missing: ActId[];
+  personal?: { acts: string; ids: string; n: number; mine?: ActId };
   catalog?: string; files: File[]; unread: [string, string][]; incoming: [Act, boolean][]; blocked: [Act, boolean][];
   since: [ActId, string][]; skips: string[]; names: [string, string][]; first: [string, Stamp][]; keys: [string, Receipt][]; images: [string, Image][]; more: unknown;
 }
@@ -139,6 +141,16 @@ export class Store {
   #order = new Order();
   get keys() { return this.#order.keys; }
   #n = 0;
+  #personalN = 0;
+  #index = "";
+  #indexed = 0;
+  readonly #privateIds = new Set<string>();
+  readonly #pendingIds = new Set<string>();
+  readonly person: string;
+  get privateFiles() { return this.log.privacy; }
+  privateAct(id?: string): boolean { return !!id && this.#order.personal.has(id); }
+  privateRecord(id: string): boolean { return this.#privateIds.has(id) || this.#pendingIds.has(id); }
+  visible(by: Act["by"], id: string): boolean { return by.person === this.person || !this.privateRecord(id); }
   #began = false;
   ready = false;
   #unsaved = false;
@@ -161,12 +173,13 @@ export class Store {
   readonly #lives = new Map<string, Set<Live>>();
   #more: () => unknown = () => undefined;
 
-  constructor(host: Host, work: Work, device: string, stop: AbortSignal, news: News) {
+  constructor(host: Host, work: Work, device: string, stop: AbortSignal, news: News, person: string, team: boolean) {
+    this.person = person;
     this.#host = host;
     this.#work = work;
     this.#news = news;
     this.device = device;
-    this.log = new Log(host, device, stop, () => void work.watch("carrier", () => host.carrier?.nudge()));
+    this.log = new Log(host, device, stop, () => void work.watch("carrier", () => host.carrier?.nudge()), team);
   }
 
   async open(head: Head | undefined, more: () => unknown): Promise<void> {
@@ -177,7 +190,17 @@ export class Store {
     order.seen = Seen.from(head.seen);
     this.log.origins = Seen.from(head.origins);
     this.#n = head.n;
-    this.log.mine = head.mine;
+    this.log.shared.mine = head.mine;
+    if (head.personal) {
+      order.personal = Seen.from(head.personal.acts);
+      this.log.personal.mine = head.personal.mine;
+      this.#personalN = head.personal.n;
+      this.#index = head.personal.ids;
+      const ids = await this.#host.local.read(this.#index);
+      if (!ids) throw new Refusal("failed", "the private record index is not readable");
+      for (const id of JSON.parse(ids)) this.#privateIds.add(id);
+      this.#indexed = this.#privateIds.size;
+    }
     this.#catalog = head.catalog;
     for (const id of head.missing) this.#missing.add(id);
     const base: File[] = head.catalog ? JSON.parse(await this.#host.local.read(head.catalog) ?? "[]") : [];
@@ -202,7 +225,7 @@ export class Store {
 
   look(path?: string, audit = false): Promise<void> {
     if (path === undefined) this.#scan = true;
-    else if (path.startsWith("log/")) this.#paths.add(path);
+    else if (path.startsWith("log/") || path.startsWith("private/log/")) this.#paths.add(path);
     else return Promise.resolve();
     this.#audit ||= audit;
     return this.#work.once("kernel:look", "now", async () => {
@@ -211,11 +234,11 @@ export class Store {
       this.#scan = this.#audit = false;
       this.#paths.clear();
       for await (const [name, acts] of this.log.look(paths, verify)) {
-        for (const act of acts) try { this.#receive(act, first && !this.origin(act)); }
+        for (const act of acts) try { this.#receive(act, first && !this.origin(act), name.startsWith("private/")); }
         catch (error) { this.log.unread.set(name, "invalid act " + act.act + ": " + String(error)); }
         await this.#work.breathe();
       }
-      if (!this.ready && this.log.mine) {
+      if (!this.ready && (this.log.shared.mine || this.log.personal.mine)) {
         const held = this.#held();
         this.#late ||= [...this.log.origins.runs()].some(run => this.#order.seen.covers(...run) && !held.covers(...run));
       }
@@ -238,11 +261,16 @@ export class Store {
       if (row) { row.shown = undefined; this.#touch(name, id, act); }
     }
   };
-  #receive(line: Act, history: boolean): void {
+  #receive(line: Act, history: boolean, mine = this.privateAct(line.act)): void {
     const order = this.#order;
     if (order.seen.has(line.act) || order.blocked.has(line.act)) return;
+    if (mine) {
+      order.personal.add(...splitId(line.act));
+      for (const c of line.do) this.#privateIds.add(c.id);
+    }
     for (const { act, past, twin } of order.take(line, history, this.#mark)) {
-      this.#n = Math.max(this.#n, act.n);
+      if (this.privateAct(act.act)) this.#personalN = Math.max(this.#personalN, act.n);
+      else this.#n = Math.max(this.#n, act.n);
       this.#since.delete(act.act);
       this.#missing.delete(act.act);
       if (act.after && order.absent(act.after)) this.#missing.add(act.after);
@@ -267,16 +295,24 @@ export class Store {
     const pending = changes.map(c => this.#reserved.get(c.in + "/" + c.id)).filter(p => p !== undefined);
     return pending.length ? Promise.allSettled(pending).then(() => undefined) : undefined;
   }
-  commit(what: Write, signal?: AbortSignal): Promise<Act> {
+  commit(what: Write, signal?: AbortSignal, privateOnly = false): Promise<Act> {
     const local = what.do.find(c => this.#tables.get(c.in)?.of.place === "device");
     if (local && (what.req || what.do.some(c => c.in !== local.in))) throw new Refusal("invalid", "a device change must stay in one device collection without a request");
     if (this.busy(what.do)) throw new Refusal("stale", "an earlier change is being saved");
-    const draft = { v: 1 as const, n: this.#n = Math.min(LAST_N, this.#n + 1), at: when(this.#host.clock.now()), device: this.device, ...what };
-    const write = local ? this.#draft({ ...draft, act: this.#host.random(12) + ".1" }, local.in, signal) : this.log.append(draft, signal);
+    const mine = !local && (privateOnly || this.privateAct(what.cause) || this.privateAct(what.undoes) || what.do.some(c => personal.has(c) || this.privateRecord(c.id)));
+    if (mine) {
+      if (what.by.person !== this.person || what.do.some(c => !c.made && !this.privateRecord(c.id))) separate();
+      for (const c of what.do) this.#pendingIds.add(c.id);
+    } else if (!local && (this.#privateIds.size || this.#pendingIds.size) && refers(what, id => this.privateRecord(id) || this.privateAct(id))) separate();
+    const n = mine ? this.#personalN = Math.min(LAST_N, this.#personalN + 1) : this.#n = Math.min(LAST_N, this.#n + 1);
+    const draft = { v: 1 as const, n, at: when(this.#host.clock.now()), device: this.device, ...what };
+    const write = local ? this.#draft({ ...draft, act: this.#host.random(12) + ".1" }, local.in, signal) : this.log.append(draft, mine ? this.log.personal : this.log.shared, signal);
     const saved = write.then(act => {
-      if (!local) { this.#receive(act, false); this.#tell(); }
+      if (!local) { this.#receive(act, false, mine); this.#tell(); }
       return act;
-    }).finally(() => { for (const c of what.do) this.#reserved.delete(c.in + "/" + c.id); });
+    }).finally(() => {
+      for (const c of what.do) { this.#reserved.delete(c.in + "/" + c.id); if (mine) this.#pendingIds.delete(c.id); }
+    });
     for (const c of what.do) this.#reserved.set(c.in + "/" + c.id, saved);
     return saved;
   }
@@ -329,18 +365,23 @@ export class Store {
     return held;
   }
   #restore(acts: Act[]): void {
+    const { personal } = this.#order;
     this.#order = new Order();
+    this.#order.personal = personal;
     this.#partial.clear();
     this.#since.clear();
     this.#missing.clear();
-    let mine: Act | undefined;
+    let shared: Act | undefined, mine: Act | undefined;
     for (const line of acts) for (const { act } of this.#order.take(line, true, this.#mark)) {
       if (act.after && this.#order.absent(act.after)) this.#missing.add(act.after);
       this.#missing.delete(act.act);
       this.#since.delete(act.act);
-      if (this.origin(act) && (!mine || created(mine, act) < 0)) mine = act;
+      if (!this.origin(act)) continue;
+      if (this.privateAct(act.act)) { if (!mine || created(mine, act) < 0) mine = act; }
+      else if (!shared || created(shared, act) < 0) shared = act;
     }
-    this.log.mine = mine?.act;
+    this.log.shared.mine = shared?.act;
+    this.log.personal.mine = mine?.act;
   }
 
   #pause = 1000;
@@ -507,8 +548,15 @@ export class Store {
       fresh.set(this.#catalog, JSON.stringify([...this.log.files.keys()].map(file)));
       changes.clear();
     }
+    if (this.#indexed !== this.#privateIds.size || (!this.#index && this.#personalN)) {
+      if (this.#index) this.#obsolete.add(this.#index);
+      this.#index = this.#imageName("private");
+      fresh.set(this.#index, JSON.stringify([...this.#privateIds]));
+      this.#indexed = this.#privateIds.size;
+    }
     const head: Head = {
-      v: 1, device: this.device, began: this.#began, origins: this.log.origins.toString(), seen: this.known, n: this.#n, ...(this.log.mine && { mine: this.log.mine }),
+      v: 1, device: this.device, began: this.#began, origins: this.log.origins.toString(), seen: this.known, n: this.#n, ...(this.log.shared.mine && { mine: this.log.shared.mine }),
+      ...(this.#index && { personal: { acts: order.personal.toString(), ids: this.#index, n: this.#personalN, ...(this.log.personal.mine && { mine: this.log.personal.mine }) } }),
       missing: [...this.#missing], ...(this.#catalog && { catalog: this.#catalog }), files: [...changes].map(file), unread: [...this.log.unread], incoming: this.#incoming,
       since: [...this.#since], keys: [...this.keys], blocked: [...order.blocked.values()], skips: [...order.skipped], names: [...order.names], first: [...order.first],
       images: [...this.#images], more: this.#more(),
@@ -520,6 +568,7 @@ export class Store {
       this.#previous = text;
     } catch (error) {
       for (const [name, img] of this.#images) if (fresh.has(img.file)) this.#images.delete(name);
+      if (fresh.has(this.#index)) { this.#index = ""; this.#indexed = 0; }
       if (this.#catalog && fresh.has(this.#catalog)) {
         this.#catalog = undefined;
         for (const name of this.log.files.keys()) changes.add(name);

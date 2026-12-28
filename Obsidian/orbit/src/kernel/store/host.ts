@@ -45,6 +45,12 @@ export interface Host {
   hash(text: string): Promise<string>;
   readonly keys?: Keys;
   readonly carrier?: Carrier;
+  readonly privacy?: {
+    readonly git?: () => Promise<"excluded" | "tracked" | "history" | "missing">;
+    readonly includeInBackup?: boolean;
+    readonly sharedSync?: boolean;
+    readonly tell?: (message: Words) => void;
+  };
 }
 
 let nextPart = 0;

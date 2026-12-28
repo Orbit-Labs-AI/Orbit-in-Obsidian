@@ -1,0 +1,148 @@
+import { strict as assert } from "node:assert";
+import { test } from "node:test";
+import {
+  collection, contract, event, flag, implement, key, maybe, operation, Orbit, shape, text, undo, writes,
+  type Host, type Module,
+} from "../../../src/kernel/index.ts";
+import { Disk, hash, random, Time } from "./disk.ts";
+
+const name = { en: "Note", zh: "笔记" }, feature = "note.write";
+const notes = collection({ id: "note.notes", key: { id: key("note") }, fields: { title: text(200), parent: maybe(key("note")) }, shownAs: "title", feature });
+const write = operation({ id: "note.write", name, what: name, feature, does: "write", agent: "may", says: input => input.title,
+  input: shape({ title: text(200), secret: flag(), parent: maybe(key("note")), both: maybe(flag()) }),
+  output: key("note"), writes: [writes(notes, { create: true })] });
+const rename = operation({ id: "note.rename", name, what: name, feature, does: "write", agent: "may", says: input => input.title,
+  input: shape({ id: key("note"), title: text(200) }), writes: [writes(notes, { fields: ["title"] })] });
+const titles = operation({ id: "note.titles", name, what: name, feature, does: "read", agent: "may", input: shape({}), output: text(500) });
+const created = event({ id: "note.created", name, feature, of: notes, is: "created" });
+const of = contract({ id: "note", name, collections: [notes], operations: { write, rename, titles }, follows: { added: { event: created, runs: "everywhere", feature, past: true } } });
+
+let seed = 10;
+async function start(more: Partial<Host> = {}, team = false, person = "ann") {
+  const disk = new Disk(), local = new Disk(), pick = random(++seed), notices: string[] = [];
+  const module: Module = { of, load: async () => ({ default: implement(of, () => ({
+    operations: {
+      write(tx, { title, secret, parent, both }) {
+        if (both) tx.create(notes, { title }, { private: !secret });
+        tx.say(title);
+        return tx.create(notes, { title, ...(parent && { parent }) }, { private: secret });
+      },
+      rename: (tx, { id, title }) => tx.change(notes, id, { title }),
+      titles: (_, eye) => [...eye.all(notes)].map(row => row.title + ":" + row.$.private).join(","),
+    },
+    follows: { added: ({ act, private: mine }) => { if (!mine) notices.push(JSON.stringify(act)); } },
+  })) }) };
+  const orbit = await Orbit.open({ disk, local, clock: new Time(), hash: async s => hash(s),
+    random: n => Array.from({ length: n }, () => pick(36).toString(36)).join(""), ...more,
+  }, [module], { person, workspace: { kind: team ? "team" : "solo", name: "" } });
+  await orbit.caughtUp();
+  await orbit.part("note").start();
+  const { me } = orbit;
+  return { orbit, me, disk, local, notices, list: async () => (await me.call(titles, {})).out };
+}
+const secret = { title: "Unsent diagnosis", secret: true };
+const common = { title: "Public meeting", secret: false };
+const contents = (disk: Disk, prefix = "") => [...disk.data].filter(([path]) => path.startsWith(prefix)).map(([, body]) => body).join("");
+
+test("a private comment has its own replay, receipt, history and writer; no common event, search result or visible task", async () => {
+  const { me, disk, local, orbit, notices, list } = await start();
+  const paths: string[] = [];
+  me.live(notes, { where: row => !row.$.private }, rows => { paths.push(...rows.map(r => r.title)); });
+  const made = await me.call(write, secret, { key: "private request" });
+  await me.call(write, common);
+  await orbit.still();
+  assert.deepEqual((await list()).split(",").sort(), [common.title + ":false", secret.title + ":true"]);
+  assert.equal(me.get(notes, made.out)?.$.private, true);
+  assert.equal(me.nameOf(made.out), secret.title);
+  assert.deepEqual(paths, [common.title]);
+  assert.equal(notices.length, 1);
+  for (const text of [contents(disk, "log/"), JSON.stringify(notices), JSON.stringify(await orbit.health())]) {
+    assert.ok(!text.includes(secret.title) && !text.includes(made.out) && !text.includes(made.act!));
+  }
+  assert.ok(contents(disk, "private/log/").includes(secret.title));
+  await orbit.close();
+  const again = await start({ disk, local });
+  const saved = await again.me.call(write, secret, { key: "private request" });
+  assert.equal(saved.again, true);
+  assert.equal(saved.act, made.act);
+  const edit = await again.me.call(rename, { id: made.out, title: "New diagnosis" });
+  await again.me.call(undo, { act: edit.act! });
+  assert.equal(again.me.get(notes, made.out)?.title, secret.title);
+  assert.ok(!contents(disk, "log/").includes("diagnosis"));
+  await again.orbit.close();
+  const other = await start({ disk: disk.fork() });
+  assert.equal(other.me.get(notes, made.out)?.$.private, true);
+  assert.equal((await other.orbit.as({ person: "ben" }, "window").call(titles, {})).out, common.title + ":false");
+  await other.orbit.close();
+});
+
+test("a reply can name a teammate's task privately; no public parent, reply, or half of a mixed operation is written", async () => {
+  const { me, disk, orbit } = await start();
+  const shared = await me.call(write, common);
+  const mine = await me.call(write, { ...secret, parent: shared.out });
+  const before = disk.counts.write;
+  for (const input of [{ ...common, parent: mine.out }, { ...common, both: true }, { ...secret, both: true }]) {
+    await assert.rejects(Promise.resolve(me.call(write, input)), { code: "private", message: /separate/i });
+  }
+  assert.equal(disk.counts.write, before);
+  await orbit.close();
+  const copy = new Disk();
+  for (const [path, value] of disk.data) if (!path.startsWith("private/")) copy.data.set(path, value);
+  const colleague = await start({ disk: copy }, true, "ben");
+  assert.equal(await colleague.list(), common.title + ":false");
+  assert.equal(colleague.me.fate(notes, mine.out), "unknown");
+  await colleague.orbit.close();
+});
+
+const carrier = (kind: "git" | "obsidian-sync", nudged = () => {}) => ({
+  kind, most: 5_000_000, nudge: nudged, carries: () => ({ yes: true as const }), arrived: () => "yes" as const,
+});
+
+test("team Git must prove that private files and history are excluded before every write", async () => {
+  let proof: "tracked" | "history" | "missing" | "excluded" = "tracked";
+  const { disk, orbit, me } = await start({ carrier: carrier("git"), privacy: { git: async () => proof } }, true);
+  for (const problem of ["tracked", "history", "missing"] as const) {
+    proof = problem;
+    await assert.rejects(Promise.resolve(me.call(write, secret)), { code: "private", message: /Orbit\/private\// });
+    await assert.rejects(orbit.store.privateFiles.write("files/photo.jpg", "picture"), { code: "private" });
+  }
+  assert.equal(disk.counts.write, 0);
+  proof = "excluded";
+  const made = await me.call(write, secret);
+  await orbit.store.privateFiles.write("files/photo.jpg", "picture");
+  assert.equal(disk.data.get("private/files/photo.jpg"), "picture");
+  proof = "tracked";
+  await assert.rejects(Promise.resolve(me.call(rename, { id: made.out, title: "STOP" })), { code: "private" });
+  assert.equal(me.get(notes, made.out)?.title, secret.title);
+  assert.equal((await me.travel(made.act!)).is, "only-here");
+  await orbit.close();
+});
+
+test("a shared Sync vault writes to this device after a warning, never to the vault", async () => {
+  const told: string[] = [];
+  const { me, orbit, disk, local } = await start({ carrier: carrier("obsidian-sync"), privacy: { tell: message => { told.push(message.en); } } }, true);
+  local.hook = (kind, path) => { if (kind === "write" && path.startsWith("private/")) assert.equal(told.length, 1); };
+  const made = await me.call(write, secret);
+  await me.call(rename, { id: made.out, title: "Second" });
+  await orbit.store.privateFiles.write("files/photo.jpg", "picture");
+  assert.equal(disk.counts.write, 0);
+  assert.equal(told.length, 1);
+  assert.match(told[0]!, /this device/);
+  assert.ok(contents(local, "private/log/").includes(secret.title));
+  assert.equal(local.data.get("private/files/photo.jpg"), "picture");
+  await orbit.close();
+});
+
+test("solo Sync takes private work; Git backup takes it only by explicit choice", async () => {
+  for (const kind of ["git", "obsidian-sync"] as const) for (const includeInBackup of [true, false]) {
+    let nudges = 0;
+    const { orbit, me, disk } = await start({ carrier: carrier(kind, () => { nudges++; }), privacy: { includeInBackup } });
+    const made = await me.call(write, secret);
+    await orbit.still();
+    const sent = kind !== "git" || includeInBackup;
+    assert.equal(nudges, sent ? 1 : 0);
+    assert.equal((await me.travel(made.act!)).is, sent ? "elsewhere" : "only-here");
+    assert.ok(contents(disk, "private/log/").includes(secret.title));
+    await orbit.close();
+  }
+});

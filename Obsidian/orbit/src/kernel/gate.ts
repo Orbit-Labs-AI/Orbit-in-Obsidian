@@ -201,6 +201,7 @@ export class Gate {
   }
 
   sees(by: By, of: Collection<any>, id: string, disabling?: string): boolean {
+    if (!this.#store.visible(by, id)) return false;
     if (of === questions) {
       const key = questions.key.key.check(id);
       const row = key.ok && this.#store.lookUp.get(questions, key.value);
@@ -232,7 +233,7 @@ export class Gate {
         const row = allowed(of, id) ? await archive.asOf(of, id, act) : undefined;
         return allowed(of, id) ? row : undefined;
       },
-      deleted: (of, id) => !signal.aborted && owns?.(of) ? lookUp.deleted(of, id) : undefined,
+      deleted: (of, id) => !signal.aborted && this.#store.visible(by, id) && owns?.(of) ? lookUp.deleted(of, id) : undefined,
       nameOf: key => this.#store.nameOf(key, allowed),
       get: (of, id) => allowed(of, id) ? lookUp.get(of, id) : undefined,
       all: function* (of) {
@@ -319,7 +320,7 @@ export class Gate {
 
   async #access(caller: Caller, operation: Operation, id: ActId, input?: unknown): Promise<boolean> {
     const act = await this.#store.log.find(id);
-    if (!act) return false;
+    if (!act || this.#store.privateAct(id) && caller.by.person !== this.#store.person) return false;
     if (operation.id !== "ops.undo" ? operation.id !== act.op : !act.undoes) return false;
     const effective = operation === undo ? undo : this.named(act.op);
     if (!this.may(caller, effective, input, act.do).yes || (operation !== effective && !this.may(caller, operation, input).yes)) throw new Refusal("not-allowed", "this answer is private");
@@ -423,7 +424,7 @@ export class Gate {
     }
 
     const resolving = operation === resolveConflict, undoing: Act | undefined = operation === undo ? (seen as { act: Act }).act : undefined;
-    if (undoing && this.#guards.length) for (const c of undoing.do) {
+    if (undoing && (this.#guards.length || this.#store.privateAct(undoing.act))) for (const c of undoing.do) {
       const of = this.#find(c.in);
       if (!of || !this.sees(by, of, c.id)) throw privateRead();
     }
@@ -520,7 +521,7 @@ export class Gate {
         const yes = this.#agreements.get(seal);
         const click = options.press && this.#presses.get(options.press) === seal && this.#presses.delete(options.press);
         if (!key || !options.plan || (!click && !yes)) {
-          if (key) await this.#question(by, operation, plan, now, signal);
+          if (key) await this.#question(by, operation, plan, now, signal, tx.private || this.#store.privateAct(cause?.act));
           throw new Refusal("ask-first", "a personal confirmation is required", plan);
         }
         if (yes) { this.#agreements.delete(seal); because = yes; }
@@ -558,7 +559,7 @@ export class Gate {
     const deviceOnly = changes.length > 0 && changes.every(change => this.#find(change.in)?.place === "device");
     const act = await this.#store.commit({ by, via, op: undoing?.op ?? operation.id, do: changes, ...(undoing && { undoes: undoing.act }),
       ...(tx.words && { words: tx.words }), ...(key && sum && { req: key, sum, ...(!reaching && { out }) }), ...(because && { cause: because }), ...(skips && { skips }),
-      ...(caller.hops !== undefined ? { hops: caller.hops + 1 } : {}) }, signal);
+      ...(caller.hops !== undefined ? { hops: caller.hops + 1 } : {}) }, signal, tx.private);
     if (operation === agree) {
       const id = (input as { question: string }).question;
       await this.#store.commit({ by, via, op: operation.id, do: [this.#store.table(questions).change(id, { [GONE]: true })] }, signal);
@@ -567,12 +568,12 @@ export class Gate {
     return deviceOnly ? { out } : { out, act: act.act };
   }
 
-  async #question(by: By, operation: Operation, plan: Plan, now: number, signal: AbortSignal): Promise<void> {
+  async #question(by: By, operation: Operation, plan: Plan, now: number, signal: AbortSignal, mine: boolean): Promise<void> {
     const id = "question:" + await this.#store.hash(plan.seal), table = this.#store.table(questions);
     if (table.get(id)) return;
     const set = { by, operation: operation.id, says: plan.says, plan, at: new Date(now).toISOString() };
-    const obsolete = [...this.#store.lookUp.all(questions)].filter(row => expired(row.at, now)).map(row => table.change(row.key, { [GONE]: true }));
-    await this.#store.commit({ by, via: "automatic", op: operation.id, do: [...obsolete, table.change(id, set, true)] }, signal);
+    const obsolete = [...this.#store.lookUp.all(questions)].filter(row => row.$.private === mine && expired(row.at, now)).map(row => table.change(row.key, { [GONE]: true }));
+    await this.#store.commit({ by, via: "automatic", op: operation.id, do: [...obsolete, table.change(id, set, true)] }, signal, mine);
   }
 
   async #look(work: Promise<unknown> | AsyncGenerator<unknown, unknown, void>, call: Call<any, any>, alive?: () => void): Promise<unknown> {

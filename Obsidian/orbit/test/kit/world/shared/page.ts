@@ -31,6 +31,6 @@ export function keepPage<C extends Collection<any>>(context: Context, page: Page
     }
     if (!context.signal.aborted && !await files.replace(page.path, had, text)) later();
   });
-  context.live(page.of, {}, all => { rows = all; later(); });
+  context.live(page.of, { where: row => !row.$.private }, all => { rows = all; later(); });
   files.watch(page.path, later, context.signal);
 }

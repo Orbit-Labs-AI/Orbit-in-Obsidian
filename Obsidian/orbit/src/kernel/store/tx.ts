@@ -2,6 +2,7 @@ import { digest, type AboutPaths, type ActId, type By, type Change, type Origin 
 import type { Operation, Writes } from "../declare.ts";
 import type { AnyCollection, FieldOf, KeyOf, OldRecord, Patch, Rec, Revision, Values } from "./record.ts";
 import { plain, Refusal, type Each, type Fields, type ListChange } from "./schema.ts";
+import { personal, separate } from "./private.ts";
 import type { Store } from "./store.ts";
 import { freeze, GONE, ORDER, same, type Table } from "./table.ts";
 
@@ -45,6 +46,9 @@ export class Tx {
   #made = 0;
   #open = true;
   #settling = false;
+  #private: boolean | undefined;
+  get private(): boolean { return this.#private ?? false; }
+  #readPrivate = false;
 
   constructor(store: Store, by: By, now: number, seed: string | undefined, random: (length: number) => string, owned: (of: AnyCollection) => boolean, within: Within) {
     this.#store = store;
@@ -57,7 +61,12 @@ export class Tx {
   }
 
   #check(): void { if (!this.#open) throw new Refusal("failed", "this step ended with the function it was given to"); }
-  nameOf(key: string): string { this.#check(); return this.#store.nameOf(key); }
+  #read(id: string): boolean {
+    if (!this.#store.visible(this.by, id)) return false;
+    this.#readPrivate ||= this.#store.privateRecord(id);
+    return true;
+  }
+  nameOf(key: string): string { this.#check(); return this.#read(key) ? this.#store.nameOf(key) : key; }
   say(words: string): void { this.#check(); if (words.length > 20_000) throw new Refusal("invalid", "the report is too long"); this.words = words; }
   expect(revision: Revision): void {
     this.#check();
@@ -69,11 +78,12 @@ export class Tx {
     this.#settling ||= operation.id === "ops.resolve-conflict";
     this.#required.push(...operation.writes ?? []);
   }
-  fate<C extends AnyCollection>(of: C, key: KeyOf<C>) { return this.#store.lookUp.fate(of, key); }
-  deleted<C extends AnyCollection>(of: C, key: KeyOf<C>) { return this.#store.lookUp.deleted(of, key); }
-  wrote<C extends AnyCollection>(of: C, key: KeyOf<C>, field: FieldOf<C>, member?: string) { return this.#store.lookUp.wrote(of, key, field, member); }
+  fate<C extends AnyCollection>(of: C, key: KeyOf<C>) { return this.#read(key) ? this.#store.lookUp.fate(of, key) : "unknown"; }
+  deleted<C extends AnyCollection>(of: C, key: KeyOf<C>) { return this.#read(key) ? this.#store.lookUp.deleted(of, key) : undefined; }
+  wrote<C extends AnyCollection>(of: C, key: KeyOf<C>, field: FieldOf<C>, member?: string) { return this.#read(key) ? this.#store.lookUp.wrote(of, key, field, member) : null; }
   get<C extends AnyCollection>(of: C, id: KeyOf<C>): Rec<C> | undefined {
     this.#check();
+    if (!this.#read(id)) return undefined;
     const edit = this.#edits.get(of.id + "/" + id);
     return (edit ? edit.shown : this.#store.table(of).get(id)) as Rec<C> | undefined;
   }
@@ -85,24 +95,29 @@ export class Tx {
   *all<C extends AnyCollection>(of: C): Iterable<Rec<C>> {
     this.#check();
     const table = this.#store.table(of);
-    for (const row of table.all()) if (!this.#edits.has(of.id + "/" + table.key(row))) yield row as Rec<C>;
+    for (const row of table.all()) if (this.#store.visible(this.by, table.key(row)) && !this.#edits.has(of.id + "/" + table.key(row))) yield row as Rec<C>;
     for (const edit of this.#edits.values()) if (edit.table === table && edit.shown) yield edit.shown as Rec<C>;
   }
-  #edit(of: AnyCollection, id: string): Edit {
+  #edit(of: AnyCollection, id: string, mine = this.#store.privateRecord(id)): Edit {
     this.#check();
     if (!this.#owned(of)) throw new Refusal("failed", `only the module that owns "${of.id}" writes it`);
     if (typeof id !== "string" || !id || id.length > 200) throw new Refusal("invalid", "an ID has 1 to 200 characters");
     const key = of.id + "/" + id, table = this.#store.table(of);
     let edit = this.#edits.get(key);
+    if (!edit && of.place !== "device") {
+      if (mine && this.by.person !== this.#store.person) separate();
+      if ((this.#private ??= mine) !== mine) separate();
+    }
     if (!edit) this.#edits.set(key, edit = { table, id, set: Object.create(null), original: Object.create(null), shown: table.get(id), force: new Set() });
     return edit;
   }
   create<C extends AnyCollection>(of: C, values: Values<C>, more: { readonly key?: KeyOf<C>; readonly private?: boolean } = {}): KeyOf<C> {
-    if (more.private) throw new Refusal("off", "a private log is not available");
+    if (more.private && of.place === "device") separate();
     const type = Object.values(of.key)[0]!, next = () => this.#seed ? this.#seed + (++this.#made > 1 ? "-" + this.#made : "") : this.#random(16);
     const id = type.check(more.key ?? (type.prefix ? type.prefix + ":" : "") + next(), "key");
     if (this.#store.table(of).rows.has(id) || this.#edits.has(of.id + "/" + id)) throw new Refusal("conflict", "the record already exists or was deleted");
-    const edit = this.#edit(of, id);
+    if (this.#store.privateRecord(id)) separate();
+    const edit = this.#edit(of, id, more.private ?? false);
     edit.made = true;
     this.#write(edit, values, true);
     return id as KeyOf<C>;
@@ -260,6 +275,8 @@ export class Tx {
   async end(): Promise<Change[]> {
     this.#check();
     this.#open = false;
+    if (this.#readPrivate && this.#private === false) separate();
+    this.#private ??= this.#readPrivate;
     const changes: Change[] = [];
     for (const edit of this.#edits.values()) {
       const { table, id, made, set, original, old, force } = edit, seen = this.#verify(edit);
@@ -278,6 +295,7 @@ export class Tx {
         changes.push({ ...change, old: { ...source, sum } });
       } else changes.push(change);
     }
+    if (this.private) for (const change of changes) personal.add(change);
     return changes;
   }
 }
