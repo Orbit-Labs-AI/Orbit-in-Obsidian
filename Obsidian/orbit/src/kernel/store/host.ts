@@ -4,6 +4,7 @@ export interface Disk {
   list(folder: string): Promise<string[]>;
   read(path: string): Promise<string>;
   write(path: string, text: string): Promise<void>;
+  writeWhole?(path: string, text: string): Promise<void>;
   flush(path: string): Promise<void>;
   rename(from: string, to: string): Promise<void>;
   remove(path: string): Promise<void>;
@@ -21,10 +22,11 @@ export interface Clock {
 export interface Keys {
   readonly id: string;
   sign(text: string): Promise<string>;
-  check(text: string, seal: Seal, act: Act): Promise<boolean>;
+  check(text: string, seal: Seal & { readonly sig: string }, act: Act): Promise<boolean>;
 }
 
 export interface Host {
+  readonly device?: { readonly id: string };
   readonly disk: Disk;
   readonly local: Disk;
   readonly clock: Clock;
@@ -35,6 +37,7 @@ export interface Host {
 }
 
 export async function writeWhole(disk: Disk, path: string, text: string): Promise<void> {
+  if (disk.writeWhole) return disk.writeWhole(path, text);
   const cut = path.lastIndexOf("/") + 1, folder = path.slice(0, Math.max(0, cut - 1)), part = `${path.slice(0, cut)}.${path.slice(cut)}.part`;
   await disk.write(part, text);
   await disk.flush(part);

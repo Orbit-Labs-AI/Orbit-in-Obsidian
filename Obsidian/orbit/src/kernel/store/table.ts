@@ -36,7 +36,7 @@ export class Table {
   readonly rows = new Map<string, Row>();
   #ordered: string[] | undefined;
   readonly #fields: readonly [name: string, type: Type<any>][];
-  missing: (id: string) => readonly string[] = () => NONE;
+  missing: (id: string) => readonly { device: string; since: string }[] = () => NONE;
   last: Stamp | undefined;
   refused = 0;
   newer = 0;
@@ -44,7 +44,7 @@ export class Table {
   constructor(of: AnyCollection) {
     this.of = of;
     this.#fields = Object.entries(of.fields as Fields);
-    this.print = digest(JSON.stringify([2, of.version, of.kind, of.claims, of.furthest, of.quiet, this.#fields.map(([name, type]) => [name, type.json, type.each, type.optional, type.merges])]));
+    this.print = digest(JSON.stringify([2, of.version, of.kind, of.countsFor, of.furthest, of.quiet, this.#fields.map(([name, type]) => [name, type.json, type.each, type.optional, type.merges])]));
   }
 
   accepts(path: string, value: unknown): boolean {
@@ -91,20 +91,41 @@ export class Table {
         if (!valid) { this.refused++; if (!this.of.kind || !type) continue; }
         const apart = value !== null && type?.apart;
         const head: Head = { stamp, value: apart ? APART : value, ...(apart && { length: String(value).length }),
-          ...(this.of.claims?.[field] && { seen: change.seen ?? NONE }), ...(!valid && { unreadable: true }) };
+          ...(this.of.countsFor?.[field] && { seen: change.seen ?? NONE }), ...(!valid && { unreadable: true }) };
         heads.push(head);
-        const ranks = this.of.furthest?.[field];
-        if (heads.length > 1) heads.sort((a, b) => (ranks ? ranks.indexOf(b.value) - ranks.indexOf(a.value) : 0)
-          || Number(!!a.stamp.by.agent) - Number(!!b.stamp.by.agent) || newer(a.stamp, b.stamp));
+        if (heads.length > 1) this.#rank(field, heads);
       }
       if (heads.length) row.heads.set(path, heads); else row.heads.delete(path);
     }
     row.shown = undefined;
   }
 
+  #rank(field: string, heads: Head[]): void {
+    const ranks = this.of.furthest?.[field];
+    heads.sort((a, b) => (ranks ? ranks.indexOf(b.value) - ranks.indexOf(a.value) : 0)
+      || Number(!!a.stamp.by.agent) - Number(!!b.stamp.by.agent) || newer(a.stamp, b.stamp));
+  }
+
+  restamp(id: string, stamp: Stamp): void {
+    const row = this.rows.get(id);
+    if (!row) return;
+    for (const [path, heads] of row.heads) if (heads.some(h => h.stamp.act === stamp.act)) {
+      const current = heads.map(h => h.stamp.act === stamp.act ? { ...h, stamp } : h);
+      this.#rank(path.split("/")[0]!, current);
+      row.heads.set(path, current);
+    }
+    const mark = row.gone?.get(stamp.act);
+    if (mark) row.gone!.set(stamp.act, { ...mark, stamp });
+    if (row.made.act === stamp.act) { row.made = stamp; this.#ordered = undefined; }
+    if (row.last.act === stamp.act) row.last = [...row.heads.values()].flatMap(heads => heads.map(h => h.stamp)).reduce((a, b) => newer(a, b) < 0 ? a : b, stamp);
+    if (this.last?.act === stamp.act) this.last = row.last;
+    row.shown = undefined;
+  }
+
   revision(id: string): Revision {
     const row = this.rows.get(id);
-    return JSON.stringify([this.of.name, id, digest(JSON.stringify(row ? standing(row) : []))]) as Revision;
+    const basis = row ? [...row.heads].map(([path, heads]) => [path, ...heads.map(h => h.stamp.act).sort()]).sort(([a], [b]) => a! < b! ? -1 : 1) : [];
+    return JSON.stringify([this.of.name, id, digest(JSON.stringify([basis, [...row?.gone?.keys() ?? []].sort()]))]) as Revision;
   }
 
   #since(row: Row, seen: readonly ActId[], fields?: readonly string[], own?: ActId): string[] {
@@ -141,9 +162,10 @@ export class Table {
     const found: Record<string, unknown> = { id: row.id, made: row.made, last: row.last };
     if (declared) {
       const name = Object.keys(this.of.key!)[0]!;
+      Object.defineProperties(found, { made: { enumerable: false }, last: { enumerable: false } });
       if (name !== "id") { Object.defineProperty(found, "id", { enumerable: false }); found[name] = row.id; }
       const from = this.missing(row.id);
-      if (from.length) open.push({ is: "incomplete", waiting: from.length, from: [...new Set(from)].sort() });
+      if (from.length) open.push({ is: "incomplete", waiting: from.length, since: from.map(x => x.since).sort()[0]!, from: [...new Set(from.map(x => x.device))].sort() });
       for (const mark of row.gone?.values() ?? []) open.push({ is: "deleted-unseen", wrote: mark.stamp, since: this.#since(row, mark.seen) });
       for (const rival of this.rivals(row.id)) open.push({ is: "other-value", field: rival.field, value: rival.value as Json, wrote: rival.stamp });
       found.$ = { of: this.of.name, revision: this.revision(row.id), made: row.made, last: row.last, private: this.of.place === "device", open };
@@ -152,11 +174,12 @@ export class Table {
       const head = row.heads.get(name)?.[0];
       if (type.each) {
         const held = (inner.get(name) ?? []).filter(([, heads]) => type.each === "set" ? heads.some(one => one.value === true) : heads[0]!.value !== null && !heads[0]!.unreadable).sort(([x], [y]) => x < y ? -1 : 1);
+        if (type.merges === "each") held.sort(([a, first], [b, next]) => created(first[0]!.stamp, next[0]!.stamp) || (a < b ? -1 : 1));
         const values = new Map(held.map(([key, heads]) => [key, heads[0]!.value]));
         if (type.merges === "each") found[name] = [...new Set([...(head?.value as string[] ?? []), ...values.keys()])].filter(key => values.has(key)).map(key => values.get(key));
         else found[name] = type.each === "set" ? [...values.keys()] : Object.fromEntries(values);
       } else if (head && head.value !== null && !head.unreadable) {
-        const since = head.seen && this.#since(row, head.seen, this.of.claims?.[name], head.stamp.act);
+        const since = head.seen && this.#since(row, head.seen, this.of.countsFor?.[name], head.stamp.act);
         if (since?.length) {
           found[name] = null;
           open.push({ is: "in-question", field: name, value: head.value as Json, wrote: head.stamp, since });
@@ -178,7 +201,7 @@ export class Table {
     if (!row) return [];
     return [...row.heads].flatMap(([field, heads]) => {
       const set = this.of.fields[field.split("/")[0]!]?.each === "set";
-      if (set || heads.length < 2 || this.of.quiet?.includes(field.split("/")[0]!)) return [];
+      if (set || heads.length < 2 || this.of.quiet?.includes(field.split("/")[0]!) || this.of.fields[field]?.merges === "each") return [];
       return heads.slice(1).filter(head => head.value === APART || !same(head.value, heads[0]!.value)).map(head => ({ field, value: head.value, stamp: head.stamp }));
     }).sort((a, b) => a.field < b.field ? -1 : a.field > b.field ? 1 : newer(a.stamp, b.stamp));
   }

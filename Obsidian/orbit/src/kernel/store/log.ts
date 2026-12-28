@@ -68,7 +68,8 @@ export class Log {
       try {
         const lines = batch.map(item => item.line).join("");
         const { keys } = this.#host;
-        const text = keys ? `${lines}${JSON.stringify({ seal: keys.id, of: count, sig: await keys.sign(lines) } satisfies Seal)}\n` : lines;
+        const seal: Seal = { seal: keys?.id ?? "", of: count, sum: await this.#hash(lines), ...(keys && { sig: await keys.sign(lines) }) };
+        const text = `${lines}${JSON.stringify(seal)}\n`;
         const from = splitId(batch[0]!.act.act)[1], to = splitId(batch.at(-1)!.act.act)[1];
         const name = `log/${this.#device}/${this.writer}-${from}-${to}.${await this.#hash(text)}.jsonl`;
         const length = bytes(text);
@@ -98,18 +99,24 @@ export class Log {
     let text: string;
     try { text = await this.#host.disk.read(name); } catch (error) { return `cannot be read: ${error instanceof Error ? error.message : String(error)}`; }
     if (text.includes("\r")) text = text.replaceAll("\r\n", "\n");
-    if (await this.#hash(text) !== NAME.exec(name)![5]) return "is cut or was changed";
-    const acts: Act[] = [];
-    const broken: number[] = [];
+    const damaged = await this.#hash(text) !== NAME.exec(name)![5];
+    if (damaged && !name.includes("/joined.")) return "is cut or was changed";
+    const acts: Act[] = [], lines = text.split("\n"), broken: number[] = [];
     let newer = 0;
-    for (const [i, line] of text.split("\n").entries()) {
+    for (const [i, line] of lines.entries()) {
       if (!line) continue;
       const found = readLine(line);
       if (found === "newer") newer++;
       else if (found === "broken") broken.push(i + 1);
-      else if ("act" in found) acts.push(found);
+      else if ("act" in found) { if (!damaged) acts.push(found); }
+      else if (found.sum && damaged && found.of <= i) {
+        const group = lines.slice(i - found.of, i);
+        if (await this.#hash(group.join("\n") + "\n") === found.sum) {
+          for (const entry of group.map(readLine)) if (typeof entry === "object" && "act" in entry) acts.push(entry);
+        }
+      }
     }
-    const warning = [broken.length && `invalid lines: ${broken.join(", ")}`, newer && `holds ${newer} acts of a newer Orbit`, !text.endsWith("\n") && "missing final line break"].filter(Boolean).join("; ");
+    const warning = [damaged && "is cut or was changed", broken.length && `invalid lines: ${broken.join(", ")}`, newer && `holds ${newer} acts of a newer Orbit`, !text.endsWith("\n") && "missing final line break"].filter(Boolean).join("; ");
     return { acts, warning, text };
   }
 
@@ -132,7 +139,7 @@ export class Log {
     for (const name of names) {
       if (name === this.#staging || !/\.jsonl$/i.test(name)) continue;
       if (!NAME.test(name)) { this.unread.set(name, "unrecognised log name"); continue; }
-      if (changed || audit || !this.files.has(name)) fresh.push(name);
+      if (changed || audit || !this.files.has(name) || this.unread.has(name)) fresh.push(name);
     }
     for (let i = 0; i < fresh.length; i += MANY) {
       const some = fresh.slice(i, i + MANY);
@@ -177,8 +184,8 @@ export class Log {
       const at = found.findIndex(one => typeof one === "object" && "act" in one && one.act === id);
       const end = found.findIndex((one, i) => i > at && typeof one === "object" && "seal" in one);
       const seal = found[end] as Seal | undefined;
-      if (at < 0 || !seal || end - seal.of > at) return false;
-      return keys!.check(`${lines.slice(end - seal.of, end).join("\n")}\n`, seal, found[at] as Act);
+      if (at < 0 || !seal?.sig || end - seal.of > at || seal.of > end) continue;
+      return keys!.check(`${lines.slice(end - seal.of, end).join("\n")}\n`, { ...seal, sig: seal.sig }, found[at] as Act);
     }
     return false;
   }
@@ -202,7 +209,7 @@ export class Log {
       if (parts.length < 2) continue;
       const text = parts.join("");
       const name = `log/${this.#device}/joined.${await this.#hash(text)}.jsonl`;
-      if (this.files.has(name)) continue;
+      if (this.files.has(name) || this.unread.has(name)) continue;
       await writeWhole(this.#host.disk, name, text);
       this.#keep(name, await this.#read(name));
     }
