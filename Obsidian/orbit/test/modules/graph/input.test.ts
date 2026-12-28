@@ -27,5 +27,5 @@ test("the smallest ID breaks a 10,000-part parent loop without recursion", () =>
   const tasks = Array.from({ length: 10_000 }, (_, i) => ({ id: String(i), parent: String((i + 1) % 10_000) }));
   const graph = indexTasks<Item>(tasks, quarantine);
   assert.equal(graph.parents[graph.index.get("0")!], -1);
-  assert.equal(graph.circles[0].length, tasks.length + 1);
+  assert.equal(graph.circles[0]!.length, tasks.length + 1);
 });
