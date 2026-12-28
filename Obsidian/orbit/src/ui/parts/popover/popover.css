@@ -14,7 +14,8 @@
   }
 
   .orbit-popover[data-head="heard"] {
-    padding-block-start: 8px;
+    min-inline-size: 0;
+    padding-block: 4px;
   }
 
   .orbit-popover-title {
@@ -35,7 +36,10 @@
     grid-area: 2 / 1 / auto / -1;
     display: grid;
     gap: 12px;
-    padding-block-start: 4px;
     overflow-wrap: anywhere;
+  }
+
+  .orbit-popover[data-head="shown"] > .orbit-popover-body {
+    padding-block-start: 4px;
   }
 }

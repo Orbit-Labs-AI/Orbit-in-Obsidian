@@ -3,7 +3,7 @@ import type { Example } from "../../../src/ui/component.ts";
 import { stock } from "../../../src/ui/stock.ts";
 import { inLanguage, type Words } from "../../../src/ui/words.ts";
 import { codeOf } from "./code.ts";
-import { stillOf } from "./still.ts";
+import { opener, stillOf } from "./still.ts";
 
 const Shown = component({
   id: "gallery-example", name: ["样例", "Example"], purpose: ["显示一个样例。", "Shows one example."], role: "group",
@@ -35,9 +35,9 @@ export function openGallery(host: Host, place: HTMLElement, only?: readonly stri
       caption.title = example.shows.map(state => say(declaration.states[state]!)).join(language === "zh" ? "；" : "; ");
       box.dataset.part = declaration.id;
       ground.id = `${declaration.id}-${index}`;
-      if (stills && example.press) {
-        const active = view.activeElement as HTMLElement | null, once = mount(host, ground, () => h(Shown, { example }));
-        box.append(stillOf(ground));
+      if (stills) {
+        const active = view.activeElement as HTMLElement | null, once = mount(host, ground, () => h(Shown, { example })), press = opener(ground, example.press);
+        if (press) box.append(stillOf(ground, press));
         once.end();
         active?.focus({ preventScroll: true });
       }

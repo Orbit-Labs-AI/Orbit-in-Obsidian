@@ -4,6 +4,8 @@ import type { End, Life } from "./life.ts";
 import type { Side } from "./place.ts";
 
 const REST_MS = 450;
+/** Over the gap between a part and its hint a pointer is still on its way. */
+const NEAR_PX = 6;
 
 export type Hint = {
   /** The part of the element that the hint is about; without it the element itself. */
@@ -11,30 +13,58 @@ export type Hint = {
   /** Asked when the hint is due; null means there is nothing to tell. */
   readonly text: (part: HTMLElement) => string | null;
   readonly side?: () => Side;
+  /** A press shows it at once. For what cannot be used now this is always so, because the press itself does nothing. */
+  readonly press?: true;
 };
 
-/** Tells more when a pointer rests on a part, a finger is held on it or the keyboard comes to it. */
-export function hint(ground: Ground, owner: Life, element: HTMLElement, { at = () => element, text, side = () => "below" }: Hint): End {
+/**
+ * Tells more when a pointer rests on a part, a finger is held on it or the keyboard comes to it. It stays while the pointer is on it,
+ * but never takes a press from what lies below, and after a finger it stays until the next press.
+ */
+export function hint(ground: Ground, owner: Life, element: HTMLElement, { at = () => element, text, side = () => "below", press }: Hint): End {
   const life = owner.child();
-  let layer: Layer | null = null, waits: End | null = null, near: HTMLElement | null = null;
-  const stop = () => { waits?.(); waits = null; near = null; layer?.close(); layer = null; };
+  let layer: Layer | null = null, waits: End | null = null, follows: End | null = null, near: HTMLElement | null = null;
+  const stop = () => {
+    waits?.();
+    follows?.();
+    layer?.close();
+    waits = follows = layer = near = null;
+  };
   const show = (part: HTMLElement) => {
     const words = text(part);
-    if (words) layer = openLayer(ground, life, { kind: "hint", anchor: part, side: side(), draw: () => words });
+    if (words) layer = openLayer(ground, life, { kind: "hint", anchor: part, side: side(), draw: () => text(part) ?? words });
   };
-  const come = (target: EventTarget | null, wait: boolean) => {
-    const part = target ? at(target as Element) : null;
+  const come = (target: Element | null, wait: boolean) => {
+    const part = target && at(target);
     if (part === near) return;
     stop();
     near = part;
     if (part) { if (wait) waits = life.after(REST_MS, () => show(part)); else show(part); }
   };
+  const over = ({ clientX, clientY }: PointerEvent) => {
+    if (!layer?.open) return false;
+    const { left, right, top, bottom } = layer.element.getBoundingClientRect();
+    return clientX > left - NEAR_PX && clientX < right + NEAR_PX && clientY > top - NEAR_PX && clientY < bottom + NEAR_PX;
+  };
+  const follow = () => {
+    const win = ground.win.peek(), ends = [
+      life.on(win, "pointermove", event => { if (over(event)) return; stop(); if (element.contains(event.target as Node)) come(event.target as Element, true); }, { capture: true, passive: true }),
+      life.on(win.document.documentElement, "pointerleave", stop),
+    ];
+    return () => { for (const end of ends) end(); };
+  };
   life.own(stop);
-  life.on(element, "pointerover", event => { if (event.pointerType === "mouse") come(event.target, true); });
-  life.on(element, "pointerleave", stop);
-  life.on(element, "pointerdown", event => { stop(); if (event.pointerType !== "mouse") come(event.target, true); });
+  life.on(element, "pointerover", event => { if (event.pointerType !== "mouse") return; if (over(event)) follows ??= follow(); else come(event.target as Element, true); });
+  life.on(element, "pointerleave", event => { if (event.pointerType !== "mouse" && layer?.open) return; if (over(event)) follows ??= follow(); else stop(); });
+  life.on(element, "pointerdown", event => { stop(); if (event.pointerType !== "mouse") come(event.target as Element, true); });
   life.on(element, "pointercancel", stop);
-  life.on(element, "focusin", event => { if ((event.target as Element).matches(":focus-visible")) come(event.target, false); });
+  life.on(element, "click", event => {
+    const part = at(event.target as Element);
+    if (!part || !press && part.getAttribute("aria-disabled") !== "true") return;
+    stop();
+    come(part, false);
+  });
+  life.on(element, "focusin", event => { if ((event.target as Element).matches(":focus-visible")) come(event.target as Element, false); });
   life.on(element, "focusout", stop);
   return () => life.end();
 }

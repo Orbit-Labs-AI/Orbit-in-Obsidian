@@ -33,6 +33,8 @@ import { examples as time } from "./parts/time/examples.ts";
 import { Time } from "./parts/time/time.ts";
 import { examples as toolbar } from "./parts/toolbar/examples.ts";
 import { Toolbar } from "./parts/toolbar/toolbar.ts";
+import { examples as tooltip } from "./parts/tooltip/examples.ts";
+import { Tooltip } from "./parts/tooltip/tooltip.ts";
 import { examples as treeTable } from "./parts/tree-table/examples.ts";
 import { TreeTable } from "./parts/tree-table/tree-table.ts";
 import { examples as unfoldingAction } from "./parts/unfolding-action/examples.ts";
@@ -64,6 +66,7 @@ export const stock: readonly { readonly group: keyof typeof groups; readonly dec
   { group: "fields", declaration: TextField.declaration, examples: textField },
   { group: "layers", declaration: Menu.declaration, examples: menu },
   { group: "layers", declaration: Popover.declaration, examples: popover },
+  { group: "layers", declaration: Tooltip.declaration, examples: tooltip },
   { group: "layers", declaration: Dialog.declaration, examples: dialog },
   { group: "lists", declaration: TreeTable.declaration, examples: treeTable },
 ];

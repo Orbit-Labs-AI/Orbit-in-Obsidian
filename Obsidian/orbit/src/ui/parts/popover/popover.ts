@@ -6,6 +6,9 @@ import { s } from "../../schema.ts";
 import type { Words } from "../../words.ts";
 import { UnfoldingAction } from "../unfolding-action/unfolding-action.ts";
 
+/** On a phone the focus in one of these calls the keyboard, which nobody has asked for yet. */
+const WRITTEN_IN = "input, textarea, [contenteditable]";
+
 export const Popover = component({
   id: "popover",
   name: ["浮卡", "Popover"],
@@ -36,8 +39,8 @@ export const Popover = component({
     begun = true;
     layer.element.setAttribute("role", "dialog");
     layer.element.setAttribute("aria-labelledby", ui.id("title"));
-    const touch = ui.ground.win.peek().matchMedia("(hover: none)").matches;
-    (touch ? layer.element : body.current.querySelector<HTMLElement>("[data-first]") ?? tabbable(body.current)[0] ?? layer.element).focus({ preventScroll: true });
+    const first = body.current.querySelector<HTMLElement>("[data-first]") ?? tabbable(body.current)[0], keyboard = first?.matches(WRITTEN_IN) && ui.ground.win.peek().matchMedia("(hover: none)").matches;
+    (keyboard ? layer.element : first ?? layer.element).focus({ preventScroll: true });
   });
   const byKey = (event: KeyboardEvent) => {
     if (event.key !== "Tab" || composing(event)) return;

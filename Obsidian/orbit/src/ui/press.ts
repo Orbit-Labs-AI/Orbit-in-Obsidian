@@ -16,6 +16,8 @@ type Pressed = { readonly onPress: (from: From) => unknown; readonly blocked: Wo
 export type Pressing = {
   readonly busy: Live<boolean>;
   readonly slow: Live<boolean>;
+  /** Whether what the press has opened is still open. */
+  readonly open: Live<boolean>;
   press(event: Event): void;
   /** What a screen reader hears about the layer that this press opens, and the arrow key that opens a menu too, unless arrows already walk down a column. */
   popup(inColumn?: boolean): { readonly "aria-haspopup"?: Opens["opens"]; readonly "aria-expanded"?: boolean; readonly onKeyDown?: ((event: KeyboardEvent) => void) | undefined };
@@ -48,7 +50,7 @@ export function pressing(ui: { readonly life: Life; readonly ground: Ground }, n
     press(event);
   };
   return {
-    busy, slow, press,
+    busy, slow, open, press,
     popup(inColumn = false) {
       const opens = opensOf(now().onPress);
       return opens ? { "aria-haspopup": opens, "aria-expanded": open.value, onKeyDown: opens === "menu" && !inColumn ? byArrow : undefined } : {};

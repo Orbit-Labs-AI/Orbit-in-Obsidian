@@ -30,12 +30,13 @@ const stand = () => {
 const first = "#menus button";
 
 /** The parts whose examples open a layer. */
-const ABOVE = ["menu", "popover"];
+const ABOVE = ["menu", "popover", "tooltip"];
 const THEMES = ["default", "minimal", "blue-topaz", "orbit"].flatMap(name => [`${name}-light`, `${name}-dark`]);
 
+/** The dark half of a look has the same fonts and sizes as the light one, so only its first half waits until the layer has found its place again. */
 const everywhere = [1440, 1100, 760, 360].map((width): Proof => ({ name: `every layer is whole, inside the window and easy to read at ${width} px, while the look, the language and the size of the text change around it`, async run({ screen }) {
   await screen.size(width, 700, width === 360);
-  const shows = await screen.run((ABOVE: string[]) => orbit.stock.filter(one => ABOVE.includes(one.declaration.id)).flatMap(one => one.examples.flatMap((example, index) => example.press ? [[one.declaration.id, index] as const] : [])), ABOVE);
+  const shows = await screen.run((ABOVE: string[]) => orbit.stock.filter(one => ABOVE.includes(one.declaration.id)).flatMap(one => one.examples.map((_, index) => [one.declaration.id, index] as const)), ABOVE);
   const wrong: string[] = [];
   let looked = 0;
   for (const [id, index] of shows) {
@@ -44,7 +45,7 @@ const everywhere = [1440, 1100, 760, 360].map((width): Proof => ({ name: `every 
       const example = orbit.stock.find(one => one.declaration.id === id)!.examples[index]!;
       orbit.stand("one", (ground, life) => example.draw(ground, life), "padding:20px");
     }, id, index);
-    await screen.run(() => document.querySelector<HTMLElement>("#one button, #one [role=button]")!.click());
+    await screen.run(() => document.querySelector<HTMLElement>("#one button, #one [role=button], #one [role=note]")!.click());
     await screen.rest(200);
     const found = await screen.run(async (THEMES: string[], at: string) => {
       const wrong = new Set<string>(), layers = [...document.querySelectorAll<HTMLElement>(".orbit-layer")];
@@ -53,7 +54,7 @@ const everywhere = [1440, 1100, 760, 360].map((width): Proof => ({ name: `every 
       for (const language of ["zh", "en"] as const) for (const size of ["16", "20"]) for (const theme of THEMES) {
         orbit.speak(language);
         orbit.wear(theme, size);
-        await new Promise(done => requestAnimationFrame(() => requestAnimationFrame(() => setTimeout(done))));
+        if (theme.endsWith("light")) await new Promise(done => requestAnimationFrame(() => requestAnimationFrame(() => setTimeout(done))));
         for (const layer of layers) {
           const { left, right, top, bottom } = (layer.querySelector(".orbit-dialog") ?? layer).getBoundingClientRect(), say = (what: string) => wrong.add(`${at} ${theme} ${language} ${size}: ${what}`);
           if (!layer.isConnected) { say("it has closed"); continue; }
@@ -221,6 +222,46 @@ export const above: readonly Proof[] = [
     await screen.rest(80);
     assert.deepEqual([await open(screen, ".orbit-popover"), await screen.run(() => document.activeElement!.tagName)], [1, "DIV"]);
     await screen.key("Escape");
+  } },
+  { name: "a hint stays while the pointer is on it, takes no press from what lies below, and Escape hides it but not the popover around", async run({ screen }) {
+    await screen.run(() => {
+      const did: string[] = [], { createElement: e, Button, Chip, Tooltip, popover } = orbit;
+      Object.assign(window, { did });
+      const words = () => [e(Tooltip, { says: ["有 3 项任务还没有预计用时，没有算进来。", "3 tasks have no estimate yet."] }, e(Chip, { label: ["约 46 小时", "about 46 hours"] })), e(Button, { label: ["下面的按钮", "Below"], onPress: () => { did.push("below"); } })];
+      orbit.stand("hints", () => e(Button, { label: ["用时", "Hours"], onPress: popover({ title: ["用时", "Hours"], draw: words }) }), "padding:20px");
+    });
+    await screen.click(await screen.at("#hints button"));
+    await screen.rest(200);
+    const at = await screen.at(".orbit-tooltip"), below = await screen.at(".orbit-popover .orbit-button"), hint = "[data-kind=hint]";
+    await screen.move(at);
+    await screen.rest(500);
+    assert.equal(await open(screen, hint), 1);
+    const clear = await screen.run(() => { const own = document.querySelector(".orbit-tooltip")!.getBoundingClientRect(), its = document.querySelector("[data-kind=hint]")!.getBoundingClientRect(); return its.top >= own.bottom || its.bottom <= own.top; });
+    assert.equal(clear, true, "it never covers what it explains");
+    await screen.move({ x: at.x, y: at.y + 18 });
+    await screen.move(below);
+    await screen.rest(300);
+    assert.equal(await open(screen, hint), 1, "the pointer is on the hint");
+    await screen.click(below);
+    assert.deepEqual(await did(screen), ["below"]);
+    await screen.move({ x: 700, y: 500 });
+    await screen.rest(200);
+    assert.equal(await open(screen, hint), 0);
+    await screen.key("Shift+Tab");
+    await screen.rest(60);
+    assert.equal(await open(screen, hint), 1, "the keyboard shows it at once");
+    await screen.key("Escape");
+    await screen.rest(200);
+    assert.deepEqual([await open(screen, hint), await open(screen, ".orbit-popover")], [0, 1]);
+    await screen.key("Escape");
+  } },
+  { name: "a finger learns why something cannot be used: a tap shows the reason, and it stays until the next one", async run({ screen }) {
+    await screen.size(390, 700, true);
+    await screen.run(() => { const { createElement: e, Button, Chip, Tooltip } = orbit; orbit.stand("taps", () => [e(Button, { label: ["全部归档", "Archive all"], blocked: ["还有 3 个任务没有完成", "3 tasks are not done yet"], onPress: () => {} }), e(Tooltip, { says: ["没有算进来", "Not counted"] }, e(Chip, { label: ["约 46 小时", "about 46 hours"] }))], "padding:20px;display:grid;gap:120px;justify-items:start"); });
+    const tap = async (at: { x: number; y: number }) => { await screen.touch("touchStart", at); await screen.touch("touchEnd"); await screen.rest(600); };
+    const says = () => screen.run(() => document.querySelector("[data-kind=hint]:not([data-leaving])")?.textContent ?? null), seen: unknown[] = [];
+    for (const at of [await screen.at("#taps button"), await screen.at(".orbit-tooltip"), { x: 200, y: 600 }]) { await tap(at); seen.push(await says()); }
+    assert.deepEqual(seen, ["还有 3 个任务没有完成", "没有算进来", null]);
   } },
   { name: "a menu inside a popover inside a dialog: Escape closes the uppermost, and the focus goes back each time to what opened it", async run({ screen }) {
     await screen.run(() => {

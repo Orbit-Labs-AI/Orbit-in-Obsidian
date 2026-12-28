@@ -1,11 +1,11 @@
 import { createElement, createRef } from "preact";
-import { component, state, type Child, type State } from "../../component.ts";
+import { component, type Child, type State } from "../../component.ts";
 import { hint } from "../../hint.ts";
 import { Icon } from "../../icon.ts";
-import { openLayer, type Layer } from "../../layers.ts";
 import { byKeys, pressing } from "../../press.ts";
 import { s } from "../../schema.ts";
 import { fill } from "../../words.ts";
+import { popover } from "../popover/popover.ts";
 import { Segmented, type Option } from "../segmented/segmented.ts";
 
 /** What a press does: it lets one choose, it turns a word that has only two values, or it opens a slip with whatever the value needs. */
@@ -50,30 +50,24 @@ export const EditableWord = component({
     long: ["很长的值随句子换行", "A long value wraps with its sentence"],
   },
 }, ui => {
-  const word = createRef<HTMLElement>(), open = state(false);
-  let slip: Layer | null = null, told = false;
-  const { busy, press } = pressing(ui, () => ({ blocked: ui.props.peek().locked, onPress() {
-    const { change, name } = ui.props.peek();
-    if ("turn" in change) return change.turn();
-    if (slip?.open) return slip.close("closed");
-    open.value = true;
-    slip = openLayer(ui.ground, ui.life, { kind: "popover", anchor: word.current!, draw: layer => "slip" in change ? change.slip(() => layer.close()) : createElement(Segmented, { label: name, along: "column", ...change, onPick: () => layer.close() }), onClose: () => { open.value = false; } });
-    slip?.element.setAttribute("aria-labelledby", ui.id("name"));
-    return undefined;
-  } }));
+  const word = createRef<HTMLElement>();
+  let told = false;
+  const { busy, open, press, popup } = pressing(ui, () => {
+    const { change, name, locked } = ui.props.peek();
+    return { blocked: locked, onPress: "turn" in change ? change.turn : popover({ title: name, head: "heard", draw: close => "slip" in change ? change.slip(close) : createElement(Segmented, { label: name, along: "column", ...change, onPick: close }) }) };
+  });
   ui.drawn(() => {
     if (told || !word.current) return;
     told = true;
     hint(ui.ground, ui.life, word.current, { text: () => { const { locked, wrong, changing, changed } = ui.props.peek(), more = locked ?? wrong ?? changing ?? changed; return more && !open.peek() ? ui.say(more) : null; } });
   });
   return ({ name, value: given, missing, change, sign, tone, locked, changing, changed, wrong }) => {
-    const value = given ?? ("options" in change ? change.options.find(option => option.id === change.value.value)?.label : undefined), opens = !("turn" in change) && !locked;
+    const value = given ?? ("options" in change ? change.options.find(option => option.id === change.value.value)?.label : undefined);
     const more = locked ?? wrong ?? changing ?? changed, said = ui.say(value ?? missing), state = locked ? "locked" : wrong ? "wrong" : changing ? "changing" : changed ? "changed" : undefined;
     return createElement("span", {
       ...ui.at(undefined, { missing: !value, tone, state, short: said.length <= SHORT, tiny: said.length < 3 && said.length }),
-      ref: word, role: "button", tabIndex: 0, onClick: press, onKeyDown: byKeys(press),
+      ...locked ? {} : popup(), ref: word, role: "button", tabIndex: 0, onClick: press, onKeyDown: byKeys(press),
       "aria-labelledby": `${ui.id("name")} ${ui.id("value")}`, "aria-describedby": more ? ui.id("more") : undefined,
-      "aria-haspopup": opens ? "dialog" : undefined, "aria-expanded": opens ? open.value : undefined,
       "aria-disabled": locked ? true : undefined, "aria-busy": busy.value || undefined, "aria-invalid": wrong ? true : undefined,
     },
     createElement("span", { class: "orbit", id: ui.id("name"), hidden: true }, ui.say(fill(["{name}：", "{name}:"], { name }))),
