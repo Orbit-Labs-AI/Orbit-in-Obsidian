@@ -158,14 +158,15 @@ test("each empty page keeps its own words and place; another begins empty, and t
   deepStrictEqual(told.map(note => [note.title, note.says.en]), [["Words for the guide", "It isn’t created yet; what you wrote is kept."]]);
   await world.finish(desk.openNew("task.create", { project: other }));
   deepStrictEqual([blank().values.peek(), desk.waiting.peek().map(one => one.title)], [{ project: other }, ["Words for the guide"]]);
+  blank().change("title", "Words for the other");
   await world.finish(desk.closed(desk.top!));
-  strictEqual([...me.all(blanks)].length, 1);
+  deepStrictEqual(new Map([...me.all(blanks)].map(row => row.values as { title: string; project: string }).map(({ title, project }) => [title, project])), new Map([["Words for the guide", guide], ["Words for the other", other]]));
   strictEqual([...me.all(tasks)].length, 0);
-  await world.finish(desk.resume(desk.waiting.peek()[0]!.key));
+  await world.finish(desk.resume(desk.waiting.peek().find(one => one.title === "Words for the guide")!.key));
   deepStrictEqual(blank().values.peek(), { project: guide, title: "Words for the guide" });
   const made = await world.finish(desk.create(blank(), "click"));
   const row = me.get(tasks, made as TaskKey)!;
-  deepStrictEqual([row.title, row.project, [...me.all(blanks)].length, desk.top], ["Words for the guide", guide, 0, null]);
+  deepStrictEqual([row.title, row.project, desk.waiting.peek().map(one => one.title), desk.top], ["Words for the guide", guide, ["Words for the other"], null]);
   deepStrictEqual(here.said.at(-1), { item: made, open: false });
 });
 
