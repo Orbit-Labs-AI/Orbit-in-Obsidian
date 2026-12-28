@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
+import { oldVersions, type OldEvent } from "../../../../src/shared/old-journal.ts";
 import { oldWriter, type OldKind } from "../../../../src/contracts/old-records.ts";
 import { collection, contract, implement, key, operation, shape, text, writes, type Setup } from "../../../../src/kernel/index.ts";
 import { recordMigrator } from "../../../../src/modules/transfer/records/index.ts";
@@ -213,4 +214,21 @@ test("project preparation sees unclaimed files without claiming their records", 
   await run();
   assert.ok(reports[0]!.remarks.some(row => row.is === "unknown" && row.field === "decision"));
   await device.close();
+});
+
+test("the shared journal fold retains both concurrent texts and rejects an incomplete or cyclic history", { tags: ["transfer.import-records"] }, () => {
+  const { files, expected } = oldStore("accident-concurrent-same-field");
+  const events: OldEvent[] = [];
+  for (const [path, bytes] of files) if (path.includes("/log/events/")) {
+    const text = bytes.toString(), event = JSON.parse(text);
+    if (event.entity === "comment") events.push({ ...event, path, text });
+  }
+  const wanted = expected.collections.comments[0]!.fieldConflicts.text.map((one: { value: string }) => one.value);
+  for (const order of [events, [...events].reverse()]) {
+    const result = oldVersions(order)!;
+    assert.deepEqual(result.conflicts.get("text")?.map(e => e.patch.text).sort(), [...wanted].sort());
+    assert.equal(result.heads.length, 2);
+    assert.equal(oldVersions(order.filter(e => e.parents.length)), null);
+    assert.equal(oldVersions(order.map(e => e.parents.length ? { ...e, parents: [e.id] } : e)), null);
+  }
 });
