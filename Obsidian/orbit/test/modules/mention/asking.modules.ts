@@ -26,7 +26,7 @@ export const modules: readonly Module[] = [
   { of: mentionModule, load: () => import("../../../src/modules/mention/index.ts") },
   { of: model, load: async () => ({ default: implement(model, () => ({ operations: { listModels: () => ({ models: [option("Small", ["low", "high"]), option("Large", ["high"])], blocked: null }) } })) }) },
   { of: sample, load: async () => ({ default: implement(sample, context => ({ gives: { "sample.driver": {
-    terms: async () => ({ model: "sample-1", thinking: null, account: "sample", destination: "nowhere.example", seal: page.changing ? `s${page.terms = (page.terms ?? 0) + 1}` : "s", source: "v1" }),
+    terms: async ({ ask: { wish } }) => ({ model: wish.model ?? "sample/small", thinking: wish.thinking, account: "sample", destination: "nowhere.example", seal: page.changing ? `s${page.terms = (page.terms ?? 0) + 1}` : "s", source: "v1" }),
     async run(handoff) {
       asked.push(handoff.ask);
       const [first] = handoff.ask.about, on = first.on.to === "item" ? first.on.item : null;
