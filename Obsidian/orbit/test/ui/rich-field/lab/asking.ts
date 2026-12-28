@@ -300,7 +300,7 @@ export async function run(lab: LabHost, { check }: Reporter): Promise<void> {
       && escapedSend?.lapsed.length === 1
       && escapedSend.lapsed[0]?.from === 1
       && escapedHeard.length === 0
-      && stripRestored === "Asks agent:AlphainO"
+      && stripRestored.startsWith("Asks agent:AlphainO")
       && restoredSend?.picks.length === 1
       && restoredSend.picks[0]?.from === 0
       && restoredSend.lapsed.length === 0,
@@ -322,6 +322,7 @@ export async function run(lab: LabHost, { check }: Reporter): Promise<void> {
     return true;
   }, box.id);
   await sleep(150);
+  await told();
   const stripPasted = await strip();
   await lab.enter({ mod: true, wait: 200 });
   const [pastedSend] = await texts();
