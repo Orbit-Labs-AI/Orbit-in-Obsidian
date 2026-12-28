@@ -157,6 +157,7 @@ function pairs(text: string, work: Work) {
   const pctClosers: number[] = []
   const htmlClosers: number[] = []
   const codeClosers: { from: number; to: number }[] = []
+  const preClosers: { from: number; to: number }[] = []
   if (/[`$%<]/.test(text)) {
     for (let i = 0; i < text.length; ) {
       const c = text[i]!
@@ -183,13 +184,17 @@ function pairs(text: string, work: Work) {
         pctClosers.push(i)
       } else if (c === "-" && text[i + 1] === "-" && text[i + 2] === ">") {
         htmlClosers.push(i)
-      } else if (c === "<" && text[i + 1] === "/" && text.slice(i + 2, i + 6).toLowerCase() === "code") {
-        let j = i + 6
-        while (j < text.length && isWs(text[j])) j++
-        if (text[j] === ">") {
-          codeClosers.push({ from: i, to: j + 1 })
-          i = j + 1
-          continue
+      } else if (c === "<" && text[i + 1] === "/") {
+        const lower4 = text.slice(i + 2, i + 6).toLowerCase()
+        if (lower4 === "code" || lower4.startsWith("pre")) {
+          const nameLen = lower4 === "code" ? 4 : 3
+          let j = i + 2 + nameLen
+          while (j < text.length && isWs(text[j])) j++
+          if (text[j] === ">") {
+            ;(nameLen === 4 ? codeClosers : preClosers).push({ from: i, to: j + 1 })
+            i = j + 1
+            continue
+          }
         }
       }
       i++
@@ -201,7 +206,8 @@ function pairs(text: string, work: Work) {
     dCursor = 0,
     pctCursor = 0,
     htmlCursor = 0,
-    codeCursor = 0
+    codeCursor = 0,
+    preCursor = 0
   const square: number[] = [],
     round: number[] = []
   for (let i = 0; i < text.length; i++) {
@@ -272,13 +278,15 @@ function pairs(text: string, work: Work) {
       }
       const tag = htmlTagAt(text, i, htmlLimits, work)
       if (tag) {
-        if (!tag.close && !tag.selfClosing && tag.name === "code") {
-          while (codeCursor < codeClosers.length && codeClosers[codeCursor]!.from < tag.end) codeCursor++
-          if (codeCursor < codeClosers.length) {
-            const closer = codeClosers[codeCursor]!
+        if (!tag.close && !tag.selfClosing && (tag.name === "code" || tag.name === "pre")) {
+          const closers = tag.name === "code" ? codeClosers : preClosers
+          let cur = tag.name === "code" ? codeCursor : preCursor
+          while (cur < closers.length && closers[cur]!.from < tag.end) cur++
+          if (tag.name === "code") codeCursor = cur
+          else preCursor = cur
+          if (cur < closers.length) {
+            const closer = closers[cur]!
             codeTags.set(i, { openEnd: tag.end, closeStart: closer.from, end: closer.to })
-            i = closer.to - 1
-            continue
           }
         }
         htmlTags.set(i, tag.end)
@@ -439,10 +447,8 @@ export function readInline(
     if (c === "<") {
       const codeTag = codeTags.get(i)
       if (codeTag) {
-        parts.push({ kind: "code", ...span(i, codeTag.end) })
         literals.push(span(i, codeTag.end))
-        hide(i, codeTag.end, text.slice(codeTag.openEnd, codeTag.closeStart))
-        i = codeTag.end
+        i = codeTag.openEnd
         continue
       }
       const tagEnd = htmlTags.get(i)
