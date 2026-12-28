@@ -112,6 +112,8 @@
 
   .orbit-table-body {
     position: relative;
+    user-select: text;
+    -webkit-user-select: text;
   }
 
   .orbit-table-fill {

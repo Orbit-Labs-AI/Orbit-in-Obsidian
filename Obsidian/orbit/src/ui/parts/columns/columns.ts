@@ -332,12 +332,15 @@ export const Columns = component({
   const entryAt = (event: Event) => { const target = event.target as Element, at = target.closest<HTMLElement>("[data-id]"), id = at?.dataset.id; return at && id !== undefined ? { target, at, id, entry: ways.peek().entryOf.get(id) } : null; };
   const onClick = (event: MouseEvent) => {
     const hit = entryAt(event);
-    if (!hit || event.defaultPrevented || !ground.win.peek().getSelection()?.isCollapsed) return;
+    if (!hit || carried || event.defaultPrevented || !ground.win.peek().getSelection()?.isCollapsed) return;
     const control = hit.target.closest(CONTROL);
     if (control && control !== hit.at && hit.at.contains(control)) return;
     enter(hit.id, event.metaKey || event.ctrlKey);
   };
+  /** The click that is left of a gesture given up with Escape opens nothing. */
+  let carried = false;
   const carry = (down: PointerEvent) => {
+    carried = true;
     const hit = entryAt(down), entry = hit?.entry, control = hit?.target.closest(CONTROL), lane = hit && laneOf(hit.id);
     if (!hit || entry?.kind !== "row" || lane == null || !ui.props.peek().onMove || control && hit.at.contains(control)) return null;
     const { row } = entry.part;
@@ -361,6 +364,7 @@ export const Columns = component({
     if (at && !begun) {
       begun = true;
       watch();
+      life.on(at, "pointerdown", () => { carried = false; }, { capture: true });
       drag(ground, life, at, carry, { hold: true });
     }
     steps.settle();

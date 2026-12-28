@@ -48,6 +48,8 @@
 
   .orbit-list-body {
     position: relative;
+    user-select: text;
+    -webkit-user-select: text;
   }
 
   .orbit-list-fill {

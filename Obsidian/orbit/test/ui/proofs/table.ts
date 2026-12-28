@@ -216,7 +216,7 @@ export const table: readonly Proof[] = [
     await screen.rest(60);
     const edge = await screen.at(".orbit-table-edge", 1), before = await screen.run(width, 2);
     await screen.drag(edge, { x: edge.x - 70, y: edge.y }, { drop: false });
-    await screen.run(() => { const { other } = window as unknown as { other: Window }; other.document.body.append(document.querySelector("#table")!); });
+    await screen.run(() => { const { other } = window as unknown as { other: Window }; orbit.stage(other.document).append(document.querySelector("#table")!); });
     await screen.mouse("mouseReleased", edge);
     await other.rest(80);
     assert.ok(Math.abs(await other.run(width, 2) - before) <= 1, "it has its old width");

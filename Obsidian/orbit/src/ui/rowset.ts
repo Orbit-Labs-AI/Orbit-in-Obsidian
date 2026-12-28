@@ -64,7 +64,7 @@ export function rowset({ life, ground, host, props }: { readonly life: Life; rea
     else { if (!next.delete(line.id)) next.add(line.id); from = line.id; }
     chosen.value = next;
   };
-  const steps = walk({ ground }, rows, lines, {
+  const steps = walk({ ground, life }, rows, lines, {
     fold: set, ...up ? { up } : {},
     enter: (id, event) => enter(id, event.metaKey || event.ctrlKey),
     key(event, id) {

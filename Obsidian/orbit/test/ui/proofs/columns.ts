@@ -93,7 +93,8 @@ export const columns: readonly Proof[] = [
     await screen.drag(from, await screen.run(middle, '[data-lane="b"]'), { drop: false });
     await screen.key("Escape");
     await screen.mouse("mouseReleased", from);
-    assert.deepEqual([await screen.run(log), await screen.run(ghost)], [[], null]);
+    await screen.rest(20);
+    assert.deepEqual([await screen.run(log), await screen.run(ghost)], [[], null], "and the click that is left opens nothing");
     await screen.drag(from, await screen.run(middle, '.orbit-columns-strip[data-lane="done"]'));
     await screen.rest(40);
     assert.deepEqual([await screen.run(log), await screen.run(said)], [["a1 to done"], "已移到“完”"]);
@@ -214,7 +215,7 @@ export const columns: readonly Proof[] = [
     await start(screen, rows, "height:560px;width:680px;overflow:auto", { few: true });
     const from = await screen.run(middle, '[data-id="a1"] .orbit-columns-name');
     await screen.drag(from, await screen.run(middle, '[data-lane="b"]'), { drop: false });
-    await screen.run(() => { const { other } = window as unknown as { other: Window }; other.document.body.append(document.querySelector("#board")!); });
+    await screen.run(() => { const { other } = window as unknown as { other: Window }; orbit.stage(other.document).append(document.querySelector("#board")!); });
     await screen.mouse("mouseReleased", from);
     await other.rest(80);
     assert.deepEqual([await other.run(ghost), await screen.run(log)], [null, []]);

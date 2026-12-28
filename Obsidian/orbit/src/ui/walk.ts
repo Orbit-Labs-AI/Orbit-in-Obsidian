@@ -1,6 +1,7 @@
 import { createRef, type RefObject } from "preact";
 import { state, type Ground, type Live, type State } from "./component.ts";
-import { composing, tabbable } from "./layers.ts";
+import { claimKeys, composing, tabbable } from "./layers.ts";
+import type { End, Life } from "./life.ts";
 import type { Long } from "./long.ts";
 
 type Step = { readonly id: string; readonly parent: string | null; readonly open: boolean | null };
@@ -23,7 +24,7 @@ export type Walk = {
 };
 
 /** One row has the focus. Arrows go through the rows, Tab through what stands in this row and then out of the list. */
-export function walk({ ground }: { readonly ground: Ground }, rows: Pick<Long, "index" | "go" | "page" | "element" | "settle">, steps: Live<readonly Step[]>, does: {
+export function walk({ ground, life }: { readonly ground: Ground; readonly life: Life }, rows: Pick<Long, "index" | "go" | "page" | "element" | "settle">, steps: Live<readonly Step[]>, does: {
   fold(id: string, open: boolean): void;
   enter(id: string, event: KeyboardEvent): void;
   /** Takes keys before the walk does; true when it has used one. */
@@ -33,6 +34,14 @@ export function walk({ ground }: { readonly ground: Ground }, rows: Pick<Long, "
 }): Walk {
   const current = state<string | null>(null), before = createRef<HTMLElement>(), after = createRef<HTMLElement>();
   let wanted = false, inside = false, leaving = false, lastIndex = 0;
+  /** Obsidian has a use of its own for Enter with the command key everywhere, so while the focus is on a row it is claimed: it opens the row beside what is there. */
+  let claim: End | null = null;
+  const opened = (event: KeyboardEvent) => {
+    const row = ground.win.peek().document.activeElement as HTMLElement | null, id = row?.dataset.id;
+    if (event.key !== "Enter" || !event.metaKey && !event.ctrlKey || composing(event) || id === undefined || rows.element(id) !== row) return false;
+    does.enter(id, event);
+    return true;
+  };
   const here = () => { const list = steps.value, at = current.value === null ? -1 : rows.index(current.value); return at >= 0 ? at : Math.min(lastIndex, list.length - 1); };
   const to = (index: number) => {
     const list = steps.peek(), step = list[Math.max(0, Math.min(index, list.length - 1))];
@@ -59,7 +68,7 @@ export function walk({ ground }: { readonly ground: Ground }, rows: Pick<Long, "
       }
       if (target !== row || event.defaultPrevented) return;
       if (does.key?.(event, id)) return event.preventDefault();
-      if (event.metaKey && event.key !== "Enter" || event.ctrlKey && event.key !== "Enter" || event.altKey) return;
+      if (event.metaKey || event.ctrlKey || event.altKey) return;
       const list = steps.peek(), index = rows.index(id), step = list[index]!;
       switch (event.key) {
         case "ArrowDown": to(index + 1); break;
@@ -77,12 +86,13 @@ export function walk({ ground }: { readonly ground: Ground }, rows: Pick<Long, "
     },
     onFocusIn(event) {
       inside = true;
+      claim ??= claimKeys(ground, life, opened);
       const id = (event.target as Element).closest<HTMLElement>("[data-id]")?.dataset.id;
       if (id !== undefined && rows.index(id) >= 0) current.value = id;
     },
     onFocusOut(event) {
       const left = event.target as Element, list = event.currentTarget as Element;
-      void Promise.resolve().then(() => { if (left.isConnected && !list.contains(list.ownerDocument.activeElement)) inside = false; });
+      void Promise.resolve().then(() => { if (left.isConnected && !list.contains(list.ownerDocument.activeElement)) { inside = false; claim?.(); claim = null; } });
     },
     onGuard() { if (!leaving) to(here()); },
     settle() {

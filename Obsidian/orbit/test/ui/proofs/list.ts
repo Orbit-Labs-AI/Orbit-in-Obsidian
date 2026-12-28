@@ -279,7 +279,7 @@ export const list: readonly Proof[] = [
     const other = await popout();
     await screen.run(long, 3000);
     await screen.rest(40);
-    await screen.run(() => { const { other } = window as unknown as { other: Window }; other.document.body.append(document.querySelector("#list")!); });
+    await screen.run(() => { const { other } = window as unknown as { other: Window }; orbit.stage(other.document).append(document.querySelector("#list")!); });
     await other.rest(60);
     await other.run(() => { document.querySelector("#list")!.scrollTop = 40_000; });
     await other.rest(60);

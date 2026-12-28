@@ -172,6 +172,8 @@
   }
 
   .orbit-columns-card {
+    user-select: none;
+    -webkit-user-select: none;
     padding-block: 0.625em;
     border-block-end: 1px solid var(--orbit-line);
   }
