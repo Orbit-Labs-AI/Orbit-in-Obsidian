@@ -48,7 +48,7 @@ export default implement(taskPart, context => {
       tx.change(tasks, id, { accepted: tx.by.person });
     } },
     takeOverTasks: { do(tx, { id, by, at, ...values }) {
-      const result = tx.takeOver(tasks, id, { from: "team/tasks", place: "Tasks.md", by: { person: by }, at, values });
+      const result = tx.takeOver(tasks, id, { from: "team/tasks", place: "Tasks.md", ...(by && { by: { person: by } }), ...(at && { at }), values });
       return { taken: Number(result === "taken") };
     } },
     findTasks: { do(tx, { words, status, most = 100 }) {

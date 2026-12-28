@@ -90,7 +90,7 @@ export function doings(store: Store, find: (name: string) => Collection<any> | u
         const steps = await Promise.all(act.do.map(async change => {
           const of = find(change.in);
           if (of && !store.has(of)) await store.load(of);
-          if (change.made || Object.hasOwn(change.set, GONE)) return [{ change, path: GONE, before: [] as Head[] }];
+          if (change.made) return [{ change, path: GONE, before: [] as Head[] }];
           return Promise.all(Object.keys(change.set).map(async path => ({ change, path, before: await prior(store, change, path) })));
         }));
         return { act, steps: steps.flat() };
@@ -111,7 +111,12 @@ export function doings(store: Store, find: (name: string) => Collection<any> | u
           }
           if (old && !table.accepts(path, old.value)) { kept.push(target); continue; }
           if (path === GONE && change.set[GONE] !== true) {
-            if (!tx.get(of, id) || table.lastChanges(id).some(a => change.made ? !same(a) : !change.seen.some(b => table.name(a) === table.name(b)))) { kept.push(target); continue; }
+            const last = table.lastChanges(id).map(table.name), covered = old?.about?.["*"]?.map(table.name) ?? [];
+            if (!tx.get(of, id) || (change.made ? !last.every(same) : old?.value !== true || !equal(last.sort(), covered.sort()))) {
+              kept.push(target);
+              if (!change.made) alternatives.push(target + ": keep / delete");
+              continue;
+            }
             tx.delete(of, id);
           } else {
             if (path !== GONE && !tx.get(of, id)) { kept.push(target); continue; }

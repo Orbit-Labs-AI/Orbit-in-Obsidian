@@ -42,7 +42,8 @@ test("an agent cannot use resolveConflict to overwrite a person-only approval wi
   await syncBoth(world, hub, a, b);
   await world.finish(oa.me.call(approveRev, { id }, { press: oa.press() }));
   const bobAgent = ob.as({ person: "bob", agent: { id: "bot" } }, "agent");
-  await world.finish(bobAgent.call(overdueRev, { id }));
+  await world.finish(ob.part("rev1").start());
+  await world.finish(bobAgent.call(overdueRev, { id }, { expect: ob.me.get(reviews, id)!.$.revision }));
   await syncBoth(world, hub, a, b);
   const row = oa.me.get(reviews, id)!;
   const overdueHead = oa.store.table(reviews).heads(id, "status").find(h => h.value === "overdue")!;
@@ -251,7 +252,7 @@ test("a gesture bound to a specific plan seal cannot authorize a different perso
   const orbit = await d.open();
   const { out: { id } } = await world.finish(orbit.me.call(create, { title: "keep" }));
   const agent = orbit.as({ person: "ann", agent: { id: "helper" } }, "agent");
-  const dry = await world.finish(agent.call(ask, { id, status: "done" }, { key: "k1", dry: true }));
+  const dry = await world.finish(agent.call(ask, { id, status: "done" }, { key: "k1", dry: true, expect: orbit.me.get(docs, id)!.$.revision }));
   const boundGesture = orbit.press(dry.plan!.seal);
   await assert.rejects(world.finish(orbit.me.call(del, { id }, { press: boundGesture })), { code: "person-only" });
   await world.finish(orbit.close());
