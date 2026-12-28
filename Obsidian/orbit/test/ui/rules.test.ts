@@ -91,8 +91,8 @@ const STRIP_SIZE = /(?:^|;)\s*(?:inline-size|block-size|width|height)\s*:\s*([0-
 
 function hasEdgeBar(part: string | undefined, selector: string, body: string): boolean {
   const tabLine = part === "segmented" && /\.orbit-segmented-option(?:\[[^\]]+\])?::after\b/.test(selector);
-  const wordLine = part === "editable-word";
-  if (tabLine || wordLine) return false;
+  const wordLine = part === "editable-word", columnLine = part === "columns" && /\.orbit-columns-(?:edge|tab)\b[^,]*::after\b/.test(selector);
+  if (tabLine || wordLine || columnLine) return false;
   for (const match of body.matchAll(ONE_SIDE_BORDER)) if (Number(match[1]) >= 2) return true;
   for (const match of body.matchAll(INSET_SIDE_BAR)) {
     const x = Math.abs(Number(match[1])), y = Math.abs(Number(match[2]));
@@ -101,7 +101,8 @@ function hasEdgeBar(part: string | undefined, selector: string, body: string): b
   const isPseudo = /::(?:before|after)\b/.test(selector);
   const isSlowButton = part === "button" && /\[data-slow\]::after\b/.test(selector);
   if (isPseudo && !isSlowButton && /\bposition\s*:\s*absolute\b/.test(body) && /\bbackground(?:-color)?\s*:/i.test(body) && !/\bbackground\s*:\s*none\b/i.test(body)) {
-    for (const match of body.matchAll(STRIP_SIZE)) if (Number(match[1]) >= 2) return true;
+    const sizes = [...body.matchAll(STRIP_SIZE)].map(match => Number(match[1])), sign = sizes.length === 2 && sizes.every(size => size <= 16);
+    if (!sign && sizes.some(size => size >= 2)) return true;
   }
   return false;
 }
@@ -129,6 +130,10 @@ test("styles stay in our layers, on their own component, with the colours of the
   assert.deepEqual(styleOffences("src/ui/parts/thread/x.css", "@layer orbit.parts { .orbit-thread-a { border-inline-start: 2px solid var(--orbit-ai); } .orbit-thread-b::before { position: absolute; inset-inline-start: 0; inline-size: 3px; background: var(--orbit-here); } .orbit-thread-c { box-shadow: inset 3px 0 0 0 var(--orbit-warn); } }").map(line => line.split(": ").at(-1)),
     ["a bar of 2 px or more at one side", "a bar of 2 px or more at one side", "a bar of 2 px or more at one side"]);
   assert.deepEqual(styleOffences("src/ui/parts/segmented/x.css", "@layer orbit.parts { .orbit-segmented[data-along=\"row\"] > .orbit-segmented-option::after { position: absolute; block-size: 2px; background: var(--orbit-here); } }"), []);
+  const strip = (selector: string, sizes: string) => `@layer orbit.parts { ${selector} { position: absolute; ${sizes} background: var(--orbit-here); } }`, bar = ["a bar of 2 px or more at one side"], columns = "src/ui/parts/columns/x.css", days = "src/ui/parts/date-field/x.css";
+  const said = (file: string, css: string) => styleOffences(file, css).map(line => line.split(": ").at(-1));
+  assert.deepEqual([said(columns, strip(".orbit-columns-edge:hover::after", "inline-size: 2px;")), said(columns, strip('.orbit-columns-tab[aria-selected="true"]::after', "block-size: 2px;")), said(days, strip(".orbit-date-field-slip-day[data-cued]::after", "inline-size: 14px; block-size: 2px;"))], [[], [], []], "a handle, the line of a tab and a small sign are no bars");
+  assert.deepEqual([said(columns, strip(".orbit-columns-card::before", "inline-size: 3px;")), said(days, strip(".orbit-date-field-slip-day::before", "inline-size: 3px;")), said(days, strip(".orbit-date-field-slip-day::before", "inline-size: 3px; block-size: 40px;"))], [bar, bar, bar]);
 });
 
 test("every variable of Obsidian that we read exists in Obsidian and in all recorded themes", () => {

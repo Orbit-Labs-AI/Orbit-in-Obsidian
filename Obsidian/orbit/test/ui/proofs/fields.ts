@@ -572,6 +572,21 @@ export const fields: readonly Proof[] = [
     assert.deepEqual(await screen.run(() => (window as unknown as { pf1: { pendSaved: string[] } }).pf1.pendSaved.slice()), ["309"]);
     await screen.run(() => { delete (window as unknown as { pf1?: unknown }).pf1; });
   } },
+  { name: "a field that is stored letter by letter can be emptied after its owner has drawn again while one typed", async run({ screen }) {
+    await screen.run(() => {
+      const value = orbit.state("");
+      Object.assign(window, { bound: value });
+      orbit.stand("field", () => orbit.h(orbit.PlainField, { label: ["搜索", "Search"], note: [`${value.value.length} 个字`, `${value.value.length} letters`], value }));
+    });
+    const text = () => (window as unknown as { bound: { value: string } }).bound.value;
+    await screen.click(await screen.at("#field input"));
+    await screen.type("ink");
+    await screen.rest(40);
+    assert.equal(await screen.run(text), "ink");
+    for (let turn = 0; turn < 3; turn += 1) await screen.key("Backspace");
+    await screen.rest(40);
+    assert.equal(await screen.run(text), "");
+  } },
   { name: "picker list rows with notes and wrapped titles never overlap when scrolling", async run({ screen }) {
     await screen.run(() => {
       const v = orbit.state("");
