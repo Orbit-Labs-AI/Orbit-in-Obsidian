@@ -108,7 +108,7 @@ async function* commits(git: GitProcess, head: string, { after, signal }: Histor
   const args = ["log", "--root", "--pretty=raw", "--topo-order", "--always", "--no-show-signature", "--no-decorate", "--no-notes",
     "--encoding=UTF-8", "--diff-merges=separate", ...diffOptions,
     after ? after + ".." + head : head, "--"];
-  const frames = new Frames(git.stream(args, { signal }));
+  const frames = new Frames(git.stream(args, { signal, walk: true }));
   let current: Commit | undefined, changes: Change[] = [], count = 0;
   try {
     for (let field; (field = await frames.field(true));) {

@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { readFile, symlink, utimes, writeFile } from "node:fs/promises";
+import { readFile, rename, symlink, utimes, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { lab, all } from "./lab.ts";
 import { openGit } from "../../../../src/platform/desktop/git/index.ts";
@@ -154,4 +154,75 @@ test("ignore batches keep literal names, exceptions and tracked files, and fail 
   const names = ["中文 空 [x]\n.bin", "open.bin", "tracked.bin", "link/many/a", "link/many/b", ":!private", "ok"];
   assert.deepEqual(await repo.ignored(names), [names[0], names[3], names[4], names[5]]);
   assert.deepEqual(await repo.ignored(["tracked.bin"], { noIndex: true }), ["tracked.bin"]);
+});
+
+test("three simultaneous walks can read objects before yielding their next commits", async t => {
+  const { root, write, commit } = await lab(t);
+  const ids: string[] = [];
+  for (let i = 0; i < 5; i++) {
+    await write("n.md", String(i));
+    ids.push(await commit("x".repeat(30000)));
+  }
+  const repo = await openGit(root);
+  t.after(() => repo.dispose());
+  const signal = AbortSignal.timeout(3000);
+  const walk = async () => {
+    const answers = [];
+    for await (const c of repo.history(ids[4]!, { paths: ["n.md"], signal })) {
+      for await (const row of repo.objects([{ oid: c.oid, path: "n.md" }], { signal })) answers.push(row?.bytes.toString());
+    }
+    assert.deepEqual(answers, ["4", "3", "2", "1", "0"]);
+  };
+  await Promise.all([walk(), walk(), walk()]);
+  assert.ok(repo.stats.peak <= 4);
+});
+
+test("missing commit, root tree, subtree and blob are damage, not an absent page or a successful deletion", async t => {
+  const { root, home, git, write, commit } = await lab(t);
+  await write("dir/n.md", "text\n");
+  const head = await commit();
+  const repo = await openGit(root);
+  t.after(() => repo.dispose());
+  const path = "dir/n.md";
+  for (const rev of ["HEAD", "HEAD^{tree}", "HEAD:dir", "HEAD:" + path]) {
+    const id = await git("rev-parse", rev);
+    const file = join(root, ".git/objects", id.slice(0, 2), id.slice(2));
+    const moved = join(home, "missing");
+    await rename(file, moved);
+    try {
+      await assert.rejects(all(repo.objects([{ oid: head, path }])), { kind: "damaged" });
+      await assert.rejects(repo.changed(head, [{ path, bytes: null }]), { kind: "damaged" });
+    } finally { await rename(moved, file); }
+  }
+  await assert.rejects(all(repo.objects([{ oid: "a".repeat(40) }])), { kind: "damaged" });
+  assert.deepEqual(await all(repo.objects(["dir/missing", "absent/n", "dir/n.md/child"].map(path => ({ path, oid: head })))), [null, null, null]);
+});
+
+test("a filtered clone never presents an unfetched old blob as a deletion", async t => {
+  const { root, home, at, write, commit, git } = await lab(t);
+  await write("dir/note", "before");
+  const old = await commit();
+  await write("dir/note", "after");
+  await commit();
+  await git("config", "uploadpack.allowFilter", "true");
+  const part = join(home, "filtered");
+  const blob = await git("rev-parse", old + ":dir/note");
+  const source = join(home, "source");
+  await rename(root, source);
+  await at(home, "clone", "-q", "--no-checkout", "--no-local", "--filter=blob:none", "file://" + source, part);
+  const missing = () => at(part, "rev-list", "--objects", "--all", "--missing=print");
+  assert.ok((await missing()).includes("?" + blob));
+  const repo = await openGit(part);
+  t.after(() => repo.dispose());
+  await assert.rejects(all(repo.objects([{ oid: old, path: "dir/note" }])), { kind: "damaged" });
+  assert.ok((await missing()).includes("?" + blob));
+});
+
+test("names read from Git are independent of the local filesystem's reserved characters", async t => {
+  const { pathOf } = await import("../../../../src/platform/desktop/git/format.ts");
+  const descriptor = Object.getOwnPropertyDescriptor(process, "platform")!;
+  Object.defineProperty(process, "platform", { value: "win32" });
+  t.after(() => { Object.defineProperty(process, "platform", descriptor); });
+  assert.equal(pathOf("Meeting 10:30.md"), "Meeting 10:30.md");
+  assert.throws(() => pathOf("Meeting 10:30.md", true), { kind: "invalid-input" });
 });
