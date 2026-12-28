@@ -1,5 +1,6 @@
 import type { Prerequisite, Remainder as Place, Task, TaskKey as Key, Waiting } from "../contracts/task.ts";
 import type { ProjectKey as Project } from "../contracts/project.ts";
+import { rankKey } from "./rank.ts";
 import { readGraph, type GraphRead, type GraphTask } from "./graph/read.ts";
 
 type Tie = Prerequisite;
@@ -146,7 +147,7 @@ export class TaskIndex<T extends Row> {
       const { key, status, start, due, rank, prerequisites } = row;
       const parent = this.#parent.get(key) ?? this.missing.get(key);
       nodes.push({
-        id: key, rank, prerequisites,
+        id: key, rank: rankKey(rank, key), prerequisites,
         state: row.archived ? "dropped" : state[status],
         planned: status === "todo",
         conflicted: this.#conflicts.has(key) || this.circles.has(key) || !!row.$?.open.some(one => one.is === "incomplete" || one.is === "unreadable"),
