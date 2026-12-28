@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { buildCalendar, formatValue, heatScale, isolateSvgText, limitSeries, niceScale, stackLabels, xTickIndices } from "../../src/ui/charts.ts";
+import { buildCalendar, formatValue, heatScale, isolateSvgText, limitSeries, niceScale, stackLabels, toCsv, xTickIndices } from "../../src/ui/charts.ts";
 
 test("niceScale starts at zero by default and handles zero, single, huge, and negative values", () => {
   const zero = niceScale(0, 0);
@@ -108,4 +108,8 @@ test("isolateSvgText rewrites id, url(#...), href, aria-labelledby, and style re
   assert.match(a, /href="#copyA-arr"/);
   assert.match(a, /aria-labelledby="copyA-t1"/);
   assert.match(a, /#copyA-n1 \{ fill: red; \}/);
+});
+
+test("toCsv quotes commas, quotes, and newlines per RFC 4180", () => {
+  assert.equal(toCsv([["Name", "Count"], ["A, B", 12], ['Say "hi"', null]]), 'Name,Count\n"A, B",12\n"Say ""hi""",');
 });

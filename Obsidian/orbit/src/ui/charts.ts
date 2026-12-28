@@ -205,6 +205,14 @@ export function isolateSvgText(svg: string, tag = `orbit-svg-c${++svgCopySerial}
     });
 }
 
+export function toCsv(rows: readonly (readonly (string | number | null | undefined)[])[]): string {
+  const escape = (cell: string | number | null | undefined) => {
+    const text = cell === null || cell === undefined ? "" : String(cell);
+    return /[",\r\n]/.test(text) ? `"${text.replaceAll('"', '""')}"` : text;
+  };
+  return rows.map(row => row.map(escape).join(",")).join("\n");
+}
+
 export function limitSeries<T extends { readonly id: string; readonly name: Words; readonly values: readonly (number | null)[]; readonly tone?: ChartTone }>(
   series: readonly T[],
   max = 4,

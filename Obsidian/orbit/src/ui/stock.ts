@@ -5,6 +5,8 @@ import { Heatmap } from "./parts/heatmap/heatmap.ts";
 import { BarChart } from "./parts/bar-chart/bar-chart.ts";
 import { examples as button } from "./parts/button/examples.ts";
 import { Button } from "./parts/button/button.ts";
+import { examples as chartGrid } from "./parts/chart-grid/examples.ts";
+import { ChartGrid } from "./parts/chart-grid/chart-grid.ts";
 import { examples as chip } from "./parts/chip/examples.ts";
 import { Chip } from "./parts/chip/chip.ts";
 import { examples as diagram } from "./parts/diagram/examples.ts";
@@ -72,4 +74,5 @@ export const stock: readonly { readonly group: keyof typeof groups; readonly dec
   { group: "charts", declaration: BarChart.declaration, examples: barChart },
   { group: "charts", declaration: Heatmap.declaration, examples: heatmap },
   { group: "charts", declaration: Diagram.declaration, examples: diagram },
+  { group: "charts", declaration: ChartGrid.declaration, examples: chartGrid },
 ];

@@ -257,4 +257,85 @@ export const charts: readonly Proof[] = [
     assert.equal(await screen.run(() => document.querySelector(".orbit-layer[data-kind='dialog']")), null);
     await screen.run(() => { delete (window as unknown as { diagCopied?: unknown }).diagCopied; });
   } },
+  { name: "metric onPress opens items and chart grid coordinates period, omits team widgets in personal mode, customizes, exports CSV, and isolates broken tiles", async run({ screen }) {
+    await screen.run(() => {
+      const log: string[] = [];
+      Object.assign(window, { gridLog: log });
+      const period = orbit.state("30d");
+      orbit.stand("grid-team", () => orbit.h(orbit.ChartGrid, {
+        title: ["统计", "Statistics"],
+        place: "stats-test",
+        period,
+        workspace: "team",
+        csvRows: p => [["period", "done"], [p, p === "7d" ? 18 : 74]],
+        onCopyCsv: csv => { log.push(csv); },
+        tiles: [
+          {
+            id: "m1",
+            title: ["指标", "Metric"],
+            draw: p => orbit.h(orbit.Metric, {
+              label: ["完成", "Done"],
+              value: p === "7d" ? ["18", "18"] : ["74", "74"],
+              unit: ["项", "tasks"],
+              how: ["完成的任务。", "Finished tasks."],
+              onPress: () => { log.push(`open:${p}`); },
+            }),
+          },
+          {
+            id: "bad",
+            title: ["异常", "Broken"],
+            draw: () => { throw new Error("tile crashed"); },
+          },
+          {
+            id: "team-only",
+            title: ["团队", "Team"],
+            teamOnly: true,
+            draw: () => orbit.h(orbit.Chip, { label: ["团队协作", "Team collab"] }),
+          },
+        ],
+      }), "width:820px");
+      orbit.stand("grid-personal", () => orbit.h(orbit.ChartGrid, {
+        title: ["个人统计", "Personal stats"],
+        workspace: "personal",
+        tiles: [
+          { id: "mine", title: ["我的", "Mine"], draw: () => orbit.h(orbit.Chip, { label: ["笔记", "Notes"] }) },
+          { id: "team-only", title: ["团队", "Team"], teamOnly: true, draw: () => orbit.h(orbit.Chip, { label: ["成员", "Members"] }) },
+        ],
+      }), "width:520px");
+    });
+    await screen.rest(50);
+    assert.deepEqual(await screen.run(() => orbit.errors.splice(0)), ["tile crashed"]);
+    assert.equal(await screen.run(() => document.querySelectorAll("#grid-team .orbit-broken").length), 1);
+    assert.equal(await screen.run(() => document.querySelectorAll("#grid-personal [data-tile-id]").length), 1);
+
+    await screen.click(await screen.at("#grid-team .orbit-metric-open"));
+    await screen.rest(20);
+    await screen.click(await screen.at("#grid-team .orbit-segmented-option", 0));
+    await screen.rest(20);
+    assert.match(await screen.run(() => document.querySelector("#grid-team .orbit-metric-open")!.textContent!), /18/);
+
+    const csvBtn = await screen.run(() => [...document.querySelectorAll("#grid-team .orbit-chart-grid-actions button")].findIndex(b => /CSV/.test(b.textContent ?? "")));
+    await screen.click(await screen.at("#grid-team .orbit-chart-grid-actions button", csvBtn));
+    await screen.rest(20);
+
+    const custBtn = await screen.run(() => [...document.querySelectorAll("#grid-team .orbit-chart-grid-actions button")].findIndex(b => /自定义|Customize/.test(b.textContent ?? "")));
+    await screen.click(await screen.at("#grid-team .orbit-chart-grid-actions button", custBtn));
+    await screen.rest(20);
+    await screen.click(await screen.at("#grid-team [data-tile-id='m1'] .orbit-chart-grid-tile-btn", 1));
+    await screen.rest(20);
+    const orderAfter = await screen.run(() => [...document.querySelectorAll<HTMLElement>("#grid-team [data-tile-id]")].map(el => el.dataset.tileId));
+    assert.equal(orderAfter[1], "m1");
+
+    const hideIdx = await screen.run(() => [...document.querySelectorAll("#grid-team [data-tile-id='m1'] .orbit-chart-grid-tile-btn")].findIndex(b => /隐藏|Hide/.test(b.textContent ?? "")));
+    await screen.click(await screen.at("#grid-team [data-tile-id='m1'] .orbit-chart-grid-tile-btn", hideIdx));
+    await screen.rest(20);
+    assert.equal(await screen.run(() => document.querySelector("#grid-team [data-tile-id='m1']")), null);
+    await screen.click(await screen.at("#grid-team .orbit-chart-grid-restore"));
+    await screen.rest(20);
+    assert.ok(await screen.run(() => document.querySelector("#grid-team [data-tile-id='m1']") !== null));
+
+    const log = await screen.run(() => (window as unknown as { gridLog: string[] }).gridLog);
+    assert.deepEqual(log, ["open:30d", "period,done\n7d,18"]);
+    await screen.run(() => { delete (window as unknown as { gridLog?: unknown }).gridLog; });
+  } },
 ];
