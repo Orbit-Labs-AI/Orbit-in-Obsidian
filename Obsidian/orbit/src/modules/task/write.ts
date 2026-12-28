@@ -65,14 +65,14 @@ export function writes(work: Work): Writes {
     if (personal || parent?.$?.private) refuse("off");
     if (status === "done" && tx.by.agent) throw new Refusal("person-only", { zh: "只有人能完成任务", en: "Only a person can finish a task." });
     if (solo && (editing || editors)) throw denied();
-    const inherited = parent?.assignees.length === 1 ? (parent.$ ? rights(context, tx, tx.by, parent).held.assignees : parent.assignees) : [];
-    const offered = assignees ?? inherited;
-    const assigneesToStore = assignments([], who, () => null).change(context.device, offered).add;
+    const inherited = parent?.$ ? rights(context, tx, tx.by, parent).held : parent;
+    const offered = assignees ?? (inherited?.assignees.length === 1 ? inherited.assignees : []);
+    const assigneesToStore = assignments([], who, () => null, solo).change(context.device, offered).add;
     const key = tx.create(tasks, {
       ...rest, title: title.trim(), status: status ?? "todo", priority: priority ?? parent?.priority ?? "none",
       rank: rank ?? "", archived: false, askedBy: tx.by.person, parent: parent?.key ?? null,
       editing: editing === "team" ? null : editing ?? parent?.editing ?? null,
-      editors: editors ?? (editing === undefined ? parent?.editors ?? [] : []), assignees: assigneesToStore,
+      editors: editors ?? (editing === undefined ? inherited?.editors ?? [] : []), assignees: assigneesToStore,
     });
     if (!rank) (next ?? append(tx, parent, input.project))(key);
     return key;

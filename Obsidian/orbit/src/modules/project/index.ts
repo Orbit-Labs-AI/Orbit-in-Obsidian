@@ -1,5 +1,6 @@
 import { createProject, projectModule, projectRights, projects, type Project, type ProjectKey } from "../../contracts/project.ts";
-import { implement, Refusal, type Tx } from "../../kernel/index.ts";
+import { implement, Refusal, type Look, type Tx } from "../../kernel/index.ts";
+import { identities } from "../../shared/held.ts";
 
 const fold = (name: string) => name.normalize("NFKC").trim().replace(/\s+/gu, " ").toLowerCase();
 
@@ -33,6 +34,13 @@ const missing = () => new Refusal("missing", { zh: "找不到项目", en: "Proje
 
 export default implement(projectModule, context => {
   const solo = context.workspace.kind === "solo";
+  const who = identities(context.workspace.kind, context.me, context.device);
+  const lead = (look: Look, row: Project) => {
+    const wrote = look.wrote(projects, row.key, "lead");
+    return row.lead && wrote ? who(row.lead, wrote) : null;
+  };
+  const noteOf = (look: Look, row: Project) => row.note && look.nameOf(row.note) !== row.note ? row.note : null;
+
   function check(tx: Tx, key: ProjectKey, action: keyof typeof projectRights) {
     const deleted = action === "restore";
     const row = deleted ? tx.deleted(projects, key) : tx.get(projects, key);
@@ -40,8 +48,8 @@ export default implement(projectModule, context => {
     const rule = projectRights[action], roles = new Set(["member"]);
     if (solo && context.me === tx.by.person) roles.add("maintains");
     if (!row.lead) roles.add("unowned");
-    if (tx.by.person === row.lead) roles.add("leads");
-    if (tx.by.person === row.$.made.by.person) roles.add("made");
+    if (tx.by.person === lead(tx, row)) roles.add("leads");
+    if (tx.by.person === who(row.$.made.by.person, row.$.made)) roles.add("made");
     const state = deleted ? "deleted" : row.archived ? "archived" : "live";
     if (rule.state !== "any" && rule.state !== state || !rule.roles.some(role => roles.has(role))) {
       throw new Refusal("not-allowed", { zh: "无法更改这个项目", en: "You cannot change this project." });
@@ -52,7 +60,7 @@ export default implement(projectModule, context => {
   return { operations: {
     createProject(tx, { name, again, note, files }) {
       checkName(tx, name, undefined, again);
-      return { project: tx.create(projects, { name: name.trim(), note: note ?? null, files: files ?? [], archived: false }) };
+      return { project: tx.create(projects, { name: name.trim(), note: note ?? null, files: files ?? [], archived: false, ...(!solo && { lead: tx.by.person }) }) };
     },
     updateProject(tx, { project, set }) {
       const row = check(tx, project, "update");
@@ -87,15 +95,21 @@ export default implement(projectModule, context => {
       const row = eye.get(projects, project);
       if (!row) throw missing();
       const { $, ...fields } = row;
-      return { ...fields, revision: $.revision, ...(solo && { lead: null, members: [] }) };
+      const members = solo ? [] : row.members.flatMap(id => {
+        const stamp = eye.wrote(projects, project, "members", id);
+        return stamp ? who(id, stamp) ?? [] : [];
+      });
+      return {
+        ...fields, revision: $.revision, members, lead: solo ? null : lead(eye, row),
+        note: noteOf(eye, row), files: row.files.filter(id => eye.nameOf(id) !== id),
+      };
     },
     listProjects({ search, called, in: scope }, eye) {
-      if (scope === "trash") throw new Refusal("off", { zh: "暂时无法列出回收站中的项目", en: "Listing deleted projects is unavailable." });
       const query = fold(search ?? "");
       const rows = [...eye.all(projects)].filter(row => (scope === "all" || row.archived === (scope === "archive")) && fold(row.name).includes(query));
       const found = called === undefined ? rows : matches(rows, called);
       found.sort((a, b) => a.key < b.key ? -1 : a.key > b.key ? 1 : 0);
-      return { projects: found.slice(0, 500).map(({ key, name, note, archived }) => ({ key, name, note, archived })), home: null };
+      return { projects: found.slice(0, 500).map(row => ({ key: row.key, name: row.name, note: noteOf(eye, row), archived: row.archived })) };
     },
   } };
 });

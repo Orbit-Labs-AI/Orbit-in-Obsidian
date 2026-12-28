@@ -108,9 +108,9 @@ export const listProjects = operation({
   input: shape({
     search: maybe(text(200, { zh: "名称里的文字", en: "Words of the name" })),
     called: maybe(text(200, { zh: "编号或名称；有几个符合就都给出，由人选择", en: "A key or a name; several that fit are all given, for a person to choose" })),
-    in: maybe(one(["open", "archive", "trash", "all"], { zh: "不写就是进行中的", en: "Without it: those that aren't over" })),
+    in: maybe(one(["open", "archive", "all"], { zh: "不写就是进行中的", en: "Without it: those that aren't over" })),
   }),
-  output: shape({ projects: list(row, 500), home: orNull(key("project")) }),
+  output: shape({ projects: list(row, 500) }),
   replaces: ["team/orbit-projects/operation/projects.list", "personal/orbit-projects/operation/projects.list", "team/orbit-projects/operation/projects.status", "personal/orbit-projects/operation/projects.status"],
 });
 export const getProject = operation({
