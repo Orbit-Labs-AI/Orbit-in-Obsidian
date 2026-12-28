@@ -31,9 +31,9 @@ export const Metric = component({
     none: ["还没有可算的", "Nothing to count yet"],
   },
 }, ui => {
-  const tell = popover({ title: [ui.say("how"), ui.say("how")], head: "heard", draw: () => createElement("p", ui.at("how"), ui.say(ui.props.value.how)) });
+  const tell = popover({ title: ui.words("how"), head: "heard", draw: () => createElement("p", ui.at("how"), ui.say(ui.props.value.how)) });
   return ({ label, value, unit, change, tone, share }) => createElement("div", { ...ui.at(), role: "group", "aria-labelledby": ui.id("label") },
-    createElement("div", ui.at("head"), createElement("span", { ...ui.at("label"), id: ui.id("label") }, ui.say(label)), createElement(UnfoldingAction, { icon: "info", label: [ui.say("how"), ui.say("how")], onPress: tell })),
+    createElement("div", ui.at("head"), createElement("span", { ...ui.at("label"), id: ui.id("label") }, ui.say(label)), createElement(UnfoldingAction, { icon: "info", label: ui.words("how"), onPress: tell })),
     createElement("p", ui.at("value", { none: !value }), value ? ui.say(value) : ui.say("none"), value && unit && createElement("span", ui.at("unit"), " ", ui.say(unit))),
     share !== undefined && createElement("span", { ...ui.at("share"), role: "none" }, createElement("i", { ...ui.at("part"), style: { inlineSize: `${share * 100}%` } })),
     change && createElement("p", ui.at("change", { tone }), ui.say(change)));

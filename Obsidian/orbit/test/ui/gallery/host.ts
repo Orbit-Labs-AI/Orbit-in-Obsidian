@@ -9,6 +9,9 @@ type Shapes = Readonly<Record<string, readonly (readonly [tag: string, values: R
 /** Lucide, as Obsidian 1.16.2 carries it (ISC licence). */
 const shapes = icons as unknown as Shapes;
 
+/** An error that repeats without end must not fill the memory of whoever reads it. */
+const MOST_ERRORS = 500;
+
 /** A host whose memory, errors and running timers the proofs can read. */
 export type Watched = {
   readonly host: Host;
@@ -44,7 +47,7 @@ export function pageHost(language: Language = "zh"): Watched {
       return () => win.removeEventListener("keydown", listener, true);
     },
     above: target => target.closest(".above-ours") !== null,
-    report: error => { errors.push(error instanceof Error ? error.message : String(error)); },
+    report: error => { if (errors.length < MOST_ERRORS) errors.push(error instanceof Error ? error.message : String(error)); },
   };
   return { host, kept, errors, waiting, speak: (next: Language) => { tongue.value = next; }, stage: view => view.body };
 }

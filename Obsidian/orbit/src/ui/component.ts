@@ -55,6 +55,8 @@ export type Ui<P extends Props, W extends Dictionary> = {
   /** The current properties, for code outside the drawing. */
   readonly props: ReadonlySignal<Drawn<P>>;
   say(words: Words | (keyof W & string)): string;
+  /** A pair of its own words, for a component below it. */
+  words(name: keyof W & string): Words;
   id(part: string): string;
   /** The class of a part and its states as data attributes. */
   at(part?: string, states?: States): { readonly class: string };
@@ -137,6 +139,7 @@ export function component<const P extends Props, const W extends Dictionary>(
         this.#draw = setup({
           life: this.#life, ground: this.#ground, host, props: computed(() => this.#props.value),
           say: words => inLanguage(typeof words === "string" ? declaration.words[words]! : words, host.language.value),
+          words: name => declaration.words[name]!,
           id: part => `${this.#name}-${part}`,
           at: (part, states) => attributes(part ? `${root}-${part}` : root, states),
           drawn: run => { this.#after.push(run); },

@@ -15,8 +15,8 @@ export const UnfoldingAction = component({
     label: s.words(),
     /** What it does. While a promise is under way it is busy and takes no second press. With `menu(…)` or `popover(…)` it opens one and closes it again. */
     onPress: s.act<[from: From]>(),
-    /** The last four belong to a Toolbar: it keeps the place for the words, puts them on a slip, or folds the action into its menu. */
-    words: s.preset(s.choice("unfold", "shown", "row", "column", "slip", "folded"), "unfold"),
+    /** "icon" is for a sign that everybody knows, such as More at the end of each row: its words come only on a slip. The last four belong to a Toolbar: it keeps the place for the words, puts them on a slip, or folds the action into its menu. */
+    words: s.preset(s.choice("unfold", "shown", "icon", "row", "column", "slip", "folded"), "unfold"),
     /** The side on which there is most often free ground. If a control stands there, the words go to the other side or onto a slip. */
     toward: s.preset(s.choice("end", "start"), "end"),
     tone: s.preset(s.choice("quiet", "here", "danger"), "quiet"),
@@ -50,7 +50,7 @@ export const UnfoldingAction = component({
     if (told || !button.current) return;
     told = true;
     hint(ui.ground, ui.life, button.current, {
-      text: () => { const { blocked, label, words } = ui.props.peek(); return blocked ? ui.say(blocked) : words === "slip" || side.peek() === "none" ? ui.say(label) : null; },
+      text: () => { const { blocked, label, words } = ui.props.peek(); return blocked ? ui.say(blocked) : words === "slip" || words === "icon" || side.peek() === "none" ? ui.say(label) : null; },
       side: () => { const { words, toward } = ui.props.peek(); return words !== "slip" ? "below" : toward === "start" ? "before" : "after"; },
     });
   });
@@ -62,6 +62,6 @@ export const UnfoldingAction = component({
       "aria-busy": busy.value || undefined, "aria-disabled": blocked ? true : undefined, "aria-describedby": blocked ? ui.id("why") : undefined,
     },
     createElement(Icon, { name: slow.value ? "refresh-cw" : icon }),
-    createElement("span", { ...ui.at("words"), ref: said }, ui.say(label)),
+    createElement("span", { ...ui.at("words"), ref: said, "data-unseen": words === "icon" ? "" : undefined }, ui.say(label)),
     blocked && createElement("span", { ...ui.at("why"), id: ui.id("why"), hidden: true }, ui.say(blocked)));
 });

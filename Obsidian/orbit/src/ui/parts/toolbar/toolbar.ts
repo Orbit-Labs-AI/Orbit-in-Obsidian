@@ -97,6 +97,6 @@ export const Toolbar = component({
           key: id, ...action, toward, stop: index === (count === 0 ? -1 : current),
           words: column ? words === "unfold" && !together.value ? "slip" : "column" : index < count ? "row" : "folded",
         })),
-        !column && createElement(UnfoldingAction, { key: MORE, icon: "ellipsis", label: [ui.say("more"), ui.say("more")], toward, stop: count === 0 || current === actions.length, words: !folds ? "folded" : tight.value ? "unfold" : "row", onPress: rest })));
+        !column && createElement(UnfoldingAction, { key: MORE, icon: "ellipsis", label: ui.words("more"), toward, stop: count === 0 || current === actions.length, words: !folds ? "folded" : tight.value ? "unfold" : "row", onPress: rest })));
   };
 });

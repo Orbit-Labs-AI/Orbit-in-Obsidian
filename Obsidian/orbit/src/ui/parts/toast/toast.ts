@@ -78,7 +78,7 @@ export const Toast = component({
       createElement("p", { ...ui.at("text"), id: name }, failed.value ? ui.say(fill(words.failed, { what: action!.label })) : ui.say(text), times > 1 && createElement("span", ui.at("times"), ` ×${times}`)),
       createElement("div", ui.at("actions"),
         action && createElement(Button, { label: action.label, onPress: act(note) }),
-        createElement(UnfoldingAction, { icon: "x", label: [ui.say("close"), ui.say("close")], toward: "start", onPress: () => close(note) })));
+        createElement(UnfoldingAction, { icon: "x", label: ui.words("close"), toward: "start", onPress: () => close(note) })));
   };
   return () => {
     const notes = shelf.notes.value, waiting = notes.length - MOST;

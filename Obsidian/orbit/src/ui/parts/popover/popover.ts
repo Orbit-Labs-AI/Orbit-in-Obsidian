@@ -52,7 +52,7 @@ export const Popover = component({
   return ({ title, head, children }) => createElement("div", { ...ui.at(undefined, { head }), ref: slip, onKeyDown: byKey },
     createElement("h2", { ...ui.at("title"), id: ui.id("title"), hidden: head === "heard" }, ui.say(title)),
     createElement("div", { ...ui.at("body"), ref: body }, children),
-    head === "shown" && createElement("div", ui.at("close"), createElement(UnfoldingAction, { icon: "x", label: [ui.say("close"), ui.say("close")], toward: "start", onPress: () => layer.close("closed") })));
+    head === "shown" && createElement("div", ui.at("close"), createElement(UnfoldingAction, { icon: "x", label: ui.words("close"), toward: "start", onPress: () => layer.close("closed") })));
 });
 
 type Slip = { readonly title: Words; readonly head?: "shown" | "heard"; readonly draw: (close: () => void) => Child };

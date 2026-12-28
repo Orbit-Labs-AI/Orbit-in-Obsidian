@@ -36,7 +36,7 @@ const isKept = (value: unknown): value is Kept => typeof value === "object" && v
 /** The window of a dialog: moved, stretched and remembered on a desktop, the whole page on a phone. */
 export const Dialog = component({
   id: "dialog",
-  name: ["对话框", "Dialog"],
+  name: ["弹窗", "Dialog"],
   purpose: ["一件事自己的窗口：可以移动、调整大小，下次还在原处；在手机上占满整页。", "A window for one matter: it moves, changes its size and comes back where it was; on a phone it takes the page."],
   props: {
     title: s.words(),
@@ -137,8 +137,8 @@ export const Dialog = component({
         createElement("div", ui.at("inside"),
           createElement("header", { ...ui.at("head"), ref: head },
             createElement("h2", { ...ui.at("title"), id: ui.id("title") }, ui.say(title)),
-            !page.value && createElement("div", { ...ui.at("move"), onKeyDown: byKey }, h(UnfoldingAction, { icon: "move", label: [ui.say("move"), ui.say("move")], toward: "start", onPress: () => {} })),
-            h(UnfoldingAction, { icon: "x", label: [ui.say("close"), ui.say("close")], toward: "start", onPress: () => layer.close("closed") })),
+            !page.value && createElement("div", { ...ui.at("move"), onKeyDown: byKey }, h(UnfoldingAction, { icon: "move", label: ui.words("move"), toward: "start", onPress: () => {} })),
+            h(UnfoldingAction, { icon: "x", label: ui.words("close"), toward: "start", onPress: () => layer.close("closed") })),
           news.map(one => createElement("div", { ...ui.at("news", { tone: one.tone }), key: one.key, ref: one === first ? answer : undefined, role: one.tone ? "alert" : "status" },
             createElement("p", ui.at("said"), ui.say(one.text)),
             one.quote !== undefined && createElement("blockquote", ui.at("quote"), one.quote),

@@ -29,7 +29,7 @@ body { margin: 0; background: var(--background-primary); }
 
   .gallery-states { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(100%, 340px), 1fr)); gap: 34px 56px; margin-block-start: 30px; }
   .gallery-states[data-wide] { grid-template-columns: minmax(0, 1fr); }
-  .gallery-example { display: grid; grid-template-rows: auto auto 1fr; }
+  .gallery-example { display: grid; grid-template: auto auto 1fr / minmax(0, 1fr); }
   .gallery-caption { color: var(--orbit-soft); font-size: var(--orbit-side); }
   .gallery-ground { padding-block: 12px 14px; }
   .gallery-code { max-block-size: 10.5em; overflow: auto; padding-block-start: 8px; border-block-start: 1px solid var(--orbit-line); color: var(--orbit-soft); font-family: var(--font-monospace); font-size: var(--orbit-small); line-height: 1.6; white-space: pre-wrap; overflow-wrap: anywhere; }
