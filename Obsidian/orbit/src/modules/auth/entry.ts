@@ -35,8 +35,11 @@ export function keyEntryFor(context: Context, chain: Keychain): KeyEntry {
     async connect({ provider, label, key: typed }, { caller, press }) {
       const key = keyFor(provider, typed);
       if (label.includes(key)) throw new Refusal("name-is-key", createAccount.refuses["name-is-key"]);
-      const { out } = await caller.call(createAccount, { provider, label }, { press });
-      return take(out.account, rowOf(out.account).revision, key);
+      const { account, revision } = await context.work.run({ keys: ["auth:admit"], lane: "now" }, async () => {
+        const { out } = await caller.call(createAccount, { provider, label }, { press });
+        return { account: out.account, revision: rowOf(out.account).revision };
+      });
+      return take(account, revision, key);
     },
     async replace({ account, key: typed }, { caller, press }) {
       const key = keyFor(rowOf(account).provider, typed);

@@ -63,11 +63,11 @@ const lists = (body: string, holds: string): boolean => {
   try { return Array.isArray((JSON.parse(body) as Record<string, unknown> | null)?.[holds]); } catch { return false; }
 };
 
-export async function ask(provider: Provider, key: string, net: Net, signal: AbortSignal): Promise<Answer> {
+export async function ask(provider: Provider, signIn: Readonly<Record<string, string>>, net: Net, signal: AbortSignal): Promise<Answer> {
   const { path, holds, headers } = provider.list;
   try {
     const { status, out } = await net.open({
-      url: `https://${provider.host}${path}`, headers: { accept: "application/json", ...headers, ...provider.signIn(key) }, most: 2_000_000, why: "auth.check-account",
+      url: `https://${provider.host}${path}`, headers: { accept: "application/json", ...headers, ...signIn }, most: 2_000_000, why: "auth.check-account",
     }, signal);
     const decoder = new TextDecoder();
     let text = "";
