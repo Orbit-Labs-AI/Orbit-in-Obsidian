@@ -1,9 +1,10 @@
 import { globSync, readFileSync } from "node:fs";
-import { join, posix, sep } from "node:path";
+import { join, posix, relative, sep } from "node:path";
+import { fileURLToPath, pathToFileURL } from "node:url";
 import * as ts from "typescript/ast";
 import { API } from "typescript/sync";
 
-export type ImportMode = "static" | "type" | "dynamic" | "require";
+export type ImportMode = "static" | "type" | "dynamic" | "require" | "url";
 export type Import = { name: string; mode: ImportMode; target: string | undefined; reexport: boolean };
 
 const hostGlobals = new Set(["window", "globalThis", "self", "activeWindow"]);
@@ -19,12 +20,12 @@ function accessName(node: ts.AccessExpression) {
     : ts.isStringLiteralLikeNode(node.argumentExpression) ? node.argumentExpression.text : undefined;
 }
 
-function isHostGlobal(expression: ts.Expression) {
+function isHostGlobal(expression: ts.Expression): boolean {
   const node = unwrap(expression);
   if (ts.isIdentifier(node)) return hostGlobals.has(node.text);
   if (!ts.isAccessExpression(node)) return false;
   const name = accessName(node);
-  return name !== undefined && hostGlobals.has(name);
+  return name !== undefined && hostGlobals.has(name) && isHostGlobal(node.expression);
 }
 
 function loaderAccess(node: ts.AccessExpression) {
@@ -45,6 +46,27 @@ function isPackageLoader(expression: ts.Expression) {
   return ts.isAccessExpression(callee) && loaderAccess(callee) !== undefined;
 }
 
+function isImportMetaUrl(expression: ts.Expression | undefined) {
+  if (!expression) return false;
+  const node = unwrap(expression);
+  return ts.isPropertyAccessExpression(node) && node.name.text === "url"
+    && ts.isMetaProperty(node.expression) && node.expression.keywordToken === ts.SyntaxKind.ImportKeyword;
+}
+
+function resolveUrl(dir: string, file: string, name: string) {
+  if (!name) return;
+  let url: URL;
+  try {
+    url = new URL(name, pathToFileURL(join(dir, file)));
+  } catch {
+    return;
+  }
+  if (url.protocol !== "file:") return;
+  const path = relative(dir, fileURLToPath(url)).split(sep).join("/");
+  if (!path) return ".";
+  return url.pathname.endsWith("/") && !path.endsWith("/") ? `${path}/` : path;
+}
+
 export function paths(dir: string, pattern: string) {
   return globSync(pattern, { cwd: dir }).map(file => file.split(sep).join("/")).sort();
 }
@@ -53,10 +75,10 @@ export function imports(api: API, dir: string, file: string, includeUrls = false
   const lease = api.createSourceFile(file, readFileSync(join(dir, file), "utf8"));
   const edges: Import[] = [];
   const handled = new Set<ts.Node>();
-  function add(node: ts.Node | undefined, mode: ImportMode, reexport = false, relativeUrl = false) {
+  function add(node: ts.Node | undefined, mode: ImportMode, reexport = false) {
     const name = node && ts.isStringLiteralLikeNode(node) ? node.text : "";
-    const local = relativeUrl ? Boolean(name) && !/^(?:[a-zA-Z][a-zA-Z\d+.-]*:|\/)/.test(name) : name.startsWith(".");
-    const target = local ? posix.join(posix.dirname(file), name) : undefined;
+    const target = mode === "url" ? resolveUrl(dir, file, name)
+      : name.startsWith(".") ? posix.join(posix.dirname(file), name) : undefined;
     edges.push({ name, mode, target, reexport });
   }
   function walk(node: ts.Node) {
@@ -84,8 +106,8 @@ export function imports(api: API, dir: string, file: string, includeUrls = false
         }
       }
     } else if (includeUrls && ts.isNewExpression(node) && ts.isIdentifier(node.expression)
-        && node.expression.text === "URL" && node.arguments?.[1]?.getText() === "import.meta.url") {
-      add(node.arguments[0], "static", false, true);
+        && node.expression.text === "URL" && isImportMetaUrl(node.arguments?.[1])) {
+      add(node.arguments?.[0], "url");
     } else if (ts.isExternalModuleReference(node)) {
       add(node.expression, "require");
     }

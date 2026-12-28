@@ -133,7 +133,7 @@ test("the host, a module and its own files, worker and desktop adapter can use t
     "src/contracts/task.ts": 'import "../kernel/port.ts"; import type { Id } from "./common.ts"; export type Task = { id: Id }; export const taskName = "task"',
     "src/ui/view.ts": 'import "obsidian"; import "../kernel/port.ts"; import "../contracts/task.ts"',
     "src/modules/a/main.ts": 'import "./own.ts"; import "../../contracts/task.ts"; import "../../ui/view.ts"; import type { Api } from "../../platform/api.ts"',
-    "src/modules/a/own.ts": 'export const example = \'import("../b/main.ts")\'; export const call = (obj: { require(name: string): void }) => obj.require("x")',
+    "src/modules/a/own.ts": 'export const example = \'import("../b/main.ts")\'; export const call = (obj: { require(name: string): void }) => obj.require("x"); const policy = { window: { require: (s: string) => s } }; export const role = policy.window.require("role"); const { require: localReq } = policy.window; export const role2 = localReq("role");',
     "src/platform/api.ts": 'export type Api = string; import "obsidian"; import "../contracts/task.ts"; import("./desktop/os.ts")',
     "src/platform/desktop/os.ts": 'import "node:fs"; import "electron"; import "../../contracts/task.ts"; import "./util.ts"',
     "src/platform/desktop/util.ts": 'import "os"',
