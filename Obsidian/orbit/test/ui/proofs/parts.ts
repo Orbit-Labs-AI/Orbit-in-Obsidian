@@ -147,10 +147,7 @@ export const parts: readonly Proof[] = [
           if (!why) problems.push(`${tag}: disabled control without reason`);
         }
       };
-      const snapshot = (root: Element) => {
-        const names = [...root.querySelectorAll('button, label, h2, [role="columnheader"], .orbit-tree-table-empty, .orbit-text-field-problem, .orbit-dialog-news')].map(el => (el.textContent ?? "").trim()).filter(Boolean);
-        return names.join("|");
-      };
+      const snapshot = (root: Element) => (root.textContent ?? "").replace(/\s+/g, " ").trim();
       for (const { declaration, examples } of orbit.stock) {
         let changedForPart = false;
         for (let index = 0; index < examples.length; index += 1) {
