@@ -5,17 +5,15 @@ import { GitError, type GitProcess } from "./process.ts";
 import { decode, Frames, oid, pathOf } from "./format.ts";
 
 export async function* refs(git: GitProcess, signal?: AbortSignal) {
-  const frames = new Frames(git.stream(["for-each-ref", "--include-root-refs", "--format=%(refname)%00%(objectname)%00%(symref)%00"], { signal, walk: true }));
-  try {
-    for (let field; (field = await frames.field(true));) {
-      git.check(signal);
-      const name = decode(field).replace(/^\n/, "");
-      if (!name) break;
-      const value = await frames.field(), target = await frames.field();
-      if (!value || !target) throw new GitError("damaged");
-      if (name === "HEAD" || name.startsWith("refs/")) yield { name, oid: oid(decode(value)), target: decode(target) || null };
-    }
-  } finally { await frames.close(); }
+  const frames = new Frames(await git.read(["for-each-ref", "--include-root-refs", "--format=%(refname)%00%(objectname)%00%(symref)%00"], { signal }));
+  for (let field; (field = frames.field(true));) {
+    git.check(signal);
+    const name = decode(field).replace(/^\n/, "");
+    if (!name) break;
+    const value = frames.field(), target = frames.field();
+    if (!value || !target) throw new GitError("damaged");
+    if (name === "HEAD" || name.startsWith("refs/")) yield { name, oid: oid(decode(value)), target: decode(target) || null };
+  }
 }
 
 export function watchRefs(gitDir: string, commonDir: string, storage: string, signal: AbortSignal, notify: (error?: GitError) => void) {

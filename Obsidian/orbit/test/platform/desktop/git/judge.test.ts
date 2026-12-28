@@ -60,6 +60,12 @@ test("a colleague's file name in another encoding, long deleted, does not end th
     + entry(3, "Bob", "c", "D " + name + "\n") + entry(4, "Carol", "d", "M 100644 inline ok.md\ndata 8\none\ntwo\n"));
   const repo = await openGit(root), head = await repo.head();
   t.after(() => repo.dispose());
+  const saved = (await all(repo.history(head!)))[2]!;
+  const path = saved.diffs[0]!.changes[0]!.path;
+  assert.deepEqual(Buffer.from(path, "latin1"), Buffer.from([196, 227, 46, 109, 100]));
+  assert.ok(path.includes("\udcc4"));
+  assert.equal((await all(repo.tree(saved.oid))).some(entry => entry.path === path), true);
+  await assert.rejects(all(repo.objects([{ oid: saved.oid, path }])), { kind: "invalid-input" });
   assert.deepEqual((await all(repo.history(head!, { paths: ["ok.md"] }))).map(commit => commit.message), ["d", "a"]);
   assert.deepEqual((await all(repo.lineAuthors(head!, new Map([["ok.md", [1, 2]]])))).map(credit => credit.author?.name).sort(), ["Alice", "Carol"]);
 });
@@ -146,4 +152,42 @@ test("one line of a small page does not cost the comparison of rewritten bundles
   assert.equal(credits[0]?.oid, first);
   t.diagnostic("git log -M " + Math.round(plain) + " ms, library " + Math.round(own) + " ms");
   assert.ok(own < 5 * plain + 250);
+});
+
+test("all streams release Git before the first answer; object pages and interrupted raw walks continue at the next row", async t => {
+  const { root } = await lab(t);
+  feed(root, entry(1, "A", "first", "M 100644 inline note\ndata 3\nabc\n") + entry(2, "B", "next", "M 100644 inline note\ndata 3\ndef\n"));
+  const repo = await openGit(root), head = (await repo.head())!, base = (await all(repo.history(head)))[1]!.oid;
+  t.after(() => repo.dispose());
+  for (const rows of [repo.history(head), repo.tree(head), repo.refs(), repo.worktrees(), repo.diff(base, head), repo.objects([{ oid: head }])]) {
+    const first = await rows.next();
+    assert.ok(!first.done);
+    assert.equal(repo.stats.active, 0);
+    await rows.return(undefined);
+  }
+  assert.deepEqual((await all(repo.history(head, { offset: 1 }))).map(c => c.oid), [base]);
+  const start = repo.stats.starts;
+  const items = await all(repo.objects(Array.from({ length: 1025 }, (_, i) => ({ oid: i % 2 ? head : base, path: "note" }))));
+  assert.equal(repo.stats.starts - start, 2);
+  assert.equal(items.length, 1025);
+  assert.equal(items[1023]?.bytes.toString(), "def");
+  assert.equal(items[1024]?.bytes.toString(), "abc");
+});
+
+test("unusual author fields retain the available identity and date without hiding ordinary commits", async t => {
+  const { root, git, write, commit } = await lab(t);
+  await write("note", "text");
+  let parent = await commit("first", "Alice");
+  const tree = await git("rev-parse", "HEAD^{tree}");
+  for (const author of [" <a@b> 10 +0000", "<a@b> 10 +0000", "A <a@b> -5000 +0000", "A <a@b> 10 +051800", "A <a<b>@c> 10 +0000"]) {
+    const input = "tree " + tree + "\nparent " + parent + "\nauthor " + author + "\ncommitter C <c@d> 1700000000 +0000\n\nodd\n";
+    parent = execFileSync("git", ["hash-object", "-t", "commit", "-w", "--stdin", "--literally"], { cwd: root, input }).toString().trim();
+  }
+  const repo = await openGit(root);
+  t.after(() => repo.dispose());
+  const authors = (await all(repo.history(parent))).map(c => c.author);
+  assert.deepEqual(authors.map(a => !!a.unusual), [true, true, true, true, true, false]);
+  assert.equal(authors[2]?.at, -5000000);
+  assert.equal(authors[3]?.email, "a@b");
+  assert.equal(authors[5]?.name, "Alice");
 });

@@ -1,5 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
+import { readdir } from "node:fs/promises";
 import { execFile } from "node:child_process";
 import { promisify } from "node:util";
 import { lab } from "./lab.ts";
@@ -140,4 +141,17 @@ test("returning from a stream does not leave Git blocked on its stdout", async t
   const stream = runner.stream(["-e", "setInterval(()=>process.stdout.write('foo'),1)"]);
   for await (const part of stream) { assert.ok(part.length); break; }
   assert.equal(runner.stats.active, 0);
+});
+
+test("one temporary ref view per handle is removed on process exit without explicit disposal", async t => {
+  const { root, home, env } = await lab(t);
+  const module = new URL("../../../../src/platform/desktop/git/index.ts", import.meta.url);
+  const script = "import {openGit} from " + JSON.stringify(module.href) + ";" +
+    "const r=await openGit(process.cwd());await r.head();await r.head();" +
+    "console.log((await import('node:fs')).readdirSync(process.env.TMPDIR).filter(s=>s.startsWith('orbit-refs-')).length);process.exit(0)";
+  const { stdout } = await promisify(execFile)(process.execPath, ["--input-type=module", "-e", script], {
+    cwd: root, env: { ...env, TMP: home, TEMP: home, TMPDIR: home }, timeout: 5000,
+  });
+  assert.equal(stdout.trim(), "1");
+  assert.ok(!(await readdir(home)).some(name => name.startsWith("orbit-refs-")));
 });

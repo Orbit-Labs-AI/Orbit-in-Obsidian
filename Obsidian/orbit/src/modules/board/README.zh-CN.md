@@ -33,7 +33,7 @@
 node --test Obsidian/orbit/test/modules/board/board.test.ts Obsidian/orbit/test/modules/board/kernel.test.ts
 node --test Obsidian/orbit/test/modules/board/page.test.ts
 node Obsidian/orbit/test/modules/board/board.app.check.ts
-node Obsidian/orbit/test/modules/board/trash.app.check.ts <存放截图的文件夹> [zh]
+node Obsidian/orbit/test/modules/board/trash.app.check.ts <folder for pictures> [zh]
 ```
 
 第二行需要 Chrome，最后两行需要 Obsidian 桌面版。
