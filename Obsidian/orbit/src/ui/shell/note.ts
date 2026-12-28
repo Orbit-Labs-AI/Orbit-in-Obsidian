@@ -33,10 +33,12 @@ export function openNote({ workspace, vault }: App, life: Life): () => Live<Open
     if (next?.view instanceof FileView && next.view.file && !beside(next)) leaf = next;
     look();
   };
+  /** Obsidian knows the active leaf at once and tells of it a moment later. */
+  const active = () => workspace.getActiveViewOfType(MarkdownView)?.leaf ?? null;
   const heardOf = [
-    workspace.on("active-leaf-change", come), workspace.on("file-open", () => come(workspace.getActiveViewOfType(MarkdownView)?.leaf ?? workspace.getMostRecentLeaf())), workspace.on("layout-change", look),
+    workspace.on("active-leaf-change", come), workspace.on("file-open", () => come(active() ?? workspace.getMostRecentLeaf())), workspace.on("layout-change", look),
   ], renamed = vault.on("rename", look);
   life.own(() => { for (const one of heardOf) workspace.offref(one); vault.offref(renamed); });
   workspace.onLayoutReady(() => { if (!life.ended) come(workspace.getMostRecentLeaf()); });
-  return () => { look(); return now; };
+  return () => { come(active()); return now; };
 }
