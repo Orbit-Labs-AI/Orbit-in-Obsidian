@@ -41,6 +41,63 @@ export const table: readonly Proof[] = [
     ], [0, 0], "drag cancelled synchronously on adoption");
     await screen.mouse("mouseReleased", { x: at.x, y: at.y - 20 });
   } },
+  { name: "scrolling and focus movement do not redraw existing rows, while changing language does", async run({ screen }) {
+    const result = await screen.run(async () => {
+      const drawn: string[] = [];
+      const { rows } = orbit.table("scroll-draws", 2000, "height:400px;width:700px", {
+        columns: [{ ...orbit.columns[0]!, draw: row => { drawn.push(row.id); return orbit.host.language.value === "zh" ? row.title : "EN:" + row.title; } }],
+      });
+      await new Promise(done => setTimeout(done, 100));
+      const before = [...document.querySelectorAll<HTMLElement>("[data-id]")].map(el => el.dataset.id!);
+      drawn.length = 0;
+      document.querySelector<HTMLElement>('[data-id="t0"]')!.focus();
+      document.querySelector<HTMLElement>('[data-id="t0"]')!.dispatchEvent(new KeyboardEvent("keydown", { key: "ArrowDown", bubbles: true }));
+      await new Promise(done => setTimeout(done, 50));
+      const afterFocus = [...drawn];
+      drawn.length = 0;
+      document.querySelector(".orbit-tree-table")!.scrollTop = 99;
+      await new Promise(done => setTimeout(done, 60));
+      const redrawnExisting = before.filter(id => drawn.includes(id));
+      drawn.length = 0;
+      orbit.speak("en");
+      await new Promise(done => setTimeout(done, 50));
+      const enDrawn = drawn.length;
+      const enShown = [...document.querySelectorAll<HTMLElement>("[data-id] .orbit-tree-table-words")].every(el => el.textContent!.startsWith("EN:"));
+      rows.peek();
+      return { afterFocus, redrawnExisting, enDrawn, enShown };
+    });
+    assert.deepEqual([result.afterFocus, result.redrawnExisting, result.enDrawn > 0, result.enShown], [[], [], true, true]);
+  } },
+  { name: "an input method confirmation key never opens the focused table row, whether signalled by isComposing or keyCode 229", async run({ screen }) {
+    await screen.run(() => {
+      const opened: string[] = [];
+      Object.assign(window, { imeOpened: opened });
+      orbit.table("ime-table", 24, "height:400px;width:700px", { onOpen: row => { opened.push(row.id); } });
+    });
+    await screen.rest(40);
+    await screen.run(() => { document.querySelector<HTMLElement>('[data-id="t0"]')!.focus(); });
+    await screen.send("Input.dispatchKeyEvent", { type: "rawKeyDown", key: "Enter", code: "Enter", windowsVirtualKeyCode: 229 });
+    await screen.send("Input.dispatchKeyEvent", { type: "keyUp", key: "Enter", code: "Enter", windowsVirtualKeyCode: 13 });
+    await screen.run(() => {
+      document.querySelector<HTMLElement>('[data-id="t0"]')!.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", isComposing: true, bubbles: true }));
+    });
+    await screen.rest(30);
+    assert.deepEqual(await screen.run(() => (window as unknown as { imeOpened: string[] }).imeOpened), [], "IME Enter must not open row");
+    await screen.key("Enter");
+    await screen.rest(30);
+    const opened = await screen.run(() => { const w = window as unknown as { imeOpened?: string[] }; const out = w.imeOpened ?? []; delete w.imeOpened; return out; });
+    assert.deepEqual(opened, ["t0"], "plain Enter opens row");
+  } },
+  { name: "only foldable rows show a pointer cursor on their fold marker", async run({ screen }) {
+    await screen.run(short);
+    await screen.rest(40);
+    const cursors = await screen.run(() => {
+      const parent = document.querySelector<HTMLElement>('.orbit-tree-table-row[aria-expanded] .orbit-tree-table-fold')!;
+      const leaf = document.querySelector<HTMLElement>('.orbit-tree-table-row:not([aria-expanded]) .orbit-tree-table-fold')!;
+      return [getComputedStyle(parent).cursor, getComputedStyle(leaf).cursor];
+    });
+    assert.deepEqual(cursors, ["pointer", "auto"]);
+  } },
   { name: "a single changed row calls only its own column drawing", async run({ screen }) {
     const calls = await screen.run(async () => {
       const drawn: string[] = [];
