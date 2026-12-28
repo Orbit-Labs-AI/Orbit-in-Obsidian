@@ -1,0 +1,48 @@
+@layer orbit.parts {
+  .orbit-person-mark[data-kind="agent"] {
+    color: var(--orbit-ai);
+  }
+
+  .orbit-person-mark[data-left] {
+    color: var(--orbit-soft);
+  }
+
+  .orbit-person-mark-seal {
+    display: inline-grid;
+    place-items: center;
+    inline-size: 1.7em;
+    block-size: 1.7em;
+    margin-inline-end: 0.5em;
+    border-radius: 50%;
+    background: color-mix(in srgb, var(--orbit-ink) 11%, var(--orbit-ground));
+    font-size: 0.8125em;
+    font-weight: 500;
+    line-height: 1;
+    vertical-align: -0.32em;
+  }
+
+  .orbit-person-mark[data-kind="me"] > .orbit-person-mark-seal {
+    background: var(--orbit-here);
+    color: var(--orbit-ground);
+  }
+
+  .orbit-person-mark-orbit {
+    display: inline-block;
+    inline-size: 1.3em;
+    block-size: 1.3em;
+    margin-inline-end: 0.28em;
+    fill: currentColor;
+    vertical-align: -0.28em;
+  }
+
+  .orbit-person-mark-orbit > ellipse {
+    fill: none;
+    stroke: currentColor;
+    stroke-width: 1.5;
+  }
+
+  .orbit-person-mark-more {
+    color: var(--orbit-soft);
+    font-size: 0.875em;
+  }
+}

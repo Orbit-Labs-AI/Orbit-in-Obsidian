@@ -6,7 +6,7 @@ import { build, type Metafile } from "esbuild";
 import { desktopPackage, hostPackages, layer } from "./policy.ts";
 
 const root = resolve(import.meta.dirname, "..");
-const budgets = new Map([["main.js", 177_093], ["manifest.json", 2_000], ["styles.css", 10_000]]);
+const budgets = new Map([["main.js", 177_093], ["manifest.json", 2_000], ["styles.css", 40_000]]);
 const syncLimit = 5_000_000;
 
 export function checkSize(file: string, bytes: number, budget: number) {
