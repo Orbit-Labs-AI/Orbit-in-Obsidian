@@ -33,11 +33,13 @@ import {
   offer,
   Refusal,
   switchModule,
+  undo,
   type Json,
   type Key,
   type Module,
   type Setup,
 } from "../../../src/kernel/index.ts";
+import { createTask, deleteTask, tasks } from "../../../src/contracts/task.ts";
 import { wireCommentModule } from "../../../src/modules/comment/wire.ts";
 import { modules as registeredModules } from "../../../src/modules/index.ts";
 import { state } from "../../../src/ui/component.ts";
@@ -56,6 +58,7 @@ test("commentModule is registered in src/modules/index.ts", () => {
 
 interface HarnessOptions {
   readonly seed?: number;
+  readonly withTasks?: boolean;
   readonly workspace?: { readonly kind: "solo" | "team"; readonly name: string };
   readonly withUi?: boolean;
   readonly initialNote?: OpenNote | null;
@@ -158,6 +161,7 @@ async function createHarness(options: HarnessOptions = {}) {
   });
 
   const modules: Module[] = [...servicesKit.modules, docMod, edMod, commentMod];
+  if (options.withTasks) modules.push(...registeredModules.filter(({ of }) => ["task", "project", "detail"].includes(of.id)));
   device = new WiredDevice(world, modules, "me", () => {
     const extraServices = options.withUi === false
       ? []
@@ -418,6 +422,60 @@ const operationsIn = (log: Record<string, string | undefined>) => Object.values(
   .filter(line => line.startsWith("{"))
   .flatMap(line => (JSON.parse(line) as { op?: string }).op ?? []);
 const team = { kind: "team", name: "Harbour Team" } as const;
+
+test("undo removes a task reply and a newly created thread when deletion is available", {
+  tags: ["comment.in-item"], skip: !("deleteThread" in commentModule.operations),
+}, async () => {
+  const h = await createHarness({ withTasks: true });
+  const { world, device } = h;
+  try {
+    await h.open();
+    const { me } = device.orbit;
+    const item = (await world.finish(me.call(createTask, { title: "Choose a route" }))).out.tasks[0]!;
+    const first = await world.finish(me.call(createComment, { on: { item }, text: "Which path?" }));
+    const { thread } = first.out;
+    const answer = await world.finish(me.call(replyTo, { thread, text: "The canal" }));
+    await world.finish(me.call(undo, { act: answer.act! }, { press: device.orbit.press() }));
+    assert.equal(me.fate(comments, answer.out.comment), "deleted");
+    await world.finish(me.call(undo, { act: first.act! }, { press: device.orbit.press() }));
+    assert.equal(me.fate(threads, thread), "deleted");
+    assert.equal(me.fate(comments, first.out.comment), "deleted");
+  } finally {
+    await h.dispose();
+  }
+});
+
+test("a person starts separate task threads, an agent replies, and only an existing solo task accepts writes", { tags: ["comment.in-item"] }, async () => {
+  const h = await createHarness({ withTasks: true });
+  const { world, device } = h;
+  try {
+    await h.open();
+    const { me } = device.orbit;
+    const item = (await world.finish(me.call(createTask, { title: "Choose a route" }))).out.tasks[0]!;
+    const send = { on: { item }, text: "Which path?" };
+    const first = await world.finish(me.call(createComment, send));
+    const second = await world.finish(me.call(createComment, { ...send, text: "When?" }));
+    assert.notEqual(first.out.thread, second.out.thread);
+    const { thread } = first.out;
+    const reply = { thread, text: "The canal" };
+    const agent = device.orbit.as({ person: me.me, agent: { id: "alphaino" } }, "agent");
+    const answer = await world.finish(agent.call(replyTo, reply));
+    assert.equal(me.get(comments, answer.out.comment)?.thread, thread);
+
+    await h.reopenIn(team);
+    const together = device.orbit.me;
+    await assert.rejects(world.finish(together.call(createComment, send)), { code: "private" });
+    await assert.rejects(world.finish(together.call(replyTo, reply)), { code: "private" });
+    await h.reopenIn({ kind: "solo", name: "" });
+    const back = device.orbit.me;
+    await world.finish(back.call(deleteTask, { tasks: [item] }, { expect: back.get(tasks, item)!.$.revision }));
+    await assert.rejects(world.finish(back.call(createComment, send)), { code: "private" });
+    await assert.rejects(world.finish(back.call(replyTo, reply)), { code: "private" });
+    assert.equal(back.get(comments, first.out.comment)?.said.text, send.text);
+  } finally {
+    await h.dispose();
+  }
+});
 
 test("a workspace that is not confirmed as one person's refuses a note without a key before any write, on opening, sending and trying again", async () => {
   const h = await createHarness({ seed: 28, workspace: team, initialNote: { path: NOTE_A, selected: false } });
