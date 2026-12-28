@@ -42,8 +42,8 @@ export const questions = collection({ id: "ops.questions", feature: "ops.dispatc
   fields: { by: json() as Solid<By>, operation: text(200), says: shape({ en: text(20_000), zh: text(20_000) }), plan: json() as Solid<Plan>, at: text(40) } });
 export const agree = operation({ id: "ops.agree", feature: "ops.dispatch", does: "write", name: agreeName, what: agreeName, agent: "never", writes: [],
   input: shape({ question }), says: (_, language) => agreeName[language] });
-const stopName = { en: "Stop waiting for missing changes", zh: "不再等待缺失的更改" };
-export const stopWaiting = operation({ id: "store.stop-waiting", feature: "sync.conflict-card", does: "write", name: stopName, what: stopName, agent: "asks", writes: [],
+const stopName = { en: "Stop waiting for missing changes", zh: "不再等待缺失的修改" };
+export const stopWaiting = operation({ id: "store.stop-waiting", feature: "store.stop-waiting", does: "write", name: stopName, what: stopName, agent: "asks", writes: [],
   input: shape({ of: text(160), key: text(200) }), output: shape({ without: list(text(100), 100_000) }),
   says: (input, language) => `${stopName[language]}: ${input.of}/${input.key}` });
 export const own = contract({
