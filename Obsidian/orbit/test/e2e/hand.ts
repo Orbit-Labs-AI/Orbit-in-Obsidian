@@ -59,26 +59,27 @@ export class Hand {
     const { x, y } = at;
     await this.click(x, y, button);
   }
-  /** Presses the middle of what `find` gives, once it rests, can be used and is what a person sees there. What stays covered isn't pressed, and the error names what covers it. */
+  /** Presses the middle of what `find` gives (of its first line), once it rests, can be used and is what a person sees there. What stays covered isn't pressed, and the error names what covers it. Gives back what a person had to wait for. */
   async reach<A extends unknown[]>(label: string, find: (...all: A) => Element | null | undefined, ...all: A) {
     const spot = (found: Element | null | undefined) => {
       if (!found?.getClientRects().length) return null;
       found.scrollIntoView({ block: "nearest" });
-      const { left, top, width, height } = found.getBoundingClientRect(), x = left + width / 2, y = top + height / 2, seen = document.elementFromPoint(x, y);
+      const { left, top, width, height } = found.getClientRects()[0]!, x = left + width / 2, y = top + height / 2, seen = document.elementFromPoint(x, y);
       const off = found.closest(":disabled, [aria-disabled=true]") ? "it is switched off" : found.contains(seen) ? "" : seen ? `<${seen.tagName.toLowerCase()} class="${seen.getAttribute("class") ?? ""}"> "${(seen.closest<HTMLElement>("[class*=toast], .notice, [role=dialog], .modal") ?? seen as HTMLElement).innerText?.replace(/\s+/g, " ").slice(0, 120)}" lies over it` : "it is outside the window";
       return { x, y, off };
     };
     const look = (): Promise<{ x: number; y: number; off: string } | null> => this.#evaluate(`(${spot})((${find})(...${JSON.stringify(all)}))`);
-    let at = await look(), rests = 0;
+    let at = await look(), rests = 0, waited = "";
     for (const end = Date.now() + this.#patience; Date.now() < end && !(rests >= 2 && at && !at.off);) {
       await new Promise(done => setTimeout(done, 60));
       const next = await look();
       rests = next && at && next.x === at.x && next.y === at.y ? rests + 1 : 0;
       at = next;
-      if (rests * 60 > 3000 && at?.off.endsWith("lies over it")) break;
+      if (rests >= 2 && at?.off) waited = at.off;
     }
     if (!at || at.off || rests < 2) throw new Error(`${label}: not pressed, ${at ? at.off || "it doesn't come to rest" : "it isn't there"}`);
     await this.click(at.x, at.y);
+    return waited;
   }
   async click(x: number, y: number, button: "left" | "right" = "left") {
     for (const type of ["mousePressed", "mouseReleased"]) await this.#send("Input.dispatchMouseEvent", { type, x, y, button, clickCount: 1 });

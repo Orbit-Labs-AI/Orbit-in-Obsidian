@@ -12,10 +12,10 @@ const TYPED = [
   "# 秋季观鸟 Autumn birds", "", "含 **粗体强调**、*italics* 与公式 $e^{i\\pi}$。%%SECRET%%", "", "编号 2026-24 stands in the last line.",
 ];
 const NOTE = TYPED.join("\n"), FIRST = "整理秋季观鸟记录并核对环志编号 with a title that is long enough to wrap", CHILD = "核对潮沟图注", AFTER = "Send out the winter report";
-const TEXT = "**重点核对** of *forty* rings", COMMENT = "这条**评论** asks @harbour-master", REPLY = "收到，*二次确认*", UNSENT = "未发送的回复 half a reply", MORE = " and more";
+const TEXT = "**重点核对** of *forty* rings", COMMENT = "这条**评论** asks @harbour-master", REPLY = "收到，*二次确认*", UNSENT = "未发送的回复 half a reply", MORE = " and more", CSS = "h1 { color: teal }";
 
 const session = await openOrbitApp({ name: "person", deadlineMs: 280_000 });
-const hand = new Hand((method, params) => session.host.cdp!.send(method, params), shots && join(shots, ""), 20_000);
+const hand = new Hand((method, params) => session.host.cdp!.send(method, params), shots && shots + "/", 20_000);
 const call = (name: string, input: unknown): Promise<any> => hand.run(async (name: string, input: unknown) => { const { orbit } = (window as any).app.plugins.plugins.orbit.running; return (await orbit.me.call(orbit.named(name), input)).out; }, name, input);
 const command = (id: string) => hand.run(id => { if (!(window as any).app.commands.executeCommandById(id)) throw new Error("no command " + id); }, id);
 const until = async (label: string, test: () => Promise<unknown>) => { for (const end = Date.now() + 20_000; Date.now() < end; await new Promise(done => setTimeout(done, 100))) if (await test()) return; throw new Error("never came: " + label); };
@@ -127,13 +127,15 @@ const setting = async () => {
   await hand.until("the settings", shows, ".setting-item", "Writing and export");
   await hand.reach("the page on writing", words, ".vertical-tab-content", "Writing and export");
 };
+const css = async () => { await hand.reach("the word of my setting", words, ".setting-item", "CSS"); await hand.until("its field", () => document.querySelector(".orbit-layer textarea, .orbit-layer .cm-content")); };
 /** Presses Export and waits for the whole file: the dialog closes when it is written. */
 const exported = async (file: string) => {
   await hand.run(file => {
     (window as any).require("@electron/remote").require("vm").runInThisContext(`process.mainModule.require("electron").dialog.showSaveDialog = async () => ({ canceled: false, filePath: ${JSON.stringify(file)} }); 0`);
     for (const one of (window as any).app.plugins.plugins.orbit.exportModule.dialogs) one.s.openAfterExport = false;
   }, file);
-  await press("Export", ".orbit-pdf-dialog");
+  const waited = await press("Export", ".orbit-pdf-dialog");
+  if (waited) console.log("  a person had to wait for Export: " + waited);
   await hand.until("the export ends and its dialog closes", () => !document.querySelector(".orbit-pdf-dialog"));
   assert.ok(existsSync(file) && (await stat(file)).size > 0, "no file was written");
 };
@@ -173,7 +175,7 @@ try {
     const [first, ...others] = (await holds()).tasks;
     assert.equal(others.length, 0, "Escape made a task");
     const task = first!.key, field = async (name: string) => (await call("task.get", { task })).fields[name];
-    await hand.reach("the row of the task", words, ".orbit-list-line[data-kind=row]", "整理秋季观鸟记录");
+    await hand.reach("the name in the row", () => document.querySelector(".orbit-list-line[data-kind=row] .orbit-list-name"));
     await hand.until("the task as a dialog", () => document.querySelectorAll(".orbit-dialog .orbit-text").length > 1);
     await into("the description", ".orbit-dialog .orbit-text", 1);
     await hand.type(TEXT);
@@ -223,11 +225,16 @@ try {
     await openThread();
     await thread(2, UNSENT);
   });
-  await step("a setting", { needs: ["install"] }, async () => {
+  await step("settings", { needs: ["install"] }, async () => {
     await setting();
     await hand.reach("the word of the setting", words, ".setting-item", "Orbit's export");
     await hand.reach("the other choice", button, "body", "Obsidian's own export");
     await hand.until("the sentence follows", shows, ".setting-item", "opens Obsidian's own export");
+    await css();
+    await into("the field", ".orbit-layer textarea, .orbit-layer .cm-content");
+    await hand.type(CSS);
+    await hand.key(...ENTER, MOD);
+    await hand.until("the second sentence follows", shows, ".setting-item", "add the CSS you wrote");
     await look("6-settings", ".modal");
   });
   await step("export to PDF", { needs: ["write a note"] }, async () => {
@@ -273,11 +280,12 @@ try {
     await openBoard();
     await rows(3);
     await look("8-board-again", ".orbit-page");
-    await press("Columns", ".orbit-page");
-    await hand.until("the task in its column", shows, ".orbit-columns", "整理秋季观鸟记录");
-    await hand.reach("the card", words, ".orbit-columns", "整理秋季观鸟记录");
+    await hand.reach("the name in the row", () => document.querySelector(".orbit-list-line[data-kind=row] .orbit-list-name"));
     await hand.until("its description", shows, ".orbit-dialog", "forty");
     await look("9-task-again", ".orbit-dialog");
+    await leave();
+    await press("Columns", ".orbit-page");
+    await hand.until("the subtask in its column", shows, ".orbit-columns", CHILD);
   });
   await step("the comments after the restart", { needs: ["comments", "close and open again"] }, async () => {
     await openThread();
@@ -289,9 +297,11 @@ try {
     await openThread();
     await thread(2, UNSENT);
   });
-  await step("the setting after the restart", { needs: ["a setting", "close and open again"] }, async () => {
+  await step("the settings after the restart", { needs: ["settings", "close and open again"] }, async () => {
     await setting();
     await hand.until("the choice", shows, ".setting-item", "opens Obsidian's own export");
+    await css();
+    assert.equal(await hand.run(() => { const field = document.querySelector<HTMLElement>(".orbit-layer textarea, .orbit-layer .cm-content")!; return field instanceof HTMLTextAreaElement ? field.value : field.innerText.trim(); }), CSS);
   });
   await step("a crash in the middle of a reply", { needs: ["the unsent reply after the restart"] }, async () => {
     await openThread();
