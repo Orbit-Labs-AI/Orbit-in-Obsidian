@@ -1,14 +1,19 @@
 import { batch, computed } from "@preact/signals";
-import { createElement, createRef } from "preact";
+import { Component, createElement, createRef } from "preact";
 import { component, state, type Child } from "../../component.ts";
 import { drag } from "../../drag.ts";
 import { hint, isCut } from "../../hint.ts";
 import { Icon } from "../../icon.ts";
-import { Heights, seen } from "../../rows.ts";
+import { composing } from "../../layers.ts";
+import type { Life } from "../../life.ts";
 import { px } from "../../place.ts";
+import { Heights, seen } from "../../rows.ts";
 import { s } from "../../schema.ts";
 import { flatten, landing, type Item, type Landing } from "../../tree.ts";
-import type { Words } from "../../words.ts";
+import { assertWords, inLanguage, type Language, type NonEmptyWords, type Words } from "../../words.ts";
+
+/** What a table column may draw: components, translated Words, or record data. */
+export type Cell = Child | Words | string | number;
 
 export type Column<T> = {
   readonly id: string;
@@ -16,7 +21,7 @@ export type Column<T> = {
   /** In pixels, until the member pulls it. */
   readonly width: number;
   readonly least?: number;
-  readonly draw: (row: T) => Child;
+  readonly draw: (row: T) => Cell;
 };
 export type Move = { readonly id: string; readonly parent: string | null; readonly before: string | null };
 export type TreeTableProps<T> = {
@@ -39,21 +44,61 @@ type Look = { readonly widths: Readonly<Record<string, number>>; readonly closed
 const isLook = (value: unknown): value is Look => typeof value === "object" && value !== null && "widths" in value && "closed" in value && Array.isArray(value.closed);
 
 type Parts = (part: string, states?: Record<string, string | boolean | null>) => { readonly class: string };
+const isWords = (value: unknown): value is Words => Array.isArray(value) && value.length === 2 && typeof value[0] === "string" && typeof value[1] === "string";
+const sameColumns = (a: readonly Column<Row>[], b: readonly Column<Row>[]) =>
+  a === b || (a.length === b.length && a.every((column, index) => column.id === b[index]!.id && column.draw === b[index]!.draw));
 
-/** One row. It is drawn again only when what it shows is another object. */
-function RowView({ item, index, away, stop, moving, columns, fold, at }: {
-  item: Item<Row>; index: number; away: number | null; stop: boolean; moving: boolean; columns: readonly Column<Row>[]; fold: (id: string) => void; at: Parts;
-}) {
-  const mark = item.open === null ? null : createElement(Icon, { name: "chevron-right" });
-  return createElement("div", {
-    ...at("row", { away: away !== null, moving }), role: "row", tabIndex: stop ? 0 : -1, "data-id": item.id, "data-index": index,
-    "aria-level": item.level + 1, "aria-posinset": item.position, "aria-setsize": item.of, "aria-rowindex": index + 2, "aria-expanded": item.open ?? undefined,
-    style: { "--orbit-level": item.level, top: away === null ? null : px(away) },
-  }, columns.map((column, place) => createElement("div", { ...at("cell", { first: place === 0 }), key: column.id, role: "gridcell" },
-    place > 0 ? column.draw(item.row) : [
-      createElement("span", { ...at("fold"), onClick: mark ? () => fold(item.id) : undefined }, mark),
-      createElement("span", at("words"), column.draw(item.row)),
-    ])));
+type CellProps = {
+  readonly id: string; readonly row: Row; readonly foldable: boolean; readonly columns: readonly Column<Row>[];
+  readonly language: Language; readonly fold: (id: string) => void; readonly at: Parts;
+};
+
+/** Row cells redraw only when row identity, foldability, columns, or language changes. */
+class RowCells extends Component<CellProps> {
+  override shouldComponentUpdate(next: CellProps) {
+    const prev = this.props;
+    return prev.row !== next.row || prev.id !== next.id || prev.foldable !== next.foldable
+      || prev.language !== next.language || !sameColumns(prev.columns, next.columns);
+  }
+
+  override render() {
+    const { id, row, foldable, columns, language, fold, at } = this.props;
+    const mark = foldable ? createElement(Icon, { name: "chevron-right" }) : null;
+    return columns.map((column, place) => {
+      const value = column.draw(row);
+      const shown = isWords(value) ? inLanguage(assertWords(value, `tree-table.cell.${column.id}`), language) : value;
+      return createElement("div", { ...at("cell", { first: place === 0 }), key: column.id, role: "gridcell" },
+        place > 0 ? shown : [
+          createElement("span", { ...at("fold", { can: foldable }), onClick: mark ? () => fold(id) : undefined }, mark),
+          createElement("span", at("words"), shown),
+        ]);
+    });
+  }
+}
+
+type RowProps = {
+  readonly item: Item<Row>; readonly index: number; readonly away: number | null; readonly stop: boolean; readonly moving: boolean;
+  readonly columns: readonly Column<Row>[]; readonly language: Language; readonly fold: (id: string) => void; readonly at: Parts;
+};
+
+/** One row. Reuses its DOM and cells when row identity, tree metadata, layout state, columns, and language are unchanged. */
+class RowView extends Component<RowProps> {
+  override shouldComponentUpdate(next: RowProps) {
+    const a = this.props, b = next, ia = a.item, ib = b.item;
+    return ia.row !== ib.row || ia.id !== ib.id || ia.level !== ib.level || ia.position !== ib.position
+      || ia.of !== ib.of || ia.open !== ib.open || a.index !== b.index || a.away !== b.away
+      || a.stop !== b.stop || a.moving !== b.moving || a.language !== b.language
+      || !sameColumns(a.columns, b.columns);
+  }
+
+  override render() {
+    const { item, index, away, stop, moving, columns, language, fold, at } = this.props;
+    return createElement("div", {
+      ...at("row", { away: away !== null, moving }), role: "row", tabIndex: stop ? 0 : -1, "data-id": item.id, "data-index": index,
+      "aria-level": item.level + 1, "aria-posinset": item.position, "aria-setsize": item.of, "aria-rowindex": index + 2, "aria-expanded": item.open ?? undefined,
+      style: { "--orbit-level": item.level, top: away === null ? null : px(away) },
+    }, createElement(RowCells, { id: item.id, row: item.row, foldable: item.open !== null, columns, language, fold, at }));
+  }
 }
 
 export const TreeTable = component({
@@ -89,11 +134,18 @@ export const TreeTable = component({
   const top = state(0), high = state(600), laid = state(0), current = state<string | null>(null), column = state(0);
   const line = state<Landing | null>(null), moving = state<string | null>(null);
 
-  const items = computed(() => {
+  const layout = computed(() => {
     const { rows, id, parent } = ui.props.value, list = flatten(rows, id, parent, closed.value);
-    heights.setKeys(list.map(item => item.id));
-    return list;
+    const byId = new Map<string, number>(), keys: string[] = [];
+    for (let index = 0; index < list.length; index += 1) {
+      const keyId = list[index]!.id;
+      byId.set(keyId, index);
+      keys.push(keyId);
+    }
+    heights.setKeys(keys);
+    return { list, byId };
   });
+  const items = computed(() => layout.value.list);
   /** Which rows are drawn, and how much space the others take above and below them. */
   const shown = computed(() => {
     items.value;
@@ -103,7 +155,7 @@ export const TreeTable = component({
   });
   const remember = () => host.keep.write(key, { widths: widths.peek(), closed: [...closed.peek()] } satisfies Look);
   const widthOf = (column: Column<Row>) => widths.value[column.id] ?? column.width;
-  const indexOf = (id: string | null) => items.peek().findIndex(item => item.id === id);
+  const indexOf = (id: string | null) => id === null ? -1 : (layout.peek().byId.get(id) ?? -1);
 
   const fold = (id: string, open?: boolean) => {
     const next = new Set(closed.peek()), is = !next.has(id);
@@ -197,7 +249,7 @@ export const TreeTable = component({
   const KEYS = new Set(["ArrowDown", "ArrowUp", "ArrowLeft", "ArrowRight", "Home", "End", "PageDown", "PageUp", "Enter"]);
   const onKeyDown = (event: KeyboardEvent) => {
     const target = event.target as HTMLElement;
-    if (!KEYS.has(event.key) || event.metaKey || event.ctrlKey || event.isComposing) return;
+    if (!KEYS.has(event.key) || event.metaKey || event.ctrlKey || composing(event)) return;
     if (target.dataset.column) { event.preventDefault(); return onName(event, Number(target.dataset.column)); }
     const index = indexOf(target.dataset.id ?? null), item = items.peek()[index];
     if (!item) return;
@@ -205,21 +257,23 @@ export const TreeTable = component({
     onRow(event, item, index);
   };
 
-  const dragRow = (down: PointerEvent) => {
+  const dragRow = (down: PointerEvent, gesture: Life) => {
     const row = (down.target as Element).closest<HTMLElement>("[data-id]"), item = items.peek()[indexOf(row?.dataset.id ?? null)], at = scroller.current!;
     if (!item || !ui.props.peek().onMove || (down.target as Element).closest("button, a, input, select, textarea")) return null;
-    let last = down, stop: (() => void) | null = null;
+    let last = down, active = true, stop: (() => void) | null = null;
     const look = () => {
       const list = items.peek(), box = body.current!.getBoundingClientRect(), y = last.clientY - box.top, over = heights.at(y);
       const index = over + (y > (heights.top(over) + heights.top(over + 1)) / 2 ? 1 : 0);
       line.value = landing(list, item.id, index, item.level + Math.round((last.clientX - down.clientX) / LEVEL_PX));
     };
     const roll = () => {
+      if (!active) return;
+      stop = null;
       const { top: from, bottom } = at.getBoundingClientRect(), speed = last.clientY < from + PULL_PX ? -8 : last.clientY > bottom - PULL_PX ? 8 : 0;
       if (speed) { at.scrollTop += speed; look(); }
-      stop = life.frame(roll);
+      if (active) stop = gesture.frame(roll);
     };
-    const end = () => { stop?.(); batch(() => { moving.value = null; line.value = null; }); };
+    const end = () => { active = false; stop?.(); stop = null; batch(() => { moving.value = null; line.value = null; }); };
     moving.value = item.id;
     roll();
     return {
@@ -272,19 +326,34 @@ export const TreeTable = component({
       onFocusOut: (event: Event) => { if ((event.target as Element).isConnected) focused = false; },
     },
     createElement("span", { ...ui.at("label"), id: ui.id("label"), hidden: true }, ui.say(label)),
-    createElement("div", { ...ui.at("head"), ref: head, role: "row", "aria-rowindex": 1 }, columns.map((own, index) =>
-      createElement("div", { ...ui.at("name"), key: own.id, role: "columnheader", tabIndex: index === column.value && !list.length ? 0 : -1, "data-column": index },
+    createElement("div", { ...ui.at("head"), ref: head, role: "row", "aria-rowindex": 1 }, columns.map((own, index) => {
+      assertWords(own.name, `tree-table.columns.${own.id}`);
+      return createElement("div", { ...ui.at("name"), key: own.id, role: "columnheader", tabIndex: index === column.value && !list.length ? 0 : -1, "data-column": index },
         createElement("span", ui.at("words"), ui.say(own.name)),
-        createElement("i", { ...ui.at("edge"), ref: dragName(own), onDblClick: () => fitColumn(index) })))),
+        createElement("i", { ...ui.at("edge"), ref: dragName(own), onDblClick: () => fitColumn(index) }));
+    })),
     createElement("div", { ...ui.at("body"), ref: body, role: "rowgroup", style: { paddingBlockStart: px(above), paddingBlockEnd: px(below) } },
       drawn.map(index => createElement(RowView, {
         key: list[index]!.id, item: list[index]!, index, away: index < from || index >= to ? heights.top(index) : null,
-        stop: index === here, moving: moving.value === list[index]!.id, columns, fold: press, at: ui.at,
+        stop: index === here, moving: moving.value === list[index]!.id, columns, language: host.language.value, fold: press, at: ui.at,
       })),
       line.value && createElement("i", { ...ui.at("line"), style: { top: px(heights.top(line.value.index)), insetInlineStart: px(line.value.level * LEVEL_PX + 28) } })),
     !list.length && createElement("p", ui.at("empty"), ui.say(empty)));
   };
 });
 
+type CheckedColumns<T, C extends readonly Column<T>[]> = {
+  readonly [I in keyof C]: C[I] extends Column<T> ? Omit<C[I], "name"> & { readonly name: NonEmptyWords<C[I]["name"]> } : C[I];
+};
+
 /** The table with the type of its rows, so that the columns know what they draw. */
-export const treeTable = <T>(props: TreeTableProps<T>): Child => createElement(TreeTable, props as unknown as TreeTableProps<Row>);
+export const treeTable = <
+  T,
+  const L extends Words = Words,
+  const E extends Words = Words,
+  const C extends readonly Column<T>[] = readonly Column<T>[],
+>(props: Omit<TreeTableProps<T>, "label" | "empty" | "columns"> & {
+  readonly label: L & NonEmptyWords<L>;
+  readonly empty: E & NonEmptyWords<E>;
+  readonly columns: C & CheckedColumns<T, C>;
+}): Child => createElement(TreeTable, props as unknown as TreeTableProps<Row>);

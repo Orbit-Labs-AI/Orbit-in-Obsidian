@@ -73,7 +73,7 @@ export const words: readonly Proof[] = [
   } },
   { name: "words and links can be hit: 24 px for a pointer, 44 px for a finger", async run({ screen }) {
     const small = (least: number) => screen.run((least: number) => {
-      for (const { declaration, examples } of orbit.stock) if (!["dialog", "tree-table", "text-field", "icon-button"].includes(declaration.id)) orbit.stand(declaration.id, (ground, life) => examples.map(example => example.draw(ground, life)), "width:340px;padding:10px");
+      for (const { declaration, examples } of orbit.stock) if (!["dialog", "tree-table", "text-field"].includes(declaration.id)) orbit.stand(declaration.id, (ground, life) => examples.map(example => example.draw(ground, life)), "width:340px;padding:10px");
       const found = [...document.querySelectorAll<HTMLElement>(".bench :is(button, [role=button], [role=link])")].filter(element => getComputedStyle(element).visibility === "visible" && ![...element.getClientRects()].every(rect => rect.height >= least - 0.6 && rect.width >= 24)).map(element => `${element.className} ${element.textContent} ${[...element.getClientRects()].map(rect => `${Math.round(rect.width)}x${Math.round(rect.height)}`)}`);
       orbit.clear();
       return [...new Set(found)];

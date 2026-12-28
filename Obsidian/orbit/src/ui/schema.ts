@@ -1,5 +1,5 @@
 import type { Signal } from "@preact/signals";
-import type { ComponentChildren } from "preact";
+import type { Child } from "./component.ts";
 import type { Words } from "./words.ts";
 
 declare const held: unique symbol;
@@ -31,7 +31,7 @@ export const s = {
   icon: () => as<string>({ type: "string", pattern: "^[a-z0-9-]+$", "x-orbit": "icon" }),
   act: <A extends readonly unknown[] = []>() => as<(...args: A) => unknown>({ "x-orbit": "act" }),
   bound: <T>(of: Schema<T>) => as<Signal<T>>({ "x-orbit": "bound", of }),
-  slot: () => as<ComponentChildren>({ "x-orbit": "slot" }),
+  slot: () => as<Child>({ "x-orbit": "slot" }),
   own: <T>() => as<T>({ "x-orbit": "own" }),
   optional: <T>(schema: Schema<T>) => ({ ...schema, "x-optional": true }) as unknown as Optional<T>,
   preset: <T>(schema: Schema<T>, value: T) => ({ ...schema, default: value }) as unknown as Preset<T>,

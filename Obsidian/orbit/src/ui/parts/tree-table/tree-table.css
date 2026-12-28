@@ -81,7 +81,7 @@
     block-size: var(--orbit-target);
   }
 
-  button.orbit-tree-table-fold {
+  .orbit-tree-table-fold[data-can] {
     cursor: pointer;
   }
 

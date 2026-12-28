@@ -5,11 +5,32 @@ import type { Screen } from "../kit/screen.ts";
 
 declare const orbit: Bench;
 const there = (selector: string) => document.querySelector(selector) !== null;
-const view = () => { orbit.stand("inside", (ground, life) => orbit.createElement(orbit.IconButton, { icon: "pencil", label: ["编辑", "Edit"], words: "shown", onPress: () => { orbit.taskDialog(ground, life, "task:inside", async () => {}); } }), "position:fixed;left:300px;top:200px"); };
-const openDialog = async (screen: Screen) => { await screen.run(view); await screen.click(await screen.at("#inside .orbit-icon-button")); await screen.rest(80); };
+const view = () => { orbit.stand("inside", (ground, life) => orbit.createElement(orbit.UnfoldingAction, { icon: "pencil", label: ["编辑", "Edit"], words: "shown", onPress: () => { orbit.taskDialog(ground, life, "task:inside", async () => {}); } }), "position:fixed;left:300px;top:200px"); };
+const openDialog = async (screen: Screen) => { await screen.run(view); await screen.click(await screen.at("#inside .orbit-unfolding-action")); await screen.rest(80); };
 
 /** What only the real program can show. */
 export const inside: readonly Proof[] = [
+  { name: "when saving on the device throws, the dialog keeps the last edit recoverable", async run({ screen }) {
+    await openDialog(screen);
+    const failed = await screen.run(() => {
+      const { app } = window.orbitProof, save = app.saveLocalStorage;
+      const input = document.querySelector<HTMLInputElement>(".orbit-dialog input")!;
+      input.value = "Unsaved title";
+      input.dispatchEvent(new Event("input", { bubbles: true }));
+      app.saveLocalStorage = (key, value) => {
+        if (key.endsWith("draft:task:inside")) throw new DOMException("Storage full", "QuotaExceededError");
+        save.call(app, key, value);
+      };
+      try {
+        document.querySelector<HTMLButtonElement>(".orbit-dialog-head > button")!.click();
+        return orbit.errors.splice(0);
+      } finally { app.saveLocalStorage = save; }
+    });
+    assert.deepEqual(failed, ["Storage full"]);
+    if (!await screen.run(there, ".orbit-dialog")) await screen.click(await screen.at("#inside .orbit-unfolding-action"));
+    await screen.rest(80);
+    assert.equal(await screen.run(() => document.querySelector<HTMLInputElement>(".orbit-dialog input")!.value), "Unsaved title");
+  } },
   { name: "when the storage of the device is really full, the member hears it while he types, the words stay, and they are kept once there is room", async run({ screen }) {
     await openDialog(screen);
     await screen.run(() => {
@@ -71,10 +92,10 @@ export const inside: readonly Proof[] = [
     await screen.run(() => {
       const { app, obsidian } = window.orbitProof, own = new obsidian.Modal(app);
       own.open();
-      orbit.stand("in-modal", (ground, life) => orbit.createElement(orbit.IconButton, { icon: "link", label: ["选项", "Options"], words: "shown", onPress: () => { orbit.openLayer(ground, life, { kind: "popover", anchor: document.querySelector("#in-modal .orbit-icon-button")!, draw: () => orbit.createElement("p", { class: "options" }, "options") }); } }));
+      orbit.stand("in-modal", (ground, life) => orbit.createElement(orbit.UnfoldingAction, { icon: "link", label: ["选项", "Options"], words: "shown", onPress: () => { orbit.openLayer(ground, life, { kind: "popover", anchor: document.querySelector("#in-modal .orbit-unfolding-action")!, draw: () => orbit.createElement("p", { class: "options" }, "options") }); } }));
       own.contentEl.append(document.querySelector("#in-modal")!);
     });
-    await screen.click(await screen.at("#in-modal .orbit-icon-button"));
+    await screen.click(await screen.at("#in-modal .orbit-unfolding-action"));
     await screen.rest(60);
     assert.equal(await screen.run(() => { const at = document.querySelector(".options")!.getBoundingClientRect(); return document.elementFromPoint(at.left + 5, at.top + 5)?.closest(".options") !== null; }), true);
     await screen.click(await screen.run(() => { const at = document.querySelector(".modal")!.getBoundingClientRect(); return { x: at.right - 20, y: at.bottom - 12 }; }));
@@ -147,12 +168,43 @@ export const inside: readonly Proof[] = [
     assert.ok(after.rows > before.rows + 5 && after.bottom <= 0, JSON.stringify([before, after]));
     await screen.run(() => { orbit.clear(); (window as unknown as { leaf: { detach(): void } }).leaf.detach(); });
   } },
+  { name: "moving a real leaf to a popout carries its open menu along and cancels an active row drag without stranding anything", async run({ screen, popout }) {
+    await screen.run(async () => {
+      const leaf = window.orbitProof.app.workspace.getLeaf("tab");
+      await leaf.setViewState({ type: "orbit-ui-proof", active: true });
+      Object.assign(window, { leaf });
+      orbit.table("real-drag", 24, "height:300px;width:600px");
+      orbit.stand("real-menu", (ground, life) => orbit.createElement("button", {
+        id: "leaf-menu-btn",
+        onClick: (event: Event) => { orbit.openLayer(ground, life, { kind: "menu", anchor: event.currentTarget as Element, draw: () => "choices", beside: true }); },
+      }, "menu"));
+      leaf.view.containerEl.querySelector(".view-content")!.append(document.querySelector("#real-menu")!, document.querySelector("#real-drag")!);
+      document.querySelector(".orbit-proof-stage")!.remove();
+    });
+    await screen.rest(80);
+    const rowAt = await screen.at('#real-drag [data-id="t2"] .orbit-tree-table-words');
+    await screen.drag(rowAt, { x: rowAt.x, y: rowAt.y - 20 }, { drop: false });
+    await screen.run(() => { document.querySelector<HTMLElement>("#leaf-menu-btn")!.click(); });
+    await screen.rest(40);
+    assert.deepEqual(await screen.run(() => [document.querySelectorAll(".orbit-layer[data-kind=menu]").length, document.querySelectorAll("[data-moving]").length]), [1, 1]);
+    const other = await popout(() => { window.orbitProof.app.workspace.moveLeafToPopout((window as unknown as { leaf: import("obsidian").WorkspaceLeaf }).leaf, { size: { width: 760, height: 800 } }); });
+    await other.rest(200);
+    assert.deepEqual([
+      await screen.run(() => [document.querySelectorAll(".orbit-layer[data-kind=menu]").length, document.querySelectorAll("[data-moving], .orbit-tree-table-line").length]),
+      await other.run(() => [document.querySelectorAll(".orbit-layer[data-kind=menu]").length, document.querySelectorAll("[data-moving], .orbit-tree-table-line").length]),
+    ], [[0, 0], [1, 0]]);
+    await screen.mouse("mouseReleased", { x: rowAt.x, y: rowAt.y - 20 });
+    await other.key("Escape");
+    await other.rest(60);
+    assert.equal(await other.run(() => document.querySelectorAll(".orbit-layer[data-kind=menu]").length), 0);
+    await screen.run(() => { orbit.clear(); (window as unknown as { leaf: { detach(): void } }).leaf.detach(); });
+  } },
   { name: "a layer for a window that is not in front gets its keys when that window comes forward", async run({ screen, popout }) {
     const other = await popout();
     await screen.send("Page.bringToFront");
     await screen.run(() => { window.focus(); });
     await screen.rest(150);
-    await screen.run(() => { const view = (window as unknown as { other: Window }).other.document; orbit.stand("behind", (ground, life) => orbit.createElement(orbit.IconButton, { icon: "link", label: ["链接", "Link"], onPress: () => { orbit.taskDialog(ground, life, "task:behind", async () => {}); } }), "padding:20px", view); view.querySelector<HTMLElement>("#behind .orbit-icon-button")!.click(); });
+    await screen.run(() => { const view = (window as unknown as { other: Window }).other.document; orbit.stand("behind", (ground, life) => orbit.createElement(orbit.UnfoldingAction, { icon: "link", label: ["链接", "Link"], onPress: () => { orbit.taskDialog(ground, life, "task:behind", async () => {}); } }), "padding:20px", view); view.querySelector<HTMLElement>("#behind .orbit-unfolding-action")!.click(); });
     await other.send("Page.bringToFront");
     await screen.run(() => { (window as unknown as { other: Window }).other.focus(); });
     await other.rest(200);

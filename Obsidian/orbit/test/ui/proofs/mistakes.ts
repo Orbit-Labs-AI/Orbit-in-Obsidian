@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { composes, moves, remains, strays, unfolds } from "../checks.ts";
+import { approaches, composes, moves, remains, strays } from "../checks.ts";
 import type { Bench } from "../gallery/bench.ts";
 import type { Proof } from "../kit/prove.ts";
 import type { Screen } from "../kit/screen.ts";
@@ -11,13 +11,14 @@ const stand = (screen: Screen, name: keyof Bench["broken"]) => screen.run((name:
 export const mistakes: readonly Proof[] = [
   { name: "finds a neighbour that jumps", async run({ screen }) {
     await stand(screen, "jumping");
-    assert.match((await unfolds(screen, "#bad", ".jumping", ".jumping-words")).join(), /control 1 moved/);
+    assert.match((await approaches(screen, "#bad"))[0]!.moved.join(), /B: /);
   } },
-  { name: "finds words that lie over a neighbour and act for it", async run({ screen }) {
+  { name: "finds words that lie over a neighbour, whoever gets the press on them", async run({ screen }) {
     await stand(screen, "covering");
-    const found = (await unfolds(screen, "#bad", ".covering", ".covering-words")).join();
-    assert.match(found, /cover neighbour/);
-    assert.match(found, /reaches neighbour/);
+    assert.deepEqual((await approaches(screen, "#bad"))[0]!.covered, ["B"]);
+    await screen.run(() => { orbit.clear(); });
+    await stand(screen, "seeThrough");
+    assert.equal((await approaches(screen, "#bad"))[0]!.on, "nothing", "words that belong to another button cannot be told from none");
   } },
   { name: "finds what closes on the Escape of an input method", async run({ screen }) {
     await stand(screen, "hasty");

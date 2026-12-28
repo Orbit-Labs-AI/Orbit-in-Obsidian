@@ -43,7 +43,7 @@ async function canRead(fs, file) {
 
 class CommitIndex {
   constructor({ fs, git, root, file, source, maxBytes = Infinity }) {
-    Object.assign(this, { fs, git, root, file, source, maxBytes, env: { GIT_INDEX_FILE: file }, base: "", taken: new Set(), changes: new Map(), left: new Map() });
+    Object.assign(this, { fs, git, root, file, source, maxBytes, env: { GIT_INDEX_FILE: file }, base: "", refresh: new Map(), taken: new Set(), changes: new Map(), left: new Map() });
   }
 
   begin({ parent, staged = new Set(), deleted = new Set(), leaving = new Set() }) { Object.assign(this, { parent, staged, deleted, leaving }); }
@@ -63,6 +63,8 @@ class CommitIndex {
       const renamed = fresh.filter(p => this.leaving.has(p)), others = fresh.filter(p => !this.leaving.has(p));
       try {
         if (renamed.length) await this.update(["--force-remove", "--stdin"], pathLines(renamed));
+        const reset = others.filter(p => this.refresh.has(p)).map(p => [p, this.refresh.get(p)]);
+        if (reset.length) await this.update(["--index-info"], entryLines(reset, this.base.length));
         if (others.length) await this.read(others);
         for (const p of fresh) this.taken.add(p);
       } finally {

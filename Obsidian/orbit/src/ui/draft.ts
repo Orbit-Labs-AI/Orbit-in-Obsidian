@@ -51,7 +51,7 @@ class Field<T extends Plain> extends Signal<T> {
     this.#shown = computed(() => { const edit = this.edit.value; return edit ? edit.value : this.stored.value; });
     this.overtaken = computed(() => {
       const edit = this.edit.value, stored = this.stored.value;
-      return edit !== null && !isIn([edit.value, edit.since], stored);
+      return edit !== null && !isIn([edit.value, edit.since, ...edit.sent], stored);
     });
     this.#touched = touched;
   }
@@ -103,7 +103,7 @@ class Field<T extends Plain> extends Signal<T> {
     if (!out || !edit) return;
     const own = same(edit.value, out.value);
     if (!taken) {
-      this.#sent = this.#sent.filter(sent => !same(sent, out.value));
+      if (same(this.#sent.at(-1), out.value)) this.#sent = this.#sent.slice(0, -1);
       if (own) this.edit.value = { ...edit, sent: this.#sent }; else this.#hold(edit.value, edit.since);
       return;
     }
