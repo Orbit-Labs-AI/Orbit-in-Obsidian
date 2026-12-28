@@ -61,7 +61,7 @@ const output = one(["taken", "nothing-new", "deleted-here", "already-deleted", "
 export type OldWriter<C extends AnyCollection> = ReturnType<typeof oldWriter<C>>;
 
 export function oldWriter<C extends AnyCollection>(of: C, feature: Feature) {
-  const name = { en: "Carry over an old record", zh: "接管一条旧版记录" };
+  const name = of.name ?? { en: of.id, zh: of.id };
   const id = of.id.replace(".", ".import-");
   const spec = {
     feature, name, does: "write", imports: true, agent: "never", input, output, writes: [writes(of, {})],
@@ -70,8 +70,8 @@ export function oldWriter<C extends AnyCollection>(of: C, feature: Feature) {
   } as const;
   return {
     of,
-    team: operation({ ...spec, id, when: { workspace: "team", role: "maintainer" } }),
-    solo: operation({ ...spec, id: id + "-solo", when: { workspace: "solo" } }),
+    team: operation({ ...spec, id, name: { en: "Import from an older store: " + name.en, zh: "从旧版存储接管：" + name.zh }, when: { workspace: "team", role: "maintainer" } }),
+    solo: operation({ ...spec, id: id + "-solo", name: { en: "Import into this personal vault: " + name.en, zh: "接管到此个人仓库：" + name.zh }, when: { workspace: "solo" } }),
     take(tx: Tx, item: Of<typeof input>): Of<typeof output> {
       const key: KeyOf<C> = Object.values(of.key)[0]!.check(item.key, "key");
       const record = item.record as OldRecord<C>, sums = tx.oldSums(of, key, record.from);

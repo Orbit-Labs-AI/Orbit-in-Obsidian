@@ -1,4 +1,4 @@
-import type { OldKind, OldRemark, OldSource, RecordHost } from "../../../contracts/old-records.ts";
+import type { OldFile, OldKind, OldRemark, OldSource, RecordHost } from "../../../contracts/old-records.ts";
 import { canonical, plain } from "../../../shared/old.ts";
 
 const team = /^(?:collaboration|agent\/collaboration)\//i, personal = /^Orbit\/(?:data\/|projects\.json$|任务\.md$)/;
@@ -27,7 +27,7 @@ function *events(path: string, text: string, pack: boolean, note: Note) {
 }
 
 export async function sources(host: RecordHost, edition: OldSource["edition"], kinds: readonly OldKind[], note: Note, pause: OldSource["pause"]) {
-  const paths = new Set<string>(), files: Entry[] = [], seen = new Map<string, string>();
+  const paths = new Set<string>(), files: Entry[] = [], seen = new Map<string, { entry: OldFile; words: string }>();
   for await (const path of host.paths()) {
     await pause();
     if (!/(^|\/)\./.test(path) && !path.startsWith("/") && !path.includes("\\") && !path.endsWith(".tmp")) paths.add(path);
@@ -62,15 +62,19 @@ export async function sources(host: RecordHost, edition: OldSource["edition"], k
     for (const { id, words, entry } of events(path, text, !!packed[1], note)) {
       await pause();
       const had = seen.get(id);
-      if (had === words) continue;
-      if (had !== undefined) note({ is: "version", says: conflict, id, path, words: entry.text });
-      else { seen.set(id, words); await add(entry, true); }
+      if (!had || words < had.words || words === had.words && path < had.entry.path) seen.set(id, { entry, words });
+      if (had && words !== had.words) {
+        const other = words < had.words ? had.entry : entry;
+        note({ is: "version", says: conflict, id, path: other.path, words: other.text });
+      }
     }
   }
-  const resolved = new Map<string, ReturnType<OldSource["file"]>>();
+  for (const { entry } of seen.values()) { await pause(); await add(entry, true); }
+  seen.clear();
+  const resolved = new Map<string, ReturnType<OldSource["file"]>>(), privatePaths = new Set<string>();
   let project: OldSource["project"] = () => null;
   const source = (kind?: OldKind): OldSource => ({
-    edition, roster: host.roster, pause, isHere: path => paths.has(path), private: path => host.private(path),
+    edition, roster: host.roster, pause, isHere: path => paths.has(path), private: path => privatePaths.has(path) || host.private(path),
     project: text => project(text), person: login => host.person(login),
     file(path, at) {
       const key = JSON.stringify([path, at]);
@@ -78,7 +82,10 @@ export async function sources(host: RecordHost, edition: OldSource["edition"], k
         let id = host.file(path, at);
         if (!id) {
           const moved = host.moved(path, at);
-          if (moved) id = host.file(moved, at);
+          if (moved) {
+            if (host.private(moved)) privatePaths.add(path);
+            id = host.file(moved, at);
+          }
         }
         resolved.set(key, id);
       }

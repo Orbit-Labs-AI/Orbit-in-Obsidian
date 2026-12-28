@@ -37,7 +37,7 @@ export function recordMigrator(host: RecordHost, caller: Caller, kinds: readonly
       if (store === "personal" && !await host.settled()) { warnings.add("sync-pending"); continue; }
       const source = await sources(host, store, kinds, note, pause);
       for (const kind of kinds) {
-        const { writer } = kind, row = count(writer.of.id), operation = host.workspace === "team" ? writer.team : writer.solo;
+        const input = source(kind), { writer } = kind, row = count(writer.of.id), operation = host.workspace === "team" ? writer.team : writer.solo;
         counts.push(row);
         const take = async (item: Reading<AnyCollection>) => {
           if ("remark" in item) {
@@ -48,7 +48,7 @@ export function recordMigrator(host: RecordHost, caller: Caller, kinds: readonly
             return;
           }
           const { key, record, deletedAt } = item;
-          if (item.private || host.private(record.place)) {
+          if (item.private || input.private(record.place)) {
             row.seen++;
             row.waiting++;
             warnings.add("private");
@@ -62,7 +62,7 @@ export function recordMigrator(host: RecordHost, caller: Caller, kinds: readonly
             });
             if (fields.length) {
               later.set(key, item.later);
-              for (const field of fields) pending.add(row.kind + "." + field);
+              for (const field of fields) pending.add(row.kind.split(".")[0] + "." + field);
             }
           }
           const write = async (old: OldRecord<AnyCollection>) => (await caller.call(operation, { key, record: old, sum: sourceSum(old) }, { dry: dryRun })).out;
@@ -97,7 +97,7 @@ export function recordMigrator(host: RecordHost, caller: Caller, kinds: readonly
           batch.clear();
           for (const result of results) if (result.status === "rejected") throw result.reason;
         };
-        for await (const item of kind.read(source(kind))) {
+        for await (const item of kind.read(input)) {
           await pause();
           if ("remark" in item) { await take(item); continue; }
           if (batch.has(item.key)) await flush();

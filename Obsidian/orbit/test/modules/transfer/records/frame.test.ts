@@ -186,3 +186,31 @@ test("10,000 records yield to a person's edit while the import is still running"
   t.diagnostic(`${size} real writes in ${Math.round(end - start)} ms, ${turns} yields, edit after ${edited}; sampled heap rise ${Math.round((peak - before.heapUsed) / 1048576)} MiB, process max RSS ${Math.round(process.resourceUsage().maxRSS / 1024)} MiB`);
   await device.close();
 });
+
+test("a pack beside the same loose events chooses the same origin in either enumeration order", { tags: ["transfer.import-records"] }, async () => {
+  const { run, host, files, device } = await setup("accident-pack-beside-events");
+  await run();
+  host.paths = () => [...files.keys()].reverse();
+  assert.deepEqual((await run()).added, []);
+  await device.close();
+});
+
+test("project preparation sees unclaimed files without claiming their records", { tags: ["transfer.import-records"] }, async () => {
+  let prepared = 0;
+  const { run, reports, device } = await setup("accident-pack-beside-events", {
+    ...roots,
+    async projects(source) {
+      for await (const file of source.files()) if (file.event === "decision") prepared++;
+      assert.ok(prepared > 0);
+      return text => text === "Spring" ? "project:spring" : null;
+    },
+    async *read(source) {
+      assert.equal(source.project("Spring"), "project:spring");
+      for await (const file of source.files()) assert.equal(file.event, "comment");
+      yield* roots.read(source);
+    },
+  });
+  await run();
+  assert.ok(reports[0]!.remarks.some(row => row.is === "unknown" && row.field === "decision"));
+  await device.close();
+});
