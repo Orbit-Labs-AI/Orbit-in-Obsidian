@@ -1,4 +1,4 @@
-import { indexTasks } from "../input.ts";
+import { indexTasks } from "../../../shared/graph/input.ts";
 
 export type Size = { width: number; height: number };
 export type Point = { x: number; y: number };
