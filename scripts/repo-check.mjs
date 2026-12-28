@@ -8,20 +8,21 @@ const credentialFile = /(?:^|\/)(?:\.env(?:\..+)?|\.npmrc|\.netrc|\.pypirc|crede
 const generated = /(?:^|\/)(?:node_modules|dist|coverage|test-results|playwright-report|\.cache|\.obsidian|\.pi|\.idea|\.DS_Store)(?:\/|$)|\.(?:log|tmp|tsbuildinfo|map|zip|tgz)$/i;
 const credential = /\b(?:gh[pousr]_[a-zA-Z0-9]{30,}|github_pat_[\w]{50,}|AKIA[A-Z0-9]{16}|AIza[\w-]{35}|glpat-[\w-]{20,}|npm_[a-zA-Z0-9]{36}|hf_[a-zA-Z0-9]{30,}|xox[abprs]-[\w-]{20,}|sk-(?:proj-)?[\w-]{32,})(?![\w-])/;
 const privateKey = /-----BEGIN (?:[A-Z0-9]+ )*PRIVATE KEY(?: BLOCK)?-----/;
-const passwordUrl = /https?:\/\/[^\s/:]+:(?!(?:pass(?:word)?|secret|token)@|\$\{)[^\s/@]+@/;
+const passwordUrl = /https?:\/\/[^\s/:]+:(?!(?:pass(?:word)?|secret|token)@|\$|\d+["'`),;\]}])[^\s/@"`<>]+@(?!(?:[\w-]+\.)*(?:invalid|test|localhost|example(?:\.(?:com|net|org))?)(?![\w-]|\.\w))/;
 const sensitive = value => credential.test(value) || privateKey.test(value) || passwordUrl.test(value);
 const git = (...args) => execFileSync("git", args, { encoding: "utf8", maxBuffer: 32 * 1024 * 1024, timeout: 30000 });
 const isMerge = () => existsSync(resolve(git("rev-parse", "--git-path", "MERGE_HEAD").trim()));
 
 export function checkTitle(title) {
   if (title.length > 120 || title !== title.trim() || !subject.test(title)) {
-    throw new Error("Expected an English type(scope): summary, up to 120 characters");
+    throw new Error("Expected type(scope): summary in plain ASCII, up to 120 characters, scope in lower case, type one of feat, fix, perf, refactor, docs, test, chore, build, ci, style, revert");
   }
 }
 
 export function checkMessage(message, merge) {
   if (sensitive(message)) throw new Error("Possible credential in commit message");
-  if (!merge) checkTitle(message.split(/\r?\n/)[0].replace(/^(?:Revert|Reapply) "(.+)"$/, "$1"));
+  const title = message.split(/\r?\n/)[0];
+  if (!merge && !/^Revert "Merge /.test(title)) checkTitle(title.replace(/^(?:(?:Revert|Reapply) ")+(.+?)"+$/, "$1"));
 }
 
 export function checkFile(name, added, contents) {
@@ -74,7 +75,7 @@ export function checkTracked() {
   scan(entries.map(entry => ({ oid: entry.split(" ", 2)[1], name: entry.slice(entry.indexOf("\t") + 1), added: false })));
 }
 
-function checkTree(...range) {
+function checkTree(range, ...options) {
   const raw = git("diff", "--raw", "--no-abbrev", "--no-renames", "--diff-filter=AMT", "-z", ...range, "--").split("\0");
   const changes = [];
   for (let i = 0; i < raw.length - 1; i += 2) {
@@ -83,7 +84,7 @@ function checkTree(...range) {
     changes.push({ name: raw[i + 1], added: status === "A", oid });
   }
   scan(changes);
-  const spaces = spawnSync("git", ["diff", "--check", ...range, "--"], { encoding: "utf8", timeout: 30000 });
+  const spaces = spawnSync("git", [...options, "diff", "--check", ...range, "--"], { encoding: "utf8", maxBuffer: 32 * 1024 * 1024, timeout: 30000 });
   if (spaces.error) throw spaces.error;
   if (spaces.status !== 0) {
     const locations = spaces.stdout.split("\n").filter(line => !line.startsWith("+")).join("\n").trim();
@@ -123,7 +124,7 @@ function install() {
 function checkStaged() {
   const branch = git("branch", "--show-current").trim();
   if (permanent.has(branch) && !isMerge()) throw new Error(`Start a topic branch instead of committing on ${branch}`);
-  checkTree("--cached");
+  checkTree(["--cached"]);
 }
 
 function revision(ref) {
@@ -133,14 +134,14 @@ function revision(ref) {
 export function checkRange(from, to) {
   const base = revision(from);
   const head = revision(to);
-  git("merge-base", "--is-ancestor", base, head);
+  if (spawnSync("git", ["merge-base", "--is-ancestor", base, head], { timeout: 30000 }).status !== 0) throw new Error("BASE has to be an ancestor of HEAD");
   const commits = git("rev-list", "--parents", base + ".." + head).trim();
   for (const record of commits.split("\n").filter(Boolean)) {
     const [commit, parent, other] = record.split(" ");
     if (!parent) throw new Error("Unrelated root commit");
     try {
       checkMessage(git("show", "-s", "--format=%B", commit), Boolean(other));
-      checkTree(parent, commit);
+      checkTree([parent, commit], "--attr-source=" + head);
     } catch (error) {
       throw new Error(`${commit.slice(0, 12)}: ${error.message}`);
     }
