@@ -246,9 +246,9 @@ export class Table {
       const found = this.deleted(id); if (found) yield found;
     }
   }
-  *all(): Iterable<Rec<any>> {
+  *all(scope?: "shared"): Iterable<Rec<any>> {
     for (const id of this.#ids()) {
-      const found = this.get(id); if (found) yield found;
+      const found = this.get(id); if (found && !(scope && found.$.private)) yield found;
     }
   }
   rivals(id: string): Rival[] {

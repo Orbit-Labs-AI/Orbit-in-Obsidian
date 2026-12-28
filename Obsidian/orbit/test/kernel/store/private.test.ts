@@ -9,7 +9,7 @@ import { Disk, hash, random, Time } from "./disk.ts";
 const name = { en: "Note", zh: "笔记" }, feature = "note.write";
 const notes = collection({ id: "note.notes", key: { id: key("note") }, fields: { title: text(200), parent: maybe(key("note")) }, shownAs: "title", feature });
 const write = operation({ id: "note.write", name, what: name, feature, does: "write", agent: "may", says: input => input.title,
-  input: shape({ title: text(200), secret: flag(), parent: maybe(key("note")), both: maybe(flag()) }),
+  input: shape({ title: text(200), secret: flag(), parent: maybe(key("note")), both: maybe(flag()), moved: maybe(flag()) }),
   output: key("note"), writes: [writes(notes, { create: true })] });
 const rename = operation({ id: "note.rename", name, what: name, feature, does: "write", agent: "may", says: input => input.title,
   input: shape({ id: key("note"), title: text(200) }), writes: [writes(notes, { fields: ["title"] })] });
@@ -18,8 +18,14 @@ const resolve = operation({ id: "note.resolve", name, what: name, feature, does:
   input: shape({ thread: key("note") }), writes: [writes(notes, { fields: ["title"] })] });
 const send = operation({ id: "note.send", name, what: name, feature, does: "reach", agent: "may", says: () => "Send",
   input: shape({ title: text(200) }) });
+const retire = operation({ id: "note.retire", name, what: name, feature, does: "write", agent: "may", says: () => "End this copy",
+  input: shape({ id: key("note") }), writes: [writes(notes, { delete: true })] });
+const move = operation({ id: "note.move", name, what: name, feature, does: "reach", agent: "never", says: input => input.title,
+  input: shape({ from: key("note"), title: text(200), secret: flag() }), output: key("note") });
+const copy = operation({ id: "note.copy", name, what: name, feature, does: "write", agent: "may", says: () => "Copy title",
+  input: shape({ id: key("note") }), writes: [writes(notes, { create: true })] });
 const created = event({ id: "note.created", name, feature, of: notes, is: "created" });
-const of = contract({ id: "note", name, collections: [notes], operations: { write, rename, titles, resolve, send }, follows: { added: { event: created, runs: "everywhere", feature, past: true } } });
+const of = contract({ id: "note", name, collections: [notes], operations: { write, rename, titles, resolve, send, retire, move, copy }, follows: { added: { event: created, runs: "everywhere", feature, past: true } } });
 
 let seed = 10;
 async function start(more: Partial<Host> = {}, team = false, person = "ann") {
@@ -27,12 +33,24 @@ async function start(more: Partial<Host> = {}, team = false, person = "ann") {
   const policy = { shared: true, sent: 0, refused: "", followed: false };
   const module: Module = { of, load: async () => ({ default: implement(of, () => ({
     operations: {
-      write(tx, { title, secret, parent, both }) {
+      write(tx, { title, secret, parent, both, moved }) {
         if (both) tx.create(notes, { title }, { private: !secret });
-        tx.say(title);
+        tx.say(moved ? "Moved here" : title);
         return tx.create(notes, { title, ...(parent && { parent }) }, { private: secret });
       },
       rename: (tx, { id, title }) => tx.change(notes, id, { title }),
+      copy: {
+        async look({ id }, eye) { return eye.get(notes, id)!.title; },
+        do(tx, _, title) { tx.create(notes, { title }); },
+      },
+      retire(tx, { id }) { tx.say("Moved away"); tx.delete(notes, id); },
+      move: { async run({ from, title, secret }, turn) {
+        const source = turn.get(notes, from);
+        if (!source || source.$.private === secret) throw new Refusal("changed", "Choose the other log");
+        const { out } = await turn.call(write, { title, secret, moved: true }, { key: "move:new:" + from });
+        await turn.call(retire, { id: from }, { expect: source.$.revision, key: "move:end:" + from });
+        return out;
+      } },
       resolve: {
         async look({ thread }, eye) {
           if (!policy.shared && eye.get(notes, thread)) throw new Refusal("private", "Page became private");
@@ -74,6 +92,7 @@ test("a private comment has its own replay, receipt, history and writer; no comm
   assert.deepEqual((await list()).split(",").sort(), [common.title + ":false", secret.title + ":true"]);
   assert.equal(me.get(notes, made.out)?.$.private, true);
   assert.equal(me.nameOf(made.out), secret.title);
+  assert.deepEqual([...me.all(notes, "shared")].map(note => note.title), [common.title]);
   assert.deepEqual(paths, [common.title]);
   assert.equal(notices.length, 1);
   for (const text of [contents(disk, "log/"), JSON.stringify(notices), JSON.stringify(await orbit.health())]) {
@@ -85,6 +104,9 @@ test("a private comment has its own replay, receipt, history and writer; no comm
   const saved = await again.me.call(write, secret, { key: "private request" });
   assert.equal(saved.again, true);
   assert.equal(saved.act, made.act);
+  const prior = await again.me.asOf(notes, made.out, made.act!);
+  assert.equal(prior?.$.private, true);
+  assert.equal(prior?.title, secret.title);
   const edit = await again.me.call(rename, { id: made.out, title: "New diagnosis" });
   await again.me.call(undo, { act: edit.act! });
   assert.equal(again.me.get(notes, made.out)?.title, secret.title);
@@ -112,6 +134,35 @@ test("a reply can name a teammate's task privately; no public parent, reply, or 
   assert.equal(await colleague.list(), common.title + ":false");
   assert.equal(colleague.me.fate(notes, mine.out), "unknown");
   await colleague.orbit.close();
+});
+
+test("a page moves in one command with two separate acts; a cut between them never loses the original or duplicates the destination", async () => {
+  const { me, disk, orbit } = await start();
+  const source = await me.call(write, secret);
+  const publish = () => me.call(move, { from: source.out, ...common }, { press: orbit.press() });
+  disk.hook = (kind, path) => { if (kind === "write" && path.startsWith("private/")) throw new Error("disk full"); };
+  await assert.rejects(Promise.resolve(publish()), { code: "failed" });
+  assert.equal(me.get(notes, source.out)?.title, secret.title);
+  delete disk.hook;
+  const shared = await publish();
+  assert.equal(me.fate(notes, source.out), "deleted");
+  assert.equal(me.get(notes, shared.out)?.$.private, false);
+  const back = await me.call(move, { from: shared.out, ...secret }, { press: orbit.press() });
+  assert.notEqual(back.out, source.out);
+  assert.equal(me.fate(notes, shared.out), "deleted");
+  assert.equal(me.get(notes, back.out)?.$.private, true);
+  assert.deepEqual((await orbit.store.history(notes, shared.out)).map(a => a.words), ["Moved here", "Moved away"]);
+  const publicLog = contents(disk, "log/");
+  assert.ok(![source.out, source.act!, back.out, secret.title].some(word => publicLog.includes(word)));
+  await orbit.close();
+});
+
+test("a write cannot put a private title from its asynchronous read into a shared record", async () => {
+  const { me, orbit, disk } = await start();
+  const { out: id } = await me.call(write, secret);
+  await assert.rejects(Promise.resolve(me.call(copy, { id })), { code: "private" });
+  assert.equal(contents(disk, "log/"), "");
+  await orbit.close();
 });
 
 test("undo of a thread decision repeats the key-only privacy check on the page as it is now", async () => {

@@ -242,10 +242,10 @@ export class Gate {
       },
       nameOf: key => this.#store.nameOf(key, allowed),
       get: (of, id) => allowed(of, id) ? lookUp.get(of, id) : undefined,
-      all: function* (of) {
+      all: function* (of, scope) {
         observe?.(of.id);
         const key = Object.keys(of.key ?? {})[0] ?? "id";
-        for (const row of lookUp.all(of)) if (allowed(of, (row as Record<string, any>)[key])) yield row;
+        for (const row of lookUp.all(of, scope)) if (allowed(of, (row as Record<string, any>)[key])) yield row;
       },
       fate: (of, id) => allowed(of, id) ? lookUp.fate(of, id) : "unknown",
       wrote: (of, id, field, member) => allowed(of, id) ? lookUp.wrote(of, id, field, member) : null,
@@ -421,10 +421,15 @@ export class Gate {
         throw new Refusal("failed", error instanceof Error ? error.message : String(error));
       }
     };
+    let readPrivate = false;
+    const observe = (of: string, id?: string) => {
+      if (id && this.#store.privateRecord(id)) readPrivate = true;
+      caller.observe?.(of, id);
+    };
     const inspect = async (home: Home, living: Living, look: NonNullable<Doing["look"]>, input: unknown) => {
       const signal = AbortSignal.any([call.signal, living.signal]);
       let last = this.#host.clock.now(), result: unknown;
-      try { result = await this.#work.limit(60_000, signal, turn => this.#look(look(input, Object.freeze({ signal: turn, ...this.look(by, turn, caller.observe, of => home.owns(of)) })), call, () => { last = this.#host.clock.now(); }), () => last); }
+      try { result = await this.#work.limit(60_000, signal, turn => this.#look(look(input, Object.freeze({ signal: turn, ...this.look(by, turn, observe, of => home.owns(of)) })), call, () => { last = this.#host.clock.now(); }), () => last); }
       catch (error) { stopped(); if (living.signal.aborted) throw new Refusal("off", `"${home.id}" was switched off`); step(() => { throw error; }); }
       stopped();
       if (home.living !== living) throw new Refusal("off", `"${home.id}" was switched off`, { module: home.id });
@@ -510,7 +515,7 @@ export class Gate {
       throw new Refusal("failed", `${operation.id} has to decide in one step, without waiting`);
     }
     if (!reaching && !("legacy" in operation)) out = freeze(operation.output.check(out, "out")) as O;
-    const changes = freeze(await tx.end().catch((error: unknown) => {
+    const changes = freeze(await tx.end(readPrivate).catch((error: unknown) => {
       if (error instanceof Refusal && error.detail && typeof error.detail === "object" && "in" in error.detail) {
         const { in: name, id, fields } = error.detail, of = this.#find(String(name));
         if (!of || !this.sees(by, of, String(id))) throw privateRead();

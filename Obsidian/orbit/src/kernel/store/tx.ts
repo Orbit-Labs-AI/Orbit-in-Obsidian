@@ -83,7 +83,7 @@ export class Tx {
   *deletedOf<C extends AnyCollection>(of: C) {
     this.#check();
     const table = this.#store.table(of);
-    for (const row of this.#store.lookUp.deletedOf(of)) if (this.#store.visible(this.by, table.key(row as Rec<any>))) yield row;
+    for (const row of this.#store.lookUp.deletedOf(of)) if (this.#read(table.key(row as Rec<any>))) yield row;
   }
   wrote<C extends AnyCollection>(of: C, key: KeyOf<C>, field: FieldOf<C>, member?: string) { return this.#read(key) ? this.#store.lookUp.wrote(of, key, field, member) : null; }
   get<C extends AnyCollection>(of: C, id: KeyOf<C>): Rec<C> | undefined {
@@ -97,10 +97,11 @@ export class Tx {
     if (found) return found;
     throw new Refusal("missing", "the record is not here", { in: of.id, id, fate: this.fate(of, id) });
   }
-  *all<C extends AnyCollection>(of: C): Iterable<Rec<C>> {
+  *all<C extends AnyCollection>(of: C, scope?: "shared"): Iterable<Rec<C>> {
     this.#check();
     const table = this.#store.table(of);
-    for (const row of table.all()) if (this.#store.visible(this.by, table.key(row)) && !this.#edits.has(of.id + "/" + table.key(row))) yield row as Rec<C>;
+    for (const row of table.all(scope)) if (this.#read(table.key(row)) && !this.#edits.has(of.id + "/" + table.key(row))) yield row as Rec<C>;
+    if (scope && this.private) return;
     for (const edit of this.#edits.values()) if (edit.table === table && edit.shown) yield edit.shown as Rec<C>;
   }
   #edit(of: AnyCollection, id: string, mine = this.#store.privateRecord(id)): Edit {
@@ -277,9 +278,10 @@ export class Tx {
     return true;
   }
 
-  async end(): Promise<Change[]> {
+  async end(readPrivate = false): Promise<Change[]> {
     this.#check();
     this.#open = false;
+    this.#readPrivate ||= readPrivate;
     if (this.#readPrivate && this.#private === false) separate();
     this.#private ??= this.#readPrivate;
     const changes: Change[] = [];

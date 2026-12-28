@@ -99,7 +99,7 @@ export class Store {
     get: (of, id) => this.table(of).get(id) as any,
     deleted: (of, id) => this.table(of).deleted(id) as any,
     deletedOf: of => this.table(of).deletedOf() as any,
-    all: of => this.table(of).all() as any,
+    all: (of, scope) => this.table(of).all(scope) as any,
     fate: (of, id) => {
       const table = this.table(of), fate = table.fate(id);
       return fate !== "travelling" ? fate : table.missing(id).length ? "on-its-way" : "unknown";
