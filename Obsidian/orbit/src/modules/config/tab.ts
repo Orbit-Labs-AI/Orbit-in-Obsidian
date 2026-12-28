@@ -17,6 +17,7 @@ import type {
 import type { Host, Language, Line, Words } from "../../ui/index.ts";
 import { PAGES } from "./pages.ts";
 import { drawIntroRow, drawPartRow, drawSettingRow, isRestartPending, readExplain } from "./rows.ts";
+import { featureRows, features } from "./features.ts";
 import { drawSearch, type Search } from "./search.ts";
 import {
   aliasesOf,
@@ -38,6 +39,8 @@ export interface BuildTabOptions {
   readonly hiddenPages?: ReadonlySet<PageId> | undefined;
   readonly mod?: string | undefined;
   readonly onChanged?: (() => void) | undefined;
+  /** The feature whose switch was pressed last, which keeps the focus when the page is drawn again. */
+  readonly focus?: { on: string | null } | undefined;
 }
 
 const DEFAULT_HIDDEN_PAGES: ReadonlySet<PageId> = new Set<PageId>(["agents"]);
@@ -218,6 +221,7 @@ export function buildTabGroups(options: BuildTabOptions): readonly TabGroup[] {
       }
     }
 
+    if (page.id === "features") pageTopParts.push(...featureRows(options.modules, options.host, options.stay, language, options.focus ?? { on: null }));
     for (const off of offByPage.get(page.id) ?? []) pageTopParts.push(makePartRow(offPart(off), options, env));
 
     const mainGroups: TabGroup[] = [];
@@ -314,6 +318,10 @@ export function buildTabGroups(options: BuildTabOptions): readonly TabGroup[] {
       name: sayName(page.name, language),
       desc: sayName(page.what, language),
       value: () => {
+        if (page.id === "features") {
+          const off = features(options.modules).filter(({ state }) => state === "off").length;
+          return off ? language === "zh" ? `停用了 ${off} 项` : `${off} off` : "";
+        }
         if (tellsSetting) {
           const val = options.stay.setting(tellsSetting);
           const words = isRestartPending(options.stay, tellsSetting, val)
@@ -347,6 +355,7 @@ export function connectSettingsTab(options: ConnectSettingsTabOptions): Stop {
   let latestModules: readonly ModuleState[] = [];
   let latestParts: readonly SettingsPartItem[] = [];
   let active = true;
+  const focus = { on: null as string | null };
 
   /** The list of pages makes room for the results. */
   const withSearch = (groups: readonly TabGroup[]): readonly TabGroup[] => {
@@ -372,6 +381,7 @@ export function connectSettingsTab(options: ConnectSettingsTabOptions): Stop {
       hiddenPages: options.hiddenPages,
       mod: options.mod,
       onChanged: () => options.tab.refresh(),
+      focus,
     });
     options.tab.fill(withSearch(groups));
   };

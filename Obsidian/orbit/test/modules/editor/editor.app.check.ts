@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import { readdir } from "node:fs/promises";
 import { join } from "node:path";
 import { isPidAlive, openOrbitApp, sha256Of, type CleanupProof } from "../../e2e/app.ts";
+import { pastFirstPage } from "../../e2e/hand.ts";
 
 const SEED_NOTE_PATH = "Note.md";
 const SEED_NOTE_BODY = "# Seed Note\n\nOriginal untouched note content.\n";
@@ -43,6 +44,7 @@ export async function runEditorAppCheck() {
     assert.deepEqual(filesBefore, [SEED_NOTE_PATH]);
 
     const launch1 = await session.launch({ enableOrbit: true });
+    await pastFirstPage(session);
     const inspect1 = await session.inspectOrbit();
     assert.equal(inspect1.orbit.loaded, true, "orbit plugin must be loaded");
     assert.equal(inspect1.orbit.enabled, true, "orbit plugin must be enabled");

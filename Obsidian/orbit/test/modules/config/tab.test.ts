@@ -163,7 +163,7 @@ test("only pages whose modules are installed appear, Agents stays out for noon, 
   const solo = createStandinStay({ workspace: { kind: "solo" }, modules: installed });
   const soloGroups = buildTabGroups({ host: fakeHost("zh"), stay: solo.stay, modules: installed });
   const soloPages = (soloGroups[0]?.rows ?? []).filter(isPage);
-  assert.deepEqual(soloPages.map(p => p.id), ["general", "writing"]);
+  assert.deepEqual(soloPages.map(p => p.id), ["general", "features", "writing"]);
 
   const generalSolo = soloPages.find(p => p.id === "general")!;
   assert.ok(generalSolo.groups.some(g => g.id === "general.advanced-inline" && g.heading === "高级"));
@@ -180,7 +180,7 @@ test("only pages whose modules are installed appear, Agents stays out for noon, 
   const team = createStandinStay({ workspace: { kind: "team", name: "Coastal birds", role: "maintainer" }, modules: installed });
   const teamGroups = buildTabGroups({ host: fakeHost("en"), stay: team.stay, modules: installed });
   const teamPages = (teamGroups[0]?.rows ?? []).filter(isPage);
-  assert.deepEqual(teamPages.map(p => p.id), ["general", "writing", "team"]);
+  assert.deepEqual(teamPages.map(p => p.id), ["general", "features", "writing", "team"]);
   const generalTeam = teamPages.find(p => p.id === "general")!;
   assert.ok(generalTeam.groups.some(g => g.id === "general.advanced-entry"));
   assert.equal(matchesWhen({ workspace: "team" }, { workspace: { kind: "solo" }, form: "computer" }), false);

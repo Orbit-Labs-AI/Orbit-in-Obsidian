@@ -32,6 +32,10 @@
     font-size: var(--orbit-text);
   }
 
+  .orbit-settings-row .orbit-root {
+    block-size: auto;
+  }
+
   .orbit-setting-sheet {
     display: grid;
     gap: 10px;

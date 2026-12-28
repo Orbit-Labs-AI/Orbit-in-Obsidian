@@ -1,6 +1,7 @@
 import { mkdir, readFile, writeFile } from "node:fs/promises";
 import { dirname, join, resolve } from "node:path";
 import { build } from "esbuild";
+import { Cdp } from "../../../orbit-collab-core/e2e/host.mjs";
 import { hostPackages } from "../../scripts/policy.ts";
 import type { OrbitAppSession } from "./app.ts";
 
@@ -76,6 +77,22 @@ export class Hand {
 
 export const shows = (words: string) => document.body.innerText.includes(words);
 
+/** In a new vault "Orbit is ready" comes once. Whoever checks something else presses Start and goes on. */
+export async function pastFirstPage(at: Hand | OrbitAppSession) {
+  const hand = at instanceof Hand ? at : new Hand((method, params) => at.host.cdp!.send(method, params));
+  await hand.until("the kernel runs", () => !!(window as any).app?.plugins?.plugins?.orbit?.running);
+  const comes = await hand.run(async () => {
+    const { app } = window as any, { orbit } = app.plugins.plugins.orbit.running;
+    if (!app.commands.commands["orbit:config.open"]) return false;
+    await orbit.still();
+    for (const end = Date.now() + 2000; Date.now() < end; await new Promise(done => setTimeout(done, 50))) if (document.querySelector(".orbit-setting-sheet")) return true;
+    return false;
+  });
+  if (!comes) return;
+  await hand.press("the first page", "Start").catch(() => hand.press("the first page", "开始使用"));
+  await hand.until("the first page has gone", () => !document.querySelector(".orbit-setting-sheet, .orbit-dialog"));
+}
+
 /** Runs the steps in one Obsidian, which ends with them. A step that fails leaves a picture; after three the rest is not tried. */
 export async function walk(session: OrbitAppSession, hand: Hand, name: string, ready: () => Promise<void>, steps: readonly (readonly [string, () => Promise<void>])[], expected?: RegExp): Promise<never> {
   let failed = 0;
@@ -83,6 +100,7 @@ export async function walk(session: OrbitAppSession, hand: Hand, name: string, r
   try {
     await session.launch({ enableOrbit: true });
     await ready();
+    await pastFirstPage(hand);
     console.log(`${name}: Obsidian stands after ${Date.now() - start} ms`);
     for (const [name, work] of steps) {
       const began = Date.now();
@@ -96,4 +114,18 @@ export async function walk(session: OrbitAppSession, hand: Hand, name: string, r
     if (!dirGone || !allPidsGone) { failed += 1; console.log("✖ Obsidian did not end"); }
   }
   process.exit(failed ? 1 : 0);
+}
+
+/** The window that opens during `open`, such as Obsidian's settings, which stand in one of their own by default. */
+export async function otherWindow(session: OrbitAppSession, open: () => Promise<unknown>, shots?: ConstructorParameters<typeof Hand>[1]) {
+  const pages = async () => (await session.host.targets() as { type: string; id: string; webSocketDebuggerUrl: string }[]).filter(({ type }) => type === "page"), known = new Set((await pages()).map(({ id }) => id));
+  await open();
+  for (const end = Date.now() + 8000; Date.now() < end; await new Promise(done => setTimeout(done, 80))) {
+    const target = (await pages()).find(({ id }) => !known.has(id));
+    if (!target) continue;
+    const cdp = await Cdp.connect(target.webSocketDebuggerUrl);
+    for (const method of ["Runtime.enable", "Page.enable", "Page.bringToFront"]) await cdp.send(method);
+    return new Hand((method, params) => cdp.send(method, params), shots);
+  }
+  throw new Error("Obsidian opened no second window");
 }
