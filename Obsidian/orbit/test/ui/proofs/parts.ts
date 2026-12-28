@@ -16,6 +16,7 @@ const FIFTY: readonly { readonly name: string; readonly parts: readonly string[]
   { name: "slips", parts: ["popover", "tooltip", "button", "unfolding-action"], half: null },
   { name: "fields that open a list", parts: ["picker", "date-field"], half: null },
   { name: "questions and messages", parts: ["confirm", "toast", "foot-line"], half: null },
+  { name: "states that offer a way on", parts: ["empty-state", "failed-state"], half: null },
 ];
 
 export const parts: readonly Proof[] = [
