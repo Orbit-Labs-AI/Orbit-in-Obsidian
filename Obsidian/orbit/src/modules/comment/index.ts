@@ -3,7 +3,7 @@ import {
   reopenThread, replyTo, resolveThread, restoreComment, restoreThread, threadOf, threads,
   type Comment, type CommentKey, type Said, type Thread, type ThreadKey,
 } from "../../contracts/comment.ts";
-import { implement, Refusal, type By, type Draw, type Eye, type Key, type Of, type Tx, type Words } from "../../kernel/index.ts";
+import { implement, Refusal, type By, type Draw, type Eye, type Key, type Look, type Of, type Tx, type Words } from "../../kernel/index.ts";
 import { checkDeleteRight, checkDeleteThreadRight, hasDeletedUnseen, isDurableKey, myIdsFor, namesFit, sameSending, unsettled, type DeleteRefusal } from "./rules.ts";
 
 export type OpenNewInput = Of<typeof openNew.input>;
@@ -23,6 +23,7 @@ export interface CommentOptions {
   readonly window?: CommentWindow | (() => CommentWindow | undefined);
   readonly draw?: Draw;
   readonly privacy?: PrivacyCheck;
+  readonly checkTask?: (key: Key<"task">, look: Look) => void;
   readonly same?: (a: Key, b: Key) => boolean;
   readonly myIds?: (by: By) => Iterable<string>;
 }
@@ -46,7 +47,13 @@ const resolveWindow = (given: CommentOptions["window"]): CommentWindow | undefin
   typeof given === "function" ? given() : given;
 
 export function createCommentModule(options: CommentOptions = {}) {
+  const checkedTask = (target: Key, look: Look) => {
+    if (!options.checkTask || !target.startsWith("task:")) return false;
+    options.checkTask(target as Key<"task">, look);
+    return true;
+  };
   const requireShared = async (target: Key, eye: Eye): Promise<Key> => {
+    if (checkedTask(target, eye)) return target;
     const visibility = options.privacy ? await options.privacy(target, eye) : "unknown";
     if (visibility !== "shared") throw new Refusal("private", commentRefusals.private);
     return target;
@@ -97,6 +104,7 @@ export function createCommentModule(options: CommentOptions = {}) {
       if (checkedTarget !== live.on || unsettled(live, ["on"])) {
         throw new Refusal("private", commentRefusals.private);
       }
+      checkedTask(live.on, tx.visible);
       return work(tx, input, live);
     },
   });
@@ -113,6 +121,7 @@ export function createCommentModule(options: CommentOptions = {}) {
           if (!("item" in on)) throw new Refusal("no-passage", commentRefusals["no-passage"]);
           if (!isDurableKey(on.item)) throw new Refusal("invalid", invalidTarget);
           if (checkedTarget !== on.item) throw new Refusal("private", commentRefusals.private);
+          checkedTask(on.item, tx.visible);
           const saidValue: Said = { text: body, names };
           if (!namesFit(saidValue)) throw new Refusal("invalid", invalidNames);
 

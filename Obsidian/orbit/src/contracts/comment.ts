@@ -2,6 +2,7 @@ import {
   byPerson, collection, command, contract, dialog, digest, either, event, flag, json, key, list, maybe, one, operation, point, shape, text, whole, writes,
 } from "../kernel/index.ts";
 import type { Draw, Key, Name, Of, Rec } from "../kernel/index.ts";
+import { tasks } from "./task.ts";
 
 export type ThreadKey = Key<"thread">;
 export type CommentKey = Key<"comment">;
@@ -326,7 +327,7 @@ export const commentModule = contract({
   id: "comment",
   name: { zh: "评论", en: "Comments" },
   what: { zh: "保存对笔记、块、原文或多篇笔记的讨论。", en: "Keeps threads on a note, block, passage or several notes." },
-  collections: [comments, threads],
+  collections: [comments, threads], reads: [tasks],
   operations: { createComment, deleteComment, deleteThread, openThread, openNew, reopenThread, replyTo, resolveThread, restoreComment, restoreThread },
   events: [deleted, restored],
   points: [below],

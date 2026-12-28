@@ -1,9 +1,20 @@
 import { commentOf, draftOf, sourceOf, threadOf, type Comment, type CommentKey, type Said, type Thread, type ThreadKey } from "../../contracts/comment.ts";
+import type { Task, TaskKey } from "../../contracts/task.ts";
+import { classifyTarget, type TargetWorkspace } from "../../shared/privacy.ts";
 import type { By, Fate, Key, Open, Stamp } from "../../kernel/index.ts";
 
 export { commentOf, draftOf, sourceOf, threadOf };
 
 const DURABLE_KEY = /^[a-z][a-z0-9-]*:[A-Za-z0-9._-]+$/;
+
+export function taskBarrier(workspace: TargetWorkspace, key: TaskKey, row: Task | undefined) {
+  if (classifyTarget(workspace, undefined, key, () => !!row && !row.$.private) !== "shared") {
+    return workspace.kind === "team"
+      ? { zh: "团队工作区暂时不能在任务中发表评论", en: "Task comments aren’t available in team workspaces yet" }
+      : { zh: "任务已删除或暂时不可用，只能查看已有讨论", en: "This task was deleted or is unavailable. You can still read the discussion." };
+  }
+  return row?.$.made.old ? { zh: "旧版任务只能查看已有讨论", en: "Discussions on tasks from earlier versions are read-only" } : null;
+}
 
 export function isDurableKey(value: string): value is Key {
   if (!DURABLE_KEY.test(value) || value.length > 400) return false;
