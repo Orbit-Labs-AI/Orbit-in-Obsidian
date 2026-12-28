@@ -152,3 +152,17 @@ test("a deleted prerequisite, unlike an unknown one, releases the wait", async (
   await alice.agent(updateTask, { ...one(child), status: "in-progress" }, saw(alice, child));
   assert.equal(alice.get(child).status, "in-progress");
 });
+
+test("a batch cannot silently restore an open child below a closed parent in either order", async () => {
+  const { alice, key } = await two({ subtasks: [{ title: "Pending" }] });
+  const child = [...alice.orbit.me.all(tasks)].find(row => row.parent === key)!.key;
+  await alice.me(deleteTask, one(child), saw(alice, child));
+  await alice.finish([key]);
+  await alice.me(deleteTask, one(key), saw(alice, key));
+  for (const keys of [[key, child], [child, key]]) {
+    const expect = keys.map(id => alice.orbit.store.table(tasks).revision(id));
+    await assert.rejects(alice.me(restoreTask, { tasks: keys }, { expect }), only("parent-closed"));
+    assert.equal(alice.get(key), undefined);
+    assert.equal(alice.get(child), undefined);
+  }
+});

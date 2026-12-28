@@ -1,9 +1,10 @@
 import { projects } from "../../contracts/project.ts";
 import {
-  getTask, limits, nameOfAssignee, parts, taskRights, tasks,
+  getTask, limits, nameOfAssignee, parts, solo, taskRights, tasks,
   type Task, type TaskAction, type TaskKey, type TaskLine, type TaskProfile, type taskModule,
 } from "../../contracts/task.ts";
 import { Refusal, type Eye, type Implementation, type Of, type Stamp } from "../../kernel/index.ts";
+import { localDay } from "../../shared/day.ts";
 import { compileFilter, isFilter, type FieldValue } from "../../shared/filter.ts";
 import { closed, type TaskIndex } from "../../shared/tasks.ts";
 import { accepted, acceptorOf, concerns } from "../../shared/held.ts";
@@ -58,7 +59,7 @@ function bounded(profile: TaskProfile) {
 }
 
 function guidance(row: Task, waits: boolean, may: (action: TaskAction) => boolean, work: Work) {
-  const denied = work.context.say({ zh: "目前不能执行此操作", en: "Not available in this state or role" });
+  const denied = work.context.say(work.context.workspace.kind === "solo" ? solo.unavailable : { zh: "目前不能执行此操作", en: "Not available in this state or role" });
   const allowed = new Set<string>(), mayNot: Record<string, string> = {};
   for (const action of Object.keys(taskRights) as (keyof typeof taskRights)[]) {
     if (action === "policy" || action === "attach") continue;
@@ -197,13 +198,14 @@ export function reads(work: Work): Reads {
         const run = runs.get(key)?.map(item => item.state).find(state => state !== "ended") ?? null;
         if (tests.length) {
           const files = row.files.filter(file => eye.nameOf(file) !== file);
+          const finished = status === "done" ? eye.wrote(tasks, key, "status") : null;
           const fields: Record<string, FieldValue> = {
             title, status, priority, tags: row.tags, parent: path.at(-1) ?? null, parents: path, project: project?.key ?? null,
             prerequisites: row.prerequisites.filter(visible), related: [...index.related.get(key) ?? []].filter(visible), files,
             file: row.home && eye.nameOf(row.home.file) !== row.home.file ? [row.home.file, ...files] : files, start: row.start, due, estimate: row.estimate,
             assignees: held.assignees.map(one => one.to === "agent" ? one.agent : one.person),
-            askedBy: held.askedBy, acceptor: acceptorOf(held), archived: row.archived, created: row.$.made.at.slice(0, 10),
-            finished: status === "done" ? eye.wrote(tasks, key, "status")?.at.slice(0, 10) ?? null : null,
+            askedBy: held.askedBy, acceptor: acceptorOf(held), archived: row.archived, created: localDay(row.$.made.at),
+            finished: finished ? localDay(finished.at) : null,
             ...details, waits: waits?.has(key), concerns: concerns({ ...held, acceptance: details.acceptance }), run,
           };
           if (!tests.every(({ field, test }) => test(fields[field]))) continue;

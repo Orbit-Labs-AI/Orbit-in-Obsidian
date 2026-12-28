@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { assignTask, createTask, deleteTask, getTask, restoreTask, splitTask, submitTask, tasks, updateTask } from "../../../src/contracts/task.ts";
+import { assignTask, createTask, deleteTask, finishTask, getTask, restoreTask, splitTask, submitTask, tasks, updateTask } from "../../../src/contracts/task.ts";
 import { Device, World } from "../../kit/world/world.ts";
 import { Hub } from "../../kit/world/carriers.ts";
 import { Device as Team, helper, module, only, people, project, two } from "./fixture.ts";
@@ -67,4 +67,23 @@ test("only the submitting agent can withdraw an agent submission; it cannot send
 test("a personal assignment on a locked task does not give the person's agent an assignment", async () => {
   const { bob, key } = await two({ editing: "asker", assignees: [{ to: "person", person: "gh-bob" }] });
   await assert.rejects(bob.agent(updateTask, { tasks: [key], status: "in-progress" }, { expect: bob.get(key).$.revision }), only("not-allowed"));
+});
+
+test("solo explanations do not mention team roles or another person", async () => {
+  for (const language of ["en", "zh"] as const) {
+    class Local extends Device { override setup() { return { ...super.setup(), language }; } }
+    const world = new World(), device = new Local(world, [project, module], "ada");
+    const orbit = await device.open();
+    const { out } = await world.finish(orbit.me.call(createTask, { title: "Book" }));
+    const profile = await world.finish(orbit.me.call(getTask, { task: out.tasks[0]! }));
+    assert.doesNotMatch(JSON.stringify(profile.out.mayNot), /team|role|colleague|asker|acceptor|团队|同事|角色|提出人|验收人/i);
+    assert.equal(profile.out.people, null);
+    const parent = out.tasks[0]!;
+    const child = (await world.finish(orbit.me.call(createTask, { title: "Page", parent }))).out.tasks[0]!;
+    await world.finish(orbit.me.call(deleteTask, { tasks: [child] }, { expect: orbit.me.get(tasks, child)!.$.revision }));
+    await world.finish(orbit.me.call(finishTask, { tasks: [parent] }, { expect: profile.out.revision, press: orbit.press() }));
+    await assert.rejects(world.finish(orbit.me.call(restoreTask, { tasks: [child] }, { expect: orbit.store.table(tasks).revision(child) })),
+      { code: "parent-closed", says: { zh: "请先重新打开上级任务“Book”。", en: "Reopen the parent “Book” first." } });
+    await device.close();
+  }
 });

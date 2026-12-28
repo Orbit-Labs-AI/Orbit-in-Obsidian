@@ -1,5 +1,5 @@
 import {
-  createTask, finishTask, limits, restoreTask, splitTask, tasks, updateTask, type NewTask, type Task, type TaskAction, type TaskKey, type TaskPatch, type taskModule,
+  createTask, finishTask, limits, restoreTask, solo as soloWords, splitTask, tasks, updateTask, type NewTask, type Task, type TaskAction, type TaskKey, type TaskPatch, type taskModule,
 } from "../../contracts/task.ts";
 import { Refusal, type Implementation, type Of, type Tx } from "../../kernel/index.ts";
 import { rankAfter } from "../../shared/rank.ts";
@@ -254,6 +254,7 @@ export function writes(work: Work): Writes {
     },
     restoreTask(tx, { tasks: keys }) {
       unique(keys);
+      const restoring = new Set(keys);
       for (const key of keys) {
         const row = tx.get(tasks, key) ?? tx.deleted(tasks, key);
         if (!row) throw missing();
@@ -263,9 +264,9 @@ export function writes(work: Work): Writes {
           tx.change(tasks, key, { archived: false });
           continue;
         }
-        const parent = row.parent && tx.get(tasks, row.parent);
-        if (!closed(row) && parent && !rights(context, tx, tx.by, parent).may("attach")) {
-          const words = restoreTask.refuses!["parent-closed"]!;
+        const parent = row.parent && (tx.get(tasks, row.parent) ?? (restoring.has(row.parent) && tx.deleted(tasks, row.parent)));
+        if (!row.archived && !closed(row) && parent && !rights(context, tx, tx.by, parent).may("attach")) {
+          const words = solo ? soloWords["parent-closed"] : restoreTask.refuses!["parent-closed"]!;
           const title = context.get(tasks, parent.key)?.title;
           throw new Refusal("parent-closed", {
             zh: words.zh.replace("{parent}", () => title ?? "上级任务"),

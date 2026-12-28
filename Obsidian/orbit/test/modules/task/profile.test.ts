@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { createProject, updateProject } from "../../../src/contracts/project.ts";
-import { archiveTask, createTask, getDescription, getTask, limits, listTasks, moveTask, restoreTask, splitTask, submitTask, tasks, updateTask, type TaskProfile } from "../../../src/contracts/task.ts";
+import { archiveTask, createTask, finishTask, getDescription, getTask, limits, listTasks, moveTask, restoreTask, splitTask, submitTask, tasks, updateTask, type TaskProfile } from "../../../src/contracts/task.ts";
 import { Device, World } from "../../kit/world/world.ts";
 import { module, only, project, two } from "./fixture.ts";
 
@@ -193,3 +193,27 @@ test("saving a form with the existing status is not a second transition", async 
   await alice.me(updateTask, { tasks: [key], status: "todo", set: { title: "Updated" } });
   assert.deepEqual([alice.get(key).title, alice.get(key).status], ["Updated", "todo"]);
 });
+
+for (const [zone, at, hour] of [["Etc/GMT-8", "2026-12-28T23:00:00Z", 7], ["Etc/GMT+8", "2026-12-30T01:00:00Z", 17]] as const)
+  test(`created, finished and ready use the same local day at ${hour}:00 in ${zone}`, async t => {
+    const original = process.env.TZ;
+    t.after(() => {
+      if (original === undefined) delete process.env.TZ;
+      else process.env.TZ = original;
+    });
+    process.env.TZ = zone;
+    const world = new World(), device = new Device(world, [module, project], "ada");
+    world.now = Date.parse(at);
+    assert.equal(new Date(world.now).getHours(), hour);
+    const orbit = await device.open(), { me } = orbit;
+    const today = "2026-12-29";
+    const task = (await world.finish(me.call(createTask, { title: "Book", start: today, due: today }))).out.tasks[0]!;
+    const read = await world.finish(me.call(getTask, { task }));
+    assert.deepEqual([read.out.facts?.ready, read.out.facts?.overdue], [true, false]);
+    const created = await world.finish(me.call(listTasks, { filters: { created: [today] } }));
+    assert.deepEqual(created.out.tasks.map(row => row.key), [task]);
+    await world.finish(me.call(finishTask, { tasks: [task] }, { press: orbit.press(), expect: read.out.revision }));
+    const finished = await world.finish(me.call(listTasks, { in: "closed", filters: { finished: [today] } }));
+    assert.deepEqual(finished.out.tasks.map(row => row.key), [task]);
+    await device.close();
+  });

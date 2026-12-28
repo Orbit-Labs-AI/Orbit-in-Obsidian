@@ -109,6 +109,8 @@ export const taskFields = {
 } as const satisfies Record<TaskField, Name & { readonly shown: "always" | "set" | "team" | "advanced" | "apart" }>;
 
 export const solo = {
+  unavailable: { zh: "当前状态下不能执行此操作", en: "Not available in this state" },
+  "parent-closed": { zh: "请先重新打开上级任务“{parent}”。", en: "Reopen the parent “{parent}” first." },
   assignees: { zh: "Agent", en: "Agent" }, assign: { zh: "交给 Agent", en: "Give to an agent" },
   "waits-acceptance": { zh: "等待你验收", en: "Waiting for you to accept" }, "accepted-by": { zh: "你已验收", en: "You accepted" },
   "accepted-for": null, askedBy: null, acceptor: null, editing: null, editors: null,
