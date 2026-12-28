@@ -49,8 +49,16 @@ async function concurrentWrite(host) {
     const { vault } = app;
     const { service } = app.plugins.plugins.orbit.services.files;
     const file = await vault.create("shared.txt", "base");
+    const process = vault.process;
     const read = vault.read;
     let intervened = false;
+    vault.process = async function (target, ...args) {
+      if (!intervened && target === file) {
+        intervened = true;
+        await vault.modify(file, "newer");
+      }
+      return process.call(this, target, ...args);
+    };
     vault.read = async function (target, ...args) {
       const value = await read.call(this, target, ...args);
       if (!intervened && target === file) {
@@ -65,6 +73,7 @@ async function concurrentWrite(host) {
       return { wrote, intervened, result };
     } finally {
       vault.read = read;
+      vault.process = process;
     }
   });
 }
@@ -107,6 +116,36 @@ async function cancelledInput(host) {
   });
   await host.cdp.send("Input.insertText", { text: "x" });
   return await host.eval(() => window.finishInput());
+}
+
+async function committedInput(host) {
+  await host.eval(async () => {
+    const file = await app.vault.create("actual.md", "start");
+    await app.workspace.getLeaf().openFile(file, { state: { mode: "source" } });
+    const { files, bridge } = app.plugins.plugins.orbit.services;
+    files.flush();
+    const emit = bridge.emit;
+    window.savedEdits = [];
+    bridge.emit = (sig, detail) => {
+      if (sig.id === "host.filesChanged") {
+        for (const item of detail.files) if (item.path === file.path) window.savedEdits.push(item.origin.is);
+      }
+      return emit(sig, detail);
+    };
+    window.finishEdits = async () => {
+      bridge.emit = emit;
+      const origins = window.savedEdits;
+      delete window.savedEdits;
+      delete window.finishEdits;
+      return { origins, text: await app.vault.read(file) };
+    };
+  });
+  await host.waitFor(() => document.querySelector(".workspace-leaf.mod-active .cm-content")?.textContent.includes("start"),
+    [], { timeout: 3000, label: "actual page" });
+  await host.eval(() => document.querySelector(".workspace-leaf.mod-active .cm-content").focus());
+  await host.cdp.send("Input.insertText", { text: "human" });
+  await host.waitFor(() => window.savedEdits.length > 0, [], { timeout: 5000, label: "saved editor input" });
+  return await host.eval(() => window.finishEdits());
 }
 
 async function leaving(host) {
@@ -188,6 +227,7 @@ try {
     results.batches = await incomingFolder(host, device);
     results.write = await concurrentWrite(host);
     results.input = await cancelledInput(host);
+    results.edit = await committedInput(host);
     results.leaving = await leaving(host);
     await host.eval(async () => {
       const plugin = app.plugins.plugins.orbit;
@@ -210,10 +250,9 @@ try {
 }
 assert.deepEqual({
   oneBatch: results.batches.length === 1 && results.batches[0] === 200,
-  keptConcurrentEdit: results.write.intervened
-    ? !results.write.wrote && results.write.result === "newer"
-    : results.write.wrote && results.write.result === "stale",
+  keptConcurrentEdit: results.write.intervened && !results.write.wrote && results.write.result === "newer",
   cancelledInputWasTrusted: results.input.trusted && results.input.active === "editor.md",
+  markedEditorRevision: results.edit.origins.includes("typed") && results.edit.text.includes("human"),
   honestOrigin: ["other", "carrier"].includes(results.input.origin),
   waitedForSave: results.leaving.started && results.leaving.saved && !results.leaving.timedOut,
   phoneTransportClosed: results.net.received && results.net.closed && results.net.active === 0,
@@ -221,6 +260,7 @@ assert.deepEqual({
   oneBatch: true,
   keptConcurrentEdit: true,
   cancelledInputWasTrusted: true,
+  markedEditorRevision: true,
   honestOrigin: true,
   waitedForSave: true,
   phoneTransportClosed: true,

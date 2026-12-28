@@ -4,6 +4,7 @@ import {
   PathLocks,
   filesChanged,
   normalizeVaultPath,
+  writableFile,
   type FileChange,
   type FileInfo,
   type Files,
@@ -175,7 +176,7 @@ export class MemoryFiles {
   }
 
   async #write(path: string, seen: string | null, text: string, origin: Origin): Promise<boolean> {
-    const clean = normalizeVaultPath(path);
+    const clean = writableFile(path);
     return await this.#locks.run([clean], async () => {
       const existing = this.#entries.get(clean);
       if (seen === null) {

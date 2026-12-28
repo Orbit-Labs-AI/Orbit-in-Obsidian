@@ -84,23 +84,27 @@ async function testFiles(host, vaultPath, tag) {
 
     try {
       const alpha = prefix + "/alpha.md";
+      const data = prefix + "/data.txt";
       const beta = prefix + "/beta.md";
       const linker = prefix + "/linker.md";
       const folderA = prefix + "-folderA";
       const folderB = prefix + "-folderB";
-      const created = await files.service.write(alpha, null, "hello alpha");
-      const dupCreate = await files.service.write(alpha, null, "overwrite");
-      const wrongSeen = await files.service.write(alpha, "stale", "nope");
-      const rightSeen = await files.service.write(alpha, "hello alpha", "updated alpha");
-      const readBack = await files.service.read(alpha);
-      const rawBytes = (await files.service.bytes(alpha)).byteLength;
-      await files.service.write(linker, null, `See [[${prefix}/alpha]].`);
+      const created = await files.service.write(data, null, "hello alpha");
+      const dupCreate = await files.service.write(data, null, "overwrite");
+      const wrongSeen = await files.service.write(data, "stale", "nope");
+      const rightSeen = await files.service.write(data, "hello alpha", "updated alpha");
+      const readBack = await files.service.read(data);
+      const rawBytes = (await files.service.bytes(data)).byteLength;
+      await app.vault.create(alpha, "draft");
+      await app.vault.create(linker, `See [[${prefix}/alpha]].`);
+      const refusal = await files.service.write(alpha, "draft", "bypass").then(() => null, error => error.code);
+      const page = await files.service.read(alpha);
       const moved = await files.service.move(alpha, beta);
       const linkerAfter = await files.service.read(linker);
       const inMemory = Boolean(files.service.get(beta)) && !files.service.get(alpha);
 
-      await files.service.write(folderA + "/one.md", null, "1");
-      await files.service.write(folderA + "/sub/two.md", null, "2");
+      await files.service.write(folderA + "/one.txt", null, "1");
+      await files.service.write(folderA + "/sub/two.txt", null, "2");
       files.flush();
       seen.length = 0;
 
@@ -110,7 +114,7 @@ async function testFiles(host, vaultPath, tag) {
       const folderMovedEntries = seen.flatMap(batch => batch.moved);
       const countAll = [...files.service.all()].length;
       return {
-        created, dupCreate, wrongSeen, rightSeen, readBack, rawBytes,
+        created, dupCreate, wrongSeen, rightSeen, readBack, rawBytes, refusal, page,
         moved, linkerAfter, inMemory, folderMoved, folderMovedEntries, countAll,
       };
     } finally {
@@ -118,6 +122,8 @@ async function testFiles(host, vaultPath, tag) {
     }
   }, tag);
   assert.equal(result.created, true);
+  assert.equal(result.refusal, "forbidden");
+  assert.equal(result.page, "draft");
   assert.equal(result.dupCreate, false);
   assert.equal(result.wrongSeen, false);
   assert.equal(result.rightSeen, true);

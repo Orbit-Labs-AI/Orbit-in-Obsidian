@@ -23,6 +23,14 @@ function validPath(path: string): string {
   return clean;
 }
 
+export function writableFile(path: string): string {
+  const clean = validPath(path);
+  if (/\.(?:md|markdown)[. ]*$/i.test(clean)) {
+    throw new Refusal("forbidden", { en: "Edit notes through the page editor.", zh: "请通过页面编辑器修改笔记。" });
+  }
+  return clean;
+}
+
 export function coalesceFileEvents(events: readonly RawFileEvent[]): FileChange | null {
   type Entry = { from: string | null; folder: boolean; moved?: Origin; edited?: Origin };
   const live = new Map<string, Entry>();
@@ -134,13 +142,12 @@ export class FileEventBatcher {
 
 interface PendingIntent {
   readonly origin: Origin;
-  readonly expires: number;
+  readonly kind: RawFileEvent["kind"];
 }
 
 export class OriginTracker {
   readonly #clock: Clock;
   readonly #intents = new Map<string, PendingIntent[]>();
-  readonly #typed = new Map<string, number>();
   readonly #carrier = new Map<string, number>();
   #carrierActive = 0;
 
@@ -148,20 +155,17 @@ export class OriginTracker {
     this.#clock = clock;
   }
 
-  markOrbit(path: string, by: By, module: string, ttlMs = 2000): void {
+  markOrbit(path: string, by: By, module: string, kind: RawFileEvent["kind"] = "changed"): () => void {
     const clean = normalizeVaultPath(path);
     const list = this.#intents.get(clean) ?? [];
-    list.push({ origin: { is: "orbit", by, module }, expires: this.#clock.now() + ttlMs });
+    const intent: PendingIntent = { kind, origin: { is: "orbit", by, module } };
+    list.push(intent);
     this.#intents.set(clean, list);
-  }
-
-  markTyped(path: string, ttlMs = 3000): void {
-    const clean = normalizeVaultPath(path);
-    if (clean) this.#typed.set(clean, this.#clock.now() + ttlMs);
-  }
-
-  clearTyped(path: string): void {
-    this.#typed.delete(normalizeVaultPath(path));
+    return () => {
+      const index = list.indexOf(intent);
+      if (index >= 0) list.splice(index, 1);
+      if (!list.length && this.#intents.get(clean) === list) this.#intents.delete(clean);
+    };
   }
 
   markCarrier(path: string, ttlMs = 5000): void {
@@ -184,8 +188,8 @@ export class OriginTracker {
     const now = this.#clock.now();
     const list = this.#intents.get(clean);
     if (list) {
-      while (list.length && list[0]!.expires < now) list.shift();
-      const hit = list.shift();
+      const i = list.findIndex(intent => intent.kind === kind);
+      const hit = i < 0 ? undefined : list.splice(i, 1)[0];
       if (!list.length) this.#intents.delete(clean);
       if (hit) return hit.origin;
     }
@@ -195,19 +199,11 @@ export class OriginTracker {
       if (carrierUntil >= now) return { is: "carrier" };
     }
     if (this.#carrierActive > 0) return { is: "carrier" };
-    if (kind === "changed") {
-      const typedUntil = this.#typed.get(clean);
-      if (typedUntil !== undefined) {
-        this.#typed.delete(clean);
-        if (typedUntil >= now) return { is: "typed" };
-      }
-    }
     return { is: "other" };
   }
 
   clear(): void {
     this.#intents.clear();
-    this.#typed.clear();
     this.#carrier.clear();
     this.#carrierActive = 0;
   }
@@ -264,6 +260,7 @@ function toFileInfo(file: TAbstractFile): FileInfo | undefined {
 export interface ObsidianFilesController {
   readonly service: Files;
   readonly origins: OriginTracker;
+  edited(file: TFile, doc: { toString(): string } | null): void;
   flush(): void;
   dispose(): void;
 }
@@ -325,6 +322,7 @@ export function createObsidianFiles(options: {
     }
   };
 
+  const edits = new WeakMap<TAbstractFile, { toString(): string }>();
   const refs: EventRef[] = [
     app.vault.on("create", file => {
       const info = toFileInfo(file);
@@ -338,9 +336,18 @@ export function createObsidianFiles(options: {
       if (!info || info.folder) return;
       index.set(info.path, info);
       const origin = origins.consume(info.path, "changed");
-      batcher.push({ kind: "changed", path: info.path, bytes: info.bytes, changed: info.changed, origin });
+      const change = { kind: "changed" as const, path: info.path, bytes: info.bytes, changed: info.changed, origin };
+      const edit = edits.get(file);
+      edits.delete(file);
+      if (edit && origin.is === "other" && isVaultFile(file)) {
+        void app.vault.read(file).then(saved => {
+          if (saved === edit.toString()) change.origin = { is: "typed" };
+        }, () => { change.origin = { is: "other" }; });
+      }
+      batcher.push(change);
     }),
     app.vault.on("delete", file => {
+      edits.delete(file);
       const info = toFileInfo(file);
       if (!info) return;
       const previous = index.get(info.path) ?? info;
@@ -349,6 +356,7 @@ export function createObsidianFiles(options: {
       batcher.push({ kind: "deleted", path: info.path, folder: previous.folder, bytes: previous.bytes, origin });
     }),
     app.vault.on("rename", (file, oldPath) => {
+      edits.delete(file);
       const info = toFileInfo(file);
       const from = normalizeVaultPath(oldPath);
       if (!info || !from) return;
@@ -358,42 +366,6 @@ export function createObsidianFiles(options: {
     }),
   ];
 
-  const windowStops = new Map<Window, AbortController>();
-  const watchTypingInWindow = (win: Window) => {
-    if (signal.aborted || windowStops.has(win)) return;
-    const stop = new AbortController();
-    const scope = AbortSignal.any([signal, stop.signal]);
-    windowStops.set(win, stop);
-    const activePath = (): string | undefined => {
-      const file = app.workspace.getActiveFile();
-      return file ? normalizeVaultPath(file.path) : undefined;
-    };
-    win.document.addEventListener("beforeinput", event => {
-      if (!event.isTrusted) return;
-      const target = event.target as HTMLElement | null;
-      if (!target?.closest?.(".cm-content")) return;
-      const path = activePath();
-      if (!path) return;
-      const inputType = (event as InputEvent).inputType ?? "";
-      if (inputType.includes("Paste") || inputType.includes("Drop") || inputType === "insertFromYank") {
-        origins.clearTyped(path);
-        return;
-      }
-      if (inputType.startsWith("insert") || inputType.startsWith("delete") || inputType.startsWith("format")) {
-        origins.markTyped(path);
-      }
-    }, { capture: true, signal: scope });
-  };
-
-  if (typeof window !== "undefined") watchTypingInWindow(window);
-  refs.push(
-    app.workspace.on("window-open", (_wsWin, win) => watchTypingInWindow(win)),
-    app.workspace.on("window-close", (_wsWin, win) => {
-      windowStops.get(win)?.abort();
-      windowStops.delete(win);
-    }),
-  );
-
   const ensureParent = async (path: string) => {
     const parts = path.split("/");
     parts.pop();
@@ -402,11 +374,13 @@ export function createObsidianFiles(options: {
       current = current ? current + "/" + part : part;
       if (index.has(current)) continue;
       if (await app.vault.adapter.exists(current)) continue;
-      origins.markOrbit(current, { person }, "host");
+      const retire = origins.markOrbit(current, { person }, "host", "created");
       try {
         await app.vault.createFolder(current);
       } catch {
         if (!await app.vault.adapter.exists(current)) throw new Refusal("failed", { en: `Could not create folder ${current}`, zh: `无法创建文件夹 ${current}` });
+      } finally {
+        retire();
       }
     }
   };
@@ -429,36 +403,46 @@ export function createObsidianFiles(options: {
       return new Uint8Array(buffer);
     },
     async write(path, seen, text) {
-      const clean = validPath(path);
+      const clean = writableFile(path);
       return await locks.run([clean], async () => {
         const existing = app.vault.getAbstractFileByPath(clean);
-        const existsOnDisk = existing !== null || await app.vault.adapter.exists(clean);
         if (seen === null) {
-          if (existsOnDisk) return false;
+          if (existing || await app.vault.adapter.exists(clean)) return false;
           await ensureParent(clean);
-          origins.markOrbit(clean, { person }, "host");
-          const created = await app.vault.create(clean, text);
-          const info = toFileInfo(created);
-          if (info) index.set(info.path, info);
-          return true;
+          const retire = origins.markOrbit(clean, { person }, "host", "created");
+          try {
+            const created = await app.vault.create(clean, text);
+            const info = toFileInfo(created);
+            if (info) index.set(info.path, info);
+            return true;
+          } catch (error) {
+            if (await app.vault.adapter.exists(clean)) return false;
+            throw error;
+          } finally {
+            retire();
+          }
         }
-        if (!existsOnDisk) return false;
-        if (isVaultFolder(existing)) return false;
-        const current = isVaultFile(existing)
-          ? await app.vault.read(existing)
-          : await app.vault.adapter.read(clean);
-        if (current !== seen) return false;
-        origins.markOrbit(clean, { person }, "host");
-        if (isVaultFile(existing)) {
-          await app.vault.modify(existing, text);
+        if (!isVaultFile(existing)) return false;
+        if (typeof app.vault.process !== "function") {
+          throw new Refusal("off", { en: "This device cannot safely replace files.", zh: "此设备无法安全替换文件。" });
+        }
+        const changed = new Error("File changed");
+        let retire: (() => void) | undefined;
+        try {
+          await app.vault.process(existing, current => {
+            if (current !== seen || existing.path !== clean) throw changed;
+            retire = origins.markOrbit(clean, { person }, "host");
+            return text;
+          });
           const info = toFileInfo(existing);
           if (info) index.set(info.path, info);
-        } else {
-          await app.vault.adapter.write(clean, text);
-          const stat = await app.vault.adapter.stat(clean);
-          index.set(clean, { path: clean, bytes: stat?.size ?? new TextEncoder().encode(text).byteLength, changed: stat?.mtime ?? clock.now(), folder: false });
+          return true;
+        } catch (error) {
+          if (error === changed) return false;
+          throw error;
+        } finally {
+          retire?.();
         }
-        return true;
       });
     },
     async move(from, to) {
@@ -470,8 +454,9 @@ export function createObsidianFiles(options: {
         if (!source) return false;
         if (app.vault.getAbstractFileByPath(cleanTo) || await app.vault.adapter.exists(cleanTo)) return false;
         await ensureParent(cleanTo);
-        origins.markOrbit(cleanTo, { person }, "host");
-        await app.fileManager.renameFile(source, cleanTo);
+        const retire = origins.markOrbit(cleanTo, { person }, "host", "moved");
+        try { await app.fileManager.renameFile(source, cleanTo); }
+        finally { retire(); }
         const info = toFileInfo(source);
         if (info) updateRenameIndex(cleanFrom, info.path, info.folder, info);
         return true;
@@ -482,8 +467,9 @@ export function createObsidianFiles(options: {
       await locks.run([clean], async () => {
         const target = app.vault.getAbstractFileByPath(clean);
         if (!target) return;
-        origins.markOrbit(clean, { person }, "host");
-        await app.fileManager.trashFile(target);
+        const retire = origins.markOrbit(clean, { person }, "host", "deleted");
+        try { await app.fileManager.trashFile(target); }
+        finally { retire(); }
         removeFromIndex(clean, isVaultFolder(target));
       });
     },
@@ -497,12 +483,16 @@ export function createObsidianFiles(options: {
       app.vault.offref(ref);
       app.workspace.offref(ref);
     }
-    for (const stop of windowStops.values()) stop.abort();
-    windowStops.clear();
     batcher.clear();
     origins.clear();
   };
   signal.addEventListener("abort", dispose, { once: true });
 
-  return { service, origins, flush: () => batcher.flush(), dispose };
+  return {
+    service, origins, flush: () => batcher.flush(), dispose,
+    edited(file, doc) {
+      if (doc && !disposed) edits.set(file, doc);
+      else edits.delete(file);
+    },
+  };
 }

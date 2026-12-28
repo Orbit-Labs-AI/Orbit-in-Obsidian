@@ -1,4 +1,6 @@
-import { getLanguage, Platform, requestUrl, type App, type FileSystemAdapter } from "obsidian";
+import { EditorView } from "@codemirror/view";
+import type { Extension, StateField } from "@codemirror/state";
+import { editorInfoField, getLanguage, MarkdownView, Platform, requestUrl, type App, type FileSystemAdapter } from "obsidian";
 import { offer, type Module, type Orbit, type Service, type Setup } from "../../kernel/index.ts";
 import { probeBorrowed, type BorrowedReport, type DesktopProbes } from "../borrowed.ts";
 import { clock as createClock } from "../host/clock.ts";
@@ -43,7 +45,36 @@ export function isDesktopApp(app: App): boolean {
   return !Platform.isMobile && !info.isMobile;
 }
 
+function pageInput(files: ObsidianFilesController): Extension {
+  const pending = new WeakMap<EditorView, InputEvent>();
+  return [
+    EditorView.domEventObservers({
+      beforeinput(event, view) {
+        pending.delete(view);
+        if (event.isTrusted && event.target === view.contentDOM && event.inputType === "insertText" && event.data) {
+          pending.set(view, event);
+        }
+      },
+    }),
+    EditorView.updateListener.of(update => {
+      if (!update.docChanged) return;
+      const { view, state } = update;
+      const event = pending.get(view);
+      pending.delete(view);
+      const info = state.field(editorInfoField as unknown as StateField<unknown>, false);
+      if (!(info instanceof MarkdownView) || !info.file || !info.containerEl.contains(view.contentDOM)) return;
+      files.edited(info.file, null);
+      if (!event || event.defaultPrevented || !view.hasFocus || !update.transactions.every(tx => tx.isUserEvent("input.type"))) return;
+      if (view.contentDOM.ownerDocument.defaultView!.performance.now() - event.timeStamp > 250) return;
+      let inserted = "";
+      update.changes.iterChanges((_a, _b, _c, _d, text) => { inserted += text.toString(); });
+      if (inserted === event.data) files.edited(info.file, state.doc);
+    }),
+  ];
+}
+
 export async function createHostServices(options: {
+  readonly registerEditorExtension: (extension: Extension) => void;
   readonly app: App;
   readonly person?: string;
 }): Promise<HostServicesRuntime> {
@@ -77,6 +108,8 @@ export async function createHostServices(options: {
     ...(options.person !== undefined ? { person: options.person } : {}),
     signal,
   });
+
+  options.registerEditorExtension(pageInput(filesCtrl));
 
   const surroundingsCtrl = createObsidianSurroundings({
     app,

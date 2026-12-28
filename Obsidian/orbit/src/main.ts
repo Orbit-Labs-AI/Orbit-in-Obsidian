@@ -26,6 +26,7 @@ export default class OrbitPlugin extends Plugin {
     if (this.#closing) return;
     const services = await createHostServices({
       app: this.app,
+      registerEditorExtension: extension => this.registerEditorExtension(extension),
       ...(this.setup.person !== undefined ? { person: this.setup.person } : {}),
     });
     if (this.#closing) {

@@ -130,7 +130,7 @@ test("an unchanged module asks for every host service by name and runs end to en
   await world.finish(kit.attach(orbit));
 
   await world.finish(orbit.part("probe").start());
-  const call = await orbit.me.call(probeAll, { note: "hello.md" });
+  const call = await orbit.me.call(probeAll, { note: "hello.txt" });
   await world.run();
   const parsed = JSON.parse(call.out.summary);
   assert.deepEqual(parsed, {
