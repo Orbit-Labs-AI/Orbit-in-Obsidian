@@ -206,6 +206,8 @@ type Does = typeof DOES[number];
 async function live(seed: number, steps: number) {
   const roll = dice(seed), after = roll() < 0.5 ? 0 : 400, { value, clock, log, pending, told, open, answer, type, onSend } = world({ after, keep: roll() < 0.5 }), done: string[] = [];
   let writer = open(), shown = true, pressed = false, entering = false, closing = false, serial = 0, sentAt = 0, landed = false, typed = false, news = false;
+  /** A save of his was taken while others wrote, and nobody has told yet which came last: then also what he types back is an edit of his. */
+  let loose = false;
   /** His words, null when he has none; whether somebody has written since he saw what they stand on; whether he has chosen them over that. */
   let words: string | null = null, unseen = false, chosen = false, refused = false, accepted: string | null = null, lost: string | null = null;
   /** A save that breaks a rule must not pass for one that is refused. */
@@ -229,7 +231,7 @@ async function live(seed: number, steps: number) {
   const land = () => { const { value: text } = pending[0]!; landed = true; value.value = accepted = text; unseen = chosen = false; };
   const does: Record<Does, () => unknown> = {
     type: () => { words ??= ""; type(writer, words = `w${++serial}`); refused = false; },
-    "type back": () => { if (unseen || pending[0]?.value === value.peek()) return; words = value.peek(); type(writer, words); refused = false; },
+    "type back": () => { if (unseen || loose || pending[0] && (news || pending[0].value === value.peek())) return; words = value.peek(); type(writer, words); refused = false; },
     "type the same": () => { if (pending[0] && pending[0].value !== value.peek()) { words = pending[0].value; type(writer, words); refused = false; } },
     "type nonsense": () => { type(writer, words = `bad${++serial}`); refused = false; },
     Enter: () => { entering = true; writer.ask(true); entering = false; },
@@ -254,6 +256,7 @@ async function live(seed: number, steps: number) {
   const taken = async () => {
     const { value: text } = pending[0]!;
     accepted = news ? null : text;
+    loose = news && !landed;
     if (words === text && !chosen) none();
     refused = false;
     await answer("unheard");
@@ -274,7 +277,7 @@ async function live(seed: number, steps: number) {
     const one = DOES[Math.floor(roll() * DOES.length)]!;
     /** What Enter sends again without a word of his own is nobody's edit, so what others write meanwhile is not told apart from it. */
     if (pending.length && !typed && (one === "foreign" || one === "default")) continue;
-    if (one === "open" ? shown : ["answer", "answer unheard", "land", "refuse", "foreign", "a moment", "long silence"].includes(one) ? false : !shown || pressed && !["release", "decide", "close"].includes(one)) continue;
+    if (one === "open" ? shown : ["answer", "answer unheard", "land", "refuse", "foreign", "a moment", "long silence"].includes(one) ? false : !shown || pressed && !["type", "type back", "type nonsense", "release", "decide", "close"].includes(one)) continue;
     await act(one);
   }
   if (!shown) await act("open");

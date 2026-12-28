@@ -6,6 +6,74 @@ import type { Proof } from "../kit/prove.ts";
 declare const orbit: Bench;
 
 export const fields: readonly Proof[] = [
+  { name: "plain field on rebind saves the first task only and shows the second one untouched", async run({ screen }) {
+    type Check = { switchTask(): void; read(): { first: string; second: string; writes: string[] } };
+    await screen.run(() => {
+      const first = orbit.state("first"), second = orbit.state("second"), switched = orbit.state(false), writes: string[] = [];
+      orbit.stand("rebind", () => {
+        const value = switched.value ? second : first;
+        return orbit.h(orbit.PlainField, { label: ["任务", "Task"], value, onCommit: text => {
+          writes.push(value === first ? "first" : "second");
+          value.value = text;
+        } });
+      }, "width:400px;padding:16px");
+      Object.assign(window, { rebindCheck: { switchTask() { switched.value = true; }, read: () => ({ first: first.peek(), second: second.peek(), writes }) } });
+    });
+    await screen.click(await screen.at("#rebind input"));
+    await screen.key("End");
+    await screen.type("-typed");
+    await screen.run(() => { (window as unknown as { rebindCheck: Check }).rebindCheck.switchTask(); });
+    await screen.rest(100);
+    const seen = await screen.run(() => ({ ...(window as unknown as { rebindCheck: Check }).rebindCheck.read(), shown: document.querySelector<HTMLInputElement>("#rebind input")!.value }));
+    assert.deepEqual(seen, { first: "first-typed", second: "second", writes: ["first"], shown: "second" });
+  } },
+  { name: "plain field never keeps, quotes or restores a refused secret", async run({ screen }) {
+    type Check = { close(): void; open(): void; read(): { kept: boolean; quoted: boolean; attempts: number } };
+    await screen.run(() => {
+      const value = orbit.state("");
+      let held: unknown = null, kept = false, attempts = 0;
+      const keep = { read: () => held, write: (_key: string, data: unknown) => {
+        held = data;
+        if (JSON.stringify(data)?.includes("synthetic-secret")) kept = true;
+        return true;
+      } };
+      const open = () => orbit.stand("masked", () => orbit.h(orbit.PlainField, {
+        label: ["密钥", "Key"], kind: "secret", value, keep,
+        onCommit: async () => { attempts++; throw new Error("refused"); },
+      }), "width:400px;padding:16px");
+      const mount = open();
+      Object.assign(window, { maskedCheck: { close: () => mount.end(), open: () => { open(); }, read: () => ({ kept, attempts, quoted: document.body.innerText.includes("synthetic-secret") }) } });
+    });
+    await screen.click(await screen.at("#masked input"));
+    await screen.type("synthetic-secret");
+    await screen.rest(500);
+    await screen.key("Enter");
+    await screen.rest(100);
+    await screen.run(() => { (window as unknown as { maskedCheck: Check }).maskedCheck.close(); });
+    await screen.rest(350);
+    const seen = await screen.run(() => (window as unknown as { maskedCheck: Check }).maskedCheck.read());
+    await screen.run(() => { (window as unknown as { maskedCheck: Check }).maskedCheck.open(); });
+    await screen.rest(100);
+    const restored = await screen.run(() => !!document.querySelector<HTMLInputElement>("#masked input")!.value);
+    assert.deepEqual({ ...seen, restored }, { attempts: 1, kept: false, quoted: false, restored: false });
+  } },
+  { name: "plain field waits for Chinese composition to end before the timer saves", async run({ screen }) {
+    await screen.run(() => {
+      const value = orbit.state(""), writes: string[] = [];
+      orbit.stand("composing", () => orbit.h(orbit.PlainField, {
+        label: ["名称", "Name"], value, debounceMs: 135, onCommit: text => { writes.push(text); value.value = text; },
+      }), "width:400px;padding:16px");
+      Object.assign(window, { composingWrites: writes });
+    });
+    const writes = () => screen.run(() => (window as unknown as { composingWrites: string[] }).composingWrites);
+    await screen.click(await screen.at("#composing input"));
+    await screen.compose("zhong");
+    await screen.rest(320);
+    const during = await writes();
+    await screen.type("中");
+    await screen.rest(320);
+    assert.deepEqual({ during, after: await writes() }, { during: [], after: ["中"] });
+  } },
   { name: "switch toggles by pointer, label and keyboard, reverts with a toast on async failure, and keeps locked reason visible", async run({ screen }) {
     await screen.run(() => {
       const a = orbit.state(false), b = orbit.state(true), c = orbit.state(true), resets: number[] = [];
@@ -756,6 +824,65 @@ export const fields: readonly Proof[] = [
       assert.match(again.problem, /未能保存/);
       await screen.key("Escape");
     }
+  } },
+  { name: "a plain field drawn for another value finishes the save of the one before, and never stores letters that an input method still composes", async run({ screen }) {
+    type Bench = { tried: string[]; answers: (() => void)[]; first: { value: string }; second: { value: string }; other: { value: boolean }; mount: { end(): void } };
+    const begin = (slow: boolean, debounceMs = 0) => screen.run((slow: boolean, debounceMs: number) => {
+      orbit.clear();
+      const first = orbit.state("one"), second = orbit.state("two"), other = orbit.state(false), tried: string[] = [], answers: Bench["answers"] = [];
+      const mount = orbit.stand("whose", () => {
+        const value = other.value ? second : first, name = other.value ? "second" : "first";
+        const onCommit = (text: string) => { tried.push(`${name}: ${text}`); if (!slow) { value.value = text; return undefined; } return new Promise<void>(done => { answers.push(() => { value.value = text; done(); }); }); };
+        return [orbit.h(orbit.PlainField, { label: ["任务", "Task"], value, debounceMs, onCommit }), orbit.h(orbit.Button, { label: ["别处", "Elsewhere"], onPress() {} })];
+      }, "width:420px;padding:16px");
+      Object.assign(window, { whose: { tried, answers, first, second, other, mount } });
+    }, slow, debounceMs);
+    const input = "#whose input";
+    const edit = async () => { await screen.rest(40); await screen.click(await screen.at(input)); await screen.key("End"); await screen.type("-a"); };
+    const turn = (to: boolean) => screen.run((to: boolean) => { (window as unknown as { whose: Bench }).whose.other.value = to; }, to);
+    const answer = async () => { await screen.run(() => { (window as unknown as { whose: Bench }).whose.answers.shift()!(); }); await screen.rest(40); };
+    const seen = () => screen.run((input: string) => { const { tried, first, second } = (window as unknown as { whose: Bench }).whose; return { tried: [...tried], first: first.value, second: second.value, shown: document.querySelector<HTMLInputElement>(input)?.value ?? null }; }, input);
+
+    await begin(true);
+    await edit();
+    await screen.key("Enter");
+    await screen.type("b");
+    await turn(true);
+    await screen.rest(40);
+    await answer();
+    await answer();
+    assert.deepEqual(await seen(), { tried: ["first: one-a", "first: one-ab"], first: "one-ab", second: "two", shown: "two" });
+    await turn(false);
+    await screen.rest(40);
+    assert.equal((await seen()).shown, "one-ab");
+
+    for (const goes of ["the field", "its value"]) {
+      await begin(false);
+      await edit();
+      await screen.compose("zhong");
+      if (goes === "the field") await screen.run(() => { (window as unknown as { whose: Bench }).whose.mount.end(); }); else await turn(true);
+      await screen.rest(60);
+      const { tried, second } = await seen();
+      assert.deepEqual([tried, second], [["first: one-a"], "two"], `${goes} goes while one composes`);
+    }
+
+    await begin(false);
+    await edit();
+    await screen.compose("zhong");
+    await screen.click(await screen.at("#whose button"));
+    await screen.rest(60);
+    const left = await seen();
+    assert.deepEqual(left.tried, [`first: ${left.shown}`], "a press elsewhere ends the composition, and what stands then is stored once");
+
+    await begin(false, 150);
+    await edit();
+    await screen.compose("zhong");
+    await screen.rest(320);
+    assert.deepEqual((await seen()).tried, [], "a time that ran before rests while one composes");
+    await screen.type("中");
+    await screen.rest(320);
+    assert.deepEqual((await seen()).tried, ["first: one-a中"]);
+    await screen.run(() => { delete (window as unknown as { whose?: unknown }).whose; });
   } },
   { name: "Escape and a button that decides give up a plain field from the press down, also when its own time to save comes before the release", async run({ screen }) {
     type Bench = { tried: string[]; answers: (() => void)[]; value: { value: string } };

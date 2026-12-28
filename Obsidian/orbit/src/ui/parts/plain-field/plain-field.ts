@@ -28,6 +28,9 @@ const formatStep = (value: number, step: number) => {
   return d > 0 ? Number(value.toFixed(d)).toString() : String(Math.round(value));
 };
 
+/** Where a secret is kept while it is typed. */
+const NOWHERE: Keep = { read: () => null, write: () => true };
+
 /** What a refusal says for people. */
 const saysOf = (error: unknown): Words | undefined => {
   const { says } = (error ?? {}) as { readonly says?: { readonly zh: string; readonly en: string } };
@@ -113,6 +116,7 @@ export const PlainField = component({
     slip: ["浮卡里，纠错写在字段下面", "In a slip, with what is wrong below it"],
   },
 }, ui => {
+  type Shown = ReturnType<typeof ui.props.peek>;
   const ids = fieldIds(ui);
   const inputRef = createRef<HTMLInputElement>();
   const areaRef = createRef<HTMLTextAreaElement>();
@@ -122,8 +126,7 @@ export const PlainField = component({
   /** A field of a draft is stored with its dialog; every other value has its writer. */
   const isDrafted = () => { const { onCommit, value } = ui.props.peek(); return !onCommit && isDraftField(value); };
 
-  const localCheck = (raw: string): Words | undefined => {
-    const { kind, min, max, validate } = ui.props.peek();
+  const localCheck = (raw: string, { kind, min, max, validate } = ui.props.peek()): Words | undefined => {
     if (validate) return validate(raw);
     if (kind === "number" || kind === "slider") {
       if (!raw.trim()) return undefined;
@@ -135,39 +138,48 @@ export const PlainField = component({
     return undefined;
   };
 
-  const quoted = (text: string): Words => !text.trim() ? ui.words("nothing") : asWritten(ui.props.peek().kind === "secret" ? "••••••" : text.length > QUOTED ? `${text.slice(0, QUOTED)}…` : text);
   const about = ({ id }: Writer) => `plain-field:${id}`;
   /** Nobody sees these words in the field any more, so they are said where the person is now. */
-  const left = (why: Unsaved | null, writer: Writer) => {
-    const { home } = ui.host, at = ui.ground.win.peek().closed ? home : ui.ground, key = about(writer), text = writer.words.peek(), says = why === "refused" && saysOf(writer.failure.peek()?.error);
+  const left = (why: Unsaved | null, writer: Writer, { label, keep, kind }: Shown) => {
+    const secret = kind === "secret", { home } = ui.host, at = ui.ground.win.peek().closed ? home : ui.ground, key = about(writer), text = writer.words.peek(), says = why === "refused" && saysOf(writer.failure.peek()?.error);
     if (!why || why === "unfit" && !text.trim()) return untoast(ui.host, key);
+    const typed = !text.trim() ? ui.words("nothing") : asWritten(secret ? "••••••" : text.length > QUOTED ? `${text.slice(0, QUOTED)}…` : text);
     toast(at, {
-      key, tone: "warn", lasting: !ui.props.peek().keep, text: fill(ui.words(says ? "refusedFor" : why), { label: ui.props.peek().label, typed: quoted(text), ...says && { says } }),
-      action: { label: ui.words("copy"), onPress: () => at.win.peek().navigator.clipboard.writeText(text) },
+      key, tone: "warn", lasting: !keep, text: fill(ui.words(says ? "refusedFor" : why), { label, typed, ...says && { says } }),
+      ...!secret && { action: { label: ui.words("copy"), onPress: () => at.win.peek().navigator.clipboard.writeText(text) } },
     });
+    if (secret && why !== "silent") writer.giveUp();
   };
-  const begin = (): Writer | null => {
+  /** What is typed belongs to the value that it was typed for, with all that was last drawn for that one: `own` stays behind when the field is drawn for another. */
+  const begin = (own: { props: Shown }): Writer | null => {
     if (isDrafted()) return null;
-    const { value, keep, onCommit, clears } = ui.props.peek(), { clock, life } = ui.host;
+    const { value, keep, kind, onCommit, clears } = own.props, { clock, life } = ui.host;
     const save = async (raw: string) => {
-      await ui.props.peek().onCommit!(raw);
-      const { problem } = ui.props.peek();
+      await own.props.onCommit!(raw);
+      const { problem } = own.props;
       if (problem && !clears && value.peek() !== raw) throw new Error(problem[1]);
     };
     return Writer.open(value, {
       ...onCommit && { save }, clears,
-      may: raw => { const { locked, changed } = ui.props.peek(); return !locked && !changed && !localCheck(raw); },
-      left,
-    }, keep, { now: () => clock.now(), after: (ms, run) => life.after(ms, run) });
+      may: raw => { const { locked, changed } = own.props; return !locked && !changed && !localCheck(raw, own.props); },
+      left: (why, writer) => { left(why, writer, own.props); },
+    }, kind === "secret" ? NOWHERE : keep, { now: () => clock.now(), after: (ms, run) => life.after(ms, run) });
   };
-  let writer = begin();
+  let own = { props: ui.props.peek() }, writer = begin(own);
+  /** What stood in the field before an input method began to compose; null while none does. */
+  let before: string | null = null;
+  let pressed: Element | null = null;
+  /** Letters that are still being composed are no words yet, so they go with the field. */
+  const end = () => { if (before !== null) writer?.type(before); before = null; writer?.close(); };
+  const free = () => { if (!pressed && before === null) writer?.release(); };
   ui.life.effect(() => {
-    const { value } = ui.props.value;
-    if (!writer || writer.value === value) return;
-    writer.close();
-    writer = begin();
+    const props = ui.props.value;
+    if (own.props.value === props.value) { own.props = props; return; }
+    end();
+    revealed.value = false;
+    writer = begin(own = { props });
   });
-  ui.life.own(() => writer?.close());
+  ui.life.own(end);
 
   const currentText = () => writer ? writer.words.peek() : ui.props.peek().value.peek();
   const type = (next: string) => {
@@ -200,14 +212,14 @@ export const PlainField = component({
     writer?.ask();
   };
 
-  let ground: HTMLElement | null = null;
+  let ground: HTMLElement | null = null, shown: Writer | null = null;
   ui.drawn(() => {
+    if (writer && writer !== shown) untoast(ui.host, about(writer));
+    shown = writer;
     if (ground || !wrapBox.current) return;
     ground = wrapBox.current.closest<HTMLElement>(".orbit-layer") ?? wrapBox.current;
-    if (writer) untoast(ui.host, about(writer));
-    let pressed: Element | null = null;
-    const down = (target: EventTarget | null) => { pressed = deciding(target); if (pressed) writer?.press(); else writer?.release(); };
-    const up = (event: Event) => { if (pressed && deciding(event.target) !== pressed) writer?.release(); pressed = null; };
+    const down = (target: EventTarget | null) => { pressed = deciding(target); if (pressed) writer?.press(); else free(); };
+    const up = (event: Event) => { const off = pressed && deciding(event.target) !== pressed; pressed = null; if (off) free(); };
     ui.life.on(ground, "pointerdown", event => { down(event.target); }, { capture: true });
     ui.life.on(ground, "keydown", event => { if (event.key === " ") down(event.target); }, { capture: true });
     for (const type of ["pointerup", "pointercancel"] as const) ui.life.on(ground.ownerDocument, type, up, { capture: true });
@@ -377,6 +389,7 @@ export const PlainField = component({
           toward: "start",
           onPress: () => {
             type("");
+            writer?.release();
             writer?.ask();
             inputRef.current?.focus();
           },
@@ -396,6 +409,8 @@ export const PlainField = component({
       ...ui.at(undefined, { kind }),
       ref: wrapBox,
       onFocusOut,
+      onCompositionStart: () => { before = currentText(); writer?.press(); },
+      onCompositionEnd: () => { before = null; free(); },
     },
     createElement(Field, {
       label, place, note, problem: err, locked, scope, changed: shownChanged,

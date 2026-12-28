@@ -39,7 +39,7 @@ export class Writer {
   #shown = 0;
   /** The words are to be stored as soon as nothing is in the way. */
   #wants = false;
-  /** A button that decides about the words is pressed and not released yet. */
+  /** Nothing goes out: a button that decides about the words is down, or an input method composes. */
   #pressed = false;
   /** The person has chosen his words, while they were on their way, over what somebody else had written meanwhile. */
   #chosen = false;
@@ -82,7 +82,6 @@ export class Writer {
 
   /** With a time it is stored by itself once nothing more was typed for so long. */
   type(value: string, after = 0) {
-    this.#pressed = false;
     this.failure.value = null;
     this.words.value = value;
     this.#stop();
@@ -115,14 +114,14 @@ export class Writer {
     this.release();
   }
 
-  /** A button goes down that will give up the words: until it is released nothing is stored. */
+  /** A button goes down that will give up the words, or an input method begins to compose: until the release nothing is stored. */
   press() {
     if (this.#timer) this.#wants = true;
     this.#stop();
     this.#pressed = true;
   }
 
-  /** It was released without deciding. */
+  /** It was released without deciding, or the words are whole again. */
   release() {
     if (!this.#pressed) return;
     this.#pressed = false;
@@ -176,8 +175,8 @@ export class Writer {
     this.#following?.();
     this.#following = null;
     this.#draft.flush();
-    if (!waits && writers.get(value) === this) writers.delete(value);
     this.#way.left(!waits ? null : failure.peek() ? "refused" : words.overtaken.peek() ? "overtaken" : "unfit", this);
+    if (!words.edit.peek() && writers.get(value) === this) writers.delete(value);
   }
 }
 
