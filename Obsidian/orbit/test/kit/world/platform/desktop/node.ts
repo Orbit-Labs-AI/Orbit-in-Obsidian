@@ -39,6 +39,7 @@ export function notesIn(root: string): Notes {
   const disk = folder(root), read = (path: string): Promise<string | undefined> => disk.read(path);
   return {
     read,
+    review: async () => false,
     async replace(path, seen, text) {
       if (await read(path) !== seen) return false;
       await writeWhole(disk, path, text);
