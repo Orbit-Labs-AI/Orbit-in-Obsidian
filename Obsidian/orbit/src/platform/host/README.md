@@ -7,7 +7,9 @@ English | [简体中文](README.zh-CN.md)
 
 [Startup](../../main.ts) checks for ES2024 and Web Locks before importing the kernel and [module registry](../../modules/index.ts). Use iOS 17.4 or newer, or a current Android WebView. Obsidian need not wait for disk access. Wait for `plugin.ready` and check `plugin.running` before using Orbit. Windows of one app share a kernel. A second owner of a local image waits for a browser lock. On quit Orbit drains pending work, but waits at most 5 seconds for a stuck start or close.
 
-Before opening the kernel, the host checks the [Team store and settings paths](location.ts) once. A Team record, a Team-only setting or a directory it cannot check means Team. An old plugin folder alone does not count. A Personal vault stays solo. If Team data arrives while Orbit is open, restart Orbit before working with it. Callers of `Orbit.open` must supply `setup.workspace`.
+Before recovery the host checks the [Team store and settings paths](location.ts) and supplies `setup.workspace` to `Orbit.open`. A Team record, an empty or unreadable Team store, or unreadable Sync state selects Team mode. A personal folder such as `Collaboration/Documents`, an old plugin folder alone or Sync state with `maintainers: null` does not.
+
+While Orbit runs solo, an arriving Team path pauses vault writes immediately, including staged files awaiting publication. If the check confirms Team mode, Orbit notifies the user and restarts. Drafts stay on the device. Removing Team files does not switch a running session back to solo.
 
 ## What survives
 

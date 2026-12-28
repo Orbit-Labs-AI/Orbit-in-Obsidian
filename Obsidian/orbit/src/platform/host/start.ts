@@ -1,29 +1,34 @@
-import { Platform, type App, type FileSystemAdapter } from "obsidian";
+import { Platform, type App, type Events, type FileSystemAdapter } from "obsidian";
 import { Orbit, type Clock, type Module, type Setup } from "../../kernel/index.ts";
 import { clock } from "./clock.ts";
 import { device, hash, person, random } from "./device.ts";
 import { phone, type Disk } from "./disk.ts";
 import { kernel, type Host } from "./kernel.ts";
 import { busy, changed, failed, lost, type Tell } from "./messages.ts";
-import { workspace } from "./location.ts";
+import { monitor } from "./location.ts";
 import { owner } from "./owner.ts";
 import { guarded, offline, recover } from "./storage.ts";
 
-function watch(app: App, time: Clock): Disk["watch"] {
+function watch(app: App, time: Clock, life: AbortSignal, arrived: (path: string) => void): Disk["watch"] {
+  const { vault } = app;
+  let report: ((path?: string) => void) | undefined;
+  const notify = (path: string) => {
+    if (path.startsWith("Orbit/") && !path.includes("/.")) report?.(path.slice(6));
+    else arrived(path);
+  };
+  const refs = [
+    vault.on("create", file => notify(file.path)),
+    vault.on("modify", file => notify(file.path)),
+    vault.on("delete", file => notify(file.path)),
+    vault.on("rename", (file, old) => { notify(old); notify(file.path); }),
+    (vault as Events).on("raw", path => { if (typeof path === "string" && path.startsWith(vault.configDir + "/")) arrived(path); }),
+  ];
+  life.addEventListener("abort", () => { for (const ref of refs) vault.offref(ref); }, { once: true });
   return (changed, signal) => {
     if (signal.aborted) return;
-    const notify = (path: string) => {
-      if (path.startsWith("Orbit/") && !path.includes("/.")) changed(path.slice(6));
-    };
-    const { vault } = app;
-    const refs = [
-      vault.on("create", file => notify(file.path)),
-      vault.on("modify", file => notify(file.path)),
-      vault.on("delete", file => notify(file.path)),
-      vault.on("rename", (file, old) => { notify(old); notify(file.path); }),
-    ];
+    report = changed;
     time.woke(() => changed(), signal);
-    signal.addEventListener("abort", () => { for (const ref of refs) vault.offref(ref); }, { once: true });
+    signal.addEventListener("abort", () => { report = undefined; }, { once: true });
   };
 }
 
@@ -99,9 +104,16 @@ async function run(app: App, modules: readonly Module[], setup: Omit<Setup, "wor
   try {
     signal.throwIfAborted();
     const time = clock(window, document, lifetime.signal, place.mobile);
-    const space = await workspace(app.vault.adapter, app.vault.configDir, app.vault.getName());
+    const status = monitor(app.vault.adapter, app.vault.configDir, app.vault.getName(), () => {
+      if (signal.aborted || lifetime.signal.aborted) return;
+      tell({ en: "Team data detected. Orbit is restarting in team mode. Drafts stay on this device.",
+        zh: "检测到团队数据，Orbit 正以团队模式重新启动。草稿保留在本机。" });
+      options.restart();
+    });
+    const observe = watch(app, time, lifetime.signal, status.arrived);
+    const space = await status.open();
     signal.throwIfAborted();
-    const storage = guarded(place.files, memory.writable, tell);
+    const storage = guarded(place.files, memory.writable, tell, status.paused);
     const files = await recover(storage, memory.local, () => tell(changed));
     const identity = await device(memory.local, async (id, why) => {
       await memory.registration?.remember(id);
@@ -113,7 +125,7 @@ async function run(app: App, modules: readonly Module[], setup: Omit<Setup, "wor
     await memory.registration?.remember(identity.id);
     let cleanBefore = memory.writable() ? time.now() - 86_400_000 : undefined;
     const disk: Disk = {
-      ...files, watch: watch(app, time),
+      ...files, watch: observe,
       async write(path, text) {
         await files.write(path, text);
         await memory.registration?.written(path, text).catch(() => tell(lost));

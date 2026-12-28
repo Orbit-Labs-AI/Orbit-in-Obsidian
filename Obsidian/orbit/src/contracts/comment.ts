@@ -242,6 +242,7 @@ export const commentModule = contract({
   gives: [
     command(openNew, {
       icon: "message-square-plus",
+      needs: "note",
       hotkey: "Mod+Shift+M",
       replaces: [
         "team/orbit-comments/command/comment-document",
