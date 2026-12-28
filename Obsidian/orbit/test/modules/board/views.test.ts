@@ -337,3 +337,94 @@ test("updateLook stores opened, changed, and at independently without wiping oth
   await world.finish(me.call(updateLook, { place: "ada/all", changed: { layout: "columns", showArchived: true } }))
   deepStrictEqual(me.get(looks, "ada/all")!.changed, { layout: "columns", showArchived: true })
 })
+
+test("board.list cuts rows to what the caller may see for Ada, Bob, and an agent", async () => {
+  const { world, ada, bob, sync } = await teamPair()
+  const { out: { tasks: [adaTask] } } = await world.finish(ada.orbit.me.call(createTask, {
+    title: "Ada task", assignees: [{ to: "person", person: "ada" }],
+  }))
+  const { out: { tasks: [bobTask] } } = await world.finish(bob.orbit.me.call(createTask, {
+    title: "Bob task", assignees: [{ to: "person", person: "bob" }],
+  }))
+  const { out: { tasks: [agentTask] } } = await world.finish(ada.orbit.me.call(createTask, {
+    title: "Ada agent task", assignees: [{ to: "agent", person: "ada", agent: "codex" }],
+  }))
+  const { out: { view: privKey } } = await world.finish(ada.orbit.me.call(createView, {
+    name: "Ada private list", view: { layout: "list", search: "Ada" }, shared: false,
+  }))
+  const { out: { view: sharedMeKey } } = await world.finish(ada.orbit.me.call(createView, {
+    name: "Assigned to me", view: { layout: "list", filters: { assignees: [{ ref: "me" }] } }, shared: true,
+  }))
+  await sync()
+
+  const idsOf = (ans: BoardAnswer) => ans.rows.flatMap(r => r.kind === "item" && !r.context ? [r.id] : [])
+
+  const adaMine = (await world.finish(ada.orbit.me.call(listBoard, { start: "mine" }))).out
+  ok(idsOf(adaMine).includes(adaTask!))
+  strictEqual(idsOf(adaMine).includes(bobTask!), false)
+
+  const bobMine = (await world.finish(bob.orbit.me.call(listBoard, { start: "mine" }))).out
+  ok(idsOf(bobMine).includes(bobTask!))
+  strictEqual(idsOf(bobMine).includes(adaTask!), false)
+
+  const adaShared = (await world.finish(ada.orbit.me.call(listBoard, { start: sharedMeKey }))).out
+  deepStrictEqual(idsOf(adaShared), [adaTask!])
+  const bobShared = (await world.finish(bob.orbit.me.call(listBoard, { start: sharedMeKey }))).out
+  deepStrictEqual(idsOf(bobShared), [bobTask!])
+
+  const adaPriv = (await world.finish(ada.orbit.me.call(listBoard, { start: privKey }))).out
+  strictEqual(adaPriv.count, 2)
+  await rejects(world.finish(bob.orbit.me.call(listBoard, { start: privKey })), code("no-view"))
+
+  const adaAgent = ada.orbit.as({ person: "ada", agent: { id: "codex" } }, "agent")
+  const agentRead = (await world.finish(adaAgent.call(listBoard, { start: "agents" }))).out
+  deepStrictEqual(idsOf(agentRead), [agentTask!])
+  const agentPriv = (await world.finish(adaAgent.call(listBoard, { start: privKey }))).out
+  strictEqual(agentPriv.count, 2)
+  const bobAgent = bob.orbit.as({ person: "bob", agent: { id: "codex" } }, "agent")
+  await rejects(world.finish(bobAgent.call(listBoard, { start: privKey })), code("no-view"))
+})
+
+test("saved views and board.list stay responsive on 2,000 tasks", async () => {
+  const { world, me } = await desk(Alone, "ada")
+  const projectKeys: string[] = []
+  for (let p = 0; p < 6; p++) {
+    const { out: { project } } = await world.finish(me.call(createProject, { name: `Project ${p + 1}` }))
+    projectKeys.push(project)
+  }
+  const priorities = ["none", "low", "medium", "high", "urgent"] as const
+  const statuses = ["backlog", "todo", "in-progress"] as const
+  const total = 2_000
+  for (let batch = 0; batch < total; batch += 200) {
+    const pending: PromiseLike<unknown>[] = []
+    for (let i = batch; i < Math.min(batch + 200, total); i++) {
+      pending.push(me.call(createTask, {
+        title: `Scale task ${i + 1}`,
+        status: statuses[i % statuses.length]!,
+        priority: priorities[i % priorities.length]!,
+        project: projectKeys[i % projectKeys.length]! as `project:${string}`,
+      }))
+    }
+    await world.finish(Promise.all(pending))
+  }
+  strictEqual([...me.all(tasks)].length, total)
+
+  const { out: { view: highKey } } = await world.finish(me.call(createView, {
+    name: "High priority scale", view: { layout: "list", filters: { priority: ["high", "urgent"] }, group: "project" },
+  }))
+  const { out: { view: colsKey } } = await world.finish(me.call(createView, {
+    name: "Columns scale", view: { layout: "columns", group: "status" },
+  }))
+
+  const samples: number[] = []
+  for (let round = 0; round < 5; round++) {
+    const start = performance.now()
+    const res = (await world.finish(me.call(listBoard, { start: round % 2 === 0 ? highKey : colsKey, limit: 100 }))).out
+    samples.push(performance.now() - start)
+    strictEqual(res.count, round % 2 === 0 ? 800 : 2_000)
+    ok(res.more !== null)
+  }
+  const sorted = [...samples].sort((a, b) => a - b)
+  const median = sorted[Math.floor(sorted.length / 2)]!
+  ok(median < 250, `expected board.list median < 250 ms on 2,000 tasks, got ${median.toFixed(1)} ms`)
+})
