@@ -19,11 +19,18 @@ export interface RenderedDiagramImage {
   readonly height: number;
 }
 
+export interface DrawnPicture {
+  readonly png: Uint8Array;
+  readonly width: number;
+  readonly height: number;
+}
+
 export interface WordHostAdapter {
   readonly isMobile: boolean;
   desktop(): Promise<WordDesktopBackend | null>;
   readBinaryAsset(assetPath: string): Promise<Uint8Array | null>;
   rasterizeSvg?(svg: string, width: number, height: number): Promise<Uint8Array | null>;
+  pictureToPng?(bytes: Uint8Array, type: string): Promise<DrawnPicture | null>;
   renderMermaid?(source: string, sourcePath: string): Promise<RenderedDiagramImage | null>;
   saveWordToVault(defaultName: string, bytes: Uint8Array, folderPath?: string): Promise<string>;
 }
@@ -50,42 +57,61 @@ function parseSvgSize(svg: string): { width: number; height: number } {
   };
 }
 
-async function rasterizeSvgInBrowser(svg: string, width: number, height: number): Promise<Uint8Array | null> {
+async function drawAsPng(
+  source: Blob,
+  sizeOf: (image: HTMLImageElement) => { readonly width: number; readonly height: number; readonly scale: number },
+): Promise<DrawnPicture | null> {
   if (typeof document === "undefined" || typeof Image === "undefined" || typeof Blob === "undefined" || typeof URL === "undefined") {
     return null;
   }
-  const scale = 2;
-  const w = Math.max(16, Math.min(2000, Math.round(width)));
-  const h = Math.max(16, Math.min(2000, Math.round(height)));
-  const prepared = svg.includes("xmlns=")
-    ? svg
-    : svg.replace(/<svg\b/i, '<svg xmlns="http://www.w3.org/2000/svg"');
-  const blob = new Blob([prepared], { type: "image/svg+xml;charset=utf-8" });
-  const url = URL.createObjectURL(blob);
+  const url = URL.createObjectURL(source);
   try {
     const img = await new Promise<HTMLImageElement>((resolve, reject) => {
       const el = new Image();
       el.onload = () => resolve(el);
-      el.onerror = () => reject(new Error("SVG load failed"));
+      el.onerror = () => reject(new Error("The picture could not be read."));
       el.src = url;
     });
     const canvas = document.createElement("canvas");
-    canvas.width = w * scale;
-    canvas.height = h * scale;
+    const { width, height, scale } = sizeOf(img);
+    canvas.width = Math.round(width * scale);
+    canvas.height = Math.round(height * scale);
     const ctx = canvas.getContext("2d");
     if (!ctx) return null;
     ctx.fillStyle = "#ffffff";
     ctx.fillRect(0, 0, canvas.width, canvas.height);
-    ctx.scale(scale, scale);
-    ctx.drawImage(img, 0, 0, w, h);
+    ctx.drawImage(img, 0, 0, canvas.width, canvas.height);
     const pngBlob = await new Promise<Blob | null>(resolve => canvas.toBlob(resolve, "image/png"));
     if (!pngBlob) return null;
-    return new Uint8Array(await pngBlob.arrayBuffer());
+    return { png: new Uint8Array(await pngBlob.arrayBuffer()), width, height };
   } catch {
     return null;
   } finally {
     URL.revokeObjectURL(url);
   }
+}
+
+async function rasterizeSvgInBrowser(svg: string, width: number, height: number): Promise<Uint8Array | null> {
+  const within = (size: number) => Math.max(16, Math.min(2000, Math.round(size)));
+  const prepared = svg.includes("xmlns=")
+    ? svg
+    : svg.replace(/<svg\b/i, '<svg xmlns="http://www.w3.org/2000/svg"');
+  const drawn = await drawAsPng(new Blob([prepared], { type: "image/svg+xml;charset=utf-8" }), () => ({
+    width: within(width),
+    height: within(height),
+    scale: 2,
+  }));
+  return drawn?.png ?? null;
+}
+
+const MAX_CANVAS_SIDE = 4000;
+
+function rasterPictureToPng(bytes: Uint8Array, type: string): Promise<DrawnPicture | null> {
+  return drawAsPng(new Blob([new Uint8Array(bytes)], { type }), ({ naturalWidth: width, naturalHeight: height }) => ({
+    width,
+    height,
+    scale: Math.min(1, MAX_CANVAS_SIDE / Math.max(width, height)),
+  }));
 }
 
 async function renderMermaidInObsidian(app: App, source: string, sourcePath: string): Promise<RenderedDiagramImage | null> {
@@ -155,6 +181,8 @@ export function createObsidianWordAdapter(plugin: Plugin): WordHostAdapter {
     },
 
     rasterizeSvg: rasterizeSvgInBrowser,
+
+    pictureToPng: rasterPictureToPng,
 
     renderMermaid(source: string, sourcePath: string): Promise<RenderedDiagramImage | null> {
       return renderMermaidInObsidian(app, source, sourcePath);

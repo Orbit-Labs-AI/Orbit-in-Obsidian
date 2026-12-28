@@ -11,9 +11,9 @@ import type {
   StillFootnote,
   StillImageData,
   StillRasterKind,
-  StillRun,
 } from "../../shared/still.ts";
-import { fromNote, type ExportOmission, type ExportOmissionKind, type NoteExportWays } from "./note.ts";
+import { describeOmission, fromNote, type ExportOmission, type ExportOmissionKind, type NoteExportWays } from "./note.ts";
+import { walkStill } from "./still-walk.ts";
 import { parsePageRange } from "./pdf/layout.ts";
 import { cleanName } from "./pdf/settings.ts";
 import type { WordExportResult, WordExportWarning } from "./word/index.ts";
@@ -140,7 +140,7 @@ function checkAborted(signal: AbortSignal | undefined, zh: boolean): void {
   }
 }
 
-export function detectImageKind(target: string, bytes: Uint8Array): StillRasterKind | "svg" | null {
+export function detectImageKind(target: string, bytes: Uint8Array): StillRasterKind | "svg" | "webp" | null {
   if (bytes.length >= 8 && bytes[0] === 0x89 && bytes[1] === 0x50 && bytes[2] === 0x4e && bytes[3] === 0x47) {
     return "png";
   }
@@ -153,6 +153,8 @@ export function detectImageKind(target: string, bytes: Uint8Array): StillRasterK
   if (bytes.length >= 2 && bytes[0] === 0x42 && bytes[1] === 0x4d) {
     return "bmp";
   }
+  const tag = (at: number) => String.fromCharCode(...bytes.subarray(at, at + 4));
+  if (tag(0) === "RIFF" && tag(8) === "WEBP") return "webp";
   const lower = target.toLowerCase();
   if (lower.endsWith(".svg")) return "svg";
   if (lower.endsWith(".png")) return "png";
@@ -235,6 +237,7 @@ export function buildNoteWays(
   return {
     path: note.path,
     title: note.basename,
+    strictLineBreaks: adapter.getVaultConfig("strictLineBreaks") === true,
     today: () => adapter.formatDateNow().date,
     parseProperties: yaml => adapter.parseFrontmatter("---\n" + yaml + "\n---\n"),
     note: async ref => {
@@ -255,6 +258,11 @@ export function buildNoteWays(
       if (!bytes || bytes.byteLength === 0) return null;
       const kind = detectImageKind(resolvedPath, bytes);
       if (!kind) return null;
+      if (kind === "webp") {
+        if (!renderDiagrams) return { data: { kind: "png", bytes }, width: 480, height: 300 };
+        const drawn = await wordAdapter.pictureToPng?.(bytes, "image/webp");
+        return drawn ? { data: { kind: "png", bytes: drawn.png }, width: drawn.width, height: drawn.height } : null;
+      }
       const dims = readImageDimensions(kind, bytes);
       if (kind === "svg") {
         const svg = new TextDecoder("utf-8").decode(bytes);
@@ -264,13 +272,12 @@ export function buildNoteWays(
         const data: StillImageData = png
           ? { kind: "svg", svg, fallback: { kind: "png", bytes: png } }
           : { kind: "svg", svg };
-        return { data, width: dims.width, height: dims.height, says: ref.alt || ref.target };
+        return { data, width: dims.width, height: dims.height };
       }
       return {
         data: { kind, bytes },
         width: dims.width,
         height: dims.height,
-        says: ref.alt || ref.target,
       };
     },
     ...(wordAdapter.renderMermaid
@@ -304,63 +311,6 @@ export function buildNoteWays(
   };
 }
 
-function prefixRunsFootnotes(runs: readonly StillRun[], prefix: string): StillRun[] {
-  return runs.map(run => {
-    if (run.is === "footnote") return { ...run, id: prefix + run.id };
-    if (run.is === "link") {
-      return {
-        ...run,
-        ...(run.internal ? { to: prefix + run.to } : {}),
-        runs: prefixRunsFootnotes(run.runs, prefix),
-      };
-    }
-    return run;
-  });
-}
-
-function prefixStillIds(blocks: readonly Still[], prefix: string): Still[] {
-  const prefixText = (text: string | readonly StillRun[]): string | readonly StillRun[] =>
-    typeof text === "string" ? text : prefixRunsFootnotes(text, prefix);
-
-  return blocks.map(blk => {
-    const withId = blk.id ? { id: prefix + blk.id } : {};
-    if (blk.is === "heading" || blk.is === "paragraph") {
-      return {
-        ...blk,
-        ...withId,
-        content: prefixText(blk.content),
-      };
-    }
-    if (blk.is === "list") {
-      return {
-        ...blk,
-        ...withId,
-        items: blk.items.map(it => ({
-          ...it,
-          ...(it.id ? { id: prefix + it.id } : {}),
-          content: prefixText(it.content),
-          ...(it.blocks ? { blocks: prefixStillIds(it.blocks, prefix) } : {}),
-        })),
-      };
-    }
-    if (blk.is === "quote") {
-      return { ...blk, ...withId, blocks: prefixStillIds(blk.blocks, prefix) };
-    }
-    if (blk.is === "callout") {
-      return {
-        ...blk,
-        ...withId,
-        ...(blk.title && typeof blk.title !== "string" ? { title: prefixRunsFootnotes(blk.title, prefix) } : {}),
-        blocks: prefixStillIds(blk.blocks, prefix),
-      };
-    }
-    if (blk.is === "group") {
-      return { ...blk, ...withId, blocks: prefixStillIds(blk.blocks, prefix) };
-    }
-    return blk.id ? { ...blk, ...withId } : blk;
-  });
-}
-
 export function mergeStillDocuments(docs: readonly StillDocument[], title?: string): StillDocument {
   if (docs.length === 0) return { meta: { ...(title ? { title } : {}) }, blocks: [] };
   if (docs.length === 1) return docs[0]!;
@@ -371,15 +321,16 @@ export function mergeStillDocuments(docs: readonly StillDocument[], title?: stri
   for (let i = 0; i < docs.length; i++) {
     const doc = docs[i]!;
     const prefix = "n" + (i + 1) + "-";
+    const id = (value: string) => prefix + value;
     if (i > 0) blocks.push({ is: "page-break" });
     if (doc.meta.title) {
       blocks.push({ is: "heading", level: 1, content: doc.meta.title, id: prefix + "title" });
     }
-    blocks.push(...prefixStillIds(doc.blocks, prefix));
+    blocks.push(...walkStill(doc.blocks, { id }));
     for (const fn of doc.footnotes ?? []) {
       footnotes.push({
-        id: prefix + fn.id,
-        blocks: prefixStillIds(fn.blocks, prefix),
+        id: id(fn.id),
+        blocks: walkStill(fn.blocks, { id }),
       });
     }
   }
@@ -398,7 +349,7 @@ export function mergeStillDocuments(docs: readonly StillDocument[], title?: stri
 }
 
 export function mergeOmissions(lists: readonly (readonly ExportOmission[])[]): readonly ExportOmission[] {
-  const byKind = new Map<ExportOmissionKind, { count: number; samples: string[]; message: { zh: string; en: string } }>();
+  const byKind = new Map<ExportOmissionKind, { count: number; samples: string[] }>();
   for (const list of lists) {
     for (const item of list) {
       const existing = byKind.get(item.kind);
@@ -406,26 +357,16 @@ export function mergeOmissions(lists: readonly (readonly ExportOmission[])[]): r
         byKind.set(item.kind, {
           count: item.count,
           samples: [...item.samples],
-          message: item.message,
         });
       } else {
         existing.count += item.count;
         for (const s of item.samples) {
           if (existing.samples.length < 5 && !existing.samples.includes(s)) existing.samples.push(s);
         }
-        existing.message = {
-          zh: existing.message.zh.replace(/（\d+/, "（" + existing.count),
-          en: existing.message.en.replace(/\(\d+/, "(" + existing.count),
-        };
       }
     }
   }
-  return Array.from(byKind.entries()).map(([kind, v]) => ({
-    kind,
-    count: v.count,
-    message: v.message,
-    samples: v.samples,
-  }));
+  return Array.from(byKind, ([kind, entry]) => describeOmission(kind, entry.count, entry.samples));
 }
 
 function countStillStats(doc: StillDocument, notes: number): WordInspectionStats {
@@ -433,47 +374,27 @@ function countStillStats(doc: StillDocument, notes: number): WordInspectionStats
   let tables = 0;
   let formulas = 0;
   let pictures = 0;
+  const footnotes = doc.footnotes ?? [];
 
-  const walkRuns = (runs: readonly StillRun[]) => {
-    for (const r of runs) {
-      if (r.is === "math") formulas++;
-      else if (r.is === "picture") pictures++;
-      else if (r.is === "link") walkRuns(r.runs);
-    }
-  };
-
-  const walk = (blocks: readonly Still[]) => {
-    for (const b of blocks) {
-      if (b.is === "heading") {
-        headings++;
-        if (typeof b.content !== "string") walkRuns(b.content);
-      } else if (b.is === "paragraph") {
-        if (typeof b.content !== "string") walkRuns(b.content);
-      } else if (b.is === "table") {
-        tables++;
-      } else if (b.is === "math") {
-        formulas++;
-      } else if (b.is === "picture") {
-        pictures++;
-      } else if (b.is === "list") {
-        for (const it of b.items) {
-          if (typeof it.content !== "string") walkRuns(it.content);
-          if (it.blocks) walk(it.blocks);
-        }
-      } else if (b.is === "quote" || b.is === "callout" || b.is === "group") {
-        walk(b.blocks);
-      }
-    }
-  };
-
-  walk(doc.blocks);
+  walkStill([...doc.blocks, ...footnotes.flatMap(fn => fn.blocks)], {
+    block: block => {
+      if (block.is === "heading") headings++;
+      if (block.is === "table" || (block.is === "picture" && block.table)) tables++;
+      if (block.is === "math") formulas++;
+      if (block.is === "picture") pictures++;
+    },
+    run: run => {
+      if (run.is === "math") formulas++;
+      if (run.is === "picture") pictures++;
+    },
+  });
   return {
     notes,
     headings,
     tables,
     formulas,
     pictures,
-    footnotes: doc.footnotes?.length ?? 0,
+    footnotes: footnotes.length,
   };
 }
 

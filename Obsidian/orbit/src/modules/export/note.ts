@@ -7,8 +7,10 @@ import type {
   Span,
 } from "../../shared/markdown/tree.ts";
 import {
+  isStillCellObject,
   stillRunsToPlain,
   stillTextToPlain,
+  stillTextToRuns,
   type Still,
   type StillAlign,
   type StillCell,
@@ -19,8 +21,23 @@ import {
   type StillListItem,
   type StillMeta,
   type StillRun,
+  type StillTableData,
   type StillText,
 } from "../../shared/still.ts";
+import {
+  TEXT_PART_RE,
+  closingTag,
+  decodeEntities,
+  dropsContent,
+  htmlMark,
+  losesNothing,
+  scanHtml,
+  startsLine,
+  type HtmlMark,
+  type HtmlPiece,
+  type HtmlTag,
+} from "./html.ts";
+import { walkStill } from "./still-walk.ts";
 
 export type ExportOmissionKind =
   | "properties"
@@ -35,6 +52,7 @@ export type ExportOmissionKind =
   | "picture-missing"
   | "mermaid-fallback"
   | "orbit-block-fallback"
+  | "footnote-unused"
   | "html-omitted";
 
 export interface ExportOmission {
@@ -78,6 +96,7 @@ export interface NoteExportWays {
   readonly today?: () => string;
   readonly parseProperties?: (yaml: string) => Record<string, unknown> | null;
   readonly maxEmbedDepth?: number;
+  readonly strictLineBreaks?: boolean;
   readonly note?: (
     ref: NoteEmbedTarget,
   ) => ResolvedNoteEmbed | null | undefined | Promise<ResolvedNoteEmbed | null | undefined>;
@@ -101,15 +120,22 @@ export interface FromNoteResult {
   readonly omissions: readonly ExportOmission[];
 }
 
-type TextMarks = {
-  readonly bold?: true;
-  readonly italic?: true;
-  readonly code?: true;
-  readonly highlight?: true;
-  readonly struck?: true;
-  readonly underline?: true;
-  readonly sup?: true;
-  readonly sub?: true;
+type TextMarks = { readonly [mark in HtmlMark]?: true };
+
+type EmbedPiece = {
+  readonly is: "embed";
+  readonly name: string;
+  readonly blocks: readonly Still[];
+};
+
+type Flow = StillRun | EmbedPiece;
+
+type PlacedPicture = {
+  readonly data: StillImageData;
+  readonly width: number;
+  readonly height: number;
+  readonly says: string;
+  readonly caption?: string;
 };
 
 type LinkDef = {
@@ -124,14 +150,19 @@ type OmissionEntry = {
 
 const IMAGE_EXT_RE = /\.(?:png|jpe?g|gif|bmp|webp|svg)$/i;
 const ORBIT_COMMENT_RE = /^<!--[ \t]*orbit-(?:id|container-id|task):[\s\S]*?-->$/i;
-const HTML_COMMENT_RE = /^<!--[\s\S]*?-->$/;
+const JOINED_CHAR_RE = /[\u3000-\u30FF\u3400-\u9FFF\uF900-\uFAFF\uFF00-\uFFEF]/;
 const CJK_CHAR_RE = /[\u3400-\u9FFF\uF900-\uFAFF\u3040-\u30FF\uAC00-\uD7AF]/;
 const ATX_HEADING_RE = /^(?: {0,3}| {1,3}\t[ \t]*)(#{1,6})(?:[ \t]+|$)/;
 const CALLOUT_HEAD_RE = /^(?: {0,3}| {1,3}\t[ \t]*)> ?\[!([^\]\s]+)\]([+-]?)(?:[ \t]+|$)/;
 const EXTERNAL_URL_RE = /^(?:https?:\/\/|mailto:)/i;
 const SAFE_SCHEME_RE = /^(?:https?:|mailto:|#)/i;
 const PRIVATE_SCHEME_RE = /^(?:obsidian:|file:)/i;
+const WIKILINK_IN_PROPERTY_RE = /!?\[\[([^\]|#]*)#?([^\]|]*)(?:\|([^\]]*))?\]\]/g;
 const STANDALONE_ID_RE = /^[ \t]*\^[A-Za-z0-9-]+[ \t]*$/;
+
+export function describeOmission(kind: ExportOmissionKind, count: number, samples: readonly string[]): ExportOmission {
+  return { kind, count, samples, message: omissionMessage(kind, count, samples) };
+}
 
 function omissionMessage(kind: ExportOmissionKind, count: number, samples: readonly string[]): { zh: string; en: string } {
   const sampleTail = samples.length > 0 ? "：" + samples.join("、") : "";
@@ -197,10 +228,15 @@ function omissionMessage(kind: ExportOmissionKind, count: number, samples: reado
         zh: `交互式 Orbit 块无法冻结，已省略（${count} 处）${sampleTail}`,
         en: `Interactive Orbit blocks could not be frozen and were omitted (${count})${sampleTailEn}`,
       };
+    case "footnote-unused":
+      return {
+        zh: `没有正文引用的脚注未写入（${count} 条）${sampleTail}`,
+        en: `Footnotes that nothing refers to were left out (${count})${sampleTailEn}`,
+      };
     case "html-omitted":
       return {
-        zh: `已省略原始 HTML 片段（${count} 处）`,
-        en: `Raw HTML fragments omitted (${count})`,
+        zh: `已省略原始 HTML 片段（${count} 处）${sampleTail}`,
+        en: `Raw HTML fragments omitted (${count})${sampleTailEn}`,
       };
   }
 }
@@ -225,16 +261,7 @@ class OmissionLog {
   }
 
   list(): readonly ExportOmission[] {
-    const out: ExportOmission[] = [];
-    for (const [kind, entry] of this.map) {
-      out.push({
-        kind,
-        count: entry.count,
-        message: omissionMessage(kind, entry.count, entry.samples),
-        samples: entry.samples,
-      });
-    }
-    return out;
+    return Array.from(this.map, ([kind, entry]) => describeOmission(kind, entry.count, entry.samples));
   }
 }
 
@@ -288,7 +315,9 @@ function parseSimpleProperties(tree: MarkdownTree): Record<string, unknown> {
 
 function asString(value: unknown): string | undefined {
   if (typeof value === "string") {
-    const trimmed = value.trim();
+    const trimmed = value
+      .replace(WIKILINK_IN_PROPERTY_RE, (_, target: string, part: string, alias?: string) => alias ?? (stripVaultPath(target) || part))
+      .trim();
     return trimmed.length > 0 ? trimmed : undefined;
   }
   if (value instanceof Date && !Number.isNaN(value.getTime())) {
@@ -331,6 +360,15 @@ function stripVaultPath(target: string): string {
   const clean = target.replace(/\.md$/i, "").trim();
   const slash = Math.max(clean.lastIndexOf("/"), clean.lastIndexOf("\\"));
   return slash >= 0 ? clean.slice(slash + 1) : clean;
+}
+
+function pictureName(target: string): string {
+  return stripVaultPath(target).replace(IMAGE_EXT_RE, "");
+}
+
+function privateAddressName(address: string): string {
+  const file = /[?&](?:file|path)=([^&#]*)/i.exec(address)?.[1] ?? (/^file:/i.test(address) ? address : "");
+  return stripVaultPath(decodeUriSafe(file));
 }
 
 function decodeUriSafe(value: string): string {
@@ -450,42 +488,158 @@ function sameMarks(a: Extract<StillRun, { is: "text" }>, b: Extract<StillRun, { 
   );
 }
 
-function coalesceRuns(runs: readonly StillRun[]): StillRun[] {
-  const out: StillRun[] = [];
-  for (const run of runs) {
-    if (run.is === "text") {
-      if (run.text.length === 0) continue;
-      const prev = out.at(-1);
-      if (prev && prev.is === "text" && sameMarks(prev, run)) {
-        out[out.length - 1] = { ...prev, text: prev.text + run.text };
-        continue;
-      }
+function edgeChar(piece: Flow | undefined, side: "first" | "last"): string {
+  if (piece?.is === "text") return piece.text.trim().at(side === "first" ? 0 : -1) ?? "";
+  if (piece?.is === "link") return edgeChar(piece.runs.at(side === "first" ? 0 : -1), side);
+  return "";
+}
+
+function joinSoftLines(flow: readonly Flow[]): Flow[] {
+  return flow.map((piece, index) => {
+    if (piece.is !== "text" || !piece.text.includes("\n")) return piece;
+    const text = piece.text.replace(/[ \t]*\n[ \t\n]*/g, (gap, offset: number) => {
+      const before = piece.text[offset - 1] ?? edgeChar(flow[index - 1], "last");
+      const after = piece.text[offset + gap.length] ?? edgeChar(flow[index + 1], "first");
+      return !before || !after || (JOINED_CHAR_RE.test(before) && JOINED_CHAR_RE.test(after)) ? "" : " ";
+    });
+    return { ...piece, text };
+  });
+}
+
+function mergeText(flow: readonly Flow[]): Flow[] {
+  const out: Flow[] = [];
+  for (const piece of flow) {
+    const prev = out.at(-1);
+    if (piece.is === "text" && !piece.text) continue;
+    if (piece.is === "text" && prev?.is === "text" && sameMarks(prev, piece)) {
+      out[out.length - 1] = { ...prev, text: prev.text + piece.text };
+    } else {
+      out.push(piece);
     }
-    out.push(run);
   }
   return out;
 }
 
-function trimEdgeSpaces(runs: readonly StillRun[]): StillRun[] {
-  const list = coalesceRuns(runs);
-  while (list.length > 0 && list[0]!.is === "text") {
-    const t = list[0]!.text.replace(/^[ \t]+/, "");
-    if (t.length === 0) list.shift();
-    else {
-      list[0] = { ...list[0]!, text: t };
-      break;
-    }
-  }
-  while (list.length > 0 && list.at(-1)!.is === "text") {
-    const last = list.at(-1)! as Extract<StillRun, { is: "text" }>;
-    const t = last.text.replace(/[ \t]+$/, "");
-    if (t.length === 0) list.pop();
-    else {
-      list[list.length - 1] = { ...last, text: t };
+function tidyFlow(flow: readonly Flow[]): Flow[] {
+  const pieces = joinSoftLines(mergeText(flow));
+  const endsLine = (piece: Flow | undefined) => piece === undefined || piece.is === "break" || piece.is === "embed";
+  return mergeText(pieces.map((piece, index) => {
+    if (piece.is !== "text" || piece.code) return piece;
+    let text = piece.text;
+    if (index > 0 && endsLine(pieces[index - 1])) text = text.replace(/^[ \t]+/, "");
+    if (index < pieces.length - 1 && endsLine(pieces[index + 1])) text = text.replace(/[ \t]+$/, "");
+    return { ...piece, text };
+  }));
+}
+
+function trimLine(runs: readonly StillRun[]): StillRun[] {
+  let list = [...runs];
+  for (const [at, edge] of [[0, /^[ \t]+/], [-1, /[ \t]+$/]] as const) {
+    for (let run = list.at(at); run; run = list.at(at)) {
+      const text: string = run.is === "text" ? run.text.replace(edge, "") : "";
+      if (run.is !== "break" && run.is !== "text") break;
+      list = at === 0 ? list.slice(1) : list.slice(0, -1);
+      if (run.is === "break" || !text) continue;
+      list.splice(at === 0 ? 0 : list.length, 0, { ...run, text });
       break;
     }
   }
   return list;
+}
+
+function splitFlow(flow: readonly Flow[]): (EmbedPiece | StillRun[])[] {
+  const parts: (EmbedPiece | StillRun[])[] = [];
+  let line: StillRun[] = [];
+  const endLine = () => {
+    const trimmed = trimLine(line);
+    if (trimmed.length > 0) parts.push(trimmed);
+    line = [];
+  };
+  for (const piece of flow) {
+    if (piece.is === "embed") {
+      endLine();
+      parts.push(piece);
+    } else {
+      line.push(piece);
+    }
+  }
+  endLine();
+  return parts;
+}
+
+function splitTitle(flow: readonly Flow[]): { readonly title: StillRun[]; readonly below: Still[] } {
+  const embeds = flow.filter(piece => piece.is === "embed");
+  const title = trimLine(flow.filter(piece => piece.is !== "embed"));
+  const name = title.length === 0 ? embeds[0]?.name : undefined;
+  return { title: name ? [{ is: "text", text: name }] : title, below: embeds.flatMap(piece => piece.blocks) };
+}
+
+function flowToRuns(flow: readonly Flow[]): StillRun[] {
+  const lines = splitFlow(flow).map(part => (Array.isArray(part) ? part : blocksToRuns(part.blocks)));
+  return joinLines(lines);
+}
+
+function joinLines(lines: readonly (readonly StillRun[])[], between: StillRun = { is: "break" }): StillRun[] {
+  return lines.filter(line => line.length > 0).flatMap((line, index) => (index > 0 ? [between, ...line] : [...line]));
+}
+
+function markRuns(runs: readonly StillRun[], mark: "bold" | "struck"): StillRun[] {
+  return runs.map(run =>
+    run.is === "text" ? { ...run, [mark]: true } : run.is === "link" ? { ...run, runs: markRuns(run.runs, mark) } : run,
+  );
+}
+
+function tableToRuns(table: StillTableData): StillRun[] {
+  const rows = [table.head, ...table.rows].map(row =>
+    joinLines(row.map(cell => stillTextToRuns(isStillCellObject(cell) ? cell.content : cell)), { is: "text", text: " | " }),
+  );
+  return joinLines([...rows, stillTextToRuns(table.caption ?? "")]);
+}
+
+function blocksToRuns(blocks: readonly Still[]): StillRun[] {
+  return joinLines(blocks.map((block): StillRun[] => {
+    switch (block.is) {
+      case "title":
+        return markRuns(stillTextToRuns(block.text), "bold");
+      case "heading":
+        return markRuns(stillTextToRuns(block.content), "bold");
+      case "paragraph":
+        return [...stillTextToRuns(block.content)];
+      case "table":
+        return tableToRuns(block);
+      case "list":
+        return joinLines(block.items.map((item, index) => {
+          const number = item.number ?? (block.start ?? 1) + index;
+          const lead = item.ticked !== undefined ? (item.ticked ? "☑ " : "☐ ") : block.ordered ? number + ". " : "• ";
+          return joinLines([[{ is: "text", text: lead }, ...stillTextToRuns(item.content)], blocksToRuns(item.blocks ?? [])]);
+        }));
+      case "numbers":
+        return joinLines(block.items.map(item => stillTextToRuns([item.value, item.label, item.aside].filter(Boolean).join(" "))));
+      case "quote":
+        return joinLines([blocksToRuns(block.blocks), stillTextToRuns(block.attribution ?? "")]);
+      case "callout":
+        return joinLines([markRuns(stillTextToRuns(block.title ?? ""), "bold"), blocksToRuns(block.blocks)]);
+      case "code":
+        return joinLines(block.code.split("\n").map(line => (line ? [{ is: "text", text: line, code: true }] : [])));
+      case "math":
+        return [{ is: "math", latex: block.latex }];
+      case "picture":
+        return joinLines([
+          [{ is: "picture", data: block.data, says: block.says, widthPx: block.widthPx, heightPx: block.heightPx }],
+          stillTextToRuns(block.caption ?? ""),
+          block.table ? tableToRuns(block.table) : [],
+        ]);
+      case "state":
+        return [{ is: "text", text: [block.label, block.value, block.asOf].filter(Boolean).join(" ") }];
+      case "group":
+        return joinLines([stillTextToRuns([block.label, block.state].filter(Boolean).join(" ")), blocksToRuns(block.blocks)]);
+      case "rule":
+      case "page-break":
+        return [];
+      default:
+        return block satisfies never;
+    }
+  }));
 }
 
 function makeTextRun(text: string, marks: TextMarks): StillRun {
@@ -503,127 +657,35 @@ function makeTextRun(text: string, marks: TextMarks): StillRun {
   };
 }
 
-function unescapeInlineSegment(raw: string): string {
-  let out = "";
-  for (let i = 0; i < raw.length; i++) {
-    const ch = raw[i]!;
-    if (ch === "\\" && i + 1 < raw.length && /[!"#$%&'()*+,\-./:;<=>?@[\\\]^_`{|}~]/.test(raw[i + 1]!)) {
-      out += raw[++i]!;
-    } else {
-      out += ch;
-    }
-  }
-  return out;
-}
-
-function emitInlineTextWithHtml(
-  raw: string,
-  baseMarks: TextMarks,
-  omissions: OmissionLog,
-  out: StillRun[],
-): void {
-  if (!raw) return;
-  const tagRe = /<!--[\s\S]*?-->|<br\s*\/?>|<(\/?)(u|sup|sub|mark|b|strong|i|em|del|s|code)(?:\s[^<>]*)?>/gi;
-  let marks: TextMarks = { ...baseMarks };
-  const stack: (keyof TextMarks)[] = [];
+function pushText(raw: string, marks: TextMarks, strictLineBreaks: boolean, out: Flow[]): void {
+  let text = "";
+  const emit = () => {
+    if (text) out.push(makeTextRun(text, marks));
+    text = "";
+  };
   let cursor = 0;
-
-  const pushPlain = (segment: string) => {
-    if (!segment) return;
-    const normalized = segment.replace(/\r\n?/g, "\n");
-    const lines = normalized.split("\n");
-    for (let i = 0; i < lines.length; i++) {
-      let line = lines[i]!;
-      let hardBreak = false;
-      if (i < lines.length - 1) {
-        if (line.endsWith("\\") && !line.endsWith("\\\\")) {
-          line = line.slice(0, -1);
-          hardBreak = true;
-        } else if (line.endsWith("  ")) {
-          line = line.replace(/ +$/, "");
-          hardBreak = true;
-        }
-      }
-      const unescaped = unescapeInlineSegment(line);
-      if (unescaped.length > 0) {
-        out.push(makeTextRun(unescaped, marks));
-      }
-      if (i < lines.length - 1) {
-        if (hardBreak) {
-          out.push({ is: "break" });
-        } else {
-          const prevChar = unescaped.at(-1) ?? "";
-          const nextChar = lines[i + 1]?.[0] ?? "";
-          const bothCjk = CJK_CHAR_RE.test(prevChar) && CJK_CHAR_RE.test(nextChar);
-          if (!bothCjk && prevChar !== " " && nextChar !== " ") {
-            out.push(makeTextRun(" ", marks));
-          }
-        }
-      }
-    }
-  };
-
-  const tagToMark = (tag: string): keyof TextMarks => {
-    switch (tag) {
-      case "u":
-        return "underline";
-      case "sup":
-        return "sup";
-      case "sub":
-        return "sub";
-      case "mark":
-        return "highlight";
-      case "b":
-      case "strong":
-        return "bold";
-      case "i":
-      case "em":
-        return "italic";
-      case "del":
-      case "s":
-        return "struck";
-      default:
-        return "code";
-    }
-  };
-
-  const rebuildMarks = (): TextMarks => {
-    const next: Record<string, true> = {};
-    for (const [k, v] of Object.entries(baseMarks)) {
-      if (v) next[k] = true;
-    }
-    for (const m of stack) next[m] = true;
-    return next as TextMarks;
-  };
-
-  for (let m; (m = tagRe.exec(raw)); ) {
-    if (m.index > cursor) pushPlain(raw.slice(cursor, m.index));
-    const full = m[0]!;
-    if (full.startsWith("<!--")) {
-      omissions.add(ORBIT_COMMENT_RE.test(full) ? "orbit-mark" : "html-comment");
-    } else if (/^<br/i.test(full)) {
-      out.push({ is: "break" });
+  for (const match of raw.matchAll(TEXT_PART_RE)) {
+    text += raw.slice(cursor, match.index);
+    cursor = match.index + match[0].length;
+    if (match[1]) {
+      text += match[1];
+    } else if (match[0].startsWith("&")) {
+      text += decodeEntities(match[0]);
+    } else if (strictLineBreaks && !match[0].startsWith("\\") && !/ {2}$/.test(raw.slice(0, match.index))) {
+      text += "\n";
     } else {
-      const closing = m[1] === "/";
-      const mark = tagToMark(m[2]!.toLowerCase());
-      if (!closing) {
-        stack.push(mark);
-      } else {
-        const idx = stack.lastIndexOf(mark);
-        if (idx >= 0) stack.splice(idx, 1);
-      }
-      marks = rebuildMarks();
+      emit();
+      out.push({ is: "break" });
     }
-    cursor = tagRe.lastIndex;
   }
-
-  if (cursor < raw.length) pushPlain(raw.slice(cursor));
+  text += raw.slice(cursor);
+  emit();
 }
 
 function codeSpanContent(raw: string): string {
   let width = 0;
   while (width < raw.length && raw[width] === "`") width++;
-  const inner = raw.slice(width, raw.length - width);
+  const inner = raw.slice(width, raw.length - width).replace(/\r\n?|\n/g, " ");
   if (inner.length >= 2 && inner.startsWith(" ") && inner.endsWith(" ") && /[^ ]/.test(inner)) {
     return inner.slice(1, -1);
   }
@@ -765,6 +827,13 @@ function buildDocContext(
   return { tree, linkDefs, footnoteDefs, anchors, headingIds, blockIds, fnPrefix, depth, ancestors };
 }
 
+function noteUnusedFootnotes(ctx: DocContext, state: ConverterState): void {
+  for (const [label, block] of ctx.footnoteDefs) {
+    if (state.emittedFootnoteIds.has(ctx.fnPrefix + label)) continue;
+    state.omissions.add("footnote-unused", 1, ctx.tree.source(block).replace(/^\[\^[^\]]*\]:/, ""));
+  }
+}
+
 function delimiterLength(tok: Inline): number {
   if (tok.kind === "highlight") return 2;
   if (tok.kind === "emphasis") return tok.style === "italic" ? 1 : 2;
@@ -783,6 +852,85 @@ function markForInline(tok: Inline): keyof TextMarks | null {
 
 type StyledSpan = { readonly from: number; readonly to: number; readonly mark: keyof TextMarks };
 
+type Atom = Inline | HtmlPiece;
+
+function atomsBetween(
+  tree: MarkdownTree,
+  tokens: readonly Inline[],
+  from: number,
+  to: number,
+): { readonly atoms: readonly Atom[]; readonly marks: readonly Inline[] } {
+  const isMark = (token: Inline) => token.kind === "emphasis" || token.kind === "highlight";
+  const inside = tokens.filter(token => token.from >= from && token.to <= to);
+  const pieces = scanHtml(tree.text.slice(from, to), "line").map(piece => ({ ...piece, from: piece.from + from, to: piece.to + from }));
+  const candidates: Atom[] = [...inside.filter(token => !isMark(token)), ...pieces].sort((a, b) => a.from - b.from || b.to - a.to);
+
+  const atoms: Atom[] = [];
+  for (const atom of candidates) {
+    if (atom.from >= (atoms.at(-1)?.to ?? from)) atoms.push(atom);
+  }
+  const tags = atoms.filter(atom => atom.kind === "tag" && "closing" in atom);
+  const cutsTag = (at: number) => tags.some(tag => at >= tag.from && at < tag.to);
+  return { atoms, marks: inside.filter(token => isMark(token) && !cutsTag(token.from) && !cutsTag(token.to - 1)) };
+}
+
+const isTag = (atom: Atom | undefined): atom is HtmlTag => atom?.kind === "tag" && "closing" in atom;
+
+function tagSpans(atoms: readonly Atom[], end: number): StyledSpan[] {
+  const spans: StyledSpan[] = [];
+  const open: { readonly from: number; readonly mark: HtmlMark }[] = [];
+  for (const tag of atoms.filter(isTag)) {
+    const mark = htmlMark(tag.name);
+    if (!mark) continue;
+    if (!tag.closing) {
+      open.push({ from: tag.to, mark });
+      continue;
+    }
+    const index = open.map(item => item.mark).lastIndexOf(mark);
+    if (index >= 0) spans.push({ ...open.splice(index, 1)[0]!, to: tag.from });
+  }
+  return [...spans, ...open.map(item => ({ ...item, to: end }))];
+}
+
+function noteComment(state: ConverterState, raw: string): void {
+  state.omissions.add(ORBIT_COMMENT_RE.test(raw) ? "orbit-mark" : raw.startsWith("<!--") ? "html-comment" : "comment");
+}
+
+function linkRuns(
+  ctx: DocContext,
+  state: ConverterState,
+  address: string,
+  title: string | null,
+  runs: readonly StillRun[],
+): StillRun[] {
+  if (address.startsWith("#")) {
+    const to = ctx.anchors.get(normalizeAnchorKey(decodeUriSafe(address.slice(1))));
+    return to ? [{ is: "link", to, internal: true, runs }] : [...runs];
+  }
+  if (SAFE_SCHEME_RE.test(address)) return [{ is: "link", to: address, runs, ...(title ? { title } : {}) }];
+  state.omissions.add("vault-link");
+  return [...runs];
+}
+
+function pictureRun(picture: PlacedPicture): Extract<StillRun, { is: "picture" }> {
+  return { is: "picture", data: picture.data, widthPx: picture.width, heightPx: picture.height, says: picture.says };
+}
+
+function pictureBlock(picture: PlacedPicture): Still {
+  return { ...pictureRun(picture), ...(picture.caption ? { caption: picture.caption } : {}) };
+}
+
+function resolveHtmlPicture(state: ConverterState, tag: HtmlTag): Promise<PlacedPicture | null> {
+  const size = (name: string) => Number.parseInt(tag.attributes.get(name) ?? "", 10) || undefined;
+  return resolvePicture(
+    state,
+    decodeUriSafe(tag.attributes.get("src") ?? ""),
+    tag.attributes.get("alt") ?? "",
+    size("width"),
+    size("height"),
+  );
+}
+
 async function renderInlineRange(
   ctx: DocContext,
   state: ConverterState,
@@ -792,253 +940,304 @@ async function renderInlineRange(
   hiddenSpans: readonly Span[],
   styledSpans: readonly StyledSpan[],
   baseMarks: TextMarks,
-): Promise<{ runs: StillRun[]; embeddedBlocks: Still[] }> {
+): Promise<Flow[]> {
   const { tree } = ctx;
-  const runs: StillRun[] = [];
-  const embeddedBlocks: Still[] = [];
+  const flow: Flow[] = [];
+  const { atoms, marks } = atomsBetween(tree, allTokens, rangeFrom, rangeTo);
 
   const localHidden: Span[] = hiddenSpans
     .filter(s => s.to > rangeFrom && s.from < rangeTo)
     .map(s => ({ from: Math.max(rangeFrom, s.from), to: Math.min(rangeTo, s.to) }));
+  const localStyled: StyledSpan[] = [
+    ...styledSpans.filter(s => s.to > rangeFrom && s.from < rangeTo),
+    ...tagSpans(atoms, rangeTo),
+  ];
 
-  const localStyled: StyledSpan[] = styledSpans.filter(s => s.to > rangeFrom && s.from < rangeTo);
-
-  const atomic: Inline[] = [];
-  const sorted = allTokens
-    .filter(t => t.from >= rangeFrom && t.to <= rangeTo)
-    .sort((a, b) => a.from - b.from || b.to - a.to);
-
-  let coveredUntil = rangeFrom;
-  for (const tok of sorted) {
-    if (tok.kind === "emphasis" || tok.kind === "highlight") {
-      const dl = delimiterLength(tok);
-      const mark = markForInline(tok);
-      if (dl > 0 && mark) {
-        localHidden.push({ from: tok.from, to: tok.from + dl });
-        localHidden.push({ from: tok.to - dl, to: tok.to });
-        if (tok.from + dl < tok.to - dl) {
-          localStyled.push({ from: tok.from + dl, to: tok.to - dl, mark });
-        }
-      }
-      continue;
+  for (const token of marks) {
+    const width = delimiterLength(token);
+    const mark = markForInline(token);
+    if (width === 0 || !mark) continue;
+    localHidden.push({ from: token.from, to: token.from + width }, { from: token.to - width, to: token.to });
+    if (token.from + width < token.to - width) {
+      localStyled.push({ from: token.from + width, to: token.to - width, mark });
     }
-    if (tok.from < coveredUntil) continue;
-    atomic.push(tok);
-    coveredUntil = tok.to;
   }
 
   const marksAt = (pos: number): TextMarks => {
-    let changed = false;
-    const merged: Record<string, true> = {};
-    for (const [k, v] of Object.entries(baseMarks)) {
-      if (v) merged[k] = true;
-    }
-    for (const s of localStyled) {
-      if (pos >= s.from && pos < s.to && !merged[s.mark]) {
-        merged[s.mark] = true;
-        changed = true;
-      }
-    }
-    return changed ? (merged as TextMarks) : baseMarks;
+    const active = localStyled.filter(s => pos >= s.from && pos < s.to).map(s => [s.mark, true] as const);
+    return { ...baseMarks, ...Object.fromEntries(active) };
   };
+
+  const renderInside = async (from: number, to: number, base: TextMarks) =>
+    flowToRuns(await renderInlineRange(ctx, state, from, to, allTokens, localHidden, localStyled, base));
 
   const emitGap = (gapFrom: number, gapTo: number) => {
     if (gapFrom >= gapTo) return;
     const cuts = new Set<number>([gapFrom, gapTo]);
-    for (const h of localHidden) {
-      if (h.from > gapFrom && h.from < gapTo) cuts.add(h.from);
-      if (h.to > gapFrom && h.to < gapTo) cuts.add(h.to);
-    }
-    for (const s of localStyled) {
-      if (s.from > gapFrom && s.from < gapTo) cuts.add(s.from);
-      if (s.to > gapFrom && s.to < gapTo) cuts.add(s.to);
+    for (const span of [...localHidden, ...localStyled]) {
+      for (const at of [span.from, span.to]) if (at > gapFrom && at < gapTo) cuts.add(at);
     }
     const points = Array.from(cuts).sort((a, b) => a - b);
     for (let i = 0; i < points.length - 1; i++) {
       const a = points[i]!;
       const b = points[i + 1]!;
-      if (a >= b) continue;
       if (localHidden.some(h => a >= h.from && b <= h.to)) continue;
-      const seg = tree.text.slice(a, b);
-      emitInlineTextWithHtml(seg, marksAt(a), state.omissions, runs);
+      pushText(tree.text.slice(a, b), marksAt(a), state.ways.strictLineBreaks ?? false, flow);
     }
   };
 
-  let cursor = rangeFrom;
-  for (const tok of atomic) {
-    if (tok.from > cursor) emitGap(cursor, tok.from);
-    const activeMarks = marksAt(tok.from);
-
-    if (tok.kind === "comment") {
-      const raw = tree.text.slice(tok.from, tok.to);
-      if (ORBIT_COMMENT_RE.test(raw)) state.omissions.add("orbit-mark");
-      else if (raw.startsWith("<!--")) state.omissions.add("html-comment");
-      else state.omissions.add("comment");
-    } else if (tok.kind === "code") {
-      const raw = tree.text.slice(tok.from, tok.to);
-      runs.push(makeTextRun(codeSpanContent(raw), { ...activeMarks, code: true }));
-    } else if (tok.kind === "formula") {
-      const raw = tree.text.slice(tok.from, tok.to);
-      const latex = formulaSpanContent(raw);
-      if (latex) runs.push({ is: "math", latex });
-    } else if (tok.kind === "tag") {
-      runs.push(makeTextRun("#" + tok.name, activeMarks));
-    } else if (tok.kind === "address") {
-      if (PRIVATE_SCHEME_RE.test(tok.address)) {
-        state.omissions.add("vault-link", 1);
-      } else {
-        const href = tok.address.startsWith("www.") ? "https://" + tok.address : tok.address;
-        runs.push({
-          is: "link",
-          to: href,
-          runs: [makeTextRun(tok.address, activeMarks)],
-        });
-      }
-    } else if (tok.kind === "footnote") {
-      if (tok.inline) {
-        const id = "inline-" + ++state.inlineFootnoteSerial;
-        const innerFrom = tok.from + 2;
-        const innerTo = tok.to - 1;
-        const inner = await renderInlineRange(ctx, state, innerFrom, innerTo, allTokens, localHidden, localStyled, {});
-        const fnRuns = trimEdgeSpaces(inner.runs);
-        state.emittedFootnoteIds.add(id);
-        state.footnotes.push({
-          id,
-          blocks: [{ is: "paragraph", content: fnRuns.length > 0 ? fnRuns : [{ is: "text", text: tok.label }] }],
-        });
-        runs.push({ is: "footnote", id });
-      } else {
-        const fullId = ctx.fnPrefix + tok.label;
-        const def = ctx.footnoteDefs.get(tok.label);
-        if (def && !state.emittedFootnoteIds.has(fullId)) {
-          state.emittedFootnoteIds.add(fullId);
-          state.referencedFootnotes.push({
-            id: fullId,
-            block: def,
-            tree: ctx.tree,
-            linkDefs: ctx.linkDefs,
-            anchors: ctx.anchors,
-            fnPrefix: ctx.fnPrefix,
-          });
-        }
-        runs.push({ is: "footnote", id: fullId });
-      }
-    } else if (tok.kind === "wikilink") {
-      if (tok.embed) {
-        const parsedAlias = parsePictureAlias(tok.alias);
-        const isImageTarget = IMAGE_EXT_RE.test(tok.target);
-        if (isImageTarget) {
-          const pic = await resolvePicture(state, tok.target, parsedAlias.alt, parsedAlias.width, parsedAlias.height);
-          if (pic) {
-            runs.push({
-              is: "picture",
-              data: pic.data,
-              widthPx: pic.width,
-              heightPx: pic.height,
-              says: pic.says,
-            });
-          }
-        } else {
-          const blocks = await resolveNoteEmbed(ctx, state, {
-            target: tok.target,
-            heading: tok.heading,
-            block: tok.block,
-            alias: tok.alias,
-          });
-          embeddedBlocks.push(...blocks);
-        }
-      } else if (!tok.target) {
-        const anchorKey = tok.block ? "^" + tok.block : tok.heading ? normalizeAnchorKey(tok.heading) : "";
-        const displayText = tok.alias ?? (tok.heading ?? (tok.block ? "^" + tok.block : ""));
-        const resolvedId = anchorKey ? ctx.anchors.get(anchorKey) : undefined;
-        if (resolvedId && displayText) {
-          runs.push({
-            is: "link",
-            to: resolvedId,
-            internal: true,
-            runs: [makeTextRun(displayText, activeMarks)],
-          });
-        } else if (displayText) {
-          runs.push(makeTextRun(displayText, activeMarks));
-        }
-      } else {
-        const visible = tok.alias?.trim()
-          ? tok.alias.trim()
-          : tok.heading
-            ? stripVaultPath(tok.target) + " > " + tok.heading
-            : stripVaultPath(tok.target);
-        state.omissions.add("vault-link", 1);
-        if (visible) runs.push(makeTextRun(visible, activeMarks));
-      }
-    } else if (tok.kind === "link" || tok.kind === "reference") {
-      let address: string | null = null;
-      let title: string | null = null;
-      let labelFrom = tok.from + (tok.embed ? 2 : 1);
-      let labelTo = labelFrom + tok.label.length;
-
-      if (tok.kind === "link") {
-        address = tok.address;
-        title = tok.title;
-      } else {
-        const def = ctx.linkDefs.get(tok.reference.trim().toLowerCase());
-        if (def) {
-          address = def.address;
-          title = def.title;
-        }
-      }
-
-      if (address === null) {
-        runs.push(makeTextRun(tree.text.slice(tok.from, tok.to), activeMarks));
-      } else if (tok.embed) {
-        const parsedAlias = parsePictureAlias(tok.label);
-        const target = decodeUriSafe(address);
-        const pic = await resolvePicture(state, target, parsedAlias.alt, parsedAlias.width, parsedAlias.height);
-        if (pic) {
-          runs.push({
-            is: "picture",
-            data: pic.data,
-            widthPx: pic.width,
-            heightPx: pic.height,
-            says: pic.says,
-          });
-        }
-      } else {
-        const inner = await renderInlineRange(ctx, state, labelFrom, labelTo, allTokens, localHidden, localStyled, activeMarks);
-        const linkRuns = inner.runs.length > 0 ? inner.runs : [makeTextRun(tok.label || address, activeMarks)];
-        if (address.startsWith("#")) {
-          const anchorKey = normalizeAnchorKey(decodeUriSafe(address.slice(1)));
-          const resolvedId = ctx.anchors.get(anchorKey);
-          if (resolvedId) {
-            runs.push({ is: "link", to: resolvedId, internal: true, runs: linkRuns });
-          } else {
-            runs.push(...linkRuns);
-          }
-        } else if (EXTERNAL_URL_RE.test(address)) {
-          runs.push({
-            is: "link",
-            to: address,
-            runs: linkRuns,
-            ...(title ? { title } : {}),
-          });
-        } else if (SAFE_SCHEME_RE.test(address)) {
-          runs.push({
-            is: "link",
-            to: address,
-            runs: linkRuns,
-            ...(title ? { title } : {}),
-          });
-        } else {
-          state.omissions.add("vault-link", 1);
-          runs.push(...linkRuns);
-        }
-      }
+  const renderTag = async (tag: HtmlTag): Promise<number> => {
+    const end = closingTag(atoms.filter(isTag), atoms.filter(isTag).indexOf(tag));
+    if (tag.closing) {
+      if (startsLine(tag.name)) startLine();
+    } else if (tag.name === "br") {
+      flow.push({ is: "break" });
+    } else if (tag.name === "img") {
+      const picture = await resolveHtmlPicture(state, tag);
+      if (picture) flow.push(pictureRun(picture));
+    } else if (tag.name === "a" && end && tag.attributes.has("href")) {
+      const inner = await renderInside(tag.to, end.from, marksAt(tag.from));
+      flow.push(...linkRuns(ctx, state, tag.attributes.get("href")!, tag.attributes.get("title") ?? null, inner));
+      return end.to;
+    } else if (startsLine(tag.name)) {
+      startLine();
+    } else if (!losesNothing(tag.name)) {
+      const to = dropsContent(tag.name) && end ? end.to : tag.to;
+      state.omissions.add("html-omitted", 1, tree.text.slice(tag.from, to));
+      return to;
     }
+    return tag.to;
+  };
 
-    cursor = tok.to;
+  const startLine = () => {
+    if (flow.length > 0 && flow.at(-1)!.is !== "break") flow.push({ is: "break" });
+  };
+
+  const renderToken = async (tok: Inline): Promise<void> => {
+    const activeMarks = marksAt(tok.from);
+    const source = tree.text.slice(tok.from, tok.to);
+    switch (tok.kind) {
+      case "emphasis":
+      case "highlight":
+        return;
+      case "comment":
+        noteComment(state, source);
+        return;
+      case "code":
+        flow.push(makeTextRun(codeSpanContent(source), { ...activeMarks, code: true }));
+        return;
+      case "formula": {
+        const latex = formulaSpanContent(source);
+        if (latex) flow.push({ is: "math", latex });
+        return;
+      }
+      case "tag":
+        flow.push(makeTextRun("#" + tok.name, activeMarks));
+        return;
+      case "address": {
+        if (PRIVATE_SCHEME_RE.test(tok.address)) {
+          state.omissions.add("vault-link");
+          const name = privateAddressName(tok.address);
+          if (name) flow.push(makeTextRun(name, activeMarks));
+          return;
+        }
+        const to = tok.address.startsWith("www.") ? "https://" + tok.address : tok.address;
+        flow.push({ is: "link", to, runs: [makeTextRun(tok.address, activeMarks)] });
+        return;
+      }
+      case "footnote":
+        flow.push(tok.inline ? await inlineFootnote(tok) : namedFootnote(tok, source, activeMarks));
+        return;
+      case "wikilink":
+        await renderWikilink(tok, activeMarks);
+        return;
+      case "link":
+        await renderLink(tok, tok.address, tok.title, activeMarks);
+        return;
+      case "reference": {
+        const def = ctx.linkDefs.get(tok.reference.trim().toLowerCase());
+        if (def) await renderLink(tok, def.address, def.title, activeMarks);
+        else flow.push(makeTextRun(source, activeMarks));
+        return;
+      }
+      default:
+        return tok satisfies never;
+    }
+  };
+
+  const inlineFootnote = async (tok: Extract<Inline, { kind: "footnote" }>): Promise<StillRun> => {
+    const id = "inline-" + ++state.inlineFootnoteSerial;
+    const inner = trimLine(await renderInside(tok.from + 2, tok.to - 1, {}));
+    state.emittedFootnoteIds.add(id);
+    state.footnotes.push({
+      id,
+      blocks: [{ is: "paragraph", content: inner.length > 0 ? inner : [{ is: "text", text: tok.label }] }],
+    });
+    return { is: "footnote", id };
+  };
+
+  const namedFootnote = (tok: Extract<Inline, { kind: "footnote" }>, source: string, activeMarks: TextMarks): StillRun => {
+    const id = ctx.fnPrefix + tok.label;
+    const def = ctx.footnoteDefs.get(tok.label);
+    if (!def) return makeTextRun(source, activeMarks);
+    if (!state.emittedFootnoteIds.has(id)) {
+      state.emittedFootnoteIds.add(id);
+      state.referencedFootnotes.push({
+        id,
+        block: def,
+        tree: ctx.tree,
+        linkDefs: ctx.linkDefs,
+        anchors: ctx.anchors,
+        fnPrefix: ctx.fnPrefix,
+      });
+    }
+    return { is: "footnote", id };
+  };
+
+  const renderWikilink = async (tok: Extract<Inline, { kind: "wikilink" }>, activeMarks: TextMarks): Promise<void> => {
+    if (tok.embed && IMAGE_EXT_RE.test(tok.target)) {
+      const { alt, width, height } = parsePictureAlias(tok.alias);
+      const picture = await resolvePicture(state, tok.target, alt, width, height);
+      if (picture) flow.push(pictureRun(picture));
+      return;
+    }
+    if (tok.embed) {
+      flow.push({ is: "embed", name: embedName(tok), blocks: await resolveNoteEmbed(ctx, state, tok) });
+      return;
+    }
+    if (!tok.target) {
+      const anchorKey = tok.block ? "^" + tok.block : tok.heading ? normalizeAnchorKey(tok.heading) : "";
+      const words = tok.alias ?? tok.heading ?? (tok.block ? "^" + tok.block : "");
+      const to = anchorKey ? ctx.anchors.get(anchorKey) : undefined;
+      if (!words) return;
+      const run = makeTextRun(words, activeMarks);
+      flow.push(to ? { is: "link", to, internal: true, runs: [run] } : run);
+      return;
+    }
+    const name = stripVaultPath(tok.target);
+    const words = tok.alias?.trim() || (tok.heading ? name + " > " + tok.heading : name);
+    state.omissions.add("vault-link");
+    if (words) flow.push(makeTextRun(words, activeMarks));
+  };
+
+  const renderLink = async (
+    tok: Extract<Inline, { kind: "link" | "reference" }>,
+    source: string,
+    title: string | null,
+    activeMarks: TextMarks,
+  ): Promise<void> => {
+    const address = decodeEntities(source);
+    if (tok.embed) {
+      const { alt, width, height } = parsePictureAlias(decodeEntities(tok.label));
+      const picture = await resolvePicture(state, decodeUriSafe(address), alt, width, height);
+      if (picture) flow.push(pictureRun(picture));
+      return;
+    }
+    const labelFrom = tok.from + 1;
+    const inner = await renderInside(labelFrom, labelFrom + tok.label.length, activeMarks);
+    const fallback = EXTERNAL_URL_RE.test(address) ? address : stripVaultPath(decodeUriSafe(address));
+    flow.push(...linkRuns(ctx, state, address, title, inner.length > 0 ? inner : [makeTextRun(fallback, activeMarks)]));
+  };
+
+  let cursor = rangeFrom;
+  for (const atom of atoms) {
+    if (atom.from < cursor) continue;
+    emitGap(cursor, atom.from);
+    cursor = atom.to;
+    if (isTag(atom)) cursor = await renderTag(atom);
+    else if (atom.kind === "html-comment") noteComment(state, tree.text.slice(atom.from, atom.to));
+    else await renderToken(atom as Inline);
   }
+  emitGap(cursor, rangeTo);
+  return tidyFlow(flow);
+}
 
-  if (cursor < rangeTo) emitGap(cursor, rangeTo);
-  return { runs: coalesceRuns(runs), embeddedBlocks };
+const TITLE_LEVELS = ["h1", "h2", "h3", "h4", "h5", "h6"] as const;
+
+async function convertHtml(ctx: DocContext, state: ConverterState, raw: string): Promise<Still[]> {
+  const out: Still[] = [];
+  const pieces = scanHtml(raw, "block");
+  const open: { readonly tag: HtmlTag; items: number }[] = [];
+  const placed = new Map<StillRun, PlacedPicture>();
+  let line: StillRun[] = [];
+  let lead = "";
+  let cells = 0;
+
+  const innermost = (...names: readonly string[]) => open.filter(item => names.includes(item.tag.name)).at(-1);
+  const endLine = () => {
+    const content = trimLine(tidyFlow(line).filter(piece => piece.is !== "embed"));
+    line = [];
+    const first = content[0];
+    if (!first) return;
+    const level = TITLE_LEVELS.findIndex(name => innermost(name)) + 1;
+    const picture = content.length === 1 ? placed.get(first) : undefined;
+    const align = open.map(({ tag }) =>
+      tag.name === "center" ? "center" : tag.attributes.get("align") ?? /text-align:\s*(\w+)/i.exec(tag.attributes.get("style") ?? "")?.[1],
+    ).filter(value => value === "left" || value === "center" || value === "right").at(-1);
+    if (picture) out.push(pictureBlock(picture));
+    else if (level > 0) out.push({ is: "heading", level: level as 1 | 2 | 3 | 4 | 5 | 6, content });
+    else out.push({ is: "paragraph", content, ...(align ? { align } : {}) });
+  };
+  const pushRuns = (runs: readonly StillRun[]) => {
+    if (lead) line.push({ is: "text", text: lead });
+    lead = "";
+    const href = innermost("a")?.tag.attributes.get("href");
+    line.push(...(href ? linkRuns(ctx, state, href, null, runs) : runs));
+  };
+  const pushWords = (words: string) => {
+    const said = words.replace(/[ \t\r\n\f]+/g, " ");
+    if (!said.trim() && line.length === 0) return;
+    const marks = open.flatMap(({ tag }) => htmlMark(tag.name) ?? (tag.name === "summary" || tag.name === "th" ? "bold" : []));
+    pushRuns([makeTextRun(decodeEntities(said), Object.fromEntries(marks.map(mark => [mark, true])))]);
+  };
+
+  let cursor = 0;
+  for (const [index, piece] of pieces.entries()) {
+    if (piece.from < cursor) continue;
+    pushWords(raw.slice(cursor, piece.from));
+    cursor = piece.to;
+    if (piece.kind === "html-comment") {
+      noteComment(state, raw.slice(piece.from, piece.to));
+      continue;
+    }
+    if (startsLine(piece.name)) endLine();
+    if (piece.closing) {
+      const at = open.map(item => item.tag.name).lastIndexOf(piece.name);
+      if (at >= 0) open.splice(at);
+      continue;
+    }
+    const end = closingTag(pieces, index);
+    if (piece.name === "br") {
+      line.push({ is: "break" });
+    } else if (piece.name === "hr") {
+      endLine();
+      out.push({ is: "rule" });
+    } else if (piece.name === "img") {
+      const picture = await resolveHtmlPicture(state, piece);
+      if (!picture) continue;
+      const run = pictureRun(picture);
+      placed.set(run, picture);
+      pushRuns([run]);
+    } else if (piece.name === "pre") {
+      cursor = end?.to ?? raw.length;
+      const inner = raw.slice(piece.to, end?.from ?? raw.length);
+      const words = scanHtml(inner, "block").reduceRight((text, tag) => text.slice(0, tag.from) + text.slice(tag.to), inner);
+      out.push({ is: "code", code: decodeEntities(words).replace(/^\r?\n|\r?\n$/g, "") });
+    } else if (dropsContent(piece.name)) {
+      cursor = end?.to ?? raw.length;
+      state.omissions.add("html-omitted", 1, raw.slice(piece.from, cursor));
+    } else {
+      if (!losesNothing(piece.name)) state.omissions.add("html-omitted", 1, raw.slice(piece.from, piece.to));
+      if (piece.name === "tr") cells = 0;
+      if ((piece.name === "td" || piece.name === "th") && cells++ > 0) line.push({ is: "text", text: " | " });
+      const list = piece.name === "li" ? innermost("ol", "ul") : undefined;
+      if (piece.name === "li") lead = list?.tag.name === "ol" ? ++list.items + ". " : "• ";
+      open.push({ tag: piece, items: 0 });
+    }
+  }
+  pushWords(raw.slice(cursor));
+  endLine();
+  return out;
 }
 
 async function resolvePicture(
@@ -1047,7 +1246,7 @@ async function resolvePicture(
   alt: string,
   width?: number,
   height?: number,
-): Promise<{ data: StillImageData; width: number; height: number; says: string; caption?: string } | null> {
+): Promise<PlacedPicture | null> {
   if (!state.ways.picture) {
     state.omissions.add("picture-missing", 1, stripVaultPath(target));
     return null;
@@ -1064,7 +1263,7 @@ async function resolvePicture(
       return null;
     }
     const scaled = scalePictureDimensions(res.width, res.height, width, height);
-    const says = res.says || alt || stripVaultPath(target);
+    const says = alt || res.says || pictureName(target);
     return {
       data: res.data,
       width: scaled.width,
@@ -1076,6 +1275,10 @@ async function resolvePicture(
     state.omissions.add("picture-missing", 1, stripVaultPath(target));
     return null;
   }
+}
+
+function embedName(ref: NoteEmbedTarget): string {
+  return ref.alias?.trim() || ref.heading || stripVaultPath(ref.target) || ref.block || "";
 }
 
 async function resolveNoteEmbed(
@@ -1155,8 +1358,9 @@ async function resolveNoteEmbed(
 
   const out: Still[] = [];
   for (const blk of targetBlocks) {
-    out.push(...(await convertBlock(childCtx, state, blk)));
+    out.push(...(blk.kind === "footnote" ? await convertAll(childCtx, state, blk.children) : await convertBlock(childCtx, state, blk)));
   }
+  if (!ref.heading && !ref.block) noteUnusedFootnotes(childCtx, state);
   return out;
 }
 
@@ -1188,7 +1392,7 @@ async function convertInlineBlock(
   block: Block,
   rangeFrom: number,
   rangeTo: number,
-): Promise<{ runs: StillRun[]; embeddedBlocks: Still[] }> {
+): Promise<Flow[]> {
   const marks = collectMarksInRange(ctx.tree, block, state);
   const hidden = [
     ...computeLinePrefixSkips(ctx.tree, block),
@@ -1237,12 +1441,7 @@ async function tryStandaloneParagraphSpecial(
   if (!isOnlySole) return null;
 
   const recordSkippedComments = () => {
-    for (const c of commentSpans) {
-      const raw = ctx.tree.text.slice(c.from, c.to);
-      if (ORBIT_COMMENT_RE.test(raw)) state.omissions.add("orbit-mark");
-      else if (raw.startsWith("<!--")) state.omissions.add("html-comment");
-      else state.omissions.add("comment");
-    }
+    for (const c of commentSpans) noteComment(state, ctx.tree.text.slice(c.from, c.to));
   };
 
   if (sole.kind === "formula") {
@@ -1260,24 +1459,9 @@ async function tryStandaloneParagraphSpecial(
     if (IMAGE_EXT_RE.test(sole.target)) {
       const parsedAlias = parsePictureAlias(sole.alias);
       const pic = await resolvePicture(state, sole.target, parsedAlias.alt, parsedAlias.width, parsedAlias.height);
-      if (!pic) return [];
-      return [
-        {
-          is: "picture",
-          data: pic.data,
-          says: pic.says,
-          widthPx: pic.width,
-          heightPx: pic.height,
-          ...(pic.caption ? { caption: pic.caption } : {}),
-        },
-      ];
+      return pic ? [pictureBlock(pic)] : [];
     }
-    return resolveNoteEmbed(ctx, state, {
-      target: sole.target,
-      heading: sole.heading,
-      block: sole.block,
-      alias: sole.alias,
-    });
+    return resolveNoteEmbed(ctx, state, sole);
   }
 
   if ((sole.kind === "link" || sole.kind === "reference") && sole.embed) {
@@ -1286,19 +1470,9 @@ async function tryStandaloneParagraphSpecial(
     else address = ctx.linkDefs.get(sole.reference.trim().toLowerCase())?.address ?? null;
     if (address === null) return null;
     recordSkippedComments();
-    const parsedAlias = parsePictureAlias(sole.label);
-    const pic = await resolvePicture(state, decodeUriSafe(address), parsedAlias.alt, parsedAlias.width, parsedAlias.height);
-    if (!pic) return [];
-    return [
-      {
-        is: "picture",
-        data: pic.data,
-        says: pic.says,
-        widthPx: pic.width,
-        heightPx: pic.height,
-        ...(pic.caption ? { caption: pic.caption } : {}),
-      },
-    ];
+    const { alt, width, height } = parsePictureAlias(decodeEntities(sole.label));
+    const pic = await resolvePicture(state, decodeUriSafe(decodeEntities(address)), alt, width, height);
+    return pic ? [pictureBlock(pic)] : [];
   }
 
   return null;
@@ -1314,58 +1488,86 @@ function makeStillList(ordered: boolean, items: readonly StillListItem[]): Extra
   };
 }
 
-function attachHeadingId(
-  level: 1 | 2 | 3 | 4 | 5 | 6,
-  content: StillText,
-  id: string | undefined,
-): Extract<Still, { is: "heading" }> {
-  return {
-    is: "heading",
-    level,
-    content,
-    ...(id ? { id } : {}),
-  };
+async function convertAll(ctx: DocContext, state: ConverterState, blocks: readonly Block[]): Promise<Still[]> {
+  const out: Still[] = [];
+  for (const block of blocks) out.push(...(await convertBlock(ctx, state, block)));
+  return out;
 }
 
-async function buildStillList(
-  ctx: DocContext,
-  state: ConverterState,
-  listBlock: Extract<Block, { kind: "list" }>,
-): Promise<Extract<Still, { is: "list" }>> {
-  const items: StillListItem[] = [];
+type ItemBlock = Extract<Block, { kind: "item" }>;
 
-  for (const child of listBlock.children) {
-    if (child.kind !== "item") continue;
+async function convertItems(ctx: DocContext, state: ConverterState, children: readonly ItemBlock[]): Promise<Extract<Still, { is: "list" }>> {
+  const items: StillListItem[] = [];
+  const ordered = children.some(child => child.number !== null);
+
+  for (const child of children) {
     recordBlockMarks(ctx.tree, child, state);
-    const ticked = child.checkbox === null ? undefined : child.checkbox.toLowerCase() === "x";
+    const cancelled = child.checkbox === "-";
+    const ticked = child.checkbox === null || cancelled ? undefined : child.checkbox.toLowerCase() === "x";
     const itemId = ctx.blockIds.get(child);
     let content: StillText = "";
-    let hasPrimary = false;
+    let rest = child.children;
     const childBlocks: Still[] = [];
 
-    for (const sub of child.children) {
-      if (!hasPrimary && sub.kind === "paragraph") {
-        const loc = ctx.tree.locate(sub);
-        const { runs, embeddedBlocks } = await convertInlineBlock(ctx, state, sub, loc.from, loc.to);
-        const cleaned = trimEdgeSpaces(runs);
-        content = cleaned.length > 0 ? cleaned : "";
-        hasPrimary = true;
-        if (embeddedBlocks.length > 0) childBlocks.push(...embeddedBlocks);
-        continue;
-      }
-      childBlocks.push(...(await convertBlock(ctx, state, sub)));
+    const first = child.children[0];
+    if (first?.kind === "paragraph") {
+      const loc = ctx.tree.locate(first);
+      const parts = splitFlow(await convertInlineBlock(ctx, state, first, loc.from, loc.to));
+      const words = Array.isArray(parts[0]) ? parts.shift() : undefined;
+      if (Array.isArray(words)) content = cancelled ? markRuns(words, "struck") : words;
+      childBlocks.push(...partsToBlocks(parts));
+      rest = child.children.slice(1);
     }
+    childBlocks.push(...(await convertAll(ctx, state, rest)));
 
     items.push({
       content,
       ...(itemId ? { id: itemId } : {}),
       ...(childBlocks.length > 0 ? { blocks: childBlocks } : {}),
-      ...(listBlock.ordered && child.number !== null ? { number: child.number } : {}),
+      ...(child.number !== null ? { number: child.number } : {}),
       ...(ticked !== undefined ? { ticked } : {}),
     });
   }
 
-  return makeStillList(listBlock.ordered, items);
+  return makeStillList(ordered, items);
+}
+
+function partsToBlocks(parts: readonly (EmbedPiece | StillRun[])[]): Still[] {
+  return parts.flatMap(part => (Array.isArray(part) ? [{ is: "paragraph" as const, content: part }] : part.blocks));
+}
+
+async function convertTable(
+  ctx: DocContext,
+  state: ConverterState,
+  table: Extract<Block, { kind: "table" }>,
+  only?: Block,
+): Promise<Still[]> {
+  const rows = table.children.filter((c): c is Extract<Block, { kind: "row" }> => c.kind === "row");
+  const headerRow = rows.find(r => r.header) ?? rows[0];
+  if (!headerRow) return [];
+
+  const convertRow = async (row: Block): Promise<StillCell[]> => {
+    const out: StillCell[] = [];
+    for (const cell of row.children) out.push(await convertCell(ctx, state, cell));
+    return out;
+  };
+
+  const head = await convertRow(headerRow);
+  const body: StillCell[][] = [];
+  for (const row of rows) if (row !== headerRow && (!only || row === only)) body.push(await convertRow(row));
+
+  const colCount = Math.max(head.length, table.align.length, ...body.map(r => r.length));
+  if (colCount === 0) return [];
+  for (const row of [head, ...body]) while (row.length < colCount) row.push("");
+  const align: StillAlign[] = Array.from({ length: colCount }, (_, i) => table.align[i] ?? "left");
+  const blockId = ctx.blockIds.get(table);
+  return [{ is: "table", head, align, rows: body, ...(blockId ? { id: blockId } : {}) }];
+}
+
+async function convertCell(ctx: DocContext, state: ConverterState, cell: Block): Promise<StillText> {
+  const loc = ctx.tree.locate(cell);
+  const runs = trimLine(flowToRuns(await convertInlineBlock(ctx, state, cell, loc.from, loc.to)));
+  return runs.length > 0 ? runs : "";
 }
 
 async function convertBlock(ctx: DocContext, state: ConverterState, block: Block): Promise<Still[]> {
@@ -1388,11 +1590,10 @@ async function convertBlock(ctx: DocContext, state: ConverterState, block: Block
 
     case "heading": {
       const titleBase = computeTitleBase(tree, block);
-      const { runs } = await convertInlineBlock(ctx, state, block, titleBase, titleBase + block.title.length);
-      const content = trimEdgeSpaces(runs);
+      const { title, below } = splitTitle(await convertInlineBlock(ctx, state, block, titleBase, titleBase + block.title.length));
       const level = Math.max(1, Math.min(6, block.level)) as 1 | 2 | 3 | 4 | 5 | 6;
       const id = ctx.headingIds.get(block);
-      return [attachHeadingId(level, content.length > 0 ? content : block.title, id)];
+      return title.length > 0 ? [{ is: "heading", level, content: title, ...(id ? { id } : {}) }, ...below] : below;
     }
 
     case "paragraph": {
@@ -1405,85 +1606,49 @@ async function convertBlock(ctx: DocContext, state: ConverterState, block: Block
       const special = await tryStandaloneParagraphSpecial(ctx, state, block);
       if (special !== null) return special;
 
-      const { runs, embeddedBlocks } = await convertInlineBlock(ctx, state, block, loc.from, loc.to);
-      const cleaned = trimEdgeSpaces(runs);
-      const out: Still[] = [];
+      const blocks = partsToBlocks(splitFlow(await convertInlineBlock(ctx, state, block, loc.from, loc.to)));
       const blockId = ctx.blockIds.get(block);
-      if (cleaned.length > 0) {
-        out.push({ is: "paragraph", content: cleaned, ...(blockId ? { id: blockId } : {}) });
-      }
-      out.push(...embeddedBlocks);
-      return out;
+      const [first, ...rest] = blocks;
+      return first && blockId ? [{ ...first, id: blockId }, ...rest] : blocks;
     }
 
     case "list": {
-      const list = await buildStillList(ctx, state, block);
+      const items = block.children.filter((child): child is ItemBlock => child.kind === "item");
+      const list = await convertItems(ctx, state, items);
       const blockId = ctx.blockIds.get(block);
       return [blockId ? { ...list, id: blockId } : list];
     }
 
-    case "table": {
-      const rows = block.children.filter((c): c is Extract<Block, { kind: "row" }> => c.kind === "row");
-      if (rows.length === 0) return [];
-      const headerRow = rows.find(r => r.header) ?? rows[0]!;
-      const bodyRows = rows.filter(r => r !== headerRow);
+    case "item":
+      return [await convertItems(ctx, state, [block])];
 
-      const convertRow = async (row: Extract<Block, { kind: "row" }>): Promise<StillCell[]> => {
-        const cells = row.children.filter((c): c is Extract<Block, { kind: "cell" }> => c.kind === "cell");
-        const out: StillCell[] = [];
-        for (const cell of cells) {
-          const loc = tree.locate(cell);
-          const { runs } = await convertInlineBlock(ctx, state, cell, loc.from, loc.to);
-          const cleaned = trimEdgeSpaces(runs);
-          out.push(cleaned.length > 0 ? cleaned : "");
-        }
-        return out;
-      };
+    case "table":
+      return convertTable(ctx, state, block);
 
-      const head = await convertRow(headerRow);
-      const convertedBody: StillCell[][] = [];
-      for (const r of bodyRows) convertedBody.push(await convertRow(r));
-
-      const colCount = Math.max(
-        head.length,
-        block.align.length,
-        ...convertedBody.map(r => r.length),
-      );
-      if (colCount === 0) return [];
-
-      while (head.length < colCount) head.push("");
-      for (const r of convertedBody) {
-        while (r.length < colCount) r.push("");
-      }
-      const align: StillAlign[] = Array.from({ length: colCount }, (_, i) => block.align[i] ?? "left");
-      return [{ is: "table", head, align, rows: convertedBody }];
+    case "row": {
+      const table = tree.locate(block).parent;
+      return table?.kind === "table" ? convertTable(ctx, state, table, block) : [];
     }
 
+    case "cell":
+      return [{ is: "paragraph", content: await convertCell(ctx, state, block) }];
+
     case "quote": {
-      const blocks: Still[] = [];
-      for (const child of block.children) {
-        blocks.push(...(await convertBlock(ctx, state, child)));
-      }
+      const blocks = await convertAll(ctx, state, block.children);
       return blocks.length > 0 ? [{ is: "quote", blocks }] : [];
     }
 
     case "callout": {
       const titleBase = computeTitleBase(tree, block);
-      let title: StillText | undefined;
-      if (block.title.length > 0) {
-        const { runs } = await convertInlineBlock(ctx, state, block, titleBase, titleBase + block.title.length);
-        const cleaned = trimEdgeSpaces(runs);
-        if (cleaned.length > 0) title = cleaned;
-      }
-      const blocks: Still[] = [];
-      for (const child of block.children) {
-        blocks.push(...(await convertBlock(ctx, state, child)));
-      }
+      const { title, below } = splitTitle(
+        block.title ? await convertInlineBlock(ctx, state, block, titleBase, titleBase + block.title.length) : [],
+      );
+      const blocks = [...below, ...(await convertAll(ctx, state, block.children))];
       return [
         {
           is: "callout",
           kind: block.type,
-          ...(title !== undefined ? { title } : {}),
+          ...(title.length > 0 ? { title } : {}),
           blocks,
           ...(block.fold === "-" ? { folded: true } : {}),
         },
@@ -1545,55 +1710,11 @@ async function convertBlock(ctx: DocContext, state: ConverterState, block: Block
       return latex ? [{ is: "math", latex }] : [];
     }
 
-    case "html": {
-      const raw = tree.source(block).trim();
-      if (ORBIT_COMMENT_RE.test(raw)) {
-        state.omissions.add("orbit-mark");
-        return [];
-      }
-      if (HTML_COMMENT_RE.test(raw)) {
-        state.omissions.add("html-comment");
-        return [];
-      }
-      if (/^<hr\s*\/?>$/i.test(raw)) {
-        return [{ is: "rule" }];
-      }
-      const imgMatch = /^<img\s+([^>]+)\/?>$/i.exec(raw);
-      if (imgMatch) {
-        const attrs = imgMatch[1]!;
-        const src = /src=["']([^"']+)["']/i.exec(attrs)?.[1];
-        if (src) {
-          const alt = /alt=["']([^"']*)["']/i.exec(attrs)?.[1] ?? "";
-          const wRaw = /width=["']?(\d+)/i.exec(attrs)?.[1];
-          const hRaw = /height=["']?(\d+)/i.exec(attrs)?.[1];
-          const pic = await resolvePicture(
-            state,
-            decodeUriSafe(src),
-            alt,
-            wRaw ? Number.parseInt(wRaw, 10) : undefined,
-            hRaw ? Number.parseInt(hRaw, 10) : undefined,
-          );
-          if (pic) {
-            return [
-              {
-                is: "picture",
-                data: pic.data,
-                says: pic.says,
-                widthPx: pic.width,
-                heightPx: pic.height,
-                ...(pic.caption ? { caption: pic.caption } : {}),
-              },
-            ];
-          }
-          return [];
-        }
-      }
-      state.omissions.add("html-omitted");
-      return [];
-    }
+    case "html":
+      return convertHtml(ctx, state, tree.source(block));
 
     default:
-      return [];
+      return block satisfies never;
   }
 }
 
@@ -1625,10 +1746,8 @@ export async function fromNote(tree: MarkdownTree, ways: NoteExportWays = {}): P
   if (ways.path) rootAncestors.add(ways.path);
   const ctx = buildDocContext(tree, state, "", 0, rootAncestors);
 
-  const blocks: Still[] = [];
-  for (const root of tree.roots) {
-    blocks.push(...(await convertBlock(ctx, state, root)));
-  }
+  const blocks = await convertAll(ctx, state, tree.roots);
+  noteUnusedFootnotes(ctx, state);
 
   for (const ref of state.referencedFootnotes) {
     const fnCtx: DocContext = {
@@ -1642,30 +1761,15 @@ export async function fromNote(tree: MarkdownTree, ways: NoteExportWays = {}): P
       depth: 0,
       ancestors: rootAncestors,
     };
-    const fnBlocks: Still[] = [];
-    for (const child of ref.block.children) {
-      fnBlocks.push(...(await convertBlock(fnCtx, state, child)));
-    }
+    const fnBlocks = await convertAll(fnCtx, state, ref.block.children);
     state.footnotes.push({
       id: ref.id,
       blocks: fnBlocks.length > 0 ? fnBlocks : [{ is: "paragraph", content: "" }],
     });
   }
 
-  const collectSampleText = (list: readonly Still[]): string =>
-    list
-      .map(b => {
-        if (b.is === "heading" || b.is === "paragraph") return stillTextToPlain(b.content);
-        if (b.is === "list") {
-          return b.items
-            .map(it => stillTextToPlain(it.content) + (it.blocks ? " " + collectSampleText(it.blocks) : ""))
-            .join(" ");
-        }
-        return "";
-      })
-      .join(" ");
-
-  const bodySample = collectSampleText(blocks);
+  let bodySample = "";
+  walkStill(blocks, { run: run => { if (run.is === "text") bodySample += run.text + " "; } });
 
   const propLang = asString(propMap["language"] ?? propMap["lang"]);
   const titleFromProp = asString(propMap["title"]);
