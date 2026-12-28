@@ -31,15 +31,9 @@ export interface Mistake { readonly path: string; readonly wants: Name; readonly
 export type Checked<T> = { readonly ok: true; readonly value: T } | { readonly ok: false; readonly mistakes: readonly Mistake[] };
 
 export interface Type<T> {
-  readonly json: JsonSchema;
-  readonly says?: Name;
-  readonly optional?: true;
-  readonly each?: "set" | "map";
-  readonly of?: Type<any>;
-  readonly apart?: true;
-  readonly merges?: "each" | "names" | "persons" | "words";
-  readonly names?: Type<string>;
-  readonly prefix?: string;
+  readonly json: JsonSchema; readonly says?: Name; readonly optional?: true; readonly maybe?: true;
+  readonly fields?: Fields; readonly options?: Readonly<Record<string, Name>>; readonly either?: readonly Type<unknown>[]; readonly keys?: readonly string[];
+  readonly of?: Type<any>; readonly plain?: boolean; readonly apart?: true; readonly merges?: "each" | "names" | "persons" | "words"; readonly names?: Type<string>; readonly prefix?: string;
   check(value: unknown): Checked<T>;
   check(value: unknown, path: string): T;
 }
@@ -76,12 +70,13 @@ const base = <T>(empty: T, schema: JsonSchema, read: (x: unknown, path: string) 
 export const text = <T extends string = string>(max: number, says?: Name): Solid<T> => base("" as T, { type: "string", maxLength: max },
   (x, p) => typeof x === "string" && x.length <= max ? x.toWellFormed() as T : wrong(p, `text of at most ${max} characters`), says);
 export const long = (max: number, says?: Name): Long => ({ ...text(max, says), optional: true, apart: true, merges: "words" });
-export function one<const T extends string>(options: readonly [T, ...T[]] | Record<T, Name>, says?: Name): Solid<T>;
+export function one<const T extends string>(options: readonly [T, ...T[]], says?: Name): Solid<T>;
+export function one<const T extends string>(options: { readonly [option in T]: Name }, says?: Name): Solid<T> & { readonly options: Readonly<Record<T, Name>> };
 export function one<const T extends string>(...options: T[]): Solid<T>;
 export function one(...given: any[]): Solid<string> {
   const [first, says] = given, legacy = typeof first === "string", options: string[] = legacy ? given : Array.isArray(first) ? first : Object.keys(first);
   if (!options.length) throw new TypeError("an option is required");
-  return base(options[0]!, { type: "string", enum: options }, (x, p) => typeof x === "string" && options.includes(x) ? x : wrong(p, `one of ${options.join(", ")}`), legacy ? undefined : says);
+  return { ...base(options[0]!, { type: "string", enum: options }, (x, p) => typeof x === "string" && options.includes(x) ? x : wrong(p, `one of ${options.join(", ")}`), legacy ? undefined : says), ...(!legacy && !Array.isArray(first) ? { options: first as Readonly<Record<string, Name>> } : {}) };
 }
 export const flag = (says?: Name): Solid<boolean> => base(false, { type: "boolean" }, (x, p) => typeof x === "boolean" ? x : wrong(p, "true or false"), says);
 const numeric = (min: number, max: number, integer: boolean, says?: Name) => base(Math.min(max, Math.max(0, min)), { type: integer ? "integer" : "number", minimum: min, maximum: max },
@@ -94,7 +89,7 @@ export const moment = (says?: Name): Type<Moment> => checked({ type: "string", f
   typeof x === "string" && validDay(x.slice(0, 10)) && /^.{10}T\d\d:\d\d:\d\d(?:\.\d+)?(?:Z|[+-]\d\d:\d\d)$/.test(x) && Number.isFinite(Date.parse(x)) ? x : wrong(p, "an ISO date and time"), says);
 export const key = <const K extends string>(kind: K | readonly K[], says?: Name): Type<Key<K>> => {
   const kinds: readonly string[] = typeof kind === "string" ? [kind] : kind;
-  return { ...checked({ type: "string" }, (x, p) => typeof x === "string" && x.length <= 200 && kinds.some(k => x.startsWith(k + ":") && x.length > k.length + 1) ? x as Key<K> : wrong(p, "a record key"), says), prefix: kinds[0]! };
+  return { ...checked({ type: "string" }, (x, p) => typeof x === "string" && x.length <= 200 && kinds.some(k => x.startsWith(k + ":") && x.length > k.length + 1) ? x as Key<K> : wrong(p, "a record key"), says), prefix: kinds[0]!, keys: kinds };
 };
 export function json(): Solid<unknown>;
 export function json(bytes: number, says?: Name): Solid<Json>;
@@ -110,16 +105,18 @@ export function json(bytes = 5_000_000, says?: Name): Solid<unknown> {
     return new TextEncoder().encode(text).length <= bytes ? JSON.parse(text) as Json : wrong(p, `at most ${bytes} bytes of JSON`);
   }, says);
 }
-export const maybe = <T>(type: Type<T>): Maybe<T> => ({ ...type, optional: true, maybe: true });
-export const orNull = <T>(type: Type<T>): Type<T | null> => checked({ anyOf: [type.json, { type: "null" }] }, (x, p) => x === null ? null : type.check(x, p), type.says);
+export const maybe = <T>(type: Type<T>, says?: Name): Maybe<T> =>
+  ({ ...type, ...(says ? { json: { ...type.json, description: says.en }, says } : {}), optional: true, maybe: true, of: type });
+export const orNull = <T>(type: Type<T>, says?: Name): Type<T | null> =>
+  ({ ...checked({ anyOf: [type.json, { type: "null" }] }, (x, p) => x === null ? null : type.check(x, p), says ?? type.says), of: type });
 export function either<const T extends readonly [Type<unknown>, ...Type<unknown>[]]>(...types: T): Type<Of<T[number]>> {
-  return checked({ anyOf: types.map(t => t.json) }, (x, p) => {
+  return { ...checked({ anyOf: types.map(t => t.json) }, (x, p) => {
     for (const type of types) { const result = type.check(x); if (result.ok) return result.value as Of<T[number]>; }
     return wrong(p, "one of the given forms");
-  });
+  }), either: types };
 }
-export const list = <T>(of: Type<T>, max: number, says?: Name): Solid<readonly T[]> => base<readonly T[]>([], { type: "array", items: of.json, maxItems: max },
-  (x, p) => Array.isArray(x) && x.length <= max ? x.map((v, i) => of.check(v, `${p}[${i}]`)) : wrong(p, `a list of at most ${max}`), says);
+export const list = <T>(of: Type<T>, max: number, says?: Name): Solid<readonly T[]> =>
+  ({ ...base<readonly T[]>([], { type: "array", items: of.json, maxItems: max }, (x, p) => Array.isArray(x) && x.length <= max ? x.map((v, i) => of.check(v, `${p}[${i}]`)) : wrong(p, `a list of at most ${max}`), says), of });
 export function each<M extends string>(of: Type<M>, max: number, says?: Name): Each<M>;
 export function each<M>(of: Type<M>, max: number, keyOf: (member: M) => string, says?: Name): Each<M>;
 export function each<M>(of: Type<M>, max: number, keyOrName?: Name | ((member: M) => string), says?: Name): Each<M> {
@@ -127,29 +124,27 @@ export function each<M>(of: Type<M>, max: number, keyOrName?: Name | ((member: M
   return { ...base<readonly M[]>([], { ...many.json, uniqueItems: true }, (x, p) => {
     const items = many.check(x, p);
     return new Set(items.map(keyOf)).size === items.length ? items : wrong(p, "different keys");
-  }, typeof keyOrName === "function" ? says : keyOrName), merges: "each", member: of, keyOf, each: "map", of };
+  }, typeof keyOrName === "function" ? says : keyOrName), merges: "each", member: of, keyOf, of, plain: typeof keyOrName !== "function" };
 }
 export const named = <T, K extends string = string>(of: Type<T>, max: number, names?: Type<K>, says?: Name): Named<T, K> =>
   ({ ...base({} as Record<K, T>, { type: "object", maxProperties: max, additionalProperties: of.json, ...(names && { propertyNames: names.json }) }, (x, p) =>
     plain(x) && Object.keys(x).length <= max ? Object.fromEntries(Object.keys(x).sort().map(name => [names?.check(name, p) ?? name, of.check(x[name], `${p}.${name}`)])) as Record<K, T> : wrong(p, "names with values"), says),
-  merges: "names", member: of, each: "map", of, ...(names && { names }) });
+  merges: "names", member: of, of, ...(names && { names }) });
 export const byPerson = <T>(of: Type<T>, says?: Name): ByPerson<T> => ({ ...named(of, 1_000_000, undefined, says), merges: "persons" });
-export const set = (of: Type<string>): Type<readonly string[]> => ({
-  ...checked({ type: "array", items: of.json, uniqueItems: true }, (x, p) => Array.isArray(x) ? [...new Set(x.map((item, i) => of.check(item, `${p}[${i}]`)))].sort() : wrong(p, "a list")), each: "set", of,
-});
-export const map = <T>(of: Type<T>): Type<Readonly<Record<string, T>>> => named(of, 1_000_000);
-export const shape = <const F extends Fields>(fields: F, says?: Name): Solid<Shape<F>> => {
+export const set = (of: Type<string>): Type<readonly string[]> => checked({ type: "array", items: of.json, uniqueItems: true },
+  (x, p) => Array.isArray(x) ? [...new Set(x.map((item, i) => of.check(item, `${p}[${i}]`)))].sort() : wrong(p, "a list"));
+export const shape = <const F extends Fields>(fields: F, says?: Name): Solid<Shape<F>> & { readonly fields: F } => {
   const names = Object.keys(fields), needed = names.filter(name => !fields[name]!.optional);
   const empty = Object.fromEntries(needed.map(name => [name, (fields[name] as Solid<any>).empty])) as Shape<F>;
-  return base(empty, { type: "object", properties: Object.fromEntries(names.map(name => [name, fields[name]!.json])), required: needed, additionalProperties: false }, (x, path) => {
+  return { ...base(empty, { type: "object", properties: Object.fromEntries(names.map(name => [name, fields[name]!.json])), required: needed, additionalProperties: false }, (x, path) => {
     if (!plain(x)) return wrong(path, "named values");
     const at = (name: string): string => path ? `${path}.${name}` : name;
     for (const name of Object.keys(x)) if (!Object.hasOwn(fields, name)) return wrong(at(name), `no such name here; there are ${names.join(", ")}`);
-    const found: Record<string, unknown> = {};
+    const found: Record<string, unknown> = Object.create(null);
     for (const name of names) {
       if (Object.hasOwn(x, name) && x[name] !== undefined) found[name] = fields[name]!.check(x[name], at(name));
       else if (needed.includes(name)) return wrong(at(name), "missing");
     }
-    return found as Shape<F>;
-  }, says);
+    return { ...found } as Shape<F>;
+  }, says), fields };
 };

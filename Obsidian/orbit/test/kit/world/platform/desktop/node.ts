@@ -17,7 +17,10 @@ export function folder(root: string): Disk {
       const found = await readdir(at(start), { recursive: true, withFileTypes: true }).catch(() => []);
       return found.filter(one => one.isFile()).map(one => join(one.parentPath, one.name).slice(root.length + 1).replaceAll("\\", "/"));
     },
-    read: path => readFile(at(path), "utf8"),
+    read: path => readFile(at(path), "utf8").catch((error: NodeJS.ErrnoException) => {
+      if (error.code === "ENOENT") return undefined;
+      throw error;
+    }),
     async write(path, text) {
       const place = dirname(at(path));
       if (!made.has(place)) { await mkdir(place, { recursive: true }); made.add(place); }
@@ -33,7 +36,7 @@ export function folder(root: string): Disk {
 }
 
 export function notesIn(root: string): Notes {
-  const disk = folder(root), read = (path: string): Promise<string | undefined> => disk.read(path).catch(() => undefined);
+  const disk = folder(root), read = (path: string): Promise<string | undefined> => disk.read(path);
   return {
     read,
     async replace(path, seen, text) {
