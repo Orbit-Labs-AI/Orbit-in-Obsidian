@@ -1,0 +1,110 @@
+.orbit-field {
+  min-width: 0;
+  border: 1px solid var(--background-modifier-border);
+  border-radius: min(var(--input-radius), var(--radius-l));
+  background: var(--background-modifier-form-field);
+  &:focus-within {
+    border-color: var(--background-modifier-border-focus);
+  }
+  & .cm-editor {
+    background: transparent;
+  }
+  & .cm-scroller {
+    padding: 7px 10px;
+    overflow: hidden auto;
+    font-size: var(--font-ui-medium);
+    line-height: var(--line-height-normal);
+  }
+  & .cm-content {
+    padding: 0;
+    min-height: 0;
+    text-autospace: normal;
+  }
+  & .cm-gutters {
+    display: none;
+  }
+  & .markdown-source-view.mod-cm6 {
+    & .cm-sizer {
+      margin: 0 !important;
+      padding: 0 !important;
+      min-height: 0 !important;
+      max-width: none;
+    }
+    & .cm-contentContainer {
+      max-width: none;
+      min-height: 0;
+    }
+    & .cm-line.HyperMD-header {
+      padding-top: 0;
+    }
+  }
+  &[data-shape="line"] .cm-scroller {
+    overflow: hidden;
+  }
+  &[data-shape="short"] .cm-content {
+    min-height: 3lh;
+  }
+  &[data-shape="short"] .cm-scroller {
+    max-height: var(--orbit-field-max, min(45vh, 360px));
+  }
+  &[data-shape="long"] {
+    display: flex;
+    flex: 1 1 auto;
+    flex-direction: column;
+    min-height: 8em;
+    overflow: hidden;
+    & .markdown-source-view.mod-cm6,
+    & .cm-editor {
+      flex: 1 1 auto;
+      min-height: 0;
+      height: 100%;
+    }
+    & .cm-content {
+      min-height: 100%;
+    }
+  }
+}
+.orbit-field-drawn {
+  padding: 7px 10px;
+  border-top: 1px dashed var(--background-modifier-border);
+  &:empty {
+    display: none;
+  }
+}
+.orbit-field.is-locked {
+  opacity: 0.6;
+  transition: opacity 150ms 250ms;
+}
+.orbit-suggest-way {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  padding: 6px 10px;
+  border-bottom: 1px solid var(--background-modifier-border);
+  color: var(--text-muted);
+  font-size: var(--font-ui-small);
+  cursor: pointer;
+  &::before {
+    content: "\2039";
+  }
+  & > * + *::before {
+    content: "/";
+    margin-inline-end: 4px;
+    color: var(--text-faint);
+  }
+}
+.suggestion-item:has(> .orbit-suggest-button) {
+  display: flex;
+  align-items: center;
+}
+.orbit-suggest-button {
+  flex: none;
+  margin-inline-start: auto;
+  & + & {
+    margin-inline-start: 0;
+  }
+  .is-mobile & {
+    min-width: 44px;
+    min-height: 44px;
+  }
+}

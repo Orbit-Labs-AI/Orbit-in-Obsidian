@@ -1,0 +1,104 @@
+import { registerHooks } from "node:module";
+
+let installed = false;
+
+const OBSIDIAN_STUB_SOURCE = `
+export class Component {
+  _loaded = false;
+  load() { this._loaded = true; }
+  unload() { this._loaded = false; }
+  onunload() {}
+  addChild(child) { child.load?.(); return child; }
+  removeChild(child) { child.unload?.(); return child; }
+}
+export class Scope {
+  parent;
+  keys = [];
+  constructor(parent) { this.parent = parent ?? null; }
+  register(modifiers, key, func) {
+    const handler = { modifiers, key, func };
+    this.keys.push(handler);
+    return handler;
+  }
+  unregister(handler) {
+    const at = this.keys.indexOf(handler);
+    if (at >= 0) this.keys.splice(at, 1);
+  }
+}
+export class TFile {
+  vault;
+  path;
+  extension;
+  basename;
+  name;
+  parent = null;
+  stat = { ctime: 0, mtime: 0, size: 0 };
+  constructor(vault, path) {
+    this.vault = vault;
+    this.path = path;
+    const slash = path.lastIndexOf("/");
+    this.name = slash >= 0 ? path.slice(slash + 1) : path;
+    const dot = this.name.lastIndexOf(".");
+    this.extension = dot >= 0 ? this.name.slice(dot + 1) : "";
+    this.basename = dot >= 0 ? this.name.slice(0, dot) : this.name;
+  }
+}
+export class EditorSuggest {
+  app;
+  scope = new Scope();
+  suggestEl = { nodeType: 1, ownerDocument: null, prepend() {} };
+  suggestions = { values: [], selectedItem: 0 };
+  constructor(app) { this.app = app; }
+  setInstructions() {}
+  close() {}
+}
+export class FuzzySuggestModal {
+  app;
+  emptyStateText = "";
+  placeholder = "";
+  constructor(app) { this.app = app; }
+  setPlaceholder(text) { this.placeholder = text; }
+  open() {}
+  close() {}
+  onClose() {}
+}
+export const Platform = { isMacOS: process.platform === "darwin", isMobile: false };
+export const Keymap = {
+  isModifier(event, mod) {
+    if (mod === "Mod") return Boolean(event.metaKey || event.ctrlKey);
+    return false;
+  },
+};
+export const MarkdownRenderer = {
+  async render() {},
+};
+export function htmlToMarkdown(html) { return String(html); }
+export function setIcon() {}
+export function prepareFuzzySearch(query) {
+  const needle = String(query).toLowerCase();
+  return text => {
+    const hay = String(text).toLowerCase();
+    const idx = hay.indexOf(needle);
+    return idx >= 0 ? { score: 100 - idx, matches: [[idx, idx + needle.length]] } : null;
+  };
+}
+`;
+
+export function installObsidianStub(): void {
+  if (installed) return;
+  installed = true;
+  registerHooks({
+    resolve(specifier, context, nextResolve) {
+      if (specifier === "obsidian") {
+        return { url: "orbit-test://obsidian-stub", shortCircuit: true };
+      }
+      return nextResolve(specifier, context);
+    },
+    load(url, context, nextLoad) {
+      if (url === "orbit-test://obsidian-stub") {
+        return { format: "module", source: OBSIDIAN_STUB_SOURCE, shortCircuit: true };
+      }
+      return nextLoad(url, context);
+    },
+  });
+}
