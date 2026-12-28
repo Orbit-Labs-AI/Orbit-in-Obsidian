@@ -190,7 +190,7 @@ test("a page boundary never hides an unresolved wait or exposes its key", async 
 
 test("saving a form with the existing status is not a second transition", async () => {
   const { alice, key } = await two();
-  await alice.me(updateTask, { tasks: [key], status: "todo", set: { title: "Updated" } });
+  await alice.me(updateTask, { tasks: [key], status: "todo", set: { title: " Updated  " } });
   assert.deepEqual([alice.get(key).title, alice.get(key).status], ["Updated", "todo"]);
 });
 

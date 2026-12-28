@@ -162,9 +162,12 @@ export class TaskIndex<T extends Row> {
   waiting(key: Key): Waiting[] {
     const read = this.graph.task(key), result: Waiting[] = [];
     if (!read) return result;
+    const seen = new Set<Key[]>();
     for (const { id, reason, inheritedFrom } of read.waitingFor) {
       const through = (inheritedFrom ?? null) as Key | null;
       const circle = this.circles.get(id as Key);
+      if (circle && seen.has(circle)) continue;
+      if (circle) seen.add(circle);
       const item = this.rows.get(id as Key) ?? this.#options.other?.(id);
       if (circle || reason === "cycle") result.push({ on: "circle", tasks: (circle ?? [id as Key]).slice(0, 20) });
       else if (!item || reason === "conflicted" || reason === "unknownState") result.push({ on: "not-here", through });

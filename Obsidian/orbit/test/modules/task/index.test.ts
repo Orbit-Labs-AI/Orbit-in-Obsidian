@@ -41,6 +41,7 @@ test("offline parent circles cut at the smallest key, keep its old project and b
   assert.deepEqual(index.parents("task:b"), ["task:a"]);
   assert.equal(index.project("task:b"), "project:one");
   assert.equal(index.ready.size, 0);
+  assert.deepEqual(index.waiting("task:b"), [{ on: "circle", tasks: ["task:a", "task:b"] }]);
 });
 
 test("a canceled or deleted prerequisite releases a task; an unknown one does not", () => {

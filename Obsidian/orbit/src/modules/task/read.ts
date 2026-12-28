@@ -142,7 +142,7 @@ async function profile(work: Work, input: Request, eye: Eye): Promise<TaskProfil
           [row.through, row.on, row.on === "prerequisite" ? row.key : row.on === "start" ? row.day : null];
         const name = JSON.stringify(origin), occurrence = (seen.get(name) ?? 0) + 1;
         seen.set(name, occurrence);
-        return { row, place: JSON.stringify([...origin, occurrence]) };
+        return { row, place: JSON.stringify([...origin, String(occurrence).padStart(8, "0")]) };
       }).sort(ordered);
     }, true),
     related: page(input, "related", () => [...index.related.get(key) ?? []].flatMap(at => {

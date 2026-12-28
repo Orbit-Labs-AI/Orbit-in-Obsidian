@@ -120,15 +120,15 @@ export function writes(work: Work): Writes {
         check(tx, parent, "split");
         if (read) {
           if (read.revision !== parent.$.revision) throw changed();
-          const lines = read.text.split("\n");
+          const lines = read.text.split(/(\r?\n)/);
           for (const { step } of into) if (step !== undefined) {
             const at = lines.indexOf(step);
             if (at < 0 || lines.lastIndexOf(step) !== at || !/^\s*[-*+] +\[[ xX]\] /.test(step)) {
               throw new Refusal("step-changed", splitTask.refuses!["step-changed"]!);
             }
-            lines.splice(at, 1);
+            lines.splice(at === lines.length - 1 && at > 0 ? at - 1 : at, 2);
           }
-          tx.change(tasks, task, { description: lines.join("\n") });
+          tx.change(tasks, task, { description: lines.join("") });
         }
         const next = append(tx, parent);
         const keys = into.map(({ step: _, ...draft }) => make(tx, draft, parent, next));
@@ -154,7 +154,7 @@ export function writes(work: Work): Writes {
         const links = set.prerequisites?.add?.filter(link => !row.prerequisites.includes(link));
         if (links?.length) added.set(key, links);
         if (set.related?.add?.includes(key)) refuse("circle");
-        tx.change(tasks, key, { ...set, ...(transition && !start.has(key) && { status }) });
+        tx.change(tasks, key, { ...set, ...(set.title && { title: set.title.trim() }), ...(transition && !start.has(key) && { status }) });
         for (const other of set.related?.remove ?? []) {
           if (!other.startsWith("task:")) continue;
           const end = tx.get(tasks, other as TaskKey);
@@ -254,7 +254,8 @@ export function writes(work: Work): Writes {
     },
     restoreTask(tx, { tasks: keys }) {
       unique(keys);
-      const restoring = new Set(keys);
+      const restoring = keys.flatMap(key => tx.deleted(tasks, key) ?? []);
+      const placement = restoring.some(row => row.parent) ? work.index(tx, restoring) : null;
       for (const key of keys) {
         const row = tx.get(tasks, key) ?? tx.deleted(tasks, key);
         if (!row) throw missing();
@@ -264,7 +265,8 @@ export function writes(work: Work): Writes {
           tx.change(tasks, key, { archived: false });
           continue;
         }
-        const parent = row.parent && (tx.get(tasks, row.parent) ?? (restoring.has(row.parent) && tx.deleted(tasks, row.parent)));
+        const nearest = placement?.parents(key).at(-1);
+        const parent = nearest && placement?.rows.get(nearest);
         if (!row.archived && !closed(row) && parent && !rights(context, tx, tx.by, parent).may("attach")) {
           const words = solo ? soloWords["parent-closed"] : restoreTask.refuses!["parent-closed"]!;
           const title = context.get(tasks, parent.key)?.title;

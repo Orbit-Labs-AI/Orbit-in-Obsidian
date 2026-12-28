@@ -30,8 +30,9 @@ export class Work {
 
   get today() { return localDay(this.context.now()); }
 
-  index(look: Look) {
-    return new TaskIndex(look.all(tasks), {
+  index(look: Look, restoring: readonly Task[] = []) {
+    function* rows() { yield* look.all(tasks); yield* restoring; }
+    return new TaskIndex(rows(), {
       today: this.today, deleted: key => look.fate(tasks, key) === "deleted" ? look.deleted(tasks, key) : undefined, other: key => this.other(key, look),
     });
   }
