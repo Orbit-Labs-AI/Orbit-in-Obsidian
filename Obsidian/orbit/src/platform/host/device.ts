@@ -1,3 +1,4 @@
+import type { Keys } from "../../kernel/index.ts";
 import type { Local } from "./local.ts";
 
 const utf8 = new TextEncoder();
@@ -28,7 +29,25 @@ export interface ThisDevice {
   renew(why: "team" | "removed" | "copied" | "person"): Promise<void>;
 }
 
-export async function device(local: Local): Promise<ThisDevice> {
+export function logKeys(device: ThisDevice, person?: string): Keys | undefined {
+  const id = device.key, prefix = "orbit/log/1\n";
+  if (!id || !person) return;
+  const decode = (value: string) => Uint8Array.from(atob(value.replaceAll("-", "+").replaceAll("_", "/")), ch => ch.charCodeAt(0));
+  return {
+    id,
+    async sign(text) {
+      if (!text.startsWith(prefix) || device.key !== id) throw new Error("Wrong log signing context");
+      return (await device.sign("log", text.slice(prefix.length))).signature;
+    },
+    async check(text, { seal, sig }, act) {
+      if (seal !== id || device.key !== id || act.device !== device.id || act.by.person !== person || !/^[\w-]{86}$/.test(sig)) return false;
+      const key = await crypto.subtle.importKey("raw", decode(id), "Ed25519", false, ["verify"]);
+      return crypto.subtle.verify("Ed25519", key, decode(sig), utf8.encode(text));
+    },
+  };
+}
+
+export async function device(local: Local, renewed?: (id: string, why: Parameters<ThisDevice["renew"]>[0]) => Promise<void>): Promise<ThisDevice> {
   async function create(): Promise<Identity> {
     const id = random(32);
     try {
@@ -56,6 +75,6 @@ export async function device(local: Local): Promise<ThisDevice> {
       const signature = await crypto.subtle.sign("Ed25519", privateKey, utf8.encode("orbit/" + purpose + "/1\n" + line));
       return { key, line, signature: base64(signature) };
     },
-    async renew() { current = await create(); },
+    async renew(why) { current = await create(); await renewed?.(current.id, why); },
   };
 }

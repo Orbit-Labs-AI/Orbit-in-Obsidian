@@ -25,7 +25,7 @@ export default class OrbitPlugin extends Plugin {
     const missing = lacks();
     if (missing) return tell(missing);
     this.registerEvent(this.app.workspace.on("quit", tasks => tasks.add(() => this.close())));
-    this.ready = Promise.all([
+    const loaded = Promise.all([
       import("./platform/host/start.ts"),
       import("./modules/index.ts"),
       import("./platform/services/obsidian.ts"),
@@ -37,23 +37,40 @@ export default class OrbitPlugin extends Plugin {
         registerEditorExtension: extension => this.registerEditorExtension(extension),
         ...(this.setup.person !== undefined ? { person: this.setup.person } : {}),
       });
-      if (this.#closing) return services.dispose();
-      this.#services = services;
-      this.#window = start(this.app, [...services.modules, ...modules], mergeSetup(this.setup, services), tell, {
-        language, desktop: services.desktop,
-      });
-      const running = await this.#window.ready;
-      if (this.#closing) return;
-      await services.attach(running.orbit);
-      if (!this.#closing) {
-        this.services = services;
-        this.running = running;
+      if (this.#closing) {
+        await services.dispose();
+        return;
       }
-    }).catch(async () => {
-      if (this.#closing) return;
-      tell(failed);
-      await this.close();
+      this.#services = services;
+      return { start, modules: [...services.modules, ...modules], setup: mergeSetup(this.setup, services), services };
     });
+    const restart = () => {
+      const previous = this.#window;
+      this.running = undefined;
+      this.services = undefined;
+      const opening = this.ready = loaded.then(async runtime => {
+        if (!runtime || this.#closing || this.ready !== opening) return;
+        if (previous) {
+          await runtime.services.leaving.trigger();
+          await previous.close();
+        }
+        if (this.#closing || this.ready !== opening) return;
+        const { start, modules, setup, services } = runtime;
+        this.#window = start(this.app, modules, setup, tell, { language, desktop: services.desktop, restart });
+        const running = await this.#window.ready;
+        if (this.#closing || this.ready !== opening) return;
+        await services.attach(running.orbit);
+        if (!this.#closing && this.ready === opening) {
+          this.services = services;
+          this.running = running;
+        }
+      }).catch(async () => {
+        if (this.#closing || this.ready !== opening) return;
+        tell(failed);
+        await this.close();
+      });
+    };
+    restart();
   }
 
   close(): Promise<void> {

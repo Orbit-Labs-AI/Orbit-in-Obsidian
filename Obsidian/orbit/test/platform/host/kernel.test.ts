@@ -27,7 +27,7 @@ async function vault(t: TestContext) {
 
 test("two windows use one image; another profile reconstructs its view from real acts", async t => {
   const folder = await vault(t), { root, computerHost } = folder;
-  const host = await computerHost(), one = await Orbit.open(kernel(host), []), two = await Orbit.open(kernel(host), []);
+  const host = { ...await computerHost(), person: { id: "me", name: "Me" } }, one = await Orbit.open(kernel(host), []), two = await Orbit.open(kernel(host), []);
   assert.ok(one === two);
   await one.settled;
   assert.equal(folder.scans, 1);
@@ -35,11 +35,12 @@ test("two windows use one image; another profile reconstructs its view from real
   await one.close();
   const done = await two.me.call(switchModule, { module: "demo", on: false, for: "person" }, { press: two.press() });
   assert.ok(done.act);
-  assert.equal((await two.me.travel(done.act)).is, "only-here");
+  assert.equal((await two.me.travel(done.act)).is, "on-its-way");
+  assert.equal(await two.store.log.proven(done.act), true);
   const names = await readdir(join(root, "Orbit/log", host.device.id));
   assert.equal(names.length, 1);
   await host.disk.read("log/" + host.device.id + "/" + names[0]!);
-  assert.equal((await two.me.travel(done.act)).is, "only-here");
+  assert.equal((await two.me.travel(done.act)).is, "on-its-way");
   const expected = two.me.get(settings, "orbit@me");
   assert.ok(expected);
   await two.close();
@@ -48,6 +49,7 @@ test("two windows use one image; another profile reconstructs its view from real
   await three.settled;
   assert.deepEqual(three.me.get(settings, "orbit@me"), expected);
   assert.deepEqual((await three.health()).aside, []);
+  assert.equal(await three.store.log.proven(done.act), false);
   await three.close();
 });
 
