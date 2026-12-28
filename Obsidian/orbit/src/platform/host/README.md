@@ -7,7 +7,7 @@ English | [简体中文](README.zh-CN.md)
 
 [Startup](../../main.ts) checks for ES2024 and Web Locks before importing the kernel and [module registry](../../modules/index.ts). Use iOS 17.4 or newer, or a current Android WebView. Obsidian need not wait for disk access. Wait for `plugin.ready` and check `plugin.running` before using Orbit. Windows of one app share a kernel. A second owner of a local image waits for a browser lock. On quit Orbit drains pending work, but waits at most 5 seconds for a stuck start or close.
 
-Before recovery the host checks the [Team store and settings paths](location.ts) and supplies `setup.workspace` to `Orbit.open`. A Team record, an empty or unreadable Team store, or unreadable Sync state selects Team mode. A personal folder such as `Collaboration/Documents`, an old plugin folder alone or Sync state with `maintainers: null` does not.
+Before recovery the host checks the [Team store and settings paths](location.ts) and supplies `setup.workspace` to `Orbit.open`. A Team record, a recognized store entry or unreadable Team data selects Team mode. An empty `Collaboration` folder does not. Orbit checks again on wake. A personal folder such as `Collaboration/Documents`, an old plugin folder alone or Sync state with `maintainers: null` does not.
 
 While Orbit runs solo, an arriving Team path pauses vault writes immediately, including staged files awaiting publication. If the check confirms Team mode, Orbit notifies the user and restarts. Drafts stay on the device. Removing Team files does not switch a running session back to solo.
 
@@ -23,7 +23,7 @@ While Orbit runs solo, an arriving Team path pauses vault writes immediately, in
 
 In a solo workspace, Obsidian Sync can carry `Orbit/private/` to the owner’s devices. Git backup must omit it unless the owner explicitly includes it. Sharing this vault or its history later exposes whatever it contains, including older copies of that folder. Show `beforeSharing` before connecting a team. Separating folders is not encryption.
 
-Team Git never carries the folder, including attachments. Before a private write the host must prove the folder is ignored, absent from the index and absent from history. The [Git check](../desktop/git/private.ts) accepts an explicit directory rule such as `/Orbit/private/`, not a wildcard for its children. Without a verified `privacy.git` result, writing is blocked. With a shared Obsidian Sync vault, the host instead tells the person before the first write and keeps private work on this device. If a phone starts in a team after a solo save, pending private recovery stays on the phone.
+Team Git never carries the folder, including attachments. Before a private write the host must prove the folder is ignored, absent from the index and absent from history. The [Git check](../desktop/git/private.ts) accepts an explicit directory rule such as `/Orbit/private/`, not a wildcard for its children. Without that proof, private writes in a Git team are blocked. The host checks the current carrier at each write. With team Sync or an unverified shared folder, Orbit tells you before the first write and keeps private work on this device. It reads your private log from the device first, then the vault. A phone keeps an unconfirmed private save readable locally without copying it into the team folder. Once the file matches, the phone discards the recovery copy.
 
 ## Which device opens the folder
 

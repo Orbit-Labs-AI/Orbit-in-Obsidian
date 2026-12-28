@@ -215,8 +215,41 @@ test("a private event may change private records but cannot reach another person
   await orbit.close();
 });
 
-const carrier = (kind: "git" | "obsidian-sync", nudged = () => {}) => ({
+const carrier = (kind: "git" | "obsidian-sync" | "folder" | "none", nudged = () => {}) => ({
   kind, most: 5_000_000, nudge: nudged, carries: () => ({ yes: true as const }), arrived: () => "yes" as const,
+});
+
+test("an open team asks again before every private write, including files, even if Sync starts during proof", async () => {
+  const route = carrier("git"), told: string[] = [];
+  let switched = false;
+  const { me, orbit, disk, local } = await start({ carrier: route, privacy: {
+    tell: message => told.push(message.en), git: async () => {
+      if (switched) route.kind = "obsidian-sync";
+      return "excluded";
+    },
+  } }, true);
+  await me.call(write, secret);
+  switched = true;
+  await me.call(write, { ...secret, title: "On phone" });
+  await orbit.store.privateFiles.write("files/photo.jpg", "photo");
+  assert.ok(!contents(disk).includes("On phone"));
+  assert.equal(local.data.get("private/files/photo.jpg"), "photo");
+  assert.equal(told.length, 1);
+  await orbit.close();
+  const again = await start({ disk, local: new Disk(), carrier: route, privacy: { tell() {} } }, true);
+  assert.equal(await again.list(), secret.title + ":true");
+  await again.orbit.close();
+});
+
+test("a team folder without proof never writes private data to the vault, even with no active carrier", async () => {
+  const route = carrier("none");
+  const { me, orbit, disk, local } = await start({ carrier: route, privacy: { tell() {} } }, true);
+  await me.call(write, secret);
+  assert.ok(contents(local, "private/log/").includes(secret.title));
+  assert.equal(disk.counts.write, 0);
+  route.kind = "git";
+  await assert.rejects(orbit.store.privateFiles.write("files/photo.jpg", "photo"), { code: "private", message: /not available/ });
+  await orbit.close();
 });
 
 test("team Git must prove that private files and history are excluded before every write", async () => {

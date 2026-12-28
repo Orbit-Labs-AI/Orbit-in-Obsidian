@@ -9,7 +9,7 @@ export async function provePrivateFolder(git: Git, signal?: AbortSignal): Return
   const folder = "Orbit/private/";
   const rule = await git.text(["check-ignore", "--verbose", "--no-index", "--", folder], { ...options, ok: [0, 1] });
   if (!/:\/?(?:Orbit\/)?private\/?\tOrbit\/private\/$/i.test(rule)) return "missing";
-  const path = ":(top,icase,literal)Orbit/private";
+  const path = ":(icase,literal)Orbit/private";
   if (await git.text(["ls-files", "--cached", "--", path], options)) return "tracked";
   if (await git.text(["rev-parse", "--is-shallow-repository"], options) !== "false") return "history";
   if (await git.text(["rev-list", "--all", "--reflog", "--full-history", "--max-count=1", "--", path], options)) return "history";

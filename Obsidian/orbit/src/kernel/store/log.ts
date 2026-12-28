@@ -39,7 +39,7 @@ export class Log {
   readonly personal = new Writer("private/log", "");
   readonly privacy: PrivateFolder;
   #writer(path: string): Writer { return path.startsWith("private/") ? this.personal : this.shared; }
-  #disk(writer: Writer) { return writer === this.personal ? this.privacy.disk : this.#host.disk; }
+  #local = new Set<string>();
   #carried(writer: Writer): boolean { return writer !== this.personal || this.privacy.carried; }
   readonly files = new Map<string, File>();
   readonly unread = new Map<string, string>();
@@ -103,7 +103,7 @@ export class Log {
           batch.push(act);
           raw.push(line);
         }
-        const { keys, local } = this.#host, disk = this.#disk(writer);
+        const { keys, local } = this.#host;
         let sum: string, text: string, length: number;
         for (;;) {
           const lines = raw.join("");
@@ -117,14 +117,21 @@ export class Log {
         }
         const to = from + batch.length - 1;
         const name = `${writer.folder}/${this.#device}/${writer.name}-${from}-${to}.${await this.#hash(text)}.jsonl`;
-        if (writer === this.personal) await this.privacy.check();
         if (this.#stop.aborted || writer.queue.slice(0, batch.length).some(item => item.signal?.aborted)) continue;
         writer.staging = name;
         await writeWhole(local, ORIGIN + sum, this.#device);
-        try { await writeWhole(disk, name, text); } catch (error) {
-          const found = await disk.read(name);
+        let disk: Host["disk"] | undefined;
+        try {
+          disk = writer === this.personal ? await this.privacy.destination() : this.#host.disk;
+          if (this.#stop.aborted || writer.queue.slice(0, batch.length).some(item => item.signal?.aborted)) {
+            await local.remove(ORIGIN + sum);
+            continue;
+          }
+          await writeWhole(disk, name, text);
+        } catch (error) {
+          const found = await disk?.read(name);
           if (found !== text) {
-            if (found !== undefined) await disk.remove(name);
+            if (found !== undefined) await disk?.remove(name);
             await local.remove(ORIGIN + sum);
             throw error;
           }
@@ -133,6 +140,7 @@ export class Log {
         holds.add(writer.name, from, to);
         this.origins.add(writer.name, from, to);
         this.captured.add(sum);
+        if (disk === local) this.#local.add(name);
         this.files.set(name, { holds, length });
         this.changed.add(name);
         writer.stored = to;
@@ -153,7 +161,10 @@ export class Log {
   async #read(name: string): Promise<Content | string> {
     let raw: string | undefined;
     const writer = this.#writer(name);
-    try { raw = await this.#disk(writer).read(name); } catch (error) { return writer === this.personal ? "private file cannot be read" : `cannot be read: ${error instanceof Error ? error.message : String(error)}`; }
+    try {
+      if (writer === this.personal) raw = await this.#host.local.read(name);
+      raw ??= await this.#host.disk.read(name);
+    } catch (error) { return writer === this.personal ? "private file cannot be read" : `cannot be read: ${error instanceof Error ? error.message : String(error)}`; }
     if (raw === undefined) return "missing file";
     const text = raw.replaceAll("\r\n", "\n"), sum = NAME.exec(name)?.[5];
     const damaged = !sum || await this.#hash(text) !== sum;
@@ -197,9 +208,11 @@ export class Log {
   }
 
   async #list(): Promise<string[]> {
-    const { disk } = this.#host;
-    if (disk === this.privacy.disk && disk.logs) return disk.logs();
-    return (await Promise.all([disk.list(this.shared.folder), this.privacy.disk.list(this.personal.folder)])).flat();
+    const { disk, local } = this.#host;
+    const vault = disk.logs ? [disk.logs()] : [disk.list(this.shared.folder), disk.list(this.personal.folder)];
+    const [here, ...folders] = await Promise.all([local.list(this.personal.folder), ...vault]);
+    this.#local = new Set(here);
+    return [here, ...folders].flat();
   }
 
   async *look(changed?: Iterable<string>, audit = false): AsyncIterable<[string, Act[]]> {
@@ -295,7 +308,7 @@ export class Log {
 
   travel(id: ActId): Awaited<ReturnType<Archive["travel"]>> {
     const here = [...this.files].filter(([, file]) => file.holds.has(id));
-    if (here.some(([name]) => !this.#carried(this.#writer(name)))) return { is: "only-here", says: { en: "Private on this device", zh: "仅保存在本机" } };
+    if (here.some(([name]) => this.#local.has(name) || !this.#carried(this.#writer(name)))) return { is: "only-here", says: { en: "Private on this device", zh: "仅保存在本机" } };
     if (this.#host.carrier?.kind === "none") return { is: "only-here", says: { en: "No sync service is connected", zh: "尚未连接同步服务" } };
     if (here.some(([name, file]) => this.#arrived(name, file))) return { is: "elsewhere", says: { en: "Delivery confirmed", zh: "已确认送达" } };
     const held = this.held().find(item => here.some(([path]) => path === item.path));
@@ -303,13 +316,13 @@ export class Log {
     return here.length && this.#host.carrier ? { is: "on-its-way", says: { en: "Awaiting confirmation", zh: "等待确认" } } : { is: "only-here", says: { en: "No delivery confirmed", zh: "尚未确认送达" } };
   }
 
-  #own(writer: Writer): [string, File][] { return [...this.files].filter(([name]) => name.startsWith(`${writer.folder}/${this.#device}/`) && !this.unread.has(name)); }
+  #own(writer: Writer): [string, File][] { return [...this.files].filter(([name]) => name.startsWith(`${writer.folder}/${this.#device}/`) && !this.unread.has(name) && !this.#local.has(name)); }
 
   async tidy(): Promise<void> {
     for (const writer of [this.shared, this.personal]) await this.#tidy(writer);
   }
   async #tidy(writer: Writer): Promise<void> {
-    const { carrier, clock } = this.#host, disk = this.#disk(writer);
+    const { carrier, clock, disk } = this.#host;
     if (!carrier || this.copied || !this.#carried(writer)) return;
     const own = this.#own(writer), joined = own.filter(([name]) => name.includes("/joined."));
     const loose = own.filter(([, file]) => !joined.some(([, whole]) => whole.length > file.length && file.holds.within(whole.holds)));
@@ -357,10 +370,10 @@ export class Log {
       if (path.startsWith(ORIGIN)) this.#markers.add(path.slice(ORIGIN.length));
       else if (path.startsWith("kernel/.origin.") && path.endsWith(".part")) await this.#host.local.remove(path);
     }
-    if (this.#host.disk.writeWhole && this.privacy.disk.writeWhole) return;
+    if (this.#host.disk.writeWhole && this.#host.local.writeWhole) return;
     for (const name of await this.#list()) {
       const writer = this.#writer(name);
-      if (name.startsWith(`${writer.folder}/${this.#device}/.`) && name.endsWith(".part")) await this.#disk(writer).remove(name);
+      if (name.startsWith(`${writer.folder}/${this.#device}/.`) && name.endsWith(".part")) await (this.#local.has(name) ? this.#host.local : this.#host.disk).remove(name);
     }
   }
 }

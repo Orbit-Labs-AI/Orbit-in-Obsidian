@@ -57,15 +57,15 @@ export function projection(): Local {
 
 export async function recover(files: Storage, local: Local, changed: () => void, workspace: "team" | "solo" = "team", tell: Tell = changed): Promise<Storage> {
   if (files.keeps === "power") return files;
-  let pending = false;
+  const pending = new Map<string, string>();
   for (const key of await local.keys("recover/")) {
     const path = key.slice("recover/".length), mine = path.startsWith("private/log/");
-    if (mine && workspace !== "solo") { pending = true; continue; }
     try {
       const text = (await local.read([key])).get(key);
       if (typeof text !== "string" || !(mine || path.startsWith("log/"))) { changed(); continue; }
       const saved = await files.read(path);
       if (saved !== text) {
+        if (mine && workspace === "team") { pending.set(path, text); continue; }
         if (saved !== undefined) {
           const sum = /\.([a-f0-9]{20})\.jsonl$/.exec(path)?.[1];
           if (!sum || (await hash(text)).slice(0, 20) !== sum || (await hash(saved)).slice(0, 20) === sum) {
@@ -78,15 +78,23 @@ export async function recover(files: Storage, local: Local, changed: () => void,
       }
       await local.write(new Map(), [key]);
     } catch (error) {
-      if (!(error instanceof UnconfirmedSave)) changed();
+      if (!(error instanceof UnconfirmedSave || error instanceof Refusal && error.code === "read-only")) changed();
     }
   }
-  if (pending) tell({
+  if (pending.size) tell({
     en: "Private changes are waiting on this device. Orbit did not restore them to the team vault. Check the vault and its sharing settings.",
     zh: "私密更改仍保留在这台设备上，未恢复到团队仓库。请检查仓库及共享设置。",
   });
   return {
     ...files,
+    async read(path) { return pending.get(path) ?? files.read(path); },
+    async list(folder, before, also) {
+      const saved = await files.list(folder, before, also);
+      if (!pending.size || (folder !== "private/log" && also !== "private/log")) return saved;
+      return [...saved.filter(file => !pending.has(file.path)), ...Array.from(pending, ([path, text]) => ({
+        path, bytes: new TextEncoder().encode(text).length, changed: 0,
+      }))];
+    },
     async write(path, text) {
       await files.write(path, text);
       if (path.startsWith("log/") || path.startsWith("private/log/")) await local.write(new Map([["recover/" + path, text]])).catch(changed);
@@ -98,9 +106,9 @@ export async function recover(files: Storage, local: Local, changed: () => void,
   };
 }
 
-export function offline(disk: Disk): Pick<Host, "disk" | "carrier"> {
+export function offline(disk: Disk, kind: () => "git" | "obsidian-sync" | "folder" = () => "folder"): Pick<Host, "disk" | "carrier"> {
   return { disk, carrier: {
-    kind: "folder", most: Number.MAX_SAFE_INTEGER,
+    get kind() { return kind(); }, most: Number.MAX_SAFE_INTEGER,
     carries: () => ({ yes: true }), arrived: () => "not-yet", nudge() {},
   } };
 }

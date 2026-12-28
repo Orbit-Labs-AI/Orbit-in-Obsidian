@@ -6,9 +6,11 @@ import { join } from "node:path";
 import { test } from "node:test";
 import { provePrivateFolder } from "../../../src/platform/desktop/git/private.ts";
 
-test("Git ignores the whole folder, not just JSONL, and neither the index nor any old branch may contain a copy", async t => {
-  const cwd = await mkdtemp(join(tmpdir(), "orbit-private-"));
-  t.after(() => rm(cwd, { recursive: true, force: true }));
+for (const folder of [".", "Vault"]) test(`Git excludes all private files from the index and history for vault at ${folder}`, async t => {
+  const root = await mkdtemp(join(tmpdir(), "orbit-private-"));
+  t.after(() => rm(root, { recursive: true, force: true }));
+  const cwd = join(root, folder);
+  await mkdir(cwd, { recursive: true });
   const git = {
     text(args: string[], { ok = [0] }: { ok?: number[] } = {}) {
       return new Promise<string>((resolve, reject) => {
@@ -18,7 +20,7 @@ test("Git ignores the whole folder, not just JSONL, and neither the index nor an
       });
     },
   };
-  await git.text(["init", "-b", "work"]);
+  await git.text(["init", "-b", "work", root]);
   const ignore = (pattern: string) => writeFile(join(cwd, ".gitignore"), pattern + "\n");
   const check = () => provePrivateFolder(git);
   await ignore("/Orbit/private/log/");

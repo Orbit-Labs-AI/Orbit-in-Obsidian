@@ -9,7 +9,7 @@ import { monitor } from "./location.ts";
 import { owner } from "./owner.ts";
 import { guarded, offline, recover } from "./storage.ts";
 
-function watch(app: App, time: Clock, life: AbortSignal, arrived: (path: string) => void): Disk["watch"] {
+function watch(app: App, time: Clock, life: AbortSignal, arrived: (path?: string) => void): Disk["watch"] {
   const { vault } = app;
   let report: ((path?: string) => void) | undefined;
   const notify = (path: string) => {
@@ -27,7 +27,7 @@ function watch(app: App, time: Clock, life: AbortSignal, arrived: (path: string)
   return (changed, signal) => {
     if (signal.aborted) return;
     report = changed;
-    time.woke(() => changed(), signal);
+    time.woke(() => { arrived(); changed(); }, signal);
     signal.addEventListener("abort", () => { report = undefined; }, { once: true });
   };
 }
@@ -35,6 +35,7 @@ function watch(app: App, time: Clock, life: AbortSignal, arrived: (path: string)
 interface Options {
   readonly language: "en" | "zh";
   readonly desktop?: boolean;
+  readonly carrier?: "git" | "obsidian-sync" | null;
   restart(): void;
 }
 
@@ -106,8 +107,8 @@ async function run(app: App, modules: readonly Module[], setup: Omit<Setup, "wor
     const time = clock(window, document, lifetime.signal, place.mobile);
     const status = monitor(app.vault.adapter, app.vault.configDir, app.vault.getName(), () => {
       if (signal.aborted || lifetime.signal.aborted) return;
-      tell({ en: "Team data detected. Orbit is restarting in team mode. Drafts stay on this device.",
-        zh: "检测到团队数据，Orbit 正以团队模式重新启动。草稿保留在本机。" });
+      tell({ en: "Team data detected. Orbit is restarting in team mode. Drafts stay here. Check Orbit/private/ and its history before sharing this vault.",
+        zh: "检测到团队数据，Orbit 正以团队模式重新启动。草稿保留在本机。共享仓库前请检查 Orbit/private/ 及其历史。" });
       options.restart();
     });
     const observe = watch(app, time, lifetime.signal, status.arrived);
@@ -142,9 +143,9 @@ async function run(app: App, modules: readonly Module[], setup: Omit<Setup, "wor
     catch { userName = undefined; }
     const host: Running["host"] = {
       person: await person(memory.local, userName, options.language),
-      ...offline(disk),
+      ...offline(disk, () => options.carrier ?? setup.environment?.carrier ?? "folder"),
       local: memory.local, device: identity, clock: time,
-      privacy: { tell, sharedSync: setup.environment?.carrier === "obsidian-sync" },
+      privacy: { tell },
       lacks: null, form: place.mobile ? "phone" : "computer", hash, random,
     };
     signal.throwIfAborted();

@@ -39,13 +39,18 @@ test("a phone keeps pending private work local when the vault now belongs to a t
   const solo = await open("solo");
   await solo.write(path, "mine");
   await storage.remove(path);
-  await open("team");
+  const team = await open("team");
+  assert.equal(await team.read(path), "mine");
+  assert.deepEqual((await team.list("log", undefined, "private/log")).map(row => row.path), [path]);
   assert.equal(files.size, 0);
   assert.deepEqual(await local.keys("recover/"), ["recover/" + path]);
   assert.equal(notices.length, 1);
   assert.match(notices[0]!, /this device/);
   await open("solo");
   assert.equal(files.get(path), "mine");
+  await solo.write(path, "whole");
+  await open("team");
+  assert.equal(notices.length, 1);
   assert.deepEqual(await local.keys("recover/"), []);
 });
 
