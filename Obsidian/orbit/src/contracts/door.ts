@@ -1,0 +1,147 @@
+import { key, one, point, shape, text, whole, type Key, type Look, type Of } from "../kernel/index.ts";
+import type { Terms } from "./model.ts";
+
+export const accountStates = ["ready", "missing", "unchecked", "refused"] as const;
+export const accountFacts = shape({
+  account: key("account"), provider: text(80), label: text(60), method: one(["api-key"]), state: one(accountStates), revision: whole(1, Number.MAX_SAFE_INTEGER),
+});
+export type AccountFacts = Of<typeof accountFacts>;
+
+export interface Supply {
+  accounts?(look: Look): readonly AccountFacts[];
+  used?(look: Look): number;
+}
+export const supplies = point<Record<never, never>, Supply>({
+  id: "model.supplies", feature: "model.why-not", name: { zh: "模型的账号和用量来源", en: "Where models get their accounts and usage from" },
+});
+
+export type WorkerModelApi =
+  | "google-generative-ai"
+  | "anthropic-messages"
+  | "openai-responses"
+  | "openai-completions";
+
+export type WorkerModelMethod = "api-key" | "plan" | "none";
+
+export type ModelRoute = {
+  readonly handle: string;
+  readonly model: string;
+  readonly level: string | null;
+  readonly longest: number;
+  readonly method: WorkerModelMethod;
+};
+
+export type HostRefusalReason =
+  | "no-choice"
+  | "gone"
+  | "which-account"
+  | "no-account"
+  | "level"
+  | "pictures"
+  | "not-allowed"
+  | "not-registered"
+  | "not-checked"
+  | "not-on-phone"
+  | "only-mine"
+  | "no-keychain"
+  | "no-key"
+  | "key-refused"
+  | "changed"
+  | "consent"
+  | "net-off"
+  | "offline"
+  | "longest"
+  | "answer-full"
+  | "month-limit"
+  | "file"
+  | "too-large"
+  | "used-up"
+  | "unreachable"
+  | "refused"
+  | "broken"
+  | "stopped";
+
+export interface WorkerModelSend {
+  readonly kind: "send";
+  readonly callId: string;
+  readonly exchangeId: string;
+  readonly handle: string;
+  readonly model: string;
+  readonly api: WorkerModelApi;
+  readonly body: string;
+  readonly headers: Readonly<Record<string, string>>;
+  readonly bytes: number;
+}
+
+export interface WorkerStreamRead {
+  readonly kind: "read";
+  readonly callId: string;
+  readonly exchangeId: string;
+  readonly bytes: number;
+}
+
+export interface KnownExchangeUsage {
+  readonly status: "known";
+  readonly read: number;
+  readonly reread: number;
+  readonly cacheWrite: number;
+  readonly written: number;
+  readonly thinking: number;
+  readonly costMicrodollars: number | null;
+}
+
+export type UnknownUsageReason =
+  | "missing"
+  | "partial-output"
+  | "zero-after-output"
+  | "ambiguous"
+  | "interrupted"
+  | "failed";
+
+export interface UnknownExchangeUsage {
+  readonly status: "unknown";
+  readonly reason: UnknownUsageReason;
+}
+
+export type ExchangeUsage = KnownExchangeUsage | UnknownExchangeUsage;
+
+export interface ExchangeEvidence {
+  readonly streamComplete: boolean;
+  readonly producedText: boolean;
+  readonly producedThinking: boolean;
+  readonly producedToolCall: boolean;
+  readonly stopReason: "stop" | "length" | "toolUse" | "aborted" | "error";
+}
+
+export interface WorkerModelUsed {
+  readonly kind: "used";
+  readonly callId: string;
+  readonly exchangeId: string;
+  readonly usage: ExchangeUsage;
+  readonly evidence: ExchangeEvidence;
+}
+
+export type WorkerStreamReply =
+  | { readonly kind: "status"; readonly exchangeId: string; readonly status: number; readonly contentType?: string }
+  | { readonly kind: "bytes"; readonly exchangeId: string; readonly bytes: Uint8Array }
+  | { readonly kind: "end"; readonly exchangeId: string }
+  | { readonly kind: "no"; readonly exchangeId: string; readonly reason: HostRefusalReason };
+
+export interface ModelAnswer {
+  readonly route: ModelRoute;
+  take(event: WorkerModelSend | WorkerStreamRead | WorkerModelUsed | { readonly kind: "abort"; readonly exchangeId: string }): void;
+  close(): Promise<void>;
+}
+export interface ModelWanted { readonly model?: string | undefined; readonly level?: string | undefined }
+export interface ModelDoor {
+  terms(wanted: ModelWanted, signal: AbortSignal): Promise<Terms>;
+  open(answer: ModelWanted & {
+    readonly request: Key<"request">;
+    readonly seal: string;
+    readonly signal: AbortSignal;
+    reply(message: WorkerStreamReply): void;
+  }): Promise<ModelAnswer>;
+}
+export const modelDoor = point<Record<never, never>, ModelDoor>({
+  id: "model.door", feature: "model.disclosure", name: { zh: "向模型发送请求", en: "Sending to a model" },
+});

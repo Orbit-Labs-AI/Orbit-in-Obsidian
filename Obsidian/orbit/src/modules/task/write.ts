@@ -9,7 +9,7 @@ import { accepted, identities, people } from "../../shared/held.ts";
 import { assignments, denied, rights, unknownPerson } from "./rights.ts";
 import { changed, missing, need, type Work } from "./work.ts";
 
-type Writes = Omit<Implementation<typeof taskModule>["operations"], "getTask" | "getDescription" | "listTasks">;
+type Writes = Omit<Implementation<typeof taskModule>["operations"], "deletedPlaces" | "getTask" | "getDescription" | "listDeleted" | "listTasks">;
 type Draft = NewTask & Pick<Of<typeof createTask.input>, "home" | "rank">;
 const refuse = (code: string): never => { throw new Refusal(code, createTask.refuses![code]!); };
 const invalid = () => new Refusal("invalid", { zh: "请列出任务，每个任务只写一次", en: "Name each task once." });
@@ -310,9 +310,9 @@ export function writes(work: Work): Writes {
         const nearest = placement?.parents(key).at(-1);
         const parent = nearest && placement?.rows.get(nearest);
         if (!row.archived && !closed(row) && parent && !rights(context, tx, tx.by, parent).may("attach")) {
-          const words = solo ? soloWords["parent-closed"] : restoreTask.refuses!["parent-closed"]!;
+          const code = parent.archived ? "parent-archived" : "parent-closed", words = solo ? soloWords[code] : restoreTask.refuses![code]!;
           const title = context.get(tasks, parent.key)?.title;
-          throw new Refusal("parent-closed", {
+          throw new Refusal(code, {
             zh: words.zh.replace("{parent}", () => title ?? "上级任务"),
             en: words.en.replace("{parent}", () => title ?? "Parent task"),
           });

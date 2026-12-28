@@ -1,5 +1,8 @@
-import { collection, contract, flag, key, list, maybe, number, one, operation, orNull, point, setting, shape, text, whole, writes, type Look, type Of } from "../kernel/index.ts";
+import { collection, contract, flag, key, list, maybe, number, one, operation, orNull, setting, shape, text, whole, writes, type Of } from "../kernel/index.ts";
+import { accountStates, modelDoor, supplies } from "./door.ts";
 import { workers } from "./services.ts";
+
+export { accountFacts, accountStates, supplies, type AccountFacts, type Supply } from "./door.ts";
 
 const most = Number.MAX_SAFE_INTEGER;
 const modelName = text(200, { zh: "哪个模型，如 anthropic/claude-opus-5-6", en: "Which model, such as anthropic/claude-opus-5-6" });
@@ -7,20 +10,6 @@ const level = text(20, { zh: "思考档位，必须是这个模型提供的", en
 const account = key("account", { zh: "哪个账号", en: "Which account" });
 const provider = text(80, { zh: "哪家模型服务商", en: "Which model provider" });
 const words = shape({ zh: text(1_000), en: text(1_000) });
-
-export const accountStates = ["ready", "missing", "unchecked", "refused"] as const;
-export const accountFacts = shape({
-  account, provider, label: text(60), method: one(["api-key"]), state: one(accountStates), revision: whole(1, most),
-});
-export type AccountFacts = Of<typeof accountFacts>;
-
-export interface Supply {
-  accounts?(look: Look): readonly AccountFacts[];
-  used?(look: Look): number;
-}
-export const supplies = point<Record<never, never>, Supply>({
-  id: "model.supplies", feature: "model.why-not", name: { zh: "模型的账号和用量来源", en: "Where models get their accounts and usage from" },
-});
 
 export const choices = collection({
   id: "model.choices", feature: "model.choose", name: { zh: "选定的模型", en: "Chosen model" }, key: { key: key("choice") }, place: "device", shownAs: "name",
@@ -173,7 +162,7 @@ export const modelModule = contract({
   collections: [choices, consents, payers],
   operations: { choose, chooseAccount, createConsent, deleteConsent, forgetGone, listModels, listAccounts, status },
   settings: [longestAnswer, monthLimit],
-  points: [supplies],
+  points: [modelDoor, supplies],
   skill: {
     zh: "想知道能用哪些模型、为什么用不了，用 model.list、model.status。不要替人换模型或换账号。",
     en: "To learn which models can be used and why one can't, call model.list and model.status. Never change model or account for a person.",
