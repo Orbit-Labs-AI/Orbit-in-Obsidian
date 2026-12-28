@@ -6,11 +6,12 @@ import { pair, type Board } from "./board.ts"
 const words = { filter: ["筛选", "Filter"] } as const satisfies Record<string, Words>
 const NAMES = { status: taskKind.fields.status.name, project: taskKind.fields.project.name, priority: taskKind.fields.priority.name, assignees: taskKind.fields.assignees.name } as const
 type Asked = keyof typeof NAMES
+const CLOSED = new Set<unknown>(["done", "canceled", "archived"])
 const nameOf = (board: Board, field: Asked): Words => pair(field === "assignees" && board.alone ? taskKind.fields.assignees.alone : NAMES[field])
 
 const Toggle = component({
   id: "board-toggle", name: ["筛选条件", "Condition"], purpose: ["按一下只看符合的任务，再按一下取消。", "A press shows only what fits, a second one takes that back."],
-  props: { label: s.words(), count: s.number(), on: s.own<Live<boolean>>(), press: s.own<() => void>(), tone: s.optional(s.own<Chip["tone"]>()) }, words: {}, role: "button", keys: [], states: { rest: ["平时", "At rest"], on: ["正在筛选", "On"] },
+  props: { label: s.words(), count: s.optional(s.number()), on: s.own<Live<boolean>>(), press: s.own<() => void>(), tone: s.optional(s.own<Chip["tone"]>()) }, words: {}, role: "button", keys: [], states: { rest: ["平时", "At rest"], on: ["正在筛选", "On"] },
 }, ui => {
   const on = state(ui.props.peek().on.peek())
   ui.life.effect(() => { on.value = ui.props.value.on.value })
@@ -45,8 +46,8 @@ const Filters = component({
   props: { board: s.own<Board>() }, words, role: "group", keys: [], states: { rest: ["平时", "At rest"] },
 }, () => ({ board }) => h(PropertyList, { label: words.filter, properties: (Object.keys(NAMES) as Asked[]).filter(field => field !== "assignees" || board.people).map(field => ({
   id: field, name: nameOf(board, field),
-  draw: (board.values.value[field] ?? []).filter(one => one.open > 0 || board.has(field, one.value as string | null) || field === "status").map(one => h(Toggle, {
-    key: String(one.value), label: asWritten(one.label), count: one.open, on: derived(() => board.has(field, one.value as string | null)), press: () => board.toggle(field, one.value as string | null),
+  draw: (board.values.value[field] ?? []).filter(one => one.open > 0 || board.has(field, one.value as string | null) || CLOSED.has(one.value)).map(one => h(Toggle, {
+    key: String(one.value), label: asWritten(one.label), count: CLOSED.has(one.value) ? undefined : one.open, on: derived(() => board.has(field, one.value as string | null)), press: () => board.toggle(field, one.value as string | null),
   })),
 })) }))
 export const filters = (board: Board): Opens => popover({ title: words.filter, draw: () => h(Filters, { board }) })

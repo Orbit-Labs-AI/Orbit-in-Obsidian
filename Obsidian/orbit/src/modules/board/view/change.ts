@@ -79,6 +79,7 @@ export const stateWord = (board: Board, item: Item): Child => {
 export const dueWord = (board: Board, item: Item, value: Words | undefined, late: boolean): Child =>
   !board.mayEdit(item) ? value && sentence(value, {}) : h(EditableWord, { name: pair(taskFields.due), ...value && { value }, missing: pair(taskKind.fields.due.none), tone: late ? "crit" : "ink", change: { slip: (close: () => void) => dueSlip(board, item, close) } })
 export const whoWord = (board: Board, item: Item): Child => {
+  if (board.alone && !item.assignees.length) return null
   const names = item.assignees.map(one => board.person(one)), value: Words | undefined = names.length ? [names.join("、"), names.join(", ")] : undefined, name = pair(board.alone ? taskKind.fields.assignees.alone : taskKind.fields.assignees.name)
   return !board.mayEdit(item) ? value && sentence(value, {}) : h(EditableWord, { name, ...value && { value }, missing: pair(taskKind.fields.assignees.none), change: { slip: pick(board, item, "assignees") } })
 }
