@@ -2,6 +2,8 @@ import { test } from "node:test"
 import assert from "node:assert/strict"
 import { apply, merge, type Kind, type Versions } from "../../../src/shared/merge/index.ts"
 
+const compare = process.env.MERGE_COMPARE ? (await import("./compare.ts")).compare : undefined
+
 function check(kind: Kind, input: Versions) {
   const { base, ours, theirs } = input
   assert.ok(base !== null)
@@ -12,6 +14,7 @@ function check(kind: Kind, input: Versions) {
     assert.deepEqual(result.clashes, [])
   }
   const result = join(ours, theirs)
+  compare?.(kind, input, result)
   assert.equal(result.text, join(theirs, ours).text)
   for (const side of [ours, theirs]) assert.equal(join(result.text, side).text, result.text)
   const all = [result.text, ...result.clashes.flatMap(c => [c.ours, c.theirs])].join("\n")

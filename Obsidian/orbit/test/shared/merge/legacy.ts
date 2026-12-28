@@ -4,6 +4,7 @@ import { locate, preview, type Clash } from "../../../src/shared/merge/index.ts"
 import { read } from "../../../src/shared/merge/rows.ts"
 import { space } from "../../../src/shared/merge/keep.ts"
 
+const compare = process.env.MERGE_COMPARE ? createRequire(import.meta.url)("./compare.ts").compare : undefined
 const require = createRequire(import.meta.url)
 const codec = {
   ...require("../../../../orbit-core/collab/task-note-merge.js"),
@@ -12,7 +13,9 @@ const codec = {
 type File = { path: string; base: Buffer | null; ours: Buffer; theirs: Buffer }
 export function mergeFile({ path, base, ours, theirs }: File) {
   const kind = path.endsWith(".md") ? "note" : path.endsWith(".txt") ? "text" : path.endsWith(".json") ? "json" : "lines"
-  const value = preview(kind, { base: base?.toString() ?? null, ours: ours.toString(), theirs: theirs.toString(), tasks: { path, codec } })
+  const input = { base: base?.toString() ?? null, ours: ours.toString(), theirs: theirs.toString(), tasks: { path, codec } }
+  const value = preview(kind, input)
+  compare?.(kind, input, value, path)
   return { content: Buffer.from(value.text), conflicts: value.clashes.map(c => ({ ...c, ours: c.ours.replaceAll("\r\n", "\n"), theirs: c.theirs.replaceAll("\r\n", "\n") })) }
 }
 
