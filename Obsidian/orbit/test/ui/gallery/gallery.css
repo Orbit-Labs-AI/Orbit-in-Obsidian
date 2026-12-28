@@ -59,6 +59,8 @@ body { margin: 0; background: var(--background-primary); }
   .gallery-dots { block-size: 1.5px; background: repeating-linear-gradient(to left, color-mix(in srgb, var(--orbit-ink) 34%, var(--orbit-ground)) 0 1.5px, transparent 1.5px 7px); }
   .gallery-ways { display: flex; flex-wrap: wrap; gap: 6px 14px; margin-block-start: 20px; }
 
+  @media (hover: none) { .gallery-line, .gallery-note-line { padding-block: 9px; } }
+
   @container orbit (inline-size < 860px) {
     .gallery-task { grid-template-columns: minmax(0, 1fr) 32px; column-gap: 20px; }
     .gallery-task > .orbit-toolbar { grid-area: 1 / 2; }
@@ -79,7 +81,9 @@ body { margin: 0; background: var(--background-primary); }
 @media (max-width: 760px) {
   @layer orbit.user {
     .gallery-book { grid-template-columns: minmax(0, 1fr); }
-    .gallery-list { position: static; block-size: auto; max-block-size: 44vh; padding: 14px 20px; }
+    .gallery-list { position: static; block-size: auto; padding: 14px 20px; }
+    .gallery-entries { display: flex; flex-wrap: wrap; column-gap: 18px; }
+    .gallery-group-name { margin-block: 8px 0; }
     .gallery-main { padding: 18px 20px 32px; }
     .gallery-entry[aria-current]::before { display: none; }
   }

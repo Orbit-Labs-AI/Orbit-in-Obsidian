@@ -74,18 +74,21 @@
       padding-inline: 4px 12px;
       border-radius: 0 var(--orbit-round) var(--orbit-round) 0;
       background: var(--orbit-near);
+      translate: -100% 0;
       clip-path: inset(0 100% 0 0);
-      transition: clip-path var(--orbit-quick) 60ms;
+      transition: clip-path var(--orbit-quick) 60ms, translate 0s 220ms;
     }
 
     .orbit-unfolding-action[data-toward="start"]:is([data-words="unfold"], [data-words="row"], [data-words="folded"]) > .orbit-unfolding-action-words {
       inset-inline: auto 100%;
       padding-inline: 12px 4px;
       border-radius: var(--orbit-round) 0 0 var(--orbit-round);
+      translate: none;
       clip-path: inset(0 0 0 100%);
     }
 
     .orbit-unfolding-action:is([data-words="unfold"], [data-words="row"]):is(:hover, :focus-visible):not([data-toward="none"]) > .orbit-unfolding-action-words {
+      translate: none;
       clip-path: inset(0);
       transition-delay: 0ms;
     }

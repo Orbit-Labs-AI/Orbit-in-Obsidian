@@ -1,6 +1,9 @@
 @layer orbit.parts {
   .orbit-sentence-pattern {
     max-inline-size: 47em;
+  }
+
+  .orbit-sentence-pattern:has(.orbit-editable-word) {
     line-height: 1.85;
   }
 
@@ -19,8 +22,8 @@
   }
 
   @media (hover: none) {
-    .orbit-sentence-pattern {
-      line-height: 2.5;
+    .orbit-sentence-pattern:has(.orbit-editable-word, .orbit-item-link) {
+      line-height: max(44px, 1.85em);
     }
   }
 }

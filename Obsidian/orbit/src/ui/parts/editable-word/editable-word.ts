@@ -70,7 +70,7 @@ export const EditableWord = component({
     const value = given ?? ("options" in change ? change.options.find(option => option.id === change.value.value)?.label : undefined), opens = !("turn" in change) && !locked;
     const more = locked ?? wrong ?? changing ?? changed, said = ui.say(value ?? missing), state = locked ? "locked" : wrong ? "wrong" : changing ? "changing" : changed ? "changed" : undefined;
     return createElement("span", {
-      ...ui.at(undefined, { missing: !value, tone, state, short: said.length <= SHORT }),
+      ...ui.at(undefined, { missing: !value, tone, state, short: said.length <= SHORT, tiny: said.length < 3 && said.length }),
       ref: word, role: "button", tabIndex: 0, onClick: press, onKeyDown: byKeys(press),
       "aria-labelledby": `${ui.id("name")} ${ui.id("value")}`, "aria-describedby": more ? ui.id("more") : undefined,
       "aria-haspopup": opens ? "dialog" : undefined, "aria-expanded": opens ? open.value : undefined,

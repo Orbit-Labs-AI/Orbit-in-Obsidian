@@ -7,14 +7,16 @@ import { prepareProfile } from "../../../orbit-collab-core/e2e/env.mjs";
 import { prove } from "./kit/prove.ts";
 import { Screen } from "./kit/screen.ts";
 import { serve, styles } from "./kit/serve.ts";
+import { actions } from "./proofs/actions.ts";
 import { inside } from "./proofs/inside.ts";
 import { layers } from "./proofs/layers.ts";
 import { parts } from "./proofs/parts.ts";
 import { table } from "./proofs/table.ts";
+import { words } from "./proofs/words.ts";
 
 const PORT = Number(process.env.ORBIT_UI_PORT ?? 9785), ID = "orbit-ui-proof";
 /** Proofs that change the size of the window itself or need a touch screen run only on the page. */
-const PAGE_ONLY = /above a keyboard|by a finger|moved and stretched/;
+const PAGE_ONLY = /above a keyboard|by a finger|moved and stretched|for a finger/;
 const MAIN = `const obsidian = require("obsidian");
 class ProofView extends obsidian.ItemView { getViewType() { return "${ID}"; } getDisplayText() { return "Proof"; } }
 module.exports = class extends obsidian.Plugin {
@@ -59,7 +61,7 @@ try {
     throw new Error("Obsidian opened no window");
   };
   const wanted = process.argv[2] ? new RegExp(process.argv[2]) : null;
-  for (const proof of [...inside, ...layers, ...parts, ...table]) {
+  for (const proof of [...inside, ...layers, ...parts, ...table, ...actions, ...words]) {
     if (PAGE_ONLY.test(proof.name) || wanted && !wanted.test(proof.name)) continue;
     const began = Date.now();
     try { await prove(proof, { screen, popout }); console.log(`✔ ${proof.name} (${Date.now() - began} ms)`); }

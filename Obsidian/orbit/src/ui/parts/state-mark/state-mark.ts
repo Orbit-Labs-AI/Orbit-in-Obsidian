@@ -45,6 +45,6 @@ export const StateMark = component({
     quiet: ["一切正常，没有颜色", "In order, without a color"],
     agent: ["Agent 正在做", "An agent is at work"],
   },
-}, ui => ({ state, share, label, words }) => createElement("span", ui.at(undefined, { state }),
+}, ui => ({ state, share, label, words }) => createElement("span", ui.at(undefined, { state, short: ui.say(label ?? state).length <= 14 }),
   createElement("span", ui.at("sign"), SHAPES[state] ? createElement("svg", { class: "orbit orbit-state-mark-shape", viewBox: "0 0 16 16", "aria-hidden": "true" }, SHAPES[state](share ?? 0.5)) : createElement(Icon, { name: ICONS[state]! })),
   words !== "none" && createElement("span", { ...ui.at("words"), "data-unseen": words === "hidden" ? "" : undefined }, ui.say(label ?? state))));
