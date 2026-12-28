@@ -72,16 +72,17 @@ class Answer extends WidgetType {
   constructor(of: Growing) { super(); this.of = of; }
   override eq(other: Answer) { return other.of.key === this.of.key && other.of.mount === this.of.mount && other.of.isLost === this.of.isLost; }
   override toDOM(view: EditorView) {
-    const box = view.dom.ownerDocument.createElement("div");
+    const make = () => view.dom.ownerDocument.createElement("div"), box = make(), ground = box.appendChild(make());
     box.className = "orbit orbit-root orbit-growing";
     box.toggleAttribute("data-lost", this.of.isLost);
     box.setAttribute("aria-busy", "true");
+    ground.className = "orbit-growing-ground";
     if (this.of.isLost) {
-      const words = box.appendChild(view.dom.ownerDocument.createElement("div"));
+      const words = ground.appendChild(make());
       words.className = "orbit-growing-lost";
       words.textContent = this.of.lost;
     }
-    ends.set(box, this.of.mount(box, () => view.requestMeasure()));
+    ends.set(box, this.of.mount(ground, () => view.requestMeasure()));
     return box;
   }
   override destroy(box: HTMLElement) { ends.get(box)?.(); ends.delete(box); }

@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import { readFile, stat, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { openOrbitApp } from "../../e2e/app.ts";
-import { Hand, walk } from "../../e2e/hand.ts";
+import { Hand, pastFirstPage, walk } from "../../e2e/hand.ts";
 
 const [shots, scenario = "desk", only = ""] = process.argv.slice(2), META = 4, WORDS = "The dam holds back 120 million tonnes.";
 const DELTA = "# Delta\n\nThe coast retreats each year.\n\n" + WORDS + "\n\n- [ ] call Anna\n- [ ] ask for the figures\n\nThe last paragraph stands here.\n";
@@ -139,7 +139,7 @@ const steps: [string, () => Promise<void>][] = [
     await hand.until("the answer is drawn", () => document.querySelector(".orbit-growing table td") && document.querySelector(".orbit-growing strong"));
     await rest(300);
     await hand.picture("growing");
-    const beside = await hand.run(() => { const lines = [...document.querySelectorAll(".cm-line")], block = lines.find(one => one.textContent!.includes("million"))!.getBoundingClientRect(), box = document.querySelector(".orbit-growing")!.getBoundingClientRect(), next = lines.find(one => one.textContent!.includes("call Anna"))!.getBoundingClientRect(); return [block.bottom <= box.top + 1, box.bottom <= next.top + 1, box.width <= document.querySelector(".cm-content")!.getBoundingClientRect().width + 1, box.bottom - document.querySelector(".orbit-growing")!.lastElementChild!.getBoundingClientRect().bottom < 40]; });
+    const beside = await hand.run(() => { const lines = [...document.querySelectorAll(".cm-line")], block = lines.find(one => one.textContent!.includes("million"))!.getBoundingClientRect(), box = document.querySelector(".orbit-growing")!.getBoundingClientRect(), next = lines.find(one => one.textContent!.includes("call Anna"))!.getBoundingClientRect(); return [block.bottom <= box.top + 1, box.bottom <= next.top + 1, box.width <= document.querySelector(".cm-content")!.getBoundingClientRect().width + 1, box.bottom - document.querySelector(".orbit-growing-ground")!.lastElementChild!.getBoundingClientRect().bottom < 40]; });
     assert.deepEqual(beside, [true, true, true, true], "directly behind its block, before the next, no wider than the text, no higher than the answer");
     assert.equal((await finish()).refused, undefined);
     assert.deepEqual(await box(), []);
@@ -203,18 +203,19 @@ const steps: [string, () => Promise<void>][] = [
     await hand.picture("lost");
     assert.equal((await finish()).refused[0].why, "homeless");
     await hand.key("z", "KeyZ", 90, META);
-    await hand.until("it is home", async () => { await (window as any).check.call("docmodel.get-outline", { file: "Answer.md" }); return document.querySelector(".orbit-growing:not([data-lost])"); });
+    await hand.until("it is home", async () => { await (window as any).check.call("docmodel.get-outline", { file: "Answer.md" }); return !!document.querySelector(".orbit-growing:not([data-lost])"); });
     assert.equal((await finish()).refused, undefined);
     assert.ok((await texts("Answer.md"))[0]!.includes("The coast retreats each year.\n\nIt has no home now.\n\nThe dam"));
   }],
 ];
 const phone: typeof steps = [["on a phone, in Chinese and dark, 360 px wide: the answer stands in the width of the note, its table too, and says when it has lost its place", async () => {
-  await hand.run(() => { localStorage.setItem("language", "zh"); (window as any).app.changeTheme?.("obsidian"); });
+  await hand.run(() => { localStorage.setItem("language", "zh"); const { vault } = (window as any).app; vault.setConfig("theme", "obsidian"); return vault.saveConfig?.(); });
   await session.host.cdp!.send("Emulation.setDeviceMetricsOverride", { width: 360, height: 760, deviceScaleFactor: 2, mobile: true });
   await hand.run(() => { setTimeout(() => (window as any).app.emulateMobile(true), 0); });
   await rest(2500);
   await hand.until("the phone stands", () => (window as any).app?.isMobile && (window as any).app.workspace.layoutReady);
   await ready();
+  await pastFirstPage(hand);
   await writeFile(join(session.vault, "Answer.md"), "# 三角洲\n\n大坝每年拦住 1.2 亿吨泥沙。\n\n@AlphainO 海岸为什么后退？\n\n- [ ] 给安娜打电话\n");
   await rest(400);
   await open("Answer.md");
@@ -223,8 +224,8 @@ const phone: typeof steps = [["on a phone, in Chinese and dark, 360 px wide: the
   await push("因为**三分之一**的泥沙留在了大坝后面：\n\n| 年份 | 泥沙 | 海岸线的变化和测量方法 |\n| --- | --- | --- |\n| 1990 | 1.2 亿吨 | 每年后退 3 米，由航空照片测得 |\n\n- [ ] 与 2025 年的测量核对\n");
   await hand.until("it is drawn", () => document.querySelector(".orbit-growing table td"));
   await rest(500);
-  const [left, right, box] = await hand.run(() => { const { left, right } = document.querySelector(".orbit-growing")!.getBoundingClientRect(); return [left, right, getComputedStyle(document.querySelector(".orbit-growing")!).backgroundColor]; });
-  assert.ok(left >= 0 && right <= 360 && !/, 0\)$/.test(String(box)), String([left, right, box]));
+  const [left, right, box] = await hand.run(() => { const { left, right } = document.querySelector(".orbit-growing")!.getBoundingClientRect(); const table = document.querySelector(".orbit-growing table td")!.getBoundingClientRect(); return [left, right, document.elementFromPoint(table.left + 4, table.top + 4)?.closest(".orbit-growing") && document.body.classList.contains("theme-dark") ? "seen in the dark" : "not seen"]; });
+  assert.ok(left >= 0 && right <= 360 && box === "seen in the dark", String([left, right, box]));
   await hand.picture("growing");
   await hand.run(() => { const [cm] = (window as any).check.editors("Answer.md"), text = cm.state.doc.toString(); cm.dispatch({ changes: { from: text.indexOf("@AlphainO"), to: text.indexOf("- [ ]") }, userEvent: "delete.selection" }); });
   await hand.until("it says so", () => document.querySelector(".orbit-growing-lost")?.textContent?.includes("段落已不在这里"));
