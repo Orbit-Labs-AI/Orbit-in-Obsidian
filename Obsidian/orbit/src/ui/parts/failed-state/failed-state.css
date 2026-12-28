@@ -1,0 +1,114 @@
+@layer orbit.parts {
+  .orbit-failed-state {
+    display: grid;
+    justify-items: start;
+    gap: 10px;
+    padding: 28px 16px;
+    max-inline-size: 52ch;
+    overflow-wrap: anywhere;
+  }
+
+  .orbit-failed-state[data-density="inline"] {
+    padding: 12px 14px;
+    gap: 8px;
+    border-inline-start: 2px solid var(--orbit-crit);
+    max-inline-size: 100%;
+  }
+
+  .orbit-failed-state[data-density="inline"][data-tone="warn"] {
+    border-inline-start-color: var(--orbit-warn);
+  }
+
+  .orbit-failed-state-head {
+    display: flex;
+    align-items: flex-start;
+    gap: 8px;
+  }
+
+  .orbit-failed-state-mark {
+    display: inline-flex;
+    flex: none;
+    margin-block-start: 0.2em;
+    color: var(--orbit-crit);
+  }
+
+  .orbit-failed-state[data-tone="warn"] .orbit-failed-state-mark {
+    color: var(--orbit-warn);
+  }
+
+  .orbit-failed-state-cause {
+    color: var(--orbit-ink);
+    font-size: var(--orbit-text);
+    line-height: 1.6;
+  }
+
+  .orbit-failed-state[data-density="inline"] .orbit-failed-state-cause {
+    font-size: var(--orbit-side);
+  }
+
+  .orbit-failed-state-actions {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 6px 10px;
+  }
+
+  .orbit-failed-state-details {
+    inline-size: 100%;
+    border-top: 1px solid var(--orbit-line);
+    padding-block-start: 6px;
+  }
+
+  .orbit-failed-state-toggle {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    min-block-size: var(--orbit-target);
+    padding-inline: 2px 8px;
+    border-radius: var(--orbit-round);
+    color: var(--orbit-soft);
+    font-size: var(--orbit-side);
+    cursor: pointer;
+  }
+
+  .orbit-failed-state-toggle:hover {
+    background: var(--orbit-near);
+    color: var(--orbit-ink);
+  }
+
+  .orbit-failed-state-chevron {
+    display: inline-flex;
+    transition: transform var(--orbit-quick);
+  }
+
+  .orbit-failed-state-details[data-open] .orbit-failed-state-chevron {
+    transform: rotate(90deg);
+  }
+
+  .orbit-failed-state-panel {
+    margin-block-start: 6px;
+    display: grid;
+    gap: 4px;
+  }
+
+  .orbit-failed-state-copy {
+    display: flex;
+    justify-content: flex-end;
+  }
+
+  .orbit-failed-state-raw {
+    margin: 0;
+    padding: 8px 10px;
+    max-block-size: 160px;
+    overflow: auto;
+    border: 1px solid var(--orbit-line);
+    border-radius: var(--orbit-round);
+    background: var(--orbit-near);
+    color: var(--orbit-ink);
+    font-family: var(--font-monospace);
+    font-size: var(--orbit-small);
+    line-height: 1.5;
+    white-space: pre-wrap;
+    overflow-wrap: anywhere;
+  }
+}

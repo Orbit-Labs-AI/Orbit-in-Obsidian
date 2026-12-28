@@ -1,0 +1,105 @@
+@layer orbit.parts {
+  .orbit-loading-state {
+    position: relative;
+    display: grid;
+    gap: 10px;
+    inline-size: 100%;
+  }
+
+  .orbit-loading-state-track {
+    position: relative;
+    inline-size: 100%;
+    block-size: 2px;
+    overflow: hidden;
+    background: var(--orbit-line);
+    border-radius: 1px;
+  }
+
+  .orbit-loading-state-fill {
+    display: block;
+    block-size: 100%;
+    background: var(--orbit-here);
+    transition: inline-size var(--orbit-quick);
+  }
+
+  .orbit-loading-state-track:not([data-determinate]) > .orbit-loading-state-fill {
+    inline-size: 32%;
+    animation: orbit-loading-slide 1200ms ease-in-out infinite;
+  }
+
+  @keyframes orbit-loading-slide {
+    0% { transform: translateX(-100%); }
+    100% { transform: translateX(340%); }
+  }
+
+  .orbit-loading-state-skeleton {
+    display: grid;
+    gap: 12px;
+    padding-block: 6px;
+  }
+
+  .orbit-loading-state-row {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) minmax(12px, 1fr) auto;
+    align-items: center;
+    gap: 10px;
+    min-block-size: var(--orbit-target);
+  }
+
+  .orbit-loading-state-dots {
+    block-size: 1.5px;
+    background: repeating-linear-gradient(to left, var(--orbit-line) 0 1.5px, transparent 1.5px 7px);
+  }
+
+  .orbit-loading-state-card {
+    display: grid;
+    gap: 8px;
+    padding-block: 8px;
+    border-bottom: 1px solid var(--orbit-line);
+  }
+
+  .orbit-loading-state-meta {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 8px;
+  }
+
+  .orbit-loading-state-bar {
+    display: block;
+    block-size: 0.9em;
+    border-radius: var(--radius-s);
+    background: color-mix(in srgb, var(--orbit-ink) 10%, var(--orbit-ground));
+    animation: orbit-loading-pulse 1500ms ease-in-out infinite alternate;
+  }
+
+  .orbit-loading-state-bar[data-heading] { block-size: 1.25em; }
+  .orbit-loading-state-bar[data-meta] { block-size: 0.78em; }
+
+  @keyframes orbit-loading-pulse {
+    from { opacity: 0.55; }
+    to { opacity: 1; }
+  }
+
+  .orbit-loading-state-slow,
+  .orbit-loading-state-inline {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 6px 10px;
+    color: var(--orbit-soft);
+    font-size: var(--orbit-side);
+  }
+
+  .orbit-loading-state-count {
+    font-variant-numeric: tabular-nums;
+  }
+
+  .orbit-loading-state-dot {
+    inline-size: 0.55em;
+    block-size: 0.55em;
+    border-radius: 50%;
+    background: var(--orbit-here);
+    animation: orbit-loading-pulse 900ms ease-in-out infinite alternate;
+  }
+
+}

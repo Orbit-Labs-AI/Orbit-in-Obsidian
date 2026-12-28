@@ -1,4 +1,4 @@
-import { Button, EditableWord, IconButton, TextField, Toolbar, UnfoldingAction, component, h, openDialog, s, sentence, state, treeTable, type Ground, type Life } from "../../src/ui/index.ts";
+import { Button, EditableWord, EmptyState, FailedState, IconButton, LoadingState, TextField, Toolbar, UnfoldingAction, component, h, openDialog, s, sentence, state, treeTable, type Ground, type Life } from "../../src/ui/index.ts";
 
 /** What must not compile. tsc fails when one of these lines is right after all: then its mark is not needed. */
 export function wrongUses(ground: Ground, life: Life) {
@@ -63,6 +63,16 @@ export function wrongUses(ground: Ground, life: Life) {
   component({ ...more, id: "right", props: { size: s.preset(s.number(), 1) }, words }, ui => ({ size }) => ui.say("hello") + size.toFixed());
   // @ts-expect-error words that were not declared
   component({ ...more, id: "wrong", props: {}, words }, ui => () => ui.say("goodbye"));
+  h(EmptyState, { reason: label, primary: { label, onPress } });
+  // @ts-expect-error an empty state without a reason in both languages
+  h(EmptyState, { reason: "Nothing here" });
+  h(FailedState, { cause: label, retry: { label, onPress } });
+  // @ts-expect-error a failed state without a cause
+  h(FailedState, { retry: { label, onPress } });
+  h(LoadingState, { kind: "line", progress: 0.5 });
+  // @ts-expect-error an unknown loading kind
+  h(LoadingState, { kind: "spinner" });
+
   // @ts-expect-error a property that may be missing is used as if it were there
   component({ ...more, id: "wrong", props: { size: s.optional(s.number()) }, words }, () => ({ size }) => size.toFixed());
 }

@@ -6,6 +6,12 @@ import { Chip } from "./parts/chip/chip.ts";
 import { examples as dialog } from "./parts/dialog/examples.ts";
 import { Dialog } from "./parts/dialog/dialog.ts";
 import { examples as editableWord } from "./parts/editable-word/examples.ts";
+import { EmptyState } from "./parts/empty-state/empty-state.ts";
+import { examples as emptyState } from "./parts/empty-state/examples.ts";
+import { FailedState } from "./parts/failed-state/failed-state.ts";
+import { examples as failedState } from "./parts/failed-state/examples.ts";
+import { LoadingState } from "./parts/loading-state/loading-state.ts";
+import { examples as loadingState } from "./parts/loading-state/examples.ts";
 import { EditableWord } from "./parts/editable-word/editable-word.ts";
 import { examples as filterChip } from "./parts/filter-chip/examples.ts";
 import { FilterChip } from "./parts/filter-chip/filter-chip.ts";
@@ -55,5 +61,8 @@ export const stock: readonly { readonly declaration: Declaration; readonly examp
   { declaration: FilterChip.declaration, examples: filterChip },
   { declaration: TextField.declaration, examples: textField },
   { declaration: Dialog.declaration, examples: dialog },
+  { declaration: EmptyState.declaration, examples: emptyState },
+  { declaration: FailedState.declaration, examples: failedState },
+  { declaration: LoadingState.declaration, examples: loadingState },
   { declaration: TreeTable.declaration, examples: treeTable },
 ];
