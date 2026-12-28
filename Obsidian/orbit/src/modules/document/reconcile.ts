@@ -8,6 +8,7 @@ export type SnapshotEntry = readonly [path: string, bytes: number, changed: numb
 export class SnapshotMap {
   readonly departures: Departures = new Map();
   readonly #offsets = new Map<FileKey, number>();
+  readonly #inTransit = new Map<string, FileKey>();
   #flat: (string | number)[] = [];
 
   static parse(raw: string | undefined): SnapshotMap {
@@ -58,7 +59,19 @@ export class SnapshotMap {
     const before = this.#flat[offset + 1] as string;
     if (samePath(before, path)) return false;
     const old = findFileInfo(vault, before);
-    return !!old && this.matches(key, before, old.bytes, old.changed);
+    if (!old || !this.matches(key, before, old.bytes, old.changed)) return false;
+    this.#inTransit.set(before.normalize("NFC"), key);
+    return true;
+  }
+
+  movingFrom(path: string): FileKey | undefined {
+    return this.#inTransit.get(path.normalize("NFC"));
+  }
+
+  #forgetOrigin(key: FileKey, offset: number): void {
+    if (!this.#inTransit.size) return;
+    const path = (this.#flat[offset + 1] as string).normalize("NFC");
+    if (this.#inTransit.get(path) === key) this.#inTransit.delete(path);
   }
 
   matches(key: FileKey, path: string, bytes: number, changed: number): boolean {
@@ -78,6 +91,7 @@ export class SnapshotMap {
   set(key: FileKey, path: string, bytes: number, changed: number): void {
     const existing = this.#offsets.get(key);
     if (existing !== undefined) {
+      this.#forgetOrigin(key, existing);
       this.#flat[existing + 1] = path;
       this.#flat[existing + 2] = bytes;
       this.#flat[existing + 3] = changed;
@@ -89,6 +103,8 @@ export class SnapshotMap {
   }
 
   delete(key: FileKey): boolean {
+    const offset = this.#offsets.get(key);
+    if (offset !== undefined) this.#forgetOrigin(key, offset);
     return this.#offsets.delete(key);
   }
 
@@ -534,6 +550,13 @@ export function planLiveFileChange(
     }
   }
   if (departed.size) {
+    for (const { to } of departed.values()) {
+      if (!to) continue;
+      const occupant = index.keyOf(to);
+      if (!occupant || departed.has(occupant)) continue;
+      const before = snapshot.get(occupant);
+      if (before && samePath(before[0], to)) departed.set(occupant, { from: to, to: null });
+    }
     index.awaitMoves(departed);
     snapshotDirty = true;
   }

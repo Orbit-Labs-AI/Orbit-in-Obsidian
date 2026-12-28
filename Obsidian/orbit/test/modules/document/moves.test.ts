@@ -1,4 +1,4 @@
-import { deepStrictEqual, ok, strictEqual } from "node:assert/strict";
+import { deepStrictEqual, ok, rejects, strictEqual } from "node:assert/strict";
 import { test } from "node:test";
 import { ensureFile, registerChanged, updateRegister, type FileKey, type RegisterChange } from "../../../src/contracts/document.ts";
 import { coalesceFileEvents } from "../../../src/platform/services/files.ts";
@@ -115,6 +115,7 @@ test("a rename that arrived from another device via carrier is not written a sec
   await syncLogs();
   const actsAfterLogSync = await mini.countActs();
   strictEqual(actsAfterLogSync, actsBeforeLogFirst + 1);
+  await rejects(world.finish(mini.orbit.me.call(ensureFile, { path: "Notes/Shared1.md" })), { code: "on-its-way" });
   mini.vault.rename("Notes/Shared1.md", "Notes/Shared1-moved.md", { is: "carrier" });
   await world.finish(mini.orbit.still());
   strictEqual(await mini.countActs(), actsAfterLogSync);
@@ -129,6 +130,46 @@ test("a rename that arrived from another device via carrier is not written a sec
   await syncLogs();
   strictEqual(await mini.countActs(), actsBeforeFileFirst + 1);
   strictEqual(expectState(miniReg.about(k2), "here").path, "Notes/Shared2-moved.md");
+});
+
+test("a carrier move onto a deleted note cannot link the two keys before the log arrives", async () => {
+  const world = new World(47);
+  const hub = new Hub(world);
+  const a = new VaultDevice(world, [], "ada");
+  const b = new VaultDevice(world, [], "bob");
+  for (const d of [a, b]) {
+    d.vault.seed("From.md", "mover", 1000);
+    d.vault.seed("To.md", "displaced", 2000);
+    await d.open();
+  }
+  const sync = async () => {
+    for (const d of [a, b]) {
+      await world.finish(hub.meet(d, "sync"));
+      await world.finish(d.orbit.still());
+    }
+  };
+  const mover = (await world.finish(a.orbit.me.call(ensureFile, { path: "From.md" }))).out.file;
+  const displaced = (await world.finish(a.orbit.me.call(ensureFile, { path: "To.md" }))).out.file;
+  await sync();
+  for (const d of [a, b]) {
+    const origin = d === a ? { is: "typed" } as const : { is: "carrier" } as const;
+    d.vault.removeSilent("To.md");
+    d.vault.renameSilent("From.md", "To.md");
+    const batch = coalesceFileEvents([
+      { kind: "deleted", path: "To.md", folder: false, bytes: 9, origin },
+      { kind: "moved", from: "From.md", to: "To.md", folder: false, origin },
+    ]);
+    ok(batch);
+    d.vault.emitRaw(batch);
+    await world.finish(d.orbit.still());
+  }
+  const reg = await b.register();
+  strictEqual(reg.same(mover, displaced), false);
+  strictEqual(reg.about(displaced).is, "on-its-way");
+  await sync();
+  strictEqual(reg.about(displaced).is, "deleted");
+  strictEqual(expectState(reg.about(mover), "here").path, "To.md");
+  strictEqual(reg.same(mover, displaced), false);
 });
 
 for (const order of ["log first", "files first"]) test(`a carrier swap waits for both files and log: ${order}`, async () => {
