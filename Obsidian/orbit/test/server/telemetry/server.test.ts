@@ -1,5 +1,6 @@
 import { deepStrictEqual, doesNotMatch, match, ok, strictEqual } from "node:assert/strict";
 import { mkdir, readFile, readdir, rename, rm, writeFile } from "node:fs/promises";
+import { connect } from "node:net";
 import { join } from "node:path";
 import { test } from "node:test";
 import { caps } from "../../../server/telemetry/server.ts";
@@ -31,6 +32,20 @@ test("a body without a length is cut at the limit, and its sender still hears wh
   ok(endless.ms < 4_000, "It was read for " + Math.round(endless.ms) + " ms");
   strictEqual((await send(port, [text().slice(0, 50), " ".repeat(10)])).status, 400);
   deepStrictEqual(await readdir(place.folder + "/raw"), []);
+});
+
+test("nothing is read after the limit, however much is on its way", { tags: ["telemetry.send"] }, async t => {
+  const { port } = await world(t), part = "x".repeat(65_536);
+  for (const kind of ["content-length: 9999999999\r\n\r\n", "transfer-encoding: chunked\r\n\r\n3b9ac9ff\r\n"]) {
+    const bytes = await new Promise<number>(resolve => {
+      const socket = connect(port, "127.0.0.1"), more = (): void => { while (socket.writable && socket.write(part)) sent += part.length; };
+      let sent = 0;
+      socket.on("error", () => undefined).on("drain", () => { sent += part.length; more(); }).on("close", () => resolve(sent)).resume();
+      socket.write("POST " + route + " HTTP/1.1\r\nhost: x\r\n" + kind);
+      more();
+    });
+    ok(bytes < 20_000_000, Math.round(bytes / 1e6) + " MB were taken from the sender");
+  }
 });
 
 test("a request that never ends is cut after its seconds, also while bytes still trickle in", { tags: ["telemetry.send"] }, async t => {
