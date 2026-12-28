@@ -58,6 +58,7 @@ test("a parent is a frame, not a step: its waits and start apply to parts, never
   assert.deepEqual(graph.task("b")?.waitingFor, [{ id: "a", reason: "open", inheritedFrom: "frame" }]);
   assert.deepEqual(graph.task("c")?.waitingFor, [{ id: "a", reason: "open" }]);
   assert.equal(graph.task("b")?.start, "2027-01-03");
+  assert.deepEqual(graph.task("b")?.waitingUntil, { day: "2027-01-03", inheritedFrom: "frame" });
   assert.deepEqual(graph.task("a")?.followers, ["b", "c"]);
   assert.deepEqual(graph.task("a")?.unlocks, []);
   assert.deepEqual(graph.task("goal")?.waitingFor, [{ id: "frame", reason: "parts" }]);
@@ -132,6 +133,24 @@ test("merged circles, duplicate IDs and unknown states are visible and determini
   assert.deepEqual(graph.task("d")?.roots, ["d"]);
   assert.deepEqual(graph.task("x")?.roots, ["x"]);
   assert.equal(graph.task("c")?.end, true);
+});
+
+test("a closed part has no actionable wait even though inherited waits still apply to its open sibling", () => {
+  const graph = readGraph([
+    task("a"), task("frame", { prerequisites: ["a"] }),
+    task("closed", { state: "done", parent: "frame", prerequisites: ["a"] }), task("sibling", { parent: "frame" }),
+  ]);
+  assert.deepEqual(graph.task("closed")?.waitingFor, []);
+  assert.deepEqual(graph.task("sibling")?.roots, ["a"]);
+});
+
+test("only active cycles are root causes; resolving a loop member can unlock someone outside the loop", () => {
+  const graph = readGraph([
+    task("a", { prerequisites: ["a"] }), task("done", { state: "done", prerequisites: ["b"] }),
+    task("b", { prerequisites: ["done", "a"] }),
+  ]);
+  assert.deepEqual(graph.task("b")?.roots, ["a"]);
+  assert.deepEqual(graph.task("a")?.unlocks, ["b"]);
 });
 
 test("a task waiting for a parent can form a circle through an inner part, separate work is unaffected", () => {

@@ -66,7 +66,7 @@ function inputs(network: Network, options: GraphOptions, scope?: Set<number>) {
   for (let i = 0; i < tasks.length; i++) {
     if (scope && !scope.has(i)) continue;
     const task = tasks[i];
-    if (network.gaps[i]) unresolved.push(task.id);
+    if (network.gaps.has(i)) unresolved.push(task.id);
     if (network.cyclic.has(i)) cycle.push(task.id);
     if (!network.action[i]) continue;
     count++;

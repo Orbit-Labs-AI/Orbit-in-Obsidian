@@ -63,6 +63,15 @@ test("moving a subtree cannot make a prerequisite a relative or close a loop thr
   assert.equal(graph.refusal("parent", "p", "s")?.code, "family");
 });
 
+test("moving a part drops both inherited waits and membership of the old frame before checking the new one", () => {
+  const graph = new Relations([
+    task("old", { prerequisites: ["first"] }), task("part", { parent: "old" }),
+    task("first"), task("last", { prerequisites: ["old"] }),
+  ]);
+  assert.equal(graph.refusal("parent", "first", "part"), undefined);
+  assert.equal(graph.refusal("parent", "last", "part"), undefined);
+});
+
 test("a merge marks exactly the directed relations on a circle, never a related line", () => {
   const graph = new Relations([
     task("a", { prerequisites: ["c"] }), task("b", { parent: "a" }),
