@@ -12,6 +12,8 @@ export type Filling = {
   readonly high: Live<number>;
   /** Begins to measure; belongs into the first `drawn`. */
   watch(): void;
+  /** Measures again, for whoever sees the text change its size: the place itself stays as wide then. */
+  measure(): void;
 };
 
 /**
@@ -31,7 +33,7 @@ export function filling({ life, ground }: { readonly life: Life; readonly ground
     batch(() => { em.value = size; room.value = Math.floor(box.width / size * 10) / 10; high.value = Math.round(Math.max(least * size, left >= view * 0.4 ? left : view * 0.8)); });
   };
   return {
-    em, room, high,
+    em, room, high, measure,
     watch() {
       if (!root.current) return;
       life.size(root.current, measure);
