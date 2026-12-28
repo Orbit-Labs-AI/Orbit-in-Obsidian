@@ -1,7 +1,7 @@
-import { commentWindowDialog } from "../../contracts/comment.ts";
+import { commentRefusals, commentWindowDialog } from "../../contracts/comment.ts";
 import { ensureFile, fileRegister, type FileKey, type FileRegister } from "../../contracts/document.ts";
 import { fields } from "../../contracts/editor.ts";
-import type { Context, Draw, Json, Key, Speaker, Stay } from "../../kernel/index.ts";
+import { Refusal, type Context, type Draw, type Json, type Key, type Speaker, type Stay } from "../../kernel/index.ts";
 import { screens, type Screens } from "../../ui/host.ts";
 import { state } from "../../ui/index.ts";
 import { createCommentModule, type TargetPrivacy } from "./index.ts";
@@ -24,10 +24,11 @@ const dialogInput = (input: WindowInput): Record<string, Json> => {
 export function classifyTarget(
   workspace: Context["workspace"] | undefined,
   register: FileRegister | undefined,
-  target: Key,
+  target: Key | null,
 ): TargetPrivacy {
-  if (workspace?.kind !== "solo") return "unknown";
-  if (!register || !target.startsWith("file:")) return "unknown";
+  if (workspace?.kind !== "solo" || !register) return "unknown";
+  if (target === null) return "shared";
+  if (!target.startsWith("file:")) return "unknown";
   const info = register.about(target as FileKey);
   if (info.is !== "here" || !info.path) return "unknown";
   return "shared";
@@ -52,7 +53,6 @@ export const wireCommentModule = (context: Context, caller: Speaker) => {
     resolveReady = resolve;
   });
   if (context.signal.aborted) markReady();
-  else context.signal.addEventListener("abort", markReady, { once: true });
 
   const setRegister = (next: FileRegister | undefined) => {
     if (register === next) return;
@@ -125,15 +125,20 @@ export const wireCommentModule = (context: Context, caller: Speaker) => {
     return register.same(one as FileKey, other as FileKey);
   };
 
-  const window = commentWindow({
+  const keyFor = async (path: string, ui: Screens): Promise<FileKey> => {
+    await registerReady;
+    const existing = register?.keyOf(path);
+    if (existing) return existing;
+    if (classifyTarget(context.workspace, register, null) !== "shared") throw new Refusal("private", commentRefusals.private);
+    return (await getStay(ui).call(ensureFile, { path })).out.file;
+  };
+
+  const pane = commentWindow({
     async here() {
       const ui = getScreens();
       const current = ui.note.value;
       if (!current) return null;
-      await registerReady;
-      const existing = register?.keyOf(current.path);
-      const on = existing ?? (await getStay(ui).call(ensureFile, { path: current.path })).out.file;
-      return { on, selected: current.selected };
+      return { on: await keyFor(current.path, ui), selected: current.selected };
     },
     async open(input) {
       await getScreens().open(commentWindowDialog, dialogInput(input));
@@ -151,7 +156,7 @@ export const wireCommentModule = (context: Context, caller: Speaker) => {
     })(screen, stay);
   };
 
-  return createCommentModule({ window, draw, privacy, same })(context, caller);
+  return createCommentModule({ window: pane, draw, privacy, same })(context, caller);
 };
 
 export default wireCommentModule;
