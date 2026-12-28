@@ -190,8 +190,8 @@ export function createFakeEditorServices() {
                   action,
                   question: "none",
                 });
-                if (!res || "done" in res) {
-                  await writing.forget(res && "done" in res ? res.base : undefined);
+                if ("done" in res) {
+                  await writing.forget(res.base);
                   field.text = "";
                 }
               },
@@ -204,6 +204,7 @@ export function createFakeEditorServices() {
               },
               async settle() {
                 await writing.flush();
+                if (writing.kept === "only here") return "only here";
                 return writing.mine ? "kept" : "saved";
               },
               unload() {},

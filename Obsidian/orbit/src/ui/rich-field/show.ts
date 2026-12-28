@@ -1,8 +1,8 @@
-import { Component, Keymap, type App } from "obsidian";
+import type { App } from "obsidian";
 import { parse } from "../../shared/markdown/parser.ts";
 import { inDialog } from "./core.ts";
 import { noteOf } from "./field.ts";
-import type { InternalApp } from "./internals.ts";
+import { Component, Keymap, type InternalApp } from "./internals.ts";
 import {
   flattenLineBlocks,
   joinBreaks,
@@ -33,7 +33,7 @@ export interface DrawOptions {
 export interface TickTarget {
   readonly el: HTMLElement;
   readonly text: () => string;
-  readonly onTick: (tick: Tick) => Promise<Ticked | void>;
+  readonly onTick: (tick: Tick) => Promise<Ticked>;
   readonly onResult: (result: { readonly base?: Base; readonly text?: string }) => void;
   readonly onError: (reason: string) => void;
   readonly onClearError: () => void;
@@ -186,7 +186,7 @@ export async function draw(
     const blocks = Array.from(next.children).slice(1) as HTMLElement[];
     if (before.length === blocks.length) {
       blocks.forEach((block, at) => {
-        if (before[at] !== 1) block.style.setProperty("--gap", String(before[at]));
+        if (before[at] !== 1) block.style.setProperty("--orbit-field-gap", String(before[at]));
       });
     }
   }
@@ -256,18 +256,22 @@ export function handleCheckboxTick(
   }
   target.onClearError();
   void (async () => {
-    let outcome: Ticked | void;
+    let outcome: Ticked;
     try {
-      outcome = await target.onTick({
+      const raw = await target.onTick({
         line: entry.line,
         words: entry.words,
         checked,
         event,
       });
+      outcome =
+        raw && typeof raw === "object" && ("done" in raw || "failed" in raw)
+          ? raw
+          : { failed: say(FIELD_WORDS.noAnswer, detectLanguage(target.el.ownerDocument.defaultView)) };
     } catch (error) {
       outcome = { failed: error instanceof Error ? error.message : String(error) };
     }
-    if (outcome && "failed" in outcome) {
+    if ("failed" in outcome) {
       if (box.isConnected) {
         box.checked = !checked;
         box.disabled = false;
@@ -347,7 +351,7 @@ export class Shown extends Component {
   readonly #app: App;
   readonly #shape: Shape;
   readonly #note: () => string;
-  readonly #onTick: ((tick: Tick) => Promise<Ticked | void>) | undefined;
+  readonly #onTick: ((tick: Tick) => Promise<Ticked>) | undefined;
   #text: string;
   #drawn: Component | undefined;
   #errorBar: HTMLElement | undefined;
@@ -361,7 +365,7 @@ export class Shown extends Component {
       readonly text: string;
       readonly shape?: Shape;
       readonly note: () => string;
-      readonly onTick?: (tick: Tick) => Promise<Ticked | void>;
+      readonly onTick?: (tick: Tick) => Promise<Ticked>;
     },
   ) {
     super();

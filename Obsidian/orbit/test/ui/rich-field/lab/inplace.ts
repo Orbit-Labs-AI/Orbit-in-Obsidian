@@ -462,6 +462,50 @@ export async function run(lab: LabHost, { check }: Reporter): Promise<void> {
   const settleKept = await settle();
   const settleKeptDraft = await stored(settleFailKey);
   await close();
+  await open({ kind: "text", shape: "line", draft: ["task", "esc-conflict", "title"], base: { text: "Old title", revision: "1" } });
+  await begin();
+  await lab.press("a", { mod: true, vk: 65, code: "KeyA" });
+  await lab.type("Mine");
+  await change("Theirs", "2");
+  await sleep(100);
+  await lab.escape({ wait: 300 });
+  const afterEscConflict = await lab.eval((id: number) => {
+    const el = (globalThis as unknown as LabWindow).__lab.held[id]!.box!.el;
+    return {
+      shown: el.querySelector(".orbit-shown")?.textContent ?? "",
+      buttons: [...el.querySelectorAll("button")].filter(b => b.getClientRects().length).map(b => b.textContent),
+      edited: el.classList.contains("is-edited"),
+    };
+  }, box.id);
+  await close();
+  check(
+    "Escape on a line conflict adopts theirs and clears conflict buttons",
+    afterEscConflict.shown === "Theirs" && afterEscConflict.buttons.length === 0 && !afterEscConflict.edited,
+    afterEscConflict,
+  );
+
+  const slowSaveKey = ["task", "lock-on-reopen", "desc"] as const;
+  await open({ kind: "text", shape: "short", draft: slowSaveKey, base: { text: "Old text.", revision: "1" }, delay: 800 });
+  await begin();
+  await lab.type(" Mine.");
+  await close();
+  await sleep(100);
+  await open({ kind: "text", shape: "short", draft: slowSaveKey, base: { text: "Old text.", revision: "1" } });
+  await begin();
+  const reopenedLocked = await lab.eval((id: number) => {
+    const f = (globalThis as unknown as LabWindow).__lab.held[id]!.box!.field as { locked?: boolean } | null;
+    return Boolean(f?.locked);
+  }, box.id);
+  await lab.type(" Ignored while saving");
+  await sleep(900);
+  const afterSlowSave = await lineState();
+  await close();
+  check(
+    "field reopened during an in-flight save is locked and preserves saved text cleanly",
+    reopenedLocked && !afterSlowSave.edited && afterSlowSave.shown === "Old text. Mine.",
+    { reopenedLocked, afterSlowSave },
+  );
+
   check(
     "settle() awaits saving edits and reports saved or kept on failure before dialog close",
     settleSaved === "saved"

@@ -1,13 +1,14 @@
-import { Component, Notice } from "obsidian";
 import { Transaction, type TransactionSpec } from "@codemirror/state";
 import type { EditorView, ViewUpdate } from "@codemirror/view";
+import type { Life } from "../life.ts";
 import { byOrbit, flattenOneLine } from "./core.ts";
 import type { Writing, Writings } from "./drafts.ts";
-import { noteOf, OrbitField } from "./field.ts";
-import { frameBarParent, resolveFrame, syncFrameError } from "./frame.ts";
+import { noteOf, OrbitField, type Inner } from "./field.ts";
+import { frameBarParent, resolveFrame, setAccessibleLabel, syncFrameError } from "./frame.ts";
+import { Component, Notice } from "./internals.ts";
 import { addPicks, dropPicks, picksOf } from "./picks.ts";
 import {
-  defaultFieldClock,
+  fieldLife,
   type ActionButton,
   type BannerHost,
   type ButtonHost,
@@ -55,6 +56,7 @@ export type BarSpec = FieldFrameStatus;
 export type BarRenderer = (spec: BarSpec | null) => void;
 
 export const SETTLE_TIMEOUT_MS = 10_000;
+export const SLOW_SEND_MS = 4_000;
 
 export const quietly = (what: "box" | "draft" | "empty"): TransactionSpec => ({
   userEvent: "set",
@@ -66,22 +68,27 @@ export function errorWords(error: unknown): string {
 }
 
 function randomKey(): string {
-  return globalThis.crypto.randomUUID();
+  return crypto.randomUUID();
 }
 
 export function joinColon(prefix: string, detail: string, language: FieldLanguage): string {
   return language === "zh" ? `${prefix}${detail}` : `${prefix} ${detail}`;
 }
 
-function createButton(parent: HTMLElement, action: ActionButton, host?: ButtonHost): HTMLButtonElement {
+function createButton(
+  parent: HTMLElement,
+  action: ActionButton,
+  life: Life,
+  host?: ButtonHost,
+): HTMLButtonElement {
   if (host) return host.create(parent, action);
   const button = parent.ownerDocument.createElement("button");
   button.type = "button";
   button.textContent = action.label;
   if (action.primary) button.classList.add("mod-cta");
-  if (action.ariaLabel) button.setAttribute("aria-label", action.ariaLabel);
+  if (!action.label && action.ariaLabel) setAccessibleLabel(button, action.ariaLabel, button);
   if (action.disabled) button.disabled = true;
-  button.addEventListener("click", action.onClick);
+  life.on(button, "click", action.onClick);
   parent.appendChild(button);
   return button;
 }
@@ -93,6 +100,7 @@ export abstract class Writer extends Component {
   protected readonly writing: Writing;
   protected readonly note: () => string;
   protected readonly clock: FieldClock;
+  protected readonly life: Life;
   protected abstract readonly action: string;
   readonly ready: Promise<void>;
   protected gone = false;
@@ -108,12 +116,14 @@ export abstract class Writer extends Component {
     this.host = host;
     this.options = options;
     this.shared = shared;
-    this.clock = shared.clock ?? defaultFieldClock;
+    this.clock = shared.clock ?? shared.writings.clock;
+    this.life = fieldLife(null, this.clock);
     this.note = noteOf(host.app, options.note);
     const { writing, first, leave } = shared.writings.take(options.draft);
     this.writing = writing;
     this.#first = first;
     this.#goodbye = leave;
+    this.register(() => this.life.end());
     this.register(writing.watch(() => this.refresh()));
     this.ready = Promise.resolve().then(() => this.#start());
   }
@@ -169,8 +179,17 @@ export abstract class Writer extends Component {
 
   async #start(): Promise<void> {
     const { writing, options } = this;
+    const retained = this.#first && writing.mine;
     if (this.#first) {
       writing.base ??= options.base;
+      await writing.load(found => this.#join(found));
+      if (retained && writing.mine && writing.kept === "only here") {
+        await writing.flush();
+      }
+      if (retained && writing.mine) {
+        this.restore(writing.text, writing.picks);
+      }
+    } else if (writing.unread) {
       await writing.load(found => this.#join(found));
     } else {
       await writing.whenLoaded();
@@ -218,16 +237,20 @@ export abstract class Writer extends Component {
     }
   }
 
+  protected createField(parent: HTMLElement, options: FieldOptions, inner: Inner): OrbitField {
+    return new OrbitField(this.host, parent, options, inner);
+  }
+
   protected open(parent: HTMLElement, options: FieldOptions): OrbitField {
     this.syncLanguage(parent);
     const frame = options.frame ?? this.fieldFrame;
-    const field = new OrbitField(
-      this.host,
+    const field = this.createField(
       parent,
       { ...options, ...(frame ? { frame } : {}) },
       {
         triggers: this.shared.triggers,
         sends: this.action === "send",
+        clock: this.clock,
         onUpdate: (typed, update) => this.#mirror(typed, update),
       },
     );
@@ -237,6 +260,7 @@ export abstract class Writer extends Component {
       field.view.dispatch({ effects: addPicks.of(writing.picks), ...quietly("box") });
     }
     writing.views.add(field.view);
+    if (writing.away) field.locked = true;
     return field;
   }
 
@@ -249,6 +273,7 @@ export abstract class Writer extends Component {
 
   protected goodbye(): void {
     this.gone = true;
+    this.life.end();
     void this.#goodbye();
   }
 
@@ -256,21 +281,25 @@ export abstract class Writer extends Component {
     while (this.writing.away) await this.writing.away;
   }
 
+  protected unsettledResult(): SettleResult {
+    return this.writing.kept === "only here" ? "only here" : "kept";
+  }
+
   protected async runSettle(work: () => Promise<SettleResult>): Promise<SettleResult> {
-    let timer: unknown = undefined;
+    let cancel: (() => void) | undefined;
     const timeout = new Promise<SettleResult>(resolve => {
-      timer = this.clock.setTimeout(() => {
-        timer = undefined;
-        resolve("kept");
-      }, SETTLE_TIMEOUT_MS);
+      cancel = this.clock.after(SETTLE_TIMEOUT_MS, () => {
+        cancel = undefined;
+        resolve(this.unsettledResult());
+      });
     });
     try {
       return await Promise.race([
-        work().catch((): SettleResult => "kept"),
+        work().catch((): SettleResult => this.unsettledResult()),
         timeout,
       ]);
     } finally {
-      if (timer !== undefined) this.clock.clearTimeout(timer);
+      cancel?.();
     }
   }
 
@@ -410,17 +439,47 @@ export abstract class Writer extends Component {
     const sendingKey = writing.sending!;
     if (writing.forgetGeneration !== sendEpoch || writing.isWithdrawn(sendingKey)) return release();
 
+    let backOut: (() => void) | undefined;
+    const backed = new Promise<"back">(resolve => {
+      backOut = () => resolve("back");
+    });
+    const slowHandle = { back: () => backOut?.() };
+    const cancelSlow = this.clock.after(SLOW_SEND_MS, () => {
+      if (writing.away && writing.forgetGeneration === sendEpoch && !writing.isWithdrawn(sendingKey)) {
+        writing.slowSend = slowHandle;
+        writing.tell();
+      }
+    });
+    const sendCall: Promise<{ readonly value: Sent }> = Promise.resolve()
+      .then(() =>
+        options.send(text, {
+          key: sendingKey,
+          picks: going,
+          base,
+          action,
+          question,
+        }),
+      )
+      .then(
+        raw => ({
+          value:
+            raw && typeof raw === "object" && ("done" in raw || "failed" in raw || "changed" in raw)
+              ? raw
+              : { failed: say(FIELD_WORDS.noAnswer, this.#language) },
+        }),
+        error => ({ value: { failed: errorWords(error) } }),
+      );
     let result: Sent;
     try {
-      result = (await options.send(text, {
-        key: sendingKey,
-        picks: going,
-        base,
-        action,
-        question,
-      })) ?? { done: true };
-    } catch (error) {
-      result = { failed: errorWords(error) };
+      const outcome = await Promise.race([sendCall, backed]);
+      if (outcome === "back") {
+        if (writing.slowSend === slowHandle) writing.slowSend = undefined;
+        return release();
+      }
+      result = outcome.value;
+    } finally {
+      cancelSlow();
+      if (writing.slowSend === slowHandle) writing.slowSend = undefined;
     }
 
     if (writing.forgetGeneration !== sendEpoch || writing.isWithdrawn(sendingKey)) return release();
@@ -439,14 +498,15 @@ export abstract class Writer extends Component {
           ? saved
           : (last ?? (base && { text, revision: base.revision }));
       const told = buildAsked(sendingKey, going);
-      if (!options.base) {
-        for (const view of writing.views) {
-          view.dispatch({ changes: { from: 0, to: view.state.doc.length }, ...quietly("empty") });
+      const forgotten = await writing.confirmSent(text, now, () => {
+        if (!options.base) {
+          for (const view of writing.views) {
+            view.dispatch({ changes: { from: 0, to: view.state.doc.length }, ...quietly("empty") });
+          }
         }
-      }
-      await writing.forget(now);
+      });
       writing.away = undefined;
-      this.sent(now);
+      if (forgotten) this.sent(now);
       if (question !== "skipped" && going.length > 0) {
         this.hear(told, result.made);
       }
@@ -512,12 +572,13 @@ export abstract class Writer extends Component {
     const mine = writing.read();
     const composing = [...writing.views].find(view => view.composing);
     if (composing) {
-      composing.contentDOM.addEventListener(
+      this.life.on(
+        composing.contentDOM,
         "compositionend",
         () => {
-          this.clock.setTimeout(() => {
+          this.life.after(0, () => {
             this.changed(theirs);
-          }, 0);
+          });
         },
         { once: true },
       );
@@ -601,6 +662,7 @@ export abstract class Writer extends Component {
     bar.setAttribute("role", "status");
     hostParent.appendChild(bar);
     const renderPreview = this.shared.render ?? draw;
+    let barLife = this.life.child();
     let said = "";
     return spec => {
       const normalized = spec && spec.message ? spec : null;
@@ -611,6 +673,8 @@ export abstract class Writer extends Component {
         : "";
       if (signature === said) return;
       said = signature;
+      barLife.end();
+      barLife = this.life.child();
       syncFrameError(this.#activeTextbox(), this.fieldFrame, normalized?.tone === "error");
       if (this.fieldFrame?.onStatus?.(normalized) === true) {
         bar.replaceChildren();
@@ -630,7 +694,7 @@ export abstract class Writer extends Component {
         const span = doc.createElement("span");
         span.textContent = normalized.message;
         bar.appendChild(span);
-        for (const action of actions) createButton(bar, action, this.shared.button);
+        for (const action of actions) createButton(bar, action, barLife, this.shared.button);
       }
       if (theirs) {
         const preview = doc.createElement("div");
@@ -658,6 +722,13 @@ export abstract class Writer extends Component {
           ? joinColon(say(FIELD_WORDS.nobodyAsked, lang), question.failed, lang)
           : say(FIELD_WORDS.waitingForAnswer, lang),
         actions,
+      });
+    } else if (writing.slowSend) {
+      const { back } = writing.slowSend;
+      show({
+        tone: "info",
+        message: say(this.action === "send" ? FIELD_WORDS.stillSending : FIELD_WORDS.stillSaving, lang),
+        actions: [{ label: say(FIELD_WORDS.backToText, lang), onClick: () => back() }],
       });
     } else if (writing.theirs) {
       show({

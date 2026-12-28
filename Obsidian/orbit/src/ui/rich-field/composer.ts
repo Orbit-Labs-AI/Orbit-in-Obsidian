@@ -1,6 +1,7 @@
-import { setIcon } from "obsidian";
 import type { Question, UnheardEntry } from "./drafts.ts";
 import type { OrbitField } from "./field.ts";
+import { setAccessibleLabel } from "./frame.ts";
+import { setIcon } from "./internals.ts";
 import { picksOf } from "./picks.ts";
 import type { ActionButton } from "./ports.ts";
 import type { Asked, Composer, ComposerOptions, FieldHost, Picked, SettleResult, Trigger } from "./types.ts";
@@ -73,10 +74,10 @@ export class OrbitComposer extends Writer implements Composer {
     const button = parent.createEl("button", {
       ...(action.label ? { text: action.label } : {}),
       ...(action.primary ? { cls: "mod-cta" } : {}),
-      ...(action.ariaLabel ? { attr: { "aria-label": action.ariaLabel } } : {}),
     });
+    if (!action.label && action.ariaLabel) setAccessibleLabel(button, action.ariaLabel, button);
     if (action.disabled) button.disabled = true;
-    button.addEventListener("click", action.onClick);
+    this.life.on(button, "click", action.onClick);
     return button;
   }
 
@@ -160,7 +161,7 @@ export class OrbitComposer extends Writer implements Composer {
       const answer = (how: "go" | "back" | "without"): void => {
         if (settled) return;
         settled = true;
-        this.clock.clearTimeout(timer);
+        cancelTimer();
         if (writing.question === question) writing.question = undefined;
         if (this.#question === question) this.#question = undefined;
         stop.abort();
@@ -169,11 +170,11 @@ export class OrbitComposer extends Writer implements Composer {
       const question: Question = allowWithoutAsking
         ? { late: false, without: () => answer("without"), back: () => answer("back") }
         : { late: false, back: () => answer("back") };
-      const timer = this.clock.setTimeout(() => {
+      const cancelTimer = this.life.after(LATE_QUESTION_MS, () => {
         if (settled) return;
         question.late = true;
         writing.tell();
-      }, LATE_QUESTION_MS);
+      });
       this.#question = writing.question = question;
       writing.tell();
       Promise.resolve()
@@ -240,7 +241,7 @@ export class OrbitComposer extends Writer implements Composer {
         && !writing.theirs
         && !writing.restoredSending
         && !writing.mergedNotice;
-      return clean ? "saved" : "kept";
+      return clean ? "saved" : this.unsettledResult();
     });
   }
 

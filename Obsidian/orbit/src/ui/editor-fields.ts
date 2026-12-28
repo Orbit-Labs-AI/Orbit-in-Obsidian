@@ -1,4 +1,4 @@
-import { Component, Notice, type App, type EditorSuggest } from "obsidian";
+import type { App, EditorSuggest } from "obsidian";
 import {
   editorHost,
   fields,
@@ -32,7 +32,7 @@ import {
   type Shared,
   type Trigger,
 } from "./rich-field/index.ts";
-import { look } from "./rich-field/internals.ts";
+import { Component, look, Notice } from "./rich-field/internals.ts";
 
 export interface EditorServiceOptions {
   readonly registerEditorSuggest?: (suggest: EditorSuggest<unknown>) => void;

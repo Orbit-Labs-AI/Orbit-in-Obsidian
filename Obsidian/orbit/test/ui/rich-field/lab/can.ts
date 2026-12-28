@@ -546,15 +546,20 @@ export async function run(lab: LabHost, { check, note }: Reporter): Promise<void
   }, id);
   await says("the menu", menu.length > 3 && !menu.some(title => /this heading|block link/i.test(title)), menu);
 
-  const attributes = await lab.eval((i: number) => {
+  const attributes = await lab.eval((i: number): Record<string, string | null> => {
     const box = (globalThis as any).__lab.held[i].field.view.contentDOM;
-    return Object.fromEntries(
-      ["spellcheck", "role", "aria-multiline", "aria-label", "contenteditable"].map(name => [name, box.getAttribute(name)]),
-    );
+    const labelledBy = box.getAttribute("aria-labelledby");
+    const labelText = labelledBy ? box.ownerDocument.getElementById(labelledBy)?.textContent ?? "" : "";
+    return {
+      ...Object.fromEntries(
+        ["spellcheck", "role", "aria-multiline", "aria-label", "aria-labelledby", "contenteditable"].map(name => [name, box.getAttribute(name)]),
+      ),
+      labelText,
+    };
   }, id);
   await says(
     "spell check and name for a screen reader",
-    attributes["spellcheck"] === "true" && attributes["role"] === "textbox" && Boolean(attributes["aria-label"]),
+    attributes["spellcheck"] === "true" && attributes["role"] === "textbox" && attributes["aria-label"] === null && Boolean(attributes["labelText"]),
     attributes,
   );
   await set("---\ntitle: x\n---\ntext");

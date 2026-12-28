@@ -1,4 +1,4 @@
-import { Keymap, parseLinktext, type App, type EventRef, type TFile } from "obsidian";
+import type { App, EventRef, TFile } from "obsidian";
 import { Prec, type Extension } from "@codemirror/state";
 import { EditorView, keymap, placeholder, type ViewUpdate } from "@codemirror/view";
 import { Language, StreamLanguage, syntaxTree, type StreamParser } from "@codemirror/language";
@@ -23,6 +23,8 @@ import {
 import {
   getter,
   inlineMode,
+  Keymap,
+  parseLinktext,
   standIn,
   type InternalApp,
   type ObsidianEditor,
@@ -30,6 +32,7 @@ import {
   type Owner,
   type TableCell,
 } from "./internals.ts";
+import { fieldLife } from "./ports.ts";
 import { picked, repicked } from "./picks.ts";
 
 let cachedInline: Extension | null | undefined;
@@ -313,6 +316,7 @@ export function nativeCore(
   const { workspace } = internal;
   const doc = parent.ownerDocument;
   const nothing = (): void => {};
+  const life = fieldLife(parent, options.clock);
   const stop = new AbortController();
   const { signal } = stop;
   const owner: Owner = {
@@ -359,6 +363,7 @@ export function nativeCore(
     editor.set(options.text, true);
   } catch (error) {
     stop.abort();
+    life.end();
     try {
       editor.unload();
     } catch {
@@ -398,7 +403,8 @@ export function nativeCore(
     signal,
   });
 
-  parent.addEventListener(
+  life.on(
+    parent,
     "keydown",
     event => {
       if (
@@ -414,10 +420,11 @@ export function nativeCore(
         event.stopPropagation();
       }
     },
-    { capture: true, signal },
+    { capture: true },
   );
 
-  parent.addEventListener(
+  life.on(
+    parent,
     "keydown",
     event => {
       if (
@@ -432,14 +439,15 @@ export function nativeCore(
       event.stopPropagation();
       options.onSubmit();
     },
-    { capture: true, signal },
+    { capture: true },
   );
 
   const watchedDocs = new WeakSet<Document>();
   const watchDoc = (targetDoc: Document | null | undefined): void => {
     if (!targetDoc || watchedDocs.has(targetDoc)) return;
     watchedDocs.add(targetDoc);
-    targetDoc.addEventListener(
+    life.on(
+      targetDoc,
       "focusin",
       event => {
         if (targetDoc !== doc) {
@@ -451,17 +459,13 @@ export function nativeCore(
           letGo();
         }
       },
-      { capture: true, signal },
+      { capture: true },
     );
-    if (targetDoc !== doc) {
-      targetDoc.defaultView?.addEventListener(
-        "focus",
-        () => {
-          scope.leave();
-          letGo();
-        },
-        { signal },
-      );
+    if (targetDoc !== doc && targetDoc.defaultView) {
+      life.on(targetDoc.defaultView, "focus", () => {
+        scope.leave();
+        letGo();
+      });
     }
   };
 
@@ -511,6 +515,7 @@ export function nativeCore(
     replay: event => scope.replay(event),
     close: () => {
       stop.abort();
+      life.end();
       for (const ref of refs) workspace.offref(ref);
       scope.leave();
       letGo();
