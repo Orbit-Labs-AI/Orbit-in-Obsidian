@@ -16,7 +16,7 @@ import {
   type ExportDialogWordSupport,
 } from "./pdf/dialog.ts";
 import { createTranslator, type TranslateFn } from "./pdf/i18n.ts";
-import { ExportPdfModule, type ExportFileResult } from "./pdf/module.ts";
+import { ExportPdfModule, type ExportFileResult, type ExportNoteInput } from "./pdf/module.ts";
 import { cleanName } from "./pdf/settings.ts";
 import {
   inspectNotesForWord,
@@ -101,11 +101,36 @@ export class ExportModule {
     return files.length === 1 ? files[0]!.basename : this.t("{n} notes", { n: files.length });
   }
 
+  private resolveNotes(files: readonly ExportNoteInput[]): ExportNoteRef[] {
+    const out: ExportNoteRef[] = [];
+    for (const item of files) {
+      let note: ExportNoteRef | null = null;
+      if (this.adapter.resolveNote) {
+        note = this.adapter.resolveNote(item);
+      } else if (typeof item === "string") {
+        note = this.adapter.getNoteByPath(item);
+      } else if (item && typeof item === "object") {
+        const candidate = item as { kind?: unknown; path?: unknown; basename?: unknown; extension?: unknown };
+        if (candidate.kind === "note" && typeof candidate.path === "string" && typeof candidate.basename === "string" && candidate.extension === "md") {
+          note = candidate as ExportNoteRef;
+        } else if (typeof candidate.path === "string") {
+          note = this.adapter.getNoteByPath(candidate.path)
+            ?? (typeof candidate.basename === "string" && candidate.extension === "md"
+              ? { kind: "note", path: candidate.path, basename: candidate.basename, extension: "md" }
+              : null);
+        }
+      }
+      if (note && note.kind === "note" && note.extension === "md") out.push(note);
+    }
+    return out;
+  }
+
   openDialog(
-    files: readonly ExportNoteRef[],
+    files: readonly ExportNoteInput[],
     options?: { readonly title?: string; readonly format?: ExportDialogFormat },
   ): ExportDialogController | null {
-    if (!files?.length) {
+    const resolved = files?.length ? this.resolveNotes(files) : [];
+    if (!resolved.length) {
       this.adapter.showNotice(this.t("There are no notes to export."));
       return null;
     }
@@ -113,8 +138,8 @@ export class ExportModule {
     const format: ExportDialogFormat = pdfAvailable ? (options?.format ?? "pdf") : "docx";
     const dialog = new ExportDialogController(
       this.dialogOwner(),
-      files,
-      this.titleOf(files, options?.title),
+      resolved,
+      this.titleOf(resolved, options?.title),
       format,
     );
     dialog.open();
