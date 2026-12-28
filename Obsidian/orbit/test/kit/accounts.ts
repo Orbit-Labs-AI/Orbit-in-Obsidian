@@ -17,7 +17,8 @@ const lists: Readonly<Record<StandInName, string>> = { anthropic: "/v1/models", 
 export interface Counted { readonly read?: number; readonly written?: number; readonly thinking?: number }
 /** One request for an answer that waits at the stand-in. Its stream stays open until `end` or `cut`; `end(null)` leaves out what was counted. */
 export class Asking {
-  readonly body: Record<string, any>;
+  readonly body: string;
+  readonly parsed: Record<string, any>;
   readonly headers: Readonly<Record<string, string>>;
   readonly path: string;
   left = false;
@@ -28,7 +29,8 @@ export class Asking {
   constructor(path: string, headers: Readonly<Record<string, string>>, body: string, signal: AbortSignal) {
     this.path = path;
     this.headers = headers;
-    this.body = JSON.parse(body) as Record<string, any>;
+    this.body = body;
+    this.parsed = JSON.parse(body) as Record<string, any>;
     signal.addEventListener("abort", () => { this.left = true; this.#more.resolve(); }, { once: true });
   }
 
@@ -36,7 +38,7 @@ export class Asking {
   think(text: string): void { this.#length += text.length; this.#part({ text, thought: true }); }
   call(operation: string, input: Readonly<Record<string, unknown>>): void { this.#length += 1; this.#part({ functionCall: { name: "invoke", args: { operation, input } } }); }
   end(counted: Counted | null = {}, why = "STOP"): void {
-    const { read = Math.ceil(JSON.stringify(this.body).length / 4), written = Math.ceil(this.#length / 4), thinking = 0 } = counted ?? {};
+    const { read = Math.ceil(this.body.length / 4), written = Math.ceil(this.#length / 4), thinking = 0 } = counted ?? {};
     this.#send({
       candidates: [{ content: { role: "model", parts: [{ text: "" }] }, finishReason: why, index: 0 }],
       ...(counted && { usageMetadata: { promptTokenCount: read, candidatesTokenCount: written, thoughtsTokenCount: thinking, totalTokenCount: read + written + thinking } }),
