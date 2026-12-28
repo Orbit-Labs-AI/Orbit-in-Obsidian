@@ -1,5 +1,6 @@
 import type {
   ExportAvailability,
+  ExportChoices,
   ExportCommandHandle,
   ExportFolderRef,
   ExportHostAdapter,
@@ -37,6 +38,7 @@ export class ExportPdfModule {
   readonly activeJobs = new Set<PrintDocument>();
   readonly engineHost: PdfEngineHost;
   settings: PdfSettings = { ...DEFAULT_SETTINGS };
+  private choices: ExportChoices = { replaceBuiltin: DEFAULT_SETTINGS.replaceBuiltin, customCss: DEFAULT_SETTINGS.customCss };
   cssVersion = 0;
   builtinPatched = false;
   settingsUnreadable = false;
@@ -44,7 +46,6 @@ export class ExportPdfModule {
   private availabilityState: ExportAvailability;
   private ribbon: ExportRibbonHandle | null = null;
   private localizedCommands: { handle: ExportCommandHandle; key: string }[] = [];
-  private settingsTab: { redraw(): void } | null = null;
   private disposers: (() => void)[] = [];
   private documentFactory: ((files: readonly ExportNoteRef[], title: string) => PrintDocument) | null = null;
 
@@ -109,8 +110,6 @@ export class ExportPdfModule {
 
     await this.loadSettings();
     if (this.unloaded) return;
-
-    this.settingsTab = this.adapter.registerSettingsTab(containerEl => this.renderSettings(containerEl));
 
     const restoreBuiltin = this.adapter.patchBuiltinExport(note => {
       if (!this.unloaded && this.settings.replaceBuiltin) {
@@ -220,68 +219,6 @@ export class ExportPdfModule {
       item.handle.setName(this.t(item.key));
     }
     this.ribbon?.setLabel(this.t("Export to PDF"));
-    this.settingsTab?.redraw();
-  }
-
-  private renderSettings(containerEl: HTMLElement): void {
-    const doc = containerEl.ownerDocument;
-    const saveDebounced = this.adapter.debounce(() => {
-      void this.saveSettings();
-    }, 400, true);
-    containerEl.replaceChildren();
-    containerEl.classList.add("op-set");
-
-    const addItem = (name: string, desc: string, extraCls?: string): { settingEl: HTMLDivElement; controlEl: HTMLDivElement } => {
-      const row = doc.createElement("div");
-      row.className = "setting-item" + (extraCls ? " " + extraCls : "");
-      const info = doc.createElement("div");
-      info.className = "setting-item-info";
-      const title = doc.createElement("div");
-      title.className = "setting-item-name";
-      title.textContent = name;
-      const body = doc.createElement("div");
-      body.className = "setting-item-description";
-      body.textContent = desc;
-      info.append(title, body);
-      const controlEl = doc.createElement("div");
-      controlEl.className = "setting-item-control";
-      row.append(info, controlEl);
-      containerEl.appendChild(row);
-      return { settingEl: row, controlEl };
-    };
-
-    const toggleRow = addItem(
-      this.t("Replace Obsidian's own export"),
-      this.t("Export to PDF in a note's menu, in the File menu and in the command list opens Orbit PDF. When off, those open Obsidian's export and Orbit PDF has a menu entry of its own."),
-    );
-    const toggle = doc.createElement("input");
-    toggle.type = "checkbox";
-    toggle.checked = this.settings.replaceBuiltin;
-    toggle.addEventListener("change", () => {
-      this.settings.replaceBuiltin = toggle.checked;
-      saveDebounced();
-    });
-    toggleRow.controlEl.appendChild(toggle);
-
-    const cssRow = addItem(
-      this.t("Extra CSS for the PDF"),
-      this.t("Added after all other styles. It applies to exported files only, never to the app."),
-      "op-css",
-    );
-    const textarea = doc.createElement("textarea");
-    textarea.rows = 6;
-    textarea.spellcheck = false;
-    textarea.value = this.settings.customCss;
-    textarea.addEventListener("input", () => {
-      this.settings.customCss = textarea.value;
-      saveDebounced();
-    });
-    cssRow.controlEl.appendChild(textarea);
-
-    const note = doc.createElement("p");
-    note.className = "op-snote";
-    note.textContent = this.t("Paper, content, header, footer and fonts are chosen in the export dialog. The dialog remembers what you used last.");
-    containerEl.appendChild(note);
   }
 
   private titleOf(files: readonly ExportNoteRef[], title?: string): string {
@@ -473,6 +410,11 @@ export class ExportPdfModule {
     if (!this.settingsUnreadable) await this.saveSettings();
   }
 
+  choose(next: ExportChoices): void {
+    this.choices = next;
+    Object.assign(this.settings, next);
+  }
+
   async loadSettings(): Promise<void> {
     const result = await this.adapter.loadSettings();
     let loaded = settingsFrom(result.data);
@@ -480,13 +422,14 @@ export class ExportPdfModule {
     if (result.state === "missing") {
       loaded = applyObsidianPdfExportConfig(loaded, this.adapter.getVaultConfig("pdfExportSettings"));
     }
-    this.settings = loaded;
+    this.settings = { ...loaded, ...this.choices };
   }
 
   async saveSettings(): Promise<void> {
     if (this.unloaded) return;
     try {
-      const outcome = await this.adapter.saveSettings(this.settings);
+      const { replaceBuiltin: _replaceBuiltin, customCss: _customCss, ...memory } = this.settings;
+      const outcome = await this.adapter.saveSettings(memory);
       if (this.unloaded) return;
       if (outcome === "changed") {
         await this.onExternalSettingsChange();
@@ -507,8 +450,7 @@ export class ExportPdfModule {
     if (this.unloaded) return;
     this.settingsUnreadable = result.state === "unreadable";
     if (result.state !== "ok") return;
-    this.settings = settingsFrom(result.data);
-    this.settingsTab?.redraw();
+    this.settings = { ...settingsFrom(result.data), ...this.choices };
   }
 
   stop(): void {
@@ -523,7 +465,6 @@ export class ExportPdfModule {
     this.cssCache.clear();
     this.localizedCommands = [];
     this.ribbon = null;
-    this.settingsTab = null;
   }
 }
 

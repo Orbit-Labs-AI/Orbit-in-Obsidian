@@ -13,8 +13,8 @@ import { cards, holds } from "./registered.ts";
 const register = readFileSync(new URL("../../../scripts/settings/register.jsonl", import.meta.url), "utf8").trim().split("\n").map(line => JSON.parse(line) as unknown);
 const modules = [...own, ...cards(register), holds(register, "ui", "UI"), holds(register, "telemetry", "Usage")];
 
-async function open() {
-  const world = new World(5), mac = new Device(world, modules), opened: unknown[] = [];
+async function open(person?: string) {
+  const world = new World(5), mac = new Device(world, modules, person), opened: unknown[] = [];
   let groups: readonly TabGroup[] = [], fills = 0;
   const tab: SettingsTab = { device: { form: "computer", carrier: null }, fill(next) { groups = next; fills += 1; }, refresh() {}, settle() {}, close() {}, async open(path, row) { opened.push([path, row]); } };
   let orbit!: Orbit;
@@ -33,8 +33,8 @@ test("the settings stand on the real kernel as soon as it runs, and config.open 
   assert.deepEqual(opened, [[["writing"], "card.fetch-online"]]);
 });
 
-test("the nearest layer decides: this device, then me, then the team, then the default", async () => {
-  const { world, orbit } = await open(), width = modules.flatMap(({ of }) => Array.isArray(of.settings) ? of.settings as Setting[] : []).find(({ id }) => id === "card.paste-as-card")!;
+for (const person of ["me", "lin"]) test(`the nearest layer decides for ${person}: this device, then me, then the team, then the default`, async () => {
+  const { world, orbit } = await open(person), width = modules.flatMap(({ of }) => Array.isArray(of.settings) ? of.settings as Setting[] : []).find(({ id }) => id === "card.paste-as-card")!;
   const from = () => { const { value, from, team } = explained(orbit.me, width as never, true); return [value, from, team]; };
   const set = (value: boolean | null, layer: "team" | "person" | "device") => world.finish(orbit.me.call(updateSettings, { set: { [width.id]: value }, for: layer }));
   assert.deepEqual(from(), [true, "normal", undefined]);
@@ -57,7 +57,7 @@ test("a feature that is only started draws no page again; one that is switched o
   await world.finish(orbit.me.call(switchModule, { module: "card", on: false, for: "device" }, { press: orbit.press() }));
   await world.finish(orbit.still());
   assert.ok(fills() > before);
-  assert.deepEqual(rows("writing"), ["writing.what", "part:off:card"]);
+  assert.deepEqual(rows("writing"), ["writing.what", "part:off:card", "export.replace-builtin-pdf", "export.pdf-custom-css"]);
 });
 
 const here = (orbit: Orbit) => { const { told, on, shown, seen } = orbit.me.get(start, "here")!; return { told, on, shown, seen: Boolean(seen) }; };

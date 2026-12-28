@@ -338,7 +338,7 @@ try {
   await hostNew.cdp.send("Emulation.setDeviceMetricsOverride", { width: 1360, height: 960, deviceScaleFactor: 1, mobile: false });
   const enNew = await hostNew.enablePlugins(["orbit"]);
   assert.deepEqual(enNew.errors, {}, JSON.stringify(enNew));
-  await hostNew.waitFor(() => Boolean(window.app?.plugins?.plugins?.orbit?.exportPdf), [], { timeout: 30_000, label: "orbit loaded" });
+  await hostNew.waitFor(() => Boolean(window.app?.plugins?.plugins?.orbit?.exportPdf && window.app.commands.commands["orbit:export.run"]), [], { timeout: 30_000, label: "orbit loaded" });
 
   const startRemains = await remains(hostNew);
 
@@ -364,7 +364,7 @@ try {
     mod.settings.landscape = false;
     mod.settings.scale = 100;
     mod.settings.headerLeft = "";
-    mod.settings.customCss = "";
+    mod.choose({ replaceBuiltin: true, customCss: "" });
     mod.settings.openAfterExport = false;
     await mod.saveSettings();
   });

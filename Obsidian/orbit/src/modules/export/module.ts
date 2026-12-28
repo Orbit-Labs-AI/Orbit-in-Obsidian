@@ -8,7 +8,9 @@ import type {
   PdfPrintOptions,
   PdfSettings,
 } from "../../platform/export-adapter.ts";
+import type { Orbit, Stop } from "../../kernel/index.ts";
 import type { WordHostAdapter } from "../../platform/word-adapter.ts";
+import { followChoices, takeOverChoices } from "./choices.ts";
 import {
   ExportDialogController,
   type ExportDialogFormat,
@@ -37,6 +39,7 @@ export class ExportModule {
   private disposers: (() => void)[] = [];
   private localizedCommands: { handle: ExportCommandHandle; key: string }[] = [];
   private mobileRibbon: ExportRibbonHandle | null = null;
+  private following: Stop | undefined;
 
   constructor(adapter: ExportHostAdapter, wordAdapter: WordHostAdapter) {
     this.adapter = adapter;
@@ -145,6 +148,13 @@ export class ExportModule {
     );
     dialog.open();
     return dialog;
+  }
+
+  async follow(orbit: Pick<Orbit, "me" | "report">): Promise<void> {
+    if (!this.adapter.availability().available) return;
+    this.following?.();
+    this.following = followChoices(orbit.me, choices => this.pdf.choose(choices));
+    await takeOverChoices(orbit.me, this.adapter).catch(error => orbit.report("export.settings", error));
   }
 
   async start(): Promise<void> {
@@ -331,6 +341,7 @@ export class ExportModule {
       } catch {
       }
     }
+    this.following?.();
     this.localizedCommands = [];
     this.mobileRibbon = null;
   }
