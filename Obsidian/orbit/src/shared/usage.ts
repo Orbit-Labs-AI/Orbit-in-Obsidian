@@ -90,7 +90,8 @@ export interface Build {
 export const answers = {
   size: 413, json: 400, form: 400, day: 400, unknown: 400, order: 400, first: 400,
   ended: 410,
-  version: 503,
+  /** Not known yet, or one of the two clocks is wrong: both pass. */
+  version: 503, future: 503,
 } as const;
 export type Why = keyof typeof answers;
 export type Verdict = { readonly ok: true; readonly message: Message } | { readonly ok: false; readonly why: Why; readonly at: string };
@@ -194,7 +195,8 @@ export function check(body: string, buildOf: (version: string) => Build | undefi
     need(!build.ended, "version", "ended");
     need(isDay(m.day), "day");
     const age = daysBetween(m.day, today);
-    need(age >= 0 && age <= limits.accepts, "day", "day");
+    need(age >= 0, "day", "future");
+    need(age <= limits.accepts, "day", "day");
     matches(m.app, "app", /^[1-9]\d?\.(0|[1-9]\d{0,2})$/);
     oneOf(m.system, "system", systems);
     oneOf(m.workspace, "workspace", ["solo", "team"]);

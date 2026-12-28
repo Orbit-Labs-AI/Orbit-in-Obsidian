@@ -88,7 +88,7 @@ const document = (w: Words, body: Html): string => written(html`<!doctype html>
 <body>${body}</body></html>`);
 const otherOf = (language: Language): Language => language === "zh" ? "en" : "zh";
 
-export function signIn(language: Language, problem?: "wrong" | "unset"): string {
+export function signIn(language: Language, problem?: "wrong" | "busy" | "unset"): string {
   const w = words[language];
   return document(w, html`<div class="bar"><span></span><nav><a href="/?lang=${otherOf(language)}" lang="${words[otherOf(language)].code}">${w.other}</a></nav></div>
 <form class="sign" method="post" action="/sign-in?lang=${language}"><h1>${w.title}</h1>
@@ -188,17 +188,22 @@ function unannounced(w: Words, days: Counts["unannounced"]): Html | undefined {
 export interface Shown {
   readonly report?: Report;
   readonly today?: string;
+  /** From when the sums are. */
+  readonly from?: number | undefined;
+  /** Newer sums are on their way. */
+  readonly making?: boolean;
   readonly trouble?: Trouble | undefined;
   readonly counts: Counts;
   readonly broken?: ReadonlyMap<string, number>;
 }
-export function page(language: Language, { report, today = "", trouble, counts, broken = new Map() }: Shown): string {
+export function page(language: Language, { report, today = "", from, making = false, trouble, counts, broken = new Map() }: Shown): string {
   const w = words[language], other = otherOf(language), month = report?.month, months = [...new Set([...report?.months ?? [], ...month ? [month] : []])].sort();
   const link = (to: string, one: Language): string => "/?" + (to && "month=" + to + "&") + "lang=" + one, odd = report?.days.filter(day => day.odd) ?? [];
   return document(w, html`<div class="bar"><nav aria-label="${w.months}">${months.map(one => html`<a href="${link(one, language)}"${one === month && html` aria-current="page"`}>${w.month(one)}</a>`)}</nav>
 <div><a href="${link(month ?? "", other)}" lang="${words[other].code}">${w.other}</a>${month && html`<a href="/export?from=${month}-01&to=${addDays(addMonths(month + "-01", 1), -1)}">${w.save}</a>`}<form method="post" action="/sign-out?lang=${language}"><button>${w.leave}</button></form></div></div>
 <main>${report ? html`<h1>${report.days.length ? w.used(report.devices, w.month(report.month), today.startsWith(report.month)) : w.nothing(w.month(report.month))}</h1>` : html`<h1>${w.title}</h1>`}
 ${trouble && html`<p class="trouble" role="alert">${w.trouble[trouble]}</p>`}${unannounced(w, counts.unannounced)}
+${from !== undefined && html`<p>${w.from(from, making)}</p>`}
 ${report && report.days.length > 0 && html`${today.startsWith(report.month) && html`<p>${w.today}</p>`}${chart(w, report)}
 ${odd.length > 0 && html`<p class="trouble">${w.odd(odd.map(({ day, messages }) => day.replaceAll("-", "\u2011") + " (" + messages + ")").join(", "))} <code>pulse delete --day ${odd[0]!.day}</code></p>`}
 <details><summary>${w.byDay}</summary><table><thead><tr><th>${w.day}</th><th class="n">${w.devices}</th><th class="n">${w.messages}</th></tr></thead><tbody>${report.days.map(({ day, devices, messages }) => html`<tr><td>${day}</td><td class="n">${devices}</td><td class="n">${messages}</td></tr>`)}</tbody></table></details>

@@ -3,9 +3,9 @@ import { test } from "node:test";
 import { caps } from "../../../server/telemetry/server.ts";
 import { lock } from "../../../server/telemetry/settings.ts";
 import { ask, full, send, signIn, text, words, world } from "./http.ts";
-import { map, tags } from "./kit.ts";
+import { map } from "./kit.ts";
 
-test("without the pass phrase nobody sees a number, and a session ends by time, by signing out and by a new phrase", { tags }, async t => {
+test("without the pass phrase nobody sees a number, and a session ends by time, by signing out and by a new phrase", { tags: ["telemetry.send"] }, async t => {
   const { port, set } = await world(t);
   await send(port, JSON.stringify(full));
   const see = async (cookie = "", path = "/?lang=en&month=2027-01"): Promise<{ inside: boolean; status: number }> => {
@@ -34,13 +34,13 @@ test("without the pass phrase nobody sees a number, and a session ends by time, 
   strictEqual((await signIn(port)).status, 403);
 });
 
-test("many wrong attempts at once don't shut the maintainer out", { tags }, async t => {
+test("many wrong attempts at once don't shut the maintainer out", { tags: ["telemetry.send"] }, async t => {
   const { port } = await world(t), wrong = Array.from({ length: 12 }, () => signIn(port, "wrong"));
   strictEqual((await signIn(port)).status, 303);
   ok((await Promise.all(wrong)).every(({ status }) => status === 403));
 });
 
-test("the page answers in both languages, shows nothing as markup, and allows no script", { tags }, async t => {
+test("the page answers in both languages, shows nothing as markup, and allows no script", { tags: ["telemetry.send"] }, async t => {
   const { port, store } = await world(t), version = "0.1.0-dev.25", { cookie } = await signIn(port);
   const evil = JSON.stringify({ ...JSON.parse(map), sourcesContent: ["const x = new Map<string, Note>(); // <script>alert(1)</script> \"'&"] });
   await store.addBuild(JSON.stringify({ version, operations: ["search.find", "task.create", "task.never"], modules: ["task"], reasons: ["failed", "too-long"] }), evil);
@@ -55,7 +55,7 @@ test("the page answers in both languages, shows nothing as markup, and allows no
   }
 });
 
-test("a month that doesn't exist shows this one, and a month without data says so", { tags }, async t => {
+test("a month that doesn't exist shows this one, and a month without data says so", { tags: ["telemetry.send"] }, async t => {
   const { port } = await world(t), { cookie } = await signIn(port), title = async (month: string): Promise<string | undefined> =>
     /<h1>(.*?)<\/h1>/.exec((await ask(port, "GET", "/?lang=en&month=" + month, { headers: { cookie } })).body)?.[1];
   await send(port, text({ first: { day: true, week: true, month: true } }));
@@ -63,7 +63,35 @@ test("a month that doesn't exist shows this one, and a month without data says s
   deepStrictEqual([await title("2027-13"), await title("x"), await title("2027-01"), await title("2026-11")], [now, now, now, "No usage data for November 2026"]);
 });
 
-test("versions that somebody invents fill neither the memory nor the page", { tags }, async t => {
+test("the page shows the last sums at once and says from when they are, also when new ones take long or fail", { tags: ["telemetry.send"] }, async t => {
+  const { port, store, log, set } = await world(t), { cookie } = await signIn(port), see = async (lang = "en"): Promise<string> => (await ask(port, "GET", "/?lang=" + lang, { headers: { cookie } })).body;
+  await send(port, text({ first: { day: true, week: true, month: true } }));
+  const current = await see();
+  match(current, /1 device used Orbit/);
+  match(current, /Sums of 2 January 2027, 12:00 UTC\./);
+  doesNotMatch(current, /being made/);
+
+  await send(port, text({ first: { day: true, week: true, month: true } }));
+  set.time += 3_600_000;
+  const made = store.refresh.bind(store);
+  let go = (): void => undefined;
+  const slow = new Promise<void>(resolve => { go = resolve; });
+  store.refresh = () => slow.then(made);
+  const began = performance.now(), old = await see();
+  ok(performance.now() - began < 1_500);
+  match(old, /1 device used Orbit/);
+  match(old, /Sums of 2 January 2027, 12:00 UTC\. New ones are being made/);
+  match(await see("zh"), /汇总时间：2027年1月2日 12:00（UTC）。正在计算新的汇总/);
+  go();
+  store.refresh = made;
+  match(await see(), /2 devices used Orbit[^]*Sums of 2 January 2027, 13:00 UTC\./);
+
+  store.refresh = async () => { throw new TypeError("Salary"); };
+  match(await see(), /2 devices used Orbit[^]*Sums could not be made anew[^]*13:00 UTC/);
+  ok(log.some(line => line.startsWith("failed TypeError")) && !log.join().includes("Salary"));
+});
+
+test("versions that somebody invents fill neither the memory nor the page", { tags: ["telemetry.send"] }, async t => {
   const { port, set } = await world(t), { cookie } = await signIn(port);
   for (let i = 0; i < 60; i++) { set.time += 100; await send(port, text({ version: "7.7." + i })); }
   for (let i = 0; i < 3; i++) await send(port, text({ version: "8.8.8" }));

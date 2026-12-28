@@ -3,13 +3,17 @@ import { createServer, type IncomingMessage, type Server, type ServerResponse } 
 import { setTimeout as pause } from "node:timers/promises";
 import { daysBetween, isDay } from "../../src/shared/day.ts";
 import { limits, route, type Why } from "../../src/shared/usage.ts";
+import { Attempts } from "./attempts.ts";
 import { languages, page, signIn, style, type Language } from "./page.ts";
 import { reportOf } from "./report.ts";
-import { opens, type Settings } from "./settings.ts";
+import type { Settings } from "./settings.ts";
 import { Unavailable, type Store, type Trouble } from "./store.ts";
 
-/** `idle`: a tunnel keeps a connection for 90 seconds. If the server closed it earlier, a message could run into the closing. */
-export const caps = { perSecond: 10, burst: 100, receiving: 100, connections: 200, headers: 8_192, seconds: 10, idle: 95, session: 12 * 3_600_000, unannounced: 20 } as const;
+/**
+ * Of 100 connections messages hold at most 90 and other requests that don't come to their end 5, so the maintainer always finds a free one.
+ * `idle`: a tunnel keeps a connection for 90 seconds. If the server closed it earlier, a message could run into the closing.
+ */
+export const caps = { perSecond: 10, burst: 100, receiving: 90, unfinished: 5, connections: 100, headers: 8_192, seconds: 10, idle: 95, session: 12 * 3_600_000, unannounced: 20 } as const;
 
 /** Since the server started: counts, reasons of our own and names of releases. Only `unannounced` holds what somebody sent, numbers in the form of a version. */
 export interface Counts {
@@ -64,16 +68,30 @@ async function bodyOf(request: IncomingMessage, most: number): Promise<string | 
 export function serve({ store, phrase, log, now = Date.now, seconds = caps.seconds }: Options): Server {
   const counts: Counts = { taken: 0, repeated: 0, tooMany: 0, refused: new Map(), unavailable: new Map(), unannounced: new Map() };
   const bucket = new Bucket(now), sessions = new Map<string, { until: number; hash: string }>();
-  let receiving = 0, disk: Trouble | "ready" | undefined, attempts: Promise<unknown> = Promise.resolve();
+  const receiving = new Set<IncomingMessage>(), unfinished = new Set<IncomingMessage>(), attempts = new Attempts();
+  let disk: Trouble | "ready" | undefined, failed = false;
 
-  function say(request: IncomingMessage, response: ServerResponse, status: number, body = "", headers: Record<string, string | number> = {}): void {
+  function say(request: IncomingMessage, response: ServerResponse, status: number, body = "", headers: Record<string, string | number> = {}, patience = 1_000): void {
     if (response.headersSent || response.destroyed) return;
     const all = { "cache-control": "no-store", "x-content-type-options": "nosniff", ...status === 204 ? {} : { "content-length": Buffer.byteLength(body) }, ...headers };
-    if (request.complete || Number(request.headers["content-length"]) <= limits.bytes) { response.writeHead(status, all).end(body); return; }
-    // The rest of the body is not read. Closing at once would reset the connection, and the sender would lose the answer with it.
-    response.writeHead(status, { ...all, connection: "close" });
-    if (body) response.write(body); else response.flushHeaders();
-    setTimeout(() => request.socket.destroy(), 1_000).unref();
+    const short = request.complete || Number(request.headers["content-length"]) <= limits.bytes;
+    if (short) response.writeHead(status, all).end(body);
+    else {
+      response.writeHead(status, { ...all, connection: "close" });
+      if (body) response.write(body); else response.flushHeaders();
+    }
+    // Closing at once would reset the connection, and the sender would lose the answer with it.
+    if (!request.complete) setTimeout(() => { if (!short || !request.complete) request.socket.destroy(); }, patience).unref();
+  }
+  /** Who opens a request and doesn't finish it makes room for who comes next. */
+  function admit(request: IncomingMessage): void {
+    unfinished.add(request);
+    for (const one of unfinished) if (one.complete || one.socket.destroyed) unfinished.delete(one);
+    for (const one of unfinished) {
+      if (unfinished.size <= caps.unfinished) break;
+      unfinished.delete(one);
+      one.socket.destroy();
+    }
   }
   function seen(next: Trouble | "ready"): void {
     if (next !== disk) log("disk " + next);
@@ -87,16 +105,17 @@ export function serve({ store, phrase, log, now = Date.now, seconds = caps.secon
   }
 
   async function receive(request: IncomingMessage, response: ServerResponse): Promise<void> {
-    const answer = (status: number, body?: object): void =>
-      say(request, response, status, body && JSON.stringify(body), { "access-control-allow-origin": "*", ...body && { "content-type": "application/json" } });
+    const answer = (status: number, body?: object, patience?: number): void =>
+      say(request, response, status, body && JSON.stringify(body), { "access-control-allow-origin": "*", ...body && { "content-type": "application/json" } }, patience);
     const refuse = (status: number, why: Why, at: string, version = ""): void => {
       const reasons = counts.refused.get(version) ?? new Map<Why, number>();
       counts.refused.set(version, reasons.set(why, (reasons.get(why) ?? 0) + 1));
       answer(status, { why, at });
     };
-    if (receiving >= caps.receiving || !bucket.take()) { counts.tooMany++; answer(429); return; }
-    receiving++;
+    if (receiving.size >= caps.receiving) { counts.tooMany++; answer(429, undefined, 50); return; }
+    receiving.add(request);
     try {
+      if (!bucket.take()) { counts.tooMany++; answer(429); return; }
       const body = await bodyOf(request, limits.bytes);
       if (body === undefined) { refuse(413, "size", ""); return; }
       const taken = await store.take(body);
@@ -115,7 +134,10 @@ export function serve({ store, phrase, log, now = Date.now, seconds = caps.secon
       const why = error instanceof Unavailable ? error.why : "broken";
       counts.unavailable.set(why, (counts.unavailable.get(why) ?? 0) + 1);
       answer(503);
-    } finally { receiving--; }
+    } finally {
+      if (request.complete || request.socket.destroyed) receiving.delete(request);
+      else request.socket.once("close", () => receiving.delete(request));
+    }
   }
 
   async function signedIn(request: IncomingMessage): Promise<string | undefined> {
@@ -125,17 +147,8 @@ export function serve({ store, phrase, log, now = Date.now, seconds = caps.secon
   }
   const cookie = (key: string, seconds: number): Record<string, string> => ({ "set-cookie": "__Host-pulse=" + key + "; Path=/; Max-Age=" + seconds + "; HttpOnly; Secure; SameSite=Strict" });
 
-  /** One attempt at a time, and a wrong one keeps the next waiting a little, so guessing costs neither the processor nor the right phrase much. */
-  function attempt(given: string): Promise<string | undefined> {
-    const run = attempts.then(async () => {
-      const wanted = await phrase();
-      if (!wanted || !await opens(given, wanted)) { await pause(200); return undefined; }
-      const key = randomBytes(32).toString("hex");
-      sessions.set(key, { until: now() + caps.session, hash: wanted.hash });
-      return key;
-    });
-    attempts = run.catch(() => undefined);
-    return run;
+  async function renew(): Promise<void> {
+    try { await store.refresh(); failed = false; } catch (error) { failed = true; report(error); }
   }
 
   async function visit(request: IncomingMessage, response: ServerResponse, url: URL): Promise<void> {
@@ -154,8 +167,14 @@ export function serve({ store, phrase, log, now = Date.now, seconds = caps.secon
         back(cookie("", 0));
         return;
       }
-      const key = await attempt(new URLSearchParams(body).get("phrase") ?? "");
-      if (key) back(cookie(key, caps.session / 1000)); else html(403, signIn(language, await phrase() ? "wrong" : "unset"));
+      if (body === undefined) { html(413, signIn(language, "wrong")); return; }
+      const wanted = await phrase();
+      if (!wanted) { html(403, signIn(language, "unset")); return; }
+      const came = await attempts.judge(new URLSearchParams(body).get("phrase") ?? "", wanted, () => !request.socket.writable);
+      if (came !== "right") { html(came === "busy" ? 429 : 403, signIn(language, came)); return; }
+      const key = randomBytes(32).toString("hex");
+      sessions.set(key, { until: now() + caps.session, hash: wanted.hash });
+      back(cookie(key, caps.session / 1000));
       return;
     }
     if (!await signedIn(request)) { html(url.pathname === "/" ? 200 : 403, signIn(language)); return; }
@@ -165,11 +184,10 @@ export function serve({ store, phrase, log, now = Date.now, seconds = caps.secon
       say(request, response, 200, JSON.stringify(days), { "content-type": "application/json", "content-disposition": "attachment; filename=\"orbit-usage.json\"" });
       return;
     }
-    let trouble: Trouble | undefined;
-    try { await store.refresh(); } catch (error) { trouble = await store.trouble() ?? "broken"; report(error); }
+    const making = await Promise.race([renew().then(() => false), pause(250, true, { ref: false })]), trouble = await store.trouble() ?? (failed ? "broken" : undefined);
     if (trouble === "missing") { html(503, page(language, { trouble, counts })); return; }
     const wanted = url.searchParams.get("month"), asked = isDay(wanted + "-01") ? wanted! : store.today.slice(0, 7);
-    html(200, page(language, { report: await reportOf(asked, store.sums(), await store.builds()), today: store.today, trouble: trouble ?? await store.trouble(), counts, broken: store.broken }));
+    html(200, page(language, { report: await reportOf(asked, store.sums(), await store.builds()), today: store.today, from: await store.sumsFrom(), making, trouble, counts, broken: store.broken }));
   }
 
   /** Never an error's message: it can quote what was sent. */
@@ -182,8 +200,9 @@ export function serve({ store, phrase, log, now = Date.now, seconds = caps.secon
   const pages = new Set(["GET /", "GET /export", "POST /sign-in", "POST /sign-out"]);
   async function handle(request: IncomingMessage, response: ServerResponse): Promise<void> {
     const url = URL.parse(request.url ?? "", "http://pulse"), asked = request.method + " " + url?.pathname;
-    if (asked === "POST " + route) await receive(request, response);
-    else if (asked === "GET /health") say(request, response, await store.trouble() ? 503 : 204);
+    if (asked === "POST " + route) { await receive(request, response); return; }
+    admit(request);
+    if (asked === "GET /health") say(request, response, await store.trouble() ? 503 : 204);
     else if (url && pages.has(asked)) await visit(request, response, url);
     else say(request, response, 404);
   }
@@ -205,7 +224,7 @@ export function serve({ store, phrase, log, now = Date.now, seconds = caps.secon
       wait();
       const refused = [...counts.refused].map(([version, reasons]) => (version || "unknown") + " " + [...reasons].map(([why, n]) => why + " " + n).join(" "));
       log([store.today, "taken", counts.taken, "repeated", counts.repeated, "too many", counts.tooMany, "refused", refused.join(", ") || 0, "unavailable", [...counts.unavailable.values()].reduce((sum, n) => sum + n, 0)].join(" "));
-      store.refresh().catch(report);
+      void renew();
     }, day - (now() - hour) % day);
   };
   server.once("listening", wait);

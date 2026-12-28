@@ -8,7 +8,7 @@ import { Adder, most } from "../../../server/telemetry/sums.ts";
 import { addDays, daysBetween } from "../../../src/shared/day.ts";
 import { errorKey, firstOf, floors, framesOf, limits, mondayOf, placeKey, type Build, type Fault, type Message, type Use } from "../../../src/shared/usage.ts";
 import { good } from "../../shared/usage/examples.ts";
-import { all, at, newId, newStore, tags } from "./kit.ts";
+import { all, at, newId, newStore } from "./kit.ts";
 
 const full = good["a day with use and an error"]!;
 const from = "2026-12-01", length = 60, operations = ["comment.create", "search.find", "task.create", "task.update"], modules = ["comment", "search", "task"], reasons = ["failed"];
@@ -34,7 +34,7 @@ class Truth {
   keys(start: string): string[] { return [...this.#sets.keys()].filter(key => key.startsWith(start)).map(key => key.slice(start.length)).sort(); }
 }
 
-test("60 days of 14 devices, with updates, holidays, late and repeated messages, give exactly their number by day, week, month, operation and error", { tags }, async t => {
+test("60 days of 14 devices, with updates, holidays, late and repeated messages, give exactly their number by day, week, month, operation and error", { tags: ["telemetry.send"] }, async t => {
   let today = from, givenUp = 0;
   const chance = random(24), { store } = await newStore(t, { now: () => at(today) }), truth = new Truth(), messages = new Map<string, number>(), pick = (n: number): number => Math.floor(chance() * n);
   for (const { version } of releases) await store.addBuild(JSON.stringify({ version, operations, modules, reasons } satisfies Build), mapOf(0));
@@ -113,13 +113,13 @@ const summed = (messages: readonly Message[]): ReturnType<Adder["sums"]>["versio
 };
 const [create, find] = [full.uses[1]!, full.uses[0]!], fault = full.errors[0]!;
 
-test("a device counts once for an operation that person and agent used, and once for a place that two stacks lead to", { tags }, () => {
+test("a device counts once for an operation that person and agent used, and once for a place that two stacks lead to", { tags: ["telemetry.send"] }, () => {
   const sums = summed([{ ...full, uses: [{ ...create, who: "agent" }, create], errors: [{ ...fault, at: ["1:1", "2:1"] }, { ...fault, at: ["1:9", "2:9"], fresh: false }] }]);
   deepStrictEqual(sums.fresh, { "task.create": 1 });
   deepStrictEqual(Object.values(sums.errors), [{ in: fault.in, kind: fault.kind, source: ["line 1", "line 2"], messages: 1, fresh: 1 }]);
 });
 
-test("a message weighs as much as one device, whatever numbers it names", { tags }, () => {
+test("a message weighs as much as one device, whatever numbers it names", { tags: ["telemetry.send"] }, () => {
   const ordinary = { ...full, uses: [{ ...find, ms: [1, 0, 0, 0] as const }] }, forged = { ...full, uses: [{ ...find, ms: [5, 5, 5, 5] as const }], errors: [{ ...fault, times: 5 as const }] };
   const [one, other] = [summed([ordinary]), summed([forged])];
   strictEqual(one.uses["search.find agent"]!.messages, other.uses["search.find agent"]!.messages);
@@ -127,7 +127,7 @@ test("a message weighs as much as one device, whatever numbers it names", { tags
   deepStrictEqual(Object.values(one.errors), Object.values(other.errors));
 });
 
-test("a flood of invented places and versions of Obsidian stays small, and what is met most stays visible", { tags }, () => {
+test("a flood of invented places and versions of Obsidian stays small, and what is met most stays visible", { tags: ["telemetry.send"] }, () => {
   const flood = Array.from({ length: 1100 }, (_, i): Message => ({ ...full, app: "9." + i % 1000, errors: Array.from({ length: 20 }, (_, k) => ({ ...fault, at: [i * 20 + k + 1 + ":1"] })) }));
   const sums = summed([...Array(3).fill(full), ...flood]);
   deepStrictEqual([Object.keys(sums.errors).length, Object.keys(sums.app).length], [most.errors, most.apps + 1]);
@@ -137,7 +137,7 @@ test("a flood of invented places and versions of Obsidian stays small, and what 
   strictEqual(Object.values(sums.errors).reduce((sum, { messages }) => sum + messages, sums.rest), 3 + 1100 * 20);
 });
 
-test("a day with more than three times the ordinary number of messages is marked, a slow growth is not", { tags }, async () => {
+test("a day with more than three times the ordinary number of messages is marked, a slow growth is not", { tags: ["telemetry.send"] }, async () => {
   const sizes = [10, 11, 12, 10, 9, 14, 10, 20, 31, 28, 12, 95];
   async function* days(): AsyncGenerator<ReturnType<Adder["sums"]>> {
     for (const [i, size] of sizes.entries()) { const one = adder(); for (let n = 0; n < size; n++) one.add(full); yield one.sums(addDays("2027-01-01", i), false); }
@@ -145,7 +145,7 @@ test("a day with more than three times the ordinary number of messages is marked
   deepStrictEqual((await reportOf("2027-01", days(), new Map())).days.filter(({ odd }) => odd).map(({ day }) => day), ["2027-01-12"]);
 });
 
-test("an error in the minified bundle is found as file and line of source, as Obsidian loads it, and stays the same place when code above it moves", { tags }, async t => {
+test("an error in the minified bundle is found as file and line of source, as Obsidian loads it, and stays the same place when code above it moves", { tags: ["telemetry.send"] }, async t => {
   const { store } = await newStore(t, { now: () => at("2027-01-02") }), found: string[][] = [];
   for (const [i, above] of ["", "// a new line\n".repeat(3)].entries()) {
     const version = "0.1.0-dev.3" + i;

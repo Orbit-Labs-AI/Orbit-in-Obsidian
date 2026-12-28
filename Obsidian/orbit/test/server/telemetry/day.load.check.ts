@@ -6,12 +6,12 @@ import { serve } from "../../../server/telemetry/server.ts";
 import { check, type Message } from "../../../src/shared/usage.ts";
 import { largest, today } from "../../shared/usage/examples.ts";
 import { ask, portOf, quiet, send, text } from "./http.ts";
-import { all, at, map, newId, newStore, tags } from "./kit.ts";
+import { all, at, map, newId, newStore } from "./kit.ts";
 
 /** A quarter of the worst day, and all numbers of sixteen full days. */
 const big = 5_000, small = 20_000, days = 16;
 
-test("days as full as the limits allow are read and added up while other messages are still taken", { tags, timeout: 100_000 }, async t => {
+test("days as full as the limits allow are read and added up while other messages are still taken", { tags: ["telemetry.send"], timeout: 100_000 }, async t => {
   const { store, place } = await newStore(t, { now: () => at(today) }), { body, build } = largest(), example = JSON.parse(body) as Message;
   ok(check(body, () => build, today).ok);
   await store.addBuild(JSON.stringify(build), map);

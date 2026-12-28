@@ -10,11 +10,11 @@ import { opens } from "../../../server/telemetry/settings.ts";
 import { Refusal } from "../../../server/telemetry/store.ts";
 import { today } from "../../shared/usage/examples.ts";
 import { freePort, full, kill, send, start, text, words } from "./http.ts";
-import { at, map, newStore, pin, scratch, tags } from "./kit.ts";
+import { at, map, newStore, pin, scratch } from "./kit.ts";
 
 const program = fileURLToPath(new URL("./child.ts", import.meta.url));
 
-test("whatever was answered with 204 is there after kill -9, once, also when it is sent again", { tags, timeout: 60_000 }, async t => {
+test("whatever was answered with 204 is there after kill -9, once, also when it is sent again", { tags: ["telemetry.send"], timeout: 60_000 }, async t => {
   const { place } = await newStore(t), port = await freePort(), settings = join(await scratch(t), "settings.json"), day = new Date().toISOString().slice(0, 10);
   await writeFile(settings, JSON.stringify({ ...place, port }));
   const all = Array.from({ length: 60 }, () => text({ day })), taken = new Set<string>(), after: number[] = [];
@@ -35,7 +35,7 @@ test("whatever was answered with 204 is there after kill -9, once, also when it 
   ok(after.some(count => count > 0 && count < all.length), "No kill came between two answers: " + after);
 });
 
-test("a pass phrase is typed once and kept only as a hash that nobody else can read", { tags }, async t => {
+test("a pass phrase is typed once and kept only as a hash that nobody else can read", { tags: ["telemetry.send"] }, async t => {
   const file = join(await scratch(t), "settings.json"), type = async (phrase: string): Promise<{ code: number | null; said: string }> => {
     const child = spawn(process.execPath, [program, "password", "--settings", file], { stdio: ["pipe", "pipe", "pipe"] });
     let said = "";
@@ -54,7 +54,7 @@ test("a pass phrase is typed once and kept only as a hash that nobody else can r
   deepStrictEqual([await opens(words, kept.phrase), await opens(words + " x", kept.phrase)], [true, false]);
 });
 
-test("the command line makes, feeds, ends, exports and deletes, and never beside a running server", { tags }, async t => {
+test("the command line makes, feeds, ends, exports and deletes, and never beside a running server", { tags: ["telemetry.send"] }, async t => {
   const folder = await scratch(t), settings = join(folder, "own", "settings.json"), port = String(await freePort()), json = join(folder, "0.1.0-dev.24.json"), said: string[] = [];
   const pulse = async (...args: string[]): ReturnType<typeof run> => { said.length = 0; return await run([...args, "--settings", settings], line => said.push(line), { pin, now: () => at(today) }); };
   await rejects(pulse("serve"), Refusal);

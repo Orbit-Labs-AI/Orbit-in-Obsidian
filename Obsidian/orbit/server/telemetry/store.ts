@@ -60,7 +60,8 @@ export class Store {
   #builds: { readonly mark: string; readonly all: ReadonlyMap<string, Build> } | undefined;
   #known: { readonly root: string; readonly days: Map<string, Set<string>> } | undefined;
   #taken = { day: "", count: 0 };
-  #made = new Map<string, string>();
+  #made = new Map<string, { readonly size: number; readonly closed: boolean; readonly empty: boolean }>();
+  #from: number | undefined;
   #refreshing: Promise<void> | undefined;
   /** Lines that no sum contains, by day: a crash cut them off before they were answered. */
   readonly broken = new Map<string, number>();
@@ -162,16 +163,20 @@ export class Store {
     });
   }
 
-  async #sum(root: string, places: Places, day: string): Promise<{ sums: Sums; mark: string }> {
+  async #sum(root: string, places: Places, day: string): Promise<{ sums: Sums; size: number }> {
     const file = root + "/raw/" + day + ".jsonl";
     const { size, closed } = await this.#inTurn(async () => ({ size: (await stat(file)).size, closed: this.#closed(day) }));
-    const mark = size + " " + closed, adder = new Adder(places.of);
+    const adder = new Adder(places.of), broken = (): void => { this.broken.set(day, (this.broken.get(day) ?? 0) + 1); };
     this.broken.delete(day);
-    for await (const message of messagesIn(file, size, () => this.broken.set(day, (this.broken.get(day) ?? 0) + 1))) {
-      if (message.errors.length) await places.open(message.version);
+    for await (const message of messagesIn(file, size, broken)) {
+      // Tried alone first, so that a line the disk damaged leaves nothing half added.
+      try {
+        if (message.errors.length) await places.open(message.version);
+        new Adder(places.of).add(message);
+      } catch { broken(); continue; }
       adder.add(message);
     }
-    return { sums: adder.sums(day, closed), mark };
+    return { sums: adder.sums(day, closed), size };
   }
 
   /** Makes the sums of the days that changed. A day that is closed loses its messages, once its last sums were read back. */
@@ -179,19 +184,30 @@ export class Store {
     return this.#refreshing ??= this.#refresh().finally(() => { this.#refreshing = undefined; });
   }
   async #refresh(): Promise<void> {
-    const root = await this.#root(), places = new Places(root + "/builds");
+    const began = this.#now(), root = await this.#root(), places = new Places(root + "/builds");
     for (const day of await daysIn(root + "/raw", ".jsonl")) {
       const file = root + "/raw/" + day + ".jsonl";
-      if (this.#made.get(day) !== (await stat(file)).size + " " + this.#closed(day)) {
-        const { sums, mark } = await this.#sum(root, places, day);
-        await replace(sumsFile(root, day), [JSON.stringify(sums)]);
-        this.#made.set(day, mark);
+      let made = this.#made.get(day);
+      if (made?.size !== (await stat(file)).size || made.closed !== this.#closed(day)) {
+        const { sums, size } = await this.#sum(root, places, day);
+        made = { size, closed: sums.closed, empty: isEmpty(sums) };
+        if (made.empty) await rm(sumsFile(root, day), { force: true });
+        else await replace(sumsFile(root, day), [JSON.stringify(sums)]);
+        this.#made.set(day, made);
       }
-      if (this.#closed(day) && (await readSums(root, day)).closed) {
+      if (made.closed && (made.empty || (await readSums(root, day)).closed)) {
         await rm(file);
         this.#made.delete(day);
       }
     }
+    this.#from = began;
+  }
+
+  /** The start of the last `refresh` that came to its end. After a restart the time of the newest sums on the disk. */
+  async sumsFrom(): Promise<number | undefined> {
+    if (this.#from !== undefined) return this.#from;
+    const root = await this.#root(), files = await Promise.all((await daysIn(root + "/sums", ".json")).map(day => stat(sumsFile(root, day))));
+    return files.length ? Math.max(...files.map(file => file.mtimeMs)) : undefined;
   }
 
   /** What `refresh` made, in the order of the days. */
@@ -204,7 +220,10 @@ export class Store {
   async *look(from: string, to: string): AsyncGenerator<Sums> {
     const root = await this.#root(), places = new Places(root + "/builds"), raw = new Set(await daysIn(root + "/raw", ".jsonl"));
     for (const day of [...new Set([...raw, ...await daysIn(root + "/sums", ".json")])].sort())
-      if (day >= from && day <= to) yield raw.has(day) ? (await this.#sum(root, places, day)).sums : await readSums(root, day);
+      if (day >= from && day <= to) {
+        const sums = raw.has(day) ? (await this.#sum(root, places, day)).sums : await readSums(root, day);
+        if (!isEmpty(sums)) yield sums;
+      }
   }
   async *messages(from: string, to: string): AsyncGenerator<string> {
     const root = await this.#root();
@@ -231,27 +250,31 @@ export class Store {
 
   /** Only while no server runs. Returns the days that changed. */
   async delete(what: { readonly day: string } | { readonly version: string } | "all"): Promise<string[]> {
-    const root = await this.#root(), places = new Places(root + "/builds");
+    const root = await this.#root(), places = new Places(root + "/builds"), version = what !== "all" && "version" in what ? what.version : undefined;
     const raw = await daysIn(root + "/raw", ".jsonl"), summed = await daysIn(root + "/sums", ".json"), changed: string[] = [];
     for (const day of new Set([...raw, ...summed].sort())) {
       const file = root + "/raw/" + day + ".jsonl";
-      if (what === "all" || "day" in what) {
-        if (what !== "all" && what.day !== day) continue;
+      if (what !== "all" && "day" in what && what.day !== day) continue;
+      let left: Sums | undefined;
+      if (version !== undefined) {
+        const before = raw.includes(day) ? (await this.#sum(root, places, day)).sums : await readSums(root, day);
+        if (!Object.hasOwn(before.versions, version)) continue;
+        left = { ...before, versions: Object.fromEntries(Object.entries(before.versions).filter(([name]) => name !== version)) };
+      }
+      if (version !== undefined && left && !isEmpty(left)) {
+        if (raw.includes(day)) await replace(file, without(messagesIn(file, (await stat(file)).size, () => undefined), version));
+        await replace(sumsFile(root, day), [JSON.stringify(left)]);
+      } else {
         await rm(file, { force: true });
         await rm(sumsFile(root, day), { force: true });
-        changed.push(day);
-        continue;
       }
-      const before = raw.includes(day) ? (await this.#sum(root, places, day)).sums : await readSums(root, day), { [what.version]: gone, ...versions } = before.versions;
-      if (!gone) continue;
-      if (raw.includes(day)) await replace(file, without(messagesIn(file, (await stat(file)).size, () => undefined), what.version));
-      await replace(sumsFile(root, day), [JSON.stringify({ ...before, versions })]);
       changed.push(day);
     }
     return changed;
   }
 }
 
+const isEmpty = ({ versions }: Sums): boolean => Object.keys(versions).length === 0;
 const sumsFile = (root: string, day: string): string => root + "/sums/" + day + ".json";
 async function readSums(root: string, day: string): Promise<Sums> {
   const text = await readFile(sumsFile(root, day), "utf8");

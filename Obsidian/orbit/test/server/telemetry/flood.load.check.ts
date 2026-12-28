@@ -7,11 +7,11 @@ import { test } from "node:test";
 import { fileURLToPath } from "node:url";
 import { route } from "../../../src/shared/usage.ts";
 import { ask, freePort, kill, send, start, text } from "./http.ts";
-import { linesOf, newStore, scratch, tags } from "./kit.ts";
+import { linesOf, newStore, scratch } from "./kit.ts";
 
 const program = fileURLToPath(new URL("./child.ts", import.meta.url)), day = new Date().toISOString().slice(0, 10);
 
-test("a flood of 5,000 requests and of bodies that never end costs little, and the next true message is taken", { tags, timeout: 100_000 }, async t => {
+test("a flood of 5,000 requests and of bodies that never end costs little, and the next true message is taken", { tags: ["telemetry.send"], timeout: 100_000 }, async t => {
   const { place } = await newStore(t), port = await freePort(), settings = join(await scratch(t), "settings.json"), said: string[] = [];
   await writeFile(settings, JSON.stringify({ ...place, port }));
   const child = await start(program, settings, part => said.push(part));

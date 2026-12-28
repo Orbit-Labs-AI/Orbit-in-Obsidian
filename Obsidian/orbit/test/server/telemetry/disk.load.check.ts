@@ -13,7 +13,7 @@ import { run } from "../../../server/telemetry/pulse.ts";
 import { builds } from "../../shared/usage/examples.ts";
 import { ask, full, portOf, send, signIn, text, words } from "./http.ts";
 import { lock } from "../../../server/telemetry/settings.ts";
-import { linesOf, map, tags } from "./kit.ts";
+import { linesOf, map } from "./kit.ts";
 
 /** Real APFS images of 40 MB, mounted in a folder of the test. No other volume is touched. Needs macOS. */
 const hdiutil = async (...args: string[]): Promise<string> => (await promisify(execFile)("hdiutil", args)).stdout;
@@ -33,7 +33,7 @@ async function image(folder: string, name: string, mount: string): Promise<Disk>
 const usable = (folder: string): Promise<string[]> => readdir(folder, { recursive: true }).then(names => names.sort());
 const day = new Date().toISOString().slice(0, 10);
 
-test("a disk that is torn out while messages come, exchanged or full never costs a confirmed message or writes beside it", { tags, timeout: 120_000 }, async t => {
+test("a disk that is torn out while messages come, exchanged or full never costs a confirmed message or writes beside it", { tags: ["telemetry.send"], timeout: 120_000 }, async t => {
   const scratched = await mkdtemp(join(tmpdir(), "orbit-pulse-disk-")), mount = scratched + "/Data", folder = mount + "/orbit-pulse", settings = scratched + "/settings.json", said: string[] = [];
   await mkdir(mount);
   const own = await image(scratched, "own", mount), other = await image(scratched, "other", mount);

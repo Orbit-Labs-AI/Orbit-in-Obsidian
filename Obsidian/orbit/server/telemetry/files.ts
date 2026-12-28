@@ -67,6 +67,7 @@ export async function* messagesIn(file: string, size: number, broken: () => void
     if (line === "") continue;
     let message: Message;
     try { message = JSON.parse(line) as Message; } catch { broken(); continue; }
+    if (typeof message?.id !== "string") { broken(); continue; }
     if (seen.has(message.id)) continue;
     seen.add(message.id);
     yield message;

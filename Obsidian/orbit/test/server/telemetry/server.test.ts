@@ -6,9 +6,9 @@ import { caps } from "../../../server/telemetry/server.ts";
 import { answers, route } from "../../../src/shared/usage.ts";
 import { bad, good } from "../../shared/usage/examples.ts";
 import { ask, full, raw, send, signIn, text, world } from "./http.ts";
-import { linesOf, newId, tags } from "./kit.ts";
+import { linesOf, newId } from "./kit.ts";
 
-test("every example gets its answer over HTTP, readable for a phone, and only the good ones lie on the disk", { tags }, async t => {
+test("every example gets its answer over HTTP, readable for a phone, and only the good ones lie on the disk", { tags: ["telemetry.send"] }, async t => {
   const { port, place } = await world(t), sent = Object.values(good).map(one => JSON.stringify({ ...one, id: newId() }));
   for (const body of [...sent, ...sent]) {
     const { status, headers, body: said } = await send(port, body);
@@ -21,7 +21,7 @@ test("every example gets its answer over HTTP, readable for a phone, and only th
   deepStrictEqual((await linesOf(place.folder)).sort(), sent.sort());
 });
 
-test("a body without a length is cut at the limit, and its sender still hears why", { tags }, async t => {
+test("a body without a length is cut at the limit, and its sender still hears why", { tags: ["telemetry.send"] }, async t => {
   const { port, place } = await world(t);
   for (let i = 0; i < 20; i++) {
     const { status, body } = await send(port, i % 2 ? Array(9).fill(" ".repeat(8_192)) : " ".repeat(1_000_000));
@@ -33,7 +33,7 @@ test("a body without a length is cut at the limit, and its sender still hears wh
   deepStrictEqual(await readdir(place.folder + "/raw"), []);
 });
 
-test("a request that never ends is cut after its seconds, also while bytes still trickle in", { tags }, async t => {
+test("a request that never ends is cut after its seconds, also while bytes still trickle in", { tags: ["telemetry.send"] }, async t => {
   const seconds = 1, { port } = await world(t, { seconds }), head = "POST " + route + " HTTP/1.1\r\nhost: x\r\n";
   const cut = await Promise.all([
     raw(port, head + "content-length: 500\r\n\r\n{", { ms: 100, text: " " }), raw(port, head + "transfer-encoding: chunked\r\n\r\n", { ms: 100, text: "1\r\n \r\n" }), raw(port, head + "x-slow: ", { ms: 100, text: "a" }),
@@ -45,7 +45,7 @@ test("a request that never ends is cut after its seconds, also while bytes still
   strictEqual((await send(port, text())).status, 204);
 });
 
-test("what is no request of ours is turned away", { tags }, async t => {
+test("what is no request of ours is turned away", { tags: ["telemetry.send"] }, async t => {
   const { port } = await world(t);
   for (const [method, path] of [["GET", route], ["PUT", route], ["OPTIONS", route], ["POST", "/"], ["GET", "/../builds"], ["GET", "/raw/2027-01-01.jsonl"], ["GET", "//"], ["GET", "http://[/"], ["POST", "/health"]] as const)
     strictEqual((await ask(port, method, path)).status, 404, method + " " + path);
@@ -54,7 +54,7 @@ test("what is no request of ours is turned away", { tags }, async t => {
   strictEqual((await ask(port, "GET", "/health")).status, 204);
 });
 
-test("after a hundred at once ten a second are heard, and neither page nor health wait for them", { tags }, async t => {
+test("after a hundred at once ten a second are heard, and neither page nor health wait for them", { tags: ["telemetry.send"] }, async t => {
   const { port, set } = await world(t), statuses = async (n: number): Promise<number[]> => {
     const all: number[] = [];
     while (all.length < n) all.push(...(await Promise.all(Array.from({ length: 10 }, () => send(port, "{")))).map(({ status }) => status));
@@ -68,7 +68,7 @@ test("after a hundred at once ten a second are heard, and neither page nor healt
   strictEqual(count(await statuses(20), 400), 10);
 });
 
-test("without the disk the answer is later, the page says so, and it goes on by itself", { tags }, async t => {
+test("without the disk the answer is later, the page says so, and it goes on by itself", { tags: ["telemetry.send"] }, async t => {
   const { port, place, log } = await world(t), away = place.folder + "-away", { cookie } = await signIn(port);
   strictEqual((await send(port, text())).status, 204);
   await rename(place.folder, away);
@@ -85,7 +85,7 @@ test("without the disk the answer is later, the page says so, and it goes on by 
   deepStrictEqual(log, ["disk ready", "disk missing", "disk ready"]);
 });
 
-test("neither address nor browser header is found in a file, a log or on the page", { tags }, async t => {
+test("neither address nor browser header is found in a file, a log or on the page", { tags: ["telemetry.send"] }, async t => {
   const { port, place, log, store } = await world(t), mark = "Marked-7781", address = "203.0.113.77";
   const headers = { "user-agent": mark, referer: "https://" + mark + ".example/", cookie: "a=" + mark, "accept-language": mark, origin: "https://" + mark + ".example", "x-forwarded-for": address, "cf-connecting-ip": address, "cf-ray": mark, from: mark };
   const bodies = [text(), "{\"" + mark, JSON.stringify({ ...full, version: mark }), JSON.stringify({ ...full, vault: mark }), JSON.stringify({ ...full, uses: [{ ...full.uses[0], op: mark }] })];

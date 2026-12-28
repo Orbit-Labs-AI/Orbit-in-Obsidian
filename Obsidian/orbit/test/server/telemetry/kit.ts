@@ -5,7 +5,6 @@ import type { TestContext } from "node:test";
 import { Store, type Place, type Surroundings } from "../../../server/telemetry/store.ts";
 import { builds } from "../../shared/usage/examples.ts";
 
-export const tags = ["telemetry.send"];
 /** The folder itself, wherever it lies. Only the check with a disk image has a disk to look for. */
 export const pin = async (folder: string): Promise<string> => folder;
 export const map = JSON.stringify({ version: 3, sources: ["../src/task.ts"], sourcesContent: ["throw new Error(title);"], names: [], mappings: ";AAAA" });

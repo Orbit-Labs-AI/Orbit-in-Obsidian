@@ -1,4 +1,4 @@
-import { randomBytes, scrypt, timingSafeEqual, type BinaryLike } from "node:crypto";
+import { createHmac, randomBytes, scrypt, timingSafeEqual, type BinaryLike } from "node:crypto";
 import { mkdir, readFile } from "node:fs/promises";
 import { homedir } from "node:os";
 import { dirname, join } from "node:path";
@@ -8,8 +8,8 @@ import { Refusal, type Place } from "./store.ts";
 /** On the inner disk, beside nothing that a message brought. */
 export interface Settings extends Place {
   readonly port: number;
-  /** Only the hash is kept. */
-  readonly phrase?: { readonly salt: string; readonly hash: string };
+  /** Only the hash is kept, and a mark of 12 bits that one wrong phrase in 4,096 has too. */
+  readonly phrase?: { readonly salt: string; readonly hash: string; readonly mark: string };
 }
 export const usual = join(homedir(), ".config", "orbit-pulse", "settings.json");
 
@@ -33,8 +33,12 @@ const plain = (phrase: string): string => phrase.normalize("NFKC").trim().split(
 export async function lock(phrase: string): Promise<NonNullable<Settings["phrase"]>> {
   if (plain(phrase).split(" ").length < 6) throw new Refusal("The pass phrase needs at least six words.");
   const salt = randomBytes(16).toString("hex");
-  return { salt, hash: (await hashOf(plain(phrase), salt)).toString("hex") };
+  return { salt, hash: (await hashOf(plain(phrase), salt)).toString("hex"), mark: markOf(traceOf(phrase, salt)) };
 }
 export async function opens(phrase: string, { salt, hash }: NonNullable<Settings["phrase"]>): Promise<boolean> {
   return timingSafeEqual(await hashOf(plain(phrase), salt), Buffer.from(hash, "hex"));
 }
+
+/** Made in microseconds, while the hash is slow on purpose. */
+export const traceOf = (phrase: string, salt: string): string => createHmac("sha256", salt).update(plain(phrase)).digest("hex");
+export const markOf = (trace: string): string => trace.slice(0, 3);

@@ -62,7 +62,7 @@ export const bad: Readonly<Record<string, Bad>> = {
   "a version that is no longer counted": { why: "ended", at: "version", body: { ...full, version: "0.1.0-dev.23" } },
   "a day that does not exist": { why: "form", at: "day", body: { ...full, day: "2026-02-30" } },
   "a moment instead of a day": { why: "form", at: "day", body: { ...full, day: "2027-01-01T09:14:00Z" } },
-  "tomorrow": { why: "day", at: "day", body: { ...full, day: "2027-01-03" } },
+  "tomorrow": { why: "future", at: "day", body: { ...full, day: "2027-01-03" } },
   "a day that is closed": { why: "day", at: "day", body: { ...full, day: "2026-12-17" } },
   "the exact Obsidian": { why: "form", at: "app", body: { ...full, app: "1.16.2" } },
   "an Obsidian that never was": { why: "form", at: "app", body: { ...full, app: "00.000" } },
