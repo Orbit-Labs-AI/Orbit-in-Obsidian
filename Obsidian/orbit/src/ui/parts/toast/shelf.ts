@@ -27,8 +27,10 @@ export type Note = {
 
 /** Where messages stand: a corner of the window, or the last line of a view. */
 export type Stand = {
-  /** So many stand there at once; the older ones wait behind them, and their time waits too. */
-  readonly most: Live<number>;
+  /** So many stand there at once at most. */
+  readonly cap: Live<number>;
+  /** So many have room there now; the older ones wait behind them, and their time waits too. */
+  readonly most: State<number>;
   /** Shows the place; its life counts the time of the messages. */
   open(): Life | null;
   /** Nothing is left to show. */

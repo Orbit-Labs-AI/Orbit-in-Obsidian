@@ -1,5 +1,6 @@
-import type { Json, Name, Setting, SettingExplain, When, Workspace } from "../../contracts/config.ts";
+import type { Json, Name, Setting, SettingExplain, Topic, When, Workspace } from "../../contracts/config.ts";
 import { asWritten, type Language, type Words } from "../../ui/index.ts";
+import { speaksOf } from "./speaks.ts";
 
 export type SettingKind = "flag" | "one" | "whole" | "text" | "list";
 
@@ -323,4 +324,13 @@ export function aliasesOf(setting: Setting): readonly string[] {
     if (tail) out.add(tail);
   }
   return [...out];
+}
+
+/** One line from the topics of what stands there, in their order. */
+export function lineOf(topics: readonly Topic[], here: readonly string[]): Name {
+  const said = topics.filter(topic => !topic.of || here.some(id => speaksOf(topic, id)));
+  if (!said.length) return { zh: "", en: "" };
+  const joined = (words: readonly string[], comma: string, and: string) => words.length > 1 ? words.slice(0, -1).join(comma) + and + words.at(-1) : words[0]!;
+  const en = joined(said.map(one => one.en), ", ", " and ");
+  return { zh: joined(said.map(one => one.zh), "、", "和") + "。", en: en[0]!.toUpperCase() + en.slice(1) + "." };
 }
