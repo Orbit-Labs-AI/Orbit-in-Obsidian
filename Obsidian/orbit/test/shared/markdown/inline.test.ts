@@ -90,3 +90,65 @@ test("plain text visits container children once, without list, quote, heading or
   const tree = parse("> [!info] **News**\n> - [ ] see [[Plan|plan]] ^one\n> - [x] done")
   assert.equal(tree.plainText(tree.roots[0]!), "News\nsee plan\ndone")
 })
+
+test("inline code tags and HTML tag attributes are protected spans while body text between non-code tags stays live", () => {
+  const raw =
+    '<code>[@Bob](orbit://a) [[No1]] #no1</code> <CODE class="x">[@Bob2](orbit://b)</CODE> ' +
+    '<code title="</code>">[@Bob3](orbit://c)</code> ' +
+    '<span title="[@Bob4](orbit://d) [[No2]] #no2">[@Live1](orbit://e)</span> ' +
+    "<span title='[@Bob5](orbit://f)' data-x=[@Bob6](orbit://g)>[[Live2]] #live</span>"
+  const tree = parse(raw)
+  const block = tree.roots[0]!
+  const parts = tree.inline(block)
+  assert.deepEqual(
+    parts.filter((p) => p.kind === "code").map((p) => raw.slice(p.from, p.to)),
+    [
+      "<code>[@Bob](orbit://a) [[No1]] #no1</code>",
+      '<CODE class="x">[@Bob2](orbit://b)</CODE>',
+      '<code title="</code>">[@Bob3](orbit://c)</code>',
+    ],
+  )
+  assert.deepEqual(
+    parts.filter((p) => p.kind === "link").map((p) => p.label),
+    ["@Live1"],
+  )
+  assert.deepEqual(
+    parts.filter((p) => p.kind === "wikilink").map((p) => p.target),
+    ["Live2"],
+  )
+  assert.deepEqual(
+    parts.filter((p) => p.kind === "tag").map((p) => p.name),
+    ["live"],
+  )
+  const masked = (needle: string) => {
+    const at = raw.indexOf(needle)
+    assert.ok(at >= 0, needle)
+    return tree.literals(block).some((s) => s.from <= at && at + needle.length <= s.to)
+  }
+  for (const hidden of ["@Bob", "@Bob2", "@Bob3", "@Bob4", "@Bob5", "@Bob6", "[[No1]]", "[[No2]]"]) {
+    assert.equal(masked(hidden), true, hidden)
+  }
+  assert.equal(masked("@Live1"), false)
+  assert.equal(masked("[[Live2]]"), false)
+  const plainTree = parse("say <code>a + b</code> now")
+  assert.equal(plainTree.plainText(plainTree.roots[0]!), "say a + b now")
+})
+
+test("escaped or backticked HTML tags and comparison operators do not swallow later links", () => {
+  const cases = [
+    "\\<code>[[A]]</code> and [[B]]",
+    "`<code>` [[A]] and `<span title=\"` [[B]]",
+    "a < b && c > d [[A]] and 1<2 [[B]]",
+    "<code>unclosed [[A]]",
+    "x <!-- <code> --> [[A]] and <code><!--</code> [[B]]",
+  ]
+  const linksOf = (s: string) => {
+    const t = parse(s)
+    return t.inline(t.roots[0]!).filter((p) => p.kind === "wikilink").map((p) => p.target)
+  }
+  assert.deepEqual(linksOf(cases[0]!), ["A", "B"])
+  assert.deepEqual(linksOf(cases[1]!), ["A", "B"])
+  assert.deepEqual(linksOf(cases[2]!), ["A", "B"])
+  assert.deepEqual(linksOf(cases[3]!), ["A"])
+  assert.deepEqual(linksOf(cases[4]!), ["A", "B"])
+})

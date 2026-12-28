@@ -74,6 +74,7 @@ export interface Draft {
 export interface Sending {
   readonly key: string;
   readonly picks: readonly Picked[];
+  readonly lapsed: readonly Picked[];
   readonly base: Base | undefined;
   readonly action: string;
   readonly question: SendingQuestion;

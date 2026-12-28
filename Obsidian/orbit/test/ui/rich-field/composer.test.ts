@@ -12,7 +12,7 @@ const { Component } = await import("obsidian");
 const { OrbitComposer } = await import("../../../src/ui/rich-field/composer.ts");
 const { oneLine, unlocked } = await import("../../../src/ui/rich-field/core.ts");
 const { Writings } = await import("../../../src/ui/rich-field/drafts.ts");
-const { addPicks, picked, picksOf, repicked } = await import("../../../src/ui/rich-field/picks.ts");
+const { addPicks, dropPicks, lapsedOf, picked, picksOf, repicked, retiredPicks } = await import("../../../src/ui/rich-field/picks.ts");
 const { FIELD_WORDS, say } = await import("../../../src/ui/rich-field/words.ts");
 
 import type { OrbitField } from "../../../src/ui/rich-field/field.ts";
@@ -359,8 +359,9 @@ class HeadlessComposer extends OrbitComposer {
     );
     field.load();
     const { writing } = this;
-    if (writing.mine && writing.picks.length) {
-      field.view.dispatch({ effects: addPicks.of(writing.picks), userEvent: "set" });
+    const tracked = writing.lapsed.length ? [...writing.picks, ...writing.lapsed] : writing.picks;
+    if (writing.mine && tracked.length) {
+      field.view.dispatch({ effects: addPicks.of(tracked), userEvent: "set" });
     }
     writing.views.add(field.view);
     return field as unknown as OrbitField;
@@ -370,9 +371,10 @@ class HeadlessComposer extends OrbitComposer {
     const { writing } = this;
     const { changes, transactions, view } = update;
     if (transactions.some(tr => tr.isUserEvent("set"))) return;
-    const effects = transactions.flatMap(tr =>
-      tr.effects.filter(effect => effect.is(addPicks)),
-    );
+    const effects = transactions.flatMap(tr => [
+      ...tr.effects.filter(effect => effect.is(addPicks) || effect.is(dropPicks)),
+      ...retiredPicks(tr),
+    ]);
     for (const other of writing.views) {
       if (other !== view) other.dispatch({ changes, effects, userEvent: "set" });
     }
@@ -1108,4 +1110,136 @@ test("BannerHost, ButtonHost, RenderPreview, bilingual zh/en copy, IME-deferred 
   assert.equal(composer.state, "failed");
   assert.ok(composer.barText.includes(say(FIELD_WORDS.changingRightNow, "zh")));
   composer.unload();
+});
+
+test("lapsed picks flow into Sending.lapsed, survive draft reopen, recover when unescaped, and mirror paste retirement across two windows", async () => {
+  const clock = new FakeClock();
+  const store = new MemoryDraftStore();
+  let beforeCalls = 0;
+  const mentionTrigger: Trigger = {
+    id: "mention.name",
+    opens: "@",
+    find: () => [],
+    show: () => {},
+    text: () => undefined,
+    before: async () => {
+      beforeCalls++;
+      return true;
+    },
+  };
+  const makeShared = () => ({
+    triggers: new Set<Trigger>([mentionTrigger]),
+    writings: new Writings(store, clock),
+    clock,
+    merge: standInMergeThree,
+  });
+
+  const link = "[@Bob@AlphainO](orbit://agent/gh-bob/alphaino)";
+  const key = ["chat", "lapsed-1"] as const;
+
+  const first = new HeadlessComposer(
+    makeHost(),
+    new FakeDomElement("div", "en") as unknown as HTMLElement,
+    { label: "Chat", draft: key, send: async () => ({ done: true }) },
+    makeShared(),
+  );
+  first.load();
+  await first.ready;
+  first.headlessField.pick("p1", "mention.name", "agent:gh-bob/alphaino", link);
+  first.headlessField.view.dispatch({ changes: { from: 0, insert: "\\" }, userEvent: "input.type" });
+  assert.equal(picksOf(first.field.view.state).length, 0);
+  assert.equal(lapsedOf(first.field.view.state).length, 1);
+  assert.equal(lapsedOf(first.field.view.state)[0]?.from, 1);
+  assert.equal(lapsedOf(first.field.view.state)[0]?.to, 1 + link.length);
+  await first.settle();
+  first.unload();
+
+  const received: Sending[] = [];
+  let allowDone = false;
+  const reopened = new HeadlessComposer(
+    makeHost(),
+    new FakeDomElement("div", "en") as unknown as HTMLElement,
+    {
+      label: "Chat",
+      draft: key,
+      send: async (_text, sending) => {
+        received.push(sending);
+        return allowDone ? { done: true } : { failed: "lapsed" };
+      },
+    },
+    makeShared(),
+  );
+  reopened.load();
+  await reopened.ready;
+  assert.equal(picksOf(reopened.field.view.state).length, 0);
+  assert.equal(lapsedOf(reopened.field.view.state).length, 1);
+  assert.equal(lapsedOf(reopened.field.view.state)[0]?.from, 1);
+
+  await reopened.send();
+  assert.equal(beforeCalls, 0);
+  assert.equal(received.length, 1);
+  assert.equal(received[0]?.picks.length, 0);
+  assert.equal(received[0]?.lapsed.length, 1);
+  assert.equal(received[0]?.lapsed[0]?.id, "p1");
+  assert.equal(received[0]?.lapsed[0]?.from, 1);
+  assert.equal(received[0]?.lapsed[0]?.to, 1 + link.length);
+
+  reopened.headlessField.view.dispatch({ changes: { from: 0, to: 1 }, userEvent: "delete.backward" });
+  assert.equal(picksOf(reopened.field.view.state).length, 1);
+  assert.equal(lapsedOf(reopened.field.view.state).length, 0);
+  allowDone = true;
+  await reopened.send();
+  assert.equal(beforeCalls, 1);
+  assert.equal(received.length, 2);
+  assert.equal(received[1]?.picks.length, 1);
+  assert.equal(received[1]?.picks[0]?.from, 0);
+  assert.equal(received[1]?.lapsed.length, 0);
+  reopened.unload();
+
+  const shared2 = makeShared();
+  const key2 = ["chat", "mirror-paste"] as const;
+  const sent2: Sending[] = [];
+  const winA = new HeadlessComposer(
+    makeHost(),
+    new FakeDomElement("div", "en") as unknown as HTMLElement,
+    { label: "Chat A", draft: key2, send: async (_text, s) => { sent2.push(s); return { done: true }; } },
+    shared2,
+  );
+  const winB = new HeadlessComposer(
+    makeHost(),
+    new FakeDomElement("div", "en") as unknown as HTMLElement,
+    { label: "Chat B", draft: key2, send: async (_text, s) => { sent2.push(s); return { done: true }; } },
+    shared2,
+  );
+  winA.load();
+  winB.load();
+  await Promise.all([winA.ready, winB.ready]);
+
+  winA.headlessField.pick("p2", "mention.name", "agent:gh-bob/alphaino", link);
+  assert.equal(picksOf(winA.field.view.state).length, 1);
+  assert.equal(picksOf(winB.field.view.state).length, 1);
+
+  winA.headlessField.view.dispatch({ changes: { from: 0, insert: "\\" }, userEvent: "input.type" });
+  assert.equal(lapsedOf(winA.field.view.state).length, 1);
+  assert.equal(lapsedOf(winB.field.view.state).length, 1);
+
+  winA.headlessField.view.dispatch({ changes: { from: 0, to: 1 }, userEvent: "delete.backward" });
+  assert.equal(picksOf(winA.field.view.state).length, 1);
+  assert.equal(picksOf(winB.field.view.state).length, 1);
+
+  winA.headlessField.view.dispatch({
+    changes: { from: 0, to: link.length, insert: link },
+    userEvent: "input.paste",
+  });
+  assert.equal(picksOf(winA.field.view.state).length, 0);
+  assert.equal(lapsedOf(winA.field.view.state).length, 0);
+  assert.equal(picksOf(winB.field.view.state).length, 0);
+  assert.equal(lapsedOf(winB.field.view.state).length, 0);
+
+  await winB.send();
+  assert.equal(sent2.length, 1);
+  assert.equal(sent2[0]?.picks.length, 0);
+  assert.equal(sent2[0]?.lapsed.length, 0);
+  winA.unload();
+  winB.unload();
 });
