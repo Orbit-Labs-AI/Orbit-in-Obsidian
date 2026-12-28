@@ -3,6 +3,7 @@ import type { Base, ComposerOptions, FieldOptions, Sent, TextOptions } from "../
 
 const drafts = new Map<string, string>();
 export const kept = drafts;
+export const room = { full: false };
 
 function area(parent: HTMLElement, { shape = "short", text = "", label, hint = "", onInput, onSubmit }: FieldOptions) {
   const el = parent.ownerDocument.createElement("textarea");
@@ -51,7 +52,7 @@ export const standIn = (life: Life) => ({
     parent.append(el);
     draw();
     life.own(() => { void save(); el.remove(); });
-    return { el, get field() { return field; }, edit, changed(next: Base) { if (!field) { base = next; draw(); } }, settle: save };
+    return { el, get field() { return field; }, edit, changed(next: Base) { if (!field) { base = next; draw(); } }, async settle() { if (room.full && field) return "only here"; await save(); return "saved"; } };
   },
   composer(parent: HTMLElement, { sendLabel = "Send", sendEmpty, onCancel, send, draft, ...options }: ComposerOptions) {
     const key = draft.join("/"), field = area(parent, { label: options.label, ...(options.hint && { hint: options.hint }), text: drafts.get(key) ?? "", onInput: () => { drafts.set(key, field.text); names(); } });
@@ -64,6 +65,6 @@ export const standIn = (life: Life) => ({
     names();
     bar.append(yes, no);
     parent.append(bar);
-    return { field };
+    return { field, settle: async () => room.full && !field.empty ? "only here" : "kept" };
   },
 });

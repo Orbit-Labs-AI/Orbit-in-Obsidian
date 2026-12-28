@@ -32,6 +32,7 @@ export class Blank {
   #making: Promise<unknown> = Promise.resolve();
   #creating: Promise<Key | null> | null = null;
   #full = false;
+  mayLeave = false;
 
   constructor(ports: Ports, data: ItemData, code: ItemCode, key: BlankKey, values: Values, wait: Wait, kept = false) {
     this.#ports = ports;
@@ -104,10 +105,13 @@ export class Blank {
     return (made as (out: unknown) => Key)(outcome.out);
   }
 
+  get writing(): boolean { return !this.busy.peek() && this.touched && (this.#timer !== null || this.#full); }
+  async keeps(): Promise<boolean> { await this.#keep(false); return !this.#full; }
   keep(): Promise<unknown> { return this.#keep(false); }
   async drop(): Promise<void> {
     this.#stop();
     await this.#saving;
+    this.#full = false;
     const row = this.#ports.stay.get(blanks, this.key), { me, workspace } = this.stay;
     this.#kept = false;
     if (row && sameDraft(row, me, workspace.name)) await this.#ports.stay.call(dropBlank, { blank: this.key }, { expect: row.$.revision });

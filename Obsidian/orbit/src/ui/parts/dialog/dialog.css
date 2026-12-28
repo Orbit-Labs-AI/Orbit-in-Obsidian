@@ -128,7 +128,7 @@
 
   /* What is written where it stands keeps the line of the page; the edge of its field stands outside. */
   .orbit-dialog .orbit-text {
-    max-inline-size: calc(var(--file-line-width, 700px) + 22px);
+    max-inline-size: 722px;
     margin-inline: -11px;
   }
 

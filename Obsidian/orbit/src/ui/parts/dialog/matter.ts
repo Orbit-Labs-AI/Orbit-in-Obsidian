@@ -53,6 +53,8 @@ export type DialogSpec<V extends Values> = {
   readonly names?: { readonly [K in keyof V]?: Words };
   readonly width?: "small" | "medium" | "large";
   readonly onClose?: (reason: Reason) => void;
+  /** Asked before a person leaves it, also by the way back: true keeps it open, and `go` leaves it later. */
+  readonly holds?: (go: () => void) => boolean;
 };
 
 const words = {
@@ -276,10 +278,11 @@ class DialogWindow {
         const { title, heading, path, tools } = top.spec;
         return createElement(Dialog, {
           title, layer, place, width, news: top.news(), foot: top.foot(), heading: heading?.(top.form), path: path?.(top.form), tools: tools?.(top.form),
-          back: below && { title: below.spec.title, onPress: () => this.leave(top, "closed") },
+          back: below && { title: below.spec.title, onPress: () => { this.back(); } },
           pages: pages.map(({ spec, form, returns }) => ({ key: spec.key, returns, body: spec.draw(form), ...spec.aside ? { aside: spec.aside(form) } : {} })),
         });
       },
+      holds: go => this.#pages.peek().some(({ spec }) => spec.holds?.(go) === true),
       onClose: reason => { for (const matter of [...this.#pages.peek()].reverse()) matter.left(reason); },
     });
     const layer = this.layer;
@@ -309,7 +312,10 @@ class DialogWindow {
     top.left("replaced");
   }
 
-  back() { const pages = this.#pages.peek(); if (pages.length > 1) this.leave(pages.at(-1)!, "closed"); }
+  back() {
+    const pages = this.#pages.peek(), top = pages.at(-1);
+    if (top && pages.length > 1 && !top.spec.holds?.(() => { this.leave(top, "closed"); })) this.leave(top, "closed");
+  }
 
   beside<V extends Values>(spec: DialogSpec<V>) {
     const { layer } = this, open = deskOf(this.#ground.host).get(spec.key)?.pane?.layer;
