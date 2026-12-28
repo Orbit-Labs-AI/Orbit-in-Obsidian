@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import type { Handoff, Why } from "../../../src/contracts/agent.ts";
 import { dropAnswer, keepAnswer, placeAnswer } from "../../../src/contracts/answer.ts";
-import { commentOf, comments, createComment, resolveThread, threads } from "../../../src/contracts/comment.ts";
+import { commentOf, comments, createComment, replyTo, resolveThread, threads } from "../../../src/contracts/comment.ts";
 import type { Key } from "../../../src/kernel/index.ts";
 import { TASK } from "./bench.ts";
 import { Desk, no, refused, TEXT } from "./desk.ts";
@@ -188,4 +188,15 @@ test("a first start that fails neither hangs nor answers for the next request", 
   await desk.send(request);
   await desk.pass();
   assert.deepEqual([desk.state(request), desk.by(TEXT).map(({ after }) => after), desk.kept(first)?.text], [["answered", null], [second], "Twelve la"]);
+});
+
+test("one press takes the answer back out of the thread, and a reply that was written since stays", { tags: ["agent.answer-in-note"] }, async () => {
+  const desk = await new Desk().open(), question = await desk.question(), sent = await desk.ask(question);
+  const [answer] = desk.by(TEXT), thread = answer!.thread!;
+  await desk.soon(desk.orbit.me.call(replyTo, { thread, text: "Thank you" }));
+  const undo = await desk.soon(desk.answering.undoing(sent.ask.request, desk.orbit.me));
+  assert.equal(desk.by(TEXT).length, 1);
+  await desk.soon(undo!(desk.orbit.press()));
+  assert.deepEqual([desk.by(TEXT).length, desk.by("Thank you").length], [0, 1]);
+  assert.equal(await desk.soon(desk.answering.undoing(sent.ask.request, desk.orbit.me)), null);
 });
