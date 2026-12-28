@@ -18,10 +18,13 @@ export function apply(api) {
   }
   const current = api("GET", "/rulesets?includes_parents=false&per_page=100");
   if (current.length === 100) throw new Error("Review the full ruleset list before updating it");
-  for (const ruleset of rulesets) {
+  const updates = rulesets.map(ruleset => {
     const matches = current.filter(row => row.name === ruleset.name);
     if (matches.length > 1) throw new Error("Ambiguous ruleset: " + ruleset.name);
-    if (matches.length) api("PUT", "/rulesets/" + matches[0].id, ruleset);
+    return { id: matches[0]?.id, ruleset };
+  });
+  for (const { id, ruleset } of updates) {
+    if (id) api("PUT", "/rulesets/" + id, ruleset);
     else api("POST", "/rulesets", ruleset);
   }
 }
