@@ -6,6 +6,10 @@ import { oid } from "./format.ts";
 import { blobId, diff, objects, tree, type ObjectSpec, type Page } from "./objects.ts";
 import { ignored, refs, watchRefs } from "./refs.ts";
 import { addWorktree, worktrees } from "./worktrees.ts";
+import { converted, settings } from "./settings.ts";
+
+export type { Settings } from "./settings.ts";
+export { blobId } from "./objects.ts";
 
 export type { Worktree } from "./worktrees.ts";
 import { Recorder, refName, type CommitInfo, type Transfer } from "./record.ts";
@@ -113,6 +117,12 @@ class Repository {
   }
 
   refs(signal?: AbortSignal) { return refs(this.#git, signal); }
+
+  settings(signal?: AbortSignal) { return settings(this.#git, this.#gitDir, this.#commonDir, signal); }
+
+  converted(paths: readonly string[], signal?: AbortSignal) { return converted(this.#git, paths, signal); }
+
+  get folder() { return this.#gitDir; }
 
   async watch(notify: (error?: GitError) => void, signal?: AbortSignal) {
     this.#git.check(signal);
