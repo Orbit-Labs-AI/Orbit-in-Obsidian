@@ -10,6 +10,7 @@ export interface Host {
   readonly person?: { readonly id: string; readonly name: string };
   readonly clock: Clock;
   readonly carrier: NonNullable<KernelHost["carrier"]>;
+  readonly privacy?: NonNullable<KernelHost["privacy"]>;
   readonly form: "computer" | "phone";
   readonly lacks: Name | null;
   random(length: number): string;

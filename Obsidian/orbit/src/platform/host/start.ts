@@ -102,7 +102,7 @@ async function run(app: App, modules: readonly Module[], setup: Omit<Setup, "wor
     const space = await workspace(app.vault.adapter, app.vault.configDir, app.vault.getName());
     signal.throwIfAborted();
     const storage = guarded(place.files, memory.writable, tell);
-    const files = await recover(storage, memory.local, () => tell(changed));
+    const files = await recover(storage, memory.local, () => tell(changed), space.kind, tell);
     const identity = await device(memory.local, async (id, why) => {
       await memory.registration?.remember(id);
       if (why === "copied" && !signal.aborted) {
@@ -132,6 +132,7 @@ async function run(app: App, modules: readonly Module[], setup: Omit<Setup, "wor
       person: await person(memory.local, userName, options.language),
       ...offline(disk),
       local: memory.local, device: identity, clock: time,
+      privacy: { tell, sharedSync: setup.environment?.carrier === "obsidian-sync" },
       lacks: null, form: place.mobile ? "phone" : "computer", hash, random,
     };
     signal.throwIfAborted();

@@ -28,6 +28,27 @@ test("a phone recovers a missing act after restart, but never replaces a changed
   assert.deepEqual(await local.keys("recover/"), []);
 });
 
+test("a phone keeps pending private work local when the vault now belongs to a team", async () => {
+  const files = new Map<string, string>(), local = projection(), path = "private/log/a/one.jsonl";
+  const storage: Storage = {
+    keeps: "app", async list() { return []; },
+    async read(name) { return files.get(name); }, async write(name, text) { files.set(name, text); }, async remove(name) { files.delete(name); },
+  };
+  const notices: string[] = [];
+  const open = (kind: "solo" | "team") => recover(storage, local, () => assert.fail(), kind, message => notices.push(message.en));
+  const solo = await open("solo");
+  await solo.write(path, "mine");
+  await storage.remove(path);
+  await open("team");
+  assert.equal(files.size, 0);
+  assert.deepEqual(await local.keys("recover/"), ["recover/" + path]);
+  assert.equal(notices.length, 1);
+  assert.match(notices[0]!, /this device/);
+  await open("solo");
+  assert.equal(files.get(path), "mine");
+  assert.deepEqual(await local.keys("recover/"), []);
+});
+
 test("a read-only folder cannot block recovery of earlier records or lose a missing act", async () => {
   const local = projection();
   await local.write(new Map([["recover/log/missing.jsonl", "later"]]));

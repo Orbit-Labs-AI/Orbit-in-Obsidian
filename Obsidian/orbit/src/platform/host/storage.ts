@@ -46,13 +46,15 @@ export function projection(): Local {
   };
 }
 
-export async function recover(files: Storage, local: Local, changed: () => void): Promise<Storage> {
+export async function recover(files: Storage, local: Local, changed: () => void, workspace: "team" | "solo" = "team", tell: Tell = changed): Promise<Storage> {
   if (files.keeps === "power") return files;
+  let pending = false;
   for (const key of await local.keys("recover/")) {
-    const path = key.slice("recover/".length);
+    const path = key.slice("recover/".length), mine = path.startsWith("private/log/");
+    if (mine && workspace !== "solo") { pending = true; continue; }
     try {
       const text = (await local.read([key])).get(key);
-      if (typeof text !== "string" || !path.startsWith("log/")) { changed(); continue; }
+      if (typeof text !== "string" || !(mine || path.startsWith("log/"))) { changed(); continue; }
       const saved = await files.read(path);
       if (saved !== text) {
         if (saved !== undefined) {
@@ -70,11 +72,15 @@ export async function recover(files: Storage, local: Local, changed: () => void)
       if (!(error instanceof UnconfirmedSave)) changed();
     }
   }
+  if (pending) tell({
+    en: "Private changes are waiting on this device. Orbit did not restore them to the team vault. Check the vault and its sharing settings.",
+    zh: "私密更改仍保留在这台设备上，未恢复到团队仓库。请检查仓库及共享设置。",
+  });
   return {
     ...files,
     async write(path, text) {
       await files.write(path, text);
-      if (path.startsWith("log/")) await local.write(new Map([["recover/" + path, text]])).catch(changed);
+      if (path.startsWith("log/") || path.startsWith("private/log/")) await local.write(new Map([["recover/" + path, text]])).catch(changed);
     },
     async remove(path) {
       await local.write(new Map(), ["recover/" + path]);
