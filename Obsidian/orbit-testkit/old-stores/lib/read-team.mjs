@@ -226,7 +226,7 @@ export async function readTeamStore({
           blockedBy: [...(rec.values?.blockedBy || [])].sort(),
           relatedPages: [...new Set([...(rec.values?.links || []), ...(rec.values?.note ? [rec.values.note] : [])])].sort(),
           relatedDecisions: rec.values?.decisionId ? [rec.values.decisionId] : [],
-          archived: Boolean(rec.values?.archived || file.path.includes("已完成任务")),
+          archived: Boolean(rec.values?.archived),
           when: rec.values?.createdAt || "",
           updatedAt: rec.values?.updatedAt || "",
           text: rec.values?.description || "",

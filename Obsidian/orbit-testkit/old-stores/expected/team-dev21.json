@@ -286,7 +286,7 @@
         "blockedBy": [],
         "relatedPages": [],
         "relatedDecisions": [],
-        "archived": true,
+        "archived": false,
         "when": "2026-07-15T09:00:00.000Z",
         "updatedAt": "2026-08-25T10:00:00.000Z",
         "text": "按季度自动归档的已完成任务记录。"
