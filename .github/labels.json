@@ -1,7 +1,8 @@
 [
   {"name": "zone: core", "color": "D7EDFF", "description": "Kernel, storage, migrations, synchronization and packaging"},
   {"name": "zone: content", "color": "D7EDFF", "description": "Editing, rich content and export"},
-  {"name": "zone: work", "color": "D7EDFF", "description": "Tasks, projects, identity and collaboration"},
+  {"name": "zone: work", "color": "D7EDFF", "description": "Tasks, projects, boards, calendar and flows"},
+  {"name": "zone: talk", "color": "D7EDFF", "description": "Identity, rights, mentions, comments, messages and notifications"},
   {"name": "zone: ui", "color": "D7EDFF", "description": "Views, settings and shared controls"},
   {"name": "zone: agent", "color": "D7EDFF", "description": "Agents, model access, retrieval and memory"},
   {"name": "zone: quality", "color": "D7EDFF", "description": "Tests, performance, telemetry and regressions"},

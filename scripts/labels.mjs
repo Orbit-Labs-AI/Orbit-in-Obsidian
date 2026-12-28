@@ -25,19 +25,20 @@ export function changes(wanted, current) {
   return plan;
 }
 
-if (import.meta.main) {
-  const args = process.argv.slice(2);
+export function synchronize(args, execute = execFileSync) {
   if (args.length && args.join(" ") !== "--apply") throw new Error("Usage: node scripts/labels.mjs [--apply]");
   const endpoint = `repos/${repository}/labels`;
-  const pages = execFileSync("gh", ["api", "--paginate", "--slurp", endpoint + "?per_page=100"], { timeout: 30000 });
+  const pages = execute("gh", ["api", "--paginate", "--slurp", endpoint + "?per_page=100"], { timeout: 30000 });
   const plan = changes(labels, JSON.parse(pages).flat());
   for (const { method, path, body } of plan) {
     console.log(method, body.new_name ?? body.name);
     if (args.length) {
-      execFileSync("gh", ["api", "--method", method, endpoint + path, "--input", "-"], {
+      execute("gh", ["api", "--method", method, endpoint + path, "--input", "-"], {
         input: JSON.stringify(body), timeout: 30000
       });
     }
   }
   console.log(`${plan.length} label(s) ${args.length ? "synchronized" : "would change"}`);
 }
+
+if (import.meta.main) synchronize(process.argv.slice(2));
