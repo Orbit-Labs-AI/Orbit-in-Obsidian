@@ -93,7 +93,7 @@ export class Table {
         const valid = this.accepts(path, value);
         if (!valid) { this.refused++; if (!this.of.kind || !type) continue; }
         const apart = value !== null && type?.apart;
-        const head: Head = { stamp, value: apart ? APART : value, ...(apart && { length: String(value).length }),
+        const head: Head = { stamp, value: apart && this.of.place !== "device" ? APART : value, ...(apart && { length: String(value).length }),
           ...(this.of.countsFor?.[field] && { seen: change.seen ?? NONE }), ...(!valid && { unreadable: true }) };
         heads.push(head);
         if (heads.length > 1) this.#rank(field, heads);

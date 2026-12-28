@@ -112,6 +112,7 @@ export class Store {
     travel: async act => this.log.travel(act),
     text: async (of, id, field) => {
       const table = this.table(of), heads = table.heads(id, field), revision = table.revision(id);
+      if (of.place === "device") return { text: String(heads[0]?.value ?? ""), revision, clashes: [] };
       const all = await this.log.findAll(new Set(heads.map(h => h.stamp.act)));
       const values = heads.map(head => {
         const value = all.get(head.stamp.act)?.do.find(c => c.in === of.name && c.id === id)?.set[field];
@@ -123,8 +124,13 @@ export class Store {
     },
     texts: async (of, ids, field) => {
       const table = this.table(of), heads = ids.flatMap(id => table.heads(id, field).slice(0, 1).map(head => [id, head.stamp.act] as const));
+      if (of.place === "device") return new Map(heads.map(([id]) => [id, String(table.heads(id, field)[0]?.value ?? "")]));
       const acts = await this.log.findAll(new Set(heads.map(([, act]) => act)));
-      return new Map(heads.map(([id, act]) => [id, String(acts.get(act)?.do.find(c => c.in === of.name && c.id === id)?.set[field] ?? "")]));
+      return new Map(heads.map(([id, act]) => {
+        const value = acts.get(act)?.do.find(c => c.in === of.name && c.id === id)?.set[field];
+        if (value === undefined) throw new Refusal("on-its-way", "a text is not here yet");
+        return [id, String(value ?? "")];
+      }));
     },
   };
   readonly keys = new Map<string, Receipt>();
