@@ -5,6 +5,9 @@ import { GitError, GitProcess } from "./process.ts";
 import { oid } from "./format.ts";
 import { blobId, diff, objects, tree, type ObjectSpec, type Page } from "./objects.ts";
 import { ignored, refs, watchRefs } from "./refs.ts";
+import { addWorktree, worktrees } from "./worktrees.ts";
+
+export type { Worktree } from "./worktrees.ts";
 import { Recorder, refName, type CommitInfo, type Transfer } from "./record.ts";
 import { history, lineAuthors, type HistoryOptions } from "./history.ts";
 
@@ -137,6 +140,12 @@ class Repository {
 
   build(parent: string | null, pages: readonly Page[], info: CommitInfo, signal?: AbortSignal) {
     return this.#recorder.build(parent, pages, info, signal);
+  }
+
+  worktrees(signal?: AbortSignal) { return worktrees(this.#git, signal); }
+
+  addWorktree(path: string, commit: string, signal?: AbortSignal) {
+    return addWorktree(this.#git, this.#recorder, path, oid(commit, this.objectFormat), signal);
   }
 
   async updateRef(ref: string, value: string, expected: string | null, signal?: AbortSignal) {
