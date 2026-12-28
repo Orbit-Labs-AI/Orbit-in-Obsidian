@@ -43,6 +43,8 @@ import { examples as list } from "./parts/list/examples.ts";
 import { List } from "./parts/list/list.ts";
 import { examples as metric } from "./parts/metric/examples.ts";
 import { Metric } from "./parts/metric/metric.ts";
+import { examples as page } from "./parts/page/examples.ts";
+import { Page } from "./parts/page/page.ts";
 import { examples as path } from "./parts/path/examples.ts";
 import { Path } from "./parts/path/path.ts";
 import { examples as personMark } from "./parts/person-mark/examples.ts";
@@ -117,7 +119,6 @@ export const stock: readonly { readonly group: keyof typeof groups; readonly dec
   { group: "layers", declaration: FootLine.declaration, examples: footLine },
   { group: "layers", declaration: AlertBar.declaration, examples: alertBar },
   { group: "layers", declaration: Confirm.declaration, examples: confirm },
-  { group: "patterns", declaration: Dialog.declaration, examples: dialog },
   { group: "patterns", declaration: Disclosure.declaration, examples: disclosure },
   { group: "patterns", declaration: Advanced.declaration, examples: advanced },
   { group: "layers", declaration: Dialog.declaration, examples: dialog },
@@ -126,6 +127,7 @@ export const stock: readonly { readonly group: keyof typeof groups; readonly dec
   { group: "lists", declaration: Columns.declaration, examples: columns },
   { group: "lists", declaration: PropertyList.declaration, examples: propertyList },
   { group: "lists", declaration: TreeTable.declaration, examples: treeTable },
+  { group: "patterns", declaration: Page.declaration, examples: page },
   { group: "patterns", declaration: Thread.declaration, examples: thread },
   { group: "patterns", declaration: EmptyState.declaration, examples: emptyState },
   { group: "patterns", declaration: FailedState.declaration, examples: failedState },

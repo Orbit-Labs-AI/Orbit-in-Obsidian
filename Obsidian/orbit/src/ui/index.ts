@@ -32,6 +32,7 @@ export { menu, type Lines } from "./parts/menu/menu.ts";
 export type { Line, Section } from "./parts/menu/lines.ts";
 export { list, type ListProps } from "./parts/list/list.ts";
 export { Metric } from "./parts/metric/metric.ts";
+export { Page } from "./parts/page/page.ts";
 export { Path, type Step } from "./parts/path/path.ts";
 export { PersonMark } from "./parts/person-mark/person-mark.ts";
 export { createMatcher, type MatchEntry, type MatchHit, type MatchIndexLike } from "./parts/picker/match.ts";
