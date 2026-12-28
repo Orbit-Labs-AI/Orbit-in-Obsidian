@@ -218,7 +218,7 @@ function boxesOf(page: Page, text: string, ids: Ids, lineOf: (line: number) => n
     boxes.push({
       id, block: name1, at: placeOf(tree, "file:0", spotOf([block])).slice(6), title, mark, parent, line: lineOf(line), endLine: lineOf(endLine), headings: trail.map(one => one.title), name, nth: ids.count(name), seed: `cb:${path}:${lineOf(line)}:${first.trimEnd()}`,
       status: /x/i.test(mark) ? "done" : isTeam && inline && Object.hasOwn(statuses, inline) ? inline as Status : !isTeam && mark === "/" ? "todo" : boxStatus(mark),
-      task: { given: { ...front.given, title: isTeam && shown.split("\n")[0] === first ? oneLine(clean(mentioned(first, roster).rest)).replace(/^[:：,，;；、]\s*/, "") || title : title, ...(priority && { priority }), ...(due && { due }), ...(isTeam && { assignees: all.logins }) }, unclear: [...front.unclear, ...all.unclear] },
+      task: { given: { ...(isTeam && front.given), title: isTeam && shown.split("\n")[0] === first ? oneLine(clean(mentioned(first, roster).rest)).replace(/^[:：,，;；、]\s*/, "") || title : title, ...(priority && { priority }), ...(due && { due }), ...(isTeam && { assignees: all.logins }) }, unclear: [...front.unclear, ...all.unclear] },
     });
   }
   return boxes.map(({ name, nth, seed, ...box }) => { const [first, ...others] = isTeam ? box.id ? [box.id] : ids.give(name, nth) : [former(seed)]; return { ...box, former: first!, others }; });
@@ -265,12 +265,10 @@ function ownerOf(found: Found): People {
   return login ? { logins: [login], unclear: [] } : { logins: [], unclear: [String(value)] };
 }
 function frontOf(found: Found, edition: Edition): Front {
-  if (edition === "personal") return { given: {}, unclear: [] };
-  const owner = ownerOf(found), editors = editorsIn(found.orbit_editors), of = (name: string) => given(found[`orbit_${name}`]);
-  return {
-    given: { priority: of("priority"), labels: of("labels"), project: of("project"), cycle: of("cycle"), archived: of("archived"), rank: found.orbit_rank ?? undefined, blockedBy: of("blocked_by"), decisionId: of("decision"), owner: owner.logins[0], permission: of("permission"), editors: editors.logins },
-    unclear: [...owner.unclear, ...editors.unclear],
-  };
+  const of = (name: string) => given(found[`orbit_${name}`]), common = { priority: of("priority"), labels: of("labels"), project: of("project"), cycle: of("cycle"), archived: of("archived"), rank: found.orbit_rank ?? undefined, blockedBy: of("blocked_by"), decisionId: of("decision") };
+  if (edition === "personal") return { given: common, unclear: [] };
+  const owner = ownerOf(found), editors = editorsIn(found.orbit_editors);
+  return { given: { ...common, owner: owner.logins[0], permission: of("permission"), editors: editors.logins }, unclear: [...owner.unclear, ...editors.unclear] };
 }
 function narrower([first, second]: readonly Front[]): Front {
   const ways = ["team", "participants", "owner"], one = first!.given, other = second!.given, strict = Math.max(...[one, other].map(({ permission }) => permission === undefined ? 0 : ways.indexOf(String(permission)) < 0 ? 2 : ways.indexOf(String(permission))));
@@ -279,7 +277,7 @@ function narrower([first, second]: readonly Front[]): Front {
 
 export function readNote(path: string, text: string, edition: Edition, isHere: (path: string) => boolean = () => false, roster: Roster = nobody): OldPage {
   const lines = linesOf(text), page = text.includes("orbit-task") || text.includes("orbit-status-section") ? readTaskPage(path, text, edition, lines) : null, region = page?.region;
-  const versions = versionsOf(lines).map(own => ({ own, ...propertiesOf(own) })), fronts = versions.map(({ found }) => frontOf(found, edition)), isTorn = canonical(fronts[0]) !== canonical(fronts.at(-1)), front = isTorn ? narrower(fronts) : fronts[0]!;
+  const versions = versionsOf(lines).map(own => ({ own, ...propertiesOf(own) })), fronts = versions.map(({ found }) => frontOf(found, edition)), isTorn = edition === "team" && canonical(fronts[0]) !== canonical(fronts.at(-1)), front = isTorn ? narrower(fronts) : fronts[0]!;
   const remarks: Damaged[] = [...page?.remarks ?? []], tasks: OldTask[] = [...page?.tasks ?? []], boxes: OldBox[] = [], told = new Set<string>();
   const add = (one: Damaged) => { const sign = canonical(one); if (!told.has(sign)) { told.add(sign); remarks.push(one); } };
   if (versions.length > 1 && !region) add({ is: "version", says: says.conflict, path });
@@ -308,7 +306,7 @@ export function readNote(path: string, text: string, edition: Edition, isHere: (
     const id = isGiven ? own1 as string : edition === "personal" ? former(`doc:${path}`) : ids.give(title, nth)[0]!, box = isWhole ? undefined : read.find(one => one.id === id);
     const notes: Remark[] = [], of = (name: string) => given(found[`orbit_${name}`]), { given: common, unclear } = frontOf(found, edition);
     const fields = readFields({
-      ...common, priority: of("priority"), labels: of("labels"), project: of("project"), cycle: of("cycle"), archived: of("archived"), rank: found.orbit_rank ?? undefined, blockedBy: of("blocked_by"), decisionId: of("decision"),
+      ...common,
       title: of("title") || (isWhole ? nameOf(path) : box?.title ?? nameOf(path)), description: of("description"), status: of("status") ?? (isWhole ? edition === "personal" ? "todo" : "backlog" : box?.status), due: of("due"), parentId: of("parent_id"), related: of("related"),
       note: isWhole ? undefined : of("related_note"), assignees: all.logins,
     }, { ...place, id }, notes, { rank: edition === "personal" ? 0 : box?.line ?? body });
