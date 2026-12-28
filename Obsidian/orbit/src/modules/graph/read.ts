@@ -1,4 +1,4 @@
-import { Relations, type GraphTask } from "./relations.ts";
+import { at, Relations, type GraphTask } from "./relations.ts";
 import { Network } from "./network.ts";
 import { planFor, type GraphOptions, type Plan } from "./plan.ts";
 
@@ -8,11 +8,12 @@ export type { GraphOptions, Plan, WorkingDay } from "./plan.ts";
 type Reason = { code: "late" | "dueSoon" | "deciding" | "ready" } | { code: "unlocks"; count: number };
 
 function suggestions(network: Network, plan: Plan, { today, soonThrough, calendar }: GraphOptions) {
+  if (!network.ready.length) return [];
   const { index, tasks } = network.relations;
   const deciding = new Set(plan.deciding);
   const soon = soonThrough ?? (today && calendar ? calendar(today, 2) : today);
   const ranked = network.ready.map(id => {
-    const i = index.get(id)!, { due } = tasks[i];
+    const i = index.get(id)!, { due } = at(tasks, i);
     const reasons: Reason[] = [];
     const urgency = due && today && due < today ? 2 : due && soon && due <= soon ? 1 : 0;
     if (urgency) reasons.push({ code: urgency === 2 ? "late" : "dueSoon" });
@@ -40,6 +41,6 @@ export function readGraph(tasks: readonly GraphTask[], options: GraphOptions = {
     task: (id: string) => network.task(id),
     plan: (goal?: string) => goal === undefined ? plan : planFor(network, settings, goal),
     next: (assignee?: string) => assignee === undefined ? next
-      : next.filter(({ id }) => relations.tasks[relations.index.get(id)!].assignees?.includes(assignee)),
+      : next.filter(({ id }) => at(relations.tasks, relations.index.get(id)!).assignees?.includes(assignee)),
   };
 }

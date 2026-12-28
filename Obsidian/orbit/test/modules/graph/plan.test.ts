@@ -80,6 +80,14 @@ test("quarter days can share the same workday; a non-working deadline is not rou
   assert.equal(plan.margin, -0.25);
 });
 
+test("a closed frame has no remaining plan even though its unfinished parts are still on the board", () => {
+  const graph = readGraph([
+    task("closed", { state: "dropped" }), task("part", { parent: "closed", estimate: 1 }),
+  ], { today, calendar });
+  assert.deepEqual(graph.plan("closed").chain, []);
+  assert.deepEqual(graph.plan().chain, ["part"]);
+});
+
 test("all tied deciding branches are named; rank then ID choose one path on every device", () => {
   const records = [
     task("a", { estimate: 1, rank: "z" }), task("b", { estimate: 1, rank: "A" }),

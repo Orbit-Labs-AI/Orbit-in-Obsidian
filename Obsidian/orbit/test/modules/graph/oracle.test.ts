@@ -12,7 +12,7 @@ function random(seed: number) {
 function closure(arcs: number[][]) {
   const paths = arcs.map((edges) => arcs.map((_, j) => edges.includes(j)));
   for (let k = 0; k < paths.length; k++) {
-    for (const row of paths) if (row[k]) for (let j = 0; j < row.length; j++) row[j] ||= paths[k][j];
+    for (const row of paths) if (row[k]) for (let j = 0; j < row.length; j++) if (paths[k]![j]) row[j] = true;
   }
   return paths;
 }
@@ -21,26 +21,26 @@ function gates(tasks: GraphTask[]) {
   const arcs = Array.from({ length: tasks.length * 2 }, () => [] as number[]);
   tasks.forEach(({ parent, prerequisites }, i) => {
     const start = 2 * i, end = start + 1;
-    arcs[end].push(start);
+    arcs[end]!.push(start);
     if (parent !== undefined) {
-      arcs[start].push(2 * Number(parent));
-      arcs[2 * Number(parent) + 1].push(end);
+      arcs[start]!.push(2 * Number(parent));
+      arcs[2 * Number(parent) + 1]!.push(end);
     }
-    for (const id of prerequisites!) if (id !== "missing") arcs[start].push(2 * Number(id) + 1);
+    for (const id of prerequisites!) if (id !== "missing") arcs[start]!.push(2 * Number(id) + 1);
   });
   return closure(arcs);
 }
 
 function slow(tasks: GraphTask[]) {
   const ids = tasks.map((_, i) => i);
-  const open = (i: number) => tasks[i].state === "open" || tasks[i].state === "running";
+  const open = (i: number) => tasks[i]!.state === "open" || tasks[i]!.state === "running";
   const parents = tasks.map(t => t.parent === undefined ? -1 : Number(t.parent));
   const detached = new Set<number>();
   function lineage(i: number) {
     const result: number[] = [];
     while (i !== -1 && !result.includes(i)) {
       result.push(i);
-      i = parents[i];
+      i = parents[i]!;
     }
     if (i !== -1) {
       const first = Math.min(...result.slice(result.indexOf(i)));
@@ -51,27 +51,27 @@ function slow(tasks: GraphTask[]) {
   }
   ids.forEach(lineage);
   const ancestors = ids.map(lineage);
-  const actions = ids.filter(i => open(i) && !ids.some(j => j !== i && open(j) && ancestors[j].includes(i)));
-  const waits = ancestors.map(line => [...new Set(line.flatMap(j => tasks[j].prerequisites!))].filter(id => id === "missing" || open(Number(id))));
+  const actions = ids.filter(i => open(i) && !ids.some(j => j !== i && open(j) && ancestors[j]!.includes(i)));
+  const waits = ancestors.map(line => [...new Set(line.flatMap(j => tasks[j]!.prerequisites!))].filter(id => id === "missing" || open(Number(id))));
   const gaps = ancestors.map((line, i) => [
-    ...line.filter(j => detached.has(j)).map(String), ...waits[i].filter(id => id === "missing"),
+    ...line.filter(j => detached.has(j)).map(String), ...waits[i]!.filter(id => id === "missing"),
   ]);
   const before = ids.map(i => actions.includes(i)
-    ? actions.filter(j => ancestors[j].some(p => waits[i].includes(String(p)))) : []);
+    ? actions.filter(j => ancestors[j]!.some(p => waits[i]!.includes(String(p)))) : []);
   const paths = closure(before);
-  const beginnings = actions.filter(i => !before[i].length && !gaps[i].length);
-  const ends = actions.filter(i => !actions.some(j => before[j].includes(i)));
-  const ready = beginnings.filter(i => tasks[i].state === "open");
+  const beginnings = actions.filter(i => !before[i]!.length && !gaps[i]!.length);
+  const ends = actions.filter(i => !actions.some(j => before[j]!.includes(i)));
+  const ready = beginnings.filter(i => tasks[i]!.state === "open");
   function length(i: number): number {
-    if (paths[i][i] || actions.some(j => paths[i][j] && paths[j][j])) return 0;
-    return 1 + Math.max(0, ...before[i].map(length));
+    if (paths[i]![i] || actions.some(j => paths[i]![j] && paths[j]![j])) return 0;
+    return 1 + Math.max(0, ...before[i]!.map(length));
   }
   function focus(i: number) {
-    const followers = actions.filter(j => i !== j && before[j].includes(i));
-    const downstream = actions.filter(j => i !== j && paths[j][i]);
-    const roots = actions.filter(j => paths[i][j] && (paths[j][j] || beginnings.includes(j))).map(String);
-    for (const j of actions) if (i === j || paths[i][j]) roots.push(...gaps[j]);
-    const unlocks = followers.filter(j => !gaps[j].length && tasks[j].state === "open" && waits[j].length === 1 && waits[j][0] === String(i));
+    const followers = actions.filter(j => i !== j && before[j]!.includes(i));
+    const downstream = actions.filter(j => i !== j && paths[j]![i]);
+    const roots = actions.filter(j => paths[i]![j] && (paths[j]![j] || beginnings.includes(j))).map(String);
+    for (const j of actions) if (i === j || paths[i]![j]) roots.push(...gaps[j]!);
+    const unlocks = followers.filter(j => !gaps[j]!.length && tasks[j]!.state === "open" && waits[j]!.length === 1 && waits[j]![0] === String(i));
     return {
       roots: [...new Set(roots)].sort(), followers: followers.map(String), downstream: downstream.map(String),
       goals: ends.filter(j => i === j || downstream.includes(j)).map(String), unlocks: unlocks.map(String),
@@ -88,8 +88,8 @@ test("4,000 small merged graphs agree with explicit ancestors, all reachable pai
   for (let sample = 0; sample < 4000; sample++) {
     const n = 1 + pick(8);
     const tasks: GraphTask[] = Array.from({ length: n }, (_, i) => ({
-      id: String(i), state: (["open", "open", "running", "done", "dropped"] as const)[pick(5)],
-      parent: pick(4) === 0 ? String(pick(n)) : undefined,
+      id: String(i), state: (["open", "open", "running", "done", "dropped"] as const)[pick(5)]!,
+      ...(pick(4) === 0 ? { parent: String(pick(n)) } : {}),
       prerequisites: Array.from({ length: pick(3) }, () => pick(8) === 0 ? "missing" : String(pick(n))),
     }));
     const graph = readGraph(tasks), reference = slow(tasks), raw = gates(tasks);
@@ -100,7 +100,7 @@ test("4,000 small merged graphs agree with explicit ancestors, all reachable pai
     assert.equal(graph.plan().chain.length, reference.length, note);
     for (const { from, to, kind, cycle } of graph.relations.edges) {
       const x = 2 * Number(from), y = 2 * Number(to);
-      assert.equal(cycle, kind === "blocks" ? raw[x + 1][y] : raw[x][y] || raw[y + 1][x + 1], note);
+      assert.equal(cycle, kind === "blocks" ? raw[x + 1]![y] : raw[x]![y] || raw[y + 1]![x + 1], note);
     }
     for (const i of reference.actions) {
       const { roots, followers, downstream, goals, unlocks } = graph.task(String(i))!;
@@ -126,7 +126,7 @@ test("500 dated DAGs agree with enumerating every path and delaying each task un
     }));
     function project(delayId?: string, delay = 0) {
       function end(id: string): number {
-        const task = tasks[Number(id)];
+        const task = tasks[Number(id)]!;
         return Math.max(Number(task.start), ...task.prerequisites!.map(end)) + task.estimate! + (delayId === id ? delay : 0);
       }
       return Math.max(...tasks.map(t => end(t.id)));
