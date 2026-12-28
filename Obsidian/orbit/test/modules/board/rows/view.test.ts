@@ -78,3 +78,16 @@ test("Fresh tasks start in list order with no completed work; explicit saved cho
   assert.equal(readView({ groupBy: "none", showDone: true }).group, null)
   assert.equal(readView({ groupBy: "none", showDone: true }).done, "all")
 })
+
+test("A visit overrides the saved sort and preserves new options on a dev.23 tab without renaming its fields twice", () => {
+  const view = migrateView({
+    team: { sorts: { tasks: "rank" } },
+    device: { v: 1, tabs: { tasks: { fields: ["labels", "priority"], experimental: { pinned: true } } } },
+    saved: { values: { sortBy: "due", name: "Desk", filters: { label: "maps" } } },
+    visit: { sort: "title" },
+  })
+  assert.deepEqual(view.order, [{ field: "title", direction: "asc" }])
+  assert.deepEqual(view.fields, ["tags", "priority"])
+  assert.deepEqual(view.experimental, { pinned: true })
+  assert.deepEqual(readView(view).filters, { tags: ["maps"] })
+})
