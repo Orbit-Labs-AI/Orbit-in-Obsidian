@@ -7,7 +7,7 @@ import { Refusal, text, type Words } from "./store/schema.ts";
 import type { Store } from "./store/store.ts";
 import { agree, questions, resolveConflict, stopWaiting, undo } from "./own.ts";
 import { freeze, GONE, ORDER, same } from "./store/table.ts";
-import { Tx } from "./store/tx.ts";
+import { reviewed, Tx } from "./store/tx.ts";
 import type { Work } from "./work.ts";
 
 export interface Caller { readonly by: By; readonly via: string; readonly cause?: Act; readonly hops?: number; readonly automaticKey?: true; readonly skipped?: Set<string>; readonly observe?: (of: string, id?: string) => void; readonly signal: AbortSignal }
@@ -165,7 +165,7 @@ export class Gate {
   }
   operations(): Operation[] { return [...this.#homes.values()].filter(({ home }) => home.on).map(({ operation }) => operation); }
 
-  may({ by, via }: Pick<Caller, "by" | "via">, operation: Operation, input?: unknown, changes?: readonly Change[]): May {
+  #available({ by, via }: Pick<Caller, "by" | "via">, operation: Operation): May {
     const found = this.#homes.get(operation.id);
     if (found?.operation !== operation || !found.home.on) return no("off", `${operation.id} is switched off`, "模块未开启");
     const missing = found.home.missing(operation);
@@ -173,6 +173,12 @@ export class Gate {
     if (via === "note" && by.agent) return no("person-only", `${operation.id} is done by the person in the window, by nobody else`, "只有本人可以在窗口中操作");
     if (via === "note" && (operation.does === "read" || !operation.inNotes)) return no("not-allowed", `${operation.id} cannot be started from a note`, "笔记中不可触发此操作");
     if (operation.agent === "never" && (by.agent || (via !== "window" && via !== "note"))) return no("legacy" in operation ? "person" : "person-only", `${operation.id} is done by the person in the window, by nobody else`, "只有本人可以在窗口中操作");
+    return { yes: true };
+  }
+
+  may({ by, via }: Pick<Caller, "by" | "via">, operation: Operation, input?: unknown, changes?: readonly Change[]): May {
+    const allowed = this.#available({ by, via }, operation);
+    if (!allowed.yes) return allowed;
     for (const home of this.#guards) {
       if (!home.on) continue;
       const living = home.living;
@@ -244,11 +250,11 @@ export class Gate {
     };
   }
 
-  #effects(caller: Caller, invoked: Map<Operation, unknown>, changes: readonly Change[], special: boolean, pressed: boolean): boolean {
+  #effects(caller: Caller, invoked: Map<Operation, unknown>, changes: readonly Change[], special: boolean, pressed: boolean, hasSeen: (name: string, key: string) => boolean): boolean {
     const personal = !caller.by.agent && (caller.via === "window" || caller.via === "note");
     let asks = false;
     const need = (op: Operation, input?: unknown) => {
-      allow(this.may(caller, op, input, changes));
+      allow(invoked.has(undo) && op !== undo ? this.#available(caller, op) : this.may(caller, op, input, changes));
       if (op.agent === "asks") asks = true;
       if (op.agent === "never" && !("legacy" in op) && !pressed) throw new Refusal("person-only", "a personal confirmation is required");
     };
@@ -280,15 +286,21 @@ export class Gate {
           requireOne(choices);
         } else {
           allowed(writers.length > 0, path);
-          if (change.made && !personal) requireOne(matching(value));
+          if (change.made && !personal && value !== null && value !== false && value !== "" && !(Array.isArray(value) && !value.length)) requireOne(matching(value));
         }
         if (personal || change.made || field === GONE) continue;
-        for (const head of this.#store.table(of).heads(change.id, path)) {
+        const heads = this.#store.table(of).heads(change.id, path);
+        for (const head of heads) {
           const previous = matching(head.value);
           if (!previous.length || !previous.every(([op]) => op.agent === "never")) continue;
           const takes = (special ? matching(value) : writers).filter(([, rule]) => rule.takes?.[field]?.some(item => same(item, head.value)));
           if (!takes.length) throw new Refusal("person-only", `only a person may replace ${change.in}.${path}`);
           requireOne(takes);
+        }
+        if (caller.by.agent && !of.quiet?.includes(field) && heads.some(head => !head.stamp.by.agent) && !hasSeen(of.id, change.id)) {
+          const clears = value === null && Object.hasOwn(of.countsFor ?? {}, field) &&
+            writers.some(([, rule]) => rule.only?.[field]?.length === 1 && rule.only[field]![0] === null);
+          if (!clears) throw new Refusal("unseen", "review the person's change before replacing it", { in: of.id, id: change.id, field });
         }
       }
     }
@@ -299,7 +311,7 @@ export class Gate {
     const act = await this.#store.log.find(id);
     if (!act) return false;
     if (operation.id !== "ops.undo" ? operation.id !== act.op : !act.undoes) return false;
-    const effective = this.named(act.op);
+    const effective = operation === undo ? undo : this.named(act.op);
     if (!this.may(caller, effective, input, act.do).yes || (operation !== effective && !this.may(caller, operation, input).yes)) throw new Refusal("not-allowed", "this answer is private");
     if (this.#guards.length) for (const change of act.do) {
       const of = this.#find(change.in);
@@ -420,10 +432,8 @@ export class Gate {
     const checked = (op: Operation) => {
       if (op.does !== "write") return;
       for (const rule of op.writes ?? []) {
-        const judged = this.#find(rule.in)?.countsFor ?? {};
-        if (rule.delete || [...rule.fields ?? [], ...Object.keys(rule.only ?? {})].some(name => Object.hasOwn(judged, name))) {
-          if (!hasSeen(rule.in)) throw new Refusal("unseen", "review the record before deciding");
-        }
+        const of = this.#find(rule.in);
+        if (of && reviewed(rule, of).length && !hasSeen(rule.in)) throw new Refusal("unseen", "review the record before deciding");
       }
     };
     const tx = new Tx(this.#store, by, now, key ?? (salt || undefined), length => this.#host.random(length),
@@ -477,7 +487,7 @@ export class Gate {
     if (busy) { await busy; return this.#run(home, operation, input, caller, options, call, key, sum, pressed); }
     stopped();
     if (operation.does === "read" && changes.length) throw new Refusal("failed", `${operation.id} says that it only reads`);
-    const asks = this.#effects(caller, invoked, changes, !!undoing || resolving, pressed || !!options.dry)
+    const asks = this.#effects(caller, invoked, changes, !!undoing || resolving, pressed || !!options.dry, hasSeen)
       || !!undoing && (undoing.by.person !== by.person || undoing.by.agent?.id !== by.agent?.id);
     const signal = AbortSignal.any([call.signal, living.signal]);
     let because = cause?.act;
@@ -506,7 +516,7 @@ export class Gate {
         if (yes) { this.#agreements.delete(seal); because = yes; }
       }
       if (!changes.length && undoing && tx.words) return { out, plan };
-      this.#effects(caller, invoked, changes, !!undoing || resolving, pressed);
+      this.#effects(caller, invoked, changes, !!undoing || resolving, pressed, hasSeen);
     }
     if (reaching) {
       const record = async (answer: string) => {
