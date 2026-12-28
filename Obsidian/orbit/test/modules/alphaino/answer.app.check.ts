@@ -39,7 +39,11 @@ const openComments = async () => {
   await hand.until("the box", () => !!document.querySelector('[role="dialog"] .orbit-composer .cm-content'));
 };
 const ask = async (words: string, button: "Comment" | "Reply" = "Reply") => {
-  await hand.clickOn('[role="dialog"] .orbit-composer .cm-content');
+  await hand.until("the box has the caret", () => {
+    const box = document.querySelector<HTMLElement>('[role="dialog"] .orbit-composer .cm-content')!;
+    box.scrollIntoView({ block: "nearest" });
+    return document.activeElement === box || (box.focus(), false);
+  });
   for (const one of "@al") await hand.type(one);
   await hand.until("the list", () => [...document.querySelectorAll<HTMLElement>(".suggestion-container .suggestion-item")][0]?.innerText.includes("AlphainO"));
   await hand.key("Enter", "Enter", 13);
