@@ -235,6 +235,7 @@ function createObsidianHarness(): PagesHarness {
     origins,
     clashes: deviceClashes(() => undefined),
     keptAside: () => {},
+    outlived: () => {},
   });
 
   const path = (view: FakeMarkdownView) => view.file?.path ?? "";
@@ -306,7 +307,7 @@ function createObsidianHarness(): PagesHarness {
         windowId,
         onEdit: (target, nextText, typed) => {
           if (!ctrl.engine.isInTurn(path)) {
-            ctrl.engine.onPaneEdited(path, target, nextText, typed);
+            ctrl.engine.onPaneEdited(path, target, nextText, typed, false);
           }
         },
         onComposeEnd: () => ctrl.engine.onCompositionEnd(path),

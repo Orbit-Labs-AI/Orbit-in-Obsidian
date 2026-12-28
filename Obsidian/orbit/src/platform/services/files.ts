@@ -1,6 +1,5 @@
 import type { App, EventRef, TAbstractFile, TFile } from "obsidian";
-import { Refusal, type By, type Clock, type Provider } from "../../kernel/index.ts";
-import { filesChanged, type FileChange, type FileInfo, type Files, type Origin } from "./contract.ts";
+import { Refusal, type By, type Clock, type Provider, filesChanged, type FileChange, type FileInfo, type Files, type Origin } from "../../kernel/index.ts";
 
 export type RawFileEvent =
   | { readonly kind: "created"; readonly path: string; readonly folder: boolean; readonly bytes: number; readonly changed: number; readonly origin: Origin }

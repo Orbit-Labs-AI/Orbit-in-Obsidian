@@ -1,8 +1,8 @@
 import { deepStrictEqual, match, ok, rejects, strictEqual } from "node:assert";
 import { test } from "node:test";
 import {
-  collection, contract, deviceSettings, event, fact, give, implement, key, operation, Orbit, point, Refusal, setting,
-  shape, switchModule, text, updateSettings, whole, writes, type Contract, type Eye, type Module, type Tx,
+  collection, command, contract, deviceSettings, event, fact, give, implement, key, operation, Orbit, point, Refusal, setting,
+  shape, switchModule, text, updateSettings, way, ways, whole, writes, type Contract, type Eye, type Module, type Tx,
 } from "../../src/kernel/index.ts";
 import { Hub } from "../kit/world/carriers.ts";
 import { Device, World } from "../kit/world/world.ts";
@@ -387,4 +387,57 @@ test("rings through when.module or needs are refused with the names in the ring 
   await world.finish(orbit.still());
   strictEqual(orbit.part("tip").on, false);
   await device.close();
+});
+
+test("a dependent module declared first loses and regains its ribbon sign and command when its prerequisite switches off and back on", async () => {
+  let attempts = 0;
+  const prerequisite = contract({ id: "notebook", when: { workspace: "solo", device: "computer" } });
+  const prerequisiteMod: Module = {
+    of: prerequisite,
+    load: async () => {
+      if (++attempts === 2) throw new Error("transitory start failure");
+      return { default: implement(prerequisite, () => ({})) };
+    },
+  };
+  const act = operation({
+    id: "linked.act", feature: "linked.f", does: "read", agent: "may",
+    name: words("Linked action"), what: words("Linked action"), input: shape({}),
+  });
+  const dependent = contract({
+    id: "linked", when: { module: prerequisite }, operations: { act },
+    gives: [command(act), way("ribbon", act)],
+  });
+  const dependentMod: Module = {
+    of: dependent,
+    load: async () => ({ default: implement(dependent, () => ({ operations: { act: () => undefined } })) }),
+  };
+  const list = [dependentMod, prerequisiteMod];
+  const world = new World(18), device = new Device(world, list);
+  const orbit = await world.finish(Orbit.open(device.host(), list, { ...device.setup(), environment: { device: "computer" } }));
+  let current: string[] = [];
+  orbit.me.items(ways, items => { current = items.map(item => `${item.data.kind}:${item.id}`).sort(); });
+  await world.run();
+  await world.finish(orbit.part("notebook").start());
+  deepStrictEqual(current, ["command:linked.act", "ribbon:linked.act"]);
+  strictEqual(orbit.me.may(act, {}).yes, true);
+
+  await world.finish(orbit.me.call(switchModule, { module: "notebook", on: false, for: "device" }, { press: orbit.press() }));
+  await world.finish(orbit.still());
+  deepStrictEqual(current, []);
+  strictEqual(orbit.me.may(act, {}).yes, false);
+
+  await world.finish(orbit.me.call(switchModule, { module: "notebook", on: true, for: "device" }, { press: orbit.press() }));
+  await world.finish(orbit.part("notebook").start().catch(() => undefined));
+  await world.finish(orbit.still());
+  strictEqual(orbit.part("notebook").state, "failed");
+  deepStrictEqual(current, ["command:linked.act", "ribbon:linked.act"]);
+  strictEqual(orbit.me.may(act, {}).yes, true);
+
+  orbit.retry("notebook");
+  await world.finish(orbit.part("notebook").start());
+  await world.finish(orbit.still());
+  strictEqual(orbit.part("notebook").state, "running");
+  deepStrictEqual(current, ["command:linked.act", "ribbon:linked.act"]);
+  strictEqual(orbit.me.may(act, {}).yes, true);
+  await world.finish(orbit.close());
 });

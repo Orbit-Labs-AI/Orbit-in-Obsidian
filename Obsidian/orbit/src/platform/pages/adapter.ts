@@ -17,6 +17,7 @@ export interface PageInternalsReport {
 export interface ObsidianPagesController {
   readonly service: Pages;
   readonly engine: PagesEngine;
+  readonly note: PagesEngine["note"];
   readonly extension: Extension;
   readonly internals: PageInternalsReport;
   flush(): void;
@@ -163,6 +164,7 @@ export function createObsidianPages(options: {
   readonly origins: OriginTracker;
   readonly clashes: ClashStore;
   readonly keptAside: (path: string, others: readonly string[]) => void;
+  readonly outlived: (path: string) => void;
   readonly join?: JoinFn;
   readonly restMs?: number;
   readonly composePollMs?: number;
@@ -288,6 +290,17 @@ export function createObsidianPages(options: {
       const file = findFile(path);
       return file ? app.vault.read(file) : app.vault.adapter.read(path);
     },
+    readBytes: async path => await app.vault.adapter.exists(path) ? new Uint8Array(await app.vault.adapter.readBinary(path)) : null,
+    writeBytes: async (path, bytes) => {
+      const { adapter } = app.vault;
+      const folder = path.slice(0, path.lastIndexOf("/"));
+      origins.markCarrier(path);
+      if (!bytes) await adapter.remove(path);
+      else {
+        if (path.includes("/") && !await adapter.exists(folder)) await adapter.mkdir(folder);
+        await adapter.writeBinary(path, new Uint8Array(bytes).buffer);
+      }
+    },
     process: async (path, origin, work) => {
       const file = findFile(path);
       if (!file) throw new Error("There is no file at " + path);
@@ -307,6 +320,7 @@ export function createObsidianPages(options: {
     looseOf,
     carries: path => origins.carries(path),
     keptAside: options.keptAside,
+    outlived: options.outlived,
   });
   const noticed = (path: string) => engine.onExternalDiskChange(path).catch(() => {});
 
@@ -384,7 +398,7 @@ export function createObsidianPages(options: {
       return;
     }
     if (view.hasFocus || isTyped) markFocused(owner);
-    engine.onPaneEdited(path, view, docText, isTyped, () => update.startState.doc.toString());
+    engine.onPaneEdited(path, view, docText, isTyped, view.compositionStarted, () => update.startState.doc.toString());
   };
 
   const extension: Extension = [
@@ -566,10 +580,10 @@ export function createObsidianPages(options: {
       if (active && isVaultFile(file) && isMarkdownPath(file.path)) void noticed(file.path);
     }),
     app.vault.on("delete", file => {
-      if (active && isVaultFile(file)) engine.onFileDeleted(file.path);
+      if (active && isVaultFile(file)) void engine.onFileDeleted(file.path);
     }),
     app.vault.on("rename", (file, oldPath) => {
-      if (active && isVaultFile(file)) engine.onFileRenamed(oldPath, file.path);
+      if (active && isVaultFile(file)) void engine.onFileRenamed(oldPath, file.path);
     }),
     app.workspace.on("active-leaf-change", leaf => {
       if (active && isPageMarkdownView(leaf?.view, markdownViewClass)) markFocused(leaf.view);
@@ -592,6 +606,7 @@ export function createObsidianPages(options: {
   return {
     service: engine.service,
     engine,
+    note: (path, isSeen, bytes) => engine.note(path, isSeen, bytes),
     extension,
     internals,
     flush: () => engine.flushChanges(),

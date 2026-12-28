@@ -1,0 +1,26 @@
+{"old":"content/export.clean-text","to":"export.redact","why":"Moves from Projects into Export as the shared Markdown redaction step."}
+{"old":"content/export.pdf-batch","to":"export.pdf-batch"}
+{"old":"content/export.pdf-css","to":"export.pdf-css"}
+{"old":"content/export.pdf-dialog","to":"export.pdf-dialog"}
+{"old":"content/export.pdf-engine","to":"export.pdf-engine"}
+{"old":"content/export.pdf-fonts","to":"export.pdf-fonts"}
+{"old":"content/export.pdf-header","to":"export.pdf-header"}
+{"old":"content/export.pdf-links","to":"export.pdf-links"}
+{"old":"content/export.pdf-paper","to":"export.pdf-paper"}
+{"old":"content/export.pdf-properties","to":"export.pdf-properties"}
+{"old":"content/export.pdf-quick","to":"export.pdf-quick"}
+{"old":"content/export.pdf-replace","to":"export.pdf-replace"}
+{"old":"content/export.pdf-standalone","why":"Export is now a built-in module of the single Orbit plugin and inherits Orbit's single language setting."}
+{"old":"content/export.publish-issue","to":"export.publish-issue","why":"Combines issue publishing as a target alongside pull requests in the same publish dialog."}
+{"old":"content/export.publish-page","to":"export.publish-pr"}
+{"old":"content/export.publish-record","to":"export.publish-record"}
+{"old":"content/export.published-list","to":"export.published-list"}
+{"old":"settings/config.pdf-settings","to":"export.pdf-replace"}
+{"old":"settings/export.pdf-commands-and-menus","to":"export.pdf-replace"}
+{"old":"work/export.guard","to":"export.publish-guard","why":"Moves from Projects into Export alongside note publishing."}
+{"old":"work/export.publish","to":"export.publish-pr"}
+{"old":"work/export.publish-issue","to":"export.publish-issue","why":"Combines issue publishing as a target alongside pull requests in the same publish dialog."}
+{"old":"work/export.published-list","to":"export.published-list"}
+{"old":"work/export.record-follows","to":"export.publish-record"}
+{"old":"work/export.redact","to":"export.redact","why":"Moves from Projects into Export as the shared Markdown redaction step."}
+{"old":"work/export.resume","to":"export.publish-resume","why":"Moves from Projects into Export as crash-safe resume for publication."}
