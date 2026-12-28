@@ -141,6 +141,7 @@ export class OrbitComposer extends Writer implements Composer {
     let anyAsked = false;
     for (const [trigger, own] of known) {
       if (!trigger.before) continue;
+      if (this.gone) return { outcome: "back" };
       anyAsked = true;
       const answer = await this.#put(trigger, { ...asked, picks: own }, allowWithoutAsking);
       if (answer === "back") return { outcome: "back" };
@@ -178,7 +179,7 @@ export class OrbitComposer extends Writer implements Composer {
       this.#question = writing.question = question;
       writing.tell();
       Promise.resolve()
-        .then(() => trigger.before!(asked, stop.signal))
+        .then(() => !settled && trigger.before!(asked, stop.signal))
         .then(
           yes => answer(yes ? "go" : "back"),
           error => {

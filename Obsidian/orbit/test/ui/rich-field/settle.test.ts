@@ -12,12 +12,13 @@ const { Component } = await import("obsidian");
 const { OrbitComposer } = await import("../../../src/ui/rich-field/composer.ts");
 const { byOrbit, oneLine, setLocked, unlocked } = await import("../../../src/ui/rich-field/core.ts");
 const { Writings } = await import("../../../src/ui/rich-field/drafts.ts");
-const { picked } = await import("../../../src/ui/rich-field/picks.ts");
+const { addPicks, picked } = await import("../../../src/ui/rich-field/picks.ts");
 const { OrbitText } = await import("../../../src/ui/rich-field/text.ts");
+const { FIELD_WORDS, say } = await import("../../../src/ui/rich-field/words.ts");
 const { SETTLE_TIMEOUT_MS } = await import("../../../src/ui/rich-field/writer.ts");
 
 import type { Inner, OrbitField } from "../../../src/ui/rich-field/field.ts";
-import type { Base, ComposerOptions, DraftKey, FieldOptions, Sent, TextOptions, Trigger } from "../../../src/ui/rich-field/types.ts";
+import type { Base, ComposerOptions, DraftKey, FieldOptions, Picked, Sent, TextOptions, Trigger } from "../../../src/ui/rich-field/types.ts";
 import type { Shared } from "../../../src/ui/rich-field/writer.ts";
 
 class TestEl {
@@ -1051,4 +1052,178 @@ test("smaller points: a hanging send warns after a few seconds and lets the pers
   assert.equal(keys[0], keys[1]);
   assert.equal(await store.get(key), null);
   host2.owner.unload();
+});
+
+interface Sender {
+  readonly box: TestableComposer;
+  close(): void;
+}
+
+function senders(store: MemoryDraftStore, clock: FakeClock, triggers: readonly Trigger[], send: ComposerOptions["send"]) {
+  const writings = new Writings(store, clock);
+  const shared: Shared = { triggers, writings, clock, merge: standInMergeThree, notify: () => {} };
+  const open = async (draft: DraftKey): Promise<Sender> => {
+    const host = makeHost();
+    const parent = new TestEl("div", "en") as unknown as HTMLElement;
+    const box = host.owner.addChild(new TestableComposer(host, parent, { label: "Reply", draft, send }, shared));
+    await box.ready;
+    return { box, close: () => host.owner.unload() };
+  };
+  return { writings, open };
+}
+
+const mentions = (id: string, before: NonNullable<Trigger["before"]>): Trigger => ({
+  id,
+  opens: "@",
+  find: () => [],
+  show: () => {},
+  text: () => "",
+  before,
+});
+
+const pickOf = (trigger: string, text: string, from: number): Picked => ({
+  id: `pick-${trigger}`,
+  trigger,
+  value: `agent:${text}`,
+  text,
+  from,
+  to: from + text.length,
+});
+
+test("an earlier draft that the disk gives back before a sending leaves stops it: the joined draft is reviewed and goes out once, with its key", async () => {
+  for (const moment of ["draft being written", "question open", "answer being written"] as const) {
+    const clock = new FakeClock();
+    const store = new MemoryDraftStore();
+    const key: DraftKey = ["comment", "recovered", moment];
+    const calls: Array<{ readonly text: string; readonly key: string | undefined }> = [];
+    let first = true;
+    const ask = mentions("mention.name", async () => {
+      if (!first || moment === "draft being written") return true;
+      first = false;
+      store.failGets(null);
+      if (moment === "answer being written") return true;
+      await writings.flush();
+      return false;
+    });
+    const { writings, open } = senders(store, clock, [ask], async (text, sending) => {
+      calls.push({ text, key: sending.key });
+      return { done: true };
+    });
+    store.seed({ key, text: "Earlier", at: new Date(clock.now()).toISOString() });
+    store.failGets("unavailable");
+    const { box, close } = await open(key);
+    box.headlessField.type("New @AlphainO");
+    box.headlessField.view.dispatch({ effects: addPicks.of([pickOf("mention.name", "@AlphainO", 4)]) });
+    assert.equal(await box.settle(), "only here", moment);
+    if (moment === "draft being written") store.failGets(null);
+
+    await box.send();
+    assert.equal(calls.length, 0, moment);
+    assert.equal(box.headlessField.text, "Earlier\nNew @AlphainO", moment);
+    assert.equal(box.state, "draft", moment);
+    assert.equal(box.headlessField.locked, false, moment);
+    assert.ok(box.el.textContent?.includes(say(FIELD_WORDS.loadedEarlierDraft, "en")), moment);
+    const kept = await store.get(key);
+    assert.equal(kept?.text, "Earlier\nNew @AlphainO", moment);
+    assert.equal(kept?.sending, undefined, moment);
+    assert.deepEqual(kept?.picks?.map(({ from }) => from), [12], moment);
+
+    await box.send();
+    assert.deepEqual(calls.map(({ text }) => text), ["Earlier\nNew @AlphainO"], moment);
+    assert.ok(calls[0]?.key, moment);
+    assert.equal(await store.get(key), null, moment);
+    close();
+    await clock.flushMicrotasks();
+  }
+});
+
+test("what the disk gives back while a sending is on its way waits until it has arrived, so sent words are not kept to be sent again", async () => {
+  const clock = new FakeClock();
+  const store = new MemoryDraftStore();
+  const key: DraftKey = ["comment", "recovered", "on its way"];
+  const arrived = deferred<Sent>();
+  const calls: string[] = [];
+  const { writings, open } = senders(store, clock, [], text => {
+    calls.push(text);
+    return calls.length === 1 ? arrived.promise : Promise.resolve({ done: true });
+  });
+  store.seed({ key, text: "Earlier", at: new Date(clock.now()).toISOString() });
+  store.failGets("unavailable");
+  const one = await open(key);
+  one.box.headlessField.type("New");
+  const sending = one.box.send();
+  await clock.flushMicrotasks();
+  assert.deepEqual(calls, ["New"]);
+
+  store.failGets(null);
+  await writings.flush();
+  const two = await open(key);
+  assert.equal(two.box.headlessField.text, "New");
+  arrived.resolve({ done: true });
+  await sending;
+  assert.equal(one.box.headlessField.text, "");
+  assert.equal(two.box.headlessField.text, "");
+  assert.equal((await store.get(key))?.text, "Earlier");
+
+  two.box.headlessField.type("Next");
+  await two.box.settle();
+  assert.equal(one.box.headlessField.text, "Earlier\nNext");
+  one.close();
+  two.close();
+  await clock.flushMicrotasks();
+});
+
+test("a box closed at any moment before its questions are answered asks nothing more and leaves the draft free in every window", async () => {
+  const seen = new Set<string>();
+  for (let turns = 0; turns < 80; turns++) {
+    const clock = new FakeClock();
+    const store = new MemoryDraftStore();
+    const key: DraftKey = ["comment", "closed", String(turns)];
+    let closed = false;
+    let sent = 0;
+    const asked: string[] = [];
+    const tooLate: string[] = [];
+    const ask = (id: string, answer: () => Promise<boolean>): Trigger =>
+      mentions(id, () => {
+        (closed ? tooLate : asked).push(id);
+        return answer();
+      });
+    const { open } = senders(
+      store,
+      clock,
+      [ask("mention.name", async () => true), ask("mention.task", () => new Promise<boolean>(() => {}))],
+      async () => {
+        sent++;
+        return { done: true };
+      },
+    );
+    store.seed({
+      key,
+      text: "@AlphainO #42",
+      picks: [pickOf("mention.name", "@AlphainO", 0), pickOf("mention.task", "#42", 10)],
+      at: new Date(clock.now()).toISOString(),
+    });
+    const one = await open(key);
+    const other = await open(key);
+    void one.box.send();
+    await clock.flushMicrotasks(turns);
+    closed = true;
+    one.close();
+    await clock.flushMicrotasks(80);
+    const again = await open(key);
+    await clock.advance(15_000);
+    for (const { box } of [other, again]) {
+      assert.equal(box.state, "draft", String(turns));
+      assert.equal(box.headlessField.locked, false, String(turns));
+      assert.equal(box.headlessField.text, "@AlphainO #42", String(turns));
+    }
+    assert.deepEqual(tooLate, [], String(turns));
+    assert.equal(sent, 0);
+    assert.equal((await store.get(key))?.sending, undefined, String(turns));
+    seen.add(asked.join(" "));
+    other.close();
+    again.close();
+    await clock.flushMicrotasks();
+  }
+  assert.deepEqual([...seen], ["", "mention.name", "mention.name mention.task"]);
 });
