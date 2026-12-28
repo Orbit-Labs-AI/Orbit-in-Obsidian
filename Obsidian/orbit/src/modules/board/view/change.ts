@@ -1,5 +1,5 @@
 import type { ItemNow, Seen, Step } from "../../../contracts/detail.ts"
-import { archiveTask, priorities, restoreTask, statuses, taskFields } from "../../../contracts/task.ts"
+import { archiveTask, deleteTask, priorities, restoreTask, statuses, taskFields } from "../../../contracts/task.ts"
 import { act } from "../../../contracts/detail.ts"
 import { asWritten, Button, component, dateSlip, EditableWord, fill, h, ItemLink, menu, PickerList, PlainField, popover, s, Segmented, sentence, state, StateMark, Toolbar, type Child, type From, type Opens, type PickerOption, type ToolbarAction, type Words } from "../../../ui/index.ts"
 import { refusals, taskKind } from "../../../contracts/board.ts"
@@ -9,7 +9,8 @@ import { pair, type Board, type Row } from "./board.ts"
 const words = {
   state: ["改变状态", "Change the state"], due: ["设置截止日期", "Set the due date"], priority: ["设置优先级", "Set the priority"], project: ["移到项目", "Move to a project"], who: ["交给谁做", "Give it to somebody"], agent: ["交给 Agent", "Give it to an agent"],
   open: ["打开任务", "Open the task"], archive: ["归档", "Archive"], unarchive: ["取回", "Take it out of the archive"],
-  cancel: ["取消", "Cancel"], together: ["{name}：", "{name}:"], finishAll: ["全部完成（{n} 项）", "Finish all {n}"], acceptAll: ["全部验收通过（{n} 项）", "Accept all {n}"], archiveAll: ["全部归档（{n} 项）", "Archive all {n}"],
+  cancel: ["取消", "Cancel"], together: ["{name}：", "{name}:"], finishAll: ["全部完成（{n} 项）", "Finish all {n}"], acceptAll: ["全部验收通过（{n} 项）", "Accept all {n}"], archiveAll: ["全部归档（{n} 项）", "Archive all {n}"], delete: ["删除", "Delete"], deleteAll: ["全部删除（{n} 项）", "Delete all {n}"],
+  notYours: ["只有提出或创建它的人可以删除", "Only who asked for it or made it can delete it"],
   news: ["刚被改过：{titles}。下面是现在的内容，请再确认", "Just changed: {titles}. This is how it is now; confirm it again"],
 } as const satisfies Record<string, Words>
 
@@ -31,18 +32,20 @@ const StepSlip = component({
     return before && sentence(fill(words.news, { titles: titles.length ? [titles.join("、"), titles.join(", ")] : asWritten(item.title) }), {})
   }
   return () => {
-    const steps = stepsNow(), asked = steps.find(step => step.id === asks.value)
-    if (now.value && !steps.length) return sentence(pair(refusals[now.value.fate === "deleted" ? "missing-id" : "read-only"]), {})
+    const all = stepsNow(), asked = all.find(step => step.id === asks.value), steps = all.filter(step => !step.destroys)
+    if (now.value && !all.length) return sentence(pair(refusals[now.value.fate === "deleted" ? "missing-id" : "read-only"]), {})
+    if (!asked && asks.value === "delete") return now.value && sentence(words.notYours, {})
     if (!asked) return [news(steps[0]), h(Toolbar, { label: words.state, along: "column", edge: "start", words: "shown", actions: steps.map((step): ToolbarAction => ({
-      id: step.id, icon: step.icon, label: pair(step.name), onPress: from => { if (step.along?.items.length || step.words?.needed) asks.value = step.id; else return go(step, [], from.event) },
+      id: step.id, icon: step.icon, label: pair(step.name), onPress: from => { if (step.along?.items.length || step.words?.needed || step.says) asks.value = step.id; else return go(step, [], from.event) },
     })) })]
     const along = asked.along?.items ?? [], blocked = asked.words?.needed && !typed.value.trim() ? pair(asked.words.name) : undefined
     return [
       news(asked),
+      (asked.says ?? []).map(({ words, with: values }) => sentence(fill(pair(words), values ?? {}), {})),
       along.length > 0 && sentence(fill(words.together, { name: pair(asked.along!.name) }), {}),
       along.map(one => h(ItemLink, { key: one.key, title: one.title, to: "task", onOpen: () => { const found = board.tasks.peek()?.byKey.get(one.key); if (found) void board.open(found) } })),
       asked.words && h(PlainField, { label: pair(asked.words.name), value: typed }),
-      h(Button, { label: along.length ? fill(asked.id === "accept" ? words.acceptAll : asked.id === "archive" ? words.archiveAll : words.finishAll, { n: along.length + 1 }) : pair(asked.name), tone: "main", blocked, onPress: (from: From) => go(asked, along, from.event) }),
+      h(Button, { label: along.length ? fill(asked.id === "accept" ? words.acceptAll : asked.id === "archive" ? words.archiveAll : asked.destroys ? words.deleteAll : words.finishAll, { n: along.length + 1 }) : pair(asked.name), tone: asked.destroys ? "danger" : "main", blocked, onPress: (from: From) => go(asked, along, from.event) }),
       h(Button, { label: words.cancel, onPress: close }),
     ]
   }
@@ -111,5 +114,6 @@ export function actionsOf(board: Board, { key, item }: Row): readonly ToolbarAct
     ...item.status === "archived" ? [{ id: "unarchive", icon: "archive-restore", label: words.unarchive, onPress: put(restoreTask) }] : [
       { id: "state", icon: "circle-dot", label: words.state, onPress: at(steps(board, item)) }, ...board.mayEdit(item) ? change : [], { id: "archive", icon: "archive", label: words.archive, onPress: below ? at(steps(board, item, "archive")) : put(archiveTask) },
     ],
+    ...board.stay.may(deleteTask, { tasks: [item.key] }).yes ? [{ id: "delete", icon: "trash-2", label: words.delete, tone: "danger" as const, onPress: at(steps(board, item, "delete")) }] : [],
   ]
 }

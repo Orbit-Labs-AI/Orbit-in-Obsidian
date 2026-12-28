@@ -87,6 +87,7 @@ export type Said = string | number | { readonly item: Key; readonly title: strin
 export interface Line { readonly words: Name; readonly with?: Readonly<Record<string, Said>>; readonly tone?: "crit" | "warn" | "ai"; readonly acts?: readonly Step[] }
 
 export interface Answer { readonly words: string; readonly along: readonly Seen[] }
+export interface Told { readonly words: Name; readonly with?: Readonly<Record<string, string | number>> }
 export interface Step {
   readonly id: string;
   readonly name: Name;
@@ -94,6 +95,8 @@ export interface Step {
   readonly icon: string;
   readonly item: Seen;
   readonly rare?: true;
+  readonly destroys?: true;
+  readonly says?: readonly Told[];
   readonly words?: { readonly name: Name; readonly needed?: true };
   readonly along?: { readonly name: Name; readonly items: readonly Seen[]; readonly whole?: true };
   readonly act: (answer: Answer) => Act;
@@ -110,7 +113,8 @@ interface Shown {
 }
 export type ItemNow =
   | Shown & { readonly fate: "here"; readonly steps: readonly Step[]; readonly next?: string; readonly mayNot: readonly string[]; readonly open: readonly Open[] }
-  | Shown & { readonly fate: "damaged" | "deleted" }
+  | Shown & { readonly fate: "damaged" }
+  | Shown & { readonly fate: "deleted"; readonly steps: readonly Step[] }
   | { readonly fate: "on-its-way" | "unknown" };
 
 export interface Row {

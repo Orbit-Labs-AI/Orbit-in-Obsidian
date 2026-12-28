@@ -9,9 +9,10 @@ import { compileFilter, isFilter, type FieldValue } from "../../shared/filter.ts
 import { closed, type TaskIndex } from "../../shared/tasks.ts";
 import { accepted, acceptorOf, concerns } from "../../shared/held.ts";
 import { rights } from "./rights.ts";
+import { Trash } from "./trash.ts";
 import { changed, need, type Work } from "./work.ts";
 
-type Reads = Pick<Implementation<typeof taskModule>["operations"], "getTask" | "getDescription" | "listTasks">;
+type Reads = Pick<Implementation<typeof taskModule>["operations"], "deletedPlaces" | "getTask" | "getDescription" | "listDeleted" | "listTasks">;
 type Request = Of<typeof getTask.input>;
 type Part = typeof parts[number];
 type Run = TaskProfile["runs"]["rows"][number];
@@ -170,6 +171,25 @@ export function reads(work: Work): Reads {
       const { text, revision, clashes } = await eye.text(tasks, task, "description");
       if (need(eye, task).$.revision !== revision) throw changed();
       return { text, revision, clashes: clashes.map(({ mine, theirs }) => ({ mine, theirs })) };
+    },
+    deletedPlaces(_, eye) {
+      let all = 0;
+      for (const _row of eye.deletedOf(tasks)) all++;
+      return { all, places: work.index(eye).gone().slice(0, limits.places).map(({ key, title, parent, project, beforeMove }) => ({ key, title, parent, project, beforeMove })) };
+    },
+    listDeleted({ limit = 100, after }, eye) {
+      const trash = new Trash(work, eye), solo = context.workspace.kind === "solo";
+      const rows = trash.rows.map(row => ({ row, place: position(row.$.last, row.key) })).sort((a, b) => compare(b.place, a.place)).filter(({ place }) => !after || place < after);
+      return {
+        tasks: rows.slice(0, limit).map(({ row }) => {
+          const { key, title, status, $: { revision, last: { at, by: { person, agent } } } } = row;
+          return {
+            key, title, status, revision, at, by: solo && !agent ? null : { person, agent: agent?.id ?? null }, may: trash.may(row),
+            along: trash.along(row).slice(0, limits.atOnce - 1).map(({ key, $: { revision } }) => ({ key, revision })),
+          };
+        }),
+        more: rows.length > limit ? rows[limit - 1]!.place : null,
+      };
     },
     async listTasks({ in: scope = "open", search, filters, limit = 100, after }, eye) {
       const index = work.index(eye), today = work.today;

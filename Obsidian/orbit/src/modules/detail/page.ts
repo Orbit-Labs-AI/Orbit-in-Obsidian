@@ -144,8 +144,9 @@ export class Page {
   }
 
   take(step: Step, event: unknown): Promise<boolean> {
-    if (!this.writable) return Promise.resolve(false);
-    const own = step.item.key === this.key, plain = step.along || step.words ? null : step.act({ words: "", along: [] });
+    const now = this.now.peek();
+    if (!this.writable && !(now?.fate === "deleted" && now.steps.some(one => one.id === step.id && step.item.key === this.key))) return Promise.resolve(false);
+    const own = step.item.key === this.key, plain = step.along || step.words || step.says ? null : step.act({ words: "", along: [] });
     if (plain && !(plain.by.agent === "never" && own && this.news.peek().length)) return this.#step(step, plain, event);
     this.#clear(step.id);
     this.question.value = { step, fields: own ? this.news.peek() : [], differs: [], again: false, gone: false };

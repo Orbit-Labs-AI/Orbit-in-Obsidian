@@ -32,7 +32,7 @@ export class Work {
 
   index(look: Look, restoring: readonly Task[] = []) {
     function* rows() { yield* look.all(tasks); yield* restoring; }
-    return new TaskIndex(rows(), {
+    return new TaskIndex<Task, Task>(rows(), {
       today: this.today, deleted: key => look.fate(tasks, key) === "deleted" ? look.deleted(tasks, key) : undefined, other: key => this.other(key, look),
     });
   }

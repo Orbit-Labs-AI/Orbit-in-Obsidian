@@ -1,4 +1,4 @@
-import { placesOf, type Choice, type Line, type Row, type Seen, type Step, type Text, type Values, type Workspace } from "../../contracts/detail.ts";
+import { placesOf, type Choice, type ItemNow, type Line, type Row, type Seen, type Step, type Text, type Values, type Workspace } from "../../contracts/detail.ts";
 import type { Day, Key, Name, Stamp, Type } from "../../kernel/index.ts";
 import { localDay } from "../../shared/day.ts";
 import {
@@ -270,7 +270,7 @@ export class PageView extends View {
   }
   rare(): readonly MenuLine[] {
     const { page, screen: { ui } } = this, now = page.now.value;
-    return now?.fate !== "here" ? [] : [...now.steps.filter(step => step.rare).map(step => ({ id: `detail.${step.id}`, icon: step.icon, label: pair(step.name), onPress: (from: From) => this.take(step, from) })), ...ui.lines(page.data.kind, { id: page.key })];
+    return now?.fate !== "here" ? [] : [...now.steps.filter(step => step.rare).map(step => ({ id: `detail.${step.id}`, icon: step.icon, label: pair(step.name), ...(step.destroys && { section: "danger" as const }), onPress: (from: From) => this.take(step, from) })), ...ui.lines(page.data.kind, { id: page.key })];
   }
 
   fieldNames(names: readonly string[]): Words { const all = names.map(name => name === "state" ? words.state : this.nameOf(name)); return [all.map(one => one[0]).join("、"), all.map(one => one[1]).join(", ")]; }
@@ -284,10 +284,11 @@ export class PageView extends View {
     return [
       again ? h(AlertBar, { key: "question", tone: "warn", text: fill(words.again, { what: changes }), exits: [{ label: words.seen, onPress: () => { this.page.look(); } }, { label: words.drop, onPress: drop }] })
         : fields.length > 0 && h(AlertBar, { key: "since", tone: "warn", text: fill(this.workspace === "solo" ? words.sinceAlone : words.since, { names: this.fieldNames(fields) }) }),
+      ...(step.says ?? []).map(({ words, with: values }) => sentence(fill(pair(words), values ?? {}), {})),
       along.length > 0 && sentence(pair(step.along!.name), {}),
       along.length > 0 && list<Seen>({ ...this.along(step), rows: along, ...(!step.along!.whole && { chosen: this.chosen }) }),
       !again && (step.words ? this.reason(step) : h(ActionRow, { key: "answer", label: name },
-        h(Button, { key: "yes", icon: step.icon, tone: "main", label: this.yes(name, step), onPress: (from: From) => this.page.confirm("", this.chosen.peek(), from.event) }),
+        h(Button, { key: "yes", icon: step.icon, tone: step.destroys ? "danger" : "main", label: this.yes(name, step), onPress: (from: From) => this.page.confirm("", this.chosen.peek(), from.event) }),
         h(Button, { key: "no", label: words.drop, onPress: drop }))),
     ];
   }
@@ -381,8 +382,7 @@ export class PageView extends View {
     const parts = (names: readonly string[]) => names.map(name => this.part(page.parts.find(part => part.name === name)!));
     return [
       this.sentence(said.words, stateWord),
-      now.fate === "deleted" && h(AlertBar, { key: "deleted", tone: "warn", text: words.deleted }),
-      ...shown.lines.slice(0, 3).map((line, at) => this.line(line, at)),
+      now.fate === "deleted" ? this.gone(now) : shown.lines.slice(0, 3).map((line, at) => this.line(line, at)),
       this.rivals(),
       this.troubles(),
       page.question.value ? this.question() : this.steps(this.adds(add, page.parts, (part, close) => this.add(part, close))),
@@ -390,6 +390,9 @@ export class PageView extends View {
       ...parts(main),
       advanced.length > 0 && h(Advanced, { key: "advanced", holds: words.advanced, place: `detail.${page.data.kind}` }, this.facts(advanced, words.advanced)),
     ];
+  }
+  gone({ lines: [line], steps: [step] }: Extract<ItemNow, { readonly fate: "deleted" }>): Child {
+    return h(AlertBar, { key: "deleted", tone: "warn", text: line ? this.lineWords(line) : words.deleted, ...(step && { exits: [{ label: pair(step.name), onPress: (from: From) => this.take(step, from) }] as const }) });
   }
   aside(): Child {
     const { beside } = this.arranged.value;

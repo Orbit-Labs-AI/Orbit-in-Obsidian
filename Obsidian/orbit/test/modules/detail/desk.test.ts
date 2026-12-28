@@ -3,7 +3,7 @@ import { test } from "node:test";
 import { blanks, detailModule, dropBlank, keepBlank, type Seen, type Text } from "../../../src/contracts/detail.ts";
 import { editorModule } from "../../../src/contracts/editor.ts";
 import { createProject, projectModule, projects } from "../../../src/contracts/project.ts";
-import { archiveTask, createTask, moveTask, reopenTask, taskItem, taskModule, tasks, updateTask, type TaskKey } from "../../../src/contracts/task.ts";
+import { archiveTask, cancelTask, createTask, deleteTask, moveTask, reopenTask, taskItem, taskModule, tasks, updateTask, type TaskKey } from "../../../src/contracts/task.ts";
 import { resolveConflict, type Key, type Module, type Orbit, type Stay } from "../../../src/kernel/index.ts";
 import { Blank } from "../../../src/modules/detail/blank.ts";
 import { Desk, type DeskPorts, type Shown } from "../../../src/modules/detail/desk.ts";
@@ -593,4 +593,36 @@ test("Done is taken back with a press on Undo or its key; what can't be taken ba
   await world.finish(me.call(reopenTask, { tasks: [key!] }, { expect: me.get(tasks, key!)!.$.revision }));
   await world.finish(unpressed.undo!(click));
   deepStrictEqual([status(), told.at(-1)!.says.en, errors], ["todo", "It has been changed since, so nothing was undone.", []]);
+});
+
+test("Delete always asks first, then the page says so and offers Restore, and the message takes it back with the press", async () => {
+  const one = await alone(), { world, me, told, make, open, desk } = one, [key] = await make({ title: "Order the labels" }) as [TaskKey], page = await open(key), view = viewOf(one, page);
+  deepStrictEqual(view.rare().map(line => line.section).at(-1), "danger");
+  await page.take(step(page, "delete"), click);
+  strictEqual(me.fate(tasks, key), "here");
+  strictEqual(page.question.peek()!.step.id, "delete");
+  strictEqual(await world.finish(page.confirm("", new Set(), click)), true);
+  deepStrictEqual([me.fate(tasks, key), page.now.peek()!.fate, page.question.peek(), told.at(-1)!.says.en], ["deleted", "deleted", null, "Moved to the trash"]);
+  await world.finish(told.at(-1)!.undo!(click));
+  await world.run();
+  strictEqual(page.now.peek()!.fate, "here");
+  await page.take(step(page, "delete"), click);
+  await world.finish(page.confirm("", new Set(), click));
+  const now = page.now.peek()!;
+  if (now.fate !== "deleted") throw new Error(now.fate);
+  await world.finish(page.take(now.steps[0]!, click));
+  deepStrictEqual([me.fate(tasks, key), told.at(-1)!.says.en, desk.top], ["here", "Restored", page]);
+});
+
+test("a task in the trash opens with its last words, and the refusal to restore it below a finished parent names that parent", async () => {
+  const { world, me, make, open } = await alone(), [book, page] = await make({ title: "Book", subtasks: [{ title: "Page", description: "Two columns" }] }) as [TaskKey, TaskKey];
+  await world.finish(me.call(deleteTask, { tasks: [page] }, { expect: [me.get(tasks, page)!.$.revision] }));
+  await world.finish(me.call(updateTask, { tasks: [book], set: { title: "The book" } }));
+  const shown = await open(page), now = shown.now.peek()!;
+  if (now.fate !== "deleted") throw new Error(now.fate);
+  strictEqual(now.texts["description"]!.text, "Two columns");
+  const seen = me.get(tasks, book)!.$.revision;
+  await world.finish(me.call(cancelTask, { tasks: [book] }, { expect: [seen] }));
+  strictEqual(await world.finish(shown.take((shown.now.peek() as typeof now).steps[0]!, click)), false);
+  strictEqual(shown.troubles.peek().get("restore")!.says.en, "Reopen the parent “The book” first.");
 });

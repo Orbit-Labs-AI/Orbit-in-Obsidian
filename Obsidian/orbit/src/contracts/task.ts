@@ -20,7 +20,7 @@ export const priorities = {
 } as const satisfies Record<string, Name>;
 export type Priority = keyof typeof priorities;
 
-export const limits = { title: 300, description: 200_000, words: 20_000, passage: 2_000, members: 100, levels: 8, atOnce: 1_000, page: 10, pageBytes: 4_000, firstWords: 4_000, profileBytes: 64_000 } as const;
+export const limits = { title: 300, description: 200_000, words: 20_000, passage: 2_000, members: 100, levels: 8, atOnce: 1_000, page: 10, trash: 5_000, places: 10_000, pageBytes: 4_000, firstWords: 4_000, profileBytes: 64_000 } as const;
 
 const person = text<By["person"]>(80);
 const agent = text<NonNullable<By["agent"]>["id"]>(80);
@@ -342,7 +342,7 @@ export const archiveTask = operation({
 export const deleteTask = operation({
   ...authority("delete"), feature: "task.delete", does: "write",
   name: { zh: "删除任务", en: "Delete a task" },
-  what: { zh: "放进回收站，30 天内可以恢复。子任务归到最近的上级，原记录不变。", en: "Move only the named tasks to the trash for 30 days. Subtasks appear under the nearest remaining parent." },
+  what: { zh: "只把列出的任务放进回收站，可以从那里恢复；写过的内容留在历史里。没有列出的子任务归到最近的上级，原记录不变。", en: "Moves only the named tasks to the trash, from where they can be restored; their words stay in the history. Subtasks that aren't named appear under the nearest remaining parent." },
   input: shape({ tasks: which, reason }),
   output: written,
   writes: [writes(tasks, { delete: true })],
@@ -464,6 +464,31 @@ export const listTasks = operation({
   example: { input: { filters: { next: [true] } } },
 });
 
+const deletedBy = shape({ person, agent: orNull(agent) });
+const inTrash = shape({
+  key: task, title: text(limits.title), status: one(statuses), revision: text<Revision>(1_600, { zh: "恢复时作为 expect 交回", en: "Give it back as expect when you restore it" }), at: moment({ zh: "删除的时间", en: "When it was deleted" }),
+  by: orNull(deletedBy, { zh: "谁删除的；个人空间里由本人删除的不写", en: "Who deleted it; null in a personal workspace unless it was an agent" }),
+  along: list(shape({ key: task, revision: text<Revision>(1_600) }), limits.atOnce, { zh: "同一次删除的子任务，可以一起恢复", en: "Subtasks deleted in the same step, which can come back with it" }),
+  may: flag({ zh: "调用者可以恢复", en: "The caller may restore it" }),
+});
+export type InTrash = Of<typeof inTrash>;
+export const listDeleted = operation({
+  id: "task.list-deleted", feature: "task.delete", does: "read", agent: "may",
+  name: { zh: "查看回收站", en: "List deleted tasks" },
+  what: { zh: "列出已删除的任务，最近删除的在先，写明何时、由谁删除。", en: "The deleted tasks, the latest first, with when and by whom." },
+  input: shape({ limit: maybe(whole(1, limits.trash)), after }),
+  output: shape({ tasks: list(inTrash, limits.trash), more }),
+});
+const deletedPlace = shape({ key: task, title: text(limits.title), parent: orNull(task), project: orNull(key("project")), beforeMove: orNull(key("project")) });
+export type DeletedPlace = Of<typeof deletedPlace>;
+export const deletedPlaces = operation({
+  id: "task.deleted-places", feature: "task.delete", does: "read", agent: "may",
+  name: { zh: "已删除的任务原来在哪里", en: "Where deleted tasks stood" },
+  what: { zh: "回收站里有多少项，以及现有任务仍然指向的那些原来在哪里。", en: "How many are in the trash, and where those stood to which a remaining task still points." },
+  input: shape({}),
+  output: shape({ all: whole(0, 1_000_000), places: list(deletedPlace, limits.places) }),
+});
+
 const about = { of: tasks } as const;
 export const created = event({ id: "task.created", feature: "task.create", name: { zh: "新任务", en: "New task" }, ...about, is: "created" });
 export const updated = event({ id: "task.updated", feature: "task.edit", name: { zh: "任务已修改", en: "Task changed" }, ...about, is: "changed" });
@@ -555,7 +580,7 @@ export const taskModule = contract({
 
   collections: [tasks], reads: [projects],
   operations: {
-    archiveTask, assignTask, cancelTask, createTask, deleteTask, finishTask, getTask, getDescription, listTasks, moveTask, reopenTask, restoreTask, setAcceptor, setPermission, splitTask, submitTask,
+    archiveTask, assignTask, cancelTask, createTask, deletedPlaces, deleteTask, finishTask, getTask, getDescription, listDeleted, listTasks, moveTask, reopenTask, restoreTask, setAcceptor, setPermission, splitTask, submitTask,
     updateTask,
   },
   events: [created, deleted, finished, moved, restored, submitted, updated],

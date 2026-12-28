@@ -204,3 +204,38 @@ test("a change elsewhere that touches nothing on the page says nothing, and nobo
   await world.finish(me.call(updateTask, { tasks: [key!], set: { title: "Three" } }));
   strictEqual(page.seen.all.length, after);
 });
+
+test("the question before deleting names what goes along, what stays, what waits for it and that the words stay; Restore brings all of it back", async () => {
+  const { on, open, make, me } = await desk(), [book, cover, index] = await make({ title: "Book", description: "All of it", subtasks: [{ title: "Cover" }, { title: "Index", status: "done" }] }) as [TaskKey, TaskKey, TaskKey];
+  const [send] = await make({ title: "Send", prerequisites: [cover] }) as [TaskKey], page = await open(book), below = await open(index), step = page.step("delete");
+  deepStrictEqual([step.rare, step.destroys, step.along!.whole, step.along!.items.map(one => one.title)], [true, true, true, ["Cover"]]);
+  deepStrictEqual(step.says!.map(({ words, with: values }) => [words.en, values?.["name"]]), [
+    ["The subtask {name} stays and moves up a level.", "Index"], ["{name} waits for it and won’t wait any longer.", "Send"], ["It disappears from all devices and can be restored from the trash. Its words stay in the history.", undefined],
+  ]);
+  await on(answer(step));
+  deepStrictEqual([book, cover, index].map(key => me.fate(tasks, key)), ["deleted", "deleted", "here"]);
+  const { now } = page.seen;
+  if (now.fate !== "deleted") throw new Error(now.fate);
+  deepStrictEqual([now.item.title, now.texts["description"]!.text, now.lines[0]!.words.en], ["Book", "All of it", "Deleted on {day}; this is what it said last."]);
+  deepStrictEqual([below.here.lines[0]!.words.en, below.here.lines[0]!.with!["name"]], ["Its parent {name} was deleted, so it now stands at the top level.", { item: book, title: "Book" }]);
+  strictEqual((await open(send)).here.lines.length, 0);
+  await on(answer(now.steps[0]!));
+  deepStrictEqual([page.here.fate, me.get(tasks, cover)!.parent, below.here.lines], ["here", book, []]);
+});
+
+test("in a team only who asked for it or made it may delete, others' open subtasks stay, and the page names who deleted", async () => {
+  const world = new World(23), hub = new Hub(world), ada = await desk("ada", Member, world), bob = await desk("bob", Member, world), meet = async () => { for (let turn = 0; turn < 2; turn++) for (const { device } of [ada, bob]) { await world.finish(hub.meet(device, "git")); await world.run(); } };
+  const [book] = await ada.make({ title: "Book" }) as [TaskKey];
+  await meet();
+  const [page] = await bob.make({ title: "Page", parent: book }) as [TaskKey];
+  await meet();
+  const here = await ada.open(book), there = await bob.open(book);
+  strictEqual(there.step("delete"), undefined);
+  deepStrictEqual([here.step("delete").along, here.step("delete").says![0]!.with!["name"]], [undefined, "Page"]);
+  await ada.on(answer(here.step("delete")));
+  await meet();
+  const { now } = there.seen;
+  if (now.fate !== "deleted") throw new Error(now.fate);
+  deepStrictEqual([now.steps, now.lines[0]!.with!["person"]], [[], { person: "ada" }]);
+  strictEqual(bob.me.get(tasks, page)!.parent, book);
+});

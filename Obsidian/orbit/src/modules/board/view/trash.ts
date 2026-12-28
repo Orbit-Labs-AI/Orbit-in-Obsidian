@@ -1,0 +1,39 @@
+import { statuses, type InTrash } from "../../../contracts/task.ts"
+import { localDay } from "../../../shared/day.ts"
+import { asWritten, Button, component, fill, FootLine, h, list, LoadingState, s, sentence, StateMark, type Fact, type From, type Words } from "../../../ui/index.ts"
+import { pair, TRASH_STEP, type Board } from "./board.ts"
+import { dayWords } from "./rows.ts"
+
+export const words = {
+  title: ["回收站", "Trash"], back: ["回到任务", "Back to the tasks"], restore: ["恢复", "Restore"], state: ["状态", "Status"], who: ["谁删除的", "Deleted by"], day: ["删除的日期", "Deleted on"],
+  deleted: ["{n} 项已删除", "{n} deleted"], older: ["显示更早删除的", "Show older ones"], empty: ["回收站是空的", "The trash is empty"],
+} as const satisfies Record<string, Words>
+
+export const Trash = component({
+  id: "board-trash", name: ["回收站", "The trash"], purpose: ["已删除的任务，最近删除的在先；可以查看，也可以恢复。", "Deleted tasks, the latest first, to be looked at or restored."],
+  props: { board: s.own<Board>() }, words, role: "none", keys: [], states: { rest: ["几项任务", "Some tasks"], loading: ["正在读取", "Loading"], empty: ["空的", "Empty"] },
+}, ui => {
+  const { board } = ui.props.peek()
+  const facts: readonly Fact<InTrash>[] = [
+    { id: "state", name: words.state, width: 120, draw: row => pair(statuses[row.status]) },
+    { id: "who", name: words.who, width: 140, draw: ({ by }) => by && asWritten(board.person(by.agent ? { to: "agent", person: by.person, agent: by.agent } : { to: "person", person: by.person })) },
+    { id: "day", name: words.day, width: 124, end: true, draw: row => dayWords(localDay(row.at), board.today.value) },
+  ]
+  const own = {
+    label: words.title, place: "board/trash", facts, empty: words.empty, id: (row: InTrash) => row.key, name: (row: InTrash) => row.title, sign: (row: InTrash) => h(StateMark, { state: row.status, words: "none" }), onOpen: (row: InTrash) => board.open(row),
+    actions: (row: InTrash) => row.may ? [{ id: "restore", icon: "archive-restore", label: words.restore, onPress: ({ event }: From) => board.restore(row, event) }] : [],
+  }
+  return () => {
+    const found = board.inTrash.value
+    return found ? list<InTrash>({ ...own, rows: found.tasks }) : h(LoadingState, { shape: "rows", count: 8 })
+  }
+})
+
+export const TrashFoot = component({
+  id: "board-trash-foot", name: ["回收站的最后一行", "Last line of the trash"], purpose: ["说明有多少已删除的任务，并带人回到看板。", "Says how many tasks were deleted, and leads back to the board."],
+  props: { board: s.own<Board>() }, words, role: "none", keys: [], states: { rest: ["平时", "At rest"] },
+}, () => ({ board }) => h(FootLine, {}, [
+  sentence(fill(words.deleted, { n: board.deleted.value.all }), {}),
+  !!board.inTrash.value?.more && h(Button, { label: words.older, onPress: () => { board.trash.value += TRASH_STEP } }),
+  h(Button, { label: words.back, onPress: () => { board.trash.value = 0 } }),
+]))
