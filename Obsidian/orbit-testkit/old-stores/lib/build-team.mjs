@@ -295,18 +295,27 @@ export async function buildTeamStore({ name, obsidianRoot, peerObsidianRoot = nu
       items: [{ path: "Attachments/架构简图.svg", linkedFrom: ["Docs/季度方案.md"] }],
     });
     await writeText(adapter, ".split-explorer", "Docs/ : shared\nArchive/ : archive\n");
-    await writeJson(adapter, "Tools/obsidian/sync.json", {
-      schema: 1,
-      policy: {
-        "orbit-identity": { shared: ["memberRoot", "weeklyFolder"] },
-        "orbit-board": { shared: ["defaultView"] },
-      },
-    });
-    await writeJson(adapter, "Tools/obsidian/access.json", {
+    const { parseSync } = reqPrimary("orbit-sync/src/config-policy.js");
+    const { serializeAccess } = reqPrimary("orbit-core/collab/access.js");
+    const syncConfig = {
       schema: 1,
       maintainers: ["linwei"],
-      protectedFolders: ["Tools/obsidian"],
-    });
+      plugins: {
+        "orbit-identity": { policy: "keys", keys: ["memberRoot", "weeklyFolder"], local: [], defaults: {} },
+        "orbit-board": { policy: "keys", keys: ["defaultView"], local: [], defaults: {} },
+      },
+      startup: [],
+    };
+    const syncText = `${JSON.stringify(syncConfig, null, 2)}\n`;
+    const checkedSync = parseSync(syncText);
+    if (checkedSync.error) throw new Error(`Invalid sync.json: ${checkedSync.error} ${checkedSync.detail || ""}`);
+    await writeText(adapter, "Tools/obsidian/sync.json", syncText);
+    await writeText(adapter, "Tools/obsidian/access.json", serializeAccess({
+      enforce: true,
+      rules: {
+        "Docs/": { owners: ["linwei"], editors: ["*"], duty: "Shared documentation" },
+      },
+    }));
 
     const linweiFront = "---\nOwner: linwei\norbit_kind: personal-tasks\n---\n";
     let linweiTasks = linweiFront;
@@ -1044,7 +1053,13 @@ export async function buildTeamStore({ name, obsidianRoot, peerObsidianRoot = nu
     });
     const withdrawnPath = storeLayout.recordAt("notices", withdrawnNotice.id, withdrawnNotice.at);
     await writeJson(adapter, withdrawnPath, withdrawnNotice);
-    await adapter.remove(withdrawnPath);
+    clock.setWallClock("2026-09-12T07:30:00.000Z");
+    if (hasFile(obsidianRoot, "orbit-core/collab/store-removals.js")) {
+      const { removeRecord } = reqPrimary("orbit-core/collab/store-removals.js");
+      await removeRecord(host.app, withdrawnPath);
+    } else {
+      await adapter.remove(withdrawnPath);
+    }
 
     const releaseRec = validRelease({
       schema: 1,
@@ -1120,6 +1135,19 @@ export async function buildTeamStore({ name, obsidianRoot, peerObsidianRoot = nu
       }
     }
 
+    const { NotificationDelivery, initialState: initialDeliveryState, rowId: notifRowId } = reqPrimary("orbit-core/collab/notifications.js");
+    const { Notices } = reqPrimary("orbit-notify/src/notices.js");
+    const noticeReadPath = storeLayout.recordAt("notices", noticeRead.id, noticeRead.at);
+    const noticeReadRowLinwei = Notices.prototype.noticeRowOf.call(
+      { noticeRecipientsOf: () => parseIdentities(["linwei", "chenmo"]) },
+      "linwei",
+      noticeReadPath,
+      noticeRead,
+      parseIdentities(["linwei", "chenmo"]),
+    );
+    const commentPackedRowLinwei = notifRowId("linwei", "comment", FIXED_IDS.commentPackedRoot);
+    const expiredRowMaya = notifRowId("mayabrooks", "message", FIXED_IDS.noticeExpired);
+
     const linweiNotifyState = new ReplicatedState(host.app, {
       login: "linwei",
       namespace: "notify",
@@ -1129,8 +1157,8 @@ export async function buildTeamStore({ name, obsidianRoot, peerObsidianRoot = nu
       debounce: 0,
     });
     await linweiNotifyState.load();
-    linweiNotifyState.set(`read:notice:${FIXED_IDS.noticeRead}`, true, Date.parse("2026-09-11T09:00:00.000Z"));
-    linweiNotifyState.set(`read:comment:${FIXED_IDS.commentPackedRoot}`, true, Date.parse("2026-08-22T16:10:00.000Z"));
+    linweiNotifyState.set(`r:${noticeReadRowLinwei.id}`, 1, Date.parse("2026-09-11T09:00:00.000Z"));
+    linweiNotifyState.set(`r:${commentPackedRowLinwei}`, 1, Date.parse("2026-08-22T16:10:00.000Z"));
     await linweiNotifyState.flush();
     await linweiNotifyState.dispose();
 
@@ -1143,7 +1171,7 @@ export async function buildTeamStore({ name, obsidianRoot, peerObsidianRoot = nu
       debounce: 0,
     });
     await mayaNotifyState.load();
-    mayaNotifyState.set(`read:notice:${FIXED_IDS.noticeRead}`, true, Date.parse("2026-09-10T08:05:00.000Z"));
+    mayaNotifyState.set(`r:${expiredRowMaya}`, 1, Date.parse("2026-08-21T09:05:00.000Z"));
     await mayaNotifyState.flush();
     await mayaNotifyState.dispose();
 
@@ -1242,9 +1270,8 @@ export async function buildTeamStore({ name, obsidianRoot, peerObsidianRoot = nu
       "orbit-board": { defaultView: "list", showDone: true, groupBy: "status" },
       "orbit-comments": { showResolved: false, marginIndicators: true },
       "orbit-decisions": { showArchived: false },
-      "orbit-notify": { nativeNotifications: true, pollIntervalSec: 30 },
-      "orbit-projects": { defaultRepo: "orbit-synthetic/handbook" },
-      "orbit-sync": { enabled: true, branch: "collab", autoSync: true },
+      "orbit-projects": { source: "auto", openIn: "tab", lastProject: "handbook" },
+      "orbit-sync": { remoteHeadProbe: false },
       "orbit-split-explorer": { history: true, property: "section", rules: ["Docs/ : shared"] },
       "orbit-diagrams": { theme: "auto" },
       "orbit-tweet-card": { theme: "auto" },
@@ -1253,15 +1280,36 @@ export async function buildTeamStore({ name, obsidianRoot, peerObsidianRoot = nu
       await writeJson(adapter, `.obsidian/plugins/${pluginId}/data.json`, data);
     }
 
+    const { parseYaml } = await import("../../obsidian/yaml.mjs");
+    const { scanMarkdown } = reqPrimary("orbit-core/collab/markdown.js");
+    const scannedLinweiTasks = scanMarkdown(
+      linweiTasksPath,
+      linweiTasks,
+      parseYaml,
+      TEAM_MEMBERS.map(m => ({ id: m.login, label: m.name })),
+    );
     await writeJson(adapter, ".obsidian/plugins/orbit-identity/index/linwei.json", {
       schema: 1,
-      login: "linwei",
-      at: "2026-09-14T10:00:00.000Z",
-      items: { [FIXED_IDS.taskOpen]: { status: "todo", title: "完成旧版存储兼容验证 🚀" } },
+      observer: "linwei",
+      observedAt: "2026-09-14T10:00:00.000Z",
+      items: scannedLinweiTasks.map(r => ({
+        id: r.id,
+        nativeKind: r.nativeKind,
+        source: { kind: "managed-note", path: linweiTasksPath, stable: true },
+        values: {
+          title: r.values.title,
+          status: r.values.status,
+          priority: r.values.priority || "none",
+          owner: r.values.owner || "linwei",
+          due: r.values.due || "",
+        },
+      })),
     });
-    await writeJson(adapter, ".obsidian/plugins/orbit-identity/sources.cache.json", {
+    await writeJson(adapter, ".obsidian/plugins/orbit-identity/index/sources.cache.json", {
       schema: 1,
-      files: { [linweiTasksPath]: digest(linweiTasks) },
+      identity: digest(`1\0${meta.build}\0Collaboration:2`),
+      context: "synthetic-rebuildable-cache",
+      entries: [],
     });
     await writeJson(adapter, ".obsidian/plugins/orbit-identity/history-entries.json", {
       schema: 1,
@@ -1282,33 +1330,37 @@ export async function buildTeamStore({ name, obsidianRoot, peerObsidianRoot = nu
       rolledAt: "2026-08-25T10:00:00.000Z",
     });
 
+    clock.setWallClock("2026-09-11T09:00:00.000Z");
     const deliveryFolder = disk.at(`.obsidian/plugins/orbit-notify/delivery/${TEAM_MEMBERS[0].devices[0].id}`);
+    let notifyDataSnapshot = initialDeliveryState();
     const deliveryStore = new DeliveryStore({
       folder: deliveryFolder,
-      initial: () => ({ schema: 3, actors: {} }),
-      readData: () => ({ schema: 3, actors: {} }),
-      writeData: async () => {},
-    });
-    await deliveryStore.save({
-      schema: 3,
-      actors: {
-        linwei: {
-          cursor: "2026-09-14T10:00:00.000Z",
-          receipts: {
-            [`notice:${FIXED_IDS.noticeRead}`]: Date.parse("2026-09-11T09:00:00.000Z"),
-          },
-        },
+      initial: initialDeliveryState,
+      readData: () => notifyDataSnapshot,
+      writeData: async data => {
+        notifyDataSnapshot = data;
+        await writeJson(adapter, ".obsidian/plugins/orbit-notify/data.json", data);
       },
     });
-    await writeJson(adapter, `.obsidian/plugins/orbit-notify/delivery/${TEAM_MEMBERS[0].devices[0].id}/cursors.json`, {
-      schema: 1,
-      linwei: "2026-09-14T10:00:00.000Z",
+    const loadedDelivery = await deliveryStore.load();
+    const deliverySvc = new NotificationDelivery({
+      state: loadedDelivery,
+      save: (s, c) => deliveryStore.save(s, c),
+      notify: async () => ({ status: "delivered" }),
+      clock: () => clock.now(),
     });
+    await deliverySvc.ingest("linwei", { rows: [noticeReadRowLinwei], quiet: true });
+    await deliverySvc.settings({ previews: true });
+    await writeJson(adapter, ".obsidian/plugins/orbit-notify/data.json", notifyDataSnapshot);
 
     await writeJson(adapter, ".obsidian/plugins/orbit-sync/device.json", {
-      schema: 1,
-      device: TEAM_MEMBERS[0].devices[0].id,
-      login: "linwei",
+      enabled: true,
+      gitBinary: "",
+      fetchSeconds: 10,
+      letObsidianGit: false,
+      obsidianGit: null,
+      branch: "collab",
+      upstream: "origin/collab",
     });
     await writeJson(adapter, ".obsidian/plugins/orbit-sync/config-state.json", {
       schema: 1,
@@ -1317,14 +1369,15 @@ export async function buildTeamStore({ name, obsidianRoot, peerObsidianRoot = nu
 
     await writeJson(adapter, ".git/orbit-sync/signers-pin.json", {
       schema: 1,
-      maintainers: ["linwei"],
-      pinnedAt: "2026-09-01T00:00:00.000Z",
+      root: "1111111111111111111111111111111111111111",
+      commit: "6666666666666666666666666666666666666666",
+      fingerprints: ["SHA256:syntheticKeyLinwei0000000000000000000000000"],
+      how: "pinned",
+      at: Date.parse("2026-09-01T00:00:00.000Z"),
     });
     await writeJson(adapter, ".git/orbit-sync/transport.json", {
-      schema: 1,
-      remote: "origin",
-      branch: "collab",
-      lastFetchAt: "2026-09-15T09:50:00.000Z",
+      proactiveAuth: false,
+      at: Date.parse("2026-09-15T09:50:00.000Z"),
     });
     await writeJson(adapter, ".git/orbit-sync/trust-cache.json", {
       schema: 1,
@@ -1332,21 +1385,71 @@ export async function buildTeamStore({ name, obsidianRoot, peerObsidianRoot = nu
     });
     await writeJson(adapter, ".git/orbit-sync/held-merges.json", {
       schema: 1,
-      items: [{ path: "Docs/同步冲突页.md", conflictId: FIXED_IDS.conflictMain }],
+      paths: {
+        "Docs/同步冲突页.md": {
+          at: Date.parse("2026-09-14T15:00:00.000Z"),
+          from: "Docs/同步冲突页.md",
+        },
+      },
     });
-    await writeJson(adapter, ".git/orbit-sync/held-deletes.json", { schema: 1, items: [] });
+    await writeJson(adapter, ".git/orbit-sync/held-deletes.json", { schema: 1, paths: {} });
     await writeText(adapter, ".git/orbit-sync/private-moves.jsonl", `${JSON.stringify({ from: "Drafts/草稿.md", to: "Docs/原名页面.md", at: "2026-09-02T09:00:00.000Z" })}\n`);
-    await writeJson(adapter, ".git/orbit-sync/maintenance.json", { schema: 1, lastRunAt: "2026-09-14T00:00:00.000Z" });
-    await writeJson(adapter, ".git/orbit-sync/access-audit.json", { schema: 1, entries: [] });
+    await writeJson(adapter, ".git/orbit-sync/maintenance.json", { at: Date.parse("2026-09-14T00:00:00.000Z") });
+    await writeJson(adapter, ".git/orbit-sync/access-audit.json", {
+      schema: 1,
+      cursor: "6666666666666666666666666666666666666666",
+      crossed: [{ commit: "5555555555555555555555555555555555555555", path: "Docs/公开手册.md" }],
+    });
     if (hasFile(obsidianRoot, "orbit-sync/src/half-moves.js")) {
-      await writeJson(adapter, ".git/orbit-sync/half-moves.json", {
+      const { HalfMoves } = reqPrimary("orbit-sync/src/half-moves.js");
+      const hm = new HalfMoves();
+      await hm.keep(
+        {
+          writeJson: async (rel, val) => writeJson(adapter, `.git/${rel}`, val),
+          removeJson: async () => {},
+        },
+        new Map([["Docs/半途中断页面.md", "Archive/2026-09-13-归档/Docs/半途中断页面.md"]]),
+      );
+      await writeJson(adapter, ".git/orbit-sync/held-config.json", {
         schema: 1,
-        places: [{ from: "Docs/半途中断页面.md", to: "Archive/2026-09-13-归档/Docs/半途中断页面.md", at: "2026-09-13T16:00:00.000Z" }],
+        paths: {
+          ".obsidian/plugins/orbit-board/data.json": {
+            head: "6666666666666666666666666666666666666666",
+            disk: "7777777777777777777777777777777777777777",
+            reason: "waiting",
+            at: Date.parse("2026-09-14T13:00:00.000Z"),
+          },
+        },
+        ran: {},
+        pending: {},
       });
-      await writeJson(adapter, ".git/orbit-sync/held-config.json", { schema: 1, pending: [] });
-      await writeJson(adapter, ".git/orbit-sync/held-since.json", { schema: 1, files: { "Docs/同步冲突页.md": "2026-09-14T15:00:00.000Z" } });
-      await writeJson(adapter, ".git/orbit-sync/disk-names.json", { schema: 1, names: { "docs/季度方案.md": "Docs/季度方案.md" } });
-      await writeJson(adapter, ".git/orbit-sync/renames.json", { schema: 1, entries: [{ from: "Docs/原名页面.md", to: "Docs/更名后页面.md" }] });
+      await writeJson(adapter, ".git/orbit-sync/held-since.json", {
+        schema: 1,
+        paths: {
+          "Docs/同步冲突页.md": {
+            action: "edit",
+            since: Date.parse("2026-09-14T15:00:00.000Z"),
+          },
+        },
+      });
+      await writeJson(adapter, ".git/orbit-sync/disk-names.json", {
+        schema: 1,
+        following: ["docs/季度方案.md"],
+      });
+      await writeJson(adapter, ".git/orbit-sync/renames.json", {
+        schema: 1,
+        renames: [["Docs/原名页面.md", "Docs/更名后页面.md", Date.parse("2026-09-04T09:00:00.000Z")]],
+      });
+    }
+
+    clock.setWallClock("2026-09-14T16:30:00.000Z");
+    host.app.saveLocalStorage("orbit-ui-draft:notice", {
+      text: "下周例会同步 dev.24 进展",
+      at: Date.parse("2026-09-14T16:30:00.000Z"),
+    });
+    if (hasFile(obsidianRoot, "orbit-core/collab/kept-settings.js")) {
+      const { KeptSettings } = reqPrimary("orbit-core/collab/kept-settings.js");
+      new KeptSettings(host.app).put("Docs/季度方案.md", FIXED_IDS.docIdMain);
     }
 
     const localStorageSnapshot = {
@@ -1356,17 +1459,17 @@ export async function buildTeamStore({ name, obsidianRoot, peerObsidianRoot = nu
       "split-explorer-device": TEAM_MEMBERS[0].devices[0].short,
       "orbit-identity-team": { tieBreaker: "linwei" },
       "orbit-comments-drafts:linwei": {
-        "Docs/季度方案.md": { text: "草稿：待补充离线冲突测试用例", updatedAt: "2026-09-14T16:00:00.000Z" },
+        version: 1,
+        compose: { "Docs/季度方案.md::document": "草稿：待补充离线冲突测试用例" },
+        replies: {},
       },
-      "orbit-store-removals": {
-        schema: 1,
-        files: { [withdrawnPath]: Date.parse("2026-09-12T07:30:00.000Z") },
-      },
-      "orbit-kept-settings": {
-        schema: 1,
-        pages: { "Docs/季度方案.md": { permission: "team" } },
-      },
-      "orbit-ui-draft:notice": { title: "未发送草稿", body: "下周例会同步 dev.24 进展" },
+      "orbit-ui-draft:notice": host.app.loadLocalStorage("orbit-ui-draft:notice"),
+      ...(host.app.loadLocalStorage("orbit-store-removals")
+        ? { "orbit-store-removals": host.app.loadLocalStorage("orbit-store-removals") }
+        : {}),
+      ...(host.app.loadLocalStorage("orbit-kept-settings")
+        ? { "orbit-kept-settings": host.app.loadLocalStorage("orbit-kept-settings") }
+        : {}),
     };
     const secretStorageSnapshot = {
       "orbit-projects-github-linwei": "synthetic-token-placeholder-linwei",
@@ -1384,6 +1487,7 @@ export async function buildTeamStore({ name, obsidianRoot, peerObsidianRoot = nu
         buildVersion: meta.build,
         layout: 2,
         storeRoot: "Collaboration",
+        referenceClock: "2026-09-15T12:00:00.000Z",
         mixed: isMixed,
       },
       files,

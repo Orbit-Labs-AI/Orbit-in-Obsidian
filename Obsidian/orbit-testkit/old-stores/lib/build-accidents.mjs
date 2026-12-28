@@ -1,3 +1,4 @@
+import { parseYaml } from "../../obsidian/yaml.mjs";
 import { createBuildHost, collectDiskFiles } from "./env.mjs";
 import { TEAM_MEMBERS, BUILD_META, buildRosterNote } from "./fixtures-data.mjs";
 import { readTeamStore } from "./read-team.mjs";
@@ -76,6 +77,8 @@ async function createMiniTeamBase({ obsidianRoot, name, seed }) {
   const { createNotice, createAddresses } = requireFromBuild("orbit-core/collab/notices.js");
   const { parseIdentities } = requireFromBuild("orbit-core/collab/identities.js");
   const { appendTask } = requireFromBuild("orbit-core/collab/personal-tasks.js");
+  const { scanMarkdown } = requireFromBuild("orbit-core/collab/markdown.js");
+  const { initialState: initialDeliveryState } = requireFromBuild("orbit-core/collab/notifications.js");
   const { DeliveryStore } = requireFromBuild("orbit-notify/src/delivery-store.js");
   const { Journal } = requireFromBuild("orbit-core/collab/journal.js");
   const splitHistory = requireFromBuild("orbit-core/split-explorer/history.js");
@@ -92,14 +95,17 @@ async function createMiniTeamBase({ obsidianRoot, name, seed }) {
     rosterSource: "团队/成员名册.md",
   });
   await writeJson(adapter, "Collaboration/team/scope.json", scopeObj);
-  const teamObj = validateTeam({
+  const teamSettings = {
     schema: 1,
     tieBreaker: "linwei",
     decisionFormat: DECISION_FORMAT,
     decisionFormatBy: "linwei",
     decisionFormatAt: "2026-08-18T09:00:00.000Z",
-  });
-  await writeJson(adapter, "Collaboration/team/team.json", teamObj);
+    changedBy: "linwei",
+    changedAt: "2026-08-18T09:00:00.000Z",
+  };
+  const teamObj = validateTeam(teamSettings);
+  await writeJson(adapter, "Collaboration/team/team.json", teamSettings);
   await writeJson(adapter, "Collaboration/team/members.json", {
     schema: 1,
     members: TEAM_MEMBERS.map(m => ({ id: m.login, label: m.name, role: m.role })),
@@ -205,7 +211,7 @@ async function createMiniTeamBase({ obsidianRoot, name, seed }) {
     storeLayout,
     teamObj,
     setActor: login => { currentActor = login; },
-    mods: { captureAnchor, createNotice, createAddresses, parseIdentities, appendTask, DeliveryStore, splitHistory },
+    mods: { captureAnchor, createNotice, createAddresses, parseIdentities, appendTask, scanMarkdown, initialDeliveryState, DeliveryStore, splitHistory },
     baseEvents: {
       decValidEv,
       comValidEv,
@@ -228,6 +234,7 @@ function finalizeBundle(base, name) {
       build: BUILD_META["team-dev23"].tag,
       layout: 2,
       storeRoot: "Collaboration",
+      referenceClock: "2026-09-15T12:00:00.000Z",
       accident: name,
     },
     files,
@@ -333,8 +340,8 @@ const ACCIDENT_SPECS = [
   {
     name: "accident-cloud-conflict-copies",
     seed: 904,
-    description: "iCloud, Dropbox, and Obsidian Sync conflict copies placed beside valid originals.",
-    peopleMustStillSee: "A person must still see the original comment, decision, notice, and task exactly once; iCloud, Dropbox, and Obsidian Sync conflict copies must neither duplicate records nor hide valid data.",
+    description: "iCloud, Dropbox, and Obsidian Sync conflict copies placed beside valid originals, including one divergent Markdown copy with a unique edit.",
+    peopleMustStillSee: "A person must still see the original comment, decision, notice, and task exactly once; iCloud, Dropbox, and Obsidian Sync conflict copies must neither duplicate records nor hide valid data, and the divergent copy's unique edit must remain surfaced once for recovery.",
     async apply(base) {
       const { adapter, baseEvents } = base;
       const comRaw = await adapter.read(baseEvents.comValidPath);
@@ -344,7 +351,8 @@ const ACCIDENT_SPECS = [
       await writeText(adapter, baseEvents.comValidPath.replace(".json", " 2.json"), comRaw);
       await writeText(adapter, baseEvents.decValidPath.replace(".json", " (Maya's conflicted copy 2026-09-12).json"), decRaw);
       await writeText(adapter, baseEvents.noticeValidPath.replace(".json", " (Conflict 2026-09-12 10-00-00).json"), noticeRaw);
-      await writeText(adapter, "Docs/季度方案 (Conflict 2026-09-12).md", noteRaw);
+      const divergentCopy = `${noteRaw.trimEnd()}\n\n冲突副本独有补充：云盘离线设备追加了回滚检查说明。\n`;
+      await writeText(adapter, "Docs/季度方案 (Conflict 2026-09-12).md", divergentCopy);
     },
   },
   {
@@ -701,8 +709,8 @@ const ACCIDENT_SPECS = [
   {
     name: "accident-pack-deletions-first",
     seed: 911,
-    description: "Survey #6: Obsidian Sync delivered deletions of packed loose events before the pack arrived (one decision missing its opening event, one missing its closing event).",
-    peopleMustStillSee: "A person must still see the intact baseline decision, see the decision whose opening event was deleted flagged as held/incomplete rather than silently lost, and be alerted that packing left partial history.",
+    description: "Survey #6 (stage 1): Obsidian Sync delivered deletions of packed loose events before the pack arrived (one decision missing its opening event, one missing its closing event).",
+    peopleMustStillSee: "A person must still see the intact baseline decision, see the missing-open decision flagged as held, and see the missing-close decision with its visible ended phase and open resolution rather than a guessed winner until the pack arrives.",
     async apply(base) {
       const { adapter, clock, journal, storeLayout, setActor } = base;
       setActor("linwei");
@@ -725,7 +733,7 @@ const ACCIDENT_SPECS = [
         links: [],
       });
       clock.setWallClock("2026-08-21T10:00:00.000Z");
-      await journal.mutate("decision", ACCIDENT_IDS.decSecond, {
+      const d2Close = await mutateEvent(journal, "decision", ACCIDENT_IDS.decSecond, {
         status: "closed",
         outcome: "a",
       }, { expectedHeads: [d2Open.id] });
@@ -754,15 +762,95 @@ const ACCIDENT_SPECS = [
         outcome: "x",
       }, { expectedHeads: [d3Open.id] });
 
-      await adapter.remove(storeLayout.recordAt("events", d2Open.id, d2Open.at));
-      await adapter.remove(storeLayout.recordAt("events", d3Close.id, d3Close.at));
+      const d2ClosePath = storeLayout.recordAt("events", d2Close.id, d2Close.at);
+      const d3OpenPath = storeLayout.recordAt("events", d3Open.id, d3Open.at);
+      const d2CloseRaw = await adapter.read(d2ClosePath);
+      const d3OpenRaw = await adapter.read(d3OpenPath);
+
+      clock.setWallClock("2026-09-12T09:00:00.000Z");
+      const compactRes = await journal.compact({ now: clock.now(), force: true });
+      if (!compactRes?.packs?.length) throw new Error("Expected journal.compact to write a pack for pack-deletions-first");
+
+      const packFiles = (await adapter.list("Collaboration/log/packs/events")).files || [];
+      for (const rel of packFiles) await adapter.remove(rel);
+      await writeText(adapter, d2ClosePath, d2CloseRaw);
+      await writeText(adapter, d3OpenPath, d3OpenRaw);
+    },
+  },
+  {
+    name: "accident-pack-deletions-first-stage2",
+    seed: 911,
+    description: "Survey #6 (stage 2): the delayed event pack arrives after deletions-first, restoring both decisions to their true concluded winners.",
+    peopleMustStillSee: "A person must see the baseline decision plus both packed decisions restored to concluded state with outcomes a and x and zero held records once the delayed pack arrives.",
+    async apply(base) {
+      const { adapter, clock, journal, storeLayout, setActor } = base;
+      setActor("linwei");
+      clock.setWallClock("2026-08-21T09:00:00.000Z");
+      const d2Open = await mutateEvent(journal, "decision", ACCIDENT_IDS.decSecond, {
+        title: "起始事件先被删除的决议",
+        options: [{ id: "a", label: "选项 A" }, { id: "b", label: "选项 B" }],
+        mode: "single",
+        allowOther: false,
+        eligible: ["linwei", "mayabrooks"],
+        quorum: 1,
+        closesAt: "2026-08-25T12:00:00.000Z",
+        status: "open",
+        outcome: "",
+        rationale: "起始事件在 pack 到达前先被删除。",
+        taskId: "",
+        priority: "low",
+        permission: "team",
+        editors: [],
+        links: [],
+      });
+      clock.setWallClock("2026-08-21T10:00:00.000Z");
+      const d2Close = await mutateEvent(journal, "decision", ACCIDENT_IDS.decSecond, {
+        status: "closed",
+        outcome: "a",
+      }, { expectedHeads: [d2Open.id] });
+
+      clock.setWallClock("2026-08-21T11:00:00.000Z");
+      const d3Open = await mutateEvent(journal, "decision", ACCIDENT_IDS.decThird, {
+        title: "结案事件先被删除的决议",
+        options: [{ id: "x", label: "选项 X" }, { id: "y", label: "选项 Y" }],
+        mode: "single",
+        allowOther: false,
+        eligible: ["linwei", "mayabrooks"],
+        quorum: 1,
+        closesAt: "2026-08-25T12:00:00.000Z",
+        status: "open",
+        outcome: "",
+        rationale: "结案事件在 pack 到达前先被删除。",
+        taskId: "",
+        priority: "low",
+        permission: "team",
+        editors: [],
+        links: [],
+      });
+      clock.setWallClock("2026-08-21T12:00:00.000Z");
+      await mutateEvent(journal, "decision", ACCIDENT_IDS.decThird, {
+        status: "closed",
+        outcome: "x",
+      }, { expectedHeads: [d3Open.id] });
+
+      const d2ClosePath = storeLayout.recordAt("events", d2Close.id, d2Close.at);
+      const d3OpenPath = storeLayout.recordAt("events", d3Open.id, d3Open.at);
+      const d2CloseRaw = await adapter.read(d2ClosePath);
+      const d3OpenRaw = await adapter.read(d3OpenPath);
+
+      clock.setWallClock("2026-09-12T09:00:00.000Z");
+      const compactRes = await journal.compact({ now: clock.now(), force: true });
+      if (!compactRes?.packs?.length) throw new Error("Expected journal.compact to write a pack for stage 2");
+
+      await writeText(adapter, d2ClosePath, d2CloseRaw);
+      await writeText(adapter, d3OpenPath, d3OpenRaw);
     },
   },
   {
     name: "accident-notice-missing-address",
     seed: 912,
-    description: "Survey #9: an agent-targeted notice whose companion notice-addresses file has not arrived or was deleted.",
-    peopleMustStillSee: "A person must still see the baseline notice and the agent-targeted notice without silently broadening an agent-only notice into a human member notice when its address file is missing.",
+    description: "Survey #9 (stage 1): an agent-targeted notice whose companion notice-addresses file has not arrived or was deleted.",
+    peopleMustStillSee: "A person must still see the baseline human-addressed notice and the full body of the agent-targeted notice with recipients explicitly open and no inferred human delivery or wake until its address file arrives.",
     async apply(base) {
       const { adapter, storeLayout, mods } = base;
       const agentRecipients = mods.parseIdentities([
@@ -792,20 +880,52 @@ const ACCIDENT_SPECS = [
     },
   },
   {
+    name: "accident-notice-missing-address-stage2",
+    seed: 912,
+    description: "Survey #9 (stage 2): the missing notice-addresses file arrives, resolving the exact same notice ID to chenmo's agent alone.",
+    peopleMustStillSee: "A person must see the baseline notice unchanged and the exact same agent-targeted notice ID resolved exclusively to chenmo's agent with zero human delivery.",
+    async apply(base) {
+      const { adapter, storeLayout, mods } = base;
+      const agentRecipients = mods.parseIdentities([
+        { login: "chenmo", harness: TEAM_MEMBERS[2].agent.harness, model: TEAM_MEMBERS[2].agent.model },
+      ]);
+      const notice = mods.createNotice({
+        id: ACCIDENT_IDS.noticeSecond,
+        at: "2026-09-10T09:00:00.000Z",
+        by: "linwei",
+        agent: { harness: TEAM_MEMBERS[0].agent.harness, model: TEAM_MEMBERS[0].agent.model },
+        to: ["chenmo"],
+        title: "仅发给陈默助手的定向通知 🤖",
+        body: "此通知原本仅定向发给 chenmo 的助手；伴随的 notice-addresses 文件缺失。",
+        paths: ["Docs/季度方案.md"],
+        days: 30,
+      });
+      const addr = mods.createAddresses({
+        id: notice.id,
+        at: notice.at,
+        by: notice.by,
+        to: agentRecipients,
+      });
+      await writeJson(adapter, storeLayout.recordAt("notices", notice.id, notice.at), notice);
+      await writeJson(adapter, storeLayout.recordAt("noticeAddresses", notice.id, notice.at), addr.record);
+    },
+  },
+  {
     name: "accident-zeroed-file",
     seed: 913,
     description: "Survey #8: NUL-byte zero-filled event and delivery state files left after a power cut without flush.",
     peopleMustStillSee: "A person must still see every intact comment, decision, notice, and task while NUL-filled files from a power cut are reported as unreadable without crashing.",
     async apply(base) {
-      const { disk, mods } = base;
+      const { adapter, disk, mods } = base;
       const deliveryDir = `.obsidian/plugins/orbit-notify/delivery/${TEAM_MEMBERS[0].devices[0].id}`;
+      await writeJson(adapter, ".obsidian/plugins/orbit-notify/data.json", mods.initialDeliveryState());
       const deliveryStore = new mods.DeliveryStore({
         folder: disk.at(deliveryDir),
-        initial: () => ({ schema: 3, actors: {} }),
-        readData: () => ({ schema: 3, actors: {} }),
+        initial: mods.initialDeliveryState,
+        readData: () => mods.initialDeliveryState(),
         writeData: async () => {},
       });
-      await deliveryStore.save({ schema: 3, actors: { linwei: { cursor: "2026-09-10T09:00:00.000Z", receipts: {} } } });
+      await deliveryStore.save(mods.initialDeliveryState());
       disk.outside.write(`Collaboration/log/events/2026-09/${ACCIDENT_IDS.badEventId}.json`, Buffer.alloc(512, 0));
       disk.outside.write(`${deliveryDir}/state.json`, Buffer.alloc(256, 0));
     },
@@ -857,37 +977,71 @@ const ACCIDENT_SPECS = [
 
 export const ACCIDENT_SPEC_NAMES = Object.freeze(ACCIDENT_SPECS.map(s => s.name));
 
-function applyRightExpectation(name, actual) {
+function sortTasks(tasks) {
+  return [...tasks].sort((a, b) => {
+    const ka = `${a.oldFile}:${a.oldId}`;
+    const kb = `${b.oldFile}:${b.oldId}`;
+    return ka < kb ? -1 : ka > kb ? 1 : 0;
+  });
+}
+
+function sortWarnings(warnings) {
+  return [...warnings].sort((a, b) => {
+    const ka = `${a.path}:${a.kind}:${a.entityId || ""}:${a.reason}`;
+    const kb = `${b.path}:${b.kind}:${b.entityId || ""}:${b.reason}`;
+    return ka < kb ? -1 : ka > kb ? 1 : 0;
+  });
+}
+
+function applyRightExpectation(name, actual, { bundle, scanMarkdown }) {
   const expected = JSON.parse(JSON.stringify(actual));
+  const members = expected.collections.people.map(p => ({ id: p.oldId, label: p.name }));
   if (name === "accident-cloud-conflict-copies") {
     expected.collections.tasks = expected.collections.tasks.filter(t => !t.oldFile.includes("(Conflict "));
+    expected.expectedWarnings = sortWarnings([
+      ...expected.expectedWarnings,
+      {
+        path: "Docs/季度方案 (Conflict 2026-09-12).md",
+        kind: "conflict-copy",
+        originalPath: "Docs/季度方案.md",
+        uniqueEdit: "冲突副本独有补充：云盘离线设备追加了回滚检查说明。",
+        reason: "Obsidian Sync conflict copy must not duplicate original tasks; preserve its unique edit once for recovery.",
+      },
+    ]);
     expected.knownReaderDefects = [{
       id: "dev23-cloud-conflict-copy-duplicates-note-tasks",
       collection: "tasks",
       summary: "dev.23 scanMarkdown scans Obsidian Sync conflict-copy Markdown files and duplicates note checkboxes.",
     }];
   } else if (name === "accident-case-unicode-names") {
+    const nfdPath = "Docs/cafe\u0301.md";
+    const nfdRaw = bundle.files.get(nfdPath).toString("utf8");
+    const nfdScanned = scanMarkdown(nfdPath, nfdRaw, parseYaml, members);
+    if (nfdScanned.length !== 1) throw new Error(`Expected 1 task in ${nfdPath}, got ${nfdScanned.length}`);
+    const rec = nfdScanned[0];
     const nfdTask = {
-      oldId: "nfd-cafe-task",
-      oldFile: "Docs/cafe\u0301.md",
+      oldId: rec.id,
+      oldFile: nfdPath,
       origin: "note-checkbox",
-      title: "NFD cafe task",
-      state: "open",
-      priority: "none",
-      who: "chenmo",
-      assignees: ["chenmo"],
-      due: "",
-      parent: null,
-      blockedBy: [],
-      relatedPages: ["Docs/cafe\u0301.md"],
-      relatedDecisions: [],
-      archived: false,
-      when: "",
-      updatedAt: "",
-      text: "",
+      title: rec.values?.title || "",
+      state: rec.values?.status === "done" ? "done" : "open",
+      priority: rec.values?.priority || "none",
+      who: rec.values?.owner || "",
+      assignees: [...(rec.assignees || [])].sort(),
+      permission: rec.values?.permission || "team",
+      editors: [...(rec.values?.editors || [])].sort(),
+      due: rec.values?.due || "",
+      parent: rec.values?.parentId || null,
+      blockedBy: [...(rec.values?.blockedBy || [])].sort(),
+      related: [...(rec.values?.related || [])].sort(),
+      relatedPages: [...new Set([...(rec.values?.links || []), ...(rec.values?.note ? [rec.values.note] : [])])].sort(),
+      relatedDecisions: rec.values?.decisionId ? [rec.values.decisionId] : [],
+      archived: Boolean(rec.values?.archived),
+      when: rec.values?.createdAt || "",
+      updatedAt: rec.values?.updatedAt || "",
+      text: rec.values?.description || "",
     };
-    expected.collections.tasks = [...expected.collections.tasks, nfdTask]
-      .sort((a, b) => `${a.oldFile}:${a.oldId}`.localeCompare(`${b.oldFile}:${b.oldId}`));
+    expected.collections.tasks = sortTasks([...expected.collections.tasks, nfdTask]);
     expected.knownReaderDefects = [{
       id: "dev23-obsidian-nfc-collapses-nfd-sibling-note",
       collection: "tasks",
@@ -896,22 +1050,48 @@ function applyRightExpectation(name, actual) {
   } else if (name === "accident-pack-deletions-first") {
     for (const dec of expected.collections.decisions) {
       if (dec.oldId === ACCIDENT_IDS.decThird) {
-        dec.state = "concluded";
-        dec.outcome = "x";
+        dec.resolution = "open";
+        dec.missing = [`event pack containing closing event for ${ACCIDENT_IDS.decThird}`];
       }
     }
+    expected.expectedWarnings = sortWarnings([
+      ...expected.expectedWarnings,
+      {
+        path: "Collaboration/log/packs/events",
+        kind: "missing-pack",
+        entity: "decision",
+        entityId: ACCIDENT_IDS.decThird,
+        reason: "Closing event was deleted before its event pack arrived; outcome stays open until pack delivery.",
+      },
+    ]);
     expected.knownReaderDefects = [{
-      id: "dev23-pack-deletions-first-silently-reopens-decision",
+      id: "dev23-pack-deletions-first-hides-incomplete-close",
       collection: "decisions",
-      summary: "When Obsidian Sync deletes a concluded decision's closing event before the pack arrives, dev.23 Journal silently shows the decision as open with zero warning.",
+      summary: "When Obsidian Sync deletes a concluded decision's closing event before the pack arrives, dev.23 shows the decision as ended/waiting-for-owner with no incomplete-history flag.",
     }];
   } else if (name === "accident-notice-missing-address") {
+    const missingAddrPath = `Collaboration/records/notice-addresses/2026-09/${ACCIDENT_IDS.noticeSecond}.json`;
     for (const msg of expected.collections.messages) {
       if (msg.oldId === ACCIDENT_IDS.noticeSecond) {
-        msg.to = [`chenmo@${TEAM_MEMBERS[2].agent.harness}/${TEAM_MEMBERS[2].agent.model}`];
+        msg.to = [];
+        msg.recipientsStatus = "open";
+        msg.missing = [missingAddrPath];
+        msg.readBy = [];
         msg.unreadBy = [];
+        msg.notify = false;
+        msg.wake = false;
       }
     }
+    expected.expectedWarnings = sortWarnings([
+      ...expected.expectedWarnings,
+      {
+        path: missingAddrPath,
+        kind: "missing-address",
+        entity: "notice",
+        entityId: ACCIDENT_IDS.noticeSecond,
+        reason: "Companion notice-addresses file is missing; recipients remain open with no inferred human delivery or wake.",
+      },
+    ]);
     expected.knownReaderDefects = [{
       id: "dev23-notice-missing-address-broadens-to-human",
       collection: "messages",
@@ -919,27 +1099,34 @@ function applyRightExpectation(name, actual) {
     }];
   } else if (name === "accident-mangled-task-page") {
     const taskPage = `${TEAM_MEMBERS[0].folder}/任务与待办.md`;
+    const rawPage = bundle.files.get(taskPage).toString("utf8");
+    const salvagedRaw = rawPage.slice(0, rawPage.lastIndexOf("<!-- orbit-task:{")) + rawPage.slice(rawPage.lastIndexOf("## 已取消"));
+    const salvaged = scanMarkdown(taskPage, salvagedRaw, parseYaml, members);
+    if (salvaged.length !== 1) throw new Error(`Expected 1 salvaged task in ${taskPage}, got ${salvaged.length}`);
+    const rec = salvaged[0];
     const intactTask = {
-      oldId: ACCIDENT_IDS.taskOne,
+      oldId: rec.id,
       oldFile: taskPage,
       origin: "managed-note",
-      title: "保持完好的托管任务一 ✅",
-      state: "open",
-      priority: "high",
-      who: "linwei",
-      assignees: ["linwei"],
-      due: "2026-09-25",
-      parent: null,
-      blockedBy: [],
-      relatedPages: [],
-      relatedDecisions: [],
-      archived: false,
-      when: "2026-09-01T09:00:00.000Z",
-      updatedAt: "2026-09-01T09:00:00.000Z",
-      text: "该任务区块本身完全完好。",
+      title: rec.values?.title || "",
+      state: rec.values?.status === "done" ? "done" : "open",
+      priority: rec.values?.priority || "none",
+      who: rec.values?.owner || "",
+      assignees: [...(rec.assignees || [])].sort(),
+      permission: rec.values?.permission || "team",
+      editors: [...(rec.values?.editors || [])].sort(),
+      due: rec.values?.due || "",
+      parent: rec.values?.parentId || null,
+      blockedBy: [...(rec.values?.blockedBy || [])].sort(),
+      related: [...(rec.values?.related || [])].sort(),
+      relatedPages: [...new Set([...(rec.values?.links || []), ...(rec.values?.note ? [rec.values.note] : [])])].sort(),
+      relatedDecisions: rec.values?.decisionId ? [rec.values.decisionId] : [],
+      archived: Boolean(rec.values?.archived),
+      when: rec.values?.createdAt || "",
+      updatedAt: rec.values?.updatedAt || "",
+      text: rec.values?.description || "",
     };
-    expected.collections.tasks = [...expected.collections.tasks, intactTask]
-      .sort((a, b) => `${a.oldFile}:${a.oldId}`.localeCompare(`${b.oldFile}:${b.oldId}`));
+    expected.collections.tasks = sortTasks([...expected.collections.tasks, intactTask]);
     expected.knownReaderDefects = [{
       id: "dev23-mangled-task-page-drops-intact-siblings",
       collection: "tasks",
@@ -964,7 +1151,7 @@ export async function buildAccidentStore({ name, obsidianRoot }) {
       peopleMustStillSee: spec.peopleMustStillSee,
       knownReaderDefects: [],
     });
-    const expected = applyRightExpectation(name, actual);
+    const expected = applyRightExpectation(name, actual, { bundle, scanMarkdown: base.mods.scanMarkdown });
     return { bundle, expected, actual, spec };
   } finally {
     await base.host.dispose();

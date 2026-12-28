@@ -12,9 +12,13 @@ export const STORES_DIR = path.join(OLD_STORES_ROOT, "stores");
 export const EXPECTED_DIR = path.join(OLD_STORES_ROOT, "expected");
 export const BLOBS_DIR = path.join(OLD_STORES_ROOT, "blobs");
 
+export const FIXTURE_CLOCK = "2026-09-15T12:00:00.000Z";
+
 export const TEAM_STORES = Object.freeze(["team-dev20", "team-dev21", "team-dev22", "team-dev23"]);
 export const PERSONAL_STORES = Object.freeze(["personal-0.0.11", "personal-0.0.12"]);
 export const MIXED_STORES = Object.freeze(["team-mixed-dev20-dev23"]);
+export const AGED_STORES = Object.freeze(["team-dev23-aged"]);
+export const OVERLAY_STORES = Object.freeze(["team-dev23-device-overlay", "personal-0.0.12-device-overlay"]);
 export const ACCIDENT_STORES = Object.freeze([
   "accident-cut-file",
   "accident-empty-file",
@@ -27,7 +31,9 @@ export const ACCIDENT_STORES = Object.freeze([
   "accident-pack-beside-events",
   "accident-pack-without-index",
   "accident-pack-deletions-first",
+  "accident-pack-deletions-first-stage2",
   "accident-notice-missing-address",
+  "accident-notice-missing-address-stage2",
   "accident-zeroed-file",
   "accident-mangled-task-page",
 ]);
@@ -58,9 +64,10 @@ export function unpackStoreToDisk(name, disk, options = {}) {
   return unpackParsedStoreToDisk(readStore(name), disk, options);
 }
 
-export async function openUnpackedObsidian(name, { now = "2026-09-20T12:00:00.000Z", platform = "linux", appId = "orbit-old-store", ...options } = {}) {
+export async function openUnpackedObsidian(name, { now = null, platform = "linux", appId = "orbit-old-store", ...options } = {}) {
   const bundle = readStore(name);
-  const clock = options.clock ?? createClock({ now, platform });
+  const resolvedNow = now ?? bundle.meta?.referenceClock ?? FIXTURE_CLOCK;
+  const clock = options.clock ?? createClock({ now: resolvedNow, platform });
   const disk = options.disk ?? createMemoryDisk({}, { clock, platform, ignoresCase: platform !== "linux" });
   unpackParsedStoreToDisk(bundle, disk);
   const host = createObsidian({ clock, disk, appId, ...options });

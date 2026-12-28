@@ -12,6 +12,9 @@ const FIXED_IDS = Object.freeze({
   taskPad: "80000000-0000-4000-8000-000000000004",
   taskArchived: "80000000-0000-4000-8000-000000000005",
   taskDocNote: "80000000-0000-4000-8000-000000000006",
+  taskCancelled: "80000000-0000-4000-8000-000000000007",
+  taskDeletedCrossDevice: "80000000-0000-4000-8000-000000000008",
+  noticeAgentId: "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
   choiceOpen: "81000000-0000-4000-8000-000000000001",
   choiceSettled: "81000000-0000-4000-8000-000000000002",
   choiceArchived: "81000000-0000-4000-8000-000000000003",
@@ -222,6 +225,35 @@ export async function buildPersonalStore({ name, obsidianRoot }) {
       labels: ["pad"],
       note: "Docs/已整理笔记.md",
     }, FIXED_IDS.taskPad);
+
+    clock.setWallClock("2026-09-04T09:00:00.000Z");
+    currentDevice = PERSONAL_DEVICES[0].id;
+    await ws.createTask({
+      title: "已取消的旧版备选任务",
+      description: "在规划阶段取消，保留在任务日志中。",
+      status: "canceled",
+      priority: "low",
+      labels: ["cancelled"],
+      note: "Docs/学习计划.md",
+    }, FIXED_IDS.taskCancelled);
+
+    clock.setWallClock("2026-09-04T10:00:00.000Z");
+    await ws.createTask({
+      title: "跨设备更新后删除的临时任务",
+      description: "由设备 1 创建，设备 2 更新后再删除。",
+      status: "todo",
+      priority: "medium",
+      note: "Docs/已整理笔记.md",
+    }, FIXED_IDS.taskDeletedCrossDevice);
+
+    currentDevice = PERSONAL_DEVICES[1].id;
+    clock.setWallClock("2026-09-05T16:00:00.000Z");
+    await ws.updateTask(FIXED_IDS.taskDeletedCrossDevice, {
+      priority: "high",
+      description: "设备 2 已补充备注，随后确认删除。",
+    });
+    clock.setWallClock("2026-09-05T17:00:00.000Z");
+    await ws.removeTask(FIXED_IDS.taskDeletedCrossDevice);
 
     clock.setWallClock("2026-09-06T09:30:00.000Z");
     await ws.updateTask(FIXED_IDS.taskOpen, {
@@ -460,7 +492,7 @@ export async function buildPersonalStore({ name, obsidianRoot }) {
     });
     await notifyState1.load();
     notifyState1.setMany({
-      [`r:notice-agent-1`]: 1,
+      [`r:${FIXED_IDS.noticeAgentId}`]: 1,
       [`t:${FIXED_IDS.taskOpen}`]: 1,
     });
     await notifyState1.flush();
@@ -473,7 +505,7 @@ export async function buildPersonalStore({ name, obsidianRoot }) {
     });
     await notifyState2.load();
     notifyState2.setMany({
-      [`b:notice-agent-1`]: 1,
+      [`b:${FIXED_IDS.noticeAgentId}`]: 1,
     });
     await notifyState2.flush();
     notifyState2.dispose?.();
@@ -522,7 +554,7 @@ export async function buildPersonalStore({ name, obsidianRoot }) {
     const deliveryPayload = {
       notices: [
         {
-          id: "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+          id: FIXED_IDS.noticeAgentId,
           at: Date.parse("2026-09-13T08:00:00.000Z"),
           summary: "合成助手完成了学习计划锚点校验",
           paths: ["Docs/学习计划.md"],
@@ -530,7 +562,7 @@ export async function buildPersonalStore({ name, obsidianRoot }) {
         },
       ],
       receipts: {
-        aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa: "submitted",
+        [FIXED_IDS.noticeAgentId]: "submitted",
       },
     };
     const hasDeviceFileMod = hasFile(obsidianRoot, "orbit-personal/plugins/orbit-notify/src/device-file.js");
@@ -567,9 +599,14 @@ export async function buildPersonalStore({ name, obsidianRoot }) {
       "orbit-personal-started": "1",
       "split-explorer-device": PERSONAL_DEVICES[0].id.slice(0, 8),
       "orbit-comments-drafts": {
-        "Docs/学习计划.md": { text: "草稿：待补充个人版双设备冲突验证", updatedAt: "2026-09-14T15:00:00.000Z" },
+        version: 1,
+        compose: { "Docs/学习计划.md::document": "草稿：待补充个人版双设备冲突验证" },
+        replies: {},
       },
-      "orbit-ui-draft:choice": { title: "未保存选择草稿" },
+      "orbit-ui-draft:choice": {
+        text: "未保存选择草稿",
+        at: Date.parse("2026-09-14T15:30:00.000Z"),
+      },
     };
     const secretStorageSnapshot = {
       "orbit-projects-token": "synthetic-personal-token-placeholder",
@@ -590,6 +627,7 @@ export async function buildPersonalStore({ name, obsidianRoot }) {
         build: meta.tag,
         layout: 1,
         storeRoot: "Orbit",
+        referenceClock: "2026-09-15T12:00:00.000Z",
       },
       files,
       localStorage: localStorageSnapshot,

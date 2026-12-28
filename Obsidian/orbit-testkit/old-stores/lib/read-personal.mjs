@@ -16,6 +16,26 @@ function sortedBy(list, keyFn) {
   });
 }
 
+function stableJson(value) {
+  if (Array.isArray(value)) return value.map(stableJson);
+  if (value && typeof value === "object") {
+    return Object.fromEntries(Object.keys(value).sort().map(k => [k, stableJson(value[k])]));
+  }
+  return value;
+}
+
+function parseSectionRules(raw) {
+  return String(raw || "")
+    .split("\n")
+    .map(l => l.trim())
+    .filter(l => l && !l.startsWith("#"))
+    .map(line => {
+      const idx = line.indexOf(":");
+      if (idx < 0) return { pattern: line, section: "" };
+      return { pattern: line.slice(0, idx).trim(), section: line.slice(idx + 1).trim() };
+    });
+}
+
 function mapTaskState(status) {
   if (status === "done") return "done";
   if (status === "canceled" || status === "cancelled") return "cancelled";
@@ -176,6 +196,7 @@ export async function readPersonalStore({
         const oldFile = rec.source?.kind === "db"
           ? findTaskDbFile(bundle, rec.id)
           : (rec.source?.path || "");
+        const timestampsRecorded = origin === "task-db";
         return {
           oldId: rec.id,
           oldFile,
@@ -189,8 +210,9 @@ export async function readPersonalStore({
           labels: [...(rec.values.labels || [])].sort(),
           relatedPages: [...new Set([rec.values.note, ...(rec.values.links || [])].filter(Boolean))].sort(),
           archived: Boolean(rec.values.archived),
-          when: rec.values.createdAt || "",
-          updatedAt: rec.values.updatedAt || "",
+          timestampsRecorded,
+          when: timestampsRecorded ? (rec.values.createdAt || "") : "",
+          updatedAt: timestampsRecorded ? (rec.values.updatedAt || "") : "",
           text: rec.values.description || "",
         };
       }),
@@ -370,7 +392,7 @@ export async function readPersonalStore({
             const entries = {};
             for (const k of Object.keys(parsed.entries || {}).sort()) {
               const e = parsed.entries[k];
-              entries[k] = { value: e.v, at: e.t };
+              entries[k] = Array.isArray(e) ? { value: e[0], at: e[1] } : { value: e.v, at: e.t };
             }
             accountState.push({
               oldId: `${info.name}--${info.device}`,
@@ -472,6 +494,14 @@ export async function readPersonalStore({
             oldFile: rel,
             noticeCount: Array.isArray(loaded.notices) ? loaded.notices.length : 0,
             receiptCount: loaded.receipts && typeof loaded.receipts === "object" ? Object.keys(loaded.receipts).length : 0,
+            notices: sortedBy(loaded.notices || [], n => n.id).map(n => ({
+              id: n.id,
+              at: n.at,
+              summary: n.summary,
+              paths: [...(n.paths || [])],
+              tasks: [...(n.tasks || [])],
+            })),
+            receipts: stableJson(loaded.receipts || {}),
           });
         } catch {}
       }
@@ -483,17 +513,48 @@ export async function readPersonalStore({
           oldFile: ".obsidian/plugins/orbit-notify/data.json",
           noticeCount: Array.isArray(notifySetting.notices) ? notifySetting.notices.length : 0,
           receiptCount: notifySetting.receipts && typeof notifySetting.receipts === "object" ? Object.keys(notifySetting.receipts).length : 0,
+          notices: sortedBy(notifySetting.notices || [], n => n.id).map(n => ({
+            id: n.id,
+            at: n.at,
+            summary: n.summary,
+            paths: [...(n.paths || [])],
+            tasks: [...(n.tasks || [])],
+          })),
+          receipts: stableJson(notifySetting.receipts || {}),
         });
       }
     }
 
+    const recoveryState = {};
+    const uiDrafts = {};
+    for (const key of Object.keys(bundle.localStorage || {}).sort()) {
+      if (!key.startsWith("orbit-ui-draft:")) continue;
+      const saved = bundle.localStorage[key];
+      if (typeof saved?.text === "string" && saved.text) {
+        uiDrafts[key.slice("orbit-ui-draft:".length)] = { text: saved.text, at: Number(saved.at) || 0 };
+      }
+    }
+    if (Object.keys(uiDrafts).length) recoveryState.uiDrafts = uiDrafts;
+    if (bundle.localStorage?.["orbit-comments-drafts"]) {
+      recoveryState.commentDrafts = stableJson(bundle.localStorage["orbit-comments-drafts"]);
+    }
+    if (bundle.localStorage?.["orbit-projects-publications"]) {
+      recoveryState.publicationsCache = stableJson(bundle.localStorage["orbit-projects-publications"]);
+    }
+
+    const rebuildableCaches = [...bundle.files.keys()]
+      .filter(rel => rel.startsWith(".obsidian/plugins/orbit-projects/snapshots/"))
+      .sort();
+
+    const sectionRulesRaw = (await adapter.exists(".split-explorer")) ? await adapter.read(".split-explorer") : "";
     const personalConfig = {
       markerFile: (await adapter.exists("Orbit/store.json")) ? "Orbit/store.json" : null,
       scopeFile: (await adapter.exists("Orbit/data/scope.json")) ? "Orbit/data/scope.json" : null,
       projectsFile: (await adapter.exists("Orbit/projects.json")) ? "Orbit/projects.json" : null,
       watchedFolders: [...(ws.scope?.watchedFolders || [])],
       excludedFolders: [...(ws.scope?.excludedFolders || [])],
-      sectionRulesFile: (await adapter.exists(".split-explorer")) ? ".split-explorer" : null,
+      sectionRulesFile: sectionRulesRaw ? ".split-explorer" : null,
+      sectionRules: sectionRulesRaw ? parseSectionRules(sectionRulesRaw) : [],
     };
 
     const damagedTaskFiles = ws.damagedLines ? [...ws.damagedLines.values()].reduce((a, b) => a + b, 0) : 0;
@@ -504,9 +565,11 @@ export async function readPersonalStore({
       build: bundle.meta?.build || "",
       layout: bundle.meta?.layout || 1,
       storeRoot: bundle.meta?.storeRoot || "Orbit",
+      referenceClock: now,
       description,
       peopleMustStillSee,
       knownReaderDefects,
+      expectedWarnings: [],
       collections: {
         devices,
         tasks,
@@ -526,7 +589,9 @@ export async function readPersonalStore({
         deviceState: {
           pluginSettings: sortedBy(pluginSettings, p => p.oldId),
           delivery: sortedBy(delivery, d => d.oldId),
-          localStorage: Object.fromEntries(Object.keys(bundle.localStorage || {}).sort().map(k => [k, bundle.localStorage[k]])),
+          recoveryState,
+          rebuildableCaches,
+          localStorage: Object.fromEntries(Object.keys(bundle.localStorage || {}).sort().map(k => [k, stableJson(bundle.localStorage[k])])),
           secretRefs: Object.keys(bundle.secretStorage || {}).sort(),
         },
       },
