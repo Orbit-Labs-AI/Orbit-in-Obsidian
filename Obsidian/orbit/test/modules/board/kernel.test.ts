@@ -1,0 +1,74 @@
+import { deepStrictEqual, ok, rejects, strictEqual } from "node:assert/strict"
+import { test } from "node:test"
+import { boardModule, countWaiting, looks, moveCard, updateLook } from "../../../src/contracts/board.ts"
+import { detailModule } from "../../../src/contracts/detail.ts"
+import { editorModule } from "../../../src/contracts/editor.ts"
+import { createProject } from "../../../src/contracts/project.ts"
+import { createTask, submitTask, tasks, updateTask, type TaskKey } from "../../../src/contracts/task.ts"
+import { undo, type Module, type Orbit, type Refusal } from "../../../src/kernel/index.ts"
+import { asAct, dropOf } from "../../../src/modules/board/moves.ts"
+import { Tasks } from "../../../src/modules/board/tasks.ts"
+import { Device as Alone, World } from "../../kit/world/world.ts"
+import { Device as Member, module, project } from "../task/fixture.ts"
+
+const board: Module = { of: boardModule, load: () => import("../../../src/modules/board/index.ts") }
+const beside: readonly Module[] = [{ of: detailModule, load: () => import("../../../src/modules/detail/index.ts") }, { of: editorModule, load: () => import("../../../src/modules/editor/index.ts") }]
+const code = (wanted: string) => (error: Refusal) => { strictEqual(error.code, wanted); return true }
+
+async function desk(Kind: typeof Alone = Alone) {
+  const world = new World(5), device = new Kind(world, [project, module, ...beside, board], "ada"), orbit: Orbit = await device.open(), { me } = orbit
+  await world.finish(orbit.part("board").start())
+  const make = async (input: object) => (await world.finish(me.call(createTask, input as never))).out.tasks[0] as TaskKey, row = (key: TaskKey) => me.get(tasks, key)!
+  const seen = () => new Tasks([...me.all(tasks)], { look: me, me: me.me, device: orbit.store.device, workspace: me.workspace.kind, today: "2026-12-29" })
+  const drop = (key: TaskKey, to: Parameters<typeof dropOf>[1], shown = seen(), along = shown.openBelow(key)) => {
+    const found = dropOf({ key, status: shown.byKey.get(key)!.row.status }, to, to.status === "done" ? along.map(one => one.key) : [])
+    if ("refused" in found) throw new Error(found.refused)
+    const { by, input, expect } = asAct(found, [shown.byKey.get(key)!.row.$.revision, ...to.status === "done" ? along.map(one => one.revision) : []])
+    return world.finish(me.call(by, input, { expect, press: orbit.press() }))
+  }
+  return { world, orbit, me, make, row, seen, drop }
+}
+
+test("a card goes out of Done into another column, project and priority in one act, and one Undo takes all of it back", async () => {
+  const { world, orbit, me, make, row, drop } = await desk(), guide = (await world.finish(me.call(createProject, { name: "Guide" }))).out.project, key = await make({ title: "Print the book" })
+  await drop(key, { status: "done" })
+  strictEqual(row(key).status, "done")
+  const { act } = await drop(key, { status: "in-progress", project: guide, priority: "high" })
+  deepStrictEqual([row(key).status, row(key).project, row(key).priority], ["in-progress", guide, "high"])
+  await world.finish(me.call(undo, { act: act! }, { press: orbit.press() }))
+  deepStrictEqual([row(key).status, row(key).project, row(key).priority], ["done", null, "none"])
+})
+
+test("a card with open subtasks goes to Done only together with those that were shown, and nothing is written when one of them has changed since", async () => {
+  const { world, me, make, row, seen, drop } = await desk(), book = await make({ title: "Book" }), page = await make({ title: "Page", parent: book }), shown = seen()
+  deepStrictEqual(shown.openBelow(book).map(one => one.title), ["Page"])
+  await rejects(drop(book, { status: "done" }, shown, []), code("open-below"))
+  await world.finish(me.call(updateTask, { tasks: [page], set: { title: "Another page" } }))
+  await rejects(drop(book, { status: "done" }, shown), code("changed"))
+  deepStrictEqual([row(book).status, row(page).status], ["todo", "todo"])
+  await drop(book, { status: "done" })
+  deepStrictEqual([row(book).status, row(page).status], ["done", "done"])
+})
+
+test("no agent moves a card, whatever it changes", async () => {
+  const { orbit, world, make } = await desk(), key = await make({ title: "One" }), agent = orbit.as({ person: orbit.me.me, agent: { id: "alphaino" } }, "agent")
+  await rejects(world.finish(agent.call(moveCard, { task: key, to: { priority: "high" } })))
+})
+
+test("what waits for a person is counted without a board, and in a team only what he accepts himself", async () => {
+  const { world, me, make } = await desk(Member), key = await make({ title: "Mine to accept" })
+  await make({ title: "Something else" })
+  strictEqual((await world.finish(me.call(countWaiting, {}))).out.count, 0)
+  await world.finish(me.call(submitTask, { tasks: [key] }))
+  strictEqual((await world.finish(me.call(countWaiting, {}))).out.count, 1)
+})
+
+test("the board remembers on this device how it looked, and a part that isn't named stays", async () => {
+  const { world, me } = await desk(), place = "ada/all", look = () => { const found = me.get(looks, place)!; return [found.changed, found.at] }
+  await world.finish(me.call(updateLook, { place, changed: { layout: "columns", filters: { overdue: [true] } } }))
+  await world.finish(me.call(updateLook, { place, at: "item:0:task:a" }))
+  deepStrictEqual(look(), [{ layout: "columns", filters: { overdue: [true] } }, "item:0:task:a"])
+  await world.finish(me.call(updateLook, { place, changed: null }))
+  strictEqual(look()[0], null)
+  ok(!("private" in me.get(looks, place)!))
+})
