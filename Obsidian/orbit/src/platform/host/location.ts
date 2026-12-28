@@ -8,6 +8,8 @@ interface Location extends Place {
   device?: string;
   retired?: string[];
   confirmed?: boolean;
+  pending?: string;
+  declined?: string;
   proof?: { path: string; sum: string };
 }
 
@@ -25,8 +27,9 @@ export async function register(index: Local, here: Place, devices: readonly stri
   }
   const { entry, from, movedTo } = await lock(async () => {
     const all = await read(), atPath = all.findLast(samePath);
+    const candidates = all.filter(item => item.device && devices.includes(item.device));
     const sameFile = verified && atPath?.image === previous?.image && atPath?.proof?.sum === proof?.sum;
-    const sameLog = atPath && (!here.number || !atPath.number) && (atPath.confirmed || sameFile);
+    const sameLog = atPath && (!here.number || !atPath.number) && (atPath.confirmed || sameFile || !atPath.proof);
     const found = (here.number && all.find(item => item.number === here.number)) || (sameLog && atPath);
     if (found) {
       if (!samePath(found) || found.number !== here.number || found.confirmed) {
@@ -34,14 +37,15 @@ export async function register(index: Local, here: Place, devices: readonly stri
         Object.assign(found, here);
         await save(all);
       }
-      return { entry: found };
+      return { entry: found, from: candidates.find(item => item.image === found.pending) };
     }
     const moved = all.find(item => item.retired?.includes(here.folder));
     if (moved) moved.retired = moved.retired!.filter(path => path !== here.folder);
-    const candidates = all.filter(item => item.device && devices.includes(item.device));
-    const entry: Location = { ...here, image: random(32) };
+    const candidate = candidates.find(item => item.image === atPath?.pending) ?? candidates.find(samePath) ?? (candidates.length === 1 ? candidates[0] : undefined);
+    const from = moved || candidate?.image === atPath?.declined ? undefined : candidate;
+    const entry: Location = { ...here, image: random(32), ...(from && { pending: from.image }), ...(atPath?.declined && { declined: atPath.declined }) };
     await save([...all, entry]);
-    return { entry, movedTo: moved?.folder, from: moved ? undefined : atPath ?? (candidates.length === 1 ? candidates[0] : undefined) };
+    return { entry, movedTo: moved?.folder, from };
   });
   let witnessed = false;
   const own = (item: Location) => item.image === entry.image && samePath(item);
@@ -68,7 +72,8 @@ export async function register(index: Local, here: Place, devices: readonly stri
       witnessed = true;
     },
     offer: from && {
-      from: from.folder, samePath: samePath(from),
+      from: from.folder, samePath: samePath(from), device: from.device!,
+      decline: () => update(current => { delete current.pending; current.declined = from.image; }),
       accept: () => navigator.locks.request("orbit:image:" + from.image, { ifAvailable: true }, held => !held ? false : lock(async () => {
         const all = await read(), old = all.find(item => item.image === from.image);
         if (!old || old.folder !== from.folder || old.device !== from.device || !all.some(own)) return false;

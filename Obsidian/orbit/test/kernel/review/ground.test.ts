@@ -62,19 +62,41 @@ test("a file that couldn't be read for a moment while records were loaded is rea
   assert.deepEqual(b.tasks().map(row => row.title).sort(), ["four", "one", "three", "two"]);
 });
 
-for (const recovers of [true, false]) test(`a refused load retries once without news, then stays quiet (recovers: ${recovers})`, async () => {
+for (const delay of [0, 3000]) test(`a locked file returns without news and retrying stops after recovery (locked for ${delay} ms)`, async () => {
   const files = await three(), b = await open(2, {}, false);
   await b.receive(files);
   let attempts = 0;
+  const until = b.clock.now() + delay;
   b.disk.hook = (kind, path) => {
-    if (kind === "read" && path === files[0]![0] && (++attempts === 1 || !recovers)) throw new Error("EBUSY");
+    if (kind === "read" && path === files[0]![0] && (++attempts === 1 || b.clock.now() < until)) throw new Error("EBUSY");
   };
   await b.loadTasks();
   assert.equal(b.tasks().length, 2);
-  for (const ms of [1000, 60_000]) { b.clock.advance(ms); await turn(); await b.still(); }
-  assert.equal(attempts, 2);
-  assert.equal(b.tasks().length, recovers ? 3 : 2);
-  assert.equal(b.store.log.unread.has(files[0]![0]), !recovers);
+  b.clock.wakes.clear();
+  for (const ms of [1000, 4000, 60_000]) { b.clock.advance(ms); await turn(); await b.still(); }
+  assert.equal(attempts, delay ? 3 : 2);
+  assert.equal(b.tasks().length, 3);
+  assert.equal(b.store.log.unread.has(files[0]![0]), false);
+});
+
+test("a file omitted by the first listing is not lost while it is still readable", async () => {
+  const a = await open(1);
+  await a.create("one");
+  const second = await a.create("two");
+  await a.save();
+  await a.create("three");
+  const disk = a.disk.fork(), whole = disk.list.bind(disk), omitted = a.file(second.act!)[0];
+  disk.list = async folder => (await whole(folder)).filter(path => path !== omitted);
+  const b = await open(3, { disk, local: a.local.fork() });
+  assert.deepEqual(b.tasks().map(row => row.title), ["one", "two", "three"]);
+});
+
+test("stop waiting names only absent ancestors, not the blocked lines already here", async () => {
+  const a = await open(1), b = await open(2);
+  const made = await a.create("one"), id = made.out.id;
+  const second = await a.edit(id, { title: "two" }), third = await a.edit(id, { title: "three" });
+  await b.receive([a.file(third.act!), a.file(second.act!)]);
+  assert.deepEqual(b.store.missing(tasks.id, id), [made.act]);
 });
 
 test("records stay whole when a colleague's joined file takes the place of the small ones during a load", async () => {

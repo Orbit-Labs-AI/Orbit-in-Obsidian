@@ -49,9 +49,12 @@ async function location(app: App, tell: Tell, desktop?: boolean) {
   return { folder, files: computer(folder, skip), mobile: false };
 }
 
-async function askMove(offer: { from: string; samePath: boolean; accept(): Promise<boolean> }, options: Options, signal: AbortSignal, tell: Tell) {
+async function askMove(offer: { from: string; samePath: boolean; device: string; accept(): Promise<boolean>; decline(): Promise<void> }, options: Options, signal: AbortSignal, tell: Tell) {
   const { Notice, ButtonComponent } = await import("obsidian");
   if (signal.aborted) return;
+  const key = "orbit:move:" + offer.device;
+  if (sessionStorage.getItem(key)) return;
+  sessionStorage.setItem(key, "asked");
   const zh = options.language === "zh", fragment = document.createDocumentFragment();
   const question = offer.samePath
     ? { en: "Did you restore the vault that was here?", zh: "你恢复了原来位于这里的仓库吗？" }
@@ -59,9 +62,13 @@ async function askMove(offer: { from: string; samePath: boolean; accept(): Promi
   fragment.createDiv({ text: zh ? question.zh + "如果是，请接续原来的草稿和密钥。" : question.en + " If so, bring your drafts and key with it." });
   const actions = fragment.createDiv({ cls: "setting-item-control" });
   const notice = new Notice(fragment, 30_000);
-  signal.addEventListener("abort", () => notice.hide(), { once: true });
+  signal.addEventListener("abort", () => { notice.hide(); notice.containerEl.remove(); }, { once: true });
   const keep = offer.samePath ? { en: "New vault", zh: "这是新仓库" } : { en: "Keep as copy", zh: "这是副本" };
-  new ButtonComponent(actions).setButtonText(keep[options.language]).onClick(() => notice.hide());
+  new ButtonComponent(actions).setButtonText(keep[options.language]).onClick(async event => {
+    if (!event.isTrusted || signal.aborted) return;
+    notice.hide();
+    try { await offer.decline(); } catch { if (!signal.aborted) tell(failed); }
+  });
   new ButtonComponent(actions).setButtonText(zh ? "接续原设备" : "Use previous device").setCta().onClick(async event => {
     if (!event.isTrusted || signal.aborted) return;
     notice.hide();
@@ -127,7 +134,12 @@ async function run(app: App, modules: readonly Module[], setup: Setup, tell: Tel
     signal.throwIfAborted();
     orbit = await Orbit.open(kernel(host), modules, { ...setup, person: host.person.id, language: options.language, environment: { ...setup.environment, device: host.form } });
     await orbit.settled;
-    if (memory.registration?.offer) await askMove(memory.registration.offer, options, signal, tell);
+    const offer = memory.registration?.offer;
+    if (offer && offer.device !== identity.id) for (const [path, file] of orbit.store.log.files) {
+      if (!path.startsWith("log/" + offer.device + "/") || !file.holds.toString()) continue;
+      await askMove(offer, options, signal, tell);
+      break;
+    }
     return { host, orbit, close };
   } catch (error) {
     await close();

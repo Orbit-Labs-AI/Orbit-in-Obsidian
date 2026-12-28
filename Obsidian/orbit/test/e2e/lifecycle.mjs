@@ -60,6 +60,7 @@ async function cycle(host, peers, phone) {
     for (let turn = 0; turn < turns; turn++) {
       await plugins.enablePlugin("orbit");
       const current = plugins.plugins.orbit;
+      await current?.ready;
       const kernel = current?.running?.orbit;
       if (!current?._loaded || !kernel || current === previous) throw new Error("Orbit did not load a fresh kernel");
       await plugins.disablePlugin("orbit");
