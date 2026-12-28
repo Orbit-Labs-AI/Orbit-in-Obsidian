@@ -1,0 +1,2804 @@
+ORBIT-STORE v1
+store: team-mixed-dev20-dev23
+files: 132
+sha256: 35717e77fe78524ff14f3155789cbfb192807feb33521fa45eb21770c405c24f
+meta: {"build":"orbit-collab-v0.1.0-dev.20+dev.23","buildVersion":"0.1.0+2026.09.15-dev.23","edition":"team","layout":2,"mixed":true,"storeRoot":"Collaboration"}
+localStorage: {"orbit-comments-device":"11111111","orbit-comments-drafts:linwei":{"Docs/季度方案.md":{"text":"草稿：待补充离线冲突测试用例","updatedAt":"2026-09-14T16:00:00.000Z"}},"orbit-identity-device":"11111111-1111-4111-8111-000000000001","orbit-identity-team":{"tieBreaker":"linwei"},"orbit-kept-settings":{"pages":{"Docs/季度方案.md":{"permission":"team"}},"schema":1},"orbit-projects-device":"11111111-1111-4111-8111-000000000001","orbit-store-removals":{"files":{"Collaboration/records/notices/2026-09/70000000-0000-4000-8000-000000000005.json":1789198200000},"schema":1},"orbit-ui-draft:notice":{"body":"下周例会同步 dev.24 进展","title":"未发送草稿"},"split-explorer-device":"11111111"}
+secretStorage: {"orbit-projects-github-linwei":"synthetic-token-placeholder-linwei"}
+
+--- FILE path=".git/orbit-sync/access-audit.json" encoding="utf8" eof="lf" bytes=35 sha256=0ed419d99887f7fdda46ca679d71c606bbaf90dc332535497e42ee3ff620ef4b
+{
+  "schema": 1,
+  "entries": []
+}
+--- END FILE
+
+--- FILE path=".git/orbit-sync/disk-names.json" encoding="utf8" eof="lf" bytes=87 sha256=f487b860dad24e317147fe070f3e7440ecfcea4441b8a857172488aa46cdb7c8
+{
+  "schema": 1,
+  "names": {
+    "docs/季度方案.md": "Docs/季度方案.md"
+  }
+}
+--- END FILE
+
+--- FILE path=".git/orbit-sync/half-moves.json" encoding="utf8" eof="lf" bytes=200 sha256=9c01d5ef3eb86387433f1bfc57275e0e6c308f8c9f3bad1de9b38ef797e58681
+{
+  "schema": 1,
+  "places": [
+    {
+      "from": "Docs/半途中断页面.md",
+      "to": "Archive/2026-09-13-归档/Docs/半途中断页面.md",
+      "at": "2026-09-13T16:00:00.000Z"
+    }
+  ]
+}
+--- END FILE
+
+--- FILE path=".git/orbit-sync/held-config.json" encoding="utf8" eof="lf" bytes=35 sha256=a31ad4727c1c5a345e0792485b173bddb4c18a1e3118e7ee6dd3e8c4c9d2d456
+{
+  "schema": 1,
+  "pending": []
+}
+--- END FILE
+
+--- FILE path=".git/orbit-sync/held-deletes.json" encoding="utf8" eof="lf" bytes=33 sha256=ad57de2b36ea55fa84b17e0d03e94f6523f8c6bc843cd07603cb4c6f0276545c
+{
+  "schema": 1,
+  "items": []
+}
+--- END FILE
+
+--- FILE path=".git/orbit-sync/held-merges.json" encoding="utf8" eof="lf" bytes=148 sha256=804b1bc60d7f758d6af5e14d4145345834d774d8d535f32ffa6d264c6b05ebcc
+{
+  "schema": 1,
+  "items": [
+    {
+      "path": "Docs/同步冲突页.md",
+      "conflictId": "73000000-0000-4000-8000-000000000001"
+    }
+  ]
+}
+--- END FILE
+
+--- FILE path=".git/orbit-sync/held-since.json" encoding="utf8" eof="lf" bytes=94 sha256=c51ed12c6444087892e611a5b6b3e78bfeba8e099ab6c0c3a3d6bac080020c37
+{
+  "schema": 1,
+  "files": {
+    "Docs/同步冲突页.md": "2026-09-14T15:00:00.000Z"
+  }
+}
+--- END FILE
+
+--- FILE path=".git/orbit-sync/maintenance.json" encoding="utf8" eof="lf" bytes=61 sha256=c625ed1fedf65285d7fe768dc968b825ca5c0b8286525e2943bfbe55df59bdfb
+{
+  "schema": 1,
+  "lastRunAt": "2026-09-14T00:00:00.000Z"
+}
+--- END FILE
+
+--- FILE path=".git/orbit-sync/private-moves.jsonl" encoding="utf8" eof="lf" bytes=88 sha256=d615b11cabcf62b630292d0ee246348a0ac8cc15e383b4075c3452b0340fd582
+{"from":"Drafts/草稿.md","to":"Docs/原名页面.md","at":"2026-09-02T09:00:00.000Z"}
+--- END FILE
+
+--- FILE path=".git/orbit-sync/renames.json" encoding="utf8" eof="lf" bytes=126 sha256=f9576f43aeca1d6119eac4b4dd8148f85d524b646385b76384bc347a986f5018
+{
+  "schema": 1,
+  "entries": [
+    {
+      "from": "Docs/原名页面.md",
+      "to": "Docs/更名后页面.md"
+    }
+  ]
+}
+--- END FILE
+
+--- FILE path=".git/orbit-sync/signers-pin.json" encoding="utf8" eof="lf" bytes=97 sha256=78abcd523b062023f130a86c91a55631b2fc0dc15db6049c688fabcc674bf66f
+{
+  "schema": 1,
+  "maintainers": [
+    "linwei"
+  ],
+  "pinnedAt": "2026-09-01T00:00:00.000Z"
+}
+--- END FILE
+
+--- FILE path=".git/orbit-sync/transport.json" encoding="utf8" eof="lf" bytes=107 sha256=43349cab8bcb7ea939dc1947a32734f997c7320b7a38b643e613962dbace806b
+{
+  "schema": 1,
+  "remote": "origin",
+  "branch": "collab",
+  "lastFetchAt": "2026-09-15T09:50:00.000Z"
+}
+--- END FILE
+
+--- FILE path=".git/orbit-sync/trust-cache.json" encoding="utf8" eof="lf" bytes=80 sha256=7b85b771857c68d1fc8a311216415263573b4751b9ac04b82828aee3f8323531
+{
+  "schema": 1,
+  "verifiedHead": "6666666666666666666666666666666666666666"
+}
+--- END FILE
+
+--- FILE path=".obsidian/plugins/orbit-board/data.json" encoding="utf8" eof="lf" bytes=71 sha256=6550b8314f273a52c15fafefbfb35bf08ad968fac5ce0b961c1bb3fffb880c3b
+{
+  "defaultView": "list",
+  "showDone": true,
+  "groupBy": "status"
+}
+--- END FILE
+
+--- FILE path=".obsidian/plugins/orbit-comments/data.json" encoding="utf8" eof="lf" bytes=56 sha256=e25de375c13af03b2bcf2c4fc1a9c99ce80009af316de7147364edb323abaa66
+{
+  "showResolved": false,
+  "marginIndicators": true
+}
+--- END FILE
+
+--- FILE path=".obsidian/plugins/orbit-decisions/data.json" encoding="utf8" eof="lf" bytes=28 sha256=a1aa5530584985559ee28feeac71969ed8db2487d8ff1a2dfcdec3413862cee2
+{
+  "showArchived": false
+}
+--- END FILE
+
+--- FILE path=".obsidian/plugins/orbit-diagrams/data.json" encoding="utf8" eof="lf" bytes=22 sha256=cd81c05aa1fb87212a07a74ef60107d9551ed9f2319a4775bedf7fd8ba16d10e
+{
+  "theme": "auto"
+}
+--- END FILE
+
+--- FILE path=".obsidian/plugins/orbit-identity/data.json" encoding="utf8" eof="lf" bytes=159 sha256=e4c51bb6aea2a3e428a05b4cbd511a8d5d4649e038bc4f76638fa1ea668be806
+{
+  "schema": 1,
+  "login": "linwei",
+  "memberRoot": "团队/成员与分工",
+  "weeklyFolder": "团队/进展汇报/周报/{name}",
+  "language": "zh-CN"
+}
+--- END FILE
+
+--- FILE path=".obsidian/plugins/orbit-identity/history-entries.json" encoding="utf8" eof="lf" bytes=81 sha256=14b818b850d534e3c268a945a3c53e8a0efbc2fc91e8ce00238c84ef79621bba
+{
+  "schema": 1,
+  "entries": [
+    "000007e7-0000-4000-8000-00000000002b"
+  ]
+}
+--- END FILE
+
+--- FILE path=".obsidian/plugins/orbit-identity/index/linwei.json" encoding="utf8" eof="lf" bytes=222 sha256=7567b87290a7ed1c1130bc301f1ca3c6496ac4c49b852b7bc5456c62039f41a1
+{
+  "schema": 1,
+  "login": "linwei",
+  "at": "2026-09-14T10:00:00.000Z",
+  "items": {
+    "30000000-0000-4000-8000-000000000001": {
+      "status": "todo",
+      "title": "完成旧版存储兼容验证 🚀"
+    }
+  }
+}
+--- END FILE
+
+--- FILE path=".obsidian/plugins/orbit-identity/journal-cache/events.json" encoding="utf8" eof="lf" bytes=35 sha256=c77ebd8164dc059d12d8edad2f730074b26f21006a083bef9040e4690b6bda82
+{
+  "schema": 1,
+  "entries": {}
+}
+--- END FILE
+
+--- FILE path=".obsidian/plugins/orbit-identity/rollover.json" encoding="utf8" eof="lf" bytes=88 sha256=475e7ddb649f8a583b69b05adeaa931db7964bbd9ff30e79e02ad59eb9fbc6c8
+{
+  "schema": 1,
+  "lastQuarter": "2026 Q3",
+  "rolledAt": "2026-08-25T10:00:00.000Z"
+}
+--- END FILE
+
+--- FILE path=".obsidian/plugins/orbit-identity/snapshots/moves-index.11111111-1111-4111-8111-000000000001.json" encoding="utf8" eof="lf" bytes=232 sha256=1e00206bd6aa486d1487e3d614d2d3f2cc67104196f89cc61f08ebaedc6d814f
+{
+  "schema": 1,
+  "head": "6666666666666666666666666666666666666666",
+  "moves": [
+    [
+      "Drafts/草稿.md",
+      "Docs/原名页面.md"
+    ],
+    [
+      "Docs/原名页面.md",
+      "Docs/更名后页面.md"
+    ]
+  ]
+}
+--- END FILE
+
+--- FILE path=".obsidian/plugins/orbit-identity/sources.cache.json" encoding="utf8" eof="lf" bytes=169 sha256=545ddfe74fc15cb5d80a6d24a75605426d7ee19eab930b653f08b5b82b07c41c
+{
+  "schema": 1,
+  "files": {
+    "团队/成员与分工/林微 (@linwei)/任务与待办.md": "e69b98c056c2a5f43db1940f42c681b2deb353261c2929881671398a69817951"
+  }
+}
+--- END FILE
+
+--- FILE path=".obsidian/plugins/orbit-notify/data.json" encoding="utf8" eof="lf" bytes=59 sha256=194e34c4b55421f6e640c8ac4416b05a0eeae1930c084ddcabb43112d25c0f03
+{
+  "nativeNotifications": true,
+  "pollIntervalSec": 30
+}
+--- END FILE
+
+--- FILE path=".obsidian/plugins/orbit-notify/delivery/11111111-1111-4111-8111-000000000001/cursors.json" encoding="utf8" eof="lf" bytes=58 sha256=0b8ae455c45b777c2efaf227275a5fc1449cebdb00c66a43a03de5e975a6a9a7
+{
+  "schema": 1,
+  "linwei": "2026-09-14T10:00:00.000Z"
+}
+--- END FILE
+
+--- FILE path=".obsidian/plugins/orbit-notify/delivery/11111111-1111-4111-8111-000000000001/state.json" encoding="utf8" eof="lf" bytes=189 sha256=93d2a4ed16ee1c3e3a7bbdd894ebfb47dbab5ddfa36558b81d9f200921ed5017
+{"format":1,"seq":1,"moved":"","actors":{"linwei":{"receipts":{"notice:70000000-0000-4000-8000-000000000002":1789117200000}}},"coverage":{},"cursors":{"linwei":"2026-09-14T10:00:00.000Z"}}
+--- END FILE
+
+--- FILE path=".obsidian/plugins/orbit-projects/data.json" encoding="utf8" eof="lf" bytes=48 sha256=1e06eeb4248481dcd7e5f7fc60f0a6d2577ba7471d281272b3e7ced7cf974f33
+{
+  "defaultRepo": "orbit-synthetic/handbook"
+}
+--- END FILE
+
+--- FILE path=".obsidian/plugins/orbit-split-explorer/data.json" encoding="utf8" eof="lf" bytes=86 sha256=66e4abe3d771a71ae3dee701dcaaaf6ce1e3d1d0450da41197e4789dbb3682fe
+{
+  "history": true,
+  "property": "section",
+  "rules": [
+    "Docs/ : shared"
+  ]
+}
+--- END FILE
+
+--- FILE path=".obsidian/plugins/orbit-sync/config-state.json" encoding="utf8" eof="lf" bytes=79 sha256=d861c76ce121e78324c76bd5b25143a486db643a9b1ae1efe9e818ce4de59afe
+{
+  "schema": 1,
+  "appliedHead": "6666666666666666666666666666666666666666"
+}
+--- END FILE
+
+--- FILE path=".obsidian/plugins/orbit-sync/data.json" encoding="utf8" eof="lf" bytes=64 sha256=6bd5fd629ecb035a0f710d243427b8af889fbc7b9b3af96ac360e9036bcf0862
+{
+  "enabled": true,
+  "branch": "collab",
+  "autoSync": true
+}
+--- END FILE
+
+--- FILE path=".obsidian/plugins/orbit-sync/device.json" encoding="utf8" eof="lf" bytes=91 sha256=b551c94dfd2c498dd5e601212c39c675f0a21d237ab7997dee88240b30d2bb35
+{
+  "schema": 1,
+  "device": "11111111-1111-4111-8111-000000000001",
+  "login": "linwei"
+}
+--- END FILE
+
+--- FILE path=".obsidian/plugins/orbit-tweet-card/data.json" encoding="utf8" eof="lf" bytes=22 sha256=cd81c05aa1fb87212a07a74ef60107d9551ed9f2319a4775bedf7fd8ba16d10e
+{
+  "theme": "auto"
+}
+--- END FILE
+
+--- FILE path=".split-explorer" encoding="utf8" eof="lf" bytes=34 sha256=f60b84120c5d2e08f13a7048314fa619264ab011d6a88444e452682ac867bd9e
+Docs/ : shared
+Archive/ : archive
+--- END FILE
+
+--- FILE path="Archive/2026-09-12-归档/Docs/已归档页面.md" encoding="utf8" eof="lf" bytes=87 sha256=1edd248b5984f36a3b053620cb9d6f967d153385502f80f77d63c0a11ac84f15
+---
+Owner: linwei
+---
+# 已归档页面
+
+该页面已通过生命周期操作归档。
+--- END FILE
+
+--- FILE path="Attachments/架构简图.svg" encoding="utf8" eof="lf" bytes=102 sha256=d98b2e5a7cc999ec76a46df3834ab5a9d7b7519523828b630fb44abe29a11aee
+<svg xmlns="http://www.w3.org/2000/svg" width="120" height="40"><text x="8" y="24">Orbit</text></svg>
+--- END FILE
+
+--- FILE path="Attachments/清单.json" encoding="utf8" eof="lf" bytes=198 sha256=5192a2ee84dcfa2458f115b2cd7e8de8e91abb30333e7241c8e870ee1d61aa2a
+{
+  "schema": 1,
+  "updatedAt": "2026-09-12T10:00:00.000Z",
+  "items": [
+    {
+      "path": "Attachments/架构简图.svg",
+      "linkedFrom": [
+        "Docs/季度方案.md"
+      ]
+    }
+  ]
+}
+--- END FILE
+
+--- FILE path="Collaboration/README.md" encoding="utf8" eof="lf" bytes=1116 sha256=6c7c5808eb9855eaab42d1c982b43feb4c9d020b44c97577c8abe02d83730f81
+# Collaboration records
+
+The Team edition of Orbit in Obsidian keeps its shared records here, grouped by what they are. Markdown task notes are editable. Index snapshots are derived. History and journal events are append-only. Keep originals and both sides of conflicts.
+
+- [team](team/README.md): Team settings and people: team.json, the scan scope (scope.json), members.json and the member folder maps (folders/).
+- [records](records/README.md): What people open: task notes (tasks/), decision drafts (decisions/), Canvas snapshots (canvases/) and suite release records (releases/).
+- [log](log/README.md): The append-only log: journal events (events/) and history observations (history/) in one folder per month, their packs (packs/), deletion receipts (purged/) and flags (flags/).
+- [state](state/README.md): What devices and accounts know: account state (accounts/), device records (devices/), comment anchor hints (anchors/) and sync conflict records (conflicts/).
+- [reports](reports/README.md): Agent run reports.
+- `store.json`: the layout marker. Its presence tells every Orbit build to read this layout.
+--- END FILE
+
+--- FILE path="Collaboration/catalog.json" encoding="utf8" eof="lf" bytes=22533 sha256=f3041decefb7845590d501f28bb47b881d1de9e2c780ed0153bad7b0b84babce
+{
+  "schema": 1,
+  "layout": 2,
+  "root": "Collaboration",
+  "places": [
+    {
+      "key": "readme",
+      "path": "Collaboration/README.md",
+      "format": "md",
+      "schema": 0,
+      "writer": "Identity (ensureStore)",
+      "retention": "kept",
+      "shared": true,
+      "holds": "Store index page.",
+      "lifecycle": {
+        "owner": "Identity",
+        "references": "nothing",
+        "rename": "generated text, unchanged",
+        "archive": "never archived",
+        "restore": "unchanged",
+        "delete": "written again when missing"
+      }
+    },
+    {
+      "key": "scope",
+      "path": "Collaboration/team/scope.json",
+      "format": "json",
+      "schema": 1,
+      "writer": "Board (workspace.configure)",
+      "retention": "kept",
+      "shared": true,
+      "holds": "Watched/excluded folders and rosterSource: {version, rosterSource, watchedFolders, excludedFolders, maxFiles, maxFileBytes}.",
+      "lifecycle": {
+        "owner": "Board settings",
+        "references": "watched and excluded folder paths",
+        "rename": "kept as written",
+        "archive": "unchanged",
+        "restore": "unchanged",
+        "delete": "the default scope applies"
+      }
+    },
+    {
+      "key": "team",
+      "path": "Collaboration/team/team.json",
+      "format": "json",
+      "schema": 0,
+      "writer": "Identity (team.set)",
+      "retention": "kept",
+      "shared": true,
+      "holds": "Team settings: tie-breaker and decision format.",
+      "lifecycle": {
+        "owner": "Identity admins",
+        "references": "nothing",
+        "rename": "unchanged",
+        "archive": "unchanged",
+        "restore": "unchanged",
+        "delete": "defaults apply"
+      }
+    },
+    {
+      "key": "members",
+      "path": "Collaboration/team/members.json",
+      "format": "json",
+      "schema": 1,
+      "writer": "Identity (roster scan)",
+      "retention": "rewritten when roster changes",
+      "shared": true,
+      "holds": "Login-only roster projection: {schema, source, sourceHash, members}.",
+      "lifecycle": {
+        "owner": "Identity, derived",
+        "references": "logins",
+        "rename": "unchanged",
+        "archive": "unchanged",
+        "restore": "unchanged",
+        "delete": "derived again from the roster"
+      }
+    },
+    {
+      "key": "memberFolders",
+      "path": "Collaboration/team/folders",
+      "format": "json",
+      "schema": 1,
+      "writer": "Identity (member folders)",
+      "retention": "kept",
+      "shared": true,
+      "holds": "Member folder maps and pending ops: <login>.json.",
+      "lifecycle": {
+        "owner": "Identity",
+        "references": "member and weekly folder paths",
+        "rename": "managed folder move updates map",
+        "archive": "unchanged",
+        "restore": "unchanged",
+        "delete": "rewritten at next start"
+      }
+    },
+    {
+      "key": "tasks",
+      "path": "Collaboration/records/tasks",
+      "format": "md",
+      "schema": 0,
+      "writer": "Board and agents (task.*)",
+      "retention": "kept",
+      "shared": true,
+      "holds": "Earlier single-task notes <uuid>.md (orbit_kind: task).",
+      "lifecycle": {
+        "owner": "Board and agents",
+        "references": "related notes, parent, blocking, related tasks, decisions",
+        "rename": "task note moves; links follow Path moves",
+        "archive": "archived via impact dialog",
+        "restore": "restored via operation",
+        "delete": "never deleted by lifecycle"
+      }
+    },
+    {
+      "key": "tasksDb",
+      "path": "Collaboration/records/tasks-db",
+      "format": "jsonl",
+      "schema": 1,
+      "writer": "Identity (document store)",
+      "retention": "append-only per device and month, never rewritten",
+      "shared": true,
+      "holds": "What the team set for a page: permission, editors, priority, assignees, linked decision and pinned ID, <YYYY-MM>/<login>--<device>.jsonl. Old Board task copies are read-only.",
+      "lifecycle": {
+        "owner": "Identity (document store)",
+        "references": "pages by path and linked decisions",
+        "rename": "a move line or Path moves",
+        "archive": "follows the move into the archive",
+        "restore": "follows the move back or a restore line after deletion",
+        "delete": "a delete line retires the page record"
+      }
+    },
+    {
+      "key": "tasksBase",
+      "path": "Collaboration/records/tasks.base",
+      "format": "base",
+      "schema": 0,
+      "writer": "Builds before 0.1.0-dev.8",
+      "retention": "retired",
+      "shared": true,
+      "holds": "Legacy task Bases file retired in 0.1.0-dev.8.",
+      "lifecycle": {
+        "owner": "builds before 0.1.0-dev.8",
+        "references": "the tasks folder",
+        "rename": "unchanged",
+        "archive": "unchanged",
+        "restore": "unchanged",
+        "delete": "no longer written"
+      }
+    },
+    {
+      "key": "decisions",
+      "path": "Collaboration/records/decisions",
+      "format": "md",
+      "schema": 0,
+      "writer": "Decisions",
+      "retention": "kept",
+      "shared": true,
+      "holds": "Reference notes of decisions <uuid>.md; definition lives in journal.",
+      "lifecycle": {
+        "owner": "Decisions",
+        "references": "its decision",
+        "rename": "kept with its decision",
+        "archive": "follows its decision",
+        "restore": "follows its decision",
+        "delete": "trashed and recreated by restore"
+      }
+    },
+    {
+      "key": "canvases",
+      "path": "Collaboration/records/canvases",
+      "format": "canvas",
+      "schema": 0,
+      "writer": "Board (Canvas export)",
+      "retention": "kept",
+      "shared": true,
+      "holds": "Canvas snapshots <uuid>.canvas.",
+      "lifecycle": {
+        "owner": "Board",
+        "references": "tasks and notes as file nodes",
+        "rename": "Obsidian updates file nodes",
+        "archive": "listed by collection scan",
+        "restore": "unchanged",
+        "delete": "unchanged"
+      }
+    },
+    {
+      "key": "releases",
+      "path": "Collaboration/records/releases",
+      "format": "json",
+      "schema": 1,
+      "writer": "Maintainer",
+      "retention": "kept",
+      "shared": true,
+      "holds": "Release records <tool>-v<version>.json.",
+      "lifecycle": {
+        "owner": "a maintainer",
+        "references": "nothing",
+        "rename": "unchanged",
+        "archive": "unchanged",
+        "restore": "unchanged",
+        "delete": "unchanged"
+      }
+    },
+    {
+      "key": "publications",
+      "path": "Collaboration/records/publications",
+      "format": "json",
+      "schema": 1,
+      "writer": "Orbit Projects",
+      "retention": "newest per page kept",
+      "shared": true,
+      "holds": "Publication records <uuid>.json: {schema, id, at, by, page, repo, path, hash, pr}.",
+      "lifecycle": {
+        "owner": "Orbit Projects",
+        "references": "vault page by path, repo path, PR",
+        "rename": "follows Path moves when read",
+        "archive": "unchanged",
+        "restore": "unchanged",
+        "delete": "kept; Git keeps history"
+      }
+    },
+    {
+      "key": "notices",
+      "path": "Collaboration/records/notices",
+      "format": "json",
+      "schema": 1,
+      "writer": "Notify",
+      "retention": "until expires + 30d or withdrawn",
+      "shared": true,
+      "holds": "Notices <uuid>.json in <YYYY-MM>/: {schema, id, at, by, authors, agent?, to, title?, body, paths?, tasks?, decisions?, key?, expires}.",
+      "lifecycle": {
+        "owner": "Notify",
+        "references": "documents, tasks, decisions",
+        "rename": "kept as written",
+        "archive": "stays until expires",
+        "restore": "unchanged",
+        "delete": "removed 30d after expiry or on Withdraw"
+      }
+    },
+    {
+      "key": "noticeAddresses",
+      "path": "Collaboration/records/notice-addresses",
+      "format": "json",
+      "schema": 1,
+      "writer": "Notify",
+      "retention": "removed with its notice",
+      "shared": true,
+      "holds": "Recipient identities <uuid>.json in <YYYY-MM>/: {schema, id, at, by, to}.",
+      "lifecycle": {
+        "owner": "Notify",
+        "references": "notice ID",
+        "rename": "unchanged",
+        "archive": "unchanged",
+        "restore": "unchanged",
+        "delete": "removed with its notice"
+      }
+    },
+    {
+      "key": "events",
+      "path": "Collaboration/log/events",
+      "format": "json",
+      "schema": 1,
+      "writer": "Identity journal",
+      "retention": "packed after settling",
+      "shared": true,
+      "holds": "Immutable journal events <uuid>.json in <YYYY-MM>/: comments, decisions, ballots, members, views.",
+      "lifecycle": {
+        "owner": "every plugin via journal",
+        "references": "tasks, decisions, comments, ballots, reactions, documents",
+        "rename": "records keep paths; readers follow Path moves",
+        "archive": "archived by flag or lifecycle fact",
+        "restore": "flags and facts undone",
+        "delete": "purge receipts hide; events stay"
+      }
+    },
+    {
+      "key": "history",
+      "path": "Collaboration/log/history",
+      "format": "json",
+      "schema": 1,
+      "writer": "Identity",
+      "retention": "packed after 30 days",
+      "shared": true,
+      "holds": "Append-only history records <uuid>.json in <YYYY-MM>/: {schema, id, observedBy, at, action, actor, before, after, ids?, changes?, note}.",
+      "lifecycle": {
+        "owner": "Identity",
+        "references": "item IDs and source snapshots",
+        "rename": "append-only",
+        "archive": "moved-to-archive observation",
+        "restore": "restored source becomes live",
+        "delete": "source-deleted observation"
+      }
+    },
+    {
+      "key": "packs",
+      "path": "Collaboration/log/packs/events",
+      "format": "json",
+      "schema": 1,
+      "writer": "Identity (journal packing)",
+      "retention": "kept",
+      "shared": true,
+      "holds": "Immutable journal packs: <uuid>.json and <uuid>.index.json.",
+      "lifecycle": {
+        "owner": "Identity",
+        "references": "settled journal topics",
+        "rename": "unchanged",
+        "archive": "unchanged",
+        "restore": "unchanged",
+        "delete": "unchanged"
+      }
+    },
+    {
+      "key": "historyPacks",
+      "path": "Collaboration/log/packs/history",
+      "format": "json",
+      "schema": 1,
+      "writer": "Identity (history packing)",
+      "retention": "kept",
+      "shared": true,
+      "holds": "Immutable history packs: <uuid>.json and <uuid>.index.json.",
+      "lifecycle": {
+        "owner": "Identity",
+        "references": "settled history records",
+        "rename": "unchanged",
+        "archive": "unchanged",
+        "restore": "unchanged",
+        "delete": "unchanged"
+      }
+    },
+    {
+      "key": "purged",
+      "path": "Collaboration/log/purged",
+      "format": "json",
+      "schema": 1,
+      "writer": "Identity (purge)",
+      "retention": "kept while deletion holds",
+      "shared": true,
+      "holds": "Content-free deletion receipts <uuid>.json.",
+      "lifecycle": {
+        "owner": "Identity",
+        "references": "comments and decisions",
+        "rename": "unchanged",
+        "archive": "unchanged",
+        "restore": "restore removes receipt",
+        "delete": "receipt is the deletion"
+      }
+    },
+    {
+      "key": "flags",
+      "path": "Collaboration/log/flags",
+      "format": "json",
+      "schema": 1,
+      "writer": "Identity (archive, tiebreak)",
+      "retention": "kept while flag holds",
+      "shared": true,
+      "holds": "Content-free record flags <uuid>.json.",
+      "lifecycle": {
+        "owner": "Identity",
+        "references": "one record",
+        "rename": "unchanged",
+        "archive": "archive writes a flag",
+        "restore": "unarchive removes flags",
+        "delete": "unchanged"
+      }
+    },
+    {
+      "key": "admin",
+      "path": "Collaboration/log/admin",
+      "format": "json",
+      "schema": 1,
+      "writer": "Identity (admin writes)",
+      "retention": "kept",
+      "shared": true,
+      "holds": "Admin receipts <event-id>.json in <YYYY-MM>/.",
+      "lifecycle": {
+        "owner": "Identity",
+        "references": "journal events",
+        "rename": "unchanged",
+        "archive": "unchanged",
+        "restore": "unchanged",
+        "delete": "unchanged"
+      }
+    },
+    {
+      "key": "documents",
+      "path": "Collaboration/log/documents",
+      "format": "json",
+      "schema": 1,
+      "writer": "Identity (document lifecycle)",
+      "retention": "kept",
+      "shared": true,
+      "holds": "Content-free document lifecycle records <id>.json in <YYYY-MM>/.",
+      "lifecycle": {
+        "owner": "Identity",
+        "references": "deleted pages and pages holding their ID",
+        "rename": "immutable facts",
+        "archive": "derived from Git",
+        "restore": "derived from Git",
+        "delete": "derived from Git"
+      }
+    },
+    {
+      "key": "accounts",
+      "path": "Collaboration/state/accounts",
+      "format": "json",
+      "schema": 1,
+      "writer": "Each device of the account",
+      "retention": "entries expire 30-180d",
+      "shared": true,
+      "holds": "Account state <login>/<namespace>--<device>.json.",
+      "lifecycle": {
+        "owner": "each device of account",
+        "references": "item and row IDs",
+        "rename": "rows follow items",
+        "archive": "marks expire with namespace",
+        "restore": "marks come back",
+        "delete": "marks expire after 30-180d"
+      }
+    },
+    {
+      "key": "devices",
+      "path": "Collaboration/state/devices",
+      "format": "json",
+      "schema": 1,
+      "writer": "Identity",
+      "retention": "rewritten when build changes",
+      "shared": true,
+      "holds": "Device records <login>--<device>.json: login, device, build, decision format, time.",
+      "lifecycle": {
+        "owner": "Identity",
+        "references": "device and login",
+        "rename": "unchanged",
+        "archive": "unchanged",
+        "restore": "unchanged",
+        "delete": "cleaned after 180d silence"
+      }
+    },
+    {
+      "key": "anchors",
+      "path": "Collaboration/state/anchors",
+      "format": "json",
+      "schema": 1,
+      "writer": "Comments",
+      "retention": "removed by the device that wrote it; by another device once the hint predates the anchor revision, the resolve or the deletion that device holds, or once a newer hand-chosen hint replaces it; and 30 days after it was written for a thread that device does not know or that is packed, or when no device record names its device",
+      "shared": true,
+      "holds": "Anchor hints <topic>--<login>--<device>.json.",
+      "lifecycle": {
+        "owner": "Comments",
+        "references": "one comment thread",
+        "rename": "follows its page",
+        "archive": "removed once thread ends",
+        "restore": "kept while archived",
+        "delete": "removed by Comments rules"
+      }
+    },
+    {
+      "key": "index",
+      "path": "Collaboration/state/index",
+      "format": "json",
+      "schema": 1,
+      "writer": "Builds before 0.1.0",
+      "retention": "retired (device-local)",
+      "shared": true,
+      "holds": "Legacy observed source snapshots <login>.json.",
+      "lifecycle": {
+        "owner": "builds before 0.1.0",
+        "references": "item snapshots",
+        "rename": "unchanged",
+        "archive": "unchanged",
+        "restore": "unchanged",
+        "delete": "removed by clean-up"
+      }
+    },
+    {
+      "key": "conflicts",
+      "path": "Collaboration/state/conflicts",
+      "format": "json",
+      "schema": 1,
+      "writer": "Orbit Sync",
+      "retention": "kept until resolved",
+      "shared": true,
+      "holds": "Sync conflict records <uuid>.json.",
+      "lifecycle": {
+        "owner": "Orbit Sync",
+        "references": "conflicted note",
+        "rename": "kept with old path",
+        "archive": "unchanged",
+        "restore": "unchanged",
+        "delete": "removed by resolving"
+      }
+    },
+    {
+      "key": "reports",
+      "path": "Collaboration/reports",
+      "format": "md",
+      "schema": 0,
+      "writer": "Agents",
+      "retention": "kept",
+      "shared": true,
+      "holds": "Agent run reports.",
+      "lifecycle": {
+        "owner": "agents",
+        "references": "anything",
+        "rename": "unchanged",
+        "archive": "unchanged",
+        "restore": "unchanged",
+        "delete": "unchanged"
+      }
+    },
+    {
+      "key": "diagnostics",
+      "path": "Collaboration/log/diagnostics",
+      "format": "jsonl",
+      "schema": 1,
+      "writer": "Identity on each device",
+      "retention": "kept 3 months",
+      "shared": true,
+      "holds": "Diagnostics <YYYY-MM>/<login>--<device>.jsonl.",
+      "lifecycle": {
+        "owner": "Identity",
+        "references": "paths and counts only",
+        "rename": "unchanged",
+        "archive": "unchanged",
+        "restore": "unchanged",
+        "delete": "removed after 3 months"
+      }
+    },
+    {
+      "key": "catalog",
+      "path": "Collaboration/catalog.json",
+      "format": "json",
+      "schema": 1,
+      "writer": "Maintainer devices",
+      "retention": "rewritten when catalog changes",
+      "shared": true,
+      "holds": "This map of the store.",
+      "lifecycle": {
+        "owner": "Maintainer devices",
+        "references": "store places",
+        "rename": "derived",
+        "archive": "derived",
+        "restore": "derived",
+        "delete": "rewritten when missing"
+      }
+    },
+    {
+      "key": "explorer",
+      "path": "Collaboration/log/explorer",
+      "format": "jsonl",
+      "schema": 1,
+      "writer": "Orbit Split View",
+      "retention": "one file per device and month",
+      "shared": true,
+      "holds": "Split View change history <YYYY-MM>/<device>.jsonl.",
+      "lifecycle": {
+        "owner": "Orbit Split View",
+        "references": "shared section paths",
+        "rename": "rename entries record move",
+        "archive": "unchanged",
+        "restore": "unchanged",
+        "delete": "one file per device and month"
+      }
+    },
+    {
+      "key": "boards",
+      "path": "Collaboration/state/boards",
+      "format": "jsonl",
+      "schema": 1,
+      "writer": "Board on each device",
+      "retention": "rewritten by owning device",
+      "shared": true,
+      "holds": "Whiteboard positions default/<login>--<device>.jsonl.",
+      "lifecycle": {
+        "owner": "Board",
+        "references": "task IDs",
+        "rename": "IDs do not change",
+        "archive": "gone task positions dropped on next write",
+        "restore": "kept while archived",
+        "delete": "as archive"
+      }
+    },
+    {
+      "key": "lifecycle",
+      "path": "Collaboration/log/lifecycle",
+      "format": "json",
+      "schema": 1,
+      "writer": "Identity (document lifecycle)",
+      "retention": "kept",
+      "shared": true,
+      "holds": "Lifecycle ops <uuid>.json and <device>.actions.jsonl in <YYYY-MM>/.",
+      "lifecycle": {
+        "owner": "Identity",
+        "references": "documents, items, attachments",
+        "rename": "keeps paths of its time; follows Path moves",
+        "archive": "archive op is archive mark",
+        "restore": "restore op undoes prior ops",
+        "delete": "delete op is tombstone until Git records it"
+      }
+    },
+    {
+      "key": "staging",
+      "path": "Collaboration/log/staging",
+      "format": "tmp",
+      "schema": 0,
+      "writer": "Identity journal",
+      "retention": "renamed at once; leftover removed after 1d",
+      "shared": true,
+      "holds": "Temporary staging files <kind>-<uuid>.json.tmp.",
+      "lifecycle": {
+        "owner": "Identity journal",
+        "references": "temporary write file",
+        "rename": "renamed into place at once",
+        "archive": "never archived",
+        "restore": "unchanged",
+        "delete": "leftover removed after 1d"
+      }
+    }
+  ],
+  "local": [
+    {
+      "path": "<config>/plugins/orbit-identity/index/<login>.json",
+      "format": "json",
+      "schema": 1,
+      "holds": "Device history baseline snapshot of an observer.",
+      "shared": false,
+      "lifecycle": {
+        "owner": "this device",
+        "references": "paths and IDs of the vault",
+        "rename": "rebuilt from vault, Git or store",
+        "archive": "rebuilt",
+        "restore": "rebuilt",
+        "delete": "rebuilt when missing or damaged"
+      }
+    },
+    {
+      "path": "<config>/plugins/orbit-identity/history-entries.json",
+      "format": "json",
+      "schema": 1,
+      "holds": "Device cache of history record entries; rebuilt when missing.",
+      "shared": false,
+      "lifecycle": {
+        "owner": "this device",
+        "references": "paths and IDs of the vault",
+        "rename": "rebuilt from vault, Git or store",
+        "archive": "rebuilt",
+        "restore": "rebuilt",
+        "delete": "rebuilt when missing or damaged"
+      }
+    },
+    {
+      "path": "<config>/plugins/orbit-identity/journal-cache/<name>.json",
+      "format": "json",
+      "schema": 1,
+      "holds": "Device cache of parsed journal files per folder; never shared; rebuilt when missing.",
+      "shared": false,
+      "lifecycle": {
+        "owner": "this device",
+        "references": "paths and IDs of the vault",
+        "rename": "rebuilt from vault, Git or store",
+        "archive": "rebuilt",
+        "restore": "rebuilt",
+        "delete": "rebuilt when missing or damaged"
+      }
+    },
+    {
+      "path": "<config>/plugins/orbit-identity/index/sources.cache.json",
+      "format": "json",
+      "schema": 1,
+      "holds": "Device parse cache of watched notes; never shared; rebuilt when damaged.",
+      "shared": false,
+      "lifecycle": {
+        "owner": "this device",
+        "references": "paths and IDs of the vault",
+        "rename": "rebuilt from vault, Git or store",
+        "archive": "rebuilt",
+        "restore": "rebuilt",
+        "delete": "rebuilt when missing or damaged"
+      }
+    },
+    {
+      "path": "<config>/plugins/orbit-identity/snapshots/moves-index.<device>.json",
+      "format": "json",
+      "schema": 1,
+      "holds": "Device Git move and lifecycle index; never shared; rebuilt from Git when missing.",
+      "shared": false,
+      "lifecycle": {
+        "owner": "this device",
+        "references": "paths and IDs of the vault",
+        "rename": "rebuilt from vault, Git or store",
+        "archive": "rebuilt",
+        "restore": "rebuilt",
+        "delete": "rebuilt when missing or damaged"
+      }
+    }
+  ]
+}
+--- END FILE
+
+--- FILE path="Collaboration/log/admin/2026-09/000007e7-0000-4000-8000-00000000001d.json" encoding="utf8" eof="lf" bytes=228 sha256=daf5577c691e521d014c84b1c587db3dfc91628521ceed518b2dd025d594f9f8
+{
+  "schema": 1,
+  "event": "000007e7-0000-4000-8000-00000000001d",
+  "entity": "comment",
+  "entityId": "50000000-0000-4000-8000-000000000007",
+  "admin": "linwei",
+  "owner": "mayabrooks",
+  "at": "2026-09-09T11:00:00.000Z"
+}
+--- END FILE
+
+--- FILE path="Collaboration/log/diagnostics/2026-09/linwei--11111111-1111-4111-8111-000000000001.jsonl" encoding="utf8" eof="lf" bytes=609 sha256=b033e6d99512b21a0564e3b89438d6c5156343c05f879f3a61bc1769bf4f954d
+{"v":1,"ts":"2026-09-14T12:00:00.000Z","login":"linwei","device":"11111111","plugin":"orbit-identity","build":"0.1.0+2026.09.15-dev.23","level":"warn","event":"sync.delayed","data":{"path":"Docs/同步冲突页.md","count":1}}
+{"v":1,"ts":"2026-09-14T12:00:00.000Z","login":"linwei","device":"11111111","plugin":"orbit-identity","build":"0.1.0+2026.09.15-dev.23","level":"error","event":"store.check","data":{"layout":2,"error":{"name":"Error","message":"Synthetic diagnostic warning","code":"E_SYNTHETIC_CHECK","stack":"Error: Synthetic diagnostic warning\n    at storeCheck (orbit-identity/main.js:1:1)"}}}
+--- END FILE
+
+--- FILE path="Collaboration/log/documents/2026-09/039a2a66-e3c5-487f-a251-95ffd79d7d41.json" encoding="utf8" eof="lf" bytes=308 sha256=323e24970326770f1351c0793efeaf04c2fbde59b59f6c25d946c9126be33318
+{
+  "schema": 1,
+  "id": "039a2a66-e3c5-487f-a251-95ffd79d7d41",
+  "event": "restored",
+  "path": "Docs/已恢复页面.md",
+  "to": "",
+  "documentId": "75000000-0000-4000-8000-000000000005",
+  "at": "2026-09-11T15:00:00.000Z",
+  "by": "mayabrooks",
+  "commit": "6666666666666666666666666666666666666666"
+}
+--- END FILE
+
+--- FILE path="Collaboration/log/documents/2026-09/0645fe12-0a00-4195-a6da-0e9023ffe227.json" encoding="utf8" eof="lf" bytes=307 sha256=4fcb54d0fbb59b43568f511bf7942dd859b114c8bda2107c7131d9483969dd02
+{
+  "schema": 1,
+  "id": "0645fe12-0a00-4195-a6da-0e9023ffe227",
+  "event": "deleted",
+  "path": "Docs/已恢复页面.md",
+  "to": "",
+  "documentId": "75000000-0000-4000-8000-000000000005",
+  "at": "2026-09-11T08:00:00.000Z",
+  "by": "mayabrooks",
+  "commit": "5555555555555555555555555555555555555555"
+}
+--- END FILE
+
+--- FILE path="Collaboration/log/documents/2026-09/93a29793-5a6b-4dde-ab1d-6d5844c7c992.json" encoding="utf8" eof="lf" bytes=314 sha256=be785efc323244a12384a02239b983b40506b309f1862382ca7604086cb759c6
+{
+  "schema": 1,
+  "id": "93a29793-5a6b-4dde-ab1d-6d5844c7c992",
+  "event": "moved",
+  "path": "Drafts/草稿.md",
+  "to": "Docs/原名页面.md",
+  "documentId": "75000000-0000-4000-8000-000000000002",
+  "at": "2026-09-02T09:00:00.000Z",
+  "by": "chenmo",
+  "commit": "1111111111111111111111111111111111111111"
+}
+--- END FILE
+
+--- FILE path="Collaboration/log/documents/2026-09/b04c7606-5302-4c7e-ab29-a91eae0d84eb.json" encoding="utf8" eof="lf" bytes=321 sha256=ed077fe56eb943d1aac8206712b93a46a500a5ebffc40fb0e05149d2de1ee455
+{
+  "schema": 1,
+  "id": "b04c7606-5302-4c7e-ab29-a91eae0d84eb",
+  "event": "moved",
+  "path": "Docs/原名页面.md",
+  "to": "Docs/更名后页面.md",
+  "documentId": "75000000-0000-4000-8000-000000000002",
+  "at": "2026-09-04T09:00:00.000Z",
+  "by": "chenmo",
+  "commit": "2222222222222222222222222222222222222222"
+}
+--- END FILE
+
+--- FILE path="Collaboration/log/documents/2026-09/f64962eb-77fc-4204-a98f-12cbf96ee2aa.json" encoding="utf8" eof="lf" bytes=303 sha256=6bb137ed696255372221594899ddd4c57833d3aa507a2398ec34590e0582a669
+{
+  "schema": 1,
+  "id": "f64962eb-77fc-4204-a98f-12cbf96ee2aa",
+  "event": "deleted",
+  "path": "Docs/已删除页面.md",
+  "to": "",
+  "documentId": "75000000-0000-4000-8000-000000000004",
+  "at": "2026-09-12T11:00:00.000Z",
+  "by": "linwei",
+  "commit": "4444444444444444444444444444444444444444"
+}
+--- END FILE
+
+--- FILE path="Collaboration/log/events/2026-08/000007e7-0000-4000-8000-000000000001.json" encoding="utf8" eof="lf" bytes=288 sha256=44ad0de663676d1787b0d2b739ff648dbf5186cc03b9e0d1f337736b49b8dd73
+{
+  "schema": 1,
+  "id": "000007e7-0000-4000-8000-000000000001",
+  "entity": "member",
+  "entityId": "linwei",
+  "actor": "linwei",
+  "at": "2026-08-18T09:00:00.000Z",
+  "parents": [],
+  "patch": {
+    "owner": "linwei",
+    "label": "林微",
+    "aliases": [
+      "linwei"
+    ]
+  }
+}
+--- END FILE
+
+--- FILE path="Collaboration/log/events/2026-08/000007e7-0000-4000-8000-000000000002.json" encoding="utf8" eof="lf" bytes=309 sha256=0fb745c6f23d288ba4bbc624f5c3411ccb3bdc90a1665d2af7faf148846a4f8b
+{
+  "schema": 1,
+  "id": "000007e7-0000-4000-8000-000000000002",
+  "entity": "member",
+  "entityId": "mayabrooks",
+  "actor": "mayabrooks",
+  "at": "2026-08-18T09:00:00.000Z",
+  "parents": [],
+  "patch": {
+    "owner": "mayabrooks",
+    "label": "Maya Brooks",
+    "aliases": [
+      "mayabrooks"
+    ]
+  }
+}
+--- END FILE
+
+--- FILE path="Collaboration/log/events/2026-08/000007e7-0000-4000-8000-000000000003.json" encoding="utf8" eof="lf" bytes=288 sha256=c7d1e6070fc9f6b852fff032bd31399452d653319144d0b945985d0444539200
+{
+  "schema": 1,
+  "id": "000007e7-0000-4000-8000-000000000003",
+  "entity": "member",
+  "entityId": "chenmo",
+  "actor": "chenmo",
+  "at": "2026-08-18T09:00:00.000Z",
+  "parents": [],
+  "patch": {
+    "owner": "chenmo",
+    "label": "陈默",
+    "aliases": [
+      "chenmo"
+    ]
+  }
+}
+--- END FILE
+
+--- FILE path="Collaboration/log/events/2026-08/000007e7-0000-4000-8000-000000000004.json" encoding="utf8" eof="lf" bytes=404 sha256=b1636ce8a7fe202b0e4f4169ecdcdd702e2646e4034fb08795a69302c4b57bc7
+{
+  "schema": 1,
+  "id": "000007e7-0000-4000-8000-000000000004",
+  "entity": "view",
+  "entityId": "60000000-0000-4000-8000-000000000001",
+  "actor": "linwei",
+  "at": "2026-08-18T09:00:00.000Z",
+  "parents": [],
+  "patch": {
+    "owner": "linwei",
+    "name": "季度主视图",
+    "filters": {
+      "status": "todo",
+      "priority": "high"
+    },
+    "groupBy": "status",
+    "sortBy": "due"
+  }
+}
+--- END FILE
+
+--- FILE path="Collaboration/log/events/2026-09/000007e7-0000-4000-8000-00000000000d.json" encoding="utf8" eof="lf" bytes=1053 sha256=fe1c243929fe282dc5bb582bca4c701461c3520f19e55e79c37bef31c1d99ec9
+{
+  "schema": 1,
+  "id": "000007e7-0000-4000-8000-00000000000d",
+  "entity": "decision",
+  "entityId": "40000000-0000-4000-8000-000000000001",
+  "actor": "linwei",
+  "at": "2026-09-05T09:00:00.000Z",
+  "parents": [],
+  "patch": {
+    "owner": "linwei",
+    "title": "统一存储文件夹命名策略",
+    "options": [
+      {
+        "id": "keep-existing",
+        "label": "保留既有目录，新建库统一用 Orbit"
+      },
+      {
+        "id": "rename-all",
+        "label": "全部迁移改名"
+      }
+    ],
+    "mode": "single",
+    "allowOther": true,
+    "eligible": [
+      "linwei",
+      "mayabrooks",
+      "chenmo"
+    ],
+    "quorum": 2,
+    "closesAt": "2026-09-30T12:00:00.000Z",
+    "status": "open",
+    "outcome": "",
+    "rationale": "避免旧设备因目录搬迁受损。",
+    "taskId": "",
+    "priority": "high",
+    "permission": "team",
+    "editors": [
+      "mayabrooks"
+    ],
+    "links": [
+      {
+        "kind": "page",
+        "relation": "link",
+        "target": "Docs/季度方案.md"
+      }
+    ]
+  }
+}
+--- END FILE
+
+--- FILE path="Collaboration/log/events/2026-09/000007e7-0000-4000-8000-00000000000e.json" encoding="utf8" eof="lf" bytes=425 sha256=8fa88e27ae2da5eba3c0e4acbac577e9f8bab2288a4b0434ecc18002f35afb1e
+{
+  "schema": 1,
+  "id": "000007e7-0000-4000-8000-00000000000e",
+  "entity": "ballot",
+  "entityId": "40000000-0000-4000-8000-000000000001--mayabrooks",
+  "actor": "mayabrooks",
+  "at": "2026-09-06T10:00:00.000Z",
+  "parents": [],
+  "patch": {
+    "owner": "mayabrooks",
+    "decisionId": "40000000-0000-4000-8000-000000000001",
+    "choices": [
+      "keep-existing"
+    ],
+    "otherText": "",
+    "withdrawn": false
+  }
+}
+--- END FILE
+
+--- FILE path="Collaboration/log/events/2026-09/000007e7-0000-4000-8000-00000000000f.json" encoding="utf8" eof="lf" bytes=567 sha256=df5958e503156772a65ea0754d36444261a9e83bfbc3d0753916882fc6501326
+{
+  "schema": 1,
+  "id": "000007e7-0000-4000-8000-00000000000f",
+  "entity": "comment",
+  "entityId": "50000000-0000-4000-8000-000000000008",
+  "actor": "mayabrooks",
+  "at": "2026-09-06T10:00:00.000Z",
+  "parents": [],
+  "patch": {
+    "owner": "mayabrooks",
+    "taskId": "",
+    "decisionId": "40000000-0000-4000-8000-000000000001",
+    "documentId": "",
+    "parentId": "",
+    "text": "Keeping Collaboration/ avoids breaking older dev.20 laptops.",
+    "deleted": false,
+    "anchor": null,
+    "resolved": false,
+    "authors": [
+      "mayabrooks"
+    ]
+  }
+}
+--- END FILE
+
+--- FILE path="Collaboration/log/events/2026-09/000007e7-0000-4000-8000-000000000010.json" encoding="utf8" eof="lf" bytes=889 sha256=266748b91ba4ac89938056551bf638b34d4e1f51c8df9e1794d270ad805c7ad0
+{
+  "schema": 1,
+  "id": "000007e7-0000-4000-8000-000000000010",
+  "entity": "decision",
+  "entityId": "40000000-0000-4000-8000-000000000004",
+  "actor": "linwei",
+  "at": "2026-09-03T09:00:00.000Z",
+  "parents": [],
+  "patch": {
+    "owner": "linwei",
+    "title": "平票裁决示例：默认打包阈值",
+    "options": [
+      {
+        "id": "limit-4mb",
+        "label": "单片上限 4 MiB"
+      },
+      {
+        "id": "limit-2mb",
+        "label": "单片上限 2 MiB"
+      }
+    ],
+    "mode": "single",
+    "allowOther": false,
+    "eligible": [
+      "mayabrooks",
+      "chenmo"
+    ],
+    "quorum": 2,
+    "closesAt": "2026-09-05T09:00:00.000Z",
+    "status": "open",
+    "outcome": "",
+    "rationale": "用于验证平票裁决标志（tiebreak flag）。",
+    "taskId": "",
+    "priority": "medium",
+    "permission": "team",
+    "editors": [],
+    "links": []
+  }
+}
+--- END FILE
+
+--- FILE path="Collaboration/log/events/2026-09/000007e7-0000-4000-8000-000000000011.json" encoding="utf8" eof="lf" bytes=421 sha256=af05f025b71bc9599aaa5d5fcac5596e5bce8ac99f70e0d0359704aa0a894019
+{
+  "schema": 1,
+  "id": "000007e7-0000-4000-8000-000000000011",
+  "entity": "ballot",
+  "entityId": "40000000-0000-4000-8000-000000000004--mayabrooks",
+  "actor": "mayabrooks",
+  "at": "2026-09-04T09:00:00.000Z",
+  "parents": [],
+  "patch": {
+    "owner": "mayabrooks",
+    "decisionId": "40000000-0000-4000-8000-000000000004",
+    "choices": [
+      "limit-4mb"
+    ],
+    "otherText": "",
+    "withdrawn": false
+  }
+}
+--- END FILE
+
+--- FILE path="Collaboration/log/events/2026-09/000007e7-0000-4000-8000-000000000012.json" encoding="utf8" eof="lf" bytes=409 sha256=3d09a858a0c026911fef62dd5a0ad9bd3bae39dbe674810035f80a5e3b6f361b
+{
+  "schema": 1,
+  "id": "000007e7-0000-4000-8000-000000000012",
+  "entity": "ballot",
+  "entityId": "40000000-0000-4000-8000-000000000004--chenmo",
+  "actor": "chenmo",
+  "at": "2026-09-04T09:00:00.000Z",
+  "parents": [],
+  "patch": {
+    "owner": "chenmo",
+    "decisionId": "40000000-0000-4000-8000-000000000004",
+    "choices": [
+      "limit-2mb"
+    ],
+    "otherText": "",
+    "withdrawn": false
+  }
+}
+--- END FILE
+
+--- FILE path="Collaboration/log/events/2026-09/000007e7-0000-4000-8000-000000000014.json" encoding="utf8" eof="lf" bytes=832 sha256=e10def71fd76aeeb73c89c9a1f8b81d8397e20d8adb77ed700f0a9ab461809c0
+{
+  "schema": 1,
+  "id": "000007e7-0000-4000-8000-000000000014",
+  "entity": "decision",
+  "entityId": "40000000-0000-4000-8000-000000000003",
+  "actor": "mayabrooks",
+  "at": "2026-09-07T09:00:00.000Z",
+  "parents": [],
+  "patch": {
+    "owner": "mayabrooks",
+    "title": "已撤回并归档的备选提案",
+    "options": [
+      {
+        "id": "opt-x",
+        "label": "方案 X"
+      },
+      {
+        "id": "opt-y",
+        "label": "方案 Y"
+      }
+    ],
+    "mode": "single",
+    "allowOther": false,
+    "eligible": [
+      "linwei",
+      "mayabrooks"
+    ],
+    "quorum": 1,
+    "closesAt": "2026-09-28T09:00:00.000Z",
+    "status": "open",
+    "outcome": "",
+    "rationale": "后续撤回并归档。",
+    "taskId": "",
+    "priority": "low",
+    "permission": "team",
+    "editors": [],
+    "links": []
+  }
+}
+--- END FILE
+
+--- FILE path="Collaboration/log/events/2026-09/000007e7-0000-4000-8000-000000000015.json" encoding="utf8" eof="lf" bytes=405 sha256=2ed9c4ca6d8da932890b1a8c6df535e1c5a06ddd42ee1d321c4ca637e13dd5ba
+{
+  "schema": 1,
+  "id": "000007e7-0000-4000-8000-000000000015",
+  "entity": "ballot",
+  "entityId": "40000000-0000-4000-8000-000000000003--linwei",
+  "actor": "linwei",
+  "at": "2026-09-07T11:00:00.000Z",
+  "parents": [],
+  "patch": {
+    "owner": "linwei",
+    "decisionId": "40000000-0000-4000-8000-000000000003",
+    "choices": [
+      "opt-x"
+    ],
+    "otherText": "",
+    "withdrawn": false
+  }
+}
+--- END FILE
+
+--- FILE path="Collaboration/log/events/2026-09/000007e7-0000-4000-8000-000000000016.json" encoding="utf8" eof="lf" bytes=350 sha256=1c845a4b7a3d28311b256bb43e7a44139a4fbfc7faafdd4e8c3813faa9cc650f
+{
+  "schema": 1,
+  "id": "000007e7-0000-4000-8000-000000000016",
+  "entity": "ballot",
+  "entityId": "40000000-0000-4000-8000-000000000003--linwei",
+  "actor": "linwei",
+  "at": "2026-09-07T12:00:00.000Z",
+  "parents": [
+    "000007e7-0000-4000-8000-000000000015"
+  ],
+  "patch": {
+    "choices": [],
+    "otherText": "",
+    "withdrawn": true
+  }
+}
+--- END FILE
+
+--- FILE path="Collaboration/log/events/2026-09/000007e7-0000-4000-8000-000000000018.json" encoding="utf8" eof="lf" bytes=1261 sha256=b867b584c65d4a748b827ffc378925c7c2d2d1260f6369622078c26b5c57f499
+{
+  "schema": 1,
+  "id": "000007e7-0000-4000-8000-000000000018",
+  "entity": "comment",
+  "entityId": "50000000-0000-4000-8000-000000000001",
+  "actor": "linwei",
+  "at": "2026-09-08T10:00:00.000Z",
+  "parents": [],
+  "patch": {
+    "owner": "linwei",
+    "taskId": "",
+    "decisionId": "",
+    "documentId": "50000000-0000-4000-8000-000000000001",
+    "parentId": "",
+    "text": "请确认这段正文位移后评论锚点仍能定位 📍",
+    "deleted": false,
+    "anchor": {
+      "kind": "range",
+      "path": "Docs/季度方案.md",
+      "documentKey": "",
+      "documentHash": "8e324632c00298bd4becc4f12edbb9ef90b6f42b38b3b1d715e7467b8e82c14e",
+      "textHash": "8e324632c00298bd4becc4f12edbb9ef90b6f42b38b3b1d715e7467b8e82c14e",
+      "from": 214,
+      "to": 236,
+      "quote": "跨端同步必须保证离线写入与因果折叠不丢数据。",
+      "prefix": "pes:\n  - Plan\n  - Design\n---\n# 季度方案：统一存储与跨端协作 🧭\n\n本段落是评论锚点的原始位置：",
+      "suffix": "\n\n第二段用于已解决评论的打包测试：旧版日志在归档七天后应进入稳定分片包。\n\n- [ ] 核对数据迁移方案 @mayabrook"
+    },
+    "resolved": false,
+    "authors": [
+      "linwei"
+    ]
+  }
+}
+--- END FILE
+
+--- FILE path="Collaboration/log/events/2026-09/000007e7-0000-4000-8000-000000000019.json" encoding="utf8" eof="lf" bytes=600 sha256=0c2e8cf48163b11fb4fe2dd6f63d378c395c0980fefca857038d2cce2f576f26
+{
+  "schema": 1,
+  "id": "000007e7-0000-4000-8000-000000000019",
+  "entity": "comment",
+  "entityId": "50000000-0000-4000-8000-000000000002",
+  "actor": "mayabrooks",
+  "at": "2026-09-08T11:00:00.000Z",
+  "parents": [],
+  "patch": {
+    "owner": "mayabrooks",
+    "taskId": "",
+    "decisionId": "",
+    "documentId": "50000000-0000-4000-8000-000000000001",
+    "parentId": "50000000-0000-4000-8000-000000000001",
+    "text": "Checked — anchor hint will track the shifted paragraph.",
+    "deleted": false,
+    "anchor": null,
+    "resolved": false,
+    "authors": [
+      "mayabrooks"
+    ]
+  }
+}
+--- END FILE
+
+--- FILE path="Collaboration/log/events/2026-09/000007e7-0000-4000-8000-00000000001a.json" encoding="utf8" eof="lf" bytes=695 sha256=278b07de1aab6bd158f7dcec7925e0effb03347cb1e5257a87e5ec9f3a4013e4
+{
+  "schema": 1,
+  "id": "000007e7-0000-4000-8000-00000000001a",
+  "entity": "comment",
+  "entityId": "50000000-0000-4000-8000-000000000003",
+  "actor": "chenmo",
+  "at": "2026-09-08T12:00:00.000Z",
+  "parents": [],
+  "patch": {
+    "owner": "chenmo",
+    "taskId": "",
+    "decisionId": "",
+    "documentId": "50000000-0000-4000-8000-000000000001",
+    "parentId": "50000000-0000-4000-8000-000000000001",
+    "text": "陈默助手已完成段落偏移检测，确认原文完整。",
+    "deleted": false,
+    "anchor": null,
+    "resolved": false,
+    "authors": [
+      "agent",
+      "chenmo"
+    ],
+    "agent": {
+      "harness": "Orbit Agent",
+      "model": "Synthetic-Lite"
+    }
+  }
+}
+--- END FILE
+
+--- FILE path="Collaboration/log/events/2026-09/000007e7-0000-4000-8000-00000000001b.json" encoding="utf8" eof="lf" bytes=344 sha256=aaedba147a148d29a7b9e5ee466cbc1b7dc11c1ceb6e3a44da462bf353f788bb
+{
+  "schema": 1,
+  "id": "000007e7-0000-4000-8000-00000000001b",
+  "entity": "reaction",
+  "entityId": "50000000-0000-4000-8000-000000000001--chenmo",
+  "actor": "chenmo",
+  "at": "2026-09-08T12:00:00.000Z",
+  "parents": [],
+  "patch": {
+    "owner": "chenmo",
+    "commentId": "50000000-0000-4000-8000-000000000001",
+    "value": "like"
+  }
+}
+--- END FILE
+
+--- FILE path="Collaboration/log/events/2026-09/000007e7-0000-4000-8000-00000000001c.json" encoding="utf8" eof="lf" bytes=898 sha256=87aaa3a0e70cc58cea1575e9974661e7e3a79bcf522e23fc7313af963c8c863b
+{
+  "schema": 1,
+  "id": "000007e7-0000-4000-8000-00000000001c",
+  "entity": "comment",
+  "entityId": "50000000-0000-4000-8000-000000000007",
+  "actor": "mayabrooks",
+  "at": "2026-09-09T10:00:00.000Z",
+  "parents": [],
+  "patch": {
+    "owner": "mayabrooks",
+    "taskId": "",
+    "decisionId": "",
+    "documentId": "50000000-0000-4000-8000-000000000007",
+    "parentId": "",
+    "text": "待管理员关闭的讨论项。",
+    "deleted": false,
+    "anchor": {
+      "kind": "document",
+      "path": "Docs/公开手册.md",
+      "documentKey": "",
+      "documentHash": "666fbff7787970e9c368596ebe7b705781ce473b321fd910a614f821d0903f10",
+      "textHash": "666fbff7787970e9c368596ebe7b705781ce473b321fd910a614f821d0903f10",
+      "from": 0,
+      "to": 0,
+      "quote": "",
+      "prefix": "",
+      "suffix": ""
+    },
+    "resolved": false,
+    "authors": [
+      "mayabrooks"
+    ]
+  }
+}
+--- END FILE
+
+--- FILE path="Collaboration/log/events/2026-09/000007e7-0000-4000-8000-00000000001d.json" encoding="utf8" eof="lf" bytes=345 sha256=2efc28a5eafea55cb44a03b4fd7134718dcbd2efd59e2efaa503c4b24c5827cb
+{
+  "schema": 1,
+  "id": "000007e7-0000-4000-8000-00000000001d",
+  "entity": "comment",
+  "entityId": "50000000-0000-4000-8000-000000000007",
+  "actor": "mayabrooks",
+  "at": "2026-09-09T11:00:00.000Z",
+  "parents": [
+    "000007e7-0000-4000-8000-00000000001c"
+  ],
+  "patch": {
+    "resolved": true,
+    "authors": [
+      "linwei"
+    ]
+  }
+}
+--- END FILE
+
+--- FILE path="Collaboration/log/events/2026-09/000007e7-0000-4000-8000-00000000001e.json" encoding="utf8" eof="lf" bytes=909 sha256=dc7fadda8681a91319a412d6743735bfd16900d67a230fee191dc1e4010ce027
+{
+  "schema": 1,
+  "id": "000007e7-0000-4000-8000-00000000001e",
+  "entity": "comment",
+  "entityId": "50000000-0000-4000-8000-000000000006",
+  "actor": "chenmo",
+  "at": "2026-09-10T09:00:00.000Z",
+  "parents": [],
+  "patch": {
+    "owner": "chenmo",
+    "taskId": "",
+    "decisionId": "",
+    "documentId": "50000000-0000-4000-8000-000000000006",
+    "parentId": "",
+    "text": "这条临时评论随后会被彻底删除（purge）。",
+    "deleted": false,
+    "anchor": {
+      "kind": "document",
+      "path": "Docs/公开手册.md",
+      "documentKey": "",
+      "documentHash": "666fbff7787970e9c368596ebe7b705781ce473b321fd910a614f821d0903f10",
+      "textHash": "666fbff7787970e9c368596ebe7b705781ce473b321fd910a614f821d0903f10",
+      "from": 0,
+      "to": 0,
+      "quote": "",
+      "prefix": "",
+      "suffix": ""
+    },
+    "resolved": false,
+    "authors": [
+      "chenmo"
+    ]
+  }
+}
+--- END FILE
+
+--- FILE path="Collaboration/log/explorer/2026-09/11111111.jsonl" encoding="utf8" eof="lf" bytes=415 sha256=291fb1b48416c0cb981d75ff63776c210efc2318b4fb75a0599c0b278353b5ad
+{"v":1,"id":"exp-0001","time":"2026-09-04T09:00:00.000Z","sequence":1,"clock":1,"refs":[],"device":"11111111","type":"rename","from":"Docs/原名页面.md","to":"Docs/更名后页面.md"}
+{"v":1,"id":"exp-0002","time":"2026-09-12T09:00:00.000Z","sequence":2,"clock":2,"refs":["exp-0001"],"device":"11111111","type":"rename","from":"Docs/已归档页面.md","to":"Archive/2026-09-12-归档/Docs/已归档页面.md"}
+--- END FILE
+
+--- FILE path="Collaboration/log/flags/000007e7-0000-4000-8000-000000000013.json" encoding="utf8" eof="lf" bytes=266 sha256=082f7161c5b3bc8aa1b219efe896615ed88282ba6165500842b4f4b96a4c993e
+{
+  "schema": 1,
+  "id": "000007e7-0000-4000-8000-000000000013",
+  "actor": "linwei",
+  "at": "2026-09-06T12:00:00.000Z",
+  "flag": "tiebreak",
+  "entities": [
+    [
+      "decision",
+      "40000000-0000-4000-8000-000000000004"
+    ]
+  ],
+  "choice": "limit-4mb"
+}
+--- END FILE
+
+--- FILE path="Collaboration/log/flags/000007e7-0000-4000-8000-000000000017.json" encoding="utf8" eof="lf" bytes=245 sha256=adec22049392e9c04579de34e5eeda9514e2524cef6682ea5cbf6cd09b083d3f
+{
+  "schema": 1,
+  "id": "000007e7-0000-4000-8000-000000000017",
+  "actor": "mayabrooks",
+  "at": "2026-09-08T09:00:00.000Z",
+  "flag": "archived",
+  "entities": [
+    [
+      "decision",
+      "40000000-0000-4000-8000-000000000003"
+    ]
+  ]
+}
+--- END FILE
+
+--- FILE path="Collaboration/log/history/2026-09/000007e7-0000-4000-8000-00000000002b.json" encoding="utf8" eof="lf" bytes=495 sha256=72a6ee73d556d12071423df7195d27e21a0a9c0cc03da743476cd4dc6a17acf2
+{
+  "schema": 1,
+  "id": "000007e7-0000-4000-8000-00000000002b",
+  "observedBy": "linwei",
+  "at": "2026-09-12T10:00:00.000Z",
+  "action": "task-updated",
+  "actor": "chenmo",
+  "before": [
+    {
+      "id": "30000000-0000-4000-8000-000000000006",
+      "priority": "high"
+    }
+  ],
+  "after": [
+    {
+      "id": "30000000-0000-4000-8000-000000000006",
+      "priority": "urgent"
+    }
+  ],
+  "ids": [
+    "30000000-0000-4000-8000-000000000006"
+  ],
+  "note": "优先级上调至 urgent。"
+}
+--- END FILE
+
+--- FILE path="Collaboration/log/lifecycle/2026-09/11111111-1111-4111-8111-000000000001.actions.jsonl" encoding="utf8" eof="lf" bytes=389 sha256=edf5625ec393d80c71e9867e312df59ffd514cb5e50fa5ffc587671d2984f5fe
+{"schema":1,"id":"act-001","at":"2026-09-13T16:05:00.000Z","device":"11111111-1111-4111-8111-000000000001","actor":"linwei","action":"operation.resume","target":"74000000-0000-4000-8000-000000000004","cause":"partial-archive","summary":"Pending resume of interrupted archive operation.","undo":"Restore page if needed.","changes":[{"path":"Docs/半途中断页面.md","state":"partial"}]}
+--- END FILE
+
+--- FILE path="Collaboration/log/lifecycle/2026-09/74000000-0000-4000-8000-000000000001.json" encoding="utf8" eof="lf" bytes=509 sha256=c1e3eb3a8eaf898ccfb5ab657f36de216443992bfcc081d3183b0c6b29088e78
+{
+  "schema": 1,
+  "id": "74000000-0000-4000-8000-000000000001",
+  "action": "archive",
+  "actor": "linwei",
+  "device": "11111111-1111-4111-8111-000000000001",
+  "at": "2026-09-12T09:00:00.000Z",
+  "state": "applied",
+  "documents": [
+    {
+      "path": "Docs/已归档页面.md",
+      "to": "Archive/2026-09-12-归档/Docs/已归档页面.md",
+      "documentId": "75000000-0000-4000-8000-000000000003"
+    }
+  ],
+  "items": [],
+  "attachments": [],
+  "supersedes": [],
+  "restores": [],
+  "errors": []
+}
+--- END FILE
+
+--- FILE path="Collaboration/log/lifecycle/2026-09/74000000-0000-4000-8000-000000000002.json" encoding="utf8" eof="lf" bytes=463 sha256=50aa281ff5326b81964043ab1c3a1d1614168244bc72052af9fedf544bc244bc
+{
+  "schema": 1,
+  "id": "74000000-0000-4000-8000-000000000002",
+  "action": "delete",
+  "actor": "mayabrooks",
+  "device": "11111111-1111-4111-8111-000000000003",
+  "at": "2026-09-11T08:00:00.000Z",
+  "state": "applied",
+  "documents": [
+    {
+      "path": "Docs/已恢复页面.md",
+      "to": "",
+      "documentId": "75000000-0000-4000-8000-000000000005"
+    }
+  ],
+  "items": [],
+  "attachments": [],
+  "supersedes": [],
+  "restores": [],
+  "errors": []
+}
+--- END FILE
+
+--- FILE path="Collaboration/log/lifecycle/2026-09/74000000-0000-4000-8000-000000000003.json" encoding="utf8" eof="lf" bytes=510 sha256=659b910254ea372a8cbba508bc6ca330eda91a1de9e1ce2879de9222d2a15cb6
+{
+  "schema": 1,
+  "id": "74000000-0000-4000-8000-000000000003",
+  "action": "restore",
+  "actor": "mayabrooks",
+  "device": "11111111-1111-4111-8111-000000000003",
+  "at": "2026-09-11T15:00:00.000Z",
+  "state": "applied",
+  "documents": [
+    {
+      "path": "Docs/已恢复页面.md",
+      "to": "",
+      "documentId": "75000000-0000-4000-8000-000000000005"
+    }
+  ],
+  "items": [],
+  "attachments": [],
+  "supersedes": [],
+  "restores": [
+    "74000000-0000-4000-8000-000000000002"
+  ],
+  "errors": []
+}
+--- END FILE
+
+--- FILE path="Collaboration/log/lifecycle/2026-09/74000000-0000-4000-8000-000000000004.json" encoding="utf8" eof="lf" bytes=1022 sha256=7c39b7230be77487da3154aca523652d44b1e22d8b55ee4eb487d0ce551a9a83
+{
+  "schema": 1,
+  "id": "74000000-0000-4000-8000-000000000004",
+  "action": "archive",
+  "actor": "linwei",
+  "device": "11111111-1111-4111-8111-000000000001",
+  "at": "2026-09-13T16:00:00.000Z",
+  "state": "partial",
+  "documents": [
+    {
+      "path": "Docs/半途中断页面.md",
+      "to": "Archive/2026-09-13-归档/Docs/半途中断页面.md",
+      "documentId": "75000000-0000-4000-8000-000000000006"
+    }
+  ],
+  "items": [
+    {
+      "kind": "decision",
+      "id": "40000000-0000-4000-8000-000000000003",
+      "choice": "archive",
+      "step": "flag",
+      "done": true,
+      "ref": "40000000-0000-4000-8000-000000000003"
+    },
+    {
+      "kind": "comment",
+      "id": "50000000-0000-4000-8000-000000000001",
+      "choice": "archive",
+      "step": "fact",
+      "done": false,
+      "ref": ""
+    }
+  ],
+  "attachments": [],
+  "supersedes": [],
+  "restores": [],
+  "errors": [
+    {
+      "target": "Docs/半途中断页面.md",
+      "error": "Process interrupted before final move."
+    }
+  ]
+}
+--- END FILE
+
+--- FILE path="Collaboration/log/packs/events/000007e7-0000-4000-8000-00000000000c.index.json" encoding="utf8" eof="lf" bytes=692 sha256=18fe5e963cee991b4285cca41aa2fa79143d01a120a6cb6f3a1172dc61ea7c8b
+{"schema":1,"id":"000007e7-0000-4000-8000-00000000000c","actor":"linwei","at":"2026-09-02T10:00:00.000Z","topics":[{"kind":"decision","id":"40000000-0000-4000-8000-000000000002","last":"2026-08-22T12:00:00.000Z","records":[["decision","40000000-0000-4000-8000-000000000002"],["ballot","40000000-0000-4000-8000-000000000002--mayabrooks"],["ballot","40000000-0000-4000-8000-000000000002--chenmo"]],"status":"closed"},{"kind":"thread","id":"50000000-0000-4000-8000-000000000004","last":"2026-08-22T16:00:00.000Z","records":[["comment","50000000-0000-4000-8000-000000000004"],["comment","50000000-0000-4000-8000-000000000005"]],"path":"Docs/季度方案.md","taskId":""}],"count":7,"bytes":4245}
+--- END FILE
+
+--- FILE path="Collaboration/log/packs/events/000007e7-0000-4000-8000-00000000000c.json" encoding="utf8" eof="lf" bytes=4245 sha256=07ceb435a270511b735df95cd9bd23adda42bb58391e344d91314e8cb441cd9c
+{"schema":1,"id":"000007e7-0000-4000-8000-00000000000c","actor":"linwei","at":"2026-09-02T10:00:00.000Z","topics":[{"kind":"decision","id":"40000000-0000-4000-8000-000000000002","last":"2026-08-22T12:00:00.000Z","records":[["decision","40000000-0000-4000-8000-000000000002"],["ballot","40000000-0000-4000-8000-000000000002--mayabrooks"],["ballot","40000000-0000-4000-8000-000000000002--chenmo"]],"status":"closed"},{"kind":"thread","id":"50000000-0000-4000-8000-000000000004","last":"2026-08-22T16:00:00.000Z","records":[["comment","50000000-0000-4000-8000-000000000004"],["comment","50000000-0000-4000-8000-000000000005"]],"path":"Docs/季度方案.md","taskId":""}],"events":[{"schema":1,"id":"000007e7-0000-4000-8000-000000000005","entity":"decision","entityId":"40000000-0000-4000-8000-000000000002","actor":"linwei","at":"2026-08-20T10:00:00.000Z","parents":[],"patch":{"owner":"linwei","title":"历史打包验证：选择基准测试时钟格式","options":[{"id":"iso-utc","label":"统一使用 ISO-8601 UTC"},{"id":"epoch-ms","label":"毫秒时间戳"}],"mode":"single","allowOther":false,"eligible":["linwei","mayabrooks","chenmo"],"quorum":2,"closesAt":"2026-08-25T10:00:00.000Z","status":"open","outcome":"","rationale":"用于验证已结案投票进入打包分片。","taskId":"","priority":"medium","permission":"team","editors":[],"links":[{"kind":"page","relation":"link","target":"Docs/季度方案.md"}]}},{"schema":1,"id":"000007e7-0000-4000-8000-000000000006","entity":"ballot","entityId":"40000000-0000-4000-8000-000000000002--mayabrooks","actor":"mayabrooks","at":"2026-08-21T10:00:00.000Z","parents":[],"patch":{"owner":"mayabrooks","decisionId":"40000000-0000-4000-8000-000000000002","choices":["iso-utc"],"otherText":"","withdrawn":false}},{"schema":1,"id":"000007e7-0000-4000-8000-000000000007","entity":"ballot","entityId":"40000000-0000-4000-8000-000000000002--chenmo","actor":"chenmo","at":"2026-08-21T10:00:00.000Z","parents":[],"patch":{"owner":"chenmo","decisionId":"40000000-0000-4000-8000-000000000002","choices":["iso-utc"],"otherText":"","withdrawn":false}},{"schema":1,"id":"000007e7-0000-4000-8000-000000000008","entity":"decision","entityId":"40000000-0000-4000-8000-000000000002","actor":"linwei","at":"2026-08-22T12:00:00.000Z","parents":["000007e7-0000-4000-8000-000000000005"],"patch":{"status":"closed","outcome":"iso-utc","rationale":"全票通过，采用 ISO-8601 UTC 格式。"}},{"schema":1,"id":"000007e7-0000-4000-8000-000000000009","entity":"comment","entityId":"50000000-0000-4000-8000-000000000004","actor":"linwei","at":"2026-08-20T14:00:00.000Z","parents":[],"patch":{"owner":"linwei","taskId":"","decisionId":"","documentId":"50000000-0000-4000-8000-000000000004","parentId":"","text":"确认七天窗口后的打包与索引校验逻辑。","deleted":false,"anchor":{"kind":"range","path":"Docs/季度方案.md","documentKey":"","documentHash":"8e324632c00298bd4becc4f12edbb9ef90b6f42b38b3b1d715e7467b8e82c14e","textHash":"8e324632c00298bd4becc4f12edbb9ef90b6f42b38b3b1d715e7467b8e82c14e","from":254,"to":273,"quote":"旧版日志在归档七天后应进入稳定分片包。","prefix":"与跨端协作 🧭\n\n本段落是评论锚点的原始位置：跨端同步必须保证离线写入与因果折叠不丢数据。\n\n第二段用于已解决评论的打包测试：","suffix":"\n\n- [ ] 核对数据迁移方案 @mayabrooks 📅 2026-09-25\n- [x] 确认表情符号与中文编码 🚀 "},"resolved":false,"authors":["linwei"]}},{"schema":1,"id":"000007e7-0000-4000-8000-00000000000a","entity":"comment","entityId":"50000000-0000-4000-8000-000000000005","actor":"mayabrooks","at":"2026-08-21T15:00:00.000Z","parents":[],"patch":{"owner":"mayabrooks","taskId":"","decisionId":"","documentId":"50000000-0000-4000-8000-000000000004","parentId":"50000000-0000-4000-8000-000000000004","text":"Confirmed, ready to resolve and compact.","deleted":false,"anchor":null,"resolved":false,"authors":["mayabrooks"]}},{"schema":1,"id":"000007e7-0000-4000-8000-00000000000b","entity":"comment","entityId":"50000000-0000-4000-8000-000000000004","actor":"linwei","at":"2026-08-22T16:00:00.000Z","parents":["000007e7-0000-4000-8000-000000000009"],"patch":{"resolved":true,"authors":["linwei"]}}]}
+--- END FILE
+
+--- FILE path="Collaboration/log/packs/history/000007e7-0000-4000-8000-00000000002a.index.json" encoding="utf8" eof="lf" bytes=469 sha256=bf91b809cdb515d5be1fce10f2aba4b2c45fe4e357bf36ad8bdfc21487c94cef
+{"schema":1,"id":"000007e7-0000-4000-8000-00000000002a","observer":"linwei","at":"2026-09-14T10:00:00.000Z","entries":[{"id":"000007e7-0000-4000-8000-000000000027","at":"2026-08-19T08:05:00.000Z","action":"task-created","items":["30000000-0000-4000-8000-000000000003"],"taskId":""},{"id":"000007e7-0000-4000-8000-000000000028","at":"2026-08-25T10:05:00.000Z","action":"task-updated","items":["30000000-0000-4000-8000-000000000004"],"taskId":""}],"count":2,"bytes":892}
+--- END FILE
+
+--- FILE path="Collaboration/log/packs/history/000007e7-0000-4000-8000-00000000002a.json" encoding="utf8" eof="lf" bytes=892 sha256=6c899c5dcb006abd93318b26f5506ecc849265312bd619fe2b975dd9423c1f71
+{"schema":1,"id":"000007e7-0000-4000-8000-00000000002a","observer":"linwei","at":"2026-09-14T10:00:00.000Z","records":[{"schema":1,"id":"000007e7-0000-4000-8000-000000000027","observedBy":"linwei","at":"2026-08-19T08:05:00.000Z","action":"task-created","actor":"linwei","before":[],"after":[{"id":"30000000-0000-4000-8000-000000000003","title":"建立合成数据生成流水线 ✅","status":"todo"}],"ids":["30000000-0000-4000-8000-000000000003"],"note":"初始任务创建观测记录。"},{"schema":1,"id":"000007e7-0000-4000-8000-000000000028","observedBy":"linwei","at":"2026-08-25T10:05:00.000Z","action":"task-updated","actor":"linwei","before":[{"id":"30000000-0000-4000-8000-000000000004","status":"in-progress"}],"after":[{"id":"30000000-0000-4000-8000-000000000004","status":"done"}],"ids":["30000000-0000-4000-8000-000000000004"],"note":"季度任务完成并进入打包。"}]}
+--- END FILE
+
+--- FILE path="Collaboration/log/purged/000007e7-0000-4000-8000-00000000001f.json" encoding="utf8" eof="lf" bytes=218 sha256=fce9c4c285fab0b316ab4c1dcc8c6f91a1459ab3663494323a88b1860a50d54c
+{
+  "schema": 1,
+  "id": "000007e7-0000-4000-8000-00000000001f",
+  "actor": "chenmo",
+  "at": "2026-09-10T09:30:00.000Z",
+  "entities": [
+    [
+      "comment",
+      "50000000-0000-4000-8000-000000000006"
+    ]
+  ]
+}
+--- END FILE
+
+--- FILE path="Collaboration/records/canvases/72000000-0000-4000-8000-000000000001.canvas" encoding="utf8" eof="lf" bytes=2773 sha256=84f709a756613403ae8fcb867fe8a39cf6c911269590987a8cd518eef285c0cd
+{
+  "nodes": [
+    {
+      "id": "snapshot",
+      "type": "text",
+      "x": 0,
+      "y": -210,
+      "width": 760,
+      "height": 170,
+      "text": "# 季度协作看板快照\n\nSnapshot by @linwei. Move cards freely; positions and captions do not update task status or people. Edit the linked Markdown file or use Orbit Board. Export again for a fresh layout; this file is never overwritten."
+    },
+    {
+      "id": "group-todo",
+      "type": "group",
+      "x": 0,
+      "y": 0,
+      "width": 420,
+      "height": 770,
+      "label": "todo"
+    },
+    {
+      "id": "group-in-progress",
+      "type": "group",
+      "x": 440,
+      "y": 0,
+      "width": 420,
+      "height": 420,
+      "label": "in-progress"
+    },
+    {
+      "id": "task-30000000-0000-4000-8000-000000000001",
+      "type": "text",
+      "x": 20,
+      "y": 50,
+      "width": 380,
+      "height": 110,
+      "text": "**完成旧版存储兼容验证 🚀**\n\n@linwei · todo\n\nLinked source below"
+    },
+    {
+      "id": "source-30000000-0000-4000-8000-000000000001",
+      "type": "file",
+      "x": 20,
+      "y": 170,
+      "width": 380,
+      "height": 200,
+      "file": "团队/成员与分工/林微 (@linwei)/任务与待办.md",
+      "subpath": "#^orbit-30000000-0000-4000-8000-000000000001"
+    },
+    {
+      "id": "task-30000000-0000-4000-8000-000000000005",
+      "type": "text",
+      "x": 20,
+      "y": 400,
+      "width": 380,
+      "height": 110,
+      "text": "**Audit cross-device conflict fixtures**\n\n@mayabrooks · todo\n\nLinked source below"
+    },
+    {
+      "id": "source-30000000-0000-4000-8000-000000000005",
+      "type": "file",
+      "x": 20,
+      "y": 520,
+      "width": 380,
+      "height": 200,
+      "file": "团队/成员与分工/Maya Brooks (@mayabrooks)/任务与待办.md",
+      "subpath": "#^orbit-30000000-0000-4000-8000-000000000005"
+    },
+    {
+      "id": "task-30000000-0000-4000-8000-000000000002",
+      "type": "text",
+      "x": 460,
+      "y": 50,
+      "width": 380,
+      "height": 110,
+      "text": "**校验子任务嵌套与阻塞依赖**\n\n@linwei · @chenmo · in-progress\n\nLinked source below"
+    },
+    {
+      "id": "source-30000000-0000-4000-8000-000000000002",
+      "type": "file",
+      "x": 460,
+      "y": 170,
+      "width": 380,
+      "height": 200,
+      "file": "团队/成员与分工/林微 (@linwei)/任务与待办.md",
+      "subpath": "#^orbit-30000000-0000-4000-8000-000000000002"
+    }
+  ],
+  "edges": [
+    {
+      "id": "dependency-30000000-0000-4000-8000-000000000005-30000000-0000-4000-8000-000000000002",
+      "fromNode": "task-30000000-0000-4000-8000-000000000005",
+      "toNode": "task-30000000-0000-4000-8000-000000000002",
+      "toEnd": "arrow",
+      "label": "blocks"
+    }
+  ]
+}
+--- END FILE
+
+--- FILE path="Collaboration/records/decisions/40000000-0000-4000-8000-000000000001.md" encoding="utf8" eof="lf" bytes=195 sha256=eb8135f8c3f80775659d18db06855e881187dbbc1ac114a56169d26e2cc6b141
+---
+Owner: linwei
+orbit_kind: decision
+orbit_decision: 40000000-0000-4000-8000-000000000001
+---
+# Decision proposal
+
+## 统一存储文件夹命名策略
+
+避免旧设备因目录搬迁受损。
+--- END FILE
+
+--- FILE path="Collaboration/records/decisions/40000000-0000-4000-8000-000000000002.md" encoding="utf8" eof="lf" bytes=222 sha256=c3faded31e18ada0aaf783aa57490cf365e24a624f0dda87dfdad99ff394bfb6
+---
+Owner: linwei
+orbit_kind: decision
+orbit_decision: 40000000-0000-4000-8000-000000000002
+---
+# Decision proposal
+
+## 历史打包验证：选择基准测试时钟格式
+
+用于验证已结案投票进入打包分片。
+--- END FILE
+
+--- FILE path="Collaboration/records/notice-addresses/2026-09/70000000-0000-4000-8000-000000000003.json" encoding="utf8" eof="lf" bytes=302 sha256=1c3ec2c75c53a732ba73ef36865e2de21822d6a0e4f2fcc70eadfcfbb068518e
+{
+  "schema": 1,
+  "id": "70000000-0000-4000-8000-000000000003",
+  "at": "2026-09-14T08:30:00.000Z",
+  "by": "linwei",
+  "to": [
+    {
+      "login": "chenmo",
+      "agent": {
+        "harness": "Orbit Agent",
+        "model": "Synthetic-Lite"
+      }
+    },
+    {
+      "login": "chenmo"
+    }
+  ]
+}
+--- END FILE
+
+--- FILE path="Collaboration/records/notices/2026-08/70000000-0000-4000-8000-000000000004.json" encoding="utf8" eof="lf" bytes=356 sha256=2b36683e2e3944ab8ebaf989a5cc0c120fe0e5b9eabc403ec736d0286812872e
+{
+  "schema": 1,
+  "id": "70000000-0000-4000-8000-000000000004",
+  "at": "2026-08-20T09:00:00.000Z",
+  "by": "chenmo",
+  "authors": [
+    "chenmo"
+  ],
+  "to": [
+    "*"
+  ],
+  "title": "已过期公告（保留 30 天内）",
+  "body": "本公告已于 2026-08-25 过期，仍处于 30 天清理缓冲期内。",
+  "expires": "2026-08-25T09:00:00.000Z"
+}
+--- END FILE
+
+--- FILE path="Collaboration/records/notices/2026-09/70000000-0000-4000-8000-000000000001.json" encoding="utf8" eof="lf" bytes=529 sha256=127d8c4a71f92c587d8eca17c57296460a4ac0ec53f839fa5a51854a45324451
+{
+  "schema": 1,
+  "id": "70000000-0000-4000-8000-000000000001",
+  "at": "2026-09-13T10:00:00.000Z",
+  "by": "linwei",
+  "authors": [
+    "linwei"
+  ],
+  "to": [
+    "mayabrooks",
+    "chenmo"
+  ],
+  "title": "季度方案待确认 📣",
+  "body": "请两位同事在周五前查看季度方案并完成投票。",
+  "paths": [
+    "Docs/季度方案.md"
+  ],
+  "tasks": [
+    "30000000-0000-4000-8000-000000000001"
+  ],
+  "decisions": [
+    "40000000-0000-4000-8000-000000000001"
+  ],
+  "expires": "2026-10-13T10:00:00.000Z"
+}
+--- END FILE
+
+--- FILE path="Collaboration/records/notices/2026-09/70000000-0000-4000-8000-000000000002.json" encoding="utf8" eof="lf" bytes=408 sha256=3834b82cc715619aef02adb5b336d640c2f8ebdd9fa3bc6b68d9b26ff0805017
+{
+  "schema": 1,
+  "id": "70000000-0000-4000-8000-000000000002",
+  "at": "2026-09-10T08:00:00.000Z",
+  "by": "mayabrooks",
+  "authors": [
+    "mayabrooks"
+  ],
+  "to": [
+    "linwei",
+    "chenmo"
+  ],
+  "title": "Conflict fixture checklist updated",
+  "body": "Updated synthetic test notes for conflict resolution.",
+  "paths": [
+    "Docs/同步冲突页.md"
+  ],
+  "expires": "2026-10-10T08:00:00.000Z"
+}
+--- END FILE
+
+--- FILE path="Collaboration/records/notices/2026-09/70000000-0000-4000-8000-000000000003.json" encoding="utf8" eof="lf" bytes=499 sha256=e3f804cefc3ada08dda27aee25808f2af346223b42daa4a8c618428ec465990f
+{
+  "schema": 1,
+  "id": "70000000-0000-4000-8000-000000000003",
+  "at": "2026-09-14T08:30:00.000Z",
+  "by": "linwei",
+  "authors": [
+    "agent",
+    "linwei"
+  ],
+  "agent": {
+    "harness": "Orbit Agent",
+    "model": "Synthetic-Pro"
+  },
+  "to": [
+    "chenmo"
+  ],
+  "title": "Agent 协同校验通知 🤖",
+  "body": "林微助手已完成旧版打包校验，请陈默助手复核长文档偏移。",
+  "paths": [
+    "Docs/长文档规格.md"
+  ],
+  "expires": "2026-10-14T08:30:00.000Z"
+}
+--- END FILE
+
+--- FILE path="Collaboration/records/publications/71000000-0000-4000-8000-000000000001.json" encoding="utf8" eof="lf" bytes=260 sha256=2918131222a412013761667d554a1729b2239db91f39c22a39a7595d31ecfa2e
+{
+  "schema": 1,
+  "id": "71000000-0000-4000-8000-000000000001",
+  "at": "2026-09-13T14:00:00.000Z",
+  "by": "linwei",
+  "page": "Docs/公开手册.md",
+  "repo": "orbit-synthetic/handbook",
+  "path": "docs/handbook.md",
+  "hash": "abcdef012345",
+  "pr": 14
+}
+--- END FILE
+
+--- FILE path="Collaboration/records/releases/orbit-collab-v0.1.0.json" encoding="utf8" eof="lf" bytes=696 sha256=d7c5c9dfa1cd131edc0ad8d8c64ae7da3e40fda71dc49adad223e0c17f079b71
+{
+  "schema": 1,
+  "tool": "orbit-collab",
+  "version": "0.1.0",
+  "build": "0.1.0+2026.09.15-dev.23",
+  "plugins": {
+    "orbit-identity": "0.0.9",
+    "orbit-board": "0.0.9",
+    "orbit-comments": "0.0.8",
+    "orbit-decisions": "0.0.9",
+    "orbit-notify": "0.0.8",
+    "orbit-projects": "0.0.1",
+    "orbit-sync": "0.0.8",
+    "orbit-split-explorer": "0.0.7",
+    "orbit-diagrams": "0.0.2",
+    "orbit-tweet-card": "0.0.5"
+  },
+  "at": "2026-09-14T12:00:00.000Z",
+  "by": "linwei",
+  "title": "Orbit Team orbit-collab-v0.1.0-dev.20+dev.23",
+  "summary": "Synthetic release record for migration and reader verification.",
+  "notes": "Docs/季度方案.md",
+  "guide": "Docs/公开手册.md"
+}
+--- END FILE
+
+--- FILE path="Collaboration/records/tasks-db/2026-09/linwei--11111111-1111-4111-8111-000000000001.jsonl" encoding="utf8" eof="lf" bytes=1439 sha256=7bcd82b223e8a842b8a480ae8403cd2973f64fd29fb2d50ee4320fbcd26df402
+
+{"schema":1,"eventId":"000007e7-0000-4000-8000-000000000020","kind":"doc-meta","op":"update","doc":"a20c795b-5d6c-4014-a5ee-72329cb8203e","path":"Docs/季度方案.md","at":"2026-09-11T10:00:00.000Z","seq":1,"actor":"linwei","device":"11111111-1111-4111-8111-000000000001","patch":{"permission":"team","editors":["linwei","mayabrooks"],"priority":"high","assignees":["linwei"],"decisionId":"40000000-0000-4000-8000-000000000001","documentId":"75000000-0000-4000-8000-000000000001","waiting":[]}}
+
+{"schema":1,"eventId":"000007e7-0000-4000-8000-000000000021","kind":"doc-meta","op":"update","doc":"bb781e94-b910-48d9-a0a2-ab9b76e08bf7","path":"Docs/原名页面.md","at":"2026-09-11T10:00:00.000Z","seq":2,"actor":"linwei","device":"11111111-1111-4111-8111-000000000001","patch":{"permission":"participants","editors":["chenmo"],"priority":"medium","documentId":"75000000-0000-4000-8000-000000000002","assignees":[],"waiting":[]}}
+
+{"schema":1,"eventId":"000007e7-0000-4000-8000-000000000022","kind":"doc-meta","op":"move","doc":"bb781e94-b910-48d9-a0a2-ab9b76e08bf7","path":"Docs/更名后页面.md","at":"2026-09-11T10:00:00.001Z","seq":5,"actor":"linwei","device":"11111111-1111-4111-8111-000000000001","after":"0b9bc3e1cb7f0d8c6d083330768eb702","from":"Docs/原名页面.md","patch":{"permission":"participants","editors":["chenmo"],"priority":"medium","assignees":[],"waiting":[],"documentId":"75000000-0000-4000-8000-000000000002"}}
+--- END FILE
+
+--- FILE path="Collaboration/records/tasks-db/2026-09/mayabrooks--11111111-1111-4111-8111-000000000003.jsonl" encoding="utf8" eof="lf" bytes=314 sha256=5948e4091f5a243ba8fe6988e669cda6ac962a35336f44c642e17698d2f60fc4
+{"schema":1,"eventId":"000007e7-0000-4000-8000-000000000026","kind":"doc-meta","op":"update","path":"Docs/公开手册.md","at":"2026-09-11T12:00:00.000Z","seq":1,"actor":"mayabrooks","device":"11111111-1111-4111-8111-000000000003","patch":{"permission":"team","editors":["linwei","mayabrooks"],"priority":"low"}}
+--- END FILE
+
+--- FILE path="Collaboration/records/tasks/30000000-0000-4000-8000-000000000007.md" encoding="utf8" eof="lf" bytes=446 sha256=0f40a67582a58e36c50964f4d79660c27eb48a70d0318d9131549ab00bbe7cba
+---
+Owner: mayabrooks
+orbit_kind: task
+orbit_id: 30000000-0000-4000-8000-000000000007
+orbit_status: todo
+orbit_priority: medium
+orbit_due: 2026-09-28
+orbit_assignees:
+  - mayabrooks
+---
+# 早期单文件任务：整理同步诊断样例
+
+- [ ] 早期单文件任务：整理同步诊断样例 ^orbit-30000000-0000-4000-8000-000000000007
+
+这是一条早期的单文件任务记录（records/tasks/<uuid>.md），用于验证向后兼容读取。
+--- END FILE
+
+--- FILE path="Collaboration/reports/2026-09-14-agent-check.md" encoding="utf8" eof="lf" bytes=156 sha256=3e48dd1cb86e94be2497243a296a431940a85ed931c96b95a43738c5f6ef2104
+---
+Owner: linwei
+Agent:
+  - Orbit Agent/Synthetic-Pro
+---
+# Agent 巡检报告（合成）
+
+已完成 3 名成员、6 台设备的存储完整性抽检。
+--- END FILE
+
+--- FILE path="Collaboration/state/accounts/linwei/notify--11111111-1111-4111-8111-000000000001.json" encoding="utf8" eof="lf" bytes=256 sha256=2aaec392e97d03f13331030850a9bcf64007b8def32b101e03cfbd7f44dff3fb
+{"schema":1,"login":"linwei","namespace":"notify","device":"11111111-1111-4111-8111-000000000001","entries":{"read:comment:50000000-0000-4000-8000-000000000004":[true,1787415000000],"read:notice:70000000-0000-4000-8000-000000000002":[true,1789117200000]}}
+--- END FILE
+
+--- FILE path="Collaboration/state/accounts/mayabrooks/notify--11111111-1111-4111-8111-000000000003.json" encoding="utf8" eof="lf" bytes=187 sha256=a6a64d4ca4735116b128ced96f895dc858e6f5d2726c3cb3025e92470f9a0cd0
+{"schema":1,"login":"mayabrooks","namespace":"notify","device":"11111111-1111-4111-8111-000000000003","entries":{"read:notice:70000000-0000-4000-8000-000000000002":[true,1789027500000]}}
+--- END FILE
+
+--- FILE path="Collaboration/state/anchors/50000000-0000-4000-8000-000000000001--linwei--11111111.json" encoding="utf8" eof="lf" bytes=963 sha256=3258abdef702806f815369ec42eb720cd92d0f0d7a5aaab8c0026a76ce914f08
+{
+  "schema": 1,
+  "topicId": "50000000-0000-4000-8000-000000000001",
+  "writer": "linwei",
+  "device": "11111111",
+  "source": "mapped",
+  "anchorHash": "345373d07bc1c368248a6600eff9a253608dddce4b229061306f3a8a0e10e955",
+  "at": "2026-09-09T09:00:00.000Z",
+  "path": "Docs/季度方案.md",
+  "documentKey": "",
+  "documentHash": "c6f8dda0e8c5322b88abe0d2502cd8a4178474ab64ec3118b8b674324dd99898",
+  "textHash": "c6f8dda0e8c5322b88abe0d2502cd8a4178474ab64ec3118b8b674324dd99898",
+  "from": 264,
+  "to": 286,
+  "quote": "跨端同步必须保证离线写入与因果折叠不丢数据。",
+  "prefix": "> 新增导语：本段落插入在首段之前，用于让第一条评论的原文偏移发生位移，验证锚点追踪与位置提示。\n\n本段落是评论锚点的原始位置：",
+  "suffix": "\n\n第二段用于已解决评论的打包测试：旧版日志在归档七天后应进入稳定分片包。\n\n- [ ] 核对数据迁移方案 @mayabrook"
+}
+--- END FILE
+
+--- FILE path="Collaboration/state/boards/default/linwei--11111111-1111-4111-8111-000000000001.jsonl" encoding="utf8" eof="lf" bytes=281 sha256=5d57092e007eb34629669ee07667df3bcbc55e9fcb4d382d99b0f316ec5d8a42
+{"id":"30000000-0000-4000-8000-000000000001","x":120,"y":80,"at":"2026-09-12T09:00:00.000Z"}
+{"id":"30000000-0000-4000-8000-000000000002","x":420,"y":180,"at":"2026-09-12T09:05:00.000Z"}
+{"id":"30000000-0000-4000-8000-000000000005","x":120,"y":300,"at":"2026-09-12T09:10:00.000Z"}
+--- END FILE
+
+--- FILE path="Collaboration/state/conflicts/73000000-0000-4000-8000-000000000001.json" encoding="utf8" eof="lf" bytes=610 sha256=3b327ceddd412d96435cd1ed53199f0b8fdf4e9454ef3e970859fbd3cf3094a7
+{
+  "schema": 1,
+  "id": "73000000-0000-4000-8000-000000000001",
+  "path": "Docs/同步冲突页.md",
+  "kind": "text",
+  "at": 1789398000000,
+  "line": 7,
+  "from": 37,
+  "to": 55,
+  "quote": "本地保留版本：按设备分文件追加写入。",
+  "prefix": "# 同步冲突样例页\n\n",
+  "suffix": "\n",
+  "base": "初始版本：按设备分文件写入。",
+  "ours": "本地保留版本：按设备分文件追加写入。",
+  "theirs": "远端版本：按主题合并写入。",
+  "oursLogin": "linwei",
+  "theirsLogin": "mayabrooks",
+  "copyPath": "",
+  "pointer": null,
+  "deletedBy": "theirs"
+}
+--- END FILE
+
+--- FILE path="Collaboration/state/devices/chenmo--11111111-1111-4111-8111-000000000005.json" encoding="utf8" eof="lf" bytes=188 sha256=1b8596b88f1b8b38238d62cab37af7d331ea4c75def259b4ec2701cc6a31604a
+{
+  "schema": 1,
+  "login": "chenmo",
+  "device": "11111111-1111-4111-8111-000000000005",
+  "build": "0.1.0+2026.09.15-dev.23",
+  "decisionFormat": 2,
+  "at": "2026-09-15T10:00:00.000Z"
+}
+--- END FILE
+
+--- FILE path="Collaboration/state/devices/chenmo--11111111-1111-4111-8111-000000000006.json" encoding="utf8" eof="lf" bytes=188 sha256=6e3cc1f7d6d79fd210cd580d451c26cb5f75c89f71a26d2815485fe5edee6f63
+{
+  "schema": 1,
+  "login": "chenmo",
+  "device": "11111111-1111-4111-8111-000000000006",
+  "build": "0.1.0+2026.09.15-dev.23",
+  "decisionFormat": 2,
+  "at": "2026-09-15T10:01:00.000Z"
+}
+--- END FILE
+
+--- FILE path="Collaboration/state/devices/linwei--11111111-1111-4111-8111-000000000001.json" encoding="utf8" eof="lf" bytes=188 sha256=53dcac63646dec8912ba40d6a22df9f91c1b6d8c8ad84ae69b76875dc4f9f947
+{
+  "schema": 1,
+  "login": "linwei",
+  "device": "11111111-1111-4111-8111-000000000001",
+  "build": "0.1.0+2026.09.15-dev.23",
+  "decisionFormat": 2,
+  "at": "2026-09-15T10:00:00.000Z"
+}
+--- END FILE
+
+--- FILE path="Collaboration/state/devices/linwei--11111111-1111-4111-8111-000000000002.json" encoding="utf8" eof="lf" bytes=188 sha256=5f06e2350b1ad67e93e39e8840d01af477c5e593d1ab05e5f19872b5f167bbac
+{
+  "schema": 1,
+  "login": "linwei",
+  "device": "11111111-1111-4111-8111-000000000002",
+  "build": "0.1.0+2026.09.15-dev.23",
+  "decisionFormat": 2,
+  "at": "2026-09-15T10:01:00.000Z"
+}
+--- END FILE
+
+--- FILE path="Collaboration/state/devices/mayabrooks--11111111-1111-4111-8111-000000000003.json" encoding="utf8" eof="lf" bytes=192 sha256=840a37486d887c2f7de2b31fe0ea09b9af73322b1b17dd49cac956d09c263ddd
+{
+  "schema": 1,
+  "login": "mayabrooks",
+  "device": "11111111-1111-4111-8111-000000000003",
+  "build": "0.1.0+2026.08.20-dev.20",
+  "decisionFormat": 2,
+  "at": "2026-09-15T10:00:00.000Z"
+}
+--- END FILE
+
+--- FILE path="Collaboration/state/devices/mayabrooks--11111111-1111-4111-8111-000000000004.json" encoding="utf8" eof="lf" bytes=192 sha256=6d041035bfaa4b1b0b9da97599d224fd8c1fde3303db47e45adc77845ed8c49a
+{
+  "schema": 1,
+  "login": "mayabrooks",
+  "device": "11111111-1111-4111-8111-000000000004",
+  "build": "0.1.0+2026.08.20-dev.20",
+  "decisionFormat": 2,
+  "at": "2026-09-15T10:01:00.000Z"
+}
+--- END FILE
+
+--- FILE path="Collaboration/store.json" encoding="utf8" eof="lf" bytes=97 sha256=ffbb2c2e4a94e77d74086b97b1db4c078e841c83449d3c2acc0e3a06ed0d6dc0
+{
+  "schema": 1,
+  "layout": 2,
+  "movedBy": "linwei",
+  "movedAt": "2026-08-18T09:00:00.000Z"
+}
+--- END FILE
+
+--- FILE path="Collaboration/team/folders/chenmo.json" encoding="utf8" eof="lf" bytes=271 sha256=8dffc61f1d10b1b5dc6587b6b770035cc49279be71af56c95561200ca132d786
+{
+  "schema": 1,
+  "login": "chenmo",
+  "token": "76000000-0000-4000-8000-000000000003",
+  "folders": {
+    "member": {
+      "path": "团队/成员与分工/陈默 (@chenmo)"
+    },
+    "weekly": {
+      "path": "团队/进展汇报/周报/陈默 (@chenmo)"
+    }
+  }
+}
+--- END FILE
+
+--- FILE path="Collaboration/team/folders/linwei.json" encoding="utf8" eof="lf" bytes=271 sha256=13ef88485a35dd5c72643a2a89bb18b67083ac46dc8cc1f098b6e722e97df145
+{
+  "schema": 1,
+  "login": "linwei",
+  "token": "76000000-0000-4000-8000-000000000001",
+  "folders": {
+    "member": {
+      "path": "团队/成员与分工/林微 (@linwei)"
+    },
+    "weekly": {
+      "path": "团队/进展汇报/周报/林微 (@linwei)"
+    }
+  }
+}
+--- END FILE
+
+--- FILE path="Collaboration/team/folders/mayabrooks.json" encoding="utf8" eof="lf" bytes=293 sha256=2c10cd6e7400d4812e7ba0569d5690c1010a978799c5665c77a782958148874f
+{
+  "schema": 1,
+  "login": "mayabrooks",
+  "token": "76000000-0000-4000-8000-000000000002",
+  "folders": {
+    "member": {
+      "path": "团队/成员与分工/Maya Brooks (@mayabrooks)"
+    },
+    "weekly": {
+      "path": "团队/进展汇报/周报/Maya Brooks (@mayabrooks)"
+    }
+  }
+}
+--- END FILE
+
+--- FILE path="Collaboration/team/members.json" encoding="utf8" eof="lf" bytes=420 sha256=f913a520b8e1930aab911bd0964faa5a7cf96ee2b012e3b2c2c288677c2ea06c
+{
+  "schema": 1,
+  "source": "Team/成员名册.md",
+  "sourceHash": "e2a25ebae259432f390da5dd6419003737d49e1a9d3922afb224ce8745c24545",
+  "members": [
+    {
+      "id": "chenmo",
+      "label": "chenmo",
+      "source": "roster"
+    },
+    {
+      "id": "linwei",
+      "label": "linwei",
+      "source": "roster"
+    },
+    {
+      "id": "mayabrooks",
+      "label": "mayabrooks",
+      "source": "roster"
+    }
+  ]
+}
+--- END FILE
+
+--- FILE path="Collaboration/team/scope.json" encoding="utf8" eof="lf" bytes=430 sha256=a7a153d3f25be6775bc44f5dac0bea367edfdf134751d3fe0618359cd96be80c
+{
+  "version": 1,
+  "rosterSource": "Team/成员名册.md",
+  "watchedFolders": [
+    ""
+  ],
+  "excludedFolders": [
+    "Templates",
+    "Attachments",
+    "Tools",
+    "Memory",
+    "Guides",
+    "Collaboration",
+    "templates",
+    "attachments",
+    "tools",
+    "memory",
+    "guides",
+    "materials",
+    "collaboration",
+    "Agent/templates",
+    "Agent/attachments"
+  ],
+  "maxFiles": 5000,
+  "maxFileBytes": 1048576
+}
+--- END FILE
+
+--- FILE path="Collaboration/team/team.json" encoding="utf8" eof="lf" bytes=217 sha256=5f04facb843081406020181318aa139226cb92f1974d0d8bdb268421c31501c3
+{
+  "schema": 1,
+  "tieBreaker": "linwei",
+  "decisionFormat": 2,
+  "decisionFormatBy": "linwei",
+  "decisionFormatAt": "2026-08-18T09:00:00.000Z",
+  "changedBy": "linwei",
+  "changedAt": "2026-08-18T09:00:00.000Z"
+}
+--- END FILE
+
+--- FILE path="Docs/公开手册.md" encoding="utf8" eof="lf" bytes=98 sha256=666fbff7787970e9c368596ebe7b705781ce473b321fd910a614f821d0903f10
+---
+Owner: linwei
+---
+# 公开协作手册 📖
+
+面向外部同步发布的合成手册内容。
+--- END FILE
+
+--- FILE path="Docs/半途中断页面.md" encoding="utf8" eof="lf" bytes=128 sha256=0a6c26ca1121ce34eee2e6d81ff6608ffa75ce84118c513c78a9a7bb2aa7eb0f
+---
+Owner: linwei
+---
+# 半途中断页面
+
+该页面的归档操作在完成部分步骤后中断，状态停留在 partial。
+--- END FILE
+
+--- FILE path="Docs/同步冲突页.md" encoding="utf8" eof="lf" bytes=106 sha256=f63b36f0a0bded393aef7e9ae8018fe3cd2da52853893543ee670f2e2973b2ad
+---
+Owner: mayabrooks
+---
+# 同步冲突样例页
+
+本地保留版本：按设备分文件追加写入。
+--- END FILE
+
+--- FILE path="Docs/季度方案.md" encoding="utf8" eof="lf" bytes=915 sha256=c6f8dda0e8c5322b88abe0d2502cd8a4178474ab64ec3118b8b674324dd99898
+---
+added: 2026-08-18
+updated: 2026-09-12
+Author:
+  - linwei
+  - mayabrooks
+Owner: linwei
+Agent:
+  - Orbit Agent/Synthetic-Pro
+Reviewer:
+  - chenmo
+Types:
+  - Plan
+  - Design
+---
+# 季度方案：统一存储与跨端协作 🧭
+
+> 新增导语：本段落插入在首段之前，用于让第一条评论的原文偏移发生位移，验证锚点追踪与位置提示。
+
+本段落是评论锚点的原始位置：跨端同步必须保证离线写入与因果折叠不丢数据。
+
+第二段用于已解决评论的打包测试：旧版日志在归档七天后应进入稳定分片包。
+
+- [ ] 核对数据迁移方案 @mayabrooks 📅 2026-09-25
+- [x] 确认表情符号与中文编码 🚀 @chenmo
+
+```orbit-decision
+id: 40000000-0000-4000-8000-000000000001
+title: 统一存储文件夹命名策略
+options:
+  - keep-existing: 保留既有目录，新建库统一用 Orbit
+  - rename-all: 全部迁移改名
+```
+--- END FILE
+
+--- FILE path="Docs/已恢复页面.md" encoding="utf8" eof="lf" bytes=109 sha256=a4eb3d18a8444deb9fa20d26a7c4d64dce7029a025a4226677e638d3a81433fc
+---
+Owner: mayabrooks
+---
+# 已恢复页面
+
+该页面曾被删除，随后通过恢复操作放回原位。
+--- END FILE
+
+--- FILE path="Docs/更名后页面.md" encoding="utf8" eof="lf" bytes=146 sha256=f8c3231ab088d14495ab535b4065bc692fa2c0eed76ea38ac033e90295029388
+---
+Owner: chenmo
+---
+# 更名并移动后的页面
+
+最初位于 Drafts/草稿.md，先移至 Docs/原名页面.md，再更名为当前路径。
+--- END FILE
+
+--- FILE path="Docs/长文档规格.md" encoding="blob" blob="blobs/7ff77e3ca2627211.txt" bytes=210360 sha256=7ff77e3ca26272114ced7c715482e35df10a1ebe545622e543408468eaf9f3a2
+--- END FILE
+
+--- FILE path="Team/成员名册.md" encoding="utf8" eof="lf" bytes=199 sha256=e2a25ebae259432f390da5dd6419003737d49e1a9d3922afb224ce8745c24545
+---
+Owner: linwei
+---
+# 团队成员名册
+
+| GitHub | 姓名 | 角色 |
+| --- | --- | --- |
+| `linwei` | 林微 | maintainer |
+| `mayabrooks` | Maya Brooks | member |
+| `chenmo` | 陈默 | member |
+--- END FILE
+
+--- FILE path="Tools/obsidian/access.json" encoding="utf8" eof="lf" bytes=105 sha256=285af6e5b12c9ef394828b5ac0b894650f1c6183b9a63a1ee800c6af95314828
+{
+  "schema": 1,
+  "maintainers": [
+    "linwei"
+  ],
+  "protectedFolders": [
+    "Tools/obsidian"
+  ]
+}
+--- END FILE
+
+--- FILE path="Tools/obsidian/sync.json" encoding="utf8" eof="lf" bytes=214 sha256=b5d4bd858ab7ec91281e98476bf1040ac10a204cb722c72160e6345f77c9bc86
+{
+  "schema": 1,
+  "policy": {
+    "orbit-identity": {
+      "shared": [
+        "memberRoot",
+        "weeklyFolder"
+      ]
+    },
+    "orbit-board": {
+      "shared": [
+        "defaultView"
+      ]
+    }
+  }
+}
+--- END FILE
+
+--- FILE path="团队/成员与分工/Maya Brooks (@mayabrooks)/orbit-member-folder.json" encoding="utf8" eof="lf" bytes=114 sha256=26f9048c54573507fc72cf20c2cfb8a0c0ffd00034f72d22ebb954ef94854c05
+{
+  "schema": 1,
+  "login": "mayabrooks",
+  "token": "76000000-0000-4000-8000-000000000002",
+  "kind": "member"
+}
+--- END FILE
+
+--- FILE path="团队/成员与分工/Maya Brooks (@mayabrooks)/任务与待办.md" encoding="utf8" eof="lf" bytes=1179 sha256=2ef49e922e243d8131bce7f8984c3b9400d98fffaa7508bac06db952d8879de3
+---
+Owner: mayabrooks
+orbit_kind: personal-tasks
+---
+
+<!-- orbit-tasks:begin -->
+
+## 待规划 <!-- orbit-status-section:backlog -->
+
+
+## 待处理 <!-- orbit-status-section:todo -->
+
+<!-- orbit-task:{"assignees":["mayabrooks"],"createdAt":"2026-08-21T14:00:00.000Z","decisionId":"40000000-0000-4000-8000-000000000001","due":"2026-09-20","editors":["linwei"],"id":"30000000-0000-4000-8000-000000000005","owner":"mayabrooks","permission":"team","priority":"urgent","status":"todo","title":"Audit cross-device conflict fixtures","updatedAt":"2026-09-09T09:45:00.000Z","version":1} -->
+- [ ] Audit cross-device conflict fixtures ^orbit-30000000-0000-4000-8000-000000000005
+
+负责：@mayabrooks · 优先级：紧急 · 截止：2026-09-20 <!-- orbit-meta -->
+<!-- orbit-content:begin -->
+Verify conflict cards and Obsidian Sync text merge edge cases.
+<!-- orbit-content:end -->
+<!-- orbit-task:end 30000000-0000-4000-8000-000000000005 -->
+
+
+## 进行中 <!-- orbit-status-section:in-progress -->
+
+
+## 待验收 <!-- orbit-status-section:in-review -->
+
+
+## 已完成 <!-- orbit-status-section:done -->
+
+
+## 已取消 <!-- orbit-status-section:canceled -->
+
+<!-- orbit-tasks:end -->
+--- END FILE
+
+--- FILE path="团队/成员与分工/林微 (@linwei)/orbit-member-folder.json" encoding="utf8" eof="lf" bytes=110 sha256=072f16b8505c304819d015d019392a921ed6edf319cc70ccd40fdbac4ce37da0
+{
+  "schema": 1,
+  "login": "linwei",
+  "token": "76000000-0000-4000-8000-000000000001",
+  "kind": "member"
+}
+--- END FILE
+
+--- FILE path="团队/成员与分工/林微 (@linwei)/任务与待办.md" encoding="utf8" eof="lf" bytes=2769 sha256=e69b98c056c2a5f43db1940f42c681b2deb353261c2929881671398a69817951
+---
+Owner: linwei
+orbit_kind: personal-tasks
+---
+
+<!-- orbit-tasks:begin -->
+
+## 待规划 <!-- orbit-status-section:backlog -->
+
+
+## 待处理 <!-- orbit-status-section:todo -->
+
+<!-- orbit-task:{"assignees":["linwei"],"createdAt":"2026-08-20T09:00:00.000Z","due":"2026-09-25","editors":["mayabrooks"],"id":"30000000-0000-4000-8000-000000000001","links":["Docs/季度方案.md"],"owner":"linwei","permission":"team","priority":"high","related":["30000000-0000-4000-8000-000000000005"],"status":"todo","title":"完成旧版存储兼容验证 🚀","updatedAt":"2026-09-10T11:00:00.000Z","version":1} -->
+- [ ] 完成旧版存储兼容验证 🚀 ^orbit-30000000-0000-4000-8000-000000000001
+
+负责：@linwei · 优先级：高 · 截止：2026-09-25 · 文档：[季度方案](Docs/季度方案.md) <!-- orbit-meta -->
+<!-- orbit-content:begin -->
+覆盖 dev.20 到 dev.23 全部存储集合的读取与回归测试。
+<!-- orbit-content:end -->
+<!-- orbit-task:end 30000000-0000-4000-8000-000000000001 -->
+
+
+## 进行中 <!-- orbit-status-section:in-progress -->
+
+<!-- orbit-task:{"assignees":["linwei","chenmo"],"blockedBy":["30000000-0000-4000-8000-000000000005"],"createdAt":"2026-08-22T10:00:00.000Z","due":"2026-09-22","editors":[],"id":"30000000-0000-4000-8000-000000000002","owner":"linwei","parentId":"30000000-0000-4000-8000-000000000001","permission":"team","priority":"medium","status":"in-progress","title":"校验子任务嵌套与阻塞依赖","updatedAt":"2026-09-11T15:30:00.000Z","version":1} -->
+- [ ] 校验子任务嵌套与阻塞依赖 ^orbit-30000000-0000-4000-8000-000000000002
+
+↳ 父任务：[完成旧版存储兼容验证 🚀](#^orbit-30000000-0000-4000-8000-000000000001) · 负责：@linwei @chenmo · 优先级：中 · 截止：2026-09-22 <!-- orbit-meta -->
+<!-- orbit-content:begin -->
+依赖 Maya 的数据样本确认完成后收尾。
+<!-- orbit-content:end -->
+<!-- orbit-task:end 30000000-0000-4000-8000-000000000002 -->
+
+
+## 待验收 <!-- orbit-status-section:in-review -->
+
+
+## 已完成 <!-- orbit-status-section:done -->
+
+<!-- orbit-task:{"assignees":["linwei"],"createdAt":"2026-08-19T08:00:00.000Z","editors":[],"id":"30000000-0000-4000-8000-000000000003","owner":"linwei","permission":"team","priority":"low","status":"done","title":"建立合成数据生成流水线 ✅","updatedAt":"2026-09-05T16:00:00.000Z","version":1} -->
+- [x] 建立合成数据生成流水线 ✅ ^orbit-30000000-0000-4000-8000-000000000003
+
+负责：@linwei · 优先级：低 <!-- orbit-meta -->
+<!-- orbit-content:begin -->
+已确认完全离线与可重复字节输出。
+<!-- orbit-content:end -->
+<!-- orbit-task:end 30000000-0000-4000-8000-000000000003 -->
+
+
+## 已取消 <!-- orbit-status-section:canceled -->
+
+<!-- orbit-tasks:end -->
+--- END FILE
+
+--- FILE path="团队/成员与分工/林微 (@linwei)/已完成任务 2026 Q3.md" encoding="utf8" eof="lf" bytes=1017 sha256=1da17906a9488d69f97ed86235a640deb1b88213f176220a3d5a1fb8f653d22d
+---
+Owner: linwei
+orbit_kind: personal-tasks
+---
+
+<!-- orbit-tasks:begin -->
+
+## 待规划 <!-- orbit-status-section:backlog -->
+
+
+## 待处理 <!-- orbit-status-section:todo -->
+
+
+## 进行中 <!-- orbit-status-section:in-progress -->
+
+
+## 待验收 <!-- orbit-status-section:in-review -->
+
+
+## 已完成 <!-- orbit-status-section:done -->
+
+<!-- orbit-task:{"assignees":["linwei"],"createdAt":"2026-07-15T09:00:00.000Z","editors":[],"id":"30000000-0000-4000-8000-000000000004","owner":"linwei","permission":"team","priority":"none","status":"done","title":"第三季度归档已完成任务","updatedAt":"2026-08-25T10:00:00.000Z","version":1} -->
+- [x] 第三季度归档已完成任务 ^orbit-30000000-0000-4000-8000-000000000004
+
+负责：@linwei <!-- orbit-meta -->
+<!-- orbit-content:begin -->
+按季度自动归档的已完成任务记录。
+<!-- orbit-content:end -->
+<!-- orbit-task:end 30000000-0000-4000-8000-000000000004 -->
+
+
+## 已取消 <!-- orbit-status-section:canceled -->
+
+<!-- orbit-tasks:end -->
+--- END FILE
+
+--- FILE path="团队/成员与分工/陈默 (@chenmo)/orbit-member-folder.json" encoding="utf8" eof="lf" bytes=110 sha256=21e2a6ed22a5a65f54ae2814c1c6ed984ce1d881391ae7653965a60bf95ca054
+{
+  "schema": 1,
+  "login": "chenmo",
+  "token": "76000000-0000-4000-8000-000000000003",
+  "kind": "member"
+}
+--- END FILE
+
+--- FILE path="团队/成员与分工/陈默 (@chenmo)/任务与待办.md" encoding="utf8" eof="lf" bytes=1159 sha256=ff7f271ef7b8c8003298d9bed5eb9908fa20beffc2b46334fcb1b0b75b410062
+---
+Owner: chenmo
+orbit_kind: personal-tasks
+---
+
+<!-- orbit-tasks:begin -->
+
+## 待规划 <!-- orbit-status-section:backlog -->
+
+
+## 待处理 <!-- orbit-status-section:todo -->
+
+
+## 进行中 <!-- orbit-status-section:in-progress -->
+
+
+## 待验收 <!-- orbit-status-section:in-review -->
+
+<!-- orbit-task:{"assignees":["chenmo"],"blockedBy":["30000000-0000-4000-8000-000000000001"],"createdAt":"2026-08-24T11:20:00.000Z","due":"2026-09-26","editors":[],"id":"30000000-0000-4000-8000-000000000006","owner":"chenmo","permission":"team","priority":"urgent","status":"in-review","title":"审阅跨设备时间偏差与锚点重定位","updatedAt":"2026-09-12T18:00:00.000Z","version":1} -->
+- [ ] 审阅跨设备时间偏差与锚点重定位 ^orbit-30000000-0000-4000-8000-000000000006
+
+负责：@chenmo · 优先级：紧急 · 截止：2026-09-26 <!-- orbit-meta -->
+<!-- orbit-content:begin -->
+待主任务确认后合并审查意见。
+<!-- orbit-content:end -->
+<!-- orbit-task:end 30000000-0000-4000-8000-000000000006 -->
+
+
+## 已完成 <!-- orbit-status-section:done -->
+
+
+## 已取消 <!-- orbit-status-section:canceled -->
+
+<!-- orbit-tasks:end -->
+--- END FILE
+
+--- FILE path="团队/进展汇报/周报/Maya Brooks (@mayabrooks)/orbit-member-folder.json" encoding="utf8" eof="lf" bytes=114 sha256=8099c904d263d04134f70e8cf728b0cdd8c96dca8ec7e4a828febbbec175e95d
+{
+  "schema": 1,
+  "login": "mayabrooks",
+  "token": "76000000-0000-4000-8000-000000000002",
+  "kind": "weekly"
+}
+--- END FILE
+
+--- FILE path="团队/进展汇报/周报/林微 (@linwei)/orbit-member-folder.json" encoding="utf8" eof="lf" bytes=110 sha256=158b934d4ea0cdd81d26cbd89e51ace9c415fffb32e8dd4744f3430e46aa5dae
+{
+  "schema": 1,
+  "login": "linwei",
+  "token": "76000000-0000-4000-8000-000000000001",
+  "kind": "weekly"
+}
+--- END FILE
+
+--- FILE path="团队/进展汇报/周报/陈默 (@chenmo)/orbit-member-folder.json" encoding="utf8" eof="lf" bytes=110 sha256=2fd409b206e913296db7592f981109bf76f8bd6b870d2706131c810a8002621f
+{
+  "schema": 1,
+  "login": "chenmo",
+  "token": "76000000-0000-4000-8000-000000000003",
+  "kind": "weekly"
+}
+--- END FILE
