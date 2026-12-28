@@ -1,6 +1,6 @@
 import { deepStrictEqual, ok, rejects, strictEqual } from "node:assert/strict";
 import { test } from "node:test";
-import type { Speaker } from "../../../src/kernel/index.ts";
+import { Refusal, type Speaker } from "../../../src/kernel/index.ts";
 import { Bench, reply } from "./bench.ts";
 import { refused } from "./desk.ts";
 
@@ -9,7 +9,7 @@ test("the program gets a caller that is the agent, may only read, and ends with 
   const tryToWrite = async (as: Speaker): Promise<void> => {
     callers.push(as);
     strictEqual(as.signal.aborted, false);
-    await as.call(reply, { of: "x", text: "written by the program" }).then(() => denied.push("nobody"), (error: { code: string }) => denied.push(error.code));
+    await as.call(reply, { of: "x", text: "written by the program" }).then(() => denied.push("nobody"), error => denied.push(error instanceof Refusal ? error.code : String(error)));
   };
   program.terms = async (_, as) => { await tryToWrite(as); return { ...program.current }; };
   program.work = async handoff => { await tryToWrite(handoff.as); return null; };
