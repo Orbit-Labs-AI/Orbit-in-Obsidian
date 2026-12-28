@@ -331,12 +331,21 @@ export class Gate {
     return asks;
   }
 
+  async openForSight(of: AnyCollection) {
+    await this.#store.load(of);
+    if (this.#store.table(of).rows.size) {
+      const opened = this.#openRules([{ in: of.id }]);
+      if (opened) { await opened; this.#store.refresh(); }
+    }
+  }
+
   #openRules(changes: readonly Pick<Change, "in">[]) {
     if (!this.#guards.length || !changes.length) return;
     const cold = new Set<AnyCollection>();
     for (const name of new Set(changes.map(c => c.in))) {
       const of = this.#find(name);
       if (!of) continue;
+      if (!this.#store.has(of)) cold.add(of);
       for (const home of this.#guards) if (home.on) {
         const guard = home.living?.guard;
         for (const read of guard?.reads?.(of) ?? []) {
@@ -463,6 +472,7 @@ export class Gate {
 
     const reversing = operation === undo ? seen as UndoPlan : undefined;
     const resolving = operation === resolveConflict, undoing = reversing?.act;
+    if (undoing) await this.#openRules(undoing.do);
     if (undoing && this.#guards.length) for (const c of undoing.do) {
       const of = this.#find(c.in);
       if (!of || !this.sees(by, of, c.id)) throw privateRead();
