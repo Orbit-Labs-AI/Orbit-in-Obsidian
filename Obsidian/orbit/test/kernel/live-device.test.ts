@@ -126,7 +126,7 @@ test("a watched answer that did not read a device collection or record is not re
 test("a watched answer follows device and person settings exactly once per act", async () => {
   const limit = setting({
     id: "pref.limit", feature: "pref.f", name: words("limit"), what: words("limit"),
-    type: whole(0, 99), normal: 1, for: "device", level: "main",
+    type: whole(0, 99), normal: 1, for: "person", level: "main",
   });
   const readCtx = operation({ id: "pref.ctx", feature: "pref.f", does: "read", agent: "may", name: words("c"), what: words("c"), input: shape({}), output: whole(0, 99) });
   const readAsync = operation({ id: "pref.async", feature: "pref.f", does: "read", agent: "may", name: words("a"), what: words("a"), input: shape({}), output: whole(0, 99) });

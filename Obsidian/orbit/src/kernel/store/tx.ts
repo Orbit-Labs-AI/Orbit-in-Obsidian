@@ -270,7 +270,8 @@ export class Tx {
   }
 
   get device(): string | undefined {
-    const first = this.#edits.values().next().value?.table.of;
+    const first = this.#edits.values().next().value?.table.of, declared = this.#required[0];
+    if (!first && declared?.place === "device" && this.#required.every(rule => rule.in === declared.in)) return declared.in;
     return first?.place === "device" && [...this.#edits.values()].every(e => e.table.of === first) ? first.id : undefined;
   }
 
