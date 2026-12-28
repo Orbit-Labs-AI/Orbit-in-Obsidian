@@ -17,7 +17,7 @@ const empty = () => ({ read: 0, write: 0, flush: 0, rename: 0, remove: 0, list: 
 export class Disk {
   data = new Map<string, string>();
   counts = empty();
-  events = new Set<() => void>();
+  events = new Set<(path?: string) => void>();
   hook?: Hook;
 
   async read(path: string) {
@@ -58,11 +58,11 @@ export class Disk {
     this.counts.listed += names.length;
     return names;
   }
-  watch(run: () => void, signal: AbortSignal) {
+  watch(run: (path?: string) => void, signal: AbortSignal) {
     this.events.add(run);
     signal.addEventListener("abort", () => this.events.delete(run), { once: true });
   }
-  notify() { for (const run of this.events) run(); }
+  notify(path?: string) { for (const run of this.events) run(path); }
   reset() { this.counts = empty(); }
   fork() { const disk = new Disk(); disk.data = new Map(this.data); return disk; }
   get bytes() { return [...this.data.values()].reduce((sum, s) => sum + Buffer.byteLength(s), 0); }

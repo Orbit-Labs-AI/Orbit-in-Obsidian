@@ -42,7 +42,7 @@ export class World {
         if (item.at <= until && (next < 0 || item.at < this.#due[next]!.at || (item.at === this.#due[next]!.at && item.order < this.#due[next]!.order))) next = i;
       }
       if (next < 0 && sure) break;
-      sure = next < 0;
+      sure = next < 0 || (!sure && this.#due[next]!.at > this.now + 8);
       if (sure) continue;
       const [item] = this.#due.splice(next, 1);
       this.now = Math.max(this.now, item!.at);
@@ -175,11 +175,11 @@ export class Device {
   }
 
   get clock(): Clock {
-    const { world } = this;
+    const { world, fuse } = this;
     return {
       now: () => world.now + this.skew,
       wait: (ms, signal) => new Promise(resolve => {
-        const cancel = world.later(ms, resolve);
+        const cancel = world.later(ms, () => { if (!fuse.dead) resolve(); });
         signal.addEventListener("abort", () => { cancel(); resolve(); }, { once: true });
       }),
       woke: (run, signal) => { this.#wakes.add(run); signal.addEventListener("abort", () => this.#wakes.delete(run), { once: true }); },

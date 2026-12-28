@@ -53,7 +53,7 @@ async function history(seed: number) {
       return true;
     });
     const replace = (f: Field) => f in values || !Object.keys(values).length ? heads(visible, f).map(w => w.act) : [];
-    edits.push({ act, id, values, seen: fields.flatMap(f => heads(visible, f).map(w => w.act)), erased: !Object.keys(values).length, replaced: { title: replace("title"), status: replace("status") } });
+    edits.push({ act, id, values, seen: [...fields.flatMap(f => heads(visible, f).map(w => w.act)), ...visible.filter(w => w.erased).map(w => w.act)], erased: !Object.keys(values).length, replaced: { title: replace("title"), status: replace("status") } });
     remember(d, act, agent);
   };
   const make = async (d: Device, title: string, agent?: string) => {

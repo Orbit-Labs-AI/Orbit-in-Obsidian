@@ -73,7 +73,7 @@ export async function open(seed: number, setup: Setup = {}, preload = true) {
   const receive = async (batch: readonly File[] = [], remove: string[] = []) => {
     for (const path of remove) disk.data.delete(path);
     for (const [path, value] of batch) disk.data.set(path, value);
-    disk.notify();
+    disk.notify(batch.length === 1 && !remove.length ? batch[0]![0] : undefined);
     await orbit.still();
   };
   const file = (id: string) => {

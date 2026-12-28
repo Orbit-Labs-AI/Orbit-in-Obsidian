@@ -204,7 +204,7 @@ export class Tx {
       }
       if (!Object.keys(set).length && !off.length && (row || !of.kind)) continue;
       const known = row && standing(row);
-      changes.push({ in: of.name, id, ...(known ? { seen: known } : { made: true }), set, ...(off.length ? { off } : {}), ...(Object.keys(over).length ? { over } : {}), ...(of.version > 1 ? { v: of.version } : {}) });
+      changes.push({ in: of.name, id, ...(known ? { seen: known } : { made: true }), set: { ...set }, ...(off.length ? { off } : {}), ...(Object.keys(over).length ? { over: { ...over } } : {}), ...(of.version > 1 ? { v: of.version } : {}) });
     }
     return changes;
   }
