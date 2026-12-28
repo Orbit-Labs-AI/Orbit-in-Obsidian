@@ -1,4 +1,5 @@
 import { collection, contract, flag, key, list, maybe, number, one, operation, orNull, point, setting, shape, text, whole, writes, type Look, type Of } from "../kernel/index.ts";
+import { workers } from "./services.ts";
 
 const most = Number.MAX_SAFE_INTEGER;
 const modelName = text(200, { zh: "哪个模型，如 anthropic/claude-opus-5-6", en: "Which model, such as anthropic/claude-opus-5-6" });
@@ -98,7 +99,7 @@ const computer = { device: "computer" } as const;
 const unready = { zh: "模型目录现在读不到。", en: "The list of models can't be read now." };
 
 export const status = operation({
-  id: "model.status", feature: "model.why-not", does: "read", agent: "may", when: computer,
+  id: "model.status", feature: "model.why-not", does: "read", agent: "may", when: computer, uses: [workers],
   name: { zh: "查看模型是否可用", en: "See whether a model is ready" },
   what: { zh: "说明现在会用哪个模型和账号，内容发到哪里、多少钱；用不了时说明原因。不联网。", en: "Which model and account would be used now, where text would go and at which price, or why not. Doesn't use the network." },
   input: shape({ ...wanted, seal: maybe(text(80, { zh: "之前看过的条件，任何一项变了就不能用", en: "The terms seen before; if any of them changed, they no longer hold" })) }),
@@ -108,7 +109,7 @@ export const status = operation({
   example: { input: {} },
 });
 export const listModels = operation({
-  id: "model.list", feature: "model.choose", does: "read", agent: "may", when: computer,
+  id: "model.list", feature: "model.choose", does: "read", agent: "may", when: computer, uses: [workers],
   name: { zh: "列出模型", en: "List models" },
   what: { zh: "列出能回答问题的模型、各自的思考档位和价格，以及用不了的原因。", en: "The models that can answer, their thinking levels and prices, and why one can't be used." },
   input: shape({ find: maybe(text(80, { zh: "名字里的字", en: "Words of its name" })) }),
@@ -124,7 +125,7 @@ export const listAccounts = operation({
   example: { input: { provider: "anthropic" } },
 });
 export const choose = operation({
-  id: "model.choose", feature: "model.choose", does: "write", silent: true, agent: "never", when: computer,
+  id: "model.choose", feature: "model.choose", does: "write", silent: true, agent: "never", when: computer, uses: [workers],
   name: { zh: "选择模型", en: "Choose a model" },
   what: { zh: "选定这台设备回答时用的模型和思考档位。内容要等你同意后才会发送。", en: "Sets the model and thinking level that answer on this device. Text is sent only after you agree." },
   input: shape({ model: modelName, level: maybe(level) }),
@@ -143,7 +144,7 @@ export const chooseAccount = operation({
   refuses: { gone: { zh: "这台设备上没有这个账号了。", en: "This account is no longer on this device." } },
 });
 export const createConsent = operation({
-  id: "model.create-consent", feature: "model.disclosure", does: "write", silent: true, agent: "never", when: computer,
+  id: "model.create-consent", feature: "model.disclosure", does: "write", silent: true, agent: "never", when: computer, uses: [workers],
   name: { zh: "同意把内容发给服务商", en: "Agree to send text to a provider" },
   what: { zh: "在这台设备上同意：经这个账号把内容发给这个模型，去向和价格如所读。", en: "Agrees, on this device, that text goes to this model through this account, to the place and at the price that were read." },
   input: shape({ account, model: modelName, notice: text(80, { zh: "所读说明的编号", en: "Number of the notice that was read" }) }),
