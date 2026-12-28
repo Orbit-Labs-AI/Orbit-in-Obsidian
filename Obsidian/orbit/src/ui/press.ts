@@ -17,7 +17,9 @@ export type From = {
 };
 /** A press that opens a layer. It is a value, so the button can say beforehand what will open. */
 export type Opens = ((from: From) => Layer | null) & { readonly opens: "menu" | "dialog" };
-export const opensOf = (onPress: unknown): Opens["opens"] | undefined => (onPress as Partial<Opens>).opens;
+export const opensOf = (onPress: unknown): Opens["opens"] | undefined => (onPress as Partial<Opens> | undefined)?.opens;
+/** An open menu shows what its button or its line offers at this moment; if that is no menu any more, it closes. */
+export function follow(menu: Layer, onPress: unknown) { if (opensOf(onPress) === "menu") menu.offer.value = onPress; else menu.close("closed"); }
 
 type Pressed = { readonly onPress: (from: From) => unknown; readonly blocked: Words | undefined };
 export type Pressing = {
@@ -30,10 +32,10 @@ export type Pressing = {
   popup(inColumn?: boolean): { readonly "aria-haspopup"?: Opens["opens"]; readonly "aria-expanded"?: boolean; readonly onKeyDown?: ((event: KeyboardEvent) => void) | undefined };
 };
 
-/** One press does the work once: while a promise is under way it takes no second one, and a failure is told, not swallowed. What a press has opened, the next one closes; a menu also ends when its button is blocked meanwhile. */
+/** One press does the work once: while a promise is under way it takes no second one, and a failure is told, not swallowed. What a press has opened, the next one closes; a menu follows what its button offers. */
 export function pressing(ui: { readonly life: Life; readonly ground: Ground; drawn(run: () => void): void }, now: () => Pressed): Pressing {
   const busy = state(false), slow = state(false), open = state(false);
-  let layer: Layer | null = null;
+  let layer: Layer | null = null, says = false;
   const press = (event: Event) => {
     const { onPress, blocked } = now();
     if (layer?.open) return layer.close("closed");
@@ -42,6 +44,7 @@ export function pressing(ui: { readonly life: Life; readonly ground: Ground; dra
     try { work = onPress({ at: event.currentTarget as Element, ground: ui.ground, life: ui.life, event }); } catch (error) { return ui.ground.report(error); }
     if (work instanceof Layer) {
       layer = work;
+      says = opensOf(onPress) === "menu";
       open.value = true;
       work.life.own(() => { open.value = false; });
       return;
@@ -51,7 +54,7 @@ export function pressing(ui: { readonly life: Life; readonly ground: Ground; dra
     const waits = ui.life.after(SLOW_MS, () => { slow.value = true; });
     void Promise.resolve(work).catch(error => ui.ground.report(error)).finally(() => { waits(); busy.value = slow.value = false; });
   };
-  ui.drawn(() => { const { onPress, blocked } = now(); if (blocked && layer?.open && opensOf(onPress) === "menu") layer.close("closed"); });
+  ui.drawn(() => { const { onPress, blocked } = now(); if (layer?.open && layer.kind === "menu" && (blocked || says)) follow(layer, blocked ? undefined : onPress); });
   const byArrow = (event: KeyboardEvent) => {
     if (event.key !== "ArrowDown" || event.altKey || layer?.open) return;
     event.preventDefault();

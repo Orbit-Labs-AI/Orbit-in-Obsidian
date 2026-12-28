@@ -121,7 +121,7 @@ export const windows: readonly Proof[] = [
     await screen.rest(40);
     const news = () => screen.run(() => [...document.querySelectorAll(".orbit-dialog-news")].map(one => [one.querySelector(".orbit-dialog-said")!.textContent, one.querySelector(".orbit-dialog-quote")?.textContent ?? null, document.getElementById(one.querySelector("[role=group]")?.getAttribute("aria-labelledby") ?? "")?.textContent === one.querySelector(".orbit-dialog-said")!.textContent]));
     const page = () => screen.run(() => document.body.textContent + document.body.innerHTML);
-    assert.deepEqual(await news(), [["别人也改了“密钥”。它的内容不在这里显示。", null, true], ["别人也改了“简介”，现在是：", "same", true], ["别人也改了“标题”，现在是：", "same", true], ["别人也改了“颜色”，现在是：", "same", true], ["别人也改了你正在写的内容，现在是：", "same", true]]);
+    assert.deepEqual(await news(), [["别人也改了“密钥”。它的内容不在这里显示。", null, true], ["别人也改了“简介”，现在是：", "same", true], ["别人也改了“标题”，现在是：", "same", true], ["别人也改了“颜色”，现在是：", "same", true], ["别人也改了你写的这一处。", "my other", true]]);
     await screen.run(() => { orbit.speak("en"); });
     await screen.rest(40);
     assert.deepEqual((await news()).map(([said]) => said).slice(0, 2), ["Somebody has also changed “Key”. What it says is not shown here.", "Somebody has also changed “About”. It now says:"]);
@@ -136,9 +136,97 @@ export const windows: readonly Proof[] = [
     await screen.run(() => { (window as unknown as Own).fail(new Error()); });
     await screen.rest(40);
     const told = await screen.run(() => orbit.errors.splice(0));
-    assert.deepEqual([(await news())[0]![0], told], ["没有保存成功：401: ••• is refused。输入的内容还留着。", ["401: ••• is refused"]]);
+    assert.deepEqual([(await news())[0]![0], told], ["没有保存成功。输入的内容还留着。", ["A form with a secret was not saved: Error"]]);
     assert.ok(!(await page()).includes("my key"));
     await screen.click(await screen.at(".orbit-dialog-foot .orbit-button"));
+  } },
+  { name: "one press decides about one field, also where fields have no name: each is shown by its two values, and a protected one only says so", async run({ screen }) {
+    type Own = { stored: { value: object }; form: { fields: Record<string, { value: unknown }> } };
+    await screen.run(() => {
+      const own = window as unknown as Own, stored = orbit.state({ title: "base", key: "sk-old", done: false, tags: ["a"] as readonly string[], about: { place: "bay" } as Readonly<Record<string, string>> });
+      own.stored = stored;
+      orbit.stand("view", (ground, life) => orbit.createElement(orbit.Button, { label: ["打开", "Open"], onPress: () => { orbit.openDialog(ground, life, {
+        key: "account:3", title: ["账号", "Account"], start: stored, secret: ["key"], draw: form => { own.form = form as unknown as Own["form"]; return null; }, save: { label: ["保存", "Save"], run: async () => {} },
+      }); } }), "padding:20px");
+    });
+    await screen.click(await screen.at("#view button"));
+    await screen.rest(40);
+    const mine = { title: "my name", key: "sk-mine", done: true, tags: [], about: { place: "dune" } }, theirs = { title: "incoming", key: "sk-theirs", done: false, tags: ["a", "b"], about: { place: "reef" } };
+    await screen.run((mine: Record<string, unknown>) => { for (const [name, value] of Object.entries(mine)) (window as unknown as Own).form.fields[name]!.value = value; }, mine);
+    await screen.run((theirs: object) => { (window as unknown as Own).stored.value = { ...theirs, done: null }; }, theirs);
+    await screen.rest(40);
+    const rows = () => screen.run(() => [...document.querySelectorAll(".orbit-dialog-news")].map(one => ({ said: one.querySelector(".orbit-dialog-said")!.textContent, quotes: [...one.querySelectorAll(".orbit-dialog-quote")].map(quote => quote.textContent), pairs: one.querySelectorAll(".orbit-button").length, described: (one.querySelector("[role=group]")!.getAttribute("aria-describedby") ?? "").split(" ").map(id => document.getElementById(id)?.textContent ?? "").join("|") })));
+    const fields = () => screen.run(() => Object.fromEntries(Object.entries((window as unknown as Own).form.fields).map(([name, field]) => [name, field.value])));
+    const here = "别人也改了你写的这一处。", shown = (yours: string, now: string) => ({ said: here, quotes: [yours, now], pairs: 2, described: `你写的：${yours}|现在是：${now}` });
+    const all = [shown("my name", "incoming"), { said: "别人也改了一项受保护的内容。它的内容不在这里显示。", quotes: [], pairs: 2, described: "" }, shown("是", "空"), shown("空", "a、b"), shown("place：dune", "place：reef")];
+    assert.deepEqual(await rows(), all);
+    assert.ok(!(await screen.run(() => document.body.innerHTML)).includes("sk-"));
+    const press = async (row: number, theirs: 0 | 1) => { await screen.click(await screen.at(".orbit-dialog-choice .orbit-button", row * 2 + theirs)); await screen.rest(30); };
+    await press(0, 1);
+    assert.deepEqual([await fields(), await rows()], [{ ...mine, title: "incoming" }, all.slice(1)]);
+    await press(1, 0);
+    assert.deepEqual([await fields(), await rows()], [{ ...mine, title: "incoming" }, [all[1], all[3], all[4]]]);
+    await press(0, 1);
+    assert.deepEqual([await fields(), await rows()], [{ ...mine, title: "incoming", key: "sk-theirs" }, all.slice(3)]);
+    for (let left = 2; left > 0; left -= 1) await press(0, 1);
+    assert.deepEqual([await fields(), await rows()], [{ ...theirs, done: true }, []]);
+    await screen.click(await screen.at(".orbit-dialog-foot .orbit-button"));
+  } },
+  { name: "a form with a secret never repeats what a service said: not in the dialog, not in the corner, not to the host, also for a key that came during the write", async run({ screen }) {
+    type Own = { stored: { value: object }; form: { fields: { key: { value: string } } }; fail(what: string): void };
+    await screen.run(() => {
+      const own = window as unknown as Own, stored = orbit.state({ key: "sk-old" });
+      own.stored = stored;
+      const errors: Record<string, () => unknown> = {
+        plain: () => new TypeError("Rejected sk-old, sk-mine and sk-theirs"),
+        named: () => Object.assign(new Error("sk-mine"), { name: "sk-theirs", code: "sk-mine", says: { en: "sk-mine", zh: "sk-mine" } }),
+        known: () => Object.assign(new Error("sk-mine"), { name: "Refusal", reason: "forbidden", says: { en: "sk-mine", zh: "sk-mine" } }),
+        text: () => "sk-mine",
+      };
+      orbit.stand("view", (ground, life) => orbit.createElement(orbit.Button, { label: ["打开", "Open"], onPress: () => { orbit.openDialog(ground, life, {
+        key: "account:4", title: ["账号", "Account"], start: stored, secret: ["key"], names: { key: ["密钥", "Key"] }, draw: form => { own.form = form; return null; },
+        save: { label: ["保存", "Save"], run: () => new Promise((_, reject) => { own.fail = what => { reject(errors[what]!()); }; }) },
+      }); } }), "padding:20px");
+    });
+    const plain = "没有保存成功。", kept = "输入的内容还留着，只有密钥没有留下。", known = "没有保存成功：你在这里没有这样做的权限。";
+    for (const [what, said, kind] of [["plain", plain, "TypeError"], ["named", plain, "Error"], ["known", known, "Refusal, forbidden"], ["text", plain, "Error"]] as const) for (const closed of [false, true]) {
+      await screen.click(await screen.at("#view button"));
+      await screen.rest(40);
+      await screen.run(() => { (window as unknown as Own).form.fields.key.value = "sk-mine"; });
+      await screen.key("Meta+Enter");
+      await screen.run(() => { (window as unknown as Own).stored.value = { key: "sk-theirs" }; });
+      await screen.rest(30);
+      if (closed) await screen.key("Escape");
+      await screen.run((what: string) => { (window as unknown as Own).fail(what); }, what);
+      await screen.rest(60);
+      const told = await screen.run(() => orbit.errors.splice(0)), page = await screen.run(() => document.documentElement.outerHTML + JSON.stringify(orbit.host.keep.read("draft:account:4") ?? null));
+      const line = closed ? (await toasts(screen))[0] : await screen.run(() => document.querySelector(".orbit-dialog-news .orbit-dialog-said")!.textContent);
+      assert.deepEqual([line, told, page.includes("sk-")], [said + (closed ? kept : "输入的内容还留着。"), [`A form with a secret was not saved: ${kind}`], false], `${what}, ${closed}`);
+      if (closed) { await screen.click(await screen.at(".orbit-toast .orbit-button")); await screen.rest(60); }
+      await screen.click(await screen.at(".orbit-dialog-foot .orbit-button"));
+      await screen.rest(30);
+      await screen.run(() => { (window as unknown as Own).stored.value = { key: "sk-old" }; });
+      await screen.rest(30);
+    }
+  } },
+  { name: "of two dialogs side by side each moves by its sign, with the pointer and with the keys", async run({ screen }) {
+    await screen.size(1100, 800);
+    await screen.run(() => {
+      let beside = () => {};
+      orbit.stand("view", (ground, life) => orbit.createElement(orbit.Button, { label: ["打开", "Open"], onPress: () => { orbit.openDialog(ground, life, { key: "task:S", title: ["任务", "Task"], start: {}, width: "small", draw: form => { beside = () => { form.beside({ key: "chat:S", title: ["对话", "Chat"], start: {}, width: "small", draw: () => null }); }; return null; } }); beside(); } }), "padding:20px");
+    });
+    await screen.click(await screen.at("#view button"));
+    await screen.rest(80);
+    const sign = ".orbit-dialog-move .orbit-unfolding-action", tops = () => screen.run(() => [...document.querySelectorAll(".orbit-dialog")].map(one => Math.round(one.getBoundingClientRect().top))), start = await tops();
+    for (const which of [0, 1]) {
+      await screen.run((sign: string, which: number) => { document.querySelectorAll<HTMLElement>(sign)[which]!.focus(); }, sign, which);
+      await screen.key("ArrowDown");
+      await screen.rest(30);
+      const at = await screen.at(sign, which);
+      await screen.drag(at, { x: at.x, y: at.y + 24 });
+    }
+    assert.deepEqual(await tops(), start.map(top => top + 40));
+    await screen.key("Escape"); await screen.key("Escape");
   } },
   { name: "however long the title and however much is said above the content, every field, Close and Save are in reach, on a phone and on a desktop", async run({ screen }) {
     for (const [width, height] of [[360, 740], [360, 480], [1100, 500]] as const) {

@@ -2,9 +2,10 @@ import { computed, untracked } from "@preact/signals";
 import { createElement, createRef } from "preact";
 import { component, h, state, type Child } from "../../component.ts";
 import { drag } from "../../drag.ts";
-import { roomOf, tabbable, type Layer } from "../../layers.ts";
+import { openLayer, roomOf, tabbable, type Layer } from "../../layers.ts";
 import type { End } from "../../life.ts";
 import { clamp, fit, px, stretch, type Box, type Edge } from "../../place.ts";
+import type { From } from "../../press.ts";
 import { s } from "../../schema.ts";
 import { fill, type Words } from "../../words.ts";
 import { Button } from "../button/button.ts";
@@ -26,8 +27,8 @@ export type News = {
   readonly tone?: "danger" | "notice";
   /** It answers a press of the member, so he has to see it wherever he has scrolled to. */
   readonly answers?: true;
-  /** What others have written, as it stands there. */
-  readonly quote?: string;
+  /** What somebody has written, as it stands there, and whose it is where the text doesn't say it. */
+  readonly quotes?: readonly { readonly by?: Words; readonly text: Words }[];
   readonly actions?: Child;
 };
 
@@ -40,7 +41,7 @@ export type Page = {
   /** What had the focus when the next page came. */
   readonly returns: HTMLElement | null;
 };
-/** Only the free part of the head moves the window: words can be selected, controls pressed. */
+/** The free part of the head and the sign move the window: words can be selected, other controls pressed. */
 const HELD_BY_OTHERS = "button, a, input, textarea, [role], [contenteditable], .orbit-dialog-words";
 
 /** What the window of a dialog lets the one beside it do: make room for it, and take the room back. */
@@ -84,7 +85,8 @@ export const Dialog = component({
     close: ["关闭", "Close"],
     tools: ["可以做的事", "What one can do"],
     back: ["回到“{title}”", "Back to {title}"],
-    move: ["移动窗口：方向键移动，按住 Shift 改变大小", "Move the window: arrow keys move it, with Shift they change its size"],
+    move: ["移动：拖动或方向键", "Move: drag or arrow keys"],
+    keys: ["方向键移动窗口，按住 Shift 改变大小。", "Arrow keys move the window; with Shift they change its size."],
   },
   role: "dialog",
   keys: [
@@ -147,6 +149,12 @@ export const Dialog = component({
   let short = false, carried: number | null = null, reason = 0, about = "";
   const scroller = () => short ? inside.current! : shownPage();
   const isFree = (event: Event) => { const held = (event.target as Element).closest(HELD_BY_OTHERS); return !held || !head.current!.contains(held); };
+  const isHandle = (event: Event) => isFree(event) || (event.target as Element).closest(".orbit-dialog-move") !== null;
+  const explain = ({ at, ground, life }: From) => {
+    const told = openLayer(ground, life, { kind: "hint", anchor: at, draw: () => ui.say("keys") });
+    told?.life.on(at, "focusout", () => told.close());
+    return told;
+  };
   const gesture = (change: (from: Box, dx: number, dy: number) => void) => () => {
     if (page.peek()) return null;
     settle();
@@ -162,6 +170,7 @@ export const Dialog = component({
     const step = { ArrowLeft: [-STEP_PX, 0], ArrowRight: [STEP_PX, 0], ArrowUp: [0, -STEP_PX], ArrowDown: [0, STEP_PX] }[event.key];
     if (!step || page.peek()) return;
     event.preventDefault();
+    settle();
     if (event.shiftKey) pull(real(), "se", step[0]!, step[1]!); else move(real(), step[0]!, step[1]!);
     remember();
   };
@@ -215,7 +224,7 @@ export const Dialog = component({
     frames.set(layer, { at: () => ({ ...seen.peek(), height: frame.current!.offsetHeight }), lend: at => { lent.value = at; } });
     placed.value = true;
     layer.element.setAttribute("aria-labelledby", ui.id("title"));
-    drag(ui.ground, life, head.current, event => isFree(event) ? gesture(move)() : null);
+    drag(ui.ground, life, head.current, event => isHandle(event) ? gesture(move)() : null);
   });
 
   let armed = false;
@@ -243,12 +252,15 @@ export const Dialog = component({
             createElement("h2", { ...ui.at("title"), id: ui.id("title"), ref: heading, tabIndex: -1 }, drawn ?? createElement("span", ui.at("words"), ui.say(title))),
             tools.length > 0 && createElement("div", ui.at("tools"), createElement(Toolbar, { label: ui.words("tools"), actions: tools, edge: page.value ? "start" : "end" })),
             createElement("div", { ...ui.at("controls"), ref: controls },
-              !page.value && createElement("div", { ...ui.at("move"), onKeyDown: byKey }, h(UnfoldingAction, { icon: "move", label: ui.words("move"), toward: "start", onPress: () => {} })),
+              !page.value && createElement("div", { ...ui.at("move"), onKeyDown: byKey }, h(UnfoldingAction, { icon: "move", label: ui.words("move"), toward: "start", onPress: explain })),
               h(UnfoldingAction, { icon: "x", label: ui.words("close"), toward: "start", onPress: () => layer.close("closed") }))),
-          news.map(one => createElement("div", { ...ui.at("news", { tone: one.tone }), key: one.key, ref: one === first ? answer : undefined, role: one.tone ? "alert" : "status" },
-            createElement("p", { ...ui.at("said"), id: ui.id(`said-${one.key.replace(/\s/g, "-")}`) }, ui.say(one.text)),
-            one.quote !== undefined && createElement("blockquote", ui.at("quote"), one.quote),
-            one.actions && createElement("div", { ...ui.at("choice"), role: "group", "aria-labelledby": ui.id(`said-${one.key.replace(/\s/g, "-")}`) }, one.actions))),
+          news.map(one => {
+            const said = ui.id(`said-${one.key.replace(/\s/g, "-")}`), { quotes = [] } = one;
+            return createElement("div", { ...ui.at("news", { tone: one.tone }), key: one.key, ref: one === first ? answer : undefined, role: one.tone ? "alert" : "status" },
+              createElement("p", { ...ui.at("said"), id: said }, ui.say(one.text)),
+              quotes.map(({ by, text }, index) => createElement("div", { ...ui.at("version"), key: index, id: `${said}-${index}` }, by && createElement("p", ui.at("by"), ui.say(by)), createElement("blockquote", ui.at("quote"), ui.say(text)))),
+              one.actions && createElement("div", { ...ui.at("choice"), role: "group", "aria-labelledby": said, "aria-describedby": quotes.map((_, index) => `${said}-${index}`).join(" ") || undefined }, one.actions));
+          }),
           createElement("div", { ...ui.at("pages"), ref: matters }, pages.map(({ key, body, aside }, index) => createElement("div", { ...ui.at("body", { beside: Boolean(aside) }), key, inert: index < pages.length - 1 },
             createElement("div", ui.at("text"), body),
             aside && createElement("aside", ui.at("aside"), aside))))),

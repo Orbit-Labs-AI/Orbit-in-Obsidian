@@ -1,11 +1,11 @@
 import { createElement } from "preact";
-import { h, state, together, type Child, type Ground, type Live, type State } from "../../component.ts";
+import { h, state, type Child, type Ground, type Live, type State } from "../../component.ts";
 import { Draft, type Keep, type Plain, type Values } from "../../draft.ts";
 import type { Host } from "../../host.ts";
 import { composing, openLayer, roomOf, type Layer, type Reason } from "../../layers.ts";
 import type { Life } from "../../life.ts";
 import type { From, Opens } from "../../press.ts";
-import { fill, type Words } from "../../words.ts";
+import { asWritten, fill, type Words } from "../../words.ts";
 import { Button } from "../button/button.ts";
 import { toast, untoast } from "../toast/toast.ts";
 import type { ToolbarAction } from "../toolbar/toolbar.ts";
@@ -54,14 +54,20 @@ export type DialogSpec<V extends Values> = {
 const words = {
   unsaved: ["没有保存。{where}", "Not saved. {where}"],
   failed: ["没有保存成功：{reason}。{where}", "Could not be saved: {reason}. {where}"],
+  failedOnly: ["没有保存成功。{where}", "Could not be saved. {where}"],
   kept: ["输入的内容还留着。", "What you typed is kept."],
   keptButSecret: ["输入的内容还留着，只有密钥没有留下。", "What you typed is kept, except the secret."],
   unkept: ["这台设备存不下输入的内容，关闭程序后它就没有了。请先保存或复制。", "This device has no room for what you typed; it is gone when the program closes. Save it or copy it first."],
   elsewhere: ["窗口关掉时“{title}”还没有保存。输入的内容还留着，再打开它就能接着写。", "{title} was not saved when its window closed. What you typed is kept; open it again to go on."],
   newer: ["已保存；之后输入的内容还没有保存。", "Saved; what you typed since is not saved yet."],
   restored: ["这是上次没有保存的内容。", "This is what was not saved last time."],
-  both: ["别人也改了你正在写的内容。", "Somebody has changed what you are writing."],
-  bothTo: ["别人也改了你正在写的内容，现在是：", "Somebody has changed what you are writing. It now says:"],
+  both: ["别人也改了你写的这一处。", "Somebody has also changed what you wrote here."],
+  bothProtected: ["别人也改了一项受保护的内容。它的内容不在这里显示。", "Somebody has also changed something that is protected. What it says is not shown here."],
+  yours: ["你写的：", "You wrote:"],
+  now: ["现在是：", "It now says:"],
+  empty: ["空", "Empty"],
+  yes: ["是", "Yes"],
+  no: ["否", "No"],
   bothNamed: ["别人也改了“{name}”。", "Somebody has also changed “{name}”."],
   bothNamedTo: ["别人也改了“{name}”，现在是：", "Somebody has also changed “{name}”. It now says:"],
   bothSecret: ["别人也改了“{name}”。它的内容不在这里显示。", "Somebody has also changed “{name}”. What it says is not shown here."],
@@ -78,12 +84,44 @@ const words = {
 
 const isLive = <V extends Values>(start: V | Live<V>): start is Live<V> => typeof (start as Live<V>).peek === "function";
 const quoteOf = (value: Plain) => typeof value === "string" || typeof value === "number" ? String(value) : undefined;
-const reasonOf = (error: unknown) => error instanceof Error ? error.message : String(error);
+/** Any value in words, so that a field without a name can be known by what stands in it. */
+function shown(value: Plain): Words {
+  if (value === null || value === "") return words.empty;
+  if (typeof value === "boolean") return value ? words.yes : words.no;
+  if (typeof value !== "object") return asWritten(String(value));
+  const parts = Array.isArray(value) ? value.map(shown) : Object.entries(value).map(([name, part]) => fill(["{name}：{part}", "{name}: {part}"], { name, part: shown(part) }));
+  return parts.length ? [parts.map(([zh]) => zh).join("、"), parts.map(([, en]) => en).join(", ")] : words.empty;
+}
 
-/** An error without the secrets that a service has put into its answer, before anybody shows, logs or keeps it. */
-function concealed(error: unknown, secrets: readonly Plain[]): unknown {
-  const said = reasonOf(error), hidden = secrets.map(value => quoteOf(value)?.trim()).filter(value => value !== undefined && value !== "").reduce<string>((text, value) => text.replaceAll(value!, "•••"), said);
-  return hidden === said ? error : new Error(hidden);
+/** Why a save was refused, in our own words. The operations of Orbit give these reasons as `reason`. */
+const REASONS: Readonly<Record<string, Words>> = {
+  forbidden: ["你在这里没有这样做的权限", "you are not allowed to do this here"],
+  "not-allowed": ["你在这里没有这样做的权限", "you are not allowed to do this here"],
+  "read-only": ["这里只能读", "this can only be read"],
+  invalid: ["有一项内容不符合要求", "something in it is not valid"],
+  "too-large": ["内容太长", "it is too long"],
+  "too-long": ["内容太长", "it is too long"],
+  missing: ["它已经不在了", "it is not there any more"],
+  deleted: ["它已经不在了", "it is not there any more"],
+  conflict: ["别人刚刚也改了它", "somebody else has just changed it"],
+  stale: ["别人刚刚也改了它", "somebody else has just changed it"],
+};
+const KINDS: ReadonlySet<string> = new Set(["AbortError", "NetworkError", "RangeError", "Refusal", "SyntaxError", "TimeoutError", "TypeError"]);
+
+/** What is left of an error of a form with a secret: nothing that a service has said, since nobody can tell whether it repeats a key. */
+class Withheld extends Error {
+  readonly why: Words | null;
+  constructor(error: unknown) {
+    const { name, reason } = (typeof error === "object" && error !== null ? error : {}) as { readonly name?: unknown; readonly reason?: unknown };
+    const kind = typeof name === "string" && KINDS.has(name) ? name : "Error", known = typeof reason === "string" && Object.hasOwn(REASONS, reason) ? reason : null;
+    super(`A form with a secret was not saved: ${known ? `${kind}, ${known}` : kind}`);
+    this.why = known === null ? null : REASONS[known]!;
+  }
+}
+
+function notSaved(error: unknown, where: Words): Words {
+  const reason = error instanceof Withheld ? error.why : error instanceof Error ? error.message : String(error);
+  return reason === null ? fill(words.failedOnly, { where }) : fill(words.failed, { reason, where });
 }
 
 /** The memory of the device without the fields that it must not know. */
@@ -154,11 +192,13 @@ class Matter<V extends Values> {
   }
 
   async save() {
-    const { save } = this.spec, { draft } = this;
+    const { save, secret = [] } = this.spec, { draft } = this;
     if (!save) return;
     if (save.refuse?.(draft.values.peek())) { this.#held.value = true; return; }
     if (!draft.busy.peek()) this.#newer.value = false;
-    const began = this.pane, outcome = await draft.save((values, changes) => this.#store(save.run, values, changes));
+    const began = this.pane, outcome = await draft.save(async (values, changes) => {
+      try { await save.run(values, changes); } catch (error) { throw secret.length ? new Withheld(error) : error; }
+    });
     if (outcome === "busy") return;
     this.#held.value = outcome === "overtaken";
     if (outcome === "overtaken") return;
@@ -167,13 +207,8 @@ class Matter<V extends Values> {
     const now = this.pane, failure = draft.failure.peek();
     if (failure) this.#ground.host.report(failure.error);
     if (outcome === "stored" && now === began) now?.leave(this, "done");
-    if (outcome !== "stored" && !now) this.#tell(failure ? fill(words.failed, { reason: reasonOf(failure.error), where: this.#where() }) : words.newer);
+    if (outcome !== "stored" && !now) this.#tell(failure ? notSaved(failure.error, this.#where()) : words.newer);
     this.#release();
-  }
-
-  async #store(run: NonNullable<DialogSpec<V>["save"]>["run"], values: V, changes: Partial<V>) {
-    const { draft, spec: { secret = [] } } = this, secrets = secret.flatMap(name => [values[name]!, draft.fields[name].stored.peek()]);
-    try { await run(values, changes); } catch (error) { throw concealed(error, secrets); }
   }
 
   /** Gives up what was typed, at once and without a question, because it can be taken back. */
@@ -193,8 +228,8 @@ class Matter<V extends Values> {
     const { draft, spec: { save } } = this, lines: News[] = [], failure = draft.failure.value, refused = this.#held.value ? save?.refuse?.(draft.values.value) : null, both = draft.overtaken.value;
     if (refused) lines.push({ key: "refused", tone: "danger", answers: true, text: refused });
     if (this.#held.value && both.length) lines.push({ key: "choose", tone: "danger", answers: true, text: words.choose });
-    if (failure) lines.push({ key: "failed", tone: "danger", answers: true, text: fill(words.failed, { reason: reasonOf(failure.error), where: draft.unkept.value ? ["", ""] : words.kept }) });
-    lines.push(...this.#conflicts(both));
+    if (failure) lines.push({ key: "failed", tone: "danger", answers: true, text: notSaved(failure.error, draft.unkept.value ? ["", ""] : words.kept) });
+    lines.push(...both.map(name => this.#conflict(name)));
     if (draft.unkept.value) lines.push({ key: "unkept", tone: "danger", text: words.unkept });
     if (this.#newer.value && draft.changed.value) lines.push({ key: "newer", text: words.newer });
     if (this.#resumed && draft.busy.value) lines.push({ key: "saving", text: words.saving });
@@ -202,19 +237,17 @@ class Matter<V extends Values> {
     return lines;
   }
 
-  /** Each names its field, so that nobody has to guess which of his words he gives up. Those that have no name are decided together. */
-  #conflicts(both: readonly (keyof V & string)[]): News[] {
-    const { draft: { fields }, spec: { secret = [], names } } = this, nameOf = (name: keyof V & string) => names?.[name] ?? fields[name].called.value;
-    const quoted = (name: keyof V & string) => secret.includes(name) ? undefined : quoteOf(fields[name].stored.value);
-    const line = (key: string, text: Words, quote: string | undefined, of: readonly (keyof V & string)[]): News => ({ key, tone: "notice", text, ...quote === undefined ? {} : { quote }, actions: [
-      h(Button, { icon: "check", label: words.mine, onPress: () => together(() => { for (const name of of) fields[name].insist(); }) }),
-      h(Button, { icon: "undo-2", label: words.theirs, onPress: () => together(() => { for (const name of of) fields[name].yield(); }) }),
-    ] });
-    const unnamed = both.filter(name => !nameOf(name)), quotes = unnamed.map(quoted).filter(quote => quote !== undefined).join("\n");
-    return [
-      ...both.filter(name => nameOf(name)).map(name => { const quote = quoted(name); return line(`both:${name}`, fill(secret.includes(name) ? words.bothSecret : quote === undefined ? words.bothNamed : words.bothNamedTo, { name: nameOf(name)! }), quote, [name]); }),
-      ...unnamed.length ? [line("both", quotes ? words.bothTo : words.both, quotes || undefined, unnamed)] : [],
-    ];
+  /** One line for one field: its name with what is stored now, or without a name the two versions, or that it is protected. */
+  #conflict(of: keyof V & string): News {
+    const { draft: { fields }, spec: { secret = [], names } } = this, field = fields[of], name = names?.[of] ?? field.called.value, hidden = secret.includes(of), stored = hidden ? null : field.stored.value, quote = hidden ? undefined : quoteOf(stored);
+    const [text, quotes]: readonly [Words, News["quotes"]] =
+      hidden ? [name ? fill(words.bothSecret, { name }) : words.bothProtected, []]
+      : !name ? [words.both, [{ by: words.yours, text: shown(field.value) }, { by: words.now, text: shown(stored) }]]
+      : quote === undefined ? [fill(words.bothNamed, { name }), []] : [fill(words.bothNamedTo, { name }), [{ text: asWritten(quote) }]];
+    return { key: `both:${of}`, tone: "notice", text, quotes, actions: [
+      h(Button, { icon: "check", label: words.mine, onPress: () => field.insist() }),
+      h(Button, { icon: "undo-2", label: words.theirs, onPress: () => field.yield() }),
+    ] };
   }
 
   foot(): Child {

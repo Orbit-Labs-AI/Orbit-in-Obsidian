@@ -170,6 +170,8 @@ export class Layer {
   /** Whether it was there before its partner. */
   readonly first: boolean;
   readonly #partner = signal<Layer | null>(null);
+  /** For a menu: what the button or the line that opened it does now. */
+  readonly offer = signal<unknown>(null);
   readonly element: HTMLElement;
   readonly anchor: Element | null;
   readonly life: Life;
