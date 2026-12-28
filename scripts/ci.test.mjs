@@ -32,15 +32,28 @@ test("package migration and CI changes never silently turn off checks", () => {
   assert.equal(source.docs, true);
   assert.equal(source.oldBuild, null);
   const tooling = plan([...old, "package.json"], [".github/workflows/verify.yml"]);
-  assert.ok(tooling.scripts && tooling.oldBuild);
-  assert.ok(tooling.tests.includes(old[2]));
+  assert.ok(tooling.scripts && tooling.docs && tooling.oldBuild);
+  assert.ok(!tooling.tests.includes(old[2]));
   assert.ok(tooling.tests.includes(old[5]));
+});
+
+test("a TypeScript package beside the old suite runs its own changed tests, not every old plugin", () => {
+  const mixed = [...old, "package.json", "kit/unified/test/features.test.ts"];
+  const unified = plan(mixed, ["kit/unified/src/main.ts", "kit/unified/test/features.test.ts"]);
+  assert.ok(unified.scripts && unified.docs);
+  assert.equal(unified.oldBuild, null);
+  assert.deepEqual(unified.tests, []);
+  const legacy = plan(mixed, ["kit/alpha/src/input.js"]);
+  assert.equal(legacy.oldBuild, "kit/tools/build.mjs");
+  assert.ok(legacy.scripts && legacy.docs);
+  assert.deepEqual(legacy.tests, [old[3], old[1]]);
 });
 
 test("unlocked, unlicensed and unapproved dependencies need explicit review, including transitive ones", () => {
   const manifests = [["package.json", { license: "MIT", devDependencies: { tool: "1" } }]];
   const packages = { "node_modules/tool": { license: "Apache-2.0" } };
   checkLicenses(manifests, { packages });
+  assert.throws(() => checkLicenses(manifests, { packages: { "node_modules/tool": { link: true } } }), /local dependency/);
   assert.throws(() => checkLicenses(manifests), /lock entry/);
   for (const license of [undefined, "AGPL-3.0-only"]) {
     assert.throws(() => checkLicenses(manifests, { packages: { ...packages, "node_modules/tool/node_modules/extra": { license } } }), /Review license/);

@@ -8,14 +8,15 @@ const budget = /\/(?:bundle-architecture|startup-budget|rule-core-boundaries|rul
 export function checkLicenses(manifests, lock) {
   const packages = lock?.packages ?? {};
   for (const [name, manifest] of manifests) {
-    if (!manifest.private && manifest.license !== "MIT") throw new Error(`Check license of ${name}`);
+    if (manifest.name && manifest.license !== "MIT") throw new Error(`Check license of ${name}`);
     const dependencies = { ...manifest.dependencies, ...manifest.devDependencies, ...manifest.optionalDependencies };
     for (const dependency of Object.keys(dependencies)) {
       if (!packages["node_modules/" + dependency]) throw new Error(`No npm lock entry for ${dependency} in ${name}`);
     }
   }
   for (const [name, entry] of Object.entries(packages)) {
-    if (!name || entry.link || !name.includes("node_modules/")) continue;
+    if (!name) continue;
+    if (entry.link || !name.startsWith("node_modules/")) throw new Error(`Unexpected local dependency: ${name}`);
     if (!approved.has(entry.license)) throw new Error(`Review license: ${name} (${entry.license ?? "missing"})`);
   }
 }
@@ -38,8 +39,11 @@ export function plan(files, changed, reads = () => "") {
   const self = changed.some(file => /^scripts\/ci(?:-plan)?\.mjs$|^\.github\/workflows\/verify\.yml$/.test(file));
   const product = changed.filter(file => !docs.test(file) && !infra.test(file) && file !== "LICENSE");
   if (policy) select("repository automation", file => file.startsWith("scripts/"));
-  if (runner && (documents || self || product.length)) select("active documentation", file => file.includes("/rule-docs-"));
-  const legacy = runner && product.filter(file => file.startsWith(oldRoot));
+  const checkDocs = documents || self || product.length > 0;
+  if (!root && runner && checkDocs) select("active documentation", file => file.includes("/rule-docs-"));
+  const areaOf = file => file.split("/").slice(0, 2).join("/");
+  const oldAreas = new Set(tests.filter(file => file.includes("/test/")).map(areaOf));
+  const legacy = product.filter(file => file.startsWith(oldRoot) && (!root || oldAreas.has(areaOf(file))));
   if (!root) {
     for (const file of product.filter(file => !legacy?.includes(file) && !selected.has(file))) {
       const directory = file.slice(0, file.lastIndexOf("/"));
@@ -49,11 +53,11 @@ export function plan(files, changed, reads = () => "") {
   if (runner && (self || legacy.length)) {
     select("existing boundaries, names and byte budgets", file => budget.test(file));
     const source = legacy.filter(file => !selected.has(file) && !/\/(?:main\.js|styles\.css)$/.test(file));
-    const areas = new Set(source.map(file => file.split("/").slice(0, 2).join("/")));
+    const areas = new Set(source.map(areaOf));
     for (const area of areas) select(area, file => file.startsWith(area + "/test/"));
   }
   return {
-    runner, scripts: root && (self || product.length > 0), docs: root && !runner,
+    scripts: root && (self || product.length > 0), docs: root && checkDocs,
     oldBuild: runner && (self || legacy.length > 0) ? runner.replace(/test\/run-suites\.mjs$/, "build.mjs") : null,
     tests: [...selected].sort(), reasons
   };

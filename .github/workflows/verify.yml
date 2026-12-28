@@ -16,7 +16,9 @@ jobs:
       fail-fast: false
       matrix:
         os: >-
-          ${{ fromJSON(github.event.action == 'labeled' && '["windows-latest","macos-latest"]' || contains(github.event.pull_request.labels.*.name, 'ci: cross-platform') && '["ubuntu-latest","windows-latest","macos-latest"]' || '["ubuntu-latest"]') }}
+          ${{ fromJSON(github.event.action == 'labeled' && '["windows-latest","macos-latest"]'
+              || contains(github.event.pull_request.labels.*.name, 'ci: cross-platform')
+              && '["ubuntu-latest","windows-latest","macos-latest"]' || '["ubuntu-latest"]') }}
     name: ${{ matrix.os == 'ubuntu-latest' && 'Verify' || matrix.os }}
     concurrency:
       group: verify-${{ github.event.pull_request.number }}-${{ matrix.os }}
