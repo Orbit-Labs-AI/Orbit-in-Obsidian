@@ -33,16 +33,21 @@ function union(base?: string, a?: string, b?: string) {
 }
 
 function page(s: string) {
-  const tree = s.startsWith("---") ? parse(s) : null, props = tree?.properties
+  const banner = s.includes("|orbit-review-")
+  const end = !banner && s.startsWith("---") ? /\n---[ \t]*(?=\n|$)/.exec(s) : null
+  const tree = s.startsWith("---") ? parse(end ? s.slice(0, end.index + end[0].length) : s) : null, props = tree?.properties
   const fields = new Map<string, string>()
   if (!tree || !props) return { fields, body: s }
+  let cursor = props.body.from
   for (const { key, from, to } of props.keys) {
     if (fields.has(key)) return null
+    if (from > cursor) fields.set("\n" + key, s.slice(cursor, from - 1))
     fields.set(key, s.slice(from, to))
+    cursor = to + 1
   }
-  if ((props.keys[0]?.from ?? props.body.to) !== props.body.from) return null
+  if (cursor < props.body.to) fields.set("\n\n", s.slice(cursor, props.body.to - 1))
   let review
-  if (s.includes("|orbit-review-") && !(fields.has("orbit_reviewers") && value(fields.get("origin") ?? "") === "agent")) {
+  if (banner && !(fields.has("orbit_reviewers") && value(fields.get("origin") ?? "") === "agent")) {
     const who = items(fields.get("Reviewer") ?? fields.get("orbit_reviewers"))?.map(plain)
     const banners = Array.from(tree.blocks()).filter(b => b.kind === "callout" && b.type.includes("|orbit-review-"))
     if (who?.length && banners.length === 1) {
@@ -63,7 +68,7 @@ function page(s: string) {
 export function header(input: Three<string>, work: Work) {
   const pages = each(input, page)
   if (pages.some(v => !v)) return null
-  const [, a, b] = each(pages, p => p!.fields)
+  const [base, a, b] = each(pages, p => p!.fields)
   const [old, x, y] = each(pages, p => p!.review)
   if (old && !old.verdict && x?.verdict && y?.verdict && old.key === x.key && x.key === y.key) {
     const winner = y.no ? y : x
@@ -74,7 +79,10 @@ export function header(input: Three<string>, work: Work) {
   }
   let text = "---\n"
   const conflicts: Dispute[] = []
-  for (const key of new Set([...a.keys(), ...b.keys()])) {
+  const keys = new Set([...base.keys(), ...[...a.keys(), ...b.keys()].sort()])
+  const fields = [...keys].filter(k => !k.startsWith("\n")).flatMap(k => keys.has("\n" + k) ? ["\n" + k, k] : [k])
+  if (keys.has("\n\n")) fields.push("\n\n")
+  for (const key of fields) {
     const v = each(pages, p => p!.fields.get(key))
     const [was, o, t] = v, side = pick(...v)
     let chosen: string | undefined | null = side ? v[side] : null
@@ -85,8 +93,9 @@ export function header(input: Three<string>, work: Work) {
     if (chosen === null && sets.has(key.toLowerCase())) chosen = union(was, o, t)
     if (chosen === null) {
       chosen = work.local || (o && (!t || o < t)) ? o : t
-      conflicts.push({ kind: "frontmatter", from: text.length, to: text.length + (chosen?.length ?? 0),
-        base: was ?? "", ours: o ?? "", theirs: t ?? "" })
+      const line = (s?: string) => s === undefined ? "" : s + "\n"
+      conflicts.push({ kind: "frontmatter", from: text.length, to: text.length + line(chosen).length,
+        base: line(was), ours: line(o), theirs: line(t) })
     }
     if (chosen !== undefined) text += chosen + "\n"
   }

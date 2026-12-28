@@ -17,9 +17,9 @@ export function apply(text: string, clash: Clash, choice: "ours" | "theirs" | "b
   return text.slice(0, start) + value + text.slice(start + quote.length)
 }
 
-export function locate(text: string, from: number, to: number) {
-  return { from, to, quote: text.slice(from, to), prefix: text.slice(Math.max(0, from - 64), from),
-    suffix: text.slice(to, to + 64), line: text.slice(0, from).split("\n").length - 1 }
+export function locate(text: string, from: number, to: number, left = 0, right = text.length) {
+  return { from, to, quote: text.slice(from, to), prefix: text.slice(Math.max(left, from - 64), from),
+    suffix: text.slice(to, Math.min(right, to + 64)), line: text.slice(0, from).split("\n").length - 1 }
 }
 
 function body(v: Three<string>, kind: Kind, work: Work): Draft | null {
@@ -58,8 +58,10 @@ function run(kind: Kind, { base, ours, theirs, unrelated, tasks }: Versions, loc
   const v = each([base ?? "", first, second], clean)
   if (!json && !local && origin === "given" && v[1] && v[2] &&
       (v[1].startsWith(v[2].trimEnd()) || v[2].startsWith(v[1].trimEnd()))) {
-    const old = new Set(words(v[0]))
-    if (!words(v[1] + "\n" + v[2]).some(s => old.has(s))) origin = "unrelated"
+    const longer = v[1].length > v[2].length
+    if (!v[0]) return done(longer ? first : second)
+    const old = new Set(words(v[0])), shared = new Set(words(longer ? v[2] : v[1]).filter(s => old.has(s)))
+    if (shared.size < 2 && [...shared].every(s => /^\p{Script=Han}$/u.test(s))) origin = "unrelated"
   }
   if (origin !== "given") {
     if (!json && covers(v[1], v[2])) return done(first)
@@ -73,10 +75,10 @@ function run(kind: Kind, { base, ours, theirs, unrelated, tasks }: Versions, loc
   const show = (s: string) => cr ? s.replaceAll("\n", "\r\n") : s
   const text = bom + show(draft.text)
   const at = (n: number) => bom.length + (cr ? show(draft.text.slice(0, n)).length : n)
-  return done(text, draft.conflicts.map(c => {
-    const pos = locate(text, at(c.from), at(c.to))
+  return done(text, draft.conflicts.map((c, i, all) => {
+    const pos = locate(text, at(c.from), at(c.to), at(all[i - 1]?.to ?? 0), at(all[i + 1]?.from ?? draft.text.length))
     if (c.kind === "json") pos.quote = local || (c.ours && (!c.theirs || c.ours < c.theirs)) ? c.ours : c.theirs
     const a = local ? pos.quote : show(c.ours), b = show(c.theirs)
-    return { ...c, ...pos, ours: swap ? b : a, theirs: swap ? a : b, reason: managed ? "managed" : !a || !b ? "deletion" : "changed" }
+    return { ...c, ...pos, base: show(c.base), ours: swap ? b : a, theirs: swap ? a : b, reason: managed ? "managed" : !a || !b ? "deletion" : "changed" }
   }))
 }

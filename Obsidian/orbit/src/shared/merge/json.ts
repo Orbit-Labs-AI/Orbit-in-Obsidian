@@ -8,7 +8,12 @@ const object = (v: Entry): v is Record<string, Value> => typeof v === "object" &
 function decode(raw: string): Entry {
   try {
     const val: Value = JSON.parse(raw)
-    const tokens = (s: string) => s.replace(/"(?:[^"\\]|\\.)*"/g, '""').replace(/\s/g, "")
+    const tokens = (s: string) => s.replace(/"(?:[^"\\]|\\.)*"|(-?)(\d+)(?:\.(\d+))?(?:[eE]([+-]?\d+))?/g,
+      (_, sign, whole, fraction = "", exponent = 0) => {
+        if (!whole) return '""'
+        const digits = (whole + fraction).replace(/^0+/, ""), mantissa = digits.replace(/0+$/, "")
+        return digits ? sign + mantissa + "e" + (+exponent - fraction.length + digits.length - mantissa.length) : "0"
+      }).replace(/\s/g, "")
     if (tokens(raw) !== tokens(encode(val))) return
     return val
   } catch (error) {
