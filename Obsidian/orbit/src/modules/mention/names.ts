@@ -1,4 +1,4 @@
-import { BEFORE_NAME, linkTo, sameAddress, type Address, type Name, type Reference, type Span, type Target } from "../../contracts/mention.ts";
+import { BEFORE_NAME, CJK, linkTo, MORE_OF_NAME, sameAddress, type Address, type Name, type Reference, type Span, type Target } from "../../contracts/mention.ts";
 import type { Key } from "../../kernel/index.ts";
 import type { Block, MarkdownTree } from "../../shared/markdown/tree.ts";
 
@@ -13,7 +13,7 @@ export interface Listed {
 
 const fold = (name: string): string => name.trim().normalize("NFKC").toLowerCase();
 const EVERYONE = ["all", "everyone", "所有人"];
-const CJK = /[\p{Script=Han}\p{Script=Hiragana}\p{Script=Katakana}\p{Script=Hangul}]/u;
+const HAS_CJK = new RegExp(CJK, "u");
 const LOGIN = /^[a-z0-9](?:[a-z0-9]|-(?=[a-z0-9])){0,38}$/;
 
 export class Names {
@@ -48,16 +48,16 @@ export class Names {
 
 export interface Found { readonly names: readonly Name[]; readonly unclear: readonly Unclear[] }
 
-const AT = new RegExp(String.raw`(?<=${BEFORE_NAME})@(?:\{([^{}\r\n]+)\}|([\p{L}\p{N}_-]+)(?![\p{L}\p{N}_/-]|\.[\p{L}\p{N}]))`, "gu");
-const LATIN_THEN_CJK = /^([A-Za-z0-9_-]+)(?=[\p{Script=Han}\p{Script=Hiragana}\p{Script=Katakana}\p{Script=Hangul}])/u;
+const AT = new RegExp(String.raw`(?<=${BEFORE_NAME})@(?:\{([^{}\r\n]+)\}|([\p{L}\p{N}_-]+)(?!${MORE_OF_NAME}))`, "gu");
+const LATIN_THEN_CJK = new RegExp(`^([A-Za-z0-9_-]+)(?=${CJK})`, "u");
 
 interface Beginning { readonly could: readonly Address[]; readonly length: number }
 function beginning(token: string, names: Names): Beginning | null {
   const latin = LATIN_THEN_CJK.exec(token)?.[1];
   if (latin) { const could = names.all(latin); if (could.length || (names.team && LOGIN.test(latin.toLowerCase()))) return { could, length: latin.length }; }
-  if (!CJK.test(token)) return null;
+  if (!HAS_CJK.test(token)) return null;
   for (let length = Math.min(token.length - 1, names.longest); length > 0; length--) {
-    const start = token.slice(0, length), could = CJK.test(start) ? names.all(start) : [];
+    const start = token.slice(0, length), could = HAS_CJK.test(start) ? names.all(start) : [];
     if (could.length) return { could, length };
   }
   return null;
@@ -135,7 +135,8 @@ export function read(tree: MarkdownTree, names: Names, look: Look): { readonly n
   return { names: found.sort((a, b) => a.from - b.from), unclear: unclear.sort((a, b) => a.from - b.from) };
 }
 
-const link = (label: string, target: Exclude<Address, { to: "everyone" }>): string => `[${label.replace(/[\\[\]]/g, "\\$&")}](${linkTo(target)})`;
+const MARKUP = /[\\`$%<>[\]*~=#^|]|(?<![\p{L}\p{N}])_|_(?![\p{L}\p{N}])|(?<=www)\.|:(?=\/\/)|(?<=mailto):/giu;
+const link = (label: string, target: Exclude<Address, { to: "everyone" }>): string => `[${label.replace(MARKUP, "\\$&")}](${linkTo(target)})`;
 
 export function written(target: Address, names: Names, everyone = "所有人"): string {
   if (target.to === "everyone") return `@${everyone}`;
@@ -144,7 +145,7 @@ export function written(target: Address, names: Names, everyone = "所有人"): 
   const owners = target.to === "agent" ? names.known.find(({ address }) => address.to === "person" && address.person === target.person)?.names ?? [] : [];
   const id = target.to === "agent" ? String(target.agent) : "", spelled = own.find(name => fold(name) === fold(id)) ?? id;
   const tries = target.to === "agent" ? (names.team ? owners.map(owner => `@{${owner}@${spelled}}`) : [plain(spelled)]) : own.map(plain);
-  const good = tries.find(text => { const { names: back } = namesIn(`${text} `, [], names); return back.length === 1 && back[0]!.to === text.length && sameAddress(back[0]!.target as Address, target); });
+  const good = tries.find(text => { if (text.search(MARKUP) >= 0) return false; const { names: back } = namesIn(`${text} `, [], names); return back.length === 1 && back[0]!.to === text.length && sameAddress(back[0]!.target as Address, target); });
   if (good) return good;
   return linkOf(target, names);
 }

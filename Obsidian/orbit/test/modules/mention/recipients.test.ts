@@ -3,7 +3,7 @@ import { createHash } from "node:crypto";
 import { readFileSync } from "node:fs";
 import { test } from "node:test";
 import {
-  addressKey, asks, digestOf, linkTo, recipients, sameAddress, sha256, TRIGGER,
+  addressKey, asks, digestOf, linkTo, recipients, requestKey, sameAddress, sha256, TRIGGER,
   type Address, type AgentRef, type Ask, type Choice, type Instruction, type Picked, type Recipient, type Target,
 } from "../../../src/contracts/mention.ts";
 import { Names, read, written, type Look } from "../../../src/modules/mention/names.ts";
@@ -25,8 +25,8 @@ const picked = (one: AgentRef, name: string, before = "", after = "", over: Part
   const text = before + name + after;
   return { picks: [pick(target(one), name, before.length, over)], tree: parse(text) };
 };
-const chosen = (one: ReturnType<typeof picked>, otherwise: Recipient | null = null) => {
-  const { to, dropped } = recipients(one.picks, one.tree, otherwise);
+const chosen = (one: ReturnType<typeof picked>, otherwise: Recipient | null = null, lapsed: readonly Picked[] = []) => {
+  const { to, dropped } = recipients(one.picks, one.tree, otherwise, lapsed);
   return { to: to.map(({ agent: { person } }) => person), dropped: dropped.length };
 };
 
@@ -41,16 +41,33 @@ test("an agent whose name needs a link is asked when it was picked, and never re
   }
 });
 
+test("whatever signs a name has, what Orbit writes for him reads back as him, and picked it asks him, also between other words", () => {
+  const signs = ["`", "$", "%%", "<b>", "</b>", "<", ">", "[", "]", "[[", "(", ")", "*", "**", "_", "~~", "==", "#", "^", "|", "!", "\\", "{", "}", "://", "https://a.b", "www.a.b", "mailto:x", "Bob", "Lee", "小满", "9", " ", ".", "-", "&amp;"];
+  let seed = 3;
+  const next = (n: number): number => { seed = (seed * 1103515245 + 12345) % 2147483648; return Math.floor(seed / 2147483648 * n); };
+  const all = ["A `B`", "Bob $9$", "[x](foo)", "Bob #dev", "https://a.b", "my_agent", "_x_"], round = 3_000;
+  for (let i = 0; i < round; i++) all.push(`B${Array.from({ length: 1 + next(5) }, () => signs[next(signs.length)]!).join("")}x`);
+  for (const name of all) {
+    const known = people(["gh-bob", name]), text = written(target(bob), known);
+    for (const [before, after] of [["", ""], ["请 ", " 看 $5 and 6$ `x` *y* <br>"]] as const) {
+      const one = picked(bob, text, before, after);
+      assert.deepEqual(chosen(one, own), { to: ["gh-bob"], dropped: 0 }, `${name} as ${text}`);
+      assert.deepEqual(read(one.tree, known, look).names.map(({ target: found }) => found), [target(bob)], text);
+    }
+  }
+});
+
 test("the same link pasted names him and asks nobody", () => {
   const tree = parse(`${link} is that right?`);
   assert.deepEqual(read(tree, names, look).names.map(({ target: one }) => one), [target(bob)]);
   assert.deepEqual(recipients([], tree), { to: [], dropped: [] });
-  assert.deepEqual(recipients([], tree, own).to, [own]);
+  assert.deepEqual(recipients([], tree, own, []).to, [own]);
 });
 
 test("a pick that stands in code, a quotation or other protected syntax asks nobody, says so, and the chat's own agent doesn't step in", () => {
   for (const name of [link, "@{Bob@AlphainO}", "@AlphainO"]) {
-    for (const [before, after] of [["`", "`"], ["`see ", " there`"], ["```\n", "\n```"], ["> ", ""], ["> - ", ""], ["%%", "%%"], ["$", "$"], ["$$\n", "\n$$"], ["\\", ""], ["![", "](x.png)"], ["[[", "]]"], ["---\nby: ", "\n---\n"], ["<!-- ", " -->"]] as const) {
+    for (const [before, after] of [["`", "`"], ["`see ", " there`"], ["```\n", "\n```"], ["> ", ""], ["> - ", ""], ["%%", "%%"], ["$", "$"], ["$$\n", "\n$$"], ["\\", ""], ["![", "](x.png)"], ["[[", "]]"], ["---\nby: ", "\n---\n"], ["<!-- ", " -->"],
+      ["<code>", "</code>"], ["<CODE class=\"x\">see ", "</CODE>"], ["<code>", ""], ["<span title=\"", "\">x</span>"], ["<span title='", "'>x</span>"], ["<img alt=\"", "\">"], ["<kbd>", "</kbd>"], ["<br> <span hidden><b>x</b> ", "</span>"], ["x <!-- a > b ", " -->"]] as const) {
       const one = picked(bob, name, before, after);
       assert.deepEqual(chosen(one, own), { to: [], dropped: 1 }, JSON.stringify(before + name + after));
     }
@@ -67,6 +84,8 @@ test("a link that was changed after it was picked, or that means somebody else, 
 
 test("a pick that grew into another name by typing isn't asked, and Chinese right behind it is no part of the name", () => {
   assert.deepEqual(chosen(picked(mine, "@AlphainO", "", "2 please")), { to: [], dropped: 1 });
+  for (const more of ["é", "e\u0301", "\u0301", "ф", "ß", "ع", "٢", "क", "𐐨", "_x", ".é"]) assert.deepEqual(chosen(picked(mine, "@AlphainO", "", more)), { to: [], dropped: 1 }, more);
+  for (const more of ["。", ".", " é", "看", "の", "을", "😀"]) assert.deepEqual(chosen(picked(mine, "@AlphainO", "", more)), { to: ["gh-linche"], dropped: 0 }, more);
   assert.deepEqual(chosen(picked(mine, "@AlphainO", "mail", "")), { to: [], dropped: 1 });
   assert.deepEqual(chosen(picked(mine, "@AlphainO", "请", "看一下")), { to: ["gh-linche"], dropped: 0 });
   assert.deepEqual(chosen(picked(mine, "@AlphainO ", "", "please")), { to: ["gh-linche"], dropped: 0 });
@@ -79,10 +98,24 @@ test("a chat gives its own agent with no @, with a pasted one, or when the picke
   assert.deepEqual(chosen(picked(bob, name), own), { to: ["gh-bob"], dropped: 0 });
 });
 
+test("HTML that is over, or that is only written about, leaves a pick alone", () => {
+  for (const [before, after] of [["<b>x</b> ", " ?"], ["<br>", ""], ["<br/> ", " <i>y</i>"], ["<code>x</code> ", " <kbd>K</kbd>"], ["`<code>` ", " `</code>`"], ["a < b ", " c > d"], ["\\<code>", ""], ["x <!-- <code> --> ", ""]] as const)
+    assert.deepEqual(chosen(picked(bob, link, before, after), own), { to: ["gh-bob"], dropped: 0 }, before);
+});
+
+test("a pick that the field lost asks nobody else in its place, unless the same agent is picked once more", () => {
+  const name = "@{Bob@AlphainO}", gone = [pick(target(bob), link, 1)], text = parse("\\" + link);
+  assert.deepEqual(chosen({ picks: [], tree: text }, own, gone), { to: [], dropped: 1 });
+  assert.deepEqual(chosen({ picks: [pick(target(mine), "@AlphainO", 0)], tree: parse("@AlphainO") }, own, gone), { to: ["gh-linche"], dropped: 1 });
+  assert.deepEqual(chosen({ picks: [], tree: parse(name) }, own, picked(bob, name).picks), { to: [], dropped: 1 });
+  assert.deepEqual(chosen(picked(bob, name), own, gone), { to: ["gh-bob"], dropped: 0 });
+  assert.deepEqual(chosen({ picks: [], tree: text }, own, [pick({ to: "person", person: "gh-bob" }, "@Bob", 0), pick(target(bob), link, 1, { ask: false })]), { to: ["gh-linche"], dropped: 0 });
+});
+
 test("people, groups, everyone and things are picked and never asked; a pick that can't be read is reported", () => {
   const tree = parse("@x"), things: Target[] = [{ to: "person", person: "gh-bob" }, { to: "group", group: "g1" }, { to: "everyone" }, { to: "tool", tool: "exa" }, { to: "item", item: "task:t-1" }];
-  assert.deepEqual(recipients(things.map(one => pick(one, "@x", 0)), tree, own), { to: [own], dropped: [] });
-  for (const value of ["{", "null", "[]", '{"target":{"to":"agent"}}']) assert.equal(recipients([{ ...pick(target(bob), "@x", 0), value }], tree, own).dropped.length, 1, value);
+  assert.deepEqual(recipients(things.map(one => pick(one, "@x", 0)), tree, own, []), { to: [own], dropped: [] });
+  for (const value of ["{", "null", "[]", '{"target":{"to":"agent"}}']) assert.equal(recipients([{ ...pick(target(bob), "@x", 0), value }], tree, own, []).dropped.length, 1, value);
   assert.deepEqual(recipients([{ ...pick(target(bob), "@x", 0), trigger: "editor.text" }], tree), { to: [], dropped: [] });
 });
 
@@ -111,6 +144,7 @@ test("an address is the same by kind and ID, also for finding a name, a link and
 test("everything that is agreed to is in the digest, and the request keeps its key", () => {
   const [first] = asks(says());
   assert.deepEqual(asks(says()), [first]);
+  assert.equal(first!.request, requestKey("k1", { agent: "alphaino", person: "gh-bob" }));
   for (const over of [{ words: "?" }, { to: [{ agent: bob, wish: { model: "opus", thinking: null } }] }, { answer: "below" }, { about: [{ ...says().about[0], seen: "v2" }] }, { about: [{ ...says().about[0], words: "45 days" }] }, { asker: "gh-bob" }, { names: [{ from: 0, to: 1, target: target(mine) }] }] as Partial<Instruction>[]) {
     const [other] = asks(says(over));
     assert.equal(other!.request, first!.request);
