@@ -549,23 +549,37 @@ test("reopening after an unknown interruption still runs a later call and multi-
   await fourth.close();
 });
 
-test("a run stops at the eight-turn cap and every durable commit prefix reopens cleanly without leaking locks", async () => {
-  const { worker, locks } = lab();
-  const capped = worker();
-  await capped.open();
-  await capped.submit({ ...call, callId: "cap" });
-  for (let turn = 1; turn <= 8; turn++) {
-    const model = await capped.next("model");
-    capped.send({ kind: "finish", exchangeId: model.exchangeId, tool: { operation: "sample.loop", input: { turn } }, ...usage });
-    const waiting = await capped.next("waiting");
-    capped.send(decide(waiting));
-    const invoke = await capped.next("invoke");
-    capped.send({ kind: "result", exchangeId: invoke.exchangeId, text: `step ${turn}`, isError: false });
-  }
-  assert.equal((await capped.next("settled")).status, "failed");
-  await capped.close();
-  assert.equal(locks.size, 0);
+for (const [ending, status] of [["another tool", "turns"], ["provider failure", "failed"]] as const) {
+  test(`turn eight ending in ${ending} settles as ${status} and keeps that receipt after reopen`, async () => {
+    const { worker, locks } = lab();
+    const peer = worker();
+    await peer.open();
+    const receipt = await peer.submit();
+    for (let turn = 1; turn <= 8; turn++) {
+      const { exchangeId } = await peer.next("model");
+      if (turn === 8 && ending === "provider failure") {
+        peer.send({ kind: "failed", exchangeId });
+        break;
+      }
+      peer.send({ kind: "finish", exchangeId, tool: { operation: "sample.loop", input: { turn } }, ...usage });
+      peer.send(decide(await peer.next("waiting")));
+      const invoke = await peer.next("invoke");
+      peer.send({ kind: "result", exchangeId: invoke.exchangeId, text: `step ${turn}`, isError: false });
+    }
+    const result = await peer.next("settled");
+    assert.equal(result.status, status);
+    await peer.close();
 
+    const reopened = worker();
+    await reopened.open();
+    assert.deepEqual(await reopened.submit(), receipt);
+    assert.deepEqual(await reopened.next("settled"), result);
+    await reopened.close();
+    assert.equal(locks.size, 0);
+  });
+}
+
+test("every durable commit prefix reopens cleanly without leaking locks", async () => {
   const recorded = lab();
   const runner = recorded.worker();
   await runner.open();

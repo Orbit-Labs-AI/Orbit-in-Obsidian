@@ -209,6 +209,7 @@ export class Session {
     const saved = await this.harness.snapshot(calls, callId, ctx);
     if (saved?.uncertain) return this.send({ ...receipt, status: "unknown", ...saved.uncertain });
     if (submission.status === "unanswered") {
+      if (submission.reason === "turn_limit") return this.send({ ...receipt, status: "turns" });
       return this.send({ ...receipt, status: submission.reason === "aborted" ? "cancelled" : "failed" });
     }
     if (submission.answer === undefined) throw new Error("Missing answer");

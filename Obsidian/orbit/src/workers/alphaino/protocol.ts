@@ -62,7 +62,7 @@ export type WorkerEvent =
   | { kind: "abort"; exchangeId: string }
   | ({ kind: "settled" } & Receipt & (
     | { status: "done"; text: string }
-    | { status: "cancelled" | "failed" }
+    | { status: "cancelled" | "failed" | "turns" }
     | ({ status: "unknown" } & Uncertain)
   ));
 
