@@ -109,6 +109,73 @@ export function markerPath(shape: "circle" | "square" | "diamond" | "triangle", 
   return `M${round1(x - r)} ${y}a${r} ${r} 0 1 0 ${round1(r * 2)} 0a${r} ${r} 0 1 0 ${round1(-r * 2)} 0`;
 }
 
+export type HeatScale = { readonly stops: readonly [number, number, number, number]; readonly level: (value: number) => 0 | 1 | 2 | 3 | 4 };
+
+export function heatScale(values: readonly number[]): HeatScale {
+  const pos = values.filter(v => Number.isFinite(v) && v > 0).sort((a, b) => a - b);
+  if (!pos.length) return { stops: [1, 2, 3, 4], level: () => 0 };
+  const max = pos.at(-1)!;
+  const pick = (p: number) => pos[Math.min(pos.length - 1, Math.floor(p * (pos.length - 1)))]!;
+  let s1 = Math.max(1, Math.round(pick(0.25)));
+  let s2 = Math.max(s1, Math.round(pick(0.5)));
+  let s3 = Math.max(s2, Math.round(pick(0.75)));
+  const s4 = Math.max(s3, Math.ceil(max));
+  if (s1 === s4 && max >= 4) {
+    s1 = Math.ceil(max * 0.25);
+    s2 = Math.ceil(max * 0.5);
+    s3 = Math.ceil(max * 0.75);
+  }
+  const stops: readonly [number, number, number, number] = [s1, s2, s3, s4];
+  return {
+    stops,
+    level(value: number) {
+      if (!Number.isFinite(value) || value <= 0) return 0;
+      if (value <= s1) return 1;
+      if (value <= s2) return 2;
+      if (value <= s3) return 3;
+      return 4;
+    },
+  };
+}
+
+export type CalendarCell = { readonly date: string; readonly value: number; readonly week: number; readonly day: number; readonly month: number };
+
+export function buildCalendar(days: readonly { readonly date: string; readonly value: number }[]): { readonly weeks: number; readonly cells: readonly CalendarCell[]; readonly monthStarts: readonly { readonly week: number; readonly month: number }[] } {
+  const parsed = days
+    .map(item => {
+      const m = /^(\d{4})-(\d{2})-(\d{2})$/.exec(item.date);
+      if (!m) return null;
+      const dt = new Date(Date.UTC(Number(m[1]), Number(m[2]) - 1, Number(m[3])));
+      if (Number.isNaN(dt.getTime())) return null;
+      return { date: item.date, value: Number.isFinite(item.value) ? Math.max(0, item.value) : 0, time: dt.getTime(), dow: (dt.getUTCDay() + 6) % 7, month: dt.getUTCMonth() };
+    })
+    .filter((x): x is NonNullable<typeof x> => x !== null)
+    .sort((a, b) => a.time - b.time);
+  if (!parsed.length) return { weeks: 0, cells: [], monthStarts: [] };
+  const byDate = new Map(parsed.map(p => [p.date, p.value]));
+  const first = parsed[0]!, last = parsed.at(-1)!;
+  const startMs = first.time - first.dow * 86_400_000;
+  const endMs = last.time + (6 - last.dow) * 86_400_000;
+  const totalDays = Math.round((endMs - startMs) / 86_400_000) + 1;
+  const weeks = Math.max(1, Math.ceil(totalDays / 7));
+  const cells: CalendarCell[] = [];
+  const monthStarts: { week: number; month: number }[] = [];
+  let prevMonth = -1;
+  for (let i = 0; i < weeks * 7; i += 1) {
+    const dt = new Date(startMs + i * 86_400_000);
+    const iso = dt.toISOString().slice(0, 10);
+    const week = Math.floor(i / 7);
+    const day = i % 7;
+    const month = dt.getUTCMonth();
+    if (day === 0 && month !== prevMonth) {
+      monthStarts.push({ week, month });
+      prevMonth = month;
+    }
+    cells.push({ date: iso, value: byDate.get(iso) ?? 0, week, day, month });
+  }
+  return { weeks, cells, monthStarts };
+}
+
 export function limitSeries<T extends { readonly id: string; readonly name: Words; readonly values: readonly (number | null)[]; readonly tone?: ChartTone }>(
   series: readonly T[],
   max = 4,

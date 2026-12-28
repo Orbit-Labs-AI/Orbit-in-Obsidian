@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { formatValue, limitSeries, niceScale, stackLabels, xTickIndices } from "../../src/ui/charts.ts";
+import { buildCalendar, formatValue, heatScale, limitSeries, niceScale, stackLabels, xTickIndices } from "../../src/ui/charts.ts";
 
 test("niceScale starts at zero by default and handles zero, single, huge, and negative values", () => {
   const zero = niceScale(0, 0);
@@ -75,4 +75,25 @@ test("xTickIndices keeps first and last and leaves room between adjacent ticks",
   assert.equal(thinned[0], 0);
   assert.equal(thinned.at(-1), 29);
   assert.ok(thinned.length <= 6);
+});
+
+test("heatScale maps zero to level 0 and positive values monotonically into levels 1..4", () => {
+  const empty = heatScale([0, 0, 0]);
+  assert.equal(empty.level(0), 0);
+  const one = heatScale([0, 50]);
+  assert.equal(one.level(0), 0);
+  assert.ok(one.level(50) >= 1 && one.level(50) <= 4);
+  const spread = heatScale([1, 2, 3, 5, 8, 13, 21, 500]);
+  assert.equal(spread.level(0), 0);
+  assert.equal(spread.level(1), 1);
+  assert.equal(spread.level(500), 4);
+  assert.ok(spread.level(5) <= spread.level(21));
+});
+
+test("buildCalendar aligns Monday-start weeks and handles single day and empty input", () => {
+  assert.equal(buildCalendar([]).weeks, 0);
+  const one = buildCalendar([{ date: "2026-12-29", value: 7 }]);
+  assert.equal(one.weeks, 1);
+  assert.equal(one.cells.length, 7);
+  assert.equal(one.cells.find(c => c.date === "2026-12-29")?.value, 7);
 });

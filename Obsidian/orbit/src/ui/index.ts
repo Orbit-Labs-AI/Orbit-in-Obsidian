@@ -12,6 +12,7 @@ export { Chip } from "./parts/chip/chip.ts";
 export { openDialog, type DialogSpec, type Form } from "./parts/dialog/dialog.ts";
 export { EditableWord, type Change } from "./parts/editable-word/editable-word.ts";
 export { FilterChip } from "./parts/filter-chip/filter-chip.ts";
+export { Heatmap, type HeatAxis, type HeatCell, type HeatDay, type HeatPicked } from "./parts/heatmap/heatmap.ts";
 export { ItemLink } from "./parts/item-link/item-link.ts";
 export { KeyHint } from "./parts/key-hint/key-hint.ts";
 export { Metric } from "./parts/metric/metric.ts";

@@ -168,4 +168,48 @@ export const charts: readonly Proof[] = [
     assert.match(await screen.run(() => document.querySelector("#bar-v table")!.textContent!), /第 3 周.*24/);
     await screen.run(() => { delete (window as unknown as { barPicked?: unknown }).barPicked; });
   } },
+  { name: "heatmap supports 2D keyboard navigation, drill-down, narrow window navigation, matrix mode, and table view", async run({ screen }) {
+    await screen.run(() => {
+      const picked: string[] = [];
+      Object.assign(window, { heatPicked: picked });
+      const days = Array.from({ length: 364 }, (_, i) => ({
+        date: new Date(Date.UTC(2026, 0, 1 + i)).toISOString().slice(0, 10),
+        value: (i % 6) + 1,
+      }));
+      orbit.stand("heat-cal", () => orbit.h(orbit.Heatmap, {
+        title: ["每日修改活跃度", "Daily edit activity"],
+        unit: ["次", "edits"],
+        days,
+        onPick: cell => { picked.push(cell.key); },
+      }), "width:320px");
+      orbit.stand("heat-mat", () => orbit.h(orbit.Heatmap, {
+        title: ["时段活跃矩阵", "Hourly activity matrix"],
+        unit: ["次", "edits"],
+        mode: "matrix",
+        rows: [{ id: "mon", label: ["周一", "Mon"] }, { id: "tue", label: ["周二", "Tue"] }],
+        columns: [{ id: "h9", label: ["9时", "9:00"] }, { id: "h10", label: ["10时", "10:00"] }],
+        cells: [{ row: 0, col: 0, value: 3 }, { row: 1, col: 1, value: 9 }],
+        onPick: cell => { picked.push(cell.key); },
+      }), "width:420px");
+    });
+    await screen.rest(40);
+    assert.ok(await screen.run(() => document.querySelectorAll("#heat-cal .orbit-heatmap-nav-btn").length === 2));
+    await screen.run(() => { document.querySelector<HTMLElement>("#heat-cal [role='grid']")!.focus({ preventScroll: true }); });
+    await screen.key("ArrowDown");
+    await screen.key("Enter");
+    await screen.run(() => { document.querySelector<HTMLElement>("#heat-mat [role='grid']")!.focus({ preventScroll: true }); });
+    await screen.key("ArrowDown");
+    await screen.key("ArrowRight");
+    await screen.rest(20);
+    assert.match(await screen.run(() => document.querySelector("#heat-mat .orbit-heatmap-readout")!.textContent!), /周二.*10时.*9/);
+    await screen.key("Enter");
+    const picked = await screen.run(() => (window as unknown as { heatPicked: string[] }).heatPicked);
+    assert.equal(picked.length, 2);
+    assert.equal(picked[1], "tue:h10");
+
+    await screen.click(await screen.at("#heat-mat .orbit-unfolding-action"));
+    await screen.rest(20);
+    assert.match(await screen.run(() => document.querySelector("#heat-mat table")!.textContent!), /9/);
+    await screen.run(() => { delete (window as unknown as { heatPicked?: unknown }).heatPicked; });
+  } },
 ];

@@ -1,5 +1,7 @@
 import type { Declaration, Example } from "./component.ts";
 import { examples as barChart } from "./parts/bar-chart/examples.ts";
+import { examples as heatmap } from "./parts/heatmap/examples.ts";
+import { Heatmap } from "./parts/heatmap/heatmap.ts";
 import { BarChart } from "./parts/bar-chart/bar-chart.ts";
 import { examples as button } from "./parts/button/examples.ts";
 import { Button } from "./parts/button/button.ts";
@@ -66,4 +68,5 @@ export const stock: readonly { readonly group: keyof typeof groups; readonly dec
   { group: "lists", declaration: TreeTable.declaration, examples: treeTable },
   { group: "charts", declaration: TrendChart.declaration, examples: trendChart },
   { group: "charts", declaration: BarChart.declaration, examples: barChart },
+  { group: "charts", declaration: Heatmap.declaration, examples: heatmap },
 ];
