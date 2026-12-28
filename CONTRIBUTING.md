@@ -89,15 +89,15 @@ The Personal edition describes itself in its [README](Obsidian/orbit-personal/RE
 
 ### Iteration and releases
 
-- `orbit-collab` and `orbit-personal` are the two long-lived development branches. Start a topic branch from the line you change, commit complete improvements often, and merge back into that line; delete the branch once it is merged.
+- Develop the unified plugin on `next`. Target `orbit-collab` or `orbit-personal` only for fixes to the existing Team or Personal edition. Start a topic branch from the target, commit focused changes often, then delete the topic branch after merging.
 - Every pull request that changes behaviour, commands, configuration or documentation adds its entry to the edition's changelog, once, under `## Unreleased`, in both languages ([structure of the changelogs](docs/releases.md#changelogs)).
 - Only tested version-release pull requests enter `main`, one edition at a time. [The release workflow](docs/releases.md) describes the version numbers, the maintainer's approval of a milestone, the checks, the tags and the release notes.
 
 ## Tracking work on next
 
-Open a focused pull request against `next` for each part of the unified plugin. Link its parent issue with `Refs #123`; a partial change does not close the entire issue. Add labels for the area, kind, risk, size and review state. Size counts lines added and removed together.
+`next` brings the Team and Personal editions together in one plugin for solo and shared vaults. Open a focused pull request against `next` for each part. Link the parent issue in the [development milestone](https://github.com/Orbit-Labs-AI/Orbit-in-Obsidian/milestone/1) with `Refs #123` so a partial change does not close the entire issue. Maintainers label the zone, kind, risk, size and review state. Size counts added and removed lines, excluding generated `main.js` bundles and dependency lockfiles.
 
-Maintainers preview changes to [the labels](.github/labels.json) with `node scripts/labels.mjs` and apply them with `node scripts/labels.mjs --apply` using the GitHub CLI. This leaves unrelated labels alone.
+Maintainers preview changes to [the labels](.github/labels.json) with `node scripts/labels.mjs` and apply them with `node scripts/labels.mjs --apply` using the GitHub CLI. This leaves unrelated labels alone. Test both modes offline with `node --test scripts/labels.test.mjs`.
 
 ## Before submitting
 

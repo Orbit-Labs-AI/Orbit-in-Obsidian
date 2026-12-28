@@ -10,10 +10,6 @@ Earlier versions: [0.0.1 to 0.0.9](./CHANGELOG-0.0.md). Until 0.1.0 the product 
 
 Version 0.1.0 is in development: these are the changes since 0.0.9 (2026-10-29), which members receive as development builds. "dev.N" names the development build 0.1.0-dev.N that brought a change. The plugins keep the versions of 0.0.9 until 0.1.0 is released. A development build normally reads what a later one wrote; when a build writes records that earlier builds cannot read, its Major changes say so first, as 0.1.0-dev.18 does for comments.
 
-### For contributors
-
-- Pull requests into `next` now link to a parent issue and carry the same set of labels for area, kind, risk, size and review state.
-
 ### Development builds
 
 | Build | Date | Published | What it brought |
@@ -41,6 +37,12 @@ Version 0.1.0 is in development: these are the changes since 0.0.9 (2026-10-29),
 | dev.3 | 2026-10-30 | — | No flash of old mentions after a start. |
 | dev.2 | 2026-10-30 | — | Acceptance reminders, agent marks and ended votes as news in Orbit Notify; the comment bar follows the view. |
 | dev.1 | 2026-10-30 | — | Admins act at once; Orbit Identity's text width slider. |
+
+### Development build 0.1.0-dev.24 (in preparation)
+
+#### Process
+
+- **Suite**: Pull requests into `next` now link to a parent issue and use consistent labels for zone, kind, risk, size and review state.
 
 ### Development build 0.1.0-dev.23 (2026-12-23)
 
