@@ -1,0 +1,133 @@
+import { createContext, createElement, createRef } from "preact";
+import { component } from "../component.ts";
+import { hint } from "../hint.ts";
+import { Icon } from "../icon.ts";
+import { s } from "../schema.ts";
+import { fill, type Words } from "../words.ts";
+import { Button } from "../parts/button/button.ts";
+import { Chip } from "../parts/chip/chip.ts";
+import { UnfoldingAction } from "../parts/unfolding-action/unfolding-action.ts";
+
+export type FieldPlace = "dialog" | "settings" | "cell";
+
+export type ForeignEdit = {
+  readonly who?: Words | undefined;
+  readonly value: string;
+  readonly keep: () => void;
+  readonly take: () => void;
+};
+
+export type FieldIds = {
+  readonly control: string;
+  readonly label: string;
+  readonly note: string;
+  readonly locked: string;
+  readonly problem: string;
+};
+
+export const FieldContext = createContext<FieldIds | null>(null);
+
+export const fieldIds = (ui: { id(part: string): string }): FieldIds => ({
+  control: ui.id("control"),
+  label: ui.id("label"),
+  note: ui.id("note"),
+  locked: ui.id("locked"),
+  problem: ui.id("problem"),
+});
+
+export const describedOf = (ids: FieldIds, has: { readonly note?: unknown; readonly locked?: unknown; readonly problem?: unknown }): string | undefined =>
+  [has.note && ids.note, has.locked && ids.locked, has.problem && ids.problem].filter(Boolean).join(" ") || undefined;
+
+export const Field = component({
+  id: "field-frame",
+  name: ["字段框架", "Field frame"],
+  purpose: ["所有输入字段共用的对齐框架：标签、范围、说明、锁定原因、他人改动与纠错提示始终在同一条线上。", "Shared alignment frame for every field: label, scope, help, lock reason, foreign edits and validation error on one line."],
+  props: {
+    label: s.words(),
+    place: s.preset(s.choice("dialog", "settings", "cell"), "dialog"),
+    note: s.optional(s.words()),
+    problem: s.optional(s.words()),
+    locked: s.optional(s.words()),
+    scope: s.optional(s.choice("team", "person", "device")),
+    onReset: s.optional(s.act()),
+    changed: s.optional(s.own<ForeignEdit>()),
+    framed: s.preset(s.flag(), true),
+    invalid: s.preset(s.flag(), false),
+    controlId: s.optional(s.text()),
+    labelId: s.optional(s.text()),
+    noteId: s.optional(s.text()),
+    lockedId: s.optional(s.text()),
+    problemId: s.optional(s.text()),
+    children: s.optional(s.slot()),
+  },
+  words: {
+    team: ["团队", "Team"],
+    person: ["个人", "Person"],
+    device: ["本机", "Device"],
+    reset: ["恢复默认", "Reset"],
+    otherWrote: ["他人刚改为了：", "Changed by others to:"],
+    whoWrote: ["{who}刚改为了：", "{who} changed this to:"],
+    keepMine: ["保留我的", "Keep mine"],
+    takeTheirs: ["采用对方", "Take theirs"],
+  },
+  role: "group",
+  keys: [],
+  states: {
+    dialog: ["弹窗中的纵向字段", "Stacked field in a dialog"],
+    settings: ["设置中的对照行", "Aligned row in settings"],
+    cell: ["表格单元格中的紧凑字段", "Compact field in a table cell"],
+    wrong: ["纠错提示不移动邻居", "Validation error without shifting neighbors"],
+    locked: ["锁定原因直接可见", "Visible lock reason"],
+    changed: ["保留输入并对照他人修改", "Foreign edit with keep/take"],
+  },
+}, ui => {
+  const controlBox = createRef<HTMLDivElement>();
+  let told = false;
+  ui.drawn(() => {
+    if (told || !controlBox.current) return;
+    told = true;
+    hint(ui.ground, ui.life, controlBox.current, {
+      text: () => {
+        const { place, locked, problem } = ui.props.peek();
+        if (place !== "cell") return null;
+        return problem ? ui.say(problem) : locked ? ui.say(locked) : null;
+      },
+    });
+  });
+
+  return ({ label, place, note, problem, locked, scope, onReset, changed, framed, invalid, controlId, labelId, noteId, lockedId, problemId, children }) => {
+    const ids: FieldIds = {
+      control: controlId ?? ui.id("control"),
+      label: labelId ?? ui.id("label"),
+      note: noteId ?? ui.id("note"),
+      locked: lockedId ?? ui.id("locked"),
+      problem: problemId ?? ui.id("problem"),
+    };
+    const cell = place === "cell";
+    const wrong = Boolean(problem) || invalid;
+    return createElement("div", ui.at(undefined, { place, wrong, locked: Boolean(locked), framed }),
+      createElement("div", { ...ui.at("head"), "data-unseen": cell ? "" : undefined },
+        createElement("label", { ...ui.at("label"), id: ids.label, for: ids.control }, ui.say(label)),
+        !cell && scope && createElement(Chip, { label: ui.words(scope) }),
+        !cell && onReset && !locked && createElement("span", ui.at("reset"),
+          createElement(UnfoldingAction, { icon: "undo-2", label: ui.words("reset"), toward: "end", onPress: onReset }))),
+      !cell && note && createElement("p", { ...ui.at("note"), id: ids.note }, ui.say(note)),
+      createElement("div", { ...ui.at("control"), ref: controlBox },
+        createElement(FieldContext.Provider, { value: ids }, children)),
+      !cell && locked && createElement("p", { ...ui.at("locked"), id: ids.locked },
+        createElement(Icon, { name: "lock" }),
+        createElement("span", { class: "orbit" }, ui.say(locked))),
+      cell && locked && createElement("span", { class: "orbit", id: ids.locked, "data-unseen": "" }, ui.say(locked)),
+      !cell && changed && createElement("div", { ...ui.at("changed"), role: "status" },
+        createElement("p", ui.at("changed-said"),
+          ui.say(changed.who ? fill(ui.words("whoWrote"), { who: changed.who }) : "otherWrote"),
+          " ",
+          createElement("span", ui.at("changed-quote"), changed.value)),
+        createElement("div", ui.at("changed-acts"),
+          createElement(Button, { label: ui.words("keepMine"), onPress: changed.keep }),
+          createElement(Button, { label: ui.words("takeTheirs"), onPress: changed.take }))),
+      !cell
+        ? createElement("p", { ...ui.at("problem"), id: ids.problem, role: "status" }, problem && ui.say(problem))
+        : problem && createElement("span", { class: "orbit", id: ids.problem, role: "status", "data-unseen": "" }, ui.say(problem)));
+  };
+});
