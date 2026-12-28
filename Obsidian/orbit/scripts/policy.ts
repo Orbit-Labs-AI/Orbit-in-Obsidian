@@ -9,7 +9,7 @@ export const hostPackages = [
 
 const allowed: Record<string, readonly string[]> = {
   main: ["kernel", "platform", "ui", "shared", "modules", "obsidian"],
-  shared: ["shared"],
+  shared: ["shared", "npm:yaml"],
   kernel: ["kernel", "shared"],
   platform: ["platform", "kernel", "shared", "obsidian", "desktop:dynamic"],
   desktop: ["desktop", "platform", "kernel", "shared", "obsidian", "node"],

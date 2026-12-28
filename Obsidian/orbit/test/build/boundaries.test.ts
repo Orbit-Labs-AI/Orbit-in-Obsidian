@@ -122,3 +122,33 @@ test("the host, a module and its own files, worker and desktop adapter can use t
   });
   assert.deepEqual(boundaryErrors(root), []);
 });
+
+test("only shared can import yaml and cannot re-export it", t => {
+  const allowedRoot = fixture(t, {
+    "node_modules/yaml/package.json": '{"name":"yaml","types":"index.d.ts"}',
+    "node_modules/yaml/index.d.ts": "export interface Document {} export function parseDocument(s: string): Document;",
+    "src/shared/markdown/yaml.ts": 'import { parseDocument } from "yaml"; import type { Document } from "yaml"; export const parse = (s: string): Document => parseDocument(s);',
+  });
+  assert.deepEqual(boundaryErrors(allowedRoot), []);
+
+  const forbidden: [string, string, string][] = [
+    ["shared/reexport-all", 'export * from "yaml"', "re-export"],
+    ["shared/reexport-named", 'export { parseDocument } from "yaml"', "re-export"],
+    ["shared/reexport-type", 'export type { Document } from "yaml"', "re-export"],
+    ["main", 'import { parseDocument } from "yaml"', "main"],
+    ["kernel/y", 'import { parseDocument } from "yaml"', "kernel"],
+    ["platform/y", 'import type { Document } from "yaml"', "platform"],
+    ["platform/desktop/y", 'import("yaml")', "desktop"],
+    ["ui/y", 'import { parseDocument } from "yaml"', "ui"],
+    ["modules/a/y", 'import { parseDocument } from "yaml"', "modules"],
+    ["workers/y", 'import { parseDocument } from "yaml"', "workers"],
+  ];
+  const badRoot = fixture(t, Object.fromEntries(forbidden.map(([file, source]) => [`src/${file}.ts`, source])));
+  const errors = boundaryErrors(badRoot);
+  for (const [file, , rule] of forbidden) {
+    assert.ok(
+      errors.some(error => error.includes(`src/${file}.ts`) && error.includes("yaml") && error.includes(rule)),
+      `Missing yaml boundary diagnostic for ${file} (${rule}): ${errors.filter(e => e.includes(file))}`,
+    );
+  }
+});
