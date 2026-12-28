@@ -12,6 +12,7 @@ export interface ManagedPane {
   isComposing(): boolean;
   apply(nextText: string, options: { readonly addToHistory: boolean; readonly userEvent: string }): boolean;
   markSaved?(raw: string, plainText: string): void;
+  markDirty?(): void;
   waitComposeEnd?(signal: AbortSignal): Promise<void>;
 }
 
@@ -132,20 +133,44 @@ export class PagesEngine {
     this.#rest.seedKnown(clean, paneText ?? plain(diskRaw));
   }
 
+  isMirroredText(path: string, pane: Pane, text: string): boolean {
+    const clean = isValidPagePath(path);
+    if (!clean) return false;
+    for (const item of this.#adapter.panesOf(clean)) {
+      if (item.pane === pane) continue;
+      if (item.text() === text || this.#paneKnown.get(item.pane) === text) return true;
+    }
+    return false;
+  }
+
   onPaneOpened(path: string, managed: ManagedPane, diskRaw: string): void {
     const clean = isValidPagePath(path);
     if (!clean) return;
-    if (!this.#diskBase.has(clean)) this.#diskBase.set(clean, diskRaw);
+    const hasOthers = this.#adapter.panesOf(clean).some(item => item.pane !== managed.pane);
+    if (!this.#diskBase.has(clean) || (!hasOthers && !this.#hasClosing(clean))) {
+      this.#diskBase.set(clean, diskRaw);
+    }
     const text = managed.text();
     this.#paneKnown.set(managed.pane, text);
-    this.#paneTick.set(managed.pane, ++this.#tick);
+    this.#paneTick.set(managed.pane, 0);
     this.#resetHistory(managed.pane, text);
     this.#rest.seedKnown(clean, text);
   }
 
+  onPaneClosed(path: string, closingView?: unknown): void {
+    const clean = isValidPagePath(path);
+    if (!clean) return;
+    const remaining = this.#adapter.panesOf(clean).filter(
+      item => closingView === undefined || item.view !== closingView,
+    );
+    if (!remaining.length && !this.#hasClosing(clean)) {
+      this.#diskBase.delete(clean);
+    }
+  }
+
   onPaneMirrored(pane: Pane, text: string): void {
     this.#paneKnown.set(pane, text);
-    this.#paneTick.set(pane, ++this.#tick);
+    this.#paneTick.set(pane, this.#tick);
     this.#pushHistory(pane, text);
   }
 
@@ -213,6 +238,7 @@ export class PagesEngine {
         ?? (this.#adapter.isCarrierActive?.(clean) ? { is: "carrier" } : { is: "other" });
       const managed = this.#adapter.panesOf(clean);
       if (!managed.length && !this.#hasClosing(clean)) {
+        this.#diskBase.delete(clean);
         this.#rest.schedule(clean, plain(effectiveDisk), origin, true);
         return;
       }
@@ -359,12 +385,18 @@ export class PagesEngine {
         }
         if (livePanes.some(p => p.isComposing())) continue;
 
+        const preReconcileText = livePanes[0]?.text() ?? this.#rest.known(clean) ?? null;
         const rec = this.#reconcile(clean, effectiveDisk, livePanes);
         if (!rec.ok) return null;
+        if (rec.diskMerged && preReconcileText !== null && rec.paneText !== preReconcileText) {
+          this.#rest.flush(clean);
+          const externalOrigin: Origin = this.#adapter.isCarrierActive?.(clean) ? { is: "carrier" } : { is: "other" };
+          this.#rest.emitImmediate(clean, preReconcileText, rec.paneText, externalOrigin, rec.paneText === plain(effectiveDisk));
+        } else if (origin.is !== "typed") {
+          this.#rest.flush(clean);
+        }
         if (signal.aborted || this.#adapter.signal.aborted) return null;
         if (livePanes.some(p => p.isComposing())) continue;
-
-        if (origin.is !== "typed") this.#rest.flush(clean);
 
         const beforeText = rec.paneText;
         this.#rest.seedKnown(clean, beforeText);
@@ -377,16 +409,23 @@ export class PagesEngine {
           this.#inTurn.delete(clean);
         }
 
+        const workMutated = livePanes.some(item => item.text() !== beforeText);
         if (step.write === null) {
           return signal.aborted || this.#adapter.signal.aborted ? null : step.then(true);
         }
-        if (signal.aborted || this.#adapter.signal.aborted) return null;
+        if (signal.aborted || this.#adapter.signal.aborted) {
+          if (!workMutated) this.#syncPanesTo(clean, livePanes, beforeText, "orbit.abort");
+          return null;
+        }
 
         const targetPlain = plain(step.write);
         if (!this.#syncPanesTo(clean, livePanes, targetPlain, origin.is === "orbit" ? "orbit.write" : "orbit.sync")) {
           return null;
         }
-        if (signal.aborted || this.#adapter.signal.aborted) return null;
+        if (signal.aborted || this.#adapter.signal.aborted) {
+          if (!workMutated) this.#syncPanesTo(clean, livePanes, beforeText, "orbit.abort");
+          return null;
+        }
 
         let aborted = false;
         let diskChanged = false;
@@ -409,8 +448,18 @@ export class PagesEngine {
           return { write: wanted };
         });
         this.#torn.delete(clean);
-        if (!proc.found || aborted) return null;
+        if (aborted) {
+          if (!workMutated) this.#syncPanesTo(clean, livePanes, beforeText, "orbit.abort");
+          return null;
+        }
+        if (!proc.found) return null;
         if (diskChanged) {
+          for (const item of livePanes) {
+            this.#paneKnown.set(item.pane, targetPlain);
+            this.#paneTick.set(item.pane, ++this.#tick);
+            this.#resetHistory(item.pane, targetPlain);
+            item.markDirty?.();
+          }
           if (targetPlain !== beforeText) {
             this.#rest.emitImmediate(clean, beforeText, targetPlain, origin, false);
           }
@@ -421,6 +470,7 @@ export class PagesEngine {
           this.#closing.delete(clean);
           for (const item of livePanes) {
             this.#paneKnown.set(item.pane, targetPlain);
+            this.#paneTick.set(item.pane, ++this.#tick);
             this.#resetHistory(item.pane, targetPlain);
             item.markSaved?.(wanted, targetPlain);
           }
@@ -484,7 +534,10 @@ export class PagesEngine {
       item.markSaved?.(finalRaw, finalPlain);
     }
     if (beforeText !== null && finalPlain !== beforeText) {
-      this.#rest.schedule(clean, finalPlain, origin, true, beforeText);
+      const effectiveOrigin: Origin = this.#adapter.isCarrierActive?.(clean) ? { is: "carrier" } : origin;
+      this.#rest.schedule(clean, finalPlain, effectiveOrigin, true, beforeText);
+    } else {
+      this.#rest.markSaved(clean, finalPlain);
     }
     if (!this.#adapter.panesOf(clean).length) this.#diskBase.delete(clean);
     return true;
@@ -494,7 +547,7 @@ export class PagesEngine {
     clean: string,
     diskRaw: string,
     managed: readonly ManagedPane[],
-  ): { readonly ok: true; readonly paneText: string; readonly nowRaw: string } | { readonly ok: false } {
+  ): { readonly ok: true; readonly paneText: string; readonly nowRaw: string; readonly diskMerged: boolean } | { readonly ok: false } {
     const baseRaw = this.#diskBase.get(clean) ?? diskRaw;
     if (!this.#diskBase.has(clean)) this.#diskBase.set(clean, baseRaw);
     const basePlain = plain(baseRaw);
@@ -506,13 +559,13 @@ export class PagesEngine {
 
     if (diskRaw === baseRaw) {
       if (!this.#syncPanesTo(clean, managed, paneText, "orbit.sync")) return { ok: false };
-      return { ok: true, paneText, nowRaw: patchRaw(diskRaw, paneText) };
+      return { ok: true, paneText, nowRaw: patchRaw(diskRaw, paneText), diskMerged: false };
     }
 
     if (diskPlain === basePlain) {
       if (!this.#syncPanesTo(clean, managed, paneText, "orbit.sync")) return { ok: false };
       this.#diskBase.set(clean, diskRaw);
-      return { ok: true, paneText, nowRaw: patchRaw(diskRaw, paneText) };
+      return { ok: true, paneText, nowRaw: patchRaw(diskRaw, paneText), diskMerged: false };
     }
 
     if (paneText === basePlain) {
@@ -522,7 +575,7 @@ export class PagesEngine {
         this.#paneKnown.set(item.pane, diskPlain);
         item.markSaved?.(diskRaw, diskPlain);
       }
-      return { ok: true, paneText: diskPlain, nowRaw: diskRaw };
+      return { ok: true, paneText: diskPlain, nowRaw: diskRaw, diskMerged: true };
     }
 
     if (paneText === diskPlain) {
@@ -532,7 +585,7 @@ export class PagesEngine {
         this.#paneKnown.set(item.pane, diskPlain);
         item.markSaved?.(diskRaw, diskPlain);
       }
-      return { ok: true, paneText: diskPlain, nowRaw: diskRaw };
+      return { ok: true, paneText: diskPlain, nowRaw: diskRaw, diskMerged: true };
     }
 
     const joined = this.#join(clean, basePlain, paneText, diskPlain);
@@ -544,7 +597,7 @@ export class PagesEngine {
       this.#paneKnown.set(item.pane, paneText);
       this.#resetHistory(item.pane, paneText);
     }
-    return { ok: true, paneText, nowRaw: patchRaw(diskRaw, paneText) };
+    return { ok: true, paneText, nowRaw: patchRaw(diskRaw, paneText), diskMerged: true };
   }
 
   #unifyPaneTexts(
@@ -615,13 +668,31 @@ export class PagesEngine {
     userEvent: string,
   ): boolean {
     if (!managed.length) return true;
+    for (const item of managed) {
+      if (item.text() !== targetPlain && item.isComposing()) return false;
+    }
+    const applied: { readonly item: ManagedPane; readonly prev: string }[] = [];
     this.#inTurn.add(clean);
     try {
       for (const item of managed) {
-        if (item.text() === targetPlain) continue;
-        if (item.isComposing()) return false;
+        const prev = item.text();
+        if (prev === targetPlain) {
+          this.#paneKnown.set(item.pane, targetPlain);
+          this.#resetHistory(item.pane, targetPlain);
+          continue;
+        }
         const ok = item.apply(targetPlain, { addToHistory: false, userEvent });
-        if (!ok || item.text() !== targetPlain) return false;
+        if (!ok || item.text() !== targetPlain) {
+          for (const done of applied.reverse()) {
+            if (!done.item.isComposing()) {
+              done.item.apply(done.prev, { addToHistory: false, userEvent: "orbit.rollback" });
+              this.#paneKnown.set(done.item.pane, done.prev);
+              this.#resetHistory(done.item.pane, done.prev);
+            }
+          }
+          return false;
+        }
+        applied.push({ item, prev });
         this.#paneKnown.set(item.pane, targetPlain);
         this.#resetHistory(item.pane, targetPlain);
       }
@@ -673,7 +744,7 @@ export class PagesEngine {
     }
     if (list.at(-1) === text) return;
     list.push(text);
-    if (list.length > 24) list.shift();
+    if (list.length > 256) list.shift();
   }
 
   #hasClosing(clean: string): boolean {

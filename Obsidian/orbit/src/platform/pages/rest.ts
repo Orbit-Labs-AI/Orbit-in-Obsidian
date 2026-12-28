@@ -85,6 +85,13 @@ export class PageRestEmitter {
     }
   }
 
+  markSaved(path: string, text: string): void {
+    const clean = normalizeVaultPath(path);
+    if (!clean) return;
+    const pending = this.#pending.get(clean);
+    if (pending && pending.after === text) pending.saved = true;
+  }
+
   schedule(path: string, after: string, origin: Origin, saved: boolean, beforeHint?: string | null): void {
     if (this.#signal.aborted) return;
     const clean = normalizeVaultPath(path);
@@ -92,7 +99,10 @@ export class PageRestEmitter {
 
     const existing = this.#pending.get(clean);
     if (existing) {
-      if (existing.origin.is === "orbit" && !sameOrigin(existing.origin, origin)) {
+      const splitOrigins = (existing.origin.is === "orbit" && !sameOrigin(existing.origin, origin))
+        || (existing.origin.is === "typed" && origin.is === "carrier")
+        || (existing.origin.is === "carrier" && origin.is === "typed");
+      if (splitOrigins) {
         this.flush(clean);
       } else {
         existing.after = after;
@@ -120,7 +130,7 @@ export class PageRestEmitter {
     if (!clean) return;
     const existing = this.#pending.get(clean);
     if (existing) {
-      if (existing.before !== null && existing.after !== existing.before && !sameOrigin(existing.origin, origin)) {
+      if ((existing.before === null || existing.after !== existing.before) && !sameOrigin(existing.origin, origin)) {
         this.flush(clean);
       } else {
         existing.waitStop?.abort();

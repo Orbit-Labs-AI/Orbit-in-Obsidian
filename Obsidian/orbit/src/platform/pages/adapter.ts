@@ -161,6 +161,9 @@ export function createObsidianPages(options: {
 }): ObsidianPagesController {
   const { app, clock, emit, signal, origins, onTypedEdit, markdownViewClass, editorInfoField } = options;
   const lastFocus = new WeakMap<object, number>();
+  const pendingInputs = new WeakMap<EditorView, PendingTrustedInput>();
+  const taintedSinceSave = new WeakSet<TFile>();
+  const loadingViews = new WeakSet<InternalMarkdownView>();
   let focusTick = 0;
   let active = true;
 
@@ -220,6 +223,9 @@ export function createObsidianPages(options: {
       } else {
         view.dirty = true;
       }
+    },
+    markDirty: () => {
+      view.dirty = true;
     },
     waitComposeEnd: waitSignal => {
       const dom = cm.contentDOM;
@@ -289,17 +295,18 @@ export function createObsidianPages(options: {
     panesOf: cleanPath => collectMarkdownViews(cleanPath).map(({ view, cm }) => toManagedPane(view, cm)),
   });
 
-  for (const leaf of app.workspace?.getLeavesOfType?.("markdown") ?? []) {
+  const initialSeen = new Set<InternalMarkdownView>();
+  const registerInitialLeaf = (leaf: WorkspaceLeaf | null | undefined) => {
     const view = leaf?.view;
-    if (!isPageMarkdownView(view, markdownViewClass) || !isVaultFile(view.file)) continue;
+    if (!isPageMarkdownView(view, markdownViewClass) || initialSeen.has(view) || !isVaultFile(view.file)) return;
     const cm = view.editor?.cm;
-    if (!isPageEditorOf(view, cm)) continue;
+    if (!isPageEditorOf(view, cm)) return;
+    initialSeen.add(view);
     const base = typeof view.lastSavedData === "string" ? view.lastSavedData : cm.state.doc.toString();
     engine.onPaneOpened(view.file.path, toManagedPane(view, cm), base);
-  }
-
-  const pendingInputs = new WeakMap<EditorView, PendingTrustedInput>();
-  const taintedSinceSave = new WeakSet<TFile>();
+  };
+  for (const leaf of app.workspace?.getLeavesOfType?.("markdown") ?? []) registerInitialLeaf(leaf);
+  app.workspace?.iterateAllLeaves?.(leaf => registerInitialLeaf(leaf));
 
   const classifyTrusted = (
     view: EditorView,
@@ -324,14 +331,15 @@ export function createObsidianPages(options: {
     }
     if (pending.kind === "compose") {
       return docChanging.every(tr => tr.isUserEvent("input.type") || tr.isUserEvent("input.compose"))
-        && (!pending.data || inserted === pending.data);
+        && (pending.data ? pending.data.includes(inserted) : deleted > 0 && inserted === "");
     }
     if (pending.kind === "newline") {
       return docChanging.every(tr => tr.isUserEvent("input.type") || tr.isUserEvent("input"))
         && inserted.includes("\n");
     }
     if (pending.kind === "delete") {
-      return docChanging.every(tr => tr.isUserEvent("delete")) && deleted > 0 && inserted === "";
+      return docChanging.every(tr => (tr.isUserEvent("delete") || tr.isUserEvent("input.type")) && !tr.isUserEvent("delete.cut"))
+        && deleted > 0 && inserted === "";
     }
     return false;
   };
@@ -342,6 +350,12 @@ export function createObsidianPages(options: {
         if (!active) return;
         const info = (editorInfoField ? view.state.field(editorInfoField, false) : undefined);
         if (isPageMarkdownView(info, markdownViewClass) && isPageEditorOf(info, view)) markFocused(info);
+      },
+      paste(_event, view) {
+        pendingInputs.delete(view);
+      },
+      drop(_event, view) {
+        pendingInputs.delete(view);
       },
       beforeinput(event, view) {
         if (!active) return;
@@ -358,7 +372,7 @@ export function createObsidianPages(options: {
           pendingInputs.set(view, { kind: "compose", data: event.data ?? "", timeStamp: event.timeStamp, win, event });
         } else if (inputType === "insertLineBreak" || inputType === "insertParagraph") {
           pendingInputs.set(view, { kind: "newline", data: "\n", timeStamp: event.timeStamp, win, event });
-        } else if (inputType.startsWith("delete") && !inputType.includes("Drag")) {
+        } else if (/^delete(?:Content|Word|SoftLine|HardLine)/.test(inputType)) {
           pendingInputs.set(view, { kind: "delete", data: "", timeStamp: event.timeStamp, win, event });
         }
       },
@@ -392,9 +406,14 @@ export function createObsidianPages(options: {
       pendingInputs.delete(view);
       const info = (editorInfoField ? state.field(editorInfoField, false) : undefined);
       if (!isPageMarkdownView(info, markdownViewClass) || !isVaultFile(info.file) || !isPageEditorOf(info, view)) return;
-      markFocused(info);
+      if (loadingViews.has(info)) return;
       const path = info.file.path;
       if (engine.isInTurn(path)) return;
+      const docText = state.doc.toString();
+      if (!pending && !update.startState.doc.length && typeof info.data === "string" && docText === plain(info.data)) {
+        engine.onPaneMirrored(view, docText);
+        return;
+      }
       let inserted = "";
       let deleted = 0;
       update.changes.iterChanges((fromA, toA, _fromB, _toB, text) => {
@@ -402,9 +421,14 @@ export function createObsidianPages(options: {
         inserted += text.toString();
       });
       const isTyped = classifyTrusted(view, pending, update.transactions, inserted, deleted);
+      if (!isTyped && !view.hasFocus && engine.isMirroredText(path, view, docText)) {
+        engine.onPaneMirrored(view, docText);
+        return;
+      }
+      if (view.hasFocus || isTyped) markFocused(info);
       if (!isTyped) taintedSinceSave.add(info.file);
       onTypedEdit?.(info.file, isTyped && !taintedSinceSave.has(info.file) ? state.doc : null);
-      engine.onPaneEdited(path, view, state.doc.toString(), isTyped);
+      engine.onPaneEdited(path, view, docText, isTyped);
     }),
   ];
 
@@ -452,23 +476,32 @@ export function createObsidianPages(options: {
     const proxyVault = Object.create(app.vault, { modify: { value: modify } });
     const proxyApp = Object.create(app, { vault: { value: proxyVault } });
     const proxyView = Object.create(view, { app: { value: proxyApp } });
-    const result = await native.call(proxyView, file, data, before);
-    if (view.file === file) {
-      if (saved) {
-        const latest = engine.diskBase(file.path);
-        if (latest !== undefined) {
-          view.lastSavedData = bare(latest);
-          const current = view.getMode?.() === "preview" && typeof view.getViewData === "function"
-            ? plain(view.getViewData())
-            : (view.editor?.cm?.state.doc.toString() ?? plain(data ?? ""));
-          view.dirty = current !== plain(latest);
+    try {
+      const result = await native.call(proxyView, file, data, before);
+      if (view.file === file) {
+        if (saved) {
+          const latest = engine.diskBase(file.path);
+          if (latest !== undefined) {
+            view.lastSavedData = bare(latest);
+            const current = view.getMode?.() === "preview" && typeof view.getViewData === "function"
+              ? plain(view.getViewData())
+              : (view.editor?.cm?.state.doc.toString() ?? plain(data ?? ""));
+            view.dirty = current !== plain(latest);
+            if (!view.dirty) taintedSinceSave.delete(file);
+          }
+        } else {
+          if (typeof before === "string") view.lastSavedData = before;
+          view.dirty = true;
         }
-      } else {
+      }
+      return result;
+    } catch (error) {
+      if (view.file === file) {
         if (typeof before === "string") view.lastSavedData = before;
         view.dirty = true;
       }
+      throw error;
     }
-    return result;
   });
 
   wrapMethod("loadFileInternal", async (view, native, args) => {
@@ -482,38 +515,59 @@ export function createObsidianPages(options: {
       }
       return await native.apply(view, args);
     }
-    if (view.file && view.file !== file && isMarkdownPath(view.file.path)) {
+    const previousFile = view.file && view.file !== file && isMarkdownPath(view.file.path) ? view.file : null;
+    if (previousFile) {
       const currentText = typeof view.getViewData === "function" ? plain(view.getViewData()) : null;
       const lastSaved = typeof view.lastSavedData === "string" ? view.lastSavedData : undefined;
-      if (currentText !== null && lastSaved !== undefined && currentText !== plain(lastSaved)) {
-        await engine.onPaneClosing(view.file.path, currentText, lastSaved);
+      const knownBase = engine.diskBase(previousFile.path);
+      const needsFlush = currentText !== null && (
+        (lastSaved !== undefined && currentText !== plain(lastSaved))
+        || (knownBase !== undefined && currentText !== plain(knownBase))
+      );
+      if (needsFlush) {
+        await engine.onPaneClosing(previousFile.path, currentText, lastSaved);
       }
     }
-    const result = await native.apply(view, args);
-    const cm = view.editor?.cm;
-    if (view.file === file && isPageEditorOf(view, cm)) {
-      const base = typeof view.lastSavedData === "string" ? view.lastSavedData : cm.state.doc.toString();
-      engine.onPaneOpened(file.path, toManagedPane(view, cm), base);
+    loadingViews.add(view);
+    try {
+      const result = await native.apply(view, args);
+      const cm = view.editor?.cm;
+      if (view.file === file && isPageEditorOf(view, cm)) {
+        const base = typeof view.lastSavedData === "string" ? view.lastSavedData : cm.state.doc.toString();
+        engine.onPaneOpened(file.path, toManagedPane(view, cm), base);
+      }
+      return result;
+    } finally {
+      loadingViews.delete(view);
+      if (previousFile) engine.onPaneClosed(previousFile.path, view);
     }
-    return result;
   });
 
   wrapMethod("onClose", async (view, native, args) => {
     const file = view.file;
-    if (isVaultFile(file) && isMarkdownPath(file.path)) {
+    const closingPath = isVaultFile(file) && isMarkdownPath(file.path) ? file.path : null;
+    if (closingPath) {
       const currentText = typeof view.getViewData === "function" ? plain(view.getViewData()) : null;
       const lastSaved = typeof view.lastSavedData === "string" ? view.lastSavedData : undefined;
-      if (currentText !== null && lastSaved !== undefined && currentText !== plain(lastSaved)) {
-        await engine.onPaneClosing(file.path, currentText, lastSaved);
+      const knownBase = engine.diskBase(closingPath);
+      const needsFlush = currentText !== null && (
+        (lastSaved !== undefined && currentText !== plain(lastSaved))
+        || (knownBase !== undefined && currentText !== plain(knownBase))
+      );
+      if (needsFlush) {
+        await engine.onPaneClosing(closingPath, currentText, lastSaved);
       }
     }
-    return await native.apply(view, args);
+    try {
+      return await native.apply(view, args);
+    } finally {
+      if (closingPath) engine.onPaneClosed(closingPath, view);
+    }
   });
 
   const refs: EventRef[] = [
     app.vault.on("modify", file => {
       if (!active || !isVaultFile(file) || !isMarkdownPath(file.path)) return;
-      taintedSinceSave.delete(file);
       void engine.onExternalDiskChange(file.path).catch(() => {});
     }),
     app.vault.on("delete", file => {

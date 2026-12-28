@@ -361,7 +361,11 @@ export class MemoryPages {
     const remaining = list.filter(p => p !== pane);
     if (remaining.length) this.#open.set(clean, remaining);
     else this.#open.delete(clean);
-    return await this.engine.onPaneClosing(clean, text, this.files.get(clean));
+    try {
+      return await this.engine.onPaneClosing(clean, text, this.files.get(clean));
+    } finally {
+      this.engine.onPaneClosed(clean);
+    }
   }
 
   async save(path: string, origin: Origin = { is: "other" }): Promise<boolean> {
