@@ -194,7 +194,7 @@ export const openNew = operation({
   feature: "comment.write",
   does: "read",
   agent: "may",
-  name: { zh: "评论所选内容", en: "Comment on the selection" },
+  name: { zh: "评论选中的文字或整篇笔记", en: "Comment on the selection or the note" },
   what: { zh: "打开撰写框：选中了文字就评论它，否则评论整篇笔记；此时还没有写入任何内容。", en: "Opens the box: on what is selected, else on the whole note. Nothing is written yet." },
   input: shape({
     on: maybe(text<Key>(400, { zh: "整篇笔记或条目；不写则用当前的选择", en: "A whole note or an item; without it, what is selected now" })),
@@ -242,6 +242,7 @@ export const commentModule = contract({
   gives: [
     command(openNew, {
       icon: "message-square-plus",
+      hotkey: "Mod+Shift+M",
       replaces: [
         "team/orbit-comments/command/comment-document",
         "team/orbit-comments/command/comment-selection",
