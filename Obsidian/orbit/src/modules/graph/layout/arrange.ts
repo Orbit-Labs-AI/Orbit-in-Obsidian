@@ -13,12 +13,36 @@ function move(items: Item[], u: number, v: number) {
   }
 }
 
+function shelfWidth(groups: Band[], aspect: number) {
+  if (groups.length < 2) return groups[0]?.length ?? 0;
+  let min = 0, max = 0;
+  for (const t of groups) {
+    min = Math.max(min, Math.ceil(t.length));
+    max += Math.ceil(t.length) + gap;
+  }
+  for (let i = 0; i < 20 && min < max; i++) {
+    const limit = Math.floor((min + max) / 2);
+    let length = 0, row = 0, breadth = 0;
+    for (const t of groups) {
+      if (length + t.length > limit) {
+        breadth += row + gap;
+        length = row = 0;
+      }
+      row = Math.max(row, t.breadth);
+      length += t.length + gap;
+    }
+    if ((breadth + row) * aspect > limit) min = limit + 1;
+    else max = limit;
+  }
+  return max;
+}
+
 function pack(groups: Band[], aspect: number, space?: Space) {
   const down = space?.direction === "down";
   const previous = new Map(space?.anchors?.map(({ id, x, y }) => [id, down ? { u: y, v: x } : { u: x, v: y }]));
   const anchors: Anchor[] = [];
   const tiles = groups.map(group => {
-    const id = group.items[0].task.id;
+    const id = group.items[0]!.task.id;
     const count = group.items.reduce((n, t) => n + t.count, 0);
     return { ...group, id, count, pin: previous.get(id) };
   });
@@ -26,12 +50,7 @@ function pack(groups: Band[], aspect: number, space?: Space) {
     if (a.pin && b.pin) return a.pin.v - b.pin.v || a.pin.u - b.pin.u;
     return Number(!!b.pin) - Number(!!a.pin) || b.count - a.count;
   });
-  let area = 0, widest = 0;
-  for (const t of tiles) {
-    area += (t.length + gap) * (t.breadth + gap);
-    widest = Math.max(widest, t.length);
-  }
-  const target = Math.max(widest, Math.sqrt(area * aspect) - gap);
+  const target = shelfWidth(tiles, aspect);
   let u = 0, v = 0, length = 0, breadth = 0, row = -1;
   for (const t of tiles) {
     if (t.pin) {
@@ -41,7 +60,7 @@ function pack(groups: Band[], aspect: number, space?: Space) {
         v = Math.max(row, breadth ? breadth + gap : 0);
       }
       u = Math.max(u, t.pin.u);
-    } else if (u && u + t.length / 2 > target) {
+    } else if (u && u + t.length > target) {
       u = 0;
       v = breadth + gap;
     }
@@ -65,7 +84,7 @@ function layers(items: Item[]) {
     if (!layer) byStep.set(item.first, layer = []);
     layer.push(item);
   }
-  const columns = [...byStep.values()].sort((a, b) => a[0].first - b[0].first);
+  const columns = [...byStep.values()].sort((a, b) => a[0]!.first - b[0]!.first);
   const position = (t: Item, i: number, group: Item[]) => { t.v = i - (group.length - 1) / 2; };
   for (const column of columns) column.forEach(position);
   if (columns.length > 1) for (let sweep = 0; sweep < 4; sweep++) {
@@ -120,7 +139,7 @@ function flow(roots: Item[], down: boolean, flows: Flow[]): Band {
     if (t.wires.length) {
       const returns = t.wires.some(w => w.back);
       if (returns) margin = padding;
-      const peers = t.parent === roots[0].parent || (down && returns) ? roots : t.parent!.open;
+      const peers = t.parent === roots[0]!.parent || (down && returns) ? roots : t.parent!.open;
       flows.push({ roots: peers, wires: t.wires });
     }
     for (const c of t.open) {
@@ -143,7 +162,7 @@ function flow(roots: Item[], down: boolean, flows: Flow[]): Band {
     if (t.open.length) t.length = end - t.u - t.trail;
     else t.trail = end - t.u - t.length;
   }
-  for (let i = all.length - 1; i >= roots.length; i--) all[i].u -= all[i].parent!.u;
+  for (let i = all.length - 1; i >= roots.length; i--) all[i]!.u -= all[i]!.parent!.u;
   const gutter = margin || (offsets.size > 2 ? padding : 0);
   move(roots, 0, gutter);
   return { items: roots, length: length - passage + margin, breadth: breadth + 2 * gutter };
@@ -179,7 +198,7 @@ export function arrange(visible: Item[], roots: Item[], space: Space) {
   const aspect = down ? space.height / space.width : space.width / space.height;
   const flows: Flow[] = [];
   for (let i = visible.length - 1; i >= 0; i--) {
-    const t = visible[i];
+    const t = visible[i]!;
     if (t.parent) t.parent.count += t.count;
     t.first = t.last = t.start.step;
     t.length = down ? t.task.height : t.task.width;
@@ -187,7 +206,7 @@ export function arrange(visible: Item[], roots: Item[], space: Space) {
     if (!t.children.length) continue;
     const { joined, groups } = components(t.children, down, flows);
     t.open = joined;
-    const inside = pack(groups, aspect);
+    const inside = pack(groups, Math.sqrt(aspect));
     const start = padding + (down ? t.titleHeight : 0);
     const top = padding + (down ? 0 : t.titleHeight);
     let breadth = 0;

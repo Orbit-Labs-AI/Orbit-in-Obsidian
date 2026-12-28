@@ -54,14 +54,14 @@ function check(tasks: LayoutTask[], down: boolean, seed: number) {
     const label = context + " " + line.source + " to " + line.target;
     const points = line.points;
     assert.ok(points.length >= 2, label);
-    assert.equal(points[0][axis], a[axis] + (down ? a.height : a.width), label);
+    assert.equal(points[0]![axis], a[axis] + (down ? a.height : a.width), label);
     assert.equal(points.at(-1)![axis], b[axis], label);
     assert.ok(line.back || a.step < b.step, label);
     for (let i = 0; i < points.length; i++) {
-      const p = points[i];
+      const p = points[i]!;
       assert.ok(contains(bounds, { ...p, width: 0, height: 0 }), label + " outside");
       if (!i) continue;
-      const before = points[i - 1];
+      const before = points[i - 1]!;
       assert.ok(line.back || before[axis] <= p[axis], label + " returned");
       for (const box of obstacles)
         if (hits(before, p, box)) assert.fail(label + " went through " + box.id);
@@ -93,7 +93,7 @@ test("a directed acyclic graph never needs a return; each step is one more than 
     const tasks = randomGraph(seed, 64, false).map(({ id, width, height, prerequisites }) =>
       ({ id, width, height, prerequisites: [...new Set(prerequisites)].filter(b => b !== id) }));
     const steps: number[] = [];
-    for (const t of tasks) steps.push(Math.max(0, ...t.prerequisites.map(id => steps[Number(id)] + 1)));
+    for (const t of tasks) steps.push(Math.max(0, ...t.prerequisites.map(id => steps[Number(id)]! + 1)));
     const graph = layoutGraph(tasks, { width: 960, height: 720, direction: "right" });
     assert.equal(graph.lines.length, tasks.reduce((n, t) => n + t.prerequisites.length, 0));
     assert.ok(graph.lines.every(l => !l.back));
@@ -107,6 +107,6 @@ test("long chains and deep frames do not depend on the call stack", () => {
   const chain = layoutGraph(tasks.map((t, i) => ({ ...t, prerequisites: i ? [String(i - 1)] : [] })), space);
   assert.equal(chain.cards.find(c => c.id === "1999")?.step, 1999);
   const nested = layoutGraph(tasks.map((t, i) => ({ ...t, parent: i ? String(i - 1) : "" })), space);
-  assert.equal(nested.cards[0].level, 1999);
-  assert.ok(contains(nested.frames[0], nested.cards[0]));
+  assert.equal(nested.cards[0]!.level, 1999);
+  assert.ok(contains(nested.frames[0]!, nested.cards[0]!));
 });

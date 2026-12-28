@@ -62,7 +62,7 @@ function rank(gate: Gate) {
   const stack = [gate];
   gate.active = true;
   while (stack.length) {
-    const top = stack[stack.length - 1];
+    const top = stack[stack.length - 1]!;
     const edge = top.inputs[top.cursor];
     if (!edge) {
       top.active = false;
@@ -70,13 +70,13 @@ function rank(gate: Gate) {
     } else if (edge.wire?.back) {
       top.cursor++;
     } else if (edge.before.active) {
-      let cut = top;
-      while (!cut.inputs[cut.cursor].wire) {
-        cut.active = false;
-        stack.pop();
-        cut = stack[stack.length - 1];
+      let wire = edge.wire;
+      while (!wire) {
+        stack.pop()!.active = false;
+        const gate = stack[stack.length - 1]!;
+        wire = gate.inputs[gate.cursor]!.wire;
       }
-      cut.inputs[cut.cursor].wire!.back = true;
+      wire.back = true;
     } else if (edge.before.cursor < edge.before.inputs.length) {
       edge.before.active = true;
       stack.push(edge.before);
@@ -112,28 +112,29 @@ export function prepare(records: readonly LayoutTask[]) {
   for (const id of duplicates) issues.push({ kind: "duplicate", id });
   if (duplicates.size) for (const t of records) {
     if (!duplicates.has(t.id)) continue;
-    const copy = tasks[index.get(t.id)!];
+    const copy = tasks[index.get(t.id)!]!;
     copy.width = Math.max(copy.width, t.width);
     copy.height = Math.max(copy.height, t.height);
   }
-  for (const [i, id] of missing) issues.push({ kind: "missing-parent", id: tasks[i].id, missing: id });
-  for (const i of detached) issues.push({ kind: "parent-circle", id: tasks[i].id });
+  for (const [i, id] of missing) issues.push({ kind: "missing-parent", id: tasks[i]!.id, missing: id });
+  for (const i of detached) issues.push({ kind: "parent-circle", id: tasks[i]!.id });
 
   const children = tasks.map(() => [] as number[]), order: number[] = [];
-  parents.forEach((p, i) => (p < 0 ? order : children[p]).push(i));
+  parents.forEach((p, i) => (p < 0 ? order : children[p]!).push(i));
   const visible: Item[] = [], roots: Item[] = [], projection: Item[] = [];
   for (const i of order) {
-    const parent = projection[parents[i]];
-    for (const child of children[i]) order.push(child);
+    const parent = projection[parents[i]!];
+    const parts = children[i]!;
+    for (const child of parts) order.push(child);
     if (parent?.task.folded) {
       projection[i] = parent;
       parent.count++;
       continue;
     }
-    const item = new Item(tasks[i]);
+    const item = new Item(tasks[i]!);
     projection[i] = item;
     visible.push(item);
-    if (children[i].length && !item.task.folded) item.finish = new Gate();
+    if (parts.length && !item.task.folded) item.finish = new Gate();
     if (parent) {
       item.parent = parent;
       item.level = parent.level + 1;
@@ -150,7 +151,7 @@ export function prepare(records: readonly LayoutTask[]) {
         issues.push({ kind: "missing-prerequisite", id, missing: from });
         continue;
       }
-      const a = projection[j], b = projection[i];
+      const a = projection[j]!, b = projection[i]!;
       if (a === b && (id !== from || id !== a.task.id)) continue;
       connect({ a, b, from, to: id, back: false });
     }
