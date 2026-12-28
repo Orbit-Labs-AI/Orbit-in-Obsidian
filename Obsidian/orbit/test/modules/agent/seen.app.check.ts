@@ -188,7 +188,7 @@ const parts: Readonly<Record<string, readonly [string, () => Promise<void>][]>> 
     await said("Undo the answer");
     await edit("All of them pay.", "All but three of them pay.");
     await hand.press("undo", "Undo the answer");
-    await said("The block was changed after it was read.");
+    await said("The answer was changed after it was written, so it stays as it is");
     assert.ok((await note()).includes("All but three of them pay."));
     await hand.picture("9-task-undo-refused");
   }],
