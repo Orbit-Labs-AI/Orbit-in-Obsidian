@@ -129,7 +129,8 @@ export function hear(list: List, me: Me, { card }: Proven): Row | null {
   if (card.key === me.key) {
     const base = row ?? { ...blank(me.key, null), self: true };
     const said = join(base.said, card.gone);
-    const conflict = base.conflict || (base.card !== null ? card.n > base.card.n : card.n >= 1);
+    const unexpectedGone = card.gone.some(key => key !== me.key && !isGone(list, me, key));
+    const conflict = base.conflict || unexpectedGone || (base.card !== null ? card.n > base.card.n : card.n >= 1);
     return said === base.said && conflict === base.conflict && row !== undefined ? null : { ...base, said, conflict };
   }
   if (!row?.card || row.gone || row.answer !== "yes" || row.card.device !== card.device || row.card.person !== card.person) return null;

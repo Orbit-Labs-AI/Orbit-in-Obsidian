@@ -101,7 +101,12 @@ const IdentityPage = component(
     const remotePlaces = state<readonly Place[]>([]);
     const error = state<unknown>(null);
     const calledDraft = state("");
+    let lastLoadedCalled: string | null = null;
     const oldMeLinked = state(false);
+    const localOpen = state(true);
+    const remoteOpen = state(true);
+    const devicesOpen = state(true);
+    const removedOpen = state(true);
 
     const refresh = async () => {
       try {
@@ -114,7 +119,10 @@ const IdentityPage = component(
         hereData.value = hRes.out;
         deviceRows.value = dRes.out;
         remotePlaces.value = aRes.out;
-        calledDraft.value = hRes.out.called;
+        if (lastLoadedCalled === null || calledDraft.peek() === lastLoadedCalled) {
+          calledDraft.value = hRes.out.called;
+        }
+        lastLoadedCalled = hRes.out.called;
         error.value = null;
       } catch (err) {
         if (!life.ended) error.value = err;
@@ -136,46 +144,50 @@ const IdentityPage = component(
     const press = (from: From) => screen.pressed(from.event);
 
     const openRenameDevice = (current: string) =>
-      confirm({
-        title: W.renameDeviceTitle,
-        says: W.renameDeviceSays,
-        tone: "main",
-        also: (() => {
+      Object.assign(
+        (from: From) => {
           const draft = state(current);
-          return h(PlainField, { label: W.nameField, value: draft, kind: "words" });
-        })(),
-        act: {
-          label: W.save,
-          onPress: async from => {
-            const input = from.at.closest('[role="alertdialog"]')?.querySelector<HTMLInputElement>("input");
-            const next = input?.value.trim() ?? current;
-            if (!next) return;
-            await stay.call(update, { device: next }, { press: press(from) });
-            toast(ground, { text: W.savedToast });
-          },
+          return confirm({
+            title: W.renameDeviceTitle,
+            says: W.renameDeviceSays,
+            tone: "main",
+            also: h(PlainField, { label: W.nameField, value: draft, kind: "words", first: true }),
+            act: {
+              label: W.save,
+              onPress: async actFrom => {
+                const next = draft.peek().trim();
+                if (!next) return;
+                await stay.call(update, { device: next }, { press: press(actFrom) });
+                toast(ground, { text: W.savedToast });
+              },
+            },
+          })(from);
         },
-      });
+        { opens: "dialog" as const },
+      );
 
     const openRenameAgent = (agent: LocalAgent) =>
-      confirm({
-        title: fill(W.renameAgentTitle, { name: agent.name }),
-        says: W.renameAgentSays,
-        tone: "main",
-        also: (() => {
+      Object.assign(
+        (from: From) => {
           const draft = state(agent.name);
-          return h(PlainField, { label: W.nameField, value: draft, kind: "words" });
-        })(),
-        act: {
-          label: W.save,
-          onPress: async from => {
-            const input = from.at.closest('[role="alertdialog"]')?.querySelector<HTMLInputElement>("input");
-            const next = input?.value.trim() ?? agent.name;
-            if (!next) return;
-            await stay.call(updateAgent, { agent: agent.id, name: next }, { press: press(from) });
-            toast(ground, { text: W.savedToast });
-          },
+          return confirm({
+            title: fill(W.renameAgentTitle, { name: agent.name }),
+            says: W.renameAgentSays,
+            tone: "main",
+            also: h(PlainField, { label: W.nameField, value: draft, kind: "words", first: true }),
+            act: {
+              label: W.save,
+              onPress: async actFrom => {
+                const next = draft.peek().trim();
+                if (!next) return;
+                await stay.call(updateAgent, { agent: agent.id, name: next }, { press: press(actFrom) });
+                toast(ground, { text: W.savedToast });
+              },
+            },
+          })(from);
         },
-      });
+        { opens: "dialog" as const },
+      );
 
     const openRemove = (row: DeviceRow) =>
       confirm({
@@ -191,32 +203,36 @@ const IdentityPage = component(
         },
       });
 
-    const openRenew = () => {
-      const choice = state<string>("me");
-      return confirm({
-        title: W.renewTitle,
-        says: W.renewSays,
-        tone: "danger",
-        also: h(Segmented, {
-          label: W.renewChoiceLabel,
-          value: choice,
-          options: [
-            { id: "me", label: W.renewMe },
-            { id: "other", label: W.renewOther },
-          ],
-        }),
-        act: {
-          label: W.renewConfirm,
-          onPress: async from => {
-            await stay.call(
-              renewDevice,
-              { before: choice.peek() === "other" ? "other" : "me" },
-              { press: press(from) },
-            );
-          },
+    const openRenew = () =>
+      Object.assign(
+        (from: From) => {
+          const choice = state<string>("me");
+          return confirm({
+            title: W.renewTitle,
+            says: W.renewSays,
+            tone: "danger",
+            also: h(Segmented, {
+              label: W.renewChoiceLabel,
+              value: choice,
+              options: [
+                { id: "me", label: W.renewMe },
+                { id: "other", label: W.renewOther },
+              ],
+            }),
+            act: {
+              label: W.renewConfirm,
+              onPress: async actFrom => {
+                await stay.call(
+                  renewDevice,
+                  { before: choice.peek() === "other" ? "other" : "me" },
+                  { press: press(actFrom) },
+                );
+              },
+            },
+          })(from);
         },
-      });
-    };
+        { opens: "dialog" as const },
+      );
 
     return () => {
       if (error.value) {
@@ -248,8 +264,12 @@ const IdentityPage = component(
       const nowMs = ground.clock.now();
       const silentRows = trustedRows.filter(row => row.lastSeen && nowMs - Date.parse(row.lastSeen) >= SILENT_MS);
 
+      const stoppers = info.stoppedBy.filter(Boolean);
       const lead: Words = info.stoppedBy.length > 0
-        ? fill(W.stoppedLead, { names: info.stoppedBy.join(", "), device: info.name })
+        ? [
+            `${stoppers.length > 0 ? stoppers.join("、") : "另一台设备"}说这台 ${info.name} 已不再是你的。`,
+            `${stoppers.length > 0 ? stoppers.join(", ") : "Another device"} says that this ${info.name} isn’t yours any more.`,
+          ]
         : info.restoredConflict
           ? W.conflictLead
           : !multi
@@ -306,7 +326,7 @@ const IdentityPage = component(
       children.push(
         h(
           Disclosure,
-          { title: fill(W.localAgentsHead, { device: info.name }), open: state(true) },
+          { title: fill(W.localAgentsHead, { device: info.name }), open: localOpen },
           info.agents.map(agent => {
             const paused = info.stoppedBy.length > 0 || info.restoredConflict;
             const beside: Words = !info.key
@@ -351,7 +371,7 @@ const IdentityPage = component(
         children.push(
           h(
             Disclosure,
-            { title: W.remoteAgentsHead, open: state(true) },
+            { title: W.remoteAgentsHead, open: remoteOpen },
             remotePlaces.value.length > 0
               ? remotePlaces.value.map(p =>
                   h(SettingItemRow, {
@@ -501,7 +521,7 @@ const IdentityPage = component(
         );
       }
 
-      children.push(h(Disclosure, { title: W.myDevices, open: state(true) }, deviceItems));
+      children.push(h(Disclosure, { title: W.myDevices, open: devicesOpen }, deviceItems));
 
       if (halfPaired && info.code) {
         children.push(
@@ -540,7 +560,7 @@ const IdentityPage = component(
           }
         }
         removedItems.push(h(SettingIntro, { text: W.elsewhereVaultNote }));
-        children.push(h(Disclosure, { title: W.removedDevices, open: state(true) }, removedItems));
+        children.push(h(Disclosure, { title: W.removedDevices, open: removedOpen }, removedItems));
       }
 
       const advancedChildren: Child[] = [
@@ -554,7 +574,9 @@ const IdentityPage = component(
             h(Button, {
               label: W.save,
               onPress: async from => {
-                await stay.call(update, { called: calledDraft.peek().trim() }, { press: press(from) });
+                const next = calledDraft.peek().trim();
+                lastLoadedCalled = next;
+                await stay.call(update, { called: next }, { press: press(from) });
                 toast(ground, { text: W.savedToast });
               },
             }),

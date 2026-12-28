@@ -496,7 +496,7 @@ export const identityModule = contract({
     updateKnown,
   },
   gives: [
-    command(openIdentity, { replaces: ["team/orbit-identity/command/open-identity"] }),
+    command(openIdentity, { replaces: ["team/orbit-identity/command/open-identity", "team/orbit-identity/command/publish-member-card"] }),
     overview,
     page,
     give(identityReads, { id: "identity.reads", feature: "identity.me", data: {} }),
@@ -506,5 +506,4 @@ export const identityModule = contract({
 
 export const retired = [
   { key: "team/orbit-identity/command/refresh-identity", why: "Nothing waits for Git's username any more." },
-  { key: "team/orbit-identity/command/publish-member-card", why: "The card of a device is published by itself." },
 ] as const;

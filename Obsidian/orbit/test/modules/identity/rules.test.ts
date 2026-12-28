@@ -29,7 +29,7 @@ const put = (list: List, row: Row | rules.No | null): List => {
   return row ? new Map(list).set(row.source, row) : list;
 };
 
-test("only a card that was checked can be heard, and malformed keys never throw", async () => {
+test("only a card that was checked can be heard, and malformed keys never throw", { tags: ["identity.trust", "identity.devices"] }, async () => {
   const [a, b] = await Promise.all([host(), host()]);
   const card = cardOf(a, "a");
   const good = await signed(a, card);
@@ -42,12 +42,12 @@ test("only a card that was checked can be heard, and malformed keys never throw"
   assert.equal(await rules.Proven.read({ ...good, key: "_".repeat(43), signature: "_".repeat(86) }), null);
 });
 
-test("a card of a newer Orbit still stops what it says is gone", async () => {
+test("a card of a newer Orbit still stops what it says is gone", { tags: ["identity.remove-device"] }, async () => {
   const [a, b] = await Promise.all([host(), host()]);
   assert.deepEqual((await proven(a, { ...cardOf(a, "a", { gone: [b.key!] }), mood: "new" })).card.gone, [b.key]);
 });
 
-test("cards in any order, repeated and outdated, leave the same list; none adds a key or gives an answer", async () => {
+test("cards in any order, repeated and outdated, leave the same list; none adds a key or gives an answer", { tags: ["identity.trust", "identity.remove-device"] }, async () => {
   const [self, a, b, c, stranger] = (await Promise.all([host(), host(), host(), host(), host()])) as [
     ThisDevice, ThisDevice, ThisDevice, ThisDevice, ThisDevice,
   ];
@@ -88,7 +88,7 @@ test("cards in any order, repeated and outdated, leave the same list; none adds 
   assert.match([...ends][0]!, /stopped,stopped,alive,waiting$/);
 });
 
-test("the word of another person's device or an unconfirmed row stops nothing of mine", async () => {
+test("the word of another person's device or an unconfirmed row stops nothing of mine", { tags: ["identity.trust", "identity.remove-device"] }, async () => {
   const [self, mine, bobs, eve] = (await Promise.all([host(), host(), host(), host()])) as [
     ThisDevice, ThisDevice, ThisDevice, ThisDevice,
   ];
@@ -105,7 +105,7 @@ test("the word of another person's device or an unconfirmed row stops nothing of
   assert.equal(rules.standing(list, me, bobs.key!), "alive");
 });
 
-test("the comparison code is sixty bits of the key, readable aloud, and null for unsigned keys", async () => {
+test("the comparison code is sixty bits of the key, readable aloud, and null for unsigned keys", { tags: ["identity.trust", "identity.devices"] }, async () => {
   const { key } = await host();
   assert.match(rules.codeOf(key!), /^[0-9A-HJKMNP-TV-Z]{4}( [0-9A-HJKMNP-TV-Z]{4}){2}$/);
   assert.notEqual(rules.codeOf(key!), rules.codeOf((await host()).key!));
@@ -113,7 +113,7 @@ test("the comparison code is sixty bits of the key, readable aloud, and null for
   assert.equal(rules.isUnsigned(key!), false);
 });
 
-test("only operations that need a press write answer, whose, gone or kept; the vault never holds the list", () => {
+test("only operations that need a press write answer, whose, gone or kept; the vault never holds the list", { tags: ["identity.trust", "identity.remove-device"] }, () => {
   assert.equal(known.place, "device");
   const all = Object.values(identityModule.operations);
   for (const field of ["answer", "whose", "gone", "kept"]) {
@@ -131,12 +131,12 @@ test("only operations that need a press write answer, whose, gone or kept; the v
   assert.deepEqual(Object.keys(devices.fields), ["line", "signature"]);
 });
 
-test("alone no word about others stands in a command, tool, field or refusal", () => {
+test("alone no word about others stands in a command, tool, field or refusal", { tags: ["identity.me", "identity.overview"] }, () => {
   const words = JSON.stringify(identityModule, (key, value) => (key === "replaces" || typeof value === "function" ? undefined : value));
   assert.deepEqual(words.match(/成员|同事|队友|团队|名册|指派|协作|\b(member|colleague|teammate|team|roster|assign)\w*/gi), null);
 });
 
-test("old by-lines keep every letter, never leak internal IDs, and no old label can be asked", () => {
+test("old by-lines keep every letter, never leak internal IDs, and no old label can be asked", { tags: ["identity.writer", "identity.explain"] }, () => {
   const { readOldAuthors: read, agentOfHarness: label, oldDisplayName } = rules;
   assert.deepEqual(read({ edition: "team", authors: ["agent", "Bob"], agent: { harness: "Pi+", model: "M" } }), [
     { person: "gh-bob", agent: { id: "old:Pi+", model: "M" } },

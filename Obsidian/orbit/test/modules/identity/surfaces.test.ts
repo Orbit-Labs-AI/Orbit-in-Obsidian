@@ -4,7 +4,7 @@ import { settingsParts, statusItems } from "../../../src/kernel/index.ts";
 import { trustDevice } from "../../../src/contracts/identity.ts";
 import { meet, Seat } from "./seats.ts";
 
-test("open status bar item and settings overview update live when a second device appears and is confirmed", async t => {
+test("open status bar item and settings overview update live when a second device appears and is confirmed", { tags: ["identity.status", "identity.overview", "identity.devices", "identity.trust"] }, async t => {
   const mac = await Seat.at("Mac", { language: "en" });
   const pad = await Seat.at("iPad", { form: "tablet", language: "en" });
   t.after(async () => {

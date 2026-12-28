@@ -71,7 +71,7 @@ async function smuggle(at: Seat, key: string, set: { line: string; signature: st
   await at.rest();
 }
 
-test("enrolment takes a yes on each side, shows first-request order, and notifies an open status bar when a second device appears", async t => {
+test("enrolment takes a yes on each side, shows first-request order, and notifies an open status bar when a second device appears", { tags: ["identity.trust", "identity.agents", "identity.status", "identity.devices"] }, async t => {
   const mac = await Seat.at("Mac");
   const pad = await Seat.at("iPad", "tablet");
   t.after(async () => {
@@ -125,7 +125,7 @@ test("enrolment takes a yes on each side, shows first-request order, and notifie
   assert.deepEqual([...mac.identity.mine()].sort(), [mac.person, pad.person].sort());
 });
 
-test("a yes needs a press in the window: not an agent, command line, automatic step or link", async t => {
+test("a yes needs a press in the window: not an agent, command line, automatic step or link", { tags: ["identity.trust"] }, async t => {
   const [mac, pad] = (await seats(t, "Mac", "iPad")) as [Seat, Seat];
   const input = { key: pad.host.key! };
   for (const [by, via] of [
@@ -140,7 +140,7 @@ test("a yes needs a press in the window: not an agent, command line, automatic s
   assert.equal(await mac.is(pad), "waiting");
 });
 
-test("verdict 1 #1: removing a device lists unpaired peers as unknown, allows removing a waiting device without trusting it, and reports elsewhere honestly", async t => {
+test("verdict 1 #1: removing a device lists unpaired peers as unknown, allows removing a waiting device without trusting it, and reports elsewhere honestly", { tags: ["identity.remove-device", "identity.devices"] }, async t => {
   const [mac, pad, phone] = (await seats(t, "Mac", "iPad", "iPhone")) as [Seat, Seat, Seat];
   await mac.press(updateAgent, agent);
   await pad.press(updateAgent, agent);
@@ -172,7 +172,7 @@ test("verdict 1 #1: removing a device lists unpaired peers as unknown, allows re
   assert.equal(await fresh.is(phone), "gone");
 });
 
-test("removal across mutually paired devices: immediate here, synced elsewhere, survives restart and vault rollback", async t => {
+test("removal across mutually paired devices: immediate here, synced elsewhere, survives restart and vault rollback", { tags: ["identity.remove-device", "identity.writer"] }, async t => {
   const [mac, pad, phone] = (await seats(t, "Mac", "iPad", "iPhone")) as [Seat, Seat, Seat];
   await mac.press(updateAgent, agent);
   await pad.press(updateAgent, agent);
@@ -206,7 +206,7 @@ test("removal across mutually paired devices: immediate here, synced elsewhere, 
   assert.equal(pad.identity.author({ by: { person: phone.person }, device: phone.host.id }), pad.person);
 });
 
-test("verdict 1 #2 and verdict 2 #3: restored backup keeps own removals in next card, handles late own card, pauses remote answers until confirmed, and resists CLI undo", async t => {
+test("verdict 1 #2 and verdict 2 #3: restored backup keeps own removals in next card, handles late own card, pauses remote answers until confirmed, and resists CLI undo", { tags: ["identity.remove-device", "identity.trust", "identity.agents"] }, async t => {
   const [mac, pad, phone] = (await seats(t, "Mac", "iPad", "iPhone")) as [Seat, Seat, Seat];
   await mac.press(updateAgent, agent);
   await pad.press(updateAgent, agent);
@@ -267,10 +267,24 @@ test("verdict 1 #2 and verdict 2 #3: restored backup keeps own removals in next 
   assert.equal(mac.identity.answers("alphaino"), false, "late-arriving own newer card turns agent switch off");
   assert.equal(await mayStart(mac, await phone.ask(mac)), "gone");
   assert.equal(await mayStart(mac, await pad.ask(mac)), "off");
-  assert.equal(newerDisk.size > 0, true);
+
+  await mac.orbit.close();
+  mac.local.data = new Map(localBackup);
+  mac.disk.data = new Map(diskBackup);
+  await mac.open();
+  await mac.press(update, { device: "Mac offline 1" });
+  await mac.press(update, { device: "Mac offline 2" });
+  await mac.press(update, { device: "Mac offline 3" });
+  assert.equal(mac.identity.here().restoredConflict, false);
+  await mac.orbit.close();
+  mac.disk.data = new Map(newerDisk);
+  await mac.open();
+  assert.equal(mac.identity.here().restoredConflict, true, "offline local edits do not mask a recovered removal in own earlier signed card");
+  assert.equal(mac.identity.answers("alphaino"), false);
+  assert.equal(await mayStart(mac, await phone.ask(mac)), "gone");
 });
 
-test("verdict 2 #6: unconfirmed rows stop nobody, removing clears said, stopped self can be freed by hand, and waiting rows surface peer stops", async t => {
+test("verdict 2 #6: unconfirmed rows stop nobody, removing clears said, stopped self can be freed by hand, and waiting rows surface peer stops", { tags: ["identity.remove-device", "identity.trust"] }, async t => {
   const [mac, pad, phone] = (await seats(t, "Mac", "iPad", "iPhone")) as [Seat, Seat, Seat];
   await mac.press(updateAgent, agent);
   await pair(mac, pad, phone);
@@ -319,7 +333,7 @@ test("verdict 2 #6: unconfirmed rows stop nobody, removing clears said, stopped 
   assert.equal(await mayStart(alice, await bob.ask(alice), allowBob), "start", "unlinking Eve never turns Eve into a universal stopper");
 });
 
-test("two devices remove each other: both stop on the third until a hand decides", async t => {
+test("two devices remove each other: both stop on the third until a hand decides", { tags: ["identity.remove-device", "identity.trust"] }, async t => {
   const [mac, pad, phone] = (await seats(t, "Mac", "iPad", "iPhone")) as [Seat, Seat, Seat];
   await pad.press(updateAgent, agent);
   await pair(mac, pad, phone);
@@ -338,7 +352,7 @@ test("two devices remove each other: both stop on the third until a hand decides
   assert.deepEqual([await pad.is(mac), await pad.is(phone)], ["mine", "gone"]);
 });
 
-test("a request has one address; switching off stops; nothing falls back", async t => {
+test("a request has one address; switching off stops; nothing falls back", { tags: ["identity.agents", "identity.trust"] }, async t => {
   const [mac, mini, pad] = (await seats(t, "Mac", "Mac mini", "iPad")) as [Seat, Seat, Seat];
   await pair(mac, mini, pad);
   await mac.press(updateAgent, agent);
@@ -360,7 +374,7 @@ test("a request has one address; switching off stops; nothing falls back", async
   assert.equal(await mayStart(mac, toMac), "off");
 });
 
-test("names, cards and claims are only words; taken also guards linkRecords; claims are keyed by card key", async t => {
+test("names, cards and claims are only words; taken also guards linkRecords; claims are keyed by card key", { tags: ["identity.writer", "identity.trust"] }, async t => {
   const [mac, pad, thief] = (await seats(t, "Mac", "iPad", "iPad")) as [Seat, Seat, Seat];
   await mac.press(updateAgent, agent);
   await pair(mac, pad);
@@ -385,7 +399,7 @@ test("names, cards and claims are only words; taken also guards linkRecords; cla
   assert.equal(mac.identity.here().waiting, 1, "forged duplicate device ID stays tracked by card key");
 });
 
-test("renaming, linkRecords/unlinkRecords, another vault (#2909), and crash between local write and publish", async t => {
+test("renaming, linkRecords/unlinkRecords, another vault (#2909), and crash between local write and publish", { tags: ["identity.alias", "identity.writer", "identity.devices", "identity.silent-devices"] }, async t => {
   const [mac, pad] = (await seats(t, "Mac", "iPad")) as [Seat, Seat];
   await mac.press(updateAgent, agent);
   const wrote = { by: { person: pad.person }, device: pad.host.id };
@@ -424,7 +438,7 @@ test("renaming, linkRecords/unlinkRecords, another vault (#2909), and crash betw
   assert.equal(await mayStart(p3, await ph3.ask(p3)), "stopped");
 });
 
-test("verdict 2 #8: renewDevice({ before: 'other' }) leaves nothing of the former owner's list, and renewDevice({ before: 'me' }) keeps own words", async t => {
+test("verdict 2 #8: renewDevice({ before: 'other' }) leaves nothing of the former owner's list, and renewDevice({ before: 'me' }) keeps own words", { tags: ["identity.trust", "identity.devices"] }, async t => {
   const [mac, pad] = (await seats(t, "Mac", "iPad")) as [Seat, Seat];
   await mac.press(updateAgent, agent);
   await pad.press(updateAgent, agent);
@@ -463,7 +477,7 @@ test("verdict 2 #8: renewDevice({ before: 'other' }) leaves nothing of the forme
   assert.equal(await b.is(a), "mine");
 });
 
-test("unsigned device trusting a signed Mac still returns empty places()", async t => {
+test("unsigned device trusting a signed Mac still returns empty places()", { tags: ["identity.agents", "identity.devices"] }, async t => {
   const mac = await Seat.at("Mac");
   const phone = await Seat.at("iPhone", { form: "phone", unsigned: true });
   t.after(async () => {
@@ -479,7 +493,7 @@ test("unsigned device trusting a signed Mac still returns empty places()", async
   assert.deepEqual(phone.identity.places(), []);
 });
 
-test("two people (ag-reach / team.md first part): each says yes once, owner's rule decides, owner() answers synchronously, and lost phone stops everywhere", async t => {
+test("two people (ag-reach / team.md first part): each says yes once, owner's rule decides, owner() answers synchronously, and lost phone stops everywhere", { tags: ["identity.trust", "identity.agents", "identity.remove-device"] }, async t => {
   const [mac, bob, phone] = (await seats(t, "Mac", "ThinkPad", "iPhone")) as [Seat, Seat, Seat];
   await mac.press(updateAgent, agent);
   assert.equal(await mayStart(mac, await bob.ask(mac), () => true), "waiting");
@@ -516,7 +530,7 @@ test("two people (ag-reach / team.md first part): each says yes once, owner's ru
   assert.equal(mac.identity.author({ by: { person: bob.person }, device: bob.host.id }), bob.person);
 });
 
-test("a flood of 1,001 valid signed cards never breaks getIdentity or listDevices", async t => {
+test("a flood of 1,001 valid signed cards never breaks getIdentity or listDevices", { tags: ["identity.devices", "identity.overview"] }, async t => {
   const [mac, pad] = (await seats(t, "Mac", "iPad")) as [Seat, Seat];
   await yes(mac, pad);
   await meet(mac, pad);
