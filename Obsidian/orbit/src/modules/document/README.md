@@ -1,0 +1,33 @@
+# File register (`document`)
+
+English | [简体中文](README.zh-CN.md)
+
+The file register gives every vault file (Markdown notes, Canvas, PDF, pictures, and other attachments) an opaque ten-character lasting key (`file:<10 base36>`) stored in Orbit's shared log rather than written into the note.
+
+## Contract
+
+Declared in `Obsidian/orbit/src/contracts/document.ts`:
+
+- `FileKey`: `Key<"file">` (assignable to `docmodel` and `task` without casts).
+- `fileRegister`: eager contribution point exposing the synchronous in-memory `FileRegister` (`keyOf`, `about`, `canonical`, `keysOf`, `same`, `watch`).
+- `ensureFile` (`document.ensure-key`): synchronous write operation composable via `with` (`tx.do(ensureFile, { path })`) so a comment, task, or anchor and the key of its note commit in one act.
+- `getFile` (`document.get-key`): read operation for CLI, MCP, and agents returning one of `here`, `on-its-way`, `deleted`, or `unknown`.
+- `updateRegister` (`document.update-register`): batches renames, folder moves, deletions, returns, and duplicate-key merges into one act.
+- `registeredFiles` (`document.files`, `shownAs: "path"`): shared store collection so `nameOf(fileKey)` automatically shows the current path.
+- `registerChanged` (`document.changed`): signal emitted when mappings change.
+
+## Behaviour
+
+- Keys are allocated lazily on first need and never touch vault files.
+- Live renames and folder moves from Obsidian, external tools, or Orbit modules are recorded in one act; renames arriving from another device (`origin.is === "carrier"`) are never written a second time.
+- On startup, previously seen files missing from disk are matched against new unregistered files using only path structure and file metadata (`bytes`, `changed`), without reading note contents. Clear single-file renames and folder moves keep their keys; ambiguous cases become `deleted` and new.
+- Files synced from other devices that have not reached this device yet report `on-its-way` rather than `deleted`.
+- When two offline devices assign different keys to the same file, both keys stay valid forever, resolve to the same canonical key and current path, and follow subsequent renames, deletions, and restores together.
+- When a deleted file comes back to its former path, it regains its old key.
+
+## Rare cases and boundaries
+
+- **Offline key + offline rename before first sync**: if Device A and Device B independently assign keys to an unkeyed file and one renames it before their logs ever meet, the register cannot prove they started from the same file without reading note contents; each key follows its own path.
+- **Offline move combined with edits or identical metadata**: if a file is both moved and edited while Orbit is closed (outside a clear multi-file folder move), or two moved files share identical `bytes` and `changed` timestamps, the register treats them conservatively as `deleted` and new rather than guessing.
+- **Simultaneous conflicting renames of the same file**: if two offline devices rename the same keyed file to two different paths, the store's deterministic stamp order picks the winning path in `document.files`, matching the carrier's conflict resolution.
+- **Peer without Orbit renaming through a carrier**: a rename with `origin.is === "carrier"` is not written as a local act while running; if no Orbit log act ever arrives for it, it is reconciled on the next start if clear.

@@ -1,0 +1,495 @@
+import {
+  documentModule,
+  ensureFile,
+  fileSnapshot,
+  getFile,
+  registerChanged,
+  registeredFiles,
+  saveSnapshot,
+  updateRegister,
+  type FileAnswer,
+  type FileKey,
+  type FileRegister,
+  type RegisterChange,
+} from "../../contracts/document.ts";
+import {
+  digest,
+  files,
+  filesChanged,
+  implement,
+  leaving,
+  Refusal,
+  type Files,
+  type Look,
+  type Speaker,
+  type Tx,
+} from "../../kernel/index.ts";
+import { RegisterIndex, type FileRecord } from "./index-state.ts";
+import { assertValidPath, findFileInfo, isFolderOnDisk, normalizePath } from "./paths.ts";
+import {
+  parseSnapshot,
+  planLiveFileChange,
+  planStartupReconciliation,
+  serializeSnapshot,
+  type ReconcilePlan,
+  type SnapshotMap,
+} from "./reconcile.ts";
+
+const SNAPSHOT_SLOT = "latest";
+const MAX_BATCH = 5_000;
+
+function makeKey(tx: Tx, device: string, path: string): FileKey {
+  for (let attempt = 0; ; attempt++) {
+    const code = digest(`${device}\0${tx.by.person}\0${tx.now}\0${path}\0${attempt}`).slice(0, 10);
+    const candidate = `file:${code}` as FileKey;
+    if (!tx.get(registeredFiles, candidate) && tx.fate(registeredFiles, candidate) === "unknown") {
+      return candidate;
+    }
+  }
+}
+
+function toAnswer(state: ReturnType<FileRegister["about"]>): FileAnswer {
+  if (state.is === "here") {
+    return {
+      is: "here",
+      key: state.key,
+      path: state.path,
+      keys: [...state.keys],
+      bytes: state.file.bytes,
+      changed: state.file.changed,
+    };
+  }
+  if (state.is === "on-its-way") {
+    return { is: "on-its-way", key: state.key, path: state.path, keys: [...state.keys] };
+  }
+  if (state.is === "deleted") {
+    return { is: "deleted", key: state.key, path: state.path, keys: [...state.keys] };
+  }
+  return { is: "unknown", key: state.key, path: null };
+}
+
+function chunk<T>(items: readonly T[], size: number): T[][] {
+  const out: T[][] = [];
+  for (let i = 0; i < items.length; i += size) out.push(items.slice(i, i + size));
+  return out;
+}
+
+export default implement(documentModule, context => {
+  const vault: Files | undefined = context.has(files) ? context.use(files) : undefined;
+  const index = new RegisterIndex();
+  index.rebuild(context.all(registeredFiles));
+
+  const snapshotRow = context.get(fileSnapshot, SNAPSHOT_SLOT);
+  const snapshot: SnapshotMap = parseSnapshot(snapshotRow?.entries);
+  let snapshotDirty = false;
+  let lastIndexedAct = context.newest(registeredFiles)?.act;
+  let initialLiveSeen = false;
+  const pendingTouch = new Set<FileKey>();
+  const txCreated = new WeakMap<Tx, Map<string, FileKey>>();
+  const watchers = new Set<() => void>();
+
+  const notifyWatchers = (): void => {
+    for (const listener of [...watchers]) {
+      try { listener(); } catch {}
+    }
+  };
+
+  const emitChange = (change: RegisterChange, from?: Speaker): void => {
+    if (change.keys.length === 0 && change.moved.length === 0) return;
+    notifyWatchers();
+    if (!context.signal.aborted) {
+      try { context.emit(registerChanged, change, from); } catch {}
+    }
+  };
+
+  const syncIndexFromStore = (look: Look = context): void => {
+    const newest = context.newest(registeredFiles)?.act;
+    if (newest === lastIndexedAct && pendingTouch.size === 0) return;
+    if (pendingTouch.size > 0) {
+      let allReflected = true;
+      for (const k of pendingTouch) {
+        const row = look.get(registeredFiles, k);
+        if (row) {
+          index.upsert(row);
+        } else if (index.rowOf(k)) {
+          index.remove(k);
+        } else {
+          allReflected = false;
+        }
+      }
+      pendingTouch.clear();
+      if (allReflected) {
+        lastIndexedAct = newest;
+        return;
+      }
+    }
+    if (newest !== lastIndexedAct) {
+      index.rebuild(look.all(registeredFiles));
+      lastIndexedAct = newest;
+    }
+  };
+
+  const refreshSnapshotFor = (key: FileKey): void => {
+    if (!vault) return;
+    const root = index.canonical(key);
+    const row = index.rowOf(root);
+    if (!row || row.gone) {
+      if (snapshot.delete(root)) snapshotDirty = true;
+      return;
+    }
+    const info = findFileInfo(vault, row.path);
+    if (!info) return;
+    if (!snapshot.matches(root, row.path, info.bytes, info.changed)) {
+      snapshot.set(root, row.path, info.bytes, info.changed);
+      snapshotDirty = true;
+    }
+  };
+
+  const scheduleSnapshot = (): void => {
+    if (!snapshotDirty || context.signal.aborted) return;
+    void context.work.once("document:snapshot", "soon", async speaker => {
+      if (!snapshotDirty || context.signal.aborted) return;
+      snapshotDirty = false;
+      const entries = serializeSnapshot(snapshot);
+      await speaker.call(saveSnapshot, { entries });
+    });
+  };
+
+  const scheduleMergeDuplicates = (): void => {
+    const merges = index.unlinkedDuplicatesFor(context.device);
+    if (merges.length === 0 || context.signal.aborted) return;
+    void context.work.once("document:merge", "soon", async speaker => {
+      syncIndexFromStore();
+      const pending = index.unlinkedDuplicatesFor(context.device);
+      if (pending.length === 0) return;
+      for (const part of chunk(pending, MAX_BATCH)) {
+        await speaker.call(updateRegister, { merged: part });
+      }
+    });
+  };
+
+  const applyPlan = async (plan: ReconcilePlan, speaker: Speaker): Promise<void> => {
+    const total = plan.moved.length + plan.deleted.length + plan.restored.length + plan.merged.length;
+    if (total > 0) {
+      if (total <= MAX_BATCH) {
+        await speaker.call(updateRegister, {
+          ...(plan.moved.length ? { moved: plan.moved } : {}),
+          ...(plan.deleted.length ? { deleted: plan.deleted } : {}),
+          ...(plan.restored.length ? { restored: plan.restored } : {}),
+          ...(plan.merged.length ? { merged: plan.merged } : {}),
+        });
+      } else {
+        for (const part of chunk(plan.moved, MAX_BATCH)) await speaker.call(updateRegister, { moved: part });
+        for (const part of chunk(plan.deleted, MAX_BATCH)) await speaker.call(updateRegister, { deleted: part });
+        for (const part of chunk(plan.restored, MAX_BATCH)) await speaker.call(updateRegister, { restored: part });
+        for (const part of chunk(plan.merged, MAX_BATCH)) await speaker.call(updateRegister, { merged: part });
+      }
+    }
+    if (plan.snapshotDirty) {
+      snapshotDirty = true;
+      scheduleSnapshot();
+    }
+    if (plan.diskTouched && total === 0) {
+      notifyWatchers();
+    }
+  };
+
+  const register: FileRegister = {
+    keyOf(path) {
+      syncIndexFromStore();
+      return index.keyOf(path);
+    },
+    about(key) {
+      const liveRow = context.get(registeredFiles, key);
+      if (liveRow && liveRow !== index.rowOf(key)) {
+        index.upsert(liveRow);
+        lastIndexedAct = context.newest(registeredFiles)?.act;
+      } else if (!liveRow && index.rowOf(key)) {
+        index.remove(key);
+        lastIndexedAct = context.newest(registeredFiles)?.act;
+      } else {
+        syncIndexFromStore();
+      }
+      return index.about(key, context, vault);
+    },
+    canonical(key) {
+      syncIndexFromStore();
+      return index.canonical(key);
+    },
+    keysOf(target) {
+      syncIndexFromStore();
+      return index.keysOf(target);
+    },
+    same(a, b) {
+      syncIndexFromStore();
+      return index.same(a, b);
+    },
+    watch(listener) {
+      watchers.add(listener);
+      return () => { watchers.delete(listener); };
+    },
+  };
+
+  context.live(registeredFiles, {}, (rows, diff) => {
+    const newest = context.newest(registeredFiles)?.act;
+    if (!initialLiveSeen) {
+      initialLiveSeen = true;
+      if ("all" in diff && newest === lastIndexedAct && rows.length === index.size) {
+        return;
+      }
+    }
+    const movedList: { readonly key: FileKey; readonly from: string; readonly to: string }[] = [];
+    const touchedKeys = new Set<FileKey>();
+
+    if ("all" in diff) {
+      index.rebuild(rows);
+      lastIndexedAct = newest;
+      pendingTouch.clear();
+      for (const row of rows) {
+        const root = index.canonical(row.file);
+        touchedKeys.add(root);
+        refreshSnapshotFor(root);
+      }
+    } else {
+      for (const id of diff.went) {
+        const root = index.canonical(id);
+        if (index.remove(id)) {
+          touchedKeys.add(root);
+          if (snapshot.delete(root)) snapshotDirty = true;
+        }
+      }
+      for (const id of [...diff.came, ...diff.changed]) {
+        const row = context.get(registeredFiles, id);
+        if (!row) continue;
+        const delta = index.upsert(row);
+        touchedKeys.add(delta.key);
+        if (delta.from && delta.to && delta.from !== delta.to) {
+          movedList.push({ key: delta.key, from: delta.from, to: delta.to });
+        }
+        refreshSnapshotFor(delta.key);
+      }
+      lastIndexedAct = newest;
+      pendingTouch.clear();
+    }
+
+    scheduleSnapshot();
+    scheduleMergeDuplicates();
+    if (touchedKeys.size > 0 || movedList.length > 0) {
+      emitChange({ moved: movedList, keys: [...touchedKeys] });
+    }
+  });
+
+  context.hear(filesChanged, async (change, speaker) => {
+    syncIndexFromStore();
+    const plan = planLiveFileChange(change, index, snapshot, vault);
+    await applyPlan(plan, speaker);
+  });
+
+  context.hear(leaving, async (_value, speaker) => {
+    if (!snapshotDirty) return;
+    snapshotDirty = false;
+    await speaker.call(saveSnapshot, { entries: serializeSnapshot(snapshot) });
+  });
+
+  const startupPlan = planStartupReconciliation(index, snapshot, vault, context.device);
+  const startupHasWrites =
+    startupPlan.moved.length > 0
+    || startupPlan.deleted.length > 0
+    || startupPlan.restored.length > 0
+    || startupPlan.merged.length > 0;
+  if (startupPlan.snapshotDirty) snapshotDirty = true;
+  if (startupHasWrites) {
+    void context.work.once("document:reconcile", "now", async speaker => {
+      syncIndexFromStore();
+      const freshPlan = planStartupReconciliation(index, snapshot, vault, context.device);
+      await applyPlan(freshPlan, speaker);
+    });
+  } else if (snapshotDirty) {
+    scheduleSnapshot();
+  }
+
+  context.defer(() => {
+    watchers.clear();
+  });
+
+  const liveKeyInTx = (tx: Tx, clean: string): FileKey | undefined => {
+    const local = txCreated.get(tx)?.get(clean);
+    if (local) {
+      const row = tx.get(registeredFiles, local);
+      if (row && !row.gone && row.path === clean) return local;
+    }
+    const indexed = index.keyOf(clean);
+    if (indexed) {
+      const row = tx.get(registeredFiles, indexed);
+      if (row && !row.gone && row.path === clean) return indexed;
+    }
+    if (context.newest(registeredFiles)?.act !== lastIndexedAct) {
+      for (const row of tx.all(registeredFiles)) {
+        if (!row.gone && row.path === clean) return index.canonical(row.file);
+      }
+    }
+    return undefined;
+  };
+
+  const deletedKeyInTx = (tx: Tx, clean: string): FileKey | undefined => {
+    const indexed = index.deletedKeyOf(clean);
+    if (indexed) {
+      const row = tx.get(registeredFiles, indexed);
+      if (row && row.gone && row.path === clean) return indexed;
+    }
+    if (context.newest(registeredFiles)?.act !== lastIndexedAct) {
+      let best: FileRecord | undefined;
+      for (const row of tx.all(registeredFiles)) {
+        if (row.gone && row.path === clean) {
+          if (!best || row.$.last.n > best.$.last.n) best = row;
+        }
+      }
+      if (best) return index.canonical(best.file);
+    }
+    return undefined;
+  };
+
+  const rememberTx = (tx: Tx, path: string, key: FileKey): void => {
+    let map = txCreated.get(tx);
+    if (!map) txCreated.set(tx, map = new Map());
+    map.set(path, key);
+  };
+
+  const writeGroupState = (tx: Tx, canonicalKey: FileKey, path: string, gone: boolean): void => {
+    const members = index.groupMembers(canonicalKey);
+    for (const member of members) {
+      const row = tx.get(registeredFiles, member);
+      if (!row) continue;
+      const patch: { path?: string; gone?: boolean; sameAs?: FileKey | null } = {};
+      if (row.path !== path) patch.path = path;
+      if (row.gone !== gone) patch.gone = gone;
+      if (member !== canonicalKey && row.sameAs !== canonicalKey) patch.sameAs = canonicalKey;
+      if (Object.keys(patch).length > 0) {
+        tx.change(registeredFiles, member, patch);
+        pendingTouch.add(member);
+      }
+    }
+  };
+
+  return {
+    operations: {
+      ensureFile(tx, { path }) {
+        const clean = assertValidPath(path);
+        if (isFolderOnDisk(vault, clean)) {
+          throw new Refusal("invalid", {
+            en: "A folder cannot have a file key.",
+            zh: "文件夹不能分配文件编号。",
+          });
+        }
+        const existing = liveKeyInTx(tx, clean);
+        if (existing) {
+          const members = index.groupMembers(existing);
+          for (const member of members) {
+            if (member === existing) continue;
+            const row: FileRecord | undefined = tx.get(registeredFiles, member);
+            if (row && row.sameAs !== existing) {
+              tx.change(registeredFiles, member, { sameAs: existing, path: clean, gone: false });
+              pendingTouch.add(member);
+            }
+          }
+          rememberTx(tx, clean, existing);
+          return { file: existing, created: false };
+        }
+        const returning = deletedKeyInTx(tx, clean);
+        if (returning) {
+          writeGroupState(tx, returning, clean, false);
+          rememberTx(tx, clean, returning);
+          return { file: returning, created: false };
+        }
+        const createdKey = makeKey(tx, context.device, clean);
+        tx.create(registeredFiles, { path: clean, gone: false, sameAs: null }, { key: createdKey });
+        pendingTouch.add(createdKey);
+        rememberTx(tx, clean, createdKey);
+        return { file: createdKey, created: true };
+      },
+
+      getFile(input, eye) {
+        syncIndexFromStore(eye);
+        if ("file" in input) {
+          const liveRow = eye.get(registeredFiles, input.file);
+          if (liveRow && liveRow !== index.rowOf(input.file)) {
+            index.upsert(liveRow);
+            lastIndexedAct = context.newest(registeredFiles)?.act;
+          }
+          return toAnswer(index.about(input.file, eye, vault));
+        }
+        const clean = assertValidPath(input.path);
+        const found = index.keyOf(clean);
+        if (!found) return { is: "unknown", key: null, path: clean };
+        return toAnswer(index.about(found, eye, vault));
+      },
+
+      updateRegister(tx, input) {
+        let movedCount = 0;
+        let deletedCount = 0;
+        let restoredCount = 0;
+        let mergedCount = 0;
+
+        for (const item of input.moved ?? []) {
+          const from = normalizePath(item.from);
+          const to = assertValidPath(item.to);
+          if (!from || from === to) continue;
+          const key = liveKeyInTx(tx, from);
+          if (!key) continue;
+          writeGroupState(tx, key, to, false);
+          rememberTx(tx, to, key);
+          movedCount++;
+        }
+
+        for (const rawPath of input.deleted ?? []) {
+          const clean = normalizePath(rawPath);
+          if (!clean) continue;
+          const key = liveKeyInTx(tx, clean);
+          if (!key) continue;
+          writeGroupState(tx, key, clean, true);
+          deletedCount++;
+        }
+
+        for (const rawPath of input.restored ?? []) {
+          const clean = assertValidPath(rawPath);
+          if (liveKeyInTx(tx, clean)) continue;
+          const key = deletedKeyInTx(tx, clean);
+          if (!key) continue;
+          writeGroupState(tx, key, clean, false);
+          rememberTx(tx, clean, key);
+          restoredCount++;
+        }
+
+        for (const { alias, into } of input.merged ?? []) {
+          if (alias === into) continue;
+          const aliasRow = tx.get(registeredFiles, alias);
+          const targetKey = index.canonical(into);
+          const targetRow = tx.get(registeredFiles, targetKey);
+          if (!aliasRow || !targetRow) continue;
+          const patch: { path?: string; gone?: boolean; sameAs?: FileKey | null } = {};
+          if (aliasRow.sameAs !== targetKey) patch.sameAs = targetKey;
+          if (aliasRow.path !== targetRow.path) patch.path = targetRow.path;
+          if (aliasRow.gone !== targetRow.gone) patch.gone = targetRow.gone;
+          if (Object.keys(patch).length > 0) {
+            tx.change(registeredFiles, alias, patch);
+            pendingTouch.add(alias);
+            mergedCount++;
+          }
+        }
+
+        return { moved: movedCount, deleted: deletedCount, restored: restoredCount, merged: mergedCount };
+      },
+
+      saveSnapshot(tx, { entries }) {
+        if (tx.get(fileSnapshot, SNAPSHOT_SLOT)) {
+          tx.change(fileSnapshot, SNAPSHOT_SLOT, { entries });
+        } else {
+          tx.create(fileSnapshot, { entries }, { key: SNAPSHOT_SLOT });
+        }
+      },
+    },
+    gives: {
+      "document.register": register,
+    },
+  };
+});
