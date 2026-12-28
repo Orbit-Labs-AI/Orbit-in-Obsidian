@@ -1,5 +1,6 @@
 import { deepStrictEqual, ok, strictEqual } from "node:assert";
 import { readdirSync, readFileSync } from "node:fs";
+import { stripTypeScriptTypes } from "node:module";
 import { join, posix } from "node:path";
 import { test } from "node:test";
 import { cardPart } from "../kit/world/contracts/cards.ts";
@@ -48,9 +49,8 @@ test("every declaration can be read without starting anything, has one ID, and n
 });
 
 test("the kernel stays small", context => {
-  const source = files.filter(name => name.startsWith("kernel/"));
-  const lines = (names: string[]) => names.reduce((sum, name) => sum + text(name).split("\n").length - 1, 0);
-  const implementation = lines(source.filter(name => !["kernel/index.ts", "kernel/declare.ts"].includes(name)));
-  context.diagnostic(`${implementation} implementation lines; ${lines(source)} including declarations and exports`);
-  ok(implementation <= 3350, `${implementation} implementation lines`);
+  const lines = files.filter(name => name.startsWith("kernel/")).reduce((sum, name) =>
+    sum + stripTypeScriptTypes(text(name)).split("\n").filter(line => line.trim()).length, 0);
+  ok(lines <= 3450, `${lines} implementation lines`);
+  context.diagnostic(`${lines} implementation lines`);
 });

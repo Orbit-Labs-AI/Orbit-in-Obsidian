@@ -239,6 +239,7 @@ export class Orbit {
     this.#apply();
     await Promise.allSettled([...this.#parts.values()].filter(part => part.on && part.of.guards).map(part => part.start()));
     for (const table of [settings, deviceSettings]) this.store.live(table, {}, () => {
+      if (this.#closing) return;
       this.#apply();
       this.rightsChanged();
     }, this.#stop.signal);
@@ -251,7 +252,6 @@ export class Orbit {
   health() { return this.store.health(); }
 
   async caughtUp(): Promise<void> {
-    await this.store.log.clean();
     await this.store.look();
     this.#follows.begin();
     await Promise.all([...this.#parts.values()].filter(p => p.on && p.of.alarms).map(part => this.#arm(part)));

@@ -1,2 +1,0 @@
-{"v":1,"act":"p3xw8n5c2rha.3","n":5,"at":"2026-12-29T09:30:00.000Z","device":"b4m7tq0xvd","by":{"person":"gh-ben"},"via":"window","op":"ops.undo","do":[{"in":"task.tasks","id":"task:it12bhwxblp5xmmv","seen":["p3xw8n5c2rha.1"],"set":{"title":"Write the invitation","assignees/gh-ben":true},"over":{"title":["p3xw8n5c2rha.1"],"assignees/gh-ben":["p3xw8n5c2rha.1"]}}],"undoes":"p3xw8n5c2rha.1"}
-{"seal":"","of":1,"sum":"d03a402dd6e11d60d8cb"}

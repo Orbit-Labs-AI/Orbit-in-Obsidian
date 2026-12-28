@@ -31,8 +31,8 @@ export class Log {
   readonly #queue: { draft: Pending; signal: AbortSignal | undefined; done(act: Act): void; fail(error: unknown): void }[] = [];
   readonly #joined = new Set<string>();
   readonly changed = new Set<string>();
-  readonly failed = new Set<string>();
   mine: ActId | undefined;
+  #recoveredN = 0;
   copied = false;
   #staging = "";
   origins = new Seen();
@@ -154,7 +154,11 @@ export class Log {
         const entry = decoded[j]!;
         if (typeof entry !== "object" || !("act" in entry)) { if (entry !== "newer") broken.add(j + 1); continue; }
         acts.push(entry);
-        if (seal.sum && this.#markers.has(seal.sum)) { this.origins.add(...splitId(entry.act)); this.captured.add(seal.sum); }
+        if (seal.sum && this.#markers.has(seal.sum)) {
+          if (!this.owns(entry) && entry.n > this.#recoveredN) { this.mine = entry.act; this.#recoveredN = entry.n; }
+          this.origins.add(...splitId(entry.act));
+          this.captured.add(seal.sum);
+        }
       }
       start = i + 1;
     }
@@ -167,7 +171,6 @@ export class Log {
   #keep(name: string, content: Content | string): void {
     const warning = typeof content === "string" ? content : content.warning;
     if (warning) this.unread.set(name, warning); else this.unread.delete(name);
-    if (typeof content !== "string") this.failed.delete(name);
     if (typeof content === "string") { if (this.files.delete(name)) this.changed.add(name); return; }
     const holds = new Seen();
     for (const act of content.acts) holds.add(...splitId(act.act));
@@ -179,7 +182,6 @@ export class Log {
   async *look(changed?: Iterable<string>, audit = false): AsyncIterable<[string, Act[]]> {
     const names = new Set(changed ?? await this.#host.disk.list("log"));
     if (!changed) {
-      for (const name of this.failed) if (!names.has(name)) this.failed.delete(name);
       for (const name of this.files.keys()) if (!names.has(name)) { this.files.delete(name); this.changed.add(name); }
       for (const name of this.unread.keys()) if (!names.has(name)) this.unread.delete(name);
     }
@@ -206,12 +208,11 @@ export class Log {
     }
   }
 
-  async *all(): AsyncIterable<readonly Act[]> {
-    const names = [...this.files.keys()];
-    for (const name of names) {
+  async *all(failed?: () => void): AsyncIterable<readonly Act[]> {
+    for (const name of [...this.files.keys()]) {
       const content = await this.#read(name);
-      if (typeof content === "string") { this.unread.set(name, content); this.failed.add(name); }
-      else yield content.acts;
+      if (typeof content === "string") { this.unread.set(name, content); failed?.(); }
+      else { if (!content.warning) this.unread.delete(name); yield content.acts; }
     }
   }
 
