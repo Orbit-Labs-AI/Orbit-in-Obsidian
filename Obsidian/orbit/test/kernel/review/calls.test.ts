@@ -40,7 +40,7 @@ test("a provider binds the device by default, and uses a named caller only for t
     assert.ok(scoped.signal === caller.signal);
     who = local.person;
     return {};
-  })], { person: orbit.person, services: [offer(port, { for: ({ by, signal }) => ({ person: by.person, signal }) })] }));
+  })], { workspace: { kind: "solo", name: "" }, person: orbit.person, services: [offer(port, { for: ({ by, signal }) => ({ person: by.person, signal }) })] }));
   await world.finish(bound.part(of.id).start());
   assert.equal(who, orbit.person);
   assert.equal(bound.me.nameOf(orbit.person), "Ada Chen");

@@ -1,39 +1,6 @@
-import { service, signal, type By, type Gesture, type Json, type Language, type Moment, type Service, type Signal, type Words } from "../../kernel/index.ts";
+import { service, signal, files, type Gesture, type Json, type Language, type Moment, type Service, type Signal, type Words } from "../../kernel/index.ts";
 
-export type Origin =
-  | { readonly is: "typed" }
-  | { readonly is: "orbit"; readonly by: By; readonly module: string }
-  | { readonly is: "carrier" }
-  | { readonly is: "other" };
-
-export interface FileChange {
-  readonly files: readonly { readonly path: string; readonly is: "created" | "changed" | "deleted"; readonly origin: Origin }[];
-  readonly moved: readonly { readonly from: string; readonly to: string; readonly folder: boolean; readonly origin: Origin }[];
-}
-
-export interface FileInfo {
-  readonly path: string;
-  readonly bytes: number;
-  readonly changed: number;
-  readonly folder: boolean;
-}
-
-export interface Files {
-  all(): Iterable<FileInfo>;
-  get(path: string): FileInfo | undefined;
-  read(path: string): Promise<string>;
-  bytes(path: string): Promise<Uint8Array>;
-  write(path: string, seen: string | null, text: string): Promise<boolean>;
-  move(from: string, to: string): Promise<boolean>;
-  trash(path: string): Promise<void>;
-}
-
-export const files: Service<Files> = service<Files>("files", {
-  en: "Vault files are not available on this device.",
-  zh: "当前设备无法访问笔记库文件。",
-});
-
-export const filesChanged: Signal<FileChange> = signal<FileChange>("host.filesChanged");
+export { files, filesChanged, type FileChange, type FileInfo, type Files, type Origin } from "../../kernel/index.ts";
 
 export interface NetRequest {
   readonly url: string;

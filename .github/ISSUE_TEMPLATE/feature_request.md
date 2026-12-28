@@ -1,7 +1,7 @@
 ---
 name: Feature request · 功能建议
 about: Suggest an improvement to Orbit in Obsidian · 建议 Orbit in Obsidian 做一项改进
-labels: enhancement
+labels: "kind: feature"
 ---
 
 <!-- Fill in the English half or the Chinese half, and delete the other. 英文和中文任选一半填写，删掉另一半。 -->

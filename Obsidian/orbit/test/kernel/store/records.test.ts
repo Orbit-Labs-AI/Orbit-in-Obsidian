@@ -4,6 +4,7 @@ import { collection, patch, type AnyCollection, type Revision } from "../../../s
 import { byPerson, each, flag, key, long, maybe, named, one, text } from "../../../src/kernel/store/schema.ts";
 import { Tx } from "../../../src/kernel/store/tx.ts";
 import { writes, operation } from "../../../src/kernel/declare.ts";
+import { tasks } from "../../kit/world/contracts/tasks.ts";
 import { open, type Device } from "./adapter.ts";
 
 const article = collection({ id: "article.notes", feature: "article.write", shownAs: "title", key: { key: key("note") },
@@ -98,6 +99,41 @@ test("only the revision that includes all current heads may settle a conflict, e
   assert.equal(await decide(a, tx => tx.change(article, id, { title: row.title })), undefined);
   await decide(a, tx => tx.resolve(article, id, "title", row.title, row.$.revision));
   assert.equal(a.store.lookUp.get(article, id)!.$.open.length, 0);
+});
+
+test("trash lists the last whole record even while an edit waits for its parent", async () => {
+  const a = await open(1), b = await open(2, { person: "ben" });
+  await decide(a, tx => tx.create(article, { title: "work", stage: "draft" }, { key: id }));
+  await b.receive(a.files());
+  const parent = await decide(b, tx => tx.change(article, id, { title: "new" }));
+  const edit = await decide(b, tx => tx.change(article, id, { title: "newer" }));
+  const deletion = await decide(a, tx => tx.delete(article, id));
+  const look = a.store.lookUp;
+  assert.equal(look.deleted(article, id)?.$.last.act, deletion!.act);
+  await a.receive([b.file(edit!.act)]);
+  assert.equal(look.get(article, id), undefined);
+  assert.equal(look.fate(article, id), "on-its-way");
+  assert.deepEqual(look.deleted(article, id)?.$.open.map(q => q.is), ["incomplete"]);
+  assert.deepEqual([...look.deletedOf(article)].map(row => [row.key, row.title, row.$.last.by.person]), [[id, "work", "ann"]]);
+  await a.receive([b.file(parent!.act)]);
+  assert.equal(look.get(article, id)?.title, "newer");
+  assert.deepEqual([...look.deletedOf(article)], []);
+});
+
+test("a restore that also clears the parent writes nothing under the one-field deletion rule", async () => {
+  const a = await open(1);
+  const parent = (await a.create("parent")).out.id, child = (await a.create("child")).out.id;
+  await a.move(child, parent);
+  await a.erase(child);
+  await a.edit(parent, { status: "done" });
+  const before = a.files().length;
+  await assert.rejects(decide(a, tx => {
+    tx.restore(tasks, child);
+    tx.restore(tasks, child, "parent", null);
+  }, tasks, a.store.table(tasks).revision(child)), { reason: "invalid" });
+  assert.equal(a.files().length, before);
+  assert.equal(a.task(child), undefined);
+  assert.equal(a.store.lookUp.deleted(tasks, child)?.parent, parent);
 });
 
 test("withdrawing a deletion does not withdraw another deletion or replace the original author", async () => {

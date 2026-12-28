@@ -1,0 +1,408 @@
+import { signal } from "@preact/signals";
+import { createElement, render, type ComponentChildren } from "preact";
+import { Standing, type Ground } from "./component.ts";
+import { Guard } from "./guard.ts";
+import type { Host } from "./host.ts";
+import { Life, type End, type Win } from "./life.ts";
+import { place, px, type Align, type Box, type Side } from "./place.ts";
+
+export type Kind = "dialog" | "popover" | "menu" | "hint" | "message";
+export type Reason = "done" | "closed" | "escape" | "outside" | "anchor" | "replaced" | "owner" | "window";
+
+export type Spot = { readonly x: number; readonly y: number };
+
+export type LayerOptions = {
+  readonly kind: Kind;
+  readonly draw: (layer: Layer) => ComponentChildren;
+  /** What it lies beside, and where the focus returns to. */
+  readonly anchor?: Element;
+  /** A point of the window within the anchor, such as that of a right click: the layer stands there and still moves with the anchor. */
+  readonly spot?: Spot | undefined;
+  readonly side?: Side;
+  readonly align?: Align;
+  /** Where the focus goes when what had it is gone. */
+  readonly back?: () => HTMLElement | null;
+  readonly onClose?: (reason: Reason) => void;
+  /** Asked before a person closes it: true keeps it open, and `go` closes it later. What ends with its owner or its window isn't asked. */
+  readonly holds?: ((go: () => void) => boolean) | undefined;
+  /** The dialog to which this one belongs: a press in one is no press outside the other, and Tab goes through both. */
+  readonly partner?: Layer | undefined;
+  /** The focus stays where it is, as in a field with suggestions below it. */
+  readonly beside?: true;
+};
+
+const GAP_PX = 4, EDGE_PX = 8, LEAVE_MS = 250;
+const TABBABLE = 'a[href], button, input, select, textarea, summary, [tabindex], [contenteditable="true"]';
+const ROLES: Record<Kind, string> = { dialog: "dialog", popover: "group", menu: "menu", hint: "tooltip", message: "region" };
+
+/** The Escape and the Enter with which somebody picks Chinese characters belong to the input method. */
+export const composing = (event: KeyboardEvent) => event.isComposing || event.keyCode === 229;
+
+/** What can be seen of a window: on a phone the keyboard takes its part away. */
+export function roomOf(win: Win): Box {
+  const seen = win.visualViewport;
+  return seen ? { left: seen.offsetLeft, top: seen.offsetTop, width: seen.width, height: seen.height } : { left: 0, top: 0, width: win.innerWidth, height: win.innerHeight };
+}
+
+const visible = (element: Element) => element.isConnected && element.getClientRects().length > 0 && element.ownerDocument.defaultView?.getComputedStyle(element).visibility === "visible";
+const canFocus = (element: Element) => visible(element) && !element.closest("[inert]") && !(element as HTMLButtonElement).disabled;
+export const tabbable = (within: Element) => [...within.querySelectorAll<HTMLElement>(TABBABLE)].filter(element => element.tabIndex >= 0 && canFocus(element));
+
+/** All layers of one window, of every view and module: one order, one Escape, one press outside. */
+class Stack {
+  readonly layers: Layer[] = [];
+  readonly claims: ((event: KeyboardEvent) => boolean)[] = [];
+  readonly host: Host;
+  readonly win: Win;
+  readonly #life: Life;
+  #keys: { alone: boolean; end: End } | null = null;
+  #held = 0;
+
+  constructor(host: Host, win: Win) {
+    this.host = host;
+    this.win = win;
+    this.#life = new Life({ win: signal(win), clock: host.clock, report: error => host.report(error) });
+    this.#life.on(win, "pointerdown", event => this.#press(event), { capture: true });
+    this.#life.on(win, "scroll", event => this.#lay(event.target), { capture: true, passive: true });
+    this.#life.on(win, "resize", () => this.#lay(null));
+    this.#life.on(win, "pagehide", () => { for (const layer of [...this.layers].reverse()) layer.close("window"); });
+    this.#life.on(win, "blur", () => { if (win.document.activeElement?.tagName === "IFRAME") this.#outside(win.document.activeElement); });
+    this.#life.on(win.document, "focusin", event => this.#keepFocus(event.target as Element));
+    if (win.visualViewport) for (const type of ["resize", "scroll"]) this.#life.on(win.visualViewport as EventTarget, type, () => this.#lay(null));
+  }
+
+  /** Keeps the stack alive across atomic replacements so closing the last layer does not tear down listeners before its replacement joins. */
+  hold<T>(run: () => T): T {
+    this.#held += 1;
+    try { return run(); } finally { this.#held -= 1; this.settle(); }
+  }
+
+  /** Listens only while there is something to listen for. */
+  settle() {
+    if (!this.layers.length && !this.claims.length) {
+      if (this.#held > 0) return;
+      this.#keys?.end();
+      this.#keys = null;
+      this.#life.end();
+      stacks.get(this.host)?.delete(this.win);
+      return;
+    }
+    const alone = this.layers.some(layer => layer.kind === "dialog");
+    if (this.#keys?.alone === alone) return;
+    this.#keys?.end();
+    this.#keys = { alone, end: this.host.keys(this.win, alone, event => this.#take(event)) };
+  }
+
+  #top(...without: Kind[]) {
+    return [...this.layers].reverse().find(layer => !without.includes(layer.kind));
+  }
+
+  #take(event: KeyboardEvent): boolean {
+    if (composing(event) || event.defaultPrevented) return false;
+    for (const claim of [...this.claims].reverse()) if (claim(event)) return true;
+    const top = this.#top("message");
+    if (!top) return false;
+    if (event.key === "Escape") { top.close("escape"); return true; }
+    const dialog = this.#top("message", "hint");
+    return event.key === "Tab" && dialog?.kind === "dialog" && this.#cycle(dialog, event.shiftKey);
+  }
+
+  /** The layer in which something stands, the one from which that was opened, and so on down to the page. */
+  holding(from: Element | null): readonly Layer[] {
+    const all: Layer[] = [];
+    let at = from;
+    for (const layer of [...this.layers].reverse()) if (at && layer.holds(at)) { all.push(layer); at = layer.anchor ?? at; }
+    return all;
+  }
+
+  /** A dialog and the one that belongs to it, the first one first. */
+  both(layer: Layer): readonly Layer[] {
+    return layer.partner ? [layer.first ? layer : layer.partner, layer.first ? layer.partner : layer] : [layer];
+  }
+
+  /** The one that was used last is the one that Escape and a press outside close. */
+  use(layer: Layer) {
+    const { layers } = this, { partner } = layer, at = layers.indexOf(layer), other = partner ? layers.indexOf(partner) : -1;
+    if (at >= 0 && other > at) [layers[at], layers[other]] = [layers[other]!, layers[at]!];
+  }
+
+  #cycle(dialog: Layer, back: boolean): boolean {
+    const within = dialog.element, stops = this.both(dialog).flatMap(({ element }) => tabbable(element)), active = this.win.document.activeElement, at = stops.indexOf(active as HTMLElement);
+    if (stops.length && at >= 0 && at !== (back ? 0 : stops.length - 1)) return false;
+    (stops.at(back ? -1 : 0) ?? within).focus();
+    return true;
+  }
+
+  #keepFocus(target: Element) {
+    const dialog = this.#top("popover", "menu", "hint", "message");
+    if (!dialog || target === this.win.document.body || this.host.above(target, dialog.element)) return;
+    if (dialog.partner?.element.contains(target) || this.layers.slice(this.layers.indexOf(dialog)).some(layer => layer.element.contains(target))) return;
+    dialog.focus();
+  }
+
+  #press(event: PointerEvent) {
+    const target = event.target as Element, top = this.#top();
+    if (top && !this.host.above(target, top.element)) this.#outside(target);
+  }
+
+  #outside(target: Element) {
+    for (const layer of [...this.layers].reverse()) {
+      if (layer.holds(target) || layer.kind === "dialog") return;
+      if (layer.kind !== "message") layer.close("outside");
+    }
+  }
+
+  #lay(moved: EventTarget | null) {
+    for (const layer of this.layers) if (!moved || (moved as Node).contains?.(layer.anchor)) layer.lay();
+  }
+}
+
+const stacks = new WeakMap<Host, Map<Win, Stack>>();
+
+function stackOf(host: Host, win: Win) {
+  let all = stacks.get(host);
+  if (!all) stacks.set(host, all = new Map());
+  let stack = all.get(win);
+  if (!stack) all.set(win, stack = new Stack(host, win));
+  return stack;
+}
+
+export class Layer {
+  readonly kind: Kind;
+  /** Whether it was there before its partner. */
+  readonly first: boolean;
+  readonly #partner = signal<Layer | null>(null);
+  /** For a menu: what the button or the line that opened it does now. */
+  readonly offer = signal<unknown>(null);
+  readonly element: HTMLElement;
+  readonly anchor: Element | null;
+  readonly life: Life;
+  #stack: Stack;
+  readonly #options: LayerOptions;
+  #before: (HTMLElement | null)[] = [];
+  #release: End = () => {};
+  /** How far the spot lies within the anchor. */
+  readonly #spot: Spot | null;
+  #waits: End | null = null;
+  #moved: { rearm(): void; readonly end: End } | null = null;
+  #remove: End | null = null;
+
+  constructor(stack: Stack, ground: Ground, owner: Life, options: LayerOptions) {
+    const { win } = stack, view = win.document;
+    this.kind = options.kind;
+    this.anchor = options.anchor ?? null;
+    this.#stack = stack;
+    this.#options = options;
+    this.first = !options.partner;
+    const box = options.spot && options.anchor?.getBoundingClientRect();
+    this.#spot = box ? { x: options.spot!.x - box.left, y: options.spot!.y - box.top } : null;
+    this.life = new Life(ground);
+    this.element = view.createElement("div");
+    this.element.className = "orbit orbit-layer";
+    this.element.dataset.kind = this.kind;
+    this.element.setAttribute("role", ROLES[this.kind]);
+    if (this.kind === "dialog") this.element.setAttribute("aria-modal", "true");
+    if (this.kind !== "hint" && this.kind !== "message") this.element.tabIndex = -1;
+    stack.hold(() => {
+      const holders = stack.holding(options.anchor ?? (this.kind === "dialog" ? view.activeElement : null));
+      this.#before = [view.activeElement as HTMLElement | null, options.anchor as HTMLElement ?? null, ...holders.map(layer => layer.anchor as HTMLElement | null)];
+      this.#replace(holders);
+      if (owner.ended) { this.life.end(); return; }
+      stack.layers.push(this);
+      view.body.append(this.element);
+      if (options.partner?.open) { this.#pair(options.partner); options.partner.#pair(this); }
+      this.#release = owner.own(() => this.#endOwner());
+      this.life.effect(() => {
+        const next = ground.win.value;
+        if (next === this.#stack.win || !this.open) return;
+        this.#adopt(next);
+      });
+      const Content = () => options.draw(this);
+      render(createElement(Standing.Provider, { value: ground }, createElement(Guard, null, createElement(Content, null))), this.element);
+    });
+    if (!this.open || !this.anchor) return;
+    const sizes = this.life.sizes(() => this.lay());
+    sizes.add(this.element);
+    sizes.add(this.anchor);
+    this.life.seen(this.anchor, seen => { if (!seen) this.close("anchor"); });
+    this.#moved = this.life.moved(this.anchor, () => this.lay());
+    this.#lay();
+    if ((this.kind === "popover" || this.kind === "menu") && !options.beside) this.focus();
+  }
+
+  /** The dialog beside it, as long as both are open. */
+  get partner() { return this.#partner.peek(); }
+  /** For the drawing: follows whether there is one. */
+  get paired() { return this.#partner.value !== null; }
+
+  /** Somebody works in it now, not in its partner. */
+  use() { this.#stack.use(this); }
+
+  /** A press outside of it and of its partner closes the one that was used last. */
+  outside() {
+    const { layers } = this.#stack, { partner } = this;
+    (partner && layers.indexOf(partner) > layers.indexOf(this) ? partner : this).close("outside");
+  }
+
+  #pair(partner: Layer | null) {
+    this.#partner.value = partner;
+    if (this.kind === "dialog") this.element.setAttribute("aria-modal", String(!partner));
+    this.element.style.pointerEvents = partner && !this.first ? "none" : "";
+  }
+
+  get open() { return this.#stack.layers.includes(this); }
+
+  holds(target: Node): boolean {
+    return this.element.contains(target) || Boolean(this.anchor?.contains(target));
+  }
+
+  /** Puts the focus into the layer: where the drawing asks for it, else on the first stop, else on the layer. */
+  focus() {
+    if (!this.element.contains(this.element.ownerDocument.activeElement)) (this.element.querySelector<HTMLElement>("[data-first]") ?? tabbable(this.element)[0] ?? this.element).focus({ preventScroll: true });
+  }
+
+  /** Finds its place before the next picture. */
+  lay() {
+    if (!this.anchor || !this.open) return;
+    this.#waits ??= this.life.frame(() => { this.#waits = null; this.#lay(); });
+  }
+
+  close(reason: Reason = "done") {
+    const stack = this.#stack, { layers } = stack;
+    if (!this.open || ["closed", "escape", "outside"].includes(reason) && this.#options.holds?.(() => { this.close(reason); })) return;
+    for (const inner of [...layers].reverse()) if (inner !== this && inner.anchor && this.element.contains(inner.anchor)) inner.close(reason === "window" ? "window" : "owner");
+    const view = this.element.ownerDocument, active = view.activeElement;
+    const hadFocus = !active || active === view.body || this.element.contains(active);
+    layers.splice(layers.indexOf(this), 1);
+    const { partner } = this;
+    if (partner) partner.#pair(null);
+    this.#leave(reason === "owner" || reason === "window");
+    if (hadFocus && this.kind !== "hint" && this.kind !== "message" && reason !== "window" && reason !== "replaced") this.#focusBack();
+    stack.settle();
+    try { this.#options.onClose?.(reason); } catch (error) { stack.host.report(error); }
+  }
+
+  #endOwner() {
+    if (this.open) this.close("owner");
+    else this.#remove?.();
+  }
+
+  /** Moves this open layer into the new window after its tree is adopted. */
+  #adopt(next: Win) {
+    if (this.anchor && (!this.anchor.isConnected || this.anchor.ownerDocument.defaultView !== next)) {
+      this.close("anchor");
+      return;
+    }
+    const prev = this.#stack, active = prev.win.document.activeElement as HTMLElement | null;
+    const hadFocus = active !== null && this.element.contains(active);
+    const at = prev.layers.indexOf(this);
+    if (at >= 0) prev.layers.splice(at, 1);
+    prev.settle();
+    next.document.body.append(this.element);
+    const target = stackOf(prev.host, next);
+    this.#stack = target;
+    target.layers.push(this);
+    target.settle();
+    if (hadFocus) {
+      if (active && canFocus(active)) active.focus({ preventScroll: true });
+      else this.focus();
+    }
+    if (this.anchor) this.#lay();
+  }
+
+  #replace(holders: readonly Layer[]) {
+    if (this.kind === "message") return;
+    for (const other of [...this.#stack.layers].reverse()) {
+      if (other === this || holders.includes(other) || other.kind === "dialog" || other.kind === "message") continue;
+      if (this.kind !== "hint" || other.kind === "hint") other.close("replaced");
+    }
+  }
+
+  #lay() {
+    const { anchor, element } = this;
+    if (!anchor || !this.open) return;
+    if (!visible(anchor)) return this.close("anchor");
+    const room = roomOf(this.#stack.win);
+    const maxW = Math.max(0, room.width - 2 * EDGE_PX), maxH = Math.max(0, room.height - 2 * EDGE_PX);
+    element.style.maxWidth = "";
+    const size = { width: element.offsetWidth, height: element.scrollHeight + element.offsetHeight - element.clientHeight };
+    const box = anchor.getBoundingClientRect();
+    const at = place({ anchor: this.#spot ? { left: box.left + this.#spot.x, top: box.top + this.#spot.y, width: 0, height: 0 } : box, size, room, side: this.#options.side ?? "below", align: this.#options.align ?? "start", gap: GAP_PX, edge: EDGE_PX });
+    element.dataset.side = at.side;
+    Object.assign(element.style, {
+      left: px(at.left), top: px(at.top),
+      maxWidth: at.width < size.width ? px(at.width) : "",
+      maxHeight: px(Math.min(maxH, at.height < size.height ? at.height : maxH)),
+    });
+    this.#moved?.rearm();
+  }
+
+  /** The state is closed at once; the picture may fade, but not when its owner or its window is gone. */
+  #leave(now: boolean) {
+    const { element, life } = this;
+    let left = false;
+    life.end();
+    this.#waits = null;
+    this.#moved = null;
+    element.inert = true;
+    element.dataset.leaving = "";
+    const fading = now ? [] : element.getAnimations({ subtree: true }).filter(animation => !("transitionProperty" in animation) && animation.effect?.getComputedTiming().iterations !== Infinity);
+    if (!fading.length) {
+      render(null, element);
+      element.remove();
+      this.#release();
+      return;
+    }
+    const win = this.#stack.win, { clock, report } = this.#stack.host;
+    const fade = new Life({ win: signal(win), clock, report: error => report(error) });
+    const remove = () => {
+      if (left) return;
+      left = true;
+      this.#remove = null;
+      fade.end();
+      render(null, element);
+      element.remove();
+      this.#release();
+    };
+    this.#remove = remove;
+    fade.on(win, "pagehide", remove);
+    fade.after(LEAVE_MS, remove);
+    void Promise.allSettled(fading.map(animation => animation.finished)).then(remove);
+  }
+
+  #focusBack() {
+    const doc = this.#stack.win.document;
+    for (const target of [...this.#before.slice(0, 1), this.#options.back?.() ?? null, ...this.#before.slice(1)]) {
+      if (!target || target.ownerDocument !== doc || target === doc.body || !canFocus(target)) continue;
+      target.focus({ preventScroll: true });
+      if (doc.activeElement === target) return;
+    }
+  }
+}
+
+/** Opens a layer in the window in which `ground` stands now. It closes at the latest with its owner. */
+export function openLayer(ground: Ground, owner: Life, options: LayerOptions): Layer | null {
+  if (owner.ended) return null;
+  return new Layer(stackOf(ground.host, ground.win.peek()), ground, owner, options);
+}
+
+/** Whether a dialog lies over the views of this window, so that what happens below it is not seen. */
+export const isCovered = (ground: Ground) => stacks.get(ground.host)?.get(ground.win.peek())?.layers.some(layer => layer.kind === "dialog") ?? false;
+
+/** What of ours stands in front of the views of this window and can be pressed. */
+export const inFront = (ground: Ground): readonly Element[] => stacks.get(ground.host)?.get(ground.win.peek())?.layers.filter(({ kind }) => kind !== "hint" && kind !== "message").map(({ element }) => element) ?? [];
+
+/** Asks for keys before every layer, for as long as a gesture or an open list needs them. */
+export function claimKeys(ground: Ground, owner: Life, take: (event: KeyboardEvent) => boolean): End {
+  if (owner.ended) return () => {};
+  return owner.effect(() => {
+    const stack = stackOf(ground.host, ground.win.value);
+    stack.claims.push(take);
+    stack.settle();
+    return () => {
+      const at = stack.claims.indexOf(take);
+      if (at >= 0) stack.claims.splice(at, 1);
+      stack.settle();
+    };
+  });
+}

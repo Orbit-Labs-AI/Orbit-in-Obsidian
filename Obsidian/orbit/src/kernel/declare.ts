@@ -173,6 +173,10 @@ export interface Way {
   readonly id?: string; readonly kind: "command" | "menu" | "ribbon" | "link" | "button"; readonly invokes: Operation; readonly input?: Json;
   readonly at?: string; readonly group?: "open" | "change" | "copy" | "danger"; readonly order?: number; readonly icon?: string;
   readonly name?: Words; readonly when?: When; readonly replaces?: readonly string[];
+  /** Offered only while a note is open; its operation gets the note as `path` if it takes one. */
+  readonly needs?: "note";
+  /** The hotkey that a command begins with, such as `Mod+Shift+M`. One that the person has set, for it or for what it replaces, counts instead. */
+  readonly hotkey?: string;
 }
 const surface = <Data, Code = Draw, const K extends string = string>(id: string, gives: K) => point<Data, Code, K>({ id, feature: `ui.${id}`, gives });
 export const views = surface<ViewData, Draw, "view">("views", "view");
@@ -217,11 +221,52 @@ export interface Pane {
   dispatch(spec: { readonly changes?: unknown; readonly effects?: unknown; readonly annotations?: unknown; readonly userEvent?: string }): void;
 }
 export interface PageNow { readonly raw: string; readonly panes: readonly Pane[] }
-export type Origin = { readonly is: "typed" | "carrier" | "other" } | { readonly is: "orbit"; readonly by: By; readonly module: string };
+export type Origin =
+  | { readonly is: "typed" }
+  | { readonly is: "orbit"; readonly by: By; readonly module: string }
+  | { readonly is: "carrier" }
+  | { readonly is: "other" };
+
 export interface Pages {
   turn<T>(path: string, origin: Origin, work: (now: PageNow) => { readonly write: string | null; then(saved: boolean): T }, signal: AbortSignal): Promise<T | null>;
   panes(path: string): readonly Pane[];
 }
+export interface NetMove {
+  readonly from: string;
+  readonly to: string;
+  readonly folder: boolean;
+  readonly origin: Origin;
+}
+
+export interface FileChange {
+  readonly files: readonly { readonly path: string; readonly is: "created" | "changed" | "deleted"; readonly origin: Origin }[];
+  readonly moved: readonly NetMove[];
+}
+
+export interface FileInfo {
+  readonly path: string;
+  readonly bytes: number;
+  readonly changed: number;
+  readonly folder: boolean;
+}
+
+export interface Files {
+  all(): Iterable<FileInfo>;
+  get(path: string): FileInfo | undefined;
+  read(path: string): Promise<string>;
+  bytes(path: string): Promise<Uint8Array>;
+  write(path: string, seen: string | null, text: string): Promise<boolean>;
+  move(from: string, to: string): Promise<boolean>;
+  trash(path: string): Promise<void>;
+}
+
+export const files: Service<Files> = service<Files>("files", {
+  en: "Vault files are not available on this device.",
+  zh: "当前设备无法访问笔记库文件。",
+});
+
+export const filesChanged: Signal<FileChange> = signal<FileChange>("host.filesChanged");
+
 export const pages = service<Pages>("host.pages", { en: "Notes cannot be read or written here.", zh: "当前无法读写笔记。" }, ["docmodel"]) as Service<Pages> & { readonly only: readonly ["docmodel"] };
 
 interface Option<T = any> { readonly words: Words; readonly type: Type<T>; readonly normal: T; readonly feature?: Feature }

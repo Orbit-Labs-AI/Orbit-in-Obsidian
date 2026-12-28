@@ -12,25 +12,23 @@ async function open(host) {
   return await enable(host);
 }
 
-let desktopPerson;
 async function enable(host) {
-  return await host.eval(async desktopPerson => {
+  return await host.eval(async () => {
     const { plugins } = window.app;
     await plugins.enablePlugin("orbit");
     const plugin = plugins.plugins.orbit;
     await plugin?.ready;
     const running = plugin?.running;
-    if (!running) throw new Error("No kernel: " + document.querySelector(".notice")?.textContent);
+    if (!running) throw new Error("No kernel: " + document.querySelector(".notice, .orbit-toast-text")?.textContent);
     const { host, orbit } = running;
     const settings = orbit.part("orbit").of.collections[0];
     return {
       form: host.form, keeps: host.disk.keeps, id: host.device.id, key: host.device.key,
       person: orbit.person, author: host.person.id, name: host.person.name,
-      stored: orbit.me.get(settings, "orbit@" + (desktopPerson ?? orbit.person))?.values ?? {},
-      own: orbit.me.get(settings, "orbit@" + orbit.person)?.values ?? {},
+      stored: orbit.me.get(settings, "orbit@me")?.values ?? {},
       problems: orbit.problems.map(problem => problem.where),
     };
-  }, desktopPerson);
+  });
 }
 
 async function disable(host) {
@@ -129,7 +127,7 @@ async function writeFailures(host) {
         } catch (error) { errors.push(error.message); }
       }
     } finally { fs.rename = rename; }
-    return { errors, notices: [...document.querySelectorAll(".notice")].map(node => node.textContent).join(" ") };
+    return { errors, notices: [...document.querySelectorAll(".notice, .orbit-toast-text")].map(node => node.textContent).join(" ") };
   });
   assert.equal(failures.errors.length, 2);
   assert.match(failures.notices, /Free space|腾出空间/);
@@ -193,7 +191,7 @@ async function refused(host) {
   });
   assert.equal((await enable(host)).stored["on.desktop"], false);
   await assert.rejects(act(host, "refused"));
-  assert.ok(await host.eval(() => Boolean(document.querySelector(".notice"))));
+  assert.ok(await host.eval(() => Boolean(document.querySelector(".notice, .orbit-toast-text"))));
   await disable(host);
   await host.eval(async () => {
     delete indexedDB.open;
@@ -230,7 +228,6 @@ try {
 
   let first;
   await session(device, async (host, initial) => {
-    desktopPerson = initial.person;
     assert.equal(initial.person, initial.author);
     assert.ok(initial.name);
     assert.equal(initial.keeps, "power");
@@ -286,7 +283,7 @@ try {
     await disable(host);
     const next = await enable(host);
     assert.equal(next.id, phone.id);
-    assert.equal(next.own["on.phone"], false);
+    assert.equal(next.stored["on.phone"], false);
     assert.equal(next.stored["on.desktop"], false);
     await disable(host);
     console.log("Phone emulation: local checkpoint, act, reload, no live lock or timer after unload");

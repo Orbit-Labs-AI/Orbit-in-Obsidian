@@ -21,13 +21,18 @@ npm test -- bundle
 npm run test:changed -- --base HEAD~1
 npm run check:docs
 node Obsidian/orbit/test/e2e/lifecycle.mjs
+node Obsidian/orbit/test/ui/shell/obsidian.app.check.ts ways
 ```
 
 `npm run build` replaces `Obsidian/orbit/dist/`. For another destination, use `npm run build -- --out <folder>` with a new or empty folder. Only `main.js`, `manifest.json` and, when present, `styles.css` ship. Do not commit them from the build folder. [The build](scripts/build.ts) enforces a single 3,000,000-byte budget for `main.js`, the other files’ individual budgets and a 5,000,000-byte sync limit per file. Put an optional `styles.css` in `src/ui/`; local `@import` rules are bundled.
 
-Pass test files or parts of filenames after `npm test --`; omit filters for all offline tests. The runner accepts `*.test.*` in TypeScript and JavaScript, including `.mjs` and `.cjs`, and finishes all batches before reporting failure. `test:changed` follows imports, including types and dynamic imports, through helpers in this package and its siblings. Refer to fixtures with `new URL("./note.md", import.meta.url)`; a changed fixture under `test/` with no known importer selects the nearest enclosing suite.
+Pass test files or parts of filenames after `npm test --`; omit filters for all offline tests. The runner accepts `*.test.*` in TypeScript and JavaScript, including `.mjs` and `.cjs`, and finishes all batches before reporting failure. `test:changed` follows imports (including types and dynamic imports) and uses Node to resolve relative CommonJS `require()` (`createRequire(importer).resolve`) and local `new URL(..., import.meta.url)` file or directory references (`URL` and `fileURLToPath`) through helpers in this package and its siblings. Deleted files and folders still match whoever named them, and a changed `.snapshot` selects its owning test alongside any directory reader. Refer to fixtures with `new URL("./note.md", import.meta.url)`; when in doubt it selects the next enclosing suite and names every changed file without a known reader.
 
-The last command needs Obsidian Desktop. The [isolated harness](../orbit-collab-core/docs/testing.md) checks desktop imports and looks for leftover nodes, listeners and globals after repeated reloads alone, in phone emulation and beside the existing plugins.
+`node Obsidian/orbit/test/modules/config/connected.app.check.ts` checks the settings, the first page and the search in Obsidian; its parts are `kept`, `off`, `first`, `again`, `find`, `looks-en`, `looks-zh`, `ways-one`, `ways-six` and `ways-ribbon`. With `-own` after `kept`, `off` or `find` the settings stand in a window of their own, as Obsidian does by default.
+
+`node Obsidian/orbit/test/modules/export/settings.app.check.ts` checks the two settings of the export in Obsidian, in English and Chinese: what `orbit-pdf` had stored is taken over, and a change counts at once for “Export to PDF”.
+
+The last two commands need Obsidian Desktop. The second one takes one of the parts `ways`, `states`, `restart`, `note` and `phone`, and shows a sample module in an isolated vault. For the first, the [isolated harness](../orbit-collab-core/docs/testing.md) checks desktop imports and looks for leftover nodes, listeners and globals after repeated reloads alone, in phone emulation and beside the existing plugins.
 
 ## Where code goes
 
@@ -37,14 +42,24 @@ The last command needs Obsidian Desktop. The [isolated harness](../orbit-collab-
 | --- | --- |
 | `main.ts` | `kernel`, `contracts`, `platform`, `ui`, `shared`, the module registry and Obsidian |
 | `modules/index.ts` | `kernel`, `contracts` and module implementations |
-| `contracts/` | `kernel` |
-| `shared/` | Types from `contracts` only. Use plain ECMAScript without DOM, Obsidian or Node globals. |
+| `contracts/` | `kernel`. Data-only module declarations. |
+| `shared/` | Types from `contracts` only. Use plain ECMAScript without DOM, Obsidian, Node globals or triple-slash references. |
 | `kernel/` | `shared` |
-| `platform/` | `kernel`, `contracts`, `shared`, Obsidian. Only `platform/desktop/` can import Node or Electron. Enter it with a literal `import()` from platform code on desktop only. |
-| `ui/` | `kernel`, `contracts`, `shared`, Obsidian |
+| `platform/` | `kernel`, `contracts`, `shared`, Obsidian. Only `platform/desktop/` can import Node or Electron. Enter it with a literal `import()` from platform code on desktop only. The boundary check catches accidental `import`, `import()`, `require`, host `window.require` and `getBuiltinModule`, not aliased hosts or nested destructuring; phone emulation in the [isolated harness](../orbit-collab-core/docs/testing.md) (`node Obsidian/orbit/test/e2e/lifecycle.mjs`) guards the phone at runtime. |
+| `ui/` | `kernel`, `contracts`, `shared`, Obsidian, `preact` and `@preact/signals` |
 | `modules/<id>/` | `kernel`, `contracts`, `ui`, `shared` and `import type` from `platform`. Never another module. |
 | `workers/` | `kernel`, `shared` and types from `contracts` |
 
+- Contract: Add `src/contracts/<id>.ts` for data-only module declarations and service tokens.
 - Module: Add `src/modules/<id>/` and matching `*.test.ts` files in `test/modules/<id>/`. Register one `{ of, load }` entry in `src/modules/index.ts`. Use ES modules, explicit `.ts` imports and syntax that Node can strip.
+- Interface: Declare views, dialogs, commands, ribbon signs, menu lines and code blocks in the contract of the module. The [shell](src/ui/shell/shell.ts) puts them into Obsidian and takes them away with the module. An operation opens a declared view or dialog with `context.use(screens).open(view, input)` from [`ui.host`](src/ui/host.ts), which also names the open note and gives the ground for a dialog of your own. A ribbon sign, a command or a menu line is offered only if its operation can run here and now, for this person, with exactly its input; a press asks again and says why if the answer has changed. If input is missing, the dialog whose `main` is the operation opens, provided that it takes what is given. A view that cannot do without input is not called when the saved one no longer fits: the person reads that it can't be found, and the ribbon sign of your module that only reads is the way back, if there is exactly one. A block of a feature that only a team has stays plain text for somebody who works alone. Import components and `screens` from [`src/ui/index.ts`](src/ui/index.ts) only. Lines with `at: "file"` or `at: "editor"` stand in the menus of Obsidian and receive `{ path }`. Catch a refusal that you want to explain in place with `await`; the shell says every other one in a short message. [The sample](test/ui/shell/sample.ts) shows each of these.
+- Settings: Declare a setting in the contract of its module, with a sentence for each value (`says`) and its place (`at`). Its words come from [the register](scripts/settings/register.jsonl); complaints, former settings and commands stand beside it. `npm run check:settings` checks them all. A setting with `first` also stands on the page that a new device sees once. Its ID is then in `told` of [`config.start`](src/contracts/config.ts), so whatever has to wait until somebody has read of it can ask. A command takes its name from its operation; `needs: "note"` offers it only while a note is open, and `hotkey` is what it begins with.
 - Worker: Add `src/workers/<id>.ts`. Put helpers in subfolders; only files directly under `src/workers/` become worker entries. Platform code passes the ID to [the worker factory](src/platform/worker.ts) and terminates the worker on disposal. Its code is embedded in `main.js` and runs from a Blob.
 - Dependency: Check the license, phone compatibility and bundle size. Run `npm install --save-exact --ignore-scripts <name>@<version>` at the root. Add `--save-dev` for tooling. Allow each runtime import as `npm:<specifier>` only in its owning layer, test that boundary and commit the root manifest and lockfile together.
+
+## Third-party data notices
+
+Bundled linguistic tables in `src/shared/match/` carry zero npm dependencies and include data from two upstream sources, with full verbatim license texts in [THIRD_PARTY_NOTICES.txt](THIRD_PARTY_NOTICES.txt):
+
+- `src/shared/match/pinyin-data.ts`: 8,105 characters (kTGH) and Mandarin readings (kTGHZ2013 and kXHC1983) from Unicode 18.0.0 Unihan (<https://www.unicode.org/Public/18.0.0/ucd/Unihan.zip>), licensed under `Unicode-3.0`.
+- `src/shared/match/t2s-data.ts`: 2,974 Traditional-to-Simplified pairs from `opencc-js` 1.4.2 TSCharacters (derived from `opencc-data`, <https://github.com/nk2028/opencc-data>), licensed under `Apache-2.0`.

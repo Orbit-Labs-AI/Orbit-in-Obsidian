@@ -1,0 +1,47 @@
+@layer orbit.parts {
+  .orbit-alert-bar {
+    display: flex;
+    align-items: flex-start;
+    gap: 10px;
+    padding-block: 6px;
+    border-block: 1px solid var(--orbit-line);
+  }
+
+  .orbit-alert-bar > .orbit-icon {
+    margin-block-start: calc((var(--orbit-target) - 1.125em) / 2);
+    color: var(--orbit-soft);
+  }
+
+  .orbit-alert-bar[data-tone="warn"] > .orbit-icon {
+    color: var(--orbit-warn);
+  }
+
+  .orbit-alert-bar[data-tone="crit"] > .orbit-icon {
+    color: var(--orbit-crit);
+  }
+
+  .orbit-alert-bar[data-tone="ai"] > .orbit-icon {
+    color: var(--orbit-ai);
+  }
+
+  .orbit-alert-bar-inside {
+    flex: 1 1 0;
+    display: flex;
+    flex-wrap: wrap;
+    align-items: flex-start;
+    gap: 0 16px;
+  }
+
+  .orbit-alert-bar-text {
+    flex: 1 1 18em;
+    max-inline-size: 44em;
+    padding-block: calc((var(--orbit-target) - 1.5em) / 2);
+    line-height: 1.5;
+    overflow-wrap: anywhere;
+  }
+
+  .orbit-alert-bar-exits {
+    display: flex;
+    flex-wrap: wrap;
+  }
+}

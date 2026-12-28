@@ -1,0 +1,3 @@
+{"old":"kernel/runtime.native-sync-start","to":"obsidian-sync.first-start-wait"}
+{"old":"store/store.wait-for-sync","to":"obsidian-sync.first-start-wait"}
+{"old":"sync/sync.first-download","to":"obsidian-sync.first-start-wait"}

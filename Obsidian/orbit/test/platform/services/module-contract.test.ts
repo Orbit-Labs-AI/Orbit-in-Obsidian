@@ -123,7 +123,7 @@ test("an unchanged module asks for every host service by name and runs end to en
     (await import("../../../src/kernel/index.ts")).Orbit.open(
       mac.host(),
       [...kit.modules, probe],
-      kit.setup({ person: "me" }),
+      kit.setup({ person: "me", workspace: { kind: "solo", name: "" } }),
     ),
   );
   await world.finish(orbit.caughtUp());
@@ -204,7 +204,7 @@ test("each optional service can be absent alone with bilingual missing text whil
       },
     };
     const { Orbit } = await import("../../../src/kernel/index.ts");
-    const orbit = await world.finish(Orbit.open(mac.host(), [...kit.modules, mod], kit.setup({ person: "me" })));
+    const orbit = await world.finish(Orbit.open(mac.host(), [...kit.modules, mod], kit.setup({ person: "me", workspace: { kind: "solo", name: "" } })));
     await world.finish(orbit.caughtUp());
     const result = await world.finish(orbit.me.call(checkOp, {}));
     assert.equal(result.out.count, String(hostServices.length - 1));

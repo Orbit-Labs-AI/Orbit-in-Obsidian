@@ -1,0 +1,679 @@
+{
+  "today": "2026-12-29",
+  "about": "Synthetic broken workspace (60 records, 59 distinct IDs) reproducing multi-device sync hazards: 2-cycle, 5-cycle, missing parents, deleted prerequisites, direct and 3-node parent self-ancestry, ancestor/grandparent/child/self prerequisites, duplicate ID B-040 with conflicting content, unknown states/people/projects, empty title, and exact 300-character English and Chinese titles.",
+  "workspace": {
+    "name": "潮汐同步故障样本",
+    "me": "linche"
+  },
+  "people": [
+    {
+      "id": "linche",
+      "name": "林澈",
+      "maintainer": true
+    },
+    {
+      "id": "yining",
+      "name": "沈以宁"
+    },
+    {
+      "id": "marta",
+      "name": "Marta Okafor"
+    },
+    {
+      "id": "muyuan",
+      "name": "周牧远",
+      "away": "2027-01-04"
+    },
+    {
+      "id": "kenji",
+      "name": "Kenji Takahashi"
+    },
+    {
+      "id": "shuxian",
+      "name": "顾书贤"
+    },
+    {
+      "id": "elena",
+      "name": "Elena Novak"
+    }
+  ],
+  "agents": [
+    {
+      "id": "alphaino.linche",
+      "name": "AlphainO · 林澈",
+      "of": "linche",
+      "state": "working",
+      "doing": "U-009, 第 14 页，共 28 页"
+    },
+    {
+      "id": "alphaino.yining",
+      "name": "AlphainO · 沈以宁",
+      "of": "yining",
+      "state": "asleep"
+    },
+    {
+      "id": "alphaino.marta",
+      "name": "AlphainO · Marta",
+      "of": "marta",
+      "state": "waiting",
+      "doing": "U-092, Waiting for threshold confirmation on 12S primer filter"
+    }
+  ],
+  "projects": [
+    {
+      "id": "guide",
+      "name": "候鸟手册",
+      "note": "projects/候鸟手册.md"
+    },
+    {
+      "id": "tidelog",
+      "name": "TideLog Client",
+      "note": "projects/TideLog Client.md",
+      "github": "tidewing/tidelog"
+    },
+    {
+      "id": "water-lab",
+      "name": "水质理化实验室",
+      "note": "projects/水质理化实验室.md"
+    },
+    {
+      "id": "rings",
+      "name": "环志数据库",
+      "note": "projects/环志数据库.md"
+    },
+    {
+      "id": "dna-assay",
+      "name": "eDNA Assay",
+      "note": "projects/eDNA Assay.md",
+      "github": "tidewing/edna-pipeline"
+    },
+    {
+      "id": "coast-map",
+      "name": "潮滩测绘",
+      "note": "projects/潮滩测绘.md"
+    }
+  ],
+  "tasks": [
+    {
+      "id": "B-001",
+      "title": "锁死第三章物种页最终页码（两台设备写入了互相等待）",
+      "status": "in-progress",
+      "priority": "high",
+      "due": "2027-01-10",
+      "project": "guide",
+      "owner": "linche",
+      "blockedBy": [
+        "B-002"
+      ],
+      "note": "Device A linked B-001 -> B-002 while offline"
+    },
+    {
+      "id": "B-002",
+      "title": "Generate print index page references from chapter-three layout",
+      "status": "todo",
+      "priority": "high",
+      "due": "2027-01-12",
+      "project": "guide",
+      "owner": "yining",
+      "blockedBy": [
+        "B-001"
+      ],
+      "note": "Device B linked B-002 -> B-001 while offline"
+    },
+    {
+      "id": "B-003",
+      "title": "Freeze TideLog sync packet schema v4.1",
+      "status": "in-progress",
+      "priority": "urgent",
+      "due": "2027-01-08",
+      "project": "tidelog",
+      "owner": "kenji",
+      "blockedBy": [
+        "B-007"
+      ]
+    },
+    {
+      "id": "B-004",
+      "title": "更新 iPad 离线写前日志序列化器",
+      "status": "todo",
+      "due": "2027-01-10",
+      "project": "tidelog",
+      "owner": "kenji",
+      "blockedBy": [
+        "B-003"
+      ]
+    },
+    {
+      "id": "B-005",
+      "title": "Run two-tablet replay soak test with 500 synthetic conflicts",
+      "status": "todo",
+      "due": "2027-01-12",
+      "project": "tidelog",
+      "owner": "elena",
+      "blockedBy": [
+        "B-004"
+      ]
+    },
+    {
+      "id": "B-006",
+      "title": "校验水样重金属测定结果的离线导入格式",
+      "status": "todo",
+      "due": "2027-01-14",
+      "project": "water-lab",
+      "owner": "shuxian",
+      "blockedBy": [
+        "B-005"
+      ]
+    },
+    {
+      "id": "B-007",
+      "title": "Sign off cross-team schema compatibility report for TideLog 2.4",
+      "status": "in-review",
+      "due": "2027-01-15",
+      "project": "tidelog",
+      "owner": "marta",
+      "blockedBy": [
+        "B-006"
+      ]
+    },
+    {
+      "id": "B-008",
+      "title": "补绘大滨鹬繁殖羽翼镜细节插图（父任务在另一台设备被删除）",
+      "status": "todo",
+      "priority": "medium",
+      "due": "2027-01-11",
+      "project": "guide",
+      "parent": "B-999",
+      "owner": "yining",
+      "note": "Parent B-999 was removed on another device"
+    },
+    {
+      "id": "B-009",
+      "title": "Verify missing-parent checklist item stays visible on board",
+      "status": "todo",
+      "kind": "checkbox",
+      "project": "tidelog",
+      "parent": "B-998",
+      "owner": "elena",
+      "page": "设计/TideLog 离线同步协议 v2.md#冲突恢复"
+    },
+    {
+      "id": "B-010",
+      "title": "导出冬季 S01–S18 断面盐度剖面图（前置任务 B-404 已被删）",
+      "status": "todo",
+      "priority": "high",
+      "due": "2027-01-09",
+      "project": "water-lab",
+      "owner": "shuxian",
+      "blockedBy": [
+        "B-404"
+      ]
+    },
+    {
+      "id": "B-011",
+      "title": "Publish banding recapture summary after partial prerequisite deletion",
+      "status": "backlog",
+      "due": "2027-01-20",
+      "project": "rings",
+      "owner": "muyuan",
+      "blockedBy": [
+        "B-028",
+        "B-405"
+      ]
+    },
+    {
+      "id": "B-012",
+      "title": "整理潮间带样方编号规则（自身被写成了自己的父任务）",
+      "status": "in-progress",
+      "priority": "high",
+      "due": "2027-01-06",
+      "project": "coast-map",
+      "parent": "B-012",
+      "owner": "marta"
+    },
+    {
+      "id": "B-013",
+      "title": "Parent-cycle step A: reorganize winter lab assay folders",
+      "status": "todo",
+      "project": "water-lab",
+      "parent": "B-015",
+      "owner": "shuxian"
+    },
+    {
+      "id": "B-014",
+      "title": "Parent-cycle step B: link ICP-MS calibration sheets to folders",
+      "status": "todo",
+      "project": "water-lab",
+      "parent": "B-013",
+      "owner": "elena"
+    },
+    {
+      "id": "B-015",
+      "title": "Parent-cycle step C: archive signed winter batch manifests",
+      "status": "todo",
+      "project": "water-lab",
+      "parent": "B-014",
+      "owner": "shuxian"
+    },
+    {
+      "id": "B-016",
+      "title": "完成第四章鸥类 16 个物种页校对",
+      "status": "in-progress",
+      "due": "2027-01-19",
+      "project": "guide",
+      "owner": "linche"
+    },
+    {
+      "id": "B-017",
+      "title": "核对黑嘴鸥冬季繁殖地分布图（错误地等待其父任务 B-016）",
+      "status": "todo",
+      "due": "2027-01-14",
+      "project": "guide",
+      "parent": "B-016",
+      "owner": "yining",
+      "blockedBy": [
+        "B-016"
+      ]
+    },
+    {
+      "id": "B-018",
+      "title": "Deliver TideLog 2.4 field diagnostic toolkit",
+      "status": "in-progress",
+      "due": "2027-01-28",
+      "project": "tidelog",
+      "owner": "kenji"
+    },
+    {
+      "id": "B-019",
+      "title": "Build offline WAL integrity inspector screen",
+      "status": "todo",
+      "due": "2027-01-21",
+      "project": "tidelog",
+      "parent": "B-018",
+      "owner": "kenji"
+    },
+    {
+      "id": "B-020",
+      "title": "Render corrupted page hex diff (illegally waits on grandparent B-018)",
+      "status": "todo",
+      "due": "2027-01-18",
+      "project": "tidelog",
+      "parent": "B-019",
+      "owner": "elena",
+      "blockedBy": [
+        "B-018"
+      ]
+    },
+    {
+      "id": "B-021",
+      "title": "提交 2026 环志年报终稿（父任务被错误设为等待其子任务 B-022）",
+      "status": "in-progress",
+      "due": "2027-01-16",
+      "project": "rings",
+      "owner": "muyuan",
+      "blockedBy": [
+        "B-022"
+      ]
+    },
+    {
+      "id": "B-022",
+      "title": "汇总秋季彩旗目击回传 84 条记录",
+      "status": "todo",
+      "due": "2027-01-12",
+      "project": "rings",
+      "parent": "B-021",
+      "owner": "muyuan"
+    },
+    {
+      "id": "B-023",
+      "title": "Self-blocked task: validate checksum on its own export artifact",
+      "status": "todo",
+      "due": "2027-01-07",
+      "project": "tidelog",
+      "owner": "kenji",
+      "blockedBy": [
+        "B-023"
+      ]
+    },
+    {
+      "id": "B-024",
+      "title": "等待保护区盖章的航拍申请单（旧插件写入了未知状态 blocked）",
+      "status": "blocked",
+      "due": "2027-01-05",
+      "project": "coast-map",
+      "owner": "muyuan"
+    },
+    {
+      "id": "B-025",
+      "title": "Triage incoming citizen-science shorebird reports (unknown status triaging)",
+      "status": "triaging",
+      "due": "2027-01-09",
+      "project": "rings",
+      "owner": "yining"
+    },
+    {
+      "id": "B-026",
+      "title": "封存 2025 年老版本实验记录模板（未知状态 archived）",
+      "status": "archived",
+      "project": "water-lab",
+      "owner": "shuxian"
+    },
+    {
+      "id": "B-027",
+      "title": "Malformed record imported with empty status string",
+      "status": "",
+      "project": "tidelog",
+      "owner": "elena"
+    },
+    {
+      "id": "B-028",
+      "title": "核对离职实习生移交的 2025 潮滩底栖生物采样袋（未知成员）",
+      "status": "todo",
+      "due": "2027-01-13",
+      "project": "water-lab",
+      "owner": "former_intern_zhao"
+    },
+    {
+      "id": "B-029",
+      "title": "Review conflict log left by removed tablet account (unknown people entry)",
+      "status": "in-review",
+      "due": "2027-01-04",
+      "project": "tidelog",
+      "owner": "kenji",
+      "people": [
+        "ghost_tablet_09",
+        "linche"
+      ]
+    },
+    {
+      "id": "B-030",
+      "title": "清理已注销智能体留下的半成品物种测量草稿",
+      "status": "in-progress",
+      "due": "2027-01-06",
+      "project": "guide",
+      "owner": "alphaino.retired"
+    },
+    {
+      "id": "B-031",
+      "title": "Orphaned task referencing deleted project ID retired-lab-2024",
+      "status": "todo",
+      "project": "retired-lab-2024",
+      "owner": "shuxian"
+    },
+    {
+      "id": "B-032",
+      "title": "",
+      "status": "todo",
+      "priority": "medium",
+      "due": "2027-01-08",
+      "project": "guide",
+      "owner": "linche",
+      "note": "Title wiped by interrupted mobile edit"
+    },
+    {
+      "id": "B-033",
+      "title": "Reconcile concurrent offline edits from field tablets Alpha-02 and Beta-07 covering 2026 autumn intertidal shorebird banding logs, GPS tidal elevation offsets (+/-1.5 cm), water-lab cadmium ICP-MS blank readings (0.05 ug/L), and chapter-three plate proofs before merging into the shared archive soon.",
+      "status": "in-progress",
+      "priority": "high",
+      "due": "2027-01-17",
+      "project": "tidelog",
+      "owner": "marta"
+    },
+    {
+      "id": "B-034",
+      "title": "复核两台野外离线平板在崇明东滩与如东潮间带同步后遗留的冲突任务记录，涵盖二零二六年秋季三百一十二条缺环号鸻鹬类环志原始台账、高潮线水位传感器漂移校准值正负一点五厘米、实验室痕量镉与砷电感耦合等离子体质谱空白滤膜背景计数复测表、以及长江口海岸候鸟手册第三章二十八个物种页印刷前终稿校样，逐项确认保留版本并清除因断网重连产生的循环依赖、悬空父级编号、已被删除的前置任务引用与重复标识冲突条目，同时把无法自动合并的现场备注与盐度测定偏差值整理成书面核对清单，连同两台设备的原始同步日志一并归档至年度质量复核目录供两位负责人交叉签字确认，确保后续离线客户端导入与跨年度统计报表不再出现静默覆盖或数据丢失问题。",
+      "status": "in-review",
+      "priority": "high",
+      "due": "2027-01-19",
+      "project": "water-lab",
+      "owner": "shuxian"
+    },
+    {
+      "id": "B-040",
+      "title": "设备 A 版本：确认 2027 年 1 月印厂打样日期为 1 月 12 日",
+      "status": "in-progress",
+      "priority": "urgent",
+      "due": "2027-01-12",
+      "project": "guide",
+      "owner": "linche",
+      "note": "Written offline on laptop A at 22:14"
+    },
+    {
+      "id": "B-035",
+      "title": "启用旧版 2024 盐度折光仪换算表",
+      "status": "canceled",
+      "project": "water-lab",
+      "owner": "shuxian",
+      "note": "Canceled after new digital probe arrived"
+    },
+    {
+      "id": "B-036",
+      "title": "Compute winter estuary density table (waits on canceled prerequisite B-035)",
+      "status": "todo",
+      "due": "2027-01-11",
+      "project": "water-lab",
+      "owner": "elena",
+      "blockedBy": [
+        "B-035"
+      ]
+    },
+    {
+      "id": "B-037",
+      "title": "归档 2026 秋季 eDNA 测序原始数据（父任务已 done 但仍有未完成子任务）",
+      "status": "done",
+      "due": "2026-12-24",
+      "completed": "2026-12-22",
+      "project": "dna-assay",
+      "owner": "marta"
+    },
+    {
+      "id": "B-038",
+      "title": "Verify MD5 checksums of remaining 6 FASTQ.gz archives under done parent B-037",
+      "status": "todo",
+      "due": "2027-01-05",
+      "project": "dna-assay",
+      "parent": "B-037",
+      "owner": "elena"
+    },
+    {
+      "id": "B-039",
+      "title": "Task referencing nonexistent related ID B-888 and duplicate blockedBy entries",
+      "status": "todo",
+      "due": "2027-01-10",
+      "project": "tidelog",
+      "owner": "kenji",
+      "blockedBy": [
+        "B-041",
+        "B-041"
+      ],
+      "related": [
+        "B-888"
+      ]
+    },
+    {
+      "id": "B-041",
+      "title": "导出正常可用的 2026 冬季采样点坐标清单（WGS84）",
+      "status": "in-progress",
+      "priority": "medium",
+      "due": "2027-01-04",
+      "project": "coast-map",
+      "owner": "marta"
+    },
+    {
+      "id": "B-042",
+      "title": "Confirm reserve access badges for January bird-count volunteers",
+      "status": "done",
+      "completed": "2026-12-21",
+      "project": "guide",
+      "owner": "linche"
+    },
+    {
+      "id": "B-043",
+      "title": "核对第三章黑腹滨鹬迁徙路线图配色",
+      "status": "done",
+      "completed": "2026-12-19",
+      "project": "guide",
+      "owner": "yining"
+    },
+    {
+      "id": "B-044",
+      "title": "Benchmark SQLite WAL checkpoint latency under 500 concurrent writes",
+      "status": "in-progress",
+      "due": "2027-01-07",
+      "project": "tidelog",
+      "owner": "kenji"
+    },
+    {
+      "id": "B-045",
+      "title": "核查实验台酸雾通风柜风速（0.5 m/s）季度记录",
+      "status": "done",
+      "completed": "2026-12-15",
+      "project": "water-lab",
+      "owner": "shuxian"
+    },
+    {
+      "id": "B-046",
+      "title": "Prepare 2027 spring shorebird banding permit renewal packet",
+      "status": "todo",
+      "due": "2027-02-01",
+      "project": "rings",
+      "owner": "muyuan"
+    },
+    {
+      "id": "B-047",
+      "title": "检查 eDNA 过滤泵电池续航并补配两组 18650 备用电芯",
+      "status": "todo",
+      "kind": "checkbox",
+      "due": "2027-01-03",
+      "project": "dna-assay",
+      "owner": "elena",
+      "page": "实验室/野外采样装备清单.md#eDNA"
+    },
+    {
+      "id": "B-040",
+      "title": "Device B version: postpone press proof check to 2027-01-19 after map fixes",
+      "status": "todo",
+      "priority": "medium",
+      "due": "2027-01-19",
+      "project": "coast-map",
+      "owner": "marta",
+      "note": "Written offline on tablet B at 22:19 with conflicting ID B-040"
+    },
+    {
+      "id": "B-048",
+      "title": "校对《候鸟手册》封底推荐语标点",
+      "status": "done",
+      "completed": "2026-12-23",
+      "project": "guide",
+      "owner": "linche"
+    },
+    {
+      "id": "B-049",
+      "title": "Add regression test for duplicate task ID handling in sync importer",
+      "status": "todo",
+      "due": "2027-01-09",
+      "project": "tidelog",
+      "owner": "kenji"
+    },
+    {
+      "id": "B-050",
+      "title": "整理 2026 年 12 月水样冷藏库耗电与停电告警记录",
+      "status": "done",
+      "completed": "2026-12-24",
+      "project": "water-lab",
+      "owner": "shuxian"
+    },
+    {
+      "id": "B-051",
+      "title": "Review bilingual error copy when a sync cycle is detected on open",
+      "status": "in-review",
+      "due": "2027-01-05",
+      "project": "tidelog",
+      "owner": "marta"
+    },
+    {
+      "id": "B-052",
+      "title": "核对崇明东滩观鸟台望远镜借用登记本",
+      "status": "done",
+      "completed": "2026-12-16",
+      "owner": "linche"
+    },
+    {
+      "id": "B-053",
+      "title": "Verify offline task-graph renderer does not hang on 5-node dependency cycle",
+      "status": "todo",
+      "due": "2027-01-11",
+      "project": "tidelog",
+      "owner": "elena",
+      "blockedBy": [
+        "B-044"
+      ]
+    },
+    {
+      "id": "B-054",
+      "title": "完成冬季河口沉积物重金属测定批次汇总（父框）",
+      "status": "in-progress",
+      "due": "2027-01-18",
+      "project": "water-lab",
+      "owner": "shuxian"
+    },
+    {
+      "id": "B-055",
+      "title": "Check cadmium ICP-MS duplicate variance inside B-054 (waits on B-056 -> inherited loop)",
+      "status": "todo",
+      "due": "2027-01-16",
+      "project": "water-lab",
+      "parent": "B-054",
+      "owner": "elena",
+      "blockedBy": [
+        "B-056"
+      ]
+    },
+    {
+      "id": "B-056",
+      "title": "签发实验室跨断面汇总质检单（等待父框 B-054，形成跨框两跳循环）",
+      "status": "todo",
+      "due": "2027-01-14",
+      "project": "water-lab",
+      "owner": "shuxian",
+      "blockedBy": [
+        "B-054"
+      ]
+    },
+    {
+      "id": "B-057",
+      "title": "Trim trailing whitespace in legacy YAML frontmatter task blocks",
+      "status": "done",
+      "completed": "2026-12-14",
+      "project": "tidelog",
+      "owner": "kenji"
+    },
+    {
+      "id": "B-058",
+      "title": "盘点 2026 年度实验室标液剩余有效期并列出补购单",
+      "status": "todo",
+      "due": "2027-01-15",
+      "project": "water-lab",
+      "owner": "shuxian"
+    },
+    {
+      "id": "B-059",
+      "title": "Write post-mortem checklist for resolving multi-device ID collisions",
+      "status": "backlog",
+      "kind": "page",
+      "due": "2027-01-25",
+      "project": "tidelog",
+      "owner": "marta",
+      "page": "设计/双设备冲突排查手册.md"
+    }
+  ],
+  "states": {
+    "backlog": "待规划",
+    "todo": "待处理",
+    "in-progress": "进行中",
+    "in-review": "待验收",
+    "done": "已完成",
+    "canceled": "已取消"
+  },
+  "relations": "parent = belongs under; blockedBy = can start only when that one is done. A parent never waits for its own subtasks. No parent and no blockedBy: stands alone."
+}

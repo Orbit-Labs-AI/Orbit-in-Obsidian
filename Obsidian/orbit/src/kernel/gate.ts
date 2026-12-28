@@ -5,7 +5,7 @@ import type { Host } from "./store/host.ts";
 import { collection, type AnyCollection, type Archive, type Look, type Revision } from "./store/record.ts";
 import { Refusal, text, type Words } from "./store/schema.ts";
 import type { Store } from "./store/store.ts";
-import { agree, expired, questions, resolveConflict, stopWaiting, switchModule, undo } from "./own.ts";
+import { agree, expired, questions, resolveConflict, stopWaiting, switchModule, undo, type UndoPlan } from "./own.ts";
 import { freeze, GONE, ORDER, same } from "./store/table.ts";
 import { reviewed, Tx } from "./store/tx.ts";
 import type { Work } from "./work.ts";
@@ -38,7 +38,7 @@ export interface Doing<I = any, O = any, P = any, S = any> {
 export const looking = <I, O = void, P = never, S = unknown>(doing: { look(input: I, eye: Eye): Promise<S> | AsyncGenerator<P, S, void>; do(tx: Tx, input: I, seen: S): O }): Doing<I, O, P> => doing;
 
 export interface Asked { readonly by: By; readonly via: string; readonly operation: Operation; readonly input: unknown; readonly changes?: readonly Change[] }
-export type May = { readonly yes: true } | { readonly yes: false; readonly code: string; readonly says: Words; readonly decides?: string };
+export type May = { readonly yes: true } | { readonly yes: false; readonly code: string; readonly says: Words; readonly decides?: string; readonly module?: string };
 export interface Guard { may(asked: Asked): May; sees(by: By, of: Collection<any>, key: string): boolean }
 export type Rule = (asked: Asked) => void;
 const no = (code: string, en: string, zh: string): May => ({ yes: false, code, says: { en, zh } });
@@ -124,9 +124,9 @@ export class Gate {
   readonly #homes = new Map<string, { readonly operation: Operation; readonly home: Home }>();
   readonly #guards: Home[] = [];
   readonly #running = new Map<string, { readonly sum: string; readonly done: Promise<Done<any>> }>();
-  readonly #report: (where: string, error: unknown) => void;
+  readonly #report: (where: string, error: unknown, unheard?: Caller) => void;
 
-  constructor(store: Store, host: Host, work: Work, report: (where: string, error: unknown) => void, find: (name: string) => Collection<any> | undefined, speak: (caller: Caller) => Speaker) {
+  constructor(store: Store, host: Host, work: Work, report: (where: string, error: unknown, unheard?: Caller) => void, find: (name: string) => Collection<any> | undefined, speak: (caller: Caller) => Speaker) {
     this.#speak = speak;
     this.#find = find;
     this.#store = store;
@@ -167,7 +167,7 @@ export class Gate {
 
   #available({ by, via }: Pick<Caller, "by" | "via">, operation: Operation): May {
     const found = this.#homes.get(operation.id);
-    if (found?.operation !== operation || !found.home.on) return no("off", `${operation.id} is switched off`, "模块未开启");
+    if (found?.operation !== operation || !found.home.on) return { ...no("off", `${operation.id} is switched off`, "模块未开启"), ...(found && { module: found.home.id }) };
     const missing = found.home.missing(operation);
     if (missing) return { yes: false, code: "off", says: missing };
     if (via === "note" && by.agent) return no("person-only", `${operation.id} is done by the person in the window, by nobody else`, "只有本人可以在窗口中操作");
@@ -233,6 +233,12 @@ export class Gate {
         return allowed(of, id) ? row : undefined;
       },
       deleted: (of, id) => !signal.aborted && owns?.(of) ? lookUp.deleted(of, id) : undefined,
+      deletedOf: function* (of) {
+        if (signal.aborted || !owns?.(of)) return;
+        observe?.(of.id);
+        const key = Object.keys(of.key)[0]!;
+        for (const row of lookUp.deletedOf(of)) if (allowed(of, (row as Record<string, string>)[key]!)) yield row;
+      },
       nameOf: key => this.#store.nameOf(key, allowed),
       get: (of, id) => allowed(of, id) ? lookUp.get(of, id) : undefined,
       all: function* (of) {
@@ -342,7 +348,7 @@ export class Gate {
 
   call<I, O, P>(operation: Operation<I, O, P>, input: I, caller: Caller, options: Options = {}): Call<O, P> {
     const call = new Call<O, P>(options.signal, String(++this.#next));
-    return call.run(this.#once(operation, input, caller, { ...options }, call), error => this.#report(operation.id, error));
+    return call.run(this.#once(operation, input, caller, { ...options }, call), error => this.#report(operation.id, error, caller));
   }
 
   async #once<O>(operation: Operation, given: unknown, caller: Caller, options: Options, call: Call<O, any>): Promise<Done<O>> {
@@ -422,7 +428,8 @@ export class Gate {
       if (home.living !== living) throw new Refusal("off", `"${home.id}" was switched off`, { module: home.id });
     }
 
-    const resolving = operation === resolveConflict, undoing: Act | undefined = operation === undo ? (seen as { act: Act }).act : undefined;
+    const reversing = operation === undo ? seen as UndoPlan : undefined;
+    const resolving = operation === resolveConflict, undoing = reversing?.act;
     if (undoing && this.#guards.length) for (const c of undoing.do) {
       const of = this.#find(c.in);
       if (!of || !this.sees(by, of, c.id)) throw privateRead();
@@ -431,7 +438,16 @@ export class Gate {
     const invoked = new Map<Operation, unknown>([[operation, input]]);
     if (source) {
       const original = this.#homes.get(source)?.operation ?? this.#aliases.get(source);
-      if (original) invoked.set(original, undefined);
+      if (original) {
+        invoked.set(original, undefined);
+        const owner = this.#homes.get(original.id)!.home;
+        if (reversing && original.with?.length) for (const change of reversing.act.do) {
+          const of = this.#find(change.in);
+          if (!change.made || !of || owner.owns(of)) continue;
+          const rules = this.#rules.get(of.id);
+          if (rules?.some(([, rule]) => rule.create) && !rules.some(([, rule]) => rule.delete)) reversing.keep.add(of.id);
+        }
+      }
       else if (by.agent || via !== "window") throw new Refusal("person-only", "only a person may settle a change from an unknown operation");
     }
     const reaching = operation.does === "reach" && !("legacy" in operation);

@@ -13,7 +13,7 @@ const machine = async (seed: number, disk: Disk, local: Disk, renewed: string[])
     disk, local, clock: new Time(), hash: async text => hash(text),
     device: { id: "mac", renew: async why => { renewed.push(why); } },
     random: length => Array.from({ length }, () => "0123456789abcdefghijklmnopqrstuvwxyz"[pick(36)]).join(""),
-  }, modules, { person: "ann", services: [offer(notes, { review: async () => false, read: async () => undefined, replace: async () => true, watch: () => {} })] });
+  }, modules, { workspace: { kind: "solo", name: "" }, person: "ann", services: [offer(notes, { review: async () => false, read: async () => undefined, replace: async () => true, watch: () => {} })] });
 };
 
 test("after a kill the first act of the next run names the last act that reached the disk", async () => {

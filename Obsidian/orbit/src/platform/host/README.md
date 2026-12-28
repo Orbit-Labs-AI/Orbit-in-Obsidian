@@ -7,6 +7,10 @@ English | [简体中文](README.zh-CN.md)
 
 [Startup](../../main.ts) checks for ES2024 and Web Locks before importing the kernel and [module registry](../../modules/index.ts). Use iOS 17.4 or newer, or a current Android WebView. Obsidian need not wait for disk access. Wait for `plugin.ready` and check `plugin.running` before using Orbit. Windows of one app share a kernel. A second owner of a local image waits for a browser lock. On quit Orbit drains pending work, but waits at most 5 seconds for a stuck start or close.
 
+Before recovery the host checks the [Team store and settings paths](location.ts) and supplies `setup.workspace` to `Orbit.open`. A Team record, an empty or unreadable Team store, or unreadable Sync state selects Team mode. A personal folder such as `Collaboration/Documents`, an old plugin folder alone or Sync state with `maintainers: null` does not.
+
+While Orbit runs solo, an arriving Team path pauses vault writes immediately, including staged files awaiting publication. If the check confirms Team mode, Orbit notifies the user and restarts. Drafts stay on the device. Removing Team files does not switch a running session back to solo.
+
 ## What survives
 
 [File writes](disk.ts) stage UTF-8 text under a unique hidden name beside the destination. On a phone, Orbit moves an existing file aside before publishing the new one. If interrupted, it restores the old file when the destination is missing. The first scan cleans Orbit’s own staging files throughout `Orbit/` after a day. An invalid entry is reported and skipped.
@@ -17,9 +21,9 @@ English | [简体中文](README.zh-CN.md)
 
 ## Which device opens the folder
 
-[The profile](location.ts) recognises the same desktop volume and folder number. A different number at the old path requires confirmation. Where no number is available, including on phones, the same location must also have an intact log file written by this device. Otherwise Orbit asks before reusing private data. No marker travels with the files. The local author ID stays the same when the displayed name changes. A missing name displays as **Me** in English and **我** in Chinese.
+[The profile](location.ts) recognises the same desktop volume and folder number. A different number at the old path requires confirmation. Where no number is available, including on phones, the same location must also have an intact log file written by this device. Otherwise Orbit asks before reusing private data. No marker travels with the files. The local author ID stays the same when the displayed name changes. A missing name displays as "Me" in English and "我" in Chinese.
 
-A new location gets a separate image and key. When the log identifies one previous device here, Orbit asks once. Choose **Use previous device** only if you moved the vault. This brings its drafts, key and author to the new location. Reopening the old folder creates a fresh device and tells you. **Keep as copy**, **New vault** or no answer leaves the original untouched. If another writer starts using this device’s own log folder after a disk copy, Orbit creates a new device and key and restarts.
+A new location gets a separate image and key. When the log identifies one previous device here, Orbit asks once. Choose "Use previous device" only if you moved the vault. This brings its drafts, key and author to the new location. Reopening the old folder creates a fresh device and tells you. "Keep as copy", "New vault" or no answer leaves the original untouched. If another writer starts using this device’s own log folder after a disk copy, Orbit creates a new device and key and restarts.
 
 ## When work runs
 

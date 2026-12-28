@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { copyFile, cp, mkdir, rename, writeFile } from "node:fs/promises";
+import { copyFile, cp, mkdir, rename, symlink, writeFile } from "node:fs/promises";
 import { createServer } from "node:http";
 import { join } from "node:path";
 import { setTimeout as delay } from "node:timers/promises";
@@ -289,6 +289,7 @@ try {
       postMessage(event.data.byteLength);
     };
   `);
+  await symlink(join(source, "../../node_modules"), join(probe, "node_modules"));
   await rename(join(probe, "src/main.ts"), join(probe, "src/runtime.ts"));
   await writeFile(join(probe, "src/main.ts"), `
     import OrbitPlugin from "./runtime.ts";
