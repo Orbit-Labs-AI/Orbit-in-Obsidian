@@ -22,11 +22,12 @@ function allStillText(doc: StillDocument): string {
   const walk = (blocks: readonly Still[]) => {
     for (const b of blocks) {
       if (b.is === "title") parts.push(b.text);
-      else if (b.is === "heading") parts.push(stillTextToPlain(b.content));
-      else if (b.is === "text") parts.push(b.text);
-      else if (b.is === "paragraph") parts.push(stillTextToPlain(b.runs));
+      else if (b.is === "heading" || b.is === "paragraph") parts.push(stillTextToPlain(b.content));
       else if (b.is === "list") {
-        for (const it of b.items) parts.push(it.runs ? stillTextToPlain(it.runs) : it.text);
+        for (const it of b.items) {
+          parts.push(stillTextToPlain(it.content));
+          if (it.blocks) walk(it.blocks);
+        }
       } else if (b.is === "table") {
         for (const c of b.head) parts.push(isStillCellObject(c) ? stillTextToPlain(c.content) : stillTextToPlain(c));
         for (const row of b.rows) {
@@ -177,40 +178,37 @@ describe("fromNote(tree, ways)", () => {
     assert.ok(h1 && h2 && h2.id);
 
     const firstPara = doc.blocks.find(b => b.is === "paragraph");
-    assert.ok(firstPara && firstPara.is === "paragraph");
-    assert.ok(firstPara.runs.some(r => r.is === "text" && r.bold && r.text === "bold"));
-    assert.ok(firstPara.runs.some(r => r.is === "text" && r.italic && r.text === "italic"));
-    assert.ok(firstPara.runs.some(r => r.is === "text" && r.bold && r.italic && r.text === "both"));
-    assert.ok(firstPara.runs.some(r => r.is === "text" && r.struck && r.text === "struck"));
-    assert.ok(firstPara.runs.some(r => r.is === "text" && r.highlight && r.text === "highlight"));
-    assert.ok(firstPara.runs.some(r => r.is === "text" && r.code && r.text === "inline code"));
-    assert.ok(firstPara.runs.some(r => r.is === "text" && r.underline && r.text === "under"));
-    assert.ok(firstPara.runs.some(r => r.is === "text" && r.sup && r.text === "2"));
-    assert.ok(firstPara.runs.some(r => r.is === "text" && r.sub && r.text === "2"));
-    assert.ok(firstPara.runs.some(r => r.is === "math" && r.latex === "e^{i\\pi}+1=0"));
+    assert.ok(firstPara && firstPara.is === "paragraph" && Array.isArray(firstPara.content));
+    assert.ok(firstPara.content.some(r => r.is === "text" && r.bold && r.text === "bold"));
+    assert.ok(firstPara.content.some(r => r.is === "text" && r.italic && r.text === "italic"));
+    assert.ok(firstPara.content.some(r => r.is === "text" && r.bold && r.italic && r.text === "both"));
+    assert.ok(firstPara.content.some(r => r.is === "text" && r.struck && r.text === "struck"));
+    assert.ok(firstPara.content.some(r => r.is === "text" && r.highlight && r.text === "highlight"));
+    assert.ok(firstPara.content.some(r => r.is === "text" && r.code && r.text === "inline code"));
+    assert.ok(firstPara.content.some(r => r.is === "text" && r.underline && r.text === "under"));
+    assert.ok(firstPara.content.some(r => r.is === "text" && r.sup && r.text === "2"));
+    assert.ok(firstPara.content.some(r => r.is === "text" && r.sub && r.text === "2"));
+    assert.ok(firstPara.content.some(r => r.is === "math" && r.latex === "e^{i\\pi}+1=0"));
 
     const linkPara = doc.blocks.filter(b => b.is === "paragraph")[1]!;
-    assert.equal(linkPara.is, "paragraph");
-    assert.ok(linkPara.runs.some(r => r.is === "link" && r.to === "https://example.org/spec" && !r.internal));
-    assert.ok(linkPara.runs.some(r => r.is === "link" && r.to === "https://example.org/ref"));
-    assert.ok(linkPara.runs.some(r => r.is === "link" && r.to === "https://example.org/bare"));
-    assert.ok(linkPara.runs.some(r => r.is === "link" && r.internal && r.to === h2.id));
-    assert.equal(linkPara.runs.filter(r => r.is === "footnote").length, 2);
+    assert.ok(linkPara.is === "paragraph" && Array.isArray(linkPara.content));
+    assert.ok(linkPara.content.some(r => r.is === "link" && r.to === "https://example.org/spec" && !r.internal));
+    assert.ok(linkPara.content.some(r => r.is === "link" && r.to === "https://example.org/ref"));
+    assert.ok(linkPara.content.some(r => r.is === "link" && r.to === "https://example.org/bare"));
+    assert.ok(linkPara.content.some(r => r.is === "link" && r.internal && r.to === h2.id));
+    assert.equal(linkPara.content.filter(r => r.is === "footnote").length, 2);
 
     const list = doc.blocks.find(b => b.is === "list");
-    assert.ok(list && list.is === "list");
-    assert.equal(list.items.length, 6);
+    assert.ok(list && list.is === "list" && !list.ordered);
+    assert.equal(list.items.length, 3);
     assert.deepEqual(
-      list.items.map(it => ({ level: it.level, ordered: Boolean(it.ordered), ticked: it.ticked })),
-      [
-        { level: 0, ordered: false, ticked: undefined },
-        { level: 1, ordered: false, ticked: undefined },
-        { level: 2, ordered: true, ticked: undefined },
-        { level: 2, ordered: true, ticked: undefined },
-        { level: 0, ordered: false, ticked: true },
-        { level: 0, ordered: false, ticked: false },
-      ],
+      list.items.map(it => it.ticked),
+      [undefined, true, false],
     );
+    const sub1 = list.items[0]!.blocks?.[0];
+    assert.ok(sub1 && sub1.is === "list" && !sub1.ordered && sub1.items.length === 1);
+    const sub2 = sub1.items[0]!.blocks?.[0];
+    assert.ok(sub2 && sub2.is === "list" && sub2.ordered && sub2.items.length === 2);
 
     const table = doc.blocks.find(b => b.is === "table");
     assert.ok(table && table.is === "table");
@@ -220,7 +218,7 @@ describe("fromNote(tree, ways)", () => {
 
     const quote = doc.blocks.find(b => b.is === "quote");
     assert.ok(quote && quote.is === "quote");
-    assert.ok(!stillTextToPlain((quote.blocks[0] as Extract<Still, { is: "paragraph" }>).runs).includes(">"));
+    assert.ok(!stillTextToPlain((quote.blocks[0] as Extract<Still, { is: "paragraph" }>).content).includes(">"));
 
     const callout = doc.blocks.find(b => b.is === "callout");
     assert.ok(callout && callout.is === "callout");
@@ -239,11 +237,11 @@ describe("fromNote(tree, ways)", () => {
 
     const pics = doc.blocks.filter(b => b.is === "picture");
     assert.equal(pics.length, 2);
-    assert.equal(pics[0]!.width, 360);
-    assert.equal(pics[0]!.height, 180);
+    assert.equal(pics[0]!.widthPx, 360);
+    assert.equal(pics[0]!.heightPx, 180);
     assert.equal(stillTextToPlain(pics[0]!.caption!), "Architecture Diagram");
-    assert.equal(pics[1]!.width, 240);
-    assert.equal(pics[1]!.height, 120);
+    assert.equal(pics[1]!.widthPx, 240);
+    assert.equal(pics[1]!.heightPx, 120);
     assert.deepEqual(requestedPictures, [
       { target: "chart.png", width: 360 },
       { target: "assets/mini.png", width: 240, height: 120 },
@@ -530,9 +528,9 @@ describe("fromNote(tree, ways)", () => {
     assert.ok(h1 && stillTextToPlain(h1.content) === "Setext Title");
 
     const breakPara = doc.blocks.find((b): b is Extract<Still, { is: "paragraph" }> => b.is === "paragraph");
-    assert.ok(breakPara);
-    assert.equal(breakPara.runs.filter(r => r.is === "break").length, 3);
-    const plain = stillTextToPlain(breakPara.runs);
+    assert.ok(breakPara && Array.isArray(breakPara.content));
+    assert.equal(breakPara.content.filter(r => r.is === "break").length, 3);
+    const plain = stillTextToPlain(breakPara.content);
     assert.ok(plain.includes("*literal*"));
     assert.ok(plain.includes("$5."));
 
@@ -540,17 +538,18 @@ describe("fromNote(tree, ways)", () => {
     assert.ok(displayMath && displayMath.latex === "E = mc^2");
 
     const inlineImgPara = doc.blocks.find(
-      (b): b is Extract<Still, { is: "paragraph" }> => b.is === "paragraph" && b.runs.some(r => r.is === "picture"),
+      (b): b is Extract<Still, { is: "paragraph" }> =>
+        b.is === "paragraph" && Array.isArray(b.content) && b.content.some(r => r.is === "picture"),
     );
-    assert.ok(inlineImgPara);
-    const imgRun = inlineImgPara.runs.find(r => r.is === "picture")!;
+    assert.ok(inlineImgPara && Array.isArray(inlineImgPara.content));
+    const imgRun = inlineImgPara.content.find(r => r.is === "picture")!;
     assert.equal(imgRun.is, "picture");
-    assert.equal(imgRun.width, 24);
-    assert.equal(imgRun.height, 24);
+    assert.equal(imgRun.widthPx, 24);
+    assert.equal(imgRun.heightPx, 24);
 
     const firstList = doc.blocks.find((b): b is Extract<Still, { is: "list" }> => b.is === "list");
-    assert.ok(firstList && firstList.ordered && firstList.start === 5);
-    assert.ok(doc.blocks.some(b => b.is === "code" && b.language === "py"));
+    assert.ok(firstList && firstList.ordered && firstList.start === 5 && firstList.items.length === 2);
+    assert.ok(firstList.items[0]!.blocks?.some(b => b.is === "code" && b.language === "py"));
 
     const text = allStillText(doc);
     assert.equal(text.split("Shared paragraph.").length - 1, 2);

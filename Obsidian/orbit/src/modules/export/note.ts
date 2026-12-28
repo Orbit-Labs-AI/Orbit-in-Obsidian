@@ -713,6 +713,7 @@ interface DocContext {
   readonly footnoteDefs: Map<string, Extract<Block, { kind: "footnote" }>>;
   readonly anchors: Map<string, string>;
   readonly headingIds: Map<Heading, string>;
+  readonly blockIds: Map<Block, string>;
   readonly fnPrefix: string;
   readonly depth: number;
   readonly ancestors: ReadonlySet<string>;
@@ -729,6 +730,7 @@ function buildDocContext(
   const footnoteDefs = collectFootnoteDefinitions(tree);
   const anchors = new Map<string, string>();
   const headingIds = new Map<Heading, string>();
+  const blockIds = new Map<Block, string>();
 
   for (const block of tree.blocks()) {
     if (block.kind === "heading") {
@@ -744,10 +746,23 @@ function buildDocContext(
           anchors.set("^" + mark.value, id);
         }
       }
+    } else {
+      let id: string | undefined;
+      for (const mark of tree.marks(block)) {
+        if (mark.kind === "id") {
+          if (!id) {
+            id = "b-" + ++state.headingSerial;
+            blockIds.set(block, id);
+          }
+          if (!anchors.has("^" + mark.value)) {
+            anchors.set("^" + mark.value, id);
+          }
+        }
+      }
     }
   }
 
-  return { tree, linkDefs, footnoteDefs, anchors, headingIds, fnPrefix, depth, ancestors };
+  return { tree, linkDefs, footnoteDefs, anchors, headingIds, blockIds, fnPrefix, depth, ancestors };
 }
 
 function delimiterLength(tok: Inline): number {
@@ -889,7 +904,7 @@ async function renderInlineRange(
         state.emittedFootnoteIds.add(id);
         state.footnotes.push({
           id,
-          blocks: [{ is: "paragraph", runs: fnRuns.length > 0 ? fnRuns : [{ is: "text", text: tok.label }] }],
+          blocks: [{ is: "paragraph", content: fnRuns.length > 0 ? fnRuns : [{ is: "text", text: tok.label }] }],
         });
         runs.push({ is: "footnote", id });
       } else {
@@ -918,8 +933,8 @@ async function renderInlineRange(
             runs.push({
               is: "picture",
               data: pic.data,
-              width: pic.width,
-              height: pic.height,
+              widthPx: pic.width,
+              heightPx: pic.height,
               says: pic.says,
             });
           }
@@ -982,8 +997,8 @@ async function renderInlineRange(
           runs.push({
             is: "picture",
             data: pic.data,
-            width: pic.width,
-            height: pic.height,
+            widthPx: pic.width,
+            heightPx: pic.height,
             says: pic.says,
           });
         }
@@ -1251,8 +1266,8 @@ async function tryStandaloneParagraphSpecial(
           is: "picture",
           data: pic.data,
           says: pic.says,
-          width: pic.width,
-          height: pic.height,
+          widthPx: pic.width,
+          heightPx: pic.height,
           ...(pic.caption ? { caption: pic.caption } : {}),
         },
       ];
@@ -1279,8 +1294,8 @@ async function tryStandaloneParagraphSpecial(
         is: "picture",
         data: pic.data,
         says: pic.says,
-        width: pic.width,
-        height: pic.height,
+        widthPx: pic.width,
+        heightPx: pic.height,
         ...(pic.caption ? { caption: pic.caption } : {}),
       },
     ];
@@ -1312,77 +1327,45 @@ function attachHeadingId(
   };
 }
 
-async function flattenList(
+async function buildStillList(
   ctx: DocContext,
   state: ConverterState,
   listBlock: Extract<Block, { kind: "list" }>,
-  level: number,
-  outBlocks: Still[],
-  pendingItems: StillListItem[],
-): Promise<void> {
-  const flush = () => {
-    if (pendingItems.length > 0) {
-      const items = pendingItems.splice(0, pendingItems.length);
-      outBlocks.push(makeStillList(items[0]!.ordered ?? listBlock.ordered, items));
-    }
-  };
+): Promise<Extract<Still, { is: "list" }>> {
+  const items: StillListItem[] = [];
 
   for (const child of listBlock.children) {
     if (child.kind !== "item") continue;
     recordBlockMarks(ctx.tree, child, state);
     const ticked = child.checkbox === null ? undefined : child.checkbox.toLowerCase() === "x";
-    let emittedPrimary = false;
+    const itemId = ctx.blockIds.get(child);
+    let content: StillText = "";
+    let hasPrimary = false;
+    const childBlocks: Still[] = [];
 
-    for (let i = 0; i < child.children.length; i++) {
-      const sub = child.children[i]!;
-      if (!emittedPrimary && sub.kind === "paragraph") {
+    for (const sub of child.children) {
+      if (!hasPrimary && sub.kind === "paragraph") {
         const loc = ctx.tree.locate(sub);
         const { runs, embeddedBlocks } = await convertInlineBlock(ctx, state, sub, loc.from, loc.to);
         const cleaned = trimEdgeSpaces(runs);
-        pendingItems.push({
-          runs: cleaned.length > 0 ? cleaned : [{ is: "text", text: "" }],
-          level,
-          ordered: listBlock.ordered,
-          ...(child.number !== null ? { number: child.number } : {}),
-          ...(ticked !== undefined ? { ticked } : {}),
-        });
-        emittedPrimary = true;
-        if (embeddedBlocks.length > 0) {
-          flush();
-          outBlocks.push(...embeddedBlocks);
-        }
+        content = cleaned.length > 0 ? cleaned : "";
+        hasPrimary = true;
+        if (embeddedBlocks.length > 0) childBlocks.push(...embeddedBlocks);
         continue;
       }
-      if (sub.kind === "list") {
-        if (!emittedPrimary) {
-          pendingItems.push({
-            text: "",
-            level,
-            ordered: listBlock.ordered,
-            ...(child.number !== null ? { number: child.number } : {}),
-            ...(ticked !== undefined ? { ticked } : {}),
-          });
-          emittedPrimary = true;
-        }
-        await flattenList(ctx, state, sub, level + 1, outBlocks, pendingItems);
-        continue;
-      }
-      flush();
-      outBlocks.push(...(await convertBlock(ctx, state, sub)));
+      childBlocks.push(...(await convertBlock(ctx, state, sub)));
     }
 
-    if (!emittedPrimary) {
-      pendingItems.push({
-        text: "",
-        level,
-        ordered: listBlock.ordered,
-        ...(child.number !== null ? { number: child.number } : {}),
-        ...(ticked !== undefined ? { ticked } : {}),
-      });
-    }
+    items.push({
+      content,
+      ...(itemId ? { id: itemId } : {}),
+      ...(childBlocks.length > 0 ? { blocks: childBlocks } : {}),
+      ...(listBlock.ordered && child.number !== null ? { number: child.number } : {}),
+      ...(ticked !== undefined ? { ticked } : {}),
+    });
   }
 
-  if (level === 0) flush();
+  return makeStillList(listBlock.ordered, items);
 }
 
 async function convertBlock(ctx: DocContext, state: ConverterState, block: Block): Promise<Still[]> {
@@ -1425,15 +1408,18 @@ async function convertBlock(ctx: DocContext, state: ConverterState, block: Block
       const { runs, embeddedBlocks } = await convertInlineBlock(ctx, state, block, loc.from, loc.to);
       const cleaned = trimEdgeSpaces(runs);
       const out: Still[] = [];
-      if (cleaned.length > 0) out.push({ is: "paragraph", runs: cleaned });
+      const blockId = ctx.blockIds.get(block);
+      if (cleaned.length > 0) {
+        out.push({ is: "paragraph", content: cleaned, ...(blockId ? { id: blockId } : {}) });
+      }
       out.push(...embeddedBlocks);
       return out;
     }
 
     case "list": {
-      const out: Still[] = [];
-      await flattenList(ctx, state, block, 0, out, []);
-      return out;
+      const list = await buildStillList(ctx, state, block);
+      const blockId = ctx.blockIds.get(block);
+      return [blockId ? { ...list, id: blockId } : list];
     }
 
     case "table": {
@@ -1518,8 +1504,8 @@ async function convertBlock(ctx: DocContext, state: ConverterState, block: Block
                 {
                   is: "picture",
                   data: drawn.data,
-                  width: drawn.width,
-                  height: drawn.height,
+                  widthPx: drawn.width,
+                  heightPx: drawn.height,
                   says: drawn.says ?? "Mermaid diagram",
                 },
               ];
@@ -1593,8 +1579,8 @@ async function convertBlock(ctx: DocContext, state: ConverterState, block: Block
                 is: "picture",
                 data: pic.data,
                 says: pic.says,
-                width: pic.width,
-                height: pic.height,
+                widthPx: pic.width,
+                heightPx: pic.height,
                 ...(pic.caption ? { caption: pic.caption } : {}),
               },
             ];
@@ -1651,6 +1637,7 @@ export async function fromNote(tree: MarkdownTree, ways: NoteExportWays = {}): P
       footnoteDefs: new Map(),
       anchors: ref.anchors,
       headingIds: new Map(),
+      blockIds: new Map(),
       fnPrefix: ref.fnPrefix,
       depth: 0,
       ancestors: rootAncestors,
@@ -1661,19 +1648,24 @@ export async function fromNote(tree: MarkdownTree, ways: NoteExportWays = {}): P
     }
     state.footnotes.push({
       id: ref.id,
-      blocks: fnBlocks.length > 0 ? fnBlocks : [{ is: "text", text: "" }],
+      blocks: fnBlocks.length > 0 ? fnBlocks : [{ is: "paragraph", content: "" }],
     });
   }
 
-  const bodySample = blocks
-    .map(b => {
-      if (b.is === "heading") return stillTextToPlain(b.content);
-      if (b.is === "paragraph") return stillRunsToPlain(b.runs);
-      if (b.is === "text") return b.text;
-      if (b.is === "list") return b.items.map(it => (it.runs ? stillRunsToPlain(it.runs) : it.text)).join(" ");
-      return "";
-    })
-    .join(" ");
+  const collectSampleText = (list: readonly Still[]): string =>
+    list
+      .map(b => {
+        if (b.is === "heading" || b.is === "paragraph") return stillTextToPlain(b.content);
+        if (b.is === "list") {
+          return b.items
+            .map(it => stillTextToPlain(it.content) + (it.blocks ? " " + collectSampleText(it.blocks) : ""))
+            .join(" ");
+        }
+        return "";
+      })
+      .join(" ");
+
+  const bodySample = collectSampleText(blocks);
 
   const propLang = asString(propMap["language"] ?? propMap["lang"]);
   const titleFromProp = asString(propMap["title"]);

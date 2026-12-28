@@ -46,7 +46,7 @@ test("Chinese report uses named styles, CJK typography, font fallbacks, TOC, hea
       { is: "heading", level: 1, content: "一、执行摘要", id: "exec-summary" },
       {
         is: "paragraph",
-        runs: [
+        content: [
           { is: "text", text: "第四季度团队交付了 " },
           { is: "text", text: "Orbit 0.1.0", bold: true },
           { is: "text", text: " 核心内核，延迟从 " },
@@ -79,7 +79,7 @@ test("Chinese report uses named styles, CJK typography, font fallbacks, TOC, hea
         asOf: "2026-12-28",
         tone: "ok",
       },
-      { is: "text", text: "统计口径：全部已完成任务，不含已归档草稿（截至 2026-12-28）。", quiet: true },
+      { is: "paragraph", content: "统计口径：全部已完成任务，不含已归档草稿（截至 2026-12-28）。", quiet: true },
     ],
     footnotes: [
       {
@@ -87,7 +87,7 @@ test("Chinese report uses named styles, CJK typography, font fallbacks, TOC, hea
         blocks: [
           {
             is: "paragraph",
-            runs: [
+            content: [
               { is: "text", text: "事件驱动模型取代了旧版 " },
               { is: "text", text: "500ms", code: true },
               { is: "text", text: " 定时轮询。" },
@@ -98,7 +98,7 @@ test("Chinese report uses named styles, CJK typography, font fallbacks, TOC, hea
     ],
   };
 
-  const res = await exportWord(doc, { theme: zhReportTheme });
+  const res = await exportWord(doc, { theme: mergeTheme(zhReportTheme, { contents: { enabled: true } }) });
   assert.equal(res.warnings.length, 0, JSON.stringify(res.warnings));
   const report = validateDocxPackage(res.bytes);
   assert.equal(report.ok, true, report.errors.join("\n"));
@@ -129,7 +129,8 @@ test("Chinese report uses named styles, CJK typography, font fallbacks, TOC, hea
   assert.match(fontTableText, /w:altName w:val="Consolas"/);
 
   const settingsText = new TextDecoder().decode(report.parts.get("word/settings.xml")!);
-  assert.match(settingsText, /<w:updateFields/);
+  assert.doesNotMatch(settingsText, /<w:updateFields/);
+  assert.match(settingsText, /<w:doNotExpandShiftReturn/);
 
   const coreText = new TextDecoder().decode(report.parts.get("docProps/core.xml")!);
   assert.match(coreText, /<dc:title>季度研发效能分析报告<\/dc:title>/);
@@ -146,6 +147,9 @@ test("Chinese report uses named styles, CJK typography, font fallbacks, TOC, hea
 
   const docText = new TextDecoder().decode(report.parts.get("word/document.xml")!);
   assert.match(docText, /TOC\s+[^<]*\\o/);
+  assert.doesNotMatch(docText, /w:dirty=/);
+  assert.doesNotMatch(docText, /PAGEREF/);
+  assert.match(docText, /<w:pStyle w:val="TOC1"\/>/);
   assert.match(docText, /<w:titlePg\/>/);
   assert.match(docText, /<w:footnoteReference w:id="1"/);
 
@@ -170,7 +174,7 @@ test("English report uses English typography (no first-line indent, en-US langua
     },
     blocks: [
       { is: "heading", level: 1, content: "Overview" },
-      { is: "text", text: "English reports separate paragraphs with vertical space rather than first-line indentation." },
+      { is: "paragraph", content: "English reports separate paragraphs with vertical space rather than first-line indentation." },
       {
         is: "table",
         head: ["Metric", "Before", "After"],
@@ -194,7 +198,8 @@ test("English report uses English typography (no first-line indent, en-US langua
   const docText = new TextDecoder().decode(report.parts.get("word/document.xml")!);
   assert.match(docText, /<w:tblHeader\/>/);
   assert.match(docText, /<w:cantSplit\/>/);
-  assert.match(docText, /<w:insideV w:val="single"/);
+  assert.match(docText, /<w:tblStyle w:val="OrbitTableGrid"\/>/);
+  assert.match(stylesText, /styleId="OrbitTableGrid"[\s\S]*?<w:insideV w:val="single"/);
 });
 
 test("Equations emit native Word OMML and fall back cleanly with warnings when unsupported", async () => {
@@ -204,7 +209,7 @@ test("Equations emit native Word OMML and fall back cleanly with warnings when u
     blocks: [
       {
         is: "paragraph",
-        runs: [
+        content: [
           { is: "text", text: "Inline Euler identity: " },
           { is: "math", latex: "e^{i\\pi} + 1 = 0" },
           { is: "text", text: " and bad inline: " },
@@ -220,7 +225,7 @@ test("Equations emit native Word OMML and fall back cleanly with warnings when u
       {
         is: "math",
         latex: "\\completelyUnknownMacro{a}{b}",
-        fallback: { data: { kind: "png", bytes: png }, width: 120, height: 32 },
+        fallback: { data: { kind: "png", bytes: png }, widthPx: 120, heightPx: 32 },
       },
       { is: "math", latex: "\\anotherUnknownMacro{z}" },
     ],
@@ -317,28 +322,38 @@ test("Code highlighting, callouts, nested lists with checkboxes, pictures clampe
         is: "callout",
         kind: "warning",
         title: "Heads up",
-        blocks: [{ is: "text", text: "Never edit generated XML by hand." }],
+        blocks: [{ is: "paragraph", content: "Never edit generated XML by hand." }],
       },
       {
         is: "quote",
-        blocks: [{ is: "text", text: "Good typography is invisible." }],
+        blocks: [{ is: "paragraph", content: "Good typography is invisible." }],
         attribution: "Beatrice Warde",
       },
       {
         is: "list",
         items: [
-          { text: "Top unordered item", level: 0 },
-          { text: "Nested ordered step 1", level: 1, ordered: true },
-          { text: "Nested ordered step 2", level: 1, ordered: true },
-          { text: "Done task", level: 0, ticked: true },
-          { text: "Pending task", level: 0, ticked: false },
+          {
+            content: "Top unordered item",
+            blocks: [
+              {
+                is: "list",
+                ordered: true,
+                items: [
+                  { content: "Nested ordered step 1" },
+                  { content: "Nested ordered step 2" },
+                ],
+              },
+            ],
+          },
+          { content: "Done task", ticked: true },
+          { content: "Pending task", ticked: false },
         ],
       },
       {
         is: "picture",
         data: { kind: "png", bytes: png },
-        width: 2400,
-        height: 1200,
+        widthPx: 2400,
+        heightPx: 1200,
         says: "Oversized raster figure",
         caption: "Figure 1: Clamped to text width",
       },
@@ -352,9 +367,9 @@ test("Code highlighting, callouts, nested lists with checkboxes, pictures clampe
           { is: "title", text: "Velocity Trend" },
           {
             is: "picture",
-            svg,
-            width: 800,
-            height: 400,
+            data: { kind: "svg", svg },
+            widthPx: 800,
+            heightPx: 400,
             says: "Velocity bar chart",
             table: {
               head: ["Sprint", "Points"],
@@ -365,12 +380,12 @@ test("Code highlighting, callouts, nested lists with checkboxes, pictures clampe
               ],
             },
           },
-          { is: "text", text: "Filter: status != archived (2 items omitted)", quiet: true },
+          { is: "paragraph", content: "Filter: status != archived (2 items omitted)", quiet: true },
         ],
       },
       { is: "rule" },
       { is: "page-break" },
-      { is: "text", text: "After page break." },
+      { is: "paragraph", content: "After page break." },
     ],
   };
 
@@ -421,7 +436,7 @@ test("Empty document, very long document, and hostile strange input all produce 
       { is: "heading", level: 3, content: "Long ID", id: "x".repeat(120) },
       {
         is: "paragraph",
-        runs: [
+        content: [
           { is: "text", text: evil },
           { is: "link", to: "javascript:alert(1)", runs: [{ is: "text", text: "unsafe link" }] },
           { is: "link", to: "https://example.org/?a=1&b=2#sec", runs: [{ is: "text", text: "safe link" }] },
@@ -432,9 +447,7 @@ test("Empty document, very long document, and hostile strange input all produce 
       {
         is: "list",
         items: Array.from({ length: 12 }, (_, i) => ({
-          text: "Level " + i + ": " + evil.slice(0, 20),
-          level: i,
-          ordered: i % 2 === 1,
+          content: "Item " + i + ": " + evil.slice(0, 20),
         })),
       },
       {
@@ -446,15 +459,15 @@ test("Empty document, very long document, and hostile strange input all produce 
       {
         is: "picture",
         data: { kind: "png", bytes: new Uint8Array(0) },
-        width: 0,
-        height: 0,
+        widthPx: 0,
+        heightPx: 0,
         says: "Broken empty image",
       },
       { is: "math", latex: "\\frac{1}{" },
     ],
     footnotes: [
-      { id: "dup-fn", blocks: [{ is: "text", text: "First definition" }] },
-      { id: "dup-fn", blocks: [{ is: "text", text: "Second duplicate definition" }] },
+      { id: "dup-fn", blocks: [{ is: "paragraph", content: "First definition" }] },
+      { id: "dup-fn", blocks: [{ is: "paragraph", content: "Second duplicate definition" }] },
     ],
   };
 
@@ -472,8 +485,8 @@ test("Empty document, very long document, and hostile strange input all produce 
     longBlocks.push({ is: "heading" as const, level: 1 as const, content: "第 " + i + " 章 系统运行与演进记录" });
     for (let p = 0; p < 10; p++) {
       longBlocks.push({
-        is: "text" as const,
-        text: "第 " + i + " 章第 " + (p + 1) + " 段：在多设备协作场景下，Orbit 通过事件日志与确定性合并算法保证数据一致性，并维持毫秒级响应。",
+        is: "paragraph" as const,
+        content: "第 " + i + " 章第 " + (p + 1) + " 段：在多设备协作场景下，Orbit 通过事件日志与确定性合并算法保证数据一致性，并维持毫秒级响应。",
       });
     }
   }
@@ -506,7 +519,7 @@ test("Cover titles break cleanly between words, tables keep two rows together wi
         ],
       },
       { is: "heading", level: 1, content: "宽表章节" },
-      { is: "text", text: "本节汇总全年度十二个月的核心指标。" },
+      { is: "paragraph", content: "本节汇总全年度十二个月的核心指标。" },
       {
         is: "table",
         head: ["ID", "M1", "M2", "M3", "M4", "M5", "M6", "M7", "M8", "M9", "M10"],
@@ -537,7 +550,7 @@ test("Cover titles break cleanly between words, tables keep two rows together wi
   assert.ok(!coverRuns[0]!.endsWith("效") && !coverRuns[1]!.startsWith("能"), "Cover title must not split inside 效能");
 
   const manualTitleRes = await exportWord(
-    { meta: { title: "Line One\nLine Two", language: "en-US" }, blocks: [{ is: "text", text: "Body" }] },
+    { meta: { title: "Line One\nLine Two", language: "en-US" }, blocks: [{ is: "paragraph", content: "Body" }] },
     { theme: enReportTheme },
   );
   const manualVal = validateDocxPackage(manualTitleRes.bytes);
@@ -569,7 +582,7 @@ test("Cover titles break cleanly between words, tables keep two rows together wi
       meta: { language: "en-US" },
       blocks: [
         { is: "heading", level: 1, content: "Wide Metrics" },
-        { is: "text", text: "Summary table across twelve months." },
+        { is: "paragraph", content: "Summary table across twelve months." },
         {
           is: "table",
           head: ["ID", "M1", "M2", "M3", "M4", "M5", "M6", "M7", "M8", "M9", "M10"],
@@ -586,4 +599,275 @@ test("Cover titles break cleanly between words, tables keep two rows together wi
   const sectPrs = findAll(leadWideRoot, "w:sectPr");
   assert.equal(sectPrs.length, 1, "Leading heading + wide table should produce a single landscape section with zero blank portrait page");
   assert.equal(findAll(sectPrs[0]!, "w:pgSz")[0]!.attrs["w:orient"], "landscape");
+});
+
+test("Blockers: independent numbered lists with start/jumping numbers, rich footnotes, shift-return, silent open, and smart cover/TOC", async () => {
+  const png = tinyPng();
+  const doc: StillDocument = {
+    meta: { title: "Blocker Proof", author: "Tester", language: "zh-CN" },
+    blocks: [
+      { is: "heading", level: 1, content: "Article 1" },
+      {
+        is: "list",
+        ordered: true,
+        items: [
+          { content: "Clause A1" },
+          {
+            content: "Clause A2",
+            blocks: [
+              { is: "paragraph", content: "Sub-paragraph under A2" },
+              { is: "code", language: "ts", code: "const ok = true;" },
+              {
+                is: "list",
+                ordered: true,
+                start: 4,
+                items: [{ content: "Nested 4" }, { content: "Nested 5" }],
+              },
+            ],
+          },
+        ],
+      },
+      { is: "heading", level: 1, content: "Article 2" },
+      {
+        is: "list",
+        ordered: true,
+        items: [{ content: "Clause B1" }, { content: "Clause B2" }],
+      },
+      {
+        is: "list",
+        ordered: true,
+        start: 7,
+        items: [
+          { content: "Start at 7" },
+          { content: "Continues 8" },
+          { content: "Jumps to 15", number: 15 },
+          { content: "Continues 16" },
+        ],
+      },
+      {
+        is: "paragraph",
+        content: [
+          { is: "text", text: "第一行备注" },
+          { is: "break" },
+          { is: "text", text: "第二行正常排版" },
+          { is: "footnote", id: "fn-list" },
+          { is: "footnote", id: "fn-code" },
+          { is: "footnote", id: "fn-math" },
+          { is: "footnote", id: "fn-table" },
+          { is: "footnote", id: "fn-quote" },
+          { is: "footnote", id: "fn-callout" },
+          { is: "footnote", id: "fn-pic" },
+          { is: "footnote", id: "fn-bad" },
+        ],
+      },
+    ],
+    footnotes: [
+      {
+        id: "fn-list",
+        blocks: [{ is: "list", ordered: true, items: [{ content: "FN_ITEM_ONE" }, { content: "FN_ITEM_TWO" }] }],
+      },
+      { id: "fn-code", blocks: [{ is: "code", language: "js", code: "const fnCode = 42;" }] },
+      { id: "fn-math", blocks: [{ is: "math", latex: "E = mc^2" }] },
+      {
+        id: "fn-table",
+        blocks: [{ is: "table", head: ["FN_COL"], align: ["left"], rows: [["FN_CELL"]] }],
+      },
+      { id: "fn-quote", blocks: [{ is: "quote", blocks: [{ is: "paragraph", content: "FN_QUOTE_BODY" }] }] },
+      {
+        id: "fn-callout",
+        blocks: [{ is: "callout", kind: "tip", blocks: [{ is: "paragraph", content: "FN_CALLOUT_BODY" }] }],
+      },
+      {
+        id: "fn-pic",
+        blocks: [
+          { is: "picture", data: { kind: "png", bytes: png }, widthPx: 80, heightPx: 40, says: "FN_PIC_ALT", caption: "FN_PIC_CAP" },
+        ],
+      },
+      {
+        id: "fn-bad",
+        blocks: [
+          { is: "page-break" },
+          { is: "paragraph", content: [{ is: "text", text: "FN_NESTED" }, { is: "footnote", id: "fn-list" }] },
+        ],
+      },
+    ],
+  };
+
+  const res = await exportWord(doc);
+  const report = validateDocxPackage(res.bytes);
+  assert.equal(report.ok, true, report.errors.join("\n"));
+
+  const docXml = new TextDecoder().decode(report.parts.get("word/document.xml")!);
+  const numXml = new TextDecoder().decode(report.parts.get("word/numbering.xml")!);
+  const setXml = new TextDecoder().decode(report.parts.get("word/settings.xml")!);
+  const fnXml = new TextDecoder().decode(report.parts.get("word/footnotes.xml")!);
+
+  const numIdMatches = [...docXml.matchAll(/<w:numId w:val="(\d+)"\/>/g)].map((m) => m[1]);
+  assert.ok(new Set(numIdMatches).size >= 5, "Separate lists and jumping numbers must use distinct numIds: " + numIdMatches.join(","));
+  assert.match(numXml, /<w:startOverride w:val="4"\/>/);
+  assert.match(numXml, /<w:startOverride w:val="7"\/>/);
+  assert.match(numXml, /<w:startOverride w:val="15"\/>/);
+  assert.match(docXml, /Sub-paragraph under A2/);
+  assert.match(docXml, /const/);
+
+  assert.match(fnXml, /FN_ITEM_ONE/);
+  assert.match(fnXml, /FN_ITEM_TWO/);
+  assert.match(fnXml, /fnCode/);
+  assert.match(fnXml, /m:oMath/);
+  assert.match(fnXml, /FN_COL/);
+  assert.match(fnXml, /FN_CELL/);
+  assert.match(fnXml, /FN_QUOTE_BODY/);
+  assert.match(fnXml, /FN_CALLOUT_BODY/);
+  assert.match(fnXml, /FN_PIC_CAP/);
+  assert.match(fnXml, /FN_NESTED/);
+  assert.ok(res.warnings.filter((w) => w.code === "unsupported-in-footnote").length >= 2);
+
+  assert.match(setXml, /<w:doNotExpandShiftReturn\/>/);
+  assert.doesNotMatch(setXml, /<w:updateFields/);
+  assert.doesNotMatch(docXml, /w:dirty=/);
+
+  assert.doesNotMatch(docXml, /TOCHeading/, "Short 2-heading note via default theme must not get TOC");
+  assert.doesNotMatch(docXml, /<w:pageBreakBefore\/>/, "Short note via default theme must stay on one page without cover break");
+
+  const fiveHeadingDoc: StillDocument = {
+    meta: { title: "Long Note", language: "en-US" },
+    blocks: [1, 2, 3, 4, 5].map((n) => ({ is: "heading" as const, level: 1 as const, content: "Section " + n })),
+  };
+  const fiveRes = await exportWord(fiveHeadingDoc);
+  const fiveVal = validateDocxPackage(fiveRes.bytes);
+  assert.equal(fiveVal.ok, true, fiveVal.errors.join("\n"));
+  const fiveDocXml = new TextDecoder().decode(fiveVal.parts.get("word/document.xml")!);
+  assert.match(fiveDocXml, /TOCHeading/, "Note with 5 headings gets automatic TOC");
+  assert.match(fiveDocXml, /<w:pStyle w:val="Heading1"\/><w:pageBreakBefore\/>/, "Page break sits directly on first heading, not an empty paragraph");
+  assert.doesNotMatch(fiveDocXml, /w:dirty=/);
+});
+
+test("Should fixes: quotes, locales/paper, CJK punctuation hints, URLs, merged cells, block ids, and silent-loss warnings", async () => {
+  const doc: StillDocument = {
+    meta: { title: "Feature Check", language: "zh-CN" },
+    blocks: [
+      {
+        is: "paragraph",
+        id: "para-target",
+        content: [
+          { is: "text", text: "测试“中文引号”——以及省略号…" },
+          { is: "text", text: "code+hl", code: true, highlight: true },
+          { is: "link", to: "https://example.org/a%20b/c|d?x={1}", title: "Encoded Tip", runs: [{ is: "text", text: "encoded link" }] },
+          {
+            is: "link",
+            to: "javascript:void(0)",
+            runs: [
+              { is: "text", text: "KEEP_BOLD", bold: true },
+              { is: "math", latex: "x^2" },
+              { is: "footnote", id: "f1" },
+            ],
+          },
+          { is: "link", to: "#para-target", internal: true, runs: [{ is: "text", text: "to para" }] },
+          { is: "link", to: "#table-target", internal: true, runs: [{ is: "text", text: "to table" }] },
+          { is: "link", to: "#missing-anchor", internal: true, runs: [{ is: "text", text: "broken internal" }] },
+        ],
+      },
+      {
+        is: "quote",
+        blocks: [
+          { is: "paragraph", content: "Outer quote" },
+          { is: "list", ordered: true, items: [{ content: "Quoted list item" }] },
+          { is: "quote", blocks: [{ is: "paragraph", content: "Inner nested quote" }] },
+        ],
+        attribution: "Source A",
+      },
+      {
+        is: "quote",
+        blocks: [{ is: "paragraph", content: "Second separate quote" }],
+        attribution: "Source B",
+      },
+      {
+        is: "callout",
+        kind: "decision",
+        blocks: [{ is: "paragraph", content: "Custom callout body" }],
+      },
+      {
+        is: "group",
+        label: "GROUP_LABEL_ONLY",
+        blocks: [{ is: "paragraph", content: "Group child" }],
+      },
+      {
+        is: "table",
+        id: "table-target",
+        caption: [{ is: "text", text: "Caption with " }, { is: "math", latex: "a+b" }],
+        head: [{ content: "H1", rowSpan: 2 }, "H2", "H3"],
+        align: ["left", "left", "right"],
+        rows: [
+          [{ content: "MERGED_WIDE_CONTENT_SHOULD_NOT_BLOAT_COL_0", colSpan: 2, rowSpan: 2 }, "R1C3"],
+          ["R2C3"],
+          ["Short", { content: "MID", colSpan: 1 }, { content: [{ is: "math", latex: "y=1" }] }],
+        ],
+      },
+      {
+        is: "picture",
+        data: { kind: "png", bytes: new Uint8Array([0x52, 0x49, 0x46, 0x46, 0x00, 0x00, 0x00, 0x00]) },
+        widthPx: 100,
+        heightPx: 50,
+        says: "NOT_A_PNG_ALT",
+      },
+      { is: "math", latex: "\\color{red}{a} + b" },
+      { is: "math", latex: "\\begin{array}{cc|c} 1 & 2 & 3 \\\\ 4 & 5 & 6 \\end{array}" },
+    ],
+    footnotes: [{ id: "f1", blocks: [{ is: "paragraph", content: [{ is: "text", text: "Fn " }, { is: "math", latex: "z^2" }] }] }],
+  };
+
+  const res = await exportWord(doc);
+  const report = validateDocxPackage(res.bytes);
+  assert.equal(report.ok, true, report.errors.join("\n"));
+
+  const docXml = new TextDecoder().decode(report.parts.get("word/document.xml")!);
+  const relsXml = new TextDecoder().decode(report.parts.get("word/_rels/document.xml.rels")!);
+  const stylesXml = new TextDecoder().decode(report.parts.get("word/styles.xml")!);
+  const fnXml = new TextDecoder().decode(report.parts.get("word/footnotes.xml")!);
+
+  assert.match(docXml, /<w:rFonts w:hint="eastAsia"\/>/);
+  assert.match(stylesXml, /<w:style w:type="paragraph" w:styleId="Normal"[\s\S]*?<w14:numForm w14:val="lining"\/>/);
+  assert.match(relsXml, /https:\/\/example\.org\/a%20b\/c%7Cd\?x=%7B1%7D/);
+  assert.doesNotMatch(relsXml, /%2520/);
+  assert.match(docXml, /w:tooltip="Encoded Tip"/);
+  assert.match(docXml, /KEEP_BOLD/);
+  assert.match(docXml, /<w:footnoteReference w:id="1"\/>/);
+  assert.match(docXml, /<w:rStyle w:val="InlineCode"\/>[\s\S]*?<w:shd/);
+  assert.match(docXml, /<w:hyperlink[^>]*w:anchor="para_target"/);
+  assert.match(docXml, /<w:hyperlink[^>]*w:anchor="table_target"/);
+  assert.match(docXml, /Decision/);
+  assert.match(docXml, /GROUP_LABEL_ONLY/);
+  assert.match(docXml, /NOT_A_PNG_ALT/);
+
+  assert.match(docXml, /<w:gridSpan w:val="2"\/>[\s\S]*?<w:vMerge w:val="restart"\/>[\s\S]*?<w:gridSpan w:val="2"\/>[\s\S]*?<w:vMerge w:val="continue"\/>/);
+
+  const quoteTables = [...docXml.matchAll(/<w:tblStyle w:val="OrbitQuote"\/>/g)];
+  assert.equal(quoteTables.length, 3, "Outer quote, inner nested quote, and second quote are three separate framed blocks");
+
+  assert.ok(res.warnings.some((w) => w.code === "invalid-url"));
+  assert.ok(res.warnings.some((w) => w.code === "missing-bookmark"));
+  assert.ok(res.warnings.some((w) => w.code === "header-rowspan-ignored"));
+  assert.ok(res.warnings.some((w) => w.code === "invalid-image"));
+  assert.equal(res.warnings.filter((w) => w.code === "math-partial").length, 2);
+
+  assert.match(fnXml, /<m:r><w:rPr><w:sz w:val="17"\/><w:szCs w:val="17"\/><\/w:rPr><m:t>/);
+
+  for (const [lang, expectedPaperW, expectedLangAttr, expectWarn, expectedFooter] of [
+    ["en-GB", "11906", 'w:val="en-GB"', false, "Page "],
+    ["en-CA", "12240", 'w:val="en-CA"', false, "Page "],
+    ["de-DE", "11906", 'w:val="de-DE"', true, "Page "],
+    ["zh-TW", "11906", 'w:eastAsia="zh-TW"', false, "頁"],
+    ["ja-JP", "11906", 'w:eastAsia="ja-JP"', true, "Page "],
+  ] as const) {
+    const lr = await exportWord({ meta: { title: "L", language: lang }, blocks: [{ is: "paragraph", content: "Hello" }] });
+    const lv = validateDocxPackage(lr.bytes);
+    assert.equal(lv.ok, true, lang + ": " + lv.errors.join("\n"));
+    const lDoc = new TextDecoder().decode(lv.parts.get("word/document.xml")!);
+    const lStyles = new TextDecoder().decode(lv.parts.get("word/styles.xml")!);
+    const lFooters = [...lv.parts.keys()].filter((k) => /^word\/footer\d+\.xml$/.test(k)).map((k) => new TextDecoder().decode(lv.parts.get(k)!)).join("");
+    assert.ok(lDoc.includes('w:w="' + expectedPaperW + '"'), lang + " expected paper width " + expectedPaperW);
+    assert.ok(lStyles.includes(expectedLangAttr), lang + " expected " + expectedLangAttr);
+    assert.ok(lFooters.includes(expectedFooter), lang + " expected footer " + expectedFooter);
+    assert.equal(lr.warnings.some((w) => w.code === "unsupported-language-labels"), expectWarn, lang + " warning mismatch");
+  }
 });

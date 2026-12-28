@@ -11,33 +11,47 @@ import {
   type StillListItem,
   type StillRun,
   type StillStateTone,
-  type StillTableData,
   type StillText,
-  type StillTheme,
 } from "../../../shared/still.ts";
+import type { StillTheme } from "../../../shared/still-theme.ts";
 import { CODE_TOKEN_COLORS, highlightCodeLine } from "./highlight.ts";
-import { clampPictureSize, isImageDataEmpty, makeSolidPng } from "./images.ts";
+import { clampPictureSize, hasValidRasterSignature, makeSolidPng, validateImageData } from "./images.ts";
 import { buildDisplayMath, buildInlineMath } from "./math.ts";
 import {
   makeBookmarkName,
   mmToTwip,
   normalizeHex,
+  ptToHalfPt,
   sanitizeUrl,
   sanitizeXmlText,
   twipToPx,
 } from "./sanitize.ts";
 import { buildFontTableXml, buildStylesXml, textHeightTwip, textWidthTwip } from "./styles.ts";
 import { buildTable, shouldUseLandscapeForTable } from "./tables.ts";
-import { isCjkLanguage, paperDimensionsMm, themeForLanguage } from "./themes.ts";
+import {
+  isCjkLanguage,
+  paperDimensionsMm,
+  resolveLocale,
+  themeForLanguage,
+  type LocaleLabels,
+} from "./themes.ts";
 
 export type WordExportWarningCode =
   | "math-fallback"
+  | "math-partial"
   | "invalid-url"
+  | "missing-bookmark"
   | "missing-footnote"
   | "duplicate-footnote"
+  | "unsupported-in-footnote"
   | "svg-without-fallback"
   | "empty-image"
-  | "wide-table-scaled";
+  | "invalid-image"
+  | "wide-table-scaled"
+  | "header-rowspan-ignored"
+  | "table-cell-overflow"
+  | "unsupported-language-labels"
+  | "unknown-block";
 
 export type WordExportWarning = {
   readonly code: WordExportWarningCode;
@@ -87,24 +101,25 @@ function loadDocx(): Promise<LoadedDocx> {
 type CalloutPalette = {
   readonly accent: string;
   readonly bg: string;
-  readonly labelZh: string;
+  readonly labelZhCn: string;
+  readonly labelZhTw: string;
   readonly labelEn: string;
 };
 
 const CALLOUT_PALETTES: Readonly<Record<string, CalloutPalette>> = {
-  note: { accent: "2563EB", bg: "EFF6FF", labelZh: "备注", labelEn: "Note" },
-  abstract: { accent: "0891B2", bg: "ECFEFF", labelZh: "摘要", labelEn: "Abstract" },
-  info: { accent: "0284C7", bg: "F0F9FF", labelZh: "信息", labelEn: "Info" },
-  todo: { accent: "2563EB", bg: "EFF6FF", labelZh: "待办", labelEn: "Todo" },
-  tip: { accent: "0D9488", bg: "F0FDFA", labelZh: "提示", labelEn: "Tip" },
-  success: { accent: "16A34A", bg: "F0FDF4", labelZh: "成功", labelEn: "Success" },
-  question: { accent: "D97706", bg: "FFFBEB", labelZh: "问题", labelEn: "Question" },
-  warning: { accent: "D97706", bg: "FFFBEB", labelZh: "注意", labelEn: "Warning" },
-  failure: { accent: "DC2626", bg: "FEF2F2", labelZh: "失败", labelEn: "Failure" },
-  danger: { accent: "DC2626", bg: "FEF2F2", labelZh: "警告", labelEn: "Danger" },
-  bug: { accent: "E11D48", bg: "FFF1F2", labelZh: "缺陷", labelEn: "Bug" },
-  example: { accent: "7C3AED", bg: "F5F3FF", labelZh: "示例", labelEn: "Example" },
-  quote: { accent: "64748B", bg: "F8FAFC", labelZh: "引用", labelEn: "Quote" },
+  note: { accent: "2563EB", bg: "EFF6FF", labelZhCn: "备注", labelZhTw: "備註", labelEn: "Note" },
+  abstract: { accent: "0891B2", bg: "ECFEFF", labelZhCn: "摘要", labelZhTw: "摘要", labelEn: "Abstract" },
+  info: { accent: "0284C7", bg: "F0F9FF", labelZhCn: "信息", labelZhTw: "資訊", labelEn: "Info" },
+  todo: { accent: "2563EB", bg: "EFF6FF", labelZhCn: "待办", labelZhTw: "待辦", labelEn: "Todo" },
+  tip: { accent: "0D9488", bg: "F0FDFA", labelZhCn: "提示", labelZhTw: "提示", labelEn: "Tip" },
+  success: { accent: "16A34A", bg: "F0FDF4", labelZhCn: "成功", labelZhTw: "成功", labelEn: "Success" },
+  question: { accent: "D97706", bg: "FFFBEB", labelZhCn: "问题", labelZhTw: "問題", labelEn: "Question" },
+  warning: { accent: "D97706", bg: "FFFBEB", labelZhCn: "注意", labelZhTw: "注意", labelEn: "Warning" },
+  failure: { accent: "DC2626", bg: "FEF2F2", labelZhCn: "失败", labelZhTw: "失敗", labelEn: "Failure" },
+  danger: { accent: "DC2626", bg: "FEF2F2", labelZhCn: "警告", labelZhTw: "警告", labelEn: "Danger" },
+  bug: { accent: "E11D48", bg: "FFF1F2", labelZhCn: "缺陷", labelZhTw: "缺陷", labelEn: "Bug" },
+  example: { accent: "7C3AED", bg: "F5F3FF", labelZhCn: "示例", labelZhTw: "範例", labelEn: "Example" },
+  quote: { accent: "64748B", bg: "F8FAFC", labelZhCn: "引用", labelZhTw: "引用", labelEn: "Quote" },
 };
 
 const STATE_TONE_PALETTES: Readonly<Record<StillStateTone, { accent: string; bg: string }>> = {
@@ -115,9 +130,26 @@ const STATE_TONE_PALETTES: Readonly<Record<StillStateTone, { accent: string; bg:
   bad: { accent: "DC2626", bg: "FEF2F2" },
 };
 
-function calloutPalette(kind: StillCalloutKind): CalloutPalette {
-  const key = kind.trim().toLowerCase();
-  return CALLOUT_PALETTES[key] ?? CALLOUT_PALETTES["note"]!;
+function calloutPalette(kind: StillCalloutKind, locale: LocaleLabels): { accent: string; bg: string; defaultTitle: string } {
+  const raw = sanitizeXmlText(kind).trim();
+  const key = raw.toLowerCase();
+  const builtIn = CALLOUT_PALETTES[key];
+  if (builtIn) {
+    const defaultTitle =
+      locale.kind === "zh-TW" ? builtIn.labelZhTw : locale.kind === "zh-CN" ? builtIn.labelZhCn : builtIn.labelEn;
+    return { accent: builtIn.accent, bg: builtIn.bg, defaultTitle };
+  }
+  const customTitle =
+    raw.length > 0
+      ? /^[a-z]/.test(raw)
+        ? raw[0]!.toUpperCase() + raw.slice(1)
+        : raw
+      : locale.kind === "zh-TW"
+        ? "備註"
+        : locale.kind === "zh-CN"
+          ? "备注"
+          : "Note";
+  return { accent: "2563EB", bg: "EFF6FF", defaultTitle: customTitle };
 }
 
 function alignToDocx(
@@ -130,15 +162,24 @@ function alignToDocx(
   return undefined;
 }
 
+type BodyStyleId = "Normal" | "BodyNoIndent" | "Quote" | "CalloutBody" | "FootnoteText";
+
 type BuildContext = {
   readonly docx: typeof DocxModule;
   readonly math: typeof DocxMathModule;
   readonly theme: StillTheme;
+  readonly effectiveLanguage: string;
   readonly cjk: boolean;
+  readonly locale: LocaleLabels;
   readonly warnings: WordExportWarning[];
   readonly bookmarkById: Map<string, string>;
-  readonly headingBookmarks: Map<Still, string>;
+  readonly blockBookmarks: Map<Still, string>;
+  readonly itemBookmarks: Map<StillListItem, string>;
   readonly footnoteIdMap: Map<string, number>;
+  readonly orderedStartConfigs: Map<string, { readonly level: number; readonly start: number }>;
+  listInstance: number;
+  inFootnote: boolean;
+  quoteDepth: number;
   readonly stats: {
     blocks: number;
     headings: number;
@@ -152,31 +193,56 @@ type BuildContext = {
 
 function preIndexBookmarks(blocks: readonly Still[], ctx: BuildContext, used: Set<string>) {
   let headingCounter = 1;
+  let blockCounter = 1;
   const walk = (list: readonly Still[]) => {
     for (const block of list) {
       if (block.is === "heading") {
         const bm = makeBookmarkName(block.id, "sec_" + headingCounter++, used);
-        ctx.headingBookmarks.set(block, bm);
+        ctx.blockBookmarks.set(block, bm);
         if (block.id && !ctx.bookmarkById.has(block.id)) {
           ctx.bookmarkById.set(block.id, bm);
         }
-      } else if (block.is === "title") {
-        if (block.id) {
-          const bm = makeBookmarkName(block.id, "blk_" + headingCounter++, used);
-          ctx.headingBookmarks.set(block, bm);
-          if (!ctx.bookmarkById.has(block.id)) {
-            ctx.bookmarkById.set(block.id, bm);
-          }
+      } else if (block.id) {
+        const bm = makeBookmarkName(block.id, "blk_" + blockCounter++, used);
+        ctx.blockBookmarks.set(block, bm);
+        if (!ctx.bookmarkById.has(block.id)) {
+          ctx.bookmarkById.set(block.id, bm);
         }
-      } else if (block.is === "quote" || block.is === "callout" || block.is === "group") {
+      }
+      if (block.is === "quote" || block.is === "callout" || block.is === "group") {
         walk(block.blocks);
+      } else if (block.is === "list") {
+        for (const item of block.items) {
+          if (item.id) {
+            const bm = makeBookmarkName(item.id, "item_" + blockCounter++, used);
+            ctx.itemBookmarks.set(item, bm);
+            if (!ctx.bookmarkById.has(item.id)) {
+              ctx.bookmarkById.set(item.id, bm);
+            }
+          }
+          if (item.blocks) walk(item.blocks);
+        }
       }
     }
   };
   walk(blocks);
 }
 
-function createNumberingConfig(docx: typeof DocxModule, theme: StillTheme): DocxModule.INumberingOptions {
+function ensureOrderedStartRef(ctx: BuildContext, level: number, start: number): string {
+  const safeStart = Math.max(0, Math.floor(start));
+  if (safeStart === 1) return "orbit-ordered";
+  const key = "orbit-ordered-l" + level + "-s" + safeStart;
+  if (!ctx.orderedStartConfigs.has(key)) {
+    ctx.orderedStartConfigs.set(key, { level, start: safeStart });
+  }
+  return key;
+}
+
+function createNumberingConfig(
+  docx: typeof DocxModule,
+  theme: StillTheme,
+  ctx: BuildContext,
+): DocxModule.INumberingOptions {
   const bullets = ["•", "◦", "▪", "‣", "•", "◦", "▪", "‣", "•"];
   const orderedFormats = [
     docx.LevelFormat.DECIMAL,
@@ -192,44 +258,57 @@ function createNumberingConfig(docx: typeof DocxModule, theme: StillTheme): Docx
   const eastFont = theme.fonts.eastAsia.primary;
   const latinFont = theme.fonts.latin.primary;
 
-  return {
-    config: [
-      {
-        reference: "orbit-bullet",
-        levels: bullets.map((sym, level) => ({
-          level,
-          format: docx.LevelFormat.BULLET,
-          text: sym,
-          alignment: docx.AlignmentType.LEFT,
-          style: {
-            paragraph: {
-              indent: { left: 420 + level * 360, hanging: 240 },
-            },
-            run: {
-              font: { ascii: latinFont, hAnsi: latinFont, eastAsia: eastFont },
-            },
-          },
-        })),
+  const makeOrderedLevels = (overrideLevel?: number, overrideStart?: number) =>
+    orderedFormats.map((format, level) => ({
+      level,
+      format,
+      text: "%" + (level + 1) + ".",
+      alignment: docx.AlignmentType.LEFT,
+      start: overrideLevel === level && overrideStart !== undefined ? overrideStart : 1,
+      suffix: docx.LevelSuffix.SPACE,
+      style: {
+        paragraph: {
+          indent: { left: 400 + level * 320, hanging: 260 },
+        },
+        run: {
+          font: { ascii: latinFont, hAnsi: latinFont, eastAsia: eastFont },
+        },
       },
-      {
-        reference: "orbit-ordered",
-        levels: orderedFormats.map((format, level) => ({
-          level,
-          format,
-          text: "%" + (level + 1) + ".",
-          alignment: docx.AlignmentType.LEFT,
-          style: {
-            paragraph: {
-              indent: { left: 420 + level * 360, hanging: 280 },
-            },
-            run: {
-              font: { ascii: latinFont, hAnsi: latinFont, eastAsia: eastFont },
-            },
+    }));
+
+  const config: DocxModule.INumberingOptions["config"][number][] = [
+    {
+      reference: "orbit-bullet",
+      levels: bullets.map((sym, level) => ({
+        level,
+        format: docx.LevelFormat.BULLET,
+        text: sym,
+        alignment: docx.AlignmentType.LEFT,
+        suffix: docx.LevelSuffix.SPACE,
+        style: {
+          paragraph: {
+            indent: { left: 360 + level * 320, hanging: 220 },
           },
-        })),
-      },
-    ],
-  };
+          run: {
+            font: { ascii: latinFont, hAnsi: latinFont, eastAsia: eastFont },
+          },
+        },
+      })),
+    },
+    {
+      reference: "orbit-ordered",
+      levels: makeOrderedLevels(),
+    },
+  ];
+
+  for (const [reference, spec] of ctx.orderedStartConfigs) {
+    config.push({
+      reference,
+      levels: makeOrderedLevels(spec.level, spec.start),
+    });
+  }
+
+  return { config };
 }
 
 function makeImageRun(
@@ -239,10 +318,15 @@ function makeImageRun(
   heightPx: number,
   says: string,
 ): DocxModule.ImageRun | null {
-  if (isImageDataEmpty(data)) {
+  const check = validateImageData(data);
+  if (!check.ok) {
+    const isEmpty =
+      data.kind === "svg" ? data.svg.trim().length === 0 : data.bytes.byteLength === 0;
     ctx.warnings.push({
-      code: "empty-image",
-      message: "Image has no bytes and was replaced by its text description",
+      code: isEmpty ? "empty-image" : "invalid-image",
+      message: isEmpty
+        ? "Image has no bytes and was replaced by its text description"
+        : "Image data failed format check (" + check.reason + ") and was replaced by its text description",
       detail: says,
     });
     return null;
@@ -250,7 +334,7 @@ function makeImageRun(
   const alt = sanitizeXmlText(says || "image").slice(0, 200);
   if (data.kind === "svg") {
     const svgBytes = new TextEncoder().encode(sanitizeXmlText(data.svg));
-    if (data.fallback && data.fallback.bytes.byteLength > 0) {
+    if (data.fallback && hasValidRasterSignature(data.fallback.kind, data.fallback.bytes)) {
       return new ctx.docx.ImageRun({
         type: "svg",
         data: svgBytes,
@@ -261,7 +345,7 @@ function makeImageRun(
     }
     ctx.warnings.push({
       code: "svg-without-fallback",
-      message: "SVG picture supplied without raster fallback; generated a placeholder fallback PNG for legacy viewers",
+      message: "SVG picture supplied without valid raster fallback; generated a placeholder fallback PNG for legacy viewers",
       detail: alt,
     });
     return new ctx.docx.ImageRun({
@@ -280,15 +364,36 @@ function makeImageRun(
   });
 }
 
+const CJK_CHAR_RE = /[\u2E80-\u9FFF\uF900-\uFAFF\u3000-\u303F\uFF00-\uFFEF]/;
+const AMBIGUOUS_CJK_PUNCT_SPLIT = /([“”‘’—…·]+)/g;
+
+function splitEastAsiaPunctuation(part: string, preferEastAsia: boolean): { text: string; eastAsiaHint: boolean }[] {
+  if (!preferEastAsia || !/[“”‘’—…·]/.test(part)) {
+    return [{ text: part, eastAsiaHint: false }];
+  }
+  const pieces = part.split(AMBIGUOUS_CJK_PUNCT_SPLIT).filter((s) => s.length > 0);
+  return pieces.map((piece) => ({
+    text: piece,
+    eastAsiaHint: /^[“”‘’—…·]+$/.test(piece),
+  }));
+}
+
 function buildRuns(
   ctx: BuildContext,
   text: StillText,
   maxWidthTwip: number,
-  overrides?: { readonly sizeHalfPt?: number; readonly bold?: boolean; readonly color?: string },
+  overrides?: {
+    readonly sizeHalfPt?: number;
+    readonly mathSizeHalfPt?: number;
+    readonly bold?: boolean;
+    readonly color?: string;
+  },
 ): DocxModule.ParagraphChild[] {
   const runs = stillTextToRuns(text);
   const out: DocxModule.ParagraphChild[] = [];
   const highlightHex = normalizeHex(ctx.theme.colors.highlightBg, "FEF08A");
+  const wholePlain = stillTextToPlain(text);
+  const preferEastAsiaPunct = ctx.cjk || CJK_CHAR_RE.test(wholePlain);
 
   const emitRun = (run: StillRun, inLink: boolean) => {
     if (run.is === "text") {
@@ -306,24 +411,32 @@ function buildRuns(
         const runStyle = run.code ? "InlineCode" : inLink ? "Hyperlink" : undefined;
         const isBold = run.bold ?? overrides?.bold;
         const runColor = !inLink && !run.code ? overrides?.color : undefined;
-        out.push(
-          new ctx.docx.TextRun({
-            text: part,
-            ...(i > 0 ? { break: 1 } : {}),
-            ...(runStyle ? { style: runStyle } : {}),
-            ...(isBold !== undefined ? { bold: isBold } : {}),
-            ...(run.italic ? { italics: true } : {}),
-            ...(run.struck ? { strike: true } : {}),
-            ...(run.underline ? { underline: { type: ctx.docx.UnderlineType.SINGLE } } : {}),
-            ...(run.sup ? { superScript: true } : {}),
-            ...(run.sub ? { subScript: true } : {}),
-            ...(overrides?.sizeHalfPt !== undefined ? { size: overrides.sizeHalfPt } : {}),
-            ...(runColor ? { color: runColor } : {}),
-            ...(hlFill && !run.code
-              ? { shading: { type: ctx.docx.ShadingType.CLEAR, fill: hlFill } }
-              : {}),
-          }),
-        );
+        const segments = run.code
+          ? [{ text: part, eastAsiaHint: false }]
+          : splitEastAsiaPunctuation(part, preferEastAsiaPunct);
+
+        for (let s = 0; s < segments.length; s++) {
+          const seg = segments[s]!;
+          out.push(
+            new ctx.docx.TextRun({
+              text: seg.text,
+              ...(i > 0 && s === 0 ? { break: 1 } : {}),
+              ...(runStyle ? { style: runStyle } : {}),
+              ...(seg.eastAsiaHint ? { font: { hint: "eastAsia" } } : {}),
+              ...(isBold !== undefined ? { bold: isBold } : {}),
+              ...(run.italic ? { italics: true } : {}),
+              ...(run.struck ? { strike: true } : {}),
+              ...(run.underline ? { underline: { type: ctx.docx.UnderlineType.SINGLE } } : {}),
+              ...(run.sup ? { superScript: true } : {}),
+              ...(run.sub ? { subScript: true } : {}),
+              ...(overrides?.sizeHalfPt !== undefined ? { size: overrides.sizeHalfPt } : {}),
+              ...(runColor ? { color: runColor } : {}),
+              ...(hlFill
+                ? { shading: { type: ctx.docx.ShadingType.CLEAR, fill: hlFill } }
+                : {}),
+            }),
+          );
+        }
       }
       return;
     }
@@ -334,6 +447,21 @@ function buildRuns(
     }
 
     if (run.is === "footnote") {
+      if (ctx.inFootnote) {
+        ctx.warnings.push({
+          code: "unsupported-in-footnote",
+          message: "Nested footnote reference inside a footnote is not supported in Word; kept as plain marker",
+          detail: run.id,
+        });
+        out.push(
+          new ctx.docx.TextRun({
+            text: "[" + sanitizeXmlText(run.id) + "]",
+            superScript: true,
+            color: normalizeHex(ctx.theme.colors.muted, "59636E"),
+          }),
+        );
+        return;
+      }
       const fnNum = ctx.footnoteIdMap.get(run.id);
       if (fnNum !== undefined) {
         out.push(new ctx.docx.FootnoteReferenceRun(fnNum));
@@ -356,15 +484,29 @@ function buildRuns(
 
     if (run.is === "math") {
       ctx.stats.formulas++;
+      const mathSize = overrides?.mathSizeHalfPt ?? overrides?.sizeHalfPt;
       out.push(
-        buildInlineMath(ctx.docx, ctx.math, run.latex, (latex, reason) => {
-          ctx.stats.formulaFallbacks++;
-          ctx.warnings.push({
-            code: "math-fallback",
-            message: "Inline LaTeX could not be converted to OMML: " + reason,
-            detail: latex,
-          });
-        }),
+        buildInlineMath(
+          ctx.docx,
+          ctx.math,
+          run.latex,
+          (latex, reason) => {
+            ctx.stats.formulaFallbacks++;
+            ctx.warnings.push({
+              code: "math-fallback",
+              message: "Inline LaTeX could not be converted to OMML: " + reason,
+              detail: latex,
+            });
+          },
+          (latex, reason) => {
+            ctx.warnings.push({
+              code: "math-partial",
+              message: reason,
+              detail: latex,
+            });
+          },
+          mathSize,
+        ),
       );
       return;
     }
@@ -372,7 +514,7 @@ function buildRuns(
     if (run.is === "picture") {
       ctx.stats.pictures++;
       const maxInlineW = Math.min(240, Math.round(twipToPx(maxWidthTwip) * 0.45));
-      const clamped = clampPictureSize(run.width, run.height, maxInlineW, 120);
+      const clamped = clampPictureSize(run.widthPx, run.heightPx, maxInlineW, 120);
       const img = makeImageRun(ctx, run.data, clamped.widthPx, clamped.heightPx, run.says);
       if (img) {
         out.push(img);
@@ -383,20 +525,37 @@ function buildRuns(
     }
 
     if (run.is === "link") {
-      const childRuns: DocxModule.ParagraphChild[] = [];
-      const prevLen = out.length;
-      for (const child of run.runs) emitRun(child, true);
-      childRuns.push(...out.splice(prevLen));
-      if (childRuns.length === 0) {
-        childRuns.push(new ctx.docx.TextRun({ text: sanitizeXmlText(run.to), style: "Hyperlink" }));
-      }
+      const tooltip = run.title ? sanitizeXmlText(run.title).slice(0, 260) : undefined;
 
       if (run.internal || run.to.startsWith("#")) {
         const rawTarget = run.to.startsWith("#") ? run.to.slice(1) : run.to;
         const anchor = ctx.bookmarkById.get(rawTarget);
+        const childRuns: DocxModule.ParagraphChild[] = [];
+        const prevLen = out.length;
+        for (const child of run.runs) emitRun(child, Boolean(anchor));
+        childRuns.push(...out.splice(prevLen));
+        if (childRuns.length === 0) {
+          childRuns.push(
+            new ctx.docx.TextRun({
+              text: sanitizeXmlText(run.to),
+              ...(anchor ? { style: "Hyperlink" } : {}),
+            }),
+          );
+        }
         if (anchor) {
-          out.push(new ctx.docx.InternalHyperlink({ anchor, children: childRuns }));
+          out.push(
+            new ctx.docx.InternalHyperlink({
+              anchor,
+              ...(tooltip ? { tooltip } : {}),
+              children: childRuns,
+            }),
+          );
         } else {
+          ctx.warnings.push({
+            code: "missing-bookmark",
+            message: "Internal link target was not found in the document; kept formatted link text",
+            detail: run.to,
+          });
           out.push(...childRuns);
         }
         return;
@@ -406,17 +565,34 @@ function buildRuns(
       if (!safe) {
         ctx.warnings.push({
           code: "invalid-url",
-          message: "Skipped unsafe or malformed hyperlink URL",
+          message: "Skipped unsafe or malformed hyperlink URL; preserved formatted link content",
           detail: run.to,
         });
-        out.push(
-          new ctx.docx.TextRun({
-            text: sanitizeXmlText(stillTextToPlain(run.runs) || run.to),
-          }),
-        );
+        const childRuns: DocxModule.ParagraphChild[] = [];
+        const prevLen = out.length;
+        for (const child of run.runs) emitRun(child, false);
+        childRuns.push(...out.splice(prevLen));
+        if (childRuns.length === 0) {
+          childRuns.push(new ctx.docx.TextRun({ text: sanitizeXmlText(run.to) }));
+        }
+        out.push(...childRuns);
         return;
       }
-      out.push(new ctx.docx.ExternalHyperlink({ link: safe, children: childRuns }));
+
+      const childRuns: DocxModule.ParagraphChild[] = [];
+      const prevLen = out.length;
+      for (const child of run.runs) emitRun(child, true);
+      childRuns.push(...out.splice(prevLen));
+      if (childRuns.length === 0) {
+        childRuns.push(new ctx.docx.TextRun({ text: sanitizeXmlText(run.to), style: "Hyperlink" }));
+      }
+      out.push(
+        new ctx.docx.ExternalHyperlink({
+          link: safe,
+          ...(tooltip ? { tooltip } : {}),
+          children: childRuns,
+        }),
+      );
     }
   };
 
@@ -430,17 +606,50 @@ function buildCodeBlock(
   language: string | undefined,
   title: string | undefined,
   availableWidthTwip: number,
+  bookmarkId?: string,
+  pageBreakBefore?: boolean,
 ): DocxModule.FileChild[] {
   const cleaned = sanitizeXmlText(code).replace(/\r\n?/g, "\n");
   const lines = cleaned.split("\n");
-  const bg = normalizeHex(ctx.theme.colors.codeBg, "F4F6F8");
-  const borderCol = normalizeHex(ctx.theme.colors.border, "CBD5E1");
   const headerBg = normalizeHex(ctx.theme.colors.tableHeaderBg, "EDF2F7");
 
-  const paragraphs: DocxModule.Paragraph[] = [];
   const labelParts: string[] = [];
   if (title) labelParts.push(sanitizeXmlText(title));
   if (language) labelParts.push(sanitizeXmlText(language.toUpperCase()));
+
+  let pendingBm = bookmarkId;
+  let pendingBreak = Boolean(pageBreakBefore);
+
+  const rows: DocxModule.TableRow[] = [];
+  if (labelParts.length > 0) {
+    const titleRun = new ctx.docx.TextRun({ text: labelParts.join("  ·  ") });
+    const titleChildren: DocxModule.ParagraphChild[] = pendingBm
+      ? [new ctx.docx.Bookmark({ id: pendingBm, children: [titleRun] })]
+      : [titleRun];
+    pendingBm = undefined;
+    const pBreak = pendingBreak;
+    pendingBreak = false;
+
+    rows.push(
+      new ctx.docx.TableRow({
+        cantSplit: true,
+        children: [
+          new ctx.docx.TableCell({
+            width: { size: availableWidthTwip, type: ctx.docx.WidthType.DXA },
+            shading: { type: ctx.docx.ShadingType.CLEAR, fill: headerBg },
+            margins: { top: 60, bottom: 60, left: 160, right: 160 },
+            children: [
+              new ctx.docx.Paragraph({
+                style: "CodeTitle",
+                ...(pBreak ? { pageBreakBefore: true } : {}),
+                children: titleChildren,
+              }),
+            ],
+          }),
+        ],
+      }),
+    );
+  }
 
   const cellChildren: DocxModule.Paragraph[] = [];
   for (let i = 0; i < lines.length; i++) {
@@ -458,76 +667,54 @@ function buildCodeBlock(
               }),
           )
         : [new ctx.docx.TextRun({ text: " " })];
+    const children: DocxModule.ParagraphChild[] =
+      i === 0 && pendingBm ? [new ctx.docx.Bookmark({ id: pendingBm, children: runs })] : runs;
+    if (i === 0) pendingBm = undefined;
+    const pBreak = i === 0 && pendingBreak;
+    if (i === 0) pendingBreak = false;
+
     cellChildren.push(
       new ctx.docx.Paragraph({
         style: "CodeBlock",
-        children: runs,
+        ...(pBreak ? { pageBreakBefore: true } : {}),
+        children,
       }),
     );
   }
   if (cellChildren.length === 0) {
-    cellChildren.push(new ctx.docx.Paragraph({ style: "CodeBlock", children: [new ctx.docx.TextRun({ text: " " })] }));
-  }
-
-  const rows: DocxModule.TableRow[] = [];
-  if (labelParts.length > 0) {
-    rows.push(
-      new ctx.docx.TableRow({
-        cantSplit: true,
-        children: [
-          new ctx.docx.TableCell({
-            width: { size: availableWidthTwip, type: ctx.docx.WidthType.DXA },
-            shading: { type: ctx.docx.ShadingType.CLEAR, fill: headerBg },
-            margins: { top: 60, bottom: 60, left: 160, right: 160 },
-            children: [
-              new ctx.docx.Paragraph({
-                style: "CodeTitle",
-                children: [new ctx.docx.TextRun({ text: labelParts.join("  ·  ") })],
-              }),
-            ],
-          }),
-        ],
+    cellChildren.push(
+      new ctx.docx.Paragraph({
+        style: "CodeBlock",
+        ...(pendingBreak ? { pageBreakBefore: true } : {}),
+        children: [new ctx.docx.TextRun({ text: " " })],
       }),
     );
   }
+
   rows.push(
     new ctx.docx.TableRow({
       cantSplit: lines.length <= 28,
       children: [
         new ctx.docx.TableCell({
           width: { size: availableWidthTwip, type: ctx.docx.WidthType.DXA },
-          shading: { type: ctx.docx.ShadingType.CLEAR, fill: bg },
-          margins: { top: 100, bottom: 100, left: 160, right: 160 },
           children: cellChildren,
         }),
       ],
     }),
   );
 
-  const borderSpec = { style: ctx.docx.BorderStyle.SINGLE, size: 4, color: borderCol };
   const table = new ctx.docx.Table({
+    style: "OrbitCodeBox",
     width: { size: availableWidthTwip, type: ctx.docx.WidthType.DXA },
     columnWidths: [availableWidthTwip],
     layout: ctx.docx.TableLayoutType.FIXED,
-    borders: {
-      top: borderSpec,
-      bottom: borderSpec,
-      left: { style: ctx.docx.BorderStyle.SINGLE, size: 12, color: normalizeHex(ctx.theme.colors.accent, "1D4ED8") },
-      right: borderSpec,
-      insideHorizontal: borderSpec,
-      insideVertical: { style: ctx.docx.BorderStyle.NONE, size: 0, color: "auto" },
-    },
     rows,
   });
 
-  paragraphs.push(
-    new ctx.docx.Paragraph({
-      style: "BodyNoIndent",
-      spacing: { before: 0, after: 80 },
-      children: [],
-    }),
-  );
-  return [table, ...paragraphs];
+  return [
+    table,
+    new ctx.docx.Paragraph({ style: "SpacerAfterTable", children: [] }),
+  ];
 }
 
 function buildCallout(
@@ -537,18 +724,23 @@ function buildCallout(
   blocks: readonly Still[],
   availableWidthTwip: number,
   maxHeightTwip: number,
+  bookmarkId?: string,
+  pageBreakBefore?: boolean,
 ): DocxModule.FileChild[] {
-  const pal = calloutPalette(kind);
+  const pal = calloutPalette(kind, ctx.locale);
   const innerWidth = Math.max(1800, availableWidthTwip - 360);
-  const defaultTitle = ctx.cjk ? pal.labelZh : pal.labelEn;
   const titleRuns = title
-    ? buildRuns(ctx, title, innerWidth, { bold: true, color: pal.accent })
-    : [new ctx.docx.TextRun({ text: defaultTitle, bold: true, color: pal.accent })];
+    ? buildRuns(ctx, title, innerWidth, { bold: true, color: pal.accent, mathSizeHalfPt: ptToHalfPt(ctx.theme.sizes.bodyPt) })
+    : [new ctx.docx.TextRun({ text: pal.defaultTitle, bold: true, color: pal.accent })];
+  const titleChildren: DocxModule.ParagraphChild[] = bookmarkId
+    ? [new ctx.docx.Bookmark({ id: bookmarkId, children: titleRuns })]
+    : titleRuns;
 
   const cellChildren: (DocxModule.Paragraph | DocxModule.Table)[] = [
     new ctx.docx.Paragraph({
       style: "CalloutTitle",
-      children: titleRuns,
+      ...(pageBreakBefore ? { pageBreakBefore: true } : {}),
+      children: titleChildren,
     }),
   ];
 
@@ -564,17 +756,12 @@ function buildCallout(
     cellChildren.push(new ctx.docx.Paragraph({ style: "CalloutBody", children: [] }));
   }
 
-  const none = { style: ctx.docx.BorderStyle.NONE, size: 0, color: "auto" } as const;
   const table = new ctx.docx.Table({
+    style: "OrbitCallout",
     width: { size: availableWidthTwip, type: ctx.docx.WidthType.DXA },
     columnWidths: [availableWidthTwip],
     layout: ctx.docx.TableLayoutType.FIXED,
     borders: {
-      top: none,
-      bottom: none,
-      right: none,
-      insideHorizontal: none,
-      insideVertical: none,
       left: { style: ctx.docx.BorderStyle.SINGLE, size: 24, color: pal.accent },
     },
     rows: [
@@ -584,7 +771,6 @@ function buildCallout(
           new ctx.docx.TableCell({
             width: { size: availableWidthTwip, type: ctx.docx.WidthType.DXA },
             shading: { type: ctx.docx.ShadingType.CLEAR, fill: pal.bg },
-            margins: { top: 100, bottom: 100, left: 180, right: 160 },
             children: cellChildren,
           }),
         ],
@@ -594,7 +780,109 @@ function buildCallout(
 
   return [
     table,
-    new ctx.docx.Paragraph({ style: "BodyNoIndent", spacing: { before: 0, after: 80 }, children: [] }),
+    new ctx.docx.Paragraph({ style: "SpacerAfterTable", children: [] }),
+  ];
+}
+
+function buildQuote(
+  ctx: BuildContext,
+  blocks: readonly Still[],
+  attribution: StillText | undefined,
+  availableWidthTwip: number,
+  maxHeightTwip: number,
+  bodyStyle: BodyStyleId,
+  bookmarkId?: string,
+  pageBreakBefore?: boolean,
+): DocxModule.FileChild[] {
+  const depth = ctx.quoteDepth;
+  const indentTwip = depth > 0 ? 180 : 0;
+  const tableWidth = Math.max(1800, availableWidthTwip - indentTwip);
+  const innerWidth = Math.max(1440, tableWidth - 340);
+
+  ctx.quoteDepth++;
+  const cellChildren: (DocxModule.Paragraph | DocxModule.Table)[] = [];
+  let pendingBreak = Boolean(pageBreakBefore);
+  let pendingBm = bookmarkId;
+  const childBodyStyle: BodyStyleId = bodyStyle === "FootnoteText" ? "FootnoteText" : "Quote";
+
+  for (const child of blocks) {
+    const built = buildBlock(ctx, child, innerWidth, maxHeightTwip, childBodyStyle, pendingBreak, pendingBm);
+    pendingBreak = false;
+    pendingBm = undefined;
+    for (const item of built) {
+      if (item instanceof ctx.docx.Paragraph || item instanceof ctx.docx.Table) {
+        cellChildren.push(item);
+      }
+    }
+  }
+  ctx.quoteDepth--;
+
+  if (attribution) {
+    const attrRuns = [
+      new ctx.docx.TextRun({ text: "— " }),
+      ...buildRuns(ctx, attribution, innerWidth, { mathSizeHalfPt: ptToHalfPt(ctx.theme.sizes.captionPt) }),
+    ];
+    const attrChildren: DocxModule.ParagraphChild[] = pendingBm
+      ? [new ctx.docx.Bookmark({ id: pendingBm, children: attrRuns })]
+      : attrRuns;
+    pendingBm = undefined;
+    cellChildren.push(
+      new ctx.docx.Paragraph({
+        style: "QuoteAttribution",
+        ...(pendingBreak ? { pageBreakBefore: true } : {}),
+        children: attrChildren,
+      }),
+    );
+    pendingBreak = false;
+  }
+
+  const last = cellChildren[cellChildren.length - 1];
+  if (!last || !(last instanceof ctx.docx.Paragraph)) {
+    cellChildren.push(
+      new ctx.docx.Paragraph({
+        style: childBodyStyle,
+        ...(pendingBreak ? { pageBreakBefore: true } : {}),
+        children: [],
+      }),
+    );
+  }
+
+  const borderColors = [
+    normalizeHex(ctx.theme.colors.accent, "1D4ED8"),
+    normalizeHex(ctx.theme.colors.muted, "59636E"),
+    normalizeHex(ctx.theme.colors.border, "CBD5E1"),
+  ];
+  const barColor = borderColors[Math.min(depth, borderColors.length - 1)]!;
+
+  const table = new ctx.docx.Table({
+    style: "OrbitQuote",
+    width: { size: tableWidth, type: ctx.docx.WidthType.DXA },
+    columnWidths: [tableWidth],
+    ...(indentTwip > 0 ? { indent: { size: indentTwip, type: ctx.docx.WidthType.DXA } } : {}),
+    layout: ctx.docx.TableLayoutType.FIXED,
+    ...(depth > 0
+      ? {
+          borders: {
+            left: { style: ctx.docx.BorderStyle.SINGLE, size: 12, color: barColor },
+          },
+        }
+      : {}),
+    rows: [
+      new ctx.docx.TableRow({
+        cantSplit: blocks.length <= 3,
+        children: [
+          new ctx.docx.TableCell({
+            width: { size: tableWidth, type: ctx.docx.WidthType.DXA },
+            children: cellChildren,
+          }),
+        ],
+      }),
+    ],
+  });
+
+  return [
+    table,
+    new ctx.docx.Paragraph({ style: "SpacerAfterTable", children: [] }),
   ];
 }
 
@@ -602,6 +890,8 @@ function buildNumbersStrip(
   ctx: BuildContext,
   items: readonly { readonly value: string; readonly label: string; readonly aside?: string }[],
   availableWidthTwip: number,
+  bookmarkId?: string,
+  pageBreakBefore?: boolean,
 ): DocxModule.FileChild[] {
   if (items.length === 0) return [];
   const perRow = Math.min(4, items.length);
@@ -609,21 +899,28 @@ function buildNumbersStrip(
   const colWidths = Array.from({ length: perRow }, (_, i) =>
     i === perRow - 1 ? availableWidthTwip - colW * (perRow - 1) : colW,
   );
-  const borderCol = normalizeHex(ctx.theme.colors.border, "CBD5E1");
-  const accentCol = normalizeHex(ctx.theme.colors.accent, "1D4ED8");
-  const subtleBg = normalizeHex(ctx.theme.colors.subtleBg, "F8FAFC");
   const rows: DocxModule.TableRow[] = [];
+  let pendingBm = bookmarkId;
+  let pendingBreak = Boolean(pageBreakBefore);
 
   for (let start = 0; start < items.length; start += perRow) {
     const slice = items.slice(start, start + perRow);
     const cells: DocxModule.TableCell[] = [];
     for (let i = 0; i < perRow; i++) {
       const item = slice[i];
+      const pBreak = pendingBreak;
+      pendingBreak = false;
+      const bm = pendingBm;
+      pendingBm = undefined;
+
       const children: DocxModule.Paragraph[] = item
         ? [
             new ctx.docx.Paragraph({
               style: "NumbersValue",
-              children: [new ctx.docx.TextRun({ text: sanitizeXmlText(item.value) })],
+              ...(pBreak ? { pageBreakBefore: true } : {}),
+              children: bm
+                ? [new ctx.docx.Bookmark({ id: bm, children: [new ctx.docx.TextRun({ text: sanitizeXmlText(item.value) })] })]
+                : [new ctx.docx.TextRun({ text: sanitizeXmlText(item.value) })],
             }),
             new ctx.docx.Paragraph({
               style: "NumbersLabel",
@@ -638,13 +935,17 @@ function buildNumbersStrip(
                 ]
               : []),
           ]
-        : [new ctx.docx.Paragraph({ style: "BodyNoIndent", children: [] })];
+        : [
+            new ctx.docx.Paragraph({
+              style: "BodyNoIndent",
+              ...(pBreak ? { pageBreakBefore: true } : {}),
+              children: [],
+            }),
+          ];
 
       cells.push(
         new ctx.docx.TableCell({
           width: { size: colWidths[i]!, type: ctx.docx.WidthType.DXA },
-          shading: { type: ctx.docx.ShadingType.CLEAR, fill: subtleBg },
-          margins: { top: 100, bottom: 100, left: 100, right: 100 },
           children,
         }),
       );
@@ -652,25 +953,17 @@ function buildNumbersStrip(
     rows.push(new ctx.docx.TableRow({ cantSplit: true, children: cells }));
   }
 
-  const thin = { style: ctx.docx.BorderStyle.SINGLE, size: 4, color: borderCol };
   const table = new ctx.docx.Table({
+    style: "OrbitNumbers",
     width: { size: availableWidthTwip, type: ctx.docx.WidthType.DXA },
     columnWidths: colWidths,
     layout: ctx.docx.TableLayoutType.FIXED,
-    borders: {
-      top: { style: ctx.docx.BorderStyle.SINGLE, size: 12, color: accentCol },
-      bottom: thin,
-      left: thin,
-      right: thin,
-      insideHorizontal: thin,
-      insideVertical: thin,
-    },
     rows,
   });
 
   return [
     table,
-    new ctx.docx.Paragraph({ style: "BodyNoIndent", spacing: { before: 0, after: 80 }, children: [] }),
+    new ctx.docx.Paragraph({ style: "SpacerAfterTable", children: [] }),
   ];
 }
 
@@ -681,70 +974,187 @@ function buildStateBadge(
   asOf: string | undefined,
   tone: StillStateTone | undefined,
   keepNext?: boolean,
+  bookmarkId?: string,
+  pageBreakBefore?: boolean,
 ): DocxModule.Paragraph {
   const pal = STATE_TONE_PALETTES[tone ?? "neutral"];
   const muted = normalizeHex(ctx.theme.colors.muted, "59636E");
-  const children: DocxModule.ParagraphChild[] = [
+  const runs: DocxModule.ParagraphChild[] = [
     new ctx.docx.TextRun({ text: sanitizeXmlText(label) + ": ", color: muted }),
     new ctx.docx.TextRun({ text: sanitizeXmlText(value), bold: true, color: pal.accent }),
   ];
   if (asOf) {
-    children.push(
+    runs.push(
       new ctx.docx.TextRun({
         text: "  ·  " + sanitizeXmlText(asOf),
         color: muted,
       }),
     );
   }
+  const children: DocxModule.ParagraphChild[] = bookmarkId
+    ? [new ctx.docx.Bookmark({ id: bookmarkId, children: runs })]
+    : runs;
   return new ctx.docx.Paragraph({
     style: "StateBadge",
-    border: { left: { style: ctx.docx.BorderStyle.SINGLE, size: 18, space: 8, color: pal.accent } },
+    border: { left: { style: ctx.docx.BorderStyle.SINGLE, size: 18, space: 10, color: pal.accent } },
     shading: { type: ctx.docx.ShadingType.CLEAR, fill: pal.bg },
-    indent: { left: 120 },
     ...(keepNext ? { keepNext: true } : {}),
+    ...(pageBreakBefore ? { pageBreakBefore: true } : {}),
     children,
   });
 }
 
+function normalizeListStart(n: number | undefined): number {
+  if (n === undefined || !Number.isFinite(n)) return 1;
+  return Math.max(0, Math.floor(n));
+}
+
 function buildList(
   ctx: BuildContext,
-  orderedDefault: boolean | undefined,
+  ordered: boolean,
+  start: number | undefined,
   items: readonly StillListItem[],
   availableWidthTwip: number,
-): DocxModule.Paragraph[] {
+  maxHeightTwip: number,
+  level: number,
+  bodyStyle: BodyStyleId,
+  listBookmarkId?: string,
+  listPageBreak?: boolean,
+): DocxModule.FileChild[] {
   const accentCol = normalizeHex(ctx.theme.colors.accent, "1D4ED8");
   const mutedCol = normalizeHex(ctx.theme.colors.muted, "59636E");
+  const clampedLevel = Math.max(0, Math.min(8, level));
+  const childIndent = (ordered ? 400 : 360) + clampedLevel * 320;
+  const out: DocxModule.FileChild[] = [];
+  const isFootnote = bodyStyle === "FootnoteText";
+  const mathSizeHalfPt = isFootnote
+    ? ptToHalfPt(ctx.theme.sizes.footnotePt)
+    : bodyStyle === "CalloutBody"
+      ? ptToHalfPt(ctx.theme.sizes.tablePt)
+      : undefined;
 
-  return items.map((item) => {
-    const level = Math.max(0, Math.min(8, Math.floor(item.level)));
-    const content: StillText = item.runs !== undefined ? item.runs : item.text;
-    const runs = buildRuns(ctx, content, availableWidthTwip - (level + 1) * 360);
+  let currentInstance = ++ctx.listInstance;
+  const initialStart = normalizeListStart(start ?? items[0]?.number ?? 1);
+  let expectedNumber = initialStart;
+  let currentRef = ordered ? ensureOrderedStartRef(ctx, clampedLevel, initialStart) : "orbit-bullet";
+  let pendingListBm = listBookmarkId;
+  let pendingListBreak = Boolean(listPageBreak);
+
+  const symbolFont = {
+    ascii: "Arial Unicode MS",
+    hAnsi: "Arial Unicode MS",
+    eastAsia: "Arial Unicode MS",
+    cs: "Arial Unicode MS",
+  };
+
+  for (const item of items) {
+    const runs = buildRuns(ctx, item.content, Math.max(1200, availableWidthTwip - childIndent), {
+      ...(mathSizeHalfPt !== undefined ? { mathSizeHalfPt } : {}),
+    });
+    const itemBm = ctx.itemBookmarks.get(item) ?? pendingListBm;
+    pendingListBm = undefined;
+    const itemBreak = pendingListBreak;
+    pendingListBreak = false;
+
+    const itemChildren: DocxModule.ParagraphChild[] = itemBm
+      ? [new ctx.docx.Bookmark({ id: itemBm, children: runs })]
+      : runs;
 
     if (item.ticked !== undefined) {
-      const box = item.ticked ? "☑ " : "☐ ";
-      return new ctx.docx.Paragraph({
-        style: "ListParagraph",
-        indent: { left: 420 + level * 360, hanging: 240 },
-        children: [
-          new ctx.docx.TextRun({
-            text: box,
-            color: item.ticked ? accentCol : mutedCol,
-          }),
-          ...runs,
-        ],
-      });
+      const box = item.ticked ? "\u2611\uFE0E " : "\u2610\uFE0E ";
+      out.push(
+        new ctx.docx.Paragraph({
+          style: isFootnote ? "FootnoteText" : "ChecklistItem",
+          ...(clampedLevel > 0 || isFootnote ? { indent: { left: 360 + clampedLevel * 320, hanging: 240 } } : {}),
+          ...(itemBreak ? { pageBreakBefore: true } : {}),
+          children: [
+            new ctx.docx.TextRun({
+              text: box,
+              font: symbolFont,
+              color: item.ticked ? accentCol : mutedCol,
+            }),
+            ...itemChildren,
+          ],
+        }),
+      );
+    } else if (ordered) {
+      if (item.number !== undefined) {
+        const target = normalizeListStart(item.number);
+        if (target !== expectedNumber) {
+          currentInstance = ++ctx.listInstance;
+          currentRef = ensureOrderedStartRef(ctx, clampedLevel, target);
+          expectedNumber = target;
+        }
+      }
+      out.push(
+        new ctx.docx.Paragraph({
+          style: isFootnote ? "FootnoteText" : "ListParagraph",
+          numbering: {
+            reference: currentRef,
+            level: clampedLevel,
+            instance: currentInstance,
+          },
+          ...(itemBreak ? { pageBreakBefore: true } : {}),
+          children: itemChildren,
+        }),
+      );
+      expectedNumber++;
+    } else {
+      out.push(
+        new ctx.docx.Paragraph({
+          style: isFootnote ? "FootnoteText" : "ListParagraph",
+          numbering: {
+            reference: "orbit-bullet",
+            level: clampedLevel,
+            instance: currentInstance,
+          },
+          ...(itemBreak ? { pageBreakBefore: true } : {}),
+          children: itemChildren,
+        }),
+      );
     }
 
-    const isOrdered = item.ordered ?? orderedDefault ?? false;
-    return new ctx.docx.Paragraph({
-      style: "ListParagraph",
-      numbering: {
-        reference: isOrdered ? "orbit-ordered" : "orbit-bullet",
-        level,
-      },
-      children: runs,
-    });
-  });
+    if (item.blocks && item.blocks.length > 0) {
+      const childBodyStyle: BodyStyleId = isFootnote ? "FootnoteText" : bodyStyle === "Quote" ? "Quote" : bodyStyle === "CalloutBody" ? "CalloutBody" : "BodyNoIndent";
+      for (const child of item.blocks) {
+        if (child.is === "list") {
+          out.push(
+            ...buildList(
+              ctx,
+              Boolean(child.ordered),
+              child.start,
+              child.items,
+              availableWidthTwip,
+              maxHeightTwip,
+              clampedLevel + 1,
+              bodyStyle,
+              ctx.blockBookmarks.get(child),
+            ),
+          );
+        } else if (child.is === "paragraph") {
+          ctx.stats.blocks++;
+          const childRuns = buildRuns(ctx, child.content, Math.max(1200, availableWidthTwip - childIndent), {
+            ...(mathSizeHalfPt !== undefined ? { mathSizeHalfPt } : {}),
+          });
+          const bm = ctx.blockBookmarks.get(child);
+          const paraAlign = alignToDocx(ctx.docx, child.align);
+          out.push(
+            new ctx.docx.Paragraph({
+              style: child.quiet ? "QuietNote" : childBodyStyle,
+              indent: { left: childIndent },
+              ...(paraAlign ? { alignment: paraAlign } : {}),
+              children: bm ? [new ctx.docx.Bookmark({ id: bm, children: childRuns })] : childRuns,
+            }),
+          );
+        } else {
+          out.push(
+            ...buildBlock(ctx, child, Math.max(1200, availableWidthTwip - childIndent), maxHeightTwip, childBodyStyle),
+          );
+        }
+      }
+    }
+  }
+  return out;
 }
 
 function buildPicture(
@@ -753,42 +1163,44 @@ function buildPicture(
   availableWidthTwip: number,
   maxHeightTwip: number,
   keepNextAfter?: boolean,
+  bookmarkId?: string,
+  pageBreakBefore?: boolean,
 ): DocxModule.FileChild[] {
   ctx.stats.pictures++;
-  const data: StillImageData =
-    "data" in block
-      ? block.data
-      : {
-          kind: "svg",
-          svg: block.svg,
-          ...(block.fallback ? { fallback: block.fallback } : {}),
-        };
-
   const maxW = Math.round(twipToPx(availableWidthTwip));
   const maxH = Math.round(twipToPx(maxHeightTwip) * 0.82);
-  const clamped = clampPictureSize(block.width, block.height, maxW, maxH);
-  const imgRun = makeImageRun(ctx, data, clamped.widthPx, clamped.heightPx, block.says);
+  const clamped = clampPictureSize(block.widthPx, block.heightPx, maxW, maxH);
+  const imgRun = makeImageRun(ctx, block.data, clamped.widthPx, clamped.heightPx, block.says);
 
   const elements: DocxModule.FileChild[] = [];
-  const align = alignToDocx(ctx.docx, block.align) ?? ctx.docx.AlignmentType.CENTER;
+  const align = alignToDocx(ctx.docx, block.align);
   const hasFollowing = Boolean(block.caption || block.table || keepNextAfter);
+  const captionMathSize = ptToHalfPt(ctx.theme.sizes.captionPt);
 
   if (imgRun) {
+    const picChildren: DocxModule.ParagraphChild[] = bookmarkId
+      ? [new ctx.docx.Bookmark({ id: bookmarkId, children: [imgRun] })]
+      : [imgRun];
     elements.push(
       new ctx.docx.Paragraph({
-        style: "BodyNoIndent",
-        alignment: align,
-        keepNext: hasFollowing,
-        spacing: { before: 120, after: block.caption ? 40 : 120 },
-        children: [imgRun],
+        style: block.caption ? "PictureWithCaption" : "Picture",
+        ...(align ? { alignment: align } : {}),
+        ...(hasFollowing && !block.caption ? { keepNext: true } : {}),
+        ...(pageBreakBefore ? { pageBreakBefore: true } : {}),
+        children: picChildren,
       }),
     );
   } else {
+    const fallbackRun = new ctx.docx.TextRun({ text: "[" + sanitizeXmlText(block.says || "Image") + "]", italics: true });
+    const fallbackChildren: DocxModule.ParagraphChild[] = bookmarkId
+      ? [new ctx.docx.Bookmark({ id: bookmarkId, children: [fallbackRun] })]
+      : [fallbackRun];
     elements.push(
       new ctx.docx.Paragraph({
         style: "Caption",
         keepNext: hasFollowing,
-        children: [new ctx.docx.TextRun({ text: "[" + sanitizeXmlText(block.says || "Image") + "]", italics: true })],
+        ...(pageBreakBefore ? { pageBreakBefore: true } : {}),
+        children: fallbackChildren,
       }),
     );
   }
@@ -798,7 +1210,8 @@ function buildPicture(
       new ctx.docx.Paragraph({
         style: "Caption",
         keepNext: Boolean(block.table || keepNextAfter),
-        children: buildRuns(ctx, block.caption, availableWidthTwip),
+        ...(block.table ? { spacing: { before: 60, after: 180 } } : {}),
+        children: buildRuns(ctx, block.caption, availableWidthTwip, { mathSizeHalfPt: captionMathSize }),
       }),
     );
   }
@@ -812,8 +1225,15 @@ function buildPicture(
       ctx.theme,
       availableWidthTwip,
       (t, ov) => buildRuns(ctx, t, availableWidthTwip, ov),
-      keepWholeTable,
+      { keepAllWithNext: keepWholeTable, captionSizeHalfPt: captionMathSize },
     );
+    if (built.scaled) {
+      ctx.warnings.push({
+        code: "wide-table-scaled",
+        message: "Wide picture data table font and padding were scaled down to fit the page width",
+      });
+    }
+    for (const w of built.warnings) ctx.warnings.push(w);
     elements.push(...built.elements);
   }
 
@@ -825,58 +1245,87 @@ function buildBlock(
   block: Still,
   availableWidthTwip: number,
   maxHeightTwip: number,
-  bodyStyle: "Normal" | "BodyNoIndent" | "Quote" | "CalloutBody" = "Normal",
+  bodyStyle: BodyStyleId = "Normal",
+  pageBreakBefore?: boolean,
+  overrideBookmarkId?: string,
 ): DocxModule.FileChild[] {
   ctx.stats.blocks++;
+  const bm = overrideBookmarkId ?? ctx.blockBookmarks.get(block);
+  const mathSizeHalfPt =
+    bodyStyle === "FootnoteText"
+      ? ptToHalfPt(ctx.theme.sizes.footnotePt)
+      : bodyStyle === "CalloutBody"
+        ? ptToHalfPt(ctx.theme.sizes.tablePt)
+        : undefined;
 
   if (block.is === "heading") {
     ctx.stats.headings++;
-    const styleId = "Heading" + block.level;
-    const bm = ctx.headingBookmarks.get(block);
-    const runs = buildRuns(ctx, block.content, availableWidthTwip);
+    const styleId = ctx.inFootnote ? "FootnoteText" : "Heading" + block.level;
+    const runs = buildRuns(ctx, block.content, availableWidthTwip, {
+      ...(ctx.inFootnote ? { bold: true } : {}),
+      ...(ctx.inFootnote && mathSizeHalfPt !== undefined ? { mathSizeHalfPt } : {}),
+    });
     const children: DocxModule.ParagraphChild[] = bm
       ? [new ctx.docx.Bookmark({ id: bm, children: runs })]
       : runs;
-    return [new ctx.docx.Paragraph({ style: styleId, children })];
+    return [
+      new ctx.docx.Paragraph({
+        style: styleId,
+        ...(pageBreakBefore ? { pageBreakBefore: true } : {}),
+        children,
+      }),
+    ];
   }
 
   if (block.is === "title") {
-    const bm = ctx.headingBookmarks.get(block);
-    const run = new ctx.docx.TextRun({ text: sanitizeXmlText(block.text) });
+    const run = new ctx.docx.TextRun({
+      text: sanitizeXmlText(block.text),
+      ...(ctx.inFootnote ? { bold: true } : {}),
+    });
     const children: DocxModule.ParagraphChild[] = bm
       ? [new ctx.docx.Bookmark({ id: bm, children: [run] })]
       : [run];
-    return [new ctx.docx.Paragraph({ style: "BlockTitle", children })];
-  }
-
-  if (block.is === "text") {
-    const style = block.quiet ? "QuietNote" : bodyStyle;
     return [
       new ctx.docx.Paragraph({
-        style,
-        children: [new ctx.docx.TextRun({ text: sanitizeXmlText(block.text) })],
+        style: ctx.inFootnote ? "FootnoteText" : "BlockTitle",
+        ...(pageBreakBefore ? { pageBreakBefore: true } : {}),
+        children,
       }),
     ];
   }
 
   if (block.is === "paragraph") {
-    const style = block.quiet
-      ? "QuietNote"
-      : block.firstLineIndent === false && bodyStyle === "Normal"
-        ? "BodyNoIndent"
-        : bodyStyle;
+    const style = block.quiet && bodyStyle !== "FootnoteText" ? "QuietNote" : bodyStyle;
     const paraAlign = alignToDocx(ctx.docx, block.align);
+    const runs = buildRuns(ctx, block.content, availableWidthTwip, {
+      ...(mathSizeHalfPt !== undefined ? { mathSizeHalfPt } : {}),
+    });
+    const children: DocxModule.ParagraphChild[] = bm
+      ? [new ctx.docx.Bookmark({ id: bm, children: runs })]
+      : runs;
     return [
       new ctx.docx.Paragraph({
         style,
         ...(paraAlign ? { alignment: paraAlign } : {}),
-        children: buildRuns(ctx, block.runs, availableWidthTwip),
+        ...(pageBreakBefore ? { pageBreakBefore: true } : {}),
+        children,
       }),
     ];
   }
 
   if (block.is === "list") {
-    return buildList(ctx, block.ordered, block.items, availableWidthTwip);
+    return buildList(
+      ctx,
+      Boolean(block.ordered),
+      block.start,
+      block.items,
+      availableWidthTwip,
+      maxHeightTwip,
+      0,
+      bodyStyle,
+      bm,
+      pageBreakBefore,
+    );
   }
 
   if (block.is === "table") {
@@ -887,6 +1336,11 @@ function buildBlock(
       ctx.theme,
       availableWidthTwip,
       (t, ov) => buildRuns(ctx, t, availableWidthTwip, ov),
+      {
+        ...(bm ? { bookmarkId: bm } : {}),
+        ...(pageBreakBefore ? { pageBreakBefore: true } : {}),
+        captionSizeHalfPt: ptToHalfPt(ctx.theme.sizes.captionPt),
+      },
     );
     if (built.scaled) {
       ctx.warnings.push({
@@ -894,43 +1348,28 @@ function buildBlock(
         message: "Wide table font and padding were scaled down to fit the page width",
       });
     }
+    for (const w of built.warnings) ctx.warnings.push(w);
     return built.elements;
   }
 
   if (block.is === "numbers") {
-    return buildNumbersStrip(ctx, block.items, availableWidthTwip);
+    return buildNumbersStrip(ctx, block.items, availableWidthTwip, bm, pageBreakBefore);
   }
 
   if (block.is === "state") {
-    return [buildStateBadge(ctx, block.label, block.value, block.asOf, block.tone)];
+    return [buildStateBadge(ctx, block.label, block.value, block.asOf, block.tone, undefined, bm, pageBreakBefore)];
   }
 
   if (block.is === "quote") {
-    const out: DocxModule.FileChild[] = [];
-    for (const child of block.blocks) {
-      out.push(...buildBlock(ctx, child, Math.max(1800, availableWidthTwip - 600), maxHeightTwip, "Quote"));
-    }
-    if (block.attribution) {
-      out.push(
-        new ctx.docx.Paragraph({
-          style: "Quote",
-          alignment: ctx.docx.AlignmentType.RIGHT,
-          children: [
-            new ctx.docx.TextRun({ text: "— " }),
-            ...buildRuns(ctx, block.attribution, Math.max(1800, availableWidthTwip - 600)),
-          ],
-        }),
-      );
-    }
-    return out;
+    return buildQuote(ctx, block.blocks, block.attribution, availableWidthTwip, maxHeightTwip, bodyStyle, bm, pageBreakBefore);
   }
 
   if (block.is === "callout") {
-    return buildCallout(ctx, block.kind, block.title, block.blocks, availableWidthTwip, maxHeightTwip);
+    return buildCallout(ctx, block.kind, block.title, block.blocks, availableWidthTwip, maxHeightTwip, bm, pageBreakBefore);
   }
 
   if (block.is === "code") {
-    return buildCodeBlock(ctx, block.code, block.language, block.title, availableWidthTwip);
+    return buildCodeBlock(ctx, block.code, block.language, block.title, availableWidthTwip, bm, pageBreakBefore);
   }
 
   if (block.is === "math") {
@@ -963,56 +1402,121 @@ function buildBlock(
             detail: says,
           });
         },
+        (latex, reason) => {
+          ctx.warnings.push({
+            code: "math-partial",
+            message: reason,
+            detail: latex,
+          });
+        },
+        mathSizeHalfPt,
+        bm,
+        pageBreakBefore,
       ),
     ];
   }
 
   if (block.is === "picture") {
-    return buildPicture(ctx, block, availableWidthTwip, maxHeightTwip);
+    return buildPicture(ctx, block, availableWidthTwip, maxHeightTwip, undefined, bm, pageBreakBefore);
   }
 
   if (block.is === "rule") {
-    const borderCol = normalizeHex(ctx.theme.colors.border, "CBD5E1");
+    const children: DocxModule.ParagraphChild[] = bm
+      ? [new ctx.docx.Bookmark({ id: bm, children: [] })]
+      : [];
     return [
       new ctx.docx.Paragraph({
-        style: "BodyNoIndent",
-        spacing: { before: 140, after: 140 },
-        border: { bottom: { style: ctx.docx.BorderStyle.SINGLE, size: 6, space: 1, color: borderCol } },
-        children: [],
+        style: "Rule",
+        ...(pageBreakBefore ? { pageBreakBefore: true } : {}),
+        children,
       }),
     ];
   }
 
   if (block.is === "page-break") {
+    if (ctx.inFootnote) {
+      ctx.warnings.push({
+        code: "unsupported-in-footnote",
+        message: "Page break inside a footnote is not supported in Word and was skipped",
+      });
+      return [];
+    }
     return [
       new ctx.docx.Paragraph({
         style: "BodyNoIndent",
         pageBreakBefore: true,
         spacing: { before: 0, after: 0 },
-        children: [],
+        children: bm ? [new ctx.docx.Bookmark({ id: bm, children: [] })] : [],
       }),
     ];
   }
 
   if (block.is === "group") {
     const out: DocxModule.FileChild[] = [];
+    let pendingBreak = Boolean(pageBreakBefore);
+    let pendingBm = bm;
+
     if (block.state || block.asOf) {
-      const label = block.label ?? (ctx.cjk ? "状态" : "State");
-      const val = block.state ?? (ctx.cjk ? "快照" : "Snapshot");
-      out.push(buildStateBadge(ctx, label, val, block.asOf, "info", Boolean(block.keepTogether && block.blocks.length > 0)));
+      const label = block.label ?? ctx.locale.defaultStateLabel;
+      const val = block.state ?? ctx.locale.defaultStateValue;
+      out.push(
+        buildStateBadge(
+          ctx,
+          label,
+          val,
+          block.asOf,
+          "info",
+          Boolean(block.keepTogether && block.blocks.length > 0),
+          pendingBm,
+          pendingBreak,
+        ),
+      );
+      pendingBreak = false;
+      pendingBm = undefined;
+    } else if (block.label) {
+      const firstChild = block.blocks[0];
+      const alreadyShownAsTitle =
+        firstChild !== undefined &&
+        firstChild.is === "title" &&
+        firstChild.text.trim() === block.label.trim();
+      if (!alreadyShownAsTitle) {
+        const labelRun = new ctx.docx.TextRun({ text: sanitizeXmlText(block.label) });
+        out.push(
+          new ctx.docx.Paragraph({
+            style: ctx.inFootnote ? "FootnoteText" : "BlockTitle",
+            ...(block.keepTogether && block.blocks.length > 0 ? { keepNext: true } : {}),
+            ...(pendingBreak ? { pageBreakBefore: true } : {}),
+            children: pendingBm ? [new ctx.docx.Bookmark({ id: pendingBm, children: [labelRun] })] : [labelRun],
+          }),
+        );
+        pendingBreak = false;
+        pendingBm = undefined;
+      }
     }
+
     for (let i = 0; i < block.blocks.length; i++) {
       const child = block.blocks[i]!;
       const keepNext = Boolean(block.keepTogether && i < block.blocks.length - 1);
       if (child.is === "picture") {
-        out.push(...buildPicture(ctx, child, availableWidthTwip, maxHeightTwip, keepNext));
+        out.push(
+          ...buildPicture(ctx, child, availableWidthTwip, maxHeightTwip, keepNext, pendingBm ?? ctx.blockBookmarks.get(child), pendingBreak),
+        );
       } else {
-        out.push(...buildBlock(ctx, child, availableWidthTwip, maxHeightTwip, bodyStyle));
+        out.push(...buildBlock(ctx, child, availableWidthTwip, maxHeightTwip, bodyStyle, pendingBreak, pendingBm));
       }
+      pendingBreak = false;
+      pendingBm = undefined;
     }
     return out;
   }
 
+  const unknown: never = block;
+  const kindName = typeof (unknown as { is?: unknown }).is === "string" ? String((unknown as { is: string }).is) : "unknown";
+  ctx.warnings.push({
+    code: "unknown-block",
+    message: "Encountered unsupported Still block kind and skipped it",
+    detail: kindName,
+  });
   return [];
 }
 
@@ -1152,13 +1656,17 @@ function makeMultilineRuns(docx: typeof DocxModule, lines: readonly string[]): D
   );
 }
 
-function buildCoverElements(ctx: BuildContext, doc: StillDocument, availableWidthTwip: number): DocxModule.FileChild[] {
+function buildCoverElements(
+  ctx: BuildContext,
+  doc: StillDocument,
+  availableWidthTwip: number,
+): { readonly elements: DocxModule.FileChild[]; readonly wantsBreakAfter: boolean } {
   const { meta } = doc;
   const { cover } = ctx.theme;
   const hasMeta = Boolean(meta.title || meta.subtitle || meta.author || meta.date || meta.summary);
-  if (!hasMeta) return [];
+  if (!hasMeta) return { elements: [], wantsBreakAfter: false };
 
-  const lang = doc.meta.language ?? ctx.theme.language;
+  const lang = ctx.effectiveLanguage;
   const accentCol = normalizeHex(ctx.theme.colors.accent, "1D4ED8");
   const borderCol = normalizeHex(ctx.theme.colors.border, "CBD5E1");
   const out: DocxModule.FileChild[] = [];
@@ -1175,7 +1683,7 @@ function buildCoverElements(ctx: BuildContext, doc: StillDocument, availableWidt
       );
     }
     if (meta.title) {
-      const titleLines = balanceTitleLines(meta.title, availableWidthTwip, ctx.theme.sizes.coverTitle, lang);
+      const titleLines = balanceTitleLines(meta.title, availableWidthTwip, ctx.theme.sizes.coverTitlePt, lang);
       out.push(
         new ctx.docx.Paragraph({
           style: "CoverTitle",
@@ -1201,24 +1709,22 @@ function buildCoverElements(ctx: BuildContext, doc: StillDocument, availableWidt
       }),
     );
     if (cover.showAuthor && meta.author) {
-      const label = ctx.cjk ? "作者：" : "Author: ";
       out.push(
         new ctx.docx.Paragraph({
           style: "CoverMeta",
           children: [
-            new ctx.docx.TextRun({ text: label, bold: true }),
+            new ctx.docx.TextRun({ text: ctx.locale.authorPrefix, bold: true }),
             new ctx.docx.TextRun({ text: sanitizeXmlText(meta.author) }),
           ],
         }),
       );
     }
     if (cover.showDate && meta.date) {
-      const label = ctx.cjk ? "日期：" : "Date: ";
       out.push(
         new ctx.docx.Paragraph({
           style: "CoverMeta",
           children: [
-            new ctx.docx.TextRun({ text: label, bold: true }),
+            new ctx.docx.TextRun({ text: ctx.locale.datePrefix, bold: true }),
             new ctx.docx.TextRun({ text: sanitizeXmlText(meta.date) }),
           ],
         }),
@@ -1232,19 +1738,11 @@ function buildCoverElements(ctx: BuildContext, doc: StillDocument, availableWidt
         }),
       );
     }
-    out.push(
-      new ctx.docx.Paragraph({
-        style: "BodyNoIndent",
-        pageBreakBefore: true,
-        spacing: { before: 0, after: 0 },
-        children: [],
-      }),
-    );
-    return out;
+    return { elements: out, wantsBreakAfter: true };
   }
 
   if (meta.title) {
-    const titleLines = balanceTitleLines(meta.title, availableWidthTwip, ctx.theme.sizes.coverTitle, lang);
+    const titleLines = balanceTitleLines(meta.title, availableWidthTwip, ctx.theme.sizes.coverTitlePt, lang);
     out.push(
       new ctx.docx.Paragraph({
         style: "CoverTitle",
@@ -1285,37 +1783,123 @@ function buildCoverElements(ctx: BuildContext, doc: StillDocument, availableWidt
       );
     }
   }
+  return { elements: out, wantsBreakAfter: false };
+}
+
+type TocHeadingEntry = {
+  readonly level: number;
+  readonly text: string;
+  readonly bookmark: string;
+};
+
+function collectTocHeadings(blocks: readonly Still[], maxLevel: number, ctx: BuildContext): TocHeadingEntry[] {
+  const out: TocHeadingEntry[] = [];
+  const walk = (list: readonly Still[]) => {
+    for (const block of list) {
+      if (block.is === "heading" && block.level <= maxLevel) {
+        const bm = ctx.blockBookmarks.get(block);
+        const text = sanitizeXmlText(stillTextToPlain(block.content)).replace(/[\r\n]+/g, " ").trim();
+        if (bm && text) {
+          out.push({ level: block.level, text, bookmark: bm });
+        }
+      } else if (block.is === "group") {
+        walk(block.blocks);
+      }
+    }
+  };
+  walk(blocks);
   return out;
 }
 
-function buildTocElements(ctx: BuildContext, doc: StillDocument): DocxModule.FileChild[] {
-  const { contents } = ctx.theme;
-  if (!contents.enabled) return [];
-  const hasHeading = doc.blocks.some((b) => b.is === "heading");
-  if (!hasHeading) return [];
+function buildCleanTocSdt(
+  docx: typeof DocxModule,
+  title: string,
+  maxLevel: number,
+  entries: readonly TocHeadingEntry[],
+): DocxModule.FileChild {
+  const fldBeginRun = new docx.BuilderElement({
+    name: "w:r",
+    children: [
+      new docx.BuilderElement({ name: "w:fldChar", attributes: { type: { key: "w:fldCharType", value: "begin" } } }),
+      (() => {
+        const instr = new docx.BuilderElement({
+          name: "w:instrText",
+          attributes: { space: { key: "xml:space", value: "preserve" } },
+        });
+        (instr as unknown as { root: unknown[] }).root.push(' TOC \\o "1-' + maxLevel + '" \\h ');
+        return instr;
+      })(),
+      new docx.BuilderElement({ name: "w:fldChar", attributes: { type: { key: "w:fldCharType", value: "separate" } } }),
+    ],
+  });
+  const fldEndRun = new docx.BuilderElement({
+    name: "w:r",
+    children: [
+      new docx.BuilderElement({ name: "w:fldChar", attributes: { type: { key: "w:fldCharType", value: "end" } } }),
+    ],
+  });
 
-  const title = sanitizeXmlText(contents.title ?? (ctx.cjk ? "目录" : "Contents"));
+  const entryParagraphs = entries.map((entry, idx) => {
+    const link = new docx.InternalHyperlink({
+      anchor: entry.bookmark,
+      children: [new docx.TextRun({ text: entry.text })],
+    });
+    const children: DocxModule.ParagraphChild[] = [];
+    if (idx === 0) children.push(fldBeginRun as unknown as DocxModule.ParagraphChild);
+    children.push(link);
+    if (idx === entries.length - 1) children.push(fldEndRun as unknown as DocxModule.ParagraphChild);
+    return new docx.Paragraph({
+      style: "TOC" + entry.level,
+      children,
+    });
+  });
+
+  const sdtPr = new docx.BuilderElement({
+    name: "w:sdtPr",
+    children: [
+      new docx.BuilderElement({ name: "w:alias", attributes: { val: { key: "w:val", value: title } } }),
+      new docx.BuilderElement({
+        name: "w:docPartObj",
+        children: [
+          new docx.BuilderElement({ name: "w:docPartGallery", attributes: { val: { key: "w:val", value: "Table of Contents" } } }),
+          new docx.BuilderElement({ name: "w:docPartUnique" }),
+        ],
+      }),
+    ],
+  });
+
+  const sdtContent = new docx.BuilderElement({
+    name: "w:sdtContent",
+    children: entryParagraphs,
+  });
+
+  return new docx.BuilderElement({
+    name: "w:sdt",
+    children: [sdtPr, sdtContent],
+  }) as unknown as DocxModule.FileChild;
+}
+
+function buildTocElements(
+  ctx: BuildContext,
+  doc: StillDocument,
+  pageBreakBefore: boolean,
+): { readonly elements: DocxModule.FileChild[]; readonly wantsBreakAfter: boolean } {
+  const { contents } = ctx.theme;
+  if (contents.enabled === false) return { elements: [], wantsBreakAfter: false };
+  const entries = collectTocHeadings(doc.blocks, contents.maxLevel, ctx);
+  const threshold = contents.enabled === "auto" ? Math.max(1, contents.minHeadings ?? 5) : 1;
+  if (entries.length < threshold) return { elements: [], wantsBreakAfter: false };
+
+  const title = sanitizeXmlText(contents.title ?? ctx.locale.tocTitle);
   const out: DocxModule.FileChild[] = [
     new ctx.docx.Paragraph({
       style: "TOCHeading",
+      ...(pageBreakBefore ? { pageBreakBefore: true } : {}),
       children: [new ctx.docx.TextRun({ text: title })],
     }),
-    new ctx.docx.TableOfContents(title, {
-      hyperlink: true,
-      headingStyleRange: "1-" + contents.maxLevel,
-    }),
+    buildCleanTocSdt(ctx.docx, title, contents.maxLevel, entries),
   ];
-  if (contents.pageBreakAfter) {
-    out.push(
-      new ctx.docx.Paragraph({
-        style: "BodyNoIndent",
-        pageBreakBefore: true,
-        spacing: { before: 0, after: 0 },
-        children: [],
-      }),
-    );
-  }
-  return out;
+  return { elements: out, wantsBreakAfter: contents.pageBreakAfter };
 }
 
 function makeHeadersFooters(
@@ -1345,29 +1929,20 @@ function makeHeadersFooters(
   if (headerFooter.showFooter) {
     const footerRuns: DocxModule.ParagraphChild[] = [];
     if (headerFooter.showPageNumber) {
-      if (ctx.cjk) {
+      footerRuns.push(
+        new ctx.docx.TextRun({ text: ctx.locale.pagePrefix }),
+        new ctx.docx.TextRun({ children: [ctx.docx.PageNumber.CURRENT] }),
+      );
+      if (ctx.locale.pageSuffix) {
+        footerRuns.push(new ctx.docx.TextRun({ text: ctx.locale.pageSuffix }));
+      }
+      if (headerFooter.showTotalPages) {
         footerRuns.push(
-          new ctx.docx.TextRun({ text: "第 " }),
-          new ctx.docx.TextRun({ children: [ctx.docx.PageNumber.CURRENT] }),
-          new ctx.docx.TextRun({ text: " 页" }),
+          new ctx.docx.TextRun({ text: ctx.locale.totalPagesPrefix }),
+          new ctx.docx.TextRun({ children: [ctx.docx.PageNumber.TOTAL_PAGES] }),
         );
-        if (headerFooter.showTotalPages) {
-          footerRuns.push(
-            new ctx.docx.TextRun({ text: " / 共 " }),
-            new ctx.docx.TextRun({ children: [ctx.docx.PageNumber.TOTAL_PAGES] }),
-            new ctx.docx.TextRun({ text: " 页" }),
-          );
-        }
-      } else {
-        footerRuns.push(
-          new ctx.docx.TextRun({ text: "Page " }),
-          new ctx.docx.TextRun({ children: [ctx.docx.PageNumber.CURRENT] }),
-        );
-        if (headerFooter.showTotalPages) {
-          footerRuns.push(
-            new ctx.docx.TextRun({ text: " of " }),
-            new ctx.docx.TextRun({ children: [ctx.docx.PageNumber.TOTAL_PAGES] }),
-          );
+        if (ctx.locale.totalPagesSuffix) {
+          footerRuns.push(new ctx.docx.TextRun({ text: ctx.locale.totalPagesSuffix }));
         }
       }
     }
@@ -1420,17 +1995,26 @@ export async function exportWord(
   const startedAt = performance.now();
   const { docx, math } = await loadDocx();
   const theme = options?.theme ?? themeForLanguage(doc.meta.language);
-  const cjk = isCjkLanguage(doc.meta.language ?? theme.language);
+  const effectiveLanguage = (doc.meta.language ?? theme.language).trim() || "en-US";
+  const cjk = isCjkLanguage(effectiveLanguage);
+  const locale = resolveLocale(effectiveLanguage);
 
   const ctx: BuildContext = {
     docx,
     math,
     theme,
+    effectiveLanguage,
     cjk,
+    locale,
     warnings: [],
     bookmarkById: new Map(),
-    headingBookmarks: new Map(),
+    blockBookmarks: new Map(),
+    itemBookmarks: new Map(),
     footnoteIdMap: new Map(),
+    orderedStartConfigs: new Map(),
+    listInstance: 0,
+    inFootnote: false,
+    quoteDepth: 0,
     stats: {
       blocks: 0,
       headings: 0,
@@ -1441,6 +2025,14 @@ export async function exportWord(
       footnotes: 0,
     },
   };
+
+  if (locale.unsupportedLanguage) {
+    ctx.warnings.push({
+      code: "unsupported-language-labels",
+      message: "Generated document labels (contents, footer, callouts) fall back to English for language " + locale.unsupportedLanguage,
+      detail: locale.unsupportedLanguage,
+    });
+  }
 
   const usedBookmarks = new Set<string>();
   preIndexBookmarks(doc.blocks, ctx, usedBookmarks);
@@ -1480,16 +2072,22 @@ export async function exportWord(
   };
 
   const initialWidth = theme.paper.orientation === "landscape" ? landscapeWidth : portraitWidth;
-  pushToCurrent(buildCoverElements(ctx, doc, initialWidth));
-  pushToCurrent(buildTocElements(ctx, doc));
+  const coverBuilt = buildCoverElements(ctx, doc, initialWidth);
+  pushToCurrent(coverBuilt.elements);
+  let pendingPageBreak = coverBuilt.wantsBreakAfter;
+
+  const tocBuilt = buildTocElements(ctx, doc, pendingPageBreak);
+  if (tocBuilt.elements.length > 0) {
+    pushToCurrent(tocBuilt.elements);
+    pendingPageBreak = tocBuilt.wantsBreakAfter;
+  }
 
   const isWideTable = (b: Still | undefined): b is Extract<Still, { is: "table" }> =>
     Boolean(allowLandscapeWide && b && b.is === "table" && shouldUseLandscapeForTable(b, portraitWidth));
 
   const isShortLeadIn = (b: Still | undefined): boolean => {
     if (!b) return false;
-    if (b.is === "text" && !b.quiet) return b.text.length <= 240;
-    if (b.is === "paragraph" && !b.quiet) return stillTextToPlain(b.runs).length <= 240;
+    if (b.is === "paragraph" && !b.quiet) return stillTextToPlain(b.content).length <= 240;
     return false;
   };
 
@@ -1505,6 +2103,7 @@ export async function exportWord(
     }
 
     if (wideIdx >= i) {
+      pendingPageBreak = false;
       const landscapeChildren: DocxModule.FileChild[] = [];
       for (let j = i; j < wideIdx; j++) {
         landscapeChildren.push(...buildBlock(ctx, doc.blocks[j]!, landscapeWidth, landscapeHeight, "Normal"));
@@ -1516,6 +2115,10 @@ export async function exportWord(
         theme,
         landscapeWidth,
         (t, ov) => buildRuns(ctx, t, landscapeWidth, ov),
+        {
+          ...(ctx.blockBookmarks.get(wideBlock) ? { bookmarkId: ctx.blockBookmarks.get(wideBlock)! } : {}),
+          captionSizeHalfPt: ptToHalfPt(theme.sizes.captionPt),
+        },
       );
       ctx.stats.blocks++;
       ctx.stats.tables++;
@@ -1525,6 +2128,7 @@ export async function exportWord(
           message: "Wide landscape table font and padding were scaled down to fit",
         });
       }
+      for (const w of built.warnings) ctx.warnings.push(w);
       landscapeChildren.push(...built.elements);
       sections.push({ orientation: "landscape", children: landscapeChildren });
       sections.push({ orientation: "portrait", children: [] });
@@ -1534,7 +2138,9 @@ export async function exportWord(
 
     const availW = theme.paper.orientation === "landscape" ? landscapeWidth : portraitWidth;
     const availH = theme.paper.orientation === "landscape" ? landscapeHeight : portraitHeight;
-    pushToCurrent(buildBlock(ctx, block, availW, availH, "Normal"));
+    const built = buildBlock(ctx, block, availW, availH, "Normal", pendingPageBreak);
+    if (built.length > 0) pendingPageBreak = false;
+    pushToCurrent(built);
   }
 
   const nonEmptySections = sections.filter((s) => s.children.length > 0);
@@ -1545,37 +2151,26 @@ export async function exportWord(
     });
   }
 
-  const footnotesRecord: Record<number, { children: DocxModule.Paragraph[] }> = {};
+  const footnotesRecord: Record<number, { children: (DocxModule.Paragraph | DocxModule.Table)[] }> = {};
+  ctx.inFootnote = true;
   for (const fn of uniqueFootnotes) {
-    const fnParas: DocxModule.Paragraph[] = [];
+    const fnChildren: (DocxModule.Paragraph | DocxModule.Table)[] = [];
     for (const blk of fn.blocks) {
-      if (blk.is === "text") {
-        fnParas.push(
-          new docx.Paragraph({
-            style: "FootnoteText",
-            children: [new docx.TextRun({ text: sanitizeXmlText(blk.text) })],
-          }),
-        );
-      } else if (blk.is === "paragraph") {
-        fnParas.push(
-          new docx.Paragraph({
-            style: "FootnoteText",
-            children: buildRuns(ctx, blk.runs, portraitWidth),
-          }),
-        );
-      } else {
-        const plain = sanitizeXmlText(stillTextToPlain(blk.is === "heading" ? blk.content : blk.is === "title" ? blk.text : ""));
-        if (plain) {
-          fnParas.push(new docx.Paragraph({ style: "FootnoteText", children: [new docx.TextRun({ text: plain })] }));
+      const built = buildBlock(ctx, blk, portraitWidth, portraitHeight, "FootnoteText");
+      for (const item of built) {
+        if (item instanceof docx.Paragraph || item instanceof docx.Table) {
+          fnChildren.push(item);
         }
       }
     }
-    if (fnParas.length === 0) {
-      fnParas.push(new docx.Paragraph({ style: "FootnoteText", children: [] }));
+    const last = fnChildren[fnChildren.length - 1];
+    if (!last || !(last instanceof docx.Paragraph)) {
+      fnChildren.push(new docx.Paragraph({ style: "FootnoteText", children: [] }));
     }
-    footnotesRecord[fn.num] = { children: fnParas };
+    footnotesRecord[fn.num] = { children: fnChildren };
     ctx.stats.footnotes++;
   }
+  ctx.inFootnote = false;
 
   const firstDifferent = Boolean(
     theme.headerFooter.differentFirstPage && (theme.cover.enabled || Boolean(doc.meta.title)),
@@ -1591,7 +2186,7 @@ export async function exportWord(
     };
   });
 
-  const externalStyles = buildStylesXml(theme);
+  const externalStyles = buildStylesXml(theme, effectiveLanguage);
   const fontTableXml = buildFontTableXml(theme);
 
   const wordDoc = new docx.Document({
@@ -1601,9 +2196,9 @@ export async function exportWord(
     ...(doc.meta.summary ? { description: sanitizeXmlText(doc.meta.summary) } : {}),
     ...(doc.meta.keywords ? { keywords: sanitizeXmlText(doc.meta.keywords.join(", ")) } : {}),
     lastModifiedBy: doc.meta.author ? sanitizeXmlText(doc.meta.author) : "Orbit in Obsidian",
-    features: { updateFields: true },
+    compatibility: { doNotExpandShiftReturn: true },
     externalStyles,
-    numbering: createNumberingConfig(docx, theme),
+    numbering: createNumberingConfig(docx, theme, ctx),
     ...(Object.keys(footnotesRecord).length > 0 ? { footnotes: footnotesRecord } : {}),
     sections: docxSections,
   });

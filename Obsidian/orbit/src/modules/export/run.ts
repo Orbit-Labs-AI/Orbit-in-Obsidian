@@ -286,8 +286,11 @@ export function buildNoteWays(
             }
             const rendered = await wordAdapter.renderMermaid!(source, note.path);
             if (!rendered) return null;
+            const svgNeedsRaster = /var\(\s*--|<foreignObject\b/i.test(rendered.svg);
             const data: StillImageData = rendered.png
-              ? { kind: "svg", svg: rendered.svg, fallback: { kind: "png", bytes: rendered.png } }
+              ? svgNeedsRaster
+                ? { kind: "png", bytes: rendered.png }
+                : { kind: "svg", svg: rendered.svg, fallback: { kind: "png", bytes: rendered.png } }
               : { kind: "svg", svg: rendered.svg };
             return {
               data,
@@ -316,40 +319,45 @@ function prefixRunsFootnotes(runs: readonly StillRun[], prefix: string): StillRu
 }
 
 function prefixStillIds(blocks: readonly Still[], prefix: string): Still[] {
+  const prefixText = (text: string | readonly StillRun[]): string | readonly StillRun[] =>
+    typeof text === "string" ? text : prefixRunsFootnotes(text, prefix);
+
   return blocks.map(blk => {
-    if (blk.is === "heading") {
+    const withId = blk.id ? { id: prefix + blk.id } : {};
+    if (blk.is === "heading" || blk.is === "paragraph") {
       return {
         ...blk,
-        content: typeof blk.content === "string" ? blk.content : prefixRunsFootnotes(blk.content, prefix),
-        ...(blk.id ? { id: prefix + blk.id } : {}),
+        ...withId,
+        content: prefixText(blk.content),
       };
-    }
-    if (blk.is === "title") {
-      return { ...blk, ...(blk.id ? { id: prefix + blk.id } : {}) };
-    }
-    if (blk.is === "paragraph") {
-      return { ...blk, runs: prefixRunsFootnotes(blk.runs, prefix) };
     }
     if (blk.is === "list") {
       return {
         ...blk,
-        items: blk.items.map(it => (it.runs ? { ...it, runs: prefixRunsFootnotes(it.runs, prefix) } : it)),
+        ...withId,
+        items: blk.items.map(it => ({
+          ...it,
+          ...(it.id ? { id: prefix + it.id } : {}),
+          content: prefixText(it.content),
+          ...(it.blocks ? { blocks: prefixStillIds(it.blocks, prefix) } : {}),
+        })),
       };
     }
     if (blk.is === "quote") {
-      return { ...blk, blocks: prefixStillIds(blk.blocks, prefix) };
+      return { ...blk, ...withId, blocks: prefixStillIds(blk.blocks, prefix) };
     }
     if (blk.is === "callout") {
       return {
         ...blk,
+        ...withId,
         ...(blk.title && typeof blk.title !== "string" ? { title: prefixRunsFootnotes(blk.title, prefix) } : {}),
         blocks: prefixStillIds(blk.blocks, prefix),
       };
     }
     if (blk.is === "group") {
-      return { ...blk, blocks: prefixStillIds(blk.blocks, prefix) };
+      return { ...blk, ...withId, blocks: prefixStillIds(blk.blocks, prefix) };
     }
-    return blk;
+    return blk.id ? { ...blk, ...withId } : blk;
   });
 }
 
@@ -440,7 +448,7 @@ function countStillStats(doc: StillDocument, notes: number): WordInspectionStats
         headings++;
         if (typeof b.content !== "string") walkRuns(b.content);
       } else if (b.is === "paragraph") {
-        walkRuns(b.runs);
+        if (typeof b.content !== "string") walkRuns(b.content);
       } else if (b.is === "table") {
         tables++;
       } else if (b.is === "math") {
@@ -448,7 +456,10 @@ function countStillStats(doc: StillDocument, notes: number): WordInspectionStats
       } else if (b.is === "picture") {
         pictures++;
       } else if (b.is === "list") {
-        for (const it of b.items) if (it.runs) walkRuns(it.runs);
+        for (const it of b.items) {
+          if (typeof it.content !== "string") walkRuns(it.content);
+          if (it.blocks) walk(it.blocks);
+        }
       } else if (b.is === "quote" || b.is === "callout" || b.is === "group") {
         walk(b.blocks);
       }

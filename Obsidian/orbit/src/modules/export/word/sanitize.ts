@@ -43,14 +43,24 @@ export function sanitizeUrl(raw: string): string | null {
   if (colonIdx <= 0) return null;
   const scheme = trimmed.slice(0, colonIdx + 1).toLowerCase();
   if (!SAFE_SCHEMES.has(scheme)) return null;
-  if (/[\s<>"{}|\\^`]/.test(trimmed)) {
-    try {
-      return encodeURI(trimmed);
-    } catch {
-      return null;
+  let out = "";
+  for (let i = 0; i < trimmed.length; ) {
+    const cp = trimmed.codePointAt(i)!;
+    const step = cp > 0xffff ? 2 : 1;
+    const ch = trimmed.slice(i, i + step);
+    if (ch === "%" && i + 2 < trimmed.length && /^[0-9a-fA-F]{2}$/.test(trimmed.slice(i + 1, i + 3))) {
+      out += trimmed.slice(i, i + 3);
+      i += 3;
+      continue;
     }
+    if (cp <= 0x20 || cp >= 0x7f || /[<>"{}|\\^\x60]/.test(ch)) {
+      out += encodeURIComponent(ch);
+    } else {
+      out += ch;
+    }
+    i += step;
   }
-  return trimmed;
+  return out;
 }
 
 export function normalizeHex(color: string | undefined, fallback: string): string {
