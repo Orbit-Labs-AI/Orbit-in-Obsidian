@@ -78,7 +78,7 @@ export interface Processes {
 export const processes: Service<Processes> = service<Processes>("processes", {
   en: "Running external programs is only available on desktop.",
   zh: "仅桌面端支持运行外部程序。",
-}, "named");
+}, "named", ["open"]);
 
 export interface WorkerChannel {
   post(message: unknown, move?: readonly unknown[]): void;
@@ -92,7 +92,7 @@ export interface Workers {
 export const workers: Service<Workers> = service<Workers>("workers", {
   en: "Background workers are not available on this device.",
   zh: "此设备不支持后台工作线程。",
-}, "named");
+}, "named", ["start"]);
 
 export interface Surroundings {
   readonly language: Language;
