@@ -1,14 +1,14 @@
 import { agentModule, requests, stopRequest } from "../../contracts/agent.ts";
 import type { NewRequest } from "../../contracts/mention.ts";
 import { implement, Refusal, type Look } from "../../kernel/index.ts";
-import { admit, itemsOf } from "./admission.ts";
+import { admit, farthest, isPast, itemsOf, outdated } from "./admission.ts";
 import { Runs } from "./requests.ts";
 
 export default implement(agentModule, async context => {
   const runs = new Runs(context, crypto.randomUUID());
   await runs.open();
-  const check = (request: NewRequest, now: number, look: Pick<Look, "get" | "all">): void =>
-    admit(request, { me: context.me, now, session: runs.session, had: look.get(requests, request.ask.request), rows: look.all(requests) });
+  const check = (request: NewRequest, now: number, look: Pick<Look, "by" | "get" | "all">): void =>
+    admit(request, { me: context.me, by: look.by, now, session: runs.session, had: look.get(requests, request.ask.request), rows: look.all(requests) });
   return {
     gives: { "agent.here": { session: runs.session } },
     operations: {
@@ -22,18 +22,25 @@ export default implement(agentModule, async context => {
           const request = input as NewRequest, { ask, until } = request;
           check(request, now, tx);
           tx.create(requests, {
-            state: "working", on: itemsOf(request), digest: ask.digest, until, ask, terms, session: runs.session, run: runs.runOf(ask.request),
+            state: "working", on: itemsOf(request), digest: ask.digest, until, terms, session: runs.session, run: runs.hold(request),
           }, { key: ask.request });
           return { device: context.device, pays: context.me, stays: "device" as const, starts: "at-once" as const, change: "suggest" as const, ...terms };
         },
       },
       stopRequest(tx, { request }) {
+        if (tx.by.person !== context.me) throw new Refusal("not-trusted", stopRequest.refuses["not-trusted"]);
         const row = tx.get(requests, request);
-        if (!row) tx.create(requests, { state: "stopped", on: [], digest: "", until: "", session: runs.session }, { key: request });
-        else if (row.state === "working") tx.change(requests, request, { state: "stopped", ask: null });
+        if (!row) tx.create(requests, { state: "stopped", on: [], digest: "", until: farthest(tx.now), session: runs.session }, { key: request });
+        else if (row.state === "working") tx.change(requests, request, { state: "stopped" });
         else if (row.state === "publishing") throw new Refusal("late", stopRequest.refuses.late);
       },
       moveRequest(tx, input) { runs.move(tx, input); },
+      forgetRequests(tx) {
+        const now = Date.parse(tx.now);
+        for (const { request, until } of outdated(tx.all(requests), now)) {
+          if (isPast(until, now)) tx.delete(requests, request); else tx.change(requests, request, { on: [], terms: null, answer: null });
+        }
+      },
     },
   };
 });

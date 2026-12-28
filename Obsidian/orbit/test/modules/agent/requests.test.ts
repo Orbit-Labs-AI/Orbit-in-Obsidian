@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { agentModule, BUILT_IN, cannot, createRequest, moveRequest, requestsOn, stopRequest, type Handoff, type RequestSeen, type Terms } from "../../../src/contracts/agent.ts";
+import { agentModule, BUILT_IN, cannot, createRequest, moveRequest, requestsOn, stopRequest, type Handoff, type RequestSeen, type Terms, type Why } from "../../../src/contracts/agent.ts";
+import type { NewRequest } from "../../../src/contracts/mention.ts";
 import { Refusal, switchModule } from "../../../src/kernel/index.ts";
 import { Bench, TASK } from "./bench.ts";
 
@@ -22,7 +23,7 @@ test("a click on the terms that were shown starts one run, and its answer is wri
   assert.deepEqual({ ...handoff!.terms }, bench.program.current);
   assert.deepEqual(handoff!.by, { person: "ada", agent: { id: BUILT_IN, model: "small-1", session: handoff!.run } });
   assert.equal(bench.replies().length, 1);
-  assert.deepEqual([row.state, row.answer, row.ask ?? null], ["answered", bench.replies()[0]!.reply, null], "the words go when it is over");
+  assert.deepEqual([row.state, row.answer], ["answered", bench.replies()[0]!.reply]);
   assert.equal(port.known(request.ask.request), "here");
 });
 
@@ -122,7 +123,7 @@ test("a stop ends the run at once, even if the program doesn't listen, and what 
   const { ask } = await bench.send();
   assert.equal(bench.row(ask.request)!.state, "working");
   await bench.soon(bench.port().stop(ask.request));
-  assert.deepEqual([bench.row(ask.request)!.state, bench.program.runs[0]!.signal.aborted, bench.row(ask.request)!.ask ?? null], ["stopped", true, null]);
+  assert.deepEqual([bench.row(ask.request)!.state, bench.program.runs[0]!.signal.aborted], ["stopped", true]);
   await assert.rejects(bench.soon(late()), code("over"));
   assert.deepEqual([bench.replies().length, bench.row(ask.request)!.state], [0, "stopped"]);
   await bench.send(bench.request({ key: "comment-2" }));
@@ -222,7 +223,7 @@ test("a run that ends without an answer says why and is never shown as answered"
     const { ask } = await bench.send();
     if (why === "time") await bench.pass(3_600_000);
     const row = bench.row(ask.request)!;
-    assert.deepEqual([row.state, row.why, row.ask ?? null], ["failed", why, null]);
+    assert.deepEqual([row.state, row.why], ["failed", why]);
     assert.deepEqual(await bench.soon(bench.port().offer(bench.request({ key: "comment-2" }))).then(one => "offer" in one), true, "it blocks nobody");
   }
 });
@@ -373,4 +374,152 @@ test("before the records are read nobody says never", { tags: ["agent.progress"]
   assert.equal(port.known(ask.request), "unsure");
   await bench.pass();
   assert.equal(port.known(ask.request), "never");
+});
+
+test("a click without the plan that was shown starts nothing, for every caller and on a retry", { tags: ["agent.request"], todo: "waits for the mark of core/agent-entry, board #3658" }, async () => {
+  const bench = await new Bench().open(), request = bench.request();
+  const bare = () => bench.soon(bench.orbit.me.call(createRequest, request, { press: bench.orbit.press() }));
+  await assert.rejects(bare(), Refusal, "no offer at all");
+  await bench.sealed(request);
+  bench.program.current = { ...bench.program.current, model: "large-2", seal: "seal-2" };
+  for (const time of ["first", "again"]) await assert.rejects(bare(), Refusal, time);
+  assert.deepEqual([bench.program.runs.length, bench.rows().length], [0, 0]);
+});
+
+test("nobody but the person of this device may offer, create or stop, and the program isn't even asked", { tags: ["agent.request", "agent.stop"] }, async () => {
+  const bench = new Bench();
+  bench.program.work = never;
+  await bench.open();
+  const bob = bench.orbit.as({ person: "bob" }, "window"), hers = bench.request(), his = bench.request({ asker: "bob", key: "comment-2" });
+  const refused = (work: PromiseLike<unknown>) => assert.rejects(bench.soon(work), code("not-trusted"));
+  for (const request of [hers, his]) {
+    await refused(bob.call(createRequest, request, { dry: true }));
+    await refused(bob.call(createRequest, request, { plan: "1.x.y", press: bench.orbit.press() }));
+  }
+  assert.equal(bench.program.asked, 0);
+  await refused(bob.call(stopRequest, { request: hers.ask.request }));
+  assert.equal(bench.rows().length, 0, "his stop doesn't keep her request from beginning");
+  const { ask } = await bench.send(hers);
+  await refused(bob.call(stopRequest, { request: ask.request }));
+  assert.deepEqual([bench.row(ask.request)!.state, bench.program.runs[0]!.signal.aborted], ["working", false]);
+});
+
+test("nothing begins after its latest start, however long the device takes to save it", { tags: ["agent.request"] }, async () => {
+  const ends = new Set<string>();
+  for (const left of [40, 150, 400, 700, 1_000, 3_000]) {
+    const bench = await new Bench({ seed: left }).open(), request = { ...bench.request(), until: new Date(bench.world.now + 2_000 + left).toISOString() };
+    const seal = await bench.sealed(request), work = bench.program.work;
+    bench.program.work = handoff => { assert.ok(bench.world.now < Date.parse(request.until), `${left} ms left`); return work(handoff); };
+    bench.device.local.slow = 300;
+    assert.equal(await bench.soon(bench.port().create(request, seal), 10_000), null);
+    await bench.pass(10_000);
+    const { state, why } = bench.row(request.ask.request)!, begun = bench.program.runs.length;
+    assert.deepEqual([state, why ?? null, bench.replies().length], begun ? ["answered", null, 1] : ["failed", "expired", 0], `${left} ms left`);
+    ends.add(state);
+  }
+  assert.equal(ends.size, 2, "some were in time and some were not");
+});
+
+test("a request may wait 30 days at most", { tags: ["agent.request"] }, async () => {
+  const bench = await new Bench().open();
+  await bench.sealed(bench.request({}, 30));
+  await assert.rejects(bench.soon(bench.port().offer(bench.request({}, 31))), code("invalid"));
+});
+
+test("a program that has ended can't write any more, however soon it tries", { tags: ["agent.progress"] }, async () => {
+  type Way = (write: () => void) => Promise<Why | null>;
+  const ways: Readonly<Record<string, Way>> = {
+    "right behind its answer": write => { const end = Promise.withResolvers<Why>(); end.resolve("model"); queueMicrotask(write); return end.promise; },
+    "in the last line of its own function": async write => { try { return "model"; } finally { queueMicrotask(write); } },
+    "hearing its own end first": write => { const end = Promise.resolve<Why>("model"); void end.then(write); return end; },
+    "hearing its own failure first": write => { const end = Promise.reject<Why>(cannot("limit")); end.catch(write); return end; },
+  };
+  for (const [name, way] of Object.entries(ways)) {
+    const bench = new Bench();
+    let late: Promise<unknown> | undefined;
+    bench.program.work = handoff => way(() => { late = bench.program.answer(handoff).then(() => "written", (error: Refusal) => error.code); });
+    await bench.open();
+    const { ask } = await bench.send();
+    assert.equal(await late, "over", name);
+    assert.deepEqual([bench.replies().length, bench.row(ask.request)!.state, bench.row(ask.request)!.why], [0, "failed", name.includes("failure") ? "unavailable" : "model"], name);
+  }
+});
+
+test("an answer that was being written when the program ended is still awaited", { tags: ["agent.progress"] }, async () => {
+  for (const why of [null, "model"] as const) {
+    const bench = new Bench(), gate = Promise.withResolvers<void>();
+    bench.program.work = async handoff => {
+      void handoff.publish(async signal => { await gate.promise; return bench.program.say(handoff, signal); });
+      return why;
+    };
+    await bench.open();
+    const { ask } = await bench.send();
+    assert.equal(bench.row(ask.request)!.state, "publishing");
+    gate.resolve();
+    await bench.pass();
+    assert.deepEqual([bench.row(ask.request)!.state, bench.replies().length], ["answered", 1]);
+  }
+});
+
+test("the words of a question never reach a disk, not even while it is worked on or after a crash", { tags: ["agent.progress"] }, async () => {
+  const about = [{ on: { to: "item", item: TASK }, seen: "r1", why: "here", words: "PRIVATE excerpt" }] as const;
+  const clean = (bench: Bench, when: string) => { for (const disk of [bench.device.local, bench.device.disk]) for (const name of disk.names()) assert.ok(!disk.peek(name)!.includes("PRIVATE"), `${when}: ${name}`); };
+  for (const end of ["killed", "power", "closed"] as const) for (let left = 0; left < 12; left++) {
+    const bench = new Bench({ seed: left + 1 });
+    bench.program.work = left % 2 ? never : handoff => handoff.publish(never).then(() => null);
+    await bench.open();
+    const request = bench.request({ words: "PRIVATE question", about }), seal = await bench.sealed(request);
+    bench.device.fuse.left = end === "closed" ? Infinity : left;
+    void bench.port().create(request, seal).catch(() => undefined);
+    await bench.pass();
+    clean(bench, `${end} ${left}`);
+    if (end === "closed") await bench.device.close(); else bench.device.cut(end);
+    await bench.open();
+    clean(bench, `${end} ${left}, open again`);
+  }
+});
+
+test("closing while an answer is being written leaves no error behind and is shown as unclear", { tags: ["agent.progress"] }, async t => {
+  const lost: unknown[] = [], hear = (error: unknown): void => { lost.push(error); };
+  process.on("unhandledRejection", hear);
+  t.after(() => process.off("unhandledRejection", hear));
+  const bench = new Bench(), gate = Promise.withResolvers<void>();
+  bench.program.work = handoff => handoff.publish(async signal => { await gate.promise; return bench.program.say(handoff, signal); }).then(() => null);
+  await bench.open();
+  const { ask } = await bench.send();
+  await bench.again();
+  gate.resolve();
+  await bench.pass(120_000);
+  const shown: RequestSeen[] = [], end = requestsOn(bench.orbit.me, TASK, found => { shown.push(...found); });
+  await bench.sealed(bench.request({ key: "comment-2" }));
+  end();
+  assert.deepEqual(lost, []);
+  assert.deepEqual([shown.at(-1)!.request, shown.at(-1)!.state, shown.at(-1)!.why, bench.replies().length], [ask.request, "failed", "unclear", 0]);
+});
+
+test("a repeated request counts as delivered only if every part of it is the same", { tags: ["agent.request"] }, async () => {
+  const bench = new Bench();
+  bench.program.work = never;
+  await bench.open();
+  const request = bench.request(), seal = await bench.sealed(request), port = bench.port();
+  const again = (change: NewRequest) => bench.soon(port.create(change, seal));
+  assert.equal(await again(request), null);
+  assert.equal(await again(structuredClone(request)), null);
+  assert.equal(await again({ ...request, ask: { ...request.ask, words: "something else" } }), "reused", "its digest is the old one");
+  assert.equal(await again(bench.request({ words: "something else" })), "reused");
+  assert.equal(await again(bench.request({}, 8)), "reused");
+  assert.equal(bench.program.runs.length, 1);
+});
+
+test("the program gets the words that were confirmed, whatever is offered or clicked at the same moment", { tags: ["agent.request"] }, async () => {
+  for (let seed = 1; seed <= 30; seed++) {
+    const bench = await new Bench({ seed }).open(), pair = [bench.request(), bench.request({ words: "another version" })] as const;
+    const seals = [await bench.sealed(pair[0]), await bench.sealed(pair[1])] as const;
+    const said = await bench.soon(Promise.all([
+      ...pair.map((one, i) => bench.port().create(one, seals[i]!)), bench.port().offer(bench.request({ key: "comment-2" })),
+    ]));
+    const [run] = bench.program.runs, won = pair.findIndex((_, i) => said[i] === null);
+    assert.deepEqual([bench.program.runs.length, said[1 - won]], [1, "reused"], `seed ${seed}`);
+    assert.deepEqual([run!.ask, bench.row(run!.request)!.digest], [pair[won]!.ask, pair[won]!.ask.digest]);
+  }
 });

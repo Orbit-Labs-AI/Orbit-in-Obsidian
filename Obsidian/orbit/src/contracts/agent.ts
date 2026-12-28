@@ -1,37 +1,12 @@
 import {
-  collection, contract, either, give, key, list, maybe, moment, one, operation, orNull, point, Refusal, shape, text, whole, writes,
+  collection, contract, give, key, list, maybe, moment, one, operation, orNull, point, Refusal, shape, text, writes,
   type By, type Gesture, type Key, type Of, type Rec, type Speaker, type Stop, type Watch, type Words,
 } from "../kernel/index.ts";
-import { digestOf, type Ask, type CannotAsk, type NewRequest, type RequestKey, type Requests } from "./mention.ts";
+import { asked, isWhole, type Ask, type CannotAsk, type NewRequest, type RequestKey, type Requests } from "./mention.ts";
 
 export const BUILT_IN = "alphaino";
 
 const item = text<Key>(400);
-const file = shape({ to: one(["file"]), file: key("file") });
-const place = shape({ to: one(["place"]), place: text(4_000) });
-const record = shape({ to: one(["item"]), item });
-const tool = shape({ to: one(["tool"]), tool: text(400) });
-const agent = shape({ to: one(["agent"]), person: text(200), agent: text(200) });
-const target = either(
-  file, place, record, tool, agent,
-  shape({ to: one(["person"]), person: text(200) }), shape({ to: one(["group"]), group: text(200) }), shape({ to: one(["everyone"]) }),
-);
-const at = whole(0, 10_000_000);
-const words = text(1_000_000);
-
-const asked = shape({
-  request: key("request"),
-  digest: text(80),
-  asker: text(200),
-  to: agent,
-  words,
-  names: list(shape({ from: at, to: at, target }), 10_000),
-  about: list(shape({ on: either(file, place, record, tool), seen: orNull(text(4_000)), words: orNull(words), why: one(["here", "chosen"]) }), 1_000),
-  wish: shape({ model: orNull(text(400)), thinking: orNull(text(80)) }),
-  answer: one(["reply", "below", "instead"]),
-});
-export const isWhole = (ask: Of<typeof asked>): ask is Ask => ask.about.length > 0 && digestOf(ask as Ask) === ask.digest;
-
 const terms = shape({
   model: text(400),
   thinking: orNull(text(80)),
@@ -65,6 +40,7 @@ export type State = keyof typeof states;
 export const isActive = (state: State): boolean => state === "working" || state === "publishing";
 
 export const reasons = {
+  expired: { zh: "过了最晚开始时间，没有开始处理", en: "Its latest start passed before the agent could begin" },
   interrupted: { zh: "Orbit 或 Agent 在处理途中关闭，没有写入回答", en: "Orbit or the agent closed while it was working; no answer was written" },
   unclear: { zh: "写入回答时中断，请先查看原处再决定是否重新请求", en: "It broke off while the answer was being written; look at the place before you ask again" },
   unavailable: { zh: "Agent 无法继续工作", en: "The agent can’t go on" },
@@ -82,7 +58,6 @@ export const requests = collection({
   feature: "agent.progress",
   name: { zh: "给 Agent 的请求", en: "Requests to the agent" },
   place: "device",
-  most: 500,
   key: { request: key("request") },
   fields: {
     state: one(states),
@@ -90,7 +65,6 @@ export const requests = collection({
     on: list(item, 1_000),
     digest: text(80),
     until: text(40),
-    ask: maybe(asked),
     terms: maybe(terms),
     session: text(80),
     run: maybe(key("run")),
@@ -105,6 +79,7 @@ export const createRequest = operation({
   feature: "agent.request",
   does: "write",
   silent: true,
+  shown: true,
   agent: "never",
   name: { zh: "请求 Agent", en: "Ask the agent" },
   what: { zh: "把一个完整的请求交给这台设备上自带的 Agent；先试运行看清条件，再由本人点击确认。", en: "Hands one whole request to the built-in agent on this device: a dry run shows the terms, then the person’s own click sends it." },
@@ -130,8 +105,8 @@ export const stopRequest = operation({
   name: { zh: "停止请求", en: "Stop the request" },
   what: { zh: "停止正在处理的请求；还没有到达的请求从此不能开始。回答开始写入后不能再停止。", en: "Stops a request that is being worked on; one that hasn’t arrived yet can never begin. Once the answer is being written it is too late." },
   input: shape({ request: key("request", { zh: "哪一个请求", en: "Which request" }) }),
-  writes: [writes(requests, { create: true, fields: ["state", "ask"] })],
-  refuses: { late: { zh: "回答已经在写入，不能再停止", en: "The answer is already being written, so it can’t be stopped" } },
+  writes: [writes(requests, { create: true, fields: ["state"] })],
+  refuses: { "not-trusted": { zh: "只有这台设备的本人可以停止请求", en: "Only the person of this device can stop a request" }, late: { zh: "回答已经在写入，不能再停止", en: "The answer is already being written, so it can’t be stopped" } },
 });
 
 export const moveRequest = operation({
@@ -143,8 +118,20 @@ export const moveRequest = operation({
   name: { zh: "记录请求的进度", en: "Record the progress of a request" },
   what: { zh: "只由处理这个请求的运行自己记录。", en: "Recorded only by the run that works on the request." },
   input: shape({ request: key("request"), run: key("run"), to: one(["publishing", "answered", "failed"]), why: orNull(one(reasons)), answer: orNull(item) }),
-  writes: [writes(requests, { fields: ["state", "why", "answer", "ask"] })],
+  writes: [writes(requests, { fields: ["state", "why", "answer"] })],
   refuses: { over: refusals.over },
+});
+
+export const forgetRequests = operation({
+  id: "agent.forget-requests",
+  feature: "agent.progress",
+  does: "write",
+  silent: true,
+  agent: "asks",
+  name: { zh: "清理旧请求", en: "Clear old requests" },
+  what: { zh: "只保留最近 500 个请求的详情；更早的请求在最晚开始时间之前仍会记住，以免重新开始。", en: "Keeps the details of the newest 500 requests; an older one is remembered until its latest start has passed, so it can’t begin again." },
+  input: shape({}),
+  writes: [writes(requests, { delete: true, fields: ["on", "terms", "answer"] })],
 });
 
 export interface Handoff {
@@ -174,7 +161,7 @@ export const agentModule = contract({
   name: { zh: "Agent", en: "Agents" },
   what: { zh: "把一个由本人确认的请求交给这台设备上的 Agent，并如实显示进度。", en: "Hands a request that the person confirmed to the agent on this device and says truly how far it came." },
   collections: [requests],
-  operations: { createRequest, moveRequest, stopRequest },
+  operations: { createRequest, forgetRequests, moveRequest, stopRequest },
   points: [desk, drivers],
   gives: [give(desk, { id: "agent.here", feature: "agent.progress", data: {} })],
 });
@@ -191,7 +178,7 @@ export const brokeOff = (state: State): Why => state === "working" ? "interrupte
 export function seen(row: RequestRow, session: string | null): RequestSeen {
   const lost = isActive(row.state) && row.session !== session;
   return {
-    request: row.request, at: row.$.last.at, model: row.terms?.model ?? null, answer: row.answer ?? null,
+    request: row.request, at: row.$.last.at!, model: row.terms?.model ?? null, answer: row.answer ?? null,
     state: lost ? "failed" : row.state, why: lost ? brokeOff(row.state) : row.why ?? null,
   };
 }
@@ -207,7 +194,7 @@ export function requestsOn(stay: Watch, on: Key, show: (found: readonly RequestS
 }
 
 export const standsAs = (row: Pick<RequestRow, "state" | "digest" | "until">, { ask, until }: NewRequest): "here" | "over" | "reused" =>
-  row.state === "stopped" ? "over" : row.digest === ask.digest && row.until === until ? "here" : "reused";
+  row.state === "stopped" ? "over" : row.digest === ask.digest && row.until === until && isWhole(ask) ? "here" : "reused";
 
 const ofKernel: Readonly<Record<string, CannotAsk | "plan-changed">> = {
   "plan-changed": "plan-changed", off: "off", unknown: "unavailable", failed: "unavailable", "too-long": "unavailable",
