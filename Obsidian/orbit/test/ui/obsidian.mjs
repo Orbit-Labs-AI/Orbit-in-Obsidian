@@ -45,7 +45,7 @@ const seed = {
   "Alpha note.md": "# Alpha\n\nA line with a [[Beta note]].\n", "Beta note.md": "# Beta\n",
 };
 const files = await serve(), host = new Host({ name: "ui", home, userdata, vault, port: PORT, log: join(root, "obsidian.log") }, { log: () => {} });
-let failed = 0;
+let failed = 0, ran = 0;
 try {
   for (const [name, text] of Object.entries(seed)) { const file = join(vault, name); await mkdir(join(file, ".."), { recursive: true }); await writeFile(file, text); }
   await mkdir(home, { recursive: true });
@@ -74,11 +74,13 @@ try {
   for (const proof of [...inside, ...dialog, ...layers, ...fields, ...parts, ...patterns, ...facts, ...list, ...columns, ...table, ...treeTable, ...actions, ...words]) {
     if (PAGE_ONLY.test(proof.name) || wanted && !wanted.test(proof.name)) continue;
     const began = Date.now();
+    ran += 1;
     try { await prove(proof, { screen, popout }); console.log(`✔ ${proof.name} (${Date.now() - began} ms)`); }
     catch (error) { failed += 1; console.log(`✖ ${proof.name}\n    ${String(error?.message ?? error).split("\n").slice(0, 14).join("\n    ")}`); }
     await screen.run(() => { window.orbit.clear(); window.orbit.errors.length = 0; window.orbit.speak("zh"); if (window.other) { window.other.close(); delete window.other; } document.querySelector(".orbit-proof-stage")?.remove(); document.activeElement?.blur?.(); });
     await screen.rest(60);
   }
+  if (!ran) throw new Error(`no proof fits ${wanted}: a pattern is compared with the names alone, without the group that page.test.ts puts before them`);
   console.log(failed ? `${failed} failed` : "all proofs hold in Obsidian");
 } finally {
   const report = await host.quit().catch(error => ({ gone: false, how: error.message }));
