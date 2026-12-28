@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
+import type { App } from "obsidian";
 import { createLeavingController, createObsidianSurroundings, probeBorrowed } from "../../../src/platform/services/index.ts";
 import type { Surroundings } from "../../../src/contracts/services.ts";
 import { createFakeSurroundings } from "../../kit/services/surroundings.ts";
@@ -39,6 +40,17 @@ test("surroundings tracks all fields through one source and emits only on real c
     online: false,
     carrier: "obsidian-sync",
   });
+  stop.abort();
+});
+
+test("Obsidian Sync carries a vault only when it is connected to one, not because it is switched on", { tags: ["sync.method-choice"] }, () => {
+  const { clock } = new Device(new World(11), []), stop = new AbortController();
+  const carrier = (instance?: object) => {
+    const app = { vault: {}, workspace: { on: () => ({}), offref() {} }, internalPlugins: { plugins: { sync: { enabled: true, instance } } } } as unknown as App;
+    return createObsidianSurroundings({ app, clock, borrowed: probeBorrowed(app, { desktop: false }), emit() {}, signal: stop.signal, detectGit: () => true }).service.carrier;
+  };
+  assert.deepEqual([undefined, { dataLoaded: false, vaultId: null }, { dataLoaded: true, vaultId: "remote" }, { dataLoaded: true, vaultId: null }].map(carrier),
+    ["obsidian-sync", "obsidian-sync", "obsidian-sync", "git"]);
   stop.abort();
 });
 

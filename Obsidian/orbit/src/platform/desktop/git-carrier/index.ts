@@ -190,6 +190,7 @@ export class GitCarrier implements Carrier, Transport {
     let unlock: (() => Promise<void>) | null = null, before: string | null = null;
     this.#show({ ...this.#state, phase: "working", says: null });
     try {
+      await this.#alone();
       await this.#same();
       const { repo, exchange } = this.#opened ??= await this.#open(signal);
       unlock = await takeLock(repo.folder, clock, signal);
@@ -216,10 +217,7 @@ export class GitCarrier implements Carrier, Transport {
   }
 
   async #open(signal: AbortSignal): Promise<Opened> {
-    const { root, configDir, team, guard, obsidianSync, clock, waits = () => null, passed = () => {} } = this.#is;
-    const plugins = await readFile(join(root, configDir, "community-plugins.json"), "utf8").then(JSON.parse).catch(() => []);
-    if (Array.isArray(plugins) && plugins.includes("orbit-sync")) throw new Trouble("old-sync");
-    if (obsidianSync?.()) throw new Trouble("second");
+    const { root, team, guard, clock, waits = () => null, passed = () => {} } = this.#is;
     if (team && !guard) throw new Trouble("team");
     const deviceDir = await this.#is.deviceDir(), repo = await openGit(root, signal, { deviceDir });
     try {
@@ -242,6 +240,13 @@ export class GitCarrier implements Carrier, Transport {
     if (signs) throw new Trouble("signs");
     for (const { file } of hooks) if (!file || !harmless.test(await readFile(file, "utf8").catch(() => ""))) throw new Trouble("hooks");
     return { remote, author };
+  }
+
+  async #alone(): Promise<void> {
+    const { root, configDir, obsidianSync } = this.#is;
+    const plugins = await readFile(join(root, configDir, "community-plugins.json"), "utf8").then(JSON.parse).catch(() => []);
+    if (Array.isArray(plugins) && plugins.includes("orbit-sync")) throw new Trouble("old-sync");
+    if (obsidianSync?.()) throw new Trouble("second");
   }
 
   async #mark(gitDir: string): Promise<string> {

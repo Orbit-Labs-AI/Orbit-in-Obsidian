@@ -103,7 +103,7 @@ export function createObsidianSurroundings(options: {
   const windows = new Map<Window, { stop: AbortController; observer: MutationObserver | undefined }>();
 
   const readCarrier = (): Surroundings["carrier"] => {
-    if (borrowed.read("syncPlugin", sync => sync.enabled)) return "obsidian-sync";
+    if (borrowed.read("syncPlugin", ({ enabled, instance }) => enabled && !(instance?.dataLoaded && instance.vaultId === null))) return "obsidian-sync";
     if (detectGit?.()) return "git";
     return null;
   };

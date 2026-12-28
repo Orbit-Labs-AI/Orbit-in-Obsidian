@@ -28,7 +28,7 @@ async function open(person?: string) {
 
 test("the settings stand on the real kernel as soon as it runs, and config.open leads to a page and a sentence", async () => {
   const { world, orbit, opened, pages } = await open();
-  assert.deepEqual(pages(), ["orbit.find", "general", "features", "writing", "maintenance"]);
+  assert.deepEqual(pages(), ["orbit.find", "general", "features", "sync", "writing", "maintenance"]);
   await world.finish(orbit.me.call(orbit.named("config.open"), { page: "writing", setting: "card.fetch-online" }));
   assert.deepEqual(opened, [[["writing"], "card.fetch-online"]]);
 });

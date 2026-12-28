@@ -1,29 +1,31 @@
 import { gitCarries, heldReasons, syncModule, syncStatus, transport, type Transport } from "../../contracts/sync.ts";
-import { implement, Refusal, type Moment } from "../../kernel/index.ts";
-
-const count = (items: Iterable<unknown>) => [...items].length;
+import { implement, Refusal, type Moment, type Speaker } from "../../kernel/index.ts";
 
 export default implement(syncModule, (context, caller) => {
+  const carrier = (from?: Speaker) => {
+    const found = context.use(transport, from);
+    found.use(context.setting(gitCarries));
+    return found;
+  };
+  const look = (now: Transport) => {
+    const { phase, waiting, says } = now.state;
+    return { phase, waiting, says, held: [...now.held()].length };
+  };
   if (context.has(transport)) {
-    const carrier = context.use(transport, caller);
-    context.settings([gitCarries], () => carrier.use(context.setting(gitCarries)));
+    carrier(caller);
+    context.settings([gitCarries], caller => { carrier(caller); });
   }
-  const summary = (carrier: Transport) => ({ phase: carrier.state.phase, waiting: carrier.state.waiting, held: count(carrier.held()), says: carrier.state.says });
   return {
     operations: {
       syncNow: { async run(_, turn) {
-        const carrier = context.use(transport, turn);
-        await carrier.now(turn.signal);
-        return summary(carrier);
+        const now = carrier(turn);
+        await now.now(turn.signal);
+        return look(now);
       } },
-      syncStatus({ file }, eye) {
-        const carrier = context.use(transport);
-        const place = file === undefined ? null : carrier.place(file);
+      syncStatus({ file }) {
+        const now = carrier(), place = file === undefined ? null : now.place(file);
         if (file !== undefined && !place) throw new Refusal("missing", syncStatus.refuses!["missing"]!);
-        return {
-          ...summary(carrier), since: carrier.state.since as Moment | null,
-          file: place && { at: place.at, says: place.why && heldReasons[place.why] },
-        };
+        return { ...look(now), since: now.state.since as Moment | null, file: place && { at: place.at, says: place.why && heldReasons[place.why] } };
       },
     },
   };
