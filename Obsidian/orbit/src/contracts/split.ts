@@ -448,7 +448,7 @@ export const markKind = operation({
   },
   input: shape({ paths: list(pathText, 10_000), kind: kindType, marked: maybe(flag()), scope: maybe(ruleScopeType) }),
   output: shape({ updated: list(pathText, 10_000) }),
-  writes: [writes(places, { create: true, delete: true, fields: ["kind"] }), writes(deviceRules, { create: true, fields: ["places", "history"] })],
+  writes: [writes(places, { create: true, fields: ["kind"] }), writes(deviceRules, { create: true, fields: ["places", "history"] })],
   refuses: {
     "no-agent-pane": { zh: "当前没有可见的 Agent 栏，无法标记为 Agent 日志或笔记。", en: "No Agent pane is visible; cannot mark items as Agent logs or Agent notes." },
     "private-in-vault": { zh: "私有路径只能保存在这台设备的规则中。", en: "Private paths may only be saved in this-device rules." },
@@ -492,9 +492,8 @@ export const restoreSnapshot = operation({
   output: shape({ restored: flag() }),
   writes: [
     writes(panes, { create: true, fields: ["panes"] }),
-    writes(places, { create: true, delete: true, fields: ["section", "kind"] }),
+    writes(places, { create: true, fields: ["section", "kind"] }),
     writes(vaultRules, { create: true, fields: ["patterns"] }),
-    writes(deviceRules, { create: true, fields: ["places", "patterns", "history"] }),
   ],
   says: ({ snapshot }, lang, nameOf) => lang === "zh" ? `恢复分区快照“${nameOf(snapshot)}”` : `Restore split snapshot "${nameOf(snapshot)}"`,
 });
@@ -569,7 +568,7 @@ export const switchSection = operation({
   },
   input: shape({ paths: list(pathText, 10_000), section: sectionType, scope: maybe(ruleScopeType) }),
   output: shape({ updated: list(pathText, 10_000) }),
-  writes: [writes(places, { create: true, delete: true, fields: ["section"] }), writes(deviceRules, { create: true, fields: ["places", "history"] })],
+  writes: [writes(places, { create: true, fields: ["section"] }), writes(deviceRules, { create: true, fields: ["places", "history"] })],
   refuses: {
     "no-agent-pane": { zh: "当前没有可见的 Agent 栏，不能将文件切入不可见分区。", en: "No Agent pane is visible; cannot switch items out of view." },
     "private-in-vault": { zh: "私有路径只能保存在这台设备的规则中。", en: "Private paths may only be saved in this-device rules." },
@@ -674,7 +673,7 @@ export const updateRules = operation({
   writes: [
     writes(vaultRules, { create: true, fields: ["patterns", "hiddenExceptions"] }),
     writes(deviceRules, { create: true, fields: ["places", "patterns", "hiddenExceptions", "history"] }),
-    writes(places, { create: true, delete: true, fields: ["section", "kind"] }),
+    writes(places, { create: true, fields: ["section", "kind"] }),
   ],
   refuses: {
     "private-in-vault": { zh: "仓库规则不能包含私有或被忽略路径。", en: "Vault rules may not reference private or ignored paths." },

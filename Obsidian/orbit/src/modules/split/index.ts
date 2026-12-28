@@ -43,6 +43,24 @@ export default implement(splitModule, context => {
 
   let nextPaneNumber = 1;
 
+  const watchChanged = <C extends Parameters<Context["live"]>[0]>(
+    col: C,
+    reason: "panes" | "rules" | "place" | "kind" | "unified" | "scope",
+  ) => {
+    let primed = false;
+    const stop = context.live(col, {}, (_rows, change) => {
+      if (!primed) { primed = true; return; }
+      const changedKeys = "all" in change ? [] : [...change.came, ...change.changed, ...change.went].map(String);
+      engine.notify(reason, changedKeys.length ? changedKeys : "all");
+    });
+    context.defer(stop);
+  };
+  watchChanged(panes, "panes");
+  watchChanged(places, "place");
+  watchChanged(vaultRules, "rules");
+  watchChanged(deviceRules, "rules");
+  watchChanged(deviceState, "unified");
+
   context.hear(filesChanged, async (change, caller) => {
     for (const file of change.files) {
       engine.classifier.forgetPath(file.path);
@@ -291,15 +309,11 @@ export default implement(splitModule, context => {
               if (existing) tx.change(places, path, { kind });
               else tx.create(places, { kind }, { key: path });
             } else if (existing) {
-              if (existing.section) tx.change(places, path, { kind: null });
-              else {
-                tx.expect(existing.$.revision);
-                tx.delete(places, path);
-              }
+              tx.change(places, path, { kind: null });
             }
           }
         }
-        engine.notify("kind", collapsedPaths);
+        engine.markDirty();
         return { updated: collapsedPaths };
       },
 
@@ -341,8 +355,7 @@ export default implement(splitModule, context => {
 
         for (const existing of [...tx.all(places)]) {
           if (!Object.hasOwn(rec.vaultPlaces, existing.path)) {
-            tx.expect(existing.$.revision);
-            tx.delete(places, existing.path);
+            tx.change(places, existing.path, { section: null, kind: null });
           }
         }
         for (const [path, entry] of Object.entries(rec.vaultPlaces)) {
@@ -355,14 +368,7 @@ export default implement(splitModule, context => {
         if (existingVR) tx.change(vaultRules, "default", { patterns: [...rec.vaultPatterns] });
         else tx.create(vaultRules, { patterns: [...rec.vaultPatterns], hiddenExceptions: [] }, { key: "default" });
 
-        const dRec = engine.ensureDeviceRules(tx);
-        const history = engine.pushDeviceHistory(tx, { zh: `恢复快照：${rec.name}`, en: `Restore snapshot: ${rec.name}` }, dRec);
-        tx.change(deviceRules, context.device, {
-          places: { ...rec.devicePlaces },
-          patterns: [...rec.devicePatterns],
-          history,
-        });
-        engine.notify("rules", "all");
+        engine.markDirty();
         return { restored: true };
       },
 
@@ -381,7 +387,7 @@ export default implement(splitModule, context => {
       scopePane(tx, { pane, folder }) {
         const rec = engine.ensureDeviceState(tx);
         tx.change(deviceState, context.device, { scope: { ...rec.scope, [pane]: folder } });
-        engine.notify("scope", "all");
+        engine.markDirty();
         return { pane, folder };
       },
 
@@ -392,7 +398,7 @@ export default implement(splitModule, context => {
           sortOrder: { ...rec.sortOrder, [pane]: sortOrder },
           newestFirst: { ...rec.newestFirst, [pane]: nextNewest },
         });
-        engine.notify("scope", "all");
+        engine.markDirty();
         return { pane, sortOrder, newestFirst: nextNewest };
       },
 
@@ -441,7 +447,7 @@ export default implement(splitModule, context => {
             else tx.create(places, { section }, { key: path });
           }
         }
-        engine.notify("place", collapsedPaths);
+        engine.markDirty();
         return { updated: collapsedPaths };
       },
 
@@ -453,7 +459,7 @@ export default implement(splitModule, context => {
         if (nextVisible) current.add(key);
         else current.delete(key);
         tx.change(deviceState, context.device, { reveals: [...current] });
-        engine.notify("kind", "all");
+        engine.markDirty();
         return { visible: nextVisible };
       },
 
@@ -465,7 +471,7 @@ export default implement(splitModule, context => {
           collapsed: { ...rec.collapsed, [pane]: nextCollapsed },
           weights: nextWeights,
         });
-        engine.notify("panes", "all");
+        engine.markDirty();
         return { pane, collapsed: nextCollapsed };
       },
 
@@ -473,7 +479,7 @@ export default implement(splitModule, context => {
         const rec = engine.ensureDeviceState(tx);
         const next = unified ?? !rec.unified;
         tx.change(deviceState, context.device, { unified: next });
-        engine.notify("unified", "all");
+        engine.markDirty();
         return { unified: next };
       },
 
@@ -484,13 +490,18 @@ export default implement(splitModule, context => {
         if (idx < 0) return { undone: false, entryId: null };
         const target = rec.history[idx]!;
         const remaining = [...rec.history.slice(0, idx), ...rec.history.slice(idx + 1)];
+        const placesPatch: Record<string, PlaceEntry | null> = {};
+        for (const existingPath of Object.keys(rec.places)) {
+          if (!Object.hasOwn(target.beforePlaces, existingPath)) placesPatch[existingPath] = null;
+        }
+        for (const [k, v] of Object.entries(target.beforePlaces)) placesPatch[k] = v;
         tx.change(deviceRules, context.device, {
-          places: { ...target.beforePlaces },
+          places: placesPatch,
           patterns: [...target.beforePatterns],
           hiddenExceptions: [...target.beforeHiddenExceptions],
           history: remaining,
         });
-        engine.notify("rules", "all");
+        engine.markDirty();
         return { undone: true, entryId: target.id };
       },
 
@@ -505,7 +516,7 @@ export default implement(splitModule, context => {
             throw new Refusal("last-catch-all", splitModule.operations.updatePane.refuses!["last-catch-all"]!);
           }
           tx.change(deviceState, context.device, { localHidden });
-          engine.notify("panes", "all");
+          engine.markDirty();
           return { panes: current };
         }
 
@@ -574,7 +585,7 @@ export default implement(splitModule, context => {
         } else {
           tx.create(panes, { panes: next }, { key: "default" });
         }
-        engine.notify("panes", "all");
+        engine.markDirty();
         return { panes: next };
       },
 
@@ -601,7 +612,7 @@ export default implement(splitModule, context => {
           }
           const history = engine.pushDeviceHistory(tx, { zh: "将本机规则移入仓库规则", en: "Move device rules to vault rules" }, dRec);
           tx.change(deviceRules, context.device, { places: {}, patterns: [], history });
-          engine.notify("rules", "all");
+          engine.markDirty();
           return { count: mergedPatterns.length };
         }
 
@@ -630,7 +641,7 @@ export default implement(splitModule, context => {
             history,
           });
         }
-        engine.notify("rules", "all");
+        engine.markDirty();
         return { count: patterns.length };
       },
     },

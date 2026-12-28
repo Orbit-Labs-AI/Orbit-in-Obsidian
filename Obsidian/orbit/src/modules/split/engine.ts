@@ -39,11 +39,22 @@ export class SplitEngine {
   readonly #providers = new Set<ItemDecorationProvider>();
   #rulesSignature = "";
   #version = 0;
+  #defaultMoveScope: "vault" | "device" = "vault";
+  #keepHistory = true;
 
   constructor(context: Context, files: Files | undefined, host: SplitHostAdapter | undefined) {
     this.context = context;
     this.#files = files;
     this.#host = host;
+    this.#refreshCachedSettings();
+    const stopSettings = context.settings(
+      [settingDefaultMoveScope, settingKeepHistory, settingLayout, settingHiddenExtensions, settingShowHidden, settingHiddenSection, settingHiddenExceptions, settingSectionProperty, settingDeviceRules],
+      () => {
+        this.#refreshCachedSettings();
+        this.#rulesSignature = "";
+      },
+    );
+    context.defer(stopSettings);
     this.classifier = new Classifier({
       sectionProperty: this.sectionProperty(),
       isTeam: context.workspace.kind === "team",
@@ -52,6 +63,11 @@ export class SplitEngine {
       hiddenDefault: path => this.hiddenDefaultFor(path),
       readNoteMeta: path => this.#host?.noteMeta(path) ?? null,
     });
+  }
+
+  #refreshCachedSettings(): void {
+    this.#defaultMoveScope = this.context.setting(settingDefaultMoveScope) ?? "vault";
+    this.#keepHistory = this.context.setting(settingKeepHistory) ?? true;
   }
 
   get host(): SplitHostAdapter | undefined { return this.#host; }
@@ -330,10 +346,11 @@ export class SplitEngine {
       readonly history: readonly DeviceHistoryEntry[];
     },
   ): readonly DeviceHistoryEntry[] {
-    if (!this.context.setting(settingKeepHistory)) return before.history;
+    if (!this.#keepHistory) return before.history;
+    const now = Date.parse(tx.now) || 0;
     const entry: DeviceHistoryEntry = {
-      id: `dev-${this.context.now()}-${before.history.length}`,
-      at: this.context.now(),
+      id: `dev-${now}-${before.history.length}`,
+      at: now,
       summary,
       beforePlaces: { ...before.places },
       beforePatterns: [...before.patterns],
@@ -342,13 +359,17 @@ export class SplitEngine {
     return [...before.history, entry].slice(-100);
   }
 
+  markDirty(): void {
+    this.#rulesSignature = "";
+  }
+
   notify(reason: "panes" | "rules" | "place" | "kind" | "unified" | "scope", paths: readonly string[] | "all" = "all"): void {
     this.#rulesSignature = "";
     this.context.emit(splitChangedSignal, { reason, paths });
   }
 
   defaultMoveScope(): "vault" | "device" {
-    return this.context.setting(settingDefaultMoveScope) ?? "vault";
+    return this.#defaultMoveScope;
   }
 
   validatePatterns(patterns: readonly GlobRule[]) {

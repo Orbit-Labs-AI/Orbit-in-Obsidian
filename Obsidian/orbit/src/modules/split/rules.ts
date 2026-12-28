@@ -3,7 +3,7 @@ import { compileGlob, isRegexPattern, matchGlob, type CompiledGlob } from "./glo
 
 export const KIND_LINE = /^(record|audit):\s*(.*)$/i;
 export const CONFLICT_MARKER = /^(?:<{7}|={7}|>{7}|\|{7})(?:\s|$)/;
-export const DATED_NAME = /^(\d{4})(?:-(\d{2})-(\d{2})|(\d{2})(\d{2})|-(\d{2}))(?=$|[\s_-])/;
+export const DATED_NAME = /^(\d{4})(?:-(\d{2})-(\d{2})|(\d{2})(\d{2})|-(\d{2}))(?=$|[\s_.-])/;
 export const VAULT_RULES_HEADER = "# Orbit Split View: Agent rules for this vault, written as in .gitignore";
 
 export interface RuleTargetItem {
