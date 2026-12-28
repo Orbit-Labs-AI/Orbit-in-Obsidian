@@ -22,6 +22,25 @@ const holes = () => {
 const scroll = async (screen: Screen, top: number) => { await screen.run((top: number) => { document.querySelector(".orbit-tree-table")!.scrollTop = top; }, top); await screen.rest(20); };
 
 export const table: readonly Proof[] = [
+  { name: "moving a table to another window cancels an active row drag and its frame loop", async run({ screen, popout }) {
+    await screen.run(short);
+    await screen.rest(40);
+    const other = await popout();
+    const at = await screen.at('[data-id="t2"] .orbit-tree-table-words');
+    await screen.drag(at, { x: at.x, y: at.y - 20 }, { drop: false });
+    await screen.rest(40);
+    assert.equal(await screen.run(() => document.querySelectorAll("[data-moving]").length), 1, "drag started");
+    await screen.run(() => {
+      const target = (window as unknown as { other: Window }).other.document;
+      orbit.stage(target).append(document.querySelector("#short")!);
+    });
+    await other.rest(80);
+    assert.deepEqual([
+      await screen.run(() => document.querySelectorAll("[data-moving], .orbit-tree-table-line").length),
+      await other.run(() => document.querySelectorAll("[data-moving], .orbit-tree-table-line").length),
+    ], [0, 0], "drag cancelled synchronously on adoption");
+    await screen.mouse("mouseReleased", { x: at.x, y: at.y - 20 });
+  } },
   { name: "a single changed row calls only its own column drawing", async run({ screen }) {
     const calls = await screen.run(async () => {
       const drawn: string[] = [];

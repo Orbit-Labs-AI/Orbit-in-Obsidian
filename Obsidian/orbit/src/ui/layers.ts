@@ -48,6 +48,7 @@ class Stack {
   readonly win: Win;
   readonly #life: Life;
   #keys: { alone: boolean; end: End } | null = null;
+  #held = 0;
 
   constructor(host: Host, win: Win) {
     this.host = host;
@@ -62,10 +63,18 @@ class Stack {
     if (win.visualViewport) for (const type of ["resize", "scroll"]) this.#life.on(win.visualViewport as EventTarget, type, () => this.#lay(null));
   }
 
+  /** Keeps the stack alive across atomic replacements so closing the last layer does not tear down listeners before its replacement joins. */
+  hold<T>(run: () => T): T {
+    this.#held += 1;
+    try { return run(); } finally { this.#held -= 1; this.settle(); }
+  }
+
   /** Listens only while there is something to listen for. */
   settle() {
     if (!this.layers.length && !this.claims.length) {
+      if (this.#held > 0) return;
       this.#keys?.end();
+      this.#keys = null;
       this.#life.end();
       stacks.get(this.host)?.delete(this.win);
       return;
@@ -136,11 +145,13 @@ export class Layer {
   readonly element: HTMLElement;
   readonly anchor: Element | null;
   readonly life: Life;
-  readonly #stack: Stack;
+  #stack: Stack;
   readonly #options: LayerOptions;
-  readonly #before: (HTMLElement | null)[];
-  readonly #release: End;
+  #before: (HTMLElement | null)[] = [];
+  #release: End = () => {};
   #waits: End | null = null;
+  #moved: { rearm(): void; readonly end: End } | null = null;
+  #remove: End | null = null;
 
   constructor(stack: Stack, ground: Ground, owner: Life, options: LayerOptions) {
     const { win } = stack, view = win.document;
@@ -148,28 +159,35 @@ export class Layer {
     this.anchor = options.anchor ?? null;
     this.#stack = stack;
     this.#options = options;
-    const holders = stack.layers.filter(layer => options.anchor && layer.holds(options.anchor));
-    this.#before = [view.activeElement as HTMLElement | null, options.anchor as HTMLElement ?? null, ...holders.reverse().map(layer => layer.anchor as HTMLElement | null)];
-    this.#replace(holders);
-    const around: Ground = { ...ground, win: signal(win) };
-    this.life = new Life(around);
+    this.life = new Life(ground);
     this.element = view.createElement("div");
     this.element.className = "orbit orbit-layer";
     this.element.dataset.kind = this.kind;
     this.element.setAttribute("role", ROLES[this.kind]);
     if (this.kind === "dialog") this.element.setAttribute("aria-modal", "true");
     if (this.kind !== "hint" && this.kind !== "message") this.element.tabIndex = -1;
-    stack.layers.push(this);
-    stack.settle();
-    view.body.append(this.element);
-    this.#release = owner.own(() => this.close("owner"));
-    const Content = () => options.draw(this);
-    render(createElement(Standing.Provider, { value: around }, createElement(Guard, null, createElement(Content, null))), this.element);
+    stack.hold(() => {
+      const holders = stack.layers.filter(layer => options.anchor && layer.holds(options.anchor));
+      this.#before = [view.activeElement as HTMLElement | null, options.anchor as HTMLElement ?? null, ...holders.reverse().map(layer => layer.anchor as HTMLElement | null)];
+      this.#replace(holders);
+      if (owner.ended) { this.life.end(); return; }
+      stack.layers.push(this);
+      view.body.append(this.element);
+      this.#release = owner.own(() => this.#endOwner());
+      this.life.effect(() => {
+        const next = ground.win.value;
+        if (next === this.#stack.win || !this.open) return;
+        this.#adopt(next);
+      });
+      const Content = () => options.draw(this);
+      render(createElement(Standing.Provider, { value: ground }, createElement(Guard, null, createElement(Content, null))), this.element);
+    });
     if (!this.open || !this.anchor) return;
     const sizes = this.life.sizes(() => this.lay());
     sizes.add(this.element);
     sizes.add(this.anchor);
     this.life.seen(this.anchor, seen => { if (!seen) this.close("anchor"); });
+    this.#moved = this.life.moved(this.anchor, () => this.lay());
     this.#lay();
     if ((this.kind === "popover" || this.kind === "menu") && !options.beside) this.focus();
   }
@@ -192,23 +210,50 @@ export class Layer {
   }
 
   close(reason: Reason = "done") {
-    const { layers } = this.#stack;
+    const stack = this.#stack, { layers } = stack;
     if (!this.open) return;
     for (const inner of [...layers].reverse()) if (inner !== this && inner.anchor && this.element.contains(inner.anchor)) inner.close(reason === "window" ? "window" : "owner");
     const view = this.element.ownerDocument, active = view.activeElement;
     const hadFocus = !active || active === view.body || this.element.contains(active);
     layers.splice(layers.indexOf(this), 1);
-    this.#release();
     this.#leave(reason === "owner" || reason === "window");
     if (hadFocus && this.kind !== "hint" && this.kind !== "message" && reason !== "window" && reason !== "replaced") this.#focusBack();
-    this.#stack.settle();
-    try { this.#options.onClose?.(reason); } catch (error) { this.#stack.host.report(error); }
+    stack.settle();
+    try { this.#options.onClose?.(reason); } catch (error) { stack.host.report(error); }
+  }
+
+  #endOwner() {
+    if (this.open) this.close("owner");
+    else this.#remove?.();
+  }
+
+  /** Moves this open layer into the new window after its tree is adopted. */
+  #adopt(next: Win) {
+    if (this.anchor && (!this.anchor.isConnected || this.anchor.ownerDocument.defaultView !== next)) {
+      this.close("anchor");
+      return;
+    }
+    const prev = this.#stack, active = prev.win.document.activeElement as HTMLElement | null;
+    const hadFocus = active !== null && this.element.contains(active);
+    const at = prev.layers.indexOf(this);
+    if (at >= 0) prev.layers.splice(at, 1);
+    prev.settle();
+    next.document.body.append(this.element);
+    const target = stackOf(prev.host, next);
+    this.#stack = target;
+    target.layers.push(this);
+    target.settle();
+    if (hadFocus) {
+      if (active && canFocus(active)) active.focus({ preventScroll: true });
+      else this.focus();
+    }
+    if (this.anchor) this.#lay();
   }
 
   #replace(holders: readonly Layer[]) {
     if (this.kind === "message") return;
     for (const other of [...this.#stack.layers].reverse()) {
-      if (holders.includes(other) || other.kind === "dialog" || other.kind === "message") continue;
+      if (other === this || holders.includes(other) || other.kind === "dialog" || other.kind === "message") continue;
       if (this.kind !== "hint" || other.kind === "hint") other.close("replaced");
     }
   }
@@ -217,31 +262,59 @@ export class Layer {
     const { anchor, element } = this;
     if (!anchor || !this.open) return;
     if (!visible(anchor)) return this.close("anchor");
-    const room = roomOf(this.#stack.win), size = { width: element.offsetWidth, height: element.scrollHeight + element.offsetHeight - element.clientHeight };
+    const room = roomOf(this.#stack.win);
+    const maxW = Math.max(0, room.width - 2 * EDGE_PX), maxH = Math.max(0, room.height - 2 * EDGE_PX);
+    element.style.maxWidth = "";
+    const size = { width: element.offsetWidth, height: element.scrollHeight + element.offsetHeight - element.clientHeight };
     const at = place({ anchor: anchor.getBoundingClientRect(), size, room, side: this.#options.side ?? "below", align: this.#options.align ?? "start", gap: GAP_PX, edge: EDGE_PX });
     element.dataset.side = at.side;
-    Object.assign(element.style, { left: px(at.left), top: px(at.top), maxHeight: px(Math.min(room.height - 2 * EDGE_PX, at.height < size.height ? at.height : Infinity)) });
+    Object.assign(element.style, {
+      left: px(at.left), top: px(at.top),
+      maxWidth: px(Math.min(maxW, at.width < size.width ? at.width : maxW)),
+      maxHeight: px(Math.min(maxH, at.height < size.height ? at.height : maxH)),
+    });
+    this.#moved?.rearm();
   }
 
   /** The state is closed at once; the picture may fade, but not when its owner or its window is gone. */
   #leave(now: boolean) {
     const { element, life } = this;
     let left = false;
-    const remove = () => { if (left) return; left = true; render(null, element); element.remove(); };
     life.end();
+    this.#waits = null;
+    this.#moved = null;
     element.inert = true;
     element.dataset.leaving = "";
     const fading = now ? [] : element.getAnimations({ subtree: true }).filter(animation => animation.effect?.getComputedTiming().iterations !== Infinity);
-    if (!fading.length) return remove();
-    const clock = this.#stack.host.clock.after(LEAVE_MS, remove);
-    void Promise.allSettled(fading.map(animation => animation.finished)).then(() => { clock(); remove(); });
+    if (!fading.length) {
+      render(null, element);
+      element.remove();
+      this.#release();
+      return;
+    }
+    const win = this.#stack.win, { clock, report } = this.#stack.host;
+    const fade = new Life({ win: signal(win), clock, report: error => report(error) });
+    const remove = () => {
+      if (left) return;
+      left = true;
+      this.#remove = null;
+      fade.end();
+      render(null, element);
+      element.remove();
+      this.#release();
+    };
+    this.#remove = remove;
+    fade.on(win, "pagehide", remove);
+    fade.after(LEAVE_MS, remove);
+    void Promise.allSettled(fading.map(animation => animation.finished)).then(remove);
   }
 
   #focusBack() {
+    const doc = this.#stack.win.document;
     for (const target of [...this.#before.slice(0, 1), this.#options.back?.() ?? null, ...this.#before.slice(1)]) {
-      if (!target || target === target.ownerDocument.body || !canFocus(target)) continue;
+      if (!target || target.ownerDocument !== doc || target === doc.body || !canFocus(target)) continue;
       target.focus({ preventScroll: true });
-      if (target.ownerDocument.activeElement === target) return;
+      if (doc.activeElement === target) return;
     }
   }
 }
@@ -255,8 +328,14 @@ export function openLayer(ground: Ground, owner: Life, options: LayerOptions): L
 /** Asks for keys before every layer, for as long as a gesture or an open list needs them. */
 export function claimKeys(ground: Ground, owner: Life, take: (event: KeyboardEvent) => boolean): End {
   if (owner.ended) return () => {};
-  const stack = stackOf(ground.host, ground.win.peek());
-  stack.claims.push(take);
-  stack.settle();
-  return owner.own(() => { stack.claims.splice(stack.claims.indexOf(take), 1); stack.settle(); });
+  return owner.effect(() => {
+    const stack = stackOf(ground.host, ground.win.value);
+    stack.claims.push(take);
+    stack.settle();
+    return () => {
+      const at = stack.claims.indexOf(take);
+      if (at >= 0) stack.claims.splice(at, 1);
+      stack.settle();
+    };
+  });
 }

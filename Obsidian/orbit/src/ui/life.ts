@@ -115,6 +115,59 @@ export class Life {
     });
   }
 
+  /** Watches an element for position shifts that happen without resizing or scrolling. */
+  moved(element: Element, run: () => void): { rearm(): void; readonly end: End } {
+    let current: Win | null = null, stop: End = nothing;
+    const clear = () => { stop(); stop = nothing; };
+    const arm = () => {
+      clear();
+      if (this.ended || !current || !element.isConnected || element.ownerDocument.defaultView !== current) return;
+      const win = current, root = win.document.documentElement;
+      if (!root) return;
+      const rect = element.getBoundingClientRect();
+      if (rect.width <= 0 || rect.height <= 0) return;
+      const rw = root.clientWidth, rh = root.clientHeight;
+      const insetTop = Math.floor(rect.top), insetLeft = Math.floor(rect.left);
+      const insetRight = Math.floor(rw - (rect.left + rect.width)), insetBottom = Math.floor(rh - (rect.top + rect.height));
+      const rootMargin = `${-insetTop}px ${-insetRight}px ${-insetBottom}px ${-insetLeft}px`;
+      const shifted = () => {
+        const now = element.getBoundingClientRect();
+        return Math.abs(now.left - rect.left) >= 0.5 || Math.abs(now.top - rect.top) >= 0.5
+          || Math.abs(now.width - rect.width) >= 0.5 || Math.abs(now.height - rect.height) >= 0.5;
+      };
+      let first = true;
+      const watch = new win.IntersectionObserver(entries => {
+        if (this.ended) return;
+        const ratio = entries.at(-1)?.intersectionRatio ?? 0;
+        if (first) {
+          first = false;
+          if (shifted()) { this.#safely(run); arm(); return; }
+          if (ratio > 0 && ratio < 1) {
+            clear();
+            const low = Math.max(0, ratio - 0.01), high = Math.min(1, ratio + 0.01);
+            const clipped = new win.IntersectionObserver(() => {
+              if (this.ended) return;
+              if (shifted()) { this.#safely(run); arm(); }
+            }, { root: null, rootMargin, threshold: [0, low, high, 1] });
+            clipped.observe(element);
+            stop = () => clipped.disconnect();
+          }
+          return;
+        }
+        if (shifted()) { this.#safely(run); arm(); }
+        else arm();
+      }, { root: null, rootMargin, threshold: 1 });
+      watch.observe(element);
+      stop = () => watch.disconnect();
+    };
+    const end = this.#inWindow(win => {
+      current = win;
+      arm();
+      return () => { clear(); current = null; };
+    });
+    return { rearm: arm, end };
+  }
+
   end() {
     const ends = this.#ends;
     if (!ends) return;

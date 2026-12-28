@@ -1,6 +1,7 @@
 import { batch, computed } from "@preact/signals";
 import { createElement, createRef } from "preact";
 import { component, state, type Child } from "../../component.ts";
+import type { Life } from "../../life.ts";
 import { drag } from "../../drag.ts";
 import { hint, isCut } from "../../hint.ts";
 import { Icon } from "../../icon.ts";
@@ -205,21 +206,23 @@ export const TreeTable = component({
     onRow(event, item, index);
   };
 
-  const dragRow = (down: PointerEvent) => {
+  const dragRow = (down: PointerEvent, gesture: Life) => {
     const row = (down.target as Element).closest<HTMLElement>("[data-id]"), item = items.peek()[indexOf(row?.dataset.id ?? null)], at = scroller.current!;
     if (!item || !ui.props.peek().onMove || (down.target as Element).closest("button, a, input, select, textarea")) return null;
-    let last = down, stop: (() => void) | null = null;
+    let last = down, active = true, stop: (() => void) | null = null;
     const look = () => {
       const list = items.peek(), box = body.current!.getBoundingClientRect(), y = last.clientY - box.top, over = heights.at(y);
       const index = over + (y > (heights.top(over) + heights.top(over + 1)) / 2 ? 1 : 0);
       line.value = landing(list, item.id, index, item.level + Math.round((last.clientX - down.clientX) / LEVEL_PX));
     };
     const roll = () => {
+      if (!active) return;
+      stop = null;
       const { top: from, bottom } = at.getBoundingClientRect(), speed = last.clientY < from + PULL_PX ? -8 : last.clientY > bottom - PULL_PX ? 8 : 0;
       if (speed) { at.scrollTop += speed; look(); }
-      stop = life.frame(roll);
+      if (active) stop = gesture.frame(roll);
     };
-    const end = () => { stop?.(); batch(() => { moving.value = null; line.value = null; }); };
+    const end = () => { active = false; stop?.(); stop = null; batch(() => { moving.value = null; line.value = null; }); };
     moving.value = item.id;
     roll();
     return {

@@ -15,20 +15,24 @@ const SLACK_PX = 4, HOLD_MS = 350;
  * One gesture for mouse, pen and finger. A finger that should also scroll has to rest first (`hold`).
  * `start` is asked when the pointer has really moved; null leaves the event to others.
  */
-export function drag(ground: Ground, life: Life, handle: HTMLElement, start: (event: PointerEvent) => Drag | null, { hold = false } = {}): End {
+export function drag(ground: Ground, life: Life, handle: HTMLElement, start: (event: PointerEvent, life: Life) => Drag | null, { hold = false } = {}): End {
   let running: Life | null = null;
   const own = life.child();
   own.own(() => running?.end());
   own.on(handle, "pointerdown", down => {
     if (running || down.button !== 0 || !down.isPrimary) return;
-    const waits = hold && down.pointerType === "touch";
+    const waits = hold && down.pointerType === "touch", startWin = ground.win.peek();
     let drag: Drag | null = null;
     const one = running = own.child();
     one.own(() => { running = null; if (drag) { const ended = drag; drag = null; ended.cancel(); } });
+    one.effect(() => { if (ground.win.value !== startWin) one.end(); });
+    one.on(startWin, "pagehide", () => one.end());
     const begin = () => {
-      drag = start(down);
+      if (!handle.isConnected || ground.win.peek() !== startWin) return one.end();
+      drag = start(down, one);
       if (!drag) return one.end();
       handle.setPointerCapture(down.pointerId);
+      one.on(handle, "lostpointercapture", event => { if (event.pointerId === down.pointerId) one.end(); });
       one.own(() => { if (handle.hasPointerCapture(down.pointerId)) handle.releasePointerCapture(down.pointerId); });
       claimKeys(ground, one, event => { if (event.key === "Escape") one.end(); return event.key === "Escape"; });
     };

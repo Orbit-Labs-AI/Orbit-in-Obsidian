@@ -9,24 +9,32 @@ import { inLanguage } from "./words.ts";
 
 const TAG = "orbit-root", MOVED = "orbit-moved";
 
+const windowOf = (node: Node): Win => {
+  const win = node.ownerDocument?.defaultView;
+  if (!win) throw new Error("mount() needs an element in a window");
+  return win as Win;
+};
+
 /**
  * The element that carries a tree. The browser calls adoptedCallback in the moment in which it comes into another window,
  * so nobody has to ask. A tag cannot be taken back, so the class knows nothing and a newer build goes on using it.
  */
-function rootElement(): HTMLElement {
-  if (!customElements.get(TAG)) customElements.define(TAG, class extends HTMLElement {
-    adoptedCallback() { this.dispatchEvent(new Event(MOVED)); }
+function rootElement(place: Element): HTMLElement {
+  const view = place.ownerDocument, win = windowOf(place);
+  if (!win.customElements.get(TAG)) win.customElements.define(TAG, class extends win.HTMLElement {
+    adoptedCallback() {
+      const now = this.ownerDocument?.defaultView;
+      if (now) this.dispatchEvent(new now.Event(MOVED));
+    }
   });
-  return document.createElement(TAG);
+  return view.createElement(TAG);
 }
-
-const windowOf = (node: Node) => (node.ownerDocument?.defaultView ?? window) as Win;
 
 export type Mounted = { readonly element: HTMLElement; readonly life: Life; end: End };
 
 /** Draws a tree into a place of the program and follows it into other windows until it ends. */
 export function mount(host: Host, place: Element, draw: () => Child): Mounted {
-  const element = rootElement(), win = signal(windowOf(place));
+  const element = rootElement(place), win = signal(windowOf(place));
   element.className = "orbit orbit-root";
   const around = { win, clock: host.clock, report: (error: unknown) => host.report(error) };
   const life = new Life(around), ground: Ground = { ...around, host };
