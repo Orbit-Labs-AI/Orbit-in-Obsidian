@@ -64,6 +64,7 @@ export async function buildPlugin(dir = root) {
   const result = await build({
     absWorkingDir: dir, entryPoints, entryNames: "[name]", outdir: "dist", bundle: true, platform: "browser",
     format: "cjs", target: "es2022", minify: true, write: false, metafile: true,
+    supported: { "dynamic-import": false },
     external: ["obsidian", "electron", "node:*", ...builtinModules],
     define: { ORBIT_WORKERS: JSON.stringify(await workerSources(dir)) },
   });

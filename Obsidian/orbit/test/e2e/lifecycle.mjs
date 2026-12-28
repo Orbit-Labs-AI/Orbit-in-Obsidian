@@ -1,18 +1,61 @@
 import assert from "node:assert/strict";
-import { readdir, rename, writeFile } from "node:fs/promises";
+import { mkdir, readdir, rename, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { createEnv, destroyEnv } from "../../../orbit-collab-core/e2e/env.mjs";
 import { Host } from "../../../orbit-collab-core/e2e/host.mjs";
 import { buildPlugin, writePlugin } from "../../scripts/build.ts";
 
+async function desktopImport(host, device, config) {
+  const id = "orbit-desktop-probe";
+  const dir = join(device.dir, id);
+  await mkdir(join(dir, "src/platform/desktop"), { recursive: true });
+  await writeFile(join(dir, "manifest.json"), JSON.stringify({
+    id, name: "Desktop probe", version: "1.0.0", minAppVersion: "1.15.0", isDesktopOnly: true,
+  }));
+  await writeFile(join(dir, "src/main.ts"), `
+    import { Plugin } from "obsidian";
+    import { desktop } from "./platform/host.ts";
+    export default class extends Plugin { desktop = desktop; }`);
+  await writeFile(join(dir, "src/platform/host.ts"), 'export const desktop = () => import("./desktop/os.ts")');
+  await writeFile(join(dir, "src/platform/desktop/os.ts"), 'export const os = async () => (await import("node:os")).platform()');
+  writePlugin(join(config, "plugins", id), await buildPlugin(dir));
+  const platform = await host.eval(async id => {
+    const { plugins } = window.app;
+    await plugins.loadManifests();
+    await plugins.enablePlugin(id);
+    try {
+      return await (await plugins.plugins[id].desktop()).os();
+    } finally {
+      await plugins.disablePlugin(id);
+    }
+  }, id);
+  assert.equal(platform, process.platform);
+  assert.deepEqual(host.consoleErrors, []);
+  console.log(`Desktop: dynamic node:os returned ${platform}`);
+}
+
+async function resources(host) {
+  await host.cdp.send("HeapProfiler.collectGarbage");
+  const { metrics } = await host.cdp.send("Performance.getMetrics");
+  const counts = await host.eval(() => ({
+    head: document.head.childElementCount, body: document.body.childElementCount,
+    globals: Object.getOwnPropertyNames(window),
+  }));
+  for (const key of ["Nodes", "JSEventListeners"]) counts[key] = metrics.find(m => m.name === key).value;
+  return counts;
+}
+
 async function cycle(host, peers, phone) {
   const enabled = await host.enablePlugins(peers);
   assert.deepEqual(enabled.errors, {});
   assert.deepEqual(enabled.enabled, peers);
-  const state = await host.eval(async () => {
+  await host.cdp.send("Performance.enable");
+  const before = await resources(host);
+  const turns = 5;
+  const state = await host.eval(async turns => {
     const { plugins, commands, setting } = window.app;
     let previous;
-    for (let turn = 0; turn < 2; turn++) {
+    for (let turn = 0; turn < turns; turn++) {
       await plugins.enablePlugin("orbit");
       const current = plugins.plugins.orbit;
       if (!current?._loaded || current === previous) throw new Error("Orbit did not load a fresh instance");
@@ -30,10 +73,15 @@ async function cycle(host, peers, phone) {
       phone: document.body.classList.contains("is-phone"),
       loaded: Object.keys(plugins.plugins).filter(id => plugins.plugins[id]._loaded).sort(),
     };
-  });
+  }, turns);
+  const after = await resources(host);
+  assert.deepEqual(after.globals.filter(name => name !== "__obsidianPluginScript" && !before.globals.includes(name)), []);
+  for (const key of ["head", "body", "Nodes", "JSEventListeners"]) {
+    assert.ok(after[key] <= before[key], `${key} grew from ${before[key]} to ${after[key]}`);
+  }
   assert.deepEqual(state, { mobile: phone, phone, loaded: [...peers].sort() });
   assert.deepEqual(host.consoleErrors, []);
-  console.log(`${phone ? "Phone emulation" : "Desktop"} with ${peers.length} other plugins: two clean load/unload cycles`);
+  console.log(`${phone ? "Phone emulation" : "Desktop"} with ${peers.length} other plugins: ${turns} clean load/unload cycles`);
 }
 
 async function run(device, peers, files) {
@@ -50,6 +98,7 @@ async function run(device, peers, files) {
     await host.openVault();
     await cycle(host, peers, false);
     if (!peers.length) {
+      await desktopImport(host, device, config);
       await host.cdp.send("Emulation.setDeviceMetricsOverride", { width: 390, height: 844, deviceScaleFactor: 2, mobile: true });
       const before = await host.eval(() => performance.timeOrigin);
       await host.eval(() => window.app.emulateMobile(true));

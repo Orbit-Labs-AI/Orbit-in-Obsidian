@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import { Blob, resolveObjectURL } from "node:buffer";
 import { existsSync, readFileSync, readdirSync } from "node:fs";
+import { createRequire } from "node:module";
 import { join } from "node:path";
 import { test } from "node:test";
 import { runInNewContext } from "node:vm";
@@ -59,6 +60,24 @@ test("a desktop adapter and a worker that imports shared code need no extra file
   runInNewContext(await worker.source.text(), { postMessage: (value: unknown) => messages.push(value) });
   assert.deepEqual(messages, [29]);
   assert.throws(() => start("missing"), /missing/);
+});
+
+test("desktop imports use the host loader only when requested, not native import() in the plugin window", async t => {
+  const root = fixture(t, {
+    "manifest.json": "{}",
+    "src/main.ts": 'export { desktop } from "./platform/host.ts"',
+    "src/platform/host.ts": 'export const desktop = () => import("./desktop/os.ts")',
+    "src/platform/desktop/os.ts": 'export const os = async () => (await import("node:os")).platform()',
+  });
+  const code = (await buildPlugin(root)).get("main.js")!.toString();
+  assert.doesNotMatch(code, /\bimport\s*\(/);
+  const module = { exports: {} as { desktop(): Promise<{ os(): Promise<string> }> } };
+  const loaded: string[] = [];
+  const require = createRequire(import.meta.url);
+  runInNewContext(code, { module, require: (name: string) => { loaded.push(name); return require(name); } });
+  assert.deepEqual(loaded, []);
+  assert.equal(await (await module.exports.desktop()).os(), process.platform);
+  assert.deepEqual(loaded, ["node:os"]);
 });
 
 test("an optional UI stylesheet and its local imports become one syncable stylesheet", async t => {
