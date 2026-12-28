@@ -1,9 +1,11 @@
 import { signal } from "@preact/signals";
 import { createElement, render } from "preact";
 import { Standing, type Child, type Ground } from "./component.ts";
+import { isSupported, tooOld } from "./floor.ts";
 import { Guard } from "./guard.ts";
 import type { Host } from "./host.ts";
 import { Life, type End, type Win } from "./life.ts";
+import { inLanguage } from "./words.ts";
 
 const TAG = "orbit-root", MOVED = "orbit-moved";
 
@@ -31,6 +33,10 @@ export function mount(host: Host, place: Element, draw: () => Child): Mounted {
   place.append(element);
   life.own(() => { render(null, element); element.remove(); });
   life.on(element, MOVED as "change", () => { win.value = windowOf(element); });
+  if (!isSupported(win.peek())) {
+    life.effect(() => { element.textContent = inLanguage(tooOld, host.language.value); });
+    return { element, life, end: () => life.end() };
+  }
   const Tree = () => draw();
   render(createElement(Standing.Provider, { value: ground }, createElement(Guard, null, createElement(Tree, null))), element);
   return { element, life, end: () => life.end() };
