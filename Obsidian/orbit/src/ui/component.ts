@@ -1,5 +1,6 @@
 import { batch, computed, signal, type ReadonlySignal, type Signal } from "@preact/signals";
 import { Component, createContext, createElement, type ComponentChildren, type ComponentClass, type VNode } from "preact";
+import { Field } from "./draft.ts";
 import type { Host } from "./host.ts";
 import { Life, type Around } from "./life.ts";
 import type { Drawn, Given, Props } from "./schema.ts";
@@ -98,6 +99,12 @@ export function component<const P extends Props, const W extends Dictionary>(
   const presets = entries.filter(([, schema]) => "default" in schema);
   const wordsProps = entries.filter(([, schema]) => schema["x-orbit"] === "words").map(([name]) => name);
   const iconProps = entries.filter(([, schema]) => schema["x-orbit"] === "icon").map(([name]) => name);
+  const boundProps = entries.filter(([, schema]) => schema["x-orbit"] === "bound").map(([name]) => name);
+  /** A control with a label tells the field of a draft how the member knows it. */
+  const call = (props: Record<string, unknown>) => {
+    if (!wordsProps.includes("label") || !props.label) return;
+    for (const name of boundProps) { const field = props[name]; if (field instanceof Field && !field.called.peek()) field.called.value = props.label as Words; }
+  };
   const complete = (given: Given<P>) => {
     const props: Record<string, unknown> = { ...given };
     for (const [name, schema] of presets) if (props[name] === undefined) props[name] = schema.default;
@@ -193,6 +200,7 @@ export function component<const P extends Props, const W extends Dictionary>(
     }
 
     #drawn() {
+      call(this.#props.peek());
       for (const run of this.#after) try { run(); } catch (error) { this.#ground.report(error); }
     }
   }

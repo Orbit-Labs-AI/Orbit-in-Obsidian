@@ -11,13 +11,16 @@ import { s } from "../../schema.ts";
 import { fill, type Words } from "../../words.ts";
 import { Button } from "../button/button.ts";
 import { UnfoldingAction } from "../unfolding-action/unfolding-action.ts";
-import { Shelf, type Note, type ToastSpec } from "./shelf.ts";
+import { act, Shelf, type Note, type ToastSpec } from "./shelf.ts";
 
 /** Said aloud once; after that it would only stand in the page a second time for a screen reader. */
 const SAID_MS = 3_000;
+/** In a narrow window more than one would cover what the member is doing. */
+const NARROW_PX = 600;
+const mostIn = (win: Win) => roomOf(win).width < NARROW_PX ? 1 : 3;
 
 const words = {
-  close: ["关闭", "Close"], failed: ["“{what}”没有完成，可以再试一次。", "“{what}” did not work. You can try again."], waiting: ["还有 {count} 条，等这几条消失后出现", "{count} more, shown when these are gone"],
+  close: ["关闭", "Close"], doing: ["正在进行…", "Under way…"], failed: ["“{what}”没有完成，可以再试一次。", "“{what}” did not work. You can try again."], waiting: ["还有 {count} 条，等这几条消失后出现", "{count} more, shown when these are gone"],
 } satisfies Record<string, Words>;
 
 export const Toast = component({
@@ -73,21 +76,23 @@ export const Toast = component({
     close(note);
     return true;
   });
-  const act = (note: Note) => async (from: From) => {
-    shelf.hold("work", true);
-    try { await note.spec.action!.onPress({ ...from, ground, life: ui.host.life }); close(note); } catch (error) { note.failed.value = true; ui.host.report(error); } finally { shelf.hold("work", false); }
+  /** Pressed here: their button shows by itself that it is busy. */
+  const pressed = new Set<Note>();
+  const press = (note: Note) => (from: From) => {
+    pressed.add(note);
+    return act(note, async () => { await note.spec.action!.onPress({ ...from, ground, life: ui.host.life }); if (note.shelf === shelf) close(note); }, error => ui.host.report(error));
   };
   const draw = (note: Note) => {
-    const { spec: { text, tone, action }, times, failed, id } = note, sign = failed.value ? "crit" : tone ?? "ink", name = ui.id(`text-${id}`);
+    const { spec: { text, tone, action }, times, failed, busy, id } = note, sign = failed.value ? "crit" : tone ?? "ink", name = ui.id(`text-${id}`);
     return createElement("div", { ...ui.at("card", { tone: sign, note: id }), key: id, role: sign === "crit" ? "alert" : "group", "aria-labelledby": name },
       sign !== "ink" && createElement(Icon, { name: "circle-alert" }),
       createElement("p", { ...ui.at("text"), id: name }, failed.value ? ui.say(fill(words.failed, { what: action!.label })) : ui.say(text), times > 1 && createElement("span", ui.at("times"), ` ×${times}`)),
       createElement("div", ui.at("actions"),
-        action && createElement(Button, { label: action.label, onPress: act(note) }),
+        action && createElement(Button, { label: action.label, blocked: busy.value && !pressed.has(note) ? ui.words("doing") : undefined, onPress: press(note) }),
         createElement(UnfoldingAction, { icon: "x", label: ui.words("close"), toward: "start", onPress: () => close(note) })));
   };
   return ({ place }) => {
-    const notes = shelf.notes.value, { most } = shelf.stand, waiting = notes.length - most;
+    const notes = shelf.notes.value, most = shelf.stand.most.value, waiting = notes.length - most;
     return createElement("div", { ...ui.at(undefined, { place }), ref: stack, onPointerEnter: () => shelf.hold("pointer", true), onPointerLeave: () => shelf.hold("pointer", false), onFocusIn: come, onFocusOut: go },
       createElement("span", { class: "orbit", role: "status", "data-unseen": "" }, said.value),
       waiting > 0 && createElement("p", ui.at("waiting"), ui.say(fill(words.waiting, { count: waiting }))),
@@ -108,19 +113,22 @@ function cornerOf(ground: Ground): Shelf {
   const { host } = ground, win = ground.win.peek(), { corners } = shelvesOf(host), known = corners.get(win);
   if (known) return known;
   const own: Ground = { ...ground, win: signal(win) };
+  const most = state(mostIn(win));
   let layer: Layer | null = null;
   const shelf = new Shelf(own, shelf => ({
-    most: 3,
+    most,
     open() {
       if (layer?.open) return layer.life;
       layer = openLayer(own, host.life, { kind: "message", draw: () => createElement(Toast, { shelf, ground: own }), onClose: () => {
         layer = null;
         corners.delete(win);
         const left = shelf.leave();
-        if (win !== host.home.win.peek() && !host.life.ended) for (const { spec } of left) cornerOf(host.home).add(spec);
+        if (win !== host.home.win.peek() && !host.life.ended) for (const note of left) cornerOf(host.home).take(note);
       } });
       const view = win.document, sight = () => shelf.hold("hidden", view.hidden);
       layer?.life.on(view, "visibilitychange", sight);
+      layer?.life.on(win, "resize", () => { most.value = mostIn(win); shelf.settle(); });
+      most.value = mostIn(win);
       if (layer) sight();
       return layer?.life ?? null;
     },
@@ -132,12 +140,12 @@ function cornerOf(ground: Ground): Shelf {
 
 /** Makes the last line of a view the place for what happens in it. When the line goes, what still stands there goes to the corner. */
 export function footShelf(ground: Ground, life: Life, seen: () => boolean): Shelf {
-  const { feet } = shelvesOf(ground.host), shelf = new Shelf(ground, () => ({ most: 1, open: () => life, close: () => {} }));
+  const { feet } = shelvesOf(ground.host), shelf = new Shelf(ground, () => ({ most: state(1), open: () => life, close: () => {} }));
   feet.set(ground.view, { shelf, seen });
   life.own(() => {
     if (feet.get(ground.view)?.shelf === shelf) feet.delete(ground.view);
     const left = shelf.leave();
-    if (!ground.host.life.ended) for (const { spec } of left) cornerOf(ground).add(spec);
+    if (!ground.host.life.ended) for (const note of left) cornerOf(ground).take(note);
   });
   return shelf;
 }
@@ -156,5 +164,5 @@ export function toast(ground: Ground, spec: ToastSpec): { close: End } {
   const { host } = ground;
   if (host.life.ended) return { close() {} };
   const foot = shelvesOf(host).feet.get(ground.view), shelf = foot && !isCovered(ground) && foot.seen() ? foot.shelf : cornerOf(ground), note = shelf.add(spec);
-  return { close: () => shelf.close(note) };
+  return { close: () => note.shelf?.close(note) };
 }

@@ -1,4 +1,5 @@
 import { Signal, batch, computed, signal, type ReadonlySignal } from "@preact/signals";
+import type { Words } from "./words.ts";
 
 /** What survives being kept as text. */
 export type Plain = string | number | boolean | null | readonly Plain[] | { readonly [key: string]: Plain };
@@ -31,11 +32,13 @@ const isRecord = (value: unknown): value is Record<string, Plain> => typeof valu
  * His words go only when a write took exactly these, when he gives them up, or when he types what is stored while nothing
  * of his is on its way. That somebody else has stored the same words is no reason: the next news may bring others.
  */
-class Field<T extends Plain> extends Signal<T> {
+export class Field<T extends Plain> extends Signal<T> {
   readonly stored: Signal<T>;
   readonly edit: Signal<Edit<T> | null>;
   /** Somebody else has written since the member began, and something else than he. */
   readonly overtaken: ReadonlySignal<boolean>;
+  /** What the member sees it called: the label of the first control that writes into it. */
+  readonly called = signal<Words | null>(null);
   readonly #shown: ReadonlySignal<T>;
   readonly #touched: () => void;
   #sent: readonly T[] = [];
