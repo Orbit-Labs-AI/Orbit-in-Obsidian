@@ -275,8 +275,7 @@ export interface EditorDraftPort {
 
 export interface EditorClockPort {
   now(): number;
-  setTimeout(fn: () => void, ms: number): unknown;
-  clearTimeout(handle: unknown): void;
+  after(ms: number, run: () => void): () => void;
 }
 
 export interface EditorRuntimePort {
