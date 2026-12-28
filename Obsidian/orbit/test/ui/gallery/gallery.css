@@ -33,6 +33,8 @@ body { margin: 0; background: var(--background-primary); }
   .gallery-caption { color: var(--orbit-soft); font-size: var(--orbit-side); }
   .gallery-ground { padding-block: 12px 14px; }
   .gallery-code { max-block-size: 10.5em; overflow: auto; padding-block-start: 8px; border-block-start: 1px solid var(--orbit-line); color: var(--orbit-soft); font-family: var(--font-monospace); font-size: var(--orbit-small); line-height: 1.6; white-space: pre-wrap; overflow-wrap: anywhere; }
+  .gallery-whole > .orbit-native { margin-block-start: 30px; }
+  .gallery-code-whole { max-block-size: none; margin-block-start: 26px; }
   .gallery-foot { margin-block-start: 34px; color: var(--orbit-soft); font-size: var(--orbit-side); }
   .gallery-page { color: var(--orbit-link); }
 

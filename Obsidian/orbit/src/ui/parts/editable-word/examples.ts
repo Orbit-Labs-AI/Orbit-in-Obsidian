@@ -4,6 +4,8 @@ import { asWritten, type Words } from "../../words.ts";
 import type { Option } from "../segmented/segmented.ts";
 import { sentence } from "../sentence-pattern/sentence-pattern.ts";
 import { StateMark } from "../state-mark/state-mark.ts";
+import { Button } from "../button/button.ts";
+import { TextField } from "../text-field/text-field.ts";
 import { EditableWord } from "./editable-word.ts";
 
 const people: readonly Option[] = [
@@ -14,7 +16,11 @@ const days: readonly Option[] = [{ id: "9", label: ["1月9日", "9 Jan"] }, { id
 const statuses: readonly Option[] = [{ id: "todo", label: ["待处理", "Planned"] }, { id: "in-progress", label: ["进行中", "In progress"] }, { id: "in-review", label: ["待验收", "To accept"] }];
 const who = state("yining"), due = state("9"), status = state("in-progress"), nobody = state(""), mine = state(false);
 const assignee: Words = ["负责人", "Assignee"], day: Words = ["截止日期", "Due date"], where: Words = ["写在哪里", "Written in"];
-const nothing = { turn: () => {} };
+const late: readonly Option[] = [{ id: "27", label: ["12月27日", "27 Dec"] }, ...days];
+const notes: readonly Option[] = [{ id: "check", label: asWritten("核对 2026 年秋季环志数据里 312 条缺少环号的记录 / Style guide for species pages") }, { id: "chapter", label: asWritten("第三章 鸻鹬类") }];
+const overdue = state("27"), theirs = state("9"), fresh = state("12"), note = state("check"), estimate = state(""), typed = state("");
+const hours = (text: string) => /^\d+([.,]\d+)?$/.test(text.trim()), howLong: Words = ["预计用时", "Estimate"], inHours: Words = ["请写一个数，例如 24 小时就写 24", "Write a number, such as 24 for 24 hours"];
+const everyHalfMinute = { options: [{ id: "30", label: ["30 秒", "30 seconds"] }], value: state("30") } as const;
 
 export const examples: readonly Example[] = [
   { name: ["一项任务的事实", "The facts of a task"], shows: ["rest"], draw: () => sentence(["{who}负责，{status}，{due}截止。", "{who} is the assignee; {status}, due {due}."], {
@@ -26,12 +32,19 @@ export const examples: readonly Example[] = [
     whose: createElement(EditableWord, { name: ["谁的任务", "Whose tasks"], value: mine.value ? ["我的", "my"] : ["所有人的", "everybody’s"], change: { turn: () => { mine.value = !mine.peek(); } } }),
   }) },
   { name: ["还没有负责人", "Nobody has taken it yet"], shows: ["missing"], draw: () => sentence(["{who}，1月29日截止。", "{who}, due 29 Jan."], { who: createElement(EditableWord, { name: assignee, change: { options: people, value: nobody }, missing: ["还没有负责人", "No assignee yet"] }) }) },
-  { name: ["已经逾期", "Overdue"], shows: ["toned"], draw: () => sentence(["周牧远负责，{due}截止，逾期 2 天。", "周牧远 is the assignee; due {due}, 2 days overdue."], { due: createElement(EditableWord, { name: day, value: ["12月27日", "27 Dec"], tone: "crit", change: nothing }) }) },
-  { name: ["由维护者锁定", "Locked by a maintainer"], shows: ["locked"], draw: () => sentence(["每 {every} 看一次 GitHub 上有没有新的提交。", "Looks for new commits on GitHub every {every}."], { every: createElement(EditableWord, { name: ["间隔", "Interval"], value: ["30 秒", "30 seconds"], change: nothing, locked: ["林澈为整个团队锁定了间隔，可以请他修改", "林澈 has locked the interval for the team; ask him to change it"] }) }) },
+  { name: ["已经逾期", "Overdue"], shows: ["toned"], draw: () => overdue.value === "27"
+    ? sentence(["周牧远负责，{due}截止，逾期 2 天。", "周牧远 is the assignee; due {due}, 2 days overdue."], { due: createElement(EditableWord, { name: day, tone: "crit", change: { options: late, value: overdue } }) })
+    : sentence(["周牧远负责，{due}截止。", "周牧远 is the assignee; due {due}."], { due: createElement(EditableWord, { name: day, change: { options: late, value: overdue } }) }) },
+  { name: ["由维护者锁定", "Locked by a maintainer"], shows: ["locked"], draw: () => sentence(["每 {every} 看一次 GitHub 上有没有新的提交。", "Looks for new commits on GitHub every {every}."], { every: createElement(EditableWord, { name: ["间隔", "Interval"], change: everyHalfMinute, locked: ["林澈为整个团队锁定了间隔，可以请他修改", "林澈 has locked the interval for the team; ask him to change it"] }) }) },
   { name: ["别人正在改，或者刚改过", "Somebody else is changing it, or has just done so"], shows: ["changing", "changed"], draw: () => [
-    sentence(["{due}截止。", "Due {due}."], { due: createElement(EditableWord, { name: day, value: ["1月9日", "9 Jan"], change: nothing, changing: ["沈以宁正在改截止日期", "沈以宁 is changing the due date"] }) }),
-    sentence(["{due}截止。", "Due {due}."], { due: createElement(EditableWord, { name: day, value: ["1月12日", "12 Jan"], change: nothing, changed: ["沈以宁刚改的，原来是 1月9日", "沈以宁 has just changed it from 9 Jan"] }) }),
+    sentence(["{due}截止。", "Due {due}."], { due: createElement(EditableWord, { name: day, change: { options: days, value: theirs }, changing: ["沈以宁正在改截止日期", "沈以宁 is changing the due date"] }) }),
+    sentence(["{due}截止。", "Due {due}."], { due: createElement(EditableWord, { name: day, change: { options: days, value: fresh }, changed: fresh.value === "12" ? ["沈以宁刚改的，原来是 1月9日", "沈以宁 has just changed it from 9 Jan"] : undefined }) }),
   ] },
-  { name: ["读不懂的值", "A value that cannot be read"], shows: ["wrong"], draw: () => sentence(["预计用时 {hours}。", "Estimated at {hours}."], { hours: createElement(EditableWord, { name: ["预计用时", "Estimate"], value: ["三天多", "three days or so"], change: nothing, wrong: ["请写一个数，例如 24 小时", "Write a number, such as 24 hours"] }) }) },
-  { name: ["窄处的长标题", "A long title in a narrow place"], shows: ["long"], draw: () => createElement("div", { class: "orbit", style: { width: "min(300px, 100%)" } }, sentence(["写在{note}里。", "Written in {note}."], { note: createElement(EditableWord, { name: where, value: asWritten("核对 2026 年秋季环志数据里 312 条缺少环号的记录 / Style guide for species pages"), change: nothing }) })) },
+  { name: ["读不懂的值", "A value that cannot be read"], shows: ["wrong"], draw: () => sentence(["预计用时 {hours}。", "Estimated at {hours}."], { hours: createElement(EditableWord, {
+    name: howLong, value: estimate.value ? [`${estimate.value} 小时`, `${estimate.value} hours`] : ["三天多", "three days or so"], wrong: estimate.value ? undefined : inHours,
+    change: { slip: close => createElement("div", { class: "orbit", style: { display: "grid", justifyItems: "start", gap: "8px", padding: "4px 8px" } },
+      createElement(TextField, { label: howLong, value: typed, first: true, problem: hours(typed.value) ? undefined : inHours }),
+      createElement(Button, { label: ["写下预计用时", "Set the estimate"], tone: "main", blocked: hours(typed.value) ? undefined : inHours, onPress: () => { estimate.value = typed.peek().trim(); close(); } })) },
+  }) }) },
+  { name: ["窄处的长标题", "A long title in a narrow place"], shows: ["long"], draw: () => createElement("div", { class: "orbit", style: { width: "min(300px, 100%)" } }, sentence(["写在{note}里。", "Written in {note}."], { note: createElement(EditableWord, { name: where, change: { options: notes, value: note } }) })) },
 ];

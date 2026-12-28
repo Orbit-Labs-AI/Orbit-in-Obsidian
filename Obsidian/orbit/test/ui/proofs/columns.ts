@@ -68,6 +68,16 @@ export const columns: readonly Proof[] = [
     });
     assert.deepEqual(wrong, []);
   } },
+  { name: "several parts whose whole stands in another column share a card under the path to it, and only they are counted, carried and have actions", async run({ screen }) {
+    await start(screen, [{ id: "top", lane: "b" }, { id: "whole", lane: "b", of: "top" }, { id: "p1", lane: "a", of: "whole" }, { id: "p2", lane: "a", of: "whole" }, { id: "p3", lane: "a", of: "whole" }, { id: "alone", lane: "a" }]);
+    const seen = await screen.run(() => {
+      const lane = document.querySelector('.orbit-columns-lane[data-lane="a"]')!, card = lane.querySelector('[data-id="p1"]')!.closest("[data-card]")!;
+      return { count: lane.querySelector(".orbit-columns-count")!.textContent, rows: [...card.querySelectorAll<HTMLElement>("[data-id]")].map(row => row.dataset.id), path: [...card.querySelectorAll(".orbit-path-step")].map(step => `${step.getAttribute("role")} ${step.textContent}`), actions: card.querySelectorAll(".orbit-unfolding-action").length };
+    });
+    assert.deepEqual(seen, { count: "4", rows: ["p1", "p2", "p3"], path: ["link top", "link whole"], actions: 3 });
+    await screen.click(await screen.at(".orbit-path-step", 1));
+    assert.deepEqual(await screen.run(log), ["open whole"]);
+  } },
   { name: "while a card is carried, what the drop means is said at the pointer; a refused one changes nothing, a strip takes it too, Escape puts it back", async run({ screen }) {
     await start(screen, rows);
     const from = await screen.run(middle, '[data-id="a1"] .orbit-columns-name');
