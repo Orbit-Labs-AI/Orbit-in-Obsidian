@@ -349,3 +349,16 @@ test("a marked step inside another operation must be shown and its terms stay se
   terms = "paid";
   await assert.rejects(world.finish(me.call(bundle, value, { plan: preview.seal })), changed);
 });
+
+test("a person's sealed preview and its keyed replay end with the Orbit session", { tags: ["ops.dispatch"] }, async () => {
+  const { me, world, device } = await setup();
+  const input = { title: "first" }, key = "one";
+  const plan = (await world.finish(me.call(add, input, { key, dry: true }))).plan!.seal;
+  const another = (await world.finish(me.call(add, input, { dry: true }))).plan!.seal;
+  await world.finish(me.call(add, input, { key, plan }));
+  await device.close();
+  const again = await device.open();
+  for (const options of [{ key, plan }, { plan: another }]) {
+    await assert.rejects(world.finish(again.me.call(add, input, options)), { code: "plan-changed" });
+  }
+});

@@ -11,7 +11,7 @@ import { reviewed, Tx } from "./store/tx.ts";
 import type { Work } from "./work.ts";
 
 type Bound = Parameters<AgentEntry["open"]>[0]["bounds"];
-interface AgentRun { readonly signal: AbortSignal; readonly bounds: readonly Bound[]; readonly reads: { private: boolean } }
+interface AgentRun { readonly id: string; readonly signal: AbortSignal; readonly bounds: readonly Bound[]; readonly reads: { private: boolean } }
 export interface Caller { readonly run?: AgentRun; readonly by: By; readonly via: string; readonly cause?: Act; readonly hops?: number; readonly automaticKey?: true; readonly skipped?: Set<string>; readonly observe?: (of: string, id?: string) => void; readonly signal: AbortSignal }
 export interface Options {
   readonly key?: string;
@@ -26,6 +26,7 @@ export interface Done<O> { readonly out: O; readonly plan?: Plan; readonly act?:
 
 export type Outcome<O> = { readonly is: "never" } | { readonly is: "uncertain" } | { readonly is: "done"; readonly out: O; readonly act: ActId | null };
 const request = (store: Store, by: By, key: string) => store.hash([by.person, by.agent?.id ?? null, key]);
+const changedPlan = () => new Refusal("plan-changed", { en: "The plan changed or expired. Review it again.", zh: "方案已变更或过期，请重新确认。" });
 function requirePlan(operation: Operation, options: Options): void {
   if (operation.shown && !options.dry && (!options.plan || typeof options.plan !== "string")) throw new Refusal("plan-changed", { en: "Review the plan before continuing.", zh: "请先确认方案再继续。" });
 }
@@ -129,6 +130,7 @@ export class Gate {
   }
   readonly #store: Store;
   readonly #host: Host;
+  readonly #session: string;
   readonly #work: Work;
   readonly #find: (name: string) => Collection<any> | undefined;
   readonly #speak: Speak;
@@ -145,6 +147,7 @@ export class Gate {
     this.#find = find;
     this.#store = store;
     this.#host = host;
+    this.#session = host.random(16);
     this.#work = work;
     this.#report = report;
   }
@@ -458,6 +461,10 @@ export class Gate {
     const found = this.#homes.get(operation.id);
     if (found?.operation !== operation) throw new Refusal("unknown", `there is no operation "${operation.id}"`);
     requirePlan(operation, options);
+    if (options.plan !== undefined) {
+      const [at, , owner] = typeof options.plan === "string" ? options.plan.split(".") : [];
+      if (owner !== (caller.run?.id ?? this.#session) || expired(Number(at), this.#host.clock.now())) throw changedPlan();
+    }
     if ((caller.hops ?? 0) >= HOPS) throw new Refusal("loop", `${HOPS} automatic steps followed each other; the chain ends here`);
     const input = freeze(operation.input.check(given, ""));
     allow(this.may(caller, operation, input));
@@ -583,7 +590,7 @@ export class Gate {
     }
     const reaching = operation.does === "reach" && !("legacy" in operation);
     const now = options.plan ? Number(options.plan.split(".")[0]) : Math.floor(this.#host.clock.now());
-    if (!Number.isSafeInteger(now) || Math.abs(now) > 8.64e15) throw new Refusal("plan-changed", "invalid plan");
+    if (!Number.isSafeInteger(now) || Math.abs(now) > 8.64e15) throw changedPlan();
     let outer = operation;
     const salt = options.plan?.split(".")[1] ?? (options.dry || by.agent ? this.#host.random(16) : "");
     const checked = (op: Operation) => {
@@ -667,8 +674,9 @@ export class Gate {
         return undoing || resolving ? title + ": " + list.map(c => c.what + " = " + c.after).join(", ") : title;
       };
       const says = { en: say("en"), zh: say("zh") };
-      const seal = [now, salt, await this.#store.hash([now, salt, by, via, key ?? null, operation.id, input, options.expect ?? null, says, changes, out ?? null, ...shown.map(([op, value]) => [op.id, value])])].join(".");
-      if (options.plan !== undefined && options.plan !== seal) throw new Refusal("plan-changed", { en: "The plan changed; review it again.", zh: "方案有变化，请重新确认。" });
+      const owner = caller.run?.id ?? this.#session;
+      const seal = [now, salt, owner, await this.#store.hash([this.#store.device, owner, now, salt, by, via, key ?? null, operation.id, input, options.expect ?? null, says, changes, out ?? null, ...shown.map(([op, value]) => [op.id, value])])].join(".");
+      if (options.plan !== undefined && (options.plan !== seal || expired(now, this.#host.clock.now()))) throw changedPlan();
       const plan = freeze({ says, changes: list, records: structuredClone(changes), seal, destroys: changes.some(c => c.set[GONE] === true), reaches: reaching, exact: !reaching });
       if (options.dry) {
         if (via === "note" && options.press) this.#presses.set(options.press, { note: seal });
