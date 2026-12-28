@@ -1,0 +1,134 @@
+import { createElement } from "preact";
+import { derived, state, type Ground, type Live, type State } from "./component.ts";
+import type { Entries, Row } from "./entries.ts";
+import { folding } from "./folds.ts";
+import type { Host } from "./host.ts";
+import { openLayer } from "./layers.ts";
+import type { From } from "./press.ts";
+import type { Life } from "./life.ts";
+import { long, type Long } from "./long.ts";
+import { outline, pathOf, type Line } from "./outline.ts";
+import { Toolbar } from "./parts/toolbar/toolbar.ts";
+import { steady } from "./steady.ts";
+import { walk, type Walk } from "./walk.ts";
+import { asWritten } from "./words.ts";
+
+export const CONTROL = 'button, a, input, select, textarea, [role="button"], [role="link"], [contenteditable="true"]';
+type Given = Entries<Row> & { readonly chosen?: State<ReadonlySet<string>> | undefined };
+
+export type Rowset = {
+  readonly lines: Live<readonly Line<Row>[]>;
+  readonly rows: Long;
+  readonly steps: Walk;
+  /** Whether anything can be collapsed, so that a place for the sign is needed. */
+  readonly foldable: Live<boolean>;
+  /** The row whose actions are open. */
+  readonly asked: Live<string | null>;
+  /** Headings and wholes of the first row in sight, while they are out of sight themselves. */
+  readonly path: Live<Readonly<Record<string, Line<Row>>>>;
+  /** How many rows have come above what one reads. */
+  readonly news: State<number>;
+  fold(line: Line<Row>): void;
+  pick(line: Line<Row>, range: boolean): void;
+  actions(line: Line<Row>): void;
+  readonly on: { onClick(event: MouseEvent): void; onContextMenu(event: MouseEvent): void; onAuxClick(event: MouseEvent): void; onKeyDown(event: KeyboardEvent): void; onFocusIn(event: FocusEvent): void; onFocusOut(event: FocusEvent): void };
+  /** The indices of the rows to draw, and which of them lie outside of the span. */
+  drawn(): { readonly index: number; readonly away: number | null }[];
+  /** Belongs into `drawn`. */
+  settle(): void;
+};
+
+/** What List and Table have in common: the outline with what is collapsed, the row with the focus, choosing, the actions of a row, and where one is. */
+export function rowset({ life, ground, host, props }: { readonly life: Life; readonly ground: Ground; readonly host: Host; readonly props: Live<Given> }, { guess, lid, parts, key, up }: {
+  readonly guess: Live<number>;
+  readonly lid: () => number;
+  /** Parts of a row that look like it but are not it, such as the sign to collapse. */
+  readonly parts: string;
+  readonly key?: (event: KeyboardEvent, line: Line<Row>) => boolean;
+  readonly up?: () => void;
+}): Rowset {
+  const { folds, set } = folding(host, props.peek().place), asked = state<string | null>(null), news = state(0);
+  const shape = steady(() => { const { rows, id, parent, group, groups, done } = props.value; return { rows, id, parent, group, groups, done }; });
+  let before = new Map<string, Line<Row>>();
+  const lines = derived(() => { const list = outline(shape.value, folds.value, before); before = new Map(list.map(line => [line.id, line])); return list; });
+  const rows = long({ life, ground }, derived(() => lines.value.map(line => line.id)), { guess, lid });
+  const lineOf = (id: string) => lines.peek()[rows.index(id)];
+  const turn = (line: Line<Row>) => { if (line.open !== null) set(line.id, !line.open); };
+  const enter = (id: string, beside: boolean) => { const line = lineOf(id); if (!line) return; if (line.row === null) turn(line); else props.peek().onOpen?.(line.row, beside); };
+
+  let from: string | null = null;
+  const pick = (line: Line<Row>, range: boolean) => {
+    const { chosen } = props.peek(), list = lines.peek(), start = range && from !== null ? rows.index(from) : -1, end = rows.index(line.id);
+    if (!chosen || line.row === null) return;
+    const next = new Set(chosen.peek());
+    if (start >= 0) for (const one of list.slice(Math.min(start, end), Math.max(start, end) + 1)) { if (one.row !== null) next.add(one.id); }
+    else { if (!next.delete(line.id)) next.add(line.id); from = line.id; }
+    chosen.value = next;
+  };
+  const steps = walk({ ground, life }, rows, lines, {
+    fold: set, ...up ? { up } : {},
+    enter: (id, event) => enter(id, event.metaKey || event.ctrlKey),
+    key(event, id) {
+      const { chosen } = props.peek(), line = lineOf(id);
+      if (!line) return false;
+      if (key?.(event, line)) return true;
+      if (event.key === " ") { if (chosen && line.row !== null) pick(line, false); else if (line.row === null) turn(line); return true; }
+      if (chosen && event.shiftKey && (event.key === "ArrowDown" || event.key === "ArrowUp")) {
+        from ??= id;
+        steps.to(rows.index(id) + (event.key === "ArrowDown" ? 1 : -1));
+        const next = lineOf(steps.current.peek()!);
+        if (next) pick(next, true);
+        return true;
+      }
+      if (chosen && event.key === "a" && (event.metaKey || event.ctrlKey)) { chosen.value = new Set(lines.peek().filter(one => one.row !== null).map(one => one.id)); return true; }
+      return false;
+    },
+  });
+  const actions = (line: Line<Row>) => {
+    const { actions, name } = props.peek(), row = rows.element(line.id), all = line.row === null ? [] : actions?.(line.row) ?? [];
+    if (!row || !all.length || asked.peek() === line.id) return;
+    asked.value = line.id;
+    openLayer(ground, life, {
+      kind: "popover", anchor: row.querySelector("button.orbit-unfolding-action") ?? row, align: "end", onClose: () => { asked.value = null; },
+      draw: layer => createElement(Toolbar, { label: asWritten(name(line.row)), along: "column", edge: "start", words: "shown", actions: all.map(action => ({ ...action, onPress: (from: From) => { layer.close(); return action.onPress(from); } })) }),
+    });
+  };
+  const rowAt = (event: Event) => { const target = event.target as Element, row = target.closest<HTMLElement>("[data-id]"), line = row && lineOf(row.dataset.id!); return row && line ? { target, row, line } : null; };
+
+  const path = steady(() => {
+    const first = rows.under.value ? lines.value[rows.first.value] : undefined, above = first ? pathOf(lines.value, rows.index, first) : [];
+    return Object.fromEntries(above.map((line, at) => [at, line])) as Record<string, Line<Row>>;
+  });
+  life.effect(() => { if (!rows.under.value) news.value = 0; });
+  let known: ReadonlySet<string> | null = null, counted: readonly Line<Row>[] | null = null;
+  return {
+    lines, rows, steps, asked, path, news, pick, actions,
+    foldable: derived(() => lines.value.some(line => line.open !== null)),
+    fold(line) { turn(line); steps.to(rows.index(line.id)); },
+    on: {
+      onKeyDown: steps.onKeyDown, onFocusIn: steps.onFocusIn, onFocusOut: steps.onFocusOut,
+      onClick(event) {
+        const hit = rowAt(event);
+        if (!hit || event.defaultPrevented || hit.target.closest(parts)) return;
+        if (hit.target.closest("[data-pick]") || event.shiftKey && props.peek().chosen) return pick(hit.line, event.shiftKey);
+        const control = hit.target.closest(CONTROL);
+        if (control && hit.row.contains(control) || !ground.win.peek().getSelection()?.isCollapsed) return;
+        enter(hit.line.id, event.metaKey || event.ctrlKey);
+      },
+      onContextMenu(event) { const hit = rowAt(event); if (hit?.line.row != null && props.peek().actions?.(hit.line.row).length) { event.preventDefault(); actions(hit.line); } },
+      onAuxClick(event) { const hit = rowAt(event); if (event.button === 1 && hit?.line.row != null && !hit.target.closest(CONTROL)) enter(hit.line.id, true); },
+    },
+    drawn() {
+      const { from, to } = rows.span.value, here = steps.here(), end = Math.min(to, lines.value.length), out = (index: number) => ({ index, away: rows.top(index) });
+      return [...here >= 0 && here < from ? [out(here)] : [], ...Array.from({ length: Math.max(0, end - from) }, (_, at) => ({ index: from + at, away: null })), ...here >= end ? [out(here)] : []];
+    },
+    settle() {
+      steps.settle();
+      if (counted === lines.peek()) return;
+      counted = lines.peek();
+      const { id } = props.peek(), now = new Set(counted.flatMap(line => line.kind === "row" ? [id(line.row)] : [])), old = known;
+      if (old && rows.under.peek()) news.value += counted.slice(0, rows.first.peek()).filter(line => line.kind === "row" && !old.has(id(line.row))).length;
+      known = now;
+    },
+  };
+}

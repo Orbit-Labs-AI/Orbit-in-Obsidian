@@ -1,0 +1,229 @@
+.orbit:is(.orbit, #\#),
+.orbit:is(.orbit, #\#)::before,
+.orbit:is(.orbit, #\#)::after {
+  all: revert-layer;
+  direction: revert-layer;
+  unicode-bidi: revert-layer;
+}
+
+@layer orbit.base {
+  body {
+    --orbit-here: color-mix(in oklab, var(--interactive-accent) 28%, var(--text-normal));
+    --orbit-link: color-mix(in oklab, var(--link-color) 38%, var(--text-normal));
+    --orbit-soft: color-mix(in oklab, var(--text-muted) 36%, var(--text-normal));
+    --orbit-crit: color-mix(in srgb, var(--text-error) 52%, var(--text-normal));
+    --orbit-warn: color-mix(in srgb, var(--text-warning) 34%, var(--text-normal));
+    --orbit-good: color-mix(in srgb, var(--text-success) 34%, var(--text-normal));
+    --orbit-ai: color-mix(in srgb, var(--color-cyan) 28%, var(--text-normal));
+    --orbit-edge: var(--background-modifier-border-hover);
+    --orbit-focus: var(--orbit-here);
+  }
+
+  @supports (color: oklch(from red min(l, 0.5) c h)) {
+    body {
+      --orbit-here: oklch(from var(--interactive-accent) min(l, 0.5) c h);
+      --orbit-link: oklch(from var(--link-color) min(l, 0.5) c h);
+      --orbit-soft: oklch(from var(--text-muted) min(l, 0.48) c h);
+      --orbit-crit: oklch(from var(--text-error) min(l, 0.5) c h);
+      --orbit-warn: oklch(from var(--text-warning) min(l, 0.49) c h);
+      --orbit-good: oklch(from var(--text-success) min(l, 0.47) c h);
+      --orbit-ai: oklch(from var(--color-cyan) min(l, 0.47) c h);
+    }
+
+    body.theme-dark {
+      --orbit-here: oklch(from var(--interactive-accent) max(l, 0.74) c h);
+      --orbit-link: oklch(from var(--link-color) max(l, 0.74) c h);
+      --orbit-soft: oklch(from var(--text-muted) max(l, 0.72) c h);
+      --orbit-crit: oklch(from var(--text-error) max(l, 0.77) c h);
+      --orbit-warn: oklch(from var(--text-warning) max(l, 0.77) c h);
+      --orbit-good: oklch(from var(--text-success) max(l, 0.77) c h);
+      --orbit-ai: oklch(from var(--color-cyan) max(l, 0.77) c h);
+    }
+  }
+
+  .orbit {
+    box-sizing: border-box;
+    min-inline-size: 0;
+    margin: 0;
+    padding: 0;
+    border: 0;
+    border-radius: 0;
+    background: none;
+    color: inherit;
+    font: inherit;
+    letter-spacing: inherit;
+    text-align: inherit;
+    text-decoration: none;
+    appearance: none;
+  }
+
+  .orbit-root,
+  .orbit-layer {
+    --orbit-ground: var(--background-primary);
+    --orbit-near: color-mix(in srgb, var(--text-normal) 4.5%, var(--orbit-ground));
+    --orbit-line: var(--background-modifier-border);
+    --orbit-pen: color-mix(in oklab, var(--orbit-here) 72%, var(--orbit-ground));
+    --orbit-cover: var(--background-modifier-cover);
+    --orbit-ink: var(--text-normal);
+    --orbit-shadow: var(--shadow-l);
+    --orbit-round: var(--radius-m);
+    --orbit-text: var(--font-text-size);
+    --orbit-title: calc(var(--orbit-text) * 1.625);
+    --orbit-part: calc(var(--orbit-text) * 1.1875);
+    --orbit-side: calc(var(--orbit-text) * 0.875);
+    --orbit-small: calc(var(--orbit-text) * 0.8125);
+    --orbit-step: calc(var(--orbit-text) * 1.625);
+    --orbit-target: calc(var(--orbit-text) * 2);
+    --orbit-quick: 160ms cubic-bezier(0.2, 0.8, 0.2, 1);
+    color: var(--orbit-ink);
+    font-family: var(--font-text);
+    font-size: var(--orbit-text);
+    line-height: 1.6;
+    text-align: start;
+  }
+
+  @supports (text-autospace: normal) {
+    .orbit-root,
+    .orbit-layer {
+      text-autospace: normal;
+    }
+  }
+
+  .orbit-layer:is([data-kind="popover"], [data-kind="menu"], [data-kind="message"]) {
+    --orbit-ground: var(--menu-background);
+    --orbit-line: var(--menu-border-color);
+    --orbit-shadow: var(--menu-shadow);
+    --orbit-round: var(--menu-radius);
+    padding: 6px;
+  }
+
+  .orbit-layer[data-kind="dialog"] {
+    --orbit-ground: var(--modal-background);
+  }
+
+  .orbit:focus-visible {
+    outline: 2px solid var(--orbit-focus);
+    outline-offset: 1px;
+    border-radius: var(--radius-s);
+  }
+
+  .orbit[data-unseen] {
+    position: absolute;
+    inline-size: 1px;
+    block-size: 1px;
+    overflow: hidden;
+    clip-path: inset(50%);
+    white-space: nowrap;
+  }
+
+  .orbit[data-together] {
+    white-space: nowrap;
+  }
+
+  .orbit[hidden] {
+    display: none !important;
+  }
+
+  .orbit-root {
+    display: block;
+    block-size: 100%;
+    container: orbit / inline-size;
+  }
+
+  .orbit-icon {
+    flex: none;
+    display: block;
+    inline-size: 1.125em;
+    block-size: 1.125em;
+  }
+
+  .orbit-icon-picture {
+    display: block;
+    inline-size: 100%;
+    block-size: 100%;
+    fill: none;
+    stroke: currentColor;
+    stroke-width: 1.75;
+    stroke-linecap: round;
+    stroke-linejoin: round;
+  }
+
+  .orbit-layer {
+    position: fixed;
+    z-index: var(--layer-modal);
+    inline-size: max-content;
+    max-inline-size: calc(100vw - 16px);
+    overflow: auto;
+    border: 1px solid var(--orbit-line);
+    border-radius: var(--orbit-round);
+    background: var(--orbit-ground);
+    box-shadow: var(--orbit-shadow);
+  }
+
+  .orbit-layer:focus {
+    outline: none;
+  }
+
+  .orbit-layer:not([data-kind="dialog"]) {
+    animation: orbit-come var(--orbit-quick);
+  }
+
+  .orbit-layer[data-leaving] {
+    animation: none;
+  }
+
+  @keyframes orbit-come {
+    from { opacity: 0; }
+  }
+
+
+  .orbit-layer[data-kind="hint"] {
+    z-index: var(--layer-tooltip);
+    max-inline-size: min(28em, calc(100vw - 16px));
+    padding: 4px 10px;
+    font-size: var(--orbit-side);
+    overflow-wrap: anywhere;
+    pointer-events: none;
+    box-shadow: var(--shadow-s);
+  }
+
+  .orbit-layer[data-kind="message"] {
+    z-index: var(--layer-notice);
+    inset: auto 0 0 auto;
+    padding: 0;
+    border: 0;
+    background: none;
+    box-shadow: none;
+    overflow: visible;
+    pointer-events: none;
+  }
+
+  .orbit-broken {
+    padding: 8px;
+  }
+
+  .orbit-broken-again {
+    margin-inline-start: 8px;
+    min-block-size: var(--orbit-target);
+    text-decoration: underline;
+    cursor: pointer;
+  }
+
+  @media (hover: none) {
+    .orbit-root,
+    .orbit-layer {
+      --orbit-text: max(16px, var(--font-text-size));
+      --orbit-target: max(44px, calc(var(--orbit-text) * 2));
+    }
+  }
+
+  @media (prefers-reduced-motion: reduce) {
+    .orbit,
+    .orbit::before,
+    .orbit::after {
+      animation: none !important;
+      transition: none !important;
+      scroll-behavior: auto !important;
+    }
+  }
+}

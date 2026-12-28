@@ -1,0 +1,67 @@
+import { signal } from "@preact/signals";
+import { Scope, getIcon, type App } from "obsidian";
+import type { Clock } from "./draft.ts";
+import type { Host } from "./host.ts";
+import { Life, type End, type Win } from "./life.ts";
+
+const KEPT = "orbit-ui:";
+/** Always drawn above a layer of ours, by their own z-index. */
+const HIGHER = ".menu, .suggestion-container, .notice-container, .tooltip";
+
+/**
+ * Obsidian as the program around the interface. Its memory says nothing when it is full, so what was written is read again. Taken from it: its icons, its memory of this device and its Scope, without
+ * which it would get every key before us. Not taken: Modal, which closes on the Escape of an input method and cannot be
+ * moved, and Menu for our own lists; a menu that other plugins add to stays Obsidian's.
+ */
+export function obsidianHost(app: App, around: { readonly language: Host["language"]; readonly clock: Clock; readonly leaving: AbortSignal; report(error: unknown): void }): Host {
+  const first = { win: signal(app.workspace.containerEl.ownerDocument.defaultView as Win), clock: around.clock, report: (error: unknown) => around.report(error) }, life = new Life(first);
+  if (around.leaving.aborted) life.end(); else life.on(around.leaving as EventTarget, "abort", () => life.end());
+  const host: Host = {
+    get home() { return { ...first, host, view: life }; },
+    life,
+    language: around.language,
+    clock: around.clock,
+    report: error => around.report(error),
+    keep: {
+      read(key) {
+        try { return app.loadLocalStorage(KEPT + key) as unknown; } catch (error) { around.report(error); return null; }
+      },
+      write(key, value) {
+        try {
+          app.saveLocalStorage(KEPT + key, value);
+          if (JSON.stringify(app.loadLocalStorage(KEPT + key)) === JSON.stringify(value)) return true;
+          throw new Error(`This device did not keep ${key}`);
+        } catch (error) {
+          around.report(error);
+          return false;
+        }
+      },
+    },
+    icon: name => getIcon(name),
+    keys(win, alone, take) {
+      const scope = alone ? new Scope() : new Scope(app.scope);
+      scope.register(null, null, event => take(event) ? false : undefined);
+      return whenActive(app, around.clock, win, () => { app.keymap.pushScope(scope); return () => app.keymap.popScope(scope); });
+    },
+    above(target, layer) {
+      if (target.closest(HIGHER)) return true;
+      const dialog = target.closest(".modal-container");
+      return dialog !== null && Boolean(layer.compareDocumentPosition(dialog) & layer.DOCUMENT_POSITION_FOLLOWING);
+    },
+  };
+  return host;
+}
+
+/**
+ * Obsidian puts a scope on the window that is active at that moment, so one for another window has to wait for it. The window
+ * that comes forward because another one was closed gets no focus event, and Obsidian names it only after it has told of the closing.
+ */
+function whenActive(app: App, clock: Clock, win: Win, start: () => End): End {
+  if (activeWindow === win) return start();
+  let end: End | null = null, waits: End | null = null;
+  const stop = () => { win.removeEventListener("focus", begin); app.workspace.offref(closed); waits?.(); };
+  const begin = () => { stop(); end = start(); };
+  const closed = app.workspace.on("window-close", () => { waits?.(); waits = clock.after(0, () => { if (activeWindow === win) begin(); }); });
+  win.addEventListener("focus", begin);
+  return () => { stop(); end?.(); };
+}

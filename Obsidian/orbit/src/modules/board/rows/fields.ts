@@ -1,7 +1,7 @@
 import { compileFilter, resolveFilter, type FieldValue } from "../../../shared/filter.ts"
 import type { BoardView, Field, Filters, HiddenState, RowSource, Value } from "../../../contracts/board.ts"
 import type { BoardIssue } from "./rows.ts"
-import { rankKey } from "./rank.ts"
+import { rankKey } from "../../../shared/rank.ts"
 
 const hiddenStates: readonly HiddenState[] = ["archived", "canceled", "done"]
 

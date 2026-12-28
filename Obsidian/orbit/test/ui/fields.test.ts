@@ -1,0 +1,62 @@
+import assert from "node:assert/strict";
+import { test } from "node:test";
+import { CN_HOLIDAYS, formatDay, formatRepeat, parseNaturalDate, parseRepeat, quickDateChoices } from "../../src/ui/parts/date-field/calendar.ts";
+import { createMatcher } from "../../src/ui/parts/picker/match.ts";
+import { filterWorkspaceOptions, type PickerOption } from "../../src/ui/parts/picker/picker.ts";
+
+test("natural-language dates parse Chinese and English phrases, roll forward cleanly, and reject out-of-range dates", () => {
+  const base = "2026-10-05";
+  assert.deepEqual(parseNaturalDate("今天", base), { value: "2026-10-05", complete: false });
+  assert.deepEqual(parseNaturalDate("明天", base), { value: "2026-10-06", complete: false });
+  assert.deepEqual(parseNaturalDate("下周五", base), { value: "2026-10-16", complete: false });
+  assert.deepEqual(parseNaturalDate("3 天后", base), { value: "2026-10-08", complete: false });
+  assert.deepEqual(parseNaturalDate("三天后", base), { value: "2026-10-08", complete: false });
+  assert.deepEqual(parseNaturalDate("两周后", base), { value: "2026-10-19", complete: false });
+  assert.deepEqual(parseNaturalDate("next fri", base), { value: "2026-10-16", complete: false });
+  assert.deepEqual(parseNaturalDate("in 3 days", base), { value: "2026-10-08", complete: false });
+  assert.deepEqual(parseNaturalDate("+2w", base), { value: "2026-10-19", complete: false });
+  assert.deepEqual(parseNaturalDate("1月9日", base), { value: "2027-01-09", complete: false });
+  assert.deepEqual(parseNaturalDate("2026-12-31", base), { value: "2026-12-31", complete: true });
+  assert.deepEqual(parseNaturalDate("月底", base), { value: "2026-10-31", complete: false });
+  assert.deepEqual(parseNaturalDate("end of next month", base), { value: "2026-11-30", complete: false });
+  assert.deepEqual(parseNaturalDate("1999-12-31", base), { error: "range" });
+  assert.deepEqual(parseNaturalDate("2101-01-01", base), { error: "range" });
+  assert.deepEqual(parseNaturalDate("2026-02-29", base), { error: "unrecognized" });
+  assert.deepEqual(parseNaturalDate("不是日期", base), { error: "unrecognized" });
+  assert.equal(parseNaturalDate("   ", base), null);
+});
+
+test("Chinese holidays, adjusted workdays, quick-pick deduplication, and repeat rules format in both languages", () => {
+  assert.equal(CN_HOLIDAYS["2026-10-01"]?.kind, "holiday");
+  assert.equal(CN_HOLIDAYS["2026-10-10"]?.kind, "workday");
+  const friQuicks = quickDateChoices("2026-10-09");
+  assert.equal(new Set(friQuicks.map(q => q.day)).size, friQuicks.length);
+  assert.deepEqual(parseRepeat("every:3:days"), { kind: "every", n: 3, unit: "days" });
+  assert.equal(formatRepeat("every:3:days", "zh"), "每 3 天");
+  assert.equal(formatRepeat("every:3:days", "en"), "Every 3 days");
+  assert.equal(formatRepeat("biweekly", "zh"), "每两周");
+  assert.equal(formatDay("2026-10-08", "zh", { relative: false, base: "2026-10-05" }), "10月8日 周四");
+  assert.equal(formatDay("2026-10-08", "en", { relative: false, base: "2026-10-05" }), "Thu, Oct 8");
+});
+
+test("picker matcher finds Chinese, pinyin, typos, and personal workspace filters out all colleagues and others' agents", () => {
+  const index = createMatcher([
+    { id: "zhou", name: "周牧远", altName: "Zhou Muyuan" },
+    { id: "marta", name: "Marta Okafor" },
+    { id: "guide", name: "候鸟手册" },
+  ]);
+  assert.equal(index.search("zmy")[0]?.id, "zhou");
+  assert.equal(index.search("houniao")[0]?.id, "guide");
+  assert.equal(index.search("mrata")[0]?.id, "marta");
+
+  const people: readonly PickerOption[] = [
+    { id: "me", label: ["沈以宁", "Shen"], person: { name: "沈以宁", kind: "me" } },
+    { id: "colleague", label: ["林澈", "Lin"], person: { name: "林澈", kind: "person" } },
+    { id: "my-bot", label: ["AlphainO", "AlphainO"], person: { name: "AlphainO", kind: "agent" } },
+    { id: "other-bot", label: ["林的助手", "Lin's bot"], person: { name: "林的助手", kind: "agent", behalf: "林澈" } },
+    { id: "broken-bot", label: ["未配置", "Unresolved"], person: { name: "未配置", kind: "agent", unresolved: true } },
+  ];
+  assert.deepEqual(filterWorkspaceOptions(people, "people", "personal", false).map(o => o.id), ["me", "my-bot", "broken-bot"]);
+  assert.deepEqual(filterWorkspaceOptions(people, "people", "personal", true).map(o => o.id), ["me", "my-bot"]);
+  assert.deepEqual(filterWorkspaceOptions(people, "people", "team", true).map(o => o.id), ["me", "colleague", "my-bot", "other-bot"]);
+});
