@@ -119,7 +119,7 @@ npm test
 - 检查差异里有没有密钥、个人数据和临时文件。
 - 运行适用的检查，如实报告结果，包括跳过的和没有验证的行为。
 
-[拉取请求模板](.github/pull_request_template.md)里有同样的清单。
+请按[拉取请求模板](.github/pull_request_template.md)用双语写明摘要、风险、验证命令和验证结果。
 
 ## 许可证
 

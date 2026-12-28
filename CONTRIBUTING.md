@@ -119,7 +119,7 @@ Maintainers preview changes to [the labels](.github/labels.json) with `node scri
 - Review the diff for secrets, personal data and temporary files.
 - Run the checks that apply and report the actual outcome, including skipped and unverified behaviour.
 
-The [pull request template](.github/pull_request_template.md) repeats this checklist.
+Use the [pull request template](.github/pull_request_template.md) to state the summary, risk, verification commands and evidence in both languages.
 
 ## License
 
