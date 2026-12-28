@@ -2,7 +2,7 @@
 set -euo pipefail
 umask 022
 
-EDITIONS="team personal"
+EDITIONS="team personal orbit"
 EDITION_DEFAULT="team"
 PINNED_RELEASE=""
 edition_repo_team="Orbit-Labs-AI/Orbit-in-Obsidian"
@@ -18,6 +18,12 @@ edition_plugins_personal="orbit-personal orbit-board orbit-notify orbit-split-ex
 edition_default_plugins_personal="orbit-personal orbit-board orbit-notify orbit-split-explorer orbit-diagrams orbit-pdf"
 edition_refuses_personal="orbit-identity orbit-sync orbit-decisions orbit-comments"
 edition_other_personal="team"
+edition_repo_orbit="Orbit-Labs-AI/Orbit-in-Obsidian"
+edition_name_orbit="Orbit in Obsidian"
+edition_tag_orbit="orbit-v"
+edition_plugins_orbit="orbit"
+edition_refuses_orbit="orbit-identity orbit-board orbit-decisions orbit-comments orbit-notify orbit-sync orbit-projects orbit-tweet-card orbit-split-explorer orbit-diagrams orbit-personal orbit-pdf"
+edition_other_orbit=""
 
 build_files=(main.js manifest.json styles.css)
 CHECKSUMS="SHA256SUMS"
@@ -41,13 +47,15 @@ prerelease=0
 team_vault=0
 downgrade=0
 with_network=0
+takeover=0
 installing=0
+takeover_ids=()
 
 say() { printf '%s\n' "$*"; }
 warn() { printf 'Orbit installer: %s\n' "$*" >&2; }
 die() { warn "$1"; exit "${2:-1}"; }
 die_u() { die "$1 Nothing was changed." "${2:-1}"; }
-usage() { say "Usage: install.sh [--vault <folder>] [--version <ver>|latest] [--pre] [--edition team|personal] [--with-network] [--offline <folder>] [--dry-run] [--uninstall] [--yes] [--downgrade] [--team-vault]"; }
+usage() { say "Usage: install.sh [--vault <folder>] [--version <ver>|latest] [--pre] [--edition team|personal|orbit] [--with-network] [--takeover] [--offline <folder>] [--dry-run] [--uninstall] [--yes] [--downgrade] [--team-vault]"; }
 
 on_exit() {
   trap '' INT TERM HUP
@@ -81,6 +89,7 @@ while [[ $# -gt 0 ]]; do
       offline="$2"; shift 2 ;;
     --pre) prerelease=1; pinned=""; shift ;;
     --with-network) with_network=1; shift ;;
+    --takeover) takeover=1; shift ;;
     --dry-run) dry_run=1; shift ;;
     --uninstall) uninstall=1; shift ;;
     --yes|-y) assume_yes=1; shift ;;
@@ -92,6 +101,8 @@ while [[ $# -gt 0 ]]; do
 done
 
 [[ " $EDITIONS " == *" $edition "* ]] || die "unknown edition $edition (known: $EDITIONS)."
+if [[ $takeover -eq 1 && "$edition" != "orbit" ]]; then die "--takeover is only supported for --edition orbit."; fi
+if [[ $takeover -eq 1 && $uninstall -eq 1 ]]; then die "--takeover cannot be combined with --uninstall."; fi
 v_get() { local v="${1}_${2}"; printf '%s' "${!v:-}"; }
 REPO="$(v_get edition_repo "$edition")"
 PRODUCT="$(v_get edition_name "$edition")"
@@ -102,7 +113,9 @@ REFUSES="$(v_get edition_refuses "$edition")"
 EXCLUSIVE="$(v_get edition_refuses "$OTHER_EDITION")"
 default_list="$(v_get edition_default_plugins "$edition")"
 personal_hint=""
-if [[ "$edition" == "personal" ]]; then personal_hint=" For a trusted single-archive Personal release, unpack it separately and follow its README for install.mjs instead."; fi
+if [[ "$edition" == "personal" ]]; then personal_hint=" For a trusted single-archive Personal release, unpack it separately and follow its README for install.mjs instead."
+elif [[ "$edition" == "orbit" ]]; then personal_hint=" For a legacy single-archive release without per-plugin SHA256SUMS, unpack it manually or use a verified release with SHA256SUMS."
+fi
 if [[ $with_network -eq 0 && -n "$default_list" ]]; then read -r -a plugin_ids <<< "$default_list"
 else read -r -a plugin_ids <<< "$(v_get edition_plugins "$edition")"
 fi
@@ -209,6 +222,10 @@ elif op == "manifest":
     v = load(args[0], {}) or {}; print(f"{v.get('id', '')}\t{v.get('version', '')}")
 elif op == "check":
     it = plist(args[0]); print(next((x for x in args[1:] if x in it), ""))
+elif op == "matches":
+    it = plist(args[0])
+    for x in it:
+        if any(x.startswith(p[:-1]) if p.endswith("*") else x == p for p in args[1:]): print(x)
 elif op in ("enable", "disable"):
     it = plist(args[0])
     if op == "enable":
@@ -286,6 +303,7 @@ function run(argv) {
   if (op === "compare") { const a = vkey(args[0]), b = vkey(args[1]); return a && b ? String(Math.sign(cmp(a, b))) : "?"; }
   if (op === "manifest") { const v = load(args[0], {}) || {}; return (v.id || "") + "\t" + (v.version || ""); }
   if (op === "check") { const it = plist(args[0]); return args.slice(1).find(x => it.includes(x)) || ""; }
+  if (op === "matches") { const it = plist(args[0]), ps = args.slice(1); return it.filter(x => ps.some(p => p.endsWith("*") ? x.startsWith(p.slice(0, -1)) : x === p)).join("\n"); }
   if (op === "enable") {
     const ex = read(args[0]) !== null;
     const it = plist(args[0]);
@@ -413,6 +431,9 @@ team_vault_reason() {
 
 refuse_edition() {
   local id="$1" hint=""
+  if [[ "$edition" == "orbit" ]]; then
+    die "this vault has legacy Orbit plugin $id. $PRODUCT is never installed mixed alongside legacy Team or Personal plugins. Nothing was changed. Pass --takeover to perform a clean single-plugin takeover (preserving all data.json settings and vault records), or uninstall the legacy edition first."
+  fi
   if [[ "$edition" == "personal" && "$id" == "orbit-identity" ]]; then
     hint=" (orbit-identity is also the record service of Orbit Personal 0.0.1, whose own install.mjs updates such a vault)"
   fi
@@ -424,6 +445,57 @@ refuse_edition() {
 check_paths() {
   local id name dir conflict=""
   checked d "$config_dir"; checked d "$plugins_dir"; checked f "$enabled_file"
+  takeover_ids=()
+  if [[ "$edition" == "orbit" ]]; then
+    local -a legacy_scan=() enabled_legacy=()
+    local item seen legacy_out="" has_files is_enabled
+    for id in $REFUSES; do legacy_scan+=("$id"); done
+    if [[ -d "$plugins_dir" ]]; then
+      for dir in "$plugins_dir"/orbit-collab-*; do
+        [[ -e "$dir" || -L "$dir" ]] || continue
+        id="${dir##*/}"
+        seen=0
+        for item in "${legacy_scan[@]+"${legacy_scan[@]}"}"; do if [[ "$item" == "$id" ]]; then seen=1; break; fi; done
+        if [[ $seen -eq 0 ]]; then legacy_scan+=("$id"); fi
+      done
+    fi
+    if [[ -f "$enabled_file" ]]; then
+      legacy_out="$(json matches "$enabled_file" $REFUSES "orbit-collab-*")" || die_u "$enabled_file is not a list of plugin IDs; fix or remove it."
+      if [[ -n "$legacy_out" ]]; then
+        while IFS= read -r id; do
+          [[ -n "$id" ]] || continue
+          enabled_legacy+=("$id")
+          seen=0
+          for item in "${legacy_scan[@]+"${legacy_scan[@]}"}"; do if [[ "$item" == "$id" ]]; then seen=1; break; fi; done
+          if [[ $seen -eq 0 ]]; then legacy_scan+=("$id"); fi
+        done <<< "$legacy_out"
+      fi
+    fi
+    for id in "${legacy_scan[@]+"${legacy_scan[@]}"}"; do
+      dir="$plugins_dir/$id"
+      checked d "$dir"
+      has_files=0; is_enabled=0
+      for item in "${enabled_legacy[@]+"${enabled_legacy[@]}"}"; do if [[ "$item" == "$id" ]]; then is_enabled=1; break; fi; done
+      if [[ -d "$dir" ]]; then
+        [[ -x "$dir" ]] || die_u "cannot check $dir."
+        for name in "${build_files[@]}"; do
+          if [[ -e "$dir/$name" || -L "$dir/$name" ]]; then has_files=1; fi
+        done
+      fi
+      if [[ $has_files -eq 1 || $is_enabled -eq 1 ]]; then
+        if [[ $takeover -eq 0 ]]; then refuse_edition "$id"; fi
+        if [[ -d "$dir" ]]; then
+          for name in "${build_files[@]}" data.json; do checked f "$dir/$name"; done
+        fi
+        takeover_ids+=("$id")
+      fi
+    done
+    for id in "${plugin_ids[@]}"; do
+      checked d "$plugins_dir/$id"
+      for name in "${build_files[@]}" data.json; do checked f "$plugins_dir/$id/$name"; done
+    done
+    return 0
+  fi
   if [[ -f "$enabled_file" ]]; then
     conflict="$(json check "$enabled_file" $REFUSES)" || die_u "$enabled_file is not a list of plugin IDs; fix or remove it."
   fi
@@ -530,14 +602,21 @@ restore() {
 }
 
 apply_changes() {
-  local id name dir i next_list="$work/next-list" action="enable" next
+  local id name dir i next_list="$work/next-list" action="enable" next disabled_legacy=0
   wait_for_obsidian; check_paths
   mkdir -- "$backup"
   save_original "$enabled_file" "$backup/community-plugins.json"
   save_original "$backup/community-plugins.json" "$next_list"
-  if [[ $uninstall -eq 1 ]]; then action="disable"; fi
-  enabled="$(json "$action" "$next_list" "${plugin_ids[@]}")" || die_u "cannot prepare $enabled_file."
-  for id in "${plugin_ids[@]}"; do
+  if [[ $uninstall -eq 1 ]]; then
+    action="disable"
+    enabled="$(json "$action" "$next_list" "${plugin_ids[@]}")" || die_u "cannot prepare $enabled_file."
+  else
+    if [[ ${#takeover_ids[@]} -gt 0 ]]; then
+      disabled_legacy="$(json disable "$next_list" "${takeover_ids[@]}")" || die_u "cannot prepare $enabled_file."
+    fi
+    enabled="$(json enable "$next_list" "${plugin_ids[@]}")" || die_u "cannot prepare $enabled_file."
+  fi
+  for id in "${takeover_ids[@]+"${takeover_ids[@]}"}" "${plugin_ids[@]}"; do
     dir="$plugins_dir/$id"
     if [[ -d "$dir" ]]; then
       mkdir -- "$backup/$id"
@@ -546,6 +625,11 @@ apply_changes() {
   done
   installing=1
   if [[ $uninstall -eq 0 ]]; then create_dir "$config_dir"; create_dir "$plugins_dir"; fi
+  for id in "${takeover_ids[@]+"${takeover_ids[@]}"}"; do
+    dir="$plugins_dir/$id"
+    if [[ ! -d "$dir" ]]; then continue; fi
+    for name in "${build_files[@]}"; do change_file "$dir/$name" "$backup/$id/$name" ""; done
+  done
   for id in "${plugin_ids[@]}"; do
     dir="$plugins_dir/$id"
     if [[ $uninstall -eq 0 ]]; then create_dir "$dir"; elif [[ ! -d "$dir" ]]; then continue; fi
@@ -554,7 +638,7 @@ apply_changes() {
       change_file "$dir/$name" "$backup/$id/$name" "$next"
     done
   done
-  if [[ "$enabled" != 0 ]]; then change_file "$enabled_file" "$backup/community-plugins.json" "$next_list"; fi
+  if [[ "$enabled" != 0 || "$disabled_legacy" != 0 ]]; then change_file "$enabled_file" "$backup/community-plugins.json" "$next_list"; fi
   for ((i = 0; i < ${#targets[@]}; i++)); do
     matches "${targets[$i]}" "${replacements[$i]}" || die "verification failed for ${targets[$i]}."
   done
@@ -569,7 +653,7 @@ config_dir="$vault/.obsidian"
 plugins_dir="$config_dir/plugins"
 enabled_file="$config_dir/community-plugins.json"
 team_reason="$(team_vault_reason || true)"
-if [[ -n "$team_reason" && "$edition" != "team" ]]; then
+if [[ -n "$team_reason" && "$edition" == "personal" ]]; then
   die_u "this is a team vault ($team_reason): $PRODUCT is for one person's vault and is never mixed with Orbit in Obsidian Team."
 fi
 check_paths
@@ -591,7 +675,15 @@ if [[ $uninstall -eq 1 ]]; then
   for id in "${plugin_ids[@]}"; do for name in "${build_files[@]}"; do
     if [[ -f "$plugins_dir/$id/$name" ]]; then say "  remove $id/$name"; removed=$((removed + 1)); fi
   done; done
-  if [[ $dry_run -eq 1 ]]; then say "Dry run: nothing was changed."; exit 0; fi
+  if [[ $dry_run -eq 1 ]]; then
+    to_disable=""
+    if [[ -f "$enabled_file" ]]; then to_disable="$(json matches "$enabled_file" "${plugin_ids[@]}" | tr '\n' ' ' | sed 's/ *$//')"; fi
+    if [[ -n "$to_disable" ]]; then say "  community-plugins.json: disable $to_disable"
+    else say "  community-plugins.json: no change"
+    fi
+    say "Dry run: nothing was changed."
+    exit 0
+  fi
   apply_changes
   for id in "${plugin_ids[@]}"; do rmdir -- "$plugins_dir/$id" 2>/dev/null || true; done
   say "Removed $removed files and disabled the plugins. Their settings (data.json) were kept."
@@ -647,8 +739,8 @@ fi
 
 stage="$work/stage"; mkdir -p "$stage"; plan=()
 for id in "${plugin_ids[@]}"; do
-  line="$(awk -v id="$id" '{n = $2; sub(/^\*/, "", n)} index(n, id "-") == 1 && n ~ /^[0-9A-Za-z.+_-]+\.zip$/ && substr(n, length(id) + 2) ~ /^[0-9]/ {print $1 "\t" n}' "$source_dir/$CHECKSUMS")"
-  [[ -n "$line" ]] || die_u "$CHECKSUMS names no archive of $id." 5
+  line="$(awk -v id="$id" -v ed="$edition" '{n = $2; sub(/^\*/, "", n)} (ed == "orbit" && n == id ".zip") || (index(n, id "-") == 1 && n ~ /^[0-9A-Za-z.+_-]+\.zip$/ && substr(n, length(id) + 2) ~ /^[0-9]/) {print $1 "\t" n}' "$source_dir/$CHECKSUMS")"
+  [[ -n "$line" ]] || die_u "$CHECKSUMS names no archive of $id.$personal_hint" 5
   [[ "$(printf '%s\n' "$line" | wc -l | tr -d ' ')" == "1" ]] || die_u "$CHECKSUMS names more than one archive of $id." 5
   expected="${line%%$'\t'*}"; archive="${line#*$'\t'}"
   [[ "$expected" =~ ^[0-9a-f]{64}$ ]] || die_u "$CHECKSUMS has no valid SHA-256 for $archive." 5
@@ -663,7 +755,18 @@ for id in "${plugin_ids[@]}"; do
   for name in "${build_files[@]}"; do [[ -f "$stage/$id/$name" && ! -L "$stage/$id/$name" ]] || die_u "$archive lacks $name." 5; done
   manifest="$(json manifest "$stage/$id/manifest.json")" || die_u "$archive carries an unreadable manifest." 5
   [[ "${manifest%%$'\t'*}" == "$id" ]] || die_u "$archive carries the manifest of ${manifest%%$'\t'*}, not $id." 5
-  plan+=("$id"$'\t'"${manifest#*$'\t'}")
+  pv="${manifest#*$'\t'}"
+  if [[ "$edition" == "orbit" ]]; then
+    [[ "$pv" =~ ^[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z.-]+)?$ ]] || die_u "$archive carries an invalid manifest version ($pv)." 5
+    expected_ver=""
+    if [[ "$tag" == "${TAG_PREFIX}"* ]]; then expected_ver="${tag#"$TAG_PREFIX"}"
+    elif [[ "$archive" == "${id}-"*.zip ]]; then expected_ver="${archive#"${id}-"}"; expected_ver="${expected_ver%.zip}"
+    fi
+    if [[ -n "$expected_ver" && "$pv" != "$expected_ver" ]]; then
+      die_u "$archive carries manifest version $pv, expected $expected_ver." 5
+    fi
+  fi
+  plan+=("$id"$'\t'"$pv")
 done
 
 say "$PRODUCT ($tag) into $vault:"
@@ -678,11 +781,39 @@ for entry in "${plan[@]}"; do
   else say "  install $id $pv"
   fi
 done
+if [[ $dry_run -eq 1 ]]; then
+  for id in "${plugin_ids[@]}"; do for name in "${build_files[@]}"; do say "  file    $id/$name"; done; done
+  for id in "${takeover_ids[@]+"${takeover_ids[@]}"}"; do for name in "${build_files[@]}"; do
+    if [[ -f "$plugins_dir/$id/$name" ]]; then say "  remove  $id/$name (takeover; data.json kept)"; fi
+  done; done
+  already=""
+  if [[ -f "$enabled_file" ]]; then already=" $(json matches "$enabled_file" "${plugin_ids[@]}" | tr '\n' ' ') "; fi
+  to_enable=""
+  for id in "${plugin_ids[@]}"; do
+    if [[ "$already" != *" $id "* ]]; then to_enable="${to_enable}${to_enable:+ }$id"; fi
+  done
+  to_disable=""
+  if [[ ${#takeover_ids[@]} -gt 0 && -f "$enabled_file" ]]; then
+    to_disable="$(json matches "$enabled_file" "${takeover_ids[@]}" | tr '\n' ' ' | sed 's/ *$//')"
+  fi
+  if [[ -n "$to_enable" || -n "$to_disable" ]]; then
+    list_msg=""
+    if [[ -n "$to_disable" ]]; then list_msg="disable $to_disable"; fi
+    if [[ -n "$to_enable" ]]; then list_msg="${list_msg}${list_msg:+; }enable $to_enable"; fi
+    say "  community-plugins.json: $list_msg"
+  else
+    say "  community-plugins.json: no change"
+  fi
+fi
 say "Every archive matches $CHECKSUMS. The checksums come from the same release as the archives: they show that the downloads are complete and undamaged, not who published them."
 [[ -z "$older" || $downgrade -eq 1 ]] || die_u "the release is older than what the vault has ($older). Pass --downgrade to install it anyway."
 if [[ $dry_run -eq 1 ]]; then say "Dry run: every archive was verified; nothing was changed."; exit 0; fi
 
 apply_changes
+for id in "${takeover_ids[@]+"${takeover_ids[@]}"}"; do rmdir -- "$plugins_dir/$id" 2>/dev/null || true; done
 
+if [[ ${#takeover_ids[@]} -gt 0 ]]; then
+  say "Took over from ${#takeover_ids[@]} legacy plugins (program files removed; data.json settings and vault records kept)."
+fi
 say "Installed ${#plan[@]} plugins of $PRODUCT; $enabled newly enabled. Settings already in the vault were kept."
 say "Next: open the vault in Obsidian and, if it asks, trust the vault's plugins. The $PRODUCT guide then opens and takes you through the first steps."

@@ -1,8 +1,9 @@
 import assert from "node:assert/strict";
-import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { cpSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import test from "node:test";
+import { packageRelease } from "../Obsidian/installer/package-release.mjs";
 import { releaseLine, verifyFiles, verifySource } from "./release-draft.mjs";
 
 test("development tags name commits integrated on next, stable tags require a main merge", () => {
@@ -39,6 +40,47 @@ test("only the matching unified plugin and installation files can leave the buil
   assert.throws(() => verifyFiles(version, dir), /Wrong plugin/);
   write("extra.txt", "private");
   assert.throws(() => verifyFiles(version, dir), /Unexpected/);
+});
+
+test("packaged unified releases must match SHA256SUMS, release.json and manifest metadata", t => {
+  const root = mkdtempSync(join(tmpdir(), "orbit-draft-pkg-"));
+  t.after(() => rmSync(root, { recursive: true, force: true }));
+  const version = "0.1.0-dev.24";
+  const built = join(root, "build");
+  const write = (dir, name, value) => writeFileSync(join(dir, name), value);
+  mkdtempSync(join(root, "pad-"));
+  const out = join(root, "release");
+  const buildDir = mkdtempSync(join(root, "src-"));
+  write(buildDir, "manifest.json", JSON.stringify({ id: "orbit", name: "Orbit in Obsidian", version, minAppVersion: "1.15.0" }));
+  write(buildDir, "main.js", "// orbit bundle\n");
+  write(buildDir, "styles.css", ".orbit {}\n");
+  packageRelease({ out, label: version, from: buildDir, edition: "orbit" });
+  verifyFiles(version, out);
+  assert.throws(() => verifyFiles("0.1.1", out), /Unexpected|Missing|Wrong/);
+
+  const copy = name => {
+    const dir = join(root, name);
+    cpSync(out, dir, { recursive: true });
+    return dir;
+  };
+  const badSum = copy("bad-sum");
+  write(badSum, "main.js", "// tampered\n");
+  assert.throws(() => verifyFiles(version, badSum), /SHA256SUMS mismatch/);
+
+  const badDesc = copy("bad-desc");
+  const desc = JSON.parse(readFileSync(join(badDesc, "release.json"), "utf8"));
+  desc.version = "0.1.1";
+  write(badDesc, "release.json", JSON.stringify(desc, null, 2) + "\n");
+  assert.throws(() => verifyFiles(version, badDesc), /SHA256SUMS mismatch/);
+
+  const extra = copy("extra");
+  write(extra, "extra.txt", "unexpected");
+  assert.throws(() => verifyFiles(version, extra), /Unexpected/);
+
+  const missing = copy("missing");
+  rmSync(join(missing, "release.json"));
+  assert.throws(() => verifyFiles(version, missing), /Missing release\.json/);
+  void built;
 });
 
 test("only a manual attested draft may use write permissions; the privileged job executes no checkout", () => {

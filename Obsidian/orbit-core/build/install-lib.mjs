@@ -60,15 +60,32 @@ async function pluginPlan({ sourceDir, id }, files, pluginsPath, replace) {
   return { result, changes, exists };
 }
 
-async function enabledChange(config, results) {
+async function removePlan(id, files, pluginsPath) {
+  const target = path.join(pluginsPath, id);
+  const exists = await statOrNull(target);
+  if (!exists) return [];
+  await assertRealDir(target, "Refusing a symlinked or non-directory plugin folder.", pluginsPath, "Target plugin directory escaped vault root.");
+  const changes = [];
+  for (const name of files) {
+    const dest = path.join(target, name);
+    const before = await contents(dest);
+    if (before !== null) changes.push({ dest, source: null, next: null, before, key: path.join(id, name) });
+  }
+  await contents(path.join(target, "data.json"));
+  return changes;
+}
+
+async function enabledChange(config, results, { enable, remove }) {
   const dest = path.join(config, ENABLED_LIST);
   const before = await contents(dest);
   let list;
   try { list = before ? JSON.parse(before) : []; }
   catch { list = null; }
   if (!Array.isArray(list) || list.some(item => typeof item !== "string")) throw new Error(`${ENABLED_LIST} must be a JSON array of plugin IDs. Nothing was installed.`);
-  for (const { id } of results) if (!list.includes(id)) list.push(id);
-  return { dest, key: ENABLED_LIST, before, next: Buffer.from(`${JSON.stringify(list, null, 2)}\n`) };
+  const next = list.filter(item => !remove.includes(item));
+  if (enable) for (const { id } of results) if (!next.includes(id)) next.push(id);
+  if (!enable && next.length === list.length) return null;
+  return { dest, key: ENABLED_LIST, before, next: Buffer.from(`${JSON.stringify(next, null, 2)}\n`) };
 }
 
 async function prepare(work, change) {
@@ -76,9 +93,11 @@ async function prepare(work, change) {
   change.backup = path.join(work, key);
   change.stage = path.join(work, ".stage", key);
   await mkdir(path.dirname(change.stage), { recursive: true });
-  if (source) await copyFile(source, change.stage);
-  else await writeFile(change.stage, next, { flag: "wx" });
-  await verify(change.stage, next);
+  if (next !== null) {
+    if (source) await copyFile(source, change.stage);
+    else await writeFile(change.stage, next, { flag: "wx" });
+    await verify(change.stage, next);
+  }
   if (before) {
     await mkdir(path.dirname(change.backup), { recursive: true });
     await copyFile(dest, change.backup);
@@ -102,7 +121,7 @@ async function restore({ dest, before, backup, stage }, move) {
   await verify(dest, before);
 }
 
-export async function installPlugins({ sources, vaultPath, configDirName = ".obsidian", replace = true, files = DIST_FILES, enable = false, rename: move = rename, signal }) {
+export async function installPlugins({ sources, vaultPath, configDirName = ".obsidian", replace = true, files = DIST_FILES, enable = false, remove = [], rename: move = rename, signal }) {
   if (!vaultPath || typeof vaultPath !== "string") throw new Error("Vault path is required.");
   if (typeof configDirName !== "string" || !configDirName || configDirName === "." || configDirName === ".." || /[\\/\0\r\n]/.test(configDirName)) {
     throw new Error("The config directory must be a single directory name.");
@@ -128,7 +147,15 @@ export async function installPlugins({ sources, vaultPath, configDirName = ".obs
     results.push(plan.result);
     changes.push(...plan.changes);
   }
-  if (enable) changes.push(await enabledChange(config, results));
+  const removeIds = [...new Set(remove)];
+  for (const id of removeIds) {
+    if (results.some(item => item.id === id)) throw new Error(`Cannot both install and remove ${id}.`);
+    changes.push(...(await removePlan(id, files, pluginsPath)));
+  }
+  if (enable || removeIds.length) {
+    const listChange = await enabledChange(config, results, { enable, remove: removeIds });
+    if (listChange) changes.push(listChange);
+  }
 
   const work = await mkdtemp(path.join(config, ".orbit-install-backup-"));
   const created = [], touched = [];
@@ -145,10 +172,12 @@ export async function installPlugins({ sources, vaultPath, configDirName = ".obs
       await checkParent(change.dest);
       await verify(change.dest, change.before);
       touched.push(change);
-      await move(change.stage, change.dest);
+      if (change.next === null) await rm(change.dest);
+      else await move(change.stage, change.dest);
     }
     for (const change of changes) await verify(change.dest, change.next);
     signal?.throwIfAborted();
+    for (const id of removeIds) await rmdir(path.join(pluginsPath, id)).catch(() => {});
   } catch (error) {
     const failures = [];
     for (const change of touched.reverse()) {

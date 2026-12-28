@@ -1,4 +1,5 @@
 import { execFileSync } from "node:child_process";
+import { createHash } from "node:crypto";
 import { lstatSync, readdirSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 
@@ -20,19 +21,70 @@ export function verifySource(tag, read = git) {
   }
 }
 
+const sha256Hex = data => createHash("sha256").update(data).digest("hex");
+
+function verifyFileMap(expected, actual, label) {
+  if (!expected || typeof expected !== "object" || Array.isArray(expected)) throw new Error(`Invalid ${label} in release.json`);
+  const keys = Object.keys(expected).sort();
+  const actualKeys = Object.keys(actual).sort();
+  if (JSON.stringify(keys) !== JSON.stringify(actualKeys)) throw new Error(`Mismatched ${label} entries in release.json`);
+  for (const key of keys) {
+    const item = expected[key];
+    if (!item || item.size !== actual[key].size || item.sha256 !== actual[key].sha256) {
+      throw new Error(`Mismatched ${label} digest for ${key} in release.json`);
+    }
+  }
+}
+
 export function verifyFiles(tag, folder) {
   releaseLine(tag);
-  const required = new Set(["main.js", "manifest.json"]);
   if (!lstatSync(folder).isDirectory()) throw new Error("Expected a new bundle directory");
-  for (const file of readdirSync(folder)) {
+  const entries = readdirSync(folder).sort();
+  const packaged = entries.includes("SHA256SUMS");
+  const archive = `orbit-${tag}.zip`;
+  const required = packaged
+    ? new Set([
+        "main.js", "manifest.json", archive, "release.json", "SHA256SUMS",
+        "install.sh", "install.ps1", "Install-Orbit.command", "Install-Orbit.cmd",
+        "orbit-installer-macos-linux.zip", "orbit-installer-windows.zip",
+      ])
+    : new Set(["main.js", "manifest.json"]);
+  for (const file of entries) {
     const stat = lstatSync(join(folder, file));
     if ((!required.delete(file) && file !== "styles.css") || !stat.isFile() || !stat.size) {
       throw new Error(`Unexpected, empty or linked asset: ${file}`);
     }
   }
   if (required.size) throw new Error(`Missing ${[...required].join(", ")}`);
-  const manifest = JSON.parse(readFileSync(join(folder, "manifest.json")));
+  const manifest = JSON.parse(readFileSync(join(folder, "manifest.json"), "utf8"));
   if (manifest.id !== "orbit" || manifest.version !== tag) throw new Error("Wrong plugin or version in manifest");
+  if (!packaged) return;
+  const digests = Object.fromEntries(
+    entries.filter(file => file !== "SHA256SUMS").map(file => {
+      const data = readFileSync(join(folder, file));
+      return [file, { size: data.length, sha256: sha256Hex(data) }];
+    }),
+  );
+  const sumLines = readFileSync(join(folder, "SHA256SUMS"), "utf8").trimEnd().split("\n");
+  const listed = new Map();
+  for (const line of sumLines) {
+    const match = /^([0-9a-f]{64})  ([^\s/]+)$/.exec(line);
+    if (!match || listed.has(match[2])) throw new Error(`Invalid SHA256SUMS line: ${line}`);
+    listed.set(match[2], match[1]);
+  }
+  if (listed.size !== Object.keys(digests).length) throw new Error("SHA256SUMS file count mismatch");
+  for (const [file, info] of Object.entries(digests)) {
+    if (listed.get(file) !== info.sha256) throw new Error(`SHA256SUMS mismatch for ${file}`);
+  }
+  const descriptor = JSON.parse(readFileSync(join(folder, "release.json"), "utf8"));
+  if (
+    descriptor.schema !== 1 || descriptor.id !== "orbit" || descriptor.version !== tag
+    || descriptor.tag !== `orbit-v${tag}` || descriptor.prerelease !== tag.includes("-")
+    || descriptor.archive !== archive
+  ) throw new Error("Invalid release.json metadata");
+  const pluginNames = ["main.js", "manifest.json", ...(entries.includes("styles.css") ? ["styles.css"] : [])];
+  verifyFileMap(descriptor.pluginFiles, Object.fromEntries(pluginNames.map(n => [n, digests[n]])), "pluginFiles");
+  verifyFileMap(descriptor.assets, Object.fromEntries(Object.entries(digests).filter(([n]) => n !== "release.json")), "assets");
 }
 
 if (import.meta.main) {

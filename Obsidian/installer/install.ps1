@@ -5,6 +5,7 @@ param(
   [switch]$Pre,
   [string]$Edition = 'team',
   [switch]$WithNetwork,
+  [switch]$Takeover,
   [string]$Offline = '',
   [switch]$DryRun,
   [switch]$Uninstall,
@@ -34,6 +35,14 @@ $Editions = [ordered]@{
     DefaultPlugins = @('orbit-personal', 'orbit-board', 'orbit-notify', 'orbit-split-explorer', 'orbit-diagrams', 'orbit-pdf')
     Refuses = @('orbit-identity', 'orbit-sync', 'orbit-decisions', 'orbit-comments')
     Other = 'team'
+  }
+  orbit = [ordered]@{
+    Repo = 'Orbit-Labs-AI/Orbit-in-Obsidian'
+    Product = 'Orbit in Obsidian'
+    TagPrefix = 'orbit-v'
+    Plugins = @('orbit')
+    Refuses = @('orbit-identity', 'orbit-board', 'orbit-decisions', 'orbit-comments', 'orbit-notify', 'orbit-sync', 'orbit-projects', 'orbit-tweet-card', 'orbit-split-explorer', 'orbit-diagrams', 'orbit-personal', 'orbit-pdf')
+    Other = ''
   }
 }
 $PinnedRelease = ''
@@ -218,12 +227,45 @@ function Team-Reason([string]$v) {
 function Assert-Vault {
   Assert-Path $configDir $true; Assert-Path $pluginsDir $true; Assert-Path $enabledFile $false
   $enabled = Read-Plugins $enabledFile
+  $script:TakeoverIds = @()
+  if ($Edition -eq 'orbit') {
+    $scan = @($Refuses)
+    if (Has $pluginsDir Container) {
+      foreach ($entry in (Get-ChildItem -LiteralPath $pluginsDir -Force)) {
+        if ($entry.Name.StartsWith('orbit-collab-') -and $scan -cnotcontains $entry.Name) { $scan += $entry.Name }
+      }
+    }
+    foreach ($id in $enabled) {
+      if ($id.StartsWith('orbit-collab-') -and $scan -cnotcontains $id) { $scan += $id }
+    }
+    foreach ($id in $scan) {
+      $dir = P $pluginsDir $id
+      Assert-Path $dir $true
+      $present = $enabled -ccontains $id
+      foreach ($name in $BuildFiles) { if (Has (P $dir $name)) { $present = $true; break } }
+      if ($present) {
+        if (-not $Takeover) {
+          Stop-Install "This vault has legacy Orbit plugin $id. $Product is never installed mixed alongside legacy Team or Personal plugins. Nothing was changed. Pass -Takeover to perform a clean single-plugin takeover (preserving all data.json settings and vault records), or uninstall the legacy edition first."
+        }
+        if (Has $dir Container) {
+          foreach ($n in ($BuildFiles + 'data.json')) { Assert-Path (P $dir $n) $false }
+        }
+        $script:TakeoverIds += $id
+      }
+    }
+    foreach ($id in $Plugins) {
+      $dir = P $pluginsDir $id
+      Assert-Path $dir $true
+      foreach ($n in ($BuildFiles + 'data.json')) { Assert-Path (P $dir $n) $false }
+    }
+    return
+  }
   $installed = $false
   foreach ($id in $Plugins) {
     $dir = P $pluginsDir $id
     Assert-Path $dir $true
     foreach ($n in ($BuildFiles + 'data.json')) { Assert-Path (P $dir $n) $false }
-    if ($Editions[$OtherEdition].Refuses -ccontains $id -and (Has (P $dir 'main.js') Leaf)) { $installed = $true }
+    if ($OtherEdition -and $Editions[$OtherEdition].Refuses -ccontains $id -and (Has (P $dir 'main.js') Leaf)) { $installed = $true }
   }
   foreach ($id in $Refuses) {
     $dir = P $pluginsDir $id
@@ -324,15 +366,21 @@ function Invoke-Changes {
   $savedList = P $backup 'community-plugins.json'
   Save-Original $enabledFile $savedList
   $items = Read-Plugins $savedList
+  $listChanged = $false
   if ($Uninstall) {
     $next = @($items | Where-Object { $Plugins -cnotcontains $_ })
+    $count = $items.Count - $next.Count
+    $listChanged = ($count -gt 0)
   } else {
-    $next = @($items) + @($Plugins | Where-Object { $items -cnotcontains $_ })
+    $base = @($items | Where-Object { $script:TakeoverIds -cnotcontains $_ })
+    $added = @($Plugins | Where-Object { $base -cnotcontains $_ })
+    $next = @($base) + @($added)
+    $count = $added.Count
+    $listChanged = ($count -gt 0 -or $base.Count -ne $items.Count -or -not (Has $enabledFile Leaf))
   }
-  $count = [Math]::Abs($next.Count - $items.Count)
   $nextList = P $work 'next-list'
-  if ($count) { Write-Plugins $nextList $next }
-  foreach ($id in $Plugins) {
+  if ($listChanged) { Write-Plugins $nextList $next }
+  foreach ($id in (@($script:TakeoverIds) + @($Plugins))) {
     $dir = P $pluginsDir $id
     if (Has $dir) {
       $sv = P $backup $id; Mkdir $sv
@@ -341,6 +389,11 @@ function Invoke-Changes {
   }
   $script:Installing = $true
   if (-not $Uninstall) { Ensure-Folder $configDir; Ensure-Folder $pluginsDir }
+  foreach ($id in $script:TakeoverIds) {
+    $dir = P $pluginsDir $id
+    if (-not (Has $dir Container)) { continue }
+    foreach ($n in $BuildFiles) { Change-File (P $dir $n) (P $backup $id $n) '' }
+  }
   foreach ($id in $Plugins) {
     $dir = P $pluginsDir $id
     if (-not $Uninstall) { Ensure-Folder $dir }
@@ -349,7 +402,7 @@ function Invoke-Changes {
       Change-File (P $dir $n) (P $backup $id $n) $source
     }
   }
-  if ($count) { Change-File $enabledFile $savedList $nextList }
+  if ($listChanged) { Change-File $enabledFile $savedList $nextList }
   foreach ($change in $script:Touched) { Assert-SameFile $change.Dest $change.Next }
   $script:Installing = $false
   return $count
@@ -425,21 +478,24 @@ $created = @()
 $script:Touched = @()
 $exitCode = 0
 $Plugins = @()
+$script:TakeoverIds = @()
 $pluginsDir = ''
 $configDir = ''
 $enabledFile = ''
 
 try {
   if (-not $Editions.Contains($Edition)) { Stop-Install ("Unknown edition $Edition (known: " + (($Editions.Keys) -join ', ') + ').') }
+  if ($Takeover -and $Edition -ne 'orbit') { Stop-Install '-Takeover is only supported for -Edition orbit.' }
+  if ($Takeover -and $Uninstall) { Stop-Install '-Takeover cannot be combined with -Uninstall.' }
   $info = $Editions[$Edition]
   $Repo = $info.Repo
   $Product = $info.Product
   $TagPrefix = $info.TagPrefix
-  $personalHint = if ($Edition -eq 'personal') { ' For a trusted single-archive Personal release, unpack it separately and follow its README for install.mjs instead.' } else { '' }
+  $personalHint = if ($Edition -eq 'personal') { ' For a trusted single-archive Personal release, unpack it separately and follow its README for install.mjs instead.' } elseif ($Edition -eq 'orbit') { ' For a legacy single-archive release without per-plugin SHA256SUMS, unpack it manually or use a verified release with SHA256SUMS.' } else { '' }
   $Plugins = if (-not $WithNetwork -and $info.Contains('DefaultPlugins')) { $info.DefaultPlugins } else { $info.Plugins }
   $Refuses = @($info.Refuses)
   $OtherEdition = $info.Other
-  $OtherProduct = $Editions[$OtherEdition].Product
+  $OtherProduct = if ($OtherEdition) { $Editions[$OtherEdition].Product } else { '' }
   if (-not $Pre -and -not $PSBoundParameters.ContainsKey('Version') -and $PinnedRelease.StartsWith($TagPrefix)) { $Version = $PinnedRelease.Substring($TagPrefix.Length) }
   if ($Version -ne 'latest' -and $Version -notmatch '^\d+\.\d+\.\d+(-[0-9A-Za-z.-]+)?$') { Stop-Install 'The version must look like 0.1.0 or 0.1.0-dev.18, or be latest.' }
   if (-not $ApiBase.StartsWith('https://') -or -not $WebBase.StartsWith('https://')) { Stop-Install 'Only HTTPS addresses are allowed.' }
@@ -452,7 +508,7 @@ try {
   $pluginsDir = P $configDir 'plugins'
   $enabledFile = P $configDir 'community-plugins.json'
   $teamReason = Team-Reason $vaultPath
-  if ($teamReason -and $Edition -ne 'team') { Stop-Install "This is a team vault ($teamReason): $Product is for one person's vault and is never mixed with Orbit in Obsidian Team. Nothing was changed." }
+  if ($teamReason -and $Edition -eq 'personal') { Stop-Install "This is a team vault ($teamReason): $Product is for one person's vault and is never mixed with Orbit in Obsidian Team. Nothing was changed." }
   Assert-Vault
   if ($teamReason) {
     if ($Uninstall) {
@@ -475,7 +531,12 @@ try {
     Say "${Product}: removing the program files of its plugins from $vaultPath"
     $removed = 0
     foreach ($id in $Plugins) { foreach ($n in $BuildFiles) { if (Has (P $pluginsDir $id $n) Leaf) { Say "  remove $id/$n"; $removed++ } } }
-    if ($DryRun) { Say 'Dry run: nothing was changed.' }
+    if ($DryRun) {
+      $cur = Read-Plugins $enabledFile
+      $toDisable = @($Plugins | Where-Object { $cur -ccontains $_ })
+      if ($toDisable.Count -gt 0) { Say ('  community-plugins.json: disable ' + ($toDisable -join ' ')) } else { Say '  community-plugins.json: no change' }
+      Say 'Dry run: nothing was changed.'
+    }
     else {
       $null = Invoke-Changes
       foreach ($id in $Plugins) { Rm-Empty (P $pluginsDir $id) }
@@ -532,8 +593,8 @@ try {
     }
     $stage = P $work 'stage'; Mkdir $stage; $plan = @()
     foreach ($id in $Plugins) {
-      $names = @($sums.Keys | Where-Object { $_.StartsWith("$id-") -and $_.Substring($id.Length + 1) -match '^\d' })
-      if ($names.Count -eq 0) { Stop-U "$Checksums names no archive of $id." 5 }
+      $names = @($sums.Keys | Where-Object { ($Edition -eq 'orbit' -and $_ -ceq "$id.zip") -or ($_.StartsWith("$id-") -and $_.Substring($id.Length + 1) -match '^\d') })
+      if ($names.Count -eq 0) { Stop-U "$Checksums names no archive of $id.$personalHint" 5 }
       if ($names.Count -gt 1) { Stop-U "$Checksums names more than one archive of $id." 5 }
       $arc = $names[0]; $file = P $sourceDir $arc
       if (-not $Offline) {
@@ -547,7 +608,15 @@ try {
       foreach ($n in $BuildFiles) { if (-not (Has (P $stage $id $n) Leaf)) { Stop-U "$arc lacks $n." 5 } }
       $man = Read-Json (P $stage $id 'manifest.json')
       if ([string]$man.id -ne $id) { Stop-U "$arc carries the manifest of $($man.id), not $id." 5 }
-      $plan += [pscustomobject]@{ Id = $id; Version = [string]$man.version }
+      $pv = [string]$man.version
+      if ($Edition -eq 'orbit') {
+        if ($pv -notmatch '^\d+\.\d+\.\d+(-[0-9A-Za-z.-]+)?$') { Stop-U "$arc carries an invalid manifest version ($pv)." 5 }
+        $expectedVer = ''
+        if ($tag.StartsWith($TagPrefix)) { $expectedVer = $tag.Substring($TagPrefix.Length) }
+        elseif ($arc.StartsWith("$id-") -and $arc.EndsWith('.zip')) { $expectedVer = $arc.Substring($id.Length + 1, $arc.Length - $id.Length - 5) }
+        if ($expectedVer -and $pv -ne $expectedVer) { Stop-U "$arc carries manifest version $pv, expected $expectedVer." 5 }
+      }
+      $plan += [pscustomobject]@{ Id = $id; Version = $pv }
     }
     Say "$Product ($tag) into ${vaultPath}:"
     $older = @()
@@ -560,11 +629,28 @@ try {
         else { Say "  update  $($it.Id) $old -> $($it.Version)" }
       } else { Say "  install $($it.Id) $($it.Version)" }
     }
+    if ($DryRun) {
+      foreach ($id in $Plugins) { foreach ($n in $BuildFiles) { Say "  file    $id/$n" } }
+      foreach ($id in $script:TakeoverIds) { foreach ($n in $BuildFiles) { if (Has (P $pluginsDir $id $n) Leaf) { Say "  remove  $id/$n (takeover; data.json kept)" } } }
+      $cur = Read-Plugins $enabledFile
+      $toEnable = @($Plugins | Where-Object { $cur -cnotcontains $_ })
+      $toDisable = @($script:TakeoverIds | Where-Object { $cur -ccontains $_ })
+      if ($toEnable.Count -gt 0 -or $toDisable.Count -gt 0) {
+        $parts = @()
+        if ($toDisable.Count -gt 0) { $parts += ('disable ' + ($toDisable -join ' ')) }
+        if ($toEnable.Count -gt 0) { $parts += ('enable ' + ($toEnable -join ' ')) }
+        Say ('  community-plugins.json: ' + ($parts -join '; '))
+      } else { Say '  community-plugins.json: no change' }
+    }
     Say "Every archive matches $Checksums. The checksums come from the same release as the archives: they show that the downloads are complete and undamaged, not who published them."
     if ($older.Count -gt 0 -and -not $Downgrade) { Stop-U ("The release is older than what the vault has (" + ($older -join ', ') + '). Pass -Downgrade to install it anyway.') }
     if ($DryRun) { Say 'Dry run: every archive was verified; nothing was changed.' }
     else {
       $addedCount = Invoke-Changes
+      foreach ($id in $script:TakeoverIds) { Rm-Empty (P $pluginsDir $id) }
+      if ($script:TakeoverIds.Count -gt 0) {
+        Say "Took over from $($script:TakeoverIds.Count) legacy plugins (program files removed; data.json settings and vault records kept)."
+      }
       Say "Installed $($plan.Count) plugins of $Product; $addedCount newly enabled. Settings already in the vault were kept."
       Say "Next: open the vault in Obsidian and, if it asks, trust the vault's plugins. The $Product guide then opens and takes you through the first steps."
     }
