@@ -2,6 +2,7 @@ import { execFileSync } from "node:child_process";
 import fs from "node:fs";
 import path from "node:path";
 import vm from "node:vm";
+import { speaksOf } from "../src/modules/config/speaks.ts";
 
 export interface RegisterSetting {
   readonly id: string;
@@ -614,13 +615,20 @@ export function checkSettings(options: CheckOptions = {}): CheckResult {
   for (const [at, { group, used }] of groups) if (!used && !group.parts) fail(`pages.jsonl: nothing stands in ${at}`);
   const settingsById = new Map(register.map(x => [x.data.id, x.data]));
   for (const page of pages) {
-    if ((page.groups ?? []).some((g: any) => g.level === "advanced") !== Boolean(page.advanced)) {
+    if ((page.groups ?? []).some((g: any) => g.level === "advanced") !== Boolean(page.advanced?.length)) {
       fail(`pages.jsonl: ${page.id} doesn't say what waits in Advanced`);
     }
-    for (const entry of [page.name, page.what, page.advanced, ...(page.groups ?? []).map((g: any) => g.name)].filter(Boolean)) {
+    for (const entry of [page.name, ...page.what, ...page.advanced ?? [], ...(page.groups ?? []).map((g: any) => g.name)].filter(Boolean)) {
       checkForbidden(entry.zh, `pages.jsonl ${page.id}`);
       checkForbidden(entry.en, `pages.jsonl ${page.id}`);
     }
+    const idsOf = (groups: readonly any[]) => [...register.filter(x => x.data.page === page.id && groups.some(g => g.id === x.data.group)).map(x => x.data.id), ...groups.flatMap(g => (g.parts ?? []).map((one: any) => one.part))];
+    const main = (page.groups ?? []).filter((g: any) => g.level === "main"), rest = (page.groups ?? []).filter((g: any) => g.level === "advanced");
+    for (const [where, topics, ids] of [["its line", page.what, [...page.parts ?? [], ...idsOf(main.length ? main : rest)]], ["Advanced", page.advanced ?? [], idsOf(rest)]] as const) {
+      for (const id of ids) if (!topics.some((topic: any) => speaksOf(topic, id))) fail(`pages.jsonl: ${where} of ${page.id} doesn't speak of ${id}`);
+    }
+    const everything = [...page.parts ?? [], ...idsOf(page.groups ?? [])];
+    for (const topic of [...page.what, ...page.advanced ?? []]) if (!everything.some(id => speaksOf(topic, id))) fail(`pages.jsonl: ${page.id} speaks of ${topic.en}, which isn't on it`);
     const partsHere = [...(page.parts ?? []), ...(page.groups ?? []).flatMap((g: any) => (g.parts ?? []).map((one: any) => one.part))];
     if (page.tells && settingsById.get(page.tells)?.page !== page.id && !partsHere.includes(page.tells)) {
       fail(`pages.jsonl: ${page.id} tells ${page.tells}, which isn't on it`);
