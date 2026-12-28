@@ -2,8 +2,6 @@ import { strictEqual } from "node:assert/strict";
 import { documentModule, fileRegister, type FileRegister, type FileState } from "../../../src/contracts/document.ts";
 import {
   contract,
-  files,
-  filesChanged,
   implement,
   offer,
   Orbit,
@@ -15,6 +13,7 @@ import {
   type Origin,
   type Setup,
 } from "../../../src/kernel/index.ts";
+import { files, filesChanged } from "../../../src/platform/services/contract.ts";
 import { Device, World } from "../../kit/world/world.ts";
 
 const normalize = (path: string): string => path.replaceAll("\\", "/").replace(/^\/+|\/+$/g, "");
