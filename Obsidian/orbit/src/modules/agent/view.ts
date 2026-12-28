@@ -34,7 +34,7 @@ function requestsView({ fields }: Around, answering: Answering, { screen, stay, 
   const undos = state<ReadonlyMap<RequestKey, TakeBack | "undone">>(new Map()), looks = state<ReadonlyMap<RequestKey, Looked>>(new Map());
   const trouble = state<{ readonly request: RequestKey; readonly says: Words } | null>(null);
 
-  const { el } = screen, keepFocus = (): void => {
+  const { el }: { readonly el: HTMLElement } = screen, keepFocus = (): void => {
     const { activeElement, body } = el.ownerDocument;
     if (activeElement && activeElement !== body) return;
     const next = el.querySelector<HTMLElement>("[aria-expanded]") ?? el;
