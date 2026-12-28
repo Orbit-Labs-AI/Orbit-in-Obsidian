@@ -11,6 +11,7 @@ import { toast } from "../parts/toast/toast.ts";
 import type { Win } from "../life.ts";
 import type { Language, Words } from "../words.ts";
 import { openNote } from "./note.ts";
+import { Sections } from "./reading.ts";
 import { presses } from "./press.ts";
 import { absence, pair } from "./absence.ts";
 import { isUnsaid, refusals } from "./refusal.ts";
@@ -42,7 +43,9 @@ export class Shell extends Component {
   });
   readonly #pressed = presses(() => this.#running?.press());
   readonly #refused = refusals(() => this.#running, this.#pressed);
-  readonly #note: ReturnType<typeof openNote>;
+  readonly #note: ReturnType<typeof openNote>["now"];
+  readonly #notes: ReturnType<typeof openNote>["notes"];
+  readonly #sections = new Sections();
   #attached: AbortController | null = null;
 
   constructor(plugin: Plugin, modules: readonly Module[], language: Language) {
@@ -61,7 +64,7 @@ export class Shell extends Component {
         if (at) this.#refused(error, at);
       },
     });
-    this.#note = openNote(plugin.app, this.host.life);
+    ({ now: this.#note, notes: this.#notes } = openNote(plugin.app, this.host.life, this.#sections));
   }
 
   get #running(): Orbit | null { const now = this.#orbit.peek(); return now === null || Array.isArray(now) ? null : now as Orbit; }
@@ -76,6 +79,7 @@ export class Shell extends Component {
         host: this.host,
         get here() { return shell.here; },
         get note() { return shell.#note(); },
+        notes: this.#notes,
         stay: until => {
           if (!shell.#running) throw notReady();
           return shell.#running.stay(shell.#running.me, AbortSignal.any([until, signal]));
@@ -101,6 +105,7 @@ export class Shell extends Component {
         for (const one of [typeOf(declared), ...type && !Object.hasOwn(viewRegistry.viewByType, type) ? [type] : []]) this.#plugin.registerView(one, leaf => new View(leaf));
       } else if (what.to === fences) this.#fence(declared, !this.#bound.has(declared));
     }
+    this.#plugin.registerMarkdownPostProcessor(this.#sections.hear);
     const { life } = this.host;
     life.own(() => { commands.show([]); for (const declared of [...this.#fences.keys()]) this.#fence(declared, false); });
     life.effect(() => { commands.show(this.#ways.value); });

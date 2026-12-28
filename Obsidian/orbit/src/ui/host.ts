@@ -35,6 +35,22 @@ export interface OpenNote {
   readonly selected: boolean;
 }
 
+/** The words selected in the open note. Offsets count the text with LF ends and without a byte order mark. */
+export interface Picked {
+  readonly path: string;
+  readonly text: string;
+  /** More than one with several cursors. Empty: words are selected, but nobody can say for certain where they stand in the note. */
+  readonly spans: readonly { readonly from: number; readonly to: number }[];
+}
+export interface Notes {
+  /** What is selected at this moment; null where nothing is. */
+  picked(): Picked | null;
+  /** The text as it stands in the window of notes, also before it is saved, else in the file; null for no such note. */
+  text(path: string): Promise<string | null>;
+  /** Opens the note, or brings it forward, and shows this place selected. */
+  show(path: string, span?: { readonly from: number; readonly to: number }): Promise<void>;
+}
+
 /** What a module gets that opens layers itself, without a view of its own. */
 export interface Screens {
   readonly host: Host;
@@ -46,6 +62,7 @@ export interface Screens {
   readonly here: Ground;
   /** The note that the person came from; null where none is open. It stays while he is in a dialog, the sidebar or another window. */
   readonly note: Live<OpenNote | null>;
+  readonly notes: Notes;
   /** Shows a declared view or dialog. What is open with the same input comes forward. */
   open(what: Given<Draw, "view" | "dialog">, input?: Json): Promise<void>;
   /** What all modules declare for the menu of this place, or `commands` and `ribbon` for those of the palette and the ribbon that can work now; `about` is laid over their input. For `menu(() => …)`, which follows it. */

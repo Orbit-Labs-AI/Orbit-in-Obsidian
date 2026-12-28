@@ -82,10 +82,16 @@ export type ThreadEntry = {
 };
 
 export type ThreadPassage = {
+  readonly key: string;
+  /** The words as they were read when somebody pointed at them. */
   readonly text: string;
-  readonly state?: "anchored" | "moved" | "detached" | undefined;
+  /** What became of them since; nothing where they stand as they were. */
+  readonly says?: Words | undefined;
+  /** Nobody can say where it stands now. */
+  readonly lost?: boolean | undefined;
   readonly onJump?: (() => unknown) | undefined;
-  readonly onReattach?: (() => unknown) | undefined;
+  readonly onChoose?: (() => unknown) | undefined;
+  readonly onRemove?: (() => unknown) | undefined;
 };
 
 export type ThreadEmpty = {
@@ -244,7 +250,8 @@ export const Thread = component({
     entries: s.own<readonly ThreadEntry[]>(),
     firstUnread: s.optional(s.text()),
     at: s.optional(s.text()),
-    passage: s.optional(s.own<ThreadPassage>()),
+    /** What it is about, in the order in which it was pointed at; none for a whole note. */
+    passages: s.preset(s.own<readonly ThreadPassage[]>(), []),
     status: s.preset(s.choice("open", "resolved", "working", "waiting"), "open"),
     place: s.optional(s.text()),
     empty: s.optional(s.own<ThreadEmpty>()),
@@ -260,10 +267,10 @@ export const Thread = component({
     reopen: ["重新打开", "Reopen"],
     resolvedLine: ["此讨论已标为已解决。", "This thread is resolved."],
     unread: ["以下为未读", "Unread below"],
-    detached: ["原位置已找不到对应文字，可以重新锚定到选中内容。", "The original passage could not be found; reattach it to a selection."],
-    moved: ["原文位置已移动", "Passage moved"],
-    reattach: ["重新锚定", "Reattach"],
-    jumpPassage: ["跳到原文", "Jump to passage"],
+    lost: ["未找到原文", "Passage not found"],
+    choose: ["重新选择原文", "Choose the passage again"],
+    remove: ["去掉这处原文", "Take this passage out"],
+    passages: ["所指的原文", "Passages it points at"],
     jumpLatest: ["回到最新", "Jump to latest"],
     writing: ["正在回答…", "Writing…"],
     stop: ["停止", "Stop"],
@@ -281,10 +288,10 @@ export const Thread = component({
   ],
   states: {
     exchange: ["人与 Agent 同场讨论，带原文锚点与折叠步骤", "People and agents together with passage anchor and folded steps"],
+    passages: ["几处原文：没变的、改过的和找不到的，各说各的", "Several passages: the same, changed and lost, each for itself"],
     streaming: ["流式回答进行中，上翻阅读时不跳走", "Live streaming answer without jumping scrolled readers"],
     long: ["四十条以上的长讨论按需绘制，撰写框常驻底部", "40+ entry thread windowed smoothly with composer pinned"],
     resolved: ["已解决讨论收起为一行，展开可直接阅读而不重新打开", "Resolved thread collapsed to one line, expandable for reading without reopening"],
-    detached: ["锚点脱离时的诚实提示与重新锚定", "Detached anchor notice with Reattach"],
     empty: ["空白讨论与快捷起步提示", "Empty thread ready to start"],
   },
 }, ui => {
@@ -785,28 +792,21 @@ export const Thread = component({
       }, r.mark, " ", r.count)))));
   };
 
-  const drawPassage = (passage: ThreadPassage) => {
-    if (passage.state === "detached") {
-      return createElement("div", ui.at("passage", { state: "detached" }),
-        createElement(AlertBar, {
-          tone: "warn",
-          icon: "circle-alert",
-          text: ui.words("detached"),
-          exits: passage.onReattach ? [{ label: ui.words("reattach"), onPress: passage.onReattach }] : [],
-        }));
-    }
-    return createElement("div", ui.at("passage", { state: passage.state ?? "anchored" }),
-      createElement("button", {
-        ...ui.at("passage-btn"),
-        type: "button",
-        onClick: () => passage.onJump?.(),
-      },
-      createElement(Icon, { name: "file-text" }),
-      createElement("span", ui.at("passage-text"), `「${passage.text}」`)),
-      passage.state === "moved" && createElement(StateMark, { state: "waiting", label: ui.words("moved") }));
+  const drawPassage = ({ key, text, says, lost = false, onJump, onChoose, onRemove }: ThreadPassage) => {
+    const note = says ?? (lost ? ui.words("lost") : null), quote = [createElement(Icon, { name: "quote" }), createElement("span", ui.at("passage-text"), text)];
+    return createElement("li", { ...ui.at("passage", { lost }), key },
+      createElement("div", ui.at("passage-line"),
+        onJump
+          ? createElement("button", { ...ui.at("passage-btn"), type: "button", onClick: () => { void (async () => onJump())().catch(error => ui.ground.report(error)); } }, quote)
+          : createElement("div", ui.at("passage-btn", { still: true }), quote),
+        onRemove && createElement(UnfoldingAction, { icon: "x", label: ui.words("remove"), toward: "start", onPress: onRemove })),
+      (note || onChoose) && createElement("div", ui.at("passage-note"),
+        note && createElement(StateMark, { state: lost ? "failed" : "waiting", label: note }),
+        onChoose && createElement(Button, { label: ui.words("choose"), tone: "quiet", onPress: onChoose })));
   };
+  const drawPassages = (passages: readonly ThreadPassage[]) => createElement("ul", { ...ui.at("passages"), "aria-label": ui.say("passages") }, passages.map(drawPassage));
 
-  return ({ label, entries, firstUnread, passage, status, place, empty, onResolve, onReopen, onStop, composer, footer }) => {
+  return ({ label, entries, firstUnread, passages, status, place, empty, onResolve, onReopen, onStop, composer, footer }) => {
     const lang = ui.host.language.value;
     layoutTick.value;
 
@@ -871,11 +871,11 @@ export const Thread = component({
           ui.say(fill(["{count} 条记录已归档为已解决。", "{count} entries resolved."], { count: entries.length })))),
         onReopen && createElement("span", { class: "orbit", "data-reopen": "" },
           createElement(Button, { label: ui.words("reopen"), tone: "quiet", onPress: handleReopen }))),
-      open && passage && createElement("header", ui.at("head"), drawPassage(passage)),
+      open && passages.length > 0 && createElement("header", ui.at("head"), drawPassages(passages)),
       open && drawStream());
     }
 
-    const hasHeader = Boolean(passage) || status === "working" || status === "waiting" || Boolean(onResolve);
+    const hasHeader = passages.length > 0 || status === "working" || status === "waiting" || Boolean(onResolve);
     const composerKey = composer ? (composer.key ?? place ?? "") : "";
     const hasFoot = Boolean(footer) || Boolean(composer);
 
@@ -893,7 +893,7 @@ export const Thread = component({
     createElement("span", { class: "orbit", id: ui.id("label"), "data-unseen": "" }, ui.say(label)),
     createElement("span", { class: "orbit", "data-unseen": "", role: "status", "aria-live": "polite" }, announcement.value),
     hasHeader && createElement("header", ui.at("head"),
-      passage && drawPassage(passage),
+      passages.length > 0 && drawPassages(passages),
       createElement("div", ui.at("head-tools"),
         status === "working" && createElement(StateMark, { state: "running" }),
         status === "waiting" && createElement(StateMark, { state: "waiting", label: ui.words("waiting") }),

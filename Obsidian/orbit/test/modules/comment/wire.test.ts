@@ -11,8 +11,11 @@ import {
   openThread,
   reopenThread,
   replyTo,
+  draftOf,
   resolveThread,
+  selections,
   threads,
+  type SelectionKey,
   type ThreadKey,
 } from "../../../src/contracts/comment.ts";
 import {
@@ -27,6 +30,7 @@ import {
 import {
   editorModule,
   fields,
+  setDraft,
   type FieldsService,
 } from "../../../src/contracts/editor.ts";
 import {
@@ -41,7 +45,8 @@ import {
 import { classifyTarget, wireCommentModule } from "../../../src/modules/comment/wire.ts";
 import { modules as registeredModules } from "../../../src/modules/index.ts";
 import { state } from "../../../src/ui/component.ts";
-import { screens, type OpenNote, type Screens } from "../../../src/ui/host.ts";
+import { screens, type OpenNote, type Picked, type Screens } from "../../../src/ui/host.ts";
+import { anchorStand } from "./anchor-stand.ts";
 import { createTestServices, type TestServicesKit } from "../../kit/services/index.ts";
 import { Device, World } from "../../kit/world/world.ts";
 
@@ -110,6 +115,34 @@ test("classifyTarget allows shared only with confirmed solo workspace and regist
   assert.equal(classifyTarget(solo, undefined, null), "unknown");
 });
 
+test("selected words become a selection that is fixed as the command runs, several cursors several passages, and the same words again find what was begun", { tags: ["comment.write", "comment.drafts"] }, async () => {
+  const h = await createHarness({ seed: 31, initialNote: { path: NOTE_A, selected: true }, withAnchors: true, onOpen: () => { h.picked.now = []; } });
+  h.services.files.put(NOTE_A, NOTE_BODY);
+  h.services.files.flush();
+  try {
+    await h.open();
+    const { me } = h.device.orbit, spans = [{ from: 2, to: 9 }, { from: 11, to: 19 }];
+    const press = async (now: Picked["spans"]) => {
+      h.picked.now = now;
+      const { shown } = (await h.world.finish(me.call(openNew, {}))).out;
+      assert.equal(shown, "here");
+      return h.openedDialogs.at(-1)!.input as { readonly on: Key<"file">; readonly selection?: SelectionKey; readonly selected?: boolean };
+    };
+    const first = await press(spans);
+    assert.deepEqual(me.get(selections, first.selection!)!.reads.map(({ span }) => span), spans.map(({ from }) => ({ from, to: from + `words ${from}`.length })));
+    assert.notEqual((await press(spans)).selection, first.selection, "nothing was written there, so nothing is taken up");
+    await h.world.finish(me.call(setDraft, { draft: JSON.stringify(draftOf(me.me, { new: first.selection! })), module: "comment", parts: [...draftOf(me.me, { new: first.selection! })], preview: "Half", text: "Half", sending: "k1" }));
+    assert.equal((await press(spans)).selection, first.selection);
+    assert.notEqual((await press(spans.slice(0, 1))).selection, first.selection, "other words are another comment");
+    assert.deepEqual(await press([]), { on: first.on, selected: true }, "words whose place is not certain are not kept");
+    const { thread } = (await h.world.finish(me.call(createComment, { on: { selection: first.selection! }, text: "Half of it" }, { key: "k1" }))).out;
+    assert.equal(me.get(threads, thread)!.anchors.length, 2);
+    assert.equal(await h.services.files.service.read(NOTE_A), NOTE_BODY);
+  } finally {
+    await h.dispose();
+  }
+});
+
 test("commentModule is registered in src/modules/index.ts", () => {
   const entry = registeredModules.find(item => item.of === commentModule);
   assert.ok(entry, "commentModule must be registered in src/modules/index.ts");
@@ -120,6 +153,7 @@ interface HarnessOptions {
   readonly workspace?: { readonly kind: "solo" | "team"; readonly name: string };
   readonly withUi?: boolean;
   readonly initialNote?: OpenNote | null;
+  readonly withAnchors?: boolean;
   readonly onOpen?: (input: Json | undefined) => void;
 }
 
@@ -146,6 +180,7 @@ async function createHarness(options: HarnessOptions = {}) {
   const world = new World(options.seed ?? 21);
   let workspace = options.workspace ?? { kind: "solo" as const, name: "" };
   const activeNote = state<OpenNote | null>(options.initialNote ?? null);
+  const picked: { now: Picked["spans"] } = { now: [] };
   const openedDialogs: { readonly id: string; readonly input: Json | undefined }[] = [];
   let device!: WiredDevice;
 
@@ -209,6 +244,11 @@ async function createHarness(options: HarnessOptions = {}) {
     get note() {
       return activeNote;
     },
+    notes: {
+      picked: () => activeNote.value?.selected ? { path: activeNote.value.path, text: NOTE_BODY, spans: picked.now } : null,
+      text: async () => NOTE_BODY,
+      show: async () => {},
+    },
     stay: signal => device.orbit.stay(device.orbit.me, signal),
     pressed: () => undefined,
     async open(what, input) {
@@ -218,7 +258,7 @@ async function createHarness(options: HarnessOptions = {}) {
     lines: () => [],
   });
 
-  const modules: Module[] = [...servicesKit.modules, docMod, edMod, commentMod];
+  const modules: Module[] = [...servicesKit.modules, docMod, edMod, ...options.withAnchors ? [anchorStand] : [], commentMod];
   device = new WiredDevice(world, modules, "me", () => {
     const extraServices = options.withUi === false
       ? []
@@ -254,6 +294,7 @@ async function createHarness(options: HarnessOptions = {}) {
     device,
     services: servicesKit,
     activeNote,
+    picked,
     openedDialogs,
     open,
     getRegister,

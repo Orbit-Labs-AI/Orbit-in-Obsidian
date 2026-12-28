@@ -1,55 +1,19 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { anchorModule, anchors as anchorsPoint, moveAnchor, passages, type AnchorKey, type Anchors, type Evidence, type Shown } from "../../../src/contracts/anchor.ts";
+import { moveAnchor, passages } from "../../../src/contracts/anchor.ts";
 import {
   addPassage, commentModule, commentOf, comments, createComment, replyTo, resolveThread, selections, setSelection, threads,
   type NotePassage, type ThreadKey,
 } from "../../../src/contracts/comment.ts";
 import { createCommentModule } from "../../../src/modules/comment/index.ts";
 import { watchPassages } from "../../../src/modules/comment/passages.ts";
-import { collection, contract, implement, key, maybe, flag, operation, Refusal, shape, text, writes, type By, type Key, type Module, type Operation, type Options } from "../../../src/kernel/index.ts";
+import { collection, contract, implement, key, maybe, flag, operation, shape, text, writes, type By, type Key, type Module, type Operation, type Options } from "../../../src/kernel/index.ts";
 import { Hub } from "../../kit/world/carriers.ts";
 import { Device, World } from "../../kit/world/world.ts";
+import { anchorStand, engine, NOTE, read, shownFor, SINCE, watched } from "./anchor-stand.ts";
 
-const NOTE: Key<"file"> = "file:k7m2q9xd4p", OTHER: Key<"file"> = "file:p9x4m2q7kd", PRIVATE: Key<"file"> = "file:secret9999", ALIAS: Key<"file"> = "file:k7older001";
+const OTHER: Key<"file"> = "file:p9x4m2q7kd", PRIVATE: Key<"file"> = "file:secret9999", ALIAS: Key<"file"> = "file:k7older001";
 const AGENT: By = { person: "me", agent: { id: "alphaino" } };
-const SINCE = "v1";
-
-const read = (words: string, from = 0): Evidence => ({
-  version: SINCE, place: `${NOTE}/p/abc`, around: null, span: { from, to: from + words.length }, words, end: "", length: words.length,
-  before: "", after: "", headings: ["Harbour"], sum: words.padEnd(16, "0").slice(0, 16), rest: "",
-});
-const shownFor = (words: string) => ({ standing: { is: "looking" }, now: { is: "here", text: words } }) as unknown as Shown;
-
-const watched = new Map<string, Set<(all: ReadonlyMap<AnchorKey, Shown>) => void>>();
-const engine: Anchors = {
-  async read(at, since, span) {
-    if (since !== SINCE) throw new Refusal("stale", { zh: "已变", en: "Changed" });
-    const file = at.split("/")[0] as Key<"file">;
-    return { file, read: read(`words ${span?.from ?? 0}`, span?.from ?? 0) };
-  },
-  watch(file, show) {
-    const all = watched.get(file) ?? new Set();
-    watched.set(file, all.add(show));
-    return () => { all.delete(show); };
-  },
-  see: (_, text) => ({ version: SINCE, text }),
-  versionOf: () => SINCE,
-};
-const anchorStand: Module = {
-  of: anchorModule,
-  load: async () => ({ default: implement(anchorModule, () => ({
-    operations: {
-      createAnchor: (tx, { file, read: evidence }) => ({ anchor: tx.create(passages, { file, read: evidence }) }),
-      getPassage: () => ({ passages: [] }),
-      moveAnchor: (tx, { anchor }) => { tx.change(passages, anchor, { chosen: read("chosen anew", 90) }); },
-      setSeen: () => {},
-      setStep: () => {},
-    },
-    gives: { "anchor.anchors": engine },
-  })) }),
-};
-
 class Harbour extends Device {
   override setup() { return { ...super.setup(), workspace: { kind: "solo" as const, name: "Harbour" } }; }
 }

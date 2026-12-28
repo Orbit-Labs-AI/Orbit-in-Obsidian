@@ -1,4 +1,4 @@
-import { commentOf, createComment, draftOf, replyTo, type CommentKey, type ThreadKey } from "../../../contracts/comment.ts";
+import { commentOf, createComment, draftOf, replyTo, selections, type CommentKey, type SelectionKey, type SelectionRow, type ThreadKey } from "../../../contracts/comment.ts";
 import { drafts, type ComposerOptions, type PickedItem } from "../../../contracts/editor.ts";
 import type { Json, Key, Stay } from "../../../kernel/index.ts";
 import { reasonOf } from "./words.ts";
@@ -36,6 +36,20 @@ export const startOn = (stay: Stay, on: Key, started: (thread: ThreadKey) => voi
   draft: draftOf(stay.me, { on }),
   send: carry(stay, async (said, key) => { started((await stay.call(createComment, { on: { item: on }, ...said }, { key })).out.thread); }),
 });
+
+export const startOnPassages = (stay: Stay, selection: SelectionKey, started: (thread: ThreadKey) => void): Writes => ({
+  draft: draftOf(stay.me, { new: selection }),
+  send: carry(stay, async (said, key) => { started((await stay.call(createComment, { on: { selection }, ...said }, { key })).out.thread); }),
+});
+
+export interface Unsent { readonly row: SelectionRow; readonly preview: string }
+
+/** What this person has begun on passages of a note and not sent. */
+export const unsentOn = (stay: Pick<Stay, "all" | "get" | "me">, on: Key, same: (one: Key, other: Key) => boolean): readonly Unsent[] =>
+  [...stay.all(drafts)].flatMap(({ parts: [module, person, kind, id], preview }) => {
+    const row = module === "comment" && person === stay.me && kind === "new" && preview.trim() ? stay.get(selections, id as SelectionKey) : undefined;
+    return row?.file && same(row.file, on) ? [{ row, preview }] : [];
+  });
 
 export const replyIn = (stay: Stay, thread: ThreadKey): Writes => ({
   draft: draftOf(stay.me, { reply: thread }),

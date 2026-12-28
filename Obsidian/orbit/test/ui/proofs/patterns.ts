@@ -709,7 +709,7 @@ export const patterns: readonly Proof[] = [
           label: ["状态讨论", "Status thread"],
           place: place.value,
           status: status.value,
-          passage: { text: "旧段落", state: "detached", onReattach: () => { counts.reattached += 1; } },
+          passages: [{ key: "a1", text: "旧段落", lost: true, onChoose: () => { counts.reattached += 1; } }],
           entries: [entry("e1", "第一条记录：秋季环志口径")],
           onStop: () => { counts.stopped += 1; status.value = "open"; },
           onResolve: () => { status.value = "resolved"; },
@@ -728,7 +728,7 @@ export const patterns: readonly Proof[] = [
       });
       await screen.rest(60);
 
-      assert.equal(await screen.run(() => document.querySelector("#thr-r .orbit-alert-bar") !== null), true, "detached uses AlertBar");
+      assert.equal(await screen.run(() => document.querySelector("#thr-r .orbit-thread-passage-note .orbit-state-mark")?.textContent), "未找到原文", "a lost passage says so in words");
       assert.equal(await screen.run(() => document.querySelectorAll("#thr-r .orbit-thread-entry-actions button").length), 2, "1 action + More menu");
 
       await screen.click(await screen.at("#thr-r .orbit-thread-entry-actions button", 1));
