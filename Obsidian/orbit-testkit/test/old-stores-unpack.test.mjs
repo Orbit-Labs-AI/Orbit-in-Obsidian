@@ -6,7 +6,11 @@ import { describe, it } from "node:test";
 
 import { createMemoryDisk } from "../disk.mjs";
 import {
+  ACCIDENT_STORES,
+  MIXED_STORES,
   OLD_STORES_ROOT,
+  PERSONAL_STORES,
+  TEAM_STORES,
   listAvailableStores,
   readExpected,
   readStore,
@@ -71,6 +75,63 @@ describe("old-stores bundle integrity and byte-for-byte unpacking", () => {
           assert.equal(Buffer.compare(actual, expectedBytes), 0, `byte mismatch on disk: ${rel}`);
         }
       }
+    }
+  });
+
+  it("ships every declared Team, mixed, Personal, and accident store", () => {
+    const declared = [...TEAM_STORES, ...MIXED_STORES, ...PERSONAL_STORES, ...ACCIDENT_STORES].sort();
+    assert.deepEqual(listAvailableStores(), declared);
+  });
+
+  it("keeps Personal expected JSON free of Team people fields and populates every Personal collection", () => {
+    for (const name of PERSONAL_STORES) {
+      const expected = readExpected(name);
+      assert.equal(expected.edition, "personal");
+      assert.equal(expected.storeRoot, "Orbit");
+      assert.equal("people" in expected.collections, false);
+      assert.equal(expected.collections.devices.length, 2);
+      for (const task of expected.collections.tasks) {
+        assert.equal("who" in task, false);
+        assert.equal("assignees" in task, false);
+      }
+      for (const key of [
+        "tasks",
+        "comments",
+        "choices",
+        "lifecycleOps",
+        "attachments",
+        "history",
+        "projects",
+        "publications",
+        "whiteboards",
+        "canvases",
+        "accountState",
+        "explorer",
+        "diagnostics",
+      ]) {
+        assert.ok(expected.collections[key].length > 0, `${name} missing ${key}`);
+      }
+      assert.equal(expected.collections.deviceState.pluginSettings.length, 8);
+      assert.ok(expected.collections.deviceState.delivery.length >= 1);
+      assert.ok(Object.keys(expected.collections.deviceState.localStorage).length >= 1);
+      assert.ok(expected.collections.deviceState.secretRefs.length >= 1);
+      assert.deepEqual(expected.readerHealth, {
+        commentSetAside: 0,
+        commentHeld: 0,
+        choiceUnreadable: 0,
+        publicationUnreadable: 0,
+        taskDamagedLines: 0,
+      });
+    }
+  });
+
+  it("keeps quarterly period-page tasks unarchived in Team expected JSON (core-03)", () => {
+    for (const name of [...TEAM_STORES, ...MIXED_STORES]) {
+      const expected = readExpected(name);
+      const rolled = expected.collections.tasks.find(t => t.oldId === "30000000-0000-4000-8000-000000000004");
+      assert.ok(rolled, `${name} contains quarterly rolled task`);
+      assert.ok(rolled.oldFile.includes("已完成任务 2026 Q3.md"));
+      assert.equal(rolled.archived, false);
     }
   });
 });
