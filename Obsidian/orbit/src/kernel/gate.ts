@@ -109,6 +109,7 @@ export class Call<O, P = never> implements PromiseLike<Done<O>>, AsyncIterable<P
 export class Gate {
   #next = 0;
   #deciding = false;
+  #sightDepth = 0;
   outside(): void { if (this.#deciding) throw new Refusal("forbidden", "a decision may use only its transaction"); }
   readonly #agreements = new Map<string, ActId>();
   readonly #deviceOnly = new Set<string>();
@@ -214,6 +215,8 @@ export class Gate {
     }
     return this.#guards.every(home => {
       if (!home.on || (!home.living && home.id === disabling)) return true;
+      if (this.#sightDepth >= 4) return false;
+      this.#sightDepth++;
       try {
         if (home.living?.guard) {
           const result: unknown = home.living.guard.sees(by, of, id);
@@ -222,6 +225,7 @@ export class Gate {
         }
         return !!home.living?.may;
       } catch (error) { if (!(error instanceof Refusal)) this.#report(home.id, error); return false; }
+      finally { this.#sightDepth--; }
     });
   }
 
