@@ -1,5 +1,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
+import { execFile } from "node:child_process";
+import { promisify } from "node:util";
 import { lab } from "./lab.ts";
 import { GitError, failure, GitProcess } from "../../../../src/platform/desktop/git/process.ts";
 
@@ -63,6 +65,25 @@ test("abort and disposal end the whole process group before releasing a slot; a 
   await assert.rejects(hanging.next(), { kind: "disposed" });
   await assert.rejects(runner.read(["version"]), { kind: "disposed" });
   assert.equal(runner.stats.active, 0);
+});
+
+test("exiting without explicit disposal stops the Git group too", { skip: process.platform === "win32" }, async t => {
+  const { root, env } = await lab(t);
+  const module = new URL("../../../../src/platform/desktop/git/process.ts", import.meta.url);
+  const script = "import {GitProcess} from " + JSON.stringify(module.href) + ";" +
+    "const runner=new GitProcess(process.cwd(),{binary:process.execPath,prefix:[]});" +
+    "const running=runner.stream(['-e','console.log(process.pid);setInterval(()=>{},1000)']);" +
+    "process.stdout.write((await running.next()).value,()=>process.exit(0))";
+  const { stdout } = await promisify(execFile)(process.execPath, ["--input-type=module", "-e", script], { cwd: root, env, timeout: 5000 });
+  const pid = Number(stdout);
+  assert.ok(pid > 0);
+  const state = await promisify(execFile)("ps", ["-p", String(pid), "-o", "state="], { timeout: 2000 })
+    .then(result => result.stdout.trim(), error => {
+      if (error.code !== 1) throw error;
+      return "";
+    });
+  if (state && !state.startsWith("Z")) process.kill(pid, "SIGKILL");
+  assert.match(state, /^(?:Z.*)?$/);
 });
 
 test("an inherited error pipe cannot hide a completed command, but an inherited output pipe is not a complete answer", { skip: process.platform === "win32" }, async t => {
