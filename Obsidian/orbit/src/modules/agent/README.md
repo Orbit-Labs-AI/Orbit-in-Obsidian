@@ -23,6 +23,15 @@ Hands one request that a person has confirmed to the built-in agent on this devi
 
 `requestsOn(stay, key, show)` gives the requests about an item or a note, each with its state, the reason if it ended without an answer, and the place of the answer. The words for both are in `states` and `reasons`. An open request counts only while the module that works on it runs.
 
+## The answer
+
+[`answers.ts`](answers.ts) is the only code that writes the answer of an agent. A program takes it from the point `agent.answering`: `begin(handoff)` gives a draft, `say(text)` replaces its whole text as it grows, and `return draft.finish()` publishes it. `follow(request, show)` gives the growing text to a view.
+
+- The key is `<request>/reply`, and the author is the agent with its model and run. Before a write and after an error the kernel or the document model is asked what became of that key. So a crash leaves one answer or none, and somebody else's words under the key are never taken for the answer.
+- A question in a comment is answered in its thread, one on an item in the comments of that item. In a note the answer goes below the passage, in one step of undo, and only if the passage still reads as it did when the question was asked. An answer meant to replace a passage always waits for the person.
+- Only the live run may write, and only while the store says `publishing`. What Stop, a missing right, a changed passage or a closed Orbit kept from its place stays in `agent.answers` on this device, with the reason. The answer itself, but not the question, is therefore on the disk until it is placed or thrown away. The newest 200 are kept.
+- A kept answer is written by a click alone: `agent.view-answer` shows it beside what stands in the note now, `agent.place-answer` takes the `seen` of that look and refuses with `moved` if either has changed. `agent.drop-answer` throws it away.
+
 ## For the program that does the work
 
 Give one item to the point `agent.drivers` with `agent: "alphaino"`. Without exactly one, the agent is unavailable.

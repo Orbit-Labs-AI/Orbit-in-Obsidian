@@ -1,17 +1,25 @@
-import { agentModule, requests, stopRequest } from "../../contracts/agent.ts";
+import { agentModule, cannot, requests, stopRequest } from "../../contracts/agent.ts";
 import type { NewRequest } from "../../contracts/mention.ts";
 import { implement, Refusal, type Look } from "../../kernel/index.ts";
 import { admit, farthest, isPast, itemsOf, outdated } from "./admission.ts";
+import { Answers } from "./answers.ts";
 import { Runs } from "./requests.ts";
 
 export default implement(agentModule, async context => {
   const runs = new Runs(context, crypto.randomUUID());
   await runs.open();
+  const answers = new Answers(context, runs.session);
   const check = (request: NewRequest, now: number, look: Pick<Look, "by" | "get" | "all">): void =>
     admit(request, { me: context.me, by: look.by, now, session: runs.session, had: look.get(requests, request.ask.request), rows: look.all(requests) });
   return {
-    gives: { "agent.here": { session: runs.session } },
+    gives: { "agent.here": { session: runs.session }, "agent.answers-here": answers },
     operations: {
+      ...answers.operations,
+      settleRequest(tx, { request, answer }) {
+        if (!answers.proves(request, answer)) throw cannot("over");
+        const row = tx.get(requests, request);
+        if (row?.state === "failed" || row?.state === "publishing") tx.change(requests, request, { state: "answered", why: null, answer });
+      },
       createRequest: {
         async look(input, eye) {
           const request = input as NewRequest;

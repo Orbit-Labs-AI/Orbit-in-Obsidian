@@ -1,7 +1,9 @@
 import {
-  collection, contract, give, key, list, maybe, moment, one, operation, orNull, point, Refusal, shape, text, writes,
+  agentEntry, collection, contract, give, key, list, maybe, moment, one, operation, orNull, point, Refusal, shape, text, writes,
   type By, type Gesture, type Key, type Of, type Rec, type Speaker, type Stop, type Watch, type Words,
 } from "../kernel/index.ts";
+import { answerGift, answering, answers, dropAnswer, keepAnswer, placeAnswer, viewAnswer } from "./answer.ts";
+import { comments } from "./comment.ts";
 import { asked, isWhole, type Ask, type CannotAsk, type NewRequest, type RequestKey, type Requests } from "./mention.ts";
 
 export const BUILT_IN = "alphaino";
@@ -122,6 +124,19 @@ export const moveRequest = operation({
   refuses: { over: refusals.over },
 });
 
+export const settleRequest = operation({
+  id: "agent.settle-request",
+  feature: "agent.progress",
+  does: "write",
+  silent: true,
+  agent: "asks",
+  name: { zh: "补记已写入的回答", en: "Record an answer that is in its place" },
+  what: { zh: "回答确实已在原处时，由 Orbit 自己补记；停止过的请求保持停止。", en: "Recorded only by Orbit itself once the answer is proven to stand in its place; a request that was stopped stays stopped." },
+  input: shape({ request: key("request"), answer: orNull(item) }),
+  writes: [writes(requests, { fields: ["state", "why", "answer"] })],
+  refuses: { over: refusals.over },
+});
+
 export const forgetRequests = operation({
   id: "agent.forget-requests",
   feature: "agent.progress",
@@ -160,10 +175,12 @@ export const agentModule = contract({
   id: "agent",
   name: { zh: "Agent", en: "Agents" },
   what: { zh: "把一个由本人确认的请求交给这台设备上的 Agent，并如实显示进度。", en: "Hands a request that the person confirmed to the agent on this device and says truly how far it came." },
-  collections: [requests],
-  operations: { createRequest, forgetRequests, moveRequest, stopRequest },
-  points: [desk, drivers],
-  gives: [give(desk, { id: "agent.here", feature: "agent.progress", data: {} })],
+  collections: [answers, requests],
+  reads: [comments],
+  uses: [agentEntry],
+  operations: { createRequest, dropAnswer, forgetRequests, keepAnswer, moveRequest, placeAnswer, settleRequest, stopRequest, viewAnswer },
+  points: [answering, desk, drivers],
+  gives: [answerGift, give(desk, { id: "agent.here", feature: "agent.progress", data: {} })],
 });
 
 export interface RequestSeen {

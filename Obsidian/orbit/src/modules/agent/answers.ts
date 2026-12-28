@@ -1,4 +1,4 @@
-import { cannot, isActive, requests, type Handoff, type Why } from "../../contracts/agent.ts";
+import { cannot, isActive, requests, settleRequest, type Handoff, type Why } from "../../contracts/agent.ts";
 import {
   answerRefusals, answers, dropAnswer, keepAnswer, placeAnswer, viewAnswer, type Answering, type Draft, type KeptAnswer, type KeptWhy, type Placement,
 } from "../../contracts/answer.ts";
@@ -50,6 +50,7 @@ export class Answers implements Answering {
   readonly #watching = new Map<RequestKey, Set<Show>>();
   readonly #writing = new Set<RequestKey>();
   readonly #recording = new Set<RequestKey>();
+  readonly #proven = new Map<RequestKey, Key | null>();
 
   constructor(context: Context, session: string) {
     this.#context = context;
@@ -221,9 +222,16 @@ export class Answers implements Answering {
       const { request } = row, way = wayTo(request, row);
       if (row.state !== "writing" || row.session === this.#session || this.#writing.has(request)) continue;
       const fate: Fate = way ? await this.#fate(row, way).catch((): Fate => ({ is: "unclear" })) : { is: "never" };
-      if (fate.is === "written") await this.#drop(request);
-      else await this.#keep(request, { ...this.#plain(row), state: "kept", why: fate.is === "never" ? "interrupted" : "unclear" });
+      if (fate.is === "written") {
+        await this.#settle(request, fate.answer);
+        await this.#drop(request);
+      } else await this.#keep(request, { ...this.#plain(row), state: "kept", why: fate.is === "never" ? "interrupted" : "unclear" });
     }
+  }
+  proves(request: RequestKey, answer: Key | null): boolean { return this.#proven.has(request) && this.#proven.get(request) === answer; }
+  async #settle(request: RequestKey, answer: Key | null): Promise<void> {
+    this.#proven.set(request, answer);
+    try { await this.#record(request, caller => caller.call(settleRequest, { request, answer })); } finally { this.#proven.delete(request); }
   }
   #plain({ text, whole, state, why, to, says, agent, session }: KeptAnswer): Kept { return { text, whole, state, why: why ?? null, to: to ?? null, says: says ?? null, agent, session }; }
 
@@ -261,7 +269,7 @@ export class Answers implements Answering {
         if (now.seen !== seen) throw refusal("moved");
         const kept: Kept = { ...this.#plain(this.#kept(request)), to, state: "writing", session: this.#session };
         const answer = await this.#write(request, kept, { signal: turn.signal, isLive: () => !turn.signal.aborted, from: turn });
-        await this.#drop(request).catch(error => this.#report(error));
+        await this.#settle(request, answer).then(() => this.#drop(request)).catch(error => this.#report(error));
         return { answer };
       },
     },
