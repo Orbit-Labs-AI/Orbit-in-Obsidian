@@ -2,6 +2,7 @@ import {
   createTask, finishTask, limits, restoreTask, splitTask, tasks, updateTask, type NewTask, type Task, type TaskAction, type TaskKey, type TaskPatch, type taskModule,
 } from "../../contracts/task.ts";
 import { Refusal, type Implementation, type Of, type Tx } from "../../kernel/index.ts";
+import { rankAfter } from "../../shared/rank.ts";
 import { closed, type TaskIndex } from "../../shared/tasks.ts";
 import { accepted, assignments, denied, identities, rights } from "./rights.ts";
 import { changed, missing, need, type Work } from "./work.ts";
@@ -47,7 +48,17 @@ export function writes(work: Work): Writes {
     return row;
   }
 
-  function make(tx: Tx, input: Draft, parent?: Task) {
+  function append(tx: Tx, parent: Task | undefined, project?: Task["project"]) {
+    let tail: readonly Task[] | undefined;
+    return (key: TaskKey) => {
+      tail ??= [...tx.all(tasks)].filter(row => row.key !== key &&
+        (parent ? row.parent === parent.key : !row.parent && row.project === (project ?? null)));
+      tx.change(tasks, key, { rank: rankAfter(tail, key) });
+      tail = [need(tx, key)];
+    };
+  }
+
+  function make(tx: Tx, input: Draft, parent?: Task, next?: (key: TaskKey) => void) {
     const { title, private: personal, editing, editors, priority, status, assignees, rank, ...rest } = input;
     if (!title.trim()) refuse("untitled");
     if (personal || parent?.$?.private) refuse("off");
@@ -56,12 +67,14 @@ export function writes(work: Work): Writes {
     const inherited = parent?.assignees.length === 1 ? (parent.$ ? rights(context, tx, tx.by, parent).held.assignees : parent.assignees) : [];
     const offered = assignees ?? inherited;
     const assigneesToStore = assignments([], who, () => null).change(context.device, offered).add;
-    return tx.create(tasks, {
+    const key = tx.create(tasks, {
       ...rest, title: title.trim(), status: status ?? "todo", priority: priority ?? parent?.priority ?? "none",
-      rank: rank ?? "a", archived: false, askedBy: tx.by.person, parent: parent?.key ?? null,
+      rank: rank ?? "", archived: false, askedBy: tx.by.person, parent: parent?.key ?? null,
       editing: editing === "team" ? null : editing ?? parent?.editing ?? null,
       editors: editors ?? (editing === undefined ? parent?.editors ?? [] : []), assignees: assigneesToStore,
     });
+    if (!rank) (next ?? append(tx, parent, input.project))(key);
+    return key;
   }
 
   function validateCreated(tx: Tx, keys: TaskKey[]) {
@@ -91,7 +104,8 @@ export function writes(work: Work): Writes {
       }
       const key = make(tx, draft, parent ? destination(tx, parent) : undefined);
       const made = need(tx, key);
-      const keys = [key, ...subtasks.map(child => make(tx, child, made))];
+      const next = append(tx, made);
+      const keys = [key, ...subtasks.map(child => make(tx, child, made, next))];
       validateCreated(tx, keys);
       return { tasks: keys };
     },
@@ -115,7 +129,8 @@ export function writes(work: Work): Writes {
           }
           tx.change(tasks, task, { description: lines.join("\n") });
         }
-        const keys = into.map(({ step: _, ...draft }) => make(tx, draft, parent));
+        const next = append(tx, parent);
+        const keys = into.map(({ step: _, ...draft }) => make(tx, draft, parent, next));
         validateCreated(tx, keys);
         return { tasks: keys };
       },

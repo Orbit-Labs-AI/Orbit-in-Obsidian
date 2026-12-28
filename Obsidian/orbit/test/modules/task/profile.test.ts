@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { createProject, updateProject } from "../../../src/contracts/project.ts";
-import { archiveTask, createTask, getDescription, getTask, limits, listTasks, moveTask, restoreTask, submitTask, tasks, updateTask, type TaskProfile } from "../../../src/contracts/task.ts";
+import { archiveTask, createTask, getDescription, getTask, limits, listTasks, moveTask, restoreTask, splitTask, submitTask, tasks, updateTask, type TaskProfile } from "../../../src/contracts/task.ts";
 import { Device, World } from "../../kit/world/world.ts";
 import { module, only, project, two } from "./fixture.ts";
 
@@ -162,4 +162,16 @@ test("related tasks show their actual state at both ends, including submitted fi
   await alice.finish([other]);
   assert.equal((await alice.me(getTask, { task: key })).out.related.rows[0].state, "finished");
   assert.equal((await alice.me(getTask, { task: other })).out.related.rows[0].state, "open");
+});
+
+test("default ranks append within a project or sibling group in input order, including a split", async () => {
+  const { alice, key } = await two({ project: "project:one", subtasks: [{ title: "A" }, { title: "B" }] });
+  const another = (await alice.me(createTask, { title: "Second", project: "project:one" })).out.tasks[0];
+  assert.ok(alice.get(key).rank < alice.get(another).rank);
+  await alice.me(splitTask, { task: key, into: [{ title: "C" }, { title: "D" }] });
+  const profile: TaskProfile = (await alice.me(getTask, { task: key })).out;
+  assert.deepEqual(profile.subtasks.rows.map(row => row.title), ["A", "B", "C", "D"]);
+  const ranks = profile.subtasks.rows.map(row => alice.get(row.key).rank);
+  assert.ok(ranks.every((rank, n) => !n || rank > ranks[n - 1]!));
+  assert.equal(ranks[0].slice(0, 9), alice.get(key).rank.slice(0, 9));
 });
