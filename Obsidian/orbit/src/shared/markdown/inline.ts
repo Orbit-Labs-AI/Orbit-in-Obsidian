@@ -51,13 +51,112 @@ export function codeEnds(text: string): Map<number, number> {
   return ends
 }
 
+interface HtmlLimits {
+  noDoubleQuote: number
+  noSingleQuote: number
+}
+
+interface HtmlTag {
+  readonly end: number
+  readonly name: string
+  readonly close: boolean
+  readonly selfClosing: boolean
+}
+
+interface CodeTag {
+  readonly openEnd: number
+  readonly closeStart: number
+  readonly end: number
+}
+
+const isWs = (c: string | undefined): boolean => c === " " || c === "\t" || c === "\n" || c === "\r"
+const isAsciiLetter = (c: string | undefined): boolean =>
+  c !== undefined && ((c >= "a" && c <= "z") || (c >= "A" && c <= "Z"))
+const isTagNameChar = (c: string | undefined): boolean =>
+  isAsciiLetter(c) || (c !== undefined && ((c >= "0" && c <= "9") || c === "-"))
+const isAttrStart = (c: string | undefined): boolean => isAsciiLetter(c) || c === "_" || c === ":"
+const isAttrChar = (c: string | undefined): boolean =>
+  isAttrStart(c) || (c !== undefined && ((c >= "0" && c <= "9") || c === "." || c === "-"))
+const isUnquotedAttrChar = (c: string | undefined): boolean =>
+  c !== undefined && !isWs(c) && c !== '"' && c !== "'" && c !== "=" && c !== "<" && c !== ">" && c !== "`"
+
+function htmlTagAt(text: string, i: number, limits: HtmlLimits, work: Work): HtmlTag | null {
+  const len = text.length
+  if (i + 2 >= len || text[i] !== "<") return null
+  if (text[i + 1] === "/") {
+    if (!isAsciiLetter(text[i + 2])) return null
+    let j = i + 3
+    while (j < len && isTagNameChar(text[j])) j++
+    const name = text.slice(i + 2, j).toLowerCase()
+    while (j < len && isWs(text[j])) j++
+    if (text[j] !== ">") return null
+    work.steps += j - i
+    return { end: j + 1, name, close: true, selfClosing: false }
+  }
+  if (!isAsciiLetter(text[i + 1])) return null
+  let j = i + 2
+  while (j < len && isTagNameChar(text[j])) j++
+  const name = text.slice(i + 1, j).toLowerCase()
+  while (j < len) {
+    const wsStart = j
+    while (j < len && isWs(text[j])) j++
+    if (j >= len) return null
+    const ch = text[j]
+    if (ch === ">") {
+      work.steps += j - i
+      return { end: j + 1, name, close: false, selfClosing: false }
+    }
+    if (ch === "/" && text[j + 1] === ">") {
+      work.steps += j + 1 - i
+      return { end: j + 2, name, close: false, selfClosing: true }
+    }
+    if (j === wsStart || !isAttrStart(ch)) return null
+    j++
+    while (j < len && isAttrChar(text[j])) j++
+    const afterName = j
+    while (j < len && isWs(text[j])) j++
+    if (text[j] === "=") {
+      j++
+      while (j < len && isWs(text[j])) j++
+      const q = text[j]
+      if (q === '"') {
+        if (j >= limits.noDoubleQuote) return null
+        const close = text.indexOf('"', j + 1)
+        if (close < 0) {
+          limits.noDoubleQuote = Math.min(limits.noDoubleQuote, j)
+          return null
+        }
+        j = close + 1
+      } else if (q === "'") {
+        if (j >= limits.noSingleQuote) return null
+        const close = text.indexOf("'", j + 1)
+        if (close < 0) {
+          limits.noSingleQuote = Math.min(limits.noSingleQuote, j)
+          return null
+        }
+        j = close + 1
+      } else {
+        const valStart = j
+        while (j < len && isUnquotedAttrChar(text[j])) j++
+        if (j === valStart) return null
+      }
+    } else {
+      j = afterName
+    }
+  }
+  return null
+}
+
 function pairs(text: string, work: Work) {
   const ends = new Map<number, number>()
+  const codeTags = new Map<number, CodeTag>()
+  const htmlTags = new Map<number, number>()
   const btByWidth = new Map<number, number[]>()
   const ddClosers: number[] = []
   const dClosers: number[] = []
   const pctClosers: number[] = []
   const htmlClosers: number[] = []
+  const codeClosers: { from: number; to: number }[] = []
   if (/[`$%<]/.test(text)) {
     for (let i = 0; i < text.length; ) {
       const c = text[i]!
@@ -84,15 +183,25 @@ function pairs(text: string, work: Work) {
         pctClosers.push(i)
       } else if (c === "-" && text[i + 1] === "-" && text[i + 2] === ">") {
         htmlClosers.push(i)
+      } else if (c === "<" && text[i + 1] === "/" && text.slice(i + 2, i + 6).toLowerCase() === "code") {
+        let j = i + 6
+        while (j < text.length && isWs(text[j])) j++
+        if (text[j] === ">") {
+          codeClosers.push({ from: i, to: j + 1 })
+          i = j + 1
+          continue
+        }
       }
       i++
     }
   }
   const btCursor = new Map<number, number>()
+  const htmlLimits: HtmlLimits = { noDoubleQuote: Infinity, noSingleQuote: Infinity }
   let ddCursor = 0,
     dCursor = 0,
     pctCursor = 0,
-    htmlCursor = 0
+    htmlCursor = 0,
+    codeCursor = 0
   const square: number[] = [],
     round: number[] = []
   for (let i = 0; i < text.length; i++) {
@@ -151,21 +260,38 @@ function pairs(text: string, work: Work) {
       } else i++
       continue
     }
-    if (c === "<" && text.startsWith("<!--", i)) {
-      while (htmlCursor < htmlClosers.length && htmlClosers[htmlCursor]! < i + 4) htmlCursor++
-      if (htmlCursor < htmlClosers.length) {
-        const end = htmlClosers[htmlCursor]! + 3
-        ends.set(i, end)
-        i = end - 1
-      } else i += 3
-      continue
+    if (c === "<") {
+      if (text.startsWith("<!--", i)) {
+        while (htmlCursor < htmlClosers.length && htmlClosers[htmlCursor]! < i + 4) htmlCursor++
+        if (htmlCursor < htmlClosers.length) {
+          const end = htmlClosers[htmlCursor]! + 3
+          ends.set(i, end)
+          i = end - 1
+        } else i += 3
+        continue
+      }
+      const tag = htmlTagAt(text, i, htmlLimits, work)
+      if (tag) {
+        if (!tag.close && !tag.selfClosing && tag.name === "code") {
+          while (codeCursor < codeClosers.length && codeClosers[codeCursor]!.from < tag.end) codeCursor++
+          if (codeCursor < codeClosers.length) {
+            const closer = codeClosers[codeCursor]!
+            codeTags.set(i, { openEnd: tag.end, closeStart: closer.from, end: closer.to })
+            i = closer.to - 1
+            continue
+          }
+        }
+        htmlTags.set(i, tag.end)
+        i = tag.end - 1
+        continue
+      }
     }
     if (c === "[") square.push(i)
     else if (c === "(") round.push(i)
     else if (c === "]" && square.length) ends.set(square.pop()!, i + 1)
     else if (c === ")" && round.length) ends.set(round.pop()!, i + 1)
   }
-  return ends
+  return { ends, codeTags, htmlTags }
 }
 
 export function destination(raw: string): { address: string; title: string | null } | null {
@@ -245,7 +371,7 @@ export function readInline(
   const parts: Inline[] = [],
     literals: Span[] = []
   if (!entry.skips && !/[\\`$%<\[\]#*_~=^]|:\/\/|www\.|mailto:/i.test(text)) return { parts, literals, plain: text }
-  const ends = pairs(text, work)
+  const { ends, codeTags, htmlTags } = pairs(text, work)
   const opened = new Map<string, number>()
   const replace = new Map<number, { end: number; value: string }>()
   const jumps = new Map<number, number>()
@@ -309,6 +435,22 @@ export function readInline(
         i = end
       } else i = c === "$" ? i + 1 : j
       continue
+    }
+    if (c === "<") {
+      const codeTag = codeTags.get(i)
+      if (codeTag) {
+        parts.push({ kind: "code", ...span(i, codeTag.end) })
+        literals.push(span(i, codeTag.end))
+        hide(i, codeTag.end, text.slice(codeTag.openEnd, codeTag.closeStart))
+        i = codeTag.end
+        continue
+      }
+      const tagEnd = htmlTags.get(i)
+      if (tagEnd) {
+        literals.push(span(i, tagEnd))
+        i = tagEnd
+        continue
+      }
     }
     if (c === "[" || ((c === "!" || c === "^") && text[i + 1] === "[")) {
       const embed = c === "!"
