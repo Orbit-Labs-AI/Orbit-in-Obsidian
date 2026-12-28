@@ -1,4 +1,4 @@
-import { execFileSync } from "node:child_process";
+import { execFileSync, spawnSync } from "node:child_process";
 import { existsSync } from "node:fs";
 import { join, posix, resolve, sep } from "node:path";
 import { parseArgs } from "node:util";
@@ -6,7 +6,7 @@ import { API } from "typescript/sync";
 import { bundleInputs } from "./build.ts";
 import { imports, paths } from "./imports.ts";
 
-const testPattern = "test/**/*.test.ts";
+const testPattern = "test/**/*.test.{ts,mts,cts,js,mjs,cjs}";
 
 export function namedTests(dir: string, filters: string[]) {
   const tests = paths(dir, testPattern);
@@ -23,16 +23,16 @@ export function namedTests(dir: string, filters: string[]) {
 }
 
 export function affectedTests(dir: string, changed: string[]) {
+  if (!changed.length) return [];
   const tests = paths(dir, testPattern);
   const affected = new Set(changed);
   if (["../../package.json", "../../package-lock.json", "package.json", "tsconfig.json", "scripts/test.ts"].some(file => affected.has(file))) return tests;
-  if (!changed.some(file => !file.startsWith("../") && !file.endsWith(".md"))) return [];
   const callers = new Map<string, Set<string>>();
   const queue = new Set(tests);
   const api = new API();
   try {
     for (const file of queue) {
-      if (!file.endsWith(".ts") || file.startsWith("../") || !existsSync(join(dir, file))) continue;
+      if (!/\.[cm]?[jt]s$/.test(file) || !existsSync(join(dir, file))) continue;
       const dependencies = imports(api, dir, file).map(edge => edge.target);
       if (file === "scripts/build.ts") dependencies.push(...bundleInputs(dir, changed));
       for (const target of dependencies) {
@@ -44,6 +44,17 @@ export function affectedTests(dir: string, changed: string[]) {
     }
   } finally {
     api.close();
+  }
+  for (const file of changed) {
+    if (!file.startsWith("test/") || queue.has(file)) continue;
+    const snapshot = file.endsWith(".snapshot") && file.slice(0, -".snapshot".length);
+    if (snapshot && tests.includes(snapshot)) {
+      affected.add(snapshot);
+      continue;
+    }
+    let folder = posix.dirname(file);
+    while (folder !== "test" && !tests.some(test => test.startsWith(folder + "/"))) folder = posix.dirname(folder);
+    for (const test of tests) if (test.startsWith(folder + "/")) affected.add(test);
   }
   for (const file of affected) {
     for (const caller of callers.get(file) ?? []) affected.add(caller);
@@ -70,7 +81,9 @@ if (import.meta.main) {
   const files = values.changed ? affectedTests(dir, changes(values.base!)) : namedTests(dir, positionals);
   if (!files.length) console.log("No Orbit tests affected.");
   for (let index = 0; index < files.length; index += 64) {
-    execFileSync(process.execPath, ["--test", "--test-concurrency=2", "--test-timeout=60000", ...files.slice(index, index + 64)],
+    const batch = spawnSync(process.execPath, ["--test", "--test-concurrency=2", "--test-timeout=60000", ...files.slice(index, index + 64)],
       { cwd: dir, stdio: "inherit", timeout: 300_000 });
+    if (batch.error) console.error(batch.error);
+    if (batch.status !== 0) process.exitCode = 1;
   }
 }
