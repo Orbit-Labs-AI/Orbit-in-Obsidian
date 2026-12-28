@@ -39,6 +39,7 @@ export interface PagesHostAdapter {
   looseOf(path: string): readonly LooseWords[];
   carries(path: string): boolean;
   keptAside(path: string, others: readonly string[]): void;
+  outlived(path: string): void;
 }
 
 interface TornWrite {
@@ -57,6 +58,7 @@ interface Page {
   told: boolean;
   readonly kept: Map<string, { readonly id: string; readonly other: string }>;
   readonly settled: Set<string>;
+  readonly outlived: Set<string>;
   users: number;
   tail: Promise<void>;
   readonly wakes: Set<() => void>;
@@ -90,6 +92,10 @@ function isTorn(found: string, cut: TornWrite): boolean {
 
 function inMark(text: string, bom: boolean): string {
   return bom ? "\uFEFF" + text : text;
+}
+
+function wholeClashes(words: readonly LooseWords[]): Map<string, Clash> {
+  return clashKeys(words.map(({ base, text }) => ({ kind: "text", base, ours: text, theirs: "", from: 0, to: text.length })));
 }
 
 function recover(page: Page, found: string): string {
@@ -208,7 +214,12 @@ export class PagesEngine {
     if (!clean) return false;
     return await this.#on(clean, async page => {
       if (plain(baseRaw) !== text) page.closing.push({ base: plain(baseRaw), text });
-      return await this.#save(page);
+      try {
+        return await this.#save(page);
+      } catch (error) {
+        await this.#keep(page, wholeClashes(page.closing));
+        throw error;
+      }
     });
   }
 
@@ -222,13 +233,12 @@ export class PagesEngine {
     if (clean && !this.#adapter.signal.aborted) await this.#changed(clean, this.#outside(clean));
   }
 
-  onFileDeleted(path: string): void {
-    const page = this.#known(path);
-    if (page) {
-      Object.assign(page, { base: undefined, closing: [], torn: undefined, waiting: undefined });
-      this.#release(page);
-    }
+  async onFileDeleted(path: string): Promise<void> {
     this.#rest.forget(path);
+    const page = this.#known(path);
+    if (!page) return;
+    Object.assign(page, { base: undefined, closing: this.#unsaved(page), torn: undefined, waiting: undefined });
+    await this.#on(page.path, page => this.#outlive(page));
   }
 
   onFileRenamed(from: string, to: string): void {
@@ -423,19 +433,42 @@ export class PagesEngine {
         if (open.length || !this.#settle(page, disk, panes, plan, this.#outside(page.path))) return null;
         return Object.assign(settled, { plan, raw: patchRaw(disk, plan.text) }).raw;
       });
-      if (!isThere) return false;
+      if (!isThere) return await this.#outlive(page);
       if (settled.plan && settled.raw !== undefined) {
         await this.#saved(page, settled.plan, settled.raw);
         return true;
       }
       if (!open.length) return false;
-      for (const [key, clash] of open) {
-        const id = crypto.randomUUID();
-        await this.#adapter.clashes.write(id, clashRecord(id, page.path, clash, text, this.#adapter.clock.now()));
-        kept.set(key, { id, other: clash.theirs });
-      }
+      await this.#keep(page, open, text);
     }
     return false;
+  }
+
+  async #keep(page: Page, open: Iterable<[string, Clash]>, whole?: string): Promise<void> {
+    for (const [key, clash] of open) {
+      const id = page.kept.get(key)?.id ?? crypto.randomUUID();
+      await this.#adapter.clashes.write(id, clashRecord(id, page.path, clash, whole ?? clash.ours, this.#adapter.clock.now()));
+      page.kept.set(key, { id, other: clash.theirs });
+    }
+  }
+
+  #unsaved(page: Page): LooseWords[] {
+    const panes = this.#adapter.panesOf(page.path);
+    const base = page.base ?? panes[0]?.base?.() ?? this.#wordsOf(page)[0]?.base;
+    if (base === undefined) return [];
+    const { text, clashes } = this.#plan(page, base, panes);
+    return [{ base: plain(base), text }, ...clashes.map(clash => ({ base: clash.base, text: clash.theirs }))].filter(words => words.text !== words.base);
+  }
+
+  async #outlive(page: Page): Promise<boolean> {
+    if (!page.closing.length) return false;
+    const fresh = page.closing.filter(words => !page.outlived.has(words.text));
+    await this.#keep(page, wholeClashes(fresh));
+    for (const words of fresh) page.outlived.add(words.text);
+    page.closing = [];
+    page.kept.clear();
+    if (fresh.length) this.#adapter.outlived(page.path);
+    return true;
   }
 
   async #saved(page: Page, plan: Plan, raw: string): Promise<void> {
@@ -641,7 +674,7 @@ export class PagesEngine {
   #page(path: string): Page {
     let page = this.#pages.get(path);
     if (!page) {
-      page = { path, base: undefined, closing: [], torn: undefined, waiting: undefined, turning: false, told: false, kept: new Map(), settled: new Set(), users: 0, tail: Promise.resolve(), wakes: new Set() };
+      page = { path, base: undefined, closing: [], torn: undefined, waiting: undefined, turning: false, told: false, kept: new Map(), settled: new Set(), outlived: new Set(), users: 0, tail: Promise.resolve(), wakes: new Set() };
       this.#pages.set(path, page);
     }
     return page;

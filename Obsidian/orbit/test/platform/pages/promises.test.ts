@@ -235,6 +235,7 @@ function createObsidianHarness(): PagesHarness {
     origins,
     clashes: deviceClashes(() => undefined),
     keptAside: () => {},
+    outlived: () => {},
   });
 
   const path = (view: FakeMarkdownView) => view.file?.path ?? "";

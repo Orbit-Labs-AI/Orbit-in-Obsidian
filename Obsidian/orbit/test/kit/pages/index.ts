@@ -259,6 +259,7 @@ export class MemoryPages {
   readonly #sections = new Set<MemorySection>();
   readonly #paths = new Map<string, { path: string }>();
   readonly origins: OriginTracker;
+  readonly outlived: string[] = [];
   readonly told: { readonly path: string; readonly others: readonly string[] }[] = [];
   readonly #lifetime: AbortController;
   readonly #clock: Clock;
@@ -295,6 +296,7 @@ export class MemoryPages {
       clashes,
       carries: path => this.origins.carries(path),
       keptAside: (path, others) => { this.told.push({ path, others }); },
+      outlived: path => { this.outlived.push(path); },
       emit: change => {
         this.events.push(change);
         this.bridge.emit(pageChanged, change);
@@ -468,7 +470,7 @@ export class MemoryPages {
   delete(path: string): void {
     const clean = normalizeVaultPath(path);
     this.files.delete(clean);
-    this.engine.onFileDeleted(clean);
+    void this.engine.onFileDeleted(clean);
   }
 
   flush(path?: string): void {

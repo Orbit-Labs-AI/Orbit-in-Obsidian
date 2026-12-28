@@ -77,6 +77,50 @@ describe("judge of the one door into notes", () => {
     assert.equal(kit.readRaw(path), "one PULLED\n\ntwo typed\n");
   });
 
+  const records = (kit: MemoryPages) => [...kit.files].filter(([key]) => key.startsWith("device:private/conflicts/"))
+    .map(([, record]) => JSON.parse(record) as { path: string; ours: string; theirs: string });
+
+  it("keeps unsaved words on the disk when their note is deleted, and tells the person once", async () => {
+    const { kit } = open("one\n\ntwo\n");
+    const pane = kit.openPane(path);
+    const other = kit.openPane(path, "second");
+    pane.type(" typed", 3);
+    kit.delete(path);
+    await kit.closePane(pane);
+    await kit.closePane(other);
+    assert.deepEqual(records(kit).map(record => record.ours), ["one typed\n\ntwo\n"]);
+    assert.deepEqual(kit.outlived, [path]);
+    assert.equal(kit.readRaw(path), undefined);
+    kit.seed(path, "another note\n");
+    const next = kit.openPane(path);
+    await kit.save(path);
+    assert.equal(next.text, "another note\n");
+    assert.equal(kit.readRaw(path), "another note\n");
+  });
+
+  it("keeps nothing and says nothing when a note without unsaved words is deleted", async () => {
+    const { kit } = open("one\n");
+    const pane = kit.openPane(path);
+    pane.type(" typed", 3);
+    await kit.save(path);
+    kit.delete(path);
+    await kit.closePane(pane);
+    assert.deepEqual([records(kit), kit.outlived], [[], []]);
+  });
+
+  it("keeps the words of a closing note on the disk when it cannot be written, until a later save holds them", async () => {
+    const { kit } = open("one\n");
+    const pane = kit.openPane(path);
+    pane.type(" typed", 3);
+    kit.fault = "write";
+    await assert.rejects(kit.closePane(pane), /EBUSY/);
+    assert.deepEqual(records(kit).map(record => record.ours), ["one typed\n"]);
+    kit.openPane(path);
+    await kit.save(path);
+    assert.equal(kit.readRaw(path), "one typed\n");
+    assert.deepEqual(records(kit), []);
+  });
+
   it("keeps both versions somewhere durable when the same line was typed and synced and the note is closed", async () => {
     const { world, kit } = open("one\n");
     const pane = kit.openPane(path);

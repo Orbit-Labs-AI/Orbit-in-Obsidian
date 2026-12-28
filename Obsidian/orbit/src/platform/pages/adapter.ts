@@ -163,6 +163,7 @@ export function createObsidianPages(options: {
   readonly origins: OriginTracker;
   readonly clashes: ClashStore;
   readonly keptAside: (path: string, others: readonly string[]) => void;
+  readonly outlived: (path: string) => void;
   readonly join?: JoinFn;
   readonly restMs?: number;
   readonly composePollMs?: number;
@@ -307,6 +308,7 @@ export function createObsidianPages(options: {
     looseOf,
     carries: path => origins.carries(path),
     keptAside: options.keptAside,
+    outlived: options.outlived,
   });
   const noticed = (path: string) => engine.onExternalDiskChange(path).catch(() => {});
 
@@ -566,7 +568,7 @@ export function createObsidianPages(options: {
       if (active && isVaultFile(file) && isMarkdownPath(file.path)) void noticed(file.path);
     }),
     app.vault.on("delete", file => {
-      if (active && isVaultFile(file)) engine.onFileDeleted(file.path);
+      if (active && isVaultFile(file)) void engine.onFileDeleted(file.path);
     }),
     app.vault.on("rename", (file, oldPath) => {
       if (active && isVaultFile(file)) engine.onFileRenamed(oldPath, file.path);
