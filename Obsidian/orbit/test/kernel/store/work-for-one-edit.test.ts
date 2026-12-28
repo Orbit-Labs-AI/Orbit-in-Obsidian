@@ -1,5 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
+import { tasks } from "../../kit/world/contracts/tasks.ts";
 import { open, dataset } from "./adapter.ts";
 import { Disk, turn } from "./disk.ts";
 
@@ -48,6 +49,22 @@ for (const size of (process.env.ORBIT_SIZE ? [Number(process.env.ORBIT_SIZE)] : 
     assert.ok(edit.readsOfRow < 100 && edit.compared < 100 && edit.tested < 100, JSON.stringify(edit));
     assert.ok(idle.checkpointBytes < 100_000, JSON.stringify(idle));
     stop.abort();
+    if (size === 10_000) {
+      const baseline = visits();
+      assert.equal(d.tasks().length, size);
+      const reads = visits() - baseline;
+      const table = d.store.table(tasks);
+      const trash = Array.from({ length: 1_000 }, (_, i) => table.change(id(i + 1), { $gone: true }));
+      await d.store.commit({ by: { person: d.person }, via: "window", op: "tasks.delete", do: trash });
+      await d.still();
+      disk.reset();
+      const before = visits();
+      assert.equal(d.tasks().length, size - trash.length);
+      assert.equal(visits() - before, reads);
+      assert.equal(disk.counts.read, 0);
+      assert.equal(trash.filter(c => table.rows.get(c.id)?.shown).length, 0);
+      assert.equal([...d.store.lookUp.deletedOf(tasks)].length, trash.length);
+    }
     await d.close();
   });
 }
