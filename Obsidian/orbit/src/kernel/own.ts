@@ -36,6 +36,7 @@ export const switchModule = operation({
   name: switchName, what: switchName, input: shape({ module: text(80), on: flag(), for: layers }),
   says: (input, language) => `${switchName[language]}: ${JSON.stringify(input)}`,
 });
+export const expired = (at: string, now: number) => now - Date.parse(at) >= 86_400_000;
 const question = recordKey("question"), agreeName = { en: "Approve this plan", zh: "同意此方案" };
 export const questions = collection({ id: "ops.questions", feature: "ops.dispatch", place: "device", key: { key: question },
   fields: { by: json() as Solid<By>, operation: text(200), says: shape({ en: text(20_000), zh: text(20_000) }), plan: json() as Solid<Plan>, at: text(40) } });
@@ -79,7 +80,7 @@ export function doings(store: Store, find: (name: string) => Collection<any> | u
   return new Map<string, Doing>([
     [agree.id, { do(tx, input: Of<typeof agree.input>) {
       const row = tx.need(questions, input.question);
-      if (row.by.person !== tx.by.person || Date.parse(tx.now) - Date.parse(row.at) >= 86_400_000) throw new Refusal("not-allowed", "this plan cannot be approved");
+      if (row.by.person !== tx.by.person || expired(row.at, Date.parse(tx.now))) throw new Refusal("not-allowed", "this plan cannot be approved");
       tx.say(row.plan.seal);
     } }],
     [stopWaiting.id, { do: (_, input: Of<typeof stopWaiting.input>) => ({ without: store.missing(input.of, input.key) }) }],
@@ -90,7 +91,7 @@ export function doings(store: Store, find: (name: string) => Collection<any> | u
         const steps = await Promise.all(act.do.map(async change => {
           const of = find(change.in);
           if (of && !store.has(of)) await store.load(of);
-          if (change.made || Object.hasOwn(change.set, GONE)) return [{ change, path: GONE, before: [] as Head[] }];
+          if (change.made) return [{ change, path: GONE, before: [] as Head[] }];
           return Promise.all(Object.keys(change.set).map(async path => ({ change, path, before: await prior(store, change, path) })));
         }));
         return { act, steps: steps.flat() };
@@ -111,7 +112,12 @@ export function doings(store: Store, find: (name: string) => Collection<any> | u
           }
           if (old && !table.accepts(path, old.value)) { kept.push(target); continue; }
           if (path === GONE && change.set[GONE] !== true) {
-            if (!tx.get(of, id) || table.lastChanges(id).some(a => change.made ? !same(a) : !change.seen.some(b => table.name(a) === table.name(b)))) { kept.push(target); continue; }
+            const last = table.lastChanges(id).map(table.name), covered = old?.about?.["*"]?.map(table.name) ?? [];
+            if (!tx.get(of, id) || (change.made ? !last.every(same) : old?.value !== true || !equal(last.sort(), covered.sort()))) {
+              kept.push(target);
+              if (!change.made) alternatives.push(target + ": keep / delete");
+              continue;
+            }
             tx.delete(of, id);
           } else {
             if (path !== GONE && !tx.get(of, id)) { kept.push(target); continue; }
