@@ -1313,3 +1313,61 @@ test("handles scaled containers, document scrollingElement absolute spill, opaqu
   assert.equal(ovFindings.some(f => f.code === "text-overlap" && f.target.selector.includes("sticky-bad")), true);
   assert.equal(ovFindings.length, 1);
 });
+
+test("text cut by an outer box is reported although its nearest clipping box holds it", () => {
+  const doc = new FakeDocument(420, 640, false);
+  const root = doc.el({ rect: { left: 0, top: 0, width: 420, height: 200 } });
+  const pane = doc.el({
+    rect: { left: 16, top: 16, width: 100, height: 40 },
+    style: { overflowX: "hidden", overflowY: "hidden" },
+  });
+  pane.append(doc.el({
+    classes: ["orbit-card"],
+    text: "Quarterly planning notes",
+    textRects: [{ left: 16, top: 20, width: 240, height: 18 }],
+    rect: { left: 16, top: 16, width: 300, height: 40 },
+    style: { overflowX: "hidden", overflowY: "hidden" },
+  }));
+  root.append(pane);
+  doc.body.append(root);
+
+  const findings = runInspect(root, { checks: ["unreachable-clipping"] });
+  assert.deepEqual(findings.map(f => f.code), ["text-clipped"]);
+});
+
+test("a positioned text outside the box that holds it in the tree is not clipped by that box", () => {
+  const doc = new FakeDocument(420, 640, false);
+  const root = doc.el({ rect: { left: 0, top: 0, width: 420, height: 200 }, style: { position: "relative" } });
+  const row = doc.el({
+    rect: { left: 16, top: 16, width: 60, height: 20 },
+    style: { overflowX: "hidden", overflowY: "hidden" },
+  });
+  row.append(doc.el({
+    text: "Quarterly planning notes",
+    textRects: [{ left: 16, top: 43, width: 240, height: 18 }],
+    rect: { left: 16, top: 40, width: 240, height: 24 },
+    style: { position: "absolute" },
+  }));
+  root.append(row);
+  doc.body.append(root);
+
+  assert.deepEqual(runInspect(root, { checks: ["unreachable-clipping"] }).map(f => f.code), []);
+});
+
+test("a full title further out does not count when a nearer title replaces it", () => {
+  const doc = new FakeDocument(420, 640, false);
+  const fullText = "Quarterly planning notes";
+  const root = doc.el({ rect: { left: 0, top: 0, width: 420, height: 200 } });
+  const row = doc.el({ attrs: { title: fullText }, rect: { left: 16, top: 16, width: 200, height: 24 } });
+  row.append(doc.el({
+    attrs: { title: "Open" },
+    text: fullText,
+    textRects: [{ left: 16, top: 19, width: 180, height: 18 }],
+    rect: { left: 16, top: 16, width: 80, height: 24 },
+    style: { overflowX: "hidden", textOverflow: "ellipsis" },
+  }));
+  root.append(row);
+  doc.body.append(root);
+
+  assert.deepEqual(runInspect(root, { checks: ["unreachable-clipping"] }).map(f => f.code), ["truncated-without-reveal"]);
+});
