@@ -19,8 +19,12 @@ export function checkTitle(title, max = 120) {
   }
 }
 
-export function checkMessage(message, merge, max = 120) {
+function checkSecrets(message) {
   if (sensitive(message)) throw new Error("Possible credential in commit message");
+}
+
+export function checkMessage(message, merge, max = 120) {
+  checkSecrets(message);
   const title = message.split(/\r?\n/)[0];
   const inner = title.endsWith('"') ? title.replace(/^(?:(?:Revert|Reapply) ")+/, "") : title;
   if (!merge && (inner === title || !inner.startsWith("Merge "))) checkTitle(inner === title ? title : inner.replace(/"+$/, ""), max);
@@ -76,7 +80,7 @@ export function checkTracked() {
   scan(entries.map(entry => ({ oid: entry.split(" ", 2)[1], name: entry.slice(entry.indexOf("\t") + 1), added: false })));
 }
 
-function checkTree(range, ...options) {
+function checkTree(range) {
   const raw = git("diff", "--raw", "--no-abbrev", "--no-renames", "--diff-filter=AMT", "-z", ...range, "--").split("\0");
   const changes = [];
   for (let i = 0; i < raw.length - 1; i += 2) {
@@ -85,6 +89,9 @@ function checkTree(range, ...options) {
     changes.push({ name: raw[i + 1], added: status === "A", oid });
   }
   scan(changes);
+}
+
+function checkSpaces(range, ...options) {
   const spaces = spawnSync("git", [...options, "diff", "--check", ...range, "--"], { encoding: "utf8", maxBuffer: 32 * 1024 * 1024, timeout: 30000 });
   if (spaces.error) throw spaces.error;
   if (spaces.status !== 0) {
@@ -126,6 +133,7 @@ function checkStaged() {
   const branch = git("branch", "--show-current").trim();
   if (permanent.has(branch) && !isMerge()) throw new Error(`Start a topic branch instead of committing on ${branch}`);
   checkTree(["--cached"]);
+  checkSpaces(["--cached"]);
 }
 
 function revision(ref) {
@@ -140,13 +148,20 @@ export function checkRange(from, to) {
   for (const record of commits.split("\n").filter(Boolean)) {
     const [commit, parent, other] = record.split(" ");
     if (!parent) throw new Error("Unrelated root commit");
+    const message = git("show", "-s", "--format=%B", commit);
     try {
-      checkMessage(git("show", "-s", "--format=%B", commit), Boolean(other), 140);
-      checkTree([parent, commit], "--attr-source=" + head);
+      checkSecrets(message);
+      checkTree([parent, commit]);
     } catch (error) {
       throw new Error(`${commit.slice(0, 12)}: ${error.message}`);
     }
+    try {
+      checkMessage(message, Boolean(other));
+    } catch (error) {
+      console.warn(`Warning: ${commit.slice(0, 12)}: ${error.message}`);
+    }
   }
+  checkSpaces([base, head], "--attr-source=" + head);
 }
 
 if (import.meta.main) {

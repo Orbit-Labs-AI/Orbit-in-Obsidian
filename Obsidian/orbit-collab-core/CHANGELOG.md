@@ -47,6 +47,7 @@ Version 0.1.0 is in development: these are the changes since 0.0.9 (2026-10-29),
 
 #### Process
 
+- **Suite**: Issue forms separate reproduction steps from expected and actual results, and pull requests ask for evidence in both languages.
 - **Suite**: Pull requests into `next` now link to a parent issue and use consistent labels for zone, kind, risk, size and review state.
 - **Suite**: A reviewed copy of the Git hooks protects every worktree of the clone, and the merge checks inspect every commit again.
 - **Suite**: The README distinguishes released editions from development work and links to private reporting instructions and the code of conduct.

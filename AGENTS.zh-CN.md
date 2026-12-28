@@ -19,7 +19,7 @@
 - 按[开发约定](Obsidian/orbit-collab-core/docs/development.zh-CN.md)（团队协作版）和[个人效率版的开发指南](Obsidian/orbit-personal/docs/development.md)（英文）开发，各以自己分支上的为准：每一轮先找证据；并行工作之前先定契约；端到端测试在隔离环境里跑，绝不碰真实的知识库；然后安装，并写好中英文记录。
 - 改动小而集中，经常提交，并写明要提交的路径；格式是 `<type>(<line>): <summary>`，末尾加上 `Assisted-by: <agent>:<model>`。已推送的提交不变基、不重置、不强制推送、不修补；合并提交要保留。
 - 成员能看到的每项改动，在所属版本的更新日志里记录一次，写在 `## Unreleased` 下，写法见[更新日志的结构](docs/releases.zh-CN.md#更新日志)。
-- 发布只升最后一位版本号，要改的清单文件见[发布流程](docs/releases.zh-CN.md)；维护者没有明确批准这个版本和这个版本号时，绝不升中间或第一位。运行 `node --test scripts/release-policy.test.mjs`，再用 `scripts/release-policy.mjs` 校验这次发布。这里没有 CI，所以把结果写进发布用的拉取请求。
+- 发布只升最后一位版本号，要改的清单文件见[发布流程](docs/releases.zh-CN.md)；维护者没有明确批准这个版本和这个版本号时，绝不升中间或第一位。运行 `node --test scripts/release-policy.test.mjs`，再用 `scripts/release-policy.mjs` 校验这次发布。面向 `next` 的主题分支运行 `node scripts/ci.mjs origin/next`。发布检查的实际结果另写进发布用的拉取请求。
 - 发布用的拉取请求合并后，手工给它的合并提交打上标签 `orbit-collab-v<version>` 或 `orbit-personal-v<version>`，再发布 GitHub Release，附中英文说明。开发版可以发布为预发布版本，标签打在实际安装的那个提交上。标签绝不移动或重建。
 - 插件 ID、文件夹名、包名和记录文件名保持不变，已安装的设备更新时不需要迁移。如果一个构建版本要等所有设备都更新后才能使用，它的更新日志要在“重大更新”里最先说明。
 
