@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { contract, leaving, service, signal, updateSettings, type Caller } from "../../../src/kernel/index.ts";
+import { contract, leaving, offer, service, signal, updateSettings, type Caller } from "../../../src/kernel/index.ts";
 import { add, added, count, counted, desk, drive, fetchTitle, hang, notes, rename, send, settle, size, start, title, words } from "./desk.ts";
 
 test("on leaving, a listener can finish a save beside one that stalls, within the same two seconds", async () => {
@@ -24,6 +24,25 @@ test("on leaving, a listener can finish a save beside one that stalls, within th
   assert.equal(finished, true);
   assert.equal(ended, now + 2000);
   await world.finish(orbit.close());
+});
+
+test("a provider binds the device by default, and uses a named caller only for that turn", async () => {
+  const port = service<{ person: string; signal: AbortSignal }>("file"), of = contract({ id: "desk-provider" });
+  const { world, device, orbit } = await start();
+  await device.close();
+  const { Orbit } = await import("../../../src/kernel/index.ts");
+  let who = "";
+  const bound = await world.finish(Orbit.open(device.host(), [drive(of, (context, caller) => {
+    const local = context.use(port);
+    const scoped = context.use(port, caller);
+    assert.notEqual(scoped.signal === local.signal, true);
+    assert.ok(scoped.signal === caller.signal);
+    who = local.person;
+    return {};
+  })], { person: orbit.person, services: [offer(port, { for: ({ by, signal }) => ({ person: by.person, signal }) })] }));
+  await world.finish(bound.part(of.id).start());
+  assert.equal(who, orbit.person);
+  await world.finish(bound.close());
 });
 
 test("R1 what a person sends is saved although its dialog closes at once", async () => {
