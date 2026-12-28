@@ -1,0 +1,41 @@
+{"old":"identity/store.profile-state","to":"store.account-state"}
+{"old":"kernel/store.bridge-health","to":"store.held-records"}
+{"old":"kernel/store.bridge-layout","to":"store.layout-status"}
+{"old":"kernel/store.bridge-maintain","to":"store.event-packs"}
+{"old":"kernel/task.bridge-pack","to":"store.task-history-pack"}
+{"old":"store/history.pack","to":"store.task-history-pack"}
+{"old":"store/store.catalog","to":"store.catalog","why":"Generated on demand from module declarations instead of writing a shared catalog.json file that different builds overwrite."}
+{"old":"store/store.choice-files","to":"store.choice-records","why":"Whole-file Personal choice records merge into the shared event-sourced decision store so concurrent device edits are never lost."}
+{"old":"store/store.conflicts-by-field","to":"store.field-merge"}
+{"old":"store/store.deletion-receipts","to":"store.deletion-receipts"}
+{"old":"store/store.delivery","to":"store.delivery-receipts"}
+{"old":"store/store.device-caches","to":"store.device-caches","why":"Separate per-plugin cache folders merge into one bounded device cache layer."}
+{"old":"store/store.device-id","to":"store.device-id","why":"Four separate per-plugin device IDs become one device identifier with legacy aliases."}
+{"old":"store/store.drafts","to":"store.drafts","why":"Three separate per-plugin draft stores merge into one device draft service."}
+{"old":"store/store.events","to":"store.event-log","why":"Separate Team and Personal event logs merge into one event format."}
+{"old":"store/store.file-per-device","to":"store.file-per-device"}
+{"old":"store/store.find","to":"store.locate-folder","why":"Team Collaboration and Personal Orbit store layouts unite under one store marker while keeping existing folders intact."}
+{"old":"store/store.flags","to":"store.record-flags","why":"Separate sidecar flag files merge into the record's event stream."}
+{"old":"store/store.folder","to":"store.locate-folder","why":"Team Collaboration and Personal Orbit store layouts unite under one store marker while keeping existing folders intact."}
+{"old":"store/store.held","to":"store.held-records"}
+{"old":"store/store.last-view","to":"store.view-snapshots"}
+{"old":"store/store.late-files","to":"store.late-files"}
+{"old":"store/store.limits","to":"store.capacity-limits"}
+{"old":"store/store.log-cache","to":"store.parsed-index","why":"Separate Team and Personal caches and indexes merge into one device index for all collections."}
+{"old":"store/store.move","why":"Orbit in Obsidian reads layout 1 directly and writes the unified format without requiring a manual folder move."}
+{"old":"store/store.notes-cache","to":"store.parsed-index","why":"Separate Team and Personal caches and indexes merge into one device index for all collections."}
+{"old":"store/store.packs","to":"store.event-packs"}
+{"old":"store/store.page-settings","to":"store.note-metadata-log"}
+{"old":"store/store.read-again","to":"store.busy-retry"}
+{"old":"store/store.readme","to":"store.readme","why":"Team and Personal store README generators become one."}
+{"old":"store/store.record-service","to":"store.collection-readiness"}
+{"old":"store/store.removals","to":"store.intentional-removals"}
+{"old":"store/store.solo-comments","to":"store.event-log","why":"Separate Team and Personal event logs merge into one event format."}
+{"old":"store/store.solo-tasks","to":"store.task-event-log","why":"Personal task event logs and Team Markdown task notes merge into one event-backed task store."}
+{"old":"store/store.state-of-a-person","to":"store.account-state"}
+{"old":"store/store.whole-writes","to":"store.atomic-staging"}
+{"old":"sync/store.device-files","to":"store.file-per-device"}
+{"old":"work/board.projection-warning","to":"store.projection-warning","why":"Moved from Board to store so every derived-copy write failure keeps the authoritative record safe and surfaces a warning."}
+{"old":"work/task.event-store","to":"store.task-event-log","why":"Personal task event logs and Team Markdown task notes merge into one event-backed task store."}
+{"old":"work/task.history-pack","to":"store.task-history-pack"}
+{"old":"work/task.index","to":"store.parsed-index","why":"Separate Team and Personal caches and indexes merge into one device index for all collections."}
