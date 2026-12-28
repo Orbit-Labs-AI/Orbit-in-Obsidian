@@ -1,6 +1,6 @@
 import type { BoardSource, BoardView, Place, Value } from "./types.ts"
-import { fieldOf, first } from "./fields.ts"
-import { rankBetween, rankKey, validRank } from "./rank.ts"
+import { fieldOf, first, positionOf } from "./fields.ts"
+import { rankBetween, validGap } from "./rank.ts"
 
 export type DropTarget =
   | { kind: "group" | "swimlane"; value: Value }
@@ -59,13 +59,12 @@ export function planDrop<T>(items: readonly T[], source: BoardSource<T>, view: B
     if (!rank?.writable || requested.has("rank")) return { ok: false, reason: "read-only", field: "rank" }
     function position(key: string | null) {
       if (key === null) return null
-      const value = first(rank!.read(index.get(key)!))
-      return rankKey(typeof value === "boolean" ? null : value, key)
+      return positionOf(rank!.read(index.get(key)!), key)
     }
     const reverse = view.order[0].direction === "desc"
     const low = position(reverse ? before : after)
     const high = position(reverse ? after : before)
-    if ((low && !validRank(low)) || (high && !validRank(high)) || (low && high && low >= high)) {
+    if (!validGap(low, high)) {
       return { ok: false, reason: "invalid-gap" }
     }
     requested.set("rank", rankBetween(low, high, changeId))
@@ -90,7 +89,7 @@ export function planDrop<T>(items: readonly T[], source: BoardSource<T>, view: B
     if (!field) return { ok: false, reason: "read-only", field: name }
     const current = field.read(item)
     if (first(current) === value) continue
-    if (!field.writable || source.canEdit?.(item, name) === false) return { ok: false, reason: "read-only", field: name }
+    if (!field.writable || source.canEdit?.(item, name, value) === false) return { ok: false, reason: "read-only", field: name }
     if (name === "parent") {
       if (value !== null && typeof value !== "string") return { ok: false, reason: "missing-id" }
       const visited = new Set([id])
