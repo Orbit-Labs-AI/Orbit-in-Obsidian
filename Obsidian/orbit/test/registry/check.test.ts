@@ -1,0 +1,449 @@
+import assert from "node:assert/strict";
+import { test } from "node:test";
+import type { ContractLike, Declaration, Feature, FeatureId, MergeRow, Module, OldKey, RegistryInput, Term, TestState } from "../../scripts/registry/types.ts";
+import { command } from "../../scripts/registry/types.ts";
+import { check, formatFeature, oldKey, orbitKey, parseOldKey, projectContract, projectOrbitContract, readTests, splitMerge, validateMergeRows } from "../../scripts/registry/check.ts";
+
+function shelfFixture() {
+  const features: Feature<"shelf">[] = [
+    {
+      id: "shelf.pin",
+      zh: "置顶书架上的笔记",
+      en: "Pin a note on the shelf",
+      what: "Keep a note at the top of the shelf until unpinned.",
+    },
+  ];
+  const pin = {
+    kind: "operation",
+    id: "shelf.pin",
+    feature: "shelf.pin",
+    name: { zh: "置顶书架上的笔记", en: "Pin a note on the shelf" },
+  } as const;
+  const pins = {
+    kind: "record",
+    id: "shelf.pins",
+    feature: "shelf.pin",
+    name: { zh: "书架顺序", en: "Shelf order" },
+  } as const;
+  const shelfContract = {
+    id: "shelf",
+    name: { zh: "书架", en: "Shelf" },
+    collections: [pins],
+    operations: { pinNote: pin },
+    events: [{ kind: "event", id: "shelf.pinned", feature: "shelf.pin", name: { zh: "笔记已置顶", en: "Note pinned" }, of: pins }],
+    settings: [{ kind: "setting", id: "shelf.limit", feature: "shelf.pin", name: { zh: "置顶上限", en: "Pin limit" } }],
+    gives: [command(pin, "team/demo/command/pin-note", "personal/demo/command/pin")],
+  } as const satisfies ContractLike;
+
+  const { module: shelf, errors } = projectContract(shelfContract, features, {
+    contractFile: "src/contracts/shelf.ts",
+    implFile: "src/modules/shelf/index.ts",
+  });
+  assert.deepEqual(errors, []);
+  const { tests } = readTests([
+    { testFile: "test/modules/shelf/pin.test.ts", source: 'test("pin", { tags: ["shelf.pin"] }, () => {})' },
+  ]);
+  const words: Term[] = [
+    { id: "shelf", zh: "书架", en: "Shelf", not: ["书柜", "bookcase"], forms: ["shelves"] },
+    { id: "approve", zh: "通过", en: "Approve", not: [], teamOnly: true },
+    { id: "review", zh: "审阅", en: "Review", not: [], teamOnly: true },
+    { id: "maintainer", zh: "维护者", en: "Maintainer", not: ["管理员", "Admin"], teamOnly: true },
+    { id: "team", zh: "团队", en: "Team", not: [], teamOnly: true },
+  ];
+  const registry: RegistryInput = {
+    modules: [shelf],
+    words,
+    released: new Set<OldKey>(["team/demo/command/pin-note"]),
+    awaited: new Set<OldKey>(["personal/demo/command/pin"]),
+    live: new Set<OldKey>(),
+    rows: new Set(["work/shelf.pin", "content/shelf.keep-first"]),
+    old: [
+      { old: "work/shelf.pin", to: "shelf.pin" },
+      { old: "content/shelf.keep-first", to: "shelf.pin", why: "Both controls change the same pin." },
+    ],
+    tests,
+  };
+  return registry;
+}
+
+type MutableModule = {
+  id: string;
+  zh: string;
+  en: string;
+  shown?: boolean;
+  needs: string[];
+  features: Record<string, unknown>[];
+  things: Record<string, unknown>[];
+  refs?: { at: string; target: string }[];
+  labels?: { zh: string; en: string }[];
+  contractFile?: string;
+  implFile?: string;
+};
+
+type SampleContext = {
+  input: {
+    modules: MutableModule[];
+    words: Term[];
+    released: Set<OldKey>;
+    awaited: Set<OldKey>;
+    live: Set<OldKey>;
+    rows: Set<string>;
+    old: Record<string, unknown>[];
+    tests: Map<FeatureId, TestState>;
+    partial?: boolean;
+  };
+  shelf: MutableModule;
+  by: (kind: string, id: string) => Record<string, unknown>;
+  drop: (kind: string, id: string) => void;
+};
+
+function sample(): SampleContext {
+  const base = shelfFixture();
+  const m = base.modules[0]!;
+  const shelf: MutableModule = {
+    id: m.id,
+    zh: m.zh,
+    en: m.en,
+    needs: [...m.needs],
+    features: [
+      ...structuredClone(m.features) as unknown as Record<string, unknown>[],
+      { id: "shelf.unpin", zh: "取消置顶书架上的笔记", en: "Unpin a shelf note", what: "Remove a note from the pinned list." },
+    ],
+    things: [
+      ...m.things.map(t => ({ ...t, ...(t.replaces ? { replaces: [...t.replaces] } : {}), ...(t.refs ? { refs: [...t.refs] } : {}) })) as Record<string, unknown>[],
+      { kind: "operation", id: "shelf.unpin", feature: "shelf.unpin", at: "src/contracts/shelf.ts#operation:shelf.unpin", handler: "src/modules/shelf/index.ts#operations.unpin" },
+      { kind: "command", id: "shelf.unpin", feature: "shelf.unpin", at: "src/contracts/shelf.ts#command:shelf.unpin" },
+    ],
+    ...(m.contractFile ? { contractFile: m.contractFile } : {}),
+    ...(m.implFile ? { implFile: m.implFile } : {}),
+  };
+  const released = new Set<OldKey>([
+    "team/demo/command/pin-note",
+    ...shelf.features.map(f => orbitKey("feature", f["id"] as string)),
+    ...shelf.things.map(t => orbitKey(t["kind"] as Declaration["kind"], t["id"] as string)),
+  ]);
+  const input = {
+    modules: [shelf],
+    words: structuredClone(base.words) as Term[],
+    released,
+    awaited: new Set<OldKey>(["personal/demo/command/pin"]),
+    live: new Set<OldKey>(),
+    rows: new Set(["work/shelf.pin", "content/shelf.keep-first"]),
+    old: [
+      { old: "work/shelf.pin", to: "shelf.pin" },
+      { old: "content/shelf.keep-first", to: "shelf.pin", why: "Both controls change the same pin." },
+    ],
+    tests: new Map<FeatureId, TestState>([["shelf.pin", "passed"], ["shelf.unpin", "passed"]]),
+  };
+  const by = (kind: string, id: string) => shelf.things.find(t => t["kind"] === kind && t["id"] === id)!;
+  const drop = (kind: string, id: string) => {
+    shelf.things = shelf.things.filter(t => t["kind"] !== kind || t["id"] !== id);
+  };
+  return { input, shelf, by, drop };
+}
+
+function rejects(input: unknown, message: RegExp, release = true) {
+  const { errors } = check(input as RegistryInput, release);
+  assert.match(errors.join("\n"), message);
+}
+
+test("example contract projects all five items with file and handler, stays tested until validated proof exists", () => {
+  const registry = shelfFixture();
+  const { errors, rows, takeover } = check(registry, false);
+  assert.deepEqual(errors, []);
+  assert.equal(rows.length, 1);
+  assert.equal(rows[0]!.state, "tested");
+  assert.equal(rows[0]!.items.length, 5);
+  const op = rows[0]!.items.find(i => i.kind === "operation")!;
+  const cmd = rows[0]!.items.find(i => i.kind === "command")!;
+  const setting = rows[0]!.items.find(i => i.kind === "setting")!;
+  assert.equal(op.at, "src/contracts/shelf.ts#operation:shelf.pin");
+  assert.equal(op.handler, "src/modules/shelf/index.ts#operations.pinNote");
+  assert.equal(cmd.name.en, op.name.en);
+  assert.equal(cmd.handler, "src/modules/shelf/index.ts#operations.pinNote");
+  assert.equal(setting.at, "src/contracts/shelf.ts#setting:shelf.limit");
+  assert.deepEqual(takeover, [
+    { from: "personal/demo/command/pin", to: "command:shelf.pin" },
+    { from: "team/demo/command/pin-note", to: "command:shelf.pin" },
+  ]);
+  assert.match(formatFeature(rows[0]!), /fn src\/modules\/shelf\/index\.ts#operations\.pinNote/);
+  assert.match(check(registry, true).errors.join("\n"), /shelf\.pin: tested; no passing test proves it/);
+});
+
+test("readTests never marks a feature proven without a validated proof reader", () => {
+  const files = [{ testFile: "test/modules/shelf/a.test.ts", source: 'test("x", { tags: ["shelf.pin"] }, () => {})' }];
+  assert.equal(readTests(files).tests.get("shelf.pin"), "named");
+  assert.equal(readTests(files, () => false).tests.get("shelf.pin"), "named");
+  assert.equal(readTests(files, (id, list) => id === "shelf.pin" && list.includes("test/modules/shelf/a.test.ts")).tests.get("shelf.pin"), "passed");
+});
+
+test("projectContract reads Core Contract kinds, handlers, refs, labels, Collection.label, Setting replaces objects, and checks section order", () => {
+  const opA = { kind: "operation", id: "desk.add", feature: "desk.add", name: { zh: "添加", en: "Add" }, with: [{ id: "shelf.pin" }] } as const;
+  const opB = { kind: "operation", id: "desk.clear", feature: "desk.add", name: { zh: "清空", en: "Clear" } } as const;
+  const col = { kind: "record", id: "desk.items", name: "desk.items", label: { zh: "书桌条目", en: "Desk items" }, feature: "desk.add" } as const;
+  const ev = { kind: "event", id: "desk.added", feature: "desk.add", of: col } as const;
+  const contract: ContractLike = {
+    id: "desk",
+    words: { zh: "书桌", en: "Desk" },
+    needs: [{ id: "shelf" }],
+    collections: [col],
+    operations: { clear: opB, add: opA },
+    events: [ev],
+    settings: [{
+      kind: "setting",
+      id: "desk.max",
+      feature: "desk.add",
+      name: { zh: "上限", en: "Max" },
+      replaces: [{ key: "team/demo/setting/desk-max" }],
+      fromOld: (x: unknown) => x,
+    }],
+    properties: [{ kind: "property", id: "orbit_desk", feature: "desk.add" }],
+    follows: { onPin: { event: { id: "shelf.pinned" }, feature: "desk.add" } },
+    gives: [
+      { kind: "view", id: "desk.view", feature: "desk.add", name: { zh: "书桌视图", en: "Desk view" } },
+      { kind: "fence", id: "desk.block", feature: "desk.add", data: { fence: "orbit-desk" } },
+      { kind: "link", id: "desk.open", feature: "desk.add", data: { kind: "link", invokes: opA } },
+      { kind: "menu", id: "desk.menu", feature: "desk.add", data: { kind: "menu", invokes: { id: "shelf.pin" } } },
+    ],
+    labels: { empty: { zh: "空的", en: "Empty" } },
+  };
+  const { module, errors } = projectContract(contract, [{ id: "desk.add", zh: "放到书桌上", en: "Put on desk", what: "Place an item." }]);
+  assert.match(errors.join("\n"), /desk\/operations: keep declarations in the order of their IDs/);
+  assert.equal(module.zh, "书桌");
+  assert.equal(module.things.find(t => t.kind === "record")?.name?.en, "Desk items");
+  assert.equal(module.things.find(t => t.kind === "operation" && t.id === "desk.add")?.handler, "src/modules/desk/index.ts#operations.add");
+  assert.equal(module.things.find(t => t.kind === "view")?.handler, 'src/modules/desk/index.ts#gives["desk.view"]');
+  assert.equal(module.things.find(t => t.kind === "fence")?.id, "orbit-desk");
+  assert.deepEqual(module.things.find(t => t.kind === "setting")?.replaces, ["team/demo/setting/desk-max"]);
+  assert.equal(module.things.find(t => t.kind === "setting")?.handler, "src/contracts/desk.ts#setting:desk.max.fromOld");
+  assert.equal(module.refs?.length, 2);
+});
+
+test("projectOrbitContract routes src/kernel/own.ts declarations to ID-prefix modules and allows cross-module features, refusing any other ID", () => {
+  const valid = new Set(["ops", "config", "runtime", "sync"]);
+  const own: ContractLike = {
+    id: "orbit",
+    fixed: true,
+    words: { zh: "Orbit", en: "Orbit" },
+    collections: [{ kind: "record", id: "config.settings", feature: "runtime.shared-engines" }],
+    operations: {
+      undo: { kind: "operation", id: "ops.undo", feature: "ops.dispatch", name: { zh: "撤销", en: "Undo" } },
+      resolveConflict: { kind: "operation", id: "ops.resolve-conflict", feature: "sync.conflict-card", name: { zh: "解决冲突", en: "Resolve conflict" } },
+      updateSettings: { kind: "operation", id: "config.update", feature: "runtime.shared-engines", name: { zh: "更改设置", en: "Change settings" } },
+    },
+  };
+  const projected = projectOrbitContract(own, valid);
+  assert.deepEqual(projected.errors, []);
+  assert.deepEqual([...projected.byModule.keys()].sort(), ["config", "ops"]);
+  assert.equal(projected.byModule.get("ops")!.things.every(t => t.anyFeatureModule === true), true);
+
+  const modules: Module[] = [
+    {
+      id: "runtime", zh: "运行时", en: "Runtime", shown: false, needs: [],
+      features: [{ id: "runtime.shared-engines", zh: "共用核心引擎", en: "Share core engines", what: "Share engines." }],
+      things: [],
+    },
+    {
+      id: "ops", zh: "操作", en: "Operations", shown: false, needs: ["runtime"],
+      features: [{ id: "ops.dispatch", zh: "统一分发", en: "Unified dispatch", what: "Dispatch ops." }],
+      things: projected.byModule.get("ops")!.things,
+    },
+    {
+      id: "config", zh: "设置", en: "Settings", needs: ["runtime"],
+      features: [],
+      things: projected.byModule.get("config")!.things,
+    },
+    {
+      id: "sync", zh: "同步", en: "Sync", needs: ["runtime"],
+      features: [{ id: "sync.conflict-card", zh: "冲突卡片", en: "Conflict card", what: "Show conflicts." }],
+      things: [],
+    },
+  ];
+  const checked = check({
+    modules, words: [], released: new Set(), awaited: new Set(), live: new Set(), rows: new Set(), old: [], tests: new Map(), partial: true,
+  }, false);
+  assert.deepEqual(checked.errors, []);
+
+  const wrongId = projectOrbitContract({ ...own, id: "other" }, valid);
+  assert.match(wrongId.errors.join("\n"), /only the single kernel contract with id "orbit" may span modules/);
+
+  const unknownPrefix = projectOrbitContract({
+    id: "orbit",
+    words: { zh: "Orbit", en: "Orbit" },
+    operations: { bad: { kind: "operation", id: "phantom.run", feature: "ops.dispatch", name: { zh: "坏", en: "Bad" } } },
+  }, valid);
+  assert.match(unknownPrefix.errors.join("\n"), /route each orbit declaration to one of the 65 modules/);
+});
+
+test("oldKey keeps the last segment unencoded and maps hotkey to command", () => {
+  assert.equal(oldKey({ product: "team", plugin: "orbit-identity", kind: "event", id: "orbit-identity:changed" }), "team/orbit-identity/event/orbit-identity:changed");
+  assert.equal(oldKey({ product: "team", plugin: "orbit-identity", kind: "record", id: "Collaboration/team/members.json" }), "team/orbit-identity/record/Collaboration/team/members.json");
+  assert.equal(oldKey({ product: "team", plugin: "demo", kind: "hotkey", id: "pin-note" }), "team/demo/command/pin-note");
+  assert.deepEqual(parseOldKey("orbit/orbit/setting/shelf.limit"), { product: "orbit", plugin: "orbit", kind: "setting", id: "shelf.limit" });
+  assert.equal(parseOldKey("bad/key"), null);
+});
+
+test("lifecycle after dev.24 release: rename setting, rename feature, retire feature, move module with 0 ID renames", () => {
+  const a = sample();
+  Object.assign(a.by("setting", "shelf.limit"), { id: "shelf.maximum", replaces: [orbitKey("setting", "shelf.limit")] });
+  a.shelf.things.sort((x, y) => String(x["id"]) < String(y["id"]) ? -1 : String(x["id"]) > String(y["id"]) ? 1 : 0);
+  assert.deepEqual(check(a.input as unknown as RegistryInput, true).errors, []);
+
+  const b = sample();
+  b.shelf.features[1]!["id"] = "shelf.release";
+  for (const t of b.shelf.things) if (t["feature"] === "shelf.unpin") t["feature"] = "shelf.release";
+  b.input.tests.delete("shelf.unpin");
+  b.input.tests.set("shelf.release", "passed");
+  b.input.old.push({ old: orbitKey("feature", "shelf.unpin"), to: "shelf.release" });
+  assert.deepEqual(check(b.input as unknown as RegistryInput, true).errors, []);
+
+  const c = sample();
+  c.shelf.features.pop();
+  c.drop("operation", "shelf.unpin");
+  c.drop("command", "shelf.unpin");
+  c.input.tests.delete("shelf.unpin");
+  c.input.old.push(
+    { old: orbitKey("feature", "shelf.unpin"), why: "Nobody used it." },
+    { old: orbitKey("operation", "shelf.unpin"), why: "Nobody used it." },
+    { old: orbitKey("command", "shelf.unpin"), why: "Nobody used it." },
+  );
+  assert.deepEqual(check(c.input as unknown as RegistryInput, true).errors, []);
+
+  const d = sample();
+  const desk: MutableModule = {
+    id: "desk",
+    zh: "书桌",
+    en: "Desk",
+    needs: [],
+    features: [d.shelf.features.shift()!],
+    things: d.shelf.things.filter(t => t["feature"] === "shelf.pin"),
+  };
+  d.shelf.things = d.shelf.things.filter(t => t["feature"] !== "shelf.pin");
+  d.input.modules.push(desk);
+  assert.deepEqual(check(d.input as unknown as RegistryInput, true).errors, []);
+
+  const e = sample();
+  e.input.old[0]!["to"] = ["shelf.pin", "shelf.unpin"];
+  assert.deepEqual(check(e.input as unknown as RegistryInput, true).errors, []);
+});
+
+test("properties, records and events may share names across modules; operations, settings and views must stay unique", () => {
+  const { input } = sample();
+  input.modules.push({
+    id: "desk",
+    zh: "书桌",
+    en: "Desk",
+    needs: [],
+    features: [{ id: "desk.sort", zh: "整理书桌", en: "Sort the desk", what: "Keep desk items sorted." }],
+    things: [
+      { kind: "property", id: "desk.archived", feature: "desk.sort", name: { zh: "已归档", en: "Archived" } },
+      { kind: "event", id: "desk.pinned", feature: "desk.sort", name: { zh: "笔记已置顶", en: "Note pinned" } },
+      { kind: "record", id: "desk.pins", feature: "desk.sort", name: { zh: "书架顺序", en: "Shelf order" } },
+    ],
+  });
+  input.modules[0]!.things.unshift({ kind: "property", id: "shelf.archived", feature: "shelf.pin", name: { zh: "已归档", en: "Archived" } });
+  input.tests.set("desk.sort", "passed");
+  assert.deepEqual(check(input as unknown as RegistryInput, true).errors, []);
+});
+
+test("plain-language 通过 and English review do not trip teamOnly solo check; hidden and changed solo rows may mention team words", () => {
+  const ctx = sample();
+  ctx.shelf.features.push(
+    { id: "shelf.via-picker", zh: "通过选择器置顶笔记", en: "Pin a note via picker", what: "Open picker." },
+    { id: "shelf.via-op", zh: "通过操作查询书架", en: "Query shelf via operation", what: "Expose op." },
+    { id: "shelf.wait-check", zh: "拦截异常书架等待决定", en: "Hold broken shelf for review", what: "Hold for check." },
+    { id: "shelf.team-only-hidden", zh: "由维护者审阅书架", en: "Maintainer review of shelf", what: "Team only.", solo: "hidden" },
+    { id: "shelf.team-changed", zh: "通过团队审批", en: "Approve with team", what: "Team approval.", solo: "changed: skip approval alone" },
+  );
+  ctx.shelf.features.sort((a, b) => String(a["id"]).localeCompare(String(b["id"])));
+  for (const f of ctx.shelf.features) ctx.input.tests.set(f["id"] as FeatureId, "passed");
+  assert.deepEqual(check(ctx.input as unknown as RegistryInput, false).errors, []);
+});
+
+for (const [title, change, message, release = true] of [
+  ["missing zh or en name", ({ shelf }: SampleContext) => { shelf.features[0]!["zh"] = " "; }, /give both a Chinese and an English name/],
+  ["duplicate feature name (case/width folded)", ({ shelf }: SampleContext) => { shelf.features[1]!["en"] = "ＰＩＮ  a NOTE on the shelf"; }, /is already called/],
+  ["bad module ID", ({ shelf }: SampleContext) => { shelf.id = "Bad_Id"; }, /use a unique lowercase module ID/],
+  ["duplicate module ID", ({ input }: SampleContext) => { input.modules.push({ id: "shelf", zh: "书架二", en: "Shelf two", needs: [], features: [], things: [] }); }, /use a unique lowercase module ID/],
+  ["unsorted features array", ({ shelf }: SampleContext) => { shelf.features.reverse(); }, /keep features in the order of their IDs/],
+  ["handwritten derived field on product feature", ({ shelf }: SampleContext) => { shelf.features[0]!["status"] = "proven"; }, /keep only id, zh, en, what/],
+  ["new ID with wrong module prefix", ({ shelf }: SampleContext) => { shelf.things.unshift({ kind: "setting", id: "desk.colour", feature: "shelf.pin", name: { zh: "颜色", en: "Colour" } }); }, /a new ID is shelf\.<short-name>/],
+  ["duplicate feature ID across modules", ({ input, shelf }: SampleContext) => { input.modules.push({ id: "desk", zh: "书桌", en: "Desk", needs: [], features: [{ ...shelf.features[0]! }], things: [] }); }, /in shelf and in desk; keep one/],
+  ["unsorted things array", ({ shelf }: SampleContext) => { shelf.things.reverse(); }, /keep declarations in the order of their IDs/],
+  ["unsupported kind outside the nine", ({ shelf }: SampleContext) => { shelf.things.push({ kind: "api", id: "shelf.z", feature: "shelf.pin" }); }, /api is not one of the nine declared kinds/],
+  ["free kind with host prefix", ({ shelf }: SampleContext) => { shelf.things.unshift({ kind: "fence", id: "orbit:bad", feature: "shelf.pin" }); }, /without whitespace or host prefix/],
+  ["duplicate declaration key", ({ shelf, by }: SampleContext) => { shelf.things.push({ ...by("record", "shelf.pins") }); }, /declared by shelf and by shelf; keep one/],
+  ["thing without an existing feature", ({ by }: SampleContext) => { delete by("command", "shelf.pin")["feature"]; }, /name an existing feature/],
+  ["thing serves another module's feature without needs", ({ input }: SampleContext) => { input.modules.push({ id: "desk", zh: "书桌", en: "Desk", needs: [], features: [{ id: "desk.lay", zh: "放到书桌上", en: "Lay on the desk", what: "Lay." }], things: [{ kind: "setting", id: "desk.sort", feature: "shelf.pin", name: { zh: "排序", en: "Sort" } }] }); input.tests.set("desk.lay", "passed"); }, /serves shelf\.pin in shelf, which desk does not need/],
+  ["command with its own name", ({ by }: SampleContext) => { by("command", "shelf.pin")["name"] = { zh: "放到最前", en: "Keep on top" }; }, /remove name; a command has the name of its operation/],
+  ["command without its operation", ({ drop }: SampleContext) => { drop("operation", "shelf.unpin"); }, /declare operation:shelf\.unpin or fix the reference/],
+  ["cross-module reference without needs", ({ input }: SampleContext) => { input.modules.push({ id: "desk", zh: "书桌", en: "Desk", needs: [], features: [{ id: "desk.lay", zh: "放到书桌上", en: "Lay on the desk", what: "Lay." }], things: [{ kind: "operation", id: "desk.lay", feature: "desk.lay" }], refs: [{ at: "desk#button:desk.btn", target: "operation:shelf.pin" }] }); input.tests.set("desk.lay", "passed"); }, /uses operation:shelf\.pin in shelf, which desk does not need/],
+  ["replaces unknown released key", ({ by }: SampleContext) => { by("command", "shelf.pin")["replaces"] = ["team/demo/command/typo"]; }, /no released version has team\/demo\/command\/typo/],
+  ["replaces key of wrong kind", ({ input, by }: SampleContext) => { input.released.add("team/demo/setting/pin-note"); by("command", "shelf.pin")["replaces"] = ["team/demo/setting/pin-note"]; }, /has kind setting, not command/],
+  ["released key claimed twice", ({ by }: SampleContext) => { by("command", "shelf.unpin")["replaces"] = ["team/demo/command/pin-note"]; }, /claimed by command:shelf\.pin and by command:shelf\.unpin; choose one/],
+  ["duplicate line in old.jsonl", ({ input }: SampleContext) => { input.old.push({ old: "work/shelf.pin", to: "shelf.unpin" }); }, /appears twice in old\.jsonl; keep one/],
+  ["old.jsonl line with neither valid feature nor why", ({ input }: SampleContext) => { input.old[0] = { old: "work/shelf.pin" }; }, /point it at an existing feature or say why it goes/],
+  ["non-feature released key redirected in old.jsonl instead of replaces", ({ input }: SampleContext) => { input.old.push({ old: "team/demo/command/pin-note", to: "shelf.pin" }); }, /put team\/demo\/command\/pin-note in replaces on its successor/],
+  ["claimed key is still declared", ({ by }: SampleContext) => { by("setting", "shelf.limit")["replaces"] = [orbitKey("setting", "shelf.limit")]; }, /still declared, so setting:shelf\.limit cannot replace or retire it/],
+  ["missing old survey row", ({ input }: SampleContext) => { input.old.pop(); }, /content\/shelf\.keep-first: map this old row/],
+  ["old registration still live beside claim", ({ input }: SampleContext) => { input.live.add("team/demo/command/pin-note"); }, /remove the old registration in the change that claims it/],
+  ["released setting renamed without replaces", ({ by }: SampleContext) => { by("setting", "shelf.limit")["id"] = "shelf.maximum"; }, /orbit\/orbit\/setting\/shelf\.limit: released and gone/],
+  ["not-word in shown name", ({ by }: SampleContext) => { by("setting", "shelf.limit")["name"] = { zh: "书柜上限", en: "Shelf limit" }; }, /say 书架 \/ Shelf, not "书柜"/],
+  ["mixed pair mismatch in label", ({ input, shelf }: SampleContext) => { input.words.push({ id: "archive", zh: "旧书柜", en: "Archive", not: [], mixed: [{ name: "书架", is: "shelf" }] }); shelf.labels = [{ zh: "书架", en: "Archive" }]; }, /say 旧书柜 \/ Archive, not "书架"/],
+  ["teamOnly bilingual approve leak in solo-same feature", ({ shelf }: SampleContext) => { shelf.features[0]!["zh"] = "通过书架置顶"; shelf.features[0]!["en"] = "Approve shelf pin"; }, /is team-only; hide this feature in solo/],
+  ["teamOnly unambiguous maintainer leak in solo-same setting", ({ by }: SampleContext) => { by("setting", "shelf.limit")["name"] = { zh: "维护者上限", en: "Pin limit" }; }, /"维护者" \(维护者 \/ Maintainer\) is team-only/],
+  ["teamOnly module name on shown module with solo-same feature", ({ shelf }: SampleContext) => { shelf.zh = "团队书架"; shelf.en = "Team shelf"; }, /module:shelf: "团队" \(团队 \/ Team\) is team-only/],
+  ["test names nonexistent feature", ({ input }: SampleContext) => { input.tests.set("shelf.ghost", "passed"); }, /tests: shelf\.ghost is not a feature/],
+  ["unproven feature blocks release", ({ input }: SampleContext) => { input.tests.set("shelf.unpin", "named"); }, /shelf\.unpin: tested; no passing test proves it/],
+  ["open feature blocks release", ({ input }: SampleContext) => { input.tests.delete("shelf.unpin"); }, /shelf\.unpin: open; no passing test proves it/],
+] as const) {
+  test(title, () => {
+    const ctx = sample();
+    change(ctx);
+    rejects(ctx.input, message, release);
+  });
+}
+
+test("validateMergeRows catches every staging merge defect and splitMerge converts mechanically", () => {
+  const row = (id: FeatureId, more: Record<string, unknown> = {}): MergeRow => ({
+    id,
+    zh: "甲 " + id,
+    en: "Row " + id,
+    what: "One outcome.",
+    solo: "same",
+    level: "main",
+    from: ["work/" + id],
+    fate: "keep",
+    ...more,
+  } as unknown as MergeRow);
+  const ok = [
+    row("shelf.a", { solo: "same: detail" }),
+    row("shelf.b", { solo: "hidden: no team", level: "advanced", fate: "merge", why: "Combined." }),
+    row("shelf.c", { solo: "changed: local only", from: [], fate: "new" }),
+    row("shelf.d", { fate: "drop", why: "Retired." }),
+  ];
+  const okErrs: string[] = [];
+  const split = validateMergeRows("shelf", ok, okErrs);
+  assert.deepEqual(okErrs, []);
+  assert.deepEqual(split.features.map(f => [f.id, f.solo, f.level]), [
+    ["shelf.a", undefined, undefined],
+    ["shelf.b", "hidden", "advanced"],
+    ["shelf.c", "changed: local only", undefined],
+  ]);
+  assert.equal(split.old.length, 3);
+  assert.deepEqual(split.old[2], { old: "work/shelf.d", why: "Retired." });
+  assert.equal(splitMerge(ok).features.length, 3);
+
+  const checkErr = (rows: MergeRow[], pattern: RegExp) => {
+    const errs: string[] = [];
+    validateMergeRows("shelf", rows, errs);
+    assert.match(errs.join("\n"), pattern);
+  };
+  checkErr([row("shelf.b"), row("shelf.a")], /keep rows in the order of their IDs/);
+  checkErr([row("shelf.a"), row("shelf.a")], /duplicate row in shelf\.jsonl/);
+  checkErr([row("shelf.a", { status: "done" })], /remove derived or unknown fields: status/);
+  checkErr([row("other.a")], /use shelf\.<short-name>/);
+  checkErr([row("shelf.a", { solo: "sometimes" })], /give what, solo/);
+  checkErr([row("shelf.a", { fate: "drop" })], /set fate and give why/);
+  checkErr([row("shelf.a", { fate: "new", from: ["work/shelf.a"] })], /list survey\/id keys in from; only new uses \[\]/);
+});
