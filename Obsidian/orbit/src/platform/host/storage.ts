@@ -102,6 +102,7 @@ export function offline(files: Disk): Pick<Host, "disk" | "carrier"> {
       },
     },
     carrier: {
+      kind: "none",
       most: Number.MAX_SAFE_INTEGER,
       carries: () => ({ yes: true }),
       arrived({ path, bytes, sum }) {

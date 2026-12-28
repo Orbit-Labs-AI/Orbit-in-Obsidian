@@ -35,7 +35,11 @@ test("two windows use one image; another profile reconstructs its view from real
   await one.close();
   const done = await two.me.call(switchModule, { module: "demo", on: false, for: "person" }, { press: two.press() });
   assert.ok(done.act);
-  assert.equal((await readdir(join(root, "Orbit/log", host.device.id))).length, 1);
+  assert.equal((await two.me.travel(done.act)).is, "only-here");
+  const names = await readdir(join(root, "Orbit/log", host.device.id));
+  assert.equal(names.length, 1);
+  await host.disk.read("log/" + host.device.id + "/" + names[0]!);
+  assert.equal((await two.me.travel(done.act)).is, "only-here");
   const expected = two.me.get(settings, "orbit@me");
   assert.ok(expected);
   await two.close();

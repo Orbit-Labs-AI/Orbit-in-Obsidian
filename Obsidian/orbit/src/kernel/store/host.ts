@@ -27,6 +27,7 @@ export interface Keys {
 }
 
 export interface Carrier {
+  readonly kind?: "git" | "obsidian-sync" | "folder" | "none";
   readonly most: number;
   carries(path: string, bytes: number): { yes: true } | { yes: false; why: string; says: Words };
   arrived(piece: { path: string; bytes: number; sum: string }): "yes" | "not-yet" | "never";

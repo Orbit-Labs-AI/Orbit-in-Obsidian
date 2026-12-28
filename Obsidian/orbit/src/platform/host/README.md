@@ -21,6 +21,6 @@ A phone cannot inspect the previous folder. It treats a new Obsidian vault ID fo
 
 ## When work runs
 
-Startup and wake check the log, not the vault’s notes. Vault events name individual changed paths. Visibility, resume, time changes and a clock check on focus wake the scheduler without polling. Without a sync service, only a readback matching the exact length and digest counts as a receipt.
+Startup and wake check the log, not the vault’s notes. Vault events name individual changed paths. Visibility, resume, time changes and a clock check on focus wake the scheduler without polling. Without a sync service, a matching readback of the exact length and digest permits local cleanup. The act still shows as local only.
 
 The [isolated Obsidian test](../../../test/platform/host/obsidian.mjs) uses synthetic vaults. Run it from the repository root with `node --test-timeout=20000 Obsidian/orbit/test/platform/host/obsidian.mjs`.
