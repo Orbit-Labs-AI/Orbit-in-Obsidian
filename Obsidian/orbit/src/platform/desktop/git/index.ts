@@ -10,7 +10,7 @@ import { converted, settings } from "./settings.ts";
 export type { Settings } from "./settings.ts";
 export { blobId };
 export type { Worktree } from "./worktrees.ts";
-import { Recorder, refName, type CommitInfo, type Transfer } from "./record.ts";
+import { Recorder, refName } from "./record.ts";
 import { history, lineAuthors, type HistoryOptions } from "./history.ts";
 export type { Commit, ParentDiff, HistoryOptions, LineCredit } from "./history.ts";
 export type { CommitInfo, Transfer } from "./record.ts";
@@ -73,31 +73,21 @@ export async function openGit(folder: string, signal?: AbortSignal, options: { d
 
 export type GitRepository = Awaited<ReturnType<typeof openGit>>;
 
-class Repository {
-  readonly objectFormat: "sha1" | "sha256";
+class Repository extends Recorder {
   readonly refFormat: "files" | "reftable";
   readonly #git: GitProcess;
-  readonly #recorder: Recorder;
   readonly #gitDir: string;
   readonly #commonDir: string;
-  readonly #lifetime = new AbortController();
 
   constructor(git: GitProcess, format: "sha1" | "sha256", storage: "files" | "reftable", gitDir: string, commonDir: string, deviceDir?: string) {
+    super(git, format, commonDir, deviceDir);
     this.#git = git;
-    this.#recorder = new Recorder(git, format, commonDir, deviceDir);
-    this.objectFormat = format;
     this.refFormat = storage;
     this.#gitDir = gitDir;
     this.#commonDir = commonDir;
   }
 
   get stats() { return { ...this.#git.stats }; }
-
-  async dispose() {
-    this.#lifetime.abort();
-    await this.#git.dispose();
-    await this.#recorder.dispose();
-  }
 
   async head(signal?: AbortSignal) {
     const value = await this.#git.text(["rev-parse", "--verify", "--quiet", "HEAD^{commit}"], { signal, ok: [0, 1] });
@@ -122,9 +112,7 @@ class Repository {
   get folder() { return this.#gitDir; }
 
   async watch(notify: (error?: GitError) => void, signal?: AbortSignal) {
-    this.#git.check(signal);
-    const lifetime = signal ? AbortSignal.any([signal, this.#lifetime.signal]) : this.#lifetime.signal;
-    return watchRefs(this.#gitDir, this.#commonDir, this.refFormat, lifetime, notify);
+    return watchRefs(this.#gitDir, this.#commonDir, this.refFormat, this.#git.lifetime(signal), notify);
   }
 
   async mergeBase(a: string, b: string, signal?: AbortSignal) {
@@ -166,14 +154,10 @@ class Repository {
     return changed;
   }
 
-  build(parent: string | null, pages: readonly Page[], info: CommitInfo, signal?: AbortSignal) {
-    return this.#recorder.build(parent, pages, info, signal);
-  }
-
   worktrees(signal?: AbortSignal) { return worktrees(this.#git, this.#commonDir, signal); }
 
   addWorktree(path: string, commit: string, signal?: AbortSignal) {
-    return addWorktree(this.#git, this.#recorder, this.#commonDir, path, oid(commit, this.objectFormat), signal);
+    return addWorktree(this.#git, this.#commonDir, path, oid(commit, this.objectFormat), signal);
   }
 
   async updateRef(ref: string, value: string, expected: string | null, signal?: AbortSignal) {
@@ -183,14 +167,6 @@ class Repository {
     }
     const old = expected === null ? "0".repeat(value.length) : oid(expected, this.objectFormat);
     await this.#git.read(["update-ref", "--no-deref", ref, oid(value, this.objectFormat), old], { signal });
-  }
-
-  fetch(remote: string, branch: string, options?: Transfer) {
-    return this.#recorder.fetch(remote, branch, options);
-  }
-
-  push(remote: string, branch: string, commit: string, options?: Transfer) {
-    return this.#recorder.push(remote, branch, commit, options);
   }
 
   ignored(paths: readonly string[], options?: Parameters<typeof ignored>[2]) { return ignored(this.#git, paths, options); }

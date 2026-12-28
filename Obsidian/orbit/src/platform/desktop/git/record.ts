@@ -1,7 +1,7 @@
 import { createHash, randomUUID } from "node:crypto";
 import { mkdir, readdir, readFile, realpath, rename, rm, writeFile } from "node:fs/promises";
 import { join, isAbsolute, relative, sep } from "node:path";
-import { GitError, type GitProcess } from "./process.ts";
+import { GitError, type GitProcess, type Run } from "./process.ts";
 import { transport } from "./settings.ts";
 import { oid, pathOf } from "./format.ts";
 import { blobId, objects, tree, type Page } from "./objects.ts";
@@ -59,32 +59,86 @@ function validateTree(paths: Iterable<string>, pending: Map<string, Page>) {
   }
 }
 
-export class Recorder {
+export abstract class Recorder {
   readonly #git: GitProcess;
-  readonly #format: string;
+  readonly objectFormat: "sha1" | "sha256";
   readonly #objects: string;
   readonly #device: string | undefined;
-  #private?: Promise<string> | undefined;
+  readonly #running = new Set<Promise<string>>();
 
-  constructor(git: GitProcess, format: string, commonDir: string, deviceDir?: string) {
+  constructor(git: GitProcess, format: "sha1" | "sha256", commonDir: string, deviceDir?: string) {
     this.#device = deviceDir;
     this.#git = git;
-    this.#format = format;
+    this.objectFormat = format;
     this.#objects = join(commonDir, "objects");
   }
 
-  async #prepare() {
+  async #run(args: string[], options: Run) {
+    const task = this.#private(args, options);
+    this.#running.add(task);
+    try { return await task; }
+    catch (error) {
+      if (error instanceof GitError) throw error;
+      throw new GitError((error as NodeJS.ErrnoException).code === "ENOSPC" ? "no-space" : "failed");
+    } finally { this.#running.delete(task); }
+  }
+
+  async #private(args: string[], options: Run) {
     if (!this.#device || !isAbsolute(this.#device)) throw new GitError("invalid-input");
     const parent = await realpath(this.#device);
     const rel = relative(this.#git.root, parent);
     if (!isAbsolute(rel) && rel !== ".." && !rel.startsWith(".." + sep)) throw new GitError("invalid-input");
     const dir = join(parent, "orbit-git-" + createHash("sha256").update(this.#objects).digest("hex"));
-    this.#git.check();
+    this.#git.check(options.signal);
     await mkdir(dir, { recursive: true, mode: 0o700 });
     if (await realpath(dir) !== dir) throw new GitError("invalid-input");
+    const env = { ...options.env, GIT_DIR: dir, GIT_OBJECT_DIRECTORY: this.#objects };
+    const token = process.pid + "-" + randomUUID();
+    let lease = ".use-" + token;
+    await writeFile(join(dir, lease), "", { flag: "wx" });
+    try {
+      for (let attempt = 0; ; attempt++) {
+        const repair = lease.startsWith(".fix-"), files = await readdir(dir);
+        let alone = true;
+        for (const name of files) {
+          const user = /^\.(use|fix)-(\d+)-/.exec(name);
+          if (name === lease || !user) continue;
+          try { process.kill(Number(user[2]), 0); }
+          catch (error) {
+            if ((error as NodeJS.ErrnoException).code !== "ESRCH") throw new GitError("locked");
+            await rm(join(dir, name), { force: true });
+            continue;
+          }
+          if (repair || user[1] === "fix") throw new GitError("locked");
+          alone = false;
+        }
+        if (alone) for (const name of files) {
+          if (/^fast_import_crash_\d+$/.test(name) || (repair && /^(?:HEAD|refs|objects|config|packed-refs)(?:\.lock)?$/.test(name))) {
+            await rm(join(dir, name), { recursive: true, force: true });
+          }
+        }
+        let started = false;
+        try {
+          if (!repair && files.includes("packed-refs")) throw new GitError("damaged");
+          await this.#prepare(dir);
+          started = true;
+          return await this.#git.text(args, { ...options, env });
+        } catch (error) {
+          if (attempt || (started && args[0] !== "fetch")) throw error;
+          if (error instanceof GitError && error.kind === "rejected") continue;
+          const kind = error instanceof GitError ? error.kind : (error as NodeJS.ErrnoException).code;
+          if (!kind || !["locked", "damaged", "EISDIR", "ENOTDIR", "EEXIST"].includes(kind)) throw error;
+          await rename(join(dir, lease), join(dir, ".fix-" + token));
+          lease = ".fix-" + token;
+        }
+      }
+    } finally { await rm(join(dir, lease), { force: true }); }
+  }
+
+  async #prepare(dir: string) {
     await mkdir(join(dir, "refs"), { recursive: true });
     await mkdir(join(dir, "objects"), { recursive: true });
-    const config = "[core]\nbare = true\nrepositoryformatversion = 1\n[extensions]\nobjectFormat = " + this.#format + "\n";
+    const config = "[core]\nbare = true\nrepositoryformatversion = 1\n[extensions]\nobjectFormat = " + this.objectFormat + "\n";
     for (const [name, expected] of [["config", config], ["HEAD", "ref: refs/heads/orbit\n"]] as const) {
       const path = join(dir, name);
       const value = await readFile(path, "utf8").catch(error => {
@@ -92,32 +146,23 @@ export class Recorder {
         return null;
       });
       if (value === expected) continue;
+      if (value !== null) throw new GitError("damaged");
       const tmp = join(dir, randomUUID());
       try {
         await writeFile(tmp, expected, { flag: "wx" });
         await rename(tmp, path);
       } finally { await rm(tmp, { force: true }); }
     }
-    return dir;
-  }
-
-  async isolated(signal?: AbortSignal) {
-    this.#git.check(signal);
-    this.#private ??= this.#prepare().catch(error => {
-      throw error instanceof GitError ? error : new GitError(error.code === "ENOSPC" ? "no-space" : "failed");
-    }).finally(() => { this.#private = undefined; });
-    const dir = await this.#private;
-    this.#git.check(signal);
-    return { GIT_DIR: dir, GIT_OBJECT_DIRECTORY: this.#objects };
   }
 
   async dispose() {
-    if (this.#private) await Promise.allSettled([this.#private]);
+    await this.#git.dispose();
+    await Promise.allSettled(this.#running);
   }
 
   async build(parent: string | null, pages: readonly Page[], info: CommitInfo, signal?: AbortSignal) {
     this.#git.check(signal);
-    if (parent !== null) oid(parent, this.#format);
+    if (parent !== null) oid(parent, this.objectFormat);
     const { author: { name, email }, message } = info;
     const date = Math.floor((info.at ?? Date.now()) / 1000);
     if (!name || !email || /[<>\r\n\0]/.test(name + email) || message.includes("\0") || !Number.isSafeInteger(date) || date < 0) {
@@ -137,7 +182,7 @@ export class Recorder {
         }
       }
       const specs = [...parents].map(path => ({ oid: parent, path }));
-      for await (const entry of objects(this.#git, this.#format, specs, { signal, check: true })) {
+      for await (const entry of objects(this.#git, this.objectFormat, specs, { signal, check: true })) {
         if (entry && entry.type !== "tree") throw new GitError("invalid-input");
       }
     }
@@ -150,7 +195,7 @@ export class Recorder {
         if (old) remove.push(Buffer.from("D " + quote(path) + "\n"));
       } else {
         const mode = page.mode ?? old?.mode ?? "100644";
-        if (old?.mode === mode && old.oid === blobId(this.#format, page.bytes)) continue;
+        if (old?.mode === mode && old.oid === blobId(this.objectFormat, page.bytes)) continue;
         add.push(Buffer.from("M " + mode + " inline " + quote(path) + "\ndata " + page.bytes.length + "\n"),
           Buffer.from(page.bytes.buffer, page.bytes.byteOffset, page.bytes.length), Buffer.from("\n"));
       }
@@ -160,48 +205,18 @@ export class Recorder {
     const prelude = "commit " + ref + "\nmark :1\ncommitter " + name + " <" + email + "> " + date + " +0000\n"
       + "data " + Buffer.byteLength(message) + "\n" + message + "\n" + (parent ? "from " + parent + "\n" : "");
     const input = Buffer.concat([Buffer.from(prelude), ...remove, ...add, Buffer.from("\nget-mark :1\nreset " + ref + "\n\ndone\n")]);
-    const env = await this.isolated(signal);
-    return oid(await this.#git.text(["-c", "core.ignoreCase=false", "fast-import", "--quiet", "--done"], { input, env, signal }), this.#format);
+    return oid(await this.#run(["fast-import", "--quiet", "--done"], { input, signal }), this.objectFormat);
   }
 
   async #transfer(remote: string, args: string[], { signal, progress }: Transfer) {
-    const auth = await transport(this.#git, remoteUrl(remote), signal);
-    const env = { ...await this.isolated(signal), ...auth };
-    const run = () => this.#git.text(args, { signal, progress, env, timeout: 900_000, idleTimeout: 120_000 });
-    try { return await run(); }
-    catch (error) {
-      if (args[0] !== "fetch" || !(error instanceof GitError && error.kind === "damaged")) throw error;
-      const repaired = await this.#repair(join(env.GIT_DIR, "refs/remotes/orbit"), signal).catch(cause => {
-        if (cause instanceof GitError) throw cause;
-        if (cause.code === "EEXIST") throw new GitError("locked");
-        throw error;
-      });
-      if (!repaired) throw error;
-      return run();
-    }
-  }
-
-  async #repair(folder: string, signal?: AbortSignal) {
-    const files = (await readdir(folder)).filter(name => /^[a-f0-9]{64}$/.test(name)).map(name => join(folder, name));
-    const refs = await Promise.all(files.map(file => readFile(file, "utf8")));
-    const input = refs.map(id => /^(?:[a-f0-9]{40}|[a-f0-9]{64})\n$/.test(id) ? id : "-\n").join("");
-    const types = (await this.#git.text(["cat-file", "--batch-check=%(objecttype)"], { input, signal })).split("\n");
-    let repaired = false;
-    for (const [i, file] of files.entries()) {
-      if (types[i] === "commit") continue;
-      const lock = file + ".lock";
-      await writeFile(lock, "", { flag: "wx" });
-      try {
-        if (await readFile(file, "utf8") === refs[i]) { await rm(file); repaired = true; }
-      } finally { await rm(lock); }
-    }
-    return repaired;
+    const env = await transport(this.#git, remoteUrl(remote), signal);
+    return this.#run(args, { env, signal, progress, timeout: 900_000, idleTimeout: 120_000 });
   }
 
   async fetch(remote: string, branch: string, options: Transfer = {}) {
     const ref = refName("refs/heads/" + branch);
     const head = await this.#git.text(["rev-parse", "--verify", "--quiet", "HEAD^{commit}"], { signal: options.signal, ok: [0, 1] });
-    const tips = head ? ["--negotiation-tip=" + oid(head, this.#format), "--negotiation-tip=refs/remotes/*"] : [];
+    const tips = head ? ["--negotiation-tip=" + oid(head, this.objectFormat), "--negotiation-tip=refs/remotes/*"] : [];
     const key = createHash("sha256").update(branch).digest("hex");
     const result = await this.#transfer(remote, ["fetch", ...tips, "--verbose", "--porcelain", "--progress", "--no-tags",
       "--no-recurse-submodules", "--no-write-fetch-head", "--no-auto-maintenance", "orbit", "+" + ref + ":refs/remotes/orbit/" + key], options).catch(error => {
@@ -211,12 +226,12 @@ export class Recorder {
     if (result === null) return null;
     const match = /^.\s+[0-9a-f]+\s+([0-9a-f]+)\s+/.exec(result);
     if (!match) throw new GitError("damaged");
-    return oid(match[1]!, this.#format);
+    return oid(match[1]!, this.objectFormat);
   }
 
   async push(remote: string, branch: string, commit: string, options: Transfer = {}) {
     const ref = refName("refs/heads/" + branch);
     await this.#transfer(remote, ["push", "--progress", "--no-follow-tags", "--no-recurse-submodules", "orbit",
-      oid(commit, this.#format) + ":" + ref], options);
+      oid(commit, this.objectFormat) + ":" + ref], options);
   }
 }

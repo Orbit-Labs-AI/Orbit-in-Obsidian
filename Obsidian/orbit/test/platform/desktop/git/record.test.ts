@@ -5,7 +5,8 @@ import { promisify } from "node:util";
 import { randomBytes } from "node:crypto";
 import assert from "node:assert/strict";
 import { join } from "node:path";
-import { readdir, readFile, rm, writeFile, stat } from "node:fs/promises";
+import { mkdir, readdir, readFile, rm, writeFile, stat } from "node:fs/promises";
+import { GitError, GitProcess, type Run } from "../../../../src/platform/desktop/git/process.ts";
 import { lab, all, openLocalGit as openGit } from "./lab.ts";
 
 const who = { name: "Writer", email: "writer@example.invalid" };
@@ -281,4 +282,58 @@ test("a damaged private tracking ref or a fetched object pruned from the shared 
   await rm(join(root, ".git/objects", tip.slice(0, 2), tip.slice(2)));
   assert.equal(await repo.fetch(peer, "main"), tip);
   assert.equal(await at(root, "cat-file", "-t", tip), "commit");
+});
+
+test("only the last user can rebuild damaged private metadata and discard stale locks or crash reports", async t => {
+  const { root, home, at, write, commit } = await lab(t);
+  await write("a", "body");
+  const base = await commit(), peer = join(home, "peer");
+  await at(home, "clone", "-q", "--no-local", root, peer);
+  const repo = await openGit(root);
+  t.after(() => repo.dispose());
+  assert.equal(await repo.fetch(peer, "main"), base);
+  const dir = join(home, (await readdir(home)).find(name => name.startsWith("orbit-git-"))!);
+  const refs = join(dir, "refs/remotes/orbit"), lock = join(refs, (await readdir(refs))[0] + ".lock");
+  const lease = join(dir, ".use-" + process.pid + "-other"), crash = join(dir, "fast_import_crash_123456789");
+  await writeFile(lease, "");
+  await writeFile(lock, "owned");
+  await at(peer, "commit", "--allow-empty", "-qm", "new");
+  const next = await at(peer, "rev-parse", "HEAD");
+  await assert.rejects(repo.fetch(peer, "main"), { kind: "locked" });
+  assert.equal(await readFile(lock, "utf8"), "owned");
+  await rm(lease);
+  assert.equal(await repo.fetch(peer, "main"), next);
+  await assert.rejects(stat(lock), { code: "ENOENT" });
+  await writeFile(crash, "private info");
+  await writeFile(join(dir, "packed-refs"), "\0\0");
+  assert.equal(await repo.fetch(peer, "main"), next);
+  await assert.rejects(stat(crash), { code: "ENOENT" });
+  await rm(join(dir, "HEAD"));
+  await mkdir(join(dir, "HEAD"));
+  assert.equal(await repo.fetch(peer, "main"), next);
+  await rm(join(dir, "refs"), { recursive: true });
+  await writeFile(join(dir, "refs"), "not a directory");
+  assert.equal(await repo.fetch(peer, "main"), next);
+  assert.equal(await repo.head(), base);
+});
+
+test("fetch retries a racing private ref once, while a push refusal goes straight to the caller", async t => {
+  const { root, home, at, write, commit } = await lab(t);
+  await write("a", "body");
+  const base = await commit(), peer = join(home, "peer");
+  await at(home, "clone", "-q", "--bare", root, peer);
+  const repo = await openGit(root);
+  t.after(() => repo.dispose());
+  const run = GitProcess.prototype.text;
+  let fetches = 0, pushes = 0;
+  t.mock.method(GitProcess.prototype, "text", async function (this: GitProcess, args: string[], options?: Run) {
+    if (args[0] === "fetch" && ++fetches !== 2) throw new GitError("rejected");
+    if (args[0] === "push") { pushes++; throw new GitError("rejected"); }
+    return run.call(this, args, options);
+  });
+  assert.equal(await repo.fetch(peer, "main"), base);
+  await assert.rejects(repo.fetch(peer, "main"), { kind: "rejected" });
+  assert.equal(fetches, 4);
+  await assert.rejects(repo.push(peer, "main", base), { kind: "rejected" });
+  assert.equal(pushes, 1);
 });
