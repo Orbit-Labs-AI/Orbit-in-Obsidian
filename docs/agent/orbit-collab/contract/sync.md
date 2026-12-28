@@ -65,13 +65,13 @@ Source: `engine.js`, `engine-commit.js`, `signing.js`, `move-steps.js`, `new-rec
 
 3. A device is in use while its window is in front and got input in the last 2 minutes. When nothing happens for 2, 10 and 30 minutes, the wait becomes 2, 3 and 6 times as long, up to 60 seconds in use and 5 minutes otherwise.
 4. Files that plugins write by themselves start no cycle. They leave with the next commit, or alone after a while: `accounts` after 10 minutes, `diagnostics` after 4 hours, `devices`, `anchors`, `index`, `boards`, `history` and `explorer` after 1 minute.
-5. Orbit Sync asks Git for changed files after a change that Obsidian reports, at the start, on request and after a pause, otherwise every 2 minutes. A file that it wrote itself does not count while it holds exactly that text.
+5. Orbit Sync asks Git for changed files after a change that Obsidian reports, at the start, on request and after a pause, otherwise every 2 minutes. A file that it wrote itself does not count while it holds exactly that text. A clean Git status is not enough for a tracked file that Obsidian reported or for a copy that kept an earlier modification time. Orbit Sync checks the reported file against the indexed content and looks for changes to the copy's timestamps down to the nanosecond, checking the content when the timestamps are in doubt.
 6. With the team setting `remoteHeadProbe`, Orbit Projects asks GitHub every 2 seconds in use and every 15 otherwise whether the branch has moved. If it has, Orbit Sync fetches. The cycles above go on.
 
 ## What a commit holds
 
 1. Open notes are saved first. A note that cannot be saved, or is only half written, waits for the next commit; the rest goes out.
-2. A commit holds exactly the bytes that were checked. Every file is read once, into an index of the commit's own, and every rule looks at that copy. What is saved or staged meanwhile belongs to the next commit.
+2. A commit holds exactly the bytes that were checked. After finding the candidates, Orbit Sync stages each file once in a private index. Every rule looks at that copy. What is saved or staged meanwhile belongs to the next commit.
 3. Orbit Sync does not run `git commit`. It runs the repository's hooks for a commit, and moves the branch only from the commit at which the step began. A commit or a change of branch that came in between wins.
 4. The message is `docs(sync): <time> · <n> files`, with the [notes that were edited](#who-is-editing).
 5. Some files stay on the device, unchanged, and the team keeps its version. `status().skipped` names them with the reason.
@@ -245,10 +245,10 @@ The shared clean-up, `document.normalizeAll` and the move of finished tasks hold
 | `state` | When | Tries again |
 | --- | --- | --- |
 | `idle` | Before the first cycle, and after a pause | At once |
-| `syncing` | A cycle commits, brings a pull into the vault or pushes; looking for changes does not show | |
+| `syncing` | A saved edit awaits its commit, or a cycle commits, brings a pull into the vault or pushes | |
 | `synced` | The last cycle went through | See [The cycle](#the-cycle) |
 | `offline` | The server was not reached, or a transfer stood still | After 10, 30 and 60 seconds, then every 5 minutes, in use every minute; also after an edit |
-| `waiting` | Another Git process or a second Obsidian is at work, a record cannot be read, or an input method is composing | After 2 or 3 seconds |
+| `waiting` | Another Git process or a second Obsidian is at work, a record cannot be read, an input method is composing, or the editor saved too late for this commit or is still writing the file | After 2 or 3 seconds, or at the next commit for a pending save |
 | `busy`, `paused` | A pause waits for the running step; a pause or a hold | When it ends |
 | `auth`, `unavailable` | The server refuses the login or its key is unknown; Git cannot be started | After 5 minutes |
 | `blocked` | A person has to act: see [Errors](#errors) | After 1 minute |

@@ -1,0 +1,27 @@
+{
+  "name": "@orbit-labs-ai/orbit-in-obsidian",
+  "private": true,
+  "license": "MIT",
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/Orbit-Labs-AI/Orbit-in-Obsidian.git"
+  },
+  "engines": {
+    "node": ">=22.19.0"
+  },
+  "scripts": {
+    "typecheck": "tsc -p Obsidian/orbit && node Obsidian/orbit/scripts/mobile.ts",
+    "check:boundaries": "node Obsidian/orbit/scripts/boundaries.ts",
+    "check:budgets": "node Obsidian/orbit/scripts/build.ts --check",
+    "build": "node Obsidian/orbit/scripts/build.ts",
+    "test": "node Obsidian/orbit/scripts/test.ts",
+    "test:changed": "node Obsidian/orbit/scripts/test.ts --changed",
+    "check:docs": "node --test --test-concurrency=2 \"Obsidian/orbit-collab-core/test/rule-docs-*.test.mjs\""
+  },
+  "devDependencies": {
+    "@types/node": "26.6.12",
+    "esbuild": "0.28.2",
+    "obsidian": "1.14.4",
+    "typescript": "7.1.2"
+  }
+}

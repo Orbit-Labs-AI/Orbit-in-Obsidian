@@ -19,13 +19,14 @@ const records = require(path.join(NOTIFY_SRC, "stats-records.js"));
 const { buildStats } = require(path.join(NOTIFY_SRC, "stats-build.js"));
 
 const HOUR_MS = 3600000;
+const FIXED_AFTERNOON = new Date(2026, 4, 16, 15, 0, 0).getTime();
 const IDENTITY_NOTE = "Comments, decisions and tasks follow once Orbit Identity has started.";
 const DAYS_NOTE = "Some days could not be read from Git.";
 const READ_FAILED = "Statistics could not be read from Git.";
 let shaSerial = 0;
 const nextSha = () => (++shaSerial).toString(16).padStart(40, "0");
 
-function fakeGit({ start = Date.now() } = {}) {
+function fakeGit({ start = FIXED_AFTERNOON } = {}) {
   const commits = [];
   const calls = { head: 0, dayIndex: 0, log: 0, isAncestor: 0, commitBefore: 0, fileEvents: 0, addedFiles: 0, patchLog: 0, patchCommits: 0, blobs: 0, ignored: 0 };
   const git = {
@@ -93,7 +94,7 @@ function fakeGit({ start = Date.now() } = {}) {
   return git;
 }
 
-function fakeTimers(startMs = Date.now()) {
+function fakeTimers(startMs = FIXED_AFTERNOON) {
   let clock = startMs, serial = 0;
   const pending = new Map();
   return {
@@ -182,7 +183,7 @@ function makeHost({ dir = vaultFolder(), git = fakeGit(), api = null, timers = f
   return { host, engine, git, timers, scheduler, dir, logs };
 }
 
-function seed(git, { days = 14, perDay = 2, now = Date.now(), login = "alice" } = {}) {
+function seed(git, { days = 14, perDay = 2, now = FIXED_AFTERNOON, login = "alice" } = {}) {
   const today = dayKey(now);
   for (let back = days - 1; back >= 0; back--) {
     const day = addDays(today, -back);
@@ -368,13 +369,13 @@ describe("statistics engine: the day index", () => {
   it("a HEAD move appends only the new commits, walks nothing and recounts only the touched day", async () => {
     const dir = vaultFolder();
     try {
-      const git = fakeGit();
-      seed(git);
-      const { engine } = makeHost({ dir, git, api: null });
+      const git = fakeGit({ start: FIXED_AFTERNOON });
+      seed(git, { now: FIXED_AFTERNOON });
+      const { engine } = makeHost({ dir, git, api: null, timers: fakeTimers(FIXED_AFTERNOON) });
       await engine.load({ days: 7 });
       assert.equal(git.calls.dayIndex, 1, "the first read walks the window once");
       const walks = git.calls.dayIndex, patches = git.calls.patchCommits;
-      git.commit({ at: Date.now() - 500, path: "Notes/New.md" });
+      git.commit({ at: FIXED_AFTERNOON - 500, path: "Notes/New.md" });
       const after = await engine.load({ days: 7 });
       assert.equal(git.calls.dayIndex, walks, "no walk after a HEAD move");
       assert.equal(git.calls.log, 1);
@@ -388,7 +389,7 @@ describe("statistics engine: the day index", () => {
     const dir = vaultFolder();
     try {
       const git = fakeGit();
-      const now = Date.now();
+      const now = FIXED_AFTERNOON;
       git.commit({ at: now - 3000, path: "Notes/A.md", blob: "a".repeat(40) });
       git.commit({ at: now - 2000, path: "Notes/B.md", blob: "b".repeat(40) });
       const { engine } = makeHost({ dir, git, api: null });
@@ -409,7 +410,7 @@ describe("statistics engine: the day index", () => {
       const { engine } = makeHost({ dir, git, api: null });
       const first = await engine.load({ days: 7 });
       const builds = engine.counters.builds, patches = git.calls.patchLog;
-      git.commit({ at: Date.now() - 500, path: "Collaboration/events/x.json" });
+      git.commit({ at: FIXED_AFTERNOON - 500, path: "Collaboration/events/x.json" });
       const second = await engine.load({ days: 7 });
       assert.equal(second, first, "the same result is served");
       assert.equal(engine.counters.builds, builds);
@@ -550,7 +551,7 @@ describe("statistics engine: the day index", () => {
 
   it("restored keys need one narrow walk before a stale day is counted", async () => {
     const git = fakeGit();
-    const now = Date.now(), today = dayKey(now);
+    const now = FIXED_AFTERNOON, today = dayKey(now);
     seed(git, { days: 3, now });
     const head = git.headSha();
     const index = createDayIndex({ restored: { head, from: addDays(today, -5), history: "", keys: { [today]: `2:${head}` } }, now: () => now });
@@ -827,7 +828,7 @@ describe("statistics engine: Identity and failures", () => {
       seed(git, { days: 14 });
       const { engine, logs } = makeHost({ dir, git, api: null });
       await engine.load({ days: 7 });
-      git.commit({ at: Date.now() - 500 });
+      git.commit({ at: FIXED_AFTERNOON - 500 });
       git.isAncestor = async () => { throw new Error("git merge-base timed out: fatal"); };
       git.dayIndex = async () => { throw new Error("git log timed out: fatal: bad object"); };
       const degraded = await engine.load({ days: 7 });
@@ -876,7 +877,7 @@ describe("statistics engine: records and builds", () => {
   });
 
   it("day records keep mention keys, so a member who joins later is counted from the same records", async () => {
-    const today = dayKey(Date.now());
+    const today = dayKey(FIXED_AFTERNOON);
     const at = dayStart(today) + 10 * HOUR_MS;
     const built = await records.dayRecords([{
       sha: "f".repeat(40), at, login: "alice", message: "Edit\n\nOrbit-Editing: Notes/Plan.md",
@@ -886,25 +887,25 @@ describe("statistics engine: records and builds", () => {
     assert.deepEqual(record.series.alice.mentions.map(entry => entry[1]).sort(), [records.mentionKeyOf("bob smith"), records.mentionKeyOf("carol")].sort());
     assert.doesNotMatch(JSON.stringify(record), /bob smith|carol/i, "the day record holds no @-name as written");
     const roster = [{ id: "alice", label: "Alice" }, { id: "bob", label: "Bob Smith" }];
-    const before = buildStats({ records: { [today]: record }, roster, range: { days: 7, to: today } });
+    const before = buildStats({ records: { [today]: record }, roster, range: { days: 7, to: today }, now: FIXED_AFTERNOON });
     assert.equal(before.totals.series.bob?.mentioned, 1);
     assert.equal(before.totals.series.carol, undefined, "a login outside the roster is not counted");
-    const after = buildStats({ records: { [today]: record }, roster: [...roster, { id: "carol", label: "Carol" }], range: { days: 7, to: today } });
+    const after = buildStats({ records: { [today]: record }, roster: [...roster, { id: "carol", label: "Carol" }], range: { days: 7, to: today }, now: FIXED_AFTERNOON });
     assert.equal(after.totals.series.carol?.mentioned, 1);
     const legacy = { ...record, series: { alice: { ...record.series.alice, mentions: [["Notes/Plan.md", "bob", 1, 0, 0]] } } };
-    const fromLegacy = buildStats({ records: { [today]: legacy }, roster, range: { days: 7, to: today } });
+    const fromLegacy = buildStats({ records: { [today]: legacy }, roster, range: { days: 7, to: today }, now: FIXED_AFTERNOON });
     assert.equal(fromLegacy.totals.series.bob?.mentioned, 1, "a record of the installed build names the login itself");
   });
 
   it("a name two members share, an @all and an unknown name resolve as the inbox resolves them", async () => {
-    const today = dayKey(Date.now());
+    const today = dayKey(FIXED_AFTERNOON);
     const at = dayStart(today) + 10 * HOUR_MS;
     const built = await records.dayRecords([{
       sha: "e".repeat(40), at, login: "alice", message: "Edit\n\nOrbit-Editing: Notes/Plan.md",
       files: [{ path: "Notes/Plan.md", status: "M", oldBlob: "", newBlob: "", hunks: [{ start: 3, oldStart: 3, removed: [], added: ["@{ all } please, and @sam and @nobody too"] }] }],
     }], { skip: () => false, skipFile: () => false, days: new Set([today]) });
     const roster = [{ id: "alice", label: "Alice" }, { id: "bob", label: "Sam" }, { id: "dan", label: "Sam" }, { id: "erin", label: "Erin" }];
-    const result = buildStats({ records: built, roster, range: { days: 7, to: today } });
+    const result = buildStats({ records: built, roster, range: { days: 7, to: today }, now: FIXED_AFTERNOON });
     assert.equal(result.totals.series.bob?.mentioned, 1, "@all reaches bob");
     assert.equal(result.totals.series.dan?.mentioned, 1, "@all reaches dan, and the shared name Sam adds nothing");
     assert.equal(result.totals.series.erin?.mentioned, 1);
@@ -923,7 +924,7 @@ describe("statistics engine: records and builds", () => {
       "Ask @{Bob Smith} and @alice.", "@鲍勃 看一下", "Hi @Sam, @erin and @ERIN", "@{ all } and @everyone", "mail me at a@b.co",
       "`@alice` in code", "@bob-smith @{bob smith} @Robert", "@所有人 请看", "@{Alice} @{ Alice }", "@nobody @alice.md",
     ];
-    const today = dayKey(Date.now());
+    const today = dayKey(FIXED_AFTERNOON);
     const at = dayStart(today) + 10 * HOUR_MS;
     for (const roster of rosters) {
       for (const text of texts) {
@@ -937,7 +938,7 @@ describe("statistics engine: records and builds", () => {
           sha: "d".repeat(40), at, login: "alice", message: "Edit\n\nOrbit-Editing: Notes/Plan.md",
           files: [{ path: "Notes/Plan.md", status: "M", oldBlob: "", newBlob: "", hunks: [{ start: 3, oldStart: 3, removed: [], added: [text] }] }],
         }], { skip: () => false, skipFile: () => false, days: new Set([today]) });
-        const result = buildStats({ records: built, roster: roster.map(member => ({ ...member })), range: { days: 7, to: today } });
+        const result = buildStats({ records: built, roster: roster.map(member => ({ ...member })), range: { days: 7, to: today }, now: FIXED_AFTERNOON });
         const named = new Map();
         for (const link of result.links) named.set(link.a === "alice" ? link.b : link.a, link.kinds.mention);
         const direct = new Map([...expected].filter(([target]) => target !== "all"));
@@ -950,8 +951,42 @@ describe("statistics engine: records and builds", () => {
     }
   });
 
+  it("adjacent commits by one author in the same second count as one commit and one hour tick while keeping every page's words, whereas another author or a non-adjacent repeat still counts", async () => {
+    const today = dayKey(FIXED_AFTERNOON);
+    const at = FIXED_AFTERNOON;
+    const hour = new Date(at).getHours();
+    const commit = (sha, login, page, text, when = at) => ({
+      sha, at: when, login, message: `Edit\n\nOrbit-Editing: ${page}`,
+      files: [{ path: page, status: "M", oldBlob: "", newBlob: "", hunks: [{ start: 1, oldStart: 1, removed: [], added: [text] }] }],
+    });
+    const adjacent = await records.dayRecords([
+      commit("1".repeat(40), "alice", "Notes/First.md", "alpha beta gamma"),
+      commit("2".repeat(40), "alice", "Notes/Second.md", "delta epsilon"),
+      commit("3".repeat(40), "bob", "Notes/Third.md", "zeta eta"),
+    ], { skip: () => false, skipFile: () => false, days: new Set([today]) });
+    assert.equal(adjacent[today].series.alice.commits, 1, "two adjacent commits by the same author with the same timestamp count as one commit");
+    assert.equal(adjacent[today].series.alice.hours[hour], 1, "two adjacent commits by the same author with the same timestamp add one hour tick");
+    assert.deepEqual(Object.keys(adjacent[today].series.alice.pages).sort(), ["Notes/First.md", "Notes/Second.md"], "both pages of the same-second commits are still recorded");
+    assert.equal(adjacent[today].series.bob.commits, 1, "another author in the same second is counted in her own series");
+    const roster = [{ id: "alice", label: "Alice" }, { id: "bob", label: "Bob" }];
+    const built = buildStats({ records: adjacent, roster, range: { days: 7, to: today }, now: FIXED_AFTERNOON });
+    assert.equal(built.totals.series.alice.commits, 1);
+    assert.equal(built.totals.series.alice.pages, 2);
+    assert.equal(built.totals.series.alice.words, 5, "words from both same-second commits still enter the totals");
+    assert.equal(built.totals.series.bob.commits, 1);
+    assert.equal(built.totals.total.commits, 2);
+
+    const nonAdjacent = await records.dayRecords([
+      commit("4".repeat(40), "alice", "Notes/First.md", "alpha", at),
+      commit("5".repeat(40), "alice", "Notes/Second.md", "beta", at + 1000),
+      commit("6".repeat(40), "alice", "Notes/Third.md", "gamma", at),
+    ], { skip: () => false, skipFile: () => false, days: new Set([today]) });
+    assert.equal(nonAdjacent[today].series.alice.commits, 3, "a commit with the same timestamp separated by another timestamp is counted again because only the previous commit's timestamp is checked");
+    assert.equal(nonAdjacent[today].series.alice.hours[hour], 3);
+  });
+
   it("unchanged day records are measured once across builds with the same stamp", () => {
-    const today = dayKey(Date.now());
+    const today = dayKey(FIXED_AFTERNOON);
     const recordsByDay = {};
     for (let back = 0; back < 30; back++) {
       const day = addDays(today, -back);
@@ -959,7 +994,7 @@ describe("statistics engine: records and builds", () => {
     }
     let placed = 0;
     const marks = { agentPage: () => false, kept: () => false, place: path => { placed++; return path; } };
-    const input = { records: recordsByDay, roster: [{ id: "alice", label: "Alice" }], range: { days: 7, to: today }, marks, measureStamp: "stamp-a" };
+    const input = { records: recordsByDay, roster: [{ id: "alice", label: "Alice" }], range: { days: 7, to: today }, now: FIXED_AFTERNOON, marks, measureStamp: "stamp-a" };
     const first = buildStats(input);
     const afterFirst = placed;
     assert.ok(afterFirst >= 30);
