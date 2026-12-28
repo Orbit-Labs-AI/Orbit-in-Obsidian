@@ -1,4 +1,5 @@
-import type { BoardIssue, BoardSource, Place, Value } from "./types.ts"
+import type { Place, RowSource, Value } from "../../../contracts/board.ts"
+import type { BoardIssue } from "./rows.ts"
 import type { query } from "./fields.ts"
 
 export interface Branch<T> {
@@ -38,7 +39,7 @@ function canonical(value: unknown, seen: WeakSet<object>): string {
   return text
 }
 
-export function forest<T>(items: readonly T[], source: BoardSource<T>, order: ReturnType<typeof query<T>>["order"], issues: BoardIssue[]) {
+export function forest<T>(items: readonly T[], source: RowSource<T>, order: ReturnType<typeof query<T>>["order"], issues: BoardIssue[]) {
   const index = new Map<string, Branch<T>>()
   const duplicateGroups = new Map<string, Branch<T>[]>()
   const nodes = items.map(item => {

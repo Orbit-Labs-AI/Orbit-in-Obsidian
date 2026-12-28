@@ -1,6 +1,8 @@
 import { headKey, itemKey } from "./rows.ts"
-import type { BoardView } from "./types.ts"
+import type { RowView } from "./rows.ts"
 import { isFilter } from "../../../shared/filter.ts"
+
+export type StoredView = RowView & { readonly [extension: string]: unknown }
 
 type Data = Record<string, unknown>
 export type BoardTab = "tasks" | "decisions" | "mentions" | "reviews" | "posts" | "notices"
@@ -32,8 +34,8 @@ function data(v: unknown): Data {
   return record(v) ? v : {}
 }
 
-function checked(v: Data): BoardView {
-  const { search, filters, group, swimlane, order, levels, collapsed, done, showCanceled, layout, fields, density } = v
+function checked(v: Data): StoredView {
+  const { search, filters, group, swimlane, order, levels, collapsed, done, showCanceled, layout, fields, density, checkboxes } = v
   if ((search !== undefined && typeof search !== "string")
       || (filters !== undefined && (!record(filters) || !Object.values(filters).every(isFilter)))
       || [group, swimlane].some(key => key != null && (typeof key !== "string" || !key))
@@ -42,17 +44,17 @@ function checked(v: Data): BoardView {
       || [levels, showCanceled].some(flag => flag !== undefined && typeof flag !== "boolean")
       || (collapsed !== undefined && (!record(collapsed) || !Object.values(collapsed).every(flag => typeof flag === "boolean")))
       || (done !== undefined && done !== "all" && !(typeof done === "number" && Number.isSafeInteger(done) && done >= 0))
-      || [layout, density].some(option => option !== undefined && typeof option !== "string")
+      || (layout !== undefined && typeof layout !== "string")
+      || (density !== undefined && density !== "comfortable" && density !== "compact")
+      || (checkboxes !== undefined && checkboxes !== "none" && checkboxes !== "marked" && checkboxes !== "all")
       || (fields !== undefined && (!Array.isArray(fields) || !fields.every(key => typeof key === "string")))) {
     throw new TypeError("Invalid board view")
   }
-  return v as BoardView
+  return v as StoredView
 }
 
-export function readView(input: unknown): BoardView {
+export function readView(input: unknown): StoredView {
   if (!record(input)) throw new TypeError("Expected a board view")
-  if (!Object.hasOwn(input, "version")) return migrateView({ saved: input })
-  if (input.version !== 1) throw new RangeError("Unsupported board view version")
   return checked(input)
 }
 
@@ -167,7 +169,7 @@ function legacyFilters(raw: Data): Data {
   return result
 }
 
-export function migrateView({ team, device, saved, visit }: Dev23Views = {}, tab: BoardTab = "tasks"): BoardView {
+export function migrateView({ team, device, saved, visit }: Dev23Views = {}, tab: BoardTab = "tasks"): StoredView {
   const shared = data(saved)
   const layers = [
     defaults[tab], preferences(team, tab), preferences(device, tab),
@@ -187,7 +189,7 @@ export function migrateView({ team, device, saved, visit }: Dev23Views = {}, tab
   ].map(([key, value]) => [collapseName(key), value])))
   const raw = data(filters)
   return checked({
-    ...rest, version: 1, collapsed, order: [{ field, direction }], filters: legacyFilters(raw),
+    ...rest, collapsed, order: [{ field, direction }], filters: legacyFilters(raw),
     ...(typeof raw.query === "string" ? { search: raw.query } : {}),
     ...(tab === "tasks" ? {
       group: groupBy == null || groupBy === "" || groupBy === "none" ? null : groupField(String(groupBy)),

@@ -1,32 +1,16 @@
 import { addDays, addMonths, isDay, weekday } from "./day.ts"
 import type { Day, Weekday } from "./day.ts"
+import type { DayFilter, Filter, FilterContext, Filters, NamedValue, Value } from "../contracts/board.ts"
 
-export type Value = string | number | boolean | null
+export type { DayFilter, Filter, FilterContext, Filters, NamedValue, Value }
 export type FieldValue = Value | readonly Value[] | undefined
-export type NamedValue = { readonly ref: "me" | "my-agents" | "note" | "today" }
-type Direction = "last" | "next"
-export type DayFilter =
-  | { readonly ref: "today" | "before-today" | "yesterday" | "tomorrow" | `${"this" | Direction}-${"week" | "month" | "year"}` }
-  | { readonly ref: `${Direction}-days`; readonly days: number }
-  | { readonly ref: `${Direction}-weeks`; readonly weeks: number }
-  | { readonly ref: `${Direction}-months`; readonly months: number }
 type Choices<T> = readonly T[] | { readonly not: readonly T[] }
 type Range =
   | { readonly from: string | number; readonly to?: string | number }
   | { readonly from?: string | number; readonly to: string | number }
 
-export type Filter = Choices<Value | NamedValue> | Range | DayFilter
-export type Filters = Readonly<Record<string, Filter>>
 export type ResolvedFilter = Choices<Value> | Range
 export type FilterIssue = { readonly kind: "unresolved-filter"; readonly ref: NamedValue["ref"] | DayFilter["ref"] }
-
-export interface FilterContext {
-  readonly me?: string
-  readonly myAgents?: readonly string[]
-  readonly note?: string
-  readonly today?: Day
-  readonly weekStartsOn?: Weekday
-}
 
 export interface FieldInfo {
   readonly id: string

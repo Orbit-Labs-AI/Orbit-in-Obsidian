@@ -1,8 +1,9 @@
 import { compileFilter, resolveFilter, type FieldValue } from "../../../shared/filter.ts"
-import type { BoardIssue, BoardSource, BoardView, Field, HiddenState, Value } from "./types.ts"
+import type { BoardView, Field, HiddenState, RowSource, Value } from "../../../contracts/board.ts"
+import type { BoardIssue } from "./rows.ts"
 import { rankKey } from "./rank.ts"
 
-export function fieldOf<T>(source: BoardSource<T>, name: string): Field<T> | undefined {
+export function fieldOf<T>(source: RowSource<T>, name: string): Field<T> | undefined {
   const field = Object.hasOwn(source.fields, name) ? source.fields[name] : undefined
   if (name !== "parent") return field
   return { ...field, read: item => source.parent?.(item), writable: !!source.reparent && field?.writable !== false }
@@ -39,7 +40,7 @@ export function valueOrder<T>(field: Field<T>, reverse = false) {
   }
 }
 
-export function query<T>(source: BoardSource<T>, view: BoardView, issues: BoardIssue[]) {
+export function query<T>(source: RowSource<T>, view: BoardView, issues: BoardIssue[]) {
   const unknown = new Set<string>()
   function resolve(name: string) {
     const field = fieldOf(source, name)

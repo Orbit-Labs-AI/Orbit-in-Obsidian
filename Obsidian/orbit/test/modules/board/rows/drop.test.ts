@@ -2,7 +2,7 @@ import { strict as assert } from "node:assert"
 import { test } from "node:test"
 import { planDrop } from "../../../../src/modules/board/rows/drop.ts"
 import { boardRows } from "../../../../src/modules/board/rows/rows.ts"
-import type { BoardSource, BoardView } from "../../../../src/modules/board/rows/types.ts"
+import type { BoardView, RowSource } from "../../../../src/contracts/board.ts"
 
 interface Task {
   id: string
@@ -19,7 +19,7 @@ const records: Task[] = [
   { id: "x", parent: null, project: "map", assignees: ["lin", "qi"], rank: 3 },
   { id: "y", parent: null, project: "map", assignees: ["yun"], rank: 4 },
 ]
-const source: BoardSource<Task> = {
+const source: RowSource<Task> = {
   id: t => t.id, parent: t => t.parent, reparent: true,
   fields: {
     project: { read: t => t.project, writable: true },
@@ -28,7 +28,7 @@ const source: BoardSource<Task> = {
     waiting: { read: () => true },
   },
 }
-const view: BoardView = { version: 1, group: "project", swimlane: "assignees", order: [{ field: "rank" }] }
+const view: BoardView = { group: "project", swimlane: "assignees", order: [{ field: "rank" }] }
 
 test("A drop onto a group, a swimlane or both asks for just the changed fields, never discarding other assignees", () => {
   assert.deepEqual(planDrop(records, source, view, "x", { kind: "group", value: "guide" }), {
@@ -56,7 +56,7 @@ test("Dropping onto a thing nests it, onto the root frees it; neither way can ma
     const result = planDrop(records, source, view, "top", { kind: "onto", id })
     assert.ok(!result.ok && result.reason === "cycle")
   }
-  const cycle = planDrop(records, source, { version: 1, group: "parent" }, "top", { kind: "group", value: "b" })
+  const cycle = planDrop(records, source, { group: "parent" }, "top", { kind: "group", value: "b" })
   assert.ok(!cycle.ok && cycle.reason === "cycle")
 })
 
@@ -120,7 +120,7 @@ test("With levels off, between drops ignore parents and only set rank and target
     { id: "c", parent: "p1", project: "guide", assignees: ["mei"], rank: 7 },
     { id: "x", parent: null, project: "map", assignees: ["mei"], rank: 6 },
   ]
-  const flatView: BoardView = { version: 1, group: "project", levels: false, order: [{ field: "rank" }] }
+  const flatView: BoardView = { group: "project", levels: false, order: [{ field: "rank" }] }
   const crossParent = planDrop(flatItems, source, flatView, "x", { kind: "between", after: "a", before: "b", changeId: "c1" })
   assert.equal(crossParent.ok, true)
   if (crossParent.ok) {

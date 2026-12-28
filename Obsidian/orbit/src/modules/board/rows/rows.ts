@@ -2,7 +2,39 @@ import { first, query, valueOrder } from "./fields.ts"
 import { reuseRows } from "./reuse.ts"
 import { forest, preorder } from "./tree.ts"
 import type { Branch } from "./tree.ts"
-import type { BoardIssue, BoardRows, BoardSource, BoardView, Cell, Field, Head, ItemRow, Place, Value } from "./types.ts"
+import type { BoardView, Field, Head, ItemRow, Place, RowSource, Totals, Value } from "../../../contracts/board.ts"
+import type { FilterIssue } from "../../../shared/filter.ts"
+
+export type RowView = BoardView & {
+  readonly collapsed?: Readonly<Record<string, boolean>>
+}
+
+export interface Cell<T> extends Place, Totals {
+  readonly rows: readonly ItemRow<T>[]
+  readonly cards: readonly { readonly row: ItemRow<T>; readonly parts: readonly ItemRow<T>[] }[]
+}
+
+export type BoardIssue =
+  | { readonly kind: "missing-parent" | "ambiguous-parent" | "cycle"; readonly id: string; readonly parent: string }
+  | { readonly kind: "duplicate-id"; readonly id: string }
+  | { readonly kind: "unknown-field"; readonly field: string }
+  | (FilterIssue & { readonly field: string })
+
+export interface BoardRows<T> extends Totals {
+  readonly rows: readonly (Head | ItemRow<T>)[]
+  readonly groups: readonly Head[]
+  readonly swimlanes: readonly Head[]
+  readonly cells: readonly Cell<T>[]
+  readonly hidden: {
+    readonly done: number
+    readonly canceled: number
+    readonly archived: number
+    readonly search: number
+    readonly filters: Readonly<Record<string, number>>
+    readonly collapsed: number
+  }
+  readonly issues: readonly BoardIssue[]
+}
 
 type Count = { count: number; sums: Record<string, number> }
 
@@ -79,7 +111,7 @@ function compareIssues(a: BoardIssue, b: BoardIssue): number {
   return 0
 }
 
-export function boardRows<T>(items: readonly T[], source: BoardSource<T>, view: BoardView, previous?: BoardRows<T>): BoardRows<T> {
+export function boardRows<T>(items: readonly T[], source: RowSource<T>, view: RowView, previous?: BoardRows<T>): BoardRows<T> {
   const issues: BoardIssue[] = []
   const { include, hidden, order, resolve } = query(source, view, issues)
   const reuse = reuseRows(previous)

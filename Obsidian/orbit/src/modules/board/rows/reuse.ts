@@ -1,4 +1,5 @@
-import type { BoardRows, Head, ItemRow, Place } from "./types.ts"
+import type { Head, ItemRow, Place } from "../../../contracts/board.ts"
+import type { BoardRows } from "./rows.ts"
 
 function samePlace(a: Place | null, b: Place | null) {
   return a === b || (a && b && a.group === b.group && a.swimlane === b.swimlane)
