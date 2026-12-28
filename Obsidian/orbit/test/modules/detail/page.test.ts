@@ -14,7 +14,7 @@ declare const detail: Bench;
 const shown = () => [...document.querySelectorAll<HTMLElement>(".orbit-dialog .standin-text, .orbit-dialog .standin-field")].filter(one => !one.hidden).map(one => one instanceof HTMLTextAreaElement ? one.value : one.textContent);
 const none = () => document.querySelectorAll(".orbit-dialog").length === 0;
 
-async function use(t: TestContext, work: (one: { screen: Screen; make(input: object): Promise<TaskKey[]>; open(item: TaskKey, among?: TaskKey[]): Promise<void>; press(words: string): Promise<void>; until<A extends unknown[]>(test: (...all: A) => boolean, ...all: A): Promise<void> }) => Promise<void>, { width = 1280, height = 900, touch = false } = {}) {
+async function use(t: TestContext, work: (one: { screen: Screen; make(input: object): Promise<TaskKey[]>; open(item: TaskKey, among?: TaskKey[]): Promise<void>; press(words: string, which?: number): Promise<void>; until<A extends unknown[]>(test: (...all: A) => boolean, ...all: A): Promise<void> }) => Promise<void>, { width = 1280, height = 900, touch = false } = {}) {
   const screen = await chrome.page(`${files.url}/test/modules/detail/page/index.html?lang=en`);
   t.after(() => screen.close());
   await screen.size(width, height, touch);
@@ -23,9 +23,9 @@ async function use(t: TestContext, work: (one: { screen: Screen; make(input: obj
     throw new Error(`never: ${test} ${JSON.stringify(all)}\n${await screen.run(() => document.body.innerText.slice(0, 900))}\n${chrome.logs.join("\n")}`);
   };
   await until(() => "detail" in window);
-  const spot = (words: string) => {
+  const spot = (words: string, which: number) => {
     const all = [...document.querySelectorAll<HTMLElement>("button, [role=button], [role=menuitem], [role=option]")].filter(one => one.getClientRects().length && getComputedStyle(one).visibility === "visible");
-    const found = all.filter(one => [one.innerText.trim(), one.getAttribute("aria-label"), one.textContent!.trim()].some(name => name === words)).at(-1);
+    const found = all.filter(one => [one.innerText.trim(), one.getAttribute("aria-label"), one.textContent!.trim()].some(name => name === words)).at(which);
     if (!found) return null;
     found.scrollIntoView({ block: "nearest" });
     const { left, top, width, height } = found.getBoundingClientRect();
@@ -34,7 +34,7 @@ async function use(t: TestContext, work: (one: { screen: Screen; make(input: obj
   await work({
     screen, until, make: input => screen.run((input: object) => detail.make(input), input),
     async open(item, among) { await screen.run(async (item: TaskKey, among: TaskKey[] | null) => { await detail.open(item, among ?? undefined); }, item, among ?? null); await until(() => document.querySelector(".orbit-dialog") !== null); await screen.rest(60); },
-    async press(words) { await until((words: string, spot: string) => (0, eval)(`(${spot})`)(words) !== null, words, String(spot)); await screen.click((await screen.run(spot, words))!); await screen.rest(60); },
+    async press(words, which = -1) { await until((words: string, which: number, spot: string) => (0, eval)(`(${spot})`)(words, which) !== null, words, which, String(spot)); await screen.click((await screen.run(spot, words, which))!); await screen.rest(60); },
   });
   deepStrictEqual(await screen.run(() => detail.errors), []);
 }
@@ -62,7 +62,7 @@ describe("the page in a real window", { concurrency: 3 }, () => {
     await screen.run(async (item: TaskKey) => {
       for (let turn = 0; turn < 50; turn += 1) {
         await detail.open(item);
-        (document.querySelector('.orbit-dialog [aria-label="Close"], .orbit-dialog-controls button:last-child') as HTMLElement).click();
+        [...document.querySelectorAll<HTMLElement>(".orbit-dialog-controls button")].at(-1)!.click();
         await new Promise(done => setTimeout(done));
       }
     }, a!);
@@ -74,7 +74,7 @@ describe("the page in a real window", { concurrency: 3 }, () => {
   test("a question says what has changed under it, takes no yes before one has looked, and then does exactly what it names", t => use(t, async ({ screen, make, open, press, until }) => {
     const [book, one, two] = await make({ title: "Book", status: "in-progress", subtasks: [{ title: "One" }, { title: "Two" }] });
     await open(book!);
-    await press("Done");
+    await press("Done", 0);
     await until(() => document.querySelector(".orbit-dialog")!.textContent!.includes("Done (3 in all)"));
     await screen.run((one: TaskKey) => detail.change(one, { title: "One, longer" }), one!);
     await until(() => document.querySelector(".orbit-dialog")!.textContent!.includes("Something changed after the question was asked: One, longer changed."));
@@ -100,7 +100,7 @@ describe("the page in a real window", { concurrency: 3 }, () => {
     await open(key!);
     ok(await screen.run(() => document.querySelector(".orbit-dialog-path")!.textContent!.startsWith("Belongs toGuide")));
     await press("Add");
-    await press("Add a subtask");
+    await press("Subtasks", -1);
     await screen.type("Ask the printer");
     await screen.key("Enter");
     await until(() => [...document.querySelectorAll('.orbit-dialog [role="row"]')].some(row => row.textContent!.includes("Ask the printer")));

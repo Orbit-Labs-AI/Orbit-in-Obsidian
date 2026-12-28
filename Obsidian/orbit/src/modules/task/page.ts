@@ -23,6 +23,10 @@ const ends = <T extends string>(...keys: readonly (T | undefined | null)[]) => k
 const icons = {
   plan: "calendar-plus", start: "play", pause: "pause", submit: "send", finish: "check", accept: "check", "accept-again": "check", "send-back": "undo-2", "put-off": "archive", cancel: "circle-slash", reopen: "rotate-ccw",
 } as const satisfies Record<Doing, string>;
+const after = {
+  plan: statuses.todo, start: statuses["in-progress"], pause: { zh: "已暂停", en: "Paused" }, submit: { zh: "已提交，等待验收", en: "Submitted for acceptance" }, finish: statuses.done, accept: { zh: "已验收", en: "Accepted" }, "accept-again": { zh: "已再次验收", en: "Accepted again" },
+  "send-back": { zh: "已退回", en: "Sent back" }, "put-off": { zh: "已放回待规划", en: "Put off" }, cancel: statuses.canceled, reopen: { zh: "已重新打开", en: "Opened again" },
+} as const satisfies Record<Doing, Name>;
 const inSight: Readonly<Record<Status, readonly Doing[]>> = {
   backlog: ["plan", "start"], todo: ["start", "finish"], "in-progress": ["finish", "submit"], "in-review": ["accept", "send-back"], done: ["accept-again", "reopen"], canceled: ["reopen"],
 };
@@ -79,21 +83,21 @@ function stepOf(id: Doing, row: Task, index: Index): Step {
     reopen: () => ({ act: () => act(reopenTask, only, expect) }),
   };
   const { zh, en } = steps[id];
-  return { id, name: { zh, en }, icon: icons[id], item, ...how[id]() };
+  return { id, name: { zh, en }, after: after[id], icon: icons[id], item, ...how[id]() };
 }
 
 const states = (row: Task) => (Object.keys(steps) as Doing[]).filter(id => (steps[id].from as readonly string[]).includes(row.status));
 
 function stepsOf(row: Task, index: Index, { may }: Held, solo: boolean): Step[] {
   const { key, $: { revision } } = row, only = { tasks: [key] }, item = seen(row);
-  if (row.archived) return may("unarchive") ? [{ id: "unarchive", name: says.unarchive, icon: "archive-restore", item, act: () => act(restoreTask, only, [revision]) }] : [];
+  if (row.archived) return may("unarchive") ? [{ id: "unarchive", name: says.unarchive, after: { zh: "已取消归档", en: "Out of the archive" }, icon: "archive-restore", item, act: () => act(restoreTask, only, [revision]) }] : [];
   const shown = inSight[row.status], place = (id: Doing) => { const at = shown.indexOf(id); return at < 0 ? shown.length : at; };
   const found = states(row).filter(id => may(id) && !(id === "submit" && (solo || row.status === "in-review")) && !(id === "accept-again" && accepted(row, index.openBelow(key)) !== "again"));
   const all: Step[] = found.sort((a, b) => place(a) - place(b)).map(id => ({ ...stepOf(id, row, index), ...(!shown.includes(id) && { rare: true as const }) }));
   if (may("archive")) {
     const below = under(index, key, one => !one.archived).map(seen);
     all.push({
-      id: "archive", name: says.archive, icon: "archive", item, rare: true, ...(below.length && { along: { name: says.below, items: below } }),
+      id: "archive", name: says.archive, after: { zh: "已归档", en: "Archived" }, icon: "archive", item, rare: true, ...(below.length && { along: { name: says.below, items: below } }),
       act: ({ along }) => act(archiveTask, { tasks: [key, ...along.map(one => one.key as TaskKey)] }, [revision, ...along.map(one => one.revision)]),
     });
   }

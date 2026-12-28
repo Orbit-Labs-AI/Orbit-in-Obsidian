@@ -84,7 +84,7 @@ step("it is put into a new project by its name, and taken out again", async () =
 step("a reason that isn’t sent is kept with its task and step, offered again and never sent by itself", async () => {
   await call("detail.open", { item: made });
   await hand.press("all", "All actions");
-  await hand.press("cancel", "Cancel");
+  await hand.press("cancel", "Cancel task");
   await hand.until("the field stands", () => document.activeElement?.closest(".orbit-composer"));
   await hand.type("No birds this winter");
   await hand.picture("reason");
@@ -96,10 +96,10 @@ step("a reason that isn’t sent is kept with its task and step, offered again a
   assert.equal(await hand.run(shows, "No birds this winter"), false);
   assert.equal((await call("task.get", { task: made }) as any).fields.status, "todo");
   await hand.press("all", "All actions");
-  await hand.press("cancel", "Cancel");
+  await hand.press("cancel", "Cancel task");
   await hand.until("the words are there", shows, "No birds this winter");
-  await hand.press("not now", "Cancel").catch(() => {});
-  await hand.click(5, 500);
+  await hand.press("not now", "Cancel");
+  await hand.press("close", "Close");
   await hand.until("it is closed", none);
 });
 step("killed in the middle of a title, the words are offered in the same field again", async () => {

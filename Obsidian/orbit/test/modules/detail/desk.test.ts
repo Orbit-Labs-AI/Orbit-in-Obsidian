@@ -138,7 +138,7 @@ test("where a task belongs is changed on its page and on an empty one: a project
 test("a step is told with a way back, and undo takes back the last thing one did here", async () => {
   const { world, me, told, make, open } = await alone(), [key] = await make({ title: "One" }), page = await open(key!);
   strictEqual(await world.finish(page.take(step(page, "start"), "click")), true);
-  strictEqual(told[0]!.says.en, "Done: Start");
+  strictEqual(told[0]!.says.en, "In progress");
   await world.finish(told[0]!.undo!());
   strictEqual(me.get(tasks, key!)?.status, "todo");
   await world.finish(page.change("due", "2027-01-01"));

@@ -20,7 +20,7 @@ export class Hand {
   }
   async press(label: string, words: string, button: "left" | "right" = "left") {
     const find = (words: string) => {
-      const all = [...document.querySelectorAll<HTMLElement>("button, [role=menuitem], [role=option], .menu-item, .nav-file-title, .side-dock-ribbon-action, .suggestion-item")];
+      const all = [...document.querySelectorAll<HTMLElement>("button, [role=button], [role=menuitem], [role=option], .menu-item, .nav-file-title, .side-dock-ribbon-action, .suggestion-item")];
       const found = all.filter(one => one.getClientRects().length && (one.innerText.trim() === words || one.getAttribute("aria-label") === words)).at(-1);
       if (!found) return null;
       const { left, top, width, height } = found.getBoundingClientRect();

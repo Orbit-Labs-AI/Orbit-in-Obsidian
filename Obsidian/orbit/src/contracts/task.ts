@@ -519,7 +519,7 @@ export const steps = {
   submit: { zh: "提交验收", en: "Submit for acceptance", from: taskRights["submit"].from, by: submitTask }, finish: { zh: "完成", en: "Done", from: taskRights["finish"].from, by: finishTask },
   accept: { zh: "验收通过", en: "Accept", from: taskRights["accept"].from, by: finishTask }, "accept-again": { zh: "再次验收", en: "Accept again", from: taskRights["accept-again"].from, by: finishTask },
   "send-back": { zh: "退回", en: "Send back", from: taskRights["send-back"].from, by: updateTask }, "put-off": { zh: "放回待规划", en: "Put off", from: taskRights["put-off"].from, by: updateTask },
-  cancel: { zh: "取消", en: "Cancel", from: taskRights["cancel"].from, by: cancelTask }, reopen: { zh: "重新打开", en: "Reopen", from: taskRights["reopen"].from, by: reopenTask },
+  cancel: { zh: "取消任务", en: "Cancel task", from: taskRights["cancel"].from, by: cancelTask }, reopen: { zh: "重新打开", en: "Reopen", from: taskRights["reopen"].from, by: reopenTask },
 } as const satisfies Record<string, Name & { readonly from: readonly (Status | "archived" | "deleted")[]; readonly by: { readonly id: string } }>;
 
 const on = itemKind("task");

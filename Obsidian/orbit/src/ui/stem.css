@@ -42,6 +42,7 @@
   .orbit-stem-pick {
     position: absolute;
     display: grid;
+    grid-template: minmax(0, 1fr) / minmax(0, 1fr);
     place-items: center;
     block-size: 1.6em;
     inset-block-start: var(--orbit-stem);
