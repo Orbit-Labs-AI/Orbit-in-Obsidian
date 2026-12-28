@@ -57,8 +57,29 @@
     font-size: var(--orbit-small);
   }
 
+  .orbit-toast[data-place="foot"] {
+    position: static;
+    grid-template-columns: minmax(0, 1fr) auto;
+    align-items: center;
+    justify-items: start;
+    gap: 0 12px;
+    inline-size: 100%;
+  }
+
+  .orbit-toast[data-place="foot"] > .orbit-toast-card {
+    grid-area: 1 / 1;
+    padding: 0;
+    border: 0;
+    background: none;
+    box-shadow: none;
+  }
+
+  .orbit-toast[data-place="foot"] > .orbit-toast-waiting {
+    grid-area: 1 / 2;
+  }
+
   @media (hover: none) {
-    .orbit-toast {
+    .orbit-toast[data-place="corner"] {
       inset-block-end: calc(72px + env(safe-area-inset-bottom, 0px));
       inset-inline: 12px;
       inline-size: auto;

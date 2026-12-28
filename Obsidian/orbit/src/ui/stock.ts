@@ -17,6 +17,8 @@ import { examples as editableWord } from "./parts/editable-word/examples.ts";
 import { EditableWord } from "./parts/editable-word/editable-word.ts";
 import { examples as filterChip } from "./parts/filter-chip/examples.ts";
 import { FilterChip } from "./parts/filter-chip/filter-chip.ts";
+import { examples as footLine } from "./parts/foot-line/examples.ts";
+import { FootLine } from "./parts/foot-line/foot-line.ts";
 import { examples as itemLink } from "./parts/item-link/examples.ts";
 import { ItemLink } from "./parts/item-link/item-link.ts";
 import { examples as keyHint } from "./parts/key-hint/examples.ts";
@@ -78,6 +80,7 @@ export const stock: readonly { readonly group: keyof typeof groups; readonly dec
   { group: "layers", declaration: Popover.declaration, examples: popover },
   { group: "layers", declaration: Tooltip.declaration, examples: tooltip },
   { group: "layers", declaration: Toast.declaration, examples: toast },
+  { group: "layers", declaration: FootLine.declaration, examples: footLine },
   { group: "layers", declaration: AlertBar.declaration, examples: alertBar },
   { group: "layers", declaration: Confirm.declaration, examples: confirm },
   { group: "patterns", declaration: Dialog.declaration, examples: dialog },

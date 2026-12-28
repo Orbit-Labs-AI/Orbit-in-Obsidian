@@ -112,6 +112,43 @@ export const toasts: readonly Proof[] = [
     await screen.rest(40);
     assert.deepEqual([await texts(screen), await focused()], [["已归档二"], "视图里的按钮"]);
   } },
+  { name: "a view with a foot line says it there, one at a time and without covering a row; a dialog or the end of the view sends it to the corner", async run({ screen }) {
+    await screen.run(stand);
+    await screen.run(() => {
+      orbit.stand("board", (ground, life) => [orbit.createElement(orbit.Button, { label: ["弹窗", "Dialog"], onPress: () => { orbit.openDialog(ground, life, { key: "over:1", title: ["弹窗", "Dialog"], start: {}, draw: () => null }); } }), orbit.createElement("div", { style: { height: "900px" } }), orbit.createElement(orbit.FootLine, {}, orbit.sentence(["200 项任务。", "200 tasks."], {}))], "height:300px;overflow:auto");
+      const own = window as unknown as Did & { tell(name: string): void };
+      own.tell = name => { orbit.toast(orbit.grounds.get("board")!, { text: [`已归档${name}`, `Archived ${name}`], action: { label: ["撤销", "Undo"], onPress: () => { own.did.push(name); } } }); };
+    });
+    const tell = (name: string) => screen.run((name: string) => { (window as unknown as { tell(name: string): void }).tell(name); }, name);
+    const line = () => screen.run(() => [document.querySelector(".orbit-foot-line")?.querySelector(".orbit-toast-text, .orbit-sentence-pattern")?.textContent ?? null, document.querySelectorAll(".orbit-layer[data-kind=message]").length]), height = () => screen.run(() => Math.round(document.querySelector(".orbit-foot-line")!.getBoundingClientRect().height));
+    await screen.rest(60);
+    const before = await height();
+    await tell("一");
+    await tell("二");
+    await screen.rest(60);
+    assert.deepEqual([await line(), await height()], [["已归档二", 0], before], "nothing moves");
+    await screen.click(await screen.at(".orbit-foot-line .orbit-button"));
+    await screen.rest(60);
+    assert.deepEqual([await did(screen), await line()], [["二"], ["已归档一", 0]]);
+    await screen.click(await screen.at(".orbit-foot-line .orbit-unfolding-action"));
+    await screen.rest(60);
+    assert.deepEqual(await line(), ["200 项任务。", 0]);
+    await screen.run(() => { document.querySelector<HTMLElement>("#board button")!.click(); });
+    await tell("三");
+    await screen.rest(60);
+    assert.deepEqual(await line(), ["200 项任务。", 1], "below a dialog nobody would see it");
+    await screen.key("Escape");
+    await wait(screen, 11);
+    await tell("四");
+    await screen.rest(60);
+    await screen.run(() => { document.querySelector("#board")!.remove(); for (const life of [orbit.lives.get("board")!]) life.end(); });
+    await screen.run(() => { orbit.grounds.get("board")!.view.end(); });
+    await screen.rest(60);
+    assert.deepEqual([await texts(screen), await line()], [["已归档四"], [null, 1]]);
+    await press(screen, 1);
+    await screen.rest(60);
+    assert.deepEqual(await did(screen), ["四"]);
+  } },
   { name: "it stands in the window in which it happened, and comes to the first one when that window closes", async run({ screen, popout }) {
     const other = await popout();
     await screen.run(stand);

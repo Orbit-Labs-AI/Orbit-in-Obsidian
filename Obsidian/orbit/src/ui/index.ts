@@ -15,6 +15,7 @@ export { dialog, openDialog, type DialogSpec, type Form } from "./parts/dialog/m
 export { Disclosure } from "./parts/disclosure/disclosure.ts";
 export { EditableWord, type Change } from "./parts/editable-word/editable-word.ts";
 export { FilterChip } from "./parts/filter-chip/filter-chip.ts";
+export { FootLine } from "./parts/foot-line/foot-line.ts";
 export { ItemLink } from "./parts/item-link/item-link.ts";
 export { KeyHint } from "./parts/key-hint/key-hint.ts";
 export { menu, type Lines } from "./parts/menu/menu.ts";
