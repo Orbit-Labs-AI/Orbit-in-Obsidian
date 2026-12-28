@@ -52,5 +52,11 @@ const notes = Array.from({ length: Number(count) * 5 }, (_, seed) => {
   const text = anyNote(seed), service = new WorkspaceService({ app: { vault: {} } });
   return { text, boxes: service.parseVaultFile({ path: "Docs/Plan.md", basename: "Plan" }, text).map((one: any) => ({ id: one.id, title: one.values.title, status: one.values.status, line: one.source.line })) };
 });
+const { matchProject, normalizeProject } = createRequire(import.meta.url)(resolve(checkout, "Obsidian/orbit-personal/plugins/orbit-projects/src/bindings.js"));
+const folders = ["Docs", "Docs/Maps", "docs/maps/A", "Café", "", "Docs"], paths = ["Docs/a.md", "docs/MAPS/a.md", "Docs/Maps/A/x.md", "Cafe\u0301/x.md", "Else/x.md", "Docs\\Maps\\a.md", "/Notes/x.md", "Docs/Mapsother/x.md"];
+const bindings = Array.from({ length: Number(count) * 3 }, (_, seed) => {
+  const random = seeded(seed + 1), rows = folders.map((folder, i) => ({ id: "p" + i, name: "P" + i, repo: "acme/p" + i, folder, isDefault: random() < 0.3 })).filter(() => random() < 0.6);
+  return { rows, homes: paths.map(path => matchProject(rows.map(normalizeProject), path)?.id ?? null) };
+});
 const rows = (all: readonly unknown[]) => "[\n" + all.map(one => JSON.stringify(one)).join(",\n") + "\n]";
-writeFileSync(to, `{"stories":${rows(cases)},"notes":${rows(notes)},"idOfNote":"${idOfNote}"}\n`);
+writeFileSync(to, `{"stories":${rows(cases)},"notes":${rows(notes)},"bindings":${rows(bindings)},"idOfNote":"${idOfNote}"}\n`);
