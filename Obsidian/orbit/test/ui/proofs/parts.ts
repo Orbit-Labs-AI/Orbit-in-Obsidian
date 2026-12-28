@@ -6,9 +6,9 @@ import { openIt, view } from "./dialog.ts";
 
 declare const orbit: Bench;
 
-/** Groups that share nothing, so that they run side by side: all examples at rest, and what each press opens. */
-const FIFTY: readonly { readonly name: string; readonly parts: readonly string[]; readonly half: 0 | 1 | null }[] = [
-  { name: "at rest", parts: [], half: null },
+/** Groups that share nothing, so that they run side by side: all examples at rest, each part of the stock in one quarter however many come, and what each press opens. */
+const FIFTY: readonly { readonly name: string; readonly parts: readonly string[]; readonly half: 0 | 1 | null; readonly quarter?: number }[] = [
+  ...[0, 1, 2, 3].map(quarter => ({ name: `at rest, part ${quarter + 1} of 4`, parts: [], half: null, quarter })),
   { name: "dialogs, one half", parts: ["dialog"], half: 0 },
   { name: "dialogs, the other half", parts: ["dialog"], half: 1 },
   { name: "menus, one half", parts: ["menu"], half: 0 },
@@ -346,21 +346,21 @@ export const parts: readonly Proof[] = [
     assert.deepEqual(result.afterSettingsStop, [0, 0]);
     assert.deepEqual(result.abortedState, [0, 0, 0]);
   } },
-  ...FIFTY.map(({ name, parts, half }): Proof => ({ name: `after fifty times open and closed the engine holds nothing more, for every example: ${name}`, async run({ screen }) {
-    const once = () => screen.run(async (groups: readonly (readonly string[])[], parts: readonly string[], half: number | null) => {
+  ...FIFTY.map(({ name, parts, half, quarter = null }): Proof => ({ name: `after fifty times open and closed the engine holds nothing more, for every example: ${name}`, async run({ screen }) {
+    const once = () => screen.run(async (groups: readonly (readonly string[])[], parts: readonly string[], half: number | null, quarter: number | null) => {
       const pressed = [...new Set(orbit.stock.filter(({ declaration, examples }) => declaration.id === "tooltip" || examples.some(({ press }) => press)).map(({ declaration }) => declaration.id))];
       if (pressed.some(id => !groups.flat().includes(id))) throw new Error(`no group opens ${pressed.filter(id => !groups.flat().includes(id))}`);
-      const gallery = orbit.openGallery(orbit.host, orbit.box("all", "width:800px"), parts.length ? parts : undefined);
+      const gallery = orbit.openGallery(orbit.host, orbit.box("all", "width:800px"), quarter === null ? parts : orbit.stock.filter((_, index) => index % 4 === quarter).map(({ declaration }) => declaration.id));
       const frame = () => new Promise(done => requestAnimationFrame(() => setTimeout(done)));
       await frame();
-      for (const shelf of parts.length ? gallery.shelves : []) if ((shelf.example.press || shelf.part === "tooltip") && (half === null || shelf.index % 2 === half)) {
+      for (const shelf of quarter === null ? gallery.shelves : []) if ((shelf.example.press || shelf.part === "tooltip") && (half === null || shelf.index % 2 === half)) {
         shelf.element.querySelector<HTMLElement>("button, [role=button], [role=note]")!.click();
         await frame();
         for (let turn = 0; turn < 3 && document.querySelector(".orbit-layer:not([data-kind=message])"); turn += 1) { window.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", cancelable: true })); await frame(); }
       }
       gallery.end();
       orbit.clear();
-    }, FIFTY.map(({ parts }) => parts), parts, half);
+    }, FIFTY.map(({ parts }) => parts), parts, half, quarter);
     assert.deepEqual(await remains(screen, once), []);
   } })),
 ];

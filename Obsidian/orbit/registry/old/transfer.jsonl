@@ -1,0 +1,23 @@
+{"old":"identity/identity.team-info","to":"transfer.device-readiness"}
+{"old":"identity/mention.repair-conversion","to":"transfer.keep-both-tasks"}
+{"old":"identity/task.writer-fields","to":"transfer.legacy-task-fields"}
+{"old":"identity/transfer.device-build","to":"transfer.announce-build"}
+{"old":"identity/transfer.device-readiness","to":"transfer.device-readiness"}
+{"old":"identity/transfer.personal-device","to":"transfer.personal-device-id","why":"Personal device IDs map into the one unified device registry."}
+{"old":"kernel/transfer.announce-build","to":"transfer.announce-build"}
+{"old":"kernel/transfer.decision-readiness","to":"transfer.decision-format-readiness"}
+{"old":"kernel/transfer.layout-readiness","to":"transfer.device-readiness"}
+{"old":"kernel/transfer.legacy-personal-stop","to":"transfer.legacy-personal-preflight"}
+{"old":"kernel/transfer.personal-install-journal","to":"transfer.handoff-journal"}
+{"old":"kernel/transfer.personal-task-upgrade","to":"transfer.import-task-list","why":"One migration step imports both legacy Personal task lists and Team task notes."}
+{"old":"store/transfer.first-personal-store","why":"Already removed prior to Personal 0.0.12; unsupported 0.0.1 vaults are stopped safely by preflight."}
+{"old":"store/transfer.first-team-events","why":"Early hidden events are imported once during migration instead of scanning that retired folder on every startup."}
+{"old":"store/transfer.import-task-list","to":"transfer.import-task-list","why":"One migration step imports both legacy Personal task lists and Team task notes."}
+{"old":"store/transfer.old-service-id","why":"Already removed prior to Personal 0.0.12; unsupported 0.0.1 vaults are stopped safely by preflight."}
+{"old":"store/transfer.readiness","to":"transfer.device-readiness"}
+{"old":"store/transfer.upgrade-steps","to":"transfer.plugin-takeover","why":"Ten Team plugins or eight Personal plugins hand over once to the single Orbit in Obsidian plugin."}
+{"old":"work/decision.manual-result","why":"Gone since 0.0.2; the reader of old votes keeps a typed result that it still meets as the outcome."}
+{"old":"work/task.keep-both","to":"transfer.keep-both-tasks"}
+{"old":"work/task.legacy-list","to":"transfer.import-task-list","why":"One migration step imports both legacy Personal task lists and Team task notes."}
+{"old":"work/task.quarter-page","to":"transfer.quarterly-task-archive","why":"Tasks move into the event store and closed tasks still leave the readable task note copy after 30 days (task.readable-copy) without rolling over new quarterly files; existing quarterly notes remain readable and restore when reopened."}
+{"old":"work/task.set-aside","to":"transfer.quarantine-unreadable-note"}
