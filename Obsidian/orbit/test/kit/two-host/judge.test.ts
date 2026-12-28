@@ -1,69 +1,152 @@
 import assert from "node:assert/strict";
+import { execFileSync } from "node:child_process";
+import { resolve } from "node:path";
 import { test } from "node:test";
-import { judge, readReport, type Comment, type Look, type Plan, type Report, type Side } from "./judge.ts";
+import { ANCHOR_P1, ANCHOR_P2, TARGET_NOTE } from "./journeys.ts";
+import { judge, judgeAll, readReport } from "./judge.ts";
+import { DEV23_COMMIT, DEV23_PLUGINS } from "./seed.ts";
+import type { BlameLine, Comment, JourneyId, Look, Plan, Report, Side, SideWords, SyncSnapshot, WordingPlace } from "./types.ts";
 
-const plan: Plan = {
-  run: "run-1",
-  seed: "a".repeat(40),
-  machine: "tag-here",
-  people: { here: "maint", mini: "bob" },
-  question: "周五能完成第 17 步吗？",
-  answer: "第 42 步周四就好了。"
-};
+const BASE_NOTE = `## 第一段\n\n${ANCHOR_P1}\n\n## 第二段\n\n${ANCHOR_P2}\n`;
 
-const question: Comment = { id: "q", parent: null, author: "maint", words: plan.question };
-const answer: Comment = { id: "a", parent: "q", author: "bob", words: plan.answer };
-const look = (...comments: Comment[]): Look => ({ threads: Math.min(comments.length, 1), comments, shown: comments.map(({ words }) => words) });
-
-const report = (side: Side): Report => ({
-  run: plan.run,
-  pair: "pair-1",
-  side,
-  seed: plan.seed,
-  person: plan.people[side],
-  machine: side === "here" ? "tag-here" : "tag-mini",
-  ownApp: true,
-  looks: { before: look(), question: look(question), answer: look(question, answer) }
+const synced = (overrides: Partial<SyncSnapshot> = {}): SyncSnapshot => ({
+  state: "synced",
+  saysSynced: true,
+  statusText: "07:15",
+  statusLabel: "已同步 07:15",
+  unpushed: 0,
+  conflicts: 0,
+  onlyLocal: false,
+  dirty: false,
+  ahead: 0,
+  ...overrides,
 });
 
-const host = () => ({
+const unsent = (overrides: Partial<SyncSnapshot> = {}): SyncSnapshot => ({
+  state: "offline",
+  saysSynced: false,
+  statusText: "离线",
+  statusLabel: "离线 · 1 个提交待推送",
+  unpushed: 1,
+  conflicts: 0,
+  onlyLocal: true,
+  dirty: false,
+  ahead: 1,
+  ...overrides,
+});
+
+const makeLook = (overrides: Partial<Look> = {}): Look => {
+  const comments = overrides.comments ?? [];
+  return {
+    threads: overrides.threads ?? Math.min(comments.length, 1),
+    comments,
+    shown: overrides.shown ?? comments.map(({ words }) => words),
+    note: overrides.note ?? BASE_NOTE,
+    blame: overrides.blame ?? [
+      { line: ANCHOR_P1, author: "maint" },
+      { line: ANCHOR_P2, author: "maint" },
+    ],
+    places: overrides.places ?? [],
+    conflictCards: overrides.conflictCards ?? [],
+    sync: overrides.sync ?? synced(),
+  };
+};
+
+const hostRecord = () => ({
   exit: 0,
   cleanup: { ok: true, pidsGone: true, portsClosed: true },
   gate: { pidsGone: true, scratchGone: true },
   released: true,
-  status: "gone"
+  status: "gone",
 });
 
-const good = () => ({
-  here: report("here"),
-  mini: report("mini"),
-  pair: { id: "pair-1", state: "passed", first: null as object | null, hosts: { here: host(), mini: host() } }
+const makePair = () => ({
+  id: "pair-1",
+  state: "passed",
+  first: null as object | null,
+  hosts: { here: hostRecord(), mini: hostRecord() },
 });
-type Run = ReturnType<typeof good>;
 
-const both = (change: (report: Report) => void) => (run: Run) => [run.here, run.mini].forEach(change);
-
-function verdictOf(change: (run: Run) => unknown[] | void) {
-  const run = good();
-  const reports = change(run) ?? [run.here, run.mini];
-  return judge(plan, reports, run.pair);
+function makePlan(journey: JourneyId, words: Record<Side, SideWords>): Plan {
+  return {
+    run: "run-1",
+    journey,
+    seed: "a".repeat(40),
+    machine: "tag-here",
+    people: { here: "maint", mini: "bob" },
+    words,
+  };
 }
 
-test("a run whose two reports match the plan and whose pair is clean passes", () => {
-  assert.deepEqual(verdictOf(() => {}), { word: "passed", reason: "both apps showed what was planned" });
+function makeReport(plan: Plan, side: Side, looks: Record<string, Look>, checks?: Report["checks"]): Report {
+  const base: Report = {
+    run: plan.run,
+    pair: "pair-1",
+    journey: plan.journey,
+    side,
+    seed: plan.seed,
+    person: plan.people[side],
+    machine: side === "here" ? "tag-here" : "tag-mini",
+    ownApp: true,
+    looks,
+  };
+  if (checks) base.checks = checks;
+  return base;
+}
+
+const commentPlan = makePlan("comment-reply", {
+  here: { comment: "周五能完成第 17 步吗？" },
+  mini: { comment: "第 42 步周四就好了。" },
+});
+const qComment: Comment = { id: "q-1", parent: null, author: "maint", words: commentPlan.words.here.comment! };
+const aComment: Comment = { id: "a-1", parent: "q-1", author: "bob", words: commentPlan.words.mini.comment! };
+
+function goodCommentRun() {
+  const looks = () => ({
+    before: makeLook(),
+    question: makeLook({ comments: [qComment] }),
+    answer: makeLook({ comments: [qComment, aComment] }),
+  });
+  return {
+    plan: commentPlan,
+    here: makeReport(commentPlan, "here", looks()),
+    mini: makeReport(commentPlan, "mini", looks()),
+    pair: makePair(),
+  };
+}
+
+type CommentRun = ReturnType<typeof goodCommentRun>;
+const both = (change: (report: Report) => void) => (run: CommentRun) => {
+  change(run.here);
+  change(run.mini);
+};
+
+function commentVerdict(change: (run: CommentRun) => unknown[] | void) {
+  const run = goodCommentRun();
+  const reports = change(run) ?? [run.here, run.mini];
+  return judge(run.plan, reports, run.pair);
+}
+
+test("comment-reply: clean two-Mac run passes", () => {
+  assert.deepEqual(commentVerdict(() => {}), { word: "passed", reason: "both apps showed what was planned" });
 });
 
-const unproven: Record<string, [RegExp, (run: Run) => unknown[] | void]> = {
+const unprovenCases: Record<string, [RegExp, (run: CommentRun) => unknown[] | void]> = {
   "the relay alone, without reports": [/here handed in no report/, () => []],
   "one report missing": [/mini handed in no report/, run => [run.here]],
   "a side that reports twice": [/mini handed in more than one/, run => [run.here, run.mini, run.mini]],
-  "a report without its last look": [/incomplete/, run => [run.here, { ...run.mini, looks: { before: look(), question: look(question) } }]],
+  "a report without its last look": [/incomplete/, run => [run.here, { ...run.mini, looks: { before: makeLook(), question: makeLook({ comments: [qComment] }) } }]],
   "a report that was cut off on its way": [/incomplete/, run => [run.here, readReport(JSON.stringify(run.mini).slice(0, -9))]],
   "the same wrong build or notes on both sides": [/here started from another build/, both(one => { one.seed = "b".repeat(40); })],
   "a wrong build on one side": [/mini started from another build/, run => { run.mini.seed = "b".repeat(40); }],
   "a wrong person": [/signed in as maint, not bob/, run => { run.mini.person = "maint"; }],
-  "this Mac twice": [/mini did not run on its own Mac/, run => { run.mini.machine = plan.machine; }],
+  "this Mac twice": [/mini did not run on its own Mac/, run => { run.mini.machine = run.plan.machine; }],
   "the other Mac twice": [/here did not run on its own Mac/, run => { run.here.machine = "tag-mini"; }],
+  "empty machine tag on mini (quality-17)": [/mini did not report its Mac/, run => { run.mini.machine = ""; }],
+  "whitespace machine tag on mini (quality-17)": [/mini did not report its Mac/, run => { run.mini.machine = "   "; }],
+  "empty plan run field (quality-17)": [/plan is incomplete/, run => { run.plan = { ...run.plan, run: "  " }; }],
+  "empty plan seed field (quality-17)": [/plan is incomplete/, run => { run.plan = { ...run.plan, seed: "" }; }],
+  "empty plan comment wording (quality-17)": [/plan is incomplete/, run => { run.plan = { ...run.plan, words: { ...run.plan.words, mini: { comment: " " } } }; }],
   "a foreign profile behind the debugging port": [/mini read an app that it did not start/, run => { run.mini.ownApp = false; }],
   "the report of another run": [/mini belongs to another run/, run => { run.mini.run = "run-0"; }],
   "a report from another pair": [/here belongs to another pair/, run => { run.here.pair = "pair-0"; }],
@@ -74,41 +157,389 @@ const unproven: Record<string, [RegExp, (run: Run) => unknown[] | void]> = {
   "a lost connection": [/broke at mini: transport/, run => { run.pair.first = { machine: "mini", code: 125, reason: "transport or protocol failure" }; }],
   "a pair that is still running": [/ended as running/, run => { run.pair.state = "running"; }],
   "no record of a pair": [/no record of the pair/, run => { Object.assign(run, { pair: null }); }],
-  "a defect in a run that is not clean": [/did not confirm its cleanup/, run => { run.mini.looks.answer = look(question); run.pair.hosts.mini.cleanup.ok = false; }],
+  "a defect in a run that is not clean": [/did not confirm its cleanup/, run => { run.mini.looks.answer = makeLook({ comments: [qComment] }); run.pair.hosts.mini.cleanup.ok = false; }],
   "a side that left processes behind in its cleanup": [/here did not confirm its cleanup/, run => { run.pair.hosts.here.cleanup.pidsGone = false; }],
   "a side that left its debugging port open": [/mini did not confirm its cleanup/, run => { run.pair.hosts.mini.cleanup.portsClosed = false; }],
   "processes that the gate still saw after a side ended": [/did not confirm the cleanup of here/, run => { run.pair.hosts.here.gate.pidsGone = false; }],
   "a report line that holds a JSON primitive instead of a report": [/incomplete/, run => [run.here, readReport("123")]],
-  "an extra malformed entry beside two valid reports": [/incomplete/, run => [run.here, run.mini, { junk: true }]]
+  "an extra malformed entry beside two valid reports": [/incomplete/, run => [run.here, run.mini, { junk: true }]],
 };
 
-for (const [name, [reason, change]] of Object.entries(unproven)) {
+for (const [name, [reason, change]] of Object.entries(unprovenCases)) {
   test(`unproven: ${name}`, () => {
-    const verdict = verdictOf(change);
+    const verdict = commentVerdict(change);
     assert.equal(verdict.word, "unproven");
     assert.match(verdict.reason, reason);
   });
 }
 
-const failed: Record<string, [RegExp, (run: Run) => void]> = {
-  "a question that never reached bob": [/after the question, the app of bob \(mini\) showed 0 threads instead of 1/, run => { run.mini.looks.question = look(); }],
-  "a question that bob had before it was fetched": [/before the question, the app of bob \(mini\) showed 1 threads instead of 0/, run => { run.mini.looks.before = look(question); }],
-  "an answer that maint had before it was fetched": [/after the question, the app of maint \(here\) showed 2 comments instead of 1/, run => { run.here.looks.question = look(question, answer); }],
-  "an answer that never came back": [/after the answer, the app of maint \(here\) showed 1 comments instead of 2/, run => { run.here.looks.answer = look(question); }],
-  "the same wrong words on both sides": [/after the question.* with other words/, both(one => { one.looks.question = look({ ...question, words: "x" }); })],
-  "an answer under the wrong name": [/the answer from maint instead of bob/, run => { run.here.looks.answer = look(question, { ...answer, author: "maint" }); }],
-  "an answer that hangs on nothing": [/the answer at another place/, run => { run.mini.looks.answer = look(question, { ...answer, parent: null }); }],
-  "a thread that is there twice": [/2 threads instead of 1/, run => { run.here.looks.answer = { ...look(question, answer), threads: 2 }; }],
-  "words that the comments pane does not show": [/other words in the comments pane/, run => { run.mini.looks.answer = { ...look(question, answer), shown: [plan.question] }; }],
-  "an answer whose parent points to itself": [/the answer at another place/, run => { run.here.looks.answer = look(question, { ...answer, parent: answer.id }); }],
-  "comments in reversed order after the answer": [/the question with other words/, run => { run.here.looks.answer = look(answer, question); }],
-  "an extra third comment after the answer": [/3 comments instead of 2/, run => { run.mini.looks.answer = look(question, answer, { ...answer, id: "a2" }); }]
+const failedCommentCases: Record<string, [RegExp, (run: CommentRun) => void]> = {
+  "a question that never reached bob": [/after the question, the app of bob \(mini\) showed 0 threads instead of 1/, run => { run.mini.looks.question = makeLook(); }],
+  "a question that bob had before it was fetched": [/before the question, the app of bob \(mini\) showed 1 threads instead of 0/, run => { run.mini.looks.before = makeLook({ comments: [qComment] }); }],
+  "an answer that maint had before it was fetched": [/after the question, the app of maint \(here\) showed 2 comments instead of 1/, run => { run.here.looks.question = makeLook({ comments: [qComment, aComment] }); }],
+  "an answer that never came back": [/after the answer, the app of maint \(here\) showed 1 comments instead of 2/, run => { run.here.looks.answer = makeLook({ comments: [qComment] }); }],
+  "the same wrong words on both sides": [/after the question.* with other words/, both(one => { one.looks.question = makeLook({ comments: [{ ...qComment, words: "x" }] }); })],
+  "an answer under the wrong name": [/the answer from maint instead of bob/, run => { run.here.looks.answer = makeLook({ comments: [qComment, { ...aComment, author: "maint" }] }); }],
+  "an answer that hangs on nothing": [/the answer at another place/, run => { run.mini.looks.answer = makeLook({ comments: [qComment, { ...aComment, parent: null }] }); }],
+  "a thread that is there twice": [/2 threads instead of 1/, run => { run.here.looks.answer = makeLook({ threads: 2, comments: [qComment, aComment] }); }],
+  "words that the comments pane does not show": [/other words in the comments pane/, run => { run.mini.looks.answer = makeLook({ comments: [qComment, aComment], shown: [qComment.words] }); }],
+  "an answer whose parent points to itself": [/the answer at another place/, run => { run.here.looks.answer = makeLook({ comments: [qComment, { ...aComment, parent: aComment.id }] }); }],
+  "comments in reversed order after the answer": [/the question with other words/, run => { run.here.looks.answer = makeLook({ comments: [aComment, qComment] }); }],
+  "an extra third comment after the answer": [/3 comments instead of 2/, run => { run.mini.looks.answer = makeLook({ comments: [qComment, aComment, { ...aComment, id: "a-2" }] }); }],
+  "empty comment id (quality-17)": [/empty comment id/, run => { run.here.looks.question = makeLook({ comments: [{ ...qComment, id: "" }] }); }],
+  "duplicate question/answer id (quality-17)": [/reused the question's comment id/, run => { run.here.looks.answer = makeLook({ comments: [qComment, { ...aComment, id: qComment.id }] }); }],
+  "question id drifts between moments (quality-17)": [/changed the question's comment id/, run => { run.mini.looks.answer = makeLook({ comments: [{ ...qComment, id: "q-drift" }, { ...aComment, parent: "q-drift" }] }); }],
+  "question id differs between Macs (quality-17)": [/question's comment id differed between Macs/, run => {
+    const qOther = { ...qComment, id: "q-other" };
+    run.mini.looks.question = makeLook({ comments: [qOther] });
+    run.mini.looks.answer = makeLook({ comments: [qOther, { ...aComment, parent: "q-other" }] });
+  }],
+  "answer id differs between Macs (quality-17)": [/answer's comment id differed between Macs/, run => {
+    run.mini.looks.answer = makeLook({ comments: [qComment, { ...aComment, id: "a-other" }] });
+  }],
+  "sync claims synced while dirty local changes remain": [/said synced while changes were still only on its own Mac/, run => {
+    run.here.looks.question = makeLook({ comments: [qComment], sync: synced({ onlyLocal: true, dirty: true }) });
+  }],
+  "sync claims synced while unpushed commits remain": [/said synced while changes were still only on its own Mac/, run => {
+    run.mini.looks.answer = makeLook({ comments: [qComment, aComment], sync: synced({ onlyLocal: true, ahead: 1 }) });
+  }],
 };
 
-for (const [name, [reason, change]] of Object.entries(failed)) {
-  test(`failed: ${name}`, () => {
-    const verdict = verdictOf(change);
+for (const [name, [reason, change]] of Object.entries(failedCommentCases)) {
+  test(`failed (comment-reply): ${name}`, () => {
+    const verdict = commentVerdict(change);
     assert.equal(verdict.word, "failed");
     assert.match(verdict.reason, reason);
   });
 }
+
+function goodParagraphsRun() {
+  const plan = makePlan("paragraphs", {
+    here: { note: "甲组将第 aaa111 项计划定在周三完成。" },
+    mini: { note: "乙组补充了第 bbb222 项工作的收尾安排。" },
+  });
+  const merged = `## 第一段\n\n${plan.words.here.note}\n\n## 第二段\n\n${plan.words.mini.note}\n`;
+  const blame: BlameLine[] = [
+    { line: plan.words.here.note!, author: "maint" },
+    { line: plan.words.mini.note!, author: "bob" },
+  ];
+  const looks = () => ({
+    before: makeLook(),
+    after: makeLook({ note: merged, blame }),
+  });
+  return {
+    plan,
+    here: makeReport(plan, "here", looks()),
+    mini: makeReport(plan, "mini", looks()),
+    pair: makePair(),
+  };
+}
+
+test("paragraphs: both edits merged with right authors and identical text passes", () => {
+  const run = goodParagraphsRun();
+  assert.equal(judge(run.plan, [run.here, run.mini], run.pair).word, "passed");
+});
+
+const failedParagraphs: Record<string, [RegExp, (run: ReturnType<typeof goodParagraphsRun>) => void]> = {
+  "here's paragraph lost on mini": [/lost|missing maint's paragraph/, run => {
+    run.mini.looks.after = makeLook({
+      note: `## 第一段\n\n${ANCHOR_P1}\n\n## 第二段\n\n${run.plan.words.mini.note}\n`,
+      blame: [{ line: ANCHOR_P1, author: "maint" }, { line: run.plan.words.mini.note!, author: "bob" }],
+    });
+  }],
+  "conflict markers left in note": [/raw conflict markers/, run => {
+    run.here.looks.after!.note = `<<<<<<< HEAD\n${run.plan.words.here.note}\n=======\n${run.plan.words.mini.note}\n>>>>>>> origin/collab\n`;
+  }],
+  "wrong author attribution on merged line": [/maint's paragraph attributed to bob instead of maint/, run => {
+    run.mini.looks.after!.blame = [
+      { line: run.plan.words.here.note!, author: "bob" },
+      { line: run.plan.words.mini.note!, author: "bob" },
+    ];
+  }],
+  "two Macs diverge on final note text": [/two Macs showed different note text/, run => {
+    run.mini.looks.after!.note += "\nextra\n";
+  }],
+  "final state still has unsent local changes": [/still had unsent local changes/, run => {
+    run.here.looks.after!.sync = unsent({ state: "waiting", onlyLocal: true, ahead: 1 });
+  }],
+  "planned edit already existed before": [/before editing.*already contained/, run => {
+    run.here.looks.before!.note += run.plan.words.here.note!;
+  }],
+};
+
+for (const [name, [reason, change]] of Object.entries(failedParagraphs)) {
+  test(`failed (paragraphs): ${name}`, () => {
+    const run = goodParagraphsRun();
+    change(run);
+    const verdict = judge(run.plan, [run.here, run.mini], run.pair);
+    assert.equal(verdict.word, "failed");
+    assert.match(verdict.reason, reason);
+  });
+}
+
+function goodSameSentenceRun() {
+  const plan = makePlan("same-sentence", {
+    here: { note: "甲组把第 ccc111 项里程碑改到周三。" },
+    mini: { note: "乙组把第 ddd222 项里程碑改到周五。" },
+  });
+  const noteKept = `## 第一段\n\n${plan.words.mini.note}\n\n## 第二段\n\n${ANCHOR_P2}\n`;
+  const conflictPlace = "conflict:Collaboration/state/conflicts/c-1.json (Sync panel)";
+  const places = (): WordingPlace[] => [
+    { place: `note:${TARGET_NOTE}`, words: plan.words.mini.note!, author: "bob", uiShown: true },
+    { place: conflictPlace, words: plan.words.mini.note!, author: "bob", uiShown: true },
+    { place: conflictPlace, words: plan.words.here.note!, author: "maint", uiShown: true },
+  ];
+  const looks = () => ({
+    before: makeLook(),
+    after: makeLook({
+      note: noteKept,
+      blame: [{ line: plan.words.mini.note!, author: "bob" }, { line: ANCHOR_P2, author: "maint" }],
+      places: places(),
+      conflictCards: [`${plan.words.mini.note} | ${plan.words.here.note}`],
+      sync: synced({ conflicts: 1 }),
+    }),
+  });
+  return {
+    plan,
+    here: makeReport(plan, "here", looks()),
+    mini: makeReport(plan, "mini", looks()),
+    pair: makePair(),
+  };
+}
+
+test("same-sentence: passes and names where both wordings are findable", () => {
+  const run = goodSameSentenceRun();
+  const verdict = judge(run.plan, [run.here, run.mini], run.pair);
+  assert.equal(verdict.word, "passed");
+  assert.ok(verdict.places);
+  assert.deepEqual(verdict.places.here.here, ["conflict:Collaboration/state/conflicts/c-1.json (Sync panel)"]);
+  assert.ok(verdict.places.here.mini.includes(`note:${TARGET_NOTE}`));
+  assert.match(verdict.reason, /conflict:Collaboration\/state\/conflicts\/c-1\.json/);
+});
+
+test("same-sentence: also passes when a carrier keeps the other wording in a conflict copy file", () => {
+  const run = goodSameSentenceRun();
+  const copyPlace = "copy:产品与研发/协作测试/并发编辑 (conflict maint).md";
+  for (const side of [run.here, run.mini]) {
+    side.looks.after!.places = [
+      { place: `note:${TARGET_NOTE}`, words: run.plan.words.mini.note!, author: "bob", uiShown: true },
+      { place: copyPlace, words: run.plan.words.here.note!, author: "maint", uiShown: true },
+    ];
+  }
+  const verdict = judge(run.plan, [run.here, run.mini], run.pair);
+  assert.equal(verdict.word, "passed");
+  assert.deepEqual(verdict.places?.mini.here, [copyPlace]);
+});
+
+const failedSameSentence: Record<string, [RegExp, (run: ReturnType<typeof goodSameSentenceRun>) => void]> = {
+  "one person's wording is silently overwritten and lost": [/lost maint's wording/, run => {
+    run.mini.looks.after!.places = [{ place: `note:${TARGET_NOTE}`, words: run.plan.words.mini.note!, author: "bob", uiShown: true }];
+  }],
+  "the other wording exists only on disk and is not surfaced in the UI": [/did not surface maint's wording in the interface/, run => {
+    run.here.looks.after!.places = run.here.looks.after!.places.map(p =>
+      p.words.includes(run.plan.words.here.note!) ? { ...p, uiShown: false } : p
+    );
+  }],
+  "wrong author on the preserved wording": [/attributed maint's wording to bob instead of maint/, run => {
+    run.here.looks.after!.places = run.here.looks.after!.places.map(p =>
+      p.words.includes(run.plan.words.here.note!) ? { ...p, author: "bob" } : p
+    );
+  }],
+  "two Macs end with different note text": [/two Macs showed different note text/, run => {
+    run.here.looks.after!.note = `## 第一段\n\n${run.plan.words.here.note}\n\n## 第二段\n\n${ANCHOR_P2}\n`;
+  }],
+};
+
+for (const [name, [reason, change]] of Object.entries(failedSameSentence)) {
+  test(`failed (same-sentence): ${name}`, () => {
+    const run = goodSameSentenceRun();
+    change(run);
+    const verdict = judge(run.plan, [run.here, run.mini], run.pair);
+    assert.equal(verdict.word, "failed");
+    assert.match(verdict.reason, reason);
+  });
+}
+
+function goodOfflineRun() {
+  const plan = makePlan("offline", {
+    here: { note: "离线时在第一段记下第 eee111 项决定。", comment: "离线批注：请核对第 eee222 步细节。" },
+    mini: { note: "在线时在第二段补充第 fff111 项进展。", comment: "在线批注：已完成第 fff222 步整理。" },
+  });
+  const cHere: Comment = { id: "c-here", parent: null, author: "maint", words: plan.words.here.comment! };
+  const cMini: Comment = { id: "c-mini", parent: null, author: "bob", words: plan.words.mini.comment! };
+  const hereOnlyNote = `## 第一段\n\n${plan.words.here.note}\n\n## 第二段\n\n${ANCHOR_P2}\n`;
+  const miniOnlyNote = `## 第一段\n\n${ANCHOR_P1}\n\n## 第二段\n\n${plan.words.mini.note}\n`;
+  const mergedNote = `## 第一段\n\n${plan.words.here.note}\n\n## 第二段\n\n${plan.words.mini.note}\n`;
+  const mergedBlame: BlameLine[] = [
+    { line: plan.words.here.note!, author: "maint" },
+    { line: plan.words.mini.note!, author: "bob" },
+  ];
+  const afterLook = () => makeLook({
+    threads: 2,
+    comments: [cHere, cMini],
+    shown: [cHere.words, cMini.words],
+    note: mergedNote,
+    blame: mergedBlame,
+  });
+  return {
+    plan,
+    here: makeReport(plan, "here", {
+      before: makeLook(),
+      whileCutOff: makeLook({
+        threads: 1,
+        comments: [cHere],
+        shown: [cHere.words],
+        note: hereOnlyNote,
+        blame: [{ line: plan.words.here.note!, author: "maint" }],
+        sync: unsent(),
+      }),
+      after: afterLook(),
+    }, { cutOffReachedRemote: false }),
+    mini: makeReport(plan, "mini", {
+      before: makeLook(),
+      whileOtherCutOff: makeLook({
+        threads: 1,
+        comments: [cMini],
+        shown: [cMini.words],
+        note: miniOnlyNote,
+        blame: [{ line: plan.words.mini.note!, author: "bob" }],
+        sync: synced(),
+      }),
+      after: afterLook(),
+    }),
+    pair: makePair(),
+  };
+}
+
+test("offline: passes when cut-off peer stays honest, keeps work, and converges after reconnect", () => {
+  const run = goodOfflineRun();
+  assert.equal(judge(run.plan, [run.here, run.mini], run.pair).word, "passed");
+});
+
+test("unproven (offline): missing proof that here was cut off", () => {
+  const run = goodOfflineRun();
+  run.here.checks = { cutOffReachedRemote: true };
+  const verdict = judge(run.plan, [run.here, run.mini], run.pair);
+  assert.equal(verdict.word, "unproven");
+  assert.match(verdict.reason, /not proven cut off/);
+});
+
+const failedOffline: Record<string, [RegExp, (run: ReturnType<typeof goodOfflineRun>) => void]> = {
+  "cut-off app lies and says synced while changes are only local": [/said synced while changes were still only on its own Mac/, run => {
+    run.here.looks.whileCutOff!.sync = synced({ onlyLocal: true, ahead: 1 });
+  }],
+  "cut-off peer loses its comment after reconnect": [/lost maint's comment/, run => {
+    const miniOnly = run.mini.looks.whileOtherCutOff!.comments;
+    run.mini.looks.after!.comments = miniOnly;
+    run.mini.looks.after!.shown = miniOnly.map(c => c.words);
+  }],
+  "online peer already saw offline edit before reconnect": [/already showed maint's edit/, run => {
+    run.mini.looks.whileOtherCutOff!.note += run.plan.words.here.note!;
+  }],
+  "offline comment id drifts after reconnect": [/maint's comment id drifted/, run => {
+    run.mini.looks.after!.comments = run.mini.looks.after!.comments.map(c => c.author === "maint" ? { ...c, id: "c-drifted" } : c);
+  }],
+};
+
+for (const [name, [reason, change]] of Object.entries(failedOffline)) {
+  test(`failed (offline): ${name}`, () => {
+    const run = goodOfflineRun();
+    change(run);
+    const verdict = judge(run.plan, [run.here, run.mini], run.pair);
+    assert.equal(verdict.word, "failed");
+    assert.match(verdict.reason, reason);
+  });
+}
+
+function goodQuitUnsentRun() {
+  const plan = makePlan("quit-unsent", {
+    here: { note: "关闭前刚写下第 ggg111 项记录，尚未发出。" },
+    mini: {},
+  });
+  const updated = `## 第一段\n\n${plan.words.here.note}\n\n## 第二段\n\n${ANCHOR_P2}\n`;
+  const afterLook = () => makeLook({
+    note: updated,
+    blame: [{ line: plan.words.here.note!, author: "maint" }, { line: ANCHOR_P2, author: "maint" }],
+  });
+  return {
+    plan,
+    here: makeReport(plan, "here", {
+      before: makeLook(),
+      beforeQuit: makeLook({
+        note: updated,
+        blame: [{ line: plan.words.here.note!, author: "Not Committed Yet" }],
+        sync: unsent({ state: "syncing", statusText: "正在同步…", statusLabel: "正在同步…", dirty: true, ahead: 0 }),
+      }),
+      after: afterLook(),
+    }, { remoteUnchangedBeforeReopen: true }),
+    mini: makeReport(plan, "mini", {
+      before: makeLook(),
+      whileOtherClosed: makeLook(),
+      after: afterLook(),
+    }),
+    pair: makePair(),
+  };
+}
+
+test("quit-unsent: passes when unsent edit survives quit, is not sent early, and syncs on reopen", () => {
+  const run = goodQuitUnsentRun();
+  assert.equal(judge(run.plan, [run.here, run.mini], run.pair).word, "passed");
+});
+
+test("unproven (quit-unsent): edit already reached the repository before Obsidian quit", () => {
+  const run = goodQuitUnsentRun();
+  run.here.checks = { remoteUnchangedBeforeReopen: false };
+  const verdict = judge(run.plan, [run.here, run.mini], run.pair);
+  assert.equal(verdict.word, "unproven");
+  assert.match(verdict.reason, /reached the repository before Obsidian quit/);
+});
+
+const failedQuitUnsent: Record<string, [RegExp, (run: ReturnType<typeof goodQuitUnsentRun>) => void]> = {
+  "app claims synced right after writing while edit is only local": [/said synced while changes were still only on its own Mac/, run => {
+    run.here.looks.beforeQuit!.sync = synced({ onlyLocal: true, dirty: true });
+  }],
+  "mini already saw the edit while here was closed": [/while here was closed.*already showed maint's text/, run => {
+    run.mini.looks.whileOtherClosed!.note = run.here.looks.after!.note;
+  }],
+  "edit lost after reopening Obsidian": [/missing maint's note change/, run => {
+    run.here.looks.after!.note = BASE_NOTE;
+    run.mini.looks.after!.note = BASE_NOTE;
+  }],
+  "reopened Obsidian never sent the edit to the repository": [/still had unsent local changes/, run => {
+    run.here.looks.after!.sync = unsent({ state: "idle", dirty: true, ahead: 0 });
+  }],
+};
+
+for (const [name, [reason, change]] of Object.entries(failedQuitUnsent)) {
+  test(`failed (quit-unsent): ${name}`, () => {
+    const run = goodQuitUnsentRun();
+    change(run);
+    const verdict = judge(run.plan, [run.here, run.mini], run.pair);
+    assert.equal(verdict.word, "failed");
+    assert.match(verdict.reason, reason);
+  });
+}
+
+test("judgeAll aggregates multiple journeys from one pair booking", () => {
+  const p = goodParagraphsRun();
+  const s = goodSameSentenceRun();
+  const o = goodOfflineRun();
+  o.here.looks.whileCutOff!.sync = synced({ onlyLocal: true, ahead: 1 });
+  const reports = [p.here, p.mini, s.here, s.mini, o.here, o.mini];
+  const all = judgeAll([p.plan, s.plan, o.plan], reports, makePair());
+  assert.equal(all.verdict.word, "failed");
+  assert.equal(all.results.length, 3);
+  assert.equal(all.results[0]!.verdict.word, "passed");
+  assert.equal(all.results[1]!.verdict.word, "passed");
+  assert.equal(all.results[2]!.verdict.word, "failed");
+  assert.match(all.verdict.reason, /offline/);
+});
+
+test("seed.ts pins all ten dev.23 plugins directly against commit 2d147f669 (quality-18)", () => {
+  const checkout = resolve(import.meta.dirname, "../../../../..");
+  const source = execFileSync("git", ["-C", checkout, "show", `${DEV23_COMMIT}:Obsidian/orbit-collab-core/plugins.mjs`], { encoding: "utf8" });
+  assert.equal(Object.keys(DEV23_PLUGINS).length, 10);
+  for (const [id, folder] of Object.entries(DEV23_PLUGINS)) {
+    assert.match(source, new RegExp(`"${id}":\\s*"${folder}"`));
+  }
+});
