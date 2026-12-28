@@ -19,7 +19,9 @@ test("changed tests follow re-exports, type and dynamic imports, helper cycles, 
   }
   assert.deepEqual(affectedTests(root, ["src/kernel/page.ts"]), [other]);
   assert.deepEqual(affectedTests(root, ["README.md", "src/modules/c/other.ts"]), []);
-  assert.deepEqual(affectedTests(root, ["../../package-lock.json"]), [first, other]);
+  for (const file of ["../../package.json", "../../package-lock.json", "package.json", "tsconfig.json", "scripts/test.ts"]) {
+    assert.deepEqual(affectedTests(root, [file]), [first, other], file);
+  }
 });
 
 test("changed tests follow JavaScript helpers into sibling packages and read Markdown fixtures by URL", t => {
@@ -32,7 +34,7 @@ test("changed tests follow JavaScript helpers into sibling packages and read Mar
     "orbit-testkit/probe.mjs": 'export * from "./nested.js"',
     "orbit-testkit/nested.js": 'import "./kit.cjs"',
     "orbit-testkit/kit.cjs": "",
-    [`orbit/${note}`]: 'new URL("./note.md", import.meta.url)',
+    [`orbit/${note}`]: 'new URL("./note.md", import.meta.url); new URL("./store/", import.meta.url)',
     "orbit/test/notes/other.test.ts": "",
     "orbit/test/notes/note.md": "",
   }), "orbit");
@@ -44,6 +46,7 @@ test("changed tests follow JavaScript helpers into sibling packages and read Mar
     assert.deepEqual(affectedTests(root, [file]), [legacy], file);
   }
   assert.deepEqual(affectedTests(root, ["test/notes/note.md"]), [note]);
+  assert.deepEqual(affectedTests(root, ["test/notes/store/more.canvas"]), [note]);
   assert.deepEqual(affectedTests(root, ["../orbit-collab-core/e2e/env.mjs"]), []);
 });
 

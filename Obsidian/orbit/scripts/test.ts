@@ -45,8 +45,15 @@ export function affectedTests(dir: string, changed: string[]) {
   } finally {
     api.close();
   }
+  const directories = [...callers.keys()].filter(path => path.endsWith("/"));
   for (const file of changed) {
-    if (!file.startsWith("test/") || queue.has(file)) continue;
+    let tracked = queue.has(file);
+    for (const dir of directories) {
+      if (!file.startsWith(dir)) continue;
+      affected.add(dir);
+      tracked = true;
+    }
+    if (tracked || !file.startsWith("test/")) continue;
     const snapshot = file.endsWith(".snapshot") && file.slice(0, -".snapshot".length);
     if (snapshot && tests.includes(snapshot)) {
       affected.add(snapshot);
