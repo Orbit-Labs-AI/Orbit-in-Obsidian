@@ -99,9 +99,15 @@ npm test
 
 ### 迭代与发布
 
-- `orbit-collab` 和 `orbit-personal` 是两个长期开发分支。从要修改的开发线建立主题分支，经常提交完整的改进，再合回这条开发线；合并后删除主题分支。
+- 统一插件在 `next` 上开发。只有修复现有团队协作版或个人效率版时，才以 `orbit-collab` 或 `orbit-personal` 为目标。从目标分支建立主题分支，经常提交小范围改动，合并后删除主题分支。
 - 凡是改动行为、命令、配置或文档的拉取请求，都要在所属版本更新日志的 `## Unreleased` 下加上自己的条目，只记录一次，中英文都写（[更新日志的结构](docs/releases.zh-CN.md#更新日志)）。
 - 只有测试过的版本发布拉取请求才能进入 `main`，每次只发布一个版本。版本号、维护者对里程碑的批准、检查、标签和发布说明，见[发布流程](docs/releases.zh-CN.md)。
+
+## 在 next 上跟踪工作
+
+`next` 将团队协作版和个人效率版整合为同一个插件，供个人库和团队库使用。每个改动分别向 `next` 提交拉取请求。用 `Refs #123` 关联[开发里程碑](https://github.com/Orbit-Labs-AI/Orbit-in-Obsidian/milestone/1)中的上级议题，完成其中一部分时不关闭整个议题。维护者用标签标明分区、类型、风险、规模和审阅状态。规模由新增和删除的行数合计，不计生成的 `main.js` 包和依赖锁文件。
+
+维护者用 `node scripts/labels.mjs` 预览[标签](.github/labels.json)的改动，用 `node scripts/labels.mjs --apply` 通过 GitHub CLI 应用。其他标签不受影响。用 `node --test scripts/labels.test.mjs` 离线测试这两种模式。
 
 ## 提交之前
 
