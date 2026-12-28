@@ -11,7 +11,7 @@ import { fill, type Words } from "../../words.ts";
 import { toast } from "../toast/toast.ts";
 import { UnfoldingAction } from "../unfolding-action/unfolding-action.ts";
 
-export type PlainKind = "literal" | "url" | "path" | "secret" | "number" | "slider" | "code";
+export type PlainKind = "words" | "literal" | "url" | "path" | "secret" | "number" | "slider" | "code";
 
 const decimalsOf = (step: number) => {
   const parts = String(step).split(".");
@@ -30,7 +30,7 @@ export const PlainField = component({
   props: {
     label: s.words(),
     value: s.bound(s.text()),
-    kind: s.preset(s.choice("literal", "url", "path", "secret", "number", "slider", "code"), "literal"),
+    kind: s.preset(s.choice("words", "literal", "url", "path", "secret", "number", "slider", "code"), "literal"),
     place: s.preset(s.choice("dialog", "settings", "cell"), "dialog"),
     note: s.optional(s.words()),
     placeholder: s.optional(s.words()),
@@ -74,6 +74,7 @@ export const PlainField = component({
     { press: "ArrowDown", does: ["数值递减一步", "Steps number down"] },
   ],
   states: {
+    words: ["一行普通文字，如搜索词或标题", "One line of ordinary words, such as a search or a title"],
     literal: ["路径与机器值", "Path or literal value"],
     url: ["网址，带图标与清除", "URL with icon and clear"],
     secret: ["掩码密钥与钥匙串提示", "Masked secret with reveal and keychain cue"],
