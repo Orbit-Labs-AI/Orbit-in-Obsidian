@@ -4,8 +4,9 @@ import { fields } from "../../contracts/editor.ts";
 import { asking, type Asker } from "../../contracts/mention.ts";
 import { Refusal, type Context, type Draw, type Json, type Key, type Speaker, type Stay } from "../../kernel/index.ts";
 import { screens, type Screens } from "../../ui/host.ts";
+import { classifyTarget, type TargetPrivacy } from "../../shared/privacy.ts";
 import { state } from "../../ui/index.ts";
-import { createCommentModule, type TargetPrivacy } from "./index.ts";
+import { createCommentModule } from "./index.ts";
 import { commentWindow, drawWindow, type WindowInput } from "./window/index.ts";
 
 const noteNameOf = (path: string): string => {
@@ -22,18 +23,7 @@ const dialogInput = (input: WindowInput): Record<string, Json> => {
   return payload;
 };
 
-export function classifyTarget(
-  workspace: Context["workspace"] | undefined,
-  register: FileRegister | undefined,
-  target: Key | null,
-): TargetPrivacy {
-  if (workspace?.kind !== "solo" || !register) return "unknown";
-  if (target === null) return "shared";
-  if (!target.startsWith("file:")) return "unknown";
-  const info = register.about(target as FileKey);
-  if (info.is !== "here" || !info.path) return "unknown";
-  return "shared";
-}
+export { classifyTarget };
 
 export const wireCommentModule = (context: Context, caller: Speaker) => {
   let register: FileRegister | undefined;
