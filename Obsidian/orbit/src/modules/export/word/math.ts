@@ -1,6 +1,7 @@
 import type * as DocxModule from "docx";
 import type * as DocxMathModule from "docx/math";
-import type { StillImageData, StillTheme } from "../../../shared/still.ts";
+import type { StillImageData } from "../../../shared/still.ts";
+import type { StillTheme } from "../../../shared/still-theme.ts";
 import { clampPictureSize, isImageDataEmpty, makeSolidPng } from "./images.ts";
 import { normalizeHex, sanitizeXmlText, twipToPx } from "./sanitize.ts";
 
@@ -11,8 +12,8 @@ export type DisplayMathInput = {
   readonly number?: string;
   readonly fallback?: {
     readonly data: StillImageData;
-    readonly width: number;
-    readonly height: number;
+    readonly widthPx: number;
+    readonly heightPx: number;
   };
 };
 
@@ -171,7 +172,7 @@ export function buildDisplayMath(
     if (input.fallback && !isImageDataEmpty(input.fallback.data)) {
       const maxW = Math.round(twipToPx(availableWidthTwip) * 0.85);
       const maxH = Math.round(twipToPx(maxHeightTwip) * 0.45);
-      const clamped = clampPictureSize(input.fallback.width, input.fallback.height, maxW, maxH);
+      const clamped = clampPictureSize(input.fallback.widthPx, input.fallback.heightPx, maxW, maxH);
       const run = makeImageRunForMath(docx, input.fallback.data, clamped.widthPx, clamped.heightPx, stripped, onSvgWithoutFallback);
       centerChild = new docx.Paragraph({
         style: "Equation",

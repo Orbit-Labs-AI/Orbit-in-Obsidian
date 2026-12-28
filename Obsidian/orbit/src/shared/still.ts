@@ -51,8 +51,8 @@ export type StillRun =
   | {
       readonly is: "picture";
       readonly data: StillImageData;
-      readonly width: number;
-      readonly height: number;
+      readonly widthPx: number;
+      readonly heightPx: number;
       readonly says: string;
     }
   | {
@@ -61,14 +61,12 @@ export type StillRun =
 
 export type StillText = string | readonly StillRun[];
 
-export type StillListItem = (
-  | { readonly text: string; readonly runs?: never }
-  | { readonly runs: readonly StillRun[]; readonly text?: never }
-) & {
-  readonly level: number;
-  readonly ordered?: boolean;
+export type StillListItem = {
+  readonly id?: string;
+  readonly content: StillText;
   readonly number?: number;
   readonly ticked?: boolean;
+  readonly blocks?: readonly Still[];
 };
 
 export type StillCellObject = {
@@ -114,36 +112,49 @@ export type StillCalloutKind =
   | (string & {});
 
 export type Still =
-  | { readonly is: "title"; readonly text: string; readonly id?: string }
+  | {
+      readonly is: "title";
+      readonly id?: string;
+      readonly text: string;
+    }
   | {
       readonly is: "heading";
+      readonly id?: string;
       readonly level: 1 | 2 | 3 | 4 | 5 | 6;
       readonly content: StillText;
-      readonly id?: string;
     }
-  | { readonly is: "text"; readonly text: string; readonly quiet?: true }
   | {
       readonly is: "paragraph";
-      readonly runs: readonly StillRun[];
+      readonly id?: string;
+      readonly content: StillText;
       readonly align?: StillAlign;
       readonly quiet?: true;
-      readonly firstLineIndent?: boolean;
     }
-  | ({ readonly is: "table" } & StillTableData)
+  | ({
+      readonly is: "table";
+      readonly id?: string;
+    } & StillTableData)
   | {
       readonly is: "list";
+      readonly id?: string;
       readonly ordered?: boolean;
       readonly start?: number;
       readonly items: readonly StillListItem[];
     }
-  | { readonly is: "numbers"; readonly items: readonly StillNumberItem[] }
+  | {
+      readonly is: "numbers";
+      readonly id?: string;
+      readonly items: readonly StillNumberItem[];
+    }
   | {
       readonly is: "quote";
+      readonly id?: string;
       readonly blocks: readonly Still[];
       readonly attribution?: StillText;
     }
   | {
       readonly is: "callout";
+      readonly id?: string;
       readonly kind: StillCalloutKind;
       readonly title?: StillText;
       readonly blocks: readonly Still[];
@@ -151,55 +162,52 @@ export type Still =
     }
   | {
       readonly is: "code";
+      readonly id?: string;
       readonly code: string;
       readonly language?: string;
       readonly title?: string;
     }
   | {
       readonly is: "math";
+      readonly id?: string;
       readonly latex: string;
       readonly number?: string;
       readonly fallback?: {
         readonly data: StillImageData;
-        readonly width: number;
-        readonly height: number;
+        readonly widthPx: number;
+        readonly heightPx: number;
       };
     }
   | {
       readonly is: "picture";
+      readonly id?: string;
       readonly data: StillImageData;
       readonly says: string;
-      readonly width: number;
-      readonly height: number;
-      readonly caption?: StillText;
-      readonly align?: StillAlign;
-      readonly table?: StillTableData;
-    }
-  | {
-      readonly is: "picture";
-      readonly svg: string;
-      readonly fallback?: {
-        readonly kind: "png" | "jpg";
-        readonly bytes: Uint8Array;
-      };
-      readonly says: string;
-      readonly width: number;
-      readonly height: number;
+      readonly widthPx: number;
+      readonly heightPx: number;
       readonly caption?: StillText;
       readonly align?: StillAlign;
       readonly table?: StillTableData;
     }
   | {
       readonly is: "state";
+      readonly id?: string;
       readonly label: string;
       readonly value: string;
       readonly asOf?: string;
       readonly tone?: StillStateTone;
     }
-  | { readonly is: "rule" }
-  | { readonly is: "page-break" }
+  | {
+      readonly is: "rule";
+      readonly id?: string;
+    }
+  | {
+      readonly is: "page-break";
+      readonly id?: string;
+    }
   | {
       readonly is: "group";
+      readonly id?: string;
       readonly blocks: readonly Still[];
       readonly keepTogether?: boolean;
       readonly label?: string;
@@ -227,126 +235,6 @@ export type StillDocument = {
   readonly meta: StillMeta;
   readonly blocks: readonly Still[];
   readonly footnotes?: readonly StillFootnote[];
-};
-
-export type StillFontPair = {
-  readonly primary: string;
-  readonly fallback: string;
-};
-
-export type StillFonts = {
-  readonly latin: StillFontPair;
-  readonly eastAsia: StillFontPair;
-  readonly headingLatin?: StillFontPair;
-  readonly headingEastAsia?: StillFontPair;
-  readonly tableLatin?: StillFontPair;
-  readonly tableEastAsia?: StillFontPair;
-  readonly mono: StillFontPair;
-};
-
-export type StillSizes = {
-  readonly body: number;
-  readonly h1: number;
-  readonly h2: number;
-  readonly h3: number;
-  readonly h4: number;
-  readonly h5: number;
-  readonly h6: number;
-  readonly code: number;
-  readonly table: number;
-  readonly footnote: number;
-  readonly caption: number;
-  readonly headerFooter: number;
-  readonly coverTitle: number;
-  readonly coverSubtitle: number;
-};
-
-export type StillColors = {
-  readonly text: string;
-  readonly muted: string;
-  readonly heading: string;
-  readonly accent: string;
-  readonly link: string;
-  readonly border: string;
-  readonly subtleBg: string;
-  readonly codeBg: string;
-  readonly codeText: string;
-  readonly highlightBg: string;
-  readonly tableHeaderBg: string;
-  readonly tableStripeBg: string;
-};
-
-export type StillSpacing = {
-  readonly lineHeight: number;
-  readonly paragraphBefore: number;
-  readonly paragraphAfter: number;
-  readonly firstLineIndentChars: number;
-  readonly headingBefore: readonly [number, number, number, number, number, number];
-  readonly headingAfter: readonly [number, number, number, number, number, number];
-  readonly justify: boolean;
-  readonly cjkAutoSpace: boolean;
-  readonly cjkPunctuationRules: boolean;
-};
-
-export type StillPaperSize =
-  | "A4"
-  | "Letter"
-  | "A5"
-  | "B5"
-  | "Legal"
-  | "Tabloid"
-  | { readonly widthMm: number; readonly heightMm: number };
-
-export type StillPaper = {
-  readonly size: StillPaperSize;
-  readonly orientation: "portrait" | "landscape";
-  readonly marginsMm: {
-    readonly top: number;
-    readonly bottom: number;
-    readonly left: number;
-    readonly right: number;
-  };
-};
-
-export type StillHeaderFooter = {
-  readonly showHeader: boolean;
-  readonly headerText?: string;
-  readonly showFooter: boolean;
-  readonly showPageNumber: boolean;
-  readonly showTotalPages: boolean;
-  readonly differentFirstPage: boolean;
-};
-
-export type StillCover = {
-  readonly enabled: boolean;
-  readonly showAuthor: boolean;
-  readonly showDate: boolean;
-  readonly showSummary: boolean;
-  readonly style: "clean" | "accent-bar" | "academic";
-};
-
-export type StillContents = {
-  readonly enabled: boolean;
-  readonly title?: string;
-  readonly maxLevel: 1 | 2 | 3 | 4 | 5 | 6;
-  readonly pageBreakAfter: boolean;
-};
-
-export type StillTableStyle = "three-line" | "grid" | "minimal";
-
-export type StillTheme = {
-  readonly id: string;
-  readonly name: string;
-  readonly language: StillLanguage;
-  readonly fonts: StillFonts;
-  readonly sizes: StillSizes;
-  readonly colors: StillColors;
-  readonly spacing: StillSpacing;
-  readonly paper: StillPaper;
-  readonly headerFooter: StillHeaderFooter;
-  readonly cover: StillCover;
-  readonly contents: StillContents;
-  readonly tableStyle: StillTableStyle;
 };
 
 export function stillTextToRuns(text: StillText): readonly StillRun[] {

@@ -46,7 +46,7 @@ test("Chinese report uses named styles, CJK typography, font fallbacks, TOC, hea
       { is: "heading", level: 1, content: "一、执行摘要", id: "exec-summary" },
       {
         is: "paragraph",
-        runs: [
+        content: [
           { is: "text", text: "第四季度团队交付了 " },
           { is: "text", text: "Orbit 0.1.0", bold: true },
           { is: "text", text: " 核心内核，延迟从 " },
@@ -79,7 +79,7 @@ test("Chinese report uses named styles, CJK typography, font fallbacks, TOC, hea
         asOf: "2026-12-28",
         tone: "ok",
       },
-      { is: "text", text: "统计口径：全部已完成任务，不含已归档草稿（截至 2026-12-28）。", quiet: true },
+      { is: "paragraph", content: "统计口径：全部已完成任务，不含已归档草稿（截至 2026-12-28）。", quiet: true },
     ],
     footnotes: [
       {
@@ -87,7 +87,7 @@ test("Chinese report uses named styles, CJK typography, font fallbacks, TOC, hea
         blocks: [
           {
             is: "paragraph",
-            runs: [
+            content: [
               { is: "text", text: "事件驱动模型取代了旧版 " },
               { is: "text", text: "500ms", code: true },
               { is: "text", text: " 定时轮询。" },
@@ -170,7 +170,7 @@ test("English report uses English typography (no first-line indent, en-US langua
     },
     blocks: [
       { is: "heading", level: 1, content: "Overview" },
-      { is: "text", text: "English reports separate paragraphs with vertical space rather than first-line indentation." },
+      { is: "paragraph", content: "English reports separate paragraphs with vertical space rather than first-line indentation." },
       {
         is: "table",
         head: ["Metric", "Before", "After"],
@@ -204,7 +204,7 @@ test("Equations emit native Word OMML and fall back cleanly with warnings when u
     blocks: [
       {
         is: "paragraph",
-        runs: [
+        content: [
           { is: "text", text: "Inline Euler identity: " },
           { is: "math", latex: "e^{i\\pi} + 1 = 0" },
           { is: "text", text: " and bad inline: " },
@@ -220,7 +220,7 @@ test("Equations emit native Word OMML and fall back cleanly with warnings when u
       {
         is: "math",
         latex: "\\completelyUnknownMacro{a}{b}",
-        fallback: { data: { kind: "png", bytes: png }, width: 120, height: 32 },
+        fallback: { data: { kind: "png", bytes: png }, widthPx: 120, heightPx: 32 },
       },
       { is: "math", latex: "\\anotherUnknownMacro{z}" },
     ],
@@ -317,28 +317,38 @@ test("Code highlighting, callouts, nested lists with checkboxes, pictures clampe
         is: "callout",
         kind: "warning",
         title: "Heads up",
-        blocks: [{ is: "text", text: "Never edit generated XML by hand." }],
+        blocks: [{ is: "paragraph", content: "Never edit generated XML by hand." }],
       },
       {
         is: "quote",
-        blocks: [{ is: "text", text: "Good typography is invisible." }],
+        blocks: [{ is: "paragraph", content: "Good typography is invisible." }],
         attribution: "Beatrice Warde",
       },
       {
         is: "list",
         items: [
-          { text: "Top unordered item", level: 0 },
-          { text: "Nested ordered step 1", level: 1, ordered: true },
-          { text: "Nested ordered step 2", level: 1, ordered: true },
-          { text: "Done task", level: 0, ticked: true },
-          { text: "Pending task", level: 0, ticked: false },
+          {
+            content: "Top unordered item",
+            blocks: [
+              {
+                is: "list",
+                ordered: true,
+                items: [
+                  { content: "Nested ordered step 1" },
+                  { content: "Nested ordered step 2" },
+                ],
+              },
+            ],
+          },
+          { content: "Done task", ticked: true },
+          { content: "Pending task", ticked: false },
         ],
       },
       {
         is: "picture",
         data: { kind: "png", bytes: png },
-        width: 2400,
-        height: 1200,
+        widthPx: 2400,
+        heightPx: 1200,
         says: "Oversized raster figure",
         caption: "Figure 1: Clamped to text width",
       },
@@ -352,9 +362,9 @@ test("Code highlighting, callouts, nested lists with checkboxes, pictures clampe
           { is: "title", text: "Velocity Trend" },
           {
             is: "picture",
-            svg,
-            width: 800,
-            height: 400,
+            data: { kind: "svg", svg },
+            widthPx: 800,
+            heightPx: 400,
             says: "Velocity bar chart",
             table: {
               head: ["Sprint", "Points"],
@@ -365,12 +375,12 @@ test("Code highlighting, callouts, nested lists with checkboxes, pictures clampe
               ],
             },
           },
-          { is: "text", text: "Filter: status != archived (2 items omitted)", quiet: true },
+          { is: "paragraph", content: "Filter: status != archived (2 items omitted)", quiet: true },
         ],
       },
       { is: "rule" },
       { is: "page-break" },
-      { is: "text", text: "After page break." },
+      { is: "paragraph", content: "After page break." },
     ],
   };
 
@@ -421,7 +431,7 @@ test("Empty document, very long document, and hostile strange input all produce 
       { is: "heading", level: 3, content: "Long ID", id: "x".repeat(120) },
       {
         is: "paragraph",
-        runs: [
+        content: [
           { is: "text", text: evil },
           { is: "link", to: "javascript:alert(1)", runs: [{ is: "text", text: "unsafe link" }] },
           { is: "link", to: "https://example.org/?a=1&b=2#sec", runs: [{ is: "text", text: "safe link" }] },
@@ -432,9 +442,7 @@ test("Empty document, very long document, and hostile strange input all produce 
       {
         is: "list",
         items: Array.from({ length: 12 }, (_, i) => ({
-          text: "Level " + i + ": " + evil.slice(0, 20),
-          level: i,
-          ordered: i % 2 === 1,
+          content: "Item " + i + ": " + evil.slice(0, 20),
         })),
       },
       {
@@ -446,15 +454,15 @@ test("Empty document, very long document, and hostile strange input all produce 
       {
         is: "picture",
         data: { kind: "png", bytes: new Uint8Array(0) },
-        width: 0,
-        height: 0,
+        widthPx: 0,
+        heightPx: 0,
         says: "Broken empty image",
       },
       { is: "math", latex: "\\frac{1}{" },
     ],
     footnotes: [
-      { id: "dup-fn", blocks: [{ is: "text", text: "First definition" }] },
-      { id: "dup-fn", blocks: [{ is: "text", text: "Second duplicate definition" }] },
+      { id: "dup-fn", blocks: [{ is: "paragraph", content: "First definition" }] },
+      { id: "dup-fn", blocks: [{ is: "paragraph", content: "Second duplicate definition" }] },
     ],
   };
 
@@ -472,8 +480,8 @@ test("Empty document, very long document, and hostile strange input all produce 
     longBlocks.push({ is: "heading" as const, level: 1 as const, content: "第 " + i + " 章 系统运行与演进记录" });
     for (let p = 0; p < 10; p++) {
       longBlocks.push({
-        is: "text" as const,
-        text: "第 " + i + " 章第 " + (p + 1) + " 段：在多设备协作场景下，Orbit 通过事件日志与确定性合并算法保证数据一致性，并维持毫秒级响应。",
+        is: "paragraph" as const,
+        content: "第 " + i + " 章第 " + (p + 1) + " 段：在多设备协作场景下，Orbit 通过事件日志与确定性合并算法保证数据一致性，并维持毫秒级响应。",
       });
     }
   }
@@ -506,7 +514,7 @@ test("Cover titles break cleanly between words, tables keep two rows together wi
         ],
       },
       { is: "heading", level: 1, content: "宽表章节" },
-      { is: "text", text: "本节汇总全年度十二个月的核心指标。" },
+      { is: "paragraph", content: "本节汇总全年度十二个月的核心指标。" },
       {
         is: "table",
         head: ["ID", "M1", "M2", "M3", "M4", "M5", "M6", "M7", "M8", "M9", "M10"],
@@ -537,7 +545,7 @@ test("Cover titles break cleanly between words, tables keep two rows together wi
   assert.ok(!coverRuns[0]!.endsWith("效") && !coverRuns[1]!.startsWith("能"), "Cover title must not split inside 效能");
 
   const manualTitleRes = await exportWord(
-    { meta: { title: "Line One\nLine Two", language: "en-US" }, blocks: [{ is: "text", text: "Body" }] },
+    { meta: { title: "Line One\nLine Two", language: "en-US" }, blocks: [{ is: "paragraph", content: "Body" }] },
     { theme: enReportTheme },
   );
   const manualVal = validateDocxPackage(manualTitleRes.bytes);
@@ -569,7 +577,7 @@ test("Cover titles break cleanly between words, tables keep two rows together wi
       meta: { language: "en-US" },
       blocks: [
         { is: "heading", level: 1, content: "Wide Metrics" },
-        { is: "text", text: "Summary table across twelve months." },
+        { is: "paragraph", content: "Summary table across twelve months." },
         {
           is: "table",
           head: ["ID", "M1", "M2", "M3", "M4", "M5", "M6", "M7", "M8", "M9", "M10"],

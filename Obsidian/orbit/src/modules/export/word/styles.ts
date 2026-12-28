@@ -1,4 +1,4 @@
-import type { StillTheme } from "../../../shared/still.ts";
+import type { StillTheme } from "../../../shared/still-theme.ts";
 import { isCjkLanguage, paperDimensionsMm } from "./themes.ts";
 import { escapeXml, mmToTwip, normalizeHex, ptToHalfPt, ptToTwip } from "./sanitize.ts";
 
@@ -40,7 +40,7 @@ export function buildStylesXml(theme: StillTheme): string {
     theme.fonts.tableLatin?.primary ?? (isOldStyleFont(latinHead) ? "Times New Roman" : latinHead);
   const monoFont = theme.fonts.mono.primary;
   const quoteEast = cjk ? "Kaiti SC" : eastBody;
-  const tableExactLine = Math.max(220, Math.round(theme.sizes.table * 20 * 1.42));
+  const tableExactLine = Math.max(220, Math.round(theme.sizes.tablePt * 20 * 1.42));
 
   const textCol = normalizeHex(theme.colors.text, "1F2328");
   const mutedCol = normalizeHex(theme.colors.muted, "59636E");
@@ -52,12 +52,12 @@ export function buildStylesXml(theme: StillTheme): string {
   const codeText = normalizeHex(theme.colors.codeText, "1F2328");
 
   const lineVal = Math.round(theme.spacing.lineHeight * 240);
-  const pBefore = ptToTwip(theme.spacing.paragraphBefore);
-  const pAfter = ptToTwip(theme.spacing.paragraphAfter);
-  const bodyHalfPt = ptToHalfPt(theme.sizes.body);
+  const pBefore = ptToTwip(theme.spacing.paragraphBeforePt);
+  const pAfter = ptToTwip(theme.spacing.paragraphAfterPt);
+  const bodyHalfPt = ptToHalfPt(theme.sizes.bodyPt);
 
   const firstLineChars = Math.max(0, Math.round(theme.spacing.firstLineIndentChars * 100));
-  const firstLineTwip = Math.max(0, Math.round(theme.spacing.firstLineIndentChars * theme.sizes.body * 20));
+  const firstLineTwip = Math.max(0, Math.round(theme.spacing.firstLineIndentChars * theme.sizes.bodyPt * 20));
   const normalInd = firstLineChars > 0
     ? `<w:ind w:firstLine="${firstLineTwip}" w:firstLineChars="${firstLineChars}"/>`
     : "";
@@ -71,19 +71,19 @@ export function buildStylesXml(theme: StillTheme): string {
   const jcXml = theme.spacing.justify ? '<w:jc w:val="both"/>' : '<w:jc w:val="left"/>';
 
   const headingSizes = [
-    theme.sizes.h1,
-    theme.sizes.h2,
-    theme.sizes.h3,
-    theme.sizes.h4,
-    theme.sizes.h5,
-    theme.sizes.h6,
+    theme.sizes.h1Pt,
+    theme.sizes.h2Pt,
+    theme.sizes.h3Pt,
+    theme.sizes.h4Pt,
+    theme.sizes.h5Pt,
+    theme.sizes.h6Pt,
   ] as const;
 
   const headingStyles = headingSizes
     .map((pt, idx) => {
       const level = idx + 1;
-      const before = ptToTwip(theme.spacing.headingBefore[idx] ?? 12);
-      const after = ptToTwip(theme.spacing.headingAfter[idx] ?? 4);
+      const before = ptToTwip(theme.spacing.headingBeforePt[idx] ?? 12);
+      const after = ptToTwip(theme.spacing.headingAfterPt[idx] ?? 4);
       const sz = ptToHalfPt(pt);
       const border = level === 1
         ? `<w:pBdr><w:bottom w:val="single" w:sz="6" w:space="4" w:color="${borderCol}"/></w:pBdr>`
@@ -122,7 +122,7 @@ export function buildStylesXml(theme: StillTheme): string {
       const left = (lvl - 1) * 320;
       const bold = lvl === 1 ? "<w:b/><w:bCs/>" : "";
       const before = lvl === 1 ? 80 : 30;
-      const sz = ptToHalfPt(lvl === 1 ? theme.sizes.body : theme.sizes.body - 0.5);
+      const sz = ptToHalfPt(lvl === 1 ? theme.sizes.bodyPt : theme.sizes.bodyPt - 0.5);
       return `<w:style w:type="paragraph" w:styleId="TOC${lvl}">
   <w:name w:val="toc ${lvl}"/>
   <w:basedOn w:val="Normal"/>
@@ -241,8 +241,8 @@ ${headingStyles}
     <w:b/>
     <w:bCs/>
     <w:color w:val="${headingCol}"/>
-    <w:sz w:val="${ptToHalfPt(theme.sizes.h4)}"/>
-    <w:szCs w:val="${ptToHalfPt(theme.sizes.h4)}"/>
+    <w:sz w:val="${ptToHalfPt(theme.sizes.h4Pt)}"/>
+    <w:szCs w:val="${ptToHalfPt(theme.sizes.h4Pt)}"/>
   </w:rPr>
 </w:style>
 
@@ -278,8 +278,8 @@ ${headingStyles}
     <w:rFonts ${fontAttrs(latinHead, eastHead)}/>
     <w:b/>
     <w:bCs/>
-    <w:sz w:val="${ptToHalfPt(theme.sizes.body)}"/>
-    <w:szCs w:val="${ptToHalfPt(theme.sizes.body)}"/>
+    <w:sz w:val="${ptToHalfPt(theme.sizes.bodyPt)}"/>
+    <w:szCs w:val="${ptToHalfPt(theme.sizes.bodyPt)}"/>
   </w:rPr>
 </w:style>
 
@@ -293,8 +293,8 @@ ${headingStyles}
   </w:pPr>
   <w:rPr>
     <w:rFonts ${fontAttrs(latinBody, eastBody)}/>
-    <w:sz w:val="${ptToHalfPt(theme.sizes.table)}"/>
-    <w:szCs w:val="${ptToHalfPt(theme.sizes.table)}"/>
+    <w:sz w:val="${ptToHalfPt(theme.sizes.tablePt)}"/>
+    <w:szCs w:val="${ptToHalfPt(theme.sizes.tablePt)}"/>
   </w:rPr>
 </w:style>
 
@@ -313,8 +313,8 @@ ${headingStyles}
     <w:b/>
     <w:bCs/>
     <w:color w:val="${mutedCol}"/>
-    <w:sz w:val="${ptToHalfPt(theme.sizes.caption)}"/>
-    <w:szCs w:val="${ptToHalfPt(theme.sizes.caption)}"/>
+    <w:sz w:val="${ptToHalfPt(theme.sizes.captionPt)}"/>
+    <w:szCs w:val="${ptToHalfPt(theme.sizes.captionPt)}"/>
   </w:rPr>
 </w:style>
 
@@ -333,8 +333,8 @@ ${headingStyles}
   <w:rPr>
     <w:rFonts ${fontAttrs(monoFont, eastHead)}/>
     <w:color w:val="${codeText}"/>
-    <w:sz w:val="${ptToHalfPt(theme.sizes.code)}"/>
-    <w:szCs w:val="${ptToHalfPt(theme.sizes.code)}"/>
+    <w:sz w:val="${ptToHalfPt(theme.sizes.codePt)}"/>
+    <w:szCs w:val="${ptToHalfPt(theme.sizes.codePt)}"/>
   </w:rPr>
 </w:style>
 
@@ -350,8 +350,8 @@ ${headingStyles}
   <w:rPr>
     <w:rFonts ${fontAttrs(latinHead, eastHead)}/>
     <w:color w:val="${mutedCol}"/>
-    <w:sz w:val="${ptToHalfPt(theme.sizes.caption)}"/>
-    <w:szCs w:val="${ptToHalfPt(theme.sizes.caption)}"/>
+    <w:sz w:val="${ptToHalfPt(theme.sizes.captionPt)}"/>
+    <w:szCs w:val="${ptToHalfPt(theme.sizes.captionPt)}"/>
   </w:rPr>
 </w:style>
 
@@ -366,8 +366,8 @@ ${headingStyles}
   <w:rPr>
     <w:rFonts ${fontAttrs(latinBody, eastBody)}/>
     <w:color w:val="${mutedCol}"/>
-    <w:sz w:val="${ptToHalfPt(theme.sizes.caption)}"/>
-    <w:szCs w:val="${ptToHalfPt(theme.sizes.caption)}"/>
+    <w:sz w:val="${ptToHalfPt(theme.sizes.captionPt)}"/>
+    <w:szCs w:val="${ptToHalfPt(theme.sizes.captionPt)}"/>
   </w:rPr>
 </w:style>
 
@@ -386,8 +386,8 @@ ${headingStyles}
     <w:b/>
     <w:bCs/>
     <w:color w:val="${headingCol}"/>
-    <w:sz w:val="${ptToHalfPt(theme.sizes.table)}"/>
-    <w:szCs w:val="${ptToHalfPt(theme.sizes.table)}"/>
+    <w:sz w:val="${ptToHalfPt(theme.sizes.tablePt)}"/>
+    <w:szCs w:val="${ptToHalfPt(theme.sizes.tablePt)}"/>
     <w14:numForm w14:val="lining"/>
     <w14:numSpacing w14:val="tabular"/>
   </w:rPr>
@@ -405,8 +405,8 @@ ${headingStyles}
   <w:rPr>
     <w:rFonts ${fontAttrs(tableLatin, tableEast)}/>
     <w:color w:val="${textCol}"/>
-    <w:sz w:val="${ptToHalfPt(theme.sizes.table)}"/>
-    <w:szCs w:val="${ptToHalfPt(theme.sizes.table)}"/>
+    <w:sz w:val="${ptToHalfPt(theme.sizes.tablePt)}"/>
+    <w:szCs w:val="${ptToHalfPt(theme.sizes.tablePt)}"/>
     <w14:numForm w14:val="lining"/>
     <w14:numSpacing w14:val="tabular"/>
   </w:rPr>
@@ -433,8 +433,8 @@ ${headingStyles}
   <w:rPr>
     <w:rFonts ${fontAttrs(latinBody, eastBody)}/>
     <w:color w:val="${mutedCol}"/>
-    <w:sz w:val="${ptToHalfPt(theme.sizes.footnote)}"/>
-    <w:szCs w:val="${ptToHalfPt(theme.sizes.footnote)}"/>
+    <w:sz w:val="${ptToHalfPt(theme.sizes.footnotePt)}"/>
+    <w:szCs w:val="${ptToHalfPt(theme.sizes.footnotePt)}"/>
   </w:rPr>
 </w:style>
 
@@ -468,8 +468,8 @@ ${headingStyles}
   <w:rPr>
     <w:rFonts ${fontAttrs(latinHead, eastHead)}/>
     <w:color w:val="${mutedCol}"/>
-    <w:sz w:val="${ptToHalfPt(theme.sizes.caption)}"/>
-    <w:szCs w:val="${ptToHalfPt(theme.sizes.caption)}"/>
+    <w:sz w:val="${ptToHalfPt(theme.sizes.captionPt)}"/>
+    <w:szCs w:val="${ptToHalfPt(theme.sizes.captionPt)}"/>
   </w:rPr>
 </w:style>
 
@@ -499,8 +499,8 @@ ${headingStyles}
   </w:pPr>
   <w:rPr>
     <w:rFonts ${fontAttrs(latinHead, eastHead)}/>
-    <w:sz w:val="${ptToHalfPt(theme.sizes.caption)}"/>
-    <w:szCs w:val="${ptToHalfPt(theme.sizes.caption)}"/>
+    <w:sz w:val="${ptToHalfPt(theme.sizes.captionPt)}"/>
+    <w:szCs w:val="${ptToHalfPt(theme.sizes.captionPt)}"/>
   </w:rPr>
 </w:style>
 
@@ -525,8 +525,8 @@ ${headingStyles}
   <w:rPr>
     <w:rFonts ${fontAttrs(latinBody, eastBody)}/>
     <w:color w:val="${mutedCol}"/>
-    <w:sz w:val="${ptToHalfPt(theme.sizes.body)}"/>
-    <w:szCs w:val="${ptToHalfPt(theme.sizes.body)}"/>
+    <w:sz w:val="${ptToHalfPt(theme.sizes.bodyPt)}"/>
+    <w:szCs w:val="${ptToHalfPt(theme.sizes.bodyPt)}"/>
   </w:rPr>
 </w:style>
 
@@ -545,8 +545,8 @@ ${headingStyles}
     <w:b/>
     <w:bCs/>
     <w:color w:val="${headingCol}"/>
-    <w:sz w:val="${ptToHalfPt(theme.sizes.coverTitle)}"/>
-    <w:szCs w:val="${ptToHalfPt(theme.sizes.coverTitle)}"/>
+    <w:sz w:val="${ptToHalfPt(theme.sizes.coverTitlePt)}"/>
+    <w:szCs w:val="${ptToHalfPt(theme.sizes.coverTitlePt)}"/>
   </w:rPr>
 </w:style>
 
@@ -562,8 +562,8 @@ ${headingStyles}
   <w:rPr>
     <w:rFonts ${fontAttrs(latinHead, eastHead)}/>
     <w:color w:val="${accentCol}"/>
-    <w:sz w:val="${ptToHalfPt(theme.sizes.coverSubtitle)}"/>
-    <w:szCs w:val="${ptToHalfPt(theme.sizes.coverSubtitle)}"/>
+    <w:sz w:val="${ptToHalfPt(theme.sizes.coverSubtitlePt)}"/>
+    <w:szCs w:val="${ptToHalfPt(theme.sizes.coverSubtitlePt)}"/>
   </w:rPr>
 </w:style>
 
@@ -578,8 +578,8 @@ ${headingStyles}
   <w:rPr>
     <w:rFonts ${fontAttrs(latinBody, eastBody)}/>
     <w:color w:val="${mutedCol}"/>
-    <w:sz w:val="${ptToHalfPt(theme.sizes.body)}"/>
-    <w:szCs w:val="${ptToHalfPt(theme.sizes.body)}"/>
+    <w:sz w:val="${ptToHalfPt(theme.sizes.bodyPt)}"/>
+    <w:szCs w:val="${ptToHalfPt(theme.sizes.bodyPt)}"/>
   </w:rPr>
 </w:style>
 
@@ -615,8 +615,8 @@ ${headingStyles}
     <w:b/>
     <w:bCs/>
     <w:color w:val="${headingCol}"/>
-    <w:sz w:val="${ptToHalfPt(theme.sizes.h2)}"/>
-    <w:szCs w:val="${ptToHalfPt(theme.sizes.h2)}"/>
+    <w:sz w:val="${ptToHalfPt(theme.sizes.h2Pt)}"/>
+    <w:szCs w:val="${ptToHalfPt(theme.sizes.h2Pt)}"/>
   </w:rPr>
 </w:style>
 
@@ -634,8 +634,8 @@ ${tocStyles}
   <w:rPr>
     <w:rFonts ${fontAttrs(latinHead, eastHead)}/>
     <w:color w:val="${mutedCol}"/>
-    <w:sz w:val="${ptToHalfPt(theme.sizes.headerFooter)}"/>
-    <w:szCs w:val="${ptToHalfPt(theme.sizes.headerFooter)}"/>
+    <w:sz w:val="${ptToHalfPt(theme.sizes.headerFooterPt)}"/>
+    <w:szCs w:val="${ptToHalfPt(theme.sizes.headerFooterPt)}"/>
   </w:rPr>
 </w:style>
 
@@ -651,8 +651,8 @@ ${tocStyles}
   <w:rPr>
     <w:rFonts ${fontAttrs(latinHead, eastHead)}/>
     <w:color w:val="${mutedCol}"/>
-    <w:sz w:val="${ptToHalfPt(theme.sizes.headerFooter)}"/>
-    <w:szCs w:val="${ptToHalfPt(theme.sizes.headerFooter)}"/>
+    <w:sz w:val="${ptToHalfPt(theme.sizes.headerFooterPt)}"/>
+    <w:szCs w:val="${ptToHalfPt(theme.sizes.headerFooterPt)}"/>
   </w:rPr>
 </w:style>
 
@@ -663,8 +663,8 @@ ${tocStyles}
   <w:rPr>
     <w:rFonts ${fontAttrs(monoFont, eastHead)}/>
     <w:color w:val="${codeText}"/>
-    <w:sz w:val="${ptToHalfPt(theme.sizes.code)}"/>
-    <w:szCs w:val="${ptToHalfPt(theme.sizes.code)}"/>
+    <w:sz w:val="${ptToHalfPt(theme.sizes.codePt)}"/>
+    <w:szCs w:val="${ptToHalfPt(theme.sizes.codePt)}"/>
     <w:shd w:val="clear" w:color="auto" w:fill="${codeBg}"/>
   </w:rPr>
 </w:style>

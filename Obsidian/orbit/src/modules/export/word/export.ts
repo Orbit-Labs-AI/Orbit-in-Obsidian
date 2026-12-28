@@ -13,8 +13,8 @@ import {
   type StillStateTone,
   type StillTableData,
   type StillText,
-  type StillTheme,
 } from "../../../shared/still.ts";
+import type { StillTheme } from "../../../shared/still-theme.ts";
 import { CODE_TOKEN_COLORS, highlightCodeLine } from "./highlight.ts";
 import { clampPictureSize, isImageDataEmpty, makeSolidPng } from "./images.ts";
 import { buildDisplayMath, buildInlineMath } from "./math.ts";
@@ -160,16 +160,23 @@ function preIndexBookmarks(blocks: readonly Still[], ctx: BuildContext, used: Se
         if (block.id && !ctx.bookmarkById.has(block.id)) {
           ctx.bookmarkById.set(block.id, bm);
         }
-      } else if (block.is === "title") {
-        if (block.id) {
-          const bm = makeBookmarkName(block.id, "blk_" + headingCounter++, used);
-          ctx.headingBookmarks.set(block, bm);
-          if (!ctx.bookmarkById.has(block.id)) {
-            ctx.bookmarkById.set(block.id, bm);
-          }
+      } else if (block.id) {
+        const bm = makeBookmarkName(block.id, "blk_" + headingCounter++, used);
+        ctx.headingBookmarks.set(block, bm);
+        if (!ctx.bookmarkById.has(block.id)) {
+          ctx.bookmarkById.set(block.id, bm);
         }
-      } else if (block.is === "quote" || block.is === "callout" || block.is === "group") {
+      }
+      if (block.is === "quote" || block.is === "callout" || block.is === "group") {
         walk(block.blocks);
+      } else if (block.is === "list") {
+        for (const item of block.items) {
+          if (item.id && !ctx.bookmarkById.has(item.id)) {
+            const bm = makeBookmarkName(item.id, "item_" + headingCounter++, used);
+            ctx.bookmarkById.set(item.id, bm);
+          }
+          if (item.blocks) walk(item.blocks);
+        }
       }
     }
   };
@@ -372,7 +379,7 @@ function buildRuns(
     if (run.is === "picture") {
       ctx.stats.pictures++;
       const maxInlineW = Math.min(240, Math.round(twipToPx(maxWidthTwip) * 0.45));
-      const clamped = clampPictureSize(run.width, run.height, maxInlineW, 120);
+      const clamped = clampPictureSize(run.widthPx, run.heightPx, maxInlineW, 120);
       const img = makeImageRun(ctx, run.data, clamped.widthPx, clamped.heightPx, run.says);
       if (img) {
         out.push(img);
@@ -708,43 +715,64 @@ function buildStateBadge(
 
 function buildList(
   ctx: BuildContext,
-  orderedDefault: boolean | undefined,
+  ordered: boolean,
   items: readonly StillListItem[],
   availableWidthTwip: number,
-): DocxModule.Paragraph[] {
+  maxHeightTwip: number,
+  level = 0,
+): DocxModule.FileChild[] {
   const accentCol = normalizeHex(ctx.theme.colors.accent, "1D4ED8");
   const mutedCol = normalizeHex(ctx.theme.colors.muted, "59636E");
+  const clampedLevel = Math.max(0, Math.min(8, level));
+  const childIndent = 420 + clampedLevel * 360;
+  const out: DocxModule.FileChild[] = [];
 
-  return items.map((item) => {
-    const level = Math.max(0, Math.min(8, Math.floor(item.level)));
-    const content: StillText = item.runs !== undefined ? item.runs : item.text;
-    const runs = buildRuns(ctx, content, availableWidthTwip - (level + 1) * 360);
+  for (const item of items) {
+    const runs = buildRuns(ctx, item.content, Math.max(1200, availableWidthTwip - childIndent));
+    const bm = item.id ? ctx.bookmarkById.get(item.id) : undefined;
+    const itemChildren: DocxModule.ParagraphChild[] = bm
+      ? [new ctx.docx.Bookmark({ id: bm, children: runs })]
+      : runs;
 
     if (item.ticked !== undefined) {
       const box = item.ticked ? "☑ " : "☐ ";
-      return new ctx.docx.Paragraph({
-        style: "ListParagraph",
-        indent: { left: 420 + level * 360, hanging: 240 },
-        children: [
-          new ctx.docx.TextRun({
-            text: box,
-            color: item.ticked ? accentCol : mutedCol,
-          }),
-          ...runs,
-        ],
-      });
+      out.push(
+        new ctx.docx.Paragraph({
+          style: "ListParagraph",
+          indent: { left: childIndent, hanging: 240 },
+          children: [
+            new ctx.docx.TextRun({
+              text: box,
+              color: item.ticked ? accentCol : mutedCol,
+            }),
+            ...itemChildren,
+          ],
+        }),
+      );
+    } else {
+      out.push(
+        new ctx.docx.Paragraph({
+          style: "ListParagraph",
+          numbering: {
+            reference: ordered ? "orbit-ordered" : "orbit-bullet",
+            level: clampedLevel,
+          },
+          children: itemChildren,
+        }),
+      );
     }
 
-    const isOrdered = item.ordered ?? orderedDefault ?? false;
-    return new ctx.docx.Paragraph({
-      style: "ListParagraph",
-      numbering: {
-        reference: isOrdered ? "orbit-ordered" : "orbit-bullet",
-        level,
-      },
-      children: runs,
-    });
-  });
+    if (item.blocks && item.blocks.length > 0) {
+      for (const child of item.blocks) {
+        if (child.is === "list") {
+          out.push(...buildList(ctx, Boolean(child.ordered), child.items, availableWidthTwip, maxHeightTwip, clampedLevel + 1));
+        } else {
+          out.push(...buildBlock(ctx, child, Math.max(1200, availableWidthTwip - childIndent), maxHeightTwip, "BodyNoIndent"));
+        }
+      }
+    }
+  }
+  return out;
 }
 
 function buildPicture(
@@ -755,19 +783,10 @@ function buildPicture(
   keepNextAfter?: boolean,
 ): DocxModule.FileChild[] {
   ctx.stats.pictures++;
-  const data: StillImageData =
-    "data" in block
-      ? block.data
-      : {
-          kind: "svg",
-          svg: block.svg,
-          ...(block.fallback ? { fallback: block.fallback } : {}),
-        };
-
   const maxW = Math.round(twipToPx(availableWidthTwip));
   const maxH = Math.round(twipToPx(maxHeightTwip) * 0.82);
-  const clamped = clampPictureSize(block.width, block.height, maxW, maxH);
-  const imgRun = makeImageRun(ctx, data, clamped.widthPx, clamped.heightPx, block.says);
+  const clamped = clampPictureSize(block.widthPx, block.heightPx, maxW, maxH);
+  const imgRun = makeImageRun(ctx, block.data, clamped.widthPx, clamped.heightPx, block.says);
 
   const elements: DocxModule.FileChild[] = [];
   const align = alignToDocx(ctx.docx, block.align) ?? ctx.docx.AlignmentType.CENTER;
@@ -849,34 +868,25 @@ function buildBlock(
     return [new ctx.docx.Paragraph({ style: "BlockTitle", children })];
   }
 
-  if (block.is === "text") {
-    const style = block.quiet ? "QuietNote" : bodyStyle;
-    return [
-      new ctx.docx.Paragraph({
-        style,
-        children: [new ctx.docx.TextRun({ text: sanitizeXmlText(block.text) })],
-      }),
-    ];
-  }
-
   if (block.is === "paragraph") {
-    const style = block.quiet
-      ? "QuietNote"
-      : block.firstLineIndent === false && bodyStyle === "Normal"
-        ? "BodyNoIndent"
-        : bodyStyle;
+    const style = block.quiet ? "QuietNote" : bodyStyle;
     const paraAlign = alignToDocx(ctx.docx, block.align);
+    const bm = ctx.headingBookmarks.get(block);
+    const runs = buildRuns(ctx, block.content, availableWidthTwip);
+    const children: DocxModule.ParagraphChild[] = bm
+      ? [new ctx.docx.Bookmark({ id: bm, children: runs })]
+      : runs;
     return [
       new ctx.docx.Paragraph({
         style,
         ...(paraAlign ? { alignment: paraAlign } : {}),
-        children: buildRuns(ctx, block.runs, availableWidthTwip),
+        children,
       }),
     ];
   }
 
   if (block.is === "list") {
-    return buildList(ctx, block.ordered, block.items, availableWidthTwip);
+    return buildList(ctx, Boolean(block.ordered), block.items, availableWidthTwip, maxHeightTwip, 0);
   }
 
   if (block.is === "table") {
@@ -1175,7 +1185,7 @@ function buildCoverElements(ctx: BuildContext, doc: StillDocument, availableWidt
       );
     }
     if (meta.title) {
-      const titleLines = balanceTitleLines(meta.title, availableWidthTwip, ctx.theme.sizes.coverTitle, lang);
+      const titleLines = balanceTitleLines(meta.title, availableWidthTwip, ctx.theme.sizes.coverTitlePt, lang);
       out.push(
         new ctx.docx.Paragraph({
           style: "CoverTitle",
@@ -1244,7 +1254,7 @@ function buildCoverElements(ctx: BuildContext, doc: StillDocument, availableWidt
   }
 
   if (meta.title) {
-    const titleLines = balanceTitleLines(meta.title, availableWidthTwip, ctx.theme.sizes.coverTitle, lang);
+    const titleLines = balanceTitleLines(meta.title, availableWidthTwip, ctx.theme.sizes.coverTitlePt, lang);
     out.push(
       new ctx.docx.Paragraph({
         style: "CoverTitle",
@@ -1488,8 +1498,7 @@ export async function exportWord(
 
   const isShortLeadIn = (b: Still | undefined): boolean => {
     if (!b) return false;
-    if (b.is === "text" && !b.quiet) return b.text.length <= 240;
-    if (b.is === "paragraph" && !b.quiet) return stillTextToPlain(b.runs).length <= 240;
+    if (b.is === "paragraph" && !b.quiet) return stillTextToPlain(b.content).length <= 240;
     return false;
   };
 
@@ -1549,18 +1558,11 @@ export async function exportWord(
   for (const fn of uniqueFootnotes) {
     const fnParas: DocxModule.Paragraph[] = [];
     for (const blk of fn.blocks) {
-      if (blk.is === "text") {
+      if (blk.is === "paragraph") {
         fnParas.push(
           new docx.Paragraph({
             style: "FootnoteText",
-            children: [new docx.TextRun({ text: sanitizeXmlText(blk.text) })],
-          }),
-        );
-      } else if (blk.is === "paragraph") {
-        fnParas.push(
-          new docx.Paragraph({
-            style: "FootnoteText",
-            children: buildRuns(ctx, blk.runs, portraitWidth),
+            children: buildRuns(ctx, blk.content, portraitWidth),
           }),
         );
       } else {

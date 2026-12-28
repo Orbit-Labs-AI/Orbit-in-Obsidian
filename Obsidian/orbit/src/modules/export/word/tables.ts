@@ -6,8 +6,8 @@ import {
   type StillCell,
   type StillTableData,
   type StillText,
-  type StillTheme,
 } from "../../../shared/still.ts";
+import type { StillTheme } from "../../../shared/still-theme.ts";
 import { normalizeHex, ptToHalfPt } from "./sanitize.ts";
 
 function visualCharWidth(text: string): number {
@@ -226,7 +226,7 @@ export function buildTable(
   const minEstimated = estimateMinTableWidthTwip(table);
   const compressedRatio = minEstimated > availableWidthTwip ? availableWidthTwip / minEstimated : 1;
   const scaled = compressedRatio < 0.92;
-  const fontPt = scaled ? Math.max(7.5, Number((theme.sizes.table * Math.max(0.76, compressedRatio)).toFixed(1))) : theme.sizes.table;
+  const fontPt = scaled ? Math.max(7.5, Number((theme.sizes.tablePt * Math.max(0.76, compressedRatio)).toFixed(1))) : theme.sizes.tablePt;
   const fontHalfPt = scaled ? ptToHalfPt(fontPt) : undefined;
   const cellPadH = scaled ? 60 : 120;
   const cellPadV = scaled ? 60 : 90;
