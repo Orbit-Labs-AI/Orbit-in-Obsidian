@@ -251,6 +251,8 @@ test("Input order never leaks: empty order sorts by id, duplicate IDs tie-break 
     { id: "a", status: "done", estimate: 1 },
     { id: "dup", status: "open", estimate: 2, project: "beta" },
     { id: "dup", status: "open", estimate: 2, project: "alpha" },
+    { id: "dup2", status: "open", estimate: 2, project: "delta" },
+    { id: "dup2", status: "open", estimate: 2, project: "gamma" },
     { id: "cy2", parent: "cy1", status: "open", estimate: 1 },
     { id: "cy1", parent: "cy2", status: "open", estimate: 1 },
     { id: "orph", parent: "missing", status: "open", estimate: 1 },
@@ -393,4 +395,68 @@ test("Every head, cell and total carry all and done beside count, including done
   assert.notEqual(afterReuse.groups[0], beforeReuse.groups[0])
   assert.deepEqual([afterReuse.groups[0]!.count, afterReuse.groups[0]!.all, afterReuse.groups[0]!.done], [33, 67, 34])
   assert.equal(afterReuse.groups[1], beforeReuse.groups[1])
+})
+
+test("Non-finite numbers count as nothing in sorting, grouping, filtering, and sums without leaking input order", () => {
+  interface Dated { id: string; created: number }
+  const datedSource: RowSource<Dated> = {
+    id: d => d.id,
+    fields: {
+      created: { read: d => d.created, none: "Undated", sum: true },
+    },
+  }
+  const records: Dated[] = [
+    { id: "b", created: Date.parse("2026-10-02") },
+    { id: "a", created: Date.parse("") },
+    { id: "c", created: Date.parse("2026-10-01") },
+    { id: "d", created: Infinity },
+    { id: "e", created: -Infinity },
+  ]
+  const asc = boardRows(records, datedSource, { order: [{ field: "created", direction: "asc" }] })
+  const ascRev = boardRows(records.slice().reverse(), datedSource, { order: [{ field: "created", direction: "asc" }] })
+  assert.deepEqual(asc.cells[0]!.rows.map(r => r.id), ["c", "b", "a", "d", "e"])
+  assert.deepEqual(ascRev.cells[0]!.rows.map(r => r.id), ["c", "b", "a", "d", "e"])
+  const desc = boardRows(records, datedSource, { order: [{ field: "created", direction: "desc" }] })
+  assert.deepEqual(desc.cells[0]!.rows.map(r => r.id), ["b", "c", "a", "d", "e"])
+  assert.equal(asc.sums.created, Date.parse("2026-10-01") + Date.parse("2026-10-02"))
+
+  const grouped = boardRows(records, datedSource, { group: "created" })
+  assert.equal(grouped.groups.at(-1)!.value, null)
+  assert.equal(grouped.groups.at(-1)!.label, "Undated")
+  assert.equal(grouped.groups.at(-1)!.count, 3)
+
+  const missingOnly = boardRows(records, datedSource, { filters: { created: [null] } })
+  assert.deepEqual(missingOnly.cells[0]!.rows.map(r => r.id), ["a", "d", "e"])
+})
+
+test("Duplicate IDs are told apart by parent and declared fields alone, never walking cyclic object graphs", () => {
+  interface Linked { id: string; parent: string | null; title: string; links: Linked[]; secret: string }
+  const hub: Linked[] = Array.from({ length: 24 }, (_, i) => ({
+    id: i < 2 ? "dup" : "n" + i,
+    parent: null,
+    title: i === 0 ? "second" : i === 1 ? "first" : "node-" + i,
+    links: [],
+    secret: i === 0 ? "z" : "a",
+  }))
+  for (const node of hub) node.links = hub.slice(0, 6)
+  const linkedSource: RowSource<Linked> = {
+    id: x => x.id,
+    parent: x => x.parent,
+    fields: { title: { read: x => x.title } },
+  }
+  const start = performance.now()
+  const forward = boardRows(hub, linkedSource, {})
+  const backward = boardRows(hub.slice().reverse(), linkedSource, {})
+  const elapsed = performance.now() - start
+  assert.ok(elapsed < 100, "Expected fast duplicate tie-break without graph traversal, took " + elapsed.toFixed(1) + " ms")
+  const titles = (res: typeof forward) => res.cells[0]!.rows.filter(r => r.id === "dup").map(r => [r.key, r.item.title])
+  assert.deepEqual(titles(forward), [["item:0:dup", "first"], ["item:1:dup", "second"]])
+  assert.deepEqual(titles(backward), [["item:0:dup", "first"], ["item:1:dup", "second"]])
+
+  const parentDiff: Linked[] = [
+    { id: "dup", parent: "p2", title: "same", links: [], secret: "a" },
+    { id: "dup", parent: "p1", title: "same", links: [], secret: "z" },
+  ]
+  const byParent = boardRows(parentDiff, linkedSource, {})
+  assert.deepEqual(byParent.cells[0]!.rows.map(r => [r.key, r.item.parent]), [["item:0:dup", "p1"], ["item:1:dup", "p2"]])
 })

@@ -121,7 +121,7 @@ export function compileFilter(filter: Filter, context?: FilterContext, onIssue?:
     const set = new Set(excluded ? resolved.not : resolved)
     match = value => set.has(value)
   }
-  const single = (v: Value | undefined) => match(v === "" || v === undefined ? null : v)
+  const single = (v: Value | undefined) => match(v === "" || v === undefined || (typeof v === "number" && !Number.isFinite(v)) ? null : v)
   return raw => {
     const hit = typeof raw === "object" && raw !== null ? (raw.length ? raw.some(single) : single(null)) : single(raw)
     return excluded !== hit

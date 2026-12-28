@@ -17,7 +17,7 @@ export function fieldOf<T>(source: RowSource<T>, name: string): Field<T> | undef
 
 export function first(value: FieldValue): Value {
   const one = Array.isArray(value) ? value[0] : value
-  return one === "" || one == null ? null : one
+  return normalizeValue(one)
 }
 
 export function positionOf(raw: FieldValue, id: string) {
