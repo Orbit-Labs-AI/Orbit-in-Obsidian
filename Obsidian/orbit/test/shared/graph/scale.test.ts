@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { readGraph, type GraphTask } from "../../../src/modules/graph/read.ts";
+import { readGraph, type GraphTask } from "../../../src/shared/graph/read.ts";
 
 const id = (i: number) => "t-" + String(i).padStart(5, "0");
 

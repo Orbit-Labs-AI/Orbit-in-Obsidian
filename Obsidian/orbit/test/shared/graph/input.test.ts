@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { indexTasks } from "../../../src/modules/graph/input.ts";
+import { indexTasks } from "../../../src/shared/graph/input.ts";
 
 type Item = { id: string; parent?: string; rank?: number };
 const quarantine = (id: string): Item => ({ id });
