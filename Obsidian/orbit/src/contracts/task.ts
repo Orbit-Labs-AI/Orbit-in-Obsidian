@@ -1,8 +1,9 @@
 import { projects } from "./project.ts";
 import {
-  collection, command, contract, day, each, either, event, flag, json, key, list, long, maybe, moment, named, number, one, operation, orNull, patch, point, shape, text, whole, writes,
+  collection, command, contract, give, day, each, either, event, flag, json, key, list, long, maybe, moment, named, number, one, operation, orNull, patch, point, shape, text, whole, writes,
 } from "../kernel/index.ts";
 import type { By, Eye, FieldOf, Key, Language, Look, Name, Of, Patch, Rec, Revision, Type } from "../kernel/index.ts";
+import { act, itemKind, items } from "./detail.ts";
 
 export type TaskKey = Key<"task">;
 export type FileKey = Key<"file">;
@@ -532,6 +533,64 @@ export const steps = {
   cancel: { zh: "取消", en: "Cancel", from: taskRights["cancel"].from, by: cancelTask }, reopen: { zh: "重新打开", en: "Reopen", from: taskRights["reopen"].from, by: reopenTask },
 } as const satisfies Record<string, Name & { readonly from: readonly (Status | "archived" | "deleted")[]; readonly by: { readonly id: string } }>;
 
+const on = itemKind("task");
+const f = tasks.fields, givenTo = each(assignee, limits.members, one => one.person + (one.to === "agent" ? "/" + one.agent : ""), f.assignees.says);
+export const taskItem = on.item({
+  name: { zh: "任务", en: "Task" }, icon: "circle-check",
+  fields: {
+    title: on.field(f.title, { name: taskFields.title, in: "title", write: ({ key, revision }, title) => act(updateTask, { tasks: [key], set: { title: title ?? "" } }, [revision]) }),
+    project: on.field(f.project, { name: taskFields.project, in: "path", write: ({ key, revision }, project) => act(moveTask, { tasks: [key], project }, [revision]) }),
+    parent: on.field(f.parent, { name: taskFields.parent, in: "path", write: ({ key, revision }, parent) => act(moveTask, { tasks: [key], parent }, [revision]) }),
+    assignees: on.field(givenTo, { name: taskFields.assignees, alone: solo.assignees, in: "sentence", empty: { zh: "还没有人", en: "nobody yet" }, write: ({ key }, { add, remove }) => act(assignTask, { tasks: [key], ...(add && { add }), ...(remove && { remove }) }, []) }),
+    due: on.field(f.due, { name: taskFields.due, in: "sentence", empty: { zh: "没有截止日期", en: "no due date" }, write: ({ key, revision }, due) => act(updateTask, { tasks: [key], set: { due } }, [revision]) }),
+    priority: on.field(f.priority, { name: taskFields.priority, in: "facts", write: ({ key, revision }, priority) => act(updateTask, { tasks: [key], set: { priority: priority ?? "none" } }, [revision]) }),
+    tags: on.field(f.tags, { name: taskFields.tags, in: "facts", write: ({ key }, tags) => act(updateTask, { tasks: [key], set: { tags } }, []) }),
+    start: on.field(f.start, { name: taskFields.start, in: "facts", write: ({ key, revision }, start) => act(updateTask, { tasks: [key], set: { start } }, [revision]) }),
+    estimate: on.field(f.estimate, { name: taskFields.estimate, in: "facts", write: ({ key, revision }, estimate) => act(updateTask, { tasks: [key], set: { estimate } }, [revision]) }),
+    acceptor: on.field(f.acceptor, { name: taskFields.acceptor, in: "facts", for: "team", write: ({ key, revision }, acceptor) => act(setAcceptor, { tasks: [key], acceptor: acceptor ?? "" }, [revision]) }),
+    askedBy: on.field(f.askedBy, { name: taskFields.askedBy, in: "facts", for: "team" }),
+    description: on.field(f.description, { name: taskFields.description, in: "text", write: ({ key, revision }, description) => act(updateTask, { tasks: [key], set: { description: String(description ?? "") } }, [revision]) }),
+    prerequisites: on.field(f.prerequisites, { name: taskFields.prerequisites, in: "rows" }),
+    related: on.field(f.related, { name: taskFields.related, in: "rows" }),
+    editing: on.field(f.editing, { name: taskFields.editing, in: "advanced", for: "team", empty: { zh: "整个团队", en: "The whole team" }, write: ({ key, revision }, editing) => act(setPermission, { tasks: [key], editing: editing ?? "team" }, [revision]) }),
+    editors: on.field(f.editors, { name: taskFields.editors, in: "advanced", for: "team", write: ({ key }, { add, remove }) => act(setPermission, { tasks: [key], ...(add && { add }), ...(remove && { remove }) }, []) }),
+  },
+  sentences: [
+    { for: "team", has: ["due"], words: { zh: "{state}，{assignees}负责，{due}截止。", en: "{state}, done by {assignees}, due {due}." } },
+    { for: "team", words: { zh: "{state}，{assignees}负责，{due}。", en: "{state}, done by {assignees}, {due}." } },
+    { has: ["assignees", "due"], words: { zh: "{state}，交给 {assignees}，{due}截止。", en: "{state}, given to {assignees}, due {due}." } },
+    { has: ["assignees"], words: { zh: "{state}，交给 {assignees}，{due}。", en: "{state}, given to {assignees}, {due}." } },
+    { has: ["due"], words: { zh: "{state}，{due}截止。", en: "{state}, due {due}." } },
+    { words: { zh: "{state}，{due}。", en: "{state}, {due}." } },
+  ],
+  parts: {
+    description: on.part({ name: taskFields.description, place: "main", order: 100, as: "text", empty: { zh: "写下具体要求，以及怎样算完成", en: "Say what exactly, and how one knows that it is done" } }),
+    subtasks: on.part({
+      name: other["subtasks"]!, place: "main", order: 200, as: "rows",
+      add: {
+        name: { zh: "添加子任务", en: "Add a subtask" }, typed: ({ key }, title, rank) => act(createTask, { title, parent: key, rank }, []),
+        chosen: ({ key }, one, rank) => act(moveTask, { tasks: [one.key], parent: key, rank }, [one.revision]),
+      },
+      move: (_task, moved, { rank }) => act(moveTask, { tasks: [moved.key], rank }, [moved.revision]),
+    }),
+    prerequisites: on.part<Prerequisite extends Key<infer K> ? K : never>({
+      name: { zh: "它在等", en: "It waits for" }, place: "beside", order: 100, as: "rows",
+      add: { name: { zh: "添加前置", en: "Add a prerequisite" }, chosen: ({ key }, one) => act(updateTask, { tasks: [key], set: { prerequisites: { add: [one.key] } } }, []) },
+      move: ({ key, revision }, _moved, { order }) => act(updateTask, { tasks: [key], set: { prerequisites: { order: order as readonly Prerequisite[] } } }, [revision]),
+    }),
+    dependents: on.part({ name: { zh: "在等它", en: "Waiting for it" }, place: "beside", order: 110, as: "rows" }),
+    related: on.part<Related extends Key<infer K> ? K : never>({
+      name: taskFields.related, place: "beside", order: 120, as: "rows",
+      add: { name: { zh: "添加相关任务", en: "Add a related task" }, chosen: ({ key }, one) => act(updateTask, { tasks: [key], set: { related: { add: [one.key] } } }, []) },
+    }),
+  },
+  creates: {
+    by: createTask, name: { zh: "新任务", en: "New task" }, needs: ["title"], missing: { zh: "写好标题就能新建。", en: "It can be created once it has a title." },
+    states: { field: "status", options: { todo: statuses.todo, backlog: statuses.backlog, "in-progress": statuses["in-progress"] }, normal: "todo" },
+    act: (values: Of<typeof createTask.input>) => act(createTask, values, []), made: ({ tasks }: Written) => tasks[0]!,
+  },
+});
+
 export const taskModule = contract({
   id: "task", name: { zh: "任务", en: "Tasks" }, what: { zh: "要做什么，做到哪里，等什么，由谁来做。", en: "What is to be done, how far it is, what it waits for and who does it." },
 
@@ -545,7 +604,7 @@ export const taskModule = contract({
 
     beside, ties,
   ],
-  gives: [command(createTask, { icon: "plus", replaces: ["team/orbit-board/command/new-task", "personal/orbit-board/command/new-task"] })],
+  gives: [give(items, { id: "task.item", feature: "detail.item", data: taskItem }), command(createTask, { icon: "plus", replaces: ["team/orbit-board/command/new-task", "personal/orbit-board/command/new-task"] })],
   labels: {
     ...taskFields, ...other,
     askedBy: { ...taskFields.askedBy, feature: "task.permission" }, acceptor: { ...taskFields.acceptor, feature: "task.permission" },
