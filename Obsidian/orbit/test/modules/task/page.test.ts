@@ -31,7 +31,7 @@ const answer = (step: Step, words = "", along: readonly Seen[] = step.along?.ite
 const refused = (code: string) => (error: Refusal) => { strictEqual(error.code, code); return true; };
 const field = (name: string) => taskItem.fields[name]!.write as (item: Seen, change: unknown) => Act;
 
-test("every field of a task that is set on its page is stored by its operation, and clearing it leaves nothing behind", async () => {
+test("every field of a task that is set on its page is stored by its operation, and clearing it leaves nothing behind", { tags: ["task.due", "task.priority", "task.estimate"] }, async () => {
   const { on, open, make, me, world } = await desk(), [key, other] = [(await make({ title: "One" }))[0]!, (await make({ title: "Other" }))[0]!];
   const guide = (await world.finish(me.call(createProject, { name: "Guide" }))).out.project, page = await open(key);
   const values: readonly [name: string, set: unknown, stored: unknown, clear: unknown, empty: unknown][] = [
@@ -64,7 +64,7 @@ test("in a team who accepts and who may change it are set and taken back through
   }
 });
 
-test("a change of what one saw changed since is refused, and one of another field isn't", async () => {
+test("a change of what one saw changed since is refused, and one of another field isn't", { tags: ["task.safe-write"] }, async () => {
   const { on, open, make, me, world } = await desk(), [key] = await make({ title: "One" }), { here: { item } } = await open(key!);
   await world.finish(me.call(updateTask, { tasks: [key!], set: { due: "2027-02-02" } }));
   await on(field("title")(item, "Mine"));
@@ -168,7 +168,7 @@ test("tasks that wait for each other in a circle, made on two devices apart, ope
   deepStrictEqual([page.here.lines, page.here.next, orbit.me.get(tasks, two)!.prerequisites], [[], "start", [one]]);
 });
 
-test("a subtask that waits only because its parent does isn’t marked for it on the page of that parent, and is elsewhere", async () => {
+test("a subtask that waits only because its parent does isn’t marked for it on the page of that parent, and is elsewhere", { tags: ["task.prerequisites"] }, async () => {
   const { open, make } = await desk(), [first] = await make({ title: "Sketch" }), [book, plain, held] = await make({ title: "Book", prerequisites: [first], subtasks: [{ title: "Plain" }, { title: "Held", prerequisites: [first] }] });
   await make({ title: "Shelf", prerequisites: [plain, held] });
   const marks = async (key: TaskKey, part: string) => (await open(key)).seen.parts[part]!.map(row => [row.title, row.mark]);
@@ -177,7 +177,7 @@ test("a subtask that waits only because its parent does isn’t marked for it on
   deepStrictEqual(await marks(shelf!, "prerequisites"), [["Plain", "waiting"]]);
 });
 
-test("what it waits for is said, leads there, and takes the filled button away; what isn’t on this device breaks nothing", async () => {
+test("what it waits for is said, leads there, and takes the filled button away; what isn’t on this device breaks nothing", { tags: ["task.prerequisites", "task.followers"] }, async () => {
   const { on, open, make, orbit, world } = await desk(), [first] = await make({ title: "Sketch" }), [key] = await make({ title: "Print", prerequisites: [first] }), page = await open(key!);
   deepStrictEqual(page.here.lines.map(line => line.words.en), ["It waits until {name} is finished."]);
   deepStrictEqual(page.here.lines[0]!.with!["name"], { item: first, title: "Sketch" });

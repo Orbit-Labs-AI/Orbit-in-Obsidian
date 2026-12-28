@@ -55,7 +55,7 @@ const blankOf = ({ desk }: Here, blank: Blank) => new BlankView({ desk, ui: { li
 const given = (drawn: unknown) => { const { props } = drawn as { props: any }; return props.spec ?? props; };
 const step = (page: Page, id: string) => { const now = page.now.peek(); return now?.fate === "here" ? now.steps.find(one => one.id === id)! : undefined!; };
 
-test("a title that is refused stays with its own task: the next one is not touched, and the person hears whose it was", async () => {
+test("a title that is refused stays with its own task: the next one is not touched, and the person hears whose it was", { tags: ["task.optimistic"] }, async () => {
   const { world, me, desk, told, make, change, open } = await alone(), [a] = await make({ title: "U-015" }), [b] = await make({ title: "U-006" });
   const page = await open(a!, [a!, b!]), base = page.text("title")!;
   await change(a!, { title: "Somebody else's" });
@@ -101,7 +101,7 @@ test("a save never waits forever: the same words at a newer revision come back a
   await world.finish(quiet.leave());
 });
 
-test("two choices one right after the other are both stored, though the second was made on what stood before the first", async () => {
+test("two choices one right after the other are both stored, though the second was made on what stood before the first", { tags: ["task.change-queue"] }, async () => {
   const { world, me, make, open } = await alone(), [key] = await make({ title: "One" }), page = await open(key!);
   const both = [page.change("due", "2027-01-01"), page.change("due", "2027-01-02"), page.change("tags", { add: ["map"] }), page.change("priority", "high")];
   deepStrictEqual(await world.finish(Promise.all(both)), [true, true, true, true]);
@@ -109,7 +109,7 @@ test("two choices one right after the other are both stored, though the second w
   deepStrictEqual([due, priority, tags, page.troubles.peek().size, page.news.peek()], ["2027-01-02", "high", ["map"], 0, []]);
 });
 
-test("a choice over what somebody has just changed is refused at its place, and the page shows what holds", async () => {
+test("a choice over what somebody has just changed is refused at its place, and the page shows what holds", { tags: ["task.change-queue", "task.optimistic"] }, async () => {
   const { world, orbit, make, open } = await alone(), [key] = await make({ title: "One" }), page = await open(key!);
   const theirs = orbit.me.call(updateTask, { tasks: [key!], set: { due: "2027-05-05" } }), mine = page.change("due", "2027-01-01");
   strictEqual(await world.finish(mine), false);
@@ -571,7 +571,7 @@ test("a list from which one takes one thing keeps its version as well, and what 
   deepStrictEqual([...page.troubles.peek().keys()], ["parent"]);
 });
 
-test("a number slip keeps what was typed across a change in between, and refuses to write over what nobody saw", async () => {
+test("a number slip keeps what was typed across a change in between, and refuses to write over what nobody saw", { tags: ["task.optimistic"] }, async () => {
   const { world, a, b, meet } = await pair(), [key] = await a.make({ title: "Est", estimate: 2 });
   await meet();
   const page = await a.open(key!), view = viewOf(a, page), held = view.hold("estimate"), field = given(view.control("estimate", () => {}, held));
