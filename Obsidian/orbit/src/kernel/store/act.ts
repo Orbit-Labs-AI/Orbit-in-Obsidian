@@ -1,0 +1,115 @@
+import { plain } from "./schema.ts";
+
+export type ActId = string;
+
+export interface By {
+  readonly person: string;
+  readonly agent?: { readonly id: string; readonly model?: string; readonly session?: string };
+}
+
+export type AboutPaths = Readonly<Record<string, readonly ActId[]>>;
+export interface Origin {
+  readonly from: string; readonly place: string; readonly by?: By; readonly at?: string; readonly sum: string;
+  readonly made?: { readonly by?: By; readonly at?: string };
+}
+
+export interface Change {
+  readonly in: string;
+  readonly id: string;
+  readonly made?: true;
+  readonly seen: readonly ActId[];
+  readonly set: Readonly<Record<string, unknown>>;
+  readonly over?: AboutPaths;
+  readonly for?: Readonly<Record<string, AboutPaths>>;
+  readonly old?: Origin;
+}
+
+export interface Act {
+  readonly v: 1;
+  readonly act: ActId;
+  readonly n: number;
+  readonly at: string;
+  readonly by: By;
+  readonly device: string;
+  readonly via: string;
+  readonly op: string;
+  readonly req?: string;
+  readonly skips?: readonly ActId[];
+  readonly sum?: string;
+  readonly out?: unknown;
+  readonly cause?: ActId;
+  readonly hops?: number;
+  readonly after?: ActId;
+  readonly undoes?: ActId;
+  readonly words?: string;
+  readonly do: readonly Change[];
+}
+
+export interface Seal {
+  readonly seal: string;
+  readonly of: number;
+  readonly sum?: string;
+  readonly sig?: string;
+}
+
+export const LAST_N = 9e15;
+const ID = /^[a-z0-9]{12,64}\.[1-9]\d{0,8}$/;
+const valid = (id: unknown): id is string => typeof id === "string" && ID.test(id);
+const ids = (x: unknown): x is ActId[] => Array.isArray(x) && x.every(valid);
+const sum = (x: unknown): boolean => typeof x === "string" && /^[0-9a-f]{20}$/.test(x);
+const by = (x: unknown): boolean => plain(x) && typeof x.person === "string" && (x.agent === undefined || (plain(x.agent) && typeof x.agent.id === "string"));
+const dated = (x: unknown): boolean => plain(x) && by(x.by) && typeof x.at === "string";
+const oldAuthor = (x: unknown): boolean => plain(x) && (x.by === undefined || by(x.by)) && (x.at === undefined || typeof x.at === "string");
+const isChange = (x: unknown): x is Change =>
+  plain(x) && typeof x.in === "string" && typeof x.id === "string" && !!x.id && x.id.length <= 200 && plain(x.set)
+  && (x.made === undefined || x.made === true) && ids(x.seen)
+  && (!Object.hasOwn(x.set, "$gone") || (Object.keys(x.set).length === 1 && (x.set.$gone === null || (x.set.$gone === true && plain(x.for) && plain(x.for.$gone) && Array.isArray(x.for.$gone["*"])))))
+  && (x.over === undefined || (plain(x.over) && Object.values(x.over).every(ids)))
+  && (x.for === undefined || (plain(x.for) && Object.values(x.for).every(about => plain(about) && Object.values(about).every(list =>
+    Array.isArray(list) && list.every(id => id === "this" || valid(id) || (typeof id === "string" && id.startsWith("?") && valid(id.slice(1))))))))
+  && (x.old === undefined || (plain(x.old) && oldAuthor(x.old) && typeof x.old.from === "string" && typeof x.old.place === "string" && sum(x.old.sum) && (x.old.made === undefined || oldAuthor(x.old.made))));
+
+export function readLine(line: string): Act | Seal | "newer" | "broken" {
+  let x: unknown;
+  try { x = JSON.parse(line); } catch { return "broken"; }
+  if (!plain(x)) return "broken";
+  if (typeof x.seal === "string" && Number.isSafeInteger(x.of) && Number(x.of) > 0 && sum(x.sum) && (!x.seal || typeof x.sig === "string")) return x as unknown as Seal;
+  if (typeof x.v === "number" && x.v > 1) return "newer";
+  const whole = x.v === 1 && valid(x.act) && dated(x)
+    && Number.isInteger(x.n) && Number(x.n) > 0 && Number(x.n) <= LAST_N
+    && typeof x.op === "string" && typeof x.device === "string" && typeof x.via === "string"
+    && (x.words === undefined || (typeof x.words === "string" && x.words.length <= 20_000))
+    && [x.after, x.cause, x.undoes].every(id => id === undefined || valid(id))
+    && (x.hops === undefined || (Number.isSafeInteger(x.hops) && Number(x.hops) >= 0))
+    && (x.req === undefined || (sum(x.req) && sum(x.sum))) && (x.skips === undefined || ids(x.skips))
+    && Array.isArray(x.do) && x.do.every(isChange);
+  return whole ? x as unknown as Act : "broken";
+}
+
+export const parents = (change: Change): ActId[] => [
+  ...change.seen, ...Object.values(change.over ?? {}).flat(),
+  ...Object.values(change.for ?? {}).flatMap(about => Object.values(about).flat().filter(id => id !== "this" && !id.startsWith("?"))),
+];
+
+export const canonical = (value: unknown): string => Array.isArray(value) ? "[" + value.map(canonical).join(",") + "]" : plain(value) ?
+  "{" + Object.keys(value).sort().map(key => JSON.stringify(key) + ":" + canonical(value[key])).join(",") + "}" : JSON.stringify(value);
+
+export const splitId = (id: ActId): [writer: string, number: number] => {
+  const dot = id.lastIndexOf(".");
+  return [id.slice(0, dot), Number(id.slice(dot + 1))];
+};
+
+export function digest(text: string): string {
+  const half = (seed: number): string => {
+    let a = 0xdeadbeef ^ seed, b = 0x41c6ce57 ^ seed;
+    for (let i = 0; i < text.length; i++) {
+      const c = text.charCodeAt(i);
+      a = Math.imul(a ^ c, 2654435761);
+      b = Math.imul(b ^ c, 1597334677);
+    }
+    a = Math.imul(a ^ (a >>> 16), 2246822507) ^ Math.imul(b ^ (b >>> 13), 3266489909);
+    b = Math.imul(b ^ (b >>> 16), 2246822507) ^ Math.imul(a ^ (a >>> 13), 3266489909);
+    return (4294967296 * (2097151 & b) + (a >>> 0)).toString(36).padStart(10, "0").slice(-10);
+  };
+  return half(1) + half(2);
+}
