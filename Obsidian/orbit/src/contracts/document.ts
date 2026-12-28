@@ -22,6 +22,13 @@ import type { FileInfo, Key, Of } from "../kernel/index.ts";
 
 export type FileKey = Key<"file">;
 
+export function pagePrivacy(workspace: { readonly kind: "solo" | "team" } | undefined, path: string): "private" | "shared" | "unknown" {
+  const parts = path.replaceAll("\\", "/").split("/");
+  if (parts.some(part => !part || part.startsWith(".")) || /^Orbit$/i.test(parts[0]!)) return "unknown";
+  if (parts.slice(0, -1).some(part => /^(?:private|私有|私人)$/i.test(part))) return "private";
+  return workspace?.kind === "solo" ? "shared" : "unknown";
+}
+
 export const fileKey = key("file", {
   en: "Lasting file key (file:…)",
   zh: "持久文件编号（file:…）",
@@ -138,6 +145,7 @@ export const ensureFile = operation({
     file: fileKey,
     created: flag({ en: "True when a new key was created", zh: "新建编号时为真" }),
   }),
+  refuses: { private: { en: "Orbit cannot safely register this file. Check where the file is stored and who shares it.", zh: "无法安全登记此文件，请检查文件位置和共享范围。" } },
   writes: [writes(registeredFiles, { create: true, fields: ["path", "gone", "missingAt", "sameAs"] })],
   says: ({ path }, language) => (language === "zh" ? `登记文件“${path}”` : `Register file "${path}"`),
   example: { input: { path: "Notes/Plan.md" } },
@@ -213,8 +221,8 @@ export const documentModule = contract({
   fixed: true,
   name: { en: "File register", zh: "文件登记" },
   what: {
-    en: "Gives every vault file a lasting key that survives renames, folder moves, restarts, and offline devices.",
-    zh: "为仓库中的每个文件提供跨改名、移动、重启与多设备保持不变的持久编号。",
+    en: "Gives a file a lasting key when its sharing scope is known. A private path never goes into a shared key.",
+    zh: "为共享范围已知的文件分配持久编号。私密路径不会写入共享编号。",
   },
   collections: [registeredFiles, fileSnapshot],
   operations: { ensureFile, getFile, updateRegister, saveSnapshot },
