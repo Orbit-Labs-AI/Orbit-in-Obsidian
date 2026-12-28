@@ -793,7 +793,7 @@ export const Thread = component({
   };
 
   const drawPassage = ({ key, text, says, lost = false, onJump, onChoose, onRemove }: ThreadPassage) => {
-    const note = says ?? (lost ? ui.words("lost") : null), quote = [createElement(Icon, { name: "quote" }), createElement("span", ui.at("passage-text"), text)];
+    const note = says ?? (lost ? ui.words("lost") : null), quote = [createElement(Icon, { name: "file-text" }), createElement("span", ui.at("passage-text"), text)];
     return createElement("li", { ...ui.at("passage", { lost }), key },
       createElement("div", ui.at("passage-line"),
         onJump
@@ -804,7 +804,8 @@ export const Thread = component({
         note && createElement(StateMark, { state: lost ? "failed" : "waiting", label: note }),
         onChoose && createElement(Button, { label: ui.words("choose"), tone: "quiet", onPress: onChoose })));
   };
-  const drawPassages = (passages: readonly ThreadPassage[]) => createElement("ul", { ...ui.at("passages"), "aria-label": ui.say("passages") }, passages.map(drawPassage));
+  const drawPassages = (passages: readonly ThreadPassage[]) => createElement("ul", { ...ui.at("passages"), "aria-labelledby": ui.id("passages") },
+    createElement("span", { class: "orbit", id: ui.id("passages"), hidden: true }, ui.say("passages")), passages.map(drawPassage));
 
   return ({ label, entries, firstUnread, passages, status, place, empty, onResolve, onReopen, onStop, composer, footer }) => {
     const lang = ui.host.language.value;

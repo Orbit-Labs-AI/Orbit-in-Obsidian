@@ -171,7 +171,7 @@ function windowOf({ host, fields, about, same, passages: marks, choose, show: go
       offered.value = null;
     });
     return h(AlertBar, {
-      key: "offered", icon: "quote", text: fill(words.chosen, { words: quoteOf(first).slice(0, 80) }),
+      key: "offered", icon: "file-text", text: fill(words.chosen, { words: quoteOf(first).slice(0, 80) }),
       exits: [{ label: anchor ? words.thisOne : words.addHere, onPress: take }, { label: words.separate, onPress: () => { offered.value = null; shown.value = null; writing.value = selection; } }],
     });
   };

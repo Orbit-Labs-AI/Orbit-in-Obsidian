@@ -316,7 +316,6 @@ export const commentModule = contract({
   operations: { addPassage, createComment, openThread, openNew, reopenThread, replyTo, resolveThread, setSelection },
   points: [commentPassages],
   gives: [
-    give(commentPassages, { id: "comment.passages", feature: "comment.marks", data: {} }),
     command(openNew, {
       icon: "message-square-plus",
       needs: "note",
@@ -330,6 +329,7 @@ export const commentModule = contract({
         "personal/orbit-personal/command/comment-structure",
       ],
     }),
+    give(commentPassages, { id: "comment.passages", feature: "comment.marks", data: {} }),
     commentWindowDialog,
   ],
   labels: {
