@@ -1,7 +1,7 @@
 ---
 name: Bug report · 问题报告
 about: Something in Orbit in Obsidian does not work as described · Orbit in Obsidian 的某个功能和说明不一致
-labels: bug
+labels: "kind: fix"
 ---
 
 <!-- Fill in the English half or the Chinese half, and delete the other. 英文和中文任选一半填写，删掉另一半。 -->
