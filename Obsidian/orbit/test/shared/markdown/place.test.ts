@@ -262,3 +262,23 @@ test("display lookup is deterministic and read-only across changed, duplicated, 
   assert.equal(g1.state, "gone")
   assert.equal(before.text, file.text)
 })
+
+test("a long text that had a twin when it was named is not taken for the one that is left", { tags: ["docmodel.places"] }, () => {
+  const twin = "The survey of the delta has to be paid from the budget of the coming year, says the board of the region.", one = parse(`# North\n\nFirst comes the harbour with all its boats and cranes.\n\n${twin}\n\n# South\n\nThen come the dunes that protect the low land behind.\n\n${twin}\n`)
+  const place = placeOf(one, FILE, spotOf([unitsOf(one).all[2]!.block])), found = find(parse(`Something else was written here since then.\n\n${twin}\n\nAnd something else behind it as well.\n`), place)
+  assert.equal(found.state, "unsure")
+})
+
+test("words that stand twice in their block by now are not chosen between", { tags: ["docmodel.places"] }, () => {
+  const named = (text: string) => { const tree = parse(text); return find(tree, placeOf(tree, FILE, spotOf([tree.roots[0]!], false, { from: 4, to: 7 }))) }
+  assert.equal(named("The dam holds back a third of the sediment.\n").state, "same")
+  const twice = named("The dam, an old dam, holds back a third of the sediment.\n")
+  assert.ok(twice.state === "unsure" && twice.candidates.length === 2 && twice.candidates.every(spot => spot.words))
+})
+
+test("the way back goes through several edits from the last to the first", { tags: ["docmodel.places"] }, () => {
+  const moves = new Moves([Edits.of([{ from: 0, to: 0, insert: "12345" }]), Edits.of([{ from: 0, to: 3, insert: "" }])])
+  assert.deepEqual(moves.back({ from: 4, to: 6 }), { from: 2, to: 4 })
+  assert.deepEqual(moves.span({ from: 2, to: 4 }), { from: 4, to: 6 })
+  assert.equal(moves.back({ from: 0, to: 2 }), null)
+})

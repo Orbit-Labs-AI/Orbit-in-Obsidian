@@ -1,5 +1,6 @@
 import assert from "node:assert/strict"
 import test from "node:test"
+import { EditorView } from "@codemirror/view"
 import { Draft, ended } from "../../../src/modules/docmodel/draft.ts"
 import type { DraftRequest } from "../../../src/modules/docmodel/draft.ts"
 import type { Refused } from "../../../src/modules/docmodel/types.ts"
@@ -26,6 +27,7 @@ async function desk(panes: number, text = TEXT) {
   return { pages, notes, open, panes: all, at, version, request, draft }
 }
 const typeAfter = (pane: TestPane, words: string, insert: string) => { const at = pane.text.indexOf(words) + words.length; pane.type({ from: at, to: at, insert }) }
+const boxesIn = (pane: TestPane) => { const at: number[] = []; for (const set of pane.state.facet(EditorView.decorations)) if (typeof set !== "function") set.between(0, pane.text.length, from => { at.push(from) }); return at }
 const refused = (answer: { readonly refused: readonly Refused[] } | object): Refused => { assert.ok("refused" in answer, JSON.stringify(answer)); return (answer.refused as Refused[])[0]! }
 const written = (answer: object) => assert.ok(!("refused" in answer), JSON.stringify(answer))
 
@@ -77,6 +79,16 @@ test("several answers at once: at one place in the order in which they began, on
   assert.deepEqual(shown(), ["a", "c", "d"])
   for (const one of [all[3], all[2], all[0]]) written(await one.finish())
   assert.match(pane!.text, /^# Delta\n\nAnswer D\.\n\n@ao [^\n]*\n\nAnswer A\.\n\nAnswer C\.\n\n- \[ \] call/)
+})
+
+test("the box of an answer hangs at the beginning of a line, where typing beside it costs no line break", { tags }, async () => {
+  const { panes: [pane], draft } = await desk(1)
+  for (const [i, where] of (["after", "before", "end"] as const).entries()) await draft("@ao", String(i), { where })
+  const check = () => { for (const at of boxesIn(pane!)) assert.equal(pane!.state.doc.lineAt(at).from, at) }
+  check()
+  typeAfter(pane!, "was built?", " Tell me.\nAnd why?")
+  check()
+  assert.equal(boxesIn(pane!).length, 3)
 })
 
 test("a rewrite is refused once somebody wrote in the block, and the answer stays to be seen", { tags }, async () => {

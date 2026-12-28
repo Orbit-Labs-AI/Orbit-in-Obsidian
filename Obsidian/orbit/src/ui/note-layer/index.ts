@@ -89,7 +89,15 @@ class Answer extends WidgetType {
 const ends = new WeakMap<HTMLElement, () => void>();
 
 interface Drawn { readonly growing: readonly Growing[]; readonly marks: DecorationSet }
-const seatOf = ({ doc }: EditorState, { from, to, where }: Growing) => (where === "before" ? doc.lineAt(from).from : doc.lineAt(to).to);
+/**
+ * Always the beginning of a line. In Obsidian 1.16.2 the editor reads a line together with a box that hangs at its end,
+ * and the first letters typed there then take the line breaks behind it away. Only the last line of a note has no other place.
+ */
+const seatOf = ({ doc }: EditorState, { from, to, where }: Growing) => {
+  if (where === "before") return { at: doc.lineAt(from).from, side: -1 };
+  const line = doc.lineAt(to);
+  return line.number < doc.lines ? { at: line.to + 1, side: -1 } : { at: line.to, side: 1 };
+};
 const answers = StateField.define<Drawn>({
   create: () => ({ growing: [], marks: Decoration.none }),
   update(value, tr) {
@@ -103,7 +111,7 @@ const answers = StateField.define<Drawn>({
       else if (effect.is(hide)) growing = growing.filter(({ key }) => key !== effect.value);
     }
     if (growing === value.growing) return value;
-    const marks = growing.map((one, i) => Decoration.widget({ widget: new Answer(one), block: true, side: one.where === "before" ? i - growing.length : i + 1 }).range(seatOf(tr.state, one)));
+    const marks = growing.map((one, i) => { const { at, side } = seatOf(tr.state, one); return Decoration.widget({ widget: new Answer(one), block: true, side: side < 0 ? i - growing.length : i + 1 }).range(at); });
     return { growing, marks: Decoration.set(marks, true) };
   },
   provide: field => EditorView.decorations.from(field, ({ marks }) => marks),
