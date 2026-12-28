@@ -3,12 +3,19 @@ import type { Message } from "@earendil-works/pi-ai";
 import type { JsonObject } from "@earendil-works/pi-durable";
 
 export type Call = { callId: string; revision: string; model: string; text: string };
+export type Route = Omit<Call, "text">;
 export type Operation = { operation: string; input: JsonObject };
-export function operationOf({ operation, input }: Record<string, unknown>): Operation {
-  if (typeof operation !== "string" || !operation || !isJsonValue(input) || !input || typeof input !== "object" || Array.isArray(input)) {
-    throw new Error("Invalid operation");
-  }
-  return { operation, input };
+
+function isOperation(value: unknown): value is Operation {
+  if (!value || typeof value !== "object" || !("operation" in value) || !("input" in value)) return false;
+  const { operation, input } = value;
+  return typeof operation === "string" && operation.length > 0 && !!input && typeof input === "object" &&
+    !Array.isArray(input) && isJsonValue(input);
+}
+
+export function operationOf(value: unknown): Operation {
+  if (!isOperation(value)) throw new Error("Invalid operation");
+  return { operation: value.operation, input: value.input };
 }
 
 export type Receipt = { callId: string; submissionId: number };
@@ -20,6 +27,20 @@ export type Reply =
   | { kind: "finish"; exchangeId: string; inputTokens: number; outputTokens: number; tool?: Operation }
   | { kind: "result"; exchangeId: string; text: string; isError: boolean }
   | { kind: "failed"; exchangeId: string };
+
+export function validReply(reply: Reply) {
+  switch (reply.kind) {
+    case "failed": return true;
+    case "delta": return typeof reply.text === "string";
+    case "result": return typeof reply.text === "string" && typeof reply.isError === "boolean";
+    case "finish": {
+      const { inputTokens, outputTokens, tool } = reply;
+      return Number.isSafeInteger(inputTokens) && inputTokens >= 0 && Number.isSafeInteger(outputTokens) &&
+        outputTokens >= 0 && Number.isSafeInteger(inputTokens + outputTokens) && (tool === undefined || isOperation(tool));
+    }
+    default: return false;
+  }
+}
 
 export type Command =
   | { kind: "open"; vaultId: string; agentId: string }

@@ -14,9 +14,9 @@ export function createWorker(host: Host) {
   let session: Session | undefined;
   let stopping = false;
   let stop: () => void;
-  const stopped = new Promise<void>(resolve => { stop = resolve; });
+  let fail: (error: unknown) => void;
+  const stopped = new Promise<void>((resolve, reject) => { stop = resolve; fail = reject; });
   let queue = Promise.resolve();
-  let failure: unknown;
 
   function close() {
     stopping = true;
@@ -25,41 +25,53 @@ export function createWorker(host: Host) {
 
   function enqueue(work: () => Promise<void>) {
     queue = queue.then(() => stopping ? undefined : work()).catch(error => {
-      failure = error;
-      close();
+      stopping = true;
+      fail(error);
     });
   }
 
   async function open(name: string) {
+    let acquired = false;
     await host.own(name, async owned => {
-      if (!owned) return host.send({ kind: "refused", reason: "owned" });
-      session = await Session.open(await host.open(name), host.send, enqueue);
+      if (!owned) {
+        stopping = true;
+        return host.send({ kind: "refused", reason: "owned" });
+      }
+      acquired = true;
+      const current = await Session.open(await host.open(name), event => {
+        if (!stopping || event.kind === "abort") host.send(event);
+      }, enqueue);
+      session = current;
       try {
-        const current = session;
         enqueue(() => current.ready());
-        const end = await Promise.race([stopped, session.harness.closed]);
+        const end = await Promise.race([stopped, current.harness.closed]);
         if (end?.kind === "failed") throw end.error;
       } finally {
         stopping = true;
+        session = undefined;
         await queue;
-        await session.harness.close(ctx);
+        await current.harness.close(ctx);
       }
-      if (failure) throw failure;
     });
-    if (session) host.send({ kind: "closed" });
+    if (acquired) host.send({ kind: "closed" });
   }
 
   return (message: Command) => {
+    if (stopping) return;
+    if (!message || typeof message !== "object") return host.send({ kind: "refused", reason: "invalid" });
     if (message.kind === "open") {
       if (started || ![message.vaultId, message.agentId].every(value => typeof value === "string" && value.trim())) {
         return host.send({ kind: "refused", reason: "invalid" });
       }
       started = true;
       const name = "orbit.alphaino:" + JSON.stringify([message.vaultId, message.agentId]);
-      void open(name).catch(() => host.send({ kind: "refused", reason: "unavailable" }));
+      void open(name).catch(() => {
+        stopping = true;
+        host.send({ kind: "refused", reason: "unavailable" });
+      });
     } else if (message.kind === "close") {
       close();
-    } else if (session && !stopping) {
+    } else if (session) {
       const current = session;
       enqueue(() => current.handle(message));
     } else {

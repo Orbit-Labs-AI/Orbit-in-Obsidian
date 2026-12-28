@@ -2,7 +2,7 @@ import type { AssistantMessage, Model, Models, Usage } from "@earendil-works/pi-
 import { createAssistantMessageEventStream } from "@earendil-works/pi-ai/utils/event-stream";
 import { createRegistry, defineExtension, defineSignal, defineTool, hook, ToolTask, type ToolExecutionResult } from "@earendil-works/pi-durable";
 import { bool, map, obj, str, unknown } from "@earendil-works/pi-schema";
-import { operationOf, type Call, type Reply, type Send } from "./protocol.ts";
+import { operationOf, type Route, type Reply, type Send } from "./protocol.ts";
 
 const provider = "orbit";
 const modelId = "host";
@@ -34,8 +34,8 @@ type Pending = {
 
 export class Exchange {
   readonly send: Send;
-  call: Call | undefined;
-  pending: Pending | undefined;
+  call: Route | undefined;
+  pending: (Pending & { detach(): void }) | undefined;
 
   constructor(send: Send) {
     this.send = send;
@@ -98,12 +98,12 @@ export class Exchange {
 
   private start(pending: Pending, signal: AbortSignal | undefined, dispatch: () => void) {
     const abort = () => {
-      if (this.pending !== pending) return;
+      if (this.pending?.exchangeId !== pending.exchangeId) return;
       this.pending = undefined;
       pending.abort();
       this.send({ kind: "abort", exchangeId: pending.exchangeId });
     };
-    this.pending = pending;
+    this.pending = { ...pending, detach: () => signal?.removeEventListener("abort", abort) };
     if (signal?.aborted) return abort();
     signal?.addEventListener("abort", abort, { once: true });
     dispatch();
@@ -113,7 +113,10 @@ export class Exchange {
     const pending = this.pending;
     if (!pending || pending.exchangeId !== reply.exchangeId) return false;
     if ((pending.taskId !== undefined) !== (reply.kind === "result")) return false;
-    if (reply.kind !== "delta") this.pending = undefined;
+    if (reply.kind !== "delta") {
+      pending.detach();
+      this.pending = undefined;
+    }
     pending.receive(reply);
     return true;
   }

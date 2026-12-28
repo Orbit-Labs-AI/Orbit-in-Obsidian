@@ -1,13 +1,13 @@
 import { BACKGROUND_CONTEXT as ctx } from "@earendil-works/chord/context";
 import {
-  AssistantEntry, defineDocFamily, GenerationTask, Harness, ToolTask,
+  AssistantEntry, defineDocFamily, GenerationTask, Harness, ToolTask, UserEntry,
   type ConversationId, type Storage, type SubmissionId, type SubmissionRecord, type TaskId,
   type TaskInspection, type ToolTaskInput,
 } from "@earendil-works/pi-durable";
 import { agent, approval, Exchange } from "./exchange.ts";
-import { operationOf, type Call, type Command, type Decision, type Send, type Uncertain } from "./protocol.ts";
+import { operationOf, validReply, type Call, type Command, type Decision, type Route, type Send, type Uncertain } from "./protocol.ts";
 
-type Saved = { conversationId?: ConversationId; call?: Call; submissionId?: SubmissionId; uncertain?: Uncertain };
+type Saved = { conversationId?: ConversationId; call?: Route; submissionId?: SubmissionId; uncertain?: Uncertain };
 const calls = defineDocFamily<Saved, null>({
   kind: "orbit.call", scope: "session", family: true, version: 1,
   initial: () => ({}), checkpointWhen: () => true,
@@ -76,7 +76,9 @@ export class Session {
     if (!current) return;
     if (!current.requestId) throw new Error("Missing call ID");
     const saved = await this.harness.snapshot(calls, current.requestId, ctx);
-    if (!saved?.call || saved.submissionId !== current.id) throw new Error("Missing call record");
+    if (saved?.call?.callId !== current.requestId || saved.submissionId !== current.id || saved.conversationId !== current.conversationId) {
+      throw new Error("Inconsistent call record");
+    }
     this.send({ kind: "accepted", callId: current.requestId, submissionId: current.id });
     const uncertain = saved.uncertain ?? interrupted(tasks);
     if (uncertain) return this.cancel(current.requestId, uncertain);
@@ -110,6 +112,7 @@ export class Session {
         return;
       }
       default: {
+        if (!validReply(message)) return this.send({ kind: "refused", reason: "invalid" });
         const { pending, call } = this.exchange;
         if (message.kind === "failed" && call && pending?.taskId !== undefined && pending.exchangeId === message.exchangeId) {
           return this.cancel(call.callId, { effect: "operation", taskId: pending.taskId });
@@ -128,19 +131,24 @@ export class Session {
     if (![callId, revision, text, model].every(value => typeof value === "string" && value.trim() && !/[\0\uD800-\uDFFF]/u.test(value))) {
       return this.send({ kind: "refused", reason: "invalid" });
     }
-    if (this.cancelling || this.exchange.call && this.exchange.call.callId !== callId) {
+    if (this.cancelling || (this.exchange.call && this.exchange.call.callId !== callId)) {
       return this.send({ kind: "refused", reason: "busy", callId });
     }
     const saved = await this.harness.snapshot(calls, callId, ctx);
-    if (saved?.call && (saved.call.text !== text || saved.call.revision !== revision || saved.call.model !== model)) {
-      return this.send({ kind: "refused", reason: "conflict", callId });
-    }
     if (saved?.submissionId !== undefined) {
-      this.send({ kind: "accepted", callId, submissionId: saved.submissionId });
+      const { submissionId } = saved;
+      const original = await this.harness.commit(async tx => {
+        const submission = await tx.submission(submissionId);
+        if (submission?.entry === undefined) throw new Error("Missing input");
+        const entry = await tx.entry(UserEntry, submission.entry);
+        return entry?.model?.[0]?.content === text ? submission : undefined;
+      }, ctx);
+      if (!original || saved.call?.revision !== revision || saved.call.model !== model) {
+        return this.send({ kind: "refused", reason: "conflict", callId });
+      }
+      this.send({ kind: "accepted", callId, submissionId });
       if (this.exchange.call) return;
-      const submission = await this.harness.submission(saved.submissionId, ctx);
-      if (!submission) throw new Error("Missing submission");
-      return this.settled(await submission.status(ctx));
+      return this.settled(original);
     }
     const conversation = saved?.conversationId !== undefined
       ? await this.harness.conversation(saved.conversationId, ctx)
@@ -149,11 +157,12 @@ export class Session {
         init: async (tx, id) => { (await tx.doc(calls, callId, null)).conversationId = id; },
       }, ctx);
     if (!conversation) throw new Error("Missing conversation");
-    this.exchange.call = call;
+    const route = { callId, revision, model };
+    this.exchange.call = route;
     const submissionId = await conversation.commit(async tx => {
       const id = await conversation.admit(tx, { type: "input", content: text, requestId: callId, whenBusy: "reject" });
       const record = await tx.doc(calls, callId, null);
-      record.call = call;
+      record.call = route;
       record.submissionId = id;
       return id;
     }, ctx);

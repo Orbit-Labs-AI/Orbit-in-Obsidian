@@ -330,3 +330,64 @@ test("invalid IDs cannot resolve to another stored call after Unicode repair", a
   await peer.next("settled");
   await peer.close();
 });
+
+test("failed durable admission releases ownership and never acknowledges or dispatches the failed input", async () => {
+  const { worker, locks, disks } = lab();
+  const peer = worker();
+  await peer.open();
+  const disk = [...disks.values()][0]!;
+  const commit = disk.commit.bind(disk);
+  disk.commit = (batches, receive, context) => {
+    if (batches.some(batch => batch.some(write => write.type === "submission"))) {
+      throw new Error("Private storage fault");
+    }
+    return commit(batches, receive, context);
+  };
+  peer.send({ kind: "submit", ...call });
+  assert.deepEqual(await peer.next("refused"), { kind: "refused", reason: "unavailable" });
+  assert.equal(locks.size, 0);
+  assert.equal(disk.closedCount, 1);
+  const next = worker();
+  await next.open();
+  await next.submit();
+  await next.next("model");
+  next.send({ kind: "close" });
+  await next.next("abort");
+  await next.next("closed");
+  next.send({ kind: "cancel", callId: call.callId });
+  assert.equal(next.events.length, 0);
+});
+
+test("two scopes may reuse a call ID without sharing a receipt or copying prompts into routing documents", async () => {
+  const { worker, disks } = lab();
+  const a = worker();
+  const b = worker();
+  await a.open({ vaultId: "one:two", agentId: "three" });
+  await b.open({ vaultId: "one", agentId: "two:three" });
+  for (const [peer, text] of [[a, "first private text"], [b, "second private text"]] as const) {
+    await peer.submit({ ...call, text });
+    const request = await peer.next("model");
+    assert.equal(request.messages.find(m => m.role === "user")?.content, text);
+    peer.send({ kind: "failed", exchangeId: request.exchangeId });
+    await peer.next("settled");
+    for (const disk of disks.values()) {
+      const documents = disk.writes.flat().filter(write => write.type.startsWith("document."));
+      assert.equal(JSON.stringify(documents).includes(text), false);
+    }
+    await peer.close();
+  }
+});
+
+test("invalid usage and non-JSON proposals cannot finish a provider exchange", async () => {
+  const peer = lab().worker();
+  await peer.open();
+  await peer.submit();
+  const { exchangeId } = await peer.next("model");
+  for (const fields of [{ inputTokens: -1 }, { outputTokens: Infinity }, { tool: { operation: "sample.mark", input: { value: NaN } } }]) {
+    peer.send({ kind: "finish", exchangeId, ...usage, ...fields });
+    assert.equal((await peer.next("refused")).reason, "invalid");
+  }
+  peer.send({ kind: "failed", exchangeId });
+  assert.equal((await peer.next("settled")).status, "failed");
+  await peer.close();
+});
