@@ -33,6 +33,118 @@ export const layers: readonly Proof[] = [
     await screen.rest(50);
     assert.equal(await screen.run(open, ".orbit-layer"), false);
   } },
+  { name: "an anchored layer follows an anchor that moves without resizing or scrolling, and stays within horizontal room", async run({ screen }) {
+    await screen.run(() => {
+      orbit.stand("shift", (ground, life) => orbit.createElement("button", {
+        id: "mover", style: { position: "relative", left: "0px" },
+        onClick: (event: Event) => {
+          orbit.openLayer(ground, life, {
+            kind: "popover", anchor: event.currentTarget as Element,
+            draw: () => orbit.createElement("div", { class: "shifted", style: { width: "220px", height: "40px" } }, "x"),
+          });
+        },
+      }, "mover"), "padding:20px");
+    });
+    const gap = () => {
+      const layer = document.querySelector(".orbit-layer")!.getBoundingClientRect();
+      const anchor = document.querySelector("#mover")!.getBoundingClientRect();
+      return { dx: Math.round(layer.left - anchor.left), right: Math.round(layer.right), width: window.innerWidth };
+    };
+    await screen.click(await screen.at("#mover"));
+    await screen.rest(60);
+    assert.equal((await screen.run(gap)).dx, 0);
+    await screen.run(() => { document.querySelector<HTMLElement>("#mover")!.style.transform = "translateX(170px)"; });
+    await screen.rest(120);
+    assert.equal((await screen.run(gap)).dx, 0, "follows horizontal transform");
+    await screen.run(() => { document.querySelector<HTMLElement>("#mover")!.style.transform = "translateX(980px)"; });
+    await screen.rest(120);
+    const edge = await screen.run(gap);
+    assert.ok(edge.right <= edge.width - 8, `stays inside right edge: ${JSON.stringify(edge)}`);
+  } },
+  { name: "a fading layer and its timer end immediately when its owner ends", async run({ screen }) {
+    await screen.run(() => {
+      const style = document.createElement("style");
+      style.id = "fade-user-style";
+      style.textContent = "@keyframes orbit-test-fade { from { opacity: 1 } to { opacity: 0 } } @layer orbit.user { .orbit-layer[data-leaving] { animation: orbit-test-fade 220ms linear forwards; } }";
+      document.head.append(style);
+      orbit.stand("fader", (ground, life) => orbit.createElement("button", {
+        id: "open-fade",
+        onClick: () => { orbit.openLayer(ground, life, { kind: "popover", anchor: document.querySelector("#open-fade")!, draw: () => orbit.createElement("div", { class: "fading" }, "fade") }); },
+      }, "open"), "padding:20px");
+    });
+    await screen.click(await screen.at("#open-fade"));
+    await screen.rest(40);
+    const immediate = await screen.run(() => {
+      document.querySelector<HTMLElement>("#open-fade")!.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true }));
+      // Trigger escape via clicking outside so layer starts fading, then end owner immediately.
+      const layer = document.querySelector(".orbit-layer")!;
+      if (!layer.hasAttribute("data-leaving")) document.body.dispatchEvent(new PointerEvent("pointerdown", { bubbles: true, clientX: 500, clientY: 500 }));
+      const whileFading = [document.querySelectorAll(".orbit-layer").length, orbit.waiting.size];
+      orbit.lives.get("fader")!.end();
+      const afterEnd = [document.querySelectorAll(".orbit-layer").length, orbit.waiting.size];
+      document.querySelector("#fade-user-style")?.remove();
+      return { whileFading, afterEnd };
+    });
+    assert.deepEqual(immediate.whileFading, [1, 1], "layer was actually fading with a fallback timer");
+    assert.deepEqual(immediate.afterEnd, [0, 0], "ending owner clears fading layer and timer synchronously");
+  } },
+  { name: "a layer that moved to a second popout closes with its new window, not the old one", async run({ screen, popout }) {
+    const first = await popout();
+    await screen.run(() => { Object.assign(window, { winA: (window as unknown as { other: Window }).other, closedReasons: [] as string[] }); });
+    const second = await popout();
+    try {
+      await screen.run(() => {
+        const { winA, other: winB, closedReasons } = window as unknown as { winA: Window; other: Window; closedReasons: string[] };
+        orbit.stand("travel", (ground, life) => orbit.createElement("button", {
+          id: "travel-btn",
+          onClick: () => {
+            orbit.openLayer(ground, life, {
+              kind: "popover", anchor: winA.document.querySelector("#travel-btn") ?? winB.document.querySelector("#travel-btn")!,
+              onClose: reason => { closedReasons.push(reason); },
+              draw: () => orbit.createElement("div", { class: "traveling" }, "hi"),
+            });
+          },
+        }, "open"), "padding:20px", winA.document);
+        winA.document.querySelector<HTMLElement>("#travel-btn")!.click();
+        orbit.stage(winB.document).append(winA.document.querySelector("#travel")!);
+      });
+      await second.rest(80);
+      assert.deepEqual([await first.run(open, ".traveling"), await second.run(open, ".traveling")], [false, true], "layer moved from first to second popout");
+      await screen.run(() => { (window as unknown as { winA: Window }).winA.close(); });
+      await second.rest(120);
+      assert.deepEqual([await second.run(open, ".traveling"), await screen.run(() => (window as unknown as { closedReasons: string[] }).closedReasons)], [true, []], "closing origin popout keeps layer alive in target");
+      await screen.run(() => { (window as unknown as { other: Window }).other.close(); });
+      await screen.rest(120);
+      assert.deepEqual([await screen.run(() => document.querySelectorAll(".orbit-layer").length), await screen.run(() => (window as unknown as { closedReasons: string[] }).closedReasons)], [0, ["window"]]);
+    } finally {
+      await screen.run(() => { const w = window as unknown as { winA?: Window; closedReasons?: string[] }; w.winA?.close(); delete w.winA; delete w.closedReasons; });
+    }
+  } },
+  { name: "replacing the sole popover keeps working for nested layers and window close", async run({ screen, popout }) {
+    const other = await popout();
+    await screen.run(() => {
+      const target = (window as unknown as { other: Window }).other.document;
+      const closed: string[] = [];
+      Object.assign(window, { replaceClosed: closed });
+      orbit.stand("rep", (ground, life) => orbit.createElement("div", null,
+        orbit.createElement("button", { id: "r1", onClick: (event: Event) => { orbit.openLayer(ground, life, { kind: "popover", anchor: event.currentTarget as Element, onClose: r => { closed.push("first:" + r); }, draw: () => orbit.createElement("div", { class: "rep-1" }, "one") }); } }, "one"),
+        orbit.createElement("button", { id: "r2", onClick: (event: Event) => {
+          orbit.openLayer(ground, life, {
+            kind: "popover", anchor: event.currentTarget as Element, onClose: r => { closed.push("second:" + r); },
+            draw: () => orbit.createElement("button", { id: "r3", onClick: (inner: Event) => { orbit.openLayer(ground, life, { kind: "popover", anchor: inner.currentTarget as Element, onClose: r => { closed.push("third:" + r); }, draw: () => orbit.createElement("div", { class: "rep-3" }, "three") }); } }, "two"),
+          });
+        } }, "two"),
+      ), "padding:20px", target);
+    });
+    await other.click(await other.at("#r1"));
+    await other.run(() => { document.querySelector<HTMLElement>("#r2")!.click(); });
+    await other.click(await other.at("#r3"));
+    assert.equal(await other.run(open, ".rep-3"), true);
+    await screen.run(() => { (window as unknown as { other: Window }).other.close(); });
+    await screen.rest(120);
+    const closed = await screen.run(() => { const w = window as unknown as { replaceClosed?: string[] }; const out = w.replaceClosed ?? []; delete w.replaceClosed; return out; });
+    assert.deepEqual(closed, ["first:replaced", "third:window", "second:window"]);
+  } },
   { name: "an open menu moves with its anchor instead of staying in the original window", async run({ screen, popout }) {
     await screen.run(nest);
     const other = await popout();

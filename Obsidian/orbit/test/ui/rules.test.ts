@@ -19,7 +19,6 @@ const STARTS = new Set(["addEventListener", "setInterval", "setTimeout", "reques
 const allowed: Record<string, readonly string[]> = {
   "src/ui/life.ts": ["addEventListener", "requestAnimationFrame", "ResizeObserver", "IntersectionObserver"],
   "src/ui/obsidian.ts": ["activeWindow", "addEventListener"],
-  "src/ui/mount.ts": ["window", "document", "customElements", "HTMLElement", "Event"],
 };
 
 /** What a source takes from the wrong window, starts beside its life, or tells Obsidian to show as a hint. */

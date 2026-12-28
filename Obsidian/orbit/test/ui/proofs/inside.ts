@@ -147,6 +147,37 @@ export const inside: readonly Proof[] = [
     assert.ok(after.rows > before.rows + 5 && after.bottom <= 0, JSON.stringify([before, after]));
     await screen.run(() => { orbit.clear(); (window as unknown as { leaf: { detach(): void } }).leaf.detach(); });
   } },
+  { name: "moving a real leaf to a popout carries its open menu along and cancels an active row drag without stranding anything", async run({ screen, popout }) {
+    await screen.run(async () => {
+      const leaf = window.orbitProof.app.workspace.getLeaf("tab");
+      await leaf.setViewState({ type: "orbit-ui-proof", active: true });
+      Object.assign(window, { leaf });
+      orbit.table("real-drag", 24, "height:300px;width:600px");
+      orbit.stand("real-menu", (ground, life) => orbit.createElement("button", {
+        id: "leaf-menu-btn",
+        onClick: (event: Event) => { orbit.openLayer(ground, life, { kind: "menu", anchor: event.currentTarget as Element, draw: () => "choices", beside: true }); },
+      }, "menu"));
+      leaf.view.containerEl.querySelector(".view-content")!.append(document.querySelector("#real-menu")!, document.querySelector("#real-drag")!);
+      document.querySelector(".orbit-proof-stage")!.remove();
+    });
+    await screen.rest(80);
+    const rowAt = await screen.at('#real-drag [data-id="t2"] .orbit-tree-table-words');
+    await screen.drag(rowAt, { x: rowAt.x, y: rowAt.y - 20 }, { drop: false });
+    await screen.run(() => { document.querySelector<HTMLElement>("#leaf-menu-btn")!.click(); });
+    await screen.rest(40);
+    assert.deepEqual(await screen.run(() => [document.querySelectorAll(".orbit-layer[data-kind=menu]").length, document.querySelectorAll("[data-moving]").length]), [1, 1]);
+    const other = await popout(() => { window.orbitProof.app.workspace.moveLeafToPopout((window as unknown as { leaf: import("obsidian").WorkspaceLeaf }).leaf, { size: { width: 760, height: 800 } }); });
+    await other.rest(200);
+    assert.deepEqual([
+      await screen.run(() => [document.querySelectorAll(".orbit-layer[data-kind=menu]").length, document.querySelectorAll("[data-moving], .orbit-tree-table-line").length]),
+      await other.run(() => [document.querySelectorAll(".orbit-layer[data-kind=menu]").length, document.querySelectorAll("[data-moving], .orbit-tree-table-line").length]),
+    ], [[0, 0], [1, 0]]);
+    await screen.mouse("mouseReleased", { x: rowAt.x, y: rowAt.y - 20 });
+    await other.key("Escape");
+    await other.rest(60);
+    assert.equal(await other.run(() => document.querySelectorAll(".orbit-layer[data-kind=menu]").length), 0);
+    await screen.run(() => { orbit.clear(); (window as unknown as { leaf: { detach(): void } }).leaf.detach(); });
+  } },
   { name: "a layer for a window that is not in front gets its keys when that window comes forward", async run({ screen, popout }) {
     const other = await popout();
     await screen.send("Page.bringToFront");
