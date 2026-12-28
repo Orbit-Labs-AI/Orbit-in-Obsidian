@@ -8,14 +8,14 @@ import type { OrbitAppSession } from "./app.ts";
 const dir = resolve(import.meta.dirname, "../..");
 
 /** Orbit as it is built, with the modules of a test in place of its own. */
-export async function installWith(folder: string, modules: string) {
+export async function installWith(folder: string, modules: string, name = "modules") {
   const registry = join(dir, "src/modules/index.ts");
   const { outputFiles } = await build({
     absWorkingDir: dir, entryPoints: ["src/main.ts"], bundle: true, platform: "browser", format: "cjs", target: "es2022", write: false, outdir: "x",
     supported: { "dynamic-import": false }, external: [...hostPackages, "electron", "node:*"], define: { ORBIT_WORKERS: "{}" },
     plugins: [{ name: "sample", setup: it => {
       it.onLoad({ filter: /\.jsonl$/ }, async ({ path }) => ({ contents: `export default [${(await readFile(path, "utf8")).trim().split("\n").join(",")}]`, loader: "js" }));
-      it.onLoad({ filter: /modules\/index\.ts$/ }, ({ path }) => path === registry ? { contents: `export { modules } from ${JSON.stringify(modules)}`, resolveDir: join(dir, "src/modules"), loader: "ts" } : undefined);
+      it.onLoad({ filter: /modules\/index\.ts$/ }, ({ path }) => path === registry ? { contents: `export { ${name} as modules } from ${JSON.stringify(modules)}`, resolveDir: join(dir, "src/modules"), loader: "ts" } : undefined);
     } }],
   });
   await writeFile(join(folder, "main.js"), outputFiles[0]!.contents);
@@ -61,7 +61,8 @@ export class Hand {
     for (const type of ["mousePressed", "mouseReleased"]) await this.#send("Input.dispatchMouseEvent", { type, x: left + 12, y: top + height / 2, button: "left", clickCount: 1 });
   }
   async key(key: string, code = key, windowsVirtualKeyCode = 0, modifiers = 0) {
-    for (const type of ["keyDown", "keyUp"]) await this.#send("Input.dispatchKeyEvent", { type, key, code, windowsVirtualKeyCode, modifiers });
+    const text = key === "Enter" ? { text: "\r" } : {};
+    for (const type of ["keyDown", "keyUp"]) await this.#send("Input.dispatchKeyEvent", { type, key, code, windowsVirtualKeyCode, modifiers, ...type === "keyDown" ? text : {} });
   }
   async type(text: string) { await this.#send("Input.insertText", { text }); }
   async picture(name: string) {

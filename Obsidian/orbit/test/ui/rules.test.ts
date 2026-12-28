@@ -92,7 +92,8 @@ const STRIP_SIZE = /(?:^|;)\s*(?:inline-size|block-size|width|height)\s*:\s*([0-
 function hasEdgeBar(part: string | undefined, selector: string, body: string): boolean {
   const tabLine = part === "segmented" && /\.orbit-segmented-option(?:\[[^\]]+\])?::after\b/.test(selector);
   const wordLine = part === "editable-word";
-  if (tabLine || wordLine) return false;
+  const cueLine = part === "date-field" && /\.orbit-date-field-slip-day\[data-cued\]::after\b/.test(selector);
+  if (tabLine || wordLine || cueLine) return false;
   for (const match of body.matchAll(ONE_SIDE_BORDER)) if (Number(match[1]) >= 2) return true;
   for (const match of body.matchAll(INSET_SIDE_BAR)) {
     const x = Math.abs(Number(match[1])), y = Math.abs(Number(match[2]));

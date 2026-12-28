@@ -1,10 +1,5 @@
 import { command, contract, dialog, fence, implement, json, maybe, operation, Refusal, shape, text, view, way, type Module } from "../../../src/kernel/index.ts";
-import { screens } from "../../../src/ui/host.ts";
-import { Button, component, h, menu, mount, openDialog, s, state, TextField } from "../../../src/ui/index.ts";
-import { createElement } from "preact";
-
-const Words = component({ id: "sample-words", name: ["样例", "Sample"], purpose: ["样例", "Sample"], props: { text: s.words() }, words: {}, role: "note", keys: [], states: { rest: ["平时", "At rest"] } },
-  ui => ({ text }) => createElement("p", ui.at(), ui.say(text)));
+import { Button, h, menu, mount, openDialog, screens, sentence, state, TextField } from "../../../src/ui/index.ts";
 
 const what = { zh: "测试用的样例。", en: "A sample for the tests." };
 const filter = shape({ filter: maybe(text(40)) });
@@ -57,14 +52,14 @@ export const sampleModule: Module = { of: sample, load: async () => ({ default: 
         stay.leaving(() => { seen().ended.push("list:" + (filter ?? "")); });
         if (filter) screen.title("List " + filter);
         mount(screen, stay, () => [
-          h(Words, { text: ["清单 " + (filter ?? "全部"), "List " + (filter ?? "all")] }),
+          sentence(["清单 {filter}", "List {filter}"], { filter: filter ? [filter, filter] : ["全部", "all"] }),
           h(Button, { label: ["不等结果", "Unheard"], onPress: () => { void stay.call(refuse, {}); } }),
           h(Button, { label: ["等结果", "Heard"], onPress: async () => { await stay.call(refuse, {}); } }),
           h(Button, { label: ["更多", "More"], onPress: menu(() => ui().lines("sample")) }),
-          h(Button, { label: ["自己开窗", "Own dialog"], onPress: () => { openDialog(ui().here, ui().host.life, { key: "own", title: ["自己的窗口", "Own"], start: {}, draw: () => h(Words, { text: ["在这里", "Here"] }) }); } }),
+          h(Button, { label: ["自己开窗", "Own dialog"], onPress: () => { openDialog(ui().here, ui().host.life, { key: "own", title: ["自己的窗口", "Own"], start: {}, draw: () => sentence(["在这里", "Here"], {}) }); } }),
         ]);
       },
-      "sample.side": (screen, stay) => { seen().drawn.push("side"); mount(screen, stay, () => h(Words, { text: ["侧栏", "Side"] })); },
+      "sample.side": (screen, stay) => { seen().drawn.push("side"); mount(screen, stay, () => sentence(["侧栏", "Side"], {})); },
       "sample.new": (screen, stay) => {
         const title = state((screen.input as { title?: string }).title ?? "");
         seen().drawn.push("new");
@@ -74,7 +69,7 @@ export const sampleModule: Module = { of: sample, load: async () => ({ default: 
           h(Button, { label: ["创建", "Create"], tone: "main", onPress: async from => { await stay.call(create, { title: title.value }, { press: screen.pressed(from.event) }); screen.close(); } }),
         ]);
       },
-      "sample.fence": (source, screen, stay) => { mount(screen, stay, () => h(Words, { text: ["块 " + source, "Block " + source] })); },
+      "sample.fence": (source, screen, stay) => { mount(screen, stay, () => sentence(["块 {source}", "Block {source}"], { source: [source, source] })); },
     },
   };
 }) }) };

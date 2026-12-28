@@ -95,7 +95,7 @@ if (scenario === "first") {
     await hand.until("the search has the focus", () => document.activeElement?.matches(".orbit-setting-find input"));
     await hand.type("网页卡片不出来");
     await hand.until("the cause is said", shows, names.cause);
-    await everywhere("find", ".orbit-setting-find", 340);
+    await everywhere("find", ".setting-item:has(.orbit-setting-find)", 340);
   });
 } else if (scenario === "find") {
   const type = async (words: string) => {
@@ -238,7 +238,7 @@ try {
   for (const [name, work] of steps) {
     const began = Date.now();
     try { await work(); console.log(`✔ ${name} (${Date.now() - began} ms)`); }
-    catch (error) { failed += 1; console.log(`✖ ${name}\n    ${String(error instanceof Error ? error.message : error).slice(0, 1500)}`); await hand.picture("wrong-" + failed).catch(() => {}); break; }
+    catch (error) { failed += 1; console.log(`✖ ${name}\n    ${String(error instanceof Error ? error.message : error).slice(0, 1500)}`); await pane.picture("wrong-" + failed).catch(() => {}); break; }
   }
   const errors = session.host.consoleErrors;
   if (errors.length) { failed += 1; console.log("✖ the console holds errors\n    " + errors.slice(0, 5).join("\n    ").slice(0, 1500)); }
