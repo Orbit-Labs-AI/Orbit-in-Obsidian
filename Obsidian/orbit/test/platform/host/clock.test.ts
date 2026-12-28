@@ -21,6 +21,31 @@ test("a quiet hour schedules no wake-up; only a real wake or clock change calls 
   assert.equal(calls, 2);
 });
 
+test("only a phone checks the log on a routine return to a visible window", t => {
+  t.mock.timers.enable({ apis: ["Date"] });
+  for (const mobile of [false, true]) {
+    const page = new EventTarget(), win = new EventTarget(), life = new AbortController();
+    const time = clock(win, page, life.signal, mobile);
+    let calls = 0;
+    time.woke(() => calls++, life.signal);
+    page.dispatchEvent(new Event("visibilitychange"));
+    assert.equal(calls, Number(mobile));
+    t.mock.timers.tick(5_000);
+    win.dispatchEvent(new Event("focus"));
+    assert.equal(calls, Number(mobile) + 1);
+    life.abort();
+  }
+});
+
+test("a wait longer than the platform timer limit does not fire early", async t => {
+  const delays: number[] = [], life = new AbortController();
+  t.mock.method(globalThis, "setTimeout", (done: () => void, ms: number) => { delays.push(ms); queueMicrotask(done); });
+  const time = clock(new EventTarget(), new EventTarget(), life.signal);
+  await time.wait(2_147_483_650, life.signal);
+  assert.deepEqual(delays, [2_147_483_647, 3]);
+  life.abort();
+});
+
 test("on an old engine the missing feature check itself works in both languages", t => {
   t.mock.method(Promise, "withResolvers", () => { throw new Error("cannot call"); });
   const descriptor = Object.getOwnPropertyDescriptor(Map, "groupBy")!;

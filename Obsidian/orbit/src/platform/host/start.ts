@@ -26,17 +26,18 @@ function watch(app: App, time: Clock): Disk["watch"] {
   };
 }
 
-async function location(app: App) {
+async function location(app: App, tell: Tell) {
+  const skip = (path: string) => tell({ en: "Orbit skipped an unreadable entry: Orbit/" + path, zh: "Orbit 已跳过无法读取的条目：Orbit/" + path });
   const { adapter } = app.vault;
   const here = async () => Boolean(await adapter.stat("Orbit/" + marker));
   const info = app as App & { appId?: string; isMobile?: boolean };
   if (Platform.isMobile || info.isMobile) {
     if (!info.appId) throw new Error("No vault identifier");
-    return { folder: info.appId, files: phone(adapter), here };
+    return { folder: info.appId, files: phone(adapter, skip), here };
   }
   const { computer, exists } = await import("../desktop/disk.ts");
   const folder = (adapter as FileSystemAdapter).getBasePath();
-  return { folder, files: computer(folder), exists, here: () => exists(folder + "/Orbit/" + marker) };
+  return { folder, files: computer(folder, skip), exists, here: () => exists(folder + "/Orbit/" + marker) };
 }
 
 export interface Running {
@@ -46,7 +47,7 @@ export interface Running {
 }
 
 async function run(app: App, modules: readonly Module[], setup: Setup, tell: Tell, language: "en" | "zh", signal: AbortSignal): Promise<Running> {
-  const place = await location(app);
+  const place = await location(app, tell);
   const memory = await owner(place, signal, tell);
   const lifetime = new AbortController();
   let orbit: Orbit | undefined;
@@ -56,17 +57,17 @@ async function run(app: App, modules: readonly Module[], setup: Setup, tell: Tel
   }
   try {
     signal.throwIfAborted();
-    const time = clock(window, document, lifetime.signal);
+    const time = clock(window, document, lifetime.signal, !place.exists);
     const storage = guarded(place.files, memory.writable, tell);
     const files = await recover(storage, memory.local, () => tell(changed));
     const identity = await device(memory.local);
-    let cleanFor = memory.writable() ? identity.id : undefined;
+    let cleanBefore = memory.writable() ? time.now() - 86_400_000 : undefined;
     const disk: Disk = {
       ...files, watch: watch(app, time),
       async list(folder) {
-        const owner = cleanFor;
-        cleanFor = undefined;
-        return files.list(folder, owner);
+        const before = cleanBefore;
+        cleanBefore = undefined;
+        return files.list(folder, before);
       },
     };
     const vault = app.vault as { getConfig?(key: string): unknown };
