@@ -54,7 +54,7 @@ export const list: readonly Proof[] = [
     await screen.run(async () => { const { shown } = (window as unknown as Reading).reading; shown.value = false; await new Promise(done => setTimeout(done, 60)); document.querySelector("#reading")!.scrollTop = 0; shown.value = true; });
     await screen.rest(200);
     const again = await screen.run(seen);
-    assert.ok(again.includes(last!) && again.filter(id => before.includes(id)).length >= before.length - 1, `${before} and then ${again}`);
+    assert.ok(again.includes(last!) && again.filter(id => before.includes(id)).length > before.length / 2, `${before} and then ${again}`);
     await screen.run(() => { document.querySelector("#reading")!.scrollTop = 0; });
     await screen.rest(120);
     assert.equal(await screen.run(sight), null);

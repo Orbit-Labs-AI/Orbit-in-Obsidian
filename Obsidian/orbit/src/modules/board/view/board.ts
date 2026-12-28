@@ -60,7 +60,7 @@ export class Board {
   readonly counts: Live<Tally>
   readonly widths: State<Widths>
   readonly sight: { readonly today: State<string | null>; readonly list: State<string | null> }
-  readonly #projects = state<readonly Project[]>([])
+  readonly #projects = state<readonly Project[] | null>(null)
   readonly #rights = state(0)
   readonly #moving = new Map<string, Promise<unknown>>()
   #editable = new WeakMap<Item, boolean>()
@@ -107,7 +107,7 @@ export class Board {
     })
     this.projects = derived(() => {
       const used = new Set(this.tasks.value?.items.map(item => item.project))
-      return this.#projects.value.filter(one => !one.archived || used.has(one.key)).sort((a, b) => a.name.localeCompare(b.name, host.language.value))
+      return (this.#projects.value ?? []).filter(one => !one.archived || used.has(one.key)).sort((a, b) => a.name.localeCompare(b.name, host.language.value))
     })
     this.known = derived(() => knownIn(this.tasks.value?.items ?? [], stay.me, stay.workspace.kind))
     this.source = derived(() => {
@@ -117,7 +117,7 @@ export class Board {
     this.layout = derived(() => layoutOf(this.view.value))
     this.asked = derived(() => askedOf(this.view.value))
     let drawn: BoardRows<Item> | undefined
-    this.shown = derived(() => this.tasks.value && (drawn = boardRows(this.tasks.value.items, this.source.value, this.asked.value, drawn)))
+    this.shown = derived(() => this.#projects.value && this.tasks.value && (drawn = boardRows(this.tasks.value.items, this.source.value, this.asked.value, drawn)))
     this.counts = derived(() => tally(this.tasks.value?.items ?? [], this.source.value, countedIn(this.view.value), { chips: Object.fromEntries(this.chips().map(([id, chip]) => [id, chip.filters])), fields: ["status", "project", "priority", "assignees"] }))
 
     stay.on(showing, ({ item, open }) => {
