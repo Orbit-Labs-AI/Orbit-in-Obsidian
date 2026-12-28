@@ -130,6 +130,16 @@
     margin-inline: -11px;
   }
 
+  /* In a title that is being written the cursor is enough. */
+  .orbit-dialog-title .orbit-field {
+    border-color: transparent !important;
+    background: none !important;
+  }
+
+  .orbit-dialog-title .orbit-field:not(.orbit-text *) {
+    margin-inline: -11px;
+  }
+
   .orbit-dialog-text,
   .orbit-dialog-aside {
     display: grid;

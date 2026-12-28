@@ -75,12 +75,12 @@ describe("the page in a real window", { concurrency: 3 }, () => {
     const [book, one, two] = await make({ title: "Book", status: "in-progress", subtasks: [{ title: "One" }, { title: "Two" }] });
     await open(book!);
     await press("Done", 0);
-    await until(() => document.querySelector(".orbit-dialog")!.textContent!.includes("Done (3 in all)"));
+    await until(() => document.querySelector(".orbit-dialog")!.textContent!.includes("Done, with these 2"));
     await screen.run((one: TaskKey) => detail.change(one, { title: "One, longer" }), one!);
     await until(() => document.querySelector(".orbit-dialog")!.textContent!.includes("Something changed after the question was asked: One, longer changed."));
-    strictEqual(await screen.run(() => document.querySelector(".orbit-dialog")!.textContent!.includes("Done (3 in all)")), false);
+    strictEqual(await screen.run(() => document.querySelector(".orbit-dialog")!.textContent!.includes("Done, with these 2")), false);
     await press("I have seen it");
-    await press("Done (3 in all)");
+    await press("Done, with these 2");
     await until((all: TaskKey[]) => all.every(key => detail.get(key)?.status === "done"), [book!, one!, two!]);
   }));
 
@@ -104,6 +104,25 @@ describe("the page in a real window", { concurrency: 3 }, () => {
     await screen.type("Ask the printer");
     await screen.key("Enter");
     await until(() => [...document.querySelectorAll('.orbit-dialog [role="row"]')].some(row => row.textContent!.includes("Ask the printer")));
+  }));
+
+  test("with the keys alone: a row that has the focus is moved, all actions open, and the next task comes; opened at a part, that part is in sight", t => use(t, async ({ screen, make, open, until }) => {
+    const [book] = await make({ title: "Book", description: "A line.\n\n".repeat(120), subtasks: [{ title: "One" }, { title: "Two" }, { title: "Three" }] }), [other] = await make({ title: "Other" });
+    await screen.run(async (item: TaskKey, other: TaskKey) => { await detail.open(item, [item, other], "subtasks"); }, book!, other!);
+    const rows = () => [...document.querySelectorAll<HTMLElement>('.orbit-dialog [role="row"][data-id]')], order = (wanted: string) => [...document.querySelectorAll<HTMLElement>('.orbit-dialog [role="row"][data-id]')].map(row => /One|Two|Three/.exec(row.textContent!)![0]).join() === wanted;
+    await until(() => { const row = document.querySelector('.orbit-dialog [role="row"][data-id]')?.getBoundingClientRect(); return row !== undefined && row.top > 0 && row.bottom < innerHeight; });
+    await screen.run((rows: string) => { ((0, eval)(`(${rows})`)() as HTMLElement[])[0]!.focus(); }, String(rows));
+    await screen.key("Alt+ArrowDown");
+    await until(order, "Two,One,Three");
+    await until(() => document.activeElement?.textContent?.includes("One") === true);
+    await screen.key("Alt+ArrowDown");
+    await until(order, "Two,Three,One");
+    await screen.key("Control+k");
+    await until(() => [...document.querySelectorAll('[role="menuitem"]')].some(one => one.textContent!.includes("Cancel task")));
+    await screen.key("Escape");
+    await screen.run(() => { document.querySelector<HTMLElement>(".orbit-dialog-title")!.focus(); });
+    await screen.key("Alt+ArrowDown");
+    await until(() => document.querySelector(".orbit-dialog-title")!.textContent!.includes("Other"));
   }));
 
   test("on a phone nothing is cut off at the side, and what one can do is told in words", t => use(t, async ({ screen, make, open }) => {

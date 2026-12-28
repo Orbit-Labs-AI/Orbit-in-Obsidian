@@ -31,12 +31,12 @@ const inSight: Readonly<Record<Status, readonly Doing[]>> = {
   backlog: ["plan", "start"], todo: ["start", "finish"], "in-progress": ["finish", "submit"], "in-review": ["accept", "send-back"], done: ["accept-again", "reopen"], canceled: ["reopen"],
 };
 const says = {
-  along: { zh: "还没完成的子任务会一起完成", en: "The open subtasks are finished with it" },
+  alongOne: { zh: "这个还没完成的子任务会一起完成：", en: "This open subtask is finished with it:" }, along: { zh: "这 {n} 个还没完成的子任务会一起完成：", en: "These {n} open subtasks are finished with it:" },
   report: { zh: "做了什么，怎么核对", en: "What was done and how to check it" },
   missing: { zh: "还缺什么", en: "What is missing" },
   reason: { zh: "原因", en: "The reason" },
   archive: { zh: "归档", en: "Archive" }, unarchive: { zh: "取消归档", en: "Take out of the archive" },
-  below: { zh: "也归档这些子任务", en: "Archive these subtasks too" },
+  below: { zh: "要一起归档的子任务，请在这里选中：", en: "Choose the subtasks that go into the archive with it:" },
   out: { zh: "移出这个任务", en: "Take it out of this task" }, off: { zh: "移除", en: "Remove" },
   gone: { zh: "已删除的任务", en: "A deleted task" }, away: { zh: "还没到这台设备的内容", en: "Something that isn’t on this device yet" },
   due: { zh: "{day}截止", en: "due {day}" },
@@ -52,6 +52,8 @@ const says = {
   partial: { zh: "它的一部分改动还没到这台设备。", en: "Some of its changes aren’t on this device yet." },
   broken: { zh: "这台设备读不出它的{fields}，所以只能查看。更新 Orbit 后再打开。", en: "This device can’t read its {fields}, so it can only be looked at. Update Orbit and open it again." },
 } as const satisfies Record<string, Name>;
+
+const counted = (n: number): Name => n === 1 ? says.alongOne : { zh: says.along.zh.replace("{n}", String(n)), en: says.along.en.replace("{n}", String(n)) };
 
 function under(index: Index, key: TaskKey, wanted: (row: Task) => boolean): Task[] {
   const found: Task[] = [], met = new Set([key]), below = (at: TaskKey) => inOrder((index.children.get(at) ?? []).map(child => index.rows.get(child)!)).reverse(), next = below(key);
@@ -70,7 +72,7 @@ function stepOf(id: Doing, row: Task, index: Index): Step {
   const finishing = (): Partial<Step> & Pick<Step, "act"> => {
     const left = new Set(index.omitted([key])), open = under(index, key, one => left.has(one.key)).map(seen);
     return {
-      ...open.length && { along: { name: says.along, items: open, whole: true } },
+      ...open.length && { along: { name: counted(open.length), items: open, whole: true } },
       act: ({ along }) => act(finishTask, { tasks: [key, ...along.map(one => one.key as TaskKey)] }, [revision, ...along.map(one => one.revision)]),
     };
   };

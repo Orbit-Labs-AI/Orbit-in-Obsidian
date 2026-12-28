@@ -32,9 +32,9 @@ export class Screen implements Stage {
   back(): void { this.#form?.back(); }
   close(): void { this.#form?.layer.close("done"); }
 
-  tell({ key, title, says, tone, item, undo, blank }: Told): void {
+  tell({ key, title, says, tone, lasting, item, undo, blank }: Told): void {
     const action = undo ? { label: words.undo, onPress: undo } : item ? { label: words.open, onPress: () => this.desk.open({ item }) } : blank ? { label: words.goOn, onPress: () => this.desk.resume(blank) } : undefined;
-    toast(this.ui.here, { key, text: fill(words.said, { title: title ? asWritten(title) : words.untitled, says: pair(says) }), ...(tone && { tone }), ...(action && { action }) });
+    toast(this.ui.here, { key, text: fill(words.said, { title: title ? asWritten(title) : words.untitled, says: pair(says) }), ...(tone && { tone }), ...(lasting && { lasting }), ...(action && { action }) });
   }
 
   draw(draw: Draw, el: HTMLElement, life: Life, stay: Stay, input: unknown): void {

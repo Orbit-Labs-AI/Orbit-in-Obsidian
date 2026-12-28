@@ -85,3 +85,8 @@ test("undo can check who may judge a result independently of whether the task ca
   assert.ok(!allows("accept", { person: "gh-alice" }, done));
   assert.ok(!eligible("accept", { person: "gh-alice", agent: "alpha" }, done));
 });
+
+test("team maintenance by itself gives no right to return work", () => {
+  const review = held({ status: "in-review", submitted: { person: "gh-chen" } });
+  assert.equal(allows("send-back", { person: "gh-bob", maintains: true }, review), false);
+});

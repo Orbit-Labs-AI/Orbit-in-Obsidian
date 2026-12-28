@@ -25,6 +25,7 @@ export class Blank {
   #timer: (() => void) | null = null;
   #saving: Promise<unknown> = Promise.resolve();
   #kept: boolean;
+  #full = false;
 
   constructor(ports: Ports, data: ItemData, code: ItemCode, key: BlankKey, values: Values, wait: Wait, kept = false) {
     this.#ports = ports;
@@ -92,19 +93,19 @@ export class Blank {
     if (row) await this.#ports.stay.call(dropBlank, { blank: this.key }, { expect: row.$.revision });
   }
 
-  async leave(): Promise<"kept" | "empty"> {
+  async leave(): Promise<"kept" | "only here" | "empty"> {
     const waits = this.#timer !== null;
     this.#stop();
-    if (waits && this.touched) await this.#keep(false);
+    if ((waits || this.#full) && this.touched) await this.#keep(false);
     await this.#saving;
     this.#end.abort();
-    return this.#kept && this.touched ? "kept" : "empty";
+    return !this.touched ? "empty" : this.#full ? "only here" : this.#kept ? "kept" : "empty";
   }
 
   #stop(): void { this.#timer?.(); this.#timer = null; }
   #keep(sent: boolean): Promise<unknown> {
     this.#stop();
     const input = { blank: this.key, by: this.data.creates!.by.id, values: JSON.parse(JSON.stringify(this.values.peek())), sent };
-    return this.#saving = this.#saving.then(async () => { await this.#ports.stay.call(keepBlank, input); this.#kept = true; }).catch(error => { this.#ports.report(error); });
+    return this.#saving = this.#saving.then(async () => { await this.#ports.stay.call(keepBlank, input); this.#kept = true; this.#full = false; }).catch(error => { this.#full = true; this.#ports.report(error); });
   }
 }

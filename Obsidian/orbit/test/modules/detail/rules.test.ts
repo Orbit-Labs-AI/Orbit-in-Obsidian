@@ -2,7 +2,7 @@ import { deepStrictEqual, ok, strictEqual, throws } from "node:assert/strict";
 import { test } from "node:test";
 import { act, amongOf, detailModule, itemKind, openItem, openNew, placesOf, type FieldData, type ItemData, type PartData, type Seen } from "../../../src/contracts/detail.ts";
 import { day, each, flag, key, long, maybe, number, one, operation, shape, text, type Key, type Revision } from "../../../src/kernel/index.ts";
-import { along, arrange, changed, commandOf, controlOf, hasValue, nameOfField, sentenceOf } from "../../../src/modules/detail/rules.ts";
+import { along, arrange, changed, commandOf, controlOf, hasValue, nameOfField, sentenceOf, ticked } from "../../../src/modules/detail/rules.ts";
 import { seeded } from "../../kit/world/world.ts";
 
 const chance = seeded(7), pick = <T>(from: readonly T[]): T => from[Math.floor(chance() * from.length)]!;
@@ -113,4 +113,13 @@ test("the contract: its examples pass its own checks, and a change can't be made
   // @ts-expect-error a field of another kind of item
   itemKind("file").field(text(80), { name: name("x"), in: "facts", write: ({ key }) => act(set, { lamp: key }, []) });
   deepStrictEqual(act(set, { lamp: "lamp:a" }, ["r" as Revision]).expect, ["r"]);
+});
+
+test("a box in the text is ticked in the line that was shown, and in no other", () => {
+  const text = "# Why\r\n- [ ] draw it\r\n  - [x] again\n1. [ ] draw it\n> - [ ] quoted\nno box [ ] here";
+  strictEqual(ticked(text, { line: 1, words: "draw it", checked: true }), text.replace("- [ ] draw", "- [x] draw"));
+  strictEqual(ticked(text, { line: 2, words: "again", checked: false }), text.replace("[x]", "[ ]"));
+  strictEqual(ticked(text, { line: 3, words: "draw it", checked: true }), text.replace("1. [ ]", "1. [x]"));
+  strictEqual(ticked(text, { line: 4, words: "quoted", checked: true }), text.replace("> - [ ]", "> - [x]"));
+  deepStrictEqual([ticked(text, { line: 1, words: "other", checked: true }), ticked(text, { line: 5, words: "here", checked: true }), ticked(text, { line: 9, words: "", checked: true })], [null, null, null]);
 });

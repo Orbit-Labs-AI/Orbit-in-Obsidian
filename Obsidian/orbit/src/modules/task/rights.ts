@@ -26,7 +26,7 @@ export function assignments(current: readonly StoredAssignee[], who: Who, wrote:
     },
   };
 }
-export interface Actor { person: string; agent?: string; maintains?: boolean }
+export interface Actor { person: string; agent?: string; maintains?: boolean; solo?: boolean }
 export function allows(action: TaskAction, actor: Actor, task: Held, removed: readonly Assignee[] = []): boolean {
   const state = task.deleted ? "deleted" : task.archived ? "archived" : task.status;
   return taskRights[action].from.includes(state) && eligible(action, actor, task, removed);
@@ -36,10 +36,11 @@ export function eligible(action: TaskAction, actor: Actor, task: Held, removed: 
   const row = taskRights[action];
   if (actor.agent && row.agent === "never") return false;
   const { person, agent } = actor;
-  const self = removed.length > 0 && removed.every(one => one.person === person && (!agent || one.to === "agent" && one.agent === agent));
-  if (agent && removed.length && !self) return false;
+  const own = removed.length > 0 && removed.every(one => one.person === person && (!agent || one.to === "agent" && one.agent === agent));
+  if (agent && removed.length && !own) return false;
   const roles = new Set<TaskRole>(["member"]);
   if (actor.maintains) roles.add("maintains");
+  if (actor.solo && !agent) roles.add("solo");
   if ((task.askedBy ?? task.madeBy) === person) roles.add("asked");
   if (task.submitted?.person === person && (!agent || task.submitted.agent?.id === agent)) roles.add("submitted");
   const assigned = task.assignees.some(one => one.person === person && (!agent || one.to === "agent" && one.agent === agent));
@@ -48,7 +49,7 @@ export function eligible(action: TaskAction, actor: Actor, task: Held, removed: 
   if (!agent && acceptorOf(task) === person) roles.add("accepts");
   if (assigned) roles.add("has");
   if (task.editors.includes(person)) roles.add("editor");
-  if (self && roles.has("has")) roles.add("self");
+  if (own && roles.has("has")) roles.add("self");
   if (taskRights.policy[task.editing ?? "team"].some(role => roles.has(role))) roles.add("edits");
   return row.roles.some(role => roles.has(role));
 }
@@ -59,10 +60,13 @@ export const actorOf = (by: By): Actor => ({ person: by.person, ...(by.agent && 
 export function rights(context: Context, look: Look, by: By, row: Task, deleted = false) {
   const who = identities(context.workspace.kind, context.me, context.device);
   const wrote: WroteOf = (field, member) => look.wrote(tasks, row.key, field, member);
-  const submitted = row.status === "in-review" ? look.wrote(tasks, row.key, "status")?.by : undefined;
+  const stamp = row.status === "in-review" ? look.wrote(tasks, row.key, "status") : null;
+  const person = stamp && who(stamp.by.person, stamp);
+  const submitted = stamp && person ? { ...stamp.by, person } : undefined;
   const held = { ...heldOf(row, who, wrote, nameOfAssignee), deleted, submitted };
   const solo = context.workspace.kind === "solo";
-  const actor = { ...actorOf(by), maintains: solo && by.person === context.me };
+  const owner = solo && by.person === context.me;
+  const actor = { ...actorOf(by), maintains: owner, solo: owner };
   const may = (action: TaskAction, remove?: readonly Assignee[]) => allows(action, actor, held, remove);
   return { held, may, change: (add?: readonly Assignee[], remove?: readonly Assignee[]) =>
     assignments(row.assignees, who, wrote, solo).change(context.device, add, remove) };
