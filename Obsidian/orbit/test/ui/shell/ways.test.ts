@@ -6,7 +6,7 @@ import { arrange } from "../../../src/ui/parts/menu/lines.ts";
 import { presses } from "../../../src/ui/shell/press.ts";
 import { isUnsaid } from "../../../src/ui/shell/refusal.ts";
 import { taken } from "../../../src/ui/shell/stage.ts";
-import { ask, linesOf, oldCommand, Ways, type AnyWay, type Offers } from "../../../src/ui/shell/ways.ts";
+import { ask, frontOf, linesOf, oldCommand, Ways, type AnyWay, type Offers } from "../../../src/ui/shell/ways.ts";
 import { Device, World } from "../../kit/world/world.ts";
 
 const words = (en: string) => ({ en, zh: en }), read = { feature: "t.one", what: words("What"), does: "read", agent: "may" } as const;
@@ -86,6 +86,15 @@ test("ribbon and commands stand for what is offered now, and a press that comes 
   assert.deepEqual(stand(), [["t.needy", "t.plain"], ["Needy", "Plain"]]);
   ways.show([]);
   assert.deepEqual(stand(), [[], []]);
+});
+
+test("the way back is the one sign that only shows something, and none where several could be it or it is not offered", async () => {
+  const { offers, all, named } = await open(), sign = named("t.plain-sign");
+  assert.equal(frontOf(offers, all, "t"), undefined);
+  assert.equal(frontOf(offers, [sign, named("t.plain")], "t")?.id, "t.plain-sign");
+  assert.equal(frontOf(offers, [sign], "other"), undefined);
+  denied = ["t.plain"];
+  assert.equal(frontOf(offers, [sign], "t"), undefined);
 });
 
 test("lines of a menu keep their own names, stand in their order and know what the menu belongs to", async () => {
