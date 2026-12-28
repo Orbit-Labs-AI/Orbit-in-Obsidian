@@ -7,12 +7,27 @@ import { words } from "./align.ts"
 import { uncount } from "./rows.ts"
 export type { Kind, Versions, Result, Clash } from "./types.ts"
 
+function places(s: string, c: Clash) {
+  const hits = new Set<number>()
+  for (const q of [c.quote, c.ours, c.theirs, c.base]) {
+    const key = c.prefix + q + c.suffix
+    if (key) for (let i = s.indexOf(key); i >= 0; i = s.indexOf(key, i + 1)) hits.add(i)
+  }
+  return [...hits].sort((a, b) => a - b)
+}
+
 export function apply(text: string, clash: Clash, choice: "ours" | "theirs" | "base") {
   if (clash.reason === "managed") return null
   const { prefix, quote, suffix } = clash, value = clash[choice]
   if (clash.kind === "json" && clash.pointer) return jsonChoice(text, clash, value)
-  const needle = prefix + quote + suffix, at = text.indexOf(needle)
-  if (at < 0 || at !== text.lastIndexOf(needle)) return null
+  const needle = prefix + quote + suffix
+  let at = text.indexOf(needle)
+  if (clash.repeat) {
+    const hits = places(text, clash)
+    const [index, count] = clash.repeat
+    at = hits[index] ?? -1
+    if (at < 0 || hits.length !== count || !text.startsWith(needle, at)) return null
+  } else if (at < 0 || at !== text.lastIndexOf(needle)) return null
   const start = at + prefix.length
   return text.slice(0, start) + value + text.slice(start + quote.length)
 }
@@ -36,10 +51,10 @@ function body(v: Three<string>, kind: Kind, work: Work): Draft | null {
 const clean = (v: string) => v.replace(/^\uFEFF/, "").replace(/\r\n?/g, "\n")
 const covers = (a: string, b: string) => {
   if (a.startsWith(b.trimEnd()) || a.endsWith(b)) return true
-  const right = b.split("\n").map(uncount)
+  const rows = b.split("\n").map(uncount)
   let i = 0
-  for (const s of a.split("\n")) if (right[i] === uncount(s)) i++
-  return i === right.length
+  for (const s of a.split("\n")) if (rows[i] === uncount(s)) i++
+  return i === rows.length
 }
 
 export const merge = (kind: Kind, input: Versions) => run(kind, input, false)
@@ -55,7 +70,7 @@ function run(kind: Kind, { base, ours, theirs, unrelated, tasks }: Versions, loc
   const hold = (reason: Clash["reason"]) => done(first, [{ ...locate(first, 0, first.length), base: base ?? "",
     ours, theirs, kind: "text", reason }])
   const json = kind === "json" || kind === "canvas"
-  const v = each([base ?? "", first, second], clean)
+  const raw: Three<string> = [base ?? "", first, second], v = each(raw, clean)
   if (!json && !local && origin === "given" && v[1] && v[2] &&
       (v[1].startsWith(v[2].trimEnd()) || v[2].startsWith(v[1].trimEnd()))) {
     const longer = v[1].length > v[2].length
@@ -71,10 +86,10 @@ function run(kind: Kind, { base, ours, theirs, unrelated, tasks }: Versions, loc
   const managed = kind === "note" && v.some(s => s.includes("<!-- orbit-tasks:"))
   const draft = managed ? tasks?.codec.mergeTaskNotes(...v, context(tasks.path, work, rows => body(rows, kind, work))) : body(v, kind, work)
   if (!draft) return hold(managed ? "managed" : "unsafe")
-  const raw: Three<string> = [base ?? "", first, second]
   const bom = style(raw, work, s => s.startsWith("\uFEFF")) ? "\uFEFF" : "", cr = style(raw, work, s => s.includes("\r\n"))
   const show = (s: string) => cr ? s.replaceAll("\n", "\r\n") : s
   const text = bom + show(draft.text)
+  if (!verify && !local) return done(text)
   if (verify && !managed && text !== ours && text !== theirs) for (const side of [first, second]) {
     const replay = run(kind, { base, ours: text, theirs: side }, false, false)
     work.steps += replay.steps
@@ -85,6 +100,11 @@ function run(kind: Kind, { base, ours, theirs, unrelated, tasks }: Versions, loc
     const pos = locate(text, at(c.from), at(c.to), at(all[i - 1]?.to ?? 0), at(all[i + 1]?.from ?? draft.text.length))
     if (c.kind === "json") pos.quote = local || (c.ours && (!c.theirs || c.ours < c.theirs)) ? c.ours : c.theirs
     const a = local ? pos.quote : show(c.ours), b = show(c.theirs)
-    return { ...c, ...pos, base: local ? c.base : show(c.base), ours: swap ? b : a, theirs: swap ? a : b, reason: managed ? "managed" : !a || !b ? "deletion" : "changed" }
+    const clash: Clash = { ...c, ...pos, base: local ? c.base : show(c.base), ours: swap ? b : a, theirs: swap ? a : b, reason: managed ? "managed" : !a || !b ? "deletion" : "changed" }
+    if (!json && all.length > 1) {
+      const hits = places(text, clash)
+      if (hits.length > 1) clash.repeat = [hits.indexOf(pos.from - pos.prefix.length), hits.length]
+    }
+    return clash
   }))
 }

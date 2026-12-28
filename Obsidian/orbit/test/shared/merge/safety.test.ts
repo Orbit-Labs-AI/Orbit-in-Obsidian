@@ -42,6 +42,20 @@ test("adjacent tasks can be settled in either order even if one replacement shif
   }
 })
 
+test("repeated close quotes retain their position after another choice changes length", () => {
+  const page = (a: string, b = a, c = a) => [a, "Keep", b, "Keep", c, ""].join("\n")
+  const base = page("Para old"), ours = page("Para one"), theirs = page("Para two words")
+  const result = merge("note", { base, ours, theirs })
+  const clashes = JSON.parse(JSON.stringify(result.clashes))
+  assert.equal(clashes.length, 3)
+  for (const order of [[2, 0, 1], [0, 1, 2], [1, 2, 0]]) {
+    let text = result.text
+    for (const i of order) text = apply(text, clashes[i], i === 1 ? "base" : "theirs")!
+    assert.equal(text, page("Para two words", "Para old"))
+  }
+  assert.equal(apply(result.text + result.text, clashes[0], "theirs"), null)
+})
+
 test("one common Han character is not evidence of ancestry, but an empty base is real", () => {
   const ours = "今天的会议", theirs = ours + "改为下午三点"
   for (const base of ["关于团队的计划", ""]) {

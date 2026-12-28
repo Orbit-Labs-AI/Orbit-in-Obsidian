@@ -251,20 +251,17 @@ export function plan(v: Region, work: Work, lines: boolean): Part[] {
     if (p.clash && p.rows === x && y.length && (!x.length || join(y) < join(x))) p.rows = y
   }
   const ambiguous = result.some(p => p.clash)
-  if (base.length && a.length && b.length && !(work.local && ambiguous) && !v.some(rows => rows.some(r => r.list))) {
-    const same = link(a.map(r => r.text), b.map(r => r.text), work)
-    const shared = new Set(same)
+  if (v.every(rows => rows.length && !rows.some(r => r.list)) && !(work.local && ambiguous)) {
+    const same = link(keys(a), keys(b), work), shared = new Set(same)
     const covers = (before: number[], after: number[], edits: Row[], matched: (i: number) => boolean) => {
       const lost = base.filter((r, i) => before[i]! < 0 && word(r.text)).length > edits.filter(r => word(r.text)).length
       return edits.every(r => matched(r.index)) && base.every((r, i) => before[i]! >= 0 || after[i]! < 0 ||
         lost && !word(r.text) && (before[i - 1]! < 0 || before[i + 1]! < 0))
     }
     const left = covers(x, y, remaining[0]!, i => same[i]! >= 0)
-    const right = covers(y, x, remaining[1]!, i => shared.has(i))
-    if (left !== right) {
-      const superset = left ? b : a
-      if (join(result.flatMap(p => p.rows)) !== join(superset)) return [slot(v, superset, ambiguous)]
-    }
+    const more = left ? b : a
+    if (left !== covers(y, x, remaining[1]!, i => shared.has(i)) && join(result.flatMap(p => p.rows)) !== join(more))
+      return [slot(v, more, ambiguous)]
   }
   return result
 }

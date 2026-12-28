@@ -10,6 +10,7 @@ export type Dispute = {
 }
 export type Clash = Dispute & {
   reason: "changed" | "deletion" | "unsafe" | "missing" | "unrelated" | "managed"
+  repeat?: [number, number]
   quote: string; prefix: string; suffix: string; line: number
 }
 export type Draft = { text: string; conflicts: Dispute[] }
