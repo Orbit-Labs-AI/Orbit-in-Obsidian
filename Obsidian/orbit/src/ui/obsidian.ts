@@ -1,0 +1,45 @@
+import { Scope, getIcon, type App } from "obsidian";
+import type { Clock } from "./draft.ts";
+import type { Host } from "./host.ts";
+import type { End, Win } from "./life.ts";
+
+const KEPT = "orbit-ui:";
+/** Always drawn above a layer of ours, by their own z-index. */
+const HIGHER = ".menu, .suggestion-container, .notice-container, .tooltip";
+
+/**
+ * Obsidian as the program around the interface. Taken from it: its icons, its memory of this device and its Scope, without
+ * which it would get every key before us. Not taken: Modal, which closes on the Escape of an input method and cannot be
+ * moved, and Menu for our own lists; a menu that other plugins add to stays Obsidian's.
+ */
+export function obsidianHost(app: App, around: { readonly language: Host["language"]; readonly clock: Clock; report(error: unknown): void }): Host {
+  return {
+    language: around.language,
+    clock: around.clock,
+    report: error => around.report(error),
+    keep: {
+      read: key => app.loadLocalStorage(KEPT + key) as unknown,
+      write: (key, value) => app.saveLocalStorage(KEPT + key, value),
+    },
+    icon: name => getIcon(name),
+    keys(win, alone, take) {
+      const scope = alone ? new Scope() : new Scope(app.scope);
+      scope.register(null, null, event => take(event) ? false : undefined);
+      return whenActive(win, () => { app.keymap.pushScope(scope); return () => app.keymap.popScope(scope); });
+    },
+    above(target, layer) {
+      if (target.closest(HIGHER)) return true;
+      const dialog = target.closest(".modal-container");
+      return dialog !== null && Boolean(layer.compareDocumentPosition(dialog) & layer.DOCUMENT_POSITION_FOLLOWING);
+    },
+  };
+}
+
+/** Obsidian puts a scope on the window that is active at that moment, so one for another window has to wait for it. */
+function whenActive(win: Win, start: () => End): End {
+  if (activeWindow === win) return start();
+  let end: End | null = null;
+  const begin = () => { win.removeEventListener("focus", begin); end = start(); };
+  win.addEventListener("focus", begin);
+  return () => { win.removeEventListener("focus", begin); end?.(); };
+}

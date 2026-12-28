@@ -15,7 +15,7 @@ export interface Host {
    * `alone`: the hotkeys of the program rest meanwhile, as below a dialog.
    */
   keys(win: Win, alone: boolean, take: (event: KeyboardEvent) => boolean): End;
-  /** Whether this belongs to something that the program itself has put above ours, such as its menu or its suggestions. */
-  above(target: Element): boolean;
+  /** Whether this belongs to something that the program itself has put above this layer, such as its menu or its suggestions. */
+  above(target: Element, layer: Element): boolean;
   report(error: unknown): void;
 }

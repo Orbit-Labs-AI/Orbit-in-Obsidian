@@ -4,7 +4,7 @@ import { prove, type Proof } from "./prove.ts";
 import type { Screen } from "./screen.ts";
 import { serve } from "./serve.ts";
 
-/** Every proof gets a fresh page of one Chrome, four at a time. */
+/** Every proof gets a fresh page of one Chrome, three at a time. */
 export function provePages(group: string, proofs: readonly Proof[]) {
   let files: Awaited<ReturnType<typeof serve>>, chrome: Awaited<ReturnType<typeof openChrome>>;
   before(async () => { [files, chrome] = await Promise.all([serve(), openChrome()]); });
@@ -27,7 +27,7 @@ export function provePages(group: string, proofs: readonly Proof[]) {
     other.document.body.className = document.body.className;
     other.document.body.style.cssText = document.body.style.cssText;
   };
-  describe(group, { concurrency: 4 }, () => {
+  describe(group, { concurrency: 3 }, () => {
     for (const proof of proofs) test(proof.name, { timeout: 30_000 }, async () => {
       const screen = await page();
       await prove(proof, { screen, popout: () => chrome.popout(() => screen.run(openOther)) });

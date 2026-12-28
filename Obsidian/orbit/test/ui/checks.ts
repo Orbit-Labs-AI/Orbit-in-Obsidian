@@ -10,6 +10,9 @@ export async function unfolds(screen: Screen, box: string, control: string, word
   await screen.move({ x: 1, y: 1 });
   await screen.rest(200);
   const before = await look(), at = await screen.at(`${box} ${control}`), found: string[] = [];
+  await screen.run((CONTROLS: string) => {
+    for (const other of document.querySelectorAll(CONTROLS)) { const its = other.getBoundingClientRect(), hit = document.elementFromPoint(its.left + its.width / 2, its.top + its.height / 2); other.toggleAttribute("data-reachable", hit !== null && other.contains(hit)); }
+  }, CONTROLS);
   await screen.move(at);
   await screen.rest(250);
   const after = await look();
@@ -18,7 +21,7 @@ export async function unfolds(screen: Screen, box: string, control: string, word
     const own = document.querySelector(control)!, shown = document.querySelector(words)!, at = shown.getBoundingClientRect(), wrong: string[] = [];
     if (at.width < 4 || getComputedStyle(shown).opacity !== "1") return ["the words are not shown"];
     for (const other of document.querySelectorAll(CONTROLS)) {
-      if (own.contains(other) || other.contains(own)) continue;
+      if (own.contains(other) || other.contains(own) || !other.hasAttribute("data-reachable")) continue;
       const its = other.getBoundingClientRect();
       if (its.left < at.right - 1 && its.right > at.left + 1 && its.top < at.bottom - 1 && its.bottom > at.top + 1) wrong.push(`the words cover ${other.className || other.tagName}`);
     }

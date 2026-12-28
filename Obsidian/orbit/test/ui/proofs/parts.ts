@@ -17,10 +17,13 @@ const view = () => {
   } }), "padding:20px");
 };
 const openIt = async (screen: Screen) => { await screen.click(await screen.at("#view .orbit-icon-button")); await screen.rest(60); };
+const openOther = async (screen: Screen) => { await screen.click(await screen.at("#gone .orbit-icon-button")); await screen.rest(60); };
 const there = () => document.querySelector(".orbit-dialog") !== null;
 const title = () => document.querySelector<HTMLInputElement>(".orbit-dialog input")?.value;
 const news = () => document.querySelector(".orbit-dialog-news")?.textContent ?? null;
 const frame = () => { const { left, top, width, height } = document.querySelector(".orbit-dialog")!.getBoundingClientRect(); return [left, top, width, height].map(Math.round) as [number, number, number, number]; };
+/** A place on the cover, beside every dialog. */
+const beside = (screen: Screen) => screen.run(() => ({ x: 5, y: innerHeight - 10 }));
 const write = async (screen: Screen, text: string) => { await screen.run(() => { const input = document.querySelector<HTMLInputElement>(".orbit-dialog input")!; input.focus(); input.select(); }); await screen.type(text); };
 
 export const parts: readonly Proof[] = [
@@ -47,12 +50,11 @@ export const parts: readonly Proof[] = [
     await screen.rest(550);
     assert.deepEqual(await screen.run(() => [(window as unknown as { pressed: number }).pressed, document.querySelector(".orbit-layer[data-kind=hint]")?.textContent]), [2, "还有任务没有完成"]);
   } },
-  { name: "what was typed survives Escape, a press outside, the end of its view and the end of its window", async run({ screen }) {
+  { name: "what was typed survives Escape, a press outside and the end of its view", async run({ screen }) {
     const ways: Record<string, () => Promise<unknown>> = {
       escape: () => screen.key("Escape"),
-      outside: () => screen.click({ x: 5, y: 790 }),
+      outside: async () => screen.click(await beside(screen)),
       owner: () => screen.run(() => { orbit.clear(); }),
-      window: () => screen.run(() => { window.dispatchEvent(new PageTransitionEvent("pagehide")); }),
     };
     for (const [way, close] of Object.entries(ways)) {
       await screen.run(() => { orbit.clear(); });
@@ -71,6 +73,20 @@ export const parts: readonly Proof[] = [
       assert.equal(await screen.run(title), "把旧的任务页迁移到新的存储格式");
       await screen.key("Escape");
     }
+  } },
+  { name: "what was typed in a window that closes is there in the next one", async run({ screen, popout }) {
+    const other = await popout();
+    await screen.run(() => { const view = (window as unknown as { other: Window }).other.document; orbit.stand("gone", (ground, life) => orbit.createElement(orbit.IconButton, { icon: "pencil", label: ["编辑", "Edit"], words: "shown", onPress: () => { orbit.taskDialog(ground, life, "task:T-1", async () => {}); } }), "padding:20px", view); });
+    await openOther(other);
+    await write(other, "typed before the window closed");
+    await screen.run(() => { (window as unknown as { other: Window }).other.close(); });
+    await screen.rest(300);
+    assert.equal(await screen.run(() => orbit.kept.has("draft:task:T-1")), true);
+    await screen.run(view);
+    await openIt(screen);
+    assert.equal(await screen.run(title), "typed before the window closed");
+    await screen.click(await screen.at(".orbit-dialog-news .orbit-icon-button"));
+    await screen.key("Escape");
   } },
   { name: "a dialog closed in the middle of a write: stored leaves nothing behind, refused brings the words back", async run({ screen }) {
     await screen.run(view);
@@ -142,9 +158,9 @@ export const parts: readonly Proof[] = [
   { name: "a text selected with the pointer beyond the edge does not close the dialog, a press on the cover does", async run({ screen }) {
     await screen.run(view);
     await openIt(screen);
-    await screen.drag(await screen.at(".orbit-dialog input"), { x: 5, y: 790 });
+    await screen.drag(await screen.at(".orbit-dialog input"), await beside(screen));
     assert.equal(await screen.run(there), true);
-    await screen.click({ x: 5, y: 790 });
+    await screen.click(await beside(screen));
     assert.equal(await screen.run(there), false);
   } },
   { name: "a view that ends in the middle of everything leaves nothing: dialog, hint, drag and write", async run({ screen }) {

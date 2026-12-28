@@ -1,4 +1,4 @@
-import { computed, signal, type ReadonlySignal, type Signal } from "@preact/signals";
+import { batch, computed, signal, type ReadonlySignal, type Signal } from "@preact/signals";
 import { Component, createContext, createElement, type ComponentChildren, type ComponentClass, type VNode } from "preact";
 import type { Host } from "./host.ts";
 import { Life, type Around } from "./life.ts";
@@ -59,8 +59,17 @@ export type Part<G> = ComponentClass<G> & { readonly declaration: Declaration };
 let drawing: string | null = null;
 let serial = 0;
 
+/** A value that can be written, and one that can only be read. What reads its `value` while drawing is drawn again when it changes. */
+export type State<T> = Signal<T>;
+export type Live<T> = ReadonlySignal<T>;
+
+/** A value that follows from others. */
+export const derived = <T>(work: () => T): Live<T> => computed(work);
+/** Several changes that are seen as one. */
+export const together = <T>(change: () => T): T => batch(change);
+
 /** A value that the interface follows. It belongs into the setup: made while drawing it would be new, and empty, every time. */
-export function state<T>(start: T): Signal<T> {
+export function state<T>(start: T): State<T> {
   if (drawing) throw new Error(`${drawing}: state() belongs into the setup, not into the drawing`);
   return signal(start);
 }

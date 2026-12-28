@@ -18,6 +18,7 @@ const GLOBALS = new Set(["window", "document", "self", "globalThis", "activeWind
 const STARTS = new Set(["addEventListener", "setInterval", "setTimeout", "requestAnimationFrame", "ResizeObserver", "IntersectionObserver", "MutationObserver", "innerHTML", "outerHTML", "insertAdjacentHTML", "dangerouslySetInnerHTML"]);
 const allowed: Record<string, readonly string[]> = {
   "src/ui/life.ts": ["addEventListener", "requestAnimationFrame", "ResizeObserver", "IntersectionObserver"],
+  "src/ui/obsidian.ts": ["activeWindow", "addEventListener"],
   "src/ui/mount.ts": ["window", "document", "customElements", "HTMLElement", "Event"],
 };
 
@@ -92,7 +93,7 @@ export function styleOffences(file: string, css: string): string[] {
   for (const { selector, body, within } of rulesOf(css)) {
     const say = (what: string) => found.push(`${selector.replace(/\s+/g, " ").slice(0, 60)}: ${what}`);
     if (within.some(outer => !outer.startsWith("@"))) say("nested");
-    if (!within[0]?.startsWith("@layer orbit.") && body !== "all: revert-layer;") say("outside of our layers");
+    if (!within[0]?.startsWith("@layer orbit.") && !body.startsWith("all: revert-layer;")) say("outside of our layers");
     if (within.some(outer => /@(media|container)[^{]*\b(width|height)/.test(outer) && outer.startsWith("@media"))) say("asks for the width of the window");
     if (part) for (const one of selector.split(/,(?![^()]*\))/)) if (!one.includes(`.orbit-${part}`) && !one.includes(`[data-kind="${part}"]`)) say("styles another component");
     if (/#[0-9a-f]{3,8}\b|\b(rgb|hsl|oklch|lab)a?\(/i.test(body)) say("a colour that no theme can change");

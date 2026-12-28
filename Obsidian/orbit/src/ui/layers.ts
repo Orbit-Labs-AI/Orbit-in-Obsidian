@@ -19,6 +19,8 @@ export type LayerOptions = {
   /** Where the focus goes when what had it is gone. */
   readonly back?: () => HTMLElement | null;
   readonly onClose?: (reason: Reason) => void;
+  /** The focus stays where it is, as in a field with suggestions below it. */
+  readonly beside?: true;
 };
 
 const GAP_PX = 4, EDGE_PX = 8, LEAVE_MS = 250;
@@ -97,14 +99,14 @@ class Stack {
 
   #keepFocus(target: Element) {
     const dialog = this.#top("popover", "menu", "hint", "message");
-    if (!dialog || target === this.win.document.body || this.host.above(target)) return;
+    if (!dialog || target === this.win.document.body || this.host.above(target, dialog.element)) return;
     if (this.layers.slice(this.layers.indexOf(dialog)).some(layer => layer.element.contains(target))) return;
     dialog.focus();
   }
 
   #press(event: PointerEvent) {
-    const target = event.target as Element;
-    if (!this.host.above(target)) this.#outside(target);
+    const target = event.target as Element, top = this.#top();
+    if (top && !this.host.above(target, top.element)) this.#outside(target);
   }
 
   #outside(target: Element) {
@@ -169,6 +171,7 @@ export class Layer {
     sizes.add(this.anchor);
     this.life.seen(this.anchor, seen => { if (!seen) this.close("anchor"); });
     this.#lay();
+    if ((this.kind === "popover" || this.kind === "menu") && !options.beside) this.focus();
   }
 
   get open() { return this.#stack.layers.includes(this); }

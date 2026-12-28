@@ -9,6 +9,7 @@ declare const held: Table;
 const long = () => { Object.assign(window, { held: orbit.table("long", 2000) }); };
 const short = () => { Object.assign(window, { held: orbit.table("short", 24) }); };
 const ids = () => [...document.querySelectorAll<HTMLElement>(".orbit-tree-table-row")].map(row => row.dataset.id);
+const last = () => document.querySelector(".orbit-tree-table-row:last-of-type")!.getAttribute("aria-rowindex");
 const focus = () => (document.activeElement as HTMLElement).dataset.id ?? document.activeElement!.tagName;
 const order = () => held.rows.peek().map(row => `${row.id}<${row.parent ?? ""}`);
 /** The height of the view that no row covers. */
@@ -29,7 +30,7 @@ export const table: readonly Proof[] = [
       const drawn = (await screen.run(ids)).length;
       assert.ok(drawn > 10 && drawn <= 28, `${drawn} rows at ${top}`);
       if (top < 1e9) assert.equal(await screen.run(holes), 0, `at ${top}`);
-      else assert.equal((await screen.run(ids)).at(-1), "t1999");
+      else assert.equal(await screen.run(last), "2001");
     }
   } },
   { name: "one row that changes draws one row, and none is drawn again by scrolling", async run({ screen }) {
@@ -40,12 +41,12 @@ export const table: readonly Proof[] = [
       watch.observe(document.querySelector(".orbit-tree-table-body")!, { subtree: true, childList: true, characterData: true, attributes: true });
       held.rows.value = held.rows.peek().map(row => row.id === "t3" ? { ...row, title: "changed" } : row);
       await new Promise(done => requestAnimationFrame(() => setTimeout(done)));
-      const first = [...rows];
+      const first = [...rows], there = [...document.querySelectorAll<HTMLElement>("[data-id]")].map(row => row.dataset.id);
       rows.clear();
       document.querySelector(".orbit-tree-table")!.scrollTop = 99;
       await new Promise(done => requestAnimationFrame(() => setTimeout(done)));
       watch.disconnect();
-      return [first, [...rows], document.querySelector('[data-id="t3"]')!.textContent!.includes("changed")];
+      return [first, there.filter(id => rows.has(id)), document.querySelector('[data-id="t3"]')!.textContent!.includes("changed")];
     });
     assert.deepEqual(touched, [["t3"], [], true]);
   } },
@@ -63,7 +64,7 @@ export const table: readonly Proof[] = [
     assert.ok(await screen.run(() => document.querySelector(".orbit-tree-table")!.scrollTop) < 200, "it comes back to where the focus is");
     await screen.key("End");
     await screen.rest(50);
-    assert.equal(await screen.run(focus), "t1999");
+    assert.equal(await screen.run(() => document.activeElement!.getAttribute("aria-rowindex")), "2001");
     assert.equal(await screen.run(() => { const row = document.activeElement!.getBoundingClientRect(), view = document.querySelector(".orbit-tree-table")!.getBoundingClientRect(); return row.bottom <= view.bottom + 1 && row.top >= view.top; }), true);
     await screen.key("Home");
     await screen.rest(30);
@@ -99,7 +100,7 @@ export const table: readonly Proof[] = [
     await screen.mouse("mouseReleased", edge);
     assert.equal(await screen.run(width), 156);
     await screen.run(() => document.querySelector<HTMLElement>('[data-id="t0"]')!.focus());
-    await screen.key("ArrowUp"); await screen.key("ArrowRight"); await screen.key("Shift+ArrowLeft");
+    await screen.key("ArrowUp"); await screen.key("ArrowLeft"); await screen.key("ArrowRight"); await screen.key("Shift+ArrowLeft");
     await screen.rest(20);
     assert.equal(await screen.run(width), 140);
     await screen.run(() => { held.mounted.end(); document.querySelector("#short")!.remove(); });

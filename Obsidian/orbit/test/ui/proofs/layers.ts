@@ -22,8 +22,9 @@ export const layers: readonly Proof[] = [
   { name: "Escape closes one layer at a time, the newest first, and the focus goes back where it came from", async run({ screen }) {
     await screen.run(nest);
     await screen.click(await screen.at("#first"));
-    await screen.click(await screen.at("#second"));
-    await screen.run(() => document.querySelector<HTMLElement>("#third")!.focus());
+    assert.equal(await screen.run(active), "second", "a popover takes the focus");
+    await screen.key("Enter");
+    assert.equal(await screen.run(active), "third");
     await screen.key("Escape");
     assert.deepEqual([await screen.run(open, ".inner"), await screen.run(open, ".outer"), await screen.run(active)], [false, true, "second"]);
     await screen.key("Escape");
@@ -90,6 +91,7 @@ export const layers: readonly Proof[] = [
     await screen.run(() => { orbit.taskDialog(orbit.grounds.get("low")!, orbit.lives.get("low")!, "task:keyboard", async () => {}); });
     await screen.rest(80);
     assert.deepEqual(await screen.run(() => { const { left, top, width, height } = document.querySelector(".orbit-dialog")!.getBoundingClientRect(); return [left, top, width, height]; }), [0, 0, 390, 360], "a dialog takes the page above the keyboard");
+    assert.equal(await screen.run(() => document.activeElement!.className), "orbit orbit-layer", "and does not call the keyboard by itself");
     await screen.run(() => { for (const name of ["offsetLeft", "offsetTop", "width", "height"]) delete (window.visualViewport as unknown as Record<string, unknown>)[name]; });
     await screen.key("Escape");
   } },
@@ -97,6 +99,7 @@ export const layers: readonly Proof[] = [
     await screen.run(nest);
     await screen.run(() => { orbit.taskDialog(orbit.grounds.get("nest")!, orbit.lives.get("nest")!, "task:focus", async () => {}); });
     await screen.rest(80);
+    assert.equal(await screen.run(() => (document.activeElement as HTMLInputElement).value), "把旧的任务页迁移到新的存储格式", "a dialog begins in its first field");
     const seen = new Set<string>();
     for (let step = 0; step < 14; step += 1) { await screen.key(step < 7 ? "Tab" : "Shift+Tab"); assert.equal(await screen.run(() => document.activeElement!.closest(".orbit-dialog") !== null), true); seen.add(await screen.run(() => document.activeElement!.textContent || document.activeElement!.id) ?? ""); }
     assert.equal(seen.size, 6, "three fields and three buttons");

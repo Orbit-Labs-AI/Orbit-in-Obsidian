@@ -2,6 +2,8 @@
 .orbit:is(.orbit, #\#)::before,
 .orbit:is(.orbit, #\#)::after {
   all: revert-layer;
+  direction: revert-layer;
+  unicode-bidi: revert-layer;
 }
 
 @layer orbit.base {

@@ -2,7 +2,6 @@ import { createElement, options } from "preact";
 import * as component from "../../../src/ui/component.ts";
 import * as dragging from "../../../src/ui/drag.ts";
 import * as hints from "../../../src/ui/hint.ts";
-import type { Host } from "../../../src/ui/host.ts";
 import * as ui from "../../../src/ui/index.ts";
 import * as layers from "../../../src/ui/layers.ts";
 import { taskDialog } from "../../../src/ui/parts/dialog/examples.ts";
@@ -10,6 +9,7 @@ import { columns, moved, tasks, type Task } from "../../../src/ui/parts/tree-tab
 import { stock } from "../../../src/ui/stock.ts";
 import { broken } from "../broken.ts";
 import { openGallery } from "./gallery.ts";
+import type { Watched } from "./host.ts";
 
 const LENGTHS = /^(?!line-?height$|z-?index$|opacity$|flex|order$|--)/i;
 
@@ -24,7 +24,7 @@ function watchLengths(report: (error: unknown) => void) {
 }
 
 /** What the proofs use inside a window, the same outside Obsidian and in it. */
-export function bench<A extends { readonly host: Host }>(around: A) {
+export function bench(around: Watched) {
   const { host } = around, grounds = new Map<string, component.Ground>(), lives = new Map<string, ui.Life>(), mounts = new Set<ui.Mounted>();
   watchLengths(error => host.report(error));
   const box = (id: string, style = "", view: Document = document) => {
@@ -32,7 +32,7 @@ export function bench<A extends { readonly host: Host }>(around: A) {
     element.id = id;
     element.className = "bench";
     element.style.cssText = `position:relative;${style}`;
-    view.body.append(element);
+    around.stage(view).append(element);
     return element;
   };
   return {
@@ -59,4 +59,4 @@ export function bench<A extends { readonly host: Host }>(around: A) {
     },
   };
 }
-export type Bench = ReturnType<typeof bench<ReturnType<typeof import("./host.ts").pageHost>>>;
+export type Bench = ReturnType<typeof bench>;

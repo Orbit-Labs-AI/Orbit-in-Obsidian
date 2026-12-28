@@ -9,8 +9,19 @@ const shapes: Record<string, string> = {
   "message-square": "M4 5h16v11H9l-5 4z", "undo-2": "M9 14l-5-5 5-5M4 9h10a6 6 0 0 1 0 12h-3", "trash-2": "M5 7h14M10 7V4.500h4V7M7 7l1 12.500h8L17 7",
 };
 
-/** The program around the gallery when Obsidian is not there. Its memory and its errors can be read by the checks. */
-export function pageHost(language: Language = "zh") {
+/** A host whose memory, errors and running timers the proofs can read. */
+export type Watched = {
+  readonly host: Host;
+  readonly kept: { has(key: string): boolean; clear(): void };
+  readonly errors: string[];
+  readonly waiting: { readonly size: number };
+  speak(next: Language): void;
+  /** Where the proofs stand in a window. */
+  stage(view: Document): HTMLElement;
+};
+
+/** The program around the gallery when Obsidian is not there. */
+export function pageHost(language: Language = "zh"): Watched {
   const kept = new Map<string, string>(), errors: string[] = [], waiting = new Set<number>(), tongue = signal(language);
   const host: Host = {
     language: tongue,
@@ -31,5 +42,5 @@ export function pageHost(language: Language = "zh") {
     above: target => target.closest(".above-ours") !== null,
     report: error => { errors.push(error instanceof Error ? error.message : String(error)); },
   };
-  return { host, kept, errors, waiting, speak: (next: Language) => { tongue.value = next; } };
+  return { host, kept, errors, waiting, speak: (next: Language) => { tongue.value = next; }, stage: view => view.body };
 }

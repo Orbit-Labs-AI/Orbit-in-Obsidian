@@ -84,8 +84,13 @@ export const Dialog = component({
   const look = () => { room.value = roomOf(win); };
   life.on(win, "resize", look);
   if (win.visualViewport) for (const type of ["resize", "scroll"]) life.on(win.visualViewport as EventTarget, type, look);
-  let begun = false;
+  let begun = false, focused = false;
   ui.drawn(() => {
+    if (placed.peek() && !focused && frame.current?.style.visibility === "visible") {
+      focused = true;
+      const inside = body.current!, touch = win.matchMedia("(hover: none)").matches;
+      (touch ? layer.element : inside.querySelector<HTMLElement>("[data-first]") ?? tabbable(inside)[0] ?? layer.element).focus({ preventScroll: true });
+    }
     if (begun || !frame.current || !head.current) return;
     begun = true;
     const { left, top, width: wide, height: high } = room.peek(), own = frame.current.offsetHeight, across = frame.current.offsetWidth;
@@ -94,8 +99,6 @@ export const Dialog = component({
     layer.element.setAttribute("aria-labelledby", ui.id("title"));
     drag(ui.ground, life, head.current, event => (event.target as Element).closest("button") ? null : gesture(move)());
     for (const edge of frame.current.querySelectorAll<HTMLElement>("[data-edge]")) drag(ui.ground, life, edge, gesture((from, dx, dy) => pull(from, edge.dataset.edge as Edge, dx, dy)));
-    const touch = win.matchMedia("(hover: none)").matches, inside = body.current!;
-    (touch ? layer.element : inside.querySelector<HTMLElement>("[data-first]") ?? tabbable(inside)[0] ?? layer.element).focus({ preventScroll: true });
   });
 
   let armed = false;

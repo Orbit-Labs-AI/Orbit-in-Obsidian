@@ -9,6 +9,8 @@ const types: Record<string, string> = { ".html": "text/html", ".js": "text/javas
 const packages: Record<string, string> = {
   preact: "dist/preact.mjs", "preact/hooks": "hooks/dist/hooks.mjs", "@preact/signals": "dist/signals.mjs", "@preact/signals-core": "dist/signals-core.mjs",
 };
+/** Inside the real program its own module is already there; it is handed on by the window. */
+const given: Record<string, string> = { obsidian: "/test/ui/gallery/obsidian.js" };
 const folderOf = (name: string) => {
   const own = name.startsWith("@") ? name : name.split("/")[0]!;
   let folder = dirname(fileURLToPath(import.meta.resolve(own)));
@@ -34,7 +36,7 @@ export async function serve() {
       const type = extname(file);
       let body: string = name === "/styles.css" ? styles() : readFileSync(file, "utf8");
       if (type === ".ts") body = stripTypeScriptTypes(body);
-      if (types[type] === "text/javascript") body = body.replace(/((?:from|import)\s*)(["'])([^"'./][^"']*)\2/g, (all, start: string, quote: string, key: string) => packages[key] ? `${start}${quote}/npm/${key}${quote}` : all);
+      if (types[type] === "text/javascript") body = body.replace(/((?:from|import)\s*)(["'])([^"'./][^"']*)\2/g, (all, start: string, quote: string, key: string) => packages[key] || given[key] ? `${start}${quote}${given[key] ?? `/npm/${key}`}${quote}` : all);
       response.setHeader("content-type", types[type] ?? "text/plain").end(body);
     } catch (error) {
       response.writeHead(404).end(String(error));
