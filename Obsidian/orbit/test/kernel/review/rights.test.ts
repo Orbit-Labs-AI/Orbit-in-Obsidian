@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { agree, stopWaiting, collection, contract, questions, setting, settings, flag, implement, list, maybe, operation, resolveConflict, shape, text, undo, updateSettings, writes, type Module } from "../../../src/kernel/index.ts";
+import { agree, stopWaiting, byPerson, collection, contract, questions, setting, settings, flag, implement, list, maybe, operation, resolveConflict, shape, text, undo, updateSettings, writes, type Module } from "../../../src/kernel/index.ts";
 import { Device, World } from "../../kit/world/world.ts";
 import { accept, add, base, count, desk, deskModule, drive, erase, finish, notes, rename, settle, stamp, start, title, trash, vote, words } from "./desk.ts";
 
@@ -322,6 +322,27 @@ test("one drag judges the card and both subtasks with one press, or names the st
   assert.ok(ids.every(id => !me.get(card, id)!.done));
   await world.finish(me.call(move, { ids }, { expect: drawn(), press: orbit.press() }));
   assert.ok(ids.every(id => me.get(card, id)!.done));
+});
+
+test("only takeOver can carry another person's vote and the import gives no authorship", { tags: ["store.late-files"] }, async () => {
+  const ballots = collection({ id: "poll.ballots", feature: "poll.vote", key: { id: text(40) }, fields: { votes: byPerson(flag()) } });
+  const bring = operation({ ...base("bring"), id: "poll.bring", does: "write", agent: "never", input: shape({ old: flag() }),
+    writes: [writes(ballots, { create: true, fields: ["votes"] })], says: () => "bring" });
+  const of = contract({ id: "poll", collections: [ballots], operations: { bring } });
+  const { world, orbit, me } = await start([{ of, load: async () => ({ default: implement(of, () => ({ operations: {
+    bring(tx, { old }) {
+      const values = { votes: { ada: true } };
+      if (old) tx.takeOver(ballots, "old", { from: "team", place: "poll", values });
+      else tx.create(ballots, values, { key: "new" });
+    },
+  } })) }) }], "bob");
+  const call = (old: boolean) => world.finish(me.call(bring, { old }, { press: orbit.press() }));
+  await call(true);
+  assert.equal(me.get(ballots, "old")!.votes.ada, true);
+  const vote = me.wrote(ballots, "old", "votes", "ada")!;
+  assert.equal(vote.old?.broughtBy?.person, "bob");
+  assert.equal(vote.by, undefined);
+  await assert.rejects(call(false), { code: "forbidden" });
 });
 
 test("R19 what one device takes from a colleague's vote, the other takes too", async () => {
