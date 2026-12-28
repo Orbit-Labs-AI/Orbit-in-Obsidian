@@ -13,6 +13,7 @@ test("the key survives changes of name and archive; a current name takes priorit
   const { out: { project } } = await world.finish(me.call(createProject, { name: "Spring Guide" }));
   await assert.rejects(world.finish(me.call(createProject, { name: "Ｓpring  Guide" })), { code: "name-taken" });
   await world.finish(me.call(updateProject, { project, set: { name: "Summer" } }));
+  await world.finish(me.call(updateProject, { project, set: { name: " Summer " } }));
   const called = async (called: string) => (await world.finish(me.call(listProjects, { called }))).out.projects.map(row => row.key);
   assert.deepEqual(await called("spring GUIDE"), [project]);
   await assert.rejects(world.finish(me.call(createProject, { name: "spring guide" })), { code: "former-name" });

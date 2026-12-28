@@ -64,9 +64,12 @@ export default implement(projectModule, context => {
     },
     updateProject(tx, { project, set }) {
       const row = check(tx, project, "update");
-      const rename = set.name !== undefined && set.name.trim() !== row.name;
-      if (rename) checkName(tx, set.name!, project);
-      tx.change(projects, project, { ...set, ...(rename && { name: set.name!.trim(), formerNames: { add: [row.name] } }) });
+      const { name, ...fields } = set;
+      if (name === undefined || name.trim() === row.name) tx.change(projects, project, fields);
+      else {
+        checkName(tx, name, project);
+        tx.change(projects, project, { ...fields, name: name.trim(), formerNames: { add: [row.name] } });
+      }
       return { project };
     },
     setPeople(tx, { project, set }) {
