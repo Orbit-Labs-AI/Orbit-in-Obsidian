@@ -43,9 +43,9 @@ class Live {
   #reset = false;
   constructor(query: Query<any>, show: (rows: readonly any[], act: Act | undefined, change: Difference<string>) => void) { this.#query = query; this.#show = show; }
 
-  attach(table: Table | undefined): void { this.#table = table; this.#reset = true; }
+  attach(table: Table | undefined): void { this.#table = table; if (table) this.#key = row => table.key(row); this.#reset = true; }
   touch(id: string, act: Act): void { this.#dirty.add(id); this.#cause = act; }
-  #key(row: Rec<any>): string { return this.#table!.key(row); }
+  #key = (row: Rec<any>): string => row.id as string;
   #order = (a: Rec<any>, b: Rec<any>): number => this.#key(a) === this.#key(b) ? 0 : this.#query.order?.(a, b) || created(a.$.made, b.$.made) || (this.#key(a) < this.#key(b) ? -1 : 1);
   #at(row: Rec<any>): number {
     let lo = 0, hi = this.#rows.length;
@@ -353,10 +353,10 @@ export class Store {
       }
       const image = this.#images.get(name);
       let table = new Table(of, this.#order), restored = false;
-      if (image?.file && image.print === table.print) try {
-        const text = await local.read(image.file);
+      if (image && image.print === table.print) try {
+        const text = image.file ? await local.read(image.file) : "";
         if (text !== undefined) {
-          table.overlay(text);
+          if (text) table.overlay(text);
           if (image.delta) table.overlay(image.delta, true);
           for (let i = 0; i < image.since.length;) {
             const ids = image.since.slice(i), tail = await this.log.findAll(new Set(ids));
@@ -452,9 +452,9 @@ export class Store {
       const image = this.#images.get(name);
       if (!image || table.dirty.size > DELTA) {
         if (image) this.#obsolete.add(image.file);
-        const file = this.#imageName(name);
+        const file = table.rows.size ? this.#imageName(name) : "";
         this.#images.set(name, { print: table.print, file, since: [] });
-        fresh.set(file, table.toText());
+        if (file) fresh.set(file, table.toText());
         table.dirty.clear();
       } else if (table.dirty.size || image.since.length) {
         this.#images.set(name, { ...image, delta: table.toText(table.dirty), since: [] });
@@ -493,7 +493,7 @@ export class Store {
       throw error;
     }
     await this.log.retire(captured);
-    for (const name of this.#obsolete) { await local.remove(name); this.#obsolete.delete(name); }
+    for (const name of this.#obsolete) { if (name) await local.remove(name); this.#obsolete.delete(name); }
   }
   async saveNow(): Promise<void> { await this.#work.do([IMAGES], "now", () => this.#save()); }
 

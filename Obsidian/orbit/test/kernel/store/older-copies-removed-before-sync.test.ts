@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import { open } from "./adapter.ts";
 
 test("a backward clock jump cannot substitute for evidence that a replacement reached the carrier", async () => {
-  const a = await open(1);
+  const a = await open(1, { sent: () => false });
   for (let i = 0; i < 16; i++) await a.create("task " + i);
   const originals = a.files();
   await a.pack();

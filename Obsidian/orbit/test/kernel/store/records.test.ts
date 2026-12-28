@@ -17,10 +17,10 @@ async function decide(d: Device, fn: (tx: Tx) => void, of: AnyCollection = artic
   const tx = new Tx(d.store, by, d.clock.now(), undefined, () => "fixed", c => c === of, () => assert.fail("no nested decision"));
   if (revision) tx.expect(revision);
   fn(tx);
-  const changes = tx.end();
+  const changes = await tx.end();
   if (!changes.length) return undefined;
-  const { act, saved } = d.store.commit({ by, via: "window", op: "article.write", do: changes });
-  await saved;
+  const act = await d.store.commit({ by, via: "window", op: "article.write", do: changes });
+
   return act;
 }
 
@@ -92,8 +92,8 @@ test("only the revision that includes all current heads may settle a conflict, e
   assert.notEqual(earlier, row.$.revision);
   assert.ok(row.$.open.some(one => one.is === "other-value"));
   await assert.rejects(decide(a, tx => tx.change(article, id, { title: "third" })), { reason: "conflict" });
-  await assert.rejects(decide(a, tx => tx.change(article, id, { title: "third" }), article, earlier), { reason: "stale" });
-  await assert.rejects(decide(a, tx => tx.resolve(article, id, "title", "third", earlier)), { reason: "stale" });
+  await assert.rejects(decide(a, tx => tx.change(article, id, { title: "third" }), article, earlier), { reason: "changed" });
+  await assert.rejects(decide(a, tx => tx.resolve(article, id, "title", "third", earlier)), { reason: "changed" });
   assert.equal(await decide(a, tx => tx.change(article, id, { title: row.title })), undefined);
   await decide(a, tx => tx.resolve(article, id, "title", row.title, row.$.revision));
   assert.equal(a.store.lookUp.get(article, id)!.$.open.length, 0);
@@ -106,7 +106,7 @@ test("withdrawing a deletion does not withdraw another deletion or replace the o
   const left = await decide(a, tx => tx.delete(article, id));
   await decide(b, tx => tx.delete(article, id));
   await a.receive(b.files());
-  await decide(a, tx => tx.restore(article, id, "$gone", null, left!.act));
+  await assert.rejects(decide(a, tx => tx.restore(article, id, "$gone", null, left!.act)), { reason: "stale" });
   assert.equal(a.store.lookUp.fate(article, id), "deleted");
   await decide(a, tx => tx.restore(article, id));
   assert.equal(a.store.lookUp.get(article, id)!.$.made.by.person, "ann");

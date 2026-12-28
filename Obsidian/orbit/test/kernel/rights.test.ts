@@ -13,11 +13,11 @@ test("only a person may reinstate a human acceptance after it was withdrawn", as
   await assert.rejects(Promise.resolve(d.accept(id, "helper")), { reason: "person" });
   const accepted = await d.accept(id);
   const withdrawal = await d.undo(accepted.act!);
-  assert.equal(d.task(id)?.accepted, undefined);
+  assert.equal(d.task(id)?.accepted, null);
   await Promise.resolve(d.undo(withdrawal.act!, "helper")).catch(e => {
     if (!["person", "forbidden"].includes(e.reason)) throw e;
   });
-  assert.equal(d.task(id)?.accepted, undefined, "acceptance restored by " + d.head(id, "accepted")?.by.agent?.id);
+  assert.equal(d.task(id)?.accepted, null, "acceptance restored by " + d.head(id, "accepted")?.by.agent?.id);
 });
 
 test("undoing an edit to all fields restores the task", async () => {

@@ -106,6 +106,7 @@ export type Happened<C = any> = Changed<C> & Omit<Stamp, "act"> & {
   readonly act: Act; readonly record: KeyOf<C>; readonly operation: string; readonly via: string;
   readonly here: boolean; readonly undoes?: ActId; readonly key: string;
   was(path: string): Promise<unknown>;
+  asOf(): Promise<Rec<C> | undefined>;
   now(): Rec<C> | undefined;
 };
 export type Follow<C extends AnyCollection = AnyCollection> = { readonly past?: true; readonly feature?: Feature } & (
@@ -206,8 +207,9 @@ export interface Pane {
   dispatch(spec: { readonly changes?: unknown; readonly effects?: unknown; readonly annotations?: unknown; readonly userEvent?: string }): void;
 }
 export interface PageNow { readonly raw: string; readonly panes: readonly Pane[] }
+export type Origin = { readonly is: "typed" | "carrier" | "other" } | { readonly is: "orbit"; readonly by: By; readonly module: string };
 export interface Pages {
-  turn<T>(path: string, origin: unknown, work: (now: PageNow) => { readonly write: string | null; then(saved: boolean): T }): Promise<T | null>;
+  turn<T>(path: string, origin: Origin, work: (now: PageNow) => { readonly write: string | null; then(saved: boolean): T }, signal: AbortSignal): Promise<T | null>;
   panes(path: string): readonly Pane[];
 }
 export const pages = service<Pages>("host.pages", { en: "Notes cannot be read or written here.", zh: "当前无法读写笔记。" }, ["docmodel"]) as Service<Pages> & { readonly only: readonly ["docmodel"] };

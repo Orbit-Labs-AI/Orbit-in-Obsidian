@@ -60,7 +60,7 @@ async function history(seed: number) {
     });
     const erased = !restores && !Object.keys(values).length;
     const replace = (f: Field) => f in values || erased ? heads(visible, f).map(w => w.act) : [];
-    edits.push({ act, id, values, seen: [...fields.flatMap(f => heads(visible, f).map(w => w.act)), ...deletions(visible).map(w => w.act)], erased, ...(restores && { restores }), replaced: { title: replace("title"), status: replace("status") } });
+    edits.push({ act, id, values, seen: visible.map(e => e.act), erased, ...(restores && { restores }), replaced: { title: replace("title"), status: replace("status") } });
     remember(d, act, agent);
   };
   const make = async (d: Device, title: string, agent?: string) => {
@@ -130,8 +130,9 @@ async function history(seed: number) {
     } else if (op === 6 && edits.some(e => e.erased && known.get(d)!.has(e.act)) && pick(2)) {
       const gone = choose(edits.filter(e => e.erased && known.get(d)!.has(e.act)));
       const restored = await d.undo(gone.act).then(done => done, (error: any) => { if (!["stale", "missing"].includes(error.code)) throw error; return undefined; });
-      late[restored ? "taken" : "refused"]++;
-      if (restored) record(d, restored.act!, gone.id, {}, undefined, gone.act);
+      late[restored?.act ? "taken" : "refused"]++;
+      if (restored?.act) record(d, restored.act, gone.id, {}, undefined, gone.act);
+      else if (restored) assert.ok(restored.out.kept.length, "an undo names everything it leaves alone");
     } else if (op === 5 || !d.tasks().length) {
       await make(d, word, agent);
     } else if (op === 6) {
@@ -141,7 +142,7 @@ async function history(seed: number) {
     } else {
       const task = choose(d.tasks());
       const patch: Values = pick(2) ? { title: word, status: task.status === "open" ? "doing" : "open" } : { title: word };
-      const changed = await d.edit(task.id, patch, {}, agent);
+      const changed = await d.edit(task.id, patch, { expect: task.$.revision }, agent);
       record(d, changed.act!, task.id, patch, agent);
     }
     if (step === 12 || step === 27) {
@@ -159,7 +160,7 @@ async function history(seed: number) {
   const views = new Set<string>();
   for (const d of [...devices, fresh]) {
     const seen = new Map(d.files().flatMap(f => decode(f).map(act => [act.act, act] as const)));
-    assert.equal(seen.size, expected.size, "act count");
+    assert.deepEqual([...seen.keys()].sort(), [...expected.keys()].sort(), "the delivered acts are exactly the successful calls");
     for (const [id, by] of expected) {
       assert.equal(seen.get(id)?.by.person, by.person);
       assert.equal(seen.get(id)?.by.agent?.id, by.agent);
@@ -167,9 +168,8 @@ async function history(seed: number) {
     const ids = [...new Set(edits.map(e => e.id))];
     for (const id of ids) {
       const writes = edits.filter(e => e.id === id);
-      const erased = new Set(deletions(writes).flatMap(w => fields.flatMap(f => w.replaced[f])));
-      const alive = fields.some(f => heads(writes, f).some(w => !erased.has(w.act)));
-      assert.equal(d.fate(id), alive ? "here" : "deleted", "life of " + id);
+      const alive = !deletions(writes).some(mark => writes.every(w => w.erased || w.restores || mark.seen.includes(w.act)));
+      assert.equal(d.fate(id), alive ? "here" : "deleted", "life of " + id + ": " + JSON.stringify(writes));
       if (!alive) continue;
       for (const f of fields) {
         const want = new Set(heads(writes, f).map(e => e.values[f]));
@@ -180,7 +180,7 @@ async function history(seed: number) {
     assert.equal(d.comments().length, posts.size);
     for (const [id, message] of posts) {
       assert.equal(d.comment(id)?.text, message.text);
-      assert.equal(d.comment(id)?.answers, message.answers);
+      assert.equal(d.comment(id)?.answers, message.answers ?? null);
     }
     const rows = [...d.tasks(), ...d.comments()].sort((x, y) => x.id.localeCompare(y.id));
     views.add(JSON.stringify([rows, ids.map(id => d.conflicts(id))]));

@@ -23,10 +23,10 @@ async function decide(d: Device, fn: (tx: Tx) => void, of: AnyCollection = note,
   const tx = new Tx(d.store, by, d.clock.now(), more.key, () => "fixed", c => c === of, () => assert.fail("no nested decision"));
   if (more.revision) tx.expect(more.revision);
   fn(tx);
-  const changes = tx.end();
+  const changes = await tx.end();
   if (!changes.length) return undefined;
-  const { act, saved } = d.store.commit({ by, via: "window", op: "judge.write", do: changes, ...(more.key && { key: more.key, sum: "same", out: null }) });
-  await saved;
+  const act = await d.store.commit({ by, via: "window", op: "judge.write", do: changes, ...(more.key && { req: await d.store.hash([by.person, null, more.key]), sum: await d.store.hash(["judge.write", null]), out: null }) });
+
   return act;
 }
 const titles = (d: Device) => d.tasks().map(task => task.title).sort();
@@ -100,7 +100,7 @@ test("one value of a wrong kind hides no other record of the collection", async 
   const a = await open(1);
   await decide(a, tx => tx.create(note, { title: "fine", stage: "draft" }, { key: id }));
   const act = (await a.act((a.store.table(note).get(id) as any).$.made.act))!;
-  await a.receive([file([{ ...act, act: "handmade0000.1", do: [{ in: note.name, id: "note:odd", made: true, set: { title: "odd", stage: "draft", tags: 5, "tags/x": "x" } }] }])]);
+  await a.receive([file([{ ...act, act: "handmade0000.1", do: [{ in: note.id, id: "note:odd", made: true, seen: [], set: { title: "odd", stage: "draft", tags: 5, "tags/x": "x" } }] }])]);
   assert.ok([...a.store.table(note).all()].some(row => (row as any).key === id));
 });
 
@@ -230,7 +230,7 @@ test("a value this Orbit does not know reads as the natural one and is marked", 
   const a = await open(1);
   await decide(a, tx => tx.create(note, { title: "work", stage: "draft" }, { key: id }));
   const act = (await a.act((a.store.table(note).get(id) as any).$.made.act))!;
-  await a.receive([file([{ ...act, act: "handmade0000.1", do: [{ in: note.name, id: "note:new", made: true, set: { title: "new", stage: "archived" } }] }])]);
+  await a.receive([file([{ ...act, act: "handmade0000.1", do: [{ in: note.id, id: "note:new", made: true, seen: [], set: { title: "new", stage: "archived" } }] }])]);
   const row = a.store.lookUp.get(note, "note:new")!;
   assert.equal(row.stage, "draft");
   assert.deepEqual(row.$.open, [{ is: "unreadable", field: "stage" }]);
