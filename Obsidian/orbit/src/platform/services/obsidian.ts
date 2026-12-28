@@ -69,6 +69,7 @@ function pageInput(files: ObsidianFilesController): Extension {
 }
 
 interface HostServicesOptions {
+  readonly signal?: AbortSignal;
   readonly registerEditorExtension: (extension: Extension) => void;
   readonly app: App;
   readonly person?: string;
@@ -86,7 +87,7 @@ export async function createHostServices(options: HostServicesOptions): Promise<
 
 async function prepareServices(options: HostServicesOptions, lifetime: AbortController): Promise<HostServicesRuntime> {
   const { app } = options;
-  const { signal } = lifetime;
+  const signal = options.signal ? AbortSignal.any([lifetime.signal, options.signal]) : lifetime.signal;
   const borrowed = probeBorrowed(app, { desktop: false });
   const desktop = !Platform.isMobile && !borrowed.get("appMobileFlag");
   let detectGit: (() => boolean) | undefined;
@@ -102,8 +103,9 @@ async function prepareServices(options: HostServicesOptions, lifetime: AbortCont
     }
   }
 
+  signal.throwIfAborted();
   const bridge = createSignalBridge();
-  const time = createClock(window, document, signal);
+  const time = createClock(window, document, signal, !desktop);
 
   const filesCtrl = createObsidianFiles({
     app,
@@ -140,6 +142,7 @@ async function prepareServices(options: HostServicesOptions, lifetime: AbortCont
   const saveAsSvc = await createObsidianSaveAs({ desktop, borrowed });
   const printingCtrl = await createObsidianPrinting({ desktop, borrowed, signal });
 
+  signal.throwIfAborted();
   let attachedOrbit: Orbit | undefined;
   const leavingCtrl = createLeavingController({
     clock: time,

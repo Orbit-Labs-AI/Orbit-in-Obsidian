@@ -11,6 +11,7 @@ async function enable(host) {
   await host.enablePlugins([]);
   await host.eval(async () => {
     await app.plugins.enablePlugin("orbit");
+    await app.plugins.plugins.orbit?.ready;
     if (!app.plugins.plugins.orbit?.running) throw Error("Host services did not load");
   });
 }

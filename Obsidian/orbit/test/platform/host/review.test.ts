@@ -222,14 +222,20 @@ test("small files stay while another device shares the folder and nothing proves
 });
 
 async function plugin(t: TestContext) {
+  const document = Object.assign(new EventTarget(), { documentElement: { style: {} } });
+  Object.assign(globalThis, { window: Object.assign(new EventTarget(), { document }), document });
+  t.after(() => {
+    Reflect.deleteProperty(globalThis, "window");
+    Reflect.deleteProperty(globalThis, "document");
+  });
   const hooks = registerHooks({
     resolve: (name, context, next) => name === "obsidian" ? { url: "stub:obsidian", shortCircuit: true } : next(name, context),
-    load: (url, context, next) => url === "stub:obsidian" ? { format: "module", shortCircuit: true, source: "export class Plugin { constructor(app) { this.app = app; } registerEvent() {} } export class Notice {} export const getLanguage = () => 'en'; export const Platform = { isMobile: true };" } : next(url, context),
+    load: (url, context, next) => url === "stub:obsidian" ? { format: "module", shortCircuit: true, source: "export class Plugin { constructor(app) { this.app = app; } registerEvent() {} registerEditorExtension() {} } export class MarkdownView {} export const editorInfoField = {}; export class Notice {} export const getLanguage = () => 'en'; export const Platform = { isMobile: true };" } : next(url, context),
   });
   t.after(() => hooks.deregister());
   const { default: OrbitPlugin } = await import("../../../src/main.ts");
   const never = new Promise<never>(() => {}), asked = Promise.withResolvers<void>();
-  const app = { appId: "vault", workspace: { on() {} }, vault: { on() {}, offref() {}, adapter: { stat() { asked.resolve(); return never; } } } };
+  const app = { appId: "vault", workspace: { on() {}, offref() {} }, vault: { on() {}, offref() {}, getAllLoadedFiles() { return []; }, adapter: { stat() { asked.resolve(); return never; } } } };
   const orbit = new (OrbitPlugin as unknown as new (app: unknown) => { onload(): Promise<void>; close(): Promise<void> })(app);
   return { orbit, asked: asked.promise };
 }
@@ -246,7 +252,7 @@ test("a disk that does not answer keeps neither Obsidian from opening nor from q
   const { orbit, asked } = await plugin(t), opening = orbit.onload();
   opening.catch(() => {});
   const opened = await within(1_000, opening);
-  await asked;
+  assert.equal(await within(2000, asked), "done", "startup reached the deliberately stalled adapter");
   const quit = await within(6_000, orbit.close());
   assert.deepEqual({ opened, quit }, { opened: "done", quit: "done" });
 });
