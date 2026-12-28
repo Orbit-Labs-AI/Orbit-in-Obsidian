@@ -1,0 +1,39 @@
+# Document model (`docmodel`)
+
+English | [简体中文](README.zh-CN.md)
+
+Reads a note as blocks and is the only module that writes into notes. Whoever wants to change a note, an agent, the interface or another module, goes through it.
+
+## Contract
+
+Declared in `Obsidian/orbit/src/contracts/docmodel.ts`:
+
+- `getOutline` (`docmodel.get-outline`): the headings of a note with the size of each section.
+- `getBlocks` (`docmodel.get`): blocks with their places, page by page from one version. Text that is not saved yet counts.
+- `patchNote` (`docmodel.patch`): `replace`, `remove`, `words`, `insert` and `move`, all edits or none, one step of undo. It returns the new version and the edits that take the change back.
+- `growingAnswers` (`docmodel.growing`): an answer that is shown beside its block while it grows and enters the text once, with `push`, `finish` and `drop`.
+- `noteRegions` (`docmodel.region`): a module names the parts of a note that it writes by itself. Everybody else is told which operation to use.
+- `intents` (`docmodel.intents`): on this device only, the last 300 writes that had a key.
+
+Notes are reached only through `Pages` of the host. Without it the operations answer that notes cannot be read or written here.
+
+## Behaviour
+
+- **What looks alike may be shown, it is never written.** A place may be written if every edit since the reading was seen, or if its author's `^id` stands in the note exactly once. Everything else is refused with the text that stands there now, its place and the version to pass next.
+- Keys pressed in an editor are seen, in whichever editor of the note they were pressed. A change that arrives from the disk is a comparison of two texts: it carries a block only if the block stands unchanged between the same neighbours, its words nowhere else, and theirs as often as before. In a closed note nothing is seen.
+- An `^id` is the block that carries it, as in Obsidian. If somebody copies a block with its `^id` and deletes the first one, the copy is meant.
+- A version names one moment of a note. A note that comes back to an old text gets a new version.
+- Everything is checked before the first byte moves: overlapping edits, open code blocks, formulas and comments, repeated `^id`s, blocks that were not named, the regions of other modules, characters cut in two.
+- With a `key` the text before and after is kept on the device before the note is touched. After a crash the same key finds the one (nothing was written) or the other (it was). If the note reads otherwise by then, the answer is `conflict`, and nothing is written twice.
+- `saved` says whether the file has the words. `false` means that they stand in the open note and are saved with it.
+- Line ends, a byte order mark and everything outside the change stay as they are, byte for byte.
+
+## An answer that grows
+
+The box hangs in the editor at the beginning of a line and is no part of the text. New text is drawn into the box directly, at most every 32 ms, without a transaction, so it disturbs neither typing nor the composing of a character. If its block is deleted, the box says so, and `finish` is refused with the blocks that may be meant; taking the deletion back brings it home. An answer ends with its caller.
+
+## Limits
+
+- The box is drawn in the editor, not in Reading view.
+- `docmodel.changed`, which tells other modules what has changed in a note, comes with the first module that listens.
+- Obsidian 1.16.2 was used for the check `test/modules/docmodel/docmodel.app.check.ts`; phones have not been checked.

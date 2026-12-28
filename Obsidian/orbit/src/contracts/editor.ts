@@ -173,6 +173,11 @@ export interface ShownHandle {
   unload(): void;
 }
 
+export interface MarkdownHandle extends ShownHandle {
+  /** Shows other Markdown in the same place; the old one stays until the new one is drawn. */
+  update(text: string): Promise<void>;
+}
+
 export interface FieldHandle extends ShownHandle {
   readonly el: HTMLElement;
   text: string;
@@ -205,7 +210,7 @@ export interface BoundFields {
   field(parent: HTMLElement, options: FieldOptions): FieldHandle;
   composer(parent: HTMLElement, options: ComposerOptions): ComposerHandle;
   text(parent: HTMLElement, options: TextOptions): TextHandle;
-  show(parent: HTMLElement, options: ShowOptions): ShownHandle;
+  show(parent: HTMLElement, options: ShowOptions): MarkdownHandle;
 }
 
 export type FieldsService = (life: FieldLife) => BoundFields;

@@ -183,6 +183,10 @@ export class OriginTracker {
     };
   }
 
+  carries(path: string): boolean {
+    return this.#carrierActive > 0 || (this.#carrier.get(normalizeVaultPath(path)) ?? -1) >= this.#clock.now();
+  }
+
   consume(path: string, kind: RawFileEvent["kind"]): Origin {
     const clean = normalizeVaultPath(path);
     const now = this.#clock.now();
@@ -195,7 +199,7 @@ export class OriginTracker {
     }
     const carrierUntil = this.#carrier.get(clean);
     if (carrierUntil !== undefined) {
-      this.#carrier.delete(clean);
+      queueMicrotask(() => { if (this.#carrier.get(clean) === carrierUntil) this.#carrier.delete(clean); });
       if (carrierUntil >= now) return { is: "carrier" };
     }
     if (this.#carrierActive > 0) return { is: "carrier" };

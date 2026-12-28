@@ -1,0 +1,269 @@
+import { collection, contract, flag, give, list, maybe, one, operation, orNull, pages, point, shape, text, whole, writes } from "../kernel/index.ts";
+import type { Caller, Of, Words } from "../kernel/index.ts";
+
+const PLACE = 2_000;
+const TEXT = 1_000_000;
+
+const noteAt = text(1_100, {
+  en: "The note: its path in the vault, such as Projects/Delta.md, or its lasting key (file:…)",
+  zh: "哪篇笔记：在仓库中的路径，如 Projects/Delta.md，或持久编号（file:…）",
+});
+const place = (says: Words) => text(PLACE, says);
+const version = (says: Words = { en: "Which text of the note this answer was made from; pass it on as `since`", zh: "这次回答依据的笔记版本，写入时作为 since 传回" }) => text(40, says);
+
+export const noteEdit = shape({
+  do: one({
+    replace: { en: "Put `text` in place of the whole block", zh: "用 text 换掉整个块" },
+    remove: { en: "Take the block out", zh: "删去这个块" },
+    words: { en: "Change only the words `find` inside the block into `text`; an empty `text` deletes them", zh: "只把块中的 find 改成 text；text 为空就是删去这些字" },
+    insert: { en: "Put `text` beside the block; without `at` at the end of the note", zh: "在块旁边加入 text；不写 at 就加在笔记末尾" },
+    move: { en: "Move the block beside the block `to`", zh: "把这个块移到 to 旁边" },
+  }, { en: "What happens", zh: "做什么" }),
+  at: maybe(place({ en: "The block, exactly as docmodel.get or docmodel.get-outline named it, such as /k3f9x2ab. A place of a heading from the outline means its whole section", zh: "目标块，照抄 docmodel.get 或 docmodel.get-outline 给出的位置，如 /k3f9x2ab；大纲中标题的位置代表整个章节" })),
+  text: maybe(text(TEXT, { en: "Markdown as if the block stood alone: no `> ` of a quote around it, no indent of a list around it", zh: "按这个块单独存在来写 Markdown，不带外层引用的 > 和外层列表的缩进" })),
+  find: maybe(text(TEXT, { en: "For `words`: letters that stand in the block exactly once", zh: "用于 words：在块中恰好出现一次的原文" })),
+  to: maybe(place({ en: "For `move`: the block beside which it goes", zh: "用于 move：移到哪个块旁边" })),
+  where: maybe(one({
+    before: { en: "Before the block", zh: "块之前" },
+    after: { en: "After the block", zh: "块之后" },
+    end: { en: "Inside, as the last part: of a section, a list, an item, a quote, a table or the note", zh: "放进去，成为最后一部分：章节、列表、列表项、引用、表格或整篇笔记" },
+  }, { en: "For `insert` and `move`; `after` unless said otherwise", zh: "用于 insert 和 move；不写就是 after" })),
+}, { en: "One change", zh: "一处修改" });
+export type NoteEdit = Of<typeof noteEdit>;
+
+const heading = shape({
+  at: place({ en: "The section under this heading", zh: "这个标题下的整个章节" }),
+  level: whole(1, 6, { en: "Level of the heading", zh: "标题级别" }),
+  title: text(TEXT, { en: "Words of the heading", zh: "标题文字" }),
+  blocks: whole(0, 1_000_000, { en: "Blocks below it, with those of its subsections", zh: "其下的块数，含下级章节" }),
+  characters: whole(0, 100_000_000, { en: "Characters of the section", zh: "章节字数" }),
+});
+
+export const getOutline = operation({
+  id: "docmodel.get-outline",
+  feature: "docmodel.read-by-places",
+  does: "read",
+  agent: "may",
+  uses: [pages],
+  name: { en: "Read the outline of a note", zh: "读取笔记大纲" },
+  what: {
+    en: "Gives the headings of a note with the size of each section. Read it first when a note may be long, then read the sections you need with docmodel.get.",
+    zh: "列出笔记的标题和各章节的长短。笔记可能很长时先读大纲，再用 docmodel.get 读需要的章节。",
+  },
+  input: shape({ file: noteAt }),
+  output: shape({
+    path: text(1_100, { en: "Where the note is", zh: "笔记路径" }),
+    version: version(),
+    characters: whole(0, 100_000_000, { en: "Characters of the whole note", zh: "整篇字数" }),
+    headings: list(heading, 100_000, { en: "Headings in order", zh: "按顺序排列的标题" }),
+  }),
+  example: { input: { file: "Projects/Delta.md" } },
+});
+
+export const getBlocks = operation({
+  id: "docmodel.get",
+  feature: "docmodel.read-by-places",
+  does: "read",
+  agent: "may",
+  uses: [pages],
+  name: { en: "Read blocks of a note", zh: "按块读取笔记" },
+  what: {
+    en: "Gives the blocks of a note or of one section, each with the place by which docmodel.patch changes it. What is open in the editor counts, also when it is not saved yet. If more is left, call again with `next` as `after`.",
+    zh: "读取整篇笔记或一个章节的块，每个块都带有位置，供 docmodel.patch 修改时使用。编辑器中尚未保存的文字也算在内。没有读完时，把 next 作为 after 再次调用。",
+  },
+  input: shape({
+    file: noteAt,
+    at: maybe(place({ en: "Only this section or block; left out: the whole note", zh: "只读这个章节或块；不写就是整篇笔记" })),
+    since: maybe(version({ en: "The version in which `at` was named", zh: "给出 at 时的版本" })),
+    words: maybe(text(1_000, { en: "Only blocks in which these letters stand", zh: "只要含有这些文字的块" })),
+    budget: maybe(whole(200, 200_000, { en: "Characters in one answer, 12,000 unless said otherwise", zh: "一次最多返回的字数，默认 12000" })),
+    after: maybe(text(PLACE + 80, { en: "`next` of the answer before", zh: "上一次回答中的 next" })),
+  }),
+  output: shape({
+    path: text(1_100, { en: "Where the note is", zh: "笔记路径" }),
+    version: version(),
+    blocks: list(shape({
+      at: place({ en: "The place of the block in this version", zh: "块在这个版本中的位置" }),
+      kind: text(40, { en: "Kind of block, such as paragraph, item, table", zh: "块的类型，如 paragraph、item、table" }),
+      text: text(TEXT, { en: "Its Markdown, as if it stood alone", zh: "块的 Markdown，按单独存在来写" }),
+      cut: maybe(whole(1, 100_000_000, { en: "Characters that did not fit", zh: "没有放下的字数" })),
+    }), 100_000, { en: "The blocks in order", zh: "按顺序排列的块" }),
+    left: shape({
+      blocks: whole(0, 1_000_000, { en: "Blocks not given yet", zh: "还没返回的块数" }),
+      characters: whole(0, 100_000_000, { en: "Characters not given yet", zh: "还没返回的字数" }),
+    }),
+    next: orNull(text(PLACE + 80, { en: "Pass it as `after` to read on; null at the end", zh: "作为 after 传入以继续读取；读完时为 null" })),
+  }),
+  refuses: {
+    "no-note": { en: "There is no such note.", zh: "没有这篇笔记。" },
+    stale: { en: "The note has changed since the first page of this reading.", zh: "读第一页之后笔记已有修改。" },
+    unsure: { en: "The place can no longer be told apart from others.", zh: "无法确定是哪个位置。" },
+    gone: { en: "The place is no longer in the note.", zh: "笔记中已没有这个位置。" },
+    busy: { en: "The note cannot be read at this moment.", zh: "暂时无法读取这篇笔记。" },
+  },
+  example: { input: { file: "Projects/Delta.md", words: "sediment" } },
+});
+
+export const patchNote = operation({
+  id: "docmodel.patch",
+  feature: "docmodel.patch",
+  does: "reach",
+  agent: "may",
+  uses: [pages],
+  name: { en: "Change blocks of a note", zh: "修改笔记中的块" },
+  what: {
+    en: "Changes, adds, removes or moves only the blocks that are named, all of them or none, as one step of undo. Read the note with docmodel.get first, and pass its `version` as `since` and the places it gave as `at`. If a block may be another one than was read, nothing is written, and the refusal says what stands there now and what to pass next.",
+    zh: "只修改、加入、删除或移动指定的块，要么全部写入，要么都不写，撤销一次即可全部撤回。先用 docmodel.get 读笔记，把得到的 version 作为 since，把块的位置作为 at。无法确定目标仍是读到的那个块时不会写入，并会说明现在的内容和接下来应传入的值。",
+  },
+  input: shape({
+    file: noteAt,
+    since: maybe(version({ en: "`version` of the reading from which the places come. Only blocks with an author's ^id can do without it", zh: "给出这些位置的那次读取的 version；只有作者写了 ^id 的块可以不带" })),
+    edits: list(noteEdit, 200, { en: "The changes; all places count from the note as it was read", zh: "各处修改，位置都以读到的笔记为准" }),
+    key: maybe(text(200, { en: "A name for this piece of work, if it may be asked twice: the same key never writes twice", zh: "这次写入的名称；同一名称再次请求也只写一次" })),
+    dryRun: maybe(flag({ en: "Check everything and write nothing", zh: "只检查，不写入" })),
+  }),
+  output: shape({
+    path: text(1_100, { en: "Where the note is", zh: "笔记路径" }),
+    version: version({ en: "The note as it is now; pass it as `since` of the next change", zh: "写入后的版本，下次修改时作为 since" }),
+    back: list(noteEdit, 1_000, { en: "The edits that take this change back; new blocks are named here", zh: "撤回这次修改所需的 edits，新块的位置也在其中" }),
+    saved: flag({ en: "Whether it is in the file; false: it stands in the open note and is saved with it", zh: "是否已写入文件；false 表示已在打开的笔记中，随笔记一起保存" }),
+    already: flag({ en: "Whether it stood there before this call", zh: "调用之前是否已经写入" }),
+  }),
+  says: ({ file, edits }, language, nameOf) => {
+    const name = file.startsWith("file:") ? nameOf(file) : file;
+    return language === "zh" ? `修改笔记“${name}”（${edits.length} 处）` : `Change "${name}" (${edits.length} ${edits.length === 1 ? "edit" : "edits"})`;
+  },
+  refuses: {
+    invalid: { en: "An edit lacks something or says too much.", zh: "有一处修改缺少内容或写错。" },
+    changed: { en: "The block was changed after it was read.", zh: "读取之后这个块已有修改。" },
+    unsure: { en: "It is not certain which block is meant.", zh: "无法确定是哪个块。" },
+    gone: { en: "The block is no longer in the note.", zh: "笔记中已没有这个块。" },
+    words: { en: "The letters to change do not stand exactly once in the block.", zh: "要改的文字在块中没有恰好出现一次。" },
+    overlap: { en: "Two edits touch the same text.", zh: "两处修改有重叠。" },
+    spills: { en: "The change would alter blocks that were not named.", zh: "这样修改会影响没有指定的块。" },
+    broken: { en: "The text would break the note.", zh: "这段文字会破坏笔记的结构。" },
+    managed: { en: "Orbit keeps this part of the note by itself.", zh: "这一部分由 Orbit 自行维护。" },
+    conflict: { en: "It cannot be told whether an earlier attempt was written.", zh: "无法确定之前那次是否已经写入。" },
+    reused: { en: "The key belongs to another change.", zh: "这个 key 已用于另一次修改。" },
+    busy: { en: "The note cannot be changed at this moment.", zh: "暂时无法修改这篇笔记。" },
+    "no-note": { en: "There is no such note.", zh: "没有这篇笔记。" },
+  },
+  example: { input: { file: "Projects/Delta.md", since: "k3f9x2ab01", edits: [{ do: "words", at: "/7mq2c1xd", find: "120 million", text: "about 118 million" }, { do: "insert", at: "/p0s8wz4e", where: "after", text: "Checked against the survey of 2025." }] } },
+});
+
+export const intents = collection({
+  id: "docmodel.intents",
+  feature: "docmodel.patch",
+  name: { en: "Writes into notes", zh: "对笔记的写入" },
+  place: "device",
+  most: 300,
+  key: { key: text(80, { en: "Whose key for which work", zh: "谁的哪项工作" }) },
+  shownAs: "path",
+  fields: {
+    path: text(1_100, { en: "The note", zh: "笔记" }),
+    file: maybe(text(200, { en: "Its lasting key", zh: "笔记的持久编号" })),
+    request: text(40, { en: "What was asked for", zh: "请求的内容" }),
+    was: text(40, { en: "Version before", zh: "写入前的版本" }),
+    version: text(40, { en: "Version after", zh: "写入后的版本" }),
+    back: text(5_000_000, { en: "What takes it back", zh: "撤回所需的修改" }),
+    done: flag({ en: "Known to be written", zh: "已确认写入" }),
+  },
+});
+
+export const keepIntent = operation({
+  id: "docmodel.set-intent",
+  feature: "docmodel.patch",
+  does: "write",
+  silent: true,
+  agent: "may",
+  name: { en: "Keep what is about to be written", zh: "记下即将写入的内容" },
+  what: { en: "Notes on this device which text a write into a note begins from and ends in, so that it never happens twice.", zh: "在这台设备上记下一次笔记写入前后的版本，避免重复写入。" },
+  input: shape({
+    key: text(80, { en: "Whose key for which work", zh: "谁的哪项工作" }),
+    path: text(1_100, { en: "The note", zh: "笔记" }),
+    file: orNull(text(200, { en: "Its lasting key", zh: "笔记的持久编号" })),
+    request: text(40, { en: "What was asked for", zh: "请求的内容" }),
+    was: text(40, { en: "Version before", zh: "写入前的版本" }),
+    version: text(40, { en: "Version after", zh: "写入后的版本" }),
+    back: text(5_000_000, { en: "What takes it back", zh: "撤回所需的修改" }),
+    done: flag({ en: "Known to be written", zh: "已确认写入" }),
+  }),
+  writes: [writes(intents, { create: true, fields: ["path", "file", "request", "was", "version", "back", "done"] })],
+});
+
+export type NoteWhy =
+  | "changed" | "unsure" | "gone" | "words" | "overlap" | "spills" | "broken" | "managed"
+  | "conflict" | "reused" | "busy" | "stopped" | "no-note" | "homeless" | "closed";
+export interface NoteCandidate { readonly at: string; readonly text: string }
+export interface NoteRefusal {
+  readonly edit: number;
+  readonly why: NoteWhy;
+  /** The block that was meant, as it stands now. */
+  readonly now?: NoteCandidate;
+  /** Blocks that may be meant, those with the same words first. */
+  readonly candidates?: readonly NoteCandidate[];
+  /** The operation that may change this part. */
+  readonly use?: string;
+}
+
+export type NoteWritten = Of<NonNullable<typeof patchNote["output"]>>;
+export interface NoteRefused { readonly refused: readonly NoteRefusal[]; readonly version: string | null }
+
+export interface GrowingRequest {
+  /** Path of the note or its lasting key. */
+  readonly file: string;
+  /** The block it belongs to, as docmodel.get named it; empty for the end of the note. */
+  readonly at: string;
+  /** The version in which `at` was named. */
+  readonly since?: string | undefined;
+  /** `instead` puts the answer in place of the block, and only if nobody has changed the block meanwhile. */
+  readonly where: "before" | "after" | "end" | "instead";
+  /** One answer has one key: asking again gives the same answer, and it is written once. */
+  readonly key: string;
+}
+/** An answer that is shown in the note while it grows, and is no part of the note before `finish`. Once it has ended, every call does nothing. */
+export interface GrowingAnswer {
+  readonly text: string;
+  /** `homeless`: its block is gone or can't be told apart any more; it stays visible, and `finish` is refused with the places that may be meant. */
+  readonly state: "open" | "homeless" | "written" | "dropped";
+  /** Takes the next piece of Markdown. It is drawn once a frame, however many pieces come. */
+  push(more: string): void;
+  /** Writes the whole answer in one step of undo. After a refusal nothing is written and the answer is still there. */
+  finish(): Promise<NoteWritten | NoteRefused>;
+  /** Takes it away; the note stays as it is. */
+  drop(): void;
+}
+export interface GrowingAnswers {
+  /** `caller` is the one that a callback was given; its end drops an answer that is not finished. */
+  begin(request: GrowingRequest, caller: Caller): Promise<GrowingAnswer | NoteRefused>;
+}
+export const growingAnswers = point<Record<never, never>, GrowingAnswers>({
+  id: "docmodel.growing",
+  feature: "docmodel.drafts",
+  name: { en: "Answers that grow in a note", zh: "在笔记中逐步显示的回答" },
+  eager: true,
+});
+
+export interface NoteRegion { readonly from: number; readonly to: number }
+/** Parts of a note that a module writes by itself. Whoever else would touch them is told which operation to use. */
+export const noteRegions = point<{ readonly use: string }, (text: string) => Iterable<NoteRegion>>({
+  id: "docmodel.region",
+  feature: "docmodel.managed-regions",
+  name: { en: "Part of a note that a module keeps", zh: "由模块维护的笔记区域" },
+  eager: true,
+});
+
+export const docmodelModule = contract({
+  id: "docmodel",
+  fixed: true,
+  name: { en: "Document model", zh: "文档模型" },
+  what: { en: "Reads notes as blocks and is the only one that writes into them, exactly where it was meant.", zh: "按块读取笔记，并作为唯一的写入途径，只改指定的位置。" },
+  collections: [intents],
+  operations: { getBlocks, getOutline, patchNote, keepIntent },
+  points: [growingAnswers, noteRegions],
+  gives: [give(growingAnswers, { id: "docmodel.growing", feature: "docmodel.drafts", data: {} })],
+  skill: {
+    en: "To change a note: docmodel.get-outline if it is long, docmodel.get for the part you need, then docmodel.patch with `since` = the version you read and `at` = the places you were given. Copy places, never make them up. Prefer `words` for a small change. If it is refused, nothing was written: the refusal gives the fresh version, place and text, so decide again with these and call once more. Never retype a whole note to change a part of it.",
+    zh: "修改笔记时：笔记较长先用 docmodel.get-outline，再用 docmodel.get 读需要的部分，然后调用 docmodel.patch，since 填读到的 version，at 照抄得到的位置，不要自己编造。小改动优先用 words。被拒绝表示什么都没有写入，提示中会给出最新的版本、位置和文字，据此重新判断后再调用一次。不要为了改一处而重写整篇笔记。",
+  },
+});
