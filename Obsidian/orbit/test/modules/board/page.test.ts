@@ -172,6 +172,25 @@ describe("the board on a page, on the real kernel", { concurrency: 3 }, () => {
     ok(Math.abs(await wide() - pulled) <= 1)
   }))
 
+  test("opened again, the list stands where one had read, and Today begins where Today was", { timeout: 40_000 }, () => stand({ data: "ugly", team: true, lang: "en" }, async page => {
+    const seen = () => page.screen.run(() => { const box = document.querySelector(".orbit-page-body")!.getBoundingClientRect(); return [...document.querySelectorAll<HTMLElement>(".orbit-list-line[data-kind=row]")].filter(line => { const at = line.getBoundingClientRect(); return at.top >= box.top && at.bottom <= box.bottom }).map(line => line.dataset["id"]!) }), first = await seen()
+    await page.press("List", ".orbit-page-controls")
+    await page.until("the list", () => document.querySelector("h2")!.innerText === "All tasks")
+    await page.screen.run(() => { const at = document.querySelector(".orbit-list")!; let up = at.parentElement!; while (up.scrollHeight <= up.clientHeight + 1 || getComputedStyle(up).overflowY === "visible") up = up.parentElement!; up.scrollTop = 1200 })
+    await page.screen.rest(500)
+    const before = await seen()
+    ok(before.length > 4)
+    await page.screen.run(() => board.show())
+    await page.until("the list again", () => document.querySelector("h2")?.innerText === "All tasks" && document.querySelectorAll(".orbit-list-line").length > 4)
+    await page.screen.rest(300)
+    const again = await seen()
+    ok(again.includes(before.at(-1)!) && again.filter(id => before.includes(id)).length >= before.length - 1, `${before.length} rows, ${again.filter(id => before.includes(id)).length} of them again`)
+    await page.press("Today", ".orbit-page-controls")
+    await page.until("Today", () => document.querySelector("h2")!.innerText === "Today")
+    await page.screen.rest(200)
+    deepStrictEqual(await seen(), first)
+  }))
+
   test("keys on a row: s opens its state, d its day, slash the search; nothing happens while one types", { timeout: 40_000 }, () => stand({ lang: "en", view: { layout: "list" } }, async page => {
     const [first] = await page.titles()
     const focus = () => page.screen.run((selector: string) => { document.querySelector<HTMLElement>(selector)!.focus() }, lineOf(first!))
