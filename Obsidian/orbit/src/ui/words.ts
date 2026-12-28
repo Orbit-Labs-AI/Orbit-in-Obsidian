@@ -8,6 +8,9 @@ export const inLanguage = (words: Words, language: Language): string => words[la
 /** Data that reads the same in every language: a title, a name, a path. */
 export const asWritten = (text: string): Words => [text, text];
 
+/** A number with its noun: `counted(3, "项任务", "task", "tasks")` reads 3 项任务 and 3 tasks. */
+export const counted = (count: number, zh: string, one: string, many: string): Words => [`${count} ${zh}`, `${count} ${count === 1 ? one : many}`];
+
 /** Puts values into the {places} of a sentence, in both languages at once. */
 export function fill(words: Words, values: Readonly<Record<string, string | number | Words>>): Words {
   const put = (text: string, at: 0 | 1) => text.replace(/\{(\w+)\}/g, (place, name: string) => {

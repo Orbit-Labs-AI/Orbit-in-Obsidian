@@ -1,0 +1,47 @@
+@layer orbit.parts {
+  .orbit-item-link {
+    padding-block: 4px;
+    color: var(--orbit-link);
+    overflow-wrap: anywhere;
+    cursor: pointer;
+  }
+
+  .orbit-item-link:is([data-to="task"], [data-to="decision"]) {
+    color: var(--orbit-ink);
+  }
+
+  .orbit-item-link:hover > .orbit-item-link-title {
+    text-decoration: underline 1px;
+    text-underline-offset: 0.25em;
+  }
+
+  .orbit-item-link-sign {
+    display: inline-block;
+    margin-inline-end: 0.3em;
+    font-size: 0.85em;
+    vertical-align: -0.12em;
+  }
+
+  .orbit-item-link-number {
+    color: var(--orbit-soft);
+    font-size: 0.875em;
+    font-variant-numeric: tabular-nums;
+    white-space: nowrap;
+  }
+
+  .orbit-item-link[data-missing] {
+    color: var(--orbit-soft);
+    cursor: default;
+  }
+
+  .orbit-item-link[data-missing] > .orbit-item-link-title,
+  .orbit-item-link[data-missing]:hover > .orbit-item-link-title {
+    text-decoration: line-through 1px;
+  }
+
+  @media (hover: none) {
+    .orbit-item-link {
+      padding-block: calc((45px - 1.15em) / 2);
+    }
+  }
+}

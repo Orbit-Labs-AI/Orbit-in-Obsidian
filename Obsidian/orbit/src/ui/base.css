@@ -108,6 +108,15 @@
     border-radius: var(--radius-s);
   }
 
+  .orbit[data-unseen] {
+    position: absolute;
+    inline-size: 1px;
+    block-size: 1px;
+    overflow: hidden;
+    clip-path: inset(50%);
+    white-space: nowrap;
+  }
+
   .orbit[hidden] {
     display: none !important;
   }

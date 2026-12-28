@@ -1,4 +1,4 @@
-import { Button, IconButton, TextField, Toolbar, UnfoldingAction, component, h, openDialog, s, state, treeTable, type Ground, type Life } from "../../src/ui/index.ts";
+import { Button, EditableWord, IconButton, TextField, Toolbar, UnfoldingAction, component, h, openDialog, s, sentence, state, treeTable, type Ground, type Life } from "../../src/ui/index.ts";
 
 /** What must not compile. tsc fails when one of these lines is right after all: then its mark is not needed. */
 export function wrongUses(ground: Ground, life: Life) {
@@ -30,6 +30,17 @@ export function wrongUses(ground: Ground, life: Life) {
   h(Button, { label, onPress, blocked: true });
   // @ts-expect-error an action of a toolbar without words
   h(Toolbar, { label, actions: [{ id: "a", icon: "x", onPress }] });
+
+  const name = h(EditableWord, { name: label, value: label, change: { turn: onPress } });
+  // @ts-expect-error a word that nobody can name
+  h(EditableWord, { value: label, change: { turn: onPress } });
+  // @ts-expect-error locked without a reason
+  h(EditableWord, { name: label, value: label, change: { turn: onPress }, locked: true });
+  sentence(["{who}负责，{due}截止。", "{who} is the assignee, due {due}."], { who: name, due: label });
+  // @ts-expect-error a place without a value
+  sentence(["{who}负责，{due}截止。", "{who} is the assignee, due {due}."], { who: name });
+  // @ts-expect-error a place that only one language has
+  sentence(["{who}负责，{due}截止。", "{who} is the assignee."], { who: name, due: label });
 
   h(TextField, { label, value: title });
   // @ts-expect-error a value that could never be written back

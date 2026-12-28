@@ -1,0 +1,23 @@
+@layer orbit.parts {
+  .orbit-sentence-pattern {
+    max-inline-size: 47em;
+    line-height: 1.85;
+  }
+
+  .orbit-sentence-pattern[data-size="side"] {
+    color: var(--orbit-soft);
+    font-size: var(--orbit-side);
+  }
+
+  @supports (text-wrap: pretty) {
+    .orbit-sentence-pattern {
+      text-wrap: pretty;
+    }
+  }
+
+  @media (hover: none) {
+    .orbit-sentence-pattern {
+      line-height: 2.5;
+    }
+  }
+}

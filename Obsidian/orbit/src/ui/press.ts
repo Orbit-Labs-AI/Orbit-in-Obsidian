@@ -25,3 +25,10 @@ export function pressing(ui: { readonly life: Life; readonly ground: Ground }, n
     },
   };
 }
+
+/** For words that wrap with their sentence, which a real button cannot do: the two keys of a button. */
+export const byKeys = (press: () => void) => (event: KeyboardEvent) => {
+  if (event.isComposing || event.key !== "Enter" && event.key !== " ") return;
+  event.preventDefault();
+  if (!event.repeat) press();
+};

@@ -1,0 +1,20 @@
+@layer orbit.parts {
+  .orbit-chip {
+    position: relative;
+    display: inline-flex;
+    align-items: center;
+    gap: 0.3em;
+    color: var(--orbit-soft);
+    font-size: var(--orbit-side);
+    overflow-wrap: anywhere;
+  }
+
+  .orbit-chip > .orbit-icon {
+    inline-size: 1em;
+    block-size: 1em;
+  }
+
+  .orbit-chip-count {
+    font-variant-numeric: tabular-nums;
+  }
+}

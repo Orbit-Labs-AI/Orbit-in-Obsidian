@@ -1,0 +1,69 @@
+@layer orbit.parts {
+  .orbit-editable-word {
+    --orbit-below: 5px;
+    margin-inline: -2px;
+    padding: var(--orbit-below) 3px;
+    border-radius: var(--radius-s);
+    background: linear-gradient(var(--orbit-pen), var(--orbit-pen)) 0 calc(100% - var(--orbit-below) + 3px) / 100% 2px no-repeat;
+    -webkit-box-decoration-break: clone;
+    box-decoration-break: clone;
+    overflow-wrap: anywhere;
+    cursor: pointer;
+  }
+
+  .orbit-editable-word[data-short] {
+    white-space: nowrap;
+  }
+
+  .orbit-editable-word:is(:hover, [aria-expanded="true"]) {
+    background-color: var(--orbit-near);
+  }
+
+  .orbit-editable-word[data-missing] {
+    background-image: repeating-linear-gradient(90deg, var(--orbit-pen) 0 5px, transparent 5px 9px);
+    color: var(--orbit-soft);
+  }
+
+  .orbit-editable-word[data-tone="crit"] { color: var(--orbit-crit); }
+  .orbit-editable-word[data-tone="warn"] { color: var(--orbit-warn); }
+  .orbit-editable-word[data-tone="ai"] { color: var(--orbit-ai); }
+
+  .orbit-editable-word[data-state="locked"] {
+    background-image: none;
+    color: var(--orbit-soft);
+    cursor: default;
+  }
+
+  .orbit-editable-word[data-state="wrong"] {
+    background-image: none;
+    text-decoration: underline wavy 1.5px var(--orbit-crit);
+    text-decoration-skip-ink: none;
+    text-underline-offset: 0.3em;
+  }
+
+  .orbit-editable-word[data-state="changing"] {
+    background-color: var(--orbit-near);
+  }
+
+  .orbit-editable-word[data-state="changed"] {
+    background-color: color-mix(in oklab, var(--orbit-here) 13%, var(--orbit-ground));
+  }
+
+  .orbit-editable-word-sign {
+    display: inline-block;
+    margin-inline-end: 0.3em;
+    font-size: 0.875em;
+    vertical-align: -0.16em;
+  }
+
+  .orbit-editable-word-sign[data-after] {
+    margin-inline: 0.3em 0;
+    color: var(--orbit-soft);
+  }
+
+  @media (hover: none) {
+    .orbit-editable-word {
+      --orbit-below: calc((45px - 1.15em) / 2);
+    }
+  }
+}

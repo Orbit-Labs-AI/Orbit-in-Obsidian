@@ -5,5 +5,6 @@ import { mistakes } from "./proofs/mistakes.ts";
 import { parts } from "./proofs/parts.ts";
 import { table } from "./proofs/table.ts";
 import { tones } from "./proofs/tones.ts";
+import { words } from "./proofs/words.ts";
 
-provePages({ actions, tones, layers, parts, table, mistakes });
+provePages({ actions, words, tones, layers, parts, table, mistakes });
