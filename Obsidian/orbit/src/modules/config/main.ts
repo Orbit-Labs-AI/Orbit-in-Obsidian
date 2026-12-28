@@ -1,7 +1,7 @@
 import { implement } from "../../kernel/index.ts";
 import { config, settingsTab } from "../../contracts/config.ts";
 import { screens } from "../../ui/index.ts";
-import { drawSwitchOff } from "./features.ts";
+import { drawSwitchOff } from "./switches.ts";
 import { search } from "./search.ts";
 import { begun, finished, firstStart } from "./start.ts";
 import { settingsStay } from "./stay.ts";

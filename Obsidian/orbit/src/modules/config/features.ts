@@ -1,85 +1,9 @@
-import { switchModule, type Screen, type Stay } from "../../kernel/index.ts";
-import { switchOff, type ModuleState, type Name, type SettingsStay, type TabRow } from "../../contracts/config.ts";
-import { Button, component, h, mount, s, SettingIntro, state, Switch, type Host, type Language } from "../../ui/index.ts";
-import { sayName, toWords } from "./sentence.ts";
-
-const off: Name = { zh: "笔记和记录都还在。", en: "Its notes and records are still there." }, failed: Name = { zh: "没有启动。", en: "It did not start." };
-const nameOf = (all: readonly ModuleState[], id: string) => all.find(one => one.id === id)?.name ?? { zh: id, en: id };
-/** What stops along with it. */
-const along = (all: readonly ModuleState[], { takes }: ModuleState) => all.filter(({ id, fixed, state }) => takes.includes(id) && !fixed && state !== "off");
-/** The feature that has to come first: this one, or the one it needs that is off. */
-function first(all: readonly ModuleState[], one: ModuleState): ModuleState {
-  const need = all.find(({ id, state }) => state === "off" && one.needs?.includes(id));
-  return need ? first(all, need) : one;
-}
-
-export const features = (all: readonly ModuleState[]) => all.filter(({ fixed }) => !fixed);
-
-const FeatureRow = component({
-  id: "config-feature",
-  name: ["一项功能", "A feature"],
-  purpose: ["功能的名称和用途，右边是它的开关。", "The name of a feature and what it is for, with its switch at the end of the line."],
-  props: { id: s.text(), stay: s.own<SettingsStay>(), press: s.own<() => Event | null>() },
-  words: {},
-  role: "group",
-  keys: [],
-  states: { rest: ["平时", "At rest"] },
-}, ui => {
-  const { id, stay, press } = ui.props.peek(), all = state<readonly ModuleState[]>([]), on = state(true);
-  ui.life.own(stay.modules(next => { all.value = next; on.value = next.find(one => one.id === id)?.state !== "off"; }));
-  const turn = async (next: boolean) => {
-    const one = all.peek().find(one => one.id === id)!, from = { event: press() };
-    if (!next && along(all.peek(), one).length) {
-      await stay.invoke?.({ opens: switchOff, input: { module: id } }, from);
-      on.value = true;
-    } else await stay.invoke?.({ by: switchModule, input: { module: next ? first(all.peek(), one).id : id, on: next, for: "device" } }, from);
-  };
-  return () => {
-    const one = all.value.find(one => one.id === id);
-    if (!one) return null;
-    const start = first(all.value, one), note = one.state === "failed" ? one.says ?? failed : one.state !== "off" ? one.what : start === one ? off : { zh: `需要“${start.name.zh}”，它已停用。`, en: `Needs ${start.name.en}, which is off.` };
-    return h(Switch, { label: toWords(one.name), on, note: toWords(note), onChange: turn });
-  };
-});
-
-/** A row for each feature, so that Obsidian's own search finds it too. `focus` outlives a drawing, which follows every change. */
-export const featureRows = (all: readonly ModuleState[], host: Host, stay: SettingsStay, language: Language, focus: { on: string | null }): readonly TabRow[] => features(all).map(({ id, name, what }) => ({
-  id: `feature:${id}`, name: sayName(name, language), desc: sayName(what, language), aliases: [name.zh, name.en, what.zh, what.en], searchable: true, shown: () => true,
-  draw: into => {
-    const place = into as HTMLElement;
-    let last: Event | null = null;
-    const mounted = mount(host, place, () => h(FeatureRow, { id, stay, press: () => last }));
-    mounted.life.on(place, "click", event => { last = event; focus.on = id; }, { capture: true });
-    mounted.life.on(place, "focusout", event => { if (event.relatedTarget) focus.on = null; });
-    if (focus.on === id) mounted.life.after(0, () => { place.querySelector<HTMLElement>("[role=switch]")?.focus(); });
-    return () => { mounted.end(); };
-  },
-}));
-
-const SwitchOff = component({
-  id: "config-switch-off",
-  name: ["停用功能", "Switch off a feature"],
-  purpose: ["停用一项功能之前，说清会一起停用什么。", "Names what stops along with a feature before it is switched off."],
-  props: { screen: s.own<Screen>(), stay: s.own<Stay>(), settings: s.own<SettingsStay>() },
-  words: {},
-  role: "group",
-  keys: [],
-  states: { rest: ["平时", "At rest"] },
-}, ui => {
-  const { screen, stay, settings } = ui.props.peek(), { module } = screen.input as { module: string }, all = state<readonly ModuleState[]>([]);
-  ui.life.own(settings.modules(next => { all.value = next; }));
-  return () => {
-    const one = all.value.find(({ id }) => id === module);
-    if (!one) return null;
-    const { zh, en } = nameOf(all.value, module), names = along(all.value, one).map(({ name }) => name), more = { zh: names.map(one => one.zh).join("、"), en: names.map(one => one.en).join(", ") };
-    return [
-      h(SettingIntro, { text: [`“${zh}”停用后，${more.zh} 也会一起停用。笔记和记录都会留着。`, `Without ${en}, these stop too: ${more.en}. Notes and records stay.`] }),
-      h(Button, { label: ["停用", "Switch off"], tone: "main", onPress: async from => {
-        await stay.call(switchModule, { module, on: false, for: "device" }, { press: screen.pressed(from.event) });
-        screen.close();
-      } }),
-    ];
-  };
-});
-
-export const drawSwitchOff = (settings: SettingsStay) => (screen: Screen, stay: Stay) => { mount(screen, stay, () => h(SwitchOff, { screen, stay, settings })); };
+export const features = [
+  {"id":"config.complaints","zh":"说出问题就能找到原因","en":"Say what is wrong and get it fixed","what":"Name a complaint such as \"link cards don't appear\" in the search of the settings; Orbit looks at the modules, settings and states that can cause it, names the first cause and offers the change that helps."},
+  {"id":"config.explain","zh":"说明设置为什么是这个值","en":"See why a setting has its value","what":"See for one setting whether its value is the default, the team's, one's own or this device's, who wrote it and when, who has locked it, and take one's own value back.","solo":"changed: names only the default, one's own and this device's value"},
+  {"id":"config.first-start","zh":"首次启动只看一页","en":"Start on one page","what":"On first use Orbit finds out language, sync, workspace and old plugins by itself, says them as sentences whose words can be changed, and closes at one press; usage data is sent only after this page was shown.","solo":"changed: does not ask who one is"},
+  {"id":"config.own-appearance","zh":"保留个人外观或恢复团队外观","en":"Keep personal appearance over team theme","what":"Keep a member's own theme, colours, fonts and snippets on top of team-shared appearance on this device, with a button to revert to the team's appearance.","solo":"hidden"},
+  {"id":"config.search","zh":"用自己的话查找设置","en":"Find settings in your own words","what":"Find a setting, an action or a page by name in both languages, pinyin, old name or with typing mistakes; see what it is set to and where it stands, and change it in the result. The same words lead there from the search of Obsidian's settings."},
+  {"id":"config.unified-settings","zh":"统一 Orbit 设置中心与即时保存","en":"Unified Orbit settings pages with instant save","what":"One entry in Obsidian's settings with a page for each kind; every setting is a sentence whose word is changed in place and saved at once, what few people need stands on the same page under Advanced, and a module that is off says so and can be switched on there.","solo":"changed: pages, words and marks of a team do not appear; person settings follow the synced workspace across devices"},
+  {"id":"runtime.switch-modules","zh":"开启或关闭模块","en":"Switch modules on or off","what":"Switch a module on or off for this device, this person or the team; what is off leaves nothing running, and its records stay readable. Agents cannot do it.","solo":"changed: for this device or all my devices via the solo person layer, no team"},
+] as const;

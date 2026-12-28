@@ -25,6 +25,7 @@ export const levelOf = ({ at }: Setting): { readonly page: Page; readonly advanc
   const [page, group] = at!.split("/"), of = pageById(page as Page["id"])!;
   return { page: of, advanced: of.groups.find(({ id }) => id === group)?.level === "advanced" };
 };
+export const featureOf = (all: readonly ModuleState[], { id }: Setting): Name => all.find(one => one.id === id.split(".")[0])?.name ?? { zh: "Orbit", en: "Orbit" };
 const spoken = (words: readonly Name[]) => words.flatMap(({ zh, en }) => [...zh.split(" "), en]).filter(Boolean);
 const entry = (id: string, { zh, en }: Name, data: Hit, more: { readonly words?: readonly Name[]; readonly symptoms?: readonly string[] } = {}): MatchEntry<Hit> =>
   ({ id: `${data.kind}:${id}`, name: zh, altName: en, data, ...more.words ? { oldNames: spoken(more.words) } : {}, ...more.symptoms ? { symptoms: more.symptoms } : {} });
