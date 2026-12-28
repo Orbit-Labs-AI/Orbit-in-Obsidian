@@ -1,0 +1,58 @@
+import { command, contract, fence, flag, implement, operation, shape, text, view, way, type Module, type Screen, type Stay } from "../../../src/kernel/index.ts";
+import { mount, screens, sentence } from "../../../src/ui/index.ts";
+
+const what = { zh: "测试用的边界情形。", en: "An edge case for the tests." };
+const read = { feature: "edges.main", what, does: "read", agent: "may" } as const;
+const named = (id: string, zh: string, en: string) => ({ ...read, id, name: { zh, en } });
+const nothing = shape({});
+
+type Seen = { drawn: string[]; did: string[]; denied: string[] };
+export const seen = (): Seen => (globalThis as unknown as { orbitEdges: Seen }).orbitEdges ??= { drawn: [], did: [], denied: [] };
+const says = (id: string, zh: string, en: string) => ({ [id]: (screen: Screen, stay: Stay) => {
+  seen().drawn.push(id + ":" + JSON.stringify(screen.input ?? null));
+  mount(screen, stay, () => sentence(["{what}在这里。", "{what} stands here."], { what: [zh, en] }));
+} });
+
+const oneView = view({ id: "edges.one", feature: "edges.main", name: { zh: "一项", en: "One item" }, icon: "file", place: "main", input: shape({ id: text(40) }), type: "old-edges-one" });
+const chooserView = view({ id: "edges.chooser", feature: "edges.main", name: { zh: "全部项", en: "All items" }, icon: "files", place: "main" });
+const openChooser = operation({ ...named("edges.choose", "选一项", "Choose an item"), input: nothing });
+const guarded = operation({ ...named("edges.guarded", "受控操作", "Guarded act"), input: nothing });
+const needy = operation({ ...named("edges.needy", "缺目标的操作", "Lacks a target"), input: shape({ target: text(40) }) });
+const crewAct = operation({ ...named("edges.crew-act", "团队操作", "Crew act"), input: nothing, when: { workspace: "team" } });
+const mark = operation({ ...named("edges.mark", "标记这篇笔记", "Mark this note"), input: shape({ path: text(400), loud: flag() }) });
+const edges = contract({
+  id: "edges", name: { zh: "边界", en: "Edges" }, operations: { openChooser, guarded, needy, crewAct, mark },
+  gives: [oneView, chooserView, ...[openChooser, guarded, needy, crewAct].flatMap(one => [command(one), way("ribbon", one, { icon: "star" })]),
+    way("menu", mark, { at: "file", input: { loud: true } })],
+});
+const edgesModule: Module = { of: edges, load: async () => ({ default: implement(edges, context => ({
+  operations: {
+    openChooser: () => context.use(screens).open(chooserView), guarded: () => { seen().did.push("guarded"); }, needy: () => {}, crewAct: () => {},
+    mark: ({ path }) => { seen().did.push("mark:" + path); },
+  },
+  gives: { ...says("edges.one", "一项", "One item"), ...says("edges.chooser", "全部项", "All items") } as never,
+})) }) };
+
+const keeper = contract({ id: "keeper", name: { zh: "守卫", en: "Keeper" }, guards: true });
+const keeperModule: Module = { of: keeper, load: async () => ({ default: implement(keeper, () => ({ guard: {
+  may: ({ operation, input }) => seen().denied.some(one => one === operation.id || one === operation.id + ":" + (input as { path?: string } | undefined)?.path)
+    ? { yes: false, code: "not-allowed", says: { zh: "守卫不允许。", en: "The keeper does not allow this." } } : { yes: true },
+  sees: () => true,
+} })) }) };
+
+const place = (id: string, zh: string, en: string, when: NonNullable<Module["of"]["when"]>, needs: readonly Module["of"][] = []) => {
+  const shown = view({ id: id + ".view", feature: "edges.place", name: { zh, en }, icon: "monitor", place: "main" });
+  const block = fence({ id: id + ".fence", feature: "edges.place", name: { zh, en }, icon: "monitor", fence: "orbit-" + id });
+  const open = operation({ ...named(id + ".open", "打开" + zh, "Open " + en), input: nothing });
+  const of = contract({ id, name: { zh, en }, when, needs, operations: { open }, gives: [shown, block, command(open), way("ribbon", open, { icon: "monitor" })] });
+  return { of, load: async () => ({ default: implement(of, context => ({
+    operations: { open: () => context.use(screens).open(shown) },
+    gives: { ...says(id + ".view", zh, en), [id + ".fence"]: (_: string, screen: Screen, stay: Stay) => says(id + ".fence", zh, en)[id + ".fence"]!(screen, stay) } as never,
+  })) }) } satisfies Module;
+};
+export const desk = place("desk", "桌面工具", "Desk tool", { device: "computer" });
+export const pocket = place("pocket", "口袋工具", "Pocket tool", { device: "phone" });
+export const crew = place("crew", "团队板", "Crew board", { workspace: "team" });
+export const onDesk = place("ondesk", "桌面附件", "Desk extra", {}, [desk.of]);
+
+export const edgeModules: readonly Module[] = [edgesModule, keeperModule, desk, pocket, crew, onDesk];

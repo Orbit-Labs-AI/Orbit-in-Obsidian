@@ -1,7 +1,7 @@
 /** All that a module gets from the interface. Neither tags nor the library below are among it. */
 export { component, derived, h, state, together, type Child, type Declaration, type Example, type Ground, type Live, type State, type Ui } from "./component.ts";
 export type { Clock, Keep, Plain, Values } from "./draft.ts";
-export type { Host } from "./host.ts";
+export { screens, type Host, type Screens } from "./host.ts";
 export { Life, type End } from "./life.ts";
 export { mount, type Mounted } from "./mount.ts";
 export type { AnswerState, KernelScreen, KernelStay, Stop, Surface } from "./surface.ts";
