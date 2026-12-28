@@ -51,7 +51,7 @@ test("This visit wins over this account's device choices, then team defaults, pe
   assert.equal(view.layout, "board")
   assert.deepEqual(view.order, [{ field: "priority", direction: "desc" }])
   assert.deepEqual(view.fields, team.fields)
-  assert.deepEqual(view.filters, { dueWindow: ["week", "today"], assignees: [null] })
+  assert.deepEqual(view.filters, { due: { ref: "next-days", days: 8 }, assignees: [null] })
   assert.equal(view.done, "all")
   assert.equal(view.showCanceled, true)
   const result = boardRows(["abc", "child"], {
@@ -90,4 +90,21 @@ test("A visit overrides the saved sort and preserves new options on a dev.23 tab
   assert.deepEqual(view.fields, ["tags", "priority"])
   assert.deepEqual(view.experimental, { pinned: true })
   assert.deepEqual(readView(view).filters, { tags: ["maps"] })
+})
+
+test("Dev.23 picker intervals become repeats; arbitrary text becomes a tag without losing an independent label constraint", () => {
+  assert.deepEqual(readView({ filters: { cycle: "weekly\nevery 3 months" } }).filters, { repeat: ["weekly", "every 3 months"] })
+  assert.deepEqual(readView({ filters: { cycle: "Spring edition" } }).filters, { tags: ["Spring edition"] })
+  assert.deepEqual(readView({ filters: { cycle: "Spring edition", label: "Blue" } }).filters, {
+    tags: ["Blue"], cycle: ["Spring edition"],
+  })
+})
+
+test("Legacy due filters use current facts and calendar names; dev.23 included today and the following seven days", () => {
+  const due = (...names: string[]) => readView({ filters: { due: names } }).filters
+  assert.deepEqual(due("today"), { due: { ref: "today" } })
+  assert.deepEqual(due("week"), { due: { ref: "next-days", days: 8 } })
+  assert.deepEqual(due("none"), { due: [null] })
+  assert.deepEqual(due("overdue"), { overdue: [true] })
+  assert.deepEqual(due("today", "none"), { dueWindow: ["today", "none"] })
 })

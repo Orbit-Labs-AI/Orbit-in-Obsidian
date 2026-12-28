@@ -91,6 +91,27 @@ function foldName(key: string) {
   return headKey("group", groupField(field), value || null)
 }
 
+function interval(choice: string) {
+  return /^(daily|weekdays|weekly|biweekly|monthly|every (?!0+ )\d{1,3} (day|week|month)s?)$/i.test(choice)
+}
+
+function oldChoice(field: string, values: unknown, raw: Data): [string, unknown] {
+  if (field === "label" || field === "labels") return ["tags", values]
+  if (field === "cycle" && Array.isArray(values) && values.every(v => typeof v === "string")) {
+    if (values.every(interval)) return ["repeat", values]
+    if (!values.some(interval) && !raw.label && !raw.labels && !raw.tags) return ["tags", values]
+  }
+  if (field === "due" && Array.isArray(values)) {
+    if (values.every(v => v === "week" || v === "today")) {
+      return ["due", values.includes("week") ? { ref: "next-days", days: 8 } : { ref: "today" }]
+    }
+    if (values.length === 1 && values[0] === "none") return ["due", [null]]
+    if (values.length === 1 && values[0] === "overdue") return ["overdue", [true]]
+    return ["dueWindow", values]
+  }
+  return [field, values]
+}
+
 function legacyFilters(raw: Data): Data {
   const entries: [string, unknown][] = []
   for (const [field, value] of Object.entries(raw)) {
@@ -101,7 +122,7 @@ function legacyFilters(raw: Data): Data {
     else if (field === "assignee" || field === "assignees") {
       const key = field === "assignee" && "assignees" in raw ? "member" : "assignees"
       entries.push([key, Array.isArray(choices) ? choices.map(v => v === "@unassigned" ? null : v) : choices])
-    } else entries.push([field === "label" || field === "labels" ? "tags" : field === "due" ? "dueWindow" : field, choices])
+    } else entries.push(oldChoice(field, choices, raw))
   }
   return Object.fromEntries(entries)
 }
