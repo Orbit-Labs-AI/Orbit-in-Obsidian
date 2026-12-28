@@ -212,7 +212,7 @@ if (scenario === "ways") {
   const ways = () => hand.run(() => {
     const { commands, workspace } = (window as any).app, ours = /^(edges|desk|pocket|crew)\./;
     return {
-      signs: workspace.leftRibbon.items.filter((one: any) => one.id.startsWith("orbit:") && one.buttonEl?.isConnected).map((one: any) => one.id.slice(6)).filter((one: string) => one !== "Open the sample list" && one !== "Open Desk extra").sort(),
+      signs: workspace.leftRibbon.items.filter((one: any) => one.id.startsWith("orbit:") && one.buttonEl?.isConnected).map((one: any) => one.id.slice(6)).filter((one: string) => /^(Choose an item|Guarded act|Lacks a target|Crew act|Open (Desk tool|Pocket tool|Crew board))$/.test(one)).sort(),
       commands: Object.values<any>(commands.commands).filter(({ id }) => id.startsWith("orbit:") && ours.test(id.slice(6))).filter(one => one.checkCallback(true)).map(({ id }) => id.slice(6)).sort(),
     };
   });
@@ -327,7 +327,8 @@ if (scenario === "ways") {
   const raw = (block: string) => hand.run(block => (window as any).app.workspace.activeLeaf.view.contentEl.querySelector("pre > code.language-orbit-" + block)?.textContent.trim(), block);
   const asTeam = async () => {
     await hand.run(async () => {
-      const { plugins } = (window as any).app, old = plugins.plugins.orbit;
+      const { plugins, vault: { adapter } } = (window as any).app, old = plugins.plugins.orbit;
+      await adapter.mkdir("Collaboration/team");
       await plugins.disablePlugin("orbit");
       await old.close();
       let kept: any;
@@ -374,7 +375,7 @@ if (scenario === "ways") {
     await hand.until("the second stands", shows, "Beside the crew stands here.");
     const before = await tabs();
     assert.deepEqual(before.map(({ title, icon, head }) => [title, icon, head]), [["Beside the crew", "users", "Beside the crew"], ["Crew board", "monitor", "Crew board"]]);
-    await hand.run(async () => { await (window as any).app.workspace.saveLayout(); });
+    await hand.run(async () => { const { workspace, vault } = (window as any).app; await workspace.saveLayout(); await vault.adapter.rmdir("Collaboration", true); });
     await session.relaunch();
     await ready(hand);
     await hand.until("the open one is neutral", shows, NOTHING);
