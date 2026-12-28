@@ -46,3 +46,9 @@ export async function replaceFile(target: string, bytes: Uint8Array, files: File
     throw error;
   }
 }
+
+export async function replaceVaultFile(basePath: string, relativePath: string, text: string): Promise<void> {
+  const target = path.join(basePath, relativePath);
+  await fs.mkdir(path.dirname(target), { recursive: true });
+  await replaceFile(target, new TextEncoder().encode(text));
+}

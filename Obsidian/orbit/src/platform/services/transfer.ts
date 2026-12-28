@@ -1,5 +1,7 @@
-import { ButtonComponent, getLanguage, Notice, type App } from "obsidian";
-import type { HostNoticeAction, InstalledPlugin, PluginBusyState, TransferHost } from "../../contracts/transfer.ts";
+import { ButtonComponent, getLanguage, Notice, type App, type FileSystemAdapter } from "obsidian";
+import type {
+  CarrierStatus, HostNoticeAction, InstalledPlugin, PluginBusyState, PluginListChannel, TransferHost,
+} from "../../contracts/transfer.ts";
 import type { Name } from "../../kernel/index.ts";
 import { workspace } from "../host/location.ts";
 
@@ -8,6 +10,7 @@ interface LegacyPluginInstance {
   hasUnsavedWork?(): boolean;
   saveLayouts?(): Promise<unknown>;
   pause?(ms: number): Promise<unknown>;
+  resume?(): Promise<unknown>;
   api?: {
     status?(): {
       state?: string;
@@ -16,8 +19,6 @@ interface LegacyPluginInstance {
       holds?: readonly { dead?: boolean; reason?: string }[];
     };
   };
-  unsavedLayouts?: { size?: number };
-  unsavedVotes?(): readonly unknown[];
 }
 
 interface ObsidianPluginsManager {
@@ -31,20 +32,35 @@ interface ObsidianPluginsManager {
   disablePluginAndSave?(id: string): Promise<void>;
 }
 
-interface ObsidianHotkeyManager {
-  load?(): Promise<void>;
+interface ObsidianInternalSync {
+  enabled?: boolean;
+  instance?: {
+    syncActivePlugins?: boolean;
+    syncInstalledPlugins?: boolean;
+    allowActivePlugins?: boolean;
+    allowInstalledPlugins?: boolean;
+  };
 }
 
 type ExtendedApp = App & {
+  appId?: string;
   plugins?: ObsidianPluginsManager;
-  hotkeyManager?: ObsidianHotkeyManager;
+  internalPlugins?: { plugins?: { sync?: ObsidianInternalSync } };
+  hotkeyManager?: { load?(): Promise<void> };
   loadLocalStorage?(key: string): unknown;
   saveLocalStorage?(key: string, value: unknown): void;
 };
 
+export interface TransferCarrierBridge {
+  status(): CarrierStatus;
+  setActive(active: boolean): Promise<void>;
+}
+
+const PAUSE_LEGACY_SYNC_MS = 60_000;
+const DEVICE_ID_STORAGE_KEY = "orbit:transfer-device-id";
+
 async function sha256Hex(text: string): Promise<string> {
-  const bytes = new TextEncoder().encode(text);
-  const digest = await crypto.subtle.digest("SHA-256", bytes);
+  const digest = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(text));
   return [...new Uint8Array(digest)].map(b => b.toString(16).padStart(2, "0")).join("");
 }
 
@@ -61,11 +77,40 @@ async function ensureParentDir(app: App, filePath: string): Promise<void> {
   }
 }
 
-export function createObsidianTransferHost(app: App): TransferHost {
+async function writeReplacingAdapter(app: App, filePath: string, text: string): Promise<void> {
+  const adapter = app.vault.adapter;
+  await ensureParentDir(app, filePath);
+  const slash = filePath.lastIndexOf("/");
+  const dir = slash >= 0 ? filePath.slice(0, slash) : "";
+  const name = slash >= 0 ? filePath.slice(slash + 1) : filePath;
+  const tag = `.orbit-${crypto.randomUUID()}`;
+  const tmp = dir ? `${dir}/${tag}.part` : `${tag}.part`;
+  const old = dir ? `${dir}/${tag}.old.${name}` : `${tag}.old.${name}`;
+  const replace = (await adapter.stat(filePath))?.type === "file";
+  try {
+    await adapter.write(tmp, text);
+    if (replace) await adapter.rename(filePath, old);
+    try {
+      await adapter.rename(tmp, filePath);
+    } catch (error) {
+      if (replace && !(await adapter.stat(filePath))) await adapter.rename(old, filePath);
+      throw error;
+    }
+  } catch (error) {
+    if (await adapter.stat(tmp)) await adapter.remove(tmp).catch(() => {});
+    throw error;
+  }
+  if (replace) await adapter.remove(old).catch(() => {});
+}
+
+export function createObsidianTransferHost(
+  app: App,
+  options: { readonly carrier?: () => TransferCarrierBridge | null; readonly deviceId?: () => string } = {},
+): TransferHost {
   const ext = app as ExtendedApp;
   const configDir = app.vault.configDir || ".obsidian";
+  const communityPath = `${configDir}/community-plugins.json`;
   let cachedWorkspaceKind: "solo" | "team" = "solo";
-  let newSyncActive = false;
   const workspaceReady = workspace(app.vault.adapter, configDir, app.vault.getName()).then(answer => {
     cachedWorkspaceKind = answer.kind;
   }).catch(() => {});
@@ -75,10 +120,32 @@ export function createObsidianTransferHost(app: App): TransferHost {
     catch { return null; }
   };
 
-  const communityPath = `${configDir}/community-plugins.json`;
+  let fallbackDeviceId = "";
+  const resolveDeviceId = (): string => {
+    const provided = options.deviceId?.();
+    if (provided) return provided;
+    if (fallbackDeviceId) return fallbackDeviceId;
+    const store = storage();
+    const saved = store?.getItem(DEVICE_ID_STORAGE_KEY);
+    if (saved) return fallbackDeviceId = saved;
+    fallbackDeviceId = crypto.randomUUID();
+    try { store?.setItem(DEVICE_ID_STORAGE_KEY, fallbackDeviceId); } catch {}
+    return fallbackDeviceId;
+  };
+
+  const vaultPrefix = (): string => (typeof ext.appId === "string" && ext.appId.length > 0 ? `${ext.appId}-` : "");
+
+  const readCarrier = (): CarrierStatus => {
+    const bridge = options.carrier?.();
+    if (bridge) return bridge.status();
+    const obsSync = ext.internalPlugins?.plugins?.sync;
+    if (obsSync?.enabled) return { available: true, active: true, kind: "obsidian-sync" };
+    return { available: false, active: false, kind: "none" };
+  };
 
   return {
     configDir,
+    deviceId: resolveDeviceId,
     workspaceKind: () => cachedWorkspaceKind,
     now: () => Date.now(),
 
@@ -109,8 +176,7 @@ export function createObsidianTransferHost(app: App): TransferHost {
     async readCommunityPlugins(): Promise<readonly string[] | null> {
       try {
         if (!(await app.vault.adapter.exists(communityPath))) return null;
-        const raw = await app.vault.adapter.read(communityPath);
-        const parsed = JSON.parse(raw) as unknown;
+        const parsed = JSON.parse(await app.vault.adapter.read(communityPath)) as unknown;
         return Array.isArray(parsed) ? parsed.filter((item): item is string => typeof item === "string") : null;
       } catch {
         return null;
@@ -136,18 +202,14 @@ export function createObsidianTransferHost(app: App): TransferHost {
     },
 
     async disablePlugin(id: string): Promise<void> {
-      const manager = ext.plugins;
-      if (!manager?.disablePlugin) return;
-      await manager.disablePlugin(id);
+      await ext.plugins?.disablePlugin?.(id);
     },
 
     async enablePluginAndSave(id: string): Promise<boolean> {
       const manager = ext.plugins;
       if (!manager) return false;
       await manager.loadManifests?.();
-      if (!manager.plugins?.[id] && manager.enabledPlugins?.has(id)) {
-        manager.enabledPlugins.delete(id);
-      }
+      if (!manager.plugins?.[id] && manager.enabledPlugins?.has(id)) manager.enabledPlugins.delete(id);
       if (manager.enablePluginAndSave) {
         await manager.enablePluginAndSave(id);
         if (!manager.plugins?.[id] && manager.enablePlugin) await manager.enablePlugin(id);
@@ -172,11 +234,8 @@ export function createObsidianTransferHost(app: App): TransferHost {
       let paused = false;
 
       try {
-        if (typeof instance.hasUnsavedWork === "function" && instance.hasUnsavedWork()) {
-          reasons.push("unsaved-work");
-        }
-      } catch {
-      }
+        if (typeof instance.hasUnsavedWork === "function" && instance.hasUnsavedWork()) reasons.push("unsaved-work");
+      } catch {}
 
       if (id === "orbit-sync" && typeof instance.api?.status === "function") {
         try {
@@ -191,8 +250,7 @@ export function createObsidianTransferHost(app: App): TransferHost {
             reasons.push("active-hold");
           }
           paused = Boolean(status.paused);
-        } catch {
-        }
+        } catch {}
       }
 
       return { id, busy: reasons.length > 0, reasons, syncRunning, activeHolds, paused };
@@ -205,13 +263,20 @@ export function createObsidianTransferHost(app: App): TransferHost {
         try { await instance.saveLayouts(); } catch {}
       }
       if (id === "orbit-sync" && typeof instance.pause === "function") {
-        try { await instance.pause(0); } catch {}
+        try { await instance.pause(PAUSE_LEGACY_SYNC_MS); } catch {}
         const deadline = Date.now() + 3000;
         while (Date.now() < deadline) {
           const state = await this.inspectBusy(id);
           if (!state.syncRunning && (!state.activeHolds || state.activeHolds.length === 0)) break;
           await new Promise(resolve => window.setTimeout(resolve, 50));
         }
+      }
+    },
+
+    async resumePlugin(id: string): Promise<void> {
+      const instance = ext.plugins?.plugins?.[id];
+      if (id === "orbit-sync" && typeof instance?.resume === "function") {
+        try { await instance.resume(); } catch {}
       }
     },
 
@@ -224,17 +289,14 @@ export function createObsidianTransferHost(app: App): TransferHost {
       }
     },
 
-    async writeFileAtomic(path: string, text: string): Promise<void> {
-      await ensureParentDir(app, path);
-      const tmp = `${path}.orbit-tmp-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`;
-      try {
-        await app.vault.adapter.write(tmp, text);
-        if (await app.vault.adapter.exists(path)) await app.vault.adapter.remove(path);
-        await app.vault.adapter.rename(tmp, path);
-      } catch {
-        try { if (await app.vault.adapter.exists(tmp)) await app.vault.adapter.remove(tmp); } catch {}
-        await app.vault.adapter.write(path, text);
+    async writeFileAtomic(filePath: string, text: string): Promise<void> {
+      const adapter = app.vault.adapter as Partial<FileSystemAdapter>;
+      if (typeof adapter.getBasePath === "function") {
+        const { replaceVaultFile } = await import("../desktop/replace-file.ts");
+        await replaceVaultFile(adapter.getBasePath(), filePath, text);
+        return;
       }
+      await writeReplacingAdapter(app, filePath, text);
     },
 
     async exists(path: string): Promise<boolean> {
@@ -250,8 +312,16 @@ export function createObsidianTransferHost(app: App): TransferHost {
       } catch {}
       const store = storage();
       if (!store) return null;
-      try { return store.getItem(key); }
-      catch { return null; }
+      const prefix = vaultPrefix();
+      try {
+        if (prefix) {
+          const scoped = store.getItem(prefix + key);
+          if (scoped !== null) return scoped;
+        }
+        return store.getItem(key);
+      } catch {
+        return null;
+      }
     },
 
     writeLocalStorage(key: string, value: string | null): void {
@@ -266,18 +336,44 @@ export function createObsidianTransferHost(app: App): TransferHost {
     listLocalStorageKeys(prefix?: string): readonly string[] {
       const store = storage();
       if (!store) return [];
-      const out: string[] = [];
+      const vp = vaultPrefix();
+      const out = new Set<string>();
       for (let i = 0; i < store.length; i++) {
-        const key = store.key(i);
-        if (key && (!prefix || key.startsWith(prefix))) out.push(key);
+        const raw = store.key(i);
+        if (!raw) continue;
+        if (vp && raw.startsWith(vp)) {
+          const stripped = raw.slice(vp.length);
+          if (!prefix || stripped.startsWith(prefix)) out.add(stripped);
+        }
+        if (!prefix || raw.startsWith(prefix)) out.add(raw);
       }
-      return out.sort();
+      return [...out].sort();
     },
 
     sha256: sha256Hex,
-    isNewSyncActive: () => newSyncActive,
+    carrierState: readCarrier,
+
+    async pluginListChannels(): Promise<readonly PluginListChannel[]> {
+      const channels: PluginListChannel[] = [];
+      if (await this.exists("Tools/obsidian/sync.json")) channels.push("orbit-sync");
+      const obsSync = ext.internalPlugins?.plugins?.sync;
+      if (obsSync?.enabled) {
+        const inst = obsSync.instance;
+        if (inst?.syncActivePlugins !== false && inst?.allowActivePlugins !== false) channels.push("obsidian-sync-list");
+        if (inst?.syncInstalledPlugins || inst?.allowInstalledPlugins) channels.push("obsidian-sync-plugins");
+      }
+      if (await this.exists(".git")) channels.push("git");
+      return channels;
+    },
+
+    isNewSyncActive: () => readCarrier().active,
     async setNewSyncActive(active: boolean): Promise<void> {
-      newSyncActive = active;
+      const bridge = options.carrier?.();
+      if (bridge) await bridge.setActive(active);
+    },
+
+    wait(ms: number): Promise<void> {
+      return new Promise(resolve => window.setTimeout(resolve, ms));
     },
 
     async reloadHotkeys(): Promise<void> {

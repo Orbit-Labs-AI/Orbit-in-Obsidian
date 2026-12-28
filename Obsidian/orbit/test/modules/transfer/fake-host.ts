@@ -1,7 +1,8 @@
 import { createHash } from "node:crypto";
 import type { Name } from "../../../src/kernel/index.ts";
 import type {
-  HostNoticeAction, InstalledPlugin, PluginBusyState, RecordMigrator, TargetSchemaCapabilities, TransferHost,
+  CarrierStatus, HostNoticeAction, InstalledPlugin, PluginBusyState, PluginListChannel, RecordMigrator,
+  TargetSchemaCapabilities, TransferHost,
 } from "../../../src/contracts/transfer.ts";
 import { OBSIDIAN_GIT_TIMER_KEYS } from "../../../src/modules/transfer/surface.ts";
 
@@ -18,8 +19,11 @@ export interface FakePluginState {
   paused?: boolean;
 }
 
+let nextFakeDevice = 0;
+
 export interface FakeHostOptions {
   readonly configDir?: string;
+  readonly deviceId?: string;
   readonly workspaceKind?: "solo" | "team";
   readonly plugins?: readonly FakePluginState[];
   readonly communityPlugins?: readonly string[];
@@ -27,12 +31,16 @@ export interface FakeHostOptions {
   readonly localStorage?: Readonly<Record<string, string>>;
   readonly schemaFields?: TargetSchemaCapabilities;
   readonly migrateRecords?: RecordMigrator;
+  readonly carrierAvailable?: boolean;
+  readonly carrierKind?: "git" | "obsidian-sync" | "none";
+  readonly listChannels?: readonly PluginListChannel[];
   readonly simulateIdentityBootstrapSync?: boolean;
   readonly simulateSyncUnloadRestoresObsidianGit?: boolean;
 }
 
 export class FakeTransferHost implements TransferHost {
   readonly configDir: string;
+  readonly #deviceId: string;
   #workspaceKind: "solo" | "team";
   #now = 1_789_400_000_000;
   readonly plugins = new Map<string, FakePluginState>();
@@ -41,16 +49,24 @@ export class FakeTransferHost implements TransferHost {
   readonly trace: string[] = [];
   readonly notices: Array<{ readonly message: Name; readonly actions?: readonly HostNoticeAction[] }> = [];
   readonly syncOverlaps: string[] = [];
+  #carrierAvailable: boolean;
+  #carrierKind: "git" | "obsidian-sync" | "none";
+  #listChannels: readonly PluginListChannel[];
   #newSyncActive = false;
   #watchers = new Set<() => void>();
   readonly #simulateIdentityBootstrap: boolean;
   readonly #simulateSyncUnloadGitRestore: boolean;
   schemaFields?: TargetSchemaCapabilities;
   migrateRecords?: RecordMigrator;
+  deferSelfUnload?: (work: () => Promise<void>) => void;
 
   constructor(options: FakeHostOptions = {}) {
     this.configDir = options.configDir ?? ".obsidian";
+    this.#deviceId = options.deviceId ?? `fake-device-${++nextFakeDevice}`;
     this.#workspaceKind = options.workspaceKind ?? "team";
+    this.#carrierAvailable = options.carrierAvailable ?? true;
+    this.#carrierKind = options.carrierKind ?? (this.#carrierAvailable ? "git" : "none");
+    this.#listChannels = options.listChannels ?? [];
     this.#simulateIdentityBootstrap = options.simulateIdentityBootstrapSync ?? true;
     this.#simulateSyncUnloadGitRestore = options.simulateSyncUnloadRestoresObsidianGit ?? true;
     if (options.schemaFields) this.schemaFields = options.schemaFields;
@@ -71,6 +87,24 @@ export class FakeTransferHost implements TransferHost {
       const initial = options.communityPlugins ?? [...this.plugins.values()].filter(p => p.enabled).map(p => p.id);
       this.files.set(commPath, `${JSON.stringify(initial, null, 2)}\n`);
     }
+  }
+
+  deviceId(): string {
+    return this.#deviceId;
+  }
+
+  setCarrierAvailable(available: boolean, kind: "git" | "obsidian-sync" | "none" = available ? "git" : "none"): void {
+    this.#carrierAvailable = available;
+    this.#carrierKind = kind;
+    if (!available) this.#newSyncActive = false;
+  }
+
+  carrierState(): CarrierStatus {
+    return { available: this.#carrierAvailable, active: this.#carrierAvailable && this.#newSyncActive, kind: this.#carrierKind };
+  }
+
+  async pluginListChannels(): Promise<readonly PluginListChannel[]> {
+    return this.#listChannels;
   }
 
   workspaceKind(): "solo" | "team" {
@@ -248,6 +282,17 @@ export class FakeTransferHost implements TransferHost {
     }
   }
 
+  async resumePlugin(id: string): Promise<void> {
+    const plugin = this.plugins.get(id);
+    if (!plugin || !plugin.loaded) return;
+    this.trace.push(`resume:${id}`);
+    if (id === "orbit-sync") plugin.paused = false;
+  }
+
+  async wait(ms: number): Promise<void> {
+    this.trace.push(`wait:${ms}`);
+  }
+
   async readFile(path: string): Promise<string | null> {
     return this.files.get(path) ?? null;
   }
@@ -278,10 +323,11 @@ export class FakeTransferHost implements TransferHost {
   }
 
   isNewSyncActive(): boolean {
-    return this.#newSyncActive;
+    return this.#carrierAvailable && this.#newSyncActive;
   }
 
   async setNewSyncActive(active: boolean): Promise<void> {
+    if (active && !this.#carrierAvailable) return;
     this.trace.push(`newSync:${active ? "on" : "off"}`);
     this.#newSyncActive = active;
     this.#checkSyncOverlap(`setNewSyncActive:${active}`);

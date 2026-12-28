@@ -1,6 +1,6 @@
 import {
   handback, inspect, noteState, openTransfer, recover, takeover, transferDialog, transferHost, transferModule,
-  transferState, type TransferHost,
+  transferState, type RecordMigrator, type TransferHost,
 } from "../../contracts/transfer.ts";
 import { implement, Refusal, type Speaker } from "../../kernel/index.ts";
 import { screens } from "../../ui/index.ts";
@@ -43,18 +43,23 @@ async function syncStateRecord(speaker: Speaker, host: TransferHost): Promise<vo
       missingFields: [...journal.missingFields],
       updatedAt: journal.updatedAt,
     });
-  } catch {
-  }
+  } catch {}
+}
+
+function bindMigrator(host: TransferHost, turn: Speaker): RecordMigrator | undefined {
+  return host.migrateRecords ? input => host.migrateRecords!(input, turn) : undefined;
 }
 
 export default implement(transferModule, (context, caller) => {
   const host = context.use(transferHost);
   const refreshRecord = () => { void syncStateRecord(caller, host); };
 
-  void recoverTakeover(host, { mode: "resume" })
-    .then(() => suppressComeback(host, { onHandback: async () => { await runHandback(host); await syncStateRecord(caller, host); } }))
-    .then(() => syncStateRecord(caller, host))
-    .catch(() => {});
+  void readJournal(host).then(async existing => {
+    if (!existing) return;
+    await recoverTakeover(host, { mode: "resume", stopBeforeRecords: true });
+    await suppressComeback(host, { onHandback: async () => { await runHandback(host); await syncStateRecord(caller, host); } });
+    await syncStateRecord(caller, host);
+  }).catch(() => {});
 
   host.watchPluginList?.(() => {
     void suppressComeback(host, {
@@ -95,12 +100,14 @@ export default implement(transferModule, (context, caller) => {
 
       takeover: {
         async run(input, turn) {
+          const migrateRecords = bindMigrator(host, turn);
           const result = await runTakeover(host, {
             ...(input.allowPartial !== undefined ? { allowPartial: input.allowPartial } : {}),
             ...(input.forceWhenBusy !== undefined ? { forceWhenBusy: input.forceWhenBusy } : {}),
+            ...(migrateRecords ? { migrateRecords } : {}),
           });
           if (!result.ok && result.refused && result.refused !== "no-legacy") {
-            throw new Refusal(result.refused, result.warnings.join("; ") || result.refused);
+            throw new Refusal(result.refused, result.warnings.join("; ") || result.refused, { warnings: result.warnings });
           }
           await syncStateRecord(turn, host);
           return {
@@ -133,15 +140,13 @@ export default implement(transferModule, (context, caller) => {
 
       recover: {
         async run(input, turn) {
+          const migrateRecords = bindMigrator(host, turn);
           const result = await recoverTakeover(host, {
             ...(input.mode !== undefined ? { mode: input.mode } : {}),
+            ...(migrateRecords ? { migrateRecords } : {}),
           });
           await syncStateRecord(turn, host);
-          return {
-            action: result.action,
-            phase: result.phase,
-            warnings: [...result.warnings],
-          };
+          return { action: result.action, phase: result.phase, warnings: [...result.warnings] };
         },
       },
     },

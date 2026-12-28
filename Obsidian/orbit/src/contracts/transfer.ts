@@ -1,7 +1,8 @@
 import {
-  collection, command, contract, dialog, flag, list, maybe, one, operation, service, shape, text, whole, writes,
-  type Json, type Name, type Of, type Service,
+  collection, command, contract, dialog, flag, give, list, maybe, one, operation, service, shape, text, whole, writes,
+  type Json, type Name, type Of, type Service, type Speaker,
 } from "../kernel/index.ts";
+import { startsWithOrbit } from "./config.ts";
 
 export type LegacyEdition = "team" | "personal" | "mixed" | "none";
 export type TakeoverPhase =
@@ -72,7 +73,7 @@ export interface RecordMigrationResult {
   readonly warnings: readonly string[];
 }
 
-export type RecordMigrator = (input: RecordMigrationInput) => Promise<RecordMigrationResult>;
+export type RecordMigrator = (input: RecordMigrationInput, turn?: Speaker) => Promise<RecordMigrationResult>;
 
 export interface HostNoticeAction {
   readonly id: string;
@@ -81,8 +82,17 @@ export interface HostNoticeAction {
   readonly run: () => void | Promise<void>;
 }
 
+export interface CarrierStatus {
+  readonly available: boolean;
+  readonly active: boolean;
+  readonly kind: "git" | "obsidian-sync" | "none";
+}
+
+export type PluginListChannel = "orbit-sync" | "obsidian-sync-list" | "obsidian-sync-plugins" | "git";
+
 export interface TransferHost {
   readonly configDir: string;
+  deviceId?(): string;
   workspaceKind(): "solo" | "team";
   now(): number;
   listInstalled(): Promise<readonly InstalledPlugin[]>;
@@ -94,6 +104,7 @@ export interface TransferHost {
   disablePluginAndSave(id: string): Promise<void>;
   inspectBusy(id: string): Promise<PluginBusyState>;
   flushPlugin(id: string): Promise<void>;
+  resumePlugin?(id: string): Promise<void>;
   readFile(path: string): Promise<string | null>;
   writeFileAtomic(path: string, text: string): Promise<void>;
   exists(path: string): Promise<boolean>;
@@ -101,8 +112,11 @@ export interface TransferHost {
   writeLocalStorage(key: string, value: string | null): void;
   listLocalStorageKeys(prefix?: string): readonly string[];
   sha256(text: string): Promise<string>;
+  carrierState?(): CarrierStatus;
+  pluginListChannels?(): Promise<readonly PluginListChannel[]>;
   isNewSyncActive(): boolean;
   setNewSyncActive(active: boolean): Promise<void>;
+  wait?(ms: number): Promise<void>;
   reloadHotkeys?(): Promise<void>;
   notify?(message: Name, actions?: readonly HostNoticeAction[]): void;
   watchPluginList?(onChange: () => void, signal: AbortSignal): void;
@@ -216,6 +230,7 @@ export const recover = operation({
   id: "transfer.recover",
   feature: "transfer.handoff-journal",
   does: "reach",
+  imports: true,
   agent: "never",
   uses: [transferHost],
   name: { zh: "恢复中断的插件接管", en: "Recover interrupted plugin takeover" },
@@ -235,6 +250,7 @@ export const takeover = operation({
   id: "transfer.takeover",
   feature: "transfer.plugin-takeover",
   does: "reach",
+  imports: true,
   agent: "never",
   uses: [transferHost],
   name: { zh: "接管旧版插件", en: "Take over legacy plugins" },
@@ -256,6 +272,7 @@ export const takeover = operation({
     busy: { zh: "旧版插件还有未保存的内容或正在同步，请先保存或等待同步完成。", en: "Legacy plugins have unsaved work or an active sync; save or wait for sync to finish first." },
     unsupported: { zh: "检测到不受支持的 0.0.1 旧仓库，已停止接管以防数据受损。", en: "Detected an unsupported 0.0.1 legacy vault; takeover stopped to protect your data." },
     "not-ready": { zh: "新版本尚缺少部分旧任务与项目字段，当前仅提供预览，尚未对全部记录开放一键接管。", en: "Some legacy task and project fields are not yet in the new schema; only preview is offered until they exist." },
+    "no-carrier": { zh: "此仓库当前由旧版同步或 Obsidian Git 负责同步，但新版 Orbit 的同步通道尚未运行，已保持旧版运行。", en: "This vault is carried by legacy Orbit Sync or Obsidian Git, and no Orbit sync carrier is running yet; takeover stays closed." },
   },
   says: (_input, language) => language === "zh" ? "接管旧版 Orbit 插件" : "Take over legacy Orbit plugins",
 });
@@ -279,6 +296,7 @@ export const transferModule = contract({
   gives: [
     transferDialog,
     command(openTransfer, { icon: "arrow-right-left" }),
+    give(startsWithOrbit, { id: "transfer.startup", feature: "transfer.handoff-journal", data: null }),
   ],
   skill: {
     zh: "先调用 transfer.inspect 查看旧版插件与尚未就绪的字段；不要替人执行接管或切回。",

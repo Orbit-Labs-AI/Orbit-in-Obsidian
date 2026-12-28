@@ -107,6 +107,7 @@ export function translateHotkeys(
   source: HotkeysMap,
   options: { readonly includeLegacyKeys?: boolean } = {},
 ): HotkeyTranslationResult {
+  const includeLegacyKeys = options.includeLegacyKeys ?? true;
   const next: Record<string, readonly HotkeySpec[]> = {};
   const legacyEntries: Record<string, readonly HotkeySpec[]> = {};
   const preExistingNewEntries: Record<string, readonly HotkeySpec[]> = {};
@@ -118,7 +119,7 @@ export function translateHotkeys(
   const translated: Array<{ readonly oldFullId: string; readonly newFullId: string; readonly hotkeys: readonly HotkeySpec[]; readonly removedDefault: boolean }> = [];
   let preservedOtherCount = 0;
 
-  for (const fullId of Object.keys(source).sort()) {
+  for (const fullId of Object.keys(source)) {
     const specs = source[fullId]!;
     if (fullId.startsWith("orbit:")) {
       preExistingNewEntries[fullId] = specs.map(spec => ({ modifiers: [...spec.modifiers], key: spec.key }));
@@ -140,7 +141,7 @@ export function translateHotkeys(
 
     const copy = specs.map(spec => ({ modifiers: [...spec.modifiers], key: spec.key }));
     legacyEntries[fullId] = copy;
-    if (options.includeLegacyKeys) next[fullId] = copy;
+    if (includeLegacyKeys) next[fullId] = copy;
 
     const mapping = LEGACY_COMMAND_MAP.get(fullId);
     if (!mapping) {
@@ -298,26 +299,17 @@ export function restoreHotkeys(
   const warnings: string[] = [];
   let preservedThirdPartyCount = 0;
 
-  for (const fullId of Object.keys(current).sort()) {
-    const specs = current[fullId]!;
-    if (fullId.startsWith("orbit:") && Object.hasOwn(record.writtenNewEntries, fullId) && !Object.hasOwn(record.preExistingNewEntries, fullId)) {
-      continue;
-    }
-    if (isLegacyCommandId(fullId)) {
-      continue;
-    }
-    next[fullId] = specs.map(spec => ({ modifiers: [...spec.modifiers], key: spec.key }));
-    if (!fullId.startsWith("orbit:")) preservedThirdPartyCount++;
-  }
-
   const singleOriginOf = new Map<string, string>();
   for (const [newFullId, origins] of Object.entries(record.translatedMap)) {
     if (origins.length === 1) singleOriginOf.set(origins[0]!, newFullId);
   }
 
   let restoredLegacyCount = 0;
-  for (const oldFullId of Object.keys(record.legacyEntries).sort()) {
-    const original = record.legacyEntries[oldFullId]!;
+  const restoredLegacy = new Set<string>();
+  const restoreOneLegacy = (oldFullId: string): void => {
+    const original = record.legacyEntries[oldFullId];
+    if (!original) return;
+    restoredLegacy.add(oldFullId);
     const mappedNewId = singleOriginOf.get(oldFullId);
     if (mappedNewId && Object.hasOwn(record.writtenNewEntries, mappedNewId)) {
       const written = record.writtenNewEntries[mappedNewId]!;
@@ -326,11 +318,27 @@ export function restoreHotkeys(
         next[oldFullId] = nowSpecs.map(spec => ({ modifiers: [...spec.modifiers], key: spec.key }));
         carriedBackEdits.push(oldFullId);
         restoredLegacyCount++;
-        continue;
+        return;
       }
     }
     next[oldFullId] = original.map(spec => ({ modifiers: [...spec.modifiers], key: spec.key }));
     restoredLegacyCount++;
+  };
+
+  for (const fullId of Object.keys(current)) {
+    const specs = current[fullId]!;
+    if (fullId.startsWith("orbit:") && Object.hasOwn(record.writtenNewEntries, fullId) && !Object.hasOwn(record.preExistingNewEntries, fullId)) {
+      continue;
+    }
+    if (isLegacyCommandId(fullId)) {
+      restoreOneLegacy(fullId);
+      continue;
+    }
+    next[fullId] = specs.map(spec => ({ modifiers: [...spec.modifiers], key: spec.key }));
+    if (!fullId.startsWith("orbit:")) preservedThirdPartyCount++;
+  }
+  for (const oldFullId of Object.keys(record.legacyEntries)) {
+    if (!restoredLegacy.has(oldFullId)) restoreOneLegacy(oldFullId);
   }
 
   for (const [newFullId, origins] of Object.entries(record.translatedMap)) {

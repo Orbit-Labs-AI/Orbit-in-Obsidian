@@ -348,4 +348,86 @@ describe("transfer #3475 readiness gate, 0.0.1 preflight, and kernel module inte
       await world.finish(orbit.close());
     }
   });
+
+  it("verifies plugins after handback wait, keeps journal open and notifies if any plugin failed to stay loaded", async () => {
+    const host = createFullTeamHost({ schemaFields: ALL_READY });
+    await runTakeover(host);
+    host.wait = async () => {
+      host.plugins.get("orbit-board")!.loaded = false;
+      host.plugins.get("orbit-decisions")!.loaded = false;
+    };
+    const res = await runHandback(host);
+    assert.equal(res.ok, false);
+    const journal = await readJournal(host);
+    assert.equal(journal?.phase, "handback-in-progress");
+    assert.ok(host.notices.some(n => n.message.en.includes("orbit-board") && n.message.en.includes("orbit-decisions")));
+  });
+
+  it("refuses resume when no carrier is running and leaves vault untouched", async () => {
+    const host = createFullTeamHost({ schemaFields: ALL_READY });
+    await assert.rejects(() => runTakeover(host, { fault: { failAfterStep: "preflight" } }), TakeoverStepFault);
+    host.setCarrierAvailable(false);
+    const filesBefore = new Map(host.files);
+    const res = await recoverTakeover(host, { mode: "resume" });
+    assert.equal(res.action, "none");
+    assert.equal(res.phase, "preflight");
+    assert.deepEqual(host.files, filesBefore);
+  });
+
+  it("declares imports:true and passes confirmed turn to migrateRecords while startup stops before records", async () => {
+    assert.equal(takeover.imports, true);
+    assert.equal(takeover.agent, "never");
+    assert.equal(recover.imports, true);
+    assert.equal(recover.agent, "never");
+
+    const seenTurns: unknown[] = [];
+    const host = createFullTeamHost({
+      schemaFields: ALL_READY,
+      migrateRecords: async (_input, turn) => {
+        seenTurns.push(turn);
+        return { status: "done", keys: ["task:1"], added: ["task:1"], pendingFields: [], warnings: [] };
+      },
+    });
+    await assert.rejects(() => runTakeover(host, { fault: { failAfterStep: "carry-hotkeys" } }), TakeoverStepFault);
+
+    const startup = await recoverTakeover(host, { mode: "resume", stopBeforeRecords: true });
+    assert.equal(startup.action, "none");
+    assert.equal(startup.phase, "carry-state");
+    assert.equal(seenTurns.length, 0);
+
+    const world = new World(24);
+    const modules = [{ of: transferModule, load: async () => ({ default: transferImpl }) }];
+    const device = new Device(world, modules, "linwei");
+    const orbit = await world.finish(Orbit.open(device.host(), modules, {
+      workspace: { kind: "team", name: "Synthetic Team" },
+      person: "linwei",
+      language: "en",
+      services: [offer(transferHost, host)],
+    }));
+    try {
+      await world.finish(orbit.still());
+      const resumed = (await world.finish(orbit.me.call(recover, { mode: "resume" }, { press: orbit.press() }))).out;
+      assert.equal(resumed.action, "resumed");
+      assert.equal(resumed.phase, "taken-over");
+      assert.equal(seenTurns.length, 1);
+      assert.ok(seenTurns[0] && typeof (seenTurns[0] as { call?: unknown }).call === "function");
+    } finally {
+      await world.finish(orbit.close());
+    }
+  });
+
+  it("keeps requested rollback wording calm instead of announcing a failure of Orbit", async () => {
+    const host = createFullTeamHost({ schemaFields: ALL_READY });
+    await assert.rejects(() => runTakeover(host, { fault: { failAfterStep: "carry-state" } }), TakeoverStepFault);
+    const rolled = await recoverTakeover(host, { mode: "rollback" });
+    assert.equal(rolled.action, "rolled-back");
+    assert.ok(host.notices.some(n => !/fail/i.test(n.message.en) && /as requested/i.test(n.message.en)));
+  });
+
+  it("marks carryover rows honestly: copied without reader vs readable frontmatter", () => {
+    const frontmatter = CARRYOVER_SURFACE_TABLE.find(r => r.id === "frontmatter.legacy-properties");
+    assert.equal(frontmatter?.reader, "document");
+    const copied = CARRYOVER_SURFACE_TABLE.filter(r => r.target.startsWith("transfer.carryover."));
+    assert.ok(copied.length > 0 && copied.every(r => r.reader === null));
+  });
 });
