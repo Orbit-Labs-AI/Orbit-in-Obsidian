@@ -1,0 +1,241 @@
+import { spawn, spawnSync } from "node:child_process";
+import { devNull } from "node:os";
+
+export type FailureKind =
+  | "no-git" | "too-old" | "offline" | "authentication" | "rejected" | "locked"
+  | "not-repository" | "damaged" | "cancelled" | "disposed" | "output-limit"
+  | "timeout" | "invalid-input" | "unsupported" | "shallow" | "failed";
+
+export class GitError extends Error {
+  readonly kind: FailureKind;
+  constructor(kind: FailureKind) {
+    super("Git: " + kind);
+    this.name = "GitError";
+    this.kind = kind;
+  }
+}
+
+export function failure(message: string) {
+  const kind =
+    /^fatal: not a git repository/im.test(message) ? "not-repository"
+    : /^fatal: Unable to create '.+\.lock': File exists|cannot lock ref .*\.lock.*File exists|another git process|unable to lock .*\.lock/im.test(message) ? "locked"
+    : /^(?:fatal|error): (?:unable to|cannot|could not|failed to) (?:unlink|open|l?stat|remove|write|read file) /im.test(message) ? "failed"
+    : /authentication failed|could not read (?:Username|Password)|terminal prompts disabled|permission denied \(publickey|host key verification failed|HTTP (?:401|403)\b/i.test(message) ? "authentication"
+    : /non-fast-forward|fetch first|\[(?:remote )?rejected\]|stale info|cannot lock ref .*is at .*expected/i.test(message) ? "rejected"
+    : /could not resolve (?:host|proxy|hostname)|failed to connect|connection (?:timed out|reset|refused|closed)|network is unreachable|no route to host|HTTP\/2 stream|curl (?:6|7|18|28|35|52|55|56|92)\b|HTTP (?:408|429|5\d\d)\b|operation too slow/i.test(message) ? "offline"
+    : /corrupt|bad (?:object|tree|config|revision|ref)|invalid object|unable to read (?:tree|object)|broken ref|missing (?:blob|tree|commit)|not a valid object/i.test(message) ? "damaged"
+    : "failed";
+  return new GitError(kind);
+}
+
+const safeConfig = [
+  "core.hooksPath=" + devNull, "core.fsmonitor=false", "core.untrackedCache=false",
+  "core.attributesFile=" + devNull, "core.precomposeUnicode=false", "core.pager=",
+  "color.ui=false", "log.showSignature=false", "commit.gpgSign=false", "push.gpgSign=false",
+  "credential.helper=", "credential.interactive=false", "protocol.ext.allow=never",
+  "fetch.recurseSubmodules=false", "push.recurseSubmodules=no", "submodule.recurse=false",
+  "gc.auto=0", "maintenance.auto=false", "core.filesRefLockTimeout=1000", "core.packedRefsTimeout=1000",
+];
+
+const prefix = ["--no-pager", "--no-replace-objects", "--no-optional-locks",
+  ...safeConfig.flatMap(value => ["-c", value])];
+
+function environment() {
+  const env: NodeJS.ProcessEnv = {};
+  for (const key of ["PATH", "HOME", "USERPROFILE", "SystemRoot", "TEMP", "TMP", "TMPDIR", "SSH_AUTH_SOCK"]) {
+    if (process.env[key]) env[key] = process.env[key];
+  }
+  return {
+    ...env, LC_ALL: "C", LANG: "C", GIT_CONFIG_NOSYSTEM: "1", GIT_CONFIG_GLOBAL: devNull,
+    GIT_NO_LAZY_FETCH: "1", GIT_TERMINAL_PROMPT: "0", GIT_ASKPASS: "", SSH_ASKPASS_REQUIRE: "never",
+    GIT_SSH_COMMAND: "ssh -F " + devNull + " -oBatchMode=yes -oStrictHostKeyChecking=yes",
+    GIT_ALLOW_PROTOCOL: "file:https:ssh", GIT_ATTR_NOSYSTEM: "1",
+  };
+}
+
+export interface Run {
+  signal?: AbortSignal | undefined;
+  input?: string | Uint8Array | undefined;
+  limit?: number;
+  timeout?: number;
+  ok?: number[];
+  env?: NodeJS.ProcessEnv;
+  progress?: ((percent: number) => void) | undefined;
+}
+
+interface Options {
+  binary?: string;
+  prefix?: string[];
+  concurrency?: number;
+}
+
+const groups = new Set<number>();
+
+function stop(pid: number, force: boolean) {
+  if (process.platform === "win32") {
+    spawnSync("taskkill.exe", ["/PID", String(pid), "/T", "/F"], { windowsHide: true, timeout: 2000 });
+    return;
+  }
+  try { process.kill(-pid, force ? "SIGKILL" : "SIGTERM"); }
+  catch (error) {
+    const code = (error as NodeJS.ErrnoException).code;
+    if (code !== "ESRCH" && !(process.platform === "darwin" && code === "EPERM")) throw error;
+  }
+}
+
+function endGroups() {
+  for (const pid of groups) stop(pid, true);
+}
+
+export class GitProcess {
+  readonly stats = { starts: 0, active: 0, peak: 0, bytesIn: 0, bytesOut: 0 };
+  readonly root: string;
+  readonly #options: Options;
+  readonly #lifetime = new AbortController();
+  readonly #queue = new Set<() => void>();
+  readonly #running = new Set<Promise<void>>();
+
+  constructor(root: string, options: Options = {}) {
+    this.root = root;
+    this.#options = options;
+  }
+
+  async dispose() {
+    this.#lifetime.abort();
+    await Promise.all(this.#running);
+  }
+
+  check(signal?: AbortSignal) {
+    if (this.#lifetime.signal.aborted) throw new GitError("disposed");
+    if (signal?.aborted) throw new GitError("cancelled");
+  }
+
+  async #acquire(signal: AbortSignal) {
+    this.check(signal);
+    if (this.stats.active >= (this.#options.concurrency ?? 3)) {
+      await new Promise<void>((resolve, reject) => {
+        const enter = () => {
+          signal.removeEventListener("abort", cancel);
+          this.#queue.delete(enter);
+          resolve();
+        };
+        const cancel = () => {
+          this.#queue.delete(enter);
+          reject(new GitError(this.#lifetime.signal.aborted ? "disposed" : "cancelled"));
+        };
+        this.#queue.add(enter);
+        signal.addEventListener("abort", cancel, { once: true });
+      });
+    } else {
+      this.stats.active++;
+      this.stats.peak = Math.max(this.stats.peak, this.stats.active);
+    }
+  }
+
+  #release() {
+    const enter = this.#queue.values().next().value;
+    if (enter) enter();
+    else this.stats.active--;
+  }
+
+  async *stream(args: string[], options: Run = {}): AsyncGenerator<Buffer> {
+    const signal = options.signal ? AbortSignal.any([this.#lifetime.signal, options.signal]) : this.#lifetime.signal;
+    await this.#acquire(signal);
+    let child;
+    try {
+      this.check(signal);
+      const cmd = this.#options.binary ?? "git";
+      child = spawn(cmd, [...(this.#options.prefix ?? prefix), ...args], {
+        cwd: this.root, env: { ...environment(), ...options.env },
+        detached: process.platform !== "win32", windowsHide: true, stdio: "pipe",
+      });
+    } catch (error) {
+      this.#release();
+      throw error instanceof GitError ? error : new GitError("failed");
+    }
+    this.stats.starts++;
+    const pid = child.pid;
+    if (pid) {
+      if (!groups.size) process.once("exit", endGroups);
+      groups.add(pid);
+    }
+    let error: GitError | undefined, closed = false, inputFailed = false, stderr = "", bytes = 0;
+    let grace: ReturnType<typeof setTimeout> | undefined;
+    const end = (kind: FailureKind) => {
+      if (closed || error) return;
+      error = new GitError(kind);
+      if (pid) {
+        stop(pid, false);
+        grace = setTimeout(() => stop(pid, true), 400);
+      }
+      child.stdout.destroy();
+    };
+    const cancel = () => end(this.#lifetime.signal.aborted ? "disposed" : "cancelled");
+    const timer = setTimeout(() => end("timeout"), options.timeout ?? 60_000);
+    const count = (chunk: Buffer) => {
+      bytes += chunk.length;
+      this.stats.bytesOut += chunk.length;
+      if (bytes > (options.limit ?? 256 * 1024 * 1024)) end("output-limit");
+    };
+    const done = new Promise<void>(resolve => {
+      child.on("error", cause => end((cause as NodeJS.ErrnoException).code === "ENOENT" ? "no-git" : "failed"));
+      child.once("close", code => {
+        closed = true;
+        clearTimeout(timer);
+        clearTimeout(grace);
+        if (pid) {
+          if (process.platform !== "win32") stop(pid, true);
+          groups.delete(pid);
+          if (!groups.size) process.off("exit", endGroups);
+        }
+        signal.removeEventListener("abort", cancel);
+        if (code === null || !(options.ok ?? [0]).includes(code)) error ??= failure(stderr);
+        if (inputFailed) error ??= new GitError("failed");
+        this.#release();
+        resolve();
+      });
+    });
+    this.#running.add(done);
+    void done.then(() => this.#running.delete(done));
+    signal.addEventListener("abort", cancel, { once: true });
+    child.stderr.on("data", (chunk: Buffer) => {
+      count(chunk);
+      const text = chunk.toString();
+      stderr = (stderr + text).slice(-65536);
+      if (options.progress) {
+        try {
+          for (const match of text.matchAll(/\b(\d{1,3})%/g)) options.progress(Math.min(100, Number(match[1])));
+        } catch { end("failed"); }
+      }
+    });
+    child.stderr.on("error", () => end("failed"));
+    child.stdin.on("error", () => { inputFailed = true; });
+    if (options.input !== undefined) this.stats.bytesIn += Buffer.byteLength(options.input);
+    child.stdin.end(options.input);
+    try {
+      for await (const chunk of child.stdout) {
+        count(chunk);
+        if (error) break;
+        yield chunk;
+      }
+      await done;
+      if (error) throw error;
+      this.check(signal);
+    } catch (cause) {
+      throw error ?? (cause instanceof GitError ? cause : new GitError("failed"));
+    } finally {
+      if (!closed) end("cancelled");
+      await done;
+    }
+  }
+
+  async read(args: string[], options: Run = {}) {
+    const chunks: Buffer[] = [];
+    for await (const chunk of this.stream(args, options)) chunks.push(chunk);
+    return Buffer.concat(chunks);
+  }
+
+  async text(args: string[], options: Run = {}) {
+    return (await this.read(args, options)).toString().replace(/\n$/, "");
+  }
+}
