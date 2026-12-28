@@ -520,3 +520,29 @@ test("validateMergeRows catches every staging merge defect and splitMerge conver
   checkErr([row("shelf.a", { fate: "drop" })], /set fate and give why/);
   checkErr([row("shelf.a", { fate: "new", from: ["work/shelf.a"] })], /list survey\/id keys in from; only new uses \[\]/);
 });
+
+test("operation.with allows an optional cross-module operation without needs, while still refusing undeclared targets", () => {
+  const { input } = sample();
+  const deskContract: ContractLike = {
+    id: "desk",
+    name: { zh: "书桌", en: "Desk" },
+    operations: {
+      add: { kind: "operation", id: "desk.add", feature: "desk.add", name: { zh: "放到书桌", en: "Add to desk" }, with: [{ id: "shelf.pin" }] },
+    },
+  };
+  const desk = projectContract(deskContract, [{ id: "desk.add", zh: "放到书桌", en: "Add to desk", what: "Place an item on desk." }]);
+  assert.deepEqual(desk.errors, []);
+  const ok = check({ ...input, modules: [...input.modules, desk.module] });
+  assert.deepEqual(ok.errors, []);
+
+  const brokenContract: ContractLike = {
+    id: "desk",
+    name: { zh: "书桌", en: "Desk" },
+    operations: {
+      add: { kind: "operation", id: "desk.add", feature: "desk.add", name: { zh: "放到书桌", en: "Add to desk" }, with: [{ id: "shelf.ghost" }] },
+    },
+  };
+  const broken = projectContract(brokenContract, [{ id: "desk.add", zh: "放到书桌", en: "Add to desk", what: "Place an item on desk." }]);
+  const bad = check({ ...input, modules: [...input.modules, broken.module] });
+  assert.match(bad.errors.join("\n"), /operation:desk\.add: declare operation:shelf\.ghost or fix the reference/);
+});

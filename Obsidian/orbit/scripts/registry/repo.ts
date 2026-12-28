@@ -29,7 +29,30 @@ function readKeyLines(file: string, optional = false, label = file): string[] {
     if (optional) return [];
     throw new Error(`${label}: missing required registry file`);
   }
-  return readFileSync(file, "utf8").split(/\r?\n/).map(line => line.trim()).filter(Boolean);
+  const lines = readFileSync(file, "utf8").split(/\r?\n/).map(line => line.trim()).filter(Boolean);
+  if (!optional && !lines.length) throw new Error(`${label}: required registry file is empty`);
+  return lines;
+}
+
+function extractRetired(exported: Record<string, unknown>, rel: string, errors: string[]): Old[] {
+  const raw = exported["retired"];
+  if (raw === undefined) return [];
+  if (!Array.isArray(raw)) {
+    errors.push(`${rel}: export retired as an array of { key, why }`);
+    return [];
+  }
+  const out: Old[] = [];
+  for (let i = 0; i < raw.length; i++) {
+    const entry = raw[i] as { key?: unknown; why?: unknown } | null;
+    const key = entry && typeof entry === "object" && typeof entry.key === "string" ? entry.key : "";
+    const why = entry && typeof entry === "object" && typeof entry.why === "string" ? entry.why : "";
+    if (!key) {
+      errors.push(`${rel}: retired[${i}] must have a string key`);
+      continue;
+    }
+    out.push({ old: key, why });
+  }
+  return out;
 }
 
 async function loadModule<T>(absPath: string, relPath: string): Promise<T> {
@@ -88,10 +111,16 @@ export function findLiveTeamKeys(
   const hasPluginSource = (plugin: string, dir: string): boolean => {
     let has = sourceCache.get(plugin);
     if (has === undefined) {
-      const files = globSync("**/*.{js,mjs,cjs,ts}", { cwd: dir, exclude: ["node_modules", "test", "locales"] })
-        .map(file => file.split(sep).join("/"))
-        .filter(file => file !== "main.js" && !file.startsWith("test/") && !file.includes("/test/") && !file.startsWith("locales/") && !file.includes("/locales/"));
-      has = files.length > 0;
+      const hasManifest = existsSync(join(dir, "manifest.json"));
+      const scanDir = hasManifest ? join(dir, "src") : dir;
+      if (!existsSync(scanDir)) {
+        has = false;
+      } else {
+        const files = globSync("**/*.{js,mjs,cjs,ts}", { cwd: scanDir, exclude: ["node_modules", "test", "locales"] })
+          .map(file => file.split(sep).join("/"))
+          .filter(file => (hasManifest || file !== "main.js") && !file.startsWith("test/") && !file.includes("/test/") && !file.startsWith("locales/") && !file.includes("/locales/"));
+        has = files.length > 0;
+      }
       sourceCache.set(plugin, has);
     }
     return has;
@@ -128,19 +157,41 @@ export async function loadRepoRegistry(rootDir: string, options: RepoCheckOption
   const releasedPersonal = new Set(readKeyLines(join(registryDir, "released-personal.txt"), false, "registry/released-personal.txt") as OldKey[]);
   const releasedOrbit = new Set(readKeyLines(join(registryDir, "released-orbit.txt"), true, "registry/released-orbit.txt") as OldKey[]);
   const origins = new Set(readKeyLines(join(registryDir, "origins.txt"), false, "registry/origins.txt"));
-  const old = readJsonLines<Old>(join(registryDir, "old.jsonl"), "registry/old.jsonl");
 
   errors.push(...checkVocabulary(words, moduleEntries));
 
-  let prevOld = "";
-  for (const row of old) {
-    if (prevOld && row.old < prevOld) {
-      errors.push(`old.jsonl: keep rows in the order of their old keys (${row.old} comes before ${prevOld})`);
-    }
-    prevOld = row.old;
-  }
-
   const validModuleIds = new Set(moduleEntries.map(m => m.id));
+  const oldPath = join(registryDir, "old.jsonl");
+  const oldDir = join(registryDir, "old");
+  const hasOldFile = existsSync(oldPath);
+  const hasOldDir = existsSync(oldDir);
+  if (!hasOldFile && !hasOldDir) throw new Error("registry/old.jsonl: missing required registry file");
+  const old: Old[] = [];
+  const appendOld = (rows: Old[], label: string) => {
+    let prevOld = "";
+    for (const row of rows) {
+      if (prevOld && row.old < prevOld) {
+        errors.push(`${label}: keep rows in the order of their old keys (${row.old} comes before ${prevOld})`);
+      }
+      prevOld = row.old;
+      old.push(row);
+    }
+  };
+  if (hasOldFile) appendOld(readJsonLines<Old>(oldPath, "registry/old.jsonl"), "old.jsonl");
+  if (hasOldDir) {
+    const files = readdirSync(oldDir, { withFileTypes: true })
+      .filter(e => e.isFile() && e.name.endsWith(".jsonl"))
+      .sort((a, b) => a.name.localeCompare(b.name));
+    for (const entry of files) {
+      const modId = entry.name.slice(0, -6);
+      const rel = `registry/old/${entry.name}`;
+      if (!validModuleIds.has(modId)) {
+        errors.push(`${rel}: ${modId} is not a registered module in registry/modules.jsonl`);
+        continue;
+      }
+      appendOld(readJsonLines<Old>(join(oldDir, entry.name), rel), rel);
+    }
+  }
   const featuresByModule = new Map<string, readonly Feature[]>();
   const modulesDir = join(orbitDir, "src", "modules");
   if (existsSync(modulesDir)) {
@@ -190,6 +241,7 @@ export async function loadRepoRegistry(rootDir: string, options: RepoCheckOption
         return;
       }
       contractsByModule.set(found.id, { file: rel, contract: found });
+      old.push(...extractRetired(imported, rel, errors));
       return;
     }
     if (Array.isArray(imported["declarations"])) {
@@ -202,6 +254,7 @@ export async function loadRepoRegistry(rootDir: string, options: RepoCheckOption
         return;
       }
       contractsByModule.set(expectedId, { file: rel, contract: null, declarations: imported["declarations"] as readonly Declaration[] });
+      old.push(...extractRetired(imported, rel, errors));
       return;
     }
     if (expectedId && validModuleIds.has(expectedId)) {
@@ -243,6 +296,7 @@ export async function loadRepoRegistry(rootDir: string, options: RepoCheckOption
       errors.push(...projected.errors);
       for (const [modId, bucket] of projected.byModule) orbitByModule.set(modId, bucket);
       orbitLabels.push(...projected.labels);
+      old.push(...extractRetired(imported, "src/kernel/own.ts", errors));
     }
   }
 

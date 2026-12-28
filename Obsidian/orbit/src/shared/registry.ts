@@ -23,6 +23,7 @@ export type Declaration<F extends FeatureId = FeatureId> = {
   readonly feature: F;
   readonly replaces?: readonly OldKey[];
   readonly refs?: readonly Ref[];
+  readonly softRefs?: readonly Ref[];
   readonly at?: string;
   readonly handler?: string;
   readonly anyFeatureModule?: true;
