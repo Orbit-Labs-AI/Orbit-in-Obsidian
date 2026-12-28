@@ -87,7 +87,7 @@ test("finishing names all that is open below, however deep, and what is confirme
   deepStrictEqual(page.here.steps.filter(step => !step.rare).map(step => step.id), ["reopen"]);
 });
 
-test("the tick of a subtask is the same step as Done on its own page, with everything below it", async () => {
+test("the tick of a subtask is the same step as Done on its own page, with everything below it", { tags: ["detail.subtasks"] }, async () => {
   const { on, open, make, me } = await desk(), [root, child] = await make({ title: "Book", subtasks: [{ title: "Chapter" }] });
   await make({ title: "Picture", parent: child });
   const book = await open(root!), chapter = await open(child!), tick = book.seen.parts["subtasks"]![0]!.tick!;
