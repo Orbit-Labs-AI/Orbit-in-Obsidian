@@ -43,8 +43,16 @@ export function rankBetween(after: string | null, before: string | null, changeI
 }
 
 interface Ranked { readonly key: string; readonly rank: string }
+const COUNTED = /^n[0-9A-Za-z]{8}/
+function behind(last: string | null, changeId: string): string {
+  if (last === null || last < "n") return "n00000000H" + token(changeId)
+  const count = COUNTED.exec(last)?.[0].slice(1)
+  if (!count || /^z+$/.test(count)) return rankBetween(last, null, changeId)
+  const at = count.search(/[^z]z*$/)
+  return "n" + count.slice(0, at) + digits[digits.indexOf(count[at]!) + 1] + "0".repeat(count.length - at - 1) + "H" + token(changeId)
+}
 export const rankAfter = (all: readonly Ranked[], changeId: string): string =>
-  rankBetween(all.map(one => rankKey(one.rank, one.key)).reduce<string | null>((most, one) => most !== null && most > one ? most : one, null), null, changeId)
+  behind(all.map(one => rankKey(one.rank, one.key)).reduce<string | null>((most, one) => most !== null && most > one ? most : one, null), changeId)
 
 export function moveInOrder<T extends Ranked>(all: readonly T[], from: number, to: number): readonly { readonly row: T; readonly rank: string }[] {
   const order = [...all], [moved] = order.splice(from, 1)
@@ -53,11 +61,13 @@ export function moveInOrder<T extends Ranked>(all: readonly T[], from: number, t
   const at = order.indexOf(moved), place = (n: number) => order[n] ? rankKey(order[n].rank, order[n].key) : null
   const changes = []
   let last = place(at - 1)
-  if (validGap(last, place(at + 1))) return [{ row: moved, rank: rankBetween(last, place(at + 1), moved.key) }]
+  const next = place(at + 1)
+  if (next === null) return [{ row: moved, rank: behind(last, moved.key) }]
+  if (validGap(last, next)) return [{ row: moved, rank: rankBetween(last, next, moved.key) }]
   for (const row of order.slice(at)) {
     const own = rankKey(row.rank, row.key)
     if (row !== moved && (last === null || own > last)) break
-    last = rankBetween(last, null, row.key)
+    last = behind(last, row.key)
     changes.push({ row, rank: last })
   }
   return changes
