@@ -1,6 +1,6 @@
 import { Refusal } from "../../kernel/index.ts";
 import { startWorker } from "../worker.ts";
-import type { WorkerChannel, Workers } from "./contract.ts";
+import type { WorkerChannel, Workers } from "../../contracts/services.ts";
 
 export interface RawWorker {
   postMessage(message: unknown, transfer?: Transferable[]): void;

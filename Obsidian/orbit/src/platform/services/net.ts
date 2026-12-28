@@ -1,13 +1,15 @@
 import { Refusal } from "../../kernel/index.ts";
-import type { Net, NetRequest, NetResponse } from "./contract.ts";
+import type { Net, NetAnswer, NetRequest } from "../../contracts/services.ts";
 
 const DEFAULT_MAX_CONCURRENT = 6;
 const DEFAULT_MAX_BYTES = 20 * 1024 * 1024;
+const SILENCE_MS = 5 * 60_000;
+const WHOLE_MS = 30 * 60_000;
 const ALLOWED_PROTOCOLS = new Set(["http:", "https:"]);
 const OPEN_HEADERS = new Set(["accept", "accept-language", "content-type"]);
 export const REDIRECT_CODES: ReadonlySet<number> = new Set([301, 302, 303, 307, 308]);
 
-export type NetTransport = (request: NetRequest, signal: AbortSignal) => Promise<NetResponse>;
+export type NetTransport = (request: NetRequest, signal: AbortSignal, follow: boolean) => Promise<NetAnswer>;
 
 export interface NetStats {
   starts: number;
@@ -56,6 +58,22 @@ function stoppedRefusal(): Refusal {
   });
 }
 
+const failedRefusal = () => new Refusal("failed", { en: "The network request failed.", zh: "网络请求失败。" });
+const silentRefusal = () => new Refusal("too-long", {
+  en: "The server sent nothing for 5 minutes, so Orbit ended the request.",
+  zh: "服务器 5 分钟没有发来任何内容，Orbit 已结束此请求。",
+});
+const endlessRefusal = () => new Refusal("too-long", {
+  en: "The answer took longer than 30 minutes, so Orbit ended the request.",
+  zh: "响应超过 30 分钟仍未结束，Orbit 已结束此请求。",
+});
+export const elsewhereRefusal = () => new Refusal("failed", {
+  en: "This address leads to another address. Orbit sends this request only to the address that was named.",
+  zh: "此网址会跳转到另一个网址。Orbit 只把此请求发给指定的网址。",
+});
+
+export const unsent = <E extends Error>(error: E): E & { readonly sent: false } => Object.assign(error, { sent: false as const });
+
 function tooLargeRefusal(most: number): Refusal {
   return new Refusal("too-large", {
     en: `The response exceeded the size limit (${most} bytes).`,
@@ -63,8 +81,29 @@ function tooLargeRefusal(most: number): Refusal {
   });
 }
 
+async function collect(out: AsyncIterable<Uint8Array>): Promise<Uint8Array> {
+  const pieces: Uint8Array[] = [];
+  let total = 0;
+  for await (const piece of out) {
+    pieces.push(piece);
+    total += piece.byteLength;
+  }
+  const body = new Uint8Array(total);
+  let offset = 0;
+  for (const piece of pieces) {
+    body.set(piece, offset);
+    offset += piece.byteLength;
+  }
+  return body;
+}
+
+async function* inOnePiece(body: Uint8Array): AsyncGenerator<Uint8Array> {
+  yield body;
+}
+
 export function createNetController(options: {
   readonly transport: NetTransport;
+  readonly streams?: boolean;
   readonly isOnline?: () => boolean;
   readonly maxConcurrent?: number;
   readonly maxBytes?: number;
@@ -72,15 +111,13 @@ export function createNetController(options: {
 }): NetController {
   const maxConcurrent = Math.max(1, options.maxConcurrent ?? DEFAULT_MAX_CONCURRENT);
   const maxBytes = Math.max(1, options.maxBytes ?? DEFAULT_MAX_BYTES);
+  const streams = options.streams ?? true;
   const isOnline = options.isOnline ?? (() => (typeof navigator !== "undefined" ? navigator.onLine !== false : true));
   const stats: NetStats = { starts: 0, active: 0, peak: 0, bytesIn: 0, bytesOut: 0 };
   const queue = new Set<() => void>();
-  let enabled = true;
   let switchStop = new AbortController();
 
   const acquire = async (scope: AbortSignal): Promise<void> => {
-    if (!enabled) throw offRefusal();
-    if (scope.aborted) throw stoppedRefusal();
     if (stats.active < maxConcurrent) {
       stats.active++;
       stats.peak = Math.max(stats.peak, stats.active);
@@ -96,7 +133,7 @@ export function createNetController(options: {
       };
       const cancel = () => {
         queue.delete(enter);
-        reject(enabled ? stoppedRefusal() : offRefusal());
+        reject(scope.reason);
       };
       queue.add(enter);
       scope.addEventListener("abort", cancel, { once: true });
@@ -109,55 +146,94 @@ export function createNetController(options: {
     if (next) next();
   };
 
-  const service: Net = {
-    get online() {
-      return enabled && isOnline();
-    },
-    async fetch(request, callSignal) {
-      if (!enabled || options.signal.aborted) throw offRefusal();
-      if (callSignal.aborted) throw stoppedRefusal();
+  const start = async (request: NetRequest, stop: AbortSignal, follow: boolean): Promise<NetAnswer> => {
+    const off = AbortSignal.any([options.signal, switchStop.signal]);
+    const limit = new AbortController();
+    const scope = AbortSignal.any([off, stop, limit.signal]);
+    const explain = (error: unknown): Refusal => off.aborted ? offRefusal()
+      : stop.aborted ? stoppedRefusal()
+      : limit.signal.aborted ? limit.signal.reason
+      : error instanceof Refusal ? error : failedRefusal();
+    let silence: ReturnType<typeof setTimeout> | undefined;
+    let whole: ReturnType<typeof setTimeout> | undefined;
+    let entered = false;
+    let begun = false;
+    const listen = () => { silence = setTimeout(() => limit.abort(silentRefusal()), SILENCE_MS); };
+    const end = () => {
+      clearTimeout(silence);
+      clearTimeout(whole);
+      scope.removeEventListener("abort", end);
+      if (entered) release();
+      entered = false;
+    };
+    try {
+      scope.throwIfAborted();
       parseAllowedUrl(request.url);
       if (!Number.isFinite(request.most) || request.most <= 0) {
         throw new Refusal("invalid", { en: "Response size limit must be positive.", zh: "响应大小上限必须为正数。" });
       }
+      if (!isOnline()) throw new Refusal("failed", { en: "This device is offline.", zh: "当前设备处于离线状态。" });
       const most = Math.min(Math.floor(request.most), maxBytes);
-      if (!isOnline()) {
-        throw new Refusal("failed", { en: "This device is offline.", zh: "当前设备处于离线状态。" });
-      }
-      const scope = AbortSignal.any([options.signal, switchStop.signal, callSignal]);
       await acquire(scope);
-      try {
-        if (!enabled || options.signal.aborted) throw offRefusal();
-        if (scope.aborted) throw stoppedRefusal();
-        stats.starts++;
-        if (typeof request.body === "string") stats.bytesOut += new TextEncoder().encode(request.body).byteLength;
-        else if (request.body instanceof Uint8Array) stats.bytesOut += request.body.byteLength;
-        const response = await options.transport({ ...request, most }, scope);
-        if (scope.aborted) throw enabled ? stoppedRefusal() : offRefusal();
-        if (response.body.byteLength > most) throw tooLargeRefusal(most);
-        stats.bytesIn += response.body.byteLength;
-        return response;
-      } catch (error) {
-        if (error instanceof Refusal) throw error;
-        if (!enabled || options.signal.aborted) throw offRefusal();
-        if (scope.aborted) throw stoppedRefusal();
-        throw new Refusal("failed", {
-          en: "The network request failed.",
-          zh: "网络请求失败。",
-        });
-      } finally {
-        release();
-      }
+      entered = true;
+      scope.throwIfAborted();
+      scope.addEventListener("abort", end, { once: true });
+      stats.starts++;
+      if (typeof request.body === "string") stats.bytesOut += new TextEncoder().encode(request.body).byteLength;
+      else if (request.body instanceof Uint8Array) stats.bytesOut += request.body.byteLength;
+      whole = setTimeout(() => limit.abort(endlessRefusal()), WHOLE_MS);
+      listen();
+      begun = true;
+      const { status, headers, out } = await options.transport({ ...request, most }, scope, follow);
+      clearTimeout(silence);
+      const read = async function* (): AsyncGenerator<Uint8Array> {
+        let total = 0;
+        try {
+          scope.throwIfAborted();
+          listen();
+          for await (const piece of out) {
+            clearTimeout(silence);
+            scope.throwIfAborted();
+            total += piece.byteLength;
+            if (total > most || Number(headers["content-length"]) > most) throw tooLargeRefusal(most);
+            stats.bytesIn += piece.byteLength;
+            yield piece;
+            scope.throwIfAborted();
+            listen();
+          }
+          scope.throwIfAborted();
+        } catch (error) {
+          throw explain(error);
+        } finally {
+          end();
+        }
+      };
+      return { status, headers, out: read() };
+    } catch (error) {
+      end();
+      const refusal = explain(error);
+      throw begun && (error as { sent?: unknown }).sent !== false ? refusal : unsent(refusal);
+    }
+  };
+
+  const service: Net = {
+    streams,
+    get online() {
+      return !switchStop.signal.aborted && isOnline();
+    },
+    async fetch(request, signal) {
+      const { status, headers, out } = await start(request, signal, true);
+      return { status, headers, body: await collect(out) };
+    },
+    async open(request, signal) {
+      const answer = await start(request, signal, false);
+      return streams && answer.status < 400 ? answer : { ...answer, out: inOnePiece(await collect(answer.out)) };
     },
   };
 
   const setEnabled = (on: boolean) => {
-    if (enabled === on) return;
-    enabled = on;
-    if (!on) {
-      switchStop.abort();
-      switchStop = new AbortController();
-    }
+    if (!on) switchStop.abort();
+    else if (switchStop.signal.aborted) switchStop = new AbortController();
   };
 
   const dispose = () => {
@@ -168,22 +244,22 @@ export function createNetController(options: {
   return {
     service,
     stats,
-    get enabled() { return enabled; },
+    get enabled() { return !switchStop.signal.aborted; },
     setEnabled,
     dispose,
   };
 }
 
-const phoneTransport: NetTransport = async (request, signal) => {
+const phoneTransport: NetTransport = async (request, signal, follow) => {
   if (typeof fetch !== "function" || typeof Request !== "function" || !("signal" in Request.prototype)
     || typeof Response !== "function" || !("body" in Response.prototype) || typeof ReadableStream !== "function") {
-    throw new Refusal("off", {
+    throw unsent(new Refusal("off", {
       en: "This phone cannot stop a download or check its size while receiving it.",
       zh: "此手机不支持在下载过程中停止传输或检查响应大小。",
-    });
+    }));
   }
   const sent = { ...request.headers };
-  const guarded = Object.keys(openHeaders(sent)).length < Object.keys(sent).length;
+  const guarded = !follow || Object.keys(openHeaders(sent)).length < Object.keys(sent).length;
   const response = await fetch(request.url, {
     method: request.method ?? "GET",
     headers: sent,
@@ -194,6 +270,7 @@ const phoneTransport: NetTransport = async (request, signal) => {
   });
   if (guarded && (response.type === "opaqueredirect" || REDIRECT_CODES.has(response.status))) {
     await response.body?.cancel();
+    if (!follow) throw elsewhereRefusal();
     throw new Refusal("failed", {
       en: "This address leads to another address. On a phone, Orbit does not follow it with a key or other private headers.",
       zh: "此网址会跳转到另一个网址。在手机上，如果请求带有密钥或其他私密标头，Orbit 不会跟随跳转。",
@@ -201,35 +278,16 @@ const phoneTransport: NetTransport = async (request, signal) => {
   }
   const headers: Record<string, string> = {};
   response.headers.forEach((value, key) => { headers[key] = value; });
-  const reader = response.body?.getReader();
-  if (!reader) return { status: response.status, headers, body: new Uint8Array() };
-  const chunks: Uint8Array[] = [];
-  let total = 0;
-  try {
-    if (Number(headers["content-length"]) > request.most) {
+  const read = async function* (): AsyncGenerator<Uint8Array> {
+    const reader = response.body?.getReader();
+    if (!reader) return;
+    try {
+      for (let piece = await reader.read(); !piece.done; piece = await reader.read()) yield piece.value;
+    } finally {
       await reader.cancel();
-      throw tooLargeRefusal(request.most);
     }
-    while (true) {
-      const chunk = await reader.read();
-      if (chunk.done) break;
-      total += chunk.value.byteLength;
-      if (total > request.most) {
-        await reader.cancel();
-        throw tooLargeRefusal(request.most);
-      }
-      chunks.push(chunk.value);
-    }
-  } finally {
-    reader.releaseLock();
-  }
-  const body = new Uint8Array(total);
-  let offset = 0;
-  for (const chunk of chunks) {
-    body.set(chunk, offset);
-    offset += chunk.byteLength;
-  }
-  return { status: response.status, headers, body };
+  };
+  return { status: response.status, headers, out: read() };
 };
 
 export async function createObsidianNet(options: {
@@ -246,6 +304,7 @@ export async function createObsidianNet(options: {
   }
   return createNetController({
     transport,
+    streams: options.desktop,
     signal: options.signal,
     ...(options.isOnline ? { isOnline: options.isOnline } : {}),
     ...(options.maxConcurrent !== undefined ? { maxConcurrent: options.maxConcurrent } : {}),
