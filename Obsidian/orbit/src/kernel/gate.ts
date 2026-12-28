@@ -520,7 +520,6 @@ export class Gate {
 
     const reversing = operation === undo ? seen as UndoPlan : undefined;
     const resolving = operation === resolveConflict, undoing = reversing?.act;
-    if (undoing && by.agent && (undoing.by.person !== by.person || undoing.by.agent?.id !== by.agent.id)) throw new Refusal("person-only", "an agent can only undo its own work");
     if (undoing && this.#guards.length) for (const c of undoing.do) {
       const of = this.#find(c.in);
       if (!of || !this.sees(by, of, c.id)) throw privateRead();
@@ -530,6 +529,9 @@ export class Gate {
     const shown: [Operation, unknown][] = [];
     if (source) {
       const original = this.#homes.get(source)?.operation ?? this.#aliases.get(source);
+      if (undoing && by.agent && (undoing.by.person !== by.person || undoing.by.agent?.id !== by.agent.id)) {
+        throw new Refusal(original && "legacy" in original ? "person" : "person-only", { en: "An agent may only undo its own work.", zh: "智能体只能撤销自己的修改。" });
+      }
       if (original) {
         invoked.set(original, [undefined]);
         const owner = this.#homes.get(original.id)!.home;
