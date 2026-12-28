@@ -14,8 +14,8 @@ const QUIET = 60_000, DAY = 86_400_000;
 export function keepPage<C extends Collection<any>>(context: Context, page: Page<C>): void {
   const files = context.use(notes);
   let rows: readonly Rec<C>[] = [];
-  const later = (): void => context.after(QUIET, page.path, () => void write());
-  const write = (): Promise<void> => context.run([`note:${page.path}`], "idle", async () => {
+  const later = (): void => context.work.after(QUIET, page.path, () => write());
+  const write = (): Promise<void> => context.work.run({ keys: [`note:${page.path}`], lane: "idle" }, async () => {
     const newest = context.newest(page.of);
     if (!newest || (newest.device !== context.device && Math.abs(context.now() - Date.parse(newest.at)) < DAY)) return;
     const own = await page.write(rows), had = await files.read(page.path);
