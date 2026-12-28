@@ -234,7 +234,7 @@ export const Columns = component({
     const { widths } = ui.props.peek(), now = stands.peek(), at = now.ids.indexOf(id), way = event.key === "ArrowRight" ? 1 : event.key === "ArrowLeft" ? -1 : 0;
     if (!widths || single.peek() || at < 0 || !event.shiftKey || !way && event.key !== "Enter") return false;
     if (!way) { even(at); return true; }
-    const last = at === now.ids.length - 1 && at > 0, lines = way > 0 ? [[at, STEP], ...at > 0 ? [[at - 1, -STEP]] : []] as const : now.widths[at]! - STEP < LEAST ? [] : [last ? [at - 1, STEP] : [at, -STEP]] as const, name = lanes.peek().find(one => one.id === id)!.name;
+    const last = at === now.ids.length - 1 && at > 0, lines = way > 0 ? [[at, STEP], ...at > 0 ? [[at - 1, -STEP]] : []] as const : now.widths[at]! - STEP < LEAST ? [] : last ? (now.spare > 0 ? [[at, -STEP], [at - 1, STEP]] as const : [[at - 1, STEP]] as const) : [[at, -STEP]] as const, name = lanes.peek().find(one => one.id === id)!.name;
     for (const [line, by] of lines) {
       const { widths: next } = pulled(now, line!, by!, false);
       if (Math.abs((next[id] ?? now.widths[at]!) - now.widths[at]!) < 0.1) continue;
@@ -531,7 +531,7 @@ export const Columns = component({
   return ({ label, rows, empty, onAdd, onOpen, widths }) => {
     const one = single.value, open = laidOut.value, now = liveMoving.value, kept = here.value === null ? undefined : ways.value.cardOf.get(here.value)?.id, language = host.language.value;
     const guard = (ref: typeof steps.before) => createElement("i", { ...ui.at("guard"), ref, tabIndex: rows.length ? 0 : -1, "aria-hidden": "true", onFocus: steps.onGuard });
-    const last = lanes.value.at(-1)?.id, body = (lane: Lane) => {
+    const last = stands.value.ids.at(-1), body = (lane: Lane) => {
       const own = open.find(found => found.lane.id === lane.id), at = stands.value.ids.indexOf(lane.id), hand = sized.value[lane.id] === undefined ? undefined : stands.value.widths[at];
       if (!own) return one ? null : head(lane, countOf(cardsIn(lane.id)), false);
       const target = now !== null && now.to === lane.id && now.from !== lane.id && now.verdict !== null ? isRefused(now.verdict) ? "no" : "yes" : null;

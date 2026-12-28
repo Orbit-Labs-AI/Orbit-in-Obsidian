@@ -439,4 +439,27 @@ export const columns: readonly Proof[] = [
     assert.deepEqual(occluded, []);
     assert.deepEqual(touchRes, [[], "已锁定"]);
   } },
+  { name: "the last open column narrows with Shift+ArrowLeft even when spare room lies to its right, and shows no trailing resize edge without spare", async run({ screen }) {
+    await screen.size(1440, 800);
+    await screen.run(() => {
+      const widths = orbit.state<Readonly<Record<string, number>>>({});
+      const list = [{ id: "1", title: "Alpha", lane: "a" }, { id: "2", title: "Beta", lane: "b" }];
+      orbit.stand("board", () => orbit.columns({
+        label: ["看板", "Board"], place: "last-open", empty: ["空", "Empty"], rows: list, id: r => r.id, name: r => r.title, facts: [], lane: r => r.lane, widths,
+        lanes: [{ id: "a", name: ["甲", "A"] }, { id: "b", name: ["乙", "B"] }, { id: "done", name: ["完", "Done"], folded: true }],
+      }), "height:420px;width:1200px;overflow:auto");
+    });
+    await screen.rest(90);
+    const wide = (id: string) => Math.round(document.querySelector(`.orbit-columns-lane[data-lane="${id}"]`)!.getBoundingClientRect().width);
+    const before = await screen.run(wide, "b");
+    await screen.run(() => document.querySelector<HTMLElement>('.orbit-columns-lane[data-lane="b"] .orbit-columns-head')!.focus());
+    await screen.key("Shift+ArrowLeft");
+    await screen.rest(50);
+    const after = await screen.run(wide, "b");
+    assert.ok(after < before, `expected b to narrow: ${before} -> ${after}`);
+    assert.doesNotMatch(await screen.run(said), /不能再窄|can’t get narrower/);
+    await screen.run(() => { document.querySelector<HTMLElement>("#board")!.style.width = "760px"; });
+    await screen.rest(90);
+    assert.equal(await screen.run(() => document.querySelector('.orbit-columns-edge[data-line="b"]')), null);
+  } },
 ];
