@@ -20,8 +20,9 @@ function heads(writes: Write[], field: Field) {
 }
 
 function deletions(writes: Write[]) {
-  const withdrawn = new Set(writes.map(w => w.restores));
-  return writes.filter(w => w.erased && !withdrawn.has(w.act));
+  const marks = writes.filter(w => w.erased || w.restores);
+  const standing = marks.filter(w => !marks.some(other => other.seen.includes(w.act)));
+  return standing.some(w => w.restores) ? [] : standing;
 }
 
 const late = { taken: 0, refused: 0 };
