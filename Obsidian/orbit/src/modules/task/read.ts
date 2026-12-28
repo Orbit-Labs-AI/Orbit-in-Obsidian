@@ -6,7 +6,8 @@ import {
 import { Refusal, type Eye, type Implementation, type Of, type Stamp } from "../../kernel/index.ts";
 import { compileFilter, isFilter, type FieldValue } from "../../shared/filter.ts";
 import { closed, type TaskIndex } from "../../shared/tasks.ts";
-import { accepted, acceptorOf, concerns, rights } from "./rights.ts";
+import { accepted, acceptorOf, concerns } from "../../shared/held.ts";
+import { rights } from "./rights.ts";
 import { changed, need, type Work } from "./work.ts";
 
 type Reads = Pick<Implementation<typeof taskModule>["operations"], "getTask" | "getDescription" | "listTasks">;

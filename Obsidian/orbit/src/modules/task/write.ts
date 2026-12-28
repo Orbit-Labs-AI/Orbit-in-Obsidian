@@ -4,7 +4,8 @@ import {
 import { Refusal, type Implementation, type Of, type Tx } from "../../kernel/index.ts";
 import { rankAfter } from "../../shared/rank.ts";
 import { closed, type TaskIndex } from "../../shared/tasks.ts";
-import { accepted, assignments, denied, identities, rights } from "./rights.ts";
+import { accepted, identities } from "../../shared/held.ts";
+import { assignments, denied, rights } from "./rights.ts";
 import { changed, missing, need, type Work } from "./work.ts";
 
 type Writes = Omit<Implementation<typeof taskModule>["operations"], "getTask" | "getDescription" | "listTasks">;
@@ -34,7 +35,7 @@ function checkEdges(index: TaskIndex<Task>, kind: "parent" | "blocks", affected:
 }
 
 export function writes(work: Work): Writes {
-  const { context } = work, who = identities(context);
+  const { context } = work, who = identities(context.workspace.kind, context.me, context.device);
   const solo = context.workspace.kind === "solo";
 
   function check(tx: Tx, row: Task, action: TaskAction) {
