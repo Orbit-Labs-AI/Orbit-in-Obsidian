@@ -1,3 +1,4 @@
+import { execFileSync } from "node:child_process";
 import { existsSync, globSync, readdirSync, readFileSync } from "node:fs";
 import { join, relative, sep } from "node:path";
 import { pathToFileURL } from "node:url";
@@ -29,7 +30,30 @@ function readKeyLines(file: string, optional = false, label = file): string[] {
     if (optional) return [];
     throw new Error(`${label}: missing required registry file`);
   }
-  return readFileSync(file, "utf8").split(/\r?\n/).map(line => line.trim()).filter(Boolean);
+  const lines = readFileSync(file, "utf8").split(/\r?\n/).map(line => line.trim()).filter(Boolean);
+  if (!optional && !lines.length) throw new Error(`${label}: required registry file is empty`);
+  return lines;
+}
+
+function extractRetired(exported: Record<string, unknown>, rel: string, errors: string[]): Old[] {
+  const raw = exported["retired"];
+  if (raw === undefined) return [];
+  if (!Array.isArray(raw)) {
+    errors.push(`${rel}: export retired as an array of { key, why }`);
+    return [];
+  }
+  const out: Old[] = [];
+  for (let i = 0; i < raw.length; i++) {
+    const entry = raw[i] as { key?: unknown; why?: unknown } | null;
+    const key = entry && typeof entry === "object" && typeof entry.key === "string" ? entry.key : "";
+    const why = entry && typeof entry === "object" && typeof entry.why === "string" ? entry.why : "";
+    if (!key) {
+      errors.push(`${rel}: retired[${i}] must have a string key`);
+      continue;
+    }
+    out.push({ old: key, why });
+  }
+  return out;
 }
 
 async function loadModule<T>(absPath: string, relPath: string): Promise<T> {
@@ -88,10 +112,16 @@ export function findLiveTeamKeys(
   const hasPluginSource = (plugin: string, dir: string): boolean => {
     let has = sourceCache.get(plugin);
     if (has === undefined) {
-      const files = globSync("**/*.{js,mjs,cjs,ts}", { cwd: dir, exclude: ["node_modules", "test", "locales"] })
-        .map(file => file.split(sep).join("/"))
-        .filter(file => file !== "main.js" && !file.startsWith("test/") && !file.includes("/test/") && !file.startsWith("locales/") && !file.includes("/locales/"));
-      has = files.length > 0;
+      const hasManifest = existsSync(join(dir, "manifest.json"));
+      const scanDir = hasManifest ? join(dir, "src") : dir;
+      if (!existsSync(scanDir)) {
+        has = false;
+      } else {
+        const files = globSync("**/*.{js,mjs,cjs,ts}", { cwd: scanDir, exclude: ["node_modules", "test", "locales"] })
+          .map(file => file.split(sep).join("/"))
+          .filter(file => (hasManifest || file !== "main.js") && !file.startsWith("test/") && !file.includes("/test/") && !file.startsWith("locales/") && !file.includes("/locales/"));
+        has = files.length > 0;
+      }
       sourceCache.set(plugin, has);
     }
     return has;
@@ -111,6 +141,129 @@ export function findLiveTeamKeys(
   return { live, unclaimedByPlugin };
 }
 
+function gitText(rootDir: string, args: readonly string[]): string | null {
+  try {
+    return execFileSync("git", args, {
+      cwd: rootDir,
+      encoding: "utf8",
+      stdio: ["ignore", "pipe", "ignore"],
+    }).trim();
+  } catch {
+    return null;
+  }
+}
+
+function countMappedOriginsInCommit(
+  rootDir: string,
+  commit: string,
+  origins: ReadonlySet<string>,
+  cache: Map<string, number>,
+): number {
+  const listed = gitText(rootDir, [
+    "ls-tree",
+    "-r",
+    "--format=%(objectname)	%(path)",
+    commit,
+    "Obsidian/orbit/registry/old.jsonl",
+    "Obsidian/orbit/registry/old",
+  ]);
+  if (!listed) return 0;
+  const entries = listed
+    .split(/\r?\n/)
+    .map(line => line.split("	"))
+    .filter((parts): parts is [string, string] => {
+      const [oid, path] = parts;
+      if (!oid || !path) return false;
+      return path === "Obsidian/orbit/registry/old.jsonl" || (path.startsWith("Obsidian/orbit/registry/old/") && path.endsWith(".jsonl"));
+    });
+  if (!entries.length) return 0;
+  const signature = entries.map(([oid, path]) => `${oid}:${path}`).join("\n");
+  const cached = cache.get(signature);
+  if (cached !== undefined) return cached;
+
+  let raw: Buffer;
+  try {
+    raw = execFileSync("git", ["cat-file", "--batch"], {
+      cwd: rootDir,
+      input: entries.map(([oid]) => oid).join("\n") + "\n",
+      stdio: ["pipe", "pipe", "ignore"],
+      maxBuffer: 32 * 1024 * 1024,
+    });
+  } catch {
+    return 0;
+  }
+
+  const seen = new Set<string>();
+  let offset = 0;
+  while (offset < raw.length) {
+    const nl = raw.indexOf(0x0a, offset);
+    if (nl < 0) break;
+    const header = raw.subarray(offset, nl).toString("utf8");
+    offset = nl + 1;
+    const parts = header.split(" ");
+    if (parts.length < 3 || parts[1] === "missing") continue;
+    const size = Number(parts[2]);
+    if (!Number.isFinite(size) || size < 0 || offset + size > raw.length) break;
+    const body = raw.subarray(offset, offset + size).toString("utf8");
+    offset += size + 1;
+    for (const line of body.split(/\r?\n/)) {
+      const trimmed = line.trim();
+      if (!trimmed) continue;
+      try {
+        const parsed = JSON.parse(trimmed) as { old?: unknown };
+        if (typeof parsed.old === "string" && origins.has(parsed.old)) seen.add(parsed.old);
+      } catch {
+      }
+    }
+  }
+  cache.set(signature, seen.size);
+  return seen.size;
+}
+
+function checkOldOriginGrowth(
+  rootDir: string,
+  ownedOrigins: number,
+  origins: ReadonlySet<string>,
+  errors: string[],
+): void {
+  if (!existsSync(join(rootDir, ".git"))) return;
+  const head = gitText(rootDir, ["rev-parse", "--verify", "HEAD"]);
+  if (!head) return;
+
+  const baselines = new Map<string, string>();
+  baselines.set(head, "HEAD");
+
+  for (const ref of ["next", "core/noon", "origin/next"]) {
+    const base = gitText(rootDir, ["merge-base", "HEAD", ref]);
+    if (base && !baselines.has(base)) baselines.set(base, `merge-base with ${ref}`);
+  }
+
+  const parentsLine = gitText(rootDir, ["rev-list", "--parents", "-n", "1", "HEAD"]);
+  const parentShas = parentsLine ? parentsLine.split(" ").slice(1) : [];
+  if (parentShas.length > 1) {
+    for (let i = 0; i < parentShas.length; i++) {
+      const sha = parentShas[i]!;
+      if (!baselines.has(sha)) baselines.set(sha, `HEAD^${i + 1}`);
+    }
+  }
+
+  const cache = new Map<string, number>();
+  let highest = ownedOrigins;
+  let highestLabel = "";
+  for (const [commit, label] of baselines) {
+    const count = countMappedOriginsInCommit(rootDir, commit, origins, cache);
+    if (count > highest) {
+      highest = count;
+      highestLabel = label;
+    }
+  }
+  if (highest > ownedOrigins) {
+    errors.push(
+      `registry/old: mapped origins shrank from ${highest} (at ${highestLabel}) to ${ownedOrigins}; old origin mappings may only grow`,
+    );
+  }
+}
+
 export type RepoCheckOptions = {
   readonly release?: boolean;
   readonly full?: boolean;
@@ -128,19 +281,49 @@ export async function loadRepoRegistry(rootDir: string, options: RepoCheckOption
   const releasedPersonal = new Set(readKeyLines(join(registryDir, "released-personal.txt"), false, "registry/released-personal.txt") as OldKey[]);
   const releasedOrbit = new Set(readKeyLines(join(registryDir, "released-orbit.txt"), true, "registry/released-orbit.txt") as OldKey[]);
   const origins = new Set(readKeyLines(join(registryDir, "origins.txt"), false, "registry/origins.txt"));
-  const old = readJsonLines<Old>(join(registryDir, "old.jsonl"), "registry/old.jsonl");
 
   errors.push(...checkVocabulary(words, moduleEntries));
 
-  let prevOld = "";
-  for (const row of old) {
-    if (prevOld && row.old < prevOld) {
-      errors.push(`old.jsonl: keep rows in the order of their old keys (${row.old} comes before ${prevOld})`);
-    }
-    prevOld = row.old;
-  }
-
   const validModuleIds = new Set(moduleEntries.map(m => m.id));
+  const oldPath = join(registryDir, "old.jsonl");
+  const oldDir = join(registryDir, "old");
+  const hasOldFile = existsSync(oldPath);
+  const hasOldDir = existsSync(oldDir);
+  if (!hasOldFile && !hasOldDir) throw new Error("registry/old.jsonl: missing required registry file");
+  const old: Old[] = [];
+  const appendOld = (rows: Old[], label: string) => {
+    let prevOld = "";
+    for (const row of rows) {
+      if (prevOld && row.old < prevOld) {
+        errors.push(`${label}: keep rows in the order of their old keys (${row.old} comes before ${prevOld})`);
+      }
+      prevOld = row.old;
+      old.push(row);
+    }
+  };
+  if (hasOldFile) appendOld(readJsonLines<Old>(oldPath, "registry/old.jsonl"), "old.jsonl");
+  if (hasOldDir) {
+    const files = readdirSync(oldDir, { withFileTypes: true })
+      .filter(e => e.isFile() && e.name.endsWith(".jsonl"))
+      .sort((a, b) => a.name.localeCompare(b.name));
+    for (const entry of files) {
+      const modId = entry.name.slice(0, -6);
+      const rel = `registry/old/${entry.name}`;
+      if (!validModuleIds.has(modId)) {
+        errors.push(`${rel}: ${modId} is not a registered module in registry/modules.jsonl`);
+        continue;
+      }
+      const rows = readJsonLines<Old>(join(oldDir, entry.name), rel);
+      if (!rows.length) {
+        errors.push(`${rel}: old origin file is empty; remove it if ${modId} has no old origins`);
+        continue;
+      }
+      appendOld(rows, rel);
+    }
+  }
+  if (!old.length && origins.size > 0) {
+    errors.push("registry/old: no old origin mappings found");
+  }
   const featuresByModule = new Map<string, readonly Feature[]>();
   const modulesDir = join(orbitDir, "src", "modules");
   if (existsSync(modulesDir)) {
@@ -190,6 +373,7 @@ export async function loadRepoRegistry(rootDir: string, options: RepoCheckOption
         return;
       }
       contractsByModule.set(found.id, { file: rel, contract: found });
+      old.push(...extractRetired(imported, rel, errors));
       return;
     }
     if (Array.isArray(imported["declarations"])) {
@@ -202,6 +386,7 @@ export async function loadRepoRegistry(rootDir: string, options: RepoCheckOption
         return;
       }
       contractsByModule.set(expectedId, { file: rel, contract: null, declarations: imported["declarations"] as readonly Declaration[] });
+      old.push(...extractRetired(imported, rel, errors));
       return;
     }
     if (expectedId && validModuleIds.has(expectedId)) {
@@ -243,6 +428,7 @@ export async function loadRepoRegistry(rootDir: string, options: RepoCheckOption
       errors.push(...projected.errors);
       for (const [modId, bucket] of projected.byModule) orbitByModule.set(modId, bucket);
       orbitLabels.push(...projected.labels);
+      old.push(...extractRetired(imported, "src/kernel/own.ts", errors));
     }
   }
 
@@ -309,7 +495,8 @@ export async function loadRepoRegistry(rootDir: string, options: RepoCheckOption
       testFiles.push({ testFile: `test/${file}`, source: readFileSync(join(testDir, file), "utf8") });
     }
   }
-  const { tests } = readTests(testFiles, options.prove);
+  const { tests, errors: testErrors } = readTests(testFiles, options.prove);
+  errors.push(...testErrors);
 
   const released = new Set<OldKey>([...releasedTeam, ...releasedOrbit]);
   const claimedKeys = new Set<OldKey>([
@@ -332,6 +519,9 @@ export async function loadRepoRegistry(rootDir: string, options: RepoCheckOption
     partial,
   };
 
+  const ownedOrigins = new Set(old.filter(o => origins.has(o.old)).map(o => o.old)).size;
+  checkOldOriginGrowth(rootDir, ownedOrigins, origins, errors);
+
   const result = check(input, Boolean(options.release));
   const allErrors = [...errors, ...result.errors];
   const counts = {
@@ -339,7 +529,6 @@ export async function loadRepoRegistry(rootDir: string, options: RepoCheckOption
     tested: result.rows.filter(r => r.state === "tested").length,
     proven: result.rows.filter(r => r.state === "proven").length,
   };
-  const ownedOrigins = new Set(old.filter(o => origins.has(o.old)).map(o => o.old)).size;
 
   return {
     input,
