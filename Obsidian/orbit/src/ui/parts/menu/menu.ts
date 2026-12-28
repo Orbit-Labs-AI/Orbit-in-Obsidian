@@ -17,9 +17,10 @@ const TYPED_MS = 700;
 const BESIDE_PX = 240;
 
 export type Lines = readonly Line[] | (() => readonly Line[]);
-/** The menu from which another one opens beside its line. */
-type Above = { readonly root: Layer; readonly origin: From; readonly keys: boolean };
+/** The menu from which another one opens beside its line. The one beside it shows what this line offers now, and nothing without it. */
+type Above = { readonly root: Layer; readonly origin: From; readonly keys: boolean; line(): Line | undefined; ask(): void };
 type Nested = From & { readonly above?: Above };
+const linesOf = (line: Line | undefined) => (line?.onPress as { readonly lines?: Lines } | undefined)?.lines;
 
 export const Menu = component({
   id: "menu",
@@ -50,28 +51,35 @@ export const Menu = component({
   },
 }, ui => {
   const { layer, from } = ui.props.peek(), { life } = ui, root = from.above?.root ?? layer, origin = from.above?.origin ?? from;
-  const list = createRef<HTMLElement>(), asked = state(""), on = state<string | null>(null), keyed = state(from.above?.keys ?? from.at.matches(":focus-visible")), beside = state<string | null>(null);
-  const all = derived(() => { const { lines } = ui.props.value; return arrange(typeof lines === "function" ? lines() : lines); });
+  const list = createRef<HTMLElement>(), asked = state(""), on = state<string | null>(null), keyed = state(from.above?.keys ?? from.at.matches(":focus-visible")), beside = state<string | null>(null), asks = state(0);
+  const given = () => linesOf(from.above?.line()) ?? ui.props.value.lines;
+  const all = derived(() => { void asks.value; const lines = given(); return arrange(typeof lines === "function" ? lines() : lines); });
+  const lineOf = (id: string) => all.value.flat().find(line => line.id === id);
+  const headOf = (id: string) => { const line = lineOf(id); return line && !line.blocked && opensOf(line.onPress) === "menu" ? line : undefined; };
+  /** What may be done is asked at the moment of the act, from the first menu to this one; whether this one is still there is the answer of those above. */
+  const ask = () => { from.above?.ask(); asks.value += 1; return layer.open; };
   const shown = derived(() => narrow(all.value, asked.value)), flat = derived(() => shown.value.flat());
   const searched = all.peek().flat().length >= MANY, touch = ui.ground.win.peek().matchMedia("(hover: none)").matches;
   const now = derived(() => flat.value.find(line => line.id === on.value) ?? (asked.value ? flat.value[0] : undefined));
   if (keyed.peek()) on.value = flat.peek()[0]?.id ?? null;
   let inner: Layer | null = null, crossing: End | null = null, typed = "", forget: End | null = null, last = "";
-  const elementOf = (line: Line) => list.current?.querySelector<HTMLElement>(`[data-line="${CSS.escape(line.id)}"]`) ?? null;
+  const elementOf = (id: string) => list.current?.querySelector<HTMLElement>(`[data-line="${CSS.escape(id)}"]`) ?? null;
+  life.effect(() => { if (beside.value !== null && !headOf(beside.value)) inner?.close("closed"); });
 
-  const openBeside = (line: Line, keys: boolean, event: Event) => {
-    const at = elementOf(line);
-    if (!at || line.blocked || opensOf(line.onPress) !== "menu" || beside.peek() === line.id) return;
-    const below: Nested = { at, ground: ui.ground, life, event, above: { root, origin, keys } }, opened = (line.onPress as Opens)(below);
+  const openBeside = (id: string, keys: boolean, event: Event) => {
+    const line = ask() ? headOf(id) : undefined, at = elementOf(id);
+    if (!line || !at || beside.peek() === id) return;
+    const below: Nested = { at, ground: ui.ground, life, event, above: { root, origin, keys, line: () => headOf(id), ask } }, opened = (line.onPress as Opens)(below);
     if (!opened) return;
     inner = opened;
-    beside.value = on.value = line.id;
+    beside.value = on.value = id;
     opened.life.own(() => { if (inner === opened) { inner = null; beside.value = null; } });
   };
-  const choose = (line: Line | undefined, keys: boolean, event: Event) => {
+  const choose = (id: string, keys: boolean, event: Event) => {
+    const line = ask() ? lineOf(id) : undefined;
     if (!line || line.blocked) return;
-    if (opensOf(line.onPress) === "menu") return openBeside(line, keys, event);
-    const stays = line.checked !== undefined && typeof ui.props.peek().lines === "function";
+    if (opensOf(line.onPress) === "menu") return openBeside(id, keys, event);
+    const stays = line.checked !== undefined && typeof given() === "function";
     if (!stays) root.close("done");
     try { void Promise.resolve(line.onPress({ ...origin, event })).catch(error => origin.ground.host.report(error, origin.ground)); } catch (error) { origin.ground.host.report(error, origin.ground); }
   };
@@ -79,7 +87,7 @@ export const Menu = component({
     if (!line) return;
     keyed.value = true;
     on.value = line.id;
-    elementOf(line)?.scrollIntoView({ block: "nearest" });
+    elementOf(line.id)?.scrollIntoView({ block: "nearest" });
   };
   const byKey = (event: KeyboardEvent) => {
     if (composing(event) || event.ctrlKey || event.metaKey || event.altKey) return;
@@ -90,8 +98,8 @@ export const Menu = component({
     else if (key === "ArrowUp") go(lines.at(at < 0 ? -1 : at - 1));
     else if (key === "Home" && !field) go(lines[0]);
     else if (key === "End" && !field) go(lines.at(-1));
-    else if (key === "Enter" || key === " " && !field) { if (!event.repeat) choose(line, true, event); }
-    else if (key === "ArrowRight" && line && opensOf(line.onPress) === "menu" && (!field || field.selectionStart === field.value.length)) openBeside(line, true, event);
+    else if (key === "Enter" || key === " " && !field) { if (line && !event.repeat) choose(line.id, true, event); }
+    else if (key === "ArrowRight" && line && opensOf(line.onPress) === "menu" && (!field || field.selectionStart === field.value.length)) openBeside(line.id, true, event);
     else if (key === "ArrowLeft" && from.above && !field) layer.close("closed");
     else if (key.length === 1 && !field) {
       forget?.();
@@ -108,7 +116,7 @@ export const Menu = component({
     keyed.value = false;
     on.value = line.id;
     crossing?.();
-    crossing = life.after(CROSS_MS, () => { if (beside.peek() !== line.id) inner?.close("closed"); openBeside(line, false, event); });
+    crossing = life.after(CROSS_MS, () => { if (beside.peek() !== line.id) inner?.close("closed"); openBeside(line.id, false, event); });
   };
   const leave = () => { crossing?.(); crossing = null; last = ""; if (!searched) on.value = beside.peek(); };
 
@@ -128,7 +136,7 @@ export const Menu = component({
         key: one.id, id, role: searched ? "option" : one.checked === undefined ? "menuitem" : "menuitemcheckbox",
         "aria-labelledby": `${id}-name`, "aria-describedby": more ? `${id}-more` : undefined, "aria-disabled": one.blocked ? true : undefined, "aria-checked": one.checked, "aria-selected": searched ? current === one : undefined,
         "aria-haspopup": opens ? "menu" : undefined, "aria-expanded": opens ? beside.value === one.id : undefined,
-        onPointerMove: cross(one), onClick: (event: MouseEvent) => choose(one, false, event),
+        onPointerMove: cross(one), onClick: (event: MouseEvent) => choose(one.id, false, event),
       },
       marks && createElement("span", ui.at("sign"), one.checked ? createElement(Icon, { name: "check" }) : one.icon ? createElement(Icon, { name: one.icon }) : null),
       createElement("span", ui.at("words"), createElement("span", { class: "orbit", id: `${id}-name` }, ui.say(one.label)), more && createElement("span", { ...ui.at("note"), id: `${id}-more` }, ui.say(more))),
@@ -162,5 +170,5 @@ export function menu(lines: Lines, { label }: { readonly label?: Words } = {}): 
     layer?.element.setAttribute("role", "none");
     return layer;
   };
-  return Object.assign(open, { opens: "menu" } as const);
+  return Object.assign(open, { opens: "menu", lines } as const);
 }

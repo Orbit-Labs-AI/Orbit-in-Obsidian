@@ -34,7 +34,7 @@ export const dialog: readonly Proof[] = [
     await screen.run(view);
     await openIt(screen);
     assert.equal(await screen.run(title), "Mine");
-    assert.match(await screen.run(news) ?? "", /somebody has changed/i);
+    assert.match(await screen.run(news) ?? "", /Somebody has also changed “Title”/);
   } },
   { name: "what was typed survives Escape, a press outside and the end of its view", async run({ screen }) {
     const ways: Record<string, () => Promise<unknown>> = {
@@ -128,14 +128,14 @@ export const dialog: readonly Proof[] = [
     await other("Old", "Lin", "By Ada");
     assert.deepEqual([await fields(), await lines()], [["Mine", "Me", "By Ada"], []]);
     await other("Theirs", "Ada", "By Ada");
-    const both = (text: string) => `别人也改了你正在写的内容，现在是：${text}用我的用对方的`;
-    assert.deepEqual([await fields(), await lines()], [["Mine", "Me", "By Ada"], [both("Theirs"), both("Ada")]]);
+    const both = (name: string, text: string) => `别人也改了“${name}”，现在是：${text}用我的用对方的`;
+    assert.deepEqual([await fields(), await lines()], [["Mine", "Me", "By Ada"], [both("title", "Theirs"), both("owner", "Ada")]]);
     await screen.key("Meta+Enter");
     await screen.rest(30);
     assert.deepEqual([await written(), (await lines())[0], await screen.run(there)], [[], "先选好用哪一份，再保存。", true]);
     await screen.click(await screen.at(".orbit-dialog-choice .orbit-button", 0));
     await screen.rest(30);
-    assert.deepEqual(await lines(), ["先选好用哪一份，再保存。", both("Ada")]);
+    assert.deepEqual(await lines(), ["先选好用哪一份，再保存。", both("owner", "Ada")]);
     await screen.click(await screen.at(".orbit-dialog-choice .orbit-button", 1));
     await screen.rest(30);
     assert.deepEqual([await fields(), await lines()], [["Mine", "Ada", "By Ada"], []]);
