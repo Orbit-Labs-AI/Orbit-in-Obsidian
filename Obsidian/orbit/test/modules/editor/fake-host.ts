@@ -19,6 +19,7 @@ import {
 } from "../../../src/contracts/editor.ts";
 import { offer, Refusal, type Screen } from "../../../src/kernel/index.ts";
 import { Writings, type Writing } from "../../../src/ui/rich-field/drafts.ts";
+import type { FieldClock } from "../../../src/ui/rich-field/ports.ts";
 
 class StubEl {
   readonly tagName: string;
@@ -92,7 +93,14 @@ export function createFakeEditorServices() {
     mount(runtime: EditorRuntimePort) {
       mounts++;
       isDisposed = false;
-      const writings = new Writings(runtime.store, runtime.clock);
+      const clock: FieldClock = {
+        now: () => runtime.clock.now(),
+        setTimeout: (fn, ms) => runtime.clock.after(ms, fn),
+        clearTimeout: handle => {
+          if (typeof handle === "function") (handle as () => void)();
+        },
+      };
+      const writings = new Writings(runtime.store, clock);
       const syncTriggers = () => {
         activeTriggerIds = runtime.triggers().map(item => item.id);
       };

@@ -6,6 +6,7 @@ import {
   type ComposerHandle,
   type ComposerOptions,
   type ContributedTrigger,
+  type EditorClockPort,
   type EditorHostBridge,
   type EditorMountedHost,
   type EditorRuntimePort,
@@ -26,6 +27,7 @@ import {
   Writings,
   type BannerHost,
   type ButtonHost,
+  type FieldClock,
   type FieldHost,
   type MergeThree,
   type RenderPreview,
@@ -96,9 +98,18 @@ export function createEditorServices(
   let activeService: FieldsService | undefined;
   let activeDispose: (() => void) | undefined;
 
+  const adaptClock = (clock: EditorClockPort): FieldClock => ({
+    now: () => clock.now(),
+    ["setTimeout"]: (fn: () => void, ms: number) => clock.after(ms, fn),
+    ["clearTimeout"]: (handle: unknown) => {
+      if (typeof handle === "function") (handle as () => void)();
+    },
+  });
+
   const bridge: EditorHostBridge = {
     mount(runtime: EditorRuntimePort): EditorMountedHost {
-      const writings = new Writings(runtime.store, runtime.clock);
+      const clock = adaptClock(runtime.clock);
+      const writings = new Writings(runtime.store, clock);
       const triggerSuggest = new Triggers(app);
       const workspace = app.workspace as unknown as WorkspaceWithSuggest;
       const registerSuggest = options.registerEditorSuggest ?? (s => workspace.editorSuggest?.addSuggest?.(s));
@@ -118,7 +129,7 @@ export function createEditorServices(
       const shared: Shared = {
         triggers: triggerSuggest.all,
         writings,
-        clock: runtime.clock,
+        clock,
         ...(options.merge ? { merge: options.merge } : {}),
         ...(options.banner ? { banner: options.banner } : {}),
         ...(options.button ? { button: options.button } : {}),

@@ -26,17 +26,16 @@ export default implement(editorModule, context => {
 
   const clock: EditorClockPort = {
     now: () => context.now(),
-    setTimeout(fn, ms) {
+    after(ms, run) {
       const key = "pause:" + String(++timerSerial);
       if (!context.signal.aborted) {
         context.work.after(ms, key, () => {
-          fn();
+          run();
         });
       }
-      return key;
-    },
-    clearTimeout(handle) {
-      if (typeof handle === "string") context.work.forget(handle);
+      return () => {
+        context.work.forget(key);
+      };
     },
   };
 
