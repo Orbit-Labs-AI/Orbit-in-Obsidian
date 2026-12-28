@@ -1,4 +1,4 @@
-// The settings on the real kernel in the real Obsidian, with a module of the tests: node test/modules/config/connected.app.check.ts [kept|off|first|again|looks-en|looks-zh|find], with -own in Obsidian's settings window of its own [folder for pictures]
+// The settings on the real kernel in the real Obsidian, with a module of the tests: node test/modules/config/connected.app.check.ts [kept|off|first|again|looks-en|looks-zh|find|ways-one|ways-six|ways-ribbon], with -own in Obsidian's settings window of its own [folder for pictures]
 import assert from "node:assert/strict";
 import { join } from "node:path";
 import { Hand, installWith, otherWindow } from "../../e2e/hand.ts";
@@ -6,8 +6,8 @@ import { openOrbitApp } from "../../e2e/app.ts";
 
 const [asked = "kept", shots] = process.argv.slice(2), own = asked.endsWith("-own"), scenario = asked.replace("-own", "");
 const steps: [string, () => Promise<void>][] = [], step = (name: string, work: () => Promise<void>) => steps.push([name, work]);
-const session = await openOrbitApp({ name: "settings-" + asked, deadlineMs: 170_000, seedFiles: { "Alpha.md": "# Alpha\n" } });
-await installWith(session.pluginDir, "../../test/modules/config/card.ts");
+const session = await openOrbitApp({ name: "settings-" + asked, deadlineMs: 170_000, seedFiles: { "Alpha.md": "# Alpha\n", ...scenario.startsWith("ways-") ? { ".obsidian/appearance.json": JSON.stringify({ showRibbon: scenario === "ways-ribbon" }) } : {} } });
+await installWith(session.pluginDir, "../../test/modules/config/card.ts", scenario === "ways-one" ? "oneWay" : scenario.startsWith("ways-") ? "sixWays" : "modules");
 const hand = new Hand((method, params) => session.host.cdp!.send(method, params), shots && join(shots, asked + "-"));
 /** Where the settings are: the first window, or the one of their own. */
 let pane = hand;
@@ -26,6 +26,25 @@ const stands = (words: string) => (document.querySelector<HTMLElement>(".orbit-s
 const gone = () => !document.querySelector(".orbit-setting-sheet, .orbit-dialog");
 /** Long enough for a page that should not come: the kernel runs and has nothing left to do. */
 const quiet = async () => { await hand.run(async () => { await (window as any).app.plugins.plugins.orbit.running.orbit.still(); }); await new Promise(done => setTimeout(done, 500)); };
+
+/** In light and dark at three widths, with room for what stands beside it: nothing leaves this frame, and there is a picture of each. */
+const everywhere = async (name: string, frame: string, beside = 0) => {
+  for (const dark of [false, true]) {
+    await hand.run(dark => { (window as any).app.changeTheme(dark ? "obsidian" : "moonstone"); }, dark);
+    for (const width of [360, 580, 700]) {
+      await session.host.cdp!.send("Emulation.setDeviceMetricsOverride", { width: width + beside, height: 720, deviceScaleFactor: 1, mobile: false });
+      await new Promise(done => setTimeout(done, 300));
+      const wrong = await hand.run(selector => {
+        const frame = document.querySelector(selector)!, { left, right, bottom } = frame.getBoundingClientRect(), found: string[] = [];
+        if (left < 0 || right > innerWidth || selector === ".orbit-dialog" && bottom > innerHeight) found.push("it leaves the window");
+        for (const one of frame.querySelectorAll(".orbit-setting-sheet *, .orbit-setting-find *")) { const box = one.getBoundingClientRect(); if (box.width > 1 && (box.left < left - 1 || box.right > right + 1)) found.push(one.className + " sticks out"); }
+        return found;
+      }, frame);
+      assert.deepEqual(wrong, [], String(width));
+      await hand.picture(`${name}-${dark ? "dark" : "light"}-${width}`);
+    }
+  }
+};
 
 if (scenario === "first") {
   step("a new vault shows the page once, with everything running behind it", async () => {
@@ -66,24 +85,6 @@ if (scenario === "first") {
   });
 } else if (scenario.startsWith("looks-")) {
   const zh = scenario.endsWith("zh"), names = zh ? { go: "开始使用", cause: "这台设备不联网加载链接卡片。" } : { go: "Start", cause: "This device stays offline for link cards." };
-  /** In light and dark at three widths, with room for what stands beside it: nothing leaves this frame, and there is a picture of each. */
-  const everywhere = async (name: string, frame: string, beside = 0) => {
-    for (const dark of [false, true]) {
-      await hand.run(dark => { (window as any).app.changeTheme(dark ? "obsidian" : "moonstone"); }, dark);
-      for (const width of [360, 580, 700]) {
-        await session.host.cdp!.send("Emulation.setDeviceMetricsOverride", { width: width + beside, height: 720, deviceScaleFactor: 1, mobile: false });
-        await new Promise(done => setTimeout(done, 300));
-        const wrong = await hand.run(selector => {
-          const frame = document.querySelector(selector)!, { left, right, bottom } = frame.getBoundingClientRect(), found: string[] = [];
-          if (left < 0 || right > innerWidth || selector === ".orbit-dialog" && bottom > innerHeight) found.push("it leaves the window");
-          for (const one of frame.querySelectorAll(".orbit-setting-sheet *, .orbit-setting-find *")) { const box = one.getBoundingClientRect(); if (box.width > 1 && (box.left < left - 1 || box.right > right + 1)) found.push(one.className + " sticks out"); }
-          return found;
-        }, frame);
-        assert.deepEqual(wrong, [], String(width));
-        await hand.picture(`${name}-${dark ? "dark" : "light"}-${width}`);
-      }
-    }
-  };
   step("the first page holds at three widths, light and dark", async () => {
     if (zh) { await hand.run(() => { localStorage.setItem("language", "zh"); }); pane = hand; await session.relaunch(); await ready(); }
     await hand.until("the page stands", stands, names.go);
@@ -97,6 +98,25 @@ if (scenario === "first") {
     await hand.type("网页卡片不出来");
     await hand.until("the cause is said", shows, names.cause);
     await everywhere("find", ".setting-item:has(.orbit-setting-find)", 340);
+  });
+} else if (scenario.startsWith("ways-")) {
+  const count = scenario === "ways-one" ? 1 : 6;
+  step("the first page shows the ways in, whether the ribbon is there or not", async () => {
+    await hand.until("the ways stand", stands, "Open sample view " + count);
+    assert.equal(await hand.run(() => document.querySelectorAll(".orbit-setting-ways button, .orbit-setting-ways [role=button]").length), count);
+    assert.ok(await hand.run(stands, "Later you find them in the command palette, under Orbit."));
+    const ribbon = await hand.run(() => { const one = document.querySelector<HTMLElement>(".workspace-ribbon.mod-left"); return Boolean(one?.getBoundingClientRect().width); });
+    assert.equal(ribbon, scenario === "ways-ribbon");
+    await everywhere("page", ".orbit-dialog");
+  });
+  step("one of them closes the page and opens its view, and the page is over", async () => {
+    await hand.press("the way", "Open sample view 1");
+    await hand.until("the view stands", shows, "sample view 1 stands");
+    assert.ok(await hand.run(gone));
+    await session.relaunch();
+    await ready();
+    await quiet();
+    assert.ok(await hand.run(gone));
   });
 } else if (scenario === "find") {
   const type = async (words: string) => {

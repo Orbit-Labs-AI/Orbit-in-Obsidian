@@ -49,6 +49,13 @@
     line-height: 1.6;
   }
 
+  .orbit-setting-ways {
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(min(100%, 170px), 1fr));
+    gap: 2px 12px;
+    justify-items: start;
+  }
+
   .orbit-setting-sheet-act {
     display: grid;
     justify-content: end;
