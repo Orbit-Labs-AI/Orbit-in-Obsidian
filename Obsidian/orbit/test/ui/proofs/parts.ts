@@ -295,12 +295,92 @@ export const parts: readonly Proof[] = [
     await screen.rest(30);
     assert.deepEqual(await screen.run(() => [document.querySelector("#whole")!.textContent, document.querySelector("#half")!.textContent]), ["Link", "This part could not be shown.Try again"]);
   } },
+  { name: "runtime empty words or icon fails only that component and reports the mistake", async run({ screen }) {
+    await screen.run(() => {
+      const blank: string = "   ";
+      orbit.stand("empty-runtime", () => [
+        orbit.h(orbit.IconButton, { icon: "link", label: ["链接", "Link"], onPress: () => {} }),
+        orbit.h(orbit.IconButton, { icon: "x", label: [blank, blank], onPress: () => {} }),
+        orbit.h(orbit.IconButton, { icon: "x", label: ["删除", "Delete"], blocked: [blank, blank], onPress: () => {} }),
+        orbit.h(orbit.IconButton, { icon: blank, label: ["删除", "Delete"], onPress: () => {} }),
+      ]);
+    });
+    await screen.rest(40);
+    const seen = await screen.run(() => ({
+      errors: orbit.errors.splice(0),
+      working: document.querySelector("#empty-runtime .orbit-icon-button")?.textContent,
+      broken: document.querySelectorAll("#empty-runtime .orbit-broken").length,
+    }));
+    assert.equal(seen.working, "链接");
+    assert.equal(seen.broken, 3);
+    assert.equal(seen.errors.length, 3);
+    assert.ok(seen.errors.every(msg => /must not be empty/.test(msg)), JSON.stringify(seen.errors));
+  } },
+  { name: "every example in stock renders non-empty accessible names, non-empty disabled reasons, and changes text with language", async run({ screen }) {
+    const check = await screen.run(async () => {
+      const problems: string[] = [];
+      const frame = () => new Promise(done => requestAnimationFrame(() => setTimeout(done, 20)));
+      const accessibleName = (el: Element): string => {
+        const labelled = el.getAttribute("aria-labelledby");
+        if (labelled) return labelled.split(/\s+/).map(id => el.ownerDocument.getElementById(id)?.textContent ?? "").join(" ").trim();
+        if (el instanceof HTMLInputElement || el instanceof HTMLTextAreaElement) {
+          const forLabel = el.id ? el.ownerDocument.querySelector(`label[for="${el.id}"]`)?.textContent : "";
+          return (forLabel ?? "").trim();
+        }
+        return (el.textContent ?? "").trim();
+      };
+      const audit = (tag: string, root: Element) => {
+        if (root.querySelector("[aria-label]")) problems.push(`${tag}: uses forbidden aria-label`);
+        for (const el of root.querySelectorAll('button, input, [role="treegrid"], [role="dialog"]')) {
+          if (el.closest("[hidden]")) continue;
+          const name = accessibleName(el);
+          if (!name) problems.push(`${tag}: unnamed ${el.className || el.tagName}`);
+        }
+        for (const el of root.querySelectorAll('[aria-disabled="true"]')) {
+          const by = el.getAttribute("aria-describedby") ?? "";
+          const why = by.split(/\s+/).map(id => el.ownerDocument.getElementById(id)?.textContent ?? "").join(" ").trim();
+          if (!why) problems.push(`${tag}: disabled control without reason`);
+        }
+      };
+      const snapshot = (root: Element) => {
+        const names = [...root.querySelectorAll('button, label, h2, [role="columnheader"], .orbit-tree-table-empty, .orbit-text-field-problem, .orbit-dialog-news')].map(el => (el.textContent ?? "").trim()).filter(Boolean);
+        return names.join("|");
+      };
+      for (const { declaration, examples } of orbit.stock) {
+        let changedForPart = false;
+        for (let index = 0; index < examples.length; index += 1) {
+          const example = examples[index]!;
+          orbit.speak("zh");
+          const mounted = orbit.stand(`audit-${declaration.id}-${index}`, (ground, life) => example.draw(ground, life), "width:600px;height:400px");
+          await frame();
+          const box = document.querySelector(`#audit-${declaration.id}-${index}`)!;
+          if (example.press) { box.querySelector("button")?.click(); await frame(); }
+          const scope = example.press ? (document.querySelector(".orbit-layer") ?? box) : box;
+          audit(`${declaration.id}#${index}(zh)`, scope);
+          const zh = snapshot(scope);
+          orbit.speak("en");
+          await frame();
+          const scopeEn = example.press ? (document.querySelector(".orbit-layer") ?? box) : box;
+          audit(`${declaration.id}#${index}(en)`, scopeEn);
+          const en = snapshot(scopeEn);
+          if (zh && en && zh !== en) changedForPart = true;
+          mounted.end();
+          box.remove();
+          await frame();
+        }
+        if (!changedForPart) problems.push(`${declaration.id}: switching language did not change rendered text`);
+      }
+      orbit.speak("zh");
+      return problems;
+    });
+    assert.deepEqual(check, []);
+  } },
   { name: "on a system that is too old one plain sentence stands there, nothing is drawn and nothing is written", async run({ screen }) {
     const shown = await screen.run(async () => {
       const real = CSS.supports, drawn = { times: 0 }, rest = () => new Promise(done => setTimeout(done));
       CSS.supports = ((...asked: string[]) => !asked.join().includes("color-mix") && real.call(CSS, ...asked as [string])) as typeof CSS.supports;
       try {
-        orbit.stand("old", () => { drawn.times += 1; return "drawn"; });
+        orbit.stand("old", () => { drawn.times += 1; return null; });
         const root = document.querySelector("#old orbit-root")!, first = root.textContent;
         orbit.speak("en");
         await rest();

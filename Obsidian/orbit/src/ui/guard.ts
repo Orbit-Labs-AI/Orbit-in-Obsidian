@@ -1,8 +1,8 @@
-import { Component } from "preact";
-import { brokenView, Standing, type Child, type Ground } from "./component.ts";
+import { Component, type ComponentChildren } from "preact";
+import { brokenView, Standing, type Ground } from "./component.ts";
 
 /** One broken part shows a sentence and a way to try again; what stands around it goes on. */
-export class Guard extends Component<{ readonly children?: Child }, { broken: boolean }> {
+export class Guard extends Component<{ readonly children?: ComponentChildren }, { broken: boolean }> {
   static override contextType = Standing;
   override state = { broken: false };
 

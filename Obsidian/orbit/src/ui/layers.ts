@@ -1,6 +1,6 @@
 import { signal } from "@preact/signals";
-import { createElement, render } from "preact";
-import { Standing, type Child, type Ground } from "./component.ts";
+import { createElement, render, type ComponentChildren } from "preact";
+import { Standing, type Ground } from "./component.ts";
 import { Guard } from "./guard.ts";
 import type { Host } from "./host.ts";
 import { Life, type End, type Win } from "./life.ts";
@@ -11,7 +11,7 @@ export type Reason = "done" | "closed" | "escape" | "outside" | "anchor" | "repl
 
 export type LayerOptions = {
   readonly kind: Kind;
-  readonly draw: (layer: Layer) => Child;
+  readonly draw: (layer: Layer) => ComponentChildren;
   /** What it lies beside, and where the focus returns to. */
   readonly anchor?: Element;
   readonly side?: Side;

@@ -10,7 +10,10 @@ import { px } from "../../place.ts";
 import { Heights, seen } from "../../rows.ts";
 import { s } from "../../schema.ts";
 import { flatten, landing, type Item, type Landing } from "../../tree.ts";
-import { inLanguage, type Language, type Words } from "../../words.ts";
+import { assertWords, inLanguage, type Language, type NonEmptyWords, type Words } from "../../words.ts";
+
+/** What a table column may draw: components, translated Words, or record data. */
+export type Cell = Child | Words | string | number;
 
 export type Column<T> = {
   readonly id: string;
@@ -18,7 +21,7 @@ export type Column<T> = {
   /** In pixels, until the member pulls it. */
   readonly width: number;
   readonly least?: number;
-  readonly draw: (row: T) => Child;
+  readonly draw: (row: T) => Cell;
 };
 export type Move = { readonly id: string; readonly parent: string | null; readonly before: string | null };
 export type TreeTableProps<T> = {
@@ -63,7 +66,7 @@ class RowCells extends Component<CellProps> {
     const mark = foldable ? createElement(Icon, { name: "chevron-right" }) : null;
     return columns.map((column, place) => {
       const value = column.draw(row);
-      const shown = isWords(value) ? inLanguage(value, language) : value;
+      const shown = isWords(value) ? inLanguage(assertWords(value, `tree-table.cell.${column.id}`), language) : value;
       return createElement("div", { ...at("cell", { first: place === 0 }), key: column.id, role: "gridcell" },
         place > 0 ? shown : [
           createElement("span", { ...at("fold", { can: foldable }), onClick: mark ? () => fold(id) : undefined }, mark),
@@ -323,10 +326,13 @@ export const TreeTable = component({
       onFocusOut: (event: Event) => { if ((event.target as Element).isConnected) focused = false; },
     },
     createElement("span", { ...ui.at("label"), id: ui.id("label"), hidden: true }, ui.say(label)),
-    createElement("div", { ...ui.at("head"), ref: head, role: "row", "aria-rowindex": 1 }, columns.map((own, index) =>
+    createElement("div", { ...ui.at("head"), ref: head, role: "row", "aria-rowindex": 1 }, columns.map((own, index) => {
+      assertWords(own.name, `tree-table.columns.${own.id}`);
+      return
       createElement("div", { ...ui.at("name"), key: own.id, role: "columnheader", tabIndex: index === column.value && !list.length ? 0 : -1, "data-column": index },
         createElement("span", ui.at("words"), ui.say(own.name)),
-        createElement("i", { ...ui.at("edge"), ref: dragName(own), onDblClick: () => fitColumn(index) })))),
+        createElement("i", { ...ui.at("edge"), ref: dragName(own), onDblClick: () => fitColumn(index) }));
+    })),
     createElement("div", { ...ui.at("body"), ref: body, role: "rowgroup", style: { paddingBlockStart: px(above), paddingBlockEnd: px(below) } },
       drawn.map(index => createElement(RowView, {
         key: list[index]!.id, item: list[index]!, index, away: index < from || index >= to ? heights.top(index) : null,
@@ -337,5 +343,18 @@ export const TreeTable = component({
   };
 });
 
+type CheckedColumns<T, C extends readonly Column<T>[]> = {
+  readonly [I in keyof C]: C[I] extends Column<T> ? Omit<C[I], "name"> & { readonly name: NonEmptyWords<C[I]["name"]> } : C[I];
+};
+
 /** The table with the type of its rows, so that the columns know what they draw. */
-export const treeTable = <T>(props: TreeTableProps<T>): Child => createElement(TreeTable, props as unknown as TreeTableProps<Row>);
+export const treeTable = <
+  T,
+  const L extends Words = Words,
+  const E extends Words = Words,
+  const C extends readonly Column<T>[] = readonly Column<T>[],
+>(props: Omit<TreeTableProps<T>, "label" | "empty" | "columns"> & {
+  readonly label: L & NonEmptyWords<L>;
+  readonly empty: E & NonEmptyWords<E>;
+  readonly columns: C & CheckedColumns<T, C>;
+}): Child => createElement(TreeTable, props as unknown as TreeTableProps<Row>);

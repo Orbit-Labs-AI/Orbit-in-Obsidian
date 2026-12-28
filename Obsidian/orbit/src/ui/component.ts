@@ -3,9 +3,10 @@ import { Component, createContext, createElement, type ComponentChildren, type C
 import type { Host } from "./host.ts";
 import { Life, type Around } from "./life.ts";
 import type { Drawn, Given, Props } from "./schema.ts";
-import { inLanguage, type Words } from "./words.ts";
+import { assertWords, inLanguage, type NonBlank, type NonEmptyWords, type Words } from "./words.ts";
 
-export type Child = ComponentChildren;
+/** What a module may place in a slot: components, nothing, or a list of them — never a bare string. */
+export type Child = VNode<any> | null | undefined | boolean | readonly Child[];
 type Dictionary = Readonly<Record<string, Words>>;
 type States = Readonly<Record<string, string | number | boolean | null | undefined>>;
 type Key = { readonly press: string; readonly does: Words };
@@ -84,13 +85,18 @@ export function state<T>(start: T): State<T> {
 /** Runs `setup` once for each place where the component stands; what it returns draws whenever something it read has changed. */
 export function component<const P extends Props, const W extends Dictionary>(
   declaration: Declaration<P, W>,
-  setup: (ui: Ui<P, W>) => (props: Drawn<P>) => Child,
+  setup: (ui: Ui<P, W>) => (props: Drawn<P>) => ComponentChildren,
 ): Part<Given<P>> {
   const root = `orbit-${declaration.id}`;
-  const presets = Object.entries(declaration.props).filter(([, schema]) => "default" in schema);
+  const entries = Object.entries(declaration.props);
+  const presets = entries.filter(([, schema]) => "default" in schema);
+  const wordsProps = entries.filter(([, schema]) => schema["x-orbit"] === "words").map(([name]) => name);
+  const iconProps = entries.filter(([, schema]) => schema["x-orbit"] === "icon").map(([name]) => name);
   const complete = (given: Given<P>) => {
     const props: Record<string, unknown> = { ...given };
     for (const [name, schema] of presets) if (props[name] === undefined) props[name] = schema.default;
+    for (const name of wordsProps) if (props[name] !== undefined) assertWords(props[name] as Words, `${declaration.id}.${name}`);
+    for (const name of iconProps) if (props[name] !== undefined && (typeof props[name] !== "string" || !props[name].trim())) throw new Error(`${declaration.id}.${name}: icon must not be empty`);
     return props as Drawn<P>;
   };
 
@@ -103,8 +109,9 @@ export function component<const P extends Props, const W extends Dictionary>(
     readonly #name: string;
     #life: Life;
     #after: (() => void)[] = [];
-    #draw: ((props: Drawn<P>) => Child) | null = null;
+    #draw: ((props: Drawn<P>) => ComponentChildren) | null = null;
     #broken = false;
+    #raw: Given<P>;
 
     constructor(given: Given<P>, context: Ground | null) {
       super(given, context);
@@ -112,7 +119,14 @@ export function component<const P extends Props, const W extends Dictionary>(
       this.#ground = context;
       this.#name = `${root}-${++serial}`;
       this.#life = new Life(context);
-      this.#props = signal(complete(given));
+      this.#raw = given;
+      let initial: Drawn<P> | null = null;
+      try { initial = complete(given); } catch (error) {
+        this.#props = signal(given as unknown as Drawn<P>);
+        this.#fail(error);
+        return;
+      }
+      this.#props = signal(initial);
       this.#start();
     }
 
@@ -143,16 +157,24 @@ export function component<const P extends Props, const W extends Dictionary>(
 
     #retry = () => {
       this.#life = new Life(this.#ground);
+      try { this.#props.value = complete(this.#raw); } catch (error) {
+        this.#fail(error);
+        this.forceUpdate();
+        return;
+      }
       this.#start();
       this.forceUpdate();
     };
 
-    override componentWillReceiveProps(next: Given<P>) { this.#props.value = complete(next); }
+    override componentWillReceiveProps(next: Given<P>) {
+      this.#raw = next;
+      try { this.#props.value = complete(next); } catch (error) { this.#fail(error); }
+    }
     override componentDidMount() { if (!this.#broken) this.#drawn(); }
     override componentDidUpdate() { if (!this.#broken) this.#drawn(); }
     override componentWillUnmount() { this.#life.end(); }
 
-    override render(): Child {
+    override render(): ComponentChildren {
       if (this.#broken || !this.#draw) return brokenView(this.#ground, this.#retry);
       const outer = drawing;
       drawing = declaration.id;
@@ -177,9 +199,25 @@ function attributes(name: string, states: States = {}) {
 }
 
 type Kids<G> = "children" extends keyof G ? readonly Child[] : readonly [];
+type CheckedProp<K, Expected, Value> =
+  [Exclude<Expected, undefined>] extends [Words]
+    ? Value extends readonly [string, string] ? NonEmptyWords<Value> : Expected
+    : K extends "icon"
+      ? Value extends string ? NonBlank<Value> : Expected
+      : Expected;
+type CheckedProps<G extends object, P> = {
+  readonly [K in keyof P]: K extends keyof Omit<G, "children">
+    ? CheckedProp<K, Omit<G, "children">[K], P[K]>
+    : K extends "key"
+      ? string | number | undefined
+      : never;
+};
 
 /**
  * Puts components together. Modules get only this: it takes components, no tags, so what a member sees
  * is made of the design system or does not compile.
  */
-export const h = createElement as unknown as <G extends object>(part: Part<G>, props: Omit<G, "children"> & { readonly key?: string | number }, ...children: Kids<G>) => VNode;
+export const h = createElement as unknown as <
+  G extends object,
+  const P extends Omit<G, "children"> & { readonly key?: string | number },
+>(part: Part<G>, props: P & CheckedProps<G, P>, ...children: Kids<G>) => VNode;
