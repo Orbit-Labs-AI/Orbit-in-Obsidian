@@ -24,7 +24,7 @@ export class Disk {
     this.counts.read++;
     if (this.hook) await this.hook("read", path);
     const text = this.data.get(path);
-    if (text === undefined) throw new Error("ENOENT " + path);
+    if (text === undefined) return undefined;
     this.counts.bytesRead += Buffer.byteLength(text);
     return text;
   }

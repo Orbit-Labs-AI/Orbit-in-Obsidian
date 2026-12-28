@@ -3,8 +3,9 @@ import {
 } from "../../../src/kernel/index.ts";
 import { notes, type Notes } from "../../kit/world/contracts/platform.ts";
 import { modules } from "../../kit/world/modules/index.ts";
+import { takeOver } from "../../kit/world/shared/take-over.ts";
 import {
-  tasks, createTask, changeTask, deleteTask, moveBranch, acceptTask, findTasks, created, takeOverTasks,
+  tasks, createTask, changeTask, deleteTask, moveBranch, acceptTask, findTasks, created,
 } from "../../kit/world/contracts/tasks.ts";
 import {
   comments, postComment, commentToTask, reactToComment,
@@ -23,8 +24,9 @@ function probe(h: Hooks, id: string): Module {
 export type Setup = { person?: string; disk?: Disk; local?: Disk; clock?: Time; hooks?: Hooks[]; keys?: Keys; carrier?: Host["carrier"]; sent?: (name: string) => boolean };
 export type Task = Rec<typeof tasks>;
 export type Comment = Rec<typeof comments>;
-const encode = (acts: unknown[], name = "log/import/joined"): File => {
-  const text = acts.map(a => JSON.stringify(a)).join("\n") + "\n";
+export const encode = (acts: unknown[], name = "log/import/joined"): File => {
+  const lines = acts.map(a => JSON.stringify(a)).join("\n") + "\n";
+  const text = lines + JSON.stringify({ seal: "", of: acts.length, sum: hash(lines).slice(0, 20) }) + "\n";
   return [name + "." + hash(text).slice(0, 20) + ".jsonl", text];
 };
 export const decode = ([, text]: File) => text.trim().split("\n").map(s => JSON.parse(s) as Act).filter(a => a.act);
@@ -36,7 +38,7 @@ export function defective(file: File, kind: "foreign" | "future" | "futureCollec
   const [act] = decode(file);
   if (kind === "foreign") return encode([{ hello: "foreign" }]);
   if (kind === "future") return encode([{ ...act, v: 99 }]);
-  const changes = act!.do.map(c => kind === "futureCollection" ? { ...c, v: 999 } : { ...c, set: { $gone: null } });
+  const changes = act!.do.map(c => kind === "futureCollection" ? { ...c, set: { ...c.set, priority: "future" } } : { ...c, set: { $gone: 9 } });
   return encode([{ ...act, do: changes }, ...others.flatMap(decode)]);
 }
 export const carried = (file: string) => file.startsWith("log/") && !file.includes("/.") && file.endsWith(".jsonl");
@@ -114,7 +116,7 @@ export async function open(seed: number, setup: Setup = {}, preload = true) {
     react: (id: string, mood: string) => me.call(reactToComment, { id, mood }),
     convert: (id: string) => me.call(commentToTask, { id }),
     via: (entry: string, title: string) => orbit.as({ person }, entry).call(createTask, { title }),
-    importTasks: (page: string) => me.call(takeOverTasks, { page }),
+    importTasks: (page: string) => takeOver(me, page),
     search: (words: string) => me.call(findTasks, { words, most: 1 }),
     toggle: (module: string, on: boolean) => me.call(switchModule, { module, on, for: "person" }, { press: orbit.press() }),
     observeReads() {

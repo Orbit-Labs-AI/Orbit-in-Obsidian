@@ -233,10 +233,10 @@ export class Store {
       if (row) { row.shown = undefined; this.#touch(name, id, act); }
     }
   };
-  #receive(line: Act, past: boolean): void {
+  #receive(line: Act, history: boolean): void {
     const order = this.#order;
     if (order.seen.has(line.act) || order.blocked.has(line.act)) return;
-    for (const { act, past, twin } of order.take(line, past, this.#mark)) {
+    for (const { act, past, twin } of order.take(line, history, this.#mark)) {
       this.#n = Math.max(this.#n, act.n);
       this.#since.delete(act.act);
       this.#missing.delete(act.act);
@@ -463,7 +463,9 @@ export class Store {
     const captured = [...this.log.captured], changes = this.log.changed;
     const file = (name: string): File => {
       const one = this.log.files.get(name);
-      return one ? [name, one.holds.toString(), one.length, ...(one.joined !== undefined ? [one.joined] as [number] : [])] : [name, null, 0];
+      const entry: File = [name, one?.holds.toString() ?? null, one?.length ?? 0];
+      if (one?.joined !== undefined) entry.push(one.joined);
+      return entry;
     };
     if (changes.size > DELTA) {
       if (this.#catalog) this.#obsolete.add(this.#catalog);
