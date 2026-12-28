@@ -5,11 +5,44 @@ let installed = false;
 const OBSIDIAN_STUB_SOURCE = `
 export class Component {
   _loaded = false;
+  _cleanups = [];
+  _children = [];
   load() { this._loaded = true; }
-  unload() { this._loaded = false; }
+  unload() {
+    this._loaded = false;
+    for (const child of [...this._children]) child.unload?.();
+    this._children = [];
+    for (const fn of [...this._cleanups]) fn();
+    this._cleanups = [];
+    this.onunload();
+  }
   onunload() {}
-  addChild(child) { child.load?.(); return child; }
-  removeChild(child) { child.unload?.(); return child; }
+  register(fn) { this._cleanups.push(fn); }
+  registerDomEvent(el, type, fn, options) {
+    el.addEventListener?.(type, fn, options);
+    this._cleanups.push(() => el.removeEventListener?.(type, fn, options));
+  }
+  addChild(child) {
+    this._children.push(child);
+    child.load?.();
+    return child;
+  }
+  removeChild(child) {
+    const i = this._children.indexOf(child);
+    if (i >= 0) this._children.splice(i, 1);
+    child.unload?.();
+    return child;
+  }
+}
+export class Notice {
+  static messages = [];
+  message;
+  timeout;
+  constructor(message, timeout) {
+    this.message = message;
+    this.timeout = timeout;
+    Notice.messages.push(message);
+  }
 }
 export class Scope {
   parent;
@@ -68,9 +101,20 @@ export const Keymap = {
     if (mod === "Mod") return Boolean(event.metaKey || event.ctrlKey);
     return false;
   },
+  isModEvent(event) {
+    return Boolean(event && (event.metaKey || event.ctrlKey));
+  },
 };
 export const MarkdownRenderer = {
   async render() {},
+};
+export const MarkdownPreviewRenderer = {
+  _processors: [],
+  registerPostProcessor(fn) { this._processors.push(fn); },
+  unregisterPostProcessor(fn) {
+    const i = this._processors.indexOf(fn);
+    if (i >= 0) this._processors.splice(i, 1);
+  },
 };
 export function htmlToMarkdown(html) { return String(html); }
 export function setIcon() {}

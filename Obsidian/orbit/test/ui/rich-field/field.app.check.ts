@@ -12,10 +12,13 @@ const SUITES: Record<string, () => Promise<SuiteModule>> = {
   can: () => import("./lab/can.ts"),
   ime: () => import("./lab/ime.ts"),
   internals: () => import("./lab/internals.ts"),
+  shapes: () => import("./lab/shapes.ts"),
+  inplace: () => import("./lab/inplace.ts"),
+  cost: () => import("./lab/cost.ts"),
   verdict: () => import("./lab/verdict.ts"),
 };
 
-const ORDER = ["files", "can", "ime", "internals", "verdict"] as const;
+const ORDER = ["files", "can", "ime", "internals", "shapes", "inplace", "cost", "verdict"] as const;
 const PORT = Number(process.env["FIELD_PORT"] || 9880);
 const RESULTS_DIR = process.env["FIELD_RESULTS"] || path.join(SCRATCH, "results");
 
