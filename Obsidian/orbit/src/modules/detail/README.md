@@ -29,9 +29,9 @@ A module can also add a part to the items of others through `detail.parts`.
 node --test Obsidian/orbit/test/modules/detail/rules.test.ts
 node --test Obsidian/orbit/test/modules/detail/desk.test.ts
 node --test Obsidian/orbit/test/modules/detail/page.test.ts
-node Obsidian/orbit/test/modules/detail/detail.app.check.ts <folder for pictures>
-node Obsidian/orbit/test/modules/detail/detail.app.check.ts <folder for pictures> judged
-node Obsidian/orbit/test/modules/detail/detail.app.check.ts <folder for pictures> phone
+node Obsidian/orbit/test/modules/detail/detail.app.check.ts PICTURES
+node Obsidian/orbit/test/modules/detail/detail.app.check.ts PICTURES judged
+node Obsidian/orbit/test/modules/detail/detail.app.check.ts PICTURES phone
 ```
 
 The third opens the page in Chrome with the real kernel and a plain field. The last three need Obsidian Desktop and an isolated vault: the real field, also after Obsidian was killed; giving, sending back, accepting and choosing between versions; and the page on an emulated phone.
