@@ -8,7 +8,7 @@ import { open, type Device } from "./adapter.ts";
 const article = collection({ id: "article.notes", feature: "article.write", key: { key: key("note") },
   fields: { title: text(80), approved: maybe(flag()), tags: each(text(40), 20), choices: byPerson(flag()), refs: named(text(100), 20),
     stage: one(["draft", "ready"]), point: maybe(text(30)) },
-  claims: { approved: ["title"] }, furthest: { stage: ["draft", "ready"] }, quiet: ["point"],
+  countsFor: { approved: ["title"] }, furthest: { stage: ["draft", "ready"] }, quiet: ["point"],
 });
 const id = "note:one";
 async function decide(d: Device, fn: (tx: Tx) => void, of: AnyCollection = article, revision?: Revision) {
@@ -40,6 +40,21 @@ test("a claim never accepts a version the reviewer did not see; confirming the n
   assert.equal(after.$.open.length, 0);
   assert.equal(after.$.made.by.person, "ann");
   assert.equal(a.store.lookUp.wrote(article, id, "title")?.by.person, "ben");
+});
+
+test("two people who add a tag while apart have no conflict, and a third can go on adding", async () => {
+  const a = await open(1), b = await open(2, { person: "ben" });
+  await decide(a, tx => tx.create(article, { title: "new", stage: "draft" }, { key: id }));
+  await b.receive(a.files());
+  const left = await decide(a, tx => tx.change(article, id, { tags: { add: ["red"] } }));
+  await decide(b, tx => tx.change(article, id, { tags: { add: ["blue"] } }));
+  await a.receive(b.files());
+  await b.receive(a.files());
+  assert.deepEqual(a.store.lookUp.get(article, id)!.$.open, []);
+  assert.deepEqual(a.store.lookUp.get(article, id)?.tags, b.store.lookUp.get(article, id)?.tags);
+  assert.deepEqual(Object.keys(left!.do[0]!.set), ["tags/red"]);
+  await decide(a, tx => tx.change(article, id, { tags: { add: ["green"] } }));
+  assert.equal(a.store.lookUp.get(article, id)!.tags.at(-1), "green");
 });
 
 test("a patch names only touched entries; by-person writes cannot change somebody else's answer", async () => {

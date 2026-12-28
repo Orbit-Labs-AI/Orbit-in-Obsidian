@@ -33,7 +33,7 @@ test("nonsense in the folder harms nobody", async () => {
   const world = new World(2), mac = new Device(world, modules);
   await mac.open();
   await world.finish(mac.orbit.me.call(createTask, { title: "Good" }));
-  const name = mac.disk.names("log")[0]!, act = JSON.parse(mac.disk.peek(name)!);
+  const name = mac.disk.names("log")[0]!, act = JSON.parse(mac.disk.peek(name)!.split("\n")[0]!);
   const put = (change: (act: any) => unknown, i: number): void => { const line = `${JSON.stringify(change(structuredClone(act)))}\n`; mac.disk.put(named(name.replace(/[a-z0-9]{12}-1-1/, `stranger000${i}-1-1`), line), line); };
   const strange: ((act: any) => unknown)[] = [
     () => 7, () => null, () => [], a => ({ ...a, n: -1 }), a => ({ ...a, n: 1e300 }), a => ({ ...a, act: "../x.1" }), a => ({ ...a, do: "x" }), a => ({ ...a, by: null }),

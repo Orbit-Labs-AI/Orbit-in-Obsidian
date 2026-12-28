@@ -15,6 +15,7 @@ export class Tx {
   readonly now: string;
   words = "";
   readonly #expect = new Map<string, Revision>();
+  readonly #orders = new Map<string, string[]>();
   readonly #store: Store;
   #owned: (of: Collection<any>) => boolean;
   readonly #seed: string | undefined;
@@ -80,6 +81,7 @@ export class Tx {
         const members = new Map((before[name] as any[]).map(v => [keyOf(v), v]));
         for (const v of remove ?? []) members.delete(keyOf(v));
         for (const v of add ?? []) members.set(keyOf(v), v);
+        if (order) this.#orders.set(of.name + "/" + id + "/" + name, order.map(keyOf));
         values[name] = [...new Set([...(order ?? []).map(keyOf), ...members.keys()])].filter(k => members.has(k)).map(k => members.get(k));
       } else if (type?.merges === "persons" || type?.merges === "names") {
         const edits = type.merges === "persons" ? { [this.by.person]: value } : value;
@@ -182,9 +184,9 @@ export class Tx {
           over[path] = only ? [only] : [...row!.gone!.keys()];
           return;
         }
-        if (!anyway && heads.length && same(heads[0]!.value, value) && !hidden(row!, heads[0]!.stamp.act) && !of.claims?.[field]) return;
+        if (!anyway && heads.length && same(heads[0]!.value, value) && !hidden(row!, heads[0]!.stamp.act) && !of.countsFor?.[field]) return;
         if (heads.length === 0 && value === null) return;
-        if (!anyway && of.kind && !of.quiet?.includes(field) && heads.length > 1 && !expected) throw new Refusal("conflict", "review every value before replacing it");
+        if (!anyway && of.kind && !of.quiet?.includes(field) && !(field === path && of.fields[field]?.merges === "each") && heads.length > 1 && !expected) throw new Refusal("conflict", "review every value before replacing it");
         if (of.fields[field]?.merges === "persons" && path !== field + "/" + this.by.person) throw new Refusal("forbidden", "only the author changes this entry");
         if (only && heads.length > 1) off.push(path); else set[path] = value;
         if (heads.length) over[path] = only ? [only] : heads.map(head => head.stamp.act);
@@ -197,7 +199,8 @@ export class Tx {
           if (!each) { write(name, value); continue; }
           const items = of.fields[name]!.merges === "each" ? of.fields[name] as Each<any> : undefined;
           const wanted = new Map<string, unknown>(items ? (value as any[]).map(v => [items.keyOf(v), v]) : each === "set" ? ((value ?? []) as string[]).map(key => [key, true]) : Object.entries(value ?? {}));
-          if (items) write(name, [...wanted.keys()]);
+          const order = this.#orders.get(of.name + "/" + id + "/" + name);
+          if (items && (order || (!row && wanted.size))) write(name, order ?? [...wanted.keys()]);
           for (const [path, heads] of row?.heads ?? []) {
             const key = path.startsWith(`${name}/`) ? path.slice(name.length + 1) : undefined;
             if (key === undefined) continue;

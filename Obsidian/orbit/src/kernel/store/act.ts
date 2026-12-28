@@ -42,7 +42,8 @@ export interface Act {
 export interface Seal {
   readonly seal: string;
   readonly of: number;
-  readonly sig: string;
+  readonly sum?: string;
+  readonly sig?: string;
 }
 
 export const LAST_N = 9e15;
@@ -60,7 +61,9 @@ export function readLine(line: string): Act | Seal | "newer" | "broken" {
   let x: unknown;
   try { x = JSON.parse(line); } catch { return "broken"; }
   if (!plain(x)) return "broken";
-  if (typeof x["seal"] === "string" && typeof x["sig"] === "string" && Number.isInteger(x["of"])) return x as unknown as Seal;
+  if (typeof x.seal === "string" && Number.isSafeInteger(x.of) && Number(x.of) > 0
+    && (x.sum === undefined || (typeof x.sum === "string" && /^[0-9a-f]{20}$/.test(x.sum)))
+    && (x.seal ? typeof x.sig === "string" : !!x.sum)) return x as unknown as Seal;
   if (typeof x["v"] === "number" && x["v"] > 1) return "newer";
   const by = x["by"], n = x["n"], changes = x["do"];
   const whole = x["v"] === 1 && typeof x["act"] === "string" && ID.test(x["act"])

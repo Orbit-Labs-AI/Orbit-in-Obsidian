@@ -1,21 +1,23 @@
 import { digest, LAST_N, parents, readLine, splitId, type Act, type ActId, type By, type Change } from "./act.ts";
 import type { Rec, Stamp } from "../declare.ts";
-import type { Archive, Collection, Difference, Look } from "./record.ts";
+import type { Archive, Collection, Difference, Health, Look } from "./record.ts";
 import { writeWhole, type Host } from "./host.ts";
 import { Log } from "./log.ts";
 import { Refusal } from "./schema.ts";
 import { Seen } from "./seen.ts";
-import { Table } from "./table.ts";
+import { Table, created } from "./table.ts";
 import type { Work } from "../work.ts";
 
 export interface Query<T> { readonly where?: (row: T) => boolean; readonly order?: (a: T, b: T) => number; readonly limit?: number }
-export interface Receipt { readonly act: ActId; readonly sum: string; readonly out: unknown }
+export interface Receipt { readonly act: ActId; readonly sum: string; readonly out: unknown; readonly source?: string }
 export type News = (act: Act, past: boolean) => void;
 interface Image { readonly print: string; readonly file: string; readonly since: Act[] }
 export interface Head {
   readonly v: 1; readonly device: string; readonly began: boolean; readonly seen: string; readonly n: number; readonly mine?: ActId; readonly missing: ActId[];
   readonly files: [name: string, holds: string, length: number][]; readonly unread: [string, string][]; readonly incoming: [Act, boolean][];
   readonly blocked: [Act, boolean][];
+  readonly denied: [ActId, string][];
+  readonly since: [ActId, string][];
   readonly keys: [string, Receipt][]; readonly images: [string, Image][]; readonly more: unknown;
 }
 
@@ -23,6 +25,8 @@ const HEAD = "kernel/head.json";
 export const IMAGES = "kernel:images";
 const SAVE_ACTS = 200;
 const SAVE_QUIET = 300_000;
+const source = (act: Act): string => act.n.toString().padStart(16, "0") + ":" + act.device + ":" + (act.writer ?? "");
+const when = (ms: number) => new Date(Math.min(8.64e15, Math.max(0, Number.isFinite(ms) ? ms : 0))).toISOString();
 const byOrder = (a: Act, b: Act): number => a.n - b.n || (a.act < b.act ? -1 : 1);
 const stampOf = ({ act, n, at, by, device }: Act): Stamp => ({ act, n, at, by, device });
 
@@ -48,7 +52,7 @@ class Live {
 
   attach(table: Table | undefined): void { this.#table = table; this.#reset = true; }
   touch(id: string, act: Act): void { this.#dirty.add(id); this.#cause = act; }
-  #order = (a: Rec<any>, b: Rec<any>): number => a.id === b.id ? 0 : this.#query.order?.(a, b) || (a.id < b.id ? -1 : 1);
+  #order = (a: Rec<any>, b: Rec<any>): number => a.id === b.id ? 0 : this.#query.order?.(a, b) || created(a.made, b.made) || (a.id < b.id ? -1 : 1);
   #at(row: Rec<any>): number {
     let lo = 0, hi = this.#rows.length;
     while (lo < hi) {
@@ -131,6 +135,8 @@ export class Store {
   readonly #paths = new Set<string>();
   readonly #reserved = new Set<string>();
   readonly #incoming: [Act, boolean][] = [];
+  readonly #denied = new Map<ActId, string>();
+  readonly #since = new Map<ActId, string>();
   readonly #blocked = new Map<ActId, [Act, boolean]>();
   readonly #waiting = new Map<ActId, Set<ActId>>();
   readonly #partial = new Map<string, Set<ActId>>();
@@ -164,6 +170,8 @@ export class Store {
     for (const one of head.incoming ?? []) this.#incoming.push(one);
     for (const [key, receipt] of head.keys) this.keys.set(key, receipt);
     for (const [name, image] of head.images) this.#images.set(name, image);
+    for (const [id, cause] of head.denied ?? []) this.#denied.set(id, cause);
+    for (const [id, since] of head.since ?? []) this.#since.set(id, since);
     for (const [act, past] of head.blocked ?? []) this.#receive(act, past);
   }
 
@@ -182,11 +190,13 @@ export class Store {
       this.#paths.clear();
       for await (const [name, acts] of this.log.look(paths, verify)) {
         for (const act of acts) {
-          if (this.#seen.has(act.act)) continue;
-          try {
-            const allowed = this.#admit(act);
-            if (allowed !== true) { this.log.unread.set(name, act.act + ": " + allowed); continue; }
-          } catch (error) { this.log.unread.set(name, act.act + ": " + String(error)); continue; }
+          if (this.#seen.has(act.act) && !this.#denied.has(act.act)) { this.#twin(act); continue; }
+          let allowed: true | string = this.#denied.get(act.act) ?? true;
+          if (allowed === true) try { allowed = this.#admit(act); } catch (error) { allowed = String(error); }
+          if (allowed !== true) {
+            this.log.unread.set(name, "not-allowed: " + act.act + ": " + allowed);
+            this.#denied.set(act.act, allowed);
+          }
           this.#receive(act, first && !this.origin(act));
         }
         await this.#work.breathe();
@@ -203,14 +213,36 @@ export class Store {
     try { this.#news(act, past); } catch (error) { this.#work.report(act.op, error); }
   }
 
+  #twin(act: Act): void {
+    if (!act.key) return;
+    const receipt = this.keys.get(act.key);
+    if (receipt?.act !== act.act || (receipt.source && receipt.source <= source(act))) return;
+    this.keys.set(act.key, { ...receipt, source: source(act) });
+    for (const item of act.do) {
+      const table = this.#tables.get(item.in);
+      this.#images.delete(item.in);
+      if (table) { table.restamp(item.id, stampOf(act)); this.#touch(item.in, item.id, act); }
+    }
+    this.keep();
+  }
+
+  #accepted(act: Act): boolean {
+    const receipt = act.key && this.keys.get(act.key);
+    return this.knows(act.act) && (!receipt || !receipt.source || receipt.source === source(act));
+  }
+
   #receive(act: Act, past: boolean): void {
     const queue: [Act, boolean][] = [[act, past]];
     for (const [current, old] of queue) {
       if (this.#seen.has(current.act) || this.#blocked.has(current.act)) continue;
-      const need = current.do.flatMap(parents).filter(id => !this.#seen.has(id));
+      const refused = this.#denied.has(current.act);
+      const need = refused ? [] : current.do.flatMap(parents).filter(id => !this.#seen.has(id));
       if (need.length) {
         this.#blocked.set(current.act, [current, old]);
-        for (const id of need) this.#waiting.set(id, (this.#waiting.get(id) ?? new Set()).add(current.act));
+        for (const id of need) {
+          this.#waiting.set(id, (this.#waiting.get(id) ?? new Set()).add(current.act));
+          if (!this.#since.has(id)) this.#since.set(id, when(this.#host.clock.now()));
+        }
         for (const { in: name, id } of current.do) {
           const ref = name + "/" + id;
           this.#partial.set(ref, (this.#partial.get(ref) ?? new Set()).add(current.act));
@@ -219,8 +251,8 @@ export class Store {
         }
         continue;
       }
-      this.#take(current);
-      this.#incoming.push([current, old]);
+      if (refused) { this.#seen.add(...splitId(current.act)); this.#missing.delete(current.act); }
+      else { this.#take(current); this.#incoming.push([current, old]); }
       for (const id of this.#waiting.get(current.act) ?? []) {
         const waiting = this.#blocked.get(id);
         if (!waiting || waiting[0].do.some(change => parents(change).some(dep => !this.#seen.has(dep)))) continue;
@@ -233,6 +265,7 @@ export class Store {
         queue.push(waiting);
       }
       this.#waiting.delete(current.act);
+      this.#since.delete(current.act);
     }
   }
 
@@ -254,7 +287,7 @@ export class Store {
     if (act.device === this.device) this.#mine = act.act;
     if (act.key) {
       const had = this.keys.get(act.key);
-      this.keys.set(act.key, had && had.act !== act.act ? { act: "", sum: "", out: null } : { act: act.act, sum: act.sum ?? "", out: act.out });
+      this.keys.set(act.key, had && had.act !== act.act ? { act: "", sum: "", out: null } : { act: act.act, sum: act.sum ?? "", out: act.out, source: source(act) });
     }
   }
 
@@ -264,8 +297,7 @@ export class Store {
     if (local.length && what.do.some(c => c.in !== local[0]!.in)) throw new Refusal("invalid", "a device change must stay in one device collection");
     const records = what.do.map(change => `${change.in}/${change.id}`);
     if (records.some(id => this.#reserved.has(id))) throw new Refusal("stale", "an earlier change is being saved");
-    const n = this.#n + 1;
-    if (n > LAST_N) throw new Refusal("failed", "no later act is possible in this space");
+    const n = Math.min(LAST_N, this.#n + 1);
     const first = local.length ? this.#host.random(16) + ".1" : what.key ? digest(JSON.stringify([what.key, what.sum, what.do, what.out])) + ".1" : this.log.nextId();
     const line = JSON.stringify({ v: 1, act: first, n, at: new Date(now).toISOString(), device: this.device, ...(what.key ? { writer: this.log.writer } : {}), ...what, ...(first.endsWith(".1") && this.#mine ? { after: this.#mine } : {}) });
     const act = readLine(line);
@@ -300,7 +332,7 @@ export class Store {
   }
 
   has(of: Collection<any>): boolean { return this.#tables.has(of.name); }
-  knows(id: ActId): boolean { return this.#seen.has(id); }
+  knows(id: ActId): boolean { return this.#seen.has(id) && !this.#denied.has(id); }
   get known(): string { return this.#seen.toString(); }
 
   load(of: Collection<any>): Promise<void> {
@@ -322,14 +354,19 @@ export class Store {
       else {
         this.#images.set(of.name, { print: "", file: "", since: since = [] });
         for await (const some of this.log.all()) acts.push(...some.filter(act => act.do.some(change => change.in === of.name)));
-        acts = acts.filter(act => this.#seen.has(act.act));
+        acts = acts.filter(act => this.#accepted(act));
       }
       acts = [...new Map([...acts, ...since].map(act => [act.act, act])).values()].sort(byOrder);
       for (const act of acts) {
         const stamp = stampOf(act);
         for (const change of act.do) if (change.in === of.name) table.fold(stamp, change);
       }
-      table.missing = id => [...this.#partial.get(of.name + "/" + id) ?? []].map(act => this.#blocked.get(act)![0].device);
+      table.missing = id => [...this.#partial.get(of.name + "/" + id) ?? []].flatMap(key => {
+        const [act] = this.#blocked.get(key)!;
+        return act.do.flatMap(c => [...new Set(parents(c))].filter(parent => !this.#seen.has(parent)).map(parent => ({
+          device: act.device, since: this.#since.get(parent)!,
+        })));
+      });
       this.#tables.set(of.name, table);
       this.#attach(of.name, table);
     });
@@ -394,7 +431,7 @@ export class Store {
     const head: Head = {
       v: 1, device: this.device, began: this.#began, seen: this.#seen.toString(), n: this.#n, ...(this.#mine ? { mine: this.#mine } : {}), missing: [...this.#missing],
       files: [...this.log.files].map(([name, file]) => [name, file.holds.toString(), file.length]), unread: [...this.log.unread], incoming: this.#incoming,
-      keys: [...this.keys], blocked: [...this.#blocked.values()], images, more: this.#more(),
+      denied: [...this.#denied], since: [...this.#since], keys: [...this.keys], blocked: [...this.#blocked.values()], images, more: this.#more(),
     };
     const text = JSON.stringify(head);
     for (const [name, { image }] of fresh) this.#images.set(name, image);
@@ -413,12 +450,28 @@ export class Store {
 
   async history(of: Collection<any>, id: string): Promise<Act[]> {
     const found = new Map<ActId, Act>();
-    for await (const acts of this.log.all()) for (const act of acts) if (this.#seen.has(act.act) && act.do.some(change => change.in === of.name && change.id === id)) found.set(act.act, act);
+    for await (const acts of this.log.all()) for (const act of acts) if (this.#accepted(act) && act.do.some(change => change.in === of.name && change.id === id)) found.set(act.act, act);
     return [...found.values()].sort(byOrder);
   }
 
   state(): string {
     return digest([...this.#tables].sort(([a], [b]) => a < b ? -1 : 1).map(([name, table]) => JSON.stringify([name, [...table.all()].sort((a, b) => a.id < b.id ? -1 : 1).map(row => [row, table.rivals(row.id)])])).join());
+  }
+
+  async health(): Promise<Health> {
+    const { unread, missing, unwritten } = await this.check();
+    const aside: Health["aside"] = unread.flatMap(([path, reason]) => {
+      const why = reason.startsWith("not-allowed:") ? "not-allowed" : reason.includes("newer") ? "newer" : reason.includes("unrecognised") ? "not-ours" : reason.includes("cut") ? "altered" : "malformed";
+      const lines = /invalid lines: ([0-9, ]+)/.exec(reason)?.[1]?.split(",").map(Number) ?? [0];
+      return lines.map(line => ({ path, ...(line && { line }), why, says: { en: reason, zh: "记录无法读取，已单独保留。" } }));
+    });
+    const absent = [...new Set(missing)].map(act => {
+      const waiting = this.#waiting.get(act);
+      const child = waiting && this.#blocked.get(waiting.values().next().value!)?.[0];
+      const device = child?.device ?? null;
+      return { act, device, waiting: waiting?.size ?? 0, since: this.#since.get(act) ?? when(this.#host.clock.now()) };
+    });
+    return { aside, missing: absent, unwritten, held: [] };
   }
 
   async check(): Promise<{ unread: [string, string][]; missing: string[]; unwritten: number; refused: number; newer: number }> {
