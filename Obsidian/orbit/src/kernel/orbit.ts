@@ -10,6 +10,7 @@ import { memory, Store, type Head, type Query } from "./store/store.ts";
 import { Work, type Jobs } from "./work.ts";
 import type { AnyCollection, Archive, Difference, KeyOf, Look } from "./store/record.ts";
 import { freeze } from "./store/table.ts";
+import { held } from "./held.ts";
 import type { Tx } from "./store/tx.ts";
 
 export interface Speaker {
@@ -320,10 +321,11 @@ export class Orbit {
   #when(when?: When): boolean { return this.unmet(when) === undefined; }
 
   #has(id: string, service: Service): boolean {
-    if (service.only && !service.only.includes(id)) return false;
-    if (service !== agentEntry) return this.#services.has(service);
+    if (service !== agentEntry && !this.#services.has(service)) return false;
+    if (service.only && service.only !== "named" && !service.only.includes(id)) return false;
+    if (service !== agentEntry && service.only !== "named") return true;
     const of = this.#parts.get(id)?.of;
-    return !!of?.uses?.includes(service) || Object.values(of?.operations ?? {}).some(op => op.uses?.includes(service));
+    return service === agentEntry && !!of?.uses?.includes(service) || Object.values(of?.operations ?? {}).some(op => op.uses?.includes(service));
   }
 
   #notify(): void { for (const tell of this.#states) this.work.frame(tell, tell); }
@@ -636,7 +638,7 @@ export class Orbit {
       now: () => this.host.clock.now(),
       use: <T>(service: Service<T>, from?: Speaker): T => {
         living();
-        if (!this.#has(part.id, service)) throw new Refusal("off", service.missing);
+        if (!this.#has(part.id, service)) throw new Refusal("off", service.missing, this.#services.has(service) ? { module: part.id, unnamed: service.id } : null);
         if (service === agentEntry) return slot(services, service, (): AgentEntry => ({
           open: ({ agent, from, signal: until, bounds }) => {
             if (!from || signal.aborted || until.aborted) throw new Refusal("over", "the run is over");
@@ -651,9 +653,18 @@ export class Orbit {
           },
         })) as T;
         const provider = this.#services.get(service) as Provider<T>;
-        if (!provider || typeof provider !== "object" || !("for" in provider) || typeof provider.for !== "function") return provider as T;
-        const turn = source(from);
-        const bind = () => provider.for(Object.freeze({ module: part.id, by: turn.by, signal: turn.signal }));
+        const given = (turn: Caller, life: AbortSignal): T => provider && typeof provider === "object" && "for" in provider && typeof provider.for === "function"
+          ? provider.for(Object.freeze({ module: part.id, by: turn.by, signal: life })) : provider as T;
+        const both = (turn: Caller) => turn === caller ? signal : AbortSignal.any([signal, turn.signal]);
+        if (service.only === "named") {
+          const turn = from ? source(from) : caller, life = both(turn);
+          return held(service as Service<object>, given(turn, life) as object, life, () => {
+            living();
+            if (life.aborted) throw new Refusal("over", "the callback is over");
+          }) as T;
+        }
+        if (!provider || typeof provider !== "object" || !("for" in provider)) return provider as T;
+        const turn = source(from), bind = () => given(turn, both(turn));
         return turn === caller ? slot(services, service, bind) as T : bind();
       },
       newest: of => this.store.table(of).last,

@@ -1,21 +1,9 @@
 import http from "node:http";
 import https from "node:https";
 import { Refusal } from "../../kernel/index.ts";
-import type { NetRequest, NetResponse } from "../services/contract.ts";
-import { openHeaders, REDIRECT_CODES, type NetTransport } from "../services/net.ts";
+import { elsewhereRefusal, openHeaders, REDIRECT_CODES, unsent, type NetTransport } from "../services/net.ts";
 
 const MAX_REDIRECTS = 5;
-
-function stopped(): Refusal {
-  return new Refusal("stopped", { en: "The network request was stopped.", zh: "网络请求已中止。" });
-}
-
-function tooLarge(most: number): Refusal {
-  return new Refusal("too-large", {
-    en: `The response exceeded the size limit (${most} bytes).`,
-    zh: `响应内容超出大小限制（${most} 字节）。`,
-  });
-}
 
 function normalizeHeaders(raw: http.IncomingHttpHeaders): Record<string, string> {
   const out: Record<string, string> = {};
@@ -26,85 +14,52 @@ function normalizeHeaders(raw: http.IncomingHttpHeaders): Record<string, string>
   return out;
 }
 
-function sendOnce(
+function ask(
   url: URL,
   method: string,
   headers: Record<string, string>,
   body: string | Uint8Array | undefined,
-  most: number,
   signal: AbortSignal,
-): Promise<{ status: number; headers: Record<string, string>; body: Uint8Array }> {
+  sentBefore: boolean,
+): Promise<http.IncomingMessage> {
   return new Promise((resolve, reject) => {
-    if (signal.aborted) return reject(stopped());
-    const client = url.protocol === "https:" ? https : http;
-    let settled = false;
-    const finish = (fn: () => void) => {
-      if (settled) return;
-      settled = true;
-      signal.removeEventListener("abort", onAbort);
-      fn();
-    };
-    const req = client.request(url, { method, headers }, res => {
-      const status = res.statusCode ?? 0;
-      const resHeaders = normalizeHeaders(res.headers);
-      if (REDIRECT_CODES.has(status) && resHeaders["location"]) {
-        res.once("close", () => finish(() => resolve({ status, headers: resHeaders, body: new Uint8Array(0) })));
-        res.destroy();
-        return;
-      }
-      const declared = Number(resHeaders["content-length"]);
-      if (Number.isFinite(declared) && declared > most) {
-        req.destroy();
-        res.destroy();
-        return finish(() => reject(tooLarge(most)));
-      }
-      const chunks: Buffer[] = [];
-      let total = 0;
-      res.on("data", (chunk: Buffer) => {
-        total += chunk.length;
-        if (total > most) {
-          req.destroy();
-          res.destroy();
-          finish(() => reject(tooLarge(most)));
-          return;
-        }
-        chunks.push(chunk);
-      });
-      res.on("end", () => {
-        const joined = Buffer.concat(chunks, total);
-        finish(() => resolve({
-          status,
-          headers: resHeaders,
-          body: new Uint8Array(joined.buffer, joined.byteOffset, joined.byteLength),
-        }));
-      });
-      res.on("error", () => {
-        finish(() => reject(signal.aborted ? stopped() : new Refusal("failed", { en: "The network request failed.", zh: "网络请求失败。" })));
-      });
+    const secure = url.protocol === "https:";
+    let sent = sentBefore;
+    const req = (secure ? https : http).request(url, { method, headers }, resolve);
+    const stop = () => req.destroy(new Error("stopped"));
+    if (signal.aborted) stop();
+    signal.addEventListener("abort", stop, { once: true });
+    req.once("close", () => signal.removeEventListener("abort", stop));
+    req.once("socket", socket => {
+      if (!socket.connecting) sent = true;
+      else socket.once(secure ? "secureConnect" : "connect", () => { sent = true; });
     });
-    const onAbort = () => {
-      req.destroy();
-      finish(() => reject(stopped()));
-    };
-    signal.addEventListener("abort", onAbort, { once: true });
-    req.on("error", () => {
-      finish(() => reject(signal.aborted ? stopped() : new Refusal("failed", { en: "The network request failed.", zh: "网络请求失败。" })));
-    });
-    if (body !== undefined) req.end(body);
-    else req.end();
+    req.on("error", error => reject(sent ? error : unsent(error)));
+    req.end(body);
   });
 }
 
-export const desktopNetTransport: NetTransport = async (request: NetRequest, signal: AbortSignal): Promise<NetResponse> => {
+function close(response: http.IncomingMessage): Promise<void> {
+  return new Promise(resolve => {
+    if (response.closed) return resolve();
+    response.once("close", resolve);
+    response.destroy();
+  });
+}
+
+export const desktopNetTransport: NetTransport = async (request, signal, follow) => {
   let url = new URL(request.url);
   let method = (request.method ?? "GET").toUpperCase();
   let headers: Record<string, string> = request.headers ? { ...request.headers } : {};
   let body = request.body;
 
   for (let redirects = 0; redirects <= MAX_REDIRECTS; redirects++) {
-    const response = await sendOnce(url, method, headers, body, request.most, signal);
-    const location = response.headers["location"];
-    if (!REDIRECT_CODES.has(response.status) || !location) return response;
+    const response = await ask(url, method, headers, body, signal, redirects > 0);
+    const status = response.statusCode ?? 0;
+    const location = response.headers.location;
+    if (!REDIRECT_CODES.has(status) || !location) return { status, headers: normalizeHeaders(response.headers), out: response };
+    await close(response);
+    if (!follow) throw elsewhereRefusal();
     if (redirects === MAX_REDIRECTS) {
       throw new Refusal("failed", { en: "Too many redirects.", zh: "重定向次数过多。" });
     }
@@ -113,7 +68,7 @@ export const desktopNetTransport: NetTransport = async (request: NetRequest, sig
       throw new Refusal("invalid", { en: "Redirect target is not http or https.", zh: "重定向目标不是 http 或 https 地址。" });
     }
     if (nextUrl.origin !== url.origin) headers = openHeaders(headers);
-    if (response.status === 303 || ((response.status === 301 || response.status === 302) && method === "POST")) {
+    if (status === 303 || ((status === 301 || status === 302) && method === "POST")) {
       method = "GET";
       body = undefined;
     }

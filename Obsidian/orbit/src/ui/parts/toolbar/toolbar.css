@@ -31,6 +31,11 @@
     min-inline-size: 100%;
   }
 
+  .orbit-toolbar[data-along="column"] .orbit-unfolding-action + .orbit-unfolding-action[data-tone="danger"] {
+    margin-block-start: 4px;
+    border-block-start: 1px solid var(--orbit-line);
+  }
+
   @media (hover: none) {
     .orbit-toolbar[data-along="row"][data-edge="end"] {
       margin-inline-end: -10px;
