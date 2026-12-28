@@ -8,8 +8,32 @@ function sameIds(a: readonly string[], b: readonly string[]) {
   return a === b || (a.length === b.length && a.every((id, index) => id === b[index]))
 }
 
+function sameData(a: unknown, b: unknown, seen?: WeakMap<object, object>): boolean {
+  if (Object.is(a, b)) return true
+  if (!a || !b || typeof a !== "object" || typeof b !== "object") return false
+  const prototype = Object.getPrototypeOf(a)
+  if (prototype !== Object.getPrototypeOf(b)) return false
+  if (prototype !== Object.prototype && prototype !== Array.prototype && prototype !== null) return false
+  if (Array.isArray(a) && (!Array.isArray(b) || a.length !== b.length)) return false
+  if (seen?.has(a)) return seen.get(a) === b
+  const keys = Object.keys(a)
+  if (keys.length !== Object.keys(b).length) return false
+  for (const key of keys) {
+    if (!Object.hasOwn(b, key)) return false
+    const left = Reflect.get(a, key)
+    const right = Reflect.get(b, key)
+    if (Object.is(left, right)) continue
+    if (left && typeof left === "object") {
+      seen ??= new WeakMap()
+      seen.set(a, b)
+    }
+    if (!sameData(left, right, seen)) return false
+  }
+  return true
+}
+
 function sameRow<T>(a: ItemRow<T>, b: ItemRow<T>) {
-  return a.item === b.item && a.id === b.id && a.level === b.level && a.context === b.context
+  return sameData(a.item, b.item) && a.id === b.id && a.level === b.level && a.context === b.context
     && a.folded === b.folded && samePlace(a, b) && samePlace(a.home, b.home)
     && sameIds(a.path, b.path) && sameIds(a.children, b.children)
     && a.elsewhere.length === b.elsewhere.length

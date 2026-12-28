@@ -159,3 +159,25 @@ test("A saved note filter cannot expand a list when its context is unavailable, 
   const available = boardRows(tasks, { ...source, context: { note: "a" } }, view)
   assert.equal(available.count, 3)
 })
+
+test("A parent declaration gives human labels and unparented rows keep the source's name for none", () => {
+  const declared: BoardSource<Task> = {
+    ...source,
+    fields: { ...source.fields, parent: {
+      read: task => task.parent, values: [{ value: "guide", label: "Field guide" }], none: "Top level",
+    } },
+  }
+  const result = boardRows(tasks, declared, { version: 1, group: "parent" })
+  assert.deepEqual(result.groups.map(g => [g.label, g.count]), [["Field guide", 2], ["photos", 1], ["Top level", 1]])
+})
+
+test("Reloading plain data after an edit does not redraw unaffected records or conceal nested field edits", () => {
+  const view: BoardView = { version: 1, group: "status" }
+  const first = boardRows(tasks, source, view)
+  const copy = structuredClone(tasks)
+  copy[2]!.pages!.push("c")
+  const next = boardRows(copy, source, view, first)
+  const changed = next.rows.filter((r, i) => first.rows[i] !== r)
+  assert.equal(changed.length, 1)
+  assert.ok(changed[0]?.kind === "item" && changed[0].id === "人")
+})
