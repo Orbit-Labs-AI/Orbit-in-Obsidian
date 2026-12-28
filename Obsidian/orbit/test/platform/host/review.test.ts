@@ -300,7 +300,7 @@ async function plugin(t: TestContext, adapter?: ReturnType<typeof obsidian>) {
     offref() {},
     onLayoutReady(ready: () => void) { ready(); },
   };
-  const app = { appId: "vault", workspace, vault: { on() {}, offref() {}, getAllLoadedFiles() { return []; }, adapter: adapter ?? { stat() { asked.resolve(); return never; } } } };
+  const app = { appId: "vault", workspace, vault: { configDir: ".obsidian", getName: () => "Test vault", on() {}, offref() {}, getAllLoadedFiles() { return []; }, adapter: adapter ?? { stat() { asked.resolve(); return never; } } } };
   const orbit = new (OrbitPlugin as unknown as new (app: unknown) => { onload(): Promise<void>; close(): Promise<void>; ready?: Promise<void>; running?: { orbit: Orbit } })(app);
   const quit = async () => {
     const tasks: Promise<void>[] = [];
