@@ -492,7 +492,7 @@ export const steps = {
 } as const satisfies Record<string, Name & { readonly from: readonly (Status | "archived" | "deleted")[]; readonly by: { readonly id: string } }>;
 
 export const taskModule = contract({
-  id: "task", name: { zh: "任务", en: "Tasks" }, what: { zh: "要做什么，做到哪里，等什么，由谁来做。", en: "What is to be done, how far it is, what it waits for and who does it." },
+  id: "task", name: { zh: "任务", en: "Tasks" }, what: { zh: "任务，以及它们的状态、日期、子任务和要等的事。", en: "Tasks with state, day, subtasks and what they wait for." },
 
   collections: [tasks], reads: [projects],
   operations: {

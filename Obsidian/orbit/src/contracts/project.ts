@@ -131,7 +131,7 @@ export const deleted = event({ id: "project.deleted", feature: "project.end", na
 export const restored = event({ id: "project.restored", feature: "project.end", name: { zh: "项目已恢复", en: "Project restored" }, ...about, is: "restored" });
 
 export const projectModule = contract({
-  id: "project", name: { zh: "项目", en: "Projects" }, what: { zh: "把同一目标的笔记、任务和人放在一起。", en: "Keeps together the notes, tasks and people of one goal." },
+  id: "project", name: { zh: "项目", en: "Projects" }, what: { zh: "同一目标的任务和笔记。", en: "Tasks and notes of one goal." },
   collections: [projects],
   operations: { archiveProject, createProject, deleteProject, getProject, listProjects, restoreProject, setPeople, updateProject },
   events: [created, deleted, restored, updated],
