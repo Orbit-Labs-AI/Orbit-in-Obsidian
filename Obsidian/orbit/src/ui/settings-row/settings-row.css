@@ -2,7 +2,14 @@
   .setting-item.orbit-settings-row {
     display: block;
     padding: 4px 0;
-    border-top: 0;
+    border: 0;
+    border-radius: 0;
+    background: transparent;
+  }
+
+  .setting-item.orbit-settings-row.is-flashing {
+    background: color-mix(in oklab, var(--orbit-here) 16%, transparent);
+    border-radius: var(--radius-s);
   }
 
   .setting-item.orbit-settings-row > .setting-item-control {
