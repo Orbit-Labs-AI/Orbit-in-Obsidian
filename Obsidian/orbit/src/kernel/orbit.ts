@@ -155,7 +155,7 @@ export class Orbit {
     this.#gate = new Gate(this.store, host, this.work, (where, error) => this.report(where, error), find, caller => this.#speaker(caller));
     this.me = this.stay(this.as({ person }, "window"), this.#stop.signal);
     const check = (module: string, name: string, value: Json): Json => {
-      const setting = options(this.part(module).of).find(([id]) => id === name || module + "." + id === name)?.[1];
+      const setting = options(this.part(module).of).find(([id, option]) => id === name || !("for" in option) && module + "." + id === name)?.[1];
       if (!setting) throw new Refusal("invalid", `"${module}" has no setting "${name}"`);
       return value === null ? null : setting.type.check(value, name);
     };
@@ -181,7 +181,7 @@ export class Orbit {
       freeze(module.of);
       const part = new Part(around, module);
       this.#parts.set(module.of.id, part);
-      this.#gate.add(part, Object.values(module.of.operations ?? {}), module.of.guards ?? false);
+      this.#gate.add(part, module.of);
       this.#follows.add(part);
     }
     const seen = new Map<Part, number>(), checking = new Set<Part>();

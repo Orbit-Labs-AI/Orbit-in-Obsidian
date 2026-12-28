@@ -1,11 +1,11 @@
 import { type Act, type ActId, type By, type Change } from "./store/act.ts";
-import type { Collection, Gesture, Operation, Writes } from "./declare.ts";
+import { options, type Collection, type Contract, type Gesture, type Operation, type Writes } from "./declare.ts";
 import type { Reach, Speaker } from "./orbit.ts";
 import type { Host } from "./store/host.ts";
 import { collection, type AnyCollection, type Archive, type Look, type Revision } from "./store/record.ts";
 import { Refusal, text, type Words } from "./store/schema.ts";
 import type { Store } from "./store/store.ts";
-import { agree, expired, questions, resolveConflict, stopWaiting, switchModule, undo } from "./own.ts";
+import { agree, expired, questions, resolveConflict, settings, stopWaiting, switchModule, undo } from "./own.ts";
 import { freeze, GONE, ORDER, same } from "./store/table.ts";
 import { reviewed, Tx } from "./store/tx.ts";
 import type { Work } from "./work.ts";
@@ -112,6 +112,7 @@ export class Gate {
   #deciding = false;
   outside(): void { if (this.#deciding) throw new Refusal("forbidden", "a decision may use only its transaction"); }
   readonly #agreements = new Map<string, ActId>();
+  readonly #deviceOnly = new Set<string>();
   readonly #rules = new Map<string, [Operation, Writes][]>();
   readonly #presses = new WeakMap<Gesture, string | { note: string } | undefined>();
   press(plan?: string): Gesture {
@@ -144,8 +145,9 @@ export class Gate {
     if ([...this.#homes.values()].some(({ operation }) => operation.does === "reach" && !("legacy" in operation))) await this.#store.load(reaches);
   }
 
-  add(home: Home, operations: readonly Operation[], guards: boolean): void {
-    for (const operation of operations) {
+  add(home: Home, contract: Contract): void {
+    for (const [id, setting] of options(contract)) if ("for" in setting && setting.for === "device") this.#deviceOnly.add("values/" + id);
+    for (const operation of Object.values(contract.operations ?? {})) {
       if (this.#homes.has(operation.id)) throw new Error(`two operations are called ${operation.id}`);
       this.#homes.set(operation.id, { operation, home });
       if (operation.does === "write") for (const rule of operation.writes ?? []) {
@@ -159,7 +161,7 @@ export class Gate {
         this.#aliases.set(id, operation);
       }
     }
-    if (guards) this.#guards.push(home);
+    if (contract.guards) this.#guards.push(home);
   }
 
   named(name: string): Operation {
@@ -295,6 +297,7 @@ export class Gate {
       };
       for (const [path, value] of Object.entries(change.set)) {
         const field = path.startsWith(ORDER) ? path.slice(ORDER.length) : path.split("/")[0]!;
+        if (of === settings && this.#deviceOnly.has(path)) throw new Refusal("invalid", "this setting belongs only on this device");
         if (of.fields[field]?.merges === "persons" && path !== field + "/" + caller.by.person) throw new Refusal("not-allowed", "only the author changes this entry");
         const permits = (rule: Writes, v: unknown, creating = false) => field === GONE ? !!rule.delete :
           Object.hasOwn(rule.only ?? {}, field) ? rule.only![field]!.some(item => same(item, v)) : creating || !!rule.fields?.includes(field);

@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { agree, stopWaiting, collection, contract, questions, flag, implement, list, maybe, operation, resolveConflict, shape, text, undo, updateSettings, writes, type Module } from "../../../src/kernel/index.ts";
+import { agree, stopWaiting, collection, contract, questions, setting, settings, flag, implement, list, maybe, operation, resolveConflict, shape, text, undo, updateSettings, writes, type Module } from "../../../src/kernel/index.ts";
 import { Device, World } from "../../kit/world/world.ts";
 import { accept, add, base, count, desk, deskModule, drive, erase, finish, notes, rename, settle, stamp, start, title, trash, vote, words } from "./desk.ts";
 
@@ -18,6 +18,23 @@ test("R10 an agent changes settings and settles conflicts only after a person's 
 test("R10b an agent cannot change a setting of the team by itself", async () => {
   const { world, orbit } = await start();
   assert.equal(await settle(world, orbit.as(helper, "mcp").call(updateSettings, { set: { "desk.size": 7 }, for: "team" }, { key: "k" })), "ask-first");
+});
+
+test("device settings cannot enter a shared layer and an agent needs consent even on this device", { tags: ["config.per-person-device"] }, async () => {
+  const local = setting({ id: "screen.large", name: words("large"), what: words("large"), feature: "screen.large", for: "device", level: "main", type: flag(), normal: false });
+  const screen = contract({ id: "screen", name: words("screen"), settings: [local] });
+  const { world, orbit, me } = await start([drive(screen, () => ({}))]);
+  const set = { [local.id]: true }, agent = orbit.as(helper, "agent");
+  for (const layer of ["team", "person"] as const) {
+    await assert.rejects(world.finish(me.call(updateSettings, { set, for: layer })), { code: "invalid" });
+    await assert.rejects(world.finish(agent.call(updateSettings, { set, for: layer }, { key: layer })), { code: "invalid" });
+  }
+  const input = { set, for: "device" as const };
+  await assert.rejects(world.finish(agent.call(updateSettings, input, { key: "screen" })), { code: "ask-first" });
+  assert.equal(me.setting(local), false);
+  await world.finish(me.call(updateSettings, input));
+  assert.equal(me.setting(local), true);
+  assert.equal([...me.all(settings)].some(row => local.id in row.values), false);
 });
 
 test("R11 a note cannot start an operation that does not allow it, nor without a click", async () => {
