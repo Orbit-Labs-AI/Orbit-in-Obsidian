@@ -8,7 +8,7 @@ English | [简体中文](README.zh-CN.md)
 
 Turn a mention in an Obsidian note into a task, discuss it beside the text, and review the page before handing it over. Orbit keeps the work in your vault. Your notes remain ordinary Markdown files on your computer. Agents use the same permissions as other participants.
 
-**Which build should I use?** For an existing vault, follow the installation guide for its edition below. The `next` branch is where we are bringing both editions into one plugin. It is not an upgrade for a live vault. Follow the [development milestone](https://github.com/Orbit-Labs-AI/Orbit-in-Obsidian/milestone/1) or [contribute a change](CONTRIBUTING.md).
+For an existing vault, follow the installation guide for its edition below. The `next` branch is where we are bringing both editions into one plugin. It is not an upgrade for a live vault. Follow the [development milestone](https://github.com/Orbit-Labs-AI/Orbit-in-Obsidian/milestone/1) or [contribute a change](CONTRIBUTING.md).
 
 ## Available editions
 

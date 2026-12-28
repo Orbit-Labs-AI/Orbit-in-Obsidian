@@ -8,7 +8,7 @@
 
 把 Obsidian 笔记中的一条提及转成任务，在原文旁讨论，交接前再审阅页面。Orbit 把这些工作留在知识库里。笔记仍是你电脑上的普通 Markdown 文件。Agent 与其他参与者遵守相同的权限规则。
 
-**我该用哪个版本？** 已在使用的知识库请按下方对应版本的指南安装。我们正在 `next` 分支把两个版本整合为同一个插件。请勿用这个开发分支升级日常使用的库。你可以查看[开发里程碑](https://github.com/Orbit-Labs-AI/Orbit-in-Obsidian/milestone/1)，也可以[参与贡献](CONTRIBUTING.zh-CN.md)。
+已在使用的知识库请按下方对应版本的指南安装。我们正在 `next` 分支把两个版本整合为同一个插件。请勿用这个开发分支升级日常使用的库。你可以查看[开发里程碑](https://github.com/Orbit-Labs-AI/Orbit-in-Obsidian/milestone/1)，也可以[参与贡献](CONTRIBUTING.zh-CN.md)。
 
 ## 可用版本
 
