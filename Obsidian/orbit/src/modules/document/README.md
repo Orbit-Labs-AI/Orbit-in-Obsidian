@@ -26,6 +26,7 @@ Declared in `Obsidian/orbit/src/contracts/document.ts`:
 - An inferred absence (`missingAt`) applies only to the path checked. A concurrent move takes precedence. If the file is back, Orbit restores it without restarting. An explicit deletion is not reversed just because another device still has its copy.
 - Files synced from other devices that have not reached this device yet report `on-its-way` rather than `deleted`.
 - When two offline devices assign different keys to the same file, both keys stay valid forever, resolve to the same canonical key and current path, and follow subsequent renames, deletions, and restores together.
+- Both Unicode spellings of a name share one index entry. Only keys originally given at that path can be joined by name. If two different files move to the same path, both keys wait for clarification and Orbit refuses to assign another.
 - When a deleted file comes back to its former path, it regains its old key.
 
 ## Rare cases and boundaries

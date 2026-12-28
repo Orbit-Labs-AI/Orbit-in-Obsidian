@@ -7,7 +7,7 @@ export type SnapshotEntry = readonly [path: string, bytes: number, changed: numb
 
 export class SnapshotMap {
   readonly #offsets = new Map<FileKey, number>();
-  readonly #flat: (string | number)[] = [];
+  #flat: (string | number)[] = [];
 
   static parse(raw: string | undefined): SnapshotMap {
     const out = new SnapshotMap();
@@ -15,7 +15,6 @@ export class SnapshotMap {
     try {
       const parsed = JSON.parse(raw) as unknown;
       if (Array.isArray(parsed)) {
-        const flat = out.#flat;
         const offsets = out.#offsets;
         for (let i = 0; i + 3 < parsed.length; i += 4) {
           const k = parsed[i];
@@ -23,11 +22,10 @@ export class SnapshotMap {
           const bytes = parsed[i + 2];
           const changed = parsed[i + 3];
           if (typeof k === "string" && k.charCodeAt(0) === 102 && typeof path === "string" && typeof bytes === "number" && typeof changed === "number") {
-            const idx = flat.length;
-            flat.push(k, path, bytes, changed);
-            offsets.set(k as FileKey, idx);
+            offsets.set(k as FileKey, i);
           }
         }
+        out.#flat = parsed;
         return out;
       }
       if (!parsed || typeof parsed !== "object") return out;

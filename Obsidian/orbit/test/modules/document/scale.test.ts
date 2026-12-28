@@ -21,9 +21,10 @@ import { writeWhole } from "../../../src/kernel/store/host.ts";
 import { stampOf } from "../../../src/kernel/store/seen.ts";
 import { Table } from "../../../src/kernel/store/table.ts";
 import { Device, World } from "../../kit/world/world.ts";
+import { RegisterIndex } from "../../../src/modules/document/index-state.ts";
 import { documentEntry, VaultFiles } from "./harness.ts";
 
-test("10,000 files start in under 20 ms beyond loading the image and perform zero note reads", async () => {
+test("10,000 files start in under 20 ms beyond loading the image and perform zero note reads", async t => {
   const COUNT = 10_000;
   const world = new World(40);
   const vault = new VaultFiles(() => world.now, () => undefined);
@@ -108,7 +109,7 @@ test("10,000 files start in under 20 ms beyond loading the image and perform zer
   await world.finish(writeWhole(device.local, "kernel/head.json", JSON.stringify(head)));
 
   const orbit = await world.finish(
-    Orbit.open(device.host(), [documentEntry], { person: "ada", services: [offer(files, vault.service)] }),
+    Orbit.open(device.host(), [documentEntry], { person: "ada", workspace: { kind: "solo", name: "" }, services: [offer(files, vault.service)] }),
   );
   await world.finish(orbit.store.load(registeredFiles));
   await world.finish(orbit.store.load(fileSnapshot));
@@ -140,5 +141,23 @@ test("10,000 files start in under 20 ms beyond loading the image and perform zer
   strictEqual(vault.counts.reads, 0);
   strictEqual(vault.counts.bytes, 0);
   strictEqual(vault.counts.writes, 0);
+  const rows = [...orbit.store.lookUp.all(registeredFiles)];
+  const aliases = rows.slice(0, 2_000).map((row, i) => ({
+    ...row, file: `file:zz${String(i).padStart(8, "0")}` as FileKey, sameAs: row.file,
+    $: { ...row.$, made: { ...row.$.made, n: COUNT + i + 1 } },
+  }));
+  let checks = 0;
+  const index = new RegisterIndex(() => { checks++; return true; });
+  index.rebuild([...rows, ...aliases]);
+  checks = 0;
+  const moved = rows.slice(0, 500).map(row => ({ ...row, path: "Moved/" + row.path }));
+  const beforeMove = performance.now();
+  index.apply(moved);
+  const moveMs = performance.now() - beforeMove;
+  strictEqual(checks, 1_500);
+  for (const [i, row] of moved.entries()) {
+    strictEqual(index.keyOf(row.path), index.canonical(aliases[i]!.file));
+  }
+  t.diagnostic(`10,000 files: start ${elapsedMs.toFixed(2)} ms, 500 moves with 2,000 aliases ${moveMs.toFixed(2)} ms`);
   await world.finish(orbit.close());
 });
