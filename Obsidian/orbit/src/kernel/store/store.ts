@@ -5,11 +5,11 @@ import { writeWhole, type Host } from "./host.ts";
 import { Log } from "./log.ts";
 import { Refusal } from "./schema.ts";
 import { Seen } from "./seen.ts";
-import { Table } from "./table.ts";
+import { Table, created } from "./table.ts";
 import type { Work } from "../work.ts";
 
 export interface Query<T> { readonly where?: (row: T) => boolean; readonly order?: (a: T, b: T) => number; readonly limit?: number }
-export interface Receipt { readonly act: ActId; readonly sum: string; readonly out: unknown }
+export interface Receipt { readonly act: ActId; readonly sum: string; readonly out: unknown; readonly source?: string }
 export type News = (act: Act, past: boolean) => void;
 interface Image { readonly print: string; readonly file: string; readonly since: Act[] }
 export interface Head {
@@ -23,6 +23,7 @@ const HEAD = "kernel/head.json";
 export const IMAGES = "kernel:images";
 const SAVE_ACTS = 200;
 const SAVE_QUIET = 300_000;
+const source = (act: Act): string => act.n.toString().padStart(16, "0") + ":" + act.device + ":" + (act.writer ?? "");
 const byOrder = (a: Act, b: Act): number => a.n - b.n || (a.act < b.act ? -1 : 1);
 const stampOf = ({ act, n, at, by, device }: Act): Stamp => ({ act, n, at, by, device });
 
@@ -48,7 +49,7 @@ class Live {
 
   attach(table: Table | undefined): void { this.#table = table; this.#reset = true; }
   touch(id: string, act: Act): void { this.#dirty.add(id); this.#cause = act; }
-  #order = (a: Rec<any>, b: Rec<any>): number => a.id === b.id ? 0 : this.#query.order?.(a, b) || (a.id < b.id ? -1 : 1);
+  #order = (a: Rec<any>, b: Rec<any>): number => a.id === b.id ? 0 : this.#query.order?.(a, b) || created(a.made, b.made) || (a.id < b.id ? -1 : 1);
   #at(row: Rec<any>): number {
     let lo = 0, hi = this.#rows.length;
     while (lo < hi) {
@@ -182,7 +183,7 @@ export class Store {
       this.#paths.clear();
       for await (const [name, acts] of this.log.look(paths, verify)) {
         for (const act of acts) {
-          if (this.#seen.has(act.act)) continue;
+          if (this.#seen.has(act.act)) { this.#twin(act); continue; }
           try {
             const allowed = this.#admit(act);
             if (allowed !== true) { this.log.unread.set(name, act.act + ": " + allowed); continue; }
@@ -201,6 +202,24 @@ export class Store {
 
   #tell(act: Act, past: boolean): void {
     try { this.#news(act, past); } catch (error) { this.#work.report(act.op, error); }
+  }
+
+  #twin(act: Act): void {
+    if (!act.key) return;
+    const receipt = this.keys.get(act.key);
+    if (receipt?.act !== act.act || (receipt.source && receipt.source <= source(act))) return;
+    this.keys.set(act.key, { ...receipt, source: source(act) });
+    for (const item of act.do) {
+      const table = this.#tables.get(item.in);
+      this.#images.delete(item.in);
+      if (table) { table.restamp(item.id, stampOf(act)); this.#touch(item.in, item.id, act); }
+    }
+    this.keep();
+  }
+
+  #accepted(act: Act): boolean {
+    const receipt = act.key && this.keys.get(act.key);
+    return this.#seen.has(act.act) && (!receipt || !receipt.source || receipt.source === source(act));
   }
 
   #receive(act: Act, past: boolean): void {
@@ -254,7 +273,7 @@ export class Store {
     if (act.device === this.device) this.#mine = act.act;
     if (act.key) {
       const had = this.keys.get(act.key);
-      this.keys.set(act.key, had && had.act !== act.act ? { act: "", sum: "", out: null } : { act: act.act, sum: act.sum ?? "", out: act.out });
+      this.keys.set(act.key, had && had.act !== act.act ? { act: "", sum: "", out: null } : { act: act.act, sum: act.sum ?? "", out: act.out, source: source(act) });
     }
   }
 
@@ -322,7 +341,7 @@ export class Store {
       else {
         this.#images.set(of.name, { print: "", file: "", since: since = [] });
         for await (const some of this.log.all()) acts.push(...some.filter(act => act.do.some(change => change.in === of.name)));
-        acts = acts.filter(act => this.#seen.has(act.act));
+        acts = acts.filter(act => this.#accepted(act));
       }
       acts = [...new Map([...acts, ...since].map(act => [act.act, act])).values()].sort(byOrder);
       for (const act of acts) {
@@ -413,7 +432,7 @@ export class Store {
 
   async history(of: Collection<any>, id: string): Promise<Act[]> {
     const found = new Map<ActId, Act>();
-    for await (const acts of this.log.all()) for (const act of acts) if (this.#seen.has(act.act) && act.do.some(change => change.in === of.name && change.id === id)) found.set(act.act, act);
+    for await (const acts of this.log.all()) for (const act of acts) if (this.#accepted(act) && act.do.some(change => change.in === of.name && change.id === id)) found.set(act.act, act);
     return [...found.values()].sort(byOrder);
   }
 
