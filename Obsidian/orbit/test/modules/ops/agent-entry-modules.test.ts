@@ -1,12 +1,12 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import * as kernel from "../../src/kernel/index.ts";
-import { commentModule, comments, createComment, replyTo } from "../../src/contracts/comment.ts";
-import { taskModules } from "../modules/task/fixture.ts";
-import { createTask, splitTask, taskModule, tasks } from "../../src/contracts/task.ts";
-import { createCommentModule } from "../../src/modules/comment/index.ts";
-import { Device, World } from "../kit/world/world.ts";
-import { add, added, base, desk, deskModule, drive, hang, notes, rename, send, settle, words } from "./review/desk.ts";
+import * as kernel from "../../../src/kernel/index.ts";
+import { commentModule, comments, createComment, replyTo } from "../../../src/contracts/comment.ts";
+import { taskModules } from "../task/fixture.ts";
+import { createTask, splitTask, taskModule, tasks } from "../../../src/contracts/task.ts";
+import { createCommentModule } from "../../../src/modules/comment/index.ts";
+import { Device, World } from "../../kit/world/world.ts";
+import { add, added, base, desk, deskModule, drive, hang, notes, rename, send, settle, words } from "../../kernel/review/desk.ts";
 
 const { agentEntry, collection, contract, operation, shape, signal, text, writes } = kernel;
 const agent = { id: "alphaino", session: "s1", model: "m" };

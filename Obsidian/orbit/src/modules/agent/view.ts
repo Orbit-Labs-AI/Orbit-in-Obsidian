@@ -47,10 +47,14 @@ function requestsView({ fields }: Around, answering: Answering, { screen, stay, 
       looks.value = new Map(looks.peek()).set(request, out);
     } catch (error) { if (!(error instanceof Refusal)) throw error; }
   };
-  life.effect(() => { for (const { request } of kept.value) void look(request); });
+  const afterDrawing = (work: () => unknown): void => { void Promise.resolve().then(() => life.ended ? undefined : work()); };
+  life.effect(() => { for (const { request } of kept.value) afterDrawing(() => look(request)); });
   life.effect(() => {
     for (const { request, state: is } of found.value) if (is === "answered" && !undos.peek().has(request)) {
-      void answering.undoing(request, stay).then(undo => { if (undo && !life.ended) undos.value = new Map(undos.peek()).set(request, undo); });
+      afterDrawing(async () => {
+        const undo = await answering.undoing(request, stay);
+        if (undo && !life.ended) undos.value = new Map(undos.peek()).set(request, undo);
+      });
     }
   });
   const act = (request: RequestKey, work: (press: Gesture | undefined) => PromiseLike<unknown>) => async ({ event }: From): Promise<void> => {
