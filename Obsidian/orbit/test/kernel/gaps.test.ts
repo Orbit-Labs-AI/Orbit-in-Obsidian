@@ -308,7 +308,7 @@ test("pages is restricted to docmodel only, and yielding progress keeps a long r
     },
   ];
   const mac = new Device(world, mods, "me");
-  const orbit = await world.finish(Orbit.open(mac.host(), mods, { person: "me", services: [offer(pages, fakePages)] }));
+  const orbit = await world.finish(Orbit.open(mac.host(), mods, { workspace: { kind: "solo", name: "" }, person: "me", services: [offer(pages, fakePages)] }));
   strictEqual(orbit.me.may(otherOp).yes, false);
   await rejects(Promise.resolve(orbit.me.call(otherOp, {})), { code: "off" });
   await world.finish(orbit.part("other").start());

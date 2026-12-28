@@ -87,7 +87,7 @@ interface Kept { readonly soloPerson?: string; readonly follows: KeptFollows; re
 type Reader = (value: any, act?: Act, error?: unknown) => void;
 interface Answer { readers: Set<Reader>; refresh(act?: Act): void; stop(): void; current?: [unknown, Act | undefined, unknown] }
 
-export interface Setup { readonly person?: string; readonly language?: keyof Words; readonly environment?: Pick<When, "carrier" | "device" | "role">; readonly workspace?: Watch["workspace"]; readonly services?: readonly (readonly [Service, unknown])[] }
+export interface Setup { readonly person?: string; readonly language?: keyof Words; readonly environment?: Pick<When, "carrier" | "device" | "role">; readonly workspace: Watch["workspace"]; readonly services?: readonly (readonly [Service, unknown])[] }
 export type Provider<T> = T | { readonly for: (who: { readonly module: string; readonly by: By; readonly signal: AbortSignal }) => T };
 export const offer = <T>(service: Service<T>, it: Provider<T>): readonly [Service, unknown] => [service, it];
 
@@ -133,7 +133,7 @@ export class Orbit {
   readonly #sound = new Set<string>();
   readonly #ended = new Map<string, number>();
 
-  private constructor(host: Host, device: string, modules: readonly Module[], { person = "me", services = [], workspace = { kind: "solo", name: "" }, language = "zh", environment }: Setup) {
+  private constructor(host: Host, device: string, modules: readonly Module[], { person = "me", services = [], workspace, language = "zh", environment }: Setup) {
     this.#workspace = freeze(workspace);
     this.#language = language;
     this.#environment = { workspace: workspace.kind, ...environment };
@@ -202,7 +202,7 @@ export class Orbit {
     for (const part of this.#parts.values()) depth = Math.max(depth, visit(part));
   }
 
-  static async open(host: Host, modules: readonly Module[], setup: Setup = {}): Promise<Orbit> {
+  static async open(host: Host, modules: readonly Module[], setup: Setup): Promise<Orbit> {
     const opening = slot(Orbit.#homes, host.local, async () => {
       let head = await memory(host);
       if (host.device && head && host.device.id !== head.device) {

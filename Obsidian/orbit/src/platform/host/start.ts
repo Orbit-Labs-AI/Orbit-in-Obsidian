@@ -5,6 +5,7 @@ import { device, hash, person, random } from "./device.ts";
 import { phone, type Disk } from "./disk.ts";
 import { kernel, type Host } from "./kernel.ts";
 import { busy, changed, failed, lost, type Tell } from "./messages.ts";
+import { workspace } from "./location.ts";
 import { owner } from "./owner.ts";
 import { guarded, offline, recover } from "./storage.ts";
 
@@ -85,7 +86,7 @@ export interface Running {
   close(): Promise<void>;
 }
 
-async function run(app: App, modules: readonly Module[], setup: Setup, tell: Tell, options: Options, signal: AbortSignal): Promise<Running> {
+async function run(app: App, modules: readonly Module[], setup: Omit<Setup, "workspace">, tell: Tell, options: Options, signal: AbortSignal): Promise<Running> {
   signal.throwIfAborted();
   const place = await location(app, tell, options.desktop);
   const memory = await owner(place, signal, tell);
@@ -98,6 +99,8 @@ async function run(app: App, modules: readonly Module[], setup: Setup, tell: Tel
   try {
     signal.throwIfAborted();
     const time = clock(window, document, lifetime.signal, place.mobile);
+    const space = await workspace(app.vault.adapter, app.vault.configDir, app.vault.getName());
+    signal.throwIfAborted();
     const storage = guarded(place.files, memory.writable, tell);
     const files = await recover(storage, memory.local, () => tell(changed));
     const identity = await device(memory.local, async (id, why) => {
@@ -132,7 +135,7 @@ async function run(app: App, modules: readonly Module[], setup: Setup, tell: Tel
       lacks: null, form: place.mobile ? "phone" : "computer", hash, random,
     };
     signal.throwIfAborted();
-    orbit = await Orbit.open(kernel(host), modules, { ...setup, person: host.person.id, language: options.language, environment: { ...setup.environment, device: host.form } });
+    orbit = await Orbit.open(kernel(host), modules, { ...setup, workspace: space, person: host.person.id, language: options.language, environment: { ...setup.environment, device: host.form } });
     await orbit.settled;
     const offer = memory.registration?.offer;
     if (offer && offer.device !== identity.id) for (const [path, file] of orbit.store.log.files) {
@@ -156,7 +159,7 @@ interface WindowRun {
 
 const windows = new WeakMap<App, WindowRun>();
 
-export function start(app: App, modules: readonly Module[], setup: Setup, tell: Tell, options: Options) {
+export function start(app: App, modules: readonly Module[], setup: Omit<Setup, "workspace">, tell: Tell, options: Options) {
   let home = windows.get(app);
   if (!home || home.closing) {
     const stop = new AbortController();

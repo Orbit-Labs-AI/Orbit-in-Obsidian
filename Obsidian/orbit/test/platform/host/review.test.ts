@@ -8,6 +8,7 @@ import { computer } from "../../../src/platform/desktop/disk.ts";
 import { device, hash, random } from "../../../src/platform/host/device.ts";
 import { phone } from "../../../src/platform/host/disk.ts";
 import { kernel, type Host } from "../../../src/platform/host/kernel.ts";
+import * as location from "../../../src/platform/host/location.ts";
 import { owner } from "../../../src/platform/host/owner.ts";
 import { offline, projection, recover } from "../../../src/platform/host/storage.ts";
 import { Orbit, switchModule, type Name } from "../../../src/kernel/index.ts";
@@ -169,6 +170,43 @@ function obsidian() {
   };
 }
 
+test("an empty vault, Personal 0.0.12 and an old plugin folder alone are solo", async () => {
+  const vault = obsidian();
+  const open = () => location.workspace(vault, ".obsidian", "My notes");
+  assert.deepEqual(await open(), { kind: "solo", name: "My notes" });
+  await vault.mkdir("Orbit/data");
+  await vault.write("Orbit/data/scope.json", "{}");
+  await vault.mkdir(".obsidian/plugins/orbit-board");
+  await vault.write(".obsidian/plugins/orbit-board/data.json", "{}");
+  await vault.mkdir(".obsidian/plugins/orbit-sync");
+  assert.equal((await open()).kind, "solo");
+});
+
+test("team records or team-only settings count even when only a directory entry arrived", async () => {
+  for (const path of ["Collaboration/store.json", "collaboration/team/team.json", "Collaboration/log/events",
+    "Tools/obsidian/access.json", "Tools/obsidian/sync.json", ".mobile/plugins/orbit-identity/data.json"]) {
+    const vault = obsidian();
+    for (let pos = path.indexOf("/"); pos !== -1; pos = path.indexOf("/", pos + 1)) await vault.mkdir(path.slice(0, pos));
+    await vault.write(path, "");
+    const stat = vault.stat;
+    vault.stat = async key => key === path ? null : stat(key);
+    assert.equal((await location.workspace(vault, ".mobile", "Team")).kind, "team", path);
+  }
+});
+
+test("a failed team check shares less; a team arriving during a session counts on restart", async () => {
+  const vault = obsidian();
+  const open = () => location.workspace(vault, ".obsidian", "Work");
+  const initial = await open();
+  await vault.mkdir("Tools/obsidian");
+  await vault.write("Tools/obsidian/access.json", "{}");
+  assert.equal(initial.kind, "solo");
+  assert.equal((await open()).kind, "team");
+  await vault.remove("Tools/obsidian/access.json");
+  vault.list = async () => { throw new Error("EACCES"); };
+  assert.equal((await open()).kind, "team");
+});
+
 test("a phone can replace a file, although Obsidian refuses to rename onto one", async () => {
   const adapter = obsidian(), disk = phone(adapter);
   await disk.write("log/me/one.jsonl", "old");
@@ -232,7 +270,7 @@ test("small files stay while another device shares the folder and nothing proves
   await files.write("log/another/abcdefghijkl-1-1." + "0".repeat(20) + ".jsonl", "");
   const identity = await device(local);
   const host: Host = { random, hash, local, ...offline({ ...files, watch() {} }), device: identity, clock: new Time(), lacks: null, form: "computer" };
-  const orbit = await Orbit.open(kernel(host), []);
+  const orbit = await Orbit.open(kernel(host), [], { workspace: { kind: "solo", name: "" } });
   await orbit.settled;
   for (let i = 0; i < 20; i++) await orbit.me.call(switchModule, { module: "m" + i, on: false, for: "person" }, { press: orbit.press() });
   await orbit.close();

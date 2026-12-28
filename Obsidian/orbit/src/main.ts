@@ -5,7 +5,7 @@ import type { Running, start } from "./platform/host/start.ts";
 import { failed } from "./platform/host/messages.ts";
 
 export default class OrbitPlugin extends Plugin {
-  readonly setup: Setup = {};
+  readonly setup: Omit<Setup, "workspace"> = {};
   running: Running | undefined;
   ready: Promise<void> | undefined;
   #window: ReturnType<typeof start> | undefined;

@@ -1,6 +1,34 @@
+import type { DataAdapter } from "obsidian";
+import type { Setup } from "../../kernel/index.ts";
 import { hash, random } from "./device.ts";
 import type { Storage } from "./disk.ts";
 import type { Local } from "./local.ts";
+
+const teamStore = /^(?:store\.json|catalog\.json|settings\.json|team\.json|members\.json|team|records|log|state|member-folders|tasks|tasks-db|decisions|canvases|releases|publications|notices|notice-addresses|events|history|packs|purged|flags|admin|documents|accounts|devices|anchors|conflicts|diagnostics|boards|lifecycle)$/i;
+const teamSigns = [
+  ["Collaboration", teamStore], ["collaboration", teamStore], ["Agent/collaboration", teamStore],
+  ["Tools/obsidian", /^(?:sync|access|layout|protection|projects|registries)\.json$/i],
+  ["Tools/obsidian/plugins", /\.json$/i],
+  ["@/plugins/orbit-identity", /^data\.json$/i], ["@/plugins/orbit-comments", /^data\.json$/i],
+  ["@/plugins/orbit-decisions", /^data\.json$/i], ["@/plugins/orbit-sync", /^(?:data|local|config-state|device)\.json$/i],
+] as const;
+
+export async function workspace(adapter: Pick<DataAdapter, "stat" | "list">, configDir: string, name: string): Promise<Setup["workspace"]> {
+  const team = { kind: "team", name } as const;
+  try {
+    for (const [pattern, sign] of teamSigns) {
+      const folder = pattern.replace(/^@/, () => configDir);
+      const info = await adapter.stat(folder);
+      if (!info) continue;
+      if (info.type !== "folder") return team;
+      const { files, folders } = await adapter.list(folder);
+      if ([...files, ...folders].some(path => sign.test(path.slice(path.lastIndexOf("/") + 1)))) return team;
+    }
+  } catch {
+    return team;
+  }
+  return { kind: "solo", name };
+}
 
 interface Place { folder: string; number?: string }
 interface Location extends Place {
