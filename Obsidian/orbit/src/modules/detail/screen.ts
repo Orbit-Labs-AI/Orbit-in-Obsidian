@@ -5,7 +5,7 @@ import { Blank } from "./blank.ts";
 import type { Desk, DeskPorts, Shown, Stage } from "./desk.ts";
 import type { Saved } from "./page.ts";
 import { commandOf } from "./rules.ts";
-import { BlankView, pair, PageView, sentOf, type DetailForm } from "./view.ts";
+import { BlankView, hasBeside, pair, PageView, sentOf, type DetailForm } from "./view.ts";
 
 type Told = Parameters<DeskPorts["tell"]>[0];
 const words = { said: ["“{title}”：{says}", "{title}: {says}"], untitled: ["没有标题的条目", "An item without a title"], undo: ["撤销", "Undo"], open: ["打开", "Open"], goOn: ["接着写", "Go on with it"],
@@ -79,7 +79,7 @@ export class Screen implements Stage {
       return view;
     };
     return {
-      key: `detail:${shown.key}`, title: shown.title ? asWritten(shown.title) : pair(shown instanceof Blank ? shown.data.creates!.name : shown.data.name), start: {}, width: shown instanceof Blank ? "medium" : "large",
+      key: `detail:${shown.key}`, title: shown.title ? asWritten(shown.title) : pair(shown instanceof Blank ? shown.data.creates!.name : shown.data.name), start: {}, width: shown instanceof Blank || !hasBeside(shown) ? "medium" : "large",
       heading: form => viewOf(form).heading(), path: form => viewOf(form).path(), tools: form => viewOf(form).tools(), draw: (form): Child => viewOf(form).body(),
       ...(!(shown instanceof Blank) && { aside: (form: DetailForm) => viewOf(form).aside() }),
       holds: go => this.#holds(shown, go), onClose: () => { void this.desk.closed(shown); },

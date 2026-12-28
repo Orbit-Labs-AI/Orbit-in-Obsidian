@@ -144,6 +144,12 @@ abstract class View {
   draft(field: string): readonly [string, ...string[]] { const { stay } = this.screen.desk.ports; return ["detail", stay.me, stay.workspace.name, this.source.key, field]; }
 }
 
+function arrangedOf(page: Page) {
+  const values = shownOf(page.now.value)?.values ?? {}, filled = new Set(page.parts.filter(part => part.data.as === "own" || (page.rows[part.name]?.value?.length ?? 0) > 0).map(part => part.name));
+  return arrange(page.data, Object.fromEntries(page.parts.map(part => [part.name, part.data])), values, filled, name => page.may(name), page.stay.workspace.kind);
+}
+export const hasBeside = (page: Page): boolean => arrangedOf(page).beside.length > 0;
+
 export class PageView extends View {
   readonly page: Page;
   readonly chosen = state<ReadonlySet<string>>(new Set());
@@ -369,10 +375,7 @@ export class PageView extends View {
     }, this.mark(name), list({ ...this.rows(part), rows }));
   }
 
-  readonly arranged = derived(() => {
-    const { page } = this, values = shownOf(page.now.value)?.values ?? {}, filled = new Set(page.parts.filter(part => part.data.as === "own" || (page.rows[part.name]?.value?.length ?? 0) > 0).map(part => part.name));
-    return arrange(page.data, Object.fromEntries(page.parts.map(part => [part.name, part.data])), values, filled, name => page.may(name), this.workspace);
-  });
+  readonly arranged = derived(() => arrangedOf(this.page));
   body(): Child {
     const { page } = this, now = page.now.value, shown = shownOf(now);
     if (!now) return sentence(words.loading, {});
