@@ -730,6 +730,123 @@ for (const make of [createMemoryHarness, createObsidianHarness]) {
       assert.equal(r3, null);
       assert.equal(p.text(), "original\n");
       assert.equal(h.readDisk("notes/abort.md"), "original\n");
+
+      p.setComposing(false);
+      const openAbort = new AbortController();
+      h.setBeforeProcess(() => { openAbort.abort(); });
+      const r4 = await h.service.turn("notes/abort.md", ORBIT, now => ({
+        write: now.raw + "open-aborted\n",
+        then: () => true,
+      }), openAbort.signal);
+      h.setBeforeProcess(null);
+      assert.equal(r4, null, "aborted open turn right before write must return null");
+      assert.equal(p.text(), "original\n", "aborted open turn must roll back pane mutations");
+      assert.equal(h.readDisk("notes/abort.md"), "original\n", "aborted open turn must leave disk untouched");
+    });
+
+    it("clears diskBase on last-pane close so external sync while closed and reopen never falsely conflict", async t => {
+      const h = make();
+      t.after(() => h.dispose());
+      h.seed("notes/reopen.md", "Line 1\nLine 2\n");
+      const p1 = h.openPane("notes/reopen.md");
+      assert.equal(h.diskBase("notes/reopen.md"), "Line 1\nLine 2\n");
+      await h.closePane(p1);
+      assert.equal(h.diskBase("notes/reopen.md"), undefined, "closing last pane must drop diskBase");
+
+      await h.carrierWrite("notes/reopen.md", "Line 1 synced\nLine 2\n");
+      const p2 = h.openPane("notes/reopen.md");
+      assert.equal(h.diskBase("notes/reopen.md"), "Line 1 synced\nLine 2\n");
+      p2.type("Line 1 edited", 0, "Line 1 synced".length);
+
+      const saved = await h.service.turn("notes/reopen.md", ORBIT, now => ({
+        write: now.raw.replace("Line 2", "Line 2 orbit"),
+        then: s => s,
+      }), new AbortController().signal);
+      assert.equal(saved, true, "turn after reopen must not conflict against stale closed diskBase");
+      assert.equal(h.readDisk("notes/reopen.md"), "Line 1 edited\nLine 2 orbit\n");
+      assert.equal(p2.text(), "Line 1 edited\nLine 2 orbit\n");
+    });
+
+    it("keeps typed origin and marks saved true when saving during a typing burst before rest", async t => {
+      const h = make();
+      t.after(() => h.dispose());
+      h.seed("notes/fast-save.md", "start\n");
+      const p = h.openPane("notes/fast-save.md");
+      p.setCursor(5);
+      p.type(" fast");
+      await h.advance(30);
+      assert.equal(h.events.length, 0);
+      assert.equal(await h.save("notes/fast-save.md"), true);
+      await h.advance(150);
+      assert.equal(h.events.length, 1);
+      assert.deepEqual(h.events[0], {
+        path: "notes/fast-save.md",
+        origin: { is: "typed" },
+        before: "start\n",
+        after: "start fast\n",
+        saved: true,
+      });
+    });
+
+    it("emits unbroken before->after pageChanged chain when turn reconciles unseen disk edits", async t => {
+      const h = make();
+      t.after(() => h.dispose());
+      h.seed("notes/chain.md", "A\n\nB\n");
+      const p = h.openPane("notes/chain.md");
+      p.setCursor(p.text().length);
+      p.type("typed\n");
+      h.setRawDiskQuietly("notes/chain.md", "A synced\n\nB\n");
+
+      const seen = await h.service.turn("notes/chain.md", ORBIT, now => ({
+        write: null,
+        then: () => now.raw,
+      }), new AbortController().signal);
+      assert.equal(seen, "A synced\n\nB\ntyped\n");
+      assert.equal(h.events.length, 2);
+      assert.equal(h.events[0]!.origin.is, "typed");
+      assert.equal(h.events[0]!.before, "A\n\nB\n");
+      assert.equal(h.events[0]!.after, "A\n\nB\ntyped\n");
+      assert.equal(h.events[1]!.origin.is, "other");
+      assert.equal(h.events[1]!.before, "A\n\nB\ntyped\n");
+      assert.equal(h.events[1]!.after, "A synced\n\nB\ntyped\n");
+    });
+
+    it("keeps typed and carrier bursts as separate honest pageChanged events", async t => {
+      const h = make();
+      t.after(() => h.dispose());
+      h.seed("notes/split-origin.md", "Para 1\n\nPara 2\n");
+      const p = h.openPane("notes/split-origin.md");
+      p.setCursor(p.text().length);
+      p.type("mine\n");
+      await h.advance(30);
+      await h.carrierWrite("notes/split-origin.md", "Para 1 team\n\nPara 2\n");
+      await h.advance(150);
+
+      assert.equal(h.events.length, 2);
+      assert.equal(h.events[0]!.origin.is, "typed");
+      assert.equal(h.events[0]!.after, "Para 1\n\nPara 2\nmine\n");
+      assert.equal(h.events[1]!.origin.is, "carrier");
+      assert.equal(h.events[1]!.before, "Para 1\n\nPara 2\nmine\n");
+      assert.equal(h.events[1]!.after, "Para 1 team\n\nPara 2\nmine\n");
+    });
+
+    it("rolls back earlier panes if a sibling pane refuses during multi-pane turn", async t => {
+      const h = make();
+      t.after(() => h.dispose());
+      h.seed("notes/rollback.md", "orig\n");
+      const p1 = h.openPane("notes/rollback.md", "win-1");
+      const p2 = h.openPane("notes/rollback.md", "win-2");
+      p1.focus();
+      p2.setRefuses(true);
+
+      const out = await h.service.turn("notes/rollback.md", ORBIT, now => ({
+        write: now.raw + "mutated\n",
+        then: saved => saved,
+      }), new AbortController().signal);
+      assert.equal(out, null);
+      assert.equal(p1.text(), "orig\n", "first pane must be rolled back when second pane refuses");
+      assert.equal(p2.text(), "orig\n");
+      assert.equal(h.readDisk("notes/rollback.md"), "orig\n");
     });
   });
 }
@@ -806,5 +923,53 @@ describe("Pages integration with Orbit kernel and #2584 mixed-revision taint", (
     pane.replace(pane.cursor - 1, pane.cursor, "", true);
     await world.run(world.now + 100);
     assert.equal(kit.events.length, 2, "net zero edit before rest emits no pageChanged");
+  });
+
+  it("flushes a pending first-sight (before: null) carrier change before an immediate Orbit write", async t => {
+    const world = new World(9);
+    const device = new Device(world, []);
+    const kit = new MemoryPages({ clock: device.clock, restMs: 100 });
+    t.after(() => kit.dispose());
+    kit.seed("notes/first.md", "v0\n");
+    await kit.carrierWrite("notes/first.md", "v1\n");
+    await world.run(world.now + 20);
+    assert.equal(kit.events.length, 0);
+
+    await kit.service.turn("notes/first.md", ORBIT, now => ({
+      write: now.raw + "orbit\n",
+      then: saved => saved,
+    }), new AbortController().signal);
+
+    assert.equal(kit.events.length, 2);
+    assert.equal(kit.events[0]!.origin.is, "carrier");
+    assert.equal(kit.events[0]!.before, null);
+    assert.equal(kit.events[0]!.after, "v1\n");
+    assert.equal(kit.events[1]!.origin.is, "orbit");
+    assert.equal(kit.events[1]!.before, "v1\n");
+    assert.equal(kit.events[1]!.after, "v1\norbit\n");
+  });
+
+  it("does not let opening a stale third pane outrank an active edit, and recognizes mirrored pane text", async t => {
+    const world = new World(10);
+    const device = new Device(world, []);
+    const kit = new MemoryPages({ clock: device.clock, restMs: 50 });
+    t.after(() => kit.dispose());
+    kit.seed("notes/rank.md", "A\n");
+    const p1 = kit.openPane("notes/rank.md", "win-1");
+    p1.setCursor(1);
+    p1.type("1");
+    const p2 = kit.openPane("notes/rank.md", "win-2");
+    assert.equal(kit.engine.isMirroredText("notes/rank.md", p2, "A1\n"), true);
+    p1.type("2");
+    const p3 = kit.openPane("notes/rank.md", "win-3");
+    p3.dispatchInternal({ changes: { from: 0, to: p3.text.length, insert: "A1\n" } });
+    kit.engine.onPaneOpened("notes/rank.md", {
+      pane: p3,
+      text: () => p3.text,
+      isComposing: () => false,
+      apply: () => true,
+    }, "A\n");
+    assert.equal(await kit.save("notes/rank.md"), true);
+    assert.equal(kit.readRaw("notes/rank.md"), "A12\n");
   });
 });

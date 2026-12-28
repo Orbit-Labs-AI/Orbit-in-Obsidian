@@ -46,6 +46,7 @@ async function runPagesSuite(host, vaultPath, tag, isDesktop) {
   const syncPath = `${tag}-sync.md`;
   const originPath = `${tag}-origin.md`;
   const abortPath = `${tag}-abort.md`;
+  const reopenPath = `${tag}-reopen.md`;
 
   const closedRes = await host.eval(async path => {
     const { vault } = window.app;
@@ -324,13 +325,16 @@ async function runPagesSuite(host, vaultPath, tag, isDesktop) {
   assert.equal(syncRes.refusedOnClash, null, "conflicting disk edit must refuse turn");
   assert.ok(syncRes.diskAfterClash.includes("Para 1 remote clash"), "refused turn must never overwrite disk");
 
-  await host.eval(async path => {
+  await host.eval(async ({ path, desktop }) => {
     const { vault, workspace } = window.app;
-    const { services, pages } = window.app.plugins.plugins.orbit;
+    const { services } = window.app.plugins.plugins.orbit;
     const file = await vault.create(path, "Origin start\n");
     const leaf = workspace.getLeaf("tab");
     await leaf.openFile(file, { state: { mode: "source", source: true } });
-    await new Promise(r => setTimeout(r, 120));
+    const leaf2 = desktop ? workspace.openPopoutLeaf() : workspace.getLeaf("tab");
+    await leaf2.openFile(file, { state: { mode: "source", source: true } });
+    workspace.setActiveLeaf(leaf, { focus: true });
+    await new Promise(r => setTimeout(r, 150));
     const events = [];
     const origEmit = services.bridge.emit;
     services.bridge.emit = (sig, val) => {
@@ -340,15 +344,42 @@ async function runPagesSuite(host, vaultPath, tag, isDesktop) {
     const cm = leaf.view.editor.cm;
     cm.dispatch({ selection: { anchor: cm.state.doc.length } });
     cm.contentDOM.focus();
-    window.__orbitOriginTest = { leaf, events, origEmit, path };
-  }, originPath);
+    window.__orbitOriginTest = { leaf, leaf2, events, origEmit, path };
+  }, { path: originPath, desktop: isDesktop });
 
   await host.cdp.send("Input.insertText", { text: "a" });
   await host.cdp.send("Input.insertText", { text: "b" });
   await host.waitFor(
     () => window.__orbitOriginTest.events.length >= 1,
     [],
-    { timeout: 4000, interval: 40, label: "rested typed pageChanged" },
+    { timeout: 4000, interval: 40, label: "rested two-window typed pageChanged" },
+  );
+
+  await host.cdp.send("Input.imeSetComposition", { text: "n", selectionStart: 1, selectionEnd: 1 });
+  await host.cdp.send("Input.imeSetComposition", { text: "ni", selectionStart: 2, selectionEnd: 2 });
+  await host.cdp.send("Input.insertText", { text: "你好" });
+  await host.waitFor(
+    () => window.__orbitOriginTest.events.length >= 2,
+    [],
+    { timeout: 4000, interval: 40, label: "rested Chinese IME pageChanged" },
+  );
+
+  const enterKey = { key: "Enter", code: "Enter", windowsVirtualKeyCode: 13, text: "\r" };
+  await host.cdp.send("Input.dispatchKeyEvent", { type: "keyDown", ...enterKey });
+  await host.cdp.send("Input.dispatchKeyEvent", { type: "keyUp", ...enterKey });
+  await host.waitFor(
+    () => window.__orbitOriginTest.events.length >= 3,
+    [],
+    { timeout: 4000, interval: 40, label: "rested Enter pageChanged" },
+  );
+
+  const backKey = { key: "Backspace", code: "Backspace", windowsVirtualKeyCode: 8 };
+  await host.cdp.send("Input.dispatchKeyEvent", { type: "keyDown", ...backKey });
+  await host.cdp.send("Input.dispatchKeyEvent", { type: "keyUp", ...backKey });
+  await host.waitFor(
+    () => window.__orbitOriginTest.events.length >= 4,
+    [],
+    { timeout: 4000, interval: 40, label: "rested Backspace pageChanged" },
   );
 
   await host.eval(() => {
@@ -360,13 +391,13 @@ async function runPagesSuite(host, vaultPath, tag, isDesktop) {
   });
   await host.cdp.send("Input.insertText", { text: "!" });
   await host.waitFor(
-    () => window.__orbitOriginTest.events.length >= 2,
+    () => window.__orbitOriginTest.events.length >= 5,
     [],
     { timeout: 4000, interval: 40, label: "rested mixed pageChanged" },
   );
 
   const originRes = await host.eval(async () => {
-    const { leaf, events, origEmit, path } = window.__orbitOriginTest;
+    const { leaf, leaf2, events, origEmit, path } = window.__orbitOriginTest;
     const { services, pages } = window.app.plugins.plugins.orbit;
     try {
       await pages.service.turn(
@@ -378,47 +409,114 @@ async function runPagesSuite(host, vaultPath, tag, isDesktop) {
       return { events: events.map(e => ({ origin: e.origin.is, before: e.before, after: e.after, saved: e.saved })) };
     } finally {
       services.bridge.emit = origEmit;
+      leaf2.detach();
       leaf.detach();
       delete window.__orbitOriginTest;
     }
   });
 
-  assert.equal(originRes.events.length, 3, JSON.stringify(originRes.events));
-  assert.equal(originRes.events[0].origin, "typed");
+  assert.equal(originRes.events.length, 6, JSON.stringify(originRes.events));
+  assert.equal(originRes.events[0].origin, "typed", "two-window mirrored typing must stay typed");
   assert.equal(originRes.events[0].before, "Origin start\n");
   assert.equal(originRes.events[0].after, "Origin start\nab");
-  assert.equal(originRes.events[1].origin, "other", "paste + typed letter before rest must be other, never typed (#2584)");
-  assert.equal(originRes.events[2].origin, "orbit");
-  assert.equal(originRes.events[2].saved, true);
+  assert.equal(originRes.events[1].origin, "typed", "multi-keystroke Chinese IME must be typed: " + JSON.stringify(originRes.events[1]));
+  assert.equal(originRes.events[1].after, "Origin start\nab你好");
+  assert.equal(originRes.events[2].origin, "typed", "Enter must be typed: " + JSON.stringify(originRes.events[2]));
+  assert.equal(originRes.events[3].origin, "typed", "Backspace must be typed: " + JSON.stringify(originRes.events[3]));
+  assert.equal(originRes.events[4].origin, "other", "paste + typed letter before rest must be other, never typed (#2584)");
+  assert.equal(originRes.events[5].origin, "orbit");
+  assert.equal(originRes.events[5].saved, true);
 
   const abortRes = await host.eval(async path => {
-    const { vault } = window.app;
+    const { vault, workspace } = window.app;
     const { service } = window.app.plugins.plugins.orbit.pages;
     const file = await vault.create(path, "keep-me\n");
-    const ac = new AbortController();
+    const acClosed = new AbortController();
     const origProcess = vault.process;
+    let activeController = acClosed;
     vault.process = async function (target, fn, options) {
-      if (target === file) ac.abort();
+      if (target === file) activeController.abort();
       return await origProcess.call(this, target, fn, options);
     };
     try {
-      const out = await service.turn(
+      const closedOut = await service.turn(
         path,
         { is: "orbit", by: { person: "ada" }, module: "docmodel" },
         now => ({ write: now.raw + "aborted\n", then: () => true }),
-        ac.signal,
+        acClosed.signal,
       );
-      const disk = await vault.read(file);
-      return { out, disk };
+      const closedDisk = await vault.read(file);
+
+      const leaf = workspace.getLeaf("tab");
+      await leaf.openFile(file, { state: { mode: "source", source: true } });
+      await new Promise(r => setTimeout(r, 120));
+      const acOpen = new AbortController();
+      activeController = acOpen;
+      const openOut = await service.turn(
+        path,
+        { is: "orbit", by: { person: "ada" }, module: "docmodel" },
+        now => ({ write: now.raw + "open-aborted\n", then: () => true }),
+        acOpen.signal,
+      );
+      const openDoc = leaf.view.editor.cm.state.doc.toString();
+      const openDisk = await vault.read(file);
+      leaf.detach();
+      return { closedOut, closedDisk, openOut, openDoc, openDisk };
     } finally {
       vault.process = origProcess;
     }
   }, abortPath);
 
-  assert.equal(abortRes.out, null);
-  assert.equal(abortRes.disk, "keep-me\n");
+  assert.equal(abortRes.closedOut, null);
+  assert.equal(abortRes.closedDisk, "keep-me\n");
+  assert.equal(abortRes.openOut, null, "aborted open turn must return null");
+  assert.equal(abortRes.openDoc, "keep-me\n", "aborted open turn must roll back editor text");
+  assert.equal(abortRes.openDisk, "keep-me\n");
   const realDisk = await readFile(join(vaultPath, abortPath), "utf8");
   assert.equal(realDisk, "keep-me\n");
+
+  await host.eval(async path => {
+    const { vault, workspace } = window.app;
+    const file = await vault.create(path, "Line 1\nLine 2\n");
+    const leaf = workspace.getLeaf("tab");
+    await leaf.openFile(file, { state: { mode: "source", source: true } });
+    await new Promise(r => setTimeout(r, 120));
+    leaf.detach();
+    await new Promise(r => setTimeout(r, 80));
+  }, reopenPath);
+  await writeFile(join(vaultPath, reopenPath), "Line 1 synced\nLine 2\n", "utf8");
+  const reopenRes = await host.eval(async path => {
+    const { vault, workspace } = window.app;
+    const { service, engine } = window.app.plugins.plugins.orbit.pages;
+    const baseWhileClosed = engine.diskBase(path);
+    const file = vault.getAbstractFileByPath(path);
+    await vault.adapter.reconcileInternalFile?.(path);
+    const leaf = workspace.getLeaf("tab");
+    await leaf.openFile(file, { state: { mode: "source", source: true } });
+    await new Promise(r => setTimeout(r, 120));
+    const cm = leaf.view.editor.cm;
+    const startDoc = cm.state.doc.toString();
+    cm.dispatch({
+      changes: { from: 0, to: "Line 1 synced".length, insert: "Line 1 edited" },
+      userEvent: "input.type",
+    });
+    const saved = await service.turn(
+      path,
+      { is: "orbit", by: { person: "ada" }, module: "docmodel" },
+      now => ({ write: now.raw.replace("Line 2", "Line 2 orbit"), then: s => s }),
+      new AbortController().signal,
+    );
+    const finalDoc = cm.state.doc.toString();
+    const finalDisk = await vault.read(file);
+    leaf.detach();
+    return { baseWhileClosed, startDoc, saved, finalDoc, finalDisk };
+  }, reopenPath);
+
+  assert.equal(reopenRes.baseWhileClosed, undefined, "diskBase must be cleared after last pane closes");
+  assert.equal(reopenRes.startDoc, "Line 1 synced\nLine 2\n");
+  assert.equal(reopenRes.saved, true, "turn after close + external sync + reopen must succeed");
+  assert.equal(reopenRes.finalDoc, "Line 1 edited\nLine 2 orbit\n");
+  assert.equal(reopenRes.finalDisk, "Line 1 edited\nLine 2 orbit\n");
 }
 
 const files = await buildPlugin();
