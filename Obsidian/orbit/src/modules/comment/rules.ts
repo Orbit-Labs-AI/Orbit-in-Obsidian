@@ -118,6 +118,54 @@ export function namesFit({ text, names }: Said): boolean {
   );
 }
 
+export type DeleteRefusal = "old-record" | "unknown-author" | "not-yours";
+
+export const isKnownPerson = (person: string | undefined): person is string =>
+  Boolean(person && person.trim() && person !== "unknown");
+
+export function myIdsFor(by: By, extra?: Iterable<string>): ReadonlySet<string> {
+  const ids = new Set<string>();
+  if (isKnownPerson(by.person)) ids.add(by.person);
+  if (extra) for (const id of extra) if (isKnownPerson(id)) ids.add(id);
+  return ids;
+}
+
+export function isMine(person: string | undefined, myIds: ReadonlySet<string>): boolean {
+  return isKnownPerson(person) && myIds.has(person);
+}
+
+export function checkDeleteRight(
+  record: { readonly $: { readonly made: MadeStamp } },
+  by: By,
+  myIds: ReadonlySet<string>,
+): DeleteRefusal | null {
+  const { made } = record.$;
+  if (isOld(made)) return "old-record";
+  if (!made.by || !isKnownPerson(made.by.person) || made.device === null) return "unknown-author";
+  if (!isMine(made.by.person, myIds)) return "not-yours";
+  if (by.agent && made.by.agent?.id !== by.agent.id) return "not-yours";
+  return null;
+}
+
+export function checkDeleteThreadRight(
+  thread: { readonly $: { readonly made: MadeStamp } },
+  threadComments: Iterable<{ readonly $: { readonly made: MadeStamp } }>,
+  by: By,
+  myIds: ReadonlySet<string>,
+): DeleteRefusal | null {
+  const head = checkDeleteRight(thread, by, myIds);
+  if (head) return head;
+  for (const row of threadComments) {
+    const problem = checkDeleteRight(row, by, myIds);
+    if (problem) return problem;
+  }
+  return null;
+}
+
+export function hasDeletedUnseen(record: { readonly $: { readonly open: readonly Open[] } }): boolean {
+  return record.$.open.some(one => one.is === "deleted-unseen");
+}
+
 export function mayChange(
   comment: { readonly $: { readonly made: MadeStamp } },
   by: By,
