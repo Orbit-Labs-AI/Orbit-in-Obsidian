@@ -1,16 +1,13 @@
 import {
   checkAttachments,
-  projectPiCatalogue,
-  projectPiProvider,
   resolveAnswerLimit,
   validateThinkingLevel,
 } from "./capabilities.ts";
 import {
   getModelType,
-  getSupportedThinkingLevels,
   isChatModel,
+  projectCatalogue,
   type CatalogueSnapshot,
-  type CatalogueSource,
   type PiAnyModel,
   type PiImageInputLimits,
   type PiImageResizeOptions,
@@ -18,7 +15,7 @@ import {
   type PiModelCost,
   type PiThinkingLevel,
   type ProviderSnapshot,
-} from "./pi-port.ts";
+} from "../../shared/model/catalogue.ts";
 import {
   evaluateProviderPolicy,
   excludesClassifierModelsForAuth,
@@ -65,8 +62,8 @@ const VALID_STATUSES: ReadonlySet<string> = new Set([
 interface CachedSnapshot {
   readonly source: CatalogueSnapshot;
   readonly revision: number;
-  readonly snapshot: CatalogueSnapshot;
-  readonly byProviderId: ReadonlyMap<string, ProviderSnapshot>;
+  readonly providers: readonly ProviderSnapshot[];
+  readonly byId: ReadonlyMap<string, ProviderSnapshot>;
 }
 
 interface BoundHandleRecord {
@@ -85,10 +82,6 @@ function isConcreteId(value: unknown): value is string {
 
 function isValidSecretRef(value: string): boolean {
   return value.length > 0 && value.length <= 128 && SECRET_REF_PATTERN.test(value);
-}
-
-function isCatalogueSnapshot(source: CatalogueSource): source is CatalogueSnapshot {
-  return "providers" in source && Array.isArray(source.providers);
 }
 
 function randomOpaqueToken(): string {
@@ -315,7 +308,7 @@ function toModelCapability(model: PiAnyModel): ModelCapability {
     input: model.input,
     ...(model.inputLimits !== undefined ? { inputLimits: model.inputLimits } : {}),
     reasoning: chat ? chat.reasoning : false,
-    supportedThinkingLevels: chat ? getSupportedThinkingLevels(chat) : Object.freeze([]),
+    supportedThinkingLevels: chat ? chat.supportedThinkingLevels : Object.freeze([]),
     ...(contextWindow !== undefined ? { contextWindow } : {}),
     ...(chat ? { maxTokens: chat.maxTokens } : {}),
     cost: model.cost,
@@ -359,48 +352,18 @@ export function createModelCapabilityAdapter(host: ModelHostPort): ModelCapabili
     return `handle:${handleSeq}:${randomOpaqueToken()}`;
   }
 
-  function readSnapshotIndex(source: CatalogueSnapshot): CachedSnapshot {
+  function readCatalogue(): CachedSnapshot {
+    const source = host.catalogue;
     if (cachedSnapshot && cachedSnapshot.source === source && cachedSnapshot.revision === source.revision) {
       return cachedSnapshot;
     }
-    const snapshot = projectPiCatalogue(source);
-    const byProviderId = new Map<string, ProviderSnapshot>();
-    for (const provider of snapshot.providers) {
-      byProviderId.set(provider.id, provider);
-    }
-    cachedSnapshot = {
-      source,
-      revision: source.revision,
-      snapshot,
-      byProviderId,
-    };
+    const { revision, providers } = projectCatalogue(source);
+    cachedSnapshot = { source, revision, providers, byId: new Map(providers.map(provider => [provider.id, provider])) };
     return cachedSnapshot;
   }
 
-  function readCatalogue(): CatalogueSnapshot {
-    const source = host.catalogue;
-    if (isCatalogueSnapshot(source)) {
-      return readSnapshotIndex(source).snapshot;
-    }
-    return projectPiCatalogue(source, host.catalogueRevision);
-  }
-
-  function readProvider(providerId: string): Readonly<{
-    revision: number;
-    provider: ProviderSnapshot | undefined;
-  }> {
-    const source = host.catalogue;
-    if (isCatalogueSnapshot(source)) {
-      const idx = readSnapshotIndex(source);
-      return { revision: idx.snapshot.revision, provider: idx.byProviderId.get(providerId) };
-    }
-    const revision = host.catalogueRevision ?? 0;
-    try {
-      const raw = source.getProvider(providerId);
-      return { revision, provider: raw ? projectPiProvider(raw) : undefined };
-    } catch {
-      return { revision, provider: undefined };
-    }
+  function readProvider(providerId: string): ProviderSnapshot | undefined {
+    return readCatalogue().byId.get(providerId);
   }
 
   function hostActionCapabilities(): HostActionCapabilities {
@@ -519,7 +482,7 @@ export function createModelCapabilityAdapter(host: ModelHostPort): ModelCapabili
 
   function inspectProvider(providerId: string): ProviderCapability | undefined {
     if (!isConcreteId(providerId)) return undefined;
-    const { provider } = readProvider(providerId);
+    const provider = readProvider(providerId);
     return provider ? buildProviderCapability(provider) : undefined;
   }
 
@@ -539,7 +502,7 @@ export function createModelCapabilityAdapter(host: ModelHostPort): ModelCapabili
     let providers: readonly ProviderSnapshot[];
     if (targetProviderId !== undefined) {
       if (!isConcreteId(targetProviderId)) return Object.freeze([]);
-      const { provider } = readProvider(targetProviderId);
+      const provider = readProvider(targetProviderId);
       providers = provider ? [provider] : [];
     } else {
       providers = readCatalogue().providers;
@@ -570,7 +533,8 @@ export function createModelCapabilityAdapter(host: ModelHostPort): ModelCapabili
       return refuse("invalid-selection");
     }
 
-    const { revision: catalogueRevision, provider } = readProvider(request.providerId);
+    const { revision: catalogueRevision, byId } = readCatalogue();
+    const provider = byId.get(request.providerId);
     if (!provider) return refuse("provider-not-found");
 
     const account = getSafeAccount(request.accountId);
@@ -784,7 +748,7 @@ export function createModelCapabilityAdapter(host: ModelHostPort): ModelCapabili
       return refuse("invalid-secret-ref");
     }
 
-    const { provider } = readProvider(input.providerId);
+    const provider = readProvider(input.providerId);
     if (!provider) return refuse("provider-not-found");
 
     const methodRefusal = checkConnectMethod(provider, "api-key");
@@ -816,7 +780,7 @@ export function createModelCapabilityAdapter(host: ModelHostPort): ModelCapabili
       return refuse("auth-method-unsupported");
     }
 
-    const { provider } = readProvider(input.providerId);
+    const provider = readProvider(input.providerId);
     if (!provider) return refuse("provider-not-found");
 
     const methodRefusal = checkConnectMethod(provider, input.method);
