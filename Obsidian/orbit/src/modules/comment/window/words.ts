@@ -39,6 +39,7 @@ export const words = {
   checking: ["正在确认 Agent 有没有收到请求。", "Checking whether the agent has the request."],
   askNow: ["现在请求", "Ask now"],
   discard: ["放弃", "Discard"],
+  somebody: ["作者未知", "Author unknown"],
 } satisfies Record<string, Words>;
 
 export function reasonOf(error: unknown): Name {
