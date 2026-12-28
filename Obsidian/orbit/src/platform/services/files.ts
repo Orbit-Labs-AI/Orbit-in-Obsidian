@@ -212,6 +212,10 @@ export class OriginTracker {
 export class PathLocks {
   readonly #chains = new Map<string, Promise<void>>();
 
+  async settle(): Promise<void> {
+    await Promise.all(this.#chains.values());
+  }
+
   async run<T>(paths: readonly string[], work: () => Promise<T>): Promise<T> {
     const keys = [...new Set(paths)].sort();
     const releases: (() => void)[] = [];
@@ -260,6 +264,7 @@ function toFileInfo(file: TAbstractFile): FileInfo | undefined {
 export interface ObsidianFilesController {
   readonly service: Files;
   readonly origins: OriginTracker;
+  settle(): Promise<void>;
   edited(file: TFile, doc: { toString(): string } | null): void;
   flush(): void;
   dispose(): void;
@@ -489,7 +494,7 @@ export function createObsidianFiles(options: {
   signal.addEventListener("abort", dispose, { once: true });
 
   return {
-    service, origins, flush: () => batcher.flush(), dispose,
+    service, origins, flush: () => batcher.flush(), settle: () => locks.settle(), dispose,
     edited(file, doc) {
       if (doc && !disposed) edits.set(file, doc);
       else edits.delete(file);

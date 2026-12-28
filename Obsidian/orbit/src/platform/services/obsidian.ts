@@ -141,13 +141,8 @@ export async function createHostServices(options: {
   let attachedOrbit: Orbit | undefined;
   const leavingCtrl = createLeavingController({
     clock: time,
-    emit: (sig, event) => { bridge.emit(sig, event); },
-    drain: async () => {
-      if (!attachedOrbit) return;
-      await Promise.resolve();
-      await attachedOrbit.work.rest();
-      await attachedOrbit.store.log.settle();
-    },
+    notify: () => attachedOrbit?.leaving(),
+    drain: () => filesCtrl.settle(),
     onError: error => { attachedOrbit?.report("host.leaving", error); },
     signal,
   });

@@ -1,6 +1,6 @@
 import type { App, EventRef } from "obsidian";
 import type { Clock, Moment } from "../../kernel/index.ts";
-import { leaving, type Leaving } from "./contract.ts";
+import type { Leaving } from "./contract.ts";
 
 export const LEAVING_BUDGET_MS = 2000;
 
@@ -20,7 +20,7 @@ export interface LeavingController {
 
 export function createLeavingController(options: {
   readonly clock: Clock;
-  readonly emit?: (signal: typeof leaving, event: Leaving) => void;
+  readonly notify?: LeavingListener;
   readonly drain?: () => Promise<void>;
   readonly onError?: (error: unknown) => void;
   readonly signal: AbortSignal;
@@ -39,35 +39,35 @@ export function createLeavingController(options: {
 
   const trigger = (): Promise<LeavingResult> => {
     if (active) return active;
-    const until = new Date(options.clock.now() + budgetMs).toISOString();
+    const end = options.clock.now() + budgetMs;
+    const until = new Date(end).toISOString();
     const payload: Leaving = { until };
     const run = async (): Promise<LeavingResult> => {
-      try {
-        options.emit?.(leaving, payload);
-      } catch (error) {
-        options.onError?.(error);
-      }
-      const runs = [...listeners].map(listener =>
-        Promise.resolve().then(() => listener(payload)).catch(error => {
-          options.onError?.(error);
-        }));
-      const work = Promise.resolve().then(async () => {
-        await Promise.all(runs);
-        if (options.drain) await options.drain();
-      });
       const timerStop = new AbortController();
+      const scope = AbortSignal.any([timerStop.signal, options.signal]);
       let timedOut = false;
-      const deadline = options.clock.wait(budgetMs, timerStop.signal).then(() => {
-        if (!timerStop.signal.aborted) timedOut = true;
+      const deadline = options.clock.wait(budgetMs, scope).then(() => {
+        if (!scope.aborted) timedOut = true;
+      });
+      const invoke = async (listener?: LeavingListener) => {
+        try { await listener?.(payload); }
+        catch (error) { options.onError?.(error); }
+      };
+      const work = Promise.all([
+        ...[...listeners].map(invoke),
+        invoke(options.notify),
+        invoke(options.drain),
+      ]).then(() => {
+        if (!scope.aborted) return invoke(options.drain);
       });
       try {
         await Promise.race([work, deadline]);
       } finally {
         timerStop.abort();
       }
-      return { until, timedOut };
+      return { until, timedOut: timedOut || options.clock.now() >= end };
     };
-    active = run().finally(() => { active = undefined; });
+    active = Promise.resolve().then(run).finally(() => { active = undefined; });
     return active;
   };
 
@@ -86,11 +86,6 @@ export function createLeavingController(options: {
 
 export function bindObsidianLeaving(app: App, controller: LeavingController, signal: AbortSignal): () => void {
   const refs: EventRef[] = [
-    app.workspace.on("quit", tasks => {
-      tasks.add(async () => {
-        await controller.trigger();
-      });
-    }),
     app.workspace.on("window-close", () => {
       void controller.trigger();
     }),

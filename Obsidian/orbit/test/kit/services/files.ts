@@ -171,6 +171,10 @@ export class MemoryFiles {
     return true;
   }
 
+  settle(): Promise<void> {
+    return this.#locks.settle();
+  }
+
   flush(): void {
     this.#batcher.flush();
   }

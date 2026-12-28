@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { mkdir, rename, writeFile } from "node:fs/promises";
+import { copyFile, cp, mkdir, rename, writeFile } from "node:fs/promises";
 import { createServer } from "node:http";
 import { join } from "node:path";
 import { setTimeout as delay } from "node:timers/promises";
@@ -151,15 +151,8 @@ async function committedInput(host) {
 async function leaving(host) {
   return await host.eval(async () => {
     const plugin = app.plugins.plugins.orbit;
-    const { bridge, leaving } = plugin.services;
-    const emit = bridge.emit;
-    let signal;
-    bridge.emit = (sig, value) => {
-      if (sig.id === "host.leaving") signal = sig;
-      return emit(sig, value);
-    };
-    await leaving.trigger();
-    bridge.emit = emit;
+    const { leaving } = plugin.services;
+    const signal = plugin.leavingSignal;
     let started = false;
     let saved = false;
     plugin.running.orbit.me.on(signal, async () => {
@@ -210,7 +203,6 @@ async function phoneNet(host) {
   }
 }
 
-const files = await buildPlugin();
 const env = await createEnv({ devices: [{ name: "device-races", login: "maint" }] });
 const results = {};
 try {
@@ -219,7 +211,17 @@ try {
   await rename(join(config, "plugins"), join(device.dir, "legacy"));
   await writeFile(join(config, "community-plugins.json"), "[]");
   await mkdir(join(device.vault, "Orbit"), { recursive: true });
-  writePlugin(join(config, "plugins", "orbit"), files);
+  const source = join(import.meta.dirname, "../../..");
+  const probe = join(device.dir, "probe");
+  await cp(join(source, "src"), join(probe, "src"), { recursive: true });
+  await copyFile(join(source, "manifest.json"), join(probe, "manifest.json"));
+  await rename(join(probe, "src/main.ts"), join(probe, "src/runtime.ts"));
+  await writeFile(join(probe, "src/main.ts"), `
+    import OrbitPlugin from "./runtime.ts";
+    import { leaving } from "./platform/services/contract.ts";
+    export default class extends OrbitPlugin { leavingSignal = leaving; }
+  `);
+  writePlugin(join(config, "plugins", "orbit"), await buildPlugin(probe));
   const host = new Host(device, { log: console.log });
   try {
     await host.launch();

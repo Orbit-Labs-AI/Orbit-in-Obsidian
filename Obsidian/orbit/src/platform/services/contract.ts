@@ -142,7 +142,7 @@ export interface Leaving {
   readonly until: Moment;
 }
 
-export const leaving: Signal<Leaving> = signal<Leaving>("host.leaving");
+export { leaving } from "../../kernel/index.ts";
 
 export interface ClipboardData {
   readonly text: string;
