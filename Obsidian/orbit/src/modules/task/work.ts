@@ -1,5 +1,6 @@
 import { beside, tasks, ties, type Beside, type Task, type TaskKey, type TieSource } from "../../contracts/task.ts";
 import { Refusal, type Context, type Item, type Look } from "../../kernel/index.ts";
+import { localDay } from "../../shared/day.ts";
 import { TaskIndex } from "../../shared/tasks.ts";
 
 export const missing = () => new Refusal("missing", { zh: "找不到任务", en: "Task not found" });
@@ -27,13 +28,11 @@ export class Work {
     return undefined;
   }
 
-  get today() {
-    const date = new Date(this.context.now());
-    return new Date(date.getTime() - date.getTimezoneOffset() * 60_000).toISOString().slice(0, 10);
-  }
+  get today() { return localDay(this.context.now()); }
 
-  index(look: Look) {
-    return new TaskIndex(look.all(tasks), {
+  index(look: Look, restoring: readonly Task[] = []) {
+    function* rows() { yield* look.all(tasks); yield* restoring; }
+    return new TaskIndex(rows(), {
       today: this.today, deleted: key => look.fate(tasks, key) === "deleted" ? look.deleted(tasks, key) : undefined, other: key => this.other(key, look),
     });
   }

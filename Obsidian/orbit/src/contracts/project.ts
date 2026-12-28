@@ -53,7 +53,7 @@ const taken: Name = { zh: "已有这个名称的项目", en: "A project has this
 export const createProject = operation({
   ...authority("create"), feature: "project.record", does: "write",
   name: { zh: "新建项目", en: "New project" },
-  what: { zh: "给一个目标起名。遇到重名先询问，不自动合并。", en: "Name a goal. When names coincide, ask instead of joining projects." },
+  what: { zh: "重名时请先确认，不自动合并。个人空间中 Agent 可直接创建项目；团队空间中会将使用者设为项目负责人，需本人确认一次。", en: "Ask before reusing a name. An agent creates a project directly in a personal workspace; in a team, naming its owner as project lead requires one confirmation." },
   input: shape({
     name: projects.fields.name, note: projects.fields.note, files: maybe(projects.fields.files),
     again: maybe(flag({ zh: "这是某个项目以前的名称；仍要新建", en: "It is a former name of a project; make a new one all the same" })),

@@ -152,3 +152,33 @@ test("a deleted prerequisite, unlike an unknown one, releases the wait", async (
   await alice.agent(updateTask, { ...one(child), status: "in-progress" }, saw(alice, child));
   assert.equal(alice.get(child).status, "in-progress");
 });
+
+test("a batch cannot silently restore an open child below a closed parent in either order", async () => {
+  const { alice, key } = await two({ subtasks: [{ title: "Pending" }] });
+  const child = [...alice.orbit.me.all(tasks)].find(row => row.parent === key)!.key;
+  await alice.me(deleteTask, one(child), saw(alice, child));
+  await alice.finish([key]);
+  await alice.me(deleteTask, one(key), saw(alice, key));
+  for (const keys of [[key, child], [child, key]]) {
+    const expect = keys.map(id => alice.orbit.store.table(tasks).revision(id));
+    await assert.rejects(alice.me(restoreTask, { tasks: keys }, { expect }), only("parent-closed"));
+    assert.equal(alice.get(key), undefined);
+    assert.equal(alice.get(child), undefined);
+  }
+});
+
+test("splitting a checklist step preserves the rest of a Windows description", async () => {
+  const step = "- [ ] Proof", { alice, key, world } = await two({ description: `Intro\r\n${step}\r\nEnd\r\n` });
+  await alice.me(splitTask, { task: key, into: [{ title: "Proof", step }] });
+  const text = await world.finish(alice.orbit.me.text(tasks, key, "description")) as { text: string };
+  assert.equal(text.text, "Intro\r\nEnd\r\n");
+});
+
+test("a restored child also checks the nearest live grandparent through a deleted level", async () => {
+  const { alice, key } = await two({ subtasks: [{ title: "Parent" }] });
+  const parent = [...alice.orbit.me.all(tasks)].find(row => row.parent === key)!.key;
+  const [child] = (await alice.me(createTask, { title: "Part", parent })).out.tasks;
+  await alice.me(deleteTask, { tasks: [parent, child] }, { expect: [parent, child].map(id => alice.get(id).$.revision) });
+  await alice.finish([key]);
+  await assert.rejects(alice.me(restoreTask, one(child), { expect: alice.orbit.store.table(tasks).revision(child) }), only("parent-closed"));
+});
