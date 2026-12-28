@@ -4,7 +4,7 @@
 {"id":"board.open","name":{"zh":"打开看板","en":"Open the board"},"replaces":["team/orbit-board/command/open-board","personal/orbit-board/command/open-board"]}
 {"id":"card.refresh","name":{"zh":"更新这篇笔记的链接卡片","en":"Renew the link cards of this note"},"when":"a note with link cards is open","replaces":["team/orbit-tweet-card/command/refresh-cards","personal/orbit-tweet-card/command/refresh-cards"]}
 {"id":"card.toggle","name":{"zh":"把链接变成卡片或变回链接","en":"Turn a link into a card or back"},"when":"the cursor is on a link or a card","replaces":["team/orbit-tweet-card/command/toggle-line-card","personal/orbit-tweet-card/command/switch-card-link"]}
-{"id":"comment.create","name":{"zh":"评论选中的文字或整篇笔记","en":"Comment on the selection or the note"},"when":"a note is open","hotkey":"Mod+Shift+M","replaces":["team/orbit-comments/command/comment-selection","team/orbit-comments/command/comment-document","personal/orbit-personal/command/comment-selection","personal/orbit-personal/command/comment-document"]}
+{"id":"comment.open-new","name":{"zh":"评论选中的文字或整篇笔记","en":"Comment on the selection or the note"},"when":"a note is open","hotkey":"Mod+Shift+M","replaces":["team/orbit-comments/command/comment-selection","team/orbit-comments/command/comment-document","personal/orbit-personal/command/comment-selection","personal/orbit-personal/command/comment-document"]}
 {"id":"comment.create-on-block","name":{"zh":"评论一个段落、表格或图片","en":"Comment on a paragraph, table or picture"},"when":"a note is open","hotkey":"Mod+Shift+K","replaces":["team/orbit-comments/command/comment-structure","personal/orbit-personal/command/comment-structure"]}
 {"id":"comment.open","name":{"zh":"在侧边栏中打开评论","en":"Open comments in the sidebar"},"replaces":["team/orbit-comments/command/show-sidebar","personal/orbit-personal/command/show-sidebar"]}
 {"id":"comment.toggle-margin","name":{"zh":"显示或收起正文旁边的评论","en":"Show or hide comments beside the text"},"when":"a note is open","replaces":["team/orbit-comments/command/toggle-margin","personal/orbit-personal/command/toggle-margin"]}
@@ -38,7 +38,7 @@
 {"id":"sync.resume","name":{"zh":"继续同步","en":"Resume sync"},"when":"sync is paused","replaces":["team/orbit-sync/command/resume-sync"]}
 {"id":"sync.run","name":{"zh":"立即同步","en":"Sync now"},"when":"this device syncs with Git","replaces":["team/orbit-sync/command/sync-now"]}
 {"id":"system.open-guide","name":{"zh":"打开指南","en":"Open the guide"},"replaces":["team/orbit-identity/command/open-guide","team/orbit-identity/command/start-tour","personal/orbit-personal/command/open-guide"]}
-{"id":"task.create","name":{"zh":"新建任务","en":"New task"},"replaces":["team/orbit-board/command/new-task","personal/orbit-board/command/new-task"]}
+{"id":"task.new","name":{"zh":"新建任务","en":"New task"},"replaces":["team/orbit-board/command/new-task","personal/orbit-board/command/new-task"]}
 {"old":"team/orbit-split-explorer/command/move-to-folder","fate":"menu","says":{"zh":"Obsidian 自带同样的命令：将文件移动到…","en":"Obsidian has the same command: Move current file to…"}}
 {"old":"personal/orbit-split-explorer/command/move-to-folder","fate":"menu","says":{"zh":"Obsidian 自带同样的命令：将文件移动到…","en":"Obsidian has the same command: Move current file to…"}}
 {"old":"team/orbit-split-explorer/command/show-history","fate":"place","says":{"zh":"在分栏视图的菜单里。","en":"In the menu of split view."}}

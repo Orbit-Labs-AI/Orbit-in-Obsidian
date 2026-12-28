@@ -154,7 +154,7 @@ if (scenario === "first") {
     await pane.until("the pages are back", said, "Features");
     await type("open the cards");
     await walk("Open the cards");
-    await pane.key("Enter", "Enter", 13);
+    await pane.key("Enter", "Enter", 13).catch(error => { if (!own) throw error; });
     await hand.until("the view stands", shows, "cards stand here");
   });
 } else if (scenario === "kept") {

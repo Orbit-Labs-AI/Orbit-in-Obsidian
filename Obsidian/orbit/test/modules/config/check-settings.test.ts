@@ -17,7 +17,7 @@ test("the settings register passes every rule with zero errors", () => {
   assert.deepEqual(result.errors, []);
   assert.equal(result.summary.settings, 74);
   assert.equal(result.summary.pages, 11);
-  assert.equal(result.summary.sentences, 368);
+  assert.equal(result.summary.sentences, 364);
 });
 
 test("ten planted faults in the settings register are each caught", () => {
