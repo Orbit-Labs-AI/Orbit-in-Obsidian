@@ -273,12 +273,12 @@ export class Network {
     if (i === undefined) return;
     const actions = (visited: Set<number>) => [...visited].filter(j => j !== i && this.action[j]).sort((a, b) => a - b);
     const name = (j: number) => at(tasks, j).id;
-    const followers = actions(this.walk(this.exit(i), this.after, true));
-    const downstream = actions(this.walk(this.exit(i), this.after));
-    const beginning = !!this.action[i] && this.sole[i] === none;
-    const end = !!this.action[i] && !this.hasFollower[i];
     const { state } = at(tasks, i);
     const active = state !== "done" && state !== "dropped";
+    const followers = active ? actions(this.walk(this.exit(i), this.after, true)) : [];
+    const downstream = active ? actions(this.walk(this.exit(i), this.after)) : [];
+    const beginning = !!this.action[i] && this.sole[i] === none;
+    const end = !!this.action[i] && !this.hasFollower[i];
     return {
       id, frame: !!this.frames[i], start: this.starts[i], beginning, end,
       ready: beginning && this.candidate(i),
@@ -286,7 +286,7 @@ export class Network {
       roots: active ? this.roots(i) : [], followers: followers.map(name),
       unlocks: (this.unlocks[i] ?? []).map(name), downstream: downstream.map(name),
       goals: end ? [id] : downstream.filter(j => !this.hasFollower[j]).map(name),
-      issues: this.issues.filter(x => x.id === id || x.code === "cycle" && x.members.includes(id)),
+      issues: this.issues.filter(x => x.id === id || x.other === id || x.code === "cycle" && x.members.includes(id)),
     };
   }
 }
