@@ -1,0 +1,343 @@
+import type {
+  StillColors,
+  StillContents,
+  StillCover,
+  StillFonts,
+  StillHeaderFooter,
+  StillLanguage,
+  StillPaper,
+  StillPaperSize,
+  StillSizes,
+  StillSpacing,
+  StillTheme,
+} from "../../../shared/still.ts";
+
+export type StillThemePatch = {
+  readonly id?: string;
+  readonly name?: string;
+  readonly language?: StillLanguage;
+  readonly fonts?: Partial<StillFonts>;
+  readonly sizes?: Partial<StillSizes>;
+  readonly colors?: Partial<StillColors>;
+  readonly spacing?: Partial<StillSpacing>;
+  readonly paper?: Partial<Omit<StillPaper, "marginsMm">> & {
+    readonly marginsMm?: Partial<StillPaper["marginsMm"]>;
+  };
+  readonly headerFooter?: Partial<StillHeaderFooter>;
+  readonly cover?: Partial<StillCover>;
+  readonly contents?: Partial<StillContents>;
+  readonly tableStyle?: StillTheme["tableStyle"];
+};
+
+export const zhReportTheme: StillTheme = {
+  id: "zh-report",
+  name: "中文报告",
+  language: "zh-CN",
+  fonts: {
+    latin: { primary: "Georgia", fallback: "Times New Roman" },
+    eastAsia: { primary: "Songti SC", fallback: "SimSun" },
+    headingLatin: { primary: "Helvetica Neue", fallback: "Calibri" },
+    headingEastAsia: { primary: "PingFang SC", fallback: "Microsoft YaHei" },
+    tableLatin: { primary: "Helvetica Neue", fallback: "Arial" },
+    tableEastAsia: { primary: "Songti SC", fallback: "SimSun" },
+    mono: { primary: "Menlo", fallback: "Consolas" },
+  },
+  sizes: {
+    body: 10.5,
+    h1: 18,
+    h2: 14,
+    h3: 12,
+    h4: 11,
+    h5: 10.5,
+    h6: 10,
+    code: 9,
+    table: 9.5,
+    footnote: 8.5,
+    caption: 9,
+    headerFooter: 8.5,
+    coverTitle: 26,
+    coverSubtitle: 13,
+  },
+  colors: {
+    text: "#1F2328",
+    muted: "#59636E",
+    heading: "#102A43",
+    accent: "#1D4ED8",
+    link: "#1D4ED8",
+    border: "#CBD5E1",
+    subtleBg: "#F8FAFC",
+    codeBg: "#F4F6F8",
+    codeText: "#1F2328",
+    highlightBg: "#FEF08A",
+    tableHeaderBg: "#F1F5F9",
+    tableStripeBg: "#F8FAFC",
+  },
+  spacing: {
+    lineHeight: 1.5,
+    paragraphBefore: 0,
+    paragraphAfter: 6,
+    firstLineIndentChars: 2,
+    headingBefore: [20, 16, 12, 10, 8, 8],
+    headingAfter: [8, 6, 4, 4, 3, 3],
+    justify: true,
+    cjkAutoSpace: true,
+    cjkPunctuationRules: true,
+  },
+  paper: {
+    size: "A4",
+    orientation: "portrait",
+    marginsMm: { top: 25.4, bottom: 25.4, left: 26, right: 26 },
+  },
+  headerFooter: {
+    showHeader: true,
+    showFooter: true,
+    showPageNumber: true,
+    showTotalPages: true,
+    differentFirstPage: true,
+  },
+  cover: {
+    enabled: true,
+    showAuthor: true,
+    showDate: true,
+    showSummary: true,
+    style: "accent-bar",
+  },
+  contents: {
+    enabled: true,
+    title: "目录",
+    maxLevel: 3,
+    pageBreakAfter: true,
+  },
+  tableStyle: "three-line",
+};
+
+export const zhGridTheme: StillTheme = mergeTheme(zhReportTheme, {
+  id: "zh-grid",
+  name: "中文网格报告",
+  tableStyle: "grid",
+});
+
+export const enReportTheme: StillTheme = {
+  id: "en-report",
+  name: "English Report",
+  language: "en-US",
+  fonts: {
+    latin: { primary: "Georgia", fallback: "Times New Roman" },
+    eastAsia: { primary: "PingFang SC", fallback: "Microsoft YaHei" },
+    headingLatin: { primary: "Helvetica Neue", fallback: "Calibri" },
+    headingEastAsia: { primary: "PingFang SC", fallback: "Microsoft YaHei" },
+    tableLatin: { primary: "Helvetica Neue", fallback: "Arial" },
+    tableEastAsia: { primary: "PingFang SC", fallback: "Microsoft YaHei" },
+    mono: { primary: "Menlo", fallback: "Consolas" },
+  },
+  sizes: {
+    body: 10.5,
+    h1: 20,
+    h2: 15,
+    h3: 12.5,
+    h4: 11,
+    h5: 10.5,
+    h6: 10,
+    code: 9,
+    table: 9.5,
+    footnote: 8.5,
+    caption: 9,
+    headerFooter: 8.5,
+    coverTitle: 28,
+    coverSubtitle: 13.5,
+  },
+  colors: {
+    text: "#1F2937",
+    muted: "#6B7280",
+    heading: "#0F172A",
+    accent: "#2563EB",
+    link: "#1D4ED8",
+    border: "#D1D5DB",
+    subtleBg: "#F9FAFB",
+    codeBg: "#F3F4F6",
+    codeText: "#111827",
+    highlightBg: "#FEF08A",
+    tableHeaderBg: "#EFF6FF",
+    tableStripeBg: "#F8FAFC",
+  },
+  spacing: {
+    lineHeight: 1.35,
+    paragraphBefore: 0,
+    paragraphAfter: 7,
+    firstLineIndentChars: 0,
+    headingBefore: [20, 15, 11, 9, 8, 6],
+    headingAfter: [7, 5, 4, 3, 3, 2],
+    justify: false,
+    cjkAutoSpace: true,
+    cjkPunctuationRules: true,
+  },
+  paper: {
+    size: "Letter",
+    orientation: "portrait",
+    marginsMm: { top: 25.4, bottom: 25.4, left: 25.4, right: 25.4 },
+  },
+  headerFooter: {
+    showHeader: true,
+    showFooter: true,
+    showPageNumber: true,
+    showTotalPages: true,
+    differentFirstPage: true,
+  },
+  cover: {
+    enabled: true,
+    showAuthor: true,
+    showDate: true,
+    showSummary: true,
+    style: "clean",
+  },
+  contents: {
+    enabled: true,
+    title: "Contents",
+    maxLevel: 3,
+    pageBreakAfter: true,
+  },
+  tableStyle: "grid",
+};
+
+export const academicPaperTheme: StillTheme = {
+  id: "academic-paper",
+  name: "Academic Paper",
+  language: "en-US",
+  fonts: {
+    latin: { primary: "Georgia", fallback: "Times New Roman" },
+    eastAsia: { primary: "Songti SC", fallback: "SimSun" },
+    headingLatin: { primary: "Georgia", fallback: "Times New Roman" },
+    headingEastAsia: { primary: "Songti SC", fallback: "SimSun" },
+    tableLatin: { primary: "Times New Roman", fallback: "Times New Roman" },
+    tableEastAsia: { primary: "Songti SC", fallback: "SimSun" },
+    mono: { primary: "Menlo", fallback: "Consolas" },
+  },
+  sizes: {
+    body: 10.5,
+    h1: 15,
+    h2: 12.5,
+    h3: 11,
+    h4: 10.5,
+    h5: 10,
+    h6: 9.5,
+    code: 8.5,
+    table: 9,
+    footnote: 8.5,
+    caption: 9,
+    headerFooter: 8.5,
+    coverTitle: 18,
+    coverSubtitle: 11.5,
+  },
+  colors: {
+    text: "#111827",
+    muted: "#4B5563",
+    heading: "#111827",
+    accent: "#1E3A8A",
+    link: "#1E40AF",
+    border: "#9CA3AF",
+    subtleBg: "#F9FAFB",
+    codeBg: "#F3F4F6",
+    codeText: "#111827",
+    highlightBg: "#FEF08A",
+    tableHeaderBg: "#F3F4F6",
+    tableStripeBg: "#F9FAFB",
+  },
+  spacing: {
+    lineHeight: 1.4,
+    paragraphBefore: 0,
+    paragraphAfter: 6,
+    firstLineIndentChars: 0,
+    headingBefore: [16, 13, 10, 8, 6, 6],
+    headingAfter: [6, 4, 3, 3, 2, 2],
+    justify: true,
+    cjkAutoSpace: true,
+    cjkPunctuationRules: true,
+  },
+  paper: {
+    size: "A4",
+    orientation: "portrait",
+    marginsMm: { top: 25.4, bottom: 25.4, left: 25.4, right: 25.4 },
+  },
+  headerFooter: {
+    showHeader: true,
+    showFooter: true,
+    showPageNumber: true,
+    showTotalPages: false,
+    differentFirstPage: true,
+  },
+  cover: {
+    enabled: false,
+    showAuthor: true,
+    showDate: true,
+    showSummary: true,
+    style: "academic",
+  },
+  contents: {
+    enabled: false,
+    title: "Contents",
+    maxLevel: 3,
+    pageBreakAfter: false,
+  },
+  tableStyle: "three-line",
+};
+
+export function isCjkLanguage(language: string | undefined): boolean {
+  if (!language) return false;
+  const low = language.toLowerCase();
+  return low.startsWith("zh") || low.startsWith("ja") || low.startsWith("ko");
+}
+
+export function themeForLanguage(language: StillLanguage | undefined): StillTheme {
+  return isCjkLanguage(language) ? zhReportTheme : enReportTheme;
+}
+
+export function mergeTheme(base: StillTheme, patch: StillThemePatch): StillTheme {
+  return {
+    id: patch.id ?? base.id,
+    name: patch.name ?? base.name,
+    language: patch.language ?? base.language,
+    fonts: { ...base.fonts, ...patch.fonts },
+    sizes: { ...base.sizes, ...patch.sizes },
+    colors: { ...base.colors, ...patch.colors },
+    spacing: { ...base.spacing, ...patch.spacing },
+    paper: {
+      size: patch.paper?.size ?? base.paper.size,
+      orientation: patch.paper?.orientation ?? base.paper.orientation,
+      marginsMm: { ...base.paper.marginsMm, ...patch.paper?.marginsMm },
+    },
+    headerFooter: { ...base.headerFooter, ...patch.headerFooter },
+    cover: { ...base.cover, ...patch.cover },
+    contents: { ...base.contents, ...patch.contents },
+    tableStyle: patch.tableStyle ?? base.tableStyle,
+  };
+}
+
+export function paperDimensionsMm(size: StillPaperSize, orientation: "portrait" | "landscape"): { widthMm: number; heightMm: number } {
+  let widthMm: number;
+  let heightMm: number;
+  if (typeof size === "object") {
+    widthMm = Math.max(80, size.widthMm);
+    heightMm = Math.max(80, size.heightMm);
+  } else if (size === "Letter") {
+    widthMm = 215.9;
+    heightMm = 279.4;
+  } else if (size === "A5") {
+    widthMm = 148;
+    heightMm = 210;
+  } else if (size === "B5") {
+    widthMm = 176;
+    heightMm = 250;
+  } else if (size === "Legal") {
+    widthMm = 215.9;
+    heightMm = 355.6;
+  } else if (size === "Tabloid") {
+    widthMm = 279.4;
+    heightMm = 431.8;
+  } else {
+    widthMm = 210;
+    heightMm = 297;
+  }
+  return orientation === "landscape"
+    ? { widthMm: Math.max(widthMm, heightMm), heightMm: Math.min(widthMm, heightMm) }
+    : { widthMm: Math.min(widthMm, heightMm), heightMm: Math.max(widthMm, heightMm) };
+}
