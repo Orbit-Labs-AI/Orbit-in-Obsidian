@@ -31,6 +31,7 @@ export class Table {
   readonly of: Collection<any>;
   readonly print: string;
   readonly rows = new Map<string, Row>();
+  #ordered: string[] | undefined;
   readonly #fields: readonly [name: string, type: Type<any>][];
   incomplete: (id: string) => boolean = () => false;
   last: Stamp | undefined;
@@ -64,7 +65,7 @@ export class Table {
     const change = from < this.of.version && this.of.upgrade ? this.of.upgrade(given, from) : given;
     if (!this.last || newer(stamp, this.last) < 0) this.last = stamp;
     let row = this.rows.get(change.id);
-    if (!row) this.rows.set(change.id, row = { id: change.id, heads: new Map(), made: stamp, last: stamp });
+    if (!row) { this.#ordered = undefined; this.rows.set(change.id, row = { id: change.id, heads: new Map(), made: stamp, last: stamp }); }
     if (newer(stamp, row.made) > 0) row.made = stamp;
     if (newer(stamp, row.last) < 0) row.last = stamp;
     for (const path of Object.keys(change.set)) {
@@ -121,7 +122,7 @@ export class Table {
   }
 
   *all(): Iterable<Rec<any>> {
-    for (const id of this.rows.keys()) { const found = this.get(id); if (found) yield found; }
+    for (const id of this.#ordered ??= [...this.rows.keys()].sort()) { const found = this.get(id); if (found) yield found; }
   }
 
   rivals(id: string): Rival[] {
