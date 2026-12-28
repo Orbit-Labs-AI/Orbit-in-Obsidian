@@ -1,289 +1,292 @@
 import assert from "node:assert/strict";
 import type { Bench } from "../gallery/bench.ts";
+import type { Task } from "../gallery/ugly.ts";
 import type { Proof } from "../kit/prove.ts";
-import type { Screen } from "../kit/screen.ts";
 
 declare const orbit: Bench;
-type Table = ReturnType<Bench["table"]>;
-declare const held: Table;
-const long = () => { Object.assign(window, { held: orbit.table("long", 2000) }); };
-const short = () => { Object.assign(window, { held: orbit.table("short", 24) }); };
-const ids = () => [...document.querySelectorAll<HTMLElement>(".orbit-tree-table-row")].map(row => row.dataset.id);
-const last = () => document.querySelector(".orbit-tree-table-row:last-of-type")!.getAttribute("aria-rowindex");
-const focus = () => (document.activeElement as HTMLElement).dataset.id ?? document.activeElement!.tagName;
-const order = () => held.rows.peek().map(row => `${row.id}<${row.parent ?? ""}`);
-/** The height of the view that no row covers. */
-const holes = () => {
-  const root = document.querySelector(".orbit-tree-table")!, view = root.getBoundingClientRect(), head = root.querySelector(".orbit-tree-table-head")!.getBoundingClientRect().height;
-  let y = view.top + head, open = 0;
-  for (const row of [...root.querySelectorAll(".orbit-tree-table-row:not([data-away])")].map(row => row.getBoundingClientRect()).sort((a, b) => a.top - b.top)) { if (row.top > y + 1) open += Math.min(row.top, view.bottom) - y; y = Math.max(y, row.bottom); }
-  return Math.round(open + Math.max(0, view.bottom - y));
+type Row = { readonly id: string; readonly name: string; readonly of?: string };
+type Held = { rows: { value: readonly Row[]; peek(): readonly Row[] }; sort: { value: { id: string; down: boolean } | null }; opened: string[]; drawn: string[]; end(): void };
+declare const held: Held;
+
+const stand = (count: number, wide = 100, style = "height:500px;width:800px;overflow:auto") => {
+  const rows = orbit.state<readonly Row[]>(Array.from({ length: count }, (_, index) => ({ id: `r${index}`, name: index === 1 ? "A name that is much longer than its column can be, whatever one does with the others beside it here" : `Row ${index}`, ...index % 5 ? { of: `r${index - index % 5}` } : {} })));
+  const sort = orbit.state<Held["sort"]["value"]>(null), opened: string[] = [], drawn: string[] = [], id = (row: Row) => row.id, name = (row: Row) => row.name, of = (row: Row) => row.of ?? null;
+  const facts = ["a", "b", "c", "d"].map(own => ({ id: own, name: [`列${own}`, `Column ${own}`] as const, width: wide, draw: (row: Row) => { if (own === "a") drawn.push(row.id); return `${own} ${"value ".repeat(own === "b" ? 6 : 1)}${row.id}`; } }));
+  const mounted = orbit.stand("table", () => orbit.table<Row>({ label: ["行", "Rows"], empty: ["没有", "None"], place: "proof", rows: rows.value, id, name, parent: of, facts, sort, onOpen: row => { opened.push(row.id); } }), style);
+  Object.assign(window, { held: { rows, sort, opened, drawn, end: () => { mounted.end(); document.querySelector("#table")!.remove(); } } });
 };
-const scroll = async (screen: Screen, top: number) => { await screen.run((top: number) => { document.querySelector(".orbit-tree-table")!.scrollTop = top; }, top); await screen.rest(20); };
+const names = () => [...document.querySelectorAll(".orbit-table-name .orbit-table-words")].map(name => name.textContent);
+const width = (index: number) => Math.round(document.querySelectorAll(".orbit-table-name")[index]!.getBoundingClientRect().width);
+const focus = () => (document.activeElement as HTMLElement).dataset.id ?? (document.activeElement as HTMLElement).dataset.column ?? document.activeElement!.className;
+const cuts = (index: number) => [...document.querySelectorAll('.orbit-table-line[data-kind="row"]')].filter(row => { const cell = row.children[index]!, words = cell.querySelector(".orbit-table-words") ?? cell; return words.scrollWidth > words.clientWidth + 1; }).length;
 
 export const table: readonly Proof[] = [
-  { name: "moving a table to another window cancels an active row drag and its frame loop", async run({ screen, popout }) {
-    await screen.run(short);
-    await screen.rest(40);
-    const other = await popout();
-    const at = await screen.at('[data-id="t2"] .orbit-tree-table-words');
-    await screen.drag(at, { x: at.x, y: at.y - 20 }, { drop: false });
-    await screen.rest(40);
-    assert.equal(await screen.run(() => document.querySelectorAll("[data-moving]").length), 1, "drag started");
-    await screen.run(() => {
-      const target = (window as unknown as { other: Window }).other.document;
-      orbit.stage(target).append(document.querySelector("#short")!);
+  { name: "the hard workspace with eight columns that a person has made wide: the title stays in sight and readable, every row has one height, more is shown to be there, and no task or fact is lost", async run({ screen }) {
+    await screen.size(1500, 900);
+    const wrong = await screen.run(async () => {
+      const wrong: string[] = [], tasks = orbit.ugly().tasks, rest = (ms = 40) => new Promise(done => setTimeout(done, ms)), given = orbit.uglyEntries("hard"), facts = [...given.facts, { id: "number", name: ["编号", "Number"] as const, width: 90, draw: (task: Task) => task.id }];
+      orbit.host.keep.write("table:hard", { widths: Object.fromEntries(facts.map(fact => [fact.id, 260])), order: [] });
+      orbit.stand("table", () => orbit.table<Task>({ ...given, facts, done: undefined }), "height:800px;width:1440px;overflow:auto");
+      const box = document.querySelector<HTMLElement>("#table")!;
+      for (const width of [1440, 1100, 760, 500]) {
+        box.style.width = `${width}px`;
+        await rest(120);
+        const seen = new Map<string, string>(), view = box.querySelector<HTMLElement>(".orbit-table-view"), scroller = view ?? box, line = view ? ".orbit-table-line" : ".orbit-list-line";
+        if (Boolean(view) !== width > 510) wrong.push(`${width}: ${view ? "a table" : "a list"}`);
+        const heights = new Set<number>();
+        scroller.scrollTop = 0;
+        await rest();
+        for (let turn = 0; turn < 60; turn += 1) {
+          for (const row of box.querySelectorAll<HTMLElement>(line)) { seen.set(row.dataset.id!, row.textContent!); heights.add(Math.round(row.getBoundingClientRect().height)); }
+          const before = scroller.scrollTop;
+          scroller.scrollTop += scroller.clientHeight * 0.8;
+          await new Promise(done => requestAnimationFrame(() => setTimeout(() => requestAnimationFrame(done))));
+          if (Math.abs(scroller.scrollTop - before) < 1) break;
+        }
+        const missing = tasks.filter(task => !seen.get(task.id)?.includes(task.title) || !seen.get(task.id)?.includes(task.id));
+        if (missing.length) wrong.push(`${width}: ${missing.length} missing, such as ${missing[0]!.id}`);
+        if (!view) continue;
+        if (heights.size !== 1) wrong.push(`${width}: rows of ${[...heights]}`);
+        if (!/end|both/.test(box.querySelector<HTMLElement>(".orbit-table")!.dataset.edges!)) wrong.push(`${width}: does not show that there is more`);
+        view.scrollLeft = 1e6;
+        await rest();
+        const frame = view.getBoundingClientRect(), title = box.querySelector('[data-kind="row"] .orbit-table-title')!.getBoundingClientRect(), last = box.querySelector('[data-kind="row"] .orbit-table-cell:last-of-type')!.getBoundingClientRect();
+        if (Math.abs(title.left - frame.left) > 1 || title.width < 255) wrong.push(`${width}: the title at ${title.left - frame.left}, ${title.width} wide`);
+        if (last.right > frame.right + 1) wrong.push(`${width}: the last column ends ${last.right - frame.right} outside`);
+        if (box.querySelector<HTMLElement>(".orbit-table")!.dataset.edges !== "start") wrong.push(`${width}: ${box.querySelector<HTMLElement>(".orbit-table")!.dataset.edges} at the end`);
+        view.scrollLeft = 0;
+      }
+      return wrong;
     });
-    await other.rest(80);
-    assert.deepEqual([
-      await screen.run(() => document.querySelectorAll("[data-moving], .orbit-tree-table-line").length),
-      await other.run(() => document.querySelectorAll("[data-moving], .orbit-tree-table-line").length),
-    ], [0, 0], "drag cancelled synchronously on adoption");
-    await screen.mouse("mouseReleased", { x: at.x, y: at.y - 20 });
+    assert.deepEqual(wrong, []);
   } },
-  { name: "scrolling and focus movement do not redraw existing rows, while changing language does", async run({ screen }) {
-    const result = await screen.run(async () => {
-      const drawn: string[] = [];
-      const { rows } = orbit.table("scroll-draws", 2000, "height:400px;width:700px", {
-        columns: [{ ...orbit.columns[0]!, draw: row => { drawn.push(row.id); return orbit.host.language.value === "zh" ? row.title : "EN:" + row.title; } }],
-      });
-      await new Promise(done => setTimeout(done, 100));
-      const before = [...document.querySelectorAll<HTMLElement>("[data-id]")].map(el => el.dataset.id!);
-      drawn.length = 0;
-      document.querySelector<HTMLElement>('[data-id="t0"]')!.focus();
-      document.querySelector<HTMLElement>('[data-id="t0"]')!.dispatchEvent(new KeyboardEvent("keydown", { key: "ArrowDown", bubbles: true }));
-      await new Promise(done => setTimeout(done, 50));
-      const afterFocus = [...drawn];
-      drawn.length = 0;
-      document.querySelector(".orbit-tree-table")!.scrollTop = 99;
-      await new Promise(done => setTimeout(done, 60));
-      const redrawnExisting = before.filter(id => drawn.includes(id));
-      drawn.length = 0;
-      orbit.speak("en");
-      await new Promise(done => setTimeout(done, 50));
-      const enDrawn = drawn.length;
-      const enShown = [...document.querySelectorAll<HTMLElement>("[data-id] .orbit-tree-table-words")].every(el => el.textContent!.startsWith("EN:"));
-      rows.peek();
-      return { afterFocus, redrawnExisting, enDrawn, enShown };
-    });
-    assert.deepEqual([result.afterFocus, result.redrawnExisting, result.enDrawn > 0, result.enShown], [[], [], true, true]);
+  { name: "the title takes all that the other columns leave, and they take no more than they need", async run({ screen }) {
+    await screen.run(stand, 20, 300);
+    await screen.rest(80);
+    const [title, other, view, all] = await screen.run(() => { const row = document.querySelector('[data-id="r2"]')!, wide = (cell: Element) => Math.round(cell.getBoundingClientRect().width); return [wide(row.children[0]!), wide(row.children[1]!), document.querySelector(".orbit-table-view")!.clientWidth, Math.round([...row.children].reduce((sum, cell) => sum + cell.getBoundingClientRect().width, 0))]; }) as [number, number, number, number];
+    assert.ok(other < 120 && title >= 256, `${other} and ${title}`);
+    assert.ok(all >= view - 2, `${view - all} px stand empty`);
   } },
-  { name: "an input method confirmation key never opens the focused table row, whether signalled by isComposing or keyCode 229", async run({ screen }) {
-    await screen.run(() => {
-      const opened: string[] = [];
-      Object.assign(window, { imeOpened: opened });
-      orbit.table("ime-table", 24, "height:400px;width:700px", { onOpen: row => { opened.push(row.id); } });
+  { name: "when it is first shown its columns share the place: from 1440 down to 760 px nothing scrolls, no date is cut and the title can be read", async run({ screen }) {
+    await screen.size(1500, 900);
+    const wrong = await screen.run(async () => {
+      const wrong: string[] = [], given = orbit.uglyEntries("shared"), facts = given.facts.filter(fact => ["page", "state", "who", "due"].includes(fact.id)), actions = () => [{ id: "a", icon: "check", label: ["通过", "Accept"] as const, onPress: () => {} }];
+      orbit.stand("table", () => orbit.table<Task>({ ...given, facts, actions }), "height:800px;width:1440px;overflow:auto");
+      for (const language of ["zh", "en"] as const) for (const width of [1440, 1100, 760]) {
+        orbit.speak(language);
+        document.querySelector<HTMLElement>("#table")!.style.width = `${width}px`;
+        await new Promise(done => setTimeout(done, 120));
+        const view = document.querySelector(".orbit-table-view")!, title = document.querySelector('[data-kind="row"] .orbit-table-title')!.getBoundingClientRect().width;
+        if (view.scrollWidth > view.clientWidth) wrong.push(`${language} ${width}: scrolls by ${view.scrollWidth - view.clientWidth}`);
+        if (title < 254) wrong.push(`${language} ${width}: the title has ${title}`);
+        const cut = [...document.querySelectorAll('.orbit-table-cell[data-fact="due"], .orbit-table-cell[data-fact="state"]')].filter(cell => cell.scrollWidth > cell.clientWidth + 1);
+        if (cut.length) wrong.push(`${language} ${width}: ${cut.length} cut, such as ${cut[0]!.textContent}`);
+      }
+      return wrong;
     });
-    await screen.rest(40);
-    await screen.run(() => { document.querySelector<HTMLElement>('[data-id="t0"]')!.focus(); });
-    await screen.send("Input.dispatchKeyEvent", { type: "rawKeyDown", key: "Enter", code: "Enter", windowsVirtualKeyCode: 229 });
-    await screen.send("Input.dispatchKeyEvent", { type: "keyUp", key: "Enter", code: "Enter", windowsVirtualKeyCode: 13 });
-    await screen.run(() => {
-      document.querySelector<HTMLElement>('[data-id="t0"]')!.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", isComposing: true, bubbles: true }));
-    });
+    assert.deepEqual(wrong, []);
+  } },
+  { name: "the line before a column is its handle: it stays under the pointer, Escape gives the old width back, keys do the same, a double click fits the column, and all is remembered", async run({ screen }) {
+    await screen.run(stand, 20);
+    await screen.rest(80);
+    const lineAt = (index: number) => { const box = document.querySelectorAll(".orbit-table-name")[index]!.getBoundingClientRect(); return { x: Math.round(box.left), y: Math.round(box.top + box.height / 2) }; };
+    const before = await screen.run(width, 2), title = await screen.run(width, 0), line = await screen.run(lineAt, 2);
+    await screen.drag(line, { x: line.x - 60, y: line.y });
+    assert.deepEqual([await screen.run(width, 2) - before, await screen.run(width, 0) - title, (await screen.run(lineAt, 2)).x - line.x], [60, -60, -60]);
+    assert.equal(await screen.run(() => held.sort.value), null, "a line orders nothing");
+    await screen.drag({ x: line.x - 60, y: line.y }, line, { drop: false });
+    assert.equal(await screen.run(width, 2) - before, 0);
+    await screen.key("Escape");
+    await screen.mouse("mouseReleased", line);
+    assert.equal(await screen.run(width, 2) - before, 60);
+    assert.equal(await screen.run(() => held.sort.value), null, "nor does the click that is left of a gesture given up");
+    await screen.run(() => document.querySelectorAll<HTMLElement>(".orbit-table-name")[2]!.focus());
+    await screen.key("Shift+ArrowLeft");
+    await screen.rest(20);
+    assert.equal(await screen.run(width, 2) - before, 44);
+    await screen.run(() => held.end());
+    await screen.run(stand, 20);
+    await screen.rest(80);
+    assert.equal(await screen.run(width, 2) - before, 44, "remembered");
+    await screen.key("Tab");
+    await screen.run(() => document.querySelectorAll<HTMLElement>(".orbit-table-name")[2]!.focus());
+    for (let step = 0; step < 4; step += 1) await screen.key("Shift+ArrowLeft");
+    assert.ok(await screen.run(cuts, 2) > 0);
+    const second = await screen.run(lineAt, 2);
+    await screen.click(second);
+    await screen.mouse("mousePressed", second, 2); await screen.mouse("mouseReleased", second, 2);
     await screen.rest(30);
-    assert.deepEqual(await screen.run(() => (window as unknown as { imeOpened: string[] }).imeOpened), [], "IME Enter must not open row");
+    assert.equal(await screen.run(cuts, 2), 0, "fitted, nothing is cut");
+  } },
+  { name: "when the title can give no more the table scrolls with the line, and the first line gives the title a width of its own", async run({ screen }) {
+    await screen.run(stand, 20);
+    await screen.rest(80);
+    const lineAt = (index: number) => { const box = document.querySelectorAll(".orbit-table-name")[index]!.getBoundingClientRect(); return { x: Math.round(box.left), y: Math.round(box.top + box.height / 2) }; };
+    const line = await screen.run(lineAt, 4), wide = await screen.run(width, 4), title = await screen.run(width, 0);
+    await screen.drag(line, { x: line.x - 300, y: line.y });
+    await screen.rest(30);
+    const least = await screen.run(width, 0);
+    assert.ok(least < title && least >= 255 && Math.abs(await screen.run(width, 4) - wide - 300) <= 1, `${title} to ${least}`);
+    assert.ok(Math.abs((await screen.run(lineAt, 4)).x - line.x + 300) <= 2, "the line is where the pointer is");
+    assert.ok(await screen.run(() => document.querySelector(".orbit-table-view")!.scrollLeft) > 0);
+    await screen.run(() => { document.querySelector(".orbit-table-view")!.scrollLeft = 0; });
+    await screen.rest(30);
+    const first = await screen.run(lineAt, 1);
+    await screen.drag({ x: first.x + 3, y: first.y }, { x: first.x + 83, y: first.y });
+    await screen.rest(30);
+    assert.ok(Math.abs(await screen.run(width, 0) - least - 80) <= 1);
+  } },
+  { name: "columns are put in order by pointer and keys, the title stays first, and the order is remembered", async run({ screen }) {
+    await screen.run(stand, 20);
+    await screen.rest(80);
+    const from = await screen.at(".orbit-table-name", 1), to = await screen.at(".orbit-table-name", 3);
+    await screen.drag(from, { x: to.x + 20, y: to.y });
+    await screen.rest(20);
+    assert.deepEqual(await screen.run(names), ["标题", "列b", "列c", "列a", "列d"]);
+    assert.equal(await screen.run(() => held.sort.value), null, "moving a column does not order the rows");
+    await screen.run(() => document.querySelectorAll<HTMLElement>(".orbit-table-name")[3]!.focus());
+    await screen.key("Alt+ArrowLeft"); await screen.key("Alt+ArrowLeft"); await screen.key("Alt+ArrowLeft");
+    await screen.rest(20);
+    assert.deepEqual([await screen.run(names), await screen.run(focus)], [["标题", "列a", "列b", "列c", "列d"], "1"]);
+    await screen.key("Alt+ArrowRight");
+    await screen.run(() => held.end());
+    await screen.run(stand, 20);
+    await screen.rest(40);
+    assert.deepEqual(await screen.run(names), ["标题", "列b", "列a", "列c", "列d"]);
+  } },
+  { name: "a press or Enter on a name orders by it, once more the other way, and a third time not at all", async run({ screen }) {
+    await screen.run(stand, 20);
+    await screen.rest(40);
+    const at = await screen.at(".orbit-table-name", 2);
+    await screen.click(at);
+    const said = () => [held.sort.value, document.querySelectorAll(".orbit-table-name")[2]!.getAttribute("aria-sort")];
+    assert.deepEqual(await screen.run(said), [{ id: "b", down: false }, "ascending"]);
+    await screen.click(at);
+    assert.deepEqual(await screen.run(said), [{ id: "b", down: true }, "descending"]);
+    await screen.run(() => document.querySelectorAll<HTMLElement>(".orbit-table-name")[2]!.focus());
     await screen.key("Enter");
+    assert.deepEqual(await screen.run(said), [null, null]);
+  } },
+  { name: "the keys go from the rows up to the names, along them into sight, and back to the row", async run({ screen }) {
+    await screen.run(stand, 20, 260, "height:400px;width:640px;overflow:auto");
+    await screen.rest(80);
+    await screen.run(() => { for (const edge of document.querySelectorAll<HTMLElement>(".orbit-table-edge")) edge.dispatchEvent(new MouseEvent("dblclick", { bubbles: true })); });
+    await screen.rest(60);
+    await screen.run(() => document.querySelector<HTMLElement>('[data-id="r1"]')!.focus());
+    await screen.key("ArrowUp"); await screen.key("ArrowUp");
+    assert.equal(await screen.run(focus), "0");
+    for (let step = 0; step < 4; step += 1) await screen.key("ArrowRight");
     await screen.rest(30);
-    const opened = await screen.run(() => { const w = window as unknown as { imeOpened?: string[] }; const out = w.imeOpened ?? []; delete w.imeOpened; return out; });
-    assert.deepEqual(opened, ["t0"], "plain Enter opens row");
-  } },
-  { name: "only foldable rows show a pointer cursor on their fold marker", async run({ screen }) {
-    await screen.run(short);
-    await screen.rest(40);
-    const cursors = await screen.run(() => {
-      const parent = document.querySelector<HTMLElement>('.orbit-tree-table-row[aria-expanded] .orbit-tree-table-fold')!;
-      const leaf = document.querySelector<HTMLElement>('.orbit-tree-table-row:not([aria-expanded]) .orbit-tree-table-fold')!;
-      return [getComputedStyle(parent).cursor, getComputedStyle(leaf).cursor];
-    });
-    assert.deepEqual(cursors, ["pointer", "auto"]);
-  } },
-  { name: "a single changed row calls only its own column drawing", async run({ screen }) {
-    const calls = await screen.run(async () => {
-      const drawn: string[] = [];
-      const { rows } = orbit.table("draws", 2000, "height:400px;width:700px", {
-        columns: [{ ...orbit.columns[0]!, draw: row => { drawn.push(row.id); return row.title; } }],
-      });
-      await new Promise(done => setTimeout(done, 100));
-      drawn.length = 0;
-      rows.value = rows.peek().map(row => row.id === "t3" ? { ...row, title: "changed" } : row);
-      await new Promise(done => setTimeout(done, 50));
-      return drawn;
-    });
-    assert.deepEqual(calls, ["t3"]);
-  } },
-  { name: "of two thousand rows only the seen ones are in the page, wherever one scrolls, and the last one can be reached", async run({ screen }) {
-    await screen.run(long);
-    await screen.rest(50);
-    for (const top of [0, 333, 7000, 21111, 40000, 1e9, 12, 0]) {
-      await scroll(screen, top);
-      const drawn = (await screen.run(ids)).length;
-      assert.ok(drawn > 10 && drawn <= 28, `${drawn} rows at ${top}`);
-      if (top < 1e9) assert.equal(await screen.run(holes), 0, `at ${top}`);
-      else assert.equal(await screen.run(last), "2001");
-    }
-  } },
-  { name: "one row that changes draws one row, and none is drawn again by scrolling", async run({ screen }) {
-    await screen.run(long);
-    await screen.rest(50);
-    const touched = await screen.run(async () => {
-      const rows = new Set<string | undefined>(), watch = new MutationObserver(list => { for (const change of list) { const at = change.target.nodeType === 1 ? change.target as Element : change.target.parentElement!; const row = at.closest<HTMLElement>("[data-id]"); if (row) rows.add(row.dataset.id); } });
-      watch.observe(document.querySelector(".orbit-tree-table-body")!, { subtree: true, childList: true, characterData: true, attributes: true });
-      held.rows.value = held.rows.peek().map(row => row.id === "t3" ? { ...row, title: "changed" } : row);
-      await new Promise(done => requestAnimationFrame(() => setTimeout(done)));
-      const first = [...rows], there = [...document.querySelectorAll<HTMLElement>("[data-id]")].map(row => row.dataset.id);
-      rows.clear();
-      document.querySelector(".orbit-tree-table")!.scrollTop = 99;
-      await new Promise(done => requestAnimationFrame(() => setTimeout(done)));
-      watch.disconnect();
-      return [first, there.filter(id => rows.has(id)), document.querySelector('[data-id="t3"]')!.textContent!.includes("changed")];
-    });
-    assert.deepEqual(touched, [["t3"], [], true]);
-  } },
-  { name: "the focused row keeps the focus when it is scrolled away, and the keys go on from there", async run({ screen }) {
-    await screen.run(long);
-    await screen.rest(50);
-    await screen.click(await screen.at('[data-id="t0"] .orbit-tree-table-words'));
-    await screen.key("ArrowDown"); await screen.key("ArrowDown");
-    const second = await screen.run(focus);
-    await scroll(screen, 30000);
-    assert.equal(await screen.run(focus), second);
+    const [at, inside, scrolled] = await screen.run(() => { const name = document.activeElement as HTMLElement, box = name.getBoundingClientRect(), view = document.querySelector(".orbit-table-view")!; return [name.dataset.column, box.right <= view.getBoundingClientRect().right + 1, view.scrollLeft > 0]; });
+    assert.deepEqual([at, inside, scrolled], ["4", true, true]);
     await screen.key("ArrowDown");
-    await screen.rest(30);
-    assert.notEqual(await screen.run(focus), second);
-    assert.ok(await screen.run(() => document.querySelector(".orbit-tree-table")!.scrollTop) < 200, "it comes back to where the focus is");
-    await screen.key("End");
-    await screen.rest(50);
-    assert.equal(await screen.run(() => document.activeElement!.getAttribute("aria-rowindex")), "2001");
-    assert.equal(await screen.run(() => { const row = document.activeElement!.getBoundingClientRect(), view = document.querySelector(".orbit-tree-table")!.getBoundingClientRect(); return row.bottom <= view.bottom + 1 && row.top >= view.top; }), true);
-    await screen.key("Home");
-    await screen.rest(30);
-    assert.equal(await screen.run(focus), "t0");
-  } },
-  { name: "arrow keys open, fold and climb the tree, and what was folded is remembered", async run({ screen }) {
-    await screen.run(short);
-    await screen.run(() => document.querySelector<HTMLElement>('[data-id="t0"]')!.focus());
-    const all = (await screen.run(ids)).length;
-    await screen.key("ArrowLeft");
-    await screen.rest(20);
-    assert.deepEqual([(await screen.run(ids)).length < all, await screen.run(focus), await screen.run(() => document.activeElement!.getAttribute("aria-expanded"))], [true, "t0", "false"]);
-    await screen.run(() => { held.mounted.end(); document.querySelector("#short")!.remove(); });
-    await screen.run(short);
-    await screen.rest(20);
-    assert.ok((await screen.run(ids)).length < all);
-    await screen.run(() => document.querySelector<HTMLElement>('[data-id="t0"]')!.focus());
-    await screen.key("ArrowRight"); await screen.key("ArrowRight");
-    await screen.rest(20);
-    const child = await screen.run(focus);
-    await screen.key("ArrowLeft"); await screen.key("ArrowLeft");
-    await screen.rest(20);
-    assert.deepEqual([child !== "t0", await screen.run(focus)], [true, "t0"]);
-  } },
-  { name: "a column takes the width it is given by pointer and by keys, Escape gives the old one back, and it is remembered", async run({ screen }) {
-    await screen.run(short);
-    const width = () => Math.round(document.querySelectorAll(".orbit-tree-table-name")[1]!.getBoundingClientRect().width);
-    const edge = await screen.at(".orbit-tree-table-edge", 1);
-    await screen.drag(edge, { x: edge.x + 60, y: edge.y });
-    assert.equal(await screen.run(width), 156);
-    await screen.drag({ x: edge.x + 60, y: edge.y }, { x: edge.x - 20, y: edge.y }, { drop: false });
-    await screen.key("Escape");
-    await screen.mouse("mouseReleased", edge);
-    assert.equal(await screen.run(width), 156);
-    await screen.run(() => document.querySelector<HTMLElement>('[data-id="t0"]')!.focus());
-    await screen.key("ArrowUp"); await screen.key("ArrowLeft"); await screen.key("ArrowRight"); await screen.key("Shift+ArrowLeft");
-    await screen.rest(20);
-    assert.equal(await screen.run(width), 140);
-    await screen.run(() => { held.mounted.end(); document.querySelector("#short")!.remove(); });
-    await screen.run(short);
-    assert.equal(await screen.run(width), 140);
-    await screen.run(() => document.querySelector<HTMLElement>(".orbit-tree-table-name")!.focus());
+    assert.equal(await screen.run(focus), "r0");
     await screen.key("Enter");
-    await screen.rest(20);
-    assert.equal(await screen.run(() => [...document.querySelectorAll(".orbit-tree-table-row .orbit-tree-table-words")].filter(words => words.scrollWidth > words.clientWidth + 1).length), 0, "fitted, nothing is cut");
+    assert.deepEqual(await screen.run(() => held.opened), ["r0"]);
   } },
-  { name: "a text that is cut off can be read in full, by pointer and by keyboard", async run({ screen }) {
-    await screen.run(short);
-    const cut = await screen.run(() => [...document.querySelectorAll(".orbit-tree-table-row .orbit-tree-table-words")].findIndex(words => words.scrollWidth > words.clientWidth + 1));
-    assert.ok(cut >= 0, "one title is too long for its column");
-    await screen.move(await screen.at(".orbit-tree-table-row .orbit-tree-table-words", cut));
+  { name: "a cell that is cut shows itself in full when a pointer rests on it, and a whole one says nothing", async run({ screen }) {
+    await screen.run(stand, 20);
+    await screen.rest(80);
+    await screen.move(await screen.at('[data-id="r1"] .orbit-table-words'));
     await screen.rest(550);
-    const whole = await screen.run((cut: number) => document.querySelectorAll(".orbit-tree-table-row .orbit-tree-table-words")[cut]!.textContent, cut);
-    assert.equal(await screen.run(() => document.querySelector(".orbit-layer[data-kind=hint]")?.textContent), whole);
-    await screen.key("Escape");
+    assert.equal(await screen.run(() => document.querySelector(".orbit-layer[data-kind=hint]")?.textContent), await screen.run(() => held.rows.peek()[1]!.name));
+    await screen.move(await screen.at('[data-id="r2"] .orbit-table-words'));
+    await screen.rest(800);
     assert.equal(await screen.run(() => document.querySelector(".orbit-layer[data-kind=hint]")), null);
   } },
-  { name: "a row is moved by mouse, by keys and by a finger that rested first; a finger that does not rest scrolls", async run({ screen }) {
-    await screen.run(short);
-    await screen.rest(30);
-    const places = () => Object.fromEntries([...document.querySelectorAll<HTMLElement>("[data-id]")].map(row => { const at = row.getBoundingClientRect(); return [row.dataset.id!, { x: at.left + 60, top: at.top + 3, bottom: at.bottom - 3, middle: at.top + at.height / 2 }]; }));
-    const before = await screen.run(order), at = await screen.run(places);
-    const own = await screen.run(() => held.rows.peek().find(row => row.id === "t2")!.parent), last = (await screen.run(ids)).at(-1)!;
-    await screen.drag({ x: at.t2!.x, y: at.t2!.middle }, { x: at.t2!.x, y: at.t1!.top });
-    await screen.rest(30);
-    const moved = await screen.run(order);
-    assert.deepEqual([own, moved.indexOf("t2<t0") < moved.indexOf("t1<t0"), moved.length], ["t0", true, before.length]);
-    await screen.run(() => document.querySelector<HTMLElement>('[data-id="t2"]')!.focus());
-    await screen.key("Alt+ArrowDown");
-    await screen.rest(30);
-    const keyed = await screen.run(order);
-    assert.deepEqual([keyed.indexOf("t2<t0") > keyed.indexOf("t1<t0"), await screen.run(focus)], [true, "t2"]);
-    await screen.drag({ x: at.t2!.x, y: at.t2!.middle }, { x: at.t2!.x, y: at.t1!.top }, { drop: false });
-    await screen.key("Escape");
-    await screen.mouse("mouseReleased", { x: at.t2!.x, y: at.t1!.top });
-    assert.deepEqual([await screen.run(order), await screen.run(() => document.querySelector(".orbit-tree-table-line"))], [keyed, null]);
-    await screen.size(1100, 800, true);
-    await screen.rest(60);
-    const touch = await screen.run(places);
-    await screen.touch("touchStart", { x: touch.t2!.x, y: touch.t2!.middle });
-    await screen.touch("touchMove", { x: touch.t2!.x, y: touch.t2!.middle - 60 });
-    await screen.touch("touchEnd");
-    await screen.rest(450);
-    assert.deepEqual(await screen.run(order), keyed, "a swipe moves nothing");
-    await scroll(screen, 0);
-    const rested = await screen.run(places);
-    await screen.touch("touchStart", { x: rested.t2!.x, y: rested.t2!.middle });
-    await screen.rest(420);
-    await screen.touch("touchMove", { x: rested.t2!.x, y: rested.t2!.middle - 10 });
-    await screen.touch("touchMove", { x: rested.t2!.x, y: rested.t1!.top });
-    await screen.touch("touchEnd");
-    await screen.rest(40);
-    const fingered = await screen.run(order);
-    assert.ok(fingered.indexOf("t2<t0") < fingered.indexOf("t1<t0"), `${last}: ${fingered.slice(0, 5).join(" ")}`);
+  { name: "of ten thousand rows few are in the page, one that changes draws one, and scrolling either way draws none again", async run({ screen }) {
+    await screen.run(stand, 10_000);
+    await screen.rest(100);
+    const seen = await screen.run(async () => {
+      const rest = () => new Promise(done => setTimeout(done, 80)), view = document.querySelector(".orbit-table-view")!, there = () => new Set([...document.querySelectorAll<HTMLElement>(".orbit-table-line")].map(row => row.dataset.id!)), count = there().size;
+      held.drawn.length = 0;
+      held.rows.value = held.rows.peek().map(row => row.id === "r3" ? { ...row, name: "changed" } : row);
+      await rest();
+      const one = held.drawn.splice(0), was = there();
+      view.scrollLeft = 80; await rest(); view.scrollTop = 150; await rest();
+      const again = held.drawn.splice(0).filter(id => was.has(id));
+      view.scrollTop = 1e9; await rest();
+      return { count: count <= 28, one, again, last: there().has("r9999") };
+    });
+    assert.deepEqual(seen, { count: true, one: ["r3"], again: [], last: true });
   } },
-  { name: "in a narrow place every title is whole and no row leaves a hole although all heights differ", async run({ screen }) {
-    await screen.run(() => { Object.assign(window, { held: orbit.table("thin", 2000, "height:500px;width:280px") }); });
-    await screen.rest(60);
-    for (const top of [0, 5000, 60000, 300]) {
-      await scroll(screen, top);
-      await screen.rest(40);
-      assert.equal(await screen.run(holes), 0, `at ${top}`);
-      assert.deepEqual(await screen.run(() => [...document.querySelectorAll(".orbit-tree-table-row:not([data-away]) :is(.orbit-tree-table-words, .orbit-tree-table-cell)")].filter(words => words.scrollWidth > words.clientWidth + 1).length), 0);
-    }
-  } },
-  { name: "a view that moves into another window goes on: rows, sizes, keys, language, layers, and nothing stays behind", async run({ screen, popout }) {
-    await screen.run(long);
-    await screen.rest(50);
-    await scroll(screen, 3200);
-    const top = await screen.run(() => (Math.round(document.querySelector(".orbit-tree-table")!.scrollTop)));
+  { name: "a table that moves into a second window while a column is pulled lets go of it, and pulling works there", async run({ screen, popout }) {
     const other = await popout();
-    await screen.run((top: number) => { const { other } = window as unknown as { other: Window }, box = document.querySelector<HTMLElement>("#long")!; orbit.stage(other.document).append(box); box.querySelector(".orbit-tree-table")!.scrollTop = top; }, top);
+    await screen.run(stand, 20, 100, "height:400px;width:680px;overflow:auto");
+    await screen.rest(60);
+    const edge = await screen.at(".orbit-table-edge", 1), before = await screen.run(width, 2);
+    await screen.drag(edge, { x: edge.x - 70, y: edge.y }, { drop: false });
+    await screen.run(() => { const { other } = window as unknown as { other: Window }; orbit.stage(other.document).append(document.querySelector("#table")!); });
+    await screen.mouse("mouseReleased", edge);
     await other.rest(80);
-    const rows = (await other.run(ids)).length;
-    assert.equal(await other.run(holes), 0);
-    await other.run(() => { document.querySelector<HTMLElement>("#long")!.style.height = "560px"; });
-    await other.rest(80);
-    assert.ok((await other.run(ids)).length > rows, "a taller view shows more rows: its observer came along");
-    assert.equal(await other.run(holes), 0);
-    await other.click(await other.at(".orbit-tree-table-row:not([data-away]) .orbit-tree-table-words", 3));
-    const at = await other.run(focus);
-    await other.key("ArrowDown");
-    await other.rest(30);
-    assert.notEqual(await other.run(focus), at);
-    await screen.run(() => { orbit.speak("en"); });
-    await other.rest(30);
-    assert.equal(await other.run(() => document.querySelector(".orbit-tree-table-name")!.textContent), "Title");
-    assert.equal(await screen.run(() => [...(window as unknown as { other: Window }).other.document.querySelectorAll("*")].every(node => node.ownerDocument === (window as unknown as { other: Window }).other.document)), true);
-    await screen.run(() => { held.mounted.end(); });
-    assert.deepEqual(await other.run(() => document.querySelectorAll(".orbit, orbit-root").length), 0);
+    assert.ok(Math.abs(await other.run(width, 2) - before) <= 1, "it has its old width");
+    const there = await other.at(".orbit-table-edge", 1);
+    await other.drag(there, { x: there.x - 50, y: there.y });
+    assert.ok(Math.abs(await other.run(width, 2) - before - 50) <= 1);
+    await other.run(() => { document.querySelector("#table")!.remove(); });
+  } },
+  { name: "a title made wide in a wider place still leaves readable facts at any width, and keeps its width when widened again", async run({ screen }) {
+    await screen.size(1100, 640);
+    await screen.run(() => {
+      const rows = [{ id: "1", name: "First" }, { id: "2", name: "Second" }];
+      const facts = Array.from({ length: 8 }, (_, index) => ({ id: `f${index}`, name: [`列${index}`, `Field ${index}`] as const, width: 180, draw: () => `Value ${index}` }));
+      orbit.stand("table", () => orbit.table({ label: ["表", "Table"], empty: ["空", "Empty"], place: "cap", rows, id: r => r.id, name: r => r.name, facts }), "height:420px;width:1060px;overflow:auto");
+    });
+    await screen.rest(90);
+    const edge = await screen.at(".orbit-table-edge");
+    await screen.drag(edge, { x: 1020, y: edge.y });
+    await screen.rest(80);
+    const wideTitle = await screen.run(width, 0);
+    await screen.run(() => { document.querySelector<HTMLElement>("#table")!.style.width = "740px"; });
+    await screen.rest(110);
+    const narrowed = await screen.run(() => {
+      const view = document.querySelector<HTMLElement>(".orbit-table-view")!;
+      view.scrollLeft = 1e6;
+      const frame = view.getBoundingClientRect(), title = document.querySelector(".orbit-table-title")!.getBoundingClientRect();
+      const hit = document.elementFromPoint(frame.right - 80, title.top + title.height / 2);
+      return { title: Math.round(title.width), visibleRest: Math.round(frame.right - title.right), hitFact: hit?.closest(".orbit-table-cell")?.textContent ?? null };
+    });
+    assert.ok(narrowed.visibleRest >= 240, `only ${narrowed.visibleRest} px left for facts`);
+    assert.match(narrowed.hitFact ?? "", /^Value /);
+    await screen.run(() => { document.querySelector<HTMLElement>("#table")!.style.width = "1060px"; });
+    await screen.rest(110);
+    assert.ok(Math.abs(await screen.run(width, 0) - wideTitle) <= 2, "restores the wider width");
+  } },
+  { name: "a filtered table shows what apart rows belong to beside their titles, on one-height rows", async run({ screen }) {
+    await screen.run(() => {
+      const rows = [{ id: "1", name: "Check text", of: "b1" }, { id: "2", name: "Check text", of: "b2" }];
+      orbit.stand("table", () => orbit.table({ label: ["表", "Table"], empty: ["空", "Empty"], place: "apart", rows, id: r => r.id, name: r => r.name, parent: r => r.of, belongs: r => `Parent: ${r.of}`, facts: [] }), "height:300px;width:720px;overflow:auto");
+    });
+    await screen.rest(60);
+    const seen = await screen.run(() => {
+      const lines = [...document.querySelectorAll<HTMLElement>('.orbit-table-line[data-kind="row"]')];
+      return { texts: lines.map(line => line.textContent), heights: [...new Set(lines.map(line => Math.round(line.getBoundingClientRect().height)))] };
+    });
+    assert.deepEqual(seen.texts, ["Check textParent: b1", "Check textParent: b2"]);
+    assert.equal(seen.heights.length, 1);
+  } },
+  { name: "switching between wide and narrow keeps End working on a thousand rows and leaks neither nodes nor listeners at any width", async run({ screen }) {
+    await screen.run(stand, 1000, 120, "height:500px;width:900px;overflow:auto");
+    await screen.rest(100);
+    const resize = async (times: number) => {
+      for (let turn = 0; turn < times; turn += 1) {
+        await screen.run(() => { document.querySelector<HTMLElement>("#table")!.style.width = "360px"; });
+        await screen.rest(45);
+        await screen.run(() => { document.querySelector<HTMLElement>("#table")!.style.width = "760px"; });
+        await screen.rest(45);
+      }
+      await screen.rest(100);
+      return screen.held();
+    };
+    const once = await resize(1), ten = await resize(10);
+    assert.ok(ten.nodes - once.nodes <= 4 && ten.listeners - once.listeners <= 4, `leaked: ${JSON.stringify([once, ten])}`);
+    await screen.run(() => document.querySelector<HTMLElement>('[data-id="r0"]')!.focus());
+    await screen.key("End");
+    await screen.rest(150);
+    const end = await screen.run(() => {
+      const view = document.querySelector<HTMLElement>(".orbit-table-view")!, row = document.activeElement as HTMLElement, frame = view.getBoundingClientRect(), box = row.getBoundingClientRect();
+      return { id: row.dataset.id, scrolled: view.scrollTop > 20_000, visible: box.top >= frame.top && box.bottom <= frame.bottom + 1 };
+    });
+    assert.deepEqual(end, { id: "r999", scrolled: true, visible: true });
   } },
 ];

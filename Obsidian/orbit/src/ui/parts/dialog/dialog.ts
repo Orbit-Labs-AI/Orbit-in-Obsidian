@@ -197,7 +197,7 @@ export const Dialog = component({
     if (placed.peek() && !focused && frame.current?.style.visibility === "visible") {
       focused = true;
       const inside = shownPage(), touch = win.peek().matchMedia("(hover: none)").matches;
-      (touch ? layer.element : inside.querySelector<HTMLElement>("[data-first]") ?? tabbable(inside)[0] ?? layer.element).focus({ preventScroll: true });
+      (touch ? layer.element : heading.current?.querySelector<HTMLElement>("[data-first]") ?? inside.querySelector<HTMLElement>("[data-first]") ?? tabbable(inside)[0] ?? layer.element).focus({ preventScroll: true });
     }
     if (begun || !frame.current || !head.current) return;
     begun = true;

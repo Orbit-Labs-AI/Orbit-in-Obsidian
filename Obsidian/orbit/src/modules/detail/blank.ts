@@ -1,0 +1,111 @@
+import { blanks, dropBlank, keepBlank, type Act, type BlankKey, type ItemCode, type ItemData, type Values } from "../../contracts/detail.ts";
+import type { Key, Name, Stay } from "../../kernel/index.ts";
+import { state } from "../../ui/index.ts";
+import { reasonOf, type Ports } from "./page.ts";
+import { changed, hasValue } from "./rules.ts";
+
+const KEEP_AFTER_MS = 250;
+const said = {
+  maybe: { zh: "上次按下“新建”后中断了，不能确定是否已经建好。请先在列表里找一找，再决定要不要新建。", en: "It was interrupted after you pressed Create, and may exist already. Look for it in your list before you create it." },
+} satisfies Record<string, Name>;
+type Wait = (ms: number, run: () => void) => () => void;
+
+export class Blank {
+  readonly key: BlankKey;
+  readonly data: ItemData;
+  readonly code: ItemCode;
+  readonly stay: Stay;
+  readonly values = state<Values>({});
+  readonly trouble = state<Name | null>(null);
+  readonly busy = state(false);
+  readonly #ports: Ports;
+  readonly #end = new AbortController();
+  readonly #first: string;
+  readonly #wait: Wait;
+  #timer: (() => void) | null = null;
+  #saving: Promise<unknown> = Promise.resolve();
+  #kept: boolean;
+  #full = false;
+
+  constructor(ports: Ports, data: ItemData, code: ItemCode, key: BlankKey, values: Values, wait: Wait, kept = false) {
+    this.#ports = ports;
+    this.key = key;
+    this.data = data;
+    this.code = code;
+    this.stay = ports.during(this.#end.signal);
+    this.values.value = values;
+    this.#first = kept ? "" : JSON.stringify(values);
+    this.#kept = kept;
+    this.#wait = wait;
+  }
+
+  get touched(): boolean { return JSON.stringify(this.values.peek()) !== this.#first; }
+  get title(): string { const name = Object.entries(this.data.fields).find(([, field]) => field.in === "title")![0]; return String(this.values.peek()[name] ?? ""); }
+  get missing(): boolean { return this.data.creates!.needs.some(name => !hasValue(typeof this.values.value[name] === "string" ? (this.values.value[name] as string).trim() : this.values.value[name])); }
+  may(name: string): boolean { return name in this.data.fields; }
+
+  change(name: string, value: unknown): void {
+    const list = this.data.fields[name]?.type.merges === "each";
+    this.values.value = { ...this.values.peek(), [name]: list ? changed((this.values.peek()[name] as readonly unknown[] | undefined) ?? [], value as object) : value };
+    this.trouble.value = null;
+    this.#timer ??= this.#wait(KEEP_AFTER_MS, () => { this.#timer = null; void this.#keep(false); });
+  }
+
+  mayMake(name: string): boolean { const { make } = this.data.fields[name]!; return make !== undefined && this.stay.may(make.act("x").by).yes; }
+  async make(name: string, words: string): Promise<boolean> {
+    const { act, made } = this.data.fields[name]!.make!, { by, input } = act(words);
+    try { this.change(name, (made as (out: unknown) => unknown)((await this.#ports.stay.call(by, input)).out)); return true; } catch (error) { this.trouble.value = reasonOf(error); return false; }
+  }
+
+  async create(event: unknown): Promise<Key | null> {
+    if (this.busy.peek()) return null;
+    const { by, missing, act, made } = this.data.creates!, press = by.agent === "never" ? this.#ports.pressed(event) : undefined;
+    if (this.missing) { this.trouble.value = missing; return null; }
+    this.busy.value = true;
+    this.trouble.value = null;
+    try {
+      await this.#keep(true);
+      const values = Object.fromEntries(Object.entries(this.values.peek()).filter(([, value]) => hasValue(value) || value === false));
+      const { out } = await this.#ports.stay.call(by, (act as unknown as (values: Values) => Act)(values).input, { key: this.key, ...(press && { press }) });
+      await this.drop();
+      return (made as (out: unknown) => Key)(out);
+    } catch (error) {
+      this.trouble.value = reasonOf(error);
+      await this.#keep(false);
+      return null;
+    } finally { this.busy.value = false; }
+  }
+
+  async became(): Promise<Key | null> {
+    const { by, made } = this.data.creates!, outcome = await this.#ports.stay.became(by, this.key);
+    if (outcome.is === "uncertain") this.trouble.value = said.maybe;
+    if (outcome.is !== "done") return null;
+    await this.drop();
+    return (made as (out: unknown) => Key)(outcome.out);
+  }
+
+  keep(): Promise<unknown> { return this.#keep(false); }
+  async drop(): Promise<void> {
+    this.#stop();
+    await this.#saving;
+    const row = this.#ports.stay.get(blanks, this.key);
+    this.#kept = false;
+    if (row) await this.#ports.stay.call(dropBlank, { blank: this.key }, { expect: row.$.revision });
+  }
+
+  async leave(): Promise<"kept" | "only here" | "empty"> {
+    const waits = this.#timer !== null;
+    this.#stop();
+    if ((waits || this.#full) && this.touched) await this.#keep(false);
+    await this.#saving;
+    this.#end.abort();
+    return !this.touched ? "empty" : this.#full ? "only here" : this.#kept ? "kept" : "empty";
+  }
+
+  #stop(): void { this.#timer?.(); this.#timer = null; }
+  #keep(sent: boolean): Promise<unknown> {
+    this.#stop();
+    const input = { blank: this.key, by: this.data.creates!.by.id, values: JSON.parse(JSON.stringify(this.values.peek())), sent };
+    return this.#saving = this.#saving.then(async () => { await this.#ports.stay.call(keepBlank, input); this.#kept = true; this.#full = false; }).catch(error => { this.#full = true; this.#ports.report(error); });
+  }
+}

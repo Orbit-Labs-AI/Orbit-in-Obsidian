@@ -1,5 +1,6 @@
-import type { BoardSource, BoardView, Place, Value } from "./types.ts"
+import type { Name, Place, RowSource, Value } from "../../../contracts/board.ts"
 import { fieldOf, first, positionOf } from "./fields.ts"
+import type { RowView } from "./rows.ts"
 import { rankBetween, validGap } from "../../../shared/rank.ts"
 
 export type DropTarget =
@@ -8,14 +9,14 @@ export type DropTarget =
   | { kind: "onto"; id: string | null }
   | { kind: "between"; after: string | null; before: string | null; changeId: string }
 
-type Refusal = "missing-id" | "ambiguous-id" | "cycle" | "read-only" | "invalid-gap" | "equal-ranks" | "sorted"
+export type DropRefusal = "missing-id" | "ambiguous-id" | "cycle" | "read-only" | "no-gap" | "sorted"
   | "different-parents" | "different-cells" | "no-group" | "would-clear-others" | "no-change"
 
 export type DropPlan =
   | { ok: true; id: string; set: Readonly<Record<string, Value | readonly Value[]>> }
-  | { ok: false; reason: Refusal; field?: string }
+  | { ok: false; reason: DropRefusal; field?: string; says?: Name }
 
-export function planDrop<T>(items: readonly T[], source: BoardSource<T>, view: BoardView, id: string, target: DropTarget): DropPlan {
+export function planDrop<T>(items: readonly T[], source: RowSource<T>, view: RowView, id: string, target: DropTarget): DropPlan {
   const index = new Map<string, T>()
   const duplicates = new Set<string>()
   for (const item of items) {
@@ -23,7 +24,7 @@ export function planDrop<T>(items: readonly T[], source: BoardSource<T>, view: B
     if (index.has(key)) duplicates.add(key)
     index.set(key, item)
   }
-  function unavailable(key: string): Refusal | undefined {
+  function unavailable(key: string): DropRefusal | undefined {
     return duplicates.has(key) ? "ambiguous-id" : index.has(key) ? undefined : "missing-id"
   }
   const fault = unavailable(id)
@@ -33,8 +34,9 @@ export function planDrop<T>(items: readonly T[], source: BoardSource<T>, view: B
   const axes = ["group", "swimlane"] as const
   if (target.kind === "between") {
     const { after, before, changeId } = target
+    if (after === before || !changeId) throw new TypeError("Invalid drop target")
     if (view.order?.[0]?.field !== "rank") return { ok: false, reason: "sorted" }
-    if (after === before || after === id || before === id || !changeId) return { ok: false, reason: "invalid-gap" }
+    if (after === id || before === id) return { ok: false, reason: "no-change" }
     const neighbours: T[] = []
     for (const key of [after, before]) {
       if (key === null) continue
@@ -66,11 +68,8 @@ export function planDrop<T>(items: readonly T[], source: BoardSource<T>, view: B
     const reverse = view.order[0].direction === "desc"
     const low = position(reverse ? before : after)
     const high = position(reverse ? after : before)
-    if (low !== null && high !== null && low === high) {
-      return { ok: false, reason: "equal-ranks" }
-    }
-    if (!validGap(low, high)) {
-      return { ok: false, reason: "invalid-gap" }
+    if ((low !== null && high !== null && low === high) || !validGap(low, high)) {
+      return { ok: false, reason: "no-gap" }
     }
     requested.set("rank", rankBetween(low, high, changeId))
   } else if (target.kind === "onto") requested.set("parent", target.id)
@@ -94,7 +93,9 @@ export function planDrop<T>(items: readonly T[], source: BoardSource<T>, view: B
     if (!field) return { ok: false, reason: "read-only", field: name }
     const current = field.read(item)
     if (first(current) === value) continue
-    if (!field.writable || source.canEdit?.(item, name, value) === false) return { ok: false, reason: "read-only", field: name }
+    if (!field.writable) return { ok: false, reason: "read-only", field: name }
+    const allowed = source.mayEdit?.(item, name, value)
+    if (allowed !== undefined && allowed !== true) return { ok: false, reason: "read-only", field: name, says: allowed }
     if (name === "parent") {
       if (value !== null) {
         if (typeof value !== "string") return { ok: false, reason: "missing-id" }

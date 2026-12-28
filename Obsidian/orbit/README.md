@@ -21,13 +21,14 @@ npm test -- bundle
 npm run test:changed -- --base HEAD~1
 npm run check:docs
 node Obsidian/orbit/test/e2e/lifecycle.mjs
+node Obsidian/orbit/test/ui/shell/obsidian.app.check.ts ways
 ```
 
 `npm run build` replaces `Obsidian/orbit/dist/`. For another destination, use `npm run build -- --out <folder>` with a new or empty folder. Only `main.js`, `manifest.json` and, when present, `styles.css` ship. Do not commit them from the build folder. [The build](scripts/build.ts) enforces a single 3,000,000-byte budget for `main.js`, the other files’ individual budgets and a 5,000,000-byte sync limit per file. Put an optional `styles.css` in `src/ui/`; local `@import` rules are bundled.
 
 Pass test files or parts of filenames after `npm test --`; omit filters for all offline tests. The runner accepts `*.test.*` in TypeScript and JavaScript, including `.mjs` and `.cjs`, and finishes all batches before reporting failure. `test:changed` follows imports (including types and dynamic imports) and uses Node to resolve relative CommonJS `require()` (`createRequire(importer).resolve`) and local `new URL(..., import.meta.url)` file or directory references (`URL` and `fileURLToPath`) through helpers in this package and its siblings. Deleted files and folders still match whoever named them, and a changed `.snapshot` selects its owning test alongside any directory reader. Refer to fixtures with `new URL("./note.md", import.meta.url)`; when in doubt it selects the next enclosing suite and names every changed file without a known reader.
 
-The last command (`node Obsidian/orbit/test/e2e/lifecycle.mjs`) needs Obsidian Desktop and is what guards phone compatibility at runtime. Its phone emulation run in the [isolated harness](../orbit-collab-core/docs/testing.md) checks desktop imports and looks for leftover nodes, listeners and globals after repeated reloads alone, in phone emulation and beside the existing plugins.
+The last two commands need Obsidian Desktop. The second one takes one of the parts `ways`, `states`, `restart`, `note` and `phone`, and shows a sample module in an isolated vault. For the first, the [isolated harness](../orbit-collab-core/docs/testing.md) checks desktop imports and looks for leftover nodes, listeners and globals after repeated reloads alone, in phone emulation and beside the existing plugins.
 
 ## Where code goes
 
@@ -47,5 +48,13 @@ The last command (`node Obsidian/orbit/test/e2e/lifecycle.mjs`) needs Obsidian D
 
 - Contract: Add `src/contracts/<id>.ts` for data-only module declarations and service tokens.
 - Module: Add `src/modules/<id>/` and matching `*.test.ts` files in `test/modules/<id>/`. Register one `{ of, load }` entry in `src/modules/index.ts`. Use ES modules, explicit `.ts` imports and syntax that Node can strip.
+- Interface: Declare views, dialogs, commands, ribbon signs, menu lines and code blocks in the contract of the module. The [shell](src/ui/shell/shell.ts) puts them into Obsidian and takes them away with the module. An operation opens a declared view or dialog with `context.use(screens).open(view, input)` from [`ui.host`](src/ui/host.ts), which also names the open note and gives the ground for a dialog of your own. If a command lacks input, the dialog whose `main` is its operation opens. Without one the command is not offered. Lines with `at: "file"` or `at: "editor"` stand in the menus of Obsidian and receive `{ path }`. Catch a refusal that you want to explain in place with `await`; the shell says every other one in a short message. [The sample](test/ui/shell/sample.ts) shows each of these.
 - Worker: Add `src/workers/<id>.ts`. Put helpers in subfolders; only files directly under `src/workers/` become worker entries. Platform code passes the ID to [the worker factory](src/platform/worker.ts) and terminates the worker on disposal. Its code is embedded in `main.js` and runs from a Blob.
 - Dependency: Check the license, phone compatibility and bundle size. Run `npm install --save-exact --ignore-scripts <name>@<version>` at the root. Add `--save-dev` for tooling. Allow each runtime import as `npm:<specifier>` only in its owning layer, test that boundary and commit the root manifest and lockfile together.
+
+## Third-party data notices
+
+Bundled linguistic tables in `src/shared/match/` carry zero npm dependencies and include data from two upstream sources, with full verbatim license texts in [THIRD_PARTY_NOTICES.txt](THIRD_PARTY_NOTICES.txt):
+
+- `src/shared/match/pinyin-data.ts`: 8,105 characters (kTGH) and Mandarin readings (kTGHZ2013 and kXHC1983) from Unicode 18.0.0 Unihan (<https://www.unicode.org/Public/18.0.0/ucd/Unihan.zip>), licensed under `Unicode-3.0`.
+- `src/shared/match/t2s-data.ts`: 2,974 Traditional-to-Simplified pairs from `opencc-js` 1.4.2 TSCharacters (derived from `opencc-data`, <https://github.com/nk2028/opencc-data>), licensed under `Apache-2.0`.

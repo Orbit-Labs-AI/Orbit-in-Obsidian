@@ -16,6 +16,10 @@ export type Form<V extends Values> = Pick<Draft<V>, "values" | "changed" | "busy
   readonly layer: Layer;
   /** Shows another matter in this window, such as a subtask. Size and place stay, what was typed here is kept, and there is a way back. */
   go<N extends Values>(next: DialogSpec<N>): void;
+  /** Shows another matter in the place of this one, such as the next of a list: size and place stay, and nothing leads back to this one. */
+  instead<N extends Values>(next: DialogSpec<N>): void;
+  /** To the matter from which one came to this one. */
+  back(): void;
   /** Opens a second window that belongs to this one, such as an agent beside its task. A narrow window shows it in this one, with a way back. */
   beside<N extends Values>(next: DialogSpec<N>): void;
 };
@@ -136,7 +140,7 @@ class Matter<V extends Values> {
     this.#owner = owner;
     this.#resumed = again;
     this.#life = layer.life.child();
-    this.form = { fields: draft.fields, values: draft.values, changed: draft.changed, busy: draft.busy, layer, go: next => { pane.go(next); }, beside: next => { pane.beside(next); } };
+    this.form = { fields: draft.fields, values: draft.values, changed: draft.changed, busy: draft.busy, layer, go: next => { pane.go(next); }, instead: next => { pane.instead(next); }, back: () => { pane.back(); }, beside: next => { pane.beside(next); } };
     if (again) draft.follow(isLive(start) ? start.peek() : start);
     if (isLive(start)) this.#life.effect(() => { draft.follow(start.value); });
   }
@@ -295,6 +299,17 @@ class DialogWindow {
     if (top) top.returns = active && this.layer.element.contains(active) ? active : null;
     this.#take(next)(this.layer);
   }
+
+  instead<V extends Values>(spec: DialogSpec<V>) {
+    const top = this.#pages.peek().at(-1), other = deskOf(this.#ground.host).get(spec.key)?.pane;
+    if (!this.layer?.open || !top) return;
+    if (other) { other.layer?.focus(); return; }
+    this.#take(spec as unknown as DialogSpec<Values>)(this.layer);
+    this.#pages.value = this.#pages.peek().filter(matter => matter !== top);
+    top.left("replaced");
+  }
+
+  back() { const pages = this.#pages.peek(); if (pages.length > 1) this.leave(pages.at(-1)!, "closed"); }
 
   beside<V extends Values>(spec: DialogSpec<V>) {
     const { layer } = this, open = deskOf(this.#ground.host).get(spec.key)?.pane?.layer;

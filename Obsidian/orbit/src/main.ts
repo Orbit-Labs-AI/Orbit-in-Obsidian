@@ -1,26 +1,34 @@
 import { getLanguage, Notice, Plugin } from "obsidian";
+import type { FieldsService } from "./contracts/editor.ts";
 import type { Name, Setup } from "./kernel/index.ts";
 import { lacks } from "./platform/host/clock.ts";
 import type { Running, start } from "./platform/host/start.ts";
 import { failed } from "./platform/host/messages.ts";
+import type { OfferedEditorServices } from "./ui/editor-fields.ts";
+import type { Shell } from "./ui/shell/shell.ts";
 import type { HostServicesRuntime } from "./platform/services/obsidian.ts";
 
 export default class OrbitPlugin extends Plugin {
   readonly setup: Setup = {};
   running: Running | undefined;
   services: HostServicesRuntime | undefined;
+  fields: FieldsService | undefined;
   ready: Promise<void> | undefined;
+  shell: Shell | undefined;
   readonly #opening = new AbortController();
   #window: ReturnType<typeof start> | undefined;
   #services: HostServicesRuntime | undefined;
+  #editor: OfferedEditorServices | undefined;
   #closing: Promise<void> | undefined;
 
   override async onload() {
     const language = getLanguage().startsWith("zh") ? "zh" : "en";
     const shown = new Set<string>();
     const tell = (words: Name) => {
-      if (!shown.has(words.en)) new Notice(words[language], 10000);
+      if (shown.has(words.en)) return;
       shown.add(words.en);
+      if (this.shell) this.shell.say([words.zh, words.en]);
+      else new Notice(words[language], 10000);
     };
     const missing = lacks();
     if (missing) return tell(missing);
@@ -29,8 +37,11 @@ export default class OrbitPlugin extends Plugin {
       import("./platform/host/start.ts"),
       import("./modules/index.ts"),
       import("./platform/services/obsidian.ts"),
-    ]).then(async ([{ start }, { modules }, { createHostServices, mergeSetup }]) => {
+      import("./ui/shell/shell.ts"),
+      import("./ui/editor-fields.ts"),
+    ]).then(async ([{ start }, { modules }, { createHostServices, mergeSetup }, { Shell }, { createEditorServices }]) => {
       if (this.#closing) return;
+      const shell = this.shell = this.addChild(new Shell(this, modules, language));
       const services = await createHostServices({
         app: this.app,
         signal: this.#opening.signal,
@@ -42,12 +53,15 @@ export default class OrbitPlugin extends Plugin {
         return;
       }
       this.#services = services;
-      return { start, modules: [...services.modules, ...modules], setup: mergeSetup(this.setup, services), services };
+      const setup = mergeSetup(this.setup, services), editor = this.#editor = createEditorServices(this.app);
+      return { start, modules: [...services.modules, ...modules], setup: { ...setup, services: [...editor.entries, ...setup.services ?? [], shell.service], refused: shell.refused }, services, shell, editor };
     });
     const restart = () => {
       const previous = this.#window;
       this.running = undefined;
       this.services = undefined;
+      this.fields = undefined;
+      this.shell?.detach();
       const opening = this.ready = loaded.then(async runtime => {
         if (!runtime || this.#closing || this.ready !== opening) return;
         if (previous) {
@@ -55,17 +69,20 @@ export default class OrbitPlugin extends Plugin {
           await previous.close();
         }
         if (this.#closing || this.ready !== opening) return;
-        const { start, modules, setup, services } = runtime;
+        const { start, modules, setup, services, shell, editor } = runtime;
         this.#window = start(this.app, modules, setup, tell, { language, desktop: services.desktop, restart });
         const running = await this.#window.ready;
         if (this.#closing || this.ready !== opening) return;
         await services.attach(running.orbit);
         if (!this.#closing && this.ready === opening) {
+          shell.attach(running.orbit);
           this.services = services;
+          this.fields = editor.fields;
           this.running = running;
         }
       }).catch(async () => {
         if (this.#closing || this.ready !== opening) return;
+        if (this.shell) this.shell.detach([failed.zh, failed.en]);
         tell(failed);
         await this.close();
       });
@@ -76,6 +93,7 @@ export default class OrbitPlugin extends Plugin {
   close(): Promise<void> {
     this.running = undefined;
     this.services = undefined;
+    this.fields = undefined;
     return this.#closing ??= (async () => {
       if (!this.#services) this.#opening.abort();
       try {
@@ -83,6 +101,8 @@ export default class OrbitPlugin extends Plugin {
       } finally {
         try { await this.#window?.close(); }
         finally {
+          this.#editor?.dispose();
+          this.#editor = undefined;
           await this.#services?.dispose();
           this.#services = undefined;
         }

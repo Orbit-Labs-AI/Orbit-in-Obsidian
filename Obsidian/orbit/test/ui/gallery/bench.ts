@@ -16,6 +16,7 @@ import { lent } from "./still.ts";
 import type { Watched } from "./host.ts";
 import { Rules } from "./rules.ts";
 import { Sample } from "./sample.ts";
+import { ugly, uglyColumns, uglyEntries } from "./ugly.ts";
 
 const LENGTHS = /^(?!line-?height$|font-?weight$|z-?index$|opacity$|flex|order$|--)/i;
 
@@ -43,7 +44,7 @@ export function bench(around: Watched) {
     return element;
   };
   return {
-    ...around, host, ...component, ...dragging, ...hints, ...ui, ...layers, createElement, stock, broken, faults, openGallery, Rules, Sample, taskActions, taskDialog, columns, moved, tasks, box, grounds, lives,
+    ...around, host, ...component, ...dragging, ...hints, ...ui, ...layers, createElement, stock, broken, faults, openGallery, Rules, Sample, taskActions, taskDialog, ugly, uglyColumns, uglyEntries, taskColumns: columns, moved, tasks, box, grounds, lives,
     /** Mounts a drawing into a new box and keeps its ground at hand under the same name. */
     stand(id: string, draw: (ground: component.Ground, life: ui.Life) => ui.Child, style = "", view: Document = document) {
       const Stand = ui.component({ id: `bench-${id}`, name: ["台", "Stand"], purpose: ["", ""], role: "group", props: {}, words: {}, keys: [], states: {} }, own => { grounds.set(id, own.ground); lives.set(id, own.life); return () => draw(own.ground, own.life); });
@@ -61,7 +62,7 @@ export function bench(around: Watched) {
       return [...document.querySelectorAll(".orbit, orbit-root")].map(element => element.className);
     },
     /** A table whose rows can be changed from outside. */
-    table(id: string, count: number, style = "height:400px;width:700px", more: Partial<ui.TreeTableProps<Task>> = {}, view: Document = document) {
+    treeOf(id: string, count: number, style = "height:400px;width:700px", more: Partial<ui.TreeTableProps<Task>> = {}, view: Document = document) {
       const rows = component.state(tasks(count));
       const mounted = this.stand(id, () => ui.treeTable<Task>({ label: ["任务", "Tasks"], empty: ["还没有任务", "No tasks"], place: id, rows: rows.value, id: row => row.id, parent: row => row.parent, columns, onMove: move => { rows.value = moved(rows.peek(), move); }, ...more }), style, view);
       return { rows, mounted };

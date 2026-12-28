@@ -9,18 +9,24 @@ import { prove } from "./kit/prove.ts";
 import { Screen } from "./kit/screen.ts";
 import { serve, styles } from "./kit/serve.ts";
 import { actions } from "./proofs/actions.ts";
+import { columns } from "./proofs/columns.ts";
 import { dialog } from "./proofs/dialog.ts";
+import { facts } from "./proofs/facts.ts";
+import { fields } from "./proofs/fields.ts";
 import { inside } from "./proofs/inside.ts";
 import { layers } from "./proofs/layers.ts";
+import { list } from "./proofs/list.ts";
 import { parts } from "./proofs/parts.ts";
+import { patterns } from "./proofs/patterns.ts";
 import { table } from "./proofs/table.ts";
+import { treeTable } from "./proofs/tree-table.ts";
 import { words } from "./proofs/words.ts";
 
 const ID = "orbit-ui-proof";
 /** A free one, so that several runs go side by side. */
 const PORT = await new Promise((done, fail) => { const server = createServer().once("error", fail).listen(0, "127.0.0.1", () => { const { port } = server.address(); server.close(() => done(port)); }); });
 /** Proofs that change the size of the window itself or need a touch screen run only on the page. */
-const PAGE_ONLY = /above a keyboard|by a finger|moved and stretched|for a finger|a finger opens/;
+const PAGE_ONLY = /above a keyboard|by a finger|moved and stretched|for a finger|a finger opens|on a phone|hard workspace|at any width|first shown/;
 const MAIN = `const obsidian = require("obsidian");
 class ProofView extends obsidian.ItemView { getViewType() { return "${ID}"; } getDisplayText() { return "Proof"; } }
 module.exports = class extends obsidian.Plugin {
@@ -65,7 +71,7 @@ try {
     throw new Error("Obsidian opened no window");
   };
   const wanted = process.argv[2] ? new RegExp(process.argv[2]) : null;
-  for (const proof of [...inside, ...dialog, ...layers, ...parts, ...table, ...actions, ...words]) {
+  for (const proof of [...inside, ...dialog, ...layers, ...fields, ...parts, ...patterns, ...facts, ...list, ...columns, ...table, ...treeTable, ...actions, ...words]) {
     if (PAGE_ONLY.test(proof.name) || wanted && !wanted.test(proof.name)) continue;
     const began = Date.now();
     try { await prove(proof, { screen, popout }); console.log(`✔ ${proof.name} (${Date.now() - began} ms)`); }

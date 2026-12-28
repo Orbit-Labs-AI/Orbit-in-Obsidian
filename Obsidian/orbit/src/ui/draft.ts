@@ -19,6 +19,7 @@ type Edit<T = Plain> = {
   readonly sent: readonly T[];
 };
 export type Held = { readonly values: Record<string, Plain>; readonly since: Record<string, Plain>; readonly sent: Record<string, Plain> };
+export const isDraftField = (value: unknown): value is Field<Plain> => value instanceof Field;
 
 const KEEP_AFTER_MS = 400;
 const same = (a: unknown, b: unknown) => JSON.stringify(a) === JSON.stringify(b);

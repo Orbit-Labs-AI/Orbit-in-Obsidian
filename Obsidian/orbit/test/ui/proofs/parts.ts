@@ -153,7 +153,7 @@ export const parts: readonly Proof[] = [
   { name: "every example in stock renders non-empty accessible names, non-empty disabled reasons, and changes text with language", async run({ screen }) {
     const check = await screen.run(async () => {
       const problems: string[] = [];
-      const frame = () => new Promise(done => requestAnimationFrame(() => setTimeout(done, 20)));
+      const frame = () => new Promise(done => requestAnimationFrame(() => setTimeout(done)));
       const accessibleName = (el: Element): string => {
         const labelled = el.getAttribute("aria-labelledby");
         if (labelled) return labelled.split(/\s+/).map(id => el.ownerDocument.getElementById(id)?.textContent ?? "").join(" ").trim();

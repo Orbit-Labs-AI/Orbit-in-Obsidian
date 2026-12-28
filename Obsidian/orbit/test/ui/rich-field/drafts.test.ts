@@ -1,0 +1,280 @@
+import assert from "node:assert/strict";
+import { spawn } from "node:child_process";
+import { mkdtemp } from "node:fs/promises";
+import os from "node:os";
+import path from "node:path";
+import { test } from "node:test";
+import { pathToFileURL } from "node:url";
+import { Writing, Writings } from "../../../src/ui/rich-field/drafts.ts";
+import type { Draft, DraftKey } from "../../../src/ui/rich-field/types.ts";
+import { deferred, FakeClock, FileDraftStore, MemoryDraftStore } from "./test-standins.ts";
+
+test("Writing writes the first touch immediately, coalesces within 250ms, and flushes on demand", async () => {
+  const clock = new FakeClock();
+  const store = new MemoryDraftStore();
+  const key: DraftKey = ["comment", "debounce"];
+  const writing = new Writing(store, key, clock);
+  await writing.load(() => {});
+
+  writing.text = "H";
+  writing.touch();
+  await clock.flushMicrotasks();
+  assert.equal((await store.get(key))?.text, "H");
+  const putsAfterFirst = store.events.filter(event => event.startsWith("put:end:")).length;
+  assert.equal(putsAfterFirst, 1);
+
+  writing.text = "He";
+  writing.touch();
+  writing.text = "Hello";
+  writing.touch();
+  await clock.advance(200);
+  assert.equal(store.events.filter(event => event.startsWith("put:end:")).length, 1);
+
+  await clock.advance(50);
+  assert.equal(store.events.filter(event => event.startsWith("put:end:")).length, 2);
+  assert.equal((await store.get(key))?.text, "Hello");
+
+  writing.text = "Hello world";
+  writing.touch();
+  await writing.flush();
+  assert.equal((await store.get(key))?.text, "Hello world");
+  assert.equal(clock.pendingCount, 0);
+});
+
+test("B2.11: slow store.put cannot resurrect a draft after forget() and kept settles to nothing", async () => {
+  const clock = new FakeClock();
+  const store = new MemoryDraftStore();
+  const key: DraftKey = ["atk", "race"];
+  const writing = new Writing(store, key, clock);
+  await writing.load(() => {});
+
+  const putGate = store.holdNextPut();
+  writing.text = "should be deleted";
+  writing.touch();
+  await clock.flushMicrotasks();
+
+  const forgetPromise = writing.forget();
+  await clock.flushMicrotasks();
+  putGate.resolve();
+  await forgetPromise;
+
+  assert.equal(await store.get(key), null);
+  assert.equal(writing.kept, "nothing");
+  assert.equal(writing.mine, false);
+  const putEndIdx = store.events.indexOf(`put:end:${JSON.stringify(key)}`);
+  const delEndIdx = store.events.indexOf(`delete:end:${JSON.stringify(key)}`);
+  assert.ok(putEndIdx >= 0 && delEndIdx > putEndIdx, JSON.stringify(store.events));
+});
+
+test("B2.4: failed store.get prevents clobbering while typing and forget() clears only-here status", async () => {
+  const clock = new FakeClock();
+  const store = new MemoryDraftStore();
+  const key: DraftKey = ["atk", "unread"];
+  store.seed({ key, text: "older on disk", at: new Date(clock.now()).toISOString() });
+  store.failNextGet("IDB busy");
+
+  const writing = new Writing(store, key, clock);
+  await writing.load(() => {});
+
+  writing.text = "sent ok";
+  writing.touch();
+  await writing.flush();
+  assert.equal(writing.kept, "only here");
+  assert.equal(store.data.get(JSON.stringify(key))?.text, "older on disk");
+
+  await writing.forget();
+  assert.equal(writing.mine, false);
+  assert.equal(writing.text, "");
+  assert.equal(writing.kept, "nothing");
+});
+
+test("earlier forget() wins over both a slow in-flight load() and a tick-0 unstarted load()", async () => {
+  const clock = new FakeClock();
+  const store = new MemoryDraftStore();
+  const key1: DraftKey = ["withdraw", "slow-load"];
+  store.seed({ key: key1, text: "old draft", at: new Date(clock.now()).toISOString() });
+  const getGate = store.holdNextGet();
+
+  let joined = 0;
+  const w1 = new Writing(store, key1, clock);
+  const loadPromise = w1.load(() => {
+    joined++;
+  });
+  await clock.flushMicrotasks();
+  await w1.forget(undefined, { withdraw: true });
+  getGate.resolve();
+  await loadPromise;
+
+  assert.equal(joined, 0);
+  assert.equal(w1.mine, false);
+  assert.equal(await store.get(key1), null);
+
+  const key2: DraftKey = ["withdraw", "tick-zero"];
+  store.seed({ key: key2, text: "old draft 2", at: new Date(clock.now()).toISOString() });
+  const w2 = new Writing(store, key2, clock);
+  const delGate = store.holdNextDelete();
+  const forget2 = w2.forget(undefined, { withdraw: true });
+  await w2.load(() => {
+    joined++;
+  });
+  delGate.resolve();
+  await forget2;
+
+  assert.equal(joined, 0);
+  assert.equal(w2.loaded, true);
+  assert.equal(await store.get(key2), null);
+});
+
+test("typing immediately after forget() while delete() is in flight persists the new text in FIFO order", async () => {
+  const clock = new FakeClock();
+  const store = new MemoryDraftStore();
+  const key: DraftKey = ["fifo", "next"];
+  const writing = new Writing(store, key, clock);
+  await writing.load(() => {});
+
+  writing.text = "first message";
+  writing.touch();
+  await writing.flush();
+
+  const delGate = store.holdNextDelete();
+  const forgetPromise = writing.forget();
+  await clock.flushMicrotasks();
+
+  writing.text = "and the next one";
+  writing.touch();
+  delGate.resolve();
+  await forgetPromise;
+  await writing.flush();
+
+  assert.equal((await store.get(key))?.text, "and the next one");
+  assert.equal(writing.kept, "kept");
+});
+
+test("Writing.settled increments synchronously in forget() after updating base and sendEmpty persists sending metadata", async () => {
+  const clock = new FakeClock();
+  const store = new MemoryDraftStore();
+  const key: DraftKey = ["settled", "k1"];
+  const writing = new Writing(store, key, clock);
+  await writing.load(() => {});
+
+  writing.mine = true;
+  writing.text = "";
+  writing.sending = "send-empty-key";
+  writing.sendingQuestion = "agreed";
+  await writing.flush();
+  const onDisk = await store.get(key);
+  assert.equal(onDisk?.sending, "send-empty-key");
+  assert.equal(onDisk?.question, "agreed");
+
+  assert.equal(writing.settled, 0);
+  const delGate = store.holdNextDelete();
+  const forgetPromise = writing.forget({ text: "Saved title", revision: "2" });
+  assert.equal(writing.settled, 1);
+  assert.deepEqual(writing.base, { text: "Saved title", revision: "2" });
+  delGate.resolve();
+  await forgetPromise;
+  assert.equal(await store.get(key), null);
+});
+
+test("Writings shares one Writing across windows, waits for away before flushing on leave, and tidies drafts after 90 days", async () => {
+  const clock = new FakeClock(Date.parse("2026-12-29T00:00:00.000Z"));
+  const store = new MemoryDraftStore();
+  const writings = new Writings(store, clock);
+
+  const key: DraftKey = ["shared", "two-windows"];
+  const first = writings.take(key);
+  const second = writings.take(key);
+  assert.equal(first.first, true);
+  assert.equal(second.first, false);
+  assert.equal(first.writing, second.writing);
+
+  const awayGate = deferred<void>();
+  first.writing.mine = true;
+  first.writing.text = "before send";
+  first.writing.away = awayGate.promise;
+
+  const leave1 = first.leave();
+  const leave1Again = first.leave();
+  await clock.flushMicrotasks();
+  assert.equal(store.events.filter(e => e.startsWith("put:")).length, 0);
+
+  first.writing.text = "merged while away";
+  first.writing.away = undefined;
+  awayGate.resolve();
+  await Promise.all([leave1, leave1Again]);
+  assert.equal((await store.get(key))?.text, "merged while away");
+
+  const third = writings.take(key);
+  assert.equal(third.first, false);
+  assert.equal(third.writing, first.writing);
+  await second.leave();
+  await third.leave();
+
+  const day = 86_400_000;
+  const openKey: DraftKey = ["old", "open"];
+  const keepKey: DraftKey = ["old", "89"];
+  const dropKey: DraftKey = ["old", "91"];
+  store.seed({ key: openKey, text: "still open", at: new Date(clock.now() - 120 * day).toISOString() });
+  store.seed({ key: keepKey, text: "89 days", at: new Date(clock.now() - 89 * day).toISOString() });
+  store.seed({ key: dropKey, text: "91 days", at: new Date(clock.now() - 91 * day).toISOString() });
+  const held = writings.take(openKey);
+
+  await writings.tidy();
+  const remaining = (await store.list()).map(d => d.key.join(":")).sort();
+  assert.deepEqual(remaining, ["old:89", "old:open", "shared:two-windows"]);
+  await held.leave();
+});
+
+test("real-file stand-in DraftStore survives SIGKILL mid-process and preserves sending key, picks, and question", async () => {
+  const dir = await mkdtemp(path.join(os.tmpdir(), "orbit-drafts-kill-"));
+  const store = new FileDraftStore(dir);
+  const standinsUrl = pathToFileURL(path.join(import.meta.dirname, "test-standins.ts")).href;
+  const draftsUrl = pathToFileURL(path.join(import.meta.dirname, "../../../src/ui/rich-field/drafts.ts")).href;
+  try {
+    const script = `
+      import { Writing } from ${JSON.stringify(draftsUrl)};
+      import { FileDraftStore } from ${JSON.stringify(standinsUrl)};
+      const store = new FileDraftStore(${JSON.stringify(dir)});
+      const writing = new Writing(store, ["crash", "sigkill"]);
+      await writing.load(() => {});
+      writing.mine = true;
+      writing.text = "Hello @AlphainO before kill";
+      writing.picks = [{ id: "p1", trigger: "mention.name", value: "agent:AlphainO", text: "@AlphainO", from: 6, to: 15 }];
+      writing.sending = "idem-kill-key-1";
+      writing.sendingQuestion = "agreed";
+      await writing.flush();
+      process.stdout.write("READY\\n");
+      setInterval(() => {}, 1000);
+    `;
+
+    const child = spawn(process.execPath, ["--input-type=module", "-e", script], {
+      stdio: ["ignore", "pipe", "pipe"],
+    });
+    let stderr = "";
+    child.stderr.on("data", chunk => {
+      stderr += String(chunk);
+    });
+    await new Promise<void>((resolve, reject) => {
+      child.once("exit", code => reject(new Error(`child exited early (${code}): ${stderr}`)));
+      child.stdout.on("data", chunk => {
+        if (String(chunk).includes("READY")) resolve();
+      });
+    });
+    child.kill("SIGKILL");
+    const [code, signal] = await new Promise<[number | null, NodeJS.Signals | null]>(resolve => {
+      child.once("exit", (exitCode, exitSignal) => resolve([exitCode, exitSignal]));
+    });
+    assert.equal(code, null);
+    assert.equal(signal, "SIGKILL");
+
+    const recovered: Draft | null = await store.get(["crash", "sigkill"]);
+    assert.ok(recovered);
+    assert.equal(recovered.text, "Hello @AlphainO before kill");
+    assert.equal(recovered.sending, "idem-kill-key-1");
+    assert.equal(recovered.question, "agreed");
+    assert.equal(recovered.picks?.length, 1);
+    assert.equal(recovered.picks?.[0]?.value, "agent:AlphainO");
+  } finally {
+    await store.dispose();
+  }
+});

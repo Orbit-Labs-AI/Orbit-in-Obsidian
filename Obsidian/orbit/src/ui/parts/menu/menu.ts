@@ -81,7 +81,7 @@ export const Menu = component({
     if (opensOf(line.onPress) === "menu") return openBeside(id, keys, event);
     const stays = line.checked !== undefined && typeof given() === "function";
     if (!stays) root.close("done");
-    try { void Promise.resolve(line.onPress({ ...origin, event })).catch(error => origin.ground.report(error)); } catch (error) { origin.ground.report(error); }
+    try { void Promise.resolve(line.onPress({ ...origin, event })).catch(error => origin.ground.host.report(error, origin.ground)); } catch (error) { origin.ground.host.report(error, origin.ground); }
   };
   const go = (line: Line | undefined) => {
     if (!line) return;

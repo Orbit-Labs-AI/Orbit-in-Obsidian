@@ -11,7 +11,7 @@ const Shown = component({
 }, ui => ({ example }) => example.draw(ui.ground, ui.life));
 
 /** These need the whole width; the others stand beside each other. */
-const WIDE = new Set(["toolbar", "tree-table", "text-field", "alert-bar", "advanced", "foot-line", "dialog"]);
+const WIDE = new Set(["toolbar", "tree-table", "text-field", "plain-field", "picker", "date-field", "switch", "checkbox", "alert-bar", "advanced", "foot-line", "dialog", "page", "interactive-block"]);
 const words = { keys: ["按键", "Keys"], more: ["何时用它，何时不用：", "When to use it, and when not: "] } satisfies Record<string, Words>;
 
 export type Shelf = { readonly part: string; readonly index: number; readonly example: Example; readonly mounted: Mounted; readonly element: HTMLElement };
@@ -21,7 +21,7 @@ export function openGallery(host: Host, place: HTMLElement, only?: readonly stri
   const view = place.ownerDocument, shelves: Shelf[] = [], language = host.language.peek(), say = (text: Words) => inLanguage(text, language);
   const add = (parent: HTMLElement, tag: string, name: string, text = "") => { const element = view.createElement(tag); element.className = `orbit gallery-${name}`; element.textContent = text; parent.append(element); return element; };
   const root = add(place, "div", "parts"), wanted: ((next: () => void) => () => void)[] = [], active = view.activeElement as HTMLElement | null;
-  for (const { declaration, examples } of stock) {
+  for (const { group, declaration, examples } of stock) {
     if (only && !only.includes(declaration.id)) continue;
     const part = add(root, "section", "part"), head = add(part, "header", "head");
     part.dataset.id = declaration.id;
@@ -29,7 +29,7 @@ export function openGallery(host: Host, place: HTMLElement, only?: readonly stri
     add(name, "span", "other", declaration.name[language === "zh" ? 1 : 0]);
     add(head, "p", "purpose", say(declaration.purpose));
     const states = add(part, "div", "states");
-    states.toggleAttribute("data-wide", WIDE.has(declaration.id));
+    states.toggleAttribute("data-wide", group === "lists" || WIDE.has(declaration.id));
     examples.forEach((example, index) => {
       const box = add(states, "figure", "example"), caption = add(box, "figcaption", "caption", say(example.name)), ground = add(box, "div", "ground");
       caption.title = example.shows.map(state => say(declaration.states[state]!)).join(language === "zh" ? "；" : "; ");
