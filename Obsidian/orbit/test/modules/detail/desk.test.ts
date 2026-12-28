@@ -1,6 +1,6 @@
 import { deepStrictEqual, ok, strictEqual } from "node:assert/strict";
 import { test } from "node:test";
-import { blanks, detailModule, type Seen, type Text } from "../../../src/contracts/detail.ts";
+import { blanks, detailModule, keepBlank, type Seen, type Text } from "../../../src/contracts/detail.ts";
 import { editorModule } from "../../../src/contracts/editor.ts";
 import { createProject, projectModule, projects } from "../../../src/contracts/project.ts";
 import { archiveTask, createTask, taskModule, tasks, updateTask, type TaskKey } from "../../../src/contracts/task.ts";
@@ -15,17 +15,22 @@ const modules: readonly Module[] = [
 ];
 type Told = Parameters<DeskPorts["tell"]>[0];
 async function begin(device: Device) {
-  const { world } = device, orbit: Orbit = await device.open(), end = new AbortController(), stay: Stay = orbit.stay(orbit.me, end.signal);
+  const { world } = device, orbit: Orbit = await device.open(), end = new AbortController();
   for (const name of ["project", "task", "detail"]) await world.finish(orbit.part(name).start());
   const told: Told[] = [], said: { item: Key; open: boolean }[] = [], shown: { how: string; what: Shown }[] = [], errors: unknown[] = [];
+  let full = false;
+  const during = (signal: AbortSignal): Stay => {
+    const one = orbit.stay(orbit.me, signal), call = (of: { readonly id: string }, ...more: readonly unknown[]) => full && of.id === keepBlank.id ? Promise.reject(new Error("no room")) : (one.call as (...all: readonly unknown[]) => unknown)(of, ...more);
+    return Object.create(one, { call: { value: call } }) as Stay;
+  };
   const desk: Desk = new Desk({
-    stay, during: signal => orbit.stay(orbit.me, AbortSignal.any([end.signal, signal])), pressed: event => event === "click" ? orbit.press() : undefined, tell: note => { told.push(note); }, report: error => { errors.push(error); },
+    stay: during(end.signal), during: signal => during(AbortSignal.any([end.signal, signal])), pressed: event => event === "click" ? orbit.press() : undefined, tell: note => { told.push(note); }, report: error => { errors.push(error); },
     say: one => { said.push(one); }, wait: (ms, run) => world.later(ms, run), random: () => String(world.below(1e9)),
   }, { show: (what, how) => { shown.push({ how, what }); }, close: () => { void desk.closed(desk.top!); }, back: () => { void desk.closed(desk.top!); } });
   const make = async (input: object) => (await world.finish(orbit.me.call(createTask, input as never))).out.tasks as TaskKey[];
   const change = (key: TaskKey, set: object) => world.finish(orbit.me.call(updateTask, { tasks: [key], set } as never));
   const open = async (item: Key, among?: readonly Key[]) => { await world.finish(desk.open({ item, ...(among && { among }) })); await world.run(); return desk.top as Page; };
-  return { world, device, orbit, me: orbit.me, desk, told, said, shown, errors, make, change, open, blank: () => desk.top as Blank };
+  return { world, device, orbit, me: orbit.me, desk, told, said, shown, errors, make, change, open, blank: () => desk.top as Blank, fill: (now: boolean) => { full = now; } };
 }
 const alone = () => begin(new Device(new World(5), modules, "ada"));
 const step = (page: Page, id: string) => { const now = page.now.peek(); return now?.fate === "here" ? now.steps.find(one => one.id === id)! : undefined!; };
@@ -185,6 +190,23 @@ test("each empty page keeps its own words and place; another begins empty, and t
   const row = me.get(tasks, made as TaskKey)!;
   deepStrictEqual([row.title, row.project, desk.waiting.peek().map(one => one.title), desk.top], ["Words for the guide", guide, ["Words for the other"], null]);
   deepStrictEqual(here.said.at(-1), { item: made, open: false });
+});
+
+test("where the device can keep nothing more, the person is told as he leaves, until he has seen it, and the words are there when he comes back", async () => {
+  const { world, desk, told, make, open, blank, errors, fill } = await alone(), [key] = await make({ title: "One" }), page = await open(key!);
+  page.writes({ settle: async () => "only here" });
+  await world.finish(desk.closed(page));
+  fill(true);
+  await world.finish(desk.openNew("task.create", {}));
+  const empty = blank();
+  empty.change("title", "Words for the guide");
+  await world.finish(desk.closed(empty));
+  deepStrictEqual(told.map(note => [note.title, note.says.en.slice(0, 23), note.lasting]), [["One", "This device has no room", true], ["Words for the guide", "This device has no room", true]]);
+  ok(errors.length > 0);
+  fill(false);
+  strictEqual(await world.finish(desk.resume(empty.key)), true);
+  strictEqual(blank().title, "Words for the guide");
+  ok(await world.finish(desk.create(blank(), undefined)));
 });
 
 test("a new task without a title is not sent and says so; one that is refused keeps everything, and what is empty is left out", async () => {

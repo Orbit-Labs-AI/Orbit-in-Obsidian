@@ -4,7 +4,7 @@ import { moveInOrder, rankAfter } from "../../shared/rank.ts";
 import { state, type State } from "../../ui/index.ts";
 import { controlOf } from "./rules.ts";
 
-export interface Note { readonly key: string; readonly title: string; readonly says: Name; readonly tone?: "warn"; readonly item?: Key; readonly undo?: () => Promise<unknown> }
+export interface Note { readonly key: string; readonly title: string; readonly says: Name; readonly tone?: "warn"; readonly lasting?: true; readonly item?: Key; readonly undo?: () => Promise<unknown> }
 export interface Ports {
   readonly stay: Stay;
   during(signal: AbortSignal): Stay;
@@ -21,7 +21,9 @@ export type Saved = { readonly done: true; readonly base?: Text } | { readonly f
 type Shown = Extract<ItemNow, { readonly item: Seen }>;
 const words = {
   failed: { zh: "没有完成，请再试一次。", en: "It did not work. Try again." },
+  onlyHere: { zh: "这台设备存不下刚写的内容。请在关闭 Obsidian 之前再打开它，保存或复制。", en: "This device has no room for what you just wrote. Open it again and save or copy it before Obsidian closes." },
 } satisfies Record<string, Name>;
+export const { onlyHere } = words;
 export const reasonOf = (error: unknown): Name => error instanceof Refusal ? error.says : words.failed;
 export const shownOf = (now: ItemNow | null): Shown | null => now && "item" in now ? now : null;
 const SHOWN_AFTER_MS = 2_000, DRAWN_AFTER_MS = 300;
@@ -181,7 +183,8 @@ export class Page {
     if (this.#left) return;
     this.#left = true;
     this.#wake();
-    await Promise.allSettled([...this.#texts].map(text => text.settle()));
+    const settled = await Promise.allSettled([...this.#texts].map(text => text.settle()));
+    if (settled.some(one => one.status === "rejected" || one.value === "only here")) this.#ports.tell({ key: `${this.key}:only-here`, title: this.title, says: onlyHere, tone: "warn", lasting: true, item: this.key });
     await this.#queue;
     this.#end.abort();
   }

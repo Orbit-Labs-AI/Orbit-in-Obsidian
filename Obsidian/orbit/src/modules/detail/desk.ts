@@ -2,7 +2,7 @@ import { blanks, items, openItem, openNew, parts, showing, type BlankKey, type I
 import { Refusal, type Item, type Key } from "../../kernel/index.ts";
 import { state } from "../../ui/index.ts";
 import { Blank } from "./blank.ts";
-import { Page, type Note, type Part, type Ports } from "./page.ts";
+import { onlyHere, Page, type Note, type Part, type Ports } from "./page.ts";
 import { along } from "./rules.ts";
 
 export type Shown = Page | Blank;
@@ -31,6 +31,7 @@ export class Desk {
   #kinds: readonly Kind[] = [];
   #others: readonly Other[] = [];
 
+  readonly #unkept = new Map<BlankKey, { readonly by: string; readonly values: unknown; readonly sent: boolean }>();
   readonly #ready: Promise<unknown>;
 
   constructor(ports: DeskPorts, stage: Stage) {
@@ -88,7 +89,7 @@ export class Desk {
   }
 
   async resume(key: BlankKey): Promise<boolean> {
-    const row = this.ports.stay.get(blanks, key), kind = row && this.#kinds.find(one => one.data.creates?.by.id === row.by);
+    const row = this.#unkept.get(key) ?? this.ports.stay.get(blanks, key), kind = row && this.#kinds.find(one => one.data.creates?.by.id === row.by);
     if (!row || !kind) return false;
     if (this.#ground.peek().some(shown => shown.key === key)) return true;
     const blank = new Blank(this.ports, kind.data, kind.code ?? await kind.load(), key, row.values as Values, this.ports.wait, true);
@@ -119,8 +120,14 @@ export class Desk {
     if (shown instanceof Page && !ground.length) this.ports.say({ item: shown.key, open: false });
     else if (below instanceof Page) this.ports.say({ item: below.key, open: true });
     if (!ground.length) this.trail.value = null;
+    await this.#leave(shown);
+  }
+  async #leave(shown: Shown): Promise<void> {
     const left = await shown.leave();
-    if (shown instanceof Blank && left === "kept") this.ports.tell({ key: shown.key, title: shown.title, says: kept, blank: shown.key });
+    if (!(shown instanceof Blank)) return;
+    this.#unkept.delete(shown.key);
+    if (left === "only here") this.#unkept.set(shown.key, { by: shown.data.creates!.by.id, values: shown.values.peek(), sent: false });
+    if (left && left !== "empty") this.ports.tell({ key: shown.key, title: shown.title, blank: shown.key, ...(left === "kept" ? { says: kept } : { says: onlyHere, tone: "warn", lasting: true }) });
   }
 
   async #show(kind: Kind, item: Key, how: "open" | "into" | "instead", at: string | null): Promise<void> {
@@ -137,10 +144,7 @@ export class Desk {
   #place(shown: Shown, how: "open" | "into" | "instead"): void {
     const before = this.#ground.peek();
     this.#ground.value = [...how === "instead" ? before.slice(0, -1) : before, shown];
-    if (how === "instead" && before.length) void before.at(-1)!.leave().then(left => {
-      const old = before.at(-1)!;
-      if (old instanceof Blank && left === "kept") this.ports.tell({ key: old.key, title: old.title, says: kept, blank: old.key });
-    });
+    if (how === "instead" && before.length) void this.#leave(before.at(-1)!);
     this.stage.show(shown, how);
     if (shown instanceof Page) this.ports.say({ item: shown.key, open: true });
   }
