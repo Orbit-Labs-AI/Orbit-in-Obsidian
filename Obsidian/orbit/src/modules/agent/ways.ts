@@ -2,6 +2,7 @@ import type { KeptAnswer } from "../../contracts/answer.ts";
 import { commentOf, createComment, replyTo, type CommentKey } from "../../contracts/comment.ts";
 import type { RequestKey } from "../../contracts/mention.ts";
 import type { Key, Operation, Speaker } from "../../kernel/index.ts";
+import { isNote, noteWay } from "./note.ts";
 
 export type Fate = { readonly is: "written"; readonly answer: Key | null } | { readonly is: "never" } | { readonly is: "unclear" };
 
@@ -26,9 +27,8 @@ function saying<I>(operation: Operation<I, { readonly comment: CommentKey }>, in
 
 export function wayTo(request: RequestKey, { to, text }: Pick<KeptAnswer, "to" | "text">): Way | null {
   const key = replyKey(request), comment = commentOf(key);
-  switch (to?.how) {
-    case "reply": return saying(replyTo, { thread: to.thread, ...(to.after !== null && { after: to.after }), text, comment }, key);
-    case "comment": return saying(createComment, { on: to.on, text, comment }, key);
-    default: return null;
-  }
+  if (!to) return null;
+  if (isNote(to)) return noteWay(to, text, key);
+  if (to.how === "reply") return saying(replyTo, { thread: to.thread, ...(to.after !== null && { after: to.after }), text, comment }, key);
+  return saying(createComment, { on: to.on, text, comment }, key);
 }

@@ -1,66 +1,11 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import type { Handoff, Why } from "../../../src/contracts/agent.ts";
-import { answering, answers, dropAnswer, keepAnswer, placeAnswer, viewAnswer, type Answering, type Draft } from "../../../src/contracts/answer.ts";
-import { commentModule, commentOf, comments, createComment, resolveThread, threads, type CommentKey } from "../../../src/contracts/comment.ts";
-import type { NewRequest } from "../../../src/contracts/mention.ts";
-import { contract, implement, Refusal, type Guard, type Key, type Module } from "../../../src/kernel/index.ts";
-import { createCommentModule } from "../../../src/modules/comment/index.ts";
-import { Bench, TASK } from "./bench.ts";
-
-const TEXT = "Twelve labels are missing.";
-type May = Guard["may"];
-
-class Desk extends Bench {
-  readonly gate: { may: May; privacy: "shared" | "private" };
-  answering!: Answering;
-  drafts: Draft[] = [];
-  ends: (Why | null)[] = [];
-
-  constructor() {
-    const gate: Desk["gate"] = { may: () => ({ yes: true }), privacy: "shared" };
-    const access = contract({ id: "access", name: { zh: "权限", en: "Access" }, guards: true });
-    const more: Module[] = [
-      { of: commentModule, load: async () => ({ default: createCommentModule({ privacy: () => gate.privacy }) }) },
-      { of: access, load: async () => ({ default: implement(access, () => ({ guard: { may: asked => gate.may(asked), sees: () => true } })) }) },
-    ];
-    super({ more });
-    this.gate = gate;
-    this.program.work = async handoff => {
-      const draft = this.begin(handoff);
-      draft.say(TEXT);
-      return this.end(draft);
-    };
-  }
-  override async open(): Promise<this> {
-    await super.open();
-    this.orbit.me.live(answers, {}, () => undefined);
-    this.orbit.me.live(comments, {}, () => undefined);
-    this.orbit.me.live(threads, {}, () => undefined);
-    this.orbit.me.items(answering, ([one]) => { if (one?.code) this.answering = one.code; });
-    await this.pass();
-    return this;
-  }
-  begin(handoff: Handoff): Draft { const draft = this.answering.begin(handoff); this.drafts.push(draft); return draft; }
-  async end(draft: Draft): Promise<Why | null> { const why = await draft.finish(); this.ends.push(why); return why; }
-
-  async question(text = "How many labels? @AlphainO", key = "asked"): Promise<CommentKey> {
-    return (await this.soon(this.orbit.me.call(createComment, { on: { item: TASK }, text, comment: commentOf(key) }))).out.comment;
-  }
-  async ask(on: Key): Promise<NewRequest> {
-    const sent = await this.send(this.request({ about: [{ on: { to: "item", item: on }, seen: null, words: null, why: "here" }] }));
-    await this.pass();
-    return sent;
-  }
-  all() { return [...this.orbit.me.all(comments)]; }
-  by(text: string) { return this.all().filter(({ said }) => said.text === text); }
-  kept(sent: NewRequest) { return this.orbit.me.get(answers, sent.ask.request); }
-  state(sent: NewRequest) { const row = this.row(sent.ask.request); return [row?.state, row?.why ?? null]; }
-  look(sent: NewRequest) { return this.soon(this.orbit.me.call(viewAnswer, { request: sent.ask.request })).then(({ out }) => out); }
-  place(sent: NewRequest, seen: string) { return this.soon(this.orbit.me.call(placeAnswer, { request: sent.ask.request, seen }, { press: this.orbit.press() })).then(({ out }) => out.answer); }
-}
-const refused = (code: string) => (error: unknown) => error instanceof Refusal && error.code === code;
-const no: May = asked => asked.by.agent ? { yes: false, code: "not-allowed", says: { zh: "没有权限", en: "No right" } } : { yes: true };
+import { dropAnswer, keepAnswer, placeAnswer } from "../../../src/contracts/answer.ts";
+import { commentOf, comments, createComment, resolveThread, threads } from "../../../src/contracts/comment.ts";
+import type { Key } from "../../../src/kernel/index.ts";
+import { TASK } from "./bench.ts";
+import { Desk, no, refused, TEXT } from "./desk.ts";
 
 test("the answer to a question in a comment stands once in its thread, under the name of the agent and this run", { tags: ["agent.answer-in-note", "agent.once"] }, async () => {
   const desk = await new Desk().open(), question = await desk.question(), sent = await desk.ask(question);
@@ -231,4 +176,16 @@ test("closing Orbit in the middle keeps what had been said, and nothing is writt
   await desk.soon(desk.orbit.leaving());
   await desk.again();
   assert.deepEqual([desk.by("Twelve la").length, desk.kept(sent)?.text, desk.kept(sent)?.why, desk.kept(sent)?.whole], [0, "Twelve la", "broken", false]);
+});
+
+test("a first start that fails neither hangs nor answers for the next request", { tags: ["agent.answer-in-note", "agent.once"] }, async () => {
+  const desk = await new Desk().open(), question = await desk.question(), work = desk.program.work;
+  desk.program.work = async handoff => { desk.begin(handoff).say("Twelve la"); throw new Error("the store can't be opened"); };
+  const first = await desk.ask(question);
+  assert.deepEqual([desk.state(first), desk.kept(first)?.why], [["failed", "unavailable"], "broken"]);
+  desk.program.work = work;
+  const second = await desk.question("And now? @AlphainO", "again"), request = desk.request({ key: "again", about: [{ on: { to: "item", item: second }, seen: null, words: null, why: "here" }] });
+  await desk.send(request);
+  await desk.pass();
+  assert.deepEqual([desk.state(request), desk.by(TEXT).map(({ after }) => after), desk.kept(first)?.text], [["answered", null], [second], "Twelve la"]);
 });
