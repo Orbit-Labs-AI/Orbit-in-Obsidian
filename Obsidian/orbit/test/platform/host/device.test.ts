@@ -1,8 +1,21 @@
 import { strict as assert } from "node:assert";
 import { test } from "node:test";
-import { device, hash, random } from "../../../src/platform/host/device.ts";
+import { device, hash, random, person } from "../../../src/platform/host/device.ts";
 import { choose, type Location } from "../../../src/platform/host/location.ts";
+import { projection } from "../../../src/platform/host/storage.ts";
 import { type Local } from "../../../src/platform/host/local.ts";
+
+test("the vault's local author survives restarts and name changes, never coming from another vault", async () => {
+  const here = projection();
+  const first = await person(here, "  乔 ", "zh");
+  assert.equal(first.name, "乔");
+  assert.equal((await person(here, "Other", "en")).id, first.id);
+  assert.equal((await person(here, "Other", "en")).name, "Other");
+  const other = await person(projection(), "", "en");
+  assert.equal(other.name, "Me");
+  assert.notEqual(first.id, other.id);
+  assert.equal((await person(projection(), undefined, "zh")).name, "我");
+});
 
 test("only a move can keep a desktop device and its drafts; a copy cannot", async () => {
   const previous: Location = { folder: "/old", image: "first", retired: [] };

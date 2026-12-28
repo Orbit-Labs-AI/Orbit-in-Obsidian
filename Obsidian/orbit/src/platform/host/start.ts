@@ -1,7 +1,7 @@
 import { Platform, type App, type FileSystemAdapter } from "obsidian";
 import { Orbit, type Clock, type Module, type Setup } from "../../kernel/index.ts";
 import { clock } from "./clock.ts";
-import { device, hash, random } from "./device.ts";
+import { device, hash, person, random } from "./device.ts";
 import { phone, type Disk } from "./disk.ts";
 import { kernel, type Host } from "./kernel.ts";
 import { changed, type Tell } from "./messages.ts";
@@ -40,12 +40,12 @@ async function location(app: App) {
 }
 
 export interface Running {
-  readonly host: Host;
+  readonly host: Host & { readonly person: Awaited<ReturnType<typeof person>> };
   readonly orbit: Orbit;
   close(): Promise<void>;
 }
 
-async function run(app: App, modules: readonly Module[], setup: Setup, tell: Tell, signal: AbortSignal): Promise<Running> {
+async function run(app: App, modules: readonly Module[], setup: Setup, tell: Tell, language: "en" | "zh", signal: AbortSignal): Promise<Running> {
   const place = await location(app);
   const memory = await owner(place, signal, tell);
   const lifetime = new AbortController();
@@ -69,12 +69,14 @@ async function run(app: App, modules: readonly Module[], setup: Setup, tell: Tel
         return files.list(folder, owner);
       },
     };
-    const host: Host = {
+    const vault = app.vault as { getConfig?(key: string): unknown };
+    const host: Running["host"] = {
+      person: await person(memory.local, vault.getConfig?.("userName"), language),
       ...offline(disk),
       local: memory.local, device: identity, clock: time,
       lacks: null, form: place.exists ? "computer" : "phone", hash, random,
     };
-    orbit = await Orbit.open(kernel(host), modules, setup);
+    orbit = await Orbit.open(kernel(host), modules, { ...setup, person: host.person.id });
     await orbit.settled;
     return { host, orbit, close };
   } catch (error) {
@@ -85,11 +87,11 @@ async function run(app: App, modules: readonly Module[], setup: Setup, tell: Tel
 
 const windows = new WeakMap<App, { ready: Promise<Running>; stop: AbortController; users: number }>();
 
-export function start(app: App, modules: readonly Module[], setup: Setup, tell: Tell) {
+export function start(app: App, modules: readonly Module[], setup: Setup, tell: Tell, language: "en" | "zh") {
   let home = windows.get(app);
   if (!home) {
     const stop = new AbortController();
-    home = { ready: run(app, modules, setup, tell, stop.signal), stop, users: 0 };
+    home = { ready: run(app, modules, setup, tell, language, stop.signal), stop, users: 0 };
     windows.set(app, home);
   }
   const current = home;

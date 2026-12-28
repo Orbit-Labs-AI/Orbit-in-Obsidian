@@ -1,11 +1,11 @@
 import { getLanguage, Notice, Plugin } from "obsidian";
-import type { Module, Name, Setup } from "./kernel/index.ts";
+import { modules } from "./modules/index.ts";
+import type { Name, Setup } from "./kernel/index.ts";
 import { lacks } from "./platform/host/clock.ts";
 import type { Running, start } from "./platform/host/start.ts";
 import { failed } from "./platform/host/messages.ts";
 
 export default class OrbitPlugin extends Plugin {
-  readonly modules: readonly Module[] = [];
   readonly setup: Setup = {};
   running: Running | undefined;
   #window: ReturnType<typeof start> | undefined;
@@ -18,7 +18,7 @@ export default class OrbitPlugin extends Plugin {
     if (missing) return tell(missing);
     const { start } = await import("./platform/host/start.ts");
     if (this.#closing) return;
-    this.#window = start(this.app, this.modules, this.setup, tell);
+    this.#window = start(this.app, modules, this.setup, tell, language);
     this.registerEvent(this.app.workspace.on("quit", tasks => tasks.add(() => this.close())));
     try {
       const running = await this.#window.ready;
