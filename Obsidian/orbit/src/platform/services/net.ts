@@ -1,4 +1,3 @@
-import type { RequestUrlParam, RequestUrlResponse } from "obsidian";
 import { Refusal } from "../../kernel/index.ts";
 import type { Net, NetRequest, NetResponse } from "./contract.ts";
 
@@ -128,6 +127,7 @@ export function createNetController(options: {
         if (typeof request.body === "string") stats.bytesOut += new TextEncoder().encode(request.body).byteLength;
         else if (request.body instanceof Uint8Array) stats.bytesOut += request.body.byteLength;
         const response = await options.transport({ ...request, most }, scope);
+        if (scope.aborted) throw enabled ? stoppedRefusal() : offRefusal();
         if (response.body.byteLength > most) throw tooLargeRefusal(most);
         stats.bytesIn += response.body.byteLength;
         return response;
@@ -168,53 +168,62 @@ export function createNetController(options: {
   };
 }
 
-export function createRequestUrlTransport(
-  requestUrl: (request: RequestUrlParam) => Promise<RequestUrlResponse>,
-): NetTransport {
-  return async (request, signal) => {
-    if (signal.aborted) throw stoppedRefusal();
-    const headers: Record<string, string> = {};
-    if (request.headers) {
-      for (const [k, v] of Object.entries(request.headers)) headers[k] = v;
-    }
-    let body: string | ArrayBuffer | undefined;
-    if (typeof request.body === "string") {
-      body = request.body;
-    } else if (request.body instanceof Uint8Array) {
-      body = request.body.buffer.slice(request.body.byteOffset, request.body.byteOffset + request.body.byteLength) as ArrayBuffer;
-    }
-    const abortPromise = new Promise<never>((_, reject) => {
-      signal.addEventListener("abort", () => reject(stoppedRefusal()), { once: true });
+const phoneTransport: NetTransport = async (request, signal) => {
+  if (typeof fetch !== "function" || typeof Request !== "function" || !("signal" in Request.prototype)
+    || typeof Response !== "function" || !("body" in Response.prototype) || typeof ReadableStream !== "function") {
+    throw new Refusal("off", {
+      en: "This phone cannot stop a download or check its size while receiving it.",
+      zh: "此手机不支持在下载过程中停止传输或检查响应大小。",
     });
-    const response = await Promise.race([
-      requestUrl({
-        url: request.url,
-        method: request.method ?? "GET",
-        headers,
-        ...(body !== undefined ? { body } : {}),
-        throw: false,
-      }),
-      abortPromise,
-    ]);
-    const contentLength = Number(response.headers["content-length"] ?? response.headers["Content-Length"]);
-    if (Number.isFinite(contentLength) && contentLength > request.most) throw tooLargeRefusal(request.most);
-    const bytes = new Uint8Array(response.arrayBuffer);
-    if (bytes.byteLength > request.most) throw tooLargeRefusal(request.most);
-    const outHeaders: Record<string, string> = {};
-    for (const [k, v] of Object.entries(response.headers)) outHeaders[k.toLowerCase()] = v;
-    return { status: response.status, headers: outHeaders, body: bytes };
-  };
-}
+  }
+  const response = await fetch(request.url, {
+    method: request.method ?? "GET",
+    headers: { ...request.headers },
+    ...(request.body === undefined ? {} : { body: typeof request.body === "string" ? request.body : new Uint8Array(request.body) }),
+    credentials: "omit",
+    signal,
+  });
+  const headers: Record<string, string> = {};
+  response.headers.forEach((value, key) => { headers[key] = value; });
+  const reader = response.body?.getReader();
+  if (!reader) return { status: response.status, headers, body: new Uint8Array() };
+  const chunks: Uint8Array[] = [];
+  let total = 0;
+  try {
+    if (Number(headers["content-length"]) > request.most) {
+      await reader.cancel();
+      throw tooLargeRefusal(request.most);
+    }
+    while (true) {
+      const chunk = await reader.read();
+      if (chunk.done) break;
+      total += chunk.value.byteLength;
+      if (total > request.most) {
+        await reader.cancel();
+        throw tooLargeRefusal(request.most);
+      }
+      chunks.push(chunk.value);
+    }
+  } finally {
+    reader.releaseLock();
+  }
+  const body = new Uint8Array(total);
+  let offset = 0;
+  for (const chunk of chunks) {
+    body.set(chunk, offset);
+    offset += chunk.byteLength;
+  }
+  return { status: response.status, headers, body };
+};
 
 export async function createObsidianNet(options: {
   readonly desktop: boolean;
-  readonly requestUrl: (request: RequestUrlParam) => Promise<RequestUrlResponse>;
   readonly isOnline?: () => boolean;
   readonly maxConcurrent?: number;
   readonly maxBytes?: number;
   readonly signal: AbortSignal;
 }): Promise<NetController> {
-  let transport: NetTransport = createRequestUrlTransport(options.requestUrl);
+  let transport: NetTransport = phoneTransport;
   if (options.desktop) {
     const desktopNet = await import("../desktop/net.ts");
     transport = desktopNet.desktopNetTransport;

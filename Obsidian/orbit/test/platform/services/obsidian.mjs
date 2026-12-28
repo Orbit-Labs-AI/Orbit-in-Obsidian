@@ -345,6 +345,7 @@ async function testWorkerInObsidian(host) {
 }
 
 const server = http.createServer((req, res) => {
+  res.setHeader("Access-Control-Allow-Origin", "*");
   if (req.url === "/ok") {
     res.writeHead(200, { "content-type": "text/plain" });
     res.end("orbit-net-ok");

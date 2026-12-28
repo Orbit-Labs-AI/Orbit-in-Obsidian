@@ -59,8 +59,9 @@ function sendOnce(
       const status = res.statusCode ?? 0;
       const resHeaders = normalizeHeaders(res.headers);
       if (REDIRECT_CODES.has(status) && resHeaders["location"]) {
-        res.resume();
-        return finish(() => resolve({ status, headers: resHeaders, body: new Uint8Array(0) }));
+        res.once("close", () => finish(() => resolve({ status, headers: resHeaders, body: new Uint8Array(0) })));
+        res.destroy();
+        return;
       }
       const declared = Number(resHeaders["content-length"]);
       if (Number.isFinite(declared) && declared > most) {

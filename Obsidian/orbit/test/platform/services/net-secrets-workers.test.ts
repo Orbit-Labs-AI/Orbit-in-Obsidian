@@ -5,11 +5,37 @@ import { test } from "node:test";
 import { runInNewContext } from "node:vm";
 import { Refusal } from "../../../src/kernel/index.ts";
 import { buildPlugin } from "../../../scripts/build.ts";
-import { createWorkersController } from "../../../src/platform/services/index.ts";
+import { createObsidianNet, createWorkersController } from "../../../src/platform/services/index.ts";
 import { fixture } from "../../build/fixture.ts";
 import { createFakeNet } from "../../kit/services/net.ts";
 import { createFakeSecrets } from "../../kit/services/secrets.ts";
 import { createFakeWorkers } from "../../kit/services/workers.ts";
+
+test("a phone keeps the only slot until an oversized streaming response is cancelled", async t => {
+  const pending = Promise.withResolvers<void>();
+  const cancelling = Promise.withResolvers<void>();
+  let started = 0;
+  t.mock.method(globalThis, "fetch", async () => {
+    if (++started === 2) return new Response("ok");
+    return new Response(new ReadableStream({
+      start(stream) { stream.enqueue(new Uint8Array(9)); },
+      async cancel() { cancelling.resolve(); await pending.promise; },
+    }));
+  });
+  const signal = new AbortController().signal;
+  const phone = await createObsidianNet({ desktop: false, maxConcurrent: 1, signal });
+  const request = { url: "https://example.test/", most: 8, why: "limit" };
+  const first = assert.rejects(phone.service.fetch(request, signal), { code: "too-large" });
+  await cancelling.promise;
+  const second = phone.service.fetch(request, signal);
+  await Promise.resolve();
+  assert.equal(started, 1);
+  assert.equal(phone.stats.active, 1);
+  pending.resolve();
+  await first;
+  assert.equal(new TextDecoder().decode((await second).body), "ok");
+  assert.equal(phone.stats.active, 0);
+});
 
 test("net enforces global concurrency, response size limit, abort and the off switch", async () => {
   const life = new AbortController();

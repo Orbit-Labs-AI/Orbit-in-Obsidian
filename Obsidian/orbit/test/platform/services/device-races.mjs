@@ -179,7 +179,7 @@ async function phoneNet(host) {
   let closed = false;
   const server = createServer((_, res) => {
     res.on("close", () => { closed = true; });
-    res.writeHead(200, { "Content-Type": "text/plain" });
+    res.writeHead(200, { "Content-Type": "text/plain", "Access-Control-Allow-Origin": "*" });
     res.write("ongoing");
     arrived.resolve(true);
   });
@@ -195,11 +195,12 @@ async function phoneNet(host) {
     const after = await host.eval(async () => {
       const plugin = app.plugins.plugins.orbit;
       const { net } = plugin.services;
+      const before = net.stats.active;
       await app.plugins.disablePlugin("orbit");
       await plugin.close();
       const answer = await window.stopped;
       delete window.stopped;
-      return { answer, active: net.stats.active };
+      return { before, answer, active: net.stats.active };
     });
     await delay(250);
     return { received, closed, ...after };
@@ -255,7 +256,7 @@ assert.deepEqual({
   markedEditorRevision: results.edit.origins.includes("typed") && results.edit.text.includes("human"),
   honestOrigin: ["other", "carrier"].includes(results.input.origin),
   waitedForSave: results.leaving.started && results.leaving.saved && !results.leaving.timedOut,
-  phoneTransportClosed: results.net.received && results.net.closed && results.net.active === 0,
+  phoneTransportClosed: results.net.received && results.net.before === 1 && results.net.closed && results.net.active === 0,
 }, {
   oneBatch: true,
   keptConcurrentEdit: true,

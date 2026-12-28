@@ -1,6 +1,6 @@
 import { EditorView } from "@codemirror/view";
 import type { Extension, StateField } from "@codemirror/state";
-import { editorInfoField, getLanguage, MarkdownView, Platform, requestUrl, type App, type FileSystemAdapter } from "obsidian";
+import { editorInfoField, getLanguage, MarkdownView, Platform, type App, type FileSystemAdapter } from "obsidian";
 import { offer, type Module, type Orbit, type Service, type Setup } from "../../kernel/index.ts";
 import { probeBorrowed, type BorrowedReport, type DesktopProbes } from "../borrowed.ts";
 import { clock as createClock } from "../host/clock.ts";
@@ -123,7 +123,6 @@ export async function createHostServices(options: {
 
   const netCtrl = await createObsidianNet({
     desktop,
-    requestUrl,
     isOnline: () => surroundingsCtrl.service.online,
     signal,
   });
