@@ -17,7 +17,9 @@ import { createObsidianPrinting, type PrintingController } from "./printing.ts";
 import { createObsidianProcesses, type ProcessesController } from "./processes.ts";
 import { createObsidianSaveAs } from "./save-as.ts";
 import { createObsidianSecrets } from "./secrets.ts";
+import { transferHost, type TransferHost } from "../../contracts/transfer.ts";
 import { createObsidianSurroundings, type SurroundingsController } from "./surroundings.ts";
+import { createObsidianTransferHost } from "./transfer.ts";
 import { createObsidianWorkers, type WorkersController } from "./workers.ts";
 
 export interface HostServicesRuntime {
@@ -192,10 +194,12 @@ async function prepareServices(options: HostServicesOptions, lifetime: AbortCont
   });
   const unbindLeaving = bindObsidianLeaving(app, leavingCtrl, signal);
 
+  const transferSvc = createObsidianTransferHost(app);
   const entries: (readonly [Service, unknown])[] = [
     offer<Files>(files, filesCtrl.provider),
     offer<Surroundings>(surroundings, surroundingsCtrl.service),
     offer<Net>(net, netCtrl.service),
+    offer<TransferHost>(transferHost, transferSvc),
   ];
   if (secretsSvc) entries.push(offer<Secrets>(secrets, secretsSvc));
   if (processesCtrl) entries.push(offer<Processes>(processes, processesCtrl.service));
