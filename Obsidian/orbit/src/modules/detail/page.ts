@@ -14,6 +14,8 @@ export interface Ports {
   wait(ms: number, run: () => void): () => void;
 }
 export interface Part { readonly name: string; readonly data: PartData; readonly code: PartCode | undefined }
+export interface Trouble { readonly says: Name; readonly wanted?: { readonly value: unknown } }
+export interface Writing { readonly field?: unknown; settle(): Promise<unknown> }
 export interface Home { readonly of: Collection<any>; readonly labels: Readonly<Record<string, Name>> }
 export interface Version { readonly value: unknown; readonly text?: string; readonly wrote: Stamp | null }
 export interface Rival { readonly path: string; readonly field: string; readonly name: Name; readonly long: boolean; readonly here: Version; readonly other: Version & { readonly wrote: Stamp }; readonly revision: Revision }
@@ -53,7 +55,7 @@ export class Page {
   readonly stay: Stay;
   readonly now = state<ItemNow | null>(null);
   readonly rows: Readonly<Record<string, State<readonly Row[] | null>>>;
-  readonly troubles = state<ReadonlyMap<string, Name>>(new Map());
+  readonly troubles = state<ReadonlyMap<string, Trouble>>(new Map());
   readonly question = state<Question | null>(null);
   readonly rivals = state<readonly Rival[]>([]);
   readonly news = state<readonly string[]>([]);
@@ -62,7 +64,8 @@ export class Page {
   readonly #end = new AbortController();
   readonly #newer = new Map<Revision, Revision>();
   readonly #waiting = new Set<() => void>();
-  readonly #texts = new Set<{ settle(): Promise<unknown> }>();
+  readonly #texts = new Set<Writing>();
+  mayLeave = false;
   #writing: string[] = [];
   #queue: Promise<unknown> = Promise.resolve();
   #last: (() => Promise<unknown>) | null = null;
@@ -109,16 +112,16 @@ export class Page {
   }
   choices(name: string): readonly Choice[] { return this.code.choices(name, this.key, this.stay); }
 
-  change(name: string, value: unknown, event?: unknown): Promise<boolean> {
-    const write = this.data.fields[name]!.write as unknown as (item: Seen, change: unknown) => Act, item = this.item;
-    return item ? this.#try(name, write(item, value), [name], event) : Promise.resolve(false);
+  change(name: string, value: unknown, event?: unknown, seen: Seen | null = this.item): Promise<boolean> {
+    const write = this.data.fields[name]!.write as unknown as (item: Seen, change: unknown) => Act;
+    return seen ? this.#try(name, write(seen, value), [name], event, { value }) : Promise.resolve(false);
   }
 
   mayMake(name: string): boolean { const { make } = this.data.fields[name]!; return make !== undefined && this.stay.may(make.act("x").by).yes; }
-  async make(name: string, words: string, event?: unknown): Promise<boolean> {
+  async make(name: string, words: string, event?: unknown, seen: Seen | null = this.item): Promise<boolean> {
     const { act, made } = this.data.fields[name]!.make!, { by, input } = act(words), press = by.agent === "never" ? this.#ports.pressed(event) : undefined;
     this.#clear(name);
-    try { return await this.change(name, (made as (out: unknown) => unknown)((await this.#ports.stay.call(by, input, press && { press })).out), event); } catch (error) { this.#fail(name, error); return false; }
+    try { return await this.change(name, (made as (out: unknown) => unknown)((await this.#ports.stay.call(by, input, press && { press })).out), event, seen); } catch (error) { this.#fail(name, error); return false; }
   }
 
   async save(name: string, text: string, base: Text): Promise<Saved> {
@@ -213,13 +216,14 @@ export class Page {
     if (texts.size && this.item?.revision === revision) this.rivals.value = found();
   }
 
-  writes(text: { settle(): Promise<unknown> }): () => void { this.#texts.add(text); return () => { this.#texts.delete(text); }; }
+  writes(text: Writing): () => void { this.#texts.add(text); return () => { this.#texts.delete(text); }; }
+  get writing(): boolean { return [...this.#texts].some(({ field }) => field); }
+  async keeps(): Promise<boolean> { return (await Promise.allSettled([...this.#texts].map(text => text.settle()))).every(one => one.status === "fulfilled" && one.value !== "only here"); }
   async leave(): Promise<void> {
     if (this.#left) return;
     this.#left = true;
     this.#wake();
-    const settled = await Promise.allSettled([...this.#texts].map(text => text.settle()));
-    if (settled.some(one => one.status === "rejected" || one.value === "only here")) this.#ports.tell({ key: `${this.key}:only-here`, title: this.title, says: onlyHere, tone: "warn", lasting: true, item: this.key });
+    if (!await this.keeps() && !this.mayLeave) this.#ports.tell({ key: `${this.key}:only-here`, title: this.title, says: onlyHere, tone: "warn", lasting: true, item: this.key });
     await this.#queue;
     this.#end.abort();
   }
@@ -233,10 +237,10 @@ export class Page {
       return true;
     } catch (error) { this.#fail(step.id, error); return false; }
   }
-  async #try(spot: string, act: Act, writes: readonly string[], event?: unknown): Promise<boolean> {
+  async #try(spot: string, act: Act, writes: readonly string[], event?: unknown, wanted?: { readonly value: unknown }): Promise<boolean> {
     if (!this.writable) return false;
     this.#clear(spot);
-    try { await this.#do(act, writes, event); return true; } catch (error) { this.#fail(spot, error); return false; }
+    try { await this.#do(act, writes, event); return true; } catch (error) { this.#fail(spot, error, wanted); return false; }
   }
 
   #do(act: Act, writes: readonly string[], event?: unknown): Promise<(() => Promise<unknown>) | null> {
@@ -306,11 +310,11 @@ export class Page {
     troubles.delete(spot);
     this.troubles.value = troubles;
   }
-  #fail(spot: string, error: unknown): void {
+  #fail(spot: string, error: unknown, wanted?: { readonly value: unknown }): void {
     if (!(error instanceof Refusal)) this.#ports.report(error);
     const says = reasonOf(error);
     if (this.#left) this.#ports.tell({ key: `${this.key}:refused`, title: this.title, says, tone: "warn", item: this.key });
-    else this.troubles.value = new Map(this.troubles.peek()).set(spot, says);
+    else this.troubles.value = new Map(this.troubles.peek()).set(spot, { says, ...(wanted && error instanceof Refusal && error.code === "changed" && { wanted }) });
   }
 }
 

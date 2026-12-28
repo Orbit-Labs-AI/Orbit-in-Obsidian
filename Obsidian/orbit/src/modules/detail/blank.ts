@@ -2,13 +2,16 @@ import { blanks, dropBlank, keepBlank, type Act, type BlankKey, type ItemCode, t
 import type { Gesture, Key, Name, Stay } from "../../kernel/index.ts";
 import { state } from "../../ui/index.ts";
 import { reasonOf, type Ports } from "./page.ts";
-import { changed, hasValue } from "./rules.ts";
+import { changed, hasValue, sameDraft, takenByNew } from "./rules.ts";
 
 const KEEP_AFTER_MS = 250;
 const said = {
   maybe: { zh: "上次按下“新建”后中断了，不能确定是否已经建好。请先在列表里找一找，再决定要不要新建。", en: "It was interrupted after you pressed Create, and may exist already. Look for it in your list before you create it." },
 } satisfies Record<string, Name>;
 type Wait = (ms: number, run: () => void) => () => void;
+
+const given = (values: Values): Values => Object.fromEntries(Object.entries(values).filter(([, value]) => hasValue(value) || value === false));
+const written = (values: Values): string => JSON.stringify(Object.entries(given(values)).sort(([a], [b]) => a < b ? -1 : 1));
 
 export class Blank {
   readonly key: BlankKey;
@@ -20,6 +23,7 @@ export class Blank {
   readonly busy = state(false);
   readonly #ports: Ports;
   readonly #end = new AbortController();
+  readonly #takes: ReadonlySet<string>;
   readonly #first: string;
   readonly #wait: Wait;
   #timer: (() => void) | null = null;
@@ -28,6 +32,7 @@ export class Blank {
   #making: Promise<unknown> = Promise.resolve();
   #creating: Promise<Key | null> | null = null;
   #full = false;
+  mayLeave = false;
 
   constructor(ports: Ports, data: ItemData, code: ItemCode, key: BlankKey, values: Values, wait: Wait, kept = false) {
     this.#ports = ports;
@@ -36,15 +41,16 @@ export class Blank {
     this.code = code;
     this.stay = ports.during(this.#end.signal);
     this.values.value = values;
-    this.#first = kept ? "" : JSON.stringify(values);
+    this.#takes = takenByNew(data, this.stay.workspace.kind);
+    this.#first = kept ? "" : written(values);
     this.#kept = kept;
     this.#wait = wait;
   }
 
-  get touched(): boolean { return JSON.stringify(this.values.peek()) !== this.#first; }
+  get touched(): boolean { const now = written(this.values.peek()); return now !== written({}) && now !== this.#first; }
   get title(): string { const name = Object.entries(this.data.fields).find(([, field]) => field.in === "title")![0]; return String(this.values.peek()[name] ?? ""); }
   get missing(): boolean { return this.data.creates!.needs.some(name => !hasValue(typeof this.values.value[name] === "string" ? (this.values.value[name] as string).trim() : this.values.value[name])); }
-  may(name: string): boolean { return name in this.data.fields; }
+  may(name: string): boolean { return this.#takes.has(name); }
 
   change(name: string, value: unknown): boolean {
     if (this.busy.peek()) return false;
@@ -80,7 +86,7 @@ export class Blank {
     try {
       await this.#making;
       await this.#keep(true);
-      const values = Object.fromEntries(Object.entries(this.values.peek()).filter(([, value]) => hasValue(value) || value === false));
+      const values = given(this.values.peek());
       const { out } = await this.#ports.stay.call(by, (act as unknown as (values: Values) => Act)(values).input, { key: this.key, ...(press && { press }) });
       await this.drop();
       return (made as (out: unknown) => Key)(out);
@@ -99,13 +105,16 @@ export class Blank {
     return (made as (out: unknown) => Key)(outcome.out);
   }
 
+  get writing(): boolean { return !this.busy.peek() && this.touched && (this.#timer !== null || this.#full); }
+  async keeps(): Promise<boolean> { await this.#keep(false); return !this.#full; }
   keep(): Promise<unknown> { return this.#keep(false); }
   async drop(): Promise<void> {
     this.#stop();
     await this.#saving;
-    const row = this.#ports.stay.get(blanks, this.key);
+    this.#full = false;
+    const row = this.#ports.stay.get(blanks, this.key), { me, workspace } = this.stay;
     this.#kept = false;
-    if (row) await this.#ports.stay.call(dropBlank, { blank: this.key }, { expect: row.$.revision });
+    if (row && sameDraft(row, me, workspace.name)) await this.#ports.stay.call(dropBlank, { blank: this.key }, { expect: row.$.revision });
   }
 
   async leave(): Promise<"kept" | "only here" | "empty" | "made"> {
@@ -114,6 +123,7 @@ export class Blank {
     this.#stop();
     if ((waits || this.#full) && this.touched) await this.#keep(false);
     await this.#saving;
+    if (!this.touched && this.#kept) await this.drop();
     this.#end.abort();
     return !this.touched ? "empty" : this.#full ? "only here" : this.#kept ? "kept" : "empty";
   }

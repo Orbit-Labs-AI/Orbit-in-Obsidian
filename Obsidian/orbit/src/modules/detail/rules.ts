@@ -9,6 +9,25 @@ export function sentenceOf(data: ItemData, values: Values, workspace: Workspace)
 }
 export const nameOfField = (field: FieldData, workspace: Workspace): Name => workspace === "solo" && field.alone || field.name;
 
+export const sameDraft = (row: { readonly workspace: string; readonly $: { readonly made: { readonly by: { readonly person: string } } } }, person: string, workspace: string): boolean => row.$.made.by.person === person && row.workspace === workspace;
+
+export function takenByNew(data: ItemData, workspace: Workspace): ReadonlySet<string> {
+  const { by, states } = data.creates!, inputs = by.input.json["properties"] as Readonly<Record<string, unknown>>;
+  const fields = Object.entries(data.fields).filter(([name, field]) => holds(field, workspace) && !["rows", "advanced"].includes(field.in) && name in inputs).map(([name]) => name);
+  return new Set([...fields, ...states ? [states.field] : []]);
+}
+export function fitting(data: ItemData, workspace: Workspace, values: Values, restored = false): { readonly values: Values; readonly unfit: readonly string[] } {
+  const takes = takenByNew(data, workspace), { states } = data.creates!;
+  const fits = (name: string, value: unknown): boolean => {
+    if (!takes.has(name)) return false;
+    if (name === states?.field) return typeof value === "string" && Object.hasOwn(states.options, value);
+    const field = data.fields[name]!;
+    return restored && typeof value === "string" && ["title", "text"].includes(field.in) || field.type.check(value).ok;
+  };
+  const given = Object.entries(values).filter(([, value]) => value !== null && value !== undefined), unfit = given.filter(([name, value]) => !fits(name, value)).map(([name]) => name);
+  return { values: Object.fromEntries(given.filter(([name]) => !unfit.includes(name))), unfit };
+}
+
 export type Control = "line" | "long" | "choice" | "switch" | "number" | "day" | "one" | "many" | "words";
 export function controlOf(type: Type<any>): Control {
   if (type.merges === "words") return "long";
