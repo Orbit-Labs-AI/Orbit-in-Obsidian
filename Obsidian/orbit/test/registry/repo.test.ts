@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
-import { copyFileSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { copyFileSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { test } from "node:test";
@@ -358,9 +358,136 @@ test("reads per-module registry/old/<module>.jsonl files and refuses unsorted or
   } finally {
     rmSync(badPerModule, { recursive: true, force: true });
   }
+
+  const emptyPerModule = makeRepoFixture(dir => {
+    const regDir = join(dir, "Obsidian", "orbit", "registry");
+    writeFileSync(join(regDir, "old.jsonl"), "");
+    mkdirSync(join(regDir, "old"), { recursive: true });
+    writeFileSync(join(regDir, "old", "ops.jsonl"), "");
+    writeFileSync(join(regDir, "old", "sync.jsonl"), JSON.stringify({ old: "sync/sync.conflict", to: "sync.conflict-card" }) + "\n");
+  });
+  try {
+    const res = await loadRepoRegistry(emptyPerModule);
+    assert.match(res.errors.join("\n"), /registry\/old\/ops\.jsonl: old origin file is empty/);
+  } finally {
+    rmSync(emptyPerModule, { recursive: true, force: true });
+  }
+
+  const emptyAllOld = makeRepoFixture(dir => {
+    const regDir = join(dir, "Obsidian", "orbit", "registry");
+    writeFileSync(join(regDir, "old.jsonl"), "");
+  });
+  try {
+    const res = await loadRepoRegistry(emptyAllOld);
+    assert.match(res.errors.join("\n"), /registry\/old: no old origin mappings found/);
+  } finally {
+    rmSync(emptyAllOld, { recursive: true, force: true });
+  }
 });
 
-test("importStagingRegistry splits staging lists into features.ts and old/<module>.jsonl, refuses empty lists, and verifies parity", async () => {
+test("mapped old origins may only grow against HEAD, merge-base, and merge parents without conflicting across module branches", async () => {
+  const root = makeRepoFixture(dir => {
+    const regDir = join(dir, "Obsidian", "orbit", "registry");
+    writeFileSync(join(regDir, "origins.txt"), "kernel/ops.dispatch\nsync/sync.conflict\nkernel/events.push\nkernel/jobs.run\n");
+    writeFileSync(join(regDir, "old.jsonl"), "");
+    mkdirSync(join(regDir, "old"), { recursive: true });
+    writeFileSync(join(regDir, "old", "ops.jsonl"), JSON.stringify({ old: "kernel/ops.dispatch", to: "ops.dispatch" }) + "\n");
+    writeFileSync(join(regDir, "old", "sync.jsonl"), JSON.stringify({ old: "sync/sync.conflict", to: "sync.conflict-card" }) + "\n");
+  });
+  const git = (...args: string[]) => {
+    const run = spawnSync("git", args, {
+      cwd: root,
+      encoding: "utf8",
+      env: {
+        ...process.env,
+        GIT_AUTHOR_NAME: "Test",
+        GIT_AUTHOR_EMAIL: "test@example.com",
+        GIT_COMMITTER_NAME: "Test",
+        GIT_COMMITTER_EMAIL: "test@example.com",
+      },
+    });
+    assert.equal(run.status, 0, `git ${args.join(" ")} failed: ${run.stderr}`);
+    return run.stdout.trim();
+  };
+  try {
+    git("init", "-b", "next");
+    git("add", ".");
+    git("commit", "-m", "base");
+
+    assert.deepEqual((await loadRepoRegistry(root)).errors, []);
+
+    const regDir = join(root, "Obsidian", "orbit", "registry");
+    const opsOld = join(regDir, "old", "ops.jsonl");
+    const savedOps = readFileSync(opsOld, "utf8");
+    rmSync(opsOld);
+    const uncommittedLoss = await loadRepoRegistry(root);
+    assert.match(uncommittedLoss.errors.join("\n"), /mapped origins shrank from 2 \(at HEAD\) to 1/);
+
+    git("checkout", "-b", "topic-drop");
+    git("add", "-A");
+    git("commit", "-m", "drop ops origins");
+    const committedLoss = await loadRepoRegistry(root);
+    assert.match(committedLoss.errors.join("\n"), /mapped origins shrank from 2 \(at merge-base with next\) to 1/);
+
+    git("checkout", "next");
+    git("checkout", "-b", "mod-events");
+    mkdirSync(join(root, "Obsidian", "orbit", "src", "modules", "events"), { recursive: true });
+    writeFileSync(join(root, "Obsidian", "orbit", "src", "modules", "events", "features.ts"), 'export const features = [{ id: "events.push", zh: "事件推送", en: "Event push", what: "Push events." }];\n');
+    writeFileSync(join(regDir, "old", "events.jsonl"), JSON.stringify({ old: "kernel/events.push", to: "events.push" }) + "\n");
+    git("add", ".");
+    git("commit", "-m", "add events");
+
+    git("checkout", "next");
+    git("checkout", "-b", "mod-jobs");
+    mkdirSync(join(root, "Obsidian", "orbit", "src", "modules", "jobs"), { recursive: true });
+    writeFileSync(join(root, "Obsidian", "orbit", "src", "modules", "jobs", "features.ts"), 'export const features = [{ id: "jobs.run", zh: "运行任务队列", en: "Run jobs", what: "Run jobs." }];\n');
+    writeFileSync(join(regDir, "old", "jobs.jsonl"), JSON.stringify({ old: "kernel/jobs.run", to: "jobs.run" }) + "\n");
+    git("add", ".");
+    git("commit", "-m", "add jobs");
+
+    git("checkout", "-b", "good-merge");
+    git("merge", "--no-ff", "mod-events", "-m", "merge events and jobs");
+    const mergedOk = await loadRepoRegistry(root);
+    assert.deepEqual(mergedOk.errors, []);
+    assert.equal(mergedOk.summary.originsOwned, 4);
+
+    git("checkout", "mod-jobs");
+    git("checkout", "-b", "bad-merge");
+    git("merge", "--no-commit", "--no-ff", "mod-events");
+    rmSync(join(regDir, "old", "events.jsonl"));
+    rmSync(join(regDir, "old", "ops.jsonl"));
+    git("add", "-A");
+    git("commit", "-m", "bad merge losing origins");
+    const mergedLoss = await loadRepoRegistry(root);
+    assert.match(mergedLoss.errors.join("\n"), /mapped origins shrank from 3 \(at HEAD\^\d\) to 2/);
+    assert.ok(savedOps.length > 0);
+  } finally {
+    rmSync(root, { recursive: true, force: true });
+  }
+});
+
+test("unreadable test tags are reported alongside other registry errors instead of aborting the check", async () => {
+  const root = makeRepoFixture(dir => {
+    const testDir = join(dir, "Obsidian", "orbit", "test");
+    writeFileSync(join(testDir, "bad-one.test.ts"), 'import { test } from "node:test"; const tags = ["ops.dispatch"]; test("a", { tags }, () => {});\n');
+    writeFileSync(join(testDir, "bad-two.test.ts"), 'import { test } from "node:test"; test("b", { tags: ["bad tag"] }, () => {});\n');
+    writeFileSync(join(testDir, "good.test.ts"), 'import { test } from "node:test"; test("c", { tags: ["ops.dispatch"] }, () => {});\n');
+    mkdirSync(join(dir, "Obsidian", "orbit", "registry", "old"), { recursive: true });
+    writeFileSync(join(dir, "Obsidian", "orbit", "registry", "old", "events.jsonl"), "");
+  });
+  try {
+    const res = await loadRepoRegistry(root);
+    const out = res.errors.join("\n");
+    assert.match(out, /test\/bad-one\.test\.ts: line 1: write tags as an array of plain strings/);
+    assert.match(out, /test\/bad-two\.test\.ts: line 1: invalid test tag/);
+    assert.match(out, /registry\/old\/events\.jsonl: old origin file is empty/);
+    assert.equal(res.summary.tested, 1);
+  } finally {
+    rmSync(root, { recursive: true, force: true });
+  }
+});
+
+test("importStagingRegistry splits staging lists into features.ts and old/<module>.jsonl, refuses missing names or existing files without replace, and verifies parity", async () => {
   const root = makeRepoFixture();
   const staging = mkdtempSync(join(tmpdir(), "orbit-staging-"));
   try {
@@ -399,6 +526,27 @@ test("importStagingRegistry splits staging lists into features.ts and old/<modul
 
     writeFileSync(join(staging, "features", "jobs.jsonl"), "");
     assert.throws(() => importStagingRegistry({ stagingDir: staging, rootDir: root, modules: ["jobs"] }), /refusing empty feature list/);
+
+    assert.throws(() => importStagingRegistry({ stagingDir: staging, rootDir: root, modules: [] }), /specify at least one module name/);
+
+    const eventsFile = join(root, "Obsidian", "orbit", "src", "modules", "events", "features.ts");
+    const sentinel = 'export const features = [{ id: "events.changed-paths", zh: "保留改写", en: "Keep edit", what: "Keep owner wording." }];\n';
+    writeFileSync(eventsFile, sentinel);
+    assert.throws(
+      () => importStagingRegistry({ stagingDir: staging, rootDir: root, modules: ["events"] }),
+      /events: src\/modules\/events\/features\.ts already exists; pass --replace to overwrite/,
+    );
+    assert.equal(readFileSync(eventsFile, "utf8"), sentinel);
+
+    const cliScript = join(repoRoot, "Obsidian", "orbit", "scripts", "registry", "import.ts");
+    const cliNoMod = spawnSync(process.execPath, [cliScript, staging], { cwd: root, encoding: "utf8" });
+    assert.equal(cliNoMod.status, 1);
+    assert.match(cliNoMod.stderr, /specify at least one module name/);
+    assert.equal(readFileSync(eventsFile, "utf8"), sentinel);
+
+    const replaced = importStagingRegistry({ stagingDir: staging, rootDir: root, modules: ["events"], replace: true });
+    assert.deepEqual(replaced, { modules: ["events"], features: 1, dropped: 1, oldLines: 2, oldFiles: 1 });
+    assert.notEqual(readFileSync(eventsFile, "utf8"), sentinel);
   } finally {
     rmSync(root, { recursive: true, force: true });
     rmSync(staging, { recursive: true, force: true });

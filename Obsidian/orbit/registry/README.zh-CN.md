@@ -21,7 +21,7 @@
 node Obsidian/orbit/scripts/registry/import.ts <staging-registry-dir> <module> [<module>...]
 ```
 
-若暂存区的 `words.jsonl` 或 `modules.jsonl` 一并有更新，追加 `--sync-vocab`。随后校验产品功能条目与旧来源键的一一对应关系，并运行登记表检查：
+导入脚本至少需要指定一个模块名，且在未传 `--replace` 时会拒绝覆盖已存在 `features.ts` 的模块。若暂存区的 `words.jsonl` 或 `modules.jsonl` 一并有更新，追加 `--sync-vocab`。随后校验产品功能条目与旧来源键的一一对应关系，并运行登记表检查：
 
 ```sh
 node Obsidian/orbit/scripts/registry/import.ts --verify <staging-registry-dir> <module> [<module>...]

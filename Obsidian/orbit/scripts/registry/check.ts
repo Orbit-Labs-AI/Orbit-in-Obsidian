@@ -323,20 +323,22 @@ export function projectOrbitContract(
 export function readTests(
   files: readonly { readonly testFile: string; readonly source: string }[],
   prove?: (id: FeatureId, testFiles: readonly string[]) => boolean,
-): { tests: Map<FeatureId, TestState>; filesByFeature: Map<FeatureId, string[]> } {
+): { tests: Map<FeatureId, TestState>; filesByFeature: Map<FeatureId, string[]>; errors: string[] } {
   const filesByFeature = new Map<FeatureId, string[]>();
+  const errors: string[] = [];
   for (const { testFile, source } of files) {
     let ids: FeatureId[];
     try {
       ids = taggedFeatures(source);
     } catch (error) {
-      throw new Error(`${testFile}: ${error instanceof Error ? error.message : String(error)}`);
+      errors.push(`${testFile}: ${error instanceof Error ? error.message : String(error)}`);
+      continue;
     }
     for (const id of ids) filesByFeature.set(id, [...filesByFeature.get(id) ?? [], testFile]);
   }
   const tests = new Map<FeatureId, TestState>();
   for (const [id, list] of filesByFeature) tests.set(id, prove?.(id, list) ? "passed" : "named");
-  return { tests, filesByFeature };
+  return { tests, filesByFeature, errors };
 }
 
 export function formatFeature(row: FeatureView): string {

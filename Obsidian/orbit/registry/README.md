@@ -21,7 +21,7 @@ No module receives an empty or invented `features.ts`. When a remaining module f
 node Obsidian/orbit/scripts/registry/import.ts <staging-registry-dir> <module> [<module>...]
 ```
 
-Pass `--sync-vocab` if `words.jsonl` or `modules.jsonl` also changed in staging. Verify 1:1 parity of product feature rows and old origin keys, then run the registry check:
+The importer requires at least one module name and refuses modules whose `features.ts` already exists unless `--replace` is passed. Pass `--sync-vocab` if `words.jsonl` or `modules.jsonl` also changed in staging. Verify 1:1 parity of product feature rows and old origin keys, then run the registry check:
 
 ```sh
 node Obsidian/orbit/scripts/registry/import.ts --verify <staging-registry-dir> <module> [<module>...]

@@ -173,9 +173,23 @@ test("example contract projects all five items with file and handler, stays test
 
 test("readTests never marks a feature proven without a validated proof reader", () => {
   const files = [{ testFile: "test/modules/shelf/a.test.ts", source: 'test("x", { tags: ["shelf.pin"] }, () => {})' }];
-  assert.equal(readTests(files).tests.get("shelf.pin"), "named");
+  const res = readTests(files);
+  assert.deepEqual(res.errors, []);
+  assert.equal(res.tests.get("shelf.pin"), "named");
   assert.equal(readTests(files, () => false).tests.get("shelf.pin"), "named");
   assert.equal(readTests(files, (id, list) => id === "shelf.pin" && list.includes("test/modules/shelf/a.test.ts")).tests.get("shelf.pin"), "passed");
+});
+
+test("readTests collects unreadable test tags as errors and keeps reading later files", () => {
+  const res = readTests([
+    { testFile: "test/modules/shelf/bad1.test.ts", source: 'const tags = ["shelf.pin"]; test("a", { tags }, () => {})' },
+    { testFile: "test/modules/shelf/good.test.ts", source: 'test("ok", { tags: ["shelf.pin"] }, () => {})' },
+    { testFile: "test/modules/shelf/bad2.test.ts", source: 'test("b", { tags: ["bad tag"] }, () => {})' },
+  ]);
+  assert.equal(res.tests.get("shelf.pin"), "named");
+  assert.equal(res.errors.length, 2);
+  assert.match(res.errors[0]!, /test\/modules\/shelf\/bad1\.test\.ts: line 1: write tags as an array of plain strings/);
+  assert.match(res.errors[1]!, /test\/modules\/shelf\/bad2\.test\.ts: line 1: invalid test tag/);
 });
 
 test("projectContract reads Core Contract kinds, handlers, refs, labels, Collection.label, Setting replaces objects, and checks section order", () => {

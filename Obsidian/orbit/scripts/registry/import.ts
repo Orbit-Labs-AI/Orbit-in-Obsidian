@@ -43,7 +43,8 @@ function formatOldJsonl(rows: readonly Old[]): string {
 export type ImportOptions = {
   readonly stagingDir: string;
   readonly rootDir?: string;
-  readonly modules?: readonly string[];
+  readonly modules: readonly string[];
+  readonly replace?: boolean;
   readonly syncVocab?: boolean;
   readonly clearLegacyOld?: boolean;
 };
@@ -69,18 +70,19 @@ export function importStagingRegistry(options: ImportOptions): ImportSummary {
   const moduleEntries = readJsonLines<ModuleEntry>(existsSync(modulesPath) ? modulesPath : join(registryDir, "modules.jsonl"));
   const validIds = new Set(moduleEntries.map(m => m.id));
 
-  const available = readdirSync(featuresDir, { withFileTypes: true })
-    .filter(e => e.isFile() && e.name.endsWith(".jsonl"))
-    .map(e => e.name.slice(0, -6))
-    .sort(compareStrings);
-  const selected = options.modules?.length ? [...new Set(options.modules)].sort(compareStrings) : available;
-  if (!selected.length) throw new Error(`${featuresDir}: no module feature lists found to import`);
+  const selected = [...new Set(options.modules)].sort(compareStrings);
+  if (!selected.length) throw new Error("specify at least one module name to import");
 
   const errors: string[] = [];
   const prepared: { moduleId: string; features: Feature[]; old: Old[]; dropped: number }[] = [];
   for (const moduleId of selected) {
     if (!validIds.has(moduleId)) {
       errors.push(`${moduleId}: not a registered module in modules.jsonl`);
+      continue;
+    }
+    const existingFeatures = join(orbitDir, "src", "modules", moduleId, "features.ts");
+    if (!options.replace && existsSync(existingFeatures)) {
+      errors.push(`${moduleId}: src/modules/${moduleId}/features.ts already exists; pass --replace to overwrite`);
       continue;
     }
     const file = join(featuresDir, `${moduleId}.jsonl`);
@@ -225,6 +227,7 @@ async function main() {
     options: {
       staging: { type: "string" },
       verify: { type: "boolean", default: false },
+      replace: { type: "boolean", default: false },
       "sync-vocab": { type: "boolean", default: false },
       "clear-legacy-old": { type: "boolean", default: false },
     },
@@ -233,7 +236,7 @@ async function main() {
   const stagingDir = values.staging ?? positionals[0];
   const modules = values.staging ? positionals : positionals.slice(1);
   if (!stagingDir) {
-    throw new Error("Usage: node Obsidian/orbit/scripts/registry/import.ts [--sync-vocab] [--clear-legacy-old] [--verify] <staging-registry-dir> [module...]");
+    throw new Error("Usage: node Obsidian/orbit/scripts/registry/import.ts [--replace] [--sync-vocab] [--clear-legacy-old] [--verify] <staging-registry-dir> <module...>");
   }
   if (values.verify) {
     const res = await verifyStagingParity({ stagingDir, modules });
@@ -244,6 +247,7 @@ async function main() {
   const summary = importStagingRegistry({
     stagingDir,
     modules,
+    replace: values.replace,
     syncVocab: values["sync-vocab"],
     clearLegacyOld: values["clear-legacy-old"],
   });
