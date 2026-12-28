@@ -51,7 +51,7 @@ const steps: [string, () => Promise<void>][] = [
   ["one press on Comment writes the words and starts one request", async () => {
     await hand.press("send", "Comment");
     await state("working", 1);
-    assert.equal((await entries()).length, 1);
+    await hand.until("the question in the thread", () => document.querySelectorAll('[role="dialog"] [data-entry]').length === 1);
     await hand.picture("2-at-work");
     await standIn("say", "Nine of");
     await new Promise(done => setTimeout(done, 300));
