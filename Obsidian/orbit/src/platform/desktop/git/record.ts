@@ -4,7 +4,7 @@ import { join, isAbsolute } from "node:path";
 import { tmpdir } from "node:os";
 import { GitError, type GitProcess } from "./process.ts";
 import { oid, pathOf } from "./format.ts";
-import { blobId, tree, type Page } from "./objects.ts";
+import { blobId, objects, tree, type Page } from "./objects.ts";
 
 export interface CommitInfo {
   author: { name: string; email: string };
@@ -101,10 +101,22 @@ export class Recorder {
       throw new GitError("invalid-input");
     }
     const pending = snapshot(pages);
+    if (!pending.size) return null;
     const entries = new Map<string, { oid: string; mode: string }>();
     if (parent) {
-      const roots = [...new Set(pages.map(page => page.path.split("/")[0]!))];
-      for await (const entry of tree(this.#git, parent, signal, roots)) entries.set(entry.path, entry);
+      for await (const entry of tree(this.#git, parent, signal, [...pending.keys()])) entries.set(entry.path, entry);
+      const parents = new Set<string>();
+      for (const [path, page] of pending) {
+        if (page.bytes === null || entries.has(path)) continue;
+        for (let at = path.indexOf("/"); at >= 0; at = path.indexOf("/", at + 1)) {
+          const dir = path.slice(0, at);
+          if (!pending.has(dir)) parents.add(dir);
+        }
+      }
+      const specs = [...parents].map(path => ({ oid: parent, path }));
+      for await (const entry of objects(this.#git, this.#format, specs, { signal, check: true })) {
+        if (entry && entry.type !== "tree") throw new GitError("invalid-input");
+      }
     }
     validateTree(entries.keys(), pending);
     const remove: Buffer[] = [], add: Buffer[] = [];
