@@ -73,7 +73,7 @@ export class PrivateFolder {
   }
 
   async write(path: string, text: string): Promise<void> {
-    if (!path.startsWith("files/") || path.split("/").some(p => !p || p === "." || p === ".." || /[\\:\0]/.test(p))) throw new Refusal("invalid", "invalid private file name");
+    if (!(path.startsWith("files/") || /^conflicts\/[a-zA-Z0-9_-]+\.json$/.test(path)) || path.split("/").some(p => !p || p === "." || p === ".." || /[\\:\0]/.test(p))) throw new Refusal("invalid", "invalid private file name");
     await this.check();
     await writeWhole(this.disk, "private/" + path, text);
     if (this.carried) this.#host.carrier?.nudge();

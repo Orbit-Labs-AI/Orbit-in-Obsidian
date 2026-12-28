@@ -15,7 +15,7 @@ The owner reads both logs together. Check `row.$.private` and `event.private`. F
 
 An act cannot change both logs. Make unrelated edits separately. To move across the boundary in one command, first create a fresh record from the text the person chose to share, then end the old record at the reviewed revision. Give each step its own repeatable request key. Say that the record moved, without putting the private key, path or earlier text in shared history. If interrupted, retry with the same keys. [The move test](../../../test/kernel/store/private.test.ts) cuts the write between those steps.
 
-`Orbit/private/log/` has the same format as `Orbit/log/`, with separate writers, sequences, predecessors and joined files. The folder, not a flag inside a JSON line, determines privacy. Keep attachments in `Orbit/private/files/`. See [the host](../../platform/host/README.md) for delivery and recovery. Run the same proofs on either log with `node --test --test-timeout=20000 "Obsidian/orbit/test/kernel/store/*.test.ts"`, setting `ORBIT_STORE_LOG=private` for the private run.
+`Orbit/private/log/` has the same format as `Orbit/log/`, with separate writers, sequences, predecessors and joined files. The folder, not a flag inside a JSON line, determines privacy. Use `store.privateFiles.write` with `files/…` for attachments or `conflicts/<id>.json` for unresolved passages; both are relative to `Orbit/private/`. See [the host](../../platform/host/README.md) for delivery and recovery. Run the same proofs on either log with `node --test --test-timeout=20000 "Obsidian/orbit/test/kernel/store/*.test.ts"`, setting `ORBIT_STORE_LOG=private` for the private run.
 
 ## Files and groups
 

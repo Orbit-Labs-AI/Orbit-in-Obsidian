@@ -71,6 +71,14 @@ test("a read-only folder cannot block recovery of earlier records or lose a miss
   assert.ok(warnings.every(text => text.includes("write access")));
 });
 
+test("without persistent storage device-only private files cannot be reported as saved", async () => {
+  const local = projection();
+  for (const key of ["private/log/one.jsonl", "private/files/one.jpg", "private/conflicts/one.json"]) {
+    await assert.rejects(local.write(new Map([[key, "unsaved"]])), /device storage/);
+    assert.equal((await local.read([key])).has(key), false);
+  }
+});
+
 test("a failed phone write is never replayed as a successful act", async () => {
   const local = projection();
   const storage: Storage = {

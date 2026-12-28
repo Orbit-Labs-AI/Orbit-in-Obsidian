@@ -201,6 +201,7 @@ test("team Git must prove that private files and history are excluded before eve
     proof = problem;
     await assert.rejects(Promise.resolve(me.call(write, secret)), { code: "private", message: /Orbit\/private\// });
     await assert.rejects(orbit.store.privateFiles.write("files/photo.jpg", "picture"), { code: "private" });
+    await assert.rejects(orbit.store.privateFiles.write("conflicts/passage-1.json", "text"), { code: "private" });
   }
   assert.equal(disk.counts.write, 0);
   proof = "excluded";
@@ -330,6 +331,10 @@ test("a shared Sync vault writes to this device after a warning, never to the va
   assert.match(told[0]!, /this device/);
   assert.ok(contents(local, "private/log/").includes(secret.title));
   assert.equal(local.data.get("private/files/photo.jpg"), "picture");
+  await orbit.store.privateFiles.write("conflicts/passage-1.json", "private passage");
+  assert.equal(local.data.get("private/conflicts/passage-1.json"), "private passage");
+  assert.equal(disk.counts.write, 0);
+  await assert.rejects(orbit.store.privateFiles.write("conflicts/../log/x.json", "unsafe"), { code: "invalid" });
   await orbit.close();
 });
 

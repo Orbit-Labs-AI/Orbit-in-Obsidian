@@ -15,7 +15,7 @@
 
 一次写入不能同时修改两份日志。互不相关的修改应分开保存。若要用一条命令改变共享范围，先用本人选择公开的文字新建记录，再按已审阅的修订版本结束旧记录。两步分别使用可重复提交的请求键。共享历史只说明记录已移动，不要写入私密编号、路径或原文。若中途被打断，沿用原请求键重试。[移动测试](../../../test/kernel/store/private.test.ts)会在两步之间中断写入。
 
-`Orbit/private/log/` 和 `Orbit/log/` 的格式相同，写入者、序号、前序操作和合并文件各自独立。共享范围取决于所在文件夹，而非 JSON 行内的标记。私密附件保存在 `Orbit/private/files/`。传输和恢复方式见[宿主说明](../../platform/host/README.zh-CN.md)。运行 `node --test --test-timeout=20000 "Obsidian/orbit/test/kernel/store/*.test.ts"` 可用同一套测试检查两份日志，测试私密日志时设置 `ORBIT_STORE_LOG=private`。
+`Orbit/private/log/` 和 `Orbit/log/` 的格式相同，写入者、序号、前序操作和合并文件各自独立。共享范围取决于所在文件夹，而非 JSON 行内的标记。调用 `store.privateFiles.write` 时，附件使用 `files/…`，未解决的冲突段落使用 `conflicts/<id>.json`；两者均相对于 `Orbit/private/`。传输和恢复方式见[宿主说明](../../platform/host/README.zh-CN.md)。运行 `node --test --test-timeout=20000 "Obsidian/orbit/test/kernel/store/*.test.ts"` 可用同一套测试检查两份日志，测试私密日志时设置 `ORBIT_STORE_LOG=private`。
 
 ## 文件与记录组
 

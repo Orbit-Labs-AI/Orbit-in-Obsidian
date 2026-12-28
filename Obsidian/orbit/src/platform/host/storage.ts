@@ -38,7 +38,7 @@ export function projection(): Local {
     async keys(prefix) { return [...data.keys()].filter(key => key.startsWith(prefix)); },
     async write(put, remove = []) {
       for (const key of put.keys()) {
-        if (key.startsWith("kernel/device.")) throw new Error("Local changes require device storage");
+        if (key.startsWith("kernel/device.") || key.startsWith("private/")) throw new Error("Local changes require device storage");
       }
       for (const key of remove) data.delete(key);
       for (const [key, value] of put) data.set(key, value);
