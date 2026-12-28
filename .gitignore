@@ -5,6 +5,7 @@
 
 # Dependencies, test output, and temporary files
 node_modules/
+/Obsidian/orbit/dist/
 coverage/
 /.orbit-test-impact/
 .pi/
