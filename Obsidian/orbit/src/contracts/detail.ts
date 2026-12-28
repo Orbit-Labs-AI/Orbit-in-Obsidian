@@ -1,5 +1,5 @@
 import { collection, contract, flag, json, key, list, maybe, one, operation, point, shape, signal, text, writes } from "../kernel/index.ts";
-import type { AnyOperation, Draw, Each, Key, ListChange, Name, Of, Open, Operation, Revision, Stay, Stop, Type } from "../kernel/index.ts";
+import type { AnyOperation, Day, Draw, Each, Key, ListChange, Name, Of, Open, Operation, Revision, Stay, Stop, Type } from "../kernel/index.ts";
 
 export interface Seen<K extends Key = Key> { readonly key: K; readonly title: string; readonly revision: Revision }
 
@@ -80,7 +80,8 @@ export const itemKind = <const K extends string>(kind: K) => ({
   item: (data: Omit<ItemData, "kind">) => sound({ kind, ...data }),
 });
 
-export type Said = string | number | { readonly item: Key; readonly title: string } | { readonly person: string };
+export type Mark = "backlog" | "todo" | "in-progress" | "in-review" | "done" | "canceled" | "waiting" | "overdue" | "failed" | "running";
+export type Said = string | number | { readonly item: Key; readonly title: string } | { readonly person: string } | { readonly day: Day };
 export interface Line { readonly words: Name; readonly with?: Readonly<Record<string, Said>>; readonly tone?: "crit" | "warn" | "ai"; readonly acts?: readonly Step[] }
 
 export interface Answer { readonly words: string; readonly along: readonly Seen[] }
@@ -101,7 +102,7 @@ interface Shown {
   readonly values: Values;
   readonly texts: Readonly<Record<string, Text>>;
   readonly path: readonly { readonly title: string; readonly item?: Key }[];
-  readonly state: { readonly words: Name; readonly icon: string; readonly tone?: "crit" | "warn" | "ai" };
+  readonly state: { readonly words: Name; readonly mark: Mark };
   readonly lines: readonly Line[];
 }
 export type ItemNow =
@@ -113,7 +114,7 @@ export interface Row {
   readonly key: string;
   readonly title: string;
   readonly item?: Seen;
-  readonly mark?: { readonly icon: string; readonly words: Name; readonly tone?: "crit" | "warn" | "ai" };
+  readonly mark?: Mark;
   readonly under?: Line;
   readonly rank?: string;
   readonly over?: true;
@@ -124,7 +125,7 @@ export interface PartCode {
   readonly rows?: (item: Key, stay: Stay, show: (rows: readonly Row[]) => void) => Stop;
   readonly draw?: Draw;
 }
-export interface Choice { readonly value: unknown; readonly title: string; readonly under?: Name; readonly icon?: string }
+export interface Choice { readonly value: unknown; readonly title: string; readonly under?: string; readonly mark?: Mark }
 export interface ItemCode {
   readonly watch: (item: Key, stay: Stay, show: (now: ItemNow) => void) => Stop;
   readonly parts: Readonly<Record<string, PartCode>>;
