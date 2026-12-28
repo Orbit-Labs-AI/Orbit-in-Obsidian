@@ -131,6 +131,46 @@ test("a rename that arrived from another device via carrier is not written a sec
   strictEqual(expectState(miniReg.about(k2), "here").path, "Notes/Shared2-moved.md");
 });
 
+for (const order of ["log first", "files first"]) test(`a carrier swap waits for both files and log: ${order}`, async () => {
+  const world = new World(46);
+  const hub = new Hub(world);
+  const a = new VaultDevice(world, [], "ada");
+  const b = new VaultDevice(world, [], "bob");
+  for (const d of [a, b]) {
+    d.vault.seed("A.md", "alpha", 1000);
+    d.vault.seed("B.md", "beta", 2000);
+    await d.open();
+  }
+  const sync = async () => {
+    for (const d of [a, b]) {
+      await world.finish(hub.meet(d, "sync"));
+      await world.finish(d.orbit.still());
+    }
+  };
+  const alpha = (await world.finish(a.orbit.me.call(ensureFile, { path: "A.md" }))).out.file;
+  const beta = (await world.finish(a.orbit.me.call(ensureFile, { path: "B.md" }))).out.file;
+  await sync();
+  const swap = async (d: VaultDevice, origin: { is: "typed" | "carrier" }) => {
+    const moves = [["A.md", "T.md"], ["B.md", "A.md"], ["T.md", "B.md"]] as const;
+    for (const [from, to] of moves) d.vault.renameSilent(from, to);
+    const batch = coalesceFileEvents(moves.map(([from, to]) => ({ kind: "moved", from, to, folder: false, origin })));
+    ok(batch);
+    d.vault.emitRaw(batch);
+    await world.finish(d.orbit.still());
+  };
+  await swap(a, { is: "typed" });
+  const reg = await b.register();
+  if (order === "log first") await sync();
+  else await swap(b, { is: "carrier" });
+  strictEqual(reg.about(alpha).is, "on-its-way");
+  strictEqual(reg.about(beta).is, "on-its-way");
+  if (order === "log first") await swap(b, { is: "carrier" });
+  else await sync();
+  strictEqual(expectState(reg.about(alpha), "here").path, "B.md");
+  strictEqual(expectState(reg.about(beta), "here").path, "A.md");
+  strictEqual(reg.same(alpha, beta), false);
+});
+
 test("while Orbit was closed: clear single rename and clear 500-note folder move are followed without reading notes; ambiguous cases become deleted and new", async () => {
   const world = new World(23);
   const device = new VaultDevice(world);

@@ -63,6 +63,7 @@ export const registeredFiles = collection({
     gone: flag({ en: "Whether the file was deleted from the vault", zh: "文件是否已从仓库删除" }),
     sameAs: maybe(fileKey),
     missingAt: maybe(filePath),
+    replaces: maybe(fileKey),
   },
   quiet: ["path", "gone", "missingAt", "sameAs"],
 });
