@@ -128,10 +128,10 @@ describe("the page in a real window", { concurrency: 3 }, () => {
   test("who accepts is chosen with a press and with the keys, and the press of the person comes through the picker", t => use(t, async ({ screen, make, open, press, until }) => {
     const [key] = await make({ title: "Report", assignees: [{ to: "person", person: "bob" }] }), chosen = (key: TaskKey, who: string) => detail.get(key)?.acceptor === who;
     await open(key!);
-    await press("AcceptorMe");
+    await press("Me");
     await press("bob");
     await until(chosen, key!, "bob");
-    await press("Acceptorbob");
+    await press("bob");
     await screen.type("Me");
     await screen.key("Enter");
     await until(chosen, key!, "ada");
@@ -140,7 +140,7 @@ describe("the page in a real window", { concurrency: 3 }, () => {
   test("a calendar that stays open while the day changes elsewhere writes nothing by itself: it is said, and one press sets it all the same", t => use(t, async ({ screen, make, open, press, until }) => {
     const [key] = await make({ title: "Send", due: "2027-01-06" });
     await open(key!);
-    await press("Due dateWed, Jan 6, 2027");
+    await press("Wed, Jan 6, 2027");
     await until(() => document.querySelector('[data-day="2027-01-20"]') !== null);
     await screen.run((key: TaskKey) => detail.change(key, { due: "2027-01-07" }), key!);
     await screen.click(await screen.at('[data-day="2027-01-20"]'));
@@ -176,7 +176,10 @@ describe("the page in a real window", { concurrency: 3 }, () => {
     await press("Send back", -1);
     await until((key: TaskKey) => detail.get(key)!.status === "in-progress", key!);
     await screen.run((key: TaskKey) => detail.submit(key), key!);
+    await until(() => document.querySelector(".orbit-dialog")!.textContent!.includes("It waits for you to accept it."));
     await press("Accept", 0);
+    await until(() => document.querySelector(".orbit-dialog")!.textContent!.includes("this was changed elsewhere: State."));
+    await press("Accept");
     await until((key: TaskKey) => detail.get(key)!.status === "done", key!);
   }));
 
@@ -185,7 +188,7 @@ describe("the page in a real window", { concurrency: 3 }, () => {
     await open(a!, [a!, b!]);
     await screen.run(() => { detail.room.full = true; });
     await screen.click(await screen.at(".orbit-dialog-title .standin-text"));
-    await screen.run(() => { const field = document.querySelector<HTMLTextAreaElement>(".orbit-dialog .standin-field")!; field.replaceWith(field); field.addEventListener("blur", event => { event.stopImmediatePropagation(); }, { capture: true }); });
+    await screen.type(" half");
     for (const leave of [() => screen.click({ x: 5, y: 890 }), () => press("Next"), () => press("Close")]) {
       await leave();
       await until(asked);

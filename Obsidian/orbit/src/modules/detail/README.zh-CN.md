@@ -7,7 +7,10 @@
 ## 它做什么
 
 - `detail.open` 显示一个条目；给出某个部分时停在那里，并带上它在列表里的前后各条，供上一条、下一条使用。使用者正在看别的内容时，Agent 只能提示，不能替他打开。
-- `detail.open-new` 显示某个操作的空白页，例如 `task.create`。每张空白页把自己的文字和发送用的键保存在这台设备上，直到条目建好。
+- `detail.open-new` 显示某个操作的空白页，例如 `task.create`。它只接受空白页会显示、该操作也接受的内容，其余的会指名拒绝。每张空白页把自己的文字和发送用的键保存在这台设备上，归作者和工作区所有，直到条目建好。
+- 两台设备互不知情时写下的两个版本会一起显示在页面上，并说明是谁、什么时候写的。选择通过 `ops.resolve-conflict` 提交，依据的是当时显示的版本。
+- 一直开着的小窗保留打开时的值和版本。中途有变化会说明，并重新询问。
+- 设备存不下刚写的内容时，弹窗在关闭前先问一次。
 - `detail.showing` 告诉后面的列表正在显示哪一条；`open: false` 时说明焦点回到哪一行。
 
 ## 模块怎样加入一种条目
@@ -27,6 +30,8 @@ node --test Obsidian/orbit/test/modules/detail/rules.test.ts
 node --test Obsidian/orbit/test/modules/detail/desk.test.ts
 node --test Obsidian/orbit/test/modules/detail/page.test.ts
 node Obsidian/orbit/test/modules/detail/detail.app.check.ts <存放图片的文件夹>
+node Obsidian/orbit/test/modules/detail/detail.app.check.ts <存放图片的文件夹> judged
+node Obsidian/orbit/test/modules/detail/detail.app.check.ts <存放图片的文件夹> phone
 ```
 
-第三个在 Chrome 里打开页面，用的是真实内核和普通输入框。最后一个需要 Obsidian 桌面版；它在隔离的库里检查真实的输入框，包括 Obsidian 被强行结束之后。
+第三个在 Chrome 里打开页面，用的是真实内核和普通输入框。最后三个需要 Obsidian 桌面版和隔离的库：真实的输入框，包括 Obsidian 被强行结束之后；交给 Agent、退回、验收和在两个版本之间选择；以及模拟手机上的页面。
