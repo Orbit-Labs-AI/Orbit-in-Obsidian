@@ -11,7 +11,7 @@ import { localDay } from "../../shared/day.ts";
 import { rankKey } from "../../shared/rank.ts";
 import { closed, type TaskIndex } from "../../shared/tasks.ts";
 import { accepted, acceptorOf } from "../../shared/held.ts";
-import { rights } from "./rights.ts";
+import { ownAssignees, rights } from "./rights.ts";
 import { Trash } from "./trash.ts";
 import type { Work } from "./work.ts";
 
@@ -136,7 +136,7 @@ const states = (row: Task) => (Object.keys(steps) as Doing[]).filter(id => (step
 
 function stepsOf(row: Task, index: Index, held: (row: Task) => Held, solo: boolean, stay: Stay): Step[] {
   const { key, $: { revision } } = row, only = { tasks: [key] }, item = seen(row), current = held(row), { may } = current;
-  const own = current.held.assignees.filter(one => one.person === stay.by.person && (!stay.by.agent || one.to === "agent" && one.agent === stay.by.agent.id));
+  const own = ownAssignees(current.held.assignees, stay.by);
   const giveBack: Step[] = !solo && !may("assign") && own.length > 0 && may("giveBack", own) && stay.may(assignTask, { tasks: [key], remove: own }).yes
     ? [{ id: "give-back", name: says.giveBack, after: says.handedBack, icon: "user-minus", item, rare: true, act: () => act(assignTask, { tasks: [key], remove: own }, []) }]
     : [];

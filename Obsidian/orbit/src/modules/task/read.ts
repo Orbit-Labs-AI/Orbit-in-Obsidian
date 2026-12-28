@@ -1,7 +1,7 @@
 import { projects } from "../../contracts/project.ts";
 import {
   getTask, limits, nameOfAssignee, parts, solo, taskRights, tasks,
-  type Task, type TaskAction, type TaskKey, type TaskLine, type TaskProfile, type taskModule,
+  type Assignee, type Task, type TaskAction, type TaskKey, type TaskLine, type TaskProfile, type taskModule,
 } from "../../contracts/task.ts";
 import { Refusal, type Eye, type Implementation, type Of, type Stamp } from "../../kernel/index.ts";
 import { authorOf, writtenAt } from "../../shared/author.ts";
@@ -9,7 +9,7 @@ import { localDay } from "../../shared/day.ts";
 import { compileFilter, isFilter, type FieldValue } from "../../shared/filter.ts";
 import { closed, type TaskIndex } from "../../shared/tasks.ts";
 import { accepted, acceptorOf, concerns } from "../../shared/held.ts";
-import { rights } from "./rights.ts";
+import { ownAssignees, rights } from "./rights.ts";
 import { Trash } from "./trash.ts";
 import { changed, need, type Work } from "./work.ts";
 
@@ -60,14 +60,14 @@ function bounded(profile: TaskProfile) {
   return result;
 }
 
-function guidance(row: Task, waits: boolean, may: (action: TaskAction) => boolean, work: Work) {
+function guidance(row: Task, waits: boolean, may: (action: TaskAction, remove?: readonly Assignee[]) => boolean, own: readonly Assignee[], work: Work) {
   const denied = work.context.say(work.context.workspace.kind === "solo" ? solo.unavailable : { zh: "目前不能执行此操作", en: "Not available in this state or role" });
   const allowed = new Set<string>(), mayNot: Record<string, string> = {};
   for (const action of Object.keys(taskRights) as (keyof typeof taskRights)[]) {
     if (action === "policy" || action === "create" || action === "attach") continue;
     const { id } = taskRights[action];
     if (work.context.workspace.kind === "solo" && (action === "permission" || action === "acceptor")) continue;
-    if (may(action)) allowed.add(id);
+    if (action === "giveBack" ? may(action, own) : may(action)) allowed.add(id);
     else mayNot[id] = denied;
   }
   for (const id of allowed) delete mayNot[id];
@@ -132,7 +132,7 @@ async function profile(work: Work, input: Request, eye: Eye): Promise<TaskProfil
     parents: part ? [] : path.slice(-limits.levels).map(key => ({ key, title: index.rows.get(key)!.title })),
     facts: part ? null : facts(row, index, work.today),
     people: part || context.workspace.kind === "solo" || !acceptor ? null : { askedBy: held.askedBy, acceptor, editing: row.editing ?? "team" },
-    ...(part ? { step: null, mayNot: {} } : guidance(row, !!waiting.length, may, work)),
+    ...(part ? { step: null, mayNot: {} } : guidance(row, !!waiting.length, may, ownAssignees(held.assignees, eye.by), work)),
     tags: page(input, "tags", () => row.tags.map(row => ({ row, place: JSON.stringify(row) }))),
     assignees: page(input, "assignees", () => held.assignees.map(row => ({ row, place: nameOfAssignee(row) }))),
     subtasks: page(input, "subtasks", () => lines(index.children.get(key)), true),
