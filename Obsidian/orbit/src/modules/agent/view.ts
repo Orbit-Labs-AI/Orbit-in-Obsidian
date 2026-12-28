@@ -1,4 +1,4 @@
-import { isActive, reasons, requestsBy, requestsOn, states, type RequestSeen } from "../../contracts/agent.ts";
+import { isActive, reasons, requestsBy, requestsOn, states, type RequestSeen, type RequestsShown } from "../../contracts/agent.ts";
 import { answers, dropAnswer, keptWhys, placeAnswer, viewAnswer, type Answering, type KeptAnswer, type TakeBack } from "../../contracts/answer.ts";
 import type { FieldsService } from "../../contracts/editor.ts";
 import type { RequestKey } from "../../contracts/mention.ts";
@@ -27,14 +27,14 @@ const words = {
 const MARKS = { working: "running", publishing: "running", answered: "done", failed: "failed", stopped: "canceled" } as const;
 
 function requestsView({ fields }: Around, answering: Answering, { screen, stay, life, watch, live }: Surface<any, Stay>): () => Child {
-  const { on } = screen.input as { readonly on: Key }, port = requestsBy(stay, () => undefined);
+  const { on, done } = screen.input as RequestsShown, port = requestsBy(stay, () => undefined);
   const found = watch<readonly RequestSeen[]>(show => requestsOn(stay, on, show), []);
   const ids = derived(() => found.value.map(({ request }) => request).join(" "));
   const kept = live<KeptAnswer>(answers, () => { const mine = new Set(ids.value.split(" ")); return { where: (row: KeptAnswer) => row.state === "kept" && mine.has(row.request) }; });
   const undos = state<ReadonlyMap<RequestKey, TakeBack | "undone">>(new Map()), looks = state<ReadonlyMap<RequestKey, Looked>>(new Map());
   const trouble = state<{ readonly request: RequestKey; readonly says: Words } | null>(null);
 
-  const { el }: { readonly el: HTMLElement } = screen, keepFocus = (): void => {
+  const el: HTMLElement = screen.el, keepFocus = (): void => {
     const { activeElement, body } = el.ownerDocument;
     if (activeElement && activeElement !== body) return;
     const next = el.querySelector<HTMLElement>("[aria-expanded]") ?? el;
@@ -87,7 +87,7 @@ function requestsView({ fields }: Around, answering: Answering, { screen, stay, 
   const one = ({ request, state: is, why }: RequestSeen): Child[] => {
     const waits = kept.value.find(row => row.request === request), undo = undos.value.get(request), said = trouble.value?.request === request && trouble.value.says;
     const asks = waits?.why === "asks", isDone = is === "answered" && !waits;
-    if (isDone && !undo && !said) return [];
+    if (isDone && !done && !undo && !said) return [];
     const label = fill(words.is, { state: asks ? words.asks : isDone && undo === "undone" ? words.undone : both(states[is]) });
     const reason = said || (waits?.says ? both(waits.says) : waits?.why && waits.why !== "broken" ? both(keptWhys[waits.why]) : why && both(reasons[why]));
     return [
