@@ -1,0 +1,210 @@
+import { Refusal, type Words } from "../kernel/index.ts";
+
+export interface CustomCssApi {
+  readonly theme: string;
+  readonly loadedTheme?: string;
+  setTheme(name: string): void;
+  readThemes(): Promise<void> | void;
+}
+
+export interface VaultConfigApi {
+  getConfig(key: string): unknown;
+}
+
+export interface SyncPluginApi {
+  readonly enabled: boolean;
+}
+
+export interface SecretDeleteApi {
+  deleteSecret(id: string): void;
+}
+
+export interface DesktopProbes {
+  readonly dialog?: unknown;
+  readonly print?: unknown;
+}
+
+export interface BorrowedMap {
+  readonly customCss: CustomCssApi;
+  readonly vaultConfig: VaultConfigApi;
+  readonly syncPlugin: SyncPluginApi;
+  readonly secretStorageDelete: SecretDeleteApi;
+  readonly appMobileFlag: boolean;
+  readonly electronDialog: unknown;
+  readonly electronPrint: unknown;
+}
+
+export type BorrowedId = keyof BorrowedMap;
+
+export interface BorrowedEntry<K extends BorrowedId = BorrowedId> {
+  readonly id: K;
+  readonly path: string;
+  readonly feature: string;
+  readonly desktopOnly: boolean;
+  readonly missing: Words;
+  readonly read: (app: unknown, desktop: DesktopProbes) => BorrowedMap[K] | undefined;
+}
+
+function asRecord(value: unknown): Record<string, unknown> | undefined {
+  return value && typeof value === "object" ? value as Record<string, unknown> : undefined;
+}
+
+export const BORROWED: readonly BorrowedEntry[] = [
+  {
+    id: "customCss",
+    path: "app.customCss.{theme,setTheme,readThemes}",
+    feature: "ui.look",
+    desktopOnly: false,
+    missing: {
+      en: "Orbit cannot switch themes automatically in this version of Obsidian. Open Settings -> Appearance to choose the theme yourself.",
+      zh: "Orbit 无法在此版本的 Obsidian 中自动切换主题。请打开设置 → 外观手动选择主题。",
+    },
+    read(app) {
+      const css = asRecord(asRecord(app)?.["customCss"]);
+      if (!css || typeof css["theme"] !== "string" || typeof css["setTheme"] !== "function" || typeof css["readThemes"] !== "function") return;
+      return css as unknown as CustomCssApi;
+    },
+  },
+  {
+    id: "vaultConfig",
+    path: "app.vault.getConfig",
+    feature: "host.surroundings",
+    desktopOnly: false,
+    missing: {
+      en: "Orbit cannot read Obsidian appearance preferences directly and will read display settings from the window instead.",
+      zh: "Orbit 无法直接读取 Obsidian 外观设置，将改为从窗口样式读取显示信息。",
+    },
+    read(app) {
+      const vault = asRecord(asRecord(app)?.["vault"]);
+      if (!vault || typeof vault["getConfig"] !== "function") return;
+      return { getConfig: (key: string) => (vault["getConfig"] as (k: string) => unknown).call(vault, key) };
+    },
+  },
+  {
+    id: "syncPlugin",
+    path: "app.internalPlugins.plugins.sync.enabled",
+    feature: "host.surroundings",
+    desktopOnly: false,
+    missing: {
+      en: "Orbit cannot check Obsidian Sync status automatically; carrier detection will use other signals.",
+      zh: "Orbit 无法自动检查 Obsidian Sync 状态，将通过其他信号判断同步方式。",
+    },
+    read(app) {
+      const plugins = asRecord(asRecord(asRecord(app)?.["internalPlugins"])?.["plugins"]);
+      const sync = asRecord(plugins?.["sync"]);
+      if (!sync || typeof sync["enabled"] !== "boolean") return;
+      return sync as unknown as SyncPluginApi;
+    },
+  },
+  {
+    id: "secretStorageDelete",
+    path: "app.secretStorage.deleteSecret",
+    feature: "host.secrets",
+    desktopOnly: false,
+    missing: {
+      en: "This version of Obsidian has no direct secret deletion; cleared keys are overwritten with an empty value.",
+      zh: "此版本的 Obsidian 不支持直接删除密钥，清除的密钥将以空值覆盖。",
+    },
+    read(app) {
+      const storage = asRecord(asRecord(app)?.["secretStorage"]);
+      if (!storage || typeof storage["deleteSecret"] !== "function") return;
+      return { deleteSecret: (id: string) => (storage["deleteSecret"] as (k: string) => void).call(storage, id) };
+    },
+  },
+  {
+    id: "appMobileFlag",
+    path: "app.isMobile",
+    feature: "host.surroundings",
+    desktopOnly: false,
+    missing: {
+      en: "This version of Obsidian does not expose app.isMobile; Orbit relies on Platform.isMobile.",
+      zh: "此版本的 Obsidian 未提供 app.isMobile，Orbit 将仅依据 Platform.isMobile 判断设备类型。",
+    },
+    read(app) {
+      const flag = asRecord(app)?.["isMobile"];
+      return typeof flag === "boolean" ? flag : undefined;
+    },
+  },
+  {
+    id: "electronDialog",
+    path: "electron.remote.dialog.showSaveDialog",
+    feature: "host.save-as",
+    desktopOnly: true,
+    missing: {
+      en: "Saving a file with the system dialog is unavailable in this version of Obsidian.",
+      zh: "当前版本的 Obsidian 无法打开系统保存对话框。",
+    },
+    read(_app, desktop) {
+      return desktop.dialog ?? undefined;
+    },
+  },
+  {
+    id: "electronPrint",
+    path: "electron.ipcRenderer(popup-token/print-to-pdf)",
+    feature: "host.printing",
+    desktopOnly: true,
+    missing: {
+      en: "PDF printing is unavailable in this version of Obsidian.",
+      zh: "当前版本的 Obsidian 无法使用 PDF 打印功能。",
+    },
+    read(_app, desktop) {
+      return desktop.print ?? undefined;
+    },
+  },
+];
+
+export interface BorrowedReport {
+  readonly checked: readonly BorrowedId[];
+  readonly available: readonly BorrowedId[];
+  readonly missing: readonly BorrowedId[];
+  has(id: BorrowedId): boolean;
+  get<K extends BorrowedId>(id: K): BorrowedMap[K] | undefined;
+  explain(id: BorrowedId): Words;
+}
+
+export function probeBorrowed(app: unknown, options: { readonly desktop: boolean; readonly probes?: DesktopProbes }): BorrowedReport {
+  const found = new Map<BorrowedId, unknown>();
+  const checked: BorrowedId[] = [];
+  const available: BorrowedId[] = [];
+  const missing: BorrowedId[] = [];
+  const probes = options.probes ?? {};
+  for (const entry of BORROWED) {
+    if (entry.desktopOnly && !options.desktop) continue;
+    checked.push(entry.id);
+    let value: unknown;
+    try {
+      value = entry.read(app, probes);
+    } catch {
+      value = undefined;
+    }
+    if (value !== undefined) {
+      found.set(entry.id, value);
+      available.push(entry.id);
+    } else {
+      missing.push(entry.id);
+    }
+  }
+  return {
+    checked,
+    available,
+    missing,
+    has: id => found.has(id),
+    get: <K extends BorrowedId>(id: K) => found.get(id) as BorrowedMap[K] | undefined,
+    explain(id) {
+      const entry = BORROWED.find(one => one.id === id);
+      if (!entry) return { en: `Unavailable feature: ${id}`, zh: `此功能当前不可用：${id}` };
+      return entry.missing;
+    },
+  };
+}
+
+export async function switchTheme(report: BorrowedReport, name: string): Promise<void> {
+  const api = report.get("customCss");
+  if (!api) throw new Refusal("off", report.explain("customCss"));
+  try {
+    await api.readThemes();
+    api.setTheme(name);
+  } catch {
+    throw new Refusal("off", report.explain("customCss"));
+  }
+}
