@@ -1,4 +1,4 @@
-import { command, contract, dialog, fence, implement, maybe, operation, Refusal, shape, text, view, way, type Module } from "../../../src/kernel/index.ts";
+import { command, contract, dialog, fence, implement, json, maybe, operation, Refusal, shape, text, view, way, type Module } from "../../../src/kernel/index.ts";
 import { screens } from "../../../src/ui/host.ts";
 import { Button, component, h, menu, mount, openDialog, s, state, TextField } from "../../../src/ui/index.ts";
 import { createElement } from "preact";
@@ -13,6 +13,7 @@ export const sideView = view({ id: "sample.side", feature: "sample.list", name: 
 const read = { feature: "sample.list", what, does: "read", agent: "may" } as const;
 export const openList = operation({ ...read, id: "sample.open", name: { zh: "打开样例清单", en: "Open the sample list" }, input: filter });
 export const openSide = operation({ ...read, id: "sample.open-side", name: { zh: "打开样例侧栏", en: "Open the sample side" }, input: shape({}) });
+export const look = operation({ ...read, id: "sample.look", name: { zh: "看打开的笔记", en: "Look at the note" }, input: shape({}), output: json() });
 export const refuse = operation({ ...read, id: "sample.refuse", name: { zh: "被拒绝的操作", en: "A refused act" }, input: shape({}) });
 export const break_ = operation({ ...read, id: "sample.break", name: { zh: "出错的操作", en: "A broken act" }, input: shape({}) });
 export const create = operation({ ...read, id: "sample.create", name: { zh: "新建样例", en: "New sample" }, input: shape({ title: text(80) }), agent: "never" });
@@ -22,7 +23,7 @@ export const sampleFence = fence({ id: "sample.fence", feature: "sample.list", n
 
 export const sample = contract({
   id: "sample", name: { zh: "样例", en: "Sample" },
-  operations: { openList, openSide, refuse, break_, create, touch },
+  operations: { look, openList, openSide, refuse, break_, create, touch },
   gives: [listView, sideView, newDialog, sampleFence,
     command(openList, { icon: "list", replaces: ["team/orbit-old/command/open-list"] }), command(openSide), command(refuse), command(break_), command(create),
     way("ribbon", openList, { icon: "list", input: { filter: "ribbon" } }),
@@ -42,6 +43,7 @@ export const sampleModule: Module = { of: sample, load: async () => ({ default: 
   return {
     operations: {
       openList: input => ui().open(listView, input),
+      look: () => { const { note } = ui(); return { note: note.value && { ...note.value } }; },
       openSide: () => ui().open(sideView),
       refuse: async () => { throw refusal(); },
       break_: async () => { throw new Error("broken on purpose"); },
