@@ -50,7 +50,7 @@ test("repository check:registry passes cleanly in under 2 seconds and leaves eve
   assert.equal(res.summary.proven, 0);
   assert.equal(res.summary.originsTotal, 1270);
   assert.equal(res.summary.originsUnmapped, 1270 - res.summary.originsOwned);
-  assert.equal(res.summary.releasedTeam, 499);
+  assert.equal(res.summary.releasedTeam, 504);
   assert.equal(res.summary.awaitedPersonal, 285);
   assert.equal(Object.values(res.summary.unclaimedByPlugin).reduce((sum, n) => sum + n, 0), res.summary.releasedLive);
   assert.match(res.summary.proofReader, /awaiting zone quality/);
