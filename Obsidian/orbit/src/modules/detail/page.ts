@@ -25,7 +25,7 @@ const words = {
 } satisfies Record<string, Name>;
 export const reasonOf = (error: unknown): Name => error instanceof Refusal ? error.says : words.failed;
 export const shownOf = (now: ItemNow | null): Shown | null => now && "item" in now ? now : null;
-const SHOWN_AFTER_MS = 2_000;
+const SHOWN_AFTER_MS = 2_000, DRAWN_AFTER_MS = 300;
 const same = (a: unknown, b: unknown) => JSON.stringify(a) === JSON.stringify(b);
 
 function namesOfChanges(was: Shown, now: Shown): string[] {
@@ -65,9 +65,15 @@ export class Page {
     this.stay = ports.during(this.#end.signal);
     this.rows = Object.fromEntries(this.parts.filter(part => part.data.as === "rows").map(part => [part.name, state<readonly Row[] | null>(null)]));
     code.watch(key, this.stay, now => { this.#show(now); });
-    for (const { name, data, code } of this.parts) if (data.as === "rows") code?.rows?.(key, this.stay, rows => { this.rows[name]!.value = rows; this.#compare(); });
+    for (const { name, data, code } of this.parts) if (data.as === "rows") code?.rows?.(key, this.stay, rows => { this.rows[name]!.value = rows; this.#compare(); this.#wake(); });
   }
 
+  async ready(): Promise<void> {
+    let late = false;
+    const stop = this.#ports.wait(DRAWN_AFTER_MS, () => { late = true; this.#wake(); });
+    while (!late && !this.#left && !(this.now.peek() && this.#isSettled() && Object.values(this.rows).every(rows => rows.peek()))) await this.#next();
+    stop();
+  }
   get item(): Seen | null { return shownOf(this.now.peek())?.item ?? null; }
   get title(): string { return this.item?.title ?? ""; }
   text(name: string): Text | null {

@@ -31,14 +31,19 @@ export class Desk {
   #kinds: readonly Kind[] = [];
   #others: readonly Other[] = [];
 
+  readonly #ready: Promise<unknown>;
+
   constructor(ports: DeskPorts, stage: Stage) {
     this.ports = ports;
     this.stage = stage;
-    ports.stay.items(items, all => {
-      this.#kinds = all;
-      if (this.#ground.peek().some(shown => !all.some(one => one.data === shown.data))) stage.close();
-    });
-    ports.stay.items(parts, all => { this.#others = all; });
+    this.#ready = Promise.all([
+      new Promise<void>(ready => ports.stay.items(items, all => {
+        this.#kinds = all;
+        if (this.#ground.peek().some(shown => !all.some(one => one.data === shown.data))) stage.close();
+        ready();
+      })),
+      new Promise<void>(ready => ports.stay.items(parts, all => { this.#others = all; ready(); })),
+    ]);
     ports.stay.live(blanks, {}, rows => {
       this.waiting.value = rows.map(row => ({ key: row.key, title: String((row.values as Values)["title"] ?? "") }));
     });
@@ -48,6 +53,7 @@ export class Desk {
   name(item: Key): string { return this.ports.stay.nameOf(item); }
 
   async open({ item, at, among }: { readonly item: Key; readonly at?: string | null; readonly among?: readonly Key[] }, byAgent = false): Promise<"dialog" | "offered"> {
+    await this.#ready;
     const kind = this.#kinds.find(one => one.data.kind === item.split(":", 1)[0]);
     if (!kind) throw new Refusal("no-view", openItem.refuses["no-view"]);
     if (byAgent && this.top) {
@@ -68,6 +74,7 @@ export class Desk {
   }
 
   async openNew(by: string, values: Values, byAgent = false): Promise<"dialog" | "offered"> {
+    await this.#ready;
     const kind = this.#kinds.find(one => one.data.creates?.by.id === by);
     if (!kind) throw new Refusal("no-page", openNew.refuses["no-page"]);
     const key: BlankKey = `blank:${this.ports.random()}`, blank = new Blank(this.ports, kind.data, kind.code ?? await kind.load(), key, values, this.ports.wait);
@@ -122,8 +129,10 @@ export class Desk {
     for (const other of this.#others) if (other.data.on === "every" || other.data.on.includes(kind.data.kind)) {
       others.push({ name: other.id, data: other.data, code: other.code ?? await other.load().catch((error: unknown) => { this.ports.report(error); return undefined; }) });
     }
+    const page = new Page(this.ports, item, kind.data, code, others);
+    await page.ready();
     this.at.value = at;
-    this.#place(new Page(this.ports, item, kind.data, code, others), how);
+    this.#place(page, how === "open" && this.top ? "into" : how !== "open" && !this.top ? "open" : how);
   }
   #place(shown: Shown, how: "open" | "into" | "instead"): void {
     const before = this.#ground.peek();

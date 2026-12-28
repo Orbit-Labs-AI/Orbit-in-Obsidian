@@ -242,7 +242,6 @@ export class PageView extends View {
     const actions = (row: Row): readonly ToolbarAction[] => {
       const place = at(row), last = (page.rows[name]!.peek()?.length ?? 0) - 1, mayMove = data.move && page.may(name);
       return [
-        ...row.tick?.step ? [{ id: "tick", icon: row.tick.step.icon, label: pair(row.tick.step.name), onPress: (from: From) => this.take(row.tick!.step!, from) }] : [],
         ...mayMove && place > 0 ? [{ id: "up", icon: "arrow-up", label: words.up, onPress: () => page.move(name, place, place - 1) }] : [],
         ...mayMove && place < last ? [{ id: "down", icon: "arrow-down", label: words.down, onPress: () => page.move(name, place, place + 1) }] : [],
         ...row.remove ? [{ id: "remove", icon: "x", label: pair(row.remove.name), onPress: () => page.remove(name, row) }] : [],
@@ -326,7 +325,7 @@ export class BlankView extends View {
         shape, label, text: String(blank.values.peek()[name] ?? ""), hint: hint ? screen.say(pair(hint)) : label, onInput: () => { blank.change(name, field.text); },
         ...(shape === "line" && { onSubmit: () => { this.#text?.focus(); } }),
       });
-      if (shape === "line") field.focus("end"); else this.#text = field;
+      if (shape === "line") element.querySelector("textarea, [contenteditable='true']")?.setAttribute("data-first", ""); else this.#text = field;
     } });
   }
   path(): Child { return undefined; }

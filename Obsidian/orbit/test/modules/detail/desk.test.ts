@@ -21,7 +21,6 @@ async function begin(device: Device) {
     stay, during: signal => orbit.stay(orbit.me, AbortSignal.any([end.signal, signal])), pressed: event => event === "click" ? orbit.press() : undefined, tell: note => { told.push(note); }, report: error => { errors.push(error); },
     say: one => { said.push(one); }, wait: (ms, run) => world.later(ms, run), random: () => String(world.below(1e9)),
   }, { show: (what, how) => { shown.push({ how, what }); }, close: () => { void desk.closed(desk.top!); }, back: () => { void desk.closed(desk.top!); } });
-  await world.run();
   const make = async (input: object) => (await world.finish(orbit.me.call(createTask, input as never))).out.tasks as TaskKey[];
   const change = (key: TaskKey, set: object) => world.finish(orbit.me.call(updateTask, { tasks: [key], set } as never));
   const open = async (item: Key, among?: readonly Key[]) => { await world.finish(desk.open({ item, ...(among && { among }) })); await world.run(); return desk.top as Page; };
@@ -199,7 +198,9 @@ test("killed at any write while a new task is created, there is one task in the 
     await world.run();
     const dead = device.fuse.dead;
     if (dead) device.cut("killed"); else await device.close();
-    const again = await begin(device), [waiting] = again.desk.waiting.peek();
+    const again = await begin(device);
+    await world.run();
+    const [waiting] = again.desk.waiting.peek();
     if (waiting) {
       await world.finish(again.desk.resume(waiting.key));
       if (again.desk.top instanceof Blank) await world.finish(again.desk.create(again.blank(), "click"));
