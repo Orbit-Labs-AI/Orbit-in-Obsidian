@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
+import { viewAnswer } from "../../../src/contracts/answer.ts";
 import { docmodelModule } from "../../../src/contracts/docmodel.ts";
 import { documentModule, ensureFile, registeredFiles } from "../../../src/contracts/document.ts";
 import { notePanels, triggers, type NotePanelSpec, type NotePanelsCode, type PickedItem, type TriggerCode } from "../../../src/contracts/editor.ts";
@@ -171,7 +172,7 @@ test("what the page does by itself is no click: nothing is asked, the reason sta
   await note.press(from, "button", "made up");
   assert.deepEqual([note.asked.length, note.waiting, note.panels.length, note.stored()], [0, ["a"], 1, 0]);
   await note.press(from);
-  assert.deepEqual([note.asked.length, note.waiting, note.panels.length], [1, [], 0]);
+  assert.deepEqual([note.asked.length, note.waiting, note.panels.length], [1, [], 1]);
 });
 
 test("while another request runs the name is not asked, says so, and can be asked afterwards", { tags: ["mention.ask-here"] }, async () => {
@@ -180,7 +181,7 @@ test("while another request runs the name is not asked, says so, and can be aske
   note.program.work = () => end.promise;
   await note.press(note.picks[0]!.from);
   await note.press(note.picks[1]!.from);
-  assert.deepEqual([note.asked.length, note.waiting, note.panels.map(({ pickId }) => pickId)], [1, ["b"], ["b"]]);
+  assert.deepEqual([note.asked.length, note.waiting, note.panels.map(({ pickId }) => pickId)], [1, ["b"], ["a", "b"]]);
   end.resolve(null);
   await note.pass();
   await note.press(note.picks[1]!.from);
@@ -197,6 +198,8 @@ test("a paragraph that changes while the agent works keeps its words, and the an
   await note.pass();
   assert.equal(note.text, around(`${NAME} how many ships pay?`));
   assert.deepEqual(note.rows().map(({ state, why }) => [state, why]), [["failed", "not-placed"]]);
+  const { out } = await note.soon(note.orbit.me.call(viewAnswer, { request: note.rows()[0]!.request }));
+  assert.deepEqual([out.now, out.text, out.seen !== null], [`${NAME} how many ships pay?`, TEXT, true]);
 });
 
 test("a name that was taken out of the request is only named, and one with another model asks for that model", { tags: ["mention.wish", "mention.recipients"] }, async () => {
