@@ -23,9 +23,17 @@ Hands one request that a person has confirmed to the built-in agent on this devi
 
 `requestsOn(stay, key, show)` gives the requests about an item or a note, each with its state, the reason if it ended without an answer, and the place of the answer. The words for both are in `states` and `reasons`. An open request counts only while the module that works on it runs.
 
+## What a person sees
+
+[`view.ts`](view.ts) draws every request, and nothing else does. The point `agent.requests-view` gives it as `{ draw }` with the input `RequestsShown`: `on` is an item, a note or one request, and `done` also shows those whose answer stands elsewhere. A comment has it below itself (`comment.below`), a task as a part of its page that is there only when there is a request (`detail.parts`).
+
+- While the agent works: the state, Stop, and the words as they grow. They are no part of the thread or the note until the answer is written. Once writing has begun there is no Stop.
+- Without an answer: the reason in words. What was kept stands there with Replace the passage or Put it in its place, and Throw it away. If the passage has changed, a press writes nothing and the page shows what stands there now.
+- After the answer: Undo the answer, only while a dry run of `ops.undo` or `docmodel.patch` accepts it. It takes back this one answer and nothing that was typed since; a passage that somebody changed since stays, with the reason. The way back is held in memory, so after a restart it is no longer offered.
+
 ## The answer
 
-[`answers.ts`](answers.ts) is the only code that writes the answer of an agent. A program takes it from the point `agent.answering`: `begin(handoff)` gives a draft, `say(text)` replaces its whole text as it grows, and `return draft.finish()` publishes it. `follow(request, show)` gives the growing text to a view.
+[`answers.ts`](answers.ts) is the only code that writes the answer of an agent. A program takes it from the point `agent.answering`: `begin(handoff)` gives a draft, `say(text)` replaces its whole text as it grows, and `return draft.finish()` publishes it. `follow(request, show)` gives the growing text to a view, and `undoing(request, caller)` the way to take a written answer back, or `null`.
 
 - The key is `<request>/reply`, and the author is the agent with its model and run. Before a write and after an error the kernel or the document model is asked what became of that key. So a crash leaves one answer or none, and somebody else's words under the key are never taken for the answer.
 - A question in a comment is answered in its thread, one on an item in the comments of that item. In a note the answer goes below the passage, in one step of undo, and only if the passage still reads as it did when the question was asked. An answer meant to replace a passage always waits for the person.
