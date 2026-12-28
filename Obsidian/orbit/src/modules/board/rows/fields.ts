@@ -1,6 +1,6 @@
 import { compileFilter, resolveFilter, type FieldValue } from "../../../shared/filter.ts"
 import type { BoardIssue, BoardSource, BoardView, Field, HiddenState, Value } from "./types.ts"
-import { rankKey } from "./rank.ts"
+import { rankKey } from "../../../shared/rank.ts"
 
 export function fieldOf<T>(source: BoardSource<T>, name: string): Field<T> | undefined {
   const field = Object.hasOwn(source.fields, name) ? source.fields[name] : undefined

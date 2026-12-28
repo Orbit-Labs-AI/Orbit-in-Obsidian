@@ -1,6 +1,7 @@
 import { strict as assert } from "node:assert"
 import { test } from "node:test"
-import { rankBetween, rankKey } from "../../../../src/modules/board/rows/rank.ts"
+import { moveInOrder, rankAfter, rankBetween, rankKey } from "../../src/shared/rank.ts"
+import { seeded } from "../kit/world/world.ts"
 
 test("A drop among tied, neighbouring or extreme dev.23 ranks rewrites no neighbour", () => {
   const values = [-Number.MAX_VALUE, -1, -Number.MIN_VALUE, 0, 0, Number.MIN_VALUE, 1, 1 + Number.EPSILON, Number.MAX_VALUE]
@@ -41,3 +42,28 @@ test("Legacy string ranks ending in zero allow drops whenever a base-62 midpoint
     assert.throws(() => rankBetween(after, before, "drag"))
   }
 })
+
+const chance = seeded(3), below = (n: number) => Math.floor(chance() * n);
+const sorted = (rows: readonly { key: string; rank: string }[]) => rows.toSorted((a, b) => { const x = rankKey(a.rank, a.key), y = rankKey(b.rank, b.key); return x < y ? -1 : x > y ? 1 : a.key < b.key ? -1 : 1; });
+
+test("a new one stands behind all that are there, also behind equal ones", () => {
+  assert.equal(sorted([{ key: "b", rank: rankAfter([], "b") }])[0]!.key, "b");
+  const rows = [{ key: "a", rank: "a" }, { key: "c", rank: "a" }, { key: "d", rank: "Z" }];
+  assert.equal(sorted([...rows, { key: "0", rank: rankAfter(rows, "0") }]).at(-1)!.key, "0");
+});
+
+test("after any move by hand the rows stand in exactly the order one gave them, also where many had the same rank, and only as many are written as it takes", () => {
+  for (let round = 0; round < 2_000; round++) {
+    let rows = sorted(Array.from({ length: 2 + below(8) }, (_, n) => ({ key: `t${n}`, rank: chance() < 0.5 ? "a" : rankBetween(null, null, String(below(99))) })));
+    for (let step = 0; step < 6; step++) {
+      const from = below(rows.length), to = below(rows.length), wanted = rows.map(row => row.key);
+      wanted.splice(to, 0, ...wanted.splice(from, 1));
+      const changes = moveInOrder(rows, from, to);
+      if (from === to) assert.equal(changes.length, 0);
+      const before = new Set(rows.map(row => rankKey(row.rank, row.key)));
+      if (before.size === rows.length) assert.ok(changes.length <= 1);
+      rows = sorted(rows.map(row => ({ ...row, rank: changes.find(change => change.row.key === row.key)?.rank ?? row.rank })));
+      assert.equal(rows.map(row => row.key).join(), wanted.join());
+    }
+  }
+});
