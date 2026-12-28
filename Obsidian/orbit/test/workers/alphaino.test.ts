@@ -203,6 +203,21 @@ test("the browser bundle contains no external or hidden Node module imports", as
 });
 
 for (const effect of ["model", "operation"] as const) {
+  test(`receiving cancel fences a ready ${effect} dispatch before the command queue advances`, async () => {
+    const { worker, locks } = lab();
+    const peer = worker();
+    await peer.open();
+    if (effect === "model") peer.send({ kind: "submit", ...call });
+    else peer.send(decide((await park(peer)).waiting));
+    const ticks = effect === "model" ? 351 : 120;
+    for (let tick = 0; tick < ticks; tick++) await Promise.resolve();
+    peer.send({ kind: "cancel", callId: call.callId });
+    if (effect === "model") await peer.next("accepted");
+    assert.equal((await peer.next("settled")).status, "cancelled");
+    await peer.close();
+    assert.equal(locks.size, 0);
+  });
+
   test(`reopening a committed abort during ${effect} preserves the outcome before and after settlement`, async () => {
     const { worker, disks, locks } = lab();
     const first = worker();
@@ -292,6 +307,22 @@ test("cancelling a parked tool is terminal and makes every late decision stale",
   peer.send(decide(waiting));
   assert.equal((await peer.next("refused")).reason, "stale");
   await peer.close();
+
+  const next = worker();
+  await next.open();
+  assert.deepEqual(await next.submit(), receipt);
+  assert.equal((await next.next("settled")).status, "cancelled");
+  await next.close();
+});
+
+test("a close immediately after cancel cannot revive a parked approval on reopen", async () => {
+  const { worker, locks } = lab();
+  const first = worker();
+  await first.open();
+  const { receipt } = await park(first);
+  first.send({ kind: "cancel", callId: call.callId });
+  await first.close();
+  assert.equal(locks.size, 0);
 
   const next = worker();
   await next.open();
@@ -408,6 +439,19 @@ test("two scopes may reuse a call ID without sharing a receipt or copying prompt
     }
     await peer.close();
   }
+});
+
+test("a cancel without a call ID cannot claim an idle worker", async () => {
+  const peer = lab().worker();
+  await peer.open();
+  peer.send({ kind: "cancel" } as Command);
+  assert.equal((await peer.next("refused")).reason, "invalid");
+  await peer.submit();
+  await peer.next("model");
+  peer.send({ kind: "cancel", callId: call.callId });
+  await peer.next("abort");
+  assert.equal((await peer.next("settled")).status, "cancelled");
+  await peer.close();
 });
 
 test("malformed exchange IDs are invalid but an expired ID is stale", async () => {

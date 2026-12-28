@@ -23,8 +23,8 @@ export function createWorker(host: Host) {
     stop();
   }
 
-  function enqueue(work: () => Promise<void>) {
-    queue = queue.then(() => stopping ? undefined : work()).catch(error => {
+  function enqueue(work: () => Promise<void>, finishOnClose = false) {
+    queue = queue.then(() => stopping && !finishOnClose ? undefined : work()).catch(error => {
       stopping = true;
       fail(error);
     });
@@ -73,7 +73,8 @@ export function createWorker(host: Host) {
       close();
     } else if (session) {
       const current = session;
-      enqueue(() => current.handle(message));
+      const cancelling = message.kind === "cancel" && current.requestCancellation(message.callId);
+      enqueue(() => current.handle(message), cancelling);
     } else {
       host.send({ kind: "refused", reason: "stale" });
     }

@@ -35,7 +35,6 @@ export class Session {
   private readonly send: Send;
   private waiting: Waiting | undefined;
   private lastPrompt: TaskId | undefined;
-  private cancelling = false;
 
   static async open(storage: Storage, send: Send, enqueue: Enqueue) {
     const exchange = new Exchange(send);
@@ -90,6 +89,12 @@ export class Session {
     this.harness.resume();
   }
 
+  requestCancellation(callId: string) {
+    if (!this.exchange.call || this.exchange.call.callId !== callId) return false;
+    this.exchange.cancelling = true;
+    return true;
+  }
+
   async handle(message: Exclude<Command, { kind: "open" | "close" }>) {
     switch (message.kind) {
       case "submit": {
@@ -97,6 +102,7 @@ export class Session {
         return this.submit({ callId, revision, model, text });
       }
       case "cancel": {
+        if (typeof message.callId !== "string" || !message.callId.trim()) return this.send({ kind: "refused", reason: "invalid" });
         if (this.exchange.call?.callId !== message.callId) return this.stale();
         const taskId = this.exchange.pending?.taskId;
         return this.cancel(message.callId, taskId === undefined ? undefined : { effect: "operation", taskId });
@@ -132,7 +138,7 @@ export class Session {
     if (![callId, revision, text, model].every(value => typeof value === "string" && value.trim() && !/[\0\uD800-\uDFFF]/u.test(value))) {
       return this.send({ kind: "refused", reason: "invalid" });
     }
-    if (this.cancelling || (this.exchange.call && this.exchange.call.callId !== callId)) {
+    if (this.exchange.cancelling || (this.exchange.call && this.exchange.call.callId !== callId)) {
       return this.send({ kind: "refused", reason: "busy", callId });
     }
     const saved = await this.harness.snapshot(calls, callId, ctx);
@@ -186,7 +192,7 @@ export class Session {
   }
 
   private async cancel(callId: string, uncertain?: Uncertain) {
-    this.cancelling = true;
+    this.exchange.cancelling = true;
     this.waiting = undefined;
     this.exchange.call = undefined;
     const id = await this.harness.commit(async tx => {
@@ -202,7 +208,7 @@ export class Session {
   private async settled(submission: SubmissionRecord) {
     const callId = submission.requestId;
     if (!callId) throw new Error("Missing receipt");
-    this.cancelling = false;
+    this.exchange.cancelling = false;
     this.exchange.call = undefined;
     this.waiting = undefined;
     const receipt = { kind: "settled" as const, callId, submissionId: submission.id };

@@ -35,6 +35,7 @@ type Pending = {
 export class Exchange {
   readonly send: Send;
   call: Route | undefined;
+  cancelling = false;
   pending: (Pending & { detach(): void }) | undefined;
 
   constructor(send: Send) {
@@ -99,7 +100,7 @@ export class Exchange {
     if (!signal) throw new Error("Missing task cancellation signal");
     if (signal.aborted) return pending.abort();
     const call = this.call;
-    if (!call) {
+    if (!call || this.cancelling) {
       signal.addEventListener("abort", pending.abort, { once: true });
       return;
     }
