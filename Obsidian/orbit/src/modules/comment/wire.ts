@@ -110,6 +110,14 @@ export const wireCommentModule = (context: Context, caller: Speaker) => {
     return registerReady.then(() => classifyTarget(context.workspace, register, target));
   };
 
+  const keyFor = async (path: string, ui: Screens): Promise<FileKey> => {
+    await registerReady;
+    const existing = register?.keyOf(path);
+    if (existing) return existing;
+    if (classifyTarget(context.workspace, register, null) !== "shared") throw new Refusal("private", commentRefusals.private);
+    return (await getStay(ui).call(ensureFile, { path })).out.file;
+  };
+
   const about = (on: Key): { readonly name: string; readonly path: string; readonly keys: readonly FileKey[] } | null => {
     void registerTick.value;
     if (!register || !on.startsWith("file:")) return null;
@@ -123,14 +131,6 @@ export const wireCommentModule = (context: Context, caller: Speaker) => {
     if (one === other) return true;
     if (!register || !one.startsWith("file:") || !other.startsWith("file:")) return false;
     return register.same(one as FileKey, other as FileKey);
-  };
-
-  const keyFor = async (path: string, ui: Screens): Promise<FileKey> => {
-    await registerReady;
-    const existing = register?.keyOf(path);
-    if (existing) return existing;
-    if (classifyTarget(context.workspace, register, null) !== "shared") throw new Refusal("private", commentRefusals.private);
-    return (await getStay(ui).call(ensureFile, { path })).out.file;
   };
 
   const pane = commentWindow({
