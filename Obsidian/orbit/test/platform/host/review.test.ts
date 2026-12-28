@@ -249,12 +249,12 @@ async function plugin(t: TestContext) {
   });
   const hooks = registerHooks({
     resolve: (name, context, next) => name === "obsidian" ? { url: "stub:obsidian", shortCircuit: true } : next(name, context),
-    load: (url, context, next) => url === "stub:obsidian" ? { format: "module", shortCircuit: true, source: "export class Plugin { constructor(app) { this.app = app; } registerEvent() {} registerEditorExtension() {} } export class MarkdownView {} export const editorInfoField = {}; export class Notice {} export const getLanguage = () => 'en'; export const Platform = { isMobile: true };" } : next(url, context),
+    load: (url, context, next) => url === "stub:obsidian" ? { format: "module", shortCircuit: true, source: "export class Component { registerEvent() {} } export class ItemView {} export class FileView {} export class MarkdownRenderChild {} export class Scope {} export const getIcon = () => null; export class Plugin { constructor(app) { this.app = app; } registerEvent() {} addChild(child) { child.onload(); return child; } registerEditorExtension() {} } export class MarkdownView {} export const editorInfoField = {}; export class Notice {} export const getLanguage = () => 'en'; export const Platform = { isMobile: true };" } : next(url, context),
   });
   t.after(() => hooks.deregister());
   const { default: OrbitPlugin } = await import("../../../src/main.ts");
   const never = new Promise<never>(() => {}), asked = Promise.withResolvers<void>();
-  const app = { appId: "vault", workspace: { on() {}, offref() {} }, vault: { on() {}, offref() {}, getAllLoadedFiles() { return []; }, adapter: { stat() { asked.resolve(); return never; } } } };
+  const app = { appId: "vault", viewRegistry: { viewByType: {} }, workspace: { on() {}, offref() {}, onLayoutReady() {}, containerEl: { ownerDocument: { defaultView: window } } }, vault: { on() {}, offref() {}, getAllLoadedFiles() { return []; }, adapter: { stat() { asked.resolve(); return never; } } } };
   const orbit = new (OrbitPlugin as unknown as new (app: unknown) => { onload(): Promise<void>; close(): Promise<void> })(app);
   return { orbit, asked: asked.promise };
 }
