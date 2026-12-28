@@ -2,6 +2,7 @@ import { Component, MarkdownView, Modal, Plugin, TFile, type App, type Editor } 
 import { StateEffect, StateField } from "@codemirror/state";
 import { Decoration, EditorView, WidgetType, type DecorationSet } from "@codemirror/view";
 import {
+  allowFieldCommand,
   byOrbit,
   look,
   lookAgain,
@@ -246,6 +247,7 @@ export default class RichFieldLab extends Plugin {
   mention!: Trigger;
   readonly picksOf = picksOf;
   readonly byOrbit = byOrbit;
+  readonly allowFieldCommand = (reg: Parameters<typeof allowFieldCommand>[1]) => allowFieldCommand(this.app, reg);
   readonly noteOf = (note?: string) => noteOf(this.app, note);
 
   override onload(): void {

@@ -49,7 +49,7 @@ export interface ObsidianEditor extends Component {
   onUpdate(update: ViewUpdate, typed: boolean): void;
   editTableCell?(table: unknown, cell: unknown): TableCell | undefined;
   triggerClickableToken?(token: unknown, pane: unknown): void;
-  onContextMenu?(event: MouseEvent, ...rest: unknown[]): void;
+  onContextMenu?(event: MouseEvent, ...rest: unknown[]): void | Promise<void>;
   onMenu?(menu: unknown): void;
   showSearch(replace: boolean): void;
   focus(): void;

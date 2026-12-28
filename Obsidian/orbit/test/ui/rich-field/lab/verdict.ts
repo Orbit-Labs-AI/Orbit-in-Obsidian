@@ -201,6 +201,24 @@ export async function run(lab: LabHost, { check, note }: Reporter): Promise<void
 
     await lab.eval((i: number) => {
       const w = globalThis as any;
+      w.__adv.reset();
+      w.app.workspace.editorSuggest.close();
+      const f = w.__lab.held[i].field;
+      f.text = "hello ";
+      f.focus();
+      return true;
+    }, id);
+    await lab.letter("y", { mod: true, shift: true, wait: 160 });
+    await lab.letter("p", { mod: true, wait: 220 });
+    await lab.type("RecordCurrentMarker", 4);
+    await sleep(160);
+    const stampPalette = await lab.eval(() => document.querySelector(".prompt .suggestion-item.is-selected")?.textContent ?? null);
+    await lab.escape({ wait: 150 });
+    await lab.type("/RecordCurrentMarker", 4);
+    await sleep(220);
+    const stampSlash = await lab.suggestions(6);
+    await lab.eval((i: number) => {
+      const w = globalThis as any;
       w.app.workspace.editorSuggest.close();
       const f = w.__lab.held[i].field;
       f.text = "hello ";
@@ -208,13 +226,36 @@ export async function run(lab: LabHost, { check, note }: Reporter): Promise<void
       return true;
     }, id);
     await lab.type("/shout", 8);
-    await sleep(250);
+    await sleep(220);
     const shoutSugg = await lab.suggestions(6);
-    if (shoutSugg?.length) await lab.enter({ wait: 150 });
-    const afterShout = await lab.eval((i: number) => (globalThis as any).__lab.held[i].field.text as string, id);
+    await lab.eval((i: number) => {
+      const w = globalThis as any;
+      w.app.workspace.editorSuggest.close();
+      w.__allowOwnOff = w.__lab.allowFieldCommand({
+        id: "adversary:adversary-shout",
+        shapes: ["short", "long"],
+        slash: true,
+        menu: { title: "Orbit Allowed Shout", icon: "lucide-sparkles" },
+      });
+      const f = w.__lab.held[i].field;
+      f.text = "hello ";
+      f.focus();
+      return true;
+    }, id);
+    await lab.type("/shout", 8);
+    await sleep(220);
+    const allowedSlash = await lab.suggestions(6);
+    if (allowedSlash?.length) await lab.enter({ wait: 150 });
+    const afterAllowed = await lab.eval((i: number) => {
+      const w = globalThis as any;
+      const text = w.__lab.held[i].field.text as string;
+      w.__allowOwnOff?.();
+      return text;
+    }, id);
 
     const allEditorCmdIds = await lab.eval(() => Object.keys((globalThis as any).app.commands.editorCommands ?? {}).sort());
     note("obsidianEditorCommands", allEditorCmdIds);
+    const stampHits = await lab.eval(() => [...(globalThis as any).__adv.log.stampHits]);
     const diffSlash = differences(beforeFiles, await lab.files());
     await lab.eval((i: number) => {
       (globalThis as any).__lab.close(i);
@@ -222,13 +263,17 @@ export async function run(lab: LabHost, { check, note }: Reporter): Promise<void
     }, id);
 
     check(
-      "A1.2 / excludes Bookmarks and Bases while keeping third-party editorCallback commands",
+      "B1 allowlist: third-party commands blocked in hotkey, palette and /, while explicitly allowed commands work",
       (!bmSugg || !bmSugg.some(s => /bookmark/i.test(s)))
         && (!baseSugg || !baseSugg.some(s => /base/i.test(s)))
-        && Boolean(shoutSugg?.some(s => /Adversary: Shout word/.test(s)))
-        && afterShout.includes("SHOUT!")
+        && stampPalette === null
+        && (!stampSlash || stampSlash.length === 0)
+        && (!shoutSugg || shoutSugg.length === 0)
+        && Boolean(allowedSlash?.some(s => /Adversary: Shout word/.test(s)))
+        && afterAllowed.includes("SHOUT!")
+        && stampHits.length === 0
         && diffSlash.length === 0,
-      { bmSugg, baseSugg, shoutSugg, afterShout, diffSlash },
+      { bmSugg, baseSugg, stampPalette, stampSlash, shoutSugg, allowedSlash, afterAllowed, stampHits, diffSlash },
     );
   }
 
@@ -285,17 +330,84 @@ export async function run(lab: LabHost, { check, note }: Reporter): Promise<void
       return true;
     }, id);
 
-    const forbidden = /delete current file|delete file|delete footnote|move file|rename|merge entire file|bookmark|new base|create file|adversary danger/i;
+    const forbidden = /delete current file|delete file|delete footnote|move file|rename|merge entire file|bookmark|new base|create file|adversary|nosy|markcurrent/i;
     const leaked = Object.fromEntries(
       Object.entries(menus)
         .map(([k, list]) => [k, list.filter(t => forbidden.test(t))] as const)
         .filter(([, hits]) => hits.length > 0),
     );
-    const hasSafe = menus.plain.includes("Nosy entry") && menus.plain.includes("Adversary safe item");
+    const hasBuiltin = menus.plain.some(t => /copy|复制|format|格式/i.test(t));
     check(
-      "A1.1 sibling: context menus on text, heading, wikilink, unresolved link and footnote strip all file-mutating/danger items",
-      Object.keys(leaked).length === 0 && hasSafe,
+      "B1 context menu allowlist: strips all third-party, file-mutating, Bases and create items while keeping built-in Obsidian text items",
+      Object.keys(leaked).length === 0 && hasBuiltin,
       { leaked, menus },
+    );
+
+    const beforeClickFiles = await lab.files();
+    const clickId = await lab.eval(
+      (p: string) => (globalThis as any).__lab.open({ note: p, text: "[[PlainClickJudge]]\n\n尾" }),
+      OTHERS,
+    );
+    await lab.eval((i: number) => {
+      (globalThis as any).__lab.held[i].field.focus();
+      return true;
+    }, clickId);
+    await sleep(180);
+    await lab.click(".modal .cm-hmd-internal-link .cm-underline", { wait: 450 });
+    await lab.click(".modal .cm-hmd-internal-link .cm-underline", { modifiers: process.platform === "darwin" ? 4 : 2, wait: 450 });
+    const clickState = await lab.eval((i: number) => {
+      const h = (globalThis as any).__lab.held[i];
+      return {
+        open: Boolean(h.modal.isOpen),
+        focused: Boolean(h.field.el.contains(document.activeElement)),
+        createdPlain: Boolean((globalThis as any).app.vault.getAbstractFileByPath("PlainClickJudge.md")),
+      };
+    }, clickId);
+    const clickDiff = differences(beforeClickFiles, await lab.files());
+    await lab.eval((i: number) => {
+      (globalThis as any).__lab.close(i);
+      return true;
+    }, clickId);
+    check(
+      "B2 unresolved link click (plain and Mod) opens nothing, creates nothing, and keeps focus in field",
+      clickDiff.length === 0 && !clickState.createdPlain && clickState.open && clickState.focused,
+      { clickDiff, clickState },
+    );
+
+    const beforeOrphanFiles = await lab.files();
+    const noteBeforeOrphan = await lab.eval(() => (globalThis as any).app.workspace.activeLeaf.view.editor.getValue() as string);
+    const orphanId = await lab.eval(
+      (p: string) => (globalThis as any).__lab.open({ note: p, text: "Temporary" }),
+      OTHERS,
+    );
+    await lab.eval((i: number) => {
+      (globalThis as any).__lab.held[i].field.focus();
+      return true;
+    }, orphanId);
+    await sleep(120);
+    await lab.letter("p", { mod: true, wait: 220 });
+    await lab.type("horizontal rule", 4);
+    await sleep(180);
+    const promptBeforeClose = await lab.eval(() => Boolean(document.querySelector(".prompt")));
+    await lab.eval((i: number) => {
+      (globalThis as any).__lab.close(i);
+      return true;
+    }, orphanId);
+    await sleep(220);
+    const promptAfterDialogClose = await lab.eval(() => Boolean(document.querySelector(".prompt")));
+    await lab.enter({ wait: 400 });
+    const noteAfterDialogClose = await lab.eval(() => (globalThis as any).app.workspace.activeLeaf.view.editor.getValue() as string);
+    const hrInsertedDialog = (noteAfterDialogClose.match(/^---$/gm)?.length ?? 0) > (noteBeforeOrphan.match(/^---$/gm)?.length ?? 0);
+    await lab.eval((orig: string) => {
+      const ed = (globalThis as any).app.workspace.activeLeaf.view.editor;
+      if (ed.getValue() !== orig) ed.setValue(orig);
+      return true;
+    }, noteBeforeOrphan);
+    const orphanDialogDiff = differences(beforeOrphanFiles, await lab.files());
+    check(
+      "B3 palette closes immediately when dialog closes and Enter afterwards never runs the palette command",
+      promptBeforeClose && !promptAfterDialogClose && !hrInsertedDialog && orphanDialogDiff.length === 0,
+      { promptBeforeClose, promptAfterDialogClose, hrInsertedDialog, orphanDialogDiff },
     );
   }
 
@@ -966,4 +1078,42 @@ export async function run(lab: LabHost, { check, note }: Reporter): Promise<void
     rootScopeKeysAfter === rootScopeKeysBefore,
     { rootScopeKeysBefore, rootScopeKeysAfter },
   );
+
+  {
+    const beforeUnloadFiles = await lab.files();
+    const noteBeforeUnload = await lab.eval(() => (globalThis as any).app.workspace.activeLeaf.view.editor.getValue() as string);
+    const unloadId = await lab.eval(
+      (p: string) => (globalThis as any).__lab.open({ note: p, text: "UnloadPalette" }),
+      OTHERS,
+    );
+    await lab.eval((i: number) => {
+      (globalThis as any).__lab.held[i].field.focus();
+      return true;
+    }, unloadId);
+    await sleep(120);
+    await lab.letter("p", { mod: true, wait: 220 });
+    await lab.type("horizontal rule", 4);
+    await sleep(180);
+    const promptBeforeUnload = await lab.eval(() => Boolean(document.querySelector(".prompt")));
+    await lab.eval(async () => {
+      await (globalThis as any).app.plugins.disablePlugin("orbit-field-lab");
+      return true;
+    });
+    await sleep(250);
+    const promptAfterUnload = await lab.eval(() => Boolean(document.querySelector(".prompt")));
+    await lab.enter({ wait: 400 });
+    const noteAfterUnload = await lab.eval(() => (globalThis as any).app.workspace.activeLeaf.view.editor.getValue() as string);
+    const hrInsertedUnload = (noteAfterUnload.match(/^---$/gm)?.length ?? 0) > (noteBeforeUnload.match(/^---$/gm)?.length ?? 0);
+    await lab.eval((orig: string) => {
+      const ed = (globalThis as any).app.workspace.activeLeaf.view.editor;
+      if (ed.getValue() !== orig) ed.setValue(orig);
+      return true;
+    }, noteBeforeUnload);
+    const unloadDiff = differences(beforeUnloadFiles, await lab.files());
+    check(
+      "B3 palette closes immediately when plugin unloads and Enter afterwards never runs the palette command",
+      promptBeforeUnload && !promptAfterUnload && !hrInsertedUnload && unloadDiff.length === 0,
+      { promptBeforeUnload, promptAfterUnload, hrInsertedUnload, unloadDiff },
+    );
+  }
 }

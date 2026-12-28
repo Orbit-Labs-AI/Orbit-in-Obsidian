@@ -11,16 +11,25 @@ export {
   type CoreOptions,
 } from "./core.ts";
 export {
+  allowFieldCommand,
+  allowedFieldEntries,
+  appendFieldMenuItems,
   attachFieldScope,
   canRunCommand,
   collectSafePaletteCommands,
   FIRST_TEXT_COMMANDS,
   INLINE_TEXT_COMMANDS,
+  isAllowedBuiltinMenuItem,
   isSafePaletteCommand,
   isSafeSlashCommand,
   isSafeTextCommand,
+  OBSIDIAN_FIELD_COMMANDS,
   openTextCommandPalette,
   prependScopeHandler,
+  resolveFieldCommand,
+  type FieldCommandEntry,
+  type FieldCommandRegistration,
+  type FieldMenuSpec,
   type FieldScopeHandle,
   type ScopeOptions,
 } from "./commands.ts";
@@ -49,7 +58,9 @@ export {
   indents,
   isUnsafeMenuItem,
   nativeCore,
+  resolvesInternalLink,
   sanitizeEditorMenu,
+  type ClickableToken,
   type InspectableMenuItem,
 } from "./native.ts";
 export { addPicks, dropPicks, picked, picksOf, pickStands, repicked } from "./picks.ts";

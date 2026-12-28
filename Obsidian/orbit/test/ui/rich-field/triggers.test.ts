@@ -8,12 +8,14 @@ installObsidianStub();
 
 const { opened, openedAll } = await import("../../../src/ui/rich-field/triggers.ts");
 const {
+  allowFieldCommand,
   attachFieldScope,
   canRunCommand,
   collectSafePaletteCommands,
   isSafePaletteCommand,
   isSafeSlashCommand,
   isSafeTextCommand,
+  openTextCommandPalette,
   prependScopeHandler,
 } = await import("../../../src/ui/rich-field/commands.ts");
 
@@ -128,10 +130,90 @@ test("command safety guards block command-palette:open, file/vault/plugin-mutati
   assert.equal(isSafeSlashCommand(mk("editor:undo"), "short"), false);
   assert.equal(isSafeTextCommand(mk("editor:undo"), "short"), true);
 
-  assert.equal(isSafeTextCommand(mk("adversary:adversary-shout"), "short"), true);
-  assert.equal(isSafeSlashCommand(mk("adversary:adversary-shout"), "short"), true);
-  assert.equal(isSafePaletteCommand(mk("adversary:adversary-shout"), "short", true), true);
-  assert.equal(isSafeSlashCommand(mk("adversary:adversary-shout"), "line"), false);
+  assert.equal(isSafeTextCommand(mk("adversary:adversary-shout"), "short"), false);
+  assert.equal(isSafeSlashCommand(mk("adversary:adversary-shout"), "short"), false);
+  assert.equal(isSafePaletteCommand(mk("adversary:adversary-shout"), "short", true), false);
+  assert.equal(isSafeTextCommand(mk("adversary:stamp"), "short"), false);
+  assert.equal(isSafeSlashCommand(mk("adversary:stamp"), "short"), false);
+  assert.equal(isSafePaletteCommand(mk("adversary:stamp"), "short", true), false);
+
+  const app = {} as never;
+  const dispose = allowFieldCommand(app, {
+    id: "orbit:insert-citation",
+    shapes: ["short", "long"],
+    slash: true,
+  });
+  const orbitCmd = mk("orbit:insert-citation");
+  assert.equal(isSafeTextCommand(orbitCmd, "short", app), true);
+  assert.equal(isSafeSlashCommand(orbitCmd, "short", app), true);
+  assert.equal(isSafePaletteCommand(orbitCmd, "short", true, app), true);
+  assert.equal(isSafeTextCommand(orbitCmd, "line", app), false);
+  assert.equal(isSafeSlashCommand(orbitCmd, "line", app), false);
+  dispose();
+  assert.equal(isSafeTextCommand(orbitCmd, "short", app), false);
+});
+
+test("openTextCommandPalette closes on abort and never runs a chosen command after abort or failed restoreFocus", () => {
+  const executed: string[] = [];
+  const bold: EditorCommand = {
+    id: "editor:toggle-bold",
+    name: "Toggle bold",
+    editorCallback: () => {},
+    checkCallback: () => true,
+  };
+  const app = {
+    commands: {
+      commands: { "editor:toggle-bold": bold },
+      editorCommands: { "editor:toggle-bold": bold },
+      executeCommandById(id: string) {
+        executed.push(id);
+        return true;
+      },
+    },
+  } as unknown as InternalApp;
+
+  const aborted = new AbortController();
+  aborted.abort();
+  assert.equal(openTextCommandPalette(app, "short", null, () => true, aborted.signal), null);
+
+  const stop = new AbortController();
+  let restoredCount = 0;
+  const modal = openTextCommandPalette(
+    app,
+    "short",
+    null,
+    () => {
+      restoredCount++;
+      return true;
+    },
+    stop.signal,
+  ) as unknown as { isOpen: boolean; onChooseItem(item: EditorCommand): void } | null;
+  assert.ok(modal);
+  assert.equal(modal.isOpen, true);
+
+  stop.abort();
+  assert.equal(modal.isOpen, false);
+  assert.equal(restoredCount, 0);
+  modal.onChooseItem(bold);
+  assert.deepEqual(executed, []);
+
+  const stop2 = new AbortController();
+  const modal2 = openTextCommandPalette(app, "short", null, () => false, stop2.signal) as unknown as {
+    isOpen: boolean;
+    onChooseItem(item: EditorCommand): void;
+  };
+  modal2.onChooseItem(bold);
+  assert.deepEqual(executed, []);
+  stop2.abort();
+
+  const stop3 = new AbortController();
+  const modal3 = openTextCommandPalette(app, "short", null, () => true, stop3.signal) as unknown as {
+    isOpen: boolean;
+    onChooseItem(item: EditorCommand): void;
+  };
+  modal3.onChooseItem(bold);
+  assert.deepEqual(executed, ["editor:toggle-bold"]);
+  stop3.abort();
 });
 
 test("collectSafePaletteCommands includes safe text and search commands and excludes file commands and throwing checks", () => {
@@ -205,7 +287,7 @@ test("attachFieldScope prepends an app.scope guard for open popovers, ignores ot
   const handle = attachFieldScope(app as never, parent as never, view as never, {
     shape: "short",
     allowCommands: true,
-    restoreFocus: () => {},
+    restoreFocus: () => true,
     signal: stop.signal,
   });
   handle.enter();

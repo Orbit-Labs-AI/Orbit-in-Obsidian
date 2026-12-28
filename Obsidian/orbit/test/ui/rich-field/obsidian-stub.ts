@@ -54,13 +54,27 @@ export class EditorSuggest {
 }
 export class FuzzySuggestModal {
   app;
+  isOpen = false;
   emptyStateText = "";
   placeholder = "";
   constructor(app) { this.app = app; }
   setPlaceholder(text) { this.placeholder = text; }
-  open() {}
-  close() {}
+  open() {
+    this.isOpen = true;
+    this.onOpen();
+  }
+  onOpen() {}
+  close() {
+    if (!this.isOpen) return;
+    this.isOpen = false;
+    this.onClose();
+  }
   onClose() {}
+}
+export function parseLinktext(linktext) {
+  const hash = String(linktext).indexOf("#");
+  if (hash < 0) return { path: String(linktext), subpath: "" };
+  return { path: String(linktext).slice(0, hash), subpath: String(linktext).slice(hash) };
 }
 export const Platform = { isMacOS: process.platform === "darwin", isMobile: false };
 export const Keymap = {

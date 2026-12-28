@@ -1,8 +1,15 @@
-import { Keymap, type App, type EventRef, type TFile } from "obsidian";
+import { Keymap, parseLinktext, type App, type EventRef, type TFile } from "obsidian";
 import { Prec, type Extension } from "@codemirror/state";
 import { EditorView, keymap, placeholder, type ViewUpdate } from "@codemirror/view";
 import { Language, StreamLanguage, syntaxTree, type StreamParser } from "@codemirror/language";
-import { attachFieldScope } from "./commands.ts";
+import {
+  appendFieldMenuItems,
+  attachFieldScope,
+  isAllowedBuiltinMenuItem,
+  isUnsafeMenuItem,
+  sanitizeEditorMenu,
+  type InspectableMenuItem,
+} from "./commands.ts";
 import {
   flattenOneLine,
   inDialog,
@@ -49,34 +56,70 @@ export function blocksSuggestFile(before: string): boolean {
   return OWN_MENU.test(before) || FOOTNOTE.test(before);
 }
 
-export interface InspectableMenuItem {
-  readonly section?: string;
-  readonly icon?: string;
-  readonly dom?: HTMLElement;
+export { isAllowedBuiltinMenuItem, isUnsafeMenuItem, sanitizeEditorMenu, type InspectableMenuItem };
+
+export interface ClickableToken {
+  readonly type?: string;
+  readonly text?: string;
 }
 
-const UNSAFE_MENU_SECTIONS = new Set(["danger", "action", "action-primary", "system"]);
-
-export function isUnsafeMenuItem(item: InspectableMenuItem | null | undefined): boolean {
-  if (!item) return false;
-  if (item.section && UNSAFE_MENU_SECTIONS.has(item.section)) return true;
-  if (item.dom?.classList?.contains("is-warning")) return true;
-  if (item.section === "selection.insert.advanced" && item.icon === "lucide-layout-list") return true;
-  if (item.section === "open" && item.icon === "lucide-file") return true;
-  return false;
+export function resolvesInternalLink(
+  app: App,
+  token: ClickableToken | null | undefined,
+  sourcePath: string,
+): boolean {
+  if (!token || token.type !== "internal-link") return true;
+  const raw = token.text?.trim() ?? "";
+  if (!raw) return false;
+  const { path } = parseLinktext(raw);
+  return Boolean(app.metadataCache.getFirstLinkpathDest(path, sourcePath));
 }
 
-export function sanitizeEditorMenu(menu: unknown): void {
-  const items = (menu as { items?: InspectableMenuItem[] } | null | undefined)?.items;
-  if (!Array.isArray(items)) return;
-  for (let i = items.length - 1; i >= 0; i--) {
-    if (isUnsafeMenuItem(items[i])) items.splice(i, 1);
+interface WorkspaceTriggerHost {
+  trigger(name: string, ...args: unknown[]): void;
+}
+
+const menuGuards = new WeakMap<object, { original: WorkspaceTriggerHost["trigger"]; owners: Set<Owner> }>();
+
+function suppressThirdPartyMenus(app: App, owner: Owner): () => void {
+  const workspace = app.workspace as unknown as WorkspaceTriggerHost;
+  let state = menuGuards.get(workspace);
+  if (!state) {
+    const original = workspace.trigger;
+    const owners = new Set<Owner>();
+    state = { original, owners };
+    menuGuards.set(workspace, state);
+    workspace.trigger = function (name: string, ...args: unknown[]): void {
+      if (name === "editor-menu" && owners.has(args[2] as Owner)) return;
+      if (
+        owners.size > 0
+        && (
+          (name === "file-menu" && args[2] === "link-context-menu" && args[3] === "editor")
+          || name === "link-menu"
+          || name === "url-menu"
+        )
+      ) {
+        return;
+      }
+      return original.call(this, name, ...args);
+    };
   }
+  state.owners.add(owner);
+  return () => {
+    const current = menuGuards.get(workspace);
+    if (!current) return;
+    current.owners.delete(owner);
+    if (current.owners.size === 0) {
+      workspace.trigger = current.original;
+      menuGuards.delete(workspace);
+    }
+  };
 }
 
 function classOf(Base: ObsidianEditorClass) {
   return class OrbitEditor extends Base {
     options!: CoreOptions;
+    canAct: () => boolean = () => false;
     #standIn: TFile | null | undefined;
     #settling = false;
     #inContextMenu = false;
@@ -184,21 +227,27 @@ function classOf(Base: ObsidianEditorClass) {
     }
 
     override triggerClickableToken(token: unknown, pane: unknown): void {
+      if (!resolvesInternalLink(this.app, token as ClickableToken | null | undefined, this.options.note())) {
+        return;
+      }
       super.triggerClickableToken?.(token, pane || (inDialog(this.options.parent) && "tab"));
     }
 
-    override onContextMenu(event: MouseEvent, ...rest: unknown[]): void {
+    override async onContextMenu(event: MouseEvent, ...rest: unknown[]): Promise<void> {
+      const release = suppressThirdPartyMenus(this.app, this.owner);
       this.#inContextMenu = true;
       try {
-        super.onContextMenu?.(event, ...rest);
+        await super.onContextMenu?.(event, ...rest);
       } finally {
         this.#inContextMenu = false;
+        release();
       }
     }
 
     override onMenu(menu: unknown): void {
       super.onMenu?.(menu);
-      sanitizeEditorMenu(menu);
+      sanitizeEditorMenu(menu, this.options.shape);
+      appendFieldMenuItems(this.app as InternalApp, menu, this.options.shape, this.canAct);
     }
 
     override onunload(): void {
@@ -306,11 +355,17 @@ export function nativeCore(
     if (workspace.unsetActiveEditor) workspace.unsetActiveEditor(owner);
     else if (active.activeEditor === owner) active.activeEditor = null;
   };
-  const restoreFocus = (): void => {
-    if (!parent.isConnected) return;
+  const restoreFocus = (): boolean => {
+    if (signal.aborted || !parent.isConnected) return false;
     editor.focus();
-    if (active.activeEditor !== owner) active.activeEditor = owner;
+    try {
+      if (active.activeEditor !== owner) active.activeEditor = owner;
+    } catch {
+      return false;
+    }
+    return parent.isConnected && active.activeEditor === owner;
   };
+  (editor as unknown as { canAct: () => boolean }).canAct = restoreFocus;
 
   const scope = attachFieldScope(app, parent, cm, {
     shape: options.shape,

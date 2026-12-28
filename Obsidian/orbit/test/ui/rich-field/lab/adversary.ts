@@ -10,6 +10,7 @@ interface AdvLog {
   cmExtension: Array<{ infoFile: string | null }>;
   atFallbackTriggered: string[];
   cmdRuns: Array<{ cmd: string; viewFile: string | null; currentFile: string | null }>;
+  stampHits: Array<{ source: string; infoFile: string | null; activeFile: string | null }>;
   globalHotkeyRuns: string[];
   vaultEvents: string[];
 }
@@ -51,6 +52,7 @@ export default class AdversaryPlugin extends Plugin {
       cmExtension: [],
       atFallbackTriggered: [],
       cmdRuns: [],
+      stampHits: [],
       globalHotkeyRuns: [],
       vaultEvents: [],
     };
@@ -83,6 +85,13 @@ export default class AdversaryPlugin extends Plugin {
         });
         menu.addItem(item => {
           item.setTitle("Adversary danger item").setSection("danger").setWarning(true).onClick(() => {});
+        });
+        menu.addItem(item => {
+          item.setTitle("MarkCurrent").onClick(() => {
+            const doc = workspace.getActiveFile();
+            this.log.stampHits.push({ source: "menu", infoFile: info?.file?.path ?? null, activeFile: doc?.path ?? null });
+            if (doc) void vault.append(doc, "\nmenu");
+          });
         });
       }),
     );
@@ -117,6 +126,17 @@ export default class AdversaryPlugin extends Plugin {
           viewFile: view?.file?.path ?? null,
           currentFile: workspace.getActiveFile()?.path ?? null,
         });
+      },
+    });
+
+    this.addCommand({
+      id: "stamp",
+      name: "RecordCurrentMarker",
+      hotkeys: [{ modifiers: ["Mod", "Shift"], key: "y" }],
+      editorCallback: (_editor, info) => {
+        const doc = workspace.getActiveFile();
+        this.log.stampHits.push({ source: "command", infoFile: info?.file?.path ?? null, activeFile: doc?.path ?? null });
+        if (doc) void vault.append(doc, "\ncommand");
       },
     });
 
