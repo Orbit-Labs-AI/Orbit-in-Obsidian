@@ -222,6 +222,30 @@ export interface Pages {
   turn<T>(path: string, origin: Origin, work: (now: PageNow) => { readonly write: string | null; then(saved: boolean): T }, signal: AbortSignal): Promise<T | null>;
   panes(path: string): readonly Pane[];
 }
+export interface FileChange {
+  readonly files: readonly { readonly path: string; readonly is: "created" | "changed" | "deleted"; readonly origin: Origin }[];
+  readonly moved: readonly { readonly from: string; readonly to: string; readonly folder: boolean; readonly origin: Origin }[];
+}
+export interface FileInfo {
+  readonly path: string;
+  readonly bytes: number;
+  readonly changed: number;
+  readonly folder: boolean;
+}
+export interface Files {
+  all(): Iterable<FileInfo>;
+  get(path: string): FileInfo | undefined;
+  read(path: string): Promise<string>;
+  bytes(path: string): Promise<Uint8Array>;
+  write(path: string, seen: string | null, text: string): Promise<boolean>;
+  move(from: string, to: string): Promise<boolean>;
+  trash(path: string): Promise<void>;
+}
+export const files: Service<Files> = service<Files>("files", {
+  en: "Vault files are not available on this device.",
+  zh: "当前设备无法访问笔记库文件。",
+});
+export const filesChanged: Signal<FileChange> = signal<FileChange>("host.filesChanged");
 export const pages = service<Pages>("host.pages", { en: "Notes cannot be read or written here.", zh: "当前无法读写笔记。" }, ["docmodel"]) as Service<Pages> & { readonly only: readonly ["docmodel"] };
 
 interface Option<T = any> { readonly words: Words; readonly type: Type<T>; readonly normal: T; readonly feature?: Feature }
