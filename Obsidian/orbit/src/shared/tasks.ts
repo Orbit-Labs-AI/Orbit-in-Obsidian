@@ -15,6 +15,7 @@ interface Row extends Place {
   readonly title: string;
   readonly status: "todo" | "backlog" | "in-progress" | "in-review" | "done" | "canceled";
   readonly rank: string;
+  readonly archived?: boolean;
   readonly start: Day | null;
   readonly due: Day | null;
   readonly prerequisites: readonly Tie[];
@@ -71,7 +72,7 @@ export class TaskIndex<T extends Row> {
       if (!settled.has(row.key)) this.#place(row, settled);
       const parent = this.#parent.get(row.key);
       if (parent && this.rows.has(parent)) add(this.children, parent, row.key);
-      if (!closed(row)) for (let at = parent; at && !this.#openBelow.has(at); at = this.#parent.get(at)) this.#openBelow.add(at);
+      if (!row.archived && !closed(row)) for (let at = parent; at && !this.#openBelow.has(at); at = this.#parent.get(at)) this.#openBelow.add(at);
     }
   }
 
@@ -133,7 +134,8 @@ export class TaskIndex<T extends Row> {
     for (const at of queue) for (const child of this.children.get(at) ?? []) {
       if (seen.has(child)) continue;
       seen.add(child);
-      if (!closed(this.rows.get(child)!)) open.push(child);
+      const row = this.rows.get(child)!;
+      if (!row.archived && !closed(row)) open.push(child);
       if (this.openBelow(child)) queue.push(child);
     }
     return open.sort();
@@ -155,7 +157,7 @@ export class TaskIndex<T extends Row> {
       const parent = this.#parent.get(key) ?? this.missing.get(key);
       nodes.push({
         id: key, rank, prerequisites,
-        state: status === "done" ? "done" : status === "canceled" ? "dropped" : status === "in-progress" || status === "in-review" ? "running" : "open",
+        state: status === "done" ? "done" : row.archived || status === "canceled" ? "dropped" : status === "in-progress" || status === "in-review" ? "running" : "open",
         planned: status === "todo",
         conflicted: this.circles.has(key) || !!row.$?.open.some(one => one.is === "incomplete" || one.is === "unreadable"),
         ...(start && { start }), ...(due && { due }), ...(parent && { parent }),

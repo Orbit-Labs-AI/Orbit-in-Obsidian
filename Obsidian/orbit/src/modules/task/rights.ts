@@ -6,6 +6,7 @@ type Wrote = (field: TaskField, member?: string) => Pick<Stamp, "device"> | null
 export interface Held {
   readonly askedBy: string | null; readonly acceptor: string | null; readonly madeBy: string | null;
   readonly assignees: readonly Assignee[]; readonly editing: "participants" | "asker" | null; readonly editors: readonly string[];
+  readonly submitted?: By | undefined;
   readonly status: Status; readonly archived?: boolean; readonly deleted?: boolean;
 }
 export function stored(one: Assignee, device: string, who: Who): StoredAssignee {
@@ -58,7 +59,9 @@ export function allows(action: TaskAction, actor: Actor, task: Held, removed: re
   if (agent && removed.length && !self) return false;
   const roles = new Set<TaskRole>(["member"]);
   if (actor.maintains) roles.add("maintains");
-  if (task.askedBy === person) roles.add("asked");
+  if ((task.askedBy ?? task.madeBy) === person) roles.add("asked");
+  if (task.submitted?.person === person && (!agent || task.submitted.agent?.id === agent)) roles.add("submitted");
+  if (agent && action === "pause" && !task.assignees.some(one => one.to === "agent" && one.person === person && one.agent === agent)) return false;
   if (task.madeBy === person) roles.add("made");
   if (acceptorOf(task) === person) roles.add("accepts");
   if (task.assignees.some(one => one.person === person)) roles.add("has");
@@ -91,7 +94,8 @@ export function identities(context: Context): Who {
 export function rights(context: Context, look: Look, by: By, row: Task, deleted = false) {
   const who = identities(context);
   const wrote: Wrote = (field, member) => look.wrote(tasks, row.key, field, member);
-  const held = { ...heldOf(row, who, wrote), deleted };
+  const submitted = row.status === "in-review" ? look.wrote(tasks, row.key, "status")?.by : undefined;
+  const held = { ...heldOf(row, who, wrote), deleted, submitted };
   const actor = actorOf(by);
   const may = (action: TaskAction, remove?: readonly Assignee[]) => allows(action, actor, held, remove);
   return { held, may, change: (add?: readonly Assignee[], remove?: readonly Assignee[]) =>

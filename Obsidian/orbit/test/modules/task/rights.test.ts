@@ -70,3 +70,10 @@ test("A8, 2b.6: a later open descendant questions an acceptance, not a direct ti
   assert.equal(acceptance("done", null, [], true), null);
   assert.equal(acceptance("todo", true, ["title"]), null);
 });
+
+test("the maker can repair a missing asker without replacing a known one", () => {
+  for (const action of ["permission", "acceptor", "update"] as const) {
+    assert.ok(allows(action, { person: "gh-alice" }, held({ editing: "asker", askedBy: null })));
+    assert.ok(!allows(action, { person: "gh-alice" }, held({ editing: "asker", askedBy: "gh-bob" })));
+  }
+});

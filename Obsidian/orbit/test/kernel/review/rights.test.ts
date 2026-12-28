@@ -113,6 +113,83 @@ test("R15 only the rights of what was really done are asked", async () => {
   assert.equal(await settle(world, me.call(both, { title: "x" })), "done");
 });
 
+test("an agent sees the human version it replaces, but can revise its own title", async () => {
+  const { world, orbit, make, me } = await start(), id = await make(), agent = orbit.as(helper, "agent");
+  const expect = me.get(notes, id)!.$.revision;
+  await assert.rejects(world.finish(agent.call(rename, { id, title: "blind" })), { code: "unseen" });
+  await world.finish(me.call(rename, { id, title: "human" }));
+  await assert.rejects(world.finish(agent.call(rename, { id, title: "stale" }, { expect })), { code: "changed" });
+  await world.finish(agent.call(rename, { id, title: "agent" }, { expect: me.get(notes, id)!.$.revision }));
+  await world.finish(agent.call(rename, { id, title: "second" }));
+  assert.equal(me.get(notes, id)!.title, "second");
+});
+
+test("undo asks the guard about the reversal, not about finishing an already finished task", async () => {
+  const checked: string[] = [];
+  let done = false;
+  const { world, me, make } = await start([guard({ may: ({ operation, changes }) => {
+    if (done && operation === finish) return { yes: false, code: "not-allowed", says: words("already done") };
+    if (done && changes?.length) checked.push(operation.id + ":" + changes[0].set.status);
+    return { yes: true };
+  } })]);
+  const id = await make(), result = await world.finish(me.call(finish, { id }));
+  done = true;
+  await world.finish(me.call(undo, { act: result.act! }));
+  assert.deepEqual(checked, ["ops.undo:open"]);
+});
+
+test("undoing keep cannot turn a stale deletion into one covering a concurrent edit", async () => {
+  const { world, orbit, me, make } = await start(), id = await make(), first = me.get(notes, id)!.$;
+  await world.finish(me.call(erase, { id }, { expect: first.revision }));
+  await world.finish(orbit.store.commit({ by: { person: "bob" }, via: "window", op: rename.id,
+    do: [{ in: notes.id, id, seen: [first.last.act], over: { title: [first.last.act] }, set: { title: "Bob's edit" } }] }));
+  const kept = await world.finish(me.call(resolveConflict, { of: notes.id, key: id, take: "keep" }, { expect: me.get(notes, id)!.$.revision }));
+  const result = await world.finish(me.call(undo, { act: kept.act! }));
+  assert.deepEqual(result.out, { undone: 0, kept: [`${notes.id}/${id}/$gone`] });
+  assert.equal(me.get(notes, id)!.title, "Bob's edit");
+});
+
+test("a new record may start with defaults that need approval to restore, but never a personal value", async () => {
+  const rows = collection({ id: "job.rows", feature: "job.add", key: { id: text(40) }, fields: { archived: flag() } });
+  const base = { feature: "job.add", name: words("job"), what: words("job"), says: () => "job", does: "write", input: shape({ archived: flag() }) } as const;
+  const create = operation({ ...base, id: "job.create", agent: "may", writes: [writes(rows, { create: true })] });
+  const restore = operation({ ...base, id: "job.restore", agent: "asks", writes: [writes(rows, { only: { archived: [false] } })] });
+  const archive = operation({ ...base, id: "job.archive", agent: "never", writes: [writes(rows, { only: { archived: [true] } })] });
+  const of = contract({ id: "job", collections: [rows], operations: { create, archive, restore } });
+  const { world, orbit } = await start([{ of, load: async () => ({ default: implement(of, () => ({ operations: {
+    create(tx, { archived }) { tx.create(rows, { archived }); },
+    restore() {}, archive() {},
+  } })) }) }]);
+  const caller = orbit.as(helper, "agent");
+  await world.finish(caller.call(create, { archived: false }));
+  await assert.rejects(world.finish(caller.call(create, { archived: true })), { code: "person-only" });
+  assert.equal([...orbit.me.all(rows)].length, 1);
+});
+
+test("only a declared withdrawal can reply and clear a judgement without a revision", async () => {
+  const id = text(50), threads = collection({ id: "talk.threads", feature: "talk.reply", key: { id },
+    fields: { last: text(100), resolved: maybe(flag()) }, countsFor: { resolved: ["last"] }, quiet: ["last"] });
+  const base = { feature: "talk.reply", name: words("reply"), what: words("reply"), says: () => "reply", does: "write", agent: "may" } as const;
+  const create = operation({ ...base, id: "talk.create", input: shape({ id }), writes: [writes(threads, { create: true })] });
+  const reply = operation({ ...base, id: "talk.reply", input: shape({ id, last: text(100) }), writes: [writes(threads, { fields: ["resolved", "last"], only: { resolved: [null] } })] });
+  const judge = operation({ ...base, id: "talk.judge", input: shape({ id, done: flag() }), writes: [writes(threads, { fields: ["resolved"] })] });
+  const of = contract({ id: "talk", collections: [threads], operations: { create, reply, judge } });
+  const { world, orbit, me } = await start([{ of, load: async () => ({ default: implement(of, () => ({ operations: {
+    create(tx, { id }) { tx.create(threads, { last: "first" }, { key: id }); },
+    judge(tx, { id, done }) { tx.change(threads, id, { resolved: done ? true : null }); },
+    reply(tx, { id, last }) { tx.change(threads, id, { last, resolved: null }); },
+  } })) }) }]);
+  const one = { id: "a" };
+  await world.finish(me.call(create, one));
+  await assert.rejects(world.finish(me.call(judge, { ...one, done: false })), { code: "unseen" });
+  for (const caller of [me, orbit.as(helper, "cli")]) {
+    await world.finish(me.call(judge, { ...one, done: true }, { expect: me.get(threads, one.id)!.$.revision }));
+    await world.finish(caller.call(reply, { ...one, last: caller.via }));
+    assert.equal(me.get(threads, one.id)!.resolved, null);
+    assert.equal(me.get(threads, one.id)!.last, caller.via);
+  }
+});
+
 test("one drag judges the card and both subtasks with one press, or names the stale subtask and writes none", async () => {
   const id = text(50), card = collection({ id: "card.items", feature: "card.drag", key: { id }, fields: { title: text(50), done: maybe(flag()) }, countsFor: { done: ["title"] } });
   const base = { feature: "card.drag", name: words("card"), what: words("card"), says: () => "card", does: "write" } as const;
