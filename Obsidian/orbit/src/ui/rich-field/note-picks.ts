@@ -134,6 +134,7 @@ class PickActionWidget extends WidgetType {
 export function createNotePicksExtension(runtime: NotePicksRuntime): Extension {
   const findTrigger = (id: string): Trigger | undefined =>
     runtime.triggers().find(trigger => trigger.id === id);
+  const paneRefreshes = new WeakMap<EditorView, () => void>();
 
   const buildDecorations = (
     view: EditorView,
@@ -179,6 +180,8 @@ export function createNotePicksExtension(runtime: NotePicksRuntime): Extension {
       readonly #unregister: () => void;
       #note = "";
       #lastPicks: readonly Picked[] = [];
+      #updating = false;
+      #refreshPending = false;
       #alive = true;
 
       constructor(view: EditorView) {
@@ -188,8 +191,14 @@ export function createNotePicksExtension(runtime: NotePicksRuntime): Extension {
         if (info) {
           this.#note = info.note;
           this.#lastPicks = picksOf(view.state);
-          this.decorations = buildDecorations(view, this.#note, this.#pane, this.#refresh);
+          this.#updating = true;
+          try {
+            this.decorations = buildDecorations(view, this.#note, this.#pane, this.#refresh);
+          } finally {
+            this.#updating = false;
+          }
         }
+        paneRefreshes.set(view, this.#refresh);
         this.#unregister = runtime.registerPane({
           refresh: this.#refresh,
           clear: this.#clear,
@@ -198,6 +207,16 @@ export function createNotePicksExtension(runtime: NotePicksRuntime): Extension {
 
       readonly #refresh = (): void => {
         if (!this.#alive || !noteInfoOf(this.#view.state)) return;
+        if (this.#updating) {
+          if (this.#refreshPending) return;
+          this.#refreshPending = true;
+          Promise.resolve().then(() => {
+            this.#refreshPending = false;
+            if (!this.#alive || !noteInfoOf(this.#view.state)) return;
+            this.#view.dispatch({ effects: refreshWaiting.of(undefined) });
+          });
+          return;
+        }
         this.#view.dispatch({ effects: refreshWaiting.of(undefined) });
       };
 
@@ -243,51 +262,57 @@ export function createNotePicksExtension(runtime: NotePicksRuntime): Extension {
       }
 
       update(update: ViewUpdate): void {
-        const info = noteInfoOf(update.state);
-        if (!info) {
-          this.decorations = Decoration.none;
-          return;
-        }
-        if (info.note !== this.#note) {
-          const prevNote = this.#note;
-          const had = this.#lastPicks;
-          this.#note = info.note;
-          this.#lastPicks = [];
-          if (had.length) this.#tellTriggers(had, [], "closed", prevNote);
-          const stale = picksOf(update.state);
-          this.decorations = Decoration.none;
-          if (stale.length) {
-            Promise.resolve().then(() => {
-              if (!this.#alive) return;
-              const still = picksOf(this.#view.state).filter(p => stale.some(s => s.id === p.id));
-              if (still.length) {
-                this.#view.dispatch({ effects: dropPicks.of(still) });
-              }
-            });
+        this.#updating = true;
+        try {
+          const info = noteInfoOf(update.state);
+          if (!info) {
+            this.decorations = Decoration.none;
+            return;
           }
-          return;
-        }
-        const forced = update.transactions.some(tr =>
-          tr.effects.some(effect => effect.is(refreshWaiting) || effect.is(clearNotePicks)),
-        );
-        const nextPicks = picksOf(update.state);
-        if (!forced && !nextPicks.length && !this.#lastPicks.length) {
-          return;
-        }
-        const changed = !picksEqual(this.#lastPicks, nextPicks);
-        if (changed) {
-          const prev = this.#lastPicks;
-          this.#lastPicks = nextPicks;
-          const why = picksChangeReason(update.transactions);
-          this.#tellTriggers(prev, nextPicks, why, this.#note);
-        }
-        if (forced || changed || update.docChanged) {
-          this.decorations = buildDecorations(update.view, this.#note, this.#pane, this.#refresh);
+          if (info.note !== this.#note) {
+            const prevNote = this.#note;
+            const had = this.#lastPicks;
+            this.#note = info.note;
+            this.#lastPicks = [];
+            if (had.length) this.#tellTriggers(had, [], "closed", prevNote);
+            const stale = picksOf(update.state);
+            this.decorations = Decoration.none;
+            if (stale.length) {
+              Promise.resolve().then(() => {
+                if (!this.#alive) return;
+                const still = picksOf(this.#view.state).filter(p => stale.some(s => s.id === p.id));
+                if (still.length) {
+                  this.#view.dispatch({ effects: dropPicks.of(still) });
+                }
+              });
+            }
+            return;
+          }
+          const forced = update.transactions.some(tr =>
+            tr.effects.some(effect => effect.is(refreshWaiting) || effect.is(clearNotePicks)),
+          );
+          const nextPicks = picksOf(update.state);
+          if (!forced && !nextPicks.length && !this.#lastPicks.length) {
+            return;
+          }
+          const changed = !picksEqual(this.#lastPicks, nextPicks);
+          if (changed) {
+            const prev = this.#lastPicks;
+            this.#lastPicks = nextPicks;
+            const why = picksChangeReason(update.transactions);
+            this.#tellTriggers(prev, nextPicks, why, this.#note);
+          }
+          if (forced || changed || update.docChanged) {
+            this.decorations = buildDecorations(update.view, this.#note, this.#pane, this.#refresh);
+          }
+        } finally {
+          this.#updating = false;
         }
       }
 
       destroy(): void {
         this.#alive = false;
+        paneRefreshes.delete(this.#view);
         this.#unregister();
         if (this.#lastPicks.length) {
           const had = this.#lastPicks;
@@ -329,9 +354,10 @@ export function createNotePicksExtension(runtime: NotePicksRuntime): Extension {
         event.preventDefault();
         event.stopPropagation();
         const rect = rectFromCoords(view.coordsAtPos(head));
-        const refresh = (): void => {
+        const refresh = paneRefreshes.get(view) ?? (() => {
+          if (!noteInfoOf(view.state)) return;
           view.dispatch({ effects: refreshWaiting.of(undefined) });
-        };
+        });
         for (const [trigger, waitingPicks] of byTrigger) {
           void trigger.act?.({
             note: info.note,

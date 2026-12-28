@@ -11,7 +11,7 @@ import type { Picked, Trigger } from "../../../src/ui/rich-field/types.ts";
 installObsidianStub();
 
 const { editorInfoField } = await import("../../../src/ui/rich-field/internals.ts");
-const { choose, opened, textCommands, Triggers } = await import("../../../src/ui/rich-field/triggers.ts");
+const { choose, opened, readTriggerPrefix, textCommands, Triggers } = await import("../../../src/ui/rich-field/triggers.ts");
 const { addPicks, picked, picksOf, pickStands } = await import("../../../src/ui/rich-field/picks.ts");
 
 function makeFakeView(docText: string, head: number, notePath = "Note.md") {
@@ -301,7 +301,8 @@ test(
 
     const modEnter = scopeKeys.find(k => k.key === "Enter" && k.modifiers.includes("Mod"));
     assert.ok(modEnter);
-    modEnter.func({ isComposing: false, keyCode: 13 });
+    const modRes = modEnter.func({ isComposing: false, keyCode: 13 });
+    assert.equal(modRes, false, "Mod+Enter in a note without trigger.now must consume the key and only close");
     assert.equal(chosenCalls.length, 0, "Mod+Enter in list without trigger.now must close without choosing or starting");
     assert.equal(fake.getState().doc.toString(), "Ask @Al");
 
@@ -404,5 +405,91 @@ test(
       ["Popout.md"],
       "Asking.note must come from the popout pane's own note, not activeEditor",
     );
+  },
+);
+
+test(
+  "readTriggerPrefix reads at most 80 chars on a 1 MB single-line note without calling lineAt, and wikilink picks stand beside text",
+  { tags: ["editor.insert-menu", "editor.live-field"] },
+  () => {
+    const singleLine = "a".repeat(1_050_000) + " @Al";
+    const doc = Text.of([singleLine]);
+    let lineAtCalls = 0;
+    let charsSliced = 0;
+    const watchedDoc = new Proxy(doc, {
+      get(target, prop, receiver) {
+        if (prop === "lineAt") {
+          return (...args: unknown[]) => {
+            lineAtCalls++;
+            return (target.lineAt as (...a: unknown[]) => unknown)(...args);
+          };
+        }
+        if (prop === "sliceString") {
+          return (from: number, to?: number) => {
+            const res = target.sliceString(from, to);
+            charsSliced += res.length;
+            return res;
+          };
+        }
+        const value = Reflect.get(target, prop, receiver);
+        return typeof value === "function" ? value.bind(target) : value;
+      },
+    }) as Text;
+
+    const prefix = readTriggerPrefix(watchedDoc, doc.length);
+    assert.equal(lineAtCalls, 0, "readTriggerPrefix must never call doc.lineAt");
+    assert.ok(charsSliced <= 80, `expected <= 80 chars sliced on 1 MB single-line note, got ${charsSliced}`);
+    assert.equal(prefix.endsWith(" @Al"), true);
+
+    const wikilink = "[[Design Note]]";
+    assert.equal(
+      pickStands(Text.of([`x${wikilink}y`]), {
+        id: "p-wiki",
+        trigger: "mention.at",
+        value: "note:design",
+        text: wikilink,
+        from: 1,
+        to: 1 + wikilink.length,
+      }),
+      true,
+      "delimited wikilink pick stands beside adjacent ASCII characters",
+    );
+  },
+);
+
+test(
+  "progressive find with already-resolved more Promise delivers late rows after Obsidian applies initial rows without moving selection",
+  { tags: ["editor.insert-menu"] },
+  async () => {
+    const at: Trigger<string> = {
+      id: "mention.at",
+      opens: "@",
+      find: () => ({
+        items: ["AlphainO", "林澈"],
+        more: Promise.resolve(["LateResolvedNote"]),
+      }),
+      show: () => {},
+      text: item => `@${item} `,
+    };
+    const fake = makeFakeView("@", 1);
+    const app = {
+      workspace: {
+        activeEditor: { editor: fake.editor, file: { path: "Note.md" } },
+      },
+    } as unknown as App;
+    const triggers = new Triggers(app);
+    triggers.add(at);
+
+    const suggestList = triggers as unknown as SuggestList;
+    triggers.onTrigger({ line: 0, ch: 1 }, fake.editor);
+    const initial = await Promise.resolve(triggers.getSuggestions());
+    suggestList.suggestions!.setSuggestions!(initial as unknown[]);
+    suggestList.suggestions!.setSelectedItem!(1, false);
+    await new Promise(resolve => setTimeout(resolve, 10));
+
+    const labels = (suggestList.suggestions!.values as { item: string }[]).map(r => r.item);
+    assert.deepEqual(labels, ["AlphainO", "林澈", "LateResolvedNote"]);
+    assert.equal(suggestList.suggestions!.selectedItem, 1);
+    triggers.close();
   },
 );

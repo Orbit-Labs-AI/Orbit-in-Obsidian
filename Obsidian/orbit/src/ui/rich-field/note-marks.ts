@@ -42,9 +42,9 @@ const setMarksEffect = StateEffect.define<{ readonly ownerId: string; readonly m
 const clearMarksEffect = StateEffect.define<{ readonly ownerId?: string }>();
 
 const SAFE_ATTR = /^(?:data-[a-z0-9-]+|role|tabindex|title)$/i;
-const SAFE_CLASS = /^[a-zA-Z0-9_-]+(?:s+[a-zA-Z0-9_-]+)*$/;
+export const SAFE_CLASS = /^[a-zA-Z0-9_-]+(?:\s+[a-zA-Z0-9_-]+)*$/;
 
-function sanitizeAttrs(attrs: Readonly<Record<string, string>> | undefined): Record<string, string> {
+export function sanitizeAttrs(attrs: Readonly<Record<string, string>> | undefined): Record<string, string> {
   const out: Record<string, string> = {};
   if (!attrs) return out;
   for (const [key, value] of Object.entries(attrs)) {
@@ -180,21 +180,24 @@ const noteMarksField = StateField.define<MarksState>({
   create: () => ({ byOwner: new Map(), decorations: Decoration.none }),
   update(prev, tr) {
     const hasEffect = tr.effects.some(effect => effect.is(setMarksEffect) || effect.is(clearMarksEffect));
-    if (!hasEffect && !tr.docChanged) return prev;
+    const noteChanged = noteInfoOf(tr.startState)?.note !== noteInfoOf(tr.state)?.note;
+    if (!hasEffect && !tr.docChanged && !noteChanged) return prev;
     if (!hasEffect && prev.byOwner.size === 0) return prev;
     const next = new Map<string, readonly TrackedMark[]>();
     const docLen = tr.newDoc.length;
-    for (const [ownerId, list] of prev.byOwner) {
-      if (tr.docChanged) {
-        const mapped: TrackedMark[] = [];
-        for (const item of list) {
-          const from = clamp(tr.changes.mapPos(item.from, 1), docLen);
-          const to = clamp(tr.changes.mapPos(item.to, -1), docLen);
-          mapped.push({ mark: item.mark, from, to: Math.max(from, to) });
+    if (!noteChanged) {
+      for (const [ownerId, list] of prev.byOwner) {
+        if (tr.docChanged) {
+          const mapped: TrackedMark[] = [];
+          for (const item of list) {
+            const from = clamp(tr.changes.mapPos(item.from, 1), docLen);
+            const to = clamp(tr.changes.mapPos(item.to, -1), docLen);
+            mapped.push({ mark: item.mark, from, to: Math.max(from, to) });
+          }
+          next.set(ownerId, mapped);
+        } else {
+          next.set(ownerId, list);
         }
-        next.set(ownerId, mapped);
-      } else {
-        next.set(ownerId, list);
       }
     }
     for (const effect of tr.effects) {
@@ -280,15 +283,28 @@ export function createNoteMarksExtension(runtime: NoteMarksRuntime): Extension {
     rect: found.el.getBoundingClientRect(),
   });
 
+  let lastHover: { readonly pane: NotePaneId; readonly owner: string; readonly id: string } | null = null;
+
+  const clearHoverIf = (pane: NotePaneId, ownerId?: string): void => {
+    if (!lastHover || lastHover.pane !== pane) return;
+    if (ownerId !== undefined && lastHover.owner !== ownerId) return;
+    const prevOwner = lastHover.owner;
+    lastHover = null;
+    runtime.contributors().find(c => c.id === prevOwner)?.code.onHover?.(null);
+  };
+
   const plugin = ViewPlugin.fromClass(
     class {
       readonly #view: EditorView;
       readonly #pane: NotePaneId;
       readonly #unregister: () => void;
-      readonly #watchers = new Map<string, { readonly stop: () => void; active: boolean }>();
+      readonly #watchers = new Map<
+        string,
+        { stop: () => void; active: boolean; readonly cleanups: Set<() => void> }
+      >();
       readonly #viewportListeners = new Set<() => void>();
       readonly #changeListeners = new Set<(changed: readonly NoteSpan[]) => void>();
-      #pending: StateEffect<unknown>[] = [];
+      #pending: { readonly ownerId?: string; readonly effect: StateEffect<unknown> }[] = [];
       #flushing = false;
       #deferring = false;
       #scrollLife: Life | undefined;
@@ -319,13 +335,13 @@ export function createNoteMarksExtension(runtime: NoteMarksRuntime): Extension {
         });
       }
 
-      #dispatchEffect(effect: StateEffect<unknown>): void {
+      #dispatchEffect(effect: StateEffect<unknown>, ownerId?: string): void {
         if (!this.#alive) return;
         if (!this.#deferring) {
           this.#view.dispatch({ effects: effect });
           return;
         }
-        this.#pending.push(effect);
+        this.#pending.push(ownerId !== undefined ? { ownerId, effect } : { effect });
         if (this.#flushing) return;
         this.#flushing = true;
         Promise.resolve().then(() => {
@@ -334,7 +350,7 @@ export function createNoteMarksExtension(runtime: NoteMarksRuntime): Extension {
             this.#pending = [];
             return;
           }
-          const effects = this.#pending;
+          const effects = this.#pending.map(item => item.effect);
           this.#pending = [];
           this.#view.dispatch({ effects });
         });
@@ -354,17 +370,33 @@ export function createNoteMarksExtension(runtime: NoteMarksRuntime): Extension {
         if (entry) {
           entry.active = false;
           this.#watchers.delete(ownerId);
+          for (const cleanup of [...entry.cleanups]) {
+            cleanup();
+          }
+          entry.cleanups.clear();
           try {
             entry.stop();
           } catch {
           }
         }
-        if (clearDecorations && this.#alive && this.#view.state.field(noteMarksField, false)?.byOwner.has(ownerId)) {
+        clearHoverIf(this.#pane, ownerId);
+        const beforePending = this.#pending.length;
+        if (beforePending) {
+          this.#pending = this.#pending.filter(item => item.ownerId !== ownerId);
+        }
+        const droppedPending = this.#pending.length !== beforePending;
+        if (
+          clearDecorations
+          && this.#alive
+          && (droppedPending || this.#view.state.field(noteMarksField, false)?.byOwner.has(ownerId))
+        ) {
           this.#dispatchEffect(clearMarksEffect.of({ ownerId }));
         }
       }
 
       #teardownAll(): void {
+        this.#pending = [];
+        clearHoverIf(this.#pane);
         for (const ownerId of [...this.#watchers.keys()]) {
           this.#teardownOwner(ownerId, false);
         }
@@ -396,7 +428,7 @@ export function createNoteMarksExtension(runtime: NoteMarksRuntime): Extension {
         }
         for (const [ownerId, contributor] of wanted) {
           if (this.#watchers.has(ownerId)) continue;
-          const token = { stop: () => {}, active: true };
+          const token = { stop: () => {}, active: true, cleanups: new Set<() => void>() };
           const host: NoteMarkHost = {
             get note() {
               return noteInfoOf(view.state)?.note ?? "";
@@ -410,7 +442,7 @@ export function createNoteMarksExtension(runtime: NoteMarksRuntime): Extension {
             },
             set: marks => {
               if (!token.active || !this.#alive) return;
-              this.#dispatchEffect(setMarksEffect.of({ ownerId, marks }));
+              this.#dispatchEffect(setMarksEffect.of({ ownerId, marks }), ownerId);
             },
             slice: (from, to) => {
               const len = view.state.doc.length;
@@ -437,16 +469,22 @@ export function createNoteMarksExtension(runtime: NoteMarksRuntime): Extension {
             onViewport: listener => {
               if (!token.active || !this.#alive) return () => {};
               this.#viewportListeners.add(listener);
-              return () => {
+              const off = (): void => {
                 this.#viewportListeners.delete(listener);
+                token.cleanups.delete(off);
               };
+              token.cleanups.add(off);
+              return off;
             },
             onChange: listener => {
               if (!token.active || !this.#alive) return () => {};
               this.#changeListeners.add(listener);
-              return () => {
+              const off = (): void => {
                 this.#changeListeners.delete(listener);
+                token.cleanups.delete(off);
               };
+              token.cleanups.add(off);
+              return off;
             },
           };
           const view = this.#view;
@@ -456,9 +494,11 @@ export function createNoteMarksExtension(runtime: NoteMarksRuntime): Extension {
             if (!token.active) {
               stop();
             } else {
-              (token as { stop: () => void }).stop = stop;
+              token.stop = stop;
             }
           } catch {
+            for (const cleanup of [...token.cleanups]) cleanup();
+            token.cleanups.clear();
             this.#watchers.delete(ownerId);
           }
         }
@@ -517,9 +557,6 @@ export function createNoteMarksExtension(runtime: NoteMarksRuntime): Extension {
     },
   );
 
-  let lastHoverOwner: string | null = null;
-  let lastHoverId: string | null = null;
-
   const domHandlers = EditorView.domEventHandlers({
     click(event, view) {
       const found = lookupClick(view, event.target);
@@ -541,26 +578,32 @@ export function createNoteMarksExtension(runtime: NoteMarksRuntime): Extension {
     mouseover(event, view) {
       if (!runtime.contributors().some(c => c.code.onHover)) return false;
       const found = lookupClick(view, event.target);
-      const nextOwner = found?.contributor.id ?? null;
-      const nextId = found?.tracked.mark.id ?? null;
-      if (nextOwner === lastHoverOwner && nextId === lastHoverId) return false;
-      if (lastHoverOwner && lastHoverOwner !== nextOwner) {
-        runtime.contributors().find(c => c.id === lastHoverOwner)?.code.onHover?.(null);
+      const pane = paneIdOf(view);
+      const next = found ? { pane, owner: found.contributor.id, id: found.tracked.mark.id } : null;
+      if (
+        lastHover?.pane === next?.pane
+        && lastHover?.owner === next?.owner
+        && lastHover?.id === next?.id
+      ) {
+        return false;
       }
-      lastHoverOwner = nextOwner;
-      lastHoverId = nextId;
+      if (lastHover && lastHover.owner !== next?.owner) {
+        runtime.contributors().find(c => c.id === lastHover!.owner)?.code.onHover?.(null);
+      }
+      lastHover = next;
       if (found) {
         found.contributor.code.onHover?.(makeClickPayload(found, view, event));
       }
       return false;
     },
     mouseout(event, view) {
-      if (!lastHoverOwner) return false;
+      if (!lastHover) return false;
+      const pane = paneIdOf(view);
+      if (lastHover.pane !== pane) return false;
       const next = lookupClick(view, event.relatedTarget);
-      if (next && next.contributor.id === lastHoverOwner && next.tracked.mark.id === lastHoverId) return false;
-      const prevOwner = lastHoverOwner;
-      lastHoverOwner = null;
-      lastHoverId = null;
+      if (next && next.contributor.id === lastHover.owner && next.tracked.mark.id === lastHover.id) return false;
+      const prevOwner = lastHover.owner;
+      lastHover = null;
       runtime.contributors().find(c => c.id === prevOwner)?.code.onHover?.(null);
       return false;
     },

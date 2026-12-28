@@ -1,8 +1,9 @@
 import assert from "node:assert/strict";
 import { mkdir } from "node:fs/promises";
+import { homedir, hostname } from "node:os";
 import { join, resolve } from "node:path";
-import { openOrbitApp, type CleanupProof } from "../../e2e/app.ts";
-import { Hand, installWith, pastFirstPage } from "../../e2e/hand.ts";
+import { openOrbitApp, sha256Of, type CleanupProof } from "../../e2e/app.ts";
+import { Hand, installWith, otherWindow, pastFirstPage } from "../../e2e/hand.ts";
 
 const NOTE_PATH = "Note.md";
 const BIG_PATH = "Big.md";
@@ -11,7 +12,9 @@ const NOTE_BODY =
 const BIG_BODY =
   ("# Big Note\n\n" + ("Lorem ipsum dolor sit amet, consectetur adipiscing elit. ".repeat(4) + "\n\n").repeat(4_500) + "Final paragraph ");
 
-const SHOTS_DIR = resolve(import.meta.dirname, "../../../../../agents/editor-notes/evidence");
+const SHOTS_DIR =
+  process.env.ORBIT_SHOTS_DIR
+  ?? join(homedir(), ".cache/orbit-test/agents/editor-notes-2/evidence");
 
 export async function runEditorNotesAppCheck() {
   await mkdir(SHOTS_DIR, { recursive: true });
@@ -65,6 +68,18 @@ export async function runEditorNotesAppCheck() {
     assert.equal(firstClick.mode, "live");
     assert.equal(firstClick.note, NOTE_PATH);
 
+    const badgeRect = await hand.run(() => {
+      const badge = document.querySelector(".orbit-note-mark-badge[data-orbit-mark-id='thread:comment-1']") as HTMLElement | null;
+      if (!badge) return null;
+      const r = badge.getBoundingClientRect();
+      return { x: r.left + r.width / 2, y: r.top + r.height / 2 };
+    });
+    assert.ok(badgeRect, "inline mark badge must render in Live Preview");
+    await hand.click(badgeRect.x, badgeRect.y);
+    await hand.until("badge click delivered once", () =>
+      ((window as any).__orbitEditorNotesProbe?.clicks?.length ?? 0) === 2,
+    );
+
     await hand.run(() => {
       const app = (window as any).app;
       const view = app.workspace.activeEditor?.editor?.cm;
@@ -76,6 +91,9 @@ export async function runEditorNotesAppCheck() {
       return { x: rect.left + rect.width / 2, y: rect.top + rect.height / 2 };
     });
     await hand.click(shiftedMark.x, shiftedMark.y);
+    await hand.until("shifted mark click delivered", () =>
+      ((window as any).__orbitEditorNotesProbe?.clicks?.length ?? 0) >= 3,
+    );
     const secondClick = await hand.run(() => {
       const c = (window as any).__orbitEditorNotesProbe.clicks.at(-1);
       return { from: c.mark.from, to: c.mark.to };
@@ -201,7 +219,12 @@ export async function runEditorNotesAppCheck() {
     );
     await hand.picture("light-zh-ask-button");
 
-    await hand.key("Enter", "Enter", 13, process.platform === "darwin" ? 4 : 2);
+    await hand.run(() => {
+      const view = (window as any).app.workspace.activeEditor?.editor?.cm;
+      view?.focus();
+    });
+    const modMask = process.platform === "darwin" ? 4 : 2;
+    await hand.key("Enter", "Enter", 13, modMask);
     await hand.until("Mod+Enter in waiting paragraph opens Chinese panel", () =>
       Boolean(document.querySelector(".orbit-note-panel-body")?.textContent?.includes("默认模型")),
     );
@@ -211,6 +234,36 @@ export async function runEditorNotesAppCheck() {
     await new Promise(r => setTimeout(r, 120));
     await hand.picture("light-zh-360");
     await send("Emulation.clearDeviceMetricsOverride");
+
+    await hand.run(() => {
+      (document.querySelector(".orbit-e2e-panel-close") as HTMLElement)?.click();
+      (window as any).app.vault.setConfig("vimMode", true);
+    });
+    await new Promise(r => setTimeout(r, 200));
+    await hand.run(() => {
+      const view = (window as any).app.workspace.activeEditor?.editor?.cm;
+      view?.focus();
+    });
+    await hand.key("Escape", "Escape", 27);
+    await hand.until("Vim normal mode fat cursor active", () => Boolean(document.querySelector(".cm-fat-cursor")));
+    const runsBeforeVimNormal = await hand.run(() => (window as any).__orbitEditorNotesProbe.runs.length);
+    await hand.key("Enter", "Enter", 13, modMask);
+    await new Promise(r => setTimeout(r, 120));
+    const runsAfterVimNormal = await hand.run(() => (window as any).__orbitEditorNotesProbe.runs.length);
+    assert.equal(runsAfterVimNormal, runsBeforeVimNormal, "Vim normal mode must block Mod+Enter");
+
+    await send("Input.dispatchKeyEvent", { type: "keyDown", key: "i", code: "KeyI", windowsVirtualKeyCode: 73, text: "i" });
+    await send("Input.dispatchKeyEvent", { type: "keyUp", key: "i", code: "KeyI", windowsVirtualKeyCode: 73 });
+    await hand.until("Vim insert mode entered", () => !document.querySelector(".cm-fat-cursor"));
+    await hand.key("Enter", "Enter", 13, modMask);
+    await hand.until("Vim insert mode allows Mod+Enter to open panel", () =>
+      (window as any).__orbitEditorNotesProbe.runs.length === runsBeforeVimNormal + 1
+      && Boolean(document.querySelector(".orbit-note-panel")),
+    );
+    await hand.run(() => {
+      (window as any).app.vault.setConfig("vimMode", false);
+    });
+    await new Promise(r => setTimeout(r, 150));
 
     const splitAndModes = await hand.run(async (notePath: string) => {
       const app = (window as any).app;
@@ -224,13 +277,89 @@ export async function runEditorNotesAppCheck() {
       await readingLeaf.openFile(file, { state: { mode: "preview" } });
       await new Promise(r => setTimeout(r, 250));
       const readingMarks = document.querySelectorAll(".markdown-preview-view .orbit-note-mark[data-orbit-mark-id='thread:comment-1']").length;
+      const readingBadge = document.querySelector(".markdown-preview-view .orbit-note-mark-badge[data-orbit-mark-id='thread:comment-1']") as HTMLElement | null;
+      const clicksBeforeReadingBadge = (window as any).__orbitEditorNotesProbe.clicks.length;
+      readingBadge?.click();
+      const clicksAfterReadingBadge = (window as any).__orbitEditorNotesProbe.clicks.length;
+      const readingClickMode = (window as any).__orbitEditorNotesProbe.clicks.at(-1)?.mode ?? null;
 
       secondLeaf.detach();
       readingLeaf.detach();
-      return { marksInTwoPanes, readingMarks };
+      return {
+        marksInTwoPanes,
+        readingMarks,
+        readingBadgeFound: Boolean(readingBadge),
+        readingBadgeDelta: clicksAfterReadingBadge - clicksBeforeReadingBadge,
+        readingClickMode,
+      };
     }, NOTE_PATH);
     assert.ok(splitAndModes.marksInTwoPanes >= 2, "marks must render in both Live Preview and Source mode split panes");
     assert.ok(splitAndModes.readingMarks >= 1, "marks must render in Reading view");
+    assert.equal(splitAndModes.readingBadgeFound, true, "Reading view must render sibling mark badge");
+    assert.equal(splitAndModes.readingBadgeDelta, 1, "Reading view badge click must fire onClick exactly once");
+    assert.equal(splitAndModes.readingClickMode, "reading");
+
+    const popoutHand = await otherWindow(session, async () => {
+      await hand.run(async (notePath: string) => {
+        const app = (window as any).app;
+        const file = app.vault.getAbstractFileByPath(notePath);
+        const leaf = app.workspace.getLeaf("window");
+        (window as any).__orbitPopoutLeaf = leaf;
+        await leaf.openFile(file, { state: { mode: "source", source: false } });
+      }, NOTE_PATH);
+    });
+    await popoutHand.until("note marks rendered inside popout window", () =>
+      Boolean(document.querySelector(".orbit-note-mark[data-orbit-mark-id='thread:comment-1']")),
+    );
+    const popoutMarkRect = await popoutHand.run(() => {
+      const mark = document.querySelector(".orbit-note-mark[data-orbit-mark-id='thread:comment-1']") as HTMLElement;
+      const r = mark.getBoundingClientRect();
+      return { x: r.left + r.width / 2, y: r.top + r.height / 2 };
+    });
+    const clicksBeforePopout = await hand.run(() => (window as any).__orbitEditorNotesProbe.clicks.length);
+    await popoutHand.click(popoutMarkRect.x, popoutMarkRect.y);
+    await hand.until("popout mark click delivered with distinct pane ID", (before: number) =>
+      ((window as any).__orbitEditorNotesProbe?.clicks?.length ?? 0) > before,
+      clicksBeforePopout,
+    );
+    const popoutClick = await hand.run(() => {
+      const c = (window as any).__orbitEditorNotesProbe.clicks.at(-1);
+      return { id: c.mark.id, mode: c.mode, note: c.note, pane: c.pane };
+    });
+    assert.equal(popoutClick.id, "thread:comment-1");
+    assert.equal(popoutClick.mode, "live");
+    assert.notEqual(popoutClick.pane, (await hand.run(() => (window as any).__orbitEditorNotesProbe.clicks[0].pane)), "popout window must have its own NotePaneId");
+
+    await popoutHand.run(() => {
+      const cm = (window as any).__orbitPopoutLeaf?.view?.editor?.cm
+        ?? (window as any).opener?.__orbitPopoutLeaf?.view?.editor?.cm;
+      if (cm) {
+        cm.focus();
+        const end = cm.state.doc.length;
+        cm.dispatch({ selection: { anchor: end } });
+      }
+    });
+    await hand.run(() => {
+      const cm = (window as any).__orbitPopoutLeaf?.view?.editor?.cm;
+      if (cm) {
+        cm.focus();
+        const end = cm.state.doc.length;
+        cm.dispatch({ selection: { anchor: end } });
+      }
+    });
+    await popoutHand.type("@");
+    await popoutHand.until("@ suggest menu opens inside popout window", () =>
+      [...document.querySelectorAll(".suggestion-container .suggestion-item")].some(el =>
+        el.textContent?.includes("AlphainO"),
+      ),
+    );
+    await popoutHand.key("Escape", "Escape", 27);
+    await popoutHand.key("Backspace", "Backspace", 8);
+    await hand.run(() => {
+      (window as any).__orbitPopoutLeaf?.detach();
+      delete (window as any).__orbitPopoutLeaf;
+    });
+    await new Promise(r => setTimeout(r, 150));
 
     const bigCost = await hand.run(async (bigPath: string) => {
       const app = (window as any).app;
@@ -258,19 +387,38 @@ export async function runEditorNotesAppCheck() {
       const switchOp = orbit.operations().find((op: any) => op.id === "config.switch-module" || op.id === "runtime.switch-module");
       if (!switchOp) return { skipped: true, marksOff: 0, marksOn: 0 };
       let marksOff = -1;
+      let panelsOff = -1;
       let marksOn = -1;
       for (let i = 0; i < 10; i++) {
         await orbit.me.call(switchOp, { module: "e2e-talk-probe", on: false, for: "device" }, { press: orbit.press() });
         await new Promise(r => setTimeout(r, 40));
         marksOff = document.querySelectorAll(".orbit-note-mark[data-orbit-mark-id='thread:comment-1']").length;
+        panelsOff = document.querySelectorAll(".orbit-note-panel").length;
         if (marksOff !== 0) throw new Error(`round ${i}: marks remained after switch off (${marksOff})`);
+        if (panelsOff !== 0) throw new Error(`round ${i}: panels remained after switch off (${panelsOff})`);
         await orbit.me.call(switchOp, { module: "e2e-talk-probe", on: true, for: "device" }, { press: orbit.press() });
         await new Promise(r => setTimeout(r, 40));
         marksOn = document.querySelectorAll(".orbit-note-mark[data-orbit-mark-id='thread:comment-1']").length;
         if (marksOn < 1) throw new Error(`round ${i}: marks failed to restore after switch on`);
       }
-      return { skipped: false, marksOff, marksOn };
+      return { skipped: false, marksOff, panelsOff, marksOn };
     });
+    assert.equal(toggle10.skipped, false, "10x module switch-off/on must execute via runtime.switch-module");
+
+    await hand.run(async (notePath: string) => {
+      const app = (window as any).app;
+      for (const leaf of app.workspace.getLeavesOfType("markdown")) {
+        if (leaf.view?.file?.path === notePath) {
+          await leaf.view.save?.();
+        }
+      }
+    }, NOTE_PATH);
+    await new Promise(r => setTimeout(r, 150));
+    const diskNote = await session.readVaultFile(NOTE_PATH);
+    assert.equal(diskNote.exists, true);
+    const diskText = diskNote.text;
+    assert.equal(diskText, NOTE_BODY + "meet @ noon @AlphainO ", "Note.md on disk must contain ONLY what the user typed and chose");
+    assert.equal(diskText.includes("Ask") || diskText.includes("提问") || diskText.includes("Default model") || diskText.includes("默认模型"), false);
 
     const inspect = await session.inspectOrbit();
     assert.deepEqual(inspect.consoleErrors, [], "zero console errors in real Obsidian");
@@ -281,14 +429,17 @@ export async function runEditorNotesAppCheck() {
 
     return {
       ok: true,
+      host: hostname(),
       obsidian: launch.userAgent,
       firstClick,
       secondClick,
       slashCount: slashItems.length,
       progressiveRes,
       splitAndModes,
+      popoutClick,
       bigCost,
       toggle10,
+      diskSha256: sha256Of(Buffer.from(diskText, "utf8")),
       shotsDir: SHOTS_DIR,
     };
   } finally {

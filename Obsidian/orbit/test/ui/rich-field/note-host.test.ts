@@ -169,7 +169,11 @@ class MiniEl extends MiniNode {
 
   dispatchEvent(event: MiniEvent): boolean {
     event.target ??= this;
-    for (const fn of [...(this.listeners.get(event.type) ?? [])]) fn(event);
+    let cur: MiniEl | null = this;
+    while (cur && !event.propagationStopped) {
+      for (const fn of [...(cur.listeners.get(event.type) ?? [])]) fn(event);
+      cur = cur.parentNode;
+    }
     return !event.defaultPrevented;
   }
 
@@ -183,12 +187,18 @@ class MiniEl extends MiniNode {
   }
 
   matches(selector: string): boolean {
-    if (selector === ".cm-fat-cursor") return this.classes.has("cm-fat-cursor");
-    if (selector === "[data-orbit-mark-owner][data-orbit-mark-id]") {
-      return this.attrs.has("data-orbit-mark-owner") && this.attrs.has("data-orbit-mark-id");
+    const classMatches = [...selector.matchAll(/\.([a-zA-Z0-9_-]+)/g)];
+    const attrMatches = [...selector.matchAll(/\[([a-zA-Z0-9_-]+)(?:=['"]([^'"]*)['"])?\]/g)];
+    if (!classMatches.length && !attrMatches.length) return false;
+    for (const m of classMatches) {
+      if (!this.classes.has(m[1]!)) return false;
     }
-    if (selector.startsWith(".")) return this.classes.has(selector.slice(1));
-    return false;
+    for (const m of attrMatches) {
+      const name = m[1]!;
+      if (!this.attrs.has(name)) return false;
+      if (m[2] !== undefined && this.attrs.get(name) !== m[2]) return false;
+    }
+    return true;
   }
 
   closest(selector: string): MiniEl | null {
@@ -1018,14 +1028,20 @@ test(
     });
 
     host.postProcessor(sectionEl as unknown as HTMLElement, ctx);
-    const wrapped = sectionEl.querySelector("[data-orbit-mark-owner][data-orbit-mark-id]");
+    const wrapped = sectionEl.querySelector(".orbit-note-mark[data-orbit-mark-owner][data-orbit-mark-id]");
+    const badge = sectionEl.querySelector(".orbit-note-mark-badge[data-orbit-mark-owner][data-orbit-mark-id]");
     assert.ok(wrapped, "Reading view must wrap matched passage");
-    assert.equal(wrapped.textContent, "commented words1");
+    assert.ok(badge, "Reading view must render sibling badge beside wrapped passage");
+    assert.equal(wrapped.textContent, "commented words");
+    assert.equal(badge.textContent, "1");
 
     wrapped.dispatchEvent(new MiniEvent("click"));
     assert.equal(clicks.length, 1);
     assert.equal(clicks[0]?.mode, "reading");
     assert.deepEqual(clicks[0]?.mark.data, { thread: "t1" });
+
+    badge.dispatchEvent(new MiniEvent("click"));
+    assert.equal(clicks.length, 2, "clicking badge in Reading view must fire onClick exactly once");
 
     for (let i = 0; i < 10; i++) {
       active = [];
@@ -1129,6 +1145,246 @@ test(
     assert.equal(panel.el.querySelector(".orbit-note-panel-body")?.textContent, "Model: default · Thinking: standard");
 
     pane.destroy();
+    host.deactivate();
+  },
+);
+
+test(
+  "note-marks sanitizes multi-class names, isolates hover per pane, cleans leaked owner listeners, cancels pending sets on teardown, and clears on note switch",
+  { tags: ["editor.live-field"] },
+  async () => {
+    const host = createNoteHost();
+    let changeCallsA = 0;
+    let changeCallsB = 0;
+    const hovers: Array<{ pane: string; id: string } | null> = [];
+
+    const ownerA: ContributedNoteMarks = {
+      id: "mod.a",
+      data: { order: 1 },
+      code: {
+        watch(h) {
+          h.onChange(() => {
+            changeCallsA++;
+          });
+          h.set([
+            {
+              id: "m1",
+              from: 0,
+              to: 5,
+              className: "first-cls second-cls",
+            },
+          ]);
+          return () => {};
+        },
+        onHover(click) {
+          hovers.push(click ? { pane: click.pane, id: click.mark.id } : null);
+        },
+      },
+    };
+    const ownerB: ContributedNoteMarks = {
+      id: "mod.b",
+      data: { order: 2 },
+      code: {
+        watch(h) {
+          h.onChange(() => {
+            changeCallsB++;
+          });
+          h.set([{ id: "m2", from: 6, to: 11 }]);
+          return () => {};
+        },
+      },
+    };
+
+    let active: readonly ContributedNoteMarks[] = [ownerA, ownerB];
+    host.activate({
+      triggers: () => [],
+      noteMarks: () => active,
+      notePanels: () => [],
+      isSuggestOpen: () => false,
+    });
+
+    const pane1 = new NotePaneHarness("Hello world here", host.extension, { note: "A.md" });
+    const pane2 = new NotePaneHarness("Hello world here", host.extension, { note: "A.md" });
+    active = [ownerB];
+    host.syncNoteMarks();
+    await flushMicrotasks();
+
+    assert.equal(pane1.collectDecorations().marks.length, 1, "pending set from torn-down ownerA must never resurrect");
+    assert.equal(pane1.collectDecorations().marks[0]?.spec.attributes["data-orbit-mark-owner"], "mod.b");
+
+    pane1.dispatch({ changes: { from: 16, insert: "!" }, userEvent: "input.type" });
+    assert.equal(changeCallsA, 0, "ownerA change listener must be cleaned automatically on teardown");
+    assert.equal(changeCallsB, 1);
+
+    active = [ownerA];
+    host.syncNoteMarks();
+    await flushMicrotasks();
+    const markA = pane1.collectDecorations().marks[0];
+    assert.ok(String(markA?.spec.class ?? "").includes("first-cls second-cls"), "multi-class mark.className must be preserved");
+
+    const mkTarget = (pane: NotePaneHarness) => {
+      const el = pane.doc.createElement("span");
+      el.setAttribute("data-orbit-mark-owner", "mod.a");
+      el.setAttribute("data-orbit-mark-id", "m1");
+      pane.dom.appendChild(el);
+      return el;
+    };
+    const el1 = mkTarget(pane1);
+    const el2 = mkTarget(pane2);
+    pane1.fireDom("mouseover", new MiniEvent("mouseover", { target: el1 }));
+    pane2.fireDom("mouseover", new MiniEvent("mouseover", { target: el2 }));
+    assert.equal(hovers.length, 2, "hovering same mark ID in second pane must fire onHover with second pane ID");
+    assert.notEqual(hovers[0]?.pane, hovers[1]?.pane);
+
+    pane1.switchNote("B.md", "Different note");
+    assert.equal(pane1.collectDecorations().marks.length, 0, "note switch clears previous note marks immediately");
+
+    pane1.destroy();
+    pane2.destroy();
+    host.deactivate();
+  },
+);
+
+test(
+  "note-picks defers synchronous refresh() called inside onPicks without re-entrant CM6 update",
+  { tags: ["editor.live-field", "editor.insert-menu"] },
+  async () => {
+    const host = createNoteHost();
+    let ready = false;
+    let onPicksCount = 0;
+    const at: Trigger<string> = {
+      id: "mention.at",
+      opens: "@",
+      find: () => ["AlphainO"],
+      show: () => {},
+      text: name => `@${name} `,
+      value: name => `agent:${name}`,
+      onPicks(update) {
+        onPicksCount++;
+        ready = true;
+        update.refresh();
+      },
+      waiting: () => (ready ? { label: "Ask" } : null),
+    };
+
+    host.activate({
+      triggers: () => [at],
+      noteMarks: () => [],
+      notePanels: () => [],
+      isSuggestOpen: () => false,
+    });
+
+    const pane = new NotePaneHarness("Check @Al", host.extension, { note: "Note.md" });
+    choose(
+      pane.view,
+      { trigger: at, item: "AlphainO" },
+      { query: "Al", note: "Note.md", where: "note", sends: false, inside: [], signal: new AbortController().signal },
+      6,
+      9,
+    );
+    await flushMicrotasks();
+    assert.equal(onPicksCount, 1);
+    assert.equal(pane.mountedWidgets.filter(w => w.el.classList.contains("orbit-note-pick-action")).length, 1);
+
+    pane.destroy();
+    host.deactivate();
+  },
+);
+
+test(
+  "Reading view wraps passages spanning formatted child elements and cleans multi-owner block marks safely",
+  { tags: ["editor.live-field"] },
+  () => {
+    const host = createNoteHost();
+    const doc = new MiniDoc("formatted-doc");
+    const sectionEl = doc.createElement("div");
+    const pEl = doc.createElement("p");
+    pEl.appendChild(doc.createTextNode("Here is a "));
+    const strongEl = doc.createElement("strong");
+    strongEl.appendChild(doc.createTextNode("commented"));
+    pEl.appendChild(strongEl);
+    pEl.appendChild(doc.createTextNode(" passage today."));
+    sectionEl.appendChild(pEl);
+
+    const source = "Here is a **commented** passage today.";
+    const clicks: NoteMarkClick[] = [];
+    const ownerInline: ContributedNoteMarks = {
+      id: "mod.inline",
+      data: { order: 1 },
+      code: {
+        watch(h) {
+          h.set([
+            {
+              id: "c-multi",
+              from: 10,
+              to: 31,
+              className: "multi-a multi-b",
+              badge: { text: "3" },
+            },
+          ]);
+          return () => {};
+        },
+        onClick(c) {
+          clicks.push(c);
+        },
+      },
+    };
+    const ownerBlock1: ContributedNoteMarks = {
+      id: "mod.block1",
+      data: { order: 2 },
+      code: {
+        watch(h) {
+          h.set([{ id: "b1", from: 0, to: 15, kind: "block" }]);
+          return () => {};
+        },
+      },
+    };
+    const ownerBlock2: ContributedNoteMarks = {
+      id: "mod.block2",
+      data: { order: 3 },
+      code: {
+        watch(h) {
+          h.set([{ id: "b2", from: 0, to: 15, kind: "block" }]);
+          return () => {};
+        },
+      },
+    };
+
+    let active: readonly ContributedNoteMarks[] = [ownerInline, ownerBlock1, ownerBlock2];
+    host.activate({
+      triggers: () => [],
+      noteMarks: () => active,
+      notePanels: () => [],
+      isSuggestOpen: () => false,
+    });
+
+    const ctx = {
+      sourcePath: "Formatted.md",
+      getSectionInfo: () => ({ text: source, lineStart: 0, lineEnd: 0 }),
+      addChild: () => {},
+    } as unknown as MarkdownPostProcessorContext;
+
+    host.postProcessor(sectionEl as unknown as HTMLElement, ctx);
+    const spans = sectionEl.querySelectorAll(".orbit-note-mark[data-orbit-mark-id='c-multi']");
+    assert.equal(spans.length, 2, "must wrap both <strong> text node and trailing text node");
+    assert.equal(spans.map(s => s.textContent).join(""), "commented passage");
+    assert.equal(spans[0]!.classList.contains("multi-a") && spans[0]!.classList.contains("multi-b"), true);
+    assert.equal(sectionEl.classList.contains("orbit-note-mark-line"), true);
+
+    const badge = sectionEl.querySelector(".orbit-note-mark-badge");
+    assert.ok(badge);
+    badge.dispatchEvent(new MiniEvent("click"));
+    assert.equal(clicks.length, 1);
+
+    active = [ownerInline, ownerBlock2];
+    host.syncNoteMarks();
+    assert.equal(sectionEl.classList.contains("orbit-note-mark-line"), true, "block class must remain while ownerBlock2 is active");
+
+    active = [];
+    host.syncNoteMarks();
+    assert.equal(sectionEl.classList.contains("orbit-note-mark-line"), false);
+    assert.equal(sectionEl.querySelector(".orbit-note-mark"), null);
+    assert.equal(pEl.textContent, "Here is a commented passage today.");
     host.deactivate();
   },
 );

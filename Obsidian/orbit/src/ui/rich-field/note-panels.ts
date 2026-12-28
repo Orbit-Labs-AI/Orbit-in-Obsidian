@@ -191,18 +191,21 @@ const notePanelsField = StateField.define<PanelsState>({
     const hasEffect = tr.effects.some(
       effect => effect.is(setPanelsEffect) || effect.is(clearPanelsEffect) || effect.is(removeOnePanelEffect),
     );
-    if (!hasEffect && !tr.docChanged) return prev;
+    const noteChanged = noteInfoOf(tr.startState)?.note !== noteInfoOf(tr.state)?.note;
+    if (!hasEffect && !tr.docChanged && !noteChanged) return prev;
     if (!hasEffect && prev.byOwner.size === 0) return prev;
     const next = new Map<string, readonly TrackedPanel[]>();
     const docLen = tr.newDoc.length;
-    for (const [ownerId, list] of prev.byOwner) {
-      if (tr.docChanged) {
-        next.set(
-          ownerId,
-          list.map(item => ({ spec: item.spec, at: clamp(tr.changes.mapPos(item.at, 1), docLen) })),
-        );
-      } else {
-        next.set(ownerId, list);
+    if (!noteChanged) {
+      for (const [ownerId, list] of prev.byOwner) {
+        if (tr.docChanged) {
+          next.set(
+            ownerId,
+            list.map(item => ({ spec: item.spec, at: clamp(tr.changes.mapPos(item.at, 1), docLen) })),
+          );
+        } else {
+          next.set(ownerId, list);
+        }
       }
     }
     for (const effect of tr.effects) {
@@ -238,7 +241,7 @@ export function createNotePanelsExtension(runtime: NotePanelsRuntime): Extension
       readonly #pane: NotePaneId;
       readonly #unregister: () => void;
       readonly #watchers = new Map<string, { readonly stop: () => void; active: boolean }>();
-      #pending: StateEffect<unknown>[] = [];
+      #pending: { readonly ownerId?: string; readonly effect: StateEffect<unknown> }[] = [];
       #flushing = false;
       #deferring = false;
       #note = "";
@@ -262,13 +265,13 @@ export function createNotePanelsExtension(runtime: NotePanelsRuntime): Extension
         });
       }
 
-      #dispatchEffect(effect: StateEffect<unknown>): void {
+      #dispatchEffect(effect: StateEffect<unknown>, ownerId?: string): void {
         if (!this.#alive) return;
         if (!this.#deferring) {
           this.#view.dispatch({ effects: effect });
           return;
         }
-        this.#pending.push(effect);
+        this.#pending.push(ownerId !== undefined ? { ownerId, effect } : { effect });
         if (this.#flushing) return;
         this.#flushing = true;
         Promise.resolve().then(() => {
@@ -277,7 +280,7 @@ export function createNotePanelsExtension(runtime: NotePanelsRuntime): Extension
             this.#pending = [];
             return;
           }
-          const effects = this.#pending;
+          const effects = this.#pending.map(item => item.effect);
           this.#pending = [];
           this.#view.dispatch({ effects });
         });
@@ -293,12 +296,22 @@ export function createNotePanelsExtension(runtime: NotePanelsRuntime): Extension
           } catch {
           }
         }
-        if (clearDecorations && this.#alive && this.#view.state.field(notePanelsField, false)?.byOwner.has(ownerId)) {
+        const beforePending = this.#pending.length;
+        if (beforePending) {
+          this.#pending = this.#pending.filter(item => item.ownerId !== ownerId);
+        }
+        const droppedPending = this.#pending.length !== beforePending;
+        if (
+          clearDecorations
+          && this.#alive
+          && (droppedPending || this.#view.state.field(notePanelsField, false)?.byOwner.has(ownerId))
+        ) {
           this.#dispatchEffect(clearPanelsEffect.of({ ownerId }));
         }
       }
 
       #teardownAll(): void {
+        this.#pending = [];
         for (const ownerId of [...this.#watchers.keys()]) {
           this.#teardownOwner(ownerId, false);
         }
@@ -339,7 +352,7 @@ export function createNotePanelsExtension(runtime: NotePanelsRuntime): Extension
             },
             set: panels => {
               if (!token.active || !this.#alive) return;
-              this.#dispatchEffect(setPanelsEffect.of({ ownerId, panels }));
+              this.#dispatchEffect(setPanelsEffect.of({ ownerId, panels }), ownerId);
             },
           };
           this.#watchers.set(ownerId, token);

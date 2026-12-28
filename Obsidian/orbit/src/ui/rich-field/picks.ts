@@ -16,7 +16,9 @@ const LONGER_NAME = /^[A-Za-z0-9_-]/;
 const BEFORE_PICK = /[A-Za-z0-9_@/\\.+-]/;
 
 const isDelimitedPick = (text: string): boolean =>
-  (text.startsWith("[") && text.endsWith(")")) || (text.startsWith("@{") && text.endsWith("}"));
+  (text.startsWith("[") && text.endsWith(")"))
+  || (text.startsWith("[[") && text.endsWith("]]"))
+  || (text.startsWith("@{") && text.endsWith("}"));
 
 export const pickStands = (doc: Text, { from, to, text }: Picked): boolean => {
   if (from < 0 || from >= to || to > doc.length || doc.sliceString(from, to) !== text) return false;

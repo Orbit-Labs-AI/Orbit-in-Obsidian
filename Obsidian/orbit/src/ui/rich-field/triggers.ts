@@ -126,9 +126,11 @@ export async function collectTriggerFound<T>(found: TriggerFound<T>, signal?: Ab
 }
 
 export function readTriggerPrefix(doc: Text, head: number, maxBack = LONGEST + 20): string {
-  const line = doc.lineAt(head);
-  const start = Math.max(line.from, head - maxBack);
-  return doc.sliceString(start, head);
+  const clamped = Math.max(0, Math.min(head, doc.length));
+  const start = Math.max(0, clamped - maxBack);
+  const chunk = doc.sliceString(start, clamped);
+  const newline = chunk.lastIndexOf("\n");
+  return newline >= 0 ? chunk.slice(newline + 1) : chunk;
 }
 
 const LITERAL = /codeblock|inline-code|math|comment/;
@@ -240,9 +242,11 @@ export class Triggers extends EditorSuggest<Row> {
       "Enter",
       () => {
         const row = this.#chosen();
-        const now = Boolean(row?.trigger.now && !this.#open?.asking.sends);
+        const open = this.#open;
+        const now = Boolean(row?.trigger.now && !open?.asking.sends);
         if (now && row) this.#take(row, true);
         else this.close();
+        if (!now && open?.asking.where === "note") return false;
         return !now;
       },
       ["Mod"],
@@ -416,15 +420,23 @@ export class Triggers extends EditorSuggest<Row> {
       }
     };
     const consume = async (): Promise<void> => {
+      let yielded = false;
+      const deliver = async (batch: readonly unknown[]): Promise<void> => {
+        if (!yielded) {
+          yielded = true;
+          await Promise.resolve();
+        }
+        apply(batch);
+      };
       try {
         if (isAsyncIterable<readonly unknown[]>(more)) {
           for await (const batch of more) {
             if (open.asking.signal.aborted || this.#open !== open) return;
-            apply(batch);
+            await deliver(batch);
           }
         } else {
           const batch = await more;
-          apply(batch);
+          await deliver(batch);
         }
       } catch {
       }
@@ -455,7 +467,7 @@ export class Triggers extends EditorSuggest<Row> {
     );
     if (isProgressiveFound(found)) {
       const initial = rows(found.items);
-      if (initial.length > 0 || asking.inside.length > 0) {
+      if (initial.length > 0) {
         this.#appendMore(open, initial, found.more);
         return initial;
       }

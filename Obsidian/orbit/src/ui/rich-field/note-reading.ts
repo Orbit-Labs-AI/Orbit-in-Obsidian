@@ -8,6 +8,7 @@ import type {
 import type { Life } from "../life.ts";
 import { setAccessibleLabel } from "./frame.ts";
 import { MarkdownRenderChild, setIcon, type MarkdownPostProcessor, type MarkdownPostProcessorContext } from "./internals.ts";
+import { SAFE_CLASS, sanitizeAttrs } from "./note-marks.ts";
 import { fieldLife } from "./ports.ts";
 
 interface ReadingSection {
@@ -16,6 +17,7 @@ interface ReadingSection {
   readonly to: number;
   readonly text: string;
   readonly applied: Map<string, () => void>;
+  readonly blockOwners: Set<string>;
 }
 
 interface ReadingPane {
@@ -83,10 +85,10 @@ function plainExcerpt(markdown: string): string {
     .trim();
 }
 
-function wrapFirstMatch(root: HTMLElement, needle: string, makeWrapper: () => HTMLElement): HTMLElement | null {
-  if (!needle) return null;
+function wrapMatchRanges(root: HTMLElement, needle: string, makeWrapper: () => HTMLElement): HTMLElement[] {
+  if (!needle) return [];
   const nodes = textNodesOf(root);
-  if (!nodes.length) return null;
+  if (!nodes.length) return [];
   let combined = "";
   const offsets: { readonly node: Text; readonly start: number; readonly end: number }[] = [];
   for (const node of nodes) {
@@ -95,26 +97,29 @@ function wrapFirstMatch(root: HTMLElement, needle: string, makeWrapper: () => HT
     combined += text;
   }
   const matchAt = combined.indexOf(needle);
-  if (matchAt < 0) return null;
+  if (matchAt < 0) return [];
   const matchEnd = matchAt + needle.length;
-  const first = offsets.find(o => o.end > matchAt && o.start < matchEnd);
-  if (!first) return null;
-  const localStart = Math.max(0, matchAt - first.start);
-  const localEnd = Math.min(first.node.data.length, matchEnd - first.start);
-  if (localStart >= localEnd) return null;
-  const parent = first.node.parentNode;
-  if (!parent) return null;
   const doc = root.ownerDocument;
-  const before = first.node.data.slice(0, localStart);
-  const mid = first.node.data.slice(localStart, localEnd);
-  const after = first.node.data.slice(localEnd);
-  const wrapper = makeWrapper();
-  wrapper.textContent = mid;
-  if (before) parent.insertBefore(doc.createTextNode(before), first.node);
-  parent.insertBefore(wrapper, first.node);
-  if (after) parent.insertBefore(doc.createTextNode(after), first.node);
-  parent.removeChild(first.node);
-  return wrapper;
+  const wrappers: HTMLElement[] = [];
+  for (const entry of offsets) {
+    if (entry.end <= matchAt || entry.start >= matchEnd) continue;
+    const localStart = Math.max(0, matchAt - entry.start);
+    const localEnd = Math.min(entry.node.data.length, matchEnd - entry.start);
+    if (localStart >= localEnd) continue;
+    const parent = entry.node.parentNode;
+    if (!parent) continue;
+    const before = entry.node.data.slice(0, localStart);
+    const mid = entry.node.data.slice(localStart, localEnd);
+    const after = entry.node.data.slice(localEnd);
+    const wrapper = makeWrapper();
+    wrapper.textContent = mid;
+    if (before) parent.insertBefore(doc.createTextNode(before), entry.node);
+    parent.insertBefore(wrapper, entry.node);
+    if (after) parent.insertBefore(doc.createTextNode(after), entry.node);
+    parent.removeChild(entry.node);
+    wrappers.push(wrapper);
+  }
+  return wrappers;
 }
 
 export interface NoteReadingHost {
@@ -165,23 +170,34 @@ export function createNoteReadingHost(
     let touchedBlock = false;
     const doc = section.el.ownerDocument;
 
-    const attachClick = (el: HTMLElement, mark: NoteMark): void => {
+    const makePayload = (el: HTMLElement, mark: NoteMark, event: Event) => ({
+      mark,
+      note: pane.note,
+      pane: pane.id,
+      mode: "reading" as const,
+      event,
+      target: el,
+      rect: el.getBoundingClientRect(),
+    });
+
+    const attachPointer = (el: HTMLElement, mark: NoteMark, stopBubble: boolean): void => {
       const life = fieldLife(el);
       lives.push(life);
       life.on(el, "click", event => {
-        contributor.code.onClick?.({
-          mark,
-          note: pane.note,
-          pane: pane.id,
-          mode: "reading",
-          event,
-          target: el,
-          rect: el.getBoundingClientRect(),
-        });
+        if (stopBubble) event.stopPropagation();
+        contributor.code.onClick?.(makePayload(el, mark, event));
       });
+      if (contributor.code.onHover) {
+        life.on(el, "mouseenter", event => {
+          contributor.code.onHover?.(makePayload(el, mark, event));
+        });
+        life.on(el, "mouseleave", () => {
+          contributor.code.onHover?.(null);
+        });
+      }
     };
 
-    const appendBadge = (host: HTMLElement, mark: NoteMark): void => {
+    const appendBadge = (host: HTMLElement, mark: NoteMark, afterHost: boolean): void => {
       if (!mark.badge) return;
       const badge = doc.createElement("button");
       badge.type = "button";
@@ -201,38 +217,51 @@ export function createNoteReadingHost(
         badge.appendChild(span);
       }
       if (mark.badge.label) setAccessibleLabel(badge, mark.badge.label, badge);
-      attachClick(badge, mark);
-      host.appendChild(badge);
+      attachPointer(badge, mark, true);
+      if (afterHost && host.parentNode) {
+        host.parentNode.insertBefore(badge, host.nextSibling);
+      } else {
+        host.appendChild(badge);
+      }
       addedBadges.push(badge);
     };
 
     for (const mark of overlapping) {
       const tone = mark.tone ?? "accent";
       const kind = mark.kind ?? "inline";
+      const extraClass = mark.className && SAFE_CLASS.test(mark.className) ? " " + mark.className : "";
+      const safeAttrs = sanitizeAttrs(mark.attrs);
       if (kind === "block" || kind === "line") {
         touchedBlock = true;
+        section.blockOwners.add(contributor.id);
         section.el.classList.add("orbit-note-mark-line");
         section.el.setAttribute("data-orbit-mark-owner", contributor.id);
         section.el.setAttribute("data-orbit-mark-id", mark.id);
         section.el.setAttribute("data-orbit-tone", tone);
-        attachClick(section.el, mark);
-        appendBadge(section.el, mark);
+        for (const [k, v] of Object.entries(safeAttrs)) section.el.setAttribute(k, v);
+        if (mark.title) section.el.title = mark.title;
+        attachPointer(section.el, mark, false);
+        appendBadge(section.el, mark, false);
       } else {
         const slice = section.text.slice(Math.max(section.from, mark.from), Math.min(section.to, mark.to));
         const needle = plainExcerpt(slice) || slice.trim();
-        const span = wrapFirstMatch(section.el, needle, () => {
+        const spans = wrapMatchRanges(section.el, needle, () => {
           const el = doc.createElement("span");
-          el.className = "orbit-note-mark" + (mark.className ? " " + mark.className : "");
+          el.className = "orbit-note-mark" + extraClass;
+          for (const [k, v] of Object.entries(safeAttrs)) el.setAttribute(k, v);
           el.setAttribute("data-orbit-mark-owner", contributor.id);
           el.setAttribute("data-orbit-mark-id", mark.id);
           el.setAttribute("data-orbit-tone", tone);
           if (mark.title) el.title = mark.title;
           return el;
         });
-        if (span) {
-          wrapped.push(span);
-          attachClick(span, mark);
-          appendBadge(span, mark);
+        if (spans.length) {
+          for (const span of spans) {
+            wrapped.push(span);
+            attachPointer(span, mark, false);
+          }
+          if (mark.label) setAccessibleLabel(spans[0]!, mark.label, spans[0]!);
+          appendBadge(spans[spans.length - 1]!, mark, true);
         }
       }
     }
@@ -242,7 +271,10 @@ export function createNoteReadingHost(
       for (const badge of addedBadges) badge.remove();
       for (const span of wrapped) unwrapElement(span);
       if (touchedBlock) {
-        section.el.classList.remove("orbit-note-mark-line");
+        section.blockOwners.delete(contributor.id);
+        if (section.blockOwners.size === 0) {
+          section.el.classList.remove("orbit-note-mark-line");
+        }
         if (section.el.getAttribute("data-orbit-mark-owner") === contributor.id) {
           section.el.removeAttribute("data-orbit-mark-owner");
           section.el.removeAttribute("data-orbit-mark-id");
@@ -389,6 +421,7 @@ export function createNoteReadingHost(
       to,
       text: info.text,
       applied: new Map(),
+      blockOwners: new Set(),
     };
     pane.sections.add(section);
 
