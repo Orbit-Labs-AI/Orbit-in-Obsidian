@@ -46,12 +46,12 @@ export interface PeerAdapter {
   resumeSync(): Promise<void>;
   syncOnce(): Promise<SyncSnapshot>;
   waitAutoSync(options?: { tries?: number; waitMs?: number }): Promise<SyncSnapshot>;
-  pull(options: { note: string; goal: PullGoal; rememberedHead?: string; tries?: number; waitMs?: number }): Promise<void>;
+  pull(options: { note: string; goal: PullGoal; rememberedRevision?: string; tries?: number; waitMs?: number }): Promise<void>;
   editNote(note: string, anchor: string, replacement: string): Promise<void>;
   postComment(note: string, quote: string, text: string): Promise<void>;
   replyComment(text: string): Promise<void>;
   look(note: string): Promise<Look>;
-  headSha(): Promise<string>;
+  revision(): Promise<string>;
   remoteTip(): Promise<string>;
   cutOff(): Promise<boolean>;
   reconnect(): Promise<void>;
@@ -59,7 +59,7 @@ export interface PeerAdapter {
 
 const agent = { harness: "E2E Harness", model: "Model X" };
 const LAZY_PATH = /^(?:collaboration\/(?:state\/(?:accounts|devices|anchors|index|boards)|log\/(?:history|diagnostics|explorer))|agent\/collaboration\/(?:accounts|devices|anchors|index|history|boards|explorer-history))\//i;
-const WORKSPACE_PATH = /^\.obsidian\/workspace/;
+const BACKGROUND_PATH = /^(?:\.obsidian\/workspace|tools\/obsidian\/layout\.json$)/i;
 const OFFLINE_SSH = "sh -c 'echo \"ssh: connect to host cut-off.invalid port 22: Network is unreachable\" >&2; exit 255'";
 
 async function freePort(): Promise<number> {
@@ -100,7 +100,7 @@ function parseDirtyPaths(raw: string): string[] {
     const status = entry.slice(0, 2);
     const file = entry.slice(3);
     if (status[0] === "R" || status[0] === "C") i++;
-    if (LAZY_PATH.test(file) || WORKSPACE_PATH.test(file)) continue;
+    if (LAZY_PATH.test(file) || BACKGROUND_PATH.test(file)) continue;
     paths.push(file);
   }
   return paths;
@@ -141,13 +141,19 @@ class Dev23Adapter implements PeerAdapter {
     };
     const host = new Host(device, { log: this.ctx.log });
     this.host = host;
-    await host.launch();
+    await host.launch({ earlyAttach: !firstBoot });
     await host.openVault();
     const { missing } = await host.enablePlugins(plugins);
     if (missing.length) throw new Error(`plugins that did not start: ${missing.join(", ")}`);
     await host.verifyRecorder();
     if (firstBoot) {
       await waitSynced(host, 90_000);
+      await pollUntil(async () => {
+        const snap = await this.syncSnapshot();
+        if (!snap.onlyLocal && snap.saysSynced) return true;
+        await syncNow(host, { tries: 1 });
+        return null;
+      }, { tries: 8, waitMs: 500 });
       await this.request({ operation: "workspace.scan" });
     }
     await openAndPlaceCursor(host, options.openNote, options.openQuote);
@@ -207,7 +213,7 @@ class Dev23Adapter implements PeerAdapter {
     return this.syncSnapshot();
   }
 
-  async pull(options: { note: string; goal: PullGoal; rememberedHead?: string; tries?: number; waitMs?: number }): Promise<void> {
+  async pull(options: { note: string; goal: PullGoal; rememberedRevision?: string; tries?: number; waitMs?: number }): Promise<void> {
     const host = this.activeHost();
     const tries = options.tries ?? 15;
     const waitMs = options.waitMs ?? 1000;
@@ -221,8 +227,8 @@ class Dev23Adapter implements PeerAdapter {
         const count = (await this.threads()).flatMap(t => t.comments).length;
         if (count < options.goal.comments) return null;
       }
-      if (options.goal.headChangesFromMine && options.rememberedHead) {
-        if ((await this.headSha()) === options.rememberedHead) return null;
+      if (options.goal.revisionChanged && options.rememberedRevision) {
+        if ((await this.revision()) === options.rememberedRevision) return null;
       }
       return true;
     }, { tries, waitMs });
@@ -254,6 +260,7 @@ class Dev23Adapter implements PeerAdapter {
       return replaced;
     }, note, anchor, replacement);
     if (!ok) throw new Error(`could not edit ${note}`);
+    await this.activeHost().eval(() => new Promise<void>(resolve => requestAnimationFrame(() => requestAnimationFrame(() => resolve()))));
   }
 
   async postComment(note: string, quote: string, text: string): Promise<void> {
@@ -267,7 +274,7 @@ class Dev23Adapter implements PeerAdapter {
     await this.request({ operation: "comment.reply", threadId, expectedHeads, text, agent });
   }
 
-  async headSha(): Promise<string> {
+  async revision(): Promise<string> {
     return (await git(this.ctx.vault, ["rev-parse", "HEAD"], this.ctx.home)).trim();
   }
 
@@ -331,7 +338,8 @@ class Dev23Adapter implements PeerAdapter {
     const conflicts = Number.isInteger(rawStatus.conflicts) ? (rawStatus.conflicts as number) : 0;
     const saysSynced = state === "synced" || /^(已同步|Synced\b)/i.test(bar.label);
     const porcelain = await git(this.ctx.vault, ["status", "--porcelain", "--untracked-files=all", "-z"], this.ctx.home);
-    const dirty = parseDirtyPaths(porcelain).length > 0;
+    const dirtyFiles = parseDirtyPaths(porcelain);
+    const dirty = dirtyFiles.length > 0;
     let ahead = 0;
     try {
       ahead = Number((await git(this.ctx.vault, ["rev-list", "--count", "origin/collab..HEAD"], this.ctx.home)).trim()) || 0;
@@ -347,6 +355,7 @@ class Dev23Adapter implements PeerAdapter {
       conflicts,
       onlyLocal: dirty || ahead > 0,
       dirty,
+      dirtyFiles,
       ahead,
     };
   }
@@ -434,6 +443,7 @@ class Dev23Adapter implements PeerAdapter {
     } catch {
       blame = [];
     }
+    const sync = await this.syncSnapshot();
     const { records, cards, copies } = await this.readConflictsAndCards(note);
     const places: WordingPlace[] = blame
       .filter(entry => entry.line.trim().length > 0)
@@ -448,7 +458,6 @@ class Dev23Adapter implements PeerAdapter {
       const matched = records.find(r => r.copyPath === copy.path);
       places.push({ place: `copy:${copy.path}`, words: copy.text, author: matched?.theirsLogin ?? "", uiShown: true });
     }
-    const sync = await this.syncSnapshot();
     return { threads: found.length, comments, shown, note: text, blame, places, conflictCards: cards, sync };
   }
 }

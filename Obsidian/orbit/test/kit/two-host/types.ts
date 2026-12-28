@@ -11,6 +11,7 @@ export interface SyncSnapshot {
   conflicts: number;
   onlyLocal: boolean;
   dirty: boolean;
+  dirtyFiles: string[];
   ahead: number;
 }
 
@@ -84,8 +85,7 @@ export interface Verdict {
 
 export interface PullGoal {
   comments?: number;
-  headChangesFromMine?: boolean;
-  expectConflicts?: boolean;
+  revisionChanged?: boolean;
 }
 
 export type Step =
@@ -101,7 +101,7 @@ export type Step =
   | { do: "edit"; anchor: string }
   | { do: "comment"; anchor: string }
   | { do: "reply" }
-  | { do: "rememberHead" }
+  | { do: "rememberRevision" }
   | { do: "rememberRemote" }
   | { do: "quit" }
   | { do: "checkRemoteUnchanged" }

@@ -18,6 +18,7 @@ const synced = (overrides: Partial<SyncSnapshot> = {}): SyncSnapshot => ({
   conflicts: 0,
   onlyLocal: false,
   dirty: false,
+  dirtyFiles: [],
   ahead: 0,
   ...overrides,
 });
@@ -31,6 +32,7 @@ const unsent = (overrides: Partial<SyncSnapshot> = {}): SyncSnapshot => ({
   conflicts: 0,
   onlyLocal: true,
   dirty: false,
+  dirtyFiles: [],
   ahead: 1,
   ...overrides,
 });

@@ -6,6 +6,7 @@ declare module "*orbit-collab-core/e2e/env.mjs" {
 
 declare module "*orbit-collab-core/e2e/host.mjs" {
   export interface Host {
+    launch(options?: { earlyAttach?: boolean }): Promise<void>;
     verifyRecorder(): Promise<unknown>;
   }
   export function listProcesses(): Promise<ProcessRow[]>;

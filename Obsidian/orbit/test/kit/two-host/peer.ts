@@ -91,7 +91,7 @@ async function runJourney(entry: JourneyOrder): Promise<{ gone: boolean; portClo
 
   const looks: Record<string, Look> = {};
   const checks: ReportChecks = {};
-  let rememberedHead = "";
+  let rememberedRevision = "";
   let rememberedRemote = "";
   let allGone = true;
   let allPortsClosed = true;
@@ -117,7 +117,7 @@ async function runJourney(entry: JourneyOrder): Promise<{ gone: boolean; portClo
         await adapter.syncOnce();
         return;
       case "pull":
-        await adapter.pull({ note: spec.note, goal: step.goal, rememberedHead });
+        await adapter.pull({ note: spec.note, goal: step.goal, rememberedRevision });
         return;
       case "cutoff":
         checks.cutOffReachedRemote = await adapter.cutOff();
@@ -143,8 +143,8 @@ async function runJourney(entry: JourneyOrder): Promise<{ gone: boolean; portClo
         await adapter.replyComment(text);
         return;
       }
-      case "rememberHead":
-        rememberedHead = await adapter.headSha();
+      case "rememberRevision":
+        rememberedRevision = await adapter.revision();
         return;
       case "rememberRemote":
         rememberedRemote = await adapter.remoteTip();
@@ -171,6 +171,14 @@ async function runJourney(entry: JourneyOrder): Promise<{ gone: boolean; portClo
 
   try {
     await adapter.start({ openNote: spec.note, openQuote: spec.openQuote });
+    if (order.seed) {
+      say(entry.journey, "started");
+      await hear(entry.journey, "started");
+    } else {
+      await hear(entry.journey, "started");
+      await adapter.syncOnce();
+      say(entry.journey, "started");
+    }
     for (const step of spec.steps[order.side]) {
       await execute(step);
     }

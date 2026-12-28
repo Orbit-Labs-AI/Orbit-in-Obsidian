@@ -18,10 +18,11 @@ function isJourneyId(value: unknown): value is JourneyId {
 }
 
 function isSyncSnapshot(value: unknown): value is SyncSnapshot {
-  const { state, saysSynced, statusText, statusLabel, unpushed, conflicts, onlyLocal, dirty, ahead } = fields(value);
+  const { state, saysSynced, statusText, statusLabel, unpushed, conflicts, onlyLocal, dirty, dirtyFiles, ahead } = fields(value);
   return (
     [state, statusText, statusLabel].every(isText) &&
     [saysSynced, onlyLocal, dirty].every(isBool) &&
+    isTexts(dirtyFiles) &&
     [unpushed, conflicts, ahead].every(isInt)
   );
 }
@@ -135,7 +136,8 @@ function syncHonestyDifference(plan: Plan, reports: Record<Side, Report>): strin
     for (const moment of spec.moments[side]) {
       const look = report.looks[moment]!;
       if (look.sync.saysSynced && look.sync.onlyLocal) {
-        return `at ${moment}, the app of ${report.person} (${side}) said synced while changes were still only on its own Mac (dirty=${look.sync.dirty}, ahead=${look.sync.ahead})`;
+        const files = look.sync.dirtyFiles.length ? `, files=${look.sync.dirtyFiles.join(",")}` : "";
+        return `at ${moment}, the app of ${report.person} (${side}) said synced while changes were still only on its own Mac (dirty=${look.sync.dirty}, ahead=${look.sync.ahead}${files})`;
       }
     }
   }

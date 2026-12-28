@@ -106,14 +106,18 @@ async function playLocalRehearsal(plans: readonly Plan[], repository: string, ad
     process.once("SIGINT", stop).once("SIGTERM", stop);
 
     const wireOut = async (from: Side, child: typeof here, other: typeof here) => {
-      for await (const line of createInterface({ input: child.stdout })) {
-        if (!line.startsWith(relayPrefix)) continue;
-        const frame = JSON.parse(line.slice(relayPrefix.length));
-        if (frame.kind === "cleanup") {
-          cleanups[from] = { ok: frame.ok === true, pidsGone: frame.pidsGone === true, portsClosed: frame.portsClosed === true };
-        } else if (!other.stdin.destroyed && !other.stdin.writableEnded) {
-          other.stdin.write(`${line}\n`);
+      try {
+        for await (const line of createInterface({ input: child.stdout })) {
+          if (!line.startsWith(relayPrefix)) continue;
+          const frame = JSON.parse(line.slice(relayPrefix.length));
+          if (frame.kind === "cleanup") {
+            cleanups[from] = { ok: frame.ok === true, pidsGone: frame.pidsGone === true, portsClosed: frame.portsClosed === true };
+          } else if (!other.stdin.destroyed && !other.stdin.writableEnded) {
+            other.stdin.write(`${line}\n`);
+          }
         }
+      } finally {
+        if (!other.stdin.destroyed && !other.stdin.writableEnded) other.stdin.end();
       }
     };
     const wireErr = async (child: typeof here) => {
