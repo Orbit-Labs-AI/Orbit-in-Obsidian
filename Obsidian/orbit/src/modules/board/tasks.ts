@@ -14,6 +14,7 @@ export interface Item {
   readonly row: Task
   readonly status: Status | "archived"
   readonly parent: TaskKey | null
+  readonly path: readonly { readonly key: TaskKey; readonly title: string }[]
   readonly project: ProjectKey | null
   readonly due: string | null
   readonly finished: string | null
@@ -48,9 +49,9 @@ export class Tasks {
     const found = rows.map(row => {
       const held = heldOf(row, who, (field, member) => look.wrote(taskRecords, row.key, field, member), nameOfAssignee)
       const acceptance = accepted(row, index.openBelow(row.key)), waiting = closed(row) || row.archived ? [] : index.waiting(row.key)
-      const status: Item["status"] = row.archived ? "archived" : row.status
+      const status: Item["status"] = row.archived ? "archived" : row.status, path = index.parents(row.key).map(key => ({ key, title: index.rows.get(key)!.title }))
       return {
-        key: row.key, title: row.title, row, status, parent: index.parents(row.key).at(-1) ?? null, project: index.project(row.key), due: row.due,
+        key: row.key, title: row.title, row, status, parent: path.at(-1)?.key ?? null, path, project: index.project(row.key), due: row.due,
         finished: row.status === "done" ? look.wrote(taskRecords, row.key, "status")?.at ?? null : null,
         waiting, waits: waiting.length > 0, ready: !row.archived && index.ready.has(row.key), overdue: !row.archived && !closed(row) && !!row.due && row.due < today,
         acceptance, acceptor: acceptorOf(held), assignees: held.assignees, who: held.assignees.map(valueOf), concerns: concerns({ ...held, acceptance }), circle: index.circles.get(row.key) ?? [],

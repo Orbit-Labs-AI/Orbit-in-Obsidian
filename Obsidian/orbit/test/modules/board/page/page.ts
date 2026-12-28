@@ -1,8 +1,8 @@
 import { boardModule, type BoardView } from "../../../../src/contracts/board.ts"
 import { detailModule } from "../../../../src/contracts/detail.ts"
 import { editorModule, fields, type FieldsService } from "../../../../src/contracts/editor.ts"
-import { createProject, projectModule } from "../../../../src/contracts/project.ts"
-import { cancelTask, createTask, submitTask, taskModule, tasks, updateTask, type Task, type TaskKey } from "../../../../src/contracts/task.ts"
+import { projectModule } from "../../../../src/contracts/project.ts"
+import { taskModule, tasks, updateTask, type Task, type TaskKey } from "../../../../src/contracts/task.ts"
 import { offer, Orbit, views, type Disk, type Draw, type Host as Kernel, type Json, type Module } from "../../../../src/kernel/index.ts"
 import { screens } from "../../../../src/ui/host.ts"
 import type { Host } from "../../../../src/ui/index.ts"
@@ -12,6 +12,7 @@ import ugly from "../../../ui/gallery/ugly.json" with { type: "json" }
 import { standIn } from "../../detail/page/fields.ts"
 import solo from "../solo.json" with { type: "json" }
 import type { Data, Raw } from "../world.ts"
+import { fill } from "./fill.ts"
 
 const modules: readonly Module[] = [
   { of: projectModule, load: () => import("../../../../src/modules/project/index.ts") }, { of: taskModule, load: () => import("../../../../src/modules/task/index.ts") }, { of: detailModule, load: () => import("../../../../src/modules/detail/index.ts") },
@@ -37,40 +38,10 @@ function wear(name: string, size: string) {
   document.body.style.setProperty("--font-text-size", `${size}px`)
 }
 
-const many = (count: number): Data => {
+export const many = (count: number): Data => {
   const from = ugly as unknown as Data, rounds = Math.ceil(count / from.tasks.length)
   const tasks = Array.from({ length: rounds }, (_, round) => from.tasks.map((one): Raw => ({ ...one, id: `${one.id}.${round}`, title: `${round + 1} · ${one.title}`, ...one.parent ? { parent: `${one.parent}.${round}` } : {}, ...one.project ? { project: `${one.project}.${round % 6}` } : {}, blockedBy: [] }))).flat().slice(0, count)
   return { ...from, tasks, projects: Array.from({ length: 6 }, (_, round) => from.projects.map(one => ({ id: `${one.id}.${round}`, name: `${one.name} ${round + 1}` }))).flat() }
-}
-
-async function fill(orbit: Orbit, data: Data, me: string) {
-  const { me: caller } = orbit, keys = new Map<string, TaskKey>(), projects = new Map<string, string>(), agents = new Map(data.agents.map(one => [one.id, one])), people = new Map(data.people.map(one => [one.id, one.id === data.workspace.me ? me : one.name]))
-  for (const one of data.projects) projects.set(one.id, (await caller.call(createProject, { name: one.name })).out.project)
-  const usable = data.tasks.filter(one => (one.kind ?? "task") === "task"), known = new Set(usable.map(one => one.id))
-  const make = async (one: Raw) => {
-    const agent = one.owner ? agents.get(one.owner) : undefined, assignees = !one.owner ? [] : agent ? [{ to: "agent", person: people.get(agent.of) ?? me, agent: agent.name }] : [{ to: "person", person: people.get(one.owner) ?? one.owner }]
-    const status = one.status === "in-review" || one.status === "canceled" ? "todo" : one.status
-    const { out } = await caller.call(createTask, {
-      title: one.title, status, assignees, ...one.priority && { priority: one.priority }, ...one.labels && { tags: one.labels }, ...one.start && { start: one.start }, ...one.due && { due: one.due },
-      ...one.project && { project: projects.get(one.project) }, ...one.parent && keys.has(one.parent) && { parent: keys.get(one.parent) },
-    } as never, status === "done" ? { press: orbit.press() } : {})
-    const key = out.tasks[0]!
-    keys.set(one.id, key)
-  }
-  let left = usable
-  while (left.length) {
-    const now = left.filter(one => !one.parent || !known.has(one.parent) || keys.has(one.parent))
-    await Promise.all(now.map(make))
-    left = left.filter(one => !now.includes(one))
-  }
-  const seen = (key: TaskKey) => ({ expect: caller.get(tasks, key)!.$.revision })
-  for (const one of usable) {
-    const key = keys.get(one.id)!, before = (one.blockedBy ?? []).flatMap(id => keys.get(id) ?? [])
-    if (before.length && one.status !== "done" && one.status !== "canceled") await caller.call(updateTask, { tasks: [key], set: { prerequisites: { add: before } } })
-    if (one.status === "in-review") await caller.call(submitTask, { tasks: [key] })
-    if (one.status === "canceled") await caller.call(cancelTask, { tasks: [key] }, seen(key))
-  }
-  return keys
 }
 
 export async function start() {

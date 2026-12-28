@@ -1,7 +1,7 @@
 import { taskKind, todayParts, type BoardView, type Head, type Name, type TodayPart } from "../../../contracts/board.ts"
 import { statuses, type Status } from "../../../contracts/task.ts"
 import { daysBetween } from "../../../shared/day.ts"
-import { asWritten, Button, counted, fill, formatDay, h, Path, StateMark, type Child, type Entries, type Fact, type Group, type Lane, type Step, type Words } from "../../../ui/index.ts"
+import { asWritten, Button, counted, derived, fill, formatDay, h, Path, StateMark, type Child, type Entries, type Fact, type Group, type Lane, type Live, type Step, type Words } from "../../../ui/index.ts"
 import { whenOf, type Item } from "../tasks.ts"
 import { actionsOf, dueWord, mark, priorityWord, stateWord, whoWord } from "./change.ts"
 import { pair, type Board, type Row } from "./board.ts"
@@ -36,8 +36,10 @@ export function dueOf(item: Item, today: string): { readonly said: Words | undef
 export class Rows {
   readonly board: Board
   readonly facts: readonly Fact<Row>[]
+  readonly projects: Live<readonly Group[]>
   constructor(board: Board) {
     this.board = board
+    this.projects = derived(() => board.projects.value.map(one => ({ id: one.key as string, name: asWritten(one.name) })))
     const fact = (id: string, name: Name | Words, width: number, draw: (item: Item) => Child, more: Partial<Fact<Row>> = {}): Fact<Row> => ({ id, name: "zh" in name ? pair(name) : name, width, draw: row => draw(row.item), ...more })
     const { fields } = taskKind
     this.facts = [
@@ -57,21 +59,24 @@ export class Rows {
   actions = (row: Row) => actionsOf(this.board, row.item)
   group = (row: Row) => String(row.group ?? "")
 
-  #place(row: Row, project: boolean): Child {
-    const { item } = row, tasks = this.board.tasks.peek()!, up = tasks.index.parents(item.key), key = project ? item.project : null, name = key && this.board.projects.peek().find(one => one.key === key)?.name
+  #place(item: Item, project: Item["project"]): Child {
+    const { board } = this, name = project && board.projects.value.find(one => one.key === project)?.name
     const steps: Step[] = [
-      ...key && name ? [{ id: key, name: asWritten(name) }] : [],
-      ...up.map(one => ({ id: one, name: asWritten(tasks.index.rows.get(one)!.title), onOpen: () => { const found = tasks.byKey.get(one); if (found) void this.board.open(found) } })),
+      ...project && name ? [{ id: project, name: asWritten(name) }] : [],
+      ...item.path.map(one => ({ id: one.key, name: asWritten(one.title), onOpen: () => { const found = board.tasks.peek()?.byKey.get(one.key); if (found) void board.open(found) } })),
     ]
     return steps.length > 0 && h(Path, { steps })
   }
+  under = (row: Row) => this.#place(row.item, null)
+  whole = (row: Row) => this.#place(row.item, row.item.project)
+  project = (row: Row) => String(row.item.project ?? "")
 
   entries(rows: readonly Row[], view: BoardView, empty: Child): Entries<Row> {
-    const { board } = this, today = view.layout === "today", keys = new Map(rows.map(row => [`${String(row.group)}\n${row.id}`, row.key]))
+    const { board } = this, today = view.layout === "today", cell = (row: Row, id: string) => view.layout === "columns" ? id : `${String(row.group)}\n${id}`, keys = new Map(rows.map(row => [cell(row, row.id), row.key]))
     return {
       label: words.tasks, place: `board/${view.layout}`, rows, empty, facts: this.facts, id: this.id, name: this.name, sign: this.sign, done: today ? undefined : this.done, actions: this.actions, onOpen: this.open,
-      parent: row => row.item.parent && keys.get(`${String(row.group)}\n${row.item.parent}`) || (row.item.parent || today && row.item.project ? "\naway" : null),
-      belongs: row => this.#place(row, today),
+      parent: row => row.item.parent && keys.get(cell(row, row.item.parent)) || (row.item.parent || today && row.item.project ? "\naway" : null),
+      belongs: today ? this.whole : this.under,
       ...view.group && { group: this.group, groups: today ? this.parts(rows) : this.heads(board.shown.value?.groups ?? []) },
     }
   }

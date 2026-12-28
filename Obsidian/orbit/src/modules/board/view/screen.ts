@@ -2,7 +2,7 @@ import { layouts, refusals, type Layout } from "../../../contracts/board.ts"
 import { createTask, type Status } from "../../../contracts/task.ts"
 import type { Screen, Stay } from "../../../kernel/index.ts"
 import {
-  AlertBar, asWritten, Button, columns, component, derived, EmptyState, fill, FootLine, h, list, LoadingState, Page, PlainField, s, Segmented, sentence, state, Toolbar, type Child, type From, type Surface, type Words,
+  AlertBar, Button, columns, component, derived, EmptyState, fill, FootLine, h, list, LoadingState, Page, PlainField, s, Segmented, sentence, state, Toolbar, type Child, type From, type Surface, type Words,
 } from "../../../ui/index.ts"
 import { Board, pair, type Row } from "./board.ts"
 import { due, project, steps, who } from "./change.ts"
@@ -40,6 +40,7 @@ const Shown = component({
     const { ground, screen, life } = board.surface, { el } = screen
     steps(board, row.item, "done")({ at: el.querySelector(`[data-id="${ground.win.peek().CSS.escape(row.key)}"]`) ?? el, ground, life, event })
   }
+  const means = (row: Row, lane: string) => board.means(row.item, lane as Status, refusals)
   const move = (row: Row, lane: string, event: Event) => { const going = board.move(row.item, lane as Status, event); return going === "ask" ? ask(row, event) : going }
   const nothing = (): Child => board.tasks.value!.items.length === 0 ? h(First, { board })
     : board.layout.value === "today" ? h(EmptyState, { reason: words.nothing, primary: { label: words.open, onPress: () => board.show("list") } })
@@ -50,10 +51,9 @@ const Shown = component({
     const drawn = layout === "today" ? today.value : items.value, entries = rows.entries(drawn, view, drawn.length ? null : nothing())
     if (!drawn.length) return nothing()
     if (layout !== "columns") return list<Row>(entries)
-    return columns<Row>({ ...entries, lanes: rows.lanes(), lane: rows.lane, by: "status", part: rows.part, parts: whens, group: row => String(row.item.project ?? ""), groups: projectsOf(board), means: (row, lane) => board.means(row.item, lane as Status, refusals), onMove: move })
+    return columns<Row>({ ...entries, lanes: rows.lanes(), lane: rows.lane, by: "status", part: rows.part, parts: whens, group: rows.project, groups: rows.projects.value, means, onMove: move })
   }
 })
-const projectsOf = (board: Board) => board.projects.value.map(one => ({ id: one.key as string, name: asWritten(one.name) }))
 
 const Foot = component({
   id: "board-foot", name: ["看板的最后一行", "Last line of the board"], purpose: ["说明显示了多少，没有显示的是什么，怎样看到。", "Says how much is shown, what isn’t, and how to see it."],
