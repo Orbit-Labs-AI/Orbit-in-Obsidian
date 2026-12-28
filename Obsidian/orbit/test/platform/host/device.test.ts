@@ -29,7 +29,7 @@ test("desktop moves on one volume keep the image; a new path and inode require c
   const copy = await open("copy", "vol:3");
   assert.notEqual(copy.image, first.image);
   assert.equal(copy.offer?.from, "renamed");
-  assert.equal((await open("copy", "vol:3")).offer, undefined);
+  assert.equal((await open("copy", "vol:3")).offer?.from, "renamed");
   assert.equal((await open("renamed", "vol:2")).image, replacement.image);
 });
 
@@ -72,6 +72,21 @@ test("a desktop path without a usable file number only reuses the image with a m
   assert.notEqual(other.image, first.image);
   assert.equal(other.offer?.from, spot.folder);
   assert.notEqual((await register(registry, spot, [], signal)).image, first.image);
+});
+
+test("a new session can answer a pending move but an empty phone vault is never asked", async () => {
+  const registry = projection(), signal = new AbortController().signal;
+  const open = (folder: string, devices: string[]) => register(registry, { folder }, devices, signal);
+  const first = await open("phone", []);
+  await first.remember("old");
+  assert.equal((await open("phone", [])).offer, undefined);
+  const copy = await open("copy", ["old"]);
+  assert.equal(copy.offer?.from, "phone");
+  await copy.remember("copy-id");
+  const again = await open("copy", ["old"]);
+  assert.equal(again.offer?.from, "phone");
+  await again.offer!.decline();
+  assert.equal((await open("copy", ["old"])).offer, undefined);
 });
 
 test("a second vault cannot take over a running device or use a stale confirmation", async () => {

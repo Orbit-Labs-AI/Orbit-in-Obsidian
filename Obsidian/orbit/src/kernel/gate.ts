@@ -258,8 +258,8 @@ export class Gate {
   #effects(caller: Caller, invoked: Map<Operation, unknown>, changes: readonly Change[], special: boolean, pressed: boolean, hasSeen: (name: string, key: string) => boolean): boolean {
     const personal = !caller.by.agent && (caller.via === "window" || caller.via === "note");
     let asks = false;
-    const need = (op: Operation, input?: unknown) => {
-      allow(invoked.has(undo) && op !== undo ? this.#available(caller, op) : this.may(caller, op, input, changes));
+    const need = (op: Operation, input?: unknown, reversed = false) => {
+      allow(reversed ? this.#available(caller, op) : this.may(caller, op, input, changes));
       if (op.agent === "asks") asks = true;
       if (op.agent === "never" && !("legacy" in op) && !pressed) throw new Refusal("person-only", "a personal confirmation is required");
     };
@@ -269,7 +269,7 @@ export class Gate {
       const of = this.#find(change.in);
       if (!of || (!change.made && !this.sees(caller.by, of, change.id, disabling))) throw privateRead();
     }
-    for (const [op, input] of invoked) need(op, input);
+    for (const [op, input] of invoked) need(op, input, invoked.has(undo) && op !== undo);
     for (const change of changes) {
       const of = this.#find(change.in)!;
       const rules = this.#rules.get(change.in) ?? [], direct = rules.filter(([op]) => invoked.has(op));
@@ -281,7 +281,7 @@ export class Gate {
       const requireOne = (options: typeof rules) => {
         const choices = options.map(([op]) => op);
         const best = choices.find(op => op.agent === "may") ?? choices.find(op => op.agent === "asks") ?? choices[0];
-        if (best && !invoked.has(best)) need(best);
+        if (best && (!invoked.has(best) || invoked.has(undo))) need(best);
       };
       for (const [path, value] of Object.entries(change.set)) {
         const field = path.startsWith(ORDER) ? path.slice(ORDER.length) : path.split("/")[0]!;
@@ -359,12 +359,12 @@ export class Gate {
       (!binding || (caller.via === "note" && !options.dry && options.plan === binding.note));
     if (!pressed && (caller.via === "note" || (operation.agent === "never" && !("legacy" in operation) && !options.dry))) throw new Refusal("person-only", "a personal confirmation is required");
     if (operation === resolveConflict && !options.expect) throw new Refusal("unseen", "review the alternatives first");
+    if (!this.#store.ready && (operation.does === "write" || options.key)) await this.#store.look();
     if (!options.key) return this.#run(found.home, operation, input, caller, options, call, undefined, undefined, pressed);
 
     const [key, sum] = await Promise.all([request(this.#store, caller.by, options.key), this.#store.hash([operation.id, input])]);
     if (caller.skipped?.has(key)) return { out: undefined as O, again: true };
     const differs = (): never => { throw new Refusal("reused", "this key was used for another call", { key: options.key }); };
-    if (!this.#store.ready) await this.#store.look();
     const replay = async (done: Done<O>): Promise<Done<O>> => {
       if (done.act && !await this.#access(caller, operation, done.act, input)) throw new Refusal("missing", "the saved answer is not available");
       if (call.stopped) throw new Refusal("cancelled", "stopped");
