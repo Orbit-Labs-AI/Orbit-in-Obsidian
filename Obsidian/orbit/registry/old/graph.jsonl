@@ -1,0 +1,13 @@
+{"old":"identity/board.canvas-credit","to":"graph.canvas-export"}
+{"old":"identity/board.position-writer","to":"graph.positions"}
+{"old":"kernel/board.bridge-layout","to":"graph.positions"}
+{"old":"kernel/task.bridge-canvas","to":"graph.canvas-export"}
+{"old":"store/store.whiteboard-places","to":"graph.positions"}
+{"old":"work/graph.canvas-export","to":"graph.canvas-export"}
+{"old":"work/graph.connect-by-line","to":"graph.connect-by-line"}
+{"old":"work/graph.cycle-mark","to":"graph.cycle-mark"}
+{"old":"work/graph.engine","to":"graph.engine"}
+{"old":"work/graph.positions","to":"graph.positions"}
+{"old":"work/graph.remove-line","to":"graph.remove-line"}
+{"old":"work/graph.tidy","to":"graph.whiteboard","why":"The dependency graph answers what people ask; the free plane stays under Advanced, and tidying it takes the computed arrangement."}
+{"old":"work/graph.whiteboard","to":"graph.whiteboard","why":"The dependency graph answers what people ask; the free plane stays under Advanced, and tidying it takes the computed arrangement."}

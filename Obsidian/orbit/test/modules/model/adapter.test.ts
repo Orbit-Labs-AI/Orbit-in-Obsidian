@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { createModelCapabilityAdapter, projectPiCatalogue } from "../../../src/modules/model/index.ts";
+import { createModelCapabilityAdapter } from "../../../src/modules/model/index.ts";
 import { createSyntheticProviders, createTestHost, SAMPLE_MODELS } from "./fixtures.ts";
 
 test("two accounts of one provider stay strictly isolated on selection, filtering and revocation", async () => {
@@ -282,7 +282,7 @@ test("refuses stale selections, removed/unavailable auth, mismatched provider an
       openaiModels: [
         {
           ...SAMPLE_MODELS.openaiChat,
-          thinkingLevelMap: { off: "none", low: "low", medium: "medium", high: "high", xhigh: null },
+          supportedThinkingLevels: ["off", "low", "medium", "high"],
         },
       ],
     }),
@@ -393,7 +393,7 @@ test("gates host-owned sign-in and key actions by policy and platform before del
   assert.equal(missingConnect.code, "host-action-unavailable");
 });
 
-test("accepts plain structuredClone CatalogueSnapshot from worker boundary identically to PiCatalogue", () => {
+test("a catalogue cloned across the worker boundary keeps its revision in every selection", () => {
   const { host } = createTestHost({
     form: "computer",
     accounts: [
@@ -408,7 +408,7 @@ test("accepts plain structuredClone CatalogueSnapshot from worker boundary ident
       },
     ],
   });
-  const plainSnapshot = structuredClone(projectPiCatalogue(host.catalogue, 4));
+  const plainSnapshot = structuredClone({ ...host.catalogue, revision: 4 });
   const snapshotAdapter = createModelCapabilityAdapter({
     ...host,
     catalogue: plainSnapshot,
@@ -762,11 +762,7 @@ test("strips free-form account errors, raw host rejection messages and endpoint 
   const adapter = createModelCapabilityAdapter({
     form: "computer",
     secretStorage: "keychain",
-    catalogue: {
-      getProviders: () => [leakyProvider],
-      getProvider: id => (id === "openai" ? leakyProvider : undefined),
-    },
-    catalogueRevision: 1,
+    catalogue: { revision: 1, providers: [leakyProvider] },
     accounts: {
       listAccounts: () => [
         {
@@ -878,63 +874,7 @@ test("strips free-form account errors, raw host rejection messages and endpoint 
   assert.equal(JSON.stringify(recheckRes).includes("SYNTHETIC-RECHECK-LEAK"), false);
 });
 
-test("single-provider lookups avoid full-catalogue scans and reuse projected worker snapshots per revision", () => {
-  const providers = createSyntheticProviders();
-  const byId = new Map(providers.map(p => [p.id, p]));
-  let getAllCount = 0;
-  let getOneCount = 0;
-
-  const adapter = createModelCapabilityAdapter({
-    form: "computer",
-    secretStorage: "keychain",
-    catalogue: {
-      getProviders() {
-        getAllCount += 1;
-        return providers;
-      },
-      getProvider(id: string) {
-        getOneCount += 1;
-        return byId.get(id);
-      },
-    },
-    catalogueRevision: 1,
-    accounts: {
-      listAccounts: () => [
-        {
-          accountId: "acc-1",
-          providerId: "openai",
-          label: "Main",
-          method: "api-key",
-          status: "ready",
-          revision: 1,
-        },
-      ],
-      getAccount: id =>
-        id === "acc-1"
-          ? {
-              accountId: "acc-1",
-              providerId: "openai",
-              label: "Main",
-              method: "api-key",
-              status: "ready",
-              revision: 1,
-            }
-          : undefined,
-    },
-  });
-
-  assert.ok(adapter.inspectProvider("openai"));
-  assert.equal(adapter.listModels({ providerId: "openai" }).length, 3);
-  const sel = adapter.resolveSelection({
-    providerId: "openai",
-    modelId: SAMPLE_MODELS.openaiChat.id,
-    accountId: "acc-1",
-  });
-  assert.equal(sel.ok, true);
-  assert.equal(adapter.revalidateHandle(sel.handle).ok, true);
-  assert.equal(getAllCount, 0);
-  assert.equal(getOneCount, 4);
-
+test("lookups reuse one projection of a worker snapshot per revision", () => {
   let snapshotModelsReads = 0;
   const workerSnapshot = {
     revision: 1,

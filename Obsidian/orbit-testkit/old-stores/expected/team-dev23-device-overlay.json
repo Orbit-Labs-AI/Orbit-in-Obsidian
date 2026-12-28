@@ -1,0 +1,679 @@
+{
+  "store": "team-dev23-device-overlay",
+  "edition": "team",
+  "build": "orbit-collab-v0.1.0-dev.23",
+  "layout": 2,
+  "storeRoot": "Collaboration",
+  "referenceClock": "2026-09-15T12:00:00.000Z",
+  "description": "Team dev.23 device and team-config overlay covering the four remaining managed files (layout, protection, projects, registries), plugin-local sync settings with custom gitBinary, lifecycle retry state, verified layout cache and workspace latch, split sections/own-history/pruned state and outside-store .split-explorer-history, last login, per-actor decision draft, and publish outbox.",
+  "peopleMustStillSee": null,
+  "knownReaderDefects": [],
+  "expectedWarnings": [],
+  "collections": {
+    "people": [
+      {
+        "oldId": "chenmo",
+        "oldFile": "Collaboration/team/members.json",
+        "name": "陈默",
+        "aliases": [],
+        "role": "member",
+        "folder": "团队/成员与分工/陈默 (@chenmo)",
+        "weeklyFolder": "团队/进展汇报/周报/陈默 (@chenmo)",
+        "observedAgents": [],
+        "devices": []
+      },
+      {
+        "oldId": "linwei",
+        "oldFile": "Collaboration/log/events/2026-09/000008fe-0000-4000-8000-000000000001.json",
+        "name": "林微",
+        "aliases": [
+          "Lin Wei"
+        ],
+        "role": "maintainer",
+        "folder": "团队/成员与分工/林微 (@linwei)",
+        "weeklyFolder": "团队/进展汇报/周报/林微 (@linwei)",
+        "observedAgents": [],
+        "devices": [
+          "11111111-1111-4111-8111-000000000001"
+        ]
+      },
+      {
+        "oldId": "mayabrooks",
+        "oldFile": "Collaboration/team/members.json",
+        "name": "Maya Brooks",
+        "aliases": [],
+        "role": "member",
+        "folder": "团队/成员与分工/Maya Brooks (@mayabrooks)",
+        "weeklyFolder": "团队/进展汇报/周报/Maya Brooks (@mayabrooks)",
+        "observedAgents": [],
+        "devices": []
+      }
+    ],
+    "devices": [
+      {
+        "oldId": "linwei--11111111-1111-4111-8111-000000000001",
+        "oldFile": "Collaboration/state/devices/linwei--11111111-1111-4111-8111-000000000001.json",
+        "who": "linwei",
+        "device": "11111111-1111-4111-8111-000000000001",
+        "build": "0.1.0+2026.09.15-dev.23",
+        "decisionFormat": 2,
+        "when": "2026-09-14T10:00:00.000Z"
+      }
+    ],
+    "tasks": [],
+    "comments": [],
+    "decisions": [
+      {
+        "oldId": "b1000000-0000-4000-8000-000000000001",
+        "oldFile": "Collaboration/log/events/2026-09/000008fe-0000-4000-8000-000000000002.json",
+        "referenceNote": null,
+        "packed": false,
+        "title": "设备叠加样例决议：统一工作区标签栏",
+        "text": "用于绑定 per-actor 决策讨论草稿。",
+        "mode": "single",
+        "allowOther": false,
+        "eligible": [
+          "chenmo",
+          "linwei",
+          "mayabrooks"
+        ],
+        "quorum": 2,
+        "permission": "team",
+        "editors": [],
+        "priority": "medium",
+        "taskId": null,
+        "links": [
+          {
+            "kind": "page",
+            "relation": "link",
+            "target": "Docs/overlay-note.md"
+          }
+        ],
+        "state": "open",
+        "phase": "voting",
+        "waiting": "",
+        "counting": false,
+        "resolution": "resolved",
+        "outcome": null,
+        "decidedBy": null,
+        "who": "linwei",
+        "when": "2026-09-10T09:00:00.000Z",
+        "closesAt": "2026-09-25T12:00:00.000Z",
+        "options": [
+          {
+            "id": "apply",
+            "label": "同步侧栏结构"
+          },
+          {
+            "id": "manual",
+            "label": "各自维护"
+          }
+        ],
+        "votes": [],
+        "answers": []
+      }
+    ],
+    "messages": [],
+    "pages": [],
+    "lifecycleOps": [
+      {
+        "oldId": "b2000000-0000-4000-8000-000000000001",
+        "oldFile": "Collaboration/log/lifecycle/2026-09/b2000000-0000-4000-8000-000000000001.json",
+        "action": "archive",
+        "state": "partial",
+        "who": "linwei",
+        "device": "11111111-1111-4111-8111-000000000001",
+        "when": "2026-09-14T11:00:00.000Z",
+        "targets": [
+          "Docs/待重试归档页.md"
+        ],
+        "documents": [
+          {
+            "path": "Docs/待重试归档页.md",
+            "to": "Archive/2026-09-14-归档/Docs/待重试归档页.md",
+            "documentId": "b3000000-0000-4000-8000-000000000002"
+          }
+        ],
+        "items": [
+          {
+            "kind": "decision",
+            "oldId": "b1000000-0000-4000-8000-000000000001",
+            "choice": "archive",
+            "step": "flag",
+            "done": false,
+            "ref": ""
+          }
+        ],
+        "pendingItems": [
+          {
+            "kind": "decision",
+            "oldId": "b1000000-0000-4000-8000-000000000001"
+          }
+        ],
+        "restores": [],
+        "errors": [
+          {
+            "error": "interrupted before attachment move",
+            "target": "Attachments/diagram.svg"
+          }
+        ]
+      }
+    ],
+    "lifecycleActions": [
+      {
+        "oldId": "b2000000-0000-4000-8000-000000000002",
+        "oldFile": "Collaboration/log/lifecycle/2026-09/11111111-1111-4111-8111-000000000001.actions.jsonl",
+        "action": "operation.resume",
+        "who": "linwei",
+        "device": "11111111-1111-4111-8111-000000000001",
+        "when": "2026-09-14T11:01:00.000Z",
+        "target": "Docs/待重试归档页.md",
+        "cause": "b2000000-0000-4000-8000-000000000001",
+        "summary": "Interrupted archive awaiting retry on device.",
+        "changes": [
+          {
+            "path": "Docs/待重试归档页.md",
+            "step": "staged"
+          }
+        ]
+      }
+    ],
+    "attachments": [
+      {
+        "oldId": "Attachments/diagram.svg",
+        "oldFile": "Attachments/清单.json",
+        "linkedFrom": [
+          "Docs/overlay-note.md"
+        ],
+        "bytes": 101
+      }
+    ],
+    "purged": [],
+    "history": [],
+    "publications": [],
+    "releases": [],
+    "views": [],
+    "accountState": [],
+    "whiteboards": [],
+    "canvases": [],
+    "conflicts": [],
+    "explorer": [
+      {
+        "oldId": "ext-exp-0001",
+        "oldFile": ".split-explorer-history/2026-09/11111111.jsonl",
+        "device": "11111111",
+        "when": "2026-09-12T08:30:00.000Z",
+        "action": "rename",
+        "from": "Drafts/临时草稿.md",
+        "to": "Docs/overlay-note.md"
+      }
+    ],
+    "diagnostics": [],
+    "reports": [],
+    "teamConfig": {
+      "scopeFile": "Collaboration/team/scope.json",
+      "teamFile": "Collaboration/team/team.json",
+      "tieBreaker": "linwei",
+      "decisionFormat": 2,
+      "watchedFolders": [
+        ""
+      ],
+      "excludedFolders": [
+        "Templates",
+        "Attachments",
+        "Tools",
+        "Memory",
+        "Guides",
+        "Collaboration",
+        "templates",
+        "attachments",
+        "tools",
+        "memory",
+        "guides",
+        "materials",
+        "collaboration",
+        "Agent/templates",
+        "Agent/attachments"
+      ],
+      "rosterSource": "团队/团队成员名册.md",
+      "sectionRulesFile": ".split-explorer",
+      "sectionRules": [
+        {
+          "pattern": "Docs/",
+          "section": "shared"
+        },
+        {
+          "pattern": "Drafts/",
+          "section": "workspace"
+        }
+      ],
+      "teamRulesFiles": [
+        "Tools/obsidian/access.json",
+        "Tools/obsidian/layout.json",
+        "Tools/obsidian/projects.json",
+        "Tools/obsidian/protection.json",
+        "Tools/obsidian/registries.json",
+        "Tools/obsidian/sync.json"
+      ],
+      "syncPolicy": {
+        "maintainers": [
+          "linwei"
+        ],
+        "plugins": {
+          "orbit-identity": {
+            "defaults": {},
+            "keys": [
+              "memberRoot",
+              "weeklyFolder"
+            ],
+            "local": [
+              "language"
+            ],
+            "policy": "keys"
+          }
+        },
+        "schema": 1,
+        "startup": []
+      },
+      "accessRules": {
+        "enforce": true,
+        "rules": {
+          "Docs/": {
+            "duty": "Shared docs",
+            "editors": [
+              "chenmo",
+              "mayabrooks"
+            ],
+            "owners": [
+              "linwei"
+            ]
+          }
+        }
+      },
+      "protectionRules": {
+        "allow": [
+          "Memory/members/{login}.md"
+        ],
+        "gitHook": false,
+        "paths": [
+          "AGENTS.md",
+          "Tools/obsidian/"
+        ],
+        "privateFolder": "私有",
+        "schema": 1,
+        "topLevel": true
+      },
+      "layout": {
+        "left": {
+          "children": [
+            {
+              "children": [
+                {
+                  "id": "explorer-leaf",
+                  "state": {
+                    "state": {},
+                    "type": "file-explorer"
+                  },
+                  "type": "leaf"
+                }
+              ],
+              "id": "left-tabs",
+              "type": "tabs"
+            }
+          ],
+          "direction": "horizontal",
+          "id": "left-split",
+          "type": "split"
+        },
+        "left-ribbon": {
+          "hiddenItems": {
+            "orbit-board:Orbit Board": false,
+            "orbit-notify:Orbit Notify": false
+          }
+        },
+        "right": {
+          "children": [
+            {
+              "children": [
+                {
+                  "id": "notify-leaf",
+                  "state": {
+                    "state": {},
+                    "type": "orbit-notify-view"
+                  },
+                  "type": "leaf"
+                }
+              ],
+              "id": "right-tabs",
+              "type": "tabs"
+            }
+          ],
+          "direction": "horizontal",
+          "id": "right-split",
+          "type": "split"
+        }
+      },
+      "projects": {
+        "handbook": {
+          "docs": "docs",
+          "folder": "Docs",
+          "name": "Orbit Synthetic Handbook",
+          "repo": "orbit-synthetic/handbook"
+        }
+      },
+      "registries": {
+        "registries": [
+          {
+            "excluded": [
+              "Archive",
+              "私有",
+              "系统/私有"
+            ],
+            "files": "Attachments",
+            "format": "teamhub-attachments",
+            "id": "attachments",
+            "path": "Attachments/清单.json"
+          }
+        ],
+        "retentionDays": 45,
+        "version": 1
+      }
+    },
+    "deviceState": {
+      "pluginSettings": [
+        {
+          "oldId": "orbit-projects",
+          "oldFile": ".obsidian/plugins/orbit-projects/data.json",
+          "values": {
+            "lastProject": "handbook",
+            "openIn": "tab",
+            "source": "auto"
+          },
+          "validated": {
+            "apiBase": "https://api.github.com",
+            "lastProject": "handbook",
+            "openIn": "tab",
+            "source": "auto"
+          }
+        }
+      ],
+      "delivery": [],
+      "historyBaseline": [],
+      "syncDeviceFiles": [
+        {
+          "oldId": "config-state.json",
+          "oldFile": ".obsidian/plugins/orbit-sync/config-state.json",
+          "values": {
+            "appearance": {
+              "baseFontSize": 16,
+              "cssTheme": "Synthetic Theme"
+            },
+            "appliedHead": "7777777777777777777777777777777777777777",
+            "keepsAppearance": true,
+            "schema": 1
+          }
+        },
+        {
+          "oldId": "device.json",
+          "oldFile": ".obsidian/plugins/orbit-sync/device.json",
+          "values": {
+            "branch": "main",
+            "enabled": true,
+            "fetchSeconds": 15,
+            "gitBinary": "/opt/homebrew/bin/git",
+            "letObsidianGit": false,
+            "obsidianGit": null,
+            "upstream": "origin/main"
+          }
+        },
+        {
+          "oldId": "local.json",
+          "oldFile": ".obsidian/plugins/orbit-sync/local.json",
+          "values": {
+            "branch": "main",
+            "enabled": true,
+            "fetchSeconds": 15,
+            "gitBinary": "/opt/homebrew/bin/git",
+            "letObsidianGit": false,
+            "obsidianGit": null,
+            "upstream": "origin/main"
+          }
+        }
+      ],
+      "syncState": [],
+      "recoveryState": {
+        "commentDrafts": {
+          "orbit-decisions-drafts:linwei": {
+            "compose": {},
+            "replies": {
+              "decision:b1000000-0000-4000-8000-000000000001": {
+                "actor": "linwei",
+                "at": 1789395600000,
+                "compose": true,
+                "open": true,
+                "parentId": "",
+                "text": "未发送的决议讨论草稿：建议先在测试库验证布局。"
+              }
+            },
+            "version": 1
+          }
+        },
+        "verifiedLayout": {
+          "left": {
+            "children": [
+              {
+                "children": [
+                  {
+                    "id": "explorer-leaf",
+                    "state": {
+                      "state": {},
+                      "type": "file-explorer"
+                    },
+                    "type": "leaf"
+                  }
+                ],
+                "id": "left-tabs",
+                "type": "tabs"
+              }
+            ],
+            "direction": "horizontal",
+            "id": "left-split",
+            "type": "split"
+          },
+          "left-ribbon": {
+            "hiddenItems": {
+              "orbit-board:Orbit Board": false,
+              "orbit-notify:Orbit Notify": false
+            }
+          },
+          "right": {
+            "children": [
+              {
+                "children": [
+                  {
+                    "id": "notify-leaf",
+                    "state": {
+                      "state": {},
+                      "type": "orbit-notify-view"
+                    },
+                    "type": "leaf"
+                  }
+                ],
+                "id": "right-tabs",
+                "type": "tabs"
+              }
+            ],
+            "direction": "horizontal",
+            "id": "right-split",
+            "type": "split"
+          }
+        },
+        "workspaceAppliedAt": 1789383960000,
+        "publishOutbox": {
+          "{\"page\":\"Docs/overlay-note.md\",\"repo\":\"orbit-synthetic/handbook\"}": {
+            "branch": "orbit/publish-overlay-note",
+            "commit": "",
+            "created": true,
+            "hash": "a1b2c3d4e5f6",
+            "head": "8888888888888888888888888888888888888888",
+            "number": 0,
+            "uploaded": false
+          }
+        },
+        "lifecycleRetries": {
+          "b2000000-0000-4000-8000-000000000001": "linwei"
+        },
+        "lastLogin": "linwei",
+        "splitSections": {
+          "split-explorer-sections:linwei": {
+            "folded": [
+              false,
+              false,
+              true
+            ],
+            "grows": [
+              55,
+              25,
+              20
+            ],
+            "v": 1
+          }
+        },
+        "splitSectionsAccount": "linwei",
+        "splitOwnHistory": [
+          {
+            "clock": 1,
+            "device": "11111111",
+            "from": "Drafts/临时草稿.md",
+            "id": "ext-exp-0001",
+            "refs": [],
+            "sequence": 1,
+            "time": "2026-09-12T08:30:00.000Z",
+            "to": "Docs/overlay-note.md",
+            "type": "rename",
+            "v": 1
+          }
+        ],
+        "splitHistoryPruned": "2026-06"
+      },
+      "rebuildableCaches": [
+        ".obsidian/plugins/orbit-projects/snapshots/handbook.json"
+      ],
+      "localStorage": {
+        "orbit-decisions-drafts:linwei": {
+          "compose": {},
+          "replies": {
+            "decision:b1000000-0000-4000-8000-000000000001": {
+              "actor": "linwei",
+              "at": 1789395600000,
+              "compose": true,
+              "open": true,
+              "parentId": "",
+              "text": "未发送的决议讨论草稿：建议先在测试库验证布局。"
+            }
+          },
+          "version": 1
+        },
+        "orbit-identity-device": "11111111-1111-4111-8111-000000000001",
+        "orbit-lifecycle-retries": {
+          "b2000000-0000-4000-8000-000000000001": "linwei"
+        },
+        "orbit-projects-last-login": "linwei",
+        "orbit-projects-publication:{\"page\":\"Docs/overlay-note.md\",\"repo\":\"orbit-synthetic/handbook\"}": "{\"branch\":\"orbit/publish-overlay-note\",\"hash\":\"a1b2c3d4e5f6\",\"head\":\"8888888888888888888888888888888888888888\",\"created\":true,\"uploaded\":false,\"commit\":\"\",\"number\":0}",
+        "orbit-sync-team-layout": {
+          "at": 1789383900000,
+          "layout": {
+            "left": {
+              "children": [
+                {
+                  "children": [
+                    {
+                      "id": "explorer-leaf",
+                      "state": {
+                        "state": {},
+                        "type": "file-explorer"
+                      },
+                      "type": "leaf"
+                    }
+                  ],
+                  "id": "left-tabs",
+                  "type": "tabs"
+                }
+              ],
+              "direction": "horizontal",
+              "id": "left-split",
+              "type": "split"
+            },
+            "left-ribbon": {
+              "hiddenItems": {
+                "orbit-board:Orbit Board": false,
+                "orbit-notify:Orbit Notify": false
+              }
+            },
+            "right": {
+              "children": [
+                {
+                  "children": [
+                    {
+                      "id": "notify-leaf",
+                      "state": {
+                        "state": {},
+                        "type": "orbit-notify-view"
+                      },
+                      "type": "leaf"
+                    }
+                  ],
+                  "id": "right-tabs",
+                  "type": "tabs"
+                }
+              ],
+              "direction": "horizontal",
+              "id": "right-split",
+              "type": "split"
+            }
+          },
+          "source": "Tools/obsidian/layout.json",
+          "v": 1
+        },
+        "orbit-sync-workspace-applied": 1789383960000,
+        "split-explorer-history-pruned": "2026-06",
+        "split-explorer-own-history": [
+          {
+            "clock": 1,
+            "device": "11111111",
+            "from": "Drafts/临时草稿.md",
+            "id": "ext-exp-0001",
+            "refs": [],
+            "sequence": 1,
+            "time": "2026-09-12T08:30:00.000Z",
+            "to": "Docs/overlay-note.md",
+            "type": "rename",
+            "v": 1
+          }
+        ],
+        "split-explorer-sections-account": "linwei",
+        "split-explorer-sections:linwei": {
+          "folded": [
+            false,
+            false,
+            true
+          ],
+          "grows": [
+            55,
+            25,
+            20
+          ],
+          "v": 1
+        }
+      },
+      "secretRefs": [
+        "orbit-projects-github-linwei"
+      ]
+    }
+  },
+  "readerHealth": {
+    "journalErrors": 0,
+    "heldFiles": 0,
+    "heldRecords": 0
+  }
+}

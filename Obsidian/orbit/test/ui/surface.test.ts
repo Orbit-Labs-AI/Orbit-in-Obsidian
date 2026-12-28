@@ -19,6 +19,7 @@ function fakeHost() {
     keep: fakeKeep(),
     icon: () => null,
     keys: () => () => {},
+    front: () => ({ elements: [], presses: "", bars: [] }),
     above: () => false,
     report: error => { errors.push(error instanceof Error ? error.message : String(error)); },
   };

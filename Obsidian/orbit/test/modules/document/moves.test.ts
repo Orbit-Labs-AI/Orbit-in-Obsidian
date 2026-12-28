@@ -1,4 +1,4 @@
-import { deepStrictEqual, ok, rejects, strictEqual } from "node:assert/strict";
+import { deepStrictEqual, ok, strictEqual } from "node:assert/strict";
 import { test } from "node:test";
 import { ensureFile, registerChanged, updateRegister, type FileKey, type RegisterChange } from "../../../src/contracts/document.ts";
 import { coalesceFileEvents } from "../../../src/platform/services/files.ts";
@@ -115,7 +115,7 @@ test("a rename that arrived from another device via carrier is not written a sec
   await syncLogs();
   const actsAfterLogSync = await mini.countActs();
   strictEqual(actsAfterLogSync, actsBeforeLogFirst + 1);
-  await rejects(world.finish(mini.orbit.me.call(ensureFile, { path: "Notes/Shared1.md" })), { code: "on-its-way" });
+  strictEqual((await world.finish(mini.orbit.me.call(ensureFile, { path: "Notes/Shared1.md" }))).out.file, k1);
   mini.vault.rename("Notes/Shared1.md", "Notes/Shared1-moved.md", { is: "carrier" });
   await world.finish(mini.orbit.still());
   strictEqual(await mini.countActs(), actsAfterLogSync);
@@ -130,6 +130,42 @@ test("a rename that arrived from another device via carrier is not written a sec
   await syncLogs();
   strictEqual(await mini.countActs(), actsBeforeFileFirst + 1);
   strictEqual(expectState(miniReg.about(k2), "here").path, "Notes/Shared2-moved.md");
+});
+
+for (const closed of [true, false]) test(`an inferred edit survives restart without blocking the delayed rename, closed: ${closed}`, async () => {
+  const world = new World(49);
+  const hub = new Hub(world);
+  const a = new VaultDevice(world, [], "ada"), b = new VaultDevice(world, [], "bob");
+  for (const d of [a, b]) {
+    d.vault.seed("Plan.md", "old", 1000);
+    await d.open();
+  }
+  const key = (await world.finish(a.orbit.me.call(ensureFile, { path: "Plan.md" }))).out.file;
+  const sync = async () => {
+    for (const d of [a, b]) {
+      await world.finish(hub.meet(d, "sync"));
+      await world.finish(d.orbit.still());
+    }
+  };
+  await sync();
+  a.vault.rename("Plan.md", "Archive.md");
+  await world.finish(a.orbit.still());
+  if (closed) {
+    await b.close();
+    b.vault.seed("Plan.md", "new plan", 2000);
+    b.vault.seed("Archive.md", "old", 3000);
+    await b.open();
+  } else {
+    b.vault.edit("Plan.md", "new plan", { is: "other" }, 2000);
+    b.vault.create("Archive.md", "old", { is: "other" }, 3000);
+  }
+  await world.finish(b.orbit.still());
+  await b.close();
+  await b.open();
+  await sync();
+  const reg = await b.register();
+  strictEqual(expectState(reg.about(key), "here").path, "Archive.md");
+  strictEqual((await world.finish(b.orbit.me.call(ensureFile, { path: "Archive.md" }))).out.file, key);
 });
 
 test("a carrier move onto a deleted note cannot link the two keys before the log arrives", async () => {
