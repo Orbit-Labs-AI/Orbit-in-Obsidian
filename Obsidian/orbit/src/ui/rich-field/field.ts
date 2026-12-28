@@ -5,6 +5,7 @@ import { bindFrameControl, resolveFrame } from "./frame.ts";
 import { giveUp, look } from "./internals.ts";
 import { nativeCore } from "./native.ts";
 import { plainCore } from "./plain.ts";
+import { registeredTriggers } from "./triggers.ts";
 import type { Field, FieldHost, FieldOptions, Trigger } from "./types.ts";
 import { detectLanguage, FIELD_WORDS, say } from "./words.ts";
 
@@ -15,7 +16,7 @@ export function noteOf(app: App, note: FieldOptions["note"] = ""): () => string 
 }
 
 export interface Inner {
-  readonly triggers: Iterable<Trigger>;
+  readonly triggers?: Iterable<Trigger>;
   readonly sends?: boolean;
   onUpdate?(typed: boolean, update: ViewUpdate): void;
 }
@@ -62,7 +63,7 @@ export class OrbitField extends Component implements Field {
         this.el.empty();
       }
     }
-    this.#core = made ?? plainCore(app, this.el, core, inner.triggers);
+    this.#core = made ?? plainCore(app, this.el, core, inner.triggers ?? registeredTriggers(app));
     this.el.dataset.kind = this.#core.kind;
     const box = this.#core.view.contentDOM;
     const lang = detectLanguage(parent.ownerDocument.defaultView);
@@ -88,6 +89,7 @@ export class OrbitField extends Component implements Field {
 
   set text(value: string) {
     this.#core.text = value;
+    if (this.#locked) setLocked(this.view, true);
   }
 
   get empty(): boolean {
@@ -148,7 +150,9 @@ export function createField(
   host: FieldHost,
   parent: HTMLElement,
   options: FieldOptions,
-  triggers: Iterable<Trigger> = [],
+  triggers?: Iterable<Trigger>,
 ): Field {
-  return host.owner.addChild(new OrbitField(host, parent, options, { triggers }));
+  return host.owner.addChild(
+    new OrbitField(host, parent, options, { triggers: triggers ?? registeredTriggers(host.app) }),
+  );
 }

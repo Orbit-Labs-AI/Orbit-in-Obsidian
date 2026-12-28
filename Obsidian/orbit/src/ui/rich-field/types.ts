@@ -9,18 +9,27 @@ export interface FieldHost {
   readonly owner: Component;
 }
 
-export interface FieldOptions {
-  readonly shape?: Shape;
+export interface FieldOptionsBase {
   readonly text?: string;
   readonly label: string;
   readonly hint?: string;
   readonly note?: string | (() => string);
   readonly onInput?: () => void;
-  readonly onSubmit?: () => void;
   readonly onEscape?: () => void;
-  readonly enter?: "line" | "send";
   readonly frame?: FieldFrame;
 }
+
+export type FieldOptions =
+  | (FieldOptionsBase & {
+      readonly shape?: Shape;
+      readonly enter?: "line" | "send";
+      readonly onSubmit: () => void;
+    })
+  | (FieldOptionsBase & {
+      readonly shape?: "short" | "long";
+      readonly enter?: "line";
+      readonly onSubmit?: () => void;
+    });
 
 export interface Field extends Component {
   readonly el: HTMLElement;
@@ -81,7 +90,9 @@ export interface FurtherAction {
   readonly icon: string;
 }
 
-export interface WritingOptions extends Omit<FieldOptions, "onSubmit" | "onInput"> {
+export interface WritingOptions extends Omit<FieldOptionsBase, "onInput"> {
+  readonly shape?: Shape;
+  readonly enter?: "line" | "send";
   readonly draft: DraftKey;
   readonly base?: Base;
   readonly send: (text: string, sending: Sending) => Promise<Sent | void>;
@@ -95,11 +106,14 @@ export interface ComposerOptions extends WritingOptions {
   readonly withoutAsking?: boolean;
 }
 
+export type SettleResult = "saved" | "kept";
+
 export interface Composer extends Component {
   readonly field: Field;
   readonly state: "empty" | "draft" | "asking" | "sending" | "failed" | "changed";
   send(action?: string): Promise<void>;
   discard(): Promise<void>;
+  settle(): Promise<SettleResult>;
   changed(base: Base): void;
 }
 
@@ -128,6 +142,7 @@ export interface Text extends Component {
   readonly el: HTMLElement;
   readonly field: Field | null;
   edit(at?: { readonly x: number; readonly y: number }): Field;
+  settle(): Promise<SettleResult>;
   changed(base: Base): void;
 }
 
