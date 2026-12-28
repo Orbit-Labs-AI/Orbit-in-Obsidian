@@ -5,7 +5,7 @@ import { byPerson, each, flag, key, long, maybe, named, one, text } from "../../
 import { Tx } from "../../../src/kernel/store/tx.ts";
 import { open, type Device } from "./adapter.ts";
 
-const article = collection({ id: "article.notes", feature: "article.write", key: { key: key("note") },
+const article = collection({ id: "article.notes", feature: "article.write", shownAs: "title", key: { key: key("note") },
   fields: { title: text(80), approved: maybe(flag()), tags: each(text(40), 20), choices: byPerson(flag()), refs: named(text(100), 20),
     stage: one(["draft", "ready"]), point: maybe(text(30)) },
   countsFor: { approved: ["title"] }, furthest: { stage: ["draft", "ready"] }, quiet: ["point"],
@@ -32,6 +32,9 @@ test("a claim never accepts a version the reviewer did not see; confirming the n
   await decide(a, tx => tx.change(article, id, { approved: true }));
   await a.receive(b.files());
   const before = a.store.lookUp.get(article, id)!;
+  assert.equal(a.store.lookUp.nameOf(id), "ten thousand");
+  assert.equal(a.store.nameOf(id, () => false), id);
+  assert.equal(a.store.lookUp.nameOf("other:one"), "other:one");
   assert.equal(before.approved, null);
   assert.ok(before.$.open.some(one => one.is === "in-question"));
   await decide(a, tx => tx.change(article, id, { approved: true }), article, before.$.revision);
@@ -121,8 +124,13 @@ test("live updates name exactly the changed rows and long text stays out of the 
   assert.equal((await a.store.archive.text(notes, id, "body")).text, "secret phrase");
   await a.save();
   assert.ok(![...a.local.data.values()].some(text => text.includes("secret phrase")));
-  await decide(a, tx => tx.change(notes, id, { body: "edited" }), notes);
+  await decide(a, tx => tx.change(notes, id, { body: "edited long paragraph" }), notes);
   await a.still();
+  await a.save();
+  assert.ok(![...a.local.data.values()].some(text => text.includes("edited long paragraph")));
+  const b = await open(2, { disk: a.disk.fork(), local: a.local.fork() });
+  await b.store.load(notes);
+  assert.equal(b.store.lookUp.get(notes, id)?.body.length, "edited long paragraph".length);
   await decide(a, tx => tx.delete(notes, id), notes);
   await a.still();
   stop.abort();
