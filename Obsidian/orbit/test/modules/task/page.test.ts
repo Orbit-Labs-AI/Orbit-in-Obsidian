@@ -51,6 +51,19 @@ test("every field of a task that is set on its page is stored by its operation, 
   deepStrictEqual(page.here.texts["description"], { text: "# Why\n- [ ] draw it", revision: page.here.item.revision });
 });
 
+test("in a team who accepts and who may change it are set and taken back through their own operations", async () => {
+  const { on, open, make, me } = await desk("ada", Member), [key] = await make({ title: "One" }), page = await open(key!), stored = (name: string) => (me.get(tasks, key!) as unknown as Record<string, unknown>)[name];
+  const values: readonly [name: string, set: unknown, stored: unknown, clear: unknown, empty: unknown][] = [
+    ["editing", "asker", "asker", null, null], ["editors", { add: ["bob", "cy"] }, ["bob", "cy"], { remove: ["cy", "bob"] }, []], ["acceptor", "bob", "bob", null, ""],
+  ];
+  for (const [name, set, wanted, clear, empty] of values) {
+    await on(field(name)(page.here.item, set));
+    deepStrictEqual(stored(name), wanted, name);
+    await on(field(name)(page.here.item, clear));
+    deepStrictEqual(stored(name), empty, name);
+  }
+});
+
 test("a change of what one saw changed since is refused, and one of another field isn't", async () => {
   const { on, open, make, me, world } = await desk(), [key] = await make({ title: "One" }), { here: { item } } = await open(key!);
   await world.finish(me.call(updateTask, { tasks: [key!], set: { due: "2027-02-02" } }));
@@ -112,6 +125,19 @@ test("alone nobody is asked to accept, three agents are three, and nobody else i
   ok(!page.here.steps.some(step => step.id === "submit") && page.here.next === undefined);
   const [own] = await make({ title: "Mine", status: "in-progress" });
   strictEqual((await open(own!)).here.next, "finish");
+});
+
+test("alone no word of the page speaks of a team, in any state and in both languages", async () => {
+  const { on, open, make } = await desk(), [key] = await make({ title: "One" }), page = await open(key!), said = new Set<string>();
+  const hear = (...names: readonly ({ readonly zh: string; readonly en: string } | undefined)[]) => { for (const one of names) if (one) said.add(`${one.en} ${one.zh}`.replace(/\{[a-z]+\}/g, "")); };
+  for (const data of [...Object.values(taskItem.fields), ...taskItem.sentences.map(({ words, for: whose }) => ({ name: words, for: whose })), ...Object.values(taskItem.parts)]) if (data.for !== "team") hear("alone" in data && data.alone || data.name, "empty" in data ? data.empty : undefined);
+  for (const step of ["start", "finish", "reopen", "cancel", "reopen"]) {
+    const { steps, lines, state } = page.here;
+    hear(state.words, ...steps.flatMap(one => [one.name, one.words?.name, one.along?.name]), ...lines.map(line => line.words));
+    await on(answer(page.step(step), "because"));
+  }
+  deepStrictEqual([...said].filter(one => /team|member|colleague|reviewer|assignee|acceptor|editor|团队|成员|同事|负责|评审|编辑者/i.test(one)), []);
+  ok(said.size > 25);
 });
 
 test("a record of which this device can't read a field shows what it has and says which, and nothing on it can be changed", async () => {

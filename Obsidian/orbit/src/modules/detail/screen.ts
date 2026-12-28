@@ -68,7 +68,7 @@ export class Screen implements Stage {
     if (this.#keyed === layer) return;
     this.#keyed = layer;
     layer.life.on(layer.element, "keydown", event => {
-      const inside = (event.target as Element).closest(TEXT) ? "text" : (event.target as Element).closest('[role="row"]') ? "row" : "page", top = desk.top;
+      const target = event.target as Element, row = target.closest<HTMLElement>('[role="row"][data-id]'), inside = target.closest(TEXT) ? "text" : row ? "row" : "page", top = desk.top;
       const mod = event.metaKey || event.ctrlKey, composing = event.isComposing || event.keyCode === 229;
       const command = commandOf({ key: event.key, alt: event.altKey, mod, shift: event.shiftKey, composing }, inside);
       if (top instanceof Blank ? !(event.key === "Enter" && mod && !composing) : !command || event.defaultPrevented) return;
@@ -77,6 +77,7 @@ export class Screen implements Stage {
       if (top instanceof Blank) { void desk.create(top, event); return; }
       if (!top) return;
       if (command === "next" || command === "previous") void desk.go(command === "next" ? 1 : -1);
+      else if (command === "up" || command === "down") void top.shift(row!.dataset["id"]!, command === "down" ? 1 : -1);
       else if (command === "back") this.back();
       else if (command === "undo") void top.undo();
       else if (command === "actions") menu(() => this.#pages.get(top)?.rare() ?? [])({ at: layer.element.ownerDocument.activeElement ?? layer.element, ground: this.ui.here, life: layer.life, event });

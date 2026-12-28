@@ -153,6 +153,8 @@ test("subtasks are added at the end, moved by hand and taken out; five prerequis
   deepStrictEqual(titles(), ["one", "two", "three"]);
   strictEqual(await world.finish(page.move("subtasks", 2, 0)), true);
   deepStrictEqual(titles(), ["three", "one", "two"]);
+  const row = page.rows["subtasks"]!.peek()![0]!.key;
+  deepStrictEqual([await world.finish(page.shift(row, 1)), titles(), await world.finish(page.shift(row, -1)), await world.finish(page.shift(row, -1)), titles()], [true, ["one", "three", "two"], true, false, ["three", "one", "two"]]);
   strictEqual(await world.finish(page.remove("subtasks", page.rows["subtasks"]!.peek()![1]!)), true);
   deepStrictEqual(titles(), ["three", "two"]);
   const [inside] = page.rows["subtasks"]!.peek()!, others = (await Promise.all(["a", "b"].map(title => make({ title })))).flat();

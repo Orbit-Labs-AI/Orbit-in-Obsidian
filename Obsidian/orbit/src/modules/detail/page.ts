@@ -153,6 +153,13 @@ export class Page {
   }
   remove(part: string, row: Row): Promise<boolean> { return this.#try(part, row.remove!.act, this.#own(part)); }
   #own(part: string): readonly string[] { return this.data.fields[part] ? [part] : []; }
+  shift(row: string, by: 1 | -1): Promise<boolean> {
+    for (const { name, data } of this.parts) {
+      const at = data.move && this.may(name) ? this.rows[name]!.peek()?.findIndex(one => one.key === row) ?? -1 : -1;
+      if (at >= 0) return this.move(name, at, at + by);
+    }
+    return Promise.resolve(false);
+  }
   async move(part: string, from: number, to: number): Promise<boolean> {
     const rows = this.rows[part]?.peek() ?? [], move = this.parts.find(one => one.name === part)!.data.move as unknown as (item: Seen, moved: Seen, to: { rank: string; order: readonly string[] }) => Act, item = this.item;
     const order = rows.map(row => row.key);

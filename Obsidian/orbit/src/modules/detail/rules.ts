@@ -54,14 +54,14 @@ export function along({ among, anchor }: Trail, step: 1 | -1): Key | null {
   return at < 0 ? null : among[at + step] ?? null;
 }
 
-export type Command = "next" | "previous" | "back" | "step" | "actions" | "undo";
+export type Command = "next" | "previous" | "up" | "down" | "back" | "step" | "actions" | "undo";
 export interface Press { readonly key: string; readonly alt?: boolean; readonly mod?: boolean; readonly shift?: boolean; readonly composing?: boolean }
 export function commandOf({ key, alt, mod, shift, composing }: Press, inside: "page" | "row" | "text"): Command | null {
   if (composing || shift || inside === "text") return null;
   if (mod && !alt) return key === "Enter" ? "step" : key.toLowerCase() === "k" ? "actions" : key.toLowerCase() === "z" ? "undo" : null;
   if (!alt || mod) return null;
   if (key === "ArrowLeft") return "back";
-  return inside === "page" && key === "ArrowDown" ? "next" : inside === "page" && key === "ArrowUp" ? "previous" : null;
+  return key === "ArrowDown" ? inside === "row" ? "down" : "next" : key === "ArrowUp" ? inside === "row" ? "up" : "previous" : null;
 }
 
 export function changed(list: readonly unknown[], { add = [], remove = [] }: { readonly add?: readonly unknown[]; readonly remove?: readonly unknown[] }): readonly unknown[] {
