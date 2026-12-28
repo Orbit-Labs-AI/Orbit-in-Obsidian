@@ -5,12 +5,16 @@ import { AlertBar } from "./parts/alert-bar/alert-bar.ts";
 import { examples as alertBar } from "./parts/alert-bar/examples.ts";
 import { examples as button } from "./parts/button/examples.ts";
 import { Button } from "./parts/button/button.ts";
+import { Checkbox } from "./parts/checkbox/checkbox.ts";
+import { examples as checkbox } from "./parts/checkbox/examples.ts";
 import { examples as chip } from "./parts/chip/examples.ts";
 import { Chip } from "./parts/chip/chip.ts";
 import { Confirm } from "./parts/confirm/confirm.ts";
 import { examples as confirm } from "./parts/confirm/examples.ts";
 import { examples as columns } from "./parts/columns/examples.ts";
 import { Columns } from "./parts/columns/columns.ts";
+import { DateField } from "./parts/date-field/date-field.ts";
+import { examples as dateField } from "./parts/date-field/examples.ts";
 import { examples as dialog } from "./parts/dialog/examples.ts";
 import { Dialog } from "./parts/dialog/dialog.ts";
 import { Disclosure } from "./parts/disclosure/disclosure.ts";
@@ -35,6 +39,10 @@ import { examples as path } from "./parts/path/examples.ts";
 import { Path } from "./parts/path/path.ts";
 import { examples as personMark } from "./parts/person-mark/examples.ts";
 import { PersonMark } from "./parts/person-mark/person-mark.ts";
+import { examples as picker } from "./parts/picker/examples.ts";
+import { Picker } from "./parts/picker/picker.ts";
+import { examples as plainField } from "./parts/plain-field/examples.ts";
+import { PlainField } from "./parts/plain-field/plain-field.ts";
 import { examples as popover } from "./parts/popover/examples.ts";
 import { Popover } from "./parts/popover/popover.ts";
 import { examples as propertyList } from "./parts/property-list/examples.ts";
@@ -47,6 +55,8 @@ import { examples as stateMark } from "./parts/state-mark/examples.ts";
 import { StateMark } from "./parts/state-mark/state-mark.ts";
 import { examples as table } from "./parts/table/examples.ts";
 import { Table } from "./parts/table/table.ts";
+import { Switch } from "./parts/switch/switch.ts";
+import { examples as switchExamples } from "./parts/switch/examples.ts";
 import { examples as textField } from "./parts/text-field/examples.ts";
 import { TextField } from "./parts/text-field/text-field.ts";
 import { examples as time } from "./parts/time/examples.ts";
@@ -87,6 +97,11 @@ export const stock: readonly { readonly group: keyof typeof groups; readonly dec
   { group: "actions", declaration: Segmented.declaration, examples: segmented },
   { group: "actions", declaration: FilterChip.declaration, examples: filterChip },
   { group: "fields", declaration: TextField.declaration, examples: textField },
+  { group: "fields", declaration: PlainField.declaration, examples: plainField },
+  { group: "fields", declaration: Picker.declaration, examples: picker },
+  { group: "fields", declaration: DateField.declaration, examples: dateField },
+  { group: "fields", declaration: Switch.declaration, examples: switchExamples },
+  { group: "fields", declaration: Checkbox.declaration, examples: checkbox },
   { group: "layers", declaration: Menu.declaration, examples: menu },
   { group: "layers", declaration: Popover.declaration, examples: popover },
   { group: "layers", declaration: Tooltip.declaration, examples: tooltip },
