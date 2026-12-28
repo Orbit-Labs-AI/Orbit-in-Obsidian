@@ -3,6 +3,7 @@ const testFile = /\.test\.[cm]?js$/;
 const infra = /^(?:scripts\/|\.github\/|\.githooks\/|\.[^/]+$)/;
 const docs = /(?:\.md$|^docs\/|^\.github\/(?:ISSUE_TEMPLATE\/|pull_request_template))/;
 const legacySuite = /\/test\/run-suites\.mjs$/;
+const selection = /\/(?:run-suites|impact|record-inputs|helpers\/affected)\.mjs$/;
 const budget = /\/(?:bundle-architecture|startup-budget|rule-core-boundaries|rule-import-cycles|rule-unbound-names)\.test\.mjs$/;
 
 export function checkLicenses(manifests, lock) {
@@ -52,7 +53,10 @@ export function plan(files, changed, reads = () => "") {
   }
   if (runner && (self || legacy.length)) {
     select("existing boundaries, names and byte budgets", file => budget.test(file));
-    const source = legacy.filter(file => !selected.has(file) && !/\/(?:main\.js|styles\.css)$/.test(file));
+    if (legacy.some(file => selection.test(file))) {
+      select("discovery and impact recording", file => /\/run-(?:suites|impact)\.test\.mjs$/.test(file));
+    }
+    const source = legacy.filter(file => !selected.has(file) && !selection.test(file) && !/\/(?:main\.js|styles\.css)$/.test(file));
     const areas = new Set(source.map(areaOf));
     for (const area of areas) select(area, file => file.startsWith(area + "/test/"));
   }

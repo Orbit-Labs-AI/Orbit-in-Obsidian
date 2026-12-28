@@ -11,7 +11,8 @@ permissions:
 jobs:
   checks:
     if: >-
-      github.event.action != 'labeled' || github.event.label.name == 'ci: cross-platform'
+      (github.event.action != 'labeled' || github.event.label.name == 'ci: cross-platform')
+      && (github.event.action != 'edited' || github.event.changes.title || github.event.changes.base)
     strategy:
       fail-fast: false
       matrix:

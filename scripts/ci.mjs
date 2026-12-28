@@ -66,6 +66,8 @@ function verify(ref) {
   checkLicenses(manifests, files.includes("package-lock.json") ? json("package-lock.json") : null);
   const job = plan(files, changed, file => readFileSync(file, "utf8"));
   console.log("Base", base, "|", changed.length, "changed paths;", job.reasons.join("; "));
+  if (job.docs) console.log("Documentation: npm run check:docs");
+  if (job.scripts) console.log("Package source or CI changed: type, boundary, build, budget and affected-test scripts");
   for (const file of changed.filter(file => files.includes(file) && /\.[cm]?js$/.test(file))) {
     run(process.execPath, "--check", file);
   }

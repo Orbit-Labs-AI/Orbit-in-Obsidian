@@ -25,6 +25,15 @@ test("a documentation change need not rebuild; an implementation change exercise
   assert.deepEqual(indirect.tests, [old[3], old[2]]);
 });
 
+test("runner changes select the discovery and recorder regressions without running every package", () => {
+  const fixtures = ["kit/tools/test/run-suites.test.mjs", "kit/tools/test/run-impact.test.mjs"];
+  const other = "kit/tools/test/unrelated.test.mjs";
+  const runner = plan([...old, ...fixtures, other], [old[0], "kit/testkit/impact.mjs"]);
+  assert.ok(fixtures.every(file => runner.tests.includes(file)));
+  assert.ok(!runner.tests.includes(other));
+  assert.throws(() => plan(old, [old[0]]), /discovery and impact/);
+});
+
 test("package migration and CI changes never silently turn off checks", () => {
   const modern = ["package.json", "package-lock.json", "src/main.ts", old[5]];
   const source = plan(modern, ["src/main.ts"]);
