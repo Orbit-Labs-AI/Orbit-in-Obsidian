@@ -676,6 +676,16 @@ export const fields: readonly Proof[] = [
       await answer("ok");
       await answer("ok");
       assert.deepEqual(await seen(), { shown: "alpha-one-two", stored: ["alpha-one", "alpha-one-two"], tried: ["alpha-one", "alpha-one-two"], waiting: 0, problem: "" }, "an answer that comes after all");
+
+      await begin();
+      await typeDuringSave();
+      await screen.rest(200);
+      assert.match((await seen()).problem, /没有回应/);
+      await screen.key("Escape");
+      await screen.rest(40);
+      const reverted = await seen();
+      assert.deepEqual([reverted.shown, reverted.problem], ["alpha", ""], "nothing waits once he has given it up");
+      await answer("no");
     } finally {
       await screen.run(() => { const held = window as unknown as { realTimeout?: typeof window.setTimeout; busy?: unknown }; window.setTimeout = held.realTimeout!; delete held.realTimeout; delete held.busy; });
     }

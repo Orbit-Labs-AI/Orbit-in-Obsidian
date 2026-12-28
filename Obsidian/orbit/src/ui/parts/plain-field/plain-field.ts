@@ -336,7 +336,7 @@ export const PlainField = component({
     const f = field();
     const raw = ext ? value.value : f.value;
     const localErr = localCheck(raw);
-    const err = localErr ?? problem ?? (!ext && draft.failure.value ? ui.words("saveFailed") : unanswered.value ? ui.words("noAnswer") : undefined);
+    const err = localErr ?? problem ?? (!ext && draft.failure.value ? ui.words("saveFailed") : !ext && unanswered.value && raw !== f.stored.value ? ui.words("noAnswer") : undefined);
     const shownChanged: ForeignEdit | undefined = changed
       ? {
         ...changed,
