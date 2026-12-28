@@ -17,6 +17,8 @@ export type GraphTask = {
   readonly kind?: "task" | "other";
 };
 
+type IndexedTask = GraphTask & { readonly prerequisites: readonly string[]; readonly related: readonly string[] };
+
 type Kind = "parent" | "blocks" | "related";
 type Step = "partOf" | "contains" | "waitsFor" | "related";
 type Path = { path: string[]; via: Step[] };
@@ -30,11 +32,15 @@ function compareRank(a: GraphTask, b: GraphTask) {
   return b.rank === undefined || a.rank < b.rank ? -1 : 1;
 }
 
+const empty: readonly string[] = Object.freeze([]);
+
 function unique(ids: readonly string[] | undefined) {
-  return ids?.length ? [...new Set(ids.filter(Boolean))].sort() : [];
+  if (!ids?.length) return empty;
+  if (ids.length === 1 && ids[0]) return ids.slice();
+  return [...new Set(ids.filter(Boolean))].sort();
 }
 
-function pathTo(arcs: number[][], from: number, to: number, group?: Int32Array) {
+function pathTo(arcs: number[][], from: number, to: number, keep?: (a: number, b: number) => boolean) {
   const queue = [from], prev = new Map([[from, -1]]);
   for (let head = 0; head < queue.length; head++) {
     const i = queue[head];
@@ -44,7 +50,7 @@ function pathTo(arcs: number[][], from: number, to: number, group?: Int32Array) 
       return path.reverse();
     }
     for (const j of arcs[i]) {
-      if (prev.has(j) || (group && group[j] !== group[from])) continue;
+      if (prev.has(j) || (keep && !keep(i, j))) continue;
       prev.set(j, i);
       queue.push(j);
     }
@@ -52,7 +58,7 @@ function pathTo(arcs: number[][], from: number, to: number, group?: Int32Array) 
 }
 
 // Iterative Tarjan: unfinished nodes have a discovery number but no component yet.
-function components(arcs: number[][]) {
+export function components(arcs: number[][]) {
   const n = arcs.length, index = new Int32Array(n), low = new Int32Array(n);
   const group = new Int32Array(n), cursor = new Int32Array(n);
   const stack: number[] = [], work: number[] = [], circles: number[][] = [];
@@ -96,7 +102,7 @@ function components(arcs: number[][]) {
 }
 
 export class Relations {
-  readonly tasks: GraphTask[];
+  readonly tasks: IndexedTask[];
   readonly index: Map<string, number>;
   readonly duplicates: Set<string>;
   readonly missingParents: Map<number, string>;
@@ -136,13 +142,13 @@ export class Relations {
         this.arcs[n + p].push(n + i);
         this.edges.push({ kind: "parent", from: parent!, to: id, cycle: false });
       }
-      for (const from of prerequisites!) {
+      for (const from of prerequisites) {
         const j = this.index.get(from);
         if (j === undefined) continue;
         this.arcs[i].push(n + j);
         this.edges.push({ kind: "blocks", from, to: id, cycle: false });
       }
-      for (const other of related!) {
+      for (const other of related) {
         if (other === id || !this.index.has(other) || this.peers.get(id)?.has(other)) continue;
         this.connect(id, other);
         this.connect(other, id);
@@ -165,7 +171,8 @@ export class Relations {
       if (seen.has(key)) continue;
       seen.add(key);
       const first = nodes[0], next = this.arcs[first].find(j => group[first] === group[j])!;
-      this.cycles.push({ members, ...this.explain([first, ...pathTo(this.arcs, next, first, group)!]) });
+      const back = pathTo(this.arcs, next, first, (_, j) => group[j] === group[first])!;
+      this.cycles.push({ members, ...this.explain([first, ...back]) });
     }
   }
 
@@ -208,7 +215,7 @@ export class Relations {
     if (target.conflicted || this.tasks[j].conflicted) return refuse("conflicted");
     if (kind === "related") return;
     if (kind !== "parent" && kind !== "blocks") return refuse("missing");
-    if (kind === "parent" ? target.parent === from : target.prerequisites!.includes(from)) return;
+    if (kind === "parent" ? target.parent === from : target.prerequisites.includes(from)) return;
     if (target.inline) return refuse("inline");
     if (kind === "blocks") {
       const up = this.lineage(j), down = this.lineage(i);
@@ -217,7 +224,10 @@ export class Relations {
       const back = pathTo(this.arcs, n + j, i);
       return back ? { code: "cycle", ...this.explain([i, ...back]) } : undefined;
     }
-    const back = pathTo(this.arcs, j, i);
+    const old = target.parent ? this.index.get(target.parent) : undefined;
+    const keep = old === undefined ? undefined : (a: number, b: number) =>
+      !(a === i && b === old || a === n + old && b === n + i);
+    const back = pathTo(this.arcs, j, i, keep);
     if (back) return { code: "cycle", ...this.explain([i, ...back]) };
     const above = new Set(this.lineage(j));
     const subtree = [i];
@@ -230,7 +240,7 @@ export class Relations {
       }
       for (const child of this.arcs[n + part]) if (child >= n && this.parents[child - n] === part) subtree.push(child - n);
     }
-    const forward = pathTo(this.arcs, n + i, n + j);
+    const forward = pathTo(this.arcs, n + i, n + j, keep);
     if (forward) return { code: "cycle", ...this.explain([n + j, ...forward]) };
   }
 }
