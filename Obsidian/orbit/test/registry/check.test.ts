@@ -532,7 +532,7 @@ test("operation.with allows an optional cross-module operation without needs, wh
   };
   const desk = projectContract(deskContract, [{ id: "desk.add", zh: "放到书桌", en: "Add to desk", what: "Place an item on desk." }]);
   assert.deepEqual(desk.errors, []);
-  const ok = check({ ...input, modules: [...input.modules, desk.module] });
+  const ok = check({ ...input, modules: [...input.modules, desk.module] } as unknown as RegistryInput);
   assert.deepEqual(ok.errors, []);
 
   const brokenContract: ContractLike = {
@@ -543,6 +543,6 @@ test("operation.with allows an optional cross-module operation without needs, wh
     },
   };
   const broken = projectContract(brokenContract, [{ id: "desk.add", zh: "放到书桌", en: "Add to desk", what: "Place an item on desk." }]);
-  const bad = check({ ...input, modules: [...input.modules, broken.module] });
+  const bad = check({ ...input, modules: [...input.modules, broken.module] } as unknown as RegistryInput);
   assert.match(bad.errors.join("\n"), /operation:desk\.add: declare operation:shelf\.ghost or fix the reference/);
 });
