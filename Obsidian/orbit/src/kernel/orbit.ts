@@ -87,7 +87,9 @@ interface Kept { readonly follows: KeptFollows; readonly sound: string[]; readon
 type Reader = (value: any, act?: Act, error?: unknown) => void;
 interface Answer { readers: Set<Reader>; refresh(act?: Act): void; stop(): void; current?: [unknown, Act | undefined, unknown] }
 
-export interface Setup { readonly person?: string; readonly language?: keyof Words; readonly environment?: Pick<When, "carrier" | "device" | "role">; readonly workspace?: Watch["workspace"]; readonly services?: readonly (readonly [Service, unknown])[] }
+export interface Setup { readonly person?: string; readonly language?: keyof Words; readonly environment?: Pick<When, "carrier" | "device" | "role">; readonly workspace?: Watch["workspace"]; readonly services?: readonly (readonly [Service, unknown])[];
+  /** Hears why an act of the person did not happen when nobody has awaited it. */
+  readonly refused?: (error: unknown) => void }
 export type Provider<T> = T | { readonly for: (who: { readonly module: string; readonly by: By; readonly signal: AbortSignal }) => T };
 export const offer = <T>(service: Service<T>, it: Provider<T>): readonly [Service, unknown] => [service, it];
 
@@ -132,7 +134,7 @@ export class Orbit {
   readonly #sound = new Set<string>();
   readonly #ended = new Map<string, number>();
 
-  private constructor(host: Host, device: string, modules: readonly Module[], { person = "me", services = [], workspace = { kind: "solo", name: "" }, language = "zh", environment }: Setup) {
+  private constructor(host: Host, device: string, modules: readonly Module[], { person = "me", services = [], workspace = { kind: "solo", name: "" }, language = "zh", environment, refused }: Setup) {
     this.#workspace = freeze(workspace);
     this.#language = language;
     this.#environment = { workspace: workspace.kind, ...environment };
@@ -151,7 +153,10 @@ export class Orbit {
     this.#follows = new Follows(host, this.store, this.work, (owner, here, cause, signal, key, skipped) => this.#speaker(this.#bind(owner, { skipped, by: here ? cause.by : { person }, via: "automatic", cause, signal, hops: cause.hops ?? 0 }), key), (where, error) => this.report(where, error));
     const collections = new Map<string, AnyCollection>();
     const find = (name: string) => collections.get(name);
-    this.#gate = new Gate(this.store, host, this.work, (where, error) => this.report(where, error), find, caller => this.#speaker(caller));
+    this.#gate = new Gate(this.store, host, this.work, (where, error, unheard) => {
+      this.report(where, error);
+      if (unheard?.via === "window") refused?.(error);
+    }, find, caller => this.#speaker(caller));
     this.me = this.stay(this.as({ person }, "window"), this.#stop.signal);
     const check = (module: string, name: string, value: Json): Json => {
       const setting = options(this.part(module).of).find(([id]) => id === name || module + "." + id === name)?.[1];

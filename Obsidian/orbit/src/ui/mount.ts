@@ -49,7 +49,7 @@ class SurfaceRoot<Sc extends KernelScreen, St extends KernelStay> extends Compon
 
 /** Draws a tree into a place of the program, or mounts a kernel (screen, stay) surface until its screen or module ends. */
 export function mount(host: Host, place: Element, draw: () => Child): Mounted;
-export function mount<Sc extends KernelScreen & { readonly host: Host }, St extends KernelStay>(screen: Sc, stay: St, draw: SurfaceDraw<Sc, St>): Mounted;
+export function mount<Sc extends KernelScreen, St extends KernelStay>(screen: Sc, stay: St, draw: SurfaceDraw<Sc, St>): Mounted;
 export function mount<Sc extends KernelScreen, St extends KernelStay>(host: Host, screen: Sc, stay: St, draw: SurfaceDraw<Sc, St>): Mounted;
 export function mount(...args: unknown[]): Mounted {
   let host: Host, place: Element, screen: KernelScreen | null = null, stay: KernelStay | null = null;

@@ -1,6 +1,7 @@
 import { createElement } from "preact";
 import { component, state } from "../../component.ts";
 import { Icon } from "../../icon.ts";
+import type { From } from "../../press.ts";
 import { s } from "../../schema.ts";
 import type { Words } from "../../words.ts";
 import { Button } from "../button/button.ts";
@@ -8,7 +9,7 @@ import { UnfoldingAction } from "../unfolding-action/unfolding-action.ts";
 
 export type FailedExit = {
   readonly label: Words;
-  readonly onPress: () => unknown;
+  readonly onPress: (from: From) => unknown;
   readonly icon?: string | undefined;
   readonly blocked?: Words | undefined;
 };

@@ -1,0 +1,268 @@
+// The shell in the real Obsidian, in an isolated profile and vault, with a module of the tests: node test/ui/shell/obsidian.app.check.ts [ways|states|restart|phone] [folder for pictures]
+import assert from "node:assert/strict";
+import { mkdir, writeFile } from "node:fs/promises";
+import { join, resolve } from "node:path";
+import { build } from "esbuild";
+import { Cdp } from "../../../../orbit-collab-core/e2e/host.mjs";
+import { hostPackages } from "../../../scripts/policy.ts";
+import { openOrbitApp, type OrbitAppSession } from "../../e2e/app.ts";
+
+const [scenario = "ways", shots] = process.argv.slice(2), dir = resolve(import.meta.dirname, "../../..");
+
+async function withSample(folder: string) {
+  const registry = join(dir, "src/modules/index.ts");
+  const { outputFiles } = await build({
+    absWorkingDir: dir, entryPoints: ["src/main.ts"], bundle: true, platform: "browser", format: "cjs", target: "es2022", write: false, outdir: "x",
+    supported: { "dynamic-import": false }, external: [...hostPackages, "electron", "node:*"], define: { ORBIT_WORKERS: "{}" },
+    plugins: [{ name: "sample", setup: it => { it.onLoad({ filter: /modules\/index\.ts$/ }, ({ path }) => path === registry ? { contents: 'export { modules } from "../../test/ui/shell/index.ts"', resolveDir: join(dir, "src/modules"), loader: "ts" } : undefined); } }],
+  });
+  await writeFile(join(folder, "main.js"), outputFiles[0]!.contents);
+}
+
+type Send = (method: string, params?: Record<string, unknown>) => Promise<any>;
+/** One window: what is seen there, and what a hand does there. */
+class Hand {
+  readonly #send: Send;
+  constructor(send: Send) { this.#send = send; }
+  async run<A extends unknown[], T>(work: (...all: A) => T, ...all: A): Promise<Awaited<T>> {
+    const { result, exceptionDetails } = await this.#send("Runtime.evaluate", { expression: `(${work})(...${JSON.stringify(all)})`, awaitPromise: true, returnByValue: true });
+    if (exceptionDetails) throw new Error(exceptionDetails.exception?.description ?? exceptionDetails.text);
+    return result.value;
+  }
+  async until<A extends unknown[]>(label: string, test: (...all: A) => unknown, ...all: A) {
+    for (const end = Date.now() + 8000; Date.now() < end; await new Promise(done => setTimeout(done, 60))) if (await this.run(test, ...all)) return;
+    throw new Error(`${label}: ${(await this.run(() => document.body.innerText)).slice(-900)}`);
+  }
+  async press(label: string, words: string, button: "left" | "right" = "left") {
+    const find = (words: string) => {
+      const all = [...document.querySelectorAll<HTMLElement>("button, [role=menuitem], [role=option], .menu-item, .nav-file-title, .side-dock-ribbon-action, .suggestion-item")];
+      const found = all.filter(one => one.getClientRects().length && (one.innerText.trim() === words || one.getAttribute("aria-label") === words)).at(-1);
+      if (!found) return null;
+      const { left, top, width, height } = found.getBoundingClientRect();
+      return { x: left + width / 2, y: top + height / 2 };
+    };
+    await this.until(`${label}: no "${words}"`, find, words);
+    await new Promise(done => setTimeout(done, 120));
+    const { x, y } = (await this.run(find, words))!;
+    for (const type of ["mousePressed", "mouseReleased"]) await this.#send("Input.dispatchMouseEvent", { type, x, y, button, clickCount: 1 });
+  }
+  async key(key: string, code = key, windowsVirtualKeyCode = 0, modifiers = 0) {
+    for (const type of ["keyDown", "keyUp"]) await this.#send("Input.dispatchKeyEvent", { type, key, code, windowsVirtualKeyCode, modifiers });
+  }
+  async type(text: string) { await this.#send("Input.insertText", { text }); }
+  async picture(name: string) {
+    if (!shots) return;
+    await mkdir(shots, { recursive: true });
+    await writeFile(join(shots, `${scenario}-${name}.png`), Buffer.from((await this.#send("Page.captureScreenshot", { format: "png" })).data, "base64"));
+  }
+}
+
+const shows = (words: string) => document.body.innerText.includes(words);
+
+async function ready(hand: Hand) { await hand.until("the kernel runs", () => { const { plugins } = (window as any).app.plugins; return plugins.orbit?.running && document.querySelector('[aria-label="Open the sample list"], [aria-label="打开样例清单"]') || plugins.orbit?.running && (window as any).app.isMobile; }); }
+async function choose(hand: Hand, words: string) {
+  await hand.run(() => { (window as any).app.commands.executeCommandById("command-palette:open"); });
+  await hand.until("the palette opens", () => document.querySelector(".prompt-input"));
+  await hand.type(words);
+  await hand.until("the palette finds " + words, words => document.querySelector(".suggestion-item.is-selected")?.textContent?.includes(words), words);
+  await hand.key("Enter", "Enter", 13);
+}
+const quietly = async (hand: Hand) => { await hand.run(() => { document.querySelectorAll<HTMLElement>('.orbit-toast [aria-label="Close"], .orbit-toast-card button:last-child').forEach(one => one.click()); }); await hand.until("no message stands", () => !document.querySelector(".orbit-toast-card")); };
+const leaves = (hand: Hand) => hand.run(() => { const all: string[] = []; (window as any).app.workspace.iterateAllLeaves((leaf: any) => { const { type, state } = leaf.getViewState(); if (type.includes("sample")) all.push(type + ":" + (state.input?.filter ?? "")); }); return all.sort(); });
+const standing = (hand: Hand) => hand.run(() => {
+  const { commands, viewRegistry, workspace } = (window as any).app;
+  return {
+    commands: Object.keys(commands.commands).filter(id => id.startsWith("orbit:")).length, types: Object.keys(viewRegistry.viewByType).filter(id => id.includes("sample")).length,
+    signs: workspace.leftRibbon.items.filter((one: any) => one.id.startsWith("orbit:") && one.buttonEl).length, drawn: document.querySelectorAll(".orbit-root, .orbit-layer").length,
+  };
+});
+
+async function other(session: OrbitAppSession, open: () => Promise<unknown>) {
+  const known = new Set((await session.host.targets()).map((target: any) => target.id));
+  await open();
+  for (const end = Date.now() + 8000; Date.now() < end; await new Promise(done => setTimeout(done, 100))) {
+    const target = (await session.host.targets()).find((one: any) => one.type === "page" && !known.has(one.id));
+    if (!target) continue;
+    const cdp = await Cdp.connect(target.webSocketDebuggerUrl), hand = new Hand((method, params) => cdp.send(method, params));
+    for (const method of ["Runtime.enable", "Page.enable", "Page.bringToFront"]) await cdp.send(method);
+    return hand;
+  }
+  throw new Error("Obsidian opened no second window");
+}
+
+const openWith = async (filter: string) => {
+  await hand.run(filter => { const { orbit } = (window as any).app.plugins.plugins.orbit.running; void orbit.me.call(orbit.named("sample.open"), { filter }); }, filter);
+  await hand.until("the view stands", shows, "List " + filter);
+};
+const steps: [string, () => Promise<void>][] = [];
+const step = (name: string, work: () => Promise<void>) => steps.push([name, work]);
+const session = await openOrbitApp({ name: "shell-" + scenario, deadlineMs: 170_000, seedFiles: {
+  "Alpha.md": "# Alpha\n\n```orbit-sample\nhello\n```\n", ".obsidian/hotkeys.json": JSON.stringify({ "orbit-old:open-list": [{ modifiers: ["Mod", "Shift"], key: "9" }] }),
+} });
+await withSample(session.pluginDir);
+const hand = new Hand((method, params) => session.host.cdp!.send(method, params));
+
+if (scenario === "ways") {
+  step("a sign in the ribbon opens a view with its input", async () => {
+    await hand.press("ribbon", "Open the sample list");
+    await hand.until("the list stands", shows, "List ribbon");
+    assert.deepEqual(await leaves(hand), ["orbit-sample.list:ribbon"]);
+    await hand.picture("list");
+  });
+  step("a command opens it too, once for one input, and has the old hotkey", async () => {
+    await choose(hand, "Open the sample list");
+    await hand.until("the list stands", shows, "List all");
+    await hand.press("ribbon", "Open the sample list");
+    await hand.until("the first one comes forward", () => (window as any).app.workspace.activeLeaf.getDisplayText() === "List ribbon");
+    assert.deepEqual(await leaves(hand), ["orbit-sample.list:", "orbit-sample.list:ribbon"]);
+    assert.deepEqual(await hand.run(() => (window as any).app.hotkeyManager.getDefaultHotkeys("orbit:sample.open")), [{ modifiers: ["Mod", "Shift"], key: "9" }]);
+    await choose(hand, "Open the sample side");
+    await hand.until("the side stands", shows, "Side");
+  });
+  step("a refusal and an error are said once, wherever they come from", async () => {
+    await choose(hand, "A refused act");
+    await hand.until("the refusal is said", shows, "The sample does not allow this.");
+    await hand.picture("refusal");
+    for (const button of ["Unheard", "Heard"]) {
+      await quietly(hand);
+      await hand.press(button, button);
+      await hand.until(button + " is said", shows, "The sample does not allow this.");
+      assert.deepEqual(await hand.run(() => [...document.querySelectorAll<HTMLElement>(".orbit-toast-text")].map(one => one.innerText)), ["The sample does not allow this."], button);
+    }
+    await quietly(hand);
+    await choose(hand, "A broken act");
+    await hand.until("the error is said", shows, "That did not work.");
+    assert.equal(await hand.run(() => document.querySelectorAll(".notice").length), 0);
+    await quietly(hand);
+  });
+  step("a command that lacks input opens its dialog, and only a person's press creates", async () => {
+    await choose(hand, "New sample");
+    await hand.until("the dialog stands", () => document.querySelector(".orbit-dialog input"));
+    await hand.run(() => { document.querySelector<HTMLElement>(".orbit-dialog input")!.focus(); });
+    await hand.type("First");
+    await hand.picture("dialog");
+    await hand.press("create", "Create");
+    await hand.until("it is created", () => (window as any).orbitSample.did.includes("create:First") && !document.querySelector(".orbit-dialog"));
+  });
+  step("lines of menus stand in our menu and in the menu of a file", async () => {
+    await hand.press("more", "More");
+    await hand.until("the menu stands", () => document.querySelectorAll(".orbit-menu-line").length === 3);
+    await hand.picture("menu");
+    await hand.press("line", "Open the sample list");
+    await hand.until("the line opens the view", shows, "List menu");
+    await hand.press("file", "Alpha", "right");
+    await hand.press("line of a file", "Handle this note");
+    await hand.until("the operation knows the note", () => (window as any).orbitSample.did.includes("touch:Alpha.md"));
+  });
+} else if (scenario === "states") {
+  step("switched off, only one sentence stays, and its way out brings the view back", async () => {
+    await openWith("menu");
+    const before = await standing(hand);
+    await hand.run(async () => { const { orbit } = (window as any).app.plugins.plugins.orbit.running; await orbit.me.call(orbit.named("runtime.switch-module"), { module: "sample", on: false, for: "device" }, { press: orbit.press() }); });
+    await hand.until("it is off", shows, "Sample is switched off.");
+    await hand.picture("off");
+    const off = await standing(hand);
+    assert.deepEqual([off.commands, off.signs], [0, 0]);
+    await hand.press("switch on", "Switch on");
+    await hand.until("the view is back", shows, "List menu");
+    await hand.until("the sign is back", () => document.querySelector('.side-dock-ribbon-action[aria-label="Open the sample list"]'));
+    assert.deepEqual({ ...await standing(hand), drawn: 0 }, { ...before, drawn: 0 });
+  });
+  step("a module that cannot start says so, and comes back after Try again", async () => {
+    await hand.run(async () => {
+      const { orbit } = (window as any).app.plugins.plugins.orbit.running, set = (on: boolean) => orbit.me.call(orbit.named("runtime.switch-module"), { module: "sample", on, for: "device" }, { press: orbit.press() });
+      (window as any).orbitSample.fail = true;
+      await set(false); await orbit.still(); await set(true);
+    });
+    await hand.until("it has failed", shows, "did not open.");
+    await hand.picture("failed");
+    await hand.run(() => { (window as any).orbitSample.fail = false; });
+    await hand.press("again", "Try again");
+    await hand.until("the view is back", shows, "List menu");
+  });
+  step("in a second window the view, its messages and its dialogs stand there, and closing it ends the view", async () => {
+    const second = await other(session, () => hand.run(() => { const { workspace } = (window as any).app; workspace.moveLeafToPopout(workspace.getLeavesOfType("orbit-sample.list").find((leaf: any) => leaf.getViewState().state.input?.filter === "menu")); }));
+    await second.until("the view stands there", shows, "List menu");
+    await second.press("heard", "Heard");
+    await second.until("the message stands there", shows, "The sample does not allow this.");
+    await second.press("own", "Own dialog");
+    await second.until("the dialog stands there", () => document.querySelector(".orbit-dialog"));
+    await second.picture("popout");
+    assert.equal(await hand.run(() => document.querySelectorAll(".orbit-dialog").length), 0);
+    const ended = await hand.run(() => (window as any).orbitSample.ended.length);
+    await hand.run(() => { const { workspace } = (window as any).app; workspace.floatingSplit.children[0].win.close(); });
+    await hand.until("the view has ended", (ended: number) => (window as any).orbitSample.ended.length > ended, ended);
+  });
+} else if (scenario === "restart") {
+  step("after a restart the views come back with their input, and an old view type opens the new one", async () => {
+    await hand.run(async () => { const { workspace } = (window as any).app; await workspace.getLeaf("tab").setViewState({ type: "old-sample-list", active: true, state: { filter: "old" } }); });
+    await hand.until("the old type opens the new view", shows, "List old");
+    await openWith("kept");
+    await hand.until("the title follows", () => (window as any).app.workspace.activeLeaf.getDisplayText() === "List kept");
+    const before = await leaves(hand);
+    await hand.run(async () => { await (window as any).app.workspace.saveLayout(); });
+    await session.relaunch();
+    await ready(hand);
+    await hand.until("the view is back", shows, "List kept");
+    assert.deepEqual(before, ["orbit-sample.list:kept", "orbit-sample.list:old"]);
+    assert.deepEqual(await leaves(hand), before);
+  });
+  step("a block of a note is drawn", async () => {
+    await hand.run(async () => { const { workspace, vault } = (window as any).app; await workspace.getLeaf("tab").openFile(vault.getAbstractFileByPath("Alpha.md"), { state: { mode: "preview" } }); });
+    await hand.until("the block stands", shows, "Block hello");
+  });
+  step("unloaded, nothing is left, three times over", async () => {
+    for (let turn = 0; turn < 3; turn += 1) {
+      await hand.run(async () => { const { plugins } = (window as any).app, plugin = plugins.plugins.orbit; await plugins.disablePlugin("orbit"); await plugin.close(); });
+      await hand.until("nothing of it is drawn", () => !document.querySelector(".orbit-root, .orbit-layer"));
+      assert.deepEqual(await standing(hand), { commands: 0, types: 0, signs: 0, drawn: 0 });
+      await hand.run(async () => { await (window as any).app.plugins.enablePlugin("orbit"); });
+      await ready(hand);
+      await hand.until("the view is back", () => document.querySelector(".orbit-sample-words"));
+    }
+  });
+} else {
+  step("in Chinese, dark and on a phone the ways lead to the same", async () => {
+    await hand.run(() => { localStorage.setItem("language", "zh"); (window as any).app.changeTheme?.("obsidian"); });
+    await session.host.cdp!.send("Emulation.setDeviceMetricsOverride", { width: 390, height: 780, deviceScaleFactor: 2, mobile: true });
+    await hand.run(() => { setTimeout(() => (window as any).app.emulateMobile(true), 0); });
+    await new Promise(done => setTimeout(done, 2500));
+    await hand.until("the phone stands", () => (window as any).app?.isMobile && (window as any).app.workspace.layoutReady);
+    await ready(hand);
+    await hand.run(() => { (window as any).app.commands.executeCommandById("orbit:sample.open"); });
+    await hand.until("the list stands", shows, "清单 全部");
+    await hand.picture("list");
+    await hand.press("heard", "等结果");
+    await hand.until("the refusal is said", shows, "样例不允许这样做。");
+    await hand.picture("refusal");
+    await quietly(hand);
+    await hand.run(() => { (window as any).app.commands.executeCommandById("orbit:sample.create"); });
+    await hand.until("the dialog stands", () => document.querySelector(".orbit-dialog input"));
+    await hand.picture("dialog");
+    await hand.press("close", "关闭");
+    await hand.run(async () => { const { orbit } = (window as any).app.plugins.plugins.orbit.running; await orbit.me.call(orbit.named("runtime.switch-module"), { module: "sample", on: false, for: "device" }, { press: orbit.press() }); });
+    await hand.until("it is off", shows, "“样例”已关闭。");
+    await hand.picture("off");
+    await hand.press("on", "开启");
+    await hand.until("it is back", shows, "清单 全部");
+  });
+}
+
+let failed = 0;
+const start = Date.now();
+try {
+  await session.launch({ enableOrbit: true });
+  await ready(hand);
+  console.log(`${scenario}: Obsidian stands after ${Date.now() - start} ms`);
+  for (const [name, work] of steps) {
+    const began = Date.now();
+    try { await work(); console.log(`✔ ${name} (${Date.now() - began} ms)`); }
+    catch (error) { failed += 1; console.log(`✖ ${name}\n    ${String(error instanceof Error ? error.message : error).slice(0, 1200)}`); await hand.picture("wrong-" + failed).catch(() => {}); if (failed === 3) break; }
+  }
+  const errors = session.host.consoleErrors.filter((one: string) => !/broken on purpose|told to fail/.test(one));
+  if (errors.length) { failed += 1; console.log("✖ the console holds errors\n    " + errors.slice(0, 5).join("\n    ").slice(0, 1500)); }
+} finally {
+  const { dirGone, allPidsGone } = await session.close();
+  if (!dirGone || !allPidsGone) { failed += 1; console.log("✖ Obsidian did not end"); }
+}
+process.exit(failed ? 1 : 0);
