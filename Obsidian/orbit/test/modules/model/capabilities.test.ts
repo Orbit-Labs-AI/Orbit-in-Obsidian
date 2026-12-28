@@ -2,19 +2,11 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import {
   checkAttachments,
-  getSupportedThinkingLevels,
-  projectPiCatalogue,
   resolveAnswerLimit,
   validateThinkingLevel,
 } from "../../../src/modules/model/index.ts";
-import { createSyntheticCatalogue, SAMPLE_MODELS } from "./fixtures.ts";
-
-test("getSupportedThinkingLevels mirrors Pi AI reasoning and thinkingLevelMap rules", () => {
-  assert.deepEqual(getSupportedThinkingLevels(SAMPLE_MODELS.openaiFastTextOnly), ["off"]);
-  assert.deepEqual(getSupportedThinkingLevels(SAMPLE_MODELS.openaiChat), ["off", "low", "medium", "high", "xhigh"]);
-  assert.deepEqual(getSupportedThinkingLevels(SAMPLE_MODELS.anthropicAlwaysThink), ["low", "medium", "high", "max"]);
-  assert.deepEqual(getSupportedThinkingLevels(SAMPLE_MODELS.googleText), ["off", "minimal", "low", "medium", "high"]);
-});
+import { projectCatalogue } from "../../../src/shared/model/catalogue.ts";
+import { SAMPLE_MODELS } from "./fixtures.ts";
 
 test("validateThinkingLevel refuses unsupported levels without silent clamping or downgrade", () => {
   const nonReasoning = validateThinkingLevel(SAMPLE_MODELS.openaiFastTextOnly, "low");
@@ -134,38 +126,6 @@ test("resolveAnswerLimit separates hard output caps from guidance and enforces p
   assert.equal(oauthGuidanceOnly.limit.guidance, "thorough");
 });
 
-test("projectPiCatalogue produces structuredClone-safe plain data and isolates throwing providers", () => {
-  const base = createSyntheticCatalogue();
-  const throwingProvider = {
-    id: "broken",
-    name: "Broken",
-    auth: { apiKey: { name: "Broken key", login: async () => ({ type: "api_key" }) } },
-    getModels() {
-      throw new Error("boom");
-    },
-    getDefaultModelId() {
-      throw new Error("boom");
-    },
-  };
-  const catalogue = {
-    getProviders: () => [...base.getProviders(), throwingProvider],
-    getProvider: (id: string) => (id === "broken" ? throwingProvider : base.getProvider(id)),
-  };
-
-  const snapshot = projectPiCatalogue(catalogue, 7);
-  const cloned = structuredClone(snapshot);
-  assert.equal(cloned.revision, 7);
-  const broken = cloned.providers.find(p => p.id === "broken");
-  assert.ok(broken);
-  assert.deepEqual(broken.models, []);
-  assert.equal(broken.defaultModelId, undefined);
-  const openai = cloned.providers.find(p => p.id === "openai");
-  assert.ok(openai);
-  assert.equal(openai.auth.apiKey?.interactiveLogin, true);
-  assert.equal(openai.auth.oauth?.isSubscription, true);
-  assert.equal(openai.models.length, 3);
-});
-
 test("resolveAnswerLimit states host-payload enforcement scope including thinking and refuses unverified routes or below-minimum caps", () => {
   const guidance = resolveAnswerLimit(SAMPLE_MODELS.openaiChat, "api-key", "openai");
   assert.equal(guidance.ok, true);
@@ -207,13 +167,12 @@ test("worker-provided supportedThinkingLevels cross as plain data and transport 
     contextWindow: 128_000,
     maxTokens: 16_384,
   };
-  assert.deepEqual(getSupportedThinkingLevels(workerModel), ["low", "high"]);
   const refusedMedium = validateThinkingLevel(workerModel, "medium");
   assert.equal(refusedMedium.ok, false);
   assert.equal(refusedMedium.code, "unsupported-thinking-level");
   assert.deepEqual(refusedMedium.supported, ["low", "high"]);
 
-  const snapshot = projectPiCatalogue({
+  const snapshot = projectCatalogue({
     revision: 3,
     providers: [
       {
@@ -221,9 +180,11 @@ test("worker-provided supportedThinkingLevels cross as plain data and transport 
         name: "OpenAI",
         auth: { apiKey: { name: "OpenAI API key", interactiveLogin: true } },
         models: [workerModel],
+        defaultModelId: "withdrawn",
       },
     ],
   });
+  assert.equal(snapshot.providers[0]?.defaultModelId, undefined);
   const serialized = JSON.stringify(snapshot);
   assert.equal(serialized.includes("SYNTHETIC-URL-SECRET"), false);
   assert.equal(serialized.includes("proxy.example.invalid"), false);
