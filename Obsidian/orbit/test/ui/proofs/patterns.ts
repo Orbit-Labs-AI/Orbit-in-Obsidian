@@ -216,4 +216,115 @@ export const patterns: readonly Proof[] = [
       assert.equal(await screen.run(() => orbit.kept.has("railPage:settings-test")), true);
     },
   },
+  {
+    name: "composer uses base Draft, @ menu never chooses on Space or starts before Send, confirms remote agent, and swaps Send to Stop while streaming",
+    async run({ screen }) {
+      await screen.run(() => {
+        const streaming = orbit.state(false), sent: unknown[] = [], stopped = { n: 0 };
+        Object.assign(window, { comp: { streaming, sent, stopped } });
+        const draw = () => orbit.createElement(orbit.Composer, {
+          label: ["回复", "Reply"],
+          draftKey: "thread:T-102",
+          streaming: streaming.value,
+          mentions: [
+            { id: "a1", name: "AlphainO", kind: "agent" },
+            { id: "a2", name: "YiningAgent", kind: "agent", behalf: "沈以宁", remote: true },
+            { id: "p1", name: "沈以宁", kind: "person" },
+          ],
+          onSend: payload => { sent.push(payload); },
+          onStop: () => { stopped.n += 1; },
+        });
+        orbit.stand("comp", draw, "width:540px;padding:12px");
+      });
+      await screen.rest(40);
+      await screen.run(() => document.querySelector<HTMLTextAreaElement>("#comp .orbit-composer-input")!.focus());
+      await screen.type("@Yining");
+      await screen.rest(50);
+      assert.equal(await screen.run(() => document.querySelectorAll(".orbit-composer-mention-item").length), 1);
+      await screen.key(" ");
+      await screen.rest(40);
+      assert.equal(await screen.run(() => document.querySelector(".orbit-composer-mention-list")), null);
+      assert.equal(await screen.run(() => (window as unknown as { comp: { sent: unknown[] } }).comp.sent.length), 0);
+      assert.equal(await screen.run(() => document.querySelector<HTMLTextAreaElement>("#comp .orbit-composer-input")!.value), "@Yining ");
+
+      await screen.run(() => {
+        const input = document.querySelector<HTMLTextAreaElement>("#comp .orbit-composer-input")!;
+        input.value = "";
+        input.dispatchEvent(new Event("input", { bubbles: true }));
+        input.focus();
+      });
+      await screen.type("@Yining");
+      await screen.rest(50);
+      await screen.key("Enter");
+      await screen.rest(40);
+      assert.equal(await screen.run(() => (window as unknown as { comp: { sent: unknown[] } }).comp.sent.length), 0);
+      assert.equal(await screen.run(() => document.querySelector<HTMLTextAreaElement>("#comp .orbit-composer-input")!.value), "@YiningAgent ");
+      await screen.type("请核对数据");
+      await screen.rest(460);
+      assert.equal(await screen.run(() => orbit.kept.has("draft:thread:T-102")), true);
+
+      await screen.key("Meta+Enter");
+      await screen.rest(40);
+      assert.equal(await screen.run(() => document.querySelector("#comp .orbit-composer-confirm") !== null), true);
+      assert.equal(await screen.run(() => (window as unknown as { comp: { sent: unknown[] } }).comp.sent.length), 0);
+      await screen.click(await screen.at("#comp .orbit-composer-confirm .orbit-button", 0));
+      await screen.rest(40);
+      assert.equal(await screen.run(() => (window as unknown as { comp: { sent: unknown[] } }).comp.sent.length), 1);
+      assert.equal(await screen.run(() => orbit.kept.has("draft:thread:T-102")), false);
+
+      await screen.run(() => { (window as unknown as { comp: { streaming: { value: boolean } } }).comp.streaming.value = true; });
+      await screen.rest(40);
+      await screen.click(await screen.at("#comp .orbit-composer-commit .orbit-button"));
+      assert.equal(await screen.run(() => (window as unknown as { comp: { stopped: { n: number } } }).comp.stopped.n), 1);
+    },
+  },
+  {
+    name: "thread distinguishes people and agents, windows 45 entries, keeps scrolled reading steady while streaming, and unfolds agent steps",
+    async run({ screen }) {
+      await screen.run(() => {
+        const list = orbit.state(Array.from({ length: 45 }, (_, i) => ({
+          id: `e-${i + 1}`,
+          author: i === 44 ? { name: "AlphainO", kind: "agent" as const, model: "Opus" } : { name: "沈以宁", kind: "person" as const },
+          at: "2026-12-28T16:20:00+08:00",
+          streaming: i === 44,
+          steps: i === 44 ? { summary: ["读取了 3 篇笔记 · 2.1 s", "Read 3 notes · 2.1 s"] as const, items: [{ title: ["读取规范", "Read guide"] as const, detail: "环志记录规范.md" }] } : undefined,
+          body: `条目 ${i + 1}：核对鸻鹬类环志样本。`,
+        })));
+        Object.assign(window, { thr: list });
+        orbit.stand("thr", () => orbit.createElement("div", { class: "orbit", style: { display: "flex", height: "420px" } },
+          orbit.createElement(orbit.Thread, {
+            label: ["长讨论", "Long thread"],
+            entries: list.value,
+            footer: orbit.createElement(orbit.Composer, { label: ["回复", "Reply"], streaming: true, onSend: () => {} }),
+          })), "width:540px");
+      });
+      await screen.rest(80);
+      const rendered = await screen.run(() => document.querySelectorAll("#thr [data-entry]").length);
+      assert.ok(rendered > 0 && rendered < 30, `rendered ${rendered}`);
+
+      await screen.run(() => {
+        const stream = document.querySelector<HTMLElement>("#thr .orbit-thread-stream")!;
+        stream.scrollTop = 120;
+        stream.dispatchEvent(new Event("scroll"));
+      });
+      await screen.rest(60);
+      const beforeTop = await screen.run(() => document.querySelector<HTMLElement>("#thr .orbit-thread-stream")!.scrollTop);
+      await screen.run(() => {
+        const sig = (window as unknown as { thr: { value: { id: string; body: string }[] } }).thr;
+        sig.value = sig.value.map((item, idx) => idx === 44 ? { ...item, body: item.body + "\n\n补充一行流式输出：大滨鹬 146.7 g。" } : item);
+      });
+      await screen.rest(60);
+      const afterTop = await screen.run(() => document.querySelector<HTMLElement>("#thr .orbit-thread-stream")!.scrollTop);
+      assert.ok(Math.abs(afterTop - beforeTop) <= 2, `scroll jumped from ${beforeTop} to ${afterTop}`);
+      assert.equal(await screen.run(() => document.querySelector("#thr .orbit-thread-latest-wrap .orbit-button") !== null), true);
+
+      await screen.click(await screen.at("#thr .orbit-thread-latest-wrap .orbit-button"));
+      await screen.rest(80);
+      assert.equal(await screen.run(() => document.querySelector("#thr .orbit-thread-latest-wrap")), null);
+      assert.equal(await screen.run(() => document.querySelector("#thr .orbit-thread-entry[data-author='agent']") !== null), true);
+      await screen.click(await screen.at("#thr .orbit-thread-steps-head"));
+      await screen.rest(40);
+      assert.match(await screen.run(() => document.querySelector("#thr .orbit-thread-steps-list")?.textContent ?? ""), /环志记录规范/);
+    },
+  },
 ];

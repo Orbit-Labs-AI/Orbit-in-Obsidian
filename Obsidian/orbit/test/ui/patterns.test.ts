@@ -1,6 +1,8 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
+import { filterMentions, findMentionTrigger } from "../../src/ui/parts/composer/composer.ts";
 import { formatFailureDetails } from "../../src/ui/parts/failed-state/failed-state.ts";
+import { isNearBottom } from "../../src/ui/parts/thread/thread.ts";
 import { findHighlightRanges, matchCandidate, splitHighlight } from "../../src/ui/parts/rail-page/search.ts";
 import {
   LOAD_DEADLINE_MS,
@@ -76,4 +78,23 @@ test("rail-page search matches label, cross-language label, pinyin keyword, and 
     { start: 0, end: 6 },
     { start: 10, end: 16 },
   ]);
+});
+
+test("composer mention trigger detects @ after start or space and filters members out in personal workspace", () => {
+  assert.deepEqual(findMentionTrigger("@Alp", 4), { start: 0, query: "Alp" });
+  assert.deepEqual(findMentionTrigger("请 @沈", 4), { start: 2, query: "沈" });
+  assert.equal(findMentionTrigger("mail@example.com", 16), null);
+  assert.equal(findMentionTrigger("@Alp hello", 10), null);
+  const all = [
+    { id: "a", name: "AlphainO", kind: "agent" as const },
+    { id: "p", name: "沈以宁", kind: "person" as const },
+    { id: "n", name: "物种页.md", kind: "note" as const },
+  ];
+  assert.deepEqual(filterMentions(all, "", "personal").map(x => x.id), ["a", "n"]);
+  assert.deepEqual(filterMentions(all, "沈", "team").map(x => x.id), ["p"]);
+});
+
+test("thread near-bottom detection keeps streaming sticky near bottom and pauses when scrolled up", () => {
+  assert.equal(isNearBottom(360, 400, 800), true);
+  assert.equal(isNearBottom(200, 400, 800), false);
 });

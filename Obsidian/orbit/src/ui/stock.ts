@@ -3,6 +3,8 @@ import { examples as button } from "./parts/button/examples.ts";
 import { Button } from "./parts/button/button.ts";
 import { examples as chip } from "./parts/chip/examples.ts";
 import { Chip } from "./parts/chip/chip.ts";
+import { Composer } from "./parts/composer/composer.ts";
+import { examples as composer } from "./parts/composer/examples.ts";
 import { examples as dialog } from "./parts/dialog/examples.ts";
 import { Dialog } from "./parts/dialog/dialog.ts";
 import { examples as editableWord } from "./parts/editable-word/examples.ts";
@@ -35,6 +37,8 @@ import { examples as stateMark } from "./parts/state-mark/examples.ts";
 import { StateMark } from "./parts/state-mark/state-mark.ts";
 import { examples as textField } from "./parts/text-field/examples.ts";
 import { TextField } from "./parts/text-field/text-field.ts";
+import { examples as thread } from "./parts/thread/examples.ts";
+import { Thread } from "./parts/thread/thread.ts";
 import { examples as time } from "./parts/time/examples.ts";
 import { Time } from "./parts/time/time.ts";
 import { examples as toolbar } from "./parts/toolbar/examples.ts";
@@ -70,6 +74,8 @@ export const stock: readonly { readonly group: keyof typeof groups; readonly dec
   { group: "layers", declaration: Dialog.declaration, examples: dialog },
   { group: "lists", declaration: TreeTable.declaration, examples: treeTable },
   { group: "patterns", declaration: RailPage.declaration, examples: railPage },
+  { group: "patterns", declaration: Thread.declaration, examples: thread },
+  { group: "patterns", declaration: Composer.declaration, examples: composer },
   { group: "patterns", declaration: EmptyState.declaration, examples: emptyState },
   { group: "patterns", declaration: FailedState.declaration, examples: failedState },
   { group: "patterns", declaration: LoadingState.declaration, examples: loadingState },

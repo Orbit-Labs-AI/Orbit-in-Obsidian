@@ -1,4 +1,4 @@
-import { Button, EditableWord, EmptyState, FailedState, IconButton, LoadingState, RailPage, TextField, Toolbar, UnfoldingAction, component, h, openDialog, s, sentence, state, treeTable, type Ground, type Life } from "../../src/ui/index.ts";
+import { Button, Composer, EditableWord, EmptyState, FailedState, IconButton, LoadingState, RailPage, TextField, Thread, Toolbar, UnfoldingAction, component, h, openDialog, s, sentence, state, treeTable, type Ground, type Life } from "../../src/ui/index.ts";
 
 /** What must not compile. tsc fails when one of these lines is right after all: then its mark is not needed. */
 export function wrongUses(ground: Ground, life: Life) {
@@ -75,6 +75,12 @@ export function wrongUses(ground: Ground, life: Life) {
   h(RailPage, { label, pages: [] });
   // @ts-expect-error a rail page with an unknown workspace kind
   h(RailPage, { label, pages: [], workspace: "enterprise" });
+  h(Composer, { label, onSend: onPress });
+  // @ts-expect-error a composer without an onSend handler
+  h(Composer, { label });
+  h(Thread, { label, entries: [] });
+  // @ts-expect-error a thread with an unknown status
+  h(Thread, { label, entries: [], status: "closed" });
 
   // @ts-expect-error a property that may be missing is used as if it were there
   component({ ...more, id: "wrong", props: { size: s.optional(s.number()) }, words }, () => ({ size }) => size.toFixed());

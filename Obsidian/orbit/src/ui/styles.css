@@ -22,3 +22,5 @@
 @import "./parts/failed-state/failed-state.css";
 @import "./parts/loading-state/loading-state.css";
 @import "./parts/rail-page/rail-page.css";
+@import "./parts/composer/composer.css";
+@import "./parts/thread/thread.css";
