@@ -90,3 +90,28 @@ test("Git from the user's PATH is checked, a too-old one is skipped and the vaul
   assert.equal(await repo.head(), null);
   assert.equal(await readFile(marker, "utf8"), "home\n");
 });
+
+test("LFS stays byte-for-byte, a linked branch is protected and a trusted local remote controls its hooks", async t => {
+  const { home, root, write, commit, git, at } = await lab(t);
+  const pointer = "version https://git-lfs.github.com/spec/v1\noid sha256:" + "a".repeat(64) + "\nsize 9\n";
+  await write("image.png", pointer);
+  await write(".gitattributes", "*.png filter=lfs diff=lfs merge=lfs -text\n");
+  const base = await commit();
+  await git("worktree", "add", "-q", "-b", "linked", join(home, "linked"), base);
+  const repo = await openGit(root);
+  t.after(() => repo.dispose());
+  const folder = join(home, "copy");
+  await repo.addWorktree(folder, base);
+  assert.equal(await readFile(join(folder, "image.png"), "utf8"), pointer);
+  const pages = [{ path: "image.png", bytes: Buffer.from("real png!") }];
+  assert.equal((await repo.changed(base, pages)).length, 1);
+  const next = await repo.build(base, pages, { author: { name: "A", email: "a@example.invalid" }, message: "record" });
+  assert.ok(next);
+  assert.equal(await git("show", next + ":image.png"), "real png!");
+  await assert.rejects(repo.updateRef("refs/heads/linked", next, base), { kind: "checked-out" });
+  const remote = join(home, "local.git");
+  await at(home, "clone", "-q", "--bare", root, remote);
+  await writeFile(join(remote, "hooks/post-receive"), "#!/bin/sh\necho ran > hook-result\n", { mode: 0o755 });
+  await repo.push(remote, "main", next);
+  assert.equal(await readFile(join(remote, "hook-result"), "utf8"), "ran\n");
+});
