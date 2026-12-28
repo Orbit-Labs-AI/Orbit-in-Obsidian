@@ -10,6 +10,7 @@ import {
   canReset,
   equalValue,
   isChanged,
+  lineOf,
   lockWords,
   matchesWhen,
   optionsOf,
@@ -336,4 +337,11 @@ test("a row that is still the same keeps what draws it when modules come and go"
   tell(modulesOf(["git.branch", "git.program", "sync.method"]));
   assert.ok(draws().get("git.program") !== first.get("git.program"));
   stop();
+});
+
+test("the line below the name of a page speaks only of what stands on it", () => {
+  const settings = loadRegisterSettings(), ids = settings.map(({ id }) => id), writing = PAGES.find(({ id }) => id === "writing")!;
+  assert.deepEqual(lineOf(writing.what, ["comment.show-in-margin", "export.pdf-custom-css"]), { zh: "评论和导出。", en: "Comments and export." });
+  assert.deepEqual(lineOf(writing.what, ids), { zh: "评论、链接卡片、示意图和导出。", en: "Comments, link cards, diagrams and export." });
+  assert.deepEqual(lineOf(writing.what, ["card.show-in"]), { zh: "链接卡片。", en: "Link cards." });
 });
