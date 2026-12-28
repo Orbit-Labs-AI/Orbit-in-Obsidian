@@ -108,7 +108,7 @@ export function stops(
   return [...list.values()]
     .filter(
       one =>
-        !one.gone
+        !isGone(list, me, one.source)
         && (one.self || one.answer === "yes")
         && (one.self ? me.person : one.whose) === whose
         && one.said.includes(key)
@@ -130,7 +130,8 @@ export function hear(list: List, me: Me, { card }: Proven): Row | null {
     const base = row ?? { ...blank(me.key, null), self: true };
     const said = join(base.said, card.gone);
     const unexpectedGone = card.gone.some(key => key !== me.key && !isGone(list, me, key));
-    const conflict = base.conflict || unexpectedGone || (base.card !== null ? card.n > base.card.n : card.n >= 1);
+    const forked = base.card !== null && card.n === base.card.n && JSON.stringify(card) !== JSON.stringify(base.card);
+    const conflict = base.conflict || unexpectedGone || forked || (base.card !== null ? card.n > base.card.n : card.n >= 1);
     return said === base.said && conflict === base.conflict && row !== undefined ? null : { ...base, said, conflict };
   }
   if (!row?.card || row.gone || row.answer !== "yes" || row.card.device !== card.device || row.card.person !== card.person) return null;
@@ -242,16 +243,22 @@ export function ownCard(list: List, me: Me, first: FirstCard, published?: Card, 
   const keys = [...list.values()].filter(row => !row.self && !isOld(row.source) && row.card).map(row => row.source).sort();
   const minePublished = published && published.key === me.key ? published : undefined;
   const newer = minePublished && minePublished.n > (now?.n ?? 0) ? minePublished : undefined;
-  const agents = newer
-    ? base.agents.map(one => ({ ...one, answers: one.answers && !!newer.agents.find(its => its.id === one.id)?.answers }))
+  const forked = minePublished && now !== null && minePublished.n === now.n && JSON.stringify(minePublished) !== JSON.stringify(now) ? minePublished : undefined;
+  const reconcile = newer ?? forked;
+  const agents = reconcile
+    ? base.agents.map(one => ({ ...one, answers: one.answers && !!reconcile.agents.find(its => its.id === one.id)?.answers }))
     : base.agents;
   const knows = keys.filter(key => standing(list, me, key) === "alive").slice(0, 500);
-  const goneSet = new Set<string>(keys.filter(key => list.get(key)!.gone));
+  const goneSet = new Set<string>(
+    [...list.values()]
+      .filter(row => !row.self && !isOld(row.source) && !isUnsigned(row.source) && row.gone)
+      .map(row => row.source),
+  );
   for (const key of selfRow?.said ?? []) if (key !== me.key) goneSet.add(key);
   for (const key of minePublished?.gone ?? []) if (key !== me.key) goneSet.add(key);
   const gone = [...goneSet].sort().slice(0, 500);
   const nextBase = { ...base, agents, knows, gone };
-  if (now && !newer && JSON.stringify({ ...nextBase, n: now.n }) === JSON.stringify(now)) return now;
+  if (now && !reconcile && JSON.stringify({ ...nextBase, n: now.n }) === JSON.stringify(now)) return now;
   if (newer && JSON.stringify({ ...nextBase, n: newer.n }) === JSON.stringify(newer)) return { ...nextBase, n: newer.n };
   const n = Math.max(now?.n ?? 0, minePublished?.n ?? 0);
   return { ...nextBase, n: n + 1 };
@@ -271,7 +278,19 @@ export function renew(list: List, me: Me, before: "me" | "other"): readonly Row[
     kept: before === "me" ? selfRow.kept : [],
     conflict: false,
   };
-  if (before === "me") return [updatedSelf];
+  if (before === "me") {
+    const carried: Row[] = [updatedSelf];
+    for (const key of selfRow.said) {
+      if (key === me.key) continue;
+      const row = list.get(key);
+      if (!row) {
+        carried.push({ ...blank(key, null), gone: true });
+      } else if (!row.gone) {
+        carried.push({ ...row, gone: true, said: [] });
+      }
+    }
+    return carried;
+  }
   const cleared: Row[] = [updatedSelf];
   for (const row of list.values()) {
     if (row.source === me.key) continue;
@@ -306,7 +325,7 @@ export function who(
 }
 
 export function author(list: List, me: Me, wrote: Wrote): PersonId | null {
-  if (wrote.old) return null;
+  if (wrote.old || !wrote.by) return null;
   if (wrote.device === me.device) return wrote.by.person === me.person ? me.person : null;
   const row = writerOf(list, wrote.device);
   return row?.answer === "yes" && row.card?.person === wrote.by.person ? row.whose : null;
@@ -340,6 +359,7 @@ export function byline(
   language: "zh" | "en" = "en",
 ): Byline {
   const { by, device, old } = wrote;
+  if (!by) return { you: false, name: "", person: null, agent: null, sure: old ? "as-written" : "open" };
   const selfCard = list.get(me.key)?.card ?? defaultCard(me, first);
   if (old) {
     const from = oldFromOf(old);
@@ -557,11 +577,11 @@ export function rows(
   unanswered.sort();
   const ordered: Source[] = [...knownSources, ...unanswered].slice(0, 1000);
   return ordered.map(source => {
-    const self = source === me.key;
+    const isSelf = source === me.key;
     const row = list.get(source);
-    const card = self ? (row?.card ?? defaultCard(me, first)) : (row?.card ?? cards.get(source));
+    const card = isSelf ? (row?.card ?? defaultCard(me, first)) : (row?.card ?? cards.get(source));
     const is = standing(list, me, source);
-    const status: DeviceRow["is"] = self
+    const status: DeviceRow["is"] = isSelf
       ? "this"
       : is === "gone" || is === "stopped"
         ? is
@@ -574,7 +594,20 @@ export function rows(
             : row?.answer === "no"
               ? "not-mine"
               : "waiting";
-    const stopOwner = self ? me.person : (row?.whose ?? me.person);
+    const kept = row?.kept ?? [];
+    const stoppedBy = isSelf
+      ? [...stops(list, me, source, me.person)]
+      : row?.whose
+        ? [...stops(list, me, source, row.whose)]
+        : [...list.values()]
+            .filter(
+              one =>
+                !isGone(list, me, one.source)
+                && (one.self || one.answer === "yes")
+                && one.said.includes(source)
+                && !kept.includes(one.source),
+            )
+            .map(one => one.source);
     const code = !isUnsigned(source) && card ? codeOf(source) : null;
     return {
       source,
@@ -583,9 +616,9 @@ export function rows(
       code,
       is: status,
       whose: row?.whose ?? null,
-      stoppedBy: [...stops(list, me, source, stopOwner)],
-      knowsMe: !self && !!card?.knows.includes(me.key),
-      elsewhere: self ? [] : elsewhereFor(list, me, source, cards),
+      stoppedBy,
+      knowsMe: !isSelf && !!card?.knows.includes(me.key),
+      elsewhere: isSelf ? [] : elsewhereFor(list, me, source, cards),
       lastSeen: seenAt?.(source) ?? null,
     };
   });

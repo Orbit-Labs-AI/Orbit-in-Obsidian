@@ -4,6 +4,7 @@ import {
   type Task, type TaskAction, type TaskKey, type TaskLine, type TaskProfile, type taskModule,
 } from "../../contracts/task.ts";
 import { Refusal, type Eye, type Implementation, type Of, type Stamp } from "../../kernel/index.ts";
+import { authorOf, writtenAt } from "../../shared/author.ts";
 import { localDay } from "../../shared/day.ts";
 import { compileFilter, isFilter, type FieldValue } from "../../shared/filter.ts";
 import { closed, type TaskIndex } from "../../shared/tasks.ts";
@@ -124,7 +125,7 @@ async function profile(work: Work, input: Request, eye: Eye): Promise<TaskProfil
   const result: TaskProfile = {
     task: key, revision: row.$.revision,
     fields: part ? null : {
-      title, status, priority, start, due, estimate, archived, created: row.$.made.at, private: row.$.private,
+      title, status, priority, start, due, estimate, archived, created: writtenAt(row.$.made), private: row.$.private,
       description: { text: text.slice(0, limits.firstWords).toWellFormed(), more: text.length > limits.firstWords },
     },
     project: part ? null : belongs(row, index, eye),
@@ -185,9 +186,9 @@ export function reads(work: Work): Reads {
       for (; at < families.length && (!at || found.length + families[at]!.rows.length <= limit); at++) found.push(...families[at]!.rows);
       return {
         tasks: found.map(row => {
-          const { key, title, status, $: { revision, last: { at, by: { person, agent } } } } = row;
+          const { key, title, status, $: { revision, last } } = row, by = authorOf(last), at = writtenAt(last);
           return {
-            key, title, status, revision, at, by: solo && !agent ? null : { person, agent: agent?.id ?? null }, may: trash.may(row), parent: trash.parent(row),
+            key, title, status, revision, at, by: !by || solo && !by.agent ? null : { person: by.person, agent: by.agent?.id ?? null }, may: trash.may(row), parent: trash.parent(row),
             along: trash.along(row).slice(0, limits.atOnce - 1).map(({ key, $: { revision } }) => ({ key, revision })),
           };
         }),
@@ -227,8 +228,9 @@ export function reads(work: Work): Reads {
             prerequisites: row.prerequisites.filter(visible), related: [...index.related.get(key) ?? []].filter(visible), files,
             file: row.home && eye.nameOf(row.home.file) !== row.home.file ? [row.home.file, ...files] : files, start: row.start, due, estimate: row.estimate,
             assignees: held.assignees.map(one => one.to === "agent" ? one.agent : one.person),
-            askedBy: held.askedBy, acceptor: acceptorOf(held), archived: row.archived, created: localDay(row.$.made.at),
-            finished: finished ? localDay(finished.at) : null,
+            askedBy: held.askedBy, acceptor: acceptorOf(held), archived: row.archived,
+            created: ((at: string | null) => at ? localDay(at) : null)(writtenAt(row.$.made)),
+            finished: ((at: string | null) => at ? localDay(at) : null)(writtenAt(finished)),
             ...details, waits: waits?.has(key), concerns: concerns({ ...held, acceptance: details.acceptance }), run,
           };
           if (!tests.every(({ field, test }) => test(fields[field]))) continue;

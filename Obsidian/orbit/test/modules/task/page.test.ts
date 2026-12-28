@@ -141,7 +141,11 @@ test("alone no word of the page speaks of a team, in any state and in both langu
 });
 
 test("a record of which this device can't read a field shows what it has and says which, and nothing on it can be changed", async () => {
-  const { device, make, me, open, world } = await desk(), [key] = await make({ title: "Tide map", due: "2027-01-05", description: "Six creeks" }), page = await open(key!);
+  const { device, make, me, open, world } = await desk();
+  const [prior] = await make({ title: "Proof" }), [linked] = await make({ title: "Peer" });
+  const [key] = await make({ title: "Tide map", due: "2027-01-05", description: "Six creeks", prerequisites: [prior!], related: [linked!], subtasks: [{ title: "Cover" }] });
+  await make({ title: "After", prerequisites: [key!] });
+  const page = await open(key!);
   strictEqual(page.here.fate, "here");
   await world.finish(me.call(updateTask, { tasks: [key!], set: { due: "2027-01-06" } }));
   const acts = device.disk.names("log").flatMap(name => device.disk.peek(name)!.trim().split("\n").map(line => JSON.parse(line))).filter(one => one.do?.some((each: { set?: object }) => each.set && "due" in each.set)), last = acts.at(-1);
@@ -151,6 +155,7 @@ test("a record of which this device can't read a field shows what it has and say
   const { now, parts } = page.seen;
   ok(now.fate === "damaged", now.fate);
   deepStrictEqual([now.item.title, now.lines.map(line => line.with!["fields"]), "steps" in now], ["Tide map", ["截止日期"], false]);
+  deepStrictEqual(Object.fromEntries(Object.entries(parts).map(([name, list]) => [name, list.length])), { subtasks: 1, prerequisites: 1, dependents: 1, related: 1 });
   ok(Object.values(parts).every(rows => rows.every(row => !row.remove && !row.tick)));
 });
 
@@ -297,4 +302,29 @@ test("open work below a finished task stays when that is deleted, because Restor
   deepStrictEqual([step.along, step.says![0]!.with!["name"]], [undefined, "Late"]);
   await on(answer(step));
   deepStrictEqual([me.fate(tasks, root), me.fate(tasks, late)], ["deleted", "here"]);
+});
+
+test("an imported deleted task without writer or time says unknown in a team and stays quiet alone", async () => {
+  for (const mode of ["solo", "team"] as const) {
+    const { open, orbit, world } = await desk("ada", mode === "team" ? Member : Alone);
+    const key = "task:old-gone" as TaskKey;
+    const set = { title: "Old gone", status: "todo", priority: "none", rank: "m", archived: false };
+    const sum1 = await orbit.store.hash(["old.md", null, null, null, set]);
+    const first = await world.finish(orbit.store.commit({
+      by: { person: "gh-bob" }, via: "window", op: "task.import",
+      do: [{ in: tasks.id, id: key, made: true, seen: [], set, old: { from: "dev23", place: "old.md", sum: sum1 } }],
+    }));
+    const sum2 = await orbit.store.hash(["old.md", null, null, null, null]);
+    await world.finish(orbit.store.commit({
+      by: { person: "gh-bob" }, via: "window", op: "task.import",
+      do: [{ in: tasks.id, id: key, seen: [first.act], set: { $gone: true }, for: { $gone: { "*": [first.act] } }, old: { from: "dev23", place: "old.md", sum: sum2 } }],
+    }));
+    await world.run();
+    const shown = (await open(key)).seen.now as unknown as { fate: string; lines: readonly { words: { en: string; zh: string } }[] };
+    strictEqual(shown.fate, "deleted");
+    strictEqual(shown.lines[0]!.words.en, mode === "team" ? "Deleted by unknown. This is what it said last." : "Deleted. This is what it said last.");
+    ok(!shown.lines[0]!.words.en.includes("gh-bob"));
+    const listed = (await world.finish(orbit.me.call(listDeleted, {}))).out.tasks.find(one => one.key === key)!;
+    deepStrictEqual([listed.at, listed.by], [null, null]);
+  }
 });

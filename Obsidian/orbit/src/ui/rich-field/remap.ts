@@ -144,12 +144,17 @@ export function bring(view: EditorView, text: string, spec: TransactionSpec): vo
   view.dispatch({ ...(hunks.length ? { changes: hunks } : {}), ...spec });
 }
 
-export function remapAllPicks(before: string, after: string, picks: readonly Picked[]): PickState {
+export function remapAllPicks(
+  before: string,
+  after: string,
+  picks: readonly Picked[],
+  forced?: ReadonlySet<string>,
+): PickState {
   if (!picks.length) return EMPTY_PICKS;
   const afterDoc = Text.of(after.split("\n"));
-  if (before === after) return partitionPicks(afterDoc, picks);
+  if (before === after) return partitionPicks(afterDoc, picks, forced);
   const hunks = diffHunks(before, after);
-  if (!hunks.length) return partitionPicks(afterDoc, picks);
+  if (!hunks.length) return partitionPicks(afterDoc, picks, forced);
   const changes = ChangeSet.of(hunks, before.length);
   const intact: Picked[] = [];
   for (const pick of picks) {
@@ -163,7 +168,7 @@ export function remapAllPicks(before: string, after: string, picks: readonly Pic
     const to = changes.mapPos(pick.to, -1);
     intact.push({ ...pick, from, to });
   }
-  return partitionPicks(afterDoc, intact);
+  return partitionPicks(afterDoc, intact, forced);
 }
 
 export function remapPicks(before: string, after: string, picks: readonly Picked[]): readonly Picked[] {

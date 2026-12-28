@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { collection } from "../../../src/kernel/store/record.ts";
-import { byPerson, flag, key, named, one, text } from "../../../src/kernel/store/schema.ts";
+import { byPerson, flag, key, maybe, named, one, text } from "../../../src/kernel/store/schema.ts";
 import { Tx } from "../../../src/kernel/store/tx.ts";
 import { open, type Device } from "./adapter.ts";
 
@@ -35,6 +35,33 @@ test("a byPerson vote with countsFor lets colleagues vote and puts votes in ques
   } finally {
     await ann.close();
     await ben.close();
+  }
+});
+
+test("a revision covers my ballot, the wording I saw, and every ballot when counting the result", { tags: ["store.field-merge"] }, async () => {
+  const poll = collection({ id: "vote.poll", feature: "vote.cast", key: { id: key("poll") },
+    fields: { question: text(80), votes: byPerson(flag()), counted: maybe(flag()) },
+    countsFor: { votes: ["question"], counted: ["votes"] },
+  });
+  const ann = await open(1, { person: "ann" }), bob = await open(2, { person: "bob" });
+  try {
+    const id = "poll:1";
+    await decide(ann, poll, tx => tx.create(poll, { question: "Which paper?" }, { key: id }));
+    const before = ann.store.table(poll).revision(id);
+    await bob.receive(ann.files());
+    await decide(bob, poll, tx => tx.change(poll, id, { votes: true }));
+    await ann.receive(bob.files());
+    const cast = () => decide(ann, poll, tx => { tx.expect(before); tx.change(poll, id, { votes: false }); });
+    await assert.rejects(decide(ann, poll, tx => { tx.expect(before); tx.change(poll, id, { counted: true }); }), { code: "changed" });
+    await cast();
+    assert.deepEqual(ann.store.lookUp.get(poll, id)?.votes, { ann: false, bob: true });
+    await assert.rejects(cast(), { code: "changed" });
+    const shown = ann.store.table(poll).revision(id);
+    await decide(ann, poll, tx => tx.change(poll, id, { question: "Which binder?" }));
+    await assert.rejects(decide(ann, poll, tx => { tx.expect(shown); tx.change(poll, id, { votes: true }); }), { code: "changed" });
+  } finally {
+    await ann.close();
+    await bob.close();
   }
 });
 

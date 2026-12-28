@@ -1,5 +1,6 @@
 import { placesOf, type Choice, type ItemNow, type Line, type Row, type Seen, type Step, type Text, type Values, type Workspace } from "../../contracts/detail.ts";
 import type { Day, Key, Name, Stamp, Type } from "../../kernel/index.ts";
+import { authorOf, writtenAt } from "../../shared/author.ts";
 import { localDay } from "../../shared/day.ts";
 import { newsOf, questionWords } from "../../shared/question.ts";
 import {
@@ -31,7 +32,7 @@ const words = {
   advanced: ["谁可以修改，以及平常用不到的内容。", "Who may change it, and what is rarely needed."], create: ["新建", "Create"], unfinished: ["“{title}”写到一半，还没有新建。", "{title} was begun and isn’t created yet."], untitled: ["没有标题的条目", "An item without a title"],
   goOn: ["接着写", "Go on with it"], discard: ["丢弃", "Throw it away"], elsewhere: ["归到别处", "Put it elsewhere"], belongs: ["归到项目或任务", "Put it in a project or task"], out: ["移出“{title}”", "Take it out of {title}"],
   versions: ["{name}有两个版本：“{here}”（{mine}）和“{other}”（{theirs}）。", "{name} has two versions: {here} ({mine}) and {other} ({theirs})."], versionsLong: ["{name}有两个版本：这里显示的（{mine}）和下面的另一个（{theirs}）。", "{name} has two versions: the one shown here ({mine}) and the other one below ({theirs})."],
-  keep: ["保留这里的", "Keep the one here"], takeOther: ["换成另一个", "Take the other one"], otherVersion: ["{name}的另一个版本", "The other version of {name}"], wroteBy: ["{who}，{when}", "{who}, {when}"], yes: ["是", "Yes"],
+  keep: ["保留这里的", "Keep the one here"], takeOther: ["换成另一个", "Take the other one"], otherVersion: ["{name}的另一个版本", "The other version of {name}"], wroteBy: ["{who}，{when}", "{who}, {when}"], unknownOrigin: ["未知", "unknown"], yes: ["是", "Yes"],
 } satisfies Record<string, Words>;
 
 interface Held { readonly value: unknown; readonly typed: State<string>; readonly seen: Seen | null }
@@ -219,8 +220,14 @@ export class PageView extends View {
 
   wrote(stamp: Stamp | null): Words {
     if (!stamp) return words.nothing;
-    const { by, at } = stamp, time = new Date(at), when = both(language => `${formatDay(localDay(at) as Day, language)} ${String(time.getHours()).padStart(2, "0")}:${String(time.getMinutes()).padStart(2, "0")}`);
-    return !by.agent && this.workspace === "solo" ? when : fill(words.wroteBy, { who: asWritten(by.agent ? by.agent.id : this.source.nameOf("person", by.person)), when });
+    const by = authorOf(stamp), at = writtenAt(stamp);
+    const when = at ? (() => {
+      const time = new Date(at);
+      return both(language => `${formatDay(localDay(at) as Day, language)} ${String(time.getHours()).padStart(2, "0")}:${String(time.getMinutes()).padStart(2, "0")}`);
+    })() : null;
+    if (this.workspace === "solo" && !by?.agent) return when ?? words.unknownOrigin;
+    const who = by ? asWritten(by.agent ? by.agent.id : this.source.nameOf("person", by.person)) : words.unknownOrigin;
+    return when ? fill(words.wroteBy, { who, when }) : who;
   }
   version({ path, field }: Rival, { value }: Version): Words {
     const known = path === field && this.page.data.fields[field], type = this.page.typeOf(field);

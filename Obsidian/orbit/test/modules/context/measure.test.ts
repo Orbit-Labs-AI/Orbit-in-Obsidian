@@ -2,7 +2,9 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import { commentModule, createComment, replyTo } from "../../../src/contracts/comment.ts";
 import { contextModule, packContext } from "../../../src/contracts/context.ts";
+import { detailModule } from "../../../src/contracts/detail.ts";
 import { documentModule, ensureFile, files } from "../../../src/contracts/document.ts";
+import { editorModule } from "../../../src/contracts/editor.ts";
 import { asks, type Handle } from "../../../src/contracts/mention.ts";
 import { createProject, projectModule } from "../../../src/contracts/project.ts";
 import { createTask, taskModule } from "../../../src/contracts/task.ts";
@@ -26,7 +28,9 @@ test("measures wall time and packet size across all six required real-kernel sce
   const world = new World(101);
   const vault = new VaultFiles(() => Math.floor(world.now), () => undefined);
   const allModules: Module[] = [
+    { of: detailModule, load: () => import("../../../src/modules/detail/index.ts") },
     { of: documentModule, load: () => import("../../../src/modules/document/index.ts") },
+    { of: editorModule, load: () => import("../../../src/modules/editor/index.ts") },
     { of: projectModule, load: () => import("../../../src/modules/project/index.ts") },
     { of: taskModule, load: () => import("../../../src/modules/task/index.ts") },
     { of: commentModule, load: async () => ({ default: createCommentModule({ privacy: () => "shared" }) }) },

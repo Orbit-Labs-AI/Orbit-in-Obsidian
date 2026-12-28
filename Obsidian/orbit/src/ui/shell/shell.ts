@@ -148,8 +148,7 @@ export class Shell extends Component {
           el.classList.add("mod-clickable", "orbit-status-item");
           el.style.display = "none";
           const data = item.data as StatusData;
-          const onClick = () => { if (data.opens) void this.open(data.opens).catch(err => this.host.report(err, this.here)); };
-          el.addEventListener("click", onClick);
+          const stopClick = this.host.life.on(el, "click", () => { if (data.opens) void this.open(data.opens).catch(err => this.host.report(err, this.here)); });
           const sub = new AbortController();
           const itemStay = orbit.stay(orbit.me, AbortSignal.any([attached.signal, sub.signal]));
           const show = (next: { readonly words: string; readonly tone?: "quiet" | "attention" }) => {
@@ -160,7 +159,7 @@ export class Shell extends Component {
           void (item.code ? Promise.resolve(item.code) : item.load()).then(fn => {
             if (!sub.signal.aborted && typeof fn === "function") fn(itemStay, show);
           }).catch(err => this.host.report(err, this.here));
-          this.#statusEnds.set(item.id, () => { sub.abort(); el.removeEventListener("click", onClick); el.remove(); });
+          this.#statusEnds.set(item.id, () => { sub.abort(); stopClick(); el.remove(); });
         }
       });
     }

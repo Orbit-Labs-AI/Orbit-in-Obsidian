@@ -201,6 +201,11 @@ export class Board {
     return this.stay.call(openNew, { by: taskItem.creates!.by.id, with: { ...project && { project }, ...status && { status } } })
   }
 
+  mayRestore(row: InTrash): boolean {
+    this.#rights.value
+    return row.may && this.stay.may(restoreTask, { tasks: [row.key] }).yes
+  }
+
   restore({ key, title, revision, along }: InTrash, event: Event): Promise<Came> {
     const back = act(restoreTask, { tasks: [key, ...along.map(one => one.key)] }, [revision, ...along.map(one => one.revision)]), n = along.length, keys = [key, ...along.map(one => one.key)]
     if (keys.some(one => this.#moving.has(one)) || this.stay.fate(taskRecords, key) !== "deleted") return Promise.resolve("refused")

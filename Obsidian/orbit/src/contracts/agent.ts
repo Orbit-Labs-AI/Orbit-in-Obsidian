@@ -51,6 +51,8 @@ export const reasons = {
   model: { zh: "模型服务出错", en: "The model provider reported an error" },
   steps: { zh: "达到步数上限", en: "It reached the number of steps one run may take" },
   time: { zh: "超过时间上限", en: "It took longer than one run may take" },
+  changed: { zh: "提问之后，条件或 Agent 要读的内容有变化，没有发出任何内容", en: "The terms or what the agent was to read have changed since the question; nothing was sent" },
+  cut: { zh: "回答到了长度上限，没有写完", en: "The answer reached its longest length before it was finished" },
   "no-answer": { zh: "Agent 结束了，但没有给出回答", en: "The agent ended without an answer" },
   "not-placed": { zh: "回答没有写入原处", en: "The answer couldn’t be written in its place" },
 } as const satisfies Record<string, Words>;
@@ -158,10 +160,11 @@ export interface Handoff {
   readonly ask: Ask;
   readonly terms: Terms;
   readonly signal: AbortSignal;
+  readonly as: Speaker;
   publish(write: (signal: AbortSignal) => PromiseLike<Key | null>): Promise<void>;
 }
 export interface Driver {
-  terms(request: NewRequest, signal: AbortSignal): Promise<Terms>;
+  terms(request: NewRequest, as: Speaker): Promise<Terms>;
   run(handoff: Handoff): Promise<Why | null>;
 }
 export const drivers = point<{ readonly agent: string }, Driver>({
@@ -189,10 +192,10 @@ export const agentModule = contract({
   points: [answering, desk, drivers, requestsView],
   gives: [
     answerGift,
-    give(requestsView, { id: "agent.requests-here", feature: "agent.progress", data: {} }),
-    give(parts, { id: "agent.on-task", feature: "agent.progress", data: { on: ["task"], name: { zh: "AlphainO", en: "AlphainO" }, place: "main", order: 90, as: "own" } }),
     give(below, { id: "agent.below-comment", feature: "agent.progress", data: {} }),
     give(desk, { id: "agent.here", feature: "agent.progress", data: {} }),
+    give(parts, { id: "agent.on-task", feature: "agent.progress", data: { on: ["task"], name: { zh: "AlphainO", en: "AlphainO" }, place: "main", order: 90, as: "own" } }),
+    give(requestsView, { id: "agent.requests-here", feature: "agent.progress", data: {} }),
   ],
 });
 
