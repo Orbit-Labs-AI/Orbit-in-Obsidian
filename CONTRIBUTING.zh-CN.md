@@ -34,7 +34,7 @@ npm test
 
 在新克隆中从已审阅的版本运行一次 `node scripts/repo-check.mjs install`。它将检查脚本、`pre-commit` 和 `commit-msg` 复制到共享的 Git 钩子目录。所有工作树都会使用这些副本，即便所在分支没有这个脚本。已自定义 `core.hooksPath` 或存在冲突文件时，安装程序会停止。更新前请先将已安装的副本与审阅过的版本比较，再进行替换。
 
-在主题分支提交。用纯 ASCII 写 `type(scope): summary`，最多 120 个字符，作用域全小写，类型从 `feat`、`fix`、`perf`、`refactor`、`docs`、`test`、`chore`、`build`、`ci`、`style` 或 `revert` 中选择，例如 `fix(core): preserve the original file`。Git 自动生成的撤销和重新应用标题可以包裹符合规范的原始标题或合并标题。钩子拒绝向 `main`、`next`、`orbit-collab` 和 `orbit-personal` 直接提交，检查暂存区中疑似凭据、空白字符问题及新生成的构建产物。测试中的 URL 密码可以使用占位符 `pass`、`password`、`secret`、`token`、`$NAME` 或 `${...}`，或使用保留主机名，如 `example.invalid`、`example.com`、`example.net`、`example.org`、`*.test` 和 `localhost`。故意损坏、包含冲突标记或行尾空格的测试样本，可在 `.gitattributes` 中声明 `-whitespace conflict-marker-size=99`。已纳入版本控制的插件包仍须与源码一致。
+在主题分支提交。用纯 ASCII 写 `type(scope): summary`，最多 120 个字符，作用域全小写，类型从 `feat`、`fix`、`perf`、`refactor`、`docs`、`test`、`chore`、`build`、`ci`、`style` 或 `revert` 中选择，例如 `fix(core): preserve the original file`。提交钩子和拉取请求标题限制为 120 个字符，而提交范围检查对已写入的分支提交放宽至 140 个字符。Git 自动生成的撤销和重新应用标题可以包裹符合规范的原始标题或合并标题。钩子拒绝向 `main`、`next`、`orbit-collab` 和 `orbit-personal` 直接提交，检查暂存区中疑似凭据、空白字符问题及新生成的构建产物。测试中的 URL 密码可以使用占位符 `pass`、`password`、`secret`、`token`、`$NAME` 或 `${...}`，或使用保留主机名，如 `example.invalid`、`example.com`、`example.net`、`example.org`、`*.test` 和 `localhost`。故意损坏、包含冲突标记或行尾空格的测试样本，可在 `.gitattributes` 中声明 `-whitespace conflict-marker-size=99`。已纳入版本控制的插件包仍须与源码一致。
 
 以 `HEAD` 的祖先提交为 `BASE`，运行 `node scripts/repo-check.mjs range BASE HEAD`。该命令逐次检查提交，包括后续已删除的文件。提交范围检查需要 Git 2.41 或更高版本。已推送的改动被拒绝时不要改写历史，请从目标分支另建干净的主题分支，只重新应用修正过的改动。如果泄露了凭据，第一步是撤销凭据。钩子不会拦截撤销、拣选和无冲突的合并，也看不到未跟踪的文件、其他克隆或直接推送，请亲自审阅改动。
 
@@ -86,6 +86,8 @@ npm test
 | 有哪些页面 | [全部文档](https://github.com/Orbit-Labs-AI/Orbit-in-Obsidian/blob/orbit-collab/docs/README.zh-CN.md)。不再成立的页面移到 `docs/archive/`，由那里的 README 写明被什么取代 |
 
 个人效率版的说明在它自己的 [README](Obsidian/orbit-personal/README.zh-CN.md)、[设计](Obsidian/orbit-personal/docs/design.md)（英文）和[开发指南](Obsidian/orbit-personal/docs/development.md)（英文）里。
+
+在 `Obsidian/orbit/` 中新增或修改功能时，更新 `Obsidian/orbit/src/modules/<module>/features.ts` 中的功能行、`Obsidian/orbit/src/contracts/<module>.ts` 中的契约以及测试标签，然后在仓库根目录运行 `npm run check:registry`。
 
 ## 设计与迭代准则
 

@@ -1,0 +1,368 @@
+import { existsSync, globSync, readdirSync, readFileSync } from "node:fs";
+import { join, relative, sep } from "node:path";
+import { pathToFileURL } from "node:url";
+import type {
+  ContractLike, Declaration, Feature, FeatureId, LabelEntry, Module, ModuleEntry, Old, OldKey, Ref, RegistryInput, WordEntry,
+} from "./types.ts";
+import { check, parseOldKey, projectContract, projectOrbitContract, readTests, sortThings } from "./check.ts";
+import { checkVocabulary } from "./words.ts";
+
+function readJsonLines<T>(file: string, label = file): T[] {
+  if (!existsSync(file)) throw new Error(`${label}: missing required registry file`);
+  const raw = readFileSync(file, "utf8");
+  const out: T[] = [];
+  const lines = raw.split(/\r?\n/);
+  for (let i = 0; i < lines.length; i++) {
+    const line = lines[i]!.trim();
+    if (!line) continue;
+    try {
+      out.push(JSON.parse(line) as T);
+    } catch (error) {
+      throw new Error(`${label}:${i + 1}: ${error instanceof Error ? error.message : String(error)}`);
+    }
+  }
+  return out;
+}
+
+function readKeyLines(file: string, optional = false, label = file): string[] {
+  if (!existsSync(file)) {
+    if (optional) return [];
+    throw new Error(`${label}: missing required registry file`);
+  }
+  return readFileSync(file, "utf8").split(/\r?\n/).map(line => line.trim()).filter(Boolean);
+}
+
+async function loadModule<T>(absPath: string, relPath: string): Promise<T> {
+  try {
+    return await import(pathToFileURL(absPath).href) as T;
+  } catch (error) {
+    throw new Error(`${relPath}: ${error instanceof Error ? error.message : String(error)}`);
+  }
+}
+
+function findExportedContracts(exported: Record<string, unknown>, moduleId?: string): ContractLike[] {
+  const seen = new Set<object>();
+  const out: ContractLike[] = [];
+  for (const value of Object.values(exported)) {
+    if (!value || typeof value !== "object" || seen.has(value)) continue;
+    const candidate = value as Partial<ContractLike>;
+    if (typeof candidate.id !== "string" || "kind" in candidate) continue;
+    if (moduleId !== undefined && candidate.id !== moduleId) continue;
+    if (!candidate.name && !candidate.words) continue;
+    seen.add(value);
+    out.push(candidate as ContractLike);
+  }
+  return out;
+}
+
+function legacyPluginDirs(rootDir: string): Map<string, string> {
+  const dirs = new Map<string, string>();
+  const obsidianDir = join(rootDir, "Obsidian");
+  if (!existsSync(obsidianDir)) return dirs;
+  for (const entry of readdirSync(obsidianDir, { withFileTypes: true })) {
+    if (!entry.isDirectory() || entry.name === "orbit" || entry.name === "orbit-personal") continue;
+    const full = join(obsidianDir, entry.name);
+    dirs.set(entry.name, full);
+    const manifestPath = join(full, "manifest.json");
+    if (existsSync(manifestPath)) {
+      try {
+        const parsed = JSON.parse(readFileSync(manifestPath, "utf8")) as { id?: unknown };
+        if (typeof parsed.id === "string" && parsed.id && parsed.id !== "orbit") dirs.set(parsed.id, full);
+      } catch {
+      }
+    }
+  }
+  return dirs;
+}
+
+export function findLiveTeamKeys(
+  rootDir: string,
+  releasedTeam: ReadonlySet<OldKey>,
+  claimedKeys: ReadonlySet<OldKey>,
+): { live: Set<OldKey>; unclaimedByPlugin: Record<string, number> } {
+  const live = new Set<OldKey>();
+  const counts = new Map<string, number>();
+  const dirs = legacyPluginDirs(rootDir);
+  const sourceCache = new Map<string, boolean>();
+
+  const hasPluginSource = (plugin: string, dir: string): boolean => {
+    let has = sourceCache.get(plugin);
+    if (has === undefined) {
+      const files = globSync("**/*.{js,mjs,cjs,ts}", { cwd: dir, exclude: ["node_modules", "test", "locales"] })
+        .map(file => file.split(sep).join("/"))
+        .filter(file => file !== "main.js" && !file.startsWith("test/") && !file.includes("/test/") && !file.startsWith("locales/") && !file.includes("/locales/"));
+      has = files.length > 0;
+      sourceCache.set(plugin, has);
+    }
+    return has;
+  };
+
+  for (const key of releasedTeam) {
+    if (claimedKeys.has(key)) continue;
+    const parsed = parseOldKey(key);
+    if (!parsed || parsed.product !== "team") continue;
+    const dir = dirs.get(parsed.plugin);
+    if (!dir || !hasPluginSource(parsed.plugin, dir)) continue;
+    live.add(key);
+    counts.set(parsed.plugin, (counts.get(parsed.plugin) ?? 0) + 1);
+  }
+  const unclaimedByPlugin: Record<string, number> = {};
+  for (const plugin of [...counts.keys()].sort()) unclaimedByPlugin[plugin] = counts.get(plugin)!;
+  return { live, unclaimedByPlugin };
+}
+
+export type RepoCheckOptions = {
+  readonly release?: boolean;
+  readonly full?: boolean;
+  readonly prove?: (id: FeatureId, testFiles: readonly string[]) => boolean;
+};
+
+export async function loadRepoRegistry(rootDir: string, options: RepoCheckOptions = {}) {
+  const orbitDir = join(rootDir, "Obsidian", "orbit");
+  const registryDir = join(orbitDir, "registry");
+  const errors: string[] = [];
+
+  const words = readJsonLines<WordEntry>(join(registryDir, "words.jsonl"), "registry/words.jsonl");
+  const moduleEntries = readJsonLines<ModuleEntry>(join(registryDir, "modules.jsonl"), "registry/modules.jsonl");
+  const releasedTeam = new Set(readKeyLines(join(registryDir, "released-team.txt"), false, "registry/released-team.txt") as OldKey[]);
+  const releasedPersonal = new Set(readKeyLines(join(registryDir, "released-personal.txt"), false, "registry/released-personal.txt") as OldKey[]);
+  const releasedOrbit = new Set(readKeyLines(join(registryDir, "released-orbit.txt"), true, "registry/released-orbit.txt") as OldKey[]);
+  const origins = new Set(readKeyLines(join(registryDir, "origins.txt"), false, "registry/origins.txt"));
+  const old = readJsonLines<Old>(join(registryDir, "old.jsonl"), "registry/old.jsonl");
+
+  errors.push(...checkVocabulary(words, moduleEntries));
+
+  let prevOld = "";
+  for (const row of old) {
+    if (prevOld && row.old < prevOld) {
+      errors.push(`old.jsonl: keep rows in the order of their old keys (${row.old} comes before ${prevOld})`);
+    }
+    prevOld = row.old;
+  }
+
+  const validModuleIds = new Set(moduleEntries.map(m => m.id));
+  const featuresByModule = new Map<string, readonly Feature[]>();
+  const modulesDir = join(orbitDir, "src", "modules");
+  if (existsSync(modulesDir)) {
+    const entries = readdirSync(modulesDir, { withFileTypes: true }).filter(e => e.isDirectory()).sort((a, b) => a.name.localeCompare(b.name));
+    for (const entry of entries) {
+      const featuresPath = join(modulesDir, entry.name, "features.ts");
+      if (!existsSync(featuresPath)) continue;
+      const rel = `src/modules/${entry.name}/features.ts`;
+      if (!validModuleIds.has(entry.name)) {
+        errors.push(`${rel}: ${entry.name} is not a registered module in registry/modules.jsonl`);
+        continue;
+      }
+      const imported = await loadModule<{ features?: unknown }>(featuresPath, rel);
+      if (!Array.isArray(imported.features)) {
+        errors.push(`${rel}: export a features array`);
+        continue;
+      }
+      featuresByModule.set(entry.name, imported.features as readonly Feature[]);
+    }
+  }
+
+  const contractsByModule = new Map<string, { file: string; contract: ContractLike | null; declarations?: readonly Declaration[] }>();
+  const registerContractFile = async (absPath: string, expectedId?: string) => {
+    const rel = relative(orbitDir, absPath).split(sep).join("/");
+    const imported = await loadModule<Record<string, unknown>>(absPath, rel);
+    const foundList = findExportedContracts(imported);
+    if (foundList.length > 1) {
+      errors.push(`${rel}: export only one Contract per file (found ${foundList.map(c => c.id).join(", ")})`);
+      return;
+    }
+    const found = foundList[0];
+    if (found) {
+      if (found.id === "orbit") {
+        errors.push(`${rel}: only src/kernel/own.ts may declare the "orbit" contract`);
+        return;
+      }
+      if (!validModuleIds.has(found.id)) {
+        errors.push(`${rel}: module "${found.id}" is not a registered module in registry/modules.jsonl`);
+        return;
+      }
+      if (expectedId && found.id !== expectedId) {
+        errors.push(`${rel}: contract id "${found.id}" does not match filename "${expectedId}"`);
+        return;
+      }
+      if (contractsByModule.has(found.id)) {
+        errors.push(`${rel}: duplicate contract for module "${found.id}" (already declared in ${contractsByModule.get(found.id)!.file})`);
+        return;
+      }
+      contractsByModule.set(found.id, { file: rel, contract: found });
+      return;
+    }
+    if (Array.isArray(imported["declarations"])) {
+      if (!expectedId || !validModuleIds.has(expectedId)) {
+        errors.push(`${rel}: declarations must belong to a registered module in registry/modules.jsonl`);
+        return;
+      }
+      if (contractsByModule.has(expectedId)) {
+        errors.push(`${rel}: duplicate contract for module "${expectedId}" (already declared in ${contractsByModule.get(expectedId)!.file})`);
+        return;
+      }
+      contractsByModule.set(expectedId, { file: rel, contract: null, declarations: imported["declarations"] as readonly Declaration[] });
+      return;
+    }
+    if (expectedId && validModuleIds.has(expectedId)) {
+      errors.push(`${rel}: export a Contract object or declarations array`);
+    }
+  };
+
+  const contractsDir = join(orbitDir, "src", "contracts");
+  if (existsSync(contractsDir)) {
+    const files = readdirSync(contractsDir, { withFileTypes: true })
+      .filter(e => e.isFile() && e.name.endsWith(".ts") && !e.name.endsWith(".d.ts"))
+      .sort((a, b) => a.name.localeCompare(b.name));
+    for (const entry of files) {
+      await registerContractFile(join(contractsDir, entry.name), entry.name.slice(0, -3));
+    }
+  }
+
+  if (existsSync(modulesDir)) {
+    const entries = readdirSync(modulesDir, { withFileTypes: true }).filter(e => e.isDirectory()).sort((a, b) => a.name.localeCompare(b.name));
+    for (const entry of entries) {
+      const modContract = join(modulesDir, entry.name, "contract.ts");
+      if (existsSync(modContract)) await registerContractFile(modContract, entry.name);
+    }
+  }
+
+  const orbitByModule = new Map<string, { things: Declaration[]; refs: { at: string; target: Ref }[] }>();
+  const orbitLabels: LabelEntry[] = [];
+  const ownPath = join(orbitDir, "src", "kernel", "own.ts");
+  if (existsSync(ownPath)) {
+    const imported = await loadModule<Record<string, unknown>>(ownPath, "src/kernel/own.ts");
+    const foundList = findExportedContracts(imported);
+    if (foundList.length > 1) {
+      errors.push(`src/kernel/own.ts: export only one Contract per file (found ${foundList.map(c => c.id).join(", ")})`);
+    } else if (foundList[0]) {
+      const projected = projectOrbitContract(foundList[0], validModuleIds, {
+        contractFile: "src/kernel/own.ts",
+        implFile: "src/kernel/own.ts",
+      });
+      errors.push(...projected.errors);
+      for (const [modId, bucket] of projected.byModule) orbitByModule.set(modId, bucket);
+      orbitLabels.push(...projected.labels);
+    }
+  }
+
+  const modules: Module[] = moduleEntries.map(entry => {
+    const features = featuresByModule.get(entry.id) ?? [];
+    const contractRec = contractsByModule.get(entry.id);
+    const orbitExtra = orbitByModule.get(entry.id);
+    let things: Declaration[] = [];
+    let refs: { at: string; target: Ref }[] = [];
+    let labels: LabelEntry[] = [];
+    let contractFile: string | undefined;
+    let implFile: string | undefined;
+    let needs: readonly string[] = entry.needs ?? [];
+
+    if (contractRec?.contract) {
+      const projected = projectContract(contractRec.contract, features, {
+        contractFile: contractRec.file,
+        implFile: `src/modules/${entry.id}/index.ts`,
+        ...(entry.shown !== undefined ? { shown: entry.shown } : {}),
+      });
+      errors.push(...projected.errors);
+      things = [...projected.module.things];
+      refs = [...(projected.module.refs ?? [])];
+      labels = [...(projected.module.labels ?? [])];
+      contractFile = projected.module.contractFile;
+      implFile = projected.module.implFile;
+      needs = projected.module.needs;
+    } else if (contractRec?.declarations) {
+      things = contractRec.declarations.map(d => ({ ...d, at: d.at ?? `${contractRec.file}#${d.kind}:${d.id}` }));
+      contractFile = contractRec.file;
+      implFile = `src/modules/${entry.id}/index.ts`;
+    }
+
+    if (orbitExtra) {
+      things = sortThings([...things, ...orbitExtra.things]);
+      refs = [...refs, ...orbitExtra.refs];
+    }
+    if (entry.id === "runtime" && orbitLabels.length) {
+      labels = [...labels, ...orbitLabels];
+    }
+
+    return {
+      id: entry.id,
+      zh: entry.zh,
+      en: entry.en,
+      ...(entry.shown !== undefined ? { shown: entry.shown } : {}),
+      needs,
+      features,
+      things,
+      ...(refs.length ? { refs } : {}),
+      ...(labels.length ? { labels } : {}),
+      ...(contractFile ? { contractFile } : {}),
+      ...(implFile ? { implFile } : {}),
+    };
+  });
+
+  const testFiles: { testFile: string; source: string }[] = [];
+  const testDir = join(orbitDir, "test");
+  if (existsSync(testDir)) {
+    const foundTests = globSync("**/*.test.{ts,mts,cts,js,mjs,cjs}", { cwd: testDir })
+      .map(file => file.split(sep).join("/"))
+      .sort();
+    for (const file of foundTests) {
+      testFiles.push({ testFile: `test/${file}`, source: readFileSync(join(testDir, file), "utf8") });
+    }
+  }
+  const { tests } = readTests(testFiles, options.prove);
+
+  const released = new Set<OldKey>([...releasedTeam, ...releasedOrbit]);
+  const claimedKeys = new Set<OldKey>([
+    ...modules.flatMap(m => m.things.flatMap(t => t.replaces ?? [])),
+    ...old.filter(o => !o.to && released.has(o.old as OldKey)).map(o => o.old as OldKey),
+  ]);
+  const liveScan = findLiveTeamKeys(rootDir, releasedTeam, claimedKeys);
+  const live = options.release ? new Set<OldKey>() : liveScan.live;
+  const partial = options.release || options.full ? false : featuresByModule.size < moduleEntries.length;
+
+  const input: RegistryInput = {
+    modules,
+    words,
+    released,
+    awaited: releasedPersonal,
+    live,
+    rows: origins,
+    old,
+    tests,
+    partial,
+  };
+
+  const result = check(input, Boolean(options.release));
+  const allErrors = [...errors, ...result.errors];
+  const counts = {
+    open: result.rows.filter(r => r.state === "open").length,
+    tested: result.rows.filter(r => r.state === "tested").length,
+    proven: result.rows.filter(r => r.state === "proven").length,
+  };
+  const ownedOrigins = new Set(old.filter(o => origins.has(o.old)).map(o => o.old)).size;
+
+  return {
+    input,
+    result,
+    errors: allErrors,
+    summary: {
+      partial,
+      proofReader: options.prove ? "supplied" : "none (awaiting zone quality; all features stay unproven)",
+      modulesLoaded: featuresByModule.size,
+      modulesTotal: moduleEntries.length,
+      contractsLoaded: contractsByModule.size + (orbitByModule.size ? 1 : 0),
+      features: result.rows.length,
+      ...counts,
+      originsOwned: ownedOrigins,
+      originsUnmapped: origins.size - ownedOrigins,
+      originsTotal: origins.size,
+      releasedTeam: releasedTeam.size,
+      releasedLive: live.size,
+      releasedClaimed: result.claims.size,
+      unclaimedByPlugin: liveScan.unclaimedByPlugin,
+      awaitedPersonal: releasedPersonal.size,
+      words: words.length,
+      errors: allErrors.length,
+    },
+  };
+}
