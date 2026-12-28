@@ -616,9 +616,9 @@ test("anchors.watch updates on create, move, live edits, file edits, and stops c
     assert.deepEqual(afterCreate.span, { from, to: from + "40 crowns".length });
     assert.ok(afterCreate.target);
 
-    // Live edit followed by see() updates watch and allows setSeen / setStep
     const editedText = INITIAL_TEXT.replace("40 crowns", "55 crowns");
     const shift = { mapPos: (at: number) => at, get invertedDesc() { return shift; } };
+    ann.anchors.see(file, INITIAL_TEXT);
     ann.anchors.see(file, editedText, [shift]);
     await world.run();
 
@@ -670,6 +670,7 @@ test("setStep and setSeen refuse unclaimed steps and a shared step proves target
 
     const editedText = INITIAL_TEXT.replace("40 crowns", "55 crowns");
     const shift = { mapPos: (at: number) => at, get invertedDesc() { return shift; } };
+    ann.anchors.see(file, INITIAL_TEXT);
     ann.anchors.see(file, editedText, [shift]);
     ann.services.files.seed(NOTE_PATH, editedText);
     bo.services.files.seed(NOTE_PATH, editedText);
@@ -903,6 +904,7 @@ test("createAnchor refuses cross-file evidence before writing, and a choice ends
 
     const editedText = INITIAL_TEXT.replace("40 crowns", "55 crowns");
     const shift = { mapPos: (at: number) => at, get invertedDesc() { return shift; } };
+    ann.anchors.see(file, INITIAL_TEXT);
     ann.anchors.see(file, editedText, [shift]);
     await ann.call(setStep, { anchor });
 
@@ -952,6 +954,207 @@ test("getPassage handles empty list, unknown anchor, and note deletion followed 
     assert.equal(whenRestored.out.passages[0].now.is, "here");
     assert.equal(whenRestored.out.passages[0].now.text, "40 crowns");
     assert.ok(whenRestored.out.passages[0].now.target);
+  } finally {
+    await ann.close();
+  }
+});
+
+const insertAt = (textValue: string, pos: number, chunk: string) =>
+  textValue.slice(0, pos) + chunk + textValue.slice(pos);
+
+const insertStep = (pos: number, count: number) => {
+  const step = {
+    mapPos: (at: number, side = -1) => (at < pos ? at : at > pos ? at + count : side > 0 ? at + count : at),
+    invertedDesc: {
+      mapPos: (at: number) => (at <= pos ? at : at >= pos + count ? at - count : pos),
+      get invertedDesc() {
+        return step;
+      },
+    },
+  };
+  return step;
+};
+
+async function setupLiveNote(textValue = INITIAL_TEXT, words = "40 crowns") {
+  const world = new World(41);
+  const ann = await startNode(world, "gh-ann", { notes: { [NOTE_PATH]: textValue, [OTHER_PATH]: OTHER_TEXT } });
+  const { out: { file } } = await ann.call<{ path: string }, { file: FileKey }>(ensureFile, { path: NOTE_PATH });
+  const from = textValue.indexOf(words);
+  const read1 = await ann.anchors.read(file, ann.anchors.versionOf(textValue), { from, to: from + words.length });
+  const { out: { anchor } } = await ann.call<any, { anchor: AnchorKey }>(createAnchor, read1);
+  const now = async () => (await ann.call<any, any>(getPassage, { anchors: [anchor] })).out.passages[0].now;
+  return { world, ann, file, anchor, now };
+}
+
+for (const watch of [false, true]) {
+  test(`typing continues across an autosave without sliding the passage onto other words (watch=${watch})`, async () => {
+    const { world, ann, file, anchor, now } = await setupLiveNote();
+    try {
+      let lastShown: Shown | undefined;
+      if (watch) {
+        ann.anchors.watch(file, map => { lastShown = map.get(anchor); });
+        await world.run();
+      }
+      await now();
+      ann.anchors.see(file, INITIAL_TEXT);
+      const q = INITIAL_TEXT.indexOf("The fee");
+      const b = insertAt(INITIAL_TEXT, q, "Note: ");
+      ann.anchors.see(file, b, [insertStep(q, 6)]);
+      await world.run();
+      ann.services.files.put(NOTE_PATH, b);
+      const c = insertAt(b, q, "Since May ");
+      ann.anchors.see(file, c, [insertStep(q, 10)]);
+      await world.run();
+      const d = insertAt(c, q, "x");
+      ann.anchors.see(file, d, [insertStep(q, 1)]);
+      await world.run();
+
+      const nd = await now();
+      assert.equal(nd.is, "here");
+      assert.equal(nd.text, "40 crowns");
+      if (watch) {
+        assert.equal(nd.version, ann.anchors.versionOf(d));
+        assert.ok(nd.target);
+        const expectedFrom = d.indexOf("40 crowns");
+        assert.deepEqual(lastShown?.span, { from: expectedFrom, to: expectedFrom + "40 crowns".length });
+        await ann.call(setStep, { anchor });
+        assert.deepEqual(ann.get(anchor)!.step?.span, {
+          from: expectedFrom,
+          to: expectedFrom + "40 crowns".length,
+        });
+      } else {
+        assert.equal(nd.target, null);
+      }
+    } finally {
+      await ann.close();
+    }
+  });
+}
+
+test("typed twice, autosave of first, agent reads, then third keystroke keeps passage exact without race", async () => {
+  const { world, ann, file, anchor, now } = await setupLiveNote();
+  try {
+    ann.anchors.see(file, INITIAL_TEXT);
+    const q = INITIAL_TEXT.indexOf("The fee");
+    const b = insertAt(INITIAL_TEXT, q, "Note: ");
+    ann.anchors.see(file, b, [insertStep(q, 6)]);
+    ann.services.files.put(NOTE_PATH, b);
+    await world.run();
+
+    const c = insertAt(b, q, "Since May ");
+    ann.anchors.see(file, c, [insertStep(q, 10)]);
+    await world.run();
+    const nc = await now();
+    assert.equal(nc.is, "here");
+    assert.equal(nc.text, "40 crowns");
+
+    const d = insertAt(c, q, "x");
+    ann.anchors.see(file, d, [insertStep(q, 1)]);
+    await world.run();
+    const nd = await now();
+    assert.equal(nd.is, "here");
+    assert.equal(nd.text, "40 crowns");
+    assert.ok(nd.target);
+  } finally {
+    await ann.close();
+  }
+});
+
+test("same-size external write while live text is buffered replaces live snapshot with disk text", async () => {
+  const { world, ann, file, now } = await setupLiveNote();
+  try {
+    const q = INITIAL_TEXT.indexOf("Skippers");
+    const b = insertAt(INITIAL_TEXT, q, "New. ");
+    ann.anchors.see(file, INITIAL_TEXT);
+    ann.anchors.see(file, b, [insertStep(q, 5)]);
+    const external = INITIAL_TEXT.replace("40 crowns", "99 crowns");
+    ann.services.files.put(NOTE_PATH, external);
+    await world.run();
+    const currentNow = await now();
+    assert.equal(currentNow.version, ann.anchors.versionOf(external));
+    assert.notEqual(currentNow.version, ann.anchors.versionOf(b));
+  } finally {
+    await ann.close();
+  }
+});
+
+for (const how of ["autosave", "outside"] as const) {
+  test(`typing above the paragraph across ${how} keeps passage on its own words and span`, async () => {
+    const { world, ann, file, anchor, now } = await setupLiveNote();
+    try {
+      let lastShown: Shown | undefined;
+      ann.anchors.watch(file, map => { lastShown = map.get(anchor); });
+      await world.run();
+      ann.anchors.see(file, INITIAL_TEXT);
+
+      const q = INITIAL_TEXT.indexOf("Harbour") + "Harbour".length;
+      const b = insertAt(INITIAL_TEXT, q, " fees");
+      ann.anchors.see(file, b, [insertStep(q, 5)]);
+      await world.run();
+
+      if (how === "autosave") {
+        ann.services.files.put(NOTE_PATH, b);
+      } else {
+        ann.services.files.put(NOTE_PATH, INITIAL_TEXT + "\nA line from another device.\n");
+      }
+
+      const c = insertAt(b, q + 5, " and moor");
+      ann.anchors.see(file, c, [insertStep(q + 5, 9)]);
+      await world.run();
+
+      const d = insertAt(c, q + 14, "i");
+      ann.anchors.see(file, d, [insertStep(q + 14, 1)]);
+      await world.run();
+
+      const nd = await now();
+      const truth = d.indexOf("40 crowns");
+      assert.equal(nd.is, "here");
+      assert.equal(nd.text, "40 crowns");
+      assert.ok(nd.target);
+      assert.deepEqual(lastShown?.span, { from: truth, to: truth + "40 crowns".length });
+      await ann.call(setStep, { anchor });
+      assert.deepEqual(ann.get(anchor)!.step?.span, { from: truth, to: truth + "40 crowns".length });
+
+      ann.services.files.put(NOTE_PATH, d);
+      await world.run();
+      const saved = await now();
+      assert.equal(saved.is, "here");
+      assert.equal(saved.text, "40 crowns");
+    } finally {
+      await ann.close();
+    }
+  });
+}
+
+test("edits passed to see() without a prior see() or after note deletion are dropped instead of applied to disk text", async () => {
+  const { world, ann, file, anchor, now } = await setupLiveNote();
+  try {
+    const q = INITIAL_TEXT.indexOf("The fee");
+    const external = insertAt(INITIAL_TEXT, 0, "Header line from another device.\n\n");
+    ann.services.files.put(NOTE_PATH, external);
+    await world.run();
+    await now();
+
+    const editedFromOld = insertAt(INITIAL_TEXT, q, "Note: ");
+    ann.anchors.see(file, editedFromOld, [insertStep(q, 6)]);
+    await world.run();
+    const afterDropped = await now();
+    assert.ok(afterDropped.is !== "here" || afterDropped.text === "40 crowns");
+    assert.equal(afterDropped.target, null);
+    await assert.rejects(ann.call(setStep, { anchor }), refused("not-seen"));
+
+    await ann.services.files.service.trash(NOTE_PATH);
+    await world.run();
+    assert.equal((await now()).is, "deleted");
+
+    ann.services.files.seed(NOTE_PATH, INITIAL_TEXT);
+    await ann.call(ensureFile, { path: NOTE_PATH });
+    await world.run();
+    const afterRestoreEdit = INITIAL_TEXT.replace("40 crowns", "55 crowns");
+    const shift = { mapPos: (at: number) => at, get invertedDesc() { return shift; } };
+    ann.anchors.see(file, afterRestoreEdit, [shift]);
+    await world.run();
+    await assert.rejects(ann.call(setStep, { anchor }), refused("not-seen"));
   } finally {
     await ann.close();
   }

@@ -93,6 +93,7 @@ export function createNoteManager(context: Context): AnchorNoteManager {
   const currentSnapshots = new Map<FileKey, NoteSnapshot>();
   const lastDiskText = new Map<FileKey, string>();
   const liveSnapshots = new Map<FileKey, LiveEntry>();
+  const lastSeen = new Map<FileKey, NoteSnapshot>();
   const followedSteps = new Map<AnchorKey, EngineStep>();
   const listeners = new Set<(affectedFiles: readonly FileKey[] | null) => void>();
 
@@ -177,6 +178,9 @@ export function createNoteManager(context: Context): AnchorNoteManager {
         for (const canon of [...liveSnapshots.keys()]) {
           if (register && register.about(canon).is !== "here") liveSnapshots.delete(canon);
         }
+        for (const canon of [...lastSeen.keys()]) {
+          if (register && register.about(canon).is !== "here") lastSeen.delete(canon);
+        }
         notify(null);
       });
     }
@@ -225,6 +229,7 @@ export function createNoteManager(context: Context): AnchorNoteManager {
       if (key) {
         const canon = canonical(key);
         liveSnapshots.delete(canon);
+        if (item.is === "deleted") lastSeen.delete(canon);
         touched.push(canon);
       }
     }
@@ -248,6 +253,7 @@ export function createNoteManager(context: Context): AnchorNoteManager {
     const info = register ? register.about(canon) : ({ is: "unknown", key: canon } as const);
     if (info.is !== "here") {
       liveSnapshots.delete(canon);
+      lastSeen.delete(canon);
       return { is: info.is };
     }
 
@@ -308,22 +314,23 @@ export function createNoteManager(context: Context): AnchorNoteManager {
 
   const see = (file: FileKey, rawText: string, edits?: readonly EditStep[]): { readonly version: Version; readonly text: string } => {
     const canon = canonical(file);
-    const prev = currentSnapshots.get(canon);
+    const seenBefore = lastSeen.get(canon);
+    const moves = edits && edits.length > 0 && seenBefore ? new Moves(edits) : null;
     const next = parseSnapshot(canon, rawText);
+    lastSeen.set(canon, next);
 
-    if (prev && prev.version !== next.version) {
-      const moves = edits && edits.length > 0 ? new Moves(edits) : null;
+    if (moves && seenBefore && seenBefore.version !== next.version) {
       for (const row of context.all(passages)) {
         if (!row.file || !same(row.file, canon)) continue;
         if (row.$.open.length > 0) continue;
         const basis = row.chosen ?? row.read;
         if (!basis || !basis.sum) continue;
         const seenRow = context.get(seen, row.key);
-        const before = shownOf({ file: canon, version: prev.version, tree: prev.tree }, row, effectiveSeenStep(row, seenRow), same);
+        const before = shownOf({ file: canon, version: seenBefore.version, tree: seenBefore.tree }, row, effectiveSeenStep(row, seenRow), same);
         if (before.standing.is !== "here" || !before.standing.at) continue;
-        const moved = follow(prev.tree, next.tree, before.standing.at, moves);
+        const moved = follow(seenBefore.tree, next.tree, before.standing.at, moves);
         if (!("at" in moved)) continue;
-        const sure = before.standing.proven && (moved.by === "edits" || (moves !== null && (moved.state === "same" || moved.state === "changed")));
+        const sure = before.standing.proven && (moved.by === "edits" || moved.state === "same" || moved.state === "changed");
         const basisEngine = { ...basis, around: basis.around ?? null, span: basis.span ?? null };
         followedSteps.set(row.key, stepOf(next.tree, canon, next.version, basisEngine, moved.at, sure));
       }
@@ -354,6 +361,7 @@ export function createNoteManager(context: Context): AnchorNoteManager {
     currentSnapshots.clear();
     lastDiskText.clear();
     liveSnapshots.clear();
+    lastSeen.clear();
     followedSteps.clear();
     listeners.clear();
     markReady();
