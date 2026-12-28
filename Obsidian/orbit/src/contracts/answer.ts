@@ -139,5 +139,4 @@ export const answering = point<Record<never, never>, Answering>({
   id: "agent.answering", feature: "agent.answer-in-note", name: { zh: "写下 Agent 的回答", en: "Writes the answer of an agent" }, eager: true,
 });
 
-export const answerOperations = { dropAnswer, keepAnswer, placeAnswer, viewAnswer };
 export const answerGift = give(answering, { id: "agent.answers-here", feature: "agent.answer-in-note", data: {} });
