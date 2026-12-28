@@ -324,8 +324,8 @@ const pickedSchema = shape(
   {
     id: text(80, { zh: "选取编号", en: "Pick ID" }),
     trigger: text(80, { zh: "触发器编号", en: "Trigger ID" }),
-    value: text(400, { zh: "选中的值", en: "Selected value" }),
-    text: text(400, { zh: "插入正文中的文字", en: "Inserted text" }),
+    value: text(2_400, { zh: "选中的值", en: "Selected value" }),
+    text: text(1_000, { zh: "插入正文中的文字", en: "Inserted text" }),
     from: whole(0, 200_000, { zh: "起始字符偏移", en: "Start offset" }),
     to: whole(0, 200_000, { zh: "结束字符偏移", en: "End offset" }),
   },
@@ -335,7 +335,7 @@ const pickedSchema = shape(
 const baseSchema = shape(
   {
     text: text(200_000, { zh: "开始编辑时的原文", en: "Original text when editing began" }),
-    revision: text(120, { zh: "开始编辑时的版本标记", en: "Revision marker when editing began" }),
+    revision: text(1_600, { zh: "开始编辑时的版本标记", en: "Revision marker when editing began" }),
   },
   { zh: "编辑基准", en: "Editing base" },
 );
@@ -359,7 +359,7 @@ export const drafts = collection({
   shownAs: "preview",
   fields: {
     module: text(60, { zh: "所属模块", en: "Owning module" }),
-    parts: list(text(120, { zh: "草稿键分段", en: "Draft key segment" }), 16, {
+    parts: list(text(500, { zh: "草稿键分段", en: "Draft key segment" }), 16, {
       zh: "草稿键分段列表",
       en: "Draft key segments",
     }),
@@ -459,7 +459,7 @@ export const setDraft = operation({
   input: shape({
     draft: text(240, { zh: "草稿键", en: "Draft key" }),
     module: text(60, { zh: "所属模块", en: "Owning module" }),
-    parts: maybe(list(text(120, { zh: "草稿键分段", en: "Draft key segment" }), 16)),
+    parts: maybe(list(text(500, { zh: "草稿键分段", en: "Draft key segment" }), 16)),
     preview: text(240, { zh: "草稿摘要", en: "Draft preview" }),
     text: text(200_000, { zh: "草稿正文", en: "Draft text" }),
     picks: maybe(list(pickedSchema, 200, { zh: "主动选取列表", en: "Explicit picks" })),
