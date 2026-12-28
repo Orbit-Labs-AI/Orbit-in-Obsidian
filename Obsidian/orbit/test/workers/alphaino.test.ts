@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import { MemoryStorage, type StorageWrite } from "@earendil-works/pi-durable";
+import { workerBundle } from "./alphaino/probe.ts";
 import { createWorker } from "../../src/workers/alphaino/owner.ts";
 import type { Command, WorkerEvent } from "../../src/workers/alphaino/protocol.ts";
 
@@ -196,14 +197,9 @@ test("the owner refuses conflicting reuse and busy work, and a later call sees n
 });
 
 test("the browser bundle contains no external or hidden Node module imports", async () => {
-  const { build } = await import("esbuild");
-  const { outputFiles, metafile } = await build({
-    absWorkingDir: import.meta.dirname, entryPoints: ["../../src/workers/alphaino.ts"],
-    platform: "browser", format: "esm", bundle: true, target: "es2022", minify: true, charset: "utf8",
-    write: false, metafile: true,
-  });
-  assert.deepEqual(Object.values(metafile.outputs).flatMap(file => file.imports), []);
-  assert.deepEqual(outputFiles[0]!.text.match(/["'`]node:[\w/-]+/g) ?? [], []);
+  const { source, imports } = await workerBundle();
+  assert.deepEqual(imports, []);
+  assert.deepEqual(source.match(/["'`]node:[\w/-]+/g) ?? [], []);
 });
 
 for (const effect of ["model", "operation"] as const) {
