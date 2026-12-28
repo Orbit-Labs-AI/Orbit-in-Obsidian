@@ -238,4 +238,4 @@ export const SettingWays = component({
   role: "group",
   keys: [],
   states: { rest: ["平时", "At rest"] },
-}, ui => ({ children }) => createElement("div", ui.at(), children));
+}, ui => ({ children }) => createElement("div", ui.at(), [children].flat().map((way, index) => createElement("div", { ...ui.at("way"), key: index }, way as Child))));

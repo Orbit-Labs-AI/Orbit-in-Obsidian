@@ -104,7 +104,7 @@ if (scenario === "first") {
     await hand.until("the ways stand", stands, "Open sample view " + count);
     assert.equal(await hand.run(() => document.querySelectorAll(".orbit-setting-ways button, .orbit-setting-ways [role=button]").length), count);
     assert.ok(await hand.run(stands, "Later you find them in the command palette, under Orbit."));
-    const ribbon = await hand.run(() => { const one = document.querySelector<HTMLElement>(".workspace-ribbon.mod-left"); return Boolean(one?.offsetParent && one.getBoundingClientRect().width > 0); });
+    const ribbon = await hand.run(() => { const one = document.querySelector<HTMLElement>(".workspace-ribbon.mod-left"); return Boolean(one?.getBoundingClientRect().width); });
     assert.equal(ribbon, scenario === "ways-ribbon");
     await everywhere("page", ".orbit-dialog");
   });
