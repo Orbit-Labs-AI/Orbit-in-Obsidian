@@ -109,7 +109,7 @@ export function createTestServices(options: {
   });
 
   const entries: (readonly [Service, unknown])[] = [];
-  if (!omit.has("files")) entries.push(offer(files, memFiles.service));
+  if (!omit.has("files")) entries.push(offer(files, memFiles.provider));
   if (!omit.has("surroundings")) entries.push(offer(surroundings, fakeSurroundings.service));
   if (!omit.has("net")) entries.push(offer(net, fakeNet.service));
   if (!omit.has("secrets")) entries.push(offer(secrets, fakeSecrets.service));

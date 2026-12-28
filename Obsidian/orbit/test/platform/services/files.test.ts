@@ -159,6 +159,25 @@ test("page creation and replacement are reserved for docmodel, including mixed-c
   }
 });
 
+test("a cancelled file writer cannot change a queued path or take credit for another writer", async () => {
+  const received: FileChange[] = [];
+  const mem = new MemoryFiles({
+    clock: new Device(new World(13), []).clock,
+    signal: new AbortController().signal, emit: (_, change) => received.push(change),
+  });
+  const by = { person: "me", agent: { id: "agent" } };
+  const life = new AbortController();
+  const scoped = mem.provider.for({ by, module: "tasks", signal: life.signal });
+  await scoped.write("test.txt", null, "before");
+  const pending = scoped.write("test.txt", "before", "late");
+  life.abort();
+  await assert.rejects(pending, { code: "stopped" });
+  await assert.rejects(scoped.trash("test.txt"), { code: "stopped" });
+  assert.equal(await mem.service.read("test.txt"), "before");
+  mem.flush();
+  assert.deepEqual(received[0]?.files[0]?.origin, { is: "orbit", by, module: "tasks" });
+});
+
 test("origin is honest: unknown or carrier edits are never marked as typed", () => {
   const world = new World(5);
   const device = new Device(world, []);

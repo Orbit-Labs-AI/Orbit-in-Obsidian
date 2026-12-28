@@ -3,7 +3,7 @@ import { test } from "node:test";
 import type { App } from "obsidian";
 import { contract, implement, Orbit, Refusal, type Module } from "../../../src/kernel/index.ts";
 import { probeBorrowed } from "../../../src/platform/borrowed.ts";
-import { filesChanged, leaving, printing, type FileChange } from "../../../src/platform/services/contract.ts";
+import { files, filesChanged, leaving, printing, type Files, type FileChange } from "../../../src/platform/services/contract.ts";
 import { createObsidianSurroundings } from "../../../src/platform/services/surroundings.ts";
 import { createFakeProcesses, createFakeWorkers, createTestServices, MemoryFiles } from "../../kit/services/index.ts";
 import { Device, World } from "../../kit/world/world.ts";
@@ -68,6 +68,51 @@ test("a listener already watching before host attachment gets the startup change
     kit.files.flush();
     await world.run();
     assert.deepEqual(paths, ["during.txt", "after.txt"]);
+  } finally {
+    await world.finish(orbit.close());
+    await kit.dispose();
+  }
+});
+
+test("a module can write as the device person or as the current caller without leaking either binding", async () => {
+  const world = new World(26);
+  const mac = new Device(world, []);
+  const kit = createTestServices({ clock: mac.clock });
+  const of = contract({ id: "writer" });
+  const changes: FileChange[] = [];
+  const actor = { person: "me", agent: { id: "helper" } };
+  const life = new AbortController();
+  let person!: Files;
+  let agent!: Files;
+  const probe: Module = {
+    of,
+    async load() {
+      return { default: implement(of, context => {
+        person = context.use(files);
+        agent = context.use(files, orbit.as(actor, "agent", life.signal));
+        context.hear(filesChanged, change => { changes.push(change); });
+        return {};
+      }) };
+    },
+  };
+  const orbit = await world.finish(Orbit.open(mac.host(), [...kit.modules, probe], kit.setup({ person: "me" })));
+  try {
+    await world.finish(kit.attach(orbit));
+    await world.finish(orbit.part("writer").start());
+    assert.equal(await person.write("human.txt", null, "one"), true);
+    assert.equal(await agent.write("agent.txt", null, "two"), true);
+    const queued = agent.write("late.txt", null, "cancelled");
+    life.abort();
+    await assert.rejects(queued, { code: "stopped" });
+    assert.equal(person.get("late.txt"), undefined);
+    assert.equal(await person.write("more.txt", null, "three"), true);
+    kit.files.flush();
+    await world.run();
+    assert.deepEqual(changes.flatMap(batch => batch.files.map(file => file.origin)), [
+      { is: "orbit", module: "writer", by: { person: "me" } },
+      { is: "orbit", module: "writer", by: actor },
+      { is: "orbit", module: "writer", by: { person: "me" } },
+    ]);
   } finally {
     await world.finish(orbit.close());
     await kit.dispose();

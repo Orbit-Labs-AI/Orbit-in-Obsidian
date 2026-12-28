@@ -1,10 +1,9 @@
 import { Refusal, type By, type Clock } from "../../../src/kernel/index.ts";
 import {
   FileEventBatcher,
-  PathLocks,
+  fileAccess,
   filesChanged,
   normalizeVaultPath,
-  writableFile,
   type FileChange,
   type FileInfo,
   type Files,
@@ -23,9 +22,10 @@ const utf8Decode = new TextDecoder();
 export class MemoryFiles {
   readonly #entries = new Map<string, Entry>();
   readonly #clock: Clock;
-  readonly #locks = new PathLocks();
+  readonly #signal: AbortSignal;
   readonly #batcher: FileEventBatcher;
-  readonly #person: string;
+  readonly provider: ReturnType<typeof fileAccess>["provider"];
+  readonly settle: () => Promise<void>;
   readonly service: Files;
 
   constructor(options: {
@@ -37,7 +37,7 @@ export class MemoryFiles {
     readonly maxBatchMs?: number;
   }) {
     this.#clock = options.clock;
-    this.#person = options.person ?? "me";
+    this.#signal = options.signal;
     this.#batcher = new FileEventBatcher({
       clock: options.clock,
       emit: change => options.emit(filesChanged, change),
@@ -45,7 +45,7 @@ export class MemoryFiles {
       coalesceMs: options.coalesceMs ?? 10,
       maxBatchMs: options.maxBatchMs ?? 50,
     });
-    this.service = {
+    const access = fileAccess(options, {
       all: () => this.#all(),
       get: path => this.#info(normalizeVaultPath(path)),
       read: async path => utf8Decode.decode(await this.service.bytes(path)),
@@ -55,10 +55,18 @@ export class MemoryFiles {
         if (!entry || entry.folder) throw new Refusal("missing", { en: `File not found: ${clean}`, zh: `找不到文件：${clean}` });
         return new Uint8Array(entry.bytes);
       },
-      write: (path, seen, text) => this.#write(path, seen, text, { is: "orbit", by: { person: this.#person }, module: "host" }),
-      move: (from, to) => this.#move(from, to, { is: "orbit", by: { person: this.#person }, module: "host" }),
-      trash: path => this.#trash(path, { is: "orbit", by: { person: this.#person }, module: "host" }),
-    };
+      write: async (path, seen, text, { origin }) => {
+        const existing = this.#entries.get(path);
+        if (seen === null ? !!existing : !existing || existing.folder || utf8Decode.decode(existing.bytes) !== seen) return false;
+        this.put(path, text, origin);
+        return true;
+      },
+      move: async (from, to, { origin }) => this.rename(from, to, origin),
+      trash: async (path, { origin }) => this.remove(path, origin),
+    });
+    this.service = access.service;
+    this.provider = access.provider;
+    this.settle = access.settle;
   }
 
   *#all(): Iterable<FileInfo> {
@@ -171,45 +179,11 @@ export class MemoryFiles {
     return true;
   }
 
-  settle(): Promise<void> {
-    return this.#locks.settle();
-  }
-
   flush(): void {
     this.#batcher.flush();
   }
 
-  async #write(path: string, seen: string | null, text: string, origin: Origin): Promise<boolean> {
-    const clean = writableFile(path);
-    return await this.#locks.run([clean], async () => {
-      const existing = this.#entries.get(clean);
-      if (seen === null) {
-        if (existing) return false;
-        this.put(clean, text, origin);
-        return true;
-      }
-      if (!existing || existing.folder) return false;
-      if (utf8Decode.decode(existing.bytes) !== seen) return false;
-      this.put(clean, text, origin);
-      return true;
-    });
-  }
-
-  async #move(from: string, to: string, origin: Origin): Promise<boolean> {
-    const cleanFrom = normalizeVaultPath(from);
-    const cleanTo = normalizeVaultPath(to);
-    if (cleanFrom === cleanTo) return false;
-    return await this.#locks.run([cleanFrom, cleanTo], async () => this.rename(cleanFrom, cleanTo, origin, "rename"));
-  }
-
-  async #trash(path: string, origin: Origin): Promise<void> {
-    const clean = normalizeVaultPath(path);
-    await this.#locks.run([clean], async () => {
-      this.remove(clean, origin);
-    });
-  }
-
   writeAs(path: string, seen: string | null, text: string, by: By, module: string): Promise<boolean> {
-    return this.#write(path, seen, text, { is: "orbit", by, module });
+    return this.provider.for({ by, module, signal: this.#signal }).write(path, seen, text);
   }
 }

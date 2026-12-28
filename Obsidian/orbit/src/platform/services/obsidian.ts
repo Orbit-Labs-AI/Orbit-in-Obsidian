@@ -151,7 +151,7 @@ async function prepareServices(options: HostServicesOptions, lifetime: AbortCont
   const unbindLeaving = bindObsidianLeaving(app, leavingCtrl, signal);
 
   const entries: (readonly [Service, unknown])[] = [
-    offer<Files>(files, filesCtrl.service),
+    offer<Files>(files, filesCtrl.provider),
     offer<Surroundings>(surroundings, surroundingsCtrl.service),
     offer<Net>(net, netCtrl.service),
   ];
