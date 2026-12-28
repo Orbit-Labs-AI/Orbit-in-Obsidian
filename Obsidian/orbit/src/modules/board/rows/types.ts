@@ -11,7 +11,7 @@ export interface BoardView {
   readonly search?: string
   readonly filters?: Readonly<Record<string, Filter>>
   readonly group?: string | null
-  readonly band?: string | null
+  readonly swimlane?: string | null
   readonly order?: readonly Order[]
   readonly levels?: boolean
   readonly folded?: Readonly<Record<string, boolean>>
@@ -50,7 +50,7 @@ export interface Field<T> {
 
 export interface Place {
   readonly group: Value
-  readonly band: Value
+  readonly swimlane: Value
 }
 
 export interface ItemRow<T> extends Place {
@@ -73,7 +73,7 @@ export interface Totals {
 }
 
 export interface Head extends Totals {
-  readonly kind: "group" | "band"
+  readonly kind: "group" | "swimlane"
   readonly key: string
   readonly field: string
   readonly value: Value
@@ -95,7 +95,7 @@ export type BoardIssue =
 export interface BoardRows<T> extends Totals {
   readonly rows: readonly (Head | ItemRow<T>)[]
   readonly groups: readonly Head[]
-  readonly bands: readonly Head[]
+  readonly swimlanes: readonly Head[]
   readonly cells: readonly Cell<T>[]
   readonly hidden: {
     readonly done: number
