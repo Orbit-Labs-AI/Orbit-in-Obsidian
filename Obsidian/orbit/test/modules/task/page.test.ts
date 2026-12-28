@@ -2,7 +2,7 @@ import { deepStrictEqual, ok, strictEqual } from "node:assert/strict";
 import { test } from "node:test";
 import { act, items, type Act, type ItemCode, type ItemNow, type Row, type Seen, type Step } from "../../../src/contracts/detail.ts";
 import { createProject } from "../../../src/contracts/project.ts";
-import { archiveTask, createTask, deletedPlaces, deleteTask, listDeleted, taskItem, taskRights, tasks, updateTask, type TaskKey } from "../../../src/contracts/task.ts";
+import { archiveTask, assignTask, createTask, deletedPlaces, deleteTask, finishTask, listDeleted, taskItem, taskRights, tasks, updateTask, type TaskKey } from "../../../src/contracts/task.ts";
 import { contract, implement, type Module, type Orbit, type Refusal, type Stay } from "../../../src/kernel/index.ts";
 import { encode } from "../../kernel/store/adapter.ts";
 import { Hub } from "../../kit/world/carriers.ts";
@@ -106,7 +106,7 @@ test("only what the rights of the owner allow is offered, in every state, and wh
   const his = await open(key!, others);
   strictEqual(mine.here.next, undefined);
   strictEqual(his.here.next, "start");
-  deepStrictEqual(his.here.steps.map(step => step.id), ["start", "submit"]);
+  deepStrictEqual(his.here.steps.map(step => step.id), ["start", "submit", "give-back"]);
   deepStrictEqual(his.here.mayNot.toSorted(), ["acceptor", "assignees", "description", "due", "editing", "editors", "estimate", "parent", "prerequisites", "priority", "project", "related", "start", "subtasks", "tags", "title"]);
   deepStrictEqual(mine.here.mayNot, []);
   for (const step of ["start", "submit", "send-back", "finish", "reopen", "cancel"]) {
@@ -327,4 +327,53 @@ test("an imported deleted task without writer or time says unknown in a team and
     const listed = (await world.finish(orbit.me.call(listDeleted, {}))).out.tasks.find(one => one.key === key)!;
     deepStrictEqual([listed.at, listed.by], [null, null]);
   }
+});
+
+test("#4356: an assignee on an asker-edited task gets a give-back step across todo, done and archived while assignees stays disabled", async () => {
+  let denyAssign = false;
+  const of = contract({ id: "access", words: { en: "Access", zh: "权限" }, guards: true });
+  const guard: Module = { of, load: async () => ({ default: implement(of, () => ({ guard: {
+    sees: () => true,
+    may: ({ operation }) => denyAssign && operation === assignTask ? { yes: false, code: "forbidden", says: { en: "Denied", zh: "禁止" } } : { yes: true },
+  } })) }) };
+  const world = new World(29), device = new Member(world, [...taskModules, guard], "gh-alice"), orbit = await device.open();
+  await world.finish(orbit.part("task").start());
+  const bob = orbit.stay(orbit.as({ person: "gh-bob" }, "window"), new AbortController().signal);
+  const alice = orbit.stay(orbit.me, new AbortController().signal);
+  const bobAs = { to: "person" as const, person: "gh-bob" }, chenAs = { to: "person" as const, person: "gh-chen" };
+  const key = (await world.finish(orbit.me.call(createTask, { title: "Locked", editing: "asker", assignees: [bobAs, chenAs] }))).out.tasks[0]!;
+  let code: ItemCode | undefined;
+  orbit.me.items(items, all => { code = all[0]?.code; });
+  await world.run();
+  const watch = async (who: Stay) => {
+    let now: Here | undefined;
+    const stop = code!.watch(key, who, next => { if (next.fate === "here") now = next; });
+    await world.run();
+    stop();
+    return now!;
+  };
+  const aliceTodo = await watch(alice);
+  strictEqual(aliceTodo.steps.some(one => one.id === "give-back"), false);
+  const bobTodo = await watch(bob);
+  ok(bobTodo.mayNot.includes("assignees"));
+  ok(bobTodo.steps.some(one => one.id === "give-back"));
+  denyAssign = true;
+  orbit.rightsChanged();
+  await world.run();
+  strictEqual((await watch(bob)).steps.some(one => one.id === "give-back"), false);
+  denyAssign = false;
+  orbit.rightsChanged();
+  await world.run();
+  await world.finish(orbit.me.call(finishTask, { tasks: [key] }, { expect: orbit.me.get(tasks, key)!.$.revision, press: orbit.press() }));
+  const bobDone = await watch(bob);
+  deepStrictEqual([bobDone.mayNot.includes("assignees"), bobDone.steps.map(one => one.id)], [true, ["give-back"]]);
+  await world.finish(orbit.me.call(archiveTask, { tasks: [key] }, { expect: orbit.me.get(tasks, key)!.$.revision, press: orbit.press() }));
+  const bobArchived = await watch(bob);
+  const step = bobArchived.steps.find(one => one.id === "give-back")!;
+  ok(step);
+  const spec = step.act({ words: "", along: [] });
+  await world.finish(bob.call(spec.by, spec.input, { expect: spec.expect }));
+  deepStrictEqual(orbit.me.get(tasks, key)!.assignees, [chenAs]);
+  strictEqual((await watch(bob)).steps.some(one => one.id === "give-back"), false);
+  await device.close();
 });
