@@ -24,7 +24,7 @@ node Obsidian/orbit/test/e2e/lifecycle.mjs
 node Obsidian/orbit/test/ui/shell/obsidian.app.check.ts ways
 ```
 
-`npm run build` replaces `Obsidian/orbit/dist/`. For another destination, use `npm run build -- --out <folder>` with a new or empty folder. Only `main.js`, `manifest.json` and, when present, `styles.css` ship. Do not commit them from the build folder. [The build](scripts/build.ts) checks each file against its reviewed byte budget and the 5,000,000-byte sync limit. Put an optional `styles.css` in `src/ui/`; local `@import` rules are bundled.
+`npm run build` replaces `Obsidian/orbit/dist/`. For another destination, use `npm run build -- --out <folder>` with a new or empty folder. Only `main.js`, `manifest.json` and, when present, `styles.css` ship. Do not commit them from the build folder. [The build](scripts/build.ts) enforces a single 3,000,000-byte budget for `main.js`, the other files’ individual budgets and a 5,000,000-byte sync limit per file. Put an optional `styles.css` in `src/ui/`; local `@import` rules are bundled.
 
 Pass test files or parts of filenames after `npm test --`; omit filters for all offline tests. The runner accepts `*.test.*` in TypeScript and JavaScript, including `.mjs` and `.cjs`, and finishes all batches before reporting failure. `test:changed` follows imports (including types and dynamic imports) and uses Node to resolve relative CommonJS `require()` (`createRequire(importer).resolve`) and local `new URL(..., import.meta.url)` file or directory references (`URL` and `fileURLToPath`) through helpers in this package and its siblings. Deleted files and folders still match whoever named them, and a changed `.snapshot` selects its owning test alongside any directory reader. Refer to fixtures with `new URL("./note.md", import.meta.url)`; when in doubt it selects the next enclosing suite and names every changed file without a known reader.
 
@@ -36,13 +36,15 @@ The last two commands need Obsidian Desktop. The second one takes one of the par
 
 | Under `src/` | May also import |
 | --- | --- |
-| `shared/` | `import type` from `contracts`. Use plain ECMAScript without DOM, Obsidian, Node globals or triple-slash references. |
+| `main.ts` | `kernel`, `contracts`, `platform`, `ui`, `shared`, the module registry and Obsidian |
+| `modules/index.ts` | `kernel`, `contracts` and module implementations |
+| `contracts/` | `kernel` |
+| `shared/` | Types from `contracts` only. Use plain ECMAScript without DOM, Obsidian or Node globals. |
 | `kernel/` | `shared` |
-| `contracts/` | `kernel`. Data-only module declarations. |
-| `platform/` | `kernel`, `contracts`, `shared`, Obsidian. Only `platform/desktop/` can import Node or Electron. Enter it with a literal `import()` from platform code on desktop only. The boundary check catches accidental `import`, `import()`, `require`, host `window.require` and `getBuiltinModule`, not aliased hosts or nested destructuring; phone emulation in the [isolated harness](../orbit-collab-core/docs/testing.md) (`node Obsidian/orbit/test/e2e/lifecycle.mjs`) guards the phone at runtime. |
+| `platform/` | `kernel`, `contracts`, `shared`, Obsidian. Only `platform/desktop/` can import Node or Electron. Enter it with a literal `import()` from platform code on desktop only. |
 | `ui/` | `kernel`, `contracts`, `shared`, Obsidian |
 | `modules/<id>/` | `kernel`, `contracts`, `ui`, `shared` and `import type` from `platform`. Never another module. |
-| `workers/` | `kernel`, `shared` and `import type` from `contracts` |
+| `workers/` | `kernel`, `shared` and types from `contracts` |
 
 - Contract: Add `src/contracts/<id>.ts` for data-only module declarations and service tokens.
 - Module: Add `src/modules/<id>/` and matching `*.test.ts` files in `test/modules/<id>/`. Register one `{ of, load }` entry in `src/modules/index.ts`. Use ES modules, explicit `.ts` imports and syntax that Node can strip.
