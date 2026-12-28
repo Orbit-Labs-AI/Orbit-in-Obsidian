@@ -7,18 +7,16 @@ import { modules } from "../../../src/modules/index.ts";
 type Row = { readonly id?: string; readonly name: { readonly zh: string; readonly en: string }; readonly when?: string; readonly hotkey?: string; readonly replaces?: readonly string[] };
 const rows = readFileSync(new URL("../../../scripts/settings/commands.jsonl", import.meta.url), "utf8").trim().split("\n").map(line => JSON.parse(line) as Row);
 
-test("every command of the package is one of commands.jsonl, with its name, old IDs, hotkey and note, or takes the place of old ones that stand there", () => {
+test("every command of the package is one of commands.jsonl, with its name, old IDs, hotkey and note", () => {
   const given = modules.flatMap(({ of }) => (of.gives ?? []).filter((one): one is Given => "kind" in one && one.to === ways && one.kind === "command"));
   assert.ok(given.length > 0);
   for (const { id, data } of given) {
     const row = rows.find(one => one.id === id), { invokes, name, hotkey, needs, replaces = [] } = data as Way;
-    if (!row) {
-      const old = [...replaces, ...invokes.replaces ?? []].filter(key => key.includes("/command/"));
-      assert.ok(old.length && old.every(key => rows.some(one => one.replaces?.includes(key))), `${id} is no command of commands.jsonl and takes the place of none`);
-      continue;
-    }
+    assert.ok(row, `${id} is no command of commands.jsonl`);
     assert.deepEqual(name ?? invokes.name, row.name, id);
-    assert.deepEqual([...replaces, ...invokes.replaces ?? []].filter(key => key.includes("/command/")).sort(), [...row.replaces ?? []].sort(), id);
+    const old = [...replaces, ...invokes.replaces ?? []].filter(key => key.includes("/command/"));
+    assert.deepEqual((row.replaces ?? []).filter(key => !old.includes(key)), [], id);
+    assert.ok(old.every(key => rows.some(one => one.replaces?.includes(key))), `${id} takes the place of a command that nobody knows`);
     assert.deepEqual([hotkey, needs === "note"], [row.hotkey, /\bnote\b/.test(row.when ?? "")], id);
   }
 });
