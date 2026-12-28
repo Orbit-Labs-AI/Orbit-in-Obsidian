@@ -263,6 +263,20 @@ test("private notes, unresolved targets and default unclassified module fail clo
   assert.equal(unclassified.one.allThreads().length, 0);
 });
 
+test("a reply is refused without a trace once its note is private or can't be classified", { tags: ["comment.reply"] }, async () => {
+  for (const now of ["private", "unknown"] as const) {
+    let privacy: "shared" | "private" | "unknown" = "shared";
+    const { one } = await start(["me"], { moduleOptions: { privacy: () => privacy } });
+    const { out: { thread } } = await one.call(createComment, { on: { item: NOTE_A }, text: "Written while shared" });
+    privacy = now;
+    await assert.rejects(one.call(replyTo, { thread, text: "Only for this device" }), refused("private"));
+    await one.device.close();
+    await one.open();
+    assert.deepEqual(one.allComments().map(row => row.said.text), ["Written while shared"]);
+    assert.deepEqual(committedActs(one.device).map(line => line.op), ["comment.create"]);
+  }
+});
+
 test("kernel guard denials block unauthorized comment writes and reads", { tags: ["comment.write", "comment.reply"] }, async () => {
   let allowWrite = true;
   let allowRead = true;
