@@ -44,6 +44,20 @@ for (const format of ["sha1", "sha256"]) test(format + ": only the bytes checked
   assert.equal((await all(repo.refs())).length, 2);
 });
 
+test("a private tree preserves names distinguished only by case or by Unicode representation on a folding disk", async t => {
+  const { root } = await lab(t);
+  const repo = await openGit(root);
+  t.after(() => repo.dispose());
+  const paths = ["Case.md", "case.md", "é.md", "e\u0301.md", ":!one", "-dash.md", "line\nwith\ttab.md"];
+  const id = await repo.build(null, paths.map((path, i) => page(path, "version " + i)), meta);
+  assert.ok(id);
+  assert.deepEqual((await all(repo.tree(id))).map(row => row.path).sort(), [...paths].sort());
+  const edit = await repo.build(id, [page(paths[2]!, "changed"), { path: paths[0]!, bytes: null }], meta);
+  assert.ok(edit);
+  const rows = await all(repo.objects(paths.map(path => ({ oid: edit, path }))));
+  assert.deepEqual(rows.map(row => row?.bytes.toString()), [undefined, "version 1", "changed", "version 3", "version 4", "version 5", "version 6"]);
+});
+
 test("a tree update cannot silently remove a file to make a directory, replace a directory or record a duplicate", async t => {
   const { root, write, commit } = await lab(t);
   await write("x", "held");

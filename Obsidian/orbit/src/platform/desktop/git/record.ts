@@ -138,7 +138,7 @@ export class Recorder {
       + "data " + Buffer.byteLength(message) + "\n" + message + "\n" + (parent ? "from " + parent + "\n" : "");
     const input = Buffer.concat([Buffer.from(prelude), ...remove, ...add, Buffer.from("\nget-mark :1\nreset " + ref + "\n\ndone\n")]);
     const env = await this.isolated(signal);
-    return oid(await this.#git.text(["fast-import", "--quiet", "--done"], { input, env, signal }), this.#format);
+    return oid(await this.#git.text(["-c", "core.ignoreCase=false", "fast-import", "--quiet", "--done"], { input, env, signal }), this.#format);
   }
 
   async #transfer(remote: string, args: string[], { signal, progress }: Transfer) {
