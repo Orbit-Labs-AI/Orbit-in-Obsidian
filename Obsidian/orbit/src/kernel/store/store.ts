@@ -303,7 +303,7 @@ export class Store {
       if (what.by.person !== this.person || what.do.some(c => !c.made && !this.privateRecord(c.id))) separate();
       for (const c of what.do) this.#pendingIds.add(c.id);
     } else if (!local && refers(what, this.#personalN || this.#pendingIds.size || this.#privateIds.size ? id => this.privateRecord(id) || this.privateAct(id) : undefined)) separate();
-    const n = mine ? this.#personalN = Math.min(LAST_N, this.#personalN + 1) : this.#n = Math.min(LAST_N, this.#n + 1);
+    const n = mine ? this.#personalN = Math.min(LAST_N, Math.max(this.#personalN, this.#n) + 1) : this.#n = Math.min(LAST_N, this.#n + 1);
     const draft = { v: 1 as const, n, at: when(this.#host.clock.now()), device: this.device, ...what };
     const write = local ? this.#draft({ ...draft, act: this.#host.random(12) + ".1" }, local.in, signal) : this.log.append(draft, mine ? this.log.personal : this.log.shared, signal);
     const saved = write.then(act => {
@@ -599,8 +599,8 @@ export class Store {
     const absent = [...new Set(missing)].map(act => {
       const waiting = this.#order.waiting.get(act);
       const child = waiting && this.#order.blocked.get(waiting.values().next().value!)?.[0];
-      const device = child?.device ?? null;
-      return { act, device, waiting: waiting?.size ?? 0, since: this.#since.get(act) ?? when(this.#host.clock.now()) };
+      const mine = this.#order.personal.hasWriter(act) || this.privateAct(child?.act);
+      return { act: mine ? "private" : act, device: mine ? null : child?.device ?? null, waiting: waiting?.size ?? 0, since: this.#since.get(act) ?? when(this.#host.clock.now()) };
     });
     return { aside, missing: absent, unwritten, held: this.log.held() };
   }

@@ -49,8 +49,10 @@ export class Tx {
   #private: boolean | undefined;
   get private(): boolean { return this.#private ?? false; }
   #readPrivate = false;
+  readonly #shared: boolean;
 
-  constructor(store: Store, by: By, now: number, seed: string | undefined, random: (length: number) => string, owned: (of: AnyCollection) => boolean, within: Within) {
+  constructor(store: Store, by: By, now: number, seed: string | undefined, random: (length: number) => string, owned: (of: AnyCollection) => boolean, within: Within, shared = false) {
+    this.#shared = shared;
     this.#store = store;
     this.by = by;
     this.now = new Date(Math.min(8.64e15, Math.max(-8.64e15, Number.isFinite(now) ? now : 0))).toISOString();
@@ -63,6 +65,7 @@ export class Tx {
   #check(): void { if (!this.#open) throw new Refusal("failed", "this step ended with the function it was given to"); }
   #read(id: string): boolean {
     if (!this.#store.visible(this.by, id)) return false;
+    if (this.#shared) return !this.#store.privateRecord(id);
     this.#readPrivate ||= this.#store.privateRecord(id);
     return true;
   }
@@ -111,7 +114,7 @@ export class Tx {
     const key = of.id + "/" + id, table = this.#store.table(of);
     let edit = this.#edits.get(key);
     if (!edit && of.place !== "device") {
-      if (mine && this.by.person !== this.#store.person) separate();
+      if (mine && (this.#shared || this.by.person !== this.#store.person)) separate();
       if ((this.#private ??= mine) !== mine) separate();
     }
     if (!edit) this.#edits.set(key, edit = { table, id, set: Object.create(null), original: Object.create(null), shown: table.get(id), force: new Set() });
@@ -275,6 +278,12 @@ export class Tx {
     if (judges || fields.has(GONE)) fields.add("$incomplete");
     const changed = [...fields].filter(key => differs(expected[2], current[2], key));
     if (changed.length || (fields.has(GONE) && expected[3] !== current[3])) throw new Refusal("changed", "the record changed since it was shown", { in: of.id, id, fields: changed });
+    return true;
+  }
+
+  retryShared(readPrivate: boolean): boolean {
+    if (this.#private !== false || !(this.#readPrivate || readPrivate)) return false;
+    this.#open = false;
     return true;
   }
 

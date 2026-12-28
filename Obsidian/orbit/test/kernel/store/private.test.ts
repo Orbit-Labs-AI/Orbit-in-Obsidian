@@ -1,7 +1,7 @@
 import { strict as assert } from "node:assert";
 import { test } from "node:test";
 import {
-  collection, contract, event, flag, implement, key, maybe, operation, Orbit, Refusal, shape, stopWaiting, text, undo, writes,
+  agree, collection, contract, event, flag, implement, key, maybe, operation, Orbit, questions, Refusal, shape, stopWaiting, text, undo, writes,
   type Host, type Module,
 } from "../../../src/kernel/index.ts";
 import { Disk, hash, random, Time } from "./disk.ts";
@@ -13,7 +13,7 @@ const write = operation({ id: "note.write", name, what: name, feature, does: "wr
   output: key("note"), writes: [writes(notes, { create: true })] });
 const rename = operation({ id: "note.rename", name, what: name, feature, does: "write", agent: "asks", says: input => input.title,
   input: shape({ id: key("note"), title: text(200) }), writes: [writes(notes, { fields: ["title"] })] });
-const titles = operation({ id: "note.titles", name, what: name, feature, does: "read", agent: "may", input: shape({}), output: text(500) });
+const titles = operation({ id: "note.titles", name, what: name, feature, does: "read", agent: "may", input: shape({ act: maybe(text(100)) }), output: text(500) });
 const resolve = operation({ id: "note.resolve", name, what: name, feature, does: "write", agent: "may", says: input => input.thread,
   input: shape({ thread: key("note"), reply: maybe(text(100)) }), writes: [writes(notes, { create: true, fields: ["title"] })] });
 const send = operation({ id: "note.send", name, what: name, feature, does: "reach", agent: "may", says: () => "Send",
@@ -24,8 +24,10 @@ const move = operation({ id: "note.move", name, what: name, feature, does: "reac
   input: shape({ from: key("note"), title: text(200), secret: flag() }), output: key("note") });
 const copy = operation({ id: "note.copy", name, what: name, feature, does: "write", agent: "may", says: () => "Copy title",
   input: shape({ id: key("note") }), writes: [writes(notes, { create: true })] });
+const count = operation({ id: "note.count", name, what: name, feature, does: "write", agent: "may", says: () => "Count",
+  input: shape({ id: key("note") }), writes: [writes(notes, { create: true })] });
 const created = event({ id: "note.created", name, feature, of: notes, is: "created" });
-const of = contract({ id: "note", name, collections: [notes], operations: { write, rename, titles, resolve, send, retire, move, copy }, follows: { added: { event: created, runs: "everywhere", feature, past: true } } });
+const of = contract({ id: "note", name, collections: [notes], operations: { write, rename, titles, resolve, send, retire, move, copy, count }, follows: { added: { event: created, runs: "everywhere", feature, past: true } } });
 
 let seed = 10;
 async function start(more: Partial<Host> = {}, team = false, person = "ann") {
@@ -39,6 +41,15 @@ async function start(more: Partial<Host> = {}, team = false, person = "ann") {
         return tx.create(notes, { title, ...(parent && { parent }) }, { private: secret });
       },
       rename: (tx, { id, title }) => tx.change(notes, id, { title }),
+      count: {
+        async look({ id }, eye) {
+          return [[...eye.all(notes)].length, eye.deleted(notes, id)?.title ?? "none", eye.get(notes, id)?.title ?? "none"];
+        },
+        do(tx, { id }, checked) {
+          const counts = [...checked, [...tx.all(notes)].length, tx.deleted(notes, id)?.title ?? "none", tx.get(notes, id)?.title ?? "none"];
+          tx.create(notes, { title: counts.join("/") });
+        },
+      },
       copy: {
         async look({ id }, eye) { return eye.get(notes, id)!.title; },
         do(tx, _, title) { tx.create(notes, { title }); },
@@ -62,7 +73,7 @@ async function start(more: Partial<Host> = {}, team = false, person = "ann") {
         },
       },
       send: { run: async () => { policy.sent++; } },
-      titles: (_, eye) => [...eye.all(notes)].map(row => row.title + ":" + row.$.private).join(","),
+      titles: async ({ act }, eye) => act ? JSON.stringify(await eye.travel(act)) : [...eye.all(notes)].map(row => row.title + ":" + row.$.private).join(","),
     },
     follows: { async added({ act, private: mine, now }, speaker) {
       if (!mine) notices.push(JSON.stringify(act));
@@ -160,6 +171,33 @@ test("a page moves in one command with two separate acts; a cut between them nev
   await orbit.close();
 });
 
+test("a shared decision runs again without private rows in look and tx, even after deletion", async () => {
+  const { me, disk, orbit } = await start();
+  const { out: id } = await me.call(write, secret);
+  await me.call(count, { id });
+  await me.call(retire, { id }, { expect: me.get(notes, id)!.$.revision });
+  await me.call(count, { id });
+  assert.deepEqual([...me.all(notes, "shared")].map(r => r.title).sort(), ["0/none/none/0/none/none", "1/none/none/1/none/none"]);
+  assert.ok(!contents(disk, "log/").includes(secret.title));
+  await orbit.close();
+});
+
+test("a private plan keeps both the approval and the resulting change private", async () => {
+  const { me, orbit, disk } = await start();
+  const { out: id, act } = await me.call(write, secret);
+  const agent = orbit.as({ person: "ann", agent: { id: "helper" } }, "agent");
+  const input = { id, title: "Changed" }, options = { key: "edit", expect: me.get(notes, id)!.$.revision };
+  await assert.rejects(Promise.resolve(agent.call(rename, input, options)), { code: "ask-first" });
+  const question = [...me.all(questions)][0]!;
+  await me.call(agree, { question: question.key }, { press: orbit.press() });
+  assert.equal(contents(disk, "log/"), "");
+  await agent.call(rename, input, { ...options, plan: question.plan.seal });
+  assert.equal(me.get(notes, id)?.title, input.title);
+  const other = orbit.as({ person: "ben" }, "window");
+  assert.equal((await other.call(titles, { act: act! })).out, (await other.call(titles, { act: "unknown.1" })).out);
+  await orbit.close();
+});
+
 test("a write cannot put a private title from its asynchronous read into a shared record", async () => {
   const { me, orbit, disk } = await start();
   const { out: id } = await me.call(write, secret);
@@ -174,6 +212,7 @@ test("stopping a wait for a private parent keeps its missing ID out of the share
   const edit = await first.me.call(rename, { id: parent.out, title: "Private update" });
   for (const [path, body] of first.disk.data) if (body.includes('"act":"' + edit.act + '"')) second.disk.data.set(path, body);
   await second.orbit.store.look();
+  assert.ok(!JSON.stringify((await second.orbit.health()).missing).includes(parent.act!));
   const skip = await second.me.call(stopWaiting, { of: notes.id, key: parent.out }, { key: "skip" });
   assert.deepEqual(skip.out.without, [parent.act]);
   assert.equal(contents(second.disk, "log/"), "");
@@ -372,7 +411,9 @@ test("a shared record cannot send a link to private files, even before any priva
   const { orbit, disk, me } = await start({ carrier: carrier("git") });
   await orbit.store.privateFiles.write("files/photo.jpg", "mine");
   assert.equal(orbit.store.privateFiles.carries("Orbit/private/files/photo.jpg", 4)?.yes, false);
-  await assert.rejects(Promise.resolve(me.call(write, { ...common, title: "![[Orbit/private/files/photo.jpg]]" })), { code: "private" });
+  for (const title of ["![[Orbit/private/files/photo.jpg]]", "Look at private/files/photo.jpg", "private\\conflicts\\draft.json"]) {
+    await assert.rejects(Promise.resolve(me.call(write, { ...common, title })), { code: "private" });
+  }
   assert.equal(contents(disk, "log/"), "");
   await orbit.close();
 });

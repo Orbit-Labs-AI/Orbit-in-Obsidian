@@ -4,6 +4,8 @@ import type { Stamp } from "../declare.ts";
 export class Seen {
   readonly #runs = new Map<string, number[]>();
 
+  hasWriter(id: string): boolean { return this.#runs.has(id.split(/[.:]/, 1)[0]!); }
+
   has(id: ActId): boolean {
     const [writer, number] = splitId(id);
     return this.covers(writer, number, number);
@@ -92,6 +94,7 @@ export class Order {
 
   notePrivate(act: Act): void {
     this.personal.add(...splitId(act.act));
+    if (act.after) this.personal.add(...splitId(act.after));
     for (const change of act.do) this.privateIds.add(change.id);
   }
 

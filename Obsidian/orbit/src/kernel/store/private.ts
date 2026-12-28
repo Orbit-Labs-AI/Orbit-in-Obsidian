@@ -6,7 +6,7 @@ export const personal = new WeakSet<Change>();
 
 export function refers(value: unknown, hidden?: (id: string) => boolean): boolean {
   if (typeof value === "string") {
-    if (/orbit[\\/]private[\\/]/i.test(value)) return true;
+    if (/(?:orbit[\\/]private[\\/](?=\S)|\bprivate[\\/](?:files|log|conflicts)[\\/])/i.test(value)) return true;
     if (!hidden) return false;
     if (hidden(value) || hidden(value.slice(value.indexOf("/") + 1))) return true;
     for (const [id] of value.matchAll(/[a-zA-Z0-9_.:@-]+/g)) if (hidden(id)) return true;

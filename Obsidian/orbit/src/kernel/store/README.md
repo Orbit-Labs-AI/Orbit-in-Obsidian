@@ -9,7 +9,7 @@ To reconstruct shared records, copy `Orbit/log/` from every device. Keep each pe
 
 ## What a module does with private records
 
-Use [`pagePrivacy(workspace, path)`](../../contracts/document.ts) before requesting a file key. Refuse an unknown path. For a private page, create **each** record with `tx.create(of, values, { private: true })`, including replies and linked tasks. Changes, deletion, restoration and undo follow the key. A private record can refer to a shared one, never the reverse. A write that reads private data cannot save it in a shared record, even via `look` or `tx.do`.
+Use [`pagePrivacy(workspace, path)`](../../contracts/document.ts) before requesting a file key. Refuse an unknown path. For a private page, create **each** record with `tx.create(of, values, { private: true })`, including replies and linked tasks. Changes, deletion, restoration and undo follow the key. A private record can refer to a shared one, never the reverse. If a shared write reads private data, Orbit discards that decision and runs `look` and the transaction once more with private rows hidden, including deleted ones. Keep both steps free of side effects.
 
 The owner reads both logs together. Check `row.$.private` and `event.private`. For shared pages, indexes, messages and exports, use `all(of, "shared")`, `newest(of, "shared")` and `live(of, { where: row => !row.$.private }, …)`. Never copy a private title, path, attachment, error or agent prompt into shared output. Pass the callback’s speaker to follow-up work. A private event cannot start an external operation.
 
