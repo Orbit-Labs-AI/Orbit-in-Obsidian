@@ -276,6 +276,7 @@ export class Gate {
       if (op.agent === "asks") asks = true;
       if (op.agent === "never" && !("legacy" in op) && !pressed) throw new Refusal("person-only", "a personal confirmation is required");
     };
+    const choosing = invoked.has(resolveConflict);
     const toggle = invoked.get(switchModule) as { module: string; on: boolean } | undefined;
     const disabling = toggle?.on === false ? toggle.module : undefined;
     for (const change of changes) {
@@ -312,13 +313,16 @@ export class Gate {
           allowed(writers.length > 0, path);
           if (change.made && !personal && value !== null && value !== false && value !== "" && !(Array.isArray(value) && !value.length)) requireOne(matching(value));
         }
-        if (personal || change.made || field === GONE) continue;
+        if ((personal && !choosing) || change.made || field === GONE) continue;
         const heads = this.#store.table(of).heads(change.id, path);
         for (const head of heads) {
+          if (choosing && same(head.value, value)) continue;
           const previous = matching(head.value);
-          if (!previous.length || !previous.every(([op]) => op.agent === "never")) continue;
-          const takes = (special ? matching(value) : writers).filter(([, rule]) => rule.takes?.[field]?.some(item => same(item, head.value)));
-          if (!takes.length) throw new Refusal("person-only", `only a person may replace ${change.in}.${path}`);
+          const protectedValue = previous.length && previous.every(([op]) => op.agent === "never");
+          if (!choosing && !protectedValue) continue;
+          const candidates = choosing && matching(value).length ? rules : special ? matching(value) : writers;
+          const takes = candidates.filter(([, rule]) => rule.takes?.[field]?.some(item => same(item, head.value)));
+          if (!personal && protectedValue && !takes.length) throw new Refusal("person-only", `only a person may replace ${change.in}.${path}`);
           requireOne(takes);
         }
         if (caller.by.agent && !of.quiet?.includes(field) && heads.some(head => !head.stamp.by?.agent) && !hasSeen(of.id, change.id)) {

@@ -201,6 +201,39 @@ test("undo cannot collapse a settlement into the first of two rival titles; both
   assert.equal(me.get(notes, id)!.title, "Monday");
 });
 
+test("choosing a rival needs both the right to leave the finished state and the right to enter the chosen one", { tags: ["ops.check-access"] }, async () => {
+  const of = collection({ id: "case.rows", feature: "case.change", key: { id: text(30) }, fields: { status: text(30) } });
+  const action = (id: string, agent: "never" | "asks" | "may", status: string, takes?: string) => operation({
+    ...base(id), id: "case." + id, does: "write", agent, input: shape({}), says: () => id,
+    writes: [writes(of, { only: { status: [status] }, ...(takes && { takes: { status: [takes] } }) })],
+  });
+  const submit = action("submit", "may", "review"), close = action("close", "never", "done"), reopen = action("reopen", "asks", "open", "done");
+  const cases = contract({ id: "case", collections: [of], operations: { submit, close, reopen } });
+  let canReopen = false;
+  const { world, orbit, me } = await start([
+    { of: cases, load: async () => ({ default: implement(cases, () => ({ operations: {
+      submit: tx => tx.change(of, "item", { status: "review" }), close: tx => tx.change(of, "item", { status: "done" }),
+      reopen: tx => tx.change(of, "item", { status: "open" }),
+    } })) }) },
+    guard({ may: ({ operation }) => operation === reopen && !canReopen ? { yes: false, code: "not-allowed", says: words("closed") } : { yes: true } }),
+  ]);
+  await world.finish(orbit.part("case").start());
+  const write = (op: string, status: string) => world.finish(orbit.store.commit({ by: me.by, via: "window", op,
+    do: [{ in: of.id, id: "item", made: true, seen: [], set: { status } }] }));
+  const review = await write(submit.id, "review"), done = await write(close.id, "done");
+  const row = () => me.get(of, "item")!, agent = orbit.as(helper, "agent");
+  const pick = (take: string) => ({ of: of.id, key: "item", field: "status", take });
+  const input = pick(review.act), options = { key: "choice", expect: row().$.revision };
+  assert.equal(row().status, "done");
+  await assert.rejects(world.finish(me.call(resolveConflict, input, options)), { code: "not-allowed" });
+  canReopen = true;
+  await assert.rejects(world.finish(agent.call(resolveConflict, input, options)), { code: "ask-first" });
+  const plan = [...me.all(questions)][0]!.plan.seal;
+  await world.finish(agent.call(resolveConflict, input, { ...options, plan, press: orbit.press(plan) }));
+  assert.equal(row().status, "review");
+  await assert.rejects(world.finish(agent.call(resolveConflict, pick(done.act), { expect: row().$.revision })), { code: "person-only" });
+});
+
 test("R14 a rule that answers later is no yes", async () => {
   const of = contract({ id: "access", name: words("access"), guards: true });
   const { world, orbit, me } = await start([{ of, load: async () => ({ default: implement(of, () => ({ may: (async () => ({ yes: false, code: "forbidden", says: words("denied") })) as any })) }) }]);
