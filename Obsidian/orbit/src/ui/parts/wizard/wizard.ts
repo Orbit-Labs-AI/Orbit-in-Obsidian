@@ -76,6 +76,7 @@ export const Wizard = component({
 
   const ownStep = state(readInitial());
   const narrow = state(false);
+  const focused = state(false);
   const stepError = state<Words | null>(null);
   const submitError = state<Words | null>(null);
   const busy = state(false);
@@ -141,7 +142,7 @@ export const Wizard = component({
 
   const onKeyDown = (event: KeyboardEvent) => {
     if (composing(event)) return;
-    if (event.key === "Escape" && ui.props.peek().onCancel) {
+    if (event.key === "Escape" && ui.props.peek().onCancel && !rootRef.current?.closest('.orbit-layer[data-kind="dialog"]')) {
       event.preventDefault();
       event.stopPropagation();
       ui.props.peek().onCancel?.();
@@ -152,17 +153,44 @@ export const Wizard = component({
       const onSingleInput = target?.tagName === "INPUT" && (target as HTMLInputElement).type !== "checkbox" && (target as HTMLInputElement).type !== "radio";
       if (event.metaKey || event.ctrlKey || onSingleInput) {
         event.preventDefault();
+        if (event.metaKey || event.ctrlKey) event.stopPropagation();
         void advance(false);
       }
     }
   };
 
+  ui.life.effect(() => {
+    if (!focused.value) return;
+    const el = rootRef.current;
+    if (!el || el.closest('.orbit-layer[data-kind="dialog"]')) return;
+    return ui.host.keys(ui.ground.win.value, false, event => {
+      if (composing(event)) return false;
+      if (!rootRef.current?.contains(event.target as Node)) return false;
+      if (event.key === "Enter" && (event.metaKey || event.ctrlKey)) {
+        void advance(false);
+        return true;
+      }
+      return false;
+    });
+  });
+
   ui.drawn(() => {
-    if (sized || !rootRef.current) return;
-    sized = true;
-    const measure = (width: number) => { if (width > 0) narrow.value = width < NARROW_PX; };
-    measure(rootRef.current.getBoundingClientRect().width);
-    ui.life.size(rootRef.current, ({ width }) => measure(width));
+    const el = rootRef.current;
+    if (!el) return;
+    if (!sized) {
+      sized = true;
+      const measure = (width: number) => { if (width > 0) narrow.value = width < NARROW_PX; };
+      measure(el.getBoundingClientRect().width);
+      ui.life.size(el, ({ width }) => measure(width));
+      focused.value = el.contains(el.ownerDocument.activeElement);
+      ui.life.on(el, "focusin", () => { focused.value = true; });
+      ui.life.on(el, "focusout", event => {
+        const next = (event as FocusEvent).relatedTarget as Node | null;
+        if (!next || !el.contains(next)) focused.value = false;
+      });
+    } else if (focused.peek() && !el.contains(el.ownerDocument.activeElement)) {
+      focused.value = false;
+    }
   });
 
   return ({ label, steps, step, finishLabel, onCancel }) => {

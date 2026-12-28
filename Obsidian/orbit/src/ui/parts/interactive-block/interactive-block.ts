@@ -11,7 +11,7 @@ import { FailedState, type FailedDetails } from "../failed-state/failed-state.ts
 import { PersonMark } from "../person-mark/person-mark.ts";
 import { StateMark } from "../state-mark/state-mark.ts";
 import type { ThreadAuthor } from "../thread/thread.ts";
-import { UnfoldingAction } from "../unfolding-action/unfolding-action.ts";
+import { Toolbar, type ToolbarAction } from "../toolbar/toolbar.ts";
 
 export type BlockKind = "approval" | "decision" | "link" | "view" | "form";
 export type BlockState = "live" | "streaming" | "waiting" | "applied" | "rejected" | "offline" | "error" | "empty" | "frozen";
@@ -100,6 +100,8 @@ export const InteractiveBlock = component({
   const lang = ui.host.language.value;
   const isFrozen = blockState === "frozen";
   const quietSecondary = secondary?.slice(0, 2) ?? [];
+  const toolbarActions: readonly ToolbarAction[] = actions?.map(action => ({ id: action.id, icon: action.icon, label: action.label, onPress: action.onPress })) ?? [];
+  const hasHeadActions = !isFrozen && ((blockState === "streaming" && Boolean(onStop)) || (blockState === "offline" && Boolean(onRetry)) || toolbarActions.length > 0);
   const showFooter = !isFrozen && (Boolean(by) || Boolean(primary) || quietSecondary.length > 0 || (blockState === "applied" && Boolean(onUndo)) || Boolean(frozenNote));
 
   const drawStateMark = () => {
@@ -144,30 +146,30 @@ export const InteractiveBlock = component({
   },
   createElement("header", ui.at("head"),
     createElement("div", ui.at("head-left"),
-      createElement("span", ui.at("icon"), createElement(Icon, { name: KIND_ICON[kind] })),
-      createElement("span", { class: "orbit", id: ui.id("kind"), "data-unseen": "" }, inLanguage(KIND_WORDS[kind], lang)),
-      createElement("h3", { ...ui.at("title"), id: ui.id("title") }, ui.say(title)),
+      createElement("span", ui.at("heading"),
+        createElement("span", ui.at("icon"), createElement(Icon, { name: KIND_ICON[kind] })),
+        createElement("span", { class: "orbit", id: ui.id("kind"), "data-unseen": "" }, inLanguage(KIND_WORDS[kind], lang)),
+        createElement("h3", { ...ui.at("title"), id: ui.id("title") }, ui.say(title))),
       drawStateMark()),
-    !isFrozen && createElement("div", ui.at("head-actions"),
-      blockState === "streaming" && onStop && createElement(UnfoldingAction, {
+    hasHeadActions && createElement("div", ui.at("head-actions"),
+      blockState === "streaming" && onStop && createElement(Button, {
         icon: "square",
         label: ["停止", "Stop"],
-        words: "shown",
+        tone: "quiet",
         onPress: onStop,
       }),
-      blockState === "offline" && onRetry && createElement(UnfoldingAction, {
+      blockState === "offline" && onRetry && createElement(Button, {
         icon: "refresh-cw",
         label: ["重试", "Retry"],
-        words: "shown",
+        tone: "quiet",
         onPress: onRetry,
       }),
-      actions?.map(action => createElement(UnfoldingAction, {
-        key: action.id,
-        icon: action.icon,
-        label: action.label,
-        words: "shown",
-        onPress: action.onPress,
-      })))),
+      toolbarActions.length > 0 && createElement(Toolbar, {
+        label: ["块操作", "Block actions"],
+        actions: toolbarActions,
+        along: "row",
+        edge: "end",
+      }))),
   createElement("div", {
     ...ui.at("body"),
     style: { maxBlockSize: px(maxBodyPx) },

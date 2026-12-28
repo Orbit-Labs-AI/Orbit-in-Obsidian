@@ -155,6 +155,7 @@ export const RailPage = component({
   const filterAdvanced = state(false);
   const openAdvanced = state<Readonly<Record<string, boolean>>>({});
   const litItemId = state<string | null>(null);
+  const focused = state(false);
   let clearLit: (() => void) | null = null;
   let sized = false;
   let wired = false;
@@ -186,23 +187,47 @@ export const RailPage = component({
     filterAdvanced.value = false;
   };
 
+  ui.life.effect(() => {
+    if (!focused.value) return;
+    const el = root.current;
+    if (!el || el.closest('.orbit-layer[data-kind="dialog"]')) return;
+    return ui.host.keys(ui.ground.win.value, false, event => {
+      if (composing(event)) return false;
+      if (!root.current?.contains(event.target as Node)) return false;
+      if ((event.metaKey || event.ctrlKey) && event.key.toLowerCase() === "f") {
+        searchInput.current?.focus();
+        searchInput.current?.select();
+        return true;
+      }
+      return false;
+    });
+  });
+
   ui.drawn(() => {
-    if (!root.current) return;
+    const el = root.current;
+    if (!el) return;
     if (!sized) {
       sized = true;
       const measure = (width: number) => {
         if (width <= 0) return;
         narrow.value = width < NARROW_PX;
       };
-      measure(root.current.getBoundingClientRect().width);
-      ui.life.size(root.current, ({ width }) => measure(width));
+      measure(el.getBoundingClientRect().width);
+      ui.life.size(el, ({ width }) => measure(width));
     }
     if (!wired) {
       wired = true;
-      ui.life.on(root.current, "keydown", event => {
+      focused.value = el.contains(el.ownerDocument.activeElement);
+      ui.life.on(el, "focusin", () => { focused.value = true; });
+      ui.life.on(el, "focusout", event => {
+        const next = (event as FocusEvent).relatedTarget as Node | null;
+        if (!next || !el.contains(next)) focused.value = false;
+      });
+      ui.life.on(el, "keydown", event => {
         if (composing(event)) return;
         if ((event.metaKey || event.ctrlKey) && event.key.toLowerCase() === "f") {
           event.preventDefault();
+          event.stopPropagation();
           searchInput.current?.focus();
           searchInput.current?.select();
           return;
@@ -225,6 +250,8 @@ export const RailPage = component({
           }
         }
       });
+    } else if (focused.peek() && !el.contains(el.ownerDocument.activeElement)) {
+      focused.value = false;
     }
   });
 

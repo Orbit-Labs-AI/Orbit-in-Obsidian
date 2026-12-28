@@ -161,7 +161,10 @@ export const patterns: readonly Proof[] = [
       await screen.rest(40);
       assert.match(await screen.run(() => document.querySelector("#rail .orbit-rail-page-lock-note")?.textContent ?? ""), /维护者林澈/);
 
-      await screen.run(() => document.querySelector<HTMLInputElement>("#rail .orbit-rail-page-search-input")!.focus());
+      await screen.run(() => document.querySelector<HTMLElement>("#rail .orbit-rail-page-nav-item")!.focus());
+      await screen.key("Meta+f");
+      await screen.rest(40);
+      assert.equal(await screen.run(() => document.activeElement?.classList.contains("orbit-rail-page-search-input")), true);
       await screen.type("GitHub");
       await screen.rest(40);
       assert.ok(await screen.run(() => document.querySelectorAll("#rail .orbit-rail-page-mark").length > 0));
@@ -452,8 +455,10 @@ export const patterns: readonly Proof[] = [
       await screen.click(await screen.at("#wiz .orbit-wizard-step-btn"));
       await screen.rest(30);
       assert.equal(await screen.run(() => document.querySelector<HTMLInputElement>("#wiz input")!.value), "候鸟手册");
-      await screen.click(await screen.at("#wiz .orbit-wizard-foot-right .orbit-button"));
+      await screen.run(() => document.querySelector<HTMLInputElement>("#wiz input")!.focus());
+      await screen.key("Meta+Enter");
       await screen.rest(40);
+      assert.match(await screen.run(() => document.querySelector("#wiz .orbit-wizard-body")?.textContent ?? ""), /即将导出：候鸟手册/);
       await screen.click(await screen.at("#wiz .orbit-wizard-foot-right .orbit-button"));
       await screen.rest(50);
       assert.ok(await screen.run(() => document.querySelector("#wiz .orbit-failed-state") !== null));
@@ -506,12 +511,22 @@ export const patterns: readonly Proof[] = [
           title: ["更新物种体重", "Update species weight"],
           state: mode.value,
           by: { name: "AlphainO", kind: "agent", model: "Opus" },
+          actions: [
+            { id: "open", icon: "external-link", label: ["在弹窗打开", "Open in dialog"], onPress: () => {} },
+            { id: "src", icon: "pencil", label: ["编辑源码", "Edit source"], onPress: () => {} },
+          ],
           primary: { label: ["批准并应用", "Apply"], onPress: () => { mode.value = "applied"; } },
           onUndo: () => { undone.n += 1; mode.value = "waiting"; },
           frozenNote: ["导出快照", "Frozen snapshot"],
         }, orbit.createElement("p", { class: "orbit" }, "148.0 g -> 146.7 g")), "width:420px;padding:12px");
       });
       await screen.rest(40);
+      assert.equal(await screen.run(() => document.querySelector("#blk .orbit-interactive-block-head .orbit-toolbar") !== null), true);
+      assert.equal(await screen.run(() => {
+        const icon = document.querySelector("#blk .orbit-interactive-block-icon")!.getBoundingClientRect();
+        const title = document.querySelector("#blk .orbit-interactive-block-title")!.getBoundingClientRect();
+        return title.left > icon.right && Math.abs(icon.top - title.top) < 10;
+      }), true);
       await screen.click(await screen.at("#blk .orbit-interactive-block-foot .orbit-button"));
       await screen.rest(40);
       assert.equal(await screen.run(() => document.querySelector("#blk .orbit-interactive-block")?.getAttribute("data-state")), "applied");

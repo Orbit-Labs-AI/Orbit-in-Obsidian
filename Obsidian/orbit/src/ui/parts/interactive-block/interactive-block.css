@@ -23,18 +23,36 @@
     border-bottom: 1px solid var(--orbit-line);
   }
 
-  .orbit-interactive-block-head-left,
-  .orbit-interactive-block-head-actions {
+  .orbit-interactive-block-head-left {
     display: flex;
     flex-wrap: wrap;
     align-items: center;
-    gap: 6px 8px;
+    gap: 4px 8px;
+    flex: 0 1 auto;
+    min-inline-size: 0;
   }
 
+  .orbit-interactive-block-heading {
+    display: inline-flex;
+    align-items: flex-start;
+    gap: 8px;
+    min-inline-size: 0;
+  }
 
+  .orbit-interactive-block-head-actions {
+    display: flex;
+    align-items: center;
+    justify-content: flex-end;
+    gap: 4px 8px;
+    flex: 1 0 auto;
+    min-inline-size: 0;
+    margin-inline-start: auto;
+  }
 
   .orbit-interactive-block-icon {
     display: inline-flex;
+    flex: none;
+    margin-block-start: 0.15em;
     color: var(--orbit-soft);
   }
 

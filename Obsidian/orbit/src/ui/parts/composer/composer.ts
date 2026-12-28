@@ -165,6 +165,7 @@ export const Composer = component({
   const areaRef = createRef<HTMLTextAreaElement>();
   const mentionBtnRef = createRef<HTMLElement>();
   const widthEm = state(40);
+  const focused = state(false);
   let measured = false;
 
   const mentionQuery = state("");
@@ -179,6 +180,21 @@ export const Composer = component({
       ui.life.effect(() => { draft.follow({ text: liveBase.value }); });
     }
   }
+
+  ui.life.effect(() => {
+    if (!focused.value) return;
+    const el = rootRef.current;
+    if (!el || el.closest('.orbit-layer[data-kind="dialog"]')) return;
+    return ui.host.keys(ui.ground.win.value, false, event => {
+      if (composing(event) || mentionLayer?.open) return false;
+      if (!rootRef.current?.contains(event.target as Node)) return false;
+      if (event.key === "Enter" && (event.metaKey || event.ctrlKey)) {
+        void dispatchSend(false);
+        return true;
+      }
+      return false;
+    });
+  });
 
   const closeMentions = () => {
     if (mentionLayer?.open) mentionLayer.close("closed");
@@ -382,6 +398,7 @@ export const Composer = component({
     if (event.key === "Enter") {
       if (event.metaKey || event.ctrlKey) {
         event.preventDefault();
+        event.stopPropagation();
         void dispatchSend(false);
         return;
       }
@@ -401,9 +418,10 @@ export const Composer = component({
 
   ui.drawn(() => {
     grow();
-    if (!measured && rootRef.current) {
+    const el = rootRef.current;
+    if (!el) return;
+    if (!measured) {
       measured = true;
-      const el = rootRef.current;
       const update = (width: number) => {
         if (width <= 0) return;
         const font = parseFloat(ui.ground.win.peek().getComputedStyle(el).fontSize) || 16;
@@ -411,6 +429,14 @@ export const Composer = component({
       };
       update(el.getBoundingClientRect().width);
       ui.life.size(el, ({ width }) => update(width));
+      focused.value = el.contains(el.ownerDocument.activeElement);
+      ui.life.on(el, "focusin", () => { focused.value = true; });
+      ui.life.on(el, "focusout", event => {
+        const next = (event as FocusEvent).relatedTarget as Node | null;
+        if (!next || !el.contains(next)) focused.value = false;
+      });
+    } else if (focused.peek() && !el.contains(el.ownerDocument.activeElement)) {
+      focused.value = false;
     }
   });
 

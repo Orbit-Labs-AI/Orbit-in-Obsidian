@@ -90,7 +90,7 @@ export const examples: readonly Example[] = [
   {
     name: ["360 px 窄屏简洁步进与底部按钮", "Narrow 360 px compact step header and pinned footer"],
     shows: ["narrow"],
-    draw: () => createElement("div", { class: "orbit", style: { maxWidth: "360px" } },
+    draw: () => createElement("div", { class: "orbit", style: { inlineSize: "min(360px, 100%)", maxInlineSize: "360px" } },
       createElement(Wizard, {
         label: ["导出向导", "Export wizard"],
         step: narrowStep,
