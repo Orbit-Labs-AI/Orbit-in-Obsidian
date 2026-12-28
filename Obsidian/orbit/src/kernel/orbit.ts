@@ -609,7 +609,7 @@ export class Orbit {
             const by = { person: this.person, agent: { ...agent } };
             if (!namedAuthor(by)) throw new Refusal("invalid", "a named agent is required");
             const lifetime = AbortSignal.any([signal, until, ...(parent.run ? [parent.run.signal] : [])]);
-            const run = { signal: lifetime, bounds: [...parent.run?.bounds ?? [], bounds] };
+            const run = { signal: lifetime, bounds: [...parent.run?.bounds ?? [], bounds], reads: parent.run?.reads ?? { private: false } };
             return this.#speaker({ by, via: "agent", signal: lifetime, run, hops: (parent.hops ?? 0) + 1, ...(parent.cause && { cause: parent.cause }) });
           },
         })) as T;

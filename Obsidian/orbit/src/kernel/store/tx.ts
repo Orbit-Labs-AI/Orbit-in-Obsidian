@@ -42,12 +42,13 @@ export class Tx {
   readonly #random: (length: number) => string;
   readonly #within: Within;
   readonly #visible: (() => Look) | undefined;
+  readonly #observe: ((of: string, id: string) => void) | undefined;
   readonly #edits = new Map<string, Edit>();
   #made = 0;
   #open = true;
   #settling = false;
 
-  constructor(store: Store, by: By, now: number, seed: string | undefined, random: (length: number) => string, owned: (of: AnyCollection) => boolean, within: Within, visible?: () => Look) {
+  constructor(store: Store, by: By, now: number, seed: string | undefined, random: (length: number) => string, owned: (of: AnyCollection) => boolean, within: Within, visible?: () => Look, observe?: (of: string, id: string) => void) {
     this.#store = store;
     this.by = by;
     this.now = new Date(Math.min(8.64e15, Math.max(-8.64e15, Number.isFinite(now) ? now : 0))).toISOString();
@@ -56,6 +57,7 @@ export class Tx {
     this.#owned = owned;
     this.#within = within;
     this.#visible = visible;
+    this.#observe = observe;
   }
 
   get visible(): Look {
@@ -83,6 +85,7 @@ export class Tx {
   wrote<C extends AnyCollection>(of: C, key: KeyOf<C>, field: FieldOf<C>, member?: string) { return this.#store.lookUp.wrote(of, key, field, member); }
   get<C extends AnyCollection>(of: C, id: KeyOf<C>): Rec<C> | undefined {
     this.#check();
+    this.#observe?.(of.id, id);
     const edit = this.#edits.get(of.id + "/" + id);
     return (edit ? edit.shown : this.#store.table(of).get(id)) as Rec<C> | undefined;
   }

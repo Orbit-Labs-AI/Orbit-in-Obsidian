@@ -1,7 +1,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import * as kernel from "../../src/kernel/index.ts";
-import { accept, add, added, base, deskModule, drive, fetchTitle, given, hang, notes, send, start, title, words } from "./review/desk.ts";
+import { accept, add, added, base, deskModule, drive, fetchTitle, given, hang, notes, send, split, start, title, words } from "./review/desk.ts";
 import { Device, World } from "../kit/world/world.ts";
 
 const { agentEntry, contract, operation, switchModule, undo } = kernel;
@@ -141,7 +141,7 @@ test("a restart recovers only this agent's answer, distinguishes an interrupted 
   try {
     void run.call(send, first.out, { key: "send" });
     await world.run(world.now + 50);
-    device.cut("stop");
+    device.cut("power");
     const again = await device.open();
     const entry = (await host.load(again, world)).use(agentEntry);
     const open = (id: string) => entry.open({ from: again.me, agent: { id, session: "second" }, signal: new AbortController().signal, bounds: allow });
@@ -194,4 +194,42 @@ test("closing a run while its act is being signed prevents even the queued write
   wait.resolve("signed");
   await world.finish(Promise.all([attempt, person]));
   assert.deepEqual([...orbit.me.all(notes)].map(row => row.title), ["kept"]);
+});
+
+test("private reads restrict the whole run, including children, receipts, direct transaction reads and reaches", { tags: ["ops.check-access"] }, async () => {
+  const inspect = operation({ ...base("inspect"), id: "inspect.title", does: "read", agent: "may", input: given, output: kernel.text(300) });
+  const show = contract({ id: "inspect", name: words("inspect"), operations: { inspect } });
+  const pending = Promise.withResolvers<void>();
+  const { orbit, me, world, entry, run } = await setup([drive(show, () => ({ operations: {
+    inspect: async ({ id }: { id: string }, eye: kernel.Eye) => {
+      if (id === "delayed") await pending.promise;
+      return id === "delayed" ? [...eye.all(notes)][0]!.title : eye.get(notes, id)?.title;
+    },
+  } }))]);
+  const open = (from: kernel.Caller) => entry.open({ agent, from, bounds: allow, signal: new AbortController().signal });
+  const { out: { id } } = await world.finish(run.call(add, { title: "private" }, { key: "mine" }));
+  const row = me.get(notes, id)!;
+  orbit.store.table(notes).rows.get(id)!.shown = { ...row, $: { ...row.$, private: true } };
+  assert.equal(me.get(notes, id)?.$.private, true);
+  assert.equal((await world.finish(open(run).call(inspect, { id }))).out, "private");
+  const denied = { code: "private" };
+  const write = (who: kernel.Caller) => world.finish(who.call(add, { title: "copy" }));
+  await assert.rejects(write(run), denied);
+  await assert.rejects(write(open(run)), denied);
+  await assert.rejects(world.finish(run.call(send, { id: "copy" })), denied);
+  const sameKey = open(me);
+  const delayed = { id: "delayed" };
+  const first = open(me).call(inspect, delayed, { key: "same" });
+  const second = sameKey.call(inspect, delayed, { key: "same" });
+  await world.run(world.now + 20);
+  pending.resolve();
+  const result = await world.finish(Promise.all([first, second]));
+  assert.equal(result[1].out, "private");
+  await assert.rejects(write(sameKey), denied);
+  const later = open(me);
+  assert.equal((await world.finish(later.became(add, "mine"))).is, "done");
+  await assert.rejects(write(later), denied);
+  await assert.rejects(world.finish(open(me).call(split, { id })), denied);
+  assert.equal([...me.all(notes)].length, 1);
+  await write(open(me));
 });
