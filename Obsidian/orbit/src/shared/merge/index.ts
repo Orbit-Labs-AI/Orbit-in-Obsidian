@@ -37,7 +37,7 @@ function body(v: Three<string>, kind: Kind, work: Work): Draft | null {
 
 const clean = (v: string) => v.replace(/^\uFEFF/, "").replace(/\r\n?/g, "\n")
 const covers = (a: string, b: string) => {
-  if (a.startsWith(b) || a.endsWith(b)) return true
+  if (a.startsWith(b.trimEnd()) || a.endsWith(b)) return true
   const left = a.split("\n").map(uncount), right = b.split("\n").map(uncount)
   let i = 0
   for (const s of left) if (right[i] === s) i++
@@ -63,8 +63,8 @@ function run(kind: Kind, { base, ours, theirs, unrelated, tasks }: Versions, loc
     ours, theirs, kind: "text", reason }])
   const json = kind === "json" || kind === "canvas"
   const v = each([base ?? "", first, second], clean)
-  if (!json && !local && base && origin === "given" && v[1] && v[2] && v[1] !== v[2] &&
-      (v[1].startsWith(v[2]) || v[2].startsWith(v[1]))) {
+  if (!json && !local && origin === "given" && v[1] && v[2] &&
+      (v[1].startsWith(v[2].trimEnd()) || v[2].startsWith(v[1].trimEnd()))) {
     const old = new Set(words(v[0]))
     if (!words(v[1] + "\n" + v[2]).some(s => old.has(s))) origin = "unrelated"
   }
@@ -82,7 +82,7 @@ function run(kind: Kind, { base, ours, theirs, unrelated, tasks }: Versions, loc
   const at = (n: number) => bom.length + (cr ? show(draft.text.slice(0, n)).length : n)
   return done(text, draft.conflicts.map(c => {
     const pos = locate(text, at(c.from), at(c.to))
-    if (c.pointer) pos.quote = local || (c.ours && (!c.theirs || c.ours < c.theirs)) ? c.ours : c.theirs
+    if (c.kind === "json") pos.quote = local || (c.ours && (!c.theirs || c.ours < c.theirs)) ? c.ours : c.theirs
     const a = c.pointer ? c.ours : show(c.ours), b = c.pointer ? c.theirs : show(c.theirs)
     return { ...c, ...pos, ours: swap ? b : a, theirs: swap ? a : b, reason: managed ? "managed" : c.reason ?? (!a || !b ? "deletion" : "changed") }
   }))

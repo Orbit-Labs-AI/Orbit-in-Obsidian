@@ -51,7 +51,7 @@ function guard(parts: Part[]) {
   }
 }
 
-function render(parts: Part[], nl: boolean, byLine: boolean): Draft {
+function render(parts: Part[], nl: boolean, byLine: boolean, local: boolean): Draft {
   const rows = parts.flatMap(p => p.rows)
   const changes = byLine ? new Map<Row, string>() : space(rows, new Set(parts.flatMap(p => p.clash ? p.rows : [])))
   recount(rows)
@@ -81,7 +81,7 @@ function render(parts: Part[], nl: boolean, byLine: boolean): Draft {
   for (const c of conflicts) {
     c.from = Math.min(text.length, c.from)
     c.to = Math.min(text.length, c.to)
-    c.ours = text.slice(c.from, c.to)
+    if (local) c.ours = text.slice(c.from, c.to)
   }
   return { text, conflicts }
 }
@@ -94,7 +94,7 @@ export function mergeText(input: Three<string>, kind: Kind, work: Work): Draft {
   const parts = plan(v, work, byLine)
   preserve(parts, byLine)
   guard(parts)
-  const result = render(parts, !a || (window?.rows[1] ?? a).endsWith("\n"), byLine)
+  const result = render(parts, !a || (window?.rows[1] ?? a).endsWith("\n"), byLine, work.local)
   if (window) {
     result.text = base.slice(0, window.start) + result.text + window.tail
     for (const c of result.conflicts) { c.from += window.start; c.to += window.start }

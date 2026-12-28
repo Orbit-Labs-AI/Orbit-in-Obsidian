@@ -34,6 +34,10 @@ function table(value: Entry) {
   return rows
 }
 
+function ordered(a: string[], b: string[]) {
+  return new Set(a.length > b.length || a.length === b.length && encode(a) < encode(b) ? [...a, ...b] : [...b, ...a])
+}
+
 export function structured(raw: Three<string>, work: Work): Draft | null {
   const values = each(raw, v => v.trim() ? decode(v) : undefined)
   if (values.some((v, i) => v === undefined && (i || raw[0].trim()))) return null
@@ -45,7 +49,7 @@ export function structured(raw: Three<string>, work: Work): Draft | null {
     if (side) return input[side]
     if (object(a) && object(b) && (base === undefined || object(base))) {
       const out = Object.create(null) as Record<string, Value>
-      for (const k of new Set([...Object.keys(a), ...Object.keys(b)])) {
+      for (const k of ordered(Object.keys(a), Object.keys(b))) {
         const value = join(each(input, v => object(v) && Object.hasOwn(v, k) ? v[k] : undefined), [...pointer, k])
         if (value !== undefined) out[k] = value
       }
@@ -54,7 +58,7 @@ export function structured(raw: Three<string>, work: Work): Draft | null {
     const [old, left, right] = each(input, table)
     if (left && right && (old || base === undefined)) {
       const list: Value[] = []
-      for (const key of new Set([...left.keys(), ...right.keys()])) {
+      for (const key of ordered([...left.keys()], [...right.keys()])) {
         const value = join([old?.get(key), left.get(key), right.get(key)], [...pointer, { id: key }])
         if (value !== undefined) list.push(value)
       }
