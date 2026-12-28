@@ -6,7 +6,10 @@ export type { Collection, Rec, Values } from "./store/record.ts";
 import { checked, Refusal, type Json, type Type, type Words } from "./store/schema.ts";
 
 export type Feature = `${string}.${string}`;
-export interface Stamp { readonly act: ActId; readonly n: number; readonly at: string; readonly by: By; readonly device: string }
+export interface Stamp {
+  readonly act: ActId; readonly n: number; readonly at?: string; readonly by?: By; readonly device: string | null;
+  readonly old?: { readonly from: string; readonly place: string; readonly broughtBy?: By };
+}
 
 export interface Property<T = any> {
   readonly kind: "property";
@@ -102,7 +105,7 @@ export interface Event<C extends AnyCollection = AnyCollection> {
   readonly replaces?: readonly string[];
 }
 export const event = <C extends AnyCollection>(spec: Omit<Event<C>, "kind">): Event<C> => ({ ...spec, kind: "event" });
-export type Happened<C = any> = Changed<C> & Omit<Stamp, "act"> & {
+export type Happened<C = any> = Changed<C> & Pick<Act, "by" | "at" | "device" | "n"> & {
   readonly act: Act; readonly record: KeyOf<C>; readonly operation: string; readonly via: string;
   readonly here: boolean; readonly undoes?: ActId; readonly key: string;
   was(path: string): Promise<unknown>;

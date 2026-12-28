@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { agree, stopWaiting, collection, contract, questions, flag, implement, list, maybe, operation, resolveConflict, shape, text, undo, updateSettings, writes, type Module } from "../../../src/kernel/index.ts";
+import { agree, stopWaiting, collection, contract, questions, setting, settings, flag, implement, list, maybe, operation, resolveConflict, shape, text, undo, updateSettings, writes, type Module } from "../../../src/kernel/index.ts";
 import { Device, World } from "../../kit/world/world.ts";
 import { accept, add, base, count, desk, deskModule, drive, erase, finish, notes, rename, settle, stamp, start, title, trash, vote, words } from "./desk.ts";
 
@@ -18,6 +18,23 @@ test("R10 an agent changes settings and settles conflicts only after a person's 
 test("R10b an agent cannot change a setting of the team by itself", async () => {
   const { world, orbit } = await start();
   assert.equal(await settle(world, orbit.as(helper, "mcp").call(updateSettings, { set: { "desk.size": 7 }, for: "team" }, { key: "k" })), "ask-first");
+});
+
+test("device settings cannot enter a shared layer and an agent needs consent even on this device", { tags: ["config.per-person-device"] }, async () => {
+  const local = setting({ id: "screen.large", name: words("large"), what: words("large"), feature: "screen.large", for: "device", level: "main", type: flag(), normal: false });
+  const screen = contract({ id: "screen", name: words("screen"), settings: [local] });
+  const { world, orbit, me } = await start([drive(screen, () => ({}))]);
+  const set = { [local.id]: true }, agent = orbit.as(helper, "agent");
+  for (const layer of ["team", "person"] as const) {
+    await assert.rejects(world.finish(me.call(updateSettings, { set, for: layer })), { code: "invalid" });
+    await assert.rejects(world.finish(agent.call(updateSettings, { set, for: layer }, { key: layer })), { code: "invalid" });
+  }
+  const input = { set, for: "device" as const };
+  await assert.rejects(world.finish(agent.call(updateSettings, input, { key: "screen" })), { code: "ask-first" });
+  assert.equal(me.setting(local), false);
+  await world.finish(me.call(updateSettings, input));
+  assert.equal(me.setting(local), true);
+  assert.equal([...me.all(settings)].some(row => local.id in row.values), false);
 });
 
 test("R11 a note cannot start an operation that does not allow it, nor without a click", async () => {
@@ -52,6 +69,29 @@ test("an agent allowed to edit but not see a task gets missing, including a nest
   await assert.rejects(world.finish(agent.call(rename, { id: hidden, title: "changed" }, { expect })), { code: "missing" });
   await assert.rejects(world.finish(agent.call(move, { hidden, visible }, { expect })), { code: "missing" });
   assert.deepEqual([title(orbit, visible), title(orbit, hidden)], ["first", "secret"]);
+});
+
+test("a decision sees only the caller's parents but can still check all records for cycles", { tags: ["ops.check-access"] }, async () => {
+  const choose = operation({ ...base("choose"), id: "board.choose", does: "write", agent: "may", says: () => "choose", input: shape({}), output: list(text(100), 10), writes: [] });
+  const board = contract({ id: "board", needs: [desk], reads: [notes], operations: { choose } });
+  let hidden = "";
+  const { world, orbit, make } = await start([
+    guard({ sees: (by, _, key) => !by.agent || key !== hidden }),
+    { of: board, load: async () => ({ default: implement(board, () => ({ operations: {
+      choose(tx) {
+        const look = tx.visible;
+        assert.equal(look.by.agent?.id, helper.agent.id);
+        assert.equal(look.get(notes, hidden), undefined);
+        assert.equal(look.wrote(notes, hidden, "title"), null);
+        assert.equal(look.fate(notes, hidden), "unknown");
+        assert.equal([...tx.all(notes)].length, 2);
+        return [...look.all(notes)].map(row => row.title);
+      },
+    } })) }) },
+  ]);
+  hidden = await make("secret");
+  await make("parent");
+  assert.deepEqual((await world.finish(orbit.as(helper, "agent").call(choose, {}))).out, ["parent"]);
 });
 
 test("only the owner can enumerate trash and only for records the caller may see", async () => {
@@ -113,7 +153,8 @@ test("an unanswered plan is private to this person and disappears after one day"
   await assert.rejects(world.finish(me.call(agree, { question: question.key }, { press: orbit.press() })));
 });
 
-test("undo keeps a later title when its missing predecessor has been skipped", async () => {
+test("undo keeps a later title when its missing predecessor has been skipped", { tags: ["store.stop-waiting"] }, async () => {
+  assert.equal(stopWaiting.feature, "store.stop-waiting");
   const { world, orbit, me, make } = await start(), id = await make(), missing = "missingtitle.1";
   const later = await world.finish(orbit.store.commit({ by: me.by, via: "window", op: rename.id,
     do: [{ in: notes.id, id, seen: [missing], over: { title: [missing] }, set: { title: "Monday" } }] }));

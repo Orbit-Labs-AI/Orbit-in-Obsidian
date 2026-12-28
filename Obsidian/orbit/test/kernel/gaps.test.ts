@@ -101,7 +101,7 @@ test("via note always needs a person's single-use Gesture and inNotes, whatever 
   await world.finish(alice.orbit.store.commit({ by: { person: "alice", agent: { id: "bot" } }, via: "note", op: fromNoteMay.id, do: [{ in: rows.id, id: "row:forged1", made: true, seen: [], set: { title: "bot" } }] }));
   await world.finish(alice.orbit.store.commit({ by: { person: "alice" }, via: "note", op: notInNotes.id, do: [{ in: rows.id, id: "row:forged2", made: true, seen: [], set: { title: "secret" } }] }));
   for (const d of [alice, bob]) await world.finish(hub.meet(d, "sync"));
-  strictEqual(peer.me.get(rows, "row:forged1")?.$.last.by.agent?.id, "bot");
+  strictEqual(peer.me.get(rows, "row:forged1")?.$.last.by?.agent?.id, "bot");
   strictEqual(peer.me.get(rows, "row:forged2")?.title, "secret");
 
   await alice.close();
