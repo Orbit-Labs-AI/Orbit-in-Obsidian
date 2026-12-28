@@ -167,6 +167,28 @@ async function leaving(host) {
   });
 }
 
+async function workerChecks(host) {
+  const result = await host.eval(async () => {
+    const { workers } = app.plugins.plugins.orbit.services;
+    const life = new AbortController();
+    const channel = workers.service.start("proof", life.signal);
+    const bytes = new ArrayBuffer(8);
+    channel.post(bytes, [bytes]);
+    const it = channel.messages[Symbol.asyncIterator]();
+    const size = (await it.next()).value;
+    const marker = "private-fixture";
+    channel.post(marker);
+    const failure = await it.next().then(() => ({}), error => ({
+      code: error.code,
+      hidden: !JSON.stringify([error.message, error.says, error.detail]).includes(marker),
+    }));
+    life.abort();
+    return { size, sender: bytes.byteLength, active: workers.activeCount, ...failure };
+  });
+  assert.deepEqual(result, { size: 8, sender: 0, active: 0, code: "failed", hidden: true });
+  return result;
+}
+
 async function phoneNet(host) {
   const arrived = Promise.withResolvers();
   let closed = false;
@@ -215,6 +237,12 @@ try {
   const probe = join(device.dir, "probe");
   await cp(join(source, "src"), join(probe, "src"), { recursive: true });
   await copyFile(join(source, "manifest.json"), join(probe, "manifest.json"));
+  await writeFile(join(probe, "src/workers/proof.ts"), `
+    self.onmessage = event => {
+      if (typeof event.data === "string") throw Error(event.data);
+      postMessage(event.data.byteLength);
+    };
+  `);
   await rename(join(probe, "src/main.ts"), join(probe, "src/runtime.ts"));
   await writeFile(join(probe, "src/main.ts"), `
     import OrbitPlugin from "./runtime.ts";
@@ -232,6 +260,7 @@ try {
     results.input = await cancelledInput(host);
     results.edit = await committedInput(host);
     results.leaving = await leaving(host);
+    results.worker = await workerChecks(host);
     await host.eval(async () => {
       const plugin = app.plugins.plugins.orbit;
       await app.plugins.disablePlugin("orbit");
@@ -242,6 +271,7 @@ try {
     await host.eval(() => app.emulateMobile(true));
     await host.waitFor(origin => performance.timeOrigin !== origin && window.app?.workspace?.layoutReady, [before], { timeout: 30000, label: "phone emulation" });
     await enable(host);
+    results.phoneWorker = await workerChecks(host);
     results.net = await phoneNet(host);
   } finally {
     console.log("Device race observations:", JSON.stringify(results));

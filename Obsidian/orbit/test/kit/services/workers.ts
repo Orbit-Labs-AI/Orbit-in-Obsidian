@@ -41,7 +41,8 @@ export function createFakeWorkers(options: {
 
     behavior({
       post(message) {
-        queueMicrotask(() => dispatch("message", { data: message }));
+        const data = structuredClone(message);
+        queueMicrotask(() => dispatch("message", { data }));
       },
       fail(message) {
         queueMicrotask(() => dispatch("error", { message }));
@@ -55,10 +56,13 @@ export function createFakeWorkers(options: {
     });
 
     return {
-      postMessage(message) {
+      postMessage(message, transfer = []) {
         if (dead) return;
+        const data = structuredClone(message, { transfer });
         queueMicrotask(() => {
-          if (!dead) msgHandler?.(message);
+          if (dead) return;
+          try { msgHandler?.(data); }
+          catch { dispatch("error", {}); }
         });
       },
       terminate() {

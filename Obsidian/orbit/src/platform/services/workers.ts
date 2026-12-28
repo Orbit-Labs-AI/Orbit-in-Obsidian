@@ -38,7 +38,9 @@ export function createWorkersController(options: {
           zh: "正在运行的后台工作线程过多。",
         });
       }
-      const worker = create(id);
+      let worker: RawWorker;
+      try { worker = create(id); }
+      catch { throw new Refusal("failed", { en: "The background worker could not start.", zh: "无法启动后台工作线程。" }); }
       const scope = AbortSignal.any([options.signal, callSignal]);
       const queue: unknown[] = [];
       const waiters: { resolve: (result: IteratorResult<unknown>) => void; reject: (error: unknown) => void }[] = [];
@@ -54,7 +56,8 @@ export function createWorkersController(options: {
         worker.removeEventListener("message", onMessage);
         worker.removeEventListener("error", onError);
         worker.removeEventListener("messageerror", onMessageError);
-        try { worker.terminate(); } catch {}
+        try { worker.terminate(); }
+        catch { failure = new Refusal("failed", { en: "The background worker could not stop.", zh: "无法停止后台工作线程。" }); }
         while (waiters.length) {
           const waiter = waiters.shift()!;
           if (failure !== undefined) waiter.reject(failure);
@@ -72,9 +75,9 @@ export function createWorkersController(options: {
         else queue.push(event.data);
       };
 
-      const onError = (event: { message?: string }) => {
-        const message = typeof event?.message === "string" && event.message ? event.message : "Worker failed";
-        finish(new Refusal("failed", { en: message, zh: "后台工作线程运行失败。" }));
+      const onError = (event: { preventDefault?(): void }) => {
+        event.preventDefault?.();
+        finish(new Refusal("failed", { en: "The background worker failed.", zh: "后台工作线程运行失败。" }));
       };
 
       const onMessageError = () => {
@@ -115,8 +118,8 @@ export function createWorkersController(options: {
           if (closed || scope.aborted) {
             throw new Refusal("stopped", { en: "The worker is no longer running.", zh: "后台工作线程已停止。" });
           }
-          if (move?.length) worker.postMessage(message, [...move] as Transferable[]);
-          else worker.postMessage(message, []);
+          try { worker.postMessage(message, move ? [...move] as Transferable[] : []); }
+          catch { throw new Refusal("invalid", { en: "This message cannot be sent to a background worker.", zh: "此消息无法发送给后台工作线程。" }); }
         },
         messages,
       };
