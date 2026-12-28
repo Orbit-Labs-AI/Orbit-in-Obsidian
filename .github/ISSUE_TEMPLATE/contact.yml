@@ -1,0 +1,17 @@
+name: Private contact · 私密联系
+description: Ask for a private channel without disclosing details. 只请求私密联系渠道，不披露详情。
+title: "Request for a private contact"
+labels: [question]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        This is **not private**. Keep the default title and include no details or attachments.
+        这里**不是私密渠道**。请保留默认标题，不要提供任何细节或附件。
+  - type: checkboxes
+    id: contact
+    attributes:
+      label: Contact · 联系方式
+      options:
+        - label: Please tell me how to reach a maintainer privately. 请告知私下联系维护者的方式。
+          required: true

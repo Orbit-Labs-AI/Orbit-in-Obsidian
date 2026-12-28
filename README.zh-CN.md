@@ -6,11 +6,11 @@
 [![Obsidian](https://img.shields.io/badge/Obsidian-desktop-7C3AED?logo=obsidian&logoColor=white)](https://obsidian.md/)
 [![Documentation](https://img.shields.io/badge/docs-English%20%7C%20Simplified%20Chinese-blue)](docs/README.zh-CN.md)
 
-把 Obsidian 知识库变成工作空间的插件，团队和个人都能用。
+把 Obsidian 笔记中的一条提及转成任务，在原文旁讨论，交接前再审阅页面。Orbit 把这些工作留在知识库里。笔记仍是你电脑上的普通 Markdown 文件。Agent 与其他参与者遵守相同的权限规则。
 
-笔记始终是你自己电脑上的普通 Markdown 文件。插件补上工作所需的功能：任务、评论、页面审阅、通知、分栏的文件列表。Agent 也可以在同一个知识库里工作，遵守同样的规则。
+**我该用哪个版本？** 已在使用的知识库请按下方对应版本的指南安装。我们正在 `next` 分支把两个版本整合为同一个插件。请勿用这个开发分支升级日常使用的库。你可以查看[开发里程碑](https://github.com/Orbit-Labs-AI/Orbit-in-Obsidian/milestone/1)，也可以[参与贡献](CONTRIBUTING.zh-CN.md)。
 
-## 两个版本
+## 可用版本
 
 | | 团队协作版（Team） | 个人效率版（Personal） |
 | --- | --- | --- |
@@ -48,6 +48,8 @@ node Obsidian/orbit-collab-core/install.mjs "/path/to/your vault" --enable
 | 维护团队的知识库 | [维护者指南](docs/human/zh-CN/orbit-collab/maintainers.md) |
 | 让 Agent 使用 Orbit | [桥接参考](docs/agent/orbit-collab/agent-bridge-reference.zh-CN.md) |
 | 报告问题或修改代码 | [CONTRIBUTING.zh-CN.md](CONTRIBUTING.zh-CN.md)；编程 Agent 还要看 [AGENTS.zh-CN.md](AGENTS.zh-CN.md) |
+| 报告安全问题 | [私密报告说明](.github/SECURITY.md) |
+| 参与讨论 | [协作行为准则](.github/CODE_OF_CONDUCT.md) |
 | 了解有什么新内容 | [团队协作版的更新日志](Obsidian/orbit-collab-core/CHANGELOG.zh-CN.md) |
 | 找别的内容 | [全部文档](docs/README.zh-CN.md) |
 
