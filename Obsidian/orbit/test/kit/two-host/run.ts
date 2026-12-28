@@ -23,7 +23,7 @@ async function play(plan: Plan, repository: string) {
   const { run, people } = plan;
   const here = command({ side: "here", run, login: people.here, words: plan.question, seed: { repository, host: "peer-host:" } });
   const mini = command({ side: "mini", run, login: people.mini, words: plan.answer });
-  const args = ["pair", "-w", "4", "-m", "4608", "-t", "420", "-q", "900", "-l", "two-host", "--here", here, "--mini", mini];
+  const args = ["pair", "-w", "4", "-m", "4608", "-t", "120", "-q", "300", "-l", "two-host", "--here", here, "--mini", mini];
   const child = spawn(gate, args, { cwd: checkout, stdio: ["ignore", "inherit", "pipe"] });
   const stop = (signal: NodeJS.Signals) => child.kill(signal);
   process.once("SIGINT", stop).once("SIGTERM", stop);

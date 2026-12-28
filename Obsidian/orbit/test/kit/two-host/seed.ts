@@ -7,18 +7,22 @@ import { PLUGIN_FOLDERS } from "../../../../orbit-collab-core/plugins.mjs";
 const run = promisify(execFile);
 const checkout = resolve(import.meta.dirname, "../../../../..");
 const dev23 = "2d147f669";
+const files = Object.entries(PLUGIN_FOLDERS).flatMap(([id, source]) =>
+  ["main.js", "manifest.json", "styles.css"].map(name => ({ id, name, blob: `${dev23}:Obsidian/${source}/${name}` }))
+);
 
 async function builtPlugins(target: string) {
   await Promise.all(
-    Object.entries(PLUGIN_FOLDERS).map(async ([id, source]) => {
+    files.map(async ({ id, name, blob }) => {
+      const { stdout } = await run("git", ["-C", checkout, "cat-file", "blob", blob], { encoding: "buffer", maxBuffer: 64 * 2 ** 20 });
       await mkdir(join(target, id), { recursive: true });
-      for (const name of ["main.js", "manifest.json", "styles.css"]) {
-        const blob = `${dev23}:Obsidian/${source}/${name}`;
-        const { stdout } = await run("git", ["-C", checkout, "cat-file", "blob", blob], { encoding: "buffer", maxBuffer: 64 * 2 ** 20 });
-        await writeFile(join(target, id, name), stdout);
-      }
+      await writeFile(join(target, id, name), stdout);
     })
   );
+}
+
+async function objects(repository: string, names: string[]): Promise<string> {
+  return (await run("git", ["-C", repository, "rev-parse", ...names])).stdout;
 }
 
 export async function makeSeed(folder: string): Promise<{ repository: string; tree: string }> {
@@ -27,5 +31,7 @@ export async function makeSeed(folder: string): Promise<{ repository: string; tr
   process.env.ORBIT_E2E_BUILD = build;
   const { createEnv, git } = await import("../../../../orbit-collab-core/e2e/env.mjs");
   const { remote } = await createEnv({ devices: [], fixture: "teamhub", tmp: folder });
+  const seeded = await objects(remote, files.map(({ id, name }) => `collab:.obsidian/plugins/${id}/${name}`));
+  if (seeded !== (await objects(checkout, files.map(({ blob }) => blob)))) throw new Error(`the seed does not hold the plugins of ${dev23}`);
   return { repository: remote, tree: (await git(remote, ["rev-parse", "collab^{tree}"], folder)).trim() };
 }
