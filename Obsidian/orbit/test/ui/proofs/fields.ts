@@ -690,20 +690,115 @@ export const fields: readonly Proof[] = [
       await screen.run(() => { const held = window as unknown as { realTimeout?: typeof window.setTimeout; busy?: unknown }; window.setTimeout = held.realTimeout!; delete held.realTimeout; delete held.busy; });
     }
   } },
-  { name: "a field that is stored letter by letter can be emptied after its owner has drawn again while one typed", async run({ screen }) {
-    await screen.run(() => {
-      const value = orbit.state("");
-      Object.assign(window, { bound: value });
-      orbit.stand("field", () => orbit.h(orbit.PlainField, { label: ["搜索", "Search"], note: [`${value.value.length} 个字`, `${value.value.length} letters`], value }));
-    });
-    const text = () => (window as unknown as { bound: { value: string } }).bound.value;
-    await screen.click(await screen.at("#field input"));
-    await screen.type("ink");
-    await screen.rest(40);
-    assert.equal(await screen.run(text), "ink");
-    for (let turn = 0; turn < 3; turn += 1) await screen.key("Backspace");
-    await screen.rest(40);
-    assert.equal(await screen.run(text), "");
+  { name: "a plain field that is closed and opened while a save is on its way goes on with it, and says in the corner what could not be stored", async run({ screen }) {
+    type Bench = { tried: string[]; value: { value: string }; answers: { ok(news?: boolean): void; no(): void }[] };
+    const begin = (list = false) => screen.run((list: boolean) => {
+      orbit.clear();
+      const value = orbit.state(list ? "" : "alpha"), tried: string[] = [], answers: Bench["answers"] = [], items = orbit.state<readonly string[]>([]);
+      const send = (text: string) => new Promise<void>((done, refuse) => { tried.push(text); answers.push({ ok(news = true) { if (list) items.value = [...items.value, text]; else if (news) value.value = text; done(); }, no() { refuse(new Error("refused")); } }); });
+      const draw = () => list
+        ? orbit.h(orbit.SettingListEditor, { label: ["不看的文件夹", "Folders left out"], entry: value, items: items.value, onAdd: (text: string) => send(text).then(() => true, () => false), onRemove() {} })
+        : orbit.h(orbit.PlainField, { label: ["分支", "Branch"], value, first: true, onCommit: send });
+      orbit.stand("again", () => [orbit.h(orbit.Button, { label: ["改", "Change"], onPress: orbit.popover({ title: ["分支", "Branch"], draw }) }), orbit.h(orbit.Button, { label: ["别处", "Elsewhere"], onPress() {} })], "width:420px;padding:16px");
+      Object.assign(window, { again: { tried, value, answers } });
+    }, list);
+    const input = ".orbit-layer .orbit-plain-field input";
+    const open = async () => { await screen.click(await screen.at("#again button")); await screen.rest(300); await screen.click(await screen.at(input)); await screen.key("End"); };
+    const close = async () => { await screen.click(await screen.at("#again button", 1)); await screen.rest(320); };
+    const answer = async (how: "ok" | "unheard" | "no") => { await screen.run((how: string) => { const one = (window as unknown as { again: Bench }).again.answers.shift()!; if (how === "no") one.no(); else one.ok(how === "ok"); }, how); await screen.rest(40); };
+    const news = (text: string) => screen.run((text: string) => { (window as unknown as { again: Bench }).again.value.value = text; }, text);
+    const seen = () => screen.run((input: string) => {
+      const { tried, value } = (window as unknown as { again: Bench }).again;
+      return { tried: [...tried], value: value.value, shown: document.querySelector<HTMLInputElement>(input)?.value ?? null, said: document.querySelector(".orbit-toast-text")?.textContent ?? "", problem: document.querySelector(".orbit-layer .orbit-field-frame-problem")?.textContent ?? "", asks: document.querySelector(".orbit-layer .orbit-field-frame-changed") !== null };
+    }, input);
+
+    await begin();
+    await open();
+    await screen.type("-one");
+    await screen.key("Enter");
+    await screen.type("-two");
+    await close();
+    await open();
+    assert.deepEqual([(await seen()).shown, (await seen()).tried], ["alpha-one-two", ["alpha-one"]]);
+    await screen.type("-new");
+    await close();
+    await answer("ok");
+    await answer("ok");
+    assert.deepEqual(await seen(), { tried: ["alpha-one", "alpha-one-two-new"], value: "alpha-one-two-new", shown: null, said: "", problem: "", asks: false });
+
+    await begin();
+    await open();
+    await screen.type("-one");
+    await screen.key("Enter");
+    await screen.type("-two");
+    await close();
+    await news("alpha-one");
+    await news("theirs");
+    await answer("unheard");
+    const other = await seen();
+    assert.deepEqual([other.tried, other.value], [["alpha-one"], "theirs"], "nothing goes over the words of others");
+    assert.match(other.said, /“分支”刚被别人改过，输入的“alpha-one-two”没有存下/);
+    await open();
+    const both = await seen();
+    assert.deepEqual([both.shown, both.asks, both.said], ["alpha-one-two", true, ""], "he sees both and decides");
+
+    for (const list of [false, true]) {
+      await begin(list);
+      await open();
+      await screen.type("-one");
+      await close();
+      await answer("no");
+      const text = list ? "-one" : "alpha-one", refused = await seen();
+      assert.ok(refused.said.includes(`“${text}”还没有存下`), refused.said);
+      await open();
+      const again = await seen();
+      assert.deepEqual([again.tried, again.shown, again.said], [[text], text, ""]);
+      assert.match(again.problem, /未能保存/);
+      await screen.key("Escape");
+    }
+  } },
+  { name: "Escape and a button that decides give up a plain field from the press down, also when its own time to save comes before the release", async run({ screen }) {
+    type Bench = { tried: string[]; answers: (() => void)[]; value: { value: string } };
+    const begin = (slow: boolean, debounceMs = 0) => screen.run((slow: boolean, debounceMs: number) => {
+      orbit.clear();
+      const value = orbit.state("Kept"), tried: string[] = [], answers: Bench["answers"] = [];
+      const onCommit = (text: string) => { tried.push(text); if (!slow) { value.value = text; return undefined; } return new Promise<void>(done => { answers.push(() => { value.value = text; done(); }); }); };
+      orbit.stand("down", () => [
+        orbit.h(orbit.PlainField, { label: ["归档文件夹", "Archive folder"], value, debounceMs, clearable: true, onCommit, onReset: () => { tried.push("default"); } }),
+        orbit.h(orbit.Button, { label: ["别处", "Elsewhere"], onPress() {} }),
+      ], "width:420px;padding:16px");
+      Object.assign(window, { down: { tried, answers, value } });
+    }, slow, debounceMs);
+    const tried = () => screen.run(() => [...(window as unknown as { down: Bench }).down.tried]);
+    const input = "#down input", mouse = (type: string, spot: { x: number; y: number }) => screen.send("Input.dispatchMouseEvent", { type, ...spot, button: "left", clickCount: 1 });
+    const edit = async () => { await screen.rest(40); await screen.click(await screen.at(input)); await screen.key("End"); await screen.type("-draft"); };
+
+    for (const leave of ["Tab", "click"]) {
+      await begin(true);
+      await edit();
+      await screen.key("Enter");
+      await screen.type("-more");
+      await screen.key("Escape");
+      if (leave === "Tab") await screen.key("Tab"); else await screen.click(await screen.at("#down button", 2));
+      await screen.run(() => { (window as unknown as { down: Bench }).down.answers.shift()!(); });
+      await screen.rest(60);
+      assert.deepEqual([await tried(), await screen.run((input: string) => document.querySelector<HTMLInputElement>(input)!.value, input)], [["Kept-draft"], "Kept-draft"], leave);
+    }
+
+    for (const [where, after] of [[".orbit-field-frame-reset button", ["default"]], [".orbit-plain-field-clear button", [""]]] as const) for (const inside of [true, false]) {
+      await begin(false, 300);
+      await edit();
+      const spot = await screen.at(`#down ${where}`);
+      await mouse("mousePressed", spot);
+      await screen.rest(420);
+      assert.deepEqual(await tried(), [], "nothing is stored between press and release");
+      const end = inside ? spot : { x: 900, y: 700 };
+      if (!inside) await mouse("mouseMoved", end);
+      await mouse("mouseReleased", end);
+      await screen.rest(60);
+      assert.deepEqual(await tried(), inside ? after : ["Kept-draft"], `${where}, released ${inside ? "on it" : "elsewhere"}`);
+    }
+    await screen.run(() => { delete (window as unknown as { down?: unknown }).down; });
   } },
   { name: "a press that decides about a plain field gives up what was typed and never saves it first, also when a default is refused", async run({ screen }) {
     type Bench = { tried: string[]; value: { value: string }; answers: { ok(): void; no(): void }[] };

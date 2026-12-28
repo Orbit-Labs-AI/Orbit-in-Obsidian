@@ -25,10 +25,8 @@ const First = component({
   props: { board: s.own<Board>() }, words, role: "group", keys: [{ press: "Enter", does: ["新建", "Makes it"] }], states: { rest: ["空着", "Empty"] },
 }, ui => {
   const title = state("")
-  return ({ board }) => h(PlainField, { label: words.firstLabel, placeholder: words.first, value: title, kind: "words", onCommit: (typed: string) => {
-    if (!typed.trim()) return
-    title.value = ""
-    void board.stay.call(createTask, { title: typed.trim() })
+  return ({ board }) => h(PlainField, { label: words.firstLabel, placeholder: words.first, value: title, kind: "words", clears: true, onCommit: async (typed: string) => {
+    if (typed.trim()) await board.stay.call(createTask, { title: typed.trim() })
   } })
 })
 
