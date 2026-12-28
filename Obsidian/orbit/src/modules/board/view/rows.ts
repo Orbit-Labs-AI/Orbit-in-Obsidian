@@ -1,7 +1,7 @@
 import { taskKind, todayParts, type BoardView, type Head, type Name, type TodayPart } from "../../../contracts/board.ts"
 import { statuses, type Status } from "../../../contracts/task.ts"
 import { daysBetween } from "../../../shared/day.ts"
-import { asWritten, Button, counted, derived, fill, formatDay, h, Path, StateMark, type Child, type Entries, type Fact, type Group, type Lane, type Live, type Step, type Words } from "../../../ui/index.ts"
+import { asWritten, Button, counted, derived, fill, formatDay, h, Path, sentence, StateMark, type Child, type Entries, type Fact, type Group, type Lane, type Live, type Step, type Words } from "../../../ui/index.ts"
 import { whenOf, type Item } from "../tasks.ts"
 import { actionsOf, dueWord, mark, priorityWord, stateWord, whoWord } from "./change.ts"
 import { pair, type Board, type Row } from "./board.ts"
@@ -61,7 +61,7 @@ export class Rows {
     ])
     this.cards = derived(() => {
       const all = this.facts.value, find = (id: string) => all.find(one => one.id === id)!, person = all.find(one => one.id === "who"), priority = find("priority")
-      return [this.#about, person ? { ...person, draw: row => [person.draw(row) as Child, priority.draw(row) as Child] } : priority, find("due")]
+      return [this.#about, person ? { ...person, draw: row => { const who = person.draw(row) as Child, first = priority.draw(row) as Child; return who && first ? sentence(["{who} · {first}", "{who} · {first}"], { who, first }, "side") : who || first } } : priority, find("due")]
     })
   }
 
