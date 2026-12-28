@@ -85,7 +85,9 @@ export function wrongUses(ground: Ground, life: Life, host: Host, place: Element
   h(LoadingState, { kind: "line", progress: 0.5 });
   // @ts-expect-error an unknown loading kind
   h(LoadingState, { kind: "spinner" });
-  h(Thread, { label, entries: [] });
+  h(Thread, { label, entries: [{ id: "e1", author: { name: "A", kind: "person" }, at: "2026-12-29T00:00:00Z", body: { key: "k", draw: () => {} } }], composer: { mount: () => {} } });
+  // @ts-expect-error an entry body is a place drawn by a function, not a string
+  h(Thread, { label, entries: [{ id: "e1", author: { name: "A", kind: "person" }, at: "2026-12-29T00:00:00Z", body: "raw text" }] });
   // @ts-expect-error a thread with an unknown status
   h(Thread, { label, entries: [], status: "closed" });
   h(InteractiveBlock, { kind: "approval", title: label });

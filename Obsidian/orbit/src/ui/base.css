@@ -123,6 +123,7 @@
   .orbit-root {
     display: block;
     block-size: 100%;
+    min-block-size: 0;
     container: orbit / inline-size;
   }
 

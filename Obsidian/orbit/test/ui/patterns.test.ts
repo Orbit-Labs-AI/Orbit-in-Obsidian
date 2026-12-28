@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { formatFailureDetails } from "../../src/ui/parts/failed-state/failed-state.ts";
-import { isNearBottom } from "../../src/ui/parts/thread/thread.ts";
+import { isNearBottom, openingTarget } from "../../src/ui/parts/thread/thread.ts";
 import {
   LOAD_DEADLINE_MS,
   LOADING_DELAY_MS,
@@ -53,4 +53,12 @@ test("formatFailureDetails structures diagnostic fields without dropping raw det
 test("thread near-bottom detection keeps streaming sticky near bottom and pauses when scrolled up", () => {
   assert.equal(isNearBottom(360, 400, 800), true);
   assert.equal(isNearBottom(200, 400, 800), false);
+});
+
+test("thread opens at firstUnread when present and at the end otherwise", () => {
+  const entries = [{ id: "m0" }, { id: "m1" }, { id: "m2" }];
+  assert.deepEqual(openingTarget(entries, undefined), { kind: "end" });
+  assert.deepEqual(openingTarget(entries, "missing"), { kind: "end" });
+  assert.deepEqual(openingTarget(entries, "m1"), { kind: "unread", index: 1, id: "m1" });
+  assert.deepEqual(openingTarget(entries, "m1", "m0"), { kind: "at", index: 0, id: "m0" });
 });

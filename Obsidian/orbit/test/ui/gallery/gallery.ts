@@ -35,6 +35,7 @@ export function openGallery(host: Host, place: HTMLElement, only?: readonly stri
       caption.title = example.shows.map(state => say(declaration.states[state]!)).join(language === "zh" ? "；" : "; ");
       box.dataset.part = declaration.id;
       ground.id = `${declaration.id}-${index}`;
+      if (example.height) ground.style.blockSize = example.height;
       if (stills) wanted.push(next => stillOf(host, ground, example.press, () => h(Shown, { example }), still => box.insertBefore(still, ground.nextSibling), next));
       add(box, "pre", "code", codeOf(example.draw));
       shelves.push({ part: declaration.id, index, example, element: ground, mounted: mount(host, ground, () => h(Shown, { example })) });
