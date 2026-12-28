@@ -1,9 +1,9 @@
 import type { Feature } from "../../shared/registry.ts";
 
 export const features = [
-  {"id":"editor.composer","zh":"带草稿的撰写框","en":"Composer with a draft","what":"Write, send or leave in one box; what is typed stays on this device until it is sent, through a closed dialog, a failed sending and a crash."},
+  {"id":"editor.composer","zh":"带草稿的撰写框","en":"Composer with a draft","what":"Write, send or leave in one box; what is typed stays on this device until it is sent, through a closed dialog, a failed sending and a crash. The device keeps 200 drafts; one more takes the place of the longest unedited one that isn't open."},
   {"id":"editor.edit-in-place","zh":"就地编辑文字","en":"Edit a text where it stands","what":"A title or description stands there rendered, its links, tags and check boxes work, it becomes a field where it is clicked, and is saved when one leaves it."},
-  {"id":"editor.find-drafts","zh":"找回未发送的草稿","en":"Find unsent drafts","what":"Lists what was written on this device and never sent, opens its place again or throws it away."},
+  {"id":"editor.find-drafts","zh":"找回未发送的草稿","en":"Find unsent drafts","what":"An agent lists what was written on this device and never sent, and throws a draft away after a person says yes."},
   {"id":"editor.insert-menu","zh":"用 / 插入内容","en":"Insert with /","what":"A slash lists what can be put into the text, in notes and in every field, and nothing that acts on something else."},
   {"id":"editor.join-changes","zh":"合并写作期间别人的修改","en":"Join changes made while you write","what":"Blend incoming or external edits into an open note or rich-text field while typing without waiting for a typing pause, moving the cursor or inserting an undo step (as in dev.23); if both sides touch the same words, ask and never overwrite.","solo":"changed: changes from my other devices or external programs"},
   {"id":"editor.line-field","zh":"单行文字里的链接、提及和公式","en":"Links, mentions and formulas in one line","what":"Titles and options of a vote take links, mentions and formulas, and stay one line without blocks."},
