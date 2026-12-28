@@ -69,7 +69,9 @@ test("the interface draws with two packages, and only its adapter knows Obsidian
     assert.deepEqual(editorOutside, []);
     assert.deepEqual([...users.keys()].sort(), [...RICH_FIELD_EXTERNALS, "@preact/signals", "obsidian", "preact"].sort());
     assert.deepEqual(users.get("obsidian"), ["src/ui/obsidian.ts", "src/ui/rich-field/internals.ts"]);
-    for (const pkg of RICH_FIELD_EXTERNALS) assert.ok(hostPackages.includes(pkg), `${pkg} must be external in the build`);
+    for (const pkg of RICH_FIELD_EXTERNALS) {
+      assert.ok(hostPackages.includes(pkg), `${pkg} must be external in the build`);
+    }
     const indexImports = imports(api, orbit, "src/ui/index.ts");
     for (const edge of indexImports) {
       assert.equal(RICH_FIELD_EXTERNALS.includes(edge.name as (typeof RICH_FIELD_EXTERNALS)[number]), false, edge.name);
