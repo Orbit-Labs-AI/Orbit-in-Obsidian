@@ -21,6 +21,20 @@ test("changed tests follow re-exports, type and dynamic imports, helper cycles, 
   assert.deepEqual(affectedTests(root, ["../../package-lock.json"]), [first, other]);
 });
 
+test("a plugin entry, worker, or manifest change selects the bundle test without unrelated tests", t => {
+  const target = "test/build/bundle.test.ts";
+  const root = fixture(t, {
+    [target]: 'import "../../scripts/build.ts"',
+    "scripts/build.ts": "",
+    "test/kit/other.test.ts": "",
+    "src/main.ts": 'import "./kernel/task.ts"',
+    "src/workers/work.ts": 'import "../shared/math.ts"',
+  });
+  for (const file of ["src/main.ts", "src/kernel/task.ts", "src/shared/math.ts", "src/workers/removed.ts", "manifest.json", "src/ui/part.css"]) {
+    assert.deepEqual(affectedTests(root, [file]), [target]);
+  }
+});
+
 test("test filters select a filename fragment or one exact path and reject typos", t => {
   const root = fixture(t, { "test/a/unit.test.ts": "", "test/b/unit.test.ts": "", "test/b/extra.test.ts": "" });
   assert.deepEqual(namedTests(root, ["unit"]), ["test/a/unit.test.ts", "test/b/unit.test.ts"]);

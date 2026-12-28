@@ -3,6 +3,7 @@ import { existsSync } from "node:fs";
 import { join, posix, resolve, sep } from "node:path";
 import { parseArgs } from "node:util";
 import { API } from "typescript/sync";
+import { bundleInputs } from "./build.ts";
 import { imports, paths } from "./imports.ts";
 
 const testPattern = "test/**/*.test.ts";
@@ -32,7 +33,9 @@ export function affectedTests(dir: string, changed: string[]) {
   try {
     for (const file of queue) {
       if (!file.endsWith(".ts") || file.startsWith("../") || !existsSync(join(dir, file))) continue;
-      for (const { target } of imports(api, dir, file)) {
+      const dependencies = imports(api, dir, file).map(edge => edge.target);
+      if (file === "scripts/build.ts") dependencies.push(...bundleInputs(dir, changed));
+      for (const target of dependencies) {
         if (!target) continue;
         queue.add(target);
         if (!callers.has(target)) callers.set(target, new Set());

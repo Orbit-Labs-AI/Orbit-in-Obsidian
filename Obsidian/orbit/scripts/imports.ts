@@ -28,6 +28,9 @@ export function imports(api: API, dir: string, file: string): Import[] {
     } else if (ts.isCallExpression(node)) {
       if (node.expression.kind === ts.SyntaxKind.ImportKeyword) add(node.arguments[0], "dynamic");
       if (ts.isIdentifier(node.expression) && node.expression.text === "require") add(node.arguments[0], "require");
+    } else if (file.startsWith("test/") && ts.isNewExpression(node) && ts.isIdentifier(node.expression)
+        && node.expression.text === "URL" && node.arguments?.[1]?.getText() === "import.meta.url") {
+      add(node.arguments[0], "static");
     } else if (ts.isExternalModuleReference(node)) {
       add(node.expression, "require");
     }

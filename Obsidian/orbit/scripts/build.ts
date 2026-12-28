@@ -1,6 +1,6 @@
 import { existsSync, globSync, mkdirSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
 import { builtinModules } from "node:module";
-import { join, relative, resolve, sep } from "node:path";
+import { basename, join, relative, resolve, sep } from "node:path";
 import { parseArgs } from "node:util";
 import { build, type Metafile } from "esbuild";
 import { desktopPackage, layer } from "./policy.ts";
@@ -12,6 +12,19 @@ const syncLimit = 5_000_000;
 export function checkSize(file: string, bytes: number, budget: number) {
   const limit = Math.min(budget, syncLimit);
   if (bytes > limit) throw new Error(`${file}: ${bytes} bytes exceed the limit of ${limit}`);
+}
+
+const mainEntry = "src/main.ts";
+const styleEntry = "src/ui/styles.css";
+const manifest = "manifest.json";
+
+export function workerEntries(dir: string) {
+  return globSync("src/workers/**/*.ts", { cwd: dir }).filter(file => !file.endsWith(".d.ts")).sort();
+}
+
+export function bundleInputs(dir: string, changed: string[]) {
+  const assets = changed.filter(file => file.startsWith("src/") && (file.endsWith(".css") || file.startsWith("src/workers/")));
+  return [mainEntry, styleEntry, manifest, ...workerEntries(dir).map(file => file.split(sep).join("/")), ...assets];
 }
 
 function checkPhoneGraph({ inputs }: Metafile) {
@@ -29,11 +42,11 @@ function checkPhoneGraph({ inputs }: Metafile) {
       }
     }
   }
-  visit("src/main.ts");
+  visit(mainEntry);
 }
 
 async function workerSources(dir: string) {
-  const entryPoints = globSync("src/workers/**/*.ts", { cwd: dir }).filter(path => !path.endsWith(".d.ts")).sort();
+  const entryPoints = workerEntries(dir);
   if (!entryPoints.length) return {};
   const outdir = join(dir, "workers");
   const result = await build({
@@ -46,22 +59,22 @@ async function workerSources(dir: string) {
 }
 
 export async function buildPlugin(dir = root) {
+  const entryPoints = [mainEntry];
+  if (existsSync(join(dir, styleEntry))) entryPoints.push(styleEntry);
   const result = await build({
-    absWorkingDir: dir, entryPoints: ["src/main.ts"], bundle: true, platform: "browser",
+    absWorkingDir: dir, entryPoints, entryNames: "[name]", outdir: "dist", bundle: true, platform: "browser",
     format: "cjs", target: "es2022", minify: true, write: false, metafile: true,
     external: ["obsidian", "electron", "node:*", ...builtinModules],
     define: { ORBIT_WORKERS: JSON.stringify(await workerSources(dir)) },
   });
   checkPhoneGraph(result.metafile);
-  const [main] = result.outputFiles;
-  if (!main || result.outputFiles.length !== 1) throw new Error("Expected one JavaScript bundle");
-  const files = new Map([
-    ["main.js", Buffer.from(main.contents)],
-    ["manifest.json", readFileSync(join(dir, "manifest.json"))],
-  ]);
-  const css = join(dir, "styles.css");
-  if (existsSync(css)) files.set("styles.css", readFileSync(css));
-  for (const [file, data] of files) checkSize(file, data.length, budgets.get(file)!);
+  const files = new Map([[manifest, readFileSync(join(dir, manifest))]]);
+  for (const output of result.outputFiles) files.set(basename(output.path), Buffer.from(output.contents));
+  for (const [file, data] of files) {
+    const budget = budgets.get(file);
+    if (!budget) throw new Error(`Unbudgeted build output: ${file}`);
+    checkSize(file, data.length, budget);
+  }
   return files;
 }
 

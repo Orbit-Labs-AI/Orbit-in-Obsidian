@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { Blob, resolveObjectURL } from "node:buffer";
-import { readFileSync, readdirSync } from "node:fs";
+import { existsSync, readFileSync, readdirSync } from "node:fs";
 import { join } from "node:path";
 import { test } from "node:test";
 import { runInNewContext } from "node:vm";
@@ -11,7 +11,9 @@ test("the plugin is a reproducible, desktop and phone Obsidian plugin without si
   const dir = fixture(t, {});
   const first = await buildPlugin();
   writePlugin(dir, first);
-  assert.deepEqual(readdirSync(dir).sort(), ["main.js", "manifest.json"]);
+  const expected = ["main.js", "manifest.json"];
+  if (existsSync(new URL("../../src/ui/styles.css", import.meta.url))) expected.push("styles.css");
+  assert.deepEqual(readdirSync(dir).sort(), expected);
   for (const [name, data] of await buildPlugin()) {
     assert.ok(readFileSync(join(dir, name)).equals(data), name);
   }
@@ -57,6 +59,21 @@ test("a desktop adapter and a worker that imports shared code need no extra file
   runInNewContext(await worker.source.text(), { postMessage: (value: unknown) => messages.push(value) });
   assert.deepEqual(messages, [29]);
   assert.throws(() => start("missing"), /missing/);
+});
+
+test("an optional UI stylesheet and its local imports become one syncable stylesheet", async t => {
+  const root = fixture(t, {
+    "manifest.json": "{}",
+    "src/main.ts": 'export default class Plugin {}',
+    "src/ui/styles.css": '@import "./parts/button.css"; .orbit-tab { padding: 4px; }',
+    "src/ui/parts/button.css": ".orbit-button { color: red; }",
+  });
+  const files = await buildPlugin(root);
+  assert.deepEqual([...files.keys()].sort(), ["main.js", "manifest.json", "styles.css"]);
+  const css = files.get("styles.css")!.toString();
+  assert.match(css, /\.orbit-button/);
+  assert.match(css, /\.orbit-tab/);
+  assert.doesNotMatch(css, /@import/);
 });
 
 test("an npm dependency cannot smuggle a Node or Electron import into the phone bundle", async t => {
