@@ -36,6 +36,7 @@
 {"old":"store/store.whole-writes","to":"store.atomic-staging"}
 {"old":"sync/store.device-files","to":"store.file-per-device"}
 {"old":"work/board.projection-warning","to":"store.projection-warning","why":"Moved from Board to store so every derived-copy write failure keeps the authoritative record safe and surfaces a warning."}
+{"old":"work/decision.older","to":"store.event-packs","why":"Packed decisions come back when a card, a dialog or a list needs them, with the reason and Retry, like every other packed record."}
 {"old":"work/task.event-store","to":"store.task-event-log","why":"Personal task event logs and Team Markdown task notes merge into one event-backed task store."}
 {"old":"work/task.history-pack","to":"store.task-history-pack"}
 {"old":"work/task.index","to":"store.parsed-index","why":"Separate Team and Personal caches and indexes merge into one device index for all collections."}

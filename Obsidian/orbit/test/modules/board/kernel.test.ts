@@ -4,7 +4,7 @@ import { boardModule, countWaiting, looks, moveCard, updateLook } from "../../..
 import { detailModule } from "../../../src/contracts/detail.ts"
 import { editorModule } from "../../../src/contracts/editor.ts"
 import { createProject } from "../../../src/contracts/project.ts"
-import { archiveTask, createTask, submitTask, tasks, updateTask, type Task, type TaskKey } from "../../../src/contracts/task.ts"
+import { archiveTask, createTask, deletedPlaces, deleteTask, submitTask, tasks, updateTask, type DeletedPlace, type Task, type TaskKey } from "../../../src/contracts/task.ts"
 import { undo, type Module, type Orbit, type Refusal } from "../../../src/kernel/index.ts"
 import { asAct, dropOf } from "../../../src/modules/board/moves.ts"
 import type { Board } from "../../../src/modules/board/view/board.ts"
@@ -131,4 +131,21 @@ test("a card that somebody else has moved since it was drawn is not moved again 
   strictEqual(row(key).status, "in-progress")
   await drop(key, { status: "backlog" })
   strictEqual(row(key).status, "backlog")
+})
+
+test("a task whose parent was deleted stands at the top level, says so and is ready; the board takes the deleted ones from task", async () => {
+  const { world, me, make, orbit } = await desk(), book = await make({ title: "Book" }), page = await make({ title: "Page", parent: book }), waits = await make({ title: "Send", prerequisites: [book] })
+  let places: ReadonlyMap<string, DeletedPlace> = new Map(), all = 0
+  me.answer(deletedPlaces, {}, out => { all = out.all; places = new Map(out.places.map(one => [one.key, one])) })
+  await world.run()
+  const items = () => new Tasks([...me.all(tasks)], { look: me, me: me.me, device: orbit.store.device, workspace: "solo", today: "2026-12-29", deleted: places }).byKey
+  strictEqual(all, 0)
+  const { act } = await world.finish(me.call(deleteTask, { tasks: [book] }, { expect: [me.get(tasks, book)!.$.revision] }))
+  await world.run()
+  strictEqual(all, 1)
+  const orphan = items().get(page)!
+  deepStrictEqual([orphan.parent, orphan.goneAbove, orphan.ready, orphan.waiting, items().get(waits)!.ready], [null, "Book", true, [], true])
+  await world.finish(me.call(undo, { act: act! }, { press: orbit.press() }))
+  await world.run()
+  deepStrictEqual([all, items().get(page)!.parent, items().get(page)!.goneAbove, items().get(waits)!.ready], [0, book, null, false])
 })

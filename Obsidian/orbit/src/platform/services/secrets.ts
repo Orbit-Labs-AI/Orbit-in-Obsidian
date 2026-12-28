@@ -1,7 +1,7 @@
 import type { App } from "obsidian";
-import { Refusal } from "../../kernel/index.ts";
+import { Refusal, type Provider } from "../../kernel/index.ts";
 import type { BorrowedReport, SecretDeleteApi } from "../borrowed.ts";
-import type { Secrets } from "./contract.ts";
+import type { Secrets } from "../../contracts/services.ts";
 
 const PREFIX = "v1:";
 const utf8 = new TextEncoder();
@@ -35,10 +35,15 @@ export async function secretId(name: string): Promise<string> {
   return "orbit-" + hex.slice(0, 56);
 }
 
-export function createSecrets(backend: SecretBackend, deleter?: SecretDeleteApi): Secrets {
-  return {
+export function createSecrets(backend: SecretBackend, deleter?: SecretDeleteApi): Secrets & Exclude<Provider<Secrets>, Secrets> {
+  const located = async (name: string, life?: AbortSignal) => {
+    const id = await secretId(name);
+    if (life?.aborted) throw new Refusal("off", { en: "This part of Orbit is no longer running.", zh: "Orbit 的这一部分已停止运行。" });
+    return id;
+  };
+  const bound = (life?: AbortSignal): Secrets => ({
     async get(name) {
-      const id = await secretId(name);
+      const id = await located(name, life);
       let raw: string | null;
       try {
         raw = backend.getSecret(id);
@@ -49,7 +54,7 @@ export function createSecrets(backend: SecretBackend, deleter?: SecretDeleteApi)
       return raw.startsWith(PREFIX) ? raw.slice(PREFIX.length) : raw;
     },
     async set(name, value) {
-      const id = await secretId(name);
+      const id = await located(name, life);
       try {
         if (value === null) {
           if (deleter) deleter.deleteSecret(id);
@@ -61,7 +66,8 @@ export function createSecrets(backend: SecretBackend, deleter?: SecretDeleteApi)
         throw secretError();
       }
     },
-  };
+  });
+  return { ...bound(), for: ({ signal }) => bound(signal) };
 }
 
 export function createObsidianSecrets(app: App, borrowed: BorrowedReport): Secrets | undefined {

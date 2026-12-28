@@ -255,4 +255,31 @@ describe("the standalone PDF print engine", () => {
       world.dispose();
     }
   });
+
+  it("preserves inline <code> elements with entities and links when rendering a note to PDF", async () => {
+    const { world, page } = await mountedNote(
+      '<p>Call <code>fn()</code> and <code>a &lt; b</code> and <code><a href="https://x.y">site</a></code>.</p>',
+    );
+    try {
+      const codes = Array.from(page.querySelectorAll("code"));
+      assert.equal(codes.length, 3);
+      assert.equal(codes[0]!.textContent, "fn()");
+      assert.equal(codes[1]!.textContent, "a < b");
+      assert.equal(codes[2]!.querySelector("a")?.getAttribute("href"), "https://x.y");
+      assert.equal(codes[2]!.textContent, "site");
+      assert.equal(page.textContent?.includes("<code>"), false);
+
+      const bytes = await world.clock.until(printRenderedPageToBytes(
+        {
+          title: "Code Note",
+          html: page.innerHTML,
+        },
+        { ...DEFAULT_SETTINGS },
+        world.module.engineHost,
+      ));
+      assert.ok(bytes instanceof Uint8Array && bytes.byteLength > 0);
+    } finally {
+      world.dispose();
+    }
+  });
 });
