@@ -136,6 +136,10 @@
     background: none !important;
   }
 
+  .orbit-dialog-title .orbit-field:not(.orbit-text *) {
+    margin-inline: -11px;
+  }
+
   .orbit-dialog-text,
   .orbit-dialog-aside {
     display: grid;
