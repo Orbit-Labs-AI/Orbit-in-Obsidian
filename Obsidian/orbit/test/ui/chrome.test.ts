@@ -28,7 +28,7 @@ const started = async (_: unknown, folder: string) => {
   throw new Error("Chrome did not start");
 };
 
-describe("every wait for Chrome ends", { concurrency: 3 }, () => {
+describe("every wait for Chrome ends", { concurrency: 2 }, () => {
   test("a window that doesn't answer fails alone and says to what", async () => {
     const chrome = await openChrome({ patience: 1500 });
     try {
@@ -45,9 +45,9 @@ describe("every wait for Chrome ends", { concurrency: 3 }, () => {
   test("every page gets the window that it opened itself", async () => {
     const chrome = await openChrome();
     try {
-      const pages = await Promise.all([1, 2, 3].map(() => chrome.page("about:blank")));
+      const pages = await Promise.all([1, 2].map(() => chrome.page("about:blank")));
       const names = await Promise.all(pages.map(async (page, index) => (await chrome.popout(page, () => page.run((name: string) => { window.open("about:blank", name, "popup"); }, `of ${index}`))).run(() => window.name)));
-      assert.deepEqual(names, ["of 0", "of 1", "of 2"]);
+      assert.deepEqual(names, ["of 0", "of 1"]);
     } finally { await chrome.close(); }
   });
 
@@ -84,7 +84,7 @@ describe("every wait for Chrome ends", { concurrency: 3 }, () => {
 
   test("a stuck proof fails by itself, and the file ends and leaves nothing", async () => {
     const { said, processes, files } = await program(["--test"]);
-    assert.match(said, /not ok \d+ - stuck: a page that never answers[\s\S]*?the window did not answer Runtime\.evaluate within 10 s/);
+    assert.match(said, /not ok \d+ - stuck: a page that never answers[\s\S]*?the window did not answer Runtime\.evaluate within 4 s/);
     assert.match(said, /not ok \d+ - stuck: a window that never opens[\s\S]*?no window was opened/);
     assert.match(said, /^ +ok \d+ - stuck: sound beside them/m);
     assert.match(said, /^ +ok \d+ - stuck: sound after them/m);

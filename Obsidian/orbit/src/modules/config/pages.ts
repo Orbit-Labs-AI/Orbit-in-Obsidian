@@ -1,4 +1,4 @@
-import type { Page, PageId, Topic } from "../../contracts/config.ts";
+import type { Page, PageId } from "../../contracts/config.ts";
 
 export const PAGES: readonly Page[] = [
   {
@@ -736,5 +736,3 @@ export function pageById(id: PageId): Page {
   if (!page) throw new Error(`Unknown settings page: ${id}`);
   return page;
 }
-
-export const speaksOf = ({ of }: Topic, id: string): boolean => !of || of.some(one => one.endsWith(".") || one.endsWith("-") ? id.startsWith(one) : id === one);

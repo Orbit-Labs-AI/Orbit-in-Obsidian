@@ -1,6 +1,6 @@
 import type { Json, Name, Setting, SettingExplain, Topic, When, Workspace } from "../../contracts/config.ts";
 import { asWritten, type Language, type Words } from "../../ui/index.ts";
-import { speaksOf } from "./pages.ts";
+import { speaksOf } from "./speaks.ts";
 
 export type SettingKind = "flag" | "one" | "whole" | "text" | "list";
 
