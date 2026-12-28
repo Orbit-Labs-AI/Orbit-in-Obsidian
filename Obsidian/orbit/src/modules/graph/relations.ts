@@ -6,8 +6,9 @@ export type GraphTask = {
   readonly parent?: string;
   readonly blockedBy?: readonly string[];
   readonly related?: readonly string[];
-  readonly assignee?: string;
-  readonly rank?: number;
+  readonly assignees?: readonly string[];
+  readonly planned?: boolean;
+  readonly rank?: string;
   readonly start?: string;
   readonly due?: string;
   readonly estimate?: number;
@@ -22,6 +23,12 @@ type Path = { path: string[]; via: Step[] };
 export type Refusal = Path & { code: "self" | "missing" | "notTask" | "conflicted" | "inline" | "cycle" | "family" };
 export type Cycle = Path & { members: string[] };
 export type Edge = { kind: Kind; from: string; to: string; cycle: boolean };
+
+function compareRank(a: GraphTask, b: GraphTask) {
+  if (a.rank === b.rank) return 0;
+  if (a.rank === undefined) return 1;
+  return b.rank === undefined || a.rank < b.rank ? -1 : 1;
+}
 
 function unique(ids: readonly string[] | undefined) {
   return ids?.length ? [...new Set(ids.filter(Boolean))].sort() : [];
@@ -108,9 +115,11 @@ export class Relations {
       else formal.push(task);
     }
     const { tasks, index, parents, duplicates, missing, detached } = indexTasks<GraphTask>(
-      formal, id => ({ id, state: "open", conflicted: true }), (a, b) => (a.rank ?? 0) - (b.rank ?? 0),
+      formal, id => ({ id, state: "open", conflicted: true }), compareRank,
     );
-    this.tasks = tasks.map(task => ({ ...task, blockedBy: unique(task.blockedBy), related: unique(task.related) }));
+    this.tasks = tasks.map(task => ({
+      ...task, blockedBy: unique(task.blockedBy), related: unique(task.related), assignees: task.assignees?.slice(),
+    }));
     const n = tasks.length;
     this.index = index;
     this.duplicates = duplicates;
