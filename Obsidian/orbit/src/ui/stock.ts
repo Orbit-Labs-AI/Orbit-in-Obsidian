@@ -21,14 +21,22 @@ import { Disclosure } from "./parts/disclosure/disclosure.ts";
 import { examples as disclosure } from "./parts/disclosure/examples.ts";
 import { examples as editableWord } from "./parts/editable-word/examples.ts";
 import { EditableWord } from "./parts/editable-word/editable-word.ts";
+import { examples as emptyState } from "./parts/empty-state/examples.ts";
+import { EmptyState } from "./parts/empty-state/empty-state.ts";
+import { examples as failedState } from "./parts/failed-state/examples.ts";
+import { FailedState } from "./parts/failed-state/failed-state.ts";
 import { examples as filterChip } from "./parts/filter-chip/examples.ts";
 import { FilterChip } from "./parts/filter-chip/filter-chip.ts";
 import { examples as footLine } from "./parts/foot-line/examples.ts";
 import { FootLine } from "./parts/foot-line/foot-line.ts";
+import { examples as interactiveBlock } from "./parts/interactive-block/examples.ts";
+import { InteractiveBlock } from "./parts/interactive-block/interactive-block.ts";
 import { examples as itemLink } from "./parts/item-link/examples.ts";
 import { ItemLink } from "./parts/item-link/item-link.ts";
 import { examples as keyHint } from "./parts/key-hint/examples.ts";
 import { KeyHint } from "./parts/key-hint/key-hint.ts";
+import { examples as loadingState } from "./parts/loading-state/examples.ts";
+import { LoadingState } from "./parts/loading-state/loading-state.ts";
 import { examples as menu } from "./parts/menu/examples.ts";
 import { Menu } from "./parts/menu/menu.ts";
 import { examples as list } from "./parts/list/examples.ts";
@@ -59,6 +67,8 @@ import { Switch } from "./parts/switch/switch.ts";
 import { examples as switchExamples } from "./parts/switch/examples.ts";
 import { examples as textField } from "./parts/text-field/examples.ts";
 import { TextField } from "./parts/text-field/text-field.ts";
+import { examples as thread } from "./parts/thread/examples.ts";
+import { Thread } from "./parts/thread/thread.ts";
 import { examples as time } from "./parts/time/examples.ts";
 import { Time } from "./parts/time/time.ts";
 import { examples as toast } from "./parts/toast/examples.ts";
@@ -73,13 +83,11 @@ import { examples as unfoldingAction } from "./parts/unfolding-action/examples.t
 import { UnfoldingAction } from "./parts/unfolding-action/unfolding-action.ts";
 import type { Words } from "./words.ts";
 
-/** The seven groups of the stock, in the order in which one looks for something. */
 export const groups = {
   words: ["文字与标记", "Words and marks"], actions: ["操作", "Actions"], fields: ["输入与字段", "Fields"], layers: ["浮层", "Layers above the page"],
   lists: ["列表与数据", "Lists and data"], charts: ["统计图", "Charts"], patterns: ["整块模式", "Whole patterns"],
 } as const satisfies Record<string, Words>;
 
-/** Every component with its examples, for the gallery, the checks, the wiki and agents. The product itself does not load it. */
 export const stock: readonly { readonly group: keyof typeof groups; readonly declaration: Declaration; readonly examples: readonly Example[] }[] = [
   { group: "words", declaration: EditableWord.declaration, examples: editableWord },
   { group: "words", declaration: SentencePattern.declaration, examples: sentencePattern },
@@ -118,4 +126,9 @@ export const stock: readonly { readonly group: keyof typeof groups; readonly dec
   { group: "lists", declaration: Columns.declaration, examples: columns },
   { group: "lists", declaration: PropertyList.declaration, examples: propertyList },
   { group: "lists", declaration: TreeTable.declaration, examples: treeTable },
+  { group: "patterns", declaration: Thread.declaration, examples: thread },
+  { group: "patterns", declaration: EmptyState.declaration, examples: emptyState },
+  { group: "patterns", declaration: FailedState.declaration, examples: failedState },
+  { group: "patterns", declaration: LoadingState.declaration, examples: loadingState },
+  { group: "patterns", declaration: InteractiveBlock.declaration, examples: interactiveBlock },
 ];

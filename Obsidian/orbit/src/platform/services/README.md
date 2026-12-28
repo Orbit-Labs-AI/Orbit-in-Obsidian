@@ -1,0 +1,41 @@
+# Host services for modules
+
+English | [简体中文](README.zh-CN.md)
+
+> [!CAUTION]
+> This developer guide was written by an agent and awaits human review.
+
+Modules request device capabilities by service token from [contract.ts](contract.ts) through `context.use(service)` and `context.has(service)`, and subscribe to host signals (`filesChanged`, `surroundingsChanged`, `leaving`) through `context.hear(signal, handler)` or `stay.on(signal, handler)`. Every Node or Electron dependency lives under [`src/platform/desktop/`](../desktop/) and is loaded only on desktop through a literal dynamic `import()`.
+
+## Availability and missing messages
+
+| Service | Desktop | Phone | What a person reads when it is missing (English / 简体中文) |
+| --- | --- | --- | --- |
+| `files` | Yes (Obsidian vault + memory index) | Yes (Obsidian vault + memory index) | Vault files are not available on this device. / 当前设备无法访问笔记库文件。 |
+| `surroundings` | Yes (all windows, theme, font size, time zone, reduced motion, network, carrier) | Yes (window, theme, font size, time zone, reduced motion, network, carrier) | Window surroundings are not available on this device. / 当前设备无法读取窗口环境信息。 |
+| `net` | Yes (Node HTTP/HTTPS streaming, global limits, off switch) | Only cancellable `fetch` streams permitted by the WebView and the server’s cross-origin policy | Network access is not available on this device. / 此设备当前无法访问网络。 |
+| `secrets` | Yes (Obsidian `secretStorage` / OS keychain) | Yes (Obsidian `secretStorage` / device keychain) | Secure key storage is not available on this device. / 此设备不支持安全密钥存储。 |
+| `processes` | Yes (counted, bounded, process-group reaped on abort/unload) | No | Running external programs is only available on desktop. / 仅桌面端支持运行外部程序。 |
+| `workers` | Yes (Blob module worker from `main.js`, cap 4) | Yes (Blob module worker from `main.js`, cap 2) | Background workers are not available on this device. / 此设备不支持后台工作线程。 |
+| `clipboard` | Yes (Electron clipboard + Web Clipboard fallback) | Yes (Web Clipboard when supported by WebView) | Clipboard access is not available on this device. / 此设备不支持写入剪贴板。 |
+| `saveAs` | Yes (Electron save dialog via `borrowed`, atomic write) | Only when the WebView exposes a save file picker; otherwise absent | Saving a file to another folder is not available on this device. / 此设备不支持将文件另存到其他位置。 |
+| `printing` | Yes (hidden Electron PDF render, desktop only) | No | PDF printing is only available on desktop. / 仅桌面端支持 PDF 打印。 |
+
+## Signals and guarantees
+
+- `filesChanged` groups bursts such as a 200-file pull. It replays batches received during startup once. An explicit folder rename is one move; a deletion and a creation remain separate, even if every child has the same name and size. The last revision determines the origin. Only trusted typing in the page’s own editor whose resulting document matches the saved text can be `typed`. Cancelled input, pasted text and uncertain changes cannot wake an agent.
+- `files.all()` and `get()` use the memory index. `write(path, seen, text)` uses `Vault.create` for an absent file and `Vault.process` for an atomic comparison and replacement. A conflicting save returns `false`. An unindexed file is never replaced by an unconditional adapter write. Edit Markdown through docmodel. In an operation, use `context.use(files, turn)` so a write identifies its module and actor and cannot start after cancellation.
+- On a phone, `net` checks the byte limit while reading, cancels oversized responses and keeps the slot until cancellation completes. If the WebView lacks abortable streams, the request is refused: “This phone cannot stop a download or check its size while receiving it.” It does not retry through an unbounded download.
+- `surroundingsChanged`: observes `css-change`, body class/style mutations, `prefers-reduced-motion`, `online`/`offline`, `languagechange`, `clock.woke`, and every popout window (`window-open`/`window-close`) without polling.
+- `leaving`: fires on Obsidian `quit`, `window-close`, `pagehide`, `freeze`, and hidden `visibilitychange`. Direct listeners, kernel subscribers and pending writes share one 2-second deadline. A hanging listener does not delay the start of another save.
+- `secrets`: maps every key name through a SHA-256 ID (`orbit-` + 56 hex characters) and never includes secret values or raw backend error text in errors or logs.
+- Undocumented Obsidian internals live in one table in [`src/platform/borrowed.ts`](../borrowed.ts), checked once at startup (including `app.customCss` for switching themes). If a member is missing or throws when called, only its feature is affected. The window supplies the font size if the preference fails.
+
+## One desktop process runner
+
+`Processes` ([desktop implementation](../desktop/processes.ts)) shares slots and an unread-output limit between `run()` and interactive `open()`. When a leader exits, its helpers are stopped before waiting for their output pipes. A command gets only its explicit environment, or a small list of system paths, temporary directories and locale variables. Git supplies its own allowlist, flags, error classification and progress parsing; it does not need a second process manager.
+
+## Verification
+
+- Offline tests and replacements: [`test/kit/services/`](../../../test/kit/services/) and [`test/platform/services/`](../../../test/platform/services/).
+- Isolated desktop and phone emulation: [service checks](../../../test/platform/services/obsidian.mjs) and [concurrent saves, input, workers and unload](../../../test/platform/services/device-races.mjs).
