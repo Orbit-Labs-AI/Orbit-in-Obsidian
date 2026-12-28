@@ -4,6 +4,8 @@ import type { Net, NetRequest, NetResponse } from "./contract.ts";
 const DEFAULT_MAX_CONCURRENT = 6;
 const DEFAULT_MAX_BYTES = 20 * 1024 * 1024;
 const ALLOWED_PROTOCOLS = new Set(["http:", "https:"]);
+const OPEN_HEADERS = new Set(["accept", "accept-language", "content-type"]);
+export const REDIRECT_CODES: ReadonlySet<number> = new Set([301, 302, 303, 307, 308]);
 
 export type NetTransport = (request: NetRequest, signal: AbortSignal) => Promise<NetResponse>;
 
@@ -34,6 +36,10 @@ function parseAllowedUrl(raw: string): URL {
     throw new Refusal("invalid", { en: "Only http and https addresses are allowed.", zh: "仅允许访问 http 和 https 地址。" });
   }
   return url;
+}
+
+export function openHeaders(headers: Readonly<Record<string, string>>): Record<string, string> {
+  return Object.fromEntries(Object.entries(headers).filter(([name]) => OPEN_HEADERS.has(name.toLowerCase())));
 }
 
 function offRefusal(): Refusal {
@@ -176,13 +182,23 @@ const phoneTransport: NetTransport = async (request, signal) => {
       zh: "此手机不支持在下载过程中停止传输或检查响应大小。",
     });
   }
+  const sent = { ...request.headers };
+  const guarded = Object.keys(openHeaders(sent)).length < Object.keys(sent).length;
   const response = await fetch(request.url, {
     method: request.method ?? "GET",
-    headers: { ...request.headers },
+    headers: sent,
+    redirect: guarded ? "manual" : "follow",
     ...(request.body === undefined ? {} : { body: typeof request.body === "string" ? request.body : new Uint8Array(request.body) }),
     credentials: "omit",
     signal,
   });
+  if (guarded && (response.type === "opaqueredirect" || REDIRECT_CODES.has(response.status))) {
+    await response.body?.cancel();
+    throw new Refusal("failed", {
+      en: "This address leads to another address. On a phone, Orbit does not follow it with a key or other private headers.",
+      zh: "此网址会跳转到另一个网址。在手机上，如果请求带有密钥或其他私密标头，Orbit 不会跟随跳转。",
+    });
+  }
   const headers: Record<string, string> = {};
   response.headers.forEach((value, key) => { headers[key] = value; });
   const reader = response.body?.getReader();

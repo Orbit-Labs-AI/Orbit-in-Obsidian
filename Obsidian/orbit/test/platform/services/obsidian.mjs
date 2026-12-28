@@ -205,7 +205,8 @@ async function testSurroundings(host, desktop) {
   if (desktop) assert.equal(result.popoutChecked, true);
 }
 
-async function testNetSecretsClipboardLeaving(host, serverBase) {
+async function testNetSecretsClipboardLeaving(host, serverBase, desktop) {
+  arrivals.length = 0;
   const result = await host.eval(async base => {
     const plugin = window.app.plugins.plugins.orbit;
     const { net, secrets, clipboard, leaving } = plugin.services;
@@ -217,6 +218,12 @@ async function testNetSecretsClipboardLeaving(host, serverBase) {
     } catch (error) {
       tooLargeCode = error.code;
     }
+    const guarded = await net.service.fetch({
+      url: base + "/away",
+      headers: { "X-Orbit-Model-Key": "SECRET-KEY", Accept: "application/json" },
+      most: 1024,
+      why: "e2e-model",
+    }, new AbortController().signal).then(answer => answer.status, error => error.code);
     net.setEnabled(false);
     let offCode = "";
     const onlineWhenOff = net.service.online;
@@ -256,6 +263,7 @@ async function testNetSecretsClipboardLeaving(host, serverBase) {
       status: okRes.status,
       okText,
       tooLargeCode,
+      guarded,
       onlineWhenOff,
       offCode,
       secretRoundTrip,
@@ -268,6 +276,10 @@ async function testNetSecretsClipboardLeaving(host, serverBase) {
   assert.equal(result.status, 200);
   assert.equal(result.okText, "orbit-net-ok");
   assert.equal(result.tooLargeCode, "too-large");
+  assert.equal(result.guarded, desktop ? 200 : "failed");
+  assert.deepEqual(arrivals, desktop
+    ? [{ path: "/away", key: "SECRET-KEY" }, { path: "/elsewhere", key: undefined }]
+    : [{ path: "/away", key: "SECRET-KEY" }]);
   assert.equal(result.onlineWhenOff, false);
   assert.equal(result.offCode, "off");
   if (result.secretRoundTrip !== null) {
@@ -345,8 +357,21 @@ async function testWorkerInObsidian(host) {
   assert.equal(result, "ok:ping");
 }
 
+const arrivals = [];
 const server = http.createServer((req, res) => {
   res.setHeader("Access-Control-Allow-Origin", "*");
+  res.setHeader("Access-Control-Allow-Headers", "*");
+  if (req.method === "OPTIONS") {
+    res.writeHead(204);
+    res.end();
+    return;
+  }
+  if (req.url === "/away" || req.url === "/elsewhere") {
+    arrivals.push({ path: req.url, key: req.headers["x-orbit-model-key"] });
+    res.writeHead(req.url === "/away" ? 307 : 200, req.url === "/away" ? { location: `http://localhost:${server.address().port}/elsewhere` } : {});
+    res.end();
+    return;
+  }
   if (req.url === "/ok") {
     res.writeHead(200, { "content-type": "text/plain" });
     res.end("orbit-net-ok");
@@ -401,7 +426,7 @@ try {
     await host.cdp.send("Performance.enable");
     await testFiles(host, device.vault, "desktop");
     await testSurroundings(host, true);
-    await testNetSecretsClipboardLeaving(host, serverBase);
+    await testNetSecretsClipboardLeaving(host, serverBase, true);
     await testWorkerInObsidian(host);
     await testDesktopProcessesAndPrinting(host);
     await host.cdp.send("HeapProfiler.collectGarbage");
@@ -439,7 +464,7 @@ try {
     console.log("Phone borrowed internals:", JSON.stringify(phoneState.borrowed));
     await testFiles(host, device.vault, "phone");
     await testSurroundings(host, false);
-    await testNetSecretsClipboardLeaving(host, serverBase);
+    await testNetSecretsClipboardLeaving(host, serverBase, false);
     await testWorkerInObsidian(host);
     await disableOrbit(host);
     console.log("Phone emulation services verified: desktop-only services absent, mobile services working, clean unload");
