@@ -521,7 +521,7 @@ export function drawPaneManagerDialog(surface: Surface<Screen, Stay>, engine: Sp
     const resolved = engine.resolve(engine.context);
     const localHidden = engine.readDeviceState(engine.context).localHidden;
 
-    return h(Page, { title: W.managePanes }, [
+    return [
       ...resolved.all.map((pane: PaneConfig) => {
         const isLocalHidden = Boolean(localHidden[pane.id]);
         const isCatchAll = resolved.catchAllId === pane.id;
@@ -548,10 +548,11 @@ export function drawPaneManagerDialog(surface: Surface<Screen, Stay>, engine: Sp
           }),
         ]);
       }),
+      h(PlainField, { label: W.paneName, placeholder: W.paneName, value: newName, kind: "words" }),
       h(ActionRow, { label: W.addPane }, [
-        h(PlainField, { label: W.paneName, placeholder: W.paneName, value: newName, kind: "words" }),
         h(Button, {
           label: W.addPane,
+          tone: "main",
           onPress: () => {
             const label = newName.value.trim();
             if (!label) return;
@@ -560,7 +561,7 @@ export function drawPaneManagerDialog(surface: Surface<Screen, Stay>, engine: Sp
           },
         }),
       ]),
-    ]);
+    ];
   });
 
   return h(DialogBody, {});
@@ -589,12 +590,13 @@ export function drawHistoryDialog(surface: Surface<Screen, Stay>, engine: SplitE
     states: { rest: ["列表", "List"] },
   }, () => () => {
     const entries = historyAns.value.value?.entries ?? [];
-    return h(Page, { title: W.history }, [
+    return [
       h(AlertBar, { tone: "ink", text: W.historyNote }),
+      h(PlainField, { label: W.snapshotName, placeholder: W.snapshotName, value: snapName, kind: "words" }),
       h(ActionRow, { label: W.saveSnapshot }, [
-        h(PlainField, { label: W.snapshotName, placeholder: W.snapshotName, value: snapName, kind: "words" }),
         h(Button, {
           label: W.saveSnapshot,
+          tone: "main",
           onPress: () => {
             const name = snapName.value.trim() || `Snapshot ${new Date(engine.context.now()).toISOString().slice(0, 16)}`;
             snapName.value = "";
@@ -615,7 +617,7 @@ export function drawHistoryDialog(surface: Surface<Screen, Stay>, engine: SplitE
               onPress: () => { void stay.call(undoDeviceChange, { entryId: entry.id }); },
             }),
           ])),
-    ]);
+    ];
   });
 
   return h(DialogBody, {});
