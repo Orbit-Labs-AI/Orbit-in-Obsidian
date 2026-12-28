@@ -14,11 +14,12 @@ import type {
 } from "../../contracts/config.ts";
 import type { Host, Language, Words } from "../../ui/index.ts";
 import { PAGES } from "./pages.ts";
-import { drawIntroRow, drawPartRow, drawSettingRow, readExplain } from "./rows.ts";
+import { drawIntroRow, drawPartRow, drawSettingRow, isRestartPending, readExplain } from "./rows.ts";
 import {
   aliasesOf,
   isChanged,
   matchesWhen,
+  pendingShortValueOf,
   sayName,
   shortValueOf,
   toWords,
@@ -294,7 +295,10 @@ export function buildTabGroups(options: BuildTabOptions): readonly TabGroup[] {
       value: () => {
         if (tellsSetting) {
           const val = options.stay.setting(tellsSetting);
-          return shortValueOf(tellsSetting, val, mod)[language === "zh" ? 0 : 1];
+          const words = isRestartPending(options.stay, tellsSetting, val)
+            ? pendingShortValueOf(tellsSetting, val, mod)
+            : shortValueOf(tellsSetting, val, mod);
+          return words[language === "zh" ? 0 : 1];
         }
         if (tellsPart?.data.tells) return sayName(tellsPart.data.tells(), language);
         return "";

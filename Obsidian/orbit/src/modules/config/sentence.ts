@@ -110,7 +110,33 @@ export interface ChoiceItem {
   readonly isDefault: boolean;
 }
 
-export function optionsOf(setting: Setting): readonly ChoiceItem[] {
+const KEEP_CAP_EN = /^(?:Orbit|Obsidian|Git|GitHub|AlphainO|English|Simplified|Live|Reading|Agent|Human|\{word\})\b/;
+
+function lowercaseLeadEn(text: string): string {
+  if (!text || KEEP_CAP_EN.test(text)) return text;
+  return text[0]!.toLowerCase() + text.slice(1);
+}
+
+export function splitPendingSentence(setting: Setting, value: Json, mod = "⌘"): SplitSentence {
+  const split = splitSentence(setting, value, mod);
+  const zhTemplate = `重新启动后，${split.template[0]}` as `${string}{word}${string}`;
+  const enTemplate = `After restarting, ${lowercaseLeadEn(split.template[1])}` as `${string}{word}${string}`;
+  return {
+    template: [zhTemplate, enTemplate],
+    word: split.word,
+    plain: {
+      zh: `重新启动后，${split.plain.zh}`,
+      en: `After restarting, ${lowercaseLeadEn(split.plain.en)}`,
+    },
+  };
+}
+
+export function pendingShortValueOf(setting: Setting, value: Json, mod = "⌘"): Words {
+  const [zh, en] = shortValueOf(setting, value, mod);
+  return [`${zh}（重启后生效）`, `${en} (after restart)`];
+}
+
+export function optionsOf(setting: Setting, env?: SettingEnv): readonly ChoiceItem[] {
   const kind = settingKind(setting);
   const says = (setting.says ?? {}) as Readonly<Record<string, Name | undefined>>;
   if (kind === "flag") {
@@ -123,7 +149,10 @@ export function optionsOf(setting: Setting): readonly ChoiceItem[] {
   }
   if (kind === "one") {
     const type = setting.type as { readonly options?: Readonly<Record<string, Name>>; readonly json?: { readonly enum?: readonly string[] } };
-    const keys = type.options ? Object.keys(type.options) : (type.json?.enum ?? Object.keys(says));
+    const rawKeys = type.options ? Object.keys(type.options) : (type.json?.enum ?? Object.keys(says));
+    const keys = env
+      ? rawKeys.filter(id => matchesWhen(setting.optionWhen?.[id], env))
+      : rawKeys;
     return keys.map(id => {
       const opt = type.options?.[id];
       const entry = says[id];
@@ -185,10 +214,30 @@ export function teamSuggestionWords(setting: Setting, explain: SettingExplain, m
   return [`团队建议：${suggested[0]}`, `The team suggests: ${suggested[1]}`];
 }
 
+export function foreignEditWords(setting: Setting, explain: SettingExplain, mod = "⌘"): Words {
+  const who = explain.wrote?.by.name ?? explain.wrote?.by.id;
+  const val = shortValueOf(setting, explain.value, mod);
+  if (who) return [`${who}刚改成了：${val[0]}`, `${who} just changed this to: ${val[1]}`];
+  return [`另一台设备刚改成了：${val[0]}`, `Another device just changed this to: ${val[1]}`];
+}
+
+export function canReset(setting: Setting, explain: SettingExplain): boolean {
+  if (explain.locked) return false;
+  if (explain.from === "person" || explain.from === "device") return true;
+  if (explain.from === "team" && setting.for === "team") return !equalValue(explain.value, setting.normal);
+  return false;
+}
+
 export function isChanged(setting: Setting, explain: SettingExplain): boolean {
   if (explain.locked) return false;
-  if (explain.from === "normal") return false;
-  return !equalValue(explain.value, setting.normal);
+  if (explain.from === "person" || explain.from === "device") {
+    const inherited = explain.team !== undefined ? explain.team : setting.normal;
+    return !equalValue(explain.value, inherited) || !equalValue(explain.value, setting.normal);
+  }
+  if (explain.from === "team" && setting.for === "team") {
+    return !equalValue(explain.value, setting.normal);
+  }
+  return false;
 }
 
 export function writeScopeOf(setting: Setting, workspace: Workspace): "team" | "person" | "device" {

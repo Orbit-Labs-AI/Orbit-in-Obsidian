@@ -5,15 +5,19 @@ import path from "node:path";
 import { test } from "node:test";
 import type { ModuleState, SettingsPartItem, SettingsTab, TabGroup, TabPage, TabRow } from "../../../src/contracts/config.ts";
 import { PAGES } from "../../../src/modules/config/pages.ts";
+import { keepOwnAppearance } from "../../../src/contracts/config.ts";
 import {
+  canReset,
   equalValue,
   isChanged,
   lockWords,
   matchesWhen,
   optionsOf,
+  pendingShortValueOf,
   saysKeyOf,
   scopeWords,
   shortValueOf,
+  splitPendingSentence,
   splitSentence,
   teamSuggestionWords,
   writeSentence,
@@ -95,6 +99,29 @@ test("sentence formatting handles every placeholder, plural, list length, and va
   assert.deepEqual(suggested, ["团队建议：简体中文", "The team suggests: Simplified Chinese"]);
   assert.equal(isChanged(lang!, { value: "en", from: "person", locked: false, wrote: null }), true);
   assert.equal(isChanged(lang!, { value: "en", from: "team", locked: true, wrote: null }), false);
+  assert.equal(isChanged(lang!, { value: "en", from: "team", locked: false, wrote: null }), false);
+  assert.equal(canReset(lang!, { value: "en", from: "team", locked: false, wrote: null }), false);
+  assert.equal(isChanged(lang!, { value: "obsidian", from: "person", locked: false, wrote: null, team: "en" }), true);
+  assert.equal(canReset(lang!, { value: "obsidian", from: "person", locked: false, wrote: null, team: "en" }), true);
+  assert.equal(canReset(lang!, { value: "obsidian", from: "normal", locked: false, wrote: null }), false);
+
+  const [syncMethod] = loadRegisterSettings(["sync.method"]);
+  assert.deepEqual(optionsOf(syncMethod!, { workspace: { kind: "solo" }, form: "computer" }).map(o => o.id), ["obsidian-sync", "git", "both", "none"]);
+  assert.deepEqual(optionsOf(syncMethod!, { workspace: { kind: "solo" }, form: "phone" }).map(o => o.id), ["obsidian-sync", "none"]);
+
+  const pendingSync = splitPendingSentence(syncMethod!, "git");
+  assert.equal(pendingSync.plain.zh, "重新启动后，这台设备用 Git 同步。");
+  assert.equal(pendingSync.plain.en, "After restarting, this device syncs with Git.");
+  assert.deepEqual(pendingShortValueOf(syncMethod!, "git"), ["Git（重启后生效）", "Git (after restart)"]);
+
+  assert.equal(keepOwnAppearance.fromOld?.({ theme: "Blue Topaz" }), true);
+  assert.equal(keepOwnAppearance.fromOld?.({ enabledCssSnippets: ["mine"] }), true);
+  assert.equal(keepOwnAppearance.fromOld?.(true), true);
+  assert.equal(keepOwnAppearance.fromOld?.("true"), true);
+  assert.equal(keepOwnAppearance.fromOld?.({}), false);
+  assert.equal(keepOwnAppearance.fromOld?.({ theme: null, enabledCssSnippets: [] }), false);
+  assert.equal(keepOwnAppearance.fromOld?.(null), false);
+  assert.equal(keepOwnAppearance.fromOld?.(false), false);
 });
 
 test("only pages whose modules are installed appear, Agents stays out for noon, and team-only pages stay hidden alone", () => {

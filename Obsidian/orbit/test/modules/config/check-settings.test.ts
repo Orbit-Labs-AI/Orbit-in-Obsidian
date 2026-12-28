@@ -118,4 +118,11 @@ test("ten planted faults in the settings register are each caught", () => {
   cause.is = ["not-a-real-value"];
   const f10 = checkSettings({ overrides: { finds }, checkSources: false }).errors;
   assert.ok(f10.some(e => e.includes("never is")), String(f10));
+
+  const f11 = mutateRegister(rows => {
+    const row = rows.find(r => r.data.id === "sync.method")!;
+    const { optionWhen: _drop, ...rest } = row.data;
+    row.data = rest;
+  });
+  assert.ok(f11.some(e => e.includes('device:"computer"')), String(f11));
 });

@@ -26,6 +26,7 @@ export interface RegisterSetting {
   readonly says: Readonly<Record<string, { readonly zh: string; readonly en: string }>>;
   readonly words: readonly { readonly zh: string; readonly en: string }[];
   readonly when?: Readonly<Record<string, unknown>>;
+  readonly optionWhen?: Readonly<Record<string, Readonly<Record<string, unknown>>>>;
   readonly replaces: readonly { readonly edition: string; readonly plugin: string; readonly key: string }[];
   readonly fromOld?: string;
   readonly page: string;
@@ -529,19 +530,36 @@ export function checkSettings(options: CheckOptions = {}): CheckResult {
     if (enNoDomains.split(/(?<=\S)[.!?]+(?=\s|$)/).filter(x => x.trim()).length > 1) fail(`${ctx}: what.en must be one sentence`);
     if ((s.what?.zh || "").split(/[。！？]+/).filter(x => x.trim()).length > 1) fail(`${ctx}: what.zh must be one sentence`);
 
-    if (s.when !== undefined) {
+    const validateWhen = (whenObj: Readonly<Record<string, unknown>>, label: string) => {
       const allowedWhen: Record<string, readonly string[]> = {
         workspace: ["solo", "team"],
         device: ["computer", "phone"],
         carrier: ["git", "obsidian-sync"],
         role: ["maintainer"],
       };
-      for (const [wk, wv] of Object.entries(s.when)) {
+      for (const [wk, wv] of Object.entries(whenObj)) {
         if (wk === "module") {
           const modId = (wv as { id?: string } | null)?.id;
-          if (!modId || !modules.has(modId)) fail(`${ctx}: invalid when.module`);
+          if (!modId || !modules.has(modId)) fail(`${ctx}: invalid ${label}.module`);
         } else if (!(wk in allowedWhen) || typeof wv !== "string" || !allowedWhen[wk]!.includes(wv)) {
-          fail(`${ctx}: invalid when.${wk}=${JSON.stringify(wv)}`);
+          fail(`${ctx}: invalid ${label}.${wk}=${JSON.stringify(wv)}`);
+        }
+      }
+    };
+    if (s.when !== undefined) validateWhen(s.when, "when");
+    if (s.optionWhen !== undefined) {
+      if (s.type?.kind !== "one") fail(`${ctx}: optionWhen is only valid for kind:"one"`);
+      else {
+        for (const [optKey, cond] of Object.entries(s.optionWhen)) {
+          if (!(optKey in (s.type.options ?? {}))) fail(`${ctx}: optionWhen references unknown option "${optKey}"`);
+          else validateWhen(cond, `optionWhen.${optKey}`);
+        }
+      }
+    }
+    if (s.id === "sync.method") {
+      for (const gitOpt of ["git", "both"]) {
+        if (s.optionWhen?.[gitOpt]?.device !== "computer") {
+          fail(`${ctx}: sync.method option "${gitOpt}" must require device:"computer" so Git is not offered on phone`);
         }
       }
     }

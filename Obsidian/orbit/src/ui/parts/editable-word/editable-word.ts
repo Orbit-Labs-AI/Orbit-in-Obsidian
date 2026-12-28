@@ -67,8 +67,8 @@ export const EditableWord = component({
   let told = false;
   const runAndClose = (run: () => unknown, close: () => void) => {
     const work = run();
-    if (typeof (work as PromiseLike<unknown> | null)?.then === "function") return Promise.resolve(work).then(() => { close(); });
-    close();
+    if (typeof (work as PromiseLike<unknown> | null)?.then === "function") return Promise.resolve(work).then(result => { if (result !== false) close(); });
+    if (work !== false) close();
     return undefined;
   };
   /** What stands on the slip. It follows what holds now, so nothing can be chosen that was locked, blocked or taken away since it opened. */

@@ -6,8 +6,10 @@
   }
 
   .setting-item.orbit-settings-row > .setting-item-control {
+    flex: 1 1 100%;
     display: block;
     inline-size: 100%;
+    min-inline-size: 0;
     text-align: start;
   }
 

@@ -38,25 +38,62 @@ import {
   type Words,
 } from "../../ui/index.ts";
 import {
+  canReset,
   equalValue,
-  isChanged,
+  foreignEditWords,
   lockWords,
   optionsOf,
+  pendingShortValueOf,
   scopeWords,
   settingKind,
   shortValueOf,
+  splitPendingSentence,
   splitSentence,
   teamSuggestionWords,
   toWords,
   writeScopeOf,
+  type SettingEnv,
 } from "./sentence.ts";
 
 const DEFAULT_NOTE: Words = ["默认", "Default"];
 const RESTART_NOTE: Words = ["重新启动相关模块后生效。", "Counts once this module starts again."];
 const RESTART_ACT: Words = ["立即重新启动", "Start again now"];
+const TAKE_THEIRS: Words = ["采用对方", "Take theirs"];
 const SAVE_FAILED: Words = ["未能保存这项设置。", "Could not save this setting."];
 const LOADING_PART: Words = ["正在加载…", "Loading…"];
 const FAILED_PART: Words = ["这一部分暂时无法显示。", "This section could not be shown right now."];
+
+const runningBaselines = new WeakMap<SettingsStay, Map<string, Json>>();
+
+function baselinesFor(stay: SettingsStay): Map<string, Json> {
+  let map = runningBaselines.get(stay);
+  if (!map) {
+    map = new Map();
+    runningBaselines.set(stay, map);
+  }
+  return map;
+}
+
+export function rememberRunningValue(stay: SettingsStay, setting: Setting, value: Json): void {
+  if (!setting.restarts) return;
+  const map = baselinesFor(stay);
+  if (!map.has(setting.id)) map.set(setting.id, value);
+}
+
+export function clearRestartPending(stay: SettingsStay, moduleId: string, setting: Setting, value: Json): void {
+  const map = baselinesFor(stay);
+  for (const key of [...map.keys()]) {
+    if (key.startsWith(`${moduleId}.`)) map.delete(key);
+  }
+  if (setting.restarts) map.set(setting.id, value);
+}
+
+export function isRestartPending(stay: SettingsStay, setting: Setting, value: Json): boolean {
+  if (!setting.restarts) return false;
+  const map = runningBaselines.get(stay);
+  if (!map || !map.has(setting.id)) return false;
+  return !equalValue(value, map.get(setting.id));
+}
 
 export function readExplain(stay: SettingsStay, setting: Setting): SettingExplain {
   if (typeof stay.explain === "function") return stay.explain(setting);
@@ -101,17 +138,22 @@ const SettingRowView = component({
   states: { rest: ["平时", "At rest"] },
 }, ui => {
   const initialProps = ui.props.peek();
-  const current = state<SettingExplain>(readExplain(initialProps.stay, initialProps.setting));
-  const draft = state(String(current.peek().value ?? ""));
-  const checked = state(Boolean(current.peek().value));
+  const initialExp = readExplain(initialProps.stay, initialProps.setting);
+  rememberRunningValue(initialProps.stay, initialProps.setting, initialExp.value);
+  const current = state<SettingExplain>(initialExp);
+  let savedDraft = String(initialExp.value ?? "");
+  const draft = state(savedDraft);
+  const checked = state(Boolean(initialExp.value));
   const chosen = state(
     settingKind(initialProps.setting) === "flag"
-      ? (current.peek().value ? "on" : "off")
-      : String(current.peek().value ?? ""),
+      ? (initialExp.value ? "on" : "off")
+      : String(initialExp.value ?? ""),
   );
-  const needsRestart = state(false);
+  const foreign = state<SettingExplain | null>(null);
+  const restartTick = state(0);
+  let committing = false;
 
-  const syncFromExplain = (exp: SettingExplain, setting: Setting) => {
+  const syncFromExplain = (exp: SettingExplain, setting: Setting, forceDraft: boolean) => {
     current.value = exp;
     const kind = settingKind(setting);
     if (kind === "flag") {
@@ -120,41 +162,86 @@ const SettingRowView = component({
     } else if (kind === "one") {
       chosen.value = String(exp.value ?? "");
     } else if (kind === "whole" || kind === "text") {
-      draft.value = String(exp.value ?? "");
+      const nextText = String(exp.value ?? "");
+      const dirty = draft.peek() !== savedDraft;
+      savedDraft = nextText;
+      if (forceDraft || !dirty || exp.locked) {
+        draft.value = nextText;
+      }
     }
   };
 
   ui.life.own(initialProps.stay.settings([initialProps.setting], () => {
+    if (committing) return;
     const { stay, setting } = ui.props.peek();
-    syncFromExplain(readExplain(stay, setting), setting);
+    const prev = current.peek();
+    const latest = readExplain(stay, setting);
+    const kind = settingKind(setting);
+    const dirty = (kind === "whole" || kind === "text") && draft.peek() !== savedDraft;
+    syncFromExplain(latest, setting, false);
+    if (latest.locked) {
+      foreign.value = null;
+    } else if (!equalValue(latest.value, prev.value)) {
+      foreign.value = latest;
+    } else if (!dirty) {
+      foreign.value = null;
+    }
   }));
 
-  const commit = async (next: Json, isReset = false) => {
+  const commit = async (next: Json, isReset = false): Promise<boolean> => {
     const { stay, setting, onChanged } = ui.props.peek();
     const prev = current.peek();
-    const scope = writeScopeOf(setting, stay.workspace);
-    const optimistic: SettingExplain = {
-      ...prev,
-      value: isReset ? (setting.normal as Json) : next,
-      from: isReset ? "normal" : scope,
-    };
-    syncFromExplain(optimistic, setting);
-    if (setting.restarts && !equalValue(optimistic.value, prev.value)) needsRestart.value = true;
+    rememberRunningValue(stay, setting, prev.value);
+    const scope: "team" | "person" | "device" = isReset && prev.from !== "normal"
+      ? prev.from
+      : writeScopeOf(setting, stay.workspace);
+    const optimistic: SettingExplain = isReset
+      ? (prev.team !== undefined && setting.for !== "team"
+          ? { value: prev.team, from: "team", locked: false, wrote: null }
+          : { value: setting.normal as Json, from: "normal", locked: false, wrote: null })
+      : {
+          ...prev,
+          value: next,
+          from: scope,
+        };
+    const submittedDraft = String(optimistic.value ?? "");
+    syncFromExplain(optimistic, setting, true);
+    committing = true;
     try {
       await stay.update(setting.id, isReset ? null : next, scope);
-      syncFromExplain(readExplain(stay, setting), setting);
+      const authoritative = readExplain(stay, setting);
+      const kind = settingKind(setting);
+      const typedInFlight = !authoritative.locked && (kind === "whole" || kind === "text") && draft.peek() !== submittedDraft;
+      syncFromExplain(authoritative, setting, !typedInFlight);
+      if (!typedInFlight) foreign.value = null;
       onChanged?.();
+      return true;
     } catch (error) {
-      syncFromExplain(prev, setting);
+      const authoritative = readExplain(stay, setting);
+      const kind = settingKind(setting);
+      const typedInFlight = !authoritative.locked && !isReset && (kind === "whole" || kind === "text") && draft.peek() !== submittedDraft;
+      syncFromExplain(authoritative, setting, !typedInFlight);
+      if (authoritative.locked) foreign.value = null;
+      else if (!equalValue(authoritative.value, prev.value)) foreign.value = authoritative;
       toast(ui.ground, { text: errorWords(error), tone: "crit" });
+      onChanged?.();
+      return false;
+    } finally {
+      committing = false;
     }
   };
 
-  return ({ setting, as, stay, mod }) => {
+  return ({ setting, as, stay, mod, onChanged }) => {
+    void restartTick.value;
     const exp = current.value;
     const kind = settingKind(setting);
     const locked = lockWords(exp);
-    const changed = isChanged(setting, exp);
+    const resettable = canReset(setting, exp);
+    const pendingRestart = isRestartPending(stay, setting, exp.value);
+    const env: SettingEnv = { workspace: stay.workspace, form: stay.form, carrier: stay.carrier };
+    const foreignExplain = locked ? null : foreign.value;
+    const foreignWords = foreignExplain ? foreignEditWords(setting, foreignExplain, mod) : undefined;
+    const draftDirty = (kind === "whole" || kind === "text") && draft.value !== savedDraft;
 
     if (as === "checks" && kind === "flag") {
       return h(Checkbox, {
@@ -168,23 +255,34 @@ const SettingRowView = component({
     const about = toWords(setting.what);
     const counts = scopeWords(setting, stay.workspace);
     const teamNote = teamSuggestionWords(setting, exp, mod);
-    const note = needsRestart.value ? RESTART_NOTE : teamNote;
+    const note = pendingRestart ? RESTART_NOTE : foreignWords ?? teamNote;
     const moduleId = setting.id.split(".")[0]!;
-    const action: SlipAction | undefined = needsRestart.value && stay.restart
+    const action: SlipAction | undefined = pendingRestart && stay.restart
       ? {
           label: RESTART_ACT,
           icon: "refresh-cw",
           onPress: async () => {
             await stay.restart!(moduleId);
-            needsRestart.value = false;
+            clearRestartPending(stay, moduleId, setting, current.peek().value);
+            restartTick.value += 1;
+            onChanged?.();
           },
         }
-      : undefined;
-    const onDefault = !locked && changed ? () => commit(setting.normal as Json, true) : undefined;
+      : foreignWords && draftDirty
+        ? {
+            label: TAKE_THEIRS,
+            icon: "check",
+            onPress: () => {
+              draft.value = savedDraft;
+              foreign.value = null;
+            },
+          }
+        : undefined;
+    const onDefault = resettable ? () => commit(setting.normal as Json, true) : undefined;
 
     const slipBody = (close: () => void): Child => {
       if (kind === "flag" || kind === "one") {
-        const opts: readonly Option[] = optionsOf(setting).map(option => ({
+        const opts: readonly Option[] = optionsOf(setting, env).map(option => ({
           id: option.id,
           label: option.label,
           ...(option.isDefault ? { note: DEFAULT_NOTE } : {}),
@@ -258,8 +356,12 @@ const SettingRowView = component({
       });
     };
 
-    const split = splitSentence(setting, exp.value, mod);
-    const wordValue = as === "lines" ? shortValueOf(setting, exp.value, mod) : split.word;
+    const split = pendingRestart
+      ? splitPendingSentence(setting, exp.value, mod)
+      : splitSentence(setting, exp.value, mod);
+    const wordValue = as === "lines"
+      ? (pendingRestart ? pendingShortValueOf(setting, exp.value, mod) : shortValueOf(setting, exp.value, mod))
+      : split.word;
     const wordNode = h(EditableWord, {
       name: toWords(setting.name),
       value: wordValue,
@@ -269,6 +371,7 @@ const SettingRowView = component({
       ...(action ? { action } : {}),
       ...(onDefault ? { onDefault } : {}),
       ...(locked ? { locked } : {}),
+      ...(foreignWords ? { changed: foreignWords } : {}),
       change: { slip: slipBody },
     });
 

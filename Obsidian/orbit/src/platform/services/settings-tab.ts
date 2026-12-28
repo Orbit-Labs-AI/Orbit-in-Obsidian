@@ -78,6 +78,7 @@ export function createObsidianSettingsTab(
         if (typeof withNoInfo.setNoInfo === "function") withNoInfo.setNoInfo();
         else setting.infoEl.style.display = "none";
         setting.setClass("orbit-settings-row");
+        setting.controlEl.classList.add("orbit");
         const stop = row.draw(setting.controlEl);
         let ended = false;
         const cleanup = () => {

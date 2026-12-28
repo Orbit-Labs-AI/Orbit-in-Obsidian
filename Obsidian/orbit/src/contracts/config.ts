@@ -181,6 +181,7 @@ export interface Setting<T = any> {
   readonly first?: number;
   readonly words?: readonly Name[];
   readonly when?: When;
+  readonly optionWhen?: Readonly<Record<string, When>>;
   readonly restarts?: true;
   readonly replaces?: readonly OldKey[];
   readonly fromOld?: (old: Json) => T | undefined;
@@ -413,7 +414,11 @@ export const keepOwnAppearance = setting({
   name: { zh: "保留这台设备的外观", en: "Keep my own appearance" },
   what: { zh: "主题、颜色、字体和代码片段不再跟随团队。", en: "Theme, colors, fonts and snippets no longer follow the team." },
   replaces: ["team/orbit-sync/setting/keepsAppearance"],
-  fromOld: old => old === true,
+  fromOld: old =>
+    old === true
+    || old === "true"
+    || (typeof old === "object" && old !== null && !Array.isArray(old)
+      && Object.values(old).some(v => v !== null && v !== undefined && (!Array.isArray(v) || v.length > 0))),
   at: "general/window",
   order: 20,
   says: {
