@@ -205,3 +205,132 @@ test("the browser bundle contains no external or hidden Node module imports", as
   assert.deepEqual(Object.values(metafile.outputs).flatMap(file => file.imports), []);
   assert.deepEqual(outputFiles[0]!.text.match(/["'`]node:[\w/-]+/g) ?? [], []);
 });
+
+for (const effect of ["model", "operation"] as const) {
+  for (const shutdown of ["crash", "close"] as const) {
+    test(`${shutdown} during ${effect} dispatch leaves an inspectable unknown result, never a replay`, async () => {
+      const { worker, disks } = lab();
+      const first = worker();
+      await first.open();
+      let taskId: number | undefined;
+      let exchangeId: string;
+      if (effect === "model") {
+        await first.submit();
+        exchangeId = (await first.next("model")).exchangeId;
+        first.send({ kind: "delta", exchangeId, text: "unsaved" });
+        await first.next("draft");
+      } else {
+        const { waiting } = await park(first);
+        first.send(decide(waiting));
+        const invoke = await first.next("invoke");
+        taskId = invoke.taskId;
+        exchangeId = invoke.exchangeId;
+      }
+
+      const [name, disk] = [...disks][0]!;
+      const snapshot = new Disk(disk.writes);
+      first.send({ kind: "close" });
+      assert.equal((await first.next("abort")).exchangeId, exchangeId);
+      await first.next("closed");
+      if (shutdown === "crash") disks.set(name, snapshot);
+
+      const next = worker();
+      await next.open();
+      const receipt = await next.next("accepted");
+      const result = await next.next("settled");
+      assert.equal(result.status, "unknown");
+      assert.equal(result.effect, effect);
+      if (result.effect === "operation") assert.equal(result.taskId, taskId);
+      await next.close();
+
+      const last = worker();
+      await last.open();
+      assert.deepEqual(await last.submit(), receipt);
+      assert.deepEqual(await last.next("settled"), result);
+      await last.close();
+    });
+  }
+}
+
+test("cancelling a parked tool is terminal and makes every late decision stale", async () => {
+  const { worker } = lab();
+  const peer = worker();
+  await peer.open();
+  const { receipt, waiting } = await park(peer);
+  peer.send({ kind: "cancel", callId: "other" });
+  assert.equal((await peer.next("refused")).reason, "stale");
+  peer.send({ kind: "cancel", callId: call.callId });
+  assert.equal((await peer.next("settled")).status, "cancelled");
+  peer.send(decide(waiting));
+  assert.equal((await peer.next("refused")).reason, "stale");
+  await peer.close();
+
+  const next = worker();
+  await next.open();
+  assert.deepEqual(await next.submit(), receipt);
+  assert.equal((await next.next("settled")).status, "cancelled");
+  await next.close();
+});
+
+test("denial is a tool error to the model and never an operation on the host", async () => {
+  const { worker } = lab();
+  const peer = worker();
+  await peer.open();
+  const { waiting } = await park(peer);
+  peer.send(decide(waiting, false));
+  const followUp = await peer.next("model");
+  assert.equal(followUp.messages.find(message => message.role === "toolResult")?.isError, true);
+  peer.send({ kind: "delta", text: "Not approved", exchangeId: followUp.exchangeId });
+  await peer.next("draft");
+  peer.send({ kind: "finish", exchangeId: followUp.exchangeId, ...usage });
+  assert.equal((await peer.next("settled")).status, "done");
+  await peer.close();
+});
+
+for (const stop of ["cancel", "failed"] as const) {
+  test(`${stop} while the host may already have written is not a confirmed cancellation`, async () => {
+    const { worker } = lab();
+    const peer = worker();
+    await peer.open();
+    const { waiting } = await park(peer);
+    peer.send(decide(waiting));
+    const { exchangeId } = await peer.next("invoke");
+    peer.send(stop === "cancel" ? { kind: stop, callId: call.callId } : { kind: stop, exchangeId });
+    assert.equal((await peer.next("abort")).exchangeId, exchangeId);
+    const result = await peer.next("settled");
+    assert.equal(result.status, "unknown");
+    assert.equal(result.effect, "operation");
+    assert.equal(result.taskId, waiting.taskId);
+    await peer.close();
+  });
+}
+
+test("a cancellation and another admission in the same turn cannot share the active slot", async () => {
+  const { worker } = lab();
+  const peer = worker();
+  await peer.open();
+  await peer.submit();
+  await peer.next("model");
+  peer.send({ kind: "cancel", callId: call.callId });
+  peer.send({ kind: "submit", ...call, callId: "next" });
+  await peer.next("abort");
+  assert.equal((await peer.next("refused")).reason, "busy");
+  assert.equal((await peer.next("settled")).status, "cancelled");
+  await peer.close();
+});
+
+test("invalid IDs cannot resolve to another stored call after Unicode repair", async () => {
+  const { worker } = lab();
+  const peer = worker();
+  await peer.open();
+  const receipt = await peer.submit({ ...call, callId: "\uFFFD" });
+  await peer.next("model");
+  for (const callId of ["", "\0", "\uD800"]) {
+    peer.send({ kind: "submit", ...call, callId });
+    assert.equal((await peer.next("refused")).reason, "invalid");
+  }
+  peer.send({ kind: "cancel", callId: receipt.callId });
+  await peer.next("abort");
+  await peer.next("settled");
+  await peer.close();
+});

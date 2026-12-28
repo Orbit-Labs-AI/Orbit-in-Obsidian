@@ -35,7 +35,8 @@ export function createWorker(host: Host) {
       if (!owned) return host.send({ kind: "refused", reason: "owned" });
       session = await Session.open(await host.open(name), host.send, enqueue);
       try {
-        if (!stopping) await session.ready();
+        const current = session;
+        enqueue(() => current.ready());
         const end = await Promise.race([stopped, session.harness.closed]);
         if (end?.kind === "failed") throw end.error;
       } finally {

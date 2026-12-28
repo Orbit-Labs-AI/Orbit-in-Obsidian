@@ -33,6 +33,8 @@ export class Session {
   private readonly exchange: Exchange;
   private readonly send: Send;
   private waiting: Waiting | undefined;
+  private lastPrompt: TaskId | undefined;
+  private cancelling = false;
 
   static async open(storage: Storage, send: Send, enqueue: Enqueue) {
     const exchange = new Exchange(send);
@@ -79,8 +81,8 @@ export class Session {
     const uncertain = saved.uncertain ?? interrupted(tasks);
     if (uncertain) return this.cancel(current.requestId, uncertain);
     this.exchange.call = saved.call;
-    for (const { record } of tasks) {
-      if (record.state.status === "sleeping") await this.parked(record);
+    for (const { record, state } of tasks) {
+      if (state.kind === "sleeping") await this.parked(record);
     }
     this.harness.resume();
   }
@@ -107,8 +109,13 @@ export class Session {
         if (result !== "delivered") this.stale();
         return;
       }
-      default:
+      default: {
+        const { pending, call } = this.exchange;
+        if (message.kind === "failed" && call && pending?.taskId !== undefined && pending.exchangeId === message.exchangeId) {
+          return this.cancel(call.callId, { effect: "operation", taskId: pending.taskId });
+        }
         if (!this.exchange.receive(message)) this.stale();
+      }
     }
   }
 
@@ -118,10 +125,10 @@ export class Session {
 
   private async submit(call: Call) {
     const { callId, revision, text, model } = call;
-    if (![callId, revision, text, model].every(value => typeof value === "string" && value.trim())) {
+    if (![callId, revision, text, model].every(value => typeof value === "string" && value.trim() && !/[\0\uD800-\uDFFF]/u.test(value))) {
       return this.send({ kind: "refused", reason: "invalid" });
     }
-    if (this.exchange.call && this.exchange.call.callId !== callId) {
+    if (this.cancelling || this.exchange.call && this.exchange.call.callId !== callId) {
       return this.send({ kind: "refused", reason: "busy", callId });
     }
     const saved = await this.harness.snapshot(calls, callId, ctx);
@@ -155,7 +162,8 @@ export class Session {
 
   private async parked(task: Task) {
     const callId = this.exchange.call?.callId;
-    if (!callId || task.kind !== ToolTask.definition.name) return;
+    if (!callId || task.kind !== ToolTask.definition.name || task.abortRequested || task.id === this.lastPrompt) return;
+    this.lastPrompt = task.id;
     const input = task.input as ToolTaskInput;
     if (input.kind !== "model") throw new Error("Unexpected tool origin");
     const entry = await this.harness.commit(tx => tx.entry(AssistantEntry, input.assistant), ctx);
@@ -168,6 +176,7 @@ export class Session {
   }
 
   private async cancel(callId: string, uncertain?: Uncertain) {
+    this.cancelling = true;
     this.waiting = undefined;
     this.exchange.call = undefined;
     const id = await this.harness.commit(async tx => {
@@ -183,6 +192,7 @@ export class Session {
   private async settled(submission: SubmissionRecord) {
     const callId = submission.requestId;
     if (!callId) throw new Error("Missing receipt");
+    this.cancelling = false;
     this.exchange.call = undefined;
     this.waiting = undefined;
     const receipt = { kind: "settled" as const, callId, submissionId: submission.id };
