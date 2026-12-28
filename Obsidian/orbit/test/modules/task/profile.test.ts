@@ -3,10 +3,10 @@ import { test } from "node:test";
 import { createProject, updateProject } from "../../../src/contracts/project.ts";
 import { archiveTask, createTask, finishTask, getDescription, getTask, limits, listTasks, moveTask, restoreTask, splitTask, submitTask, tasks, updateTask, type TaskProfile } from "../../../src/contracts/task.ts";
 import { Device, World } from "../../kit/world/world.ts";
-import { module, only, project, two } from "./fixture.ts";
+import { only, taskModules, two } from "./fixture.ts";
 
 test("solo task rows use the current project name, inherited waits and no team fields", async () => {
-  const world = new World(), device = new Device(world, [module, project], "ada");
+  const world = new World(), device = new Device(world, [...taskModules], "ada");
   const orbit = await device.open(), { me } = orbit;
   const id = (await world.finish(me.call(createProject, { name: "Guide" }))).out.project;
   const first = (await world.finish(me.call(createTask, { title: "Sketch" }))).out.tasks[0]!;
@@ -204,7 +204,7 @@ for (const [zone, at, hour] of [["Etc/GMT-8", "2026-12-28T23:00:00Z", 7], ["Etc/
       else process.env.TZ = original;
     });
     process.env.TZ = zone;
-    const world = new World(), device = new Device(world, [module, project], "ada");
+    const world = new World(), device = new Device(world, [...taskModules], "ada");
     world.now = Date.parse(at);
     assert.equal(new Date(world.now).getHours(), hour);
     const orbit = await device.open(), { me } = orbit;

@@ -57,12 +57,11 @@ const steps: [string, () => Promise<void>][] = [
     await new Promise(done => setTimeout(done, 300));
     await hand.picture("3-growing");
   }],
-  ["the finished answer stands below the question, under the name of the agent", async () => {
+  ["the finished answer stands below the question", async () => {
     await standIn("say", "Nine of the twelve boats pay.");
     await standIn("finish");
     await hand.until("the answer", () => document.querySelectorAll('[role="dialog"] [data-entry]').length === 2 && document.body.innerText.includes("Nine of the twelve boats pay."));
     await state("answered", 1);
-    assert.match((await entries())[1]!, /AlphainO/);
     await hand.picture("4-answer");
   }],
   ["a request that is stopped writes nothing", async () => {
@@ -81,6 +80,9 @@ const steps: [string, () => Promise<void>][] = [
     await new Promise(done => setTimeout(done, 600));
     assert.equal((await entries()).length, 3);
     await hand.picture("6-stopped");
+  }],
+  ["the answer is signed with the name that was asked", async () => {
+    assert.match((await entries())[1]!, /^AlphainO /);
   }],
   ["a file written from outside, with a fraction of a millisecond in its time, has a key and can be read", async () => {
     const path = join(session.vault, "Notes/Outside.md");

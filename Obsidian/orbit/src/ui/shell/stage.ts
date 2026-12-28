@@ -22,6 +22,8 @@ export interface Kernel {
   readonly broken: Live<ReadonlySet<string>>;
   /** Another value whenever rights or the state of a module may have changed. */
   readonly turn: Live<unknown>;
+  /** Whether this is for the workspace that is open; undefined while that is not known. */
+  belongs(declared: Declared): boolean | undefined;
   /** The sign of this module that opens the place where one chooses, if it is offered now. */
   front(module: string): AnyWay | undefined;
   go(way: AnyWay, event: unknown): Promise<void>;
@@ -37,7 +39,11 @@ export interface Seat {
   draw(code: (...all: any[]) => unknown, screen: Screen, stay: Stay): unknown;
 }
 
+/** What a tab shows of something that is not for this workspace, or of which that is not known yet. */
+export const NEUTRAL = { title: "Orbit", icon: "orbit" } as const;
+
 const words = {
+  nothing: ["这里现在没有可以显示的内容。", "There is nothing to show here right now."],
   lost: ["之前在这里打开的内容找不到了。", "What was open here can't be found."],
   close: ["关闭", "Close"],
   failed: ["“{name}”没有打开。", "{name} did not open."],
@@ -80,7 +86,7 @@ export function stage(host: Host, kernel: Kernel, pressed: Pressed, place: HTMLE
   const why = computed(() => {
     const orbit = kernel.orbit.value, found = (kernel.turn.value, orbit && !isWords(orbit) ? missing(orbit) : undefined);
     return found && (found.is === "off" ? `${found.of.id}:${found.change}` : found.unmet);
-  }), front = computed(() => kernel.front(module));
+  }), front = computed(() => kernel.front(module)), ours = computed(() => kernel.belongs({ module, what }));
   let cover: Mounted | null = null;
   const clear = () => { cover?.end(); cover = null; place.replaceChildren(); };
   const say = (draw: () => Child) => { clear(); cover = mount(host, place, draw); };
@@ -116,11 +122,12 @@ export function stage(host: Host, kernel: Kernel, pressed: Pressed, place: HTMLE
   if (seat.signal.aborted) return life.end();
   life.effect(() => {
     again.value;
-    const orbit = kernel.orbit.value, here = there.value, turn = life.child(), back = here && seat.lost ? front.value : undefined;
+    const orbit = kernel.orbit.value, here = there.value, mine = ours.value, turn = life.child(), back = here && seat.lost ? front.value : undefined;
     broken.value;
     if (here === false) why.value;
     untracked(() => {
       if (isWords(orbit)) say(() => h(FailedState, { cause: orbit, density }));
+      else if (!mine) say(() => h(EmptyState, { density, icon: NEUTRAL.icon, reason: words.nothing }));
       else if (!orbit || here === null) loading();
       else if (!here) off(orbit, missing(orbit));
       else if (seat.lost) lost(back);
