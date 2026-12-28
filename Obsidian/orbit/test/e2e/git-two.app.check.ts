@@ -17,12 +17,15 @@ const call = (app: OrbitAppSession, operation: string, input: object): Promise<a
   return JSON.parse(JSON.stringify((await orbit.me.call(orbit.named(operation), input)).out ?? null));
 }, operation, input);
 
-const comments = (app: OrbitAppSession): Promise<{ text: string }[]> => app.host.eval(async () => {
-  const { orbit } = (window as any).app.plugins.plugins.orbit.running, { store } = orbit;
-  const of = orbit.part("comment").of.collections.find((one: { id: string }) => one.id === "comment.comments");
-  await store.load(of);
-  return JSON.parse(JSON.stringify([...store.table(of).rows.values()]));
-});
+async function reads(app: OrbitAppSession, thread: string, words: string): Promise<void> {
+  await app.host.cdp!.send("Page.bringToFront");
+  await until(app.name + " reads " + words, async () => {
+    if (!(await call(app, "comment.open", { thread }).catch(() => null))) return false;
+    return app.host.eval((words: string) => document.body.innerText.includes(words), words);
+  });
+  const picture = await app.host.cdp!.send("Page.captureScreenshot", { format: "png" }) as { data: string };
+  if (process.env.ORBIT_E2E_SHOTS) await writeFile(join(process.env.ORBIT_E2E_SHOTS, app.name + ".png"), picture.data, "base64");
+}
 
 async function until<T>(what: string, look: () => Promise<T | false | undefined>): Promise<T> {
   for (const end = Date.now() + 8_000; Date.now() < end; await new Promise(done => setTimeout(done, 100))) {
@@ -61,7 +64,7 @@ try {
     return now.phase === "settled" && now;
   })));
   const { file: item } = await call(ann, "document.ensure-key", { path: "Plan.md" });
-  await call(ann, "comment.create", { on: { item }, text: "Friday or Saturday?" });
+  const { thread } = await call(ann, "comment.create", { on: { item }, text: "Friday or Saturday?" });
   const place = await until("the act has arrived", async () => {
     const log = await readdir(join(ann.vault, "Orbit/log"), { recursive: true });
     const states = await Promise.all(log.filter(name => name.endsWith(".jsonl")).map(name => call(ann, "sync.status", { file: "Orbit/log/" + name.replaceAll("\\", "/") })));
@@ -69,11 +72,12 @@ try {
   });
   said(place + " record files are elsewhere, without a command");
   await call(ben, "sync.now", {});
-  console.log(JSON.stringify([await comments(ann), await comments(ben), await readdir(join(ben.vault, "Orbit"), { recursive: true }), await ben.host.eval(() => (window as any).app.plugins.plugins.orbit.running.orbit.store.known)]).slice(0, 1500));
-  await until("Ben reads the comment", async () => (await comments(ben)).some(one => JSON.stringify(one).includes("Friday or Saturday?")));
+  await reads(ben, thread, "Friday or Saturday?");
   said("Ben reads what Ann wrote");
-  await call(ben, "comment.create", { on: { item }, text: "Saturday." });
-  await until("Ann reads the answer", async () => { await call(ann, "sync.now", {}); return (await comments(ann)).length === 2; });
+  await call(ben, "comment.reply", { thread, text: "Saturday it is." });
+  await until("the answer has left", async () => (await call(ben, "sync.now", {})).phase === "settled");
+  await call(ann, "sync.now", {});
+  await reads(ann, thread, "Saturday it is.");
   said("Ann reads the answer");
   await writeFile(join(ann.vault, "Page.md"), "from Ann\n");
   await until("the page is elsewhere", async () => (await call(ann, "sync.status", { file: "Page.md" }).catch(() => null))?.file?.at === "elsewhere");

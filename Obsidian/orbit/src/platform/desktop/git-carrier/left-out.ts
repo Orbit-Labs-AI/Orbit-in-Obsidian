@@ -1,9 +1,9 @@
+import { pathPrivacy } from "../../../contracts/guard.ts";
 import type { LeftOut } from "../../../contracts/sync.ts";
 
 export const most = 50 * 1024 * 1024;
 
 const same = (name: string) => name.normalize("NFC").toLowerCase();
-const privateNames = new Set(["私有", "private"]);
 
 export function neverMoves(path: string): LeftOut | null {
   const names = path.split("/");
@@ -12,7 +12,7 @@ export function neverMoves(path: string): LeftOut | null {
   return null;
 }
 
-export const isPrivate = (path: string): boolean => path.split("/").slice(0, -1).some(name => privateNames.has(same(name)));
+export const isPrivate = (path: string): boolean => pathPrivacy(path, { folder: "", ignored: false }) === "private";
 
 export const isNote = (path: string): boolean => /\.(?:md|canvas)$/i.test(path);
 

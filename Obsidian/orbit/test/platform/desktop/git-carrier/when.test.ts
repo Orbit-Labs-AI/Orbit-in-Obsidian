@@ -19,7 +19,7 @@ function handClock() {
   return { clock, async pass(ms: number) {
     now += ms;
     for (const one of [...waits]) if (one.at <= now) one.done();
-    for (let turn = 0; turn < 20; turn++) await Promise.resolve();
+    await new Promise(setImmediate);
   } };
 }
 
@@ -39,7 +39,7 @@ test("a quiet hour starts no program, and a person at the window is what asks", 
     await rest();
     if (ann.carrier.processes !== before) moments.push(second);
   }
-  assert.ok(moments.length <= 7, "asked at " + moments);
+  assert.deepEqual(moments, [0, 40, 120, 280, 580, 880, 1_180].map((second, n) => moments[n]! - second <= n + 1 ? moments[n] : second), "each pause twice the last, five minutes at most");
   t.diagnostic(`quiet hour: 0 Git programs; 20 minutes of work without news: ${moments.length} questions, ${ann.carrier.processes - quiet} programs, at second ${moments}`);
 });
 

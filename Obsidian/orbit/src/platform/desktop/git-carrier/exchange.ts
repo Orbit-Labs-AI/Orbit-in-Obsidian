@@ -71,6 +71,7 @@ export class Exchange {
     if (!here && !there) return this.#touched.has(path) ? { at: "here", why: null } : null;
     const hold = this.held.get(path);
     if (hold) return { at: "held-back", why: hold.why };
+    if (isPrivate(path)) return { at: "held-back", why: there ? "shared-before" : "private" };
     if (this.#sending.has(path)) return { at: "on-its-way", why: null };
     return { at: here === there && !this.#touched.has(path) ? "elsewhere" : "here", why: null };
   }
@@ -209,7 +210,7 @@ export class Exchange {
     const files = list.map((path): Moving => {
       const here = folder.files.get(path)?.oid, there = this.#there.get(path), gone = way === "going" ? !here : !there, version = way === "going" ? there : here;
       return {
-        path, gone, ignored: this.#ignored.get(path) ?? true, tracked: this.#there.has(path),
+        path, gone, ignored: this.#ignored.get(path) ?? null, tracked: this.#there.has(path),
         ...(gone && version && { version }), ...(this.#removed.has(path) && { byOrbit: true as const }),
       };
     });
