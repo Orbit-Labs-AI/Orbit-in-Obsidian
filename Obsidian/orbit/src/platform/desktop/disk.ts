@@ -70,14 +70,16 @@ export function computer(root: string, skipped?: (path: string) => void): Storag
       try { return await readFile(await physical(parts(path)), "utf8"); }
       catch (error) { if (absent(error)) return undefined; throw error; }
     },
-    async write(path, text) {
+    async write(path, text, confirm) {
       const file = await physical(parts(path), true), dir = dirname(file), tmp = join(dir, partial());
       const handle = await open(tmp, "wx");
       try {
         try {
+          confirm?.();
           await handle.writeFile(text);
           await handle.sync();
         } finally { await handle.close(); }
+        confirm?.();
         await rename(tmp, file);
       } catch (error) {
         await rm(tmp, { force: true });

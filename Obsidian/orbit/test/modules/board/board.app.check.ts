@@ -53,6 +53,20 @@ step("the state changes at the word in the row, and Undo in the last line takes 
   await hand.press("undo", "Undo").catch(() => hand.press("undo", "撤销"))
   await until("todo again", async () => (await one("Check the maps")).status === "todo")
 })
+step("done with a real click is taken back by the message, and once more by the keys", async () => {
+  const status = async (wanted: string) => until(wanted, async () => (await one("Check the maps")).status === wanted), done = async () => {
+    await word("Check the maps", /Todo|待处理/)
+    await hand.press("done", "Done").catch(() => hand.press("done", "完成"))
+    await status("done")
+  }
+  await done()
+  await hand.press("undo", "Undo").catch(() => hand.press("undo", "撤销"))
+  await status("todo")
+  await done()
+  await hand.run(() => { document.querySelector<HTMLElement>(".orbit-list-line[data-kind=row]")!.focus() })
+  await hand.key("z", "KeyZ", 90, process.platform === "darwin" ? 4 : 2)
+  await status("todo")
+})
 step("a parent is done together with the open subtask that was named", async () => {
   await word("Print the guide", /Todo|待处理/)
   await hand.press("done", "Done").catch(() => hand.press("done", "完成"))

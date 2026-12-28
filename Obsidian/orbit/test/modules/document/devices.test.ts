@@ -157,6 +157,37 @@ test("three devices apart give the same file three keys and all three converge a
   }
 });
 
+test("two moves to one path keep separate keys and one stable choice for new comments", async () => {
+  const world = new World(55), hub = new Hub(world);
+  const a = new VaultDevice(world, [], "ada"), b = new VaultDevice(world, [], "bob");
+  for (const d of [a, b]) {
+    d.vault.seed("A.md", "alpha", 1000);
+    d.vault.seed("B.md", "beta", 2000);
+    await d.open();
+  }
+  const give = async (d: VaultDevice, path: string) => (await world.finish(d.orbit.me.call(ensureFile, { path }))).out.file;
+  const sync = async () => {
+    for (const d of [a, b, a, b]) {
+      await world.finish(hub.meet(d, "sync"));
+      await world.finish(d.orbit.still());
+    }
+  };
+  const first = await give(a, "A.md"), second = await give(a, "B.md");
+  await sync();
+  a.vault.rename("A.md", "Plan.md");
+  b.vault.rename("B.md", "Plan.md");
+  await world.finish(a.orbit.still());
+  await sync();
+  for (const [d, leader] of [[a, first], [b, second]] as const) {
+    const reg = await d.register();
+    strictEqual(reg.same(first, second), false);
+    strictEqual(reg.about(leader).is, "here");
+    strictEqual(reg.about(leader === first ? second : first).is, "on-its-way");
+    strictEqual(reg.keyOf("Plan.md"), leader);
+    strictEqual(await give(d, "Plan.md"), leader);
+  }
+});
+
 test("a carrier departure survives restart and a replacement key reaches a third device before the move", async () => {
   const world = new World(53);
   const hub = new Hub(world);
