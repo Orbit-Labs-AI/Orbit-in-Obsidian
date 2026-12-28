@@ -1,27 +1,43 @@
-import { at } from "./relations.ts";
+import { at, isOpen } from "./relations.ts";
 import type { Network } from "./network.ts";
 
-export type WorkingDay = (day: string, offsetFromFirstWorkingDayOnOrAfter: number) => string;
+export type WorkingDay = (day: string, signedWorkingDayOffset: number) => string;
 export type GraphOptions = {
-  readonly today?: string;
+  readonly today: string;
   readonly calendar?: WorkingDay;
   readonly due?: string;
   readonly soonThrough?: string;
   readonly deleted?: ReadonlySet<string>;
 };
 
-type Missing = { code: "estimate" | "start" | "unresolved" | "cycle"; ids: string[] } | { code: "calendar" };
-type Timing = { start: string; end: string; slack: number };
+export type PlanMissing =
+  | { readonly code: "estimate" | "start" | "unresolved" | "cycle"; readonly ids: readonly string[] }
+  | { readonly code: "calendar" };
+export type Timing = { readonly start: string; readonly end: string; readonly slack: number };
 export type Plan = {
-  kind: "criticalPath" | "longestOpenChain";
-  chain: string[];
-  deciding: string[];
-  missing: Missing[];
-  timing: ReadonlyMap<string, Timing>;
-  expectedEnd?: string;
-  due?: string;
-  margin?: number;
+  readonly kind: "criticalPath" | "longestOpenChain";
+  readonly chain: readonly string[];
+  readonly deciding: readonly string[];
+  readonly missing: readonly PlanMissing[];
+  readonly timing: ReadonlyMap<string, Timing>;
+  readonly expectedEnd?: string;
+  readonly due?: string;
+  readonly margin?: number;
 };
+
+const REL = 1e-10;
+const tol = (scale: number) => Math.abs(scale) * REL;
+const same = (a: number, b: number) => Math.abs(a - b) <= tol(Math.max(Math.abs(a), Math.abs(b)));
+const more = (a: number, b: number) => a - b > tol(Math.max(Math.abs(a), Math.abs(b)));
+
+function snapInt(value: number) {
+  const rounded = Math.round(value);
+  return Math.abs(value - rounded) <= tol(Math.abs(value)) ? rounded : value;
+}
+
+function clean(value: number, scale: number) {
+  return Math.abs(value) <= tol(scale) ? 0 : Number(value.toPrecision(12));
+}
 
 function workdays(origin: string, calendar: WorkingDay) {
   const cache = new Map<number, string>(), offsets = new Map<string, number>();
@@ -62,7 +78,7 @@ function workdays(origin: string, calendar: WorkingDay) {
 
 function inputs(network: Network, options: GraphOptions, scope?: Set<number>) {
   const { tasks } = network.relations;
-  const missing: Missing[] = [];
+  const missing: PlanMissing[] = [];
   const estimate: string[] = [], start: string[] = [], unresolved: string[] = [], cycle: string[] = [];
   let origin = options.today, count = 0;
   for (let i = 0; i < tasks.length; i++) {
@@ -72,7 +88,9 @@ function inputs(network: Network, options: GraphOptions, scope?: Set<number>) {
     if (network.cyclic.has(i)) cycle.push(task.id);
     if (!network.action[i]) continue;
     count++;
-    if (!task.estimate || task.estimate <= 0 || !Number.isSafeInteger(task.estimate * 4)) estimate.push(task.id);
+    if (typeof task.estimate !== "number" || !Number.isFinite(task.estimate) || task.estimate <= 0) {
+      estimate.push(task.id);
+    }
   }
   if (!options.today) for (const id of network.beginnings) {
     const i = network.relations.index.get(id)!;
@@ -81,11 +99,11 @@ function inputs(network: Network, options: GraphOptions, scope?: Set<number>) {
     if (!day) start.push(id);
     else if (!origin || day < origin) origin = day;
   }
-  if (estimate.length) missing.push({ code: "estimate", ids: estimate });
-  if (start.length) missing.push({ code: "start", ids: start });
-  if (count && !options.calendar) missing.push({ code: "calendar" });
-  if (unresolved.length) missing.push({ code: "unresolved", ids: unresolved });
-  if (cycle.length) missing.push({ code: "cycle", ids: cycle });
+  if (estimate.length) missing.push(Object.freeze({ code: "estimate", ids: Object.freeze(estimate) }));
+  if (start.length) missing.push(Object.freeze({ code: "start", ids: Object.freeze(start) }));
+  if (count && !options.calendar) missing.push(Object.freeze({ code: "calendar" }));
+  if (unresolved.length) missing.push(Object.freeze({ code: "unresolved", ids: Object.freeze(unresolved) }));
+  if (cycle.length) missing.push(Object.freeze({ code: "cycle", ids: Object.freeze(cycle) }));
   return { missing, origin };
 }
 
@@ -95,13 +113,15 @@ export function planFor(network: Network, options: GraphOptions, goal?: string):
   let scope: Set<number> | undefined;
   if (goal !== undefined) {
     const task = target === undefined ? undefined : at(tasks, target);
-    scope = target === undefined || task?.state === "done" || task?.state === "dropped"
+    scope = target === undefined || !task || !isOpen(task)
       ? new Set() : network.walk(network.exit(target), network.before);
   }
   const { missing, origin } = inputs(network, options, scope);
-  if (goal !== undefined && target === undefined) missing.push({ code: "unresolved", ids: [goal] });
+  if (goal !== undefined && target === undefined) {
+    missing.push(Object.freeze({ code: "unresolved", ids: Object.freeze([goal]) }));
+  }
   const dates = !missing.length && origin && options.calendar ? workdays(origin, options.calendar) : undefined;
-  const duration = new Float64Array(size), finish = new Float64Array(size);
+  const begin = new Float64Array(size), duration = new Float64Array(size), finish = new Float64Array(size);
   const last = new Int32Array(size).fill(-1), prior = new Int32Array(tasks.length).fill(-1);
   let end = -1;
   for (const i of network.order) {
@@ -109,59 +129,94 @@ export function planFor(network: Network, options: GraphOptions, goal?: string):
     let earliest = 0, previous = -1;
     for (const j of at(network.before, i)) {
       const value = at(finish, j), tail = at(last, j);
-      if (value > earliest || (value === earliest && tail < previous)) {
+      if (more(value, earliest)) {
         earliest = value;
         previous = tail;
+      } else if (same(value, earliest)) {
+        if (value > earliest) earliest = value;
+        if (previous < 0 || (tail >= 0 && tail < previous)) previous = tail;
       }
     }
     if (network.action[i]) {
       const start = network.starts[i];
-      if (dates && start && start > origin!) {
+      if (dates && start && start > origin && at(tasks, i).state !== "running") {
         const release = dates.onOrAfter(start);
-        if (release > earliest) {
+        if (more(release, earliest)) {
           earliest = release;
           previous = -1;
+        } else if (same(release, earliest) && release > earliest) {
+          earliest = release;
         }
       }
       duration[i] = dates ? at(tasks, i).estimate! : 1;
       prior[i] = previous;
       last[i] = i;
     } else last[i] = previous;
+    begin[i] = earliest;
     const value = earliest + at(duration, i);
     finish[i] = value;
-    if (duration[i] && (end < 0 || value > at(finish, end) || (value === finish[end] && i < end))) end = i;
+    if (duration[i] && (end < 0 || more(value, at(finish, end)) || (same(value, at(finish, end)) && i < end))) end = i;
   }
 
   const chain: string[] = [], deciding: string[] = [], timing = new Map<string, Timing>();
   for (let i = end; i >= 0; i = at(prior, i)) chain.push(at(tasks, i).id);
   chain.reverse();
-  const result: Plan = { kind: dates && end >= 0 ? "criticalPath" : "longestOpenChain", missing, chain, deciding, timing };
-  if (end < 0) return result;
+  const frozenMissing = Object.freeze(missing);
+  if (end < 0) {
+    return Object.freeze({
+      kind: "longestOpenChain",
+      chain: Object.freeze(chain),
+      deciding: Object.freeze(deciding),
+      missing: frozenMissing,
+      timing,
+    });
+  }
+
+  // Addition-only backward pass avoids cancellation error from repeated subtraction off total.
   const total = at(finish, end);
-  const latest = new Float64Array(size).fill(total);
+  const after = new Float64Array(size);
   for (let k = network.order.length - 1; k >= 0; k--) {
     const i = network.order[k]!;
     if (scope && !scope.has(i)) continue;
-    const limit = at(latest, i) - at(duration, i);
-    for (const j of at(network.before, i)) latest[j] = Math.min(at(latest, j), limit);
+    const through = at(after, i) + at(duration, i);
+    for (const j of at(network.before, i)) if (through > at(after, j)) after[j] = through;
   }
   for (let i = 0; i < tasks.length; i++) {
     if (!duration[i]) continue;
-    const value = at(finish, i), slack = at(latest, i) - value, id = at(tasks, i).id;
-    if (!slack) deciding.push(id);
-    if (dates) timing.set(id, {
-      start: dates.day(Math.floor(value - at(duration, i))), end: dates.day(Math.ceil(value) - 1), slack,
-    });
-  }
-  if (dates) {
-    result.expectedEnd = dates.day(Math.ceil(total) - 1);
-    const singleEnd = network.ends.length === 1 ? at(tasks, index.get(network.ends[0]!)!).due : undefined;
-    const due = target === undefined ? options.due ?? singleEnd : at(tasks, target).due ?? options.due;
-    if (due) {
-      result.due = due;
-      const offset = dates.onOrAfter(due);
-      result.margin = offset + Number(dates.day(offset) === due) - total;
+    const value = at(finish, i), id = at(tasks, i).id;
+    const rawSlack = total - (value + at(after, i));
+    const slack = rawSlack <= tol(total) ? 0 : clean(rawSlack, total);
+    if (slack === 0) deciding.push(id);
+    if (dates) {
+      timing.set(id, Object.freeze({
+        start: dates.day(Math.floor(snapInt(at(begin, i)))),
+        end: dates.day(Math.ceil(snapInt(value)) - 1),
+        slack,
+      }));
     }
   }
-  return result;
+
+  let expectedEnd: string | undefined;
+  let due: string | undefined;
+  let margin: number | undefined;
+  if (dates) {
+    expectedEnd = dates.day(Math.ceil(snapInt(total)) - 1);
+    const singleEnd = network.ends.length === 1 ? at(tasks, index.get(network.ends[0]!)!).due : undefined;
+    due = target === undefined ? options.due ?? singleEnd : at(tasks, target).due ?? options.due;
+    if (due) {
+      const offset = dates.onOrAfter(due);
+      const rawMargin = offset + Number(dates.day(offset) === due) - total;
+      margin = clean(rawMargin, Math.max(Math.abs(offset) + 1, total));
+    }
+  }
+  return Object.freeze({
+    kind: dates ? "criticalPath" : "longestOpenChain",
+    chain: Object.freeze(chain),
+    deciding: Object.freeze(deciding),
+    missing: frozenMissing,
+    timing,
+    ...(expectedEnd !== undefined ? { expectedEnd } : {}),
+    ...(due !== undefined ? { due } : {}),
+    ...(margin !== undefined ? { margin } : {}),
+  });
 }

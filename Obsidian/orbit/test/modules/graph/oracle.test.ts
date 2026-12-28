@@ -52,16 +52,17 @@ function slow(tasks: GraphTask[]) {
   ids.forEach(lineage);
   const ancestors = ids.map(lineage);
   const actions = ids.filter(i => open(i) && !ids.some(j => j !== i && open(j) && ancestors[j]!.includes(i)));
-  const waits = ancestors.map(line => [...new Set(line.flatMap(j => tasks[j]!.prerequisites!))].filter(id => id === "missing" || open(Number(id))));
+  const waits = ancestors.map(line => [...new Set(line.filter(j => tasks[j]!.state !== "dropped").flatMap(j => tasks[j]!.prerequisites!))].filter(id => id === "missing" || open(Number(id))));
   const gaps = ancestors.map((line, i) => [
-    ...line.filter(j => detached.has(j)).map(String), ...waits[i]!.filter(id => id === "missing"),
+    ...line.filter(j => tasks[j]!.state !== "dropped" && detached.has(j)).map(String), ...waits[i]!.filter(id => id === "missing"),
   ]);
   const before = ids.map(i => actions.includes(i)
     ? actions.filter(j => ancestors[j]!.some(p => waits[i]!.includes(String(p)))) : []);
   const paths = closure(before);
   const beginnings = actions.filter(i => !before[i]!.length && !gaps[i]!.length);
   const ends = actions.filter(i => !actions.some(j => before[j]!.includes(i)));
-  const ready = beginnings.filter(i => tasks[i]!.state === "open");
+  const ready = ids.filter(i => tasks[i]!.state === "open" && !waits[i]!.length && !gaps[i]!.length);
+  const next = actions.filter(i => ready.includes(i));
   function length(i: number): number {
     if (paths[i]![i] || actions.some(j => paths[i]![j] && paths[j]![j])) return 0;
     return 1 + Math.max(0, ...before[i]!.map(length));
@@ -78,7 +79,7 @@ function slow(tasks: GraphTask[]) {
     };
   }
   return {
-    actions, ready: ready.map(String), beginnings: beginnings.map(String), ends: ends.map(String),
+    actions, ready: ready.map(String), next: next.map(String), beginnings: beginnings.map(String), ends: ends.map(String),
     length: Math.max(0, ...actions.map(length)), focus,
   };
 }
@@ -92,9 +93,10 @@ test("4,000 small merged graphs agree with explicit ancestors, all reachable pai
       ...(pick(4) === 0 ? { parent: String(pick(n)) } : {}),
       prerequisites: Array.from({ length: pick(3) }, () => pick(8) === 0 ? "missing" : String(pick(n))),
     }));
-    const graph = readGraph(tasks), reference = slow(tasks), raw = gates(tasks);
+    const graph = readGraph(tasks, { today: "2027-01-01" }), reference = slow(tasks), raw = gates(tasks);
     const note = `sample ${sample}: ${JSON.stringify(tasks)}`;
     assert.deepEqual(graph.ready, reference.ready, note);
+    assert.deepEqual(graph.next().map(x => x.id).sort(), [...reference.next].sort(), note);
     assert.deepEqual(graph.beginnings, reference.beginnings, note);
     assert.deepEqual(graph.ends, reference.ends, note);
     assert.equal(graph.plan().chain.length, reference.length, note);
@@ -106,12 +108,16 @@ test("4,000 small merged graphs agree with explicit ancestors, all reachable pai
       const { roots, followers, downstream, goals, unlocks } = graph.task(String(i))!;
       assert.deepEqual({ roots, followers, downstream, goals, unlocks }, reference.focus(i), note + " focus " + i);
     }
-    if (raw.some((row, i) => row[i])) continue;
     for (const kind of ["blocks", "parent"] as const) {
       const from = String(pick(n)), to = String(pick(n));
+      const existing = kind === "parent" ? tasks[Number(to)]!.parent === from : tasks[Number(to)]!.prerequisites!.includes(from);
+      if (from === to || existing) continue;
       const after = tasks.map(t => t.id !== to ? t : kind === "blocks"
         ? { ...t, prerequisites: [...t.prerequisites!, from] } : { ...t, parent: from });
-      assert.equal(!!graph.relations.refusal(kind, from, to), gates(after).some((row, i) => row[i]), `${note} adding ${kind} ${from} to ${to}`);
+      const rawAfter = gates(after);
+      const x = 2 * Number(from), y = 2 * Number(to);
+      const addedOnCycle = kind === "blocks" ? rawAfter[x + 1]![y] : rawAfter[x]![y] || rawAfter[y + 1]![x + 1];
+      assert.equal(!!graph.relations.refusal(kind, from, to), addedOnCycle, `${note} adding ${kind} ${from} to ${to}`);
     }
   }
 });
@@ -139,6 +145,50 @@ test("500 dated DAGs agree with enumerating every path and delaying each task un
       while (delay < 50 && project(id, delay + 1) === finish) delay++;
       assert.equal(plan.timing.get(id)?.slack, delay);
       assert.equal(plan.deciding.includes(id), delay === 0);
+    }
+  }
+});
+
+test("3,000 random graphs with conflicted and unknown states keep ready, waiting, task() and plan() consistent", () => {
+  const pick = random(8813);
+  const calendar = (day: string, offset: number) =>
+    new Date(Date.parse(day + "T00:00:00Z") + offset * 86_400_000).toISOString().slice(0, 10);
+  const states = ["open", "running", "done", "dropped", "blocked"] as const;
+  for (let sample = 0; sample < 3000; sample++) {
+    const n = 1 + pick(7);
+    const tasks: GraphTask[] = Array.from({ length: n }, (_, i) => ({
+      id: String(i),
+      state: states[pick(states.length)]! as GraphTask["state"],
+      estimate: 1,
+      ...(pick(5) === 0 ? { conflicted: true } : {}),
+      ...(pick(4) === 0 ? { parent: String(pick(n)) } : {}),
+      prerequisites: Array.from({ length: pick(3) }, () => String(pick(n))),
+    }));
+    const graph = readGraph(tasks, { today: "2027-01-01", calendar });
+    const byId = new Map(tasks.map(t => [t.id, t]));
+    const readySet = new Set(graph.ready);
+    const waitingSet = new Set(graph.waiting);
+    for (const t of tasks) {
+      const view = graph.task(t.id)!;
+      const open = Boolean(t.conflicted) || (t.state !== "done" && t.state !== "dropped");
+      assert.equal(view.ready, readySet.has(t.id), `sample ${sample} task ${t.id} ready`);
+      if (readySet.has(t.id)) assert.equal(waitingSet.has(t.id), false, `sample ${sample} task ${t.id} both ready and waiting`);
+      if (!open) {
+        assert.equal(readySet.has(t.id), false);
+        assert.equal(waitingSet.has(t.id), false);
+        assert.deepEqual(view.waitingFor, []);
+      } else if (t.conflicted || t.state === ("blocked" as GraphTask["state"])) {
+        assert.equal(readySet.has(t.id), false);
+        assert.equal(waitingSet.has(t.id), true);
+        assert.ok(view.waitingFor.some(w => w.id === t.id && w.reason === (t.conflicted ? "conflicted" : "unknownState")));
+        assert.ok(graph.plan(t.id).missing.some(m => m.code === "unresolved" && m.ids.includes(t.id)));
+      }
+      for (const wait of view.waitingFor) {
+        const dep = byId.get(wait.id);
+        if (!dep) continue;
+        if (dep.conflicted) assert.equal(wait.reason, "conflicted");
+        else if (dep.state === ("blocked" as GraphTask["state"])) assert.equal(wait.reason, "unknownState");
+      }
     }
   }
 });

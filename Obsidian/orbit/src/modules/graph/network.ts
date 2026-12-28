@@ -1,15 +1,35 @@
-import { at, components, type Cycle, type Relations } from "./relations.ts";
+import { at, components, isDropped, isKnownState, isOpen, type Cycle, type Relations } from "./relations.ts";
 
 type Defect = "conflicted" | "unknownState" | "missing";
-type Issue = { id: string; other?: string; inheritedFrom?: string } & (
-  | { code: Defect | "deleted" | "missingParent" | "dropped" | "duplicate"
-    | "doneWithOpenParts" | "dueBeforePrerequisite" | "parentDueBeforePart" }
-  | ({ code: "cycle" } & Cycle)
+export type Issue = { readonly id: string; readonly other?: string; readonly inheritedFrom?: string } & (
+  | {
+    readonly code: Defect | "deleted" | "missingParent" | "dropped" | "duplicate"
+      | "doneWithOpenParts" | "droppedWithOpenParts" | "dueBeforePrerequisite" | "parentDueBeforePart";
+  }
+  | ({ readonly code: "cycle" } & Cycle)
 );
-type Gap = { id: string; reason: "cycle" | Defect };
-type Wait = { id: string; reason: "open" | "running" | "parts" | Gap["reason"]; inheritedFrom?: string };
+type Gap = { readonly id: string; readonly reason: "cycle" | Defect };
+export type Wait = { readonly id: string; readonly reason: "open" | "running" | "parts" | Gap["reason"]; readonly inheritedFrom?: string };
+export type WaitingUntil = { readonly day: string; readonly inheritedFrom?: string };
+export type TaskRead = {
+  readonly id: string;
+  readonly frame: boolean;
+  readonly start: string | undefined;
+  readonly beginning: boolean;
+  readonly end: boolean;
+  readonly ready: boolean;
+  readonly waitingFor: readonly Wait[];
+  readonly waitingUntil: WaitingUntil | undefined;
+  readonly roots: readonly string[];
+  readonly followers: readonly string[];
+  readonly unlocks: readonly string[];
+  readonly downstream: readonly string[];
+  readonly goals: readonly string[];
+  readonly issues: readonly Issue[];
+};
 
 const none = -1, several = -2;
+const emptyIssues: readonly Issue[] = Object.freeze([]);
 
 function combine(a: number, b: number) {
   if (a === none) return b;
@@ -34,7 +54,7 @@ function treeOrder(parents: Int32Array, frames: Uint8Array) {
 
 export class Network {
   readonly relations: Relations;
-  readonly issues: Issue[] = [];
+  readonly issues: readonly Issue[];
   readonly starts: (string | undefined)[] = [];
   readonly before: number[][];
   readonly after: number[][];
@@ -44,16 +64,18 @@ export class Network {
   readonly gaps = new Map<number, Gap[]>();
   readonly order: number[] = [];
   readonly unlocks: number[][];
-  readonly beginnings: string[] = [];
-  readonly ends: string[] = [];
-  readonly ready: string[] = [];
-  readonly waiting: string[] = [];
+  readonly beginnings: readonly string[];
+  readonly ends: readonly string[];
+  readonly ready: readonly string[];
+  readonly waiting: readonly string[];
   private readonly sole: Int32Array;
   private readonly hasFollower: Uint8Array;
   readonly cyclic = new Set<number>();
-  private readonly today: string | undefined;
+  private readonly today: string;
+  private readonly issueList: Issue[] = [];
+  private issuesById?: Map<string, readonly Issue[]>;
 
-  constructor(relations: Relations, today?: string, deleted?: ReadonlySet<string>) {
+  constructor(relations: Relations, today: string, deleted?: ReadonlySet<string>) {
     this.relations = relations;
     this.today = today;
     const { tasks, parents, cycles } = relations;
@@ -64,14 +86,16 @@ export class Network {
     const tree = treeOrder(parents, this.frames);
     for (const i of tree) {
       const task = at(tasks, i);
-      if (!this.live[i] && (task.conflicted || (task.state !== "done" && task.state !== "dropped"))) {
+      if (!this.live[i] && isOpen(task)) {
         this.live[i] = this.action[i] = 1;
       }
       const p = at(parents, i);
       if (p >= 0 && this.live[i]) this.live[p] = 1;
     }
     for (let k = tree.length - 1; k >= 0; k--) {
-      const i = tree[k]!, inherited = this.starts[at(parents, i)], own = at(tasks, i).start;
+      const i = tree[k]!, task = at(tasks, i);
+      const inherited = this.starts[at(parents, i)];
+      const own = isDropped(task) ? undefined : task.start;
       this.starts[i] = inherited && (!own || inherited > own) ? inherited : own;
     }
     const size = this.frames.includes(1) ? 2 * n : n;
@@ -80,9 +104,14 @@ export class Network {
     this.unlocks = new Array(n);
     this.sole = new Int32Array(n).fill(none);
     this.hasFollower = new Uint8Array(size);
-    for (const cycle of cycles) this.issues.push({ code: "cycle", id: cycle.path[0]!, ...cycle });
+    for (const cycle of cycles) this.issueList.push({ code: "cycle", id: cycle.path[0]!, ...cycle });
     this.linkTasks(tree, deleted);
-    this.sort(tree);
+    const { beginnings, ends, ready, waiting } = this.sort(tree);
+    this.issues = Object.freeze(this.issueList);
+    this.beginnings = Object.freeze(beginnings);
+    this.ends = Object.freeze(ends);
+    this.ready = Object.freeze(ready);
+    this.waiting = Object.freeze(waiting);
   }
 
   exit(i: number) {
@@ -95,7 +124,7 @@ export class Network {
   }
 
   private wait(i: number, id: string, reason: Gap["reason"]) {
-    if (!this.live[i]) return;
+    if (!this.live[i] || isDropped(at(this.relations.tasks, i))) return;
     const gaps = this.gaps.get(i);
     if (gaps) gaps.push({ id, reason });
     else this.gaps.set(i, [{ id, reason }]);
@@ -109,17 +138,21 @@ export class Network {
       const i = tree[k]!, task = at(tasks, i), p = at(parents, i);
       if (!this.frames[i]) continue;
       const above = p < 0 ? -1 : at(deadline, p);
-      deadline[i] = task.due && (above < 0 || task.due <= at(tasks, above).due!) ? i : above;
+      deadline[i] = isOpen(task) && task.due && (above < 0 || task.due <= at(tasks, above).due!) ? i : above;
       let last = latest[p] ?? "";
-      for (const id of task.prerequisites) {
-        const j = index.get(id);
-        if (j === undefined) continue;
-        const dep = at(tasks, j);
-        if (dep.state !== "dropped" && dep.due && dep.due > last) last = dep.due;
+      if (!isDropped(task)) {
+        for (const id of task.prerequisites) {
+          const j = index.get(id);
+          if (j === undefined) continue;
+          const dep = at(tasks, j);
+          if (isOpen(dep) && dep.due && dep.due > last) last = dep.due;
+        }
       }
       latest[i] = last;
     }
-    tasks.forEach(({ id, state, conflicted, prerequisites, due }, i) => {
+    tasks.forEach((task, i) => {
+      const { id, state, conflicted, prerequisites, due } = task;
+      const open = isOpen(task), dropped = isDropped(task);
       const p = at(parents, i), missing = missingParents.get(i);
       if (p >= 0) {
         if (this.live[i]) {
@@ -127,48 +160,54 @@ export class Network {
           this.link(this.exit(p), this.exit(i));
         }
         const limit = at(deadline, p);
-        if (due && limit >= 0 && at(tasks, limit).due! < due) {
+        if (open && due && limit >= 0 && at(tasks, limit).due! < due) {
           const parent = at(tasks, p);
-          const early = parent.due && parent.due < due ? parent : at(tasks, limit);
-          this.issues.push({ code: "parentDueBeforePart", id: early.id, other: id });
+          const early = isOpen(parent) && parent.due && parent.due < due ? parent : at(tasks, limit);
+          this.issueList.push({ code: "parentDueBeforePart", id: early.id, other: id });
         }
-        if (due && due < at(latest, p)) {
+        if (open && due && due < at(latest, p)) {
           const seen = new Set(prerequisites);
           for (let j = p; j >= 0 && due < at(latest, j); j = at(parents, j)) {
+            if (isDropped(at(tasks, j))) continue;
             for (const other of at(tasks, j).prerequisites) {
               if (seen.has(other)) continue;
               seen.add(other);
               const pos = index.get(other);
               if (pos === undefined) continue;
               const dep = at(tasks, pos);
-              if (dep.state !== "dropped" && dep.due && due < dep.due) {
-                this.issues.push({ code: "dueBeforePrerequisite", id, other, inheritedFrom: at(tasks, j).id });
+              if (isOpen(dep) && dep.due && due < dep.due) {
+                this.issueList.push({ code: "dueBeforePrerequisite", id, other, inheritedFrom: at(tasks, j).id });
               }
             }
           }
         }
       }
-      if (missing) this.issues.push({ code: "missingParent", id, other: missing });
-      if (detached.has(i)) this.wait(i, id, "cycle");
+      if (missing) this.issueList.push({ code: "missingParent", id, other: missing });
       if (conflicted) {
-        this.issues.push({ code: duplicates.has(id) ? "duplicate" : "conflicted", id });
+        this.issueList.push({ code: duplicates.has(id) ? "duplicate" : "conflicted", id });
         this.wait(i, id, "conflicted");
-      } else if (state !== "open" && state !== "running" && state !== "done" && state !== "dropped") {
-        this.issues.push({ code: "unknownState", id });
+      } else if (!isKnownState(state)) {
+        this.issueList.push({ code: "unknownState", id });
         this.wait(i, id, "unknownState");
       }
-      if (state === "done" && this.live[i] && this.frames[i]) this.issues.push({ code: "doneWithOpenParts", id });
+      if (detached.has(i)) this.wait(i, id, "cycle");
+      if (!conflicted && this.live[i] && this.frames[i]) {
+        if (state === "done") this.issueList.push({ code: "doneWithOpenParts", id });
+        else if (state === "dropped") this.issueList.push({ code: "droppedWithOpenParts", id });
+      }
       for (const other of prerequisites) {
         const j = index.get(other);
-        if (j === undefined || at(tasks, j).state === "dropped") {
+        if (j === undefined || isDropped(at(tasks, j))) {
           const code = j !== undefined ? "dropped" : deleted?.has(other) ? "deleted" : "missing";
-          this.issues.push({ code, id, other });
+          this.issueList.push({ code, id, other });
           if (code === "missing") this.wait(i, other, code);
           continue;
         }
-        const dep = at(tasks, j);
-        if (due && dep.due && due < dep.due) this.issues.push({ code: "dueBeforePrerequisite", id, other });
-        if (this.live[i] && (dep.state !== "done" || dep.conflicted)) {
+        const dep = at(tasks, j), depOpen = isOpen(dep);
+        if (open && depOpen && due && dep.due && due < dep.due) {
+          this.issueList.push({ code: "dueBeforePrerequisite", id, other });
+        }
+        if (this.live[i] && !dropped && depOpen) {
           this.sole[i] = combine(at(this.sole, i), j);
           this.link(i, this.exit(j));
         }
@@ -177,17 +216,19 @@ export class Network {
   }
 
   private available(i: number) {
+    if (at(this.relations.tasks, i).state === "running") return true;
     const start = this.starts[i];
     return !start || !!this.today && start <= this.today;
   }
 
-  private candidate(i: number) {
+  private readyCandidate(i: number) {
     const task = at(this.relations.tasks, i);
-    return !!this.action[i] && task.state === "open" && task.planned !== false && this.available(i);
+    return !task.conflicted && task.state === "open" && task.planned !== false && this.available(i);
   }
 
   private sort(tree: number[]) {
     const { tasks, parents } = this.relations;
+    const beginnings: string[] = [], ends: string[] = [], ready: string[] = [], waiting: string[] = [];
     for (let k = tree.length - 1; k >= 0; k--) {
       const i = tree[k]!, p = at(parents, i);
       if (p >= 0) this.sole[i] = combine(at(this.sole, i), at(this.sole, p));
@@ -203,17 +244,22 @@ export class Network {
     }
     const followers: number[] = [];
     for (let i = 0; i < tasks.length; i++) {
-      if (!this.action[i]) continue;
-      followers.push(i);
-      const { id } = at(tasks, i);
-      if (this.sole[i] === none) this.beginnings.push(id);
+      const task = at(tasks, i);
+      if (!isOpen(task)) continue;
+      const { id } = task;
+      if (this.action[i]) {
+        followers.push(i);
+        if (this.sole[i] === none) beginnings.push(id);
+      }
       if (this.sole[i] === none && this.available(i)) {
-        if (this.candidate(i)) this.ready.push(id);
+        if (this.readyCandidate(i)) ready.push(id);
       } else {
-        this.waiting.push(id);
-        const source = at(this.sole, i);
-        if (source >= 0 && source !== i && this.candidate(i)) {
-          (this.unlocks[source] ??= []).push(i);
+        waiting.push(id);
+        if (this.action[i]) {
+          const source = at(this.sole, i);
+          if (source >= 0 && source !== i && this.readyCandidate(i)) {
+            (this.unlocks[source] ??= []).push(i);
+          }
         }
       }
     }
@@ -222,10 +268,11 @@ export class Network {
       this.hasFollower[j] = 1;
       if (!this.action[j]) followers.push(j);
     }
-    tasks.forEach(({ id }, i) => { if (this.action[i] && !this.hasFollower[i]) this.ends.push(id); });
+    tasks.forEach(({ id }, i) => { if (this.action[i] && !this.hasFollower[i]) ends.push(id); });
+    return { beginnings, ends, ready, waiting };
   }
 
-  private waits(i: number) {
+  private waits(i: number): Wait[] {
     const { tasks, parents } = this.relations, waits = new Map<string, Wait>();
     for (let j = i; j >= 0; j = at(parents, j)) {
       const add = (wait: Wait) => {
@@ -235,17 +282,28 @@ export class Network {
       for (const gate of at(this.before, j)) {
         if (gate === at(parents, j)) continue;
         const dep = at(tasks, gate % tasks.length);
-        add({ id: dep.id, reason: gate >= tasks.length ? "parts" : dep.state === "running" ? "running" : "open" });
+        const reason: Wait["reason"] = dep.conflicted
+          ? "conflicted"
+          : !isKnownState(dep.state)
+            ? "unknownState"
+            : gate >= tasks.length
+              ? "parts"
+              : dep.state === "running"
+                ? "running"
+                : "open";
+        add({ id: dep.id, reason });
       }
     }
     return [...waits.values()];
   }
 
-  private waitingUntil(i: number) {
+  private waitingUntil(i: number): WaitingUntil | undefined {
     const { tasks, parents } = this.relations, day = this.starts[i];
     if (!day || this.available(i)) return;
     let origin = i;
-    while (origin >= 0 && at(tasks, origin).start !== day) origin = at(parents, origin);
+    while (origin >= 0 && ((origin !== i && isDropped(at(tasks, origin))) || at(tasks, origin).start !== day)) {
+      origin = at(parents, origin);
+    }
     return origin === i ? { day } : { day, inheritedFrom: at(tasks, origin).id };
   }
 
@@ -268,25 +326,62 @@ export class Network {
     return [...roots].sort();
   }
 
-  task(id: string) {
+  private issuesFor(id: string): readonly Issue[] {
+    if (!this.issuesById) {
+      const map = new Map<string, Issue[]>();
+      const add = (key: string, issue: Issue) => {
+        let list = map.get(key);
+        if (!list) map.set(key, list = []);
+        list.push(issue);
+      };
+      for (const issue of this.issueList) {
+        const seen = new Set<string>([issue.id]);
+        add(issue.id, issue);
+        if (issue.other !== undefined && !seen.has(issue.other)) {
+          seen.add(issue.other);
+          add(issue.other, issue);
+        }
+        if (issue.code === "cycle") {
+          for (const member of issue.members) {
+            if (!seen.has(member)) {
+              seen.add(member);
+              add(member, issue);
+            }
+          }
+        }
+      }
+      for (const list of map.values()) Object.freeze(list);
+      this.issuesById = map;
+    }
+    return this.issuesById.get(id) ?? emptyIssues;
+  }
+
+  task(id: string): TaskRead | undefined {
     const { tasks, index } = this.relations, i = index.get(id);
     if (i === undefined) return;
     const actions = (visited: Set<number>) => [...visited].filter(j => j !== i && this.action[j]).sort((a, b) => a - b);
     const name = (j: number) => at(tasks, j).id;
-    const { state } = at(tasks, i);
-    const active = state !== "done" && state !== "dropped";
+    const task = at(tasks, i);
+    const active = isOpen(task);
     const followers = active ? actions(this.walk(this.exit(i), this.after, true)) : [];
     const downstream = active ? actions(this.walk(this.exit(i), this.after)) : [];
     const beginning = !!this.action[i] && this.sole[i] === none;
     const end = !!this.action[i] && !this.hasFollower[i];
     return {
-      id, frame: !!this.frames[i], start: this.starts[i], beginning, end,
-      ready: beginning && this.candidate(i),
-      waitingFor: active ? this.waits(i) : [], waitingUntil: active ? this.waitingUntil(i) : undefined,
-      roots: active ? this.roots(i) : [], followers: followers.map(name),
-      unlocks: (this.unlocks[i] ?? []).map(name), downstream: downstream.map(name),
+      id,
+      frame: !!this.frames[i],
+      start: this.starts[i],
+      beginning,
+      end,
+      ready: active && this.sole[i] === none && this.readyCandidate(i),
+      waitingFor: active ? this.waits(i) : [],
+      waitingUntil: active ? this.waitingUntil(i) : undefined,
+      roots: active ? this.roots(i) : [],
+      followers: followers.map(name),
+      unlocks: (this.unlocks[i] ?? []).map(name),
+      downstream: downstream.map(name),
       goals: end ? [id] : downstream.filter(j => !this.hasFollower[j]).map(name),
-      issues: this.issues.filter(x => x.id === id || x.other === id || x.code === "cycle" && x.members.includes(id)),
+      issues: this.issuesFor(id),
     };
   }
 }

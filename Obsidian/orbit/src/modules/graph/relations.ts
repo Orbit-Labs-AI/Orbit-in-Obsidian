@@ -19,12 +19,26 @@ export type GraphTask = {
 
 type IndexedTask = GraphTask & { readonly prerequisites: readonly string[]; readonly related: readonly string[] };
 
-type Kind = "parent" | "blocks" | "related";
-type Step = "partOf" | "contains" | "waitsFor" | "related";
-type Path = { path: string[]; via: Step[] };
-export type Refusal = Path & { code: "self" | "missing" | "notTask" | "conflicted" | "inline" | "cycle" | "family" };
-export type Cycle = Path & { members: string[] };
-export type Edge = { kind: Kind; from: string; to: string; cycle: boolean };
+export type RelationKind = "parent" | "blocks" | "related";
+export type RelationStep = "partOf" | "contains" | "waitsFor" | "related";
+type Path = { readonly path: readonly string[]; readonly via: readonly RelationStep[] };
+export type Refusal = Path & {
+  readonly code: "self" | "missing" | "notTask" | "conflicted" | "inline" | "cycle" | "family";
+};
+export type Cycle = Path & { readonly members: readonly string[] };
+export type Edge = { readonly kind: RelationKind; readonly from: string; readonly to: string; readonly cycle: boolean };
+
+export function isKnownState(state: string): state is GraphTask["state"] {
+  return state === "open" || state === "running" || state === "done" || state === "dropped";
+}
+
+export function isOpen(task: GraphTask): boolean {
+  return Boolean(task.conflicted) || (task.state !== "done" && task.state !== "dropped");
+}
+
+export function isDropped(task: GraphTask): boolean {
+  return !task.conflicted && task.state === "dropped";
+}
 
 function compareRank(a: GraphTask, b: GraphTask) {
   if (a.rank === b.rank) return 0;
@@ -114,14 +128,14 @@ export function components(arcs: number[][]) {
 }
 
 export class Relations {
-  readonly tasks: IndexedTask[];
-  readonly index: Map<string, number>;
-  readonly duplicates: Set<string>;
-  readonly missingParents: Map<number, string>;
-  readonly edges: Edge[] = [];
-  readonly cycles: Cycle[] = [];
+  readonly tasks: readonly IndexedTask[];
+  readonly index: ReadonlyMap<string, number>;
+  readonly duplicates: ReadonlySet<string>;
+  readonly missingParents: ReadonlyMap<number, string>;
+  readonly edges: readonly Edge[];
+  readonly cycles: readonly Cycle[];
   readonly parents: Int32Array;
-  readonly detached: Set<number>;
+  readonly detached: ReadonlySet<number>;
   private readonly others = new Set<string>();
   private readonly peers = new Map<string, Set<string>>();
   private readonly arcs: number[][];
@@ -129,21 +143,34 @@ export class Relations {
   constructor(records: readonly GraphTask[]) {
     const formal: GraphTask[] = [];
     for (const task of records) {
+      if (!task.id) continue;
       if (task.kind === "other") this.others.add(task.id);
       else formal.push(task);
+    }
+    const mixed = new Set<string>();
+    for (const task of formal) if (this.others.has(task.id)) mixed.add(task.id);
+    for (const id of mixed) {
+      this.others.delete(id);
+      formal.push({ id, state: "open", conflicted: true });
     }
     const { tasks, index, parents, duplicates, missing, detached } = indexTasks<GraphTask>(
       formal, id => ({ id, state: "open", conflicted: true }), compareRank,
     );
-    this.tasks = tasks.map(task => ({
-      ...task, prerequisites: unique(task.prerequisites), related: unique(task.related), assignees: task.assignees?.slice() ?? empty,
-    }));
+    this.tasks = Object.freeze(tasks.map(task => ({
+      ...task,
+      prerequisites: unique(task.prerequisites),
+      related: unique(task.related),
+      assignees: task.assignees?.slice() ?? empty,
+    })));
     const n = tasks.length;
     this.index = index;
     this.duplicates = duplicates;
     this.missingParents = missing;
     this.parents = parents;
     this.detached = detached;
+
+    const edges: { kind: RelationKind; from: string; to: string; cycle: boolean }[] = [];
+    const cycles: Cycle[] = [];
 
     // A part inherits the frame's entry; the frame's exit covers its parts. Neither is a task step.
     this.arcs = Array.from({ length: n * 2 }, (_, i) => i < n ? [] : [i - n]);
@@ -152,40 +179,48 @@ export class Relations {
       if (typeof p === "number") {
         at(this.arcs, i).push(p);
         at(this.arcs, n + p).push(n + i);
-        this.edges.push({ kind: "parent", from: parent!, to: id, cycle: false });
+        edges.push({ kind: "parent", from: parent!, to: id, cycle: false });
       }
       for (const from of prerequisites) {
         const j = this.index.get(from);
         if (j === undefined) continue;
         at(this.arcs, i).push(n + j);
-        this.edges.push({ kind: "blocks", from, to: id, cycle: false });
+        edges.push({ kind: "blocks", from, to: id, cycle: false });
       }
       for (const other of related) {
         if (other === id || !this.index.has(other) || this.peers.get(id)?.has(other)) continue;
         this.connect(id, other);
         this.connect(other, id);
         const [from, to] = id < other ? [id, other] : [other, id];
-        this.edges.push({ kind: "related", from, to, cycle: false });
+        edges.push({ kind: "related", from, to, cycle: false });
       }
     });
     const { group, circles } = components(this.arcs);
-    if (!circles.length) return;
-    for (const edge of this.edges) {
-      if (edge.kind === "related") continue;
-      const i = this.index.get(edge.to)!, j = this.index.get(edge.from)!;
-      edge.cycle = edge.kind === "blocks" ? group[i] === group[n + j]
-        : group[i] === group[j] || group[n + i] === group[n + j];
+    if (circles.length) {
+      for (const edge of edges) {
+        if (edge.kind === "related") continue;
+        const i = this.index.get(edge.to)!, j = this.index.get(edge.from)!;
+        edge.cycle = edge.kind === "blocks" ? group[i] === group[n + j]
+          : group[i] === group[j] || group[n + i] === group[n + j];
+      }
+      const seen = new Set<string>();
+      for (const nodes of circles) {
+        const members = [...new Set(nodes.map(i => at(this.tasks, i % n).id))].sort();
+        const key = JSON.stringify(members);
+        if (seen.has(key)) continue;
+        seen.add(key);
+        const first = nodes[0]!, next = at(this.arcs, first).find(j => group[first] === group[j])!;
+        const back = pathTo(this.arcs, next, first, (_, j) => group[j] === group[first])!;
+        const explained = this.explain([first, ...back]);
+        cycles.push(Object.freeze({
+          members: Object.freeze(members),
+          path: Object.freeze(explained.path),
+          via: Object.freeze(explained.via),
+        }));
+      }
     }
-    const seen = new Set<string>();
-    for (const nodes of circles) {
-      const members = [...new Set(nodes.map(i => at(this.tasks, i % n).id))].sort();
-      const key = JSON.stringify(members);
-      if (seen.has(key)) continue;
-      seen.add(key);
-      const first = nodes[0]!, next = at(this.arcs, first).find(j => group[first] === group[j])!;
-      const back = pathTo(this.arcs, next, first, (_, j) => group[j] === group[first])!;
-      this.cycles.push({ members, ...this.explain([first, ...back]) });
-    }
+    this.edges = Object.freeze(edges);
+    this.cycles = Object.freeze(cycles);
   }
 
   private connect(id: string, other: string) {
@@ -194,13 +229,13 @@ export class Relations {
     peers.add(other);
   }
 
-  related(id: string) {
-    return [...this.peers.get(id) ?? []].sort();
+  related(id: string): readonly string[] {
+    return Object.freeze([...this.peers.get(id) ?? []].sort());
   }
 
   private explain(nodes: number[]): Path {
     const n = this.tasks.length;
-    const path = [at(this.tasks, nodes[0]! % n).id], via: Step[] = [];
+    const path = [at(this.tasks, nodes[0]! % n).id], via: RelationStep[] = [];
     for (let i = 1; i < nodes.length; i++) {
       const a = nodes[i - 1]!, b = nodes[i]!;
       if (a >= n && b === a - n) continue;
@@ -216,7 +251,7 @@ export class Relations {
     return line;
   }
 
-  refusal(kind: Kind, from: string, to: string): Refusal | undefined {
+  refusal(kind: RelationKind, from: string, to: string): Refusal | undefined {
     const refuse = (code: Refusal["code"]): Refusal => ({
       code, path: [to, from], via: [kind === "blocks" ? "waitsFor" : kind === "parent" ? "partOf" : "related"],
     });
@@ -254,5 +289,7 @@ export class Relations {
     }
     const forward = pathTo(this.arcs, n + i, n + j, keep);
     if (forward) return { code: "cycle", ...this.explain([n + j, ...forward]) };
+    const loop = pathTo(this.arcs, j, n + j, keep);
+    if (loop) return { code: "cycle", ...this.explain([i, ...loop, n + i]) };
   }
 }

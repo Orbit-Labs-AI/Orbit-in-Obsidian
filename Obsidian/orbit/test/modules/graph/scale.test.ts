@@ -37,15 +37,35 @@ test("a 10,000-task chain and the same chain closed by a merge need no recursive
   const tasks: GraphTask[] = Array.from({ length: 10_000 }, (_, i) => ({
     id: id(i), state: "open", prerequisites: i ? [id(i - 1)] : [],
   }));
-  const graph = readGraph(tasks);
+  const graph = readGraph(tasks, { today: "2026-12-29" });
   assert.equal(graph.plan().chain.length, 10_000);
   assert.deepEqual(graph.task(id(9999))?.roots, [id(0)]);
   assert.deepEqual(graph.task(id(0))?.goals, [id(9999)]);
   assert.equal(graph.relations.refusal("blocks", id(9999), id(0))?.path.length, 10_001);
   tasks[0] = { ...tasks[0]!, prerequisites: [id(9999)] };
-  const merged = readGraph(tasks);
+  const merged = readGraph(tasks, { today: "2026-12-29" });
   assert.equal(merged.ready.length, 0);
   assert.equal(merged.relations.cycles.length, 1);
   assert.equal(merged.relations.cycles[0]!.path.length, 10_001);
   assert.equal(merged.plan().chain.length, 0);
+});
+
+test("looking up task(id).issues across 10,000 tasks with 5,000 issues uses an index, not a linear scan", t => {
+  const tasks: GraphTask[] = Array.from({ length: 10_000 }, (_, i) => ({
+    id: id(i),
+    state: "open",
+    due: i % 2 === 0 ? "2027-01-10" : "2027-01-05",
+    prerequisites: i % 2 === 1 ? [id(i - 1)] : [],
+  }));
+  const graph = readGraph(tasks, { today: "2026-12-29" });
+  assert.equal(graph.issues.length, 5000);
+  const start = performance.now();
+  let totalIssues = 0;
+  for (let i = 0; i < tasks.length; i++) {
+    totalIssues += graph.task(id(i))!.issues.length;
+  }
+  const elapsed = performance.now() - start;
+  t.diagnostic(`10,000 task(id) lookups with 5,000 issues: ${elapsed.toFixed(2)} ms`);
+  assert.equal(totalIssues, 10_000);
+  assert.ok(elapsed < 250, `expected indexed task() lookup under 250 ms, got ${elapsed.toFixed(2)} ms`);
 });

@@ -115,3 +115,31 @@ test("preparing once reads no records again; re-reading sees in-place edits and 
   records[0] = task(before, { kind: "other" });
   assert.equal(new Relations(records).refusal("related", before, "x")?.code, "notTask");
 });
+
+test("moving a clean task under a parent in an existing cycle is refused with the cycle, while unrelated links stay allowed", () => {
+  const graph = new Relations([
+    task("A", { prerequisites: ["B"] }),
+    task("B", { prerequisites: ["A"] }),
+    task("C"),
+    task("P", { parent: "Q" }),
+    task("Q", { parent: "P" }),
+  ]);
+  assert.deepEqual(graph.refusal("parent", "A", "C"), {
+    code: "cycle",
+    path: ["C", "A", "B", "A", "C"],
+    via: ["partOf", "waitsFor", "waitsFor", "contains"],
+  });
+  assert.equal(graph.refusal("parent", "C", "A"), undefined);
+  assert.equal(graph.refusal("blocks", "A", "C"), undefined);
+  assert.equal(graph.refusal("blocks", "C", "A"), undefined);
+  assert.equal(graph.refusal("parent", "P", "C"), undefined);
+});
+
+test("one ID shared by a formal task and another kind of record is flagged as a duplicate regardless of order", () => {
+  const pair: GraphTask[] = [task("mix"), task("mix", { kind: "other" }), task("other")];
+  for (const list of [pair, [...pair].reverse()]) {
+    const graph = new Relations(list);
+    assert.deepEqual([...graph.duplicates], ["mix"]);
+    assert.equal(graph.refusal("blocks", "mix", "other")?.code, "conflicted");
+  }
+});
