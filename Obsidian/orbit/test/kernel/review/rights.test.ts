@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { agree, collection, contract, questions, flag, implement, list, maybe, operation, resolveConflict, shape, text, undo, updateSettings, writes, type Module } from "../../../src/kernel/index.ts";
+import { agree, stopWaiting, collection, contract, questions, flag, implement, list, maybe, operation, resolveConflict, shape, text, undo, updateSettings, writes, type Module } from "../../../src/kernel/index.ts";
 import { Device, World } from "../../kit/world/world.ts";
 import { accept, add, base, count, desk, deskModule, drive, erase, finish, notes, rename, settle, stamp, start, title, vote, words } from "./desk.ts";
 
@@ -68,6 +68,33 @@ test("a yes is for one agent, request and plan, and the resulting act names it",
   assert.equal(me.get(notes, id)!.at, question.at);
   assert.equal([...me.all(questions)].length, 0);
   await assert.rejects(world.finish(me.call(agree, { question: question.key }, { press: orbit.press() })));
+});
+
+test("undo keeps a later title when its missing predecessor has been skipped", async () => {
+  const { world, orbit, me, make } = await start(), id = await make(), missing = "missingtitle.1";
+  const later = await world.finish(orbit.store.commit({ by: me.by, via: "window", op: rename.id,
+    do: [{ in: notes.id, id, seen: [missing], over: { title: [missing] }, set: { title: "Monday" } }] }));
+  await world.finish(me.call(stopWaiting, { of: notes.id, key: id }));
+  const result = await world.finish(me.call(undo, { act: later.act }));
+  assert.deepEqual(result.out, { undone: 0, kept: [`${notes.id}/${id}/title`] });
+  assert.equal(result.act, undefined);
+  assert.ok(orbit.store.table(notes).heads(id, "title").some(h => h.value === "Monday"));
+});
+
+test("undo cannot collapse a settlement into the first of two rival titles; both can be chosen again", async () => {
+  const { world, orbit, me, make } = await start(), id = await make(), first = me.get(notes, id)!.$.last.act;
+  const write = (title: string) => world.finish(orbit.store.commit({ by: me.by, via: "window", op: rename.id,
+    do: [{ in: notes.id, id, seen: [first], over: { title: [first] }, set: { title } }] }));
+  const monday = await write("Monday"), friday = await write("Friday");
+  const choose = (take: string) => world.finish(me.call(resolveConflict, { of: notes.id, key: id, field: "title", take }, { expect: me.get(notes, id)!.$.revision }));
+  const settled = await choose(friday.act);
+  const result = await world.finish(me.call(undo, { act: settled.act! }));
+  assert.deepEqual(result.out, { undone: 0, kept: [`${notes.id}/${id}/title`] });
+  assert.match(result.plan!.says.en, /Monday/);
+  assert.match(result.plan!.says.en, /Friday/);
+  assert.equal(me.get(notes, id)!.title, "Friday");
+  await choose(monday.act);
+  assert.equal(me.get(notes, id)!.title, "Monday");
 });
 
 test("R14 a rule that answers later is no yes", async () => {

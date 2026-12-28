@@ -4,7 +4,7 @@ import type { Doing, Plan } from "./gate.ts";
 import { looking } from "./gate.ts";
 import { flag, json, key as recordKey, list, maybe, named, one, Refusal, shape, text, whole, type Json, type Of, type Solid } from "./store/schema.ts";
 import type { Store } from "./store/store.ts";
-import { GONE, type Head } from "./store/table.ts";
+import { GONE, same as equal, type Head } from "./store/table.ts";
 
 const fields = { values: named(json(2_000_000), 10_000) }, key = { id: text(300) };
 export const settings = collection({ id: "config.settings", feature: "config.unified-settings", key, fields });
@@ -50,12 +50,12 @@ export const own = contract({
   collections: [settings, deviceSettings, questions], operations: { undo, resolveConflict, updateSettings, switchModule, agree, stopWaiting },
 });
 
-async function prior(store: Store, change: Change, path: string): Promise<Head[]> {
+async function prior(store: Store, change: Change, path: string): Promise<Head[] | undefined> {
   const heads: Head[] = [];
   for (const id of Object.hasOwn(change.over ?? {}, path) ? change.over![path]! : []) {
     const act = await store.log.find(id);
     const before = act?.do.find(c => c.in === change.in && c.id === change.id && Object.hasOwn(c.set, path));
-    if (!act || !before) throw new Refusal("on-its-way", "the original is not here");
+    if (!act || !before) return;
     const fields = before.for?.[path];
     const about = fields && Object.fromEntries(Object.entries(fields).map(([name, ids]) => [name, ids.map(a => a === "this" ? act.act : a)]));
     heads.push({ stamp: act, value: before.set[path], ...(about && { about }) });
@@ -64,7 +64,9 @@ async function prior(store: Store, change: Change, path: string): Promise<Head[]
 }
 
 export async function previous(store: Store, change: Change, path: string): Promise<unknown> {
-  return (await prior(store, change, path))[0]?.value ?? null;
+  const heads = await prior(store, change, path);
+  if (!heads) throw new Refusal("on-its-way", "the original is not here");
+  return heads[0]?.value ?? null;
 }
 
 export function doings(store: Store, find: (name: string) => Collection<any> | undefined, check: (module: string, name: string, value: Json) => Json): Map<string, Doing> {
@@ -73,7 +75,7 @@ export function doings(store: Store, find: (name: string) => Collection<any> | u
     const values = { [name]: value };
     if (tx.get(table, id)) tx.change(table, id, { values }); else if (value !== null) tx.create(table, { values }, { key: id });
   };
-  type Step = { readonly change: Change; readonly path: string; readonly before?: Head | undefined };
+  type Step = { readonly change: Change; readonly path: string; readonly before: Head[] | undefined };
   return new Map<string, Doing>([
     [agree.id, { do(tx, input: Of<typeof agree.input>) {
       const row = tx.need(questions, input.question);
@@ -88,32 +90,37 @@ export function doings(store: Store, find: (name: string) => Collection<any> | u
         const steps = await Promise.all(act.do.map(async change => {
           const of = find(change.in);
           if (of && !store.has(of)) await store.load(of);
-          if (change.made || Object.hasOwn(change.set, GONE)) return [{ change, path: GONE }];
-          return Promise.all(Object.keys(change.set).map(async path => {
-            const heads = await prior(store, change, path);
-            return { change, path, before: of ? heads.sort((a, b) => store.table(of).compare(path, a, b))[0] : undefined };
-          }));
+          if (change.made || Object.hasOwn(change.set, GONE)) return [{ change, path: GONE, before: [] as Head[] }];
+          return Promise.all(Object.keys(change.set).map(async path => ({ change, path, before: await prior(store, change, path) })));
         }));
         return { act, steps: steps.flat() };
       },
       do(tx, _, { act, steps }) {
         let undone = 0;
-        const kept: string[] = [];
+        const kept: string[] = [], alternatives: string[] = [];
         for (const { change, path, before } of steps) {
           const of = find(change.in), id = change.id, target = `${change.in}/${id}/${path}`;
-          if (!of) { kept.push(target); continue; }
+          if (!of || !before) { kept.push(target); continue; }
           const table = store.table(of), heads = table.heads(id, path), same = (a: string) => table.name(a) === table.name(act.act);
           if (change.made ? heads.length : heads.length !== 1 || !same(heads[0]!.stamp.act)) { kept.push(target); continue; }
+          const old = before[0];
+          if (before.some(h => !equal(h.value, old?.value) || !equal(h.about, old?.about))) {
+            kept.push(target);
+            alternatives.push(target + ": " + before.map(h => h.stamp.act + " = " + JSON.stringify(h.value)).join(", "));
+            continue;
+          }
+          if (old && !table.accepts(path, old.value)) { kept.push(target); continue; }
           if (path === GONE && change.set[GONE] !== true) {
             if (!tx.get(of, id) || table.lastChanges(id).some(a => change.made ? !same(a) : !change.seen.some(b => table.name(a) === table.name(b)))) { kept.push(target); continue; }
             tx.delete(of, id);
           } else {
             if (path !== GONE && !tx.get(of, id)) { kept.push(target); continue; }
-            tx.restore(of, id, path, before?.value ?? null, heads[0]!.stamp.act, before?.about);
+            tx.restore(of, id, path, old?.value ?? null, heads[0]!.stamp.act, old?.about);
           }
           undone++;
         }
         if (!undone && !kept.length) throw new Refusal("stale", "there is nothing to take back");
+        if (alternatives.length) tx.say(alternatives.join("; ").slice(0, 19_000));
         return { undone, kept };
       },
     })],
@@ -126,8 +133,14 @@ export function doings(store: Store, find: (name: string) => Collection<any> | u
         const heads = table.heads(input.key, path);
         if (path === GONE && heads.length && ["delete", "keep"].includes(input.take)) return { of, path, value: input.take === "delete" ? true : null };
         const head = input.take === "shown" ? heads[0] : heads.find(h => h.stamp.act === input.take);
-        if (!head || !table.get(input.key)) throw new Refusal("changed", "that alternative is no longer present");
-        const act = await store.log.find(head.stamp.act);
+        let chosen = head?.stamp.act;
+        if (!chosen && heads.length === 1) {
+          const previous = await store.log.find(heads[0]!.stamp.act);
+          const options = previous?.do.find(c => c.in === input.of && c.id === input.key)?.over?.[path];
+          if (previous?.op === resolveConflict.id && options?.includes(input.take)) chosen = input.take;
+        }
+        if (!chosen || !table.get(input.key)) throw new Refusal("changed", "that alternative is no longer present");
+        const act = await store.log.find(chosen);
         const value = act?.do.find(c => c.in === input.of && c.id === input.key)?.set[path];
         if (value === undefined) throw new Refusal("on-its-way", "the original is not here");
         return { of, path, value, source: act!.op };
