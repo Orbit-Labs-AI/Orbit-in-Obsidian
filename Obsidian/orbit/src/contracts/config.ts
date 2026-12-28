@@ -1,3 +1,20 @@
+import {
+  command,
+  contract as declare,
+  dialog,
+  flag as yesNo,
+  maybe,
+  operation,
+  point,
+  service,
+  setting as declareSetting,
+  settingsPart,
+  shape,
+  text as line,
+  give,
+  type Type,
+} from "../kernel/index.ts";
+
 export interface Name {
   readonly zh: string;
   readonly en: string;
@@ -170,7 +187,7 @@ export interface Setting<T = any> {
   readonly feature: Feature;
   readonly name: Name;
   readonly what: Name;
-  readonly type: SettingType<T>;
+  readonly type: SettingType<T> | Type<T>;
   readonly normal: T;
   readonly for: "team" | "person" | "device";
   readonly level: "main" | "advanced";
@@ -183,7 +200,7 @@ export interface Setting<T = any> {
   readonly when?: When;
   readonly optionWhen?: Readonly<Record<string, When>>;
   readonly restarts?: true;
-  readonly replaces?: readonly OldKey[];
+  readonly replaces?: readonly (OldKey | { readonly key: string; readonly read?: (old: Json) => T | undefined })[];
   readonly fromOld?: (old: Json) => T | undefined;
 }
 
@@ -305,7 +322,8 @@ export interface SettingsStay extends SettingsWatch {
   leaving(last: () => void | Promise<void>): void;
   update(id: string, value: Json, scope: "team" | "person" | "device"): Promise<void>;
   restart?(moduleId: string): Promise<void>;
-  invoke?(act: Press): Promise<void>;
+  /** `from` is the press, for what only a person may start. */
+  invoke?(act: Press, from?: { readonly event: unknown }): Promise<void>;
 }
 
 export interface Finding {
@@ -392,33 +410,32 @@ export interface TabGroup {
 }
 
 export interface SettingsTab {
+  readonly device: { readonly form: "computer" | "phone"; readonly carrier: "git" | "obsidian-sync" | null };
   fill(groups: readonly TabGroup[]): void;
   refresh(): void;
   open(path: readonly string[], row?: string): Promise<void>;
 }
 
-export const SETTINGS_TAB_SERVICE = {
-  kind: "service",
-  id: "settingsTab",
-  missing: { zh: "Obsidian 的设置现在打不开。", en: "Obsidian's settings can't be opened now." },
-} as const;
+export const settingsTab = service<SettingsTab>("settingsTab", { zh: "Obsidian 的设置现在打不开。", en: "Obsidian's settings can't be opened now." });
 
-export const keepOwnAppearance = setting({
+/** What gives this is started with Orbit instead of at its first use. */
+export const startsWithOrbit = point<null>({ id: "config.starts-with-orbit", feature: "config.unified-settings", eager: true });
+
+export const keepOwnAppearance = declareSetting({
   id: "config.keep-own-appearance",
   feature: "config.own-appearance",
-  type: flag(),
+  type: yesNo(),
   normal: false,
   for: "device",
   level: "advanced",
   when: { workspace: "team" },
   name: { zh: "保留这台设备的外观", en: "Keep my own appearance" },
   what: { zh: "主题、颜色、字体和代码片段不再跟随团队。", en: "Theme, colors, fonts and snippets no longer follow the team." },
-  replaces: ["team/orbit-sync/setting/keepsAppearance"],
-  fromOld: old =>
+  replaces: [{ key: "team/orbit-sync/setting/keepsAppearance", read: old =>
     old === true
     || old === "true"
     || (typeof old === "object" && old !== null && !Array.isArray(old)
-      && Object.values(old).some(v => v !== null && v !== undefined && (!Array.isArray(v) || v.length > 0))),
+      && Object.values(old).some(v => v !== null && v !== undefined && (!Array.isArray(v) || v.length > 0))) }],
   at: "general/window",
   order: 20,
   says: {
@@ -441,15 +458,50 @@ export const lookChanged: Complaint = {
   ],
 };
 
-export const configContract = {
+const about = { feature: "config.unified-settings", agent: "may" } as const;
+
+export const openSettings = operation({
+  ...about,
+  id: "config.open",
+  name: { zh: "在 Orbit 的设置中查找", en: "Find in Orbit's settings" },
+  what: { zh: "打开 Obsidian 设置里的 Orbit in Obsidian，可以直接到某一页或某一项设置。", en: "Opens Orbit in Obsidian in Obsidian's settings, at a page or a setting if one is named." },
+  does: "read",
+  input: shape({ page: maybe(line(40)), setting: maybe(line(160)) }),
+});
+
+export const modulesPart = settingsPart({
+  id: "config.modules",
+  feature: "runtime.switch-modules",
+  name: { zh: "功能", en: "Features" },
+  icon: "blocks",
+  at: "features",
+  order: 10,
+});
+
+export const switchOff = dialog({
+  id: "config.switch-off",
+  feature: "runtime.switch-modules",
+  name: { zh: "停用功能", en: "Switch off a feature" },
+  icon: "blocks",
+  size: "small",
+  input: shape({ module: line(80) }),
+});
+
+export const config = declare({
   id: "config",
   name: { zh: "设置", en: "Settings" },
   what: { zh: "一个入口，一页一类，用自己的话就能找到。", en: "One entry, one page for each kind, found in one's own words." },
-  fixed: true as const,
-  settings: [keepOwnAppearance] as readonly Setting[],
-  complaints: [lookChanged] as readonly Complaint[],
+  fixed: true,
+  settings: [keepOwnAppearance],
+  operations: { open: openSettings },
+  gives: [
+    give(startsWithOrbit, { id: "config.pages", feature: "config.unified-settings", data: null }),
+    modulesPart,
+    switchOff,
+    command(openSettings, { icon: "settings" }),
+  ],
   skill: {
     zh: "用户说设置不对或某个功能不工作时，先用 config.list 或 config.explain，再用 config.update。",
     en: "When somebody says that a setting is wrong or something doesn't work, ask config.list or config.explain first, then use config.update.",
   },
-} as const;
+});

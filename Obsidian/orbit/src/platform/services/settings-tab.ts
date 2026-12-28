@@ -35,7 +35,7 @@ const isPage = (row: TabRow | TabPage): row is TabPage => "groups" in row;
 export function createObsidianSettingsTab(
   app: App,
   plugin: Plugin,
-  options: { readonly name?: string; readonly icon?: string } = {},
+  options: { readonly name?: string; readonly icon?: string; readonly device: SettingsTab["device"] },
 ): SettingsTabController {
   let currentGroups: readonly TabGroup[] = [];
   let registered = false;
@@ -137,6 +137,7 @@ export function createObsidianSettingsTab(
 
   return {
     tab,
+    device: options.device,
     activeCount: () => active.size,
 
     fill(groups) {

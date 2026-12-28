@@ -1,65 +1,11 @@
 // The shell in the real Obsidian, in an isolated profile and vault, with a module of the tests: node test/ui/shell/obsidian.app.check.ts [ways|states|restart|note|phone] [folder for pictures]
 import assert from "node:assert/strict";
-import { mkdir, writeFile } from "node:fs/promises";
-import { join, resolve } from "node:path";
-import { build } from "esbuild";
 import { Cdp } from "../../../../orbit-collab-core/e2e/host.mjs";
-import { hostPackages } from "../../../scripts/policy.ts";
+import { Hand as Person, installWith } from "../../e2e/hand.ts";
 import { openOrbitApp, type OrbitAppSession } from "../../e2e/app.ts";
 
-const [scenario = "ways", shots] = process.argv.slice(2), dir = resolve(import.meta.dirname, "../../..");
-
-async function withSample(folder: string) {
-  const registry = join(dir, "src/modules/index.ts");
-  const { outputFiles } = await build({
-    absWorkingDir: dir, entryPoints: ["src/main.ts"], bundle: true, platform: "browser", format: "cjs", target: "es2022", write: false, outdir: "x",
-    supported: { "dynamic-import": false }, external: [...hostPackages, "electron", "node:*"], define: { ORBIT_WORKERS: "{}" },
-    plugins: [{ name: "sample", setup: it => { it.onLoad({ filter: /modules\/index\.ts$/ }, ({ path }) => path === registry ? { contents: 'export { modules } from "../../test/ui/shell/index.ts"', resolveDir: join(dir, "src/modules"), loader: "ts" } : undefined); } }],
-  });
-  await writeFile(join(folder, "main.js"), outputFiles[0]!.contents);
-}
-
-type Send = (method: string, params?: Record<string, unknown>) => Promise<any>;
-/** One window: what is seen there, and what a hand does there. */
-class Hand {
-  readonly #send: Send;
-  constructor(send: Send) { this.#send = send; }
-  async run<A extends unknown[], T>(work: (...all: A) => T, ...all: A): Promise<Awaited<T>> {
-    const { result, exceptionDetails } = await this.#send("Runtime.evaluate", { expression: `(${work})(...${JSON.stringify(all)})`, awaitPromise: true, returnByValue: true });
-    if (exceptionDetails) throw new Error(exceptionDetails.exception?.description ?? exceptionDetails.text);
-    return result.value;
-  }
-  async until<A extends unknown[]>(label: string, test: (...all: A) => unknown, ...all: A) {
-    for (const end = Date.now() + 8000; Date.now() < end; await new Promise(done => setTimeout(done, 60))) if (await this.run(test, ...all)) return;
-    throw new Error(`${label}: ${(await this.run(() => document.body.innerText)).slice(-900)}`);
-  }
-  async press(label: string, words: string, button: "left" | "right" = "left") {
-    const find = (words: string) => {
-      const all = [...document.querySelectorAll<HTMLElement>("button, [role=menuitem], [role=option], .menu-item, .nav-file-title, .side-dock-ribbon-action, .suggestion-item")];
-      const found = all.filter(one => one.getClientRects().length && (one.innerText.trim() === words || one.getAttribute("aria-label") === words)).at(-1);
-      if (!found) return null;
-      const { left, top, width, height } = found.getBoundingClientRect();
-      return { x: left + width / 2, y: top + height / 2 };
-    };
-    await this.until(`${label}: no "${words}"`, find, words);
-    await new Promise(done => setTimeout(done, 120));
-    const { x, y } = (await this.run(find, words))!;
-    for (const type of ["mousePressed", "mouseReleased"]) await this.#send("Input.dispatchMouseEvent", { type, x, y, button, clickCount: 1 });
-  }
-  async clickOn(selector: string) {
-    const { left, top, height } = await this.run(selector => document.querySelector(selector)!.getBoundingClientRect().toJSON(), selector) as DOMRect;
-    for (const type of ["mousePressed", "mouseReleased"]) await this.#send("Input.dispatchMouseEvent", { type, x: left + 12, y: top + height / 2, button: "left", clickCount: 1 });
-  }
-  async key(key: string, code = key, windowsVirtualKeyCode = 0, modifiers = 0) {
-    for (const type of ["keyDown", "keyUp"]) await this.#send("Input.dispatchKeyEvent", { type, key, code, windowsVirtualKeyCode, modifiers });
-  }
-  async type(text: string) { await this.#send("Input.insertText", { text }); }
-  async picture(name: string) {
-    if (!shots) return;
-    await mkdir(shots, { recursive: true });
-    await writeFile(join(shots, `${scenario}-${name}.png`), Buffer.from((await this.#send("Page.captureScreenshot", { format: "png" })).data, "base64"));
-  }
-}
+const [scenario = "ways", shots] = process.argv.slice(2);
+class Hand extends Person { constructor(send: ConstructorParameters<typeof Person>[0]) { super(send, shots && { folder: shots, name: scenario }); } }
 
 const shows = (words: string) => document.body.innerText.includes(words);
 
@@ -105,7 +51,7 @@ const session = await openOrbitApp({ name: "shell-" + scenario, deadlineMs: 170_
   "Alpha.md": "# Alpha\n\n```orbit-sample\nhello\n```\n", ".obsidian/hotkeys.json": JSON.stringify({ "orbit-old:open-list": [{ modifiers: ["Mod", "Shift"], key: "9" }] }),
 } });
 const installed = Date.now();
-await withSample(session.pluginDir);
+await installWith(session.pluginDir, "../../test/ui/shell/index.ts");
 const hand = new Hand((method, params) => session.host.cdp!.send(method, params));
 
 if (scenario === "ways") {

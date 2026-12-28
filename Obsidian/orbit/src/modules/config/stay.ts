@@ -1,0 +1,79 @@
+import { deviceSettings, settings, settingsParts, updateSettings, type AnyOperation, type Gesture, type Given, type Look, type Stay } from "../../kernel/index.ts";
+import type { Json, ModuleState, Name, Setting, SettingExplain, SettingsPartItem, SettingsStay, SettingsTab, Stamp } from "../../contracts/config.ts";
+
+export interface Ways {
+  readonly device: SettingsTab["device"];
+  pressed(event: unknown): Gesture | undefined;
+  open(what: Given, input?: Json): Promise<void>;
+}
+
+const layered = (of: Setting) => {
+  const module = of.id.split(".")[0]!;
+  return { module, value: (look: Look, from: typeof settings | typeof deviceSettings, id: string) => look.get(from as typeof settings, id)?.values[of.id] as Json | undefined };
+};
+
+/** Which layer decides about a value: this device before me, me before the team. */
+export function explained<T>(stay: Look & { readonly me: string; setting(of: any): any }, of: Setting<T>, team: boolean): SettingExplain<T> {
+  const { module, value } = layered(of), mine = `${module}@${stay.me}`;
+  const layers = [["device", deviceSettings, module], ["person", settings, mine], ["team", settings, module]] as const;
+  const found = layers.find(([, from, id]) => (value(stay, from, id) ?? null) !== null), suggested = value(stay, settings, module) ?? null;
+  const wrote = found && stay.wrote(found[1] as typeof settings, found[2], "values", of.id);
+  const stamp: Stamp | null = wrote ? {
+    act: wrote.act, at: Date.parse(wrote.at), device: wrote.device, by: { kind: "person", id: wrote.by.person, name: stay.nameOf(wrote.by.person) },
+  } : null;
+  return { value: stay.setting(of), from: found?.[0] ?? "normal", locked: false, wrote: stamp, ...team && suggested !== null && found?.[0] !== "team" ? { team: suggested as T } : {} };
+}
+
+const shown = (state: ModuleState["state"]) => state === "off" || state === "failed" ? state : "on";
+
+/** The kernel as the pages of the settings see it. */
+export function settingsStay(stay: Stay, { device, pressed, open }: Ways): SettingsStay {
+  const { workspace } = stay, team = workspace.kind === "team";
+  const own: SettingsStay = {
+    me: stay.me, signal: stay.signal, form: device.form,
+    get carrier() { return device.carrier; },
+    get workspace() {
+      return team ? { kind: "team" as const, name: workspace.name, role: stay.may(updateSettings, { set: {}, for: "team" }).yes ? "maintainer" as const : "member" as const } : { kind: "solo" as const };
+    },
+    setting: of => stay.setting(of as never),
+    explain: of => explained(stay, of, team),
+    settings: (of, show) => stay.settings(of as never, () => show()),
+    leaving: last => stay.leaving(last),
+    modules(show) {
+      let before = "";
+      return stay.modules(all => {
+        const next = all.map(({ of, state, says, takes }): ModuleState => ({
+          id: of.id, name: of.name ?? of.words ?? { zh: of.id, en: of.id }, what: of.what ?? { zh: "", en: "" }, state, takes,
+          ...of.fixed || !of.name ? { fixed: true as const } : {}, ...says ? { says } : {}, ...Array.isArray(of.settings) ? { settings: of.settings as readonly Setting[] } : {},
+        }));
+        const now = JSON.stringify(next.map(one => [one.id, shown(one.state), one.says]));
+        if (now === before) return;
+        before = now;
+        show(next);
+      });
+    },
+    parts(show) {
+      let before = "";
+      return stay.items(settingsParts, items => {
+        const now = items.map(({ id }) => id).join();
+        if (now === before) return;
+        before = now;
+        show(items.map((item): SettingsPartItem => {
+          const lines = (code: NonNullable<typeof item.code>) => ((_: SettingsStay, tell: Parameters<typeof code>[1]) => code(stay, tell)) as NonNullable<SettingsPartItem["code"]>;
+      return {
+        id: item.id, module: item.module, data: item.data as never, ...item.order === undefined ? {} : { order: item.order },
+        code: item.code && lines(item.code), load: async () => lines(await item.load()),
+      };
+        }));
+      });
+    },
+    async update(id, value, scope) { await stay.call(updateSettings, { set: { [id]: value }, for: scope }); },
+    async invoke(act, from) {
+      if ("opens" in act) return open(act.opens as Given, act.input);
+      await stay.call(act.by as AnyOperation, act.input, { press: pressed(from?.event) });
+    },
+  };
+  return own;
+}
+
+export const joined = (names: readonly Name[]): Name => ({ zh: names.map(one => one.zh).join("、"), en: names.map(one => one.en).join(", ") });

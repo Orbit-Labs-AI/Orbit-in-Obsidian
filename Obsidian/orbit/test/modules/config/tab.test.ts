@@ -124,14 +124,14 @@ test("sentence formatting handles every placeholder, plural, list length, and va
   assert.equal(maintTarget.writable, true);
   assert.deepEqual(pendingShortValueOf(syncMethod!, "git"), ["Git（重启后生效）", "Git (after restart)"]);
 
-  assert.equal(keepOwnAppearance.fromOld?.({ theme: "Blue Topaz" }), true);
-  assert.equal(keepOwnAppearance.fromOld?.({ enabledCssSnippets: ["mine"] }), true);
-  assert.equal(keepOwnAppearance.fromOld?.(true), true);
-  assert.equal(keepOwnAppearance.fromOld?.("true"), true);
-  assert.equal(keepOwnAppearance.fromOld?.({}), false);
-  assert.equal(keepOwnAppearance.fromOld?.({ theme: null, enabledCssSnippets: [] }), false);
-  assert.equal(keepOwnAppearance.fromOld?.(null), false);
-  assert.equal(keepOwnAppearance.fromOld?.(false), false);
+  assert.equal(keepOwnAppearance.replaces[0].read({ theme: "Blue Topaz" }), true);
+  assert.equal(keepOwnAppearance.replaces[0].read({ enabledCssSnippets: ["mine"] }), true);
+  assert.equal(keepOwnAppearance.replaces[0].read(true), true);
+  assert.equal(keepOwnAppearance.replaces[0].read("true"), true);
+  assert.equal(keepOwnAppearance.replaces[0].read({}), false);
+  assert.equal(keepOwnAppearance.replaces[0].read({ theme: null, enabledCssSnippets: [] }), false);
+  assert.equal(keepOwnAppearance.replaces[0].read(null), false);
+  assert.equal(keepOwnAppearance.replaces[0].read(false), false);
 });
 
 test("only pages whose modules are installed appear, Agents stays out for noon, and team-only pages stay hidden alone", () => {
@@ -239,6 +239,7 @@ test("Section 10 cost budgets: building definitions does 0 reads, 0 part loads, 
 
   let filled = 0;
   const tab: SettingsTab = {
+    device: { form: "computer", carrier: null },
     fill() { filled += 1; },
     refresh() {},
     async open() {},

@@ -3,6 +3,7 @@ import { component, state } from "../component.ts";
 import { Icon } from "../icon.ts";
 import { PlainField } from "../parts/plain-field/plain-field.ts";
 import { UnfoldingAction } from "../parts/unfolding-action/unfolding-action.ts";
+import type { From } from "../press.ts";
 import { s } from "../schema.ts";
 import { asWritten, type Words } from "../words.ts";
 
@@ -43,7 +44,7 @@ export const SettingTodoRow = component({
   props: {
     says: s.words(),
     actionLabel: s.optional(s.words()),
-    onAction: s.optional(s.act()),
+    onAction: s.optional(s.act<[from: From]>()),
   },
   words: {},
   role: "status",

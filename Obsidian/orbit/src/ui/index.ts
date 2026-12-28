@@ -45,5 +45,6 @@ export { Tooltip } from "./parts/tooltip/tooltip.ts";
 export { treeTable, type Cell, type Column, type Move, type TreeTableProps } from "./parts/tree-table/tree-table.ts";
 export { UnfoldingAction } from "./parts/unfolding-action/unfolding-action.ts";
 export type { From, Opens } from "./press.ts";
+export { screens, type Screens } from "./host.ts";
 export { s } from "./schema.ts";
 export { asWritten, counted, fill, type Language, type Words } from "./words.ts";

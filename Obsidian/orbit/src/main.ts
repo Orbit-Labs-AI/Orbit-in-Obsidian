@@ -1,5 +1,6 @@
 import { getLanguage, Notice, Plugin } from "obsidian";
-import type { Name, Setup } from "./kernel/index.ts";
+import { settingsTab, startsWithOrbit } from "./contracts/config.ts";
+import { offer, type Name, type Setup } from "./kernel/index.ts";
 import { lacks } from "./platform/host/clock.ts";
 import type { Running, start } from "./platform/host/start.ts";
 import { failed } from "./platform/host/messages.ts";
@@ -34,7 +35,8 @@ export default class OrbitPlugin extends Plugin {
       import("./modules/index.ts"),
       import("./platform/services/obsidian.ts"),
       import("./ui/shell/shell.ts"),
-    ]).then(async ([{ start }, { modules }, { createHostServices, mergeSetup }, { Shell }]) => {
+      import("./platform/services/settings-tab.ts"),
+    ]).then(async ([{ start }, { modules }, { createHostServices, mergeSetup }, { Shell }, { createObsidianSettingsTab }]) => {
       if (this.#closing) return;
       const shell = this.shell = this.addChild(new Shell(this, modules, language));
       const services = await createHostServices({
@@ -48,8 +50,13 @@ export default class OrbitPlugin extends Plugin {
         return;
       }
       this.#services = services;
+      const tab = createObsidianSettingsTab(this.app, this, { device: {
+        form: services.desktop ? "computer" : "phone",
+        get carrier() { return services.surroundings.service.carrier; },
+      } });
+      this.register(() => tab.dispose());
       const setup = mergeSetup(this.setup, services);
-      return { start, modules: [...services.modules, ...modules], setup: { ...setup, services: [...setup.services ?? [], shell.service], refused: shell.refused }, services, shell };
+      return { start, modules: [...services.modules, ...modules], setup: { ...setup, services: [...setup.services ?? [], shell.service, offer(settingsTab, { for: () => tab })], refused: shell.refused }, services, shell };
     });
     const restart = () => {
       const previous = this.#window;
@@ -70,11 +77,13 @@ export default class OrbitPlugin extends Plugin {
         await services.attach(running.orbit);
         if (!this.#closing && this.ready === opening) {
           shell.attach(running.orbit);
+          running.orbit.me.items(startsWithOrbit, () => {});
           this.services = services;
           this.running = running;
         }
-      }).catch(async () => {
+      }).catch(async error => {
         if (this.#closing || this.ready !== opening) return;
+        console.error(error);
         if (this.shell) this.shell.detach([failed.zh, failed.en]);
         tell(failed);
         await this.close();

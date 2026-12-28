@@ -30,6 +30,7 @@ import {
   state,
   toast,
   type Child,
+  type From,
   type Host,
   type Option,
   type Place,
@@ -446,7 +447,7 @@ function renderLineWord(word: LineWord, stay: SettingsStay): Place {
       icon: act.icon ?? "chevron-right",
       label: toWords(word.words),
       words: "shown",
-      onPress: () => stay.invoke?.(act),
+      onPress: from => stay.invoke?.(act, from),
     });
   }
   return toWords(word.words);
@@ -518,7 +519,7 @@ const PartRowView = component({
         return h(SettingTodoRow, {
           key: line.id,
           says: toWords(line.says),
-          ...(act?.name ? { actionLabel: toWords(act.name), onAction: () => currentStay.invoke?.(act) } : {}),
+          ...(act?.name ? { actionLabel: toWords(act.name), onAction: (from: From) => currentStay.invoke?.(act, from) } : {}),
         });
       }
       if (line.kind === "says") {
@@ -533,7 +534,7 @@ const PartRowView = component({
           label: act.name ? toWords(act.name) : ["打开", "Open"],
           toward: "start",
           words: currentStay.form === "phone" ? "slip" : "unfold",
-          onPress: () => currentStay.invoke?.(act),
+          onPress: from => currentStay.invoke?.(act, from),
         }));
       return h(SettingItemRow, {
         key: line.id,
@@ -554,7 +555,7 @@ const PartRowView = component({
           id: a.id,
           icon: a.act.icon ?? "chevron-right",
           label: a.act.name ? toWords(a.act.name) : ["执行", "Run"],
-          onPress: () => currentStay.invoke?.(a.act),
+          onPress: from => currentStay.invoke?.(a.act, from),
         })),
       }));
     }

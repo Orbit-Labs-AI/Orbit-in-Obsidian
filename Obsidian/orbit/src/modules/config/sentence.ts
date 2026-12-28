@@ -300,8 +300,8 @@ export function aliasesOf(setting: Setting): readonly string[] {
     if (w.zh) out.add(w.zh);
     if (w.en) out.add(w.en);
   }
-  for (const key of setting.replaces ?? []) {
-    const tail = key.split("/").at(-1);
+  for (const old of setting.replaces ?? []) {
+    const tail = (typeof old === "string" ? old : old.key).split("/").at(-1);
     if (tail) out.add(tail);
   }
   return [...out];
