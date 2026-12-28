@@ -25,7 +25,7 @@ const REPEAT_PRESETS: readonly { readonly id: string; readonly label: Words }[] 
   { id: "every", label: ["自定义", "Custom"] },
 ];
 
-type SlipProps = {
+export type DateSlipSpec = {
   readonly label: Words;
   readonly savedDate: Day;
   readonly savedTime: string;
@@ -42,11 +42,11 @@ type SlipProps = {
   readonly onClose: (reason?: "done" | "closed" | "escape") => void;
 };
 
-const DateSlip = component({
+export const DateSlip = component({
   id: "date-field-slip",
   name: ["日期面板", "Date slip"],
   purpose: ["输入自然语言日期或从单月日历选择，可附带时间和重复规则。", "Natural-language date input and single-month calendar with optional time and repeat."],
-  props: { spec: s.own<SlipProps>() },
+  props: { spec: s.own<DateSlipSpec>() },
   words: {
     placeholder: ["明天、下周五、3 天后、next fri", "tomorrow, next fri, in 3 days"],
     prevMonth: ["上个月", "Previous month"],
@@ -78,8 +78,8 @@ const DateSlip = component({
   const pendingDay = state<Day>(isDay(start.savedDate) ? start.savedDate : "");
   const pendingTime = state(start.savedTime);
   const parsedRep = parseRepeat(start.savedRepeat);
-  const rawRepeat = !parsedRep && start.savedRepeat.trim() ? start.savedRepeat : "";
-  const pendingRepeatKind = state(parsedRep ? parsedRep.kind : rawRepeat ? "__raw__" : "");
+  const rawRepeat = state(!parsedRep && start.savedRepeat.trim() ? start.savedRepeat : "");
+  const pendingRepeatKind = state(parsedRep ? parsedRep.kind : rawRepeat.peek() ? "__raw__" : "");
   const customN = state(parsedRep?.kind === "every" ? String(parsedRep.n) : "2");
   const customUnit = state<"days" | "weeks" | "months">(parsedRep?.kind === "every" ? parsedRep.unit : "weeks");
   const activeDay = state<Day>(initialDay);
@@ -87,11 +87,45 @@ const DateSlip = component({
   const inputRef = createRef<HTMLInputElement>();
   const gridRef = createRef<HTMLDivElement>();
   const touch = ui.ground.win.peek().matchMedia("(hover: none)").matches;
+  let dayTouched = false, timeTouched = false, repeatTouched = false;
+  let lastSavedDate = start.savedDate, lastSavedTime = start.savedTime, lastSavedRepeat = start.savedRepeat;
+
+  ui.life.effect(() => {
+    const cur = ui.props.value.spec;
+    if (cur.savedDate !== lastSavedDate) {
+      lastSavedDate = cur.savedDate;
+      if (!dayTouched) {
+        const nextDay = isDay(cur.savedDate) ? cur.savedDate : "";
+        pendingDay.value = nextDay;
+        if (nextDay) {
+          activeDay.value = nextDay;
+          viewMonth.value = monthStart(nextDay);
+        }
+      }
+    }
+    if (cur.savedTime !== lastSavedTime) {
+      lastSavedTime = cur.savedTime;
+      if (!timeTouched) pendingTime.value = cur.savedTime;
+    }
+    if (cur.savedRepeat !== lastSavedRepeat) {
+      lastSavedRepeat = cur.savedRepeat;
+      if (!repeatTouched) {
+        const p = parseRepeat(cur.savedRepeat);
+        const raw = !p && cur.savedRepeat.trim() ? cur.savedRepeat : "";
+        rawRepeat.value = raw;
+        pendingRepeatKind.value = p ? p.kind : raw ? "__raw__" : "";
+        if (p?.kind === "every") {
+          customN.value = String(p.n);
+          customUnit.value = p.unit;
+        }
+      }
+    }
+  });
 
   const currentRepeatString = (): string => {
     const kind = pendingRepeatKind.peek();
     if (!kind) return "";
-    if (kind === "__raw__") return rawRepeat;
+    if (kind === "__raw__") return rawRepeat.peek();
     if (kind !== "every") return kind;
     const n = Math.max(1, Math.min(365, Math.round(Number(customN.peek()) || 1)));
     return formatRepeatValue({ kind: "every", n, unit: customUnit.peek() });
@@ -127,6 +161,7 @@ const DateSlip = component({
   const pickDay = (day: Day) => {
     if (!isDay(day) || !inRange(day)) return;
     const { withTime, withRepeat, onCommit, onClose } = ui.props.peek().spec;
+    dayTouched = true;
     typed.value = "";
     pendingDay.value = day;
     activeDay.value = day;
@@ -310,18 +345,18 @@ const DateSlip = component({
           id: ui.id("time"),
           type: "time",
           value: pendingTime.value,
-          onInput: (event: InputEvent) => { pendingTime.value = (event.currentTarget as HTMLInputElement).value; },
+          onInput: (event: InputEvent) => { timeTouched = true; pendingTime.value = (event.currentTarget as HTMLInputElement).value; },
         })),
       withRepeat && createElement("div", ui.at("extra-col"),
         createElement("span", { ...ui.at("extra-label"), id: ui.id("rep-label") }, ui.say("repeatLabel")),
         createElement("div", { ...ui.at("rep-chips"), role: "radiogroup", "aria-labelledby": ui.id("rep-label") },
-          [...REPEAT_PRESETS, ...(rawRepeat ? [{ id: "__raw__", label: asWritten(rawRepeat.trim()) }] : [])].map(p => createElement("button", {
+          [...REPEAT_PRESETS, ...(rawRepeat.value ? [{ id: "__raw__", label: asWritten(rawRepeat.value.trim()) }] : [])].map(p => createElement("button", {
             ...ui.at("rep-btn", { on: pendingRepeatKind.value === p.id }),
             key: p.id || "none",
             type: "button",
             role: "radio",
             "aria-checked": pendingRepeatKind.value === p.id,
-            onClick: () => { pendingRepeatKind.value = p.id; },
+            onClick: () => { repeatTouched = true; pendingRepeatKind.value = p.id; },
           }, ui.say(p.label)))),
         pendingRepeatKind.value === "every" && createElement("div", ui.at("custom-rep"),
           createElement("label", { ...ui.at("extra-label"), for: ui.id("rep-n") }, ui.say("intervalLabel")),
@@ -332,7 +367,7 @@ const DateSlip = component({
             min: 1,
             max: 365,
             value: customN.value,
-            onInput: (event: InputEvent) => { customN.value = (event.currentTarget as HTMLInputElement).value; },
+            onInput: (event: InputEvent) => { repeatTouched = true; customN.value = (event.currentTarget as HTMLInputElement).value; },
           }),
           createElement("div", { ...ui.at("rep-units"), role: "radiogroup", "aria-labelledby": ui.id("rep-label") },
             (["days", "weeks", "months"] as const).map(u => createElement("button", {
@@ -341,12 +376,45 @@ const DateSlip = component({
               type: "button",
               role: "radio",
               "aria-checked": customUnit.value === u,
-              onClick: () => { customUnit.value = u; },
+              onClick: () => { repeatTouched = true; customUnit.value = u; },
             }, ui.say(u)))))),
       createElement("div", ui.at("foot"),
         spec.clearable && (pendingDay.value || spec.savedDate) && createElement(Button, { label: ui.words("clear"), onPress: () => { onClear(); onClose("done"); } }),
         (withTime || withRepeat) && createElement(Button, { label: ui.words("apply"), tone: "main", onPress: applyAll })));
   };
+});
+
+export type DateSlipOptions = {
+  readonly label: Words;
+  readonly value: Day;
+  readonly today?: Day | undefined;
+  readonly clearable?: boolean | undefined;
+  readonly chineseHolidays?: boolean | undefined;
+  readonly dayMarks?: Readonly<Record<Day, DayMark>> | undefined;
+  readonly cues?: readonly DateCue[] | undefined;
+  readonly onCommit: (day: Day) => void;
+  readonly onClose: (reason?: "done" | "closed" | "escape") => void;
+};
+
+export const dateSlip = ({
+  label, value, today = todayDay(), clearable = true, chineseHolidays = true, dayMarks, cues = [], onCommit, onClose,
+}: DateSlipOptions) => createElement(DateSlip, {
+  spec: {
+    label,
+    savedDate: value,
+    savedTime: "",
+    savedRepeat: "",
+    today,
+    withTime: false,
+    withRepeat: false,
+    clearable,
+    chineseHolidays,
+    dayMarks,
+    cues,
+    onCommit: day => onCommit(day),
+    onClear: () => onCommit(""),
+    onClose,
+  },
 });
 
 export const DateField = component({
@@ -415,9 +483,9 @@ export const DateField = component({
         return createElement(DateSlip, {
           spec: {
             label: cur.label,
-            savedDate: cur.value.peek(),
-            savedTime: cur.time?.peek() ?? "",
-            savedRepeat: cur.repeat?.peek() ?? "",
+            savedDate: cur.value.value,
+            savedTime: cur.time?.value ?? "",
+            savedRepeat: cur.repeat?.value ?? "",
             today: baseToday,
             withTime: Boolean(cur.time),
             withRepeat: Boolean(cur.repeat),

@@ -821,4 +821,65 @@ export const fields: readonly Proof[] = [
     assert.deepEqual(await screen.run(() => (window as unknown as { pk3: { multi: { peek(): string[] } } }).pk3.multi.peek()), ["a"]);
     await screen.run(() => { delete (window as unknown as { pk3?: unknown }).pk3; });
   } },
+  { name: "dateSlip opens directly behind EditableWord in one press, DateField follows untouched external date updates, and EditableWord shows unknown option ids", async run({ screen }) {
+    await screen.run(() => {
+      const due = orbit.state("2026-10-08"), dueCommits: string[] = [];
+      const extDate = orbit.state("2026-10-08"), extTime = orbit.state("09:00"), extCommits: string[][] = [];
+      const unknownOpt = orbit.state("archived-v1");
+      Object.assign(window, { ds: { due, dueCommits, extDate, extTime, extCommits, unknownOpt } });
+      orbit.stand("ds", () => [
+        orbit.h(orbit.EditableWord, {
+          name: ["截止", "Due"],
+          value: [orbit.formatDay(due.value, "zh", { relative: false, base: "2026-10-05" }), orbit.formatDay(due.value, "en", { relative: false, base: "2026-10-05" })],
+          change: {
+            slip: close => orbit.dateSlip({
+              label: ["截止", "Due"],
+              value: due.value,
+              today: "2026-10-05",
+              onCommit: day => { due.value = day; dueCommits.push(day); },
+              onClose: close,
+            }),
+          },
+        }),
+        orbit.h(orbit.DateField, {
+          label: ["提醒", "Reminder"],
+          value: extDate,
+          time: extTime,
+          today: "2026-10-05",
+          onCommit: (d, t, r) => { extCommits.push([d, t, r]); },
+        }),
+        orbit.h(orbit.EditableWord, {
+          name: ["状态", "Status"],
+          change: { options: [{ id: "todo", label: ["待办", "Todo"] }], value: unknownOpt },
+        }),
+      ], "width:400px;padding:40px");
+    });
+    await screen.rest(40);
+
+    assert.match(await screen.run(() => document.querySelectorAll("#ds .orbit-editable-word")[1]!.textContent ?? ""), /archived-v1/);
+
+    await screen.click(await screen.at("#ds .orbit-editable-word", 0));
+    await screen.rest(80);
+    assert.deepEqual(await screen.run(() => ({
+      hasCal: Boolean(document.querySelector(".orbit-date-field-slip")),
+      hasNestedTrigger: Boolean(document.querySelector(".orbit-layer .orbit-date-field-trigger")),
+    })), { hasCal: true, hasNestedTrigger: false });
+    await screen.click(await screen.at('[data-day="2026-10-14"]'));
+    await screen.rest(80);
+    assert.deepEqual(await screen.run(() => ({
+      due: (window as unknown as { ds: { due: { peek(): string }; dueCommits: string[] } }).ds.due.peek(),
+      commits: (window as unknown as { ds: { dueCommits: string[] } }).ds.dueCommits.slice(),
+      openSlips: document.querySelectorAll(".orbit-date-field-slip").length,
+    })), { due: "2026-10-14", commits: ["2026-10-14"], openSlips: 0 });
+
+    await screen.click(await screen.at("#ds .orbit-date-field-trigger"));
+    await screen.rest(80);
+    await screen.run(() => { (window as unknown as { ds: { extDate: { value: string } } }).ds.extDate.value = "2026-10-20"; });
+    await screen.rest(50);
+    assert.equal(await screen.run(() => document.querySelector('.orbit-date-field-slip [aria-selected="true"]')?.getAttribute("data-day")), "2026-10-20");
+    await screen.click(await screen.at(".orbit-date-field-slip-foot button:last-child"));
+    await screen.rest(60);
+    assert.deepEqual(await screen.run(() => (window as unknown as { ds: { extCommits: string[][] } }).ds.extCommits), [["2026-10-20", "09:00", ""]]);
+    await screen.run(() => { delete (window as unknown as { ds?: unknown }).ds; });
+  } },
 ];
