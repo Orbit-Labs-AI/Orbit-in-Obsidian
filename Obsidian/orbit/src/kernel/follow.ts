@@ -56,7 +56,7 @@ export class Follows {
       this.#dirty = false;
       const pending = [...this.#todo].flatMap(([name, list]) => list.map(item => identity(name, item)));
       await writeWhole(this.#host.local, RECEIPTS, JSON.stringify({ seen: this.#store.known, known: this.#enabled(), pending }));
-    }));
+    }, ["kernel:look"]));
   }
   get open(): number { return [...this.#todo.values()].reduce((sum, todo) => sum + todo.length, 0); }
   begin(): void { for (const name of this.#todo.keys()) this.#wake(name); }
