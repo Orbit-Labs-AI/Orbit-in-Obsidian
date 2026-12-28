@@ -692,4 +692,86 @@ export const fields: readonly Proof[] = [
     })), { commits: [], shown: "remote" });
     await screen.run(() => { delete (window as unknown as { pfc?: unknown }).pfc; });
   } },
+  { name: "picker list keys stay scoped to search/listbox (Done, Clear search, thinking Segmented work by keyboard) and Chinese option ids never collide", async run({ screen }) {
+    await screen.run(() => {
+      const multi = orbit.state(["b"]);
+      const single = orbit.state("");
+      const model = orbit.state(""), thinking = orbit.state("low");
+      const zh = orbit.state("");
+      const tags = ["a", "b", "c"].map(x => ({ id: x, label: ["标签" + x, "Tag " + x] as const }));
+      const projects = ["alpha", "beta", "gamma"].map(x => ({ id: x, label: [x, x] as const }));
+      const levels = [{ id: "low", label: ["低", "Low"] as const }, { id: "high", label: ["高", "High"] as const }];
+      const models = ["a", "b", "c"].map(x => ({ id: x, label: ["模型" + x, "Model " + x] as const, thinkingLevels: levels }));
+      const people = ["张三", "李四", "王五"].map(x => ({ id: x, label: [x, x] as const }));
+      Object.assign(window, { pk2: { multi, single, model, thinking, zh } });
+      orbit.stand("pk2", () => [
+        orbit.h(orbit.Picker, { label: ["标签", "Tags"], options: tags, selected: multi, multiple: true, searchable: true }),
+        orbit.h(orbit.Picker, { label: ["项目", "Project"], options: projects, value: single, searchable: true }),
+        orbit.h(orbit.Picker, { label: ["模型", "Model"], kind: "models", options: models, value: model, thinking, searchable: true }),
+        orbit.h(orbit.Picker, { label: ["成员", "Who"], options: people, value: zh, searchable: true }),
+      ], "width:400px;padding:16px");
+    });
+    await screen.rest(40);
+
+    await screen.run(() => { document.querySelector<HTMLElement>("#pk2 .orbit-picker-add")!.focus(); });
+    await screen.key("Enter");
+    await screen.rest(80);
+    await screen.key("Tab");
+    await screen.rest(30);
+    await screen.key("Enter");
+    await screen.rest(80);
+    assert.deepEqual(await screen.run(() => ({
+      sel: (window as unknown as { pk2: { multi: { peek(): string[] } } }).pk2.multi.peek(),
+      open: Boolean(document.querySelector(".orbit-picker-list")),
+    })), { sel: ["b"], open: false });
+
+    await screen.click(await screen.at("#pk2 .orbit-picker-trigger", 0));
+    await screen.rest(80);
+    await screen.type("b");
+    await screen.rest(40);
+    await screen.key("Tab");
+    await screen.rest(30);
+    await screen.key("Enter");
+    await screen.rest(80);
+    assert.deepEqual(await screen.run(() => ({
+      val: (window as unknown as { pk2: { single: { peek(): string } } }).pk2.single.peek(),
+      query: document.querySelector<HTMLInputElement>(".orbit-picker-list-search")?.value ?? "",
+      open: Boolean(document.querySelector(".orbit-picker-list")),
+    })), { val: "", query: "", open: true });
+    await screen.key("Escape");
+    await screen.rest(80);
+
+    await screen.click(await screen.at("#pk2 .orbit-picker-trigger", 1));
+    await screen.rest(80);
+    await screen.key("Tab");
+    await screen.rest(30);
+    await screen.key("ArrowRight");
+    await screen.rest(40);
+    await screen.key("Enter");
+    await screen.rest(80);
+    assert.deepEqual(await screen.run(() => ({
+      thinking: (window as unknown as { pk2: { thinking: { peek(): string } } }).pk2.thinking.peek(),
+      model: (window as unknown as { pk2: { model: { peek(): string } } }).pk2.model.peek(),
+      open: Boolean(document.querySelector(".orbit-picker-list")),
+    })), { thinking: "high", model: "", open: true });
+    await screen.key("Escape");
+    await screen.rest(80);
+
+    await screen.click(await screen.at("#pk2 .orbit-picker-trigger", 2));
+    await screen.rest(80);
+    await screen.key("ArrowDown");
+    await screen.rest(40);
+    assert.deepEqual(await screen.run(() => {
+      const input = document.querySelector(".orbit-picker-list input")!;
+      const id = input.getAttribute("aria-activedescendant")!;
+      return {
+        seen: document.querySelector(".orbit-picker-list-option[data-on]")?.textContent,
+        heard: document.getElementById(id)?.textContent,
+        sameIds: document.querySelectorAll("#" + CSS.escape(id)).length,
+      };
+    }), { seen: "李四", heard: "李四", sameIds: 1 });
+    await screen.key("Escape");
+    await screen.rest(80);
+    await screen.run(() => { delete (window as unknown as { pk2?: unknown }).pk2; });
+  } },
 ];
