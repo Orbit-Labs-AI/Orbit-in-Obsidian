@@ -128,8 +128,11 @@
 
   /* What is written where it stands keeps the line of the page; the edge of its field stands outside. */
   .orbit-dialog .orbit-text {
-    max-inline-size: 722px;
     margin-inline: -11px;
+  }
+
+  .orbit-dialog-text .orbit-text {
+    max-inline-size: 722px;
   }
 
   /* In a title that is being written the cursor is enough. */
