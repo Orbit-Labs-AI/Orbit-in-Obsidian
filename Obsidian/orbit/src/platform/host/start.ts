@@ -118,10 +118,10 @@ async function run(app: App, modules: readonly Module[], setup: Omit<Setup, "wor
         await files.write(path, text);
         await memory.registration?.written(path, text).catch(() => tell(lost));
       },
-      async list(folder) {
+      async list(folder, _, also) {
         const before = cleanBefore;
         cleanBefore = undefined;
-        return files.list(folder, before);
+        return files.list(folder, before, also);
       },
     };
     const vault = app.vault as { getConfig?(key: string): unknown };

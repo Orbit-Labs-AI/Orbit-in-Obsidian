@@ -18,12 +18,12 @@ export function guarded(files: Storage, writable: () => boolean, tell: Tell): St
   }
   return {
     ...files,
-    async list(folder, cleanBefore) {
-      if (!cleanBefore || !writable()) return files.list(folder);
-      try { return await files.list(folder, cleanBefore); }
+    async list(folder, cleanBefore, also) {
+      if (!cleanBefore || !writable()) return files.list(folder, undefined, also);
+      try { return await files.list(folder, cleanBefore, also); }
       catch (error) {
         tell(writeError(error));
-        return files.list(folder);
+        return files.list(folder, undefined, also);
       }
     },
     write: (path, text) => save(() => files.write(path, text)),

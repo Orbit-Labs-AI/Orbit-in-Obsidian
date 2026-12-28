@@ -4,6 +4,7 @@ import type { Words } from "./schema.ts";
 export interface Disk {
   readonly keeps?: "app" | "power";
   list(folder: string): Promise<string[]>;
+  logs?(): Promise<string[]>;
   read(path: string): Promise<string | undefined>;
   write(path: string, text: string): Promise<void>;
   writeWhole?(path: string, text: string): Promise<void>;

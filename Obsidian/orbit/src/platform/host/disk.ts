@@ -4,7 +4,7 @@ export interface Seen { readonly path: string; readonly bytes: number; readonly 
 
 export interface Storage {
   readonly keeps: "power" | "app";
-  list(folder: string, cleanBefore?: number): Promise<readonly Seen[]>;
+  list(folder: string, cleanBefore?: number, also?: string): Promise<readonly Seen[]>;
   read(path: string): Promise<string | undefined>;
   write(path: string, text: string): Promise<void>;
   remove(path: string): Promise<void>;
@@ -35,15 +35,16 @@ interface Walk {
 }
 
 export function listing(walk: Walk, skipped?: (path: string) => void): Storage["list"] {
-  return async (folder, before) => {
-    const root = folder ? parts(folder).join("/") : "Orbit";
-    const seen: Seen[] = [], dirs = [before === undefined ? root : "Orbit"];
+  return async (folder, before, also) => {
+    const roots = [folder ? parts(folder).join("/") : "Orbit"];
+    if (also) roots.push(parts(also).join("/"));
+    const seen: Seen[] = [], dirs = before === undefined ? [...roots] : ["Orbit"];
     while (dirs.length) {
       const dir = dirs.pop()!;
       let names;
       try { names = await walk.names(dir); }
       catch (error) {
-        if (!skipped || dir === root || dir === "Orbit") throw error;
+        if (!skipped || roots.includes(dir) || dir === "Orbit") throw error;
         skipped?.(dir.slice(6));
         continue;
       }
@@ -66,7 +67,7 @@ export function listing(walk: Walk, skipped?: (path: string) => void): Storage["
           }
           const file = await walk.stat(path);
           if (file?.type === "folder") dirs.push(path);
-          if (file?.type === "file" && path.startsWith(root + "/")) seen.push({ path: path.slice(6), bytes: file.size, changed: file.mtime });
+          if (file?.type === "file" && roots.some(root => path.startsWith(root + "/"))) seen.push({ path: path.slice(6), bytes: file.size, changed: file.mtime });
         } catch (error) {
           if (!skipped) throw error;
           skipped(path.slice(6));

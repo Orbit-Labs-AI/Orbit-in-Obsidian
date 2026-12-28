@@ -194,8 +194,14 @@ export class Log {
     this.files.set(name, { holds, length, ...(name.includes("/joined.") && { joined: previous?.joined ?? this.#host.clock.now() }) });
   }
 
+  async #list(): Promise<string[]> {
+    const { disk } = this.#host;
+    if (disk === this.privacy.disk && disk.logs) return disk.logs();
+    return (await Promise.all([disk.list(this.shared.folder), this.privacy.disk.list(this.personal.folder)])).flat();
+  }
+
   async *look(changed?: Iterable<string>, audit = false): AsyncIterable<[string, Act[]]> {
-    const names = new Set(changed ?? (await Promise.all([this.shared, this.personal].map(w => this.#disk(w).list(w.folder)))).flat());
+    const names = new Set(changed ?? await this.#list());
     if (!changed) {
       for (const name of this.files.keys()) if (!names.has(name)) {
         if (name.startsWith(`${this.#writer(name).folder}/${this.#device}/`)) {
@@ -349,9 +355,10 @@ export class Log {
       if (path.startsWith(ORIGIN)) this.#markers.add(path.slice(ORIGIN.length));
       else if (path.startsWith("kernel/.origin.") && path.endsWith(".part")) await this.#host.local.remove(path);
     }
-    for (const writer of [this.shared, this.personal]) {
-      const disk = this.#disk(writer), own = `${writer.folder}/${this.#device}/.`;
-      if (!disk.writeWhole) for (const name of await disk.list(writer.folder)) if (name.startsWith(own) && name.endsWith(".part")) await disk.remove(name);
+    if (this.#host.disk.writeWhole && this.privacy.disk.writeWhole) return;
+    for (const name of await this.#list()) {
+      const writer = this.#writer(name);
+      if (name.startsWith(`${writer.folder}/${this.#device}/.`) && name.endsWith(".part")) await this.#disk(writer).remove(name);
     }
   }
 }
