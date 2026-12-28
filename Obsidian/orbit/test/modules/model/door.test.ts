@@ -322,6 +322,15 @@ test("no more than one window of bytes waits unread", { tags: ["alphaino.live-an
   strictEqual(size(), 2 * STREAM_WINDOW_BYTES);
   for (let turn = 0; turn < 3; turn++) { answer.take({ kind: "read", callId: "call", exchangeId: id, bytes: STREAM_WINDOW_BYTES }); await it.settle(); }
   strictEqual(said.at(-1)?.kind, "end");
+  const stop = new AbortController(), still = await it.begun("request:two", stop.signal);
+  still.send();
+  await it.until(() => it.providers.answers.length === 2, "the second request");
+  it.providers.answers[1]!.raw(new Uint8Array(2 * STREAM_WINDOW_BYTES));
+  await it.settle();
+  stop.abort();
+  await it.settle();
+  deepStrictEqual(still.no(), ["stopped"]);
+  await it.world.finish(still.answer.close());
 });
 
 test("a program that is gone ends its stream, and closing says so", { tags: ["model.usage", "alphaino.live-answer"] }, async t => {
