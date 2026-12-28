@@ -1,22 +1,9 @@
 import {
-  getModelType,
-  getSupportedThinkingLevels,
   isChatModel,
-  isImageModel,
-  type CatalogueSnapshot,
-  type CatalogueSource,
   type PiAnyModel,
   type PiChatModel,
-  type PiCostTier,
-  type PiImageInputLimits,
-  type PiImageResizeOptions,
-  type PiInputLimits,
-  type PiModelCost,
-  type PiProvider,
   type PiThinkingLevel,
-  type ProviderAuthSnapshot,
-  type ProviderSnapshot,
-} from "./pi-port.ts";
+} from "../../shared/model/catalogue.ts";
 import { supportsHardOutputTokenLimit } from "./policy.ts";
 import { refuse } from "./reasons.ts";
 import type {
@@ -30,187 +17,11 @@ import type {
 
 const OPENAI_RESPONSES_MIN_OUTPUT_TOKENS = 16;
 
-function cloneResize(resize: PiImageResizeOptions | undefined): PiImageResizeOptions | undefined {
-  if (!resize) return undefined;
-  return Object.freeze({
-    ...(resize.maxWidth !== undefined ? { maxWidth: resize.maxWidth } : {}),
-    ...(resize.maxHeight !== undefined ? { maxHeight: resize.maxHeight } : {}),
-    ...(resize.maxBytes !== undefined ? { maxBytes: resize.maxBytes } : {}),
-    ...(resize.jpegQuality !== undefined ? { jpegQuality: resize.jpegQuality } : {}),
-  });
-}
-
-function cloneImageLimits(images: PiImageInputLimits | undefined): PiImageInputLimits | undefined {
-  if (!images) return undefined;
-  const resize = cloneResize(images.resize);
-  return Object.freeze({
-    ...(resize !== undefined ? { resize } : {}),
-    ...(images.maxPerMessage !== undefined ? { maxPerMessage: images.maxPerMessage } : {}),
-    ...(images.maxPerRequest !== undefined ? { maxPerRequest: images.maxPerRequest } : {}),
-  });
-}
-
-function cloneInputLimits(limits: PiInputLimits | undefined): PiInputLimits | undefined {
-  if (!limits) return undefined;
-  const images = cloneImageLimits(limits.images);
-  return Object.freeze({
-    ...(limits.maxRequestBytes !== undefined ? { maxRequestBytes: limits.maxRequestBytes } : {}),
-    ...(images !== undefined ? { images } : {}),
-  });
-}
-
-function cloneCost(cost: PiModelCost): PiModelCost {
-  const tiers: readonly PiCostTier[] | undefined = cost.tiers
-    ? Object.freeze(cost.tiers.map(t => Object.freeze({
-        input: t.input,
-        output: t.output,
-        cacheRead: t.cacheRead,
-        cacheWrite: t.cacheWrite,
-        inputTokensAbove: t.inputTokensAbove,
-      })))
-    : undefined;
-  return Object.freeze({
-    input: cost.input,
-    output: cost.output,
-    cacheRead: cost.cacheRead,
-    cacheWrite: cost.cacheWrite,
-    ...(cost.imageOutput !== undefined ? { imageOutput: cost.imageOutput } : {}),
-    ...(tiers !== undefined ? { tiers } : {}),
-  });
-}
-
-export function cloneModel(model: PiAnyModel): PiAnyModel {
-  const inputLimits = cloneInputLimits(model.inputLimits);
-  const base = {
-    id: model.id,
-    name: model.name,
-    api: model.api,
-    provider: model.provider,
-    input: Object.freeze([...model.input]),
-    ...(inputLimits !== undefined ? { inputLimits } : {}),
-    cost: cloneCost(model.cost),
-    ...(model.rank !== undefined ? { rank: model.rank } : {}),
-    ...(model.label !== undefined ? { label: model.label } : {}),
-  };
-
-  if (isImageModel(model)) {
-    return Object.freeze({
-      ...base,
-      type: "image" as const,
-      output: Object.freeze([...model.output]),
-    });
-  }
-
-  if (getModelType(model) === "classifier") {
-    return Object.freeze({
-      ...base,
-      type: "classifier" as const,
-      contextWindow: (model as { readonly contextWindow: number }).contextWindow,
-    });
-  }
-
-  const chat = model as PiChatModel;
-  return Object.freeze({
-    ...base,
-    type: "chat" as const,
-    reasoning: Boolean(chat.reasoning),
-    supportedThinkingLevels: getSupportedThinkingLevels(chat),
-    contextWindow: chat.contextWindow,
-    maxTokens: chat.maxTokens,
-  });
-}
-
-function safeProviderModels(provider: PiProvider): readonly PiAnyModel[] {
-  try {
-    const raw = provider.getAllModels ? provider.getAllModels() : provider.getModels();
-    return Object.freeze(raw.map(cloneModel));
-  } catch {
-    return Object.freeze([]);
-  }
-}
-
-function safeDefaultModelId(provider: PiProvider, models: readonly PiAnyModel[]): string | undefined {
-  try {
-    const candidate = provider.getDefaultModelId?.();
-    if (!candidate) return undefined;
-    return models.some(m => m.id === candidate) ? candidate : undefined;
-  } catch {
-    return undefined;
-  }
-}
-
-function projectProviderAuth(provider: PiProvider): ProviderAuthSnapshot {
-  const apiKey = provider.auth.apiKey
-    ? Object.freeze({
-        name: provider.auth.apiKey.name,
-        interactiveLogin: typeof provider.auth.apiKey.login === "function",
-      })
-    : undefined;
-  const oauth = provider.auth.oauth
-    ? Object.freeze({
-        name: provider.auth.oauth.name,
-        isSubscription: Boolean(provider.auth.oauth.isSubscription),
-        ...(provider.auth.oauth.loginLabel !== undefined ? { loginLabel: provider.auth.oauth.loginLabel } : {}),
-        ...(provider.auth.oauth.signedInLabel !== undefined ? { signedInLabel: provider.auth.oauth.signedInLabel } : {}),
-      })
-    : undefined;
-  return Object.freeze({
-    ...(apiKey !== undefined ? { apiKey } : {}),
-    ...(oauth !== undefined ? { oauth } : {}),
-  });
-}
-
-export function projectPiProvider(provider: PiProvider): ProviderSnapshot {
-  const models = safeProviderModels(provider);
-  const defaultModelId = safeDefaultModelId(provider, models);
-  return Object.freeze({
-    id: provider.id,
-    name: provider.name,
-    auth: projectProviderAuth(provider),
-    models,
-    ...(defaultModelId !== undefined ? { defaultModelId } : {}),
-  });
-}
-
-function isCatalogueSnapshot(source: CatalogueSource): source is CatalogueSnapshot {
-  return "providers" in source && Array.isArray(source.providers);
-}
-
-export function projectPiCatalogue(source: CatalogueSource, revision?: number): CatalogueSnapshot {
-  if (isCatalogueSnapshot(source)) {
-    const providers = source.providers.map(p => {
-      const models = Object.freeze(p.models.map(cloneModel));
-      const defaultModelId = p.defaultModelId && models.some(m => m.id === p.defaultModelId)
-        ? p.defaultModelId
-        : undefined;
-      return Object.freeze({
-        id: p.id,
-        name: p.name,
-        auth: Object.freeze({
-          ...(p.auth.apiKey !== undefined ? { apiKey: Object.freeze({ ...p.auth.apiKey }) } : {}),
-          ...(p.auth.oauth !== undefined ? { oauth: Object.freeze({ ...p.auth.oauth }) } : {}),
-        }),
-        models,
-        ...(defaultModelId !== undefined ? { defaultModelId } : {}),
-      });
-    });
-    return Object.freeze({
-      revision: revision ?? source.revision,
-      providers: Object.freeze(providers),
-    });
-  }
-
-  return Object.freeze({
-    revision: revision ?? 0,
-    providers: Object.freeze(source.getProviders().map(projectPiProvider)),
-  });
-}
-
 export function validateThinkingLevel(
   model: PiChatModel,
   requested: PiThinkingLevel | undefined,
 ): ThinkingValidationResult {
-  const supported = getSupportedThinkingLevels(model);
+  const supported = model.supportedThinkingLevels;
   if (requested === undefined) {
     const fallback = supported.includes("off") ? "off" : supported[0];
     if (!fallback) {
@@ -284,11 +95,10 @@ export function checkAttachments(
     if (effectiveBytes > maxRequestBytes) return refuse("request-bytes-exceeded");
   }
 
-  const resizeHint = cloneResize(imageLimits?.resize);
   return Object.freeze({
     ok: true as const,
     imageCount: totalImages,
-    ...(resizeHint !== undefined ? { resizeHint } : {}),
+    ...(imageLimits?.resize ? { resizeHint: imageLimits.resize } : {}),
   });
 }
 

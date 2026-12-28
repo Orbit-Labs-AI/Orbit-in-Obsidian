@@ -110,6 +110,10 @@
     min-inline-size: 0;
   }
 
+  .orbit-dialog-move > .orbit-unfolding-action {
+    cursor: grab;
+  }
+
   .orbit-dialog-pages {
     position: relative;
     flex: 1 1 auto;
@@ -250,8 +254,18 @@
     overflow-wrap: anywhere;
   }
 
-  .orbit-dialog-quote {
+  .orbit-dialog-version {
     flex: 1 1 100%;
+    min-inline-size: 0;
+  }
+
+  .orbit-dialog-by {
+    margin: 0;
+    color: var(--orbit-soft);
+    font-size: var(--orbit-side);
+  }
+
+  .orbit-dialog-quote {
     max-block-size: 6em;
     margin: 0;
     padding-inline-start: 8px;

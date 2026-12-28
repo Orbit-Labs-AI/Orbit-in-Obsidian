@@ -48,7 +48,7 @@ const Shown = component({
     if (!shown || !board.code.value) return h(LoadingState, { shape: layout === "columns" ? "cards" : "rows", count: 8 })
     const drawn = layout === "today" ? today.value : items.value, entries = rows.entries(drawn, view, drawn.length ? null : nothing())
     if (!drawn.length) return nothing()
-    if (layout !== "columns") { const begins = { ...entries, key: layout, sight: board.sight[layout] }; return list<Row>(begins) }
+    if (layout !== "columns") { const own = { ...entries, key: layout }; return list<Row>(own) }
     return columns<Row>({ ...entries, lanes: rows.lanes(), lane: rows.lane, by: "status", part: rows.part, parts: whens, group: rows.project, groups: rows.projects.value, widths: board.widths, means, onMove: move })
   }
 })

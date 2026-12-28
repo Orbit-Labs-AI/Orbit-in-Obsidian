@@ -21,6 +21,8 @@ const there = () => document.querySelector(".orbit-dialog") !== null;
 const title = () => document.querySelector<HTMLInputElement>(".orbit-dialog input")?.value;
 const news = () => document.querySelector(".orbit-dialog-news")?.textContent ?? null;
 const frame = () => { const { left, top, width, height } = document.querySelector(".orbit-dialog")!.getBoundingClientRect(); return [left, top, width, height].map(Math.round) as [number, number, number, number]; };
+const SIGN = ".orbit-dialog-move .orbit-unfolding-action";
+const keysTold = () => [...document.querySelectorAll(".orbit-layer[data-kind=hint]:not([data-leaving])")].filter(hint => hint.textContent!.includes("Shift")).length;
 /** A place on the cover, beside every dialog. */
 const beside = (screen: Screen) => screen.run(() => ({ x: 5, y: innerHeight - 10 }));
 const write = async (screen: Screen, text: string) => { await screen.run(() => { const input = document.querySelector<HTMLInputElement>(".orbit-dialog input")!; input.focus(); input.select(); }); await screen.type(text); };
@@ -192,6 +194,47 @@ export const dialog: readonly Proof[] = [
     assert.ok(small[0] >= 0 && small[1] >= 0 && small[0] + small[2] <= 700 && small[1] + small[3] <= 420, JSON.stringify(small));
     await screen.key("Escape");
   } },
+  { name: "the sign with four arrows moves the dialog when it is dragged, the arrow keys move it too, and a press alone explains the keys", async run({ screen }) {
+    await screen.run(view);
+    await openIt(screen);
+    const start = await screen.run(frame), sign = await screen.at(SIGN), moved = async () => (await screen.run(frame)).map((value, index) => value - start[index]!);
+    await screen.drag(sign, { x: sign.x - 90, y: sign.y + 60 });
+    assert.deepEqual([await moved(), await screen.run(keysTold)], [[-90, 60, 0, 0], 0]);
+    await screen.drag(await screen.at(SIGN), { x: sign.x, y: sign.y }, { drop: false });
+    await screen.key("Escape");
+    await screen.mouse("mouseReleased", sign);
+    assert.deepEqual([await moved(), await screen.run(there)], [[-90, 60, 0, 0], true], "Escape takes back only the drag");
+    for (const told of [1, 0]) { await screen.click(await screen.at(SIGN)); await screen.rest(60); assert.deepEqual([await screen.run(keysTold), await moved()], [told, [-90, 60, 0, 0]]); }
+    await screen.run((sign: string) => { document.querySelector<HTMLElement>(sign)!.focus(); }, SIGN);
+    await screen.key("ArrowRight"); await screen.key("Shift+ArrowDown");
+    assert.deepEqual(await moved(), [-74, 60, 0, 16]);
+    await screen.key("Enter");
+    assert.equal(await screen.run(keysTold), 1);
+    await screen.key("Escape"); await screen.key("Escape");
+    assert.equal(await screen.run(there), false);
+  } },
+  { name: "the sign and the head are dragged by a finger, and a tap on the sign explains the keys", async run({ screen }) {
+    await screen.size(1100, 800, true);
+    await screen.run(view);
+    await screen.run(() => { document.querySelector<HTMLElement>("#view .orbit-unfolding-action")!.click(); });
+    await screen.rest(80);
+    const pull = async (from: { x: number; y: number }) => {
+      const before = await screen.run(frame);
+      await screen.touch("touchStart", from);
+      for (let step = 1; step <= 5; step += 1) await screen.touch("touchMove", { x: from.x - 8 * step, y: from.y + 6 * step });
+      await screen.touch("touchEnd");
+      await screen.rest(60);
+      return (await screen.run(frame)).map((value, index) => value - before[index]!);
+    };
+    const [left, top] = await screen.run(frame);
+    assert.deepEqual([await pull({ x: left + 160, y: top + 20 }), await pull(await screen.at(`${SIGN} .orbit-icon`)), await screen.run(keysTold)], [[-40, 30, 0, 0], [-40, 30, 0, 0], 0]);
+    const at = await screen.at(`${SIGN} .orbit-icon`);
+    await screen.touch("touchStart", at);
+    await screen.touch("touchEnd");
+    await screen.rest(60);
+    assert.equal(await screen.run(keysTold), 1);
+    await screen.key("Escape"); await screen.key("Escape");
+  } },
   { name: "a text selected with the pointer beyond the edge does not close the dialog, a press on the cover does", async run({ screen }) {
     await screen.run(view);
     await openIt(screen);
@@ -240,9 +283,9 @@ export const dialog: readonly Proof[] = [
       await screen.run(() => { orbit.clear(); orbit.kept.clear(); orbit.errors.splice(0); });
     }
   } },
-  { name: "a theme that hides and moves bare elements takes nothing away from any example, open dialogs included", async run({ screen }) {
+  ...[0, 1, 2, 3].map((part): Proof => ({ name: `a theme that hides and moves bare elements takes nothing away from any example, open dialogs included, part ${part + 1} of 4`, async run({ screen }) {
     const count = await screen.run(() => orbit.stock.flatMap(({ examples }) => examples).length);
-    for (let index = 0; index < count; index += 1) {
+    for (let index = part; index < count; index += 4) {
       const pressed = await screen.run((index: number) => {
         const example = orbit.stock.flatMap(({ examples }) => examples)[index]!;
         orbit.stand("one", (ground, life) => example.draw(ground, life), "width:700px;height:300px");
@@ -262,7 +305,7 @@ export const dialog: readonly Proof[] = [
       assert.deepEqual(after, before, `example ${index}`);
       await screen.run(() => { orbit.clear(); orbit.kept.clear(); });
     }
-  } },
+  } })),
   { name: "an open dialog that comes along into another window takes the room of that one", async run({ screen, popout }) {
     await screen.run(view);
     await openIt(screen);

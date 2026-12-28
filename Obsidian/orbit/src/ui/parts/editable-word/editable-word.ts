@@ -86,7 +86,7 @@ export const EditableWord = component({
       (note || action) && createElement("div", ui.at("notice"),
         note && createElement("p", ui.at("note"), ui.say(note)),
         action && createElement(UnfoldingAction, { icon: action.icon ?? "refresh-cw", label: action.label, words: "shown", onPress: () => runAndClose(action.onPress, close) })),
-      (counts || onDefault) && createElement("div", ui.at("foot"),
+      (counts || onDefault) && createElement("div", { ...ui.at("foot"), "data-decides": "" },
         createElement("span", ui.at("counts"), counts ? ui.say(counts) : null),
         onDefault && createElement(UnfoldingAction, { icon: "undo-2", label: defaultLabel ?? ui.words("useDefault"), words: "shown", onPress: () => runAndClose(onDefault, close) })));
   };
