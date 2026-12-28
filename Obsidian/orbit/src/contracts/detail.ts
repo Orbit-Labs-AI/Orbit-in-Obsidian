@@ -21,6 +21,7 @@ export interface FieldData {
   readonly for?: Workspace;
   readonly empty?: Name;
   readonly write?: (item: never, change: never) => Act;
+  readonly make?: { readonly act: (words: string) => Act; readonly made: (out: never) => unknown };
 }
 export interface Sentence { readonly has?: readonly string[]; readonly for?: Workspace; readonly words: Name }
 

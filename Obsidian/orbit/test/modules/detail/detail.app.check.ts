@@ -1,0 +1,61 @@
+// The dialog of an item in the real Obsidian, with the real field and the real store, in an isolated profile and vault: node test/modules/detail/detail.app.check.ts [folder for pictures]
+import assert from "node:assert/strict";
+import { join } from "node:path";
+import { openOrbitApp } from "../../e2e/app.ts";
+import { Hand, shows, walk } from "../../e2e/hand.ts";
+
+const [shots] = process.argv.slice(2), TEXT = "核对环志编号 with Ada", ENTER = ["Enter", "Enter", 13] as const, ESCAPE = ["Escape", "Escape", 27] as const, META = 4;
+const steps: [string, () => Promise<void>][] = [];
+const step = (name: string, work: () => Promise<void>) => steps.push([name, work]);
+const session = await openOrbitApp({ name: "detail", deadlineMs: 170_000, seedFiles: { "Alpha.md": "# Alpha\n" } });
+const hand = new Hand((method, params) => session.host.cdp!.send(method, params), shots && join(shots, "obsidian-"));
+
+const ready = () => hand.until("the kernel runs", () => (window as any).app.plugins.plugins.orbit?.running && (window as any).app.commands.commands["orbit:task.new"]);
+const call = (name: string, input: unknown) => hand.run(async (name: string, input: unknown) => { const { orbit } = (window as any).app.plugins.plugins.orbit.running; return (await orbit.me.call(orbit.named(name), input)).out; }, name, input);
+const dialog = () => document.querySelector(".orbit-dialog"), none = () => !document.querySelector(".orbit-dialog");
+const field = (place: string) => { const all = [...document.querySelectorAll<HTMLElement>(".orbit-dialog .cm-content, .orbit-dialog textarea")]; return place === "title" ? all[0] : all.at(-1); };
+const into = async (place: "title" | "text") => {
+  await hand.until("no field for the " + place, field, place);
+  const at = await hand.run((place: string) => { const all = [...document.querySelectorAll<HTMLElement>(".orbit-dialog .cm-content, .orbit-dialog textarea")], one = place === "title" ? all[0]! : all.at(-1)!; one.scrollIntoView({ block: "nearest" }); const { left, top, width, height } = one.getBoundingClientRect(); return { x: left + Math.min(width - 4, 200), y: top + height - 6 }; }, place);
+  await hand.click(at.x, at.y);
+};
+let made = "";
+
+step("the command opens an empty page, and the title is where one writes at once", async () => {
+  await hand.run(() => { (window as any).app.commands.executeCommandById("orbit:task.new"); });
+  await hand.until("the page stands", dialog);
+  await hand.until("the title has the focus", () => document.activeElement?.closest(".orbit-dialog"));
+  await hand.type(TEXT);
+  await hand.picture("new");
+  await hand.key("Enter", "Enter", 13, META);
+  await hand.until("it is closed", none);
+  const { tasks } = await call("task.list", {}) as any;
+  assert.deepEqual(tasks.map((one: any) => one.title), [TEXT]);
+  made = tasks[0].key;
+});
+step("what is written in the text is kept when the page closes", async () => {
+  await call("detail.open", { item: made });
+  await hand.until("the page stands", dialog);
+  await into("text");
+  await hand.type("Every ring twice.");
+  await hand.picture("text");
+  await hand.key(...ESCAPE);
+  await hand.key(...ESCAPE);
+  await hand.until("it is closed", none);
+  await hand.until("the words are stored", async (task: string) => { const { orbit } = (window as any).app.plugins.plugins.orbit.running; return (await orbit.me.call(orbit.named("task.get-description"), { task })).out.text === "Every ring twice."; }, made);
+});
+step("killed in the middle of a title, the words are offered in the same field again", async () => {
+  await call("detail.open", { item: made });
+  await into("title");
+  await hand.type(", half");
+  await new Promise(done => setTimeout(done, 1200));
+  process.kill(session.host.pid, "SIGKILL");
+  await session.relaunch();
+  await ready();
+  assert.equal((await call("task.get", { task: made }) as any).fields.title, TEXT);
+  await call("detail.open", { item: made });
+  await hand.until("the words are there", shows, ", half");
+  await hand.picture("after-kill");
+});
+
+await walk(session, hand, "detail", ready, steps);
