@@ -1,0 +1,39 @@
+import type { Clock, Keep } from "../../src/ui/draft.ts";
+
+/** A clock that only moves when a test says so. */
+export function fakeClock(): Clock & { pass(ms: number): void; waiting(): number } {
+  let now = 0;
+  const timers = new Set<{ at: number; run: () => void }>();
+  return {
+    now: () => now,
+    after(ms, run) {
+      const timer = { at: now + ms, run };
+      timers.add(timer);
+      return () => { timers.delete(timer); };
+    },
+    pass(ms) {
+      const until = now + ms;
+      for (;;) {
+        const next = [...timers].filter(timer => timer.at <= until).sort((a, b) => a.at - b.at)[0];
+        if (!next) break;
+        timers.delete(next);
+        now = next.at;
+        next.run();
+      }
+      now = until;
+    },
+    waiting: () => timers.size,
+  };
+}
+
+/** Keeps values the way a device does: as text, so that nothing is shared by accident. */
+export function fakeKeep(): Keep & { readonly writes: number; readonly size: number } {
+  const held = new Map<string, string>();
+  let writes = 0;
+  return {
+    read: key => { const text = held.get(key); return text === undefined ? null : JSON.parse(text) as unknown; },
+    write(key, value) { writes += 1; if (value === null) held.delete(key); else held.set(key, JSON.stringify(value)); },
+    get writes() { return writes; },
+    get size() { return held.size; },
+  };
+}
