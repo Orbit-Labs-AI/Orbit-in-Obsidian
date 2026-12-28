@@ -30,6 +30,7 @@ import {
   state,
   toast,
   type Child,
+  type From,
   type Ground,
   type Host,
   type Keep,
@@ -148,7 +149,7 @@ function waitingFor(stay: SettingsStay, id: string): State<Typed | null> {
   return one;
 }
 
-const SettingRowView = component({
+export const SettingRowView = component({
   id: "config-setting-row",
   name: ["设置项", "Setting row"],
   purpose: ["将一条声明的设置绘制为完整句子、键值行或勾选项。", "Renders one declared setting as a whole sentence, key-value line, or check."],
@@ -430,13 +431,13 @@ function renderLineWord(word: LineWord, stay: SettingsStay, ground: Ground): Pla
       icon: act.icon ?? "chevron-right",
       label: toWords(word.words),
       words: "shown",
-      onPress: () => attempt(ground, () => stay.invoke?.(act)),
+      onPress: from => attempt(ground, () => stay.invoke?.(act, from)),
     });
   }
   return toWords(word.words);
 }
 
-const PartRowView = component({
+export const PartRowView = component({
   id: "config-part-row",
   name: ["设置页部件", "Settings page part"],
   purpose: ["展示模块提供的结构化设置行，并在加载缓慢或失败时保持页面完整。", "Renders structured lines from a module part while keeping the page intact on delay or failure."],
@@ -502,7 +503,7 @@ const PartRowView = component({
         return h(SettingTodoRow, {
           key: line.id,
           says: toWords(line.says),
-          ...(act?.name ? { actionLabel: toWords(act.name), onAction: () => attempt(ui.ground, () => currentStay.invoke?.(act)) } : {}),
+          ...(act?.name ? { actionLabel: toWords(act.name), onAction: (from: From) => attempt(ui.ground, () => currentStay.invoke?.(act, from)) } : {}),
         });
       }
       if (line.kind === "says") {
@@ -517,7 +518,7 @@ const PartRowView = component({
           label: act.name ? toWords(act.name) : ["打开", "Open"],
           toward: "start",
           words: currentStay.form === "phone" ? "slip" : "unfold",
-          onPress: () => attempt(ui.ground, () => currentStay.invoke?.(act)),
+          onPress: from => attempt(ui.ground, () => currentStay.invoke?.(act, from)),
         }));
       return h(SettingItemRow, {
         key: line.id,
@@ -538,7 +539,7 @@ const PartRowView = component({
           id: a.id,
           icon: a.act.icon ?? "chevron-right",
           label: a.act.name ? toWords(a.act.name) : ["执行", "Run"],
-          onPress: () => attempt(ui.ground, () => currentStay.invoke?.(a.act)),
+          onPress: from => attempt(ui.ground, () => currentStay.invoke?.(a.act, from)),
         })),
       }));
     }

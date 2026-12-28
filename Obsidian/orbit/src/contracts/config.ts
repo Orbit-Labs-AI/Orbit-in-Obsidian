@@ -305,7 +305,8 @@ export interface SettingsStay extends SettingsWatch {
   leaving(last: () => void | Promise<void>): void;
   update(id: string, value: Json, scope: "team" | "person" | "device"): Promise<void>;
   restart?(moduleId: string): Promise<void>;
-  invoke?(act: Press): Promise<void>;
+  /** `from` is the press, for what only a person may start. */
+  invoke?(act: Press, from?: { readonly event: unknown }): Promise<void>;
 }
 
 export interface Finding {
