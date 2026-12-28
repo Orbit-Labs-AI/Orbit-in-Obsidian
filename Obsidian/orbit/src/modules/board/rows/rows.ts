@@ -36,7 +36,7 @@ export interface BoardRows<T> extends Totals {
   readonly issues: readonly BoardIssue[]
 }
 
-type Count = { count: number; sums: Record<string, number> }
+type Count = { count: number; all: number; done: number; sums: Record<string, number> }
 
 interface Bucket<T> extends Count {
   place: Place
@@ -163,16 +163,14 @@ export function boardRows<T>(items: readonly T[], source: RowSource<T>, view: Ro
   const levels = view.levels !== false
   const collapsed = (key: string) => view.collapsed?.[key] === true
   const sums = Object.entries(source.fields).filter(([, field]) => field.sum)
-  const totals = (): Count => ({ count: 0, sums: Object.fromEntries(sums.map(([name]) => [name, 0])) })
+  const totals = (): Count => ({ count: 0, all: 0, done: 0, sums: Object.fromEntries(sums.map(([name]) => [name, 0])) })
   const total = totals()
   const groups = axis(view.group ? resolve(view.group) : undefined, totals)
   const lanes = axis(view.swimlane ? resolve(view.swimlane) : undefined, totals)
   const byGroup = new Map<Value, Map<Value, Bucket<T>>>()
   const nodes = forest(items, source, order, issues)
 
-  function accept(node: Branch<T>) {
-    const group = groups.value(node.item)
-    const swimlane = lanes.value(node.item)
+  function cellOf(group: Value, swimlane: Value) {
     let column = byGroup.get(group)
     if (!column) byGroup.set(group, column = new Map())
     let cell = column.get(swimlane)
@@ -180,6 +178,13 @@ export function boardRows<T>(items: readonly T[], source: RowSource<T>, view: Ro
       cell = { ...totals(), place: { group, swimlane }, nodes: [], seen: new Set(), children: new Map() }
       column.set(swimlane, cell)
     }
+    return cell
+  }
+
+  function accept(node: Branch<T>, isDone: boolean) {
+    const group = groups.value(node.item)
+    const swimlane = lanes.value(node.item)
+    const cell = cellOf(group, swimlane)
     node.home = cell.place
     const columnTotal = groups.buckets.get(group)!
     const laneTotal = lanes.buckets.get(swimlane)!
@@ -187,6 +192,16 @@ export function boardRows<T>(items: readonly T[], source: RowSource<T>, view: Ro
     columnTotal.count++
     laneTotal.count++
     cell.count++
+    total.all++
+    columnTotal.all++
+    laneTotal.all++
+    cell.all++
+    if (isDone) {
+      total.done++
+      columnTotal.done++
+      laneTotal.done++
+      cell.done++
+    }
     for (const [name, field] of sums) {
       const value = field.read(node.item)
       if (typeof value !== "number" || !Number.isFinite(value)) continue
@@ -195,6 +210,23 @@ export function boardRows<T>(items: readonly T[], source: RowSource<T>, view: Ro
       laneTotal.sums[name]! += value
       cell.sums[name]! += value
     }
+  }
+
+  function recordHiddenDone(node: Branch<T>) {
+    hidden.done++
+    const group = groups.value(node.item)
+    const swimlane = lanes.value(node.item)
+    const cell = cellOf(group, swimlane)
+    const columnTotal = groups.buckets.get(group)!
+    const laneTotal = lanes.buckets.get(swimlane)!
+    total.all++
+    total.done++
+    columnTotal.all++
+    columnTotal.done++
+    laneTotal.all++
+    laneTotal.done++
+    cell.all++
+    cell.done++
   }
 
   let shownDone = 0
@@ -214,7 +246,7 @@ export function boardRows<T>(items: readonly T[], source: RowSource<T>, view: Ro
     }
     if (state === "done") {
       if (doneLimit === 0) {
-        hidden.done++
+        recordHiddenDone(node)
         continue
       }
       if (rankFinished) {
@@ -222,17 +254,26 @@ export function boardRows<T>(items: readonly T[], source: RowSource<T>, view: Ro
         continue
       }
       if (shownDone >= doneLimit) {
-        hidden.done++
+        recordHiddenDone(node)
         continue
       }
       shownDone++
+      accept(node, true)
+      continue
     }
-    accept(node)
+    accept(node, false)
   }
   if (doneCandidates.length) {
     const kept = latestDone(doneCandidates, doneLimit, valueOrder(finished!, true))
-    hidden.done += doneCandidates.length - kept.length
-    for (const entry of kept) accept(entry.node)
+    if (kept.length === doneCandidates.length) {
+      for (const entry of kept) accept(entry.node, true)
+    } else {
+      const keptNodes = new Set(kept.map(entry => entry.node))
+      for (const entry of doneCandidates) {
+        if (keptNodes.has(entry.node)) accept(entry.node, true)
+        else recordHiddenDone(entry.node)
+      }
+    }
   }
   const tree = preorder(nodes)
   const path: Branch<T>[] = []
@@ -247,7 +288,7 @@ export function boardRows<T>(items: readonly T[], source: RowSource<T>, view: Ro
     const axisKey = headKey(kind, field, value)
     const key = parent ? JSON.stringify([parent.key, axisKey]) : axisKey
     return reuse.head({
-      kind, key, field, value, label, count: totals.count, sums: totals.sums,
+      kind, key, field, value, label, count: totals.count, all: totals.all, done: totals.done, sums: totals.sums,
       empty: !totals.count, collapsed: collapsed(key) || collapsed(axisKey),
     })
   }
@@ -271,11 +312,12 @@ export function boardRows<T>(items: readonly T[], source: RowSource<T>, view: Ro
     if (!column) continue
     for (const swimlane of [...column.keys()].sort(lanes.compare)) {
       const cell = column.get(swimlane)!
+      if (!cell.count) continue
       const laneHead = view.swimlane ? head("swimlane", swimlane, cell, groupHead) : undefined
       if (laneHead && !groupHead?.collapsed) rows.push(laneHead)
       const local: ItemRow<T>[] = []
       const cards: { row: ItemRow<T>; parts: ItemRow<T>[] }[] = []
-      cells.push({ ...cell.place, count: cell.count, sums: cell.sums, rows: local, cards })
+      cells.push({ ...cell.place, count: cell.count, all: cell.all, done: cell.done, sums: cell.sums, rows: local, cards })
       if (groupHead?.collapsed || laneHead?.collapsed) {
         hidden.collapsed += cell.count
         continue

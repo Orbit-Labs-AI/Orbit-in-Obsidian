@@ -337,3 +337,60 @@ test("With finished declared, view.done picks the latest-finished items regardle
   assert.equal(allByFilter.count, 5)
   assert.equal(allByFilter.hidden.done, 0)
 })
+
+test("Every head, cell and total carry all and done beside count, including done left out by view.done alone", () => {
+  interface Item { id: string; project: string; status: string; finished?: string }
+  const src: RowSource<Item> = {
+    id: x => x.id,
+    states: { done: { status: ["done"] }, canceled: { status: ["canceled"] }, archived: { status: ["archived"] } },
+    finished: "finished",
+    fields: {
+      project: { read: x => x.project, values: [{ value: "a", label: "Alpha" }, { value: "b", label: "Beta" }] },
+      status: { read: x => x.status, values: [{ value: "todo", label: "Todo" }, { value: "done", label: "Done" }, { value: "canceled", label: "Canceled" }] },
+      finished: { read: x => x.finished },
+    },
+  }
+  const items: Item[] = [
+    ...Array.from({ length: 33 }, (_, i) => ({ id: "o" + i, project: "a", status: "todo" })),
+    ...Array.from({ length: 33 }, (_, i) => ({ id: "d" + i, project: "a", status: "done", finished: "2026-12-" + String(1 + (i % 28)).padStart(2, "0") })),
+    { id: "c1", project: "a", status: "canceled" },
+    { id: "ar1", project: "a", status: "archived" },
+    { id: "b1", project: "b", status: "done", finished: "2026-12-20" },
+  ]
+
+  const zero = boardRows(items, src, { group: "project", done: 0 })
+  assert.deepEqual([zero.count, zero.all, zero.done], [33, 67, 34])
+  assert.deepEqual(zero.groups.map(g => [g.value, g.count, g.all, g.done, g.empty]), [
+    ["a", 33, 66, 33, false],
+    ["b", 0, 1, 1, true],
+  ])
+  assert.deepEqual(zero.cells.map(c => [c.group, c.count, c.all, c.done]), [["a", 33, 66, 33]])
+
+  const twenty = boardRows(items, src, { group: "project", done: 20 })
+  assert.deepEqual([twenty.count, twenty.all, twenty.done], [53, 67, 34])
+  assert.equal(twenty.hidden.done, 14)
+  assert.deepEqual(twenty.groups.map(g => [g.value, g.count, g.all, g.done]), [
+    ["a", 52, 66, 33],
+    ["b", 1, 1, 1],
+  ])
+
+  const byStatus = boardRows(items, src, { group: "status", done: 0 })
+  assert.deepEqual(byStatus.groups.map(g => [g.value, g.count, g.all, g.done, g.empty]), [
+    ["todo", 33, 33, 0, false],
+    ["done", 0, 34, 34, true],
+    ["canceled", 0, 0, 0, true],
+  ])
+
+  const filteredOut = boardRows(items, src, { group: "project", filters: { status: ["todo"] }, done: 0 })
+  assert.deepEqual([filteredOut.count, filteredOut.all, filteredOut.done], [33, 33, 0])
+
+  const withCanceled = boardRows(items, src, { group: "project", showCanceled: true, done: 0 })
+  assert.deepEqual([withCanceled.count, withCanceled.all, withCanceled.done], [34, 68, 34])
+
+  const beforeReuse = boardRows(items, src, { group: "project", done: 0 })
+  const moreDone = [...items, { id: "d-extra", project: "a", status: "done", finished: "2026-12-29" }]
+  const afterReuse = boardRows(moreDone, src, { group: "project", done: 0 }, beforeReuse)
+  assert.notEqual(afterReuse.groups[0], beforeReuse.groups[0])
+  assert.deepEqual([afterReuse.groups[0]!.count, afterReuse.groups[0]!.all, afterReuse.groups[0]!.done], [33, 67, 34])
+  assert.equal(afterReuse.groups[1], beforeReuse.groups[1])
+})

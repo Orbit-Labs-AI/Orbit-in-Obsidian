@@ -81,6 +81,8 @@ export interface Place {
 
 export interface Totals {
   readonly count: number
+  readonly all: number
+  readonly done: number
   readonly sums: Readonly<Record<string, number>>
 }
 

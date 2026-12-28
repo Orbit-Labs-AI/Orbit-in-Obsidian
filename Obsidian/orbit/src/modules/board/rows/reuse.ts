@@ -64,7 +64,7 @@ export function reuseRows<T>(previous?: BoardRows<T>) {
     },
     head(next: Head) {
       const old = heads.get(next.key)
-      if (!old || old.label !== next.label || old.count !== next.count || old.collapsed !== next.collapsed) return next
+      if (!old || old.label !== next.label || old.count !== next.count || old.all !== next.all || old.done !== next.done || old.collapsed !== next.collapsed) return next
       const names = Object.keys(old.sums)
       return names.length === Object.keys(next.sums).length && names.every(name => old.sums[name] === next.sums[name]) ? old : next
     },
