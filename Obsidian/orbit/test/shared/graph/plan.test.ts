@@ -210,6 +210,14 @@ test("a done task with a missing prerequisite does not poison plan(); running ta
   assert.equal(running.timing.get("run")?.start, today);
   assert.equal(running.expectedEnd, today);
 
+  const runningParent = readGraph([
+    task("rp", { state: "running", start: "2027-01-11" }),
+    task("part", { parent: "rp", estimate: 1 }),
+  ], { today, calendar }).plan();
+  assert.equal(runningParent.kind, "criticalPath");
+  assert.equal(runningParent.timing.get("part")?.start, today);
+  assert.equal(runningParent.expectedEnd, today);
+
   const droppedParent = readGraph([
     task("dp", { state: "dropped", start: "2027-01-11", prerequisites: ["ghost"] }),
     task("part", { parent: "dp", estimate: 1 }),

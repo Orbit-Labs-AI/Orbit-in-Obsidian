@@ -11,7 +11,7 @@ export type GraphOptions = {
 };
 
 export type PlanMissing =
-  | { readonly code: "estimate" | "start" | "unresolved" | "cycle"; readonly ids: readonly string[] }
+  | { readonly code: "estimate" | "unresolved" | "cycle"; readonly ids: readonly string[] }
   | { readonly code: "calendar" };
 export type Timing = { readonly start: string; readonly end: string; readonly slack: number };
 export type Plan = {
@@ -79,8 +79,8 @@ function workdays(origin: string, calendar: WorkingDay) {
 function inputs(network: Network, options: GraphOptions, scope?: Set<number>) {
   const { tasks } = network.relations;
   const missing: PlanMissing[] = [];
-  const estimate: string[] = [], start: string[] = [], unresolved: string[] = [], cycle: string[] = [];
-  let origin = options.today, count = 0;
+  const estimate: string[] = [], unresolved: string[] = [], cycle: string[] = [];
+  let count = 0;
   for (let i = 0; i < tasks.length; i++) {
     if (scope && !scope.has(i)) continue;
     const task = at(tasks, i);
@@ -92,19 +92,11 @@ function inputs(network: Network, options: GraphOptions, scope?: Set<number>) {
       estimate.push(task.id);
     }
   }
-  if (!options.today) for (const id of network.beginnings) {
-    const i = network.relations.index.get(id)!;
-    if (scope && !scope.has(i)) continue;
-    const day = network.starts[i];
-    if (!day) start.push(id);
-    else if (!origin || day < origin) origin = day;
-  }
   if (estimate.length) missing.push(Object.freeze({ code: "estimate", ids: Object.freeze(estimate) }));
-  if (start.length) missing.push(Object.freeze({ code: "start", ids: Object.freeze(start) }));
   if (count && !options.calendar) missing.push(Object.freeze({ code: "calendar" }));
   if (unresolved.length) missing.push(Object.freeze({ code: "unresolved", ids: Object.freeze(unresolved) }));
   if (cycle.length) missing.push(Object.freeze({ code: "cycle", ids: Object.freeze(cycle) }));
-  return { missing, origin };
+  return missing;
 }
 
 export function planFor(network: Network, options: GraphOptions, goal?: string): Plan {
@@ -116,11 +108,12 @@ export function planFor(network: Network, options: GraphOptions, goal?: string):
     scope = target === undefined || !task || !isOpen(task)
       ? new Set() : network.walk(network.exit(target), network.before);
   }
-  const { missing, origin } = inputs(network, options, scope);
+  const origin = options.today;
+  const missing = inputs(network, options, scope);
   if (goal !== undefined && target === undefined) {
     missing.push(Object.freeze({ code: "unresolved", ids: Object.freeze([goal]) }));
   }
-  const dates = !missing.length && origin && options.calendar ? workdays(origin, options.calendar) : undefined;
+  const dates = !missing.length && options.calendar ? workdays(origin, options.calendar) : undefined;
   const begin = new Float64Array(size), duration = new Float64Array(size), finish = new Float64Array(size);
   const last = new Int32Array(size).fill(-1), prior = new Int32Array(tasks.length).fill(-1);
   let end = -1;
