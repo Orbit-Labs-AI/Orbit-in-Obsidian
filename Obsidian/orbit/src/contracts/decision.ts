@@ -17,7 +17,7 @@ export const sides = { for: { zh: "优点", en: "For" }, against: { zh: "缺点"
 const point = shape({ id: text(40), option: optionId, side: one(sides), words: text(limits.point) });
 export type Point = Of<typeof point>;
 const correction = shape({ from: text(40), to: text(40) });
-const outcome = shape({ options: list(optionId, limits.options), words: maybe(text(limits.option)), wording: text(40) });
+const outcome = shape({ options: list(optionId, limits.options), words: maybe(text(limits.option)), wording: text(40), settled: maybe(flag({ zh: "旧版本中已经关闭，之后不再随选票改变", en: "Closed in an older Orbit; ballots no longer change it" })) });
 export type Outcome = Of<typeof outcome>;
 
 export const decisions = collection({
