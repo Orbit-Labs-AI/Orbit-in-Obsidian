@@ -320,6 +320,7 @@ function createObsidianHarness(): PagesHarness {
         pane: mp,
         view,
         text: () => mp.text,
+        holds: () => true,
         isComposing: () => mp.composing,
         apply: () => true,
       }, diskRaw);
@@ -983,6 +984,7 @@ describe("Pages integration with Orbit kernel and #2584 mixed-revision taint", (
     kit.engine.onPaneOpened("notes/rank.md", {
       pane: p3,
       text: () => p3.text,
+      holds: () => true,
       isComposing: () => false,
       apply: () => true,
     }, "A\n");
