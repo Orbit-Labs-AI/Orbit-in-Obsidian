@@ -21,7 +21,7 @@ export interface Clock {
 export interface Keys {
   readonly id: string;
   sign(text: string): Promise<string>;
-  check(text: string, seal: Seal, act: Act): Promise<boolean>;
+  check(text: string, seal: Seal & { readonly sig: string }, act: Act): Promise<boolean>;
 }
 
 export interface Host {
