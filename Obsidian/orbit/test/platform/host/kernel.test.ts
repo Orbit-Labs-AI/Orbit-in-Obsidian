@@ -2,15 +2,18 @@ import { strict as assert } from "node:assert";
 import { mkdtemp, readdir, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { test } from "node:test";
+import { test, type TestContext } from "node:test";
 import { Orbit, settings, switchModule } from "../../../src/kernel/index.ts";
 import { computer } from "../../../src/platform/desktop/disk.ts";
 import { kernel, type Host } from "../../../src/platform/host/kernel.ts";
 import { device, hash, random } from "../../../src/platform/host/device.ts";
 import { offline, projection } from "../../../src/platform/host/storage.ts";
 import { Time } from "../../kernel/store/disk.ts";
+import { modules } from "../../kit/world/modules/index.ts";
+import { Device, World } from "../../kit/world/world.ts";
+import { createTask, deleteTask, tasks } from "../../kit/world/contracts/tasks.ts";
 
-test("two windows use one image; another profile reconstructs its view from real acts", async t => {
+async function vault(t: TestContext) {
   const root = await mkdtemp(join(tmpdir(), "orbit-work-"));
   t.after(() => rm(root, { force: true, recursive: true }));
   let scans = 0;
@@ -19,10 +22,15 @@ test("two windows use one image; another profile reconstructs its view from real
     const disk = { ...files, async list(folder: string) { scans++; return files.list(folder); }, watch() {} };
     return { random, hash, local, ...offline(disk), device: await device(local), clock: new Time(), lacks: null, form: "computer" };
   }
+  return { root, computerHost, get scans() { return scans; } };
+}
+
+test("two windows use one image; another profile reconstructs its view from real acts", async t => {
+  const folder = await vault(t), { root, computerHost } = folder;
   const host = await computerHost(), one = await Orbit.open(kernel(host), []), two = await Orbit.open(kernel(host), []);
   assert.ok(one === two);
   await one.settled;
-  assert.equal(scans, 1);
+  assert.equal(folder.scans, 1);
   assert.equal(one.store.device, host.device.id);
   await one.close();
   const done = await two.me.call(switchModule, { module: "demo", on: false, for: "person" }, { press: two.press() });
@@ -37,6 +45,27 @@ test("two windows use one image; another profile reconstructs its view from real
   assert.deepEqual(three.me.get(settings, "orbit@me"), expected);
   assert.deepEqual((await three.health()).aside, []);
   await three.close();
+});
+
+test("a repeated request cannot recreate a deleted task after a fresh disk-only start", async t => {
+  const { computerHost } = await vault(t);
+  async function open() {
+    const host = await computerHost();
+    const orbit = await Orbit.open(kernel(host), modules, new Device(new World(), modules).setup());
+    await orbit.settled;
+    await orbit.store.load(tasks);
+    return orbit;
+  }
+  const one = await open();
+  const request = { title: "work" }, options = { key: "ticket" };
+  const first = await one.me.call(createTask, request, options);
+  await one.me.call(deleteTask, { id: first.out.id });
+  await one.close();
+  const fresh = await open();
+  const again = await fresh.me.call(createTask, request, options);
+  assert.equal(again.out.id, first.out.id);
+  assert.equal(fresh.store.table(tasks).fate(first.out.id), "deleted");
+  await fresh.close();
 });
 
 test("without a carrier only the exact file read back can retire another", async () => {
