@@ -230,6 +230,11 @@ test("private reads restrict the whole run, including children, receipts, direct
   assert.equal((await world.finish(later.became(add, "mine"))).is, "done");
   await assert.rejects(write(later), denied);
   await assert.rejects(world.finish(open(me).call(split, { id })), denied);
+  const stale = open(me);
+  await assert.rejects(world.finish(stale.call(add, { title: "not saved" }, { expect: { [notes.id + "/" + id]: { title: "old" } } })), {
+    code: "stale",
+  });
+  await assert.rejects(write(stale), denied);
   assert.equal([...me.all(notes)].length, 1);
   await write(open(me));
 });
