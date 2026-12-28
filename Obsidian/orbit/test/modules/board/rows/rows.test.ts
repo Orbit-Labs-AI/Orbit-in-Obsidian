@@ -78,7 +78,7 @@ test("A matching descendant keeps five levels; sorting never drags a whole branc
   const deep: Task[] = Array.from({ length: 6 }, (_, i) => ({
     id: String(i), status: "open", parent: i ? String(i - 1) : "", estimate: 6 - i,
   }))
-  const tree = boardRows(deep.toReversed(), source, { version: 1, order: [{ field: "estimate" }] })
+  const tree = boardRows(deep.slice().reverse(), source, { version: 1, order: [{ field: "estimate" }] })
   assert.deepEqual(tree.cells[0]!.rows.map(r => r.level), [0, 1, 2, 3, 4, 5])
   const flat = boardRows(deep, source, { version: 1, search: "5", levels: false })
   assert.deepEqual(flat.cells[0]!.rows.map(r => [r.id, r.level, r.path]), [["5", 0, ["0", "1", "2", "3", "4"]]])
