@@ -26,7 +26,20 @@ export function compare(a: Day, b: Day): -1 | 0 | 1 {
 
 export function addDays(day: Day, count: number): Day {
   if (!Number.isSafeInteger(count)) throw new RangeError("Expected a whole number of days")
-  const next = new Date(timeOf(day) + count * dayLength).toISOString().slice(0, 10)
+  return asDay(new Date(timeOf(day) + count * dayLength))
+}
+
+export function addMonths(day: Day, count: number): Day {
+  if (!Number.isSafeInteger(count)) throw new RangeError("Expected a whole number of months")
+  const date = new Date(timeOf(day))
+  const original = date.getUTCDate()
+  date.setUTCMonth(date.getUTCMonth() + count + 1, 0)
+  date.setUTCDate(Math.min(original, date.getUTCDate()))
+  return asDay(date)
+}
+
+function asDay(date: Date): Day {
+  const next = date.toISOString().slice(0, 10)
   if (!isDay(next)) throw new RangeError("Day out of range")
   return next
 }

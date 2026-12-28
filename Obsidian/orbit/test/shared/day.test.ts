@@ -1,6 +1,6 @@
 import { strict as assert } from "node:assert"
 import { test } from "node:test"
-import { addDays, compare, daysBetween, isDay, weekday } from "../../src/shared/day.ts"
+import { addDays, addMonths, compare, daysBetween, isDay, weekday } from "../../src/shared/day.ts"
 
 test("A day is a real Gregorian date written as YYYY-MM-DD, including leap centuries and years below 100", () => {
   for (const date of ["0001-01-01", "0096-02-29", "2000-02-29", "2024-02-29", "9999-12-31"]) assert.ok(isDay(date))
@@ -23,4 +23,12 @@ test("Date differences are signed calendar days, independent of daylight-saving 
   assert.throws(() => compare("missing", "2024-01-01"), RangeError)
   assert.throws(() => addDays("9999-12-31", 1), RangeError)
   assert.throws(() => addDays("2024-01-01", 0.5), RangeError)
+})
+
+test("Calendar months keep the day when possible and clamp at the end of shorter months", () => {
+  assert.equal(addMonths("2024-01-31", 1), "2024-02-29")
+  assert.equal(addMonths("2024-03-31", -1), "2024-02-29")
+  assert.equal(addMonths("2024-02-29", 12), "2025-02-28")
+  assert.equal(addMonths("0100-01-31", -1), "0099-12-31")
+  assert.throws(() => addMonths("0001-01-01", -1), RangeError)
 })
