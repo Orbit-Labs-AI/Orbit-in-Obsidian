@@ -11,4 +11,6 @@ test("a duplicate of the same confirmed request cannot undo the user's later del
   await a.erase(first.out.id);
   await a.receive(b.files());
   assert.equal(a.fate(first.out.id), "deleted");
+  const fresh = await open(3, { disk: a.disk.fork() });
+  assert.equal(fresh.fate(first.out.id), "deleted");
 });

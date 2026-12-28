@@ -40,7 +40,8 @@ async function life(seed: number, kind: Kind): Promise<{ acts: number; rivals: n
     try {
       const call = said(), decided = Seen.from(device.orbit.store.known), done = await call;
       if (!done.act) return;
-      ok(decided.has(done.act), "a call to a running part is decided before it returns");
+      ok(!decided.has(done.act), "a decision is not published until its file is durable");
+      ok(device.orbit.store.knows(done.act), "a confirmed act is visible");
       saw.set(done.act, before);
     } catch (error) { if (!(error instanceof Refusal)) throw error; }
   };

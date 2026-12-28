@@ -7,7 +7,7 @@ type Field = "title" | "status";
 type Values = Partial<Pick<Task, Field>>;
 interface Write {
   act: string; id: string; values: Values; erased: boolean;
-  replaced: Record<Field, string[]>;
+  seen: string[]; replaced: Record<Field, string[]>;
 }
 type Carrier = "git" | "sync" | "cloud";
 const routes: Carrier[] = ["git", "sync", "cloud"];
@@ -46,9 +46,14 @@ async function history(seed: number) {
     writes++;
   };
   const record = (d: Device, act: string, id: string, values: Values, agent?: string) => {
-    const visible = edits.filter(e => id === e.id && known.get(d)!.has(e.act));
+    const complete = new Set<string>();
+    const visible = edits.filter(e => {
+      if (id !== e.id || !known.get(d)!.has(e.act) || e.seen.some(parent => !complete.has(parent))) return false;
+      complete.add(e.act);
+      return true;
+    });
     const replace = (f: Field) => f in values || !Object.keys(values).length ? heads(visible, f).map(w => w.act) : [];
-    edits.push({ act, id, values, erased: !Object.keys(values).length, replaced: { title: replace("title"), status: replace("status") } });
+    edits.push({ act, id, values, seen: fields.flatMap(f => heads(visible, f).map(w => w.act)), erased: !Object.keys(values).length, replaced: { title: replace("title"), status: replace("status") } });
     remember(d, act, agent);
   };
   const make = async (d: Device, title: string, agent?: string) => {

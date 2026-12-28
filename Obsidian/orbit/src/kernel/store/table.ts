@@ -32,6 +32,7 @@ export class Table {
   readonly print: string;
   readonly rows = new Map<string, Row>();
   readonly #fields: readonly [name: string, type: Type<any>][];
+  incomplete: (id: string) => boolean = () => false;
   last: Stamp | undefined;
   refused = 0;
   newer = 0;
@@ -88,7 +89,7 @@ export class Table {
 
   fate(id: string): "here" | "deleted" | "travelling" {
     const row = this.rows.get(id);
-    return this.get(id) ? "here" : row?.gone && !alive(row) ? "deleted" : "travelling";
+    return this.incomplete(id) ? "travelling" : this.get(id) ? "here" : row?.gone && !alive(row) ? "deleted" : "travelling";
   }
 
   get(id: string): Rec<any> | undefined {

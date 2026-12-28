@@ -9,6 +9,8 @@ test("an edit that fills all mandatory fields is not the creation", async () => 
   const change = await b.edit(id, { title: "second", status: "doing" });
   await phone.receive([b.file(change.act!)]);
   const row = phone.task(id), state = await phone.status();
-  assert.ok(!row || state.missing.length || row.made.by.person === a.person,
-    "attributed to " + row?.made.by.person + " without a gap");
+  assert.equal(row, undefined);
+  assert.ok(state.missing.length);
+  await phone.receive(a.files());
+  assert.equal(phone.task(id)?.made.by.person, a.person);
 });

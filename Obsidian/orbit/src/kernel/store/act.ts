@@ -10,6 +10,8 @@ export interface By {
 export interface Change {
   readonly in: string;
   readonly id: string;
+  readonly made?: true;
+  readonly seen?: readonly ActId[];
   readonly set: Readonly<Record<string, unknown>>;
   readonly over?: Readonly<Record<string, readonly ActId[]>>;
   readonly v?: number;
@@ -44,6 +46,7 @@ const ID = /^[a-z0-9]{12,64}\.[1-9]\d{0,8}$/;
 const ids = (x: unknown): x is ActId[] => Array.isArray(x) && x.every(id => typeof id === "string" && ID.test(id));
 const isChange = (x: unknown): x is Change =>
   plain(x) && typeof x["in"] === "string" && typeof x["id"] === "string" && !!x.id && x.id.length <= 200 && plain(x.set)
+  && (x.made === undefined || x.made === true) && (x.seen === undefined || ids(x.seen))
   && (!Object.hasOwn(x.set, "$gone") || ids(x.set.$gone))
   && (x.over === undefined || (plain(x.over) && Object.values(x.over).every(ids)))
   && (x.v === undefined || (Number.isSafeInteger(x.v) && Number(x.v) > 0));
@@ -66,6 +69,10 @@ export function readLine(line: string): Act | Seal | "newer" | "broken" {
     && Array.isArray(changes) && changes.every(isChange);
   return whole ? x as unknown as Act : "broken";
 }
+
+export const parents = (change: Change): ActId[] => [
+  ...change.seen ?? [], ...Object.values(change.over ?? {}).flat(), ...change.set.$gone as ActId[] ?? [],
+];
 
 export const splitId = (id: ActId): [writer: string, number: number] => {
   const dot = id.lastIndexOf(".");

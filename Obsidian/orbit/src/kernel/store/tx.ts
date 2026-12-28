@@ -122,7 +122,7 @@ export class Tx {
       const set: Record<string, unknown> = {}, over: Record<string, ActId[]> = {};
       const write = (path: string, value: unknown, anyway = false): void => {
         const heads = row?.heads.get(path) ?? [];
-        if (!anyway && heads.length === 1 && same(heads[0]!.value, value) && !row!.gone?.has(heads[0]!.stamp.act)) return;
+        if (!anyway && heads.length && same(heads[0]!.value, value) && !row!.gone?.has(heads[0]!.stamp.act)) return;
         if (heads.length === 0 && value === null) return;
         set[path] = value;
         if (heads.length) over[path] = heads.map(head => head.stamp.act);
@@ -145,7 +145,9 @@ export class Tx {
         }
         for (const [path, value] of raw) write(path, value, true);
       }
-      if (Object.keys(set).length) changes.push({ in: of.name, id, set, ...(Object.keys(over).length ? { over } : {}), ...(of.version > 1 ? { v: of.version } : {}) });
+      if (!Object.keys(set).length) continue;
+      const known = row && [...new Set([...row.heads.values()].flatMap(heads => heads.map(head => head.stamp.act)))];
+      changes.push({ in: of.name, id, ...(known ? { seen: known } : { made: true }), set, ...(Object.keys(over).length ? { over } : {}), ...(of.version > 1 ? { v: of.version } : {}) });
     }
     return changes;
   }

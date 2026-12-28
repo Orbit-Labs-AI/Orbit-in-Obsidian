@@ -7,7 +7,7 @@ test("saving from a preview cannot silently resolve a conflict the preview did n
   const { out: { id } } = await a.create("original");
   await b.receive(a.files());
   await b.edit(id, { title: "remote" });
-  a.clock.advance(100);
+  await a.create("one unrelated step");
   await a.edit(id, { title: "local" });
   const expected = options(id, { title: a.task(id)!.title });
   await a.receive(b.files());
