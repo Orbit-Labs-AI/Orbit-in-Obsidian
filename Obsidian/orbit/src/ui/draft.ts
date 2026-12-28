@@ -17,7 +17,7 @@ type Edit<T = Plain> = {
   /** Words of his own that went out, in this order, and were not seen as stored yet. */
   readonly sent: readonly T[];
 };
-type Held = { readonly values: Record<string, Plain>; readonly since: Record<string, Plain>; readonly sent: Record<string, Plain> };
+export type Held = { readonly values: Record<string, Plain>; readonly since: Record<string, Plain>; readonly sent: Record<string, Plain> };
 
 const KEEP_AFTER_MS = 400;
 const same = (a: unknown, b: unknown) => JSON.stringify(a) === JSON.stringify(b);
@@ -57,7 +57,7 @@ class Field<T extends Plain> extends Signal<T> {
   }
 
   override get value(): T { return this.#shown.value; }
-  override set value(value: T) { this.#hold(value, this.edit.peek()?.since ?? this.stored.peek()); this.#touched(); }
+  override set value(value: T) { const edit = this.edit.peek(); this.#hold(value, edit ? edit.since : this.stored.peek()); this.#touched(); }
   override peek(): T { return this.#shown.peek(); }
 
   /** What somebody has stored, perhaps we ourselves. */
@@ -104,7 +104,7 @@ class Field<T extends Plain> extends Signal<T> {
     const own = same(edit.value, out.value);
     if (!taken) {
       if (same(this.#sent.at(-1), out.value)) this.#sent = this.#sent.slice(0, -1);
-      if (own) this.edit.value = { ...edit, sent: this.#sent }; else this.#hold(edit.value, edit.since);
+      if (own || out.news) this.edit.value = { ...edit, sent: this.#sent }; else this.#hold(edit.value, edit.since);
       return;
     }
     if (!out.news) { this.stored.value = out.value; this.#sent = [out.value]; }
@@ -175,6 +175,19 @@ export class Draft<V extends Values> {
     batch(() => { for (const name of this.#names) this.fields[name].hear(next[name]); });
   }
 
+  /** The member's words with what they began from, so that giving them up can be taken back. */
+  typed(): Held {
+    const held: Held = { values: {}, since: {}, sent: {} };
+    for (const name of this.#names) put(held, name, this.fields[name].edit.peek());
+    return held;
+  }
+
+  /** Takes back that he gave them up. What others have stored since is a conflict, as after any other pause. */
+  retype(held: Held) {
+    batch(() => { for (const name of this.#names) { const edit = editIn(held, name); if (edit) (this.fields[name].edit as Signal<Edit | null>).value = edit; } });
+    this.flush();
+  }
+
   discard() {
     batch(() => { for (const name of this.#names) this.fields[name].yield(); });
     this.flush();
@@ -190,9 +203,9 @@ export class Draft<V extends Values> {
       this.failure.value = null;
       for (const name of this.#names) this.fields[name].leave();
     });
-    this.flush();
     let taken = false;
     try {
+      this.flush();
       await write(values, changes);
       taken = true;
     } catch (error) {

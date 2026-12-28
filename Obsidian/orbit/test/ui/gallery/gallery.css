@@ -29,10 +29,12 @@ body { margin: 0; background: var(--background-primary); }
 
   .gallery-states { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(100%, 340px), 1fr)); gap: 34px 56px; margin-block-start: 30px; }
   .gallery-states[data-wide] { grid-template-columns: minmax(0, 1fr); }
-  .gallery-example { display: grid; grid-template-rows: auto auto 1fr; }
+  .gallery-example { display: grid; grid-template: auto auto 1fr / minmax(0, 1fr); }
   .gallery-caption { color: var(--orbit-soft); font-size: var(--orbit-side); }
   .gallery-ground { padding-block: 12px 14px; }
   .gallery-code { max-block-size: 10.5em; overflow: auto; padding-block-start: 8px; border-block-start: 1px solid var(--orbit-line); color: var(--orbit-soft); font-family: var(--font-monospace); font-size: var(--orbit-small); line-height: 1.6; white-space: pre-wrap; overflow-wrap: anywhere; }
+  .gallery-whole > .orbit-native { margin-block-start: 30px; }
+  .gallery-code-whole { max-block-size: none; margin-block-start: 26px; }
   .gallery-foot { margin-block-start: 34px; color: var(--orbit-soft); font-size: var(--orbit-side); }
   .gallery-page { color: var(--orbit-link); }
 
@@ -42,6 +44,11 @@ body { margin: 0; background: var(--background-primary); }
   .gallery-size { line-height: 1.45; }
   .gallery-size-number { color: var(--orbit-soft); font-size: var(--orbit-small); font-weight: 400; }
   .gallery-row { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 22px; }
+  .gallery-still { inline-size: 100%; margin-block-start: 6px; }
+  .gallery-still > .orbit-layer { position: static; max-inline-size: 100%; animation: none; max-block-size: 420px; overflow: hidden; }
+  .gallery-still .orbit-dialog { position: static; max-inline-size: 100%; }
+  .gallery-still .orbit-toast { position: static; inline-size: auto; justify-items: start; }
+  .gallery-still .orbit-dialog-cover { display: none; }
   .gallery-guide { padding-block: 5px; text-indent: 9px; background: repeating-linear-gradient(90deg, var(--orbit-pen) 0 1px, transparent 1px var(--orbit-step)) 0 0 / calc(var(--orbit-step) * var(--gallery-level) + 1px) 100% no-repeat; }
   .gallery-choices { grid-column: 2 / -1; list-style: none; }
   .gallery-choice { display: grid; grid-template-columns: minmax(0, 24em) minmax(0, 1fr); gap: 4px 40px; align-items: center; min-block-size: 44px; }

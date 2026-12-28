@@ -1,6 +1,7 @@
 import type { ReadonlySignal } from "@preact/signals";
 import type { Clock, Keep } from "./draft.ts";
-import type { End, Win } from "./life.ts";
+import type { Ground } from "./component.ts";
+import type { End, Life, Win } from "./life.ts";
 import type { Language } from "./words.ts";
 
 /** All that the interface needs from the program around it. Obsidian is one, a page with the gallery another. */
@@ -18,4 +19,8 @@ export interface Host {
   /** Whether this belongs to something that the program itself has put above this layer, such as its menu or its suggestions. */
   above(target: Element, layer: Element): boolean;
   report(error: unknown): void;
+  /** The first window of the program, for what belongs to no view or has lost its window. */
+  readonly home: Ground;
+  /** Ends when the program lets go of us: the owner of what outlives the view that began it. */
+  readonly life: Life;
 }

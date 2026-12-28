@@ -10,6 +10,16 @@ const openDialog = async (screen: Screen) => { await screen.run(view); await scr
 
 /** What only the real program can show. */
 export const inside: readonly Proof[] = [
+  { name: "what the program owns stands in its first window and is gone when the plugin leaves", async run({ screen }) {
+    const [before, home, after, late] = await screen.run(() => {
+      const leaving = new AbortController(), host = (window as unknown as { hostUntil(leaving: AbortSignal): Bench["host"] }).hostUntil(leaving.signal), there = () => document.querySelectorAll(".orbit-layer[data-kind=message]").length;
+      orbit.openLayer(host.home, host.life, { kind: "message", draw: () => "kept" });
+      const before = there(), home = host.home.win.peek() === window;
+      leaving.abort();
+      return [before, home, there(), (window as unknown as { hostUntil(leaving: AbortSignal): Bench["host"] }).hostUntil(leaving.signal).life.ended];
+    });
+    assert.deepEqual([before, home, after, late], [1, true, 0, true]);
+  } },
   { name: "when saving on the device throws, the dialog keeps the last edit recoverable", async run({ screen }) {
     await openDialog(screen);
     const failed = await screen.run(() => {
@@ -22,7 +32,7 @@ export const inside: readonly Proof[] = [
         save.call(app, key, value);
       };
       try {
-        document.querySelector<HTMLButtonElement>(".orbit-dialog-head > button")!.click();
+        document.querySelector<HTMLButtonElement>(".orbit-dialog-controls > button")!.click();
         return orbit.errors.splice(0);
       } finally { app.saveLocalStorage = save; }
     });
@@ -30,6 +40,29 @@ export const inside: readonly Proof[] = [
     if (!await screen.run(there, ".orbit-dialog")) await screen.click(await screen.at("#inside .orbit-unfolding-action"));
     await screen.rest(80);
     assert.equal(await screen.run(() => document.querySelector<HTMLInputElement>(".orbit-dialog input")!.value), "Unsaved title");
+  } },
+  { name: "an exception while keeping a draft on Save does not leave the dialog permanently busy", async run({ screen }) {
+    const sent = await screen.run(async () => {
+      const titles: string[] = [], rest = () => new Promise(done => setTimeout(done, 80));
+      const press = () => document.querySelector<HTMLButtonElement>(".orbit-dialog-foot [data-tone=main]")?.click();
+      orbit.stand("retry", () => null);
+      orbit.taskDialog(orbit.grounds.get("retry")!, orbit.lives.get("retry")!, "task:retry", async ({ title }) => { titles.push(title); });
+      await rest();
+      const { app } = window.orbitProof, save = app.saveLocalStorage;
+      const input = document.querySelector<HTMLInputElement>(".orbit-dialog input")!;
+      input.value = "Retry me";
+      input.dispatchEvent(new Event("input", { bubbles: true }));
+      app.saveLocalStorage = (key, value) => {
+        if (key.endsWith("draft:task:retry")) throw new DOMException("Storage full", "QuotaExceededError");
+        save.call(app, key, value);
+      };
+      try { press(); await rest(); } finally { app.saveLocalStorage = save; }
+      press();
+      await rest();
+      return titles;
+    });
+    assert.deepEqual(sent, ["Retry me"]);
+    assert.ok((await screen.run(() => orbit.errors.splice(0))).every(error => error.includes("Storage full") || error.includes("draft:task:retry")));
   } },
   { name: "when the storage of the device is really full, the member hears it while he types, the words stay, and they are kept once there is room", async run({ screen }) {
     await openDialog(screen);
@@ -47,8 +80,8 @@ export const inside: readonly Proof[] = [
       await screen.key("Escape");
       await screen.rest(80);
       assert.deepEqual([await screen.run(there, ".orbit-dialog"), await screen.run(() => orbit.kept.has("draft:task:inside"))], [false, false]);
-      assert.match(await line(".orbit-layer[data-kind=message]") ?? "", /没有保存。这台设备存不下/);
-      await screen.click(await screen.at(".orbit-layer[data-kind=message] .orbit-button"));
+      assert.match(await line(".orbit-toast-text") ?? "", /没有保存。这台设备存不下/);
+      await screen.click(await screen.at(".orbit-toast .orbit-button"));
       await screen.rest(80);
       assert.equal(await value(), "Unsaved title");
     } finally {
@@ -57,7 +90,7 @@ export const inside: readonly Proof[] = [
     assert.ok((await screen.run(() => orbit.errors.splice(0))).every(error => error === "This device did not keep draft:task:inside"));
     await screen.key("Escape");
     await screen.rest(80);
-    assert.deepEqual([await line(".orbit-layer[data-kind=message]"), await screen.run(() => orbit.kept.has("draft:task:inside"))], ["没有保存。输入的内容还留着。 重新打开", true]);
+    assert.deepEqual([await line(".orbit-toast-text"), await screen.run(() => orbit.kept.has("draft:task:inside"))], ["没有保存。输入的内容还留着。", true]);
   } },
   { name: "Obsidian's own dialog above ours gets the Escape and the presses first, then ours is on top again", async run({ screen }) {
     await openDialog(screen);
@@ -119,18 +152,23 @@ export const inside: readonly Proof[] = [
     await screen.rest(100);
   } },
   { name: "none of Obsidian's rules for bare elements reaches a component, its variables do, and so does the member's own layer", async run({ screen }) {
-    const result = await screen.run(() => {
+    const result = await screen.run(async () => {
+      const sheets = [...document.styleSheets].filter(sheet => ![...sheet.cssRules].some(rule => rule.cssText.includes("orbit."))), rules = sheets.flatMap(sheet => [...sheet.cssRules]), faces = document.createElement("style");
+      faces.textContent = rules.filter(rule => rule instanceof CSSFontFaceRule).map(rule => rule.cssText).join("\n");
+      document.head.prepend(faces);
+      await Promise.allSettled([...document.fonts].map(face => face.load()));
       const gallery = orbit.openGallery(orbit.host, orbit.box("all", "position:fixed;left:0;top:60px;width:800px;height:600px;overflow:hidden"));
-      const own = [...document.querySelectorAll<HTMLElement>("#all .orbit")], plain = document.createElement("style");
+      orbit.stand("keys", () => orbit.createElement("div", { class: "orbit", style: { display: "flex" } }, orbit.createElement(orbit.KeyHint, { keys: "Mod+Enter" })), "position:fixed;left:0;top:0;width:400px");
+      const own = [...document.querySelectorAll<HTMLElement>("#all .orbit, #keys .orbit")], plain = document.createElement("style");
       const look = () => own.map(element => { const style = getComputedStyle(element); return [...style].filter(name => !name.startsWith("--") && name !== "app-region").map(name => `${name}:${style.getPropertyValue(name)}`); });
-      const before = look(), sheets = [...document.styleSheets].filter(sheet => ![...sheet.cssRules].some(rule => rule.cssText.includes("orbit.")));
-      const keep = sheets.flatMap(sheet => [...sheet.cssRules]).filter(rule => rule instanceof CSSStyleRule && /^(body|:root|html|\.theme-|\.mod-macos|\*)/.test(rule.selectorText) && !/[ >+~]/.test(rule.selectorText)).map(rule => rule.cssText);
+      const before = look(), keep = rules.filter(rule => rule instanceof CSSStyleRule && /^(body|:root|html|\.theme-|\.mod-macos|\*)/.test(rule.selectorText) && !/[ >+~]/.test(rule.selectorText)).map(rule => rule.cssText);
       plain.textContent = keep.join("\n");
       document.head.prepend(plain);
       for (const sheet of sheets) sheet.disabled = true;
       const after = look(), wrong = new Set<string>();
       for (const sheet of sheets) sheet.disabled = false;
       plain.remove();
+      faces.remove();
       before.forEach((values, index) => values.forEach((value, at) => { const other = after[index]![at]!; if (value !== other) wrong.add(`${own[index]!.getAttribute("class")!.replaceAll("orbit ", "")} ${value} | ${other.split(":")[1]}`); }));
       const label = getComputedStyle(document.querySelector(".orbit-text-field-label")!), mine = [label.letterSpacing, label.wordSpacing], count = own.length;
       gallery.end();
@@ -198,6 +236,32 @@ export const inside: readonly Proof[] = [
     await other.rest(60);
     assert.equal(await other.run(() => document.querySelectorAll(".orbit-layer[data-kind=menu]").length), 0);
     await screen.run(() => { orbit.clear(); (window as unknown as { leaf: { detach(): void } }).leaf.detach(); });
+  } },
+  { name: "a menu moved out of a popout still takes Escape after the popout closes", async run({ screen, popout }) {
+    const other = await popout();
+    await screen.run(() => {
+      const source = (window as unknown as { other: Window }).other.document;
+      orbit.stand("return", () => orbit.createElement("button", { id: "anchor" }, "menu"), "padding:20px", source);
+      orbit.openLayer(orbit.grounds.get("return")!, orbit.lives.get("return")!, {
+        kind: "menu", anchor: source.querySelector("#anchor")!, draw: () => "choices", beside: true,
+      });
+    });
+    const menu = ".orbit-layer[data-kind=menu]";
+    await other.rest(80);
+    assert.equal(await other.run(there, menu), true);
+    await screen.run(() => {
+      const { other } = window as unknown as { other: Window };
+      orbit.stage(document).append(other.document.querySelector("#return")!);
+      other.close();
+    });
+    await screen.send("Page.bringToFront");
+    await screen.run(() => { window.focus(); });
+    await screen.rest(300);
+    assert.equal(await screen.run(() => activeWindow === window && document.hasFocus()), true);
+    assert.equal(await screen.run(there, menu), true);
+    await screen.key("Escape");
+    await screen.rest(80);
+    assert.equal(await screen.run(there, menu), false);
   } },
   { name: "a layer for a window that is not in front gets its keys when that window comes forward", async run({ screen, popout }) {
     const other = await popout();

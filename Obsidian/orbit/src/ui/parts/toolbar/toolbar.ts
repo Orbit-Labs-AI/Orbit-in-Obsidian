@@ -1,8 +1,9 @@
 import { createElement, createRef } from "preact";
 import { component, state } from "../../component.ts";
-import { openLayer } from "../../layers.ts";
+import type { From } from "../../press.ts";
 import { s } from "../../schema.ts";
 import type { Words } from "../../words.ts";
+import { menu } from "../menu/menu.ts";
 import { freeBeside } from "../unfolding-action/free.ts";
 import { UnfoldingAction } from "../unfolding-action/unfolding-action.ts";
 
@@ -10,13 +11,16 @@ export type ToolbarAction = {
   readonly id: string;
   readonly icon: string;
   readonly label: Words;
-  readonly onPress: () => unknown;
+  /** What it does. With `menu(…)` or `popover(…)` it opens one. */
+  readonly onPress: (from: From) => unknown;
   readonly tone?: "quiet" | "here" | "danger" | undefined;
   readonly pressed?: boolean | undefined;
   readonly blocked?: Words | undefined;
 };
 
 const MORE = "more";
+/** The free end of an action behind its words, as in unfolding-action.css. */
+const AFTER_WORDS_PX = 10;
 
 /** How many actions fit beside the place for the words. All of them, or fewer and the one that opens the rest. */
 export function fitting(widths: readonly number[], words: readonly number[], more: number, moreWords: number, room: number): number {
@@ -54,19 +58,20 @@ export const Toolbar = component({
     shown: ["一列，文字一直可见", "A column with its words"],
   },
 }, ui => {
-  const bar = createRef<HTMLElement>(), group = createRef<HTMLElement>(), stop = state(0), fits = state(Infinity), tight = state(false), together = state(true), open = state(false);
+  const bar = createRef<HTMLElement>(), group = createRef<HTMLElement>(), stop = state(0), fits = state(Infinity), tight = state(false), together = state(true);
   const buttons = () => [...group.current?.querySelectorAll<HTMLButtonElement>("button") ?? []];
+  const wordsOf = (button: HTMLElement) => button.querySelector<HTMLElement>(".orbit-unfolding-action-words")!;
   const measure = () => {
     if (!bar.current || ui.props.peek().along === "column") return;
     const all = buttons(), wide = (button: HTMLElement) => button.offsetWidth;
-    const win = bar.current.ownerDocument.defaultView!, said = (button: HTMLElement) => { const words = button.lastElementChild as HTMLElement; return win.getComputedStyle(words).position === "absolute" ? words.offsetWidth : 0; };
+    const win = bar.current.ownerDocument.defaultView!, said = (button: HTMLElement) => { const words = wordsOf(button); return win.getComputedStyle(words).position === "absolute" ? words.offsetWidth : 0; };
     const more = all.pop()!, room = bar.current.clientWidth, count = fitting(all.map(wide), all.map(said), wide(more), said(more), room);
     fits.value = count;
     tight.value = all.slice(0, count).reduce((sum, button) => sum + wide(button), wide(more) + said(more)) > room;
   };
   const look = () => {
     const { along, edge, words } = ui.props.peek();
-    if (along === "column" && words === "unfold" && bar.current && group.current) together.value = freeBeside(bar.current, group.current.offsetWidth - bar.current.offsetWidth, edge === "end" ? "start" : "end");
+    if (along === "column" && words === "unfold" && bar.current && group.current) together.value = freeBeside(bar.current, Math.max(0, ...buttons().map(button => wordsOf(button).offsetWidth)) + AFTER_WORDS_PX, edge === "end" ? "start" : "end");
   };
   let watched = false;
   ui.drawn(() => {
@@ -76,17 +81,7 @@ export const Toolbar = component({
     watched = true;
     ui.life.size(bar.current, measure);
   });
-  const openRest = () => {
-    const { actions, label } = ui.props.peek(), anchor = buttons().at(-1)!;
-    open.value = true;
-    openLayer(ui.ground, ui.life, {
-      kind: "popover", anchor, align: ui.props.peek().edge, onClose: () => { open.value = false; },
-      draw: layer => createElement(Toolbar, {
-        label, along: "column", edge: "start", words: "shown",
-        actions: actions.slice(fits.peek()).map(action => ({ ...action, onPress: () => { layer.close(); return action.onPress(); } })),
-      }),
-    });
-  };
+  const rest = menu(() => ui.props.value.actions.slice(fits.value).map(({ tone, pressed, ...action }) => ({ ...action, checked: pressed, section: tone === "danger" ? "danger" : "other" })));
   const byKey = (event: KeyboardEvent) => {
     const column = ui.props.peek().along === "column", all = buttons().filter(button => button.dataset.words !== "folded"), at = all.indexOf(event.target as HTMLButtonElement);
     const to = { [column ? "ArrowDown" : "ArrowRight"]: at + 1, [column ? "ArrowUp" : "ArrowLeft"]: at - 1, Home: 0, End: all.length - 1 }[event.key];
@@ -96,8 +91,8 @@ export const Toolbar = component({
   };
   const come = (event: FocusEvent) => { const at = buttons().indexOf((event.target as Element).closest("button")!); if (at >= 0) stop.value = at; };
   return ({ label, actions, along, edge, words }) => {
-    const column = along === "column", count = column ? actions.length : Math.min(fits.value, actions.length), rest = count < actions.length, toward = edge === "end" ? "start" as const : "end" as const;
-    const last = rest ? actions.length : count - 1, current = stop.value > last || stop.value >= count && stop.value < actions.length ? 0 : stop.value;
+    const column = along === "column", count = column ? actions.length : Math.min(fits.value, actions.length), folds = count < actions.length, toward = edge === "end" ? "start" as const : "end" as const;
+    const last = folds ? actions.length : count - 1, current = stop.value > last || stop.value >= count && stop.value < actions.length ? 0 : stop.value;
     return createElement("div", { ...ui.at(undefined, { along, edge, words, together: together.value }), ref: bar, role: "toolbar", "aria-labelledby": ui.id("label"), "aria-orientation": column ? "vertical" : undefined, onKeyDown: byKey, onFocusIn: come, onPointerEnter: look, onFocusInCapture: look },
       createElement("span", { id: ui.id("label"), hidden: true, class: "orbit" }, ui.say(label)),
       createElement("div", { ...ui.at("group"), ref: group },
@@ -105,6 +100,6 @@ export const Toolbar = component({
           key: id, ...action, toward, stop: index === (count === 0 ? -1 : current),
           words: column ? words === "unfold" && !together.value ? "slip" : "column" : index < count ? "row" : "folded",
         })),
-        !column && createElement(UnfoldingAction, { key: MORE, icon: "ellipsis", label: [ui.say("more"), ui.say("more")], toward, open: open.value, stop: count === 0 || current === actions.length, words: !rest ? "folded" : tight.value ? "unfold" : "row", onPress: openRest })));
+        !column && createElement(UnfoldingAction, { key: MORE, icon: "ellipsis", label: ui.words("more"), toward, stop: count === 0 || current === actions.length, words: !folds ? "folded" : tight.value ? "unfold" : "row", onPress: rest })));
   };
 });

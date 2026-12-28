@@ -42,8 +42,10 @@ export async function openChrome() {
   });
   const close = () => { chrome.kill("SIGKILL"); rmSync(profile, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 }); };
   process.once("exit", close);
+  const targets = new WeakMap<Screen, string>();
   const screenOf = async (sessionId: string, targetId: string) => {
     const screen = new Screen(send(sessionId), () => send()("Target.closeTarget", { targetId }));
+    targets.set(screen, targetId);
     await screen.send("Page.enable");
     await screen.send("Runtime.enable");
     await screen.send("Emulation.setFocusEmulationEnabled", { enabled: true });
@@ -58,12 +60,12 @@ export async function openChrome() {
       await screen.send("Page.navigate", { url });
       return screen;
     },
-    /** The window that the page has opened since. */
-    async popout(open: () => Promise<unknown>): Promise<Screen> {
+    /** The window that this page has opened since; other pages may open some at the same time. */
+    async popout(opener: Screen, open: () => Promise<unknown>): Promise<Screen> {
       const known = new Set(((await send()("Target.getTargets")) as { targetInfos: { targetId: string }[] }).targetInfos.map(info => info.targetId));
       await open();
-      const { targetInfos } = await send()("Target.getTargets") as { targetInfos: { targetId: string; type: string }[] };
-      const target = targetInfos.find(info => info.type === "page" && !known.has(info.targetId));
+      const { targetInfos } = await send()("Target.getTargets") as { targetInfos: { targetId: string; type: string; openerId?: string }[] };
+      const target = targetInfos.find(info => info.type === "page" && info.openerId === targets.get(opener) && !known.has(info.targetId));
       if (!target) throw new Error("no window was opened");
       const { sessionId } = await send()("Target.attachToTarget", { targetId: target.targetId, flatten: true }) as { sessionId: string };
       return screenOf(sessionId, target.targetId);

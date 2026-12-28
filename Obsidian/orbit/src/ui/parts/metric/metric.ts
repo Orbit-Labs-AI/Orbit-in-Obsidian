@@ -1,7 +1,7 @@
-import { createElement, createRef } from "preact";
-import { component, state } from "../../component.ts";
-import { openLayer, type Layer } from "../../layers.ts";
+import { createElement } from "preact";
+import { component } from "../../component.ts";
 import { s } from "../../schema.ts";
+import { popover } from "../popover/popover.ts";
 import { UnfoldingAction } from "../unfolding-action/unfolding-action.ts";
 
 export const Metric = component({
@@ -31,16 +31,9 @@ export const Metric = component({
     none: ["还没有可算的", "Nothing to count yet"],
   },
 }, ui => {
-  const root = createRef<HTMLElement>(), open = state(false);
-  let slip: Layer | null = null;
-  const tell = () => {
-    if (slip?.open) return slip.close("closed");
-    open.value = true;
-    slip = openLayer(ui.ground, ui.life, { kind: "popover", anchor: root.current!.querySelector("button")!, draw: () => createElement("p", ui.at("how"), ui.say(ui.props.peek().how)), onClose: () => { open.value = false; } });
-    return undefined;
-  };
-  return ({ label, value, unit, change, tone, share }) => createElement("div", { ...ui.at(), ref: root, role: "group", "aria-labelledby": ui.id("label") },
-    createElement("div", ui.at("head"), createElement("span", { ...ui.at("label"), id: ui.id("label") }, ui.say(label)), createElement(UnfoldingAction, { icon: "info", label: [ui.say("how"), ui.say("how")], open: open.value, onPress: tell })),
+  const tell = popover({ title: ui.words("how"), head: "heard", draw: () => createElement("p", ui.at("how"), ui.say(ui.props.value.how)) });
+  return ({ label, value, unit, change, tone, share }) => createElement("div", { ...ui.at(), role: "group", "aria-labelledby": ui.id("label") },
+    createElement("div", ui.at("head"), createElement("span", { ...ui.at("label"), id: ui.id("label") }, ui.say(label)), createElement(UnfoldingAction, { icon: "info", label: ui.words("how"), onPress: tell })),
     createElement("p", ui.at("value", { none: !value }), value ? ui.say(value) : ui.say("none"), value && unit && createElement("span", ui.at("unit"), " ", ui.say(unit))),
     share !== undefined && createElement("span", { ...ui.at("share"), role: "none" }, createElement("i", { ...ui.at("part"), style: { inlineSize: `${share * 100}%` } })),
     change && createElement("p", ui.at("change", { tone }), ui.say(change)));

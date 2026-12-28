@@ -1,15 +1,15 @@
 import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { stripTypeScriptTypes } from "node:module";
 import { dirname, extname, join, posix, resolve } from "node:path";
-import { fileOf, orbit, styles } from "./serve.ts";
+import { asText, fileOf, orbit, styles } from "./serve.ts";
 
 /** The whole gallery in one page that opens from the disk: every source as it is, only its types stripped, held together by an import map. */
 export function oneFile(): string {
   const start = "/test/ui/gallery/page.ts", imports: Record<string, string> = {}, open = [start];
   for (let name = open.pop(); name; name = open.pop()) {
     if (imports[`orbit:${name}`]) continue;
-    const { file, type } = fileOf(name), text = readFileSync(file, "utf8"), own = name.startsWith("/npm/") ? "/npm/" : name;
-    const body = type === "application/json" ? text : (extname(file) === ".ts" ? stripTypeScriptTypes(text) : text).replace(/((?:from|import)\s*)(["'])([^"']+)\2/g, (all, before: string, quote: string, key: string) => {
+    const shown = name.endsWith("?text"), { file, type } = fileOf(name.replace("?text", "")), text = readFileSync(file, "utf8"), own = name.startsWith("/npm/") ? "/npm/" : name;
+    const body = shown ? asText(text) : type === "application/json" ? text : (extname(file) === ".ts" ? stripTypeScriptTypes(text) : text).replace(/((?:from|import)\s*)(["'])([^"']+)\2/g, (all, before: string, quote: string, key: string) => {
       if (!key.startsWith(".") && !/^[@\w][\w@/.-]*$/.test(key)) return all;
       const next = key.startsWith(".") ? posix.join(posix.dirname(own), key) : `/npm/${key}`;
       open.push(next);

@@ -9,23 +9,29 @@ import { place, px, type Align, type Box, type Side } from "./place.ts";
 export type Kind = "dialog" | "popover" | "menu" | "hint" | "message";
 export type Reason = "done" | "closed" | "escape" | "outside" | "anchor" | "replaced" | "owner" | "window";
 
+export type Spot = { readonly x: number; readonly y: number };
+
 export type LayerOptions = {
   readonly kind: Kind;
   readonly draw: (layer: Layer) => ComponentChildren;
   /** What it lies beside, and where the focus returns to. */
   readonly anchor?: Element;
+  /** A point of the window within the anchor, such as that of a right click: the layer stands there and still moves with the anchor. */
+  readonly spot?: Spot | undefined;
   readonly side?: Side;
   readonly align?: Align;
   /** Where the focus goes when what had it is gone. */
   readonly back?: () => HTMLElement | null;
   readonly onClose?: (reason: Reason) => void;
+  /** The dialog to which this one belongs: a press in one is no press outside the other, and Tab goes through both. */
+  readonly partner?: Layer | undefined;
   /** The focus stays where it is, as in a field with suggestions below it. */
   readonly beside?: true;
 };
 
 const GAP_PX = 4, EDGE_PX = 8, LEAVE_MS = 250;
 const TABBABLE = 'a[href], button, input, select, textarea, summary, [tabindex], [contenteditable="true"]';
-const ROLES: Record<Kind, string> = { dialog: "dialog", popover: "group", menu: "menu", hint: "tooltip", message: "status" };
+const ROLES: Record<Kind, string> = { dialog: "dialog", popover: "group", menu: "menu", hint: "tooltip", message: "region" };
 
 /** The Escape and the Enter with which somebody picks Chinese characters belong to the input method. */
 export const composing = (event: KeyboardEvent) => event.isComposing || event.keyCode === 229;
@@ -96,11 +102,22 @@ class Stack {
     if (!top) return false;
     if (event.key === "Escape") { top.close("escape"); return true; }
     const dialog = this.#top("message", "hint");
-    return event.key === "Tab" && dialog?.kind === "dialog" && this.#cycle(dialog.element, event.shiftKey);
+    return event.key === "Tab" && dialog?.kind === "dialog" && this.#cycle(dialog, event.shiftKey);
   }
 
-  #cycle(within: HTMLElement, back: boolean): boolean {
-    const stops = tabbable(within), active = this.win.document.activeElement, at = stops.indexOf(active as HTMLElement);
+  /** A dialog and the one that belongs to it, the first one first. */
+  both(layer: Layer): readonly Layer[] {
+    return layer.partner ? [layer.first ? layer : layer.partner, layer.first ? layer.partner : layer] : [layer];
+  }
+
+  /** The one that was used last is the one that Escape and a press outside close. */
+  use(layer: Layer) {
+    const { layers } = this, { partner } = layer, at = layers.indexOf(layer), other = partner ? layers.indexOf(partner) : -1;
+    if (at >= 0 && other > at) [layers[at], layers[other]] = [layers[other]!, layers[at]!];
+  }
+
+  #cycle(dialog: Layer, back: boolean): boolean {
+    const within = dialog.element, stops = this.both(dialog).flatMap(({ element }) => tabbable(element)), active = this.win.document.activeElement, at = stops.indexOf(active as HTMLElement);
     if (stops.length && at >= 0 && at !== (back ? 0 : stops.length - 1)) return false;
     (stops.at(back ? -1 : 0) ?? within).focus();
     return true;
@@ -109,7 +126,7 @@ class Stack {
   #keepFocus(target: Element) {
     const dialog = this.#top("popover", "menu", "hint", "message");
     if (!dialog || target === this.win.document.body || this.host.above(target, dialog.element)) return;
-    if (this.layers.slice(this.layers.indexOf(dialog)).some(layer => layer.element.contains(target))) return;
+    if (dialog.partner?.element.contains(target) || this.layers.slice(this.layers.indexOf(dialog)).some(layer => layer.element.contains(target))) return;
     dialog.focus();
   }
 
@@ -142,6 +159,9 @@ function stackOf(host: Host, win: Win) {
 
 export class Layer {
   readonly kind: Kind;
+  /** Whether it was there before its partner. */
+  readonly first: boolean;
+  readonly #partner = signal<Layer | null>(null);
   readonly element: HTMLElement;
   readonly anchor: Element | null;
   readonly life: Life;
@@ -149,6 +169,8 @@ export class Layer {
   readonly #options: LayerOptions;
   #before: (HTMLElement | null)[] = [];
   #release: End = () => {};
+  /** How far the spot lies within the anchor. */
+  readonly #spot: Spot | null;
   #waits: End | null = null;
   #moved: { rearm(): void; readonly end: End } | null = null;
   #remove: End | null = null;
@@ -159,6 +181,9 @@ export class Layer {
     this.anchor = options.anchor ?? null;
     this.#stack = stack;
     this.#options = options;
+    this.first = !options.partner;
+    const box = options.spot && options.anchor?.getBoundingClientRect();
+    this.#spot = box ? { x: options.spot!.x - box.left, y: options.spot!.y - box.top } : null;
     this.life = new Life(ground);
     this.element = view.createElement("div");
     this.element.className = "orbit orbit-layer";
@@ -167,12 +192,13 @@ export class Layer {
     if (this.kind === "dialog") this.element.setAttribute("aria-modal", "true");
     if (this.kind !== "hint" && this.kind !== "message") this.element.tabIndex = -1;
     stack.hold(() => {
-      const holders = stack.layers.filter(layer => options.anchor && layer.holds(options.anchor));
+      const from = options.anchor ?? (this.kind === "dialog" ? view.activeElement : null), holders = stack.layers.filter(layer => from && layer.holds(from));
       this.#before = [view.activeElement as HTMLElement | null, options.anchor as HTMLElement ?? null, ...holders.reverse().map(layer => layer.anchor as HTMLElement | null)];
       this.#replace(holders);
       if (owner.ended) { this.life.end(); return; }
       stack.layers.push(this);
       view.body.append(this.element);
+      if (options.partner?.open) { this.#pair(options.partner); options.partner.#pair(this); }
       this.#release = owner.own(() => this.#endOwner());
       this.life.effect(() => {
         const next = ground.win.value;
@@ -190,6 +216,26 @@ export class Layer {
     this.#moved = this.life.moved(this.anchor, () => this.lay());
     this.#lay();
     if ((this.kind === "popover" || this.kind === "menu") && !options.beside) this.focus();
+  }
+
+  /** The dialog beside it, as long as both are open. */
+  get partner() { return this.#partner.peek(); }
+  /** For the drawing: follows whether there is one. */
+  get paired() { return this.#partner.value !== null; }
+
+  /** Somebody works in it now, not in its partner. */
+  use() { this.#stack.use(this); }
+
+  /** A press outside of it and of its partner closes the one that was used last. */
+  outside() {
+    const { layers } = this.#stack, { partner } = this;
+    (partner && layers.indexOf(partner) > layers.indexOf(this) ? partner : this).close("outside");
+  }
+
+  #pair(partner: Layer | null) {
+    this.#partner.value = partner;
+    if (this.kind === "dialog") this.element.setAttribute("aria-modal", String(!partner));
+    this.element.style.pointerEvents = partner && !this.first ? "none" : "";
   }
 
   get open() { return this.#stack.layers.includes(this); }
@@ -216,6 +262,8 @@ export class Layer {
     const view = this.element.ownerDocument, active = view.activeElement;
     const hadFocus = !active || active === view.body || this.element.contains(active);
     layers.splice(layers.indexOf(this), 1);
+    const { partner } = this;
+    if (partner) partner.#pair(null);
     this.#leave(reason === "owner" || reason === "window");
     if (hadFocus && this.kind !== "hint" && this.kind !== "message" && reason !== "window" && reason !== "replaced") this.#focusBack();
     stack.settle();
@@ -266,11 +314,12 @@ export class Layer {
     const maxW = Math.max(0, room.width - 2 * EDGE_PX), maxH = Math.max(0, room.height - 2 * EDGE_PX);
     element.style.maxWidth = "";
     const size = { width: element.offsetWidth, height: element.scrollHeight + element.offsetHeight - element.clientHeight };
-    const at = place({ anchor: anchor.getBoundingClientRect(), size, room, side: this.#options.side ?? "below", align: this.#options.align ?? "start", gap: GAP_PX, edge: EDGE_PX });
+    const box = anchor.getBoundingClientRect();
+    const at = place({ anchor: this.#spot ? { left: box.left + this.#spot.x, top: box.top + this.#spot.y, width: 0, height: 0 } : box, size, room, side: this.#options.side ?? "below", align: this.#options.align ?? "start", gap: GAP_PX, edge: EDGE_PX });
     element.dataset.side = at.side;
     Object.assign(element.style, {
       left: px(at.left), top: px(at.top),
-      maxWidth: px(Math.min(maxW, at.width < size.width ? at.width : maxW)),
+      maxWidth: at.width < size.width ? px(at.width) : "",
       maxHeight: px(Math.min(maxH, at.height < size.height ? at.height : maxH)),
     });
     this.#moved?.rearm();
@@ -285,7 +334,7 @@ export class Layer {
     this.#moved = null;
     element.inert = true;
     element.dataset.leaving = "";
-    const fading = now ? [] : element.getAnimations({ subtree: true }).filter(animation => animation.effect?.getComputedTiming().iterations !== Infinity);
+    const fading = now ? [] : element.getAnimations({ subtree: true }).filter(animation => !("transitionProperty" in animation) && animation.effect?.getComputedTiming().iterations !== Infinity);
     if (!fading.length) {
       render(null, element);
       element.remove();
@@ -324,6 +373,9 @@ export function openLayer(ground: Ground, owner: Life, options: LayerOptions): L
   if (owner.ended) return null;
   return new Layer(stackOf(ground.host, ground.win.peek()), ground, owner, options);
 }
+
+/** Whether a dialog lies over the views of this window, so that what happens below it is not seen. */
+export const isCovered = (ground: Ground) => stacks.get(ground.host)?.get(ground.win.peek())?.layers.some(layer => layer.kind === "dialog") ?? false;
 
 /** Asks for keys before every layer, for as long as a gesture or an open list needs them. */
 export function claimKeys(ground: Ground, owner: Life, take: (event: KeyboardEvent) => boolean): End {

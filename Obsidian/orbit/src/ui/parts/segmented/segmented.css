@@ -7,6 +7,7 @@
 
   .orbit-segmented[data-along="column"] {
     display: grid;
+    margin-inline: -8px;
   }
 
   .orbit-segmented-option {
@@ -62,13 +63,22 @@
     display: inline-block;
   }
 
-  .orbit-segmented[data-along="row"] .orbit-segmented-words::after {
+  .orbit-segmented[data-along="row"] .orbit-segmented-name {
+    display: inline-block;
+  }
+
+  .orbit-segmented[data-along="row"] .orbit-segmented-name::before,
+  .orbit-segmented[data-along="row"] .orbit-segmented-name::after {
     content: attr(data-words);
     display: block;
     block-size: 0;
     overflow: hidden;
-    font-weight: 600;
+    font-weight: 400;
     visibility: hidden;
+  }
+
+  .orbit-segmented[data-along="row"] .orbit-segmented-name::after {
+    font-weight: 600;
   }
 
   .orbit-segmented-count {

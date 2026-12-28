@@ -24,7 +24,7 @@ export const ItemLink = component({
     /** Why it leads nowhere any more. */
     missing: s.optional(s.words()),
   },
-  words: {},
+  words: { note: ["笔记", "Note"], task: ["任务", "Task"], decision: ["决策", "Decision"], message: ["消息", "Message"], web: ["网页", "Web page"], canvas: ["白板", "Canvas"] },
   role: "link",
   keys: [{ press: "Enter", does: ["打开", "Opens it"] }],
   states: {
@@ -43,12 +43,13 @@ export const ItemLink = component({
     hint(ui.ground, ui.life, link.current, { text: () => { const { missing } = ui.props.peek(); return missing ? ui.say(missing) : null; } });
   });
   return ({ title, to, number, sign, hang, missing }) => createElement("span", {
-    ...ui.at(undefined, { to, hang, missing: Boolean(missing) }), ref: link, role: "link", tabIndex: 0, "aria-disabled": missing ? true : undefined, "aria-describedby": missing ? ui.id("why") : undefined,
+    ...ui.at(undefined, { to, hang, missing: Boolean(missing) }), ref: link, role: "link", tabIndex: 0, "aria-labelledby": `${ui.id("kind")} ${ui.id("text")} ${ui.id("sign")}`, "aria-disabled": missing ? true : undefined, "aria-describedby": missing ? ui.id("why") : undefined,
     onClick: (event: MouseEvent) => open(event.metaKey || event.ctrlKey), onAuxClick: (event: MouseEvent) => { if (event.button === 1) open(true); },
     onKeyDown: (event: KeyboardEvent) => { if (event.key === "Enter" && !event.isComposing) { event.preventDefault(); open(event.metaKey || event.ctrlKey); } },
   },
-  createElement("span", ui.at("sign"), sign ?? createElement(Icon, { name: SIGNS[to] })),
-  createElement("span", ui.at("text"),
+  createElement("span", { class: "orbit", id: ui.id("kind"), hidden: true }, `${ui.say(to)}${ui.say(["：", ":"])}`),
+  createElement("span", { ...ui.at("sign"), id: ui.id("sign") }, sign ?? createElement(Icon, { name: SIGNS[to] })),
+  createElement("span", { ...ui.at("text"), id: ui.id("text") },
     createElement("span", ui.at("title"), to === "note" ? ui.say([`《${title}》`, title]) : title),
     number && createElement("span", ui.at("number"), " ", number)),
   missing && createElement("span", { class: "orbit", id: ui.id("why"), hidden: true }, ui.say(missing)));
