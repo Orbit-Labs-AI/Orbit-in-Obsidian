@@ -23,7 +23,7 @@ test("R10b an agent cannot change a setting of the team by itself", async () => 
 test("device settings cannot enter a shared layer and an agent needs consent even on this device", { tags: ["config.per-person-device"] }, async () => {
   const local = setting({ id: "screen.large", name: words("large"), what: words("large"), feature: "screen.large", for: "device", level: "main", type: flag(), normal: false });
   const screen = contract({ id: "screen", name: words("screen"), settings: [local] });
-  const { world, orbit, me } = await start([drive(screen, () => ({}))]);
+  const { world, orbit, me, device } = await start([drive(screen, () => ({}))]);
   const set = { [local.id]: true }, agent = orbit.as(helper, "agent");
   for (const layer of ["team", "person"] as const) {
     await assert.rejects(world.finish(me.call(updateSettings, { set, for: layer })), { code: "invalid" });
@@ -32,9 +32,26 @@ test("device settings cannot enter a shared layer and an agent needs consent eve
   const input = { set, for: "device" as const };
   await assert.rejects(world.finish(agent.call(updateSettings, input, { key: "screen" })), { code: "ask-first" });
   assert.equal(me.setting(local), false);
-  await world.finish(me.call(updateSettings, input));
+  const question = [...me.all(questions)][0]!;
+  await world.finish(me.call(agree, { question: question.key }, { press: orbit.press() }));
+  const log = device.disk.names("log/"), key = "screen";
+  const approved = await world.finish(agent.call(updateSettings, input, { key, plan: question.plan.seal }));
+  assert.equal(approved.act, undefined);
   assert.equal(me.setting(local), true);
-  assert.equal([...me.all(settings)].some(row => local.id in row.values), false);
+  const reset = { set: { [local.id]: false }, for: "device" as const };
+  await world.finish(me.call(updateSettings, input, { key: "already set" }));
+  await world.finish(me.call(updateSettings, reset, { key }));
+  assert.equal(me.setting(local), false);
+  assert.deepEqual(device.disk.names("log/"), log);
+  await device.close();
+  const again = await device.open(), helperAgain = again.as(helper, "agent");
+  assert.deepEqual(await world.finish(helperAgain.became(updateSettings, key)), { is: "done", act: null, out: undefined });
+  assert.equal((await world.finish(helperAgain.call(updateSettings, input, { key }))).again, true);
+  assert.equal((await world.finish(again.me.call(updateSettings, input, { key: "already set" }))).again, true);
+  await assert.rejects(world.finish(helperAgain.call(updateSettings, reset, { key })), { code: "reused" });
+  assert.equal(again.me.setting(local), false);
+  assert.deepEqual(device.disk.names("log/"), log);
+  assert.equal([...again.me.all(settings)].some(row => local.id in row.values), false);
 });
 
 test("R11 a note cannot start an operation that does not allow it, nor without a click", async () => {

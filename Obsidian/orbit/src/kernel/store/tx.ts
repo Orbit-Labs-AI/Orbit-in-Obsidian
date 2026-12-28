@@ -266,6 +266,11 @@ export class Tx {
     return true;
   }
 
+  get device(): string | undefined {
+    const first = this.#edits.values().next().value?.table.of;
+    return first?.place === "device" && [...this.#edits.values()].every(e => e.table.of === first) ? first.id : undefined;
+  }
+
   async end(): Promise<Change[]> {
     this.#check();
     this.#open = false;
