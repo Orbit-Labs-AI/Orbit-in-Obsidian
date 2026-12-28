@@ -1,0 +1,182 @@
+import type { Clock } from "../../kernel/index.ts";
+import { normalizeVaultPath } from "../services/files.ts";
+import type { Origin, PageChange } from "./contract.ts";
+
+interface PendingChange {
+  readonly before: string | null;
+  after: string;
+  origin: Origin;
+  saved: boolean;
+  waitStop: AbortController | null;
+}
+
+function sameOrigin(a: Origin, b: Origin): boolean {
+  if (a.is !== b.is) return false;
+  if (a.is !== "orbit" || b.is !== "orbit") return true;
+  return a.module === b.module && a.by.person === b.by.person && a.by.agent === b.by.agent;
+}
+
+function mergeBurstOrigin(current: Origin, incoming: Origin): Origin {
+  if (current.is === "typed" && incoming.is === "typed") return current;
+  if (current.is === "typed" || incoming.is === "typed") {
+    return incoming.is === "carrier" || current.is === "carrier" ? { is: "carrier" } : { is: "other" };
+  }
+  if (current.is === "carrier" || incoming.is === "carrier") return { is: "carrier" };
+  if (current.is === "orbit" && incoming.is === "orbit" && sameOrigin(current, incoming)) return current;
+  return { is: "other" };
+}
+
+export class PageRestEmitter {
+  readonly #clock: Clock;
+  readonly #emit: (change: PageChange) => void;
+  readonly #signal: AbortSignal;
+  readonly #restMs: number;
+  readonly #known = new Map<string, string>();
+  readonly #pending = new Map<string, PendingChange>();
+
+  constructor(options: {
+    readonly clock: Clock;
+    readonly emit: (change: PageChange) => void;
+    readonly signal: AbortSignal;
+    readonly restMs?: number;
+  }) {
+    this.#clock = options.clock;
+    this.#emit = options.emit;
+    this.#signal = options.signal;
+    this.#restMs = options.restMs ?? 300;
+    options.signal.addEventListener("abort", () => this.clear(), { once: true });
+  }
+
+  known(path: string): string | undefined {
+    return this.#known.get(normalizeVaultPath(path));
+  }
+
+  seedKnown(path: string, text: string): void {
+    const clean = normalizeVaultPath(path);
+    if (!clean) return;
+    if (!this.#known.has(clean)) this.#known.set(clean, text);
+  }
+
+  forget(path: string): void {
+    const clean = normalizeVaultPath(path);
+    const pending = this.#pending.get(clean);
+    if (pending) {
+      pending.waitStop?.abort();
+      this.#pending.delete(clean);
+    }
+    this.#known.delete(clean);
+  }
+
+  rename(from: string, to: string): void {
+    const cleanFrom = normalizeVaultPath(from);
+    const cleanTo = normalizeVaultPath(to);
+    if (!cleanFrom || !cleanTo || cleanFrom === cleanTo) return;
+    const known = this.#known.get(cleanFrom);
+    if (known !== undefined) {
+      this.#known.delete(cleanFrom);
+      this.#known.set(cleanTo, known);
+    }
+    const pending = this.#pending.get(cleanFrom);
+    if (pending) {
+      pending.waitStop?.abort();
+      this.#pending.delete(cleanFrom);
+      this.#pending.set(cleanTo, { ...pending, waitStop: null });
+      this.#arm(cleanTo);
+    }
+  }
+
+  schedule(path: string, after: string, origin: Origin, saved: boolean, beforeHint?: string | null): void {
+    if (this.#signal.aborted) return;
+    const clean = normalizeVaultPath(path);
+    if (!clean) return;
+
+    const existing = this.#pending.get(clean);
+    if (existing) {
+      if (existing.origin.is === "orbit" && !sameOrigin(existing.origin, origin)) {
+        this.flush(clean);
+      } else {
+        existing.after = after;
+        existing.saved = saved;
+        existing.origin = mergeBurstOrigin(existing.origin, origin);
+        if (existing.before !== null && existing.after === existing.before) {
+          existing.waitStop?.abort();
+          this.#pending.delete(clean);
+          return;
+        }
+        this.#arm(clean);
+        return;
+      }
+    }
+
+    const before = beforeHint !== undefined ? beforeHint : (this.#known.get(clean) ?? null);
+    if (before !== null && before === after) return;
+    this.#pending.set(clean, { before, after, origin, saved, waitStop: null });
+    this.#arm(clean);
+  }
+
+  emitImmediate(path: string, before: string | null, after: string, origin: Origin, saved: boolean): void {
+    if (this.#signal.aborted) return;
+    const clean = normalizeVaultPath(path);
+    if (!clean) return;
+    const existing = this.#pending.get(clean);
+    if (existing) {
+      if (existing.before !== null && existing.after !== existing.before && !sameOrigin(existing.origin, origin)) {
+        this.flush(clean);
+      } else {
+        existing.waitStop?.abort();
+        this.#pending.delete(clean);
+      }
+    }
+    const actualBefore = before !== null ? before : (this.#known.get(clean) ?? null);
+    if (actualBefore !== null && actualBefore === after) {
+      this.#known.set(clean, after);
+      return;
+    }
+    this.#known.set(clean, after);
+    this.#emit({ path: clean, origin, before: actualBefore, after, saved });
+  }
+
+  flush(path?: string): void {
+    if (path !== undefined) {
+      const clean = normalizeVaultPath(path);
+      const pending = this.#pending.get(clean);
+      if (!pending) return;
+      pending.waitStop?.abort();
+      this.#pending.delete(clean);
+      if (this.#signal.aborted) return;
+      if (pending.before !== null && pending.before === pending.after) return;
+      this.#known.set(clean, pending.after);
+      this.#emit({
+        path: clean,
+        origin: pending.origin,
+        before: pending.before,
+        after: pending.after,
+        saved: pending.saved,
+      });
+      return;
+    }
+    for (const key of [...this.#pending.keys()]) this.flush(key);
+  }
+
+  clear(): void {
+    for (const pending of this.#pending.values()) pending.waitStop?.abort();
+    this.#pending.clear();
+  }
+
+  #arm(clean: string): void {
+    const pending = this.#pending.get(clean);
+    if (!pending) return;
+    pending.waitStop?.abort();
+    if (this.#restMs <= 0) {
+      this.flush(clean);
+      return;
+    }
+    const stop = new AbortController();
+    pending.waitStop = stop;
+    const scope = AbortSignal.any([this.#signal, stop.signal]);
+    void this.#clock.wait(this.#restMs, scope).then(() => {
+      if (scope.aborted || pending.waitStop !== stop) return;
+      this.flush(clean);
+    }, () => {});
+  }
+}
