@@ -70,7 +70,8 @@ export type ThreadComposer = {
 export type ThreadEntry = {
   readonly id: string;
   readonly author: ThreadAuthor;
-  readonly at: string;
+  /** Unknown for some of what an earlier version wrote. */
+  readonly at?: string | undefined;
   readonly body: ThreadBody;
   readonly anchor?: { readonly passage: string; readonly onJump?: (() => unknown) | undefined } | undefined;
   readonly steps?: ThreadSteps | undefined;
@@ -753,7 +754,7 @@ export const Thread = component({
         })),
       entry.streaming
         ? createElement("span", ui.at("writing"), ui.say("writing"))
-        : createElement("span", ui.at("time"), createElement(Time, { at: entry.at })),
+        : entry.at !== undefined && createElement("span", ui.at("time"), createElement(Time, { at: entry.at })),
       drawEntryActions(entry.actions)),
     entry.anchor && createElement("button", {
       ...ui.at("quote"),

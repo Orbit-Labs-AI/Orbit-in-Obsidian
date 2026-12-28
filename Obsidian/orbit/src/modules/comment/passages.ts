@@ -4,7 +4,7 @@ import type { FileKey } from "../../contracts/document.ts";
 import type { By, Key, Stop, Watch } from "../../kernel/index.ts";
 
 export const chosenIn = (row: SelectionRow | undefined, by: By): { readonly file: FileKey; readonly reads: readonly Evidence[] } | null =>
-  !by.agent && row?.file && row.reads.length > 0 && row.$.made.by.person === by.person ? { file: row.file, reads: row.reads } : null;
+  !by.agent && row?.file && row.reads.length > 0 && row.$.made.by?.person === by.person ? { file: row.file, reads: row.reads } : null;
 
 export type Same = (one: Key, other: Key) => boolean;
 

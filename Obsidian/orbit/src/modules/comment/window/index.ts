@@ -104,7 +104,7 @@ function windowOf({ host, fields, about, same, passages: marks, choose, show: go
   })));
   const jump = (anchor: AnchorKey) => () => away(() => goTo(on.peek()!, places.peek().get(anchor)?.shown.span ?? null));
   const entry = (row: CommentRow): ThreadEntry => {
-    const { made } = row.$, { person, agent } = made.by, me = person === stay.me && !("old" in made && made.old), known = stay.nameOf(person), name = me && known === person ? say(words.me) : known;
+    const { made } = row.$, { person, agent } = made.by ?? {}, me = person === stay.me && !("old" in made && made.old), known = person === undefined ? say(words.somebody) : stay.nameOf(person), name = me && known === person ? say(words.me) : known;
     return {
       id: row.comment, at: made.at,
       body: { key: row.$.revision, draw: (element, own) => { fields(own).show(element, { text: row.said.text, shape: "short", note: path }); } },
