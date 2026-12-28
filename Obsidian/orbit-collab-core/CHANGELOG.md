@@ -38,6 +38,12 @@ Version 0.1.0 is in development: these are the changes since 0.0.9 (2026-10-29),
 | dev.2 | 2026-10-30 | — | Acceptance reminders, agent marks and ended votes as news in Orbit Notify; the comment bar follows the view. |
 | dev.1 | 2026-10-30 | — | Admins act at once; Orbit Identity's text width slider. |
 
+### Development build 0.1.0-dev.24 (in preparation)
+
+#### Fixes
+
+- **Orbit Sync**: When a copy replaces a note with one of the same size and keeps its modification time, automatic sync and **Sync now** send the new text instead of reporting success while the team still has the old text.
+
 ### Development build 0.1.0-dev.23 (2026-12-23)
 
 This build comes from a deep review of the whole suite, which repaired 1,020 defects; 739 of them were in earlier builds. The lists below sum them up in 500 entries, and [the complete list](CHANGELOG-0.1.0-dev.23.md) gives every single one a line of its own. What matters most to you:

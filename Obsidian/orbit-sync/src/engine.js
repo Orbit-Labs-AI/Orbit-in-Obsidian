@@ -29,6 +29,7 @@ const { EmptiedFiles, EMPTIED } = require("./emptied-files");
 const { HeldConflicts } = require("./held-conflicts");
 const { PullPart, NOT_HERE_YET } = require("./engine-pull");
 const { VaultFiles } = require("./vault-files");
+const { IndexChecks } = require("./index-checks");
 const { FoldersOnTheWay } = require("./folders-on-the-way");
 const { fileNumber, sameFile, isHalfCopy, removeEmptyFolders } = require("./replace-file");
 const { PauseFile, isTaken, takeTurn, vaultLockOf } = require("./holds");
@@ -316,7 +317,7 @@ class SyncEngine {
       },
       held: new Set(), accessHeld: new Map(), privateLogged: new Set(), privateNames: new Set([pathKey(PRIVATE_FOLDER)]),
       heldDeletions: new Set(), deleteGrant: new Set(), selfWritten: new Map(), lent: new Set(), unsettled: new Set(), missing: new Set(), unspelt: [],
-      storeStateSince: new Map(), deliveries: new Map(), failedHooks: new Set(),
+      storeStateSince: new Map(), deliveries: new Map(), namedEdits: new Set(), indexChecks: new IndexChecks(), failedHooks: new Set(),
       privateDue: true, privateSeen: "", privateRetryAt: 0, privateFailures: 0,
       failures: 0, running: null, again: false, stopped: true,
       timer: null, touchTimer: null, firstTouch: 0, dirty: true, lastFull: 0, lazyTimer: null, changedDuring: false,
@@ -513,7 +514,7 @@ class SyncEngine {
     if (this.privatePath(p)) return;
     if (!this.isSelfWrite(p)) act(); else void this.holdsSelfWrite(p).then(own => { if (!own) act(); });
   }
-  markDirty(p = "") { this.onEdit(p, () => { this.dirty = true; }); }
+  markDirty(p = "") { this.onEdit(p, () => { this.dirty = true; if (p) this.namedEdits.add(p); }); }
   isActive() { try { return this.hooks.active ? this.hooks.active() !== false : true; } catch { return true; } }
   idleDelay(active = this.isActive()) {
     const base = active ? this.settings.fetchMs : Math.max(this.settings.fetchMs, this.settings.idleFetchMs ?? IDLE_FETCH_MS);
@@ -528,10 +529,13 @@ class SyncEngine {
   touch(p = "") { if (!layoutMod.temporaryPath(p)) this.onEdit(p, () => this.noteEdit(p)); }
   noteEdit(p) {
     this.dirty = true;
-    if (p) { this.writeSeq += 1; this.setDelivery(p, "local", this.writeSeq); }
+    if (p) { this.namedEdits.add(p); this.writeSeq += 1; this.setDelivery(p, "local", this.writeSeq); }
     if (p && !this.isOwnFile(p)) this.diskNames.note(p);
     const waitMs = storeStateWaitMs(p);
-    if (!waitMs) this.activity();
+    if (!waitMs) {
+      this.activity();
+      if (p && this.state.state === "synced") this.working();
+    }
     if (this.stopped || this.parked()) return;
     if (waitMs) { if (!this.storeStateSince.has(waitMs)) this.storeStateSince.set(waitMs, this.clock.now()); this.armStoreState(); return; }
     const rec = RECORD.test(storeCanon(p));
@@ -589,7 +593,7 @@ class SyncEngine {
           } while (this.again && !this.stopped);
         }
       } finally { this.running = null; }
-      if (delay === this.settings.fetchMs && this.state.state === "synced") {
+      if (delay === this.settings.fetchMs && (this.state.state === "synced" || (this.state.state === "waiting" && !this.state.message))) {
         const active = this.isActive(), now = this.clock.now();
         delay = this.idleDelay(active);
         if (active && this.teamActive()) delay = Math.min(delay, 5000);
@@ -857,7 +861,12 @@ class SyncEngine {
         try { await this.checkCrossed(""); } catch (err) { this._log("warn", "sync.access-audit-failed", { error: String(err?.name || "Error") }); }
       }
       this.failures = 0; this.lastFailure = "";
-      this.set({ state: "synced", message: "", detail: "", at: this.clock.now(), ...counts });
+      if (!counts.ahead && !counts.behind) {
+        for (const [p, e] of this.deliveries) if (e.state === "committed") this.setDelivery(p, "pushed", e.seq);
+      }
+      const late = this.writeSeq > this.commitSeq && [...this.namedEdits].some(p => !storeStateWaitMs(p));
+      const pending = late || [...this.accessHeld].some(([p, e]) => e.reason === "typing" && this.deliveries.get(p)?.state === "local");
+      this.set({ state: pending ? "waiting" : "synced", message: "", detail: "", at: pending ? this.state.at : this.clock.now(), ...counts });
       return this.settings.fetchMs;
     } catch (err) { return await this.fail(err); }
     finally {
@@ -1172,8 +1181,14 @@ class SyncEngine {
     this.lastFetch = { tracking: repo.tracking, url: repo.url, at: this.clock.now(), empty };
   }
 
-  commitLocal(repo, options) { return this.withCommitIndex(index => this.commitThrough(index, repo, options)).finally(() => this.renames.endStep()); }
-  async commitThrough(index, repo, { flush = false } = {}) {
+  async commitLocal(repo, options) {
+    const named = this.namedEdits;
+    this.namedEdits = new Set();
+    try { return await this.withCommitIndex(index => this.commitThrough(index, repo, options, named)); }
+    catch (err) { for (const p of named) this.namedEdits.add(p); throw err; }
+    finally { this.renames.endStep(); }
+  }
+  async commitThrough(index, repo, { flush = false } = {}, notices) {
     this.dirty = this.unsavedNotes.size > 0; this.lastFull = this.clock.now(); this.windowOpen = this.windowRecordsOnly = false; this.commitSeq = this.writeSeq; this.heldConflicts.beginStep();
     await this.readPrivateNames();
     await this.settleNotes();
@@ -1181,7 +1196,9 @@ class SyncEngine {
     await this.heldConflicts.sort();
     if (!this.auditState) await this.loadAudit().catch(() => {});
     const respelt = await this.commitSpelling(repo), kept = await this.keptConfig(), { turn } = this.renames;
-    const entries = parseStatus(await this.git.text(["status", "--porcelain=v1", "-z", "--untracked-files=all"])), listed = new Set(entries.map(e => e.path));
+    const entries = parseStatus(await this.git.text(["status", "--porcelain=v1", "-z", "--untracked-files=all"]));
+    await this.indexChecks.check(this, index, entries, notices);
+    const listed = new Set(entries.map(e => e.path));
     this.noteCommitted(respelt.filter(p => !listed.has(p)));
     this.missing = new Set(entries.flatMap(e => [...(deletedOf(e) ? [e.path] : []), ...(e.from ? [e.from] : [])]));
     this.hooks.removals?.settle([...this.missing]);
@@ -1714,7 +1731,10 @@ class SyncEngine {
   async meetNotes() {
     const met = await this.hooks.saveEditors?.(), { saved = [], failed = [] } = met || {};
     this.unsavedNotes = new Set(failed);
-    if (saved.length) this.dirty = this.changedDuring = true;
+    if (saved.length) {
+      for (const p of saved) this.namedEdits.add(p);
+      this.dirty = this.changedDuring = true;
+    }
     if (failed.length) { this.dirty = true; this.announce("logPages", { level: "warn", event: "sync.notes-unsaved", paths: failed }); }
   }
   async meetPulledNotes(changed, before, alone) {
