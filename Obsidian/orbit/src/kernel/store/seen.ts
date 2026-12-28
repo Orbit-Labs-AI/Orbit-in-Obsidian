@@ -90,6 +90,11 @@ export class Order {
   stamp = (stamp: Stamp): Stamp => this.first.get(this.name(stamp.act)) ?? stamp;
   absent = (id: ActId): boolean => !this.seen.has(id) && !this.skipped.has(id);
 
+  notePrivate(act: Act): void {
+    this.personal.add(...splitId(act.act));
+    for (const change of act.do) this.privateIds.add(change.id);
+  }
+
   #request(act: Act): boolean {
     if (!act.req) return false;
     const sort = (ids: readonly string[] = []) => [...new Set(ids.map(this.name))].sort();

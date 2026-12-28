@@ -1,4 +1,4 @@
-import { canonical, digest, LAST_N, parents, splitId, type Act, type ActId } from "./act.ts";
+import { canonical, digest, LAST_N, parents, type Act, type ActId } from "./act.ts";
 import type { Rec, Stamp } from "../declare.ts";
 import type { AnyCollection, Archive, Difference, Health, Look } from "./record.ts";
 import { writeWhole, type Host } from "./host.ts";
@@ -266,10 +266,7 @@ export class Store {
   #receive(line: Act, history: boolean, mine = this.privateAct(line.act)): void {
     const order = this.#order;
     if (order.seen.has(line.act) || order.blocked.has(line.act)) return;
-    if (mine) {
-      order.personal.add(...splitId(line.act));
-      for (const c of line.do) this.#privateIds.add(c.id);
-    }
+    if (mine) order.notePrivate(line);
     for (const { act, past, twin } of order.take(line, history, this.#mark)) {
       if (this.privateAct(act.act)) this.#personalN = Math.max(this.#personalN, act.n);
       else this.#n = Math.max(this.#n, act.n);
@@ -593,9 +590,10 @@ export class Store {
     const { unread, missing, unwritten } = await this.check();
     const aside: Health["aside"] = unread.flatMap(([path, reason]) => {
       const why = reason.startsWith("not-allowed:") ? "not-allowed" : reason.includes("newer") ? "newer" : reason.includes("unrecognised") ? "not-ours" : reason.includes("cut") ? "altered" : "malformed";
-      if (path.startsWith("private/")) return [{ path: "private/log/", why, says: { en: "A private file needs attention on this device.", zh: "这台设备上有私密文件需要检查。" } }];
+      const mine = path.startsWith("private/");
       const lines = /invalid lines: ([0-9, ]+)/.exec(reason)?.[1]?.split(",").map(Number) ?? [0];
-      return lines.map(line => ({ path, ...(line && { line }), why, says: { en: reason, zh: "记录无法读取，已单独保留。" } }));
+      const says = mine ? { en: "A private file needs attention on this device.", zh: "这台设备上有私密文件需要检查。" } : { en: reason, zh: "记录无法读取，已单独保留。" };
+      return lines.map(line => ({ path: mine ? "private/log/" : path, ...(line && { line }), why, says }));
     });
     const absent = [...new Set(missing)].map(act => {
       const waiting = this.#order.waiting.get(act);
