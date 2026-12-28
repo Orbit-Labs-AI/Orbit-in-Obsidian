@@ -36,6 +36,6 @@ Hands one request that a person has confirmed to the built-in agent on this devi
 
 Give one item to the point `agent.drivers` with `agent: "alphaino"`. Without exactly one, the agent is unavailable.
 
-1. `terms(request)` reads what is known on this device and calls no provider. It is asked for the offer and again at the click. `cannot("limit")` and the like refuse in words.
-2. `run(handoff)` works until `handoff.signal` ends and answers with `null` or the reason why there is no answer. A run ends after 15 minutes.
+1. `terms(request, as)` reads what is known on this device and calls no provider. `as` is the agent as a caller: it may only read, and it ends with the preview. It is asked for the offer and again at the click. `cannot("limit")` and the like refuse in words.
+2. `handoff.as` is the same for the run and ends with it. `run(handoff)` works until `handoff.signal` ends and answers with `null` or the reason why there is no answer. A run ends after 15 minutes.
 3. `handoff.publish(write)` is the only way to an answer, once for each run. `write` is called when the store has noted that the answer is being written, so a stop before that prevents it and a later one is refused. `write` ends when its outcome is certain, or refuses with `uncertain`. The end of `run` closes the handoff: a write that began before is awaited for up to 60 seconds, a later one is refused.
