@@ -1,9 +1,9 @@
 import { blanks, items, openItem, openNew, parts, showing, type BlankKey, type ItemCode, type ItemData, type PartCode, type PartData, type Values } from "../../contracts/detail.ts";
-import { Refusal, type Item, type Key } from "../../kernel/index.ts";
+import { Refusal, type Item, type Key, type Name } from "../../kernel/index.ts";
 import { state } from "../../ui/index.ts";
 import { Blank } from "./blank.ts";
 import { onlyHere, Page, type Home, type Note, type Part, type Ports } from "./page.ts";
-import { along } from "./rules.ts";
+import { along, fitting, sameDraft } from "./rules.ts";
 
 export type Shown = Page | Blank;
 export interface Stage { show(shown: Shown, how: "open" | "into" | "instead"): void; back(): void; close(): void }
@@ -51,7 +51,7 @@ export class Desk {
       this.#homes = new Map(all.flatMap(({ of: { collections = [], labels = {} } }) => collections.flatMap(of => { const kind = Object.values(of.key)[0]?.prefix; return kind && of.place !== "device" ? [[kind, { of, labels }] as const] : []; })));
     });
     ports.stay.live(blanks, {}, rows => {
-      this.waiting.value = rows.map(row => ({ key: row.key, title: String((row.values as Values)["title"] ?? "") }));
+      this.waiting.value = rows.filter(row => sameDraft(row, ports.stay.me, ports.stay.workspace.name)).map(row => ({ key: row.key, title: String((row.values as Values)["title"] ?? "") }));
     });
   }
 
@@ -83,7 +83,9 @@ export class Desk {
     await this.#ready;
     const kind = this.#kinds.find(one => one.data.creates?.by.id === by);
     if (!kind) throw new Refusal("no-page", openNew.refuses["no-page"]);
-    const key: BlankKey = `blank:${this.ports.random()}`, blank = new Blank(this.ports, kind.data, kind.code ?? await kind.load(), key, values, this.ports.wait);
+    const { values: fit, unfit } = fitting(kind.data, this.ports.stay.workspace.kind, values);
+    if (unfit.length) { const names = this.#names(kind, unfit); throw new Refusal("no-place", { zh: `空白页上没有地方显示：${names.zh}。`, en: `The empty page has no place for this: ${names.en}.` }); }
+    const key: BlankKey = `blank:${this.ports.random()}`, blank = new Blank(this.ports, kind.data, kind.code ?? await kind.load(), key, fit, this.ports.wait);
     if (byAgent && this.top) {
       await blank.keep();
       this.ports.tell({ key, title: blank.title, says: offered, blank: key });
@@ -93,18 +95,29 @@ export class Desk {
     return "dialog";
   }
 
+  #names(kind: Kind, names: readonly string[]): Name {
+    const said = names.map(name => this.#homes.get(kind.data.kind)?.labels[name] ?? kind.data.fields[name]?.name ?? { zh: name, en: name });
+    return { zh: said.map(one => one.zh).join("、"), en: said.map(one => one.en).join(", ") };
+  }
+  #draft(key: BlankKey) {
+    const { stay } = this.ports, row = stay.get(blanks, key);
+    return row && sameDraft(row, stay.me, stay.workspace.name) ? row : undefined;
+  }
+
   async resume(key: BlankKey): Promise<boolean> {
-    const row = this.#unkept.get(key) ?? this.ports.stay.get(blanks, key), kind = row && this.#kinds.find(one => one.data.creates?.by.id === row.by);
+    const row = this.#unkept.get(key) ?? this.#draft(key), kind = row && this.#kinds.find(one => one.data.creates?.by.id === row.by);
     if (!row || !kind) return false;
     if (this.#ground.peek().some(shown => shown.key === key)) return true;
-    const blank = new Blank(this.ports, kind.data, kind.code ?? await kind.load(), key, row.values as Values, this.ports.wait, true);
+    const { values, unfit } = fitting(kind.data, this.ports.stay.workspace.kind, row.values as Values, true);
+    const blank = new Blank(this.ports, kind.data, kind.code ?? await kind.load(), key, values, this.ports.wait, true);
+    if (unfit.length) { const names = this.#names(kind, unfit); blank.trouble.value = { zh: `这里没有地方显示：${names.zh}。新建时不会带上。`, en: `This page has no place for: ${names.en}. It will not be part of what you create.` }; }
     const made = row.sent ? await blank.became() : null;
     if (made) { await blank.leave(); await this.open({ item: made }); return true; }
     this.#place(blank, this.top instanceof Blank ? "instead" : this.top ? "into" : "open");
     return true;
   }
   async forget(key: BlankKey): Promise<void> {
-    const row = this.ports.stay.get(blanks, key), kind = row && this.#kinds.find(one => one.data.creates?.by.id === row.by);
+    const row = this.#draft(key), kind = row && this.#kinds.find(one => one.data.creates?.by.id === row.by);
     if (kind) await new Blank(this.ports, kind.data, kind.code ?? await kind.load(), key, row.values as Values, this.ports.wait, true).drop();
   }
 
