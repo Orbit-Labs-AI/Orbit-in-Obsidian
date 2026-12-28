@@ -59,8 +59,9 @@ export function readView(input: unknown): BoardView {
 function preferences(input: unknown, tab: BoardTab): Data {
   const raw = data(input)
   if (record(raw.tabs)) return data(raw.tabs[tab])
-  const { sorts, directions, includeBroadcast, postsStatus, postsKind, archivedOpen, showSecondary, ...options } = raw
-  if (record(sorts) && tab in sorts) options.sort = sorts[tab]
+  const { sortBy, sorts, directions, includeBroadcast, postsStatus, postsKind, archivedOpen, showSecondary, ...options } = raw
+  if (sortBy !== undefined) options.sort = sortBy
+  else if (record(sorts) && tab in sorts) options.sort = sorts[tab]
   if (record(directions) && tab in directions) options.dir = directions[tab]
   if (tab === "tasks") {
     if (options.showCanceled == null && typeof showSecondary === "boolean") options.showCanceled = showSecondary
@@ -112,8 +113,8 @@ export function migrateView({ team, device, saved, visit }: Dev23Views = {}, tab
     preferences(shared.values ?? shared, tab), preferences(visit, tab),
   ]
   const options: Data = { density: "comfortable", ...Object.fromEntries(layers.flatMap(layer => Object.entries(layer))) }
-  const { groupBy, sortBy, sort, dir, showDone, filters, ...rest } = options
-  const field = String(sortBy ?? sort)
+  const { groupBy, sort, dir, showDone, filters, ...rest } = options
+  const field = String(sort)
   const natural = ["priority", "created", "updated", "recent", "activity"].includes(field) ? "desc" : "asc"
   const direction = dir === "asc" || dir === "desc" ? dir : natural
   const folded = Object.fromEntries(layers.flatMap(layer => Object.entries(data(layer.folded)).map(([key, value]) => [foldName(key), value])))
