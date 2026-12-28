@@ -59,7 +59,7 @@ export const Toolbar = component({
   const measure = () => {
     if (!bar.current || ui.props.peek().along === "column") return;
     const all = buttons(), wide = (button: HTMLElement) => button.offsetWidth;
-    const win = bar.current.ownerDocument.defaultView!, said = (button: HTMLElement) => { const words = button.lastElementChild as HTMLElement; return win.getComputedStyle(words).position === "absolute" ? words.offsetWidth : 0; };
+    const win = bar.current.ownerDocument.defaultView!, said = (button: HTMLElement) => { const words = button.querySelector<HTMLElement>(".orbit-unfolding-action-words")!; return win.getComputedStyle(words).position === "absolute" ? words.offsetWidth : 0; };
     const more = all.pop()!, room = bar.current.clientWidth, count = fitting(all.map(wide), all.map(said), wide(more), said(more), room);
     fits.value = count;
     tight.value = all.slice(0, count).reduce((sum, button) => sum + wide(button), wide(more) + said(more)) > room;

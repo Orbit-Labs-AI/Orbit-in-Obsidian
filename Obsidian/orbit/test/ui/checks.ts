@@ -16,6 +16,21 @@ const read = (screen: Screen, box: string, index: number) => screen.run((box: st
   return { words: slip.textContent!, on: "a slip" as const, under: under.map(other => other.textContent!) };
 }, box, index, CONTROLS);
 
+/** Every name of an action that can be read now, beside it or on a slip, and the words of the page that lie below one beside it. */
+export const names = (screen: Screen, box: string) => screen.run((box: string) => {
+  const shown = [...document.querySelectorAll<HTMLElement>(box + " .orbit-unfolding-action-words")].filter(words => { const { visibility, clipPath } = getComputedStyle(words), group = words.closest(".orbit-toolbar-group"); return visibility === "visible" && ![clipPath, group ? getComputedStyle(group).clipPath : ""].some(cut => cut.includes("100%")); });
+  const text = document.createTreeWalker(document.querySelector(box)!, NodeFilter.SHOW_TEXT), over: string[] = [];
+  for (let node = text.nextNode(); node; node = text.nextNode()) {
+    const range = document.createRange();
+    range.selectNodeContents(node);
+    for (const words of shown) if (!words.closest("button")!.contains(node) && !node.parentElement!.closest(".orbit-unfolding-action")) {
+      const { left, right, top, bottom } = words.getBoundingClientRect();
+      if ([...range.getClientRects()].some(rect => rect.width > 0 && rect.left < right - 1 && rect.right > left + 1 && rect.top < bottom - 2 && rect.bottom > top + 2)) over.push(node.textContent!);
+    }
+  }
+  return { names: [...shown.map(words => words.textContent!), ...[...document.querySelectorAll(".orbit-layer[data-kind=hint]:not([data-leaving])")].map(slip => slip.textContent!)], over };
+}, box);
+
 /** The keyboard goes through all controls of a group. For each: its own words, those that can be read, and what they lie over. */
 export async function focuses(screen: Screen, box: string): Promise<readonly Omit<Approach, "moved" | "covered">[]> {
   await screen.move({ x: 1, y: 1 });
