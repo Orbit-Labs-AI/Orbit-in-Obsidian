@@ -295,7 +295,9 @@ test(
     const scopeKeys = (triggers.scope as unknown as { keys: { modifiers: string[]; key: string; func: (e: unknown) => unknown }[] }).keys;
     assert.equal(scopeKeys.some(k => k.key === " " || k.key === "Space"), false, "Space must never be bound to choose");
 
+    assert.equal(triggers.hasOpenList(), false);
     triggers.onTrigger({ line: 0, ch: 7 }, fake.editor);
+    assert.equal(triggers.hasOpenList(), true);
     const rows = triggers.getSuggestions() as { trigger: Trigger; item: string }[];
     (triggers as unknown as SuggestList).suggestions!.setSuggestions!(rows);
 
@@ -303,6 +305,7 @@ test(
     assert.ok(modEnter);
     const modRes = modEnter.func({ isComposing: false, keyCode: 13 });
     assert.equal(modRes, false, "Mod+Enter in a note without trigger.now must consume the key and only close");
+    assert.equal(triggers.hasOpenList(), false);
     assert.equal(chosenCalls.length, 0, "Mod+Enter in list without trigger.now must close without choosing or starting");
     assert.equal(fake.getState().doc.toString(), "Ask @Al");
 

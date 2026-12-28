@@ -134,7 +134,7 @@ export function createEditorServices(
         triggers: () => [...triggerSuggest.all],
         noteMarks: () => runtime.noteMarks?.() ?? [],
         notePanels: () => runtime.notePanels?.() ?? [],
-        isSuggestOpen: () => triggerSuggest.isOpen,
+        isSuggestOpen: () => triggerSuggest.hasOpenList(),
       });
 
       const shared: Shared = {

@@ -183,6 +183,7 @@ const probeModule: Module = {
           "e2e.comment-marks": {
             watch(host) {
               probe.markHosts.set(host.pane, host);
+              let seeded = false;
               const apply = () => {
                 if (host.note !== "Note.md") return;
                 const sample = host.slice(0, Math.min(host.length, 400));
@@ -210,10 +211,17 @@ const probeModule: Module = {
                     data: { thread: "thread:comment-2" },
                   });
                 }
-                host.set(marks);
+                if (marks.length) {
+                  seeded = true;
+                  host.set(marks);
+                }
               };
               apply();
+              const stopChange = host.onChange(() => {
+                if (!seeded) apply();
+              });
               return () => {
+                stopChange();
                 probe.markHosts.delete(host.pane);
               };
             },

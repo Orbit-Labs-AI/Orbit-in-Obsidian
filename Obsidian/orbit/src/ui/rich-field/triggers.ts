@@ -253,7 +253,7 @@ export class Triggers extends EditorSuggest<Row> {
     );
   }
 
-  get isOpen(): boolean {
+  hasOpenList(): boolean {
     return this.#open !== null;
   }
 

@@ -46,9 +46,37 @@ export async function runEditorNotesAppCheck() {
       await leaf.openFile(file, { state: { mode: "source", source: false } });
     }, NOTE_PATH);
 
-    await hand.until("note marks rendered in Live Preview", () =>
-      Boolean(document.querySelector(".orbit-note-mark[data-orbit-mark-id='thread:comment-1']")),
-    );
+    try {
+      await hand.until("note marks rendered in Live Preview", () =>
+        Boolean(document.querySelector(".orbit-note-mark[data-orbit-mark-id='thread:comment-1']")),
+      );
+    } catch (error) {
+      const diag = await hand.run(() => {
+        const app = (window as any).app;
+        const probe = (window as any).__orbitEditorNotesProbe;
+        const view = app.workspace.activeEditor?.editor?.cm;
+        const orbit = app.plugins?.plugins?.orbit?.running?.orbit;
+        return {
+          hasProbe: Boolean(probe),
+          parts: orbit?.parts?.() ?? [],
+          problems: (orbit?.problems ?? []).map((p: any) => ({
+            where: p.where,
+            error: p.error instanceof Error ? p.error.stack ?? p.error.message : String(p.error),
+          })),
+          markHostPanes: probe ? [...probe.markHosts.keys()] : [],
+          panelHostPanes: probe ? [...probe.panelHosts.keys()] : [],
+          docLen: view?.state?.doc?.length ?? -1,
+          activeFile: app.workspace.activeEditor?.file?.path ?? null,
+          orbitRunning: Boolean(orbit),
+          markEls: document.querySelectorAll(".orbit-note-mark").length,
+          lineEls: document.querySelectorAll(".orbit-note-mark-line").length,
+        };
+      });
+      const inspectErr = await session.inspectOrbit().catch(() => null);
+      throw new Error(
+        `${error instanceof Error ? error.message : String(error)} | diag=${JSON.stringify(diag)} | errors=${JSON.stringify(inspectErr?.consoleErrors ?? [])}`,
+      );
+    }
 
     const markClickRes = await hand.run(async () => {
       const mark = document.querySelector(".orbit-note-mark[data-orbit-mark-id='thread:comment-1']") as HTMLElement;

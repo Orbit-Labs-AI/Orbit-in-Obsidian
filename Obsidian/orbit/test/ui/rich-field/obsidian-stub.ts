@@ -109,9 +109,9 @@ export class EditorSuggest {
       this.selectedItem = index;
     },
   };
-  constructor(app) { this.app = app; }
+  constructor(app) { this.app = app; this.isOpen = false; }
   setInstructions() {}
-  close() {}
+  close() { this.isOpen = false; }
 }
 export class FuzzySuggestModal {
   app;

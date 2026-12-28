@@ -67,41 +67,39 @@ export default implement(editorModule, context => {
     });
   }
 
-  const syncPointItems = <Data, Code>(
+  const makePointSync = <Data, Code>(
     target: Map<string, { readonly id: string; readonly data: Data; readonly code: Code }>,
-    items: readonly Item<Data, Code>[],
     notify: () => void,
   ) => {
-    const activeIds = new Set(items.map(item => item.id));
-    target.clear();
-    for (const item of items) {
-      if (item.code) {
-        target.set(item.id, { id: item.id, data: item.data, code: item.code });
-      } else {
-        void item.load().then(
-          code => {
-            if (context.signal.aborted || !code || !activeIds.has(item.id)) return;
-            target.set(item.id, { id: item.id, data: item.data, code });
-            notify();
-          },
-          () => {},
-        );
+    let generation = 0;
+    return (items: readonly Item<Data, Code>[]) => {
+      const current = ++generation;
+      target.clear();
+      for (const item of items) {
+        if (item.code) {
+          target.set(item.id, { id: item.id, data: item.data, code: item.code });
+        } else {
+          void item.load().then(
+            code => {
+              if (context.signal.aborted || !code || generation !== current) return;
+              target.set(item.id, { id: item.id, data: item.data, code });
+              notify();
+            },
+            () => {},
+          );
+        }
       }
-    }
-    notify();
+      notify();
+    };
   };
 
-  const stopTriggers = context.items(triggers, items => {
-    syncPointItems<TriggerData, TriggerCode>(liveTriggers, items, () => mounted?.syncTriggers());
-  });
+  const syncTriggerItems = makePointSync<TriggerData, TriggerCode>(liveTriggers, () => mounted?.syncTriggers());
+  const syncNoteMarkItems = makePointSync<NoteMarksData, NoteMarksCode>(liveNoteMarks, () => mounted?.syncNoteMarks?.());
+  const syncNotePanelItems = makePointSync<NotePanelsData, NotePanelsCode>(liveNotePanels, () => mounted?.syncNotePanels?.());
 
-  const stopNoteMarks = context.items(noteMarks, items => {
-    syncPointItems<NoteMarksData, NoteMarksCode>(liveNoteMarks, items, () => mounted?.syncNoteMarks?.());
-  });
-
-  const stopNotePanels = context.items(notePanels, items => {
-    syncPointItems<NotePanelsData, NotePanelsCode>(liveNotePanels, items, () => mounted?.syncNotePanels?.());
-  });
+  const stopTriggers = context.items(triggers, syncTriggerItems);
+  const stopNoteMarks = context.items(noteMarks, syncNoteMarkItems);
+  const stopNotePanels = context.items(notePanels, syncNotePanelItems);
 
   context.hear(leaving, async () => {
     await mounted?.flush();
