@@ -70,10 +70,11 @@ test("each forbidden edge names the importer, import and broken rule, including 
 
 test("every source layer enforces its row for each target and import form", t => {
   const rows = [
-    ["main", "src/main.ts", "kernel contracts platform ui shared modules other host"],
+    ["main", "src/main.ts", "kernel contracts platform ui shared registry host"],
+    ["registry", "src/modules/index.ts", "kernel contracts modules other"],
     ["shared", "src/shared/from.ts", "shared contracts:type"],
-    ["kernel", "src/kernel/from.ts", "kernel shared"],
     ["contracts", "src/contracts/from.ts", "contracts kernel"],
+    ["kernel", "src/kernel/from.ts", "kernel shared"],
     ["platform", "src/platform/from.ts", "platform kernel contracts shared host desktop:dynamic"],
     ["desktop", "src/platform/desktop/from.ts", "desktop platform kernel contracts shared host node electron"],
     ["ui", "src/ui/from.ts", "ui kernel contracts shared host"],
@@ -126,7 +127,8 @@ test("every source layer enforces its row for each target and import form", t =>
 
 test("the host, a module and its own files, worker and desktop adapter can use their public dependencies", t => {
   const root = fixture(t, {
-    "src/main.ts": 'import "obsidian"; import "./contracts/task.ts"; import "./platform/api.ts"; import "./modules/a/main.ts";',
+    "src/main.ts": 'import "obsidian"; import "./contracts/task.ts"; import "./platform/api.ts"; import "./modules/index.ts";',
+    "src/modules/index.ts": 'import "../contracts/task.ts"; import "./a/main.ts"; import("./b/code.ts")',
     "src/shared/string.ts": 'import type { Task } from "../contracts/task.ts"; export const label = (document: string): Task => ({ id: document.trim() })',
     "src/kernel/port.ts": 'export * from "../shared/string.ts"',
     "src/contracts/common.ts": 'export type Id = string',
