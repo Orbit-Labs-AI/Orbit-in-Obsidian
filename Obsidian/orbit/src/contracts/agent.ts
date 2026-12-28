@@ -1,6 +1,6 @@
 import {
   collection, contract, give, key, list, maybe, moment, one, operation, orNull, point, Refusal, shape, text, writes,
-  type By, type Gesture, type Key, type Of, type Rec, type Speaker, type Stop, type Watch, type Words,
+  type By, type Gesture, type Item, type Key, type Of, type Rec, type Speaker, type Stop, type Watch, type Words,
 } from "../kernel/index.ts";
 import { asked, isWhole, type Ask, type CannotAsk, type NewRequest, type RequestKey, type Requests } from "./mention.ts";
 
@@ -105,7 +105,7 @@ export const stopRequest = operation({
   name: { zh: "停止请求", en: "Stop the request" },
   what: { zh: "停止正在处理的请求；还没有到达的请求从此不能开始。回答开始写入后不能再停止。", en: "Stops a request that is being worked on; one that hasn’t arrived yet can never begin. Once the answer is being written it is too late." },
   input: shape({ request: key("request", { zh: "哪一个请求", en: "Which request" }) }),
-  writes: [writes(requests, { create: true, fields: ["state"] })],
+  writes: [writes(requests, { create: true, fields: ["state", "on", "terms", "answer"] })],
   refuses: { "not-trusted": { zh: "只有这台设备的本人可以停止请求", en: "Only the person of this device can stop a request" }, late: { zh: "回答已经在写入，不能再停止", en: "The answer is already being written, so it can’t be stopped" } },
 });
 
@@ -118,20 +118,8 @@ export const moveRequest = operation({
   name: { zh: "记录请求的进度", en: "Record the progress of a request" },
   what: { zh: "只由处理这个请求的运行自己记录。", en: "Recorded only by the run that works on the request." },
   input: shape({ request: key("request"), run: key("run"), to: one(["publishing", "answered", "failed"]), why: orNull(one(reasons)), answer: orNull(item) }),
-  writes: [writes(requests, { fields: ["state", "why", "answer"] })],
+  writes: [writes(requests, { fields: ["state", "why", "answer", "on", "terms"] })],
   refuses: { over: refusals.over },
-});
-
-export const forgetRequests = operation({
-  id: "agent.forget-requests",
-  feature: "agent.progress",
-  does: "write",
-  silent: true,
-  agent: "asks",
-  name: { zh: "清理旧请求", en: "Clear old requests" },
-  what: { zh: "只保留最近 500 个请求的详情；更早的请求在最晚开始时间之前仍会记住，以免重新开始。", en: "Keeps the details of the newest 500 requests; an older one is remembered until its latest start has passed, so it can’t begin again." },
-  input: shape({}),
-  writes: [writes(requests, { delete: true, fields: ["on", "terms", "answer"] })],
 });
 
 export interface Handoff {
@@ -152,7 +140,8 @@ export const drivers = point<{ readonly agent: string }, Driver>({
   id: "agent.drivers", feature: "agent.request", name: { zh: "在这台设备上运行 Agent", en: "Runs an agent on this device" },
 });
 
-export const desk = point<Record<never, never>, { readonly session: string }>({
+type Here = { readonly session: string; hold(request: NewRequest): () => void };
+export const desk = point<Record<never, never>, Here>({
   id: "agent.desk", feature: "agent.progress", name: { zh: "正在处理请求的地方", en: "Where requests are worked on" },
 });
 
@@ -161,7 +150,7 @@ export const agentModule = contract({
   name: { zh: "Agent", en: "Agents" },
   what: { zh: "把一个由本人确认的请求交给这台设备上的 Agent，并如实显示进度。", en: "Hands a request that the person confirmed to the agent on this device and says truly how far it came." },
   collections: [requests],
-  operations: { createRequest, forgetRequests, moveRequest, stopRequest },
+  operations: { createRequest, moveRequest, stopRequest },
   points: [desk, drivers],
   gives: [give(desk, { id: "agent.here", feature: "agent.progress", data: {} })],
 });
@@ -200,57 +189,52 @@ const ofKernel: Readonly<Record<string, CannotAsk | "plan-changed">> = {
   "plan-changed": "plan-changed", off: "off", unknown: "unavailable", failed: "unavailable", "too-long": "unavailable",
 };
 const isBusy = (error: unknown): boolean => error instanceof Refusal && error.code === "stale";
-const codeOf = (error: unknown): CannotAsk | "plan-changed" | null => {
-  if (!(error instanceof Refusal)) return null;
-  const said = error.detail as { readonly cannot?: CannotAsk } | null;
-  return said?.cannot ?? ofKernel[error.code] ?? null;
-};
+const codeOf = (error: unknown): CannotAsk | "plan-changed" | null =>
+  error instanceof Refusal ? (error.detail as { readonly cannot?: CannotAsk } | null)?.cannot ?? ofKernel[error.code] ?? null : null;
 
-export function requestsBy(stay: Speaker & Pick<Watch, "get" | "live">, press: () => Gesture | undefined): Requests {
+export function requestsBy(stay: Speaker & Pick<Watch, "get" | "live" | "items">, press: () => Gesture | undefined): Requests {
   stay.live(requests, {}, () => undefined);
+  let here: Item<Record<never, never>, Here> | undefined, seenDesk = false;
+  const ready = Promise.withResolvers<void>(), end = new AbortController(), done = (): void => { end.abort(); ready.resolve(); };
+  stay.items(desk, ([one]) => { seenDesk = true; here = one; done(); });
+  if (stay.signal.aborted) done(); else AbortSignal.any([stay.signal, end.signal]).onabort = done;
   const rowOf = (request: RequestKey): RequestRow | null | undefined => {
-    try { return stay.get(requests, request) ?? null; } catch (error) {
-      if (error instanceof Refusal) return undefined;
-      throw error;
-    }
+    try { return stay.get(requests, request) ?? null; } catch (error) { if (error instanceof Refusal) return undefined; throw error; }
+  };
+  const had = (request: NewRequest): null | "over" | "reused" | undefined => {
+    const row = rowOf(request.ask.request), stands = row && standsAs(row, request);
+    return stands === "here" ? null : stands || undefined;
   };
   const offer: Requests["offer"] = async request => {
-    try {
-      const { out, plan } = await stay.call(createRequest, request, { dry: true });
-      return plan ? { offer: out, seal: plan.seal } : { cannot: "unavailable" };
-    } catch (error) {
-      const code = codeOf(error);
-      if (!code || code === "plan-changed") throw error;
-      return { cannot: code };
-    }
+    try { const { out, plan } = await stay.call(createRequest, request, { dry: true }); return plan ? { offer: out, seal: plan.seal } : { cannot: "unavailable" }; }
+    catch (error) { const code = codeOf(error); if (!code || code === "plan-changed") throw error; return { cannot: code }; }
   };
   return {
     offer,
     async create(request, seal) {
-      const had = (): null | "over" | "reused" | undefined => {
-        const row = rowOf(request.ask.request), stands = row && standsAs(row, request);
-        return stands === "here" ? null : stands || undefined;
-      };
-      const before = had();
+      const before = had(request);
       if (before !== undefined) return before;
+      const gesture = press();
+      let release: (() => void) | undefined;
       try {
-        await stay.call(createRequest, request, { plan: seal, press: press() });
+        if (seal && !stay.by.agent && stay.by.person === request.ask.asker) {
+          if (!seenDesk) await ready.promise;
+          const live = here && (here.code ?? await here.load());
+          if (!stay.signal.aborted) release = live?.hold(request);
+        }
+        await stay.call(createRequest, request, { plan: seal, press: gesture });
         return null;
       } catch (error) {
+        release?.();
         if (isBusy(error)) await offer(request);
-        const now = had();
+        const now = had(request);
         if (now !== undefined) return now;
         const code = codeOf(error);
         if (!code) throw error;
         return code;
       }
     },
-    known(request) {
-      const row = rowOf(request);
-      return row ? "here" : row === null ? "never" : "unsure";
-    },
-    async stop(request) {
-      for (;;) try { return void await stay.call(stopRequest, { request }); } catch (error) { if (!isBusy(error)) throw error; }
-    },
+    known(request) { const row = rowOf(request); return row ? "here" : row === null ? "never" : "unsure"; },
+    async stop(request) { for (;;) try { return void await stay.call(stopRequest, { request }); } catch (error) { if (!isBusy(error)) throw error; } },
   };
 }
