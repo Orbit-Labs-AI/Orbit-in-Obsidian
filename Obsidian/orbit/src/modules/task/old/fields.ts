@@ -1,5 +1,5 @@
 import { priorities, statuses, type Priority, type Status } from "../../../contracts/task.ts";
-import { canonical, oneLine, plain, shorten, UUID, type Remark } from "../../../shared/old.ts";
+import { canonical, oneLine, plain, shorten, timeOf, UUID, type Remark } from "../../../shared/old.ts";
 import { isDay } from "../../../shared/day.ts";
 
 export type Edition = "team" | "personal";
@@ -9,7 +9,7 @@ export interface OldTask {
   readonly edition: Edition;
   readonly kind: "page" | "events" | "journal" | "note" | "document" | "line";
   readonly place: OldPlace;
-  readonly at?: string;
+  readonly home?: { readonly as: "line" | "note"; readonly path: string; readonly at: string; readonly words: string };
   readonly title: string;
   readonly description: string;
   readonly status: Status;
@@ -40,14 +40,14 @@ export interface OldTask {
   readonly updatedBy: string;
   readonly deletedAt?: string;
 }
-export type OldField = Exclude<keyof OldTask, "id" | "edition" | "kind" | "place" | "at" | "deletedAt">;
+export type OldField = Exclude<keyof OldTask, "id" | "edition" | "kind" | "place" | "home" | "deletedAt">;
 type Rule<T> = readonly [none: T, read: (value: unknown) => T | undefined];
 type Rules = { readonly [F in OldField]: Rule<OldTask[F]> };
 
 const words = (most = 1_024): Rule<string> => ["", value => typeof value === "string" && value.length <= most ? value : undefined];
 const id: Rule<string> = ["", value => value === "" || typeof value === "string" && UUID.test(value) ? value : undefined];
 const person: Rule<string> = ["", value => typeof value === "string" && value.length <= 80 && !/[\r\n\0]/.test(value) ? value.trim() : undefined];
-const moment: Rule<string> = ["", value => value === "" || typeof value === "string" && value.length <= 40 && Number.isFinite(Date.parse(value)) ? value : undefined];
+const moment: Rule<string> = ["", value => value === "" || typeof value === "string" && value.length <= 40 && Number.isFinite(timeOf(value)) ? value : undefined];
 const list = ([, read]: Rule<string>): Rule<readonly string[]> => [[], value => {
   if (!Array.isArray(value)) return;
   const found = value.map(read);
@@ -75,10 +75,11 @@ const known = new Set<string>([...oldFields, "version", "id"]);
 
 export const says = {
   value: { zh: "这个字段的值无法识别，任务已保留，原值附在这里。", en: "The value of this field can't be understood. The task is kept, and the value stands here as it was." },
-  status: { zh: "旧状态无法识别，任务先放在“待规划”，请重新选择。", en: "The old state can't be understood. The task waits in Backlog; choose its state." },
+  status: { zh: "旧状态无法识别，任务先放在“待规划”，请重新选择。", en: "The old status can't be understood. The task waits in Backlog; choose its status." },
+  permission: { zh: "旧权限无法识别，任务先只允许提出人修改，请重新选择。", en: "The old permission can't be understood. For now only the person who asked may change the task; choose again." },
   unknown: { zh: "Orbit 不认识这个字段，原值附在这里。", en: "Orbit doesn't know this field. It stands here as it was." },
-  title: { zh: "标题超过 300 字，完整标题附在这里。", en: "The title was longer than 300 characters. The whole title stands here." },
-  untitled: { zh: "任务没有可读的标题。", en: "The task has no title that can be read." },
+  title: { zh: "标题超过 300 字，已截短，完整标题附在这里。", en: "The title was longer than 300 characters, so it was shortened. The whole title stands here." },
+  untitled: { zh: "任务没有可读的标题，暂时显示为“?”。", en: "The task has no title that can be read, so it is shown as “?” for now." },
 } as const;
 
 type About = Pick<Remark, "path" | "line" | "endLine" | "id">;
@@ -102,7 +103,8 @@ export function readFields(given: Given, about: About, remarks: Remark[], base: 
       continue;
     }
     if (field === "status") found[field] = "backlog";
-    remarks.push({ is: "value", says: field === "status" ? says.status : says.value, words: typeof value === "string" ? value : canonical(value), field, ...about });
+    if (field === "permission") found[field] = "owner";
+    remarks.push({ is: "value", says: field === "status" || field === "permission" ? says[field] : says.value, words: typeof value === "string" ? value : canonical(value), field, ...about });
   }
   for (const field of Object.keys(given)) if (!known.has(field)) remarks.push({ is: "value", says: says.unknown, words: canonical(given[field]), field, ...about });
   return titled(found as unknown as Fields, about, remarks);

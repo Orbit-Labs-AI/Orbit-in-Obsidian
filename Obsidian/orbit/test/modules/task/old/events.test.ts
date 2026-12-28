@@ -47,16 +47,16 @@ test("a damaged line, a newer one and conflict marks leave the other lines reada
   const create = event(1, 1, "create"), cut = event(2, 2, "update", { title: "Lost" }).slice(0, 90), newer = JSON.stringify({ schema: 2, id: uuid(1) });
   const { tasks, remarks } = read(["\uFEFF" + create, "<<<<<<< HEAD", event(3, 3, "update", { priority: "low" }), "=======", newer, ">>>>>>> origin", cut]);
   assert.deepEqual([tasks[0]!.title, tasks[0]!.priority], ["Print", "low"]);
-  assert.deepEqual(remarks.map(one => [one.is, one.words, one.line]), [["damaged", newer, 4], ["damaged", cut, 6]]);
+  assert.deepEqual(remarks.map(one => [one.is, one.words, one.line]), [["version", undefined, undefined], ["damaged", newer, 4], ["damaged", cut, 6]]);
 });
 
-test("an event with one unreadable value still counts for the rest of it", () => {
+test("an event with an unknown status moves the task to Backlog and still counts for the rest of it", () => {
   const { tasks, remarks } = read([event(1, 1, "create"), event(2, 2, "update", { status: "blocked", title: "New" })]);
-  assert.deepEqual([tasks[0]!.status, tasks[0]!.title], ["todo", "New"]);
+  assert.deepEqual([tasks[0]!.status, tasks[0]!.title], ["backlog", "New"]);
   assert.deepEqual(remarks.map(one => [one.field, one.words]), [["status", "blocked"]]);
 });
 
-test("a change whose beginning hasn't arrived shows the task it carries, a deletion alone is named", () => {
+test("a change whose beginning hasn't arrived shows the task it carries, a deletion alone is kept for it", () => {
   assert.equal(read([], [event(2, 2, "update", { title: "Here first" })]).tasks[0]!.title, "Here first");
-  assert.deepEqual(read([event(2, 2, "delete")]).remarks.map(one => [one.is, one.id]), [["link", uuid(1)]]);
+  assert.deepEqual(read([event(2, 2, "delete")]).gone?.map(one => [one.id, one.at]), [[uuid(1), "2026-09-02T00:00:00.000Z"]]);
 });

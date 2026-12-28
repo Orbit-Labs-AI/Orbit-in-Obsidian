@@ -47,22 +47,22 @@ export function fenceTracker() {
 }
 
 const OURS = /^<{7}(?:[ \t]|$)/, BASE = /^\|{7}(?:[ \t]|$)/, THEIRS = /^={7}[ \t]*$/, END = /^>{7}(?:[ \t]|$)/;
-export const isConflictLine = (text: string) => OURS.test(text) || BASE.test(text) || THEIRS.test(text) || END.test(text);
+type Side = "both" | "ours" | "base" | "theirs" | "mark";
+export function sidesOf(lines: readonly Line[]): Side[] {
+  let side: Side = "both";
+  return lines.map(({ text }, at) => {
+    if (side === "both" && OURS.test(text) && closes(lines, at)) side = "ours";
+    else if (side === "ours" && BASE.test(text)) side = "base";
+    else if ((side === "ours" || side === "base") && THEIRS.test(text)) side = "theirs";
+    else if (side === "theirs" && END.test(text)) side = "both";
+    else return side;
+    return "mark";
+  });
+}
 export function versionsOf(lines: readonly Line[]): readonly (readonly Line[])[] {
   if (!lines.some(one => OURS.test(one.text)) || !lines.some(one => END.test(one.text))) return [lines];
-  const ours: Line[] = [], theirs: Line[] = [];
-  let side = "both", split = false;
-  for (const [at, one] of lines.entries()) {
-    if (side === "both" && OURS.test(one.text) && closes(lines, at)) { side = "ours"; split = true; }
-    else if (side === "ours" && BASE.test(one.text)) side = "base";
-    else if ((side === "ours" || side === "base") && THEIRS.test(one.text)) side = "theirs";
-    else if (side === "theirs" && END.test(one.text)) side = "both";
-    else {
-      if (side === "both" || side === "ours") ours.push(one);
-      if (side === "both" || side === "theirs") theirs.push(one);
-    }
-  }
-  return split ? [ours, theirs] : [lines];
+  const sides = sidesOf(lines), of = (own: Side) => lines.filter((_, at) => sides[at] === "both" || sides[at] === own);
+  return sides.includes("mark") ? [of("ours"), of("theirs")] : [lines];
 }
 function closes(lines: readonly Line[], from: number) {
   let middle = false;

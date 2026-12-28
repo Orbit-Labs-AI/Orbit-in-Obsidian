@@ -29,6 +29,7 @@ const simple = { "<!-- orbit-tasks:begin -->": "begin", "<!-- orbit-tasks:end --
 
 function markOf(line: string, at: number): Mark | null {
   const text = line.trimEnd();
+  if (/^\s*>/.test(text)) return null;
   const second = text.indexOf("<!-- orbit-task:{", 1);
   if (second > 0 && text.includes('"title":')) return { at, is: "task", json: text.slice(second + 16, text.lastIndexOf("}") + 1), bent: true };
   if (text.startsWith("<!-- orbit-")) {
@@ -73,6 +74,7 @@ const idIn = (json: string) => /"id":"([0-9a-f-]{36})"/.exec(json)?.[1] ?? "";
 
 function marksOf(lines: readonly Line[]): Mark[] {
   const marks: Mark[] = [], ignored = new Set<number>(), fence = fenceTracker();
+  const starts = lines.findIndex(one => one.text.trimEnd() === "<!-- orbit-tasks:begin -->"), ends = lines.findLastIndex(one => one.text.trimEnd() === "<!-- orbit-tasks:end -->"), isProse = (at: number) => starts >= 0 && ends > starts && (at < starts || at > ends);
   let inside = false, inRegion = false, isExample = false, isWhole = true, whole: Set<string> | null = null, id = "", opened = -1, kept = 0, state = { inside, inRegion, id };
   for (let at = 0; at <= lines.length; at++) {
     const hidden = fence.open ? markOf(lines[at]?.text ?? "", at) : null;
@@ -96,7 +98,7 @@ function marksOf(lines: readonly Line[]): Mark[] {
       fence.reset();
     }
     const mark = markOf(text, at);
-    if (!mark || (inside && mark.is === "task" && mark.bent) || (inside && mark.is === "meta")) continue;
+    if (!mark || (mark.is === "task" && mark.bent && (inside || isProse(at))) || (inside && mark.is === "meta")) continue;
     if (mark.is === "content") { inside = true; fence.reset(); }
     else if (mark.is === "content-end") { inside = false; fence.reset(); }
     else if (mark.is === "task") { inside = false; id = idIn(mark.json); }
@@ -121,18 +123,18 @@ const says = {
   marks: { zh: "这项任务前后的标记有损坏，请核对它的说明。", en: "The marks around this task are damaged. Check its description." },
   words: { zh: "这些文字写在任务的说明之外，没有放进任务。", en: "These words stood in the task outside its description and aren't part of the task." },
   comments: { zh: "有人直接改过这里的评论副本。评论另行导入，改动过的文字附在这里。", en: "Somebody typed into this copy of the comments. Comments are taken over on their own; the changed text stands here." },
-  shown: { zh: "页面上写的是另一个标题。", en: "The page shows another title." },
-  box: { zh: "复选框与记录的状态不同，已按复选框处理。原状态附在这里。", en: "The checkbox and the recorded state differed. The checkbox counts; the recorded state stands here." },
-  place: { zh: "复选框、分组和记录的状态互不相同，已按记录处理。", en: "Checkbox, section and recorded state differ. The recorded state counts." },
-  conflict: { zh: "这一页留有未解决的 Git 冲突，两个版本都已读取。", en: "This page holds an unsettled Git conflict. Both versions were read." },
+  shown: { zh: "笔记里写的是另一个标题。", en: "The note shows another title." },
+  box: { zh: "复选框与记录的状态不同，已按复选框处理。原状态附在这里。", en: "The checkbox and the recorded status differed. The checkbox counts; the recorded status stands here." },
+  place: { zh: "复选框、分组和记录的状态互不相同，已按记录处理。", en: "Checkbox, section and recorded status differ. The recorded status counts." },
+  conflict: { zh: "这篇笔记留有未解决的 Git 冲突，两个版本都已读取。", en: "This note holds an unsettled Git conflict. Both versions were read." },
 } as const;
 
-export function readTaskPage(path: string, text: string, all: readonly Line[] = linesOf(text)): TaskPage {
+export function readTaskPage(path: string, text: string, edition: Edition, all: readonly Line[] = linesOf(text)): TaskPage {
   const versions = versionsOf(all), tasks: OldTask[] = [], remarks: Damaged[] = [], used = new Set<number>();
   let first = Infinity, last = -1;
   const seen = new Set<string>();
   for (const lines of versions) {
-    const read = readVersion(path, lines, used);
+    const read = readVersion(path, edition, lines, used);
     for (const one of read.tasks) { const key = canonical(one); if (!seen.has(key)) { seen.add(key); tasks.push(one); } }
     for (const one of read.remarks) { const key = canonical(one); if (!seen.has(key)) { seen.add(key); remarks.push(one); } }
     if (read.first <= read.last) { first = Math.min(first, read.first); last = Math.max(last, read.last); }
@@ -149,7 +151,7 @@ export function readTaskPage(path: string, text: string, all: readonly Line[] = 
   return { tasks, remarks, region: { from: all[first]!.from, to: all[last]!.to }, rest };
 }
 
-function readVersion(path: string, lines: readonly Line[], used: Set<number>) {
+function readVersion(path: string, edition: Edition, lines: readonly Line[], used: Set<number>) {
   const marks = marksOf(lines), tasks: OldTask[] = [], remarks: Damaged[] = [];
   if (!marks.some(one => one.is === "begin" || one.is === "end" || one.is === "section" || (one.is === "task" && PAGE.test(path)))) return { tasks, remarks, first: 0, last: -1 };
   let section = "", last = lines[marks.at(-1)!.at]!.line;
@@ -165,7 +167,7 @@ function readVersion(path: string, lines: readonly Line[], used: Set<number>) {
     while (stop > mark.at + 1 && !lines[stop - 1]!.text.trim()) stop--;
     const twin = marks[next];
     if (mark.is === "task" && own.length === 1 && twin?.is === "task" && twin.json === mark.json) { used.add(lines[mark.at]!.line); continue; }
-    readBlock(path, lines.slice(mark.at, stop), own.map(one => ({ ...one, at: one.at - mark.at })), section, closed, tasks, remarks);
+    readBlock(path, edition, lines.slice(mark.at, stop), own.map(one => ({ ...one, at: one.at - mark.at })), section, closed, tasks, remarks);
     for (let at = mark.at; at < stop; at++) used.add(lines[at]!.line);
     last = Math.max(last, lines[stop - 1]!.line);
   }
@@ -180,7 +182,7 @@ function pieces(json: string): Given {
   return found;
 }
 
-function readBlock(path: string, lines: readonly Line[], marks: readonly Mark[], section: string, closed: boolean, tasks: OldTask[], remarks: Damaged[]) {
+function readBlock(path: string, edition: Edition, lines: readonly Line[], marks: readonly Mark[], section: string, closed: boolean, tasks: OldTask[], remarks: Damaged[]) {
   const head = marks[0]!, place = { path, line: lines[0]!.line, endLine: lines.at(-1)!.line };
   const find = <I extends Mark["is"]>(is: I) => marks.find((one): one is Extract<Mark, { is: I }> => one.is === is);
   const end = find("task-end"), content = find("content"), contentEnd = find("content-end"), comments = find("comments");
@@ -201,7 +203,7 @@ function readBlock(path: string, lines: readonly Line[], marks: readonly Mark[],
   const ids = [given?.id, line?.id, end?.id, head.is === "task" ? idIn(head.json) : ""].filter((one): one is string => typeof one === "string" && UUID.test(one));
   const id = ids[0], isNewer = typeof given?.version === "number" && given.version > 1;
   const build = (fields: Given, notes: Remark[]): OldTask => {
-    const edition: Edition = Object.hasOwn(fields, "owner") ? "team" : "personal", about = { ...place, id: id! };
+    const about = { ...place, id: id! };
     const read = readFields({ ...fields, ...(edition === "personal" && line?.shown ? { title: line.shown } : {}) }, about, notes, { rank: place.line, title: line?.shown ?? "" });
     const boxed = line ? boxStatus(line.box) : read.status;
     let { status } = read;
