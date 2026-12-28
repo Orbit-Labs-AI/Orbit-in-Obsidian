@@ -65,7 +65,6 @@
     --orbit-pen: color-mix(in oklab, var(--orbit-here) 72%, var(--orbit-ground));
     --orbit-cover: var(--background-modifier-cover);
     --orbit-ink: var(--text-normal);
-    --orbit-danger: var(--orbit-crit);
     --orbit-shadow: var(--shadow-l);
     --orbit-round: var(--radius-m);
     --orbit-text: var(--font-text-size);

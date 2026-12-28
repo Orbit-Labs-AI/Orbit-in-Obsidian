@@ -5,16 +5,20 @@ const plain = { name: ["坏样例", "Broken example"], purpose: ["让检查失�
 type Setup = (ui: Ui<Record<never, never>, Record<never, never>>) => () => Child;
 const make = (id: string, setup: Setup) => component({ ...plain, id }, setup);
 
+const over = (name: string, presses: "auto" | "none") => make(name, () => () => createElement("div", { style: { display: "flex", width: "60px" } },
+  createElement("style", null, `.${name} { position: relative } .${name}-words { position: absolute; left: 100%; opacity: 0; pointer-events: none } .${name}:hover .${name}-words { opacity: 1; pointer-events: ${presses} }`),
+  createElement("button", { class: name }, "＋", createElement("span", { class: `${name}-words` }, "Words")), createElement("button", { class: "neighbour" }, "B")));
+
 /** One mistake each, the way it is really made. Every check has to find its own. */
 export const broken = {
   /** The words take their place when they appear, so the neighbour moves. */
   jumping: make("jumping", () => () => createElement("div", { style: { display: "flex" } },
     createElement("style", null, ".jumping-words { display: none } .jumping:hover .jumping-words { display: inline }"),
     createElement("button", { class: "jumping" }, "＋", createElement("span", { class: "jumping-words" }, "Words")), createElement("button", { class: "neighbour" }, "B"))),
-  /** The words lie over the neighbour, so a press on them does something else. */
-  covering: make("covering", () => () => createElement("div", { style: { display: "flex", width: "60px" } },
-    createElement("style", null, ".covering { position: relative } .covering-words { position: absolute; left: 100%; opacity: 0; pointer-events: none } .covering:hover .covering-words { opacity: 1 }"),
-    createElement("button", { class: "covering" }, "＋", createElement("span", { class: "covering-words" }, "Words")), createElement("button", { class: "neighbour" }, "B"))),
+  /** The words lie over the neighbour and take its presses. */
+  covering: over("covering", "auto"),
+  /** The words lie over the neighbour, and a press on them is a press on it. */
+  seeThrough: over("see-through", "none"),
   /** Listens to every Escape, also to the one of the input method. */
   hasty: make("hasty", ui => {
     const open = { value: true };

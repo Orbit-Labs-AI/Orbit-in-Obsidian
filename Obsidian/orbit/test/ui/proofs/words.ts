@@ -73,7 +73,7 @@ export const words: readonly Proof[] = [
   } },
   { name: "words and links can be hit: 24 px for a pointer, 44 px for a finger", async run({ screen }) {
     const small = (least: number) => screen.run((least: number) => {
-      for (const { declaration, examples } of orbit.stock) if (!["dialog", "tree-table", "text-field", "icon-button"].includes(declaration.id)) orbit.stand(declaration.id, (ground, life) => examples.map(example => example.draw(ground, life)), "width:340px;padding:10px");
+      for (const { declaration, examples } of orbit.stock) if (!["dialog", "tree-table", "text-field"].includes(declaration.id)) orbit.stand(declaration.id, (ground, life) => examples.map(example => example.draw(ground, life)), "width:340px;padding:10px");
       const found = [...document.querySelectorAll<HTMLElement>(".bench :is(button, [role=button], [role=link])")].filter(element => getComputedStyle(element).visibility === "visible" && ![...element.getClientRects()].every(rect => rect.height >= least - 0.6 && rect.width >= 24)).map(element => `${element.className} ${element.textContent} ${[...element.getClientRects()].map(rect => `${Math.round(rect.width)}x${Math.round(rect.height)}`)}`);
       orbit.clear();
       return [...new Set(found)];
@@ -105,6 +105,14 @@ export const words: readonly Proof[] = [
       assert.deepEqual([await places(), await screen.run(() => [...document.querySelectorAll("#shelf [role=radio]")].map(option => option.getAttribute("aria-checked")))], [before, ["false", "false", "true", "false"]]);
       await screen.click(await screen.at("#shelf [role=radio]", 0));
     }
+  } },
+  { name: "an option that cannot be chosen says why, stays reachable and is not chosen", async run({ screen }) {
+    await shelf(screen, "segmented", 2);
+    await screen.key("Tab"); await screen.key("ArrowRight");
+    const { role, name, description, disabled } = await heard(screen);
+    assert.deepEqual([role, name.replace(/\s+/g, ""), description, disabled], ["radio", "语义", "索引还在建立，大约还要 3 分钟", true]);
+    await screen.key("Enter");
+    assert.equal(await screen.run(() => document.activeElement!.getAttribute("aria-checked")), "false");
   } },
   { name: "a filter says whether it is on, and one in effect is removed with Delete", async run({ screen }) {
     await shelf(screen, "filter-chip", 0);

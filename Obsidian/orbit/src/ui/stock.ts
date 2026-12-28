@@ -17,8 +17,6 @@ import { examples as filterChip } from "./parts/filter-chip/examples.ts";
 import { FilterChip } from "./parts/filter-chip/filter-chip.ts";
 import { examples as firstStart } from "./parts/first-start/examples.ts";
 import { FirstStart } from "./parts/first-start/first-start.ts";
-import { examples as iconButton } from "./parts/icon-button/examples.ts";
-import { IconButton } from "./parts/icon-button/icon-button.ts";
 import { examples as interactiveBlock } from "./parts/interactive-block/examples.ts";
 import { InteractiveBlock } from "./parts/interactive-block/interactive-block.ts";
 import { examples as itemLink } from "./parts/item-link/examples.ts";
@@ -61,7 +59,6 @@ export const groups = {
 } as const satisfies Record<string, Words>;
 
 export const stock: readonly { readonly group: keyof typeof groups; readonly declaration: Declaration; readonly examples: readonly Example[] }[] = [
-  { group: "actions", declaration: IconButton.declaration, examples: iconButton },
   { group: "words", declaration: EditableWord.declaration, examples: editableWord },
   { group: "words", declaration: SentencePattern.declaration, examples: sentencePattern },
   { group: "words", declaration: ItemLink.declaration, examples: itemLink },

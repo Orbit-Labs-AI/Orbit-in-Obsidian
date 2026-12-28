@@ -1,5 +1,6 @@
 // Runs the proofs in the real Obsidian, in an isolated profile and vault, with its own popout windows.
 import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
+import { createServer } from "node:net";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { Cdp, Host } from "../../../orbit-collab-core/e2e/host.mjs";
@@ -8,13 +9,16 @@ import { prove } from "./kit/prove.ts";
 import { Screen } from "./kit/screen.ts";
 import { serve, styles } from "./kit/serve.ts";
 import { actions } from "./proofs/actions.ts";
+import { dialog } from "./proofs/dialog.ts";
 import { inside } from "./proofs/inside.ts";
 import { layers } from "./proofs/layers.ts";
 import { parts } from "./proofs/parts.ts";
 import { table } from "./proofs/table.ts";
 import { words } from "./proofs/words.ts";
 
-const PORT = Number(process.env.ORBIT_UI_PORT ?? 9785), ID = "orbit-ui-proof";
+const ID = "orbit-ui-proof";
+/** A free one, so that several runs go side by side. */
+const PORT = await new Promise((done, fail) => { const server = createServer().once("error", fail).listen(0, "127.0.0.1", () => { const { port } = server.address(); server.close(() => done(port)); }); });
 /** Proofs that change the size of the window itself or need a touch screen run only on the page. */
 const PAGE_ONLY = /above a keyboard|by a finger|moved and stretched|for a finger|a finger opens/;
 const MAIN = `const obsidian = require("obsidian");
@@ -61,7 +65,7 @@ try {
     throw new Error("Obsidian opened no window");
   };
   const wanted = process.argv[2] ? new RegExp(process.argv[2]) : null;
-  for (const proof of [...inside, ...layers, ...parts, ...table, ...actions, ...words]) {
+  for (const proof of [...inside, ...dialog, ...layers, ...parts, ...table, ...actions, ...words]) {
     if (PAGE_ONLY.test(proof.name) || wanted && !wanted.test(proof.name)) continue;
     const began = Date.now();
     try { await prove(proof, { screen, popout }); console.log(`✔ ${proof.name} (${Date.now() - began} ms)`); }

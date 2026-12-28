@@ -1,5 +1,5 @@
 import { createElement, createRef } from "preact";
-import { component, state, type Child, type State } from "../../component.ts";
+import { component, state, type Child, type Live, type State } from "../../component.ts";
 import { Draft } from "../../draft.ts";
 import { Icon } from "../../icon.ts";
 import { composing, openLayer, type Layer } from "../../layers.ts";
@@ -85,6 +85,7 @@ export const Composer = component({
     label: s.words(),
     placeholder: s.preset(s.words(), ["写点什么，输入 @ 可提及人、Agent 或笔记…", "Write something, or type @ to mention people, agents, or notes…"]),
     draftKey: s.optional(s.text()),
+    draftBase: s.optional(s.own<string | Live<string>>()),
     workspace: s.preset(s.choice("personal", "team"), "team"),
     audience: s.optional(s.own<ComposerAudience>()),
     attachments: s.optional(s.bound(s.own<readonly ComposerAttachment[]>())),
@@ -115,9 +116,16 @@ export const Composer = component({
     emptyHint: ["先写点内容或附带一项资料", "Write a message or attach context first"],
     draftRestored: ["已恢复上次未发送的草稿", "Restored unsaved draft"],
     draftSaved: ["草稿已保存", "Draft saved"],
+    draftUnkept: ["这台设备存不下草稿，关闭程序后内容会丢失，请先发送或复制。", "This device has no room for your draft; send or copy it before closing."],
+    draftNewer: ["已发送；之后输入的内容还没有发送。", "Sent; what you typed since has not been sent yet."],
+    overtaken: ["别人也改了这条内容，现在是：", "Somebody else changed this text. It now says:"],
+    overtakenChoose: ["先选好用哪一份，再发送。", "Choose which version to keep, then send."],
+    keepMine: ["用我的", "Keep mine"],
+    takeTheirs: ["用对方的", "Take theirs"],
     clearDraft: ["清除草稿", "Clear draft"],
     retry: ["重试发送", "Retry"],
     sendFailed: ["发送失败，已保留正文。", "Could not send; your text is kept."],
+    sendFailedUnkept: ["发送失败；设备存不下草稿，文字仍留在输入框里。", "Could not send; this device could not store a draft, but your text stays here."],
     confirmRemote: ["将把这条请求发给 {target}，确认发送吗？", "This will wake {target}. Send now?"],
     confirmSend: ["确认发送", "Send now"],
     removed: ["已移除附件：{name}", "Removed attachment: {name}"],
@@ -138,11 +146,15 @@ export const Composer = component({
     failed: ["发送失败，保留正文并可重试", "Send failed: keeps text and offers Retry"],
   },
 }, ui => {
-  const initialKey = ui.props.peek().draftKey;
-  const draft = initialKey ? new Draft(initialKey, { text: "" }, ui.host.keep, ui.host.clock) : null;
+  const initialProps = ui.props.peek();
+  const isLiveBase = (value: string | Live<string> | undefined): value is Live<string> => typeof value === "object" && value !== null && typeof value.peek === "function";
+  const initialBase = isLiveBase(initialProps.draftBase) ? initialProps.draftBase.peek() : (initialProps.draftBase ?? "");
+  const draft = initialProps.draftKey ? new Draft(initialProps.draftKey, { text: initialBase }, ui.host.keep, ui.host.clock) : null;
   const localText = state("");
   const textSignal = draft ? draft.fields.text : localText;
   const restored = state(Boolean(draft?.restored));
+  const newerWaiting = state(false);
+  const overtakenHeld = state(false);
   const picks = state<readonly ComposerPick[]>([]);
   const errorWords = state<Words | null>(null);
   const pendingRemote = state<ComposerPick | null>(null);
@@ -158,6 +170,10 @@ export const Composer = component({
 
   if (draft) {
     ui.life.own(() => draft.flush());
+    if (isLiveBase(initialProps.draftBase)) {
+      const liveBase = initialProps.draftBase;
+      ui.life.effect(() => { draft.follow({ text: liveBase.value }); });
+    }
   }
 
   const closeMentions = () => {
@@ -185,7 +201,6 @@ export const Composer = component({
     const inserted = `@${choice.name} `;
     const next = current.slice(0, from) + inserted + current.slice(caret);
     textSignal.value = next;
-    draft?.touch();
     if (!picks.peek().some(p => p.id === choice.id)) {
       picks.value = [...picks.peek(), { id: choice.id, kind: choice.kind, name: choice.name, behalf: choice.behalf, remote: choice.remote }];
     }
@@ -283,21 +298,35 @@ export const Composer = component({
 
     if (draft) {
       sending.value = true;
+      newerWaiting.value = false;
       const outcome = await draft.save(async () => { await props.onSend(payload); });
       sending.value = false;
+      if (outcome === "overtaken") {
+        overtakenHeld.value = true;
+        return;
+      }
+      overtakenHeld.value = false;
       if (outcome === "failed") {
-        errorWords.value = ["发送失败，已保留正文。", "Could not send; your text is kept."];
+        const failure = draft.failure.peek();
+        if (failure) ui.ground.report(failure.error);
+        errorWords.value = draft.unkept.peek()
+          ? ["发送失败；设备存不下草稿，文字仍留在输入框里。", "Could not send; this device could not store a draft, but your text stays here."]
+          : ["发送失败，已保留正文。", "Could not send; your text is kept."];
         return;
       }
       if (outcome === "stored") {
-        draft.follow({ text: "" });
-        draft.discard();
+        if (props.draftBase === undefined) {
+          draft.follow({ text: "" });
+          draft.discard();
+        }
         restored.value = false;
         picks.value = [];
         if (props.attachments) props.attachments.value = [];
         ui.life.frame(grow);
       } else if (outcome === "stored, but newer input waits") {
-        draft.follow({ text: "" });
+        if (props.draftBase === undefined) draft.follow({ text: "" });
+        restored.value = false;
+        newerWaiting.value = true;
       }
       return;
     }
@@ -379,6 +408,8 @@ export const Composer = component({
     const modelChoice = models && model ? models.find(opt => opt.id === model.value) : undefined;
     const thinkingChoice = thinkingLevels && thinking ? thinkingLevels.find(opt => opt.id === thinking.value) : undefined;
     const remote = pendingRemote.value;
+    const isUnkept = Boolean(draft?.unkept.value);
+    const isOvertaken = Boolean(draft && draft.overtaken.value.length > 0);
     const showDraftBar = restored.value && Boolean(draft?.changed.value);
 
     return createElement("div", {
@@ -426,11 +457,23 @@ export const Composer = component({
           ui.life.frame(grow);
         },
       })),
+    isOvertaken && draft && createElement("div", { ...ui.at("overtaken"), role: "alert" },
+      createElement("div", ui.at("overtaken-copy"),
+        overtakenHeld.value && createElement("p", ui.at("overtaken-choose"), ui.say("overtakenChoose")),
+        createElement("p", ui.at("overtaken-text"), ui.say("overtaken")),
+        draft.fields.text.stored.value && createElement("blockquote", ui.at("overtaken-quote"), draft.fields.text.stored.value)),
+      createElement("div", ui.at("confirm-actions"),
+        createElement(Button, { label: ["用我的", "Keep mine"], tone: "quiet", icon: "check", onPress: () => { overtakenHeld.value = false; draft.fields.text.insist(); } }),
+        createElement(Button, { label: ["用对方的", "Take theirs"], tone: "quiet", icon: "undo-2", onPress: () => { overtakenHeld.value = false; draft.fields.text.yield(); ui.life.frame(grow); } }))),
+    isUnkept && createElement("div", { ...ui.at("error"), role: "alert" },
+      createElement("span", ui.at("error-text"), ui.say("draftUnkept"))),
+    newerWaiting.value && Boolean(draft?.changed.value) && createElement("div", { ...ui.at("draft-bar"), role: "status" },
+      createElement("span", ui.at("draft-note"), ui.say("draftNewer"))),
     createElement("div", ui.at("editor"),
       field
         ? field({
           value: textSignal,
-          onInput: () => { draft?.touch(); },
+          onInput: () => {},
           onSubmit: () => { void dispatchSend(false); },
         })
         : [
@@ -444,7 +487,6 @@ export const Composer = component({
             placeholder: ui.say(placeholder),
             onInput: (event: Event) => {
               textSignal.value = (event.target as HTMLTextAreaElement).value;
-              draft?.touch();
               grow();
               syncMentionMenu();
             },
@@ -479,7 +521,6 @@ export const Composer = component({
             const needsSpace = current.length > 0 && !/\s$/.test(current);
             const next = `${current}${needsSpace ? " " : ""}@`;
             textSignal.value = next;
-            draft?.touch();
             mentionStart.value = next.length - 1;
             mentionQuery.value = "";
             openMentions(areaRef.current ?? mentionBtnRef.current);
@@ -517,7 +558,7 @@ export const Composer = component({
             },
           }))),
       createElement("div", ui.at("commit"),
-        draft && draft.changed.value && !restored.value && createElement("span", ui.at("saved-hint"), ui.say("draftSaved")),
+        draft && draft.changed.value && !restored.value && !isUnkept && createElement("span", ui.at("saved-hint"), ui.say("draftSaved")),
         onCancel && createElement(Button, { label: ["取消", "Cancel"], tone: "quiet", onPress: onCancel }),
         streaming && hasContent && createElement(Button, {
           label: ["加入下一条", "Queue follow-up"],

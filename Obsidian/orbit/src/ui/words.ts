@@ -3,6 +3,20 @@ export type Language = "zh" | "en";
 /** The same sentence in both languages. A bare string is not Words, so text without a translation does not compile. */
 export type Words = readonly [zh: string, en: string];
 
+type Space = " " | "\t" | "\n" | "\r";
+type Trim<S extends string> = S extends `${Space}${infer Rest}` ? Trim<Rest> : S extends `${infer Rest}${Space}` ? Trim<Rest> : S;
+export type NonBlank<S extends string> = string extends S ? S : Trim<S> extends "" ? never : S;
+export type NonEmptyWords<W> = W extends readonly [infer Zh extends string, infer En extends string]
+  ? readonly [NonBlank<Zh>, NonBlank<En>]
+  : W;
+
+export function assertWords(words: Words, where: string): Words {
+  if (!Array.isArray(words) || words.length !== 2 || typeof words[0] !== "string" || typeof words[1] !== "string" || !words[0].trim() || !words[1].trim()) {
+    throw new Error(`${where}: words must not be empty in either language`);
+  }
+  return words;
+}
+
 export const inLanguage = (words: Words, language: Language): string => words[language === "zh" ? 0 : 1];
 
 /** Data that reads the same in every language: a title, a name, a path. */
