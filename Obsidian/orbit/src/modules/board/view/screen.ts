@@ -8,6 +8,7 @@ import { Board, pair, type Row } from "./board.ts"
 import { due, finishing, project, steps, who } from "./change.ts"
 import { chips, faces, filters, inEffect, wordsOfFilter } from "./find.ts"
 import { Rows, whens } from "./rows.ts"
+import { ChangedStrip, MissingViewBar, unsupportedLine, viewBesideNote, ViewHeading } from "./views.ts"
 
 const words = {
   all: ["全部任务", "All tasks"], search: ["搜索任务", "Search tasks"], create: ["新建任务", "New task"], layout: ["布局", "Layout"], tasks: ["任务", "Tasks"],
@@ -58,9 +59,10 @@ const Foot = component({
   props: { board: s.own<Board>() }, words, role: "none", keys: [], states: { rest: ["平时", "At rest"] },
 }, () => ({ board }) => {
   const shown = board.shown.value, today = board.layout.value === "today", { hidden } = shown ?? {}, view = board.view.value, later = board.tasks.value?.items.reduce((sum, item) => sum + Number(item.today === "later"), 0) ?? 0
-  if (!shown || !hidden) return h(FootLine, {}, null)
-  if (!board.tasks.value!.items.length) return h(FootLine, {}, null)
-  if (today) return h(FootLine, {}, [sentence(fill(words.today, { n: shown.count }), {}), later > 0 && h(Button, { label: fill(words.backlog, { n: later }), onPress: () => board.all("later") })])
+  const extra = unsupportedLine(board.unsupported.value)
+  if (!shown || !hidden) return h(FootLine, {}, extra)
+  if (!board.tasks.value!.items.length) return h(FootLine, {}, extra)
+  if (today) return h(FootLine, {}, [sentence(fill(words.today, { n: shown.count }), {}), later > 0 && h(Button, { label: fill(words.backlog, { n: later }), onPress: () => board.all("later") }), extra])
   const left = Object.values(hidden.filters).reduce((sum, n) => sum + n, 0)
   const parts = [hidden.done && fill(words.done, { n: hidden.done }), hidden.canceled && fill(words.canceled, { n: hidden.canceled }), hidden.archived && fill(words.away, { n: hidden.archived }), left && fill(words.filtered, { n: left }), hidden.search && fill(words.searched, { n: hidden.search, words: view.search ?? "" })].filter(one => typeof one === "object")
   return h(FootLine, {}, [
@@ -69,6 +71,7 @@ const Foot = component({
     hidden.canceled > 0 ? h(Button, { label: words.showCanceled, onPress: () => board.set({ showCanceled: true }) }) : board.layout.value === "list" && view.showCanceled && h(Button, { label: words.hideCanceled, onPress: () => board.set({ showCanceled: undefined }) }),
     hidden.archived > 0 ? h(Button, { label: words.showArchived, onPress: () => board.set({ showArchived: true }) }) : view.showArchived && h(Button, { label: words.hideArchived, onPress: () => board.set({ showArchived: undefined }) }),
     (view.search !== undefined || view.filters !== undefined) && h(Button, { label: words.clear, onPress: () => board.clear() }),
+    extra,
   ])
 })
 
@@ -116,8 +119,12 @@ const BoardPage = component({
   const date = derived((): Words => { const day = new Date(`${board.today.value}T12:00:00`), at = (locale: string) => new Intl.DateTimeFormat(locale, { month: "long", day: "numeric", weekday: "long" }).format(day); return [at("zh-CN"), at("en")] })
   return () => {
     const today = board.layout.value === "today", some = (board.tasks.value?.items.length ?? 0) > 0, found = some && !today ? [...chips(board), ...inEffect(board)] : [], who = some ? faces(board) : []
+    const beside = today ? date.value : viewBesideNote(board)
     return h(Page, {
-      title: today ? pair(layouts.today) : words.all, ...today && { beside: date.value },
+      title: board.activeName.value,
+      heading: h(ViewHeading, { board }),
+      ...beside && { beside },
+      says: h(ChangedStrip, { board }),
       tools: [
         some && h(PlainField, { label: words.search, placeholder: words.search, value: typed, place: "cell", icon: "search", kind: "words" }),
         some && h(Button, { label: wordsOfFilter, icon: "list-filter", onPress: filters(board) }),
@@ -125,7 +132,7 @@ const BoardPage = component({
       ],
       controls: some ? [h(Segmented, { label: words.layout, value: layout, options }), !today && found.length > 0 && found, !narrow.value && who.length > 0 && who] : [],
       foot: h(Foot, { board }),
-    }, h(Faults, { board }), h(Shown, { board, rows }))
+    }, h(MissingViewBar, { board }), h(Faults, { board }), h(Shown, { board, rows }))
   }
 })
 
