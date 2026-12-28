@@ -48,6 +48,7 @@ interface PendingTrustedInput {
   readonly data: string;
   readonly timeStamp: number;
   readonly win: Window | null;
+  readonly event: Event;
 }
 
 const DIALOG_SELECTOR = ".modal-container, .orbit-dialog, .orbit-modal, [role='dialog'], [aria-modal='true']";
@@ -307,8 +308,12 @@ export function createObsidianPages(options: {
     inserted: string,
     deleted: number,
   ): boolean => {
-    if (!pending) return false;
-    if (!view.hasFocus) return false;
+    if (!pending || pending.event.defaultPrevented) return false;
+    const ownerDoc = view.contentDOM?.ownerDocument;
+    const focused = view.hasFocus || Boolean(
+      ownerDoc && (ownerDoc.activeElement === view.contentDOM || view.contentDOM.contains(ownerDoc.activeElement)),
+    );
+    if (!focused) return false;
     const perf = pending.win?.performance ?? (typeof performance !== "undefined" ? performance : null);
     if (perf && perf.now() - pending.timeStamp > TRUSTED_WINDOW_MS) return false;
     const docChanging = transactions.filter(tr => tr.docChanged);
@@ -348,22 +353,22 @@ export function createObsidianPages(options: {
           return;
         }
         if (inputType === "insertText" && typeof event.data === "string" && event.data.length > 0) {
-          pendingInputs.set(view, { kind: "text", data: event.data, timeStamp: event.timeStamp, win });
+          pendingInputs.set(view, { kind: "text", data: event.data, timeStamp: event.timeStamp, win, event });
         } else if (inputType === "insertCompositionText" || inputType === "insertFromComposition") {
-          pendingInputs.set(view, { kind: "compose", data: event.data ?? "", timeStamp: event.timeStamp, win });
+          pendingInputs.set(view, { kind: "compose", data: event.data ?? "", timeStamp: event.timeStamp, win, event });
         } else if (inputType === "insertLineBreak" || inputType === "insertParagraph") {
-          pendingInputs.set(view, { kind: "newline", data: "\n", timeStamp: event.timeStamp, win });
+          pendingInputs.set(view, { kind: "newline", data: "\n", timeStamp: event.timeStamp, win, event });
         } else if (inputType.startsWith("delete") && !inputType.includes("Drag")) {
-          pendingInputs.set(view, { kind: "delete", data: "", timeStamp: event.timeStamp, win });
+          pendingInputs.set(view, { kind: "delete", data: "", timeStamp: event.timeStamp, win, event });
         }
       },
       keydown(event, view) {
         if (!active || !event.isTrusted) return;
         const win = view.contentDOM.ownerDocument?.defaultView ?? null;
         if (event.key === "Enter") {
-          pendingInputs.set(view, { kind: "newline", data: "\n", timeStamp: event.timeStamp, win });
+          pendingInputs.set(view, { kind: "newline", data: "\n", timeStamp: event.timeStamp, win, event });
         } else if (event.key === "Backspace" || event.key === "Delete") {
-          pendingInputs.set(view, { kind: "delete", data: "", timeStamp: event.timeStamp, win });
+          pendingInputs.set(view, { kind: "delete", data: "", timeStamp: event.timeStamp, win, event });
         }
       },
       compositionend(event, view) {
@@ -372,7 +377,7 @@ export function createObsidianPages(options: {
         if (!isPageMarkdownView(info, markdownViewClass) || !isVaultFile(info.file) || !isPageEditorOf(info, view)) return;
         if (event.isTrusted) {
           const win = view.contentDOM.ownerDocument?.defaultView ?? null;
-          pendingInputs.set(view, { kind: "compose", data: event.data ?? "", timeStamp: event.timeStamp, win });
+          pendingInputs.set(view, { kind: "compose", data: event.data ?? "", timeStamp: event.timeStamp, win, event });
         }
         const path = info.file.path;
         queueMicrotask(() => {
@@ -509,7 +514,7 @@ export function createObsidianPages(options: {
     app.vault.on("modify", file => {
       if (!active || !isVaultFile(file) || !isMarkdownPath(file.path)) return;
       taintedSinceSave.delete(file);
-      void engine.onExternalDiskChange(file.path);
+      void engine.onExternalDiskChange(file.path).catch(() => {});
     }),
     app.vault.on("delete", file => {
       if (!active || !isVaultFile(file)) return;

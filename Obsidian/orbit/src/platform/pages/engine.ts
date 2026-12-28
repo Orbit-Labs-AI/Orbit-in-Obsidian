@@ -71,7 +71,9 @@ export class PagesEngine {
   readonly #diskBase = new Map<string, string>();
   readonly #closing = new Map<string, ClosingSnapshot[]>();
   readonly #paneKnown = new WeakMap<Pane, string>();
-  readonly #paneHeard = new WeakMap<Pane, string>();
+  readonly #paneHistory = new WeakMap<Pane, string[]>();
+  readonly #paneTick = new WeakMap<Pane, number>();
+  #tick = 0;
   readonly #inTurn = new Set<string>();
   readonly #selfWrites = new Map<string, string[]>();
   readonly #pendingExternal = new Set<string>();
@@ -112,6 +114,12 @@ export class PagesEngine {
     return clean ? this.#diskBase.get(clean) : undefined;
   }
 
+  heldSnapshots(path: string): readonly string[] {
+    const clean = isValidPagePath(path);
+    if (!clean) return [];
+    return (this.#closing.get(clean) ?? []).map(item => item.text);
+  }
+
   isInTurn(path: string): boolean {
     const clean = isValidPagePath(path);
     return clean !== null && this.#inTurn.has(clean);
@@ -130,19 +138,25 @@ export class PagesEngine {
     if (!this.#diskBase.has(clean)) this.#diskBase.set(clean, diskRaw);
     const text = managed.text();
     this.#paneKnown.set(managed.pane, text);
-    this.#paneHeard.set(managed.pane, text);
+    this.#paneTick.set(managed.pane, ++this.#tick);
+    this.#resetHistory(managed.pane, text);
     this.#rest.seedKnown(clean, text);
   }
 
   onPaneMirrored(pane: Pane, text: string): void {
     this.#paneKnown.set(pane, text);
-    this.#paneHeard.set(pane, text);
+    this.#paneTick.set(pane, ++this.#tick);
+    this.#pushHistory(pane, text);
   }
 
   onPaneEdited(path: string, pane: Pane, text: string, typed: boolean): void {
     const clean = isValidPagePath(path);
     if (!clean || this.#inTurn.has(clean)) return;
+    const prev = this.#paneKnown.get(pane);
+    if (prev !== undefined) this.#pushHistory(pane, prev);
     this.#paneKnown.set(pane, text);
+    this.#paneTick.set(pane, ++this.#tick);
+    this.#pushHistory(pane, text);
     this.#rest.schedule(clean, text, typed ? { is: "typed" } : { is: "other" }, false);
   }
 
@@ -156,7 +170,9 @@ export class PagesEngine {
     }
     if (this.#pendingExternal.has(clean)) {
       this.#pendingExternal.delete(clean);
-      void this.onExternalDiskChange(clean);
+      void this.onExternalDiskChange(clean).catch(() => {
+        this.#pendingExternal.add(clean);
+      });
     }
   }
 
@@ -405,7 +421,7 @@ export class PagesEngine {
           this.#closing.delete(clean);
           for (const item of livePanes) {
             this.#paneKnown.set(item.pane, targetPlain);
-            this.#paneHeard.set(item.pane, targetPlain);
+            this.#resetHistory(item.pane, targetPlain);
             item.markSaved?.(wanted, targetPlain);
           }
           if (targetPlain !== beforeText) {
@@ -464,7 +480,7 @@ export class PagesEngine {
     this.#closing.delete(clean);
     for (const item of this.#adapter.panesOf(clean)) {
       this.#paneKnown.set(item.pane, finalPlain);
-      this.#paneHeard.set(item.pane, finalPlain);
+      this.#resetHistory(item.pane, finalPlain);
       item.markSaved?.(finalRaw, finalPlain);
     }
     if (beforeText !== null && finalPlain !== beforeText) {
@@ -526,7 +542,7 @@ export class PagesEngine {
     this.#diskBase.set(clean, diskRaw);
     for (const item of managed) {
       this.#paneKnown.set(item.pane, paneText);
-      this.#paneHeard.set(item.pane, paneText);
+      this.#resetHistory(item.pane, paneText);
     }
     return { ok: true, paneText, nowRaw: patchRaw(diskRaw, paneText) };
   }
@@ -536,39 +552,53 @@ export class PagesEngine {
     basePlain: string,
     managed: readonly ManagedPane[],
   ): { readonly ok: true; readonly text: string } | { readonly ok: false } {
-    const snapshots: { readonly base: string; readonly heard: string; readonly text: string }[] = [];
+    const snapshots: { readonly base: string; readonly history: readonly string[]; readonly text: string; readonly tick: number }[] = [];
     for (const item of managed) {
       const text = item.text();
-      const heard = this.#paneHeard.get(item.pane) ?? basePlain;
-      snapshots.push({ base: basePlain, heard, text });
+      const history = this.#paneHistory.get(item.pane) ?? [basePlain];
+      const tick = this.#paneTick.get(item.pane) ?? 0;
+      snapshots.push({ base: basePlain, history, text, tick });
     }
     for (const closed of this.#closing.get(clean) ?? []) {
-      snapshots.push({ base: closed.base, heard: closed.base, text: closed.text });
+      snapshots.push({ base: closed.base, history: [closed.base], text: closed.text, tick: 0 });
     }
     if (!snapshots.length) return { ok: true, text: basePlain };
 
     const texts = new Set(snapshots.map(s => s.text));
     if (texts.size === 1) return { ok: true, text: snapshots[0]!.text };
 
+    const maxTickFor = new Map<string, number>();
+    for (const s of snapshots) {
+      const prev = maxTickFor.get(s.text) ?? -1;
+      if (s.tick > prev) maxTickFor.set(s.text, s.tick);
+    }
+
+    const subsumed = new Set<string>();
     const ordered = snapshots.map(s => {
-      const heardOther = s.heard !== s.base && texts.has(s.heard);
-      const effectiveBase = heardOther ? s.heard : s.base;
-      return { base: effectiveBase, text: s.text, changed: s.text !== effectiveBase, heardOther };
+      let ancestor: string | null = null;
+      for (let i = s.history.length - 1; i >= 0; i--) {
+        const past = s.history[i]!;
+        if (past !== s.text && texts.has(past) && s.tick > (maxTickFor.get(past) ?? -1)) {
+          ancestor = past;
+          subsumed.add(past);
+          break;
+        }
+      }
+      const effectiveBase = ancestor ?? s.base;
+      return { base: effectiveBase, text: s.text, changed: s.text !== effectiveBase, fromOther: ancestor !== null };
     });
 
-    const lead = ordered.find(s => s.heardOther && s.changed) ?? ordered.find(s => s.changed) ?? ordered[0]!;
+    const active = ordered.filter(s => !subsumed.has(s.text));
+    const pool = active.length ? active : ordered;
+    const lead = pool.find(s => s.fromOther && s.changed) ?? pool.find(s => s.changed) ?? pool[0]!;
     let current = lead.text;
     let currentChanged = lead.changed;
-    for (const next of ordered) {
+    for (const next of pool) {
       if (next === lead || next.text === current) continue;
       if (!next.changed) continue;
       if (!currentChanged) {
         current = next.text;
         currentChanged = true;
-        continue;
-      }
-      if (next.heardOther && next.base === current) {
-        current = next.text;
         continue;
       }
       const joined = this.#join(clean, next.base, current, next.text);
@@ -593,7 +623,7 @@ export class PagesEngine {
         const ok = item.apply(targetPlain, { addToHistory: false, userEvent });
         if (!ok || item.text() !== targetPlain) return false;
         this.#paneKnown.set(item.pane, targetPlain);
-        this.#paneHeard.set(item.pane, targetPlain);
+        this.#resetHistory(item.pane, targetPlain);
       }
       return true;
     } finally {
@@ -629,6 +659,21 @@ export class PagesEngine {
       await Promise.race([manualWake, pollWait, ...domWaits]);
       stop.abort();
     }
+  }
+
+  #resetHistory(pane: Pane, text: string): void {
+    this.#paneHistory.set(pane, [text]);
+  }
+
+  #pushHistory(pane: Pane, text: string): void {
+    const list = this.#paneHistory.get(pane);
+    if (!list) {
+      this.#paneHistory.set(pane, [text]);
+      return;
+    }
+    if (list.at(-1) === text) return;
+    list.push(text);
+    if (list.length > 24) list.shift();
   }
 
   #hasClosing(clean: string): boolean {

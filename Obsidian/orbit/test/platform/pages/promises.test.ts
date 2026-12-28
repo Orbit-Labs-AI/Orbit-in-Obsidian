@@ -297,7 +297,7 @@ function createObsidianHarness(): PagesHarness {
       const view = new FakeMarkdownView(app, mp, file, windowId);
       leaves.unshift({ view });
       activeView = view;
-      mp.hasFocus = true;
+      view.editor.cm.hasFocus = true;
       ctrl.engine.onPaneOpened(path, {
         pane: mp,
         view,
@@ -372,7 +372,7 @@ function createObsidianHarness(): PagesHarness {
   };
 }
 
-const ORBIT: Origin = { is: "orbit", by: { person: "ada", agent: "helper" }, module: "docmodel" };
+const ORBIT: Origin = { is: "orbit", by: { person: "ada", agent: { id: "helper" } }, module: "docmodel" };
 
 describe("Pages contract tokens", () => {
   it("exposes service host.pages restricted to docmodel and signal host.pageChanged", () => {
