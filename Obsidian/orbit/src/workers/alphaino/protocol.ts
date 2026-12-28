@@ -9,7 +9,7 @@ export type Operation = { operation: string; input: JsonObject };
 function isOperation(value: unknown): value is Operation {
   if (!value || typeof value !== "object" || !("operation" in value) || !("input" in value)) return false;
   const { operation, input } = value;
-  return typeof operation === "string" && operation.length > 0 && !!input && typeof input === "object" &&
+  return typeof operation === "string" && operation.trim().length > 0 && !!input && typeof input === "object" &&
     !Array.isArray(input) && isJsonValue(input);
 }
 
@@ -29,6 +29,7 @@ export type Reply =
   | { kind: "failed"; exchangeId: string };
 
 export function validReply(reply: Reply) {
+  if (typeof reply.exchangeId !== "string" || !reply.exchangeId.trim()) return false;
   switch (reply.kind) {
     case "failed": return true;
     case "delta": return typeof reply.text === "string";

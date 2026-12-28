@@ -410,12 +410,32 @@ test("two scopes may reuse a call ID without sharing a receipt or copying prompt
   }
 });
 
-test("invalid usage and non-JSON proposals cannot finish a provider exchange", async () => {
+test("malformed exchange IDs are invalid but an expired ID is stale", async () => {
   const peer = lab().worker();
   await peer.open();
   await peer.submit();
   const { exchangeId } = await peer.next("model");
-  for (const fields of [{ inputTokens: -1 }, { outputTokens: Infinity }, { tool: { operation: "sample.mark", input: { value: NaN } } }]) {
+  for (const reply of [{ kind: "failed" }, { kind: "failed", exchangeId: 1 }, { kind: "failed", exchangeId: " " }]) {
+    peer.send(reply as Command);
+    assert.equal((await peer.next("refused")).reason, "invalid");
+  }
+  peer.send({ kind: "failed", exchangeId: "expired" });
+  assert.equal((await peer.next("refused")).reason, "stale");
+  peer.send({ kind: "failed", exchangeId });
+  assert.equal((await peer.next("settled")).status, "failed");
+  await peer.close();
+});
+
+test("invalid usage and malformed proposals cannot finish a provider exchange", async () => {
+  const peer = lab().worker();
+  await peer.open();
+  await peer.submit();
+  const { exchangeId } = await peer.next("model");
+  for (const fields of [
+    { inputTokens: -1 }, { outputTokens: Infinity },
+    { tool: { operation: "sample.mark", input: { value: NaN } } },
+    { tool: { operation: "  ", input: {} } },
+  ]) {
     peer.send({ kind: "finish", exchangeId, ...usage, ...fields });
     assert.equal((await peer.next("refused")).reason, "invalid");
   }
