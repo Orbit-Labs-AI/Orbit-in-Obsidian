@@ -423,6 +423,21 @@ export function createAnchorModule(options: AnchorOptions = {}) {
     return {
       operations: {
         createAnchor(tx, { file, read, anchor }) {
+          const placeFile = fileOfPlace(read.place);
+          if (!placeFile || !placeFile.startsWith("file:") || !notes.same(placeFile, file)) {
+            throw new Refusal("other-note", createAnchor.refuses["other-note"]);
+          }
+          if (read.around) {
+            const aroundFile = fileOfPlace(read.around);
+            if (!aroundFile || !aroundFile.startsWith("file:") || !notes.same(aroundFile, file)) {
+              throw new Refusal("other-note", createAnchor.refuses["other-note"]);
+            }
+          }
+          if (read.span !== null && read.span !== undefined) {
+            if (read.span.to <= read.span.from || (read.span.to - read.span.from) !== read.length) {
+              throw new Refusal("invalid", { zh: "原文起止位置与长度不一致", en: "Passage span does not match its length" });
+            }
+          }
           if (anchor !== undefined) {
             const existing = tx.get(passages, anchor);
             if (existing) {
@@ -453,7 +468,7 @@ export function createAnchorModule(options: AnchorOptions = {}) {
               throw new Refusal("unproven", notSelected.unproven);
             }
             await notes.ready;
-            if (row.file && !notes.same(toFile, row.file)) {
+            if (!row.file || !notes.same(toFile, row.file)) {
               throw new Refusal("other-note", moveAnchor.refuses["other-note"]);
             }
             const snapshot = await notes.snapshotAt(toFile, to.since);
@@ -473,7 +488,7 @@ export function createAnchorModule(options: AnchorOptions = {}) {
               return;
             }
             if (plan.kind === "chosen") {
-              if (live.file && !notes.same(plan.file, live.file)) {
+              if (!live.file || !notes.same(plan.file, live.file)) {
                 throw new Refusal("other-note", moveAnchor.refuses["other-note"]);
               }
               tx.change(passages, anchor, { chosen: plan.evidence });

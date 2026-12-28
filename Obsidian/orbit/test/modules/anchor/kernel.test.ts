@@ -795,3 +795,164 @@ test("old record with repeated word shows the exact offset and withholds target 
     await ann.close();
   }
 });
+
+test("rent is 40, food is 30 (^budget): unseen edit withholds target on both devices until a person re-selects (#2122, #2141)", async () => {
+  const thenText = "Rent is 40, food is 30. ^budget\n";
+  const laterText = "Rent is 50, food is 40. ^budget\n";
+  const { ann, bo, file, meet, close } = await startPair({ [NOTE_PATH]: thenText, [OTHER_PATH]: OTHER_TEXT });
+  try {
+    const thenVersion = ann.anchors.versionOf(thenText);
+    const read1 = await ann.anchors.read(file, thenVersion, { from: 8, to: 10 });
+    const { out: { anchor } } = await ann.call<any, { anchor: AnchorKey }>(createAnchor, read1);
+    await meet();
+
+    for (const who of [ann, bo]) {
+      const before = await who.call<any, any>(getPassage, { anchors: [anchor] });
+      assert.equal(before.out.passages[0].now.is, "here");
+      assert.equal(before.out.passages[0].now.text, "40");
+      assert.ok(before.out.passages[0].now.target);
+    }
+
+    ann.services.files.seed(NOTE_PATH, laterText);
+    bo.services.files.seed(NOTE_PATH, laterText);
+    for (const who of [ann, bo]) {
+      const after = await who.call<any, any>(getPassage, { anchors: [anchor] });
+      assert.equal(after.out.passages[0].now.is, "here");
+      assert.equal(after.out.passages[0].now.text, "40");
+      assert.equal(after.out.passages[0].now.target, null);
+    }
+
+    const laterVersion = bo.anchors.versionOf(laterText);
+    await bo.call(moveAnchor, { anchor, to: { at: file, since: laterVersion, span: { from: 8, to: 10 } } });
+    await meet();
+    for (const who of [ann, bo]) {
+      const fixed = await who.call<any, any>(getPassage, { anchors: [anchor] });
+      assert.equal(fixed.out.passages[0].now.is, "here");
+      assert.equal(fixed.out.passages[0].now.text, "50");
+      assert.ok(fixed.out.passages[0].now.target);
+    }
+    assert.deepEqual({ ...ann.get(anchor)!.read }, read1.read);
+  } finally {
+    await close();
+  }
+});
+
+test("competing choices resolving to the same span still show the span, list both choices, and withhold target until settled (talk-10)", async () => {
+  const { ann, bo, file, meet, close } = await startPair();
+  try {
+    const v1 = ann.anchors.versionOf(INITIAL_TEXT);
+    const crownsFrom = INITIAL_TEXT.indexOf("40 crowns");
+    const read1 = await ann.anchors.read(file, v1, { from: crownsFrom, to: crownsFrom + "40 crowns".length });
+    const { out: { anchor } } = await ann.call<any, { anchor: AnchorKey }>(createAnchor, read1);
+    await meet();
+
+    // Ann chooses "northern gate" in v1; Bo adds a header line and chooses the same "northern gate" in v2
+    const v2Text = "Preface line.\n\n" + INITIAL_TEXT;
+    bo.services.files.seed(NOTE_PATH, v2Text);
+    const v2 = bo.anchors.versionOf(v2Text);
+
+    const gate1 = INITIAL_TEXT.indexOf("northern gate");
+    const gate2 = v2Text.indexOf("northern gate");
+    await ann.call(moveAnchor, { anchor, to: { at: file, since: v1, span: { from: gate1, to: gate1 + "northern gate".length } } });
+    await bo.call(moveAnchor, { anchor, to: { at: file, since: v2, span: { from: gate2, to: gate2 + "northern gate".length } } });
+    ann.services.files.seed(NOTE_PATH, v2Text);
+    await meet();
+
+    for (const who of [ann, bo]) {
+      const res = await who.call<any, any>(getPassage, { anchors: [anchor] });
+      const report = res.out.passages[0];
+      assert.equal(report.now.is, "here");
+      assert.equal(report.now.text, "northern gate");
+      assert.equal(report.now.target, null);
+      assert.equal(report.choices.length, 2);
+    }
+
+    await ann.call(
+      resolveConflict,
+      { of: passages.id, key: anchor, field: "chosen", take: "shown" },
+      { expect: ann.get(anchor)!.$.revision },
+    );
+    await meet();
+
+    for (const who of [ann, bo]) {
+      const res = await who.call<any, any>(getPassage, { anchors: [anchor] });
+      assert.equal(res.out.passages[0].now.is, "here");
+      assert.ok(res.out.passages[0].now.target);
+      assert.equal(res.out.passages[0].choices.length, 1);
+    }
+  } finally {
+    await close();
+  }
+});
+
+test("createAnchor refuses cross-file evidence before writing, and a choice ends a concurrent step without conflict", async () => {
+  const { ann, bo, file, other, meet, close } = await startPair();
+  try {
+    const since = ann.anchors.versionOf(INITIAL_TEXT);
+    const from = INITIAL_TEXT.indexOf("40 crowns");
+    const read1 = await ann.anchors.read(file, since, { from, to: from + "40 crowns".length });
+
+    await assert.rejects(
+      ann.call(createAnchor, { file: other, read: read1.read }),
+      refused("other-note"),
+    );
+    assert.equal([...ann.orbit.me.all(passages)].length, 0);
+
+    const { out: { anchor } } = await ann.call<any, { anchor: AnchorKey }>(createAnchor, read1);
+    await meet();
+
+    const editedText = INITIAL_TEXT.replace("40 crowns", "55 crowns");
+    const shift = { mapPos: (at: number) => at, get invertedDesc() { return shift; } };
+    ann.anchors.see(file, editedText, [shift]);
+    await ann.call(setStep, { anchor });
+
+    const pumpFrom = INITIAL_TEXT.indexOf("pump team");
+    await bo.call(moveAnchor, { anchor, to: { at: file, since, span: { from: pumpFrom, to: pumpFrom + "pump team".length } } });
+    ann.anchors.see(file, INITIAL_TEXT);
+    await meet();
+
+    for (const who of [ann, bo]) {
+      assert.deepEqual(who.get(anchor)!.$.open, []);
+      const res = await who.call<any, any>(getPassage, { anchors: [anchor] });
+      assert.equal(res.out.passages[0].now.is, "here");
+      assert.equal(res.out.passages[0].now.text, "pump team");
+      assert.ok(res.out.passages[0].now.target);
+    }
+  } finally {
+    await close();
+  }
+});
+
+test("getPassage handles empty list, unknown anchor, and note deletion followed by restoration", async () => {
+  const world = new World(37);
+  const ann = await startNode(world, "gh-ann");
+  try {
+    const empty = await ann.call<any, any>(getPassage, { anchors: [] });
+    assert.deepEqual(empty.out.passages, []);
+
+    const missing = await ann.call<any, any>(getPassage, { anchors: ["anchor:missing0001"] });
+    assert.equal(missing.out.passages[0].now.is, "unknown");
+    assert.equal(missing.out.passages[0].was, null);
+
+    const { out: { file } } = await ann.call<{ path: string }, { file: FileKey }>(ensureFile, { path: NOTE_PATH });
+    const since = ann.anchors.versionOf(INITIAL_TEXT);
+    const from = INITIAL_TEXT.indexOf("40 crowns");
+    const read1 = await ann.anchors.read(file, since, { from, to: from + "40 crowns".length });
+    const { out: { anchor } } = await ann.call<any, { anchor: AnchorKey }>(createAnchor, read1);
+
+    await ann.services.files.service.trash(NOTE_PATH);
+    await world.run();
+    const whenDeleted = await ann.call<any, any>(getPassage, { anchors: [anchor] });
+    assert.equal(whenDeleted.out.passages[0].now.is, "deleted");
+
+    ann.services.files.seed(NOTE_PATH, INITIAL_TEXT);
+    await ann.call(ensureFile, { path: NOTE_PATH });
+    await world.run();
+    const whenRestored = await ann.call<any, any>(getPassage, { anchors: [anchor] });
+    assert.equal(whenRestored.out.passages[0].now.is, "here");
+    assert.equal(whenRestored.out.passages[0].now.text, "40 crowns");
+    assert.ok(whenRestored.out.passages[0].now.target);
+  } finally {
+    await ann.close();
+  }
+});

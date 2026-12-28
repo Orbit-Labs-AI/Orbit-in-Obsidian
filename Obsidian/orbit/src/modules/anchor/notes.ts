@@ -174,6 +174,9 @@ export function createNoteManager(context: Context): AnchorNoteManager {
     register = next;
     if (register) {
       stopRegisterWatch = register.watch(() => {
+        for (const canon of [...liveSnapshots.keys()]) {
+          if (register && register.about(canon).is !== "here") liveSnapshots.delete(canon);
+        }
         notify(null);
       });
     }

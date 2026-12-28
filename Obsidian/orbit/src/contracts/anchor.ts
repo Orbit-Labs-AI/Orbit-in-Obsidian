@@ -198,6 +198,7 @@ export const createAnchor = operation({
   writes: [writes(passages, { create: true })],
   refuses: {
     taken: { zh: "这个编号下已有另一处原文", en: "Another passage stands under this key" },
+    "other-note": { zh: "原文证据与目标笔记不一致", en: "The passage evidence belongs to another note" },
   },
   says: ({ file, read }, language, nameOf) =>
     language === "zh"
