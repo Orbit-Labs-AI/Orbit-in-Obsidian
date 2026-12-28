@@ -93,6 +93,57 @@ test("two accounts of one provider stay strictly isolated on selection, filterin
   assert.equal(adapter.revalidateHandle(workRes.handle).ok, true);
 });
 
+test("revalidation refuses an image selection after the same model becomes text-only", async () => {
+  const { host, setProviders } = createTestHost();
+  const adapter = createModelCapabilityAdapter(host);
+  const account = await adapter.connectApiKey({ providerId: "openai", label: "工作" });
+  assert.equal(account.ok, true);
+  const model = SAMPLE_MODELS.openaiChat;
+  const request = {
+    providerId: model.provider,
+    accountId: account.account.accountId,
+    modelId: model.id,
+    attachments: [{ kind: "image" as const }],
+  };
+  const selected = adapter.resolveSelection(request);
+  assert.equal(selected.ok, true);
+  setProviders(createSyntheticProviders({ openaiModels: [{ ...model, input: ["text"] }] }));
+  const fresh = adapter.resolveSelection(request);
+  assert.equal(fresh.ok, false);
+  assert.equal(fresh.code, "image-attachment-unsupported");
+  assert.equal(adapter.revalidateHandle(selected.handle).ok, false);
+});
+
+test("revalidation cannot switch an issued handle to another ready account at the same revision", async () => {
+  const { host } = createTestHost();
+  const adapter = createModelCapabilityAdapter(host);
+  const personal = await adapter.connectApiKey({ providerId: "openai", label: "Personal" });
+  const work = await adapter.connectApiKey({ providerId: "openai", label: "Work" });
+  assert.equal(personal.ok, true);
+  assert.equal(work.ok, true);
+  const selected = adapter.resolveSelection({
+    providerId: "openai",
+    accountId: personal.account.accountId,
+    modelId: SAMPLE_MODELS.openaiChat.id,
+  });
+  assert.equal(selected.ok, true);
+  const mixed = { ...selected.handle, accountId: work.account.accountId };
+  assert.equal(adapter.revalidateHandle(mixed).ok, false);
+  assert.equal(adapter.revalidateHandle(selected.handle).ok, true);
+});
+
+test("a client grant alone cannot advertise sign-in when the host has no sign-in action", async () => {
+  const { host } = createTestHost({ omitActions: true, policy: { verifiedOAuthProviders: ["openai"] } });
+  const adapter = createModelCapabilityAdapter(host);
+  const method = "oauth-subscription";
+  const result = await adapter.startSignIn({ providerId: "openai", label: "Work", method });
+  assert.equal(result.ok, false);
+  assert.equal(result.code, "host-action-unavailable");
+  const flow = adapter.inspectProvider("openai")?.authMethods.find(m => m.method === method);
+  assert.equal(flow?.availability, "unavailable");
+  assert.equal(flow.reason?.code, result.code);
+});
+
 test("refuses stale selections, removed/unavailable auth, mismatched provider and desktop-to-phone drift", () => {
   const { host, accounts, setProviders, setForm } = createTestHost({
     form: "computer",
