@@ -23,12 +23,14 @@ test("desktop moves on one volume keep the image; a new path and inode require c
   const first = await open("old", "vol:1");
   await first.remember("dev");
   assert.equal((await open("renamed", "vol:1")).image, first.image);
-  assert.equal((await open("renamed", "vol:2")).image, first.image);
+  const replacement = await open("renamed", "vol:2");
+  assert.notEqual(replacement.image, first.image);
+  assert.equal(replacement.offer?.from, "renamed");
   const copy = await open("copy", "vol:3");
   assert.notEqual(copy.image, first.image);
   assert.equal(copy.offer?.from, "renamed");
   assert.equal((await open("copy", "vol:3")).offer, undefined);
-  assert.equal((await open("renamed", "vol:2")).image, first.image);
+  assert.equal((await open("renamed", "vol:2")).image, replacement.image);
 });
 
 test("after a confirmed phone move the old folder opens as a new device and is told where its drafts went", async () => {
@@ -45,6 +47,31 @@ test("after a confirmed phone move the old folder opens as a new device and is t
   assert.equal(back.movedTo, "two");
   assert.equal(back.offer, undefined);
   assert.equal((await open("one")).movedTo, undefined);
+});
+
+test("a move from computer to phone releases the original inode as well as its path", async () => {
+  const registry = projection(), signal = new AbortController().signal;
+  const old = { folder: "/vault", number: "vol:1" };
+  const first = await register(registry, old, [], signal);
+  await first.remember("dev");
+  const phone = await register(registry, { folder: "appId" }, ["dev"], signal);
+  assert.ok(await phone.offer?.accept());
+  const back = await register(registry, old, ["dev"], signal);
+  assert.notEqual(back.image, first.image);
+  assert.equal(back.movedTo, "appId");
+});
+
+test("a desktop path without a usable file number only reuses the image with a matching log", async () => {
+  const registry = projection(), signal = new AbortController().signal, spot = { folder: "/vault", number: "" };
+  const first = await register(registry, spot, [], signal);
+  await first.remember("dev");
+  await first.written("log/dev/group.jsonl", "our act");
+  const known = await register(registry, spot, ["dev"], signal, async () => "our act");
+  assert.equal(known.image, first.image);
+  const other = await register(registry, spot, ["dev"], signal, async () => "different act");
+  assert.notEqual(other.image, first.image);
+  assert.equal(other.offer?.from, spot.folder);
+  assert.notEqual((await register(registry, spot, [], signal)).image, first.image);
 });
 
 test("a second vault cannot take over a running device or use a stale confirmation", async () => {

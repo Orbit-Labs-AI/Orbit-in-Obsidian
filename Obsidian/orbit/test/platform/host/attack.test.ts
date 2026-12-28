@@ -45,7 +45,7 @@ test("an unmounted original vault's stale backup cannot steal its image and orph
   const signal = new AbortController().signal;
   async function openVault(vaultPath: string) {
     const files = computer(vaultPath);
-    const current = await register(folders, { folder: vaultPath }, await files.devices(), signal);
+    const current = await register(folders, { folder: vaultPath, number: await files.number() }, await files.devices(), signal, files.read);
     const local = storeFor(current.image);
     const identity = await device(local);
     await current.remember(identity.id);

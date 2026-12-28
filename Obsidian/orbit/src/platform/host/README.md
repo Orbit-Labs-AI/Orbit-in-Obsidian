@@ -17,9 +17,9 @@ English | [简体中文](README.zh-CN.md)
 
 ## Which device opens the folder
 
-[The profile](location.ts) recognises the same desktop volume and folder number or, failing that, the same path. On phones it uses the Obsidian vault ID. No marker travels with the files. The local author ID stays the same when the displayed name changes. A missing name displays as **Me** in English and **我** in Chinese.
+[The profile](location.ts) recognises the same desktop volume and folder number. A different number at the old path requires confirmation. Where no number is available, including on phones, the same location must also have an intact log file written by this device. Otherwise Orbit asks before reusing private data. No marker travels with the files. The local author ID stays the same when the displayed name changes. A missing name displays as **Me** in English and **我** in Chinese.
 
-A new location gets a separate image and key. When the log identifies one previous device here, Orbit asks once. Choose **Use previous device** only if you moved the vault. This brings its drafts, key and author to the new location. Reopening the old folder creates a fresh device and tells you. **Keep as copy** or no answer leaves the original untouched. If another writer starts using this device’s own log folder after a disk copy, Orbit creates a new device and key and restarts.
+A new location gets a separate image and key. When the log identifies one previous device here, Orbit asks once. Choose **Use previous device** only if you moved the vault. This brings its drafts, key and author to the new location. Reopening the old folder creates a fresh device and tells you. **Keep as copy**, **New vault** or no answer leaves the original untouched. If another writer starts using this device’s own log folder after a disk copy, Orbit creates a new device and key and restarts.
 
 ## When work runs
 
