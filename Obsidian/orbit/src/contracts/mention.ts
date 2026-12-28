@@ -2,7 +2,7 @@ import {
   collection, contract, either, give, key, list, maybe, moment, one, operation, orNull, point, shape, text, whole, writes, type Key, type Of, type Words,
   type Gesture,
 } from "../kernel/index.ts";
-import { triggers } from "./editor.ts";
+import { notePanels, triggers } from "./editor.ts";
 
 export interface AgentRef { readonly person: string; readonly agent: string }
 
@@ -224,6 +224,27 @@ export function recipients<Block extends { readonly kind: string }>(picks: reado
   return { to: to.size || dropped.length || !otherwise ? [...to.values()] : [otherwise], dropped };
 }
 
+export async function namesOf(picks: readonly Picked[], fileOf: (path: string) => Promise<Key<"file">>): Promise<readonly Name[]> {
+  const found: Name[] = [];
+  for (const { from, to, value } of picks) {
+    const target = choiceOf(value)?.target;
+    if (target) found.push({ from, to, target: "path" in target ? { to: "file", file: await fileOf(target.path) } : target });
+  }
+  return found;
+}
+
+const isThing = (target: Target): target is Handle["on"] => target.to === "file" || target.to === "place" || target.to === "item" || target.to === "tool";
+export function aboutOf(here: readonly [Handle, ...Handle[]], names: readonly Name[]): readonly [Handle, ...Handle[]] {
+  const known = new Set(here.map(({ on }) => JSON.stringify(on)));
+  const chosen = names.flatMap(({ target }): Handle[] => {
+    const key = JSON.stringify(target);
+    if (!isThing(target) || known.has(key)) return [];
+    known.add(key);
+    return [{ on: target, seen: null, words: null, why: "chosen" }];
+  });
+  return [...here, ...chosen];
+}
+
 export interface Sending {
   readonly key: string;
   readonly asks: readonly [Ask, ...Ask[]];
@@ -356,5 +377,6 @@ export const mentionModule = contract({
   gives: [
     give(asking, { id: "mention.asker", feature: "mention.ask", data: {} }),
     give(triggers, { id: TRIGGER, feature: "mention.choose", data: { opens: "@", blanks: true, order: -10 } }),
+    give(notePanels, { id: "mention.waiting", feature: "mention.ask-here", data: {} }),
   ],
 });

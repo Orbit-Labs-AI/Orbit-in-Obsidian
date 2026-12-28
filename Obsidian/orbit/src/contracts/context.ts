@@ -1,11 +1,11 @@
 import { comments, threads } from "./comment.ts";
 import { registeredFiles } from "./document.ts";
-import { asked, isWhole, type Ask, type Handle, type Reference, type RequestKey } from "./mention.ts";
+import { isWhole, type Ask, type Handle, type Reference, type RequestKey } from "./mention.ts";
 import { projects } from "./project.ts";
 import { tasks } from "./task.ts";
 import {
-  contract, flag, key, list, one, operation, orNull, point, shape, text, whole,
-  type Key, type Of, type Words,
+  contract, flag, give, key, list, one, operation, orNull, point, shape, text, whole,
+  type Key, type Of, type Speaker, type Words,
 } from "../kernel/index.ts";
 
 export type { Ask, Handle, Reference, RequestKey };
@@ -26,7 +26,7 @@ export type ContextSourceKind = typeof sourceKinds[number];
 export const inclusionReasons = ["here", "chosen", "parent", "around"] as const;
 export type InclusionReason = typeof inclusionReasons[number];
 
-export const omissionReasons = ["gone", "changed", "too-long", "not-allowed"] as const;
+export const omissionReasons = ["gone", "changed", "too-long", "not-allowed", "unsupported", "unavailable"] as const;
 export type OmissionReason = typeof omissionReasons[number];
 
 export type Visibility = "shared" | "private" | "unknown";
@@ -47,14 +47,14 @@ export const contextLimits = {
   maxSources: 1_000,
   maxOmitted: 1_000,
   maxAddress: 4_000,
-  maxRevision: 1_600,
+  maxRevision: 4_000,
   maxTitle: 400,
   maxDetail: 400,
 } as const;
 
 export const contextRefusals = {
   invalid: { zh: "请求无效或与摘要不符", en: "The request is invalid or does not match its digest" },
-  "too-long": { zh: "请求文字超过字数限额", en: "The request words exceed the character limit" },
+  "too-long": { zh: "请求及上下文包所需的字数超过限额", en: "The request and its packet cannot fit the character limit" },
 } as const satisfies Record<string, Words>;
 
 export const contextSource = shape({
@@ -94,25 +94,36 @@ export const contextPacket = shape({
 });
 export type ContextPacket = Of<typeof contextPacket>;
 
-export const packContext = operation({
-  id: "context.pack",
-  feature: "context.pack",
-  does: "read",
-  agent: "may",
-  name: { zh: "打包请求上下文", en: "Pack request context" },
-  what: {
-    zh: "为一个本地请求备齐引用的段落、标题、邻近正文、评论讨论和任务材料，按总字数限额裁剪并列出遗漏原因。",
-    en: "Assembles the cited passages, headings, surrounding text, comment threads and task records for one local request within one character limit, naming anything left out.",
-  },
-  input: shape({
-    ask: asked,
-    limit: whole(contextLimits.minBudget, contextLimits.maxBudget, {
-      zh: "整个上下文包的总字数限额",
-      en: "Total character limit for the whole context packet",
-    }),
-  }),
-  output: contextPacket,
-  refuses: contextRefusals,
+export interface Packer {
+  pack(as: Speaker, ask: Ask, limit: number): Promise<ContextPacket>;
+}
+
+export const packer = point<Record<never, never>, Packer>({
+  id: "context.packer", feature: "context.pack",
+  name: { zh: "以请求者的权限打包上下文", en: "Pack context as the caller" },
+});
+
+const record = key(["task", "project", "file"]);
+export const recordPrivacy = operation({
+  id: "context.record-privacy", feature: "context.privacy", does: "read", agent: "may",
+  name: { zh: "核对来源的私密标记", en: "Check source privacy" },
+  what: { zh: "按编号顺序返回私密标记。找不到或看不到的记录一律返回空值。", en: "Returns privacy flags in key order, with null for both missing and hidden records." },
+  input: shape({ keys: list(record, 100, { zh: "要核对的记录", en: "Records to check" }) }),
+  output: list(orNull(flag()), 100),
+});
+
+const discussion = shape({
+  key: key(["comment", "thread"]), on: orNull(text<Key>(400)), anchored: flag(), resolved: flag(),
+  revision: text(80), private: flag(),
+  lines: list(shape({ key: key("comment"), text: text(21_000), private: flag() }), 10_000),
+});
+export type Discussion = Of<typeof discussion>;
+export const readDiscussion = operation({
+  id: "context.discussion", feature: "context.pack", does: "read", agent: "may",
+  name: { zh: "读取请求所引用的讨论", en: "Read a discussion for a request" },
+  what: { zh: "按评论、讨论或任务编号读取当前调用者可见的讨论和回复。", en: "Reads the threads and replies visible to this caller by comment, thread or task key." },
+  input: shape({ on: key(["comment", "thread", "task"], { zh: "评论、讨论或任务", en: "Comment, thread or task" }) }),
+  output: list(discussion, 10_000),
 });
 
 export const contextModule = contract({
@@ -123,10 +134,11 @@ export const contextModule = contract({
     en: "Builds a citable, revision-checked context packet for a local request from a note, passage, comment or task.",
   },
   reads: [comments, projects, registeredFiles, tasks, threads],
-  operations: { packContext },
-  points: [privacy],
+  operations: { readDiscussion, recordPrivacy },
+  points: [privacy, packer],
+  gives: [give(packer, { id: "context.pack", feature: "context.pack", data: {} })],
   skill: {
-    zh: "用 context.pack 为一次本地请求读取相关上下文，按来源 id 引用，并在写入前核对各来源的 revision 和 private 标记；含私密来源时不得写入共享位置。",
-    en: "Use context.pack to gather context for one local request, cite sources by their id, and check each source revision and private flag before writing; never copy private sources into a shared place.",
+    zh: "以本次请求的权限读取相关上下文，按来源 id 引用，并在写入前核对各来源的 revision 和 private 标记；含私密来源时不得写入共享位置。",
+    en: "Gather context with the caller’s permissions, cite sources by their id, and check each source revision and private flag before writing; never copy private sources into a shared place.",
   },
 });

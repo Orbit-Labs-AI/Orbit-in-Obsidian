@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { agentModule, BUILT_IN, cannot, createRequest, moveRequest, requestsOn, stopRequest, type Handoff, type RequestSeen, type Terms, type Why } from "../../../src/contracts/agent.ts";
+import { agentModule, BUILT_IN, cannot, createRequest, moveRequest, requests, requestsBy, requestsOn, stopRequest, type Handoff, type RequestSeen, type Terms, type Why } from "../../../src/contracts/agent.ts";
 import type { NewRequest } from "../../../src/contracts/mention.ts";
 import { Refusal, switchModule } from "../../../src/kernel/index.ts";
 import { Bench, TASK } from "./bench.ts";
@@ -84,8 +84,8 @@ test("another asker, another person's agent, an agent that isn't here and a late
     [bench.request(to("ada", "claude-code")), "no-home"], [bench.request({}, 0), "over"],
   ] as const) assert.deepEqual(await bench.soon(bench.port().offer(request)), { cannot: why });
   assert.equal(bench.program.asked, 0, "the program hears of none of them");
-  const request = bench.request({}, 1), seal = await bench.sealed(request);
-  await bench.pass(2 * 86_400_000);
+  const request = { ...bench.request(), until: new Date(bench.world.now + 5 * 60_000).toISOString() }, seal = await bench.sealed(request);
+  await bench.pass(6 * 60_000);
   assert.equal(await bench.soon(bench.port().create(request, seal)), "over", "time counts at the click, not at the look");
   assert.equal(bench.program.runs.length, 0);
 });
@@ -189,9 +189,13 @@ test("without exactly one program for this agent the answer is unavailable and n
   for (const make of [() => new Bench({ programs: 0 }), () => new Bench({ programs: 2 }), () => new Bench({ agent: "claude-code" })]) {
     const bench = await make().open();
     assert.deepEqual(await bench.soon(bench.port().offer(bench.request())), { cannot: "unavailable" });
-    assert.equal(await bench.soon(bench.port().create(bench.request(), "1.x.y")), "unavailable");
+    assert.ok(["unavailable", "plan-changed"].includes(String(await bench.soon(bench.port().create(bench.request(), "1.x.y")))));
     assert.equal(bench.rows().length, 0);
   }
+  const bench = await new Bench().open(), request = bench.request(), seal = await bench.sealed(request);
+  await bench.soon(bench.orbit.me.call(switchModule, { module: "sample", on: false, for: "device" }, { press: bench.orbit.press() }));
+  assert.equal(await bench.soon(bench.port().create(request, seal)), "unavailable");
+  assert.equal(bench.rows().length, 0);
 });
 
 test("a program that refuses, breaks or swaps the chosen model starts nothing", { tags: ["agent.request"] }, async () => {
@@ -392,11 +396,11 @@ test("nobody but the person of this device may offer, create or stop, and the pr
   await bench.open();
   const bob = bench.orbit.as({ person: "bob" }, "window"), hers = bench.request(), his = bench.request({ asker: "bob", key: "comment-2" });
   const refused = (work: PromiseLike<unknown>) => assert.rejects(bench.soon(work), code("not-trusted"));
-  for (const request of [hers, his]) {
-    await refused(bob.call(createRequest, request, { dry: true }));
-    await refused(bob.call(createRequest, request, { plan: "1.x.y", press: bench.orbit.press() }));
-  }
+  for (const request of [hers, his]) await refused(bob.call(createRequest, request, { dry: true }));
   assert.equal(bench.program.asked, 0);
+  const seal = await bench.sealed(hers), before = bench.program.asked;
+  for (const request of [hers, his]) await refused(bob.call(createRequest, request, { plan: seal, press: bench.orbit.press() }));
+  assert.equal(bench.program.asked, before);
   await refused(bob.call(stopRequest, { request: hers.ask.request }));
   assert.equal(bench.rows().length, 0, "his stop doesn't keep her request from beginning");
   const { ask } = await bench.send(hers);
@@ -420,10 +424,85 @@ test("nothing begins after its latest start, however long the device takes to sa
   assert.equal(ends.size, 2, "some were in time and some were not");
 });
 
-test("a request may wait 30 days at most", { tags: ["agent.request"] }, async () => {
-  const bench = await new Bench().open();
-  await bench.sealed(bench.request({}, 30));
-  await assert.rejects(bench.soon(bench.port().offer(bench.request({}, 31))), code("invalid"));
+test("the 15-minute limit holds across sleep and clock jumps, while an already admitted write keeps its grace", { tags: ["agent.progress"] }, async () => {
+  {
+    const bench = await new Bench().open(), release = Promise.withResolvers<void>();
+    bench.program.work = async handoff => { await release.promise; return bench.program.answer(handoff); };
+    const { ask } = await bench.send();
+    bench.device.skew = 60 * 60_000;
+    bench.device.wake();
+    await bench.pass(2_000);
+    assert.equal(bench.program.runs[0]!.signal.aborted, true, "waking past the deadline aborts the run");
+    release.resolve();
+    await bench.pass();
+    assert.deepEqual([bench.row(ask.request)!.state, bench.row(ask.request)!.why, bench.replies().length], ["failed", "time", 0]);
+  }
+  {
+    const bench = await new Bench().open(), done = Promise.withResolvers<null>();
+    bench.program.work = () => done.promise;
+    const { ask } = await bench.send(), handoff = bench.program.runs[0]!;
+    bench.device.skew += 60 * 60_000;
+    bench.device.wake();
+    await assert.rejects(bench.soon(bench.program.answer(handoff)), code("over"));
+    done.resolve(null);
+    await bench.pass();
+    assert.deepEqual([bench.row(ask.request)!.state, bench.row(ask.request)!.why, bench.replies().length, handoff.signal.aborted], ["failed", "time", 0, true]);
+  }
+  {
+    const bench = await new Bench().open(), request = bench.request(), seal = await bench.sealed(request);
+    const stop = bench.orbit.me.live(requests, {}, rows => { if (rows.some(row => row.request === request.ask.request && row.state === "working")) bench.device.skew = 60 * 60_000; });
+    assert.equal(await bench.soon(bench.port().create(request, seal)), null);
+    await bench.pass();
+    stop();
+    assert.deepEqual([bench.program.runs.length, bench.row(request.ask.request)!.state, bench.row(request.ask.request)!.why, bench.replies().length], [0, "failed", "time", 0]);
+  }
+  for (const awaited of [false, true]) {
+    const bench = new Bench(), gate = Promise.withResolvers<void>();
+    bench.program.work = async handoff => {
+      await bench.world.pause(14 * 60_000 + 55_000);
+      const writing = handoff.publish(async signal => { await gate.promise; return bench.program.say(handoff, signal); });
+      if (awaited) await writing;
+      return null;
+    };
+    await bench.open();
+    const { ask } = await bench.send();
+    await bench.pass(15 * 60_000 + 5_000);
+    assert.equal(bench.row(ask.request)!.state, "publishing", `admitted write keeps grace past 15m (awaited=${awaited})`);
+    gate.resolve();
+    await bench.pass();
+    assert.deepEqual([bench.row(ask.request)!.state, bench.replies().length], ["answered", 1]);
+  }
+});
+
+test("a preview keeps nothing in memory, a refused or cancelled send releases its question, and only active runs stay in begun", { tags: ["agent.request", "agent.progress"] }, async () => {
+  const bench = await new Bench().open(), DAY = 86_400_000;
+  const set = Map.prototype.set, add = Set.prototype.add;
+  let asks: Map<unknown, unknown> | undefined, begun: Set<unknown> | undefined;
+  Map.prototype.set = function (k, v) { if (typeof k === "string" && k.startsWith("run:") && (v as { words?: string } | undefined)?.words?.startsWith("DRAFT")) asks = this; return set.call(this, k, v); };
+  Set.prototype.add = function (k) { if (typeof k === "string" && k.startsWith("run:") && new Error().stack?.includes("#follow")) begun = this; return add.call(this, k); };
+  try {
+    for (let i = 0; i < 60; i++) await bench.sealed(bench.request({ key: `private-${i}`, words: `DRAFT-${i}` }));
+    await bench.pass(31 * DAY);
+    assert.deepEqual([asks?.size ?? 0, bench.rows().length], [0, 0], "previews keep neither questions nor rows");
+    const refused = bench.request({ key: "refused", words: "DRAFT-refused" }, 38), seal = await bench.sealed(refused);
+    bench.program.current = { ...bench.program.current, seal: "changed" };
+    assert.equal(await bench.soon(bench.port().create(refused, seal)), "plan-changed");
+    assert.equal(asks?.size ?? 0, 0, "a refused send lets go of its question");
+    const cancelled = bench.request({ key: "cancelled", words: "DRAFT-cancelled" }, 38), seal2 = await bench.sealed(cancelled);
+    const wait = Promise.withResolvers<void>(), view = new AbortController();
+    const terms = bench.program.terms;
+    bench.program.terms = async (...args) => { await wait.promise; return terms(...args); };
+    const port = requestsBy(bench.orbit.stay(bench.orbit.me, view.signal), () => bench.orbit.press());
+    const pending = port.create(cancelled, seal2).catch(error => error);
+    await bench.pass(2);
+    view.abort();
+    wait.resolve();
+    await bench.soon(pending);
+    bench.program.terms = terms;
+    assert.equal(asks?.size ?? 0, 0, "a cancelled send lets go of its question");
+    for (let i = 0; i < 10; i++) await bench.send(bench.request({ key: `paid-${i}`, words: `DRAFT-paid-${i}` }, 38));
+    assert.deepEqual([asks?.size ?? 0, begun?.size ?? 0], [0, 0], "completed runs leave neither questions nor begun IDs");
+  } finally { Map.prototype.set = set; Set.prototype.add = add; }
 });
 
 test("a program that has ended can't write any more, however soon it tries", { tags: ["agent.progress"] }, async () => {

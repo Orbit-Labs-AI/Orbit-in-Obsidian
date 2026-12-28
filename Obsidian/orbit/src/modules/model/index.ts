@@ -1,9 +1,10 @@
 import { choices, choose, chooseAccount, consents, createConsent, forgetGone, listAccounts, modelModule, monthLimit, longestAnswer, payers, supplies, theChoice, type AccountFacts, type Blocked, type Supply } from "../../contracts/model.ts";
 import { deviceSettings, digest, implement, personSettings, Refusal, settings, type Item, type Look, type Words } from "../../kernel/index.ts";
 import { termsOf, withheld } from "./consent.ts";
+import { doorOf, usedIn, type Standing } from "./door.ts";
 import { lister } from "./listing.ts";
 import type { CatalogueSnapshot } from "../../shared/model/catalogue.ts";
-import { accountsOf, accountsOff, accountsUnreadable, blockedBy, readAccounts, selection, type Choice } from "./selection.ts";
+import { accountsOf, accountsOff, accountsUnreadable, blockedBy, readAccounts, selection, type Choice, type Wanted } from "./selection.ts";
 
 const catalogueOff = blockedBy("catalogue-off", "模型目录现在读不到，请稍后再试。", "The list of models can't be read now. Try again in a moment.");
 const choiceOf = (row: Choice | undefined) => row ? { model: row.model, name: row.name, level: row.level ?? null } : null;
@@ -61,12 +62,13 @@ export default implement(modelModule, async context => {
   const monthFrom = (look: Look, all: readonly Supply[]) => {
     const here = look.get(deviceSettings, "model")?.values[monthLimit.id], said = context.setting(monthLimit), { normal } = monthLimit;
     const known = all.filter(one => one.used);
-    let used: number | null = known.length ? 0 : null;
+    let used: number | null = all.length === items.length ? 0 : null;
     for (const one of known) {
+      if (used === null) break;
       try {
         const amount = one.used!(look);
         if (typeof amount !== "number" || !Number.isSafeInteger(amount) || amount < 0) { used = null; break; }
-        used = used! + amount;
+        used += amount;
       } catch { used = null; break; }
     }
     return {
@@ -87,6 +89,14 @@ export default implement(modelModule, async context => {
     return { all, catalogue };
   };
   const refuse = (code: string, says: Words): never => { throw new Refusal(code, says); };
+  type Known = Awaited<ReturnType<typeof need>>;
+  const stands = (look: Look, { all, catalogue }: Known, { seal, ...wanted }: Wanted & { readonly seal?: string | undefined }): Standing => {
+    const plan = selection(factsFrom(look, accountsFrom(all, look), catalogue)).plan(wanted);
+    if ("why" in plan) return { terms: null, plan: null, blocked: plan };
+    const terms = termsOf(plan, monthFrom(look, all));
+    return { terms, plan, blocked: withheld(terms, [...look.all(consents)], seal) };
+  };
+  const { door, keyed, reserve, settle } = doorOf(context, { known: need, stands });
 
   return {
     operations: {
@@ -97,11 +107,8 @@ export default implement(modelModule, async context => {
         scheduleForget(accounts, eye);
         const catalogue = await catalogueOr();
         if ("why" in catalogue) return { choice: choiceOf(eye.get(choices, theChoice)), terms: null, blocked: catalogue };
-        const facts = factsFrom(eye, accounts, catalogue), choice = choiceOf(facts.choice);
-        const plan = selection(facts).plan(wanted);
-        if ("why" in plan) return { choice, terms: null, blocked: plan };
-        const terms = termsOf(plan, monthFrom(eye, all));
-        return { choice, terms, blocked: withheld(terms, [...eye.all(consents)], seal) };
+        const { terms, blocked } = stands(eye, { all, catalogue }, { seal, ...wanted });
+        return { choice: choiceOf(eye.get(choices, theChoice)), terms, blocked };
       },
       async listModels({ find }, eye) {
         const [all, catalogue] = await Promise.all([sources(), catalogueOr()]);
@@ -150,6 +157,8 @@ export default implement(modelModule, async context => {
           else tx.create(consents, { account, model, notice }, { key });
         },
       },
+      reserveRequest: reserve,
+      settleRequest: settle,
       deleteConsent(tx, { account }) {
         for (const row of [...tx.all(consents)]) if (row.account === account) tx.change(consents, row.key, { notice: "" });
       },
@@ -168,6 +177,7 @@ export default implement(modelModule, async context => {
         },
       },
     },
+    gives: { "model.here": door, "model.sends": keyed, "model.used": { used: (look: Look) => usedIn(look, context.now()) } },
   };
 });
 
