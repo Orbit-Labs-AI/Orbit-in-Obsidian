@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { readGraph, type GraphTask } from "../../../src/modules/graph/read.ts";
+import { readGraph, type GraphTask } from "../../../src/shared/graph/read.ts";
 
 const days = [
   "2026-12-25", "2026-12-28", "2026-12-29", "2026-12-30", "2026-12-31", "2027-01-04", "2027-01-05",
@@ -209,6 +209,14 @@ test("a done task with a missing prerequisite does not poison plan(); running ta
   ], { today, calendar }).plan();
   assert.equal(running.timing.get("run")?.start, today);
   assert.equal(running.expectedEnd, today);
+
+  const runningParent = readGraph([
+    task("rp", { state: "running", start: "2027-01-11" }),
+    task("part", { parent: "rp", estimate: 1 }),
+  ], { today, calendar }).plan();
+  assert.equal(runningParent.kind, "criticalPath");
+  assert.equal(runningParent.timing.get("part")?.start, today);
+  assert.equal(runningParent.expectedEnd, today);
 
   const droppedParent = readGraph([
     task("dp", { state: "dropped", start: "2027-01-11", prerequisites: ["ghost"] }),

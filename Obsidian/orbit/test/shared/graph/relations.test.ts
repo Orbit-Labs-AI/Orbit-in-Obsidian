@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { Relations, type GraphTask } from "../../../src/modules/graph/relations.ts";
+import { Relations, type GraphTask } from "../../../src/shared/graph/relations.ts";
 
 function task(id: string, fields: Partial<GraphTask> = {}): GraphTask {
   return { id, state: "open", ...fields };

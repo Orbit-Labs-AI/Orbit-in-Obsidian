@@ -1,3 +1,4 @@
+import { projects } from "./project.ts";
 import {
   collection, command, contract, day, each, either, event, flag, json, key, list, long, maybe, moment, named, number, one, operation, orNull, patch, point, shape, text, whole, writes,
 } from "../kernel/index.ts";
@@ -534,7 +535,7 @@ export const steps = {
 export const taskModule = contract({
   id: "task", name: { zh: "任务", en: "Tasks" }, what: { zh: "要做什么，做到哪里，等什么，由谁来做。", en: "What is to be done, how far it is, what it waits for and who does it." },
 
-  collections: [tasks],
+  collections: [tasks], reads: [projects],
   operations: {
     archiveTask, assignTask, cancelTask, createTask, deleteTask, finishTask, getTask, getDescription, listTasks, moveTask, reopenTask, restoreTask, setAcceptor, setPermission, splitTask, submitTask,
     updateTask,

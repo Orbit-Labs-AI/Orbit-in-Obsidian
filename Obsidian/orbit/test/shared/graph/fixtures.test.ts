@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { test } from "node:test";
-import { readGraph, type GraphTask } from "../../../src/modules/graph/read.ts";
+import { readGraph, type GraphTask } from "../../../src/shared/graph/read.ts";
 
 type FixtureTask = {
   id: string;
@@ -105,7 +105,17 @@ test("broken.json surfaces cycles, duplicates, unknown states, and refuses only 
   assert.equal(graph.issues.filter(x => x.code === "unknownState").length, 4);
   assert.equal(graph.issues.filter(x => x.code === "duplicate").length, 1);
   assert.equal(graph.issues.filter(x => x.code === "missingParent").length, 2);
-  assert.equal(readGraph(tasks, { ...options, deleted: new Set(["B-404"]) }).ready.includes("B-010"), true);
+  assert.equal(graph.ready.includes("B-008"), false);
+  assert.equal(graph.ready.includes("B-009"), false);
+  assert.equal(graph.next().some(x => x.id === "B-008" || x.id === "B-009"), false);
+  assert.deepEqual(graph.task("B-008")?.waitingFor, [{ id: "B-999", reason: "missing" }]);
+  assert.deepEqual(graph.task("B-009")?.waitingFor, [{ id: "B-998", reason: "missing" }]);
+  const withDeletedParents = readGraph(tasks, { ...options, deleted: new Set(["B-404", "B-999", "B-998"]) });
+  assert.equal(withDeletedParents.ready.includes("B-010"), true);
+  assert.equal(withDeletedParents.ready.includes("B-008"), true);
+  assert.equal(withDeletedParents.ready.includes("B-009"), true);
+  assert.equal(withDeletedParents.next().some(x => x.id === "B-008"), true);
+  assert.equal(withDeletedParents.next().some(x => x.id === "B-009"), true);
   assert.equal(graph.relations.refusal("parent", "B-001", "B-050")?.code, "cycle");
   assert.equal(graph.relations.refusal("parent", "B-050", "B-001"), undefined);
   assert.equal(graph.relations.refusal("blocks", "B-050", "B-013"), undefined);

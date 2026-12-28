@@ -13,12 +13,13 @@ import {
   type PlanMissing,
   type Reason,
   type Refusal,
+  type Relations,
   type TaskRead,
   type Timing,
   type Wait,
   type WaitingUntil,
   type WorkingDay,
-} from "../../../src/modules/graph/read.ts";
+} from "../../../src/shared/graph/read.ts";
 
 const today = "2027-01-02";
 
@@ -111,18 +112,26 @@ test("only a person's Done releases a frame, without hiding unfinished parts or 
   assert.deepEqual(early.ready, ["b", "goal"]);
 });
 
-test("unknown prerequisites hold work until sync arrives; deleted and dropped ones only warn", () => {
+test("unknown prerequisites and missing parents hold work until sync arrives; deleted and dropped ones only warn", () => {
   const graph = readGraph([
     task("a", { prerequisites: ["deleted", "gone", "missing"] }), task("b", { prerequisites: ["a"] }),
-    task("gone", { state: "dropped" }), task("orphan", { parent: "p" }),
+    task("gone", { state: "dropped" }), task("orphan", { parent: "p", assignees: ["agent:a"] }),
   ], { today, deleted: new Set(["deleted"]) });
-  assert.deepEqual(graph.ready, ["orphan"]);
+  assert.deepEqual(graph.ready, []);
+  assert.deepEqual(graph.next(), []);
+  assert.deepEqual(graph.next("agent:a"), []);
   assert.deepEqual(graph.task("a")?.waitingFor, [{ id: "missing", reason: "missing" }]);
   assert.deepEqual(graph.task("b")?.roots, ["missing"]);
-  const resolved = readGraph([task("a", { prerequisites: ["deleted", "gone"] }), task("gone", { state: "dropped" })],
-    { today, deleted: new Set(["deleted"]) });
-  assert.deepEqual(resolved.ready, ["a"]);
-  assert.deepEqual(graph.task("orphan")?.roots, []);
+  assert.deepEqual(graph.task("orphan")?.waitingFor, [{ id: "p", reason: "missing" }]);
+  const resolved = readGraph([
+    task("a", { prerequisites: ["deleted", "gone"] }), task("gone", { state: "dropped" }),
+    task("orphan", { parent: "p", assignees: ["agent:a"] }),
+  ], { today, deleted: new Set(["deleted", "p"]) });
+  assert.deepEqual(resolved.ready, ["a", "orphan"]);
+  assert.deepEqual(resolved.next("agent:a").map(x => x.id), ["orphan"]);
+  assert.deepEqual(resolved.task("orphan")?.waitingFor, []);
+  assert.deepEqual(resolved.task("orphan")?.roots, []);
+  assert.deepEqual(graph.task("orphan")?.roots, ["p"]);
   assert.deepEqual(graph.issues, [
     { code: "deleted", id: "a", other: "deleted" }, { code: "dropped", id: "a", other: "gone" },
     { code: "missing", id: "a", other: "missing" },
@@ -251,22 +260,32 @@ test("conflicted done/dropped tasks and unknown-state prerequisites stay open an
   assert.deepEqual(unknownPrereq.task("b")?.waitingFor, [{ id: "a", reason: "unknownState" }]);
 });
 
-test("a running task never waits for its future start day, while a child keeps the later parent start", () => {
+test("a running task neither waits for nor passes on its future start day, while an open parent does", () => {
   const graph = readGraph([
     task("running", { state: "running", start: "2027-01-10" }),
+    task("underRunning", { parent: "running" }),
     task("runningWaiting", { state: "running", start: "2027-01-10", prerequisites: ["dep"] }),
     task("dep"),
     task("parent", { start: "2027-01-10" }),
     task("child", { parent: "parent", start: "2027-01-03" }),
+    task("openGrand", { start: "2027-01-12" }),
+    task("runningMid", { state: "running", parent: "openGrand", start: "2027-01-12" }),
+    task("leafUnderRunningMid", { parent: "runningMid" }),
   ], { today: "2027-01-05" });
   assert.equal(graph.waiting.includes("running"), false);
   assert.equal(graph.ready.includes("running"), false);
   assert.equal(graph.task("running")?.waitingUntil, undefined);
+  assert.equal(graph.ready.includes("underRunning"), true);
+  assert.equal(graph.next().some(x => x.id === "underRunning"), true);
+  assert.equal(graph.task("underRunning")?.start, undefined);
+  assert.equal(graph.task("underRunning")?.waitingUntil, undefined);
   assert.equal(graph.waiting.includes("runningWaiting"), true);
   assert.equal(graph.task("runningWaiting")?.waitingUntil, undefined);
   assert.equal(graph.task("child")?.start, "2027-01-10");
   assert.deepEqual(graph.task("child")?.waitingUntil, { day: "2027-01-10", inheritedFrom: "parent" });
   assert.equal(graph.ready.includes("child"), false);
+  assert.equal(graph.ready.includes("leafUnderRunningMid"), false);
+  assert.deepEqual(graph.task("leafUnderRunningMid")?.waitingUntil, { day: "2027-01-12", inheritedFrom: "openGrand" });
 });
 
 test("closed tasks get no day contradictions and a dropped parent puts no waits or start day on its open parts", () => {
@@ -296,14 +315,19 @@ test("closed tasks get no day contradictions and a dropped parent puts no waits 
   assert.deepEqual(graph.task("openUnderDropped")?.roots, []);
 
   const nested = readGraph([
-    task("blocker"),
+    task("blocker", { due: "2027-01-20" }),
+    task("droppedDep", { due: "2027-01-25" }),
     task("grand", { start: "2027-01-12", prerequisites: ["blocker"] }),
-    task("mid", { state: "dropped", parent: "grand", start: "2027-01-20", prerequisites: ["ghost"] }),
-    task("leaf", { parent: "mid" }),
+    task("mid", { state: "dropped", parent: "grand", start: "2027-01-12", prerequisites: ["droppedDep", "ghost"] }),
+    task("leaf", { parent: "mid", due: "2027-01-10" }),
   ], { today: "2027-01-05" });
   assert.equal(nested.ready.includes("leaf"), false);
   assert.deepEqual(nested.task("leaf")?.waitingFor, [{ id: "blocker", reason: "open", inheritedFrom: "grand" }]);
   assert.deepEqual(nested.task("leaf")?.waitingUntil, { day: "2027-01-12", inheritedFrom: "grand" });
+  assert.deepEqual(
+    nested.issues.filter(x => x.code === "dueBeforePrerequisite" && x.id === "leaf"),
+    [{ code: "dueBeforePrerequisite", id: "leaf", other: "blocker", inheritedFrom: "grand" }],
+  );
 });
 
 test("mixed task/other duplicate IDs are flagged as duplicate issues and quarantined", () => {
@@ -319,6 +343,7 @@ test("readGraph exports full readonly types and freezes shared returned arrays",
     new Date(Date.parse(day + "T00:00:00Z") + signedOffset * 86_400_000).toISOString().slice(0, 10);
   const options: GraphOptions = { today, calendar };
   const graph: GraphRead = readGraph([task("a", { estimate: 1 }), task("b", { prerequisites: ["a"], estimate: 1 })], options);
+  const relations: Relations = graph.relations;
   const view: TaskRead | undefined = graph.task("a");
   const plan: Plan = graph.plan();
   const next: readonly NextTask[] = graph.next();
@@ -328,9 +353,9 @@ test("readGraph exports full readonly types and freezes shared returned arrays",
   const reasons: readonly Reason[] = next[0]!.reasons;
   const missing: readonly PlanMissing[] = plan.missing;
   const timing: Timing | undefined = plan.timing.get("a");
-  const edges: readonly Edge[] = graph.relations.edges;
-  const cycles: readonly Cycle[] = graph.relations.cycles;
-  const refusal: Refusal | undefined = graph.relations.refusal("blocks", "b", "a");
+  const edges: readonly Edge[] = relations.edges;
+  const cycles: readonly Cycle[] = relations.cycles;
+  const refusal: Refusal | undefined = relations.refusal("blocks", "b", "a");
   assert.ok(view && timing && refusal && Array.isArray(issues) && Array.isArray(waits) && Array.isArray(reasons) && Array.isArray(missing) && Array.isArray(edges) && Array.isArray(cycles));
   assert.equal(until, undefined);
   assert.throws(() => (graph.ready as string[]).push("x"), TypeError);

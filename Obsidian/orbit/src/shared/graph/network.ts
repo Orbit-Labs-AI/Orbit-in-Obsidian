@@ -1,4 +1,4 @@
-import { at, components, isDropped, isKnownState, isOpen, type Cycle, type Relations } from "./relations.ts";
+import { at, components, isDropped, isKnownState, isOpen, type Cycle, type GraphTask, type Relations } from "./relations.ts";
 
 type Defect = "conflicted" | "unknownState" | "missing";
 export type Issue = { readonly id: string; readonly other?: string; readonly inheritedFrom?: string } & (
@@ -29,6 +29,10 @@ export type TaskRead = {
 };
 
 const none = -1, several = -2;
+
+function ignoresStart(task: GraphTask) {
+  return !task.conflicted && (task.state === "dropped" || task.state === "running");
+}
 const emptyIssues: readonly Issue[] = Object.freeze([]);
 
 function combine(a: number, b: number) {
@@ -95,7 +99,7 @@ export class Network {
     for (let k = tree.length - 1; k >= 0; k--) {
       const i = tree[k]!, task = at(tasks, i);
       const inherited = this.starts[at(parents, i)];
-      const own = isDropped(task) ? undefined : task.start;
+      const own = ignoresStart(task) ? undefined : task.start;
       this.starts[i] = inherited && (!own || inherited > own) ? inherited : own;
     }
     const size = this.frames.includes(1) ? 2 * n : n;
@@ -182,7 +186,10 @@ export class Network {
           }
         }
       }
-      if (missing) this.issueList.push({ code: "missingParent", id, other: missing });
+      if (missing) {
+        this.issueList.push({ code: "missingParent", id, other: missing });
+        if (!deleted?.has(missing)) this.wait(i, missing, "missing");
+      }
       if (conflicted) {
         this.issueList.push({ code: duplicates.has(id) ? "duplicate" : "conflicted", id });
         this.wait(i, id, "conflicted");
@@ -216,9 +223,10 @@ export class Network {
   }
 
   private available(i: number) {
-    if (at(this.relations.tasks, i).state === "running") return true;
+    const task = at(this.relations.tasks, i);
+    if (!task.conflicted && task.state === "running") return true;
     const start = this.starts[i];
-    return !start || !!this.today && start <= this.today;
+    return !start || start <= this.today;
   }
 
   private readyCandidate(i: number) {
@@ -301,7 +309,7 @@ export class Network {
     const { tasks, parents } = this.relations, day = this.starts[i];
     if (!day || this.available(i)) return;
     let origin = i;
-    while (origin >= 0 && ((origin !== i && isDropped(at(tasks, origin))) || at(tasks, origin).start !== day)) {
+    while (origin >= 0 && ((origin !== i && ignoresStart(at(tasks, origin))) || at(tasks, origin).start !== day)) {
       origin = at(parents, origin);
     }
     return origin === i ? { day } : { day, inheritedFrom: at(tasks, origin).id };
