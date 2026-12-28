@@ -49,7 +49,8 @@ const SaveForm = component({
   purpose: ["填写视图名称，在团队中决定是否共享。", "Enter a view name and, in a team, choose whether to share it."],
   props: {
     alone: s.flag(),
-    initialName: s.words(),
+    hostEl: s.own<HTMLElement>(),
+    initialName: s.text(),
     initialShared: s.flag(),
     submitLabel: s.words(),
     onSubmit: s.own<(name: string, shared: boolean, event?: Event) => Promise<void>>(),
@@ -60,8 +61,8 @@ const SaveForm = component({
   keys: [{ press: "Enter", does: ["保存", "Save"] }],
   states: { rest: ["输入名称", "Enter a name"] },
 }, ui => {
-  const { initialName, initialShared } = ui.props.peek()
-  const name = state(initialName[1] || initialName[0])
+  const { initialName, initialShared, hostEl } = ui.props.peek()
+  const name = state(initialName)
   const shared = state(initialShared)
   const problem = state<Words | null>(null)
   const busy = state(false)
@@ -79,16 +80,21 @@ const SaveForm = component({
       busy.value = false
     }
   }
+  ui.life.on(hostEl, "keydown", event => {
+    if (event.isComposing || event.key !== "Enter") return
+    const target = event.target as Element | null
+    if (!target?.closest("input[type='text']")) return
+    event.preventDefault()
+    event.stopPropagation()
+    void submit(event)
+  })
   return ({ alone, submitLabel, onCancel }) => [
     h(PlainField, {
       label: words.nameLabel,
       placeholder: words.namePlaceholder,
       value: name,
       kind: "words",
-      onCommit: (typed: string) => {
-        name.value = typed
-        void submit()
-      },
+      first: true,
     }),
     !alone && h(Checkbox, { label: words.shareLabel, note: words.shareNote, checked: shared }),
     problem.value && h(AlertBar, { tone: "crit", text: problem.value }),
@@ -107,7 +113,8 @@ const RenameForm = component({
   name: ["重命名视图表单", "Rename view form"],
   purpose: ["修改已保存视图的名称。", "Rename a saved view."],
   props: {
-    initialName: s.words(),
+    hostEl: s.own<HTMLElement>(),
+    initialName: s.text(),
     onSubmit: s.own<(name: string, event?: Event) => Promise<void>>(),
     onCancel: s.own<() => void>(),
   },
@@ -116,8 +123,8 @@ const RenameForm = component({
   keys: [{ press: "Enter", does: ["重命名", "Rename"] }],
   states: { rest: ["输入新名称", "Enter a new name"] },
 }, ui => {
-  const { initialName } = ui.props.peek()
-  const name = state(initialName[1] || initialName[0])
+  const { initialName, hostEl } = ui.props.peek()
+  const name = state(initialName)
   const problem = state<Words | null>(null)
   const busy = state(false)
   const submit = async (event?: Event) => {
@@ -134,16 +141,21 @@ const RenameForm = component({
       busy.value = false
     }
   }
+  ui.life.on(hostEl, "keydown", event => {
+    if (event.isComposing || event.key !== "Enter") return
+    const target = event.target as Element | null
+    if (!target?.closest("input[type='text']")) return
+    event.preventDefault()
+    event.stopPropagation()
+    void submit(event)
+  })
   return ({ onCancel }) => [
     h(PlainField, {
       label: words.nameLabel,
       placeholder: words.namePlaceholder,
       value: name,
       kind: "words",
-      onCommit: (typed: string) => {
-        name.value = typed
-        void submit()
-      },
+      first: true,
     }),
     problem.value && h(AlertBar, { tone: "crit", text: problem.value }),
     h(ActionRow, {
@@ -164,7 +176,8 @@ export function openSaveViewDialog(board: Board, from: From, initialShared = fal
     start: {},
     draw: form => h(SaveForm, {
       alone: board.alone,
-      initialName: asWritten(""),
+      hostEl: form.layer.element,
+      initialName: "",
       initialShared: board.alone ? false : initialShared,
       submitLabel: words.saveBtn,
       onCancel: () => form.layer.close("closed"),
@@ -185,7 +198,8 @@ export function openRenameViewDialog(board: Board, from: From) {
     width: "small",
     start: {},
     draw: form => h(RenameForm, {
-      initialName: asWritten(active.row.name),
+      hostEl: form.layer.element,
+      initialName: active.row.name,
       onCancel: () => form.layer.close("closed"),
       onSubmit: async (name, event) => {
         await board.renameActiveView(name, event)
@@ -201,7 +215,8 @@ export function drawSaveDialog(surface: Surface<Screen, Stay>) {
   const input = (screen.input ?? {}) as { readonly name?: string; readonly of?: string; readonly view?: BoardView; readonly shared?: boolean }
   return () => h(SaveForm, {
     alone,
-    initialName: asWritten(input.name ?? ""),
+    hostEl: screen.el,
+    initialName: input.name ?? "",
     initialShared: !alone && Boolean(input.shared),
     submitLabel: words.saveBtn,
     onCancel: () => screen.close(),
@@ -228,9 +243,9 @@ export function viewsMenu(board: Board): Opens {
       lines.push({
         id: `board.view.builtin.${one.start}`,
         label: pair(one.name),
+        ...(current === one.start && { icon: "check" }),
         section: "open",
         order: ++order,
-        checked: current === one.start,
         onPress: () => board.selectView(one.start),
       })
     }
@@ -239,10 +254,10 @@ export function viewsMenu(board: Board): Opens {
       lines.push({
         id: `board.view.own.${row.view}`,
         label: asWritten(row.name),
+        ...(current === row.view && { icon: "check" }),
         ...(!board.alone && { note: words.onlyMe }),
         section: "change",
         order: ++order,
-        checked: current === row.view,
         onPress: () => board.selectView(row.view),
       })
     }
@@ -253,10 +268,10 @@ export function viewsMenu(board: Board): Opens {
         lines.push({
           id: `board.view.shared.${row.view}`,
           label: asWritten(row.name),
+          ...(current === row.view && { icon: "check" }),
           note: isFirst ? words.sharedFirst : words.shared,
           section: "talk",
           order: ++order,
-          checked: current === row.view,
           onPress: () => board.selectView(row.view),
         })
       }

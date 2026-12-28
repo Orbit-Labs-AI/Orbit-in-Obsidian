@@ -34,8 +34,12 @@ export function definedView(view: BoardView): BoardView {
   return Object.fromEntries(Object.entries(view).filter(([, value]) => value !== undefined)) as BoardView
 }
 
-export const askedOf = (view: BoardView): BoardView =>
-  layoutOf(view) === "today" ? TODAY : { ...taskKind.views[layoutOf(view)], ...definedView(view) }
+export const askedOf = (view: BoardView): BoardView => {
+  const layout = layoutOf(view)
+  if (layout === "today") return TODAY
+  const { swimlane: _, ...rest } = definedView(view)
+  return { ...taskKind.views[layout], ...rest, layout }
+}
 
 export const countedIn = (view: BoardView): BoardView =>
   askedOf(layoutOf(view) === "today" ? { ...definedView(view), layout: "list" } : view)

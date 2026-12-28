@@ -261,14 +261,17 @@ export class Board {
       screen.title(label[host.language.value === "zh" ? 0 : 1])
     })
 
+    const initialActive = this.activeSaved.peek()
     let lastSyncedSavedKey: string | null = initialStart.startsWith("view:") ? initialStart : null
-    let lastSyncedSavedRev: string | null = this.activeSaved.peek()?.row.$.revision ?? null
+    let lastSyncedSavedRev: string | null = initialActive?.row.$.revision ?? null
+    let lastSyncedSavedView: BoardView | null = initialActive ? viewOfRecord(initialActive.row) : null
     life.effect(() => {
       const id = this.start.value
       const active = this.activeSaved.value
       if (!id.startsWith("view:")) {
         lastSyncedSavedKey = null
         lastSyncedSavedRev = null
+        lastSyncedSavedView = null
         return
       }
       if (!active) {
@@ -277,14 +280,17 @@ export class Board {
           this.start.value = "all"
           lastSyncedSavedKey = null
           lastSyncedSavedRev = null
+          lastSyncedSavedView = null
         }
         return
       }
+      const nextSavedView = viewOfRecord(active.row)
       if (lastSyncedSavedKey === id && lastSyncedSavedRev && lastSyncedSavedRev !== active.row.$.revision) {
-        if (!this.dirty.peek()) this.view.value = viewOfRecord(active.row)
+        if (lastSyncedSavedView && sameView(lastSyncedSavedView, this.view.peek())) this.view.value = nextSavedView
       }
       lastSyncedSavedKey = id
       lastSyncedSavedRev = active.row.$.revision
+      lastSyncedSavedView = nextSavedView
     })
 
     let before: Tasks | undefined
@@ -375,14 +381,17 @@ export class Board {
 
   async createSavedView(name: string, shared: boolean, event?: Event) {
     const press = this.surface.screen.pressed(event)
+    const current = this.view.peek()
+    const snapshot: BoardView = current.layout ? current : { ...current, layout: this.layout.peek() }
     const { out: { view: key } } = await this.stay.call(
       createView,
-      { name, view: this.view.peek(), ...(!this.alone && { shared }) },
+      { name, view: snapshot, ...(!this.alone && { shared }) },
       press ? { press } : {},
     )
     this.#visit = false
     this.missingView.value = false
     this.start.value = key
+    this.view.value = snapshot
     void this.stay.call(updateLook, { place: this.stay.me, opened: key })
     void this.stay.call(updateLook, { place: `${this.stay.me}/${key}`, changed: null })
     toast(this.surface.ground, { key: "board.view", text: fill(words.viewSaved, { name: name.trim() }) })
@@ -433,6 +442,7 @@ export class Board {
       toast(this.surface.ground, {
         key: "board.view",
         text: fill(next ? words.viewFirstSet : words.viewFirstUnset, { name: active.row.name }),
+        ...(act && { action: { label: words.undo, onPress: (from: From) => this.undo(act, from.event) } }),
       })
     } catch (error) {
       if (!(error instanceof Refusal)) throw error
