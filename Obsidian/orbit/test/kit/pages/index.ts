@@ -255,6 +255,7 @@ export class MemoryPages {
   readonly service: Pages;
   readonly events: PageChange[] = [];
   readonly #open = new Map<string, MemoryPane[]>();
+  readonly #leaving = new Set<MemoryPane>();
   readonly #dialogs = new Map<string, MemoryPane[]>();
   readonly #sections = new Set<MemorySection>();
   readonly #paths = new Map<string, { path: string }>();
@@ -422,6 +423,15 @@ export class MemoryPages {
     this.#open.set(pane.path, [pane, ...list.filter(p => p !== pane)]);
   }
 
+  async detachPane(pane: MemoryPane): Promise<boolean> {
+    const saved = this.engine.saveOpen(pane.path);
+    this.#open.set(pane.path, (this.#open.get(pane.path) ?? []).filter(p => p !== pane));
+    this.#leaving.add(pane);
+    await saved;
+    this.#leaving.delete(pane);
+    return await this.closePane(pane);
+  }
+
   async closePane(pane: MemoryPane): Promise<boolean> {
     const clean = pane.path;
     const text = pane.text;
@@ -519,6 +529,7 @@ export class MemoryPages {
         pane.dirty = pane.text !== plainText;
       },
       markDirty: () => { pane.dirty = true; },
+      holds: path => pane.path === path && (this.#leaving.has(pane) || Boolean(this.#open.get(path)?.includes(pane))),
       isComposing: () => pane.composing,
       apply: (nextText, options) => {
         if (pane.composing) return false;

@@ -227,6 +227,8 @@ export function createObsidianPages(options: {
     view: owner,
     text,
     base: () => owner.lastSavedData ?? undefined,
+    holds: path => isVaultFile(owner.file) && normalizeVaultPath(owner.file.path) === path && typeof owner.lastSavedData === "string"
+      && ("editMode" in owner ? (owner as Card).editMode?.cm : (owner as InternalMarkdownView).editor?.cm) === cm,
     isComposing: () => cm.composing === true,
     apply: (next, opts) => {
       if (cm.composing) return false;

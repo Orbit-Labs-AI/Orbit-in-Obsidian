@@ -192,8 +192,8 @@ describe("judge of the one door into notes", () => {
     assert.deepEqual(records(kit).map(record => [record.path, record.theirs]), [["Moved.md", "SYNCED\n"]]);
   });
 
-  for (const after of ["cancel", "disk"] as const) {
-    it("takes only its own words out of a note that closes while a turn ends by " + after, async () => {
+  for (const [after, close] of [["cancel", "closePane"], ["disk", "closePane"], ["cancel", "detachPane"], ["disk", "detachPane"]] as const) {
+    it("takes only its own words out of a note that closes while a turn ends by " + after + ", with " + close, async () => {
       const { kit } = open("one\n\ntwo\n");
       const pane = kit.openPane(path);
       const stop = new AbortController();
@@ -201,7 +201,7 @@ describe("judge of the one door into notes", () => {
       kit.beforeProcess = () => {
         kit.beforeProcess = null;
         pane.type(" typed", pane.text.indexOf("two") + 3);
-        closed = kit.closePane(pane);
+        closed = kit[close](pane);
         if (after === "cancel") stop.abort();
         else kit.fault = "write";
       };
