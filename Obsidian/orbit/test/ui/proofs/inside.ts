@@ -161,9 +161,9 @@ export const inside: readonly Proof[] = [
       document.querySelector(".orbit-proof-stage")!.remove();
     });
     await screen.rest(80);
-    await screen.click(await screen.at("#leaf-menu-btn"));
     const rowAt = await screen.at('#real-drag [data-id="t2"] .orbit-tree-table-words');
     await screen.drag(rowAt, { x: rowAt.x, y: rowAt.y - 20 }, { drop: false });
+    await screen.run(() => { document.querySelector<HTMLElement>("#leaf-menu-btn")!.click(); });
     await screen.rest(40);
     assert.deepEqual(await screen.run(() => [document.querySelectorAll(".orbit-layer[data-kind=menu]").length, document.querySelectorAll("[data-moving]").length]), [1, 1]);
     const other = await popout(() => { window.orbitProof.app.workspace.moveLeafToPopout((window as unknown as { leaf: import("obsidian").WorkspaceLeaf }).leaf, { size: { width: 760, height: 800 } }); });
