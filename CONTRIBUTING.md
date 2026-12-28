@@ -30,6 +30,14 @@ npm test
 
 Behaviour inside Obsidian is checked only in the isolated end-to-end harness, which starts its own Obsidian instances with synthetic vaults ([testing guide](Obsidian/orbit-collab-core/docs/testing.md)), never in a shared or personal vault. The [development conventions](Obsidian/orbit-collab-core/docs/development.md) describe compatibility between devices that update at different times, the rules that tests enforce, and the budgets.
 
+## Checking a change to next
+
+With Node.js 26, run `node scripts/ci.mjs origin/next` on a clean topic branch after fetching the latest `next`. The command checks committed changes. Set `PR_TITLE` to the proposed title; otherwise it checks the last non-merge subject. The same command runs in the read-only `Verify` job. A new commit cancels the outdated job. Maintainers can apply `ci: cross-platform` for additional Windows and macOS checks.
+
+The log lists the merge base and selected checks. A guide change runs documentation checks without rebuilding. For the existing suite, a source change checks JavaScript syntax, module boundaries, byte limits, the checked-in bundles, two clean builds, the affected package tests and any existing tests whose static imports reach the changed files. Install the root npm package's locked dependencies with `npm ci --ignore-scripts --no-audit --no-fund`. CI uses its type, boundary, budget, build and changed-test scripts, or runs full `npm test` when scripts, package manifests, lockfiles or TypeScript configs change. Unknown dependency licenses need review.
+
+As of 2026-12-29, [GitHub's shared compute allowance](https://docs.github.com/en/billing/concepts/product-billing/github-actions) for a free organization is USD 12 per month. Standard Linux, Windows and macOS runners cost USD 0.006, 0.010 and 0.062 per minute respectively. At the 6-minute job limit, 200 Linux jobs use USD 7.20; 5 extra pairs of Windows and macOS jobs use USD 2.16. This leaves USD 2.64 for other work, not a guarantee of availability. Keep the organization’s paid Actions budget at zero with spending blocked.
+
 ## Local checks and branch protection
 
 From a reviewed checkout, run `node scripts/repo-check.mjs install` once in a new clone. It copies the checker, `pre-commit` and `commit-msg` into the shared Git hooks directory. The copies protect every worktree even on branches that do not contain this script. The installer refuses a custom `core.hooksPath` or conflicting files. To update, compare the installed copies with the reviewed version before replacing them.
