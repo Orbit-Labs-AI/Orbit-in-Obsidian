@@ -5,7 +5,7 @@ import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join, relative, resolve } from "node:path";
 import { createInterface } from "node:readline";
-import { judge, type Plan } from "./judge.ts";
+import { judge, readReport, type Plan } from "./judge.ts";
 import { machineTag } from "./machine.ts";
 import type { Order } from "./peer.ts";
 import { makeSeed } from "./seed.ts";
@@ -30,7 +30,7 @@ async function play(plan: Plan, repository: string) {
   const reports: unknown[] = [];
   let id = "";
   for await (const line of createInterface({ input: child.stderr })) {
-    if (line.startsWith(marker)) reports.push(JSON.parse(line.slice(marker.length)));
+    if (line.startsWith(marker)) reports.push(readReport(line.slice(marker.length)));
     else console.error(line);
     id ||= /^gate: pair ([0-9a-f]+)$/.exec(line)?.[1] ?? "";
   }

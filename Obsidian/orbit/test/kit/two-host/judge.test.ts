@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { judge, type Comment, type Look, type Plan, type Report, type Side } from "./judge.ts";
+import { judge, readReport, type Comment, type Look, type Plan, type Report, type Side } from "./judge.ts";
 
 const plan: Plan = {
   run: "run-1",
@@ -58,6 +58,7 @@ const unproven: Record<string, [RegExp, (run: Run) => unknown[] | void]> = {
   "one report missing": [/mini handed in no report/, run => [run.here]],
   "a side that reports twice": [/mini handed in more than one/, run => [run.here, run.mini, run.mini]],
   "a report without its last look": [/incomplete/, run => [run.here, { ...run.mini, looks: { before: look(), question: look(question) } }]],
+  "a report that was cut off on its way": [/incomplete/, run => [run.here, readReport(JSON.stringify(run.mini).slice(0, -9))]],
   "the same wrong build or notes on both sides": [/here started from another build/, both(one => { one.seed = "b".repeat(40); })],
   "a wrong build on one side": [/mini started from another build/, run => { run.mini.seed = "b".repeat(40); }],
   "a wrong person": [/signed in as maint, not bob/, run => { run.mini.person = "maint"; }],

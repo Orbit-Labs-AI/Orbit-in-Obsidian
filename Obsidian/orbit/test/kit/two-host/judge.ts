@@ -119,6 +119,14 @@ function lookDifference(look: Look, expected: ReturnType<typeof planned>): strin
   return null;
 }
 
+export function readReport(line: string): unknown {
+  try {
+    return JSON.parse(line);
+  } catch {
+    return null;
+  }
+}
+
 export function judge(plan: Plan, reports: readonly unknown[], pair: unknown): Verdict {
   const unproven = (reason: string): Verdict => ({ word: "unproven", reason });
   const broken = pairDoubt(pair);
