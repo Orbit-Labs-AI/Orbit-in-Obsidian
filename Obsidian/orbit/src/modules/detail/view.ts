@@ -60,7 +60,6 @@ abstract class View {
   readonly screen: Screen;
   readonly source: Source;
   readonly workspace: Workspace;
-  readonly typed: Readonly<Record<string, State<string>>>;
   readonly asked: Readonly<Record<string, State<string>>>;
   readonly life: Life;
 
@@ -70,9 +69,7 @@ abstract class View {
     this.workspace = workspace;
     this.life = life;
     const names = Object.keys(source.data.fields);
-    this.typed = Object.fromEntries(names.map(name => [name, state("")]));
     this.asked = Object.fromEntries([...names, ...parts].map(name => [name, state("")]));
-    life.effect(() => { const values = source.values(); for (const name of names) this.typed[name]!.value = text(values[name]); });
   }
 
   nameOf(name: string): Words { return pair(nameOfField(this.source.data.fields[name]!, this.workspace)); }
@@ -86,7 +83,7 @@ abstract class View {
     return asWritten(control === "one" ? this.source.nameOf(name, value) : typeof value === "string" && !["title", "text"].includes(this.source.data.fields[name]!.in) ? this.source.nameOf(name, value) : String(value));
   }
   options(type: Type<any>): Readonly<Record<string, Name>> { return type.options ?? type.of?.options ?? {}; }
-  async commit(name: string, value: unknown, event?: Event, seen?: Seen | null) { if (await this.source.change(name, value, event, seen) === false) this.typed[name]!.value = text(this.source.values()[name]); }
+  commit(name: string, value: unknown, event?: Event, seen?: Seen | null) { return this.source.change(name, value, event, seen); }
 
   picks(name: string, label: Words, choices: () => readonly Choice[], chosen: () => readonly unknown[], pick: (value: unknown, had: boolean, event: Event) => void, close: () => void, more: { readonly multiple?: boolean; readonly make?: (words: string, event: Event) => void } = {}): Child {
     const byId = new Map<string, unknown>(), options = (): readonly PickerOption[] => {
@@ -105,7 +102,7 @@ abstract class View {
   hold(name: string): Held { const value = this.source.values()[name]; return { value, typed: state(text(value)), seen: this.source.seen() }; }
   opened(name: string, close: () => void): Child { return h(Opened, { hold: () => this.hold(name), draw: held => this.control(name, close, held) }); }
   control(name: string, close: () => void, held = this.hold(name)): Child {
-    const { type } = this.source.data.fields[name]!, label = this.nameOf(name), typed = this.typed[name]!, control = controlOf(type), value = () => this.source.values()[name];
+    const { type } = this.source.data.fields[name]!, label = this.nameOf(name), control = controlOf(type), value = () => this.source.values()[name];
     if (control === "choice") return h(Segmented, { label, along: "column", value: held.typed, options: Object.entries(this.options(type)).map(([id, one]) => ({ id, label: pair(one) })), onPick: (id: string, event: Event) => { void this.commit(name, id, event, held.seen); close(); } });
     if (control === "day") return dateSlip({ label, value: String(held.value ?? ""), onCommit: day => { void this.commit(name, day || null, undefined, held.seen); }, onClose: close });
     if (control === "one" || control === "line") return this.picks(name, label, () => this.source.choices(name), () => hasValue(held.value) ? [held.value] : [], (one, had, event) => { void this.commit(name, had ? null : one, event, held.seen); }, close,
@@ -114,7 +111,7 @@ abstract class View {
       return this.picks(name, label, () => this.source.choices(name), () => (value() as readonly unknown[] | undefined) ?? [], (one, had, event) => { void this.commit(name, had ? { remove: [one] } : { add: [one] }, event); }, close,
         { multiple: true, ...(control === "words" && { make: (words: string, event: Event) => { void this.commit(name, { add: [words] }, event); } }) });
     }
-    return h(PlainField, { label, value: typed, kind: "number", min: 0, first: true, onCommit: (entered: string) => { void this.commit(name, entered.trim() ? Number(entered) : null); close(); } });
+    return h(PlainField, { label, value: held.typed, kind: "number", min: 0, first: true, onCommit: (entered: string) => { void this.commit(name, entered.trim() ? Number(entered) : null, undefined, held.seen); close(); } });
   }
 
   word(name: string): Child {

@@ -134,9 +134,13 @@ export class Page {
       return { done: true, ...(now?.text === text && { base: now }) };
     } catch (error) {
       if (error instanceof Refusal && error.code === "changed") {
-        while (!this.#left && this.text(name)?.text === base.text) await this.#next();
+        const expected = this.#newest(base.revision);
+        let late = false;
+        const stop = this.#ports.wait(SHOWN_AFTER_MS, () => { late = true; this.#wake(); });
+        while (!late && !this.#left && this.writable && (!this.text(name) || this.text(name)!.revision === base.revision || this.text(name)!.revision === expected)) await this.#next();
+        stop();
         const now = this.text(name);
-        if (now && now.text !== base.text) return { changed: now };
+        if (this.writable && now && now.revision !== base.revision && now.revision !== expected) return { changed: now };
       }
       if (!(error instanceof Refusal)) this.#ports.report(error);
       return { failed: reasonOf(error) };

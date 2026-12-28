@@ -78,6 +78,29 @@ test("a text is saved against the version it was begun from, also after a week, 
   strictEqual((await world.finish(me.text(tasks, key!, "description"))).text, "theirs");
 });
 
+test("a save never waits forever: the same words at a newer revision come back as changed, and a missing revision ends as failed", async () => {
+  const { world, a, b, meet } = await pair(), [key] = await a.make({ title: "Alpha", description: "Same" });
+  await meet();
+  const page = await a.open(key!), oldTitle = page.text("title")!, oldDesc = page.text("description")!;
+  await b.change(key!, { title: "Beta", description: "Diff" });
+  await meet();
+  await b.change(key!, { title: "Alpha", description: "Same" });
+  await meet();
+  deepStrictEqual(await world.finish(page.save("title", "Mine", oldTitle)), { changed: page.text("title") });
+  deepStrictEqual(await world.finish(page.save("description", "Mine", oldDesc)), { changed: page.text("description") });
+  const quiet = new Page({
+    stay: a.desk.ports.stay, during: signal => a.desk.ports.during(signal), pressed: event => a.desk.ports.pressed(event),
+    tell: () => {}, report: () => {}, wait: (ms, run) => world.later(ms, run),
+  }, key!, page.data, { ...page.code, watch: (item, stay, show) => { let once = false; return page.code.watch(item, stay, now => { if (!once && now.fate === "here" && now.texts["description"]) { once = true; show(now); } }); } }, []);
+  await world.finish(quiet.ready());
+  const frozen = quiet.text("description")!;
+  await b.change(key!, { description: "Elsewhere" });
+  await meet();
+  const stalled = await world.finish(quiet.save("description", "Local", frozen));
+  ok("failed" in stalled && stalled.failed.en.includes("changed elsewhere"));
+  await world.finish(quiet.leave());
+});
+
 test("two choices one right after the other are both stored, though the second was made on what stood before the first", async () => {
   const { world, me, make, open } = await alone(), [key] = await make({ title: "One" }), page = await open(key!);
   const both = [page.change("due", "2027-01-01"), page.change("due", "2027-01-02"), page.change("tags", { add: ["map"] }), page.change("priority", "high")];
@@ -484,6 +507,19 @@ test("a list from which one takes one thing keeps its version as well, and what 
   await meet();
   strictEqual(await pick(second, two!), null);
   deepStrictEqual([...page.troubles.peek().keys()], ["parent"]);
+});
+
+test("a number slip keeps what was typed across a change in between, and refuses to write over what nobody saw", async () => {
+  const { world, a, b, meet } = await pair(), [key] = await a.make({ title: "Est", estimate: 2 });
+  await meet();
+  const page = await a.open(key!), view = viewOf(a, page), held = view.hold("estimate"), field = given(view.control("estimate", () => {}, held));
+  field.value.value = "3";
+  await b.change(key!, { estimate: 5 });
+  await meet();
+  strictEqual(field.value.peek(), "3");
+  field.onCommit("3");
+  await world.run();
+  deepStrictEqual([a.me.get(tasks, key!)?.estimate, [...page.troubles.peek()].map(([spot, { wanted }]) => [spot, wanted])], [5, [["estimate", { value: 3 }]]]);
 });
 
 test("alone, what changed since one opened the page is told without other people", async () => {
