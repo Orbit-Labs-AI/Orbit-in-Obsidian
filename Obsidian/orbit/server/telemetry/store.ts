@@ -253,7 +253,10 @@ export class Store {
 }
 
 const sumsFile = (root: string, day: string): string => root + "/sums/" + day + ".json";
-async function readSums(root: string, day: string): Promise<Sums> { return JSON.parse(await readFile(sumsFile(root, day), "utf8")) as Sums; }
+async function readSums(root: string, day: string): Promise<Sums> {
+  const text = await readFile(sumsFile(root, day), "utf8");
+  try { return JSON.parse(text) as Sums; } catch (cause) { throw Object.assign(new Error("Damaged sums", { cause }), { code: "damaged sums of " + day }); }
+}
 
 async function* without(messages: AsyncIterable<{ readonly version: string }>, version: string): AsyncGenerator<string> {
   for await (const message of messages) if (message.version !== version) yield JSON.stringify(message) + "\n";

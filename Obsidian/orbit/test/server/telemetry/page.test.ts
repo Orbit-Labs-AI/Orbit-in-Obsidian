@@ -66,7 +66,9 @@ test("a month that doesn't exist shows this one, and a month without data says s
 test("versions that somebody invents fill neither the memory nor the page", { tags }, async t => {
   const { port, set } = await world(t), { cookie } = await signIn(port);
   for (let i = 0; i < 60; i++) { set.time += 100; await send(port, text({ version: "7.7." + i })); }
+  for (let i = 0; i < 3; i++) await send(port, text({ version: "8.8.8" }));
   const { body } = await ask(port, "GET", "/?lang=en", { headers: { cookie } });
   strictEqual(body.match(/Version 7\.7\./g)?.length, 5);
-  match(body, /Requests of further unknown versions: 55/);
+  match(body, /Requests of further unknown versions: 58/);
+  doesNotMatch(body, /8\.8\.8/);
 });

@@ -8,7 +8,7 @@ import { join } from "node:path";
 import { test } from "node:test";
 import { promisify } from "node:util";
 import { serve } from "../../../server/telemetry/server.ts";
-import { Refusal, Store, Unavailable } from "../../../server/telemetry/store.ts";
+import { pinned, Refusal, Store, Unavailable } from "../../../server/telemetry/store.ts";
 import { run } from "../../../server/telemetry/pulse.ts";
 import { builds } from "../../shared/usage/examples.ts";
 import { ask, full, portOf, send, signIn, text, words } from "./http.ts";
@@ -59,6 +59,12 @@ test("a disk that is torn out while messages come, exchanged or full never costs
   // What a disk of the same name can leave behind, down to the right number. It lies under the mount and is there the moment the disk is gone.
   await cp(scratched + "/copy", folder, { recursive: true });
   const left = await usable(folder);
+  await own.attach();
+
+  // The worst moment: the disk goes after the store has looked at it and before it writes.
+  const late = new Store(place, { pin: async at => { const path = await pinned(at); await own.detach(); return path; } });
+  await rejects(late.take(text({ day })), Unavailable);
+  deepStrictEqual(await usable(folder), left);
   await own.attach();
 
   let clock = 0;

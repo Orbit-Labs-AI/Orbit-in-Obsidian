@@ -19,8 +19,8 @@ function html(parts: TemplateStringsArray, ...values: readonly Part[]): Html { r
 
 /** The newest version is gold and the older ones slate, so an update is seen as gold that fills the days. */
 const css = `
-:root { color-scheme: light dark; --ground: #f1f3f3; --sheet: #fff; --ink: #17181b; --soft: #4b565a; --line: #d3d9da; --gold: #a07a24; --slate: #64747a; --pale: #93a1a6; --faint: #bcc6c9; --bad: #9c2f1f; }
-@media (prefers-color-scheme: dark) { :root { --ground: #141518; --sheet: #1c1e22; --ink: #ecebe6; --soft: #b3b8b9; --line: #34383d; --gold: #dcc78f; --slate: #8a979c; --pale: #667278; --faint: #474f54; --bad: #f0a08f; } }
+:root { color-scheme: light dark; --ground: #f1f3f3; --sheet: #fff; --ink: #17181b; --soft: #4b565a; --line: #d3d9da; --gold: #a07a24; --news: #7a5a14; --slate: #64747a; --pale: #93a1a6; --faint: #bcc6c9; --bad: #9c2f1f; }
+@media (prefers-color-scheme: dark) { :root { --ground: #141518; --sheet: #1c1e22; --ink: #ecebe6; --soft: #b3b8b9; --line: #34383d; --gold: #dcc78f; --news: #dcc78f; --slate: #8a979c; --pale: #667278; --faint: #474f54; --bad: #f0a08f; } }
 * { box-sizing: border-box; margin: 0; }
 html { background: var(--ground); color: var(--ink); font: 16px/1.6 "PingFang SC", -apple-system, "Noto Sans CJK SC", "Microsoft YaHei", sans-serif; text-autospace: normal; -webkit-text-size-adjust: 100%; }
 body { max-width: 1120px; margin: 0 auto; padding: 20px clamp(16px, 4vw, 48px) 80px; }
@@ -50,17 +50,17 @@ ${[28, 29, 30, 31].map(n => ".m" + n + "{grid-template-columns:repeat(" + n + ",
 ${Array.from({ length: 31 }, (_, i) => ".f" + (i + 1) + "{grid-column-start:" + (i + 1) + "}").join("")}
 ${Array.from({ length: 7 }, (_, i) => ".s" + (i + 1) + "{grid-column-end:span " + (i + 1) + "}").join("")}
 table { width: 100%; margin-top: 16px; border-collapse: collapse; font-variant-numeric: tabular-nums; }
-th { padding: 6px 20px 6px 0; border-bottom: 1px solid var(--ink); text-align: left; font-weight: 600; white-space: nowrap; }
+th { padding: 6px 20px 6px 0; border-bottom: 1px solid var(--ink); text-align: left; font-weight: 600; vertical-align: bottom; }
 td { padding: 9px 20px 9px 0; border-bottom: 1px solid var(--line); vertical-align: top; }
 th.n, td.n { text-align: right; } th:last-child, td:last-child { padding-right: 0; }
 td:first-child { font-weight: 600; overflow-wrap: anywhere; }
 .version { white-space: nowrap; } .swatch { display: inline-block; width: 13px; height: 13px; margin-right: 9px; }
-.long { display: flex; align-items: center; gap: 12px; } .long span { flex: none; min-width: 2.2em; text-align: right; }
-.long svg { flex: 1; min-width: 60px; height: 12px; } .long rect { fill: var(--slate); }
+.long { display: flex; align-items: center; gap: 12px; min-width: 0; } .long span { flex: none; min-width: 2.2em; text-align: right; }
+.long svg { flex: 1; width: 0; min-width: 60px; height: 12px; } .long rect { fill: var(--slate); }
 .list span { display: inline-block; margin-right: 14px; white-space: nowrap; }
 code { font: 14px/1.6 Menlo, "SF Mono", Consolas, monospace; overflow-wrap: anywhere; }
 .trail code { display: block; } .trail code + code, .file { color: var(--soft); }
-.new { display: block; color: var(--gold); font-weight: 600; }
+.new { display: block; color: var(--news); font-weight: 600; }
 details { margin-top: 14px; } summary { display: list-item; padding: 9px 0; cursor: pointer; }
 .unused { columns: 15em; column-gap: 32px; padding: 0; list-style: none; } .unused li { overflow-wrap: anywhere; }
 form.sign { display: grid; gap: 14px; max-width: 400px; margin-top: 18vh; }
@@ -68,7 +68,7 @@ form.sign h1 { margin: 0 0 10px; } form.sign label { display: grid; gap: 6px; fo
 form.sign input { width: 100%; padding: 8px 12px; border: 1px solid var(--soft); border-radius: 0; background: var(--sheet); color: inherit; font: inherit; font-size: 18px; }
 form.sign button { justify-self: start; padding: 0 26px; background: var(--ink); color: var(--ground); font-weight: 600; text-decoration: none; }
 form.sign p { color: var(--bad); font-weight: 600; }
-@media (max-width: 700px) {
+@media (max-width: 960px) {
   h2 { margin-top: 52px; font-size: 22px; }
   .days span:not(.key) { visibility: hidden; } .days .key { overflow: visible; }
   .wide thead { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
@@ -77,6 +77,7 @@ form.sign p { color: var(--bad); font-weight: 600; }
   .wide td[data-name]::before { content: attr(data-name); flex: none; color: var(--soft); font-weight: 400; text-align: left; }
   .wide td:first-child { font-size: 17px; text-align: left; } .wide td:empty { display: none; }
   .wide .trail { display: block; text-align: left; } .wide .trail::before { display: none; }
+  .who tr { display: flex; flex-wrap: wrap; column-gap: 24px; } .who td { flex: 0 0 100%; } .who td.n { flex: 0 1 auto; gap: 7px; }
   .wide .long { flex: 1; } .list span { margin: 0 0 0 14px; } .new { text-align: right; }
 }`;
 export const style = { source: "'sha256-" + createHash("sha256").update(css).digest("base64") + "'" };
@@ -138,7 +139,7 @@ function folded<T>(w: Words, rows: readonly T[], shown: number, table: (rows: re
 
 function operations(w: Words, { operations: rows, unused, versions }: Report): Html {
   const most = Math.max(0, ...rows.map(row => row.devices)), who = ["person", "agent", "itself"] as const;
-  const table = (some: readonly OperationRow[]): Html => html`<table class="wide"><thead><tr><th>${w.operation}</th><th>${w.devices}</th>${who.map(one => html`<th class="n">${w[one]}</th>`)}</tr></thead><tbody>
+  const table = (some: readonly OperationRow[]): Html => html`<table class="wide who"><thead><tr><th>${w.operation}</th><th>${w.devices}</th>${who.map(one => html`<th class="n">${w[one]}</th>`)}</tr></thead><tbody>
 ${some.map(row => html`<tr><td>${row.op}</td><td data-name="${w.devices}">${long(row.devices, most)}</td>${who.map(one => html`<td class="n" data-name="${w[one]}">${row.by[one] ?? 0}</td>`)}</tr>`)}</tbody></table>`;
   return html`<h2>${w.operations}</h2>${rows.length ? html`<p>${w.named}</p>${folded(w, rows, 15, table)}` : html`<p>${w.noUse}</p>`}
 ${unused.length > 0 && html`<details><summary>${w.unused(unused.length, versions[0]!.version)}</summary><ul class="unused">${unused.map(op => html`<li>${op}</li>`)}</ul></details>`}`;
@@ -198,7 +199,7 @@ export function page(language: Language, { report, today = "", trouble, counts, 
 <main>${report ? html`<h1>${report.days.length ? w.used(report.devices, w.month(report.month), today.startsWith(report.month)) : w.nothing(w.month(report.month))}</h1>` : html`<h1>${w.title}</h1>`}
 ${trouble && html`<p class="trouble" role="alert">${w.trouble[trouble]}</p>`}${unannounced(w, counts.unannounced)}
 ${report && report.days.length > 0 && html`${today.startsWith(report.month) && html`<p>${w.today}</p>`}${chart(w, report)}
-${odd.length > 0 && html`<p class="trouble">${w.odd} ${odd.map(({ day, messages }) => day + " (" + messages + ")").join(", ")}. ${w.remove} <code>pulse delete --day ${odd[0]!.day}</code></p>`}
+${odd.length > 0 && html`<p class="trouble">${w.odd(odd.map(({ day, messages }) => day.replaceAll("-", "\u2011") + " (" + messages + ")").join(", "))} <code>pulse delete --day ${odd[0]!.day}</code></p>`}
 <details><summary>${w.byDay}</summary><table><thead><tr><th>${w.day}</th><th class="n">${w.devices}</th><th class="n">${w.messages}</th></tr></thead><tbody>${report.days.map(({ day, devices, messages }) => html`<tr><td>${day}</td><td class="n">${devices}</td><td class="n">${messages}</td></tr>`)}</tbody></table></details>
 <h2>${w.versions}</h2>${versionTable(w, report.versions, report.days.at(-1)!.versions)}
 ${operations(w, report)}${slow(w, report.operations)}${errors(w, report.errors, report.rest)}`}

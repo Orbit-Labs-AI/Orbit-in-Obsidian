@@ -97,9 +97,10 @@ test("60 days of 14 devices, with updates, holidays, late and repeated messages,
   }
   const seen = new Set([...reports.values()].flatMap(({ weeks }) => weeks.map(({ monday }) => monday)));
   deepStrictEqual([...seen].sort(), truth.keys("week "));
-  const met = reports.get("2027-01")!.errors.filter(({ version }) => version === releases[2]!.version);
-  ok(met.length > 5);
-  for (const { version, source, devices } of met) strictEqual(devices, truth.count("error " + version + " " + (Number(/\d+/.exec(source[0]!.slice(9))![0]) + 2) + ":1"), source[0]);
+  const [before, met] = [1, 2].map(i => reports.get("2027-01")!.errors.filter(({ version }) => version === releases[i]!.version));
+  ok(before && met);
+  ok(before.length > 5 && met.length > 5);
+  for (const { version, source, devices } of [...before, ...met]) strictEqual(devices, truth.count("error " + version + " " + (Number(/\d+/.exec(source[0]!.slice(9))![0]) + 2) + ":1"), source[0]);
   strictEqual(met.length, truth.keys("error " + releases[2]!.version).length);
   ok((await all(store.sums())).every(({ closed }) => closed));
 });
@@ -132,6 +133,7 @@ test("a flood of invented places and versions of Obsidian stays small, and what 
   deepStrictEqual([Object.keys(sums.errors).length, Object.keys(sums.app).length], [most.errors, most.apps + 1]);
   strictEqual(Object.values(sums.errors)[0]!.messages, 3);
   strictEqual(sums.app["1.16"], 3);
+  strictEqual(Object.keys(summed([...flood, ...Array(3).fill({ ...full, errors: [{ ...fault, at: ["99999:1"] }] })]).errors).some(key => key.includes("99999")), false, "Places beyond the limit are kept in memory");
   strictEqual(Object.values(sums.errors).reduce((sum, { messages }) => sum + messages, sums.rest), 3 + 1100 * 20);
 });
 

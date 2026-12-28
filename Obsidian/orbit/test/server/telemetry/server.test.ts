@@ -1,5 +1,5 @@
 import { deepStrictEqual, doesNotMatch, match, ok, strictEqual } from "node:assert/strict";
-import { mkdir, readFile, readdir, rename, rm } from "node:fs/promises";
+import { mkdir, readFile, readdir, rename, rm, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { test } from "node:test";
 import { caps } from "../../../server/telemetry/server.ts";
@@ -27,6 +27,8 @@ test("a body without a length is cut at the limit, and its sender still hears wh
     const { status, body } = await send(port, i % 2 ? Array(9).fill(" ".repeat(8_192)) : " ".repeat(1_000_000));
     deepStrictEqual([status, body], [413, '{"why":"size","at":""}']);
   }
+  const endless = await raw(port, "POST " + route + " HTTP/1.1\r\nhost: x\r\ntransfer-encoding: chunked\r\n\r\n", { ms: 2, text: "2000\r\n" + " ".repeat(8_192) + "\r\n" });
+  ok(endless.ms < 4_000, "It was read for " + Math.round(endless.ms) + " ms");
   strictEqual((await send(port, [text().slice(0, 50), " ".repeat(10)])).status, 400);
   deepStrictEqual(await readdir(place.folder + "/raw"), []);
 });
@@ -95,6 +97,11 @@ test("neither address nor browser header is found in a file, a log or on the pag
   strictEqual((await send(port, text(), headers)).status, 503);
   await mkdir(place.folder + "/raw");
   await store.refresh();
+  const damaged = place.folder + "/sums/2026-12-30.json";
+  await writeFile(damaged, mark);
+  strictEqual((await ask(port, "GET", "/", { headers: { ...headers, cookie } })).status, 503);
+  ok(log.some(line => line.startsWith("failed damaged sums of 2026-12-30")), log.join("\n"));
+  await rm(damaged);
   const files = (await readdir(place.folder, { recursive: true, withFileTypes: true })).filter(one => one.isFile());
   ok(files.length >= 4);
   for (const { parentPath, name } of files) doesNotMatch(name + await readFile(join(parentPath, name), "utf8"), /7781|203\.0\.113/);
