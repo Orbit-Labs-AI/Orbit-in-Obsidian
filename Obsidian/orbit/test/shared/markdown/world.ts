@@ -2,60 +2,9 @@ import type { Block, Change, MarkdownTree } from "../../../src/shared/markdown/t
 import { parse, reparse } from "../../../src/shared/markdown/parser.ts"
 import { likeness, unitsOf, wordsOf } from "../../../src/shared/markdown/units.ts"
 import type { Unit } from "../../../src/shared/markdown/units.ts"
+import { Edits } from "../../../src/shared/markdown/edits.ts"
 import { spanOf } from "../../../src/shared/markdown/place.ts"
-import type { FileKey, Spot, Step } from "../../../src/shared/markdown/place.ts"
-
-export class TestStep implements Step {
-  readonly #sections: readonly number[]
-  private constructor(sections: readonly number[]) { this.#sections = sections }
-  static of(spec: Change | readonly Change[], length: number): TestStep {
-    const list = Array.isArray(spec) ? spec : [spec]
-    const sorted = [...list].sort((a, b) => a.from - b.from || a.to - b.to)
-    const sections: number[] = []
-    const add = (len: number, ins: number) => {
-      if (len === 0 && ins <= 0) return
-      if (sections.length && ins < 0 && sections[sections.length - 1]! < 0) {
-        sections[sections.length - 2] = sections[sections.length - 2]! + len
-      } else {
-        sections.push(len, ins)
-      }
-    }
-    let pos = 0
-    for (const { from, to, insert } of sorted) {
-      if (from > pos) add(from - pos, -1)
-      add(to - from, insert.length)
-      pos = to
-    }
-    if (pos < length) add(length - pos, -1)
-    return new TestStep(sections)
-  }
-  get invertedDesc(): Step {
-    const out: number[] = []
-    for (let i = 0; i < this.#sections.length; ) {
-      const len = this.#sections[i++]!, ins = this.#sections[i++]!
-      if (ins < 0) out.push(len, ins)
-      else out.push(ins, len)
-    }
-    return new TestStep(out)
-  }
-  mapPos(pos: number, assoc = -1): number {
-    let posA = 0, posB = 0
-    for (let i = 0; i < this.#sections.length; ) {
-      const len = this.#sections[i++]!, ins = this.#sections[i++]!, endA = posA + len
-      if (ins < 0) {
-        if (endA > pos) return posB + (pos - posA)
-        posB += len
-      } else {
-        if (endA > pos || (endA === pos && assoc < 0 && !len))
-          return pos === posA || assoc < 0 ? posB : posB + ins
-        posB += ins
-      }
-      posA = endA
-    }
-    if (pos > posA) throw new RangeError(`Position ${pos} is out of range for changeset of length ${posA}`)
-    return posB
-  }
-}
+import type { FileKey, Spot } from "../../../src/shared/markdown/place.ts"
 
 export function dice(seed: number) {
   let state = seed >>> 0
@@ -114,12 +63,15 @@ export class World {
     this.tree = parse(this.text)
     for (const unit of unitsOf(this.tree).all) this.owner.fill(++this.born, unit.from, unit.to)
   }
+  /** The changes of the last edit, from first to last. */
+  last: readonly Change[] = []
   units() { return unitsOf(this.tree).all }
 
   /** Applies changes; `owners` gives the owner of each inserted character, or one for all of them. */
   apply(changes: readonly (Change & { owner: number | readonly number[] })[]) {
     const sorted = [...changes].sort((a, b) => a.from - b.from || a.to - b.to), length = this.text.length
-    const moves = TestStep.of(sorted.map(({ from, to, insert }) => ({ from, to, insert })), length)
+    this.last = sorted
+    const moves = Edits.of(sorted)
     const owner: number[] = []
     let done = 0
     for (const { from, to, insert, owner: whose } of sorted) {
@@ -179,7 +131,7 @@ export class World {
   }
 
   /** One edit as people make it. Returns what CodeMirror knows of it. */
-  edit(): TestStep {
+  edit(): Edits {
     const { d } = this, units = this.units()
     if (!units.length || this.text.trim().length < 40) return this.apply([{ from: 0, to: 0, insert: newBlock(d) + "\n\n", owner: ++this.born }])
     const unit = d.pick(units), whose = this.origin(unit) || ++this.born, inside = () => unit.from + d.below(unit.to - unit.from + 1)

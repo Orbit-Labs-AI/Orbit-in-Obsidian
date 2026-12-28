@@ -1,13 +1,14 @@
 import assert from "node:assert/strict"
 import test from "node:test"
 import { fromLink, linkTo } from "../../../src/shared/markdown/link.ts"
+import { Edits } from "../../../src/shared/markdown/edits.ts"
 import { find, follow, Moves, placeOf, spanOf, spotOf } from "../../../src/shared/markdown/place.ts"
 import type { FileKey, Found, Place, Spot } from "../../../src/shared/markdown/place.ts"
 import { parse } from "../../../src/shared/markdown/parser.ts"
 import type { Block } from "../../../src/shared/markdown/tree.ts"
 import { apply, FileText } from "../../../src/shared/markdown/text.ts"
 import { isTelling, ownText, unitsOf, wordsOf } from "../../../src/shared/markdown/units.ts"
-import { FILE, TestStep, World, dice, seatOf, verdict } from "./world.ts"
+import { FILE, World, dice, seatOf, verdict } from "./world.ts"
 import type { Seat, Verdict } from "./world.ts"
 
 declare const proven: unique symbol
@@ -118,7 +119,7 @@ test("blocker 2: explicit ^id preserves exact hash for same/changed and follows 
   const del = { from: before.locate(task).from, to: before.locate(task).to, insert: "" }
   const mid = apply(before.text, [del]), put = { from: mid.length, to: mid.length, insert: "\n- [ ] Rewritten elsewhere ^orbit-t102\n" }
   const cutAfter = parse(apply(mid, [put]))
-  const fCut = follow(before, cutAfter, spotOf([task]), new Moves([TestStep.of(del, before.text.length), TestStep.of(put, mid.length)]))
+  const fCut = follow(before, cutAfter, spotOf([task]), new Moves([Edits.of([del]), Edits.of([put])]))
   assert.ok("at" in fCut && fCut.state === "changed" && fCut.by === "id")
   const quote = before.roots[2]!, qPlace = placeOf(before, FILE, spotOf([quote]))
   assert.match(qPlace, /^file:k7m2q9xd4p\/\^q1\*[0-9a-z]{8}$/)
@@ -143,10 +144,10 @@ test("content-08: Spot.core degrades to unsure on outside sync, and followWords 
   const m0 = parse("Alpha paragraph has plenty of distinct words to anchor on.\n\nBeta paragraph has completely different distinct words to anchor on.\n")
   const pA = unitsOf(m0).all[0]!.block, gap = m0.text.indexOf("\n\n")
   const ch1 = { from: gap, to: gap + 2, insert: " " }, m1 = parse(apply(m0.text, [ch1]))
-  const f1 = follow(m0, m1, spotOf([pA]), new Moves([TestStep.of(ch1, m0.text.length)]))
+  const f1 = follow(m0, m1, spotOf([pA]), new Moves([Edits.of([ch1])]))
   assert.ok("at" in f1 && f1.at.core)
   const ch2 = { from: 0, to: gap + 1, insert: "" }, m2 = parse(apply(m1.text, [ch2]))
-  assert.equal(follow(m1, m2, f1.at, new Moves([TestStep.of(ch2, m1.text.length)])).state, "gone")
+  assert.equal(follow(m1, m2, f1.at, new Moves([Edits.of([ch2])])).state, "gone")
   const fSync = follow(m1, parse(m1.text + "\nGamma synced.\n"), f1.at, null)
   assert.equal(fSync.state, "unsure")
   const q = "plenty of distinct words", off = m0.text.indexOf(q)
