@@ -1,5 +1,5 @@
 import type { Clock, Disk as Files, Host as KernelHost, Name } from "../../kernel/index.ts";
-import type { ThisDevice } from "./device.ts";
+import { logKeys, type ThisDevice } from "./device.ts";
 import type { Local } from "./local.ts";
 import type { Disk } from "./disk.ts";
 
@@ -7,6 +7,7 @@ export interface Host {
   readonly local: Local;
   readonly disk: Disk;
   readonly device: ThisDevice;
+  readonly person?: { readonly id: string; readonly name: string };
   readonly clock: Clock;
   readonly carrier: NonNullable<KernelHost["carrier"]>;
   readonly form: "computer" | "phone";
@@ -30,7 +31,7 @@ export function kernel(host: Host): KernelHost {
       async list(folder) { return [...await local.keys(folder + "/")]; },
       async read(path) {
         const value = (await local.read([path])).get(path);
-        if (typeof value !== "string") throw new Error("ENOENT " + path);
+        if (value !== undefined && typeof value !== "string") throw new Error("Invalid local record " + path);
         return value;
       },
       write: (path, text) => local.write(new Map([[path, text]])),
@@ -39,8 +40,9 @@ export function kernel(host: Host): KernelHost {
     });
     images.set(local, image);
   }
+  const keys = logKeys(host.device, host.person?.id);
   return {
-    ...host, local: image,
+    ...host, local: image, ...(keys && { keys }),
     disk: whole({ ...disk, async list(folder) { return (await disk.list(folder)).map(file => file.path); } }),
   };
 }

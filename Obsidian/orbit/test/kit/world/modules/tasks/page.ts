@@ -3,9 +3,7 @@ import type { Rec } from "../../../../../src/kernel/index.ts";
 
 type Task = Rec<typeof tasks>;
 const HEADS = { open: "## Open", doing: "## In progress", done: "## Done", dropped: "## Dropped" } as const;
-const MARK = / \^t-[A-Za-z0-9-]+$/;
-export const INTRO = "Written by Orbit from its records. Change tasks on the board; lines you add here stay at the end.";
-export const isTaskLine = (line: string): boolean => MARK.test(line) || line.startsWith("      ");
+export const INTRO = "Written by Orbit from its records. Orbit asks before replacing edits between its marks.";
 
 export function taskPage(rows: readonly Task[], texts: ReadonlyMap<string, string>): string[] {
   const lines = ["# Tasks", "", INTRO];

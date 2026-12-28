@@ -140,6 +140,53 @@ test("live updates name exactly the changed rows and long text stays out of the 
     [0, "article.write", { came: [], went: [id], changed: [] }]]);
 });
 
+test("a judgement cannot cover an unreadable value and an older build cannot write over it", async () => {
+  const older = await open(67), newer = await open(68);
+  const next = collection({ id: article.id, feature: article.feature, key: article.key, fields: { title: text(240) } });
+  await decide(newer, tx => tx.create(next, { title: "x".repeat(120) }, { key: id }), next);
+  await older.receive(newer.files());
+  await older.store.load(article);
+  const row = older.store.lookUp.get(article, id)!;
+  assert.equal(row.title, "");
+  assert.ok(row.$.open.some(q => q.is === "unreadable" && q.field === "title"));
+  for (const patch of [{ approved: true }, { title: "cannot see the original" }]) {
+    await assert.rejects(decide(older, tx => tx.change(article, id, patch), article, row.$.revision), { code: "unreadable" });
+  }
+  await decide(older, tx => tx.delete(article, id), article, row.$.revision);
+  assert.equal(older.store.lookUp.fate(article, id), "deleted");
+  await decide(older, tx => tx.restore(article, id));
+  await newer.receive(older.files());
+  assert.equal(newer.store.lookUp.get(next, id)?.title, "x".repeat(120));
+});
+
+test("going on without a missing reply cannot resolve or approve it, even at the instant it returns", async () => {
+  const a = await open(61), b = await open(62), c = await open(63);
+  const make = await decide(a, tx => tx.create(article, { title: "start", stage: "draft" }, { key: id }));
+  const lost = await decide(a, tx => tx.change(article, id, { title: "first reply" }));
+  const latest = await decide(a, tx => tx.change(article, id, { title: "latest reply" }));
+  await b.store.load(article);
+  await b.receive([a.file(make!.act), a.file(latest!.act)]);
+  const table = b.store.table(article);
+  const approve = (rev: Revision) => decide(b, tx => tx.change(article, id, { approved: true }), article, rev);
+  await assert.rejects(approve(table.revision(id)), { code: "incomplete" });
+  const skipped = await b.store.commit({ op: "store.stop-waiting", via: "window", by: { person: "ann" }, do: [], skips: b.store.missing(article.id, id) });
+  const carried = b.file(skipped.act);
+  await c.store.load(article);
+  await c.receive([carried, a.file(latest!.act), a.file(make!.act)]);
+  const row = b.store.lookUp.get(article, id)!;
+  assert.equal(row.title, "latest reply");
+  assert.ok(row.$.open.some(q => q.is === "incomplete" && q.waiting === 0));
+  await assert.rejects(approve(row.$.revision), { code: "incomplete" });
+  await assert.rejects(decide(b, tx => tx.resolve(article, id, "title", row.title, row.$.revision)), { code: "incomplete" });
+  await decide(c, tx => tx.delete(article, id), article, c.store.table(article).revision(id));
+  assert.equal(c.store.lookUp.fate(article, id), "deleted");
+  for (const reader of [b, c]) await reader.receive([a.file(lost!.act)]);
+  await assert.rejects(approve(row.$.revision), { code: "changed" });
+  assert.ok(c.store.lookUp.get(article, id)?.$.open.some(q => q.is === "deleted-unseen"));
+  await approve(b.store.table(article).revision(id));
+  assert.equal(b.store.lookUp.get(article, id)?.approved, true);
+});
+
 test("device-only drafts survive restart, evict only older drafts and never reach a shared log", async () => {
   const drafts = collection({ id: "notes.drafts", feature: "notes.draft", key: { id: text(40) }, fields: { title: text(100), body: long(5000) }, place: "device", most: 2 });
   const a = await open(1);
