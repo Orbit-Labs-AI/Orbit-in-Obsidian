@@ -10,17 +10,17 @@
     border-color: var(--background-modifier-border-focus);
   }
   .orbit-field .cm-editor {
-    background: transparent;
+    background: transparent !important;
   }
   .orbit-field .cm-scroller {
-    padding: 7px 10px;
-    overflow: hidden auto;
-    font-size: var(--font-ui-medium);
-    line-height: var(--line-height-normal);
+    padding: 7px 10px !important;
+    overflow: hidden auto !important;
+    font-size: var(--font-ui-medium) !important;
+    line-height: var(--line-height-normal) !important;
   }
   .orbit-field .cm-content {
-    padding: 0;
-    min-height: 0;
+    padding: 0 !important;
+    min-height: 0 !important;
   }
   @supports (text-autospace: normal) {
     .orbit-field .cm-content {
@@ -28,29 +28,29 @@
     }
   }
   .orbit-field .cm-gutters {
-    display: none;
+    display: none !important;
   }
   .orbit-field .markdown-source-view.mod-cm6 .cm-sizer {
     margin: 0 !important;
     padding: 0 !important;
     min-height: 0 !important;
-    max-width: none;
+    max-width: none !important;
   }
   .orbit-field .markdown-source-view.mod-cm6 .cm-contentContainer {
-    max-width: none;
-    min-height: 0;
+    max-width: none !important;
+    min-height: 0 !important;
   }
   .orbit-field .markdown-source-view.mod-cm6 .cm-line.HyperMD-header {
-    padding-top: 0;
+    padding-top: 0 !important;
   }
   .orbit-field[data-shape="line"] .cm-scroller {
-    overflow: hidden;
+    overflow: hidden !important;
   }
   .orbit-field[data-shape="short"] .cm-content {
-    min-height: 3lh;
+    min-height: 3lh !important;
   }
   .orbit-field[data-shape="short"] .cm-scroller {
-    max-height: var(--orbit-field-max, min(45vh, 360px));
+    max-height: var(--orbit-field-max, min(45vh, 360px)) !important;
   }
   .orbit-field[data-shape="long"] {
     display: flex;
@@ -61,12 +61,12 @@
   }
   .orbit-field[data-shape="long"] .markdown-source-view.mod-cm6,
   .orbit-field[data-shape="long"] .cm-editor {
-    flex: 1 1 auto;
-    min-height: 0;
-    height: 100%;
+    flex: 1 1 auto !important;
+    min-height: 0 !important;
+    height: 100% !important;
   }
   .orbit-field[data-shape="long"] .cm-content {
-    min-height: 100%;
+    min-height: 100% !important;
   }
   .orbit-field-frame[data-framed] > .orbit-field-frame-control .orbit-field {
     border: 0;
@@ -103,8 +103,8 @@
     color: var(--text-faint);
   }
   .suggestion-item:has(> .orbit-suggest-button) {
-    display: flex;
-    align-items: center;
+    display: flex !important;
+    align-items: center !important;
   }
   .orbit-suggest-button {
     flex: none;
@@ -122,37 +122,37 @@
     --orbit-field-gap: 1;
     min-width: 0;
     max-width: 100%;
-    padding: 7px 10px;
-    font-size: var(--font-ui-medium);
-    line-height: var(--line-height-normal);
+    padding: 7px 10px !important;
+    font-size: var(--font-ui-medium) !important;
+    line-height: var(--line-height-normal) !important;
     overflow-wrap: anywhere;
     overflow-x: auto;
   }
   .orbit-shown.markdown-rendered > :is(p, ul, ol, table, pre, blockquote, div, hr, h1, h2, h3, h4, h5, h6) {
-    margin-block: 0;
+    margin-block: 0 !important;
   }
   .orbit-shown.markdown-rendered > * + :is(p, ul, ol, table, pre, blockquote, div, hr, h1, h2, h3, h4, h5, h6) {
-    margin-block-start: calc(var(--orbit-field-gap, 1) * var(--orbit-field-line));
+    margin-block-start: calc(var(--orbit-field-gap, 1) * var(--orbit-field-line)) !important;
   }
   .orbit-shown.markdown-rendered > table:is(table) {
-    margin-block: 16px;
+    margin-block: 16px !important;
   }
   .orbit-shown.markdown-rendered > * + table:is(table),
   .orbit-shown.markdown-rendered > table + *:is(p, ul, ol, table, pre, blockquote, div, hr, h1, h2, h3, h4, h5, h6) {
-    margin-block-start: calc(var(--orbit-field-gap, 1) * var(--orbit-field-line) + 16px);
+    margin-block-start: calc(var(--orbit-field-gap, 1) * var(--orbit-field-line) + 16px) !important;
   }
   .orbit-shown.markdown-rendered ul {
-    --list-indent: 1.83em;
+    --list-indent: 1.83em !important;
   }
   .orbit-shown.markdown-rendered > hr {
-    height: var(--orbit-field-line);
-    border: 0;
-    background: linear-gradient(var(--hr-color) 0 0) center / 100% var(--hr-thickness) no-repeat;
+    height: var(--orbit-field-line) !important;
+    border: 0 !important;
+    background: linear-gradient(var(--hr-color) 0 0) center / 100% var(--hr-thickness) no-repeat !important;
   }
   .orbit-shown.markdown-rendered > pre {
-    padding-block: calc(var(--code-size) * var(--line-height-normal));
-    line-height: calc(var(--code-size) * var(--line-height-normal));
-    overflow-x: auto;
+    padding-block: calc(var(--code-size) * var(--line-height-normal)) !important;
+    line-height: calc(var(--code-size) * var(--line-height-normal)) !important;
+    overflow-x: auto !important;
   }
   .orbit-shown.markdown-rendered img {
     max-width: 100%;
@@ -163,11 +163,11 @@
     overflow-x: auto;
   }
   .orbit-shown.markdown-rendered input.task-list-item-checkbox:disabled {
-    cursor: default;
-    opacity: 0.6;
+    cursor: default !important;
+    opacity: 0.6 !important;
   }
   .orbit-shown.markdown-rendered input.task-list-item-checkbox.is-readonly {
-    pointer-events: none;
+    pointer-events: none !important;
   }
   .orbit-shown.markdown-rendered .orbit-hint {
     color: var(--text-faint);
@@ -189,7 +189,7 @@
     border: 0;
   }
   .orbit-text .orbit-field[data-shape="short"] .cm-content {
-    min-height: 0;
+    min-height: 0 !important;
   }
   .orbit-text[data-shape="long"] {
     display: flex;

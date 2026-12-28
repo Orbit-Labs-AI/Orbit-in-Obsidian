@@ -183,6 +183,7 @@ export class Triggers extends EditorSuggest<Row> {
   #open: Open | null = null;
   #inside: (Pick<Open, "trigger" | "view" | "from"> & { readonly items: readonly unknown[] }) | null = null;
   #way: HTMLElement | null = null;
+  #lookLabel: HTMLElement | null = null;
 
   constructor(app: App) {
     super(app);
@@ -224,6 +225,8 @@ export class Triggers extends EditorSuggest<Row> {
     this.#wayLife = undefined;
     this.#way?.remove();
     this.#way = null;
+    this.#lookLabel?.remove();
+    this.#lookLabel = null;
     this.#open = null;
     this.#inside = null;
     super.close();
@@ -366,7 +369,22 @@ export class Triggers extends EditorSuggest<Row> {
       });
       if (icon) {
         setIcon(made, icon);
-        setAccessibleLabel(made, label, made);
+        const host = this.#list.suggestEl;
+        if (host) {
+          if (!this.#lookLabel || this.#lookLabel.ownerDocument !== host.ownerDocument) {
+            this.#lookLabel?.remove();
+            const span = host.ownerDocument.createElement("span");
+            span.className = "orbit";
+            span.setAttribute("data-unseen", "");
+            span.setAttribute("id", `orbit-suggest-label-${crypto.randomUUID()}`);
+            host.appendChild(span);
+            this.#lookLabel = span;
+          }
+          this.#lookLabel.textContent = label;
+          made.setAttribute("aria-labelledby", this.#lookLabel.getAttribute("id")!);
+        } else {
+          setAccessibleLabel(made, label, made);
+        }
       } else {
         made.setText(label);
       }
