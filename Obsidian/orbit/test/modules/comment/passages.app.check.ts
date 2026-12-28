@@ -17,7 +17,7 @@ const seen = (session: OrbitAppSession): Promise<Seen> => session.host.eval(() =
   const box = document.querySelector<HTMLElement>('[role="dialog"]');
   return {
     open: Boolean(box), text: box?.innerText ?? "", entries: box?.querySelectorAll("[data-entry]").length ?? 0,
-    passages: [...box?.querySelectorAll<HTMLElement>(".orbit-thread-passage") ?? []].map(one => ({ text: one.querySelector<HTMLElement>(".orbit-thread-passage-text")!.innerText, note: one.querySelector<HTMLElement>(".orbit-state-mark")?.innerText.trim() ?? "", lost: one.dataset["lost"] !== undefined })),
+    passages: [...box?.querySelectorAll<HTMLElement>(".orbit-thread-passage") ?? []].map(one => ({ text: one.querySelector<HTMLElement>(".orbit-thread-passage-text")!.innerText, note: one.querySelector<HTMLElement>(".orbit-state-mark, .orbit-thread-passage-says")?.innerText.trim() ?? "", lost: one.dataset["lost"] !== undefined })),
     ready: Boolean(document.activeElement?.closest(".orbit-composer")), sideways: [...box?.querySelectorAll<HTMLElement>("*") ?? []].filter(one => one.getBoundingClientRect().right > innerWidth + 1).length,
   };
 });
@@ -70,8 +70,18 @@ const drag = (session: OrbitAppSession, first: string, last: string) => session.
 async function picture(session: OrbitAppSession, name: string): Promise<void> {
   if (!shots) return;
   await mkdir(shots, { recursive: true });
-  const { data } = await session.host.cdp!.send("Page.captureScreenshot", { format: "png" }) as { data: string };
-  await writeFile(join(shots, `${name}.png`), Buffer.from(data, "base64"));
+  const { cdp } = session.host;
+  for (const width of [1100, 360]) for (const look of ["light", "dark"]) {
+    await cdp!.send("Emulation.setDeviceMetricsOverride", { width, height: 800, deviceScaleFactor: 1, mobile: false });
+    await session.host.eval((dark: boolean) => { document.body.classList.toggle("theme-dark", dark); document.body.classList.toggle("theme-light", !dark); }, look === "dark");
+    await sleep(250);
+    if (width === 360) assert.equal((await seen(session)).sideways, 0, `${name}: nothing stands outside of 360 px`);
+    const { data } = await cdp!.send("Page.captureScreenshot", { format: "png" }) as { data: string };
+    await writeFile(join(shots, `${name}-${width}-${look}.png`), Buffer.from(data, "base64"));
+  }
+  await session.host.eval(() => { document.body.classList.replace("theme-dark", "theme-light"); });
+  await cdp!.send("Emulation.clearDeviceMetricsOverride");
+  await sleep(150);
 }
 const openNote = async (session: OrbitAppSession) => {
   await session.host.eval(async (path: string) => { await (globalThis as any).app.workspace.openLinkText(path, "", false); }, NOTE);
@@ -89,7 +99,7 @@ async function run(): Promise<void> {
     await selectWords(session, ["**fee** is 40", "Paint the mast"]);
     await command(session);
     const box = await until(session, "two cursors open one box on two passages", now => now.passages.length === 2 && now.ready);
-    assert.deepEqual(box.passages.map(({ text }) => text), ["**fee** is 40", "Paint the mast"]);
+    assert.deepEqual(box.passages.map(({ text }) => text), ["fee is 40", "Paint the mast"]);
     assert.equal(SOLO.test(box.text), false, box.text);
     await picture(session, "1-writing");
     await session.host.type("These two belong together");
@@ -104,10 +114,10 @@ async function run(): Promise<void> {
     await selectWords(session, ["before *noon*"]);
     await picture(session, "3-select-another");
     await press(session, TAKE);
-    await until(session, "the box asks what the new words are for", now => now.text.includes("before *noon*") && now.passages.length === 2);
+    await until(session, "the box asks what the new words are for", now => now.text.includes("before noon") && now.passages.length === 2);
     await picture(session, "4-offered");
     await press(session, HERE);
-    await until(session, "the thread has three passages", now => now.passages.length === 3 && now.passages[2]!.text === "before *noon*");
+    await until(session, "the thread has three passages", now => now.passages.length === 3 && now.passages[2]!.text === "before noon");
     await press(session, ["Close", "关闭"]);
     await until(session, "closed", now => !now.open);
 
@@ -129,7 +139,7 @@ async function run(): Promise<void> {
     assert.equal(later.passages[1]!.note, "", "the untouched one says nothing");
     await picture(session, "5-changed-and-lost");
 
-    await press(session, AGAIN, later.passages.filter(({ note }) => note).length - 1);
+    await press(session, AGAIN, 2);
     await until(session, "the box steps aside again", now => !now.open);
     await selectWords(session, ["last paragraph"]);
     await command(session);
@@ -158,6 +168,8 @@ async function run(): Promise<void> {
     await until(session, "closed with a draft", now => !now.open);
     await picture(session, "6-reading-view");
 
+    await session.host.eval(() => { localStorage.setItem("language", "zh"); });
+    await sleep(300);
     await session.quit();
     await session.launch({ enableOrbit: true });
     await openNote(session);
@@ -168,7 +180,12 @@ async function run(): Promise<void> {
     await press(session, ["Half a thought"]);
     await until(session, "the draft stands with its passage", now => now.passages.length === 1 && now.text.includes("Half a thought"));
     await send(session);
-    await until(session, "and goes out", now => now.entries === 1 && now.passages.length === 1 && now.passages[0]!.note === "");
+    const gone = await until(session, "and goes out", now => now.entries === 1 && now.passages.length === 1 && now.passages[0]!.note === "");
+    assert.equal(SOLO.test(gone.text), false, gone.text);
+    await press(session, ["回到这篇笔记的全部讨论", "All threads on this note"]);
+    await press(session, ["These two belong together"]);
+    await until(session, "the first thread as it was before the restart", now => now.passages.map(({ text }) => text).join() === "fee is 40,Paint the mast,last paragraph");
+    await picture(session, "8-thread-after-restart");
   } catch (error) {
     await picture(session, "failed").catch(() => {});
     throw error;

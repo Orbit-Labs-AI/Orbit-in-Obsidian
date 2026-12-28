@@ -137,6 +137,14 @@ test("selected words become a selection that is fixed as the command runs, sever
     assert.deepEqual(await press([]), { on: first.on, selected: true }, "words whose place is not certain are not kept");
     const { thread } = (await h.world.finish(me.call(createComment, { on: { selection: first.selection! }, text: "Half of it" }, { key: "k1" }))).out;
     assert.equal(me.get(threads, thread)!.anchors.length, 2);
+    const kept = (await press(spans.slice(1))).selection!;
+    await h.world.finish(me.call(switchModule, { module: "anchor", on: false, for: "device" }, { press: h.device.orbit.press() }));
+    assert.deepEqual(await press(spans), { on: first.on, selected: true }, "without anchor the words are not kept, and nothing is widened silently");
+    await assert.rejects(h.world.finish(me.call(createComment, { on: { selection: kept }, text: "Now" })), (error: unknown) => error instanceof Refusal && error.reason === "off");
+    assert.equal(me.get(selections, kept)!.reads.length, 1, "what was chosen waits for anchor");
+    await h.world.finish(me.call(createComment, { on: { item: first.on }, text: "On the whole note" }));
+    await h.world.finish(me.call(switchModule, { module: "anchor", on: true, for: "device" }, { press: h.device.orbit.press() }));
+    assert.equal(me.get(threads, (await h.world.finish(me.call(createComment, { on: { selection: kept }, text: "Now" }))).out.thread)!.anchors.length, 1);
     assert.equal(await h.services.files.service.read(NOTE_A), NOTE_BODY);
   } finally {
     await h.dispose();

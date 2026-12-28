@@ -799,10 +799,11 @@ export const Thread = component({
         onJump
           ? createElement("button", { ...ui.at("passage-btn"), type: "button", onClick: () => { void (async () => onJump())().catch(error => ui.ground.report(error)); } }, quote)
           : createElement("div", ui.at("passage-btn", { still: true }), quote),
+        !lost && onChoose && createElement(UnfoldingAction, { icon: "pencil", label: ui.words("choose"), toward: "start", onPress: onChoose }),
         onRemove && createElement(UnfoldingAction, { icon: "x", label: ui.words("remove"), toward: "start", onPress: onRemove })),
-      (note || onChoose) && createElement("div", ui.at("passage-note"),
-        note && createElement(StateMark, { state: lost ? "failed" : "waiting", label: note }),
-        onChoose && createElement(Button, { label: ui.words("choose"), tone: "quiet", onPress: onChoose })));
+      note && createElement("div", ui.at("passage-note"),
+        lost ? createElement(StateMark, { state: "failed", label: note }) : createElement("span", ui.at("passage-says"), ui.say(note)),
+        lost && onChoose && createElement(Button, { label: ui.words("choose"), tone: "quiet", onPress: onChoose })));
   };
   const drawPassages = (passages: readonly ThreadPassage[]) => createElement("ul", { ...ui.at("passages"), "aria-labelledby": ui.id("passages") },
     createElement("span", { class: "orbit", id: ui.id("passages"), hidden: true }, ui.say("passages")), passages.map(drawPassage));

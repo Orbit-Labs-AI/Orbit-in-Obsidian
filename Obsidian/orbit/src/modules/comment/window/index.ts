@@ -13,7 +13,7 @@ import {
 import { standingOf } from "../rules.ts";
 import { firstWords } from "./preview.ts";
 import { draftedOn, replyIn, startOn, startOnPassages, unsentOn, type Writes } from "./sending.ts";
-import { passageView, quoteOf } from "./standing.ts";
+import { drawnQuote, passageView, quoteOf } from "./standing.ts";
 import { reasonOf, words } from "./words.ts";
 
 export interface WindowInput {
@@ -99,8 +99,8 @@ function windowOf({ host, fields, about, same, passages: marks, choose, show: go
     return focus;
   };
   const quotes = derived(() => new Map<string, string>(pointed.value.flatMap(row => {
-    const was = places.value.get(row.key)?.shown.was, read = row.chosen ?? row.read;
-    return was ? [[row.key, quoteOf(was)] as const] : read ? [[row.key, quoteOf(read)] as const] : [];
+    const was = row.chosen ?? row.read ?? places.value.get(row.key)?.shown.was;
+    return was ? [[row.key, quoteOf(was)] as const] : [];
   })));
   const jump = (anchor: AnchorKey) => () => away(() => goTo(on.peek()!, places.peek().get(anchor)?.shown.span ?? null));
   const entry = (row: CommentRow): ThreadEntry => {
@@ -109,7 +109,7 @@ function windowOf({ host, fields, about, same, passages: marks, choose, show: go
       id: row.comment, at: made.at,
       body: { key: row.$.revision, draw: (element, own) => { fields(own).show(element, { text: row.said.text, shape: "short", note: path }); } },
       author: agent ? { kind: "agent", name: agent.id, ...me ? {} : { behalf: name } } : { kind: me ? "me" : "person", name },
-      ...row.about && quotes.value.has(row.about) ? { anchor: { passage: quotes.value.get(row.about)!, onJump: jump(row.about) } } : {},
+      ...row.about && quotes.value.has(row.about) ? { anchor: { passage: drawnQuote(quotes.value.get(row.about)!), onJump: jump(row.about) } } : {},
     };
   };
 
@@ -132,7 +132,7 @@ function windowOf({ host, fields, about, same, passages: marks, choose, show: go
         passages: row.reads.map((read, index) => {
           const { span } = read, stands = text === null || span != null && quoteOf(read).startsWith(text.slice(span.from, Math.min(span.to, span.from + 200)));
           return {
-            key: String(index), text: quoteOf(read), ...stands ? {} : { says: words.whileWriting },
+            key: String(index), text: drawnQuote(quoteOf(read)), ...stands ? {} : { says: words.whileWriting },
             onJump: () => away(() => goTo(about, stands && span ? span : null)),
             ...row.reads.length > 1 ? { onRemove: () => attempt(async () => stay.call(setSelection, { selection, file: row.file!, reads: row.reads.filter((_, at) => at !== index) })) } : {},
           };
@@ -171,7 +171,7 @@ function windowOf({ host, fields, about, same, passages: marks, choose, show: go
       offered.value = null;
     });
     return h(AlertBar, {
-      key: "offered", icon: "file-text", text: fill(words.chosen, { words: quoteOf(first).slice(0, 80) }),
+      key: "offered", icon: "file-text", text: fill(words.chosen, { words: drawnQuote(quoteOf(first)).slice(0, 80) }),
       exits: [{ label: anchor ? words.thisOne : words.addHere, onPress: take }, { label: words.separate, onPress: () => { offered.value = null; shown.value = null; writing.value = selection; } }],
     });
   };
