@@ -2,14 +2,14 @@ import type { Words } from "../../ui/index.ts";
 
 export const W = {
   title: ["身份与设备", "Identity and devices"],
-  onlyYou: ["只有你和你的 Agent 使用这个仓库。不需要登录。", "Only you and your agents use this vault. No sign-in is needed."],
+  onlyYou: ["只有你和你的 Agent 使用这个仓库。", "Only you and your agents use this vault."],
   multiCount: ["你在 {total} 台设备上使用这个仓库。", "You use this vault on {total} devices."],
   multiWaiting: ["你在 {total} 台设备上使用这个仓库，其中 {waiting} 台在等你回答。", "You use this vault on {total} devices; {waiting} waiting for your answer."],
-  stoppedLead: ["{names} 说这台 {device} 已不再是你的。", "{names} says that this {device} isn’t yours any more."],
+  stoppedLead: ["{names} 说 {device} 已不再是你的。", "{names} says {device} isn’t yours any more."],
   conflictLead: ["这台设备的本地记录早于仓库中的签名记录。", "This device’s local records are older than its signed record in the vault."],
   stoppedBar: [
-    "这台 {device} 不再接受其他设备的请求。你写的内容都在，写作照常。如果它仍在你手里，可先移除异常设备，或确认恢复这台设备；也可以重新开始。",
-    "This {device} takes no requests from other devices. Writing works as usual. If you still have it, remove a lost device below or confirm this device here; you can also start anew.",
+    "{device} 不再接受其他设备的请求。你写的内容都在，写作照常。如果它仍在你手里，可先移除异常设备，或确认恢复这台设备；也可以重新开始。",
+    "{device} takes no requests from other devices. Writing works as usual. If you still have it, remove a lost device below or confirm this device here; you can also start anew.",
   ],
   conflictBar: [
     "检测到本地备份早于这台设备已发出的记录。之前的移除记录仍然保留，在确认前这台设备不接受其他设备的请求。",
@@ -21,7 +21,7 @@ export const W = {
   ],
   confirmSelf: ["确认这台设备", "Confirm this device"],
   startAnewBtn: ["重新开始…", "Start anew…"],
-  localAgentsHead: ["这台 {device} 上的 Agent", "Agents on this {device}"],
+  localAgentsHead: ["{device} 上的 Agent", "Agents on {device}"],
   remoteAgentsHead: ["其他设备上的 Agent", "Agents on your other devices"],
   agentOn: ["接受其他设备的请求", "Answers other devices here"],
   agentOff: ["仅在这台设备上使用", "Local to this device only"],

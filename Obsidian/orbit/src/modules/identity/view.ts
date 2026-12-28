@@ -38,13 +38,11 @@ import {
   LoadingState,
   mount,
   Page,
-  PersonMark,
   PlainField,
   s,
   Segmented,
   SettingIntro,
   SettingItemRow,
-  SettingRow,
   state,
   toast,
   UnfoldingAction,
@@ -108,14 +106,16 @@ const IdentityPage = component(
     const devicesOpen = state(true);
     const removedOpen = state(true);
 
+    let refreshSerial = 0;
     const refresh = async () => {
+      const at = ++refreshSerial;
       try {
         const [hRes, dRes, aRes] = await Promise.all([
           stay.call(getIdentity, {}),
           stay.call(listDevices, {}),
           stay.call(listAgents, {}),
         ]);
-        if (life.ended) return;
+        if (life.ended || at !== refreshSerial) return;
         hereData.value = hRes.out;
         deviceRows.value = dRes.out;
         remotePlaces.value = aRes.out;
@@ -125,21 +125,31 @@ const IdentityPage = component(
         lastLoadedCalled = hRes.out.called;
         error.value = null;
       } catch (err) {
-        if (!life.ended) error.value = err;
+        if (!life.ended && at === refreshSerial) error.value = err;
       }
+    };
+
+    let scheduled = false;
+    const scheduleRefresh = () => {
+      if (scheduled || life.ended) return;
+      scheduled = true;
+      void Promise.resolve().then(() => {
+        scheduled = false;
+        if (!life.ended) void refresh();
+      });
     };
 
     const syncOldLink = () => {
       const row = stay.get(known, "old:personal:me");
-      oldMeLinked.value = row?.answer === "words" || row?.answer === "yes";
+      oldMeLinked.value = row?.$.last.by?.person === stay.by.person && (row.answer === "words" || row.answer === "yes");
     };
 
     surface.title(W.title);
     syncOldLink();
-    void refresh();
-    stay.on(identityChanged, () => { syncOldLink(); void refresh(); });
-    life.own(stay.live(known, {}, () => { syncOldLink(); void refresh(); }));
-    life.own(stay.live(devices, {}, () => { void refresh(); }));
+    scheduleRefresh();
+    stay.on(identityChanged, () => { syncOldLink(); scheduleRefresh(); });
+    life.own(stay.live(known, {}, () => { syncOldLink(); scheduleRefresh(); }));
+    life.own(stay.live(devices, {}, () => { scheduleRefresh(); }));
 
     const press = (from: From) => screen.pressed(from.event);
 
@@ -267,8 +277,8 @@ const IdentityPage = component(
       const stoppers = info.stoppedBy.filter(Boolean);
       const lead: Words = info.stoppedBy.length > 0
         ? [
-            `${stoppers.length > 0 ? stoppers.join("、") : "另一台设备"}说这台 ${info.name} 已不再是你的。`,
-            `${stoppers.length > 0 ? stoppers.join(", ") : "Another device"} says that this ${info.name} isn’t yours any more.`,
+            `${stoppers.length > 0 ? stoppers.join("、") : "另一台设备"}说 ${info.name} 已不再是你的。`,
+            `${stoppers.length > 0 ? stoppers.join(", ") : "Another device"} says ${info.name} isn’t yours any more.`,
           ]
         : info.restoredConflict
           ? W.conflictLead
@@ -342,7 +352,6 @@ const IdentityPage = component(
               h(
                 ActionRow,
                 { label: asWritten(agent.name) },
-                h(PersonMark, { name: agent.name, kind: "agent" }),
                 h(Button, {
                   label: agent.answers ? W.turnOff : W.turnOn,
                   tone: agent.answers ? "quiet" : "main",
@@ -564,23 +573,19 @@ const IdentityPage = component(
       }
 
       const advancedChildren: Child[] = [
+        h(PlainField, { label: W.myNameLabel, note: W.myNameNote, value: calledDraft, kind: "words", place: "dialog" }),
         h(
-          SettingRow,
+          ActionRow,
           { label: W.myNameLabel },
-          h(
-            ActionRow,
-            { label: W.myNameLabel },
-            h(PlainField, { label: W.myNameLabel, note: W.myNameNote, value: calledDraft, kind: "words", place: "settings" }),
-            h(Button, {
-              label: W.save,
-              onPress: async from => {
-                const next = calledDraft.peek().trim();
-                lastLoadedCalled = next;
-                await stay.call(update, { called: next }, { press: press(from) });
-                toast(ground, { text: W.savedToast });
-              },
-            }),
-          ),
+          h(Button, {
+            label: W.save,
+            onPress: async from => {
+              const next = calledDraft.peek().trim();
+              lastLoadedCalled = next;
+              await stay.call(update, { called: next }, { press: press(from) });
+              toast(ground, { text: W.savedToast });
+            },
+          }),
         ),
         h(
           SettingItemRow,
