@@ -45,6 +45,24 @@ test("folding hides internal lines, preserving the identity and direction of eve
   ]);
 });
 
+test("a fan of eleven waits has one trunk and a separate arrow into every card", () => {
+  const tasks = [task("a"), ...Array.from({ length: 11 }, (_, i) => task(String(i), "", "a"))];
+  const graph = layoutGraph(tasks, space);
+  assert.equal(graph.lines.length, 11);
+  const trunks = new Set<number>(), ends = new Set<number>();
+  for (const l of graph.lines) {
+    ends.add(l.points.at(-1)!.y);
+    for (let i = 1; i < l.points.length; i++) {
+      const p = l.points[i], q = l.points[i - 1];
+      if (p.y === q.y) continue;
+      assert.equal(p.x, q.x);
+      trunks.add(p.x);
+    }
+  }
+  assert.equal(trunks.size, 1);
+  assert.equal(ends.size, 11);
+});
+
 test("a circle keeps its arrowheads; only the return needs to bend back", () => {
   const graph = layoutGraph([task("a", "", "c"), task("b", "", "a"), task("c", "", "b")], space);
   assert.equal(graph.lines.filter(l => l.back).length, 1);

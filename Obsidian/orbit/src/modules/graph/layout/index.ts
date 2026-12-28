@@ -35,11 +35,18 @@ function route({ a, b, from, to, back }: Wire, roots: Item[], down: boolean) {
   const points = [point(start, source)];
   if (back || entry - exit > passage + 1) {
     const left = exit + 14, right = entry - 14;
-    const y = lane(roots, left, right, (source + v) / 2);
+    const y = lane(roots, left, right, source);
     if (source !== y) points.push(point(left, source), point(left, y));
     if (v !== y) points.push(point(right, y), point(right, v));
   } else if (source !== v) {
-    points.push(point(exit + 12, source), point(entry - 12, v));
+    const fan = a.next.length >= 3 && b.previous.length === 1;
+    const join = b.previous.length >= 3 && a.next.length === 1;
+    if (fan || join) {
+      const trunk = fan ? exit + 24 : entry - 24;
+      points.push(point(trunk, source), point(trunk, v));
+    } else {
+      points.push(point(exit + 12, source), point(entry - 12, v));
+    }
   }
   points.push(...target.reverse());
   return { from, to, source: a.task.id, target: b.task.id, back, points };

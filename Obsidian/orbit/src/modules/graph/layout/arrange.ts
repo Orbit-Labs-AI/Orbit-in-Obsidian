@@ -113,10 +113,16 @@ function layers(items: Item[]) {
 
 function flow(roots: Item[], down: boolean, flows: Flow[]): Band {
   const breadth = layers(roots);
-  const all = roots.slice(), wires: Wire[] = [];
+  const all = roots.slice();
   const widths = new Map<number, number>();
+  let margin = 0;
   for (const t of all) {
-    for (const wire of t.wires) wires.push(wire);
+    if (t.wires.length) {
+      const returns = t.wires.some(w => w.back);
+      if (returns) margin = padding;
+      const peers = t.parent === roots[0].parent || (down && returns) ? roots : t.parent!.open;
+      flows.push({ roots: peers, wires: t.wires });
+    }
     for (const c of t.open) {
       all.push(c);
       if (c.first === t.first) c.lead = t.lead + padding + (down ? t.titleHeight : 0);
@@ -126,7 +132,6 @@ function flow(roots: Item[], down: boolean, flows: Flow[]): Band {
     widths.set(t.first, Math.max(widths.get(t.first) ?? 0, needed));
   }
   const offsets = new Map<number, number>();
-  const margin = wires.some(l => l.back) ? padding : 0;
   let length = margin;
   for (const step of [...widths.keys()].sort((a, b) => a - b)) {
     offsets.set(step, length);
@@ -141,7 +146,6 @@ function flow(roots: Item[], down: boolean, flows: Flow[]): Band {
   for (let i = all.length - 1; i >= roots.length; i--) all[i].u -= all[i].parent!.u;
   const gutter = margin || (offsets.size > 2 ? padding : 0);
   move(roots, 0, gutter);
-  flows.push({ roots, wires });
   return { items: roots, length: length - passage + margin, breadth: breadth + 2 * gutter };
 }
 
