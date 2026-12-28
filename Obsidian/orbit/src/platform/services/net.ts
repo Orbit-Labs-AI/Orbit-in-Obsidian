@@ -5,6 +5,7 @@ const DEFAULT_MAX_CONCURRENT = 6;
 const DEFAULT_MAX_BYTES = 20 * 1024 * 1024;
 const SILENCE_MS = 5 * 60_000;
 const WHOLE_MS = 30 * 60_000;
+const BARE_CODES: ReadonlySet<number> = new Set([204, 205, 304]);
 const ALLOWED_PROTOCOLS = new Set(["http:", "https:"]);
 const OPEN_HEADERS = new Set(["accept", "accept-language", "content-type"]);
 export const REDIRECT_CODES: ReadonlySet<number> = new Set([301, 302, 303, 307, 308]);
@@ -98,7 +99,7 @@ async function collect(out: AsyncIterable<Uint8Array>): Promise<Uint8Array> {
 }
 
 async function* inOnePiece(body: Uint8Array): AsyncGenerator<Uint8Array> {
-  yield body;
+  if (body.byteLength) yield body;
 }
 
 export function createNetController(options: {
@@ -146,7 +147,7 @@ export function createNetController(options: {
     if (next) next();
   };
 
-  const start = async (request: NetRequest, stop: AbortSignal, follow: boolean): Promise<NetAnswer> => {
+  const start = async (request: NetRequest, stop: AbortSignal, follow: boolean): Promise<NetAnswer & { readonly bare: boolean }> => {
     const off = AbortSignal.any([options.signal, switchStop.signal]);
     const limit = new AbortController();
     const scope = AbortSignal.any([off, stop, limit.signal]);
@@ -158,7 +159,10 @@ export function createNetController(options: {
     let whole: ReturnType<typeof setTimeout> | undefined;
     let entered = false;
     let begun = false;
-    const listen = () => { silence = setTimeout(() => limit.abort(silentRefusal()), SILENCE_MS); };
+    const listen = () => {
+      clearTimeout(silence);
+      silence = setTimeout(() => limit.abort(silentRefusal()), SILENCE_MS);
+    };
     const end = () => {
       clearTimeout(silence);
       clearTimeout(whole);
@@ -185,7 +189,13 @@ export function createNetController(options: {
       listen();
       begun = true;
       const { status, headers, out } = await options.transport({ ...request, most }, scope, follow);
-      clearTimeout(silence);
+      scope.throwIfAborted();
+      const declared = Number(headers["content-length"] || NaN);
+      const bare = BARE_CODES.has(status) || request.method?.toUpperCase() === "HEAD" || declared === 0;
+      if (!bare && declared > most) {
+        limit.abort(tooLargeRefusal(most));
+        scope.throwIfAborted();
+      }
       const read = async function* (): AsyncGenerator<Uint8Array> {
         let total = 0;
         try {
@@ -195,7 +205,7 @@ export function createNetController(options: {
             clearTimeout(silence);
             scope.throwIfAborted();
             total += piece.byteLength;
-            if (total > most || Number(headers["content-length"]) > most) throw tooLargeRefusal(most);
+            if (total > most) throw tooLargeRefusal(most);
             stats.bytesIn += piece.byteLength;
             yield piece;
             scope.throwIfAborted();
@@ -208,7 +218,7 @@ export function createNetController(options: {
           end();
         }
       };
-      return { status, headers, out: read() };
+      return { status, headers, out: read(), bare };
     } catch (error) {
       end();
       const refusal = explain(error);
@@ -226,8 +236,8 @@ export function createNetController(options: {
       return { status, headers, body: await collect(out) };
     },
     async open(request, signal) {
-      const answer = await start(request, signal, false);
-      return streams && answer.status < 400 ? answer : { ...answer, out: inOnePiece(await collect(answer.out)) };
+      const { bare, ...answer } = await start(request, signal, false);
+      return streams && !bare && answer.status < 400 ? answer : { ...answer, out: inOnePiece(await collect(answer.out)) };
     },
   };
 
