@@ -3,8 +3,9 @@ import type { BoardIssue, BoardSource, BoardView, Field, Value } from "./types.t
 import { rankKey } from "./rank.ts"
 
 export function fieldOf<T>(source: BoardSource<T>, name: string): Field<T> | undefined {
-  if (name === "parent") return { read: item => source.parent?.(item), writable: !!source.reparent }
-  return Object.hasOwn(source.fields, name) ? source.fields[name] : undefined
+  const field = Object.hasOwn(source.fields, name) ? source.fields[name] : undefined
+  if (name !== "parent") return field
+  return { ...field, read: item => source.parent?.(item), writable: !!source.reparent && field?.writable !== false }
 }
 
 export function first(value: ReturnType<Field<unknown>["read"]>): Value {
