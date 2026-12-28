@@ -112,5 +112,46 @@ describe("matcher folding, highlighting, ranking, recency, and live updates", ()
 
     const filtered = index.search("width", { filter: e => e.id !== "b" });
     assert.equal(filtered.length, 0);
+
+    assert.equal(index.has("b"), true);
+    assert.equal(index.has("a"), false);
+    assert.equal(index.get("b")?.name, "页边宽度");
+    assert.equal(index.get("a"), undefined);
+    index.markUsed("missing", 123);
+    index.clearHistory();
+  });
+
+  it("handles u/v/ü pinyin equivalence, incremental first-letter typo recovery, and edge inputs", () => {
+    const index = createMatchIndex([
+      { id: "rate", name: "效率指标", altName: "Efficiency rate" },
+      { id: "banner", name: "Show system banners" },
+      { id: "astral", name: "🚀发布𠀀测试📌" },
+      { id: "empty", name: "" },
+    ]);
+
+    assert.equal(index.search("xiaolv")[0]?.id, "rate");
+    assert.equal(index.search("xiaolu")[0]?.id, "rate");
+    assert.equal(index.search("xiaolü")[0]?.id, "rate");
+
+    assert.equal(index.search("k").length, 0);
+    assert.equal(index.search("ka").length, 0);
+    assert.equal(index.search("kan").length, 0);
+    assert.equal(index.search("kanner")[0]?.id, "banner");
+
+    const astralHit = index.search("fabu测试");
+    assert.equal(astralHit[0]?.id, "astral");
+    const slices = astralHit[0]!.ranges.map(r => astralHit[0]!.matchedText.slice(r.start, r.end));
+    assert.deepEqual(slices, ["发布", "测试"]);
+
+    const astralTail = index.search("ceshi");
+    assert.equal(astralTail[0]?.id, "astral");
+    assert.equal(
+      astralTail[0]!.ranges.map(r => astralTail[0]!.matchedText.slice(r.start, r.end)).join(""),
+      "测试",
+    );
+
+    assert.deepEqual(index.search("banner", { limit: 0 }), []);
+    assert.deepEqual(index.search("   "), index.search(""));
+    assert.deepEqual(index.search("xiang".repeat(20)), []);
   });
 });

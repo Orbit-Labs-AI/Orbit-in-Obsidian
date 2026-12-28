@@ -3,7 +3,7 @@ import { describe, it } from "node:test";
 import { createMatchIndex, type MatchEntry } from "../../../src/shared/match/index.ts";
 
 function buildSyntheticEntries(count: number): MatchEntry[] {
-  const zhHeads = ["正文", "页边", "团队", "个人", "同步", "归档", "图表", "卡片", "笔记", "看板", "评论", "通知", "权限", "属性", "目录", "历史"];
+  const zhHeads = ["章节", "页边", "团队", "个人", "同步", "归档", "图表", "卡片", "笔记", "看板", "评论", "通知", "权限", "属性", "目录", "历史"];
   const zhTails = ["宽度", "设置", "规则", "范围", "视图", "布局", "颜色", "主题", "缓存", "间隔", "密钥", "预览", "历史", "模板", "排序", "状态"];
   const enHeads = ["Text", "Margin", "Team", "Personal", "Sync", "Archive", "Diagram", "Card", "Note", "Board", "Comment", "Notify", "Access", "Property", "Folder", "History"];
   const enTails = ["width", "setting", "rule", "scope", "view", "layout", "color", "theme", "cache", "interval", "key", "preview", "log", "template", "order", "status"];

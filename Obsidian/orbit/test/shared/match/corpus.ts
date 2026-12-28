@@ -543,7 +543,7 @@ export const REAL_ENTRIES_ZH: readonly MatchEntry[] = [
   {
     id: "picker.memberWang",
     name: "王重阳",
-    altName: "wangchongyang",
+    altName: "Member Wang",
   },
 ];
 
