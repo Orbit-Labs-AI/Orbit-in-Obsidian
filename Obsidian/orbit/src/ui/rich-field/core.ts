@@ -1,5 +1,6 @@
 import { Annotation, Compartment, EditorState, type Extension, type Text } from "@codemirror/state";
 import type { EditorView, ViewUpdate } from "@codemirror/view";
+import type { FieldClock } from "./ports.ts";
 import type { Shape } from "./types.ts";
 
 export const inDialog = (el: HTMLElement): boolean => Boolean(el.closest('[role="dialog"], .modal'));
@@ -11,6 +12,7 @@ export interface CoreOptions {
   readonly hint: string;
   readonly enterSends: boolean;
   readonly sends: boolean;
+  readonly clock?: FieldClock;
   note(): string;
   onChange(typed: boolean, update: ViewUpdate): void;
   onSubmit(): boolean;

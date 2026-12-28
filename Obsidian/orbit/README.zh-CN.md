@@ -39,7 +39,7 @@ node Obsidian/orbit/test/e2e/lifecycle.mjs
 | `kernel/` | `shared` |
 | `contracts/` | `kernel`。仅含数据的模块声明。 |
 | `platform/` | `kernel`、`contracts`、`shared`、Obsidian。只有 `platform/desktop/` 可导入 Node 或 Electron。仅在桌面端从平台代码用路径为字面量的 `import()` 加载该目录的代码。边界检查拦截误写的 `import`、`import()`、`require`、宿主 `window.require` 和 `getBuiltinModule`，不追踪宿主别名或嵌套解构；手机端运行时由[隔离测试环境](../orbit-collab-core/docs/testing.zh-CN.md)中的模拟手机运行（`node Obsidian/orbit/test/e2e/lifecycle.mjs`）把关。 |
-| `ui/` | `kernel`、`contracts`、`shared`、Obsidian |
+| `ui/` | `kernel`、`contracts`、`shared`、Obsidian、`preact` 和 `@preact/signals` |
 | `modules/<id>/` | `kernel`、`contracts`、`ui`、`shared`，以及通过 `import type` 从 `platform` 导入的类型。禁止导入其他模块。 |
 | `workers/` | `kernel`、`shared`，以及通过 `import type` 从 `contracts` 导入的类型 |
 

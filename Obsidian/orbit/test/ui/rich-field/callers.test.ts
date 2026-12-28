@@ -233,7 +233,7 @@ test("createFields builds a coherent Fields door for comment box, title, descrip
   };
   const shared: Shared = {
     triggers: [],
-    writings: new Writings(store),
+    writings: new Writings(store, { now: () => Date.now(), after: (ms, run) => { const h = setTimeout(run, ms); return () => clearTimeout(h); } }),
   };
   const fields = createFields(shared);
   assert.equal(typeof fields.field, "function");
@@ -247,6 +247,23 @@ test("createFields builds a coherent Fields door for comment box, title, descrip
   assert.equal(typeof mountPlainNoteField, "function");
 
   const closeDialog = async (box: Composer | Text): Promise<SettleResult> => box.settle();
+  const checkStrictSend = (opts: ComposerOptions) => opts;
+  const checkStrictTick = (opts: TextOptions) => opts;
+  checkStrictSend({
+    label: "Reply",
+    draft: ["comment", "strict"],
+    // @ts-expect-error
+    send: async () => {},
+  });
+  checkStrictTick({
+    label: "Desc",
+    draft: ["task", "strict", "desc"],
+    base: { text: "- [ ] a", revision: "1" },
+    send: async () => ({ done: true }),
+    // @ts-expect-error
+    onTick: async () => {},
+  });
+
   assert.equal(typeof closeDialog, "function");
   const fakeApp = {} as App;
   const fakeOwner = { addChild: <T>(c: T) => c } as unknown as Component;

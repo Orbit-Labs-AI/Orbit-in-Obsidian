@@ -1,0 +1,41 @@
+@layer orbit.parts {
+  .orbit-state-mark[data-short] {
+    white-space: nowrap;
+  }
+
+  .orbit-state-mark-sign {
+    display: inline-block;
+    font-size: 0.889em;
+    vertical-align: -0.14em;
+  }
+
+  .orbit-state-mark-shape {
+    display: block;
+    inline-size: 1.125em;
+    block-size: 1.125em;
+    fill: none;
+    stroke: currentColor;
+    stroke-width: 1.5;
+    stroke-linecap: round;
+    stroke-linejoin: round;
+  }
+
+  .orbit-state-mark-full {
+    fill: currentColor;
+    stroke: none;
+  }
+
+  .orbit-state-mark-cut {
+    stroke: var(--orbit-ground);
+    stroke-width: 1.7;
+  }
+
+  .orbit-state-mark-words:not([data-unseen]) {
+    margin-inline-start: 0.4em;
+  }
+
+  .orbit-state-mark:is([data-state="backlog"], [data-state="done"], [data-state="canceled"], [data-state="locked"], [data-state="synced"]) { color: var(--orbit-soft); }
+  .orbit-state-mark:is([data-state="overdue"], [data-state="failed"]) { color: var(--orbit-crit); }
+  .orbit-state-mark[data-state="waiting"] { color: var(--orbit-warn); }
+  .orbit-state-mark[data-state="running"] { color: var(--orbit-ai); }
+}

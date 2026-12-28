@@ -1,4 +1,6 @@
-import { Component, MarkdownRenderer, htmlToMarkdown, type App } from "obsidian";
+import type { App } from "obsidian";
+import { Component, htmlToMarkdown, MarkdownRenderer } from "./internals.ts";
+import { fieldLife } from "./ports.ts";
 import {
   autocompletion,
   completionKeymap,
@@ -158,7 +160,7 @@ export function plainCore(
   const line = options.shape === "line";
   const drawn = new Component();
   const doc = parent.ownerDocument;
-  const win = doc.defaultView ?? globalThis;
+  const life = fieldLife(parent, options.clock);
   const stop = new AbortController();
   const { signal } = stop;
 
@@ -191,7 +193,7 @@ export function plainCore(
       if (activePicks.some(pick => pick.from === start)) continue;
       const abort = new AbortController();
       const cancel = (): void => abort.abort();
-      signal.addEventListener("abort", cancel, { once: true });
+      const stopAbort = life.on(signal, "abort", cancel, { once: true });
       context.addEventListener("abort", cancel);
       const asking: Asking = {
         query: found.query,
@@ -205,7 +207,7 @@ export function plainCore(
       try {
         items = await found.trigger.find(asking);
       } finally {
-        signal.removeEventListener("abort", cancel);
+        stopAbort();
       }
       if (abort.signal.aborted || signal.aborted) return null;
       if (!items.length) continue;
@@ -247,17 +249,20 @@ export function plainCore(
     return true;
   };
 
-  let timer: ReturnType<typeof setTimeout> | undefined;
+  let cancelDraw: (() => void) | undefined;
   const draw = (): void => {
-    if (timer !== undefined) win.clearTimeout(timer);
-    timer = win.setTimeout(async () => {
-      const text = view.state.doc.toString();
-      const next = doc.createElement("div");
-      if (!line && NEEDS_DRAWING.test(text)) {
-        await MarkdownRenderer.render(app, text, next, options.note(), drawn);
-      }
-      preview.replaceChildren(...next.childNodes);
-    }, 300);
+    cancelDraw?.();
+    cancelDraw = life.after(300, () => {
+      cancelDraw = undefined;
+      void (async () => {
+        const text = view.state.doc.toString();
+        const next = doc.createElement("div");
+        if (!line && NEEDS_DRAWING.test(text)) {
+          await MarkdownRenderer.render(app, text, next, options.note(), drawn);
+        }
+        if (!life.ended) preview.replaceChildren(...next.childNodes);
+      })();
+    });
   };
 
   const initialDoc = line ? flattenOneLine(options.text) : options.text;
@@ -380,9 +385,10 @@ export function plainCore(
     search: () => {},
     replay: event => scope.replay(event),
     close: () => {
+      cancelDraw?.();
       stop.abort();
+      life.end();
       scope.leave();
-      if (timer !== undefined) win.clearTimeout(timer);
       drawn.unload();
       view.destroy();
     },

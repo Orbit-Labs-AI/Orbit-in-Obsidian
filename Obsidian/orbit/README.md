@@ -39,7 +39,7 @@ The last command (`node Obsidian/orbit/test/e2e/lifecycle.mjs`) needs Obsidian D
 | `kernel/` | `shared` |
 | `contracts/` | `kernel`. Data-only module declarations. |
 | `platform/` | `kernel`, `contracts`, `shared`, Obsidian. Only `platform/desktop/` can import Node or Electron. Enter it with a literal `import()` from platform code on desktop only. The boundary check catches accidental `import`, `import()`, `require`, host `window.require` and `getBuiltinModule`, not aliased hosts or nested destructuring; phone emulation in the [isolated harness](../orbit-collab-core/docs/testing.md) (`node Obsidian/orbit/test/e2e/lifecycle.mjs`) guards the phone at runtime. |
-| `ui/` | `kernel`, `contracts`, `shared`, Obsidian |
+| `ui/` | `kernel`, `contracts`, `shared`, Obsidian, `preact` and `@preact/signals` |
 | `modules/<id>/` | `kernel`, `contracts`, `ui`, `shared` and `import type` from `platform`. Never another module. |
 | `workers/` | `kernel`, `shared` and `import type` from `contracts` |
 

@@ -1,7 +1,8 @@
-import { FuzzySuggestModal, Scope, type App, type Hotkey, type KeymapEventHandler, type Modifier } from "obsidian";
+import type { App, Hotkey, KeymapEventHandler, Modifier } from "obsidian";
 import type { EditorView } from "@codemirror/view";
 import { isComposingKey } from "./core.ts";
-import type { EditorCommand, InternalApp } from "./internals.ts";
+import { FuzzySuggestModal, Scope, type EditorCommand, type InternalApp } from "./internals.ts";
+import { fieldLife } from "./ports.ts";
 import type { Shape } from "./types.ts";
 import { detectLanguage, FIELD_WORDS, say } from "./words.ts";
 
@@ -372,6 +373,7 @@ class TextCommandModal extends FuzzySuggestModal<EditorCommand> {
   readonly #run: (command: EditorCommand) => void;
   readonly #signal: AbortSignal;
   readonly #onAbort: () => void;
+  #life = fieldLife(null);
   #aborted = false;
 
   constructor(
@@ -403,7 +405,7 @@ class TextCommandModal extends FuzzySuggestModal<EditorCommand> {
       this.close();
       return;
     }
-    this.#signal.addEventListener("abort", this.#onAbort, { once: true });
+    this.#life.on(this.#signal, "abort", this.#onAbort, { once: true });
   }
 
   override getItems(): EditorCommand[] {
@@ -423,7 +425,7 @@ class TextCommandModal extends FuzzySuggestModal<EditorCommand> {
 
   override onClose(): void {
     super.onClose();
-    this.#signal.removeEventListener("abort", this.#onAbort);
+    this.#life.end();
     if (!this.#aborted && !this.#signal.aborted) this.#restore();
   }
 }
@@ -573,18 +575,18 @@ export function attachFieldScope(
     }
   };
 
-  options.signal.addEventListener("abort", leave, { once: true });
-  parent.addEventListener("focusin", enter, { signal: options.signal });
-  parent.addEventListener(
-    "focusout",
-    event => {
-      if (!parent.contains(event.relatedTarget as Node | null)) {
-        leave();
-        view.setTabFocusMode(false);
-      }
-    },
-    { signal: options.signal },
-  );
+  const life = fieldLife(parent);
+  life.on(options.signal, "abort", () => {
+    leave();
+    life.end();
+  }, { once: true });
+  life.on(parent, "focusin", enter);
+  life.on(parent, "focusout", event => {
+    if (!parent.contains(event.relatedTarget as Node | null)) {
+      leave();
+      view.setTabFocusMode(false);
+    }
+  });
 
   return {
     enter,

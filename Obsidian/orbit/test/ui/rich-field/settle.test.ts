@@ -10,13 +10,13 @@ installObsidianStub();
 
 const { Component } = await import("obsidian");
 const { OrbitComposer } = await import("../../../src/ui/rich-field/composer.ts");
-const { byOrbit, oneLine, unlocked } = await import("../../../src/ui/rich-field/core.ts");
+const { byOrbit, oneLine, setLocked, unlocked } = await import("../../../src/ui/rich-field/core.ts");
 const { Writings } = await import("../../../src/ui/rich-field/drafts.ts");
 const { picked } = await import("../../../src/ui/rich-field/picks.ts");
 const { OrbitText } = await import("../../../src/ui/rich-field/text.ts");
 const { SETTLE_TIMEOUT_MS } = await import("../../../src/ui/rich-field/writer.ts");
 
-import type { OrbitField } from "../../../src/ui/rich-field/field.ts";
+import type { Inner, OrbitField } from "../../../src/ui/rich-field/field.ts";
 import type { Base, ComposerOptions, DraftKey, FieldOptions, Sent, TextOptions, Trigger } from "../../../src/ui/rich-field/types.ts";
 import type { Shared } from "../../../src/ui/rich-field/writer.ts";
 
@@ -31,6 +31,11 @@ class TestEl {
   textContentValue = "";
   disabled = false;
   type = "";
+  scrollTop = 0;
+  clientHeight = 0;
+  scrollHeight = 0;
+  rectTop = 0;
+  overflowY = "visible";
   readonly ownerDocument: {
     readonly defaultView: {
       readonly localStorage: { getItem(k: string): string | null };
@@ -56,7 +61,7 @@ class TestEl {
         localStorage: { getItem: key => (key === "language" ? lang : null) },
         document: { documentElement: { lang } },
         getSelection: () => ({ isCollapsed: true }),
-        getComputedStyle: () => ({ overflowY: "visible" }),
+        getComputedStyle: (target?: TestEl) => ({ overflowY: target?.overflowY ?? "visible" }),
       },
       activeElement: null,
       hasFocus: () => true,
@@ -183,9 +188,25 @@ class TestEl {
     return false;
   }
 
+  getBoundingClientRect(): { top: number; bottom: number; left: number; right: number; width: number; height: number } {
+    return { top: this.rectTop, bottom: this.rectTop + this.clientHeight, left: 0, right: 600, width: 600, height: this.clientHeight };
+  }
   focus(): void {}
-  addEventListener(): void {}
-  removeEventListener(): void {}
+  readonly #listeners = new Map<string, Array<(e: unknown) => void>>();
+  addEventListener(type: string, fn: (e: unknown) => void): void {
+    const list = this.#listeners.get(type) ?? [];
+    list.push(fn);
+    this.#listeners.set(type, list);
+  }
+  removeEventListener(type: string, fn: (e: unknown) => void): void {
+    const list = this.#listeners.get(type);
+    if (!list) return;
+    const at = list.indexOf(fn);
+    if (at >= 0) list.splice(at, 1);
+  }
+  click(): void {
+    for (const fn of [...(this.#listeners.get("click") ?? [])]) fn({});
+  }
   closest(): TestEl | null { return null; }
   querySelector(): TestEl | null { return null; }
   querySelectorAll(): TestEl[] { return []; }
@@ -195,7 +216,8 @@ class HeadlessField extends Component {
   readonly el: TestEl;
   readonly view: EditorView;
   readonly kind = "plain" as const;
-  locked = false;
+  readonly options: FieldOptions;
+  #locked = false;
   #state: EditorState;
   readonly #onUpdate: (typed: boolean, update: ViewUpdate) => void;
 
@@ -205,22 +227,50 @@ class HeadlessField extends Component {
     onUpdate: (typed: boolean, update: ViewUpdate) => void,
   ) {
     super();
+    this.options = options;
     this.el = parent.createDiv("orbit-field");
     this.#onUpdate = onUpdate;
     const shape = options.shape ?? "short";
+    const raw = options.text ?? "";
+    const doc = shape === "line" ? raw.replace(/\r?\n[ \t]*/g, " ") : raw.replace(/\r\n?/g, "\n");
     this.#state = EditorState.create({
-      doc: options.text ?? "",
+      doc,
       extensions: [picked, unlocked, ...(shape === "line" ? [oneLine] : [])],
     });
-    const contentDOM = this.el.createDiv("cm-content");
+    const scroller = this.el.createDiv("cm-scroller");
+    scroller.overflowY = "auto";
+    const contentDOM = scroller.createDiv("cm-content");
     const self = this;
+    const measureQueue: Array<() => void> = [];
     this.view = {
       get state() {
         return self.#state;
       },
       composing: false,
+      scrollDOM: scroller as unknown as HTMLElement,
       contentDOM: contentDOM as unknown as HTMLElement,
-      coordsAtPos: () => null,
+      lineBlockAt: (pos: number) => {
+        const ratio = self.#state.doc.length ? pos / self.#state.doc.length : 0;
+        return { top: Math.round(ratio * Math.max(0, scroller.scrollHeight - 22)), height: 22 };
+      },
+      coordsAtPos: (pos: number) => {
+        if (!scroller.scrollHeight) return null;
+        const ratio = self.#state.doc.length ? pos / self.#state.doc.length : 0;
+        const docY = Math.round(ratio * Math.max(0, scroller.scrollHeight - 22));
+        const top = scroller.rectTop + docY - scroller.scrollTop;
+        return { top, bottom: top + 22, left: 10, right: 20 };
+      },
+      requestMeasure: (spec?: { read?: (v: EditorView) => unknown; write?: (m: unknown, v: EditorView) => void }) => {
+        if (!spec) return;
+        measureQueue.push(() => {
+          const m = spec.read?.(self.view);
+          spec.write?.(m, self.view);
+        });
+        queueMicrotask(() => {
+          const next = measureQueue.shift();
+          next?.();
+        });
+      },
       dispatch(...specs: TransactionSpec[]) {
         const tr = self.#state.update(...specs);
         const startState = self.#state;
@@ -250,7 +300,26 @@ class HeadlessField extends Component {
     return false;
   }
 
-  focus(): void {}
+  get locked(): boolean {
+    return this.#locked;
+  }
+
+  set locked(value: boolean) {
+    if (value === this.#locked) return;
+    this.#locked = value;
+    setLocked(this.view, value);
+  }
+
+  focus(at: "end" | number | { readonly x: number; readonly y: number } = "end"): void {
+    const len = this.#state.doc.length;
+    const pos =
+      at === "end"
+        ? len
+        : typeof at === "number"
+          ? Math.max(0, Math.min(at, len))
+          : len;
+    this.view.dispatch({ selection: { anchor: pos }, userEvent: "select" });
+  }
 
   type(text: string): void {
     const end = this.#state.doc.length;
@@ -259,22 +328,15 @@ class HeadlessField extends Component {
 }
 
 class TestableText extends OrbitText {
-  protected override open(parent: HTMLElement, options: FieldOptions): OrbitField {
-    this.syncLanguage(parent);
-    const field = new HeadlessField(parent as unknown as TestEl, options, (typed, update) => {
-      if (update.transactions.some(tr => tr.annotation(byOrbit))) return;
-      if (typed && !update.transactions.some(tr => tr.isUserEvent("input.merge"))) {
-        this.writing.failed = undefined;
-        this.writing.restored = undefined;
-        this.writing.restoredSending = undefined;
-        this.writing.mergedNotice = false;
-        this.writing.touch();
-      }
-      this.writing.tell();
-    });
-    field.load();
-    this.writing.views.add(field.view);
-    return field as unknown as OrbitField;
+  onFieldCreated?: (field: HeadlessField) => void;
+  protected override createField(parent: HTMLElement, options: FieldOptions, inner: Inner): OrbitField {
+    const made = new HeadlessField(
+      parent as unknown as TestEl,
+      options,
+      (typed, update) => inner.onUpdate?.(typed, update),
+    );
+    this.onFieldCreated?.(made);
+    return made as unknown as OrbitField;
   }
 
   get headlessField(): HeadlessField | null {
@@ -283,22 +345,12 @@ class TestableText extends OrbitText {
 }
 
 class TestableComposer extends OrbitComposer {
-  protected override open(parent: HTMLElement, options: FieldOptions): OrbitField {
-    this.syncLanguage(parent);
-    const field = new HeadlessField(parent as unknown as TestEl, options, (typed, update) => {
-      if (update.transactions.some(tr => tr.annotation(byOrbit))) return;
-      if (typed && !update.transactions.some(tr => tr.isUserEvent("input.merge"))) {
-        this.writing.failed = undefined;
-        this.writing.restored = undefined;
-        this.writing.restoredSending = undefined;
-        this.writing.mergedNotice = false;
-        this.writing.touch();
-      }
-      this.writing.tell();
-    });
-    field.load();
-    this.writing.views.add(field.view);
-    return field as unknown as OrbitField;
+  protected override createField(parent: HTMLElement, options: FieldOptions, inner: Inner): OrbitField {
+    return new HeadlessField(
+      parent as unknown as TestEl,
+      options,
+      (typed, update) => inner.onUpdate?.(typed, update),
+    ) as unknown as OrbitField;
   }
 
   get headlessField(): HeadlessField {
@@ -561,4 +613,442 @@ test("OrbitComposer.settle keeps unsent drafts without sending, awaits in-flight
     await clock.flushMicrotasks();
     host.owner.unload();
   }
+});
+
+test("blocker 1: a field opened while its text is being saved is locked immediately across reopen and second place", async () => {
+  const clock = new FakeClock();
+  const store = new MemoryDraftStore();
+  const writings = new Writings(store, clock);
+  const shared: Shared = { triggers: [], writings, clock, merge: standInMergeThree, notify: () => {} };
+  const key: DraftKey = ["task", "b1-lock", "desc"];
+  const gate = deferred<Sent>();
+  const sentTexts: string[] = [];
+
+  const host1 = makeHost();
+  const text1 = host1.owner.addChild(
+    new TestableText(
+      host1,
+      new TestEl("div", "en") as unknown as HTMLElement,
+      {
+        label: "Description",
+        draft: key,
+        base: { text: "Old text.", revision: "1" },
+        send: text => {
+          sentTexts.push(text);
+          return gate.promise;
+        },
+      },
+      shared,
+    ),
+  );
+  await text1.ready;
+  text1.edit();
+  text1.headlessField!.type(" Mine.");
+  host1.owner.unload();
+  await clock.flushMicrotasks();
+
+  const host2 = makeHost();
+  const text2 = host2.owner.addChild(
+    new TestableText(
+      host2,
+      new TestEl("div", "en") as unknown as HTMLElement,
+      {
+        label: "Description",
+        draft: key,
+        base: { text: "Old text.", revision: "1" },
+        send: async () => ({ done: true }),
+      },
+      shared,
+    ),
+  );
+  await text2.ready;
+  const opened = text2.edit() as unknown as HeadlessField;
+  assert.equal(opened.locked, true);
+  opened.type(" Second thought.");
+  assert.equal(opened.text, "Old text. Mine.");
+
+  const host3 = makeHost();
+  const text3 = host3.owner.addChild(
+    new TestableText(
+      host3,
+      new TestEl("div", "en") as unknown as HTMLElement,
+      {
+        label: "Description",
+        draft: key,
+        base: { text: "Old text.", revision: "1" },
+        send: async () => ({ done: true }),
+      },
+      shared,
+    ),
+  );
+  await text3.ready;
+  const secondPlace = text3.edit() as unknown as HeadlessField;
+  assert.equal(secondPlace.locked, true);
+  secondPlace.type(" A whole pasted paragraph.");
+  assert.equal(secondPlace.text, "Old text. Mine.");
+
+  gate.resolve({ done: true, base: { text: "Old text. Mine.", revision: "2" } });
+  await clock.flushMicrotasks();
+  assert.deepEqual(sentTexts, ["Old text. Mine."]);
+  assert.equal(text2.field, null);
+  assert.equal(text3.field, null);
+  assert.equal(await store.get(key), null);
+
+  host2.owner.unload();
+  host3.owner.unload();
+});
+
+test("blocker 2: only-here drafts stay in memory across close, retry read and write, and settle returns only here", async () => {
+  const clock = new FakeClock();
+  const store = new MemoryDraftStore();
+  const writings = new Writings(store, clock);
+  const shared: Shared = { triggers: [], writings, clock, merge: standInMergeThree, notify: () => {} };
+
+  {
+    const key: DraftKey = ["comment", "b2-put-fail"];
+    store.failPuts("QuotaExceededError");
+    const host1 = makeHost();
+    const c1 = host1.owner.addChild(
+      new TestableComposer(
+        host1,
+        new TestEl("div", "en") as unknown as HTMLElement,
+        { label: "Reply", draft: key, send: async () => ({ done: true }) },
+        shared,
+      ),
+    );
+    await c1.ready;
+    c1.headlessField.type("Ten minutes of work");
+    assert.equal(await c1.settle(), "only here");
+    host1.owner.unload();
+    await clock.flushMicrotasks();
+
+    const host2 = makeHost();
+    const c2 = host2.owner.addChild(
+      new TestableComposer(
+        host2,
+        new TestEl("div", "en") as unknown as HTMLElement,
+        { label: "Reply", draft: key, send: async () => ({ done: true }) },
+        shared,
+      ),
+    );
+    await c2.ready;
+    assert.equal(c2.headlessField.text, "Ten minutes of work");
+    assert.equal(await c2.settle(), "only here");
+
+    store.failPuts(null);
+    assert.equal(await c2.settle(), "kept");
+    assert.equal((await store.get(key))?.text, "Ten minutes of work");
+    host2.owner.unload();
+    await clock.flushMicrotasks();
+  }
+
+  {
+    const key: DraftKey = ["comment", "b2-get-once"];
+    store.failNextGet("IDB transient");
+    const host1 = makeHost();
+    const c1 = host1.owner.addChild(
+      new TestableComposer(
+        host1,
+        new TestEl("div", "en") as unknown as HTMLElement,
+        { label: "Reply", draft: key, send: async () => ({ done: true }) },
+        shared,
+      ),
+    );
+    await c1.ready;
+    c1.headlessField.type("Ten minutes of work");
+    assert.equal(await c1.settle(), "kept");
+    assert.equal((await store.get(key))?.text, "Ten minutes of work");
+    host1.owner.unload();
+    await clock.flushMicrotasks();
+  }
+
+  {
+    const key: DraftKey = ["task", "b2-text-get-fail", "desc"];
+    store.seed({ key, text: "Earlier on disk", at: new Date(clock.now()).toISOString() });
+    store.failGets("IDB offline");
+    const host1 = makeHost();
+    const t1 = host1.owner.addChild(
+      new TestableText(
+        host1,
+        new TestEl("div", "en") as unknown as HTMLElement,
+        {
+          label: "Description",
+          draft: key,
+          base: { text: "Base", revision: "1" },
+          send: async () => ({ failed: "Offline" }),
+        },
+        shared,
+      ),
+    );
+    await t1.ready;
+    t1.edit();
+    t1.headlessField!.type(" + unsaved");
+    assert.equal(await t1.settle(), "only here");
+    assert.equal(store.data.get(JSON.stringify(key))?.text, "Earlier on disk");
+    host1.owner.unload();
+    await clock.flushMicrotasks();
+
+    const host2 = makeHost();
+    const t2 = host2.owner.addChild(
+      new TestableText(
+        host2,
+        new TestEl("div", "en") as unknown as HTMLElement,
+        {
+          label: "Description",
+          draft: key,
+          base: { text: "Base", revision: "1" },
+          send: async () => ({ failed: "Offline" }),
+        },
+        shared,
+      ),
+    );
+    await t2.ready;
+    assert.ok(t2.headlessField, "OrbitText should reopen with its in-memory only-here draft");
+    assert.equal(t2.headlessField!.text, "Base + unsaved");
+
+    store.failGets(null);
+    assert.equal(await t2.settle(), "kept");
+    assert.equal((await store.get(key))?.text, "Earlier on disk + unsaved");
+    host2.owner.unload();
+    await clock.flushMicrotasks();
+  }
+});
+
+test("blocker 3: a scrolled long text keeps its scroll place when entering edit and when leaving again", async () => {
+  const clock = new FakeClock();
+  const store = new MemoryDraftStore();
+  const writings = new Writings(store, clock);
+  const shared: Shared = { triggers: [], writings, clock, merge: standInMergeThree, notify: () => {} };
+  const host = makeHost();
+  const parent = new TestEl("div", "en");
+  const longText = Array.from({ length: 40 }, (_, i) => `Paragraph ${i} with words`).join("\n\n") + "\n\nThe LAST words.";
+
+  const text = host.owner.addChild(
+    new TestableText(
+      host,
+      parent as unknown as HTMLElement,
+      {
+        shape: "long",
+        label: "Description",
+        draft: ["task", "b3-scroll", "desc"],
+        base: { text: longText, revision: "1" },
+        send: async value => ({ done: true, base: { text: value, revision: "2" } }),
+      },
+      shared,
+    ),
+  );
+  await text.ready;
+
+  const rest = (text.el as unknown as TestEl).children.find(c => c.classes.has("orbit-shown"))!;
+  rest.overflowY = "auto";
+  rest.clientHeight = 509;
+  rest.scrollHeight = 2782;
+  rest.rectTop = 120;
+  rest.scrollTop = 2272;
+
+  text.onFieldCreated = made => {
+    const scroller = made.view.scrollDOM as unknown as TestEl;
+    scroller.clientHeight = 509;
+    scroller.scrollHeight = 2467;
+    scroller.rectTop = 120;
+  };
+
+  const field = text.edit({ x: 100, y: 618 }) as unknown as HeadlessField;
+  await clock.flushMicrotasks();
+  const scroller = field.view.scrollDOM as unknown as TestEl;
+  assert.ok(scroller.scrollTop > 1500, `expected editor scrollTop to follow scrolled rest, got ${scroller.scrollTop}`);
+  const caret = field.view.coordsAtPos(field.view.state.selection.main.head)!;
+  assert.ok(Math.abs((caret.top + caret.bottom) / 2 - 618) < 2, `expected caret near y=618, got ${caret.top}..${caret.bottom}`);
+
+  scroller.scrollTop = 1958;
+  assert.equal(await text.settle(), "saved");
+  await clock.flushMicrotasks();
+  assert.equal(text.field, null);
+  assert.ok(rest.scrollTop > 2000, `expected rest scrollTop preserved on leave, got ${rest.scrollTop}`);
+  host.owner.unload();
+});
+
+test("smaller points: returning nothing from send fails instead of dropping the draft", async () => {
+  const clock = new FakeClock();
+  const store = new MemoryDraftStore();
+  const writings = new Writings(store, clock);
+  const shared: Shared = { triggers: [], writings, clock, merge: standInMergeThree, notify: () => {} };
+  const host = makeHost();
+  const key: DraftKey = ["comment", "void-send"];
+  const composer = host.owner.addChild(
+    new TestableComposer(
+      host,
+      new TestEl("div", "en") as unknown as HTMLElement,
+      {
+        label: "Reply",
+        draft: key,
+        send: (async () => undefined) as unknown as ComposerOptions["send"],
+      },
+      shared,
+    ),
+  );
+  await composer.ready;
+  composer.headlessField.type("Must not disappear");
+  await composer.send();
+  assert.equal(composer.state, "failed");
+  assert.equal(composer.headlessField.text, "Must not disappear");
+  assert.equal((await store.get(key))?.text, "Must not disappear");
+  host.owner.unload();
+});
+
+test("smaller points: Escape on a line conflict adopts theirs and clears conflict buttons", async () => {
+  const clock = new FakeClock();
+  const store = new MemoryDraftStore();
+  const writings = new Writings(store, clock);
+  const shared: Shared = { triggers: [], writings, clock, merge: standInMergeThree, notify: () => {} };
+  const host = makeHost();
+  const parent = new TestEl("div", "en");
+  const key: DraftKey = ["task", "esc-conflict", "title"];
+  const text = host.owner.addChild(
+    new TestableText(
+      host,
+      parent as unknown as HTMLElement,
+      {
+        shape: "line",
+        label: "Title",
+        draft: key,
+        base: { text: "Old title", revision: "1" },
+        send: async value => ({ done: true, base: { text: value, revision: "3" } }),
+      },
+      shared,
+    ),
+  );
+  await text.ready;
+  text.edit();
+  text.headlessField!.view.dispatch({
+    changes: { from: 0, to: text.headlessField!.text.length, insert: "Mine" },
+    userEvent: "input.type",
+  });
+  assert.equal(text.changed({ text: "Theirs", revision: "2" }), false);
+  const bar = (text.el as unknown as TestEl).children.find(c => c.classes.has("orbit-writing-bar"))!;
+  assert.ok(bar.children.some(c => c.textContent === "Take theirs"));
+
+  text.headlessField!.options.onEscape?.();
+  await clock.flushMicrotasks();
+
+  assert.equal(text.field, null);
+  assert.equal(bar.classes.has("is-empty"), true);
+  assert.equal(bar.children.length, 0);
+  assert.equal(await store.get(key), null);
+  const reopened = text.edit() as unknown as HeadlessField;
+  assert.equal(reopened.text, "Theirs");
+  assert.equal(await text.settle(), "saved");
+  host.owner.unload();
+});
+
+test("smaller points: clicking in and out never sends when source has CRLF or a line break in a title", async () => {
+  const clock = new FakeClock();
+  const store = new MemoryDraftStore();
+  const writings = new Writings(store, clock);
+  const shared: Shared = { triggers: [], writings, clock, merge: standInMergeThree, notify: () => {} };
+  const calls: string[] = [];
+
+  for (const [shape, source] of [
+    ["short", "Line one\r\n\r\nLine two"],
+    ["line", "One\nTwo"],
+  ] as const) {
+    const host = makeHost();
+    const text = host.owner.addChild(
+      new TestableText(
+        host,
+        new TestEl("div", "en") as unknown as HTMLElement,
+        {
+          shape,
+          label: "Field",
+          draft: ["task", `crlf-${shape}`, "x"],
+          base: { text: source, revision: "1" },
+          send: async value => {
+            calls.push(value);
+            return { done: true, base: { text: value, revision: "2" } };
+          },
+        },
+        shared,
+      ),
+    );
+    await text.ready;
+    text.edit();
+    assert.equal(await text.settle(), "saved");
+    assert.equal(text.field, null);
+    host.owner.unload();
+  }
+  assert.deepEqual(calls, []);
+});
+
+test("smaller points: a hanging send warns after a few seconds and lets the person go back with the same key", async () => {
+  const clock = new FakeClock();
+  const store = new MemoryDraftStore();
+  const writings = new Writings(store, clock);
+  const shared: Shared = { triggers: [], writings, clock, merge: standInMergeThree, notify: () => {} };
+  const keys: string[] = [];
+  let attempt = 0;
+  const host1 = makeHost();
+  const key: DraftKey = ["comment", "hang-send"];
+  const c1 = host1.owner.addChild(
+    new TestableComposer(
+      host1,
+      new TestEl("div", "en") as unknown as HTMLElement,
+      {
+        label: "Reply",
+        draft: key,
+        send: (_text, sending) => {
+          keys.push(sending.key);
+          attempt++;
+          if (attempt === 1) return new Promise<Sent>(() => {});
+          return Promise.resolve({ done: true });
+        },
+      },
+      shared,
+    ),
+  );
+  await c1.ready;
+  c1.headlessField.type("Stuck message");
+  void c1.send();
+  await clock.flushMicrotasks();
+  assert.equal(c1.state, "sending");
+  assert.equal(c1.headlessField.locked, true);
+
+  await clock.advance(4_000);
+  const bar1 = (c1.el as unknown as TestEl).children.find(c => c.classes.has("orbit-writing-bar"))!;
+  assert.ok(bar1.textContent.includes("Still sending"), `expected Still sending in bar, got ${bar1.textContent}`);
+  host1.owner.unload();
+  await clock.flushMicrotasks();
+
+  const host2 = makeHost();
+  const c2 = host2.owner.addChild(
+    new TestableComposer(
+      host2,
+      new TestEl("div", "en") as unknown as HTMLElement,
+      {
+        label: "Reply",
+        draft: key,
+        send: (_text, sending) => {
+          keys.push(sending.key);
+          return Promise.resolve({ done: true });
+        },
+      },
+      shared,
+    ),
+  );
+  await c2.ready;
+  assert.equal(c2.state, "sending");
+  assert.equal(c2.headlessField.locked, true);
+  const bar2 = (c2.el as unknown as TestEl).children.find(c => c.classes.has("orbit-writing-bar"))!;
+  const backBtn = bar2.children.find(c => c.tagName === "BUTTON" && c.textContent === "Back to the text");
+  assert.ok(backBtn, `expected Back to the text button, got ${bar2.textContent}`);
+
+  backBtn!.click();
+  await clock.flushMicrotasks();
+  assert.equal(c2.state, "draft");
+  assert.equal(c2.headlessField.locked, false);
+
+  await c2.send();
+  assert.equal(keys.length, 2);
+  assert.equal(keys[0], keys[1]);
+  assert.equal(await store.get(key), null);
+  host2.owner.unload();
 });

@@ -12,7 +12,20 @@ export const TEST_DIR = path.dirname(LAB_DIR);
 export const ORBIT_DIR = path.resolve(TEST_DIR, "../../..");
 export const REPO_DIR = path.resolve(ORBIT_DIR, "../..");
 const E2E_DIR = path.join(REPO_DIR, "Obsidian/orbit-collab-core/e2e");
-const FIELD_CSS = path.join(ORBIT_DIR, "src/ui/rich-field/field.css");
+const UI_STYLES = path.join(ORBIT_DIR, "src/ui/styles.css");
+const LAB_EXTRA_CSS = "\n.orbit-lab-body { display: flex; flex: 1 1 auto; flex-direction: column; gap: 8px; min-height: 0; overflow: hidden auto; }\n";
+async function readLayeredStyles(file: string): Promise<string> {
+  const text = await readFile(file, "utf8");
+  const parts: string[] = [];
+  let last = 0;
+  for (const match of text.matchAll(/@import "(.+?)";/g)) {
+    parts.push(text.slice(last, match.index));
+    parts.push(await readLayeredStyles(path.join(path.dirname(file), match[1]!)));
+    last = (match.index ?? 0) + match[0].length;
+  }
+  parts.push(text.slice(last));
+  return parts.join("");
+}
 
 function defaultScratch(): string {
   if (process.env["FIELD_SCRATCH"]) return process.env["FIELD_SCRATCH"];
@@ -35,7 +48,7 @@ export interface BundledPlugin {
 
 export async function bundlePlugins(includeAdversary = false): Promise<Record<string, BundledPlugin>> {
   const entries: readonly (readonly [id: string, entry: string, css: string | null])[] = [
-    ["orbit-field-lab", "plugin.ts", FIELD_CSS],
+    ["orbit-field-lab", "plugin.ts", UI_STYLES],
     ["nosy", "nosy.ts", null],
     ...(includeAdversary ? ([["adversary", "adversary.ts", null]] as const) : []),
   ];
@@ -55,7 +68,7 @@ export async function bundlePlugins(includeAdversary = false): Promise<Record<st
     if (!first) throw new Error(`No output produced for ${id}`);
     made[id] = {
       "main.js": first.text,
-      "styles.css": css ? await readFile(css, "utf8") : "",
+      "styles.css": css ? (await readLayeredStyles(css)) + LAB_EXTRA_CSS : "",
       "manifest.json": JSON.stringify({
         id,
         name: id,
