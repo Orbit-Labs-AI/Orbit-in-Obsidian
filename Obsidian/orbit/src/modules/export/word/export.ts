@@ -728,7 +728,6 @@ function buildList(
         children: [
           new ctx.docx.TextRun({
             text: box,
-            bold: item.ticked,
             color: item.ticked ? accentCol : mutedCol,
           }),
           ...runs,
@@ -806,13 +805,14 @@ function buildPicture(
 
   if (block.table) {
     ctx.stats.tables++;
+    const keepWholeTable = Boolean(keepNextAfter && block.table.rows.length <= 3);
     const built = buildTable(
       ctx.docx,
       block.table,
       ctx.theme,
       availableWidthTwip,
       (t, ov) => buildRuns(ctx, t, availableWidthTwip, ov),
-      keepNextAfter,
+      keepWholeTable,
     );
     elements.push(...built.elements);
   }
@@ -1016,12 +1016,149 @@ function buildBlock(
   return [];
 }
 
-function buildCoverElements(ctx: BuildContext, doc: StillDocument): DocxModule.FileChild[] {
+function collapseSingleLine(raw: string): string {
+  return sanitizeXmlText(raw).replace(/[\r\n]+/g, " ").replace(/\s+/g, " ").trim();
+}
+
+function visualEmWidth(text: string): number {
+  let ems = 0;
+  for (const ch of text) {
+    const cp = ch.codePointAt(0) ?? 0;
+    if (
+      (cp >= 0x2e80 && cp <= 0x9fff) ||
+      (cp >= 0xf900 && cp <= 0xfaff) ||
+      (cp >= 0xfe30 && cp <= 0xfe6f) ||
+      (cp >= 0xff00 && cp <= 0xff60) ||
+      (cp >= 0xffe0 && cp <= 0xffe6) ||
+      (cp >= 0x20000 && cp <= 0x2fa1f)
+    ) {
+      ems += 1.0;
+    } else if (ch === " ") {
+      ems += 0.26;
+    } else if (ch >= "A" && ch <= "Z") {
+      ems += 0.62;
+    } else if (ch >= "0" && ch <= "9") {
+      ems += 0.52;
+    } else {
+      ems += 0.46;
+    }
+  }
+  return ems;
+}
+
+const STICK_TO_PREV = /^[）》，、：；。！？.,:;!?\)\]”’]+$/;
+const STICK_TO_NEXT = /^[（《“‘(\[【]+$/;
+const PREFERRED_AFTER = /[：:—–，、&]$/;
+const PREFERRED_BEFORE = /^(?:与|及|和|对|于|在|中|暨|of|and|for|in|with|to|on|by)$/i;
+
+function segmentTitleChunks(line: string, language: string): string[] {
+  const rawTokens: string[] = [];
+  if (typeof Intl !== "undefined" && typeof Intl.Segmenter === "function") {
+    const seg = new Intl.Segmenter(language || "zh-CN", { granularity: "word" });
+    for (const part of seg.segment(line)) {
+      if (part.segment) rawTokens.push(part.segment);
+    }
+  } else {
+    for (const part of line.split(/(\s+)/)) {
+      if (part) rawTokens.push(part);
+    }
+  }
+  const chunks: string[] = [];
+  for (const tok of rawTokens) {
+    if (chunks.length > 0 && STICK_TO_PREV.test(tok)) {
+      chunks[chunks.length - 1] = chunks[chunks.length - 1]! + tok;
+    } else if (chunks.length > 0 && STICK_TO_NEXT.test(chunks[chunks.length - 1]!)) {
+      chunks[chunks.length - 1] = chunks[chunks.length - 1]! + tok;
+    } else {
+      chunks.push(tok);
+    }
+  }
+  return chunks;
+}
+
+function balanceTitleLines(
+  raw: string,
+  availableWidthTwip: number,
+  fontSizePt: number,
+  language: string,
+): string[] {
+  const cleaned = sanitizeXmlText(raw).replace(/\r\n?/g, "\n").trim();
+  if (!cleaned) return [];
+  if (cleaned.includes("\n")) {
+    return cleaned.split("\n").map((l) => l.trim()).filter((l) => l.length > 0);
+  }
+  const maxEms = (availableWidthTwip / 20) / Math.max(10, fontSizePt);
+  const totalEms = visualEmWidth(cleaned);
+  if (totalEms <= maxEms * 0.94) {
+    return [cleaned];
+  }
+  const chunks = segmentTitleChunks(cleaned, language);
+  if (chunks.length <= 1) return [cleaned];
+
+  const targetLines = Math.max(2, Math.ceil(totalEms / (maxEms * 0.88)));
+  if (targetLines === 2) {
+    let bestSplit = -1;
+    let bestScore = Infinity;
+    for (let i = 1; i < chunks.length; i++) {
+      const left = chunks.slice(0, i).join("").trimEnd();
+      const right = chunks.slice(i).join("").trimStart();
+      if (!left || !right) continue;
+      const lw = visualEmWidth(left);
+      const rw = visualEmWidth(right);
+      if (lw > maxEms * 0.95 || rw > maxEms * 0.95) continue;
+      let score = Math.abs(lw - rw);
+      if (lw < rw * 0.72) score += 1.2;
+      if (PREFERRED_AFTER.test(left)) score -= 1.8;
+      const firstRight = chunks[i]!.trim();
+      if (PREFERRED_BEFORE.test(firstRight)) score -= 1.0;
+      const lastLeft = chunks[i - 1]!.trim();
+      if (PREFERRED_BEFORE.test(lastLeft)) score += 2.2;
+      if (score < bestScore) {
+        bestScore = score;
+        bestSplit = i;
+      }
+    }
+    if (bestSplit > 0) {
+      return [
+        chunks.slice(0, bestSplit).join("").trimEnd(),
+        chunks.slice(bestSplit).join("").trimStart(),
+      ];
+    }
+  }
+
+  const targetWidth = totalEms / targetLines;
+  const lines: string[] = [];
+  let current = "";
+  for (const chunk of chunks) {
+    const candidate = current + chunk;
+    if (current.trim().length > 0 && visualEmWidth(candidate.trim()) > Math.min(maxEms * 0.94, targetWidth * 1.15)) {
+      lines.push(current.trim());
+      current = chunk.trimStart();
+    } else {
+      current = candidate;
+    }
+  }
+  if (current.trim().length > 0) lines.push(current.trim());
+  return lines.length > 0 ? lines : [cleaned];
+}
+
+function makeMultilineRuns(docx: typeof DocxModule, lines: readonly string[]): DocxModule.TextRun[] {
+  return lines.map(
+    (line, idx) =>
+      new docx.TextRun({
+        text: line,
+        ...(idx > 0 ? { break: 1 } : {}),
+      }),
+  );
+}
+
+function buildCoverElements(ctx: BuildContext, doc: StillDocument, availableWidthTwip: number): DocxModule.FileChild[] {
   const { meta } = doc;
   const { cover } = ctx.theme;
   const hasMeta = Boolean(meta.title || meta.subtitle || meta.author || meta.date || meta.summary);
   if (!hasMeta) return [];
 
+  const lang = doc.meta.language ?? ctx.theme.language;
   const accentCol = normalizeHex(ctx.theme.colors.accent, "1D4ED8");
   const borderCol = normalizeHex(ctx.theme.colors.border, "CBD5E1");
   const out: DocxModule.FileChild[] = [];
@@ -1038,18 +1175,20 @@ function buildCoverElements(ctx: BuildContext, doc: StillDocument): DocxModule.F
       );
     }
     if (meta.title) {
+      const titleLines = balanceTitleLines(meta.title, availableWidthTwip, ctx.theme.sizes.coverTitle, lang);
       out.push(
         new ctx.docx.Paragraph({
           style: "CoverTitle",
-          children: [new ctx.docx.TextRun({ text: sanitizeXmlText(meta.title) })],
+          children: makeMultilineRuns(ctx.docx, titleLines),
         }),
       );
     }
     if (meta.subtitle) {
+      const subLines = sanitizeXmlText(meta.subtitle).replace(/\r\n?/g, "\n").split("\n").map((s) => s.trim()).filter(Boolean);
       out.push(
         new ctx.docx.Paragraph({
           style: "CoverSubtitle",
-          children: [new ctx.docx.TextRun({ text: sanitizeXmlText(meta.subtitle) })],
+          children: makeMultilineRuns(ctx.docx, subLines),
         }),
       );
     }
@@ -1105,21 +1244,23 @@ function buildCoverElements(ctx: BuildContext, doc: StillDocument): DocxModule.F
   }
 
   if (meta.title) {
+    const titleLines = balanceTitleLines(meta.title, availableWidthTwip, ctx.theme.sizes.coverTitle, lang);
     out.push(
       new ctx.docx.Paragraph({
         style: "CoverTitle",
         alignment: ctx.docx.AlignmentType.CENTER,
         spacing: { before: 120, after: 100 },
-        children: [new ctx.docx.TextRun({ text: sanitizeXmlText(meta.title) })],
+        children: makeMultilineRuns(ctx.docx, titleLines),
       }),
     );
     if (meta.subtitle) {
+      const subLines = sanitizeXmlText(meta.subtitle).replace(/\r\n?/g, "\n").split("\n").map((s) => s.trim()).filter(Boolean);
       out.push(
         new ctx.docx.Paragraph({
           style: "CoverSubtitle",
           alignment: ctx.docx.AlignmentType.CENTER,
           spacing: { before: 0, after: 100 },
-          children: [new ctx.docx.TextRun({ text: sanitizeXmlText(meta.subtitle) })],
+          children: makeMultilineRuns(ctx.docx, subLines),
         }),
       );
     }
@@ -1186,7 +1327,7 @@ function makeHeadersFooters(
   const result: { headers?: DocxModule.ISectionOptions["headers"]; footers?: DocxModule.ISectionOptions["footers"] } = {};
 
   if (headerFooter.showHeader) {
-    const title = sanitizeXmlText(headerFooter.headerText ?? doc.meta.title ?? "");
+    const title = collapseSingleLine(headerFooter.headerText ?? doc.meta.title ?? "");
     const defaultHeader = new ctx.docx.Header({
       children: [
         new ctx.docx.Paragraph({
@@ -1338,14 +1479,40 @@ export async function exportWord(
     sections[sections.length - 1]!.children.push(...items);
   };
 
-  pushToCurrent(buildCoverElements(ctx, doc));
+  const initialWidth = theme.paper.orientation === "landscape" ? landscapeWidth : portraitWidth;
+  pushToCurrent(buildCoverElements(ctx, doc, initialWidth));
   pushToCurrent(buildTocElements(ctx, doc));
 
-  for (const block of doc.blocks) {
-    if (allowLandscapeWide && block.is === "table" && shouldUseLandscapeForTable(block, portraitWidth)) {
+  const isWideTable = (b: Still | undefined): b is Extract<Still, { is: "table" }> =>
+    Boolean(allowLandscapeWide && b && b.is === "table" && shouldUseLandscapeForTable(b, portraitWidth));
+
+  const isShortLeadIn = (b: Still | undefined): boolean => {
+    if (!b) return false;
+    if (b.is === "text" && !b.quiet) return b.text.length <= 240;
+    if (b.is === "paragraph" && !b.quiet) return stillTextToPlain(b.runs).length <= 240;
+    return false;
+  };
+
+  for (let i = 0; i < doc.blocks.length; i++) {
+    const block = doc.blocks[i]!;
+    let wideIdx = -1;
+    if (isWideTable(block)) {
+      wideIdx = i;
+    } else if (block.is === "heading" && isWideTable(doc.blocks[i + 1])) {
+      wideIdx = i + 1;
+    } else if (block.is === "heading" && isShortLeadIn(doc.blocks[i + 1]) && isWideTable(doc.blocks[i + 2])) {
+      wideIdx = i + 2;
+    }
+
+    if (wideIdx >= i) {
+      const landscapeChildren: DocxModule.FileChild[] = [];
+      for (let j = i; j < wideIdx; j++) {
+        landscapeChildren.push(...buildBlock(ctx, doc.blocks[j]!, landscapeWidth, landscapeHeight, "Normal"));
+      }
+      const wideBlock = doc.blocks[wideIdx] as Extract<Still, { is: "table" }>;
       const built = buildTable(
         docx,
-        block,
+        wideBlock,
         theme,
         landscapeWidth,
         (t, ov) => buildRuns(ctx, t, landscapeWidth, ov),
@@ -1358,8 +1525,10 @@ export async function exportWord(
           message: "Wide landscape table font and padding were scaled down to fit",
         });
       }
-      sections.push({ orientation: "landscape", children: built.elements });
+      landscapeChildren.push(...built.elements);
+      sections.push({ orientation: "landscape", children: landscapeChildren });
       sections.push({ orientation: "portrait", children: [] });
+      i = wideIdx;
       continue;
     }
 
@@ -1368,9 +1537,12 @@ export async function exportWord(
     pushToCurrent(buildBlock(ctx, block, availW, availH, "Normal"));
   }
 
-  const nonEmptySections = sections.filter((s, idx) => s.children.length > 0 || idx === 0);
-  if (nonEmptySections[0]!.children.length === 0) {
-    nonEmptySections[0]!.children.push(new docx.Paragraph({ style: "Normal", children: [] }));
+  const nonEmptySections = sections.filter((s) => s.children.length > 0);
+  if (nonEmptySections.length === 0) {
+    nonEmptySections.push({
+      orientation: theme.paper.orientation,
+      children: [new docx.Paragraph({ style: "Normal", children: [] })],
+    });
   }
 
   const footnotesRecord: Record<number, { children: DocxModule.Paragraph[] }> = {};
@@ -1423,7 +1595,7 @@ export async function exportWord(
   const fontTableXml = buildFontTableXml(theme);
 
   const wordDoc = new docx.Document({
-    ...(doc.meta.title ? { title: sanitizeXmlText(doc.meta.title) } : {}),
+    ...(doc.meta.title ? { title: collapseSingleLine(doc.meta.title) } : {}),
     creator: doc.meta.author ? sanitizeXmlText(doc.meta.author) : "Orbit in Obsidian",
     ...(doc.meta.subject ? { subject: sanitizeXmlText(doc.meta.subject) } : {}),
     ...(doc.meta.summary ? { description: sanitizeXmlText(doc.meta.summary) } : {}),

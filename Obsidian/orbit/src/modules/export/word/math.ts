@@ -25,6 +25,57 @@ function stripMathDelimiters(raw: string): string {
   return s;
 }
 
+const TEXT_COMMANDS = new Set(["text", "textrm", "textbf", "textit", "textsf", "texttt", "mbox", "operatorname"]);
+
+function normalizeMathSpacing(latex: string): string {
+  let out = "";
+  let i = 0;
+  const n = latex.length;
+  while (i < n) {
+    if (latex[i] === "\\") {
+      let j = i + 1;
+      while (j < n && /[A-Za-z]/.test(latex[j]!)) j++;
+      const cmd = latex.slice(i + 1, j);
+      if (TEXT_COMMANDS.has(cmd)) {
+        let k = j;
+        while (k < n && latex[k] === " ") k++;
+        if (k < n && latex[k] === "{") {
+          let depth = 1;
+          k++;
+          while (k < n && depth > 0) {
+            if (latex[k] === "\\" && k + 1 < n) {
+              k += 2;
+              continue;
+            }
+            if (latex[k] === "{") depth++;
+            else if (latex[k] === "}") depth--;
+            k++;
+          }
+          out += latex.slice(i, k);
+          i = k;
+          continue;
+        }
+      }
+      if (cmd === "qquad") {
+        out += "\\text{ORBITQQUAD}";
+        i = j;
+        continue;
+      }
+      if (cmd === "quad") {
+        out += "\\text{ORBITQUAD}";
+        i = j;
+        continue;
+      }
+      out += latex.slice(i, Math.max(j, i + 1));
+      i = Math.max(j, i + 1);
+      continue;
+    }
+    out += latex[i]!;
+    i++;
+  }
+  return out;
+}
+
 function extractSingleTag(latex: string): { body: string; tag?: string } {
   if (/\\begin\{(?:align|align\*|flalign|gather|eqnarray)\}/.test(latex)) {
     return { body: latex };
@@ -35,6 +86,27 @@ function extractSingleTag(latex: string): { body: string; tag?: string } {
   const rawTag = m[1]!.trim();
   const formatted = rawTag.startsWith("(") && rawTag.endsWith(")") ? rawTag : "(" + rawTag + ")";
   return { body, tag: formatted };
+}
+
+function restoreMathSpacingNodes(node: unknown): void {
+  if (!node || typeof node !== "object") return;
+  if (Array.isArray(node)) {
+    for (let i = 0; i < node.length; i++) {
+      const item = node[i];
+      if (typeof item === "string") {
+        if (item.includes("ORBITQQUAD") || item.includes("ORBITQUAD")) {
+          node[i] = item.replace(/ORBITQQUAD/g, "\u00A0\u00A0\u00A0\u00A0").replace(/ORBITQUAD/g, "\u00A0\u00A0");
+        }
+      } else {
+        restoreMathSpacingNodes(item);
+      }
+    }
+    return;
+  }
+  const obj = node as Record<string, unknown>;
+  if ("root" in obj) {
+    restoreMathSpacingNodes(obj["root"]);
+  }
 }
 
 export function buildInlineMath(
@@ -48,7 +120,8 @@ export function buildInlineMath(
     return new docx.TextRun({ text: "" });
   }
   try {
-    const children = mathMod.latexToMath(cleaned);
+    const children = mathMod.latexToMath(normalizeMathSpacing(cleaned));
+    restoreMathSpacingNodes(children);
     return new mathMod.Math({ children: [...children] });
   } catch (err) {
     const reason = err instanceof Error ? err.message : String(err);
@@ -82,7 +155,8 @@ export function buildDisplayMath(
     if (!formulaSource) {
       throw new Error("Empty LaTeX expression");
     }
-    const components = mathMod.latexToMath(formulaSource);
+    const components = mathMod.latexToMath(normalizeMathSpacing(formulaSource));
+    restoreMathSpacingNodes(components);
     const mathPara = new mathMod.MathParagraph({
       alignment: "center",
       children: [new mathMod.Math({ children: [...components] })],

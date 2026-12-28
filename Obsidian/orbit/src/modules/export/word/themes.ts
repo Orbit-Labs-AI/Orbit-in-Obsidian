@@ -38,6 +38,8 @@ export const zhReportTheme: StillTheme = {
     eastAsia: { primary: "Songti SC", fallback: "SimSun" },
     headingLatin: { primary: "Helvetica Neue", fallback: "Calibri" },
     headingEastAsia: { primary: "PingFang SC", fallback: "Microsoft YaHei" },
+    tableLatin: { primary: "Helvetica Neue", fallback: "Arial" },
+    tableEastAsia: { primary: "Songti SC", fallback: "SimSun" },
     mono: { primary: "Menlo", fallback: "Consolas" },
   },
   sizes: {
@@ -124,6 +126,8 @@ export const enReportTheme: StillTheme = {
     eastAsia: { primary: "PingFang SC", fallback: "Microsoft YaHei" },
     headingLatin: { primary: "Helvetica Neue", fallback: "Calibri" },
     headingEastAsia: { primary: "PingFang SC", fallback: "Microsoft YaHei" },
+    tableLatin: { primary: "Helvetica Neue", fallback: "Arial" },
+    tableEastAsia: { primary: "PingFang SC", fallback: "Microsoft YaHei" },
     mono: { primary: "Menlo", fallback: "Consolas" },
   },
   sizes: {
@@ -204,6 +208,8 @@ export const academicPaperTheme: StillTheme = {
     eastAsia: { primary: "Songti SC", fallback: "SimSun" },
     headingLatin: { primary: "Georgia", fallback: "Times New Roman" },
     headingEastAsia: { primary: "Songti SC", fallback: "SimSun" },
+    tableLatin: { primary: "Times New Roman", fallback: "Times New Roman" },
+    tableEastAsia: { primary: "Songti SC", fallback: "SimSun" },
     mono: { primary: "Menlo", fallback: "Consolas" },
   },
   sizes: {
@@ -321,6 +327,12 @@ export function paperDimensionsMm(size: StillPaperSize, orientation: "portrait" 
   } else if (size === "B5") {
     widthMm = 176;
     heightMm = 250;
+  } else if (size === "Legal") {
+    widthMm = 215.9;
+    heightMm = 355.6;
+  } else if (size === "Tabloid") {
+    widthMm = 279.4;
+    heightMm = 431.8;
   } else {
     widthMm = 210;
     heightMm = 297;

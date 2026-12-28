@@ -243,6 +243,7 @@ const ELEMENT_ORDERS: Readonly<Record<string, readonly string[]>> = {
     "w:w", "w:kern", "w:position", "w:sz", "w:szCs", "w:highlight", "w:u",
     "w:effect", "w:bdr", "w:shd", "w:fitText", "w:vertAlign", "w:rtl", "w:cs",
     "w:em", "w:lang", "w:eastAsianLayout", "w:specVanish", "w:oMath", "w:rPrChange",
+    "w14:numForm", "w14:numSpacing",
   ],
   "w:tblPr": [
     "w:tblStyle", "w:tblpPr", "w:tblOverlap", "w:bidiVisual", "w:tblStyleRowBandSize",

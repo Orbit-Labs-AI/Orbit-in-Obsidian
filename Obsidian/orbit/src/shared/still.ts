@@ -239,6 +239,8 @@ export type StillFonts = {
   readonly eastAsia: StillFontPair;
   readonly headingLatin?: StillFontPair;
   readonly headingEastAsia?: StillFontPair;
+  readonly tableLatin?: StillFontPair;
+  readonly tableEastAsia?: StillFontPair;
   readonly mono: StillFontPair;
 };
 
@@ -291,6 +293,8 @@ export type StillPaperSize =
   | "Letter"
   | "A5"
   | "B5"
+  | "Legal"
+  | "Tabloid"
   | { readonly widthMm: number; readonly heightMm: number };
 
 export type StillPaper = {

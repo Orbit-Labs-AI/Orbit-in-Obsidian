@@ -41,6 +41,15 @@ function cellPlain(cell: StillCell | undefined): string {
   return stillTextToPlain(isStillCellObject(cell) ? cell.content : cell).trim();
 }
 
+function hasTallInlineRun(content: StillText): boolean {
+  if (typeof content === "string") return false;
+  for (const run of content) {
+    if (run.is === "math" || run.is === "picture") return true;
+    if (run.is === "link" && hasTallInlineRun(run.runs)) return true;
+  }
+  return false;
+}
+
 export function tableColumnCount(table: StillTableData): number {
   let count = table.head.length;
   for (const row of table.rows) {
@@ -297,6 +306,7 @@ export function buildTable(
             new docx.Paragraph({
               style: "TableHeader",
               alignment: toDocxAlign(docx, align),
+              ...(hasTallInlineRun(content) ? { spacing: { before: 20, after: 20, line: 276, lineRule: docx.LineRuleType.AUTO } } : {}),
               children: buildRuns(content, fontHalfPt ? { sizeHalfPt: fontHalfPt } : undefined),
             }),
           ],
@@ -324,6 +334,10 @@ export function buildTable(
     const rowLevel = Math.max(0, Math.min(6, Math.floor(table.levels?.[r] ?? 0)));
     const isStriped = styleKind === "grid" && r % 2 === 1;
     const isLastRow = r === table.rows.length - 1;
+    const keepRowWithNext =
+      !isLastRow &&
+      (Boolean(keepAllWithNext) ||
+        (table.rows.length >= 2 && (r === 0 || r === table.rows.length - 2)));
     const cells: DocxModule.TableCell[] = [];
     let colIdx = 0;
     let srcIdx = 0;
@@ -337,7 +351,13 @@ export function buildTable(
             verticalMerge: docx.VerticalMergeType.CONTINUE,
             ...(isStriped ? { shading: { type: docx.ShadingType.CLEAR, fill: stripeBg } } : {}),
             margins: { top: cellPadV, bottom: cellPadV, left: cellPadH, right: cellPadH },
-            children: [new docx.Paragraph({ style: "TableCell", children: [] })],
+            children: [
+              new docx.Paragraph({
+                style: "TableCell",
+                ...(keepRowWithNext ? { keepNext: true } : {}),
+                children: [],
+              }),
+            ],
           }),
         );
         colIdx++;
@@ -383,7 +403,8 @@ export function buildTable(
               style: "TableCell",
               alignment: toDocxAlign(docx, align),
               ...(indentLeft ? { indent: { left: indentLeft } } : {}),
-              ...(keepAllWithNext && !isLastRow ? { keepNext: true } : {}),
+              ...(keepRowWithNext ? { keepNext: true } : {}),
+              ...(hasTallInlineRun(content) ? { spacing: { before: 20, after: 20, line: 276, lineRule: docx.LineRuleType.AUTO } } : {}),
               children: buildRuns(content, fontHalfPt ? { sizeHalfPt: fontHalfPt } : undefined),
             }),
           ],

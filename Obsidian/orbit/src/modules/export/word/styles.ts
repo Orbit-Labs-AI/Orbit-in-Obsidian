@@ -31,8 +31,16 @@ export function buildStylesXml(theme: StillTheme): string {
   const eastBody = theme.fonts.eastAsia.primary;
   const latinHead = (theme.fonts.headingLatin ?? theme.fonts.latin).primary;
   const eastHead = (theme.fonts.headingEastAsia ?? theme.fonts.eastAsia).primary;
+  const isOldStyleFont = (name: string) => /georgia|hoefler|palatino|constantia/i.test(name);
+  const tableLatin =
+    theme.fonts.tableLatin?.primary ??
+    (isOldStyleFont(latinBody) ? (isOldStyleFont(latinHead) ? "Times New Roman" : latinHead) : latinBody);
+  const tableEast = theme.fonts.tableEastAsia?.primary ?? eastBody;
+  const tableHeaderLatin =
+    theme.fonts.tableLatin?.primary ?? (isOldStyleFont(latinHead) ? "Times New Roman" : latinHead);
   const monoFont = theme.fonts.mono.primary;
   const quoteEast = cjk ? "Kaiti SC" : eastBody;
+  const tableExactLine = Math.max(220, Math.round(theme.sizes.table * 20 * 1.42));
 
   const textCol = normalizeHex(theme.colors.text, "1F2328");
   const mutedCol = normalizeHex(theme.colors.muted, "59636E");
@@ -369,16 +377,19 @@ ${headingStyles}
   <w:uiPriority w:val="37"/>
   <w:pPr>
     <w:keepNext/>
-    <w:spacing w:before="20" w:after="20" w:line="264" w:lineRule="auto"/>
+    <w:spacing w:before="20" w:after="20" w:line="${tableExactLine}" w:lineRule="exact"/>
     <w:jc w:val="left"/>
+    <w:textAlignment w:val="baseline"/>
   </w:pPr>
   <w:rPr>
-    <w:rFonts ${fontAttrs(latinHead, eastHead)}/>
+    <w:rFonts ${fontAttrs(tableHeaderLatin, eastHead)}/>
     <w:b/>
     <w:bCs/>
     <w:color w:val="${headingCol}"/>
     <w:sz w:val="${ptToHalfPt(theme.sizes.table)}"/>
     <w:szCs w:val="${ptToHalfPt(theme.sizes.table)}"/>
+    <w14:numForm w14:val="lining"/>
+    <w14:numSpacing w14:val="tabular"/>
   </w:rPr>
 </w:style>
 
@@ -387,14 +398,17 @@ ${headingStyles}
   <w:basedOn w:val="BodyNoIndent"/>
   <w:uiPriority w:val="38"/>
   <w:pPr>
-    <w:spacing w:before="20" w:after="20" w:line="276" w:lineRule="auto"/>
+    <w:spacing w:before="20" w:after="20" w:line="${tableExactLine}" w:lineRule="exact"/>
     <w:jc w:val="left"/>
+    <w:textAlignment w:val="baseline"/>
   </w:pPr>
   <w:rPr>
-    <w:rFonts ${fontAttrs(latinBody, eastBody)}/>
+    <w:rFonts ${fontAttrs(tableLatin, tableEast)}/>
     <w:color w:val="${textCol}"/>
     <w:sz w:val="${ptToHalfPt(theme.sizes.table)}"/>
     <w:szCs w:val="${ptToHalfPt(theme.sizes.table)}"/>
+    <w14:numForm w14:val="lining"/>
+    <w14:numSpacing w14:val="tabular"/>
   </w:rPr>
 </w:style>
 
@@ -722,6 +736,9 @@ export function buildFontTableXml(theme: StillTheme): string {
   addPair(theme.fonts.eastAsia.primary, theme.fonts.eastAsia.fallback);
   if (theme.fonts.headingLatin) addPair(theme.fonts.headingLatin.primary, theme.fonts.headingLatin.fallback);
   if (theme.fonts.headingEastAsia) addPair(theme.fonts.headingEastAsia.primary, theme.fonts.headingEastAsia.fallback);
+  if (theme.fonts.tableLatin) addPair(theme.fonts.tableLatin.primary, theme.fonts.tableLatin.fallback);
+  else addPair("Helvetica Neue", "Arial");
+  if (theme.fonts.tableEastAsia) addPair(theme.fonts.tableEastAsia.primary, theme.fonts.tableEastAsia.fallback);
   addPair(theme.fonts.mono.primary, theme.fonts.mono.fallback);
   addPair("Kaiti SC", "KaiTi");
   addPair("Cambria Math", "STIX Two Math");

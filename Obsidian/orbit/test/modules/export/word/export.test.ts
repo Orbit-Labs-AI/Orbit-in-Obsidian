@@ -485,3 +485,105 @@ test("Empty document, very long document, and hostile strange input all produce 
   assert.equal(longVal.ok, true, longVal.errors.join("\n"));
   assert.equal(longRes.stats.headings, 40);
 });
+
+test("Cover titles break cleanly between words, tables keep two rows together with lining digits and baseline alignment, wide tables carry lead-in headings without blank pages, and math preserves qquad spacing", async () => {
+  const autoTitleDoc: StillDocument = {
+    meta: {
+      title: "星轨协作平台 2026 年度架构演进与效能评估报告",
+      language: "zh-CN",
+    },
+    blocks: [
+      { is: "heading", level: 1, content: "章节一" },
+      {
+        is: "table",
+        head: ["模块", "体积", "耗时", "状态"],
+        align: ["left", "right", "right", "center"],
+        rows: [
+          ["kernel", "14 KB", "3.2 ms", "稳定"],
+          ["docmodel", "18 KB", "4.8 ms", "稳定"],
+          ["component", "22 KB", "2.1 ms", "稳定"],
+          ["sync/git", "21 KB", "19.0 ms", "稳定"],
+        ],
+      },
+      { is: "heading", level: 1, content: "宽表章节" },
+      { is: "text", text: "本节汇总全年度十二个月的核心指标。" },
+      {
+        is: "table",
+        head: ["ID", "M1", "M2", "M3", "M4", "M5", "M6", "M7", "M8", "M9", "M10"],
+        align: ["left", "right", "right", "right", "right", "right", "right", "right", "right", "right", "right"],
+        rows: [
+          ["A", "1", "2", "3", "4", "5", "6", "7", "8", "9", "10"],
+          ["B", "11", "12", "13", "14", "15", "16", "17", "18", "19", "20"],
+        ],
+      },
+      { is: "math", latex: "x = \\frac{1}{2}, \\qquad y = \\frac{3}{4}", number: "(1)" },
+    ],
+  };
+
+  const res = await exportWord(autoTitleDoc, { theme: zhReportTheme });
+  const report = validateDocxPackage(res.bytes);
+  assert.equal(report.ok, true, report.errors.join("\n"));
+
+  const docRoot = report.xml.get("word/document.xml")!;
+  const stylesXml = new TextDecoder().decode(report.parts.get("word/styles.xml")!);
+  const docXml = new TextDecoder().decode(report.parts.get("word/document.xml")!);
+
+  const coverPara = findAll(docRoot, "w:p").find((p) =>
+    findAll(p, "w:pStyle").some((s) => s.attrs["w:val"] === "CoverTitle"),
+  );
+  assert.ok(coverPara, "CoverTitle paragraph must exist");
+  const coverRuns = findAll(coverPara, "w:t").map((t) => t.text);
+  assert.equal(coverRuns.length, 2, "Long Chinese cover title should break into 2 balanced lines");
+  assert.ok(!coverRuns[0]!.endsWith("效") && !coverRuns[1]!.startsWith("能"), "Cover title must not split inside 效能");
+
+  const manualTitleRes = await exportWord(
+    { meta: { title: "Line One\nLine Two", language: "en-US" }, blocks: [{ is: "text", text: "Body" }] },
+    { theme: enReportTheme },
+  );
+  const manualVal = validateDocxPackage(manualTitleRes.bytes);
+  assert.equal(manualVal.ok, true, manualVal.errors.join("\n"));
+  const headerEntry = [...manualVal.parts.entries()].find(([k]) => /^word\/header\d+\.xml$/.test(k) && new TextDecoder().decode(manualVal.parts.get(k)!).includes("Line One"));
+  assert.ok(headerEntry, "Running header should contain collapsed title");
+  const headerText = new TextDecoder().decode(headerEntry[1]);
+  assert.match(headerText, /Line One Line Two/, "Header should collapse manual newline into a space");
+
+  const tableCellStyle = stylesXml.match(/<w:style[^>]*styleId="TableCell"[\s\S]*?<\/w:style>/)?.[0] ?? "";
+  assert.ok(tableCellStyle.length > 0, "TableCell style must exist");
+  assert.match(tableCellStyle, /<w:spacing[^>]*w:lineRule="exact"/);
+  assert.match(tableCellStyle, /<w:textAlignment w:val="baseline"\/>/);
+  assert.match(tableCellStyle, /<w14:numForm w14:val="lining"\/>/);
+  assert.match(tableCellStyle, /<w14:numSpacing w14:val="tabular"\/>/);
+  assert.doesNotMatch(tableCellStyle, /w:ascii="Georgia"/);
+
+  const tables = findAll(docRoot, "w:tbl");
+  const firstDataRows = findAll(tables[0]!, "w:tr").slice(1);
+  assert.equal(firstDataRows.length, 4);
+  assert.ok(findAll(firstDataRows[0]!, "w:keepNext").length > 0, "Row 0 should keepNext so at least 2 rows start together");
+  assert.ok(findAll(firstDataRows[2]!, "w:keepNext").length > 0, "Second-to-last row should keepNext so final row never orphans");
+  assert.equal(findAll(firstDataRows[3]!, "w:keepNext").length, 0, "Final row should not force keepNext");
+
+  assert.match(docXml, /<m:nor m:val="1"\/><\/m:rPr><m:t>\u00A0\u00A0\u00A0\u00A0<\/m:t>/, "qquad should emit normal-text non-breaking spaces");
+
+  const leadWideRes = await exportWord(
+    {
+      meta: { language: "en-US" },
+      blocks: [
+        { is: "heading", level: 1, content: "Wide Metrics" },
+        { is: "text", text: "Summary table across twelve months." },
+        {
+          is: "table",
+          head: ["ID", "M1", "M2", "M3", "M4", "M5", "M6", "M7", "M8", "M9", "M10"],
+          align: ["left", "right", "right", "right", "right", "right", "right", "right", "right", "right", "right"],
+          rows: [["A", "1", "2", "3", "4", "5", "6", "7", "8", "9", "10"]],
+        },
+      ],
+    },
+    { theme: mergeTheme(enReportTheme, { cover: { enabled: false }, contents: { enabled: false } }) },
+  );
+  const leadWideVal = validateDocxPackage(leadWideRes.bytes);
+  assert.equal(leadWideVal.ok, true, leadWideVal.errors.join("\n"));
+  const leadWideRoot = leadWideVal.xml.get("word/document.xml")!;
+  const sectPrs = findAll(leadWideRoot, "w:sectPr");
+  assert.equal(sectPrs.length, 1, "Leading heading + wide table should produce a single landscape section with zero blank portrait page");
+  assert.equal(findAll(sectPrs[0]!, "w:pgSz")[0]!.attrs["w:orient"], "landscape");
+});
