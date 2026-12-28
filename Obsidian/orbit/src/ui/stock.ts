@@ -1,22 +1,36 @@
 import type { Declaration, Example } from "./component.ts";
+import { Advanced } from "./parts/advanced/advanced.ts";
+import { examples as advanced } from "./parts/advanced/examples.ts";
+import { AlertBar } from "./parts/alert-bar/alert-bar.ts";
+import { examples as alertBar } from "./parts/alert-bar/examples.ts";
 import { examples as button } from "./parts/button/examples.ts";
 import { Button } from "./parts/button/button.ts";
 import { examples as chip } from "./parts/chip/examples.ts";
 import { Chip } from "./parts/chip/chip.ts";
+import { Confirm } from "./parts/confirm/confirm.ts";
+import { examples as confirm } from "./parts/confirm/examples.ts";
 import { examples as dialog } from "./parts/dialog/examples.ts";
 import { Dialog } from "./parts/dialog/dialog.ts";
+import { Disclosure } from "./parts/disclosure/disclosure.ts";
+import { examples as disclosure } from "./parts/disclosure/examples.ts";
 import { examples as editableWord } from "./parts/editable-word/examples.ts";
 import { EditableWord } from "./parts/editable-word/editable-word.ts";
 import { examples as filterChip } from "./parts/filter-chip/examples.ts";
 import { FilterChip } from "./parts/filter-chip/filter-chip.ts";
+import { examples as footLine } from "./parts/foot-line/examples.ts";
+import { FootLine } from "./parts/foot-line/foot-line.ts";
 import { examples as itemLink } from "./parts/item-link/examples.ts";
 import { ItemLink } from "./parts/item-link/item-link.ts";
 import { examples as keyHint } from "./parts/key-hint/examples.ts";
 import { KeyHint } from "./parts/key-hint/key-hint.ts";
+import { examples as menu } from "./parts/menu/examples.ts";
+import { Menu } from "./parts/menu/menu.ts";
 import { examples as metric } from "./parts/metric/examples.ts";
 import { Metric } from "./parts/metric/metric.ts";
 import { examples as personMark } from "./parts/person-mark/examples.ts";
 import { PersonMark } from "./parts/person-mark/person-mark.ts";
+import { examples as popover } from "./parts/popover/examples.ts";
+import { Popover } from "./parts/popover/popover.ts";
 import { examples as segmented } from "./parts/segmented/examples.ts";
 import { Segmented } from "./parts/segmented/segmented.ts";
 import { examples as sentencePattern } from "./parts/sentence-pattern/examples.ts";
@@ -27,8 +41,12 @@ import { examples as textField } from "./parts/text-field/examples.ts";
 import { TextField } from "./parts/text-field/text-field.ts";
 import { examples as time } from "./parts/time/examples.ts";
 import { Time } from "./parts/time/time.ts";
+import { examples as toast } from "./parts/toast/examples.ts";
+import { Toast } from "./parts/toast/toast.ts";
 import { examples as toolbar } from "./parts/toolbar/examples.ts";
 import { Toolbar } from "./parts/toolbar/toolbar.ts";
+import { examples as tooltip } from "./parts/tooltip/examples.ts";
+import { Tooltip } from "./parts/tooltip/tooltip.ts";
 import { examples as treeTable } from "./parts/tree-table/examples.ts";
 import { TreeTable } from "./parts/tree-table/tree-table.ts";
 import { examples as unfoldingAction } from "./parts/unfolding-action/examples.ts";
@@ -58,6 +76,15 @@ export const stock: readonly { readonly group: keyof typeof groups; readonly dec
   { group: "actions", declaration: Segmented.declaration, examples: segmented },
   { group: "actions", declaration: FilterChip.declaration, examples: filterChip },
   { group: "fields", declaration: TextField.declaration, examples: textField },
-  { group: "layers", declaration: Dialog.declaration, examples: dialog },
+  { group: "layers", declaration: Menu.declaration, examples: menu },
+  { group: "layers", declaration: Popover.declaration, examples: popover },
+  { group: "layers", declaration: Tooltip.declaration, examples: tooltip },
+  { group: "layers", declaration: Toast.declaration, examples: toast },
+  { group: "layers", declaration: FootLine.declaration, examples: footLine },
+  { group: "layers", declaration: AlertBar.declaration, examples: alertBar },
+  { group: "layers", declaration: Confirm.declaration, examples: confirm },
+  { group: "patterns", declaration: Dialog.declaration, examples: dialog },
+  { group: "patterns", declaration: Disclosure.declaration, examples: disclosure },
+  { group: "patterns", declaration: Advanced.declaration, examples: advanced },
   { group: "lists", declaration: TreeTable.declaration, examples: treeTable },
 ];

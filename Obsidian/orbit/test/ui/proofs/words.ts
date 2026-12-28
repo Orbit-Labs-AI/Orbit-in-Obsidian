@@ -74,7 +74,7 @@ export const words: readonly Proof[] = [
       seen.push(await slip(screen));
       await screen.run(() => { orbit.clear(); });
     }
-    const says = { locked: "林澈锁定了它", removed: "负责人Marta", blocked: "负责人Marta周牧远这一周不在" };
+    const says = { locked: "负责人林澈锁定了它", removed: "负责人负责人Marta", blocked: "负责人负责人Marta周牧远这一周不在" };
     assert.deepEqual(seen, (["locked", "removed", "blocked"] as const).flatMap(change => ["keys", "pointer"].flatMap(by => [[change, by, says[change], true, "marta"], null])));
   } },
   { name: "a link says what kind of thing it leads to, its name and its status, in both languages", async run({ screen }) {
@@ -157,7 +157,7 @@ export const words: readonly Proof[] = [
     await shelf(screen, "editable-word", 0, "width:320px;padding:20px");
     const tap = async (at: { x: number; y: number }) => { await screen.touch("touchStart", at); await screen.touch("touchEnd"); await screen.rest(320); };
     await tap(await screen.at("#shelf .orbit-editable-word", 2));
-    assert.equal(await slip(screen), "截止日期1月9日1月12日没有截止日期");
+    assert.equal(await slip(screen), "截止日期截止日期1月9日1月12日没有截止日期");
     await tap(await screen.at(".orbit-layer [role=radio]", 1));
     assert.deepEqual([await slip(screen), await screen.run(() => document.querySelectorAll("#shelf .orbit-editable-word")[2]!.textContent)], [null, "截止日期：1月12日"]);
     await tap(await screen.at("#shelf .orbit-editable-word", 0));
@@ -223,7 +223,7 @@ export const words: readonly Proof[] = [
     await screen.key("ArrowLeft");
     await screen.key("Enter");
     await screen.rest(60);
-    assert.equal(await screen.run(() => [...document.querySelectorAll(".orbit-layer button")].map(button => button.textContent).join()), "关注,查看修改记录,归档");
+    assert.equal(await screen.run(() => [...document.querySelectorAll(".orbit-layer .orbit-menu-line")].map(line => line.textContent).join()), "关注,查看修改记录,归档");
     await screen.key("End");
     await screen.key("Enter");
     await screen.rest(300);

@@ -10,6 +10,16 @@ const openDialog = async (screen: Screen) => { await screen.run(view); await scr
 
 /** What only the real program can show. */
 export const inside: readonly Proof[] = [
+  { name: "what the program owns stands in its first window and is gone when the plugin leaves", async run({ screen }) {
+    const [before, home, after, late] = await screen.run(() => {
+      const leaving = new AbortController(), host = (window as unknown as { hostUntil(leaving: AbortSignal): Bench["host"] }).hostUntil(leaving.signal), there = () => document.querySelectorAll(".orbit-layer[data-kind=message]").length;
+      orbit.openLayer(host.home, host.life, { kind: "message", draw: () => "kept" });
+      const before = there(), home = host.home.win.peek() === window;
+      leaving.abort();
+      return [before, home, there(), (window as unknown as { hostUntil(leaving: AbortSignal): Bench["host"] }).hostUntil(leaving.signal).life.ended];
+    });
+    assert.deepEqual([before, home, after, late], [1, true, 0, true]);
+  } },
   { name: "when saving on the device throws, the dialog keeps the last edit recoverable", async run({ screen }) {
     await openDialog(screen);
     const failed = await screen.run(() => {
@@ -22,7 +32,7 @@ export const inside: readonly Proof[] = [
         save.call(app, key, value);
       };
       try {
-        document.querySelector<HTMLButtonElement>(".orbit-dialog-head > button")!.click();
+        document.querySelector<HTMLButtonElement>(".orbit-dialog-controls > button")!.click();
         return orbit.errors.splice(0);
       } finally { app.saveLocalStorage = save; }
     });
@@ -34,7 +44,7 @@ export const inside: readonly Proof[] = [
   { name: "an exception while keeping a draft on Save does not leave the dialog permanently busy", async run({ screen }) {
     const sent = await screen.run(async () => {
       const titles: string[] = [], rest = () => new Promise(done => setTimeout(done, 80));
-      const press = () => document.querySelector<HTMLButtonElement>(".orbit-dialog-foot button")?.click();
+      const press = () => document.querySelector<HTMLButtonElement>(".orbit-dialog-foot [data-tone=main]")?.click();
       orbit.stand("retry", () => null);
       orbit.taskDialog(orbit.grounds.get("retry")!, orbit.lives.get("retry")!, "task:retry", async ({ title }) => { titles.push(title); });
       await rest();
@@ -70,8 +80,8 @@ export const inside: readonly Proof[] = [
       await screen.key("Escape");
       await screen.rest(80);
       assert.deepEqual([await screen.run(there, ".orbit-dialog"), await screen.run(() => orbit.kept.has("draft:task:inside"))], [false, false]);
-      assert.match(await line(".orbit-layer[data-kind=message]") ?? "", /没有保存。这台设备存不下/);
-      await screen.click(await screen.at(".orbit-layer[data-kind=message] .orbit-button"));
+      assert.match(await line(".orbit-toast-text") ?? "", /没有保存。这台设备存不下/);
+      await screen.click(await screen.at(".orbit-toast .orbit-button"));
       await screen.rest(80);
       assert.equal(await value(), "Unsaved title");
     } finally {
@@ -80,7 +90,7 @@ export const inside: readonly Proof[] = [
     assert.ok((await screen.run(() => orbit.errors.splice(0))).every(error => error === "This device did not keep draft:task:inside"));
     await screen.key("Escape");
     await screen.rest(80);
-    assert.deepEqual([await line(".orbit-layer[data-kind=message]"), await screen.run(() => orbit.kept.has("draft:task:inside"))], ["没有保存。输入的内容还留着。 重新打开", true]);
+    assert.deepEqual([await line(".orbit-toast-text"), await screen.run(() => orbit.kept.has("draft:task:inside"))], ["没有保存。输入的内容还留着。", true]);
   } },
   { name: "Obsidian's own dialog above ours gets the Escape and the presses first, then ours is on top again", async run({ screen }) {
     await openDialog(screen);

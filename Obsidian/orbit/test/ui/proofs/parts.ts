@@ -6,6 +6,17 @@ import { openIt, view } from "./dialog.ts";
 
 declare const orbit: Bench;
 
+/** Groups that share nothing, so that they run side by side: all examples at rest, and what each press opens. */
+const FIFTY: readonly { readonly name: string; readonly parts: readonly string[]; readonly half: 0 | 1 | null }[] = [
+  { name: "at rest", parts: [], half: null },
+  { name: "dialogs, one half", parts: ["dialog"], half: 0 },
+  { name: "dialogs, the other half", parts: ["dialog"], half: 1 },
+  { name: "menus, one half", parts: ["menu"], half: 0 },
+  { name: "menus, the other half", parts: ["menu"], half: 1 },
+  { name: "slips", parts: ["popover", "tooltip", "button", "unfolding-action"], half: null },
+  { name: "questions and messages", parts: ["confirm", "toast", "foot-line"], half: null },
+];
+
 export const parts: readonly Proof[] = [
   { name: "the Close label leaves the Move control reachable", async run({ screen }) {
     await screen.run(view);
@@ -332,15 +343,21 @@ export const parts: readonly Proof[] = [
     assert.deepEqual(result.afterSettingsStop, [0, 0]);
     assert.deepEqual(result.abortedState, [0, 0, 0]);
   } },
-  { name: "after fifty times open and closed the engine holds nothing more, for every example", async run({ screen }) {
-    const once = () => screen.run(async () => {
-      const gallery = orbit.openGallery(orbit.host, orbit.box("all", "width:800px"));
+  ...FIFTY.map(({ name, parts, half }): Proof => ({ name: `after fifty times open and closed the engine holds nothing more, for every example: ${name}`, async run({ screen }) {
+    const once = () => screen.run(async (groups: readonly (readonly string[])[], parts: readonly string[], half: number | null) => {
+      const pressed = [...new Set(orbit.stock.filter(({ declaration, examples }) => declaration.id === "tooltip" || examples.some(({ press }) => press)).map(({ declaration }) => declaration.id))];
+      if (pressed.some(id => !groups.flat().includes(id))) throw new Error(`no group opens ${pressed.filter(id => !groups.flat().includes(id))}`);
+      const gallery = orbit.openGallery(orbit.host, orbit.box("all", "width:800px"), parts.length ? parts : undefined);
       const frame = () => new Promise(done => requestAnimationFrame(() => setTimeout(done)));
       await frame();
-      for (const shelf of gallery.shelves) if (shelf.example.press && shelf.part === "dialog") { shelf.element.querySelector("button")!.click(); await frame(); document.querySelector<HTMLElement>(".orbit-dialog-head .orbit-unfolding-action:last-of-type")!.click(); await frame(); }
+      for (const shelf of parts.length ? gallery.shelves : []) if ((shelf.example.press || shelf.part === "tooltip") && (half === null || shelf.index % 2 === half)) {
+        shelf.element.querySelector<HTMLElement>("button, [role=button], [role=note]")!.click();
+        await frame();
+        for (let turn = 0; turn < 3 && document.querySelector(".orbit-layer:not([data-kind=message])"); turn += 1) { window.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", cancelable: true })); await frame(); }
+      }
       gallery.end();
       orbit.clear();
-    });
+    }, FIFTY.map(({ parts }) => parts), parts, half);
     assert.deepEqual(await remains(screen, once), []);
-  } },
+  } })),
 ];

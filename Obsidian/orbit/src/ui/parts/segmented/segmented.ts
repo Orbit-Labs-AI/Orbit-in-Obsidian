@@ -61,7 +61,7 @@ export const Segmented = component({
     if (had && !had.isConnected && activeElement === body) group.current!.querySelector<HTMLElement>("[role=radio][tabindex='0']")?.focus({ preventScroll: true });
     if (told || !group.current) return;
     told = true;
-    hint(ui.ground, ui.life, group.current, { at: target => target.closest<HTMLElement>("[role=radio]"), text: part => { const reason = ui.props.peek().options[buttons().indexOf(part)]?.blocked; return reason ? ui.say(reason) : null; } });
+    hint(ui.ground, ui.life, group.current, { at: target => target.closest<HTMLElement>("[role=radio]"), text: part => { const { along, options } = ui.props.peek(), reason = along === "row" && options[buttons().indexOf(part)]?.blocked; return reason ? ui.say(reason) : null; } });
   });
   return ({ label, options, value, along }) => {
     const chosen = options.findIndex(option => option.id === value.value);

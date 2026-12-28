@@ -34,7 +34,7 @@ export const dialog: readonly Proof[] = [
     await screen.run(view);
     await openIt(screen);
     assert.equal(await screen.run(title), "Mine");
-    assert.match(await screen.run(news) ?? "", /somebody has changed/i);
+    assert.match(await screen.run(news) ?? "", /Somebody has also changed “Title”/);
   } },
   { name: "what was typed survives Escape, a press outside and the end of its view", async run({ screen }) {
     const ways: Record<string, () => Promise<unknown>> = {
@@ -83,8 +83,8 @@ export const dialog: readonly Proof[] = [
     assert.deepEqual([await screen.run(there), await screen.run(() => writes.sent.length)], [false, 1]);
     await screen.run(() => { writes.fail!(new Error("offline")); });
     await screen.rest(50);
-    assert.equal(await screen.run(() => document.querySelector(".orbit-layer[data-kind=message]")?.textContent), "没有保存成功：offline。输入的内容还留着。 重新打开");
-    await screen.click(await screen.at(".orbit-layer[data-kind=message] .orbit-button"));
+    assert.equal(await screen.run(() => document.querySelector(".orbit-toast-text")?.textContent), "没有保存成功：offline。输入的内容还留着。");
+    await screen.click(await screen.at(".orbit-toast .orbit-button"));
     await screen.rest(60);
     assert.equal(await screen.run(title), "Closed while writing");
     await screen.key("Meta+Enter");
@@ -128,14 +128,14 @@ export const dialog: readonly Proof[] = [
     await other("Old", "Lin", "By Ada");
     assert.deepEqual([await fields(), await lines()], [["Mine", "Me", "By Ada"], []]);
     await other("Theirs", "Ada", "By Ada");
-    const both = (text: string) => `别人也改了你正在写的内容，现在是：${text}用我的用对方的`;
-    assert.deepEqual([await fields(), await lines()], [["Mine", "Me", "By Ada"], [both("Theirs"), both("Ada")]]);
+    const both = (name: string, text: string) => `别人也改了“${name}”，现在是：${text}用我的用对方的`;
+    assert.deepEqual([await fields(), await lines()], [["Mine", "Me", "By Ada"], [both("title", "Theirs"), both("owner", "Ada")]]);
     await screen.key("Meta+Enter");
     await screen.rest(30);
     assert.deepEqual([await written(), (await lines())[0], await screen.run(there)], [[], "先选好用哪一份，再保存。", true]);
     await screen.click(await screen.at(".orbit-dialog-choice .orbit-button", 0));
     await screen.rest(30);
-    assert.deepEqual(await lines(), ["先选好用哪一份，再保存。", both("Ada")]);
+    assert.deepEqual(await lines(), ["先选好用哪一份，再保存。", both("owner", "Ada")]);
     await screen.click(await screen.at(".orbit-dialog-choice .orbit-button", 1));
     await screen.rest(30);
     assert.deepEqual([await fields(), await lines()], [["Mine", "Ada", "By Ada"], []]);
@@ -147,7 +147,7 @@ export const dialog: readonly Proof[] = [
     await screen.run(view);
     await openIt(screen);
     await write(screen, "First");
-    await screen.click(await screen.at(".orbit-dialog-foot .orbit-button"));
+    await screen.click(await screen.at(".orbit-dialog-foot [data-tone=main]"));
     await write(screen, "Second");
     await screen.run(() => { writes.finish!(); });
     await screen.rest(50);
@@ -219,9 +219,9 @@ export const dialog: readonly Proof[] = [
       await screen.run(() => { document.body.style.setProperty("--font-text-size", "24px"); });
       await screen.run(view);
       await openIt(screen);
-      assert.equal(await screen.run(() => getComputedStyle(document.querySelector(".orbit-dialog-title")!).fontSize), "24px");
+      assert.equal(await screen.run(() => getComputedStyle(document.querySelector(".orbit-dialog-text")!).fontSize), "24px");
       await write(screen, "Mine");
-      await screen.run(() => { document.querySelector(".orbit-dialog-inside")!.scrollTop = 9999; document.querySelector<HTMLElement>(".orbit-dialog-foot .orbit-button")!.click(); });
+      await screen.run(() => { document.querySelector(".orbit-dialog-inside")!.scrollTop = 9999; document.querySelector<HTMLElement>(".orbit-dialog-foot [data-tone=main]")!.click(); });
       await screen.run(() => { writes.fail!(new Error("the connection to the shared folder was lost while the task was written")); });
       await screen.rest(60);
       const seen = (selector: string, index = 0) => screen.run((selector: string, index: number) => {
@@ -229,13 +229,13 @@ export const dialog: readonly Proof[] = [
         return { inside: left >= 0 && top >= 0 && right <= innerWidth && bottom <= innerHeight, hit: element.contains(hit) };
       }, selector, index);
       const size = `${width} by ${height}`;
-      assert.deepEqual(await seen(".orbit-dialog-foot .orbit-button"), { inside: true, hit: true }, size);
+      assert.deepEqual(await seen(".orbit-dialog-foot [data-tone=main]"), { inside: true, hit: true }, size);
       assert.equal(await screen.run(() => { const line = document.querySelector(".orbit-dialog-news[data-tone=danger]")!.getBoundingClientRect(), view = document.querySelector(".orbit-dialog-inside")!.getBoundingClientRect(); return line.bottom > view.top + 20 && line.top < view.bottom - 20; }), true, `the error is seen, ${size}`);
       for (const index of [0, 1, 2]) {
         await screen.at(".orbit-dialog input", index);
         assert.deepEqual(await seen(".orbit-dialog input", index), { inside: true, hit: true }, `field ${index}, ${size}`);
       }
-      assert.deepEqual(await seen(".orbit-dialog-foot .orbit-button"), { inside: true, hit: true }, `Save after scrolling, ${size}`);
+      assert.deepEqual(await seen(".orbit-dialog-foot [data-tone=main]"), { inside: true, hit: true }, `Save after scrolling, ${size}`);
       await screen.key("Escape");
       await screen.run(() => { orbit.clear(); orbit.kept.clear(); orbit.errors.splice(0); });
     }
