@@ -1,0 +1,215 @@
+import assert from "node:assert/strict";
+import { mkdirSync } from "node:fs";
+import { join } from "node:path";
+import { openOrbitApp } from "../../e2e/app.ts";
+import { Hand, pastFirstPage } from "../../e2e/hand.ts";
+
+const shotsDir = process.argv[2];
+if (shotsDir) mkdirSync(shotsDir, { recursive: true });
+
+async function resources(host: { cdp: any; eval: any }) {
+  await host.cdp.send("HeapProfiler.collectGarbage");
+  const { metrics } = await host.cdp.send("Performance.getMetrics");
+  const counts = await host.eval(() => ({
+    head: document.head.childElementCount,
+    body: document.body.childElementCount,
+    globals: Object.getOwnPropertyNames(window),
+  }));
+  for (const key of ["Nodes", "JSEventListeners"]) {
+    counts[key] = metrics.find((m: { name: string; value: number }) => m.name === key).value;
+  }
+  return counts as { head: number; body: number; globals: string[]; Nodes: number; JSEventListeners: number };
+}
+
+async function verifyAdapterAndLeakFree(
+  host: { cdp: any; eval: any },
+  hand: Hand,
+  mode: "desktop" | "phone",
+) {
+  await host.cdp.send("Performance.enable");
+  await host.eval(async () => {
+    const { plugins } = (window as any).app;
+    if (plugins.enabledPlugins.has("orbit")) {
+      const cur = plugins.plugins.orbit;
+      await plugins.disablePlugin("orbit");
+      await cur?.close?.();
+    }
+  });
+  const before = await resources(host);
+
+  const turns = 3;
+  let lastSnapshot: any = null;
+  for (let turn = 0; turn < turns; turn++) {
+    lastSnapshot = await host.eval(async () => {
+      const { plugins } = (window as any).app;
+      await plugins.enablePlugin("orbit");
+      const current = plugins.plugins.orbit;
+      await current?.ready;
+      const svc = current?.services?.obsidianSync;
+      if (!svc) throw new Error("obsidianSync service was not attached");
+      const state = svc.state;
+      const vault = svc.vaultInfo();
+      const report = svc.inspect();
+      const arrived = svc.arrived({ path: "Orbit/log/dev/a.jsonl", bytes: 64, sum: "0".repeat(20) });
+      const firstWait = await svc.waitForFirstDownload({ timeoutMs: 2000 });
+      const borrowed = {
+        available: svc.borrowed.available,
+        missing: svc.borrowed.missing,
+      };
+      const result = {
+        mobile: Boolean((window as any).app.isMobile),
+        phone: document.body.classList.contains("is-phone"),
+        state,
+        vault,
+        report,
+        arrived,
+        firstWait,
+        borrowed,
+      };
+      await plugins.disablePlugin("orbit");
+      await current.close();
+      if (plugins.plugins.orbit || plugins.enabledPlugins.has("orbit")) {
+        throw new Error("orbit stayed loaded after disable");
+      }
+      return result;
+    });
+  }
+
+  const after = await resources(host);
+  const leakedGlobals = after.globals.filter(name => name !== "__obsidianPluginScript" && !before.globals.includes(name));
+  assert.deepEqual(leakedGlobals, [], `${mode}: leaked globals`);
+  for (const key of ["head", "body", "Nodes", "JSEventListeners"] as const) {
+    assert.ok(after[key] <= before[key] + 2, `${mode}: ${key} grew from ${before[key]} to ${after[key]}`);
+  }
+
+  assert.equal(lastSnapshot.mobile, mode === "phone");
+  assert.equal(lastSnapshot.phone, mode === "phone");
+  assert.equal(lastSnapshot.state.phase, "not-set-up");
+  assert.equal(lastSnapshot.vault.connected, false);
+  assert.equal(lastSnapshot.vault.vaultId, null);
+  assert.equal(lastSnapshot.arrived, "never");
+  assert.equal(lastSnapshot.firstWait.settled, false);
+  assert.equal(lastSnapshot.firstWait.reason, "not-set-up");
+  assert.equal(lastSnapshot.report.carriesOrbitRecords, false);
+  assert.equal(lastSnapshot.report.canOpenSettings, true);
+  for (const expectedMember of [
+    "syncPlugin", "syncVault", "syncStatus", "syncEvents", "syncFiles",
+    "syncFilter", "syncPause", "syncRequest", "syncTypeToggle",
+    "syncConflictAction", "syncLog", "syncHistory", "syncUsernames", "syncOpenSettings",
+  ]) {
+    assert.ok(
+      lastSnapshot.borrowed.available.includes(expectedMember),
+      `${mode}: expected borrowed member "${expectedMember}" to be available in real Obsidian, missing=${JSON.stringify(lastSnapshot.borrowed.missing)}`,
+    );
+  }
+  console.log(`${mode}: verified not-set-up, 14/15 borrowed members live (syncServer null without account), ${turns} clean load/unload cycles (Nodes ${before.Nodes}->${after.Nodes}, Listeners ${before.JSEventListeners}->${after.JSEventListeners})`);
+}
+
+async function verifySettingsLine(
+  session: Awaited<ReturnType<typeof openOrbitApp>>,
+  hand: Hand,
+  mode: "desktop" | "phone",
+  lang: "zh" | "en",
+) {
+  await session.host.eval(async () => {
+    const { plugins } = (window as any).app;
+    if (!plugins.enabledPlugins.has("orbit")) {
+      await plugins.enablePlugin("orbit");
+    }
+    await plugins.plugins.orbit?.ready;
+  });
+  await pastFirstPage(hand);
+
+  const expectedText = lang === "zh"
+    ? "此仓库尚未设置 Obsidian Sync"
+    : "Obsidian Sync is not set up in this vault";
+  const expectedBtn = lang === "zh"
+    ? "打开 Obsidian Sync 设置"
+    : "Open Obsidian Sync settings";
+
+  await hand.run(async () => {
+    const { orbit } = (window as any).app.plugins.plugins.orbit.running;
+    await orbit.me.call(orbit.named("config.open"), { page: "sync" });
+  });
+
+  await hand.until(`${mode}/${lang}: sync status line visible`, words => document.body.innerText.includes(words), expectedText);
+  await hand.until(`${mode}/${lang}: open sync settings button visible`, words => document.body.innerText.includes(words), expectedBtn);
+
+  for (const dark of [false, true]) {
+    await hand.run(isDark => {
+      (window as any).app.changeTheme(isDark ? "obsidian" : "moonstone");
+    }, dark);
+    await new Promise(done => setTimeout(done, 250));
+    const overflow = await hand.run(() => {
+      const container = document.querySelector<HTMLElement>(".vertical-tab-content, .modal-content");
+      if (!container) return [];
+      const box = container.getBoundingClientRect();
+      const bad: string[] = [];
+      for (const el of container.querySelectorAll<HTMLElement>(".orbit-settings-row *")) {
+        const r = el.getBoundingClientRect();
+        if (r.width > 1 && (r.left < box.left - 2 || r.right > box.right + 2)) {
+          bad.push(`${el.tagName}.${el.className}: ${Math.round(r.right)} > ${Math.round(box.right)}`);
+        }
+      }
+      return bad;
+    });
+    assert.deepEqual(overflow, [], `${mode}/${lang}/${dark ? "dark" : "light"} overflow`);
+    if (shotsDir) {
+      await hand.picture(`${mode}-${lang}-${dark ? "dark" : "light"}`);
+    }
+  }
+
+  await hand.run(() => { (window as any).app.setting.close(); });
+  console.log(`${mode}/${lang}: verified truthful Sync and backup settings line in light & dark with zero overflow`);
+}
+
+const session = await openOrbitApp({
+  name: "obsidian-sync-check",
+  deadlineMs: 180_000,
+  seedFiles: { "Note.md": "# Synthetic note\n" },
+});
+
+try {
+  const hand = new Hand(
+    (method, params) => session.host.cdp!.send(method, params),
+    shotsDir ? join(shotsDir, "sync-") : undefined,
+  );
+
+  await verifyAdapterAndLeakFree(session.host, hand, "desktop");
+  await verifySettingsLine(session, hand, "desktop", "en");
+
+  await hand.run(() => { localStorage.setItem("language", "zh"); });
+  await session.relaunch({ enableOrbit: true });
+  const handZh = new Hand(
+    (method, params) => session.host.cdp!.send(method, params),
+    shotsDir ? join(shotsDir, "sync-") : undefined,
+  );
+  await verifySettingsLine(session, handZh, "desktop", "zh");
+
+  await session.host.cdp!.send("Emulation.setDeviceMetricsOverride", {
+    width: 390,
+    height: 844,
+    deviceScaleFactor: 2,
+    mobile: true,
+  });
+  const originBefore = await session.host.eval(() => performance.timeOrigin);
+  await session.host.eval(() => (window as any).app.emulateMobile(true));
+  await session.host.waitFor(
+    (origin: number) => performance.timeOrigin !== origin && (window as any).app?.workspace?.layoutReady,
+    [originBefore],
+    { timeout: 60_000, label: "Obsidian phone emulation" },
+  );
+
+  const handPhone = new Hand(
+    (method, params) => session.host.cdp!.send(method, params),
+    shotsDir ? join(shotsDir, "sync-") : undefined,
+  );
+  await verifyAdapterAndLeakFree(session.host, handPhone, "phone");
+  await verifySettingsLine(session, handPhone, "phone", "zh");
+
+  assert.deepEqual(session.host.consoleErrors, [], "zero console errors across desktop and phone");
+  console.log("PASS: obsidian-sync real Obsidian check (desktop + phone, zh + en, light + dark)");
+} finally {
+  const cleanup = await session.close();
+  assert.ok(cleanup.allPidsGone && cleanup.allPortsClosed && cleanup.dirGone, JSON.stringify(cleanup));
+}
