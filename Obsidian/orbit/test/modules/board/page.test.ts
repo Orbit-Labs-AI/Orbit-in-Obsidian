@@ -119,7 +119,12 @@ describe("the board on a page, on the real kernel", { concurrency: 3 }, () => {
 
   test("what is confirmed is what was shown: a subtask changed elsewhere in between keeps the question open and is named; then it goes through, and archiving says so too", { timeout: 40_000 }, () => stand({ data: "ugly", team: true, lang: "en", view: { layout: "list" } }, async page => {
     const [parent, child] = await page.screen.run(() => { const keys = [...board.keys], open = (id: string) => !["done", "canceled"].includes(board.get(id).status); for (const [id, key] of keys) if (open(id) && document.querySelector(`[data-id="item:0:${key}"]`)) { const below = keys.filter(([one]) => board.get(one).parent === key); const child = below.find(([one]) => open(one)); if (child) return [id, child[0]] as const } throw new Error("no such family") })
-    const line = lineOf(page.key(parent)), menu = async (words: string) => { await page.screen.run((line: string) => document.querySelector(line)!.scrollIntoView({ block: "center" }), line); await page.screen.rest(120); await page.screen.click(await page.screen.at(`${line} .orbit-unfolding-action`)); await page.press(words, ".orbit-layer") }
+    const line = lineOf(page.key(parent)), menu = async (words: string) => {
+      await page.until("the row", (line: string) => { const at = document.querySelector(line), body = document.querySelector(".orbit-page-body")!; if (at) at.scrollIntoView({ block: "center" }); else body.scrollTop = body.scrollTop + body.clientHeight < body.scrollHeight - 2 ? body.scrollTop + body.clientHeight * 0.7 : 0; return at }, line)
+      await page.screen.rest(120)
+      await page.screen.click(await page.screen.at(`${line} .orbit-unfolding-action`))
+      await page.press(words, ".orbit-layer")
+    }
     const elsewhere = () => page.screen.run((id: string) => { document.addEventListener("click", () => { void board.change(id, { title: "Another name for it" }) }, { capture: true, once: true }) }, child)
     await menu("Change the state")
     await page.press("Done", ".orbit-layer")
@@ -137,6 +142,7 @@ describe("the board on a page, on the real kernel", { concurrency: 3 }, () => {
     await page.press("Archive all", ".orbit-layer")
     await page.is(parent, "archived", true)
     await page.is(child, "archived", true)
+    await page.until("the foot after its messages", () => { const close = [...document.querySelectorAll<HTMLElement>(".orbit-foot-line button")].find(one => one.innerText.startsWith("Close")); close?.click(); return !close && document.querySelector(".orbit-foot-line")!.textContent!.includes("shown") })
     await page.press("Show archived ones", ".orbit-foot-line")
     await page.until("in the list, with its mark", (line: string) => document.querySelector<HTMLElement>(line)?.innerText.includes("Archived"), line)
     await page.press("Hide archived ones", ".orbit-foot-line")

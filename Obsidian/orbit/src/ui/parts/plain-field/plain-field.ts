@@ -122,7 +122,9 @@ export const PlainField = component({
       draft = new Draft("plain", { value: incoming }, memoryKeep, ui.host.clock);
       return;
     }
-    if (!externalDraft()) draft.follow({ value: incoming });
+    /** Where every letter is stored at once, what the member reads back when the owner draws again are his own words and no news. */
+    const own = !ui.props.peek().onCommit && incoming === field().peek();
+    if (!externalDraft() && !own) draft.follow({ value: incoming });
   });
 
   const localCheck = (raw: string): Words | undefined => {
