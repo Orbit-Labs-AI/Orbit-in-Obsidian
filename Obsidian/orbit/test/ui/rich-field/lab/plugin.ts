@@ -6,6 +6,7 @@ import {
   picked,
   textCommands,
   Triggers,
+  createField,
   Writings,
   type Base,
   type ComposerOptions,
@@ -14,6 +15,7 @@ import {
   type DraftStore,
   type FieldHost,
   type FieldOptions,
+  type FieldOptionsBase,
   type MergeThree,
   type Sending,
   type Sent,
@@ -49,7 +51,7 @@ export interface Held {
   readonly ticks: unknown[];
 }
 
-export interface OpenSpec extends Partial<Omit<ComposerOptions, "send">> {
+export interface OpenSpec extends Partial<Omit<ComposerOptions, "send" | "onEscape">> {
   readonly kind?: "field" | "composer" | "text";
   readonly title?: string;
   readonly width?: string;
@@ -300,6 +302,8 @@ export default class RichFieldLab extends Plugin {
   readonly picksOf = picksOf;
   readonly byOrbit = byOrbit;
   readonly allowFieldCommand = (reg: Parameters<typeof allowFieldCommand>[1]) => allowFieldCommand(this.app, reg);
+  readonly createField = (parent: HTMLElement, options: FieldOptions) =>
+    createField({ app: this.app, owner: this }, parent, options);
   readonly noteOf = (note?: string) => noteOf(this.app, note);
 
   override onload(): void {
@@ -405,7 +409,7 @@ export default class RichFieldLab extends Plugin {
       new OrbitField(
         { app: this.app },
         parent,
-        { label: "Measured", text, note, shape },
+        { label: "Measured", text, note, shape, onSubmit: () => {} },
         { triggers: this.triggers.all },
       ),
     );
@@ -436,32 +440,27 @@ export default class RichFieldLab extends Plugin {
 
     const build = (parent: HTMLElement, owner: Component): OrbitField | OrbitComposer | OrbitText => {
       const host: FieldHost = { app: this.app, owner };
-      const common: FieldOptions = {
+      const baseCommon: FieldOptionsBase & { readonly shape?: Shape; readonly enter?: "line" | "send" } = {
         label: title,
         ...options,
       };
       if (kind === "field") {
-        return owner.addChild(
-          new OrbitField(
-            host,
-            parent,
-            {
-              ...common,
-              onSubmit: () => {
-                log.push("submit");
-              },
-              ...(escape
-                ? {
-                    onEscape: () => {
-                      log.push("escape");
-                    },
-                  }
-                : {}),
-            },
-            { triggers: this.shared.triggers },
-          ),
-        );
+        const fieldOptions: FieldOptions = {
+          ...baseCommon,
+          onSubmit: () => {
+            log.push("submit");
+          },
+          ...(escape
+            ? {
+                onEscape: () => {
+                  log.push("escape");
+                },
+              }
+            : {}),
+        };
+        return owner.addChild(new OrbitField(host, parent, fieldOptions, { triggers: this.shared.triggers }));
       }
+      const common = baseCommon;
       if (kind === "text") {
         const textBase: Base = options.base ?? { text: options.text ?? "", revision: "1" };
         currentText = textBase.text;

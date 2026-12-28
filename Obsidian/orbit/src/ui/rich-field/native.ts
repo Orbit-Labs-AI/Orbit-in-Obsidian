@@ -123,6 +123,7 @@ function classOf(Base: ObsidianEditorClass) {
     #standIn: TFile | null | undefined;
     #settling = false;
     #inContextMenu = false;
+    #destroyed = false;
 
     override get file(): TFile | null {
       if (this.#inContextMenu) return null;
@@ -145,6 +146,7 @@ function classOf(Base: ObsidianEditorClass) {
     override set(text: string, fresh = false): void {
       this.#settling = true;
       try {
+        if (fresh) this.destroyTableCell?.();
         super.set(this.options?.shape === "line" ? flattenOneLine(text) : text, fresh);
       } finally {
         this.#settling = false;
@@ -250,6 +252,12 @@ function classOf(Base: ObsidianEditorClass) {
       appendFieldMenuItems(this.app as InternalApp, menu, this.options.shape, this.canAct);
     }
 
+    override destroy(): void {
+      if (this.#destroyed) return;
+      this.#destroyed = true;
+      super.destroy();
+    }
+
     override onunload(): void {
       super.onunload();
       this.destroy();
@@ -305,12 +313,15 @@ export function nativeCore(
   const { workspace } = internal;
   const doc = parent.ownerDocument;
   const nothing = (): void => {};
+  const stop = new AbortController();
+  const { signal } = stop;
   const owner: Owner = {
     app,
     file: null,
     orbitField: true,
     shape: options.shape,
     sends: options.sends,
+    signal,
     hoverPopover: null,
     scroll: 0,
     editor: undefined,
@@ -332,23 +343,36 @@ export function nativeCore(
     sourceMode: false,
     parseFrontmatter: false,
   });
-  owner.editor = editor.editor;
-  owner.editMode = editor;
-  if (editor.clipboardManager) {
-    Object.defineProperty(editor.clipboardManager, "getSourceFile", {
-      value: () => app.vault.getFileByPath(options.note()),
-      configurable: true,
-    });
+  try {
+    owner.editor = editor.editor;
+    owner.editMode = editor;
+    if (editor.clipboardManager) {
+      Object.defineProperty(editor.clipboardManager, "getSourceFile", {
+        value: () => app.vault.getFileByPath(options.note()),
+        configurable: true,
+      });
+    }
+    if (options.shape === "line" && getter(editor.editor, "inTableCell")) {
+      Object.defineProperty(editor.editor, "inTableCell", { value: true, configurable: true });
+    }
+    editor.load();
+    editor.set(options.text, true);
+  } catch (error) {
+    stop.abort();
+    try {
+      editor.unload();
+    } catch {
+      undefined;
+    }
+    try {
+      editor.destroy();
+    } catch {
+      undefined;
+    }
+    throw error;
   }
-  if (options.shape === "line" && getter(editor.editor, "inTableCell")) {
-    Object.defineProperty(editor.editor, "inTableCell", { value: true, configurable: true });
-  }
-  editor.load();
-  editor.set(options.text, true);
 
   const { cm } = editor;
-  const stop = new AbortController();
-  const { signal } = stop;
   const inside = (target: EventTarget | null): boolean => parent.contains(target as Node | null);
   const active = workspace as unknown as { activeEditor: unknown };
   const letGo = (): void => {
@@ -480,7 +504,7 @@ export function nativeCore(
       return cm.state.doc.toString();
     },
     set text(value) {
-      editor.set(value);
+      editor.set(value, true);
     },
     focus: () => editor.focus(),
     search: replace => editor.showSearch(replace),

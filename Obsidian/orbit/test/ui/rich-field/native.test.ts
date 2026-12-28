@@ -9,6 +9,7 @@ const {
   blocksSuggestFile,
   isAllowedBuiltinMenuItem,
   isUnsafeMenuItem,
+  nativeCore,
   resolvesInternalLink,
   sanitizeEditorMenu,
 } = await import("../../../src/ui/rich-field/native.ts");
@@ -160,4 +161,116 @@ test("resolvesInternalLink blocks unresolved internal links and missing-note hea
   assert.equal(resolvesInternalLink(app, { type: "internal-link", text: "#Heading" }, "notes/owner.md"), true);
   assert.equal(resolvesInternalLink(app, { type: "external-link", text: "https://example.com" }, ""), true);
   assert.equal(resolvesInternalLink(app, { type: "tag", text: "#sample" }, ""), true);
+});
+
+test("nativeCore tears down a half-made editor if set() throws and sets fresh undo history on text assignment", () => {
+  const calls: string[] = [];
+  const setCalls: Array<{ text: string; fresh: boolean | undefined }> = [];
+  let failOnSet = true;
+
+  class FakeObsidianEditor {
+    app: unknown;
+    owner: unknown;
+    sourceMode = false;
+    parseFrontmatter = false;
+    editor = {};
+    cm = {
+      state: { doc: { toString: () => "doc" } },
+      contentDOM: {},
+      hasFocus: false,
+      setTabFocusMode() {},
+    };
+    constructor(app: unknown, _parent: unknown, owner: unknown) {
+      this.app = app;
+      this.owner = owner;
+    }
+    get file() {
+      return null;
+    }
+    get path() {
+      return "";
+    }
+    load() {
+      calls.push("load");
+    }
+    unload() {
+      calls.push("unload");
+      this.onunload();
+    }
+    onunload() {}
+    destroyTableCell() {
+      calls.push("destroyTableCell");
+    }
+    destroy() {
+      calls.push("destroy");
+    }
+    set(text: string, fresh?: boolean) {
+      setCalls.push({ text, fresh });
+      if (failOnSet) throw new Error("set failed");
+    }
+    buildLocalExtensions() {
+      return [];
+    }
+    onUpdate() {}
+    showSearch() {}
+    focus() {}
+  }
+
+  const fakeDoc = {
+    activeElement: null,
+    defaultView: null,
+    addEventListener() {},
+  };
+  const fakeParent = {
+    isConnected: true,
+    ownerDocument: fakeDoc,
+    contains: () => false,
+    addEventListener() {},
+    empty() {
+      calls.push("empty");
+    },
+  };
+  const fakeApp = {
+    vault: { getFileByPath: () => null },
+    scope: { register: () => ({}), unregister() {}, keys: [] },
+    keymap: { pushScope() {}, popScope() {} },
+    workspace: {
+      activeEditor: null,
+      containerEl: { ownerDocument: fakeDoc },
+      iterateAllLeaves() {},
+      on: () => ({}),
+      offref() {},
+    },
+  };
+  const coreOptions = {
+    parent: fakeParent as never,
+    shape: "short" as const,
+    text: "init",
+    hint: "",
+    enterSends: false,
+    sends: false,
+    note: () => "",
+    onChange() {},
+    onSubmit: () => false,
+    onEscape: () => false,
+  };
+
+  assert.throws(
+    () => nativeCore(fakeApp as never, fakeParent as never, coreOptions, FakeObsidianEditor as never),
+    /set failed/,
+  );
+  assert.deepEqual(calls, ["load", "destroyTableCell", "unload", "destroy"]);
+
+  calls.length = 0;
+  setCalls.length = 0;
+  failOnSet = false;
+  const core = nativeCore(fakeApp as never, fakeParent as never, coreOptions, FakeObsidianEditor as never);
+  core.text = "Person B";
+  assert.deepEqual(setCalls, [
+    { text: "init", fresh: true },
+    { text: "Person B", fresh: true },
+  ]);
+  assert.equal(calls.filter(c => c === "destroyTableCell").length, 2);
+  core.close();
+  assert.equal(calls.filter(c => c === "destroy").length, 1);
 });

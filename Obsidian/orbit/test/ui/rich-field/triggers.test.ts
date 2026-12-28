@@ -1,12 +1,15 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
+import { EditorState } from "@codemirror/state";
 import { installObsidianStub } from "./obsidian-stub.ts";
 import type { EditorCommand, InternalApp } from "../../../src/ui/rich-field/internals.ts";
 import type { Trigger } from "../../../src/ui/rich-field/types.ts";
 
 installObsidianStub();
 
-const { opened, openedAll } = await import("../../../src/ui/rich-field/triggers.ts");
+const { opened, openedAll, registeredTriggers, Triggers } = await import(
+  "../../../src/ui/rich-field/triggers.ts"
+);
 const {
   allowFieldCommand,
   attachFieldScope,
@@ -314,4 +317,129 @@ test("attachFieldScope prepends an app.scope guard for open popovers, ignores ot
   const extraKeys = (extra as unknown as { keys: unknown[] }).keys;
   assert.equal(extraKeys[0], prepended);
   assert.equal(extraKeys[1], first);
+});
+
+test("field scope hotkeys and palette shortcut do not run while composing and run when not composing", async () => {
+  const { Scope } = await import("obsidian");
+  const executed: string[] = [];
+  const bold: EditorCommand = {
+    id: "editor:toggle-bold",
+    name: "Toggle bold",
+    editorCallback: () => {},
+  };
+  const pushed: Array<{ keys: Array<{ modifiers: string[] | null; key: string | null; func: (ev: KeyboardEvent) => unknown }> }> = [];
+  const app = {
+    scope: new Scope(),
+    keymap: {
+      pushScope(s: (typeof pushed)[number]) {
+        pushed.push(s);
+      },
+      popScope() {},
+    },
+    commands: {
+      commands: { "editor:toggle-bold": bold },
+      editorCommands: { "editor:toggle-bold": bold },
+      executeCommandById(id: string) {
+        executed.push(id);
+        return true;
+      },
+    },
+    hotkeyManager: {
+      getHotkeys: (id: string) => (id === "editor:toggle-bold" ? [{ modifiers: ["Mod"], key: "b" }] : undefined),
+      getDefaultHotkeys: () => [],
+    },
+  };
+  const doc = { activeElement: null, defaultView: null };
+  const parent = {
+    isConnected: true,
+    ownerDocument: doc,
+    contains: () => true,
+    addEventListener() {},
+  };
+  const view = { hasFocus: true, composing: false, setTabFocusMode() {} };
+  const stop = new AbortController();
+
+  const handle = attachFieldScope(app as never, parent as never, view as never, {
+    shape: "short",
+    allowCommands: true,
+    restoreFocus: () => true,
+    signal: stop.signal,
+  });
+  handle.enter();
+
+  const fieldScope = pushed[0]!;
+  const boldHandler = fieldScope.keys.find(entry => entry.key === "b");
+  assert.ok(boldHandler);
+
+  assert.equal(boldHandler.func({ isComposing: true, keyCode: 66 } as KeyboardEvent), true);
+  assert.equal(boldHandler.func({ isComposing: false, keyCode: 229 } as KeyboardEvent), true);
+  view.composing = true;
+  assert.equal(boldHandler.func({ isComposing: false, keyCode: 66 } as KeyboardEvent), true);
+  assert.deepEqual(executed, []);
+
+  view.composing = false;
+  assert.equal(boldHandler.func({ isComposing: false, keyCode: 66 } as KeyboardEvent), false);
+  assert.deepEqual(executed, ["editor:toggle-bold"]);
+  stop.abort();
+});
+
+test("Triggers aborts in-flight Asking.signal on close and on field unload, and registeredTriggers exposes active triggers", () => {
+  const signals: AbortSignal[] = [];
+  const fieldStop = new AbortController();
+  const dom = { isConnected: true, contains: () => true };
+  const cm = {
+    dom,
+    state: EditorState.create({ doc: "%x", selection: { anchor: 2 } }),
+  };
+  const editor = { cm, getLine: () => "%x" };
+  const suggests: unknown[] = [];
+  const app = {
+    workspace: {
+      activeEditor: {
+        editor,
+        orbitField: true,
+        shape: "short",
+        path: "",
+        sends: false,
+        signal: fieldStop.signal,
+      },
+      editorSuggest: { suggests },
+    },
+  } as never;
+
+  const triggers = new Triggers(app);
+  suggests.push(triggers);
+  const slow: Trigger<string> = {
+    id: "test.slow",
+    opens: "%",
+    find: ({ signal }) => {
+      signals.push(signal);
+      return new Promise(() => {});
+    },
+    show: () => {},
+    text: item => item,
+  };
+  triggers.add(slow);
+
+  assert.deepEqual(
+    [...registeredTriggers(app)].map(t => t.id),
+    ["test.slow"],
+  );
+
+  const info1 = triggers.onTrigger({ line: 0, ch: 2 }, editor as never);
+  assert.ok(info1);
+  assert.equal(signals.length, 1);
+  assert.equal(signals[0]!.aborted, false);
+  triggers.close();
+  assert.equal(signals[0]!.aborted, true);
+
+  const info2 = triggers.onTrigger({ line: 0, ch: 2 }, editor as never);
+  assert.ok(info2);
+  assert.equal(signals.length, 2);
+  assert.equal(signals[1]!.aborted, false);
+  fieldStop.abort();
+  assert.equal(signals[1]!.aborted, true);
+
+  suggests.length = 0;
+  assert.deepEqual([...registeredTriggers(app)], []);
 });

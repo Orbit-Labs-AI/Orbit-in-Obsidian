@@ -47,6 +47,7 @@ export {
   type Field,
   type FieldHost,
   type FieldOptions,
+  type FieldOptionsBase,
   type Fields,
   type FurtherAction,
   type Picked,
