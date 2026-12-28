@@ -19,7 +19,7 @@ const styleEntry = "src/ui/styles.css";
 const manifest = "manifest.json";
 
 export function workerEntries(dir: string) {
-  return globSync("src/workers/**/*.ts", { cwd: dir }).filter(file => !file.endsWith(".d.ts")).sort();
+  return globSync("src/workers/*.ts", { cwd: dir }).filter(file => !file.endsWith(".d.ts")).sort();
 }
 
 export function bundleInputs(dir: string, changed: string[]) {
@@ -51,7 +51,7 @@ async function workerSources(dir: string) {
   const outdir = join(dir, "workers");
   const result = await build({
     absWorkingDir: dir, entryPoints, bundle: true, platform: "browser", format: "esm",
-    outbase: "src/workers", outdir, target: "es2022", minify: true, write: false,
+    outbase: "src/workers", outdir, target: "es2022", charset: "utf8", minify: true, write: false,
   });
   return Object.fromEntries(result.outputFiles.map(file => [
     relative(outdir, file.path).split(sep).join("/").replace(/\.js$/, ""), file.text,
@@ -63,7 +63,7 @@ export async function buildPlugin(dir = root) {
   if (existsSync(join(dir, styleEntry))) entryPoints.push(styleEntry);
   const result = await build({
     absWorkingDir: dir, entryPoints, entryNames: "[name]", outdir: "dist", bundle: true, platform: "browser",
-    format: "cjs", target: "es2022", minify: true, write: false, metafile: true,
+    format: "cjs", target: "es2022", charset: "utf8", minify: true, write: false, metafile: true,
     supported: { "dynamic-import": false },
     external: [...hostPackages, "electron", "node:*", ...builtinModules],
     define: { ORBIT_WORKERS: JSON.stringify(await workerSources(dir)) },

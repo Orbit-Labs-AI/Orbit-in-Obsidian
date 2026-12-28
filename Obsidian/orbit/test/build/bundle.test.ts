@@ -35,7 +35,8 @@ test("a desktop adapter and a worker that imports shared code need no extra file
     "src/platform/worker.ts": readFileSync(new URL("../../src/platform/worker.ts", import.meta.url), "utf8"),
     "src/platform/host.ts": 'export const desktop = () => import("./desktop/os.ts");',
     "src/platform/desktop/os.ts": 'export { platform } from "node:os";',
-    "src/workers/math.ts": 'import { sum } from "../shared/sum.ts"; postMessage(sum(14, 15));',
+    "src/workers/math.ts": 'import { sum } from "../shared/sum.ts"; import { label } from "./math/label.ts"; postMessage([label, sum(14, 15)]);',
+    "src/workers/math/label.ts": 'export const label = "求和";',
     "src/shared/sum.ts": 'export const sum = (a: number, b: number) => a + b;',
   });
   const files = await buildPlugin(root);
@@ -46,19 +47,23 @@ test("a desktop adapter and a worker that imports shared code need no extra file
     Worker: class {
       source: Blob;
       url: string;
-      constructor(url: string) {
+      constructor(url: string, options: WorkerOptions) {
+        assert.equal(options.type, "module");
         this.url = url;
         this.source = resolveObjectURL(url)!;
       }
     },
   };
-  runInNewContext(files.get("main.js")!.toString(), context);
+  const code = files.get("main.js")!.toString();
+  assert.match(code, /求和/);
+  runInNewContext(code, context);
   const start = context.module.exports.startWorker;
   const worker = start("math");
   assert.equal(resolveObjectURL(worker.url), undefined);
   const messages: unknown[] = [];
   runInNewContext(await worker.source.text(), { postMessage: (value: unknown) => messages.push(value) });
-  assert.deepEqual(messages, [29]);
+  assert.deepEqual(Array.from(messages[0] as unknown[]), ["求和", 29]);
+  assert.throws(() => start("math/label"), /math\/label/);
   assert.throws(() => start("missing"), /missing/);
 });
 
