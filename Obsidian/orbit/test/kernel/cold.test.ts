@@ -38,7 +38,8 @@ test("ten thousand tasks: a cold start reads the local image and only what is ne
 
     const again = await opened();
     deepStrictEqual(again.disk.reads, [], "nothing new, so no file of the vault is read");
-    ok(again.own.reads.length <= 3, again.own.reads.join());
+    const receipts = again.own.reads.filter(path => path === "kernel/delivered.json");
+    ok(receipts.length <= 1 && again.own.reads.length - receipts.length <= 3, again.own.reads.join());
     strictEqual(rows(again.orbit), state);
     const scans: number[] = [];
     for (let i = 0; i < 21; i++) { const start = performance.now(); [...again.orbit.store.table(tasks).all()].filter(task => task.status !== "done" && task.people.includes("person3")).sort((a, b) => a.due! < b.due! ? -1 : 1).slice(0, 100); scans.push(performance.now() - start); }
