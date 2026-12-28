@@ -117,6 +117,7 @@ test("a parent due before a part and a task due before its prerequisite are both
     { code: "dueBeforePrerequisite", id: "c", other: "a", inheritedFrom: "b" },
   ]);
   assert.equal(graph.task("b")?.issues.length, 2);
+  assert.ok(graph.task("c")?.issues.some(issue => issue.code === "parentDueBeforePart"));
 });
 
 test("a nested part names every inherited deadline conflict once, even across an undated frame", () => {
@@ -158,6 +159,16 @@ test("a closed part has no actionable wait even though inherited waits still app
   ]);
   assert.deepEqual(graph.task("closed")?.waitingFor, []);
   assert.deepEqual(graph.task("sibling")?.roots, ["a"]);
+});
+
+test("a finished frame is not itself holding anyone up, even inside another unfinished frame", () => {
+  const graph = readGraph([
+    task("outer"), task("inner", { parent: "outer", state: "done" }),
+    task("part", { parent: "inner" }), task("later", { prerequisites: ["outer"] }),
+  ]);
+  assert.deepEqual(graph.task("inner")?.downstream, []);
+  assert.deepEqual(graph.task("part")?.downstream, ["later"]);
+  assert.deepEqual(graph.task("later")?.roots, ["part"]);
 });
 
 test("only active cycles are root causes; resolving a loop member can unlock someone outside the loop", () => {

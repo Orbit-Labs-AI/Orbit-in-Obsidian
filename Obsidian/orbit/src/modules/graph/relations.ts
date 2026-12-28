@@ -42,8 +42,12 @@ export function at<T>(items: ArrayLike<T>, i: number): T {
 
 function unique(ids: readonly string[] | undefined) {
   if (!ids?.length) return empty;
-  if (ids.length === 1 && ids[0]) return ids.slice();
-  return [...new Set(ids.filter(Boolean))].sort();
+  let previous = "";
+  for (const id of ids) {
+    if (id <= previous) return [...new Set(ids.filter(Boolean))].sort();
+    previous = id;
+  }
+  return ids.slice();
 }
 
 function pathTo(arcs: number[][], from: number, to: number, keep?: (a: number, b: number) => boolean) {
