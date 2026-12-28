@@ -1,4 +1,4 @@
-import { boardView, taskKind, todayParts, type BoardView, type Layout } from "../../contracts/board.ts"
+import { boardView, taskKind, todayParts, type BoardField, type BoardView, type Layout, type ShownField } from "../../contracts/board.ts"
 
 const TODAY: BoardView = {
   layout: "today", group: "today", levels: false, done: "all", order: [{ field: "due" }, { field: "priority" }, { field: "rank" }],
@@ -11,5 +11,31 @@ export function lookOf(kept: unknown): BoardView {
   return "layout" in kept && !read.layout ? { ...read, layout: "list" } : read
 }
 export const layoutOf = (view: BoardView) => (view.layout ?? "today") as Layout
-export const askedOf = (view: BoardView): BoardView => layoutOf(view) === "today" ? TODAY : { ...taskKind.views[layoutOf(view)], ...view }
+export const askedOf = (view: BoardView): BoardView => {
+  const layout = layoutOf(view)
+  if (layout === "today") return TODAY
+  const merged = { ...taskKind.views[layout], ...view }
+  return layout === "columns" && merged.group === null ? { ...merged, group: "status" } : merged
+}
 export const countedIn = (view: BoardView): BoardView => askedOf(layoutOf(view) === "today" ? { ...view, layout: "list" } : view)
+
+export function canUse(field: BoardField, kind: "column" | "group" | "order" | "filter", workspace: "solo" | "team", people: boolean): boolean {
+  const meta: ShownField = taskKind.fields[field]
+  if (!meta.can?.includes(kind)) return false
+  if (workspace === "solo" && meta.for === "team") return false
+  if (field === "assignees" && !people) return false
+  return true
+}
+
+export function fieldsOf(view: BoardView, workspace: "solo" | "team", people: boolean): readonly BoardField[] {
+  const layout = layoutOf(view), raw = view.fields ?? (layout === "today" ? taskKind.views.list.fields : taskKind.views[layout].fields) ?? []
+  const seen = new Set<BoardField>(), out: BoardField[] = []
+  for (const id of raw) {
+    if (!(id in taskKind.fields)) continue
+    const field = id as BoardField
+    if (seen.has(field) || !canUse(field, "column", workspace, people)) continue
+    seen.add(field)
+    out.push(field)
+  }
+  return out
+}

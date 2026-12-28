@@ -3,6 +3,7 @@ import { tasks as taskRecords } from "../../contracts/task.ts"
 import { implement, Refusal, type Json } from "../../kernel/index.ts"
 import { screens } from "../../ui/host.ts"
 import { mount, toast, type Words } from "../../ui/index.ts"
+import { localDay } from "../../shared/day.ts"
 import { callsOf } from "./moves.ts"
 import { Tasks } from "./tasks.ts"
 import { draw } from "./view/screen.ts"
@@ -18,7 +19,7 @@ export default implement(boardModule, context => ({
       return { shown: "offered" }
     },
     countWaiting(_, eye) {
-      const now = new Date(context.now()), today = new Date(now.getTime() - now.getTimezoneOffset() * 60_000).toISOString().slice(0, 10)
+      const today = localDay(context.now())
       const { items } = new Tasks([...eye.all(taskRecords)], { look: eye, me: context.me, device: context.device, workspace: context.workspace.kind, today })
       return { count: items.reduce((sum, item) => sum + Number(item.today === "for-me"), 0) }
     },

@@ -1,13 +1,15 @@
 import { layouts, type Layout } from "../../../contracts/board.ts"
-import { createTask, type Status } from "../../../contracts/task.ts"
+import { createTask } from "../../../contracts/task.ts"
 import type { Screen, Stay } from "../../../kernel/index.ts"
 import {
   AlertBar, Button, columns, component, derived, EmptyState, fill, FootLine, h, list, LoadingState, Page, PlainField, s, Segmented, sentence, state, type Child, type From, type Surface, type Words,
 } from "../../../ui/index.ts"
 import { Board, pair, type Row } from "./board.ts"
 import { due, finishing, project, steps, who } from "./change.ts"
+import { display, wordsOfDisplay } from "./display.ts"
 import { chips, faces, filters, inEffect, wordsOfFilter } from "./find.ts"
 import { Rows, whens } from "./rows.ts"
+import { BoardTable, factsFor } from "./table.ts"
 
 const words = {
   all: ["全部任务", "All tasks"], search: ["搜索任务", "Search tasks"], create: ["新建任务", "New task"], layout: ["布局", "Layout"], tasks: ["任务", "Tasks"],
@@ -15,7 +17,11 @@ const words = {
   backlog: ["另有 {n} 项待规划", "{n} more in the backlog"], open: ["看全部任务", "See all tasks"],
   shown: ["共 {n} 项", "{n} shown"], hiding: ["共 {n} 项，未显示：{parts}", "{n} shown, not shown: {parts}"], done: ["{n} 项已完成", "{n} done"], canceled: ["{n} 项已取消", "{n} canceled"], away: ["{n} 项已归档", "{n} archived"], filtered: ["{n} 项被筛选掉", "{n} left out by filters"], searched: ["{n} 项不含“{words}”", "{n} without “{words}”"],
   showDone: ["显示已完成的", "Show finished ones"], hideDone: ["隐藏已完成的", "Hide finished ones"], showCanceled: ["显示已取消的", "Show canceled ones"], hideCanceled: ["隐藏已取消的", "Hide canceled ones"], showArchived: ["显示已归档的", "Show archived ones"], hideArchived: ["隐藏已归档的", "Hide archived ones"], today: ["{n} 项在今天的页面上", "{n} on today’s page"],
-  circle: ["“{a}”和“{b}”互相放到了对方下面，请打开其中一项，选择它属于哪里。", "{a} and {b} were each put below the other. Open one of them and choose where it belongs."], choose: ["打开“{title}”", "Open {title}"],
+  circle: ["“{a}”和“{b}”互相放到了对方下面，请打开其中一项，选择它属于哪里。", "{a} and {b} were each put below the other. Open one of them and choose where it belongs."],
+  selfCircle: ["“{a}”被放到了自己下面，请打开它选择它属于哪里。", "{a} was put below itself. Open it and choose where it belongs."],
+  doubleId: ["“{title}”有两份重复编号，请打开核对。", "{title} appears twice with the same ID. Open it to check."],
+  missingParent: ["“{title}”的上级任务不在这台设备上。", "The parent of {title} isn’t on this device."],
+  choose: ["打开“{title}”", "Open {title}"],
 } as const satisfies Record<string, Words>
 
 const NARROW = 510
@@ -38,18 +44,22 @@ const Shown = component({
 }, ui => {
   const { board, rows } = ui.props.peek()
   const today = derived(() => rows.today()), items = derived(() => rows.items())
-  const means = (row: Row, lane: string) => board.means(row.item, lane as Status | "archived")
-  const move = (row: Row, lane: string, event: Event) => { const going = board.move(row.item, lane as Status | "archived", event); return going === "ask" ? finishing(board, row.item)(board.from(row.key, event)) : going }
+  const means = (row: Row, lane: string) => board.means(row.item, lane)
+  const move = (row: Row, lane: string, event: Event) => { const going = board.move(row.item, lane, event); return going === "ask" ? finishing(board, row.item)(board.from(row.key, event)) : going }
   const nothing = (): Child => board.tasks.value!.items.length === 0 ? h(First, { board })
     : board.layout.value === "today" ? h(EmptyState, { reason: words.nothing, primary: { label: words.open, onPress: () => board.show("list") } })
     : h(EmptyState, { reason: words.fits, kind: "filtered", primary: { label: words.clear, onPress: () => board.clear() } })
   return () => {
-    const { value: shown } = board.shown, layout = board.layout.value, view = board.asked.value
+    const { value: shown } = board.shown, layout = board.layout.value, view = board.asked.value, custom = board.view.value.fields !== undefined
     if (!shown || !board.code.value) return h(LoadingState, { shape: layout === "columns" ? "cards" : "rows", count: 8 })
-    const drawn = layout === "today" ? today.value : items.value, entries = rows.entries(drawn, view, drawn.length ? null : nothing())
+    const drawn = layout === "today" ? today.value : items.value
     if (!drawn.length) return nothing()
+    const facts = layout === "table" ? factsFor(board, board.fields.value, true) : layout === "list" && custom ? factsFor(board, board.fields.value, false) : layout === "columns" && custom ? factsFor(board, board.fields.value, false) : undefined
+    const entries = rows.entries(drawn, view, null, facts)
+    if (layout === "table") return h(BoardTable, { board, entries })
     if (layout !== "columns") { const own = { ...entries, key: layout }; return list<Row>(own) }
-    return columns<Row>({ ...entries, lanes: rows.lanes(), lane: rows.lane, by: "status", part: rows.part, parts: whens, group: rows.project, groups: rows.projects.value, widths: board.widths, means, onMove: move })
+    const by = view.group ?? "status"
+    return columns<Row>({ ...entries, lanes: rows.lanes(), lane: rows.lane, by, part: rows.part, parts: whens, ...by !== "project" && { group: rows.project, groups: rows.projects.value }, widths: board.widths, means, onMove: move })
   }
 })
 
@@ -65,19 +75,39 @@ const Foot = component({
   const parts = [hidden.done && fill(words.done, { n: hidden.done }), hidden.canceled && fill(words.canceled, { n: hidden.canceled }), hidden.archived && fill(words.away, { n: hidden.archived }), left && fill(words.filtered, { n: left }), hidden.search && fill(words.searched, { n: hidden.search, words: view.search ?? "" })].filter(one => typeof one === "object")
   return h(FootLine, {}, [
     sentence(parts.length ? fill(words.hiding, { n: shown.count, parts: [parts.map(one => one[0]).join("，"), parts.map(one => one[1]).join(", ")] }) : fill(words.shown, { n: shown.count }), {}),
-    hidden.done > 0 ? h(Button, { label: words.showDone, onPress: () => board.set({ done: "all" }) }) : board.layout.value === "list" && view.done === "all" && h(Button, { label: words.hideDone, onPress: () => board.set({ done: undefined }) }),
-    hidden.canceled > 0 ? h(Button, { label: words.showCanceled, onPress: () => board.set({ showCanceled: true }) }) : board.layout.value === "list" && view.showCanceled && h(Button, { label: words.hideCanceled, onPress: () => board.set({ showCanceled: undefined }) }),
+    hidden.done > 0 ? h(Button, { label: words.showDone, onPress: () => board.set({ done: "all" }) }) : (board.layout.value === "list" || board.layout.value === "table") && view.done === "all" && h(Button, { label: words.hideDone, onPress: () => board.set({ done: undefined }) }),
+    hidden.canceled > 0 ? h(Button, { label: words.showCanceled, onPress: () => board.set({ showCanceled: true }) }) : (board.layout.value === "list" || board.layout.value === "table") && view.showCanceled && h(Button, { label: words.hideCanceled, onPress: () => board.set({ showCanceled: undefined }) }),
     hidden.archived > 0 ? h(Button, { label: words.showArchived, onPress: () => board.set({ showArchived: true }) }) : view.showArchived && h(Button, { label: words.hideArchived, onPress: () => board.set({ showArchived: undefined }) }),
     (view.search !== undefined || view.filters !== undefined) && h(Button, { label: words.clear, onPress: () => board.clear() }),
   ])
 })
 
 const Faults = component({
-  id: "board-faults", name: ["需要处理的数据", "What needs attention"], purpose: ["两台设备各自改动后，有些任务互相放到了对方下面；写明是哪几项，怎样解决。", "After changes on two devices some tasks lie below each other: says which, and the way out."],
+  id: "board-faults", name: ["需要处理的数据", "What needs attention"], purpose: ["列出互相嵌套、编号重复或上级缺失的任务，并给出处理入口。", "Lists cycles, duplicate IDs and missing parents, with a way out for each."],
   props: { board: s.own<Board>() }, words, role: "none", keys: [], states: { rest: ["有一处", "One of them"] },
 }, () => ({ board }) => {
-  const one = board.tasks.value?.items.find(item => item.circle.length > 1), other = one && board.tasks.value!.byKey.get(one.circle.find(key => key !== one.key)!)
-  return one && other ? h(AlertBar, { tone: "warn", text: fill(words.circle, { a: one.title, b: other.title }), exits: [{ label: fill(words.choose, { title: one.title }), onPress: () => board.open(one) }] }) : null
+  const tasks = board.tasks.value, bars: Child[] = [], seen = new Set<string>()
+  if (!tasks) return null
+  for (const item of tasks.items) {
+    if (!item.circle.length) continue
+    const key = [...item.circle].sort().join("\n")
+    if (seen.has(key)) continue
+    seen.add(key)
+    const other = item.circle.length > 1 ? tasks.byKey.get(item.circle.find(id => id !== item.key)!) : undefined
+    const text = other ? fill(words.circle, { a: item.title, b: other.title }) : fill(words.selfCircle, { a: item.title })
+    bars.push(h(AlertBar, { key: `circle:${key}`, tone: "warn", text, exits: [{ label: fill(words.choose, { title: item.title }), onPress: () => board.open(item) }] }))
+  }
+  for (const issue of board.shown.value?.issues ?? []) {
+    if (issue.kind !== "duplicate-id" && issue.kind !== "missing-parent" && issue.kind !== "ambiguous-parent") continue
+    const key = `${issue.kind}:${issue.id}`
+    if (seen.has(key)) continue
+    seen.add(key)
+    const item = tasks.byKey.get(issue.id)
+    if (!item) continue
+    const text = issue.kind === "duplicate-id" ? fill(words.doubleId, { title: item.title }) : fill(words.missingParent, { title: item.title })
+    bars.push(h(AlertBar, { key, tone: "warn", text, exits: [{ label: fill(words.choose, { title: item.title }), onPress: () => board.open(item) }] }))
+  }
+  return bars.length ? bars : null
 })
 
 const BoardPage = component({
@@ -121,6 +151,7 @@ const BoardPage = component({
       tools: [
         some && h(PlainField, { label: words.search, placeholder: words.search, value: typed, place: "cell", icon: "search", kind: "words" }),
         some && h(Button, { label: wordsOfFilter, icon: "list-filter", onPress: filters(board) }),
+        some && !today && h(Button, { label: wordsOfDisplay, icon: "sliders-horizontal", onPress: display(board) }),
         h(Button, { label: words.create, icon: "plus", tone: "main", onPress: () => board.create() }),
       ],
       controls: some ? [h(Segmented, { label: words.layout, value: layout, options }), !today && found.length > 0 && found, !narrow.value && who.length > 0 && who] : [],

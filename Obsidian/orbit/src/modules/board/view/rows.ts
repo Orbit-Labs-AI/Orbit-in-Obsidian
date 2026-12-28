@@ -1,4 +1,4 @@
-import { taskKind, todayParts, type BoardView, type Head, type Name, type TodayPart } from "../../../contracts/board.ts"
+import { taskKind, todayParts, type BoardField, type BoardView, type Head, type Name, type TodayPart } from "../../../contracts/board.ts"
 import { statuses, type Status } from "../../../contracts/task.ts"
 import { daysBetween } from "../../../shared/day.ts"
 import { asWritten, Button, counted, derived, fill, formatDay, h, Path, sentence, StateMark, type Child, type Entries, type Fact, type Group, type Lane, type Live, type Step, type Words } from "../../../ui/index.ts"
@@ -89,22 +89,30 @@ export class Rows {
   whole = (row: Row) => this.#place(row.item, row.item.project)
   project = (row: Row) => String(row.item.project ?? "")
 
-  entries(rows: readonly Row[], view: BoardView, empty: Child): Entries<Row> {
+  #noneOf(field: string | null | undefined): Words {
+    const meta = field && field in taskKind.fields ? taskKind.fields[field as BoardField] : undefined
+    if (meta && this.board.alone && "noneAlone" in meta) return pair(meta.noneAlone)
+    if (meta && "none" in meta) return pair(meta.none)
+    return pair(taskKind.fields.project.none)
+  }
+
+  entries(rows: readonly Row[], view: BoardView, empty: Child, facts?: readonly Fact<Row>[]): Entries<Row> {
     const { board } = this, today = view.layout === "today", cell = (row: Row, id: string) => view.layout === "columns" ? id : `${String(row.group)}\n${id}`, keys = new Map(rows.map(row => [cell(row, row.id), row.key]))
+    const hasProject = !today && (view.group === "project" || board.fields.value.includes("project")), levels = view.levels !== false
     return {
-      label: words.tasks, place: `board/${view.layout}`, rows, empty, facts: view.layout === "columns" ? this.cards.value : this.facts.value, ...view.layout !== "columns" && { more: this.about }, id: this.id, name: this.name, sign: this.sign, done: today ? undefined : this.done, actions: this.actions, onOpen: this.open,
-      parent: row => row.item.parent && keys.get(cell(row, row.item.parent)) || (row.item.parent || today && row.item.project ? "\naway" : null),
-      belongs: today ? this.whole : this.under,
-      ...view.group && { group: this.group, groups: today ? this.parts(rows) : this.heads(board.shown.value?.groups ?? []) },
+      label: words.tasks, place: `board/${board.stay.me}/all/${view.layout}`, rows, empty, facts: facts ?? (view.layout === "columns" ? this.cards.value : this.facts.value), ...(view.layout !== "columns" && view.layout !== "table") && { more: this.about }, id: this.id, name: this.name, sign: this.sign, done: today ? undefined : this.done, actions: this.actions, onOpen: this.open,
+      ...levels && { parent: row => row.item.parent && keys.get(cell(row, row.item.parent)) || (row.item.parent || !hasProject && row.item.project ? "\naway" : null) },
+      belongs: hasProject ? this.under : this.whole,
+      ...view.group && { group: this.group, groups: today ? this.parts(rows) : this.heads(board.shown.value?.groups ?? [], rows) },
     }
   }
 
-  heads(groups: readonly Head[]): readonly Group[] {
-    const { board } = this, late = new Map(board.counts.value.values["project"]?.map(one => [one.value, one.overdue])), { search, filters } = board.view.value
-    const folds = !search && !filters && (board.shown.value?.count ?? 0) > MANY, mine = new Set(folds ? board.tasks.value!.items.filter(item => item.concerns.includes(board.stay.me) && (item.overdue || item.status === "in-progress")).map(item => item.project) : [])
+  heads(groups: readonly Head[], rows: readonly Row[] = []): readonly Group[] {
+    const { board } = this, by = board.asked.value.group ?? "project", late = new Map(board.counts.value.values[by]?.map(one => [one.value, one.overdue])), { search, filters } = board.view.value
+    const folds = !search && !filters && (board.shown.value?.count ?? 0) > MANY, mine = new Set(folds ? rows.filter(row => row.item.concerns.includes(board.stay.me) && (row.item.overdue || row.item.status === "in-progress")).map(row => row.group) : [])
     return groups.filter(head => !head.empty).map(head => {
-      const { all, done } = head, overdue = late.get(head.value) ?? 0, name: Words = head.value === null ? pair(taskKind.fields.project.none) : asWritten(head.label)
-      return { id: String(head.value ?? ""), name, more: overdue ? fill(words.progressLate, { all, done, late: overdue }) : fill(words.progress, { all, done }), folded: folds && !mine.has(head.value as Item["project"]) }
+      const { all, done } = head, overdue = late.get(head.value) ?? 0, name: Words = head.value === null ? this.#noneOf(by) : asWritten(head.label)
+      return { id: String(head.value ?? ""), name, more: overdue ? fill(words.progressLate, { all, done, late: overdue }) : fill(words.progress, { all, done }), folded: folds && !mine.has(head.value) }
     })
   }
 
@@ -122,13 +130,21 @@ export class Rows {
   items(): readonly Row[] { return this.board.shown.value?.rows.filter((row): row is Row => row.kind === "item" && !row.context) ?? [] }
 
   lanes(): readonly Lane[] {
-    const items = this.items().map(row => row.item), late = lateIn(items), lanes = Object.entries(statuses).map(([id, name]): Lane => {
-      const n = late.get(id as Status) ?? 0
-      return { id, name: pair(name), sign: h(StateMark, { state: id as Status, words: "none" }), folded: id === "done" || id === "canceled", ...n > 0 && { more: fill(words.lateIn, { n }) } }
+    const by = this.board.asked.value.group ?? "status"
+    if (by === "status") {
+      const items = this.items().map(row => row.item), late = lateIn(items), lanes = Object.entries(statuses).map(([id, name]): Lane => {
+        const n = late.get(id as Status) ?? 0
+        return { id, name: pair(name), sign: h(StateMark, { state: id as Status, words: "none" }), folded: id === "done" || id === "canceled", ...n > 0 && { more: fill(words.lateIn, { n }) } }
+      })
+      return items.some(item => item.status === "archived") ? [...lanes, { id: "archived", name: pair(archived) }] : lanes
+    }
+    const late = new Map(this.board.counts.value.values[by]?.map(one => [one.value, one.overdue]))
+    return (this.board.shown.value?.groups ?? []).map((head): Lane => {
+      const n = late.get(head.value) ?? 0
+      return { id: String(head.value ?? ""), name: head.value === null ? this.#noneOf(by) : asWritten(head.label), folded: head.empty, ...n > 0 && { more: fill(words.lateIn, { n }) } }
     })
-    return items.some(item => item.status === "archived") ? [...lanes, { id: "archived", name: pair(archived) }] : lanes
   }
-  lane = (row: Row) => row.item.status
+  lane = (row: Row) => (this.board.asked.peek().group ?? "status") === "status" ? row.item.status : String(row.group ?? "")
   part = (row: Row) => whenOf(row.item, this.board.today.peek())
 }
 export const whens: readonly Group[] = [

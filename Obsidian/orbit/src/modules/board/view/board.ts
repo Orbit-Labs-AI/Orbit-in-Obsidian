@@ -1,12 +1,13 @@
-import { looks, refusals, taskKind, updateLook, type BoardView, type Chip, type Filter, type ItemRow, type Layout, type Name, type RowSource, type Tally, type TodayPart } from "../../../contracts/board.ts"
+import { looks, refusals, taskKind, updateLook, type BoardField, type BoardView, type Chip, type Filter, type ItemRow, type Layout, type Name, type RowSource, type Tally, type TodayPart } from "../../../contracts/board.ts"
 import { items as itemPages, type Act, type ItemCode } from "../../../contracts/detail.ts"
 import { amongOf, openItem, openNew, showing } from "../../../contracts/detail.ts"
-import { projects as projectRecords, type Project } from "../../../contracts/project.ts"
-import { statuses, taskFields, taskItem, tasks as taskRecords, updateTask, type Assignee, type Status, type Task, type TaskKey } from "../../../contracts/task.ts"
-import { Refusal, undo, type ActId, type Revision, type Screen, type Stay } from "../../../kernel/index.ts"
+import { projects as projectRecords, type Project, type ProjectKey } from "../../../contracts/project.ts"
+import { priorities, statuses, taskFields, taskItem, tasks as taskRecords, updateTask, type Assignee, type Priority, type Status, type Task, type TaskKey } from "../../../contracts/task.ts"
+import { Refusal, undo, type ActId, type Key, type Revision, type Screen, type Stay } from "../../../kernel/index.ts"
 import { derived, fill, state, toast, type From, type Live, type State, type Surface, type Widths, type Words } from "../../../ui/index.ts"
-import { askedOf, countedIn, layoutOf, lookOf } from "../looks.ts"
-import { asAct, dropOf } from "../moves.ts"
+import { localDay } from "../../../shared/day.ts"
+import { askedOf, countedIn, fieldsOf, layoutOf, lookOf } from "../looks.ts"
+import { asAct, dropOf, type Drop } from "../moves.ts"
 import { planDrop } from "../rows/drop.ts"
 import { boardRows, tally, type BoardRows } from "../rows/rows.ts"
 import { knownIn, sourceOf, Tasks, valueOf, type Item } from "../tasks.ts"
@@ -27,10 +28,6 @@ const words = {
   to: ["移到“{state}”", "Move to {state}"], along: ["移到“{state}”，连同 {n} 项未完成的子任务", "Move to {state}, together with {n} open subtasks"],
 } as const satisfies Record<string, Words>
 
-const dayOf = (now: number) => {
-  const date = new Date(now)
-  return new Date(now - date.getTimezoneOffset() * 60_000).toISOString().slice(0, 10)
-}
 const untilMidnight = (now: number) => {
   const next = new Date(now)
   next.setHours(24, 0, 0, 0)
@@ -56,6 +53,7 @@ export class Board {
   readonly source: Live<RowSource<Item>>
   readonly layout: Live<Layout>
   readonly asked: Live<BoardView>
+  readonly fields: Live<readonly BoardField[]>
   readonly shown: Live<BoardRows<Item> | null>
   readonly counts: Live<Tally>
   readonly widths: State<Widths>
@@ -70,11 +68,11 @@ export class Board {
     this.surface = surface
     const { stay, life, ground, screen } = surface, { host, clock } = ground
     this.stay = stay
-    const place = `${stay.me}/all`, input = screen.input as { readonly view?: BoardView } | undefined, sizes = "board.widths", sized = host.keep.read(sizes)
+    const place = `${stay.me}/all`, input = screen.input as { readonly view?: BoardView } | undefined, sizes = `board/${place}/columns`, sized = host.keep.read(sizes)
     this.view = state<BoardView>(input?.view ?? lookOf(stay.get(looks, place)?.changed))
     this.widths = state<Widths>(isWidths(sized) ? sized : {})
     life.effect(() => { if (this.widths.value !== sized) host.keep.write(sizes, this.widths.value) })
-    this.today = state(dayOf(clock.now()))
+    this.today = state(localDay(clock.now()))
 
     let seen = true
     const late = new Map<State<never>, unknown>()
@@ -90,7 +88,7 @@ export class Board {
     life.own(stay.rights(() => { this.#editable = new WeakMap(); show(this.#rights, this.#rights.peek() + 1) }))
     life.own(stay.items(itemPages, all => { this.code.value = all.find(one => one.data.kind === taskKind.of)?.code }))
 
-    const day = () => { this.today.value = dayOf(clock.now()) }
+    const day = () => { this.today.value = localDay(clock.now()) }
     const alarm = () => { day(); life.after(untilMidnight(clock.now()), alarm) }
     alarm()
     life.effect(() => life.on(ground.win.value, "focus", day))
@@ -108,13 +106,17 @@ export class Board {
     this.known = derived(() => knownIn(this.tasks.value?.items ?? [], stay.me, stay.workspace.kind))
     this.source = derived(() => {
       const language = host.language.value
-      return sourceOf({ say: name => name[language], person: one => this.person(one), projects: this.projects.value, known: this.known.value }, { me: stay.me, today: this.today.value, workspace: stay.workspace.kind })
+      return sourceOf({ say: name => name[language], person: one => this.person(one), personOf: id => this.personOf(id), fileOf: key => this.fileName(key), items: this.tasks.value?.items ?? [], projects: this.projects.value, known: this.known.value }, { me: stay.me, today: this.today.value, workspace: stay.workspace.kind })
     })
     this.layout = derived(() => layoutOf(this.view.value))
     this.asked = derived(() => askedOf(this.view.value))
+    this.fields = derived(() => fieldsOf(this.view.value, stay.workspace.kind, this.people))
     let drawn: BoardRows<Item> | undefined
     this.shown = derived(() => this.#projects.value && this.tasks.value && (drawn = boardRows(this.tasks.value.items, this.source.value, this.asked.value, drawn)))
-    this.counts = derived(() => tally(this.tasks.value?.items ?? [], this.source.value, countedIn(this.view.value), { chips: Object.fromEntries(this.chips().map(([id, chip]) => [id, chip.filters])), fields: ["status", "project", "priority", "assignees"] }))
+    this.counts = derived(() => {
+      const base = ["status", "project", "priority", "assignees"], group = this.asked.value.group
+      return tally(this.tasks.value?.items ?? [], this.source.value, countedIn(this.view.value), { chips: Object.fromEntries(this.chips().map(([id, chip]) => [id, chip.filters])), fields: group && !base.includes(group) ? [...base, group] : base })
+    })
 
     stay.on(showing, ({ item, open }) => {
       const row = !open && this.shown.peek()?.rows.find(row => row.kind === "item" && !row.context && row.id === item)
@@ -137,6 +139,7 @@ export class Board {
   chips() { return Object.entries(CHIPS).filter(([, chip]) => !(this.alone && chip.for)) }
   person(one: Assignee) { return this.code.value?.nameOf("assignees", one, this.stay) ?? valueOf(one) }
   personOf(id: string) { return this.code.value?.nameOf("person", id, this.stay) ?? id }
+  fileName(key: string) { const name = this.stay.nameOf(key as Key); return name.includes("/") ? name.slice(name.lastIndexOf("/") + 1) : name }
 
   set(change: { readonly [K in keyof BoardView]?: BoardView[K] | undefined }) {
     this.view.value = Object.fromEntries(Object.entries({ ...this.view.peek(), ...change }).filter(([, value]) => value !== undefined)) as BoardView
@@ -165,6 +168,7 @@ export class Board {
     for (const [name, filter] of Object.entries(chip.filters)) this.filter(name, on ? undefined : filter)
   }
   clear() { this.#cameFromToday = false; this.set({ search: undefined, filters: undefined, done: undefined, showCanceled: undefined, showArchived: undefined }) }
+  resetDisplay() { this.set({ group: undefined, order: undefined, fields: undefined, levels: undefined, done: undefined, showCanceled: undefined, showArchived: undefined }) }
   all(part: TodayPart) { this.#cameFromToday = false; this.set({ layout: "list", search: undefined, filters: { today: [part] }, done: "all" }) }
 
   mayEdit(item: Item) {
@@ -242,25 +246,38 @@ export class Board {
     }
   }
 
-  #drop(item: Item, status: Status | "archived") {
-    if (item.status === "archived" || status === "archived") return { refused: item.status === "archived" ? "archived" : "to-archive", says: undefined } as const
-    const plan = planDrop(this.tasks.peek()!.items, this.source.peek(), this.asked.peek(), item.key, { kind: "group", value: status })
+  #drop(item: Item, lane: string) {
+    const by = this.asked.peek().group ?? "status"
+    if (item.status === "archived") return { refused: "archived" as const, says: undefined }
+    if (by === "status" && lane === "archived") return { refused: "to-archive" as const, says: undefined }
+    const value = lane === "" ? null : lane
+    const plan = planDrop(this.tasks.peek()!.items, this.source.peek(), this.asked.peek(), item.key, { kind: "group", value })
     if (!plan.ok) return { refused: plan.reason, says: plan.says } as const
-    const along = status === "done" ? this.tasks.peek()!.openBelow(item.key) : [], drop = dropOf({ key: item.key, status: item.row.status }, { status }, along.map(one => one.key))
-    return "refused" in drop ? { refused: drop.refused, says: undefined } as const : { drop, along }
+    const to: Drop = by === "status" ? { status: lane as Status } : by === "project" ? { project: value as ProjectKey | null } : by === "priority" ? { priority: lane as Priority } : by === "parents" ? { parent: value as TaskKey | null } : {}
+    if (!Object.keys(to).length) return { refused: "read-only" as const, says: undefined }
+    const along = by === "status" && lane === "done" ? this.tasks.peek()!.openBelow(item.key) : [], drop = dropOf({ key: item.key, status: item.row.status }, to, along.map(one => one.key))
+    return "refused" in drop ? { refused: drop.refused, says: undefined } as const : { drop, along, by, value }
   }
-  means(item: Item, status: Status | "archived"): Verdict {
-    const found = this.#drop(item, status)
-    if ("refused" in found || status === "archived") return { refused: pair("refused" in found && found.says || refusals["refused" in found ? found.refused : "to-archive"]) }
+  #laneWords(by: string, value: string | null): Words {
+    if (by === "status" && value && value in statuses) return pair(statuses[value as Status])
+    if (by === "priority" && value && value in priorities) return pair(priorities[value as Priority])
+    if (by === "project") { const name = value && this.projects.peek().find(one => one.key === value)?.name; return name ? [name, name] : pair(taskKind.fields.project.none) }
+    if (by === "parents") { const title = value && this.tasks.peek()?.byKey.get(value)?.title; return title ? [title, title] : pair(taskKind.fields.parents.none) }
+    const label = this.shown.peek()?.groups.find(head => head.value === value)?.label ?? String(value ?? "")
+    return [label, label]
+  }
+  means(item: Item, lane: string): Verdict {
+    const found = this.#drop(item, lane)
+    if ("refused" in found) return { refused: pair(found.says || refusals[found.refused]) }
     const may = this.stay.may(found.drop.by, found.drop.input)
     if (!may.yes) return { refused: pair(may.says) }
-    const state = pair(statuses[status])
+    const state = this.#laneWords(found.by, found.value)
     return found.along.length ? fill(words.along, { state, n: found.along.length }) : fill(words.to, { state })
   }
-  move(item: Item, status: Status | "archived", event: Event): Promise<Came> | "ask" {
-    const found = this.#drop(item, status)
+  move(item: Item, lane: string, event: Event): Promise<Came> | "ask" {
+    const found = this.#drop(item, lane)
     if ("refused" in found) return Promise.resolve("refused")
     if (found.along.length) return "ask"
-    return this.act(item, revision => asAct(found.drop, [revision(item.key)]), event, this.isNow(item))
+    return this.act(item, revision => asAct(found.drop, [revision(item.key)]), event, found.by === "status" ? this.isNow(item) : () => fill(words.saved, { title: item.title }))
   }
 }

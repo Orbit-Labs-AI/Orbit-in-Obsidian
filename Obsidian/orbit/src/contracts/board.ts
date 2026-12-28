@@ -45,6 +45,7 @@ export interface BoardView {
   readonly filters?: Filters
   readonly group?: string | null
   readonly order?: readonly Order[]
+  readonly fields?: readonly string[]
   readonly levels?: boolean
   readonly done?: "all" | number
   readonly showCanceled?: boolean
@@ -128,17 +129,18 @@ export const filter = either(
 ) as Type<Filter>
 
 export const layouts = {
-  today: { zh: "今天", en: "Today" }, list: { zh: "列表", en: "List" }, columns: { zh: "分列", en: "Columns" },
+  today: { zh: "今天", en: "Today" }, list: { zh: "列表", en: "List" }, table: { zh: "表格", en: "Table" }, columns: { zh: "分列", en: "Columns" },
 } as const satisfies Record<string, Name>
 export type Layout = keyof typeof layouts
 
 const field = text(60)
 export const boardView: Type<BoardView> = shape({
-  layout: maybe(one(layouts, { zh: "布局：今天、列表或分列", en: "The layout: today, list or columns" })),
+  layout: maybe(one(layouts, { zh: "布局：今天、列表、表格或分列", en: "The layout: today, list, table or columns" })),
   search: maybe(text(200, { zh: "标题、标签或项目里的文字", en: "Words in title, tags or project" })),
   filters: maybe(named(filter, boardLimits.filters, field, { zh: "每个字段要满足什么；同一字段的值满足一个即可", en: "What each field has to be; one of its values is enough" })),
   group: maybe(orNull(field, { zh: "按哪个字段分组；分列时就是列", en: "The field of the groups; with columns, of the columns" })),
   order: maybe(list(shape({ field, direction: maybe(one(["asc", "desc"])) }), boardLimits.order, { zh: "排序；rank 是手动顺序", en: "The order; rank is the order by hand" })),
+  fields: maybe(list(field, boardLimits.columns, { zh: "显示哪些字段，按这个顺序", en: "Which fields are shown, in this order" })),
   levels: maybe(flag({ zh: "子任务缩进在父任务下", en: "Subtasks stand below their parent" })),
   done: maybe(either(one(["all"]), whole(0, 100_000)), { zh: "显示多少已完成的，最近完成的在先", en: "How many finished ones are shown, the latest first" }),
   showCanceled: maybe(flag({ zh: "显示已取消的", en: "Show canceled ones" })),
@@ -151,27 +153,46 @@ export const todayParts = {
 } as const satisfies Record<string, Name>
 export type TodayPart = keyof typeof todayParts
 
-export interface ShownField { readonly name: Name; readonly alone?: Name; readonly for?: "team"; readonly none?: Name; readonly noneAlone?: Name }
+export interface ShownField {
+  readonly name: Name
+  readonly alone?: Name
+  readonly for?: "team"
+  readonly none?: Name
+  readonly noneAlone?: Name
+  readonly can?: readonly ("column" | "group" | "order" | "filter")[]
+  readonly width?: number
+  readonly least?: number
+  readonly rare?: true
+}
 export interface Chip { readonly name: Name; readonly filters: Filters; readonly tone?: "crit" | "warn" | "ai"; readonly for?: "team" }
 const said = (zh: string, en: string): Name => ({ zh, en })
 export const taskKind = {
   of: "task",
   name: said("任务", "Tasks"),
   fields: {
-    title: { name: said("标题", "Title") },
-    status: { name: said("状态", "Status"), none: said("状态无法读取", "State can't be read") },
-    due: { name: said("截止日期", "Due date"), none: said("没有日期", "No date") },
-    assignees: { name: said("负责人", "Assignee"), alone: said("Agent", "Agent"), none: said("还没有人", "Nobody yet"), noneAlone: said("没有交给 Agent", "With no agent") },
-    project: { name: said("项目", "Project"), none: said("没有项目", "No project") },
-    priority: { name: said("优先级", "Priority") },
-    waits: { name: said("在等什么", "Waits for") },
-    acceptor: { name: said("验收人", "Acceptor"), for: "team" },
-    finished: { name: said("完成时间", "Finished") },
-    rank: { name: said("手动排序", "Manual order") },
-    ready: { name: said("可开始", "Ready") },
-    overdue: { name: said("逾期", "Overdue") },
-    concerns: { name: said("与谁有关", "Concerns"), for: "team" },
-    today: { name: said("今天的位置", "Place on Today") },
+    title: { name: said("标题", "Title"), can: ["order", "filter"], width: 34, least: 26 },
+    status: { name: said("状态", "Status"), none: said("状态无法读取", "State can't be read"), can: ["column", "group", "order", "filter"], width: 9 },
+    due: { name: said("截止日期", "Due date"), none: said("没有日期", "No date"), can: ["column", "order", "filter"], width: 10 },
+    assignees: { name: said("负责人", "Assignee"), alone: said("Agent", "Agent"), none: said("还没有人", "Nobody yet"), noneAlone: said("没有交给 Agent", "With no agent"), can: ["column", "group", "order", "filter"], width: 11 },
+    project: { name: said("项目", "Project"), none: said("没有项目", "No project"), can: ["column", "group", "order", "filter"], width: 14 },
+    priority: { name: said("优先级", "Priority"), can: ["column", "group", "order", "filter"], width: 7 },
+    waits: { name: said("在等什么", "Waits for"), can: ["column", "filter"], width: 20 },
+    files: { name: said("笔记", "Notes"), none: said("没有笔记", "No note"), can: ["column", "group", "filter"], width: 16 },
+    tags: { name: said("标签", "Tags"), none: said("没有标签", "No tag"), can: ["column", "group", "filter"], width: 12 },
+    subtasks: { name: said("子任务", "Subtasks"), can: ["column", "order"], width: 7 },
+    acceptor: { name: said("验收人", "Acceptor"), for: "team", none: said("没有验收人", "No acceptor"), can: ["column", "group", "filter"], width: 10 },
+    parents: { name: said("父任务", "Parent task"), none: said("没有父任务", "No parent task"), can: ["column", "group", "filter"], width: 18 },
+    start: { name: said("开始日期", "Start date"), none: said("没有日期", "No date"), can: ["column", "order", "filter"], width: 10, rare: true },
+    estimate: { name: said("预计用时", "Estimate"), can: ["column", "order", "filter"], width: 7, rare: true },
+    askedBy: { name: said("提出人", "Asked by"), for: "team", none: said("不详", "Unknown"), can: ["column", "group", "filter"], width: 10, rare: true },
+    created: { name: said("新建时间", "Created"), can: ["column", "order", "filter"], width: 10, rare: true },
+    changed: { name: said("修改时间", "Changed"), can: ["column", "order", "filter"], width: 10, rare: true },
+    finished: { name: said("完成时间", "Finished"), can: ["column", "order", "filter"], width: 10, rare: true },
+    rank: { name: said("手动排序", "Manual order"), can: ["order"] },
+    ready: { name: said("可开始", "Ready"), can: ["filter"] },
+    overdue: { name: said("逾期", "Overdue"), can: ["filter"] },
+    concerns: { name: said("与谁有关", "Concerns"), for: "team", can: ["filter"] },
+    today: { name: said("今天的位置", "Place on Today"), can: ["filter"] },
   },
   chips: {
     overdue: { name: said("逾期", "Overdue"), tone: "crit", filters: { overdue: [true] } },
@@ -183,8 +204,9 @@ export const taskKind = {
   },
   views: {
     today: { layout: "today" },
-    list: { layout: "list", group: "project", order: [{ field: "due" }, { field: "rank" }], levels: true, done: 0 },
-    columns: { layout: "columns", group: "status", order: [{ field: "due" }, { field: "rank" }], levels: true, done: "all", showCanceled: true },
+    list: { layout: "list", group: "project", order: [{ field: "due" }, { field: "rank" }], fields: ["priority", "assignees", "status", "due"], levels: true, done: 0 },
+    table: { layout: "table", group: "project", order: [{ field: "due" }, { field: "rank" }], fields: ["status", "assignees", "due", "priority", "project", "waits"], levels: true, done: 0 },
+    columns: { layout: "columns", group: "status", order: [{ field: "due" }, { field: "rank" }], fields: ["waits", "assignees", "priority", "due"], levels: true, done: "all", showCanceled: true },
   },
 } as const satisfies { readonly of: string; readonly name: Name; readonly fields: Readonly<Record<string, ShownField>>; readonly chips: Readonly<Record<string, Chip>>; readonly views: Readonly<Record<Layout, BoardView>> }
 export type BoardField = keyof typeof taskKind.fields
@@ -263,7 +285,7 @@ export const countWaiting = operation({
 export const boardMain = view({ id: "board.main", feature: "board.open", name: { zh: "看板", en: "Board" }, icon: "square-kanban", place: "main", input: openBoard.input, type: "orbit-board", replaces: ["personal/orbit-board/view/orbit-board", "team/orbit-board/view/orbit-board"] })
 
 export const boardModule = contract({
-  id: "board", name: { zh: "看板", en: "Board" }, what: { zh: "把任务显示为今天、列表和分列。", en: "Tasks as Today, list and columns." },
+  id: "board", name: { zh: "看板", en: "Board" }, what: { zh: "把任务显示为今天、列表、表格和分列。", en: "Tasks as Today, list, table and columns." },
   needs: [taskModule, detailModule], reads: [tasks, projects],
   collections: [looks],
   operations: { countWaiting, moveCard, openBoard, updateLook },

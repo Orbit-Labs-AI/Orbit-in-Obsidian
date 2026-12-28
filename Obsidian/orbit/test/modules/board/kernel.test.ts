@@ -4,7 +4,7 @@ import { boardModule, countWaiting, looks, moveCard, updateLook } from "../../..
 import { detailModule } from "../../../src/contracts/detail.ts"
 import { editorModule } from "../../../src/contracts/editor.ts"
 import { createProject } from "../../../src/contracts/project.ts"
-import { archiveTask, createTask, submitTask, tasks, updateTask, type Task, type TaskKey } from "../../../src/contracts/task.ts"
+import { archiveTask, createTask, submitTask, taskItem, tasks, updateTask, type Task, type TaskKey } from "../../../src/contracts/task.ts"
 import { undo, type Module, type Orbit, type Refusal } from "../../../src/kernel/index.ts"
 import { asAct, dropOf } from "../../../src/modules/board/moves.ts"
 import type { Board } from "../../../src/modules/board/view/board.ts"
@@ -76,12 +76,30 @@ test("what waits for a person is counted without a board, and in a team only wha
   strictEqual((await world.finish(me.call(countWaiting, {}))).out.count, 1)
 })
 
-test("the board remembers on this device how it looked, and forgets it on demand", async () => {
-  const { world, me } = await desk(), place = "ada/all", changed = { layout: "columns", filters: { overdue: [true] } }
+test("the board remembers on this device how it looked, including table fields, grouping, order and levels, and forgets it on demand", async () => {
+  const { world, me } = await desk(), place = "ada/all", changed = { layout: "table", group: "priority", order: [{ field: "title", direction: "desc" as const }], fields: ["status", "due", "estimate", "tags"], levels: false, done: "all" as const, showCanceled: true, showArchived: true, filters: { overdue: [true] } }
   await world.finish(me.call(updateLook, { place, changed }))
   deepStrictEqual(me.get(looks, place)!.changed, changed)
   await world.finish(me.call(updateLook, { place, changed: null }))
   strictEqual(me.get(looks, place)!.changed, null)
+})
+
+test("in-place table field writes (project, start, estimate, tags, parent) go through task operations and undo cleanly", async () => {
+  const { world, orbit, me, make, row } = await desk(), guide = (await world.finish(me.call(createProject, { name: "Guide" }))).out.project
+  const parent = await make({ title: "Book" }), key = await make({ title: "Chapter" })
+  const write = async <F extends keyof typeof taskItem.fields>(field: F, value: unknown) => {
+    const cur = row(key), built = (taskItem.fields[field]!.write as (seen: { key: TaskKey; title: string; revision: Task["$"]["revision"] }, value: unknown) => ReturnType<typeof asAct>)({ key, title: cur.title, revision: cur.$.revision }, value)
+    return world.finish(me.call(built.by, built.input, { expect: built.expect, press: orbit.press() }))
+  }
+  await write("project", guide)
+  strictEqual(row(key).project, guide)
+  await write("start", "2027-01-02")
+  await write("estimate", 3.5)
+  await write("tags", { add: ["print"] })
+  const { act } = await write("parent", parent)
+  deepStrictEqual([row(key).start, row(key).estimate, row(key).tags, row(key).parent], ["2027-01-02", 3.5, ["print"], parent])
+  await world.finish(me.call(undo, { act: act! }, { press: orbit.press() }))
+  strictEqual(row(key).parent, null)
 })
 
 async function apart() {

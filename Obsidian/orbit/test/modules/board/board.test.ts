@@ -2,11 +2,13 @@ import { deepEqual, equal, ok } from "node:assert/strict"
 import { test } from "node:test"
 import { boardModule, boardView, moveCard, refusals, taskKind, todayParts, type BoardView, type Put } from "../../../src/contracts/board.ts"
 import { finishTask, statuses, steps, taskModule, type Status, type Task, type TaskKey } from "../../../src/contracts/task.ts"
-import { askedOf, countedIn, lookOf } from "../../../src/modules/board/looks.ts"
+import { askedOf, countedIn, fieldsOf, lookOf } from "../../../src/modules/board/looks.ts"
+import { orderOf, sortOf } from "../../../src/modules/board/view/table.ts"
 import { callsOf, dropOf, stepsTo } from "../../../src/modules/board/moves.ts"
 import { planDrop } from "../../../src/modules/board/rows/drop.ts"
 import { boardRows, tally } from "../../../src/modules/board/rows/rows.ts"
-import { knownIn, lateIn, Tasks } from "../../../src/modules/board/tasks.ts"
+import { localDay } from "../../../src/shared/day.ts"
+import { knownIn, lateIn, Tasks, whenOf } from "../../../src/modules/board/tasks.ts"
 import { partsOfToday, type ForToday } from "../../../src/modules/board/today.ts"
 import { data, reading } from "./world.ts"
 
@@ -59,7 +61,8 @@ test("a card that is archived goes nowhere until it is out of the archive, and n
 })
 
 test("a look that this version can't read whole keeps what it can read, and an unknown layout is the list", () => {
-  deepEqual(lookOf({ layout: "table", search: "ink", fields: ["due"], filters: { status: ["todo"] } }), { layout: "list", search: "ink", filters: { status: ["todo"] } })
+  deepEqual(lookOf({ layout: "canvas", search: "ink", swimlane: "project", filters: { status: ["todo"] } }), { layout: "list", search: "ink", filters: { status: ["todo"] } })
+  deepEqual(lookOf({ layout: "table", fields: ["due", "status"], group: null, order: [{ field: "title", direction: "desc" }], levels: false }), { layout: "table", fields: ["due", "status"], group: null, order: [{ field: "title", direction: "desc" }], levels: false })
   deepEqual(lookOf({ layout: "columns", done: "some", levels: false }), { layout: "columns", levels: false })
   for (const kept of [undefined, null, "list", 3, []]) deepEqual(lookOf(kept), {})
 })
@@ -181,5 +184,59 @@ test("alone, no word of the board names a colleague and no field of the team can
   deepEqual(knownIn([{ ...alone.items[0]!, assignees: [{ to: "person", person: "linche" as never }] }], "linche", "solo"), [])
   for (const chip of Object.values(taskKind.chips)) if (!("for" in chip)) ok(!team.test(chip.name.zh + chip.name.en), chip.name.en)
   const { source } = reading(data("solo"))
-  deepEqual(["acceptor", "concerns"].filter(name => name in source.fields), [])
+  deepEqual(["acceptor", "askedBy", "concerns"].filter(name => name in source.fields), [])
+  deepEqual(fieldsOf({ layout: "table", fields: ["status", "acceptor", "askedBy", "assignees", "due"] }, "solo", false), ["status", "due"])
+  deepEqual(fieldsOf({ layout: "table", fields: ["status", "acceptor", "askedBy", "assignees", "due"] }, "solo", true), ["status", "assignees", "due"])
+})
+
+test("Display grouping, sorting, fields and counts match a slow linear count on ugly, solo and broken", () => {
+  for (const name of ["ugly", "solo", "broken"] as const) {
+    const { items, source } = reading(data(name))
+    for (const group of ["project", "status", "priority", "assignees", "tags", "parents", null] as const) {
+      for (const levels of [true, false]) {
+        for (const done of [0, "all"] as const) {
+          const view: BoardView = { layout: "table", group, levels, done, showCanceled: done === "all" }
+          const result = boardRows(items, source, view)
+          const expectedDone = items.filter(one => one.status === "done").length
+          const expectedCanceled = items.filter(one => one.status === "canceled").length
+          const expectedArchived = items.filter(one => one.status === "archived").length
+          const expectedOpen = items.length - expectedDone - expectedCanceled - expectedArchived
+          const expectedShown = expectedOpen + (done === "all" ? expectedDone + expectedCanceled : 0)
+          equal(result.count, expectedShown, `${name} group=${String(group)} levels=${levels} done=${done}`)
+          equal(result.hidden.done, done === "all" ? 0 : expectedDone, `${name} hidden.done`)
+          equal(result.hidden.canceled, done === "all" ? 0 : expectedCanceled, `${name} hidden.canceled`)
+          equal(result.hidden.archived, expectedArchived, `${name} hidden.archived`)
+          equal(result.rows.filter(row => row.kind === "item" && !row.context).length, expectedShown, `${name} non-context rows`)
+          if (group !== null) {
+            equal(result.groups.reduce((sum, head) => sum + head.count, 0), expectedShown, `${name} group sum`)
+          }
+        }
+      }
+    }
+    for (const field of ["title", "due", "priority", "status", "subtasks", "start", "created", "changed", "finished", "rank"] as const) {
+      for (const direction of ["asc", "desc"] as const) {
+        const ordered = boardRows(items, source, { layout: "table", group: null, levels: false, done: "all", showCanceled: true, order: [{ field, direction }] })
+        deepEqual(ordered.issues.filter(one => one.kind === "unknown-field"), [], `${name} order ${field}`)
+        equal(ordered.count, items.filter(one => one.status !== "archived").length, `${name} order ${field} count`)
+      }
+    }
+  }
+})
+
+test("table sort, columns fallback when ungrouped, subtask counts and estimate sums hold", () => {
+  equal(askedOf({ layout: "columns", group: null }).group, "status")
+  equal(askedOf({ layout: "table", group: null }).group, null)
+  equal(askedOf({ layout: "list", group: null }).group, null)
+  deepEqual(sortOf([{ field: "title", direction: "desc" }]), { id: "", down: true })
+  deepEqual(sortOf([{ field: "due" }, { field: "rank" }]), { id: "due", down: false })
+  equal(sortOf([{ field: "rank" }]), null)
+  deepEqual(orderOf({ id: "", down: false }), [{ field: "title", direction: "asc" }, { field: "rank" }])
+  deepEqual(orderOf(null), [{ field: "rank" }])
+  const { items, source } = reading(data("ugly"), "linche", rows => rows.map((row, at) => at < 3 ? { ...row, estimate: at + 1 } as Task : row))
+  const parent = items.find(one => one.key === "task:U-001")!
+  ok(parent.subtasks.all >= 1)
+  const shown = boardRows(items, source, { layout: "table", group: null, done: "all", showCanceled: true, levels: false })
+  equal(shown.sums["estimate"], 6)
+  const finished = "2026-12-21T20:00:00Z", doneItem = { ...items[0]!, status: "done" as const, finished }
+  equal(whenOf(doneItem, "2026-12-29"), localDay(finished) >= "2026-12-22" ? "just" : "before")
 })

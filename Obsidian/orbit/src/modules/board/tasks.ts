@@ -3,7 +3,7 @@ import type { Seen } from "../../contracts/detail.ts"
 import type { Project, ProjectKey } from "../../contracts/project.ts"
 import { nameOfAssignee, priorities, statuses, tasks as taskRecords, type Assignee, type Status, type Task, type TaskKey, type Waiting } from "../../contracts/task.ts"
 import type { Look } from "../../kernel/index.ts"
-import { addDays } from "../../shared/day.ts"
+import { addDays, localDay } from "../../shared/day.ts"
 import { accepted, acceptorOf, concerns, heldOf, identities, type Acceptance } from "../../shared/held.ts"
 import { closed, TaskIndex } from "../../shared/tasks.ts"
 import { partsOfToday } from "./today.ts"
@@ -24,6 +24,10 @@ export interface Item {
   readonly overdue: boolean
   readonly acceptance: Acceptance
   readonly acceptor: string | null
+  readonly askedBy: string | null
+  readonly subtasks: { readonly done: number; readonly all: number }
+  readonly created: string | null
+  readonly changed: string | null
   readonly assignees: readonly Assignee[]
   readonly who: readonly string[]
   readonly concerns: readonly string[]
@@ -50,11 +54,14 @@ export class Tasks {
       const held = heldOf(row, who, (field, member) => look.wrote(taskRecords, row.key, field, member), nameOfAssignee)
       const acceptance = accepted(row, index.openBelow(row.key)), waiting = closed(row) || row.archived ? [] : index.waiting(row.key)
       const status: Item["status"] = row.archived ? "archived" : row.status, path = index.parents(row.key).map(key => ({ key, title: index.rows.get(key)!.title }))
+      const kids = (index.children.get(row.key) ?? []).map(key => index.rows.get(key)!).filter(child => !child.archived)
       return {
         key: row.key, title: row.title, row, status, parent: path.at(-1)?.key ?? null, path, project: index.project(row.key), due: row.due,
         finished: row.status === "done" ? look.wrote(taskRecords, row.key, "status")?.at ?? null : null,
         waiting, waits: waiting.length > 0, ready: !row.archived && index.ready.has(row.key), overdue: !row.archived && !closed(row) && !!row.due && row.due < today,
-        acceptance, acceptor: acceptorOf(held), assignees: held.assignees, who: held.assignees.map(valueOf), concerns: concerns({ ...held, acceptance }), circle: index.circles.get(row.key) ?? [],
+        acceptance, acceptor: acceptorOf(held), askedBy: held.askedBy, subtasks: { done: kids.filter(child => child.status === "done").length, all: kids.length },
+        created: row.$.made.at ?? null, changed: row.$.last.at ?? null,
+        assignees: held.assignees, who: held.assignees.map(valueOf), concerns: concerns({ ...held, acceptance }), circle: index.circles.get(row.key) ?? [],
       }
     })
     const parts = partsOfToday(found.map(one => ({ ...one, status: one.row.status, archived: one.row.archived })), me)
@@ -80,18 +87,31 @@ export const valueOf = (one: Assignee): string => one.to === "agent" ? one.agent
 export interface Naming {
   readonly say: (name: Name) => string
   readonly person: (one: Assignee) => string
+  readonly personOf?: (id: string) => string
+  readonly fileOf?: (key: string) => string
+  readonly items?: readonly Item[]
   readonly projects: readonly Project[]
   readonly known: readonly Assignee[]
 }
 
 const fold = (words: string) => words.normalize("NFKC").toLowerCase()
 
-export function sourceOf({ say, person, projects, known }: Naming, { me, today, workspace }: Pick<Asking, "me" | "today" | "workspace">): RowSource<Item> {
+export function sourceOf({ say, person, personOf = id => id, fileOf = key => key, items = [], projects, known }: Naming, { me, today, workspace }: Pick<Asking, "me" | "today" | "workspace">): RowSource<Item> {
   const names = new Map<string, string>(projects.map(one => [one.key, one.name])), hay = new WeakMap<Item, string>()
   const words = (options: Readonly<Record<string, Name>>) => Object.entries(options).map(([value, name]) => ({ value, label: say(name) }))
   const plain = (read: (item: Item) => Value | readonly Value[], more: Partial<Field<Item>> = {}): Field<Item> => ({ read, ...more })
-  const none = (field: "status" | "due" | "project") => say(taskKind.fields[field].none)
+  const none = (field: "status" | "due" | "project" | "files" | "tags" | "acceptor" | "parents" | "start" | "askedBy") => say(taskKind.fields[field].none)
   const context: FilterContext = { me, today, myAgents: known.filter(one => one.to === "agent" && one.person === me).map(valueOf), weekStartsOn: 1 }
+  const people = new Map<string, string>(known.filter(one => one.to === "person").map(one => [one.person, person(one)]))
+  const parentValues = new Map<string, string>(), tagSet = new Set<string>(), fileMap = new Map<string, string>()
+  for (const item of items) {
+    if (item.acceptor && !people.has(item.acceptor)) people.set(item.acceptor, personOf(item.acceptor))
+    if (item.askedBy && !people.has(item.askedBy)) people.set(item.askedBy, personOf(item.askedBy))
+    if (item.subtasks.all > 0) parentValues.set(item.key, item.title)
+    for (const tag of item.row.tags) tagSet.add(tag)
+    for (const file of item.row.files) if (!fileMap.has(file)) fileMap.set(file, fileOf(file))
+  }
+  const personList = [...people.entries()].map(([value, label]) => ({ value, label }))
   const fields: Record<BoardField, Field<Item>> = {
     title: plain(item => item.title),
     status: plain(item => item.status, { writable: true, values: [...words(statuses), { value: "archived", label: say(archived) }], none: none("status") }),
@@ -100,7 +120,16 @@ export function sourceOf({ say, person, projects, known }: Naming, { me, today, 
     project: plain(item => item.project, { writable: true, none: none("project"), values: projects.map(one => ({ value: one.key, label: one.name })) }),
     priority: plain(item => item.row.priority, { writable: true, values: words(priorities).reverse() }),
     waits: plain(item => item.waits),
-    acceptor: plain(item => item.acceptor),
+    files: plain(item => item.row.files, { multiple: true, none: none("files"), values: [...fileMap.entries()].map(([value, label]) => ({ value, label })) }),
+    tags: plain(item => item.row.tags, { multiple: true, none: none("tags"), values: [...tagSet].sort().map(value => ({ value, label: value })) }),
+    subtasks: plain(item => item.subtasks.all),
+    acceptor: plain(item => item.acceptor, { none: none("acceptor"), values: personList }),
+    parents: plain(item => item.parent, { writable: true, none: none("parents"), values: [...parentValues.entries()].map(([value, label]) => ({ value, label })) }),
+    start: plain(item => item.row.start, { none: none("start") }),
+    estimate: plain(item => item.row.estimate, { sum: true }),
+    askedBy: plain(item => item.askedBy, { none: none("askedBy"), values: personList }),
+    created: plain(item => item.created),
+    changed: plain(item => item.changed),
     finished: plain(item => item.finished),
     rank: plain(item => item.row.rank, { writable: true }),
     ready: plain(item => item.ready),
@@ -137,6 +166,6 @@ export function lateIn(items: readonly Item[]): ReadonlyMap<Item["status"], numb
 
 const WEEK = 7
 export function whenOf(item: Item, today: string): "overdue" | "week" | "later" | "none" | "just" | "before" {
-  if (item.status === "done" || item.status === "canceled") return item.finished && item.finished.slice(0, 10) >= addDays(today, -WEEK) ? "just" : "before"
+  if (item.status === "done" || item.status === "canceled") return item.finished && localDay(item.finished) >= addDays(today, -WEEK) ? "just" : "before"
   return !item.due ? "none" : item.due < today ? "overdue" : item.due <= addDays(today, WEEK) ? "week" : "later"
 }
