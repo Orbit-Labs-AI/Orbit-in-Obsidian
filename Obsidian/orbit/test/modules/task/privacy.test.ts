@@ -17,6 +17,8 @@ test("a hidden child cannot be identified in an open-below refusal, a page, a co
   const { out } = await world.finish(orbit.me.call(createTask, { title: "Book", subtasks: [{ title: "Confidential child" }] }));
   const parent = out.tasks[0]!, child = out.tasks[1]!;
   hidden.add(child);
+  await assert.rejects(world.finish(bob.call(updateTask, { tasks: [child], set: { title: "Leaked" } })), { code: "missing" });
+  assert.equal(orbit.me.get(tasks, child)?.title, "Confidential child");
   const read = async () => (await world.finish(bob.call(getTask, { task: parent }))).out;
   const before = await read();
   assert.deepEqual([before.partial, before.subtasks.rows, before.facts?.ready, before.facts?.next], [false, [], true, true]);
