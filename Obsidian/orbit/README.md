@@ -23,7 +23,7 @@ npm run check:docs
 node Obsidian/orbit/test/e2e/lifecycle.mjs
 ```
 
-`npm run build` replaces `Obsidian/orbit/dist/`. For another destination, use `npm run build -- --out <folder>` with a new or empty folder. Only `main.js`, `manifest.json` and, when present, `styles.css` ship. Do not commit them from the build folder. [The build](scripts/build.ts) checks each file against its reviewed byte budget and the 5,000,000-byte sync limit. Put an optional `styles.css` in `src/ui/`; local `@import` rules are bundled.
+`npm run build` replaces `Obsidian/orbit/dist/`. For another destination, use `npm run build -- --out <folder>` with a new or empty folder. Only `main.js`, `manifest.json` and, when present, `styles.css` ship. Do not commit them from the build folder. [The build](scripts/build.ts) enforces a single 3,000,000-byte budget for `main.js`, the other files’ individual budgets and a 5,000,000-byte sync limit per file. Put an optional `styles.css` in `src/ui/`; local `@import` rules are bundled.
 
 Pass test files or parts of filenames after `npm test --`; omit filters for all offline tests. The runner accepts `*.test.*` in TypeScript and JavaScript, including `.mjs` and `.cjs`, and finishes all batches before reporting failure. `test:changed` follows imports, including types and dynamic imports, through helpers in this package and its siblings. Refer to fixtures with `new URL("./note.md", import.meta.url)`; a changed fixture under `test/` with no known importer selects the nearest enclosing suite.
 
@@ -35,12 +35,15 @@ The last command needs Obsidian Desktop. The [isolated harness](../orbit-collab-
 
 | Under `src/` | May also import |
 | --- | --- |
-| `shared/` | None. Use plain ECMAScript without DOM, Obsidian or Node globals. |
+| `main.ts` | `kernel`, `contracts`, `platform`, `ui`, `shared`, the module registry and Obsidian |
+| `modules/index.ts` | `kernel`, `contracts` and module implementations |
+| `contracts/` | `kernel` |
+| `shared/` | Types from `contracts` only. Use plain ECMAScript without DOM, Obsidian or Node globals. |
 | `kernel/` | `shared` |
-| `platform/` | `kernel`, `shared`, Obsidian. Only `platform/desktop/` can import Node or Electron. Enter it with a literal `import()` from platform code on desktop only. |
-| `ui/` | `kernel`, `shared`, Obsidian |
-| `modules/<id>/` | `kernel`, `ui`, `shared` and `import type` from `platform`. Never another module. |
-| `workers/` | `kernel`, `shared` |
+| `platform/` | `kernel`, `contracts`, `shared`, Obsidian. Only `platform/desktop/` can import Node or Electron. Enter it with a literal `import()` from platform code on desktop only. |
+| `ui/` | `kernel`, `contracts`, `shared`, Obsidian |
+| `modules/<id>/` | `kernel`, `contracts`, `ui`, `shared` and `import type` from `platform`. Never another module. |
+| `workers/` | `kernel`, `shared` and types from `contracts` |
 
 - Module: Add `src/modules/<id>/` and matching `*.test.ts` files in `test/modules/<id>/`. Register one `{ of, load }` entry in `src/modules/index.ts`. Use ES modules, explicit `.ts` imports and syntax that Node can strip.
 - Worker: Add `src/workers/<id>.ts`. Put helpers in subfolders; only files directly under `src/workers/` become worker entries. Platform code passes the ID to [the worker factory](src/platform/worker.ts) and terminates the worker on disposal. Its code is embedded in `main.js` and runs from a Blob.
