@@ -5,7 +5,7 @@ import { detailModule } from "../../../src/contracts/detail.ts"
 import { editorModule } from "../../../src/contracts/editor.ts"
 import { createProject } from "../../../src/contracts/project.ts"
 import { archiveTask, createTask, deletedPlaces, deleteTask, submitTask, tasks, updateTask, type DeletedPlace, type Task, type TaskKey } from "../../../src/contracts/task.ts"
-import { undo, type Module, type Orbit, type Refusal } from "../../../src/kernel/index.ts"
+import { contract, implement, undo, type Module, type Orbit, type Refusal } from "../../../src/kernel/index.ts"
 import { asAct, dropOf } from "../../../src/modules/board/moves.ts"
 import type { Board } from "../../../src/modules/board/view/board.ts"
 import { lineOf } from "../../../src/modules/board/view/rows.ts"
@@ -148,4 +148,23 @@ test("a task whose parent was deleted stands at the top level, says so and is re
   await world.finish(me.call(undo, { act: act! }, { press: orbit.press() }))
   await world.run()
   deepStrictEqual([all, items().get(page)!.parent, items().get(page)!.goneAbove, items().get(waits)!.ready], [0, book, null, false])
+})
+
+test("moveCard refuses a hidden task as missing without leaking archived state and keeps using tx.do for visible moves", async () => {
+  const world = new World(7), hidden = new Set<string>()
+  const of = contract({ id: "access", words: { en: "Access", zh: "权限" }, guards: true })
+  const guard: Module = { of, load: async () => ({ default: implement(of, () => ({ guard: { sees: (by, _, key) => by.person !== "bob" || !hidden.has(key), may: () => ({ yes: true }) } })) }) }
+  const device = new Member(world, [project, module, ...beside, board, guard], "ada")
+  const orbit = await device.open(), bob = orbit.as({ person: "bob" }, "window")
+  await world.finish(orbit.part("board").start())
+  const secret = (await world.finish(orbit.me.call(createTask, { title: "Secret" }))).out.tasks[0]!
+  await world.finish(orbit.me.call(archiveTask, { tasks: [secret] }, { press: orbit.press() }))
+  hidden.add(secret)
+  await rejects(world.finish(bob.call(moveCard, { task: secret, to: { priority: "high" } }, { press: orbit.press() })), code("missing"))
+  const visible = (await world.finish(orbit.me.call(createTask, { title: "Open" }))).out.tasks[0]!
+  const { out: { project: proj } } = await world.finish(orbit.me.call(createProject, { name: "Board" }))
+  await world.finish(bob.call(moveCard, { task: visible, to: { status: "in-progress", project: proj, assignees: { add: [{ to: "person", person: "bob" }] } } }, { press: orbit.press() }))
+  const row = orbit.me.get(tasks, visible)!
+  deepStrictEqual([row.status, row.project, row.assignees.map(one => one.person)], ["in-progress", proj, ["bob"]])
+  await device.close()
 })

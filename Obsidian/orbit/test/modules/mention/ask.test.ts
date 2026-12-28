@@ -198,8 +198,78 @@ test("a window that is closed never waits for a dialog that doesn't answer", asy
   const device = new Device(), closed = new AbortController();
   device.answer = () => { queueMicrotask(() => closed.abort()); return new Promise(() => {}); };
   assert.deepEqual(await send(device, says(), undefined, { signal: closed.signal }), { stopped: "closed" });
+  let offers = 0;
+  device.offer = async () => { offers++; return new Promise(() => {}); };
   assert.deepEqual(await send(device, says({ to: [mine] }), undefined, { signal: closed.signal }), { stopped: "closed" });
-  assert.deepEqual(device.writes, []);
+  assert.deepEqual([offers, device.writes], [0, []]);
+});
+
+test("a dry run that hangs ends with closed when the window closes, and frees the key at once", async () => {
+  const device = new Device(), asking = new Asking(device, device), closed = new AbortController();
+  const realOffer = device.offer.bind(device);
+  let rejectHung!: (error: Error) => void;
+  device.offer = () => new Promise((_, reject) => { rejectHung = reject; queueMicrotask(() => closed.abort()); });
+  assert.deepEqual(await asking.send(box(device, says(), { signal: closed.signal })), { stopped: "closed" });
+  rejectHung(new Error("late offer failure"));
+  await Promise.resolve();
+  device.offer = realOffer;
+  assert.equal(done(await send(device, says(), asking)).asked.length, 1);
+
+  const retryDev = await broken(), retryAsk = new Asking(retryDev, retryDev), retryClosed = new AbortController();
+  const retryOffer = retryDev.offer.bind(retryDev);
+  retryDev.offer = () => new Promise(() => { queueMicrotask(() => retryClosed.abort()); });
+  assert.deepEqual(await retryAsk.again("k1", retryClosed.signal), { stopped: "closed" });
+  let againOffers = 0;
+  retryDev.offer = async request => { againOffers++; return retryOffer(request); };
+  assert.deepEqual(await retryAsk.again("k1", retryClosed.signal), { stopped: "closed" });
+  assert.equal(againOffers, 0);
+  assert.equal(done(await retryAsk.again("k1")).asked.length, 1);
+});
+
+test("closing a retry after yes either sends nothing or sends everything agreed and says so", async () => {
+  let stopped = 0, sent = 0;
+  for (let turns = 0; turns < 14; turns++) {
+    const device = await broken(says({ to: [bob, yining] })), asking = new Asking(device, device), closed = new AbortController();
+    let reads = 0;
+    const offer = device.offer.bind(device), create = device.create.bind(device), aborted: boolean[] = [];
+    device.offer = async request => {
+      if (++reads === 4) void (async () => { for (let i = 0; i < turns; i++) await null; closed.abort(); })();
+      return offer(request);
+    };
+    device.create = async (...args) => { aborted.push(closed.signal.aborted); return create(...args); };
+    const out = await asking.again("k1", closed.signal);
+    if ("stopped" in out) { stopped++; assert.deepEqual([out, aborted], [{ stopped: "closed" }, []], "turns=" + turns); }
+    else { sent++; assert.equal(aborted[0], false, "turns=" + turns); assert.deepEqual([out.asked.length, out.open.length], [2, 0], "turns=" + turns); }
+  }
+  assert.ok(stopped > 0 && sent > 0, JSON.stringify({ stopped, sent }));
+});
+
+test("an owner change during discard stops no further requests and does not settle", async () => {
+  const device = await broken(says({ to: [bob, yining] })), asking = new Asking(device, device), stop = device.stop.bind(device);
+  const stoppedAs: (string | null)[] = [];
+  device.stop = async request => { stoppedAs.push(device.who); await stop(request); device.who = "gh-bob"; };
+  assert.deepEqual(await asking.discard("k1"), { stopped: "other-person" });
+  assert.deepEqual([stoppedAs, device.stopped.size, device.disk.size], [[me], 1, 1]);
+});
+
+test("an error while cleaning up breaks neither unfinished() nor a Send whose requests are all out", async () => {
+  const device = await broken(says({ key: "k1" }), 1), asking = new Asking(device, device);
+  const second = await broken(says({ key: "k2" }), 2);
+  device.disk.set("k2", second.disk.get("k2")!);
+  device.sources.add(sourceOf("k2"));
+  const settle = device.settle.bind(device);
+  device.settle = async key => {
+    if (key === "k1") { device.sources.add(sourceOf("k1")); throw new Error("open"); }
+    return settle(key);
+  };
+  const list = await asking.unfinished();
+  assert.deepEqual(list.map(({ sending }) => sending.key).sort(), ["k1", "k2"]);
+
+  const doneDev = new Device(), doneAsk = new Asking(doneDev, doneDev);
+  doneDev.settle = async () => { throw new Error("disk busy"); };
+  const out = await doneAsk.send(box(doneDev, says()));
+  assert.ok("asked" in out && out.asked.length === 1 && out.open.length === 0);
+  assert.deepEqual(await doneAsk.unfinished(), []);
 });
 
 test("closed while the first record is written: the words never left, so the record goes and the draft may change", async () => {

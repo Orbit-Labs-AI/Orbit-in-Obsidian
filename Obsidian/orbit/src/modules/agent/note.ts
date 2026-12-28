@@ -60,8 +60,10 @@ export function noteWay(to: NotePlacement, text: string, key: string): Way | nul
       }
     },
     async put(run) {
-      try { await run.call(patchNote, input); return answer; }
-      catch (error) {
+      try {
+        const { version: since, back: edits } = (await run.call(patchNote, input)).out;
+        return { answer, undo: (caller, how) => caller.call(patchNote, { file, since, edits, ..."dry" in how ? { dryRun: true } : { key: `${key}/undo` } }) };
+      } catch (error) {
         const says = error instanceof Refusal && (patchNote.refuses as Readonly<Record<string, Words>>)[error.code];
         throw says ? new Refusal((error as Refusal).code, says) : error;
       }

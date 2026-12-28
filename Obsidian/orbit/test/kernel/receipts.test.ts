@@ -59,6 +59,42 @@ test("a reach dry run sends nothing, and after restart the result stays local wh
   assert.ok(mac.disk.names().every(path => !mac.disk.peek(path)?.includes(secret.reply)));
 });
 
+test("a saved local reply without its shared receipt is uncertain, never unsent", { tags: ["ops.dispatch"] }, async () => {
+  const world = new World();
+  let sends = 0;
+  const mac = new Device(world, [delivery(async () => { sends++; return secret; })]);
+  const orbit = await mac.open(), write = mac.disk.write.bind(mac.disk);
+  mac.disk.write = async (path, data) => {
+    if (path.startsWith("log/")) throw new Error("power lost before receipt");
+    return write(path, data);
+  };
+  await assert.rejects(world.finish(orbit.me.call(send, input, options)));
+  mac.cut("power");
+  const reopened = await mac.open();
+  assert.equal((await world.finish(reopened.me.became(send, options.key))).is, "uncertain");
+  await assert.rejects(world.finish(reopened.me.call(send, input, options)), { code: "uncertain" });
+  assert.equal(sends, 1);
+});
+
+test("revocation just before dispatch leaves no intent for a reach that never started", { tags: ["ops.check-access"] }, async () => {
+  const world = new World(), access = contract({ id: "access", name, guards: true });
+  let checks = 0, sends = 0, deny = 3;
+  const mac = new Device(world, [delivery(async () => { sends++; return secret; }), {
+    of: access, load: async () => ({ default: implement(access, () => ({ guard: {
+      sees: () => true, may: () => ++checks === deny ? { yes: false, code: "not-allowed", says: name } : { yes: true },
+    } })) }),
+  }]);
+  const orbit = await mac.open();
+  for (deny of [3, 4]) {
+    checks = 0;
+    await assert.rejects(world.finish(orbit.me.call(send, input, options)), { code: "not-allowed" });
+    assert.equal(sends, 0);
+    assert.equal((await world.finish(orbit.me.became(send, options.key))).is, "never");
+  }
+  await world.finish(orbit.me.call(send, input, options));
+  assert.equal(sends, 1);
+});
+
 test("a crash after sending cannot silently send a second time", async () => {
   const world = new World();
   let sends = 0;
@@ -107,7 +143,11 @@ test("only a resumable reach sees the original key again after a crash, with the
   allowed = true;
   assert.deepEqual((await world.finish(writer.call(patch, input, options))).out, secret);
   assert.equal((await world.finish(writer.call(patch, input, options))).again, true);
-  assert.deepEqual(keys, [options.key, options.key]);
+  assert.equal(keys.length, 2);
+  assert.equal(keys[0], keys[1]);
+  await world.finish(reopened.as({ person: "ada", agent: { id: "other" } }, "agent").call(patch, input, options));
+  await world.finish(reopened.as({ person: "ben", agent: by.agent }, "agent").call(patch, input, options));
+  assert.equal(new Set(keys).size, 3);
   assert.equal(writes, 1);
 });
 

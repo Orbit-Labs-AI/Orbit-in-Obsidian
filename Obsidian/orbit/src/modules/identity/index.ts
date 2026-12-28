@@ -83,7 +83,11 @@ export const createIdentityModule = (options: IdentityOptions = {}) =>
     const readCache = new Map<string, Promise<Proven | null>>();
     const me = (): Me => ({ key: host.key ?? rules.unsignedKey(host.id), device: host.id, person: context.me });
     const listOf = (look: Pick<Eye, "all">): List =>
-      new Map([...look.all(known)].map(({ $: _, ...row }) => [row.source, row]));
+      new Map(
+        [...look.all(known)]
+          .filter(row => row.$.last.by?.person === context.me)
+          .map(({ $: _, ...row }) => [row.source, row]),
+      );
 
     let cachedList: List = new Map();
     let built: string | null | undefined = null;
@@ -122,8 +126,15 @@ export const createIdentityModule = (options: IdentityOptions = {}) =>
       const before = listOf(tx);
       const list = new Map(before);
       const current = me();
-      for (const row of [...changed, ...rules.former(list, current)]) list.set(row.source, row);
-      const old = list.get(current.key) ?? { ...rules.blank(current.key, null), self: true };
+      const demoted = rules.former(list, current);
+      for (const row of [...changed, ...demoted]) list.set(row.source, row);
+      const inheritedSaid = !before.has(current.key)
+        ? demoted.flatMap(row => (row.answer === "no" ? [] : row.said)).filter(key => key !== current.key)
+        : [];
+      const oldBase = list.get(current.key) ?? { ...rules.blank(current.key, null), self: true };
+      const old = inheritedSaid.some(key => !oldBase.said.includes(key))
+        ? { ...oldBase, said: [...new Set([...oldBase.said, ...inheritedSaid])].sort() }
+        : oldBase;
       const draft = own ? own(old.card ?? rules.defaultCard(current, first)) : undefined;
       const nextCard = rules.ownCard(new Map(list).set(current.key, old), current, first, published, draft);
       list.set(current.key, { ...old, self: true, card: nextCard });
@@ -132,8 +143,12 @@ export const createIdentityModule = (options: IdentityOptions = {}) =>
       for (const [source, row] of list) {
         const { source: _, ...values } = row;
         const prev = before.get(source);
-        if (!prev) {
+        const raw = tx.get(known, source);
+        if (!raw) {
           tx.create(known, values, { key: source });
+          wrote = true;
+        } else if (!prev) {
+          tx.change(known, source, values);
           wrote = true;
         } else {
           const patch: Record<string, unknown> = {};
@@ -187,6 +202,7 @@ export const createIdentityModule = (options: IdentityOptions = {}) =>
     context.live(known, {}, (_, __, caller) => {
       const own = now().get(me().key);
       if (own?.gone || own?.answer === "no") {
+        context.emit(identityChanged, null, caller);
         if (provided) {
           return context.work.once("renew", "now", () => host.renew(own.answer === "no" ? "person" : "removed"));
         }
@@ -264,7 +280,7 @@ export const createIdentityModule = (options: IdentityOptions = {}) =>
           const beforeList = listOf(tx);
           for (const row of rules.renew(beforeList, me(), before)) {
             const { source, ...values } = row;
-            if (!beforeList.has(source)) {
+            if (!tx.get(known, source)) {
               tx.create(known, values, { key: source });
             } else {
               tx.change(known, source, {

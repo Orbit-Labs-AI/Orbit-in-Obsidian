@@ -51,10 +51,10 @@ const steps: [string, () => Promise<void>][] = [
   ["one press on Comment writes the words and starts one request", async () => {
     await hand.press("send", "Comment");
     await state("working", 1);
-    assert.equal((await entries()).length, 1);
+    await hand.until("the question in the thread", () => document.querySelectorAll('[role="dialog"] [data-entry]').length === 1);
     await hand.picture("2-at-work");
     await standIn("say", "Nine of");
-    await new Promise(done => setTimeout(done, 300));
+    await hand.until("the growing words", shows, "Nine of");
     await hand.picture("3-growing");
   }],
   ["the finished answer stands below the question", async () => {
@@ -71,10 +71,7 @@ const steps: [string, () => Promise<void>][] = [
     await state("working", 2);
     await standIn("say", "Twice as");
     await hand.picture("5-second-at-work");
-    await hand.run(async () => {
-      const { orbit } = (window as any).app.plugins.plugins.orbit.running, { request } = (window as any).standIn.asked.at(-1);
-      await orbit.me.call(orbit.named("agent.stop-request"), { request }, { press: orbit.press() });
-    });
+    await hand.press("stop", "Stop");
     await state("stopped", 2);
     await standIn("finish");
     await new Promise(done => setTimeout(done, 600));
@@ -83,6 +80,12 @@ const steps: [string, () => Promise<void>][] = [
   }],
   ["the answer is signed with the name that was asked", async () => {
     assert.match((await entries())[1]!, /^AlphainO /);
+  }],
+  ["one press takes the answer back, and the question stays", async () => {
+    await hand.press("undo", "Undo the answer");
+    await hand.until("the answer is gone", () => !document.body.innerText.includes("Nine of the twelve boats pay."));
+    assert.ok((await entries()).some(one => one.includes("how many boats pay?")));
+    await hand.picture("7-undone");
   }],
   ["a file written from outside, with a fraction of a millisecond in its time, has a key and can be read", async () => {
     const path = join(session.vault, "Notes/Outside.md");

@@ -1,4 +1,4 @@
-import { canonical, isWhole, mentionModule, refusals, sendings, type Asker, type RequestKey, type Sending } from "../../contracts/mention.ts";
+import { canonical, isWhole, mentionModule, refusals, requestKey, sendings, type Asker, type RequestKey, type Sending } from "../../contracts/mention.ts";
 import type { TriggerCode } from "../../contracts/editor.ts";
 import { implement, Refusal, type Gesture } from "../../kernel/index.ts";
 import { Asking, type Around } from "./ask.ts";
@@ -26,7 +26,7 @@ export const createMentionModule = (around: Around, window?: Window) => implemen
     operations: {
       storeSending(tx, { key, asks, source, at, until }) {
         const [first] = asks;
-        if (!first || new Set(asks.map(({ request }) => request)).size !== asks.length || !asks.every(ask => ask.asker === first.asker && isWhole(ask))) return refuse("invalid");
+        if (!first || new Set(asks.map(({ request }) => request)).size !== asks.length || !asks.every(ask => ask.asker === first.asker && ask.request === requestKey(key, ask.to) && isWhole(ask))) return refuse("invalid");
         if (first.asker !== around.me()) return refuse("other-person");
         const next: Sending = { key, asks: asks as Sending["asks"], source, at, until }, there = tx.get(sendings, key);
         if (there) { if (canonical(sendingOf(there)) !== canonical(next)) refuse("stored"); return; }
