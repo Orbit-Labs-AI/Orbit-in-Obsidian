@@ -11,10 +11,15 @@ test("each forbidden edge names the importer, import and broken rule, including 
   const violations: [string, string, string, string][] = [
     ["shared/host", 'import type { Plugin } from "obsidian"', "obsidian", "shared"],
     ["shared/out", 'import "../kernel/x.ts"', "../kernel/x.ts", "shared"],
+    ["shared/contract-value", 'import { task } from "../contracts/task.ts"', "../contracts/task.ts", "type"],
     ["shared/dom", 'export const body: HTMLElement = document.body', "document", "shared"],
     ["shared/node", "export const pid = process.pid", "process", "shared"],
     ["kernel/ui", 'type T = import("../ui/view.ts").T', "../ui/view.ts", "kernel"],
+    ["kernel/contract", 'import type { T } from "../contracts/task.ts"', "../contracts/task.ts", "kernel"],
     ["kernel/pkg", 'export * from "obsidian"', "obsidian", "kernel"],
+    ["contracts/shared", 'import "../shared/x.ts"', "../shared/x.ts", "contracts"],
+    ["contracts/host", 'import type { Plugin } from "obsidian"', "obsidian", "contracts"],
+    ["contracts/module", 'import "../modules/a/main.ts"', "../modules/a/main.ts", "contracts"],
     ["platform/ui", 'import("../ui/view.ts")', "../ui/view.ts", "platform"],
     ["platform/fs", 'import fs from "node:fs"', "node:fs", "desktop"],
     ["platform/shell", 'export { shell } from "electron"', "electron", "desktop"],
@@ -29,6 +34,7 @@ test("each forbidden edge names the importer, import and broken rule, including 
     ["workers/host", 'export type { Plugin } from "obsidian"', "obsidian", "workers"],
     ["workers/child", 'import("node:worker_threads")', "node:worker_threads", "desktop"],
     ["workers/ui", 'import "../ui/view.ts"', "../ui/view.ts", "workers"],
+    ["workers/contract-value", 'import { task } from "../contracts/task.ts"', "../contracts/task.ts", "type"],
     ["platform/variable", 'import(name)', "import", "literal"],
     ["platform/require", 'require("electron")', "electron", "ES module"],
     ["modules/a/window", '(window as any).require("node:fs")', "node:fs", "ES module"],
@@ -54,14 +60,15 @@ test("each forbidden edge names the importer, import and broken rule, including 
 
 test("every source layer enforces its row for each target and import form", t => {
   const rows = [
-    ["main", "src/main.ts", "kernel platform ui shared modules other host"],
-    ["shared", "src/shared/from.ts", "shared"],
+    ["main", "src/main.ts", "kernel contracts platform ui shared modules other host"],
+    ["shared", "src/shared/from.ts", "shared contracts:type"],
     ["kernel", "src/kernel/from.ts", "kernel shared"],
-    ["platform", "src/platform/from.ts", "platform kernel shared host desktop:dynamic"],
-    ["desktop", "src/platform/desktop/from.ts", "desktop platform kernel shared host node electron"],
-    ["ui", "src/ui/from.ts", "ui kernel shared host drawing"],
-    ["modules", "src/modules/a/from.ts", "modules kernel ui shared platform:type"],
-    ["workers", "src/workers/from.ts", "workers kernel shared"],
+    ["contracts", "src/contracts/from.ts", "contracts kernel"],
+    ["platform", "src/platform/from.ts", "platform kernel contracts shared host desktop:dynamic"],
+    ["desktop", "src/platform/desktop/from.ts", "desktop platform kernel contracts shared host node electron"],
+    ["ui", "src/ui/from.ts", "ui kernel contracts shared host drawing"],
+    ["modules", "src/modules/a/from.ts", "modules kernel contracts ui shared platform:type"],
+    ["workers", "src/workers/from.ts", "workers kernel shared contracts:type"],
   ] as const;
   const targets = [
     ...rows.map(([layer, file]) => [layer, file.replace("/from.ts", "/to.ts")] as const),
@@ -110,16 +117,18 @@ test("every source layer enforces its row for each target and import form", t =>
 
 test("the host, a module and its own files, worker and desktop adapter can use their public dependencies", t => {
   const root = fixture(t, {
-    "src/main.ts": 'import "obsidian"; import "./platform/api.ts"; import "./modules/a/main.ts";',
-    "src/shared/string.ts": 'export const label = (document: string) => new Map([[document, document.trim()]])',
+    "src/main.ts": 'import "obsidian"; import "./contracts/task.ts"; import "./platform/api.ts"; import "./modules/a/main.ts";',
+    "src/shared/string.ts": 'import type { Task } from "../contracts/task.ts"; export const label = (document: string): Task => ({ id: document.trim() })',
     "src/kernel/port.ts": 'export * from "../shared/string.ts"',
-    "src/ui/view.ts": 'import "obsidian"; import "../kernel/port.ts"',
-    "src/modules/a/main.ts": 'import "./own.ts"; import "../../ui/view.ts"; import type { Api } from "../../platform/api.ts"',
+    "src/contracts/common.ts": 'export type Id = string',
+    "src/contracts/task.ts": 'import "../kernel/port.ts"; import type { Id } from "./common.ts"; export type Task = { id: Id }; export const taskName = "task"',
+    "src/ui/view.ts": 'import "obsidian"; import "../kernel/port.ts"; import "../contracts/task.ts"',
+    "src/modules/a/main.ts": 'import "./own.ts"; import "../../contracts/task.ts"; import "../../ui/view.ts"; import type { Api } from "../../platform/api.ts"',
     "src/modules/a/own.ts": 'export const example = \'import("../b/main.ts")\'',
-    "src/platform/api.ts": 'export type Api = string; import "obsidian"; import("./desktop/os.ts")',
-    "src/platform/desktop/os.ts": 'import "node:fs"; import "electron"; import "./util.ts"',
+    "src/platform/api.ts": 'export type Api = string; import "obsidian"; import "../contracts/task.ts"; import("./desktop/os.ts")',
+    "src/platform/desktop/os.ts": 'import "node:fs"; import "electron"; import "../../contracts/task.ts"; import "./util.ts"',
     "src/platform/desktop/util.ts": 'import "os"',
-    "src/workers/task.ts": 'import "../shared/string.ts"; import "../kernel/port.ts"',
+    "src/workers/task.ts": 'import type { Task } from "../contracts/task.ts"; import "../shared/string.ts"; import "../kernel/port.ts"; export type W = Task',
   });
   assert.deepEqual(boundaryErrors(root), []);
 });

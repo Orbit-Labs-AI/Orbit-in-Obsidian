@@ -1,0 +1,121 @@
+import assert from "node:assert/strict";
+import fs from "node:fs";
+import path from "node:path";
+import { test } from "node:test";
+import { checkSettings, type RegisterSetting } from "../../../scripts/check-settings.ts";
+
+const dataDir = path.resolve(import.meta.dirname, "../../../scripts/settings");
+const loadRegister = (): { data: RegisterSetting; num: number }[] =>
+  fs.readFileSync(path.join(dataDir, "register.jsonl"), "utf8")
+    .trim().split(/\r?\n/).map((line, i) => ({ data: JSON.parse(line) as RegisterSetting, num: i + 1 }));
+const loadFinds = () =>
+  fs.readFileSync(path.join(dataDir, "finds.jsonl"), "utf8")
+    .trim().split(/\r?\n/).map(line => JSON.parse(line));
+
+test("the settings register passes every rule with zero errors", () => {
+  const result = checkSettings();
+  assert.deepEqual(result.errors, []);
+  assert.equal(result.summary.settings, 75);
+  assert.equal(result.summary.pages, 11);
+  assert.equal(result.summary.sentences, 368);
+});
+
+test("ten planted faults in the settings register are each caught", () => {
+  const mutateRegister = (edit: (rows: { data: RegisterSetting; num: number }[]) => void) => {
+    const rows = loadRegister();
+    edit(rows);
+    return checkSettings({ overrides: { register: rows }, checkSources: false }).errors;
+  };
+
+  // 1. Missing sentence for an option
+  const f1 = mutateRegister(rows => {
+    const lang = rows.find(r => r.data.id === "ui.language")!;
+    const { en: _drop, ...rest } = lang.data.says;
+    lang.data = { ...lang.data, says: rest };
+  });
+  assert.ok(f1.some(e => e.includes('no sentence for "en"')), String(f1));
+
+  // 2. Non-existent page/group place
+  const f2 = mutateRegister(rows => {
+    rows[0]!.data = { ...rows[0]!.data, page: "sync", group: "cards" };
+  });
+  assert.ok(f2.some(e => e.includes('no group "sync/cards"')), String(f2));
+
+  // 3. Forbidden technical word
+  const f3 = mutateRegister(rows => {
+    rows[0]!.data = { ...rows[0]!.data, what: { zh: "保存在 data.json 中。", en: "Stored in data.json." } };
+  });
+  assert.ok(f3.some(e => e.includes("forbidden technical/internal word")), String(f3));
+
+  // 4. Team word shown to somebody working alone
+  const f4 = mutateRegister(rows => {
+    rows[0]!.data = { ...rows[0]!.data, what: { zh: "给团队成员看。", en: "Shown to team members." } };
+  });
+  assert.ok(f4.some(e => e.includes("somebody who works alone")), String(f4));
+
+  // 5. Device-only setting that fails to say "this device"
+  const f5 = mutateRegister(rows => {
+    const dev = rows.find(r => r.data.for === "device")!;
+    dev.data = {
+      ...dev.data,
+      says: Object.fromEntries(Object.entries(dev.data.says).map(([k, v]) => [k, {
+        zh: v.zh.replaceAll("这台设备", "这里"),
+        en: v.en.replace(/this device/gi, "here"),
+      }])),
+    };
+  });
+  assert.ok(f5.some(e => e.includes("holds on this device only")), String(f5));
+
+  // 6. Two editable words in one sentence
+  const f6 = mutateRegister(rows => {
+    const row = rows.find(r => r.data.id === "card.fetch-online")!;
+    row.data = {
+      ...row.data,
+      says: {
+        ...row.data.says,
+        on: { zh: "这台设备{会}自动{获取}网页信息。", en: "This device {loads} {cards} online." },
+      },
+    };
+  });
+  assert.ok(f6.some(e => e.includes("exactly one word is changed, found 2")), String(f6));
+
+  // 7. Stray capital letter within an English sentence
+  const f7 = mutateRegister(rows => {
+    const row = rows.find(r => r.data.id === "card.fetch-online")!;
+    row.data = {
+      ...row.data,
+      says: {
+        ...row.data.says,
+        on: { zh: row.data.says.on!.zh, en: "On this device, link cards {Fetch online}." },
+      },
+    };
+  });
+  assert.ok(f7.some(e => e.includes("a capital within the sentence")), String(f7));
+
+  // 8. Personal/device setting marked for:"team"
+  const f8 = mutateRegister(rows => {
+    const lang = rows.find(r => r.data.id === "ui.language")!;
+    lang.data = { ...lang.data, for: "team" };
+  });
+  assert.ok(f8.some(e => e.includes('must never be for:"team"')), String(f8));
+
+  // 9. More than 6 main settings on a page surface
+  const f9 = mutateRegister(rows => {
+    const sample = rows.find(r => r.data.id === "ui.language")!.data;
+    for (let i = 0; i < 6; i++) {
+      rows.push({
+        num: 900 + i,
+        data: { ...sample, id: `ui.extra-${i}`, replaces: [] },
+      });
+    }
+  });
+  assert.ok(f9.some(e => e.includes("max 6 on surface")), String(f9));
+
+  // 10. Complaint cause referencing a value the setting never has
+  const finds = loadFinds();
+  const complaint = finds.find(f => f.kind === "complaint" && f.causes?.some((c: any) => c.setting));
+  const cause = complaint.causes.find((c: any) => c.setting);
+  cause.is = ["not-a-real-value"];
+  const f10 = checkSettings({ overrides: { finds }, checkSources: false }).errors;
+  assert.ok(f10.some(e => e.includes("never is")), String(f10));
+});

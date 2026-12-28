@@ -8,14 +8,15 @@ export const hostPackages = [
 ];
 
 const allowed: Record<string, readonly string[]> = {
-  main: ["kernel", "platform", "ui", "shared", "modules", "obsidian"],
-  shared: ["shared"],
+  main: ["kernel", "contracts", "platform", "ui", "shared", "modules", "obsidian"],
+  shared: ["shared", "contracts:type"],
   kernel: ["kernel", "shared"],
-  platform: ["platform", "kernel", "shared", "obsidian", "desktop:dynamic"],
-  desktop: ["desktop", "platform", "kernel", "shared", "obsidian", "node"],
-  ui: ["ui", "kernel", "shared", "obsidian", "npm:preact", "npm:@preact/signals"],
-  modules: ["self", "kernel", "ui", "shared", "platform:type"],
-  workers: ["workers", "kernel", "shared"],
+  contracts: ["contracts", "kernel"],
+  platform: ["platform", "kernel", "contracts", "shared", "obsidian", "desktop:dynamic"],
+  desktop: ["desktop", "platform", "kernel", "contracts", "shared", "obsidian", "node"],
+  ui: ["ui", "kernel", "contracts", "shared", "obsidian", "npm:preact", "npm:@preact/signals"],
+  modules: ["self", "kernel", "contracts", "ui", "shared", "platform:type"],
+  workers: ["workers", "kernel", "shared", "contracts:type"],
 };
 
 export function layer(file: string) {
