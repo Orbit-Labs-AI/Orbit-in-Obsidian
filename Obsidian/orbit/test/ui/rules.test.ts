@@ -1,6 +1,5 @@
 import assert from "node:assert/strict";
 import { globSync, readFileSync, readdirSync } from "node:fs";
-import { isBuiltin } from "node:module";
 import { dirname, join, posix, resolve } from "node:path";
 import { test } from "node:test";
 import * as ts from "typescript/ast";
@@ -16,6 +15,7 @@ const list = (pattern: string) => globSync(pattern, { cwd: orbit }).map(file => 
 const GLOBALS = new Set(["window", "document", "self", "globalThis", "activeWindow", "activeDocument", "navigator", "localStorage", "setTimeout", "setInterval", "clearTimeout", "clearInterval", "requestAnimationFrame", "cancelAnimationFrame", "requestIdleCallback", "queueMicrotask", "ResizeObserver", "IntersectionObserver", "MutationObserver", "getComputedStyle", "matchMedia", "customElements", "HTMLElement", "Event"]);
 /** Starting something that somebody has to end. */
 const STARTS = new Set(["addEventListener", "setInterval", "setTimeout", "requestAnimationFrame", "ResizeObserver", "IntersectionObserver", "MutationObserver", "innerHTML", "outerHTML", "insertAdjacentHTML", "dangerouslySetInnerHTML"]);
+/** The only places where such a name may stand, and base.md says why. An exception that nothing needs any more fails as well. */
 const allowed: Record<string, readonly string[]> = {
   "src/ui/life.ts": ["addEventListener", "requestAnimationFrame", "ResizeObserver", "IntersectionObserver"],
   "src/ui/obsidian.ts": ["activeWindow", "addEventListener"],
@@ -24,18 +24,18 @@ const allowed: Record<string, readonly string[]> = {
 
 /** What a source takes from the wrong window, starts beside its life, or tells Obsidian to show as a hint. */
 export function offences(api: API, name: string, text: string): string[] {
-  const lease = api.createSourceFile(name, text), found: string[] = [], free = allowed[name] ?? [];
+  const lease = api.createSourceFile(name, text), found: string[] = [], free = allowed[name] ?? [], used = new Set<string>();
   const walk = (node: ts.Node, parent: ts.Node | null) => {
-    if (ts.isIdentifier(node) && !free.includes(node.text)) {
+    if (ts.isIdentifier(node)) {
       const member = parent !== null && (ts.isPropertyAccessExpression(parent) || ts.isQualifiedName(parent) || ts.isPropertyAssignment(parent) || parent.kind === ts.SyntaxKind.PropertySignature) && (parent as { name?: ts.Node }).name === node;
       const type = parent !== null && (ts.isTypeReferenceNode(parent) || ts.isTypeQueryNode(parent));
-      if (member ? STARTS.has(node.text) : !type && (GLOBALS.has(node.text) || STARTS.has(node.text))) found.push(`${name}: ${node.text}`);
+      if (member ? STARTS.has(node.text) : !type && (GLOBALS.has(node.text) || STARTS.has(node.text))) { if (free.includes(node.text)) used.add(node.text); else found.push(`${name}: ${node.text}`); }
     }
     if (ts.isStringLiteral(node) && node.text === "aria-label") found.push(`${name}: aria-label`);
     if (ts.isImportDeclaration(node) || ts.isTypeAliasDeclaration(node)) return;
     node.forEachChild(child => { walk(child, node); return undefined; });
   };
-  try { walk(lease.sourceFile, null); return found; } finally { lease.dispose(); }
+  try { walk(lease.sourceFile, null); return [...found, ...free.filter(one => !used.has(one)).map(one => `${name}: needs no ${one}`)]; } finally { lease.dispose(); }
 }
 
 test("no source of the interface or of a module takes a window by its bare name or starts what nobody ends", () => {
@@ -47,18 +47,37 @@ test("no source of the interface or of a module takes a window by its bare name 
   } finally { api.close(); }
 });
 
-const importsOf = (text: string) => [...text.matchAll(/^(?:import|export)\b(?!\s+type\b)[^;]*?from\s+"([^"]+)"/gm)].map(match => match[1]!);
+/** All that a source makes the program load, whatever the form: only `import type` and `export type` leave nothing behind. */
+function loads(api: API, name: string, text: string): string[] {
+  const lease = api.createSourceFile(name, text), found: string[] = [];
+  const add = (node: ts.Node | undefined) => found.push(node && ts.isStringLiteralLikeNode(node) ? node.text : "a name that is only known when it runs");
+  const walk = (node: ts.Node) => {
+    if (ts.isImportDeclaration(node)) { if (node.importClause?.phaseModifier !== ts.SyntaxKind.TypeKeyword) add(node.moduleSpecifier); }
+    else if (ts.isExportDeclaration(node)) { if (node.moduleSpecifier && !node.isTypeOnly) add(node.moduleSpecifier); }
+    else if (ts.isExternalModuleReference(node)) add(node.expression);
+    else if (ts.isCallExpression(node) && (node.expression.kind === ts.SyntaxKind.ImportKeyword || /(^|\W)(require|getBuiltinModule)$/.test(node.expression.getText(lease.sourceFile)))) add(node.arguments[0]);
+    node.forEachChild(child => { walk(child); return undefined; });
+  };
+  try { walk(lease.sourceFile); return found; } finally { lease.dispose(); }
+}
 
-test("everything that src/ui loads runs on a phone: no Node, and only two packages", () => {
-  const seen = new Set<string>(), packages = new Set<string>(), open = ["src/ui/index.ts", "src/ui/stock.ts"];
-  for (let file = open.pop(); file; file = open.pop()) {
-    if (seen.has(file)) continue;
-    seen.add(file);
-    for (const name of importsOf(read(file))) if (name.startsWith(".")) open.push(posix.join(dirname(file), name)); else packages.add(name);
-  }
-  assert.deepEqual([...packages].sort(), ["@preact/signals", "preact"]);
-  assert.equal([...packages].some(isBuiltin), false);
-  assert.ok(seen.size > 15);
+test("everything that src/ui loads runs on a phone: two packages, Obsidian in its one adapter, and nothing of Node", () => {
+  const api = new API();
+  try {
+    const reached = (...entries: string[]) => {
+      const seen = new Set<string>(), packages = new Set<string>(), open = entries;
+      for (let file = open.pop(); file; file = open.pop()) {
+        if (seen.has(file)) continue;
+        seen.add(file);
+        for (const name of loads(api, file, read(file))) if (name.startsWith(".")) open.push(posix.join(dirname(file), name)); else packages.add(name);
+      }
+      return [...packages].sort();
+    };
+    assert.deepEqual(reached("src/ui/index.ts", "src/ui/stock.ts"), ["@preact/signals", "preact"]);
+    assert.deepEqual(reached(...list("src/ui/**/*.ts")), ["@preact/signals", "obsidian", "preact"], "also what only the adapter or nobody loads yet");
+    const forms = 'import "a"; import b from "b"; import { type C } from "c"; export * from "d"; export { e } from \'e\'; import("f"); require("g"); window.require("h"); process.getBuiltinModule("i"); import(name); import j = require("j"); import type { K } from "k"; export type { L } from "l"; type M = import("m").M;';
+    assert.deepEqual(loads(api, "forms.ts", forms), ["a", "b", "c", "d", "e", "f", "g", "h", "i", "a name that is only known when it runs", "j"]);
+  } finally { api.close(); }
 });
 
 test("modules get components, not tags and not the library", async () => {
