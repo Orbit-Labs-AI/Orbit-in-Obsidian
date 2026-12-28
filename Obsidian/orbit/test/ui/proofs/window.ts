@@ -4,7 +4,9 @@ import type { Proof } from "../kit/prove.ts";
 import type { Screen } from "../kit/screen.ts";
 
 declare const orbit: Bench;
+type Text = { text: string };
 type Ran = { ran: string[] };
+type Stood = { matter(name: string): import("../../../src/ui/index.ts").DialogSpec<Text>; forms: Record<string, import("../../../src/ui/index.ts").Form<Text>> };
 const frame = (screen: Screen) => screen.run(() => { const { left, top, width, height } = document.querySelector(".orbit-dialog")!.getBoundingClientRect(); return [left, top, width, height].map(Math.round) as [number, number, number, number]; });
 const title = (screen: Screen) => screen.run(() => document.querySelector(".orbit-dialog-title")?.textContent ?? null);
 const count = (screen: Screen, selector: string) => screen.run((selector: string) => document.querySelectorAll(selector).length, selector);
@@ -15,12 +17,12 @@ const toasts = (screen: Screen) => screen.run(() => [...document.querySelectorAl
 /** A button that opens matter A, which has a field, much text and a link to matter B, which links back to A. */
 const stand = () => {
   const ran: string[] = [], { createElement: e, Button, ItemLink, TextField, sentence } = orbit;
-  Object.assign(window, { ran });
-  const matter = (name: string): Parameters<typeof orbit.openDialog<{ text: string }>>[2] => ({
+  const forms: Stood["forms"] = {}, matter: Stood["matter"] = name => ({
     key: `task:${name}`, title: [`任务 ${name}`, `Task ${name}`], start: { text: "" },
-    draw: form => [e(TextField, { label: ["说明", "Note"], value: form.fields.text }), ...Array.from({ length: 30 }, (_, index) => e("div", { key: index }, sentence(["一行正文。", "A line of text."], {}))), e(ItemLink, { to: "task", title: name === "A" ? "B" : "A", onOpen: () => { form.go(matter(name === "A" ? "B" : "A")); } })],
+    draw: form => { forms[name] = form; return [e(TextField, { label: ["说明", "Note"], value: form.fields.text }), ...Array.from({ length: 30 }, (_, index) => e("div", { key: index }, sentence(["一行正文。", "A line of text."], {}))), e(ItemLink, { to: "task", title: name === "A" ? "B" : "A", onOpen: () => { form.go(matter(name === "A" ? "B" : "A")); } })]; },
     save: { label: ["保存", "Save"], run: async ({ text }) => { ran.push(`${name}: ${text}`); } },
   });
+  Object.assign(window, { ran, forms, matter });
   orbit.stand("view", (ground, life) => e(Button, { label: ["打开", "Open"], onPress: () => { orbit.openDialog(ground, life, matter("A")); } }), "padding:20px");
 };
 const openIt = async (screen: Screen) => { await screen.run(stand); await screen.click(await screen.at("#view button")); await screen.rest(60); };
@@ -51,6 +53,19 @@ export const windows: readonly Proof[] = [
     await screen.key("Control+Enter");
     await screen.rest(60);
     assert.deepEqual([await screen.run(() => (window as unknown as Ran).ran), await title(screen)], [["B: bbb"], "任务 A"]);
+    await screen.key("Escape");
+  } },
+  { name: "the next matter comes in the place of this one: size and place stay, nothing leads back, and unsaved words are told, kept and there again", async run({ screen }) {
+    const instead = async (from: string, to: string) => { await screen.run((from: string, to: string) => { const { forms, matter } = window as unknown as Stood; forms[from]!.instead(matter(to)); }, from, to); await screen.rest(60); };
+    const written = () => screen.run((field: string) => document.querySelector<HTMLInputElement>(field)!.value, field);
+    await openIt(screen);
+    await screen.type("aaa");
+    const before = await frame(screen);
+    await instead("A", "B");
+    assert.deepEqual([await frame(screen), await title(screen), await written(), await count(screen, ".orbit-dialog"), await count(screen, ".orbit-dialog-body"), await count(screen, ".orbit-dialog-path")], [before, "任务 B", "", 1, 1, 0]);
+    assert.deepEqual(await toasts(screen), ["没有保存。输入的内容还留着。"]);
+    await instead("B", "A");
+    assert.deepEqual([await title(screen), await written(), await toasts(screen), await screen.run(() => (window as unknown as Ran).ran)], ["任务 A", "aaa", [], []]);
     await screen.key("Escape");
   } },
   { name: "a window that closes with two matters keeps the words of both, and each can be opened again", async run({ screen }) {
