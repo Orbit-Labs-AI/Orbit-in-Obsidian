@@ -5,6 +5,7 @@ import { drag } from "../../drag.ts";
 import { hint, isCut } from "../../hint.ts";
 import { Icon } from "../../icon.ts";
 import { Heights, seen } from "../../rows.ts";
+import { px } from "../../place.ts";
 import { s } from "../../schema.ts";
 import { flatten, landing, type Item, type Landing } from "../../tree.ts";
 import type { Words } from "../../words.ts";
@@ -47,7 +48,7 @@ function RowView({ item, index, away, stop, moving, columns, fold, at }: {
   return createElement("div", {
     ...at("row", { away: away !== null, moving }), role: "row", tabIndex: stop ? 0 : -1, "data-id": item.id, "data-index": index,
     "aria-level": item.level + 1, "aria-posinset": item.position, "aria-setsize": item.of, "aria-rowindex": index + 2, "aria-expanded": item.open ?? undefined,
-    style: { "--orbit-level": item.level, top: away === null ? null : away },
+    style: { "--orbit-level": item.level, top: away === null ? null : px(away) },
   }, columns.map((column, place) => createElement("div", { ...at("cell", { first: place === 0 }), key: column.id, role: "gridcell" },
     place > 0 ? column.draw(item.row) : [
       createElement("span", { ...at("fold"), onClick: mark ? () => fold(item.id) : undefined }, mark),
@@ -246,7 +247,7 @@ export const TreeTable = component({
     const drawn = [...here < from ? [here] : [], ...Array.from({ length: to - from }, (_, index) => from + index), ...here >= to && list[here] ? [here] : []];
     return createElement("div", {
       ...ui.at(), ref: scroller, role: "treegrid", "aria-labelledby": ui.id("label"), "aria-rowcount": list.length + 1, "aria-colcount": columns.length,
-      style: { "--orbit-columns": columns.map(column => `${widthOf(column)}px`).join(" ") },
+      style: { "--orbit-columns": columns.map(column => px(widthOf(column))).join(" ") },
       onScroll: () => { top.value = scroller.current!.scrollTop; }, onKeyDown,
       onDblClick: (event: Event) => { const id = (event.target as Element).closest<HTMLElement>("[data-id]")?.dataset.id, item = list[indexOf(id ?? null)]; if (item) ui.props.peek().onOpen?.(item.row); },
       onFocusIn: (event: Event) => { focused = true; const { id, column: name } = (event.target as HTMLElement).dataset; if (id) current.value = id; if (name) column.value = Number(name); },
@@ -257,12 +258,12 @@ export const TreeTable = component({
       createElement("div", { ...ui.at("name"), key: own.id, role: "columnheader", tabIndex: index === column.value && !list.length ? 0 : -1, "data-column": index },
         createElement("span", ui.at("words"), ui.say(own.name)),
         createElement("i", { ...ui.at("edge"), ref: dragName(own), onDblClick: () => fitColumn(index) })))),
-    createElement("div", { ...ui.at("body"), ref: body, role: "rowgroup", style: { paddingBlockStart: heights.top(from), paddingBlockEnd: heights.total - heights.top(to) } },
+    createElement("div", { ...ui.at("body"), ref: body, role: "rowgroup", style: { paddingBlockStart: px(heights.top(from)), paddingBlockEnd: px(heights.total - heights.top(to)) } },
       drawn.map(index => createElement(RowView, {
         key: list[index]!.id, item: list[index]!, index, away: index < from || index >= to ? heights.top(index) : null,
         stop: index === here, moving: moving.value === list[index]!.id, columns, fold: press, at: ui.at,
       })),
-      line.value && createElement("i", { ...ui.at("line"), style: { top: heights.top(line.value.index), insetInlineStart: `${line.value.level * LEVEL_PX + 28}px` } })),
+      line.value && createElement("i", { ...ui.at("line"), style: { top: px(heights.top(line.value.index)), insetInlineStart: px(line.value.level * LEVEL_PX + 28) } })),
     !list.length && createElement("p", ui.at("empty"), ui.say(empty)));
   };
 });

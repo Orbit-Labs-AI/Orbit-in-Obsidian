@@ -16,6 +16,7 @@ export type Want = {
 export type Placed = Box & { readonly side: Side };
 
 const opposite: Record<Side, Side> = { below: "above", above: "below", after: "before", before: "after" };
+export const px = (value: number) => `${Math.round(value)}px`;
 export const clamp = (value: number, min: number, max: number) => Math.max(min, Math.min(value, max));
 
 /** Beside the anchor, on the other side when only that one has the space, never outside the room. */

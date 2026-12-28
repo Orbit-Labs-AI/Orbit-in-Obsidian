@@ -1,0 +1,52 @@
+import { readFileSync } from "node:fs";
+import { createServer } from "node:http";
+import { stripTypeScriptTypes } from "node:module";
+import { dirname, extname, join, resolve } from "node:path";
+import { fileURLToPath } from "node:url";
+
+const orbit = resolve(import.meta.dirname, "../../..");
+const types: Record<string, string> = { ".html": "text/html", ".js": "text/javascript", ".mjs": "text/javascript", ".ts": "text/javascript", ".css": "text/css", ".json": "application/json" };
+const packages: Record<string, string> = {
+  preact: "dist/preact.mjs", "preact/hooks": "hooks/dist/hooks.mjs", "@preact/signals": "dist/signals.mjs", "@preact/signals-core": "dist/signals-core.mjs",
+};
+const folderOf = (name: string) => {
+  const own = name.startsWith("@") ? name : name.split("/")[0]!;
+  let folder = dirname(fileURLToPath(import.meta.resolve(own)));
+  while (!folder.endsWith(own)) folder = dirname(folder);
+  return folder;
+};
+
+/** The one stylesheet as text: what the build does with its imports, without a build. */
+export function styles(file = join(orbit, "src/ui/styles.css")): string {
+  return readFileSync(file, "utf8").replace(/@import "(.+?)";/g, (_, name: string) => styles(join(dirname(file), name)));
+}
+
+/** Our sources as a browser takes them: types stripped, packages by address, nothing bundled. */
+export async function serve() {
+  const server = createServer((request, response) => {
+    const name = decodeURIComponent(new URL(request.url ?? "/", "http://orbit").pathname);
+    response.setHeader("access-control-allow-origin", "*");
+    response.setHeader("cache-control", "no-store");
+    try {
+      const own = Object.keys(packages).find(key => name === `/npm/${key}`);
+      const file = own ? join(folderOf(own), packages[own]!) : resolve(orbit, `.${name}`);
+      if (!own && !file.startsWith(orbit)) throw new Error("outside of the package");
+      const type = extname(file);
+      let body: string = name === "/styles.css" ? styles() : readFileSync(file, "utf8");
+      if (type === ".ts") body = stripTypeScriptTypes(body);
+      if (types[type] === "text/javascript") body = body.replace(/((?:from|import)\s*)(["'])([^"'./][^"']*)\2/g, (all, start: string, quote: string, key: string) => packages[key] ? `${start}${quote}/npm/${key}${quote}` : all);
+      response.setHeader("content-type", types[type] ?? "text/plain").end(body);
+    } catch (error) {
+      response.writeHead(404).end(String(error));
+    }
+  });
+  await new Promise<void>(done => server.listen(0, "127.0.0.1", done));
+  const address = server.address();
+  if (!address || typeof address === "string") throw new Error("no port");
+  return { url: `http://127.0.0.1:${address.port}`, close: () => { server.closeAllConnections(); server.close(); } };
+}
+
+if (import.meta.main) {
+  const { url } = await serve();
+  console.log(`${url}/test/ui/gallery/index.html`);
+}

@@ -6,7 +6,7 @@ import { Draft, type Values } from "../../draft.ts";
 import type { Host } from "../../host.ts";
 import { openLayer, roomOf, tabbable, type Layer, type Reason } from "../../layers.ts";
 import type { Life } from "../../life.ts";
-import { clamp, fit, stretch, type Box, type Edge } from "../../place.ts";
+import { clamp, fit, px, stretch, type Box, type Edge } from "../../place.ts";
 import { s } from "../../schema.ts";
 import { fill, type Words } from "../../words.ts";
 import { IconButton } from "../icon-button/icon-button.ts";
@@ -102,7 +102,8 @@ export const Dialog = component({
   return ({ title, news, trouble, foot, children }) => {
     const { left, top, width: wide } = page.value ? room.value : seen.value;
     const high = page.value ? room.value.height : height.value === null ? null : seen.value.height;
-    const style = { left, top, width: wide, height: high ?? "auto", maxHeight: high ?? clamp(room.value.top + room.value.height - EDGE_PX - top, LEAST.height, room.value.height), visibility: placed.value ? "visible" : "hidden" };
+    const most = high ?? clamp(room.value.top + room.value.height - EDGE_PX - top, LEAST.height, room.value.height);
+    const style = { left: px(left), top: px(top), width: px(wide), height: high === null ? "auto" : px(high), maxHeight: px(most), visibility: placed.value ? "visible" : "hidden" };
     return [
       createElement("div", { ...ui.at("cover"), onPointerDown: () => { armed = true; }, onClick: () => { if (armed) layer.close("outside"); } }),
       createElement("section", { ...ui.at(undefined, { page: page.value }), ref: frame, style },

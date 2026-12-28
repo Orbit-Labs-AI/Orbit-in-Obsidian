@@ -1,0 +1,133 @@
+import assert from "node:assert/strict";
+import { composes, moves, strays } from "../checks.ts";
+import type { Bench } from "../gallery/bench.ts";
+import type { Proof } from "../kit/prove.ts";
+
+declare const orbit: Bench;
+const open = (selector: string) => document.querySelector(selector) !== null;
+const active = () => { const element = document.activeElement as HTMLElement | null; return element?.id || element?.className || element?.tagName; };
+
+/** A button that opens a popover, which holds a button that opens another one and one that opens a dialog. */
+const nest = () => {
+  orbit.stand("nest", (ground, life) => orbit.createElement("button", { id: "first", onClick: (event: Event) => {
+    const outer = event.currentTarget as Element;
+    if (document.querySelector(".outer")) return;
+    orbit.openLayer(ground, life, { kind: "popover", anchor: outer, draw: () => orbit.createElement("div", { class: "outer" },
+      orbit.createElement("button", { id: "second", onClick: (event: Event) => { orbit.openLayer(ground, life, { kind: "popover", anchor: event.currentTarget as Element, draw: () => orbit.createElement("div", { class: "inner" }, orbit.createElement("button", { id: "third" }, "third")) }); } }, "second")) });
+  } }, "first"), "padding:20px");
+  orbit.box("aside", "position:absolute;left:500px;top:300px").append(Object.assign(document.createElement("button"), { id: "aside-button", textContent: "aside", onclick: () => { document.title = "aside pressed"; } }));
+};
+
+export const layers: readonly Proof[] = [
+  { name: "Escape closes one layer at a time, the newest first, and the focus goes back where it came from", async run({ screen }) {
+    await screen.run(nest);
+    await screen.click(await screen.at("#first"));
+    await screen.click(await screen.at("#second"));
+    await screen.run(() => document.querySelector<HTMLElement>("#third")!.focus());
+    await screen.key("Escape");
+    assert.deepEqual([await screen.run(open, ".inner"), await screen.run(open, ".outer"), await screen.run(active)], [false, true, "second"]);
+    await screen.key("Escape");
+    assert.deepEqual([await screen.run(open, ".outer"), await screen.run(active)], [false, "first"]);
+  } },
+  { name: "a press outside closes what does not hold it and still does what it was meant for", async run({ screen }) {
+    await screen.run(nest);
+    await screen.click(await screen.at("#first"));
+    await screen.click(await screen.at("#second"));
+    await screen.click(await screen.at(".outer"));
+    assert.deepEqual([await screen.run(open, ".inner"), await screen.run(open, ".outer")], [true, true], "a press on its own anchor leaves it open");
+    await screen.run(() => { document.querySelector<HTMLElement>(".outer")!.style.padding = "30px"; });
+    await screen.rest(50);
+    const corner = await screen.run(() => { const at = document.querySelector(".outer")!.getBoundingClientRect(); return { x: at.left + 5, y: at.top + 5 }; });
+    await screen.click(corner);
+    assert.deepEqual([await screen.run(open, ".inner"), await screen.run(open, ".outer")], [false, true]);
+    await screen.click(await screen.at("#aside-button"));
+    assert.deepEqual([await screen.run(open, ".outer"), await screen.run(() => document.title)], [false, "aside pressed"]);
+  } },
+  { name: "what the program puts above ours counts as inside", async run({ screen }) {
+    await screen.run(nest);
+    await screen.click(await screen.at("#first"));
+    await screen.run(() => { const list = orbit.box("suggestions", "position:fixed;left:300px;top:300px;z-index:999"); list.classList.add("above-ours", "suggestion-container"); list.textContent = "a suggestion of Obsidian"; });
+    await screen.click(await screen.at("#suggestions"));
+    assert.equal(await screen.run(open, ".outer"), true);
+  } },
+  { name: "a layer follows its anchor, turns to the other side at the edge, and closes when the anchor is gone or scrolled away", async run({ screen }) {
+    await screen.run(() => {
+      orbit.stand("scroll", (ground, life) => orbit.createElement("div", { id: "scroller", style: { height: "200px", overflow: "auto" } }, orbit.createElement("div", { style: { height: "150px" } }),
+        orbit.createElement("button", { id: "anchor", onClick: (event: Event) => { orbit.openLayer(ground, life, { kind: "popover", anchor: event.currentTarget as Element, draw: () => orbit.createElement("div", { class: "follows", style: { height: "120px", width: "160px" } }, "x") }); } }, "anchor"),
+        orbit.createElement("div", { style: { height: "900px" } })), "position:absolute;left:0;top:0;width:400px");
+    });
+    const gap = () => { const layer = document.querySelector(".orbit-layer")!.getBoundingClientRect(), anchor = document.querySelector("#anchor")!.getBoundingClientRect(); return Math.round(layer.top - anchor.bottom); };
+    await screen.click(await screen.at("#anchor"));
+    await screen.rest(50);
+    assert.equal(await screen.run(gap), 4);
+    await screen.run(() => { document.querySelector("#scroller")!.scrollTop = 60; });
+    await screen.rest(80);
+    assert.equal(await screen.run(gap), 4, "it moves with the anchor");
+    await screen.run(() => { document.querySelector("#scroller")!.scrollTop = 600; });
+    await screen.rest(150);
+    assert.equal(await screen.run(open, ".follows"), false, "scrolled away");
+    await screen.run(() => { document.querySelector("#scroller")!.scrollTop = 0; });
+    await screen.click(await screen.at("#anchor"));
+    await screen.run(() => { document.querySelector("#anchor")!.remove(); document.querySelector("#scroller")!.dispatchEvent(new Event("scroll")); });
+    await screen.rest(150);
+    assert.equal(await screen.run(open, ".follows"), false, "gone");
+  } },
+  { name: "layers stay inside what can be seen, also when the seen part is smaller than the page, as above a keyboard", async run({ screen }) {
+    await screen.size(390, 700, true);
+    await screen.run(() => {
+      orbit.stand("low", (ground, life) => orbit.createElement("button", { id: "low-anchor", onClick: (event: Event) => { orbit.openLayer(ground, life, { kind: "popover", anchor: event.currentTarget as Element, draw: () => orbit.createElement("div", { style: { height: "260px", width: "200px" } }, "x") }); } }, "anchor"), "position:absolute;left:20px;top:300px");
+    });
+    await screen.run(() => {
+      const seen = { offsetLeft: 0, offsetTop: 0, width: 390, height: 360 };
+      for (const [name, value] of Object.entries(seen)) Object.defineProperty(window.visualViewport, name, { configurable: true, get: () => value });
+      window.visualViewport!.dispatchEvent(new Event("resize"));
+    });
+    await screen.run(() => document.querySelector<HTMLElement>("#low-anchor")!.click());
+    await screen.rest(80);
+    const at = await screen.run(() => { const { top, bottom } = document.querySelector(".orbit-layer")!.getBoundingClientRect(); return { top, bottom }; });
+    assert.ok(at.top >= 8 && at.bottom <= 352, JSON.stringify(at));
+    await screen.key("Escape");
+    await screen.run(() => { orbit.taskDialog(orbit.grounds.get("low")!, orbit.lives.get("low")!, "task:keyboard", async () => {}); });
+    await screen.rest(80);
+    assert.deepEqual(await screen.run(() => { const { left, top, width, height } = document.querySelector(".orbit-dialog")!.getBoundingClientRect(); return [left, top, width, height]; }), [0, 0, 390, 360], "a dialog takes the page above the keyboard");
+    await screen.run(() => { for (const name of ["offsetLeft", "offsetTop", "width", "height"]) delete (window.visualViewport as unknown as Record<string, unknown>)[name]; });
+    await screen.key("Escape");
+  } },
+  { name: "Tab stays inside a dialog in both directions, and what lies behind cannot take the focus", async run({ screen }) {
+    await screen.run(nest);
+    await screen.run(() => { orbit.taskDialog(orbit.grounds.get("nest")!, orbit.lives.get("nest")!, "task:focus", async () => {}); });
+    await screen.rest(80);
+    const seen = new Set<string>();
+    for (let step = 0; step < 14; step += 1) { await screen.key(step < 7 ? "Tab" : "Shift+Tab"); assert.equal(await screen.run(() => document.activeElement!.closest(".orbit-dialog") !== null), true); seen.add(await screen.run(() => document.activeElement!.textContent || document.activeElement!.id) ?? ""); }
+    assert.equal(seen.size, 6, "three fields and three buttons");
+    await screen.run(() => document.querySelector<HTMLElement>("#aside-button")!.focus());
+    await screen.rest(30);
+    assert.equal(await screen.run(() => document.activeElement!.closest(".orbit-dialog") !== null), true);
+    await screen.key("Escape");
+  } },
+  { name: "the Escape of a Chinese input method never closes a dialog, a plain one does", async run({ screen }) {
+    await screen.run(nest);
+    await screen.run(() => { orbit.taskDialog(orbit.grounds.get("nest")!, orbit.lives.get("nest")!, "task:composing", async () => {}); });
+    await screen.rest(80);
+    assert.deepEqual(await composes(screen, ".orbit-dialog input", ".orbit-dialog"), []);
+  } },
+  { name: "nothing moves for people who asked for no movement", async run({ screen }) {
+    await screen.run(() => { orbit.stand("busy", () => orbit.createElement(orbit.IconButton, { icon: "check", label: ["保存", "Save"], onPress: () => new Promise<void>(() => {}) }), "padding:40px"); });
+    const press = async () => { await screen.click(await screen.at(".orbit-icon-button")); await screen.rest(30); };
+    assert.deepEqual(await moves(screen, press), []);
+    assert.equal(await screen.run(() => document.getAnimations().length > 0), true, "without that wish the busy icon does turn");
+  } },
+  { name: "a view opens its layers in the window it stands in, and nothing of it lands in another", async run({ screen, popout }) {
+    const other = await popout();
+    const stray = await strays(screen, async () => {
+      await screen.run(() => { const view = (window as unknown as { other: Window }).other.document; orbit.stand("there", (ground, life) => orbit.createElement("div", null, orbit.createElement(orbit.IconButton, { icon: "link", label: ["链接", "Link"], onPress: () => { orbit.taskDialog(ground, life, "task:there", async () => {}); } })), "padding:20px", view); });
+      await other.click(await other.at(".orbit-icon-button"));
+      await other.rest(80);
+      assert.equal(await other.run(open, ".orbit-dialog"), true);
+      await other.key("Escape");
+      await other.rest(50);
+      assert.deepEqual([await other.run(open, ".orbit-dialog"), await other.run(() => document.activeElement?.className.includes("orbit-icon-button"))], [false, true]);
+    });
+    assert.deepEqual(stray, []);
+  } },
+];

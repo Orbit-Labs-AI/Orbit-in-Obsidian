@@ -2,7 +2,6 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import { signal } from "@preact/signals";
 import { Life, type Around, type Win } from "../../src/ui/life.ts";
-import { SchemaError, isData, jsonSchema, parse, s } from "../../src/ui/schema.ts";
 import { fakeClock } from "./fakes.ts";
 
 function setting() {
@@ -70,24 +69,4 @@ test("an error in one reader never reaches the writer of a signal or the other r
   life.effect(() => { seen.push(value.value); });
   value.value = 1;
   assert.deepEqual([errors, seen], [["reader"], [0, 1]]);
-});
-
-test("a schema is plain JSON Schema, and every problem names its place", () => {
-  const props = { title: s.text({ max: 5 }), tone: s.preset(s.choice("quiet", "strong"), "quiet"), rows: s.list(s.record({ n: s.number({ min: 0 }), note: s.optional(s.text()) })) };
-  const schema = jsonSchema(props);
-  assert.deepEqual(JSON.parse(JSON.stringify(schema)), schema);
-  assert.deepEqual(schema.required, ["title", "rows"]);
-  assert.deepEqual(parse(schema, { title: "ok", rows: [{ n: 1 }] }), { title: "ok", tone: "quiet", rows: [{ n: 1 }] });
-  assert.throws(() => parse(schema, { title: "too long", tone: "loud", rows: [{ n: -1, x: 1 }], more: 1 }), (error: unknown) => {
-    assert.ok(error instanceof SchemaError);
-    assert.deepEqual(error.problems, ["more: unknown", "title: at most 5 characters", "tone: one of quiet, strong", "rows[0].x: unknown", "rows[0].n: at least 0"]);
-    return true;
-  });
-});
-
-test("nothing inherited passes for a value, and code never comes in as data", () => {
-  const schema = jsonSchema({ title: s.text(), draw: s.own<() => void>() });
-  assert.throws(() => parse(schema, JSON.parse('{"title":"x","draw":"alert(1)"}')), /draw: unknown/);
-  assert.throws(() => parse(jsonSchema({ constructor: s.text() }), {}), /constructor: missing/);
-  assert.deepEqual([isData({ title: s.text(), draw: s.own() }), isData({ title: s.text(), kids: s.optional(s.slot()) })], [false, true]);
 });

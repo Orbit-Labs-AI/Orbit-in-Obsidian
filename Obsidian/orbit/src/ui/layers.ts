@@ -4,7 +4,7 @@ import { Standing, type Child, type Ground } from "./component.ts";
 import { Guard } from "./guard.ts";
 import type { Host } from "./host.ts";
 import { Life, type End, type Win } from "./life.ts";
-import { place, type Align, type Box, type Side } from "./place.ts";
+import { place, px, type Align, type Box, type Side } from "./place.ts";
 
 export type Kind = "dialog" | "popover" | "menu" | "hint" | "message";
 export type Reason = "done" | "escape" | "outside" | "anchor" | "replaced" | "owner" | "window";
@@ -217,8 +217,7 @@ export class Layer {
     const room = roomOf(this.#stack.win), size = { width: element.offsetWidth, height: element.scrollHeight + element.offsetHeight - element.clientHeight };
     const at = place({ anchor: anchor.getBoundingClientRect(), size, room, side: this.#options.side ?? "below", align: this.#options.align ?? "start", gap: GAP_PX, edge: EDGE_PX });
     element.dataset.side = at.side;
-    Object.assign(element.style, { left: `${Math.round(at.left)}px`, top: `${Math.round(at.top)}px`, maxHeight: `${Math.floor(room.height - 2 * EDGE_PX)}px` });
-    if (at.height < size.height) element.style.maxHeight = `${Math.floor(at.height)}px`;
+    Object.assign(element.style, { left: px(at.left), top: px(at.top), maxHeight: px(Math.min(room.height - 2 * EDGE_PX, at.height < size.height ? at.height : Infinity)) });
   }
 
   /** The state is closed at once; the picture may fade, but not when its owner or its window is gone. */
