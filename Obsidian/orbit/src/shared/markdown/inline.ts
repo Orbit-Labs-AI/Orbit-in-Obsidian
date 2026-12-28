@@ -60,7 +60,7 @@ export function destination(raw: string): { address: string; title: string | nul
   return { address: match[1] ?? match[2]!, title: match[3] ?? match[4] ?? match[5] ?? null }
 }
 
-const tag = /#([\p{L}\p{M}\p{N}_/-]+)/uy
+const tag = /#((?:[a-zA-Z\d_/-]|[^\x00-\x7f\u2000-\u206f\s])+)/uy
 const url = /(?:https?:\/\/|mailto:|obsidian:\/\/|ftp:\/\/|www\.)[^\s<>\[\]"`]+/iy
 const delimiters = /\*\*?|__?|==|~~/y
 const punctuation = /[.,!?:;，。；：！？]/
@@ -179,7 +179,7 @@ export function readInline(text: string, base: number, work: Work, defined: (id:
       i = end
       continue
     }
-    if (c === "#" && !word.test(text[i - 1] ?? "")) {
+    if (c === "#" && (!i || /[\s\[*_~]/.test(text[i - 1]!) || parts.at(-1)?.to === base + i)) {
       tag.lastIndex = i
       const match = tag.exec(text)
       if (match && /[^0-9]/.test(match[1]!)) {

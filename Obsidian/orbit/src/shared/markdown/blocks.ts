@@ -1,5 +1,5 @@
 import { codeEnds, destination } from "./inline.ts"
-import { Entry, Input, Interior, cut } from "./source.ts"
+import { Entry, Input, Interior, cut, end } from "./source.ts"
 import type { Line, Lines, Work } from "./source.ts"
 import type { Alignment } from "./tree.ts"
 
@@ -13,12 +13,12 @@ const item = /^( {0,3})([-*+]|\d{1,9}[.)])([ \t]+|$)/
 const checkbox = /^\[([^\]])\](?:[ \t]+|$)/
 const fence = /^ {0,3}(`{3,}|~{3,})(.*)$/
 const footnote = /^ {0,3}\[\^([^\]\s]+)\]:[ \t]*/
-const definition = /^ {0,3}\[([^\]\r\n]+)\]:[ \t]*(.+)$/
+const definition = /^ {0,3}\[([^\]\r\n]+)\]:[ \t]*(.*)$/
 const codeIndent = /^(?: {4}| {0,3}\t)/
 const htmlStart =
   /^ {0,3}<(?:!--|\?|!\[CDATA\[|![A-Z]|\/?(?:address|article|aside|base|blockquote|body|caption|center|col|colgroup|dd|details|dialog|dir|div|dl|dt|fieldset|figcaption|figure|footer|form|frame|frameset|h[1-6]|head|header|hr|html|iframe|legend|li|link|main|menu|nav|noframes|ol|optgroup|option|p|param|pre|script|section|source|style|summary|table|tbody|td|textarea|tfoot|th|thead|title|tr|track|ul)(?:[\s/>]|$))/i
 const htmlTag = /^ {0,3}<\/?[A-Za-z][\w-]*(?:\s[^<>]*)?>[ \t]*$/
-const standalone = /^\s*\^[\w-]+\s*$/
+const standalone = /^\s*\^[A-Za-z0-9-]+\s*$/
 
 function openingFence(text: string): RegExpExecArray | null {
   const match = fence.exec(text)
@@ -118,7 +118,7 @@ function quotation(input: Lines, start: number, jobs: Job[], work: Work) {
   const rows: Line[] = header ? [] : [cut(first, prefix.length)]
   let last = start
   for (let next; (next = input.at(last + 1));) {
-    const mark = quote.exec(next.text)
+    const mark = /^[ \t]*>[ \t]?/.exec(next.text)
     if (!mark && interrupts(next.text, "quote")) break
     rows.push(mark ? cut(next, mark[0].length) : next)
     last++
@@ -186,7 +186,7 @@ function list(input: Lines, start: number, firstMarker: RegExpExecArray, jobs: J
     jobs.push({ input: new Interior(input.prefix + " ".repeat(width), rows), parent })
     i = j
     const row = input.at(i)
-    match = row && i <= last + 3 ? item.exec(row.text) : null
+    match = row ? item.exec(row.text) : null
   }
   const result = new Entry({ kind: "list", ordered }, first, input.at(last)!, input, start, work)
   for (const child of children) result.append(child)
@@ -289,6 +289,10 @@ function block(input: Lines, start: number, jobs: Job[], work: Work): Entry {
       }
     }
     const entry = make(kind, last)
+    if (closed && kind === "comment") {
+      const row = input.at(last)!
+      entry.to = row.from + row.text.indexOf("%%") + 2
+    }
     if (!closed) entry.problem = kind === "formula" ? "unclosed-formula" : "unclosed-comment"
     return entry
   }
@@ -315,8 +319,21 @@ function block(input: Lines, start: number, jobs: Job[], work: Work): Entry {
   if (fn) return note(input, start, fn, jobs, work)
   const link = definition.exec(text)
   if (link) {
-    const dest = destination(link[2]!)
-    if (dest) return new Entry({ kind: "linkDefinition", label: link[1]!, ...dest }, first, first, input, start, work)
+    let raw = link[2]!,
+      last = start
+    while (blank.test(raw) && input.at(last + 1)) raw = input.at(++last)!.text.trim()
+    const dest = raw && destination(raw)
+    if (dest) {
+      if (dest.title === null) {
+        const next = input.at(last + 1)?.text.trim()
+        const title = next && /^(?:"([^"]*)"|'([^']*)'|\(([^()]*)\))$/.exec(next)
+        if (title) {
+          dest.title = title[1] ?? title[2] ?? title[3]!
+          last++
+        }
+      }
+      return new Entry({ kind: "linkDefinition", label: link[1]!, ...dest }, first, input.at(last)!, input, start, work)
+    }
   }
   const second = input.at(start + 1)
   if (!second) return make("paragraph")
@@ -355,6 +372,10 @@ export function scan(text: string, from: number, line: number, work: Work, stop?
       if (!parent && stop?.(row)) break
       const entry = block(input, i, jobs, work)
       i += entry.endLine - entry.line + 1
+      if (entry.block.kind === "comment") {
+        const tail = input.at(i - 1)!
+        if (entry.to < end(tail)) input.rows[--i] = cut(tail, entry.to - tail.from)
+      }
       if (parent) parent.append(entry)
       else if (!(
         roots.length &&

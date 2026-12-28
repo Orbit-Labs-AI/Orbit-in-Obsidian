@@ -13,49 +13,54 @@ const types = {
   linkDefinition: "definition",
 }
 
-export const differences = [
-  {
-    reason:
-      "Obsidian 1.16.2 renders the nested list inside its parent but drops its parent in listItems when the parent resumes after the list. Keep the rendered hierarchy.",
-    matches: (item, expected) =>
-      expected &&
-      item[1] !== null &&
-      expected[1] === null &&
-      item[0] === expected[0] &&
-      item[2] === expected[2] &&
-      item[3] === expected[3],
-  },
-]
+export const differences = {
+  parent:
+    "Obsidian 1.16.2 renders the nested list inside its parent but drops its parent in listItems when the parent resumes after the list. Keep the rendered hierarchy.",
+  comment: "The metadata cache indexes links and tags in %% comments. They are not visible or actionable in Orbit.",
+}
 
-export function actual(text, expected, report) {
+export function compareNote(text, oracle, report) {
   const tree = parse(text)
-  const id = (block) =>
-    tree
-      .marks(block)
-      .filter((mark) => mark.kind === "id")
-      .at(-1)?.value ?? null
-  const items = [],
-    headings = [],
-    sections = []
+  const id = (block) => {
+    const marks = tree.marks(block).filter((mark) => mark.kind === "id")
+    return (block.kind === "item" ? marks[0] : marks.at(-1))?.value ?? null
+  }
+  const actual = { sections: [], items: [], headings: [], links: [], embeds: [], tags: [] }
+  const expected = { ...oracle, items: oracle.items.slice() }
   for (const block of tree.blocks()) {
     const { parent, line, endLine } = tree.locate(block)
     if (!parent) {
-      sections.push([types[block.kind] ?? block.kind, line, endLine, id(block)])
-      if (block.kind === "heading") headings.push([line, block.level])
+      actual.sections.push([types[block.kind] ?? block.kind, line, endLine, id(block)])
+      if (block.kind === "heading") actual.headings.push([line, block.level, block.title])
     }
     if (block.kind === "item") {
       const outer = tree.locate(parent).parent
-      const item = [line, outer?.kind === "item" ? tree.locate(outer).line : null, block.checkbox, id(block)]
-      if (expected && outer?.kind === "item" && outer.children.at(-1) !== parent) {
-        const answer = expected.items[items.length]
-        const difference = differences.find((d) => d.matches(item, answer))
-        if (difference) {
-          report(difference.reason)
-          item[1] = null
-        }
+      const parentLine = outer?.kind === "item" ? tree.locate(outer).line : null
+      const index = actual.items.length
+      if (outer?.kind === "item" && outer.children.at(-1) !== parent && expected.items[index]?.[1] === null) {
+        report(differences.parent)
+        const [line, , task, id] = expected.items[index]
+        expected.items[index] = [line, parentLine, task, id]
       }
-      items.push(item)
+      actual.items.push([line, parentLine, block.checkbox, id(block)])
+    }
+    for (const token of tree.inline(block)) {
+      if (token.kind === "tag") actual.tags.push([token.from, "#" + token.name])
+      if (token.kind === "wikilink" || (token.kind === "link" && !/^[a-z][a-z0-9+.-]*:/i.test(token.address))) {
+        actual[token.embed ? "embeds" : "links"].push([token.from, text.slice(token.from, token.to)])
+      }
     }
   }
-  return { sections, items, headings }
+  for (const key of ["links", "embeds", "tags"]) {
+    expected[key] = oracle[key].filter(([offset]) => {
+      const block = tree.blockAt(offset)
+      const hidden =
+        block &&
+        (block.kind === "comment" ||
+          tree.inline(block).some((t) => t.kind === "comment" && t.from <= offset && t.to > offset))
+      if (hidden) report(differences.comment)
+      return !hidden
+    })
+  }
+  return { actual, expected }
 }

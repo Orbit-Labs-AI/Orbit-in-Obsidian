@@ -1,21 +1,59 @@
 import assert from "node:assert/strict"
 import { test } from "node:test"
 import { parse, reparse } from "../../../src/shared/markdown/parser.ts"
-import { actual, differences, examples } from "./compare.mjs"
+import { compareNote, differences, examples } from "./compare.mjs"
 
 for (const { name, text, ...expected } of examples) {
   test("Obsidian 1.16.2: " + name, () => {
     const exceptions = []
-    assert.deepEqual(
-      actual(text, expected, (reason) => exceptions.push(reason)),
-      expected,
-    )
-    assert.deepEqual(
-      exceptions,
-      name === "nested list followed by its parent's second paragraph" ? [differences[0].reason] : [],
-    )
+    const result = compareNote(text, expected, (reason) => exceptions.push(reason))
+    assert.deepEqual(result.actual, result.expected)
+    const allowed = {
+      "nested list followed by its parent's second paragraph": [differences.parent],
+      "tags and links in a hidden comment": [differences.comment, differences.comment],
+      "hidden comment after text": [differences.comment],
+    }
+    assert.deepEqual(exceptions, allowed[name] ?? [])
   })
 }
+
+test("a quoted unfinished fence includes unmarked prose, but a blank or a new task closes the quote", () => {
+  const base = "> ~~~js\n> let n = 1;\n"
+  const prose = "今年预算净利润"
+  const tree = parse(base + prose)
+  assert.equal(tree.blockAt(base.length).kind, "code")
+  assert.equal(tree.issues[0].kind, "unclosed-fence")
+  assert.equal(tree.source(tree.issues[0].block), "~~~js\nlet n = 1;\n" + prose)
+  assert.equal(parse(base + "\n" + prose).roots[1].kind, "paragraph")
+  assert.equal(parse(base + "- [ ] " + prose).roots[1].kind, "list")
+})
+
+test("a closing comment occupies only its own characters on a shared line", () => {
+  const text = "%%\r\nsecret\r\n%% - [ ] visible [[Note]]"
+  const tree = parse(text)
+  const [comment, list] = tree.roots
+  assert.equal(tree.locate(comment).to, text.indexOf(" -"))
+  assert.equal(tree.locate(list).from, tree.locate(comment).to)
+  assert.equal(tree.blockAt(text.indexOf("visible")).kind, "paragraph")
+  assert.equal(list.children[0].checkbox, " ")
+  const changed = reparse(tree, { from: text.indexOf("%% -"), to: text.indexOf("%% -") + 2, insert: "" })
+  assert.deepEqual(
+    changed.roots.map((b) => b.kind),
+    ["comment"],
+  )
+  assert.equal(changed.issues[0].kind, "unclosed-comment")
+})
+
+test("a reference links to a multiline definition without reparsing its value", () => {
+  const text = '[r]:\n <path here>\n "the title"\n\nGo [r] or [via][r]'
+  const tree = parse(text)
+  const [def, paragraph] = tree.roots
+  assert.deepEqual([def.label, def.address, def.title], ["r", "path here", "the title"])
+  assert.deepEqual(
+    tree.inline(paragraph).map((t) => t.reference),
+    ["r", "r"],
+  )
+})
 
 const find = (tree, kind) => [...tree.blocks()].filter((block) => block.kind === kind)
 

@@ -59,19 +59,16 @@ export function catalog(tree: MarkdownTree, problem: (block: Block) => Issue["ki
   }
   const owner = (block: Block, standalone: boolean, obsidian: boolean) => {
     const { parent, index, line } = tree.locate(block)
+    if (obsidian) {
+      if (previous?.kind !== "list") return previous ?? block
+      for (let p = parent; p; p = tree.locate(p).parent) if (p.kind === "item") return p
+      return block
+    }
     const siblings = parent ? parent.children : tree.roots
     if (standalone && index && (!parent || parent.kind !== "item")) return siblings[index - 1]!
     if (!parent) return block
     if (parent.kind === "item" && (standalone || tree.locate(parent).line === line)) return parent
     if (standalone && (parent.kind === "quote" || parent.kind === "callout")) return parent
-    if (obsidian) {
-      let result = block
-      for (let p: Block | null = parent; p; p = tree.locate(p).parent) {
-        if (p.kind === "quote" || p.kind === "callout") result = p
-        else if (result === block && (p.kind === "item" || p.kind === "table")) result = p
-      }
-      return result
-    }
     return block
   }
   const markComment = (block: Block, span: Range, raw: string, standalone: boolean) => {
@@ -135,7 +132,7 @@ export function catalog(tree: MarkdownTree, problem: (block: Block) => Issue["ki
     }
     if (!raw.includes("^")) continue
     const m = id.exec(raw)
-    if (!m) continue
+    if (!m || (!parent && raw.trim() === "^" + m[1])) continue
     const at = from + m.index + (m[0][0] === "^" ? 0 : 1)
     if (tree.literals(block).some((s) => s.from <= at && s.to > at)) continue
     const n = firstOnly ? line : endLine

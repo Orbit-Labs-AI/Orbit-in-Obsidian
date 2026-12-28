@@ -1,7 +1,7 @@
 import { closeSync, openSync, readFileSync, readSync, writeFileSync } from "node:fs"
 import { execFileSync } from "node:child_process"
 import { createContext, runInContext } from "node:vm"
-import { actual, examples, fixture } from "./compare.mjs"
+import { compareNote, examples, fixture } from "./compare.mjs"
 import { generated } from "./samples.mjs"
 
 function worker(archive) {
@@ -31,20 +31,36 @@ const self = {
     answer = value
   },
 }
-const context = createContext({ self, console, TextEncoder, TextDecoder, URL, setTimeout, clearTimeout })
+let warnings = 0
+const context = createContext({
+  self,
+  console: { ...console, warn: () => warnings++ },
+  TextEncoder,
+  TextDecoder,
+  URL,
+  setTimeout,
+  clearTimeout,
+})
 runInContext(worker(archive), context)
 const ask = runInContext("typeof onmessage === 'function' ? onmessage : self.onmessage", context)
 function expected(text) {
   answer = null
   ask({ data: { metadataCache: new TextEncoder().encode(text).buffer } })
-  const { sections = [], listItems = [], headings = [] } = answer
+  const { sections = [], listItems = [], headings = [], links = [], embeds = [], tags = [] } = answer
+  const raw = (token) => [
+    token.position.start.offset + (text.charCodeAt(0) === 0xfeff ? 1 : 0),
+    token.original ?? token.tag,
+  ]
   const sourceSections = sections.filter(
     ({ type, position }) => !(["text", "element"].includes(type) && position.start.offset === position.end.offset),
   )
   return {
     sections: sourceSections.map((s) => [s.type, s.position.start.line, s.position.end.line, s.id ?? null]),
     items: listItems.map((i) => [i.position.start.line, i.parent < 0 ? null : i.parent, i.task ?? null, i.id ?? null]),
-    headings: headings.map((h) => [h.position.start.line, h.level]),
+    headings: headings.map((h) => [h.position.start.line, h.level, h.heading]),
+    links: links.map(raw),
+    embeds: embeds.map(raw),
+    tags: tags.map(raw),
   }
 }
 
@@ -57,15 +73,17 @@ if (command === "--record") {
     samples = 0
   const exceptions = new Map()
   function compare(name, text) {
-    const oracle = expected(text),
-      parsed = actual(text, oracle, (reason) => exceptions.set(reason, (exceptions.get(reason) ?? 0) + 1))
+    const { expected: oracle, actual: parsed } = compareNote(text, expected(text), (reason) =>
+      exceptions.set(reason, (exceptions.get(reason) ?? 0) + 1),
+    )
     for (const key of Object.keys(oracle)) {
       const a = oracle[key],
         b = parsed[key]
       let i = 0
       while (i < Math.max(a.length, b.length) && JSON.stringify(a[i]) === JSON.stringify(b[i])) i++
       if (i === Math.max(a.length, b.length)) continue
-      const line = (a[i] ?? b[i])[key === "sections" ? 1 : 0]
+      const at = (a[i] ?? b[i])[key === "sections" ? 1 : 0]
+      const line = ["links", "embeds", "tags"].includes(key) ? text.slice(0, at).split(/\r\n?|\n/).length - 1 : at
       const excerpt = text
         .split(/\r\n?|\n/)
         .slice(Math.max(0, line - 1), line + 4)
@@ -85,6 +103,6 @@ if (command === "--record") {
   }
   console.log({ examples: examples.length, files, differences })
   for (const text of generated(Number(seed), Number(count))) compare(seed + ":" + samples++, text)
-  console.log({ samples, differences, exceptions: Object.fromEntries(exceptions) })
+  console.log({ samples, differences, workerWarnings: warnings, exceptions: Object.fromEntries(exceptions) })
   if (differences) process.exitCode = 1
 }

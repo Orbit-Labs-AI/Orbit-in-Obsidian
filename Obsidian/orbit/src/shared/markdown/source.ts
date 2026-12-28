@@ -21,13 +21,14 @@ export function end(row: Line): number {
 }
 
 export interface Lines {
+  rows: Line[]
   at(index: number): Line | undefined
   prefix: string
 }
 
 export class Input implements Lines {
   prefix = ""
-  private rows: Line[] = []
+  rows: Line[] = []
   private boundary = /\r\n?|\n/g
   private text: string
   private offset: number
