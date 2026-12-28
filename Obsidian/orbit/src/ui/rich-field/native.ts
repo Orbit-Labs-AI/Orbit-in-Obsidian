@@ -1,6 +1,6 @@
 import { Keymap, type App, type EventRef, type TFile } from "obsidian";
 import { Prec, type Extension } from "@codemirror/state";
-import { keymap, placeholder, type EditorView, type ViewUpdate } from "@codemirror/view";
+import { EditorView, keymap, placeholder, type ViewUpdate } from "@codemirror/view";
 import { Language, StreamLanguage, syntaxTree, type StreamParser } from "@codemirror/language";
 import { attachFieldScope } from "./commands.ts";
 import { flattenOneLine, inDialog, isComposingKey, oneLine, unlocked, type Core, type CoreOptions } from "./core.ts";
@@ -119,6 +119,13 @@ function classOf(Base: ObsidianEditorClass) {
       found.push(
         picked,
         unlocked,
+        Prec.highest(
+          EditorView.domEventHandlers({
+            keydown: (event, view) =>
+              isComposingKey(event, view)
+              && (event.key === "Escape" || event.key === "Enter" || event.key === "Tab"),
+          }),
+        ),
         Prec.highest(
           keymap.of([
             { key: "Mod-Enter", run: view => !view.composing && options.onSubmit() },
@@ -347,6 +354,16 @@ export function nativeCore(
       },
       { capture: true, signal },
     );
+    if (targetDoc !== doc) {
+      targetDoc.defaultView?.addEventListener(
+        "focus",
+        () => {
+          scope.leave();
+          letGo();
+        },
+        { signal },
+      );
+    }
   };
 
   watchDoc(doc);
