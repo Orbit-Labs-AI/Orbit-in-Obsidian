@@ -25,7 +25,7 @@ export const standIn = (life: Life) => ({
     const draw = () => { el.textContent = base.text || hint; el.toggleAttribute("data-empty", !base.text); };
     const save = async () => {
       const own = field;
-      if (!own) return;
+      if (!own || room.full) return;
       field = null;
       const typed = own.text;
       own.el.remove();
