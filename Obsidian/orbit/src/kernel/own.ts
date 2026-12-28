@@ -36,6 +36,7 @@ export const switchModule = operation({
   name: switchName, what: switchName, input: shape({ module: text(80), on: flag(), for: layers }),
   says: (input, language) => `${switchName[language]}: ${JSON.stringify(input)}`,
 });
+export const expired = (at: string, now: number) => now - Date.parse(at) >= 86_400_000;
 const question = recordKey("question"), agreeName = { en: "Approve this plan", zh: "同意此方案" };
 export const questions = collection({ id: "ops.questions", feature: "ops.dispatch", place: "device", key: { key: question },
   fields: { by: json() as Solid<By>, operation: text(200), says: shape({ en: text(20_000), zh: text(20_000) }), plan: json() as Solid<Plan>, at: text(40) } });
@@ -79,7 +80,7 @@ export function doings(store: Store, find: (name: string) => Collection<any> | u
   return new Map<string, Doing>([
     [agree.id, { do(tx, input: Of<typeof agree.input>) {
       const row = tx.need(questions, input.question);
-      if (row.by.person !== tx.by.person || Date.parse(tx.now) - Date.parse(row.at) >= 86_400_000) throw new Refusal("not-allowed", "this plan cannot be approved");
+      if (row.by.person !== tx.by.person || expired(row.at, Date.parse(tx.now))) throw new Refusal("not-allowed", "this plan cannot be approved");
       tx.say(row.plan.seal);
     } }],
     [stopWaiting.id, { do: (_, input: Of<typeof stopWaiting.input>) => ({ without: store.missing(input.of, input.key) }) }],
