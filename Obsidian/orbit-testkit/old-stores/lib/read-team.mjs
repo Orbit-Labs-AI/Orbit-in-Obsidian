@@ -311,7 +311,22 @@ export async function readTeamStore({
         agent: root.values.agent ? { ...root.values.agent } : null,
         adminBy: adminReceipt?.admin || null,
         when: root.history?.[0]?.at || "",
-        text: root.values.text,
+        text: root.values.text ?? null,
+        ...(Object.keys(root.conflicts || {}).length
+          ? {
+            fieldConflicts: Object.fromEntries(
+              Object.keys(root.conflicts).sort().map(field => [
+                field,
+                root.conflicts[field].map(entry => ({
+                  oldId: entry.event,
+                  who: entry.actor,
+                  when: entry.at,
+                  value: entry.value,
+                })),
+              ]),
+            ),
+          }
+          : {}),
         reactions: sortedBy(reactionsByComment.get(root.id) || [], r => r.oldId),
         answers: rootReplies.map(reply => {
           const rLoc = formatCommentFile(reply);
@@ -346,8 +361,23 @@ export async function readTeamStore({
         oldFile: loc.oldFile,
         referenceNote: (await adapter.exists(refPath)) ? refPath : null,
         packed: loc.packed,
-        title: dec.values.title,
-        text: dec.values.rationale || "",
+        title: dec.values.title ?? null,
+        text: dec.values.rationale ?? "",
+        ...(Object.keys(dec.conflicts || {}).length
+          ? {
+            fieldConflicts: Object.fromEntries(
+              Object.keys(dec.conflicts).sort().map(field => [
+                field,
+                dec.conflicts[field].map(entry => ({
+                  oldId: entry.event,
+                  who: entry.actor,
+                  when: entry.at,
+                  value: entry.value,
+                })),
+              ]),
+            ),
+          }
+          : {}),
         state: stateLabel,
         outcome: st.outcome || dec.values.outcome || null,
         decidedBy: st.decidedBy || null,

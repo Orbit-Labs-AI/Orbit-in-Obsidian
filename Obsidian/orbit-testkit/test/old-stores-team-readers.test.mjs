@@ -5,6 +5,7 @@ import { fileURLToPath } from "node:url";
 
 import {
   MIXED_STORES,
+  PERSONAL_STORES,
   TEAM_STORES,
   listAvailableStores,
   readExpected,
@@ -16,10 +17,12 @@ const TRUNK_OBSIDIAN_ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.
 
 describe("trunk (dev.23) readers on old Team stores", () => {
   const available = new Set(listAvailableStores());
-  const teamNames = [...TEAM_STORES, ...MIXED_STORES].filter(name => available.has(name));
+  const teamNames = [...TEAM_STORES, ...MIXED_STORES];
 
-  it("includes at least team-dev23", () => {
-    assert.ok(teamNames.includes("team-dev23"));
+  it("includes all four Team builds, the mixed dev.20+dev.23 build, and both Personal builds", () => {
+    for (const name of [...TEAM_STORES, ...MIXED_STORES, ...PERSONAL_STORES]) {
+      assert.ok(available.has(name), `missing store fixture: ${name}`);
+    }
   });
 
   for (const name of teamNames) {
