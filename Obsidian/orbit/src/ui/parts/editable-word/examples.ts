@@ -18,7 +18,8 @@ const who = state("yining"), due = state("9"), status = state("in-progress"), no
 const assignee: Words = ["负责人", "Assignee"], day: Words = ["截止日期", "Due date"], where: Words = ["写在哪里", "Written in"];
 const late: readonly Option[] = [{ id: "27", label: ["12月27日", "27 Dec"] }, ...days];
 const notes: readonly Option[] = [{ id: "check", label: asWritten("核对 2026 年秋季环志数据里 312 条缺少环号的记录 / Style guide for species pages") }, { id: "chapter", label: asWritten("第三章 鸻鹬类") }];
-const overdue = state("27"), theirs = state("9"), fresh = state("12"), note = state("check"), estimate = state(""), typed = state("");
+const overdue = state("27"), theirs = state("9"), fresh = state("12"), note = state("check"), estimate = state(""), typed = state(""), density = state("compact");
+const densities: readonly Option[] = [{ id: "full", label: ["完整", "Full"], note: ["默认", "Default"] }, { id: "compact", label: ["紧凑", "Compact"] }];
 const hours = (text: string) => /^\d+([.,]\d+)?$/.test(text.trim()), howLong: Words = ["预计用时", "Estimate"], inHours: Words = ["请写一个数，例如 24 小时就写 24", "Write a number, such as 24 for 24 hours"];
 const everyHalfMinute = { options: [{ id: "30", label: ["30 秒", "30 seconds"] }], value: state("30") } as const;
 
@@ -47,4 +48,15 @@ export const examples: readonly Example[] = [
       createElement(Button, { label: ["写下预计用时", "Set the estimate"], tone: "main", blocked: hours(typed.value) ? undefined : inHours, onPress: () => { estimate.value = typed.peek().trim(); close(); } })) },
   }) }) },
   { name: ["窄处的长标题", "A long title in a narrow place"], shows: ["long"], draw: () => createElement("div", { class: "orbit", style: { width: "min(300px, 100%)" } }, sentence(["写在{note}里。", "Written in {note}."], { note: createElement(EditableWord, { name: where, change: { options: notes, value: note } }) })) },
+  { name: ["带说明与范围的浮卡", "Slip with explanation, scope and Use default"], shows: ["slip"], draw: () => sentence(["链接卡片显示为{density}样式。", "Link cards appear in a {density} layout."], {
+    density: createElement(EditableWord, {
+      name: ["卡片样式", "Card layout"],
+      value: density.value === "compact" ? ["紧凑", "compact"] : ["完整", "full"],
+      about: ["决定链接卡片里显示多少摘要与图片。", "Controls how much summary and media a link card shows."],
+      counts: ["在你的所有设备上", "On all your devices"],
+      note: density.value !== "full" ? ["团队建议：完整", "The team suggests: Full"] : undefined,
+      onDefault: density.value !== "full" ? () => { density.value = "full"; } : undefined,
+      change: { options: densities, value: density },
+    }),
+  }) },
 ];

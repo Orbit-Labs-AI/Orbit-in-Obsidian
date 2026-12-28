@@ -1,0 +1,185 @@
+import {
+  PluginSettingTab,
+  type App,
+  type Plugin,
+  type Setting,
+  type SettingDefinitionGroup,
+  type SettingDefinitionItem,
+  type SettingDefinitionPage,
+  type SettingDefinitionRender,
+  type SettingGroupItem,
+} from "obsidian";
+import type { SettingsTab, TabGroup, TabPage, TabRow } from "../../contracts/config.ts";
+
+type SettingManager = {
+  open(): void;
+  openTabById(id: string): void;
+  openPagePath?(tabId: string, path: readonly string[], keepTab?: boolean): unknown;
+  scrollToDefinition?(tab: PluginSettingTab, def: unknown): void;
+  removeSettingTab?(tab: PluginSettingTab): void;
+  pageStack?: readonly unknown[];
+};
+
+type ExtendedRenderDef = SettingDefinitionRender & { id?: string };
+type ExtendedPageDef = SettingDefinitionPage & { id?: string };
+type ExtendedGroupDef = SettingDefinitionGroup & { id?: string };
+
+export interface SettingsTabController extends SettingsTab {
+  readonly tab: PluginSettingTab;
+  readonly activeCount: () => number;
+  dispose(): void;
+}
+
+const isPage = (row: TabRow | TabPage): row is TabPage => "groups" in row;
+
+export function createObsidianSettingsTab(
+  app: App,
+  plugin: Plugin,
+  options: { readonly name?: string; readonly icon?: string } = {},
+): SettingsTabController {
+  let currentGroups: readonly TabGroup[] = [];
+  let registered = false;
+  let disposed = false;
+  const active = new Set<() => void>();
+  const defsById = new Map<string, SettingDefinitionItem>();
+
+  const drainActive = () => {
+    const cleanups = [...active];
+    active.clear();
+    for (const stop of cleanups) {
+      try { stop(); } catch (error) { console.error(error); }
+    }
+  };
+
+  const toItem = (row: TabRow | TabPage): SettingGroupItem => {
+    if (isPage(row)) {
+      const def: ExtendedPageDef = {
+        type: "page",
+        id: row.id,
+        name: row.name,
+        desc: row.desc,
+        displayValue: () => row.value(),
+        status: () => (row.warns() ? "warning" : null),
+        visible: () => row.shown(),
+        items: row.groups.map(toGroup),
+      };
+      defsById.set(row.id, def);
+      return def;
+    }
+    const def: ExtendedRenderDef = {
+      id: row.id,
+      name: row.name,
+      desc: row.desc,
+      aliases: [...row.aliases],
+      searchable: row.searchable,
+      visible: () => row.shown(),
+      render: (setting: Setting) => {
+        const withNoInfo = setting as Setting & { setNoInfo?: () => Setting };
+        if (typeof withNoInfo.setNoInfo === "function") withNoInfo.setNoInfo();
+        else setting.infoEl.style.display = "none";
+        setting.setClass("orbit-settings-row");
+        setting.settingEl.classList.add("orbit");
+        setting.controlEl.classList.add("orbit");
+        const stop = row.draw(setting.controlEl);
+        let ended = false;
+        const cleanup = () => {
+          if (ended) return;
+          ended = true;
+          active.delete(cleanup);
+          stop();
+        };
+        active.add(cleanup);
+        return cleanup;
+      },
+    };
+    defsById.set(row.id, def);
+    return def;
+  };
+
+  const toGroup = (group: TabGroup): SettingDefinitionGroup => {
+    const def: ExtendedGroupDef = {
+      type: "group",
+      ...(group.id ? { id: group.id } : {}),
+      ...(group.heading ? { heading: group.heading } : {}),
+      items: group.rows.map(toItem),
+    };
+    return def;
+  };
+
+  class OrbitSettingsTab extends PluginSettingTab {
+    constructor() {
+      super(app, plugin);
+      if (options.name) (this as unknown as { name: string }).name = options.name;
+      if (options.icon) this.icon = options.icon;
+    }
+
+    override getSettingDefinitions(): SettingDefinitionItem[] {
+      defsById.clear();
+      return currentGroups.map(toGroup);
+    }
+
+    override display(): void {
+      super.display();
+    }
+
+    override hide(): void {
+      drainActive();
+      super.hide();
+    }
+  }
+
+  const tab = new OrbitSettingsTab();
+  plugin.addSettingTab(tab);
+  registered = true;
+
+  const manager = (): SettingManager | undefined =>
+    (app as unknown as { setting?: SettingManager }).setting;
+
+  return {
+    tab,
+    activeCount: () => active.size,
+
+    fill(groups) {
+      if (disposed) return;
+      currentGroups = groups;
+      if (registered) tab.update();
+    },
+
+    refresh() {
+      if (disposed || !registered) return;
+      const setting = manager();
+      if ((setting?.pageStack?.length ?? 0) > 0) {
+        tab.refreshDomState();
+      } else {
+        tab.update();
+      }
+    },
+
+    async open(path, row) {
+      if (disposed) return;
+      const setting = manager();
+      if (!setting) return;
+      setting.open();
+      const tabId = (tab as unknown as { id?: string }).id ?? plugin.manifest.id;
+      if (path.length > 0 && setting.openPagePath) {
+        setting.openPagePath(tabId, [...path], true);
+      } else {
+        setting.openTabById(tabId);
+      }
+      if (row && setting.scrollToDefinition) {
+        const def = defsById.get(row);
+        if (def) setting.scrollToDefinition(tab, def);
+      }
+    },
+
+    dispose() {
+      if (disposed) return;
+      disposed = true;
+      drainActive();
+      if (registered) {
+        registered = false;
+        manager()?.removeSettingTab?.(tab);
+      }
+    },
+  };
+}

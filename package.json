@@ -12,6 +12,7 @@
   "scripts": {
     "typecheck": "tsc -p Obsidian/orbit && node Obsidian/orbit/scripts/mobile.ts",
     "check:boundaries": "node Obsidian/orbit/scripts/boundaries.ts",
+    "check:settings": "node Obsidian/orbit/scripts/check-settings.ts",
     "check:budgets": "node Obsidian/orbit/scripts/build.ts --check",
     "build": "node Obsidian/orbit/scripts/build.ts",
     "test": "node Obsidian/orbit/scripts/test.ts",
