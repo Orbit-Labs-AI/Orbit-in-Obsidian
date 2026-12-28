@@ -43,7 +43,7 @@ export class Network {
   private readonly direct: Wait[][];
   private readonly sole: Int32Array;
   private readonly hasFollower: Uint8Array;
-  private readonly cyclic = new Set<number>();
+  readonly cyclic = new Set<number>();
   private readonly today?: string;
 
   constructor(relations: Relations, today?: string, deleted?: ReadonlySet<string>) {
