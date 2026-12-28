@@ -137,6 +137,21 @@ test("a rejected batch cannot publish a partial source or mutate a prior result"
   assert.equal(finish(index, { literal: "safe" }).hits[0]?.address, duplicate.address);
 });
 
+test("invalid bounds never advance the source sequence or partially retire valid text", () => {
+  const index = new PassageIndex();
+  const row = passage("one", "allowed");
+  const next = { ...note, sequence: 2 };
+  assert.ok(index.replace(note, [row]));
+  assert.throws(() => index.replace(next, Array(4_097).fill(row)), /Too many passages/);
+  assert.throws(() => index.replace(next, [passage("two", "读".repeat(8_193))]));
+  assert.throws(() => index.remove(note.sourceId, Number.MAX_SAFE_INTEGER + 1));
+  assert.throws(() => index.rename(note, 2, "x".repeat(8_193)));
+  assert.deepEqual(ids(index, { literal: "allowed" }), ["one"]);
+  assert.ok(index.replace(next, []));
+  assert.equal(index.replace(note, [row]), false);
+  assert.deepEqual(ids(index, { literal: "allowed" }), []);
+});
+
 test("a common term stays searchable after most occurrences are retired and when it returns", () => {
   const index = new PassageIndex();
   const batch = Array.from({ length: 100 }, (_, i) => passage(String(i), "蓝车 common"));
@@ -312,6 +327,34 @@ test("vector completions invalidate semantic searches but do not starve text-onl
   const pending = index.search(query);
   index.remove(note.sourceId, 2);
   assert.deepEqual(pending.next().value, { state: "stale" });
+});
+
+test("out-of-order updates and path reuse agree with rebuilding the admitted sources", () => {
+  const replay = new PassageIndex(space);
+  const rebuilt = new PassageIndex(space);
+  const moved = { ...note, sequence: 3, path: "new.md" };
+  const copy = { ...note, sourceId: "copy" };
+  const deleted = { ...note, sourceId: "gone" };
+  const current = passage("1", "new Text 中文");
+  const original = { ...passage("1", "old text 旧"), vector: vector(-1, 0) };
+  const updated = { ...current, vector: vector(1, 0) };
+  replay.replace(deleted, [original]);
+  replay.replace(note, [original]);
+  replay.remove(deleted.sourceId, 2);
+  replay.replace({ ...note, sequence: 2 }, [current]);
+  replay.rename({ ...note, sequence: 2 }, 3, moved.path);
+  replay.replace(copy, [original]);
+  replay.attach(moved, current.passageId, updated.vector);
+  replay.replace(deleted, [updated]);
+  replay.remove(note.sourceId, 1);
+  replay.attach(note, current.passageId, original.vector);
+  rebuilt.replace(copy, [original]);
+  rebuilt.replace(moved, [updated]);
+  const queries: PassageQuery[] = [
+    { literal: "旧" }, { literal: "TEXT" }, { literal: "中文" },
+    { vector: vector(1, 0) }, { literal: "old", vector: vector(1, 0) },
+  ];
+  for (const query of queries) assert.deepEqual(finish(replay, query).hits, finish(rebuilt, query).hits);
 });
 
 test("the bounded top list agrees with an independent full sort across slices and ties", () => {
