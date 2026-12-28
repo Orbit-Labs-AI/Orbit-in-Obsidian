@@ -5,6 +5,8 @@ import { AlertBar } from "./parts/alert-bar/alert-bar.ts";
 import { examples as alertBar } from "./parts/alert-bar/examples.ts";
 import { examples as button } from "./parts/button/examples.ts";
 import { Button } from "./parts/button/button.ts";
+import { Checkbox } from "./parts/checkbox/checkbox.ts";
+import { examples as checkbox } from "./parts/checkbox/examples.ts";
 import { examples as chip } from "./parts/chip/examples.ts";
 import { Chip } from "./parts/chip/chip.ts";
 import { Confirm } from "./parts/confirm/confirm.ts";
@@ -35,6 +37,8 @@ import { examples as sentencePattern } from "./parts/sentence-pattern/examples.t
 import { SentencePattern } from "./parts/sentence-pattern/sentence-pattern.ts";
 import { examples as stateMark } from "./parts/state-mark/examples.ts";
 import { StateMark } from "./parts/state-mark/state-mark.ts";
+import { Switch } from "./parts/switch/switch.ts";
+import { examples as switchExamples } from "./parts/switch/examples.ts";
 import { examples as textField } from "./parts/text-field/examples.ts";
 import { TextField } from "./parts/text-field/text-field.ts";
 import { examples as time } from "./parts/time/examples.ts";
@@ -74,6 +78,8 @@ export const stock: readonly { readonly group: keyof typeof groups; readonly dec
   { group: "actions", declaration: Segmented.declaration, examples: segmented },
   { group: "actions", declaration: FilterChip.declaration, examples: filterChip },
   { group: "fields", declaration: TextField.declaration, examples: textField },
+  { group: "fields", declaration: Switch.declaration, examples: switchExamples },
+  { group: "fields", declaration: Checkbox.declaration, examples: checkbox },
   { group: "layers", declaration: Menu.declaration, examples: menu },
   { group: "layers", declaration: Popover.declaration, examples: popover },
   { group: "layers", declaration: Tooltip.declaration, examples: tooltip },
