@@ -24,6 +24,9 @@ export interface Done<O> { readonly out: O; readonly plan?: Plan; readonly act?:
 
 export type Outcome<O> = { readonly is: "never" } | { readonly is: "uncertain" } | { readonly is: "done"; readonly out: O; readonly act: ActId | null };
 const request = (store: Store, by: By, key: string) => store.hash([by.person, by.agent?.id ?? null, key]);
+function requirePlan(operation: Operation, options: Options): void {
+  if (operation.shown && !options.dry && (!options.plan || typeof options.plan !== "string")) throw new Refusal("plan-changed", { en: "Review the plan before continuing.", zh: "请先确认方案再继续。" });
+}
 const privateRead = () => new Refusal("missing", { en: "The record is not here.", zh: "找不到这条记录。" });
 const reaches = collection({ id: "ops.reaches", feature: "ops.dispatch", place: "device", key: { id: text(80) },
   fields: { op: text(200), sum: text(80), answer: text(5_000_000) } });
@@ -383,6 +386,7 @@ export class Gate {
     this.outside();
     const found = this.#homes.get(operation.id);
     if (found?.operation !== operation) throw new Refusal("unknown", `there is no operation "${operation.id}"`);
+    requirePlan(operation, options);
     if ((caller.hops ?? 0) >= HOPS) throw new Refusal("loop", `${HOPS} automatic steps followed each other; the chain ends here`);
     const input = freeze(operation.input.check(given, ""));
     allow(this.may(caller, operation, input));
@@ -395,7 +399,7 @@ export class Gate {
     if (!this.#store.ready && (operation.does === "write" || options.key)) await this.#store.look();
     if (!options.key) return this.#run(found.home, operation, input, caller, options, call, undefined, undefined, pressed);
 
-    const [key, sum] = await Promise.all([request(this.#store, caller.by, options.key), this.#store.hash([operation.id, input])]);
+    const [key, sum] = await Promise.all([request(this.#store, caller.by, options.key), this.#store.hash(operation.shown ? [operation.id, input, options.plan ?? null] : [operation.id, input])]);
     if (caller.skipped?.has(key)) return { out: undefined as O, again: true };
     const differs = (): never => { throw new Refusal("reused", "this key was used for another call", { key: options.key }); };
     const replay = async (done: Done<O>): Promise<Done<O>> => {
@@ -494,6 +498,7 @@ export class Gate {
       of => home.owns(of) || !!undoing || resolving, (inner, used, value) => {
         const found = this.#homes.get(used.id), doing = found?.home.living?.doing.get(used.id);
         if (!outer.with?.includes(used) || !doing || doing.look || used.does !== "write") throw new Refusal("failed", `${outer.id} must name an available write in "with"`);
+        requirePlan(used, options);
         const given = freeze(used.input.check(value, ""));
         allow(this.may(caller, used, given));
         invoked.set(used, given);
