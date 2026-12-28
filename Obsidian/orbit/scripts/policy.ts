@@ -15,7 +15,7 @@ const allowed: Record<string, readonly string[]> = {
   kernel: ["kernel", "shared"],
   platform: ["platform", "kernel", "contracts", "shared", "obsidian", "desktop:dynamic"],
   desktop: ["desktop", "platform", "kernel", "contracts", "shared", "obsidian", "node"],
-  ui: ["ui", "kernel", "contracts", "shared", "obsidian"],
+  ui: ["ui", "kernel", "contracts", "shared", "obsidian", "npm:preact", "npm:@preact/signals"],
   modules: ["self", "kernel", "contracts", "ui", "shared", "platform:type"],
   workers: ["workers", "kernel", "shared", "contracts:type"],
 };

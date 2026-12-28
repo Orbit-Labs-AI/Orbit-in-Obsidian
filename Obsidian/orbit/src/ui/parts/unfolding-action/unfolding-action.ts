@@ -1,0 +1,73 @@
+import { createElement, createRef } from "preact";
+import { component, state } from "../../component.ts";
+import { hint } from "../../hint.ts";
+import { Icon } from "../../icon.ts";
+import { naming } from "../../names.ts";
+import { pressing } from "../../press.ts";
+import { s } from "../../schema.ts";
+import { freeBeside } from "./free.ts";
+
+export const UnfoldingAction = component({
+  id: "unfolding-action",
+  name: ["展开操作", "Unfolding action"],
+  purpose: ["工具栏、行内和边上的操作：平时只有图标，指针或键盘靠近时文字在旁边展开，旁边的东西不动；手指操作时文字一直在。", "An action in a toolbar, a row or at an edge: an icon whose words unfold beside it when pointer or keyboard comes near, while nothing around it moves. For fingers the words always stand there."],
+  props: {
+    icon: s.icon(),
+    label: s.words(),
+    /** What it does. While a promise is under way it is busy and takes no second press. */
+    onPress: s.act(),
+    /** The last four belong to a Toolbar: it keeps the place for the words, puts them on a slip, or folds the action into its menu. */
+    words: s.preset(s.choice("unfold", "shown", "row", "column", "slip", "folded"), "unfold"),
+    /** The side on which there is most often free ground. If a control stands there, the words go to the other side or onto a slip. */
+    toward: s.preset(s.choice("end", "start"), "end"),
+    tone: s.preset(s.choice("quiet", "here", "danger"), "quiet"),
+    pressed: s.optional(s.flag()),
+    /** Whether the menu, popover or dialog that it opens is open now. */
+    open: s.optional(s.flag()),
+    /** Why it cannot be used now. An action without a reason is not switched off. */
+    blocked: s.optional(s.words()),
+    /** One stop of a group that is walked through with the arrow keys. */
+    stop: s.preset(s.flag(), true),
+  },
+  words: {},
+  role: "button",
+  keys: [{ press: "Enter", does: ["执行操作", "Does it"] }, { press: " ", does: ["执行操作", "Does it"] }],
+  states: {
+    rest: ["平时只有图标", "At rest, only the icon"],
+    shown: ["文字一直可见", "Words always shown"],
+    pressed: ["已打开", "Switched on"],
+    busy: ["正在执行", "Busy"],
+    blocked: ["暂时不能用，并说明原因", "Not usable now, with the reason"],
+  },
+}, ui => {
+  const button = createRef<HTMLButtonElement>(), said = createRef<HTMLElement>(), side = state<"end" | "start" | "none" | null>(null);
+  const { busy, slow, press } = pressing(ui, () => ui.props.peek());
+  const { turn, reach } = naming(ui);
+  const look = () => {
+    const { words, toward } = ui.props.peek();
+    if (words !== "unfold" || !button.current || !said.current) return;
+    const at = button.current, width = said.current.offsetWidth, other = toward === "end" ? "start" : "end";
+    side.value = freeBeside(at, width, toward) ? toward : freeBeside(at, width, other) ? other : "none";
+  };
+  ui.life.effect(() => { if (turn.value === "mine") look(); });
+  let told = false;
+  ui.drawn(() => {
+    if (told || !button.current) return;
+    told = true;
+    hint(ui.ground, ui.life, button.current, {
+      turn,
+      text: () => { const { blocked, label, words } = ui.props.peek(); return blocked ? ui.say(blocked) : words === "slip" || side.peek() === "none" ? ui.say(label) : null; },
+      side: () => { const { words, toward } = ui.props.peek(); return words !== "slip" ? "below" : toward === "start" ? "before" : "after"; },
+    });
+  });
+  return ({ icon, label, words, toward, tone, pressed, open, blocked, stop }) =>
+    createElement("button", {
+      ...ui.at(undefined, { words, toward: side.value ?? toward, tone, slow: slow.value, blocked: Boolean(blocked), named: turn.value === "mine" }),
+      type: "button", ref: button, onClick: press, ...reach, tabIndex: stop ? undefined : -1,
+      "aria-pressed": pressed, "aria-expanded": open, "aria-haspopup": open === undefined ? undefined : "dialog",
+      "aria-busy": busy.value || undefined, "aria-disabled": blocked ? true : undefined, "aria-describedby": blocked ? ui.id("why") : undefined,
+    },
+    createElement(Icon, { name: slow.value ? "refresh-cw" : icon }),
+    createElement("span", { ...ui.at("words"), ref: said }, ui.say(label)),
+    blocked && createElement("span", { ...ui.at("why"), id: ui.id("why"), hidden: true }, ui.say(blocked)));
+});

@@ -77,7 +77,7 @@ test("every source layer enforces its row for each target and import form", t =>
     ["kernel", "src/kernel/from.ts", "kernel shared"],
     ["platform", "src/platform/from.ts", "platform kernel contracts shared host desktop:dynamic"],
     ["desktop", "src/platform/desktop/from.ts", "desktop platform kernel contracts shared host node electron"],
-    ["ui", "src/ui/from.ts", "ui kernel contracts shared host"],
+    ["ui", "src/ui/from.ts", "ui kernel contracts shared host drawing"],
     ["modules", "src/modules/a/from.ts", "modules kernel contracts ui shared platform:type"],
     ["workers", "src/workers/from.ts", "workers kernel shared contracts:type"],
   ] as const;
@@ -86,6 +86,7 @@ test("every source layer enforces its row for each target and import form", t =>
     ["other", "src/modules/b/to.ts"], ["outside", "test/kit.ts"],
     ["host", "obsidian"], ["host", "@codemirror/view"], ["host", "@lezer/common"],
     ["node", "node:fs"], ["node", "path"], ["electron", "electron"], ["npm", "some-package"],
+    ["drawing", "preact"], ["drawing", "@preact/signals"], ["npm", "@preact/signals-core"], ["npm", "preact/hooks"],
   ] as const;
   const forms = [
     ["static", 'import { x } from "$"'], ["static", 'import "$"'],
