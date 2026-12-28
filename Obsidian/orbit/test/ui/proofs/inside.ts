@@ -10,6 +10,27 @@ const openDialog = async (screen: Screen) => { await screen.run(view); await scr
 
 /** What only the real program can show. */
 export const inside: readonly Proof[] = [
+  { name: "when local storage is full the dialog keeps the last edit recoverable", async run({ screen }) {
+    await openDialog(screen);
+    const failed = await screen.run(() => {
+      const { app } = window.orbitProof, save = app.saveLocalStorage;
+      const input = document.querySelector<HTMLInputElement>(".orbit-dialog input")!;
+      input.value = "Unsaved title";
+      input.dispatchEvent(new Event("input", { bubbles: true }));
+      app.saveLocalStorage = (key, value) => {
+        if (key.endsWith("draft:task:inside")) throw new DOMException("Storage full", "QuotaExceededError");
+        save.call(app, key, value);
+      };
+      try {
+        document.querySelector<HTMLButtonElement>(".orbit-dialog-head > button")!.click();
+        return orbit.errors.splice(0);
+      } finally { app.saveLocalStorage = save; }
+    });
+    assert.deepEqual(failed, ["Storage full"]);
+    if (!await screen.run(there, ".orbit-dialog")) await screen.click(await screen.at("#inside .orbit-icon-button"));
+    await screen.rest(80);
+    assert.equal(await screen.run(() => document.querySelector<HTMLInputElement>(".orbit-dialog input")!.value), "Unsaved title");
+  } },
   { name: "Obsidian's own dialog above ours gets the Escape and the presses first, then ours is on top again", async run({ screen }) {
     await openDialog(screen);
     await screen.run(() => { const { app, obsidian } = window.orbitProof; const own = new obsidian.Modal(app); own.contentEl.createEl("button", { text: "theirs", cls: "theirs" }); own.open(); });
