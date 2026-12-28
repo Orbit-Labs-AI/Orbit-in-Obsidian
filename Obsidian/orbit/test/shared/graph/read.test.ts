@@ -18,7 +18,7 @@ import {
   type Wait,
   type WaitingUntil,
   type WorkingDay,
-} from "../../../src/modules/graph/read.ts";
+} from "../../../src/shared/graph/read.ts";
 
 const today = "2027-01-02";
 

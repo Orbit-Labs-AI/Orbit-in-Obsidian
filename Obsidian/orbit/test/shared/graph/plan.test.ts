@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { readGraph, type GraphTask } from "../../../src/modules/graph/read.ts";
+import { readGraph, type GraphTask } from "../../../src/shared/graph/read.ts";
 
 const days = [
   "2026-12-25", "2026-12-28", "2026-12-29", "2026-12-30", "2026-12-31", "2027-01-04", "2027-01-05",

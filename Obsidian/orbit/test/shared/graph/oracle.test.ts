@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { readGraph, type GraphTask } from "../../../src/modules/graph/read.ts";
+import { readGraph, type GraphTask } from "../../../src/shared/graph/read.ts";
 
 function random(seed: number) {
   return (limit: number) => {
