@@ -49,6 +49,27 @@ export interface FieldClock {
   clearTimeout(handle: unknown): void;
 }
 
+export interface FieldFrameIds {
+  readonly control: string;
+  readonly label: string;
+  readonly note: string;
+  readonly locked: string;
+  readonly problem: string;
+}
+
+export interface FieldFrameStatus {
+  readonly tone: "info" | "warn" | "error";
+  readonly message: string;
+  readonly actions?: readonly ActionButton[];
+  readonly theirs?: string;
+}
+
+export interface FieldFrame {
+  readonly ids?: Partial<FieldFrameIds>;
+  readonly barParent?: HTMLElement;
+  onStatus?(status: FieldFrameStatus | null): boolean | void;
+}
+
 export const defaultFieldClock: FieldClock = {
   now: () => Date.now(),
   setTimeout: (fn, ms) => globalThis.setTimeout(fn, ms),

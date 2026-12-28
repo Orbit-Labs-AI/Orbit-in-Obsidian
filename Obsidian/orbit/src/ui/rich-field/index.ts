@@ -1,101 +1,37 @@
-export { createComposer, OrbitComposer } from "./composer.ts";
-export {
-  Writing,
-  Writings,
-  type ForgetOptions,
-  type Kept,
-  type Question,
-  type RestoredSending,
-  type UnheardEntry,
-} from "./drafts.ts";
-export { createField, noteOf, OrbitField, type Inner } from "./field.ts";
-export { bring, diffHunks, mergePicks, remapPicks, type TextHunk } from "./remap.ts";
-export {
-  errorWords,
-  quietly,
-  Writer,
-  type AskOutcome,
-  type BarRenderer,
-  type BarSpec,
-  type Shared,
-} from "./writer.ts";
-export {
-  byOrbit,
-  flattenOneLine,
-  inDialog,
-  isComposingKey,
-  oneLine,
-  setLocked,
-  unlocked,
-  type Core,
-  type CoreOptions,
-} from "./core.ts";
-export {
-  allowFieldCommand,
-  allowedFieldEntries,
-  appendFieldMenuItems,
-  attachFieldScope,
-  canRunCommand,
-  collectSafePaletteCommands,
-  FIRST_TEXT_COMMANDS,
-  INLINE_TEXT_COMMANDS,
-  isAllowedBuiltinMenuItem,
-  isSafePaletteCommand,
-  isSafeSlashCommand,
-  isSafeTextCommand,
-  OBSIDIAN_FIELD_COMMANDS,
-  openTextCommandPalette,
-  prependScopeHandler,
-  resolveFieldCommand,
-  type FieldCommandEntry,
-  type FieldCommandRegistration,
-  type FieldMenuSpec,
-  type FieldScopeHandle,
-  type ScopeOptions,
-} from "./commands.ts";
-export {
-  descriptorOf,
-  getter,
-  getterAndSetter,
-  giveUp,
-  inlineMode,
-  look,
-  lookAgain,
-  standIn,
-  type EditorCommand,
-  type Found,
-  type InternalApp,
-  type MissingInternal,
-  type ObsidianEditor,
-  type ObsidianEditorClass,
-  type Owner,
-  type SuggestList,
-  type TableCell,
-} from "./internals.ts";
-export {
-  blocksSuggestFile,
-  continuesEnter,
-  indents,
-  isUnsafeMenuItem,
-  nativeCore,
-  resolvesInternalLink,
-  sanitizeEditorMenu,
-  type ClickableToken,
-  type InspectableMenuItem,
-} from "./native.ts";
-export { addPicks, dropPicks, picked, picksOf, pickStands, repicked } from "./picks.ts";
-export { isInsideCodeFence, markdownParser, plainContinuesEnter, plainCore } from "./plain.ts";
-export { choose, literalAt, opened, openedAll, textCommands, Triggers, type Opened } from "./triggers.ts";
-export { detectLanguage, FIELD_WORDS, say, type FieldLanguage, type FieldWords } from "./words.ts";
-export {
-  defaultFieldClock,
-  type ActionButton,
-  type BannerHost,
-  type ButtonHost,
-  type DraftStore,
-  type FieldClock,
-  type MergeThree,
-  type RenderPreview,
+import { createComposer } from "./composer.ts";
+import { createField } from "./field.ts";
+import { createShow } from "./show.ts";
+import { createText } from "./text.ts";
+import type { Fields } from "./types.ts";
+import type { Shared } from "./writer.ts";
+
+export { createField, createShow, createText, createComposer };
+
+export function createFields(shared: Shared): Fields {
+  return {
+    field: (host, parent, options) => createField(host, parent, options, shared.triggers),
+    composer: (host, parent, options) => createComposer(host, parent, options, shared),
+    text: (host, parent, options) => createText(host, parent, options, shared),
+    show: (host, parent, options) => createShow(host, parent, options),
+  };
+}
+
+export { allowFieldCommand, type FieldCommandRegistration, type FieldMenuSpec } from "./commands.ts";
+export { Writings } from "./drafts.ts";
+export { picked } from "./picks.ts";
+export { textCommands, Triggers } from "./triggers.ts";
+export type { Shared } from "./writer.ts";
+export type {
+  ActionButton,
+  BannerHost,
+  ButtonHost,
+  DraftStore,
+  FieldClock,
+  FieldFrame,
+  FieldFrameIds,
+  FieldFrameStatus,
+  MergeThree,
+  RenderPreview,
 } from "./ports.ts";
 export {
   declarations,

@@ -25,6 +25,7 @@ export class OrbitComposer extends Writer implements Composer {
   constructor(host: FieldHost, parent: HTMLElement, options: ComposerOptions, shared: Shared) {
     super(host, options, shared);
     this.syncLanguage(parent);
+    this.attachFrame(parent);
     this.el = parent.createDiv("orbit-composer");
     this.field = this.open(this.el, {
       ...options,

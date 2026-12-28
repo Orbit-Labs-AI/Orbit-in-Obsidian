@@ -1,5 +1,6 @@
 import type { App, Component } from "obsidian";
 import type { EditorView } from "@codemirror/view";
+import type { FieldFrame } from "./ports.ts";
 
 export type Shape = "line" | "short" | "long";
 
@@ -18,6 +19,7 @@ export interface FieldOptions {
   readonly onSubmit?: () => void;
   readonly onEscape?: () => void;
   readonly enter?: "line" | "send";
+  readonly frame?: FieldFrame;
 }
 
 export interface Field extends Component {

@@ -12,11 +12,14 @@ const SUITES: Record<string, () => Promise<SuiteModule>> = {
   can: () => import("./lab/can.ts"),
   ime: () => import("./lab/ime.ts"),
   internals: () => import("./lab/internals.ts"),
-  verdict: () => import("./lab/verdict.ts"),
+  shapes: () => import("./lab/shapes.ts"),
+  inplace: () => import("./lab/inplace.ts"),
+  cost: () => import("./lab/cost.ts"),
   drafts: () => import("./lab/drafts.ts"),
   sending: () => import("./lab/sending.ts"),
   asking: () => import("./lab/asking.ts"),
   session: () => import("./lab/session.ts"),
+  verdict: () => import("./lab/verdict.ts"),
   "composer-verdict": () => import("./lab/composer-verdict.ts"),
 };
 
@@ -25,11 +28,14 @@ const ORDER = [
   "can",
   "ime",
   "internals",
-  "verdict",
+  "shapes",
+  "inplace",
+  "cost",
   "drafts",
   "sending",
   "asking",
   "session",
+  "verdict",
   "composer-verdict",
 ] as const;
 const PORT = Number(process.env["FIELD_PORT"] || 9880);

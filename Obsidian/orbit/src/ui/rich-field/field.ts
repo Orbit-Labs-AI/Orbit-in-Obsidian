@@ -1,6 +1,7 @@
 import { Component, Platform, type App } from "obsidian";
 import type { EditorView, ViewUpdate } from "@codemirror/view";
 import { setLocked, type Core, type CoreOptions } from "./core.ts";
+import { bindFrameControl, resolveFrame } from "./frame.ts";
 import { giveUp, look } from "./internals.ts";
 import { nativeCore } from "./native.ts";
 import { plainCore } from "./plain.ts";
@@ -69,13 +70,8 @@ export class OrbitField extends Component implements Field {
       Platform.isMacOS ? FIELD_WORDS.tabDescriptionMac : FIELD_WORDS.tabDescriptionOther,
       lang,
     );
-    const about: Record<string, string> = {
-      role: "textbox",
-      "aria-multiline": String(shape !== "line"),
-      "aria-label": options.label,
-      ...(shape === "line" ? {} : { "aria-description": tabDesc }),
-    };
-    for (const [name, value] of Object.entries(about)) box.setAttribute(name, value);
+    const frame = resolveFrame(parent, options.frame);
+    bindFrameControl(box, options.label, shape !== "line", shape === "line" ? undefined : tabDesc, frame);
   }
 
   get kind(): "native" | "plain" {

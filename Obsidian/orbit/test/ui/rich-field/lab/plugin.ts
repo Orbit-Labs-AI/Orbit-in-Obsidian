@@ -3,17 +3,9 @@ import { StateEffect, StateField } from "@codemirror/state";
 import { Decoration, EditorView, WidgetType, type DecorationSet } from "@codemirror/view";
 import {
   allowFieldCommand,
-  byOrbit,
-  look,
-  lookAgain,
-  noteOf,
-  OrbitComposer,
-  OrbitField,
   picked,
-  picksOf,
   textCommands,
   Triggers,
-  Writer,
   Writings,
   type Base,
   type ComposerOptions,
@@ -23,15 +15,21 @@ import {
   type FieldHost,
   type FieldOptions,
   type MergeThree,
-  type ObsidianEditor,
-  type Owner,
   type Sending,
   type Sent,
   type Shape,
   type Shared,
+  type Tick,
+  type Ticked,
   type Trigger,
-  type WritingOptions,
 } from "../../../../src/ui/rich-field/index.ts";
+import { OrbitComposer } from "../../../../src/ui/rich-field/composer.ts";
+import { byOrbit } from "../../../../src/ui/rich-field/core.ts";
+import { noteOf, OrbitField } from "../../../../src/ui/rich-field/field.ts";
+import { look, lookAgain, type ObsidianEditor, type Owner } from "../../../../src/ui/rich-field/internals.ts";
+import { picksOf } from "../../../../src/ui/rich-field/picks.ts";
+import { Shown } from "../../../../src/ui/rich-field/show.ts";
+import { OrbitText } from "../../../../src/ui/rich-field/text.ts";
 
 export type Way = "today" | "note" | "same path" | "own path" | "ours";
 
@@ -44,10 +42,11 @@ interface Thing {
 type Answer = "yes" | "no" | "throws" | "hangs";
 
 export interface Held {
-  readonly modal: Modal;
-  field: { text: string; focus(at?: "end" | number): void; el: HTMLElement; view?: EditorView; kind?: "native" | "plain"; insert?(text: string): void } | null;
-  box?: OrbitComposer | LabInPlaceText;
+  readonly modal: Modal & { readonly isOpen: boolean };
+  field: { text: string; focus(at?: "end" | number | { readonly x: number; readonly y: number }): void; el: HTMLElement; view?: EditorView; kind?: "native" | "plain"; insert?(text: string): void } | null;
+  box?: OrbitComposer | OrbitText;
   readonly log: unknown[];
+  readonly ticks: unknown[];
 }
 
 export interface OpenSpec extends Partial<Omit<ComposerOptions, "send">> {
@@ -63,6 +62,7 @@ export interface OpenSpec extends Partial<Omit<ComposerOptions, "send">> {
   readonly at?: number;
   readonly made?: string;
   readonly bare?: boolean;
+  readonly tickable?: boolean;
 }
 
 const THINGS: readonly Thing[] = [
@@ -230,78 +230,6 @@ function createLabDraftStore(app: App): DraftStore {
   };
 }
 
-class LabInPlaceText extends Writer {
-  protected readonly action = "save";
-  readonly el: HTMLElement;
-  field: OrbitField | null = null;
-  readonly #rest: HTMLElement;
-  #base: Base;
-
-  constructor(
-    host: FieldHost,
-    parent: HTMLElement,
-    options: WritingOptions & { readonly base: Base },
-    shared: Shared,
-  ) {
-    super(host, options, shared);
-    this.#base = options.base;
-    this.el = parent.createDiv({ cls: "orbit-text" });
-    this.#rest = this.el.createDiv({ cls: "orbit-shown markdown-rendered" });
-    this.#rest.setText(this.#base.text);
-  }
-
-  readonly #left = (event: FocusEvent): void => {
-    const to = event.relatedTarget as Element | null;
-    if (!this.field || this.el.contains(to) || to?.closest(".menu, .suggestion-container, .prompt")) return;
-    if (this.field.text !== (this.writing.base ?? this.#base).text) void this.send();
-  };
-
-  edit(): OrbitField {
-    if (this.field) return this.field;
-    const { writing } = this;
-    const field = this.open(this.el, {
-      ...this.options,
-      text: writing.mine ? writing.text : this.#base.text,
-      onSubmit: () => {
-        void this.send();
-      },
-    });
-    this.field = field;
-    this.#rest.hide();
-    this.el.addEventListener("focusout", this.#left);
-    field.focus("end");
-    return field;
-  }
-
-  protected refresh(): void {
-    if (this.field) this.field.locked = Boolean(this.writing.away);
-  }
-
-  protected sent(base: Base | undefined): void {
-    if (base) this.#base = base;
-    if (this.field) {
-      this.el.removeEventListener("focusout", this.#left);
-      this.shut(this.field);
-      this.field = null;
-      this.#rest.setText(this.#base.text);
-      this.#rest.show();
-    }
-  }
-
-  override onunload(): void {
-    this.el.removeEventListener("focusout", this.#left);
-    if (this.field) {
-      if (this.writing.mine && !this.writing.theirs && !this.writing.failed) {
-        void this.send();
-      }
-      this.shut(this.field);
-      this.field = null;
-    }
-    this.goodbye();
-    this.el.remove();
-  }
-}
-
 const under = StateEffect.define<{ readonly at: number; readonly el: HTMLElement } | { readonly gone: HTMLElement }>();
 
 class Under extends WidgetType {
@@ -341,15 +269,18 @@ const unders = StateField.define<DecorationSet>({
 class LabDialog extends Modal {
   readonly build: (dialog: LabDialog, component: Component) => void;
   readonly component = new Component();
+  isOpen = false;
   constructor(app: App, build: LabDialog["build"]) {
     super(app);
     this.build = build;
   }
   override onOpen(): void {
+    this.isOpen = true;
     this.component.load();
     this.build(this, this.component);
   }
   override onClose(): void {
+    this.isOpen = false;
     this.component.unload();
   }
 }
@@ -360,7 +291,8 @@ export default class RichFieldLab extends Plugin {
   lookAgain = () => lookAgain(this.app);
   shared!: Shared;
   triggers!: Triggers;
-  answer: ((text: string) => Sent) | null = null;
+  answer: ((text: string, sending: Sending) => Sent | Promise<Sent> | void) | null = null;
+  tickAnswer: ((tick: Tick, current: string) => Ticked | Promise<Ticked> | void) | null = null;
   before: Answer = "yes";
   hears: Answer = "yes";
   told: unknown[] = [];
@@ -448,6 +380,37 @@ export default class RichFieldLab extends Plugin {
     this.held.length = 0;
   }
 
+  show(
+    parent: HTMLElement,
+    text: string,
+    note = "",
+    options: { readonly shape?: Shape; readonly onTick?: (tick: Tick) => Promise<Ticked | void> } = {},
+  ): Shown {
+    return this.addChild(
+      new Shown(this.app, parent, {
+        text,
+        ...(options.shape ? { shape: options.shape } : {}),
+        note: noteOf(this.app, note),
+        ...(options.onTick ? { onTick: options.onTick } : {}),
+      }),
+    );
+  }
+
+  shownLine(parent: HTMLElement, text: string, note = ""): Shown {
+    return this.show(parent, text, note, { shape: "line" });
+  }
+
+  fieldIn(parent: HTMLElement, text: string, note = "", shape: Shape = "short"): OrbitField {
+    return this.addChild(
+      new OrbitField(
+        { app: this.app },
+        parent,
+        { label: "Measured", text, note, shape },
+        { triggers: this.triggers.all },
+      ),
+    );
+  }
+
   open(spec: OpenSpec = {}): number {
     const {
       kind = "field",
@@ -462,13 +425,17 @@ export default class RichFieldLab extends Plugin {
       at: line = 0,
       made: madeId,
       bare,
+      tickable = false,
       ...options
     } = spec;
     const log: unknown[] = [];
+    const ticks: unknown[] = [];
     const at = this.held.length;
+    let rev = Number(options.base?.revision ?? "1");
+    let currentText = options.base?.text ?? options.text ?? "";
 
-    const build = (parent: HTMLElement, owner: Component): OrbitField | OrbitComposer | LabInPlaceText => {
-      const host = { app: this.app, owner };
+    const build = (parent: HTMLElement, owner: Component): OrbitField | OrbitComposer | OrbitText => {
+      const host: FieldHost = { app: this.app, owner };
       const common: FieldOptions = {
         label: title,
         ...options,
@@ -495,10 +462,61 @@ export default class RichFieldLab extends Plugin {
           ),
         );
       }
+      if (kind === "text") {
+        const textBase: Base = options.base ?? { text: options.text ?? "", revision: "1" };
+        currentText = textBase.text;
+        return owner.addChild(
+          new OrbitText(
+            host,
+            parent,
+            {
+              ...common,
+              draft: options.draft ?? ["lab", String(at)],
+              base: textBase,
+              send: async (text, sending): Promise<Sent | void> => {
+                log.push({ text, ...sending });
+                if (delay > 0) await new Promise(resolve => globalThis.setTimeout(resolve, delay));
+                const custom = await this.answer?.(text, sending);
+                if (custom) return custom;
+                if (fail) return { failed: fail };
+                rev += 1;
+                currentText = text;
+                return { done: true, base: { text, revision: String(rev) }, ...(madeId ? { made: madeId } : {}) };
+              },
+              ...(tickable
+                ? {
+                    onTick: async (tick: Tick): Promise<Ticked | void> => {
+                      ticks.push({
+                        line: tick.line,
+                        words: tick.words,
+                        checked: tick.checked,
+                        eventType: tick.event.type,
+                      });
+                      if (delay > 0) await new Promise(resolve => globalThis.setTimeout(resolve, delay));
+                      const custom = await this.tickAnswer?.(tick, currentText);
+                      if (custom) return custom;
+                      if (fail) return { failed: fail };
+                      const rows = currentText.split("\n");
+                      const row = rows[tick.line];
+                      if (row === undefined || !row.includes(tick.words)) {
+                        return { failed: "Line changed" };
+                      }
+                      rows[tick.line] = row.replace(/\[[^\]]\]/, tick.checked ? "[x]" : "[ ]");
+                      currentText = rows.join("\n");
+                      rev += 1;
+                      return { done: true, base: { text: currentText, revision: String(rev) } };
+                    },
+                  }
+                : {}),
+            },
+            this.shared,
+          ),
+        );
+      }
       const send = async (text: string, sending: Sending): Promise<Sent> => {
         log.push({ text, ...sending });
         if (delay > 0) await new Promise(resolve => globalThis.setTimeout(resolve, delay));
-        const custom = this.answer?.(text);
+        const custom = await this.answer?.(text, sending);
         if (custom) return custom;
         if (fail) throw new Error(fail);
         return { done: true, ...(madeId ? { made: madeId } : {}) };
@@ -516,20 +534,10 @@ export default class RichFieldLab extends Plugin {
         draft: options.draft ?? ["lab", String(at)],
         send,
       };
-      if (kind === "composer") {
-        return owner.addChild(new OrbitComposer(host, parent, writing, this.shared));
-      }
-      return owner.addChild(
-        new LabInPlaceText(
-          host,
-          parent,
-          { ...writing, base: options.base ?? { text: options.text ?? "", revision: "1" } },
-          this.shared,
-        ),
-      );
+      return owner.addChild(new OrbitComposer(host, parent, writing, this.shared));
     };
 
-    let made!: OrbitField | OrbitComposer | LabInPlaceText;
+    let made!: OrbitField | OrbitComposer | OrbitText;
     const modal = new LabDialog(this.app, (dialog, component) => {
       dialog.titleEl.setText(title);
       if (width) dialog.modalEl.style.width = width;
@@ -563,13 +571,13 @@ export default class RichFieldLab extends Plugin {
     const box = made instanceof OrbitField ? undefined : made;
     const held: Held = {
       modal,
-      field: made instanceof OrbitField ? made : (box?.field ?? null),
+      get field() {
+        return made instanceof OrbitField ? made : made.field;
+      },
       ...(box ? { box } : {}),
       log,
+      ticks,
     };
-    if (box instanceof LabInPlaceText) {
-      Object.defineProperty(held, "field", { get: () => box.field });
-    }
     this.held.push(held);
     return at;
   }
@@ -650,7 +658,7 @@ export default class RichFieldLab extends Plugin {
       };
     });
     modal.open();
-    return this.held.push({ modal, field: heldField, log: [] }) - 1;
+    return this.held.push({ modal, field: heldField, log: [], ticks: [] }) - 1;
   }
 
   slow(ms: number): () => void {

@@ -15,6 +15,13 @@ export interface SentEntry {
   readonly question: SendingQuestion;
 }
 
+export interface TickEntry {
+  readonly line: number;
+  readonly words: string;
+  readonly checked: boolean;
+  readonly eventType: string;
+}
+
 export interface BoxState {
   readonly state: string;
   readonly bar: string;
@@ -52,7 +59,7 @@ export function boxes(lab: LabHost) {
       }, at),
     strip: (at?: number) =>
       on((id: number): string => (globalThis as any).__lab.held[id].box.el.querySelector(".orbit-composer-strip")?.textContent ?? "", at),
-    log: (at?: number) => on((id: number): unknown[] => (globalThis as any).__lab.held[id].log.splice(0), at),
+    log: (at?: number) => on((id: number): Array<{ readonly text?: string; readonly key?: string; readonly base?: Base; readonly action?: string }> => (globalThis as any).__lab.held[id].log.splice(0), at),
     texts: (at?: number) =>
       on(
         (id: number): SentEntry[] =>
@@ -61,17 +68,19 @@ export function boxes(lab: LabHost) {
           ),
         at,
       ),
-    button: (label: string, at?: number) =>
+    ticks: (at?: number) =>
+      on((id: number): TickEntry[] => (globalThis as any).__lab.held[id].ticks.splice(0), at),
+    button: (labels: string | readonly string[], at?: number) =>
       on(
-        (id: number, target: string): boolean => {
+        (id: number, wanted: readonly string[]): boolean => {
           const found = [...(globalThis as any).__lab.held[id].box.el.querySelectorAll("button")].find(
-            (el: HTMLButtonElement) => el.textContent === target || el.ariaLabel === target,
+            (el: HTMLButtonElement) => wanted.includes(el.textContent ?? "") || wanted.includes(el.ariaLabel ?? ""),
           ) as HTMLButtonElement | undefined;
           found?.click();
           return Boolean(found);
         },
         at,
-        label,
+        Array.isArray(labels) ? labels : [labels],
       ),
     edit: (find: string, put: string, at?: number) =>
       on(
@@ -103,6 +112,11 @@ export function boxes(lab: LabHost) {
     answer: (value: Sent | null = null) =>
       lab.eval((next: Sent | null) => {
         (globalThis as any).__lab.answer = next ? () => next : null;
+        return true;
+      }, value),
+    tickAnswer: (value: { readonly failed: string } | null = null) =>
+      lab.eval((next: { readonly failed: string } | null) => {
+        (globalThis as any).__lab.tickAnswer = next ? () => next : null;
         return true;
       }, value),
     trigger: (how?: { readonly before?: string; readonly hears?: string }) =>
