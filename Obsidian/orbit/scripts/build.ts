@@ -19,7 +19,9 @@ function checkPhoneGraph({ inputs }: Metafile) {
   function visit(file: string) {
     if (seen.has(file)) return;
     seen.add(file);
-    for (const edge of inputs[file].imports) {
+    const input = inputs[file];
+    if (!input) throw new Error(`Missing bundle input: ${file}`);
+    for (const edge of input.imports) {
       if (edge.kind === "dynamic-import" && layer(file) === "platform" && layer(edge.path) === "desktop") continue;
       if (!edge.external) visit(edge.path);
       else if (desktopPackage(edge.path)) {
@@ -51,8 +53,10 @@ export async function buildPlugin(dir = root) {
     define: { ORBIT_WORKERS: JSON.stringify(await workerSources(dir)) },
   });
   checkPhoneGraph(result.metafile);
+  const [main] = result.outputFiles;
+  if (!main || result.outputFiles.length !== 1) throw new Error("Expected one JavaScript bundle");
   const files = new Map([
-    ["main.js", Buffer.from(result.outputFiles[0].contents)],
+    ["main.js", Buffer.from(main.contents)],
     ["manifest.json", readFileSync(join(dir, "manifest.json"))],
   ]);
   const css = join(dir, "styles.css");

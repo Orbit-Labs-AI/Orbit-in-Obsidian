@@ -16,7 +16,7 @@ export function layer(file: string) {
   if (file === "src/main.ts") return "main";
   if (file.startsWith("src/platform/desktop/")) return "desktop";
   const [src, folder, name, child] = file.split("/");
-  if (src !== "src" || !name || folder === "modules" && !child) return;
+  if (src !== "src" || !folder || !name || folder === "modules" && !child) return;
   if (folder !== "main" && folder !== "desktop" && Object.hasOwn(allowed, folder)) return folder;
 }
 
@@ -35,6 +35,7 @@ export function violation(file: string, source: string, { name, mode, target }: 
     to = "self";
   }
   const choices = allowed[source];
+  if (!choices) return "outside the source layout";
   if (choices.includes(to) || choices.includes(`${to}:${mode}`)) return;
   if (to === "node") return "Node and Electron belong in platform/desktop";
   return `${source} permits only ${choices.join(", ")}`;

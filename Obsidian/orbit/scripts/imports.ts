@@ -4,7 +4,7 @@ import * as ts from "typescript/ast";
 import { API } from "typescript/sync";
 
 export type ImportMode = "static" | "type" | "dynamic" | "require";
-export type Import = { name: string; mode: ImportMode; target?: string };
+export type Import = { name: string; mode: ImportMode; target: string | undefined };
 
 export function paths(dir: string, pattern: string) {
   return globSync(pattern, { cwd: dir }).map(file => file.split(sep).join("/")).sort();

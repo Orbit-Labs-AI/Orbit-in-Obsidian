@@ -4,7 +4,7 @@ import { boundaryErrors } from "../../scripts/boundaries.ts";
 import { fixture } from "./fixture.ts";
 
 test("each forbidden edge names the importer, import and broken rule, including type-only and dynamic edges", t => {
-  const violations = [
+  const violations: [string, string, string, string][] = [
     ["shared/host", 'import type { Plugin } from "obsidian"', "obsidian", "shared"],
     ["shared/out", 'import "../kernel/x.ts"', "../kernel/x.ts", "shared"],
     ["shared/dom", 'export const body: HTMLElement = document.body', "document", "shared"],
@@ -42,7 +42,7 @@ test("each forbidden edge names the importer, import and broken rule, including 
 test("the host, a module and its own files, worker and desktop adapter can use their public dependencies", t => {
   const root = fixture(t, {
     "src/main.ts": 'import "obsidian"; import "./platform/api.ts"; import "./modules/a/main.ts";',
-    "src/shared/string.ts": 'export const label = (document: string) => document.trim()',
+    "src/shared/string.ts": 'export const label = (document: string) => new Map([[document, document.trim()]])',
     "src/kernel/port.ts": 'export * from "../shared/string.ts"',
     "src/ui/view.ts": 'import "obsidian"; import "../kernel/port.ts"',
     "src/modules/a/main.ts": 'import "./own.ts"; import "../../ui/view.ts"; import type { Api } from "../../platform/api.ts"',
