@@ -177,12 +177,12 @@ export const SettingFind = component({
   name: ["查找设置", "Settings search"],
   purpose: ["设置首页上方的查找框，结果就在下面，可以直接改。", "The search above the list of settings pages; its results stand below it and can be changed there."],
   props: { value: s.bound(s.text()), label: s.words(), placeholder: s.words(), children: s.optional(s.slot()) },
-  words: {},
+  words: { clear: ["清除", "Clear"] },
   role: "search",
   keys: [{ press: "ArrowDown", does: ["到第一个结果", "Goes to the first result"] }],
   states: { rest: ["平时", "At rest"] },
 }, ui => {
-  const place = createRef<HTMLElement>();
+  const place = createRef<HTMLElement>(), field = createRef<HTMLInputElement>();
   const down = (event: KeyboardEvent) => {
     if (event.key !== "ArrowDown" || composing(event)) return;
     const found = place.current?.querySelector<HTMLElement>(RESULTS);
@@ -191,7 +191,12 @@ export const SettingFind = component({
     found.focus();
   };
   return ({ value, label, placeholder, children }) => createElement("div", { ...ui.at(), ref: place, role: "search" },
-    createElement("div", { onKeyDown: down }, createElement(PlainField, { label, value, placeholder, place: "settings", icon: "search", clearable: true })),
+    createElement("div", { ...ui.at("line"), onKeyDown: down }, 
+      createElement("label", ui.at("field"),
+        createElement("span", { class: "orbit", id: ui.id("label"), hidden: true }, ui.say(label)),
+        createElement(Icon, { name: "search" }),
+        createElement("input", { ...ui.at("input"), ref: field, type: "search", spellcheck: false, autocomplete: "off", value: value.value, placeholder: ui.say(placeholder), "aria-labelledby": ui.id("label"), onInput: (event: Event) => { value.value = (event.currentTarget as HTMLInputElement).value; } })),
+      value.value !== "" && createElement(UnfoldingAction, { icon: "x", label: ui.words("clear"), words: "slip", onPress: () => { value.value = ""; field.current?.focus(); } })),
     createElement("div", { ...ui.at("results"), "aria-live": "polite" }, children));
 });
 

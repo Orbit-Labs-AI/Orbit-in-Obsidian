@@ -1,7 +1,7 @@
 import { ItemView, type App, type ViewStateResult, type WorkspaceLeaf } from "obsidian";
 import type { ViewData } from "../../kernel/index.ts";
 import { inLanguage, type Language } from "../words.ts";
-import { taken, type Declared, type Seat } from "./stage.ts";
+import { restored, taken, type Declared, type Seat } from "./stage.ts";
 
 export type Stage = (place: HTMLElement, declared: Declared, seat: Seat) => void;
 const same = (a: unknown, b: unknown) => JSON.stringify(a ?? null) === JSON.stringify(b ?? null);
@@ -20,31 +20,34 @@ export function viewOf(declared: Declared, language: () => Language, stage: Stag
     title: string | undefined;
     #shown: AbortController | null = null;
     #input: unknown;
+    #lost = false;
+    #kept: Readonly<Record<string, unknown>> = {};
 
     getViewType() { return typeOf(declared); }
     getDisplayText() { return this.title ?? inLanguage([name.zh, name.en], language()); }
-    override getState() { return { ...super.getState(), ...this.#input === undefined ? {} : { input: this.#input } }; }
+    override getState() { return { ...super.getState(), ...this.#kept }; }
 
     override async setState(state: unknown, result: ViewStateResult) {
       await super.setState(state, result);
-      const kept = typeof state === "object" && state !== null ? state as { readonly input?: unknown } : {};
-      const found = ["input" in kept ? kept.input : kept, undefined].map(one => taken(data.input, one)).find(({ ok }) => ok), input = found?.ok ? found.value : undefined;
-      if (!this.#shown || !same(this.#input, input)) this.#show(input);
+      const { kept, input, lost } = restored(data.input, state);
+      this.#kept = kept;
+      if (!this.#shown || this.#lost !== lost || !same(this.#input, input)) this.#show(input, lost);
     }
 
     protected override async onOpen() {
       const start = taken(data.input, undefined);
-      if (!this.#shown && start.ok) this.#show(start.value);
+      if (!this.#shown && start.ok) this.#show(start.value, false);
     }
     protected override async onClose() { this.#shown?.abort(); }
 
-    #show(input: unknown) {
+    #show(input: unknown, lost: boolean) {
       this.#shown?.abort();
       this.#shown = new AbortController();
       this.#input = input;
+      this.#lost = lost;
       this.title = undefined;
       stage(this.contentEl, declared, {
-        signal: this.#shown.signal, input,
+        signal: this.#shown.signal, input, lost,
         title: words => {
           this.title = words;
           this.titleEl?.setText(words);

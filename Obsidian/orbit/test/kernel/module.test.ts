@@ -2,7 +2,7 @@ import { deepStrictEqual, match, ok, rejects, strictEqual } from "node:assert";
 import { test } from "node:test";
 import { comments, postComment, sections } from "../kit/world/contracts/comments.ts";
 import { createTask, tasks } from "../kit/world/contracts/tasks.ts";
-import { collection, contract, implement, operation, Refusal, shape, signal, switchModule, text, type Module } from "../../src/kernel/index.ts";
+import { collection, contract, implement, operation, Orbit, Refusal, shape, signal, switchModule, text, type Module, type When } from "../../src/kernel/index.ts";
 import { modules } from "../kit/world/modules/index.ts";
 import { Hub } from "../kit/world/carriers.ts";
 import { Device, World } from "../kit/world/world.ts";
@@ -115,6 +115,29 @@ test("a part that needs another one goes and comes with it", async () => {
   await rejects(world.finish(orbit.me.call(upper.operations.ring, {})), reason("off"));
   await world.finish(orbit.me.call(switchModule, { module: "notes", on: true, for: "person" }, { press: orbit.press() }));
   await world.finish(orbit.me.call(upper.operations.ring, {}));
+});
+
+async function placed() {
+  const act = (id: string) => operation({ id, feature: "place.act", name: { zh: id, en: id }, what: { zh: id, en: id }, does: "read", agent: "may", input: shape({}) });
+  const mine = act("place.mine"), theirs = { ...act("place.theirs"), when: { workspace: "team" } } as const, of = contract({ id: "place", operations: { mine, theirs } });
+  const list = [{ of, load: async () => ({ default: implement(of, () => ({ operations: { mine: () => {}, theirs: () => {} } })) }) }];
+  const world = new World(9), mac = new Device(world, list), orbit = await world.finish(Orbit.open(mac.host(), list, { ...mac.setup(), environment: { device: "computer" } }));
+  return { mine, theirs, orbit, turn: (on: boolean) => world.finish(Promise.resolve(orbit.me.call(switchModule, { module: "place", on, for: "device" }, { press: orbit.press() }))) };
+}
+
+test("a module that is off is named by the answer about rights, a condition that does not hold is not", async () => {
+  const { mine, theirs, orbit, turn } = await placed(), named = (one: typeof mine) => { const may = orbit.me.may(one); return may.yes || [may.code, may.module]; };
+  deepStrictEqual([named(mine), named(theirs)], [true, ["off", undefined]]);
+  await turn(false);
+  deepStrictEqual(named(mine), ["off", "place"]);
+});
+
+test("the first condition that does not hold here is said, and none where all hold", async () => {
+  const { orbit, turn } = await placed();
+  deepStrictEqual([undefined, {}, { device: "computer", workspace: "solo", module: { id: "place" } }, { device: "phone", workspace: "team" }, { device: "phone" }, { carrier: "git" }, { module: { id: "gone" } }].map(when => orbit.unmet(when as When)),
+    [undefined, undefined, undefined, "workspace", "device", "carrier", "module"]);
+  await turn(false);
+  strictEqual(orbit.unmet({ module: { id: "place" } }), "module");
 });
 
 test("contributions and signals end with their part, and a dead part cannot act", async () => {
