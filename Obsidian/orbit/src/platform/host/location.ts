@@ -29,7 +29,7 @@ export async function register(index: Local, here: Place, devices: readonly stri
     const all = await read(), atPath = all.findLast(samePath);
     const candidates = all.filter(item => item.device && devices.includes(item.device));
     const sameFile = verified && atPath?.image === previous?.image && atPath?.proof?.sum === proof?.sum;
-    const sameLog = atPath && (!here.number || !atPath.number) && (atPath.confirmed || sameFile);
+    const sameLog = atPath && (!here.number || !atPath.number) && (atPath.confirmed || sameFile || !atPath.proof);
     const found = (here.number && all.find(item => item.number === here.number)) || (sameLog && atPath);
     if (found) {
       if (!samePath(found) || found.number !== here.number || found.confirmed) {
