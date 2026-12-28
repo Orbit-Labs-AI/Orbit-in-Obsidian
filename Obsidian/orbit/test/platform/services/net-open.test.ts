@@ -164,6 +164,66 @@ for (const desktop of [true, false]) {
   });
 }
 
+for (const desktop of [true, false]) {
+  const where = desktop ? "on desktop" : "on a phone";
+
+  test(`an answer without a body holds no place though nobody reads it ${where}`, async t => {
+    const url = await serve(t, (req, res) => { res.writeHead(Number(req.url!.slice(1)), req.method === "HEAD" ? { "content-length": 1 << 30 } : req.url === "/200" ? { "content-length": 0 } : {}); res.end(); });
+    const { made, open } = await service(desktop, 1);
+    for (const [status, method] of [[204, "GET"], [205, "POST"], [304, "GET"], [200, "GET"], [200, "HEAD"], [500, "GET"]] as const) {
+      const answer = await open(url + status, never, { method });
+      assert.deepEqual([answer.status, made.stats.active], [status, 0], `${method} ${status}`);
+      for await (const _ of answer.out) assert.fail("an empty answer gave a piece");
+    }
+  });
+
+  test(`an answer that says at its head that it is too large is refused there ${where}`, async t => {
+    let closed = 0;
+    const url = await serve(t, (_, res) => { res.on("close", () => closed++); res.writeHead(200, { "content-length": 1000 }); res.flushHeaders(); });
+    const { made, open } = await service(desktop);
+    assert.partialDeepStrictEqual(await refused(open(url, never, { most: 64 })), { code: "too-large", sent: undefined });
+    assert.equal((await refused(made.service.fetch({ url, most: 64, why: "test" }, never))).code, "too-large");
+    assert.equal(made.stats.active, 0);
+    await until(() => closed === 2, "the refused answer kept its connection");
+  });
+}
+
+test("a growing answer that nobody begins to read is left after the time for silence", async t => {
+  let closed = false;
+  const url = await serve(t, (_, res) => { res.on("close", () => { closed = true; }); res.write("x"); });
+  const { made, open } = await service(true);
+  t.mock.timers.enable({ apis: ["setTimeout"] });
+  const { out } = await open(url);
+  t.mock.timers.tick(5 * MINUTE - 1);
+  assert.equal(made.stats.active, 1);
+  t.mock.timers.tick(1);
+  assert.equal(made.stats.active, 0);
+  assert.equal((await refused(rest(out))).code, "too-long");
+  t.mock.timers.reset();
+  await until(() => closed, "the connection outlived its time");
+});
+
+test("a reader who takes his time between two pieces is not taken for silence", async t => {
+  const url = await serve(t, (_, res) => { res.write("one"); setTimeout(() => res.end("two"), 20); });
+  const { open } = await service(true);
+  t.mock.timers.enable({ apis: ["setTimeout"] });
+  const reader = (await open(url)).out[Symbol.asyncIterator]();
+  assert.equal(words((await reader.next()).value!), "one");
+  t.mock.timers.tick(20 * MINUTE);
+  t.mock.timers.reset();
+  assert.equal(words((await reader.next()).value!), "two");
+});
+
+test("a call that is stopped just as a redirect arrives still ends", async t => {
+  const url = await serve(t, (_, res) => { res.writeHead(307, { location: "http://127.0.0.1:1/" }); res.end(); });
+  const stop = new AbortController(), { request } = http;
+  t.mock.method(http, "request", (to: URL, options: http.RequestOptions, answered: (res: http.IncomingMessage) => void) =>
+    request(to, options, res => { answered(res); stop.abort(); }));
+  const { made, open } = await service(true);
+  assert.equal((await refused(open(url, stop.signal))).code, "stopped");
+  assert.equal(made.stats.active, 0);
+});
+
 test("only a request that found no connection says that nothing was sent", async t => {
   const { made, open } = await service(true);
   const closed = tcp.createServer().listen(0, "127.0.0.1");
