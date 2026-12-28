@@ -25,7 +25,7 @@ test("the key survives changes of name and archive; a current name takes priorit
   assert.deepEqual([archived.name, archived.formerNames, archived.archived], ["Summer", ["Spring Guide"], true]);
   await world.finish(me.call(restoreProject, { project }, { expect: me.get(projects, project)!.$.revision }));
   await world.finish(me.call(deleteProject, { project }, { expect: me.get(projects, project)!.$.revision }));
-  await world.finish(me.call(restoreProject, { project }, { expect: me.deleted(projects, project)!.$.revision }));
+  await world.finish(me.call(restoreProject, { project }, { expect: device.orbit.store.table(projects).revision(project) }));
   assert.equal(me.get(projects, project)?.name, "Summer");
   await device.close();
 });

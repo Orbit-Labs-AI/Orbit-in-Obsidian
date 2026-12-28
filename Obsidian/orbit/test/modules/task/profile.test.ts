@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { createProject, updateProject } from "../../../src/contracts/project.ts";
-import { archiveTask, createTask, getDescription, getTask, limits, listTasks, moveTask, submitTask, tasks, updateTask, type TaskProfile } from "../../../src/contracts/task.ts";
+import { archiveTask, createTask, getDescription, getTask, limits, listTasks, moveTask, restoreTask, submitTask, tasks, updateTask, type TaskProfile } from "../../../src/contracts/task.ts";
 import { Device, World } from "../../kit/world/world.ts";
 import { module, only, project, two } from "./fixture.ts";
 
@@ -87,4 +87,79 @@ test("moving a branch or adding a wait cannot create a circle or a ninth level",
   await assert.rejects(alice.me(moveTask, { tasks: [key], parent: last }), only("circle"));
   await assert.rejects(alice.me(updateTask, { tasks: [key], set: { prerequisites: { add: [last] } } }), only("circle"));
   assert.equal(alice.get(key).parent, null);
+});
+
+test("archiving an open subtask releases the parent; restoring it calls for acceptance again", async () => {
+  const { alice, key } = await two({ subtasks: [{ title: "Part" }] });
+  const [child] = (await alice.me(getTask, { task: key })).out.subtasks.rows;
+  await alice.me(archiveTask, { tasks: [child.key] });
+  assert.equal((await alice.me(getTask, { task: key })).out.facts.next, true);
+  await alice.me(submitTask, { tasks: [key] });
+  await alice.finish([key]);
+  assert.equal((await alice.me(getTask, { task: key })).out.facts.acceptance, "accepted");
+  await alice.me(restoreTask, { tasks: [child.key] }, { expect: alice.get(child.key).$.revision });
+  assert.equal((await alice.me(getTask, { task: key })).out.facts.acceptance, "again");
+});
+
+test("the nearest of two paths to a prerequisite wins across all waiting pages", async () => {
+  const { alice, key } = await two();
+  const needs = [];
+  for (let i = 0; i < 31; i++) needs.push((await alice.me(createTask, { title: String(i) })).out.tasks[0]);
+  await alice.me(updateTask, { tasks: [key], set: { prerequisites: { add: needs } } });
+  const child = (await alice.me(createTask, { title: "Part", parent: key, prerequisites: needs })).out.tasks[0];
+  let more: string | null = "*";
+  const found = new Set();
+  for (let n = 0; more && n < 5; n++) {
+    const page: TaskProfile["waiting"] = (await alice.me(getTask, { task: child, part: "waiting", after: more })).out.waiting;
+    for (const wait of page.rows) {
+      assert.equal(wait.on, "prerequisite");
+      assert.equal(wait.through, null);
+      assert.ok(!found.has(wait.key));
+      found.add(wait.key);
+    }
+    more = page.more;
+  }
+  assert.deepEqual([found.size, more], [31, null]);
+});
+
+test("long real revisions round-trip through the full description read", async () => {
+  const { alice, key } = await two({
+    description: "A **page**", tags: ["ink"], files: ["file:page"], start: "2026-12-12", due: "2026-12-13",
+    project: "project:one", rank: "b", estimate: 4, editors: ["gh-bob"], editing: "participants",
+    assignees: [{ to: "person", person: "gh-bob" }], prerequisites: ["task:first"], related: ["task:second"],
+  });
+  const revision = alice.get(key).$.revision;
+  assert.ok(revision.length > 400);
+  assert.equal((await alice.me(getDescription, { task: key })).out.revision, revision);
+});
+
+test("an assignee can pause a task, the submitter can withdraw it and the acceptor can send it back to any open column", async () => {
+  const { alice, bob, key, meet } = await two({ editing: "asker", assignees: [{ to: "person", person: "gh-bob" }] });
+  const tasks = [key];
+  await bob.me(updateTask, { tasks, status: "in-progress" });
+  await bob.me(updateTask, { tasks, status: "todo" });
+  await bob.me(submitTask, { tasks });
+  await bob.me(updateTask, { tasks, status: "todo" });
+  await meet();
+  for (const status of ["todo", "in-progress", "backlog"]) {
+    await alice.me(submitTask, { tasks });
+    await alice.me(updateTask, { tasks, status });
+    assert.equal(alice.get(key).status, status);
+  }
+});
+
+test("an agent cannot start early by changing the status before checking the date", async () => {
+  const { alice, key } = await two({ start: "2035-03-22" });
+  await assert.rejects(alice.agent(updateTask, { tasks: [key], status: "in-progress" }, { expect: alice.get(key).$.revision }), only("waiting"));
+  assert.equal(alice.get(key).status, "todo");
+});
+
+test("related tasks show their actual state at both ends, including submitted files", async () => {
+  const { alice, key } = await two();
+  const other = (await alice.me(createTask, { title: "Related", related: [key] })).out.tasks[0];
+  await alice.me(submitTask, { tasks: [other], files: ["file:book"] });
+  assert.deepEqual(alice.get(other).files, ["file:book"]);
+  await alice.finish([other]);
+  assert.equal((await alice.me(getTask, { task: key })).out.related.rows[0].state, "finished");
+  assert.equal((await alice.me(getTask, { task: other })).out.related.rows[0].state, "open");
 });

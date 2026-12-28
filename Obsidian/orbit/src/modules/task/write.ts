@@ -1,5 +1,5 @@
 import {
-  createTask, finishTask, limits, splitTask, tasks, updateTask, type NewTask, type Task, type TaskAction, type TaskKey, type TaskPatch, type taskModule,
+  createTask, finishTask, limits, restoreTask, splitTask, tasks, updateTask, type NewTask, type Task, type TaskAction, type TaskKey, type TaskPatch, type taskModule,
 } from "../../contracts/task.ts";
 import { Refusal, type Implementation, type Of, type Tx } from "../../kernel/index.ts";
 import { closed, type TaskIndex } from "../../shared/tasks.ts";
@@ -53,7 +53,8 @@ export function writes(work: Work): Writes {
     if (personal || parent?.$?.private) refuse("off");
     if (status === "done" && tx.by.agent) throw new Refusal("person-only", { zh: "只有人能完成任务", en: "Only a person can finish a task." });
     if (solo && (editing || editors)) throw denied();
-    const offered = assignees ?? (parent?.assignees.length === 1 ? parent.assignees : []);
+    const inherited = parent?.assignees.length === 1 ? (parent.$ ? rights(context, tx, tx.by, parent).held.assignees : parent.assignees) : [];
+    const offered = assignees ?? inherited;
     const assigneesToStore = assignments([], who, () => null).change(context.device, offered).add;
     return tx.create(tasks, {
       ...rest, title: title.trim(), status: status ?? "todo", priority: priority ?? parent?.priority ?? "none",
@@ -129,14 +130,14 @@ export function writes(work: Work): Writes {
         if (!status || Object.keys(set).length) check(tx, row, "update");
         if (status) {
           if (closed(row)) refuse("closed");
-          const action = status === "todo" ? "plan" : status === "backlog" ? "put-off" : row.status === "in-review" ? "send-back" : "start";
+          const action = row.status === "in-review" ? "send-back" : status === "todo" ? row.status === "in-progress" ? "pause" : "plan" : status === "backlog" ? "put-off" : "start";
           check(tx, row, action);
           if (tx.by.agent && action === "start") start.add(key);
         }
         const links = set.prerequisites?.add?.filter(link => !row.prerequisites.includes(link));
         if (links?.length) added.set(key, links);
         if (set.related?.add?.includes(key)) refuse("circle");
-        tx.change(tasks, key, { ...set, ...(status && { status }) });
+        tx.change(tasks, key, { ...set, ...(status && !start.has(key) && { status }) });
         for (const other of set.related?.remove ?? []) {
           if (!other.startsWith("task:")) continue;
           const end = tx.get(tasks, other as TaskKey);
@@ -148,7 +149,10 @@ export function writes(work: Work): Writes {
       if (added.size) checkEdges(work.index(tx), "blocks", added);
       if (start.size) {
         const index = work.index(tx);
-        for (const key of start) if (index.waiting(key).length) throw new Refusal("waiting", updateTask.refuses!["waiting"]!);
+        for (const key of start) {
+          if (index.waiting(key).length) throw new Refusal("waiting", updateTask.refuses!["waiting"]!);
+          tx.change(tasks, key, { status: "in-progress" });
+        }
       }
       if (reason) tx.say(reason);
       return { tasks: keys, ...(still.size && { stillRelated: [...still].sort() }) };
@@ -231,8 +235,20 @@ export function writes(work: Work): Writes {
         if (!row) throw missing();
         const deleted = tx.fate(tasks, key) === "deleted";
         check(tx, row, deleted ? "restore" : "unarchive");
-        if (deleted) tx.restore(tasks, key);
-        else tx.change(tasks, key, { archived: false });
+        if (!deleted) {
+          tx.change(tasks, key, { archived: false });
+          continue;
+        }
+        const parent = row.parent && tx.get(tasks, row.parent);
+        if (!closed(row) && parent && !rights(context, tx, tx.by, parent).may("attach")) {
+          const words = restoreTask.refuses!["parent-closed"]!;
+          const title = context.get(tasks, parent.key)?.title;
+          throw new Refusal("parent-closed", {
+            zh: words.zh.replace("{parent}", () => title ?? "上级任务"),
+            en: words.en.replace("{parent}", () => title ?? "Parent task"),
+          });
+        }
+        tx.restore(tasks, key);
       }
       return { tasks: keys };
     },

@@ -1,13 +1,10 @@
-import { collection, command, contract, each, event, flag, key, list, maybe, named, one, operation, orNull, patch, shape, text, writes } from "../kernel/index.ts";
-import type { FieldOf, Key, Language, Name, Of, Rec } from "../kernel/index.ts";
+import { collection, command, contract, each, event, flag, key, list, maybe, one, operation, orNull, patch, shape, text, writes } from "../kernel/index.ts";
+import type { FieldOf, Key, Language, Name, Of, Rec, Revision } from "../kernel/index.ts";
 
 export type ProjectKey = Key<"project">;
 
-const folder = text(1_000);
-
-const repository = text(300);
 const file = key("file"), person = text<string>(80);
-export const projectLimits = { name: 100, members: 100, folders: 50, files: 500, repositories: 20 } as const;
+export const projectLimits = { name: 100, members: 100, files: 500 } as const;
 
 export const projects = collection({
   id: "project.projects", feature: "project.record", name: { zh: "项目", en: "Projects" },
@@ -16,11 +13,7 @@ export const projects = collection({
     name: text(projectLimits.name, { zh: "怎么称呼它", en: "What it is called" }),
     formerNames: each(text(projectLimits.name), 100, { zh: "以前的名称，仍能找到它", en: "Names that it had; they still find it" }),
     note: maybe(key("file", { zh: "说明目标的笔记", en: "The note that says what it is for" })),
-    folders: each(folder, projectLimits.folders, { zh: "其中的笔记都属于它，最深的文件夹算数", en: "Their notes belong to it; the deepest folder counts" }),
     files: each(file, projectLimits.files, { zh: "别处也属于它的笔记和附件", en: "Notes and files elsewhere that belong to it as well" }),
-    repositories: each(repository, projectLimits.repositories, { zh: "GitHub 仓库", en: "Its GitHub repositories" }),
-    branches: named(text(250), projectLimits.repositories, repository, { zh: "每个仓库用哪个分支", en: "The branch of each repository" }),
-    targets: named(folder, projectLimits.repositories, repository, { zh: "笔记发布到每个仓库的哪个文件夹", en: "The folder of each repository to which notes are published" }),
     lead: maybe(text<string>(80, { zh: "找谁商量", en: "Whom one asks" })),
     members: each(person, projectLimits.members, { zh: "谁在做，分配时先列出", en: "Who works on it, and so is offered first" }),
     archived: flag({ zh: "已结束", en: "It is over" }),
@@ -32,8 +25,7 @@ export type ProjectField = FieldOf<typeof projects>;
 
 export const projectFields = {
   name: { zh: "名称", en: "Name", shown: "always" }, formerNames: { zh: "以前的名称", en: "Former names", shown: "set" }, note: { zh: "说明笔记", en: "Its note", shown: "always" },
-  folders: { zh: "文件夹", en: "Folders", shown: "always" }, files: { zh: "其他笔记与附件", en: "Other notes and files", shown: "set" },
-  repositories: { zh: "GitHub 仓库", en: "GitHub repositories", shown: "set" }, branches: { zh: "分支", en: "Branch", shown: "advanced" }, targets: { zh: "发布到的文件夹", en: "Folder for published notes", shown: "advanced" },
+  files: { zh: "其他笔记与附件", en: "Other notes and files", shown: "set" },
   lead: { zh: "项目负责人", en: "Lead", shown: "team" }, members: { zh: "项目成员", en: "Project members", shown: "team" }, archived: { zh: "已归档", en: "Archived", shown: "apart" },
 } as const satisfies Record<ProjectField, Name & { readonly shown: "always" | "set" | "team" | "advanced" | "apart" }>;
 
@@ -112,7 +104,7 @@ const row = shape({ key: key("project"), name: projects.fields.name, note: orNul
 export const listProjects = operation({
   id: "project.list", feature: "project.of-file", does: "read", agent: "may",
   name: { zh: "查询项目", en: "List projects" },
-  what: { zh: "列出项目，或一个文件属于哪些项目，或一个编号、名称指的是哪个项目。", en: "Lists projects, or those of a file, or the one that a key or a name means." },
+  what: { zh: "列出项目，或一个编号、名称指的是哪个项目。", en: "Lists projects, or the one that a key or a name means." },
   input: shape({
     search: maybe(text(200, { zh: "名称里的文字", en: "Words of the name" })),
     called: maybe(text(200, { zh: "编号或名称；有几个符合就都给出，由人选择", en: "A key or a name; several that fit are all given, for a person to choose" })),
@@ -126,7 +118,7 @@ export const getProject = operation({
   name: { zh: "查看项目", en: "Get a project" }, what: { zh: "给出项目的全部字段。", en: "Every field of a project." },
   input: alone,
   output: shape({
-    ...projects.fields, key: key("project"), revision: text(400), formerNames: list(text(projectLimits.name), 100),
+    ...projects.fields, key: key("project"), revision: text<Revision>(1_600), formerNames: list(text(projectLimits.name), 100),
     note: orNull(file), lead: orNull(person),
   }),
 });
@@ -137,7 +129,7 @@ export const deleted = event({ id: "project.deleted", feature: "project.end", na
 export const restored = event({ id: "project.restored", feature: "project.end", name: { zh: "项目已恢复", en: "Project restored" }, ...about, is: "restored" });
 
 export const projectModule = contract({
-  id: "project", name: { zh: "项目", en: "Projects" }, what: { zh: "把同一目标的文件夹、笔记、任务和人放在一起。", en: "Keeps together the folders, notes, tasks and people of one goal." },
+  id: "project", name: { zh: "项目", en: "Projects" }, what: { zh: "把同一目标的笔记、任务和人放在一起。", en: "Keeps together the notes, tasks and people of one goal." },
   collections: [projects],
   operations: { archiveProject, createProject, deleteProject, getProject, listProjects, restoreProject, setPeople, updateProject },
   events: [created, deleted, restored, updated],
@@ -148,7 +140,7 @@ export const projectModule = contract({
     ...projectFields, lead: { ...projectFields.lead, feature: "project.people" }, members: { ...projectFields.members, feature: "project.people" },
     "join-projects": { zh: "有两个同名项目。要合并吗？", en: "Two projects have this name. Join them?" },
     also: { zh: "{home} · 也属于 {others}", en: "{home} · also {others}" }, "was-deleted": { zh: "“{name}”已删除", en: "{name} was deleted" },
-    "folder-gone": { zh: "找不到文件夹“{folder}”", en: "The folder {folder} is not there" }, "which-one": { zh: "有几个项目叫这个名称，请选择", en: "Several projects have this name: choose" },
+    "which-one": { zh: "有几个项目叫这个名称，请选择", en: "Several projects have this name: choose" },
   },
   skill: {
     zh: "提到项目时用编号；只有名称时先用 project.list 的 called，有几个就问用户。",
