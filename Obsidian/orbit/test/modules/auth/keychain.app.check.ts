@@ -57,7 +57,10 @@ const steps: readonly (readonly [string, () => Promise<unknown>])[] = [
     assert.deepEqual(await ask("check", { account }), { state: "ready", blocked: null });
     assert.deepEqual([providers.asked.at(-1)!.key, providers.asked.length], [other, 3]);
   }],
-  ["neither key stands readable in the vault or in the profile", async () => { assert.deepEqual(await found(session.root, [key, other]), []); }],
+  ["neither key stands readable in the vault or in the profile", async () => {
+    assert.ok((await found(session.root, ["Work key"])).length, "the search finds nothing at all, so it proves nothing");
+    assert.deepEqual(await found(session.root, [key, other]), []);
+  }],
   ["removing the account empties the keychain", async () => { assert.deepEqual([await ask("remove", { account }), await secretsKept()], [[], 0]); }],
 ];
 try {
