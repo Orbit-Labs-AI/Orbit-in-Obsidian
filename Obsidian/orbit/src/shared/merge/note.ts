@@ -1,5 +1,5 @@
 import { parse } from "../markdown/parser.ts"
-import { each, pick, type Dispute, type Three, type Work } from "./types.ts"
+import { each, pick, newline, ordered, type Dispute, type Three, type Work } from "./types.ts"
 
 const sets = new Set("tags tag aliases alias cssclasses cssclass author agent reviewer types orbit_reviewers orbit_assignees orbit_editors orbit_notify_senders sources orbit_related".split(" "))
 const latest = /^(updated|modified|last_?modified|lastmod|date_?modified|date_?updated|updated_?at|modified_?at|mtime)$/i
@@ -27,8 +27,8 @@ function union(base?: string, a?: string, b?: string) {
   for (const s of x) if (!before.has(plain(s)) || other.has(plain(s))) kept.set(plain(s), s)
   for (const s of y) if (!before.has(plain(s)) && !kept.has(plain(s))) kept.set(plain(s), s)
   if (!kept.size && (!a || !b)) return
-  const model = a ?? b!, head = model.slice(0, model.indexOf(":") + 1)
-  const out = [...kept.values()]
+  const model = base ?? a ?? b!, head = model.slice(0, model.indexOf(":") + 1)
+  const out = [...ordered(before, kept.keys(), [])].flatMap(k => kept.get(k) ?? [])
   return head + (out.length && !value(model).startsWith("[") ? "\n  - " + out.join("\n  - ") : " [" + out.join(", ") + "]")
 }
 
@@ -79,7 +79,7 @@ export function header(input: Three<string>, work: Work) {
   }
   let text = "---\n"
   const conflicts: Dispute[] = []
-  const keys = new Set([...base.keys(), ...[...a.keys(), ...b.keys()].sort()])
+  const keys = ordered(base.keys(), a.keys(), b.keys())
   const fields = [...keys].filter(k => !k.startsWith("\n")).flatMap(k => keys.has("\n" + k) ? ["\n" + k, k] : [k])
   if (keys.has("\n\n")) fields.push("\n\n")
   for (const key of fields) {
@@ -101,5 +101,5 @@ export function header(input: Three<string>, work: Work) {
   }
   const body = each(pages, p => p!.body)
   const keep = text !== "---\n" || (pages[0]!.props ? pages[1]!.props && pages[2]!.props : pages.some(p => p!.props))
-  return { text: keep ? text + (input[1].endsWith("\n") || body.some(Boolean) ? "---\n" : "---") : "", conflicts, body }
+  return { text: keep ? text + (newline(input, work) || body.some(Boolean) ? "---\n" : "---") : "", conflicts, body }
 }

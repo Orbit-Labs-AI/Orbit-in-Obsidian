@@ -1,4 +1,4 @@
-import { each, pick, type Clash, type Draft, type Kind, type Result, type Three, type Versions, type Work } from "./types.ts"
+import { each, pick, style, type Clash, type Draft, type Kind, type Result, type Three, type Versions, type Work } from "./types.ts"
 import { context } from "./tasks.ts"
 import { structured, jsonChoice } from "./json.ts"
 import { header } from "./note.ts"
@@ -71,7 +71,8 @@ function run(kind: Kind, { base, ours, theirs, unrelated, tasks }: Versions, loc
   const managed = kind === "note" && v.some(s => s.includes("<!-- orbit-tasks:"))
   const draft = managed ? tasks?.codec.mergeTaskNotes(...v, context(tasks.path, work, rows => body(rows, kind, work))) : body(v, kind, work)
   if (!draft) return hold(managed ? "managed" : "unsafe")
-  const bom = first.startsWith("\uFEFF") ? "\uFEFF" : "", cr = first.includes("\r\n")
+  const raw: Three<string> = [base ?? "", first, second]
+  const bom = style(raw, work, s => s.startsWith("\uFEFF")) ? "\uFEFF" : "", cr = style(raw, work, s => s.includes("\r\n"))
   const show = (s: string) => cr ? s.replaceAll("\n", "\r\n") : s
   const text = bom + show(draft.text)
   const at = (n: number) => bom.length + (cr ? show(draft.text.slice(0, n)).length : n)
@@ -79,6 +80,6 @@ function run(kind: Kind, { base, ours, theirs, unrelated, tasks }: Versions, loc
     const pos = locate(text, at(c.from), at(c.to), at(all[i - 1]?.to ?? 0), at(all[i + 1]?.from ?? draft.text.length))
     if (c.kind === "json") pos.quote = local || (c.ours && (!c.theirs || c.ours < c.theirs)) ? c.ours : c.theirs
     const a = local ? pos.quote : show(c.ours), b = show(c.theirs)
-    return { ...c, ...pos, base: show(c.base), ours: swap ? b : a, theirs: swap ? a : b, reason: managed ? "managed" : !a || !b ? "deletion" : "changed" }
+    return { ...c, ...pos, base: local ? c.base : show(c.base), ours: swap ? b : a, theirs: swap ? a : b, reason: managed ? "managed" : !a || !b ? "deletion" : "changed" }
   }))
 }

@@ -51,7 +51,7 @@ export function* gaps(to: number[], size: number) {
   }
 }
 
-export function link(a: string[], b: string[], work: Work) {
+export function link(a: string[], b: string[], work: Work, rows = false) {
   const positions = (v: string[]) => v.flatMap((s, i) => word(s) ? [i] : [])
   const x = positions(a), y = positions(b)
   const to = new Array<number>(a.length).fill(-1)
@@ -59,6 +59,10 @@ export function link(a: string[], b: string[], work: Work) {
     if (j >= 0) to[x[i]!] = y[j]!
   })
   for (let [i, m, j, n] of gaps(to, b.length)) {
+    if (rows && m - i > 1 && n - j > 1) {
+      align(a.slice(i, m), b.slice(j, n), work).forEach((p, k) => { if (p >= 0) to[i + k] = j + p })
+      continue
+    }
     while (i < m && j < n && a[i] === b[j]) to[i++] = j++
     while (i < m && j < n && a[m - 1] === b[n - 1]) to[--m] = --n
   }

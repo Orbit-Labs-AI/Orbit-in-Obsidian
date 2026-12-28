@@ -1,4 +1,4 @@
-import { type Draft, type Three, type Kind, type Work, each } from "./types.ts"
+import { type Draft, type Three, type Kind, type Work, each, newline } from "./types.ts"
 import { count, raw, read, recount, type Part, type Row } from "./rows.ts"
 import { plan } from "./plan.ts"
 import { preserve, space } from "./keep.ts"
@@ -90,7 +90,7 @@ export function mergeText(input: Three<string>, kind: Kind, work: Work): Draft {
   const parts = plan(v, work, byLine)
   preserve(parts, byLine)
   guard(parts)
-  const result = render(parts, !a || (window?.rows[1] ?? a).endsWith("\n"), byLine)
+  const result = render(parts, work.local && !a || newline(window?.rows ?? input, work), byLine)
   if (window) {
     result.text = base.slice(0, window.start) + result.text + window.tail
     for (const c of result.conflicts) { c.from += window.start; c.to += window.start }

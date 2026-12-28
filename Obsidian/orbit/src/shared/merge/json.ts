@@ -1,4 +1,4 @@
-import { each, pick, type Clash, type Dispute, type Draft, type Pointer, type Three, type Work } from "./types.ts"
+import { each, pick, style, newline, ordered, type Clash, type Dispute, type Draft, type Pointer, type Three, type Work } from "./types.ts"
 
 type Value = null | string | number | boolean | Value[] | { [key: string]: Value }
 type Entry = Value | undefined
@@ -21,10 +21,8 @@ function decode(raw: string): Entry {
   }
 }
 
-function format(value: Value, model: string) {
-  const indent = /\n([ \t]+)\S/.exec(model)?.[1]
-  return JSON.stringify(value, null, indent) + (model.endsWith("\n") ? "\n" : "")
-}
+const indent = (s: string) => /\n([ \t]+)\S/.exec(s)?.[1] ?? ""
+const format = (value: Value, pad: string, nl: boolean) => JSON.stringify(value, null, pad) + (nl ? "\n" : "")
 
 function table(value: Entry, ids = true) {
   if (!ids) return object(value) ? new Map(Object.entries(value)) : undefined
@@ -37,10 +35,6 @@ function table(value: Entry, ids = true) {
     rows.set(key, item)
   }
   return rows
-}
-
-function ordered(a: string[], b: string[]) {
-  return new Set(a.length > b.length || a.length === b.length && encode(a) < encode(b) ? [...a, ...b] : [...b, ...a])
 }
 
 export function structured(raw: Three<string>, work: Work): Draft | null {
@@ -56,7 +50,7 @@ export function structured(raw: Three<string>, work: Work): Draft | null {
     const [old, left, right] = each(input, v => table(v, ids))
     if (left && right && (old || base === undefined)) {
       const out = new Map<string, Value>()
-      for (const key of ordered([...left.keys()], [...right.keys()])) {
+      for (const key of ordered(old?.keys() ?? [], left.keys(), right.keys())) {
         const value = join([old?.get(key), left.get(key), right.get(key)], [...pointer, ids ? { id: key } : key])
         if (value !== undefined) out.set(key, value)
       }
@@ -65,7 +59,7 @@ export function structured(raw: Three<string>, work: Work): Draft | null {
     conflicts.push({ kind: "json", from: 0, to: 0, pointer, base: was, ours: x, theirs: y })
     return work.local || (x && (!y || x < y)) ? a : b
   }
-  return { text: format(join(values, [])!, raw[1]), conflicts }
+  return { text: format(join(values, [])!, style(raw, work, indent), newline(raw, work)), conflicts }
 }
 
 export function jsonChoice(raw: string, clash: Clash, choice: string) {
@@ -85,5 +79,5 @@ export function jsonChoice(raw: string, clash: Clash, choice: string) {
     return ids ? [...fields.values()] : Object.fromEntries(fields)
   }
   const out = edit(decode(raw), 0)
-  return out === undefined || out === stale ? null : format(out, raw)
+  return out === undefined || out === stale ? null : format(out, indent(raw), raw.endsWith("\n")).replaceAll("\n", raw.includes("\r\n") ? "\r\n" : "\n")
 }

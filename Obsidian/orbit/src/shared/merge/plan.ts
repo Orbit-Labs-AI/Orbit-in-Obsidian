@@ -219,7 +219,7 @@ function repeated(v: Region, extra = false) {
 
 export function plan(v: Region, work: Work, lines: boolean): Part[] {
   const [base, a, b] = v
-  const x = link(keys(base), keys(a), work), y = link(keys(base), keys(b), work)
+  const x = link(keys(base), keys(a), work, true), y = link(keys(base), keys(b), work, true)
   const repeats = base.some(r => r.kind === "#") ? new Set<string>() : repeated(v)
   const unused = (v: Row[], to: number[]) => { const seen = new Set(to); return v.filter((_, i) => !seen.has(i)) }
   const remaining = [unused(a, x), unused(b, y), base.filter((_, i) => x[i]! < 0), base.filter((_, i) => y[i]! < 0)]
@@ -249,6 +249,20 @@ export function plan(v: Region, work: Work, lines: boolean): Part[] {
   if (!work.local) for (const p of result) {
     const [, x, y] = p.v
     if (p.clash && p.rows === x && y.length && (!x.length || join(y) < join(x))) p.rows = y
+  }
+  const ambiguous = result.some(p => p.clash)
+  if (base.length && a.length && b.length && !(work.local && ambiguous) && !v.some(rows => rows.some(r => r.list))) {
+    const same = link(a.map(r => r.text), b.map(r => r.text), work)
+    const shared = new Set(same)
+    const covers = (before: number[], after: number[], edits: Row[], matched: (i: number) => boolean) =>
+      base.every((r, i) => before[i]! >= 0 || after[i]! < 0 || !edits.length && !word(r.text) && (before[i - 1]! < 0 || before[i + 1]! < 0))
+      && edits.every(r => matched(r.index))
+    const left = covers(x, y, remaining[0]!, i => same[i]! >= 0)
+    const right = covers(y, x, remaining[1]!, i => shared.has(i))
+    if (left !== right) {
+      const superset = left ? b : a
+      if (join(result.flatMap(p => p.rows)) !== join(superset)) return [slot(v, superset, ambiguous)]
+    }
   }
   return result
 }
