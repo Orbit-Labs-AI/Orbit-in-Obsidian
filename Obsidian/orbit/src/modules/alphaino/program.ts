@@ -85,8 +85,8 @@ export class Program implements Driver {
       throw error;
     });
     if (typeof answer === "string") return { why: answer };
-    const stop = (): void => now?.stop();
-    signal.addEventListener("abort", stop, { once: true });
+    const stopped = AbortSignal.any([signal]);
+    stopped.onabort = () => now?.stop();
     try {
       signal.throwIfAborted();
       this.#starts.set(run, () => {
@@ -97,8 +97,8 @@ export class Program implements Driver {
       return await now!.ended;
     } finally {
       this.#starts.delete(run);
-      signal.removeEventListener("abort", stop);
-      stop();
+      stopped.onabort = null;
+      now?.stop();
       answer.close().catch(error => this.#report(error));
     }
   }
