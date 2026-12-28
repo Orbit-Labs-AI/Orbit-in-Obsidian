@@ -1,0 +1,54 @@
+import type { CarrierState } from "../../../contracts/sync.ts";
+import type { Name } from "../../../kernel/index.ts";
+import { GitError, type FailureKind } from "../git/index.ts";
+
+type Phase = CarrierState["phase"];
+const again: Name = { zh: "Orbit 会稍后重试", en: "Orbit tries again later" };
+
+const troubles = {
+  off: ["not-set-up", { zh: "这台设备未启用 Git 同步", en: "Git is switched off on this device" }],
+  phone: ["not-set-up", { zh: "手机和平板没有 Git，请用 Obsidian Sync 同步", en: "Phones and tablets have no Git; use Obsidian Sync there" }],
+  "no-remote": ["not-set-up", { zh: "这个仓库的当前分支没有对应的远端分支", en: "The current branch of this vault's repository has no branch on a server" }],
+  "no-author": ["not-set-up", { zh: "Git 还不知道你的名字和邮箱，请先设置 user.name 和 user.email", en: "Git doesn't know your name and address yet; set user.name and user.email" }],
+  "no-branch": ["not-set-up", { zh: "远端还没有这个分支，请先用 Git 推送一次", en: "The server doesn't have this branch yet; push it once with Git" }],
+  team: ["stopped", { zh: "团队仓库需要先有误删和私有文件夹保护，这个版本还不能用 Git 同步团队仓库", en: "A team's vault needs protection against mass deletion first, so this version doesn't carry it through Git" }],
+  "old-sync": ["stopped", { zh: "旧的 Orbit Sync 插件还在运行，请先停用它", en: "The old Orbit Sync plugin is still switched on; switch it off first" }],
+  second: ["stopped", { zh: "Obsidian Sync 已在同步这个仓库，两种方式不能同时使用", en: "Obsidian Sync already carries this vault, and two carriers would double its text" }],
+  detached: ["stopped", { zh: "仓库当前不在任何分支上", en: "The repository isn't on a branch" }],
+  moved: ["stopped", { zh: "仓库换了分支或远端地址。请切换回去；要改用现在的，请在这里关闭再打开 Git 同步", en: "The repository is on another branch or address than before. Switch back, or switch Git off and on here to follow this one" }],
+  signs: ["stopped", { zh: "这个仓库要求签名提交，Orbit 还不能签名", en: "This repository signs its commits, which Orbit can't do yet" }],
+  hooks: ["stopped", { zh: "这个仓库有自己的提交或推送检查（hook），Orbit 不会绕过它们", en: "This repository has its own checks for commits or pushes (hooks), and Orbit doesn't pass them over" }],
+  addresses: ["stopped", { zh: "这个仓库的收取地址和推送地址不同，Orbit 还不支持", en: "This repository fetches from one address and pushes to another, which Orbit can't follow yet" }],
+  unrelated: ["stopped", { zh: "这里和远端的历史没有共同之处", en: "The history here and the one on the server have nothing in common" }],
+  rewritten: ["stopped", { zh: "远端的历史被改写了，Orbit 没有改动这里的任何文件", en: "The history on the server was rewritten; Orbit has changed no file here" }],
+  locked: ["paused", { zh: "另一个程序正在使用这个仓库", en: "Another program is using this repository" }],
+  held: ["paused", { zh: "正在进行较大的改动，完成后继续", en: "A larger change is under way; Orbit goes on when it is done" }],
+} as const satisfies Record<string, readonly [Phase, Name]>;
+export type TroubleKind = keyof typeof troubles;
+
+const git: Partial<Record<FailureKind, readonly [Phase, Name]>> = {
+  "no-git": ["not-set-up", { zh: "这台电脑没有安装 Git", en: "Git isn't installed on this computer" }],
+  "too-old": ["not-set-up", { zh: "Git 版本太旧，需要 2.46 或更高版本", en: "Git is too old; version 2.46 or newer is needed" }],
+  "not-repository": ["not-set-up", { zh: "这个仓库文件夹不是 Git 仓库", en: "The folder of this vault isn't a Git repository" }],
+  shallow: ["not-set-up", { zh: "这是浅克隆，请先运行 git fetch --unshallow", en: "This clone lacks its older history; run git fetch --unshallow first" }],
+  offline: ["offline", { zh: "连接不到远端，修改先保留在这里", en: "The server can't be reached; changes wait here" }],
+  timeout: ["offline", { zh: "远端没有及时回应，修改先保留在这里", en: "The server didn't answer in time; changes wait here" }],
+  authentication: ["stopped", { zh: "远端要求重新登录，请先在终端或 Git 客户端登录", en: "The server asks you to sign in; do that in a terminal or your Git program" }],
+  forbidden: ["stopped", { zh: "你没有向这个仓库推送的权限", en: "You may not push to this repository" }],
+  "hook-refused": ["stopped", { zh: "远端的规则拒绝了这次推送，修改先保留在这里", en: "A rule of the server refused the push; the changes stay here" }],
+  rejected: ["working", { zh: "别人正在频繁推送，Orbit 会稍后重试", en: "Others are pushing right now; Orbit tries again shortly" }],
+  locked: troubles.locked,
+  "no-space": ["failed", { zh: "磁盘空间不足", en: "The disk is full" }],
+  ownership: ["stopped", { zh: "这个文件夹属于另一个系统账户，Git 不信任它", en: "The folder belongs to another account, so Git doesn't trust it" }],
+  damaged: ["failed", { zh: "这个 Git 仓库有损坏或缺少的对象", en: "This Git repository has damaged or missing objects" }],
+};
+
+export class Trouble extends Error {
+  readonly kind: TroubleKind;
+  constructor(kind: TroubleKind) { super("Carrier: " + kind); this.name = "Trouble"; this.kind = kind; }
+}
+
+export function explained(error: unknown): readonly [Phase, Name] {
+  if (error instanceof Trouble) return troubles[error.kind];
+  return (error instanceof GitError && git[error.kind]) || ["failed", { zh: "同步没有完成。" + again.zh, en: "Keeping in step didn't finish. " + again.en }];
+}

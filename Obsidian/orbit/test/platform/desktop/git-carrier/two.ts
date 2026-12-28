@@ -1,0 +1,81 @@
+import { appendFile, mkdir, readFile, rm, writeFile } from "node:fs/promises";
+import { dirname, join } from "node:path";
+import type { TestContext } from "node:test";
+import type { CarrierState } from "../../../../src/contracts/sync.ts";
+import type { Clock } from "../../../../src/kernel/index.ts";
+import { GitCarrier, type GitCarrierOptions } from "../../../../src/platform/desktop/git-carrier/index.ts";
+import { lab } from "../git/lab.ts";
+
+export const clock = (ahead = 0): Clock => ({
+  now: () => Date.now() + ahead,
+  wait: (ms, signal) => new Promise<void>(resolve => {
+    if (signal.aborted) return resolve();
+    const timer = setTimeout(done, Math.min(ms, 2 ** 31 - 1));
+    function done() { clearTimeout(timer); signal.removeEventListener("abort", done); resolve(); }
+    signal.addEventListener("abort", done, { once: true });
+  }),
+  woke() {}, async frame() {}, async idle() {},
+});
+
+export interface Side {
+  readonly root: string;
+  readonly device: string;
+  readonly carrier: GitCarrier;
+  readonly brought: string[];
+  readonly clashes: { path: string; base: string | null; ours: string; theirs: string }[];
+  readonly states: CarrierState[];
+  write(path: string, text: string | Uint8Array): Promise<void>;
+  read(path: string): Promise<string | null>;
+  remove(path: string): Promise<void>;
+  now(): Promise<CarrierState>;
+  stop(): Promise<void>;
+  git(...args: string[]): Promise<string>;
+}
+
+export async function shared(t: TestContext, first: Readonly<Record<string, string>> = { "Plan.md": "one\n" }) {
+  const { home, at } = await lab(t), server = join(home, "server.git"), seed = join(home, "seed");
+  await at(home, "init", "-q", "--bare", "-b", "main", server);
+  await at(home, "clone", "-q", server, seed);
+  for (const [path, text] of Object.entries(first)) {
+    await mkdir(dirname(join(seed, path)), { recursive: true });
+    await writeFile(join(seed, path), text);
+  }
+  await at(seed, "add", "-A");
+  await at(seed, "commit", "-qm", "first");
+  await at(seed, "push", "-q", "origin", "main");
+
+  async function folder(name: string) {
+    const root = join(home, name), device = join(home, name + " device");
+    await at(home, "clone", "-q", server, root);
+    for (const [key, value] of [["user.name", name], ["user.email", name.toLowerCase() + "@example.invalid"], ["commit.gpgSign", "false"], ["core.hooksPath", ".git/hooks"]]) await at(root, "config", key!, value!);
+    await mkdir(device, { recursive: true });
+    return { root, device };
+  }
+
+  async function open(name: string, options: Partial<GitCarrierOptions> = {}): Promise<Side> {
+    const root = join(home, name), device = join(home, name + " device");
+    const carrier = new GitCarrier({ root, configDir: ".obsidian", deviceDir: async () => device, clock: clock(), team: false, ...options });
+    const brought: string[] = [], clashes: Side["clashes"] = [], states: CarrierState[] = [], stop = new AbortController();
+    const text = (bytes: Uint8Array) => Buffer.from(bytes).toString();
+    const ended = carrier.start({
+      brought: files => { for (const { path, gone } of files) brought.push(gone ? "-" + path : path); },
+      clashed: (path, base, ours, theirs) => { clashes.push({ path, base: base && text(base), ours: text(ours), theirs: text(theirs) }); },
+      proven() {}, state: now => { states.push(now); },
+    }, stop.signal);
+    carrier.use(true);
+    let over = false;
+    const side: Side = {
+      root, device, carrier, brought, clashes, states,
+      async write(path, words) { await mkdir(dirname(join(root, path)), { recursive: true }); await writeFile(join(root, path), words); },
+      read: path => readFile(join(root, path), "utf8").catch(() => null),
+      remove: path => rm(join(root, path)),
+      async now() { await carrier.now(AbortSignal.timeout(15_000)); return carrier.state; },
+      async stop() { if (over) return; over = true; stop.abort(); await ended; },
+      git: (...args) => at(root, ...args),
+    };
+    t.after(() => side.stop());
+    return side;
+  }
+  const add = async (name: string, options?: Partial<GitCarrierOptions>) => { await folder(name); return open(name, options); };
+  return { home, server, seed, at, folder, open, add, append: (root: string, path: string, text: string) => appendFile(join(root, path), text) };
+}
