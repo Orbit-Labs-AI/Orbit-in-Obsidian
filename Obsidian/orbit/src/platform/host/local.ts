@@ -1,0 +1,73 @@
+export interface Local {
+  read(keys: readonly string[]): Promise<ReadonlyMap<string, unknown>>;
+  write(put: ReadonlyMap<string, unknown>, remove?: readonly string[]): Promise<void>;
+  keys(prefix: string): Promise<readonly string[]>;
+}
+
+const store = "local";
+
+export function database(lost: () => void): Promise<IDBDatabase> {
+  return new Promise((resolve, reject) => {
+    const opening = indexedDB.open("orbit:profile", 1);
+    opening.onupgradeneeded = () => opening.result.createObjectStore(store);
+    opening.onerror = () => reject(opening.error);
+    opening.onsuccess = () => {
+      const db = opening.result;
+      db.onversionchange = () => { db.close(); lost(); };
+      db.onclose = lost;
+      resolve(db);
+    };
+  });
+}
+
+export function local(db: IDBDatabase, image: string, failed: (error: unknown) => void): Local {
+  const prefix = image + "/";
+  function run<T>(mode: IDBTransactionMode, work: (records: IDBObjectStore) => T): Promise<T> {
+    return new Promise<T>((resolve, reject) => {
+      const tx = db.transaction(store, mode, { durability: "strict" });
+      tx.onabort = () => reject(tx.error);
+      try {
+        const value = work(tx.objectStore(store));
+        tx.oncomplete = () => resolve(value);
+      } catch (error) {
+        tx.abort();
+        reject(error);
+      }
+    }).catch(error => {
+      if (error?.name !== "DataCloneError") failed(error);
+      throw error;
+    });
+  }
+  return {
+    read(keys) {
+      return run("readonly", records => {
+        const data = new Map<string, unknown>();
+        for (const key of keys) {
+          const request = records.getAll(prefix + key);
+          request.onsuccess = () => { if (request.result.length) data.set(key, request.result[0]); };
+        }
+        return data;
+      });
+    },
+    write(put, remove = []) {
+      return run("readwrite", records => {
+        for (const key of remove) records.delete(prefix + key);
+        for (const [key, value] of put) records.put(value, prefix + key);
+      });
+    },
+    keys(start) {
+      return run("readonly", records => {
+        const keys: string[] = [];
+        const request = records.openKeyCursor(IDBKeyRange.lowerBound(prefix + start));
+        request.onsuccess = () => {
+          const cursor = request.result;
+          if (cursor && typeof cursor.key === "string" && cursor.key.startsWith(prefix + start)) {
+            keys.push(cursor.key.slice(prefix.length));
+            cursor.continue();
+          }
+        };
+        return keys;
+      });
+    },
+  };
+}

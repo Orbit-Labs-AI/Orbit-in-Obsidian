@@ -1,0 +1,248 @@
+import { canonical, digest, parents, type AboutPaths, type Act, type ActId, type Change } from "./act.ts";
+import type { Stamp } from "../declare.ts";
+import type { AnyCollection, Open, Rec, Revision } from "./record.ts";
+import type { Fields, Json, Solid, Type } from "./schema.ts";
+import { created, Order, stampOf } from "./seen.ts";
+
+export { created };
+export interface Head { readonly stamp: Stamp; readonly value: unknown; readonly about?: AboutPaths; readonly length?: number; readonly unreadable?: true }
+export interface Row {
+  id: string; made?: Stamp; last: Stamp; tips: Stamp[]; heads: Map<string, Head[]>;
+  first?: Map<string, Stamp>; holes?: Set<string>; shown?: Rec<any> | undefined;
+}
+export interface Rival { readonly field: string; readonly value: unknown; readonly stamp: Stamp }
+
+export const GONE = "$gone", ORDER = "$order/";
+const NONE: readonly never[] = Object.freeze([]);
+const first = (path: string) => path.slice(0, path.indexOf("/") < 0 ? path.length : path.indexOf("/"));
+const under = (path: string, name: string) => path === name || path.startsWith(name + "/") || path === ORDER + name;
+export const same = (a: unknown, b: unknown): boolean => a === b || (typeof a === "object" && typeof b === "object" && canonical(a) === canonical(b));
+export const freeze = <T>(value: T): T => {
+  if (typeof value === "object" && value !== null && !Object.isFrozen(value)) for (const inner of Object.values(Object.freeze(value))) freeze(inner);
+  return value;
+};
+const equal = (a: Set<string>, b: Set<string>) => a.size === b.size && [...a].every(id => b.has(id));
+const earlier = (a: Stamp, b: Stamp) => created(a, b) < 0 ? a : b;
+const later = (a: Stamp, b: Stamp) => created(a, b) > 0 ? a : b;
+const members = (type?: Type<any>) => type?.merges && type.merges !== "words";
+const long = (head?: Head) => ({ long: true, length: head?.length ?? 0 });
+
+export class Table {
+  readonly of: AnyCollection;
+  readonly print: string;
+  readonly rows = new Map<string, Row>();
+  readonly dirty = new Set<string>();
+  readonly #order: Order;
+  readonly #fields: Map<string, Type<any>>;
+  readonly #sources = new Map<string, Table>();
+  #ordered: string[] | undefined;
+  #last: Stamp | undefined;
+  missing: (id: string) => readonly { device: string; since: string }[] = () => NONE;
+
+  constructor(of: AnyCollection, order = new Order()) {
+    this.of = of;
+    this.#order = order;
+    this.#fields = new Map(Object.entries(of.fields as Fields));
+    this.print = digest(JSON.stringify([of.key, of.countsFor, of.furthest, of.quiet, [...this.#fields].map(([name, t]) => [name, t.json, t.maybe, t.merges])]));
+  }
+
+  name = (id: string) => this.#order.name(id);
+  key(row: Rec<any>): string { return row[Object.keys(this.of.key)[0]!] as string; }
+  source(from: string): Table {
+    if (!this.#sources.has(from)) this.#sources.set(from, new Table(this.of, this.#order));
+    return this.#sources.get(from)!;
+  }
+  get last(): Stamp | undefined {
+    if (!this.#last) for (const row of this.rows.values()) this.#last = this.#last ? later(this.#last, row.last) : row.last;
+    return this.#last;
+  }
+  accepts(path: string, value: unknown): boolean {
+    if (path === GONE) return value === true || value === null;
+    if (path.startsWith(ORDER)) return this.#fields.get(path.slice(ORDER.length))?.merges === "each" && (value === null || (Array.isArray(value) && value.every(k => typeof k === "string")));
+    const field = first(path), type = this.#fields.get(field);
+    if (!type || Boolean(members(type)) !== (path !== field)) return false;
+    if (path === field) return value === null || type.check(value).ok;
+    const key = path.slice(field.length + 1);
+    return !!key && key.length <= 200 && (!type.names || type.names.check(key).ok) && (value === null || (type.plain && value === true) || type.of!.check(value).ok);
+  }
+
+  fold(stamp: Stamp, change: Change, twin = false): void {
+    const { id, made, set, old } = change;
+    if (old) this.source(old.from).fold(stamp, { in: change.in, id, ...(made && { made }), set, seen: change.seen, ...(change.over && { over: change.over }), ...(change.for && { for: change.for }) }, twin);
+    const chosen = this.#order.stamp(stamp);
+    let row = this.rows.get(id);
+    if (!row) this.rows.set(id, row = { id, heads: new Map(), tips: [], last: chosen });
+    if (made) row.made = row.made ? earlier(row.made, chosen) : chosen;
+    if (made || twin || !row.made) this.#ordered = undefined;
+    this.dirty.add(id);
+    row.shown = undefined;
+    for (const [path, value] of Object.entries(set)) {
+      const type = this.#fields.get(first(path));
+      if (type?.merges === "each" && value !== null && path.includes("/")) {
+        const seen = row.first?.get(path);
+        (row.first ??= new Map()).set(path, seen ? earlier(seen, chosen) : chosen);
+      }
+      if (twin) continue;
+      const removed: readonly string[] = change.over && Object.hasOwn(change.over, path) ? change.over[path]!.map(this.name) : NONE;
+      const heads = (row.heads.get(path) ?? []).filter(h => !removed.includes(this.name(h.stamp.act)) && this.name(h.stamp.act) !== this.name(stamp.act));
+      const about = change.for && Object.hasOwn(change.for, path) ? change.for[path] : undefined;
+      const keep = type?.apart && typeof value === "string", valid = this.accepts(path, value);
+      heads.push({ stamp: chosen, value: keep && this.of.place !== "device" ? digest(value) : value, ...(keep && { length: value.length }), ...(about && { about }), ...(!valid && { unreadable: true }) });
+      row.heads.set(path, heads);
+    }
+    if (this.#order.skipped.size) for (const parent of parents(change)) if (!this.#order.seen.has(parent)) (row.holes ??= new Set()).add(parent);
+    if (!twin && (made || Object.keys(set).some(path => path !== GONE))) {
+      const seen = change.seen.map(this.name);
+      row.tips = row.tips.filter(s => !seen.includes(this.name(s.act)) && this.name(s.act) !== this.name(stamp.act));
+      row.tips.push(chosen);
+    }
+    if (twin) {
+      row.last = [...row.tips, ...row.heads.get(GONE)?.map(h => h.stamp) ?? []].map(this.#order.stamp).reduce(later, chosen);
+      this.#last = undefined;
+    } else {
+      row.last = later(row.last, chosen);
+      if (this.#last || this.rows.size === 1) this.#last = this.#last ? later(this.#last, chosen) : chosen;
+    }
+  }
+
+  replay(acts: Iterable<Act>): void {
+    for (const line of this.#order.replay(acts)) for (const c of line.do) if (c.in === this.of.id) this.fold(stampOf(line), c);
+  }
+  lastChanges(id: string): string[] {
+    const row = this.rows.get(id);
+    return row ? [...row.tips.map(s => this.#order.stamp(s).act), ...[...row.holes ?? []].map(name => "?" + name)] : [];
+  }
+  #standing(id: string, key: string, set?: Change["set"]): string[] {
+    if (key === "*") return this.lastChanges(id);
+    const ids = new Set<string>();
+    for (const [path, heads] of this.rows.get(id)?.heads ?? []) if (under(path, key) && (!set || !Object.hasOwn(set, path))) {
+      for (const head of heads) ids.add(this.#order.stamp(head.stamp).act);
+    }
+    if (set && Object.keys(set).some(p => under(p, key))) ids.add("this");
+    return [...ids];
+  }
+  change(id: string, set: Change["set"], made = false, original: NonNullable<Change["for"]> = {}): Change {
+    const row = this.rows.get(id), over: Record<string, string[]> = Object.create(null), about: Record<string, AboutPaths> = Object.create(null);
+    const seen = [...row?.tips.map(s => this.#order.stamp(s).act) ?? [], ...this.heads(id, GONE).map(h => h.stamp.act)];
+    for (const [path, value] of Object.entries(set)) {
+      const heads = this.heads(id, path);
+      if (heads.length) over[path] = heads.map(h => h.stamp.act);
+      const fields = path === GONE ? ["*"] : this.of.countsFor?.[first(path)];
+      if (Object.hasOwn(original, path)) about[path] = original[path]!;
+      else if (value !== null && Array.isArray(fields)) about[path] = Object.fromEntries(fields.map(key => [key, this.#standing(id, key, set)]));
+    }
+    return { in: this.of.id, id, ...(made && { made }), seen, set, ...(Object.keys(over).length && { over }), ...(Object.keys(about).length && { for: about }) };
+  }
+
+  #since(id: string, head: Head): string[] {
+    return Object.entries(head.about ?? {}).filter(([key, then]) => !equal(new Set(this.#standing(id, key).map(this.name)),
+      new Set(then.map(one => this.name(one === "this" ? head.stamp.act : one))))).map(([key]) => key).sort();
+  }
+  compare(path: string, a: Head, b: Head): number {
+    const field = first(path), far = this.of.furthest?.[field], member = field !== path && this.#fields.get(field)?.merges !== "persons";
+    return (Array.isArray(far) ? far.indexOf(b.value) - far.indexOf(a.value) : 0)
+      || (member ? Number(a.value === null) - Number(b.value === null) : 0)
+      || Number(!!a.stamp.by.agent) - Number(!!b.stamp.by.agent) || created(b.stamp, a.stamp);
+  }
+  heads(id: string, path: string): readonly Head[] {
+    const list = this.rows.get(id)?.heads.get(path);
+    if (!list) return NONE;
+    const all = list.map(h => this.#order.stamp(h.stamp) === h.stamp ? h : { ...h, stamp: this.#order.stamp(h.stamp) });
+    return all.sort((a, b) => Number(!!this.#since(id, a).length) - Number(!!this.#since(id, b).length) || this.compare(path, a, b));
+  }
+  revision(id: string): Revision {
+    const fields = new Map<string, string[]>();
+    for (const [path, heads] of this.rows.get(id)?.heads ?? []) {
+      const key = path.startsWith(ORDER) ? path.slice(ORDER.length) : first(path);
+      if (!fields.has(key)) fields.set(key, []);
+      fields.get(key)!.push(JSON.stringify([path, ...heads.map(h => this.#order.stamp(h.stamp).act).sort()]));
+    }
+    const marks = Object.fromEntries([...fields.keys()].sort().map(k => [k, digest(fields.get(k)!.sort().join())]));
+    return JSON.stringify([this.of.id, id, marks, digest(this.lastChanges(id).sort().join())]) as Revision;
+  }
+  fate(id: string): "here" | "deleted" | "travelling" {
+    if (!this.rows.has(id) || this.missing(id).length) return "travelling";
+    const gone = this.heads(id, GONE);
+    return gone.every(h => h.value) && gone.some(h => !this.#since(id, h).length) ? "deleted" : "here";
+  }
+  get(id: string): Rec<any> | undefined { return this.fate(id) === "deleted" ? undefined : this.#record(id); }
+  deleted(id: string): Rec<any> | undefined { return this.fate(id) === "deleted" ? this.#record(id) : undefined; }
+  #record(id: string): Rec<any> | undefined {
+    const row = this.rows.get(id);
+    if (!row) return undefined;
+    if (row.shown) return row.shown;
+    const open: Open[] = [], from = this.missing(id), found: Record<string, unknown> = Object.create(null);
+    if (from.length || row.holes?.size) open.push({ is: "incomplete", waiting: from.length, since: from.map(x => x.since).sort()[0] ?? row.last.at, from: [...new Set(from.map(x => x.device))].sort() });
+    const gone = this.heads(id, GONE);
+    if (this.fate(id) !== "deleted") for (const h of gone) if (h.value) open.push({ is: "deleted-unseen", wrote: h.stamp, since: this.#since(id, h) });
+    const lists = new Map<string, [string, unknown][]>();
+    for (const path of [...row.heads.keys()].sort()) {
+      if (path === GONE) continue;
+      const field = first(path), type = this.#fields.get(field), all = this.heads(id, path);
+      if (all.some(h => h.unreadable)) open.push({ is: "unreadable", field: path });
+      const good = all.filter(h => !h.unreadable && !this.#since(id, h).length), top = good[0];
+      if (!good.some(h => h.value !== null)) for (const h of all) if (h.value !== null && h.about && !h.unreadable)
+        open.push({ is: "in-question", field: path, value: h.value as Json, wrote: h.stamp, since: this.#since(id, h) });
+      if (!type || !top) continue;
+      if (type.merges !== "persons" && !type.plain && !this.of.quiet?.includes(field)) for (const h of good.slice(1)) {
+        if (!same(h.value, top.value)) open.push({ is: "other-value", field: path, value: (type.apart ? long(h) : h.value) as Json, wrote: h.stamp });
+      }
+      if (top.value === null) continue;
+      if (path === field) found[field] = type.apart ? long(top) : top.value;
+      else {
+        if (!lists.has(field)) lists.set(field, []);
+        const key = path.slice(field.length + 1);
+        lists.get(field)!.push([key, type.plain && top.value === true ? key : top.value]);
+      }
+    }
+    for (const [field, type] of this.#fields) {
+      if (!members(type)) { found[field] ??= type.apart ? long() : type.maybe ? null : (type as Solid<unknown>).empty; continue; }
+      const held = lists.get(field) ?? [], most = Number(type.json.maxItems ?? type.json.maxProperties);
+      if (held.length > most) open.push({ is: "too-many", field, has: held.length, most });
+      if (type.merges === "each") {
+        const order = this.heads(id, ORDER + field).find(h => !h.unreadable)?.value as string[] | undefined;
+        const at = new Map(order?.map((key, i) => [key, i]));
+        const earliest = (key: string) => row.first!.get(field + "/" + key)!;
+        held.sort(([a], [b]) => (at.get(a) ?? Infinity) - (at.get(b) ?? Infinity) || created(earliest(a), earliest(b)) || (a < b ? -1 : 1));
+        found[field] = held.map(([, value]) => value);
+      } else found[field] = Object.fromEntries(held);
+    }
+    const about = { of: this.of.id, revision: this.revision(id), made: row.made ?? row.last, last: row.last, private: false, open };
+    return row.shown = freeze({ [Object.keys(this.of.key)[0]!]: id, ...found, $: about }) as Rec<any>;
+  }
+  *all(): Iterable<Rec<any>> {
+    for (const id of this.#ordered ??= [...this.rows.values()].sort((a, b) => created(a.made ?? a.last, b.made ?? b.last) || (a.id < b.id ? -1 : 1)).map(row => row.id)) {
+      const found = this.get(id); if (found) yield found;
+    }
+  }
+  rivals(id: string): Rival[] {
+    return this.get(id)?.$.open.flatMap(o => o.is === "other-value" ? [{ field: o.field, value: o.value, stamp: o.wrote }] : []) ?? [];
+  }
+
+  toText(ids?: ReadonlySet<string>): string {
+    const stamps: Stamp[] = [], at = new Map<string, number>();
+    const index = (s: Stamp) => { if (!at.has(s.act)) at.set(s.act, stamps.push(s) - 1); return at.get(s.act)!; };
+    const rows = [...ids ?? this.rows.keys()].flatMap(id => {
+      const r = this.rows.get(id);
+      return r ? [[id, r.made ? index(r.made) : null, index(r.last), r.tips.map(index), [...r.heads].map(([p, hs]) => [p, hs.map(({ stamp, ...h }) => [index(stamp), h])]),
+        r.first && [...r.first].map(([p, s]) => [p, index(s)]), r.holes && [...r.holes]]] : [];
+    });
+    return JSON.stringify({ rows, stamps, sources: [...this.#sources].map(([from, table]) => [from, table.toText(ids)]) });
+  }
+  overlay(text: string, delta = false): void {
+    const { stamps, rows, sources } = JSON.parse(text) as { stamps: Stamp[]; rows: [string, number | null, number, number[], [string, [number, Omit<Head, "stamp">][]][], [string, number][] | null, string[] | null][]; sources: [string, string][] };
+    for (const [id, made, last, tips, heads, first, holes] of rows) this.rows.set(id, {
+      id, ...(made !== null && { made: stamps[made]! }), last: stamps[last]!, tips: tips.map(i => stamps[i]!),
+      heads: new Map(heads.map(([p, hs]) => [p, hs.map(([i, h]) => ({ ...h, stamp: stamps[i]! }))])),
+      ...(first && { first: new Map(first.map(([p, i]) => [p, stamps[i]!])) }), ...(holes && { holes: new Set(holes) }),
+    });
+    if (delta) for (const [id] of rows) this.dirty.add(id);
+    for (const [from, data] of sources) this.source(from).overlay(data, delta);
+    this.#ordered = this.#last = undefined;
+  }
+  static from(of: AnyCollection, text: string, order?: Order): Table {
+    const table = new Table(of, order);
+    table.overlay(text);
+    return table;
+  }
+}
