@@ -8,7 +8,6 @@ import { checkRange, checkTitle } from "./repo-check.mjs";
 import { checkLicenses, plan } from "./ci-plan.mjs";
 
 const git = (...args) => execFileSync("git", args, { encoding: "utf8", timeout: 30000 });
-const json = file => JSON.parse(readFileSync(file));
 const names = value => value.split("\0").filter(Boolean);
 
 function run(program, ...args) {
@@ -54,49 +53,65 @@ export function packageTestArgs(job, base) {
   return job.fullTests ? ["test"] : ["run", "test:changed", "--", "--base", base];
 }
 
-function test(files) {
-  for (let i = 0; i < files.length; i += 64) {
-    run(process.execPath, "--test", "--test-timeout=60000", "--test-concurrency=2", ...files.slice(i, i + 64));
-  }
-}
+export function verify(ref, io = {}) {
+  const execGit = io.git ?? git;
+  const read = io.read ?? (file => readFileSync(file, "utf8"));
+  const readJson = file => JSON.parse(read(file));
+  const execRun = io.run ?? run;
+  const execNpm = io.npm ?? npm;
+  const execReproduce = io.reproduce ?? reproduce;
+  const verifyTitle = io.checkTitle ?? checkTitle;
+  const verifyRange = io.checkRange ?? checkRange;
+  const verifyLicenses = io.checkLicenses ?? checkLicenses;
+  const env = io.env ?? process.env;
+  const log = io.log ?? console.log;
+  const execPath = io.execPath ?? process.execPath;
 
-function verify(ref) {
-  const base = git("merge-base", ref, "HEAD").trim();
-  const files = names(git("ls-files", "-z"));
-  const changed = names(git("diff", "--name-only", "--no-renames", "-z", base, "HEAD", "--"));
-  checkTitle(process.env.PR_TITLE ?? git("log", "-1", "--no-merges", "--format=%s").trim());
-  checkRange(base, "HEAD");
-  const manifests = files.filter(file => /(?:^|\/)package\.json$/.test(file)).map(file => [file, json(file)]);
-  checkLicenses(manifests, files.includes("package-lock.json") ? json("package-lock.json") : null);
-  const job = plan(files, changed, file => readFileSync(file, "utf8"));
-  console.log("Base", base, "|", changed.length, "changed paths;", job.reasons.join("; "));
-  if (job.docs) console.log("Documentation: npm run check:docs");
+  const base = execGit("merge-base", ref, "HEAD").trim();
+  const files = names(execGit("ls-files", "-z"));
+  const changed = names(execGit("diff", "--name-only", "--no-renames", "-z", base, "HEAD", "--"));
+  verifyTitle(env.PR_TITLE ?? execGit("log", "-1", "--no-merges", "--format=%s").trim());
+  verifyRange(base, "HEAD");
+  const manifests = files.filter(file => /(?:^|\/)package\.json$/.test(file)).map(file => [file, readJson(file)]);
+  verifyLicenses(manifests, files.includes("package-lock.json") ? readJson("package-lock.json") : null);
+  const job = plan(files, changed, read);
+  log("Base", base, "|", changed.length, "changed paths;", job.reasons.join("; "));
+  if (job.docs) log("Documentation: npm run check:docs");
   if (job.scripts) {
-    console.log(
+    log(
       job.fullTests
         ? "Package scripts, manifests, lockfile or TypeScript config changed: type, boundary, build, budget and full package test scripts"
         : "Package source or CI changed: type, boundary, build, budget and affected-test scripts"
     );
   }
   for (const file of changed.filter(file => files.includes(file) && /\.[cm]?js$/.test(file))) {
-    run(process.execPath, "--check", file);
+    execRun(execPath, "--check", file);
   }
   if (job.oldBuild) {
-    run(process.execPath, job.oldBuild, "--check");
-    reproduce(out => run(process.execPath, job.oldBuild, "--out", out));
+    execRun(execPath, job.oldBuild, "--check");
+    execReproduce(out => execRun(execPath, job.oldBuild, "--out", out));
   }
   if (job.scripts || job.docs) {
-    if (process.env.GITHUB_ACTIONS === "true") npm("ci", "--ignore-scripts", "--no-audit", "--no-fund");
-    if (job.docs) npm("run", "check:docs");
+    if (env.GITHUB_ACTIONS === "true") execNpm("ci", "--ignore-scripts", "--no-audit", "--no-fund");
+    if (job.docs) execNpm("run", "check:docs");
     if (job.scripts) {
-      npm("run", "typecheck");
-      npm("run", "check:boundaries");
-      reproduce(out => npm("run", "build", "--", "--out", out));
-      npm("run", "check:budgets");
-      npm(...packageTestArgs(job, base));
+      execNpm("run", "typecheck");
+      execNpm("run", "check:boundaries");
+      execReproduce(out => execNpm("run", "build", "--", "--out", out));
+      execNpm("run", "check:budgets");
+      execNpm(...packageTestArgs(job, base));
     }
   }
-  test(job.tests);
+  for (let i = 0; i < job.tests.length; i += 64) {
+    execRun(execPath, "--test", "--test-timeout=60000", "--test-concurrency=2", ...job.tests.slice(i, i + 64));
+  }
 }
 
-if (import.meta.main) verify(process.argv[2] ?? process.env.PR_BASE ?? "origin/next");
+if (import.meta.main) {
+  try {
+    verify(process.argv[2] ?? process.env.PR_BASE ?? "origin/next");
+  } catch (error) {
+    console.error(error.message);
+    process.exitCode = 1;
+  }
+}

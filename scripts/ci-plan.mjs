@@ -1,11 +1,19 @@
+import { posix } from "node:path";
+
 const approved = new Set(["MIT", "ISC", "Apache-2.0", "BSD-2-Clause", "BSD-3-Clause", "0BSD", "CC0-1.0", "BlueOak-1.0.0", "Unlicense"]);
 const testFile = /\.test\.[cm]?[jt]s$/;
+const codeFile = /\.[cm]?[jt]s$/;
 const infra = /^(?:scripts\/|\.github\/|\.githooks\/|\.[^/]+$)/;
 const docs = /(?:\.md$|^docs\/|^\.github\/(?:ISSUE_TEMPLATE\/|pull_request_template))/;
 const legacySuite = /\/test\/run-suites\.mjs$/;
 const selection = /\/(?:run-suites|impact|record-inputs|helpers\/affected)\.mjs$/;
 const budget = /\/(?:bundle-architecture|startup-budget|rule-core-boundaries|rule-import-cycles|rule-unbound-names)\.test\.mjs$/;
 const fullTestTrigger = /^(?:(?:Obsidian\/orbit\/)?scripts\/|(?:Obsidian\/orbit\/)?package\.json$|package-lock\.json$|(?:.+\/)?tsconfig[^/]*\.json$)/;
+const importFrom = /(?:^|[^\w$.])(?:import|export)\s+(?:type\s+)?(?:(?:\*\s+as\s+[\w$]+|[\w$]+|\{[^}]*\})(?:\s*,\s*(?:\*\s+as\s+[\w$]+|[\w$]+|\{[^}]*\}))?\s+from\s+|\*\s+from\s+)?["'](\.[^"']+)["']/gm;
+const importCall = /(?:^|[^\w$.])(?:import|require(?:\.resolve)?)\s*\(\s*["'](\.[^"']+)["']\s*\)/gm;
+const importUrl = /\bnew\s+URL\s*\(\s*["'](\.[^"']+)["']\s*,\s*import\.meta\.url\s*\)/gm;
+const extensions = [".js", ".cjs", ".mjs", ".ts", ".cts", ".mts", ".json"];
+const indexes = ["/index.js", "/index.cjs", "/index.mjs", "/index.ts"];
 
 export function checkLicenses(manifests, lock) {
   const packages = lock?.packages ?? {};
@@ -23,10 +31,75 @@ export function checkLicenses(manifests, lock) {
   }
 }
 
+function resolveSpecifier(from, specifier, known) {
+  const clean = specifier.split(/[?#]/)[0];
+  const trailing = clean.endsWith("/");
+  const base = posix.normalize(posix.join(posix.dirname(from), clean));
+  if (trailing) return base.endsWith("/") ? base : base + "/";
+  if (known.has(base)) return base;
+  for (const ext of extensions) if (known.has(base + ext)) return base + ext;
+  for (const idx of indexes) if (known.has(base + idx)) return base + idx;
+  return base;
+}
+
+function specifiers(text) {
+  const found = new Set();
+  for (const pattern of [importFrom, importCall, importUrl]) {
+    for (const match of text.matchAll(pattern)) found.add(match[1]);
+  }
+  return found;
+}
+
+function createImportFinder(files, changed, tests, reads) {
+  let callers = null;
+  let directories = null;
+  const fileSet = new Set(files);
+  const testSet = new Set(tests);
+  const build = () => {
+    callers = new Map();
+    const known = new Set([...files, ...changed]);
+    const visited = new Set(tests);
+    const queue = [...tests];
+    for (let i = 0; i < queue.length; i++) {
+      const file = queue[i];
+      if (!codeFile.test(file) || !fileSet.has(file)) continue;
+      for (const spec of specifiers(reads(file))) {
+        const target = resolveSpecifier(file, spec, known);
+        if (!callers.has(target)) callers.set(target, new Set());
+        callers.get(target).add(file);
+        if (!visited.has(target) && codeFile.test(target) && fileSet.has(target)) {
+          visited.add(target);
+          queue.push(target);
+        }
+      }
+    }
+    directories = [...callers.keys()].filter(target => target.endsWith("/"));
+  };
+  return targets => {
+    if (!callers) build();
+    const reached = new Set();
+    for (const target of targets) {
+      reached.add(target);
+      for (const dir of directories) if (target.startsWith(dir)) reached.add(dir);
+    }
+    for (const file of reached) {
+      for (const caller of callers.get(file) ?? []) reached.add(caller);
+    }
+    return [...reached].filter(file => testSet.has(file)).sort();
+  };
+}
+
 export function plan(files, changed, reads = () => "") {
-  const root = files.includes("package.json");
+  const fileSet = new Set(files);
+  const root = fileSet.has("package.json");
   const runner = files.find(file => legacySuite.test(file));
   const oldRoot = runner?.slice(0, runner.indexOf("/") + 1);
+  const runnerTestDir = runner?.slice(0, runner.lastIndexOf("/") + 1);
+  const oldBuild = runner ? runner.replace(/test\/run-suites\.mjs$/, "build.mjs") : null;
+  const separateEditions = oldRoot
+    ? files.filter(file => file.startsWith(oldRoot) && file.endsWith("/build.mjs") && file !== oldBuild)
+      .map(file => file.slice(0, file.lastIndexOf("/") + 1))
+    : [];
   const tsRoots = files.filter(file => file.endsWith("/tsconfig.json")).map(file => file.slice(0, file.lastIndexOf("/") + 1));
   const unified = file => root && tsRoots.some(dir => file.startsWith(dir));
   const tests = files.filter(file => testFile.test(file) && !unified(file));
@@ -38,6 +111,7 @@ export function plan(files, changed, reads = () => "") {
     reasons.push(`${reason}: ${found.length}`);
     for (const file of found) selected.add(file);
   };
+  const importers = createImportFinder(files, changed, tests, reads);
   const policy = changed.some(file => infra.test(file));
   const documents = changed.some(file => docs.test(file));
   const self = changed.some(file => /^scripts\/ci(?:-plan)?\.mjs$|^\.github\/workflows\/verify\.yml$/.test(file));
@@ -49,11 +123,15 @@ export function plan(files, changed, reads = () => "") {
   const checkDocs = documents || self || product.length > 0;
   if (!root && runner && checkDocs) select("active documentation", file => file.includes("/rule-docs-"));
   const areaOf = file => file.split("/").slice(0, 2).join("/");
-  const legacy = product.filter(file => file.startsWith(oldRoot) && !unified(file));
+  const legacy = oldRoot ? product.filter(file => file.startsWith(oldRoot) && !unified(file)) : [];
   if (!root) {
-    for (const file of product.filter(file => !legacy?.includes(file) && !selected.has(file))) {
-      const directory = file.slice(0, file.lastIndexOf("/"));
-      select(file, test => directory && reads(test).includes(directory));
+    for (const file of product.filter(file => !legacy.includes(file) && !selected.has(file))) {
+      const found = importers([file]);
+      if (!found.length && fileSet.has(file)) throw new Error(`No checks for ${file}`);
+      if (found.length) {
+        reasons.push(`${file}: ${found.length}`);
+        for (const test of found) selected.add(test);
+      }
     }
   }
   if (runner && (self || legacy.length)) {
@@ -62,12 +140,26 @@ export function plan(files, changed, reads = () => "") {
       select("discovery and impact recording", file => /\/run-(?:suites|impact)\.test\.mjs$/.test(file));
     }
     const source = legacy.filter(file => !selected.has(file) && !selection.test(file) && !/\/(?:main\.js|styles\.css)$/.test(file));
-    const areas = new Set(source.map(areaOf));
+    if (source.length) {
+      const imported = importers(source).filter(file =>
+        !separateEditions.some(dir => file.startsWith(dir) && !source.some(changedFile => changedFile.startsWith(dir)))
+      );
+      if (imported.length) {
+        reasons.push(`static imports: ${imported.length}`);
+        for (const file of imported) selected.add(file);
+      }
+    }
+    const isInstaller = file => file === oldRoot + "install.sh" || file.startsWith(oldRoot + "installer/");
+    const existingSource = source.filter(file => fileSet.has(file));
+    if (existingSource.some(isInstaller)) {
+      select("installer", file => file.startsWith(runnerTestDir + "installer"));
+    }
+    const areas = new Set(existingSource.filter(file => !isInstaller(file)).map(areaOf));
     for (const area of areas) select(area, file => file.startsWith(area + "/test/"));
   }
   return {
     scripts: root && (self || fullTests || product.length > 0), docs: root && checkDocs, fullTests,
-    oldBuild: runner && (self || legacy.length > 0) ? runner.replace(/test\/run-suites\.mjs$/, "build.mjs") : null,
+    oldBuild: runner && (self || legacy.length > 0) ? oldBuild : null,
     tests: [...selected].sort(), reasons
   };
 }
