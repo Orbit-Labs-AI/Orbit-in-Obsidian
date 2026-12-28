@@ -1,0 +1,80 @@
+import { strict as assert } from "node:assert"
+import { test } from "node:test"
+import { readView, migrateView } from "../../../../src/modules/board/rows/view.ts"
+import { boardRows } from "../../../../src/modules/board/rows/rows.ts"
+
+test("A view written by an agent round-trips through JSON without discarding unknown fields or future order options", () => {
+  const view = {
+    version: 1, search: "手册", group: "project", swimlane: "status", levels: false, done: 7,
+    filters: { priority: { not: ["low"] }, due: { to: "2027-01-03" }, blocked: [true], future: [null] },
+    order: [{ field: "rank", experimental: 42 }], extra: { "中文": [false, 3] },
+  }
+  assert.deepEqual(JSON.parse(JSON.stringify(readView(view))), view)
+  assert.throws(() => readView({ ...view, version: 2 }), RangeError)
+  for (const change of [{ done: -1 }, { order: [{}] }, { filters: { priority: "not" } }, { filters: { due: {} } }]) {
+    assert.throws(() => readView({ ...view, ...change }), TypeError)
+  }
+})
+
+test("Dev.23 saved task views keep query, member, cycle, newline choices, order, name and unknown fields", () => {
+  const saved = {
+    name: "本周", groupBy: "assignee", sortBy: "due", extra: 2,
+    filters: { status: "todo\nin-progress", assignee: "bob", label: "a\nb", query: " q ", cycle: "周", project: "", addedByAnotherDevice: ["beta"] },
+  }
+  const view = readView(saved)
+  assert.equal(view.name, "本周")
+  assert.equal(view.extra, 2)
+  assert.equal(view.search, " q ")
+  assert.equal(view.group, "assignees")
+  assert.deepEqual(view.order, [{ field: "due", direction: "asc" }])
+  assert.deepEqual(view.filters, {
+    status: ["todo", "in-progress"], assignees: ["bob"], tags: ["a", "b"], cycle: ["周"], addedByAnotherDevice: ["beta"],
+  })
+  assert.deepEqual(migrateView({ saved: { id: "view-1", values: saved } }).filters, view.filters)
+  assert.deepEqual(readView({ filters: { assignee: "@me" } }).filters, { concerns: [{ ref: "me" }] })
+})
+
+test("This visit wins over this account's device choices, then team defaults, per fold and option", () => {
+  const team = {
+    density: "comfortable", layout: "board", sorts: { tasks: "priority", decisions: "deadline" },
+    directions: { tasks: "desc" }, fields: ["due", "project", "newField"], groupBy: "project",
+    showDone: true, showSecondary: true, archivedOpen: true, includeBroadcast: false,
+    postsKind: "document", postsStatus: "resolved",
+  }
+  const device = { v: 1, tabs: {
+    tasks: { density: "compact", folded: { "project:kit:1": true, "children:abc": true }, filters: { due: ["week", "today"], assignees: ["@unassigned"] } },
+    decisions: { folded: { "decisions:archived": true } },
+  } }
+  const view = migrateView({ team, device, visit: { density: "comfortable", folded: { "children:abc": false } } })
+  assert.equal(view.version, 1)
+  assert.equal(view.density, "comfortable")
+  assert.equal(view.layout, "board")
+  assert.deepEqual(view.order, [{ field: "priority", direction: "desc" }])
+  assert.deepEqual(view.fields, team.fields)
+  assert.deepEqual(view.filters, { dueWindow: ["week", "today"], assignees: [null] })
+  assert.equal(view.done, "all")
+  assert.equal(view.showCanceled, true)
+  const result = boardRows(["abc", "child"], {
+    id: item => item, parent: item => item === "child" ? "abc" : null,
+    fields: { project: { read: () => "kit:1" } },
+  }, { ...view, filters: {}, order: [] })
+  assert.equal(result.hidden.folded, 2)
+  const decisions = migrateView({ team, device, visit: { folded: { "decisions:archived": false } } }, "decisions")
+  assert.equal(decisions.folded?.["decisions:archived"], false)
+  assert.equal(migrateView({ team, device }, "decisions").folded?.["decisions:archived"], true)
+  assert.equal(migrateView({ team }, "decisions").folded?.["decisions:archived"], false)
+  assert.equal(migrateView({}, "decisions").folded?.["decisions:archived"], true)
+  assert.equal(migrateView({ team }, "mentions").broadcast, false)
+  assert.equal(migrateView({ team }, "posts").state, "resolved")
+  assert.deepEqual(migrateView({ team }, "posts").filters, { kind: ["document"] })
+})
+
+test("Fresh tasks start in list order with no completed work; explicit saved choices survive an upgrade", () => {
+  const fresh = migrateView()
+  assert.equal(fresh.group, "status")
+  assert.equal(fresh.layout, "list")
+  assert.equal(fresh.done, 0)
+  assert.deepEqual(fresh.order, [{ field: "created", direction: "desc" }])
+  assert.equal(readView({ groupBy: "none", showDone: true }).group, null)
+  assert.equal(readView({ groupBy: "none", showDone: true }).done, "all")
+})
