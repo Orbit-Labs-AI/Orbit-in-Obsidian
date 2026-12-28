@@ -398,7 +398,7 @@ export const toasts: readonly Proof[] = [
     await tell("三");
     await screen.rest(60);
     assert.deepEqual(await line(), ["200 项任务。", 1], "below a dialog nobody would see it");
-    await screen.key("Escape");
+    await shut(screen);
     await wait(screen, 11);
     await tell("四");
     await screen.rest(60);
