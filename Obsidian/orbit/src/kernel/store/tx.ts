@@ -171,6 +171,12 @@ export class Tx {
     edit.shown = freeze(after) as Rec<any>;
   }
 
+  oldSums<C extends AnyCollection>(of: C, key: KeyOf<C>, from: string): readonly string[] {
+    const view = this.visible;
+    if (!this.#owned(of) || (view.get(of, key) ?? view.deleted(of, key))?.$.private !== false) return [];
+    return this.#store.table(of).rows.get(key)?.snapshots?.filter(s => s.origin.from === from).map(s => s.origin.sum) ?? [];
+  }
+
   takeOver<C extends AnyCollection>(of: C, key: KeyOf<C>, old: OldRecord<C>): "taken" | "nothing-new" | "deleted-here" {
     const all = this.#store.table(of);
     if (all.fate(key) === "deleted") return "deleted-here";

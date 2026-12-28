@@ -26,6 +26,25 @@ async function decide(d: Device, fn: (tx: Tx) => void, of: AnyCollection = artic
   return act;
 }
 
+test("only the owner can check visible old sums by record and source, even after deletion", { tags: ["transfer.import-records"] }, async () => {
+  const a = await open(1);
+  const first = await decide(a, tx => tx.takeOver(article, id, { from: "team", place: "Tasks", values: { title: "one", stage: "draft" } }));
+  const read = (owner: boolean, hidden = false, mine = false) => new Tx(a.store, { person: a.person }, 0, undefined, () => "fixed", () => owner,
+    () => assert.fail(), () => ({ ...a.store.lookUp, by: { person: a.person }, get: (of, key) => {
+      const row = a.store.lookUp.get(of, key);
+      return hidden || !row ? undefined : { ...row, $: { ...row.$, private: mine } };
+    } }));
+  const sums = [first!.do[0]!.old!.sum];
+  assert.deepEqual(read(true).oldSums(article, id, "team"), sums);
+  assert.deepEqual(read(true).oldSums(article, id, "personal"), []);
+  assert.deepEqual(read(true).oldSums(article, "note:two", "team"), []);
+  assert.deepEqual(read(false).oldSums(article, id, "team"), []);
+  assert.deepEqual(read(true, true).oldSums(article, id, "team"), []);
+  assert.deepEqual(read(true, false, true).oldSums(article, id, "team"), []);
+  await decide(a, tx => tx.delete(article, id));
+  assert.deepEqual(read(true).oldSums(article, id, "team"), sums);
+});
+
 test("a claim never accepts a version the reviewer did not see; confirming the new version resolves it", async () => {
   const a = await open(1), b = await open(2, { person: "ben" });
   await decide(a, tx => tx.create(article, { title: "ten", stage: "draft" }, { key: id }));
