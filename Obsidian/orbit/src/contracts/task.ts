@@ -3,7 +3,7 @@ import {
   collection, command, contract, give, day, each, either, event, flag, key, list, long, maybe, moment, named, number, one, operation, orNull, patch, point, shape, text, whole, writes,
 } from "../kernel/index.ts";
 import type { By, Eye, FieldOf, Key, Language, Look, Name, Of, Patch, Rec, Revision, Type } from "../kernel/index.ts";
-import { act, itemKind, items, openNew } from "./detail.ts";
+import { act, detailModule, itemKind, items, openNew } from "./detail.ts";
 
 export type TaskKey = Key<"task">;
 export type FileKey = Key<"file">;
@@ -208,7 +208,7 @@ const hidden: Name = { zh: "仅自己可见的任务不能成为团队任务的�
 export const createTask = operation({
   ...authority("create"), feature: "task.create", does: "write",
 
-  name: { zh: "新建任务", en: "New task" },
+  name: { zh: "创建任务", en: "Create a task" },
   what: { zh: "新建一个任务，可以连同子任务。提出人是新建的人；由提及而来的，是写下提及的人。", en: "Makes a task, with its subtasks if you like. Whoever makes it has asked for it; when it comes from a mention, whoever wrote the mention has." },
   input: shape({
     ...draft, parent: tasks.fields.parent, rank: maybe(tasks.fields.rank), home: tasks.fields.home,
@@ -553,7 +553,7 @@ export const taskItem = on.item({
 export const taskModule = contract({
   id: "task", name: { zh: "任务", en: "Tasks" }, what: { zh: "任务，以及它们的状态、日期、子任务和要等的事。", en: "Tasks with state, day, subtasks and what they wait for." },
 
-  collections: [tasks], reads: [projects],
+  needs: [detailModule], collections: [tasks], reads: [projects],
   operations: {
     archiveTask, assignTask, cancelTask, createTask, deleteTask, finishTask, getTask, getDescription, listTasks, moveTask, reopenTask, restoreTask, setAcceptor, setPermission, splitTask, submitTask,
     updateTask,

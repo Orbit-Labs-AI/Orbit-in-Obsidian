@@ -7,11 +7,11 @@ import type { Orbit, Refusal, Stay } from "../../../src/kernel/index.ts";
 import { encode } from "../../kernel/store/adapter.ts";
 import { Hub } from "../../kit/world/carriers.ts";
 import { Device as Alone, World } from "../../kit/world/world.ts";
-import { Device as Member, module, project } from "./fixture.ts";
+import { Device as Member, taskModules } from "./fixture.ts";
 
 type Here = Extract<ItemNow, { readonly fate: "here" }>;
 async function desk(person = "ada", Kind: typeof Alone = Alone, world = new World(11)) {
-  const device = new Kind(world, [project, module], person), orbit: Orbit = await device.open(), { me } = orbit;
+  const device = new Kind(world, [...taskModules], person), orbit: Orbit = await device.open(), { me } = orbit;
   await world.finish(orbit.part("task").start());
   let code: ItemCode | undefined;
   me.items(items, all => { code = all[0]?.code; });
@@ -155,7 +155,7 @@ test("a record of which this device can't read a field shows what it has and say
 });
 
 test("tasks that wait for each other in a circle, made on two devices apart, open and say so, and one change ends it", async () => {
-  const world = new World(12), hub = new Hub(world), phone = new Alone(world, [project, module], "ada"), { on, open, make, me, orbit, device } = await desk("ada", Alone, world);
+  const world = new World(12), hub = new Hub(world), phone = new Alone(world, [...taskModules], "ada"), { on, open, make, me, orbit, device } = await desk("ada", Alone, world);
   const [one, two] = [(await make({ title: "One" }))[0]!, (await make({ title: "Two" }))[0]!], other = await phone.open(), meet = async () => { for (const each of [device, phone, device]) await world.finish(hub.meet(each, "sync")); await world.run(); };
   await world.finish(other.part("task").start());
   await meet();
