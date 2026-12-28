@@ -676,6 +676,16 @@ export const fields: readonly Proof[] = [
       await answer("ok");
       await answer("ok");
       assert.deepEqual(await seen(), { shown: "alpha-one-two", stored: ["alpha-one", "alpha-one-two"], tried: ["alpha-one", "alpha-one-two"], waiting: 0, problem: "" }, "an answer that comes after all");
+
+      await begin();
+      await typeDuringSave();
+      await screen.rest(200);
+      assert.match((await seen()).problem, /没有回应/);
+      await screen.key("Escape");
+      await screen.rest(40);
+      const reverted = await seen();
+      assert.deepEqual([reverted.shown, reverted.problem], ["alpha", ""], "nothing waits once he has given it up");
+      await answer("no");
     } finally {
       await screen.run(() => { const held = window as unknown as { realTimeout?: typeof window.setTimeout; busy?: unknown }; window.setTimeout = held.realTimeout!; delete held.realTimeout; delete held.busy; });
     }
@@ -694,6 +704,91 @@ export const fields: readonly Proof[] = [
     for (let turn = 0; turn < 3; turn += 1) await screen.key("Backspace");
     await screen.rest(40);
     assert.equal(await screen.run(text), "");
+  } },
+  { name: "a press that decides about a plain field gives up what was typed and never saves it first, also when a default is refused", async run({ screen }) {
+    type Bench = { tried: string[]; value: { value: string }; answers: { ok(): void; no(): void }[] };
+    const begin = (where: "frame" | "slip", refused: boolean, slow = false) => screen.run((where: "frame" | "slip", refused: boolean, slow: boolean) => {
+      orbit.clear();
+      const value = orbit.state("Kept"), tried: string[] = [], answers: Bench["answers"] = [];
+      const onCommit = (text: string) => {
+        tried.push(text);
+        if (!slow) { value.value = text; return undefined; }
+        return new Promise<void>((done, refuse) => { answers.push({ ok() { value.value = text; done(); }, no() { refuse(new Error("refused")); } }); });
+      };
+      const onDefault = () => { tried.push("default"); if (!refused) value.value = "Archive"; };
+      const field = (more = {}) => orbit.h(orbit.PlainField, { label: ["归档文件夹", "Archive folder"], value, onCommit, clearable: true, ...more });
+      const elsewhere = orbit.h(orbit.Button, { label: ["别处", "Elsewhere"], onPress() {} });
+      if (where === "frame") orbit.stand("own", () => [field({ onReset: onDefault }), elsewhere], "width:420px;padding:16px");
+      else orbit.stand("own", () => [orbit.h(orbit.Button, { label: ["改", "Change"], onPress: orbit.popover({ title: ["归档", "Archive"], draw: () => [field({ first: true }), orbit.h(orbit.Button, { label: ["恢复默认", "Use default"], onPress: onDefault })] }) }), elsewhere], "width:420px;padding:16px");
+      Object.assign(window, { own: { tried, value, answers } });
+    }, where, refused, slow);
+    const input = ".orbit-plain-field input";
+    const edit = async (where: "frame" | "slip") => {
+      await screen.rest(40);
+      if (where === "slip") { await screen.click(await screen.at("#own button")); await screen.rest(280); await screen.run(() => { document.querySelector<HTMLElement>(".orbit-layer .orbit-button")!.dataset.decides = ""; }); }
+      await screen.click(await screen.at(input));
+      await screen.key("End");
+      await screen.type("-draft");
+    };
+    const reset = async (where: "frame" | "slip") => { await screen.click(await screen.at(where === "slip" ? "[data-decides]" : ".orbit-field-frame-reset button")); await screen.rest(60); };
+    const leave = async () => { await screen.click({ x: 900, y: 700 }); await screen.rest(350); };
+    const seen = () => screen.run((input: string) => {
+      const { tried, value } = (window as unknown as { own: Bench }).own;
+      return { tried: [...tried], value: value.value, shown: document.querySelector<HTMLInputElement>(input)?.value };
+    }, input);
+    const answer = async (how: "ok" | "no") => { await screen.run((how: "ok" | "no") => { (window as unknown as { own: Bench }).own.answers.shift()![how](); }, how); await screen.rest(40); };
+
+    for (const where of ["frame", "slip"] as const) for (const refused of [false, true]) {
+      await begin(where, refused);
+      await edit(where);
+      await reset(where);
+      const value = refused ? "Kept" : "Archive", name = `default in the ${where}${refused ? ", refused" : ""}`;
+      assert.deepEqual(await seen(), { tried: ["default"], value, shown: value }, name);
+      await leave();
+      assert.deepEqual((await seen()).tried, ["default"], `${name}, then left`);
+    }
+
+    await begin("slip", false);
+    await edit("slip");
+    await screen.run(() => { document.querySelector<HTMLElement>("[data-decides]")!.focus(); });
+    await screen.rest(40);
+    assert.deepEqual((await seen()).tried, [], "the focus alone decides nothing");
+    await leave();
+    assert.deepEqual((await seen()).tried, ["Kept-draft"], "leaving from there for somewhere else saves");
+
+    for (const how of ["ok", "no"] as const) {
+      await begin("frame", true, true);
+      await edit("frame");
+      await screen.key("Enter");
+      await screen.type("-more");
+      await reset("frame");
+      await answer(how);
+      await leave();
+      const value = how === "ok" ? "Kept-draft" : "Kept";
+      assert.deepEqual(await seen(), { tried: ["Kept-draft", "default"], value, shown: value }, `a refused default while a save is on its way, ${how}`);
+      assert.equal(await screen.run(() => document.querySelector("#own .orbit-field-frame-problem")?.textContent), "");
+    }
+    await begin("frame", false, true);
+    await edit("frame");
+    await screen.key("Enter");
+    await screen.type("-more");
+    await reset("frame");
+    await answer("no");
+    await leave();
+    assert.deepEqual(await seen(), { tried: ["Kept-draft", "default"], value: "Archive", shown: "Archive" }, "a default while a save is on its way");
+    assert.equal(await screen.run(() => document.querySelector("#own .orbit-field-frame-changed")), null);
+
+    for (const press of ["take", "clear", "Escape"] as const) {
+      await begin("frame", false);
+      await edit("frame");
+      if (press === "take") { await screen.run(() => { (window as unknown as { own: Bench }).own.value.value = "Theirs"; }); await screen.rest(40); await screen.click(await screen.at(".orbit-field-frame-changed-acts button", 1)); }
+      else if (press === "clear") await screen.click(await screen.at(".orbit-plain-field-row button"));
+      else await screen.key("Escape");
+      await screen.rest(40);
+      await leave();
+      assert.deepEqual((await seen()).tried, press === "clear" ? [""] : [], press);
+    }
+    await screen.run(() => { delete (window as unknown as { own?: unknown }).own; });
   } },
   { name: "picker list rows with notes and wrapped titles never overlap when scrolling", async run({ screen }) {
     await screen.run(() => {
