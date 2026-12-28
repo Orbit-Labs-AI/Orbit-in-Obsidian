@@ -1,13 +1,15 @@
 import { deepStrictEqual, ok, rejects, strictEqual } from "node:assert/strict";
-import type { ChildProcess } from "node:child_process";
-import { readFile, writeFile } from "node:fs/promises";
+import { spawn, type ChildProcess } from "node:child_process";
+import { once } from "node:events";
+import { readFile, stat, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { test } from "node:test";
 import { fileURLToPath } from "node:url";
 import { run } from "../../../server/telemetry/pulse.ts";
+import { opens } from "../../../server/telemetry/settings.ts";
 import { Refusal } from "../../../server/telemetry/store.ts";
 import { today } from "../../shared/usage/examples.ts";
-import { freePort, full, kill, send, start, text } from "./http.ts";
+import { freePort, full, kill, send, start, text, words } from "./http.ts";
 import { at, map, newStore, pin, scratch, tags } from "./kit.ts";
 
 const program = fileURLToPath(new URL("./child.ts", import.meta.url));
@@ -31,6 +33,25 @@ test("whatever was answered with 204 is there after kill -9, once, also when it 
   }
   strictEqual(taken.size, all.length);
   ok(after.some(count => count > 0 && count < all.length), "No kill came between two answers: " + after);
+});
+
+test("a pass phrase is typed once and kept only as a hash that nobody else can read", { tags }, async t => {
+  const file = join(await scratch(t), "settings.json"), type = async (phrase: string): Promise<{ code: number | null; said: string }> => {
+    const child = spawn(process.execPath, [program, "password", "--settings", file], { stdio: ["pipe", "pipe", "pipe"] });
+    let said = "";
+    for (const stream of [child.stdout, child.stderr]) stream.setEncoding("utf8").on("data", (part: string) => { said += part; });
+    child.stdin.end(phrase + "\n");
+    const [code] = await once(child, "close") as [number | null];
+    return { code, said };
+  };
+  const settings = { folder: "/nowhere/orbit-pulse", store: "4f2d", spare: 0, port: 1 };
+  await writeFile(file, JSON.stringify(settings));
+  strictEqual((await type("only five words are here")).code, 1);
+  deepStrictEqual(JSON.parse(await readFile(file, "utf8")), settings);
+  const { code, said } = await type(words), text = await readFile(file, "utf8"), kept = JSON.parse(text);
+  deepStrictEqual([code, said.includes("lantern"), text.includes("lantern"), (await stat(file)).mode & 0o777], [0, false, false, 0o600]);
+  deepStrictEqual({ ...kept, phrase: undefined }, { ...settings, phrase: undefined });
+  deepStrictEqual([await opens(words, kept.phrase), await opens(words + " x", kept.phrase)], [true, false]);
 });
 
 test("the command line makes, feeds, ends, exports and deletes, and never beside a running server", { tags }, async t => {

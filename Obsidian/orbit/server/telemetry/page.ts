@@ -92,6 +92,7 @@ export function signIn(language: Language, problem?: "wrong" | "unset"): string 
   const w = words[language];
   return document(w, html`<div class="bar"><span></span><nav><a href="/?lang=${otherOf(language)}" lang="${words[otherOf(language)].code}">${w.other}</a></nav></div>
 <form class="sign" method="post" action="/sign-in?lang=${language}"><h1>${w.title}</h1>
+<input type="text" name="user" autocomplete="username" value="orbit" hidden>
 <label>${w.phrase}<input type="password" name="phrase" autocomplete="current-password" required maxlength="300" autofocus${problem ? html` aria-describedby="problem"` : ""}></label>
 ${problem && html`<p id="problem" role="alert">${w[problem]}</p>`}<button>${w.enter}</button></form>`);
 }
