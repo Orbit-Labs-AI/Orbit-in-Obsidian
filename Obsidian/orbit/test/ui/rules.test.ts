@@ -68,14 +68,16 @@ const RICH_FIELD_EXTERNALS = [
 test("the interface draws with two packages, and only its adapter, its shell and the text field know Obsidian", () => {
   const api = new API();
   try {
-    const users = new Map<string, string[]>();
-    for (const file of list("src/ui/**/*.ts")) for (const { name, mode, target } of imports(api, orbit, file)) if (!target && mode !== "type") users.set(name, [...users.get(name) ?? [], file]);
+    const users = new Map<string, string[]>(), editorOutside: string[] = [];
+    for (const file of list("src/ui/**/*.ts")) for (const { name, mode, target } of imports(api, orbit, file)) {
+      if (/^@(codemirror|lezer)\//.test(name) && !file.startsWith("src/ui/rich-field/")) editorOutside.push(`${file}: ${name}`);
+      if (!target && mode !== "type") users.set(name, [...users.get(name) ?? [], file]);
+    }
+    assert.deepEqual(editorOutside, []);
     assert.deepEqual([...users.keys()].sort(), [...RICH_FIELD_EXTERNALS, "@preact/signals", "obsidian", "preact"].sort());
     assert.deepEqual(users.get("obsidian"), ["src/ui/obsidian.ts", "src/ui/rich-field/internals.ts", "src/ui/shell/note.ts", "src/ui/shell/shell.ts", "src/ui/shell/view.ts"]);
     for (const pkg of RICH_FIELD_EXTERNALS) {
       assert.ok(hostPackages.includes(pkg), `${pkg} must be external in the build`);
-      const files = users.get(pkg) ?? [];
-      assert.ok(files.every(file => file.startsWith("src/ui/rich-field/")), `${pkg}: ${files.join(", ")}`);
     }
     const indexImports = imports(api, orbit, "src/ui/index.ts");
     for (const edge of indexImports) {

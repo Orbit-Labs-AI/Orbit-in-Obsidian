@@ -344,10 +344,9 @@ export abstract class Writer extends Component {
     if (writing.loaded && !writing.read().trim() && !options.base && !this.empty) return;
     const sendEpoch = writing.forgetGeneration;
     const loadVersion = writing.loadVersion;
-    const hadLoaded = writing.loaded;
     writing.failed = undefined;
     writing.mergedNotice = false;
-    const away = this.#carry(action, sendEpoch, loadVersion, hadLoaded, retries);
+    const away = this.#carry(action, sendEpoch, loadVersion, retries);
     writing.away = away;
     writing.tell();
     await away;
@@ -357,7 +356,6 @@ export abstract class Writer extends Component {
     action: string,
     sendEpoch: number,
     loadVersion: number,
-    hadLoaded: boolean,
     retries: number,
   ): Promise<void> {
     const { writing, options } = this;
@@ -365,18 +363,22 @@ export abstract class Writer extends Component {
       writing.away = undefined;
       writing.tell();
     };
+    const review = async (): Promise<void> => {
+      writing.mergedNotice = true;
+      await writing.flush();
+      release();
+    };
+    const stopped = (key: string): (() => void | Promise<void>) | undefined => {
+      if (writing.forgetGeneration !== sendEpoch || writing.isWithdrawn(key)) return release;
+      if (writing.loadVersion !== loadVersion || writing.sending !== key) return review;
+      return undefined;
+    };
 
     await this.ready;
     await writing.whenLoaded();
 
     if (writing.forgetGeneration !== sendEpoch) return release();
-
-    if (!hadLoaded && writing.loadVersion !== loadVersion) {
-      writing.mergedNotice = true;
-      await writing.flush();
-      return release();
-    }
-
+    if (writing.loadVersion !== loadVersion) return review();
     if (writing.theirs) return release();
 
     const text = writing.read();
@@ -389,11 +391,11 @@ export abstract class Writer extends Component {
     writing.restoredSending = undefined;
     writing.unheard = [];
     this.#unheardEpoch++;
-    if (!writing.sending || writing.isWithdrawn(writing.sending)) {
-      writing.sending = randomKey();
+    let sendingKey = writing.sending;
+    if (!sendingKey || writing.isWithdrawn(sendingKey)) {
+      writing.sending = sendingKey = randomKey();
       writing.sendingQuestion = undefined;
     }
-    const initialKey = writing.sending;
     const at = new Date(this.clock.now()).toISOString();
     const buildAsked = (key: string, chosen: readonly Picked[]): Asked => ({
       picks: chosen,
@@ -405,10 +407,12 @@ export abstract class Writer extends Component {
     });
 
     await writing.flush();
-    if (writing.forgetGeneration !== sendEpoch || writing.isWithdrawn(initialKey)) return release();
+    const beforeAsking = stopped(sendingKey);
+    if (beforeAsking) return beforeAsking();
 
-    const askResult = await this.ask(picks, buildAsked(initialKey, picks));
-    if (writing.forgetGeneration !== sendEpoch || writing.isWithdrawn(initialKey)) return release();
+    const askResult = await this.ask(picks, buildAsked(sendingKey, picks));
+    const afterAsking = stopped(sendingKey);
+    if (afterAsking) return afterAsking();
 
     if (askResult.outcome === "back") {
       writing.sending = undefined;
@@ -430,22 +434,23 @@ export abstract class Writer extends Component {
         view.dispatch({ effects: dropPicks.of(dropped), ...quietly("box") });
       }
       writing.picks = going;
-      writing.sending = randomKey();
+      writing.sending = sendingKey = randomKey();
     }
 
     writing.sendingQuestion = question;
     await writing.flush();
+    const beforeLeaving = stopped(sendingKey);
+    if (beforeLeaving) return beforeLeaving();
 
-    const sendingKey = writing.sending!;
-    if (writing.forgetGeneration !== sendEpoch || writing.isWithdrawn(sendingKey)) return release();
-
+    const key = sendingKey;
+    writing.onItsWay = true;
     let backOut: (() => void) | undefined;
     const backed = new Promise<"back">(resolve => {
       backOut = () => resolve("back");
     });
     const slowHandle = { back: () => backOut?.() };
     const cancelSlow = this.clock.after(SLOW_SEND_MS, () => {
-      if (writing.away && writing.forgetGeneration === sendEpoch && !writing.isWithdrawn(sendingKey)) {
+      if (writing.away && writing.forgetGeneration === sendEpoch && !writing.isWithdrawn(key)) {
         writing.slowSend = slowHandle;
         writing.tell();
       }
@@ -453,7 +458,7 @@ export abstract class Writer extends Component {
     const sendCall: Promise<{ readonly value: Sent }> = Promise.resolve()
       .then(() =>
         options.send(text, {
-          key: sendingKey,
+          key,
           picks: going,
           base,
           action,
@@ -478,11 +483,12 @@ export abstract class Writer extends Component {
       }
       result = outcome.value;
     } finally {
+      writing.onItsWay = false;
       cancelSlow();
       if (writing.slowSend === slowHandle) writing.slowSend = undefined;
     }
 
-    if (writing.forgetGeneration !== sendEpoch || writing.isWithdrawn(sendingKey)) return release();
+    if (writing.forgetGeneration !== sendEpoch || writing.isWithdrawn(key)) return release();
 
     if ("changed" in result && result.changed.revision === base?.revision) {
       result = { failed: say(FIELD_WORDS.changingRightNow, this.#language) };
@@ -497,7 +503,7 @@ export abstract class Writer extends Component {
         saved && !meanwhileAtDone.some(({ revision }) => revision === saved.revision)
           ? saved
           : (last ?? (base && { text, revision: base.revision }));
-      const told = buildAsked(sendingKey, going);
+      const told = buildAsked(key, going);
       const forgotten = await writing.confirmSent(text, now, () => {
         if (!options.base) {
           for (const view of writing.views) {

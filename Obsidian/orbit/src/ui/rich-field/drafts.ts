@@ -54,6 +54,7 @@ export class Writing {
   mergedNotice = false;
   kept: Kept = "nothing";
   away: Promise<void> | undefined;
+  onItsWay = false;
   settled = 0;
 
   #due = false;
@@ -126,7 +127,7 @@ export class Writing {
 
   load(join: (found: Draft) => void): Promise<void> {
     this.#join = join;
-    if (this.#loaded && !this.#unread) return this.#loaded;
+    if (this.#loaded && (!this.#unread || this.onItsWay)) return this.#loaded;
     if (this.#forgetGen > 0) {
       this.#isLoaded = true;
       this.#unread = false;
@@ -137,7 +138,8 @@ export class Writing {
     this.#loaded = this.#store.get(this.key).then(
       found => {
         this.#isLoaded = true;
-        this.#unread = false;
+        this.#unread = Boolean(found) && this.onItsWay;
+        if (this.#unread) return;
         if (found && gen === this.#forgetGen) {
           this.#loadVersion++;
           this.#join?.(found);
@@ -152,11 +154,12 @@ export class Writing {
   }
 
   async #retryRead(targetForgetGen: number): Promise<void> {
-    if (!this.#unread) return;
+    if (!this.#unread || this.onItsWay) return;
     try {
       const found = await this.#store.get(this.key);
+      if (found && (this.onItsWay || targetForgetGen !== this.#forgetGen)) return;
       this.#unread = false;
-      if (found && targetForgetGen === this.#forgetGen) {
+      if (found) {
         this.#loadVersion++;
         this.#join?.(found);
       }
