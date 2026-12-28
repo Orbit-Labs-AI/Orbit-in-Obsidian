@@ -1,4 +1,4 @@
-import { deepStrictEqual, ok, strictEqual } from "node:assert";
+import { deepStrictEqual, match, ok, strictEqual } from "node:assert";
 import { test } from "node:test";
 import { commentToTask, comments, postComment } from "../kit/world/contracts/comments.ts";
 import { changeTask, createTask, moveBranch, tasks } from "../kit/world/contracts/tasks.ts";
@@ -68,7 +68,7 @@ async function trial(seed: number, cut: Cut, at: number): Promise<number | undef
   ok(dues.size <= 1, `${where}: half a branch moved`);
   if (said.moved) deepStrictEqual([...dues], ["2027-01-31"], where);
 
-  strictEqual((await world.finish(again.me.call(createTask, { title: "After" }))).out.id.length, 16);
+  match((await world.finish(again.me.call(createTask, { title: "After" }))).out.id, /^task:[a-z0-9]{16}$/);
   await world.finish(again.still());
   deepStrictEqual(mac.disk.names("log").filter(name => name.endsWith(".part")), [], `${where}: leftovers`);
   const fresh = new Device(world, modules);

@@ -14,7 +14,7 @@ export default implement(commentPart, context => {
       } },
       solveComment: { do: (tx, { id, solved }) => tx.change(comments, id, { solved }) },
       reactToComment: { do(tx, { id, mood }) {
-        tx.change(comments, id, { mood: mood ?? null });
+        tx.change(comments, id, { mood: { [tx.by.person]: mood ?? null } });
       } },
       commentToTask: { do(tx, { id }) {
         const { id: task } = tx.do(createTask, { title: tx.need(comments, id).text.slice(0, 300) });

@@ -4,13 +4,13 @@ import type { Context, Handlers, Speaker } from "./orbit.ts";
 import { Refusal, type Words } from "./store/schema.ts";
 import type { Work } from "./work.ts";
 
-const START = 10_000, STOP = 3000;
+const START = 10_000;
 
 export class Ends {
   readonly #ends: (() => void | Promise<void>)[] = [];
   defer(end: () => void | Promise<void>): void { this.#ends.push(end); }
   async run(around: Around, id: string): Promise<void> {
-    const until = around.now() + STOP;
+    const until = around.now() + around.cleanup;
     for (const end of this.#ends.splice(0).reverse()) try {
       await around.work.limit(Math.max(0, until - around.now()), undefined, end);
     } catch (error) { around.report(id, error); }
@@ -28,6 +28,7 @@ export interface Around {
   open(of: Collection<any>, end: Pick<Ends, "defer">): Promise<void>;
   give(part: Part, alive: Alive, signal: AbortSignal): [Context, Speaker];
   readonly work: Work;
+  readonly cleanup: number;
   now(): number;
   report(where: string, error: unknown): void;
 }

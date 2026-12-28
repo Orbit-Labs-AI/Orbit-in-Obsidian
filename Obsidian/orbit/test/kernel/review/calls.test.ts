@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { contract, leaving, offer, service, signal, updateSettings, type Caller } from "../../../src/kernel/index.ts";
+import { contract, implement, leaving, offer, operation, Orbit, service, shape, signal, switchModule, text, updateSettings, type Caller } from "../../../src/kernel/index.ts";
 import { add, added, count, counted, desk, drive, fetchTitle, hang, notes, rename, send, settle, size, start, title, words } from "./desk.ts";
 
 test("on leaving, a listener can finish a save beside one that stalls, within the same two seconds", async () => {
@@ -30,9 +30,10 @@ test("a provider binds the device by default, and uses a named caller only for t
   const port = service<{ person: string; signal: AbortSignal }>("file"), of = contract({ id: "desk-provider" });
   const { world, device, orbit } = await start();
   await device.close();
-  const { Orbit } = await import("../../../src/kernel/index.ts");
   let who = "";
-  const bound = await world.finish(Orbit.open(device.host(), [drive(of, (context, caller) => {
+  const host = { ...device.host(), person: { id: orbit.person, name: "Ada Chen" } };
+  const bound = await world.finish(Orbit.open(host, [drive(of, (context, caller) => {
+    assert.equal(context.nameOf(context.me), host.person.name);
     const local = context.use(port);
     const scoped = context.use(port, caller);
     assert.notEqual(scoped.signal === local.signal, true);
@@ -42,7 +43,72 @@ test("a provider binds the device by default, and uses a named caller only for t
   })], { person: orbit.person, services: [offer(port, { for: ({ by, signal }) => ({ person: by.person, signal }) })] }));
   await world.finish(bound.part(of.id).start());
   assert.equal(who, orbit.person);
+  assert.equal(bound.me.nameOf(orbit.person), "Ada Chen");
+  assert.equal(bound.me.nameOf("other"), "other");
   await world.finish(bound.close());
+});
+
+test("a draw has its own caller, reads as its viewer and cannot borrow the stay to write", async () => {
+  const { world, orbit, me, make } = await start(), key = await make();
+  const agent = { person: "ada", agent: { id: "helper" } }, closing = new AbortController();
+  const stay = orbit.stay(orbit.as(agent, "agent"), closing.signal);
+  const turns: Caller[] = [];
+  let denied = "";
+  stay.live(notes, {}, (_, __, caller) => {
+    turns.push(caller);
+    void stay.call(rename, { id: key, title: "wrong" }).then(undefined, (e: any) => { denied = e.code; });
+  });
+  await world.run();
+  assert.deepEqual(stay.by, agent);
+  assert.deepEqual(turns[0]!.by, agent);
+  assert.equal(turns[0]!.signal.aborted, true);
+  assert.equal(denied, "over");
+  assert.equal(me.get(notes, key)!.title, "first");
+  closing.abort();
+});
+
+test("two views share a read, react to the record it used and keep the agent that changed it", async () => {
+  const get = operation({ id: "find.title", name: words("find"), what: words("title"), agent: "may", feature: "find.title", does: "read", input: shape({ id: text(100) }), output: text(100) });
+  const of = contract({ id: "find", needs: [desk], reads: [notes], operations: { get } });
+  let reads = 0;
+  const { world, orbit, make } = await start([{ of, load: async () => ({ default: implement(of, () => ({ operations: {
+    get({ id }, eye) { reads++; return eye.get(notes, id)!.title; },
+  } })) }) }]);
+  const key = await make(), other = await make("unrelated"), seen: string[] = [];
+  const stop = [1, 2].map(() => orbit.me.answer(get, { id: key }, (value, caller) => { seen.push(value + ":" + (caller.by.agent?.id ?? "me")); }));
+  await world.run();
+  await world.finish(orbit.me.call(rename, { id: other, title: "elsewhere" }));
+  await world.finish(orbit.as({ person: "ada", agent: { id: "helper" } }, "agent").call(rename, { id: key, title: "next" }, { expect: orbit.me.get(notes, key)!.$.revision }));
+  assert.equal(reads, 2);
+  assert.deepEqual(seen, ["first:me", "first:me", "next:helper", "next:helper"]);
+  for (const end of stop) end();
+});
+
+test("the alarm part starts after records are ready and rearms on wake but rejects an invalid moment", async () => {
+  const of = contract({ id: "clock", alarms: true });
+  let calls = 0;
+  const { world, device, orbit } = await start([drive(of, context => ({ alarms(caller: Caller) {
+    assert.ok(!caller.signal.aborted);
+    calls++;
+    assert.throws(() => context.work.at("not a date", "bad", () => {}), { code: "invalid" });
+  } }))]);
+  assert.equal(calls, 1);
+  device.wake();
+  await world.run();
+  assert.equal(calls, 2);
+  assert.equal(orbit.problems.length, 0);
+  await device.close();
+});
+
+test("unloading settings after a switch cannot restart a fixed module or rearm its alarms during close", async () => {
+  const of = contract({ id: "always", fixed: true, alarms: true });
+  let armed = 0;
+  const { world, orbit, device } = await start([drive(of, () => ({ alarms() { armed++; } }))]);
+  await world.finish(orbit.me.call(switchModule, { module: "desk", on: false, for: "person" }, { press: orbit.press() }));
+  await device.close();
+  assert.equal(orbit.part("always").on, false);
+  assert.equal(armed, 1);
+  assert.deepEqual(orbit.problems.map(p => String(p.error)), []);
 });
 
 test("R1 what a person sends is saved although its dialog closes at once", async () => {

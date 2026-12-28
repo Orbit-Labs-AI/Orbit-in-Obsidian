@@ -12,14 +12,14 @@ test("window, CLI and tool validate the same task; a signed author is checked on
     await assert.rejects(Promise.resolve(d.via(via, "x".repeat(301))), { reason: "invalid" });
     const result = await d.via(via, "work");
     assert.equal((await d.act(result.act!))?.via, via);
-    assert.equal(d.task(result.out.id)?.made.by.person, "ann");
+    assert.equal(d.task(result.out.id)?.$.made.by.person, "ann");
   }
   const item = await d.create("agent work", {}, "helper");
   for (let i = 0; i < 12; i++) await d.create("task " + i);
   await d.pack();
   const reader = await open(2, { person: "ben", keys, disk: d.disk.fork() });
   assert.equal(reader.files().length, 1);
-  assert.equal(reader.task(item.out.id)?.made.by.agent?.id, "helper");
+  assert.equal(reader.task(item.out.id)?.$.made.by.agent?.id, "helper");
   assert.equal(await reader.proven(item.act!), true);
   const switched = await open(3, { person: "ben", keys });
   const mismatch = await switched.create("stale profile label");

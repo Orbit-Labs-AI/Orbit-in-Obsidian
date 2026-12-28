@@ -1,5 +1,5 @@
 import { digest, type AboutPaths, type ActId, type By, type Change, type Origin } from "./act.ts";
-import type { Operation } from "../declare.ts";
+import type { Operation, Writes } from "../declare.ts";
 import type { AnyCollection, FieldOf, KeyOf, OldRecord, Patch, Rec, Revision, Values } from "./record.ts";
 import { plain, Refusal, type Each, type Fields, type ListChange } from "./schema.ts";
 import type { Store } from "./store.ts";
@@ -20,13 +20,22 @@ const viewed = (revision: Revision): Viewed => {
 const fieldOf = (path: string) => path.startsWith(ORDER) ? path.slice(ORDER.length) : path.split("/", 1)[0]!;
 const differs = (a: Record<string, string>, b: Record<string, string>, key: string) => Object.hasOwn(a, key) !== Object.hasOwn(b, key) || a[key] !== b[key];
 
+export function reviewed(rule: Writes, of: AnyCollection): string[] {
+  const fields = new Set([...rule.fields ?? [], ...Object.keys(rule.only ?? {})]);
+  const judged = [...fields].filter(field => {
+    const only = rule.only?.[field];
+    return Object.hasOwn(of.countsFor ?? {}, field) && !(only?.length === 1 && only[0] === null);
+  });
+  return rule.delete ? [...judged, GONE] : judged;
+}
+
 export class Tx {
   readonly by: By;
   readonly now: string;
   words = "";
   old?: string;
   readonly #expect = new Map<string, Viewed>();
-  readonly #required = new Map<string, Set<string>>();
+  readonly #required: Writes[] = [];
   readonly #store: Store;
   #owned: (of: AnyCollection) => boolean;
   readonly #seed: string | undefined;
@@ -35,6 +44,7 @@ export class Tx {
   readonly #edits = new Map<string, Edit>();
   #made = 0;
   #open = true;
+  #settling = false;
 
   constructor(store: Store, by: By, now: number, seed: string | undefined, random: (length: number) => string, owned: (of: AnyCollection) => boolean, within: Within) {
     this.#store = store;
@@ -56,12 +66,8 @@ export class Tx {
   }
   require(operation: Operation): void {
     if (operation.does !== "write") return;
-    for (const rule of operation.writes ?? []) {
-      const fields = this.#required.get(rule.in) ?? new Set<string>();
-      for (const field of [...rule.fields ?? [], ...Object.keys(rule.only ?? {})]) fields.add(field);
-      if (rule.delete) fields.add(GONE);
-      this.#required.set(rule.in, fields);
-    }
+    this.#settling ||= operation.id === "ops.resolve-conflict";
+    this.#required.push(...operation.writes ?? []);
   }
   fate<C extends AnyCollection>(of: C, key: KeyOf<C>) { return this.#store.lookUp.fate(of, key); }
   deleted<C extends AnyCollection>(of: C, key: KeyOf<C>) { return this.#store.lookUp.deleted(of, key); }
@@ -160,21 +166,35 @@ export class Tx {
     const all = this.#store.table(of);
     if (all.fate(key) === "deleted") return "deleted-here";
     if (this.#edits.size) throw new Refusal("invalid", "one old record belongs in one act");
-    const edit = this.#edit(of, key), table = edit.table = all.source(old.from), row = table.rows.get(key);
-    edit.old = old;
+    const { previous, values, ...source } = old;
+    const snapshots = all.rows.get(key)?.snapshots?.filter(s => s.origin.from === source.from) ?? [];
+    const candidates = snapshots.filter(s => s.origin.sum === previous);
+    const prior = candidates.length === 1 ? candidates[0] : undefined;
+    if (values === null && !prior) return "nothing-new";
+    const edit = this.#edit(of, key);
+    edit.table = all.source(key, prior);
+    edit.old = { ...source, values };
     edit.shown = undefined;
-    if (old.values === null) {
-      if (row && table.fate(key) !== "deleted") edit.set[GONE] = true;
-    } else {
-      if (!row) edit.made = true;
-      this.#write(edit, old.values, true);
-      for (const path of row?.heads.keys() ?? []) if (!Object.hasOwn(edit.set, path)) edit.set[path] = null;
+    if (values === null) edit.set[GONE] = true;
+    else this.#write(edit, values, true);
+    const active = (path: string, value: unknown) => Boolean(of.fields[fieldOf(path)]?.apart && typeof value === "string") ? digest(String(value)) : value;
+    for (const snapshot of prior ? [prior] : snapshots) {
+      const { sum, ...known } = snapshot.origin;
+      const paths = new Set([...Object.keys(snapshot.values), ...Object.keys(edit.set)]);
+      if (same(known, source) && [...paths].every(p => same(snapshot.values[p]?.value ?? null, active(p, edit.set[p] ?? null)))) {
+        this.#edits.delete(of.id + "/" + key);
+        return "nothing-new";
+      }
     }
-    for (const [path, value] of Object.entries(edit.set)) {
-      const heads = table.heads(key, path);
-      if (heads.length <= 1 && same(heads[0]?.value ?? null, value)) delete edit.set[path]; else edit.force.add(path);
+    if (!prior) edit.made = true;
+    else if (values !== null) {
+      for (const [p, head] of Object.entries(prior.values)) {
+        if (!Object.hasOwn(edit.set, p)) edit.set[p] = null;
+        if (same(active(p, edit.set[p]), head.value)) delete edit.set[p];
+      }
     }
-    return edit.made || Object.keys(edit.set).length ? "taken" : "nothing-new";
+    for (const path of Object.keys(edit.set)) edit.force.add(path);
+    return "taken";
   }
   do<I, O>(operation: Operation<I, O>, input: I): O {
     this.#check();
@@ -189,6 +209,7 @@ export class Tx {
   resolve(of: AnyCollection, id: string, path: string, value: unknown, revision: Revision): void {
     if (this.#store.table(of).revision(id) !== revision) throw new Refusal("changed", "these are not the versions you saw", { in: of.id, id });
     this.expect(revision);
+    this.#settling = true;
     this.restore(of, id, path, value);
   }
   restore(of: AnyCollection, id: string, path = GONE, value: unknown = null, only?: ActId, about?: AboutPaths): void {
@@ -205,17 +226,32 @@ export class Tx {
   #verify({ table, id, made, set, old }: Edit): boolean {
     const of = table.of, expected = this.#expect.get(of.id + "/" + id);
     const fields = new Set(Object.keys(set).map(fieldOf));
-    let required = false;
-    for (const name of this.#required.get(of.id) ?? []) if (name === GONE || Object.hasOwn(of.countsFor ?? {}, name)) {
-      required = true;
-      fields.add(name);
+    const required = this.#required.filter(rule => rule.in === of.id).flatMap(rule => reviewed(rule, of));
+    for (const field of required) fields.add(field);
+    const covered = new Set<string>();
+    for (const name of new Set([...required, ...Object.keys(set).filter(path => set[path] !== null).map(fieldOf)])) {
+      if (Object.hasOwn(of.countsFor ?? {}, name)) for (const key of of.countsFor![name]!) covered.add(key);
     }
+    const judges = covered.size > 0 || this.#settling;
+    const row = table.rows.get(id);
+    if (judges && (table.missing(id).length || row?.holes?.size)) throw new Refusal("incomplete", {
+      en: "Part of this record is missing. Wait for it before deciding.", zh: "这条记录尚不完整，请等缺失的内容到达后再决定。",
+    }, { in: of.id, id });
+    if (row) for (const [path, heads] of covered.size ? row.heads : Object.keys(set).map(path => [path, row.heads.get(path)] as const)) {
+      if ((Object.hasOwn(set, path) || covered.has(fieldOf(path))) && heads?.some(h => h.unreadable)) throw new Refusal("unreadable", {
+        en: "A newer Orbit wrote this field. Update Orbit to read it before deciding.", zh: "此字段由新版 Orbit 写入，请更新后先阅读内容再决定。",
+      }, { in: of.id, id, field: path });
+    }
+    if (covered.size && table.rivals(id).some(r => covered.has(fieldOf(r.field)))) throw new Refusal("conflict", {
+      en: "Choose between the competing values before approving this record.", zh: "请先处理相互冲突的内容，再确认这条记录。",
+    }, { in: of.id, id });
     if (!expected) {
-      if (required && !made && !old) throw new Refusal("unseen", "review this record before deciding", { in: of.id, id });
+      if (required.length && !made && !old) throw new Refusal("unseen", "review this record before deciding", { in: of.id, id });
       return false;
     }
     const current = viewed(table.revision(id));
-    for (const name of fields) for (const covered of of.countsFor?.[name] ?? []) fields.add(covered);
+    for (const key of covered) fields.add(key);
+    if (judges || fields.has(GONE)) fields.add("$incomplete");
     const changed = [...fields].filter(key => differs(expected[2], current[2], key));
     if (changed.length || (fields.has(GONE) && expected[3] !== current[3])) throw new Refusal("changed", "the record changed since it was shown", { in: of.id, id, fields: changed });
     return true;
@@ -234,10 +270,10 @@ export class Tx {
         if (!heads.length && value === null || (heads.length && !table.of.countsFor?.[field] && same(heads[0]!.value, type?.apart && value !== null && table.of.place !== "device" ? digest(String(value)) : value))) { delete set[path]; continue; }
         if (!seen && heads.length > 1 && table.rivals(id).some(r => r.field === path)) throw new Refusal("conflict", "review every value before replacing it", { in: table.of.id, id, field: path, values: heads.map(h => h.stamp.act) });
       }
-      if (!made && !Object.keys(set).length || (made && set[GONE])) continue;
+      if ((!made && !old && !Object.keys(set).length) || (made && set[GONE])) continue;
       const change = table.change(id, set, made, original);
       if (old) {
-        const { values, ...source } = old, sum = await this.#store.hash(values);
+        const { values, ...source } = old, sum = await this.#store.hash([old.place, old.by ?? null, old.at ?? null, old.made ?? null, values]);
         this.old = "old:" + old.from + ":" + id + ":" + sum;
         changes.push({ ...change, old: { ...source, sum } });
       } else changes.push(change);

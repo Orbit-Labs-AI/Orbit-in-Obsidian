@@ -1,8 +1,8 @@
 import type { Act, Keys } from "../../../../src/kernel/index.ts";
 
 const bytes = (text: string): Uint8Array<ArrayBuffer> => new TextEncoder().encode(text);
-const base64 = (data: ArrayBuffer): string => new Uint8Array(data).toBase64({ alphabet: "base64url", omitPadding: true });
-const decode = (text: string) => Uint8Array.fromBase64(text, { alphabet: "base64url" });
+const base64 = (data: ArrayBuffer): string => btoa(String.fromCharCode(...new Uint8Array(data))).replaceAll("+", "-").replaceAll("/", "_").replace(/=+$/, "");
+const decode = (text: string) => Uint8Array.from(atob(text.replaceAll("-", "+").replaceAll("_", "/")), one => one.charCodeAt(0));
 
 export interface KeyPair { readonly id: string; readonly open: string; readonly secret: CryptoKey }
 export async function newKeys(): Promise<KeyPair> {
