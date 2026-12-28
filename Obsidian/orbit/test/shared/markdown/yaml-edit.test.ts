@@ -2,11 +2,7 @@ import { describe, it } from "node:test";
 import assert from "node:assert/strict";
 import {
   editYaml,
-  orderProperties,
   readYaml,
-  removeProperty,
-  renameProperty,
-  setProperty,
   type YamlOperation,
   type YamlValue,
 } from "../../../src/shared/markdown/yaml.ts";
@@ -55,7 +51,7 @@ describe("Rule 2: in-place editing touches only its key", () => {
       "- b\r\n" +
       "# footer\r\n";
 
-    const res = setProperty(src, "status", "done");
+    const res = editYaml(src, [{ kind: "set", key: "status", value: "done" }]);
     assert.equal(res.ok, true);
     assert.equal(res.changed, true);
     assert.equal(res.text, src.replace("status: todo # by Ann", "status: done # by Ann"));
@@ -73,7 +69,7 @@ describe("Rule 2: in-place editing touches only its key", () => {
     ];
     for (const [oldVal, expected] of described) {
       const src = `orbit_kind: document-task\norbit_description: ${oldVal}\n`;
-      const res = setProperty(src, "orbit_description", "Done");
+      const res = editYaml(src, [{ kind: "set", key: "orbit_description", value: "Done" }]);
       assert.equal(res.ok, true, oldVal);
       if (res.ok) {
         assert.equal(res.text, `orbit_kind: document-task\norbit_description: ${expected}\n`, oldVal);
@@ -81,11 +77,11 @@ describe("Rule 2: in-place editing touches only its key", () => {
       }
     }
     const flowComment = 'orbit_labels: ["bug #12", sync] # mine\n';
-    const cleared = setProperty(flowComment, "orbit_labels", []);
+    const cleared = editYaml(flowComment, [{ kind: "set", key: "orbit_labels", value: [] }]);
     assert.equal(cleared.ok, true);
     if (cleared.ok) assert.equal(cleared.text, "orbit_labels: [] # mine\n");
 
-    const nulled = setProperty("a: 1 # keep\n", "a", null);
+    const nulled = editYaml("a: 1 # keep\n", [{ kind: "set", key: "a", value: null }]);
     assert.equal(nulled.ok, true);
     if (nulled.ok) {
       assert.equal(nulled.text, "a: # keep\n");
@@ -93,14 +89,14 @@ describe("Rule 2: in-place editing touches only its key", () => {
     }
 
     const indentedComment = "a: 1\r\n  # keep indented\nb: 2\n";
-    const updatedIndented = setProperty(indentedComment, "a", 2);
+    const updatedIndented = editYaml(indentedComment, [{ kind: "set", key: "a", value: 2 }]);
     assert.equal(updatedIndented.ok, true);
     if (updatedIndented.ok) {
       assert.equal(updatedIndented.text, "a: 2\r\n  # keep indented\nb: 2\n");
     }
 
     const tagged = "a: !!str 123 # c\nb: 2\n";
-    const untagged = setProperty(tagged, "a", 456);
+    const untagged = editYaml(tagged, [{ kind: "set", key: "a", value: 456 }]);
     assert.equal(untagged.ok, true);
     if (untagged.ok) {
       assert.equal(untagged.values.a, 456);
@@ -111,24 +107,52 @@ describe("Rule 2: in-place editing touches only its key", () => {
     const deepRead = readYaml(deepBlockScalar);
     assert.equal(deepRead.ok, true);
 
-    const placed = setProperty("a: 1\nc: 3\n", "b", 2, { before: "c" });
+    const placed = editYaml("a: 1\nc: 3\n", [{ kind: "set", key: "b", value: 2, before: "c" }]);
     assert.equal(placed.ok, true);
     if (placed.ok) assert.equal(placed.text, "a: 1\nb: 2\nc: 3\n");
 
-    const placedAfter = setProperty("a: 1\nc: 3\n", "b", 2, { after: "a" });
+    const placedAfter = editYaml("a: 1\nc: 3\n", [{ kind: "set", key: "b", value: 2, after: "a" }]);
     assert.equal(placedAfter.ok, true);
     if (placedAfter.ok) assert.equal(placedAfter.text, "a: 1\nb: 2\nc: 3\n");
   });
 
+  it("reports missing keys and anchors in notFound and rejects both before and after together", () => {
+    const missBefore = editYaml("a: 1\n", [{ kind: "set", key: "b", value: 2, before: "nope" }]);
+    assert.equal(missBefore.ok, true);
+    if (missBefore.ok) {
+      assert.deepEqual(missBefore.notFound, [{ kind: "before", key: "nope" }]);
+      assert.equal(missBefore.text, "a: 1\nb: 2\n");
+    }
+
+    const missRemove = editYaml("a: 1\n", [
+      { kind: "remove", key: "ghost" },
+      { kind: "rename", from: "phantom", to: "x" },
+    ]);
+    assert.equal(missRemove.ok, true);
+    if (missRemove.ok) {
+      assert.equal(missRemove.changed, false);
+      assert.deepEqual(missRemove.notFound, [
+        { kind: "remove", key: "ghost" },
+        { kind: "rename", key: "phantom" },
+      ]);
+    }
+
+    const bothPlacement = editYaml("a: 1\n", [
+      { kind: "set", key: "b", value: 2, before: "a", after: "a" } as unknown as YamlOperation,
+    ]);
+    assert.equal(bothPlacement.ok, false);
+    if (!bothPlacement.ok) assert.equal(bothPlacement.error.code, "invalid-key");
+  });
+
   it("sets into an empty or comment-only properties block cleanly", () => {
-    const empty = setProperty("", "status", "done");
+    const empty = editYaml("", [{ kind: "set", key: "status", value: "done" }]);
     assert.equal(empty.ok, true);
     if (empty.ok) {
       assert.equal(empty.text, "status: done");
       assert.equal(empty.values.status, "done");
     }
 
-    const withComment = setProperty("# keep me\n", "status", "done");
+    const withComment = editYaml("# keep me\n", [{ kind: "set", key: "status", value: "done" }]);
     assert.equal(withComment.ok, true);
     if (withComment.ok) {
       assert.equal(withComment.text, "# keep me\nstatus: done\n");
@@ -138,25 +162,34 @@ describe("Rule 2: in-place editing touches only its key", () => {
 
   it("removes only the targeted key while keeping comments, blank lines, and every other byte", () => {
     const src = "# head\na: 'keep'\n# keep comment\nb:\n  - one\n  - two\n\nc: 3 # keep inline\n";
-    const res = removeProperty(src, "b");
+    const res = editYaml(src, [{ kind: "remove", key: "b" }]);
     assert.equal(res.ok, true);
     assert.equal(res.changed, true);
     assert.equal(res.text, "# head\na: 'keep'\n# keep comment\n\nc: 3 # keep inline\n");
 
-    const absent = removeProperty(src, "missing");
+    const absent = editYaml(src, [{ kind: "remove", key: "missing" }]);
     assert.equal(absent.ok, true);
     assert.equal(absent.changed, false);
     assert.equal(absent.text, src);
   });
 
+  it("refuses removing a key when the preceding block scalar would absorb an indented comment below it", () => {
+    const src = "a: >-\n  x\n  y\nb: 1\n  # odd\nc: 2\n";
+    const res = editYaml(src, [{ kind: "remove", key: "b" }]);
+    assert.equal(res.ok, false);
+    assert.equal(res.changed, false);
+    assert.equal(res.text, src);
+    if (!res.ok) assert.equal(res.error.code, "comment-unsafe");
+  });
+
   it("renames only the key token and leaves spacing, quotes, multiline value, and comments untouched", () => {
     const src = "created:   '2026-12-01' # original\ntags:\n  - a\n";
-    const res = renameProperty(src, "created", "added");
+    const res = editYaml(src, [{ kind: "rename", from: "created", to: "added" }]);
     assert.equal(res.ok, true);
     assert.equal(res.changed, true);
     assert.equal(res.text, "added:   '2026-12-01' # original\ntags:\n  - a\n");
 
-    const quotedKey = renameProperty(src, "created", "odd: key");
+    const quotedKey = editYaml(src, [{ kind: "rename", from: "created", to: "odd: key" }]);
     assert.equal(quotedKey.ok, true);
     if (quotedKey.ok) {
       assert.equal(quotedKey.values["odd: key"], "2026-12-01");
@@ -175,7 +208,7 @@ describe("Rule 2: in-place editing touches only its key", () => {
       "rating:   5 # stars\n" +
       "added: '2026-01-01'\n" +
       "# footer\n";
-    const res = orderProperties(src, ["added", "rating", "quote"]);
+    const res = editYaml(src, [{ kind: "order", order: ["added", "rating", "quote"] }]);
     assert.equal(res.ok, true);
     assert.equal(res.changed, true);
     assert.equal(
@@ -190,7 +223,7 @@ describe("Rule 2: in-place editing touches only its key", () => {
         "\n" +
         "# footer\n",
     );
-    const second = orderProperties(res.text, ["added", "rating", "quote"]);
+    const second = editYaml(res.text, [{ kind: "order", order: ["added", "rating", "quote"] }]);
     assert.equal(second.ok, true);
     assert.equal(second.changed, false);
     assert.equal(second.text, res.text);
@@ -198,16 +231,16 @@ describe("Rule 2: in-place editing touches only its key", () => {
 
   it("refuses reordering that would place an alias before its anchor (from personal document-properties-yaml)", () => {
     const src = "base: &one [x]\ntags: *one\nadded: 2026-01-01\n";
-    const res = orderProperties(src, ["added", "tags", "base"]);
+    const res = editYaml(src, [{ kind: "order", order: ["added", "tags", "base"] }]);
     assert.equal(res.ok, false);
     assert.equal(res.changed, false);
     assert.equal(res.text, src);
-    if (!res.ok) assert.equal(res.error.code, "unresolved-alias");
+    if (!res.ok) assert.equal(res.error.code, "alias-conflict");
   });
 
-  it("edits flow mappings in place without reformatting untouched pairs", () => {
+  it("edits flow mappings and commented flow lists in place without reformatting untouched pairs or losing comments", () => {
     const src = '{"mood": "calm",\n  "status": "todo", "count": 3}';
-    const updated = setProperty(src, "status", "done");
+    const updated = editYaml(src, [{ kind: "set", key: "status", value: "done" }]);
     assert.equal(updated.ok, true);
     if (updated.ok) {
       assert.ok(updated.text.includes('"mood": "calm"'));
@@ -215,57 +248,76 @@ describe("Rule 2: in-place editing touches only its key", () => {
       assert.equal(updated.values.status, "done");
     }
 
-    const added = setProperty(src, "owner", "alice");
+    const added = editYaml(src, [{ kind: "set", key: "owner", value: "alice" }]);
     assert.equal(added.ok, true);
     if (added.ok) {
       assert.ok(added.text.includes('"mood": "calm"'));
       assert.equal(added.values.owner, "alice");
     }
 
-    const removed = removeProperty(src, "status");
+    const removed = editYaml(src, [{ kind: "remove", key: "status" }]);
     assert.equal(removed.ok, true);
     if (removed.ok) {
       assert.ok(removed.text.includes('"mood": "calm"'));
       assert.equal("status" in removed.values, false);
     }
 
-    const renamed = renameProperty(src, "mood", "feeling");
+    const flowWithComments = "{a: 1, # one\n b: 2 # two\n}\n";
+    const removeKeepComment = editYaml(flowWithComments, [{ kind: "remove", key: "b" }]);
+    assert.equal(removeKeepComment.ok, true);
+    if (removeKeepComment.ok) {
+      assert.ok(removeKeepComment.text.includes("# one"));
+      assert.ok(removeKeepComment.text.includes("# two"));
+      assert.deepEqual({ ...removeKeepComment.values }, { a: 1 });
+    }
+
+    const commentedList = "tags: [\n  a, # first\n  'b' # second\n] # outer\n";
+    const appendedList = editYaml(commentedList, [{ kind: "set", key: "tags", value: ["a", "b", "c"] }]);
+    assert.equal(appendedList.ok, true);
+    if (appendedList.ok) {
+      assert.ok(appendedList.text.includes("# first"));
+      assert.ok(appendedList.text.includes("# second"));
+      assert.ok(appendedList.text.includes("# outer"));
+      assert.deepEqual(appendedList.values.tags, ["a", "b", "c"]);
+    }
+
+    const renamed = editYaml(src, [{ kind: "rename", from: "mood", to: "feeling" }]);
     assert.equal(renamed.ok, true);
     if (renamed.ok) {
       assert.equal(renamed.values.feeling, "calm");
       assert.equal("mood" in renamed.values, false);
     }
 
-    const emptyFlow = setProperty("{}", "a", 1);
+    const emptyFlow = editYaml("{}", [{ kind: "set", key: "a", value: 1 }]);
     assert.equal(emptyFlow.ok, true);
     if (emptyFlow.ok) assert.equal(emptyFlow.values.a, 1);
 
-    const spacedRename = renameProperty("old : 'v' # c\n", "old", "new");
+    const spacedRename = editYaml("old : 'v' # c\n", [{ kind: "rename", from: "old", to: "new" }]);
     assert.equal(spacedRename.ok, true);
     if (spacedRename.ok) assert.equal(spacedRename.text, "new : 'v' # c\n");
 
-    const commentOrder = orderProperties("# c\n", ["a"]);
+    const commentOrder = editYaml("# c\n", [{ kind: "order", order: ["a"] }]);
     assert.equal(commentOrder.ok, true);
     assert.equal(commentOrder.changed, false);
     assert.equal(commentOrder.text, "# c\n");
 
-    const badUndef = setProperty("a: 1\n", "b", { x: undefined } as unknown as YamlValue);
+    const badUndef = editYaml("a: 1\n", [{ kind: "set", key: "b", value: { x: undefined } as unknown as YamlValue }]);
     assert.equal(badUndef.ok, false);
     assert.equal(badUndef.text, "a: 1\n");
     if (!badUndef.ok) assert.equal(badUndef.error.code, "invalid-value");
 
     const cyc: Record<string, unknown> = {};
     cyc.self = cyc;
-    const badCyc = setProperty("a: 1\n", "b", cyc as unknown as YamlValue);
+    const badCyc = editYaml("a: 1\n", [{ kind: "set", key: "b", value: cyc as unknown as YamlValue }]);
     assert.equal(badCyc.ok, false);
     assert.equal(badCyc.text, "a: 1\n");
     if (!badCyc.ok) assert.equal(badCyc.error.code, "invalid-value");
 
-    const bomCrlfRemove = removeProperty("\uFEFFa: 1\r\nb: 2\r\n", "a");
+    const bomCrlfRemove = editYaml("\uFEFFa: 1\r\nb: 2\r\n", [{ kind: "remove", key: "a" }]);
     assert.equal(bomCrlfRemove.ok, true);
     if (bomCrlfRemove.ok) assert.equal(bomCrlfRemove.text, "\uFEFFb: 2\r\n");
 
-    const bareCr = setProperty("a: 1\rb: 2\r", "a", 9);
+    const bareCr = editYaml("a: 1\rb: 2\r", [{ kind: "set", key: "a", value: 9 }]);
     assert.equal(bareCr.ok, true);
     if (bareCr.ok) assert.equal(bareCr.text, "a: 9\rb: 2\r");
   });
@@ -297,6 +349,7 @@ describe("Rule 2: in-place editing touches only its key", () => {
       ["str-dots", "..."],
       ["str-multiline-dashes", "line1\n---\nline2"],
       ["str-trailing-newlines", "line1\n\n"],
+      ["str-single-newline", "\n"],
       ["str-cr", "a\rb"],
       ["str-hash", "#tag"],
       ["str-space-hash", "a # b"],
@@ -319,7 +372,7 @@ describe("Rule 2: in-place editing touches only its key", () => {
 
     let doc = "keep: 'untouched' # stay\n";
     for (const [key, value] of trickyValues) {
-      const res = setProperty(doc, key, value);
+      const res = editYaml(doc, [{ kind: "set", key, value }]);
       assert.equal(res.ok, true, key);
       if (!res.ok) continue;
       const reread = readYaml(res.text);
@@ -337,7 +390,7 @@ describe("Rule 2: in-place editing touches only its key", () => {
 
     const specialKeys = ["odd: key", "---", "true", "123", "进度", "🚀", "a # b"];
     for (const k of specialKeys) {
-      const res = setProperty("base: 1\n", k, "ok");
+      const res = editYaml("base: 1\n", [{ kind: "set", key: k, value: "ok" }]);
       assert.equal(res.ok, true, k);
       if (res.ok) {
         const back = readYaml(res.text);
@@ -392,7 +445,6 @@ describe("Rule 2: in-place editing touches only its key", () => {
 
       const ops: YamlOperation[] = [];
       const expected = { ...before.values } as Record<string, YamlValue>;
-      const touched = new Set<string>();
       const opCount = rng.int(1, 4);
       for (let step = 0; step < opCount; step++) {
         const choice = rng.int(0, 3);
@@ -400,22 +452,18 @@ describe("Rule 2: in-place editing touches only its key", () => {
           const [k, v] = rng.pick(editPool);
           ops.push({ kind: "set", key: k, value: v });
           expected[k] = v;
-          touched.add(k);
         } else if (choice === 2) {
           const removable = ["due", "rank", "labels"].filter((k) => Object.hasOwn(expected, k));
           if (removable.length) {
             const k = rng.pick(removable);
             ops.push({ kind: "remove", key: k });
             delete expected[k];
-            touched.add(k);
           }
         } else {
           if (Object.hasOwn(expected, "due") && !Object.hasOwn(expected, "deadline")) {
             ops.push({ kind: "rename", from: "due", to: "deadline" });
             expected.deadline = expected.due!;
             delete expected.due;
-            touched.add("due");
-            touched.add("deadline");
           }
         }
       }

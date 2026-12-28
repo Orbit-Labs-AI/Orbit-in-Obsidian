@@ -4,12 +4,10 @@ import { readFileSync } from "node:fs";
 import { performance } from "node:perf_hooks";
 import {
   DEFAULT_YAML_LIMITS,
+  KNOWN_OBSIDIAN_DIFFERENCES,
   editYaml,
   parseYamlValue,
   readYaml,
-  removeProperty,
-  renameProperty,
-  setProperty,
   stringifyYaml,
   type YamlValue,
 } from "../../../src/shared/markdown/yaml.ts";
@@ -91,6 +89,34 @@ describe("Rule 1: parsed property values match Obsidian 1.16.2", () => {
     }
   });
 
+  it("documents every remaining difference from Obsidian 1.16.2 with its reason and verifies its behavior", () => {
+    assert.ok(KNOWN_OBSIDIAN_DIFFERENCES.length >= 3);
+    const ids = new Set(KNOWN_OBSIDIAN_DIFFERENCES.map((d) => d.id));
+    assert.ok(ids.has("inline-sequence-indicator-on-key-line"));
+    assert.ok(ids.has("frontmatter-delimiter-trailing-newline-on-keep-chomp"));
+    assert.ok(ids.has("synthetic-position-metadata"));
+    for (const diff of KNOWN_OBSIDIAN_DIFFERENCES) {
+      assert.ok(diff.reason.length > 20, diff.id);
+      assert.ok(diff.obsidianBehavior.length > 10, diff.id);
+      assert.ok(diff.orbitBehavior.length > 10, diff.id);
+    }
+
+    const inlineSeq = readYaml("a: -\n");
+    assert.equal(inlineSeq.ok, false);
+    if (!inlineSeq.ok) {
+      assert.equal(inlineSeq.error.code, "syntax");
+      assert.equal(inlineSeq.error.line, 1);
+    }
+
+    const keepChomp = readYaml("a: |+\n  x\n\n");
+    assert.equal(keepChomp.ok, true);
+    if (keepChomp.ok) assert.equal(keepChomp.values.a, "x\n\n");
+
+    const normal = readYaml("title: Hello\n");
+    assert.equal(normal.ok, true);
+    if (normal.ok) assert.equal("position" in normal.values, false);
+  });
+
   it("parses non-mapping YAML values via parseYamlValue with the same YAML 1.2 core schema", () => {
     const scalar = parseYamlValue("2026-12-29");
     assert.equal(scalar.ok, true);
@@ -115,6 +141,22 @@ describe("Rule 1: parsed property values match Obsidian 1.16.2", () => {
     assert.equal(res.entries[0]?.endLine, 2);
     assert.equal(res.entries[1]?.line, 3);
     assert.equal(res.entries[1]?.endLine, 5);
+  });
+
+  it("never prints collection-key warnings to the console when reading notes", () => {
+    const warnings: string[] = [];
+    const origWarn = console.warn;
+    console.warn = (...args: unknown[]) => {
+      warnings.push(args.map(String).join(" "));
+    };
+    try {
+      const res = readYaml("{ a: 5 }: 1\n");
+      assert.equal(res.ok, true);
+      if (res.ok) assert.equal(res.values["{ a: 5 }"], 1);
+      assert.deepEqual(warnings, []);
+    } finally {
+      console.warn = origWarn;
+    }
   });
 });
 
@@ -152,12 +194,12 @@ describe("Rule 3: broken properties stay untouched with bilingual line diagnosti
       assert.ok(read.error.message.zh.length > 5, label);
       assert.equal(/frontmatter|front matter/i.test(read.error.message.en), false, label);
 
-      const edited = setProperty(input, "updated", "2026-12-29");
+      const edited = editYaml(input, [{ kind: "set", key: "updated", value: "2026-12-29" }]);
       assert.equal(edited.ok, false, label);
       assert.equal(edited.changed, false, label);
       assert.equal(edited.text, input, label);
 
-      const removed = removeProperty(input, "a");
+      const removed = editYaml(input, [{ kind: "remove", key: "a" }]);
       assert.equal(removed.ok, false, label);
       assert.equal(removed.text, input, label);
     });
@@ -165,7 +207,7 @@ describe("Rule 3: broken properties stay untouched with bilingual line diagnosti
 
   it("refuses rename when target property already exists and leaves text untouched", () => {
     const src = "a: 1\nb: 2\n";
-    const res = renameProperty(src, "a", "b");
+    const res = editYaml(src, [{ kind: "rename", from: "a", to: "b" }]);
     assert.equal(res.ok, false);
     assert.equal(res.changed, false);
     assert.equal(res.text, src);
@@ -179,11 +221,13 @@ describe("Rule 3: broken properties stay untouched with bilingual line diagnosti
 
 describe("Rule 4: hostile inputs end quickly and respect explicit limits", () => {
   it("exports explicit default limits as part of the public interface", () => {
-    assert.ok(DEFAULT_YAML_LIMITS.maxBytes > 0);
+    assert.ok(DEFAULT_YAML_LIMITS.maxChars > 0);
     assert.ok(DEFAULT_YAML_LIMITS.maxLines >= 2000);
     assert.ok(DEFAULT_YAML_LIMITS.maxDepth >= 16);
     assert.ok(DEFAULT_YAML_LIMITS.maxKeys >= 1000);
     assert.ok(DEFAULT_YAML_LIMITS.maxAliases >= 20);
+    assert.ok(DEFAULT_YAML_LIMITS.maxOperations >= 500);
+    assert.ok(DEFAULT_YAML_LIMITS.maxValueNodes >= 5000);
   });
 
   it("stops exponential alias multiplication (billion laughs) quickly", () => {
@@ -212,7 +256,7 @@ describe("Rule 4: hostile inputs end quickly and respect explicit limits", () =>
     ];
     for (const input of deepCases) {
       const t0 = performance.now();
-      const res = readYaml(input, { limits: { maxBytes: 2_000_000, maxLines: 5000 } });
+      const res = readYaml(input, { limits: { maxChars: 2_000_000, maxLines: 5000 } });
       const ms = performance.now() - t0;
       assert.equal(res.ok, false);
       if (!res.ok) assert.equal(res.error.code, "limit-depth");
@@ -232,7 +276,7 @@ describe("Rule 4: hostile inputs end quickly and respect explicit limits", () =>
     assert.equal(Object.getPrototypeOf(nested), null);
     assert.equal(res.values.ok, 42);
 
-    const edited = setProperty(src, "ok", 99);
+    const edited = editYaml(src, [{ kind: "set", key: "ok", value: 99 }]);
     assert.equal(edited.ok, true);
     assert.equal(({} as Record<string, unknown>).polluted, undefined);
     if (edited.ok) {
@@ -241,13 +285,13 @@ describe("Rule 4: hostile inputs end quickly and respect explicit limits", () =>
     }
   });
 
-  it("rejects multi-megabyte values immediately via maxBytes", () => {
+  it("rejects multi-megabyte values immediately via maxChars", () => {
     const huge = "big: " + "x".repeat(3 * 1024 * 1024) + "\n";
     const t0 = performance.now();
     const res = readYaml(huge);
     const ms = performance.now() - t0;
     assert.equal(res.ok, false);
-    if (!res.ok) assert.equal(res.error.code, "limit-bytes");
+    if (!res.ok) assert.equal(res.error.code, "limit-chars");
     assert.ok(ms < 30, `3MB value took ${ms.toFixed(1)} ms`);
   });
 
@@ -262,7 +306,7 @@ describe("Rule 4: hostile inputs end quickly and respect explicit limits", () =>
     assert.ok(ms < 50, `2001 lines took ${ms.toFixed(1)} ms`);
 
     const atLimit = Array.from({ length: 1999 }, (_, i) => `k${i}: v`).join("\n") + "\nupdated: 2026-01-01";
-    const resAt = setProperty(atLimit, "updated", "2026-12-29");
+    const resAt = editYaml(atLimit, [{ kind: "set", key: "updated", value: "2026-12-29" }]);
     assert.equal(resAt.ok, true);
     if (resAt.ok) assert.equal(resAt.values.updated, "2026-12-29");
   });
@@ -277,24 +321,42 @@ describe("Rule 4: hostile inputs end quickly and respect explicit limits", () =>
     const res = readYaml(input);
     const ms = performance.now() - t0;
     assert.equal(res.ok, false);
+    if (!res.ok) {
+      assert.equal(res.error.code, "unclosed-quote");
+      assert.equal(res.error.line, 1);
+    }
     assert.ok(ms < 100, `40 KB unclosed quote took ${ms.toFixed(1)} ms`);
   });
 
   it("checks duplicate keys in O(n) rather than quadratic time when maxKeys is raised", () => {
     const many = Array.from({ length: 6000 }, (_, i) => `k${i}: ${i}`).join("\n");
     const t0 = performance.now();
-    const res = readYaml(many, { limits: { maxBytes: 1_000_000, maxLines: 10000, maxKeys: 10000 } });
+    const res = readYaml(many, { limits: { maxChars: 1_000_000, maxLines: 10000, maxKeys: 10000 } });
     const ms = performance.now() - t0;
     assert.equal(res.ok, true);
     if (res.ok) assert.equal(res.keys.length, 6000);
     assert.ok(ms < 500, `6000 keys took ${ms.toFixed(1)} ms`);
 
-    const blocked = readYaml(many, { limits: { maxBytes: 1_000_000, maxLines: 10000, maxKeys: 1000 } });
+    const blocked = readYaml(many, { limits: { maxChars: 1_000_000, maxLines: 10000, maxKeys: 1000 } });
     assert.equal(blocked.ok, false);
     if (!blocked.ok) assert.equal(blocked.error.code, "limit-keys");
   });
 
-  it("stringifies arbitrary YAML values cleanly via stringifyYaml", () => {
+  it("enforces maxOperations and maxValueNodes on writes", () => {
+    const tooManyOps = Array.from({ length: 1001 }, (_, i) => ({ kind: "set" as const, key: `k${i}`, value: i }));
+    const opRes = editYaml("a: 1\n", tooManyOps);
+    assert.equal(opRes.ok, false);
+    if (!opRes.ok) assert.equal(opRes.error.code, "limit-operations");
+
+    let dag: YamlValue = [1];
+    for (let i = 0; i < 20; i++) dag = [dag, dag];
+    const dagRes = editYaml("a: 1\n", [{ kind: "set", key: "b", value: dag }]);
+    assert.equal(dagRes.ok, false);
+    if (!dagRes.ok) assert.equal(dagRes.error.code, "limit-value-nodes");
+    assert.throws(() => stringifyYaml(dag), /node limit/i);
+  });
+
+  it("stringifies arbitrary YAML values cleanly and verifies round-trip via stringifyYaml", () => {
     const out = stringifyYaml({
       title: "a: b",
       empty: null,
