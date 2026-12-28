@@ -4,6 +4,9 @@ import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { promisify } from "node:util";
 import type { TestContext } from "node:test";
+import { openGit } from "../../../../src/platform/desktop/git/index.ts";
+
+export const openLocalGit = (root: string, deviceDir = dirname(root)) => openGit(root, undefined, { deviceDir });
 
 const run = promisify(execFile);
 

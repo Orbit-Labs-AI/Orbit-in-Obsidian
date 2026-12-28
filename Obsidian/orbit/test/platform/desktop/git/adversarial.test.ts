@@ -4,6 +4,7 @@ import { readFile, symlink, unlink, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { lab, all } from "./lab.ts";
 import { GitError, openGit } from "../../../../src/platform/desktop/git/index.ts";
+import { openLocalGit as openGit } from "./lab.ts";
 
 const who = { name: "Recorder", email: "recorder@example.invalid" };
 const meta = (message: string) => ({ author: who, message });
@@ -136,7 +137,9 @@ test("three consecutive push refusals rebuild on the latest remote tip without t
       await repo.push(remote, "main", peer);
       remoteTip = peer;
       await assert.rejects(repo.push(remote, "main", ours), { kind: "rejected" });
-      parent = await repo.fetch(remote, "main");
+      const tip = await repo.fetch(remote, "main");
+      assert.ok(tip);
+      parent = tip;
     } else {
       await repo.push(remote, "main", ours);
     }

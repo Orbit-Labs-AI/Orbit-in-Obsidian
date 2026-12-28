@@ -3,7 +3,8 @@ import assert from "node:assert/strict";
 import { join } from "node:path";
 import { readFile, writeFile, stat } from "node:fs/promises";
 import { lab, all } from "./lab.ts";
-import { openGit, requireVersion } from "../../../../src/platform/desktop/git/index.ts";
+import { requireVersion } from "../../../../src/platform/desktop/git/index.ts";
+import { openLocalGit as openGit } from "./lab.ts";
 
 test("older versions fail explicitly instead of using a path protocol that splits on newlines", () => {
   assert.throws(() => requireVersion("git version 2.45.2"), { kind: "too-old" });

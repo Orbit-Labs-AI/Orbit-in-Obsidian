@@ -1,9 +1,10 @@
 import { test } from "node:test";
+import { randomBytes } from "node:crypto";
 import assert from "node:assert/strict";
 import { join } from "node:path";
-import { readFile, writeFile, stat } from "node:fs/promises";
+import { readdir, readFile, rm, writeFile, stat } from "node:fs/promises";
 import { lab, all } from "./lab.ts";
-import { openGit } from "../../../../src/platform/desktop/git/index.ts";
+import { openLocalGit as openGit } from "./lab.ts";
 
 const who = { name: "Writer", email: "writer@example.invalid" };
 const meta = { message: "记录\n\nAn isolated commit", author: who };
@@ -139,4 +140,73 @@ test("ref updates compare the expected tip, wait for Git locks and never unlink 
   await assert.rejects(repo.updateRef("refs/heads/record", base, next), { kind: "locked" });
   assert.equal(await readFile(lock, "utf8"), "owned elsewhere");
   assert.equal(await repo.head(), base);
+});
+
+test("the caller's private folder survives restart, negotiates the local tip and repairs missing or broken metadata", async t => {
+  const { root, home, at, write, commit } = await lab(t);
+  for (let n = 0; n < 120; n++) await write("bin/" + n, randomBytes(10000));
+  const base = await commit();
+  const peer = join(home, "peer");
+  await at(home, "clone", "-q", "--no-local", root, peer);
+  const bytes = async () => {
+    const dir = join(root, ".git/objects");
+    const files = await readdir(dir, { recursive: true });
+    let size = 0;
+    for (const file of files) size += (await stat(join(dir, file))).size;
+    return size;
+  };
+  let last = await bytes(), tip = base;
+  for (let n = 1; n <= 3; n++) {
+    await writeFile(join(peer, "note"), "revision " + n);
+    await at(peer, "add", "note");
+    await at(peer, "commit", "-qm", "edit");
+    tip = await at(peer, "rev-parse", "HEAD");
+    const repo = await openGit(root);
+    try { assert.equal(await repo.fetch(peer, "main"), tip); }
+    finally { await repo.dispose(); }
+    const total = await bytes();
+    assert.ok(total - last < 100000, "duplicate bytes: " + (total - last));
+    last = total;
+  }
+  const dirs = (await readdir(home)).filter(name => name.startsWith("orbit-git-"));
+  assert.equal(dirs.length, 1);
+  const folder = join(home, dirs[0]!);
+  const repo = await openGit(root);
+  t.after(() => repo.dispose());
+  await writeFile(join(folder, "HEAD"), "broken");
+  assert.ok(await repo.build(tip, [page("note", "change")], meta));
+  await writeFile(join(folder, "config"), "[invalid");
+  assert.equal(await repo.fetch(peer, "main"), tip);
+  await rm(folder, { recursive: true });
+  assert.equal(await repo.fetch(peer, "main"), tip);
+  assert.ok(await repo.build(tip, [page("note", "after")], meta));
+});
+
+test("an unborn remote branch is distinct from a missing repository and a private folder inside the vault is refused", async t => {
+  const { root, home, at, write, commit } = await lab(t);
+  await write("a", "a");
+  const head = await commit();
+  const remote = join(home, "empty");
+  await at(home, "init", "--bare", "-q", remote);
+  const repo = await openGit(root);
+  t.after(() => repo.dispose());
+  assert.equal(await repo.fetch(remote, "history"), null);
+  await repo.push(remote, "main", head);
+  assert.equal(await repo.fetch(remote, "history"), null);
+  await assert.rejects(repo.fetch(join(home, "missing"), "history"), { kind: "not-repository" });
+  const bad = await openGit(root, root);
+  t.after(() => bad.dispose());
+  await assert.rejects(bad.build(head, [page("x", "abc")], meta), { kind: "invalid-input" });
+});
+
+test("a caller can cancel shared private setup without poisoning the other writer", async t => {
+  const { root } = await lab(t);
+  const repo = await openGit(root);
+  t.after(() => repo.dispose());
+  const controller = new AbortController();
+  const first = repo.build(null, [page("one", "a")], meta, controller.signal);
+  const other = repo.build(null, [page("two", "b")], meta);
+  controller.abort();
+  await assert.rejects(first, { kind: "cancelled" });
+  assert.ok(await other);
 });

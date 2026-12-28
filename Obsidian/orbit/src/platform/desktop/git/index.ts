@@ -44,7 +44,7 @@ export function requireVersion(version: string) {
   if (!match || Number(match[1]) < 2 || (Number(match[1]) === 2 && Number(match[2]) < 46)) throw new GitError("too-old");
 }
 
-export async function openGit(folder: string, signal?: AbortSignal) {
+export async function openGit(folder: string, signal?: AbortSignal, options: { deviceDir?: string; gitPath?: string } = {}) {
   if (signal?.aborted) throw new GitError("cancelled");
   const root = await realpath(folder).catch(() => { throw new GitError("not-repository"); });
   const git = new GitProcess(root, { binary: await binary(root) });
@@ -56,7 +56,7 @@ export async function openGit(folder: string, signal?: AbortSignal) {
   if (shallow === "true") throw new GitError("shallow");
   if ((format !== "sha1" && format !== "sha256") || (storage !== "files" && storage !== "reftable")
     || shallow !== "false" || !gitDir || !commonDir || extra !== undefined) throw new GitError("unsupported");
-  return new Repository(git, format, storage, gitDir, commonDir);
+  return new Repository(git, format, storage, gitDir, commonDir, options.deviceDir);
 }
 
 export type GitRepository = Awaited<ReturnType<typeof openGit>>;
@@ -70,9 +70,9 @@ class Repository {
   readonly #commonDir: string;
   readonly #lifetime = new AbortController();
 
-  constructor(git: GitProcess, format: "sha1" | "sha256", storage: "files" | "reftable", gitDir: string, commonDir: string) {
+  constructor(git: GitProcess, format: "sha1" | "sha256", storage: "files" | "reftable", gitDir: string, commonDir: string, deviceDir?: string) {
     this.#git = git;
-    this.#recorder = new Recorder(git, format, commonDir);
+    this.#recorder = new Recorder(git, format, commonDir, deviceDir);
     this.objectFormat = format;
     this.refFormat = storage;
     this.#gitDir = gitDir;

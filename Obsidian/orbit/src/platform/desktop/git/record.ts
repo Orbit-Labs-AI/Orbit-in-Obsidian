@@ -1,7 +1,6 @@
-import { randomUUID } from "node:crypto";
-import { mkdtemp, rm } from "node:fs/promises";
-import { join, isAbsolute } from "node:path";
-import { tmpdir } from "node:os";
+import { createHash, randomUUID } from "node:crypto";
+import { mkdir, readFile, realpath, rename, rm, writeFile } from "node:fs/promises";
+import { join, isAbsolute, relative, sep } from "node:path";
 import { GitError, type GitProcess } from "./process.ts";
 import { oid, pathOf } from "./format.ts";
 import { blobId, objects, tree, type Page } from "./objects.ts";
@@ -60,36 +59,56 @@ export class Recorder {
   readonly #git: GitProcess;
   readonly #format: string;
   readonly #objects: string;
+  readonly #device: string | undefined;
   #private?: Promise<string> | undefined;
 
-  constructor(git: GitProcess, format: string, commonDir: string) {
+  constructor(git: GitProcess, format: string, commonDir: string, deviceDir?: string) {
+    this.#device = deviceDir;
     this.#git = git;
     this.#format = format;
     this.#objects = join(commonDir, "objects");
   }
 
-  async #create(signal?: AbortSignal) {
-    const dir = await mkdtemp(join(tmpdir(), "orbit-recorder-"));
-    try {
-      await this.#git.read(["init", "-q", "--bare", "--template=", "--object-format=" + this.#format, dir], { signal });
-      return dir;
-    } catch (error) {
-      await rm(dir, { recursive: true, force: true });
-      throw error;
+  async #prepare() {
+    if (!this.#device || !isAbsolute(this.#device)) throw new GitError("invalid-input");
+    const parent = await realpath(this.#device);
+    const rel = relative(this.#git.root, parent);
+    if (!isAbsolute(rel) && rel !== ".." && !rel.startsWith(".." + sep)) throw new GitError("invalid-input");
+    const dir = join(parent, "orbit-git-" + createHash("sha256").update(this.#objects).digest("hex"));
+    this.#git.check();
+    await mkdir(dir, { recursive: true, mode: 0o700 });
+    if (await realpath(dir) !== dir) throw new GitError("invalid-input");
+    await mkdir(join(dir, "refs"), { recursive: true });
+    await mkdir(join(dir, "objects"), { recursive: true });
+    const config = "[core]\nbare = true\nrepositoryformatversion = 1\n[extensions]\nobjectFormat = " + this.#format + "\n";
+    for (const [name, expected] of [["config", config], ["HEAD", "ref: refs/heads/orbit\n"]] as const) {
+      const path = join(dir, name);
+      const value = await readFile(path, "utf8").catch(error => {
+        if (error.code !== "ENOENT") throw error;
+        return null;
+      });
+      if (value === expected) continue;
+      const tmp = join(dir, randomUUID());
+      try {
+        await writeFile(tmp, expected, { flag: "wx" });
+        await rename(tmp, path);
+      } finally { await rm(tmp, { force: true }); }
     }
+    return dir;
   }
 
   async isolated(signal?: AbortSignal) {
     this.#git.check(signal);
-    this.#private ??= this.#create(signal).catch(error => { this.#private = undefined; throw error; });
+    this.#private ??= this.#prepare().catch(error => {
+      throw error instanceof GitError ? error : new GitError(error.code === "ENOSPC" ? "no-space" : "failed");
+    }).finally(() => { this.#private = undefined; });
     const dir = await this.#private;
     this.#git.check(signal);
     return { GIT_DIR: dir, GIT_OBJECT_DIRECTORY: this.#objects };
   }
 
   async dispose() {
-    const dir = await this.#private;
-    if (dir) await rm(dir, { recursive: true, force: true });
+    if (this.#private) await Promise.allSettled([this.#private]);
   }
 
   async build(parent: string | null, pages: readonly Page[], info: CommitInfo, signal?: AbortSignal) {
@@ -149,8 +168,14 @@ export class Recorder {
 
   async fetch(remote: string, branch: string, options: Transfer = {}) {
     const ref = refName("refs/heads/" + branch);
-    const result = await this.#transfer(remote, ["fetch", "--verbose", "--porcelain", "--progress", "--no-tags",
-      "--no-recurse-submodules", "--no-write-fetch-head", "--no-auto-maintenance", "orbit", "+" + ref + ":refs/remotes/orbit/" + branch], options);
+    const head = await this.#git.text(["rev-parse", "--verify", "--quiet", "HEAD^{commit}"], { signal: options.signal, ok: [0, 1] });
+    const tips = head ? ["--negotiation-tip=" + oid(head, this.#format), "--negotiation-tip=refs/remotes/*"] : [];
+    const result = await this.#transfer(remote, ["fetch", ...tips, "--verbose", "--porcelain", "--progress", "--no-tags",
+      "--no-recurse-submodules", "--no-write-fetch-head", "--no-auto-maintenance", "orbit", "+" + ref + ":refs/remotes/orbit/" + branch], options).catch(error => {
+        if (error instanceof GitError && error.kind === "branch-missing") return null;
+        throw error;
+      });
+    if (result === null) return null;
     const match = /^.\s+[0-9a-f]+\s+([0-9a-f]+)\s+/.exec(result);
     if (!match) throw new GitError("damaged");
     return oid(match[1]!, this.#format);
