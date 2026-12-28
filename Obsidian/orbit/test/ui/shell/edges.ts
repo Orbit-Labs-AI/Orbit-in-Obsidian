@@ -21,15 +21,20 @@ const needy = operation({ ...named("edges.needy", "缺目标的操作", "Lacks a
 const crewAct = operation({ ...named("edges.crew-act", "团队操作", "Crew act"), input: nothing, when: { workspace: "team" } });
 const mark = operation({ ...named("edges.mark", "标记这篇笔记", "Mark this note"), input: shape({ path: text(400), loud: flag() }) });
 const edges = contract({
-  id: "edges", name: { zh: "边界", en: "Edges" }, operations: { openChooser, guarded, needy, crewAct, mark },
-  gives: [oneView, chooserView, ...[openChooser, guarded, needy, crewAct].flatMap(one => [command(one), way("ribbon", one, { icon: "star" })]),
+  id: "edges", name: { zh: "边界", en: "Edges" }, operations: { guarded, needy, crewAct, mark },
+  gives: [...[guarded, needy, crewAct].flatMap(one => [command(one), way("ribbon", one, { icon: "star" })]),
     way("menu", mark, { at: "file", input: { loud: true } })],
 });
-const edgesModule: Module = { of: edges, load: async () => ({ default: implement(edges, context => ({
+const edgesModule: Module = { of: edges, load: async () => ({ default: implement(edges, () => ({
   operations: {
-    openChooser: () => context.use(screens).open(chooserView), guarded: () => { seen().did.push("guarded"); }, needy: () => {}, crewAct: () => {},
+    guarded: () => { seen().did.push("guarded"); }, needy: () => {}, crewAct: () => {},
     mark: ({ path }) => { seen().did.push("mark:" + path); },
   },
+})) }) };
+
+const items = contract({ id: "items", name: { zh: "项", en: "Items" }, operations: { openChooser }, gives: [oneView, chooserView, command(openChooser), way("ribbon", openChooser, { icon: "star" })] });
+const itemsModule: Module = { of: items, load: async () => ({ default: implement(items, context => ({
+  operations: { openChooser: () => context.use(screens).open(chooserView) },
   gives: { ...says("edges.one", "一项", "One item"), ...says("edges.chooser", "全部项", "All items") } as never,
 })) }) };
 
@@ -55,4 +60,4 @@ export const pocket = place("pocket", "口袋工具", "Pocket tool", { device: "
 export const crew = place("crew", "团队板", "Crew board", { workspace: "team" });
 export const onDesk = place("ondesk", "桌面附件", "Desk extra", {}, [desk.of]);
 
-export const edgeModules: readonly Module[] = [edgesModule, keeperModule, desk, pocket, crew, onDesk];
+export const edgeModules: readonly Module[] = [edgesModule, itemsModule, keeperModule, desk, pocket, crew, onDesk];
