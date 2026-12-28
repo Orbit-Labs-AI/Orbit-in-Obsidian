@@ -30,7 +30,7 @@ export function kernel(host: Host): KernelHost {
       async list(folder) { return [...await local.keys(folder + "/")]; },
       async read(path) {
         const value = (await local.read([path])).get(path);
-        if (typeof value !== "string") throw new Error("ENOENT " + path);
+        if (value !== undefined && typeof value !== "string") throw new Error("Invalid local record " + path);
         return value;
       },
       write: (path, text) => local.write(new Map([[path, text]])),

@@ -18,9 +18,9 @@ export function guarded(files: Storage, writable: () => boolean, tell: Tell): St
   }
   return {
     ...files,
-    async list(folder, cleanFor) {
-      if (!cleanFor || !writable()) return files.list(folder);
-      try { return await files.list(folder, cleanFor); }
+    async list(folder, cleanBefore) {
+      if (!cleanBefore || !writable()) return files.list(folder);
+      try { return await files.list(folder, cleanBefore); }
       catch (error) {
         tell(writeError(error));
         return files.list(folder);
@@ -48,31 +48,33 @@ export function projection(): Local {
 
 export async function recover(files: Storage, local: Local, changed: () => void): Promise<Storage> {
   if (files.keeps === "power") return files;
-  const keys = await local.keys("recover/");
-  if (keys.length) {
-    for (const key of keys) {
-      const path = key.slice("recover/".length);
+  for (const key of await local.keys("recover/")) {
+    const path = key.slice("recover/".length);
+    try {
       const text = (await local.read([key])).get(key);
       if (typeof text !== "string" || !path.startsWith("log/")) { changed(); continue; }
-      const saved = await files.read(path).catch(async error => {
-        if (!(error instanceof Error && error.message.startsWith("ENOENT "))) throw error;
-        try { await files.write(path, text); }
-        catch (failure) {
-          if (failure instanceof UnconfirmedSave) return undefined;
-          throw failure;
+      const saved = await files.read(path);
+      if (saved !== text) {
+        if (saved !== undefined) {
+          const sum = /\.([a-f0-9]{20})\.jsonl$/.exec(path)?.[1];
+          if (!sum || (await hash(text)).slice(0, 20) !== sum || (await hash(saved)).slice(0, 20) === sum) {
+            changed();
+            continue;
+          }
         }
-        return files.read(path);
-      });
-      if (saved === undefined) continue;
-      if (saved !== text) { changed(); continue; }
+        await files.write(path, text);
+        if (await files.read(path) !== text) { changed(); continue; }
+      }
       await local.write(new Map(), [key]);
+    } catch (error) {
+      if (!(error instanceof UnconfirmedSave)) changed();
     }
   }
   return {
     ...files,
     async write(path, text) {
       await files.write(path, text);
-      if (path.startsWith("log/")) await local.write(new Map([["recover/" + path, text]]));
+      if (path.startsWith("log/")) await local.write(new Map([["recover/" + path, text]])).catch(changed);
     },
     async remove(path) {
       await local.write(new Map(), ["recover/" + path]);
@@ -81,35 +83,9 @@ export async function recover(files: Storage, local: Local, changed: () => void)
   };
 }
 
-export function offline(files: Disk): Pick<Host, "disk" | "carrier"> {
-  const checked = new Map<string, { bytes: number; sum: string }>();
-  return {
-    disk: {
-      ...files,
-      async read(path) {
-        const text = await files.read(path);
-        checked.set(path, { bytes: new TextEncoder().encode(text).length, sum: (await hash(text)).slice(0, 20) });
-        return text;
-      },
-      async write(path, text) { checked.delete(path); await files.write(path, text); },
-      async remove(path) { checked.delete(path); await files.remove(path); },
-      watch(look, signal) {
-        files.watch(path => {
-          if (path === undefined) checked.clear();
-          else checked.delete(path);
-          look(path);
-        }, signal);
-      },
-    },
-    carrier: {
-      kind: "none",
-      most: Number.MAX_SAFE_INTEGER,
-      carries: () => ({ yes: true }),
-      arrived({ path, bytes, sum }) {
-        const match = checked.get(path);
-        return match?.bytes === bytes && match.sum === sum ? "yes" : "not-yet";
-      },
-      nudge() {},
-    },
-  };
+export function offline(disk: Disk): Pick<Host, "disk" | "carrier"> {
+  return { disk, carrier: {
+    kind: "folder", most: Number.MAX_SAFE_INTEGER,
+    carries: () => ({ yes: true }), arrived: () => "not-yet", nudge() {},
+  } };
 }

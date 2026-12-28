@@ -157,13 +157,32 @@ test("a phone can replace a file, although Obsidian refuses to rename onto one",
   assert.deepEqual((await adapter.list("Orbit/log/me")).files, ["Orbit/log/me/one.jsonl"]);
 });
 
-test("one file with an odd name does not stop a phone from listing the others", async () => {
+test("a phone restores a displaced file after a crash, even outside the log", async () => {
   const adapter = obsidian(), disk = phone(adapter);
+  await disk.write("Tasks.md", "old");
+  const move = adapter.rename;
+  let displaced = false;
+  adapter.rename = async (from, to) => {
+    if (displaced) throw new Error("interrupted");
+    await move(from, to);
+    displaced = from === "Orbit/Tasks.md";
+  };
+  await assert.rejects(disk.write("Tasks.md", "new"));
+  assert.equal(displaced, true);
+  adapter.rename = move;
+  await phone(adapter).list("log", 2);
+  assert.equal(await disk.read("Tasks.md"), "old");
+  assert.deepEqual((await adapter.list("Orbit")).files, ["Orbit/Tasks.md"]);
+});
+
+test("one file with an odd name does not stop a phone from listing the others", async () => {
+  const ignored: string[] = [], adapter = obsidian(), disk = phone(adapter, path => ignored.push(path));
   await disk.write("log/me/one.jsonl", "act");
   await adapter.write("Orbit/log/me/one (12:30).jsonl", "foreign");
   await adapter.mkdir("Orbit/log/conflict ");
   await adapter.write("Orbit/log/conflict /x.jsonl", "ignored");
   assert.ok((await disk.list("log")).some(file => file.path === "log/me/one.jsonl"));
+  assert.deepEqual(ignored.sort(), ["log/conflict ", "log/me/one (12:30).jsonl"]);
 });
 
 test("one folder with an odd name does not stop a computer from listing the others", { skip: process.platform === "win32" }, async t => {

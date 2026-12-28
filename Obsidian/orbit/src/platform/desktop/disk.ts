@@ -1,6 +1,6 @@
 import { lstat, mkdir, open, readdir, readFile, rename, rm, unlink } from "node:fs/promises";
 import { dirname, join } from "node:path";
-import { abandoned, partial, parts, type Seen, type Storage } from "../host/disk.ts";
+import { listing, partial, parts, type Storage } from "../host/disk.ts";
 
 function absent(error: unknown): boolean {
   return (error as NodeJS.ErrnoException).code === "ENOENT";
@@ -18,9 +18,14 @@ async function inspect(file: string) {
 }
 
 async function flush(dir: string) {
-  const handle = await open(dir, "r");
-  try { await handle.sync(); }
-  finally { await handle.close(); }
+  if (process.platform === "win32") return;
+  try {
+    const handle = await open(dir, "r");
+    try { await handle.sync(); }
+    finally { await handle.close(); }
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code !== "EPERM") throw error;
+  }
 }
 
 export async function exists(folder: string): Promise<boolean> {
@@ -28,7 +33,7 @@ export async function exists(folder: string): Promise<boolean> {
   catch (error) { if (absent(error)) return false; throw error; }
 }
 
-export function computer(root: string): Storage {
+export function computer(root: string, skipped?: (path: string) => void): Storage {
   async function physical(names: string[], create = false): Promise<string> {
     let file = root;
     for (const [index, name] of names.entries()) {
@@ -46,31 +51,22 @@ export function computer(root: string): Storage {
   }
 
   return {
-    keeps: "power",
-    async list(folder, cleanFor) {
-      const seen: Seen[] = [], dirs = [folder];
-      while (dirs.length) {
-        const dir = dirs.pop()!;
-        const base = await physical(dir ? parts(dir) : ["Orbit"]);
-        let entries;
-        try { entries = await readdir(base, { withFileTypes: true }); }
-        catch (error) { if (absent(error)) continue; throw error; }
-        for (const entry of entries) {
-          const path = dir ? dir + "/" + entry.name : entry.name;
-          if (entry.name.startsWith(".")) {
-            if (entry.isFile() && abandoned(path, cleanFor)) await unlink(join(base, entry.name));
-            continue;
-          }
-          if (entry.isDirectory()) dirs.push(path);
-          if (entry.isFile()) {
-            const stat = await inspect(join(base, entry.name));
-            if (stat) seen.push({ path, bytes: stat.size, changed: stat.mtimeMs });
-          }
-        }
-      }
-      return seen;
+    keeps: process.platform === "win32" ? "app" : "power",
+    list: listing({
+      async names(dir) {
+        try { return await readdir(await physical(dir.split("/"))); }
+        catch (error) { if (absent(error)) return []; throw error; }
+      },
+      async stat(path) {
+        const stat = await inspect(join(root, path));
+        if (stat) return { type: stat.isDirectory() ? "folder" : stat.isFile() ? "file" : "other", size: stat.size, mtime: stat.mtimeMs };
+      },
+      remove: path => unlink(join(root, path)),
+    }, skipped),
+    async read(path) {
+      try { return await readFile(await physical(parts(path)), "utf8"); }
+      catch (error) { if (absent(error)) return undefined; throw error; }
     },
-    async read(path) { return readFile(await physical(parts(path)), "utf8"); },
     async write(path, text) {
       const file = await physical(parts(path), true), dir = dirname(file), tmp = join(dir, partial());
       const handle = await open(tmp, "wx");
