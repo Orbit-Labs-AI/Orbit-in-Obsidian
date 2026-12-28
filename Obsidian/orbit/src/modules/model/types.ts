@@ -98,7 +98,7 @@ export interface AccountSummary {
   readonly method: AuthMethodKind;
   readonly status: AccountStatus;
   readonly revision: number;
-  readonly statusDetail?: string | undefined;
+  readonly statusReason?: ReasonDetail | undefined;
   readonly secretRef?: string | undefined;
   readonly allowedModelIds?: readonly string[] | undefined;
 }
@@ -138,6 +138,11 @@ export interface ProviderPolicyConfig {
   readonly verifiedOAuthProviders?: readonly string[] | undefined;
 }
 
+export interface HostActionCapabilities {
+  readonly connectApiKey?: boolean | undefined;
+  readonly startSignIn?: boolean | undefined;
+}
+
 export interface ModelHostPort {
   readonly form: DeviceForm;
   readonly secretStorage: SecretStorageKind;
@@ -151,6 +156,7 @@ export interface AuthMethodCapability {
   readonly method: AuthMethodKind;
   readonly displayName: string;
   readonly availability: FlowAvailability;
+  readonly usableForExistingAccounts: boolean;
   readonly isSubscription: boolean;
   readonly sessionOnly: boolean;
   readonly supportsHardMaxOutputTokens: boolean;
@@ -162,7 +168,6 @@ export interface AuthMethodCapability {
 export interface ProviderCapability {
   readonly id: string;
   readonly name: string;
-  readonly baseUrl?: string | undefined;
   readonly verification: ProviderVerification;
   readonly platformSupported: boolean;
   readonly authMethods: readonly AuthMethodCapability[];
@@ -227,6 +232,8 @@ export interface AnswerLimitRequest {
 
 export interface ResolvedAnswerLimit {
   readonly mode: "enforced" | "guidance";
+  readonly enforcement: "host-payload-required" | "guidance-only";
+  readonly includesThinking: boolean;
   readonly maxOutputTokens: number | null;
   readonly modelMaxTokens: number;
   readonly guidance: AnswerLengthGuidance;
@@ -290,7 +297,7 @@ export interface ModelCapabilityAdapter {
   listAccounts(providerId?: string): readonly AccountSummary[];
   listModels(options?: ListModelsOptions): readonly ModelCapability[];
   resolveSelection(request: ModelSelectionRequest): SelectionResult;
-  revalidateHandle(handle: ResolvedModelHandle): HandleValidationResult;
+  revalidateHandle(handle: ResolvedModelHandle | string): HandleValidationResult;
   connectApiKey(input: ConnectApiKeyRequest, signal?: AbortSignal): Promise<AccountActionResult>;
   startSignIn(input: StartSignInRequest, signal?: AbortSignal): Promise<AccountActionResult>;
   revokeAccount(accountId: string, signal?: AbortSignal): Promise<RevokeAccountResult>;

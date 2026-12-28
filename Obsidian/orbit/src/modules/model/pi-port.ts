@@ -55,7 +55,7 @@ export interface PiBaseModel {
   readonly name: string;
   readonly api: string;
   readonly provider: string;
-  readonly baseUrl: string;
+  readonly baseUrl?: string | undefined;
   readonly input: readonly PiInputModality[];
   readonly inputLimits?: PiInputLimits | undefined;
   readonly cost: PiModelCost;
@@ -67,6 +67,7 @@ export interface PiChatModel extends PiBaseModel {
   readonly type?: "chat" | undefined;
   readonly reasoning: boolean;
   readonly thinkingLevelMap?: PiThinkingLevelMap | undefined;
+  readonly supportedThinkingLevels?: readonly PiThinkingLevel[] | undefined;
   readonly contextWindow: number;
   readonly maxTokens: number;
 }
@@ -134,7 +135,6 @@ export interface ProviderAuthSnapshot {
 export interface ProviderSnapshot {
   readonly id: string;
   readonly name: string;
-  readonly baseUrl?: string | undefined;
   readonly auth: ProviderAuthSnapshot;
   readonly models: readonly PiAnyModel[];
   readonly defaultModelId?: string | undefined;
@@ -163,7 +163,21 @@ export function isClassifierModel(model: PiAnyModel): model is PiClassifierModel
   return getModelType(model) === "classifier";
 }
 
+const VALID_THINKING_LEVELS: ReadonlySet<string> = new Set(PI_THINKING_LEVELS);
+
 export function getSupportedThinkingLevels(model: PiChatModel): readonly PiThinkingLevel[] {
+  if (Array.isArray(model.supportedThinkingLevels)) {
+    const seen = new Set<PiThinkingLevel>();
+    const normalized: PiThinkingLevel[] = [];
+    for (const level of model.supportedThinkingLevels) {
+      if (typeof level !== "string" || !VALID_THINKING_LEVELS.has(level)) continue;
+      const typed = level as PiThinkingLevel;
+      if (seen.has(typed)) continue;
+      seen.add(typed);
+      normalized.push(typed);
+    }
+    return Object.freeze(normalized);
+  }
   if (!model.reasoning) return Object.freeze(["off"] as const);
   const supported = PI_THINKING_LEVELS.filter(level => {
     const mapped = model.thinkingLevelMap?.[level];

@@ -49,7 +49,7 @@ export {
   isProviderVerified,
   supportsHardOutputTokenLimit,
 } from "./policy.ts";
-export { reasonFor, refuse } from "./reasons.ts";
+export { isRefusalCode, reasonFor, refuse } from "./reasons.ts";
 export type {
   AccountActionResult,
   AccountInput,
@@ -68,6 +68,7 @@ export type {
   DeviceForm,
   FlowAvailability,
   HandleValidationResult,
+  HostActionCapabilities,
   ListModelsOptions,
   ModelCapability,
   ModelCapabilityAdapter,

@@ -165,3 +165,68 @@ test("projectPiCatalogue produces structuredClone-safe plain data and isolates t
   assert.equal(openai.auth.oauth?.isSubscription, true);
   assert.equal(openai.models.length, 3);
 });
+
+test("resolveAnswerLimit states host-payload enforcement scope including thinking and refuses unverified routes or below-minimum caps", () => {
+  const guidance = resolveAnswerLimit(SAMPLE_MODELS.openaiChat, "api-key", "openai");
+  assert.equal(guidance.ok, true);
+  assert.equal(guidance.limit.enforcement, "guidance-only");
+  assert.equal(guidance.limit.includesThinking, false);
+
+  const enforced = resolveAnswerLimit(SAMPLE_MODELS.anthropicAlwaysThink, "api-key", "anthropic", {
+    maxOutputTokens: 2_048,
+  }, "high");
+  assert.equal(enforced.ok, true);
+  assert.equal(enforced.limit.mode, "enforced");
+  assert.equal(enforced.limit.enforcement, "host-payload-required");
+  assert.equal(enforced.limit.includesThinking, true);
+
+  const belowOpenAiMin = resolveAnswerLimit(SAMPLE_MODELS.openaiChat, "api-key", "openai", {
+    maxOutputTokens: 8,
+  }, "high");
+  assert.equal(belowOpenAiMin.ok, false);
+  assert.equal(belowOpenAiMin.code, "hard-output-limit-unsupported");
+
+  const unverifiedRoute = resolveAnswerLimit(SAMPLE_MODELS.bedrockChat, "api-key", "amazon-bedrock", {
+    maxOutputTokens: 1_024,
+  });
+  assert.equal(unverifiedRoute.ok, false);
+  assert.equal(unverifiedRoute.code, "hard-output-limit-unsupported");
+});
+
+test("worker-provided supportedThinkingLevels cross as plain data and transport URLs are stripped from projected snapshots", () => {
+  const workerModel = {
+    id: "worker-chat",
+    name: "Worker Chat",
+    api: "openai-responses",
+    provider: "openai",
+    baseUrl: "https://user:pass@proxy.example.invalid/v1?api_key=SYNTHETIC-URL-SECRET#frag",
+    reasoning: true,
+    supportedThinkingLevels: ["low", "high"] as const,
+    input: ["text"] as const,
+    cost: { input: 1, output: 2, cacheRead: 0, cacheWrite: 0 },
+    contextWindow: 128_000,
+    maxTokens: 16_384,
+  };
+  assert.deepEqual(getSupportedThinkingLevels(workerModel), ["low", "high"]);
+  const refusedMedium = validateThinkingLevel(workerModel, "medium");
+  assert.equal(refusedMedium.ok, false);
+  assert.equal(refusedMedium.code, "unsupported-thinking-level");
+  assert.deepEqual(refusedMedium.supported, ["low", "high"]);
+
+  const snapshot = projectPiCatalogue({
+    revision: 3,
+    providers: [
+      {
+        id: "openai",
+        name: "OpenAI",
+        auth: { apiKey: { name: "OpenAI API key", interactiveLogin: true } },
+        models: [workerModel],
+      },
+    ],
+  });
+  const serialized = JSON.stringify(snapshot);
+  assert.equal(serialized.includes("SYNTHETIC-URL-SECRET"), false);
+  assert.equal(serialized.includes("proxy.example.invalid"), false);
+  assert.equal(serialized.includes("user:pass"), false);
+  assert.equal(serialized.includes("baseUrl"), false);
+});

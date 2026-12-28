@@ -1,9 +1,11 @@
-import type { ProviderSnapshot } from "./pi-port.ts";
+import { getModelType, type ProviderSnapshot } from "./pi-port.ts";
 import { reasonFor } from "./reasons.ts";
 import type {
   AuthMethodCapability,
   AuthMethodKind,
   DeviceForm,
+  FlowAvailability,
+  HostActionCapabilities,
   ProviderPolicyConfig,
   ProviderVerification,
   ReasonDetail,
@@ -36,6 +38,13 @@ const CLASSIFIER_EXCLUDED_SUBSCRIPTION_PROVIDERS: ReadonlySet<string> = new Set(
   "openai-codex",
 ]);
 
+const VERIFIED_HARD_OUTPUT_LIMIT_APIS: ReadonlySet<string> = new Set([
+  "openai-responses",
+  "openai-completions",
+  "anthropic-messages",
+  "google-generative-ai",
+]);
+
 export function isBedrockProvider(provider: ProviderSnapshot): boolean {
   if (provider.id === "amazon-bedrock") return true;
   return provider.models.length > 0 && provider.models.every(m => m.api === "bedrock-converse-stream");
@@ -52,8 +61,15 @@ export function isOAuthGranted(providerId: string, policy?: ProviderPolicyConfig
   return policy?.verifiedOAuthProviders?.includes(providerId) === true;
 }
 
-export function supportsHardOutputTokenLimit(providerId: string, method: AuthMethodKind): boolean {
+export function supportsHardOutputTokenLimit(
+  providerId: string,
+  method: AuthMethodKind,
+  api?: string,
+): boolean {
   if (method === "oauth-subscription" && HARD_OUTPUT_LIMIT_EXCLUDED_SUBSCRIPTION_PROVIDERS.has(providerId)) {
+    return false;
+  }
+  if (api !== undefined && !VERIFIED_HARD_OUTPUT_LIMIT_APIS.has(api)) {
     return false;
   }
   return true;
@@ -68,6 +84,7 @@ export function evaluateProviderPolicy(
   form: DeviceForm,
   secretStorage: SecretStorageKind,
   policy?: ProviderPolicyConfig,
+  hostActions?: HostActionCapabilities,
 ): Readonly<{
   verification: ProviderVerification;
   platformSupported: boolean;
@@ -77,162 +94,116 @@ export function evaluateProviderPolicy(
   const verified = isProviderVerified(provider.id, policy) || isOAuthGranted(provider.id, policy);
   const verification: ProviderVerification = verified ? "verified" : "unverified";
   const bedrockOnPhone = form === "phone" && isBedrockProvider(provider);
+  const hasVerifiedHardCapModel = provider.models.some(
+    m => getModelType(m) === "chat" && VERIFIED_HARD_OUTPUT_LIMIT_APIS.has(m.api),
+  );
   const authMethods: AuthMethodCapability[] = [];
 
   if (provider.auth.apiKey) {
     const method: AuthMethodKind = provider.auth.apiKey.interactiveLogin ? "api-key" : "ambient";
+    let policyAvailability: FlowAvailability;
+    let policyReason: ReasonDetail | undefined;
+    let sessionOnly = false;
+
     if (bedrockOnPhone) {
-      authMethods.push(Object.freeze({
-        method,
-        displayName: provider.auth.apiKey.name,
-        availability: "unavailable",
-        isSubscription: false,
-        sessionOnly: false,
-        supportsHardMaxOutputTokens: true,
-        reason: reasonFor("bedrock-unsupported-on-phone"),
-      }));
+      policyAvailability = "unavailable";
+      policyReason = reasonFor("bedrock-unsupported-on-phone");
     } else if (method === "ambient") {
       if (form === "phone") {
-        authMethods.push(Object.freeze({
-          method,
-          displayName: provider.auth.apiKey.name,
-          availability: "unavailable",
-          isSubscription: false,
-          sessionOnly: false,
-          supportsHardMaxOutputTokens: true,
-          reason: reasonFor("ambient-unavailable-on-phone"),
-        }));
+        policyAvailability = "unavailable";
+        policyReason = reasonFor("ambient-unavailable-on-phone");
       } else if (isProviderVerified(provider.id, policy)) {
-        authMethods.push(Object.freeze({
-          method,
-          displayName: provider.auth.apiKey.name,
-          availability: "supported",
-          isSubscription: false,
-          sessionOnly: false,
-          supportsHardMaxOutputTokens: true,
-        }));
+        policyAvailability = "supported";
       } else {
-        authMethods.push(Object.freeze({
-          method,
-          displayName: provider.auth.apiKey.name,
-          availability: "unverified",
-          isSubscription: false,
-          sessionOnly: false,
-          supportsHardMaxOutputTokens: true,
-          reason: reasonFor("provider-unverified"),
-        }));
+        policyAvailability = "unverified";
+        policyReason = reasonFor("provider-unverified");
       }
     } else if (secretStorage === "unavailable") {
-      authMethods.push(Object.freeze({
-        method,
-        displayName: provider.auth.apiKey.name,
-        availability: "unavailable",
-        isSubscription: false,
-        sessionOnly: false,
-        supportsHardMaxOutputTokens: true,
-        reason: reasonFor("secret-storage-unavailable"),
-      }));
-    } else if (isProviderVerified(provider.id, policy)) {
-      authMethods.push(Object.freeze({
-        method,
-        displayName: provider.auth.apiKey.name,
-        availability: "supported",
-        isSubscription: false,
-        sessionOnly: secretStorage === "session-only",
-        supportsHardMaxOutputTokens: true,
-      }));
+      policyAvailability = "unavailable";
+      policyReason = reasonFor("secret-storage-unavailable");
     } else {
-      authMethods.push(Object.freeze({
-        method,
-        displayName: provider.auth.apiKey.name,
-        availability: "unverified",
-        isSubscription: false,
-        sessionOnly: secretStorage === "session-only",
-        supportsHardMaxOutputTokens: true,
-        reason: reasonFor("provider-unverified"),
-      }));
+      sessionOnly = secretStorage === "session-only";
+      if (isProviderVerified(provider.id, policy)) {
+        policyAvailability = "supported";
+      } else {
+        policyAvailability = "unverified";
+        policyReason = reasonFor("provider-unverified");
+      }
     }
+
+    const usableForExistingAccounts = policyAvailability === "supported";
+    const missingConnectAction = usableForExistingAccounts
+      && method === "api-key"
+      && hostActions?.connectApiKey === false;
+    const availability: FlowAvailability = missingConnectAction ? "unavailable" : policyAvailability;
+    const reason = missingConnectAction ? reasonFor("host-action-unavailable") : policyReason;
+
+    authMethods.push(Object.freeze({
+      method,
+      displayName: provider.auth.apiKey.name,
+      availability,
+      usableForExistingAccounts,
+      isSubscription: false,
+      sessionOnly,
+      supportsHardMaxOutputTokens: usableForExistingAccounts
+        && hasVerifiedHardCapModel
+        && supportsHardOutputTokenLimit(provider.id, method),
+      ...(reason !== undefined ? { reason } : {}),
+    }));
   }
 
   if (provider.auth.oauth) {
     const isSub = provider.auth.oauth.isSubscription;
     const method: AuthMethodKind = isSub ? "oauth-subscription" : "oauth";
-    const hardCap = supportsHardOutputTokenLimit(provider.id, method);
     const extras = {
       ...(provider.auth.oauth.loginLabel !== undefined ? { loginLabel: provider.auth.oauth.loginLabel } : {}),
       ...(provider.auth.oauth.signedInLabel !== undefined ? { signedInLabel: provider.auth.oauth.signedInLabel } : {}),
     };
 
+    let policyAvailability: FlowAvailability;
+    let policyReason: ReasonDetail | undefined;
+
     if (PROHIBITED_SUBSCRIPTION_OAUTH_PROVIDERS.has(provider.id)) {
-      authMethods.push(Object.freeze({
-        method,
-        displayName: provider.auth.oauth.name,
-        availability: "unavailable",
-        isSubscription: isSub,
-        sessionOnly: false,
-        supportsHardMaxOutputTokens: hardCap,
-        ...extras,
-        reason: reasonFor("subscription-prohibited-by-provider"),
-      }));
+      policyAvailability = "unavailable";
+      policyReason = reasonFor("subscription-prohibited-by-provider");
     } else if (bedrockOnPhone) {
-      authMethods.push(Object.freeze({
-        method,
-        displayName: provider.auth.oauth.name,
-        availability: "unavailable",
-        isSubscription: isSub,
-        sessionOnly: false,
-        supportsHardMaxOutputTokens: hardCap,
-        ...extras,
-        reason: reasonFor("bedrock-unsupported-on-phone"),
-      }));
+      policyAvailability = "unavailable";
+      policyReason = reasonFor("bedrock-unsupported-on-phone");
     } else if (form === "phone") {
-      authMethods.push(Object.freeze({
-        method,
-        displayName: provider.auth.oauth.name,
-        availability: "unavailable",
-        isSubscription: isSub,
-        sessionOnly: false,
-        supportsHardMaxOutputTokens: hardCap,
-        ...extras,
-        reason: reasonFor("oauth-node-only-on-phone"),
-      }));
+      policyAvailability = "unavailable";
+      policyReason = reasonFor("oauth-node-only-on-phone");
     } else if (isOAuthGranted(provider.id, policy)) {
-      authMethods.push(Object.freeze({
-        method,
-        displayName: provider.auth.oauth.name,
-        availability: "supported",
-        isSubscription: isSub,
-        sessionOnly: false,
-        supportsHardMaxOutputTokens: hardCap,
-        ...extras,
-      }));
+      policyAvailability = "supported";
     } else if (CLIENT_REGISTRATION_REQUIRED_OAUTH_PROVIDERS.has(provider.id)) {
-      authMethods.push(Object.freeze({
-        method,
-        displayName: provider.auth.oauth.name,
-        availability: "unavailable",
-        isSubscription: isSub,
-        sessionOnly: false,
-        supportsHardMaxOutputTokens: hardCap,
-        ...extras,
-        reason: reasonFor("oauth-client-unregistered"),
-      }));
+      policyAvailability = "unavailable";
+      policyReason = reasonFor("oauth-client-unregistered");
     } else {
-      authMethods.push(Object.freeze({
-        method,
-        displayName: provider.auth.oauth.name,
-        availability: "unverified",
-        isSubscription: isSub,
-        sessionOnly: false,
-        supportsHardMaxOutputTokens: hardCap,
-        ...extras,
-        reason: reasonFor(isSub ? "subscription-terms-unverified" : "provider-unverified"),
-      }));
+      policyAvailability = "unverified";
+      policyReason = reasonFor(isSub ? "subscription-terms-unverified" : "provider-unverified");
     }
+
+    const usableForExistingAccounts = policyAvailability === "supported";
+    const missingSignInAction = usableForExistingAccounts && hostActions?.startSignIn === false;
+    const availability: FlowAvailability = missingSignInAction ? "unavailable" : policyAvailability;
+    const reason = missingSignInAction ? reasonFor("host-action-unavailable") : policyReason;
+
+    authMethods.push(Object.freeze({
+      method,
+      displayName: provider.auth.oauth.name,
+      availability,
+      usableForExistingAccounts,
+      isSubscription: isSub,
+      sessionOnly: false,
+      supportsHardMaxOutputTokens: usableForExistingAccounts
+        && hasVerifiedHardCapModel
+        && supportsHardOutputTokenLimit(provider.id, method),
+      ...extras,
+      ...(reason !== undefined ? { reason } : {}),
+    }));
   }
 
   const platformSupported = !bedrockOnPhone && authMethods.some(m => {
-    if (m.availability === "supported") return true;
+    if (m.usableForExistingAccounts || m.availability === "supported") return true;
     const code = m.reason?.code;
     return code !== "oauth-node-only-on-phone"
       && code !== "bedrock-unsupported-on-phone"

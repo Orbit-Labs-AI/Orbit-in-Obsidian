@@ -111,3 +111,52 @@ test("unavailable secret storage marks API key flows unavailable while session-o
   assert.equal(openaiKeySession?.availability, "supported");
   assert.equal(openaiKeySession?.sessionOnly, true);
 });
+
+test("missing host actions mark connect flows unavailable while preserving policy refusals, existing-account usability and honest hard-limit flags", () => {
+  const { host, setForm } = createTestHost({
+    form: "computer",
+    secretStorage: "keychain",
+    omitActions: true,
+    policy: {
+      verifiedProviders: ["amazon-bedrock"],
+      verifiedOAuthProviders: ["openai", "google-ai-ultra"],
+    },
+  });
+  const adapter = createModelCapabilityAdapter(host);
+
+  const openai = adapter.inspectProvider("openai");
+  assert.ok(openai);
+  const openaiKey = openai.authMethods.find(m => m.method === "api-key");
+  const openaiSub = openai.authMethods.find(m => m.method === "oauth-subscription");
+  assert.equal(openaiKey?.availability, "unavailable");
+  assert.equal(openaiKey?.reason?.code, "host-action-unavailable");
+  assert.equal(openaiKey?.usableForExistingAccounts, true);
+  assert.equal(openaiKey?.supportsHardMaxOutputTokens, true);
+  assert.equal(openaiSub?.availability, "unavailable");
+  assert.equal(openaiSub?.reason?.code, "host-action-unavailable");
+  assert.equal(openaiSub?.usableForExistingAccounts, true);
+  assert.equal(openaiSub?.supportsHardMaxOutputTokens, false);
+
+  const anthropicSub = adapter.inspectProvider("anthropic")?.authMethods.find(m => m.method === "oauth-subscription");
+  assert.equal(anthropicSub?.availability, "unavailable");
+  assert.equal(anthropicSub?.reason?.code, "subscription-prohibited-by-provider");
+  assert.equal(anthropicSub?.usableForExistingAccounts, false);
+
+  const xaiKey = adapter.inspectProvider("xai")?.authMethods.find(m => m.method === "api-key");
+  assert.equal(xaiKey?.availability, "unverified");
+  assert.equal(xaiKey?.reason?.code, "provider-unverified");
+  assert.equal(xaiKey?.usableForExistingAccounts, false);
+  assert.equal(xaiKey?.supportsHardMaxOutputTokens, false);
+
+  const bedrockKey = adapter.inspectProvider("amazon-bedrock")?.authMethods.find(m => m.method === "api-key");
+  assert.equal(bedrockKey?.supportsHardMaxOutputTokens, false);
+
+  const ultraSub = adapter.inspectProvider("google-ai-ultra")?.authMethods.find(m => m.method === "oauth-subscription");
+  assert.equal(ultraSub?.supportsHardMaxOutputTokens, false);
+
+  setForm("phone");
+  const openaiPhoneSub = adapter.inspectProvider("openai")?.authMethods.find(m => m.method === "oauth-subscription");
+  assert.equal(openaiPhoneSub?.availability, "unavailable");
+  assert.equal(openaiPhoneSub?.reason?.code, "oauth-node-only-on-phone");
+  assert.equal(openaiPhoneSub?.usableForExistingAccounts, false);
+});

@@ -14,7 +14,6 @@ import {
   type PiModelCost,
   type PiProvider,
   type PiThinkingLevel,
-  type PiThinkingLevelMap,
   type ProviderAuthSnapshot,
   type ProviderSnapshot,
 } from "./pi-port.ts";
@@ -28,6 +27,8 @@ import type {
   AuthMethodKind,
   ThinkingValidationResult,
 } from "./types.ts";
+
+const OPENAI_RESPONSES_MIN_OUTPUT_TOKENS = 16;
 
 function cloneResize(resize: PiImageResizeOptions | undefined): PiImageResizeOptions | undefined {
   if (!resize) return undefined;
@@ -78,19 +79,6 @@ function cloneCost(cost: PiModelCost): PiModelCost {
   });
 }
 
-function cloneThinkingLevelMap(map: PiThinkingLevelMap | undefined): PiThinkingLevelMap | undefined {
-  if (!map) return undefined;
-  return Object.freeze({
-    ...(map.off !== undefined ? { off: map.off } : {}),
-    ...(map.minimal !== undefined ? { minimal: map.minimal } : {}),
-    ...(map.low !== undefined ? { low: map.low } : {}),
-    ...(map.medium !== undefined ? { medium: map.medium } : {}),
-    ...(map.high !== undefined ? { high: map.high } : {}),
-    ...(map.xhigh !== undefined ? { xhigh: map.xhigh } : {}),
-    ...(map.max !== undefined ? { max: map.max } : {}),
-  });
-}
-
 export function cloneModel(model: PiAnyModel): PiAnyModel {
   const inputLimits = cloneInputLimits(model.inputLimits);
   const base = {
@@ -98,7 +86,6 @@ export function cloneModel(model: PiAnyModel): PiAnyModel {
     name: model.name,
     api: model.api,
     provider: model.provider,
-    baseUrl: model.baseUrl,
     input: Object.freeze([...model.input]),
     ...(inputLimits !== undefined ? { inputLimits } : {}),
     cost: cloneCost(model.cost),
@@ -123,12 +110,11 @@ export function cloneModel(model: PiAnyModel): PiAnyModel {
   }
 
   const chat = model as PiChatModel;
-  const thinkingLevelMap = cloneThinkingLevelMap(chat.thinkingLevelMap);
   return Object.freeze({
     ...base,
     type: "chat" as const,
     reasoning: Boolean(chat.reasoning),
-    ...(thinkingLevelMap !== undefined ? { thinkingLevelMap } : {}),
+    supportedThinkingLevels: getSupportedThinkingLevels(chat),
     contextWindow: chat.contextWindow,
     maxTokens: chat.maxTokens,
   });
@@ -180,7 +166,6 @@ export function projectPiProvider(provider: PiProvider): ProviderSnapshot {
   return Object.freeze({
     id: provider.id,
     name: provider.name,
-    ...(provider.baseUrl !== undefined ? { baseUrl: provider.baseUrl } : {}),
     auth: projectProviderAuth(provider),
     models,
     ...(defaultModelId !== undefined ? { defaultModelId } : {}),
@@ -201,7 +186,6 @@ export function projectPiCatalogue(source: CatalogueSource, revision?: number): 
       return Object.freeze({
         id: p.id,
         name: p.name,
-        ...(p.baseUrl !== undefined ? { baseUrl: p.baseUrl } : {}),
         auth: Object.freeze({
           ...(p.auth.apiKey !== undefined ? { apiKey: Object.freeze({ ...p.auth.apiKey }) } : {}),
           ...(p.auth.oauth !== undefined ? { oauth: Object.freeze({ ...p.auth.oauth }) } : {}),
@@ -313,6 +297,7 @@ export function resolveAnswerLimit(
   method: AuthMethodKind,
   providerId: string,
   request?: AnswerLimitRequest,
+  _thinkingLevel?: PiThinkingLevel,
 ): AnswerLimitResult {
   const guidance = request?.guidance ?? "as-needed";
   const modelMaxTokens = model.maxTokens;
@@ -323,6 +308,8 @@ export function resolveAnswerLimit(
       ok: true as const,
       limit: Object.freeze({
         mode: "guidance" as const,
+        enforcement: "guidance-only" as const,
+        includesThinking: false,
         maxOutputTokens: null,
         modelMaxTokens,
         guidance,
@@ -334,11 +321,19 @@ export function resolveAnswerLimit(
     return refuse("invalid-output-token-limit");
   }
 
-  if (modelMaxTokens > 0 && requested > modelMaxTokens) {
+  if (!Number.isInteger(modelMaxTokens) || modelMaxTokens < 1) {
+    return refuse("hard-output-limit-unsupported");
+  }
+
+  if (requested > modelMaxTokens) {
     return refuse("output-token-limit-exceeded");
   }
 
-  if (!supportsHardOutputTokenLimit(providerId, method)) {
+  if (!supportsHardOutputTokenLimit(providerId, method, model.api)) {
+    return refuse("hard-output-limit-unsupported");
+  }
+
+  if (model.api === "openai-responses" && requested < OPENAI_RESPONSES_MIN_OUTPUT_TOKENS) {
     return refuse("hard-output-limit-unsupported");
   }
 
@@ -346,6 +341,8 @@ export function resolveAnswerLimit(
     ok: true as const,
     limit: Object.freeze({
       mode: "enforced" as const,
+      enforcement: "host-payload-required" as const,
+      includesThinking: true,
       maxOutputTokens: requested,
       modelMaxTokens,
       guidance,

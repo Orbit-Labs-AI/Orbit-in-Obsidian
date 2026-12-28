@@ -500,3 +500,501 @@ test("rejects unsupported auth methods, stale catalogue revision, method drift, 
   assert.equal(apiDrift.ok, false);
   assert.equal(apiDrift.code, "stale-model-selection");
 });
+
+test("revalidation refuses changed prices, modalities, input limits or answer limits while allowing unrelated catalogue refreshes", () => {
+  const { host, setProviders } = createTestHost({
+    form: "computer",
+    accounts: [
+      {
+        accountId: "acc-openai-1",
+        providerId: "openai",
+        label: "Primary",
+        method: "api-key",
+        status: "ready",
+        revision: 1,
+        secretRef: "openai-primary",
+      },
+    ],
+  });
+  const adapter = createModelCapabilityAdapter(host);
+
+  const selected = adapter.resolveSelection({
+    providerId: "openai",
+    modelId: SAMPLE_MODELS.openaiChat.id,
+    accountId: "acc-openai-1",
+    thinkingLevel: "high",
+    attachments: [
+      { kind: "image", messageIndex: 0, bytes: 1_000 },
+      { kind: "image", messageIndex: 0, bytes: 1_000 },
+    ],
+    answerLimit: { maxOutputTokens: 4_096 },
+  });
+  assert.equal(selected.ok, true);
+
+  setProviders(
+    createSyntheticProviders({
+      openaiModels: [
+        { ...SAMPLE_MODELS.openaiChat, cost: { ...SAMPLE_MODELS.openaiChat.cost, output: 40 } },
+      ],
+    }),
+    1,
+  );
+  const priceDriftSameRev = adapter.revalidateHandle(selected.handle);
+  assert.equal(priceDriftSameRev.ok, false);
+  assert.equal(priceDriftSameRev.code, "stale-model-selection");
+
+  setProviders(
+    createSyntheticProviders({
+      openaiModels: [{ ...SAMPLE_MODELS.openaiChat, maxTokens: 2_048 }],
+    }),
+    2,
+  );
+  const limitExceeded = adapter.revalidateHandle(selected.handle);
+  assert.equal(limitExceeded.ok, false);
+  assert.equal(limitExceeded.code, "output-token-limit-exceeded");
+
+  setProviders(
+    createSyntheticProviders({
+      openaiModels: [{ ...SAMPLE_MODELS.openaiChat, maxTokens: 8_192 }],
+    }),
+    3,
+  );
+  const ceilingChanged = adapter.revalidateHandle(selected.handle);
+  assert.equal(ceilingChanged.ok, false);
+  assert.equal(ceilingChanged.code, "stale-model-selection");
+
+  setProviders(
+    createSyntheticProviders({
+      openaiModels: [
+        {
+          ...SAMPLE_MODELS.openaiChat,
+          inputLimits: { maxRequestBytes: 20_000_000, images: { maxPerMessage: 1, maxPerRequest: 8 } },
+        },
+      ],
+    }),
+    4,
+  );
+  const tightenedImages = adapter.revalidateHandle(selected.handle);
+  assert.equal(tightenedImages.ok, false);
+  assert.equal(tightenedImages.code, "too-many-images-per-message");
+
+  setProviders(
+    createSyntheticProviders({
+      openaiModels: [{ ...SAMPLE_MODELS.openaiChat, input: ["text"] }],
+    }),
+    5,
+  );
+  const droppedImage = adapter.revalidateHandle(selected.handle);
+  assert.equal(droppedImage.ok, false);
+  assert.equal(droppedImage.code, "image-attachment-unsupported");
+
+  setProviders(
+    createSyntheticProviders({
+      anthropicModels: [
+        { ...SAMPLE_MODELS.anthropicAlwaysThink, cost: { ...SAMPLE_MODELS.anthropicAlwaysThink.cost, output: 30 } },
+      ],
+    }),
+    6,
+  );
+  const unrelatedRefresh = adapter.revalidateHandle(selected.handle);
+  assert.equal(unrelatedRefresh.ok, true);
+  assert.equal(unrelatedRefresh.handle.catalogueRevision, 6);
+  assert.equal(adapter.revalidateHandle(unrelatedRefresh.handle).ok, true);
+
+  const textOnlySelection = adapter.resolveSelection({
+    providerId: "openai",
+    modelId: SAMPLE_MODELS.openaiChat.id,
+    accountId: "acc-openai-1",
+  });
+  assert.equal(textOnlySelection.ok, true);
+  setProviders(
+    createSyntheticProviders({
+      openaiModels: [{ ...SAMPLE_MODELS.openaiChat, input: ["text"] }],
+    }),
+    7,
+  );
+  const modalityDriftNoAttachments = adapter.revalidateHandle(textOnlySelection.handle);
+  assert.equal(modalityDriftNoAttachments.ok, false);
+  assert.equal(modalityDriftNoAttachments.code, "stale-model-selection");
+});
+
+test("host-authoritative binding accepts opaque handleId keys and structuredClone copies while rejecting forged, tampered or cross-adapter handles", () => {
+  const { host } = createTestHost({
+    form: "computer",
+    accounts: [
+      {
+        accountId: "acc-a",
+        providerId: "openai",
+        label: "A",
+        method: "api-key",
+        status: "ready",
+        revision: 1,
+      },
+      {
+        accountId: "acc-b",
+        providerId: "openai",
+        label: "B",
+        method: "api-key",
+        status: "ready",
+        revision: 1,
+      },
+    ],
+  });
+  const adapter = createModelCapabilityAdapter(host);
+  const otherAdapter = createModelCapabilityAdapter(host);
+
+  const selA = adapter.resolveSelection({
+    providerId: "openai",
+    modelId: SAMPLE_MODELS.openaiChat.id,
+    accountId: "acc-a",
+  });
+  const selB = adapter.resolveSelection({
+    providerId: "openai",
+    modelId: SAMPLE_MODELS.openaiChat.id,
+    accountId: "acc-b",
+  });
+  assert.equal(selA.ok, true);
+  assert.equal(selB.ok, true);
+
+  assert.equal(selA.handle.handleId.includes("acc-a"), false);
+  assert.equal(adapter.revalidateHandle(selA.handle.handleId).ok, true);
+  assert.equal(adapter.revalidateHandle(structuredClone(selA.handle)).ok, true);
+
+  const swappedHandleId = adapter.revalidateHandle({ ...selA.handle, handleId: selB.handle.handleId });
+  assert.equal(swappedHandleId.ok, false);
+  assert.equal(swappedHandleId.code, "invalid-selection");
+
+  const tamperedPrice = adapter.revalidateHandle({
+    ...selA.handle,
+    cost: { ...selA.handle.cost, output: 1 },
+  });
+  assert.equal(tamperedPrice.ok, false);
+  assert.equal(tamperedPrice.code, "invalid-selection");
+
+  const forgedKey = adapter.revalidateHandle("handle:999:forged");
+  assert.equal(forgedKey.ok, false);
+  assert.equal(forgedKey.code, "invalid-selection");
+
+  const crossAdapter = otherAdapter.revalidateHandle(selA.handle);
+  assert.equal(crossAdapter.ok, false);
+  assert.equal(crossAdapter.code, "invalid-selection");
+
+  assert.equal(adapter.revalidateHandle(selA.handle).ok, true);
+});
+
+test("existing ready accounts remain usable when host omits connect and sign-in actions", async () => {
+  const { host } = createTestHost({
+    form: "computer",
+    omitActions: true,
+    policy: { verifiedOAuthProviders: ["openai"] },
+    accounts: [
+      {
+        accountId: "acc-existing-key",
+        providerId: "openai",
+        label: "Existing Key",
+        method: "api-key",
+        status: "ready",
+        revision: 1,
+        secretRef: "openai-existing",
+      },
+      {
+        accountId: "acc-existing-oauth",
+        providerId: "openai",
+        label: "Existing OAuth",
+        method: "oauth-subscription",
+        status: "ready",
+        revision: 2,
+      },
+    ],
+  });
+  const adapter = createModelCapabilityAdapter(host);
+
+  const inspected = adapter.inspectProvider("openai");
+  assert.ok(inspected);
+  assert.equal(inspected.readyAccountCount, 2);
+  for (const flow of inspected.authMethods) {
+    assert.equal(flow.availability, "unavailable");
+    assert.equal(flow.reason?.code, "host-action-unavailable");
+    assert.equal(flow.usableForExistingAccounts, true);
+  }
+
+  const addKey = await adapter.connectApiKey({ providerId: "openai", label: "New Key" });
+  assert.equal(addKey.ok, false);
+  assert.equal(addKey.code, "host-action-unavailable");
+
+  const addOAuth = await adapter.startSignIn({
+    providerId: "openai",
+    label: "New OAuth",
+    method: "oauth-subscription",
+  });
+  assert.equal(addOAuth.ok, false);
+  assert.equal(addOAuth.code, "host-action-unavailable");
+
+  assert.equal(adapter.listModels({ providerId: "openai", accountId: "acc-existing-key" }).length, 3);
+  assert.equal(adapter.listModels({ providerId: "openai", accountId: "acc-existing-oauth" }).length, 2);
+
+  const keySel = adapter.resolveSelection({
+    providerId: "openai",
+    modelId: SAMPLE_MODELS.openaiChat.id,
+    accountId: "acc-existing-key",
+  });
+  assert.equal(keySel.ok, true);
+  assert.equal(adapter.revalidateHandle(keySel.handle).ok, true);
+
+  const oauthSel = adapter.resolveSelection({
+    providerId: "openai",
+    modelId: SAMPLE_MODELS.openaiChat.id,
+    accountId: "acc-existing-oauth",
+  });
+  assert.equal(oauthSel.ok, true);
+  assert.equal(adapter.revalidateHandle(oauthSel.handle).ok, true);
+});
+
+test("strips free-form account errors, raw host rejection messages and endpoint URLs", async () => {
+  const leakyModel = {
+    ...SAMPLE_MODELS.openaiChat,
+    baseUrl: "https://user:pass@proxy.example.invalid/v1?api_key=SYNTHETIC-ENDPOINT-LEAK",
+  };
+  const leakyProvider = {
+    ...createSyntheticProviders({ openaiModels: [leakyModel] })[0]!,
+    baseUrl: "https://user:pass@proxy.example.invalid/v1?token=SYNTHETIC-PROVIDER-LEAK",
+  };
+  const adapter = createModelCapabilityAdapter({
+    form: "computer",
+    secretStorage: "keychain",
+    catalogue: {
+      getProviders: () => [leakyProvider],
+      getProvider: id => (id === "openai" ? leakyProvider : undefined),
+    },
+    catalogueRevision: 1,
+    accounts: {
+      listAccounts: () => [
+        {
+          accountId: "acc-err",
+          providerId: "openai",
+          label: "Broken",
+          method: "api-key",
+          status: "error",
+          revision: 1,
+          statusDetail: "Bearer SYNTHETIC-DETAIL-LEAK refused",
+        },
+        {
+          accountId: "acc-throw-filter",
+          providerId: "openai",
+          label: "Filter Throw",
+          method: "api-key",
+          status: "ready",
+          revision: 1,
+        },
+      ],
+      getAccount: id =>
+        id === "acc-err"
+          ? {
+              accountId: "acc-err",
+              providerId: "openai",
+              label: "Broken",
+              method: "api-key",
+              status: "error",
+              revision: 1,
+              statusDetail: "Bearer SYNTHETIC-DETAIL-LEAK refused",
+            }
+          : id === "acc-throw-filter"
+            ? {
+                accountId: "acc-throw-filter",
+                providerId: "openai",
+                label: "Filter Throw",
+                method: "api-key",
+                status: "ready",
+                revision: 1,
+              }
+            : undefined,
+      filterAccountModels() {
+        throw new Error("SYNTHETIC-FILTER-ERROR-LEAK");
+      },
+      async connectApiKey() {
+        throw new Error("HTTP 401 Bearer SYNTHETIC-CONNECT-LEAK");
+      },
+      async startSignIn() {
+        return {
+          ok: false,
+          code: "not-a-real-code" as never,
+          text: { en: "SYNTHETIC-UNKNOWN-CODE-LEAK", zh: "SYNTHETIC-UNKNOWN-CODE-LEAK" },
+        };
+      },
+      async revokeAccount() {
+        throw new Error("SYNTHETIC-REVOKE-LEAK");
+      },
+      async recheckAccount() {
+        throw new Error("SYNTHETIC-RECHECK-LEAK");
+      },
+    },
+    policy: { verifiedOAuthProviders: ["openai"] },
+  });
+
+  const listed = adapter.listAccounts("openai");
+  assert.equal(JSON.stringify(listed).includes("SYNTHETIC-DETAIL-LEAK"), false);
+  const errAccount = listed.find(a => a.accountId === "acc-err");
+  assert.equal(errAccount?.statusReason?.code, "account-unavailable");
+
+  const inspected = adapter.inspectProvider("openai");
+  assert.ok(inspected);
+  assert.equal(JSON.stringify(inspected).includes("SYNTHETIC-PROVIDER-LEAK"), false);
+  assert.equal(JSON.stringify(inspected).includes("proxy.example.invalid"), false);
+
+  const models = adapter.listModels({ providerId: "openai" });
+  assert.equal(JSON.stringify(models).includes("SYNTHETIC-ENDPOINT-LEAK"), false);
+
+  const filteredSel = adapter.resolveSelection({
+    providerId: "openai",
+    modelId: leakyModel.id,
+    accountId: "acc-throw-filter",
+  });
+  assert.equal(filteredSel.ok, false);
+  assert.equal(filteredSel.code, "model-not-available-for-account");
+  assert.equal(JSON.stringify(filteredSel).includes("SYNTHETIC-FILTER-ERROR-LEAK"), false);
+
+  const connectRes = await adapter.connectApiKey({ providerId: "openai", label: "Work" });
+  assert.equal(connectRes.ok, false);
+  assert.equal(connectRes.code, "account-unavailable");
+  assert.equal(JSON.stringify(connectRes).includes("SYNTHETIC-CONNECT-LEAK"), false);
+
+  const signInRes = await adapter.startSignIn({
+    providerId: "openai",
+    label: "Work",
+    method: "oauth-subscription",
+  });
+  assert.equal(signInRes.ok, false);
+  assert.equal(signInRes.code, "account-unavailable");
+  assert.equal(JSON.stringify(signInRes).includes("SYNTHETIC-UNKNOWN-CODE-LEAK"), false);
+
+  const revokeRes = await adapter.revokeAccount("acc-err");
+  assert.equal(revokeRes.ok, false);
+  assert.equal(revokeRes.code, "account-unavailable");
+  assert.equal(JSON.stringify(revokeRes).includes("SYNTHETIC-REVOKE-LEAK"), false);
+
+  const recheckRes = await adapter.recheckAccount("acc-err");
+  assert.equal(recheckRes.ok, false);
+  assert.equal(recheckRes.code, "account-unavailable");
+  assert.equal(JSON.stringify(recheckRes).includes("SYNTHETIC-RECHECK-LEAK"), false);
+});
+
+test("single-provider lookups avoid full-catalogue scans and reuse projected worker snapshots per revision", () => {
+  const providers = createSyntheticProviders();
+  const byId = new Map(providers.map(p => [p.id, p]));
+  let getAllCount = 0;
+  let getOneCount = 0;
+
+  const adapter = createModelCapabilityAdapter({
+    form: "computer",
+    secretStorage: "keychain",
+    catalogue: {
+      getProviders() {
+        getAllCount += 1;
+        return providers;
+      },
+      getProvider(id: string) {
+        getOneCount += 1;
+        return byId.get(id);
+      },
+    },
+    catalogueRevision: 1,
+    accounts: {
+      listAccounts: () => [
+        {
+          accountId: "acc-1",
+          providerId: "openai",
+          label: "Main",
+          method: "api-key",
+          status: "ready",
+          revision: 1,
+        },
+      ],
+      getAccount: id =>
+        id === "acc-1"
+          ? {
+              accountId: "acc-1",
+              providerId: "openai",
+              label: "Main",
+              method: "api-key",
+              status: "ready",
+              revision: 1,
+            }
+          : undefined,
+    },
+  });
+
+  assert.ok(adapter.inspectProvider("openai"));
+  assert.equal(adapter.listModels({ providerId: "openai" }).length, 3);
+  const sel = adapter.resolveSelection({
+    providerId: "openai",
+    modelId: SAMPLE_MODELS.openaiChat.id,
+    accountId: "acc-1",
+  });
+  assert.equal(sel.ok, true);
+  assert.equal(adapter.revalidateHandle(sel.handle).ok, true);
+  assert.equal(getAllCount, 0);
+  assert.equal(getOneCount, 4);
+
+  let snapshotModelsReads = 0;
+  const workerSnapshot = {
+    revision: 1,
+    providers: [
+      {
+        id: "openai",
+        name: "OpenAI",
+        auth: { apiKey: { name: "OpenAI API key", interactiveLogin: true } },
+        get models() {
+          snapshotModelsReads += 1;
+          return [
+            {
+              ...SAMPLE_MODELS.openaiChat,
+              supportedThinkingLevels: ["low", "high"] as const,
+            },
+          ];
+        },
+      },
+    ],
+  };
+
+  const snapAdapter = createModelCapabilityAdapter({
+    form: "computer",
+    secretStorage: "keychain",
+    catalogue: workerSnapshot,
+    accounts: {
+      listAccounts: () => [
+        {
+          accountId: "acc-1",
+          providerId: "openai",
+          label: "Main",
+          method: "api-key",
+          status: "ready",
+          revision: 1,
+        },
+      ],
+      getAccount: id =>
+        id === "acc-1"
+          ? {
+              accountId: "acc-1",
+              providerId: "openai",
+              label: "Main",
+              method: "api-key",
+              status: "ready",
+              revision: 1,
+            }
+          : undefined,
+    },
+  });
+
+  assert.ok(snapAdapter.inspectProvider("openai"));
+  assert.equal(snapAdapter.listModels({ providerId: "openai" }).length, 1);
+  const snapSel = snapAdapter.resolveSelection({
+    providerId: "openai",
+    modelId: SAMPLE_MODELS.openaiChat.id,
+    accountId: "acc-1",
+    thinkingLevel: "high",
+  });
+  assert.equal(snapSel.ok, true);
+  assert.deepEqual(snapSel.handle.supportedThinkingLevels, ["low", "high"]);
+  assert.equal(snapAdapter.revalidateHandle(snapSel.handle).ok, true);
+  assert.equal(snapshotModelsReads, 1);
+});

@@ -130,14 +130,18 @@ const TEXTS: Readonly<Record<RefusalCode, BilingualText>> = Object.freeze({
     en: "Output token limit exceeds this model's maximum output tokens.",
   },
   "hard-output-limit-unsupported": {
-    zh: "当前账号的登录方式不支持强制输出 Token 限额，仅可使用长度提示。",
-    en: "This account sign-in method does not enforce a hard output token cap; use length guidance instead.",
+    zh: "当前路线、账号方式或所选上限不支持强制输出 Token 限额，仅可使用长度提示或更高上限。",
+    en: "This route, sign-in method, or requested cap cannot enforce a hard output token limit; use length guidance or a supported cap.",
   },
   "invalid-selection": {
     zh: "所选参数无效。",
     en: "The selection input is invalid.",
   },
 });
+
+export function isRefusalCode(value: unknown): value is RefusalCode {
+  return typeof value === "string" && Object.hasOwn(TEXTS, value);
+}
 
 export function reasonFor(code: RefusalCode): ReasonDetail {
   return Object.freeze({
