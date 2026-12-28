@@ -1,0 +1,30 @@
+# What the Orbit host guarantees
+
+English | [简体中文](README.zh-CN.md)
+
+> [!CAUTION]
+> This developer guide was written by an agent and awaits human review.
+
+[Startup](../../main.ts) checks for ES2024 and Web Locks before importing the kernel and [module registry](../../modules/index.ts). Use iOS 17.4 or newer, or a current Android WebView. Obsidian need not wait for disk access. Wait for `plugin.ready` and check `plugin.running` before using Orbit. Windows of one app share a kernel. A second owner of a local image waits for a browser lock. On quit Orbit drains pending work, but waits at most 5 seconds for a stuck start or close.
+
+Before opening the kernel, the host checks the [Team store and settings paths](location.ts) once. A Team record, a Team-only setting or a directory it cannot check means Team. An old plugin folder alone does not count. A Personal vault stays solo. If Team data arrives while Orbit is open, restart Orbit before working with it. Callers of `Orbit.open` must supply `setup.workspace`.
+
+## What survives
+
+[File writes](disk.ts) stage UTF-8 text under a unique hidden name beside the destination. On a phone, Orbit moves an existing file aside before publishing the new one. If interrupted, it restores the old file when the destination is missing. The first scan cleans Orbit’s own staging files throughout `Orbit/` after a day. An invalid entry is reported and skipped.
+
+[Desktop](../desktop/disk.ts) flushes the file, renames it and flushes its folder where supported. Windows cannot promise a folder flush. There and on phones the guarantee covers an app exit, not a power cut. [Recovery](storage.ts) checks a local copy of each new log file on the next start. It restores a missing file. It replaces a damaged file only when the copy matches the digest in the name and the file does not. Otherwise it keeps both and tells you. Reading a file locally never proves delivery to another device. Unless the sync method is known, small files stay.
+
+[IndexedDB](local.ts) stores the local image, drafts, author ID and device key outside the vault. If the database cannot open, Orbit reads files without allowing changes. Shared files cannot restore a missing local draft or key. A device without Ed25519 support has no signing key.
+
+## Which device opens the folder
+
+[The profile](location.ts) recognises the same desktop volume and folder number. A different number at the old path requires confirmation. Where no number is available, including on phones, the same location must also have an intact log file written by this device. Otherwise Orbit asks before reusing private data. No marker travels with the files. The local author ID stays the same when the displayed name changes. A missing name displays as **Me** in English and **我** in Chinese.
+
+A new location gets a separate image and key. When the log identifies one previous device here, Orbit asks once. Choose **Use previous device** only if you moved the vault. This brings its drafts, key and author to the new location. Reopening the old folder creates a fresh device and tells you. **Keep as copy**, **New vault** or no answer leaves the original untouched. If another writer starts using this device’s own log folder after a disk copy, Orbit creates a new device and key and restarts.
+
+## When work runs
+
+Startup and wake check the log. Vault events name individual changed paths. On desktop, returning to a visible window does not trigger another scan unless the clock or time zone changed. Phones also check on return. Without a resume or time-change event, a clock jump in a window that stays focused may go unnoticed until the next focus or visibility change. There is no polling.
+
+The [isolated Obsidian test](../../../test/platform/host/obsidian.mjs) uses synthetic vaults. Run it from the repository root with `node --test-timeout=20000 Obsidian/orbit/test/platform/host/obsidian.mjs`.

@@ -1,0 +1,32 @@
+export {
+  fromNote,
+  type ExportOmission,
+  type ExportOmissionKind,
+  type FromNoteResult,
+  type NoteEmbedTarget,
+  type NoteExportWays,
+  type ResolvedMermaid,
+  type ResolvedNoteEmbed,
+  type ResolvedPicture,
+} from "./note.ts";
+export {
+  ExportRefusalError,
+  buildNoteWays,
+  detectImageKind,
+  inspectNotesForWord,
+  mergeOmissions,
+  mergeStillDocuments,
+  readImageDimensions,
+  renderStillToWordBytes,
+  runExportOperation,
+  type ExportFormat,
+  type ExportMultiMode,
+  type ExportRefusalCode,
+  type ExportRunDeps,
+  type ExportRunInput,
+  type ExportRunOutput,
+  type ExportRunProgress,
+  type WordInspectionResult,
+  type WordInspectionStats,
+} from "./run.ts";
+export { ExportModule } from "./module.ts";

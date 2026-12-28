@@ -1,0 +1,34 @@
+# Writing an Orbit module
+
+English | [简体中文](README.zh-CN.md)
+
+> [!CAUTION]
+> An agent wrote this guide. It awaits human review.
+
+Import [the kernel API](index.ts), not another module’s implementation. The [reading list and review examples](../../test/kernel/declarations.test.ts) run without Obsidian. Declare the records, operations, settings, events and contributions before loading the implementation. Name dependencies in `needs`. Register cleanup with `context.defer`; dependants stop first.
+
+## What may change
+
+Use one operation for the button and the tool. If the caller cannot see an existing record that the operation would change, the entire call fails with `missing`, including writes inside `tx.do`. Declare what it may write with `writes`. Use `only` for a limited set of new values and `takes` to name personal decisions the operation may replace. An agent cannot set a value reserved for a person, even by creating a record, settling a conflict or undoing another operation.
+
+Pass the displayed `$.revision` as `expect` before judging, deleting or settling. An agent also needs it before replacing a person’s value, except in quiet fields or when the declaration only permits clearing a judgement with `null`. For several records pass all their revisions on the outer call. Fetch first with `looking`, then decide synchronously with the transaction. Use `tx.do` for a write named in `with`. If a subtask changed, the whole decision fails and the refusal identifies it.
+
+For a dry run, give `dry: true` and the same request key as the intended call. Repeat with the plan’s seal as `plan`. A note button requires `inNotes` and a real press. It may use that press for one preview and one matching run. For an agent that must ask, show the pending plan from `questions`; the person calls `agree` with a fresh press. A yes applies once to that caller, key and plan. Unanswered plans expire after a day.
+
+Reuse a request key only for the same work. Ask `caller.became` for an earlier result. External work keeps its answer on the originating device. If the result is `uncertain`, check the destination before repeating it. Two disconnected devices may both have acted.
+
+## What remains visible
+
+Read through the caller’s view. `live` follows rows and `answer` follows a read operation. Draw synchronously and use the callback’s caller for automatic actions. A click belongs to the person. Closing a view ends the watches, not a call already sent. Use `signal` or `stop()` to cancel. A view has one second in `leaving` to save its draft.
+
+In a read operation, `eye.deletedOf(tasks)` lists the caller’s visible trash in creation order for a collection the module owns. A deleted record stays in the trash with an `incomplete` question while an edit waits for a missing act. Restore it with `tx.restore(tasks, key)` and no other field change on that record. If a parent must be reopened, do that first.
+
+Undo restores a previous value only where the change still stands alone. If a split cannot restore the original step, undo keeps the new subtask. In general, undo removes newly created records only if it can reverse every other change in their collection. Records created through `with` in another module’s collection stay if no operation can delete them. Read `kept` for paths left untouched. A missing predecessor is not an empty value. After a choice between rivals, review the earlier values and use `resolveConflict` again with the current revision. See the [store format](store/README.md) for replay and incomplete records.
+
+The person layer of a solo workspace uses `module@me` on every device. The act still names the local author. After joining a team, this device uses those values only for the person who worked alone here, and only where `module@<person>` has no value. Device choices still take precedence.
+
+## What happens later
+
+Use a signal for current listeners and a follower for work that must survive a restart. `asOf()` reads the record after the event; `now()` reads it today. A follower can run again. Use its caller for writes, and pass that caller to `emit`, jobs and services across asynchronous steps. The chain ends after eight automatic steps.
+
+Schedule work with `context.work`. Keys belong to one module. Yield with `breathe()`; work without a sign of life times out after 60 seconds. A module with `alarms: true` sets alarms from its records at startup and after wake. With `one-of-mine` another device can ring after ten minutes if the most recently used one has not reported ringing.
