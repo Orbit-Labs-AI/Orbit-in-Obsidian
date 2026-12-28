@@ -74,6 +74,20 @@ export const patterns: readonly Proof[] = [
       assert.equal(await screen.run(() => (window as unknown as { retries: number }).retries), 1);
       await screen.run(() => { (window as unknown as { release(): void }).release(); });
       await screen.rest(30);
+      await screen.run(() => {
+        orbit.clear();
+        orbit.stand("fail-deny", () => orbit.createElement(orbit.FailedState, {
+          cause: ["读不到", "No"],
+          detailsOpen: true,
+          details: { raw: "x" },
+          onCopy: () => Promise.reject(new Error("denied")),
+        }), "width:360px");
+      });
+      await screen.rest(30);
+      await screen.click(await screen.at("#fail-deny .orbit-failed-state-copy button"));
+      await screen.rest(50);
+      assert.match(await screen.run(() => document.querySelector("#fail-deny .orbit-failed-state-copy")?.textContent ?? ""), /复制失败/);
+      assert.equal(await screen.run(() => (document.querySelector("#fail-deny .orbit-failed-state-copy")?.textContent ?? "").includes("已复制")), false);
     },
   },
   {
@@ -85,9 +99,9 @@ export const patterns: readonly Proof[] = [
           kind: "skeleton",
           shape: "rows",
           count: 3,
-          delay: 300,
-          slowAfter: 550,
-          deadline: 850,
+          delay: 250,
+          slowAfter: 500,
+          deadline: 1150,
           status: ["正在等待服务器…", "Waiting for server…"],
           onCancel: () => { (window as unknown as { canceled: number }).canceled += 1; },
           onRetry: () => { (window as unknown as { retried: number }).retried += 1; },
@@ -96,20 +110,101 @@ export const patterns: readonly Proof[] = [
       });
       await screen.rest(40);
       assert.equal(await screen.run(() => document.querySelector("#load .orbit-loading-state-skeleton")), null);
-      await screen.rest(310);
+      await screen.rest(260);
       assert.equal(await screen.run(() => document.querySelectorAll("#load .orbit-loading-state-row").length), 3);
       assert.equal(await screen.run(() => document.querySelector("#load .orbit-loading-state-slow")), null);
       await screen.rest(260);
       assert.ok(await screen.run(() => document.querySelector("#load .orbit-loading-state-slow") !== null));
       await screen.click(await screen.at("#load .orbit-loading-state-slow .orbit-button"));
       assert.equal(await screen.run(() => (window as unknown as { canceled: number }).canceled), 1);
-      await screen.rest(320);
+      await screen.rest(680);
       assert.ok(await screen.run(() => document.querySelector("#load .orbit-failed-state") !== null));
       assert.equal(await screen.run(() => (window as unknown as { timedOut: number }).timedOut), 1);
       await screen.click(await screen.at("#load .orbit-failed-state .orbit-button"));
       await screen.rest(30);
       assert.equal(await screen.run(() => (window as unknown as { retried: number }).retried), 1);
       assert.equal(await screen.run(() => document.querySelector("#load .orbit-failed-state")), null);
+
+      const prog = await screen.run(async () => {
+        orbit.clear();
+        const n = orbit.state(0);
+        orbit.stand("load-prog", () => orbit.h(orbit.LoadingState, {
+          kind: "line",
+          delay: 180,
+          slowAfter: 420,
+          deadline: 0,
+          done: n.value,
+          total: 100,
+          status: ["正在建立索引", "Indexing"],
+          onCancel: () => {},
+        }), "width:400px");
+        let barShown = 0;
+        let cancelShown = 0;
+        for (let i = 0; i < 10; i += 1) {
+          await new Promise(r => setTimeout(r, 60));
+          n.value += 1;
+          await new Promise(requestAnimationFrame);
+          if (document.querySelector("#load-prog [role='progressbar']")) barShown += 1;
+          if (document.querySelector("#load-prog .orbit-loading-state-slow button")) cancelShown += 1;
+        }
+        return { barShown, cancelShown };
+      });
+      assert.ok(prog.barShown > 0 && prog.cancelShown > 0, `clock reset on progress: ${JSON.stringify(prog)}`);
+
+      const steady = await screen.run(async () => {
+        orbit.clear();
+        const tick = orbit.state(0);
+        orbit.stand("load-redraw", () => {
+          tick.value;
+          return orbit.h(orbit.LoadingState, { delay: 150, slowAfter: 5000, deadline: 0, count: 4 });
+        }, "width:400px");
+        const rows = () => document.querySelectorAll("#load-redraw .orbit-loading-state-row").length;
+        await new Promise(r => setTimeout(r, 220));
+        const before = rows();
+        tick.value += 1;
+        await new Promise(r => setTimeout(r, 40));
+        const after = rows();
+        return { before, after };
+      });
+      assert.deepEqual(steady, { before: 4, after: 4 }, "parent redraw must not restart skeleton grace timer");
+
+      await screen.run(() => {
+        orbit.clear();
+        const draft = orbit.state("");
+        Object.assign(window, { loadDraft: draft });
+        orbit.stand("load-ref", () => orbit.h(orbit.LoadingState, {
+          kind: "line",
+          delay: 0,
+          slowAfter: 120,
+          deadline: 320,
+        }, orbit.h(orbit.TextField, { label: ["回复", "Reply"], value: draft })), "width:400px");
+      });
+      await screen.click(await screen.at("#load-ref input"));
+      await screen.type("写了一半的回复");
+      await screen.run(() => { Object.assign(window, { loadInputNode: document.querySelector("#load-ref input") }); });
+      await screen.rest(380);
+      const atTimeout = await screen.run(() => {
+        const input = document.querySelector<HTMLInputElement>("#load-ref input");
+        const failed = document.querySelector("#load-ref .orbit-failed-state");
+        const content = document.querySelector("#load-ref .orbit-loading-state-content");
+        return {
+          sameNode: input === (window as unknown as { loadInputNode: Element | null }).loadInputNode,
+          value: input?.value,
+          hasFailed: failed !== null,
+          failedAbove: Boolean(failed && content && failed.getBoundingClientRect().bottom <= content.getBoundingClientRect().top + 4),
+        };
+      });
+      assert.deepEqual(atTimeout, { sameNode: true, value: "写了一半的回复", hasFailed: true, failedAbove: true });
+      await screen.click(await screen.at("#load-ref .orbit-failed-state button"));
+      await screen.rest(60);
+      const afterRetry = await screen.run(() => ({
+        value: document.querySelector<HTMLInputElement>("#load-ref input")?.value,
+        sameNode: document.querySelector("#load-ref input") === (window as unknown as { loadInputNode: Element | null }).loadInputNode,
+        active: document.activeElement?.tagName,
+      }));
+      assert.equal(afterRetry.value, "写了一半的回复");
+      assert.equal(afterRetry.sameNode, true);
+      assert.notEqual(afterRetry.active, "BODY", "focus stays inside after Retry");
     },
   },
   {
@@ -256,6 +351,33 @@ export const patterns: readonly Proof[] = [
         await screen.run(() => { orbit.clear(); });
         assert.equal(await screen.run(() => (window as unknown as { thrBox: { stats: { composerEnds: number } } }).thrBox.stats.composerEnds), 1);
       }
+
+      await screen.run(() => {
+        const body = (text: string) => ({ key: text, draw(el: HTMLElement, life: { own(end: () => void): void }) { const p = el.ownerDocument.createElement("p"); p.className = "orbit"; p.textContent = text; el.append(p); life.own(() => el.replaceChildren()); } });
+        const entries = Array.from({ length: 30 }, (_, i) => ({ id: `s${i}`, author: { name: "林澈", kind: "person" as const }, at: "2026-12-28T16:20:00+08:00", body: body(`第 ${i} 条`) }));
+        orbit.stand("thr-sib", () => [
+          orbit.h(orbit.Button, { label: ["返回", "Back"], tone: "quiet", onPress: () => {} }),
+          orbit.h(orbit.AlertBar, { text: ["讨论已解决", "Thread resolved"], exits: [{ label: ["重新打开", "Reopen"], onPress: () => {} }] }),
+          orbit.h(orbit.Thread, {
+            label: ["带顶部条的讨论", "Thread with siblings"],
+            entries,
+            composer: { mount(el, life) { const ta = el.ownerDocument.createElement("textarea"); ta.className = "orbit"; ta.rows = 2; el.append(ta); life.own(() => el.replaceChildren()); } },
+          }),
+        ], "width:420px;height:385px");
+      });
+      await screen.rest(100);
+      const sib = await screen.run(() => {
+        const box = document.querySelector<HTMLElement>("#thr-sib")!.getBoundingClientRect();
+        const back = document.querySelector<HTMLElement>("#thr-sib > .orbit-root > .orbit-button")!.getBoundingClientRect();
+        const foot = document.querySelector<HTMLElement>("#thr-sib .orbit-thread-foot")!.getBoundingClientRect();
+        const thr = document.querySelector<HTMLElement>("#thr-sib .orbit-thread")!.getBoundingClientRect();
+        return {
+          boxH: Math.round(box.height),
+          thrFits: thr.height < box.height && foot.bottom <= box.bottom + 2,
+          backCompact: back.width < 160,
+        };
+      });
+      assert.deepEqual(sib, { boxH: 385, thrFits: true, backCompact: true });
     },
   },
   {
@@ -342,6 +464,49 @@ export const patterns: readonly Proof[] = [
         }));
       }
       assert.ok(announcements[0]! > 0 && announcements[1]! > 0, `both finished answers must announce: ${JSON.stringify(announcements)}`);
+
+      await screen.run(() => {
+        orbit.clear();
+        const make = (window as unknown as { thrU: { make: (i: number, m?: unknown) => Record<string, unknown> } }).thrU.make;
+        const list = orbit.state(Array.from({ length: 12 }, (_, i) => make(i, { streaming: i === 11 })));
+        const outcome = orbit.state<readonly [string, string] | undefined>(undefined);
+        Object.assign(window, { thrA: { list, outcome } });
+        orbit.stand("thr-a", () => orbit.h(orbit.Thread, {
+          label: ["批准讨论", "Approval thread"],
+          entries: list.value as never,
+          announce: outcome.value,
+        }), "width:360px;height:360px");
+      });
+      await screen.rest(80);
+      await screen.run(() => {
+        const st = (window as unknown as { thrA: { list: { value: Record<string, unknown>[]; peek(): Record<string, unknown>[] }; outcome: { value: readonly [string, string] | undefined } } }).thrA;
+        st.outcome.value = ["等待批准。", "Waiting approval."];
+        st.list.value = st.list.peek().map((item, idx) => idx === 11 ? {
+          ...item,
+          streaming: false,
+          block: orbit.h(orbit.InteractiveBlock, {
+            kind: "approval",
+            title: ["批准修改", "Approve edit"],
+            state: "waiting",
+            by: { name: "AlphainO", kind: "agent", model: "Opus" },
+            primary: { label: ["批准", "Apply"], onPress: () => {} },
+            secondary: [{ label: ["拒绝", "Reject"], onPress: () => {} }],
+          }),
+        } : item);
+      });
+      await screen.rest(100);
+      const approvalSeen = await screen.run(() => {
+        const s = document.querySelector<HTMLElement>("#thr-a .orbit-thread-stream")!;
+        const blk = document.querySelector<HTMLElement>("#thr-a .orbit-interactive-block")!;
+        const live = document.querySelector<HTMLElement>("#thr-a .orbit-thread > [role='status']")!;
+        const sr = s.getBoundingClientRect();
+        const br = blk.getBoundingClientRect();
+        return {
+          announced: live.textContent,
+          blockVisible: br.bottom <= sr.bottom + 8 && br.top >= sr.top - 8,
+        };
+      });
+      assert.deepEqual(approvalSeen, { announced: "等待批准。", blockVisible: true });
 
       await screen.run(() => { orbit.clear(); });
 
@@ -526,6 +691,11 @@ export const patterns: readonly Proof[] = [
         }, orbit.createElement("p", { class: "orbit" }, "148.0 g -> 146.7 g")), "width:420px;padding:12px");
       });
       await screen.rest(40);
+      const frame = await screen.run(() => {
+        const cs = getComputedStyle(document.querySelector("#blk .orbit-interactive-block")!);
+        return { left: cs.borderLeftWidth, right: cs.borderRightWidth, top: cs.borderTopWidth, bottom: cs.borderBottomWidth, radius: cs.borderRadius };
+      });
+      assert.deepEqual(frame, { left: "0px", right: "0px", top: "1px", bottom: "1px", radius: "0px" });
       assert.equal(await screen.run(() => document.querySelector("#blk .orbit-interactive-block-head .orbit-toolbar") !== null), true);
       assert.equal(await screen.run(() => {
         const icon = document.querySelector("#blk .orbit-interactive-block-icon")!.getBoundingClientRect();
@@ -541,6 +711,7 @@ export const patterns: readonly Proof[] = [
       await screen.run(() => { (window as unknown as { blk: { mode: { value: string } } }).blk.mode.value = "frozen"; });
       await screen.rest(40);
       assert.equal(await screen.run(() => document.querySelectorAll("#blk button").length), 0);
+      assert.equal(await screen.run(() => getComputedStyle(document.querySelector("#blk .orbit-interactive-block")!).borderTopStyle), "dashed");
     },
   },
 ];

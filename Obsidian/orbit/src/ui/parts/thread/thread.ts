@@ -251,6 +251,7 @@ export const Thread = component({
     onResolve: s.optional(s.act()),
     onReopen: s.optional(s.act()),
     onStop: s.optional(s.act()),
+    announce: s.optional(s.words()),
     composer: s.optional(s.own<ThreadComposer>()),
     footer: s.optional(s.slot()),
   },
@@ -452,7 +453,7 @@ export const Thread = component({
   };
 
   ui.drawn(() => {
-    const { entries, firstUnread, at, status, place } = ui.props.peek();
+    const { entries, firstUnread, at, status, place, announce } = ui.props.peek();
 
     if (place !== currentPlace) {
       currentPlace = place;
@@ -561,7 +562,7 @@ export const Thread = component({
 
     const streamingNow = entries.some(entry => entry.streaming);
     const last = entries.at(-1);
-    const sig = `${entries.length}:${last?.id ?? ""}:${last?.body.key ?? ""}`;
+    const sig = `${entries.length}:${last?.id ?? ""}:${last?.body.key ?? ""}:${Boolean(last?.block)}`;
     if (sig !== prevSig) {
       const hadPrev = prevSig !== "";
       prevSig = sig;
@@ -577,7 +578,7 @@ export const Thread = component({
     if (streamingNow && !wasStreaming) {
       announcement.value = "";
     } else if (wasStreaming && !streamingNow) {
-      announcement.value = ui.say("summaryDone");
+      announcement.value = announce ? ui.say(announce) : ui.say("summaryDone");
     }
     wasStreaming = streamingNow;
 

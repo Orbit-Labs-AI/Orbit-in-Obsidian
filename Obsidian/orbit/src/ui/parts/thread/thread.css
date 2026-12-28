@@ -4,10 +4,13 @@
     display: flex;
     flex-direction: column;
     flex: 1 1 auto;
-    block-size: 100%;
     min-block-size: 0;
     inline-size: 100%;
     overflow-wrap: anywhere;
+  }
+
+  .orbit-thread:only-child {
+    block-size: 100%;
   }
 
   .orbit-thread-head {

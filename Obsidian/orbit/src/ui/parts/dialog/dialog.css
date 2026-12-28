@@ -128,6 +128,31 @@
     gap: 10px;
   }
 
+  .orbit-dialog-body:has(> .orbit-dialog-text > .orbit-thread) {
+    display: flex;
+    flex-direction: column;
+    overflow: hidden;
+  }
+
+  .orbit-dialog-text:has(> .orbit-thread),
+  .orbit-dialog-aside:has(> .orbit-thread) {
+    display: flex;
+    flex-direction: column;
+    flex: 1 1 auto;
+    block-size: 100%;
+    min-block-size: 0;
+  }
+
+  .orbit-dialog-text:has(> .orbit-thread) > :not(.orbit-thread),
+  .orbit-dialog-aside:has(> .orbit-thread) > :not(.orbit-thread) {
+    flex: none;
+  }
+
+  .orbit-dialog-text:has(> .orbit-thread) > :is(.orbit-button, .orbit-unfolding-action),
+  .orbit-dialog-aside:has(> .orbit-thread) > :is(.orbit-button, .orbit-unfolding-action) {
+    align-self: flex-start;
+  }
+
   .orbit-dialog-body[inert] {
     position: absolute;
     inset: 0;

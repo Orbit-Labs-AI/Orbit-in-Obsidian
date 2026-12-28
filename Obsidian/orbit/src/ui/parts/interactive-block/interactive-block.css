@@ -2,15 +2,15 @@
   .orbit-interactive-block {
     position: relative;
     display: grid;
+    gap: 10px;
     inline-size: 100%;
-    border: 1px solid var(--orbit-line);
-    border-radius: var(--orbit-round);
-    background: var(--orbit-ground);
+    padding-block: 10px;
+    border-block: 1px solid var(--orbit-line);
     overflow-wrap: anywhere;
   }
 
   .orbit-interactive-block[data-state="frozen"] {
-    border-style: dashed;
+    border-block-style: dashed;
   }
 
   .orbit-interactive-block-head {
@@ -19,8 +19,6 @@
     align-items: center;
     justify-content: space-between;
     gap: 6px 12px;
-    padding: 8px 12px;
-    border-bottom: 1px solid var(--orbit-line);
   }
 
   .orbit-interactive-block-head-left {
@@ -63,7 +61,6 @@
   }
 
   .orbit-interactive-block-body {
-    padding: 12px;
     overflow-y: auto;
     display: grid;
     gap: 8px;
@@ -75,9 +72,13 @@
     align-items: center;
     justify-content: space-between;
     gap: 8px 12px;
-    padding: 8px 12px;
-    border-top: 1px solid var(--orbit-line);
     font-size: var(--orbit-side);
+  }
+
+  .orbit-interactive-block-by {
+    display: inline-flex;
+    align-items: center;
+    min-inline-size: 0;
   }
 
   .orbit-interactive-block-foot-actions {
