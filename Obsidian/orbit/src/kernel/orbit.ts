@@ -225,12 +225,28 @@ export class Orbit {
   static async open(host: Host, modules: readonly Module[], setup: Setup): Promise<Orbit> {
     const opening = slot(Orbit.#homes, host.local, async () => {
       let head = await memory(host);
-      if (head?.personal && setup.workspace.kind === "team" && head.personal.owner !== (setup.person ?? "me")) head = undefined;
-      if (host.device && head && host.device.id !== head.device) {
-        const { mine, ...kept } = head;
-        head = { ...kept, device: host.device.id, origins: "" };
+      const device = host.device?.id ?? head?.device ?? host.random(10);
+      const person = setup.person ?? "me", prior = head?.personal?.owner;
+      let linked: string | undefined;
+      if (setup.workspace.kind === "team") {
+        const path = "private/first-owner.json", saved = await host.local.read(path);
+        if (saved) {
+          const binding = JSON.parse(saved);
+          if (binding.device === device && binding.person === person) linked = binding.author;
+        } else if (prior && prior !== person && head?.device === device && (head.more as Kept)?.soloPerson === prior &&
+            (prior === "me" || /^[a-f0-9]{32}$/.test(prior)) && person !== "me") {
+          await writeWhole(host.local, path, JSON.stringify({ device, person, author: prior }));
+          linked = prior;
+        }
+        if (prior && prior !== person && prior !== linked) head = undefined;
       }
-      const orbit = new Orbit(host, host.device?.id ?? head?.device ?? host.random(10), modules, setup);
+      if (head && device !== head.device) {
+        const { mine, ...kept } = head;
+        if (kept.personal) delete kept.personal.mine;
+        head = { ...kept, device, origins: "" };
+      }
+      const orbit = new Orbit(host, device, modules, setup);
+      orbit.store.log.linked = linked;
       try { await orbit.#open(head); return orbit; } catch (error) { orbit.#stop.abort(); orbit.work.end(); throw error; }
     });
     const orbit = await opening.catch(error => { Orbit.#homes.delete(host.local); throw error; });

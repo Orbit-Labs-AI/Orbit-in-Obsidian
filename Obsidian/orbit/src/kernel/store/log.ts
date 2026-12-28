@@ -38,6 +38,23 @@ export class Log {
   readonly shared: Writer;
   readonly personal = new Writer("private/log", "");
   readonly privacy: PrivateFolder;
+  readonly groups = new Set<string>();
+  linked: string | undefined;
+  #warned = false;
+
+  soloGroup(): string {
+    if (!this.groups.size) this.groups.add(this.#host.random(24));
+    return this.groups.values().next().value!;
+  }
+
+  #belongs(act: Act): boolean {
+    const owner = this.privacy.owner;
+    if (owner === undefined || act.by.person === owner || act.by.person === this.linked) {
+      if (act.solo) this.groups.add(act.solo);
+      return true;
+    }
+    return !!act.solo && this.groups.has(act.solo);
+  }
   #writer(path: string): Writer { return path.startsWith("private/") ? this.personal : this.shared; }
   #local = new Set<string>();
   #carried(writer: Writer): boolean { return writer !== this.personal || this.privacy.carried; }
@@ -180,7 +197,7 @@ export class Log {
       for (let j = begin; j < i; j++) {
         const entry = decoded[j]!;
         if (typeof entry !== "object" || !("act" in entry)) { if (entry !== "newer") broken.add(j + 1); continue; }
-        if (writer === this.personal && this.privacy.owner !== undefined && entry.by.person !== this.privacy.owner) { foreign = true; continue; }
+        if (writer === this.personal && !this.#belongs(entry)) { foreign = true; continue; }
         acts.push(entry);
         if (seal.sum && this.#markers.has(seal.sum)) {
           if (!this.owns(entry) && entry.n > writer.recovered) { writer.mine = entry.act; writer.recovered = entry.n; }
@@ -216,7 +233,7 @@ export class Log {
   }
 
   async *look(changed?: Iterable<string>, audit = false): AsyncIterable<[string, Act[]]> {
-    const names = new Set(changed ?? await this.#list());
+    const before = this.groups.size, names = new Set(changed ?? await this.#list());
     if (!changed) {
       for (const name of this.files.keys()) if (!names.has(name)) {
         if (name.startsWith(`${this.#writer(name).folder}/${this.#device}/`)) {
@@ -251,6 +268,17 @@ export class Log {
         this.#keep(name, content);
         if (typeof content !== "string") yield [name, content.acts];
       }
+    }
+    if (this.privacy.owner === undefined || !this.unread.size) return;
+    const unknown = [...this.unread].filter(([, why]) => why.startsWith("not-allowed:")).map(([path]) => path);
+    if (!unknown.length) return;
+    if (before !== this.groups.size) yield* this.look(unknown);
+    else if (!this.#warned) {
+      this.#warned = true;
+      this.#host.privacy?.tell?.({
+        en: "Some work in Orbit/private/ is hidden because Orbit cannot confirm it belongs to you. The files are unchanged.",
+        zh: "Orbit 无法确认 Orbit/private/ 中的部分内容归你所有，已将其隐藏。文件未作更改。",
+      });
     }
   }
 

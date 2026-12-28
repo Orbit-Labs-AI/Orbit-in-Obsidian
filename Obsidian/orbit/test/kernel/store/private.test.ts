@@ -381,6 +381,52 @@ test("a colliding retry from another device must never turn a private conflict i
   await right.orbit.close();
 });
 
+for (const anonymous of ["me", "a".repeat(32)]) test(`only the first named owner inherits ${anonymous} on this device`, async () => {
+  const solo = await start({}, false, anonymous);
+  const note = await solo.me.call(write, secret);
+  await solo.orbit.close();
+  const here = { disk: solo.disk, local: solo.local, device: { id: solo.orbit.store.device } };
+  for (const person of ["alice", "ben", "alice"]) {
+    const team = await start(here, true, person);
+    assert.equal(team.me.get(notes, note.out)?.title, person === "alice" ? secret.title : undefined);
+    await team.orbit.close();
+  }
+});
+
+test("solo devices witness each other only in private acts and an unknown profile gets no access", async () => {
+  const phone = await start({}, false, "phone");
+  const note = await phone.me.call(write, secret);
+  await phone.orbit.close();
+  const disk = phone.disk.fork(), mac = await start({ disk }, false, "mac");
+  await mac.me.call(write, { ...secret, title: "On the Mac" });
+  await mac.me.call(write, common);
+  await mac.orbit.close();
+  const group = JSON.parse(contents(disk, "private/log/").split("\n")[0]!).solo;
+  assert.equal(typeof group, "string");
+  assert.ok(!contents(disk, "log/").includes(group));
+  const known = await start({ disk }, true, "mac");
+  assert.equal(known.me.get(notes, note.out)?.title, secret.title);
+  await known.orbit.close();
+  const told: string[] = [];
+  const stranger = await start({ disk, privacy: { tell: words => told.push(words.en) } }, true, "ben");
+  assert.equal(stranger.me.get(notes, note.out), undefined);
+  assert.ok(told.some(words => words.includes("Orbit/private/")));
+  await stranger.orbit.close();
+});
+
+test("a missing private index is rebuilt without starting a new device or exposing its records", async () => {
+  const { me, orbit, local, disk } = await start();
+  const item = await me.call(write, secret);
+  await orbit.close();
+  const head = JSON.parse(local.data.get("kernel/head.json")!);
+  local.data.delete(head.personal.ids);
+  const restored = await start({ disk, local });
+  assert.equal(restored.orbit.store.device, head.device);
+  assert.equal(restored.me.get(notes, item.out)?.$.private, true);
+  await restored.orbit.close();
+  assert.ok(local.data.has(JSON.parse(local.data.get("kernel/head.json")!).personal.ids));
+});
+
 test("a team machine does not index a foreign private folder, including after a profile changes hands", async () => {
   const source = await start();
   const { out: id } = await source.me.call(write, secret, { key: "diagnosis" });

@@ -9,7 +9,7 @@ export const features = [
   {"id":"identity.explain","zh":"为什么是这个名字","en":"Why this name","what":"Read why a name stands on a record: which device wrote it and who said here whose that is.","level":"advanced"},
   {"id":"identity.groups","zh":"小组名单","en":"List of groups","what":"Mention several members with one @.","solo":"hidden"},
   {"id":"identity.invite","zh":"用链接邀请","en":"Invite with a link","what":"Send somebody the code of my device in a link that opens the question whose it is; it holds no secret and gives no access.","solo":"hidden"},
-  {"id":"identity.join","zh":"加入工作空间","en":"Join a workspace","what":"Enter a shared vault under my own name, and get my card.","solo":"hidden"},
+  {"id":"identity.join","zh":"加入工作空间","en":"Join a workspace","what":"Enter a shared vault under my own name, and get my card. Keep access to verified solo work on this device.","solo":"hidden"},
   {"id":"identity.known-devices","zh":"信任已知的设备","en":"Trust the known devices","what":"Answer for several devices in one list, each with its code and who else knows it, and none ticked beforehand.","solo":"hidden"},
   {"id":"identity.me","zh":"我在这里是谁","en":"Who I am here","what":"Know which person and device this is, without a sign-in and without a question.","solo":"changed: only me, and no GitHub username is asked for or shown"},
   {"id":"identity.member-card","zh":"打开人或 Agent 的名片","en":"Open the card of a person or agent","what":"Open a card from any name with role, agents, earlier names, open tasks and mentions, and the way to each.","solo":"changed: only the cards of my agents"},

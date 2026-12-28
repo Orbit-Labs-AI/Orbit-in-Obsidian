@@ -11,12 +11,12 @@ import type { Work } from "../work.ts";
 
 export interface Query<T> { readonly where?: (row: T) => boolean; readonly order?: (a: T, b: T) => number; readonly limit?: number }
 export type News = (act: Act, past: boolean, local?: boolean) => void;
-type Write = Omit<Act, "v" | "act" | "device" | "n" | "at" | "after">;
+type Write = Omit<Act, "v" | "act" | "device" | "n" | "at" | "after" | "solo">;
 interface Image { readonly print: string; readonly file: string; readonly since: string[]; readonly delta?: string }
 type File = [name: string, holds: string | null, length: number, joined?: number];
 export interface Head {
   v: 1; device: string; began: boolean; origins: string; seen: string; n: number; mine?: ActId; missing: ActId[];
-  personal?: { owner: string; acts: string; ids: string; n: number; mine?: ActId };
+  personal?: { owner: string; groups?: string[]; acts: string; ids: string; n: number; mine?: ActId };
   catalog?: string; files: File[]; unread: [string, string][]; incoming: [Act, boolean][]; blocked: [Act, boolean][];
   since: [ActId, string][]; skips: string[]; names: [string, string][]; first: [string, Stamp][]; keys: [string, Receipt][]; images: [string, Image][]; more: unknown;
 }
@@ -189,20 +189,21 @@ export class Store {
     if (!head) return this.saveNow();
     this.#began = head.began;
     const order = this.#order;
-    order.seen = Seen.from(head.seen);
     this.log.origins = Seen.from(head.origins);
     this.#n = head.n;
     this.log.shared.mine = head.mine;
     if (head.personal) {
+      for (const group of head.personal.groups ?? []) this.log.groups.add(group);
+      const ids = await this.#host.local.read(head.personal.ids);
+      if (ids === undefined) return;
       order.personal = Seen.from(head.personal.acts);
       this.log.personal.mine = head.personal.mine;
       this.#personalN = head.personal.n;
       this.#index = head.personal.ids;
-      const ids = await this.#host.local.read(this.#index);
-      if (!ids) throw new Refusal("failed", "the private record index is not readable");
       for (const id of JSON.parse(ids)) this.#privateIds.add(id);
       this.#indexed = this.#privateIds.size;
     }
+    order.seen = Seen.from(head.seen);
     this.#catalog = head.catalog;
     for (const id of head.missing) this.#missing.add(id);
     const base: File[] = head.catalog ? JSON.parse(await this.#host.local.read(head.catalog) ?? "[]") : [];
@@ -304,7 +305,7 @@ export class Store {
       for (const c of what.do) this.#pendingIds.add(c.id);
     } else if (!local && refers(what, this.#personalN || this.#pendingIds.size || this.#privateIds.size ? id => this.privateRecord(id) || this.privateAct(id) : undefined)) separate();
     const n = mine ? this.#personalN = Math.min(LAST_N, Math.max(this.#personalN, this.#n) + 1) : this.#n = Math.min(LAST_N, this.#n + 1);
-    const draft = { v: 1 as const, n, at: when(this.#host.clock.now()), device: this.device, ...what };
+    const draft = { v: 1 as const, n, at: when(this.#host.clock.now()), device: this.device, ...what, ...(mine && this.log.privacy.owner === undefined && { solo: this.log.soloGroup() }) };
     const write = local ? this.#draft({ ...draft, act: this.#host.random(12) + ".1" }, local.in, signal) : this.log.append(draft, mine ? this.log.personal : this.log.shared, signal);
     const saved = write.then(act => {
       if (!local) { this.#receive(act, false, mine); this.#tell(); }
@@ -555,7 +556,7 @@ export class Store {
     }
     const head: Head = {
       v: 1, device: this.device, began: this.#began, origins: this.log.origins.toString(), seen: this.known, n: this.#n, ...(this.log.shared.mine && { mine: this.log.shared.mine }),
-      ...(this.#index && { personal: { owner: this.person, acts: order.personal.toString(), ids: this.#index, n: this.#personalN, ...(this.log.personal.mine && { mine: this.log.personal.mine }) } }),
+      ...(this.#index && { personal: { owner: this.person, groups: [...this.log.groups], acts: order.personal.toString(), ids: this.#index, n: this.#personalN, ...(this.log.personal.mine && { mine: this.log.personal.mine }) } }),
       missing: [...this.#missing], ...(this.#catalog && { catalog: this.#catalog }), files: [...changes].map(file), unread: [...this.log.unread], incoming: this.#incoming,
       since: [...this.#since], keys: [...this.keys], blocked: [...order.blocked.values()], skips: [...order.skipped], names: [...order.names], first: [...order.first],
       images: [...this.#images], more: this.#more(),
