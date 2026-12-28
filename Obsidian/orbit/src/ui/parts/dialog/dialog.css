@@ -17,7 +17,9 @@
   }
 
   .orbit-dialog {
+    --orbit-dialog-aside: 0px;
     position: absolute;
+    pointer-events: auto;
     display: flex;
     flex-direction: column;
     border: 1px solid var(--orbit-line);
@@ -67,6 +69,7 @@
 
   .orbit-dialog-tools {
     grid-area: tools;
+    margin-inline-end: 4px;
     display: flex;
     min-inline-size: 0;
   }
@@ -160,6 +163,23 @@
 
   .orbit-dialog[data-short] .orbit-dialog-inside {
     overflow: auto;
+    scroll-padding-block: calc(var(--orbit-target) + 16px) 8px;
+  }
+
+  .orbit-dialog[data-short] .orbit-dialog-head::after {
+    content: "";
+    grid-area: controls;
+    inline-size: var(--orbit-dialog-aside);
+    block-size: var(--orbit-target);
+  }
+
+  .orbit-dialog[data-short] .orbit-dialog-controls {
+    position: absolute;
+    inset-block-start: 12px;
+    inset-inline-end: 12px;
+    z-index: 1;
+    border-radius: var(--orbit-round);
+    background: var(--orbit-ground);
   }
 
   .orbit-dialog[data-short] :is(.orbit-dialog-pages, .orbit-dialog-body:not([inert])) {

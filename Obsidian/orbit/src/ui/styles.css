@@ -26,6 +26,7 @@
 @import "./parts/popover/popover.css";
 @import "./parts/tooltip/tooltip.css";
 @import "./parts/toast/toast.css";
+@import "./parts/foot-line/foot-line.css";
 @import "./parts/alert-bar/alert-bar.css";
 @import "./parts/disclosure/disclosure.css";
 @import "./parts/confirm/confirm.css";

@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { composes } from "../checks.ts";
+import { composes, moves } from "../checks.ts";
 import type { Bench } from "../gallery/bench.ts";
 import type { Proof } from "../kit/prove.ts";
 import type { Screen } from "../kit/screen.ts";
@@ -13,7 +13,7 @@ const holder = (screen: Screen) => screen.run(() => { const at = document.active
 
 /** A button with a menu that has a switched-off line, a menu beside and what destroys, and a second button after it. */
 const stand = () => {
-  const did: string[] = [], does = (what: string) => (from: { at: Element }) => { did.push(`${what} at ${from.at.textContent}`); };
+  const did: string[] = [], does = (what: string) => (from: { at: Element; event: Event }) => { did.push(`${what} at ${from.at.textContent}`); if (!from.event.isTrusted) did.push("not pressed by a person"); };
   Object.assign(window, { did });
   const { createElement: e, Button, menu } = orbit;
   orbit.stand("menus", () => [
@@ -95,6 +95,51 @@ export const above: readonly Proof[] = [
     await screen.rest(40);
     assert.deepEqual(await on(screen), ["a.open"], "the arrow down opens it too");
     await screen.key("Escape");
+  } },
+  { name: "no layer moves while it opens for people who asked for no movement, and each does without that wish", async run({ screen }) {
+    const found: unknown[] = [];
+    for (const [id, index] of [["menu", 0], ["popover", 0], ["tooltip", 0], ["toast", 1]] as const) {
+      await screen.run((id: string, index: number) => { const example = orbit.stock.find(one => one.declaration.id === id)!.examples[index]!; orbit.stand("one", (ground, life) => example.draw(ground, life), "padding:20px"); }, id, index);
+      const press = () => screen.run(() => { document.querySelector<HTMLElement>("#one button, #one [role=note]")!.click(); }), layers = () => screen.run(() => document.getAnimations().filter(animation => (animation as CSSAnimation).animationName === "orbit-come").length);
+      const still = await moves(screen, press);
+      await screen.run(() => { orbit.clear(); });
+      await screen.run((id: string, index: number) => { const example = orbit.stock.find(one => one.declaration.id === id)!.examples[index]!; orbit.stand("one", (ground, life) => example.draw(ground, life), "padding:20px"); }, id, index);
+      await press();
+      found.push([id, still, await layers() > 0]);
+      await screen.run(() => { orbit.clear(); });
+    }
+    assert.deepEqual(found, ["menu", "popover", "tooltip", "toast"].map(id => [id, [], true]));
+  } },
+  { name: "a menu beside a line ends with what the line offers: blocked, gone or replaced, however the menu hears of it", async run({ screen }) {
+    type Offer = { offer: { value: string }; plain: string; ran: string[] };
+    await screen.run(() => {
+      const offer = orbit.state("both"), ran: string[] = [], { createElement: e, Button, menu } = orbit;
+      const own = Object.assign(window, { offer, plain: "both", ran }) as unknown as Offer;
+      const deep = (now: () => string) => menu(() => now() === "gone" ? [] : [{ id: "edit", label: ["编辑", "Edit"], blocked: now() === "blocked" ? ["只读", "Read-only"] : undefined, onPress: menu([{ id: "more", label: ["更多", "More"], onPress: menu([{ id: now() === "other" ? "other" : "change", label: ["改", "Change"], onPress: () => { ran.push(now()); } }]) }]) }]);
+      orbit.stand("view", () => [e(Button, { key: "live", label: ["会通知", "Tells"], onPress: deep(() => offer.value) }), e(Button, { key: "plain", label: ["不通知", "Silent"], onPress: deep(() => own.plain) })], "padding:20px");
+      orbit.stand("shut", () => e(Button, { label: ["选项", "Choices"], blocked: offer.value === "blocked" ? ["只读", "Read-only"] : undefined, onPress: menu([{ id: "change", label: ["改", "Change"], onPress: () => { ran.push("shut"); } }]) }), "padding:20px");
+    });
+    const menus = () => screen.run(() => document.querySelectorAll(".orbit-layer[data-kind=menu]").length), ran = () => screen.run(() => (window as unknown as Offer).ran.splice(0));
+    const turn = (kind: "live" | "plain", to: string) => screen.run((kind: string, to: string) => { const own = window as unknown as Offer; if (kind === "live") own.offer.value = to; else own.plain = to; }, kind, to);
+    for (const [index, kind] of (["live", "plain"] as const).entries()) for (const to of ["blocked", "gone", "other"]) {
+      await turn(kind, "both");
+      await screen.run((index: number) => { document.querySelectorAll<HTMLElement>("#view button")[index]!.focus(); }, index);
+      for (const key of ["Enter", "ArrowRight", "ArrowRight"]) { await screen.key(key); await screen.rest(30); }
+      assert.equal(await menus(), 3);
+      await turn(kind, to);
+      await screen.rest(30);
+      if (kind === "live") assert.equal(await menus(), to === "other" ? 3 : 1, to);
+      await screen.key("Enter");
+      await screen.rest(30);
+      assert.deepEqual(await ran(), [], `${kind}, ${to}`);
+      if (to === "blocked") assert.deepEqual([await menus(), await screen.run(() => document.querySelector(".orbit-menu-note")?.textContent)], [1, "只读"], "the line says why");
+      while (await menus()) await screen.key("Escape");
+    }
+    await turn("live", "both");
+    await screen.click(await screen.at("#shut button"));
+    await turn("live", "blocked");
+    await screen.rest(30);
+    assert.equal(await menus(), 0, "the menu of a button that is blocked meanwhile");
   } },
   { name: "a line that cannot be used says why in the menu and leaves it open", async run({ screen }) {
     await screen.run(stand);

@@ -16,7 +16,7 @@
     max-block-size: calc(100% - 24px);
     margin: auto;
     overflow: auto;
-    padding: 20px 24px 16px;
+    padding: 20px 24px 0;
     border: 1px solid var(--orbit-line);
     border-radius: var(--orbit-round);
     background: var(--orbit-ground);
@@ -51,6 +51,9 @@
     flex-wrap: wrap;
     justify-content: flex-end;
     gap: 8px;
-    padding-block-start: 8px;
+    position: sticky;
+    inset-block-end: 0;
+    padding-block: 8px 16px;
+    background: var(--orbit-ground);
   }
 }

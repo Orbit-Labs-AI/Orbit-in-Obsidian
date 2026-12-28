@@ -1,21 +1,23 @@
 import { createElement } from "preact";
-import { h, state, type Child, type Ground, type Live, type State } from "../../component.ts";
+import { h, state, together, type Child, type Ground, type Live, type State } from "../../component.ts";
 import { Draft, type Keep, type Plain, type Values } from "../../draft.ts";
 import type { Host } from "../../host.ts";
-import { composing, openLayer, type Layer, type Reason } from "../../layers.ts";
+import { composing, openLayer, roomOf, type Layer, type Reason } from "../../layers.ts";
 import type { Life } from "../../life.ts";
 import type { From, Opens } from "../../press.ts";
 import { fill, type Words } from "../../words.ts";
 import { Button } from "../button/button.ts";
 import { toast, untoast } from "../toast/toast.ts";
 import type { ToolbarAction } from "../toolbar/toolbar.ts";
-import { Dialog, type News } from "./dialog.ts";
+import { Dialog, PAGE_BELOW_PX, type News } from "./dialog.ts";
 
 export type Form<V extends Values> = Pick<Draft<V>, "values" | "changed" | "busy"> & {
   readonly fields: { readonly [K in keyof V]: State<V[K]> };
   readonly layer: Layer;
   /** Shows another matter in this window, such as a subtask. Size and place stay, what was typed here is kept, and there is a way back. */
   go<N extends Values>(next: DialogSpec<N>): void;
+  /** Opens a second window that belongs to this one, such as an agent beside its task. A narrow window shows it in this one, with a way back. */
+  beside<N extends Values>(next: DialogSpec<N>): void;
 };
 
 export type DialogSpec<V extends Values> = {
@@ -41,8 +43,10 @@ export type DialogSpec<V extends Values> = {
     readonly run: (values: V, changes: Partial<V>) => Promise<unknown>;
     readonly refuse?: (values: V) => Words | null;
   };
-  /** Fields that the device never keeps, such as the key of an account. */
+  /** Fields that the device never keeps and that are never quoted, such as the key of an account. */
   readonly secret?: readonly (keyof V & string)[];
+  /** What the member knows a field by, where no control with a label writes into it: a conflict has to say which one it is about. */
+  readonly names?: { readonly [K in keyof V]?: Words };
   readonly width?: "small" | "medium" | "large";
   readonly onClose?: (reason: Reason) => void;
 };
@@ -58,6 +62,9 @@ const words = {
   restored: ["这是上次没有保存的内容。", "This is what was not saved last time."],
   both: ["别人也改了你正在写的内容。", "Somebody has changed what you are writing."],
   bothTo: ["别人也改了你正在写的内容，现在是：", "Somebody has changed what you are writing. It now says:"],
+  bothNamed: ["别人也改了“{name}”。", "Somebody has also changed “{name}”."],
+  bothNamedTo: ["别人也改了“{name}”，现在是：", "Somebody has also changed “{name}”. It now says:"],
+  bothSecret: ["别人也改了“{name}”。它的内容不在这里显示。", "Somebody has also changed “{name}”. What it says is not shown here."],
   choose: ["先选好用哪一份，再保存。", "Choose which version to keep, then save."],
   mine: ["用我的", "Keep mine"],
   theirs: ["用对方的", "Take theirs"],
@@ -72,6 +79,12 @@ const words = {
 const isLive = <V extends Values>(start: V | Live<V>): start is Live<V> => typeof (start as Live<V>).peek === "function";
 const quoteOf = (value: Plain) => typeof value === "string" || typeof value === "number" ? String(value) : undefined;
 const reasonOf = (error: unknown) => error instanceof Error ? error.message : String(error);
+
+/** An error without the secrets that a service has put into its answer, before anybody shows, logs or keeps it. */
+function concealed(error: unknown, secrets: readonly Plain[]): unknown {
+  const said = reasonOf(error), hidden = secrets.map(value => quoteOf(value)?.trim()).filter(value => value !== undefined && value !== "").reduce<string>((text, value) => text.replaceAll(value!, "•••"), said);
+  return hidden === said ? error : new Error(hidden);
+}
 
 /** The memory of the device without the fields that it must not know. */
 function without(keep: Keep, secret: readonly string[]): Keep {
@@ -123,7 +136,7 @@ class Matter<V extends Values> {
     this.#owner = owner;
     this.#resumed = again;
     this.#life = layer.life.child();
-    this.form = { fields: draft.fields, values: draft.values, changed: draft.changed, busy: draft.busy, layer, go: next => { pane.go(next); } };
+    this.form = { fields: draft.fields, values: draft.values, changed: draft.changed, busy: draft.busy, layer, go: next => { pane.go(next); }, beside: next => { pane.beside(next); } };
     if (again) draft.follow(isLive(start) ? start.peek() : start);
     if (isLive(start)) this.#life.effect(() => { draft.follow(start.value); });
   }
@@ -145,7 +158,7 @@ class Matter<V extends Values> {
     if (!save) return;
     if (save.refuse?.(draft.values.peek())) { this.#held.value = true; return; }
     if (!draft.busy.peek()) this.#newer.value = false;
-    const began = this.pane, outcome = await draft.save(save.run);
+    const began = this.pane, outcome = await draft.save((values, changes) => this.#store(save.run, values, changes));
     if (outcome === "busy") return;
     this.#held.value = outcome === "overtaken";
     if (outcome === "overtaken") return;
@@ -156,6 +169,11 @@ class Matter<V extends Values> {
     if (outcome === "stored" && now === began) now?.leave(this, "done");
     if (outcome !== "stored" && !now) this.#tell(failure ? fill(words.failed, { reason: reasonOf(failure.error), where: this.#where() }) : words.newer);
     this.#release();
+  }
+
+  async #store(run: NonNullable<DialogSpec<V>["save"]>["run"], values: V, changes: Partial<V>) {
+    const { draft, spec: { secret = [] } } = this, secrets = secret.flatMap(name => [values[name]!, draft.fields[name].stored.peek()]);
+    try { await run(values, changes); } catch (error) { throw concealed(error, secrets); }
   }
 
   /** Gives up what was typed, at once and without a question, because it can be taken back. */
@@ -176,18 +194,27 @@ class Matter<V extends Values> {
     if (refused) lines.push({ key: "refused", tone: "danger", answers: true, text: refused });
     if (this.#held.value && both.length) lines.push({ key: "choose", tone: "danger", answers: true, text: words.choose });
     if (failure) lines.push({ key: "failed", tone: "danger", answers: true, text: fill(words.failed, { reason: reasonOf(failure.error), where: draft.unkept.value ? ["", ""] : words.kept }) });
-    for (const name of both) {
-      const field = draft.fields[name], quote = quoteOf(field.stored.value);
-      lines.push({ key: `both:${name}`, tone: "notice", text: quote === undefined ? words.both : words.bothTo, ...quote === undefined ? {} : { quote }, actions: [
-        h(Button, { icon: "check", label: words.mine, onPress: () => field.insist() }),
-        h(Button, { icon: "undo-2", label: words.theirs, onPress: () => field.yield() }),
-      ] });
-    }
+    lines.push(...this.#conflicts(both));
     if (draft.unkept.value) lines.push({ key: "unkept", tone: "danger", text: words.unkept });
     if (this.#newer.value && draft.changed.value) lines.push({ key: "newer", text: words.newer });
     if (this.#resumed && draft.busy.value) lines.push({ key: "saving", text: words.saving });
     if (this.#restored.value && draft.changed.value) lines.push({ key: "restored", text: words.restored, actions: h(Button, { icon: "trash-2", label: words.discard, onPress: () => draft.discard() }) });
     return lines;
+  }
+
+  /** Each names its field, so that nobody has to guess which of his words he gives up. Those that have no name are decided together. */
+  #conflicts(both: readonly (keyof V & string)[]): News[] {
+    const { draft: { fields }, spec: { secret = [], names } } = this, nameOf = (name: keyof V & string) => names?.[name] ?? fields[name].called.value;
+    const quoted = (name: keyof V & string) => secret.includes(name) ? undefined : quoteOf(fields[name].stored.value);
+    const line = (key: string, text: Words, quote: string | undefined, of: readonly (keyof V & string)[]): News => ({ key, tone: "notice", text, ...quote === undefined ? {} : { quote }, actions: [
+      h(Button, { icon: "check", label: words.mine, onPress: () => together(() => { for (const name of of) fields[name].insist(); }) }),
+      h(Button, { icon: "undo-2", label: words.theirs, onPress: () => together(() => { for (const name of of) fields[name].yield(); }) }),
+    ] });
+    const unnamed = both.filter(name => !nameOf(name)), quotes = unnamed.map(quoted).filter(quote => quote !== undefined).join("\n");
+    return [
+      ...both.filter(name => nameOf(name)).map(name => { const quote = quoted(name); return line(`both:${name}`, fill(secret.includes(name) ? words.bothSecret : quote === undefined ? words.bothNamed : words.bothNamedTo, { name: nameOf(name)! }), quote, [name]); }),
+      ...unnamed.length ? [line("both", quotes ? words.bothTo : words.both, quotes || undefined, unnamed)] : [],
+    ];
   }
 
   foot(): Child {
@@ -231,13 +258,14 @@ class DialogWindow {
   readonly #ground: Ground;
   readonly #owner: Life;
   readonly #pages = state<readonly Matter<Values>[]>([]);
+  #second: DialogWindow | null = null;
 
-  constructor(ground: Ground, owner: Life, spec: DialogSpec<Values>) {
+  constructor(ground: Ground, owner: Life, spec: DialogSpec<Values>, partner?: Layer) {
     this.#ground = ground;
     this.#owner = owner;
     const place = spec.key.split(":")[0]!, { width } = spec, enter = this.#take(spec);
     this.layer = openLayer(ground, owner, {
-      kind: "dialog",
+      kind: "dialog", partner,
       draw: layer => {
         if (!this.#pages.peek().length) enter(layer);
         const pages = this.#pages.value, top = pages.at(-1)!, below = pages.at(-2);
@@ -266,6 +294,15 @@ class DialogWindow {
     const top = pages.at(-1), active = this.layer.element.ownerDocument.activeElement as HTMLElement | null;
     if (top) top.returns = active && this.layer.element.contains(active) ? active : null;
     this.#take(next)(this.layer);
+  }
+
+  beside<V extends Values>(spec: DialogSpec<V>) {
+    const { layer } = this, open = deskOf(this.#ground.host).get(spec.key)?.pane?.layer;
+    if (!layer?.open) return;
+    if (open?.open) open.focus();
+    else if (this.#second?.layer?.open) this.#second.go(spec);
+    else if (layer.partner || roomOf(this.#ground.win.peek()).width < PAGE_BELOW_PX) this.go(spec);
+    else this.#second = new DialogWindow(this.#ground, this.#owner, spec as unknown as DialogSpec<Values>, layer);
   }
 
   /** Back to the matter before, or out of the window if this was the only one. */

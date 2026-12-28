@@ -21,7 +21,8 @@ export function stillOf(host: Host, ground: HTMLElement, press: true | undefined
   still.className = "gallery-still";
   still.inert = true;
   show(still);
-  own.life.frame(() => own.life.after(0, () => {
+  for (const dialog of view.querySelectorAll<HTMLElement>(".orbit-dialog")) dialog.style.width = `${Math.min(dialog.offsetWidth, still.clientWidth)}px`;
+  own.life.frame(() => own.life.frame(() => own.life.after(0, () => {
     for (const layer of layers) {
       const copy = layer.cloneNode(true) as HTMLElement;
       copy.querySelectorAll("[id], [for]").forEach(one => { one.removeAttribute("id"); one.removeAttribute("for"); });
@@ -31,6 +32,6 @@ export function stillOf(host: Host, ground: HTMLElement, press: true | undefined
     }
     end();
     next();
-  }));
+  })));
   return end;
 }

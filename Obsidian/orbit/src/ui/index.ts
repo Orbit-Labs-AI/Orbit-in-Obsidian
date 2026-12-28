@@ -19,6 +19,7 @@ export { Disclosure } from "./parts/disclosure/disclosure.ts";
 export { describedOf, Field, FieldContext, fieldIds, type FieldIds, type FieldPlace, type ForeignEdit } from "./field/index.ts";
 export { EditableWord, type Change, type SlipAction } from "./parts/editable-word/editable-word.ts";
 export { FilterChip } from "./parts/filter-chip/filter-chip.ts";
+export { FootLine } from "./parts/foot-line/foot-line.ts";
 export { ItemLink } from "./parts/item-link/item-link.ts";
 export { KeyHint } from "./parts/key-hint/key-hint.ts";
 export { menu, type Lines } from "./parts/menu/menu.ts";
