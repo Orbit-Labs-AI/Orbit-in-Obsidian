@@ -39,6 +39,7 @@ test("files that a filter such as Git LFS converts are named", async t => {
   const repo = await openLocalGit(root);
   t.after(() => repo.dispose());
   assert.deepEqual(await repo.converted(["图 1.png", "Plan.md"]), new Set(["图 1.png"]));
+  await assert.rejects(repo.converted(["a\0b.png"]), { kind: "invalid-input" });
 });
 
 test("local includes and config hooks never cross the boundary; the person's own rewrite still works", async t => {
@@ -57,6 +58,11 @@ test("local includes and config hooks never cross the boundary; the person's own
   const repo = await openLocalGit(root);
   t.after(() => repo.dispose());
   assert.notEqual((await repo.settings()).author?.name, "from-include");
+  await writeFile(join(home, "own"), "[user]\n\tname = Alice\n\temail = alice@example.invalid\n[commit]\n\tgpgSign = true\n");
+  await writeFile(join(home, ".gitconfig"), '[include]\n\tpath = own\n' + await readFile(join(home, ".gitconfig"), "utf8"));
+  const personal = await repo.settings();
+  assert.equal(personal.author?.name, "Alice");
+  assert.equal(personal.signs, true);
   await repo.updateRef("refs/heads/test", base, null);
   await repo.addWorktree(join(home, "copy"), base);
   assert.equal(await repo.fetch("work:team/vault", "main"), base);

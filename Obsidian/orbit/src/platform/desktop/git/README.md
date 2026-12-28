@@ -24,19 +24,24 @@ try {
 
 ## Read and record
 
-- `watch` signals possible ref changes without polling. Read `head` or stream `refs` again. Pass full immutable IDs to `tree`, `diff`, `mergeBase` and `history`. History is newest first, with one diff per parent. Use `after` for a range or `paths` to follow renames. A copy starts its own history unless Git also reports the source rewritten and similarity reaches 75%.
-- `lines` requests one-based line authors. Check each credit’s `error` before using its author. The first parent preserving the line wins. `lineAuthors` stops the history walk once all lines resolve. One raw walk plus one text-diff pass per batch of requested names (96,000 bytes, 24,000 on Windows) replaces vault-wide patches. Earlier names and edited rename pairs can require another pass each. Failed batches split to isolate the page.
+- `watch` signals possible ref changes without polling. Read `head` or `refs` again. Pass full immutable IDs to `tree`, `diff`, `mergeBase` and `history`. History is newest first, with a diff per parent. Use `after` for a range. To resume an unfiltered walk, keep the same head and range and set `offset` to the number of commits consumed.
+- `paths` follows renames. Unlike `git log --follow`, a copy starts its own history. To show earlier versions, offer the source separately using `oldPath` on a copy. If Git reports the source rewritten in the same commit and similarity reaches 75%, the destination inherits that history instead.
+- `lines` requests line authors, counting from 1. Check each credit’s `error`; the first parent preserving the line wins. `lineAuthors` stops when every line resolves. Both start with a rename walk and one text-diff pass per batch of requested names (96,000 bytes, 24,000 on Windows). A relevant addition or rename alongside edits can cost another comparison per parent to distinguish a copy from a rewrite. Earlier names and edited rename pairs may need another pass each. Failed batches split to isolate a page.
+- `author.unusual` flags a nonstandard author line. Missing fields become empty strings or a zero timestamp. If a name is not UTF-8, each high byte becomes an unpaired low surrogate. Recover the original bytes with `Buffer.from(name, "latin1")` only for these names. They cannot be passed back as input.
 - Send all `{ oid, path }` requests to `objects` together. Only an absent name gives `null`. Missing objects, including unfetched data in partial clones, give `damaged`; no lazy download. Give `changed` saved bytes even if status is clean. Use `null` only for confirmed deletions.
-- Recording, transfer and checkout require an existing, trusted, unsynced `deviceDir` outside the vault. One private Git folder per common repository survives disposal and repairs its metadata on reuse. It shares the object store. Fetch again if the user’s GC pruned a private base. `fetch` returns a commit or `null` for an absent branch. `build(parent, pages, info, signal)` returns a new ID or `null` if unchanged, without moving vault refs or touching the index or files. `push` never forces. On `rejected`, fetch and rebuild. `updateRef` checks the expected old value and refuses checked-out branches.
+- Recording and transfer require a trusted, unsynced `deviceDir` outside the vault. One private directory per common repository shares the object store and survives disposal. A fetch retries a competing ref update once. Without another live user, Orbit can discard crash reports and rebuild damaged private metadata or stale locks. It never clears vault locks. Fetch again if Git pruned a private base.
+- `fetch` returns a commit or `null` for an absent branch. `build(parent, pages, info, signal)` returns a new ID or `null` if unchanged, without moving vault refs or touching the index or files. `push` never forces. On `rejected`, fetch and rebuild. `updateRef` checks the expected old value and refuses checked-out branches.
 - `worktrees` lists copies. `addWorktree` creates a detached copy outside the vault. Its owner handles removal, including partial copies.
 
 ## Limits and trust
 
-Call `ignored` before sharing. Callers must cap snapshot size, skip links, submodules and LFS paths, and report unreadable files. No filters run: checkout keeps LFS pointers, and supplying expanded bytes would record the whole file.
+Before sharing, call `ignored` and check `converted` for filter attributes. Callers must cap snapshot size, skip links, submodules and LFS paths, and report unreadable files. Checkout leaves LFS pointers intact. Recording expanded bytes would store the whole file.
 
-A handle allows three walks, one object batch and one other command at once. Each accepts cancellation and caps output at 256 MiB. Commands have 60 seconds; transfers get 15 minutes, at most two without progress. `GitError.kind` distinguishes offline, authentication, forbidden push, locks and damage. Diagnostics omit Git output and arguments.
+A handle allows four commands at once. A read finishes Git before yielding its first result, so nested reads can run and a slow consumer spends none of Git’s time limit. Each history page (up to 20,480 commits) or object page (up to 1,024 requests) starts a new process. Pages shrink on output overflow. Single commands, including each tree, diff, ref list or worktree list, allow 256 MiB and 60 seconds. Transfers allow 15 minutes, at most two without progress. `GitError.kind` distinguishes offline, authentication, forbidden push, locks and damage. Diagnostics omit Git output and arguments.
 
-Git runs without prompts, vault hooks, fsmonitor, text converters or signing. Only private network transfers use the person’s credential helpers, proxies, URL rewrites and SSH configuration. Use credential-free HTTPS, SSH or `git@host:org/repo.git` addresses. SSH needs a known host and noninteractive sign-in. An absolute local remote must be trusted: its own hooks can run.
+Git checks ownership against the person’s `safe.directory`. Each handle then links a temporary `GIT_COMMON_DIR` to the real refs and objects, with only storage formats in its config. The filesystem must allow symbolic links. Disposal or normal process exit removes this view. `settings` reads branch, upstream, author, signing and hook metadata as text, following personal includes only. Never log the addresses. Orbit runs no client hooks, filters, signing programs or interactive prompts.
+
+Network transfers take one extra Git call to read personal and system SSH, credential, proxy and URL rewrite settings, including `core.sshCommand`. Use password-free HTTPS, SSH or SCP-style addresses such as `work:org/repo.git`. SSH needs a known host and noninteractive sign-in. Prefer a credential helper: if a personal `insteadOf` rewrite embeds a token, Git itself can expose it in a helper’s arguments. An absolute local remote must be trusted because it controls its own server hooks.
 
 ## Offline comparison
 
@@ -44,8 +49,8 @@ Mac mini, one run per task, dev.23 / this library. The [fixture](../../../../tes
 
 | Task | Launches | CPU seconds | Pipe bytes |
 | --- | ---: | ---: | ---: |
-| History and 3,002 line credits | 1503 / 5 | 26.29 / 5.76 | 4214723 / 13417159 |
-| Catch up 100 commits | 1 / 2 | 0.08 / 0.12 | 16077 / 39517 |
-| Read 1,000 objects | 1 / 1 | 0.1 / 0.14 | 146280 / 220072 |
-| Restart at the same tip | 2 / 4 | 0.08 / 0.12 | 106 / 316 |
-| Record and push one page | 7 / 3 | 0.22 / 0.16 | 1324 / 1389 |
+| History and 3,002 line credits | 1503 / 5 | 26.29 / 6.32 | 4214723 / 13417159 |
+| Catch up 100 commits | 1 / 2 | 0.08 / 0.33 | 16077 / 39517 |
+| Read 1,000 objects | 1 / 1 | 0.1 / 0.35 | 146280 / 220072 |
+| Restart at the same tip | 2 / 4 | 0.08 / 0.27 | 106 / 316 |
+| Record and push one page | 7 / 3 | 0.22 / 0.35 | 1324 / 1389 |

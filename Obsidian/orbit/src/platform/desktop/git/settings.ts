@@ -1,5 +1,6 @@
 import { readdir } from "node:fs/promises";
 import { isAbsolute, join } from "node:path";
+import { pathOf } from "./format.ts";
 import { GitError, type GitProcess } from "./process.ts";
 
 export interface Settings {
@@ -13,17 +14,25 @@ export interface Settings {
 const refusing = ["pre-commit", "prepare-commit-msg", "commit-msg", "pre-push", "reference-transaction"];
 const yes = (value: string | undefined) => value !== undefined && !/^(?:|false|no|off|0)$/i.test(value);
 
-export async function settings(git: GitProcess, gitDir: string, commonDir: string, signal?: AbortSignal): Promise<Settings> {
-  const values = new Map<string, string>(), hooks: { name: string; file: string | null }[] = [];
-  const output = await git.read(["config", "--list", "--no-includes", "--show-scope", "--null"], { signal, profile: true, env: { GIT_DIR: gitDir } });
-  const rows = output.toString().split("\0");
+async function config(git: GitProcess, pattern: RegExp, signal?: AbortSignal, gitDir?: string) {
+  const args = ["config", "--null", "--show-scope", gitDir ? "--no-includes" : "--includes", "--get-regexp", pattern.source];
+  const output = await git.text(args, { signal, ok: [0, 1], ...(gitDir ? { env: { GIT_DIR: gitDir } } : { profile: true }) });
+  const rows = output.split("\0"), pairs: [string, string][] = [];
   for (let i = 0; i + 1 < rows.length; i += 2) {
+    if (rows[i] === "command") continue;
     const row = rows[i + 1]!, at = row.indexOf("\n");
-    const key = at < 0 ? row : row.slice(0, at);
-    if (rows[i] !== "command" && /^(?:user\.(name|email)|core\.hookspath|hook\..+\.command|commit\.gpgsign|branch\..+\.(remote|merge)|remote\..+\.(url|pushurl))$/.test(key)) {
-      values.set(key, at < 0 ? "true" : row.slice(at + 1));
-    }
+    pairs.push(at < 0 ? [row, "true"] : [row.slice(0, at), row.slice(at + 1)]);
   }
+  return pairs;
+}
+
+export async function settings(git: GitProcess, gitDir: string, commonDir: string, signal?: AbortSignal): Promise<Settings> {
+  const keys = /^(user\.(name|email)|core\.hookspath|hook\..+\.command|commit\.gpgsign|branch\..+\.(remote|merge)|remote\..+\.(url|pushurl))$/;
+  const [userSettings, local, head] = await Promise.all([
+    config(git, keys, signal), config(git, keys, signal, gitDir),
+    git.text(["symbolic-ref", "--quiet", "--short", "HEAD"], { signal, ok: [0, 1] }),
+  ]);
+  const values = new Map([...userSettings, ...local]), hooks: { name: string; file: string | null }[] = [];
   for (const key of values.keys()) if (/^hook\..+\.command$/.test(key)) hooks.push({ name: key.slice(5, -8), file: null });
   const path = values.get("core.hookspath");
   const folder = !path ? join(commonDir, "hooks") : isAbsolute(path) ? path : path.startsWith("~/") ? join(process.env.HOME ?? "", path.slice(2)) : join(git.root, path);
@@ -32,7 +41,7 @@ export async function settings(git: GitProcess, gitDir: string, commonDir: strin
     throw new GitError("failed");
   });
   for (const name of refusing) if (present.includes(name)) hooks.push({ name, file: join(folder, name) });
-  const branch = (await git.text(["symbolic-ref", "--quiet", "--short", "HEAD"], { signal, ok: [0, 1] })) || null;
+  const branch = head || null;
   const name = branch && values.get("branch." + branch + ".remote"), target = branch && values.get("branch." + branch + ".merge");
   const fetch = name && values.get("remote." + name + ".url");
   const user = values.get("user.name"), email = values.get("user.email");
@@ -48,13 +57,11 @@ export async function transport(git: GitProcess, url: string, signal?: AbortSign
   const env: NodeJS.ProcessEnv = { GIT_CONFIG_KEY_0: "remote.orbit.url", GIT_CONFIG_VALUE_0: url };
   let count = 1;
   if (!isAbsolute(url)) {
-    const data = await git.text(["config", "--null", "--includes", "--get-regexp", "^(url|http|credential|ssh)\\.|^core\\.sshcommand$"], { profile: true, signal, ok: [0, 1] });
-    if (!data.includes("core.sshcommand\n")) env.GIT_SSH_COMMAND = "ssh -oBatchMode=yes -oStrictHostKeyChecking=yes";
-    for (const entry of data.split("\0")) {
-      if (!entry) continue;
-      const at = entry.indexOf("\n"), key = at < 0 ? entry : entry.slice(0, at);
+    const entries = await config(git, /^(url|http|credential|ssh)\.|^core\.sshcommand$/, signal);
+    if (!entries.some(([key]) => key === "core.sshcommand")) env.GIT_SSH_COMMAND = "ssh -oBatchMode=yes -oStrictHostKeyChecking=yes";
+    for (const [key, value] of entries) {
       env["GIT_CONFIG_KEY_" + count] = key;
-      env["GIT_CONFIG_VALUE_" + count++] = at < 0 ? "true" : entry.slice(at + 1);
+      env["GIT_CONFIG_VALUE_" + count++] = value;
     }
   }
   env.GIT_CONFIG_COUNT = String(count);
@@ -63,7 +70,7 @@ export async function transport(git: GitProcess, url: string, signal?: AbortSign
 
 export async function converted(git: GitProcess, paths: readonly string[], signal?: AbortSignal): Promise<Set<string>> {
   if (!paths.length) return new Set();
-  const input = paths.map(path => path + "\0").join("");
+  const input = paths.map(path => pathOf(path, true) + "\0").join("");
   const fields = (await git.read(["check-attr", "--stdin", "-z", "filter"], { signal, input })).toString().split("\0");
   const found = new Set<string>();
   for (let i = 0; i + 2 < fields.length; i += 3) if (!["unspecified", "unset"].includes(fields[i + 2]!)) found.add(fields[i]!);
