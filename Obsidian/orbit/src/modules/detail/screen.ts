@@ -43,7 +43,7 @@ export class Screen implements Stage {
   #ask(): Promise<boolean> {
     const { layer } = this.#form!, { promise, resolve } = Promise.withResolvers<boolean>();
     if (!layer.open) return Promise.resolve(true);
-    const asked = confirm({ title: words.full, says: words.fullSays, act: { label: words.leave, onPress: () => { resolve(true); } } })({ at: layer.element, ground: this.ui.here, life: layer.life, event: new Event("close") });
+    const asked = confirm({ title: words.full, says: words.fullSays, act: { label: words.leave, onPress: () => { resolve(true); } } })({ at: layer.element, ground: this.ui.here, life: layer.life, event: layer.element.ownerDocument.createEvent("Event") });
     if (asked) asked.life.own(() => { resolve(false); }); else resolve(false);
     return promise;
   }
