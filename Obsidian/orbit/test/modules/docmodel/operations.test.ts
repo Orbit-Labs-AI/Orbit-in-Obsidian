@@ -1,9 +1,9 @@
 import assert from "node:assert/strict"
 import test from "node:test"
-import { docmodelModule, getBlocks, getOutline, growingAnswers, patchNote } from "../../../src/contracts/docmodel.ts"
+import { docmodelModule, getBlocks, getOutline, growingAnswers, noteRegions, patchNote } from "../../../src/contracts/docmodel.ts"
 import type { GrowingAnswer, GrowingAnswers, NoteRefusal } from "../../../src/contracts/docmodel.ts"
 import { documentModule, ensureFile } from "../../../src/contracts/document.ts"
-import { files, offer, pages, Refusal } from "../../../src/kernel/index.ts"
+import { contract, files, give, implement, offer, pages, Refusal } from "../../../src/kernel/index.ts"
 import type { Call, FileInfo, Files, Module, Of, Setup } from "../../../src/kernel/index.ts"
 import { growingIn } from "../../../src/ui/note-layer/index.ts"
 import { Device, World } from "../../kit/world/world.ts"
@@ -21,7 +21,7 @@ const TEXT = "# Delta\n\nThe coast retreats each year.\n\n## Sediment\n\nThe dam
 class Desk extends Device {
   readonly pages: MemoryPages
   readonly hasPages: boolean
-  constructor(world: World, notes = new MemoryPages(), hasPages = true) { super(world, modules, "ada"); this.pages = notes; this.hasPages = hasPages }
+  constructor(world: World, notes = new MemoryPages(), hasPages = true, more: readonly Module[] = []) { super(world, [...modules, ...more], "ada"); this.pages = notes; this.hasPages = hasPages }
   override setup(): Setup {
     const info = (path: string): FileInfo => ({ path, bytes: this.pages.files.get(path)!.length, changed: 1, folder: false })
     const vault: Files = {
@@ -42,6 +42,9 @@ class Desk extends Device {
     return why
   }
 }
+/** A module that keeps a part of notes by itself, and is only loaded when somebody asks. */
+const keeper = contract({ id: "keeper", name: { en: "Keeper", zh: "看护" }, what: { en: "Keeps a line.", zh: "看护一行。" }, gives: [give(noteRegions, { id: "keeper.line", feature: "keeper.line", data: { use: "keeper.update" } })] })
+const keeperModule: Module = { of: keeper, load: async () => ({ default: implement(keeper, () => ({ gives: { "keeper.line": (text: string) => { const from = text.indexOf("KEPT"); return from < 0 ? [] : [{ from, to: from + 4 }] } } })) }) }
 async function desk(texts: Readonly<Record<string, string>> = { [DELTA]: TEXT }, hasPages = true) {
   const one = new Desk(new World(), undefined, hasPages)
   for (const [path, text] of Object.entries(texts)) one.pages.files.set(path, text)
@@ -135,6 +138,24 @@ test("a note is found by its path, its name or its lasting key, and a place neve
   assert.equal(one.pages.files.get("Archive/Delta.md"), "Another one. ^a\n")
   assert.ok((await one.patch({ file: DELTA, edits: [{ do: "words", at: file + "/^a", find: "here", text: "there" }] })).saved)
   await one.close()
+})
+
+test("the very first question after Orbit has started knows a note by its lasting key, and the regions of other modules", { tags: ["docmodel.places", "docmodel.managed-regions"] }, async () => {
+  const first = await desk({ [DELTA]: TEXT + "\nKEPT\n" }), { out: { file } } = await first.world.finish(first.agent.call(ensureFile, { path: DELTA }))
+  await first.close()
+  const start = async () => { const one = new Desk(first.world, first.pages, true, [keeperModule]); one.disk = first.disk; one.local = first.local; await one.open(); return one }
+  const reader = await start()
+  assert.equal((await reader.read({ file, words: "tonnes" })).path, DELTA)
+  await reader.close()
+  const writer = await start(), no = await writer.refused({ file, edits: [{ do: "insert", text: "x" }, { do: "words", at: "/^none", find: "KEPT", text: "GONE" }] })
+  assert.equal(no.code, "gone")
+  await writer.close()
+  const other = await start(), { version, blocks } = await other.read({ file: DELTA, words: "KEPT" })
+  await other.close()
+  const patcher = await start(), kept = await patcher.refused({ file, since: version, edits: [{ do: "remove", at: blocks[0]!.at }] })
+  assert.equal(kept.code, "managed")
+  assert.match(kept.says.en, /keeper\.update/)
+  await patcher.close()
 })
 
 test("a long section is read page by page from one version, also when the note changes in between", { tags: ["docmodel.read-by-places"] }, async () => {

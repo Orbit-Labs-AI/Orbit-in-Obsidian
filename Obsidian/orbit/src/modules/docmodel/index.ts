@@ -1,10 +1,10 @@
 import { docmodelModule, intents, keepIntent, noteRegions } from "../../contracts/docmodel.ts"
-import type { NoteEdit, NoteRegion } from "../../contracts/docmodel.ts"
+import type { NoteEdit } from "../../contracts/docmodel.ts"
 import { fields } from "../../contracts/editor.ts"
 import { fileRegister } from "../../contracts/document.ts"
 import type { FileKey, FileRegister } from "../../contracts/document.ts"
 import { digest, files, filesChanged, implement, pages, Refusal } from "../../kernel/index.ts"
-import type { By, Item, Pane } from "../../kernel/index.ts"
+import type { By, Item, Pane, Point } from "../../kernel/index.ts"
 import { placeOf, read, spanOf } from "../../shared/markdown/place.ts"
 import type { Place, Version } from "../../shared/markdown/place.ts"
 import { GrowingText } from "../../ui/note-layer/answer.ts"
@@ -24,9 +24,15 @@ const isWhole = (at: string | undefined) => at === undefined || at === "" || at 
 const keyOfWork = ({ person, agent }: By, key: string) => digest(JSON.stringify([person, agent?.id ?? null, key]))
 
 export default implement(docmodelModule, context => {
-  let register: FileRegister | undefined, guards: readonly Guard[] = [], regions: readonly Item<{ readonly use: string }, (text: string) => Iterable<NoteRegion>>[] = []
-  context.defer(context.items(fileRegister, items => { register = items[0]?.code }))
-  context.defer(context.items(noteRegions, items => { regions = items }))
+  let register: FileRegister | undefined, guards: readonly Guard[] = []
+  /** What others give is listed a moment after the start. The first call waits for it. */
+  const listed = <Data, Code>(point: Point<Data, Code>) => {
+    let items: readonly Item<Data, Code>[] = []
+    const { promise, resolve } = Promise.withResolvers<void>()
+    context.defer(context.items(point, now => { items = now; resolve() }))
+    return async () => { await promise; return Promise.all(items.map(async item => ({ item, code: item.code ?? await item.load() }))) }
+  }
+  const registers = listed(fileRegister), regions = listed(noteRegions)
   const due = new Set<string>(), arrived = new Set<Pane>()
   const vault = context.has(files) ? context.use(files) : undefined
   const notes = context.has(pages) ? new Notes({
@@ -52,7 +58,11 @@ export default implement(docmodelModule, context => {
   if (notes) context.defer(onNoteEditor(pane => { arrived.add(pane); context.work.after(SOON, "arrived", () => { for (const one of [...arrived]) { arrived.delete(one); notes.opened(one) } }) }))
   context.hear(filesChanged, ({ moved }) => { for (const { from, to } of moved) notes?.renamed(from, to) })
 
-  function noteAt(asked: string): string {
+  async function noteAt(asked: string): Promise<string> {
+    register = (await registers())[0]?.code
+    return pathOf(asked)
+  }
+  function pathOf(asked: string): string {
     if (asked.startsWith("file:")) {
       const state = register?.about(asked as FileKey)
       if (state?.is === "here") return state.path
@@ -68,7 +78,7 @@ export default implement(docmodelModule, context => {
   /** The part of a place behind the note, which has to be this one. */
   function placeIn(path: string, at: string, index: number): Place {
     const file = read(at as Place)?.file
-    if (file && file !== path && noteAt(file) !== path) throw elsewhere(index)
+    if (file && file !== path && pathOf(file) !== path) throw elsewhere(index)
     return at.slice(Math.max(0, at.indexOf("/"))) as Place
   }
   function editsIn(path: string, edits: readonly NoteEdit[]): Edit[] {
@@ -86,13 +96,10 @@ export default implement(docmodelModule, context => {
     })
   }
   async function loadGuards() {
-    guards = await Promise.all(regions.map(async item => {
-      const find = item.code ?? await item.load()
-      return { owner: item.module, use: item.data.use, regions: ({ text }: { readonly text: string }) => find(text) }
-    }))
+    guards = (await regions()).map(({ item, code }) => ({ owner: item.module, use: item.data.use, regions: ({ text }: { readonly text: string }) => code(text) }))
   }
   async function reading(asked: string, by: By) {
-    const path = noteAt(asked), now = await notes!.now(path, by)
+    const path = await noteAt(asked), now = await notes!.now(path, by)
     if (!now.ok) throw refuse(now.refused, now.version, "read")
     return { path, version: now.version, tree: now.tree }
   }
@@ -107,7 +114,7 @@ export default implement(docmodelModule, context => {
       "docmodel.growing": {
         async begin({ file, at, since, where, key }, caller) {
           if (!notes) throw new Refusal("off", pages.missing)
-          const path = noteAt(file)
+          const path = await noteAt(file)
           await loadGuards()
           const begun = await notes.begin({ path, at: isWhole(at) ? HERE as string as Place : placeIn(path, at, 0), since: since as Version | undefined, where, by: caller.by, from: caller, key: keyOfWork(caller.by, key) })
           return begun instanceof Draft ? begun : { version: begun.version, refused: begun.refused }
@@ -138,7 +145,7 @@ export default implement(docmodelModule, context => {
       },
       patchNote: {
         async run({ file, since, edits, key, dryRun }, turn) {
-          const path = noteAt(file), asked = editsIn(path, edits)
+          const path = await noteAt(file), asked = editsIn(path, edits)
           await loadGuards()
           return answered(path, await notes!.patch({ path, since: since as Version | undefined, edits: asked, by: turn.by, from: turn, key: key === undefined ? undefined : keyOfWork(turn.by, key), dryRun }))
         },
