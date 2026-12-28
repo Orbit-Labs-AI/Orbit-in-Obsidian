@@ -1,6 +1,6 @@
 import type { FileKey } from "../../contracts/document.ts";
 import type { FileChange, FileInfo, Files } from "../../kernel/index.ts";
-import type { Departures, RegisterIndex } from "./index-state.ts";
+import type { Departures, FileRecord, RegisterIndex } from "./index-state.ts";
 import { basename, dirname, extname, findFileInfo, isUnderFolder, normalizePath, rebasePath, samePath } from "./paths.ts";
 
 export type SnapshotEntry = readonly [path: string, bytes: number, changed: number];
@@ -8,6 +8,7 @@ export type SnapshotEntry = readonly [path: string, bytes: number, changed: numb
 export class SnapshotMap {
   readonly departures: Departures = new Map();
   readonly #offsets = new Map<FileKey, number>();
+  readonly #assumed = new Set<FileKey>();
   readonly #inTransit = new Map<string, FileKey>();
   #flat: (string | number)[] = [];
 
@@ -22,6 +23,9 @@ export class SnapshotMap {
           const [key, move] = entry;
           if (typeof key === "string" && key.startsWith("file:") && typeof move?.from === "string" &&
               (move.to === null || typeof move.to === "string")) out.departures.set(key as FileKey, move);
+        }
+        if ("assumed" in parsed && Array.isArray(parsed.assumed)) {
+          for (const key of parsed.assumed) if (typeof key === "string") out.#assumed.add(key as FileKey);
         }
         parsed = parsed.entries;
       }
@@ -55,7 +59,7 @@ export class SnapshotMap {
 
   awaitingFile(key: FileKey, path: string, vault: Files | undefined): boolean {
     const offset = this.#offsets.get(key);
-    if (offset === undefined) return false;
+    if (offset === undefined || this.#assumed.has(key)) return false;
     const before = this.#flat[offset + 1] as string;
     if (samePath(before, path)) return false;
     const old = findFileInfo(vault, before);
@@ -88,7 +92,9 @@ export class SnapshotMap {
     return [flat[idx + 1] as string, flat[idx + 2] as number, flat[idx + 3] as number];
   }
 
-  set(key: FileKey, path: string, bytes: number, changed: number): void {
+  set(key: FileKey, path: string, bytes: number, changed: number, assumed = false): void {
+    if (assumed) this.#assumed.add(key);
+    else this.#assumed.delete(key);
     const existing = this.#offsets.get(key);
     if (existing !== undefined) {
       this.#forgetOrigin(key, existing);
@@ -103,13 +109,15 @@ export class SnapshotMap {
   }
 
   delete(key: FileKey): boolean {
+    this.#assumed.delete(key);
     const offset = this.#offsets.get(key);
     if (offset !== undefined) this.#forgetOrigin(key, offset);
     return this.#offsets.delete(key);
   }
 
   serialize(): string {
-    const encode = (entries: (string | number)[]) => JSON.stringify(this.departures.size ? { entries, departures: [...this.departures] } : entries);
+    const encode = (entries: (string | number)[]) => JSON.stringify(this.departures.size || this.#assumed.size
+      ? { entries, departures: [...this.departures], assumed: [...this.#assumed] } : entries);
     if (this.#offsets.size * 4 === this.#flat.length) {
       return encode(this.#flat);
     }
@@ -298,10 +306,32 @@ export function matchOfflineMoves(
   return { moved, deleted };
 }
 
+function settleDepartures(index: RegisterIndex, snapshot: SnapshotMap, vault: Files | undefined, change?: FileChange): boolean {
+  if (!vault || !snapshot.departures.size) return false;
+  const returned: FileRecord[] = [];
+  const moves = new Map(change?.moved.map(move => [normalizePath(move.to), normalizePath(move.from)]));
+  const created = new Set(change?.files.filter(entry => entry.is === "created").map(entry => normalizePath(entry.path)));
+  const destinations = new Set([...snapshot.departures.values()].map(move => move.to));
+  for (const [key, { from, to }] of snapshot.departures) {
+    const row = index.rowOf(key);
+    const info = findFileInfo(vault, from);
+    const back = info && (snapshot.matches(key, from, info.bytes, info.changed) ||
+      (to ? moves.get(from) === to : created.has(from)));
+    if (!back && (change || (to && findFileInfo(vault, to)) || (info && destinations.has(from)))) continue;
+    snapshot.departures.delete(key);
+    if (row) returned.push(row);
+  }
+  if (!returned.length) return false;
+  index.apply(returned);
+  return true;
+}
+
 export function canRestore(index: RegisterIndex, vault: Files | undefined, key: FileKey): boolean {
   const row = index.rowOf(key);
-  return !!row?.gone && !index.hasLivePath(row.path) && index.deletedKeyOf(row.path) === key &&
-    (!!row.missingAt && !samePath(row.missingAt, row.path) || !!findFileInfo(vault, row.path));
+  if (!row?.gone || index.deletedKeyOf(row.path) !== key) return false;
+  const moved = !!row.missingAt && !samePath(row.missingAt, row.path);
+  if (index.hasLivePath(row.path)) return moved && !!index.createdAt(row.path) && !!findFileInfo(vault, row.path);
+  return moved || !!findFileInfo(vault, row.path);
 }
 
 export function planStartupReconciliation(
@@ -310,6 +340,7 @@ export function planStartupReconciliation(
   vault: Files | undefined,
   deviceId: string,
 ): ReconcilePlan {
+  let snapshotDirty = settleDepartures(index, snapshot, vault);
   const merged = index.pendingAliasSyncFor(deviceId);
   if (!vault) {
     return { moved: [], deleted: [], missing: [], restored: [], merged, snapshotDirty: false, diskTouched: false };
@@ -318,7 +349,6 @@ export function planStartupReconciliation(
   const missing: MissingEntry[] = [];
   const doubtful = new Map<string, FileInfo>();
   const restored: string[] = [];
-  let snapshotDirty = false;
 
   index.forEachLiveCanonical((key, path) => {
     const exact = vault.get(path);
@@ -362,7 +392,7 @@ export function planStartupReconciliation(
         deleted.push(path);
       } else {
         const key = index.keyOf(path)!;
-        snapshot.set(key, path, info.bytes, info.changed);
+        snapshot.set(key, path, info.bytes, info.changed, true);
         snapshotDirty = true;
       }
     }
@@ -380,15 +410,15 @@ export function planLiveFileChange(
   const moved: MovePair[] = [];
   const deleted: string[] = [];
   const restored: string[] = [];
-  let snapshotDirty = false;
-  let diskTouched = false;
+  let snapshotDirty = settleDepartures(index, snapshot, vault, change);
+  let diskTouched = snapshotDirty;
 
   const departed: Departures = new Map();
   const doubtful: MissingEntry[] = [];
   const delivered: FileInfo[] = [];
   const refresh = new Set<FileKey>();
   const movedFromOriginal = new Map<string, string>();
-  const movedToCurrent = new Map<string, string>();
+  const movedTargets = new Set<string>();
 
   const recordDeparture = (key: FileKey, from: string, to: string): void => {
     const prev = snapshot.get(key);
@@ -398,14 +428,14 @@ export function planLiveFileChange(
 
   const recordMove = (from: string, to: string): void => {
     movedFromOriginal.set(from, to);
-    movedToCurrent.set(to, from);
+    movedTargets.add(to);
   };
 
-  const refreshSnapshotAt = (liveKey: FileKey, path: string): void => {
-    const livePath = index.rowOf(liveKey)?.path ?? path;
+  const refreshSnapshotAt = (liveKey: FileKey, assumed: boolean): void => {
+    const livePath = index.rowOf(liveKey)!.path;
     const info = findFileInfo(vault, livePath);
     if (info && !snapshot.awaitingFile(liveKey, livePath, vault) && !snapshot.matches(liveKey, livePath, info.bytes, info.changed)) {
-      snapshot.set(liveKey, livePath, info.bytes, info.changed);
+      snapshot.set(liveKey, livePath, info.bytes, info.changed, assumed);
       snapshotDirty = true;
     }
   };
@@ -444,10 +474,6 @@ export function planLiveFileChange(
   const inferred = new Set<string>();
   const localDeletedMissing: MissingEntry[] = [];
   const localAppeared: FileInfo[] = [];
-  const movedTargets = new Set<string>();
-  for (const [from, to] of movedFromOriginal) {
-    if (from !== to) movedTargets.add(to);
-  }
 
   for (const entry of change.files) {
     const path = normalizePath(entry.path);
@@ -477,35 +503,12 @@ export function planLiveFileChange(
 
     if (entry.is === "changed") {
       const liveKey = index.keyOf(path);
-      if (liveKey) refreshSnapshotAt(liveKey, path);
+      if (liveKey) refreshSnapshotAt(liveKey, entry.origin.is === "other");
       continue;
     }
 
     if (entry.is === "deleted") {
-      if (movedFromOriginal.has(path)) continue;
-      const infoOnDisk = findFileInfo(vault, path);
-      if (infoOnDisk) {
-        if (movedTargets.has(path)) {
-          const displacedKey = index.keyOf(path);
-          if (displacedKey) {
-            const displacedPath = index.rowOf(displacedKey)?.path ?? path;
-            if (!movedFromOriginal.has(displacedPath)) deleted.push(displacedPath);
-          }
-        }
-        continue;
-      }
-      const movedOriginal = movedToCurrent.get(path);
-      if (movedOriginal !== undefined) {
-        movedFromOriginal.delete(movedOriginal);
-        movedToCurrent.delete(path);
-        if (index.hasLivePath(movedOriginal)) deleted.push(movedOriginal);
-        const displacedKey = index.keyOf(path);
-        if (displacedKey) {
-          const displacedPath = index.rowOf(displacedKey)?.path ?? path;
-          if (!movedFromOriginal.has(displacedPath)) deleted.push(displacedPath);
-        }
-        continue;
-      }
+      if (movedFromOriginal.has(path) || findFileInfo(vault, path)) continue;
       const liveKey = index.keyOf(path);
       if (!liveKey) continue;
       const livePath = index.rowOf(liveKey)?.path ?? path;
@@ -525,7 +528,7 @@ export function planLiveFileChange(
       if (movedTargets.has(path)) continue;
       const liveKey = index.keyOf(path);
       if (liveKey) {
-        refreshSnapshotAt(liveKey, path);
+        refreshSnapshotAt(liveKey, entry.origin.is === "other");
         continue;
       }
       if (index.deletedKeyOf(path)) {
@@ -561,7 +564,7 @@ export function planLiveFileChange(
     snapshotDirty = true;
   }
   for (const key of refresh) {
-    if (!index.waiting(key)) refreshSnapshotAt(key, index.rowOf(key)!.path);
+    if (!index.waiting(key)) refreshSnapshotAt(key, true);
   }
 
   if (localDeletedMissing.length > 0) {

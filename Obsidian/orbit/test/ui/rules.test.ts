@@ -19,7 +19,7 @@ const GLOBALS = new Set(["window", "document", "self", "globalThis", "activeWind
 const STARTS = new Set(["addEventListener", "setInterval", "setTimeout", "requestAnimationFrame", "ResizeObserver", "IntersectionObserver", "MutationObserver", "innerHTML", "outerHTML", "insertAdjacentHTML", "dangerouslySetInnerHTML"]);
 /** The only places where such a name may stand, and base.md says why. An exception that nothing needs any more fails as well. */
 const allowed: Record<string, readonly string[]> = {
-  "src/ui/life.ts": ["addEventListener", "requestAnimationFrame", "ResizeObserver", "IntersectionObserver"],
+  "src/ui/life.ts": ["addEventListener", "requestAnimationFrame", "ResizeObserver", "IntersectionObserver", "MutationObserver"],
   "src/ui/obsidian.ts": ["activeWindow", "addEventListener"],
   "src/ui/shell/shell.ts": ["window", "activeWindow", "setTimeout"],
   "src/ui/shell/press.ts": ["Event"],

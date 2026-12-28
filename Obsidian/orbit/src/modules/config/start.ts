@@ -1,6 +1,6 @@
 import type { Stay, Tx } from "../../kernel/index.ts";
 import { beginStart, finishStart, start, type ModuleState, type Name, type Setting, type SettingsPartItem, type SettingsStay, type Stop } from "../../contracts/config.ts";
-import { Button, component, h, openDialog, s, SettingIntro, SettingSheet, type Child, type Screens, type Words } from "../../ui/index.ts";
+import { Button, component, h, openDialog, s, SettingIntro, SettingSheet, SettingWays, UnfoldingAction, type Child, type Line as MenuLine, type Screens, type Words } from "../../ui/index.ts";
 import { PartRowView, SettingRowView } from "./rows.ts";
 import { matchesWhen } from "./sentence.ts";
 
@@ -11,6 +11,7 @@ const words = {
   later: ["以后想改什么，都在 Obsidian 设置的“Orbit in Obsidian”里。", "Whatever you want to change later is in Obsidian's settings, under Orbit in Obsidian."],
   updated: ["Orbit 更新了", "Orbit was updated"],
   brought: ["更新带来了下面的设置。带下划线的词可以改，以后也能在设置里改。", "This is new. Change any underlined word now, or later in the settings."],
+  palette: ["以后可以在命令面板里输入 Orbit 找到它们。", "Later you find them in the command palette, under Orbit."],
   go: ["开始使用", "Start"],
 } satisfies Record<string, Words>;
 
@@ -43,16 +44,22 @@ const FirstPage = component({
   id: "config-first-page",
   name: ["首页", "First page"],
   purpose: ["第一次启动时，用几句话说清 Orbit 设成了什么样。", "Says in a few sentences how Orbit is set when it starts for the first time."],
-  props: { stay: s.own<SettingsStay>(), lines: s.own<readonly Line[]>(), intro: s.words(), onDone: s.act() },
+  props: { stay: s.own<SettingsStay>(), lines: s.own<readonly Line[]>(), intro: s.words(), ways: s.own<() => readonly MenuLine[]>(), onDone: s.act() },
   words: {},
   role: "group",
   keys: [],
   states: { rest: ["平时", "At rest"] },
-}, () => ({ stay, lines, intro, onDone }) => h(SettingSheet, { act: h(Button, { label: words.go, tone: "main", onPress: onDone }) },
-  h(SettingIntro, { text: intro }),
-  ...lines.map((line): Child => "setting" in line
-    ? h(SettingRowView, { key: line.id, setting: line.setting, feature: line.feature, stay })
-    : h(PartRowView, { key: line.id, part: line.part, stay }))));
+}, () => ({ stay, lines, intro, ways, onDone }) => {
+  const open = ways();
+  return h(SettingSheet, { act: h(Button, { label: words.go, tone: "main", onPress: onDone }) },
+    h(SettingIntro, { text: intro }),
+    ...lines.map((line): Child => "setting" in line
+      ? h(SettingRowView, { key: line.id, setting: line.setting, feature: line.feature, stay })
+      : h(PartRowView, { key: line.id, part: line.part, stay })),
+    open.length > 0 && h(SettingWays, { key: "ways" }, ...open.map(({ id, icon = "circle", label, onPress }) =>
+      h(UnfoldingAction, { key: id, icon, label, words: "shown", onPress: from => { onDone(); return onPress(from); } }))),
+    open.length > 0 && h(SettingIntro, { key: "palette", text: words.palette }));
+});
 
 /** What a watch shows at first. */
 async function firstOf<T>(watch: (show: (value: T) => void) => Stop): Promise<T> {
@@ -69,7 +76,7 @@ export async function firstStart(ui: Screens, me: Stay, stay: SettingsStay) {
   openDialog(ui.host.home, ui.host.life, {
     key: "config.start", start: {}, width: "small",
     title: again ? words.updated : name === null ? words.ready : [words.readyIn[0].replace("{name}", name), words.readyIn[1].replace("{name}", name)],
-    draw: form => h(FirstPage, { stay, lines: untold, intro: again ? words.brought : untold.length ? words.found : words.later, onDone: () => { form.layer.close("done"); } }),
+    draw: form => h(FirstPage, { stay, lines: untold, ways: () => ui.lines("ribbon"), intro: again ? words.brought : untold.length ? words.found : words.later, onDone: () => { form.layer.close("done"); } }),
     onClose: reason => {
       if (["done", "closed", "escape", "outside"].includes(reason)) void me.call(finishStart, { settings });
     },

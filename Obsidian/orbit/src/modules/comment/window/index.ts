@@ -2,10 +2,11 @@ import { comments, openNew, reopenThread, resolveThread, threads, type CommentKe
 import type { FieldsService } from "../../../contracts/editor.ts";
 import { Refusal, type Draw, type Key, type Rec, type Stay } from "../../../kernel/index.ts";
 import {
-  AlertBar, Button, Disclosure, EmptyState, ItemLink, Native, Thread, asWritten, derived, fill, h, mount, state,
+  ActionRow, AlertBar, Button, Disclosure, EmptyState, ItemLink, Native, Thread, asWritten, derived, fill, h, mount, state,
   type Child, type Host, type Life, type Surface, type ThreadEntry, type Words,
 } from "../../../ui/index.ts";
 import { standingOf } from "../rules.ts";
+import { firstWords } from "./preview.ts";
 import { draftedOn, replyIn, startOn, type Writes } from "./sending.ts";
 import { reasonOf, words } from "./words.ts";
 
@@ -27,7 +28,6 @@ type ThreadRow = Rec<typeof threads>;
 type CommentRow = Rec<typeof comments>;
 
 const NARROW_PX = 600;
-const firstWords = (text: string) => text.split("\n").find(line => line.trim())?.trim() ?? "";
 
 function windowOf({ host, fields, about, same }: Around, { stay, life, title, live }: Surface<any, Stay>, input: WindowInput): () => Child {
   const wanted = input.thread ?? null, say = (text: Words) => text[host.language.value === "zh" ? 0 : 1];
@@ -42,11 +42,14 @@ function windowOf({ host, fields, about, same }: Around, { stay, life, title, li
   const name = derived(() => note.value?.name ?? "");
   title(derived(() => name.value ? fill(shown.value ? words.thread : words.about, { name: name.value }) : words.bare));
 
-  const show = (thread: ThreadKey | null) => { problem.value = null; shown.value = thread; };
+  let pressed = false;
+  const show = (thread: ThreadKey | null) => { problem.value = null; pressed = false; shown.value = thread; };
   const press = (operation: typeof resolveThread | typeof reopenThread, row: ThreadRow) => async () => {
     problem.value = null;
+    pressed = true;
     try { await stay.call(operation, { thread: row.thread }, { expect: row.$.revision }); } catch (error) {
       const { zh, en } = reasonOf(error);
+      pressed = false;
       problem.value = fill(words.failed, { reason: [zh, en] });
     }
   };
@@ -54,7 +57,8 @@ function windowOf({ host, fields, about, same }: Around, { stay, life, title, li
   const path = () => note.peek()?.path ?? "";
   const writer = (writes: Writes, hint: Words, send: Words, focusedFrom: number) => (element: HTMLElement, own: Life) => {
     const { field } = fields(own).composer(element, { ...writes, shape: "short", label: say(hint), hint: say(hint), sendLabel: say(send), note: path }), focus = () => field.focus("end");
-    if (element.ownerDocument.defaultView!.innerWidth >= focusedFrom) own.frame(focus);
+    if (!pressed && element.ownerDocument.defaultView!.innerWidth >= focusedFrom) own.frame(focus);
+    pressed = false;
     return focus;
   };
   const entry = (row: CommentRow): ThreadEntry => {
@@ -68,8 +72,8 @@ function windowOf({ host, fields, about, same }: Around, { stay, life, title, li
 
   const opened = state(true);
   const links = (rows: readonly ThreadRow[]) => rows.flatMap(({ thread }) => {
-    const first = said.value.find(row => row.thread === thread);
-    return first ? h(ItemLink, { key: thread, title: firstWords(first.said.text), to: "message", hang: true, onOpen: () => show(thread) }) : [];
+    const own = said.value.filter(row => row.thread === thread), first = own.find(row => row.after === null) ?? own[0];
+    return first ? h(ItemLink, { key: thread, title: firstWords(first.said.text, { picture: say(words.picture), formula: say(words.formula) }), to: "message", hang: true, onOpen: () => show(thread) }) : [];
   });
   const list = (key: string, label: Words, rows: readonly ThreadRow[], open: boolean) => rows.length > 0
     && h(Disclosure, { key, title: label, summary: asWritten(String(rows.length)), place: `comment.${key}`, ...open ? { open: opened } : {} }, ...links(rows));
@@ -79,7 +83,7 @@ function windowOf({ host, fields, about, same }: Around, { stay, life, title, li
     return [
       selected.value
         ? h(AlertBar, { key: "selected", tone: "warn", text: words.selected, exits: [{ label: words.whole, onPress: () => { selected.value = false; } }] })
-        : h(Native, { key: about, mount: (element, own) => writer(startOn(stay, draftedOn(stay, about, same), show), words.placeholder, words.send, 0)(element, own) }),
+        : h(Native, { key: `${about} ${host.language.value}`, mount: (element, own) => writer(startOn(stay, draftedOn(stay, about, same), show), words.placeholder, words.send, 0)(element, own) }),
       list("open", words.open, rows.filter(row => !resolved.includes(row)), true),
       list("resolved", words.resolved, resolved, false),
     ];
@@ -89,18 +93,21 @@ function windowOf({ host, fields, about, same }: Around, { stay, life, title, li
     const at = thread === wanted ? input.comment : null, back = on.value && h(Button, { key: "back", icon: "arrow-left", label: words.back, onPress: () => show(null) });
     if (!row || !rows.length) {
       const fate = stay.fate(threads, thread);
-      return fate !== "here" && [back, h(EmptyState, { key: "absent", reason: fate === "deleted" ? words.deleted : words.absent })];
+      if (fate === "here" && [...stay.all(comments)].some(one => one.thread === thread)) return false;
+      return [back, h(EmptyState, { key: "absent", reason: fate === "deleted" ? words.deleted : fate === "here" ? words.wordless : words.absent })];
     }
-    const standing = standingOf(row).is;
+    const standing = standingOf(row).is, resolved = standing === "resolved";
     return [
-      back,
-      standing === "resolved" && h(AlertBar, { key: "resolved", text: words.isResolved, exits: [{ label: words.reopen, onPress: press(reopenThread, row) }] }),
+      h(ActionRow, {
+        key: "about", label: words.doable,
+        ...standing === "resolved-unseen" ? {} : { end: h(Button, { icon: resolved ? "rotate-ccw" : "check", label: resolved ? words.reopen : words.resolve, onPress: press(resolved ? reopenThread : resolveThread, row) }) },
+      }, back),
+      resolved && h(AlertBar, { key: "resolved", text: words.isResolved }),
       standing === "resolved-unseen" && h(AlertBar, { key: "unseen", tone: "warn", text: words.unseen, exits: [{ label: words.resolveAnyway, onPress: press(resolveThread, row) }] }),
       problem.value && h(AlertBar, { key: "problem", tone: "crit", text: problem.value }),
       h(Thread, {
         key: thread, label: name.value ? fill(words.thread, { name: name.value }) : words.bare, entries: rows.map(entry), place: thread, ...at ? { at } : {},
-        ...standing === "resolved" ? {} : { onResolve: press(resolveThread, row) },
-        composer: { key: thread, mount: writer(replyIn(stay, thread), words.answer, words.reply, at ? Infinity : NARROW_PX) },
+        composer: { key: `${thread} ${resolved} ${host.language.value}`, mount: writer(replyIn(stay, thread), words.answer, resolved ? words.replyReopen : words.reply, at ? Infinity : NARROW_PX) },
       }),
     ];
   };

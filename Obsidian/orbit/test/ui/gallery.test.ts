@@ -38,7 +38,7 @@ test("the gallery is one file that opens from the disk, finds by purpose, and dr
     }, stock.map(one => one.declaration.id));
     assert.deepEqual(drawn, { empty: [], errors: [] });
     assert.deepEqual(chrome.logs, []);
-  } finally { chrome.close(); rmSync(folder, { recursive: true, force: true }); }
+  } finally { await chrome.close(); rmSync(folder, { recursive: true, force: true }); }
 });
 
 test("the code below an example is what a session writes, without the box that lines it up", () => {

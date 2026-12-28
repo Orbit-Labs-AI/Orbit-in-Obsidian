@@ -141,6 +141,54 @@ export const above: readonly Proof[] = [
     await screen.rest(30);
     assert.equal(await menus(), 0, "the menu of a button that is blocked meanwhile");
   } },
+  { name: "an open menu shows and runs only what its button offers now, by key, mouse and finger, and closes when the button offers none", async run({ screen }) {
+    type Offer = { offer: { value: string }; ran: string[] };
+    type Press = Extract<Parameters<typeof orbit.menu>[0], readonly unknown[]>[number]["onPress"];
+    const lines = () => screen.run(() => [...document.querySelectorAll<HTMLElement>(".orbit-layer[data-kind=menu]:not([data-leaving])")].map(menu => [...menu.querySelectorAll<HTMLElement>("[data-line]")].map(line => line.dataset.line)));
+    const turn = async (to: string) => { await screen.run((to: string) => { (window as unknown as Offer).offer.value = to; }, to); await screen.rest(40); }, ran = () => screen.run(() => (window as unknown as Offer).ran.splice(0));
+    for (const how of ["key", "mouse", "finger"] as const) {
+      await screen.size(how === "finger" ? 360 : 1100, 740, how === "finger");
+      await screen.run(() => {
+        orbit.clear();
+        const offer = orbit.state("edit"), ran: string[] = [], { createElement: e, Button, menu } = orbit, act = (id: string, label: string) => ({ id, label: [label, id] as const, onPress: () => { ran.push(id); } });
+        Object.assign(window, { offer, ran });
+        const offers: Record<string, () => Press> = {
+          edit: () => menu(() => [act("rename", "改名"), { id: "more", label: ["更多", "More"], onPress: menu([act("archive", "归档")]) }]),
+          read: () => menu([act("copy", "复制")], { label: ["只读的命令", "Read-only commands"] }),
+          look: () => menu([act("copy", "复制"), { id: "more", label: ["更多", "More"], onPress: menu([act("print", "打印")]) }]),
+          act: () => () => { ran.push("act"); },
+        };
+        orbit.stand("view", () => offer.value === "gone" ? null : e(Button, { label: ["选项", "Choices"], blocked: offer.value === "blocked" ? ["只读", "Read-only"] : undefined, onPress: (offers[offer.value] ?? offers.edit!)() }), "padding:20px");
+      });
+      const press = async (selector: string) => {
+        if (how === "key") await screen.key("Enter");
+        else if (how === "mouse") await screen.click(await screen.at(selector));
+        else { await screen.touch("touchStart", await screen.at(selector)); await screen.touch("touchEnd"); }
+        await screen.rest(60);
+      };
+      const open = async () => {
+        await turn("edit");
+        if (how === "key") await screen.run(() => { document.querySelector<HTMLElement>("#view button")!.focus(); });
+        await press("#view button");
+        if (how === "key") await screen.key("ArrowDown");
+        await press("[data-line=more]");
+        assert.deepEqual(await lines(), [["rename", "more"], ["archive"]], how);
+      };
+      await open();
+      await turn("read");
+      assert.deepEqual([await lines(), await screen.run(() => { const list = document.querySelector(".orbit-menu-list")!; return document.getElementById(list.getAttribute("aria-labelledby")!)!.textContent; })], [[["copy"]], "只读的命令"], how);
+      if (how === "key") await screen.key("ArrowDown");
+      await press("[data-line=copy]");
+      assert.deepEqual([await ran(), await lines()], [["copy"], []], how);
+      await open();
+      await turn("look");
+      assert.deepEqual(await lines(), [["copy", "more"], ["print"]], how);
+      if (how === "key") await screen.key("ArrowDown");
+      await press("[data-line=print]");
+      assert.deepEqual([await ran(), await lines()], [["print"], []], how);
+      for (const to of ["act", "blocked", "gone"]) { await open(); await turn(to); assert.deepEqual([await lines(), await ran()], [[], []], `${how}, ${to}`); }
+    }
+  } },
   { name: "a line that cannot be used says why in the menu and leaves it open", async run({ screen }) {
     await screen.run(stand);
     await screen.click(await screen.at(first));

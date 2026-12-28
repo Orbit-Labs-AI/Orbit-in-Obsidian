@@ -6,6 +6,14 @@ import type { End, Life, Win } from "./life.ts";
 import type { Line } from "./parts/menu/lines.ts";
 import type { Language } from "./words.ts";
 
+export type Front = {
+  readonly elements: readonly Element[];
+  /** The controls of the program that no tag and no role gives away, as a selector. */
+  readonly presses: string;
+  /** Bars along the lower edge. */
+  readonly bars: readonly Element[];
+};
+
 /** All that the interface needs from the program around it. Obsidian is one, a page with the gallery another. */
 export interface Host {
   readonly language: ReadonlySignal<Language>;
@@ -20,6 +28,8 @@ export interface Host {
   keys(win: Win, alone: boolean, take: (event: KeyboardEvent) => boolean): End;
   /** Whether this belongs to something that the program itself has put above this layer, such as its menu or its suggestions. */
   above(target: Element, layer: Element): boolean;
+  /** What the program itself holds in front of its views in this window: dialogs, menus, the bars of a phone. What a message of ours must not cover is asked here. */
+  front(win: Win): Front;
   /** With `pressed`, the place of a press whose failure is said nowhere yet, the person hears of it there. */
   report(error: unknown, pressed?: Ground): void;
   /** The first window of the program, for what belongs to no view or has lost its window. */
@@ -48,7 +58,7 @@ export interface Screens {
   readonly note: Live<OpenNote | null>;
   /** Shows a declared view or dialog. What is open with the same input comes forward. */
   open(what: Given<Draw, "view" | "dialog">, input?: Json): Promise<void>;
-  /** What all modules declare for the menu of this place, or `commands` for those of the palette that can work now; `about` is laid over their input. For `menu(() => …)`, which follows it. */
+  /** What all modules declare for the menu of this place, or `commands` and `ribbon` for those of the palette and the ribbon that can work now; `about` is laid over their input. For `menu(() => …)`, which follows it. */
   lines(at: string, about?: Json): readonly Line[];
 }
 declare module "../kernel/declare.ts" {

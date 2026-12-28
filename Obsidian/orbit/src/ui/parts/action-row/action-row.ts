@@ -10,10 +10,13 @@ export const ActionRow = component({
     /** What the actions are about; read aloud, not shown. */
     label: s.words(),
     children: s.optional(s.slot()),
+    /** What stands apart at the right end of the line. */
+    end: s.optional(s.slot()),
   },
   words: {},
   role: "group",
   keys: [{ press: "Tab", does: ["到下一个操作", "Goes to the next action"] }],
-  states: { rest: ["一个主要操作和几个安静的", "One main action and some quiet ones"] },
-}, ui => ({ label, children }) => createElement("div", { ...ui.at(), role: "group", "aria-labelledby": ui.id("label") },
-  createElement("span", { class: "orbit", id: ui.id("label"), hidden: true }, ui.say(label)), children));
+  states: { rest: ["一个主要操作和几个安静的", "One main action and some quiet ones"], end: ["返回在左，这里能做的事在右端", "The way back at the left, what can be done here at the right end"] },
+}, ui => ({ label, children, end }) => createElement("div", { ...ui.at(), role: "group", "aria-labelledby": ui.id("label") }, children,
+  end && createElement("div", ui.at("end"), end),
+  createElement("span", { class: "orbit", id: ui.id("label"), hidden: true }, ui.say(label))));
