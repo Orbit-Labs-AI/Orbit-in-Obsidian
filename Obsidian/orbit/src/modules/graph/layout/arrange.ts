@@ -1,0 +1,198 @@
+import type { Item, Space, Wire } from "./model.ts";
+
+export const padding = 18;
+export const passage = 68;
+const gap = 24;
+type Band = { items: Item[]; length: number; breadth: number };
+export type Flow = { roots: Item[]; wires: Wire[] };
+
+function move(items: Item[], u: number, v: number) {
+  for (const item of items) {
+    item.u += u;
+    item.v += v;
+  }
+}
+
+function pack(groups: Band[], aspect: number) {
+  const tiles = groups.map(group => ({ ...group, count: group.items.reduce((n, t) => n + t.count, 0) }));
+  tiles.sort((a, b) => b.count - a.count);
+  let area = 0, widest = 0;
+  for (const t of tiles) {
+    area += (t.length + gap) * (t.breadth + gap);
+    widest = Math.max(widest, t.length);
+  }
+  const target = Math.max(widest, Math.sqrt(area * aspect) - gap);
+  let u = 0, v = 0, length = 0, breadth = 0;
+  for (const t of tiles) {
+    if (u && u + t.length / 2 > target) {
+      u = 0;
+      v = breadth + gap;
+    }
+    move(t.items, u, v);
+    breadth = Math.max(breadth, v + t.breadth);
+    length = Math.max(length, u + t.length);
+    u += t.length + gap;
+  }
+  return { length, breadth };
+}
+
+function layers(items: Item[]) {
+  const byStep = new Map<number, Item[]>(), spanning: Item[] = [];
+  for (const item of items) {
+    if (item.first !== item.last) {
+      spanning.push(item);
+      continue;
+    }
+    let layer = byStep.get(item.first);
+    if (!layer) byStep.set(item.first, layer = []);
+    layer.push(item);
+  }
+  const columns = [...byStep.values()].sort((a, b) => a[0].first - b[0].first);
+  const position = (t: Item, i: number, group: Item[]) => { t.v = i - (group.length - 1) / 2; };
+  for (const column of columns) column.forEach(position);
+  if (columns.length > 1) for (let sweep = 0; sweep < 4; sweep++) {
+    const forward = sweep % 2 === 0;
+    for (const column of columns) {
+      if (column.length < 2) continue;
+      for (const item of column) {
+        const peers = forward ? item.previous : item.next;
+        if (peers.length) item.v = peers.reduce((n, p) => n + p.v, 0) / peers.length;
+      }
+      column.sort((a, b) => a.v - b.v).forEach(position);
+    }
+    columns.reverse();
+  }
+  let breadth = 0;
+  for (const column of columns) {
+    const total = column.reduce((n, t) => n + t.breadth + gap, -gap);
+    breadth = Math.max(breadth, total);
+  }
+  for (const column of columns) {
+    let cursor = (breadth - column.reduce((n, t) => n + t.breadth + gap, -gap)) / 2;
+    for (const t of column) {
+      t.v = cursor;
+      cursor += t.breadth + gap;
+    }
+  }
+  const tracks: { last: number; items: Item[]; breadth: number }[] = [];
+  for (const t of spanning.sort((a, b) => a.first - b.first)) {
+    let track = tracks.find(row => row.last < t.first);
+    if (!track) {
+      track = { last: t.last, items: [], breadth: 0 };
+      tracks.push(track);
+    }
+    track.items.push(t);
+    track.last = t.last;
+    track.breadth = Math.max(t.breadth, track.breadth);
+  }
+  for (const track of tracks) {
+    if (breadth) breadth += gap;
+    move(track.items, 0, breadth);
+    breadth += track.breadth;
+  }
+  return breadth;
+}
+
+function flow(roots: Item[], down: boolean, flows: Flow[]): Band {
+  const breadth = layers(roots);
+  const all = roots.slice(), wires: Wire[] = [];
+  const widths = new Map<number, number>();
+  for (const t of all) {
+    for (const wire of t.wires) wires.push(wire);
+    for (const c of t.open) {
+      all.push(c);
+      if (c.first === t.first) c.lead = t.lead + padding + (down ? t.titleHeight : 0);
+      if (c.last === t.last) c.trail = t.trail + padding;
+    }
+    const needed = t.lead + t.length + (t.first === t.last ? t.trail : 0);
+    widths.set(t.first, Math.max(widths.get(t.first) ?? 0, needed));
+  }
+  const offsets = new Map<number, number>();
+  const margin = wires.some(l => l.back) ? padding : 0;
+  let length = margin;
+  for (const step of [...widths.keys()].sort((a, b) => a - b)) {
+    offsets.set(step, length);
+    length += widths.get(step)! + passage;
+  }
+  for (const t of all) {
+    t.u = offsets.get(t.first)! + t.lead;
+    const end = offsets.get(t.last)! + widths.get(t.last)!;
+    if (t.open.length) t.length = end - t.u - t.trail;
+    else t.trail = end - t.u - t.length;
+  }
+  for (let i = all.length - 1; i >= roots.length; i--) all[i].u -= all[i].parent!.u;
+  const gutter = margin || (offsets.size > 2 ? padding : 0);
+  move(roots, 0, gutter);
+  flows.push({ roots, wires });
+  return { items: roots, length: length - passage + margin, breadth: breadth + 2 * gutter };
+}
+
+function components(items: Item[], aspect: number, down: boolean, flows: Flow[]) {
+  const joined = items.filter(t => t.external);
+  const seen = new Set(joined), groups: Band[] = [];
+  function expand(group: Item[]) {
+    for (const t of group) {
+      for (const peers of [t.next, t.previous]) for (const other of peers) {
+        if (seen.has(other)) continue;
+        seen.add(other);
+        group.push(other);
+      }
+    }
+  }
+  expand(joined);
+  for (const t of items) {
+    if (seen.has(t)) continue;
+    seen.add(t);
+    const group = [t];
+    expand(group);
+    groups.push(group.length > 1 || t.wires.length
+      ? flow(group, down, flows)
+      : { items: group, length: t.length, breadth: t.breadth });
+  }
+  return { joined, ...pack(groups, aspect) };
+}
+
+export function arrange(visible: Item[], roots: Item[], space: Space) {
+  const down = space.direction === "down";
+  const aspect = down ? space.height / space.width : space.width / space.height;
+  const flows: Flow[] = [];
+  for (let i = visible.length - 1; i >= 0; i--) {
+    const t = visible[i];
+    if (t.parent) t.parent.count += t.count;
+    t.first = t.last = t.start.step;
+    t.length = down ? t.task.height : t.task.width;
+    t.breadth = down ? t.task.width : t.task.height;
+    if (!t.children.length) continue;
+    const inside = components(t.children, aspect, down, flows);
+    t.open = inside.joined;
+    const start = padding + (down ? t.titleHeight : 0);
+    const top = padding + (down ? 0 : t.titleHeight);
+    let breadth = 0;
+    if (t.open.length) {
+      t.first = Infinity;
+      for (const child of t.open) {
+        t.first = Math.min(t.first, child.first);
+        t.last = Math.max(t.last, child.last);
+      }
+      breadth = layers(t.open);
+      move(t.open, 0, top);
+      if (inside.breadth) breadth += gap;
+    }
+    if (inside.breadth) {
+      const active = new Set(t.open);
+      for (const child of t.children) {
+        if (active.has(child)) continue;
+        child.u += start;
+        child.v += top + breadth;
+      }
+    }
+    t.length = start + Math.max(down ? 0 : t.task.width, inside.length) + padding;
+    t.breadth = top + Math.max(down ? t.task.width : 0, breadth + inside.breadth) + padding;
+  }
+  const { length, breadth } = components(roots, aspect, down, flows);
+  for (const t of visible) if (t.parent) {
+    t.u += t.parent.u;
+    t.v += t.parent.v;
+  }
+  return { flows, width: down ? breadth : length, height: down ? length : breadth };
+}
