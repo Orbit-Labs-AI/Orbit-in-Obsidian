@@ -11,6 +11,8 @@ import { examples as emptyState } from "./parts/empty-state/examples.ts";
 import { FailedState } from "./parts/failed-state/failed-state.ts";
 import { examples as failedState } from "./parts/failed-state/examples.ts";
 import { LoadingState } from "./parts/loading-state/loading-state.ts";
+import { examples as railPage } from "./parts/rail-page/examples.ts";
+import { RailPage } from "./parts/rail-page/rail-page.ts";
 import { examples as loadingState } from "./parts/loading-state/examples.ts";
 import { EditableWord } from "./parts/editable-word/editable-word.ts";
 import { examples as filterChip } from "./parts/filter-chip/examples.ts";
@@ -64,5 +66,6 @@ export const stock: readonly { readonly declaration: Declaration; readonly examp
   { declaration: EmptyState.declaration, examples: emptyState },
   { declaration: FailedState.declaration, examples: failedState },
   { declaration: LoadingState.declaration, examples: loadingState },
+  { declaration: RailPage.declaration, examples: railPage },
   { declaration: TreeTable.declaration, examples: treeTable },
 ];

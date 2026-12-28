@@ -18,6 +18,7 @@ export { ItemLink } from "./parts/item-link/item-link.ts";
 export { KeyHint } from "./parts/key-hint/key-hint.ts";
 export { Metric } from "./parts/metric/metric.ts";
 export { PersonMark } from "./parts/person-mark/person-mark.ts";
+export { RailPage, type RailItem, type RailMatcher, type RailOff, type RailPageEntry, type RailScope } from "./parts/rail-page/rail-page.ts";
 export { Segmented, type Option } from "./parts/segmented/segmented.ts";
 export { sentence, type Place } from "./parts/sentence-pattern/sentence-pattern.ts";
 export { StateMark } from "./parts/state-mark/state-mark.ts";

@@ -83,25 +83,25 @@ export const patterns: readonly Proof[] = [
           kind: "skeleton",
           shape: "rows",
           count: 3,
-          delay: 120,
-          slowAfter: 240,
-          deadline: 420,
+          delay: 300,
+          slowAfter: 550,
+          deadline: 850,
           status: ["正在等待服务器…", "Waiting for server…"],
           onCancel: () => { (window as unknown as { canceled: number }).canceled += 1; },
           onRetry: () => { (window as unknown as { retried: number }).retried += 1; },
           onTimeout: () => { (window as unknown as { timedOut: number }).timedOut += 1; },
         }), "width:420px");
       });
-      await screen.rest(30);
+      await screen.rest(40);
       assert.equal(await screen.run(() => document.querySelector("#load .orbit-loading-state-skeleton")), null);
-      await screen.rest(130);
+      await screen.rest(310);
       assert.equal(await screen.run(() => document.querySelectorAll("#load .orbit-loading-state-row").length), 3);
       assert.equal(await screen.run(() => document.querySelector("#load .orbit-loading-state-slow")), null);
-      await screen.rest(130);
+      await screen.rest(260);
       assert.ok(await screen.run(() => document.querySelector("#load .orbit-loading-state-slow") !== null));
       await screen.click(await screen.at("#load .orbit-loading-state-slow .orbit-button"));
       assert.equal(await screen.run(() => (window as unknown as { canceled: number }).canceled), 1);
-      await screen.rest(220);
+      await screen.rest(320);
       assert.ok(await screen.run(() => document.querySelector("#load .orbit-failed-state") !== null));
       assert.equal(await screen.run(() => (window as unknown as { timedOut: number }).timedOut), 1);
       await screen.click(await screen.at("#load .orbit-failed-state .orbit-button"));
@@ -139,6 +139,81 @@ export const patterns: readonly Proof[] = [
         await other.rest(40);
       }), []);
       assert.equal(await other.run(() => document.querySelector("#pop .orbit-empty-state-reason")?.textContent), "弹出窗口里的空状态。");
+    },
+  },
+  {
+    name: "rail page adapts between 1100 px rail and 360 px slide-in sub-page with Back, Escape, IME guard, search marks, and Advanced auto-expand",
+    async run({ screen }) {
+      await screen.size(1100, 800);
+      await screen.run(() => {
+        const pages = orbit.stock.find(one => one.declaration.id === "rail-page")!.examples[0]!.draw;
+        orbit.stand("rail", (ground, life) => pages(ground, life), "width:100%;padding:12px");
+      });
+      await screen.rest(60);
+      assert.equal(await screen.run(() => document.querySelector("#rail .orbit-rail-page-nav") !== null), true);
+      assert.equal(await screen.run(() => document.querySelector("#rail .orbit-rail-page-page-title")?.textContent), "同步与备份");
+      await screen.click(await screen.at("#rail .orbit-rail-page-advanced-head"));
+      await screen.rest(40);
+      assert.match(await screen.run(() => document.querySelector("#rail .orbit-rail-page-lock-note")?.textContent ?? ""), /维护者林澈/);
+
+      await screen.run(() => document.querySelector<HTMLInputElement>("#rail .orbit-rail-page-search-input")!.focus());
+      await screen.type("GitHub");
+      await screen.rest(40);
+      assert.ok(await screen.run(() => document.querySelectorAll("#rail .orbit-rail-page-mark").length > 0));
+      await screen.click(await screen.at("#rail .orbit-rail-page-result-head .orbit-unfolding-action"));
+      await screen.rest(40);
+      assert.equal(await screen.run(() => document.querySelector("#rail .orbit-rail-page-advanced")?.hasAttribute("data-open")), true);
+
+      await screen.run(() => document.querySelector<HTMLInputElement>("#rail .orbit-rail-page-search-input")!.focus());
+      await screen.type("量子");
+      await screen.rest(40);
+      assert.ok(await screen.run(() => document.querySelector("#rail .orbit-empty-state") !== null));
+      await screen.click(await screen.at("#rail .orbit-empty-state .orbit-button"));
+      await screen.rest(40);
+      assert.equal(await screen.run(() => document.querySelector("#rail .orbit-empty-state")), null);
+
+      await screen.size(360, 760, true);
+      await screen.rest(80);
+      assert.equal(await screen.run(() => document.documentElement.scrollWidth > document.documentElement.clientWidth + 1), false);
+      assert.equal(await screen.run(() => document.querySelector("#rail .orbit-rail-page-nav") !== null), true);
+      await screen.click(await screen.at("#rail .orbit-rail-page-nav-item", 1));
+      await screen.rest(60);
+      assert.equal(await screen.run(() => document.querySelector("#rail .orbit-rail-page-back") !== null), true);
+      assert.equal(await screen.run(() => document.querySelector("#rail .orbit-rail-page-nav")), null);
+
+      await screen.run(() => document.querySelector<HTMLInputElement>("#rail .orbit-rail-page-search-input")!.focus());
+      await screen.compose("ni");
+      await screen.send("Input.dispatchKeyEvent", { type: "rawKeyDown", key: "Escape", code: "Escape", windowsVirtualKeyCode: 229 });
+      await screen.send("Input.dispatchKeyEvent", { type: "keyUp", key: "Escape", windowsVirtualKeyCode: 27 });
+      await screen.rest(40);
+      assert.equal(await screen.run(() => document.querySelector("#rail .orbit-rail-page-back") !== null), true);
+      await screen.compose("");
+      await screen.run(() => { const input = document.querySelector<HTMLInputElement>("#rail .orbit-rail-page-search-input")!; input.value = ""; input.dispatchEvent(new Event("input", { bubbles: true })); });
+      await screen.key("Escape");
+      await screen.rest(60);
+      assert.equal(await screen.run(() => document.querySelector("#rail .orbit-rail-page-nav") !== null), true);
+    },
+  },
+  {
+    name: "rail page hides team-only pages in personal workspace and remembers last page per place",
+    async run({ screen }) {
+      await screen.run(() => {
+        orbit.stand("solo-rail", () => orbit.createElement(orbit.RailPage, {
+          label: ["设置", "Settings"],
+          place: "settings-test",
+          workspace: "personal",
+          pages: [
+            { id: "general", title: ["通用", "General"], summary: ["常规设置。", "General settings."], items: [] },
+            { id: "sync", title: ["同步", "Sync"], summary: ["同步方式。", "Sync method."], items: [] },
+            { id: "team", title: ["团队", "Team"], summary: ["成员。", "Members."], teamOnly: true, items: [] },
+          ],
+        }), "width:900px");
+      });
+      await screen.rest(40);
+      assert.equal(await screen.run(() => document.querySelectorAll("#solo-rail .orbit-rail-page-nav-item").length), 2);
+      await screen.click(await screen.at("#solo-rail .orbit-rail-page-nav-item", 1));
+      await screen.rest(30);
+      assert.equal(await screen.run(() => orbit.kept.has("railPage:settings-test")), true);
     },
   },
 ];

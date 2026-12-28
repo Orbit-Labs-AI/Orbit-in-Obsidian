@@ -1,4 +1,4 @@
-import { Button, EditableWord, EmptyState, FailedState, IconButton, LoadingState, TextField, Toolbar, UnfoldingAction, component, h, openDialog, s, sentence, state, treeTable, type Ground, type Life } from "../../src/ui/index.ts";
+import { Button, EditableWord, EmptyState, FailedState, IconButton, LoadingState, RailPage, TextField, Toolbar, UnfoldingAction, component, h, openDialog, s, sentence, state, treeTable, type Ground, type Life } from "../../src/ui/index.ts";
 
 /** What must not compile. tsc fails when one of these lines is right after all: then its mark is not needed. */
 export function wrongUses(ground: Ground, life: Life) {
@@ -72,6 +72,9 @@ export function wrongUses(ground: Ground, life: Life) {
   h(LoadingState, { kind: "line", progress: 0.5 });
   // @ts-expect-error an unknown loading kind
   h(LoadingState, { kind: "spinner" });
+  h(RailPage, { label, pages: [] });
+  // @ts-expect-error a rail page with an unknown workspace kind
+  h(RailPage, { label, pages: [], workspace: "enterprise" });
 
   // @ts-expect-error a property that may be missing is used as if it were there
   component({ ...more, id: "wrong", props: { size: s.optional(s.number()) }, words }, () => ({ size }) => size.toFixed());

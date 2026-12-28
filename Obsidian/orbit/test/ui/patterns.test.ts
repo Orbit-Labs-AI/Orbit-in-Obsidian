@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { formatFailureDetails } from "../../src/ui/parts/failed-state/failed-state.ts";
+import { findHighlightRanges, matchCandidate, splitHighlight } from "../../src/ui/parts/rail-page/search.ts";
 import {
   LOAD_DEADLINE_MS,
   LOADING_DELAY_MS,
@@ -47,4 +48,32 @@ test("formatFailureDetails structures diagnostic fields without dropping raw det
     "code: ORBIT_NET\nmodule: sync\nat: 2026-12-29T00:00:00Z\noffline",
   );
   assert.equal(formatFailureDetails({ raw: "plain" }), "plain");
+});
+
+test("rail-page search matches label, cross-language label, pinyin keyword, and symptom with exact highlight ranges", () => {
+  const candidate = {
+    id: "text-width",
+    pageId: "general",
+    label: ["正文默认宽度", "Default text width"] as const,
+    summary: ["控制笔记正文的舒适阅读列宽。", "Sets the reading column width."] as const,
+    keywords: ["zwkd", "zhengwenkuandu"],
+    symptoms: [["正文太窄了", "Note text is too narrow"] as const],
+  };
+  const zhHit = matchCandidate(candidate, "宽度", "zh");
+  assert.equal(zhHit.matched, true);
+  assert.equal(zhHit.field, "label");
+  assert.deepEqual(splitHighlight("正文默认宽度", zhHit.ranges), [
+    { text: "正文默认", mark: false },
+    { text: "宽度", mark: true },
+  ]);
+  assert.equal(matchCandidate(candidate, "width", "zh").matched, true);
+  assert.equal(matchCandidate(candidate, "zwkd", "zh").field, "keyword");
+  const symptomHit = matchCandidate(candidate, "正文太窄", "zh");
+  assert.equal(symptomHit.matched, true);
+  assert.equal(symptomHit.field, "symptom");
+  assert.equal(matchCandidate(candidate, "量子", "zh").matched, false);
+  assert.deepEqual(findHighlightRanges("Backup to GitHub", "github backup"), [
+    { start: 0, end: 6 },
+    { start: 10, end: 16 },
+  ]);
 });
