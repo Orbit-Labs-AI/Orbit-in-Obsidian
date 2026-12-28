@@ -35,6 +35,7 @@ import type {
   Sending,
   SendingQuestion,
   Sent,
+  SettleResult,
   Shared,
   ShowOptions,
   Text,
@@ -245,6 +246,8 @@ test("createFields builds a coherent Fields door for comment box, title, descrip
   assert.equal(typeof mountCommentList, "function");
   assert.equal(typeof mountPlainNoteField, "function");
 
+  const closeDialog = async (box: Composer | Text): Promise<SettleResult> => box.settle();
+  assert.equal(typeof closeDialog, "function");
   const fakeApp = {} as App;
   const fakeOwner = { addChild: <T>(c: T) => c } as unknown as Component;
   assert.ok(fakeApp);

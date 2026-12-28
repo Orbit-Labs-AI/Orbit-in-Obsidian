@@ -3,7 +3,7 @@ import type { Question, UnheardEntry } from "./drafts.ts";
 import type { OrbitField } from "./field.ts";
 import { picksOf } from "./picks.ts";
 import type { ActionButton } from "./ports.ts";
-import type { Asked, Composer, ComposerOptions, FieldHost, Picked, Trigger } from "./types.ts";
+import type { Asked, Composer, ComposerOptions, FieldHost, Picked, SettleResult, Trigger } from "./types.ts";
 import { FIELD_WORDS, say } from "./words.ts";
 import { errorWords, Writer, type AskOutcome, type BarRenderer, type Shared } from "./writer.ts";
 
@@ -223,6 +223,25 @@ export class OrbitComposer extends Writer implements Composer {
       if (!trigger.sent) continue;
       void runOne(trigger, picks, `${asked.key}:${trigger.id}`);
     }
+  }
+
+  settle(): Promise<SettleResult> {
+    return this.runSettle(async () => {
+      const { writing } = this;
+      await this.ready;
+      await writing.whenLoaded();
+      await this.awaitInFlight();
+      if (writing.mine && !writing.away) await writing.flush();
+      const clean =
+        !writing.away
+        && !writing.mine
+        && this.field.empty
+        && !writing.failed
+        && !writing.theirs
+        && !writing.restoredSending
+        && !writing.mergedNotice;
+      return clean ? "saved" : "kept";
+    });
   }
 
   protected sent(): void {}

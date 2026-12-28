@@ -106,11 +106,14 @@ export interface ComposerOptions extends WritingOptions {
   readonly withoutAsking?: boolean;
 }
 
+export type SettleResult = "saved" | "kept";
+
 export interface Composer extends Component {
   readonly field: Field;
   readonly state: "empty" | "draft" | "asking" | "sending" | "failed" | "changed";
   send(action?: string): Promise<void>;
   discard(): Promise<void>;
+  settle(): Promise<SettleResult>;
   changed(base: Base): void;
 }
 
@@ -139,6 +142,7 @@ export interface Text extends Component {
   readonly el: HTMLElement;
   readonly field: Field | null;
   edit(at?: { readonly x: number; readonly y: number }): Field;
+  settle(): Promise<SettleResult>;
   changed(base: Base): void;
 }
 

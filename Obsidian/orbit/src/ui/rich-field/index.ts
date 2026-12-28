@@ -54,6 +54,7 @@ export {
   type Sending,
   type SendingQuestion,
   type Sent,
+  type SettleResult,
   type Shape,
   type ShowOptions,
   type Text,
