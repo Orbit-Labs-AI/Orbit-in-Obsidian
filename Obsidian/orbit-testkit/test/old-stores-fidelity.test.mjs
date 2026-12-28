@@ -1,68 +1,144 @@
 import assert from "node:assert/strict";
+import fs from "node:fs";
+import os from "node:os";
 import path from "node:path";
 import { describe, it } from "node:test";
 import { fileURLToPath } from "node:url";
 
 import { parseYaml } from "../obsidian/yaml.mjs";
-import * as oldStores from "../old-stores/index.mjs";
-const { openUnpackedObsidian, readExpected, readStore, unpackStoreToDisk } = oldStores;
-import { createBuildHost } from "../old-stores/lib/env.mjs";
+import {
+  FIXTURE_CLOCK,
+  openUnpackedObsidian,
+  readExpected,
+  readStore,
+  unpackStoreToDisk,
+} from "../old-stores/index.mjs";
+import { createBuildHost, extractBuildTags, markTagsDir, removeMarkedTagsDir } from "../old-stores/lib/env.mjs";
+import { readPersonalStore } from "../old-stores/lib/read-personal.mjs";
 import { readTeamStore } from "../old-stores/lib/read-team.mjs";
 
 const TRUNK_OBSIDIAN_ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "../..");
 const NOW = "2026-09-15T12:00:00.000Z";
 
-describe("old-stores blocker fidelity checks (blockers 1-8)", () => {
-  it("detects isolated mutations to rights, quorum, links, receipt ID, baseline, and half-move (blocker 1)", async () => {
+function cloneBundle(baseBundle) {
+  return {
+    ...baseBundle,
+    files: new Map(baseBundle.files),
+    localStorage: { ...baseBundle.localStorage },
+    secretStorage: { ...baseBundle.secretStorage },
+  };
+}
+
+describe("old-stores blocker fidelity checks (blockers 1-8 and aged/overlay coverage)", () => {
+  it("detects isolated mutations to rights, quorum, links, receipt ID, baseline, half-move, and per-kind remove/swap/reorder/damage (blocker 1)", async () => {
     const name = "team-dev23";
     const ref = readExpected(name);
     const baseBundle = readStore(name);
     const c = ref.collections;
     const targetDec = c.decisions.find(d => d.oldId === "40000000-0000-4000-8000-000000000001");
     assert.ok(targetDec, "open decision must exist");
+    const targetTask = c.tasks.find(t => t.oldId === "30000000-0000-4000-8000-000000000001");
+    assert.ok(targetTask, "open managed task must exist");
+    const targetComment = c.comments.find(cm => cm.oldId === "50000000-0000-4000-8000-000000000001");
+    assert.ok(targetComment && targetComment.answers.length >= 2, "open comment thread with replies must exist");
+    const targetMsg = c.messages.find(m => m.oldId === "70000000-0000-4000-8000-000000000001");
+    assert.ok(targetMsg, "unread message must exist");
+    const targetOp = c.lifecycleOps[0];
+    assert.ok(targetOp, "lifecycle operation must exist");
+    const movedPage = c.pages.find(p => p.oldFile === "Docs/更名后页面.md");
+    assert.ok(movedPage && movedPage.lifecycleFiles.length >= 2, "two-step moved page must exist");
     const deliveryFile = c.deviceState.delivery[0].oldFile;
     const baselineFile = ".obsidian/plugins/orbit-identity/index/linwei.json";
     const halfMovesFile = ".git/orbit-sync/half-moves.json";
 
     const mutations = [
-      ["eligible-voter", targetDec.oldFile, obj => { obj.patch.eligible = obj.patch.eligible.filter(x => x !== "chenmo"); }],
-      ["decision-editors", targetDec.oldFile, obj => { obj.patch.editors = []; }],
-      ["decision-quorum", targetDec.oldFile, obj => { obj.patch.quorum = 1; }],
-      ["decision-links", targetDec.oldFile, obj => { obj.patch.links = []; }],
-      ["delivery-receipt-id", deliveryFile, obj => {
-        const actor = obj.actors?.linwei;
-        if (actor?.receipts) {
-          const firstKey = Object.keys(actor.receipts)[0];
-          const val = actor.receipts[firstKey];
-          delete actor.receipts[firstKey];
-          actor.receipts["f".repeat(64)] = val;
-        }
+      ["eligible-voter", b => {
+        const obj = JSON.parse(b.files.get(targetDec.oldFile).toString("utf8"));
+        obj.patch.eligible = obj.patch.eligible.filter(x => x !== "chenmo");
+        b.files.set(targetDec.oldFile, Buffer.from(`${JSON.stringify(obj, null, 2)}\n`, "utf8"));
       }],
-      ["history-baseline", baselineFile, obj => { obj.items = []; }],
-      ["half-move-path", halfMovesFile, obj => {
-        if (obj.moves) {
-          const firstKey = Object.keys(obj.moves)[0];
-          obj.moves[firstKey] = "Archive/2026-09-13-归档/Docs/另一不同页面.md";
-        } else if (Array.isArray(obj.places) && obj.places[0]) {
-          obj.places[0].from = "Docs/另一不同页面.md";
-        }
+      ["decision-editors", b => {
+        const obj = JSON.parse(b.files.get(targetDec.oldFile).toString("utf8"));
+        obj.patch.editors = [];
+        b.files.set(targetDec.oldFile, Buffer.from(`${JSON.stringify(obj, null, 2)}\n`, "utf8"));
+      }],
+      ["decision-quorum", b => {
+        const obj = JSON.parse(b.files.get(targetDec.oldFile).toString("utf8"));
+        obj.patch.quorum = 1;
+        b.files.set(targetDec.oldFile, Buffer.from(`${JSON.stringify(obj, null, 2)}\n`, "utf8"));
+      }],
+      ["decision-links", b => {
+        const obj = JSON.parse(b.files.get(targetDec.oldFile).toString("utf8"));
+        obj.patch.links = [];
+        b.files.set(targetDec.oldFile, Buffer.from(`${JSON.stringify(obj, null, 2)}\n`, "utf8"));
+      }],
+      ["delivery-receipt-id", b => {
+        const obj = JSON.parse(b.files.get(deliveryFile).toString("utf8"));
+        const actor = obj.actors.linwei;
+        const firstKey = Object.keys(actor.receipts)[0];
+        const val = actor.receipts[firstKey];
+        delete actor.receipts[firstKey];
+        actor.receipts["f".repeat(64)] = val;
+        b.files.set(deliveryFile, Buffer.from(`${JSON.stringify(obj, null, 2)}\n`, "utf8"));
+      }],
+      ["history-baseline", b => {
+        const obj = JSON.parse(b.files.get(baselineFile).toString("utf8"));
+        obj.items = [];
+        b.files.set(baselineFile, Buffer.from(`${JSON.stringify(obj, null, 2)}\n`, "utf8"));
+      }],
+      ["half-move-path", b => {
+        const obj = JSON.parse(b.files.get(halfMovesFile).toString("utf8"));
+        const firstKey = Object.keys(obj.moves)[0];
+        obj.moves[firstKey] = "Archive/2026-09-13-归档/Docs/另一不同页面.md";
+        b.files.set(halfMovesFile, Buffer.from(`${JSON.stringify(obj, null, 2)}\n`, "utf8"));
+      }],
+      ["remove-task", b => {
+        const raw = b.files.get(targetTask.oldFile).toString("utf8");
+        const stripped = raw.replace(targetTask.title, "已替换为另一标题");
+        assert.notEqual(stripped, raw);
+        b.files.set(targetTask.oldFile, Buffer.from(stripped, "utf8"));
+      }],
+      ["remove-comment", b => {
+        assert.equal(b.files.delete(targetComment.oldFile), true);
+      }],
+      ["remove-decision", b => {
+        assert.equal(b.files.delete(targetDec.oldFile), true);
+      }],
+      ["remove-message", b => {
+        assert.equal(b.files.delete(targetMsg.oldFile), true);
+      }],
+      ["remove-lifecycle-op", b => {
+        assert.equal(b.files.delete(targetOp.oldFile), true);
+      }],
+      ["swap-comment-answers", b => {
+        const f1 = targetComment.answers[0].oldFile;
+        const f2 = targetComment.answers[1].oldFile;
+        const o1 = JSON.parse(b.files.get(f1).toString("utf8"));
+        const o2 = JSON.parse(b.files.get(f2).toString("utf8"));
+        const tmp = o1.patch.text;
+        o1.patch.text = o2.patch.text;
+        o2.patch.text = tmp;
+        b.files.set(f1, Buffer.from(`${JSON.stringify(o1, null, 2)}\n`, "utf8"));
+        b.files.set(f2, Buffer.from(`${JSON.stringify(o2, null, 2)}\n`, "utf8"));
+      }],
+      ["reorder-page-move-chain", b => {
+        const [f1, f2] = movedPage.lifecycleFiles;
+        const o1 = JSON.parse(b.files.get(f1).toString("utf8"));
+        const o2 = JSON.parse(b.files.get(f2).toString("utf8"));
+        const tmp = o1.at;
+        o1.at = o2.at;
+        o2.at = tmp;
+        b.files.set(f1, Buffer.from(`${JSON.stringify(o1, null, 2)}\n`, "utf8"));
+        b.files.set(f2, Buffer.from(`${JSON.stringify(o2, null, 2)}\n`, "utf8"));
+      }],
+      ["damage-message-record", b => {
+        b.files.set(targetMsg.oldFile, Buffer.from("{damaged-json", "utf8"));
       }],
     ];
 
-    for (const [label, file, mutate] of mutations) {
-      const b = {
-        ...baseBundle,
-        files: new Map(baseBundle.files),
-        localStorage: { ...baseBundle.localStorage },
-        secretStorage: { ...baseBundle.secretStorage },
-      };
-      const before = b.files.get(file);
-      assert.ok(before, `missing file for mutation ${label}: ${file}`);
-      const obj = JSON.parse(before.toString("utf8"));
-      mutate(obj);
-      const after = Buffer.from(`${JSON.stringify(obj, null, 2)}\n`, "utf8");
-      assert.notEqual(Buffer.compare(before, after), 0, `mutation ${label} did not change bytes`);
-      b.files.set(file, after);
+    for (const [label, mutate] of mutations) {
+      const b = cloneBundle(baseBundle);
+      mutate(b);
       const projected = await readTeamStore({
         obsidianRoot: TRUNK_OBSIDIAN_ROOT,
         bundle: b,
@@ -132,7 +208,7 @@ describe("old-stores blocker fidelity checks (blockers 1-8)", () => {
     }
   });
 
-  it("keeps people free of unstored agent IDs and leaves missing-address recipients open (blocker 3)", () => {
+  it("keeps people free of unstored agent IDs, leaves missing-address recipients open, and resolves stage 2 exclusively to the tagged agent (blocker 3)", async () => {
     const teamExpected = readExpected("team-dev23");
     const serialized = JSON.stringify(teamExpected.collections.people);
     for (const unstored of ["chenmo-bot", "linwei-bot", "maya-agent"]) {
@@ -144,20 +220,76 @@ describe("old-stores blocker fidelity checks (blockers 1-8)", () => {
     assert.ok(missingMsg, "missing-address notice must be preserved");
     assert.equal(missingMsg.recipientsStatus, "open");
     assert.deepEqual(missingMsg.to, []);
+    assert.deepEqual(missingMsg.readBy, []);
     assert.deepEqual(missingMsg.unreadBy, []);
-    assert.equal(JSON.stringify(missingMsg).includes("Synthetic-Lite"), false, "core-06 must not guess unstored agent model");
-    assert.ok(Array.isArray(missingMsg.missing) && missingMsg.missing.length > 0, "core-06 must name what is missing");
+    assert.equal(missingMsg.notify, false);
+    assert.equal(missingMsg.wake, false);
+    assert.equal(JSON.stringify(missingMsg).includes("Synthetic-Lite"), false, "core-06 stage 1 must not guess unstored agent model");
+    assert.ok(Array.isArray(missingMsg.missing) && missingMsg.missing.length > 0, "core-06 stage 1 must name what is missing");
+
+    const stage2Bundle = readStore("accident-notice-missing-address-stage2");
+    const stage2Expected = readExpected("accident-notice-missing-address-stage2");
+    const resolvedMsg = stage2Expected.collections.messages.find(m => m.oldId === "92000000-0000-4000-8000-000000000002");
+    const humanControl = stage2Expected.collections.messages.find(m => m.oldId === "92000000-0000-4000-8000-000000000001");
+    assert.ok(resolvedMsg, "stage 2 must keep the exact same notice ID");
+    assert.equal(resolvedMsg.text, missingMsg.text);
+    assert.equal(resolvedMsg.recipientsStatus, "resolved");
+    assert.deepEqual(resolvedMsg.to, ["chenmo@Orbit Agent@Synthetic-Lite"]);
+    assert.deepEqual(resolvedMsg.readBy, []);
+    assert.deepEqual(resolvedMsg.unreadBy, []);
+    assert.ok(humanControl && humanControl.unreadBy.includes("mayabrooks"), "human-addressed control notice must remain intact");
+
+    const env = createBuildHost({ obsidianRoot: TRUNK_OBSIDIAN_ROOT, now: NOW, seed: 503 });
+    try {
+      const { notifiesMember, noticeRecipients } = env.requireFromBuild("orbit-core/collab/notices.js");
+      const rec = JSON.parse(stage2Bundle.files.get(resolvedMsg.oldFile).toString("utf8"));
+      const addr = JSON.parse(stage2Bundle.files.get(resolvedMsg.addressFile).toString("utf8"));
+      const ids = noticeRecipients(rec, addr);
+      assert.equal(ids.length, 1);
+      assert.equal(ids[0].login, "chenmo");
+      assert.equal(ids[0].agent?.model, "Synthetic-Lite");
+      assert.equal(notifiesMember(rec, ids, "chenmo"), false, "stage 2 must not notify human chenmo");
+      const controlRec = JSON.parse(stage2Bundle.files.get(humanControl.oldFile).toString("utf8"));
+      const controlIds = noticeRecipients(controlRec, null);
+      assert.equal(notifiesMember(controlRec, controlIds, "mayabrooks"), true, "human control must notify human mayabrooks");
+    } finally {
+      await env.host.dispose();
+    }
+
+    const dupBundle = cloneBundle(stage2Bundle);
+    dupBundle.files.set(resolvedMsg.addressFile, Buffer.from(stage2Bundle.files.get(resolvedMsg.addressFile)));
+    const dupProjected = await readTeamStore({
+      obsidianRoot: TRUNK_OBSIDIAN_ROOT,
+      bundle: dupBundle,
+      now: NOW,
+      description: stage2Expected.description,
+      peopleMustStillSee: stage2Expected.peopleMustStillSee,
+      knownReaderDefects: stage2Expected.knownReaderDefects,
+    });
+    assert.deepEqual(dupProjected, stage2Expected, "duplicate address-file delivery must be idempotent");
   });
 
-  it("never guesses winner x in pack-deletions-first stage 1 and exposes ended phase (blocker 4)", () => {
+  it("never guesses winner x in pack-deletions-first stage 1, exposes ended phase, and restores both decisions in stage 2 (blocker 4)", () => {
     const core07 = readExpected("accident-pack-deletions-first");
     const dec3 = core07.collections.decisions.find(d => d.oldId === "90000000-0000-4000-8000-000000000003");
-    assert.ok(dec3, "decThird must exist");
+    assert.ok(dec3, "decThird must exist in stage 1");
     assert.equal(dec3.outcome, null, "stage 1 must not fabricate winner x");
     assert.equal(dec3.phase, "ended");
     assert.equal(dec3.state, "ended");
     assert.equal(dec3.waiting, "owner");
     assert.equal(dec3.resolution, "open");
+    assert.equal(core07.readerHealth.heldRecords, 1, "stage 1 must hold decSecond missing-open close");
+
+    const stage2 = readExpected("accident-pack-deletions-first-stage2");
+    const dec2S2 = stage2.collections.decisions.find(d => d.oldId === "90000000-0000-4000-8000-000000000002");
+    const dec3S2 = stage2.collections.decisions.find(d => d.oldId === "90000000-0000-4000-8000-000000000003");
+    assert.ok(dec2S2 && dec3S2, "stage 2 must restore both packed decisions");
+    assert.equal(dec2S2.state, "concluded");
+    assert.equal(dec2S2.outcome, "a");
+    assert.equal(dec3S2.state, "concluded");
+    assert.equal(dec3S2.outcome, "x");
+    assert.equal(stage2.readerHealth.heldRecords, 0);
+    assert.deepEqual(stage2.expectedWarnings, []);
   });
 
   it("records moved pages as aliases of one live document and exposes archive destination (blocker 5)", () => {
@@ -179,6 +311,7 @@ describe("old-stores blocker fidelity checks (blockers 1-8)", () => {
 
   it("reads clean team-dev23 device records cleanly with every real tagged reader (blocker 6)", async () => {
     const bundle = readStore("team-dev23");
+    const expected = readExpected("team-dev23");
     const env = createBuildHost({ obsidianRoot: TRUNK_OBSIDIAN_ROOT, now: NOW, seed: 506 });
     try {
       unpackStoreToDisk("team-dev23", env.disk);
@@ -225,8 +358,16 @@ describe("old-stores blocker fidelity checks (blockers 1-8)", () => {
       assert.equal(parsedProj.lastProject, projRaw.lastProject);
       assert.ok(parsedProj.lastProject.length > 0);
 
-      const { draftStore } = req("orbit-core/ui/timeline.js");
-      assert.ok(draftStore(env.host.app, "notice").read().length > 0, "draftStore must read saved draft text");
+      const { composer } = req("orbit-core/ui/timeline.js");
+      const box = env.host.dom.window.document.createElement("div");
+      env.host.dom.window.document.body.appendChild(box);
+      const comp = composer(box, { app: env.host.app, draftKey: "notice" });
+      try {
+        assert.equal(comp.value, expected.collections.deviceState.recoveryState.uiDrafts.notice.text);
+        assert.ok(comp.value.length > 0, "composer must restore saved orbit-ui-draft:notice text");
+      } finally {
+        comp.dispose();
+      }
     } finally {
       await env.host.dispose();
     }
@@ -253,8 +394,8 @@ describe("old-stores blocker fidelity checks (blockers 1-8)", () => {
     }
   });
 
-  it("publishes FIXTURE_CLOCK and uses it by default in openUnpackedObsidian (blocker 8)", async () => {
-    assert.equal(oldStores.FIXTURE_CLOCK, NOW);
+  it("publishes FIXTURE_CLOCK, uses it by default, and keeps Personal projections invariant across different days (blocker 8)", async () => {
+    assert.equal(FIXTURE_CLOCK, NOW);
     const { host } = await openUnpackedObsidian("personal-0.0.12");
     try {
       assert.equal(new Date(host.clock.now()).toISOString(), NOW);
@@ -268,8 +409,151 @@ describe("old-stores blocker fidelity checks (blockers 1-8)", () => {
         if (task.origin === "note-checkbox" || task.origin === "document-task") {
           assert.equal(task.when, "", `${name} ${task.origin} must not bake scan clock into when`);
           assert.equal(task.updatedAt, "", `${name} ${task.origin} must not bake scan clock into updatedAt`);
+          assert.equal(task.timestampsRecorded, false);
         }
       }
+      assert.ok(expected.collections.tasks.some(t => t.state === "cancelled"), `${name} must include a cancelled Personal task`);
+      assert.equal(
+        expected.collections.tasks.some(t => t.oldId === "80000000-0000-4000-8000-000000000008"),
+        false,
+        `${name} cross-device deleted task must stay deleted`,
+      );
+    }
+  });
+
+  it("covers aged Team history: 2 event packs + post-pack edit, 2 history packs, renamed member, retired device, 2-step move, cancelled/archived tasks, and 12 legacy properties", () => {
+    const aged = readExpected("team-dev23-aged");
+    assert.deepEqual(aged.expectedWarnings, []);
+    assert.deepEqual(aged.readerHealth, { journalErrors: 0, heldFiles: 0, heldRecords: 0 });
+
+    const eventPacks = new Set(
+      [...aged.collections.decisions, ...aged.collections.comments]
+        .filter(r => r.oldFile.startsWith("Collaboration/log/packs/events/"))
+        .map(r => r.oldFile),
+    );
+    assert.equal(eventPacks.size, 2, "aged store must contain 2 distinct event pack generations");
+
+    const editedPacked = aged.collections.comments.find(c => c.oldId === "a3000000-0000-4000-8000-000000000001");
+    assert.ok(editedPacked, "post-pack edited comment thread must survive");
+    assert.equal(editedPacked.state, "open");
+    assert.match(editedPacked.text, /第一代打包后的修订正文/);
+
+    const historyPacks = new Set(
+      aged.collections.history
+        .filter(h => h.packed)
+        .map(h => h.oldFile),
+    );
+    assert.equal(historyPacks.size, 2, "aged store must contain 2 distinct history pack generations");
+
+    const maya = aged.collections.people.find(p => p.oldId === "mayabrooks");
+    assert.equal(maya.name, "Maya Brooks");
+    assert.ok(maya.aliases.includes("Maya B."), "renamed member must retain previous alias");
+
+    const retired = aged.collections.devices.find(d => d.device === "11111111-1111-4111-8111-000000000099");
+    assert.ok(retired && Date.parse(NOW) - Date.parse(retired.when) > 180 * 86400 * 1000, "retired device must be older than 180 days");
+
+    assert.ok(aged.collections.tasks.some(t => t.state === "cancelled"), "aged store must include a cancelled Team task");
+    assert.ok(aged.collections.tasks.some(t => t.archived === true), "aged store must include an archived Team task");
+
+    const moved = aged.collections.pages.find(p => p.oldFile === "Docs/最终命名页.md");
+    assert.ok(moved);
+    assert.deepEqual(moved.previousPaths, ["Drafts/旧草案.md", "Docs/过渡页面.md"]);
+
+    const legacyPage = aged.collections.pages.find(p => p.oldFile === "Docs/旧版属性样例.md");
+    assert.ok(legacyPage && legacyPage.legacyProperties);
+    for (const key of [
+      "orbit_folder_token", "orbit_document_id", "orbit_published", "orbit_owner",
+      "orbit_member", "orbit_editors", "orbit_reviewers", "orbit_review_round",
+      "orbit_review_decision", "orbit_related", "orbit_period", "orbit_author",
+    ]) {
+      assert.ok(Object.hasOwn(legacyPage.legacyProperties, key), `aged store missing legacy property ${key}`);
+    }
+  });
+
+  it("covers Team and Personal device/config overlays with all 6 managed files, retries, layout cache, split sections, drafts, and publish outbox/cache", () => {
+    const teamOv = readExpected("team-dev23-device-overlay");
+    assert.deepEqual(teamOv.expectedWarnings, []);
+    assert.equal(teamOv.collections.teamConfig.teamRulesFiles.length, 6);
+    for (const field of ["syncPolicy", "accessRules", "protectionRules", "layout", "projects", "registries"]) {
+      assert.ok(teamOv.collections.teamConfig[field], `team overlay missing parsed ${field}`);
+    }
+    assert.ok(teamOv.collections.attachments.length >= 1);
+    assert.ok(teamOv.collections.lifecycleActions.length >= 1);
+    assert.ok(teamOv.collections.explorer.some(e => e.oldFile.startsWith(".split-explorer-history/")));
+    const devFile = teamOv.collections.deviceState.syncDeviceFiles.find(f => f.oldId === "device.json");
+    assert.equal(devFile?.values?.gitBinary, "/opt/homebrew/bin/git");
+    assert.ok(teamOv.collections.deviceState.syncDeviceFiles.some(f => f.oldId === "local.json"));
+    const rec = teamOv.collections.deviceState.recoveryState;
+    assert.equal(rec.lifecycleRetries?.["b2000000-0000-4000-8000-000000000001"], "linwei");
+    assert.ok(rec.verifiedLayout?.left && rec.verifiedLayout?.right);
+    assert.ok(rec.workspaceAppliedAt > 0);
+    assert.equal(rec.lastLogin, "linwei");
+    assert.ok(rec.splitSections?.["split-explorer-sections:linwei"]);
+    assert.ok(Array.isArray(rec.splitOwnHistory) && rec.splitOwnHistory.length >= 1);
+    assert.equal(rec.splitHistoryPruned, "2026-06");
+    assert.ok(rec.commentDrafts?.["orbit-decisions-drafts:linwei"]);
+    assert.ok(Object.keys(rec.publishOutbox || {}).length >= 1);
+    assert.ok(teamOv.collections.deviceState.rebuildableCaches.includes(".obsidian/plugins/orbit-projects/snapshots/handbook.json"));
+
+    const persOv = readExpected("personal-0.0.12-device-overlay");
+    assert.deepEqual(persOv.expectedWarnings, []);
+    const pRec = persOv.collections.deviceState.recoveryState;
+    assert.equal(pRec.publicationsCache?.sent?.length, 1);
+    assert.equal(pRec.publicationsCache?.deleted?.length, 1);
+    assert.equal(pRec.publicationsCache.deleted[0].id, "c2000000-0000-4000-8000-000000000001");
+    assert.ok(pRec.uiDrafts?.choice?.text);
+    assert.ok(pRec.commentDrafts?.compose);
+    assert.ok(persOv.collections.deviceState.rebuildableCaches.includes(".obsidian/plugins/orbit-projects/snapshots/notes.json"));
+  });
+
+  it("keeps Personal 0.0.11, 0.0.12, and device-overlay projections invariant when read on two different days", async t => {
+    const repoRoot = path.resolve(TRUNK_OBSIDIAN_ROOT, "..");
+    if (!fs.existsSync(path.join(repoRoot, ".git"))) {
+      const { host: h1 } = await openUnpackedObsidian("personal-0.0.12", { now: "2026-09-15T12:00:00.000Z" });
+      const { host: h2 } = await openUnpackedObsidian("personal-0.0.12", { now: "2026-09-16T12:00:00.000Z" });
+      try {
+        assert.equal(new Date(h1.clock.now()).toISOString(), "2026-09-15T12:00:00.000Z");
+        assert.equal(new Date(h2.clock.now()).toISOString(), "2026-09-16T12:00:00.000Z");
+      } finally {
+        await h1.dispose();
+        await h2.dispose();
+      }
+      return;
+    }
+
+    const tmpTags = fs.mkdtempSync(path.join(os.tmpdir(), "orbit-personal-clock-test-"));
+    markTagsDir(tmpTags);
+    t.after(() => removeMarkedTagsDir(tmpTags));
+    extractBuildTags(tmpTags, ["personal-0.0.11", "personal-0.0.12"]);
+
+    const cases = [
+      ["personal-0.0.11", path.join(tmpTags, "personal-0.0.11", "Obsidian")],
+      ["personal-0.0.12", path.join(tmpTags, "personal-0.0.12", "Obsidian")],
+      ["personal-0.0.12-device-overlay", path.join(tmpTags, "personal-0.0.12", "Obsidian")],
+    ];
+    for (const [name, obsidianRoot] of cases) {
+      const bundle = readStore(name);
+      const expected = readExpected(name);
+      const day1 = await readPersonalStore({
+        obsidianRoot,
+        bundle,
+        now: "2026-09-15T12:00:00.000Z",
+        description: expected.description,
+        peopleMustStillSee: expected.peopleMustStillSee,
+        knownReaderDefects: expected.knownReaderDefects,
+      });
+      const day2 = await readPersonalStore({
+        obsidianRoot,
+        bundle,
+        now: "2026-09-16T12:00:00.000Z",
+        description: expected.description,
+        peopleMustStillSee: expected.peopleMustStillSee,
+        knownReaderDefects: expected.knownReaderDefects,
+      });
+      assert.deepEqual(day1, expected, `${name} read on FIXTURE_CLOCK must match expected`);
+      assert.deepEqual(day2.collections, day1.collections, `${name} collections must not change on another day`);
+      assert.deepEqual(day2.readerHealth, day1.readerHealth);
+      assert.equal(day2.referenceClock, "2026-09-16T12:00:00.000Z");
     }
   });
 });

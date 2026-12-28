@@ -4,7 +4,10 @@ import { describe, it } from "node:test";
 import { fileURLToPath } from "node:url";
 
 import {
+  AGED_STORES,
+  FIXTURE_CLOCK,
   MIXED_STORES,
+  OVERLAY_STORES,
   PERSONAL_STORES,
   TEAM_STORES,
   listAvailableStores,
@@ -17,10 +20,10 @@ const TRUNK_OBSIDIAN_ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.
 
 describe("trunk (dev.23) readers on old Team stores", () => {
   const available = new Set(listAvailableStores());
-  const teamNames = [...TEAM_STORES, ...MIXED_STORES];
+  const teamNames = [...TEAM_STORES, ...MIXED_STORES, ...AGED_STORES, "team-dev23-device-overlay"];
 
-  it("includes all four Team builds, the mixed dev.20+dev.23 build, and both Personal builds", () => {
-    for (const name of [...TEAM_STORES, ...MIXED_STORES, ...PERSONAL_STORES]) {
+  it("includes all Team, mixed, aged, overlay, and Personal builds", () => {
+    for (const name of [...TEAM_STORES, ...MIXED_STORES, ...AGED_STORES, ...OVERLAY_STORES, ...PERSONAL_STORES]) {
       assert.ok(available.has(name), `missing store fixture: ${name}`);
     }
   });
@@ -32,7 +35,7 @@ describe("trunk (dev.23) readers on old Team stores", () => {
       const actual = await readTeamStore({
         obsidianRoot: TRUNK_OBSIDIAN_ROOT,
         bundle,
-        now: "2026-09-15T12:00:00.000Z",
+        now: FIXTURE_CLOCK,
         description: expected.description,
         peopleMustStillSee: expected.peopleMustStillSee,
         knownReaderDefects: expected.knownReaderDefects,

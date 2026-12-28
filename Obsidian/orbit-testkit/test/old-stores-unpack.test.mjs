@@ -7,8 +7,10 @@ import { describe, it } from "node:test";
 import { createMemoryDisk } from "../disk.mjs";
 import {
   ACCIDENT_STORES,
+  AGED_STORES,
   MIXED_STORES,
   OLD_STORES_ROOT,
+  OVERLAY_STORES,
   PERSONAL_STORES,
   TEAM_STORES,
   listAvailableStores,
@@ -78,8 +80,8 @@ describe("old-stores bundle integrity and byte-for-byte unpacking", () => {
     }
   });
 
-  it("ships every declared Team, mixed, Personal, and accident store", () => {
-    const declared = [...TEAM_STORES, ...MIXED_STORES, ...PERSONAL_STORES, ...ACCIDENT_STORES].sort();
+  it("ships every declared Team, mixed, aged, overlay, Personal, and accident store", () => {
+    const declared = [...TEAM_STORES, ...MIXED_STORES, ...AGED_STORES, ...OVERLAY_STORES, ...PERSONAL_STORES, ...ACCIDENT_STORES].sort();
     assert.deepEqual(listAvailableStores(), declared);
   });
 
