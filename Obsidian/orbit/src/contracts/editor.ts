@@ -24,6 +24,7 @@ export type FieldShape = "line" | "short" | "long";
 export type TriggerWhere = "note" | FieldShape;
 export type DraftKey = readonly [module: string, ...rest: string[]];
 export type SendingQuestion = "none" | "agreed" | "skipped";
+export type SettleResult = "saved" | "kept";
 
 export interface PickedItem {
   readonly id: string;
@@ -79,18 +80,27 @@ export interface FieldFrame {
   onStatus?(status: FieldFrameStatus | null): boolean | void;
 }
 
-export interface FieldOptions {
-  readonly shape?: FieldShape;
+export interface FieldOptionsBase {
   readonly text?: string;
   readonly label: string;
   readonly hint?: string;
   readonly note?: string | (() => string);
   readonly onInput?: () => void;
-  readonly onSubmit?: () => void;
   readonly onEscape?: () => void;
-  readonly enter?: "line" | "send";
   readonly frame?: FieldFrame;
 }
+
+export type FieldOptions =
+  | (FieldOptionsBase & {
+      readonly shape?: FieldShape;
+      readonly enter?: "line" | "send";
+      readonly onSubmit: () => void;
+    })
+  | (FieldOptionsBase & {
+      readonly shape?: "short" | "long";
+      readonly enter?: "line";
+      readonly onSubmit?: () => void;
+    });
 
 export interface Sending {
   readonly key: string;
@@ -111,7 +121,9 @@ export interface FurtherAction {
   readonly icon: string;
 }
 
-export interface WritingOptions extends Omit<FieldOptions, "onSubmit" | "onInput"> {
+export interface WritingOptions extends Omit<FieldOptionsBase, "onInput"> {
+  readonly shape?: FieldShape;
+  readonly enter?: "line" | "send";
   readonly draft: DraftKey;
   readonly base?: DraftBase;
   readonly send: (text: string, sending: Sending) => Promise<Sent | void>;
@@ -172,7 +184,7 @@ export interface ComposerHandle extends ShownHandle {
   send(action?: string): Promise<void>;
   discard(): Promise<void>;
   changed(base: DraftBase): void;
-  settle?(): Promise<"saved" | "kept">;
+  settle(): Promise<SettleResult>;
 }
 
 export interface TextHandle extends ShownHandle {
@@ -180,7 +192,7 @@ export interface TextHandle extends ShownHandle {
   readonly field: FieldHandle | null;
   edit(at?: { readonly x: number; readonly y: number }): FieldHandle;
   changed(base: DraftBase): void;
-  settle?(): Promise<"saved" | "kept">;
+  settle(): Promise<SettleResult>;
 }
 
 export interface BoundFields {

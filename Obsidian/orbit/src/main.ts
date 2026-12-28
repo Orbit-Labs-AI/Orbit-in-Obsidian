@@ -12,6 +12,7 @@ export default class OrbitPlugin extends Plugin {
   fields: FieldsService | undefined;
   ready: Promise<void> | undefined;
   #window: ReturnType<typeof start> | undefined;
+  #disposeEditor: (() => void) | undefined;
   #closing: Promise<void> | undefined;
 
   override async onload() {
@@ -27,12 +28,15 @@ export default class OrbitPlugin extends Plugin {
     const loaded = Promise.all([import("./platform/host/start.ts"), import("./modules/index.ts")]);
     const restart = () => {
       const previous = this.#window;
+      this.#disposeEditor?.();
+      this.#disposeEditor = undefined;
       this.running = undefined;
       this.fields = undefined;
       const opening = this.ready = loaded.then(async ([{ start }, { modules }]) => {
         await previous?.close();
         if (this.#closing) return;
         const editorServices = createEditorServices(this.app);
+        this.#disposeEditor = editorServices.dispose;
         const setup: Setup = {
           ...this.setup,
           services: [...editorServices.entries, ...(this.setup.services ?? [])],
@@ -55,6 +59,8 @@ export default class OrbitPlugin extends Plugin {
   close(): Promise<void> {
     this.running = undefined;
     this.fields = undefined;
+    this.#disposeEditor?.();
+    this.#disposeEditor = undefined;
     return this.#closing ??= this.#window?.close() ?? Promise.resolve();
   }
 

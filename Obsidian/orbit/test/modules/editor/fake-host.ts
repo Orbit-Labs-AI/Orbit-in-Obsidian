@@ -202,6 +202,10 @@ export function createFakeEditorServices() {
               changed(base: DraftBase) {
                 writing.base = base;
               },
+              async settle() {
+                await writing.flush();
+                return writing.mine ? "kept" : "saved";
+              },
               unload() {},
             };
             boxes.set(handle, { writing, field });
@@ -223,6 +227,9 @@ export function createFakeEditorServices() {
                 return active;
               },
               changed() {},
+              async settle() {
+                return "saved";
+              },
               unload() {
                 active?.unload();
                 active = null;

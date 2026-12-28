@@ -86,6 +86,7 @@ function adaptTrigger(item: ContributedTrigger, language: () => "zh" | "en"): Tr
 export interface OfferedEditorServices {
   readonly entries: readonly (readonly [Service, unknown])[];
   readonly fields: FieldsService;
+  dispose(): void;
 }
 
 export function createEditorServices(
@@ -93,6 +94,7 @@ export function createEditorServices(
   options: EditorServiceOptions = {},
 ): OfferedEditorServices {
   let activeService: FieldsService | undefined;
+  let activeDispose: (() => void) | undefined;
 
   const bridge: EditorHostBridge = {
     mount(runtime: EditorRuntimePort): EditorMountedHost {
@@ -181,7 +183,23 @@ export function createEditorServices(
         };
       };
 
+      const dispose = () => {
+        if (disposed) return;
+        disposed = true;
+        activeService = undefined;
+        activeDispose = undefined;
+        for (const owner of [...activeOwners]) {
+          activeOwners.delete(owner);
+          owner.unload();
+        }
+        openFields.clear();
+        triggerSuggest.close();
+        triggerSuggest.all.clear();
+        unregisterSuggest(triggerSuggest as unknown as EditorSuggest<unknown>);
+      };
+
       activeService = fieldsService;
+      activeDispose = dispose;
 
       return {
         fields: fieldsService,
@@ -196,19 +214,7 @@ export function createEditorServices(
             openFields: openFields.size,
           };
         },
-        dispose: () => {
-          if (disposed) return;
-          disposed = true;
-          activeService = undefined;
-          for (const owner of [...activeOwners]) {
-            activeOwners.delete(owner);
-            owner.unload();
-          }
-          openFields.clear();
-          triggerSuggest.close();
-          triggerSuggest.all.clear();
-          unregisterSuggest(triggerSuggest as unknown as EditorSuggest<unknown>);
-        },
+        dispose,
       };
     },
   };
@@ -221,6 +227,9 @@ export function createEditorServices(
   return {
     entries: [offer(editorHost, bridge), offer(fields, fieldsProvider)],
     fields: fieldsProvider,
+    dispose: () => {
+      activeDispose?.();
+    },
   };
 }
 
