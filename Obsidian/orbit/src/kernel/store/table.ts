@@ -58,8 +58,15 @@ export class Table {
     }
     return table;
   }
+  #shown(row: Row, stamp: Stamp, made = false): Stamp {
+    const origin = row.snapshots?.find(s => this.name(s.stamp.act) === this.name(stamp.act))?.origin;
+    if (!origin) return stamp;
+    const { from, place } = origin, { by, at } = (made ? origin.made : origin) ?? {};
+    return { act: stamp.act, n: stamp.n, device: null, old: { from, place, broughtBy: stamp.by! },
+      ...(by && { by }), ...(at !== undefined && { at }) };
+  }
   get last(): Stamp | undefined {
-    if (!this.#last) for (const row of this.rows.values()) this.#last = this.#last ? later(this.#last, row.last) : row.last;
+    if (!this.#last) for (const row of this.rows.values()) if (!this.#last || created(this.#last, row.last) < 0) this.#last = this.#shown(row, row.last);
     return this.#last;
   }
   accepts(path: string, value: unknown): boolean {
@@ -110,7 +117,7 @@ export class Table {
       this.#last = undefined;
     } else {
       row.last = later(row.last, chosen);
-      if (this.#last || this.rows.size === 1) this.#last = this.#last ? later(this.#last, chosen) : chosen;
+      if (this.#last ? created(this.#last, chosen) < 0 : this.rows.size === 1) this.#last = this.#shown(row, chosen);
     }
   }
 
@@ -152,13 +159,14 @@ export class Table {
     const field = first(path), far = this.of.furthest?.[field], member = field !== path && this.#fields.get(field)?.merges !== "persons";
     return (Array.isArray(far) ? far.indexOf(b.value) - far.indexOf(a.value) : 0)
       || (member ? Number(a.value === null) - Number(b.value === null) : 0)
-      || Number(!!a.stamp.by.agent) - Number(!!b.stamp.by.agent) || created(b.stamp, a.stamp);
+      || Number(!!a.stamp.by?.agent) - Number(!!b.stamp.by?.agent) || created(b.stamp, a.stamp);
   }
   heads(id: string, path: string): readonly Head[] {
-    const list = this.rows.get(id)?.heads.get(path);
+    const row = this.rows.get(id), list = row?.heads.get(path);
     if (!list) return NONE;
     const all = list.map(h => this.#order.stamp(h.stamp) === h.stamp ? h : { ...h, stamp: this.#order.stamp(h.stamp) });
-    return all.sort((a, b) => Number(!!this.#since(id, a).length) - Number(!!this.#since(id, b).length) || this.compare(path, a, b));
+    all.sort((a, b) => Number(!!this.#since(id, a).length) - Number(!!this.#since(id, b).length) || this.compare(path, a, b));
+    return row?.snapshots ? all.map(h => ({ ...h, stamp: this.#shown(row, h.stamp) })) : all;
   }
   revision(id: string): Revision {
     const fields = new Map<string, string[]>();
@@ -194,7 +202,7 @@ export class Table {
     if (!row) return undefined;
     if (row.shown) return row.shown;
     const open: Open[] = [], from = this.missing(id), found: Record<string, unknown> = Object.create(null);
-    if (from.length || row.holes?.size) open.push({ is: "incomplete", waiting: from.length, since: from.map(x => x.since).sort()[0] ?? row.last.at, from: [...new Set(from.map(x => x.device))].sort() });
+    if (from.length || row.holes?.size) open.push({ is: "incomplete", waiting: from.length, since: from.map(x => x.since).sort()[0] ?? row.last.at!, from: [...new Set(from.map(x => x.device))].sort() });
     const gone = this.heads(id, GONE);
     if (!this.#hidden(row)) for (const h of gone) if (h.value) open.push({ is: "deleted-unseen", wrote: h.stamp, since: this.#since(id, h) });
     const lists = new Map<string, [string, unknown][]>();
@@ -229,7 +237,7 @@ export class Table {
         found[field] = held.map(([, value]) => value);
       } else found[field] = Object.fromEntries(held);
     }
-    const about = { of: this.of.id, revision: this.revision(id), made: row.made ?? row.last, last: row.last, private: false, open };
+    const about = { of: this.of.id, revision: this.revision(id), made: this.#shown(row, row.made ?? row.last, true), last: this.#shown(row, row.last), private: false, open };
     return row.shown = freeze({ [Object.keys(this.of.key)[0]!]: id, ...found, $: about }) as Rec<any>;
   }
   #ids(): string[] {

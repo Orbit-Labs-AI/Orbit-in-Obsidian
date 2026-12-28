@@ -147,7 +147,7 @@ test("an edit of a record that began empty waits for its creation", async () => 
   await decide(b, tx => tx.change(bag, "bag:one", { tags: { add: ["x"] } }), bag);
   await c.store.load(bag);
   await c.receive(b.files().filter(([path]) => path.includes(b.id)));
-  assert.equal(c.store.lookUp.get(bag, "bag:one")?.$.made.by.person, undefined, "shown as created by whoever edited it");
+  assert.equal(c.store.lookUp.get(bag, "bag:one")?.$.made.by?.person, undefined, "shown as created by whoever edited it");
 });
 
 test("a whole file found after a failed flush counts as written", async () => {

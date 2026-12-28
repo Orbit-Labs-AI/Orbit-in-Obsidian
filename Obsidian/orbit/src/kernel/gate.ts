@@ -313,7 +313,7 @@ export class Gate {
           if (!takes.length) throw new Refusal("person-only", `only a person may replace ${change.in}.${path}`);
           requireOne(takes);
         }
-        if (caller.by.agent && !of.quiet?.includes(field) && heads.some(head => !head.stamp.by.agent) && !hasSeen(of.id, change.id)) {
+        if (caller.by.agent && !of.quiet?.includes(field) && heads.some(head => !head.stamp.by?.agent) && !hasSeen(of.id, change.id)) {
           const clears = value === null && Object.hasOwn(of.countsFor ?? {}, field) &&
             writers.some(([, rule]) => rule.only?.[field]?.length === 1 && rule.only[field]![0] === null);
           if (!clears) throw new Refusal("unseen", "review the person's change before replacing it", { in: of.id, id: change.id, field });

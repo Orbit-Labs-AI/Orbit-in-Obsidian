@@ -62,5 +62,5 @@ test("old names still call the declared operation and arriving decisions show th
   assert.equal(fresh.me.get(records, "record:one")?.title, "future");
   assert.equal(fresh.named("records.edit").id, edit.id);
   assert.equal(fresh.me.get(records, "record:one")?.decision, "yes");
-  assert.equal(fresh.me.get(records, "record:one")?.$.last.by.agent?.id, "agent");
+  assert.equal(fresh.me.get(records, "record:one")?.$.last.by?.agent?.id, "agent");
 });

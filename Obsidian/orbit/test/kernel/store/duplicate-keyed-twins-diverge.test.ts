@@ -83,7 +83,7 @@ test("the earliest twin gives the same author and table horizon in either arriva
     await d2.receive([fB]);
     await d2.receive([fC]);
     await d2.receive([fA]);
-    assert.equal(d1.store.lookUp.get(col, "r:1")?.$.made.by.person, "ann");
+    assert.equal(d1.store.lookUp.get(col, "r:1")?.$.made.by?.person, "ann");
     assert.deepEqual(d1.store.lookUp.get(col, "r:1")?.$.made, d2.store.lookUp.get(col, "r:1")?.$.made);
     assert.deepEqual(d1.store.table(col).last, d2.store.table(col).last);
   } finally {

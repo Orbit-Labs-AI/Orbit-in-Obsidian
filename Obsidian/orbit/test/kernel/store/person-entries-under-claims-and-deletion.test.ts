@@ -53,7 +53,7 @@ test("editing one member of a byPerson or named field during deleted-unseen neit
     await ben.receive(ann.files());
     const act = await decide(ben, col, tx => tx.change(col, "poll:1", { votes: false, refs: { b: "from-ben" } }));
     assert.equal(Object.hasOwn(act.do[0]!.set, "refs/a"), false);
-    assert.equal(ben.store.lookUp.wrote(col, "poll:1", "refs", "a")?.by.person, "ann");
+    assert.equal(ben.store.lookUp.wrote(col, "poll:1", "refs", "a")?.by?.person, "ann");
     assert.deepEqual(ben.store.lookUp.get(col, "poll:1")?.votes, { ann: true, ben: false });
   } finally {
     await ann.close();
