@@ -132,10 +132,9 @@ export function mayChangeTask(change: TaskRecordChange, by: GuardActor): May {
   if (change.is === "create") return under(change.set.parent) ? yes : notYours;
   const { before, wrote } = change, held = heldBy(change);
   const may = (action: TaskAction, removed?: readonly Assignee[]) => eligible(action, actor, held, removed);
-  if (change.is === "delete") return may("delete") ? yes : notYours;
-  if (change.is === "restore") {
-    if (!may("restore")) return notYours;
-    if (!before.archived && !closed(before) && before.parent) {
+  if (change.is !== "change") {
+    if (!may(change.is)) return notYours;
+    if (change.is === "restore" && !before.archived && !closed(before) && before.parent) {
       const at = change.other(tasks, before.parent);
       if (at && at !== "new") {
         if (at.before.archived || closed(at.before)) return parentRefusal(at.before, by.solo);
