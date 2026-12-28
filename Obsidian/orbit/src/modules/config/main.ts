@@ -1,7 +1,7 @@
 import { implement } from "../../kernel/index.ts";
 import { config, settingsTab } from "../../contracts/config.ts";
 import { screens } from "../../ui/index.ts";
-import { drawSwitchOff, featureLines } from "./features.ts";
+import { drawSwitchOff } from "./features.ts";
 import { search } from "./search.ts";
 import { begun, finished, firstStart } from "./start.ts";
 import { settingsStay } from "./stay.ts";
@@ -15,6 +15,6 @@ export default implement(config, context => {
   void firstStart(ui, me, stay).catch(error => { if (!context.signal.aborted) ui.host.report(error); });
   return {
     operations: { open: ({ page, setting }) => { now.focused = !page; return tab.open(page ? [page] : [], setting); }, beginStart: begun, finishStart: finished },
-    gives: { "config.modules": featureLines, "config.switch-off": drawSwitchOff },
+    gives: { "config.switch-off": drawSwitchOff(stay) },
   };
 });

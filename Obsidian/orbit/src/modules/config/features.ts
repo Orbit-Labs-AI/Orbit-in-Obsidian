@@ -1,53 +1,80 @@
-import { switchModule, type Contract, type Lines, type ModuleState, type Screen, type Stay } from "../../kernel/index.ts";
-import { switchOff } from "../../contracts/config.ts";
-import { Button, component, h, mount, s, SettingIntro, state } from "../../ui/index.ts";
-import { joined } from "./stay.ts";
+import { switchModule, type Screen, type Stay } from "../../kernel/index.ts";
+import { switchOff, type ModuleState, type Name, type SettingsStay, type TabRow } from "../../contracts/config.ts";
+import { Button, component, h, mount, s, SettingIntro, state, Switch, type Host, type Language } from "../../ui/index.ts";
+import { sayName, toWords } from "./sentence.ts";
 
-const word = {
-  off: { zh: "已停用，笔记和记录都还在", en: "Off; its notes and records are still there" },
-  failed: { zh: "没有启动", en: "It did not start" },
-  on: { zh: "启用", en: "Switch on" },
-  stop: { zh: "停用", en: "Switch off" },
-};
-const names = (all: readonly ModuleState[], ids: readonly string[]) => all.filter(({ of, state }) => ids.includes(of.id) && of.name && state !== "off").map(({ of }) => of.name!);
-
+const off: Name = { zh: "笔记和记录都还在。", en: "Its notes and records are still there." }, failed: Name = { zh: "没有启动。", en: "It did not start." };
+const nameOf = (all: readonly ModuleState[], id: string) => all.find(one => one.id === id)?.name ?? { zh: id, en: id };
+/** What stops along with it. */
+const along = (all: readonly ModuleState[], { takes }: ModuleState) => all.filter(({ id, fixed, state }) => takes.includes(id) && !fixed && state !== "off");
 /** The feature that has to come first: this one, or the one it needs that is off. */
-const first = (all: readonly ModuleState[], of: Contract): Contract => {
-  const need = of.needs?.find(({ id }) => all.some(one => one.of.id === id && one.state === "off"));
-  return need ? first(all, need) : of;
-};
+function first(all: readonly ModuleState[], one: ModuleState): ModuleState {
+  const need = all.find(({ id, state }) => state === "off" && one.needs?.includes(id));
+  return need ? first(all, need) : one;
+}
 
-/** What somebody would miss: the modules that have a name and can be switched off. */
-export const featureLines: Lines = (stay, show) => stay.modules(all => show(all.filter(({ of }) => of.name && !of.fixed).map(({ of, state, says, takes }) => {
-  const on = state === "off", start = on ? first(all, of) : of, input = { module: start.id }, { zh, en } = start.name ?? { zh: start.id, en: start.id };
-  return {
-    kind: "item" as const, id: of.id, name: of.name!, 
-    ...start !== of ? { beside: { zh: `需要“${zh}”，它已停用`, en: `Needs ${en}, which is off` } } : on ? { beside: word.off } : state === "failed" ? { waits: true as const, beside: says ?? word.failed } : of.what ? { beside: of.what } : {},
-    acts: [!on && names(all, takes).length > 0
-      ? { opens: switchOff, input, name: word.stop, icon: "power" }
-      : { by: switchModule, input: { ...input, on, for: "device" }, name: on ? word.on : word.stop, icon: "power" }],
-  };
-})));
+export const features = (all: readonly ModuleState[]) => all.filter(({ fixed }) => !fixed);
 
-const SwitchOff = component({
-  id: "config-switch-off",
-  name: ["停用功能", "Switch off a feature"],
-  purpose: ["停用一项功能之前，说清会一起停用什么。", "Names what stops along with a feature before it is switched off."],
-  props: { screen: s.own<Screen>(), stay: s.own<Stay>() },
+const FeatureRow = component({
+  id: "config-feature",
+  name: ["一项功能", "A feature"],
+  purpose: ["功能的名称和用途，右边是它的开关。", "The name of a feature and what it is for, with its switch at the end of the line."],
+  props: { id: s.text(), stay: s.own<SettingsStay>(), press: s.own<() => Event | null>() },
   words: {},
   role: "group",
   keys: [],
   states: { rest: ["平时", "At rest"] },
 }, ui => {
-  const { screen, stay } = ui.props.peek(), { module } = screen.input as { module: string }, all = state<readonly ModuleState[]>([]);
-  ui.life.own(stay.modules(next => { all.value = next; }));
+  const { id, stay, press } = ui.props.peek(), all = state<readonly ModuleState[]>([]), on = state(true);
+  ui.life.own(stay.modules(next => { all.value = next; on.value = next.find(one => one.id === id)?.state !== "off"; }));
+  const turn = async (next: boolean) => {
+    const one = all.peek().find(one => one.id === id)!, from = { event: press() };
+    if (!next && along(all.peek(), one).length) {
+      await stay.invoke?.({ opens: switchOff, input: { module: id } }, from);
+      on.value = true;
+    } else await stay.invoke?.({ by: switchModule, input: { module: next ? first(all.peek(), one).id : id, on: next, for: "device" } }, from);
+  };
   return () => {
-    const one = all.value.find(({ of }) => of.id === module);
+    const one = all.value.find(one => one.id === id);
     if (!one) return null;
-    const { zh, en } = one.of.name ?? { zh: module, en: module }, more = joined(names(all.value, one.takes));
+    const start = first(all.value, one), note = one.state === "failed" ? one.says ?? failed : one.state !== "off" ? one.what : start === one ? off : { zh: `需要“${start.name.zh}”，它已停用。`, en: `Needs ${start.name.en}, which is off.` };
+    return h(Switch, { label: toWords(one.name), on, note: toWords(note), onChange: turn });
+  };
+});
+
+/** A row for each feature, so that Obsidian's own search finds it too. `focus` outlives a drawing, which follows every change. */
+export const featureRows = (all: readonly ModuleState[], host: Host, stay: SettingsStay, language: Language, focus: { on: string | null }): readonly TabRow[] => features(all).map(({ id, name, what }) => ({
+  id: `feature:${id}`, name: sayName(name, language), desc: sayName(what, language), aliases: [name.zh, name.en, what.zh, what.en], searchable: true, shown: () => true,
+  draw: into => {
+    const place = into as HTMLElement;
+    let last: Event | null = null;
+    const mounted = mount(host, place, () => h(FeatureRow, { id, stay, press: () => last }));
+    mounted.life.on(place, "click", event => { last = event; focus.on = id; }, { capture: true });
+    mounted.life.on(place, "focusout", event => { if (event.relatedTarget) focus.on = null; });
+    if (focus.on === id) mounted.life.after(0, () => { place.querySelector<HTMLElement>("[role=switch]")?.focus(); });
+    return () => { mounted.end(); };
+  },
+}));
+
+const SwitchOff = component({
+  id: "config-switch-off",
+  name: ["停用功能", "Switch off a feature"],
+  purpose: ["停用一项功能之前，说清会一起停用什么。", "Names what stops along with a feature before it is switched off."],
+  props: { screen: s.own<Screen>(), stay: s.own<Stay>(), settings: s.own<SettingsStay>() },
+  words: {},
+  role: "group",
+  keys: [],
+  states: { rest: ["平时", "At rest"] },
+}, ui => {
+  const { screen, stay, settings } = ui.props.peek(), { module } = screen.input as { module: string }, all = state<readonly ModuleState[]>([]);
+  ui.life.own(settings.modules(next => { all.value = next; }));
+  return () => {
+    const one = all.value.find(({ id }) => id === module);
+    if (!one) return null;
+    const { zh, en } = nameOf(all.value, module), names = along(all.value, one).map(({ name }) => name), more = { zh: names.map(one => one.zh).join("、"), en: names.map(one => one.en).join(", ") };
     return [
       h(SettingIntro, { text: [`“${zh}”停用后，${more.zh} 也会一起停用。笔记和记录都会留着。`, `Without ${en}, these stop too: ${more.en}. Notes and records stay.`] }),
-      h(Button, { label: [word.stop.zh, word.stop.en], tone: "main", onPress: async from => {
+      h(Button, { label: ["停用", "Switch off"], tone: "main", onPress: async from => {
         await stay.call(switchModule, { module, on: false, for: "device" }, { press: screen.pressed(from.event) });
         screen.close();
       } }),
@@ -55,4 +82,4 @@ const SwitchOff = component({
   };
 });
 
-export const drawSwitchOff = (screen: Screen, stay: Stay) => { mount(screen, stay, () => h(SwitchOff, { screen, stay })); };
+export const drawSwitchOff = (settings: SettingsStay) => (screen: Screen, stay: Stay) => { mount(screen, stay, () => h(SwitchOff, { screen, stay, settings })); };

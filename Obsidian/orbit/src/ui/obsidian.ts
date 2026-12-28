@@ -42,7 +42,7 @@ export function obsidianHost(app: App, around: { readonly language: Host["langua
     keys(win, alone, take) {
       const scope = alone ? new Scope() : new Scope(app.scope);
       scope.register(null, null, event => take(event) ? false : undefined);
-      return whenActive(app, around.clock, win, () => { app.keymap.pushScope(scope); return () => app.keymap.popScope(scope); });
+      return whenActive(app, around.clock, win, () => { app.keymap.pushScope(scope); return () => app.keymap.popScope(scope); }, take);
     },
     above(target, layer) {
       if (target.closest(HIGHER)) return true;
@@ -56,13 +56,21 @@ export function obsidianHost(app: App, around: { readonly language: Host["langua
 /**
  * Obsidian puts a scope on the window that is active at that moment, so one for another window has to wait for it. The window
  * that comes forward because another one was closed gets no focus event, and Obsidian names it only after it has told of the closing.
+ * The window of its settings closes without telling: until the scope stands, a key pressed in our window goes to `take` directly.
  */
-function whenActive(app: App, clock: Clock, win: Win, start: () => End): End {
+function whenActive(app: App, clock: Clock, win: Win, start: () => End, take: (event: KeyboardEvent) => boolean): End {
   if (activeWindow === win) return start();
   let end: End | null = null, waits: End | null = null;
-  const stop = () => { win.removeEventListener("focus", begin); app.workspace.offref(closed); waits?.(); };
+  const key = (event: KeyboardEvent) => {
+    if (activeWindow === win) begin();
+    if (!take(event)) return;
+    event.preventDefault();
+    event.stopImmediatePropagation();
+  };
+  const stop = () => { win.removeEventListener("focus", begin); win.removeEventListener("keydown", key, true); app.workspace.offref(closed); waits?.(); };
   const begin = () => { stop(); end = start(); };
   const closed = app.workspace.on("window-close", () => { waits?.(); waits = clock.after(0, () => { if (activeWindow === win) begin(); }); });
   win.addEventListener("focus", begin);
+  win.addEventListener("keydown", key, true);
   return () => { stop(); end?.(); };
 }

@@ -1,5 +1,5 @@
 import { deviceSettings, settings, settingsParts, updateSettings, type AnyOperation, type Gesture, type Given, type Look, type Stay } from "../../kernel/index.ts";
-import type { Finding, Json, ModuleState, Name, Setting, SettingExplain, SettingsPartItem, SettingsStay, SettingsTab, Stamp } from "../../contracts/config.ts";
+import type { Finding, Json, ModuleState, Setting, SettingExplain, SettingsPartItem, SettingsStay, SettingsTab, Stamp } from "../../contracts/config.ts";
 
 export interface Ways {
   readonly device: SettingsTab["device"];
@@ -46,7 +46,7 @@ export function settingsStay(stay: Stay, { device, pressed, open, note }: Ways):
       let before = "";
       return stay.modules(all => {
         const next = all.map(({ of, state, says, takes }): ModuleState => ({
-          id: of.id, name: of.name ?? of.words ?? { zh: of.id, en: of.id }, what: of.what ?? { zh: "", en: "" }, state, takes,
+          id: of.id, name: of.name ?? of.words ?? { zh: of.id, en: of.id }, what: of.what ?? { zh: "", en: "" }, state, takes, needs: (of.needs ?? []).map(({ id }) => id),
           ...of.fixed || !of.name ? { fixed: true as const } : {}, ...says ? { says } : {}, ...Array.isArray(of.settings) ? { settings: of.settings as readonly Setting[] } : {},
         }));
         const now = JSON.stringify(next.map(one => [one.id, shown(one.state), one.says]));
@@ -57,7 +57,7 @@ export function settingsStay(stay: Stay, { device, pressed, open, note }: Ways):
       });
     },
     parts(show) {
-      let before = "";
+      let before: string | null = null;
       return stay.items(settingsParts, items => {
         const now = items.map(({ id }) => id).join();
         if (now === before) return;
@@ -83,5 +83,3 @@ export function settingsStay(stay: Stay, { device, pressed, open, note }: Ways):
   };
   return own;
 }
-
-export const joined = (names: readonly Name[]): Name => ({ zh: names.map(one => one.zh).join("、"), en: names.map(one => one.en).join(", ") });

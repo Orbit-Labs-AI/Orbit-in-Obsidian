@@ -12,7 +12,6 @@ import {
   point,
   service,
   setting as declareSetting,
-  settingsPart,
   shape,
   text as line,
   whole as count,
@@ -299,6 +298,7 @@ export interface ModuleState {
   readonly state: "off" | "idle" | "starting" | "running" | "failed";
   readonly says?: Name;
   readonly takes: readonly string[];
+  readonly needs?: readonly string[];
   readonly settings?: readonly Setting[];
 }
 
@@ -513,15 +513,6 @@ export const finishStart = operation({
   what: { zh: "记下关闭首页时上面有哪些设置；说过使用数据之后才会发送。", en: "Notes which settings stood on the first page when it was closed; usage data is sent only after it was told of." },
 });
 
-export const modulesPart = settingsPart({
-  id: "config.modules",
-  feature: "runtime.switch-modules",
-  name: { zh: "功能", en: "Features" },
-  icon: "blocks",
-  at: "features",
-  order: 10,
-});
-
 export const switchOff = dialog({
   id: "config.switch-off",
   feature: "runtime.switch-modules",
@@ -541,7 +532,6 @@ export const config = declare({
   operations: { open: openSettings, beginStart, finishStart },
   gives: [
     give(startsWithOrbit, { id: "config.pages", feature: "config.unified-settings", data: null }),
-    modulesPart,
     switchOff,
     command(openSettings, { icon: "settings" }),
   ],
