@@ -1,0 +1,20 @@
+{"old":"discuss/lifecycle.notice-digest","to":"lifecycle.notice-digest"}
+{"old":"identity/lifecycle.maintenance-device","to":"lifecycle.notice-digest"}
+{"old":"kernel/lifecycle.bridge-aliases","to":"lifecycle.archive","why":"Competing Archive actions from Identity, Split View and Personal merge into one Archive action that keeps folder structure and moves linked items."}
+{"old":"kernel/lifecycle.bridge-check","to":"lifecycle.attachments","why":"Team and Personal attachment tracking merge into one derived device index instead of a shared manifest file."}
+{"old":"kernel/lifecycle.bridge-files","to":"lifecycle.archive","why":"Competing Archive actions from Identity, Split View and Personal merge into one Archive action that keeps folder structure and moves linked items."}
+{"old":"kernel/lifecycle.bridge-preview","to":"lifecycle.preview-impact"}
+{"old":"kernel/lifecycle.bridge-repair","to":"lifecycle.settle-and-retry"}
+{"old":"settings/lifecycle.archive-restore-menus","to":"lifecycle.archive","why":"Competing Archive actions from Identity, Split View and Personal merge into one Archive action that keeps folder structure and moves linked items."}
+{"old":"split/lifecycle.split-archive-safely","to":"lifecycle.archive","why":"Competing Archive actions from Identity, Split View and Personal merge into one Archive action that keeps folder structure and moves linked items."}
+{"old":"split/lifecycle.split-archive-tree","to":"lifecycle.archive","why":"Competing Archive actions from Identity, Split View and Personal merge into one Archive action that keeps folder structure and moves linked items."}
+{"old":"store/lifecycle.archive","to":"lifecycle.archive","why":"Competing Archive actions from Identity, Split View and Personal merge into one Archive action that keeps folder structure and moves linked items."}
+{"old":"store/lifecycle.attachments","to":"lifecycle.attachments","why":"Team and Personal attachment tracking merge into one derived device index instead of a shared manifest file."}
+{"old":"store/lifecycle.delete","to":"lifecycle.delete"}
+{"old":"store/lifecycle.health","to":"lifecycle.health-check"}
+{"old":"store/lifecycle.keep-folders","to":"lifecycle.archive","why":"Competing Archive actions from Identity, Split View and Personal merge into one Archive action that keeps folder structure and moves linked items."}
+{"old":"store/lifecycle.link-marks","to":"lifecycle.link-marks"}
+{"old":"store/lifecycle.recorded-first","to":"lifecycle.crash-safe"}
+{"old":"store/lifecycle.references","to":"lifecycle.reference-registry"}
+{"old":"store/lifecycle.restore","to":"lifecycle.restore","why":"Separate Team and Personal restore implementations become one."}
+{"old":"store/lifecycle.settle","to":"lifecycle.settle-and-retry"}

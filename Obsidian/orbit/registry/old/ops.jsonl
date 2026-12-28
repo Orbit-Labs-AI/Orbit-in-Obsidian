@@ -1,0 +1,14 @@
+{"old":"identity/ops.operator","to":"ops.operator-attribution"}
+{"old":"identity/ops.writer-history","to":"ops.audit-writes"}
+{"old":"identity/policy.admin-receipt","to":"ops.admin-receipt"}
+{"old":"identity/policy.agent-rights","to":"ops.check-access"}
+{"old":"identity/policy.edit-verdict","to":"ops.edit-verdict"}
+{"old":"kernel/ops.bridge-routing","to":"ops.dispatch","why":"Separate Team, Personal and per-plugin request routers become one operations registry."}
+{"old":"kernel/ops.identity-router","to":"ops.dispatch","why":"Separate Team, Personal and per-plugin request routers become one operations registry."}
+{"old":"kernel/ops.operator-attribution","to":"ops.operator-attribution"}
+{"old":"kernel/ops.parameter-contract","to":"ops.validate-parameters"}
+{"old":"kernel/ops.request-errors","to":"ops.request-errors"}
+{"old":"kernel/ops.write-audit","to":"ops.audit-writes"}
+{"old":"kernel/policy.agent-access","to":"ops.check-access"}
+{"old":"kernel/policy.kernel-admin-override","to":"ops.admin-receipt"}
+{"old":"store/store.admin-receipts","to":"ops.admin-receipt"}
