@@ -234,7 +234,7 @@ test("private reads restrict the whole run, including children, receipts, direct
   await write(open(me));
 });
 
-test("each nested invocation must pass bounds with its own input and the full set of effects", { tags: ["ops.check-access"] }, async () => {
+test("bounds allow a composed operation but access checks every nested input and its effects", { tags: ["ops.check-access"] }, async () => {
   const both = operation({ ...base("both"), id: "pair.both", does: "write", says: () => "both", agent: "may", writes: [],
     input: kernel.shape({ left: id, right: id }), with: [rename] });
   const of = contract({ id: "pair", name: words("pair"), operations: { both } });
@@ -244,13 +244,22 @@ test("each nested invocation must pass bounds with its own input and the full se
       tx.do(rename, { id: right, title: "allowed" });
     },
   } }));
-  const { world, orbit, run } = await setup([pair], ({ operation, input, changes }) =>
-    operation === rename && (input as { title: string }).title === "blocked" && changes?.length === 2
-      ? { yes: false, code: "not-allowed", says: words("blocked") } : allow());
+  const access = contract({ id: "access", name: words("access"), guards: true });
+  let blocked = true;
+  const no = { yes: false, code: "not-allowed", says: words("blocked") } as const;
+  const { world, orbit, run, entry, me } = await setup([pair, drive(access, () => ({ guard: {
+    sees: () => true,
+    may: ({ operation, input, changes }: kernel.Asked) =>
+      blocked && operation === rename && (input as { title: string }).title === "blocked" && changes?.length === 2 ? no : allow(),
+  } }))]);
   const make = async (title: string) => (await world.finish(run.call(add, { title }))).out.id;
   const left = await make("left"), right = await make("right");
-  await assert.rejects(world.finish(run.call(both, { left, right })), { code: "not-allowed" });
+  const onlyBoth = entry.open({ from: me, agent, signal: new AbortController().signal, bounds: ({ operation }) => operation === both ? allow() : no });
+  await assert.rejects(world.finish(onlyBoth.call(both, { left, right })), { code: "not-allowed" });
   assert.deepEqual([title(orbit, left), title(orbit, right)], ["left", "right"]);
+  blocked = false;
+  await world.finish(onlyBoth.call(both, { left, right }));
+  assert.deepEqual([title(orbit, left), title(orbit, right)], ["blocked", "allowed"]);
 });
 
 test("a signal emitted from a read keeps the run after an await and cannot turn into a person's automatic action", { tags: ["ops.check-access"] }, async () => {
@@ -274,7 +283,7 @@ test("a signal emitted from a read keeps the run after an await and cannot turn 
   assert.equal([...orbit.me.all(notes)].length, 1);
 });
 
-test("an operation triggered by the agent's own event has the same live limits even if the handler starts later", { tags: ["ops.check-access"] }, async () => {
+test("an authorized act’s follower finishes independently of the run, in the agent’s name", { tags: ["ops.check-access"] }, async () => {
   const witness = contract({ id: "witness", name: words("witness"), follows: { added: { event: added, runs: "once", feature: "witness.added" } } });
   const wait = Promise.withResolvers<void>();
   let outcome = "pending", unlocked = true;
@@ -290,8 +299,9 @@ test("an operation triggered by the agent's own event has the same live limits e
   wait.resolve();
   await world.run(world.now + 50);
   const { out } = await world.finish(made);
-  assert.equal(outcome, "not-allowed");
-  assert.equal(title(orbit, out.id), "original");
+  assert.equal(outcome, "wrote");
+  assert.equal(title(orbit, out.id), "indirect");
+  assert.deepEqual(orbit.me.get(notes, out.id)!.$.last.by, run.by);
 });
 
 test("overlapping agent callbacks cannot borrow one another's implicit caller", { tags: ["ops.check-access"] }, async () => {
