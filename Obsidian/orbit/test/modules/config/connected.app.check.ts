@@ -35,7 +35,7 @@ if (scenario === "first") {
     assert.ok(await hand.run(() => "orbit:card.refresh" in (window as any).app.commands.commands));
   });
   step("the line on usage data is changed there, and Escape closes the page", async () => {
-    await hand.press("the word", "sends");
+    await hand.press("the word", "sends its makers");
     await hand.press("no", "sends no");
     await hand.until("the sentence follows", stands, "sends no usage data");
     await hand.until("the slip has closed", () => document.querySelectorAll(".orbit-layer").length === 1);
@@ -192,9 +192,9 @@ if (scenario === "first") {
     await hand.until("the view stands", shows, "cards stand here");
     await open("features");
     await pane.until("the features stand", said, "Shows links as cards");
+    await pane.until("a line is as high as its words", () => { const [one, two] = [...document.querySelectorAll(".vertical-tab-content [role=switch]")].map(one => one.getBoundingClientRect().top); return two! - one! > 20 && two! - one! < 90; });
     const all = await switches();
     assert.deepEqual([all.length, new Set(all.map(({ right }) => right)).size, all.every(({ on }) => on === "true")], [2, 1, true]);
-    assert.ok(all[1]!.top - all[0]!.top < 120, "a line is as high as its words");
     await pane.picture("features");
   });
   step("switched off, its command goes, its view and its page say so", async () => {

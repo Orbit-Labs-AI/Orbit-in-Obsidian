@@ -65,8 +65,48 @@
     line-height: 1.6;
   }
 
+  .orbit-setting-find-line {
+    display: flex;
+    align-items: center;
+    gap: 4px;
+    border-block-end: 1px solid var(--orbit-line);
+  }
+
+  .orbit-setting-find-line:focus-within {
+    border-color: var(--orbit-here);
+  }
+
+  .orbit-setting-find-field {
+    flex: 1;
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    min-inline-size: 0;
+    min-block-size: var(--orbit-target);
+    color: var(--orbit-soft);
+  }
+
+  .orbit-setting-find-input[type] {
+    flex: 1;
+    min-inline-size: 0;
+    padding: 0;
+    border: 0;
+    outline: 0;
+    background: none;
+    box-shadow: none;
+    color: var(--orbit-ink);
+    font: inherit;
+    font-size: max(16px, var(--orbit-text));
+    appearance: none;
+  }
+
+  .orbit-setting-find-input::-webkit-search-cancel-button {
+    display: none;
+  }
+
   .orbit-setting-find-results {
     gap: 16px;
+    margin-block-start: 10px;
   }
 
   .orbit-setting-find-results:empty {
