@@ -14,6 +14,7 @@ const FIFTY: readonly { readonly name: string; readonly parts: readonly string[]
   { name: "menus, one half", parts: ["menu"], half: 0 },
   { name: "menus, the other half", parts: ["menu"], half: 1 },
   { name: "slips", parts: ["popover", "tooltip", "button", "unfolding-action"], half: null },
+  { name: "fields that open a list", parts: ["picker", "date-field"], half: null },
   { name: "questions and messages", parts: ["confirm", "toast", "foot-line"], half: null },
 ];
 
