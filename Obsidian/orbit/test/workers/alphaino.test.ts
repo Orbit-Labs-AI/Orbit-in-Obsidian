@@ -599,36 +599,58 @@ for (const [ending, status] of [["another tool", "turns"], ["provider failure", 
   });
 }
 
-test("every durable commit prefix reopens cleanly without leaking locks", async () => {
+test("each commit prefix reopens at the right step without replaying a dispatch or leaking its lock", async () => {
   const recorded = lab();
   const runner = recorded.worker();
   await runner.open();
-  const { waiting } = await park(runner);
+  const [name, full] = [...recorded.disks][0]!;
+  const receipt = await runner.submit();
+  const admitted = full.writes.length;
+  const request = await runner.next("model");
+  const firstModel = full.writes.length;
+  runner.send({ kind: "finish", exchangeId: request.exchangeId, tool: operation, ...usage });
+  const waiting = await runner.next("waiting");
+  const parked = full.writes.length;
   runner.send(decide(waiting));
   const invoke = await runner.next("invoke");
+  const invoked = full.writes.length;
   runner.send({ kind: "result", exchangeId: invoke.exchangeId, text: "ok", isError: false });
   const finalTurn = await runner.next("model");
+  const lastModel = full.writes.length;
   runner.send({ kind: "delta", exchangeId: finalTurn.exchangeId, text: "done" });
   await runner.next("draft");
   runner.send({ kind: "finish", exchangeId: finalTurn.exchangeId, ...usage });
   assert.equal((await runner.next("settled")).status, "done");
+  const finished = full.writes.length;
   await runner.close();
 
-  const [name, full] = [...recorded.disks][0]!;
   for (let prefix = 0; prefix <= full.writes.length; prefix++) {
     const copy = lab();
     copy.disks.set(name, new Disk(full.writes.slice(0, prefix)));
     const peer = copy.worker();
     await peer.open();
-    await new Promise(resolve => setTimeout(resolve, 10));
-    peer.send({ kind: "close" });
-    let closed = false;
-    while (!closed) {
-      if (!peer.events.length) await new Promise(resolve => setTimeout(resolve, 5));
-      while (peer.events.length) {
-        if (peer.events.shift()!.kind === "closed") closed = true;
+    let active: string | undefined;
+    if (prefix >= admitted && prefix < finished) {
+      assert.deepEqual(await peer.next("accepted"), receipt);
+      if (prefix === firstModel || prefix === invoked || prefix === lastModel) {
+        const result = await peer.next("settled");
+        assert.equal(result.status, "unknown");
+        assert.equal(result.effect, prefix === invoked ? "operation" : "model");
+      } else if (prefix < firstModel || prefix > invoked) {
+        const model = await peer.next("model");
+        assert.equal(model.messages.filter(message => message.role === "toolResult").length, prefix > invoked ? 1 : 0);
+        active = model.exchangeId;
+      } else if (prefix <= parked) {
+        assert.equal((await peer.next("waiting")).taskId, waiting.taskId);
+      } else {
+        const restored = await peer.next("invoke");
+        assert.equal(restored.taskId, invoke.taskId);
+        active = restored.exchangeId;
       }
     }
+    peer.send({ kind: "close" });
+    if (active) assert.equal((await peer.next("abort")).exchangeId, active);
+    await peer.next("closed");
     assert.equal(copy.locks.size, 0);
   }
 });
