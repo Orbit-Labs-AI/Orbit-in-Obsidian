@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import http from "node:http";
-import { mkdir, rename, writeFile } from "node:fs/promises";
+import { mkdir, readFile, rename, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { createEnv, destroyEnv } from "../../../../orbit-collab-core/e2e/env.mjs";
 import { Host } from "../../../../orbit-collab-core/e2e/host.mjs";
@@ -467,12 +467,22 @@ try {
     await testNetSecretsClipboardLeaving(host, serverBase, false);
     await testWorkerInObsidian(host);
     await disableOrbit(host);
+    await enableOrbit(host);
+    await host.eval(() => {
+      const { leaving, files } = window.app.plugins.plugins.orbit.services;
+      leaving.listen(async () => {
+        await new Promise(resolve => setTimeout(resolve, 100));
+        await files.service.write("unsaved-words.txt", null, "kept on quit");
+      }, new AbortController().signal);
+    });
     console.log("Phone emulation services verified: desktop-only services absent, mobile services working, clean unload");
   } finally {
     const report = await host.quit();
     assert.ok(report.gone && report.portClosed, JSON.stringify(report));
+    console.log("Quit:", report.how);
     assert.deepEqual(host.consoleErrors, []);
   }
+  assert.equal(await readFile(join(device.vault, "unsaved-words.txt"), "utf8"), "kept on quit");
 } finally {
   await new Promise(resolve => server.close(() => resolve()));
   await destroyEnv(env.root);
