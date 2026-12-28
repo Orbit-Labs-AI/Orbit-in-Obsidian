@@ -48,7 +48,7 @@ export interface Screens {
   readonly note: Live<OpenNote | null>;
   /** Shows a declared view or dialog. What is open with the same input comes forward. */
   open(what: Given<Draw, "view" | "dialog">, input?: Json): Promise<void>;
-  /** What all modules declare for the menu of this place; `about` is laid over their input. For `menu(() => …)`, which follows it. */
+  /** What all modules declare for the menu of this place, or `commands` for those of the palette that can work now; `about` is laid over their input. For `menu(() => …)`, which follows it. */
   lines(at: string, about?: Json): readonly Line[];
 }
 declare module "../kernel/declare.ts" {

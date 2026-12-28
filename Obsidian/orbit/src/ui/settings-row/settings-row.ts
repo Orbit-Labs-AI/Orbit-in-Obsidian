@@ -1,8 +1,9 @@
-import { createElement } from "preact";
+import { createElement, createRef } from "preact";
 import { component, state, type Child } from "../component.ts";
 import { Icon } from "../icon.ts";
 import { PlainField } from "../parts/plain-field/plain-field.ts";
 import { UnfoldingAction } from "../parts/unfolding-action/unfolding-action.ts";
+import { composing } from "../layers.ts";
 import type { From } from "../press.ts";
 import { s } from "../schema.ts";
 import { asWritten, type Words } from "../words.ts";
@@ -150,3 +151,56 @@ export const SettingSheet = component({
   keys: [],
   states: { rest: ["平时", "At rest"] },
 }, ui => ({ act, children }) => createElement("div", ui.at(), children, createElement("div", ui.at("act"), act)));
+
+const RESULTS = ".orbit-setting-find-results :is(button, [role=button], a, input):not([disabled])";
+export const SettingFind = component({
+  id: "setting-find",
+  name: ["查找设置", "Settings search"],
+  purpose: ["设置首页上方的查找框，结果就在下面，可以直接改。", "The search above the list of settings pages; its results stand below it and can be changed there."],
+  props: { value: s.bound(s.text()), label: s.words(), placeholder: s.words(), children: s.optional(s.slot()) },
+  words: {},
+  role: "search",
+  keys: [{ press: "ArrowDown", does: ["到第一个结果", "Goes to the first result"] }],
+  states: { rest: ["平时", "At rest"] },
+}, ui => {
+  const place = createRef<HTMLElement>();
+  const down = (event: KeyboardEvent) => {
+    if (event.key !== "ArrowDown" || composing(event)) return;
+    const found = place.current?.querySelector<HTMLElement>(RESULTS);
+    if (!found) return;
+    event.preventDefault();
+    found.focus();
+  };
+  return ({ value, label, placeholder, children }) => createElement("div", { ...ui.at(), ref: place, role: "search" },
+    createElement("div", { onKeyDown: down }, createElement(PlainField, { label, value, placeholder, place: "settings", icon: "search", clearable: true })),
+    createElement("div", { ...ui.at("results"), "aria-live": "polite" }, children));
+});
+
+export const SettingFound = component({
+  id: "setting-found",
+  name: ["查找结果", "Search result"],
+  purpose: ["一组查找结果，上面是它所在的页面。", "Results that belong together, below the page they are on."],
+  props: { where: s.optional(s.words()), onOpen: s.optional(s.act()), note: s.optional(s.words()), children: s.optional(s.slot()) },
+  words: {},
+  role: "group",
+  keys: [],
+  states: { rest: ["平时", "At rest"] },
+}, ui => ({ where, onOpen, note, children }) => createElement("section", ui.at(),
+  where && (onOpen ? createElement(UnfoldingAction, { icon: "chevron-right", label: where, words: "shown", onPress: onOpen }) : createElement("p", ui.at("where"), ui.say(where))),
+  children,
+  note && createElement("p", ui.at("note"), ui.say(note))));
+
+export const SettingCause = component({
+  id: "setting-cause",
+  name: ["问题的原因", "Cause of a complaint"],
+  purpose: ["一句话说出问题的原因，给一个解决的按钮，下面列出看过而没有问题的地方。", "Says in one sentence what causes a complaint, with one button that helps; below stands what was looked at and is fine."],
+  props: { title: s.words(), says: s.words(), act: s.optional(s.own<Child>()), fine: s.own<readonly Words[]>() },
+  words: {},
+  role: "group",
+  keys: [],
+  states: { rest: ["平时", "At rest"] },
+}, ui => ({ title, says, act, fine }) => createElement("section", ui.at(),
+  createElement("h3", ui.at("title"), ui.say(title)),
+  createElement("p", ui.at("says"), ui.say(says)),
+  act && createElement("div", ui.at("act"), act),
+  fine.length > 0 && createElement("ul", ui.at("fine"), fine.map((one, index) => createElement("li", { ...ui.at("looked"), key: index }, createElement(Icon, { name: "check" }), createElement("span", null, ui.say(one)))))));

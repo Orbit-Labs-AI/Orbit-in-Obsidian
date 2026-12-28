@@ -15,7 +15,7 @@ import { presses } from "./press.ts";
 import { isUnsaid, pair, refusals } from "./refusal.ts";
 import { giftKey, stage, taken, type Declared, type Seat } from "./stage.ts";
 import { reveal, typeOf, viewOf } from "./view.ts";
-import { goes, intoMenu, linesOf, Ways, type AnyWay, type Offers } from "./ways.ts";
+import { intoMenu, linesOf, runs, Ways, type AnyWay, type Offers } from "./ways.ts";
 
 const missing: Words = ["打开它还缺少内容：{what}", "Something is missing to open it: {what}"];
 const notReady = () => new Refusal("off", { zh: "Orbit 还在启动，请稍后再试。", en: "Orbit is still starting. Try again in a moment." });
@@ -82,7 +82,7 @@ export class Shell extends Component {
 
   override onload() {
     const { app } = this.#plugin, { viewRegistry } = app as unknown as { viewRegistry: { viewByType: object } }, commands = new Ways(this.#plugin, this.#language,
-      way => { const offers = this.#offers; return offers !== null && goes(offers, way) !== null; }, (way, event) => { void this.#run(way, event); });
+      way => { const offers = this.#offers; return offers !== null && runs(offers, way) !== null; }, (way, event) => { void this.#run(way, event); });
     for (const declared of this.#declared.values()) {
       const { what } = declared;
       if (what.to === views) {
@@ -162,14 +162,14 @@ export class Shell extends Component {
 
   get #offers(): Offers | null {
     const orbit = this.#running;
-    return orbit && { orbit, dialogs: [...this.#declared.values()].filter(({ what }) => what.to === dialogs && this.#given.peek()?.has(giftKey(what))), open: ({ what }, input) => this.open(what, input as Json) };
+    return orbit && { orbit, note: this.#note().peek()?.path ?? null, dialogs: [...this.#declared.values()].filter(({ what }) => what.to === dialogs && this.#given.peek()?.has(giftKey(what))), open: ({ what }, input) => this.open(what, input as Json) };
   }
   #lines(at: string, about?: Json) {
     const all = this.#ways.value, offers = this.#offers;
     return offers ? linesOf(offers, all, at, about, this.#pressed) : [];
   }
   async #run(way: AnyWay, event: unknown) {
-    const { here } = this, offers = this.#offers, go = offers && goes(offers, way);
+    const { here } = this, offers = this.#offers, go = offers && runs(offers, way);
     try { await go?.(this.#pressed(event)); } catch (error) { this.host.report(error, here); }
   }
   readonly #choose = (line: Line, event: Event) => {

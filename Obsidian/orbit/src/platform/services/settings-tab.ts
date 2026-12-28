@@ -156,6 +156,9 @@ export function createObsidianSettingsTab(
       }
     },
 
+    settle() { if (!disposed && registered) tab.refreshDomState(); },
+    close() { (manager() as { close?(): void } | undefined)?.close?.(); },
+
     async open(path, row) {
       if (disposed) return;
       const setting = manager();

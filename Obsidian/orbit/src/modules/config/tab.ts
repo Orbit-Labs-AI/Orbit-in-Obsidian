@@ -1,5 +1,7 @@
+import { switchModule } from "../../kernel/index.ts";
 import type {
   Group,
+  Lines,
   ModuleState,
   Page,
   PageId,
@@ -12,9 +14,10 @@ import type {
   TabPage,
   TabRow,
 } from "../../contracts/config.ts";
-import type { Host, Language, Words } from "../../ui/index.ts";
+import type { Host, Language, Line, Words } from "../../ui/index.ts";
 import { PAGES } from "./pages.ts";
 import { drawIntroRow, drawPartRow, drawSettingRow, isRestartPending, readExplain } from "./rows.ts";
+import { drawSearch, type Search } from "./search.ts";
 import {
   aliasesOf,
   isChanged,
@@ -148,6 +151,16 @@ function buildGroupRows(
   return rows;
 }
 
+/** What stands on a page in the place of the settings of a feature that is off. */
+function offPart({ id, name }: ModuleState): SettingsPartItem {
+  const lines: Lines = (_, show) => show([{
+    kind: "todo", id,
+    says: { zh: `“${name.zh}”已停用，它的设置在启用后出现。笔记和记录都还在。`, en: `${name.en} is off; its settings appear when it is on. Notes and records are still there.` },
+    act: { by: switchModule, input: { module: id, on: true, for: "device" }, name: { zh: "启用", en: "Switch on" } },
+  }]);
+  return { id: `off:${id}`, module: id, data: { id: `off:${id}`, at: "features", order: 0 }, code: lines, load: async () => lines };
+}
+
 export function buildTabGroups(options: BuildTabOptions): readonly TabGroup[] {
   const language: Language = options.language ?? options.host.language.peek();
   const hidden = options.hiddenPages ?? DEFAULT_HIDDEN_PAGES;
@@ -157,9 +170,15 @@ export function buildTabGroups(options: BuildTabOptions): readonly TabGroup[] {
   const allSettings: Setting[] = [];
   const settingsById = new Map<string, Setting>();
   const settingsByPlace = new Map<string, Setting[]>();
+  const offByPage = new Map<string, ModuleState[]>();
   for (const modState of options.modules) {
     for (const s of modState.settings ?? []) {
       if (!s.at) continue;
+      if (modState.state === "off") {
+        const page = s.at.split("/")[0]!, off = offByPage.get(page) ?? [];
+        if (!off.includes(modState) && matchesWhen(s.when, env)) offByPage.set(page, [...off, modState]);
+        continue;
+      }
       allSettings.push(s);
       settingsById.set(s.id, s);
       const list = settingsByPlace.get(s.at);
@@ -198,6 +217,8 @@ export function buildTabGroups(options: BuildTabOptions): readonly TabGroup[] {
         pageTopParts.push(makePartRow(part, options, env));
       }
     }
+
+    for (const off of offByPage.get(page.id) ?? []) pageTopParts.push(makePartRow(offPart(off), options, env));
 
     const mainGroups: TabGroup[] = [];
     const advancedGroups: TabGroup[] = [];
@@ -318,12 +339,27 @@ export interface ConnectSettingsTabOptions {
   readonly tab: SettingsTab;
   readonly hiddenPages?: ReadonlySet<PageId> | undefined;
   readonly mod?: string | undefined;
+  /** The search above the list of pages, and what the palette offers now, which it finds too. */
+  readonly finds?: { readonly now: Search; commands(): readonly Line[] } | undefined;
 }
 
 export function connectSettingsTab(options: ConnectSettingsTabOptions): Stop {
   let latestModules: readonly ModuleState[] = [];
   let latestParts: readonly SettingsPartItem[] = [];
   let active = true;
+
+  /** The list of pages makes room for the results. */
+  const withSearch = (groups: readonly TabGroup[]): readonly TabGroup[] => {
+    const { finds, stay, tab, host, mod = "⌘" } = options, pages = groups.flatMap(({ rows }) => rows);
+    if (!finds || !pages.length) return groups;
+    const { now, commands } = finds;
+    const draw = drawSearch(host, { stay, tab, now, mod, env: () => envOf(stay, latestModules), modules: latestModules, pages: new Set(pages.map(({ id }) => id)), commands });
+    const idle = () => !now.query.peek().trim();
+    return [
+      { id: "orbit.find", rows: [{ id: "orbit.find", name: "", desc: "", aliases: [], searchable: false, shown: () => true, draw }] },
+      ...groups.map(group => ({ ...group, rows: group.rows.map(row => ({ ...row, shown: () => idle() && row.shown() })) })),
+    ];
+  };
 
   const rebuild = () => {
     if (!active) return;
@@ -337,7 +373,7 @@ export function connectSettingsTab(options: ConnectSettingsTabOptions): Stop {
       mod: options.mod,
       onChanged: () => options.tab.refresh(),
     });
-    options.tab.fill(groups);
+    options.tab.fill(withSearch(groups));
   };
 
   const stopModules = options.stay.modules(next => {
