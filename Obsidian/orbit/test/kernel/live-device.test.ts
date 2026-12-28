@@ -164,6 +164,31 @@ test("a watched answer follows device and person settings exactly once per act",
   await world.finish(orbit.close());
 });
 
+test("a shared act triggered by a device record never publishes its local cause", { tags: ["ops.operator-attribution"] }, async () => {
+  const draft = collection({ id: "post.draft", feature: "post.send", place: "device", key: { id: key("d") }, fields: { n: whole(0, 9) } });
+  const shared = collection({ id: "post.shared", feature: "post.send", key: { id: key("s") }, fields: { n: whole(0, 9) } });
+  const base = { feature: "post.send", does: "write", agent: "may", name: words("post"), what: words("post"), input: shape({}) } as const;
+  const save = operation({ ...base, id: "post.save", silent: true, writes: [writes(draft, { create: true })] });
+  const send = operation({ ...base, id: "post.send", says: () => "send", writes: [writes(shared, { create: true })] });
+  const of = contract({ id: "post", collections: [draft, shared], operations: { save, send } });
+  const world = new World(), device = new Device(world, [{ of, load: async () => ({ default: implement(of, context => {
+    context.live(draft, {}, rows => {
+      if (rows.length) context.work.once("send", "now", async caller => { await caller.call(send, {}); });
+    });
+    return { operations: {
+      save(tx) { tx.create(draft, { n: 1 }, { key: "d:1" }); },
+      send(tx) { tx.create(shared, { n: 1 }, { key: "s:1" }); },
+    } };
+  }) }) }]);
+  const orbit = await device.open();
+  await world.finish(orbit.me.call(save, {}));
+  await world.run();
+  const id = orbit.me.get(shared, "s:1")!.$.made.act;
+  const act = await world.finish(orbit.store.log.find(id));
+  deepStrictEqual([act?.op, act?.cause], [send.id, undefined]);
+  await device.close();
+});
+
 test("nothing of a device record or device setting enters the common log, everywhere followers, or another device", async () => {
   const rows = collection({ id: "priv.rows", feature: "priv.f", place: "device", key: { key: key("row") }, fields: { n: whole(0, 9) } });
   const pref = setting({ id: "priv.pref", feature: "priv.f", name: words("p"), what: words("p"), type: whole(0, 9), normal: 0, for: "device", level: "main" });

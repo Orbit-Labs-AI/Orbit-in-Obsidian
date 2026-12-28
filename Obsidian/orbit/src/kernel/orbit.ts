@@ -475,7 +475,7 @@ export class Orbit {
   #draw(owner: Caller, scope: AbortSignal, name: string, show: (caller: Speaker) => unknown, act?: Act, local = false): void {
     if (scope.aborted) return;
     const end = new AbortController(), signal = AbortSignal.any([scope, end.signal]);
-    const from = act ? { by: local || this.store.origin(act) ? act.by : owner.by, cause: act, hops: act.hops ?? 0 } : this.#source(owner);
+    const from = act ? { by: local || this.store.origin(act) ? act.by : owner.by, ...(!local && { cause: act }), hops: act.hops ?? 0 } : this.#source(owner);
     const speaker = this.#speaker(this.#bind(owner.signal, { ...from, via: "automatic", signal }));
     this.#drawing.add(owner.signal);
     try {
