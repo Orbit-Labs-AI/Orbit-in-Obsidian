@@ -311,6 +311,21 @@ test("no more than one window of bytes waits unread", { tags: ["alphaino.live-an
   strictEqual(said.at(-1)?.kind, "end");
 });
 
+test("a program that is gone ends its stream, and closing says so", { tags: ["model.usage", "alphaino.live-answer"] }, async t => {
+  const it = await open(t), lost: unknown[] = [], hear = (error: unknown) => { lost.push(error); };
+  process.on("unhandledRejection", hear);
+  t.after(() => process.off("unhandledRejection", hear));
+  const answer = await it.world.finish(it.got.door!.open({
+    request: "request:one", model: NEON.model, level: NEON.level, seal: it.terms.seal, signal: new AbortController().signal, reply: () => { throw new Error("the worker is gone"); },
+  }));
+  const body = bodyOf(100);
+  answer.take({ kind: "send", callId: "call", exchangeId: "one", handle: answer.route.handle, model: answer.route.model, api: NEON.api, headers: {}, bytes: sizeOf(body), body });
+  await it.until(() => it.providers.answers[0]?.left === true, "the end of the stream");
+  await it.settle();
+  await rejects(it.world.finish(answer.close()), /the worker is gone/);
+  deepStrictEqual([lost, it.rows().map(({ counted }) => counted)], [[], [false]]);
+});
+
 test("an agent can't reserve or settle by itself", { tags: ["model.cost-limit"] }, async t => {
   const it = await open(t), agent = it.here.orbit.as({ person: it.here.orbit.me.by.person, agent: { id: "alphaino" } }, "tool");
   const input = { request: "request:one", exchange: "one", model: NEON.model, level: NEON.level, seal: it.terms.seal, bytes: 10, asked: 10 } as const;
