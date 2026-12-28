@@ -277,8 +277,12 @@ test("a signal emitted from a read keeps the run after an await and cannot turn 
     return { operations: { async read({ id }: { id: string }) { await Promise.resolve(); context.emit(ping, id); } } };
   });
   const { world, run, make, orbit } = await setup([relay], ({ operation }) => operation === add ? { yes: false, code: "not-allowed", says: words("no") } : allow());
+  const view = orbit.stay(orbit.me, new AbortController().signal);
+  let reaction = "";
+  view.on(ping, () => view.call(add, { title: "automatic" }).then(() => { reaction = "wrote"; }, error => { reaction = (error as kernel.Refusal).code; }));
   await world.finish(run.call(read, { id: await make() }));
   await world.run(world.now + 50);
+  assert.equal(reaction, "not-allowed");
   assert.deepEqual(results, [agent.id, "not-allowed", "person-only"]);
   assert.equal([...orbit.me.all(notes)].length, 1);
 });
@@ -309,8 +313,12 @@ test("overlapping agent callbacks cannot borrow one another's implicit caller", 
   const read = operation({ ...base("read"), id: "relay.read", does: "read", agent: "may", input: given });
   const of = contract({ id: "relay", name: words("relay"), operations: { read } });
   const wait = Promise.withResolvers<void>();
+  const speakers: string[] = [];
   const relay = drive(of, context => {
-    context.hear(ping, async (title, caller) => { await caller.call(add, { title }); });
+    context.hear(ping, async (title, caller) => {
+      speakers.push(caller.by.agent!.id);
+      await assert.rejects(Promise.resolve(caller.call(add, { title })), { code: "not-allowed" });
+    });
     return { operations: { async read({ id }: { id: string }) {
       if (id === "wait") return wait.promise;
       context.emit(ping, "forbidden");
@@ -321,11 +329,12 @@ test("overlapping agent callbacks cannot borrow one another's implicit caller", 
     bounds: ({ operation }) => operation === add ? { yes: false, code: "not-allowed", says: words("no") } : allow() });
   const pending = run.call(read, { id: "wait" });
   await world.run(world.now + 25);
-  const denied = assert.rejects(Promise.resolve(other.call(read, { id: "emit" })), { code: "not-allowed" });
+  const second = other.call(read, { id: "emit" });
   await world.run(world.now + 25);
   wait.resolve();
-  await world.finish(Promise.all([pending, denied]));
+  await world.finish(Promise.all([pending, second]));
   await world.run(world.now + 25);
+  assert.deepEqual(speakers, ["other"]);
   assert.equal([...orbit.me.all(notes)].length, 0);
 });
 
@@ -361,4 +370,19 @@ test("a person's sealed preview and its keyed replay end with the Orbit session"
   for (const options of [{ key, plan }, { plan: another }]) {
     await assert.rejects(world.finish(again.me.call(add, input, options)), { code: "plan-changed" });
   }
+});
+
+test("two runs of the same agent with the same key get separate reads", { tags: ["ops.dispatch"] }, async () => {
+  const read = operation({ ...base("which"), id: "which.read", does: "read", agent: "may", input: given, output: kernel.text(100) });
+  const which = contract({ id: "which", name: words("which"), operations: { read } });
+  const wait = Promise.withResolvers<void>();
+  const { me, run, world, entry } = await setup([drive(which, () => ({ operations: {
+    async read(_: unknown, eye: kernel.Eye) { await wait.promise; return eye.by.agent!.session!; },
+  } }))]);
+  const other = entry.open({ from: me, agent: { ...agent, session: "another" }, signal: new AbortController().signal, bounds: allow });
+  const first = run.call(read, { id: "one" }, { key: "request" });
+  const second = other.call(read, { id: "one" }, { key: "request" });
+  await world.run(world.now + 20);
+  wait.resolve();
+  assert.deepEqual((await world.finish(Promise.all([first, second]))).map(result => result.out), ["first", "another"]);
 });

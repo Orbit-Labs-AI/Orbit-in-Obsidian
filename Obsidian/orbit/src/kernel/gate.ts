@@ -37,7 +37,7 @@ export interface Eye extends Look, Archive {
   readonly signal: AbortSignal;
   readonly by: By;
 }
-type Speak = (owner: AbortSignal, caller: Caller, eye: Look & Archive, key: string) => Speaker & Eye & { readonly key: string };
+type Speak = (caller: Caller, eye: Look & Archive, key: string) => Speaker & Eye & { readonly key: string };
 export interface Doing<I = any, O = any, P = any, S = any> {
   look?(input: I, eye: Eye): Promise<S> | AsyncGenerator<P, S, void>;
   do(tx: Tx, input: I, seen: S): O;
@@ -134,16 +134,16 @@ export class Gate {
   readonly #work: Work;
   readonly #find: (name: string) => Collection<any> | undefined;
   readonly #speak: Speak;
-  readonly #bind: (owner: AbortSignal, caller: Caller) => void;
+  readonly #enter: (owner: AbortSignal, caller: Caller) => Promise<void>;
   readonly #aliases = new Map<string, Operation>();
   readonly #homes = new Map<string, { readonly operation: Operation; readonly home: Home }>();
   readonly #guards: Home[] = [];
   readonly #running = new Map<string, { readonly sum: string; readonly done: Promise<Done<any>>; readonly run: AgentRun | undefined }>();
   readonly #report: (where: string, error: unknown, unheard?: Caller) => void;
 
-  constructor(store: Store, host: Host, work: Work, report: (where: string, error: unknown, unheard?: Caller) => void, find: (name: string) => Collection<any> | undefined, speak: Speak, bind: (owner: AbortSignal, caller: Caller) => void) {
+  constructor(store: Store, host: Host, work: Work, report: (where: string, error: unknown, unheard?: Caller) => void, find: (name: string) => Collection<any> | undefined, speak: Speak, enter: (owner: AbortSignal, caller: Caller) => Promise<void>) {
     this.#speak = speak;
-    this.#bind = bind;
+    this.#enter = enter;
     this.#find = find;
     this.#store = store;
     this.#host = host;
@@ -478,6 +478,7 @@ export class Gate {
     if (!options.key) return this.#run(found.home, operation, input, caller, options, call, undefined, undefined, pressed);
 
     const [key, sum] = await Promise.all([request(this.#store, caller.by, options.key), this.#store.hash(operation.shown ? [operation.id, input, options.plan ?? null] : [operation.id, input]), this.#store.indexAnswers()]);
+    if (operation.does === "read") return this.#run(found.home, operation, input, caller, options, call, key, sum, pressed);
     if (caller.skipped?.has(key)) return { out: undefined as O, again: true };
     const differs = (): never => { throw new Refusal("reused", "this key was used for another call", { key: options.key }); };
     const replay = async (done: Done<O>): Promise<Done<O>> => {
@@ -546,12 +547,13 @@ export class Gate {
     }
     let seen: unknown;
     if (doing.look) {
-      allow(this.may(caller, operation, input));
       const signal = AbortSignal.any([call.signal, living.signal]);
       let last = this.#host.clock.now();
       try {
-        seen = await this.#work.limit(60_000, signal, turn => {
-          if (by.agent) this.#bind(living.signal, { ...caller, signal: turn });
+        seen = await this.#work.limit(60_000, signal, async turn => {
+          await this.#enter(living.signal, { ...caller, signal: turn });
+          stopped();
+          allow(this.may(caller, operation, input));
           const eye = Object.freeze({ signal: turn, ...this.look(by, turn, caller.observe, of => home.owns(of)) });
           return this.#look(doing.look!(input, eye), call, () => { last = this.#host.clock.now(); });
         }, () => last);
@@ -701,27 +703,34 @@ export class Gate {
         const table = this.#store.table(reaches);
         await this.#store.commit({ by, via, op: operation.id, do: [table.change(key, answer ? { answer } : { op: operation.id, sum, answer }, !answer)] }, signal);
       };
-      const admit = () => {
+      const admit = (turn: AbortSignal) => {
         stopped();
+        if (turn.aborted) throw new Refusal("over", { en: "This operation ended.", zh: "本次操作已结束。" });
         if (living.signal.aborted) throw new Refusal("off", "the module was switched off");
         allow(this.may(caller, operation, input, changes));
       };
-      admit();
-      if (key && !this.#store.lookUp.get(reaches, key)) {
-        await record("");
-        try { admit(); } catch (error) {
-          await this.#store.commit({ by, via, op: operation.id, do: [this.#store.table(reaches).change(key, { [GONE]: true })] });
-          throw error;
-        }
-      }
       const reach = doing as unknown as Reach<unknown, O, any>;
-      let last = this.#host.clock.now();
+      let last = this.#host.clock.now(), began = false;
       try {
-        const result = await this.#work.limit(60_000, signal, turn => this.#look(reach.run(input, this.#speak(living.signal, { ...caller, signal: turn, hops: (caller.hops ?? 0) + 1 }, this.look(by, turn, caller.observe), key ?? this.#host.random(16))), call, () => { last = this.#host.clock.now(); }), () => last);
+        const result = await this.#work.limit(60_000, signal, async turn => {
+          const active = { ...caller, signal: turn, hops: (caller.hops ?? 0) + 1 };
+          await this.#enter(living.signal, active);
+          admit(turn);
+          if (key && !this.#store.lookUp.get(reaches, key)) {
+            await record("");
+            try { admit(turn); } catch (error) {
+              await this.#store.commit({ by, via, op: operation.id, do: [this.#store.table(reaches).change(key, { [GONE]: true })] });
+              throw error;
+            }
+          }
+          began = true;
+          const speaker = this.#speak(active, this.look(by, turn, caller.observe), key ?? this.#host.random(16));
+          return this.#look(reach.run(input, speaker), call, () => { last = this.#host.clock.now(); });
+        }, () => last);
         out = freeze(operation.output.check(result, "out")) as O;
         await record(JSON.stringify({ out }));
       } catch (error) {
-        if (!signal.aborted && !(error instanceof Refusal && error.code === "too-long")) throw error;
+        if (!began || (!signal.aborted && !(error instanceof Refusal && error.code === "too-long"))) throw error;
         throw new Refusal("uncertain", { en: "This may have happened; check before trying again.", zh: "操作可能已经完成，请在重试前检查。" });
       }
     }
