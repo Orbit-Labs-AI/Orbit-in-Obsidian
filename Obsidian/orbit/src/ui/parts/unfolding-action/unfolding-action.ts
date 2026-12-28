@@ -2,6 +2,7 @@ import { createElement, createRef } from "preact";
 import { component, state } from "../../component.ts";
 import { hint } from "../../hint.ts";
 import { Icon } from "../../icon.ts";
+import { naming } from "../../names.ts";
 import { pressing } from "../../press.ts";
 import { s } from "../../schema.ts";
 import { freeBeside } from "./free.ts";
@@ -41,25 +42,28 @@ export const UnfoldingAction = component({
 }, ui => {
   const button = createRef<HTMLButtonElement>(), said = createRef<HTMLElement>(), side = state<"end" | "start" | "none" | null>(null);
   const { busy, slow, press } = pressing(ui, () => ui.props.peek());
+  const { turn, reach } = naming(ui);
   const look = () => {
     const { words, toward } = ui.props.peek();
     if (words !== "unfold" || !button.current || !said.current) return;
     const at = button.current, width = said.current.offsetWidth, other = toward === "end" ? "start" : "end";
     side.value = freeBeside(at, width, toward) ? toward : freeBeside(at, width, other) ? other : "none";
   };
+  ui.life.effect(() => { if (turn.value === "mine") look(); });
   let told = false;
   ui.drawn(() => {
     if (told || !button.current) return;
     told = true;
     hint(ui.ground, ui.life, button.current, {
+      turn,
       text: () => { const { blocked, label, words } = ui.props.peek(); return blocked ? ui.say(blocked) : words === "slip" || side.peek() === "none" ? ui.say(label) : null; },
       side: () => { const { words, toward } = ui.props.peek(); return words !== "slip" ? "below" : toward === "start" ? "before" : "after"; },
     });
   });
   return ({ icon, label, words, toward, tone, pressed, open, blocked, stop }) =>
     createElement("button", {
-      ...ui.at(undefined, { words, toward: side.value ?? toward, tone, slow: slow.value, blocked: Boolean(blocked) }),
-      type: "button", ref: button, onClick: press, onPointerEnter: look, onFocusIn: look, tabIndex: stop ? undefined : -1,
+      ...ui.at(undefined, { words, toward: side.value ?? toward, tone, slow: slow.value, blocked: Boolean(blocked), named: turn.value === "mine" }),
+      type: "button", ref: button, onClick: press, ...reach, tabIndex: stop ? undefined : -1,
       "aria-pressed": pressed, "aria-expanded": open, "aria-haspopup": open === undefined ? undefined : "dialog",
       "aria-busy": busy.value || undefined, "aria-disabled": blocked ? true : undefined, "aria-describedby": blocked ? ui.id("why") : undefined,
     },

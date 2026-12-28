@@ -51,13 +51,20 @@ export const EditableWord = component({
   },
 }, ui => {
   const word = createRef<HTMLElement>(), open = state(false);
+  /** What stands on the slip. It follows what holds now, so nothing can be chosen that was locked, blocked or taken away since it opened. */
+  const choices = (close: () => void): Child => {
+    const { change, name, locked } = ui.props.value;
+    if (locked) return createElement("p", { ...ui.at("reason"), role: "alert", tabIndex: -1, ref: (reason: HTMLElement | null) => reason?.focus({ preventScroll: true }) }, ui.say(locked));
+    if ("turn" in change) return null;
+    return "slip" in change ? change.slip(close) : createElement(Segmented, { label: name, along: "column", ...change, onPick: close });
+  };
   let slip: Layer | null = null, told = false;
   const { busy, press } = pressing(ui, () => ({ blocked: ui.props.peek().locked, onPress() {
-    const { change, name } = ui.props.peek();
+    const { change } = ui.props.peek();
     if ("turn" in change) return change.turn();
     if (slip?.open) return slip.close("closed");
     open.value = true;
-    slip = openLayer(ui.ground, ui.life, { kind: "popover", anchor: word.current!, draw: layer => "slip" in change ? change.slip(() => layer.close()) : createElement(Segmented, { label: name, along: "column", ...change, onPick: () => layer.close() }), onClose: () => { open.value = false; } });
+    slip = openLayer(ui.ground, ui.life, { kind: "popover", anchor: word.current!, draw: layer => choices(() => layer.close()), onClose: () => { open.value = false; } });
     slip?.element.setAttribute("aria-labelledby", ui.id("name"));
     return undefined;
   } }));

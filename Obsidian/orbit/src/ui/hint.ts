@@ -1,6 +1,8 @@
-import type { Ground } from "./component.ts";
+import { untracked } from "@preact/signals";
+import type { Ground, Live } from "./component.ts";
 import { openLayer, type Layer } from "./layers.ts";
 import type { End, Life } from "./life.ts";
+import type { Turn } from "./names.ts";
 import type { Side } from "./place.ts";
 
 const REST_MS = 450;
@@ -11,10 +13,12 @@ export type Hint = {
   /** Asked when the hint is due; null means there is nothing to tell. */
   readonly text: (part: HTMLElement) => string | null;
   readonly side?: () => Side;
+  /** For an action that takes turns with others: it says nothing while another one has the turn, and speaks again when that is over. */
+  readonly turn?: Live<Turn>;
 };
 
 /** Tells more when a pointer rests on a part, a finger is held on it or the keyboard comes to it. */
-export function hint(ground: Ground, owner: Life, element: HTMLElement, { at = () => element, text, side = () => "below" }: Hint): End {
+export function hint(ground: Ground, owner: Life, element: HTMLElement, { at = () => element, text, side = () => "below", turn }: Hint): End {
   const life = owner.child();
   let layer: Layer | null = null, waits: End | null = null, near: HTMLElement | null = null;
   const stop = () => { waits?.(); waits = null; near = null; layer?.close(); layer = null; };
@@ -29,9 +33,13 @@ export function hint(ground: Ground, owner: Life, element: HTMLElement, { at = (
     near = part;
     if (part) { if (wait) waits = life.after(REST_MS, () => show(part)); else show(part); }
   };
+  const focused = () => { const { activeElement } = element.ownerDocument; return activeElement && element.contains(activeElement) && activeElement.matches(":focus-visible") ? activeElement : null; };
+  /** The pointer is gone; what the keyboard has reached still speaks. */
+  const leave = () => { const still = focused(); if (still && layer?.open && at(still) === near) return; stop(); if (still) come(still, false); };
   life.own(stop);
+  if (turn) life.effect(() => { const now = turn.value; untracked(() => { if (now === "taken") stop(); if (now === "mine") come(element, !focused()); }); });
   life.on(element, "pointerover", event => { if (event.pointerType === "mouse") come(event.target, true); });
-  life.on(element, "pointerleave", stop);
+  life.on(element, "pointerleave", leave);
   life.on(element, "pointerdown", event => { stop(); if (event.pointerType !== "mouse") come(event.target, true); });
   life.on(element, "pointercancel", stop);
   life.on(element, "focusin", event => { if ((event.target as Element).matches(":focus-visible")) come(event.target, false); });
