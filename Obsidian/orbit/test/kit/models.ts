@@ -6,14 +6,14 @@ import type { FakeWorkerBehavior } from "./services/workers.ts";
 const words = (en: string) => ({ en, zh: en }), account = key("account");
 const rows = collection({
   id: "sample-accounts.rows", feature: "sample-accounts.keep", key: { key: account }, place: "device",
-  fields: { provider: text(80), label: text(60), state: one(["ready", "missing", "unchecked", "refused"]), revision: whole(0, 1_000_000), gone: flag() },
+  fields: { provider: text(80), label: text(60), state: one(["ready", "missing", "unchecked", "refused"]), revision: whole(1, 1_000_000), gone: flag() },
 });
 const spent = collection({ id: "sample-accounts.spent", feature: "sample-accounts.keep", key: { key: key("spent") }, place: "device", fields: { used: whole(0, 1_000_000_000) } });
 const sample = { feature: "sample-accounts.keep", does: "write", silent: true, agent: "never" } as const;
 
 export const putAccount = operation({
   ...sample, id: "sample-accounts.create", name: words("Put a sample account"), what: words("Adds or changes a sample account"),
-  input: shape({ account, provider: text(80), label: text(60), state: one(["ready", "missing", "unchecked", "refused"]), revision: whole(0, 1_000_000) }),
+  input: shape({ account, provider: text(80), label: text(60), state: one(["ready", "missing", "unchecked", "refused"]), revision: whole(1, 1_000_000) }),
   writes: [writes(rows, { create: true, fields: ["provider", "label", "state", "revision", "gone"] })],
 });
 export const removeAccount = operation({

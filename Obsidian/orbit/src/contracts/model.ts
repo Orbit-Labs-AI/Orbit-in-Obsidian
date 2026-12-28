@@ -10,7 +10,7 @@ const words = shape({ zh: text(1_000), en: text(1_000) });
 
 export const accountStates = ["ready", "missing", "unchecked", "refused"] as const;
 export const accountFacts = shape({
-  account, provider, label: text(60), method: one(["api-key"]), state: one(accountStates), revision: whole(0, most),
+  account, provider, label: text(60), method: one(["api-key"]), state: one(accountStates), revision: whole(1, most),
 });
 export type AccountFacts = Of<typeof accountFacts>;
 
@@ -158,13 +158,20 @@ export const deleteConsent = operation({
   input: shape({ account }),
   writes: [writes(consents, { fields: ["notice"] })],
 });
+export const forgetGone = operation({
+  id: "model.forget-gone", feature: "model.account-in-use", does: "write", silent: true, agent: "may", when: computer,
+  name: { zh: "清理已移除账号的记录", en: "Clear records of removed accounts" },
+  what: { zh: "账号从这台设备移除后，去掉它的付费选择和同意记录，避免重新添加时沿用旧同意。", en: "Clears payer choices and consents of accounts no longer on this device, so nothing revives if the same account returns." },
+  input: shape({ what: one(["payers", "consents"]) }),
+  writes: [writes(payers, { fields: ["account"] }), writes(consents, { fields: ["notice"] })],
+});
 
 export const modelModule = contract({
   id: "model",
   name: { zh: "模型", en: "Models" },
   what: { zh: "规定用哪个模型、哪个账号、多少限额。", en: "Says which model is used, through which account and within which limits." },
   collections: [choices, consents, payers],
-  operations: { choose, chooseAccount, createConsent, deleteConsent, listModels, listAccounts, status },
+  operations: { choose, chooseAccount, createConsent, deleteConsent, forgetGone, listModels, listAccounts, status },
   settings: [longestAnswer, monthLimit],
   points: [supplies],
   skill: {

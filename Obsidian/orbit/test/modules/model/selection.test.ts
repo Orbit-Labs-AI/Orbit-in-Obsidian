@@ -7,6 +7,7 @@ import type { TranscriptContext } from "@earendil-works/pi-ai";
 import { ANTHROPIC_MODELS } from "@earendil-works/pi-ai/providers/anthropic.models";
 import { GOOGLE_MODELS } from "@earendil-works/pi-ai/providers/google.models";
 import { OPENAI_MODELS } from "@earendil-works/pi-ai/providers/openai.models";
+import { accountFacts } from "../../../src/contracts/model.ts";
 import { accountsOf, selection, type Facts, type Wanted } from "../../../src/modules/model/selection.ts";
 import { catalogue, facts, opus, own, work } from "./pi.ts";
 
@@ -136,4 +137,33 @@ test("the shown address is where Pi itself would send, for every model", { tags:
 test("a model without a known address releases nothing", { tags: ["model.disclosure"] }, () => {
   const providers = catalogue.providers.map(one => ({ ...one, models: one.models.map(model => ({ ...model, api: "somewhere-else" })) }));
   strictEqual(why({ catalogue: { ...catalogue, providers } }), "no-address");
+});
+
+test("revisions start at 1, and an unknown state or malformed account row refuses cleanly without crashing", { tags: ["model.why-not"] }, () => {
+  strictEqual(accountFacts.check({ ...work, revision: 0 }).ok, false);
+  strictEqual(accountFacts.check({ ...work, revision: 1 }).ok, true);
+  const badRows: readonly unknown[] = [
+    { ...work, state: "leaving" },
+    { ...work, revision: 0 },
+    { ...work, revision: undefined },
+    { ...work, label: " A " },
+    { ...work, label: "" },
+    null,
+  ];
+  for (const row of badRows) {
+    const found = plan({ accounts: [row] as unknown as Facts["accounts"] });
+    ok("why" in found);
+    strictEqual(found.why, "accounts-unreadable");
+  }
+  strictEqual(accountsOf([{ ...work, state: "leaving" as never }], [])[0]?.blocked?.why, "accounts-unreadable");
+});
+
+test("an OpenAI answer limit below 16 tells a person what to choose in plain words in both languages", { tags: ["model.longest-answer"] }, () => {
+  const openai = { accounts: [{ ...work, provider: "openai" }], payers: [{ provider: "openai", account: work.account, label: work.label }] };
+  const found = plan({ ...openai, longest: 5 }, { model: "openai/gpt-5.4", level: "high" });
+  ok("why" in found && found.why === "hard-output-limit-unsupported");
+  match(found.says.en, /Choose 0 or at least 16 tokens for this model/);
+  strictEqual(/length guidance|route|cap/i.test(found.says.en), false);
+  match(found.says.zh, /0.*16/);
+  strictEqual(/路线|长度提示/.test(found.says.zh), false);
 });

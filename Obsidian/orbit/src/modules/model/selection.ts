@@ -1,4 +1,4 @@
-import type { AccountFacts, Blocked } from "../../contracts/model.ts";
+import { accountFacts, type AccountFacts, type Blocked } from "../../contracts/model.ts";
 import type { Words } from "../../kernel/index.ts";
 import { createModelCapabilityAdapter } from "./adapter.ts";
 import type { CatalogueSnapshot, PiModelCost, PiThinkingLevel } from "../../shared/model/catalogue.ts";
@@ -9,7 +9,7 @@ export interface Payer { readonly provider: string; readonly account: AccountFac
 export interface Wanted { readonly model?: string | undefined; readonly level?: string | undefined; readonly pictures?: number | undefined; readonly bytes?: number | undefined }
 export interface Facts {
   readonly catalogue: CatalogueSnapshot;
-  readonly accounts: readonly AccountFacts[] | null;
+  readonly accounts: readonly AccountFacts[] | Blocked | null;
   readonly choice: Choice | undefined;
   readonly payers: readonly Payer[];
   readonly longest: number;
@@ -27,6 +27,26 @@ export interface Plan {
 
 export const blockedBy = (why: string, zh: string, en: string): Blocked => ({ why, says: { zh, en } });
 export const accountsOff = blockedBy("accounts-off", "这个版本还不能连接模型账号。", "This version can't connect model accounts yet.");
+export const accountsUnreadable = blockedBy("accounts-unreadable", "模型账号信息现在读不出来，暂时不会发送。请检查账号后再试。", "Model account details couldn't be read right now, so nothing is sent. Check your accounts and try again.");
+
+const unsafeText = /[\p{Cc}\p{Cf}\u2028\u2029]/u;
+const concrete = (value: string) => value.length > 0 && value === value.trim() && !unsafeText.test(value);
+const checkedAccounts = new WeakSet<readonly AccountFacts[]>();
+
+export function readAccounts(raw: unknown): readonly AccountFacts[] | Blocked {
+  if (!Array.isArray(raw)) return accountsUnreadable;
+  if (checkedAccounts.has(raw as readonly AccountFacts[])) return raw as readonly AccountFacts[];
+  const out: AccountFacts[] = [];
+  for (const row of raw) {
+    const valid = accountFacts.check(row);
+    if (!valid.ok) return accountsUnreadable;
+    const { value } = valid;
+    if (!concrete(value.account) || !concrete(value.provider) || !concrete(value.label)) return accountsUnreadable;
+    out.push(value);
+  }
+  checkedAccounts.add(out);
+  return out;
+}
 
 const addresses: Readonly<Record<string, (model: string) => string>> = {
   "anthropic/anthropic-messages": () => "https://api.anthropic.com/v1/messages",
@@ -39,7 +59,11 @@ const states: Readonly<Record<Exclude<AccountFacts["state"], "ready">, (label: s
   refused: label => ({ zh: `服务商不接受“${label}”的密钥，它可能已被删除或过期。`, en: `The provider refuses the key of “${label}”. It may have been deleted or have expired.` }),
 };
 
-const stateOf = ({ state, label }: AccountFacts): Blocked | null => state === "ready" ? null : { why: `account-${state}`, says: states[state](label) };
+const stateOf = ({ state, label }: AccountFacts): Blocked | null => {
+  if (state === "ready") return null;
+  const describe = Object.hasOwn(states, state) ? states[state] : undefined;
+  return describe ? { why: `account-${state}`, says: describe(label) } : accountsUnreadable;
+};
 const payerAt = (provider: string, payers: readonly Payer[]) => payers.find(one => one.provider === provider);
 
 export function accountsOf(accounts: readonly AccountFacts[], payers: readonly Payer[]) {
@@ -58,7 +82,9 @@ export function dearestOf({ tiers = [], ...cost }: PiModelCost) {
 }
 
 export function selection({ catalogue, accounts, choice, payers, longest }: Facts) {
-  const inputs = (accounts ?? []).map(({ account, provider, label, method, state, revision }): AccountInput => ({
+  const verified = accounts === null ? accountsOff : "why" in accounts ? accounts : readAccounts(accounts);
+  const usable = "why" in verified ? [] : verified;
+  const inputs = usable.map(({ account, provider, label, method, state, revision }): AccountInput => ({
     accountId: account, providerId: provider, label, method, revision, status: state === "ready" ? "ready" : "unavailable",
   }));
   const adapter = createModelCapabilityAdapter({
@@ -70,8 +96,8 @@ export function selection({ catalogue, accounts, choice, payers, longest }: Fact
   const nameOf = (provider: string) => names.get(provider) ?? provider;
 
   const payerOf = (provider: string): AccountFacts | Blocked => {
-    if (!accounts) return accountsOff;
-    const theirs = accounts.filter(one => one.provider === provider), used = payerAt(provider, payers), at = nameOf(provider);
+    if ("why" in verified) return verified;
+    const theirs = verified.filter(one => one.provider === provider), used = payerAt(provider, payers), at = nameOf(provider);
     const payer = theirs.find(one => one.account === used?.account);
     if (payer) return stateOf(payer) ?? payer;
     if (used) return theirs.length
@@ -92,7 +118,14 @@ export function selection({ catalogue, accounts, choice, payers, longest }: Fact
       thinkingLevel: level as PiThinkingLevel | undefined, attachments: Array.from({ length: pictures }, () => ({ kind: "image", messageIndex: 0 })), requestBytes: bytes,
       ...(longest > 0 && { answerLimit: { maxOutputTokens: Math.min(longest, model.maxTokens ?? longest) } }),
     });
-    if (!found.ok) return { why: found.code, says: found.text };
+    if (!found.ok) {
+      if (found.code === "hard-output-limit-unsupported") {
+        return model.api === "openai-responses" && longest > 0 && longest < 16
+          ? blockedBy(found.code, "这个模型的一次回答上限请选择 0，或者至少 16 个 Token。", "Choose 0 or at least 16 tokens for this model.")
+          : blockedBy(found.code, "这个模型不能限制一次回答的长度。请选择 0 由模型决定，或者换一个模型。", "This model can't keep an answer length limit. Choose 0 to let the model decide, or choose another model.");
+      }
+      return { why: found.code, says: found.text };
+    }
     return { handle: found.handle, payer, model: idOf(model), name: model.name, providerName, destination: address(model.id), pictures, bytes };
   };
 
