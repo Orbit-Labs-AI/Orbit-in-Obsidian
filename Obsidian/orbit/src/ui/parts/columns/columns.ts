@@ -39,7 +39,7 @@ const OTHERS: Lane = { id: "", name: ["其他", "Other"] };
 const WORDS = {
   below: ["下面还有 {count} 项", "{count} more below"], all: ["一共 {count} 项，到底了", "That is all {count}"], none: ["这里还没有内容", "Nothing here yet"], parts: ["另有 {count} 项", "{count} more"],
   whole: ["全文", "Full name"], more: ["更多", "More"], move: ["移到…", "Move to…"], to: ["移到“{name}”", "Move to “{name}”"], is: ["现在就在这里", "It is here now"], add: ["新建", "Add"], unread: ["未读", "Unread"],
-  lift: ["拿起“{name}”。左右键选一列，空格放下，Esc 取消。", "Picked up “{name}”. Left and right choose a column, Space drops it, Escape cancels."], moved: ["已移到“{name}”", "Moved to “{name}”"], back: ["没有移动", "Not moved"],
+  lift: ["拿起“{name}”。左右键选一列，空格放下，Esc 取消。", "Picked up “{name}”. Left and right choose a column, Space drops it, Escape cancels."], back: ["没有移动", "Not moved"],
 } as const satisfies Record<string, Words>;
 
 const laneKey = (id: string) => `lane\n${id}`;
@@ -317,14 +317,8 @@ export const Columns = component({
     const verdict = verdictOf(current.row, target.id);
     if (isRefused(verdict)) { said.value = verdict.refused; return; }
     steps.current.value = id;
-    const done = () => { if (!life.ended) said.value = fill(WORDS.moved, { name: target.name }); };
-    const failed = (error: unknown) => { ground.report(error); if (!life.ended) said.value = WORDS.back; };
-    try {
-      const result = onMove(current.row, target.id, event);
-      if (result !== null && (typeof result === "object" || typeof result === "function") && "then" in result && typeof (result as PromiseLike<unknown>).then === "function") {
-        void Promise.resolve(result).then(done, failed);
-      } else done();
-    } catch (error) { failed(error); }
+    said.value = null;
+    void (async () => onMove(current.row, target.id, event))().catch((error: unknown) => { ground.report(error); if (!life.ended) said.value = WORDS.back; });
   };
   /** The way of the keys: what is picked up stands at the column that it would go to, with what that means. */
   const lift = (entry: Entry) => {

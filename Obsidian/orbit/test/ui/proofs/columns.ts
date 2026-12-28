@@ -97,7 +97,7 @@ export const columns: readonly Proof[] = [
     assert.deepEqual([await screen.run(log), await screen.run(ghost)], [[], null], "and the click that is left opens nothing");
     await screen.drag(from, await screen.run(middle, '.orbit-columns-strip[data-lane="done"]'));
     await screen.rest(40);
-    assert.deepEqual([await screen.run(log), await screen.run(said)], [["a1 to done"], "已移到“完”"]);
+    assert.deepEqual([await screen.run(log), await screen.run(said)], [["a1 to done"], ""]);
   } },
   { name: "with the keys alone one goes through all columns, picks a row up, hears what each column means, and stays on it where it lands", async run({ screen }) {
     await start(screen, rows);
@@ -224,13 +224,13 @@ export const columns: readonly Proof[] = [
     assert.deepEqual(await screen.run(log), ["a1 to b"]);
     await other.run(() => { document.querySelector("#board")!.remove(); });
   } },
-  { name: "a move re-checks the row and target by ID at drop time, survives deletion, and announces only what succeeded", async run({ screen }) {
+  { name: "a move re-checks the row and target by ID at drop time, survives deletion, says when it failed, and leaves the outcome to whoever runs it", async run({ screen }) {
     await screen.run(() => {
       type Item = { readonly id: string; readonly title: string; readonly lane: string; readonly locked?: boolean };
       const list = orbit.state<readonly Item[]>([{ id: "1", title: "First", lane: "a" }, { id: "2", title: "Second", lane: "b" }]);
       const cols = orbit.state([{ id: "a", name: ["甲", "A"] as const }, { id: "b", name: ["乙", "B"] as const }]);
       const log: string[] = [];
-      let mode: "ok" | "throw" | "reject" = "ok";
+      let mode: "ok" | "throw" | "reject" | "no" = "ok";
       orbit.stand("board", () => orbit.columns<Item>({
         label: ["看板", "Board"], place: "fresh", empty: ["空", "Empty"], rows: list.value, lanes: cols.value,
         id: r => r.id, name: r => r.title, facts: [], lane: r => r.lane,
@@ -239,6 +239,7 @@ export const columns: readonly Proof[] = [
           log.push(`${r.id}:${r.title}:${to}`);
           if (mode === "throw") throw new Error("blocked");
           if (mode === "reject") return Promise.reject(new Error("async blocked"));
+          if (mode === "no") return Promise.resolve(false);
         },
       }), "height:420px;width:720px;overflow:auto");
       Object.assign(window, { held: { rows: list, cols, log, setMode: (next: typeof mode) => { mode = next; } } });
@@ -264,6 +265,12 @@ export const columns: readonly Proof[] = [
     await screen.key(" "); await screen.key("ArrowRight"); await screen.key("Enter");
     await screen.rest(60);
     assert.deepEqual([await screen.run(said), await screen.run(() => orbit.errors.splice(0).length)], ["没有移动", 1]);
+
+    await screen.run(() => { (held as unknown as { setMode(m: string): void }).setMode("no"); held.log.length = 0; });
+    await screen.run(() => document.querySelector<HTMLElement>('[data-id="1"]')!.focus());
+    await screen.key(" "); await screen.key("ArrowRight"); await screen.key("Enter");
+    await screen.rest(60);
+    assert.deepEqual([(await screen.run(log)).length, await screen.run(laneOf, "1"), await screen.run(said)], [1, "a", ""], "whoever runs the move says what came of it");
 
     await screen.run(() => { (held as unknown as { setMode(m: string): void }).setMode("ok"); held.log.length = 0; });
     await screen.run(() => document.querySelector<HTMLElement>('[data-id="1"]')!.focus());
