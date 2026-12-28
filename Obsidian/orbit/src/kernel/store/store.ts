@@ -1,0 +1,276 @@
+import { digest, LAST_N, readLine, splitId, type Act, type ActId, type By, type Change } from "./act.ts";
+import type { Collection, Rec, Stamp } from "../declare.ts";
+import { writeWhole, type Host } from "./host.ts";
+import { Log } from "./log.ts";
+import { Refusal } from "./schema.ts";
+import { Seen } from "./seen.ts";
+import { Table } from "./table.ts";
+import type { Work } from "../work.ts";
+
+export interface Query<T> { readonly where?: (row: T) => boolean; readonly order?: (a: T, b: T) => number; readonly limit?: number }
+export interface Receipt { readonly act: ActId; readonly sum: string; readonly out: unknown }
+export type News = (act: Act, past: boolean) => void;
+interface Image { readonly print: string; readonly file: string; readonly since: Act[] }
+export interface Head {
+  readonly v: 1; readonly device: string; readonly began: boolean; readonly seen: string; readonly n: number; readonly mine?: ActId; readonly missing: ActId[];
+  readonly files: [name: string, holds: string, length: number][]; readonly joined: [string, number][];
+  readonly keys: [string, Receipt][]; readonly images: [string, Image][]; readonly more: unknown;
+}
+
+const HEAD = "kernel/head.json";
+export const IMAGES = "kernel:images";
+const KEYS = 5000;
+const SAVE_ACTS = 200;
+const SAVE_QUIET = 300_000;
+const byOrder = (a: Act, b: Act): number => a.n - b.n || (a.act < b.act ? -1 : 1);
+const stampOf = ({ act, n, at, by, device }: Act): Stamp => ({ act, n, at, by, device });
+
+// A device and its memory are one: where the memory is lost, the device is a new one, and all acts are its past.
+export async function memory(host: Host): Promise<Head | undefined> {
+  try {
+    const head = JSON.parse(await host.local.read(HEAD)) as Head;
+    return head.v === 1 && typeof head.device === "string" ? head : undefined;
+  } catch { return undefined; }
+}
+
+class Live {
+  readonly #query: Query<any>;
+  readonly #show: (rows: readonly any[]) => void;
+  readonly #ids = new Set<string>();
+  #table: Table | undefined;
+  constructor(query: Query<any>, show: (rows: readonly any[]) => void) { this.#query = query; this.#show = show; }
+
+  attach(table: Table | undefined): void {
+    this.#table = table;
+    this.#ids.clear();
+    for (const row of table?.all() ?? []) if (this.#query.where?.(row) ?? true) this.#ids.add(row.id);
+  }
+  touch(id: string): boolean {
+    const before = this.#ids.has(id), row = this.#table?.get(id), now = row !== undefined && (this.#query.where?.(row) ?? true);
+    if (now) this.#ids.add(id); else this.#ids.delete(id);
+    return before || now;
+  }
+  show(): void {
+    const rows = [...this.#ids].map(id => this.#table!.get(id)!);
+    if (this.#query.order) rows.sort(this.#query.order);
+    this.#show(this.#query.limit === undefined ? rows : rows.slice(0, this.#query.limit));
+  }
+}
+
+export class Store {
+  readonly #host: Host;
+  readonly #work: Work;
+  readonly #news: News;
+  readonly device: string;
+  readonly log: Log;
+  readonly keys = new Map<string, Receipt>();
+  #seen = new Seen();
+  #n = 0;
+  #mine: ActId | undefined;
+  #began = false;
+  ready = false;
+  #unsaved = 0;
+  readonly #missing = new Set<ActId>();
+  readonly #tables = new Map<string, Table>();
+  readonly #images = new Map<string, Image>();
+  readonly #changed = new Set<string>();
+  readonly #lives = new Map<string, Set<Live>>();
+  #more: () => unknown = () => undefined;
+
+  constructor(host: Host, work: Work, device: string, stop: AbortSignal, news: News) {
+    this.#host = host;
+    this.#work = work;
+    this.#news = news;
+    this.device = device;
+    this.log = new Log(host, device, stop);
+  }
+
+  async open(head: Head | undefined, more: () => unknown): Promise<void> {
+    this.#more = more;
+    if (!head) return this.saveNow();
+    this.#began = head.began;
+    this.#seen = Seen.from(head.seen);
+    this.#n = head.n;
+    this.#mine = head.mine;
+    for (const id of head.missing) this.#missing.add(id);
+    for (const [name, holds, length] of head.files) this.log.files.set(name, { holds: Seen.from(holds), length });
+    for (const [name, at] of head.joined) this.log.joined.set(name, at);
+    for (const [key, receipt] of head.keys) this.keys.set(key, receipt);
+    for (const [name, image] of head.images) this.#images.set(name, image);
+  }
+
+  // Nobody acts on news before all that lies on the disk is read: the answer to it may lie there too.
+  look(): Promise<void> {
+    return this.#work.once("kernel:look", "now", async () => {
+      const first = !this.#began, news: Act[] = [];
+      for await (const acts of this.log.look(this.#seen)) {
+        for (const act of acts) if (this.#take(act)) news.push(act);
+        await this.#work.breathe();
+      }
+      this.#began = this.ready = true;
+      for (const act of news) this.#news(act, first && act.device !== this.device);
+      if (first) this.#unsaved = SAVE_ACTS;
+      if (this.#changed.size || first) this.keep();
+    });
+  }
+
+  #take(act: Act): boolean {
+    if (this.#seen.has(act.act)) return false;
+    this.#n = Math.max(this.#n, act.n);
+    const stamp = stampOf(act);
+    for (const change of act.do) {
+      const table = this.#tables.get(change.in);
+      if (table) {
+        table.fold(stamp, change, id => this.#seen.has(id));
+        this.#touch(change.in, change.id);
+      } else this.#images.get(change.in)?.since.push(act);
+      this.#changed.add(change.in);
+    }
+    this.#seen.add(...splitId(act.act));
+    this.#missing.delete(act.act);
+    if (act.after && !this.#seen.has(act.after)) this.#missing.add(act.after);
+    if (act.device === this.device) this.#mine = act.act;
+    if (act.key && !this.keys.has(act.key)) {
+      this.keys.set(act.key, { act: act.act, sum: act.sum ?? "", out: act.out });
+      if (this.keys.size > KEYS) this.keys.delete(this.keys.keys().next().value!);
+    }
+    return true;
+  }
+
+  commit(what: { by: By; via: string; op: string; do: readonly Change[]; key?: string; sum?: string; out?: unknown; cause?: ActId; hops?: number }): { act: Act; saved: Promise<void> } {
+    const said = this.#host.clock.now(), now = Number.isFinite(said) ? Math.min(Math.max(Math.trunc(said), 0), 8.64e15) : 0;
+    const n = Math.max(now, this.#n + 1, 1);
+    if (n > LAST_N) throw new Refusal("failed", "no later act is possible in this space");
+    const first = this.log.nextId();
+    const line = JSON.stringify({ v: 1, act: first, n, at: new Date(now).toISOString(), device: this.device, ...what, ...(first.endsWith(".1") && this.#mine ? { after: this.#mine } : {}) });
+    const act = readLine(line);
+    if (typeof act === "string" || !("act" in act)) throw new Refusal("failed", "this act could not be read again");
+    this.#take(act);
+    const saved = this.log.append(act, line).then(() => { this.#news(act, false); this.keep(); });
+    return { act, saved };
+  }
+
+  table(of: Collection<any>): Table {
+    const table = this.#tables.get(of.name);
+    if (!table) throw new Refusal("failed", `the records "${of.name}" are not open here; name them in "reads"`);
+    return table;
+  }
+
+  has(of: Collection<any>): boolean { return this.#tables.has(of.name); }
+  knows(id: ActId): boolean { return this.#seen.has(id); }
+  get known(): string { return this.#seen.toString(); }
+
+  load(of: Collection<any>): Promise<void> {
+    if (this.#tables.has(of.name)) return Promise.resolve();
+    return this.#work.do([IMAGES], "now", async () => {
+      if (this.#tables.has(of.name)) return;
+      const image = this.#images.get(of.name), empty = new Table(of);
+      const text = image?.print === empty.print ? await this.#host.local.read(image.file).catch(() => undefined) : undefined;
+      let table = empty, acts: Act[] = [], since = image?.since ?? [];
+      if (text !== undefined) table = Table.from(of, text);
+      else {
+        this.#images.set(of.name, { print: "", file: "", since: since = [] });
+        for await (const some of this.log.all()) acts.push(...some.filter(act => act.do.some(change => change.in === of.name)));
+        acts = acts.filter(act => this.#seen.has(act.act));
+        this.#changed.add(of.name);
+      }
+      acts = [...new Map([...acts, ...since].map(act => [act.act, act])).values()].sort(byOrder);
+      const left = new Set(acts.map(act => act.act));
+      for (const act of acts) {
+        left.delete(act.act);
+        const stamp = stampOf(act);
+        for (const change of act.do) if (change.in === of.name) table.fold(stamp, change, id => !left.has(id) && this.#seen.has(id));
+      }
+      this.#tables.set(of.name, table);
+      this.#attach(of.name, table);
+    });
+  }
+
+  unload(of: Collection<any>): Promise<void> {
+    return this.#work.do([IMAGES], "now", async () => {
+      const table = this.#tables.get(of.name);
+      if (!table) return;
+      const file = `kernel/${of.name}.${this.#host.random(8)}.json`, text = table.toText();
+      this.#tables.delete(of.name);
+      this.#attach(of.name, undefined);
+      this.#images.set(of.name, { print: table.print, file, since: [] });
+      await writeWhole(this.#host.local, file, text).catch(() => this.#images.delete(of.name));
+    });
+  }
+
+  live<C extends Collection<any>>(of: C, query: Query<Rec<C>>, show: (rows: readonly Rec<C>[]) => void, signal: AbortSignal): void {
+    if (signal.aborted) return;
+    const live = new Live(query, show);
+    const lives = this.#lives.get(of.name) ?? new Set();
+    this.#lives.set(of.name, lives.add(live));
+    signal.addEventListener("abort", () => { lives.delete(live); if (!lives.size) this.#lives.delete(of.name); }, { once: true });
+    const table = this.#tables.get(of.name);
+    if (table) { live.attach(table); this.#work.frame(live, () => { if (!signal.aborted) live.show(); }); }
+  }
+
+  get watched(): number { return [...this.#lives.values()].reduce((sum, lives) => sum + lives.size, 0); }
+
+  #attach(name: string, table: Table | undefined): void {
+    for (const live of this.#lives.get(name) ?? []) { live.attach(table); this.#show(name, live); }
+  }
+  #touch(name: string, id: string): void {
+    for (const live of this.#lives.get(name) ?? []) if (live.touch(id)) this.#show(name, live);
+  }
+  #show(name: string, live: Live): void { this.#work.frame(live, () => { if (this.#lives.get(name)?.has(live)) live.show(); }); }
+
+  // The image only shortens the next start; without it the same acts are read from their files.
+  keep(): void {
+    const save = (): void => { this.#unsaved = 0; this.#work.forget("kernel:save"); void this.#work.once("kernel:save", "idle", () => this.#save(), [IMAGES]); };
+    if (++this.#unsaved >= SAVE_ACTS) save(); else this.#work.after(SAVE_QUIET, "kernel:save", save);
+  }
+
+  async #save(): Promise<void> {
+    if (this.log.failing) return;
+    await this.log.settle();
+    await this.log.tidy();
+    if (this.log.waiting) return;
+    const { local } = this.#host, old = [...this.#images.values()].map(image => image.file), fresh = new Map<string, { image: Image; text: string }>();
+    for (const [name, table] of this.#tables) if (this.#changed.has(name) || !this.#images.get(name)?.file) {
+      fresh.set(name, { image: { print: table.print, file: `kernel/${name}.${this.#host.random(8)}.json`, since: [] }, text: table.toText() });
+    }
+    const images = [...this.#images].filter(([name]) => !fresh.has(name)).concat([...fresh].map(([name, { image }]) => [name, image]));
+    const head: Head = {
+      v: 1, device: this.device, began: this.#began, seen: this.#seen.toString(), n: this.#n, ...(this.#mine ? { mine: this.#mine } : {}), missing: [...this.#missing],
+      files: [...this.log.files].map(([name, file]) => [name, file.holds.toString(), file.length]), joined: [...this.log.joined],
+      keys: [...this.keys], images, more: this.#more(),
+    };
+    const text = JSON.stringify(head), changed = [...this.#changed];
+    this.#changed.clear();
+    try {
+      for (const { image, text: rows } of fresh.values()) await writeWhole(local, image.file, rows);
+      await writeWhole(local, HEAD, text);
+    } catch (error) {
+      for (const name of changed) this.#changed.add(name);
+      throw error;
+    }
+    for (const [name, { image }] of fresh) this.#images.set(name, image);
+    const used = new Set(images.map(([, image]) => image.file));
+    for (const file of old) if (file && !used.has(file)) await local.remove(file).catch(() => undefined);
+  }
+
+  async saveNow(): Promise<void> { await this.#work.do([IMAGES], "now", () => this.#save()); }
+
+  async history(of: Collection<any>, id: string): Promise<Act[]> {
+    const found = new Map<ActId, Act>();
+    for await (const acts of this.log.all()) for (const act of acts) if (act.do.some(change => change.in === of.name && change.id === id)) found.set(act.act, act);
+    return [...found.values()].sort(byOrder);
+  }
+
+  state(): string {
+    return digest([...this.#tables].sort(([a], [b]) => a < b ? -1 : 1).map(([name, table]) => JSON.stringify([name, [...table.all()].sort((a, b) => a.id < b.id ? -1 : 1).map(row => [row, table.rivals(row.id)])])).join());
+  }
+
+  async check(): Promise<{ unread: [string, string][]; missing: string[]; unwritten: number; refused: number; newer: number }> {
+    const held = new Seen();
+    for (const file of this.log.files.values()) for (const [writer, from, to] of file.holds.runs()) held.add(writer, from, to);
+    const lost = [...this.#seen.runs()].filter(([writer, from, to]) => writer !== this.log.writer && !held.covers(writer, from, to)).map(([writer, from, to]) => `${writer}:${from}-${to}`);
+    let refused = 0, newer = 0;
+    for (const table of this.#tables.values()) { refused += table.refused; newer += table.newer; }
+    return { unread: [...this.log.unread], missing: [...this.#seen.gaps(), ...this.#missing, ...lost], unwritten: this.log.waiting, refused, newer };
+  }
+}

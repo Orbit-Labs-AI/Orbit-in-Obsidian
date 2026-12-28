@@ -1,0 +1,81 @@
+export type ActId = string;
+
+export interface By {
+  readonly person: string;
+  readonly agent?: { readonly id: string; readonly model?: string; readonly session?: string };
+}
+
+export interface Change {
+  readonly in: string;
+  readonly id: string;
+  readonly set: Readonly<Record<string, unknown>>;
+  readonly over?: Readonly<Record<string, readonly ActId[]>>;
+  readonly v?: number;
+}
+
+export interface Act {
+  readonly v: 1;
+  readonly act: ActId;
+  readonly n: number;
+  readonly at: string;
+  readonly by: By;
+  readonly device: string;
+  readonly via: string;
+  readonly op: string;
+  readonly key?: string;
+  readonly sum?: string;
+  readonly out?: unknown;
+  readonly cause?: ActId;
+  readonly hops?: number;
+  readonly after?: ActId;
+  readonly do: readonly Change[];
+}
+
+export interface Seal {
+  readonly seal: string;
+  readonly of: number;
+  readonly sig: string;
+}
+
+export const LAST_N = 9e15;
+const ID = /^[a-z0-9]{12,64}\.[1-9]\d{0,8}$/;
+const plain = (x: unknown): x is Record<string, unknown> => typeof x === "object" && x !== null && !Array.isArray(x);
+const isChange = (x: unknown): x is Change =>
+  plain(x) && typeof x["in"] === "string" && typeof x["id"] === "string" && plain(x["set"])
+  && (x["over"] === undefined || (plain(x["over"]) && Object.values(x["over"]).every(ids => Array.isArray(ids) && ids.every(id => typeof id === "string"))))
+  && (x["v"] === undefined || Number.isInteger(x["v"]));
+
+export function readLine(line: string): Act | Seal | "newer" | "broken" {
+  let x: unknown;
+  try { x = JSON.parse(line); } catch { return "broken"; }
+  if (!plain(x)) return "broken";
+  if (typeof x["seal"] === "string" && typeof x["sig"] === "string" && Number.isInteger(x["of"])) return x as unknown as Seal;
+  if (typeof x["v"] === "number" && x["v"] > 1) return "newer";
+  const by = x["by"], n = x["n"], changes = x["do"];
+  const whole = x["v"] === 1 && typeof x["act"] === "string" && ID.test(x["act"])
+    && Number.isInteger(n) && (n as number) > 0 && (n as number) <= LAST_N
+    && typeof x["at"] === "string" && typeof x["op"] === "string"
+    && plain(by) && typeof by["person"] === "string" && typeof x["device"] === "string" && typeof x["via"] === "string"
+    && Array.isArray(changes) && changes.every(isChange);
+  return whole ? x as unknown as Act : "broken";
+}
+
+export const splitId = (id: ActId): [writer: string, number: number] => {
+  const dot = id.lastIndexOf(".");
+  return [id.slice(0, dot), Number(id.slice(dot + 1))];
+};
+
+export function digest(text: string): string {
+  const half = (seed: number): string => {
+    let a = 0xdeadbeef ^ seed, b = 0x41c6ce57 ^ seed;
+    for (let i = 0; i < text.length; i++) {
+      const c = text.charCodeAt(i);
+      a = Math.imul(a ^ c, 2654435761);
+      b = Math.imul(b ^ c, 1597334677);
+    }
+    a = Math.imul(a ^ (a >>> 16), 2246822507) ^ Math.imul(b ^ (b >>> 13), 3266489909);
+    b = Math.imul(b ^ (b >>> 16), 2246822507) ^ Math.imul(a ^ (a >>> 13), 3266489909);
+    return (4294967296 * (2097151 & b) + (a >>> 0)).toString(36).padStart(10, "0").slice(-10);
+  };
+  return half(1) + half(2);
+}
