@@ -30,7 +30,7 @@ export async function runEditorNotesAppCheck() {
   let cleanup: CleanupProof | null = null;
   try {
     await installWith(
-      join(session.vault, ".obsidian/plugins/orbit"),
+      session.pluginDir,
       resolve(import.meta.dirname, "e2e-note-contributor.ts"),
     );
 

@@ -8,9 +8,16 @@ import {
   type NotePickRun,
   type PicksUpdate,
 } from "../../../src/contracts/editor.ts";
-import { contract, give, implement, type Module } from "../../../src/kernel/index.ts";
+import { boardModule } from "../../../src/contracts/board.ts";
+import { commentModule } from "../../../src/contracts/comment.ts";
+import { config } from "../../../src/contracts/config.ts";
+import { detailModule } from "../../../src/contracts/detail.ts";
+import { documentModule } from "../../../src/contracts/document.ts";
 import { editorModule } from "../../../src/contracts/editor.ts";
-import { modules as baseModules } from "../../../src/modules/index.ts";
+import { exportModule } from "../../../src/contracts/export.ts";
+import { projectModule } from "../../../src/contracts/project.ts";
+import { taskModule } from "../../../src/contracts/task.ts";
+import { contract, give, implement, type Module } from "../../../src/kernel/index.ts";
 
 interface ProbeState {
   readonly picks: PicksUpdate[];
@@ -67,7 +74,7 @@ const probeContract = contract({
   name: { zh: "笔记测试探针", en: "Note test probe" },
   what: { zh: "在真实 Obsidian 中验证笔记触发器、标记与段落浮层。", en: "Exercises note triggers, marks and panels in real Obsidian." },
   needs: [editorModule],
-  gives: [atGive, marksGive, panelsGive],
+  gives: [panelsGive, marksGive, atGive],
 });
 
 interface Entry {
@@ -228,4 +235,15 @@ const probeModule: Module = {
   }),
 };
 
-export const modules: readonly Module[] = [...baseModules, probeModule];
+export const modules: readonly Module[] = [
+  { of: boardModule, load: () => import("../../../src/modules/board/index.ts") },
+  { of: commentModule, load: () => import("../../../src/modules/comment/wire.ts") },
+  { of: config, load: () => import("../../../src/modules/config/main.ts") },
+  { of: detailModule, load: () => import("../../../src/modules/detail/index.ts") },
+  { of: documentModule, load: () => import("../../../src/modules/document/index.ts") },
+  { of: editorModule, load: () => import("../../../src/modules/editor/index.ts") },
+  { of: exportModule, load: () => import("../../../src/modules/export/settings.ts") },
+  { of: projectModule, load: () => import("../../../src/modules/project/index.ts") },
+  { of: taskModule, load: () => import("../../../src/modules/task/index.ts") },
+  probeModule,
+];
