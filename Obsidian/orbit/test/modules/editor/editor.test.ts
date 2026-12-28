@@ -374,6 +374,25 @@ test("a draft keeps the text and revision of its base and the six names of a pic
   await device.close();
 });
 
+test("a draft key of any length is one that the kernel stores, and finds its own words again", async () => {
+  const world = new World(34);
+  const { device, fake } = await openDevice(world, [editor]);
+  const lengths = Array.from({ length: 120 }, (_, n) => 150 + n);
+  const keyOf = (length: number): DraftKey => ["task", "x".repeat(length - JSON.stringify(["task", ""]).length)];
+  const unsaved: string[] = [];
+  for (const length of lengths) {
+    assert.equal(JSON.stringify(keyOf(length)).length, length);
+    await world
+      .finish(fake.store().put({ key: keyOf(length), text: `words ${length}`, at: new Date(world.now).toISOString() }))
+      .catch((error: Error) => unsaved.push(`${length}: ${error.message}`));
+  }
+  assert.deepEqual(unsaved, []);
+  for (const length of lengths) {
+    assert.equal((await world.finish(fake.store().get(keyOf(length))))?.text, `words ${length}`);
+  }
+  await device.close();
+});
+
 test("with 200 drafts kept, a new one takes the place of the longest unedited one that is not open", async () => {
   const world = new World(34);
   const { seen, talkProbe, talkModule } = consumerPair();
