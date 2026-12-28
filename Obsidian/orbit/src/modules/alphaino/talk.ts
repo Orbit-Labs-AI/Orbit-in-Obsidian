@@ -15,6 +15,8 @@ export interface Errand {
   readonly take: ModelAnswer["take"];
   say(whole: string): void;
 }
+const CLOSE = { kind: "close", forget: true } as const satisfies Command;
+
 export type Ended = { readonly text: string } | { readonly why: Why };
 export interface Talk {
   readonly begun: Promise<unknown>;
@@ -42,11 +44,11 @@ export function talk(channel: WorkerChannel, { open, call, take, say }: Errand):
   let state: "opening" | "asked" | "ending" | "closed" = "opening", exchange = "", text = "", isWhole = true;
   const post = (command: Command): void => { if (state !== "closed") channel.post(command); };
   const ask = (): void => {
-    if (state === "ending") return post({ kind: "close" });
+    if (state === "ending") return post(CLOSE);
     state = "asked";
     post({ kind: "submit", ...call });
   };
-  const end = (how: Ended): void => { ended.resolve(how); state = "ending"; post({ kind: "close" }); };
+  const end = (how: Ended): void => { ended.resolve(how); state = "ending"; post(CLOSE); };
 
   const hear = (event: WorkerEvent): boolean => {
     if ("callId" in event && event.callId !== callId) {
@@ -88,7 +90,7 @@ export function talk(channel: WorkerChannel, { open, call, take, say }: Errand):
     reply: post,
     stop() {
       if (state !== "opening" && state !== "asked") return;
-      post(state === "asked" ? { kind: "cancel", callId } : { kind: "close" });
+      post(state === "asked" ? { kind: "cancel", callId } : CLOSE);
       state = "ending";
       ended.resolve({ why: "interrupted" });
     },

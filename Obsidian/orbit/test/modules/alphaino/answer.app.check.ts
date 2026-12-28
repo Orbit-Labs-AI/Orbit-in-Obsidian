@@ -25,7 +25,10 @@ const last = async (wanted: string) => {
 };
 const asked = async () => Promise.race([providers.next(), wait(9_000).then(() => assert.fail("nothing came to the provider"))]);
 const entries = () => hand.run(() => document.querySelectorAll('[role="dialog"] [data-entry]').length);
-const free = () => hand.until("the worker has gone", async () => !(await navigator.locks.query()).held?.some(({ name }) => name?.startsWith("orbit.alphaino:")));
+const free = () => hand.until("the worker has gone with what it kept", async () => {
+  const names = [...((await navigator.locks.query()).held ?? []).map(({ name }) => name), ...(await indexedDB.databases()).map(({ name }) => name)];
+  return !names.some(name => name?.startsWith("orbit.alphaino:"));
+});
 const openComments = async () => {
   await hand.run(async () => {
     const { app } = window as any;
