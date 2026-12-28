@@ -21,6 +21,7 @@ export { StateMark } from "./parts/state-mark/state-mark.ts";
 export { TextField } from "./parts/text-field/text-field.ts";
 export { Time } from "./parts/time/time.ts";
 export { Toolbar, type ToolbarAction } from "./parts/toolbar/toolbar.ts";
+export { TrendChart, type TrendPoint, type TrendSeries } from "./parts/trend-chart/trend-chart.ts";
 export { treeTable, type Cell, type Column, type Move, type TreeTableProps } from "./parts/tree-table/tree-table.ts";
 export { UnfoldingAction } from "./parts/unfolding-action/unfolding-action.ts";
 export { s } from "./schema.ts";

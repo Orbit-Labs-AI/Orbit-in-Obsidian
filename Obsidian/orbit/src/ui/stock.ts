@@ -29,6 +29,8 @@ import { examples as time } from "./parts/time/examples.ts";
 import { Time } from "./parts/time/time.ts";
 import { examples as toolbar } from "./parts/toolbar/examples.ts";
 import { Toolbar } from "./parts/toolbar/toolbar.ts";
+import { examples as trendChart } from "./parts/trend-chart/examples.ts";
+import { TrendChart } from "./parts/trend-chart/trend-chart.ts";
 import { examples as treeTable } from "./parts/tree-table/examples.ts";
 import { TreeTable } from "./parts/tree-table/tree-table.ts";
 import { examples as unfoldingAction } from "./parts/unfolding-action/examples.ts";
@@ -60,4 +62,5 @@ export const stock: readonly { readonly group: keyof typeof groups; readonly dec
   { group: "fields", declaration: TextField.declaration, examples: textField },
   { group: "layers", declaration: Dialog.declaration, examples: dialog },
   { group: "lists", declaration: TreeTable.declaration, examples: treeTable },
+  { group: "charts", declaration: TrendChart.declaration, examples: trendChart },
 ];
