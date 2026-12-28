@@ -40,7 +40,8 @@ export function coalesceFileEvents(events: readonly RawFileEvent[]): FileChange 
       live.set(event.path, { from: null, folder: event.folder, edited: event.origin });
     } else if (event.kind === "changed") {
       const entry = live.get(event.path) ?? { from: event.path, folder: false };
-      entry.edited = event.origin;
+      entry.edited = event.origin.is === "typed" && entry.edited && entry.edited.is !== "typed"
+        ? { is: "other" } : event.origin;
       live.set(event.path, entry);
     } else if (event.kind === "deleted") {
       const entry = live.get(event.path);
@@ -346,15 +347,6 @@ export function createObsidianFiles(options: {
     ...(options.maxBatchMs !== undefined ? { maxBatchMs: options.maxBatchMs } : {}),
   });
 
-  const populate = () => {
-    index.clear();
-    for (const file of app.vault.getAllLoadedFiles()) {
-      const info = toFileInfo(file);
-      if (info) index.set(info.path, info);
-    }
-  };
-  populate();
-
   const updateRenameIndex = (from: string, to: string, folder: boolean, info: FileInfo) => {
     index.delete(from);
     index.set(to, info);
@@ -381,7 +373,7 @@ export function createObsidianFiles(options: {
     }
   };
 
-  const edits = new WeakMap<TAbstractFile, { toString(): string }>();
+  const edits = new WeakMap<TAbstractFile, { toString(): string } | null>();
   const refs: EventRef[] = [];
   let disposed = false;
   const dispose = () => {
@@ -393,46 +385,53 @@ export function createObsidianFiles(options: {
   };
   signal.addEventListener("abort", dispose, { once: true });
 
-  refs.push(app.vault.on("create", file => {
-    const info = toFileInfo(file);
-    if (!info) return;
-    index.set(info.path, info);
-    const origin = origins.consume(info.path, "created");
-    batcher.push({ kind: "created", path: info.path, folder: info.folder, bytes: info.bytes, changed: info.changed, origin });
-  }));
-  refs.push(app.vault.on("modify", file => {
-    const info = toFileInfo(file);
-    if (!info || info.folder) return;
-    index.set(info.path, info);
-    const origin = origins.consume(info.path, "changed");
-    const change = { kind: "changed" as const, path: info.path, bytes: info.bytes, changed: info.changed, origin };
-    const edit = edits.get(file);
-    edits.delete(file);
-    if (edit && origin.is === "other" && isVaultFile(file)) {
-      void app.vault.read(file).then(saved => {
-        if (saved === edit.toString()) change.origin = { is: "typed" };
-      }, () => { change.origin = { is: "other" }; });
+  app.workspace.onLayoutReady(() => {
+    if (disposed) return;
+    for (const file of app.vault.getAllLoadedFiles()) {
+      const info = toFileInfo(file);
+      if (info) index.set(info.path, info);
     }
-    batcher.push(change);
-  }));
-  refs.push(app.vault.on("delete", file => {
-    edits.delete(file);
-    const info = toFileInfo(file);
-    if (!info) return;
-    const previous = index.get(info.path) ?? info;
-    removeFromIndex(info.path, previous.folder);
-    const origin = origins.consume(info.path, "deleted");
-    batcher.push({ kind: "deleted", path: info.path, folder: previous.folder, bytes: previous.bytes, origin });
-  }));
-  refs.push(app.vault.on("rename", (file, oldPath) => {
-    edits.delete(file);
-    const info = toFileInfo(file);
-    const from = normalizeVaultPath(oldPath);
-    if (!info || !from) return;
-    updateRenameIndex(from, info.path, info.folder, info);
-    const origin = origins.consume(info.path, "moved");
-    batcher.push({ kind: "moved", from, to: info.path, folder: info.folder, origin });
-  }));
+    refs.push(app.vault.on("create", file => {
+      const info = toFileInfo(file);
+      if (!info) return;
+      index.set(info.path, info);
+      const origin = origins.consume(info.path, "created");
+      batcher.push({ kind: "created", path: info.path, folder: info.folder, bytes: info.bytes, changed: info.changed, origin });
+    }));
+    refs.push(app.vault.on("modify", file => {
+      const info = toFileInfo(file);
+      if (!info || info.folder) return;
+      index.set(info.path, info);
+      const origin = origins.consume(info.path, "changed");
+      const change = { kind: "changed" as const, path: info.path, bytes: info.bytes, changed: info.changed, origin };
+      const edit = edits.get(file);
+      edits.delete(file);
+      if (edit && origin.is === "other" && isVaultFile(file)) {
+        void app.vault.read(file).then(saved => {
+          if (saved === edit.toString()) change.origin = { is: "typed" };
+        }, () => { change.origin = { is: "other" }; });
+      }
+      batcher.push(change);
+    }));
+    refs.push(app.vault.on("delete", file => {
+      edits.delete(file);
+      const info = toFileInfo(file);
+      if (!info) return;
+      const previous = index.get(info.path) ?? info;
+      removeFromIndex(info.path, previous.folder);
+      const origin = origins.consume(info.path, "deleted");
+      batcher.push({ kind: "deleted", path: info.path, folder: previous.folder, bytes: previous.bytes, origin });
+    }));
+    refs.push(app.vault.on("rename", (file, oldPath) => {
+      edits.delete(file);
+      const info = toFileInfo(file);
+      const from = normalizeVaultPath(oldPath);
+      if (!info || !from) return;
+      updateRenameIndex(from, info.path, info.folder, info);
+      const origin = origins.consume(info.path, "moved");
+      batcher.push({ kind: "moved", from, to: info.path, folder: info.folder, origin });
+    }));
+  });
 
   const mark = (writer: Writer, path: string, kind: RawFileEvent["kind"] = "changed") => {
     writer.check();
@@ -540,8 +539,7 @@ export function createObsidianFiles(options: {
   return {
     ...access, origins, flush: () => batcher.flush(), dispose,
     edited(file, doc) {
-      if (doc && !disposed) edits.set(file, doc);
-      else edits.delete(file);
+      if (!disposed && edits.get(file) !== null) edits.set(file, doc);
     },
   };
 }

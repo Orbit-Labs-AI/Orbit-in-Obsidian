@@ -184,7 +184,7 @@ async function failedStartup(host) {
       const broken = {
         isMobile: app.isMobile,
         vault: { adapter: app.vault.adapter, getAllLoadedFiles: () => [], on, offref },
-        workspace: { on, offref },
+        workspace: { on, offref, onLayoutReady: ready => ready() },
       };
       try {
         await createServices({ app: broken, registerEditorExtension: () => { throw Error("editor"); } });

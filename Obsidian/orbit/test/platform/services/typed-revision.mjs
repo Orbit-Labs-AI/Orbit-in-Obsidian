@@ -81,12 +81,12 @@ async function coldStart(host, action) {
   await host.waitFor(origin => performance.timeOrigin !== origin && window.app?.workspace?.layoutReady && app.plugins.plugins.orbit?.running,
     [before], { timeout: 30000, label: "cold start" });
   await delay(1000);
-  return await host.eval(() => window.signals.filter(([id]) => id === "host.filesChanged")
+  return await host.eval(() => (window.signals ??= []).filter(([id]) => id === "host.filesChanged")
     .map(([, change]) => ({ created: change.files.filter(file => file.is === "created").length, files: change.files.length })));
 }
 
-const part = process.argv[2];
-assert.ok(["desktop", "phone", "start"].includes(part), "Name one part: desktop, phone or start");
+const part = process.argv[2] ?? "all";
+assert.ok(["desktop", "phone", "start", "all"].includes(part), "Name one part: desktop, phone, start or all");
 const env = await createEnv({ devices: [{ name: "typed-" + part, login: "maint" }] });
 const results = {};
 try {
@@ -116,12 +116,12 @@ try {
       await app.plugins.plugins.orbit?.ready;
       if (!app.plugins.plugins.orbit?.running) throw Error("Orbit did not load");
     });
-    if (part === "desktop") results.cases = await cases(host, "");
-    if (part === "start") results.start = await coldStart(host, () => { setTimeout(() => location.reload(), 50); });
-    if (part === "phone") {
+    if (part === "start" || part === "all") results.start = await coldStart(host, () => { setTimeout(() => location.reload(), 50); });
+    if (part === "desktop" || part === "all") results.desktop = await cases(host, "");
+    if (part === "phone" || part === "all") {
       await host.cdp.send("Emulation.setDeviceMetricsOverride", { width: 390, height: 844, deviceScaleFactor: 2, mobile: true });
-      results.start = await coldStart(host, () => { setTimeout(() => app.emulateMobile(true), 50); });
-      results.cases = await cases(host, "phone-");
+      results.phoneStart = await coldStart(host, () => { setTimeout(() => app.emulateMobile(true), 50); });
+      results.phone = await cases(host, "phone-");
     }
   } finally {
     console.log("Typed revision observations:", JSON.stringify(results));
@@ -132,15 +132,19 @@ try {
   await destroyEnv(env.root);
 }
 const wrong = [];
-if (results.cases) {
+for (const profile of ["desktop", "phone"]) {
+  const saved = results[profile];
+  if (!saved) continue;
   for (const name of ["inserted", "pasted"]) {
-    const { origins, text } = results.cases[name];
+    const { origins, text } = saved[name];
     assert.ok(text.includes(FOREIGN), name + " was not saved");
     if (origins.includes("typed")) wrong.push(name + " text was called typed");
   }
   for (const name of ["typed", "enter", "composed"]) {
-    if (!results.cases[name].origins.includes("typed")) wrong.push(name + " input was not called typed");
+    if (!saved[name].origins.includes("typed")) wrong.push(profile + ": " + name + " input was not called typed");
   }
 }
-if (results.start?.some(batch => batch.created > 0)) wrong.push("existing files were announced as created");
+for (const start of [results.start, results.phoneStart]) {
+  if (start?.some(batch => batch.created > 0)) wrong.push("existing files were announced as created");
+}
 assert.deepEqual(wrong, []);

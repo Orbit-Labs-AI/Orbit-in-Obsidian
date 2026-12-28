@@ -235,7 +235,7 @@ async function plugin(t: TestContext) {
   t.after(() => hooks.deregister());
   const { default: OrbitPlugin } = await import("../../../src/main.ts");
   const never = new Promise<never>(() => {}), asked = Promise.withResolvers<void>();
-  const app = { appId: "vault", workspace: { on() {}, offref() {} }, vault: { on() {}, offref() {}, getAllLoadedFiles() { return []; }, adapter: { stat() { asked.resolve(); return never; } } } };
+  const app = { appId: "vault", workspace: { on() {}, offref() {}, onLayoutReady(ready: () => void) { ready(); } }, vault: { on() {}, offref() {}, getAllLoadedFiles() { return []; }, adapter: { stat() { asked.resolve(); return never; } } } };
   const orbit = new (OrbitPlugin as unknown as new (app: unknown) => { onload(): Promise<void>; close(): Promise<void> })(app);
   return { orbit, asked: asked.promise };
 }

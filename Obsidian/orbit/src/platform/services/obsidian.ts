@@ -1,5 +1,5 @@
-import { EditorView } from "@codemirror/view";
-import type { Extension, StateField } from "@codemirror/state";
+import { EditorView, type ViewUpdate } from "@codemirror/view";
+import type { Extension, StateField, Text } from "@codemirror/state";
 import { editorInfoField, getLanguage, MarkdownView, Platform, type App, type FileSystemAdapter } from "obsidian";
 import { offer, type Module, type Orbit, type Service, type Setup } from "../../kernel/index.ts";
 import { probeBorrowed, type BorrowedReport } from "../borrowed.ts";
@@ -41,15 +41,49 @@ export interface HostServicesRuntime {
 }
 
 function pageInput(files: ObsidianFilesController): Extension {
-  const pending = new WeakMap<EditorView, InputEvent>();
+  const pending = new WeakMap<EditorView, InputEvent | KeyboardEvent>();
+  const history = new WeakMap<EditorView, Text[]>();
+
+  function remember(event: InputEvent | KeyboardEvent, view: EditorView) {
+    pending.delete(view);
+    if (event.isTrusted && event.target === view.contentDOM) pending.set(view, event);
+  }
+
+  function fromKeys(update: ViewUpdate, event: InputEvent | KeyboardEvent, previous: Text[]): boolean {
+    const { view, transactions } = update;
+    if (!view.hasFocus || event.defaultPrevented || view.contentDOM.ownerDocument.defaultView!.performance.now() - event.timeStamp > 250) return false;
+    const changes = transactions.filter(tx => tx.docChanged);
+    if (changes.length !== 1) return false;
+    const tx = changes[0]!;
+    const input = "inputType" in event ? event.inputType : event.key;
+    if (tx.isUserEvent("undo") && (input === "historyUndo" ||
+      ("key" in event && (event.ctrlKey || event.metaKey) && event.key.toLowerCase() === "z"))) {
+      const at = previous.findLastIndex(doc => doc.eq(update.state.doc));
+      if (at < 0) return false;
+      previous.length = at;
+      return true;
+    }
+    let inserted = "";
+    tx.changes.iterChanges((_a, _b, _c, _d, text) => { inserted += text.toString(); });
+    if (input === "Backspace" || input === "Delete" || /^delete(?:Content|Word|SoftLine|HardLine)/.test(input)) {
+      return !inserted && (tx.isUserEvent("delete") || tx.isUserEvent("input.type")) && !tx.isUserEvent("delete.cut");
+    }
+    if (input === "Enter" || input === "insertParagraph" || input === "insertLineBreak") {
+      return /^\n[ \t]*$/.test(inserted) && !tx.isUserEvent("input.paste") && !tx.isUserEvent("input.drop");
+    }
+    if (!("data" in event) || !tx.isUserEvent("input.type")) return false;
+    if (input === "insertCompositionText" || input === "insertFromComposition") {
+      return event.data !== null && event.data.includes(inserted);
+    }
+    return input === "insertText" && !!event.data && inserted === event.data;
+  }
+
   return [
     EditorView.domEventObservers({
-      beforeinput(event, view) {
-        pending.delete(view);
-        if (event.isTrusted && event.target === view.contentDOM && event.inputType === "insertText" && event.data) {
-          pending.set(view, event);
-        }
-      },
+      beforeinput: remember,
+      keydown: remember,
+      paste(_event, view) { pending.delete(view); },
+      drop(_event, view) { pending.delete(view); },
     }),
     EditorView.updateListener.of(update => {
       if (!update.docChanged) return;
@@ -58,12 +92,17 @@ function pageInput(files: ObsidianFilesController): Extension {
       pending.delete(view);
       const info = state.field(editorInfoField as unknown as StateField<unknown>, false);
       if (!(info instanceof MarkdownView) || !info.file || !info.containerEl.contains(view.contentDOM)) return;
-      files.edited(info.file, null);
-      if (!event || event.defaultPrevented || !view.hasFocus || !update.transactions.every(tx => tx.isUserEvent("input.type"))) return;
-      if (view.contentDOM.ownerDocument.defaultView!.performance.now() - event.timeStamp > 250) return;
-      let inserted = "";
-      update.changes.iterChanges((_a, _b, _c, _d, text) => { inserted += text.toString(); });
-      if (inserted === event.data) files.edited(info.file, state.doc);
+      const previous = history.get(view) ?? [];
+      const typed = !!event && fromKeys(update, event, previous);
+      if (!typed) {
+        history.delete(view);
+        if (!event && !update.startState.doc.length && state.doc.toString() === info.data) return;
+      } else if (!update.transactions.some(tx => tx.isUserEvent("undo"))) {
+        if (previous.length === 100) previous.shift();
+        previous.push(update.startState.doc);
+        history.set(view, previous);
+      }
+      files.edited(info.file, typed ? state.doc : null);
     }),
   ];
 }
