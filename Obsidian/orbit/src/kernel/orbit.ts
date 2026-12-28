@@ -107,6 +107,7 @@ export class Orbit {
   readonly #follows: Follows;
   readonly #hears = new Map<Signal<any>, Set<(value: any, from: Caller) => void>>();
   readonly #callers = new WeakMap<Speaker, Caller>();
+  readonly #turns = new WeakMap<AbortSignal, Set<Caller>>();
   readonly #gifts = new Map<Point, Map<object, unknown>>();
   readonly #watching = new Map<Point, Set<() => void>>();
   readonly #holds = new Map<string, number>();
@@ -121,7 +122,7 @@ export class Orbit {
     this.#services = new Map(services);
     this.work = new Work(host.clock, (where, error) => this.report(where, error));
     this.store = new Store(host, this.work, device, this.#stop.signal, (act, past) => this.#follows.news(act, past));
-    this.#follows = new Follows(this.store, this.work, (here, cause, signal, key) => this.#speaker({ by: here ? cause.by : { person }, via: "automatic", cause, signal, hops: cause.hops ?? 0 }, key), (where, error) => this.report(where, error));
+    this.#follows = new Follows(this.store, this.work, (owner, here, cause, signal, key) => this.#speaker(this.#bind(owner, { by: here ? cause.by : { person }, via: "automatic", cause, signal, hops: cause.hops ?? 0 }), key), (where, error) => this.report(where, error));
     const collections = new Map<string, AnyCollection>();
     const find = (name: string) => collections.get(name);
     this.#gate = new Gate(this.store, host, (where, error) => this.report(where, error), find, caller => this.#speaker(caller));
@@ -167,7 +168,12 @@ export class Orbit {
 
   static async open(host: Host, modules: readonly Module[], setup: Setup = {}): Promise<Orbit> {
     const opening = slot(Orbit.#homes, host.local, async () => {
-      const head = await memory(host), orbit = new Orbit(host, head?.device ?? host.device?.id ?? host.random(10), modules, setup);
+      let head = await memory(host);
+      if (host.device && head && host.device.id !== head.device) {
+        const { mine, ...kept } = head;
+        head = { ...kept, device: host.device.id, origins: "" };
+      }
+      const orbit = new Orbit(host, host.device?.id ?? head?.device ?? host.random(10), modules, setup);
       try { await orbit.#open(head); return orbit; } catch (error) { orbit.#stop.abort(); orbit.work.end(); throw error; }
     });
     const orbit = await opening.catch(error => { Orbit.#homes.delete(host.local); throw error; });
@@ -216,11 +222,27 @@ export class Orbit {
     return this.#speaker({ by, via, signal: this.#stop.signal, ...(cause ? { cause, hops: cause.hops ?? 0 } : {}) });
   }
 
+  #bind(owner: AbortSignal, turn: Caller): Caller {
+    const turns = slot(this.#turns, owner, () => new Set());
+    turns.add(turn);
+    turn.signal.addEventListener("abort", () => turns.delete(turn), { once: true });
+    return turn;
+  }
+
+  #source(owner: Caller): Caller {
+    let from: Caller | undefined;
+    for (const turn of this.#turns.get(owner.signal) ?? []) {
+      if (from && from.cause !== turn.cause) throw new Refusal("loop", "several callbacks are running; name the caller");
+      if (!from || (from.hops ?? 0) < (turn.hops ?? 0)) from = turn;
+    }
+    return from ?? owner;
+  }
+
   #speaker(caller: Caller, effect?: string): Speaker {
     let step = 0;
     const { by, via, signal } = caller;
     const speaker: Speaker = { by, via, signal, became: (operation, key) => this.#gate.became(caller, operation, effect ? JSON.stringify([effect, key]) : key), may: (operation, input) => this.#gate.may(caller, operation, input), call: (operation, input, options) =>
-      this.#gate.call(operation, input, caller, effect ? { ...options, key: JSON.stringify([effect, options?.key ?? step++]) } : options) };
+      this.#gate.call(operation, input, this.#source(caller), effect ? { ...options, key: JSON.stringify([effect, options?.key ?? step++]) } : options) };
     this.#callers.set(speaker, caller);
     return speaker;
   }
@@ -322,7 +344,10 @@ export class Orbit {
         this.#hold(of, { defer: end => scope.addEventListener("abort", end, { once: true }) });
         const key = Object.keys(of.key ?? {})[0] ?? "id";
         this.store.live(of, { ...query, where: row => this.#gate.sees(by, of, (row as Record<string, any>)[key]) && (query.where?.(row) ?? true) },
-          (rows, _, difference) => show(rows, difference as Difference<KeyOf<typeof of>>), scope);
+          (rows, act, difference) => this.work.limit(60_000, scope, turn => {
+            this.#bind(signal, { by, via: "automatic", signal: turn, ...(act ? { cause: act, hops: act.hops ?? 0 } : {}) });
+            return show(rows, difference as Difference<KeyOf<typeof of>>);
+          }), scope);
         void this.store.load(of).catch(error => this.report(of.name, error));
       }),
       items: (point: Point, show: (items: readonly any[]) => void) => watch(scope => {
@@ -353,11 +378,14 @@ export class Orbit {
   #context(part: Part, alive: Pick<Alive, "signal" | "end" | "jobs">): Context {
     const { signal, end, jobs } = alive, prefix = `${part.id}:`;
     const living = (): void => { if (signal.aborted) throw new Refusal("off", `"${part.id}" is no longer running`, { module: part.id }); };
-    const caller: Caller = { by: { person: this.person }, via: `module:${part.id}`, signal };
+    const caller: Caller = { by: { person: this.person }, via: "automatic", signal };
     const watch = this.#watch(caller);
     return {
       ...watch, device: this.store.device,
-      work: this.work.jobs(prefix, signal, turn => this.#speaker({ ...caller, signal: turn })),
+      work: this.work.jobs(prefix, signal, () => {
+        const from = this.#source(caller);
+        return turn => this.#speaker(this.#bind(signal, { ...from, via: "automatic", signal: turn }));
+      }),
       has: service => this.#services.has(service),
       now: () => this.host.clock.now(),
       use: <T>(service: Service<T>): T => {
@@ -368,7 +396,7 @@ export class Orbit {
       after: (ms, key, run) => { living(); this.work.after(ms, prefix + key, run); end.defer(() => this.work.forget(prefix + key)); },
       emit: (heard, value, from) => {
         living();
-        const cause = from ? this.#callers.get(from) : caller;
+        const cause = from ? this.#callers.get(from) : this.#source(caller);
         if (!cause || cause.signal.aborted) throw new Refusal("off", "the callback is over");
         if ((cause.hops ?? 0) >= HOPS) throw new Refusal("loop", `${HOPS} automatic steps followed each other`);
         for (const hear of this.#hears.get(heard) ?? []) void this.work.watch(heard.id, () => hear(value, cause));
@@ -377,7 +405,7 @@ export class Orbit {
         living();
         const all = slot(this.#hears, heard, () => new Set());
         const tell = (value: any, from: Caller) => this.work.limit(60_000, signal, turn =>
-          hear(value, this.#speaker({ ...from, via: caller.via, signal: turn, hops: (from.hops ?? 0) + 1 })));
+          hear(value, this.#speaker(this.#bind(signal, { ...from, via: "automatic", signal: turn, hops: (from.hops ?? 0) + 1 }))));
         all.add(tell);
         end.defer(() => { all.delete(tell); if (!all.size) this.#hears.delete(heard); });
       },

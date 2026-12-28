@@ -6,7 +6,7 @@ import { contract, implement, Orbit, switchModule, type Module } from "../../src
 import { Work } from "../../src/kernel/work.ts";
 import { Device, World } from "../kit/world/world.ts";
 import { modules } from "../kit/world/modules/index.ts";
-import { created, createTask } from "../kit/world/contracts/tasks.ts";
+import { created, createTask, tasks } from "../kit/world/contracts/tasks.ts";
 import { comments, postComment } from "../kit/world/contracts/comments.ts";
 
 test("an unfinished start cannot hold quit open past the shutdown budget", async () => {
@@ -124,6 +124,33 @@ test("a missing dependency stops startup, even when the dependant was fixed", as
   const child = contract({ id: "child", fixed: true, words, needs: [ghost] });
   const mac = new Device(new World(), [{ of: child, load: async () => ({ default: implement(child, () => ({})) }) }]);
   await assert.rejects(mac.open(), /ghost/);
+});
+
+test("renewing the device keeps the workspace and uses the new device on the next act", async () => {
+  const world = new World(), device = { id: "original" }, mac = new Device(world, modules, "me", { device });
+  const first = await mac.open();
+  await world.finish(first.me.call(createTask, { title: "before" }));
+  await mac.close();
+  device.id = "renewed";
+  const again = await mac.open();
+  const made = await world.finish(again.me.call(createTask, { title: "after" }));
+  assert.equal((await world.finish(again.store.log.find(made.act!)))?.device, "renewed");
+  assert.equal([...again.me.all(tasks)].length, 2);
+});
+
+test("an asynchronous job waiting for its own key is refused before the timeout", async () => {
+  const world = new World(), of = contract({ id: "wait", words: { en: "Jobs", zh: "作业" } });
+  let result: string | undefined;
+  const mac = new Device(world, [{ of, load: async () => ({ default: implement(of, context => {
+    void context.work.run({ keys: ["save"] }, async caller => {
+      await Promise.resolve();
+      await context.work.run({ keys: ["save"], signal: caller.signal }, async () => {});
+    }).catch(error => { result = error.reason; });
+    return {};
+  }) }) }]);
+  const orbit = await mac.open();
+  await world.finish(orbit.part(of.id).start());
+  assert.equal(result, "loop");
 });
 
 test("a frozen cleanup cannot hold the next cleanup or quitting hostage", async () => {

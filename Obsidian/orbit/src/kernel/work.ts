@@ -134,22 +134,31 @@ export class Work {
     });
   }
 
-  jobs(prefix: string, owner: AbortSignal, speak: (signal: AbortSignal) => Speaker): Jobs {
-    const alarms = new Set<string>();
+  jobs(prefix: string, owner: AbortSignal, capture: () => (signal: AbortSignal) => Speaker): Jobs {
+    const alarms = new Set<string>(), held = new WeakMap<AbortSignal, { keys: readonly string[]; lane: Lane }>();
     owner.addEventListener("abort", () => { for (const key of alarms) this.forget(prefix + key); }, { once: true });
-    const run = <T>(work: Run<T>, signal = owner) => this.limit(60_000, signal, turn => work(speak(turn)));
+    const job = <T>(work: Run<T>, signal = owner, keys: readonly string[] = [], lane: Lane = "now") => {
+      const speak = capture();
+      return () => this.limit(60_000, signal, turn => {
+        held.set(turn, { keys, lane });
+        return work(speak(turn));
+      });
+    };
     const set = (key: string, work: Run<void>) => {
       if (owner.aborted) throw new Refusal("over", "the module is off");
+      const run = job(work);
       alarms.add(key);
-      return () => { alarms.delete(key); return run(work); };
+      return () => { alarms.delete(key); return run(); };
     };
     let serial = 0;
     return {
       run: ({ keys = [], lane = "soon", signal }, work) => {
+        const parent = signal && held.get(signal);
+        if (parent && (keys.some(k => parent.keys.includes(k)) || (lane !== "now" && parent.lane === lane))) return Promise.reject(new Refusal("loop", "a job cannot wait for itself"));
         const stop = signal ? AbortSignal.any([signal, owner]) : owner;
-        return this.do(keys, lane, () => run(work, stop), stop);
+        return this.do(keys, lane, job(work, stop, keys, lane), stop);
       },
-      once: (key, lane, work) => { if (!owner.aborted) void this.once(prefix + key, lane, () => run(work)); },
+      once: (key, lane, work) => { if (!owner.aborted) void this.once(prefix + key, lane, job(work, owner, [prefix + key], lane)); },
       breathe: () => this.breathe(),
       at: (moment, key, work) => this.at(Date.parse(moment), prefix + key, set(key, work)),
       after: (ms, key, work) => this.after(ms, prefix + key, set(key, work)),

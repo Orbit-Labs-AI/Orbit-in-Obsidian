@@ -15,13 +15,13 @@ const TRIES = 5;
 export class Follows {
   readonly #store: Store;
   readonly #work: Work;
-  readonly #speak: (here: boolean, cause: Act, signal: AbortSignal, key: string) => Speaker;
+  readonly #speak: (owner: AbortSignal, here: boolean, cause: Act, signal: AbortSignal, key: string) => Speaker;
   readonly #report: (where: string, error: unknown) => void;
   readonly #all = new Map<string, { part: Part; follow: Follow<any>; name: string }>();
   readonly #todo = new Map<string, Todo[]>();
   #known: readonly string[] | undefined;
 
-  constructor(store: Store, work: Work, speak: (here: boolean, cause: Act, signal: AbortSignal, key: string) => Speaker, report: (where: string, error: unknown) => void) {
+  constructor(store: Store, work: Work, speak: (owner: AbortSignal, here: boolean, cause: Act, signal: AbortSignal, key: string) => Speaker, report: (where: string, error: unknown) => void) {
     this.#store = store;
     this.#work = work;
     this.#speak = speak;
@@ -53,7 +53,7 @@ export class Follows {
 
   #note(name: string, act: Act): void {
     const { follow } = this.#all.get(name)!;
-    if (local(follow) && !this.#store.origin(act)) return;
+    if (local(follow) && !this.#origin(act)) return;
     for (const [at, change] of act.do.entries()) {
       const declaration = "event" in follow ? follow.event : follow.fact;
       if (change.in !== declaration.of.name || ("event" in follow && !matches(follow.event, change))) continue;
@@ -64,6 +64,8 @@ export class Follows {
     }
   }
 
+  #origin(act: Act): boolean { return act.device === this.#store.device && this.#store.origin(act); }
+
   #wake(name: string): void { void this.#work.once(`follow:${name}`, "soon", () => this.#drain(name)); }
 
   async #drain(name: string): Promise<void> {
@@ -72,15 +74,15 @@ export class Follows {
     while (todo?.length && part.on) {
       const item = todo[0]!, { act, at } = item, change = act.do[at]!;
       try {
-        if ((local(follow) && !this.#store.origin(act)) || ("fact" in follow && !follow.fact.when(changed(change)))) { todo.shift(); continue; }
+        if ((local(follow) && !this.#origin(act)) || ("fact" in follow && !follow.fact.when(changed(change)))) { todo.shift(); continue; }
         const alive = await part.start();
         await this.#work.limit(60_000, alive.signal, signal => {
           const effect = JSON.stringify([name, act.act, at]);
-          const speaker = this.#speak(local(follow), act, signal, effect);
+          const speaker = this.#speak(alive.signal, local(follow), act, signal, effect);
           const of = "event" in follow ? follow.event.of : follow.fact.of;
           return alive.handlers.follows![key]!({
             ...changed(change), act, n: act.n, by: act.by, device: act.device, at: act.at, record: change.id, operation: act.op,
-            here: this.#store.origin(act), via: act.via, key: effect, ...(act.undoes ? { undoes: act.undoes } : {}),
+            here: this.#origin(act), via: act.via, key: effect, ...(act.undoes ? { undoes: act.undoes } : {}),
             was: path => previous(this.#store, change, path), now: () => this.#store.lookUp.get(of, change.id),
           }, speaker);
         });
