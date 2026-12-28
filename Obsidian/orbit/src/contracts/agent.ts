@@ -1,5 +1,5 @@
 import {
-  collection, contract, either, key, list, maybe, moment, one, operation, orNull, point, Refusal, shape, text, whole, writes,
+  collection, contract, either, give, key, list, maybe, moment, one, operation, orNull, point, Refusal, shape, text, whole, writes,
   type By, type Gesture, type Key, type Of, type Rec, type Speaker, type Stop, type Watch, type Words,
 } from "../kernel/index.ts";
 import { digestOf, type Ask, type CannotAsk, type NewRequest, type RequestKey, type Requests } from "./mention.ts";
@@ -37,6 +37,7 @@ const terms = shape({
   thinking: orNull(text(80)),
   account: text(400),
   destination: text(400),
+  seal: text(400),
   source: text(4_000),
 });
 export type Terms = Of<typeof terms>;
@@ -56,13 +57,12 @@ export const cannot = (code: keyof typeof refusals, says: Words = refusals[code]
 export const states = {
   working: { zh: "处理中", en: "Working" },
   publishing: { zh: "正在写入回答", en: "Writing the answer" },
-  stopping: { zh: "正在停止", en: "Stopping" },
   answered: { zh: "已答复", en: "Answered" },
   failed: { zh: "没有完成", en: "Not finished" },
   stopped: { zh: "已停止", en: "Stopped" },
 } as const satisfies Record<string, Words>;
 export type State = keyof typeof states;
-export const isActive = (state: State): boolean => state === "working" || state === "publishing" || state === "stopping";
+export const isActive = (state: State): boolean => state === "working" || state === "publishing";
 
 export const reasons = {
   interrupted: { zh: "Orbit 或 Agent 在处理途中关闭，没有写入回答", en: "Orbit or the agent closed while it was working; no answer was written" },
@@ -128,9 +128,10 @@ export const stopRequest = operation({
   silent: true,
   agent: "asks",
   name: { zh: "停止请求", en: "Stop the request" },
-  what: { zh: "停止正在处理的请求；还没有到达的请求从此不能开始。", en: "Stops a request that is being worked on; one that hasn’t arrived yet can never begin." },
+  what: { zh: "停止正在处理的请求；还没有到达的请求从此不能开始。回答开始写入后不能再停止。", en: "Stops a request that is being worked on; one that hasn’t arrived yet can never begin. Once the answer is being written it is too late." },
   input: shape({ request: key("request", { zh: "哪一个请求", en: "Which request" }) }),
   writes: [writes(requests, { create: true, fields: ["state", "ask"] })],
+  refuses: { late: { zh: "回答已经在写入，不能再停止", en: "The answer is already being written, so it can’t be stopped" } },
 });
 
 export const moveRequest = operation({
@@ -139,7 +140,7 @@ export const moveRequest = operation({
   does: "write",
   silent: true,
   agent: "asks",
-  name: { zh: "记录请求的进展", en: "Record how far a request came" },
+  name: { zh: "记录请求的进度", en: "Record the progress of a request" },
   what: { zh: "只由处理这个请求的运行自己记录。", en: "Recorded only by the run that works on the request." },
   input: shape({ request: key("request"), run: key("run"), to: one(["publishing", "answered", "failed"]), why: orNull(one(reasons)), answer: orNull(item) }),
   writes: [writes(requests, { fields: ["state", "why", "answer", "ask"] })],
@@ -164,13 +165,18 @@ export const drivers = point<{ readonly agent: string }, Driver>({
   id: "agent.drivers", feature: "agent.request", name: { zh: "在这台设备上运行 Agent", en: "Runs an agent on this device" },
 });
 
+export const desk = point<Record<never, never>, { readonly session: string }>({
+  id: "agent.desk", feature: "agent.progress", name: { zh: "正在处理请求的地方", en: "Where requests are worked on" },
+});
+
 export const agentModule = contract({
   id: "agent",
   name: { zh: "Agent", en: "Agents" },
-  what: { zh: "把一个由本人确认的请求交给这台设备上的 Agent，并如实显示进展。", en: "Hands a request that the person confirmed to the agent on this device and says truly how far it came." },
+  what: { zh: "把一个由本人确认的请求交给这台设备上的 Agent，并如实显示进度。", en: "Hands a request that the person confirmed to the agent on this device and says truly how far it came." },
   collections: [requests],
   operations: { createRequest, moveRequest, stopRequest },
-  points: [drivers],
+  points: [desk, drivers],
+  gives: [give(desk, { id: "agent.here", feature: "agent.progress", data: {} })],
 });
 
 export interface RequestSeen {
@@ -181,20 +187,20 @@ export interface RequestSeen {
   readonly model: string | null;
   readonly answer: Key | null;
 }
-export function seen(row: RequestRow, running: boolean): RequestSeen {
-  const lost = !running && isActive(row.state);
+export const brokeOff = (state: State): Why => state === "working" ? "interrupted" : "unclear";
+export function seen(row: RequestRow, session: string | null): RequestSeen {
+  const lost = isActive(row.state) && row.session !== session;
   return {
     request: row.request, at: row.$.last.at, model: row.terms?.model ?? null, answer: row.answer ?? null,
-    state: !lost ? row.state : row.state === "stopping" ? "stopped" : "failed",
-    why: !lost ? row.why ?? null : row.state === "working" ? "interrupted" : row.state === "publishing" ? "unclear" : null,
+    state: lost ? "failed" : row.state, why: lost ? brokeOff(row.state) : row.why ?? null,
   };
 }
 
 export function requestsOn(stay: Watch, on: Key, show: (found: readonly RequestSeen[]) => void): Stop {
-  let rows: readonly RequestRow[] | undefined, running: boolean | undefined;
-  const tell = (): void => { if (rows && running !== undefined) show(rows.map(row => seen(row, running!))); };
+  let rows: readonly RequestRow[] | undefined, session: string | null | undefined;
+  const tell = (): void => { if (rows && session !== undefined) show(rows.map(row => seen(row, session!))); };
   const stops = [
-    stay.modules(parts => { running = parts.some(({ of, state }) => of.id === agentModule.id && state === "running"); tell(); }),
+    stay.items(desk, ([here]) => { session = here?.code?.session ?? null; tell(); }),
     stay.live(requests, { where: row => row.on.includes(on) }, found => { rows = found; tell(); }),
   ];
   return () => { for (const stop of stops) stop(); };
@@ -206,6 +212,7 @@ export const standsAs = (row: Pick<RequestRow, "state" | "digest" | "until">, { 
 const ofKernel: Readonly<Record<string, CannotAsk | "plan-changed">> = {
   "plan-changed": "plan-changed", off: "off", unknown: "unavailable", failed: "unavailable", "too-long": "unavailable",
 };
+const isBusy = (error: unknown): boolean => error instanceof Refusal && error.code === "stale";
 const codeOf = (error: unknown): CannotAsk | "plan-changed" | null => {
   if (!(error instanceof Refusal)) return null;
   const said = error.detail as { readonly cannot?: CannotAsk } | null;
@@ -220,17 +227,18 @@ export function requestsBy(stay: Speaker & Pick<Watch, "get" | "live">, press: (
       throw error;
     }
   };
+  const offer: Requests["offer"] = async request => {
+    try {
+      const { out, plan } = await stay.call(createRequest, request, { dry: true });
+      return plan ? { offer: out, seal: plan.seal } : { cannot: "unavailable" };
+    } catch (error) {
+      const code = codeOf(error);
+      if (!code || code === "plan-changed") throw error;
+      return { cannot: code };
+    }
+  };
   return {
-    async offer(request) {
-      try {
-        const { out, plan } = await stay.call(createRequest, request, { dry: true });
-        return plan ? { offer: out, seal: plan.seal } : { cannot: "unavailable" };
-      } catch (error) {
-        const code = codeOf(error);
-        if (!code || code === "plan-changed") throw error;
-        return { cannot: code };
-      }
-    },
+    offer,
     async create(request, seal) {
       const had = (): null | "over" | "reused" | undefined => {
         const row = rowOf(request.ask.request), stands = row && standsAs(row, request);
@@ -242,6 +250,7 @@ export function requestsBy(stay: Speaker & Pick<Watch, "get" | "live">, press: (
         await stay.call(createRequest, request, { plan: seal, press: press() });
         return null;
       } catch (error) {
+        if (isBusy(error)) await offer(request);
         const now = had();
         if (now !== undefined) return now;
         const code = codeOf(error);
@@ -253,6 +262,8 @@ export function requestsBy(stay: Speaker & Pick<Watch, "get" | "live">, press: (
       const row = rowOf(request);
       return row ? "here" : row === null ? "never" : "unsure";
     },
-    async stop(request) { await stay.call(stopRequest, { request }); },
+    async stop(request) {
+      for (;;) try { return void await stay.call(stopRequest, { request }); } catch (error) { if (!isBusy(error)) throw error; }
+    },
   };
 }
