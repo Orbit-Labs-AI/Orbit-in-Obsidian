@@ -138,6 +138,8 @@ export function kindOf(error: unknown): Fault["kind"] {
   return kinds.find(kind => kind === name) ?? "other";
 }
 
+export const versionForm = /^\d{1,3}\.\d{1,3}\.\d{1,3}(-[a-z]{1,8}\.\d{1,4})?$/;
+
 class Wrong extends Error {
   readonly why: Why;
   readonly at: string;
@@ -183,17 +185,17 @@ export function check(body: string, buildOf: (version: string) => Build | undefi
     let value: unknown;
     try { value = JSON.parse(body); } catch { throw new Wrong("json", ""); }
     need(typeof value === "object" && value !== null && "v" in value, "v");
-    need(value.v === 1, "v", Number.isInteger(value.v) ? "version" : "form");
+    need(value.v === 1, "v", Number.isInteger(value.v) && Number(value.v) > 1 ? "version" : "form");
     const m = fields(value, "", ["v", "id", "day", "version", "app", "system", "workspace", "carrier", "notes", "first", "uses", "errors"]);
     matches(m.id, "id", /^[0-9a-f]{32}$/);
-    matches(m.version, "version", /^\d{1,3}\.\d{1,3}\.\d{1,3}(-[a-z]{1,8}\.\d{1,4})?$/);
+    matches(m.version, "version", versionForm);
     const build = buildOf(m.version);
     need(build !== undefined, "version", "version");
     need(!build.ended, "version", "ended");
     need(isDay(m.day), "day");
     const age = daysBetween(m.day, today);
     need(age >= 0 && age <= limits.accepts, "day", "day");
-    matches(m.app, "app", /^\d{1,2}\.\d{1,3}$/);
+    matches(m.app, "app", /^[1-9]\d?\.(0|[1-9]\d{0,2})$/);
     oneOf(m.system, "system", systems);
     oneOf(m.workspace, "workspace", ["solo", "team"]);
     oneOf(m.carrier, "carrier", carriers);
