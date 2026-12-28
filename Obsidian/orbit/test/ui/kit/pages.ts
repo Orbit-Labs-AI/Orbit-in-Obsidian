@@ -32,7 +32,7 @@ export function provePages(groups: Readonly<Record<string, readonly Proof[]>>) {
       try {
         const screen = keep(await chrome.page(`${files.url}/test/ui/gallery/index.html?bare`));
         await start(screen);
-        await prove(proof, { screen, popout: async () => keep(await chrome.popout(() => screen.run(openOther))) });
+        await prove(proof, { screen, popout: async () => keep(await chrome.popout(screen, () => screen.run(openOther))) });
       } catch (error) { failed.push(error); }
       for (const one of opened) await one.close().catch(error => failed.push(error));
       if (failed.length > 1) throw new AggregateError(failed, failed.map(error => error instanceof Error ? error.message : String(error)).join("; and closing: "));

@@ -42,6 +42,15 @@ describe("every wait for Chrome ends", { concurrency: 3 }, () => {
     } finally { await chrome.close(); }
   });
 
+  test("every page gets the window that it opened itself", async () => {
+    const chrome = await openChrome();
+    try {
+      const pages = await Promise.all([1, 2, 3].map(() => chrome.page("about:blank")));
+      const names = await Promise.all(pages.map(async (page, index) => (await chrome.popout(page, () => page.run((name: string) => { window.open("about:blank", name, "popup"); }, `of ${index}`))).run(() => window.name)));
+      assert.deepEqual(names, ["of 0", "of 1", "of 2"]);
+    } finally { await chrome.close(); }
+  });
+
   test("a window that closes ends what waits for it", async () => {
     const chrome = await openChrome();
     try {

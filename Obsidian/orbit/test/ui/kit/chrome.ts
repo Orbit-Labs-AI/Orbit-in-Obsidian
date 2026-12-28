@@ -11,7 +11,7 @@ const flags = ["--headless=new", "--remote-debugging-pipe", "--no-first-run", "-
 const signals = ["SIGINT", "SIGTERM", "SIGHUP"] as const;
 type Answer = { id?: number; result?: Record<string, unknown>; error?: { message: string }; method?: string; params?: Record<string, unknown>; sessionId?: string };
 type Call = { done(value: Record<string, unknown>): void; fail(error: Error): void; readonly method: string; readonly sessionId: string | undefined; readonly timer: NodeJS.Timeout };
-type Target = { readonly targetId: string; readonly type: string };
+type Target = { readonly targetId: string; readonly type: string; readonly openerId?: string };
 
 /** Until `work` has ended, but not for ever: then the sentence says what was waited for. */
 export async function within<T>(ms: number, what: string, work: Promise<T>): Promise<T> {
@@ -27,7 +27,7 @@ export async function openChrome({ patience = 10_000 } = {}) {
   const profile = mkdtempSync(join(tmpdir(), "orbit-ui-"));
   const chrome = spawn(program, [...flags, `--user-data-dir=${profile}`, "about:blank"], { stdio: ["ignore", "ignore", "ignore", "pipe", "pipe"] });
   const to = chrome.stdio[3] as Socket, from = chrome.stdio[4] as Socket, gone = once(chrome, "close").catch(() => {});
-  const waiting = new Map<number, Call>(), windows = new Set<string>(), logs: string[] = [];
+  const waiting = new Map<number, Call>(), windows = new Set<string>(), ids = new WeakMap<Screen, string>(), logs: string[] = [];
   let rest = Buffer.alloc(0), serial = 0, ended: string | undefined, asking: Promise<unknown> | undefined;
 
   const settle = (id: number) => { const one = waiting.get(id); waiting.delete(id); clearTimeout(one?.timer); return one; };
@@ -92,6 +92,7 @@ export async function openChrome({ patience = 10_000 } = {}) {
       if (!windows.has(sessionId)) return;
       await call("Target.closeTarget", { targetId }).catch(error => { if (windows.has(sessionId)) throw error; });
     });
+    ids.set(screen, targetId);
     try {
       await screen.send("Page.enable");
       await screen.send("Runtime.enable");
@@ -110,11 +111,11 @@ export async function openChrome({ patience = 10_000 } = {}) {
       try { await screen.send("Page.navigate", { url }); } catch (error) { await screen.close(); throw error; }
       return screen;
     },
-    /** The window that the page has opened since. */
-    async popout(open: () => Promise<unknown>): Promise<Screen> {
+    /** The window that this page has opened since; other pages may open some at the same time. */
+    async popout(opener: Screen, open: () => Promise<unknown>): Promise<Screen> {
       const known = new Set((await targets()).map(target => target.targetId));
       await open();
-      const target = (await targets()).find(info => info.type === "page" && !known.has(info.targetId));
+      const target = (await targets()).find(info => info.type === "page" && info.openerId === ids.get(opener) && !known.has(info.targetId));
       if (!target) throw new Error("no window was opened");
       return attach(target.targetId);
     },
