@@ -117,7 +117,7 @@ const LONG_EMBED_MD = [
 const EMBED_BREAK_MD = [
   "# 嵌入标题分页测试",
   "",
-  ...Array.from({ length: 24 }, (_, i) => "占位段落 " + (i + 1) + "：用于把下方的嵌入笔记推到第一页的页尾边缘。"),
+  ...Array.from({ length: 21 }, (_, i) => "占位段落 " + (i + 1) + "：用于把下方的嵌入笔记推到第一页的页尾边缘。"),
   "",
   "![[LongEmbed]]",
 ].join("\n\n");
@@ -150,6 +150,7 @@ const readPdf = (host, file) => host.eval(async filePath => {
   const lib = window.pdfjsLib || (await import("/lib/pdfjs/pdf.min.mjs"), window.pdfjsLib);
   lib.GlobalWorkerOptions.workerSrc ||= "/lib/pdfjs/pdf.worker.min.mjs";
   const bytes = new Uint8Array(await window.require("fs").promises.readFile(filePath));
+  const byteLength = bytes.byteLength;
   const pdf = await lib.getDocument({ data: bytes }).promise;
   const pages = [];
   const outline = [];
@@ -177,7 +178,7 @@ const readPdf = (host, file) => host.eval(async filePath => {
   walk(await pdf.getOutline());
   await pdf.destroy();
   return {
-    bytes: bytes.byteLength,
+    bytes: byteLength,
     count: pages.length,
     pages,
     outline: outline.map(title => title.replace(/\s+/g, " ")),
@@ -495,6 +496,18 @@ try {
     const enOld = await hostOld.enablePlugins(["orbit-pdf"]);
     assert.deepEqual(enOld.errors, {}, JSON.stringify(enOld));
     await hostOld.waitFor(() => Boolean(window.app?.plugins?.plugins?.["orbit-pdf"]), [], { timeout: 30_000, label: "old orbit-pdf loaded" });
+    await hostOld.eval(() => {
+      window.localStorage.setItem("language", "zh-CN");
+      const p = window.app.plugins.plugins["orbit-pdf"];
+      p.settings.pageSize = "A4";
+      p.settings.landscape = false;
+      p.settings.scale = 100;
+      p.settings.margin = "normal";
+      p.settings.includeTitle = true;
+      p.settings.headerLeft = "";
+      p.settings.customCss = "";
+      p.settings.openAfterExport = false;
+    });
 
     const exportOld = (notes, target, options = {}) => hostOld.eval(async (n, dst, opts) => {
       const t0 = performance.now();
@@ -574,6 +587,11 @@ try {
     const oldBodyPage = oldEmbed.pages.findIndex(p => p.text.includes("EMBED-START-LINE"));
     await comparePdfPages(hostNew, oldEmbedPath, newEmbedPath, [1, 2], OUT_DIR, "embed-break");
     report.comparisons.embedBreak = { oldTitlePage, oldBodyPage, embedTitlePageNew, embedBodyPageNew };
+    check(
+      "Old vs New EmbedBreak.md confirms named repair (survey row 8): old orphaned embed title on page 1, new keeps title with body on page 2",
+      oldTitlePage === 0 && oldBodyPage === 1 && embedTitlePageNew === 1 && embedBodyPageNew === 1,
+      report.comparisons.embedBreak,
+    );
   }
 
   await hostNew.eval(async () => {
@@ -631,6 +649,32 @@ try {
     document.body.classList.add("theme-light");
   });
   await hostNew.cdp.send("Emulation.setDeviceMetricsOverride", { width: 1360, height: 960, deviceScaleFactor: 1, mobile: false });
+
+  await hostNew.eval(() => {
+    for (const d of [...window.app.plugins.plugins.orbit.exportPdf.dialogs]) d.close();
+    window.localStorage.setItem("language", "en");
+    window.app.workspace.trigger("orbit-language:changed");
+  });
+  await sleep(150);
+  await openDialog(hostNew);
+  const enTitle = await hostNew.eval(() => document.querySelector(".orbit-pdf-dialog h2")?.textContent || "");
+  check("Switching language to English renders the export dialog in English", enTitle === "Export to PDF", { enTitle });
+  await shot(hostNew, "dialog-light-en");
+  await hostNew.eval(() => {
+    document.body.classList.remove("theme-light");
+    document.body.classList.add("theme-dark");
+  });
+  await sleep(150);
+  await shot(hostNew, "dialog-dark-en");
+  await hostNew.eval(() => {
+    document.body.classList.remove("theme-dark");
+    document.body.classList.add("theme-light");
+    for (const d of [...window.app.plugins.plugins.orbit.exportPdf.dialogs]) d.close();
+    window.localStorage.setItem("language", "zh-CN");
+    window.app.workspace.trigger("orbit-language:changed");
+  });
+  await sleep(150);
+  await openDialog(hostNew);
 
   await answerDialogs(hostNew, { file: path.join(exportsDir, "from-dialog.pdf") });
   await hostNew.eval(() => {
@@ -703,6 +747,30 @@ try {
     "Disabling Orbit closes its dialog, leaves zero windows/temp dirs, and restores Obsidian's built-in export",
     afterDisable.windows === startRemains.windows && afterDisable.folders === 0 && builtinRestored === true,
     { afterDisable, builtinRestored },
+  );
+
+  await hostNew.cdp.send("Performance.enable");
+  const measureDom = async () => {
+    await hostNew.cdp.send("HeapProfiler.collectGarbage");
+    const { metrics } = await hostNew.cdp.send("Performance.getMetrics");
+    return {
+      nodes: metrics.find(m => m.name === "Nodes").value,
+      listeners: metrics.find(m => m.name === "JSEventListeners").value,
+    };
+  };
+  const beforeCycles = await measureDom();
+  await hostNew.eval(async () => {
+    for (let i = 0; i < 5; i++) {
+      await window.app.plugins.enablePlugin("orbit");
+      await window.app.plugins.disablePlugin("orbit");
+    }
+  });
+  const afterCycles = await measureDom();
+  report.lifecycle = { beforeCycles, afterCycles };
+  check(
+    "Five enable/disable cycles after Lucide icon cache warmup leak zero DOM nodes and zero JS event listeners",
+    afterCycles.nodes <= beforeCycles.nodes && afterCycles.listeners <= beforeCycles.listeners,
+    { beforeCycles, afterCycles },
   );
 
   await hostNew.cdp.send("Emulation.setDeviceMetricsOverride", { width: 390, height: 844, deviceScaleFactor: 2, mobile: true });

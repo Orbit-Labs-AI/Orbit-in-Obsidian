@@ -331,6 +331,9 @@ export async function createMockPdfWorld(opts: MockPdfHostOptions = {}): Promise
         if (opts.pagesFor) count = opts.pagesFor(parsed);
       } catch {
       }
+      if (data.buffer.byteLength > 0) {
+        structuredClone(data, { transfer: [data.buffer] });
+      }
       const page = {
         getViewport: ({ scale }: { scale: number }) => ({ width: A4_PT.width * scale, height: A4_PT.height * scale }),
         render: () => ({ promise: Promise.resolve() }),

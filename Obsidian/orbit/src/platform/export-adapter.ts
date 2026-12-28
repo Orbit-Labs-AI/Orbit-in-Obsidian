@@ -261,7 +261,6 @@ interface AppInternals {
 
 interface MomentGlobal {
   (): { format(pattern: string): string };
-  locale?(): string;
 }
 
 function toNoteRef(file: TFile): ExportNoteRef {
@@ -341,8 +340,7 @@ function resolveObsidianLanguage(app: App): string {
     if (stored) return stored;
   } catch {
   }
-  const mom = (globalThis as { moment?: MomentGlobal }).moment;
-  return mom?.locale?.() || "zh-CN";
+  return "zh-CN";
 }
 
 export function createObsidianExportAdapter(plugin: Plugin): ExportHostAdapter {

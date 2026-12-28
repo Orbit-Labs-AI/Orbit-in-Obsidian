@@ -204,4 +204,19 @@ describe("exporting from the PDF dialog", () => {
       app2.world.dispose();
     }
   });
+
+  it("keeps cached preview PDF bytes intact when PDF.js transfers its input buffer to a worker", async () => {
+    const app = await dialogApp(["Set/One.md"]);
+    try {
+      assert.ok(app.dialog.last && app.dialog.last.bytes.byteLength > 0);
+      assert.ok(app.dialog.last.bytes.buffer.byteLength > 0);
+      app.button("导出").click();
+      await app.world.settle(1000);
+      const written = app.world.writtenFiles.get("/out/Result.pdf");
+      assert.ok(written && written.byteLength > 0);
+      assert.deepEqual(app.world.readJsonFile("/out/Result.pdf").notes, ["Set/One.md"]);
+    } finally {
+      app.world.dispose();
+    }
+  });
 });
