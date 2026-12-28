@@ -22,19 +22,21 @@ export function indexTasks<T extends { id: string; parent?: string }>(
     if (p === undefined) missing.set(i, parent);
     return p ?? -1;
   });
+  const idOf = (i: number) => tasks[i]!.id;
+  const parentOf = (i: number) => parents[i]!;
   const seen = new Int32Array(tasks.length);
   for (let i = 0; i < tasks.length; i++) {
     let at = i;
     while (at >= 0 && !seen[at]) {
       seen[at] = i + 1;
-      at = parents[at];
+      at = parentOf(at);
     }
     if (at < 0 || seen[at] !== i + 1) continue;
     let first = at;
-    for (let p = parents[at]; p !== at; p = parents[p]) if (tasks[p].id < tasks[first].id) first = p;
-    const path = [tasks[first].id];
-    for (let p = parents[first]; p !== first; p = parents[p]) path.push(tasks[p].id);
-    path.push(tasks[first].id);
+    for (let p = parentOf(at); p !== at; p = parentOf(p)) if (idOf(p) < idOf(first)) first = p;
+    const path = [idOf(first)];
+    for (let p = parentOf(first); p !== first; p = parentOf(p)) path.push(idOf(p));
+    path.push(idOf(first));
     circles.push(path);
     detached.add(first);
     parents[first] = -1;
