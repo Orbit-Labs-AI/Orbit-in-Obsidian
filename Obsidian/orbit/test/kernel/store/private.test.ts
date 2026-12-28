@@ -214,6 +214,41 @@ test("team Git must prove that private files and history are excluded before eve
   await orbit.close();
 });
 
+test("a team machine does not index a foreign private folder, including after a profile changes hands", async () => {
+  const source = await start();
+  const { out: id } = await source.me.call(write, secret, { key: "diagnosis" });
+  await source.orbit.close();
+  for (const local of [new Disk(), source.local.fork()]) {
+    const other = await start({ local, disk: source.disk.fork(), carrier: carrier("git"), privacy: { git: async () => "tracked" } }, true, "ben");
+    assert.equal(other.me.fate(notes, id), "unknown");
+    assert.equal(await other.list(), "");
+    assert.equal((await other.me.became(write, "diagnosis")).is, "never");
+    assert.ok(!JSON.stringify(await other.orbit.health()).includes(secret.title));
+    await other.orbit.close();
+  }
+});
+
+test("diagnostics and errors reveal no file names or details from the private folder", async () => {
+  const { disk, me, orbit } = await start({ carrier: carrier("git"), privacy: { git: async () => { throw new Error(secret.title); } } }, true);
+  const path = "private/log/" + secret.title + ".jsonl";
+  disk.data.set(path, "damaged");
+  const health = await orbit.health();
+  assert.ok(health.aside.length);
+  assert.ok(!JSON.stringify(health).includes(secret.title));
+  await assert.rejects(Promise.resolve(me.call(write, secret)), { code: "private", message: /Orbit\/private/ });
+  await assert.rejects(orbit.store.privateFiles.write("files/photo.jpg", "mine"), { code: "private", message: /Orbit\/private/ });
+  await orbit.close();
+});
+
+test("a shared record cannot send a link to private files, even before any private record exists", async () => {
+  const { orbit, disk, me } = await start({ carrier: carrier("git") });
+  await orbit.store.privateFiles.write("files/photo.jpg", "mine");
+  assert.equal(orbit.store.privateFiles.carries("Orbit/private/files/photo.jpg", 4)?.yes, false);
+  await assert.rejects(Promise.resolve(me.call(write, { ...common, title: "![[Orbit/private/files/photo.jpg]]" })), { code: "private" });
+  assert.equal(contents(disk, "log/"), "");
+  await orbit.close();
+});
+
 test("a shared Sync vault writes to this device after a warning, never to the vault", async () => {
   const told: string[] = [];
   const { me, orbit, disk, local } = await start({ carrier: carrier("obsidian-sync"), privacy: { tell: message => { told.push(message.en); } } }, true);

@@ -16,7 +16,7 @@ interface Image { readonly print: string; readonly file: string; readonly since:
 type File = [name: string, holds: string | null, length: number, joined?: number];
 export interface Head {
   v: 1; device: string; began: boolean; origins: string; seen: string; n: number; mine?: ActId; missing: ActId[];
-  personal?: { acts: string; ids: string; n: number; mine?: ActId };
+  personal?: { owner: string; acts: string; ids: string; n: number; mine?: ActId };
   catalog?: string; files: File[]; unread: [string, string][]; incoming: [Act, boolean][]; blocked: [Act, boolean][];
   since: [ActId, string][]; skips: string[]; names: [string, string][]; first: [string, Stamp][]; keys: [string, Receipt][]; images: [string, Image][]; more: unknown;
 }
@@ -180,7 +180,7 @@ export class Store {
     this.#work = work;
     this.#news = news;
     this.device = device;
-    this.log = new Log(host, device, stop, () => void work.watch("carrier", () => host.carrier?.nudge()), team);
+    this.log = new Log(host, device, stop, () => void work.watch("carrier", () => host.carrier?.nudge()), team ? person : undefined);
   }
 
   async open(head: Head | undefined, more: () => unknown): Promise<void> {
@@ -304,7 +304,7 @@ export class Store {
     if (mine) {
       if (what.by.person !== this.person || what.do.some(c => !c.made && !this.privateRecord(c.id))) separate();
       for (const c of what.do) this.#pendingIds.add(c.id);
-    } else if (!local && (this.#privateIds.size || this.#pendingIds.size) && refers(what, id => this.privateRecord(id) || this.privateAct(id))) separate();
+    } else if (!local && refers(what, this.#personalN || this.#pendingIds.size || this.#privateIds.size ? id => this.privateRecord(id) || this.privateAct(id) : undefined)) separate();
     const n = mine ? this.#personalN = Math.min(LAST_N, this.#personalN + 1) : this.#n = Math.min(LAST_N, this.#n + 1);
     const draft = { v: 1 as const, n, at: when(this.#host.clock.now()), device: this.device, ...what };
     const write = local ? this.#draft({ ...draft, act: this.#host.random(12) + ".1" }, local.in, signal) : this.log.append(draft, mine ? this.log.personal : this.log.shared, signal);
@@ -557,7 +557,7 @@ export class Store {
     }
     const head: Head = {
       v: 1, device: this.device, began: this.#began, origins: this.log.origins.toString(), seen: this.known, n: this.#n, ...(this.log.shared.mine && { mine: this.log.shared.mine }),
-      ...(this.#index && { personal: { acts: order.personal.toString(), ids: this.#index, n: this.#personalN, ...(this.log.personal.mine && { mine: this.log.personal.mine }) } }),
+      ...(this.#index && { personal: { owner: this.person, acts: order.personal.toString(), ids: this.#index, n: this.#personalN, ...(this.log.personal.mine && { mine: this.log.personal.mine }) } }),
       missing: [...this.#missing], ...(this.#catalog && { catalog: this.#catalog }), files: [...changes].map(file), unread: [...this.log.unread], incoming: this.#incoming,
       since: [...this.#since], keys: [...this.keys], blocked: [...order.blocked.values()], skips: [...order.skipped], names: [...order.names], first: [...order.first],
       images: [...this.#images], more: this.#more(),
@@ -593,6 +593,7 @@ export class Store {
     const { unread, missing, unwritten } = await this.check();
     const aside: Health["aside"] = unread.flatMap(([path, reason]) => {
       const why = reason.startsWith("not-allowed:") ? "not-allowed" : reason.includes("newer") ? "newer" : reason.includes("unrecognised") ? "not-ours" : reason.includes("cut") ? "altered" : "malformed";
+      if (path.startsWith("private/")) return [{ path: "private/log/", why, says: { en: "A private file needs attention on this device.", zh: "这台设备上有私密文件需要检查。" } }];
       const lines = /invalid lines: ([0-9, ]+)/.exec(reason)?.[1]?.split(",").map(Number) ?? [0];
       return lines.map(line => ({ path, ...(line && { line }), why, says: { en: reason, zh: "记录无法读取，已单独保留。" } }));
     });

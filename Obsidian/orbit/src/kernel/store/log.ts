@@ -50,12 +50,12 @@ export class Log {
   readonly #markers = new Set<string>();
   readonly captured = new Set<string>();
 
-  constructor(host: Host, device: string, stop: AbortSignal, nudge: () => void, team: boolean) {
+  constructor(host: Host, device: string, stop: AbortSignal, nudge: () => void, owner: string | undefined) {
     this.#host = host;
     this.#device = device;
     this.#stop = stop;
     this.shared = new Writer("log", host.random(12));
-    this.privacy = new PrivateFolder(host, team);
+    this.privacy = new PrivateFolder(host, owner);
     this.#nudge = nudge;
   }
 
@@ -157,7 +157,7 @@ export class Log {
     const text = raw.replaceAll("\r\n", "\n"), sum = NAME.exec(name)?.[5];
     const damaged = !sum || await this.#hash(text) !== sum;
     const acts: Act[] = [], lines = text.split("\n"), broken = new Set<number>();
-    let newer = 0, start = 0;
+    let newer = 0, start = 0, foreign = false;
     const decoded = lines.map(readLine);
     for (const [i, seal] of decoded.entries()) {
       if (seal === "newer") newer++;
@@ -168,6 +168,7 @@ export class Log {
       for (let j = begin; j < i; j++) {
         const entry = decoded[j]!;
         if (typeof entry !== "object" || !("act" in entry)) { if (entry !== "newer") broken.add(j + 1); continue; }
+        if (writer === this.personal && this.privacy.owner !== undefined && entry.by.person !== this.privacy.owner) { foreign = true; continue; }
         acts.push(entry);
         if (seal.sum && this.#markers.has(seal.sum)) {
           if (!this.owns(entry) && entry.n > writer.recovered) { writer.mine = entry.act; writer.recovered = entry.n; }
@@ -178,7 +179,7 @@ export class Log {
       start = i + 1;
     }
     for (let j = start; j < lines.length - Number(text.endsWith("\n")); j++) broken.add(j + 1);
-    const warning = [damaged && (sum ? "is cut or was changed" : "unrecognised log name"), broken.size && `invalid lines: ${[...broken].join(", ")}`,
+    const warning = [foreign && "not-allowed: another person’s private work", damaged && (sum ? "is cut or was changed" : "unrecognised log name"), broken.size && `invalid lines: ${[...broken].join(", ")}`,
       newer && `holds ${newer} acts of a newer Orbit`, !text.endsWith("\n") && "missing final line break"].filter(Boolean).join("; ");
     return { acts, warning, text };
   }
@@ -286,7 +287,7 @@ export class Log {
   held(): Health["held"] {
     return [this.shared, this.personal].flatMap(w => this.#carried(w) ? this.#own(w) : []).flatMap(([path, file]) => {
       if (this.#arrived(path, file)) return [];
-      const can = this.#host.carrier?.carries(path, file.length);
+      const can = this.privacy.carries(path, file.length);
       return can?.yes === false ? [{ path, why: can.why, says: can.says }] : [];
     });
   }

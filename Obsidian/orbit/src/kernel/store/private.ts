@@ -4,8 +4,14 @@ import { Refusal } from "./schema.ts";
 
 export const personal = new WeakSet<Change>();
 
-export function refers(value: unknown, hidden: (id: string) => boolean): boolean {
-  if (typeof value === "string") return hidden(value) || value.split(/[^a-zA-Z0-9_.:@-]+/).some(id => !!id && hidden(id));
+export function refers(value: unknown, hidden?: (id: string) => boolean): boolean {
+  if (typeof value === "string") {
+    if (/orbit[\\/]private[\\/]/i.test(value)) return true;
+    if (!hidden) return false;
+    if (hidden(value) || hidden(value.slice(value.indexOf("/") + 1))) return true;
+    for (const [id] of value.matchAll(/[a-zA-Z0-9_.:@-]+/g)) if (hidden(id)) return true;
+    return false;
+  }
   return !!value && typeof value === "object" && Object.entries(value).some(([key, item]) => refers(key, hidden) || refers(item, hidden));
 }
 export function separate(): never {
@@ -30,13 +36,14 @@ export class PrivateFolder {
   readonly disk: Disk;
   readonly carried: boolean;
   readonly #host: Host;
-  readonly #team: boolean;
+  readonly owner: string | undefined;
   readonly #local: boolean;
   #told = false;
 
-  constructor(host: Host, team: boolean) {
+  constructor(host: Host, owner: string | undefined) {
+    const team = owner !== undefined;
     this.#host = host;
-    this.#team = team;
+    this.owner = owner;
     this.#local = team && (host.privacy?.sharedSync === true || host.carrier?.kind === "obsidian-sync");
     this.disk = this.#local ? host.local : host.disk;
     this.carried = !team && (host.carrier?.kind !== "git" || host.privacy?.includeInBackup === true);
@@ -49,7 +56,7 @@ export class PrivateFolder {
 
   async check(): Promise<void> {
     const { privacy, carrier } = this.#host;
-    if (!this.#team) return;
+    if (this.owner === undefined) return;
     if (this.#local) {
       if (!this.#told) {
         if (!privacy?.tell) throw new Refusal("private", here);
@@ -57,7 +64,8 @@ export class PrivateFolder {
         this.#told = true;
       }
     } else if (carrier?.kind !== "none" || privacy?.git) {
-      if (await privacy?.git?.() !== "excluded") throw new Refusal("private", {
+      const proof = await Promise.resolve().then(() => privacy?.git?.()).catch(() => "unknown");
+      if (proof !== "excluded") throw new Refusal("private", {
         en: "Before saving, exclude Orbit/private/ from team Git and verify that neither the index nor history contains it.",
         zh: "保存前，请让团队 Git 忽略 Orbit/private/，并确认索引和历史中都没有该目录。",
       });

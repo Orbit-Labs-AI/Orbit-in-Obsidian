@@ -205,6 +205,7 @@ export class Orbit {
   static async open(host: Host, modules: readonly Module[], setup: Setup): Promise<Orbit> {
     const opening = slot(Orbit.#homes, host.local, async () => {
       let head = await memory(host);
+      if (head?.personal && setup.workspace.kind === "team" && head.personal.owner !== (setup.person ?? "me")) head = undefined;
       if (host.device && head && host.device.id !== head.device) {
         const { mine, ...kept } = head;
         head = { ...kept, device: host.device.id, origins: "" };
