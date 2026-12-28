@@ -374,10 +374,14 @@ export class Writings {
     return { writing: known.writing, first, leave };
   }
 
+  isOpen(key: DraftKey): boolean {
+    return this.#open.has(JSON.stringify(key));
+  }
+
   async tidy(now = this.clock.now()): Promise<void> {
     const cutoff = now - RETENTION_DAYS * DAY_MS;
     for (const { key, at } of await this.store.list()) {
-      if (this.#open.has(JSON.stringify(key))) continue;
+      if (this.isOpen(key)) continue;
       if (Date.parse(at) < cutoff) await this.store.delete(key);
     }
   }
