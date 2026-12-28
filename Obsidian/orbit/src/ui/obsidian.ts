@@ -8,7 +8,7 @@ const KEPT = "orbit-ui:";
 const HIGHER = ".menu, .suggestion-container, .notice-container, .tooltip";
 
 /**
- * Obsidian as the program around the interface. Taken from it: its icons, its memory of this device and its Scope, without
+ * Obsidian as the program around the interface. Its memory says nothing when it is full, so what was written is read again. Taken from it: its icons, its memory of this device and its Scope, without
  * which it would get every key before us. Not taken: Modal, which closes on the Escape of an input method and cannot be
  * moved, and Menu for our own lists; a menu that other plugins add to stays Obsidian's.
  */
@@ -19,7 +19,12 @@ export function obsidianHost(app: App, around: { readonly language: Host["langua
     report: error => around.report(error),
     keep: {
       read: key => app.loadLocalStorage(KEPT + key) as unknown,
-      write(key, value) { try { app.saveLocalStorage(KEPT + key, value); } catch (error) { around.report(error); } },
+      write(key, value) {
+        app.saveLocalStorage(KEPT + key, value);
+        const kept = JSON.stringify(app.loadLocalStorage(KEPT + key)) === JSON.stringify(value);
+        if (!kept) around.report(new Error(`This device did not keep ${key}`));
+        return kept;
+      },
     },
     icon: name => getIcon(name),
     keys(win, alone, take) {

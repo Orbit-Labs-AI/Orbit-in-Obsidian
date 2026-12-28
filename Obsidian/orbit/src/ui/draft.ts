@@ -1,129 +1,243 @@
-import { batch, computed, signal, type ReadonlySignal, type Signal } from "@preact/signals";
+import { Signal, batch, computed, signal, type ReadonlySignal } from "@preact/signals";
 
 /** What survives being kept as text. */
 export type Plain = string | number | boolean | null | readonly Plain[] | { readonly [key: string]: Plain };
 export type Values = { readonly [key: string]: Plain };
-export type Keep = { read(key: string): unknown; write(key: string, value: unknown): void };
+/** The memory of this device. `write` says whether the value is really there now; null takes it away. */
+export type Keep = { read(key: string): unknown; write(key: string, value: unknown): boolean };
 export type Clock = { now(): number; after(ms: number, run: () => void): () => void };
-export type Saved = "stored" | "stored, but newer input waits";
+export type Saved = "stored" | "stored, but newer input waits" | "busy" | "failed" | "overtaken";
 
 type Name<V> = keyof V & string;
-type Held = { readonly values: Record<string, Plain>; readonly since: Record<string, Plain> };
-const SAVE_AFTER_MS = 400;
+/** Words that the member has typed over what is stored. */
+type Edit<T = Plain> = {
+  readonly value: T;
+  /** What was stored when he began, or what he has decided to replace since. */
+  readonly since: T;
+  /** Words of his own that went out, in this order, and were not seen as stored yet. */
+  readonly sent: readonly T[];
+};
+type Held = { readonly values: Record<string, Plain>; readonly since: Record<string, Plain>; readonly sent: Record<string, Plain> };
+
+const KEEP_AFTER_MS = 400;
 const same = (a: unknown, b: unknown) => JSON.stringify(a) === JSON.stringify(b);
-const isRecord = (value: unknown): value is Record<string, unknown> => typeof value === "object" && value !== null && !Array.isArray(value);
-const isHeld = (value: unknown): value is Held => isRecord(value) && isRecord(value.values) && isRecord(value.since);
+const sameEdit = (a: Edit | null | undefined, b: Edit | null | undefined) => same(a && [a.value, a.since, a.sent], b && [b.value, b.since, b.sent]);
+const isIn = (values: readonly unknown[], one: unknown) => values.some(value => same(value, one));
+const isRecord = (value: unknown): value is Record<string, Plain> => typeof value === "object" && value !== null && !Array.isArray(value);
 
 /**
- * What a member has typed and not saved. It outlives the dialog, the window and the program: only a write that took
- * exactly these values removes it. It holds the typed fields alone, so it never brings back what others have changed.
+ * One field: what is stored, as far as we know, and the member's words over it. Its value is his words, else what is stored.
+ *
+ * His words go only when a write took exactly these, when he gives them up, or when he types what is stored while nothing
+ * of his is on its way. That somebody else has stored the same words is no reason: the next news may bring others.
+ */
+class Field<T extends Plain> extends Signal<T> {
+  readonly stored: Signal<T>;
+  readonly edit: Signal<Edit<T> | null>;
+  /** Somebody else has written since the member began, and something else than he. */
+  readonly overtaken: ReadonlySignal<boolean>;
+  readonly #shown: ReadonlySignal<T>;
+  readonly #touched: () => void;
+  #sent: readonly T[] = [];
+  #heard: T;
+  /** The words that a write is taking away now, and whether news came since it began. */
+  #out: { readonly value: T; news: boolean } | null = null;
+
+  constructor(start: T, found: Edit<T> | null, touched: () => void) {
+    super();
+    this.stored = signal(start);
+    this.#heard = start;
+    this.edit = signal(!found || same(found.value, start) ? null : { value: found.value, since: isIn(found.sent, start) ? start : found.since, sent: [] });
+    this.#shown = computed(() => { const edit = this.edit.value; return edit ? edit.value : this.stored.value; });
+    this.overtaken = computed(() => {
+      const edit = this.edit.value, stored = this.stored.value;
+      return edit !== null && !isIn([edit.value, edit.since], stored);
+    });
+    this.#touched = touched;
+  }
+
+  override get value(): T { return this.#shown.value; }
+  override set value(value: T) { this.#hold(value, this.edit.peek()?.since ?? this.stored.peek()); this.#touched(); }
+  override peek(): T { return this.#shown.peek(); }
+
+  /** What somebody has stored, perhaps we ourselves. */
+  hear(next: T) {
+    const own = same(next, this.#heard) ? -1 : this.#sent.findIndex(sent => same(sent, next)), edit = this.edit.peek();
+    this.#heard = next;
+    if (this.#out && !same(next, this.stored.peek())) this.#out.news = true;
+    this.stored.value = next;
+    if (own < 0) return;
+    this.#sent = this.#sent.slice(own + 1);
+    if (!edit) return;
+    this.#hold(edit.value, next);
+    this.#touched();
+  }
+
+  /** The member has seen what others wrote and stays with his words. */
+  insist() {
+    const edit = this.edit.peek();
+    if (!edit) return;
+    this.#hold(edit.value, this.stored.peek());
+    this.#touched();
+  }
+
+  /** The member gives up his words for what is stored. If others of his are on their way, this is his newer wish. */
+  yield() {
+    if (!this.edit.peek()) return;
+    this.#hold(this.stored.peek(), this.stored.peek());
+    this.#touched();
+  }
+
+  leave() {
+    const edit = this.edit.peek();
+    if (!edit) return;
+    this.#out = { value: edit.value, news: false };
+    this.#sent = [...this.#sent, edit.value];
+    this.#hold(edit.value, edit.since);
+  }
+
+  /** The write has ended. Without news since it began, its words are what is stored; with news nobody knows the order. */
+  arrive(taken: boolean) {
+    const out = this.#out, edit = this.edit.peek();
+    this.#out = null;
+    if (!out || !edit) return;
+    const own = same(edit.value, out.value);
+    if (!taken) {
+      this.#sent = this.#sent.filter(sent => !same(sent, out.value));
+      if (own) this.edit.value = { ...edit, sent: this.#sent }; else this.#hold(edit.value, edit.since);
+      return;
+    }
+    if (!out.news) { this.stored.value = out.value; this.#sent = [out.value]; }
+    if (own) this.edit.value = null; else this.#hold(edit.value, out.news ? edit.since : out.value);
+  }
+
+  #hold(value: T, since: T) {
+    const stored = this.stored.peek(), settled = !this.#out && [value, since, ...this.#sent].every(one => same(one, stored));
+    this.edit.value = settled ? null : { value, since, sent: this.#sent };
+  }
+}
+
+/**
+ * What a member has typed and not saved. It outlives the dialog, the window and the program, holds only the fields he
+ * typed into, and treats each by itself, so it never brings back what others have changed.
  */
 export class Draft<V extends Values> {
-  readonly fields: { readonly [K in keyof V]: Signal<V[K]> };
+  readonly fields: { readonly [K in keyof V]: Field<V[K]> };
   readonly values: ReadonlySignal<V>;
   readonly changed: ReadonlySignal<boolean>;
   /** Fields that the member and somebody else have both written. */
   readonly overtaken: ReadonlySignal<readonly Name<V>[]>;
   readonly busy = signal(false);
-  readonly failure = signal<unknown>(null);
+  /** What the last write was refused with. */
+  readonly failure = signal<{ readonly error: unknown } | null>(null);
+  /** The device did not take what was typed: it is only here, until the program ends. */
+  readonly unkept: ReadonlySignal<boolean>;
   readonly restored: boolean;
   readonly #names: readonly Name<V>[];
-  /** What is stored, as far as we know, and what was stored when the member began to type. */
-  readonly #base: Signal<V>;
-  readonly #since: Signal<Record<string, Plain>>;
   readonly #key: string;
   readonly #keep: Keep;
   readonly #clock: Clock;
+  readonly #refused = signal(false);
+  /** What the device holds of each field, as far as this draft has read or written it. */
+  readonly #known = new Map<string, Edit>();
   #waiting: (() => void) | null = null;
-  #kept: string | null = null;
 
   constructor(key: string, start: V, keep: Keep, clock: Clock) {
     this.#key = `draft:${key}`;
     this.#keep = keep;
     this.#clock = clock;
     this.#names = Object.keys(start);
-    this.#base = signal(start);
-    const found = keep.read(this.#key), held: Held = isHeld(found) ? found : { values: {}, since: {} };
-    this.#since = signal(held.since);
-    this.fields = Object.fromEntries(this.#names.map(name => [name, signal(Object.hasOwn(held.values, name) ? held.values[name] : start[name])])) as unknown as { [K in keyof V]: Signal<V[K]> };
-    this.values = computed(() => Object.fromEntries(this.#names.map(name => [name, this.fields[name].value])) as unknown as V);
-    this.changed = computed(() => this.#names.some(name => !same(this.fields[name].value, this.#base.value[name])));
-    this.overtaken = computed(() => this.#names.filter(name => {
-      const base = this.#base.value[name], since = this.#since.value;
-      return !same(this.fields[name].value, base) && Object.hasOwn(since, name) && !same(since[name], base);
-    }));
-    this.restored = this.changed.peek();
-    if (isHeld(found)) this.#kept = JSON.stringify(found.values);
-  }
-
-  /** Only what the member has changed. */
-  changes(): Partial<V> {
-    return Object.fromEntries(this.#names.filter(name => !same(this.fields[name].peek(), this.#base.peek()[name])).map(name => [name, this.fields[name].peek()])) as Partial<V>;
-  }
-
-  /** Somebody else has written: untouched fields show it, typed ones stay. */
-  follow(next: V) {
-    batch(() => {
-      const since = { ...this.#since.peek() };
-      for (const name of this.#names) {
-        const base = this.#base.peek()[name];
-        if (same(this.fields[name].peek(), base)) { this.fields[name].value = next[name]; delete since[name]; }
-        else if (!Object.hasOwn(since, name)) since[name] = base as Plain;
-      }
-      this.#since.value = since;
-      this.#base.value = next;
+    const held = this.#read(), all = () => this.#names.map(name => [name, this.fields[name]] as const);
+    this.fields = Object.fromEntries(this.#names.map(name => {
+      const found = editIn(held, name);
+      if (found) this.#known.set(name, found);
+      return [name, new Field(start[name] as Plain, found, () => this.#later())];
+    })) as unknown as { [K in keyof V]: Field<V[K]> };
+    this.values = computed(() => Object.fromEntries(all().map(([name, field]) => [name, field.value])) as unknown as V);
+    this.changed = computed(() => all().some(([, field]) => field.edit.value !== null));
+    let last: readonly Name<V>[] = [];
+    this.overtaken = computed(() => {
+      const now = all().filter(([, field]) => field.overtaken.value).map(([name]) => name);
+      return same(now, last) ? last : last = now;
     });
+    this.unkept = computed(() => this.#refused.value && this.changed.value);
+    this.restored = this.changed.peek();
+    if (this.#names.some(name => this.#known.has(name) && !this.fields[name].edit.peek())) this.#later();
   }
 
-  /** Called whenever a field changed: writes at most once in a while. */
-  touch() {
-    this.#waiting ??= this.#clock.after(SAVE_AFTER_MS, () => { this.#waiting = null; this.flush(); });
+  /** Only what the member has typed. */
+  changes(): Partial<V> {
+    return Object.fromEntries(this.#names.filter(name => this.fields[name].edit.peek()).map(name => [name, this.fields[name].peek()])) as Partial<V>;
   }
 
-  /** Writes now what is not kept yet. */
-  flush() {
-    this.#waiting?.();
-    this.#waiting = null;
-    const values = this.changes() as Record<string, Plain>, text = JSON.stringify(values), base = this.#base.peek(), since = this.#since.peek();
-    if (text === "{}") return this.#forget();
-    if (text === this.#kept) return;
-    this.#keep.write(this.#key, { at: this.#clock.now(), values, since: Object.fromEntries(Object.keys(values).map(name => [name, Object.hasOwn(since, name) ? since[name] : base[name]])) });
-    this.#kept = text;
+  /** What is stored now, as somebody has just heard. */
+  follow(next: V) {
+    batch(() => { for (const name of this.#names) this.fields[name].hear(next[name]); });
   }
 
   discard() {
-    batch(() => { for (const name of this.#names) this.fields[name].value = this.#base.peek()[name]; this.#since.value = {}; });
+    batch(() => { for (const name of this.#names) this.fields[name].yield(); });
     this.flush();
   }
 
-  /** Runs one write at a time. The draft goes only if nothing was typed since the write began. */
-  async save(write: (values: V, changes: Partial<V>) => Promise<unknown>): Promise<Saved | "busy" | "failed"> {
+  /** One write at a time, and none over the words of others before the member has decided. */
+  async save(write: (values: V, changes: Partial<V>) => Promise<unknown>): Promise<Saved> {
     if (this.busy.peek()) return "busy";
-    const sent = this.changes();
-    this.flush();
-    this.busy.value = true;
-    this.failure.value = null;
-    try {
-      await write(this.values.peek(), sent);
-    } catch (error) {
-      this.failure.value = error;
-      return "failed";
-    } finally {
-      this.busy.value = false;
-    }
+    if (this.overtaken.peek().length) return "overtaken";
+    const values = this.values.peek(), changes = this.changes();
     batch(() => {
-      this.#base.value = { ...this.#base.peek(), ...sent };
-      this.#since.value = Object.fromEntries(Object.entries(this.#since.peek()).filter(([name]) => !Object.hasOwn(sent, name)));
+      this.busy.value = true;
+      this.failure.value = null;
+      for (const name of this.#names) this.fields[name].leave();
     });
     this.flush();
-    return this.changed.peek() ? "stored, but newer input waits" : "stored";
+    let taken = false;
+    try {
+      await write(values, changes);
+      taken = true;
+    } catch (error) {
+      this.failure.value = { error };
+    }
+    batch(() => {
+      for (const name of this.#names) this.fields[name].arrive(taken);
+      this.busy.value = false;
+    });
+    this.flush();
+    return !taken ? "failed" : this.changed.peek() ? "stored, but newer input waits" : "stored";
   }
 
-  /** Takes away only what this draft itself has kept: another window may have written since. */
-  #forget() {
-    if (this.#kept === null) return;
-    const found = this.#keep.read(this.#key);
-    if (isHeld(found) && JSON.stringify(found.values) === this.#kept) this.#keep.write(this.#key, null);
-    this.#kept = null;
+  /**
+   * Brings the device up to date now. Another window may have written since, so a field is written only if the member has
+   * typed new words into it here, or if the device still holds what this draft put there.
+   */
+  flush() {
+    this.#waiting?.();
+    this.#waiting = null;
+    const changed = this.#names.map(name => ({ name, edit: this.fields[name].edit.peek(), known: this.#known.get(name) ?? null })).filter(({ edit, known }) => !sameEdit(edit, known));
+    if (!changed.length) return;
+    const held = this.#read();
+    for (const { name, edit, known } of changed) if (edit && !same(edit.value, known?.value) || sameEdit(editIn(held, name), known)) put(held, name, edit);
+    this.#refused.value = !this.#keep.write(this.#key, Object.keys(held.values).length ? held : null);
+    if (!this.#refused.peek()) for (const { name, edit } of changed) if (edit) this.#known.set(name, edit); else this.#known.delete(name);
   }
+
+  #later() {
+    this.#waiting ??= this.#clock.after(KEEP_AFTER_MS, () => { this.#waiting = null; this.flush(); });
+  }
+
+  #read(): Held {
+    const found = this.#keep.read(this.#key), part = (name: keyof Held) => isRecord(found) && isRecord(found[name]) ? { ...found[name] } : {};
+    return { values: part("values"), since: part("since"), sent: part("sent") };
+  }
+}
+
+function editIn(held: Held, name: string): Edit | null {
+  if (!Object.hasOwn(held.values, name) || !Object.hasOwn(held.since, name)) return null;
+  const sent = Object.hasOwn(held.sent, name) ? held.sent[name] : [];
+  return { value: held.values[name]!, since: held.since[name]!, sent: Array.isArray(sent) ? sent : [] };
+}
+
+function put(held: Held, name: string, edit: Edit | null) {
+  for (const [part, value] of [[held.values, edit?.value], [held.since, edit?.since], [held.sent, edit?.sent.length ? edit.sent : undefined]] as const)
+    if (value === undefined) delete part[name]; else part[name] = value;
 }
