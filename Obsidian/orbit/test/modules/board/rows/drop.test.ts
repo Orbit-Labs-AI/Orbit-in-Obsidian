@@ -110,3 +110,60 @@ test("A protected destination is refused and a drop above the first row honors d
   const result = boardRows(next, source, descending)
   assert.deepEqual(result.cells[0]!.rows.map(row => row.id), ["top", "x", "b", "a"])
 })
+
+test("With levels off, between drops ignore parents and only set rank and target group fields", () => {
+  const flatItems: Task[] = [
+    { id: "p1", parent: null, project: "guide", assignees: ["mei"], rank: 1 },
+    { id: "p2", parent: null, project: "guide", assignees: ["mei"], rank: 2 },
+    { id: "a", parent: "p1", project: "guide", assignees: ["mei"], rank: 3 },
+    { id: "b", parent: "p2", project: "guide", assignees: ["mei"], rank: 5 },
+    { id: "c", parent: "p1", project: "guide", assignees: ["mei"], rank: 7 },
+    { id: "x", parent: null, project: "map", assignees: ["mei"], rank: 6 },
+  ]
+  const flatView: BoardView = { version: 1, group: "project", levels: false, order: [{ field: "rank" }] }
+  const crossParent = planDrop(flatItems, source, flatView, "x", { kind: "between", after: "a", before: "b", changeId: "c1" })
+  assert.equal(crossParent.ok, true)
+  if (crossParent.ok) {
+    assert.equal("parent" in crossParent.set, false)
+    assert.equal(crossParent.set.project, "guide")
+    assert.equal(typeof crossParent.set.rank, "string")
+  }
+  const sameParent = planDrop(flatItems, source, flatView, "x", { kind: "between", after: "a", before: "c", changeId: "c2" })
+  assert.equal(sameParent.ok, true)
+  if (sameParent.ok) {
+    assert.equal("parent" in sameParent.set, false)
+    assert.equal(sameParent.set.project, "guide")
+  }
+})
+
+test("Missing ancestor does not refuse drop; equal string ranks refuse with equal-ranks; trailing-zero ranks and different-cells work", () => {
+  const orphanItems: Task[] = [
+    ...records,
+    { id: "orphan", parent: "gone-999", project: "guide", assignees: ["mei"], rank: 5 },
+  ]
+  const ontoOrphan = planDrop(orphanItems, source, view, "x", { kind: "onto", id: "orphan" })
+  assert.deepEqual(ontoOrphan, { ok: true, id: "x", set: { parent: "orphan" } })
+
+  const tiedStrings: Task[] = [
+    { id: "s1", parent: null, project: "guide", assignees: ["mei"], rank: "VH1006101" },
+    { id: "s2", parent: null, project: "guide", assignees: ["mei"], rank: "VH1006101" },
+    { id: "m", parent: null, project: "guide", assignees: ["mei"], rank: "VH1006201" },
+  ]
+  const tiedRes = planDrop(tiedStrings, source, view, "m", { kind: "between", after: "s1", before: "s2", changeId: "c1" })
+  assert.equal(tiedRes.ok, false)
+  if (!tiedRes.ok) assert.equal(tiedRes.reason, "equal-ranks")
+
+  const zeroEnded: Task[] = [
+    { id: "z1", parent: null, project: "guide", assignees: ["mei"], rank: "10" },
+    { id: "z2", parent: null, project: "guide", assignees: ["mei"], rank: "20" },
+    { id: "m", parent: null, project: "guide", assignees: ["mei"], rank: "30" },
+  ]
+  const zeroRes = planDrop(zeroEnded, source, view, "m", { kind: "between", after: "z1", before: "z2", changeId: "c2" })
+  assert.equal(zeroRes.ok, true)
+  if (zeroRes.ok) {
+    assert.ok(typeof zeroRes.set.rank === "string" && "10" < zeroRes.set.rank && zeroRes.set.rank < "20")
+  }
+
+  const diffCells = planDrop(records, source, view, "y", { kind: "between", after: "top", before: "x", changeId: "c3" })
+  assert.deepEqual(diffCells, { ok: false, reason: "different-cells" })
+})

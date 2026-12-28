@@ -31,3 +31,13 @@ test("Two devices can drop into the same gap offline; a third drop can still spl
   assert.throws(() => rankBetween(a, a, "same"))
   assert.throws(() => rankBetween(a, b, ""))
 })
+
+test("Legacy string ranks ending in zero allow drops whenever a base-62 midpoint exists and refuse impossible zero gaps", () => {
+  for (const [after, before] of [["10", "20"], [null, "10"], ["10", null], ["10", "101"]] as const) {
+    const mid = rankBetween(after, before, "drag")
+    assert.ok((after === null || after < mid) && (before === null || mid < before))
+  }
+  for (const [after, before] of [["1", "10"], [null, "0"], ["10", "100"]] as const) {
+    assert.throws(() => rankBetween(after, before, "drag"))
+  }
+})

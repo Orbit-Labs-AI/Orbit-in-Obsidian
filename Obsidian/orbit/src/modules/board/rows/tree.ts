@@ -5,6 +5,7 @@ export interface Branch<T> {
   id: string
   item: T
   occurrence: number
+  content: string
   order: Value[]
   parent: Branch<T> | undefined
   children: Branch<T>[]
@@ -13,34 +14,78 @@ export interface Branch<T> {
   visited: 0 | 1 | 2
 }
 
+function canonical(value: unknown, seen: WeakSet<object>): string {
+  if (value === null) return "null"
+  if (value === undefined) return "undefined"
+  if (typeof value === "boolean") return value ? "true" : "false"
+  if (typeof value === "number") return Object.is(value, -0) ? "n:-0" : "n:" + String(value)
+  if (typeof value === "bigint") return "bi:" + value.toString()
+  if (typeof value === "string") return JSON.stringify(value)
+  if (typeof value === "symbol") return "sym:" + String(value)
+  if (typeof value !== "object") return "fn"
+  if (seen.has(value)) return "[cycle]"
+  seen.add(value)
+  let text: string
+  if (Array.isArray(value)) {
+    text = "[" + value.map(item => canonical(item, seen)).join(",") + "]"
+  } else if (value instanceof Date) {
+    text = "date:" + String(value.getTime())
+  } else {
+    const keys = Object.keys(value).sort((a, b) => a < b ? -1 : a > b ? 1 : 0)
+    text = "{" + keys.map(key => JSON.stringify(key) + ":" + canonical(Reflect.get(value, key), seen)).join(",") + "}"
+  }
+  seen.delete(value)
+  return text
+}
+
 export function forest<T>(items: readonly T[], source: BoardSource<T>, order: ReturnType<typeof query<T>>["order"], issues: BoardIssue[]) {
   const index = new Map<string, Branch<T>>()
-  const duplicates = new Map<string, number>()
+  const duplicateGroups = new Map<string, Branch<T>[]>()
   const nodes = items.map(item => {
     const id = source.id(item)
-    const occurrence = index.has(id) ? (duplicates.get(id) ?? 0) + 1 : 0
     const node: Branch<T> = {
-      id, item, occurrence, order: order.map(sort => sort.key(item, id)), parent: undefined,
+      id, item, occurrence: 0, content: "", order: order.map(sort => sort.key(item, id)), parent: undefined,
       children: [], path: [], home: null, visited: 0,
     }
-    if (!occurrence) index.set(id, node)
+    const existing = index.get(id)
+    if (!existing) index.set(id, node)
     else {
-      if (occurrence === 1) issues.push({ kind: "duplicate-id", id })
-      duplicates.set(id, occurrence)
+      let group = duplicateGroups.get(id)
+      if (!group) {
+        group = [existing]
+        duplicateGroups.set(id, group)
+      }
+      group.push(node)
     }
     return node
   })
-  if (order.length) nodes.sort((a, b) => {
+  if (duplicateGroups.size) {
+    const fieldNames = Object.keys(source.fields).sort((a, b) => a < b ? -1 : a > b ? 1 : 0)
+    for (const [id, group] of duplicateGroups) {
+      issues.push({ kind: "duplicate-id", id })
+      for (const node of group) {
+        node.content = canonical([
+          source.parent?.(node.item) ?? null,
+          fieldNames.map(name => [name, source.fields[name]!.read(node.item)]),
+          node.item,
+        ], new WeakSet())
+      }
+      group.sort((a, b) => a.content === b.content ? 0 : a.content < b.content ? -1 : 1)
+      for (let i = 0; i < group.length; i++) group[i]!.occurrence = i
+    }
+  }
+  nodes.sort((a, b) => {
     for (let i = 0; i < order.length; i++) {
       const delta = order[i]!.compareValues(a.order[i]!, b.order[i]!)
       if (delta) return delta
     }
-    return a.id === b.id ? 0 : a.id < b.id ? -1 : 1
+    if (a.id !== b.id) return a.id < b.id ? -1 : 1
+    return a.content === b.content ? 0 : a.content < b.content ? -1 : 1
   })
   for (const node of nodes) {
     const parent = source.parent?.(node.item)
     if (!parent) continue
-    if (duplicates.has(parent)) issues.push({ kind: "ambiguous-parent", id: node.id, parent })
+    if (duplicateGroups.has(parent)) issues.push({ kind: "ambiguous-parent", id: node.id, parent })
     else if (!index.has(parent)) issues.push({ kind: "missing-parent", id: node.id, parent })
     else node.parent = index.get(parent)
   }

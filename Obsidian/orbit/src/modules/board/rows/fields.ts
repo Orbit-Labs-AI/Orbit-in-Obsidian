@@ -1,5 +1,5 @@
-import { compileFilter, type FieldValue } from "../../../shared/filter.ts"
-import type { BoardIssue, BoardSource, BoardView, Field, Value } from "./types.ts"
+import { compileFilter, resolveFilter, type FieldValue } from "../../../shared/filter.ts"
+import type { BoardIssue, BoardSource, BoardView, Field, HiddenState, Value } from "./types.ts"
 import { rankKey } from "./rank.ts"
 
 export function fieldOf<T>(source: BoardSource<T>, name: string): Field<T> | undefined {
@@ -55,7 +55,7 @@ export function query<T>(source: BoardSource<T>, view: BoardView, issues: BoardI
     return { name, test: (item: T) => !!field && accepts(field.read(item)) }
   })
   const hidden = {
-    done: 0, canceled: 0, archived: 0, search: 0, folded: 0,
+    done: 0, canceled: 0, archived: 0, search: 0, collapsed: 0,
     filters: Object.fromEntries(filters.map(f => [f.name, 0])),
   }
   const search = view.search?.trim()
@@ -64,9 +64,36 @@ export function query<T>(source: BoardSource<T>, view: BoardView, issues: BoardI
     return source.id(item).toLowerCase().includes(needle)
       || Object.values(source.fields).some(f => String(f.read(item) ?? "").toLowerCase().includes(needle))
   })
-  const status = fieldOf(source, "status")
-  const explicit = view.filters?.status
-  const requested = (state: string) => Array.isArray(explicit) && explicit.includes(state)
+  const hiddenStates: readonly HiddenState[] = ["archived", "canceled", "done"]
+  const requested = (state: HiddenState) => {
+    const rules = source.states?.[state]
+    if (!rules || !view.filters) return false
+    for (const [name, values] of Object.entries(rules)) {
+      if (!Object.hasOwn(view.filters, name)) continue
+      const resolved = resolveFilter(view.filters[name]!, source.context)
+      if (Array.isArray(resolved) && resolved.some(value => values.includes(value))) return true
+    }
+    return false
+  }
+  const stateMatchers = source.state ? [] : hiddenStates.flatMap(state => {
+    const rules = source.states?.[state]
+    if (!rules) return []
+    const checks = Object.entries(rules).flatMap(([name, values]) => {
+      const field = fieldOf(source, name)
+      if (!field || !values.length) return []
+      const set = new Set(values)
+      const has = (value: Value | undefined) => set.has(value === "" || value === undefined ? null : value)
+      return [(item: T) => {
+        const raw = field.read(item)
+        return typeof raw === "object" && raw !== null ? (raw.length ? raw.some(has) : has(null)) : has(raw)
+      }]
+    })
+    return checks.length ? [{ state, test: (item: T) => checks.some(check => check(item)) }] : []
+  })
+  const stateOf = source.state ?? ((item: T): "open" | HiddenState => {
+    for (const matcher of stateMatchers) if (matcher.test(item)) return matcher.state
+    return "open"
+  })
   const done = view.done === "all" || requested("done") ? Infinity : Math.max(0, Math.floor(view.done ?? 0))
   const canceled = view.showCanceled || requested("canceled")
   const archived = requested("archived")
@@ -81,7 +108,7 @@ export function query<T>(source: BoardSource<T>, view: BoardView, issues: BoardI
       hidden.search++
       return false
     }
-    const state = source.state ? source.state(item) : status?.read(item)
+    const state = stateOf(item)
     if ((state === "done" && shownDone++ >= done) || (state === "canceled" && !canceled) || (state === "archived" && !archived)) {
       hidden[state]++
       return false

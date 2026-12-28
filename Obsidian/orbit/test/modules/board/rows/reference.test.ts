@@ -14,6 +14,7 @@ interface Thing {
 
 const source: BoardSource<Thing> = {
   id: t => t.id, parent: t => t.parent,
+  states: { done: { status: ["done"] } },
   fields: {
     project: { read: t => t.project }, status: { read: t => t.status },
     estimate: { read: t => t.estimate, sum: true }, waiting: { read: t => t.waiting },

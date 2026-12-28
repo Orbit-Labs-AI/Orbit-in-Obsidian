@@ -58,12 +58,13 @@ test("This visit wins over this account's device choices, then team defaults, pe
     id: item => item, parent: item => item === "child" ? "abc" : null,
     fields: { project: { read: () => "kit:1" } },
   }, { ...view, filters: {}, order: [] })
-  assert.equal(result.hidden.folded, 2)
+  assert.equal(result.hidden.collapsed, 2)
+  assert.equal("folded" in view, false)
   const decisions = migrateView({ team, device, visit: { folded: { "decisions:archived": false } } }, "decisions")
-  assert.equal(decisions.folded?.["decisions:archived"], false)
-  assert.equal(migrateView({ team, device }, "decisions").folded?.["decisions:archived"], true)
-  assert.equal(migrateView({ team }, "decisions").folded?.["decisions:archived"], false)
-  assert.equal(migrateView({}, "decisions").folded?.["decisions:archived"], true)
+  assert.equal(decisions.collapsed?.["decisions:archived"], false)
+  assert.equal(migrateView({ team, device }, "decisions").collapsed?.["decisions:archived"], true)
+  assert.equal(migrateView({ team }, "decisions").collapsed?.["decisions:archived"], false)
+  assert.equal(migrateView({}, "decisions").collapsed?.["decisions:archived"], true)
   assert.equal(migrateView({ team }, "mentions").broadcast, false)
   assert.equal(migrateView({ team }, "posts").state, "resolved")
   assert.deepEqual(migrateView({ team }, "posts").filters, { kind: ["document"] })
@@ -107,4 +108,38 @@ test("Legacy due filters use current facts and calendar names; dev.23 included t
   assert.deepEqual(due("none"), { due: [null] })
   assert.deepEqual(due("overdue"), { overdue: [true] })
   assert.deepEqual(due("today", "none"), { dueWindow: ["today", "none"] })
+})
+
+test("migrateView repairs null groupBy, undefined overrides, empty sortBy, label+labels merging and @involved", () => {
+  assert.equal(readView({ groupBy: null }).group, null)
+  assert.equal(readView({ groupBy: "" }).group, null)
+  assert.deepEqual(readView({ sortBy: "" }).order, [{ field: "created", direction: "desc" }])
+
+  const layered = migrateView({
+    team: { sorts: { tasks: "due" }, groupBy: "project", density: "compact" },
+    visit: { sort: undefined, groupBy: undefined, density: undefined },
+  })
+  assert.deepEqual(layered.order, [{ field: "due", direction: "asc" }])
+  assert.equal(layered.group, "project")
+  assert.equal(layered.density, "compact")
+
+  assert.deepEqual(readView({ filters: { label: "a\nb", labels: ["b", "c"] } }).filters, { tags: ["a", "b", "c"] })
+
+  const involvedView = readView({ filters: { assignee: "@involved" } })
+  assert.deepEqual(involvedView.filters, { involved: [{ ref: "me" }] })
+  assert.equal(JSON.stringify(involvedView).includes("@involved"), false)
+
+  const noField = boardRows(["a"], { id: x => x, fields: { assignees: { read: () => ["alice"] } }, context: { me: "alice" } }, { ...involvedView, group: null, order: [] })
+  assert.equal(noField.count, 0)
+  assert.deepEqual(noField.issues, [{ kind: "unknown-field", field: "involved" }])
+
+  const withField = boardRows(
+    [{ id: "a", people: ["alice"] }, { id: "b", people: ["bob"] }],
+    { id: x => x.id, fields: { involved: { read: x => x.people } }, context: { me: "alice" } },
+    { ...involvedView, group: null, order: [] },
+  )
+  assert.deepEqual(withField.cells[0]!.rows.map(r => r.id), ["a"])
+  assert.deepEqual(readView({ filters: { assignees: ["@involved", "bob"] } }).filters, {
+    involved: [{ ref: "me" }], assignees: ["bob"],
+  })
 })

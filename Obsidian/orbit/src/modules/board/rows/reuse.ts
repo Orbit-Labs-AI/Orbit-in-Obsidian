@@ -34,7 +34,7 @@ function sameData(a: unknown, b: unknown, seen?: WeakMap<object, object>): boole
 
 function sameRow<T>(a: ItemRow<T>, b: ItemRow<T>) {
   return sameData(a.item, b.item) && a.id === b.id && a.level === b.level && a.context === b.context
-    && a.folded === b.folded && samePlace(a, b) && samePlace(a.home, b.home)
+    && a.collapsed === b.collapsed && samePlace(a, b) && samePlace(a.home, b.home)
     && sameIds(a.path, b.path) && sameIds(a.children, b.children)
     && a.elsewhere.length === b.elsewhere.length
     && a.elsewhere.every((child, i) => child.id === b.elsewhere[i]!.id && samePlace(child, b.elsewhere[i]!))
@@ -51,7 +51,7 @@ export function reuseRows<T>(previous?: BoardRows<T>) {
   return {
     item(next: ItemRow<T>, index: number) {
       if (!previous) return next
-      let old = previous.rows[index]
+      let old: Head | ItemRow<T> | undefined = previous.rows[index]
       if (old?.key !== next.key) {
         if (!items) {
           items = new Map()
@@ -63,7 +63,7 @@ export function reuseRows<T>(previous?: BoardRows<T>) {
     },
     head(next: Head) {
       const old = heads.get(next.key)
-      if (!old || old.label !== next.label || old.count !== next.count || old.folded !== next.folded) return next
+      if (!old || old.label !== next.label || old.count !== next.count || old.collapsed !== next.collapsed) return next
       const names = Object.keys(old.sums)
       return names.length === Object.keys(next.sums).length && names.every(name => old.sums[name] === next.sums[name]) ? old : next
     },

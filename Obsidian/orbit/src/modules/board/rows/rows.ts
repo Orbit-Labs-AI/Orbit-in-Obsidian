@@ -60,12 +60,31 @@ function attach<T>(bucket: Bucket<T>, node: Branch<T>, levels: boolean, path: Br
   for (let i = path.length - 1; i >= 0; i--) bucket.nodes.push(path[i]!)
 }
 
+function issueTuple(issue: BoardIssue): readonly string[] {
+  return [
+    issue.kind,
+    "id" in issue ? issue.id : "",
+    "parent" in issue ? issue.parent : "",
+    "field" in issue ? issue.field : "",
+    "ref" in issue ? issue.ref : "",
+  ]
+}
+
+function compareIssues(a: BoardIssue, b: BoardIssue): number {
+  const left = issueTuple(a)
+  const right = issueTuple(b)
+  for (let i = 0; i < left.length; i++) {
+    if (left[i] !== right[i]) return left[i]! < right[i]! ? -1 : 1
+  }
+  return 0
+}
+
 export function boardRows<T>(items: readonly T[], source: BoardSource<T>, view: BoardView, previous?: BoardRows<T>): BoardRows<T> {
   const issues: BoardIssue[] = []
   const { include, hidden, order, resolve } = query(source, view, issues)
   const reuse = reuseRows(previous)
   const levels = view.levels !== false
-  const folded = (key: string) => view.folded?.[key] === true
+  const collapsed = (key: string) => view.collapsed?.[key] === true
   const sums = Object.entries(source.fields).filter(([, field]) => field.sum)
   const totals = (): Count => ({ count: 0, sums: Object.fromEntries(sums.map(([name]) => [name, 0])) })
   const total = totals()
@@ -114,7 +133,7 @@ export function boardRows<T>(items: readonly T[], source: BoardSource<T>, view: 
     const key = parent ? JSON.stringify([parent.key, axisKey]) : axisKey
     return reuse.head({
       kind, key, field, value, label, count: totals.count, sums: totals.sums,
-      empty: !totals.count, folded: folded(key) || folded(axisKey),
+      empty: !totals.count, collapsed: collapsed(key) || collapsed(axisKey),
     })
   }
 
@@ -138,12 +157,12 @@ export function boardRows<T>(items: readonly T[], source: BoardSource<T>, view: 
     for (const swimlane of [...column.keys()].sort(lanes.compare)) {
       const cell = column.get(swimlane)!
       const laneHead = view.swimlane ? head("swimlane", swimlane, cell, groupHead) : undefined
-      if (laneHead && !groupHead?.folded) rows.push(laneHead)
+      if (laneHead && !groupHead?.collapsed) rows.push(laneHead)
       const local: ItemRow<T>[] = []
       const cards: { row: ItemRow<T>; parts: ItemRow<T>[] }[] = []
       cells.push({ ...cell.place, count: cell.count, sums: cell.sums, rows: local, cards })
-      if (groupHead?.folded || laneHead?.folded) {
-        hidden.folded += cell.count
+      if (groupHead?.collapsed || laneHead?.collapsed) {
+        hidden.collapsed += cell.count
         continue
       }
       const contextKey = "context:" + JSON.stringify([view.group, group, view.swimlane, swimlane]) + ":"
@@ -153,22 +172,22 @@ export function boardRows<T>(items: readonly T[], source: BoardSource<T>, view: 
         const level = levels ? node.path.length : 0
         const context = node.home !== cell.place
         if (level > collapsedAt) {
-          if (!context) hidden.folded++
+          if (!context) hidden.collapsed++
           continue
         }
         const key = context ? contextKey + node.occurrence + ":" + node.id : itemKey(node.id, node.occurrence)
         const children = cell.children.get(node) ?? []
         const elsewhere: (Place & { id: string })[] = []
-        if (!context) {
+        if (levels && !context) {
           for (const child of node.children) {
             if (child.home && child.home !== cell.place) elsewhere.push({ id: child.id, ...child.home })
           }
         }
         const row = reuse.item({
           group, swimlane, kind: "item", key, id: node.id, item: node.item, context, home: node.home,
-          level, path: node.path, children, elsewhere, folded: !!children.length && folded(key),
+          level, path: node.path, children, elsewhere, collapsed: !!children.length && collapsed(key),
         }, rows.length)
-        collapsedAt = row.folded ? level : Infinity
+        collapsedAt = row.collapsed ? level : Infinity
         local.push(row)
         rows.push(row)
         if (context) {
@@ -183,5 +202,6 @@ export function boardRows<T>(items: readonly T[], source: BoardSource<T>, view: 
       }
     }
   }
+  if (issues.length > 1) issues.sort(compareIssues)
   return { ...total, rows, groups: groupHeads, swimlanes, cells, hidden, issues }
 }

@@ -17,7 +17,7 @@ const defaults: Record<BoardTab, Data> = {
     layout: "list", groupBy: "status", sort: "created", showDone: false, showCanceled: false,
     fields: ["priority", "labels", "project", "due", "assignees"],
   },
-  decisions: { sort: "priority", folded: { "decisions:archived": true } },
+  decisions: { sort: "priority", collapsed: { "decisions:archived": true } },
   mentions: { sort: "activity", broadcast: true },
   reviews: { sort: "updated" },
   posts: { sort: "activity", state: "unresolved" },
@@ -33,14 +33,14 @@ function data(v: unknown): Data {
 }
 
 function checked(v: Data): BoardView {
-  const { search, filters, group, swimlane, order, levels, folded, done, showCanceled, layout, fields, density } = v
+  const { search, filters, group, swimlane, order, levels, collapsed, done, showCanceled, layout, fields, density } = v
   if ((search !== undefined && typeof search !== "string")
       || (filters !== undefined && (!record(filters) || !Object.values(filters).every(isFilter)))
       || [group, swimlane].some(key => key != null && (typeof key !== "string" || !key))
       || (order !== undefined && (!Array.isArray(order) || !order.every(item =>
         record(item) && typeof item.field === "string" && item.field && (item.direction === undefined || item.direction === "asc" || item.direction === "desc"))))
       || [levels, showCanceled].some(flag => flag !== undefined && typeof flag !== "boolean")
-      || (folded !== undefined && (!record(folded) || !Object.values(folded).every(flag => typeof flag === "boolean")))
+      || (collapsed !== undefined && (!record(collapsed) || !Object.values(collapsed).every(flag => typeof flag === "boolean")))
       || (done !== undefined && done !== "all" && !(typeof done === "number" && Number.isSafeInteger(done) && done >= 0))
       || [layout, density].some(option => option !== undefined && typeof option !== "string")
       || (fields !== undefined && (!Array.isArray(fields) || !fields.every(key => typeof key === "string")))) {
@@ -56,19 +56,29 @@ export function readView(input: unknown): BoardView {
   return checked(input)
 }
 
+function definedEntries(record: Data): [string, unknown][] {
+  return Object.entries(record).filter(([, value]) => value !== undefined)
+}
+
 function preferences(input: unknown, tab: BoardTab): Data {
   const raw = data(input)
-  if (record(raw.tabs)) return data(raw.tabs[tab])
-  const { sortBy, sorts, directions, includeBroadcast, postsStatus, postsKind, archivedOpen, showSecondary, ...options } = raw
+  if (record(raw.tabs)) {
+    const tabOptions = Object.fromEntries(definedEntries(data(raw.tabs[tab])))
+    if (typeof tabOptions.sort === "string" && !tabOptions.sort.trim()) delete tabOptions.sort
+    return tabOptions
+  }
+  const { sortBy, sorts, directions, includeBroadcast, postsStatus, postsKind, archivedOpen, showSecondary, ...rest } = raw
+  const options = Object.fromEntries(definedEntries(rest))
   if (sortBy !== undefined) options.sort = sortBy
-  else if (record(sorts) && tab in sorts) options.sort = sorts[tab]
-  if (record(directions) && tab in directions) options.dir = directions[tab]
+  else if (record(sorts) && sorts[tab] !== undefined) options.sort = sorts[tab]
+  if (typeof options.sort === "string" && !options.sort.trim()) delete options.sort
+  if (record(directions) && directions[tab] !== undefined) options.dir = directions[tab]
   if (tab === "tasks") {
     if (options.showCanceled == null && typeof showSecondary === "boolean") options.showCanceled = showSecondary
   } else {
     for (const key of ["groupBy", "layout", "showDone", "showCanceled", "fields"]) delete options[key]
     if (tab === "mentions" && typeof includeBroadcast === "boolean") options.broadcast = includeBroadcast
-    if (tab === "decisions" && typeof archivedOpen === "boolean") options.folded = { "decisions:archived": !archivedOpen }
+    if (tab === "decisions" && typeof archivedOpen === "boolean") options.collapsed = { "decisions:archived": !archivedOpen }
     if (tab === "posts") {
       if (typeof postsStatus === "string") options.state = postsStatus
       if (typeof postsKind === "string" && postsKind !== "all") options.filters = { kind: [postsKind] }
@@ -81,7 +91,7 @@ function groupField(name: string) {
   return name === "assignee" ? "assignees" : name
 }
 
-function foldName(key: string) {
+function collapseName(key: string) {
   const colon = key.indexOf(":")
   if (colon < 0) return key
   const field = key.slice(0, colon)
@@ -112,19 +122,49 @@ function oldChoice(field: string, values: unknown, raw: Data): [string, unknown]
   return [field, values]
 }
 
+function addFilter(target: Data, key: string, value: unknown) {
+  const existing = target[key]
+  if (Array.isArray(existing) && Array.isArray(value)) {
+    const merged = [...existing]
+    for (const entry of value) {
+      const duplicate = merged.some(item => item === entry || (record(item) && record(entry) && item.ref === entry.ref))
+      if (!duplicate) merged.push(entry)
+    }
+    target[key] = merged
+  } else {
+    target[key] = value
+  }
+}
+
 function legacyFilters(raw: Data): Data {
-  const entries: [string, unknown][] = []
+  const result: Data = {}
   for (const [field, value] of Object.entries(raw)) {
-    if (field === "query" || value === "") continue
+    if (field === "query" || value === "" || value === undefined) continue
     const choices = typeof value === "string" ? value.split("\n").map(s => s.trim()).filter(Boolean) : value
     if (Array.isArray(choices) && !choices.length) continue
-    if (field === "assignee" && value === "@me") entries.push(["concerns", [{ ref: "me" }]])
-    else if (field === "assignee" || field === "assignees") {
+    if (field === "assignee" && Array.isArray(choices) && choices.length === 1 && choices[0] === "@me") {
+      addFilter(result, "concerns", [{ ref: "me" }])
+    } else if (field === "assignee" && Array.isArray(choices) && choices.length === 1 && choices[0] === "@involved") {
+      addFilter(result, "involved", [{ ref: "me" }])
+    } else if (field === "assignee" || field === "assignees") {
       const key = field === "assignee" && "assignees" in raw ? "member" : "assignees"
-      entries.push([key, Array.isArray(choices) ? choices.map(v => v === "@unassigned" ? null : v) : choices])
-    } else entries.push(oldChoice(field, choices, raw))
+      if (Array.isArray(choices)) {
+        const mapped: unknown[] = []
+        for (const choice of choices) {
+          if (choice === "@involved") addFilter(result, "involved", [{ ref: "me" }])
+          else if (choice === "@me") mapped.push({ ref: "me" })
+          else mapped.push(choice === "@unassigned" ? null : choice)
+        }
+        if (mapped.length) addFilter(result, key, mapped)
+      } else {
+        addFilter(result, key, choices)
+      }
+    } else {
+      const [key, next] = oldChoice(field, choices, raw)
+      addFilter(result, key, next)
+    }
   }
-  return Object.fromEntries(entries)
+  return result
 }
 
 export function migrateView({ team, device, saved, visit }: Dev23Views = {}, tab: BoardTab = "tasks"): BoardView {
@@ -133,18 +173,24 @@ export function migrateView({ team, device, saved, visit }: Dev23Views = {}, tab
     defaults[tab], preferences(team, tab), preferences(device, tab),
     preferences(shared.values ?? shared, tab), preferences(visit, tab),
   ]
-  const options: Data = { density: "comfortable", ...Object.fromEntries(layers.flatMap(layer => Object.entries(layer))) }
-  const { groupBy, sort, dir, showDone, filters, ...rest } = options
-  const field = String(sort)
+  const options: Data = {
+    density: "comfortable",
+    ...Object.fromEntries(layers.flatMap(layer => definedEntries(layer))),
+  }
+  const { groupBy, sort, dir, showDone, filters, folded: _legacyFolded, collapsed: _legacyCollapsed, ...rest } = options
+  const field = typeof sort === "string" && sort.trim() ? sort : String(defaults[tab].sort)
   const natural = ["priority", "created", "updated", "recent", "activity"].includes(field) ? "desc" : "asc"
   const direction = dir === "asc" || dir === "desc" ? dir : natural
-  const folded = Object.fromEntries(layers.flatMap(layer => Object.entries(data(layer.folded)).map(([key, value]) => [foldName(key), value])))
+  const collapsed = Object.fromEntries(layers.flatMap(layer => [
+    ...definedEntries(data(layer.folded)),
+    ...definedEntries(data(layer.collapsed)),
+  ].map(([key, value]) => [collapseName(key), value])))
   const raw = data(filters)
   return checked({
-    ...rest, version: 1, folded, order: [{ field, direction }], filters: legacyFilters(raw),
+    ...rest, version: 1, collapsed, order: [{ field, direction }], filters: legacyFilters(raw),
     ...(typeof raw.query === "string" ? { search: raw.query } : {}),
     ...(tab === "tasks" ? {
-      group: groupBy === "none" ? null : groupField(String(groupBy)),
+      group: groupBy == null || groupBy === "" || groupBy === "none" ? null : groupField(String(groupBy)),
       done: showDone ? "all" : 0,
       fields: Array.isArray(rest.fields) ? rest.fields.map(name => name === "labels" ? "tags" : name) : [],
     } : {}),

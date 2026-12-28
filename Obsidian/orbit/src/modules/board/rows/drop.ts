@@ -8,7 +8,7 @@ export type DropTarget =
   | { kind: "onto"; id: string | null }
   | { kind: "between"; after: string | null; before: string | null; changeId: string }
 
-type Refusal = "missing-id" | "ambiguous-id" | "cycle" | "read-only" | "invalid-gap" | "sorted"
+type Refusal = "missing-id" | "ambiguous-id" | "cycle" | "read-only" | "invalid-gap" | "equal-ranks" | "sorted"
   | "different-parents" | "different-cells" | "no-group" | "would-clear-others" | "no-change"
 
 export type DropPlan =
@@ -42,10 +42,12 @@ export function planDrop<T>(items: readonly T[], source: BoardSource<T>, view: B
       if (reason) return { ok: false, reason }
       neighbours.push(index.get(key)!)
     }
-    const parent = (other: T) => source.parent?.(other) || null
-    const into = parent(neighbours[0]!)
-    if (neighbours.some(other => parent(other) !== into)) return { ok: false, reason: "different-parents" }
-    requested.set("parent", into)
+    if (view.levels !== false) {
+      const parent = (other: T) => source.parent?.(other) || null
+      const into = parent(neighbours[0]!)
+      if (neighbours.some(other => parent(other) !== into)) return { ok: false, reason: "different-parents" }
+      requested.set("parent", into)
+    }
     for (const axis of axes) {
       const name = view[axis]
       if (!name) continue
@@ -64,6 +66,9 @@ export function planDrop<T>(items: readonly T[], source: BoardSource<T>, view: B
     const reverse = view.order[0].direction === "desc"
     const low = position(reverse ? before : after)
     const high = position(reverse ? after : before)
+    if (low !== null && high !== null && low === high) {
+      return { ok: false, reason: "equal-ranks" }
+    }
     if (!validGap(low, high)) {
       return { ok: false, reason: "invalid-gap" }
     }
@@ -91,15 +96,18 @@ export function planDrop<T>(items: readonly T[], source: BoardSource<T>, view: B
     if (first(current) === value) continue
     if (!field.writable || source.canEdit?.(item, name, value) === false) return { ok: false, reason: "read-only", field: name }
     if (name === "parent") {
-      if (value !== null && typeof value !== "string") return { ok: false, reason: "missing-id" }
-      const visited = new Set([id])
-      let parent = value
-      while (parent !== null) {
-        if (visited.has(parent)) return { ok: false, reason: "cycle" }
-        const reason = unavailable(parent)
+      if (value !== null) {
+        if (typeof value !== "string") return { ok: false, reason: "missing-id" }
+        const reason = unavailable(value)
         if (reason) return { ok: false, reason }
-        visited.add(parent)
-        parent = source.parent?.(index.get(parent)!) || null
+        const visited = new Set([id])
+        let parent: string | null = value
+        while (parent !== null) {
+          if (visited.has(parent)) return { ok: false, reason: "cycle" }
+          if (duplicates.has(parent) || !index.has(parent)) break
+          visited.add(parent)
+          parent = source.parent?.(index.get(parent)!) || null
+        }
       }
     }
     if (field.multiple || Array.isArray(current)) {

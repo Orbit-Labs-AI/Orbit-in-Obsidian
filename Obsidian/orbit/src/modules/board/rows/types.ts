@@ -1,6 +1,8 @@
 import type { FieldInfo, FieldValue, FilterContext, FilterIssue, Filters, Value } from "../../../shared/filter.ts"
 export type { Filter, Filters, Value } from "../../../shared/filter.ts"
 
+export type HiddenState = "done" | "canceled" | "archived"
+
 export interface BoardView {
   readonly version: 1
   readonly search?: string
@@ -9,7 +11,7 @@ export interface BoardView {
   readonly swimlane?: string | null
   readonly order?: readonly Order[]
   readonly levels?: boolean
-  readonly folded?: Readonly<Record<string, boolean>>
+  readonly collapsed?: Readonly<Record<string, boolean>>
   readonly done?: "all" | number
   readonly showCanceled?: boolean
   readonly layout?: string
@@ -30,7 +32,8 @@ export interface BoardSource<T> {
   readonly fields: Readonly<Record<string, Field<T>>>
   readonly context?: FilterContext
   match?(item: T, search: string): boolean
-  state?(item: T): "open" | "done" | "canceled" | "archived"
+  state?(item: T): "open" | HiddenState
+  readonly states?: Readonly<Partial<Record<HiddenState, Readonly<Record<string, readonly Value[]>>>>>
   readonly reparent?: boolean
   canEdit?(item: T, field: string, value: Value): boolean
 }
@@ -61,7 +64,7 @@ export interface ItemRow<T> extends Place {
   readonly path: readonly string[]
   readonly children: readonly string[]
   readonly elsewhere: readonly (Place & { id: string })[]
-  readonly folded: boolean
+  readonly collapsed: boolean
 }
 
 export interface Totals {
@@ -76,7 +79,7 @@ export interface Head extends Totals {
   readonly value: Value
   readonly label: string
   readonly empty: boolean
-  readonly folded: boolean
+  readonly collapsed: boolean
 }
 
 export interface Cell<T> extends Place, Totals {
@@ -101,7 +104,7 @@ export interface BoardRows<T> extends Totals {
     readonly archived: number
     readonly search: number
     readonly filters: Readonly<Record<string, number>>
-    readonly folded: number
+    readonly collapsed: number
   }
   readonly issues: readonly BoardIssue[]
 }

@@ -17,12 +17,17 @@ export function rankKey(rank: number | string | null | undefined, id: string): s
 }
 
 function validRank(rank: string): boolean {
-  return /^[0-9A-Za-z]*[1-9A-Za-z]$/.test(rank)
+  return /^[0-9A-Za-z]+$/.test(rank)
 }
 
 export function validGap(after: string | null, before: string | null) {
-  return (after === null || validRank(after)) && (before === null || validRank(before))
-    && (after === null || before === null || after < before)
+  if ((after !== null && !validRank(after)) || (before !== null && !validRank(before))) return false
+  if (after !== null && before !== null && !(after < before)) return false
+  if (before !== null) {
+    const prefix = after ?? ""
+    if (before.startsWith(prefix) && /^0+$/.test(before.slice(prefix.length))) return false
+  }
+  return true
 }
 
 export function rankBetween(after: string | null, before: string | null, changeId: string): string {
