@@ -1,6 +1,6 @@
 import { ChangeSet, Text, type TransactionSpec } from "@codemirror/state";
 import type { EditorView } from "@codemirror/view";
-import { pickStands } from "./picks.ts";
+import { EMPTY_PICKS, partitionPicks, type PickState } from "./picks.ts";
 import type { Picked } from "./types.ts";
 
 export interface TextHunk {
@@ -144,14 +144,19 @@ export function bring(view: EditorView, text: string, spec: TransactionSpec): vo
   view.dispatch({ ...(hunks.length ? { changes: hunks } : {}), ...spec });
 }
 
-export function remapPicks(before: string, after: string, picks: readonly Picked[]): readonly Picked[] {
-  if (!picks.length) return [];
+export function remapAllPicks(
+  before: string,
+  after: string,
+  picks: readonly Picked[],
+  forced?: ReadonlySet<string>,
+): PickState {
+  if (!picks.length) return EMPTY_PICKS;
   const afterDoc = Text.of(after.split("\n"));
-  if (before === after) return picks.filter(pick => pickStands(afterDoc, pick));
+  if (before === after) return partitionPicks(afterDoc, picks, forced);
   const hunks = diffHunks(before, after);
-  if (!hunks.length) return picks.filter(pick => pickStands(afterDoc, pick));
+  if (!hunks.length) return partitionPicks(afterDoc, picks, forced);
   const changes = ChangeSet.of(hunks, before.length);
-  const kept: Picked[] = [];
+  const intact: Picked[] = [];
   for (const pick of picks) {
     const mutated = hunks.some(
       hunk =>
@@ -161,10 +166,13 @@ export function remapPicks(before: string, after: string, picks: readonly Picked
     if (mutated) continue;
     const from = changes.mapPos(pick.from, 1);
     const to = changes.mapPos(pick.to, -1);
-    const next: Picked = { ...pick, from, to };
-    if (pickStands(afterDoc, next)) kept.push(next);
+    intact.push({ ...pick, from, to });
   }
-  return kept;
+  return partitionPicks(afterDoc, intact, forced);
+}
+
+export function remapPicks(before: string, after: string, picks: readonly Picked[]): readonly Picked[] {
+  return remapAllPicks(before, after, picks).picks;
 }
 
 export function mergePicks(first: readonly Picked[], second: readonly Picked[]): readonly Picked[] {
