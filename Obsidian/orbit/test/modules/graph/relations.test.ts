@@ -1,0 +1,97 @@
+import assert from "node:assert/strict";
+import { test } from "node:test";
+import { Relations, type GraphTask } from "../../../src/modules/graph/relations.ts";
+
+function task(id: string, fields: Partial<GraphTask> = {}): GraphTask {
+  return { id, state: "open", ...fields };
+}
+
+test("a parent points to its part, a prerequisite to its follower, related appears once on both sides", () => {
+  const graph = new Relations([
+    task("a"), task("b", { parent: "a", blockedBy: ["c", "c"], related: ["d", "b", "d"] }),
+    task("c"), task("d", { related: ["b"] }), task("e", { related: ["b"] }),
+  ]);
+  assert.deepEqual(graph.edges.map(({kind, from, to}) => [kind, from, to]), [
+    ["parent", "a", "b"], ["blocks", "c", "b"], ["related", "b", "d"], ["related", "b", "e"],
+  ]);
+  assert.deepEqual(graph.related("b"), ["d", "e"]);
+  assert.deepEqual(graph.related("e"), ["b"]);
+});
+
+test("the picker and the write guard share all seven refusals, including inline and existing links", () => {
+  const graph = new Relations([
+    task("p"), task("c", { parent: "p" }), task("g", { parent: "c" }), task("w", { blockedBy: ["p"] }),
+    task("x", { conflicted: true }), task("i", { inline: true }), task("m", { kind: "other" }),
+    task("free"), task("other"), task("inlinePart", { parent: "p", inline: true, blockedBy: ["w"] }),
+  ]);
+  assert.equal(graph.refusal("related", "p", "p")?.code, "self");
+  assert.equal(graph.refusal("related", "p", "gone")?.code, "missing");
+  assert.equal(graph.refusal("related", "p", "m")?.code, "notTask");
+  assert.equal(graph.refusal("related", "x", "p")?.code, "conflicted");
+  assert.equal(graph.refusal("parent", "free", "i")?.code, "inline");
+  assert.equal(graph.refusal("blocks", "free", "i")?.code, "inline");
+  assert.equal(graph.refusal("parent", "g", "p")?.code, "cycle");
+  assert.equal(graph.refusal("blocks", "p", "g")?.code, "family");
+  assert.equal(graph.refusal("blocks", "g", "p")?.code, "family");
+  assert.equal(graph.refusal("parent", "w", "p")?.code, "cycle");
+  assert.equal(graph.refusal("parent", "p", "inlinePart"), undefined);
+  assert.equal(graph.refusal("blocks", "w", "inlinePart"), undefined);
+  assert.equal(graph.refusal("related", "free", "i"), undefined);
+  assert.equal(graph.refusal("blocks", "i", "free"), undefined);
+  assert.equal(graph.refusal("parent", "p", "c"), undefined);
+  assert.equal(graph.refusal("blocks", "p", "w"), undefined);
+  assert.equal(graph.refusal("blocks", "free", "other"), undefined);
+});
+
+test("a refusal explains A waits for B, B for C, C for A, in the order a person reads it", () => {
+  const graph = new Relations([task("A"), task("B", { blockedBy: ["C"] }), task("C", { blockedBy: ["A"] })]);
+  assert.deepEqual(graph.refusal("blocks", "B", "A"), {
+    code: "cycle", path: ["A", "B", "C", "A"], via: ["waitsFor", "waitsFor", "waitsFor"],
+  });
+});
+
+test("moving a subtree cannot make a prerequisite a relative or close a loop through a frame", () => {
+  const graph = new Relations([
+    task("p"), task("q", { parent: "p" }), task("s"), task("c", { parent: "s", blockedBy: ["p"] }),
+    task("x", { blockedBy: ["s"] }), task("y", { blockedBy: ["x"] }),
+  ]);
+  assert.equal(graph.refusal("parent", "q", "s")?.code, "family");
+  assert.equal(graph.refusal("parent", "s", "y")?.code, "cycle");
+  assert.deepEqual(graph.refusal("blocks", "y", "c"), {
+    code: "cycle", path: ["c", "y", "x", "s", "c"], via: ["waitsFor", "waitsFor", "waitsFor", "contains"],
+  });
+  assert.equal(graph.refusal("parent", "p", "s")?.code, "family");
+});
+
+test("a merge marks exactly the directed relations on a circle, never a related line", () => {
+  const graph = new Relations([
+    task("a", { blockedBy: ["c"] }), task("b", { parent: "a" }),
+    task("c", { blockedBy: ["b"], related: ["a"] }), task("d", { parent: "a" }),
+  ]);
+  assert.deepEqual(graph.edges.filter(edge => edge.cycle).map(edge => [edge.kind, edge.from, edge.to]), [
+    ["blocks", "c", "a"], ["parent", "a", "b"], ["blocks", "b", "c"],
+  ]);
+  assert.deepEqual(graph.cycles.map(c => c.path), [["a", "c", "b", "a"]]);
+});
+
+test("preparing once reads no records again; re-reading sees in-place edits and replacements", () => {
+  const before = "11111111-2222-3333-4444-555555555555", after = "11111111-2922-3333-4444-555555555555";
+  const blockedBy: string[] = [], related: string[] = [];
+  const child = { ...task("child"), blockedBy, related, parent: before };
+  const records = [task(before), task(after), child, task("x"), task("y")];
+  const first = new Relations(records);
+  child.parent = after;
+  blockedBy.push("x");
+  related.push("y");
+  records[0] = task(before, { conflicted: true });
+  const second = new Relations(records);
+  assert.equal(first.refusal("blocks", before, "child")?.code, "family");
+  assert.equal(first.refusal("related", before, "x"), undefined);
+  assert.deepEqual(first.related("y"), []);
+  assert.equal(second.refusal("blocks", after, "child")?.code, "family");
+  assert.equal(second.refusal("related", before, "x")?.code, "conflicted");
+  assert.deepEqual(second.related("y"), ["child"]);
+  assert.equal(second.refusal("blocks", "child", "x")?.code, "cycle");
+  records[0] = task(before, { kind: "other" });
+  assert.equal(new Relations(records).refusal("related", before, "x")?.code, "notTask");
+});
