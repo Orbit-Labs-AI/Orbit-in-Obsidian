@@ -1,0 +1,271 @@
+import { strict as assert } from "node:assert";
+import fs, { mkdir, mkdtemp, readdir, rename, rm, writeFile } from "node:fs/promises";
+import { registerHooks, syncBuiltinESMExports } from "node:module";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { test, type TestContext } from "node:test";
+import { computer } from "../../../src/platform/desktop/disk.ts";
+import { device, hash, random } from "../../../src/platform/host/device.ts";
+import { phone } from "../../../src/platform/host/disk.ts";
+import { kernel, type Host } from "../../../src/platform/host/kernel.ts";
+import { owner } from "../../../src/platform/host/owner.ts";
+import { offline, projection, recover } from "../../../src/platform/host/storage.ts";
+import { Orbit, switchModule, type Name } from "../../../src/kernel/index.ts";
+import { Disk as Memory, Time } from "../../kernel/store/disk.ts";
+
+async function folder(t: TestContext) {
+  const root = await mkdtemp(join(tmpdir(), "orbit-review-"));
+  t.after(() => rm(root, { force: true, recursive: true }));
+  return root;
+}
+
+function profile(t: TestContext) {
+  const rows = new Map<string, unknown>();
+  const request = (result: unknown) => {
+    const one: { result: unknown; onsuccess?: () => void } = { result };
+    queueMicrotask(() => one.onsuccess?.());
+    return one;
+  };
+  const store = {
+    getAll: (key: string) => request(rows.has(key) ? [structuredClone(rows.get(key))] : []),
+    put: (value: unknown, key: string) => { rows.set(key, structuredClone(value)); },
+    delete: (key: string) => { rows.delete(key); },
+    openKeyCursor(start: string) {
+      const keys = [...rows.keys()].filter(key => key >= start).sort();
+      const one: { result: unknown; onsuccess?: () => void } = { result: null };
+      const step = () => {
+        const key = keys.shift();
+        one.result = key === undefined ? null : { key, continue: () => queueMicrotask(step) };
+        one.onsuccess?.();
+      };
+      queueMicrotask(step);
+      return one;
+    },
+  };
+  const db = {
+    close() {},
+    transaction() {
+      const tx: { oncomplete?: () => void; objectStore: () => typeof store } = { objectStore: () => store };
+      setImmediate(() => tx.oncomplete?.());
+      return tx;
+    },
+  };
+  Object.assign(globalThis, { indexedDB: { open: () => request(db) }, IDBKeyRange: { lowerBound: (key: string) => key } });
+  t.after(() => { Reflect.deleteProperty(globalThis, "indexedDB"); });
+}
+
+function place(root: string) {
+  return { folder: root, files: computer(root) };
+}
+
+test("a computer that cannot flush a folder, such as Windows, still saves", async t => {
+  const root = await folder(t), open = fs.open;
+  fs.open = async (path, flags, mode) => {
+    const handle = await open(path, flags, mode);
+    if ((await handle.stat()).isDirectory()) handle.sync = async () => { throw Object.assign(new Error("EPERM: operation not permitted, fsync"), { code: "EPERM" }); };
+    return handle;
+  };
+  syncBuiltinESMExports();
+  t.after(() => { fs.open = open; syncBuiltinESMExports(); });
+  await computer(root).write("log/me/one.jsonl", "act");
+});
+
+test("a vault renamed only in upper and lower case keeps its device", async t => {
+  profile(t);
+  const root = await folder(t), old = join(root, "team"), now = join(root, "Team"), life = new AbortController();
+  await mkdir(old);
+  const before = await owner(place(old), life.signal, () => {});
+  await before.local.write(new Map([["draft", "unsent"]]));
+  await before.close();
+  await rename(old, now);
+  const after = await owner(place(now), life.signal, () => {});
+  const draft = (await after.local.read(["draft"])).get("draft");
+  await after.close();
+  assert.equal(draft, "unsent");
+});
+
+test("a different vault in the old folder cannot open its predecessor's drafts", async t => {
+  profile(t);
+  const root = await folder(t), path = join(root, "vault"), parked = join(root, "backup"), life = new AbortController();
+  await mkdir(path);
+  const first = await owner(place(path), life.signal, () => {});
+  await first.local.write(new Map([["draft", "private"]]));
+  await first.close();
+  await rename(path, parked);
+  await mkdir(path);
+  const replacement = await owner(place(path), life.signal, () => {});
+  const leaked = (await replacement.local.read(["draft"])).has("draft");
+  assert.equal(replacement.registration?.offer, undefined, "a new empty vault must not be asked to restore a previous one");
+  await replacement.close();
+  const original = await owner(place(parked), life.signal, () => {});
+  assert.equal((await original.local.read(["draft"])).get("draft"), "private");
+  await original.close();
+  assert.equal(leaked, false);
+});
+
+test("an old folder that cannot be looked at does not make this one read-only", async t => {
+  profile(t);
+  const root = await folder(t), old = join(root, "archive/team"), copy = join(root, "copy"), life = new AbortController();
+  await mkdir(old, { recursive: true });
+  await (await owner(place(old), life.signal, () => {})).close();
+  await fs.cp(old, copy, { recursive: true });
+  await rm(join(root, "archive"), { recursive: true });
+  await writeFile(join(root, "archive"), "");
+  const here = await owner(place(copy), life.signal, () => {}), writable = here.writable();
+  await here.close();
+  assert.ok(writable);
+});
+
+test("a marker that a carrier brings does not cost this folder its device and drafts", async t => {
+  profile(t);
+  const root = await folder(t), life = new AbortController();
+  const first = await owner(place(root), life.signal, () => {});
+  await first.local.write(new Map([["draft", "unsent"]]));
+  await first.close();
+  assert.equal(await computer(root).read(".vault"), undefined);
+  await computer(root).write(".vault", "a".repeat(32));
+  const second = await owner(place(root), life.signal, () => {});
+  const draft = (await second.local.read(["draft"])).get("draft");
+  await second.close();
+  assert.equal(draft, "unsent");
+});
+
+test("an original that returns after its copy was opened is told what it lost", async t => {
+  profile(t);
+  const root = await folder(t), drive = join(root, "drive"), away = join(root, "away"), copy = join(root, "copy"), life = new AbortController();
+  await mkdir(drive);
+  const original = await owner(place(drive), life.signal, () => {});
+  await original.local.write(new Map([["draft", "unsent"]]));
+  await original.close();
+  await fs.cp(drive, copy, { recursive: true });
+  await rename(drive, away);
+  await (await owner(place(copy), life.signal, () => {})).close();
+  await rename(away, drive);
+  const said: Name[] = [];
+  const back = await owner(place(drive), life.signal, words => said.push(words));
+  const draft = (await back.local.read(["draft"])).get("draft");
+  await back.close();
+  assert.ok(draft === "unsent" || said.length > 0, "the drafts are gone and nobody said so");
+});
+
+function obsidian() {
+  const files = new Map<string, string>(), dirs = new Set<string>();
+  const within = (dir: string) => (path: string) => path.slice(0, path.lastIndexOf("/")) === dir;
+  return {
+    async stat(path: string) {
+      if (!files.has(path) && !dirs.has(path)) return null;
+      return { type: files.has(path) ? "file" as const : "folder" as const, size: files.get(path)?.length ?? 0, mtime: 1, ctime: 1 };
+    },
+    async list(dir: string) { return { files: [...files.keys()].filter(within(dir)), folders: [...dirs].filter(within(dir)) }; },
+    async mkdir(dir: string) { dirs.add(dir); },
+    async read(path: string) { return files.get(path)!; },
+    async write(path: string, text: string) { files.set(path, text); },
+    async remove(path: string) { files.delete(path); },
+    async rename(from: string, to: string) {
+      if (files.has(to) || dirs.has(to)) throw new Error("Destination file already exists!");
+      files.set(to, files.get(from)!);
+      files.delete(from);
+    },
+  };
+}
+
+test("a phone can replace a file, although Obsidian refuses to rename onto one", async () => {
+  const adapter = obsidian(), disk = phone(adapter);
+  await disk.write("log/me/one.jsonl", "old");
+  await disk.write("log/me/one.jsonl", "new");
+  assert.equal(await disk.read("log/me/one.jsonl"), "new");
+  assert.deepEqual((await adapter.list("Orbit/log/me")).files, ["Orbit/log/me/one.jsonl"]);
+});
+
+test("a phone restores a displaced file after a crash, even outside the log", async () => {
+  const adapter = obsidian(), disk = phone(adapter);
+  await disk.write("Tasks.md", "old");
+  const move = adapter.rename;
+  let displaced = false;
+  adapter.rename = async (from, to) => {
+    if (displaced) throw new Error("interrupted");
+    await move(from, to);
+    displaced = from === "Orbit/Tasks.md";
+  };
+  await assert.rejects(disk.write("Tasks.md", "new"));
+  assert.equal(displaced, true);
+  adapter.rename = move;
+  await phone(adapter).list("log", 2);
+  assert.equal(await disk.read("Tasks.md"), "old");
+  assert.deepEqual((await adapter.list("Orbit")).files, ["Orbit/Tasks.md"]);
+});
+
+test("one file with an odd name does not stop a phone from listing the others", async () => {
+  const ignored: string[] = [], adapter = obsidian(), disk = phone(adapter, path => ignored.push(path));
+  await disk.write("log/me/one.jsonl", "act");
+  await adapter.write("Orbit/log/me/one (12:30).jsonl", "foreign");
+  await adapter.mkdir("Orbit/log/conflict ");
+  await adapter.write("Orbit/log/conflict /x.jsonl", "ignored");
+  assert.ok((await disk.list("log")).some(file => file.path === "log/me/one.jsonl"));
+  assert.deepEqual(ignored.sort(), ["log/conflict ", "log/me/one (12:30).jsonl"]);
+});
+
+test("one folder with an odd name does not stop a computer from listing the others", { skip: process.platform === "win32" }, async t => {
+  const root = await folder(t), disk = computer(root);
+  await disk.write("log/me/one.jsonl", "act");
+  await mkdir(join(root, "Orbit/log/old 12:30"));
+  await mkdir(join(root, "Orbit/log/conflict "));
+  await writeFile(join(root, "Orbit/log/conflict /x.jsonl"), "ignored");
+  assert.ok((await disk.list("log")).some(file => file.path === "log/me/one.jsonl"));
+});
+
+test("a phone mends its own file that a flat battery cut", async () => {
+  const files = new Memory(), local = projection(), text = "line one\nline two\n";
+  const storage = {
+    keeps: "app" as const, read: (path: string) => files.read(path), write: (path: string, text: string) => files.write(path, text),
+    remove: (path: string) => files.remove(path), list: async () => [],
+  };
+  const path = "log/me/abcdefghijkl-1-1." + (await hash(text)).slice(0, 20) + ".jsonl";
+  await (await recover(storage, local, () => {})).write(path, text);
+  await files.write(path, text.slice(0, 9));
+  await recover(storage, local, () => {});
+  assert.equal(await files.read(path), text);
+});
+
+test("small files stay while another device shares the folder and nothing proves delivery", async t => {
+  const root = await folder(t), files = computer(root), local = projection();
+  await files.write("log/another/abcdefghijkl-1-1." + "0".repeat(20) + ".jsonl", "");
+  const identity = await device(local);
+  const host: Host = { random, hash, local, ...offline({ ...files, watch() {} }), device: identity, clock: new Time(), lacks: null, form: "computer" };
+  const orbit = await Orbit.open(kernel(host), []);
+  await orbit.settled;
+  for (let i = 0; i < 20; i++) await orbit.me.call(switchModule, { module: "m" + i, on: false, for: "person" }, { press: orbit.press() });
+  await orbit.close();
+  const names = await readdir(join(root, "Orbit/log", identity.id));
+  assert.equal(names.filter(name => !name.startsWith("joined.")).length, 20);
+});
+
+async function plugin(t: TestContext) {
+  const hooks = registerHooks({
+    resolve: (name, context, next) => name === "obsidian" ? { url: "stub:obsidian", shortCircuit: true } : next(name, context),
+    load: (url, context, next) => url === "stub:obsidian" ? { format: "module", shortCircuit: true, source: "export class Plugin { constructor(app) { this.app = app; } registerEvent() {} } export class Notice {} export const getLanguage = () => 'en'; export const Platform = { isMobile: true };" } : next(url, context),
+  });
+  t.after(() => hooks.deregister());
+  const { default: OrbitPlugin } = await import("../../../src/main.ts");
+  const never = new Promise<never>(() => {}), asked = Promise.withResolvers<void>();
+  const app = { appId: "vault", workspace: { on() {} }, vault: { on() {}, offref() {}, adapter: { stat() { asked.resolve(); return never; } } } };
+  const orbit = new (OrbitPlugin as unknown as new (app: unknown) => { onload(): Promise<void>; close(): Promise<void> })(app);
+  return { orbit, asked: asked.promise };
+}
+
+const within = (ms: number, work: Promise<unknown>) => {
+  const { promise, resolve } = Promise.withResolvers<string>();
+  const timer = setTimeout(resolve, ms, "still waiting");
+  void work.then(() => { clearTimeout(timer); resolve("done"); });
+  return promise;
+};
+
+test("a disk that does not answer keeps neither Obsidian from opening nor from quitting", async t => {
+  profile(t);
+  const { orbit, asked } = await plugin(t), opening = orbit.onload();
+  opening.catch(() => {});
+  const opened = await within(1_000, opening);
+  await asked;
+  const quit = await within(6_000, orbit.close());
+  assert.deepEqual({ opened, quit }, { opened: "done", quit: "done" });
+});
