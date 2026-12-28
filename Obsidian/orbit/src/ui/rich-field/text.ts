@@ -1,20 +1,64 @@
-import { Component } from "obsidian";
-import { isComposingKey } from "./core.ts";
+import { flattenOneLine, isComposingKey } from "./core.ts";
 import type { OrbitField } from "./field.ts";
+import { setAccessibleLabel } from "./frame.ts";
+import { Component } from "./internals.ts";
 import { draw, handleCheckboxTick, lively, sourceAt } from "./show.ts";
-import type { Base, FieldHost, Picked, SettleResult, Text, TextOptions, Tick, Ticked } from "./types.ts";
+import type { Base, FieldHost, Picked, SettleResult, Shape, Text, TextOptions, Tick, Ticked } from "./types.ts";
 import { FIELD_WORDS, say } from "./words.ts";
 import { Writer, type BarRenderer, type Shared } from "./writer.ts";
 
-function scrollBy(el: HTMLElement, by: number): void {
+interface ScrollSnapshot {
+  readonly top: number;
+  readonly max: number;
+}
+
+function isScrollable(el: HTMLElement | null): el is HTMLElement {
+  if (!el) return false;
   const win = el.ownerDocument.defaultView;
-  if (!win) return;
-  for (let up = el.parentElement; up; up = up.parentElement) {
-    if (up.scrollHeight > up.clientHeight && /auto|scroll/.test(win.getComputedStyle(up).overflowY)) {
-      up.scrollTop += by;
-      return;
+  if (!win) return false;
+  return el.scrollHeight > el.clientHeight && /auto|scroll/.test(win.getComputedStyle(el).overflowY);
+}
+
+function scrollDelta(el: HTMLElement, by: number): number {
+  const max = Math.max(0, el.scrollHeight - el.clientHeight);
+  const before = el.scrollTop;
+  el.scrollTop = Math.max(0, Math.min(max, before + by));
+  return by - (el.scrollTop - before);
+}
+
+function scrollFrom(start: HTMLElement | null, el: HTMLElement, by: number): void {
+  let remaining = by;
+  if (isScrollable(start)) {
+    remaining = scrollDelta(start, remaining);
+    if (Math.abs(remaining) < 0.5) return;
+  }
+  for (let up: HTMLElement | null = el; up; up = up.parentElement) {
+    if (up !== start && isScrollable(up)) {
+      remaining = scrollDelta(up, remaining);
+      if (Math.abs(remaining) < 0.5) return;
     }
   }
+}
+
+function captureScroll(primary: HTMLElement | null, fallback: HTMLElement): ScrollSnapshot | null {
+  if (isScrollable(primary)) {
+    return { top: primary.scrollTop, max: Math.max(0, primary.scrollHeight - primary.clientHeight) };
+  }
+  if (isScrollable(fallback)) {
+    return { top: fallback.scrollTop, max: Math.max(0, fallback.scrollHeight - fallback.clientHeight) };
+  }
+  return null;
+}
+
+function applyScroll(target: HTMLElement, snap: ScrollSnapshot): void {
+  const max = Math.max(0, target.scrollHeight - target.clientHeight);
+  if (max <= 0) return;
+  const desired = snap.max > 0 ? Math.round((snap.top / snap.max) * max) : snap.top;
+  target.scrollTop = Math.max(0, Math.min(max, desired));
+}
+
+function editorTextOf(text: string, shape: Shape): string {
+  return shape === "line" ? flattenOneLine(text).replace(/\r/g, " ") : text.replace(/\r\n?/g, "\n");
 }
 
 export class OrbitText extends Writer implements Text {
@@ -23,11 +67,12 @@ export class OrbitText extends Writer implements Text {
   field: OrbitField | null = null;
   readonly #rest: HTMLElement;
   readonly #show: BarRenderer;
-  readonly #onTick: ((tick: Tick) => Promise<Ticked | void>) | undefined;
+  readonly #onTick: ((tick: Tick) => Promise<Ticked>) | undefined;
   #base: Base;
   #drawn: Component | undefined;
   #openedAt = 0;
   #tickError: string | undefined;
+  #stopFocusOut: (() => void) | undefined;
 
   constructor(host: FieldHost, parent: HTMLElement, options: TextOptions, shared: Shared) {
     super(host, options, shared);
@@ -42,7 +87,8 @@ export class OrbitText extends Writer implements Text {
     this.el.setAttribute("data-shape", shape);
     this.el.setAttribute("tabindex", "0");
     this.el.setAttribute("role", "group");
-    this.el.setAttribute("aria-label", options.label);
+    if (this.fieldFrame?.ids?.label) this.el.setAttribute("aria-labelledby", this.fieldFrame.ids.label);
+    else setAccessibleLabel(this.el, options.label, this.el);
     this.el.setAttribute("aria-description", say(FIELD_WORDS.enterToEdit, this.language));
     parent.appendChild(this.el);
 
@@ -144,17 +190,60 @@ export class OrbitText extends Writer implements Text {
 
   protected override restore(text: string, picks?: readonly Picked[]): void {
     super.restore(text, picks);
-    if (!this.field && !this.gone && text !== this.#base.text) this.#open();
+    if (!this.field && !this.gone && (text !== this.#base.text || this.writing.sending)) this.#open();
   }
 
   edit(at?: { readonly x: number; readonly y: number }): OrbitField {
     if (this.field) return this.field;
+    const restSnap = captureScroll(this.#rest, this.el);
     const word = at ? sourceAt(this.#rest, this.#base.text, at) : null;
     const field = this.#open();
     field.focus(word ?? at ?? "end");
-    const caret = at && field.view.coordsAtPos(field.view.state.selection.main.head);
-    if (caret && (at.y < caret.top || at.y > caret.bottom)) {
-      scrollBy(this.el, (caret.top + caret.bottom) / 2 - at.y);
+    const { view } = field;
+    const scroller = view.scrollDOM ?? null;
+    if (restSnap && scroller) applyScroll(scroller, restSnap);
+    if (at) {
+      const alignDelta = (): number | null => {
+        const head = view.state.selection.main.head;
+        const caret = view.coordsAtPos(head);
+        if (caret) {
+          const center = (caret.top + caret.bottom) / 2;
+          return restSnap && restSnap.top > 0 || at.y < caret.top || at.y > caret.bottom ? center - at.y : 0;
+        }
+        if (scroller && isScrollable(scroller) && typeof view.lineBlockAt === "function") {
+          const box = scroller.getBoundingClientRect();
+          const block = view.lineBlockAt(head);
+          return block.top + block.height / 2 - (at.y - box.top) - scroller.scrollTop;
+        }
+        return null;
+      };
+      const initial = alignDelta();
+      if (initial !== null && Math.abs(initial) >= 0.5) scrollFrom(scroller, this.el, initial);
+      if (typeof view.requestMeasure === "function") {
+        let passes = 2;
+        const refine = (): void => {
+          if (this.field !== field || this.gone) return;
+          view.requestMeasure({
+            read: () => alignDelta(),
+            write: delta => {
+              if (this.field !== field || this.gone || delta === null) return;
+              if (Math.abs(delta) >= 0.5) {
+                scrollFrom(scroller, this.el, delta);
+                if (--passes > 0) refine();
+              }
+            },
+          });
+        };
+        refine();
+      }
+    } else if (restSnap && restSnap.top > 0 && scroller && typeof view.requestMeasure === "function") {
+      view.requestMeasure({
+        read: () => undefined,
+        write: () => {
+          if (this.field !== field || this.gone) return;
+          applyScroll(scroller, restSnap);
+        },
+      });
     }
     return field;
   }
@@ -167,7 +256,7 @@ export class OrbitText extends Writer implements Text {
     const field = this.open(this.el, {
       ...this.options,
       shape,
-      text: writing.mine ? writing.text : this.#base.text,
+      text: writing.mine ? writing.read() : this.#base.text,
       onSubmit: () => this.#leave(true),
       onEscape: () => {
         if (this.writing.away) return;
@@ -179,7 +268,8 @@ export class OrbitText extends Writer implements Text {
     this.el.prepend(field.el);
     this.#rest.style.display = "none";
     this.el.classList.add("is-edited");
-    this.el.addEventListener("focusout", this.#left);
+    this.#stopFocusOut?.();
+    this.#stopFocusOut = this.life.on(this.el, "focusout", this.#left);
     return field;
   }
 
@@ -198,7 +288,9 @@ export class OrbitText extends Writer implements Text {
   };
 
   get #same(): boolean {
-    return this.field?.text === (this.writing.base ?? this.#base).text;
+    if (!this.writing.mine) return true;
+    const shape = this.options.shape ?? "short";
+    return this.field?.text === editorTextOf((this.writing.base ?? this.#base).text, shape);
   }
 
   #leave(explicit: boolean): void {
@@ -211,7 +303,10 @@ export class OrbitText extends Writer implements Text {
 
   async #back(): Promise<void> {
     if (this.writing.away) return;
-    await this.writing.forget(this.#base, { withdraw: true });
+    const base = this.writing.theirs ?? this.writing.base ?? this.#base;
+    this.#base = base;
+    await this.writing.forget(base, { withdraw: true });
+    this.writing.tell();
     await this.#close();
   }
 
@@ -219,12 +314,18 @@ export class OrbitText extends Writer implements Text {
     const { field } = this;
     await this.#draw();
     if (!field || field !== this.field || this.writing.mine) return;
-    this.el.removeEventListener("focusout", this.#left);
+    const editSnap = captureScroll(field.view.scrollDOM ?? null, this.el);
+    this.#stopFocusOut?.();
+    this.#stopFocusOut = undefined;
     const had = this.el.contains(this.el.ownerDocument.activeElement);
     this.shut(field);
     this.field = null;
     this.#rest.style.display = "";
     this.el.classList.remove("is-edited");
+    if (editSnap) {
+      const restTarget = isScrollable(this.#rest) ? this.#rest : isScrollable(this.el) ? this.el : null;
+      if (restTarget) applyScroll(restTarget, editSnap);
+    }
     if (had) this.el.focus({ preventScroll: true });
   }
 
@@ -238,7 +339,7 @@ export class OrbitText extends Writer implements Text {
       } else if (this.field) {
         if (writing.theirs || writing.failed || writing.restored || writing.mergedNotice) {
           if (writing.mine) await writing.flush();
-          return "kept";
+          return this.unsettledResult();
         }
         if (this.#same) {
           await this.#back();
@@ -255,7 +356,7 @@ export class OrbitText extends Writer implements Text {
         && !writing.failed
         && !writing.restored
         && !writing.mergedNotice;
-      return clean ? "saved" : "kept";
+      return clean ? "saved" : this.unsettledResult();
     });
   }
 
@@ -291,6 +392,7 @@ export class OrbitText extends Writer implements Text {
     if (field && writing.settled !== this.#openedAt && !writing.mine && !writing.away) {
       this.#openedAt = writing.settled;
       void this.#close();
+      this.say(this.#show);
       return;
     }
     const away = Boolean(writing.away);
@@ -319,7 +421,8 @@ export class OrbitText extends Writer implements Text {
 
   override onunload(): void {
     const { field, writing } = this;
-    this.el.removeEventListener("focusout", this.#left);
+    this.#stopFocusOut?.();
+    this.#stopFocusOut = undefined;
     if (field) {
       if (
         writing.mine

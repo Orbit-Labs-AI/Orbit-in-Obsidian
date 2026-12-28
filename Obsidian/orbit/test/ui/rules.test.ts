@@ -5,6 +5,7 @@ import { test } from "node:test";
 import * as ts from "typescript/ast";
 import { API } from "typescript/sync";
 import { imports } from "../../scripts/imports.ts";
+import { hostPackages } from "../../scripts/policy.ts";
 import { stock } from "../../src/ui/stock.ts";
 import { styles } from "./kit/serve.ts";
 
@@ -22,6 +23,7 @@ const allowed: Record<string, readonly string[]> = {
   "src/ui/obsidian.ts": ["activeWindow", "addEventListener"],
   "src/ui/shell/shell.ts": ["window", "activeWindow", "setTimeout"],
   "src/ui/shell/press.ts": ["Event"],
+  "src/ui/rich-field/plain.ts": ["addEventListener"],
 };
 
 /** What a source takes from the wrong window, starts beside its life, or tells Obsidian to show as a hint. */
@@ -49,19 +51,38 @@ test("no source of the interface or of a module takes a window by its bare name 
   } finally { api.close(); }
 });
 
-test("the interface draws with two packages, and only its adapter and its shell know Obsidian", () => {
+const RICH_FIELD_EXTERNALS = [
+  "@codemirror/autocomplete",
+  "@codemirror/commands",
+  "@codemirror/language",
+  "@codemirror/state",
+  "@codemirror/view",
+  "@lezer/highlight",
+] as const;
+
+test("the interface draws with two packages, and only its adapter, its shell and the rich field know Obsidian", () => {
   const api = new API();
   try {
     const users = new Map<string, string[]>();
     for (const file of list("src/ui/**/*.ts")) for (const { name, mode, target } of imports(api, orbit, file)) if (!target && mode !== "type") users.set(name, [...users.get(name) ?? [], file]);
-    assert.deepEqual([...users.keys()].sort(), ["@preact/signals", "obsidian", "preact"]);
-    assert.deepEqual(users.get("obsidian"), ["src/ui/obsidian.ts", "src/ui/shell/note.ts", "src/ui/shell/shell.ts", "src/ui/shell/view.ts"]);
+    assert.deepEqual([...users.keys()].sort(), [...RICH_FIELD_EXTERNALS, "@preact/signals", "obsidian", "preact"].sort());
+    assert.deepEqual(users.get("obsidian"), ["src/ui/obsidian.ts", "src/ui/rich-field/internals.ts", "src/ui/shell/note.ts", "src/ui/shell/shell.ts", "src/ui/shell/view.ts"]);
+    for (const pkg of RICH_FIELD_EXTERNALS) {
+      assert.ok(hostPackages.includes(pkg), `${pkg} must be external in the build`);
+      const files = users.get(pkg) ?? [];
+      assert.ok(files.every(file => file.startsWith("src/ui/rich-field/")), `${pkg}: ${files.join(", ")}`);
+    }
+    const indexImports = imports(api, orbit, "src/ui/index.ts");
+    for (const edge of indexImports) {
+      assert.equal(RICH_FIELD_EXTERNALS.includes(edge.name as (typeof RICH_FIELD_EXTERNALS)[number]), false, edge.name);
+      assert.equal(edge.target?.startsWith("src/ui/rich-field/"), false, edge.name);
+    }
   } finally { api.close(); }
 });
 
 test("modules get components, not tags and not the library", async () => {
   const names = Object.keys(await import("../../src/ui/index.ts"));
-  for (const name of ["createElement", "render", "Component", "signal", "effect", "openLayer"]) assert.equal(names.includes(name), false, name);
+  for (const name of ["createElement", "render", "Component", "signal", "effect", "openLayer", "EditorView", "EditorState"]) assert.equal(names.includes(name), false, name);
 });
 
 type Rule = { readonly selector: string; readonly body: string; readonly within: readonly string[] };

@@ -193,6 +193,13 @@ class FakeDomElement {
     this.#listeners.set(type, list);
   }
 
+  removeEventListener(type: string, fn: (event: unknown) => void): void {
+    const list = this.#listeners.get(type);
+    if (!list) return;
+    const at = list.findIndex(entry => entry.fn === fn);
+    if (at >= 0) list.splice(at, 1);
+  }
+
   dispatchEvent(type: string, event: unknown = {}): void {
     const list = [...(this.#listeners.get(type) ?? [])];
     for (const entry of list) {
