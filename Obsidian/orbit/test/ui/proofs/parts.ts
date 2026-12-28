@@ -375,6 +375,143 @@ export const parts: readonly Proof[] = [
     });
     assert.deepEqual(check, []);
   } },
+  { name: "mount takes kernel (screen, stay) for views, dialogs and settings parts, updates by subscription, and ends with its module", async run({ screen }) {
+    const result = await screen.run(async () => {
+      const frame = () => new Promise(done => requestAnimationFrame(() => setTimeout(done, 20)));
+      const makeSurfaceHost = (id: string) => {
+        const el = orbit.box(id, "width:600px;height:320px");
+        const screenStop = new AbortController(), moduleStop = new AbortController();
+        const staySignal = AbortSignal.any([screenStop.signal, moduleStop.signal]);
+        const titles: string[] = [];
+        let activeSubs = 0, allowed = true, settingValue = false;
+        const rowListeners = new Set<(rows: readonly { id: string; parent: null; title: string }[]) => void>();
+        const settingListeners = new Set<() => void>();
+        const rightsListeners = new Set<() => void>();
+        const leavingCbs: (() => void)[] = [];
+        const screenObj = {
+          el, signal: screenStop.signal, input: { id }, host: orbit.host,
+          title: (words: string) => { titles.push(words); },
+          close: () => { screenStop.abort(); },
+          pressed: () => undefined,
+        };
+        const stayObj = {
+          signal: staySignal,
+          leaving: (cb: () => void | Promise<void>) => { leavingCbs.push(() => { void cb(); }); },
+          setting: <T>(of: { readonly normal: T }) => (typeof of.normal === "boolean" ? settingValue : of.normal) as T,
+          live: <R>(_of: unknown, _q: unknown, show: (rows: readonly R[], change: unknown) => void) => {
+            activeSubs += 1;
+            const push = (rows: readonly { id: string; parent: null; title: string }[]) => show(rows as readonly R[], {});
+            rowListeners.add(push);
+            return () => { activeSubs -= 1; rowListeners.delete(push); };
+          },
+          settings: (_of: readonly unknown[], show: () => void) => {
+            activeSubs += 1;
+            settingListeners.add(show);
+            return () => { activeSubs -= 1; settingListeners.delete(show); };
+          },
+          rights: (show: () => void) => {
+            activeSubs += 1;
+            rightsListeners.add(show);
+            return () => { activeSubs -= 1; rightsListeners.delete(show); };
+          },
+          items: <Item>(_of: unknown, show: (items: readonly Item[]) => void) => {
+            activeSubs += 1;
+            show([] as readonly Item[]);
+            return () => { activeSubs -= 1; };
+          },
+          may: (_op: string, _input?: unknown) => allowed ? { yes: true as const } : { yes: false as const, says: ["需要权限", "Permission needed"] as const },
+        };
+        return {
+          el, screenObj, stayObj, screenStop, moduleStop, titles,
+          activeSubs: () => activeSubs,
+          pushRows: (rows: readonly { id: string; parent: null; title: string }[]) => { for (const fn of rowListeners) fn(rows); },
+          setSetting: (v: boolean) => { settingValue = v; for (const fn of settingListeners) fn(); },
+          setAllowed: (v: boolean) => { allowed = v; for (const fn of rightsListeners) fn(); },
+          stopModule: () => { for (const cb of leavingCbs.splice(0)) cb(); moduleStop.abort(); },
+        };
+      };
+
+      const drawn: string[] = [];
+      const view = makeSurfaceHost("kernel-view");
+      const showRead = { id: "later.show-read", normal: false };
+      orbit.mount(view.screenObj, view.stayObj, surface => {
+        surface.title(["稍后阅读", "Read later"]);
+        const rows = surface.live<{ id: string; parent: null; title: string }>("entries", {});
+        const showAll = surface.setting(showRead);
+        const columns = [{ id: "title", name: ["标题", "Title"] as const, width: 240, draw: (r: { id: string; title: string }) => { drawn.push(r.id); return r.title; } }];
+        return () => orbit.treeTable({
+          label: ["清单", "List"], empty: ["空", "Empty"], place: "kernel-view",
+          rows: rows.value.filter(r => showAll.value || r.id !== "r2"),
+          id: r => r.id, parent: r => r.parent, columns,
+        });
+      });
+      const r1 = { id: "r1", parent: null, title: "Alpha" }, r2 = { id: "r2", parent: null, title: "Beta" }, r2Next = { id: "r2", parent: null, title: "Beta 2" };
+      view.pushRows([r1, r2]);
+      await frame();
+      const firstRows = [...view.el.querySelectorAll<HTMLElement>("[data-id]")].map(n => n.dataset.id);
+      drawn.length = 0;
+      view.pushRows([r1, r2Next]);
+      view.setSetting(true);
+      await frame();
+      const afterSetting = [...view.el.querySelectorAll<HTMLElement>("[data-id]")].map(n => n.dataset.id);
+      drawn.length = 0;
+      view.pushRows([{ id: "r1", parent: null, title: "Alpha 2" }, r2Next]);
+      await frame();
+      const drawnOnEdit = [...drawn];
+      orbit.speak("en");
+      await frame();
+      const titles = [...view.titles];
+      view.stopModule();
+      const afterViewStop = [view.el.querySelectorAll(".orbit, orbit-root").length, view.activeSubs()];
+
+      const dialog = makeSurfaceHost("kernel-dialog");
+      orbit.mount(orbit.host, dialog.screenObj, dialog.stayObj, surface => () => {
+        const perm = surface.may("act") as { yes: boolean; says?: readonly [string, string] };
+        return orbit.h(orbit.IconButton, { icon: "check", label: ["提交", "Submit"], words: "shown", blocked: perm.yes ? undefined : perm.says, onPress: () => {} });
+      });
+      await frame();
+      const beforeDeny = dialog.el.querySelector("button")!.getAttribute("aria-disabled");
+      dialog.setAllowed(false);
+      await frame();
+      const afterDeny = dialog.el.querySelector("button")!.getAttribute("aria-disabled");
+      dialog.screenStop.abort();
+      const afterDialogClose = [dialog.el.querySelectorAll(".orbit, orbit-root").length, dialog.activeSubs()];
+
+      const settings = makeSurfaceHost("kernel-settings");
+      const mode = { id: "later.mode", normal: false };
+      orbit.mount(orbit.host, settings.screenObj, settings.stayObj, surface => {
+        const enabled = surface.setting(mode);
+        const parts = surface.items<{ id: string }>("settings.extra");
+        return () => orbit.h(orbit.IconButton, { icon: "check", label: enabled.value ? ["已启用", "Enabled"] : ["未启用", "Disabled"], words: "shown", pressed: enabled.value, onPress: () => { parts.peek(); } });
+      });
+      await frame();
+      const beforeSetting = settings.el.querySelector("button")!.textContent;
+      settings.setSetting(true);
+      await frame();
+      const afterSettingsToggle = settings.el.querySelector("button")!.textContent;
+      settings.stopModule();
+      const afterSettingsStop = [settings.el.querySelectorAll(".orbit, orbit-root").length, settings.activeSubs()];
+
+      const aborted = makeSurfaceHost("kernel-aborted");
+      aborted.moduleStop.abort();
+      let ran = 0;
+      orbit.mount(aborted.screenObj, aborted.stayObj, () => { ran += 1; return null; });
+      const abortedState = [ran, aborted.el.childElementCount, aborted.activeSubs()];
+
+      orbit.speak("zh");
+      return { firstRows, afterSetting, drawnOnEdit, titles, afterViewStop, beforeDeny, afterDeny, afterDialogClose, beforeSetting, afterSettingsToggle, afterSettingsStop, abortedState };
+    });
+    assert.deepEqual(result.firstRows, ["r1"]);
+    assert.deepEqual(result.afterSetting, ["r1", "r2"]);
+    assert.deepEqual(result.drawnOnEdit, ["r1"]);
+    assert.deepEqual(result.titles, ["稍后阅读", "Read later"]);
+    assert.deepEqual(result.afterViewStop, [0, 0]);
+    assert.deepEqual([result.beforeDeny, result.afterDeny], [null, "true"]);
+    assert.deepEqual(result.afterDialogClose, [0, 0]);
+    assert.deepEqual([result.beforeSetting, result.afterSettingsToggle], ["Disabled", "Enabled"]);
+    assert.deepEqual(result.afterSettingsStop, [0, 0]);
+    assert.deepEqual(result.abortedState, [0, 0, 0]);
+  } },
   { name: "on a system that is too old one plain sentence stands there, nothing is drawn and nothing is written", async run({ screen }) {
     const shown = await screen.run(async () => {
       const real = CSS.supports, drawn = { times: 0 }, rest = () => new Promise(done => setTimeout(done));
