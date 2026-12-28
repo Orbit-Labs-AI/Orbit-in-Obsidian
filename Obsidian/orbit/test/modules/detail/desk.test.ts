@@ -3,7 +3,7 @@ import { test } from "node:test";
 import { blanks, detailModule, dropBlank, keepBlank, type Seen, type Text } from "../../../src/contracts/detail.ts";
 import { editorModule } from "../../../src/contracts/editor.ts";
 import { createProject, projectModule, projects } from "../../../src/contracts/project.ts";
-import { archiveTask, createTask, moveTask, taskItem, taskModule, tasks, updateTask, type TaskKey } from "../../../src/contracts/task.ts";
+import { archiveTask, createTask, moveTask, reopenTask, taskItem, taskModule, tasks, updateTask, type TaskKey } from "../../../src/contracts/task.ts";
 import { resolveConflict, type Key, type Module, type Orbit, type Stay } from "../../../src/kernel/index.ts";
 import { Blank } from "../../../src/modules/detail/blank.ts";
 import { Desk, type DeskPorts, type Shown } from "../../../src/modules/detail/desk.ts";
@@ -164,7 +164,7 @@ test("a step is told with a way back, and undo takes back the last thing one did
   const { world, me, told, make, open } = await alone(), [key] = await make({ title: "One" }), page = await open(key!);
   strictEqual(await world.finish(page.take(step(page, "start"), "click")), true);
   strictEqual(told[0]!.says.en, "In progress");
-  await world.finish(told[0]!.undo!());
+  await world.finish(told[0]!.undo!(click));
   strictEqual(me.get(tasks, key!)?.status, "todo");
   await world.finish(page.change("due", "2027-01-01"));
   strictEqual(await world.finish(page.undo()), true);
@@ -577,4 +577,20 @@ test("an empty page knows whether its words are kept: it asks only while they ar
   blank().change("title", "AB");
   deepStrictEqual([await world.finish(blank().keeps()), blank().writing], [false, true]);
   strictEqual(typeof await world.finish(desk.create(blank(), click)), "string");
+});
+
+test("Done is taken back with a press on Undo or its key; what can't be taken back is said, never passed over", async () => {
+  const { world, me, told, errors, make, open } = await alone(), [key] = await make({ title: "One" }), page = await open(key!), status = () => me.get(tasks, key!)?.status;
+  const done = async () => { strictEqual(await world.finish(page.take(step(page, "finish"), click)), true); return told.at(-1)!; };
+  await world.finish((await done()).undo!(click));
+  deepStrictEqual([status(), await world.finish(page.undo(click))], ["todo", false]);
+  await done();
+  strictEqual(await world.finish(page.undo(click)), true);
+  strictEqual(status(), "todo");
+  const unpressed = await done();
+  await world.finish(unpressed.undo!("a script"));
+  deepStrictEqual([status(), told.at(-1)!.title, told.at(-1)!.says.en], ["done", "One", "a personal confirmation is required"]);
+  await world.finish(me.call(reopenTask, { tasks: [key!] }, { expect: me.get(tasks, key!)!.$.revision }));
+  await world.finish(unpressed.undo!(click));
+  deepStrictEqual([status(), told.at(-1)!.says.en, errors], ["todo", "It has been changed since, so nothing was undone.", []]);
 });

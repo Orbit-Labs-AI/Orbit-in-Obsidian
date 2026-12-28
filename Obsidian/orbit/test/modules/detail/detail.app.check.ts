@@ -132,6 +132,11 @@ step("killed in the middle of a title, the words are offered in the same field a
 const field = (task: string, name: string) => call("task.get", { task }).then((done: any) => done.fields[name]);
 const holds = (name: string, task: string, field: string, wanted: string) => hand.until(name, async (task: string, field: string, wanted: string) => { const { orbit } = (window as any).app.plugins.plugins.orbit.running; return JSON.stringify((await orbit.me.call(orbit.named("task.get"), { task })).out.fields[field]).includes(wanted); }, task, field, wanted);
 const says = (words: string) => hand.until("it says: " + words, (words: string) => document.querySelector<HTMLElement>(".orbit-dialog")?.innerText.replace(/\s+/g, " ").includes(words), words);
+/** Two devices that did not know of each other write a title and a text. */
+const apart = (task: string, versions: readonly (readonly [string, string])[]) => hand.run(async (task: string, versions: readonly (readonly [string, string])[]) => {
+  const { orbit } = (window as any).app.plugins.plugins.orbit.running, made = orbit.store.table({ id: "task.tasks" }).get(task).$.made.act;
+  for (const [title, description] of versions) await orbit.store.commit({ op: "task.update", via: "window", by: { person: orbit.me.me }, do: [{ in: "task.tasks", id: task, set: { title, description }, seen: [made], over: { title: [made], description: [made] } }] });
+}, task, versions);
 let given = "";
 const judged: typeof steps = [
   ["a task is given to an agent on its page, and with nothing beside it the text has the width of the dialog", async () => {
@@ -174,12 +179,7 @@ const judged: typeof steps = [
   }],
   ["two versions of a title and a text stand there with when they were written, and one of each is chosen", async () => {
     const [task] = (await call("task.create", { title: "Plan", description: "Original" }) as any).tasks;
-    await hand.run(async (task: string) => {
-      const { orbit } = (window as any).app.plugins.plugins.orbit.running, by = { person: orbit.me.me }, made = orbit.store.table({ id: "task.tasks" }).get(task).$.made.act;
-      for (const [title, description] of [["Plan for the printer", "Written on the Mac: the plates go first."], ["Plan for the harbour", "Written on the tablet: the maps go first."]]) {
-        await orbit.store.commit({ op: "task.update", via: "window", by, do: [{ in: "task.tasks", id: task, set: { title, description }, seen: [made], over: { title: [made], description: [made] } }] });
-      }
-    }, task);
+    await apart(task, [["Plan for the printer", "Written on the Mac: the plates go first."], ["Plan for the harbour", "Written on the tablet: the maps go first."]]);
     await call("detail.open", { item: task });
     await says("Title has two versions");
     await says("Description has two versions");
@@ -201,6 +201,8 @@ const judged: typeof steps = [
     await hand.picture("chosen");
     await hand.press("done", "Done");
     await holds("it can be finished now", task, "status", "done");
+    await hand.press("undo", "Undo");
+    await holds("Done is taken back", task, "status", "todo");
     await hand.key(...ESCAPE);
     await hand.until("it is closed", none);
   }],
@@ -242,6 +244,17 @@ const phone: typeof steps = [["on a phone, in Chinese and dark, the page fills t
   await hand.press("close", "关闭");
   await hand.until("it is closed", none);
   await hand.until("the title is stored", async (task: string) => { const { orbit } = (window as any).app.plugins.plugins.orbit.running; return (await orbit.me.call(orbit.named("task.get"), { task })).out.fields.title.includes("。"); }, task);
+}], ["on a phone two versions stand below each other with their buttons in full, and one is chosen with a finger", async () => {
+  const [task] = (await call("task.create", { title: "图注" }) as any).tasks;
+  await apart(task, [["定稿第三章：鸻鹬类 28 个物种页的图注和三张对照图", "在电脑上写的：先排图版。"], ["定稿第三章：鸻鹬类 28 个物种页的图注、对照图和拉丁学名", "在平板上写的：先排地图。"]]);
+  await call("detail.open", { item: task });
+  await says("标题有两个版本");
+  await hand.until("both texts stand there", () => ["在电脑上", "在平板上"].every(words => document.querySelector(".orbit-dialog")!.textContent!.includes(words)));
+  await hand.picture("versions");
+  assert.deepEqual(await hand.run(() => [...document.querySelectorAll<HTMLElement>(".orbit-dialog *")].filter(one => { const { right, width } = one.getBoundingClientRect(); return width > 0 && right > innerWidth + 1; }).map(one => one.className)), []);
+  assert.ok(await hand.run(() => [...document.querySelectorAll<HTMLElement>(".orbit-dialog .orbit-alert-bar button")].every(one => one.getBoundingClientRect().height >= 44)), "a finger finds the buttons");
+  await hand.press("take the other", "换成另一个");
+  await hand.until("one question is left", () => document.querySelector<HTMLElement>(".orbit-dialog")!.innerText.split("换成另一个").length === 2);
 }]];
 
 await walk(session, hand, "detail", ready, scenario === "phone" ? phone : scenario === "judged" ? judged : steps);
