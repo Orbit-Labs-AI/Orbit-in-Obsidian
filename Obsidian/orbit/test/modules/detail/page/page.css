@@ -5,3 +5,4 @@
 .standin-field:not([data-shape="line"]) { min-block-size: 4.5em; font-size: var(--font-text-size, 16px); line-height: 1.6; }
 .standin-bar { display: flex; flex-wrap: wrap; gap: 8px; font-size: 13px; }
 .orbit-dialog-title .standin-field { border-color: transparent; }
+.orbit-dialog .standin-field:focus-visible { outline: none; }
