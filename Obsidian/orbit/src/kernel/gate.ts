@@ -1,7 +1,7 @@
 import { digest, type Act, type ActId, type By, type Change } from "./store/act.ts";
-import type { Collection, Operation, Rec } from "./declare.ts";
+import type { Collection, Gesture, Operation, Rec } from "./declare.ts";
 import type { Host } from "./store/host.ts";
-import type { Revision } from "./store/record.ts";
+import type { AnyCollection, Archive, Look, Revision } from "./store/record.ts";
 import { Refusal, type Words } from "./store/schema.ts";
 import type { Store } from "./store/store.ts";
 import { same } from "./store/table.ts";
@@ -12,16 +12,16 @@ export interface Options {
   readonly key?: string;
   readonly expect?: Revision | readonly Revision[] | Readonly<Record<string, Readonly<Record<string, unknown>>>>;
   readonly plan?: string;
+  readonly press?: Gesture;
   readonly dry?: boolean;
   readonly signal?: AbortSignal;
 }
 export interface Plan { readonly says: Words; readonly records: readonly Change[]; readonly destroys: boolean; readonly reaches: boolean; readonly seal: string }
 export interface Done<O> { readonly out: O; readonly plan?: Plan; readonly act?: ActId; readonly would?: readonly Change[]; readonly again?: true }
 
-export interface Eye {
+export interface Eye extends Look, Archive {
   readonly signal: AbortSignal;
   readonly by: By;
-  get<C extends Collection<any>>(of: C, id: string): Rec<C> | undefined;
 }
 export interface Doing<I = any, O = any, P = any, S = any> {
   look?(input: I, eye: Eye): Promise<S> | AsyncGenerator<P, S, void>;
@@ -94,6 +94,12 @@ export class Call<O, P = never> implements PromiseLike<Done<O>>, AsyncIterable<P
 
 export class Gate {
   #next = 0;
+  readonly #presses = new WeakMap<Gesture, string | undefined>();
+  press(plan?: string): Gesture {
+    const press = Object.freeze({}) as Gesture;
+    this.#presses.set(press, plan);
+    return press;
+  }
   readonly #store: Store;
   readonly #host: Host;
   readonly #find: (name: string) => Collection<any>;
@@ -127,7 +133,7 @@ export class Gate {
   may({ by, via }: Pick<Caller, "by" | "via">, operation: Operation, input?: unknown, changes?: readonly Change[], arrived = false): May {
     const found = this.#homes.get(operation.id);
     if (found?.operation !== operation || (!arrived && !found.home.on)) return no("off", `${operation.id} is switched off`, "模块未开启");
-    if (operation.agent === "never" && (by.agent || via !== "window")) return no("person", `${operation.id} is done by the person in the window, by nobody else`, "只有本人可以在窗口中操作");
+    if (operation.agent === "never" && (by.agent || via !== "window")) return no("legacy" in operation ? "person" : "person-only", `${operation.id} is done by the person in the window, by nobody else`, "只有本人可以在窗口中操作");
     for (const home of this.#guards) {
       if (!home.on) continue;
       const living = home.living;
@@ -158,6 +164,30 @@ export class Gate {
     });
   }
 
+  look(by: By, signal: AbortSignal): Look & Archive {
+    const { lookUp, archive } = this.#store;
+    const allowed = (of: AnyCollection, id: string) => !signal.aborted && this.sees(by, of, id);
+    return {
+      get: (of, id) => allowed(of, id) ? lookUp.get(of, id) : undefined,
+      all: function* (of) {
+        const key = Object.keys(of.key ?? {})[0] ?? "id";
+        for (const row of lookUp.all(of)) if (allowed(of, (row as Record<string, any>)[key])) yield row;
+      },
+      fate: (of, id) => allowed(of, id) ? lookUp.fate(of, id) : "unknown",
+      wrote: (of, id, field, member) => allowed(of, id) ? lookUp.wrote(of, id, field, member) : null,
+      text: async (of, id, field) => {
+        if (!allowed(of, id)) throw new Refusal("not-allowed", "this text is private");
+        const value = await archive.text(of, id, field);
+        if (!allowed(of, id)) throw new Refusal("not-allowed", "this text is private");
+        return value;
+      },
+      texts: async (of, ids, field) => {
+        const found = await archive.texts(of, ids.filter(id => allowed(of, id)), field);
+        return new Map([...found].filter(([id]) => allowed(of, id)));
+      },
+    };
+  }
+
   #check(operation: Operation, changes: readonly Change[], reverse: boolean): void {
     const permits = (op: Operation, change: Change, field: string, value: unknown): boolean => {
       if ("legacy" in op && !("writes" in op)) return op.does !== "read";
@@ -178,6 +208,14 @@ export class Gate {
 
   admit(act: Act): true {
     const operation = this.named(act.op);
+    for (const change of act.do) {
+      const of = this.#find(change.in);
+      if (of.place === "device") throw new Refusal("not-allowed", "this collection stays on its device");
+      for (const path of [...Object.keys(change.set), ...change.off ?? []]) {
+        const field = path.split("/")[0]!;
+        if (of.fields[field]?.merges === "persons" && path !== `${field}/${act.by.person}`) throw new Refusal("not-allowed", "only the author changes this entry");
+      }
+    }
     this.#check(operation, act.do, "undoes" in act);
     allow(this.may(act, operation, undefined, act.do, true));
     return true;
@@ -189,7 +227,7 @@ export class Gate {
   }
 
   async #once<O>(operation: Operation, given: unknown, caller: Caller, options: Options, call: Call<O, any>): Promise<Done<O>> {
-    if (caller.signal.aborted) throw new Refusal("off", "the callback is over");
+    if (caller.signal.aborted) throw new Refusal("over", "the callback is over");
     const found = this.#homes.get(operation.id);
     if (found?.operation !== operation) throw new Refusal("unknown", `there is no operation "${operation.id}"`);
     if ((caller.hops ?? 0) >= HOPS) throw new Refusal("loop", `${HOPS} automatic steps followed each other; the chain ends here`);
@@ -246,7 +284,7 @@ export class Gate {
     if (doing.look) {
       allow(this.may(caller, operation, input));
       const signal = AbortSignal.any([call.signal, living.signal]);
-      try { seen = await this.#look(doing.look(input, { signal, by, get: (of, id) => this.sees(by, of, id) ? this.#store.table(of).get(id) as any : undefined }), call); }
+      try { seen = await this.#look(doing.look(input, { signal, by, ...this.look(by, signal) }), call); }
       catch (error) { stopped(); if (living.signal.aborted) throw new Refusal("off", `"${home.id}" was switched off`); step(() => { throw error; }); }
       stopped();
       if (home.living !== living) throw new Refusal("off", `"${home.id}" was switched off`, { module: home.id });
@@ -255,6 +293,11 @@ export class Gate {
     const undoing: Act | undefined = operation.id === "orbit.undo" ? (seen as { act: Act }).act : undefined;
     const effective = undoing ? this.named(undoing.op) : operation;
     if (undoing) allow(this.may(caller, effective, input));
+    if (!options.dry && !("legacy" in effective) && (effective.agent === "never" || (by.agent && effective.agent === "asks"))) {
+      const press = options.press;
+      if (!press || !this.#presses.has(press) || (by.agent && (!options.plan || this.#presses.get(press) !== options.plan))) throw new Refusal(by.agent ? "ask-first" : "person-only", "a personal confirmation is required");
+      this.#presses.delete(press);
+    }
     const salt = options.plan?.split(".")[0] ?? (options.dry ? this.#host.random(16) : "");
     const tx = new Tx(this.#store, by, this.#host.clock.now(), key ?? (salt || undefined), length => this.#host.random(length), of => home.owns(of) || !!undoing,
       (inner, used, value) => this.#within(inner, operation, used, value, caller));
@@ -293,7 +336,7 @@ export class Gate {
   }
 
   async #look(work: Promise<unknown> | AsyncGenerator<unknown, unknown, void>, call: Call<any, any>): Promise<unknown> {
-    if (!(Symbol.asyncIterator in work)) return work;
+    if (!work || typeof work !== "object" || !(Symbol.asyncIterator in work)) return work;
     for (;;) {
       const { done, value } = await work.next();
       if (done) return value;

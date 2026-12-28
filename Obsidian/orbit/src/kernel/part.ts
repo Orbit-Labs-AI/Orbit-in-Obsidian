@@ -1,6 +1,6 @@
 import type { Collection, Contract, Module } from "./declare.ts";
 import type { Doing, Guard, Home, Living, Rule } from "./gate.ts";
-import type { Handlers } from "./orbit.ts";
+import type { Context, Handlers, Speaker } from "./orbit.ts";
 import { Refusal } from "./store/schema.ts";
 import type { Work } from "./work.ts";
 
@@ -24,7 +24,7 @@ export interface Around {
   begin(id: string): Promise<void>;
   began(id: string): Promise<void>;
   open(of: Collection<any>, end: Pick<Ends, "defer">): Promise<void>;
-  give(part: Part, alive: Alive): unknown;
+  give(part: Part, alive: Alive, signal: AbortSignal): [Context, Speaker];
   readonly work: Work;
   now(): number;
   report(where: string, error: unknown): void;
@@ -77,12 +77,17 @@ export class Part implements Home {
         }
         const code = await this.#load();
         signal.throwIfAborted();
-        return code.default(around.give(this, alive) as any);
+        return code.default(...around.give(this, alive, signal));
       });
       for (const [name, operation] of Object.entries(this.of.operations ?? {})) {
         const found = alive.handlers.operations?.[name];
         if (!found) throw new Error(`${operation.id} is declared, but nothing does it`);
-        doing.set(operation.id, found);
+        if (typeof found === "function") {
+          const call: Function = found;
+          doing.set(operation.id, operation.does === "read"
+            ? { look: (input, eye) => call(input, eye), do: (_, __, seen) => seen }
+            : { do: (tx, input) => call(tx, input) });
+        } else doing.set(operation.id, found);
       }
       for (const name of Object.keys(this.of.follows ?? {})) if (!alive.handlers.follows?.[name]) throw new Error(`${name} is declared, but nothing follows`);
       if (this.of.guards && !alive.handlers.guard && !alive.handlers.may) throw new Error("this part guards, but has no rule");

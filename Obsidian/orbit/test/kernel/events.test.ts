@@ -51,7 +51,7 @@ test("signals cannot bounce forever, including across an await, and a saved call
   await world.run();
   assert.equal(count, 8);
   assert.match(String(orbit.problems.at(-1)?.error), /automatic steps/);
-  await assert.rejects(Promise.resolve(last.call(createTask, { title: "late" })), { reason: "off" });
+  await assert.rejects(Promise.resolve(last.call(createTask, { title: "late" })), { reason: "over" });
   await mac.close();
 });
 

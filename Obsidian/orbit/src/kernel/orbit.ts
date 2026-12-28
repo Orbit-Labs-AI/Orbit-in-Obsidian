@@ -1,13 +1,15 @@
 import type { Act, By } from "./store/act.ts";
 import { Follows, type KeptFollows } from "./follow.ts";
-import { views, type Collection, type Contract, type Follow, type Gift, type Happened, type Module, type Operation, type Point, type Rec, type Service, type Signal, type Stamp } from "./declare.ts";
-import { Gate, HOPS, type Call, type Caller, type Doing, type Guard, type May, type Options, type Rule } from "./gate.ts";
+import { options, views, type Collection, type Contract, type Follow, type Gesture, type Given, type Setting, type Happened, type Module, type Operation, type Point, type Rec, type Service, type Signal, type Stamp } from "./declare.ts";
+import { Gate, HOPS, type Call, type Caller, type Doing, type Eye, type Guard, type May, type Options, type Rule } from "./gate.ts";
 import { writeWhole, type Host } from "./store/host.ts";
 import { doings, own, settings } from "./own.ts";
 import { Part, type Alive, type Around, type Ends } from "./part.ts";
 import { Refusal } from "./store/schema.ts";
 import { memory, Store, type Head, type Query } from "./store/store.ts";
-import { Work, type Lane } from "./work.ts";
+import { Work, type Lane, type Jobs } from "./work.ts";
+import type { AnyCollection, Archive, Difference, KeyOf, Look } from "./store/record.ts";
+import type { Tx } from "./store/tx.ts";
 
 export interface Speaker {
   readonly signal: AbortSignal;
@@ -16,14 +18,28 @@ export interface Speaker {
   may<I>(operation: Operation<I, any, any>, input?: I): May;
   call<I, O, P>(operation: Operation<I, O, P>, input: I, options?: Options): Call<O, P>;
 }
-export interface Stay extends Speaker {
+export type Stop = () => void;
+export interface Item<Data, Code> { readonly module: string; readonly id: string; readonly data: Data; readonly code: Code | undefined; load(): Promise<Code> }
+export interface Watch extends Look, Archive {
+  readonly me: string;
   readonly signal: AbortSignal;
-  live<C extends Collection<any>>(of: C, query: Query<Rec<C>>, show: (rows: readonly Rec<C>[]) => void): void;
-  items<T>(point: Point<T>, show: (items: readonly T[]) => void): void;
-  on<T>(signal: Signal<T>, hear: (value: T) => void): void;
+  readonly workspace: { readonly kind: "solo" | "team"; readonly name: string };
+  setting<T>(of: Setting<T>): T;
+  isOn(module: Contract): boolean;
+  live<C extends AnyCollection>(of: C, query: Query<Rec<C>>, show: (rows: readonly Rec<C>[], change: Difference<KeyOf<C>>) => void): Stop;
+  items<T>(point: Point<T> & { legacy: true }, show: (items: readonly T[]) => void): Stop;
+  items<Data, Code>(point: Point<Data, Code>, show: (items: readonly Item<Data, Code>[]) => void): Stop;
+  settings(of: readonly Setting[], show: () => void): Stop;
+  rights(show: () => void): Stop;
 }
-export interface Context extends Pick<Stay, "signal" | "live" | "items"> {
+export interface Stay extends Speaker, Watch {
+  on<T>(signal: Signal<T>, hear: (value: T) => void): void;
+  leaving(last: () => void | Promise<void>): void;
+}
+export interface Context extends Watch {
   readonly device: string;
+  readonly work: Jobs;
+  has(service: Service): boolean;
   now(): number;
   use<T>(service: Service<T>): T;
   newest(of: Collection<any>): Stamp | undefined;
@@ -31,9 +47,6 @@ export interface Context extends Pick<Stay, "signal" | "live" | "items"> {
   emit<T>(signal: Signal<T>, value: T, from?: Speaker): void;
   hear<T>(signal: Signal<T>, heard: (value: T, caller: Speaker) => void | Promise<void>): void;
   give<T>(point: Point<T>, item: T): void;
-  setting(name: string): any;
-  isOn(module: string): boolean;
-  texts(of: Collection<any>, ids: readonly string[], field: string): Promise<ReadonlyMap<string, string>>;
   run<T>(keys: readonly string[], lane: Lane, work: () => Promise<T>): Promise<T>;
   at(moment: number, key: string, run: () => void): void;
   defer(undo: () => void | Promise<void>): void;
@@ -42,22 +55,31 @@ export type FollowDoing = (happened: Happened<any>, speaker: Speaker) => void | 
 export interface Handlers {
   readonly operations?: Readonly<Record<string, Doing>>;
   readonly follows?: Readonly<Record<string, FollowDoing>>;
-  readonly views?: Readonly<Record<string, (screen: any, stay: Stay) => void | Promise<void>>>;
+  readonly gives?: Readonly<Record<string, unknown>>;
+  readonly views?: Readonly<Record<string, (screen: any, stay: Stay) => void | Stop | Promise<void>>>;
   readonly may?: Rule;
   readonly guard?: Guard;
 }
-type Doings<C extends Contract> = { readonly [K in keyof NonNullable<C["operations"]>]: NonNullable<C["operations"]>[K] extends Operation<infer I, infer O, infer P> ? Doing<I, O, P> : never };
+export type Read<I, O, P> = (input: I, eye: Eye) => O | Promise<O> | AsyncGenerator<P, O, void>;
+export type Write<I, O, P> = ((tx: Tx, input: I) => O) | Required<Doing<I, O, P>>;
+export interface Reach<I, O, P> { run(input: I, turn: Eye & Speaker): Promise<O> | AsyncGenerator<P, O, void> }
+type Does<Op> = Op extends Operation<infer I, infer O, infer P> ? Op extends { legacy: true } ? Doing<I, O, P>
+  : Op["does"] extends "read" ? Read<I, O, P> : Op["does"] extends "write" ? Write<I, O, P> : Reach<I, O, P> : never;
+type Doings<C extends Contract> = { readonly [K in keyof NonNullable<C["operations"]>]: Does<NonNullable<C["operations"]>[K]> };
 type Heard<F> = F extends Follow<infer C> ? C : never;
 type Hearings<C extends Contract> = { readonly [K in keyof NonNullable<C["follows"]>]: (happened: Happened<Heard<NonNullable<C["follows"]>[K]>>, speaker: Speaker) => void | Promise<void> };
+type Gifts<C extends Contract> = { [G in NonNullable<C["gives"]>[number] as G extends Given<infer Code> ? [Code] extends [never] ? never : G["id"] : never]: G extends Given<infer Code> ? Code : never };
 export type HandlersOf<C extends Contract> = Pick<Handlers, "views" | "may" | "guard">
   & (C["operations"] extends object ? { readonly operations: Doings<C> } : unknown)
-  & (C["follows"] extends object ? { readonly follows: Hearings<C> } : unknown);
-export const implement = <C extends Contract>(_: C, code: (context: Context) => HandlersOf<C> | Promise<HandlersOf<C>>): ((context: Context) => Promise<Handlers>) =>
-  async context => await code(context) as Handlers;
+  & (C["follows"] extends object ? { readonly follows: Hearings<C> } : unknown)
+  & (keyof Gifts<C> extends never ? unknown : { readonly gives: Gifts<C> });
+type StartContext<C> = C extends { words: object; settings: infer S } ? Context & { setting(name: keyof S): any } : Context;
+export const implement = <C extends Contract>(_: C, code: (context: StartContext<C>, caller: Speaker) => HandlersOf<C> | Promise<HandlersOf<C>>): (context: Context, caller: Speaker) => Promise<Handlers> =>
+  async (context, caller) => await code(context as StartContext<C>, caller) as Handlers;
 
 interface Kept { readonly follows: KeptFollows; readonly sound: string[] }
 
-export interface Setup { readonly person?: string; readonly services?: readonly (readonly [Service, unknown])[] }
+export interface Setup { readonly person?: string; readonly workspace?: Watch["workspace"]; readonly services?: readonly (readonly [Service, unknown])[] }
 export const offer = <T>(service: Service<T>, it: T): readonly [Service, unknown] => [service, it];
 
 const PATIENCE = 3000;
@@ -73,14 +95,16 @@ export class Orbit {
   readonly host: Host;
   readonly work: Work;
   readonly store: Store;
-  readonly me: Speaker;
+  readonly me: Stay;
+  readonly #workspace: Watch["workspace"];
+  readonly #rights = new Set<() => void>();
   readonly person: string;
   readonly problems: { where: string; error: unknown }[] = [];
   readonly #gate: Gate;
   readonly #stop = new AbortController();
   readonly #parts = new Map<string, Part>();
   readonly #follows: Follows;
-  readonly #hears = new Map<Signal, Set<(value: any, from: Caller) => void>>();
+  readonly #hears = new Map<Signal<any>, Set<(value: any, from: Caller) => void>>();
   readonly #callers = new WeakMap<Speaker, Caller>();
   readonly #gifts = new Map<Point, Map<object, unknown>>();
   readonly #watching = new Map<Point, Set<() => void>>();
@@ -89,7 +113,8 @@ export class Orbit {
   readonly #sound = new Set<string>();
   readonly #ended = new Map<string, number>();
 
-  private constructor(host: Host, device: string, modules: readonly Module[], { person = "me", services = [] }: Setup) {
+  private constructor(host: Host, device: string, modules: readonly Module[], { person = "me", services = [], workspace = { kind: "solo", name: "" } }: Setup) {
+    this.#workspace = workspace;
     this.host = host;
     this.person = person;
     this.#services = new Map(services);
@@ -103,9 +128,9 @@ export class Orbit {
       return of;
     });
     this.store.admit(act => this.#gate.admit(act));
-    this.me = this.as({ person }, "window");
+    this.me = this.stay(this.as({ person }, "window"), this.#stop.signal);
     const check = (module: string, name: string, value: unknown): unknown => {
-      const setting = this.#parts.get(module)?.of.settings?.[name];
+      const setting = options(this.part(module).of).find(([id]) => id === name)?.[1];
       if (!setting) throw new Refusal("invalid", `"${module}" has no setting "${name}"`);
       return value === null ? null : setting.type.check(value, name);
     };
@@ -113,7 +138,7 @@ export class Orbit {
     const around: Around = {
       part: id => this.part(id), begin: id => this.#begin(id), began: id => this.#began(id), report: (where, error) => this.report(where, error),
       open: (of, end) => { this.#hold(of, end); return this.store.load(of); },
-      give: (part, alive) => this.#context(part, alive), work: this.work, now: () => host.clock.now(),
+      give: (part, alive, signal) => [this.#context(part, alive), this.#speaker({ by: { person }, via: "automatic", signal })], work: this.work, now: () => host.clock.now(),
     };
     for (const module of [kernel, ...modules]) {
       if (this.#parts.has(module.of.id)) throw new Error(`two parts are called ${module.of.id}`);
@@ -223,7 +248,10 @@ export class Orbit {
       if (on === part.on) continue;
       part.on = on;
       if (on) {
-        for (const gift of part.of.gives ?? []) this.#place(gift.to, gift, { id: gift.id, ...gift.item });
+        for (const gift of part.of.gives ?? []) this.#place(gift.to, gift, "item" in gift ? { id: gift.id, ...gift.item } : {
+          id: gift.id, module: part.id, data: gift.data, get code() { return part.living?.handlers.gives?.[gift.id]; },
+          load: async () => (await part.start()).handlers.gives?.[gift.id],
+        });
         this.#follows.catchUp(part);
       } else {
         for (const gift of part.of.gives ?? []) this.#take(gift.to, gift);
@@ -244,31 +272,63 @@ export class Orbit {
     });
   }
 
-  rightsChanged(): void { this.store.refresh(); }
+  rightsChanged(): void { this.store.refresh(); for (const show of this.#rights) void this.work.watch("rights", show); }
+
+  press(plan?: string): Gesture { return this.#gate.press(plan); }
 
   stay(speaker: Speaker, signal: AbortSignal): Stay {
-    const until = (end: () => void): void => { if (signal.aborted) end(); else signal.addEventListener("abort", end, { once: true }); };
-    const bound = this.#speaker({ ...this.#callers.get(speaker)!, signal: AbortSignal.any([speaker.signal, signal]) });
-    return {
-      ...bound, signal,
-      live: (of, query, show) => {
-        this.#hold(of, { defer: until });
-        const key = Object.keys(of.key ?? {})[0] ?? "id";
-        this.store.live(of, { ...query, where: row => this.#gate.sees(speaker.by, of, (row as Record<string, any>)[key]) && (query.where?.(row) ?? true) }, show, signal);
-        void this.store.load(of).catch(error => this.report(of.name, error));
-      },
-      items: (point, show) => {
-        const tell = (): void => this.work.frame(tell, () => { if (!signal.aborted) return show([...this.#gifts.get(point)?.values() ?? []] as any[]); });
-        const all = slot(this.#watching, point, () => new Set());
-        all.add(tell);
-        until(() => { all.delete(tell); if (!all.size) this.#watching.delete(point); });
-        tell();
-      },
+    const parent = this.#callers.get(speaker)!;
+    const cause = { ...parent, signal: AbortSignal.any([signal, speaker.signal]) };
+    const watch = this.#watch(cause);
+    const stay: Stay = {
+      ...this.#speaker(cause), ...watch,
       on: (heard, hear) => {
+        if (cause.signal.aborted) return;
         const all = slot(this.#hears, heard, () => new Set());
         all.add(hear);
-        until(() => { all.delete(hear); if (!all.size) this.#hears.delete(heard); });
+        cause.signal.addEventListener("abort", () => { all.delete(hear); if (!all.size) this.#hears.delete(heard); }, { once: true });
       },
+      leaving: last => cause.signal.addEventListener("abort", () => void this.work.watch("view", last), { once: true }),
+    };
+    this.#callers.set(stay, cause);
+    return stay;
+  }
+
+  #watch({ by, signal }: Caller): Watch {
+    const watch = (start: (scope: AbortSignal) => void): Stop => {
+      const end = new AbortController();
+      if (!signal.aborted) start(AbortSignal.any([signal, end.signal]));
+      return () => end.abort();
+    };
+    return {
+      ...this.#gate.look(by, signal), me: by.person, workspace: this.#workspace, signal,
+      setting: of => {
+        const value = this.#value(of.id.split(".")[0]!, of.id);
+        return value === undefined ? of.normal : of.type.check(value, of.id);
+      },
+      isOn: of => this.#parts.get(of.id)?.on ?? false,
+      live: (of, query, show) => watch(scope => {
+        this.#hold(of, { defer: end => scope.addEventListener("abort", end, { once: true }) });
+        const key = Object.keys(of.key ?? {})[0] ?? "id";
+        this.store.live(of, { ...query, where: row => this.#gate.sees(by, of, (row as Record<string, any>)[key]) && (query.where?.(row) ?? true) },
+          (rows, _, difference) => show(rows, difference as Difference<KeyOf<typeof of>>), scope);
+        void this.store.load(of).catch(error => this.report(of.name, error));
+      }),
+      items: (point: Point, show: (items: readonly any[]) => void) => watch(scope => {
+        const tell = (): void => this.work.frame(tell, () => { if (!scope.aborted) return show([...this.#gifts.get(point)?.values() ?? []]); });
+        const all = slot(this.#watching, point, () => new Set());
+        all.add(tell);
+        scope.addEventListener("abort", () => { all.delete(tell); if (!all.size) this.#watching.delete(point); }, { once: true });
+        tell();
+      }),
+      settings: (list, show) => watch(scope => {
+        const ids = new Set(list.map(one => one.id.split(".")[0]));
+        this.store.live(settings, { where: row => ids.has(row.id.split("@")[0]) }, show, scope);
+      }),
+      rights: show => watch(scope => {
+        this.#rights.add(show);
+        scope.addEventListener("abort", () => this.#rights.delete(show), { once: true });
+      }),
     };
   }
 
@@ -276,23 +336,24 @@ export class Orbit {
     const { signal, end, jobs } = alive, prefix = `${part.id}:`;
     const living = (): void => { if (signal.aborted) throw new Refusal("off", `"${part.id}" is no longer running`, { module: part.id }); };
     const caller: Caller = { by: { person: this.person }, via: `module:${part.id}`, signal };
-    const { live, items } = this.stay(this.#speaker(caller), signal);
+    const watch = this.#watch(caller);
     return {
-      device: this.store.device,
+      ...watch, device: this.store.device,
+      work: this.work.jobs(prefix, signal, turn => this.#speaker({ ...caller, signal: turn })),
+      has: service => this.#services.has(service),
       now: () => this.host.clock.now(),
       use: <T>(service: Service<T>): T => {
-        if (!this.#services.has(service)) throw new Refusal("off", `"${service.name}" is not available on this device`);
+        if (!this.#services.has(service)) throw new Refusal("off", `"${service.id}" is not available on this device`);
         return this.#services.get(service) as T;
       },
       newest: of => this.store.table(of).last,
       after: (ms, key, run) => { living(); this.work.after(ms, prefix + key, run); end.defer(() => this.work.forget(prefix + key)); },
-      live, items, signal,
       emit: (heard, value, from) => {
         living();
         const cause = from ? this.#callers.get(from) : caller;
         if (!cause || cause.signal.aborted) throw new Refusal("off", "the callback is over");
         if ((cause.hops ?? 0) >= HOPS) throw new Refusal("loop", `${HOPS} automatic steps followed each other`);
-        for (const hear of this.#hears.get(heard) ?? []) void this.work.watch(heard.name, () => hear(value, cause));
+        for (const hear of this.#hears.get(heard) ?? []) void this.work.watch(heard.id, () => hear(value, cause));
       },
       hear: (heard, hear) => {
         living();
@@ -303,16 +364,7 @@ export class Orbit {
         end.defer(() => { all.delete(tell); if (!all.size) this.#hears.delete(heard); });
       },
       give: (point, item) => { living(); const token = {}; this.#place(point, token, item); end.defer(() => this.#take(point, token)); },
-      setting: name => this.#value(part.id, name) ?? part.of.settings?.[name]?.normal,
-      isOn: id => this.#parts.get(id)?.on ?? false,
-      texts: async (of, ids, field) => {
-        const heads = ids.flatMap(id => this.store.table(of).heads(id, field).slice(0, 1).map(head => [id, head.stamp.act] as const));
-        const acts = await this.store.log.findAll(new Set(heads.map(([, act]) => act)));
-        return new Map(heads.flatMap(([id, act]) => {
-          const text = acts.get(act)?.do.find(change => change.in === of.name && change.id === id)?.set[field];
-          return typeof text === "string" ? [[id, text] as const] : [];
-        }));
-      },
+      setting: name => typeof name === "string" ? this.#value(part.id, name) ?? options(part.of).find(([id]) => id === name)?.[1].normal : watch.setting(name),
       run: (keys, lane, work) => {
         living();
         const job = this.work.do(keys, lane, work, signal);
@@ -336,10 +388,10 @@ export class Orbit {
   #tell(point: Point): void { for (const tell of this.#watching.get(point) ?? []) tell(); }
 
   async show(id: string, screen: unknown, signal: AbortSignal): Promise<void> {
-    const part = [...this.#parts.values()].find(one => one.of.gives?.some((gift: Gift) => gift.to === views && gift.id === id));
+    const part = [...this.#parts.values()].find(one => one.of.gives?.some(gift => gift.to === views && gift.id === id));
     if (!part) throw new Refusal("unknown", `there is no view "${id}"`);
-    const alive = await part.start(), view = alive.handlers.views?.[id];
-    if (!view) throw new Refusal("failed", `the view "${id}" is declared, but nothing draws it`);
+    const alive = await part.start(), view = alive.handlers.views?.[id] ?? alive.handlers.gives?.[id];
+    if (typeof view !== "function") throw new Refusal("failed", `the view "${id}" is declared, but nothing draws it`);
     await view(screen, this.stay(this.me, AbortSignal.any([signal, alive.signal])));
   }
 

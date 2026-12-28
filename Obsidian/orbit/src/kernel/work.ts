@@ -1,7 +1,18 @@
+import type { Speaker } from "./orbit.ts";
 import type { Clock } from "./store/host.ts";
 import { Refusal } from "./store/schema.ts";
 
 export type Lane = "now" | "soon" | "idle";
+type Run<T> = (caller: Speaker) => T | Promise<T>;
+export interface Jobs {
+  run<T>(job: { keys?: readonly string[]; lane?: Lane; signal?: AbortSignal }, work: Run<T>): Promise<T>;
+  once(key: string, lane: Lane, work: Run<void>): void;
+  breathe(): Promise<void>;
+  at(moment: string, key: string, rings: Run<void>): void;
+  after(ms: number, key: string, then: Run<void>): void;
+  forget(key: string): void;
+  minute(tell: (now: string) => void, signal: AbortSignal): void;
+}
 const ROOM: Readonly<Record<Lane, number>> = { now: Infinity, soon: 2, idle: 1 };
 const SLICE = 8;
 
@@ -121,6 +132,40 @@ export class Work {
       this.#frame.clear();
       for (const show of due) void this.watch("frame", show);
     });
+  }
+
+  jobs(prefix: string, owner: AbortSignal, speak: (signal: AbortSignal) => Speaker): Jobs {
+    const alarms = new Set<string>();
+    owner.addEventListener("abort", () => { for (const key of alarms) this.forget(prefix + key); }, { once: true });
+    const run = <T>(work: Run<T>, signal = owner) => this.limit(60_000, signal, turn => work(speak(turn)));
+    const set = (key: string, work: Run<void>) => {
+      if (owner.aborted) throw new Refusal("over", "the module is off");
+      alarms.add(key);
+      return () => { alarms.delete(key); return run(work); };
+    };
+    let serial = 0;
+    return {
+      run: ({ keys = [], lane = "soon", signal }, work) => {
+        const stop = signal ? AbortSignal.any([signal, owner]) : owner;
+        return this.do(keys, lane, () => run(work, stop), stop);
+      },
+      once: (key, lane, work) => { if (!owner.aborted) void this.once(prefix + key, lane, () => run(work)); },
+      breathe: () => this.breathe(),
+      at: (moment, key, work) => this.at(Date.parse(moment), prefix + key, set(key, work)),
+      after: (ms, key, work) => this.after(ms, prefix + key, set(key, work)),
+      forget: key => { alarms.delete(key); this.forget(prefix + key); },
+      minute: (tell, signal) => {
+        const key = prefix + "minute:" + ++serial, stop = AbortSignal.any([owner, signal]);
+        if (stop.aborted) return;
+        stop.addEventListener("abort", () => this.forget(key), { once: true });
+        const tick = () => {
+          const now = this.#clock.now();
+          this.at(now + 60_000 - now % 60_000, key, tick);
+          return tell(new Date(now).toISOString());
+        };
+        void this.watch(key, tick);
+      },
+    };
   }
 
   async limit<T>(ms: number, parent: AbortSignal | undefined, run: (signal: AbortSignal) => T | Promise<T>): Promise<T> {

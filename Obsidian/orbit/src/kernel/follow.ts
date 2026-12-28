@@ -1,10 +1,11 @@
 import type { Act, By } from "./store/act.ts";
-import type { Changed, Follow } from "./declare.ts";
+import type { Changed, Event, Follow } from "./declare.ts";
 import type { Speaker } from "./orbit.ts";
 import { previous } from "./own.ts";
 import type { Part } from "./part.ts";
 import { IMAGES, type Store } from "./store/store.ts";
 import type { Work } from "./work.ts";
+import { same } from "./store/table.ts";
 
 interface Todo { readonly act: Act; readonly at: number; tries: number }
 export interface KeptFollows { readonly todo: [string, [Act, number][]][]; readonly known: string[] }
@@ -52,9 +53,10 @@ export class Follows {
 
   #note(name: string, act: Act): void {
     const { follow } = this.#all.get(name)!;
-    if ((follow.from === "here" && !this.#store.origin(act)) || act.via === `follow:${name}`) return;
+    if ((local(follow) && !this.#store.origin(act)) || act.via === `follow:${name}`) return;
     for (const [at, change] of act.do.entries()) {
-      if (change.in !== follow.fact.of.name) continue;
+      const declaration = "event" in follow ? follow.event : follow.fact;
+      if (change.in !== declaration.of.name || ("event" in follow && !matches(follow.event, change))) continue;
       const todo = this.#todo.get(name) ?? [];
       this.#todo.set(name, todo);
       if (!todo.some(one => one.act.act === act.act && one.at === at)) todo.push({ act, at, tries: 0 });
@@ -70,12 +72,17 @@ export class Follows {
     while (todo?.length && part.on) {
       const item = todo[0]!, { act, at } = item, change = act.do[at]!;
       try {
-        if ((follow.from === "here" && !this.#store.origin(act)) || !follow.fact.when(changed(change))) { todo.shift(); continue; }
+        if ((local(follow) && !this.#store.origin(act)) || ("fact" in follow && !follow.fact.when(changed(change)))) { todo.shift(); continue; }
         const alive = await part.start();
         await this.#work.limit(60_000, alive.signal, signal => {
           const effect = JSON.stringify([name, act.act, at]);
           const speaker = this.#speak(act.by, `follow:${name}`, act, signal, effect);
-          return alive.handlers.follows![key]!({ ...changed(change), act, was: path => previous(this.#store, change, path) }, speaker);
+          const of = "event" in follow ? follow.event.of : follow.fact.of;
+          return alive.handlers.follows![key]!({
+            ...changed(change), act, n: act.n, by: act.by, device: act.device, at: act.at, record: change.id, operation: act.op,
+            here: this.#store.origin(act), via: act.via, key: effect, ...(act.undoes ? { undoes: act.undoes } : {}),
+            was: path => previous(this.#store, change, path), now: () => this.#store.lookUp.get(of, change.id),
+          }, speaker);
         });
       } catch (error) {
         if (!part.on || todo !== this.#todo.get(name)) return;
@@ -88,6 +95,14 @@ export class Follows {
     this.#store.keep();
   }
 
+}
+
+const local = (follow: Follow<any>) => "event" in follow ? follow.runs === "once" : follow.from === "here";
+function matches(event: Event<any>, change: Act["do"][number]): boolean {
+  const what = change.made ? "created" : "$gone" in change.set ? "deleted" : change.off?.includes("$gone") ? "restored" : "changed";
+  const paths = [...Object.keys(change.set), ...change.off ?? []];
+  return event.is === what && (!event.fields || paths.some(path => event.fields!.includes(path.split("/")[0]!)))
+    && Object.entries(event.to ?? {}).every(([name, values]) => Object.hasOwn(change.set, name) && values?.some(value => same(value, change.set[name])));
 }
 
 function changed(change: Act["do"][number]): Changed<any> {

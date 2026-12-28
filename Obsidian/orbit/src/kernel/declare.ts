@@ -1,6 +1,6 @@
 import type { Act, ActId, By } from "./store/act.ts";
-import type { Context, Handlers } from "./orbit.ts";
-import type { AnyCollection, Collection, FieldOf, Values } from "./store/record.ts";
+import type { Context, Handlers, Speaker, Stay } from "./orbit.ts";
+import type { AnyCollection, Collection, FieldOf, KeyOf, Patch, Rec, Values } from "./store/record.ts";
 export { collection } from "./store/record.ts";
 export type { Collection, Rec, Values } from "./store/record.ts";
 import { type Json, type Type, type Words } from "./store/schema.ts";
@@ -63,47 +63,97 @@ export interface Fact<C extends Collection<any> = Collection<any>> {
   readonly feature?: Feature;
 }
 export const fact = <C extends Collection<any>>(of: C, when: (change: Changed<C>) => boolean): Fact<C> => ({ of, when });
-export interface Happened<C = any> extends Changed<C> {
-  readonly act: Act;
+export interface Event<C extends AnyCollection = AnyCollection> {
+  readonly kind: "event"; readonly id: string; readonly feature: Feature; readonly name: Words; readonly of: C;
+  readonly is: "created" | "changed" | "deleted" | "restored";
+  readonly fields?: readonly FieldOf<C>[];
+  readonly to?: { readonly [F in FieldOf<C>]?: readonly Extract<Values<C>[F & keyof Values<C>], Json>[] };
+  readonly replaces?: readonly string[];
+}
+export const event = <C extends AnyCollection>(spec: Omit<Event<C>, "kind">): Event<C> => ({ ...spec, kind: "event" });
+export type Happened<C = any> = Changed<C> & Omit<Stamp, "act"> & {
+  readonly act: Act; readonly record: KeyOf<C>; readonly operation: string; readonly via: string;
+  readonly here: boolean; readonly undoes?: ActId; readonly key: string;
   was(path: string): Promise<unknown>;
-}
-export interface Follow<C extends Collection<any> = Collection<any>> {
-  readonly fact: Fact<C>;
-  readonly from: "here" | "everywhere";
-  readonly past?: true;
-  readonly feature?: Feature;
-}
-
-export interface Signal<T = any> { readonly name: string; readonly carries?: (value: T) => void }
-export const signal = <T>(name: string): Signal<T> => ({ name });
-export interface Point<T = any> { readonly name: string; readonly takes?: (item: T) => void }
-export const point = <T>(name: string): Point<T> => ({ name });
-export interface Service<T = any> { readonly name: string; readonly offers?: (it: T) => void }
-export const service = <T>(name: string): Service<T> => ({ name });
+  now(): Rec<C> | undefined;
+};
+export type Follow<C extends AnyCollection = AnyCollection> = { readonly past?: true; readonly feature?: Feature } & (
+  | { readonly fact: Fact<C>; readonly from: "here" | "everywhere" }
+  | { readonly event: Event<C>; readonly runs: "once" | "everywhere"; readonly feature: Feature }
+);
+export interface Signal<T = unknown> { readonly kind: "signal"; readonly id: string; readonly carries?: (value: T) => void }
+export const signal = <T>(id: string): Signal<T> => ({ kind: "signal", id });
+interface Meta { readonly id: string; readonly feature: Feature }
+export interface Point<Data = any, Code = any> extends Meta { readonly kind: "contribution"; readonly name?: Words; readonly data?: Data; readonly code?: Code }
+export function point<T>(id: string): Point<T, never> & { legacy: true };
+export function point<Data, Code = never>(spec: Meta & { name?: Words }): Point<Data, Code>;
+export function point(spec: string | Meta): Point { return { kind: "contribution", ...(typeof spec === "string" ? { id: spec, feature: spec as Feature, legacy: true } : spec) }; }
+export interface Service<T = any> { readonly kind: "service"; readonly id: string; readonly missing: Words; readonly holds?: T }
+export const service = <T>(id: string, missing: Words = { en: id, zh: id }): Service<T> => ({ kind: "service", id, missing });
 export interface Gift<T = any> { readonly to: Point<T>; readonly id: string; readonly item: T; readonly feature?: Feature }
-export const gift = <T>(to: Point<T>, id: string, item: T, feature?: Feature): Gift<T> => ({ to, id, item, ...(feature ? { feature } : {}) });
+export const gift = <T>(to: Point, id: string, item: T, feature?: Feature): Gift<T> => ({ to, id, item, ...(feature ? { feature } : {}) });
+export interface Given<Code = any> extends Meta { readonly kind: string; readonly to: Point<any, Code>; readonly data: unknown; readonly when?: When; readonly replaces?: readonly string[] }
+export function give<Data, Code, const M extends Meta>(to: Point<Data, Code>, spec: M & { data: Data; when?: When }): Given<Code> & M {
+  return { ...spec, kind: to.id, to };
+}
 
-export interface View { readonly words: Words; readonly icon: string; readonly place: "main" | "side" | "dialog" | "settings" }
-export const views = point<View>("views");
-export interface Setting<T = any> { readonly words: Words; readonly type: Type<T>; readonly normal: T; readonly feature?: Feature }
+declare const personal: unique symbol;
+export interface Gesture { readonly [personal]: true }
+export interface Screen {
+  readonly el: HTMLElement; readonly signal: AbortSignal; readonly input: unknown;
+  title(words: string): void; close(): void; pressed(event: unknown): Gesture | undefined;
+}
+export type Draw = (screen: Screen, stay: Stay) => void | Promise<void>;
+interface Surface extends Meta { readonly name: Words; readonly icon: string; readonly when?: When; readonly replaces?: readonly string[] }
+export interface ViewData extends Surface { readonly place: "main" | "side"; readonly input?: Type<unknown>; readonly type?: string }
+export interface DialogData extends Surface { readonly size: "small" | "medium" | "large"; readonly input?: Type<unknown>; readonly main?: AnyOperation }
+export interface PageData extends Surface { readonly order?: number }
+export interface Way {
+  readonly kind: "command" | "menu" | "ribbon" | "link" | "button"; readonly invokes: Operation; readonly input?: Json;
+  readonly at?: string; readonly group?: "open" | "change" | "copy" | "danger"; readonly order?: number; readonly icon?: string;
+  readonly name?: Words; readonly when?: When; readonly replaces?: readonly string[];
+}
+const surface = <Data, Code = Draw>(id: string) => point<Data, Code>({ id, feature: `ui.${id}` });
+export const views = surface<ViewData>("views"), dialogs = surface<DialogData>("dialogs"), settingsParts = surface<PageData>("settings");
+export const ways = surface<Way, never>("ways");
+const draw = <D extends Surface>(to: Point<D, Draw>) => <const M extends D>(spec: M): Given<Draw> & M => give(to, { ...spec, data: spec });
+export const view = draw(views), dialog = draw(dialogs), settingsPart = draw(settingsParts);
+export const way = <O extends Operation>(kind: Way["kind"], invokes: O, more?: Omit<Way, "kind" | "invokes">) =>
+  give(ways, { id: invokes.id, feature: invokes.feature, data: { kind, invokes, ...more } });
+export const command = <O extends Operation>(invokes: O, more?: Omit<Way, "kind" | "invokes" | "at" | "group">) => way("command", invokes, more);
 
+interface Option<T = any> { readonly words: Words; readonly type: Type<T>; readonly normal: T; readonly feature?: Feature }
+export interface Setting<T = any> extends Meta {
+  readonly kind: "setting"; readonly name: Words; readonly what: Words; readonly type: Type<T>; readonly normal: T;
+  readonly for: "team" | "person" | "device"; readonly level: "main" | "advanced"; readonly words?: readonly Words[];
+  readonly when?: When; readonly restarts?: true; readonly replaces?: readonly { readonly key: string; readonly read?: (old: Json) => T | undefined }[];
+}
+export const setting = <T>(spec: Omit<Setting<T>, "kind" | "normal"> & { normal: NoInfer<T> }): Setting<T> => ({ ...spec, kind: "setting" });
+export function options(of: Contract): [string, Option | Setting][] {
+  const values = of.settings ?? {};
+  return Array.isArray(values) ? values.map(one => [one.id, one]) : Object.entries(values);
+}
 export interface Contract {
   readonly id: string;
-  readonly words: Words;
+  readonly words?: Words;
+  readonly name?: Words;
+  readonly what?: Words;
+  readonly when?: When;
   readonly fixed?: true;
   readonly guards?: true;
   readonly needs?: readonly Contract[];
-  readonly reads?: readonly Collection<any>[];
-  readonly collections?: readonly Collection<any>[];
+  readonly reads?: readonly AnyCollection[];
+  readonly collections?: readonly AnyCollection[];
   readonly operations?: Readonly<Record<string, Operation>>;
+  readonly events?: readonly Event<any>[];
   readonly follows?: Readonly<Record<string, Follow<any>>>;
-  readonly settings?: Readonly<Record<string, Setting>>;
-  readonly gives?: readonly Gift[];
-  readonly skill?: string;
+  readonly settings?: Readonly<Record<string, Option>> | readonly Setting[];
+  readonly points?: readonly Point[];
+  readonly gives?: readonly (Gift | Given)[];
+  readonly skill?: string | Words;
 }
 export const contract = <const C extends Contract>(spec: C): C => spec;
-
-export interface Code { readonly default: (context: Context) => Handlers | Promise<Handlers> }
+export interface Code { readonly default: (context: Context, caller: Speaker) => Handlers | Promise<Handlers> }
 export interface Module { readonly of: Contract; load(): Promise<Code> }
 
 export interface Entry { readonly id: string; readonly kind: "operation" | "collection" | "follow" | "setting" | "gift"; readonly feature?: Feature; readonly input?: Json; readonly words?: Words }
@@ -113,7 +163,7 @@ export function entries(of: Contract): Entry[] {
     ...(of.collections ?? []).map(one => owned({ id: `collection:${one.name}`, kind: "collection" }, one.feature)),
     ...Object.values(of.operations ?? {}).map(one => owned({ id: one.id, kind: "operation", input: one.input.json, words: one.name }, one.feature)),
     ...Object.entries(of.follows ?? {}).map(([name, one]) => owned({ id: `follow:${of.id}.${name}`, kind: "follow" }, one.feature)),
-    ...Object.entries(of.settings ?? {}).map(([name, one]) => owned({ id: `setting:${of.id}.${name}`, kind: "setting", words: one.words }, one.feature)),
-    ...(of.gives ?? []).map(one => owned({ id: `${one.to.name}:${one.id}`, kind: "gift" }, one.feature)),
+    ...options(of).map(([name, one]) => owned({ id: "kind" in one ? name : `setting:${of.id}.${name}`, kind: "setting", words: "kind" in one ? one.name : one.words }, one.feature)),
+    ...(of.gives ?? []).map(one => owned({ id: `${one.to.id}:${one.id}`, kind: "gift" }, one.feature)),
   ];
 }
