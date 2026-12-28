@@ -5,7 +5,7 @@ import type { Host } from "./store/host.ts";
 import { collection, type AnyCollection, type Archive, type Look, type Revision } from "./store/record.ts";
 import { Refusal, text, type Words } from "./store/schema.ts";
 import type { Store } from "./store/store.ts";
-import { agree, expired, questions, resolveConflict, stopWaiting, switchModule, undo } from "./own.ts";
+import { agree, expired, questions, resolveConflict, stopWaiting, switchModule, undo, type UndoPlan } from "./own.ts";
 import { freeze, GONE, ORDER, same } from "./store/table.ts";
 import { reviewed, Tx } from "./store/tx.ts";
 import type { Work } from "./work.ts";
@@ -422,7 +422,8 @@ export class Gate {
       if (home.living !== living) throw new Refusal("off", `"${home.id}" was switched off`, { module: home.id });
     }
 
-    const resolving = operation === resolveConflict, undoing: Act | undefined = operation === undo ? (seen as { act: Act }).act : undefined;
+    const reversing = operation === undo ? seen as UndoPlan : undefined;
+    const resolving = operation === resolveConflict, undoing = reversing?.act;
     if (undoing && this.#guards.length) for (const c of undoing.do) {
       const of = this.#find(c.in);
       if (!of || !this.sees(by, of, c.id)) throw privateRead();
@@ -431,7 +432,14 @@ export class Gate {
     const invoked = new Map<Operation, unknown>([[operation, input]]);
     if (source) {
       const original = this.#homes.get(source)?.operation ?? this.#aliases.get(source);
-      if (original) invoked.set(original, undefined);
+      if (original) {
+        invoked.set(original, undefined);
+        const owner = this.#homes.get(original.id)!.home;
+        if (reversing && original.with?.length) for (const change of reversing.act.do) {
+          const of = this.#find(change.in);
+          if (change.made && of && !owner.owns(of) && !this.#rules.get(of.id)?.some(([, rule]) => rule.delete)) reversing.keep.add(of.id);
+        }
+      }
       else if (by.agent || via !== "window") throw new Refusal("person-only", "only a person may settle a change from an unknown operation");
     }
     const reaching = operation.does === "reach" && !("legacy" in operation);

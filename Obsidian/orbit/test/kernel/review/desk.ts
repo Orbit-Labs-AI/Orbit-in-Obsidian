@@ -13,6 +13,7 @@ export const notes = collection({
 });
 export const id = text(200), given = shape({ id });
 export const add = operation({ ...base("add"), does: "write", agent: "may", says: () => "add", input: shape({ title: text(300), count: maybe(whole(0, 1000)) }), output: shape({ id }), writes: [writes(notes, { create: true })] });
+export const split = operation({ ...base("split"), does: "write", agent: "may", says: () => "split", input: given, output: shape({ id }), writes: [writes(notes, { create: true, fields: ["title"] })] });
 export const rename = operation({ ...base("rename"), does: "write", agent: "may", says: () => "rename", input: shape({ id, title: text(300) }), writes: [writes(notes, { fields: ["title"] })] });
 export const finish = operation({ ...base("finish"), does: "write", agent: "may", says: () => "finish", input: given, writes: [writes(notes, { only: { status: ["done"] } })] });
 export const accept = operation({ ...base("accept"), does: "write", agent: "never", says: () => "accept", input: given, writes: [writes(notes, { only: { status: ["accepted"] } })] });
@@ -29,11 +30,16 @@ export const counted = event({ id: "desk.counted", feature: "desk.notes", name: 
 export const size = setting({ id: "desk.size", feature: "desk.notes", name: words("size"), what: words("size"), type: whole(0, 100000), normal: 0, for: "person", level: "main" });
 export const desk = contract({
   id: "desk", name: words("desk"), collections: [notes], settings: [size],
-  operations: { add, rename, finish, accept, stamp, vote, count, init, clear, erase, fetchTitle, send },
+  operations: { add, split, rename, finish, accept, stamp, vote, count, init, clear, erase, fetchTitle, send },
 });
 export const hang = { look: undefined as undefined | (() => Promise<unknown>), send: undefined as undefined | (() => Promise<string>) };
 export const deskModule: Module = { of: desk, load: async () => ({ default: implement(desk, () => ({ operations: {
   add: (tx, { title, count }) => ({ id: tx.create(notes, { title, status: "open", votes: {}, ...(count === undefined ? {} : { count }) } as any) }),
+  split: (tx, { id }) => {
+    const child = tx.create(notes, { title: tx.need(notes, id).title, status: "open", votes: {} });
+    tx.change(notes, id, { title: "split" });
+    return { id: child };
+  },
   rename: (tx, { id, title }) => tx.change(notes, id, { title }),
   finish: (tx, { id }) => tx.change(notes, id, { status: "done" }),
   accept: (tx, { id }) => tx.change(notes, id, { status: "accepted" }),

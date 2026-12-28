@@ -74,6 +74,8 @@ export function personSettings(module: string, solo: boolean, person: string): s
   return solo ? `${module}@me` : person === "me" ? undefined : `${module}@${person}`;
 }
 
+export interface UndoPlan { readonly act: Act; readonly keep: Set<string> }
+
 export function doings(store: Store, find: (name: string) => Collection<any> | undefined, check: (module: string, name: string, value: Json) => Json, solo: boolean): Map<string, Doing> {
   const put = (tx: Parameters<Doing["do"]>[0], layer: string, module: string, name: string, value: Json): void => {
     const table = layer === "device" ? deviceSettings : settings, id = layer === "person" ? personSettings(module, solo, tx.by.person) : module;
@@ -89,7 +91,7 @@ export function doings(store: Store, find: (name: string) => Collection<any> | u
       tx.say(row.plan.seal);
     } }],
     [stopWaiting.id, { do: (_, input: Of<typeof stopWaiting.input>) => ({ without: store.missing(input.of, input.key) }) }],
-    [undo.id, looking<{ act: string }, { undone: number; kept: readonly string[] }, never, { act: Act; steps: Step[] }>({
+    [undo.id, looking<{ act: string }, { undone: number; kept: readonly string[] }, never, UndoPlan & { steps: Step[] }>({
       async look({ act: id }) {
         const act = await store.log.find(id);
         if (!act) throw new Refusal("missing", "this act is not here", { act: id });
@@ -99,35 +101,43 @@ export function doings(store: Store, find: (name: string) => Collection<any> | u
           if (change.made) return [{ change, path: GONE, before: [] as Head[] }];
           return Promise.all(Object.keys(change.set).map(async path => ({ change, path, before: await prior(store, change, path) })));
         }));
-        return { act, steps: steps.flat() };
+        return { act, steps: steps.flat(), keep: new Set() };
       },
-      do(tx, _, { act, steps }) {
+      do(tx, _, { act, steps, keep }) {
+        const created: { of: Collection<any>; id: string; target: string }[] = [];
         let undone = 0;
         const kept: string[] = [], alternatives: string[] = [];
         for (const { change, path, before } of steps) {
           const of = find(change.in), id = change.id, target = `${change.in}/${id}/${path}`;
-          if (!of || !before) { kept.push(target); continue; }
+          const leave = () => { keep.add(change.in); kept.push(target); };
+          if (!of || !before) { leave(); continue; }
           const table = store.table(of), heads = table.heads(id, path), same = (a: string) => table.name(a) === table.name(act.act);
-          if (change.made ? heads.length : heads.length !== 1 || !same(heads[0]!.stamp.act)) { kept.push(target); continue; }
+          if (change.made ? heads.length : heads.length !== 1 || !same(heads[0]!.stamp.act)) { leave(); continue; }
           const old = before[0];
           if (before.some(h => !equal(h.value, old?.value) || !equal(h.about, old?.about))) {
-            kept.push(target);
+            leave();
             alternatives.push(target + ": " + before.map(h => h.stamp.act + " = " + JSON.stringify(h.value)).join(", "));
             continue;
           }
-          if (old && !table.accepts(path, old.value)) { kept.push(target); continue; }
+          if (old && !table.accepts(path, old.value)) { leave(); continue; }
           if (path === GONE && change.set[GONE] !== true) {
             const last = table.lastChanges(id).map(table.name), covered = old?.about?.["*"]?.map(table.name) ?? [];
             if (!tx.get(of, id) || (change.made ? !last.every(same) : old?.value !== true || !equal(last.sort(), covered.sort()))) {
-              kept.push(target);
+              leave();
               if (!change.made) alternatives.push(target + ": keep / delete");
               continue;
             }
+            if (change.made) { created.push({ of, id, target }); continue; }
             tx.delete(of, id);
           } else {
-            if (path !== GONE && !tx.get(of, id)) { kept.push(target); continue; }
+            if (path !== GONE && !tx.get(of, id)) { leave(); continue; }
             tx.restore(of, id, path, old?.value ?? null, heads[0]!.stamp.act, old?.about);
           }
+          undone++;
+        }
+        for (const { of, id, target } of created) {
+          if (keep.has(of.id)) { kept.push(target); continue; }
+          tx.delete(of, id);
           undone++;
         }
         if (!undone && !kept.length) throw new Refusal("stale", "there is nothing to take back");

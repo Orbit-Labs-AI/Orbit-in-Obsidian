@@ -21,7 +21,7 @@ Reuse a request key only for the same work. Ask `caller.became` for an earlier r
 
 Read through the caller’s view. `live` follows rows and `answer` follows a read operation. Draw synchronously and use the callback’s caller for automatic actions. A click belongs to the person. Closing a view ends the watches, not a call already sent. Use `signal` or `stop()` to cancel. A view has one second in `leaving` to save its draft.
 
-Undo restores a previous value only where the change still stands alone. Read `kept` for paths left untouched. A missing predecessor is not an empty value. After a choice between rivals, review the earlier values and use `resolveConflict` again with the current revision. See the [store format](store/README.md) for replay and incomplete records.
+Undo restores a previous value only where the change still stands alone. If a split cannot restore the original step, undo keeps the new subtask. In general, undo removes newly created records only if it can reverse every other change in their collection. Records created through `with` in another module’s collection stay if no operation can delete them. Read `kept` for paths left untouched. A missing predecessor is not an empty value. After a choice between rivals, review the earlier values and use `resolveConflict` again with the current revision. See the [store format](store/README.md) for replay and incomplete records.
 
 The person layer of a solo workspace uses `module@me` on every device. The act still names the local author. After joining a team, this device uses those values only for the person who worked alone here, and only where `module@<person>` has no value. Device choices still take precedence.
 
