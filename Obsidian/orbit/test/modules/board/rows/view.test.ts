@@ -6,7 +6,7 @@ import { boardRows } from "../../../../src/modules/board/rows/rows.ts"
 test("A view written by an agent round-trips through JSON without discarding unknown fields or future order options", () => {
   const view = {
     version: 1, search: "手册", group: "project", swimlane: "status", levels: false, done: 7,
-    filters: { priority: { not: ["low"] }, due: { to: "2027-01-03" }, blocked: [true], future: [null] },
+    filters: { priority: { not: ["low"] }, due: { to: "2027-01-03" }, waiting: [true], future: [null] },
     order: [{ field: "rank", experimental: 42 }], extra: { "中文": [false, 3] },
   }
   assert.deepEqual(JSON.parse(JSON.stringify(readView(view))), view)

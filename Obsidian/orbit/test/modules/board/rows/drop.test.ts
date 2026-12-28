@@ -25,7 +25,7 @@ const source: BoardSource<Task> = {
     project: { read: t => t.project, writable: true },
     assignees: { read: t => t.assignees, writable: true, multiple: true },
     rank: { read: t => t.rank, writable: true },
-    blocked: { read: () => true },
+    waiting: { read: () => true },
   },
 }
 const view: BoardView = { version: 1, group: "project", swimlane: "assignees", order: [{ field: "rank" }] }
@@ -83,7 +83,7 @@ test("A protected task, derived column, ambiguous identity, stale gap or automat
   const onto = { kind: "onto", id: "a" } as const
   const attempts = [
     planDrop(records, { ...source, canEdit: () => false }, view, "x", onto),
-    planDrop(records, source, { ...view, group: "blocked" }, "x", { kind: "group", value: false }),
+    planDrop(records, source, { ...view, group: "waiting" }, "x", { kind: "group", value: false }),
     planDrop([...records, records[1]!], source, view, "x", onto),
     planDrop(records, source, view, "x", between),
     planDrop(records, source, { ...view, order: [{ field: "title" }] }, "x", between),
