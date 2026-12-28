@@ -65,6 +65,14 @@ test("outline: every section with its place, its size, and the way to its end", 
   assert.equal(tree.text.slice(spanOf(tree, found.at).from, spanOf(tree, found.at).to), "## Two\n\nb\n\nc")
 })
 
+const busy = (work: () => void) => { const start = process.cpuUsage(); work(); const { user, system } = process.cpuUsage(start); return (user + system) / 1000 }
+test("the outline of a note with 400 headings and 800,000 characters doesn't hold the window up", { tags: ["docmodel.read-by-places"] }, () => {
+  const part = (i: number) => `## Heading ${i}\n\n${Array.from({ length: 24 }, (_, k) => `Paragraph ${i}.${k} says something about the river, its delta and the dam above it.`).join("\n\n")}`, tree = parse(Array.from({ length: 400 }, (_, i) => part(i)).join("\n\n"))
+  let outline: ReturnType<typeof outlineOf> = []
+  assert.ok(tree.text.length > 700_000 && busy(() => { outline = outlineOf(tree) }) < 700)
+  assert.equal(outline.length, 400)
+})
+
 test("links: short enough for a text, whole again, and the ones that Obsidian writes", { tags: ["docmodel.read-by-places"] }, () => {
   const tree = parse("First says why the coast of the delta retreats a little each year.\n\n会议记录：三角洲的泥沙被大坝拦住了三分之一。\n\nNamed here. ^limit\n"), units = unitsOf(tree).all, key = (path: string): FileKey | null => (path === "Notes/Delta" ? FILE : null)
   for (const { block } of units) {

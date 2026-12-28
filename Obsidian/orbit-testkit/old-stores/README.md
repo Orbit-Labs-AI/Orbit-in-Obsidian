@@ -58,10 +58,10 @@ try {
 
 Follow four rules when writing a comparison test:
 
-1. **Always pass `FIXTURE_CLOCK`** (or omit `now` in `openUnpackedObsidian`, which defaults to `bundle.meta.referenceClock ?? FIXTURE_CLOCK`) when checking time-dependent views such as `messages[].state` (`active` vs `expired`) or `decisions[].phase`. Persisted facts must stay identical if you re-read the same store on a different day.
-2. **Never guess missing facts.** When `expected` marks a record open (`resolution: "open"` on `accident-pack-deletions-first` or `recipientsStatus: "open"` on `accident-notice-missing-address`), assert that your reader keeps the record intact, leaves the unknown field open, emits no fabricated winner or human delivery, and then resolves the exact same `oldId` once the companion `-stage2` store delivers the missing file.
-3. **Check warnings per file, not only counts.** Compare your reader's reported warnings or quarantined files against `expected.expectedWarnings` by `path` and `kind`, and verify that every unaffected sibling record in the same collection still matches `expected` identically.
-4. **Prove the test can fail.** Mutate one stored record in isolation (remove a voter, clear `editors`, lower `quorum`, swap two replies, reorder a move chain, remove or damage one record) and confirm your comparison rejects the mutated store.
+1. Always pass `FIXTURE_CLOCK` (or omit `now` in `openUnpackedObsidian`, which defaults to `bundle.meta.referenceClock ?? FIXTURE_CLOCK`) when checking time-dependent views such as `messages[].state` (`active` vs `expired`) or `decisions[].phase`. Persisted facts must stay identical if you re-read the same store on a different day.
+2. Never guess missing facts. When `expected` marks a record open (`resolution: "open"` on `accident-pack-deletions-first` or `recipientsStatus: "open"` on `accident-notice-missing-address`), assert that your reader keeps the record intact, leaves the unknown field open, emits no fabricated winner or human delivery, and then resolves the exact same `oldId` once the companion `-stage2` store delivers the missing file.
+3. Check warnings per file, not only counts. Compare your reader's reported warnings or quarantined files against `expected.expectedWarnings` by `path` and `kind`, and verify that every unaffected sibling record in the same collection still matches `expected` identically.
+4. Prove the test can fail. Mutate one stored record in isolation (remove a voter, clear `editors`, lower `quorum`, swap two replies, reorder a move chain, remove or damage one record) and confirm your comparison rejects the mutated store.
 
 ## Unpacking and API
 
@@ -100,7 +100,7 @@ Safety rules for `--tags-dir`:
 - When given an existing empty or marked `--tags-dir` without `--keep-tags`, `generate.mjs` extracts into a fresh private child directory and deletes only that child directory on exit, never the caller's folder.
 - Pass `--only` with a comma-separated list of store names to rebuild a subset, `--keep-tags` to retain extracted tags, or `--skip-extract` with `--tags-dir` to reuse an existing extraction. Running `--check` verifies byte-for-byte determinism against the committed files without modifying them.
 
-## Older builds, aged history, and overlays
+## Older builds
 
 The 10 clean, aged, and overlay stores are generated from 6 Git tags: `orbit-collab-v0.1.0-dev.20`, `orbit-collab-v0.1.0-dev.21`, `orbit-collab-v0.1.0-dev.22`, `orbit-collab-v0.1.0-dev.23`, `orbit-personal-v0.0.11`, and `orbit-personal-v0.0.12`:
 
@@ -184,6 +184,6 @@ The 5 accident fixtures below expose genuine `dev.23` reader defects. In each ca
 
 ## What the stores don't prove
 
-- **Missing notice address file vs ordinary agent-to-human notice:** In `dev.23`, `needsAddresses` is false for a single sender with human-only recipients, so `orbit-notify` also writes no companion address file for an agent's ordinary message to a human. On disk, `accident-notice-missing-address` is indistinguishable from that case, so a reader can only satisfy the expectation by keeping every addressless old notice open until its recipients are confirmed.
-- **Extra files placed inside `--keep-tags` build folders:** A `--tags-dir` kept with `--keep-tags` is owned and marked by the generator; any file added manually inside one of its extracted build folders is removed by the next extraction run into that folder.
-- **Native Windows host filesystem behavior:** Windows case-insensitive path collision preflight is exercised on `createMemoryDisk(..., { platform: "win32", ignoresCase: true })` rather than executed on a Windows machine.
+- Missing notice address file vs ordinary agent-to-human notice: In the last Team build, `needsAddresses` is `false` for a single sender with human-only recipients, so `orbit-notify` also writes no companion address file for an agent's ordinary message to a human. On disk, `accident-notice-missing-address` is indistinguishable from that case, so a reader can only satisfy the expectation by keeping every addressless old notice open until its recipients are confirmed.
+- Extra files placed inside `--keep-tags` build folders: A `--tags-dir` kept with `--keep-tags` is owned and marked by the generator; any file added manually inside one of its extracted build folders is removed by the next extraction run into that folder.
+- Native Windows host filesystem behavior: Windows case-insensitive path collision preflight is exercised on `createMemoryDisk(..., { platform: "win32", ignoresCase: true })` rather than executed on a Windows machine.

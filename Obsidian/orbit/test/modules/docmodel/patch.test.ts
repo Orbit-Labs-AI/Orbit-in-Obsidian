@@ -90,6 +90,15 @@ test("words are changed inside one block, never across the end of it", { tags: [
   assert.ok(!("refused" in inside) && inside.after.text === "- river delta\n- coast sediment\n")
 })
 
+test("a number is changed inside words that were selected, although it stands again beside them", { tags: ["docmodel.patch"] }, () => {
+  const tree = parse("Rent is 40, food is 40. ^budget\n"), at = placeOf(tree, FILE, spotOf([tree.roots[0]!], false, { from: 0, to: 10 }))
+  const made = plan(tree, [{ do: "words", at, find: "40", text: "45" }], place => proveInSource(tree, place))
+  assert.ok(!("refused" in made))
+  assert.equal(made.after.text, "Rent is 45, food is 40. ^budget\n")
+  const all = plan(tree, [{ do: "words", at: placeOf(tree, FILE, spotOf([tree.roots[0]!])), find: "40", text: "45" }], place => proveInSource(tree, place))
+  assert.ok("refused" in all && all.refused[0]!.why === "words", "in the whole block it stands twice")
+})
+
 test("nothing enters above the properties, where they would stop being properties", { tags: ["docmodel.patch"] }, () => {
   const tree = parse("---\ntitle: a\n---\n\nRiver delta.\n\nDam.\n"), at = (index: number) => placeOf(tree, FILE, spotOf([tree.roots[index]!]))
   for (const edit of [{ do: "insert", at: at(0), where: "before", text: "Coast." }, { do: "move", at: at(2), to: at(0), where: "before" }] as const) {

@@ -126,6 +126,27 @@ test("a rewrite of a block that has changed since it was read doesn't even begin
   assert.equal(growingIn(pages.panes(PATH)[0]!).length, 0)
 })
 
+for (const id of ["", " ^q1"]) test("a rewrite begun again after its block was changed in the closed note is refused, " + (id ? "also with an ^id" : "without an ^id") + ", and the change stands", { tags: ["docmodel.drafts"] }, async () => {
+  const text = TEXT.replace("each year.", "each year." + id), later = text.replace("the coast retreats", "the EDITED coast retreats")
+  for (const isRestarted of [false, true]) for (const isDropped of [true, false]) {
+    const { pages, notes, panes: [pane], open, request, draft } = await desk(1, text), one = await draft("The first", "run:1", { where: "instead" })
+    one.push("The saved answer.")
+    if (isDropped) one.drop()
+    pages.close(pane!)
+    pages.outside(PATH, later)
+    const service = isRestarted ? notesOn(pages) : notes, again = open(), begun = await service.begin(request("The first", "run:1", { where: "instead" }))
+    if (begun instanceof Draft) {
+      assert.ok(!isDropped && !isRestarted && begun === one, "only the answer that is still there is given back")
+      assert.ok(["changed", "homeless"].includes(refused(await begun.finish()).why))
+    } else {
+      assert.equal(begun.refused[0]!.why, id ? "changed" : "unsure")
+      assert.match(begun.refused[0]!.now?.text ?? begun.refused[0]!.candidates![0]!.text, /EDITED coast/)
+    }
+    pages.close(again)
+    assert.equal(pages.files.get(PATH), later)
+  }
+})
+
 test("its paragraph deleted, an answer is homeless and enters nowhere; the undo of the deletion brings it home", { tags: ["docmodel.drafts"] }, async () => {
   const { panes: [pane], notes, draft } = await desk(1), one = await draft("@ao", "one"), from = pane!.text.indexOf("@ao")
   one.push(ANSWER)

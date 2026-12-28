@@ -5,6 +5,7 @@ import { offer, type Name, type Setup } from "./kernel/index.ts";
 import { lacks } from "./platform/host/clock.ts";
 import type { Running, start } from "./platform/host/start.ts";
 import { exportFailed, failed } from "./platform/host/messages.ts";
+import type { PagesRuntime } from "./platform/pages/obsidian.ts";
 import type { ExportModule, ExportRunInput, ExportRunOutput } from "./modules/index.ts";
 import type { OfferedEditorServices } from "./ui/editor-fields.ts";
 import type { Shell } from "./ui/shell/shell.ts";
@@ -14,6 +15,7 @@ export default class OrbitPlugin extends Plugin {
   readonly setup: Omit<Setup, "workspace"> = {};
   running: Running | undefined;
   services: HostServicesRuntime | undefined;
+  pages: PagesRuntime | undefined;
   fields: FieldsService | undefined;
   ready: Promise<void> | undefined;
   shell: Shell | undefined;
@@ -21,6 +23,8 @@ export default class OrbitPlugin extends Plugin {
   readonly #opening = new AbortController();
   #window: ReturnType<typeof start> | undefined;
   #services: HostServicesRuntime | undefined;
+  #pages: PagesRuntime | undefined;
+  #home: Running | undefined;
   #editor: OfferedEditorServices | undefined;
   #closing: Promise<void> | undefined;
 
@@ -40,11 +44,12 @@ export default class OrbitPlugin extends Plugin {
       import("./platform/host/start.ts"),
       import("./modules/index.ts"),
       import("./platform/services/obsidian.ts"),
+      import("./platform/pages/obsidian.ts"),
       import("./ui/shell/shell.ts"),
       import("./ui/editor-fields.ts"),
       import("./platform/services/settings-tab.ts"),
       import("./ui/note-layer/index.ts"),
-    ]).then(async ([{ start }, { modules }, { createHostServices, mergeSetup }, { Shell }, { createEditorServices }, { createObsidianSettingsTab }, { noteLayer }]) => {
+    ]).then(async ([{ start }, { modules }, { createHostServices, mergeSetup }, { createObsidianPages }, { Shell }, { createEditorServices }, { createObsidianSettingsTab }, { noteLayer }]) => {
       if (this.#closing) return;
       this.registerEditorExtension(noteLayer);
       const shell = this.shell = this.addChild(new Shell(this, modules, language));
@@ -58,19 +63,28 @@ export default class OrbitPlugin extends Plugin {
         await services.dispose();
         return;
       }
+      const pages = createObsidianPages({
+        app: this.app,
+        emit: (sig, change) => { services.bridge.emit(sig, change); },
+        origins: services.files.origins,
+        storage: () => this.#home?.host.local,
+        registerEditorExtension: extension => this.registerEditorExtension(extension),
+      });
       this.#services = services;
+      this.#pages = pages;
       const tab = createObsidianSettingsTab(this.app, this, { device: {
         form: services.desktop ? "computer" : "phone",
         get carrier() { return services.surroundings.service.carrier; },
       } });
       this.register(() => tab.dispose());
       const setup = mergeSetup(this.setup, services), editor = this.#editor = createEditorServices(this.app);
-      return { start, modules: [...services.modules, ...modules], setup: { ...setup, services: [...editor.entries, ...setup.services ?? [], shell.service, offer(settingsTab, { for: () => tab })], refused: shell.refused }, services, shell, editor };
+      return { start, modules: [...services.modules, pages.module, ...modules], setup: { ...setup, services: [pages.entry, ...editor.entries, ...setup.services ?? [], shell.service, offer(settingsTab, { for: () => tab })], refused: shell.refused }, services, pages, shell, editor };
     });
     const restart = () => {
       const previous = this.#window;
       this.running = undefined;
       this.services = undefined;
+      this.pages = undefined;
       this.fields = undefined;
       this.shell?.detach();
       const opening = this.ready = loaded.then(async runtime => {
@@ -80,15 +94,16 @@ export default class OrbitPlugin extends Plugin {
           await previous.close();
         }
         if (this.#closing || this.ready !== opening) return;
-        const { start, modules, setup, services, shell, editor } = runtime;
+        const { start, modules, setup, services, pages, shell, editor } = runtime;
         this.#window = start(this.app, modules, setup, tell, { language, desktop: services.desktop, restart });
-        const running = await this.#window.ready;
+        const running = this.#home = await this.#window.ready;
         if (this.#closing || this.ready !== opening) return;
         await services.attach(running.orbit);
         if (!this.#closing && this.ready === opening) {
           shell.attach(running.orbit);
           running.orbit.me.items(startsWithOrbit, () => {});
           this.services = services;
+          this.pages = pages;
           this.fields = editor.fields;
           this.running = running;
           await (this.exportModule ? this.exportModule.follow(running.orbit) : this.#offerExport(running.orbit)).catch(error => { console.error(error); tell(exportFailed); });
@@ -129,18 +144,24 @@ export default class OrbitPlugin extends Plugin {
     this.exportModule?.stop();
     this.exportModule = undefined;
     this.services = undefined;
+    this.pages = undefined;
     this.fields = undefined;
     return this.#closing ??= (async () => {
       if (!this.#services) this.#opening.abort();
       try {
         await this.#services?.leaving.trigger();
       } finally {
-        try { await this.#window?.close(); }
+        try { await this.#pages?.close(); }
         finally {
-          this.#editor?.dispose();
-          this.#editor = undefined;
-          await this.#services?.dispose();
-          this.#services = undefined;
+          this.#pages = undefined;
+          this.#home = undefined;
+          try { await this.#window?.close(); }
+          finally {
+            this.#editor?.dispose();
+            this.#editor = undefined;
+            await this.#services?.dispose();
+            this.#services = undefined;
+          }
         }
       }
     })();

@@ -8,7 +8,7 @@ import { parse } from "../../../src/shared/markdown/parser.ts"
 import type { Block } from "../../../src/shared/markdown/tree.ts"
 import { apply, FileText } from "../../../src/shared/markdown/text.ts"
 import { isTelling, ownText, unitsOf, wordsOf } from "../../../src/shared/markdown/units.ts"
-import { FILE, World, dice, seatOf, verdict } from "./world.ts"
+import { FILE, newBlock, World, dice, seatOf, verdict } from "./world.ts"
 import type { Seat, Verdict } from "./world.ts"
 
 declare const proven: unique symbol
@@ -261,6 +261,13 @@ test("display lookup is deterministic and read-only across changed, duplicated, 
   assert.deepEqual(g1, g2)
   assert.equal(g1.state, "gone")
   assert.equal(before.text, file.text)
+})
+
+test("a long note that was wholly rewritten is compared in a moment, not in the square of its blocks", { tags: ["docmodel.places"] }, () => {
+  const d = dice(18), note = () => parse(Array.from({ length: 2_000 }, () => newBlock(d)).join("\n\n")), before = note(), after = note(), start = process.cpuUsage()
+  assert.ok(follow(before, after, spotOf([unitsOf(before).all[5]!.block]), null).state !== "same")
+  const { user, system } = process.cpuUsage(start)
+  assert.ok((user + system) / 1000 < 2_500, `${(user + system) / 1000} ms`)
 })
 
 test("a long text that had a twin when it was named is not taken for the one that is left", { tags: ["docmodel.places"] }, () => {
