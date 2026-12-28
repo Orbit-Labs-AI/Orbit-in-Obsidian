@@ -152,8 +152,15 @@ export interface TextOptions extends WritingOptions {
   readonly onTick?: (tick: Tick) => Promise<Ticked>;
 }
 
+export interface ShownName {
+  readonly from: number;
+  readonly to: number;
+  readonly title: string;
+}
+
 export interface ShowOptions extends Pick<FieldOptions, "shape" | "note"> {
   readonly text: string;
+  readonly names?: readonly ShownName[];
   readonly onTick?: (tick: Tick) => Promise<Ticked>;
 }
 
@@ -236,6 +243,12 @@ export interface TriggerData {
   readonly order?: number;
 }
 
+export interface StripNow {
+  readonly text: string;
+  readonly picks: readonly PickedItem[];
+  readonly lapsed: readonly PickedItem[];
+}
+
 export interface TriggerCode<T = unknown> {
   readonly notAfter?: RegExp;
   readonly now?: Name;
@@ -243,9 +256,10 @@ export interface TriggerCode<T = unknown> {
   show(item: T, row: HTMLElement): void;
   into?(item: T): boolean;
   text(item: T, asking: TriggerAsking<T>): string | undefined;
-  value?(item: T): string;
+  value?(item: T): string | undefined;
   chosen?(item: T, choice: TriggerChoice<T>): void;
-  strip?(picks: readonly PickedItem[], line: HTMLElement, change: (id: string, value: string) => void): void;
+  going?(now: StripNow): string;
+  strip?(picks: readonly PickedItem[], line: HTMLElement, change: (id: string, value: string) => void, now: StripNow): void;
   before?(asked: TriggerAsked, signal: AbortSignal): Promise<boolean>;
   sent?(asked: TriggerAsked, made: string | undefined): void | Promise<void>;
 }

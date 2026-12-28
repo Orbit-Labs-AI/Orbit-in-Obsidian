@@ -1,6 +1,7 @@
 import { commentRefusals, commentWindowDialog } from "../../contracts/comment.ts";
 import { ensureFile, fileRegister, type FileKey, type FileRegister } from "../../contracts/document.ts";
 import { fields } from "../../contracts/editor.ts";
+import { asking, type Asker } from "../../contracts/mention.ts";
 import { Refusal, type Context, type Draw, type Json, type Key, type Speaker, type Stay } from "../../kernel/index.ts";
 import { screens, type Screens } from "../../ui/host.ts";
 import { state } from "../../ui/index.ts";
@@ -41,7 +42,13 @@ export const wireCommentModule = (context: Context, caller: Speaker) => {
   let generation = 0;
   let readySettled = false;
   let resolveReady: (() => void) | undefined;
-  const registerTick = state(0);
+  const registerTick = state(0), asker = state<Asker | null>(null);
+  let asked = 0;
+  context.items(asking, ([one]) => {
+    const turn = ++asked;
+    if (!one || one.code) { asker.value = one?.code ?? null; return; }
+    void one.load().then(code => { if (turn === asked && !context.signal.aborted) asker.value = code; });
+  });
 
   const markReady = () => {
     if (readySettled) return;
@@ -151,6 +158,8 @@ export const wireCommentModule = (context: Context, caller: Speaker) => {
     return drawWindow({
       host: screen.host ?? ui.host,
       fields: boundFields,
+      asker,
+      fileOf: path => keyFor(path, ui),
       about,
       same,
     })(screen, stay);
