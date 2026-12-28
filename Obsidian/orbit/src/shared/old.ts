@@ -18,6 +18,37 @@ export const shorten = (text: string, most: number) => text.length <= most ? tex
 export const canonical = (value: unknown): string => Array.isArray(value) ? "[" + value.map(canonical).join() + "]" : plain(value)
   ? "{" + Object.keys(value).filter(name => value[name] !== undefined).sort().map(name => JSON.stringify(name) + ":" + canonical(value[name])).join() + "}" : JSON.stringify(value) ?? "null";
 
+const ZONED = /(?:Z|GMT|UTC|[+-]\d\d:?\d\d)\s*$/i, DAY_ONLY = /^\s*\d{4}-\d\d-\d\d\s*$/;
+const isLoose = (moment: string) => moment !== "" && !ZONED.test(moment) && !DAY_ONLY.test(moment);
+export const timeOf = (moment: string) => Date.parse(isLoose(moment) ? moment.trim() + (/\dT\d/.test(moment) ? "Z" : " UTC") : moment);
+export const isZoneDeciding = (a: string, b: string) => (isLoose(a) || isLoose(b)) && Math.abs(timeOf(a) - timeOf(b)) <= 26 * 3_600_000;
+
+interface FieldType {
+  readonly json: object; readonly merges?: string; readonly maybe?: true; readonly empty?: unknown; readonly member?: FieldType; readonly keyOf?: (member: any) => string;
+  check(value: unknown): { readonly ok: true; readonly value: unknown } | { readonly ok: false };
+}
+export type Fitted = (field: string, how: "shortened" | "left", words: string) => void;
+export function fit<V extends object>(fields: Readonly<Record<string, unknown>>, values: V, tell: Fitted): V {
+  const words = (value: unknown) => typeof value === "string" ? value : canonical(value);
+  return Object.fromEntries(Object.entries(values).map(([field, value]) => {
+    const type = fields[field] as FieldType, { maxLength = 0, maxItems = 0 } = type.json as { maxLength?: number; maxItems?: number }, read = type.check(value);
+    if (read.ok || (value === null && type.maybe)) return [field, read.ok ? read.value : null];
+    if (type.merges === "each" && Array.isArray(value)) {
+      const kept = new Map<string, unknown>(), left: unknown[] = [];
+      for (const one of value) {
+        const sound = type.member!.check(one), key = sound.ok ? type.keyOf!(sound.value) : "";
+        if (sound.ok && kept.has(key) ? canonical(kept.get(key)) !== canonical(one) : !sound.ok || kept.size >= maxItems) left.push(one);
+        else if (sound.ok) kept.set(key, sound.value);
+      }
+      if (left.length) tell(field, "left", left.map(words).join("\n"));
+      return [field, [...kept.values()]];
+    }
+    const short = typeof value === "string" && value.length > maxLength ? type.check(shorten(value, maxLength)) : read;
+    tell(field, short.ok ? "shortened" : "left", words(value));
+    return [field, short.ok ? short.value : type.maybe ? null : type.empty];
+  })) as V;
+}
+
 const round = Uint32Array.from({ length: 64 }), start = Uint32Array.from({ length: 8 });
 for (let n = 2, found = 0; found < 64; n++) {
   let prime = true;

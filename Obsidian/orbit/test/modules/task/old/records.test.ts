@@ -43,7 +43,7 @@ test("a cycle that is no rule becomes a tag, whatever it says", () => {
 test("people and files that nobody knows are named, and nobody takes their place", () => {
   const { tasks, remarks } = taken(page([old(1, { owner: "stranger", createdBy: "stranger", updatedBy: "stranger", assignees: ["stranger", "maya"], links: ["Lost/A.md"] })]));
   assert.deepEqual([values(tasks, 1).askedBy, values(tasks, 1).assignees?.length, values(tasks, 1).files, tasks[0]!.record.by, tasks[0]!.record.made], [null, 1, [], undefined, { at: "2026-08-20T09:00:00.000Z" }]);
-  assert.deepEqual(remarks.map(one => [one.is, one.field, one.words]), [["link", "links", "Lost/A.md"], ["link", "assignees", "stranger"], ["link", "owner", "stranger"]]);
+  assert.deepEqual(remarks.map(one => [one.is, one.field, one.words]), [["link", "owner", "stranger"], ["link", "assignees", "stranger"], ["link", "links", "Lost/A.md"]]);
 });
 
 test("a subtask inherits the project it stands in, another keeps its own, and circles lose none", () => {
@@ -88,7 +88,7 @@ test("what Personal deleted stays deleted though a page still shows it, and is n
   const shown = pageOf([{ data: old(1, { updatedAt: "2026-09-04T00:00:00.000Z" }) }]).replace('"owner":"linwei",', "");
   const { tasks, remarks } = toRecords(settle([readNote("Orbit/任务.md", shown, "personal")], logs), known);
   assert.deepEqual(tasks.map(one => [one.deletedAt, one.record.values.askedBy, one.record.by]), [["2026-09-05T00:00:00.000Z", null, undefined], [undefined, null, undefined]]);
-  assert.deepEqual(remarks.map(one => one.is), ["decided"]);
+  assert.deepEqual(remarks.map(one => [one.is, JSON.parse(one.words!).title]), [["version", "Print map 1"]]);
 });
 
 test("a task that only the journal of an early build holds is taken, and a page that has it goes first", () => {

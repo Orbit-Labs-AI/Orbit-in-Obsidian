@@ -1,97 +1,157 @@
-import { canonical, compare, shorten, uuidOf, type Remark } from "../../../shared/old.ts";
-import type { OldTasks } from "./events.ts";
-import { missing, oldFields, type OldField, type OldTask } from "./fields.ts";
-import { sortPages, type OldBox, type OldPage } from "./note.ts";
+import { canonical, compare, isZoneDeciding, timeOf, uuidOf, type Remark } from "../../../shared/old.ts";
+import { zoneSays, type OldTasks } from "./events.ts";
+import { oldFields, type OldTask } from "./fields.ts";
+import { lineTask, sortPages, type OldBox, type OldPage } from "./note.ts";
 
 const says = {
-  other: { zh: "这项任务有两个版本，已采用较晚的一个。另一个版本中不同的内容附在这里。", en: "There were two versions of this task. The later one counts; what the other said differently stands here." },
+  other: { zh: "这项任务有几个版本，已采用较晚的一个。另一个版本中不同的内容附在这里。", en: "There were several versions of this task. The later one counts; what another said differently stands here." },
   copy: { zh: "这项任务只在同步软件留下的冲突副本里找到，请核对。", en: "This task was found only in a conflict copy left by a sync program. Check it." },
-  twice: { zh: "两台设备把同一处提及各转成了一项任务，编号相同。两项都已保留，这一项换了新编号。", en: "Two devices turned one mention into a task each, with the same ID. Both are kept, and this one has a new ID." },
-  page: { zh: "这项任务已在任务记录中删除，页面上仍有旧内容。任务仍为已删除，内容附在这里。", en: "This task was deleted in the task log, but a page still shows it. It stays deleted; its content stands here." },
+  twice: { zh: "两个人的任务用了同一个编号。两项都已保留，这一项换了新编号。", en: "Tasks of two makers had the same ID. Both are kept, and this one has a new ID." },
+  deleted: { zh: "这项任务已在任务记录中删除，笔记里仍有内容。任务仍为已删除，内容附在这里。", en: "This task was deleted in the task log, but a note still shows it. It stays deleted; its content stands here." },
+  nothing: { zh: "这项任务已删除，但它的内容还没有到达这台设备。内容到达后，任务仍为已删除。", en: "This task was deleted, but its content hasn't reached this device. When it arrives, the task stays deleted." },
   link: { zh: "这项任务指向的另一项任务不在旧数据中，编号已保留。", en: "This task names another one that isn't in the old data. The ID is kept." },
-  self: { zh: "这项任务把自己写成了关联任务，这条关联已略去。", en: "This task named itself, so that link was left out." },
+  unclear: { zh: "有几处内容可能是这项任务所指的，无法确定是哪一处，所以仍算作未完成。这些位置附在这里。", en: "Several places may be the one that this task names. It isn't clear which, so it counts as not done. The places stand here." },
+  both: { zh: "这项任务指向的编号属于几项任务，已全部保留，请选择。", en: "The ID that this task names belongs to several tasks. All of them are kept; choose." },
+  self: { zh: "这项任务把自己写成了父任务、前置或相关任务，这条关系已略去。", en: "This task named itself as its parent, prerequisite or related task, so that link was left out." },
   circle: { zh: "几项任务互为父任务，关系按原样保留，请选择谁在上面。", en: "These tasks stand below one another in a circle. The links are kept as they are; choose which one is on top." },
 } as const;
 
-const content = oldFields.filter(field => !["createdAt", "createdBy", "updatedAt", "updatedBy", "rank"].includes(field));
-const time = (moment: string) => Date.parse(moment) || 0;
-const sorted = (value: unknown) => canonical(Array.isArray(value) ? [...value].sort() : value);
-const differs = (a: OldTask, b: OldTask) => content.filter(field => sorted(a[field]) !== sorted(b[field]));
-const madeTwice = (a: OldTask, b: OldTask) => a.sourceId !== "" && a.sourceId === b.sourceId && (a.createdAt !== b.createdAt || a.createdBy !== b.createdBy);
-const inside = (one: OldTask) => canonical(content.map(field => one[field]));
+export interface Earlier {
+  made(id: string): { readonly by?: { readonly person: string }; readonly at?: string } | undefined;
+  person(login: string): string | null;
+}
+interface Version { readonly task: OldTask; readonly isCopy: boolean }
+type Names = Map<string, Map<string, Set<string>>>;
 
-export function settle(pages: readonly OldPage[], logs: OldTasks = { tasks: [], remarks: [] }): OldTasks {
-  const remarks: Remark[] = [...logs.remarks], tasks = new Map<string, OldTask>(), versions = new Map<string, { readonly task: OldTask; readonly isCopy: boolean }[]>(), renamed = new Map<string, Map<string, string>>();
-  const ordered = sortPages(pages);
+const content = oldFields.filter(field => !["createdAt", "createdBy", "updatedAt", "updatedBy", "rank"].includes(field));
+const time = (moment: string) => timeOf(moment) || 0;
+const sorted = (value: unknown) => canonical(Array.isArray(value) ? [...value].sort() : value);
+const isMoved = (a: OldTask, b: OldTask) => a.rank !== b.rank && [a, b].every(one => one.kind !== "page" || one.rank !== one.place.line);
+const isHome = (a: OldTask, b: OldTask) => a.note === b.home?.path || b.note === a.home?.path;
+const differs = (a: OldTask, b: OldTask) => [...content.filter(field => sorted(a[field]) !== sorted(b[field]) && !(field === "note" && isHome(a, b))), ...(isMoved(a, b) ? ["rank" as const] : [])];
+const inside = (one: OldTask) => canonical(content.map(field => one[field]));
+const isDone = (one: OldTask) => Number(one.status === "done");
+const isSecond = (isMention: boolean, ...signs: readonly (readonly [unknown, unknown])[]) => {
+  const others = signs.filter(([a, b]) => a && b && a !== b).length;
+  return isMention ? others > 0 : others === signs.length;
+};
+const madeTwice = (a: OldTask, b: OldTask) => isSecond(a.sourceId !== "" && a.sourceId === b.sourceId, [time(a.createdAt), time(b.createdAt)], [a.createdBy, b.createdBy]);
+
+export function settle(pages: readonly OldPage[], logs: OldTasks = { tasks: [], remarks: [] }, earlier?: Earlier): OldTasks {
+  const remarks: Remark[] = [...logs.remarks], tasks = new Map<string, OldTask>(), versions = new Map<string, Version[]>(), names: Names = new Map(), ordered = sortPages(pages);
   for (const page of ordered) {
     remarks.push(...page.remarks);
     for (const task of page.tasks) versions.set(task.id, [...versions.get(task.id) ?? [], { task, isCopy: page.copyOf !== null }]);
   }
-  const isOlder = (task: OldTask) => task.kind === "journal" && versions.has(task.id);
-  for (const task of logs.tasks) if (!isOlder(task)) tasks.set(task.id, task);
-  const taken = new Set([...versions.keys(), ...tasks.keys()]);
-  const about = (task: OldTask) => ({ ...task.place, id: task.id });
-  const offer = (kept: OldTask, other: OldTask) => {
-    const fields = differs(kept, other);
-    if (fields.length) remarks.push({ is: "version", says: says.other, words: JSON.stringify(Object.fromEntries(fields.map(field => [field, other[field]])), null, 2), field: fields.join(", "), ...about(other), id: kept.id });
+  const journal = new Map(logs.tasks.filter(one => one.kind === "journal" && versions.has(one.id)).map(one => [one.id, one])), gone = new Map(logs.gone?.map(one => [one.id, one]));
+  for (const task of logs.tasks) if (!journal.has(task.id)) tasks.set(task.id, task);
+  const taken = new Set([...versions.keys(), ...tasks.keys()]), about = (task: OldTask) => ({ ...task.place, id: task.id });
+  const compared = (a: string, b: string, task: OldTask) => { if (isZoneDeciding(a, b)) remarks.push({ is: "guess", says: zoneSays, words: `${a}\n${b}`, field: "updatedAt", ...about(task) }); };
+  const offer = (kept: OldTask, others: readonly OldTask[], sentence: Remark["says"] = says.other) => {
+    const told = new Set<string>();
+    for (const other of others) {
+      const fields = differs(kept, other), words = JSON.stringify(Object.fromEntries(fields.map(field => [field, other[field]])), null, 2);
+      if (!fields.length || told.has(words)) continue;
+      told.add(words);
+      remarks.push({ is: "version", says: sentence, words, field: fields.join(", "), ...about(other), id: kept.id });
+    }
   };
+  const isMaker = (id: string, task: OldTask) => {
+    const made = earlier?.made(id);
+    return !made || !isSecond(task.sourceId !== "", [time(made.at ?? ""), time(task.createdAt)], [made.by?.person, task.createdBy && earlier!.person(task.createdBy)]);
+  };
+  for (const [id, { at, place }] of gone) if (!versions.has(id)) remarks.push({ is: "link", says: says.nothing, words: at, ...place, id });
+
   for (const id of [...versions.keys()].sort()) {
-    const all = versions.get(id)!.sort((a, b) => time(b.task.updatedAt) - time(a.task.updatedAt) || Number(a.isCopy) - Number(b.isCopy) || compare(inside(a.task), inside(b.task)) || compare(a.task.place.path, b.task.place.path) || a.task.place.line - b.task.place.line);
-    const stored = tasks.get(id), first = all[0]!;
-    if (stored) {
-      const isLater = time(first.task.updatedAt) > time(stored.deletedAt ?? stored.updatedAt);
-      if (stored.deletedAt === undefined) { if (isLater) offer(stored, first.task); continue; }
-      if (!isLater) { remarks.push({ is: "decided", says: says.page, words: canonical({ title: first.task.title, description: first.task.description }), ...about(first.task) }); continue; }
+    const all = versions.get(id)!.sort((a, b) => time(b.task.updatedAt) - time(a.task.updatedAt) || Number(a.isCopy) - Number(b.isCopy) || isDone(a.task) - isDone(b.task) || compare(inside(a.task), inside(b.task)) || compare(a.task.place.path, b.task.place.path) || a.task.place.line - b.task.place.line);
+    const stored = tasks.get(id), first = all[0]!.task, home = all.find(one => one.task.home)?.task.home, found = all.map(one => one.task), deletedAt = stored ? stored.deletedAt : gone.get(id)?.at;
+    if (deletedAt !== undefined) compared(first.updatedAt, deletedAt, first);
+    if (deletedAt !== undefined && time(first.updatedAt) <= time(deletedAt)) {
+      const kept: OldTask = { ...stored ?? first, deletedAt, ...(home && { home }) };
+      tasks.set(id, kept);
+      if (!stored) remarks.push({ is: "decided", says: says.deleted, words: canonical({ title: first.title, description: first.description }), ...about(first) });
+      offer(kept, found, says.deleted);
+      continue;
+    }
+    if (stored && deletedAt === undefined) {
+      tasks.set(id, home ? { ...stored, home } : stored);
+      offer(stored, found);
+      continue;
     }
     const kinds: OldTask[][] = [];
-    for (const { task } of all) {
+    for (const task of found) {
       const same = kinds.find(one => !madeTwice(one[0]!, task));
       if (same) same.push(task); else kinds.push([task]);
     }
     kinds.sort(([a], [b]) => time(a!.createdAt) - time(b!.createdAt) || compare(a!.createdBy, b!.createdBy));
+    const holder = kinds.findIndex(([one]) => isMaker(id, one!));
+    if (kinds[1]) compared(kinds[0]![0]!.createdAt, kinds[1][0]!.createdAt, first);
     for (const [n, [kept, ...others]] of kinds.entries()) {
       let own = id;
-      if (n > 0) {
-        do own = uuidOf(`${own}\0${kept!.owner}`); while (taken.has(own));
+      if (n !== holder) {
+        do own = uuidOf(`${own}\0${kept!.owner}`); while (taken.has(own) || !isMaker(own, kept!));
         taken.add(own);
-        for (const one of [kept!, ...others]) renamed.set(one.place.path, (renamed.get(one.place.path) ?? new Map()).set(id, own));
         remarks.push({ is: "decided", says: says.twice, words: kept!.title, ...about(kept!), id: own });
       }
+      if (kinds.length > 1 || own !== id) for (const { place: { path } } of [kept!, ...others]) {
+        const here = names.get(path) ?? new Map<string, Set<string>>();
+        names.set(path, here.set(id, (here.get(id) ?? new Set()).add(own)));
+      }
       tasks.set(own, { ...kept!, id: own });
-      for (const other of others) offer({ ...kept!, id: own }, other);
+      if (others[0] && others[0].updatedAt !== kept!.updatedAt) compared(kept!.updatedAt, others[0].updatedAt, kept!);
+      offer(tasks.get(own)!, others);
     }
-    for (const other of logs.tasks) if (other.id === id && isOlder(other) && time(other.updatedAt) > time(first.task.updatedAt)) offer(tasks.get(id)!, other);
-    if (all.every(one => one.isCopy)) remarks.push({ is: "guess", says: says.copy, words: first.task.title, ...about(first.task) });
+    const early = journal.get(id), now = tasks.get(id);
+    if (early && now) offer(now, [early]);
+    if (stored && now) offer(now, [stored]);
+    if (all.every(one => one.isCopy)) remarks.push({ is: "guess", says: says.copy, words: first.title, ...about(first) });
   }
-  relate(tasks, ordered, renamed, remarks);
+  relate(tasks, ordered, names, remarks);
   return { tasks: [...tasks.values()].sort((a, b) => compare(a.id, b.id)), remarks };
 }
 
-function relate(tasks: Map<string, OldTask>, pages: readonly OldPage[], renamed: ReadonlyMap<string, ReadonlyMap<string, string>>, remarks: Remark[]) {
-  const boxes = new Map<string, readonly [OldPage, OldBox]>();
-  for (const page of pages) for (const box of page.boxes) for (const id of [box.id, box.former]) if (id && !boxes.has(id)) boxes.set(id, [page, box]);
-  for (const task of [...tasks.values()]) {
-    const names = renamed.get(task.place.path), now = (id: string) => names?.get(id) ?? id, about = { ...task.place, id: task.id };
-    const keep = (field: "blockedBy" | "related") => task[field].map(now).filter(id => { if (id === task.id) remarks.push({ is: "decided", says: says.self, words: id, field, ...about }); return id !== task.id; });
-    if (task.parentId === task.id) remarks.push({ is: "decided", says: says.self, words: task.id, field: "parentId", ...about });
-    const next: OldTask = { ...task, parentId: task.parentId === task.id ? "" : now(task.parentId), blockedBy: keep("blockedBy"), related: keep("related") };
-    tasks.set(task.id, next);
-    if (next.deletedAt !== undefined) continue;
-    for (const field of ["parentId", "blockedBy", "related"] as const) for (const id of [next[field]].flat()) {
-      if (!id || tasks.has(id)) continue;
-      const box = boxes.get(id);
-      if (box) tasks.set(id, lineTask(id, ...box));
-      else remarks.push({ is: "link", says: says.link, words: id, field, ...about });
+type Spot = readonly [OldPage, OldBox];
+function spotsOf(pages: readonly OldPage[]) {
+  const spots = new Map<string, Spot[]>();
+  for (const page of pages) for (const box of page.boxes) for (const id of box.id ? [box.id] : [box.former, ...box.others]) spots.set(id, [...spots.get(id) ?? [], [page, box]]);
+  return (id: string): readonly Spot[] => {
+    const all = spots.get(id) ?? [], isSame = (a: OldBox, b: OldBox) => a.title === b.title && a.status === b.status;
+    return all.filter(([page, box], at) => page.copyOf === null || !all.some(([other, one], n) => n !== at && (other.copyOf === null || n < at) && isSame(one, box)));
+  };
+}
+
+function relate(tasks: Map<string, OldTask>, pages: readonly OldPage[], names: Names, remarks: Remark[]) {
+  const spots = spotsOf(pages), owners = new Map<string, Set<string>>(), waiting = [...tasks.keys()];
+  for (const here of names.values()) for (const [id, own] of here) owners.set(id, new Set([...owners.get(id) ?? [], ...own]));
+  const promote = (id: string, field: string, about: Pick<Remark, "path" | "line" | "endLine" | "id">) => {
+    if (tasks.has(id)) return true;
+    const [spot, ...others] = spots(id);
+    if (spot && !others.length && !spot[1].others.length) {
+      const [page, box] = spot, up = box.parent === null ? undefined : page.boxes[box.parent]!, above = up && !up.others.length ? up.id ?? up.former : "";
+      const isWithin = above !== "" && promote(above, "parentId", { path: page.path, line: box.line, endLine: box.endLine, id }), whole = page.edition === "team" ? page.tasks.find(one => one.kind === "document") : undefined;
+      tasks.set(id, lineTask(page, box, id, isWithin ? above : whole?.id ?? "", remarks));
+      waiting.push(id);
+      return true;
     }
+    remarks.push(spot ? { is: "link", says: says.unclear, words: [spot, ...others].map(([{ path }, box]) => `${path}:${box.line + 1} [${box.mark}] ${box.title}`).join("\n"), field, ...about } : { is: "link", says: says.link, words: id, field, ...about });
+    return false;
+  };
+  for (const at of waiting) {
+    const task = tasks.get(at)!, about = { ...task.place, id: at };
+    const now = (id: string, field: string): readonly string[] => {
+      const all = [...names.get(task.place.path)?.get(id) ?? owners.get(id) ?? [id]];
+      if (all.length > 1) remarks.push({ is: "link", says: says.both, words: all.join("\n"), field, ...about });
+      return all.filter(one => { if (one === at) remarks.push({ is: "decided", says: says.self, words: one, field, ...about }); return one !== at; });
+    };
+    const links = (field: "blockedBy" | "related") => [...new Set(task[field].flatMap(id => now(id, field)))];
+    const next: OldTask = { ...task, parentId: task.parentId ? now(task.parentId, "parentId").toSorted((a, b) => Number(b === task.parentId) - Number(a === task.parentId))[0] ?? "" : "", blockedBy: links("blockedBy"), related: links("related") };
+    tasks.set(at, next);
+    if (next.deletedAt === undefined) for (const field of ["parentId", "blockedBy", "related"] as const) for (const id of [next[field]].flat()) if (id) promote(id, field, about);
   }
   for (const circle of circlesOf(tasks)) {
     const first = tasks.get(circle[0]!)!;
     remarks.push({ is: "decided", says: says.circle, words: circle.map(id => tasks.get(id)!.title).join("\n"), field: "parentId", ...first.place, id: first.id });
   }
-}
-function lineTask(id: string, { path, edition }: OldPage, box: OldBox): OldTask {
-  const none = Object.fromEntries(oldFields.map(field => [field, missing(field)])) as unknown as Pick<OldTask, OldField>;
-  return { ...none, id, edition, kind: "line", place: { path, line: box.line, endLine: box.endLine }, at: box.at, title: shorten(box.title, 300), status: box.status, rank: box.line };
 }
 
 export function circlesOf(tasks: ReadonlyMap<string, Pick<OldTask, "parentId">>): string[][] {

@@ -1,7 +1,7 @@
-import { limits, priorities, statuses, tasks as collection, type FileKey, type TaskKey } from "../../../contracts/task.ts";
+import { tasks as collection, type FileKey, type TaskKey } from "../../../contracts/task.ts";
 import type { ProjectKey } from "../../../contracts/project.ts";
 import type { By, Day, OldRecord, Values } from "../../../kernel/index.ts";
-import { shorten, type Remark } from "../../../shared/old.ts";
+import { fit, timeOf, type Remark } from "../../../shared/old.ts";
 import { rankKey } from "../../../shared/rank.ts";
 import type { OldTasks } from "./events.ts";
 import type { Edition, OldTask } from "./fields.ts";
@@ -10,10 +10,10 @@ import { circlesOf } from "./settle.ts";
 export interface Known {
   person(login: string): string | null;
   file(path: string, at: string): FileKey | null;
-  project(text: string): ProjectKey;
+  project(text: string): ProjectKey | null;
 }
 export interface OldPassage { readonly id: string; readonly path: string; readonly heading: string; readonly block: string }
-export interface Later { readonly passages: readonly OldPassage[]; readonly repeat: { readonly rule: string; readonly from: "due" | "done" } | null }
+export interface Later { readonly passages: readonly OldPassage[]; readonly repeat: { readonly rule: string; readonly from: "due" | "done" } | null; readonly project?: string }
 export interface TakenTask {
   readonly key: TaskKey;
   readonly record: OldRecord<typeof collection> & { readonly values: Values<typeof collection> };
@@ -26,12 +26,14 @@ const says = {
   person: { zh: "找不到这个人，任务已保留，请重新选择。", en: "Nobody is known by this name. The task is kept; choose somebody." },
   file: { zh: "找不到这个文件，路径附在这里。", en: "This file can't be found. Its path stands here." },
   repeat: { zh: "这项任务会重复。Orbit 会记住这条规则，等重复功能可用时再启用。", en: "This task repeats. Orbit keeps the rule until repeating is available." },
-  passage: { zh: "这项任务由原文转来。出处已保留，等引用原文的功能可用时再显示。", en: "This task was made from words in a note. Where they stood is kept until passages are available." },
+  passage: { zh: "这项任务由原文转来。出处已保留，等原文片段功能可用时再显示。", en: "This task was made from words in a note. Where they stood is kept until passages are available." },
   cycle: { zh: "“周期”中的文字不是重复规则，已改为标签。", en: "The words in Cycle were no rule for repeating, so they became a tag." },
   project: { zh: "旧任务没有写项目，现在随父任务归入项目。", en: "The old task named no project. It now belongs to the project of its parent." },
-  long: { zh: "说明超过 200,000 字，完整内容附在这里。", en: "The description is longer than 200,000 characters. All of it stands here." },
-  many: { zh: "这个字段最多容纳 100 项，其余附在这里。", en: "This field holds at most 100 entries. The others stand here." },
-  tag: { zh: "标签超过 100 字，原文附在这里。", en: "The tag was longer than 100 characters. It stands here." },
+  unlisted: { zh: "还找不到这个项目。任务先不归入项目，原名称附在这里。", en: "This project can't be found yet. The task has no project for now; the old name stands here." },
+  home: { zh: "找不到这项任务所在的笔记，任务已保留。原位置附在这里。", en: "The note that holds this task can't be found. The task is kept, and its place stands here." },
+  place: { zh: "这项任务在笔记中的位置太长，无法保存，以后按文字查找。原位置附在这里。", en: "The place of this task in its note is too long to be kept. It will be found by its words; the place stands here." },
+  left: { zh: "这个字段放不下这些内容，已略去。原文附在这里。", en: "This field can't hold these entries, so they were left out. They stand here." },
+  shortened: { zh: "这个字段的内容过长，已截短。完整内容附在这里。", en: "The text of this field was too long, so it was shortened. All of it stands here." },
 } as const;
 
 const rules: Readonly<Record<string, string>> = { daily: "FREQ=DAILY", weekdays: "FREQ=WEEKLY;BYDAY=MO,TU,WE,TH,FR", weekly: "FREQ=WEEKLY", biweekly: "FREQ=WEEKLY;INTERVAL=2", monthly: "FREQ=MONTHLY" };
@@ -51,9 +53,16 @@ export function toRecords({ tasks: all, remarks: before }: OldTasks, known: Know
   return { tasks: all.map(task => toRecord(task, own.get(task.id)!, known, remarks)), remarks };
 }
 
+const isNewestFirst = (createdAt: string) => { const at = timeOf(createdAt); return Number.isFinite(at) ? "0" + Math.max(0, 1e14 - at).toString(36).padStart(10, "0") : "1"; };
+const orderOf = ({ rank, createdAt, id }: OldTask) => rankKey(rank, isNewestFirst(createdAt) + id.slice(0, 8) + id.slice(-12));
+
 function projectsOf(all: readonly OldTask[], known: Known, remarks: Remark[]): Map<string, ProjectKey | null> {
   const rows = new Map(all.map(task => [task.id, task])), circles = new Set(circlesOf(rows).flat()), said = new Map<string, ProjectKey | null>(), stands = new Map<string, ProjectKey | null>(), own = new Map<string, ProjectKey | null>();
-  for (const task of all) said.set(task.id, task.project.trim() ? known.project(task.project) : null);
+  for (const task of all) {
+    const key = task.project.trim() ? known.project(task.project) : null;
+    said.set(task.id, key);
+    if (task.project.trim() && key === null) remarks.push({ is: "later", says: says.unlisted, words: task.project, field: "project", ...task.place, id: task.id });
+  }
   const above = (id: string) => { const up = circles.has(id) ? undefined : rows.get(rows.get(id)!.parentId); return up && up.deletedAt === undefined ? up.id : null; };
   for (const { id } of all) {
     const path: string[] = [];
@@ -64,7 +73,7 @@ function projectsOf(all: readonly OldTask[], known: Known, remarks: Remark[]): M
       stands.set(one, mine ?? inherited);
       own.set(one, mine === inherited ? null : mine);
       const task = rows.get(one)!;
-      if (mine === null && inherited !== null && task.deletedAt === undefined) remarks.push({ is: "decided", says: says.project, field: "project", ...task.place, id: one });
+      if (!task.project.trim() && inherited !== null && task.deletedAt === undefined) remarks.push({ is: "decided", says: says.project, field: "project", ...task.place, id: one });
     }
   }
   return own;
@@ -72,48 +81,43 @@ function projectsOf(all: readonly OldTask[], known: Known, remarks: Remark[]): M
 
 function toRecord(old: OldTask, project: ProjectKey | null, known: Known, remarks: Remark[]): TakenTask {
   const about = { ...old.place, id: old.id }, tell = (is: Remark["is"], sentence: Remark["says"], words: string, field: string) => { remarks.push({ is, says: sentence, words, field, ...about }); };
-  const some = <T>(list: readonly T[], field: string): T[] => {
-    const once = [...new Set(list)];
-    if (once.length > limits.members) tell("value", says.many, JSON.stringify(once.slice(limits.members)), field);
-    return once.slice(0, limits.members);
+  const strangers = new Set<string>();
+  const find = (login: string, field: string) => {
+    const person = login ? known.person(login) : null;
+    if (login && person === null) { strangers.add(login); tell("link", says.person, login, field); }
+    return person;
   };
-  const people = (logins: readonly string[], field: string) => some(logins.flatMap(login => {
-    if (!login) return [];
-    const person = known.person(login);
-    if (person === null) tell("link", says.person, login, field);
-    return person ?? [];
-  }), field);
+  const people = (logins: readonly string[], field: string) => [...new Set(logins.flatMap(login => find(login, field) ?? []))];
   const files = (paths: readonly string[], field: string) => paths.flatMap(path => {
     const file = path && known.file(path, old.updatedAt || old.createdAt);
     if (path && !file) tell("link", says.file, path, field);
     return file || [];
   });
-  const by = (login: string): By | undefined => { const person = login ? known.person(login) : null; return person === null ? undefined : { person }; };
-  const signed = (login: string, at: string) => { const who = by(login); return { ...(who && { by: who }), ...(at && { at: new Date(at).toISOString() }) }; };
+  const signed = (login: string, at: string, field: string): { by?: By; at?: string } => {
+    const person = strangers.has(login) ? null : find(login, field);
+    return { ...(person !== null && { by: { person } }), ...(at && { at: new Date(timeOf(at)).toISOString() }) };
+  };
 
   const repeat = repeatOf(old.cycle, old.due !== ""), cycle = repeat ? "" : old.cycle.trim(), labels = [...old.labels, ...(cycle ? [cycle] : [])];
   if (repeat) tell("later", says.repeat, old.cycle, "cycle");
   if (cycle) tell("decided", says.cycle, cycle, "cycle");
-  for (const label of labels) if (label.length > 100) tell("value", says.tag, label, "labels");
   const passages = [...(old.sourceId ? [{ id: old.sourceId, path: old.note, heading: old.sourceHeading, block: old.sourceBlock }] : []), ...old.mentions.filter(id => id !== old.sourceId).map(id => ({ id, path: "", heading: "", block: "" }))];
   if (passages.length) tell("later", says.passage, JSON.stringify(passages), "sourceId");
-  if (old.description.length > limits.description) tell("value", says.long, old.description, "description");
 
-  const homeFile = old.kind === "document" || old.kind === "line" ? known.file(old.place.path, old.updatedAt) : null;
-  const values: Values<typeof collection> = {
-    title: old.title, description: shorten(old.description, limits.description), names: {},
-    status: Object.hasOwn(statuses, old.status) ? old.status : "backlog", accepted: null, priority: Object.hasOwn(priorities, old.priority) ? old.priority : "none",
-    tags: some(labels.filter(label => label.length <= 100), "labels"), parent: old.parentId && old.parentId !== old.id ? taskKey(old.parentId) : null, project, beforeMove: null, rank: rankKey(old.rank, old.id),
-    prerequisites: some(old.blockedBy.map(taskKey), "blockedBy"), related: some([...(old.decisionId ? [`decision:${old.decisionId}` as const] : []), ...old.related.map(taskKey)], "related"),
-    files: some([...files(old.links, "links"), ...files([old.note], "note")], "links"),
-    home: homeFile ? { file: homeFile, as: old.kind === "line" ? "line" : "note", at: old.at ?? "", words: old.title } : null,
-    start: null, due: old.due ? old.due as Day : null, estimate: null,
-    assignees: people(old.assignees, "assignees").map(person => ({ to: "person" as const, person })), askedBy: people([old.owner], "owner")[0] ?? null, acceptor: null,
+  const { home } = old, homeFile = home ? known.file(home.path, old.updatedAt) : null, isLong = home !== undefined && home.at.length > 400;
+  if (home && !homeFile) tell("link", says.home, `${home.path}${home.as === "line" ? `:${old.place.line + 1} ${home.at}` : ""}`, "home");
+  if (isLong) tell("value", says.place, home.at, "home");
+  const askedBy = people([old.owner], "owner")[0] ?? null, assignees = people(old.assignees, "assignees");
+  const values = fit<Values<typeof collection>>(collection.fields, {
+    title: old.title, description: old.description, names: {}, status: old.status, accepted: null, priority: old.priority, tags: [...new Set(labels)],
+    parent: old.parentId ? taskKey(old.parentId) : null, project, beforeMove: null, rank: orderOf(old), prerequisites: old.blockedBy.map(taskKey), related: [...(old.decisionId ? [`decision:${old.decisionId}` as const] : []), ...old.related.map(taskKey)],
+    files: [...new Set([...files(old.links, "links"), ...files([old.note], "note")])], home: home && homeFile ? { file: homeFile, as: home.as, at: isLong ? "" : home.at, words: home.words } : null,
+    start: null, due: old.due ? old.due as Day : null, estimate: null, assignees: assignees.map(person => ({ to: "person" as const, person })), askedBy, acceptor: null,
     editing: editing[old.permission], editors: people(old.editors, "editors"), archived: old.archived,
-  };
-  const made = signed(old.createdBy, old.createdAt), last = signed(old.updatedBy, old.updatedAt);
+  }, (field, how, words) => tell("value", says[how], words, field));
+  const made = signed(old.createdBy, old.createdAt, "createdBy"), last = signed(old.updatedBy, old.updatedAt, "updatedBy"), isUnlisted = old.project.trim() !== "" && known.project(old.project) === null;
   return {
-    key: taskKey(old.id), later: { passages, repeat }, ...(old.deletedAt !== undefined && { deletedAt: old.deletedAt }),
+    key: taskKey(old.id), later: { passages, repeat, ...(isUnlisted && { project: old.project }) }, ...(old.deletedAt !== undefined && { deletedAt: old.deletedAt }),
     record: { from: sourceOf[old.edition], place: old.place.path, ...last, ...((made.by || made.at) && { made }), values },
   };
 }
