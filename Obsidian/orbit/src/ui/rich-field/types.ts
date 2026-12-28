@@ -197,21 +197,12 @@ export interface Trigger<T = unknown> {
   sent?(asked: Asked, made: string | undefined): void | Promise<void>;
 }
 
-export interface DraftPlace {
-  readonly module: string;
-  name(key: DraftKey): string;
-  open(key: DraftKey): Promise<void>;
-}
-
 export const declarations = [
   { kind: "operation", id: "editor.list-drafts", feature: "editor.find-drafts" },
   { kind: "operation", id: "editor.delete-draft", feature: "editor.find-drafts" },
   { kind: "operation", id: "editor.status", feature: "editor.live-field-fallback" },
-  { kind: "command", id: "editor.list-drafts", feature: "editor.find-drafts", invokes: "operation:editor.list-drafts" },
-  { kind: "dialog", id: "editor.drafts", feature: "editor.find-drafts" },
   { kind: "record", id: "editor.drafts", feature: "editor.composer" },
   { kind: "event", id: "editor.draft-changed", feature: "editor.composer" },
   { kind: "contribution", id: "editor.trigger", feature: "editor.insert-menu" },
-  { kind: "contribution", id: "editor.draft-place", feature: "editor.find-drafts" },
   { kind: "suggest", id: "editor.text", feature: "editor.insert-menu" },
 ] as const;

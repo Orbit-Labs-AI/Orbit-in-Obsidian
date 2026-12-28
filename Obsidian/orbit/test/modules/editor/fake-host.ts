@@ -5,6 +5,7 @@ import {
   type ComposerHandle,
   type ComposerOptions,
   type DraftBase,
+  type EditorDraftPort,
   type EditorHostBridge,
   type EditorRuntimePort,
   type FieldHandle,
@@ -17,31 +18,13 @@ import {
   type TextHandle,
   type TextOptions,
 } from "../../../src/contracts/editor.ts";
-import { offer, Refusal, type Screen } from "../../../src/kernel/index.ts";
+import { offer, Refusal } from "../../../src/kernel/index.ts";
 import { Writings, type Writing } from "../../../src/ui/rich-field/drafts.ts";
 
 class StubEl {
   readonly tagName: string;
-  readonly children: StubEl[] = [];
-  textContent = "";
-  readonly className = "";
-  readonly ownerDocument = {
-    createElement: (tag: string) => new StubEl(tag),
-  };
   constructor(tagName = "div") {
     this.tagName = tagName.toUpperCase();
-  }
-  appendChild(child: StubEl): StubEl {
-    this.children.push(child);
-    return child;
-  }
-  replaceChildren(...nodes: StubEl[]): void {
-    this.children.length = 0;
-    this.children.push(...nodes);
-  }
-  remove(): void {}
-  get text(): string {
-    return this.textContent + this.children.map(c => c.text).join("");
   }
 }
 
@@ -84,6 +67,7 @@ export function createFakeEditorServices() {
   let lastLang: "zh" | "en" = "zh";
   let lastAct: { readonly id: string; readonly name: string } = { id: "", name: "" };
   let activeTriggerIds: string[] = [];
+  let lastStore: EditorDraftPort | undefined;
   const handles = new Set<ShownHandle>();
   const openFieldHandles = new Set<ShownHandle>();
   const boxes = new WeakMap<ComposerHandle, TrackedBox>();
@@ -92,6 +76,7 @@ export function createFakeEditorServices() {
     mount(runtime: EditorRuntimePort) {
       mounts++;
       isDisposed = false;
+      lastStore = runtime.store;
       const writings = new Writings(runtime.store, runtime.clock);
       const syncTriggers = () => {
         activeTriggerIds = runtime.triggers().map(item => item.id);
@@ -254,6 +239,7 @@ export function createFakeEditorServices() {
         syncTriggers,
         flush: () => writings.flush(),
         tidy: now => writings.tidy(now),
+        isOpen: key => writings.isOpen(key),
         status: () => ({ mode: "plain", missing: [], openFields: openFieldHandles.size }),
         dispose: () => {
           isDisposed = true;
@@ -280,26 +266,11 @@ export function createFakeEditorServices() {
     lastLanguage: () => lastLang,
     lastActor: () => lastAct,
     triggerIds: () => [...activeTriggerIds],
-    parent: () => new StubEl("div") as unknown as HTMLElement,
-    screen: (): Screen => {
-      const stop = new AbortController();
-      const root = new StubEl("div");
-      return {
-        el: new Proxy(root, {
-          get(target, prop) {
-            if (prop === "textContent") return target.text;
-            return Reflect.get(target, prop);
-          },
-        }) as unknown as HTMLElement,
-        signal: stop.signal,
-        input: undefined,
-        title() {},
-        close() {
-          stop.abort();
-        },
-        pressed: () => undefined,
-      };
+    store: () => {
+      if (!lastStore) throw new Error("The editor host is not mounted");
+      return lastStore;
     },
+    parent: () => new StubEl("div") as unknown as HTMLElement,
     typeIn(box: ComposerHandle, text: string, picks: readonly PickedItem[] = []) {
       const tracked = boxes.get(box);
       if (!tracked) throw new Error("Unknown composer handle");

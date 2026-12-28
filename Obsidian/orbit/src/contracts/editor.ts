@@ -1,8 +1,6 @@
 import {
   collection,
-  command,
   contract,
-  dialog,
   list,
   long,
   maybe,
@@ -257,15 +255,6 @@ export interface ContributedTrigger {
   readonly code: TriggerCode;
 }
 
-export interface DraftPlaceData {
-  readonly module: string;
-}
-
-export interface DraftPlaceCode {
-  name(key: DraftKey): string;
-  open(key: DraftKey): Promise<void>;
-}
-
 export interface EditorDraftPort {
   get(key: DraftKey): Promise<DraftRecord | undefined>;
   put(draft: DraftRecord): Promise<void>;
@@ -297,6 +286,7 @@ export interface EditorMountedHost {
   syncTriggers(): void;
   flush(): Promise<void>;
   tidy(now?: number): Promise<void>;
+  isOpen(key: DraftKey): boolean;
   status(): EditorHostStatus;
   dispose(): void;
 }
@@ -348,12 +338,14 @@ const questionSchema = one(
   { zh: "发送前确认结果", en: "Pre-send confirmation outcome" },
 );
 
+export const DRAFTS_KEPT = 200;
+
 export const drafts = collection({
   id: "editor.drafts",
   feature: "editor.composer",
   name: { zh: "未发送草稿", en: "Unsent drafts" },
   place: "device",
-  most: 200,
+  most: DRAFTS_KEPT,
   key: { key: text(240, { zh: "草稿键", en: "Draft key" }) },
   shownAs: "preview",
   fields: {
@@ -380,12 +372,6 @@ export const draftChanged = signal<{
   id: "editor.draft-changed",
   feature: "editor.composer",
   name: { zh: "草稿已更新", en: "Draft updated" },
-});
-
-export const draftPlaces = point<DraftPlaceData, DraftPlaceCode>({
-  id: "editor.draft-place",
-  feature: "editor.find-drafts",
-  name: { zh: "草稿来源位置", en: "Draft place" },
 });
 
 export const triggers = point<TriggerData, TriggerCode>({
@@ -473,6 +459,12 @@ export const setDraft = operation({
       fields: ["module", "parts", "preview", "text", "picks", "base", "sending", "question", "at"],
     }),
   ],
+  refuses: {
+    full: {
+      zh: "这台设备上的草稿已经存满。",
+      en: "This device can't keep more drafts.",
+    },
+  },
   example: {
     input: {
       draft: "comment:thread-1",
@@ -503,14 +495,6 @@ export const editorStatus = operation({
   },
 });
 
-export const draftsDialog = dialog({
-  id: "editor.drafts",
-  feature: "editor.find-drafts",
-  name: { zh: "未发送草稿", en: "Unsent drafts" },
-  icon: "file-edit",
-  size: "medium",
-});
-
 export const editorModule = contract({
   id: "editor",
   fixed: true,
@@ -525,14 +509,10 @@ export const editorModule = contract({
     editorStatus,
   },
   signals: [draftChanged],
-  points: [draftPlaces, triggers],
-  gives: [draftsDialog, command(listDrafts)],
+  points: [triggers],
   labels: {
     send: { zh: "发送", en: "Send" },
     cancel: { zh: "取消", en: "Cancel" },
-    discard: { zh: "丢弃草稿", en: "Discard draft" },
-    openDraft: { zh: "打开所在位置", en: "Open place" },
-    noDrafts: { zh: "这台设备上没有未发送的草稿。", en: "No unsent drafts on this device." },
     sending: { zh: "正在发送…", en: "Sending…" },
     draftSaved: { zh: "草稿已保存在这台设备", en: "Draft saved on this device" },
     changedConflict: { zh: "在你编辑期间有人修改了这段文字，请核对后再保存。", en: "Someone changed this text while you edited; review before saving." },

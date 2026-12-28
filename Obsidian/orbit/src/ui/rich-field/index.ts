@@ -43,7 +43,6 @@ export {
   type ComposerOptions,
   type Draft,
   type DraftKey,
-  type DraftPlace,
   type Field,
   type FieldHost,
   type FieldOptions,

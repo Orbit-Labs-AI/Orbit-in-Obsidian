@@ -1,14 +1,12 @@
 import {
+  DRAFTS_KEPT,
   deleteDraft,
-  draftChanged,
-  draftPlaces,
   drafts,
   editorHost,
   editorModule,
+  setDraft,
   triggers,
   type ContributedTrigger,
-  type DraftPlaceCode,
-  type DraftPlaceData,
   type EditorClockPort,
   type EditorMountedHost,
   type TriggerCode,
@@ -17,11 +15,8 @@ import {
 import { implement, leaving, Refusal, type Item } from "../../kernel/index.ts";
 import { createKernelDraftPort, draftPartsOf } from "./drafts.ts";
 
-
-
 export default implement(editorModule, context => {
   const liveTriggers = new Map<string, ContributedTrigger>();
-  const livePlaces = new Map<string, Item<DraftPlaceData, DraftPlaceCode>>();
   let timerSerial = 0;
 
   const clock: EditorClockPort = {
@@ -39,11 +34,11 @@ export default implement(editorModule, context => {
     },
   };
 
-  const store = createKernelDraftPort(context);
   const language = (): "zh" | "en" => (context.say({ zh: "zh", en: "en" }) === "en" ? "en" : "zh");
   const actor = () => ({ id: context.me, name: context.nameOf(context.me) });
 
   let mounted: EditorMountedHost | undefined;
+  const store = createKernelDraftPort(context, key => mounted?.isOpen(key) ?? false);
   if (context.has(editorHost)) {
     mounted = context.use(editorHost).mount({
       store,
@@ -77,20 +72,13 @@ export default implement(editorModule, context => {
     syncTriggerItems(items);
   });
 
-  const stopPlaces = context.items(draftPlaces, items => {
-    livePlaces.clear();
-    for (const item of items) livePlaces.set(item.data.module, item);
-  });
-
   context.hear(leaving, async () => {
     await mounted?.flush();
   });
 
   context.defer(() => {
     stopTriggers();
-    stopPlaces();
     liveTriggers.clear();
-    livePlaces.clear();
     mounted?.dispose();
     mounted = undefined;
   });
@@ -123,6 +111,7 @@ export default implement(editorModule, context => {
             at,
           });
         } else {
+          if ([...tx.all(drafts)].length >= DRAFTS_KEPT) throw new Refusal("full", setDraft.refuses.full);
           tx.create(
             drafts,
             {
@@ -176,60 +165,6 @@ export default implement(editorModule, context => {
           drafts: draftCount,
           triggers: [...liveTriggers.keys()].sort(),
         };
-      },
-    },
-    gives: {
-      "editor.drafts": (screen, stay) => {
-        const doc = screen.el.ownerDocument;
-        screen.title(stay.say(editorModule.name));
-        stay.live(
-          drafts,
-          {
-            order: (a, b) => {
-              const atA = a.at ?? a.$.last.at;
-              const atB = b.at ?? b.$.last.at;
-              return atB < atA ? -1 : atB > atA ? 1 : 0;
-            },
-          },
-          (rows, _diff, caller) => {
-            if (!rows.length) {
-              const empty = doc.createElement("div");
-              empty.textContent = stay.say(editorModule.labels.noDrafts);
-              screen.el.replaceChildren(empty);
-              return;
-            }
-            const nodes = rows.map(row => {
-              const item = doc.createElement("div");
-              const label = doc.createElement("span");
-              const place = livePlaces.get(row.module);
-              const key = draftPartsOf(row);
-              const title = place?.code ? place.code.name(key) : row.preview || row.key;
-              label.textContent = title;
-              item.appendChild(label);
-              if (place) {
-                const openBtn = doc.createElement("button");
-                openBtn.textContent = stay.say(editorModule.labels.openDraft);
-                openBtn.onclick = () => {
-                  void place.load().then(code => code?.open(key));
-                  screen.close();
-                };
-                item.appendChild(openBtn);
-              }
-              const dropBtn = doc.createElement("button");
-              dropBtn.textContent = stay.say(editorModule.labels.discard);
-              dropBtn.onclick = () => {
-                void caller.call(deleteDraft, { draft: row.key }, { expect: row.$.revision }).then(() => {
-                  if (!context.signal.aborted) {
-                    context.emit(draftChanged, { draft: row.key, module: row.module, kind: "deleted" });
-                  }
-                });
-              };
-              item.appendChild(dropBtn);
-              return item;
-            });
-            screen.el.replaceChildren(...nodes);
-          },
-        );
       },
     },
   };

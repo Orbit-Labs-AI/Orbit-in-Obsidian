@@ -4,7 +4,6 @@ import {
   deleteDraft,
   draftChanged,
   drafts,
-  draftsDialog,
   editorModule,
   editorStatus,
   fields,
@@ -312,6 +311,127 @@ test("two windows share one draft live and leaving flushes before pause elapses"
   await device.close();
 });
 
+test("words typed within the pause are there again after Orbit leaves, closes and opens", async () => {
+  const world = new World(31);
+  const first = consumerPair();
+  const { device, orbit, fake } = await openDevice(world, [editor, first.talkModule]);
+  await world.finish(orbit.me.call(first.talkProbe, {}));
+  const key: DraftKey = ["comment", "ada", "new", "last-words"];
+  const options: ComposerOptions = { label: "Comment", draft: key, send: async () => ({ done: true }) };
+  const box = first.seen.talk!(createFakeLife()).composer(fake.parent(), options);
+  await world.run(world.now + 20);
+  fake.typeIn(box, "Saved words");
+  await world.run(world.now + 100);
+  fake.typeIn(box, "Saved words and the last ones");
+  await world.finish(orbit.leaving());
+  await device.close();
+
+  const second = consumerPair();
+  const reopened = await openDevice(world, [editor, second.talkModule], { device });
+  await world.finish(reopened.orbit.me.call(second.talkProbe, {}));
+  const again = second.seen.talk!(createFakeLife()).composer(reopened.fake.parent(), options);
+  await world.run(world.now + 20);
+  assert.equal(again.field.text, "Saved words and the last ones");
+  await reopened.device.close();
+});
+
+test("a stopped editor refuses to save or delete, so a field never calls unwritten words kept", async () => {
+  const world = new World(32);
+  const { seen, talkProbe, talkModule } = consumerPair();
+  const { device, orbit, fake } = await openDevice(world, [editor, talkModule]);
+  await world.finish(orbit.me.call(talkProbe, {}));
+  const key: DraftKey = ["comment", "ada", "new", "too-late"];
+  const box = seen.talk!(createFakeLife()).composer(fake.parent(), {
+    label: "Comment",
+    draft: key,
+    send: async () => ({ done: true }),
+  });
+  await world.run(world.now + 20);
+  fake.typeIn(box, "Saved words");
+  await world.run(world.now + 100);
+  fake.typeIn(box, "Saved words and the last ones");
+  await device.close();
+
+  assert.equal(await box.settle(), "only here");
+  const isOff = (error: unknown) => error instanceof Refusal && error.code === "off";
+  await assert.rejects(fake.store().put({ key, text: "Too late", at: new Date(world.now).toISOString() }), isOff);
+  await assert.rejects(fake.store().delete(key), isOff);
+});
+
+test("a draft keeps the text and revision of its base and the six names of a pick, whatever else they carry", async () => {
+  const world = new World(33);
+  const { device, orbit, fake } = await openDevice(world, [editor]);
+  const key: DraftKey = ["task", "t-1", "description"];
+  const base = { text: "Original", revision: "rev-1", clashes: [] };
+  const pick = { id: "p1", trigger: "talk.mention", value: "ada", text: "@ada", from: 0, to: 4, shown: true };
+  await world.finish(
+    fake.store().put({ key, text: "@ada changed", base, picks: [pick], at: new Date(world.now).toISOString() }),
+  );
+  const row = orbit.me.get(drafts, JSON.stringify(key));
+  assert.deepEqual(row?.base, { text: "Original", revision: "rev-1" });
+  assert.deepEqual(row?.picks, [{ id: "p1", trigger: "talk.mention", value: "ada", text: "@ada", from: 0, to: 4 }]);
+  await device.close();
+});
+
+test("with 200 drafts kept, a new one takes the place of the longest unedited one that is not open", async () => {
+  const world = new World(34);
+  const { seen, talkProbe, talkModule } = consumerPair();
+  const { device, orbit, fake } = await openDevice(world, [editor, talkModule]);
+  await world.finish(orbit.me.call(talkProbe, {}));
+  const opened = world.now;
+  const keyOf = (n: number): DraftKey => ["comment", "ada", "n" + n];
+  const idOf = (n: number) => JSON.stringify(keyOf(n));
+  const save = (n: number, at: number) =>
+    world.finish(fake.store().put({ key: keyOf(n), text: "Draft " + n, at: new Date(at).toISOString() }));
+  for (let n = 0; n < 200; n++) await save(n, opened - 300_000 + n * 1_000);
+  await save(0, opened);
+
+  const fieldsHere = seen.talk!(createFakeLife());
+  const compose = (n: number) =>
+    fieldsHere.composer(fake.parent(), { label: "Comment", draft: keyOf(n), send: async () => ({ done: true }) });
+  compose(1);
+  await world.run(world.now + 20);
+  fake.typeIn(compose(200), "Draft 200");
+  await world.run(world.now + 400);
+
+  assert.equal([...orbit.me.all(drafts)].length, 200);
+  assert.ok(orbit.me.get(drafts, idOf(0)), "the draft created first was edited a moment ago and stays");
+  assert.ok(orbit.me.get(drafts, idOf(1)), "the draft with the oldest edit is open and stays");
+  assert.equal(orbit.me.get(drafts, idOf(2)), undefined, "the longest unedited closed draft makes room");
+  assert.ok(orbit.me.get(drafts, idOf(200)));
+  await device.close();
+});
+
+test("with 200 drafts kept and all of them open, a new field says that its words are only here", async () => {
+  const world = new World(35);
+  const { seen, talkProbe, talkModule } = consumerPair();
+  const { device, orbit, fake } = await openDevice(world, [editor, talkModule]);
+  await world.finish(orbit.me.call(talkProbe, {}));
+  const fieldsHere = seen.talk!(createFakeLife());
+  const compose = (n: number) =>
+    fieldsHere.composer(fake.parent(), { label: "Comment", draft: ["comment", "ada", "n" + n], send: async () => ({ done: true }) });
+  for (let n = 0; n < 200; n++) {
+    const box = compose(n);
+    await world.run(world.now + 5);
+    fake.typeIn(box, "Draft " + n);
+  }
+  await world.run(world.now + 400);
+  const before = [...orbit.me.all(drafts)].map(row => row.key).sort();
+  assert.equal(before.length, 200);
+
+  const late = compose(200);
+  await world.run(world.now + 20);
+  fake.typeIn(late, "Draft 200");
+  await world.run(world.now + 400);
+  assert.equal(await world.finish(late.settle()), "only here");
+  await assert.rejects(
+    world.finish(orbit.me.call(setDraft, { draft: "work:direct", module: "work", preview: "Direct", text: "Direct" })),
+    (error: unknown) => error instanceof Refusal && error.code === "full",
+  );
+  assert.deepEqual([...orbit.me.all(drafts)].map(row => row.key).sort(), before);
+  await device.close();
+});
+
 test("drafts older than 90 days are purged automatically while newer and open drafts stay", async () => {
   const world = new World(4);
   const { device, orbit } = await openDevice(world, [editor]);
@@ -435,28 +555,6 @@ test("editor.delete-draft deletes an existing draft and refuses missing", async 
     (err: unknown) => err instanceof Refusal && err.code === "missing",
     "deleting a non-existent draft refuses with missing",
   );
-  await device.close();
-});
-
-test("draftsDialog renders bilingual unsent drafts and lets a person discard or open", async () => {
-  const world = new World(7);
-  const { device, orbit, fake } = await openDevice(world, [editor], { language: "en" });
-  const draftId = JSON.stringify(["comment", "dlg-1"]);
-  await world.finish(
-    orbit.me.call(setDraft, {
-      draft: draftId,
-      module: "comment",
-      parts: ["comment", "dlg-1"],
-      preview: "Hello from dialog",
-      text: "Hello from dialog",
-    }),
-  );
-
-  const screen = fake.screen();
-  await world.finish(orbit.show(draftsDialog, screen));
-  await world.run(world.now + 20);
-  assert.ok(screen.el.textContent?.includes("Hello from dialog"), "dialog renders the draft preview");
-  screen.close();
   await device.close();
 });
 
