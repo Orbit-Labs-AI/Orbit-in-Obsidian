@@ -12,7 +12,9 @@ const LIMIT = 5_000_000;
 const bytes = (text: string): number => new TextEncoder().encode(text).byteLength;
 const size = (length: number): number => length < 8192 ? 0 : length < 65536 ? 1 : length < FULL ? 2 : 3;
 
-interface File { readonly holds: Seen; readonly length: number }
+interface File { readonly holds: Seen; readonly length: number; readonly joined?: number }
+type Pending = Omit<Act, "act" | "after">;
+const PURPOSE = "orbit/log/1\n";
 interface Content { readonly acts: Act[]; readonly warning: string; readonly text: string }
 
 export class Log {
@@ -26,9 +28,13 @@ export class Log {
   get #limit(): number { return Math.min(LIMIT, this.#host.carrier?.most ?? LIMIT); }
   readonly files = new Map<string, File>();
   readonly unread = new Map<string, string>();
-  readonly #queue: { act: Act; line: string; length: number; signal: AbortSignal | undefined; done(): void; fail(error: unknown): void }[] = [];
+  readonly #queue: { draft: Pending; signal: AbortSignal | undefined; done(act: Act): void; fail(error: unknown): void }[] = [];
+  readonly #joined = new Set<string>();
+  readonly changed = new Set<string>();
+  readonly failed = new Set<string>();
+  mine: ActId | undefined;
+  copied = false;
   #staging = "";
-  #number = 0;
   origins = new Seen();
   readonly #markers = new Set<string>();
   readonly captured = new Set<string>();
@@ -54,110 +60,133 @@ export class Log {
 
   get waiting(): number { return this.#queue.length; }
 
-  nextId(): ActId { return `${this.writer}.${this.#number + 1}`; }
-
-  append(act: Act, line: string, signal?: AbortSignal): Promise<void> {
-    const length = bytes(line) + 1;
-    if (length + 48 > this.#limit) throw new Refusal("invalid", "an act must fit in one carrier file");
-    if (!act.key) this.#number++;
-    const { promise, resolve, reject } = Promise.withResolvers<void>();
-    this.#queue.push({ act, line: `${line}\n`, length, signal, done: resolve, fail: reject });
+  append(draft: Pending, signal?: AbortSignal): Promise<Act> {
+    const { promise, resolve, reject } = Promise.withResolvers<Act>();
+    this.#queue.push({ draft, signal, done: resolve, fail: reject });
     this.#writing ??= this.#write();
     return promise;
   }
-
   async settle(): Promise<void> { while (this.#writing) await this.#writing; }
 
   async #write(): Promise<void> {
     await null;
-    while (this.#queue.length > 0 && !this.#stop.aborted) {
+    while (this.#queue.length && !this.#stop.aborted && !this.copied) {
       if (this.#queue[0]!.signal?.aborted) {
         this.#queue.shift()!.fail(new Refusal("cancelled", "cancelled before writing"));
         continue;
       }
-      let length = 0, count = 0;
-      while (count < this.#queue.length && !this.#queue[count]!.signal?.aborted && (count === 0 || length + this.#queue[count]!.length + 64 <= Math.min(FULL, this.#limit))) length += this.#queue[count++]!.length;
-      const batch = this.#queue.slice(0, count);
+      const from = this.#stored + 1, batch: Act[] = [], raw: string[] = [];
+      let size = 0;
       try {
-        const lines = batch.map(item => item.line).join("");
-        const { keys } = this.#host;
-        const sum = await this.#hash(lines);
-        const seal: Seal = { seal: keys?.id ?? "", of: count, sum, ...(keys && { sig: await keys.sign(lines) }) };
-        const text = `${lines}${JSON.stringify(seal)}\n`;
-        const from = this.#stored + 1, to = this.#stored + count;
+        for (const { draft, signal } of this.#queue) {
+          if (signal?.aborted) break;
+          const number = from + batch.length;
+          const { v, ...rest } = draft;
+          const act = { v, act: this.writer + "." + number, ...rest, ...(!this.#stored && !batch.length && this.mine && { after: this.mine }) };
+          const line = JSON.stringify(act) + "\n";
+          size += bytes(line);
+          if (batch.length && size > Math.min(FULL, this.#limit)) break;
+          if (typeof readLine(line) === "string") throw new Refusal("invalid", "this act could not be read again");
+          batch.push(act);
+          raw.push(line);
+        }
+        const { keys, disk, local } = this.#host;
+        let sum: string, text: string, length: number;
+        for (;;) {
+          const lines = raw.join("");
+          sum = await this.#hash(lines);
+          const seal: Seal = { seal: keys?.id ?? "", of: batch.length, sum, ...(keys && { sig: await keys.sign(PURPOSE + lines) }) };
+          text = lines + JSON.stringify(seal) + "\n";
+          length = bytes(text);
+          if (length <= this.#limit) break;
+          if (batch.length === 1) throw new Refusal("too-large", "one signed act must fit in a carrier file");
+          batch.pop(); raw.pop();
+        }
+        const to = from + batch.length - 1;
         const name = `log/${this.#device}/${this.writer}-${from}-${to}.${await this.#hash(text)}.jsonl`;
-        const length = bytes(text);
-        if (length > this.#limit) throw new Refusal("invalid", "the signed act is too large for sync");
         this.#staging = name;
-        await writeWhole(this.#host.local, ORIGIN + sum, this.#device);
-        await writeWhole(this.#host.disk, name, text);
+        await writeWhole(local, ORIGIN + sum, this.#device);
+        try { await writeWhole(disk, name, text); } catch (error) {
+          const found = await disk.read(name);
+          if (found !== text) {
+            if (found !== undefined) await disk.remove(name);
+            await local.remove(ORIGIN + sum);
+            throw error;
+          }
+        }
         const holds = new Seen();
-        for (const item of batch) { holds.add(...splitId(item.act.act)); this.origins.add(...splitId(item.act.act)); }
+        holds.add(this.writer, from, to);
+        this.origins.add(this.writer, from, to);
         this.captured.add(sum);
         this.files.set(name, { holds, length });
+        this.changed.add(name);
         this.#stored = to;
-        this.#queue.splice(0, count);
-        for (const item of batch) item.done();
+        this.mine = batch.at(-1)!.act;
+        this.#queue.splice(0, batch.length).forEach((item, i) => item.done(batch[i]!));
         void Promise.resolve().then(this.#nudge);
       } catch (error) {
-        this.#writer = this.#host.random(12);
-        this.#number = this.#stored = 0;
-        for (const item of this.#queue.splice(0)) item.fail(error instanceof Refusal ? error : new Refusal("failed", String(error)));
+        if (!(error instanceof Refusal)) { this.#writer = this.#host.random(12); this.#stored = 0; }
+        for (const item of this.#queue.splice(0, Math.max(1, batch.length))) item.fail(error instanceof Refusal ? error : new Refusal("failed", String(error)));
       } finally { this.#staging = ""; }
     }
-    for (const item of this.#queue.splice(0)) item.fail(new Refusal("cancelled", "the store stopped"));
+    for (const item of this.#queue.splice(0)) item.fail(new Refusal(this.copied ? "read-only" : "cancelled", "the store stopped"));
     this.#writing = undefined;
   }
 
   async #hash(text: string): Promise<string> { return (await this.#host.hash(text)).slice(0, 20); }
 
   async #read(name: string): Promise<Content | string> {
-    let text: string;
-    try { text = await this.#host.disk.read(name); } catch (error) { return `cannot be read: ${error instanceof Error ? error.message : String(error)}`; }
-    if (text.includes("\r")) text = text.replaceAll("\r\n", "\n");
-    const damaged = await this.#hash(text) !== NAME.exec(name)![5];
-    if (damaged && !name.includes("/joined.")) return "is cut or was changed";
-    const acts: Act[] = [], lines = text.split("\n"), broken: number[] = [];
-    let newer = 0;
-    for (const [i, line] of lines.entries()) {
-      if (!line) continue;
-      const found = readLine(line);
-      if (found === "newer") newer++;
-      else if (found === "broken") broken.push(i + 1);
-      else if ("act" in found) { if (!damaged) acts.push(found); }
-      else if (found.sum && (damaged || this.#markers.has(found.sum)) && found.of <= i) {
-        const group = lines.slice(i - found.of, i);
-        if (await this.#hash(group.join("\n") + "\n") === found.sum) {
-          for (const entry of group.map(readLine)) if (typeof entry === "object" && "act" in entry) {
-            if (damaged) acts.push(entry);
-            if (this.#markers.has(found.sum)) { this.origins.add(...splitId(entry.act)); this.captured.add(found.sum); }
-          }
-        }
+    let raw: string | undefined;
+    try { raw = await this.#host.disk.read(name); } catch (error) { return `cannot be read: ${error instanceof Error ? error.message : String(error)}`; }
+    if (raw === undefined) return "missing file";
+    const text = raw.replaceAll("\r\n", "\n"), sum = NAME.exec(name)?.[5];
+    const damaged = !sum || await this.#hash(text) !== sum;
+    const acts: Act[] = [], lines = text.split("\n"), broken = new Set<number>();
+    let newer = 0, start = 0;
+    const decoded = lines.map(readLine);
+    for (const [i, seal] of decoded.entries()) {
+      if (seal === "newer") newer++;
+      if (typeof seal === "string" || !("seal" in seal)) continue;
+      const begin = i - seal.of;
+      if (begin < start || await this.#hash(lines.slice(begin, i).join("\n") + "\n") !== seal.sum) continue;
+      for (let j = start; j < begin; j++) broken.add(j + 1);
+      for (let j = begin; j < i; j++) {
+        const entry = decoded[j]!;
+        if (typeof entry !== "object" || !("act" in entry)) { if (entry !== "newer") broken.add(j + 1); continue; }
+        acts.push(entry);
+        if (seal.sum && this.#markers.has(seal.sum)) { this.origins.add(...splitId(entry.act)); this.captured.add(seal.sum); }
       }
+      start = i + 1;
     }
-    const warning = [damaged && "is cut or was changed", broken.length && `invalid lines: ${broken.join(", ")}`, newer && `holds ${newer} acts of a newer Orbit`, !text.endsWith("\n") && "missing final line break"].filter(Boolean).join("; ");
+    for (let j = start; j < lines.length - Number(text.endsWith("\n")); j++) broken.add(j + 1);
+    const warning = [damaged && (sum ? "is cut or was changed" : "unrecognised log name"), broken.size && `invalid lines: ${[...broken].join(", ")}`,
+      newer && `holds ${newer} acts of a newer Orbit`, !text.endsWith("\n") && "missing final line break"].filter(Boolean).join("; ");
     return { acts, warning, text };
   }
 
   #keep(name: string, content: Content | string): void {
     const warning = typeof content === "string" ? content : content.warning;
     if (warning) this.unread.set(name, warning); else this.unread.delete(name);
-    if (typeof content === "string") { this.files.delete(name); return; }
+    if (typeof content !== "string") this.failed.delete(name);
+    if (typeof content === "string") { if (this.files.delete(name)) this.changed.add(name); return; }
     const holds = new Seen();
     for (const act of content.acts) holds.add(...splitId(act.act));
-    this.files.set(name, { holds, length: bytes(content.text) });
+    const previous = this.files.get(name), length = bytes(content.text);
+    if (!previous || previous.length !== length || holds.toString() !== previous.holds.toString()) this.changed.add(name);
+    this.files.set(name, { holds, length, ...(name.includes("/joined.") && { joined: previous?.joined ?? this.#host.clock.now() }) });
   }
 
   async *look(changed?: Iterable<string>, audit = false): AsyncIterable<[string, Act[]]> {
     const names = new Set(changed ?? await this.#host.disk.list("log"));
     if (!changed) {
-      for (const name of this.files.keys()) if (!names.has(name)) this.files.delete(name);
+      for (const name of this.failed) if (!names.has(name)) this.failed.delete(name);
+      for (const name of this.files.keys()) if (!names.has(name)) { this.files.delete(name); this.changed.add(name); }
       for (const name of this.unread.keys()) if (!names.has(name)) this.unread.delete(name);
     }
     const fresh: string[] = [];
     for (const name of names) {
       if (name === this.#staging || !/\.jsonl$/i.test(name)) continue;
-      if (!NAME.test(name)) { this.unread.set(name, "unrecognised log name"); continue; }
+      if (!name.startsWith("log/") || name.split("/").some(part => !part || part === "." || part === ".." || /[\\\0]/.test(part))) { this.unread.set(name, "unrecognised log name"); continue; }
       if (changed || audit || !this.files.has(name) || this.unread.has(name)) fresh.push(name);
     }
     for (let i = 0; i < fresh.length; i += MANY) {
@@ -165,7 +194,12 @@ export class Log {
       const contents = await Promise.all(some.map(name => this.#read(name)));
       for (const [k, content] of contents.entries()) {
         const name = some[k]!;
-        if (changed && typeof content === "string" && content.includes("ENOENT")) { this.files.delete(name); this.unread.delete(name); continue; }
+        if (changed && content === "missing file") { if (this.files.delete(name)) this.changed.add(name); this.unread.delete(name); continue; }
+        if (this.#host.device?.renew && !this.copied && name.startsWith(`log/${this.#device}/`) && typeof content !== "string"
+          && content.acts.some(a => a.device === this.#device && !this.owns(a))) {
+          this.copied = true;
+          await this.#host.device.renew("copied");
+        }
         this.#keep(name, content);
         if (typeof content !== "string") yield [name, content.acts];
       }
@@ -176,7 +210,8 @@ export class Log {
     const names = [...this.files.keys()];
     for (const name of names) {
       const content = await this.#read(name);
-      if (typeof content !== "string") yield content.acts;
+      if (typeof content === "string") { this.unread.set(name, content); this.failed.add(name); }
+      else yield content.acts;
     }
   }
 
@@ -200,17 +235,20 @@ export class Log {
       const content = await this.#read(name);
       if (typeof content === "string") continue;
       const lines = content.text.split("\n"), found = lines.map(line => line ? readLine(line) : "broken");
-      const at = found.findIndex(one => typeof one === "object" && "act" in one && one.act === id);
-      const end = found.findIndex((one, i) => i > at && typeof one === "object" && "seal" in one);
-      const seal = found[end] as Seal | undefined;
-      if (at < 0 || !seal?.sig || end - seal.of > at || seal.of > end) continue;
-      return keys!.check(`${lines.slice(end - seal.of, end).join("\n")}\n`, { ...seal, sig: seal.sig }, found[at] as Act);
+      for (const [end, seal] of found.entries()) {
+        if (typeof seal !== "object" || !("seal" in seal) || !seal.sig || end < seal.of) continue;
+        const start = end - seal.of, act = content.acts.find(one => one.act === id);
+        if (!act || !found.slice(start, end).some(one => typeof one === "object" && "act" in one && one.act === id)) continue;
+        const group = lines.slice(start, end).join("\n") + "\n";
+        if (await this.#hash(group) === seal.sum && await keys!.check(PURPOSE + group, { ...seal, sig: seal.sig }, act)) return true;
+      }
     }
     return false;
   }
 
   #arrived(path: string, file: File): boolean {
-    return this.#host.carrier?.arrived({ path, bytes: file.length, sum: NAME.exec(path)![5]! }) === "yes";
+    const sum = NAME.exec(path)?.[5];
+    return !!sum && this.#host.carrier?.arrived({ path, bytes: file.length, sum }) === "yes";
   }
 
   held(): Health["held"] {
@@ -233,10 +271,13 @@ export class Log {
   #own(): [string, File][] { return [...this.files].filter(([name]) => name.startsWith(`log/${this.#device}/`) && !this.unread.has(name)); }
 
   async tidy(): Promise<void> {
+    const { carrier, disk, clock } = this.#host;
+    if (!carrier || this.copied) return;
     const own = this.#own(), joined = own.filter(([name]) => name.includes("/joined."));
     const loose = own.filter(([, file]) => !joined.some(([, whole]) => whole.length > file.length && file.holds.within(whole.holds)));
     for (const [kind, files] of Map.groupBy(loose, ([, file]) => size(file.length))) {
-      if (kind === 3 || files.length < MANY) continue;
+      if (kind === 3 || files.length < MANY || (carrier.kind !== "none" && files.every(([path, file]) =>
+        carrier.arrived({ path, bytes: file.length, sum: NAME.exec(path)![5]! }) === "never"))) continue;
       const parts: string[] = [];
       let length = 0;
       for (const [name, file] of files.sort(([a], [b]) => a < b ? -1 : 1)) {
@@ -250,12 +291,15 @@ export class Log {
       const text = parts.join("");
       const name = `log/${this.#device}/joined.${await this.#hash(text)}.jsonl`;
       if (this.files.has(name) || this.unread.has(name)) continue;
+      if (carrier.kind !== "none" && !carrier.carries(name, length).yes) continue;
+      this.#joined.add(name);
       await writeWhole(this.#host.disk, name, text);
       this.#keep(name, await this.#read(name));
       if (!this.unread.has(name)) void Promise.resolve().then(this.#nudge);
     }
     for (const [name, whole] of this.#own()) {
-      if (!name.includes("/joined.") || !this.#arrived(name, whole)) continue;
+      if (!name.includes("/joined.") || (carrier.kind !== "none" && !this.#arrived(name, whole))) continue;
+      if (disk.keeps === "app" && (this.#joined.has(name) || clock.now() - (whole.joined ?? clock.now()) < 3600000)) continue;
       const held = this.#own().filter(([, file]) => file.length < whole.length && file.holds.within(whole.holds));
       if (!held.length) continue;
       const copy = await this.#read(name);
@@ -265,6 +309,7 @@ export class Log {
         if (typeof source === "string" || source.warning || !copy.text.includes(source.text)) continue;
         await this.#host.disk.remove(old);
         this.files.delete(old);
+        this.changed.add(old);
       }
     }
   }

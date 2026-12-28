@@ -56,7 +56,7 @@ export class Follows {
     if (local(follow) && !this.#origin(act)) return;
     for (const [at, change] of act.do.entries()) {
       const declaration = "event" in follow ? follow.event : follow.fact;
-      if (change.in !== declaration.of.name || ("event" in follow && !matches(follow.event, change))) continue;
+      if (change.in !== declaration.of.id || ("event" in follow && !matches(follow.event, change))) continue;
       const todo = this.#todo.get(name) ?? [];
       this.#todo.set(name, todo);
       if (!todo.some(one => one.act.act === act.act && one.at === at)) todo.push({ act, at, tries: 0 });

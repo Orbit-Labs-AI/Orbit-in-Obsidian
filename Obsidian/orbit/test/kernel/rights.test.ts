@@ -39,7 +39,7 @@ test("undoing a creation after another person edits it must not orphan their wor
   assert.equal(a.task(id)?.title, "Bob's text", "undo left task " + a.fate(id));
 });
 
-test("undoing the displayed title leaves an independent title, or refuses", async () => {
+test("undo keeps both rival titles and names the field it could not take back", async () => {
   const a = await open(2), b = await open(1);
   const { out: { id } } = await a.create("original");
   await b.receive(a.files());
@@ -48,7 +48,8 @@ test("undoing the displayed title leaves an independent title, or refuses", asyn
   const changed = await a.edit(id, { title: "mine" });
   await a.receive(b.files());
   assert.equal(a.conflicts(id)[0]?.value, "other");
-  await Promise.resolve(a.undo(changed.act!)).catch(e => { if (e.reason !== "stale") throw e; });
+  const result = await a.undo(changed.act!);
+  assert.deepEqual(result.out, { undone: 0, kept: [`tasks/${id}/title`] });
   assert.ok([a.task(id)?.title, ...a.conflicts(id).map(c => c.value)].includes("other"),
     "the competing title vanished; current title is " + a.task(id)?.title);
 });

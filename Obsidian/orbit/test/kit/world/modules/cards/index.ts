@@ -15,7 +15,7 @@ export default implement(cardPart, context => ({
       },
       do(tx, { url }, seen) {
         const id = digest(url);
-        if (tx.get(cards, id)) tx.put(cards, id, seen); else tx.add(cards, { url, ...seen }, id);
+        if (tx.get(cards, id)) tx.change(cards, id, seen); else tx.create(cards, { url, ...seen }, { key: id });
         return { id };
       },
     }),
