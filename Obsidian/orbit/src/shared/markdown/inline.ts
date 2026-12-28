@@ -149,9 +149,10 @@ export function readInline(text: string, base: number, work: Work, defined: (id:
         hide(i, end, link.alias ?? raw)
       } else if (text[after] === "(" && ends.has(after)) {
         end = ends.get(after)!
+        work.steps += end - after
         const value = destination(text.slice(after + 1, end - 1))
         if (!value) {
-          i = after
+          i = end
           continue
         }
         const label = text.slice(start + 1, after - 1)

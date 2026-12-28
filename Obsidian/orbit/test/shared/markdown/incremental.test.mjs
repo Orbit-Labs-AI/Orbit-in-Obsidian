@@ -263,19 +263,33 @@ test("typing through a series of siblings preserves both their ranges and tree e
   }
 })
 
+test("a deep quote can resume at each shallower sibling without discarding lazy continuation text", () => {
+  const source = "> > > alpha\r\nlazy\n> > > beta\n> > # second\n> # first\n\noutside"
+  const tree = parse(source)
+  const [a, b, c] = [...tree.blocks()].filter((b) => b.kind === "quote")
+  assert.equal(tree.source(a), source.slice(0, source.indexOf("\n\n")))
+  assert.equal(tree.source(b), "> > alpha\r\nlazy\n> > beta\n> # second")
+  assert.equal(tree.source(c), "> alpha\r\nlazy\n> beta")
+  assert.equal(tree.source(c.children[0]), "alpha\r\nlazy\nbeta")
+  assert.deepEqual([a.children[1].title, b.children[1].title], ["first", "second"])
+  verify(tree)
+})
+
 test("doubling hostile input bounds line, container and delimiter steps without recursion", () => {
   for (const [n, make] of [
     [10000, (k) => "[".repeat(k)],
     [500000, (k) => "a".repeat(k)],
     [5000, (k) => ">".repeat(k) + " - [ ] Ship ^ship\n- [ ] Outside"],
     [2000, (k) => "[](".repeat(k)],
+    [160, (k) => ">".repeat(k) + " start\n" + "lazy\n".repeat(k) + ">".repeat(k) + " end"],
+    [160, (k) => "[x](".repeat(k) + "bad address" + ")".repeat(k)],
     [1000, (k) => "- [ ] x\n".repeat(k)],
     [1000, (k) => "# hi\n".repeat(k)],
   ]) {
     const measure = (k) => {
       const tree = parse(make(k))
       for (const b of tree.blocks()) tree.inline(b)
-      if (tree.text.startsWith(">"))
+      if (tree.text.includes("^ship"))
         assert.deepEqual(
           [...tree.blocks()].filter((b) => b.kind === "item").map((b) => b.checkbox),
           [" ", " "],

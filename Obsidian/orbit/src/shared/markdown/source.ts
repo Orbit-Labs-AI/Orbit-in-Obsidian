@@ -1,5 +1,7 @@
 import type { Block, Issue, Range, Span } from "./tree.ts"
 
+export const quoteContinuation = /^[ \t]*>[ \t]?/
+
 export interface Work {
   characters: number
   blocks: number
@@ -87,9 +89,10 @@ export class Entry implements Range {
   skips: Span[] | null = null
   problem: Issue["kind"] | null = null
   firstEnd: number
+  quoteDepth = 0
   private shifts?: { index: number; offset: number }[]
 
-  constructor(shape: Shape, first: Line, last: Line, input: Lines, index: number, work: Work) {
+  constructor(shape: Shape, first: Line, last: Line, input: Lines, index: number, work: Work, outerQuote?: Entry) {
     work.blocks++
     this.block = { ...shape, children: empty } as Block
     this.from = first.from
@@ -98,11 +101,15 @@ export class Entry implements Range {
     this.to = end(last)
     this.endLine = last.line
     this.prefix = input.prefix
-    if (this.prefix && first.line !== last.line) {
+    if (outerQuote) {
+      this.quoteDepth = outerQuote.quoteDepth + 1
+      this.skips = outerQuote.skips
+    } else if (this.prefix && first.line !== last.line) {
       const skips: Span[] = []
       let previous = first
       for (let i = index + 1; previous.line < last.line; i++) {
         const row = input.at(i)!
+        work.steps++
         skips.push({ from: end(previous), to: row.from })
         previous = row
       }
@@ -139,8 +146,11 @@ export class Entry implements Range {
       copy.skips = this.skips.map((s) => (s.from < at ? s : { from: s.from + delta, to: s.to + delta }))
     if (!child) copy.block = { ...this.block }
     else {
-      copy.children = this.children.with(index, child)
-      copy.block = { ...this.block, children: this.block.children.with(index, child.block) }
+      copy.children = this.children.slice()
+      copy.children[index] = child
+      const children = this.block.children.slice()
+      children[index] = child.block
+      copy.block = { ...this.block, children }
       if (delta && index + 1 < this.children.length) {
         const shifts = (this.shifts ?? []).filter((s) => s.index <= index)
         shifts.push({ index: index + 1, offset: this.shift(index + 1) + delta })
@@ -173,14 +183,24 @@ export function range({ entry, offset, lines }: Position): Range {
 export function source(text: string, pos: Position): string {
   const { entry, offset } = pos
   let start = entry.from + offset
-  if (!entry.skips) return text.slice(start, entry.to + offset)
+  if (!entry.skips && !entry.quoteDepth) return text.slice(start, entry.to + offset)
   const pieces = []
-  for (const skip of entry.skips) {
+  for (const skip of entry.skips ?? []) {
+    if (skip.from >= entry.to) break
     const at = skip.from + offset
     const eol = text.startsWith("\r\n", at) ? 2 : 1
     pieces.push(text.slice(start, at + eol))
     start = skip.to + offset
   }
   pieces.push(text.slice(start, entry.to + offset))
-  return pieces.join("")
+  const value = pieces.join("")
+  if (!entry.quoteDepth) return value
+  return value.replace(/(\r\n?|\n)([^\r\n]*)/g, (_, eol: string, line: string) => {
+    for (let i = 0; i < entry.quoteDepth; i++) {
+      const mark = quoteContinuation.exec(line)
+      if (!mark) break
+      line = line.slice(mark[0].length)
+    }
+    return eol + line
+  })
 }

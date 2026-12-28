@@ -1,5 +1,5 @@
 import { codeEnds, destination } from "./inline.ts"
-import { Entry, Input, Interior, cut, end } from "./source.ts"
+import { Entry, Input, Interior, cut, end, quoteContinuation } from "./source.ts"
 import type { Line, Lines, Work } from "./source.ts"
 import type { Alignment } from "./tree.ts"
 
@@ -111,35 +111,72 @@ function table(input: Lines, start: number, align: Alignment[], work: Work) {
 type Job = { input: Interior; parent: Entry }
 
 function quotation(input: Lines, start: number, jobs: Job[], work: Work) {
-  const first = input.at(start)!
-  const prefix = quote.exec(first.text)![0]
-  const title = first.text.slice(prefix.length)
-  const header = callout.exec(title)
-  const rows: Line[] = header ? [] : [cut(first, prefix.length)]
-  let last = start
+  const layers: {
+    first: Line
+    prefix: string
+    inside: string
+    header: RegExpExecArray | null
+    rows: Line[]
+    last: number
+  }[] = []
+  let first = input.at(start)!,
+    prefix = input.prefix
+  for (let mark; (mark = quote.exec(first.text));) {
+    const body = cut(first, mark[0].length)
+    const header = callout.exec(body.text)
+    const inside = prefix + mark[0]
+    layers.push({ first, prefix, inside, header, rows: [], last: start })
+    if (header) break
+    prefix = inside
+    first = body
+  }
+  if (!layers.at(-1)!.header) layers.at(-1)!.rows.push(first)
+  let depth = layers.length,
+    last = start
   for (let next; (next = input.at(last + 1));) {
-    const mark = /^[ \t]*>[ \t]?/.exec(next.text)
-    if (!mark && interrupts(next.text, "quote")) break
-    rows.push(mark ? cut(next, mark[0].length) : next)
+    work.steps++
+    let markers = 0
+    while (markers < depth) {
+      const mark = quoteContinuation.exec(next.text)
+      if (!mark) break
+      next = cut(next, mark[0].length)
+      markers++
+      work.steps++
+    }
+    if (markers < depth && interrupts(next.text, "quote")) {
+      while (depth > markers) layers[--depth]!.last = last
+      if (!depth) break
+    }
+    layers[depth - 1]!.rows.push(next)
     last++
   }
-  const parent = new Entry(
-    header
-      ? {
-          kind: "callout",
-          type: header[1]!.toLowerCase(),
-          title: title.slice(header[0].length).trim(),
-          fold: (header[2] || null) as "+" | "-" | null,
-        }
-      : { kind: "quote" },
-    first,
-    input.at(last)!,
-    input,
-    start,
-    work,
-  )
-  if (rows.length) jobs.push({ input: new Interior(input.prefix + prefix, rows), parent })
-  return parent
+  while (depth) layers[--depth]!.last = last
+  let root: Entry | undefined, outer: Entry | undefined
+  for (const layer of layers) {
+    const { header, rows } = layer
+    const parent: Entry = new Entry(
+      header
+        ? {
+            kind: "callout",
+            type: header[1]!.toLowerCase(),
+            title: header.input.slice(header[0].length).trim(),
+            fold: (header[2] || null) as "+" | "-" | null,
+          }
+        : { kind: "quote" },
+      layer.first,
+      input.at(layer.last)!,
+      input,
+      start,
+      work,
+      outer,
+    )
+    parent.prefix = layer.prefix
+    outer?.append(parent)
+    root ??= parent
+    outer = parent
+    if (rows.length) jobs.push({ input: new Interior(layer.inside, rows), parent })
+  }
+  return root!
 }
 
 function list(input: Lines, start: number, firstMarker: RegExpExecArray, jobs: Job[], work: Work) {
