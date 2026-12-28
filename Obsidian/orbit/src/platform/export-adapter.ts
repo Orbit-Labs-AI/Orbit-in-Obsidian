@@ -5,7 +5,6 @@ import {
   Modal,
   Notice,
   Platform,
-  PluginSettingTab,
   TFile,
   TFolder,
   debounce,
@@ -69,6 +68,9 @@ export interface PdfSettings {
   multiMode: PdfMultiMode;
   lastDir: string;
 }
+
+export type ExportChoices = Pick<PdfSettings, "replaceBuiltin" | "customCss">;
+export type ExportDialogMemory = Omit<PdfSettings, keyof ExportChoices>;
 
 export interface PdfPrintOptions extends PdfSettings {
   pageRange?: string | undefined;
@@ -147,7 +149,6 @@ export interface ExportModalHandle {
 export interface ExportSettingsLoadResult {
   readonly state: "ok" | "missing" | "unreadable";
   readonly data: Record<string, unknown> | null;
-  readonly legacyData?: Record<string, unknown> | null;
 }
 
 export type ExportAvailability =
@@ -192,8 +193,8 @@ export interface ExportHostAdapter {
   getVaultName(): string;
   getVaultConfig(key: string): unknown;
   loadSettings(): Promise<ExportSettingsLoadResult>;
-  saveSettings(settings: PdfSettings): Promise<"ok" | "changed">;
-  registerSettingsTab(render: (containerEl: HTMLElement) => void): { redraw(): void };
+  saveSettings(settings: ExportDialogMemory): Promise<"ok" | "changed">;
+  readOldChoices(): Promise<{ readonly [key in keyof ExportChoices]?: unknown }>;
   patchBuiltinExport(handler: (note: ExportNoteRef) => boolean): () => void;
   addRibbonIcon(icon: string, label: string, onClick: () => void): ExportRibbonHandle | null;
   addCommand(spec: { id: string; name: string; check: (checking: boolean) => boolean }): ExportCommandHandle | null;
@@ -255,7 +256,6 @@ interface AppInternals {
   plugins?: {
     plugins?: Record<string, { settings?: { language?: string }; api?: { preferences?(): { language?: string } | null } } | undefined>;
   };
-  setting?: { activeTab?: unknown };
   metadataTypeManager?: {
     getTypeInfo?(key: string, value: unknown): { expected?: { type?: string; icon?: string } } | null;
     getAssignedWidget?(key: string): string | null;
@@ -307,19 +307,6 @@ class ExportModalBridge extends Modal {
 
   override onClose(): void {
     this.onCloseCb();
-  }
-}
-
-class ExportSettingsTabBridge extends PluginSettingTab {
-  private readonly renderCb: (containerEl: HTMLElement) => void;
-
-  constructor(app: App, plugin: Plugin, renderCb: (containerEl: HTMLElement) => void) {
-    super(app, plugin);
-    this.renderCb = renderCb;
-  }
-
-  override display(): void {
-    this.renderCb(this.containerEl);
   }
 }
 
@@ -554,7 +541,12 @@ export function createObsidianExportAdapter(plugin: Plugin): ExportHostAdapter {
     return found instanceof TFile && found.extension === "md" ? toNoteRef(found) : null;
   };
 
-  const doSaveSettings = async (settings: PdfSettings): Promise<"ok" | "changed"> => {
+  const exportPart = (root: Record<string, unknown> | null): Record<string, unknown> | null => {
+    const part = root?.[EXPORT_DATA_KEY];
+    return isPlainObject(part) ? part : null;
+  };
+
+  const doSaveSettings = async (settings: ExportDialogMemory): Promise<"ok" | "changed"> => {
     const own = await readOwnDataFile();
     if (own.state === "unreadable" && !own.copy) {
       throw new Error("The settings were not saved: the settings file cannot be read, and no copy of it could be kept.");
@@ -563,7 +555,7 @@ export function createObsidianExportAdapter(plugin: Plugin): ExportHostAdapter {
       lastCanonicalJson = own.canonical;
       return "changed";
     }
-    const nextRoot: Record<string, unknown> = { ...(own.root || {}), [EXPORT_DATA_KEY]: { ...settings } };
+    const nextRoot: Record<string, unknown> = { ...(own.root || {}), [EXPORT_DATA_KEY]: { ...exportPart(own.root), ...settings } };
     const wanted = JSON.stringify(nextRoot);
     await plugin.saveData(nextRoot);
     const adapter = vault.adapter;
@@ -609,33 +601,19 @@ export function createObsidianExportAdapter(plugin: Plugin): ExportHostAdapter {
         return { state: "unreadable", data: null };
       }
       lastCanonicalJson = own.canonical;
-      const ownExport = own.root && isPlainObject(own.root[EXPORT_DATA_KEY]) ? own.root[EXPORT_DATA_KEY] : null;
-      if (ownExport) {
-        return { state: "ok", data: ownExport };
-      }
-      const legacy = await readLegacyData();
-      if (legacy) {
-        return { state: "ok", data: legacy, legacyData: legacy };
-      }
-      return { state: "missing", data: null };
+      const data = exportPart(own.root) ?? await readLegacyData();
+      return data ? { state: "ok", data } : { state: "missing", data: null };
     },
 
-    saveSettings(settings: PdfSettings): Promise<"ok" | "changed"> {
+    async readOldChoices() {
+      const own = await readOwnDataFile();
+      return own.state === "unreadable" ? {} : { ...await readLegacyData(), ...exportPart(own.root) };
+    },
+
+    saveSettings(settings: ExportDialogMemory): Promise<"ok" | "changed"> {
       const run = saveQueue.then(() => doSaveSettings(settings));
       saveQueue = run.catch(() => {});
       return run;
-    },
-
-    registerSettingsTab(render) {
-      const tab = new ExportSettingsTabBridge(app, plugin, render);
-      plugin.addSettingTab(tab);
-      return {
-        redraw() {
-          if (tab.containerEl?.isConnected || appInternals.setting?.activeTab === tab) {
-            tab.display();
-          }
-        },
-      };
     },
 
     patchBuiltinExport(handler) {

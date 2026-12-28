@@ -89,7 +89,7 @@ export default class OrbitPlugin extends Plugin {
           this.services = services;
           this.fields = editor.fields;
           this.running = running;
-          if (!this.exportModule) await this.#offerExport().catch(error => { console.error(error); tell(exportFailed); });
+          await (this.exportModule ? this.exportModule.follow(running.orbit) : this.#offerExport(running.orbit)).catch(error => { console.error(error); tell(exportFailed); });
         }
       }).catch(async error => {
         if (this.#closing || this.ready !== opening) return;
@@ -102,14 +102,15 @@ export default class OrbitPlugin extends Plugin {
     restart();
   }
 
-  async #offerExport() {
+  async #offerExport(orbit: Running["orbit"]) {
     const [{ loadExport }, { createObsidianExportAdapter }, { createObsidianWordAdapter }] = await Promise.all([
       import("./modules/index.ts"), import("./platform/export-adapter.ts"), import("./platform/word-adapter.ts"),
     ]);
     const { ExportModule } = await loadExport();
     if (this.#closing) return;
     this.exportModule = new ExportModule(createObsidianExportAdapter(this), createObsidianWordAdapter(this));
-    await this.exportModule.start();
+    await this.exportModule.follow(orbit);
+    await this.exportModule?.start();
   }
 
   get exportPdf() { return this.exportModule?.pdf; }

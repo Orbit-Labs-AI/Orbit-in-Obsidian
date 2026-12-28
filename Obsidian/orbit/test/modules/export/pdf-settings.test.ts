@@ -17,7 +17,7 @@ describe("PDF export settings and legacy migration", () => {
     assert.equal(Object.hasOwn(parsed, "unknownKey"), false);
   });
 
-  it("reads all 38 keys from legacy orbit-pdf data without ever writing back to the old plugin", async () => {
+  it("reads what the dialog remembers from legacy orbit-pdf data without ever writing back to the old plugin", async () => {
     const legacy = {
       ...DEFAULT_SETTINGS,
       replaceBuiltin: false,
@@ -62,7 +62,7 @@ describe("PDF export settings and legacy migration", () => {
     const world = await createMockPdfWorld({ files: NOTES, legacySettings: legacy });
     try {
       await world.module.start();
-      assert.deepEqual(world.module.settings, legacy);
+      assert.deepEqual(world.module.settings, { ...legacy, replaceBuiltin: true, customCss: "" });
       assert.equal(world.storedOwnData, null);
       await world.module.rememberSettings({ ...world.module.settings, pageSize: "B5" }, "/new/exports");
       assert.equal(world.legacyWrites.length, 0);
@@ -131,7 +131,7 @@ describe("PDF export settings and legacy migration", () => {
       world.storedOwnData = { pageSize: "Legal", customCss: "p{color:blue}", unknown: 1 };
       await world.module.onExternalSettingsChange();
       assert.equal(world.module.settings.pageSize, "Legal");
-      assert.equal(world.module.settings.customCss, "p{color:blue}");
+      assert.equal(world.module.settings.customCss, "");
       assert.equal(Object.hasOwn(world.module.settings, "unknown"), false);
     } finally {
       world.dispose();

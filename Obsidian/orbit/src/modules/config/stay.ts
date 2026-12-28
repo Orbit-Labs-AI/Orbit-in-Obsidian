@@ -1,4 +1,4 @@
-import { deviceSettings, settings, settingsParts, updateSettings, type AnyOperation, type Gesture, type Given, type Look, type Stay } from "../../kernel/index.ts";
+import { deviceSettings, personSettings, settings, settingsParts, updateSettings, type AnyOperation, type Gesture, type Given, type Look, type Stay } from "../../kernel/index.ts";
 import type { Finding, Json, ModuleState, Setting, SettingExplain, SettingsPartItem, SettingsStay, SettingsTab, Stamp } from "../../contracts/config.ts";
 
 export interface Ways {
@@ -15,11 +15,11 @@ const layered = (of: Setting) => {
 };
 
 /** Which layer decides about a value: this device before me, me before the team. */
-export function explained<T>(stay: Look & { readonly me: string; setting(of: any): any }, of: Setting<T>, team: boolean): SettingExplain<T> {
-  const { module, value } = layered(of), mine = `${module}@${stay.me}`;
+export function explained<T>(stay: Look & Pick<Stay, "me" | "workspace"> & { setting(of: any): any }, of: Setting<T>, team: boolean): SettingExplain<T> {
+  const { module, value } = layered(of), mine = personSettings(module, stay.workspace.kind === "solo", stay.me);
   const layers = [["device", deviceSettings, module], ["person", settings, mine], ["team", settings, module]] as const;
-  const found = layers.find(([, from, id]) => (value(stay, from, id) ?? null) !== null), suggested = value(stay, settings, module) ?? null;
-  const wrote = found && stay.wrote(found[1] as typeof settings, found[2], "values", of.id);
+  const found = layers.find(([, from, id]) => id !== undefined && (value(stay, from, id) ?? null) !== null), suggested = value(stay, settings, module) ?? null;
+  const wrote = found && stay.wrote(found[1] as typeof settings, found[2]!, "values", of.id);
   const stamp: Stamp | null = wrote ? {
     act: wrote.act, at: Date.parse(wrote.at), device: wrote.device, by: { kind: "person", id: wrote.by.person, name: stay.nameOf(wrote.by.person) },
   } : null;

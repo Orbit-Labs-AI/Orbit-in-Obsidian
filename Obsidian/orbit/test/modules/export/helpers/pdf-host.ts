@@ -17,6 +17,7 @@ import type {
   PdfDesktopBackend,
   PdfJsLib,
   PdfPrintOptions,
+  ExportDialogMemory,
   PdfSettings,
   PrintWindowHandle,
 } from "../../../../src/platform/export-adapter.ts";
@@ -183,9 +184,6 @@ export async function createMockPdfWorld(opts: MockPdfHostOptions = {}): Promise
   let externalChanged = false;
   let language = opts.language ?? "zh-CN";
   let activeNote: ExportNoteRef | null = null;
-  let settingsTabRender: ((el: HTMLElement) => void) | null = null;
-  const settingsContainer = doc.createElement("div");
-  doc.body.appendChild(settingsContainer);
 
   const noteRef = (notePath: string): ExportNoteRef => {
     const base = notePath.split("/").pop() ?? notePath;
@@ -359,26 +357,19 @@ export async function createMockPdfWorld(opts: MockPdfHostOptions = {}): Promise
     async loadSettings(): Promise<ExportSettingsLoadResult> {
       if (storedState === "unreadable") return { state: "unreadable", data: null };
       if (storedOwnData) return { state: "ok", data: { ...storedOwnData } };
-      if (legacyData) return { state: "ok", data: { ...legacyData }, legacyData: { ...legacyData } };
+      if (legacyData) return { state: "ok", data: { ...legacyData } };
       return { state: "missing", data: null };
     },
-    async saveSettings(settings: PdfSettings): Promise<"ok" | "changed"> {
+    readOldChoices: async () => storedState === "unreadable" ? {} : { ...legacyData, ...storedOwnData },
+    async saveSettings(settings: ExportDialogMemory): Promise<"ok" | "changed"> {
       if (opts.failSaveWrite) throw new Error("The settings were not saved: the settings file could not be written.");
       if (externalChanged) {
         externalChanged = false;
         return "changed";
       }
-      storedOwnData = { ...settings };
+      storedOwnData = { ...storedOwnData, ...settings };
       storedState = "ok";
       return "ok";
-    },
-    registerSettingsTab(render) {
-      settingsTabRender = render;
-      return {
-        redraw() {
-          settingsTabRender?.(settingsContainer);
-        },
-      };
     },
     patchBuiltinExport(handler) {
       const orig = builtinState.proto.printToPdf;
