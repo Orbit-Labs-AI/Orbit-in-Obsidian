@@ -1,7 +1,8 @@
 import { deepStrictEqual, rejects, strictEqual } from "node:assert/strict";
 import { test } from "node:test";
+import { Hub } from "../kit/world/carriers.ts";
 import { Device, World } from "../kit/world/world.ts";
-import { collection, command, contract, event, flag, implement, key, operation, Refusal, resolveConflict, service, setting, updateSettings, shape, text, undo, view, writes } from "../../src/kernel/index.ts";
+import { collection, command, contract, event, flag, implement, key, operation, Refusal, resolveConflict, service, setting, settings, updateSettings, shape, text, undo, view, writes } from "../../src/kernel/index.ts";
 
 const entries = collection({
   id: "later.entries", feature: "later.list", key: { key: key("later") },
@@ -160,6 +161,54 @@ test("review requests notify the reviewer, respect their switch and expire on ti
   await world.finish(orbit.me.call(undo, { act: accepted }, { press: orbit.press() }));
   strictEqual(orbit.me.get(reviews, out.id)?.status, "pending");
   await mac.close();
+});
+
+test("a solo choice follows the files, not the random person on each device", async () => {
+  const world = new World(), mac = new Device(world, [later], "desktop"), phone = new Device(world, [later], "phone");
+  const desktop = await mac.open();
+  await world.finish(desktop.me.call(updateSettings, { for: "person", set: { [showRead.id]: true } }));
+  await mac.close();
+  phone.disk = mac.disk.after("killed", phone.fuse);
+  const mobile = await phone.open();
+  strictEqual(mobile.me.setting(showRead), true);
+  strictEqual(mobile.me.get(settings, "later@me")?.$.last.by.person, "desktop");
+  await phone.close();
+
+  const colleague = new Device(world, [later], "colleague");
+  colleague.disk = mac.disk.after("killed", colleague.fuse);
+  for (const device of [phone, colleague]) {
+    const setup = device.setup();
+    device.setup = () => ({ ...setup, workspace: { kind: "team", name: "team" } });
+    await device.open();
+  }
+  strictEqual(phone.orbit.me.setting(showRead), true);
+  strictEqual(colleague.orbit.me.setting(showRead), false);
+  await world.finish(phone.orbit.me.call(updateSettings, { for: "person", set: { [showRead.id]: false } }));
+  strictEqual(phone.orbit.me.setting(showRead), false);
+  strictEqual(phone.orbit.me.get(settings, "later@phone")?.values[showRead.id], false);
+  strictEqual(phone.orbit.me.get(settings, "later@me")?.values[showRead.id], true);
+  await phone.close();
+  await colleague.close();
+});
+
+test("two solo devices setting the same preference before meeting keep both authors and converge", async () => {
+  const world = new World(), hub = new Hub(world);
+  const mac = new Device(world, [later], "desktop"), phone = new Device(world, [later], "phone");
+  for (const device of [mac, phone]) {
+    const orbit = await device.open();
+    await world.finish(orbit.me.call(updateSettings, { for: "person", set: { [showRead.id]: device === mac } }));
+  }
+  for (const device of [mac, phone, mac]) {
+    await world.finish(hub.meet(device, "sync"));
+    await world.finish(device.orbit.still());
+  }
+  strictEqual(mac.orbit.me.setting(showRead), phone.orbit.me.setting(showRead));
+  for (const device of [mac, phone]) {
+    const row = device.orbit.me.get(settings, "later@me")!;
+    const authors = row.$.open.flatMap(q => q.is === "other-value" ? [q.wrote.by.person] : []);
+    deepStrictEqual([row.$.last.by.person, ...authors].sort(), ["desktop", "phone"]);
+    await device.close();
+  }
 });
 
 test("the first picture uses the nearest setting and a device choice never leaves the device", async () => {
