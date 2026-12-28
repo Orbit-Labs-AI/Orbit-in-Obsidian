@@ -1,6 +1,6 @@
-import { createProject, projectModule, projectRights, projects, type Project, type ProjectKey } from "../../contracts/project.ts";
+import { createProject, noPerson, noProject, projectModule, projectRights, projects, type Project, type ProjectKey } from "../../contracts/project.ts";
 import { implement, Refusal, type Look, type Tx } from "../../kernel/index.ts";
-import { identities } from "../../shared/held.ts";
+import { identities, people } from "../../shared/held.ts";
 
 const fold = (name: string) => name.normalize("NFKC").trim().replace(/\s+/gu, " ").toLowerCase();
 
@@ -30,7 +30,7 @@ function checkName(tx: Tx, name: string, own?: ProjectKey, again = false) {
   if (former) throw new Refusal("former-name", createProject.refuses!["former-name"]!);
 }
 
-const missing = () => new Refusal("missing", { zh: "找不到项目", en: "Project not found." });
+const missing = () => new Refusal("missing", noProject);
 
 export default implement(projectModule, context => {
   const solo = context.workspace.kind === "solo";
@@ -51,9 +51,8 @@ export default implement(projectModule, context => {
     if (tx.by.person === lead(tx, row)) roles.add("leads");
     if (tx.by.person === who(row.$.made.by.person, row.$.made)) roles.add("made");
     const state = deleted ? "deleted" : row.archived ? "archived" : "live";
-    if (rule.state !== "any" && rule.state !== state || !rule.roles.some(role => roles.has(role))) {
-      throw new Refusal("not-allowed", { zh: "无法更改这个项目", en: "You cannot change this project." });
-    }
+    if (!rule.roles.some(role => roles.has(role))) throw new Refusal("not-allowed", { zh: "无法更改这个项目", en: "You cannot change this project." });
+    if (rule.state !== "any" && rule.state !== state) throw new Refusal("unavailable", { zh: "当前状态下不能执行此操作", en: "Not available in this state" });
     return row;
   }
 
@@ -73,8 +72,11 @@ export default implement(projectModule, context => {
       return { project };
     },
     setPeople(tx, { project, set }) {
-      check(tx, project, "people");
-      tx.change(projects, project, set);
+      const row = check(tx, project, "people"), { device } = context;
+      const lead = set.lead && who(set.lead, { device });
+      const members = set.members && people(row.members, who, device, member => tx.wrote(projects, project, "members", member), set.members);
+      if (set.lead != null && !lead || members === null) throw new Refusal("unknown-person", noPerson);
+      tx.change(projects, project, { ...(lead !== undefined && { lead }), ...(members && { members }) });
       return { project };
     },
     archiveProject(tx, { project }) {

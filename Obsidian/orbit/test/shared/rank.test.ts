@@ -68,6 +68,48 @@ test("after any move by hand the rows stand in exactly the order one gave them, 
   }
 });
 
+test("a rank that isn't one of ours is the lowest there is, and a new one stands behind what we know", () => {
+  const bad = { key: "bad", rank: "z-1" }, good = { key: "good", rank: "0H1" };
+  assert.deepEqual(sorted([good, bad]).map(row => row.key), ["bad", "good"]);
+  assert.equal(sorted([bad, { key: "new", rank: rankAfter([bad], "new") }]).at(-1)!.key, "new");
+  assert.equal(moveInOrder([bad, good], 1, 0).length, 1);
+});
+
+test("a thousand tasks in a row behind a rank that begins with z stay below the limit", () => {
+  for (const first of ["z", "zz", "zH1", "z".repeat(60), "z".repeat(200), "nzzzzzzzz"]) {
+    let last = { key: "task:it00000000000000", rank: first };
+    for (let n = 0; n < 1_000; n++) {
+      const key = `task:it${String(n).padStart(14, "0")}`, next = { key, rank: rankAfter([last], key) };
+      assert.ok(rankKey(last.rank, last.key) < next.rank && next.rank.length <= 200, `${first} ${n}: ${next.rank}`);
+      last = next;
+    }
+  }
+});
+
+test("somebody who keeps dropping into the same place never reaches the limit, and few others are written for it", () => {
+  for (const size of [5, 40]) for (const to of [0, 1, size - 2]) {
+    let rows = Array.from({ length: size }, (_, n) => ({ key: "task:abcdefghijklm" + String(n).padStart(3, "0"), rank: "" }));
+    rows = rows.reduce<typeof rows>((all, { key }) => [...all, { key, rank: rankAfter(all, key) }], []);
+    let written = 0;
+    for (let n = 0; n < 700; n++) {
+      const wanted = rows.map(row => row.key), changes = moveInOrder(rows, size - 1, to);
+      wanted.splice(to, 0, wanted.pop()!);
+      written += changes.length;
+      const ranks = new Map(changes.map(change => [change.row.key, change.rank]));
+      rows = sorted(rows.map(row => ({ ...row, rank: ranks.get(row.key) ?? row.rank })));
+      assert.equal(rows.map(row => row.key).join(), wanted.join());
+      assert.ok(rows.every(row => row.rank.length <= 200), `${size} ${to} ${n}`);
+    }
+    assert.ok(written <= 1_400, `${size} ${to}: ${written}`);
+  }
+  let top = rankAfter([], "first");
+  for (let n = 0; n < 700; n++) {
+    const next = rankBetween(null, top, "task:abcdefghijklmnop");
+    assert.ok(next < top && next.length <= 200);
+    top = next;
+  }
+});
+
 test("ten thousand tasks made one after the other keep their order and a rank of the same length, also behind the ranks of dev.23", () => {
   for (const first of ["a", rankKey(Number.MAX_VALUE, "old"), "nzzzzzzzy", "zz"]) {
     let last = { key: "task:it00000000000000", rank: first }, longest = 0;
