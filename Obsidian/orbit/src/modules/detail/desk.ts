@@ -1,0 +1,140 @@
+import { blanks, items, openItem, openNew, parts, showing, type BlankKey, type ItemCode, type ItemData, type PartCode, type PartData, type Values } from "../../contracts/detail.ts";
+import { Refusal, type Item, type Key } from "../../kernel/index.ts";
+import { state } from "../../ui/index.ts";
+import { Blank } from "./blank.ts";
+import { Page, type Note, type Part, type Ports } from "./page.ts";
+import { along } from "./rules.ts";
+
+export type Shown = Page | Blank;
+export interface Stage { show(shown: Shown, how: "open" | "into" | "instead"): void; close(): void }
+export interface DeskPorts extends Omit<Ports, "tell"> {
+  tell(note: Note & { readonly blank?: BlankKey }): void;
+  say(shown: { readonly item: Key; readonly open: boolean }): void;
+  wait(ms: number, run: () => void): () => void;
+  random(): string;
+}
+interface Trail { readonly among: readonly Key[]; readonly anchor: Key }
+type Kind = Item<ItemData, ItemCode>;
+type Other = Item<PartData & { readonly on: readonly string[] | "every" }, PartCode>;
+export interface Waiting { readonly key: BlankKey; readonly title: string }
+
+const offered = { zh: "Agent 想让你看这一条", en: "An agent wants to show you this" };
+const kept = { zh: "还没有新建，写好的内容已保留。", en: "It isn’t created yet; what you wrote is kept." };
+const made = { zh: "已新建", en: "Created" };
+
+export class Desk {
+  readonly ports: DeskPorts;
+  readonly stage: Stage;
+  readonly trail = state<Trail | null>(null);
+  readonly waiting = state<readonly Waiting[]>([]);
+  readonly at = state<string | null>(null);
+  readonly #ground = state<readonly Shown[]>([]);
+  #kinds: readonly Kind[] = [];
+  #others: readonly Other[] = [];
+
+  constructor(ports: DeskPorts, stage: Stage) {
+    this.ports = ports;
+    this.stage = stage;
+    ports.stay.items(items, all => {
+      this.#kinds = all;
+      if (this.#ground.peek().some(shown => !all.some(one => one.data === shown.data))) stage.close();
+    });
+    ports.stay.items(parts, all => { this.#others = all; });
+    ports.stay.live(blanks, {}, rows => {
+      this.waiting.value = rows.map(row => ({ key: row.key, title: String((row.values as Values)["title"] ?? "") }));
+    });
+  }
+
+  get top(): Shown | null { return this.#ground.peek().at(-1) ?? null; }
+  name(item: Key): string { return this.ports.stay.nameOf(item); }
+
+  async open({ item, at, among }: { readonly item: Key; readonly at?: string | null; readonly among?: readonly Key[] }, byAgent = false): Promise<"dialog" | "offered"> {
+    const kind = this.#kinds.find(one => one.data.kind === item.split(":", 1)[0]);
+    if (!kind) throw new Refusal("no-view", openItem.refuses["no-view"]);
+    if (byAgent && this.top) {
+      this.ports.tell({ key: `${item}:offered`, title: this.name(item), says: offered, item });
+      return "offered";
+    }
+    if (among || !this.top) this.trail.value = { among: among ?? [], anchor: item };
+    await this.#show(kind, item, this.top ? "into" : "open", at ?? null);
+    return "dialog";
+  }
+
+  async go(step: 1 | -1): Promise<boolean> {
+    const trail = this.trail.peek(), item = trail && along(trail, step), kind = item && this.#kinds.find(one => one.data.kind === item.split(":", 1)[0]);
+    if (!kind) return false;
+    this.trail.value = { ...trail, anchor: item };
+    await this.#show(kind, item, "instead", null);
+    return true;
+  }
+
+  async openNew(by: string, values: Values, byAgent = false): Promise<"dialog" | "offered"> {
+    const kind = this.#kinds.find(one => one.data.creates?.by.id === by);
+    if (!kind) throw new Refusal("no-page", openNew.refuses["no-page"]);
+    const key: BlankKey = `blank:${this.ports.random()}`, blank = new Blank(this.ports, kind.data, kind.code ?? await kind.load(), key, values, this.ports.wait);
+    if (byAgent && this.top) {
+      await blank.keep();
+      this.ports.tell({ key, title: blank.title, says: offered, blank: key });
+      return "offered";
+    }
+    this.#place(blank, this.top ? "into" : "open");
+    return "dialog";
+  }
+
+  async resume(key: BlankKey): Promise<boolean> {
+    const row = this.ports.stay.get(blanks, key), kind = row && this.#kinds.find(one => one.data.creates?.by.id === row.by);
+    if (!row || !kind) return false;
+    if (this.#ground.peek().some(shown => shown.key === key)) return true;
+    const blank = new Blank(this.ports, kind.data, kind.code ?? await kind.load(), key, row.values as Values, this.ports.wait, true);
+    const made = row.sent ? await blank.became() : null;
+    if (made) { await blank.leave(); await this.open({ item: made }); return true; }
+    this.#place(blank, this.top instanceof Blank ? "instead" : this.top ? "into" : "open");
+    return true;
+  }
+  async forget(key: BlankKey): Promise<void> {
+    const row = this.ports.stay.get(blanks, key), kind = row && this.#kinds.find(one => one.data.creates?.by.id === row.by);
+    if (kind) await new Blank(this.ports, kind.data, kind.code ?? await kind.load(), key, row.values as Values, this.ports.wait, true).drop();
+  }
+
+  async create(blank: Blank, event: unknown): Promise<Key | null> {
+    const item = await blank.create(event);
+    if (!item) return null;
+    this.ports.tell({ key: `${item}:done`, title: blank.title, says: made, item });
+    const alone = this.#ground.peek().length === 1;
+    this.stage.close();
+    if (alone) this.ports.say({ item, open: false });
+    return item;
+  }
+
+  async closed(shown: Shown): Promise<void> {
+    const ground = this.#ground.peek().filter(one => one !== shown);
+    if (ground.length === this.#ground.peek().length) return;
+    this.#ground.value = ground;
+    const below = ground.at(-1);
+    if (shown instanceof Page && !ground.length) this.ports.say({ item: shown.key, open: false });
+    else if (below instanceof Page) this.ports.say({ item: below.key, open: true });
+    if (!ground.length) this.trail.value = null;
+    const left = await shown.leave();
+    if (shown instanceof Blank && left === "kept") this.ports.tell({ key: shown.key, title: shown.title, says: kept, blank: shown.key });
+  }
+
+  async #show(kind: Kind, item: Key, how: "open" | "into" | "instead", at: string | null): Promise<void> {
+    if (this.top?.key === item) { this.at.value = at; return; }
+    const code = kind.code ?? await kind.load(), others: Part[] = [];
+    for (const other of this.#others) if (other.data.on === "every" || other.data.on.includes(kind.data.kind)) {
+      others.push({ name: other.id, data: other.data, code: other.code ?? await other.load().catch((error: unknown) => { this.ports.report(error); return undefined; }) });
+    }
+    this.at.value = at;
+    this.#place(new Page(this.ports, item, kind.data, code, others), how);
+  }
+  #place(shown: Shown, how: "open" | "into" | "instead"): void {
+    const before = this.#ground.peek();
+    this.#ground.value = [...how === "instead" ? before.slice(0, -1) : before, shown];
+    if (how === "instead" && before.length) void before.at(-1)!.leave().then(left => {
+      const old = before.at(-1)!;
+      if (old instanceof Blank && left === "kept") this.ports.tell({ key: old.key, title: old.title, says: kept, blank: old.key });
+    });
+    this.stage.show(shown, how);
+    if (shown instanceof Page) this.ports.say({ item: shown.key, open: true });
+  }
+}

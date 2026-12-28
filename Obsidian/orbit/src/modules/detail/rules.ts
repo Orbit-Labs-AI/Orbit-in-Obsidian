@@ -51,35 +51,23 @@ export function arrange(data: ItemData, parts: Readonly<Record<string, PartData>
   return { sentence, facts, main, beside, advanced, add };
 }
 
-export interface Stop { readonly item: Key; readonly at?: string }
-export interface Trail { readonly stops: readonly Stop[]; readonly at: number; readonly among: readonly Key[]; readonly anchor: Key }
-const MOST = 50;
-
-export const opened = (stop: Stop, among: readonly Key[] = []): Trail => ({ stops: [stop], at: 0, among, anchor: stop.item });
-export const here = (trail: Trail): Stop => trail.stops[trail.at]!;
-export function go(trail: Trail, to: Stop): Trail {
-  if (here(trail).item === to.item) return { ...trail, stops: trail.stops.with(trail.at, to) };
-  const stops = [...trail.stops.slice(0, trail.at + 1), to].slice(-MOST);
-  return { ...trail, stops, at: stops.length - 1 };
+export interface Trail { readonly among: readonly Key[]; readonly anchor: Key }
+export function along({ among, anchor }: Trail, step: 1 | -1): Key | null {
+  const at = among.indexOf(anchor);
+  return at < 0 ? null : among[at + step] ?? null;
 }
-const turn = (by: 1 | -1) => (trail: Trail): Trail => trail.stops[trail.at + by] ? { ...trail, at: trail.at + by } : trail;
-export const back = turn(-1), forward = turn(1);
-export function along(trail: Trail, step: 1 | -1, gone: (item: Key) => boolean = () => false): Trail | null {
-  const from = trail.among.indexOf(trail.anchor);
-  if (from < 0) return null;
-  for (let at = from + step; at >= 0 && at < trail.among.length; at += step) if (!gone(trail.among[at]!)) return opened({ item: trail.among[at]! }, trail.among);
-  return null;
-}
-export const leads = (now: { readonly open: boolean; readonly byAgent: boolean }): "dialog" | "offered" => now.byAgent && now.open ? "offered" : "dialog";
 
-export type Command = "next" | "previous" | "back" | "forward" | "step" | "actions";
-export interface Press { readonly key: string; readonly alt?: boolean; readonly mod?: boolean; readonly composing?: boolean }
-export function commandOf({ key, alt, mod, composing }: Press, inside: "page" | "row" | "text"): Command | null {
-  if (composing || inside === "text") return null;
-  if (mod && key === "Enter") return "step";
-  if (mod && key.toLowerCase() === "k") return "actions";
+export type Command = "next" | "previous" | "back" | "step" | "actions" | "undo";
+export interface Press { readonly key: string; readonly alt?: boolean; readonly mod?: boolean; readonly shift?: boolean; readonly composing?: boolean }
+export function commandOf({ key, alt, mod, shift, composing }: Press, inside: "page" | "row" | "text"): Command | null {
+  if (composing || shift || inside === "text") return null;
+  if (mod && !alt) return key === "Enter" ? "step" : key.toLowerCase() === "k" ? "actions" : key.toLowerCase() === "z" ? "undo" : null;
   if (!alt || mod) return null;
-  if (inside === "page" && key === "ArrowDown") return "next";
-  if (inside === "page" && key === "ArrowUp") return "previous";
-  return key === "ArrowLeft" ? "back" : key === "ArrowRight" ? "forward" : null;
+  if (key === "ArrowLeft") return "back";
+  return inside === "page" && key === "ArrowDown" ? "next" : inside === "page" && key === "ArrowUp" ? "previous" : null;
+}
+
+export function changed(list: readonly unknown[], change: { readonly add?: readonly unknown[]; readonly remove?: readonly unknown[] }): readonly unknown[] {
+  const text = (one: unknown) => JSON.stringify(one), out = new Set(change.remove?.map(text)), kept = list.filter(one => !out.has(text(one))), had = new Set(kept.map(text));
+  return [...kept, ...(change.add ?? []).filter(one => !had.has(text(one)))];
 }
