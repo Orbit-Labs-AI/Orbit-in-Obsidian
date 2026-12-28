@@ -1,6 +1,6 @@
 import { lstat, mkdir, open, readdir, readFile, rename, rm, unlink } from "node:fs/promises";
 import { dirname, join } from "node:path";
-import { partial, parts, type Seen, type Storage } from "../host/disk.ts";
+import { abandoned, partial, parts, type Seen, type Storage } from "../host/disk.ts";
 
 function absent(error: unknown): boolean {
   return (error as NodeJS.ErrnoException).code === "ENOENT";
@@ -23,6 +23,11 @@ async function flush(dir: string) {
   finally { await handle.close(); }
 }
 
+export async function exists(folder: string): Promise<boolean> {
+  try { await lstat(folder); return true; }
+  catch (error) { if (absent(error)) return false; throw error; }
+}
+
 export function computer(root: string): Storage {
   async function physical(names: string[], create = false): Promise<string> {
     let file = root;
@@ -42,7 +47,7 @@ export function computer(root: string): Storage {
 
   return {
     keeps: "power",
-    async list(folder) {
+    async list(folder, cleanFor) {
       const seen: Seen[] = [], dirs = [folder];
       while (dirs.length) {
         const dir = dirs.pop()!;
@@ -51,8 +56,11 @@ export function computer(root: string): Storage {
         try { entries = await readdir(base, { withFileTypes: true }); }
         catch (error) { if (absent(error)) continue; throw error; }
         for (const entry of entries) {
-          if (entry.name.startsWith(".")) continue;
           const path = dir ? dir + "/" + entry.name : entry.name;
+          if (entry.name.startsWith(".")) {
+            if (entry.isFile() && abandoned(path, cleanFor)) await unlink(join(base, entry.name));
+            continue;
+          }
           if (entry.isDirectory()) dirs.push(path);
           if (entry.isFile()) {
             const stat = await inspect(join(base, entry.name));

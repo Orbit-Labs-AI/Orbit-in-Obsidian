@@ -4,7 +4,7 @@ export interface Seen { readonly path: string; readonly bytes: number; readonly 
 
 export interface Storage {
   readonly keeps: "power" | "app";
-  list(folder: string): Promise<readonly Seen[]>;
+  list(folder: string, cleanFor?: string): Promise<readonly Seen[]>;
   read(path: string): Promise<string>;
   write(path: string, text: string): Promise<void>;
   remove(path: string): Promise<void>;
@@ -26,11 +26,15 @@ export function partial(): string {
   return ".orbit-" + crypto.randomUUID() + ".part";
 }
 
+export function abandoned(path: string, owner?: string): boolean {
+  return !!owner && path.startsWith("log/" + owner + "/") && /^log\/[^/]+\/\.orbit-[\da-f]{8}(?:-[\da-f]{4}){3}-[\da-f]{12}\.part$/.test(path);
+}
+
 export function phone(adapter: Pick<DataAdapter, "stat" | "list" | "read" | "write" | "rename" | "mkdir" | "remove">): Storage {
   const full = (path: string) => parts(path).join("/");
   return {
     keeps: "app",
-    async list(folder) {
+    async list(folder, cleanFor) {
       const root = folder ? full(folder) : "Orbit";
       const seen: Seen[] = [], dirs = [root];
       while (dirs.length) {
@@ -38,8 +42,12 @@ export function phone(adapter: Pick<DataAdapter, "stat" | "list" | "read" | "wri
         if (!await adapter.stat(dir)) continue;
         const { files, folders } = await adapter.list(dir);
         for (const path of [...files, ...folders]) {
-          if (!path.startsWith(dir + "/") || path.slice(dir.length + 1).startsWith(".")) continue;
+          if (!path.startsWith(dir + "/")) continue;
           const relative = path.slice("Orbit/".length);
+          if (path.slice(dir.length + 1).startsWith(".")) {
+            if (abandoned(relative, cleanFor)) await adapter.remove(full(relative));
+            continue;
+          }
           const file = await adapter.stat(full(relative));
           if (file?.type === "file") seen.push({ path: relative, bytes: file.size, changed: file.mtime });
           if (file?.type === "folder") dirs.push(path);
@@ -47,7 +55,14 @@ export function phone(adapter: Pick<DataAdapter, "stat" | "list" | "read" | "wri
       }
       return seen;
     },
-    async read(path) { return adapter.read(full(path)); },
+    async read(path) {
+      const file = full(path);
+      try { return await adapter.read(file); }
+      catch (error) {
+        if (!await adapter.stat(file)) throw new Error("ENOENT " + path, { cause: error });
+        throw error;
+      }
+    },
     async write(path, text) {
       const names = parts(path), target = names.join("/");
       names.pop();

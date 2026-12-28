@@ -4,6 +4,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test, type TestContext } from "node:test";
 import { computer } from "../../../src/platform/desktop/disk.ts";
+import { partial } from "../../../src/platform/host/disk.ts";
 
 async function vault(t: TestContext) {
   const root = await mkdtemp(join(tmpdir(), "orbit-vault-"));
@@ -22,8 +23,13 @@ test("a completed write is a whole UTF-8 file; a crash leaves no visible fragmen
   assert.deepEqual(await readdir(dir), ["one.jsonl"]);
   assert.equal(await readFile(join(dir, "one.jsonl"), "utf8"), text);
   await writeFile(join(dir, ".unpublished.part"), "cut");
+  const abandoned = partial();
+  await writeFile(join(dir, abandoned), "cut");
   const after = computer(root);
-  const entries = await after.list("log");
+  await after.list("log", "other");
+  assert.ok((await readdir(dir)).includes(abandoned));
+  const entries = await after.list("log", "device");
+  assert.deepEqual((await readdir(dir)).sort(), [".unpublished.part", "one.jsonl"]);
   assert.deepEqual(entries.map(e => [e.path, e.bytes, e.changed > 0]), [[path, Buffer.byteLength(text), true]]);
   assert.equal(await after.read(path), text);
   await after.remove(path);

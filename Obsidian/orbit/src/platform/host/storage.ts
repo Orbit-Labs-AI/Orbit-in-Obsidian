@@ -1,5 +1,5 @@
 import { hash } from "./device.ts";
-import type { Disk } from "./disk.ts";
+import type { Disk, Storage } from "./disk.ts";
 import type { Host } from "./kernel.ts";
 import type { Local } from "./local.ts";
 
@@ -14,6 +14,36 @@ export function projection(): Local {
       }
       for (const key of remove) data.delete(key);
       for (const [key, value] of put) data.set(key, value);
+    },
+  };
+}
+
+export async function recover(files: Storage, local: Local, changed: () => void): Promise<Storage> {
+  if (files.keeps === "power") return files;
+  const keys = await local.keys("recover/");
+  if (keys.length) {
+    for (const key of keys) {
+      const path = key.slice("recover/".length);
+      const text = (await local.read([key])).get(key);
+      if (typeof text !== "string" || !path.startsWith("log/")) { changed(); continue; }
+      const saved = await files.read(path).catch(async error => {
+        if (!(error instanceof Error && error.message.startsWith("ENOENT "))) throw error;
+        await files.write(path, text);
+        return files.read(path);
+      });
+      if (saved !== text) { changed(); continue; }
+      await local.write(new Map(), [key]);
+    }
+  }
+  return {
+    ...files,
+    async write(path, text) {
+      await files.write(path, text);
+      if (path.startsWith("log/")) await local.write(new Map([["recover/" + path, text]]));
+    },
+    async remove(path) {
+      await local.write(new Map(), ["recover/" + path]);
+      await files.remove(path);
     },
   };
 }
