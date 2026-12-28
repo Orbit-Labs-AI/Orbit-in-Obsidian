@@ -157,7 +157,7 @@ async function startPair(notes?: Readonly<Record<string, string>>) {
   };
 }
 
-test("anchor.create works inside with:[createAnchor] of comment/task operations and syncs unchanged across devices", async () => {
+test("anchor.create works inside with:[createAnchor] of comment/task operations and syncs unchanged across devices", { tags: ["anchor.find"] }, async () => {
   const notesCol = collection({
     id: "synthetic.items",
     feature: "anchor.find",
@@ -260,7 +260,7 @@ test("anchor.create works inside with:[createAnchor] of comment/task operations 
   }
 });
 
-test("anchors.read handles exact {from,to} on repeated words, live unsaved text via see(), and refuses stale/unproven", async () => {
+test("anchors.read handles exact {from,to} on repeated words, live unsaved text via see(), and refuses stale/unproven", { tags: ["anchor.agent-read"] }, async () => {
   const world = new World(5);
   const twinsText = "# Harbour\n\nRent is 40, food is 40.\n";
   const ann = await startNode(world, "gh-ann", { notes: { [NOTE_PATH]: twinsText } });
@@ -291,7 +291,7 @@ test("anchors.read handles exact {from,to} on repeated words, live unsaved text 
   }
 });
 
-test("anchor.get-passage reports here/target, around changed, rewritten, unsure, gone (no-source without Git), deleted, and history trail when provided", async () => {
+test("anchor.get-passage reports here/target, around changed, rewritten, unsure, gone (no-source without Git), deleted, and history trail when provided", { tags: ["anchor.find", "anchor.around-changed", "anchor.agent-read"] }, async () => {
   const world = new World(9);
   const ann = await startNode(world, "gh-ann");
   try {
@@ -403,7 +403,7 @@ test("anchor.get-passage uses history.get-versions point once registered without
   }
 });
 
-test("anchor.move moves within same note, goes back to original, refuses invalid inputs before write, supports undo and history of choices", async () => {
+test("anchor.move moves within same note, goes back to original, refuses invalid inputs before write, supports undo and history of choices", { tags: ["anchor.choose-again"] }, async () => {
   const { ann, bo, file, other, meet, world, close } = await startPair();
   try {
     const since = ann.anchors.versionOf(INITIAL_TEXT);
@@ -474,7 +474,7 @@ test("anchor.move moves within same note, goes back to original, refuses invalid
   }
 });
 
-test("two devices choose concurrently: both stand, target is null, and ops.resolve-conflict settles for both", async () => {
+test("two devices choose concurrently: both stand, target is null, and ops.resolve-conflict settles for both", { tags: ["anchor.choose-again"] }, async () => {
   const { ann, bo, file, meet, close } = await startPair();
   try {
     const since = ann.anchors.versionOf(INITIAL_TEXT);
@@ -591,7 +591,7 @@ for (const [back, chooses] of [[0, 1], [1, 0]] as const) {
   }
 }
 
-test("anchors.watch updates on create, move, live edits, file edits, and stops cleanly on unsubscribe or module disable", async () => {
+test("anchors.watch updates on create, move, live edits, file edits, and stops cleanly on unsubscribe or module disable", { tags: ["anchor.follow-typing"] }, async () => {
   const world = new World(21);
   const ann = await startNode(world, "gh-ann");
   try {
@@ -691,7 +691,7 @@ test("setStep and setSeen refuse unclaimed steps and a shared step proves target
   }
 });
 
-test("anchor resolves aliased file keys via document.same without string comparison, and reads zero files at startup", async () => {
+test("anchor resolves aliased file keys via document.same without string comparison, and reads zero files at startup", { tags: ["anchor.find"] }, async () => {
   const world = new World(29);
   const ann = await startNode(world, "gh-ann");
   try {
@@ -797,7 +797,7 @@ test("old record with repeated word shows the exact offset and withholds target 
   }
 });
 
-test("rent is 40, food is 30 (^budget): unseen edit withholds target on both devices until a person re-selects (#2122, #2141)", async () => {
+test("rent is 40, food is 30 (^budget): unseen edit withholds target on both devices until a person re-selects (#2122, #2141)", { tags: ["anchor.around-changed", "anchor.choose-again"] }, async () => {
   const thenText = "Rent is 40, food is 30. ^budget\n";
   const laterText = "Rent is 50, food is 40. ^budget\n";
   const { ann, bo, file, meet, close } = await startPair({ [NOTE_PATH]: thenText, [OTHER_PATH]: OTHER_TEXT });
@@ -925,7 +925,7 @@ test("createAnchor refuses cross-file evidence before writing, and a choice ends
   }
 });
 
-test("getPassage handles empty list, unknown anchor, and note deletion followed by restoration", async () => {
+test("getPassage handles empty list, unknown anchor, and note deletion followed by restoration", { tags: ["anchor.not-found"] }, async () => {
   const world = new World(37);
   const ann = await startNode(world, "gh-ann");
   try {
@@ -987,7 +987,7 @@ async function setupLiveNote(textValue = INITIAL_TEXT, words = "40 crowns") {
 }
 
 for (const watch of [false, true]) {
-  test(`typing continues across an autosave without sliding the passage onto other words (watch=${watch})`, async () => {
+  test(`typing continues across an autosave without sliding the passage onto other words (watch=${watch})`, { tags: ["anchor.follow-typing"] }, async () => {
     const { world, ann, file, anchor, now } = await setupLiveNote();
     try {
       let lastShown: Shown | undefined;
@@ -1031,7 +1031,7 @@ for (const watch of [false, true]) {
   });
 }
 
-test("typed twice, autosave of first, agent reads, then third keystroke keeps passage exact without race", async () => {
+test("typed twice, autosave of first, agent reads, then third keystroke keeps passage exact without race", { tags: ["anchor.follow-typing"] }, async () => {
   const { world, ann, file, anchor, now } = await setupLiveNote();
   try {
     ann.anchors.see(file, INITIAL_TEXT);
@@ -1079,7 +1079,7 @@ test("same-size external write while live text is buffered replaces live snapsho
 });
 
 for (const how of ["autosave", "outside"] as const) {
-  test(`typing above the paragraph across ${how} keeps passage on its own words and span`, async () => {
+  test(`typing above the paragraph across ${how} keeps passage on its own words and span`, { tags: ["anchor.follow-typing"] }, async () => {
     const { world, ann, file, anchor, now } = await setupLiveNote();
     try {
       let lastShown: Shown | undefined;
@@ -1126,7 +1126,7 @@ for (const how of ["autosave", "outside"] as const) {
   });
 }
 
-test("edits passed to see() without a prior see() or after note deletion are dropped instead of applied to disk text", async () => {
+test("edits passed to see() without a prior see() or after note deletion are dropped instead of applied to disk text", { tags: ["anchor.follow-typing"] }, async () => {
   const { world, ann, file, anchor, now } = await setupLiveNote();
   try {
     const q = INITIAL_TEXT.indexOf("The fee");
@@ -1155,6 +1155,153 @@ test("edits passed to see() without a prior see() or after note deletion are dro
     ann.anchors.see(file, afterRestoreEdit, [shift]);
     await world.run();
     await assert.rejects(ann.call(setStep, { anchor }), refused("not-seen"));
+  } finally {
+    await ann.close();
+  }
+});
+
+test("anchor.create refuses forged words, mismatched digest, invalid long-range lengths, and bad empty evidence before writing", { tags: ["anchor.agent-read", "anchor.long-range"] }, async () => {
+  const world = new World(43);
+  const longBody = "# Long\n\n" + Array.from({ length: 120 }, (_, i) => `Paragraph ${i} carries cargo ${i * 13 + 7} through the northern lock.`).join(" ") + "\n";
+  const ann = await startNode(world, "gh-ann", { notes: { [NOTE_PATH]: INITIAL_TEXT, [OTHER_PATH]: longBody } });
+  try {
+    const { out: { file } } = await ann.call<{ path: string }, { file: FileKey }>(ensureFile, { path: NOTE_PATH });
+    const { out: { file: longFile } } = await ann.call<{ path: string }, { file: FileKey }>(ensureFile, { path: OTHER_PATH });
+    const from = INITIAL_TEXT.indexOf("40 crowns");
+    const valid = await ann.anchors.read(file, ann.anchors.versionOf(INITIAL_TEXT), { from, to: from + "40 crowns".length });
+
+    await assert.rejects(
+      ann.as({ person: "gh-ann", agent: { id: "alphaino" } })(createAnchor, {
+        file,
+        read: { ...valid.read, words: "99 crowns" },
+      }),
+      refused("invalid"),
+    );
+    await assert.rejects(
+      ann.call(createAnchor, { file, read: { ...valid.read, end: "extra" } }),
+      refused("invalid"),
+    );
+    await assert.rejects(
+      ann.call(createAnchor, { file, read: { ...valid.read, sum: "0000000000000000" } }),
+      refused("invalid"),
+    );
+    await assert.rejects(
+      ann.call(createAnchor, { file, read: { ...valid.read, words: "40", length: 2, span: { from, to: from + 2 }, sum: valid.read.sum } }),
+      refused("invalid"),
+    );
+
+    const whole = await ann.anchors.read(file, ann.anchors.versionOf(INITIAL_TEXT));
+    await assert.rejects(
+      ann.call(createAnchor, { file, read: { ...whole.read, words: "invented" } }),
+      refused("invalid"),
+    );
+    await assert.rejects(
+      ann.call(createAnchor, { file, read: { ...whole.read, sum: valid.read.sum } }),
+      refused("invalid"),
+    );
+
+    const longFrom = longBody.indexOf("Paragraph 0");
+    const longTo = longBody.length - 1;
+    const validLong = await ann.anchors.read(longFile, ann.anchors.versionOf(longBody), { from: longFrom, to: longTo });
+    assert.ok(validLong.read.length > 4_000);
+
+    await assert.rejects(
+      ann.as({ person: "gh-ann", agent: { id: "alphaino" } })(createAnchor, {
+        file: longFile,
+        read: { ...validLong.read, words: validLong.read.words.slice(0, 100) },
+      }),
+      refused("invalid"),
+    );
+    await assert.rejects(
+      ann.call(createAnchor, { file: longFile, read: { ...validLong.read, end: validLong.read.end.slice(0, 50) } }),
+      refused("invalid"),
+    );
+    await assert.rejects(
+      ann.call(createAnchor, { file: longFile, read: { ...validLong.read, sum: "" } }),
+      refused("invalid"),
+    );
+
+    assert.equal([...ann.orbit.me.all(passages)].length, 0);
+
+    const { out: { anchor: wholeAnchor } } = await ann.call<any, { anchor: AnchorKey }>(createAnchor, whole);
+    const { out: { anchor: longAnchor } } = await ann.call<any, { anchor: AnchorKey }>(createAnchor, validLong);
+    assert.ok(ann.get(wholeAnchor));
+    assert.ok(ann.get(longAnchor));
+  } finally {
+    await ann.close();
+  }
+});
+
+test("gone passage reports last.text as the passage as it last stood rather than the start of the old note, and trail steps to current text when history is behind", { tags: ["anchor.not-found", "anchor.compare"] }, async () => {
+  const wrap = (middle: string) =>
+    "# Rent\n\nSkippers report cargo before the northern gate opens.\n\n"
+    + middle
+    + (middle ? "\n\n" : "")
+    + "The pump team meets on Monday in the old hall.\n";
+  const v1Text = wrap("Boats pay forty crowns weekly before leaving our harbour quay.");
+  const v2Text = wrap("Boats pay forty crowns monthly after entering some northern quay.");
+  const v3Gone = wrap("");
+  const v3Changed = wrap("Ships owe sixty crowns monthly after entering some northern dock.");
+
+  let historyTexts: string[] = [];
+  let versionOfText: (raw: string) => string = () => "";
+  const historyContract = contract({
+    id: "fakehistorylast",
+    name: { zh: "测试历史", en: "Test history" },
+    what: { zh: "测试。", en: "Test." },
+    gives: [give(versionHistory, { id: "fakehistorylast.v", feature: "anchor.follow-versions", data: {} })],
+  } as any);
+  const historyMod: Module = {
+    of: historyContract,
+    load: async () => ({
+      default: implement(historyContract as any, () => ({
+        gives: {
+          "fakehistorylast.v": {
+            getVersions: async (wanted: readonly any[]) =>
+              wanted.map(() => ({
+                is: "versions" as const,
+                texts: historyTexts.map((body, idx) => ({
+                  version: versionOfText(body),
+                  at: `2026-12-29T0${idx}:00:00.000Z`,
+                  text: body,
+                  more: false,
+                })),
+              })),
+          },
+        },
+      }) as any),
+    }),
+  };
+
+  const world = new World(47);
+  const ann = await startNode(world, "gh-ann", {
+    notes: { [NOTE_PATH]: v1Text, [OTHER_PATH]: OTHER_TEXT },
+    extraModules: [historyMod],
+  });
+  try {
+    versionOfText = ann.anchors.versionOf;
+    const { out: { file } } = await ann.call<{ path: string }, { file: FileKey }>(ensureFile, { path: NOTE_PATH });
+    const from = v1Text.indexOf("Boats pay");
+    const to = v1Text.indexOf("\n\nThe pump");
+    const read1 = await ann.anchors.read(file, ann.anchors.versionOf(v1Text), { from, to });
+    const { out: { anchor } } = await ann.call<any, { anchor: AnchorKey }>(createAnchor, read1);
+
+    historyTexts = [v1Text, v2Text, v3Gone];
+    ann.services.files.put(NOTE_PATH, v3Gone);
+    await world.run();
+    const goneReport = (await ann.call<any, any>(getPassage, { anchors: [anchor] })).out.passages[0];
+    assert.equal(goneReport.now.is, "gone");
+    assert.equal(goneReport.now.last.version, ann.anchors.versionOf(v2Text));
+    assert.equal(goneReport.now.last.at, "2026-12-29T01:00:00.000Z");
+    assert.equal(goneReport.now.last.text, "Boats pay forty crowns monthly after entering some northern quay.");
+
+    historyTexts = [v1Text, v2Text];
+    ann.services.files.put(NOTE_PATH, v3Changed);
+    await world.run();
+    const behindReport = (await ann.call<any, any>(getPassage, { anchors: [anchor] })).out.passages[0];
+    assert.equal(behindReport.now.is, "here");
+    assert.equal(behindReport.now.text, "Ships owe sixty crowns monthly after entering some northern dock.");
+    assert.equal(behindReport.now.target, null);
   } finally {
     await ann.close();
   }

@@ -499,7 +499,7 @@ export function createPassageEngine<
           if (current.more && current.version !== way.from) {
             again.push({ start: way.start, from: current.version, reached, ends: way.ends });
           } else {
-            done.set(key, { is: "ended", last: current.version, lost: targetEnd });
+            done.set(key, { is: "ended", last: current.version, lost: targetEnd, at: reached.spot });
           }
         } else if (last && way.ends.length === 1) {
           done.set(key, { is: "here", at: reached.spot });
@@ -508,14 +508,14 @@ export function createPassageEngine<
         } else if (current.more) {
           again.push({ start: way.start, from: current.version, reached, ends: [texts[at + 1]!.version, ...way.ends] });
         } else {
-          done.set(key, { is: "ended", last: current.version, lost: texts[at + 1]!.version });
+          done.set(key, { is: "ended", last: current.version, lost: texts[at + 1]!.version, at: reached.spot });
         }
       }
       ways = again;
     }
 
-    for (const { start, from, ends } of ways) {
-      done.set(start.key, { is: "ended", last: from, lost: ends[0]! });
+    for (const { start, from, reached, ends } of ways) {
+      done.set(start.key, { is: "ended", last: from, lost: ends[0]!, ...(reached ? { at: reached.spot } : {}) });
     }
     return done;
   }

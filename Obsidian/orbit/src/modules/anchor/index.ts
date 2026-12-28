@@ -38,9 +38,11 @@ import {
   shownOf,
   spotSpan,
   stepOf,
+  textAtSpot,
   toStanding,
   toStoredStep,
   trail,
+  validEvidence,
   type EngineStanding,
   type GoneLast,
   type HistoryStatus,
@@ -322,25 +324,40 @@ export function createAnchorModule(options: AnchorOptions = {}) {
 
       const provider = getHistory();
       if (starts.length > 0 && provider) {
-        const versionMeta = new Map<string, { readonly at: Moment | null; readonly text: string }>();
+        const versionMeta = new Map<string, { readonly at: Moment | null; readonly tree: MarkdownTree }>();
         const results = await trail(starts, async (wanted: readonly Wanted<Version>[]): Promise<readonly HistoryAnswer<MarkdownTree, Version>[]> => {
           const given = await provider.getVersions(wanted, eye.signal);
           return given.map((entry, idx) => {
             if (entry.is !== "versions") return entry;
-            const file = wanted[idx]!.file;
+            const want = wanted[idx]!;
+            const file = want.file;
             const currentState = fileStates.get(notes.canonical(file));
             const currentSnap = currentState && currentState.is === "here" ? currentState.snapshot : null;
-            return {
-              is: "versions" as const,
-              texts: entry.texts.map(item => {
-                const normalized = normalizeText(item.text);
-                versionMeta.set(`${file}|${item.version}`, { at: item.at, text: normalized });
-                const tree = currentSnap && currentSnap.version === item.version && currentSnap.text === normalized
+            const texts = entry.texts.map(item => {
+              const normalized = normalizeText(item.text);
+              const cacheKey = `${file}|${item.version}`;
+              const existing = versionMeta.get(cacheKey);
+              const tree = existing && existing.tree.text === normalized
+                ? existing.tree
+                : currentSnap && currentSnap.version === item.version && currentSnap.text === normalized
                   ? currentSnap.tree
                   : parse(normalized);
-                return { version: item.version, tree, more: item.more };
-              }),
-            };
+              versionMeta.set(cacheKey, { at: item.at ?? existing?.at ?? null, tree });
+              return { version: item.version, tree, more: item.more };
+            });
+            const tail = texts[texts.length - 1];
+            if (
+              currentSnap
+              && want.to === currentSnap.version
+              && tail
+              && !tail.more
+              && !texts.some(one => one.version === currentSnap.version)
+            ) {
+              const cacheKey = `${file}|${currentSnap.version}`;
+              if (!versionMeta.has(cacheKey)) versionMeta.set(cacheKey, { at: null, tree: currentSnap.tree });
+              texts.push({ version: currentSnap.version, tree: currentSnap.tree, more: false });
+            }
+            return { is: "versions" as const, texts };
           });
         });
 
@@ -368,7 +385,7 @@ export function createAnchorModule(options: AnchorOptions = {}) {
             item.lastInfo = {
               version: result.last,
               at: meta?.at ?? null,
-              text: meta?.text ?? null,
+              text: meta && result.at ? textAtSpot(meta.tree, result.at) : null,
             };
           } else {
             item.historyState = result.is;
@@ -433,10 +450,8 @@ export function createAnchorModule(options: AnchorOptions = {}) {
               throw new Refusal("other-note", createAnchor.refuses["other-note"]);
             }
           }
-          if (read.span !== null && read.span !== undefined) {
-            if (read.span.to <= read.span.from || (read.span.to - read.span.from) !== read.length) {
-              throw new Refusal("invalid", { zh: "原文起止位置与长度不一致", en: "Passage span does not match its length" });
-            }
+          if (!validEvidence(read)) {
+            throw new Refusal("invalid", { zh: "原文证据与摘要或长度不一致", en: "Passage evidence does not match its digest or length" });
           }
           if (anchor !== undefined) {
             const existing = tx.get(passages, anchor);

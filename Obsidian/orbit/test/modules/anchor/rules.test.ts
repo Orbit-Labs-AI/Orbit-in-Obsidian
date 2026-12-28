@@ -189,7 +189,7 @@ test("leadsTo withholds target for repeated words in both new and old records, e
   assert.ok(uniqueShown.target);
 });
 
-test("long selection changed in its middle is detected and surrogate cuts stay valid under evidence schema", () => {
+test("long selection changed in its middle is detected and surrogate cuts stay valid under evidence schema", { tags: ["anchor.long-range"] }, () => {
   const body = Array.from({ length: 100 }, (_, i) => `Paragraph ${i} tells how gauge number ${i * 7 + 3} behaved while the storm pushed water over the wall.`).join("\n\n");
   const before = read(`# Harbour\n\n${body}\n`);
   const after = read(`# Harbour\n\n${body.replace("number 318 behaved", "number 318 failed")}\n`);

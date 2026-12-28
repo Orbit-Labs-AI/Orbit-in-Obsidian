@@ -393,5 +393,40 @@ export function sameEvidence(
   );
 }
 
+const SHORT_HEX = /^[0-9a-f]{16}$/;
+
+export function validEvidence(read: StoredEvidence): boolean {
+  if (!Number.isInteger(read.length) || read.length < 0) return false;
+  if (read.length === 0) {
+    return (
+      read.words === ""
+      && read.end === ""
+      && read.sum === ""
+      && read.rest === ""
+      && (read.span === null || read.span === undefined)
+      && (read.around === null || read.around === undefined)
+      && !read.place.includes("/")
+    );
+  }
+  if (read.span !== null && read.span !== undefined) {
+    if (read.span.to <= read.span.from || (read.span.to - read.span.from) !== read.length) return false;
+  }
+  if (read.length <= limits.whole) {
+    return read.words.length === read.length && read.end === "" && digest(read.words) === read.sum;
+  }
+  return (
+    read.words.length >= limits.head - 1
+    && read.words.length <= limits.head
+    && read.end.length >= limits.tail - 1
+    && read.end.length <= limits.tail
+    && SHORT_HEX.test(read.sum)
+  );
+}
+
+export function textAtSpot(tree: MarkdownTree, spot: MdSpot): string {
+  const { from, to } = spanOf(tree, spot);
+  return tree.text.slice(from, to);
+}
+
 export const toEngineStep = (step: StoredStep | null | undefined): EngineStep | null => readStep(step);
 export const toStanding = (standing: EngineStanding): Standing => standing;
