@@ -1,5 +1,7 @@
 .orbit-pdf-dialog .orbit-export-format { padding-bottom: 12px; margin-bottom: 12px; border-bottom: var(--orbit-ui-hairline); }
-.orbit-pdf-dialog .orbit-word-opts { display: flex; flex-direction: column; gap: 12px; }
+.orbit-pdf-dialog .orbit-export-shared { display: flex; flex-direction: column; gap: 10px; margin-bottom: 12px; }
+.orbit-pdf-dialog .orbit-export-shared:empty { display: none; }
+.orbit-pdf-dialog .orbit-vault-links { display: flex; flex: none; align-items: center; gap: 10px; margin-top: 12px; color: var(--text-muted); font-size: 13px; }
 .orbit-pdf-dialog .orbit-word-pane { flex: 1; min-height: 0; overflow: auto; padding: 20px; display: flex; flex-direction: column; gap: 16px; }
 .orbit-pdf-dialog .orbit-word-loading { display: flex; align-items: center; justify-content: center; gap: 8px; flex: 1; color: var(--text-muted); font-size: 13px; }
 .orbit-pdf-dialog .orbit-word-card,

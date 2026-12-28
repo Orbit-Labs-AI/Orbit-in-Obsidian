@@ -243,6 +243,87 @@ describe("ExportModule, export.run operation, unified dialog, and phone gating",
     }
   });
 
+  it("shows the same choice for several notes and for opening the file in both formats", async () => {
+    const world = await createMockPdfWorld({ files: { "A.md": "a", "B.md": "b" }, language: "en" });
+    const mod = new ExportModule(world.adapter, createMockWordAdapter().adapter);
+    try {
+      await mod.start();
+      const dialog = mod.openDialog([world.note("A.md"), world.note("B.md")], { format: "docx" })!;
+      const root = world.dom.document.querySelector(".orbit-pdf-dialog") as HTMLElement;
+      const state = () => ({
+        several: Array.from(root.querySelectorAll('[role="radio"][aria-checked="true"]'), node => (node as HTMLElement).dataset["id"])
+          .filter(id => id === "merge" || id === "separate"),
+        open: Array.from(root.querySelectorAll('[role="switch"]'))
+          .filter(node => /^Open the /.test(node.getAttribute("aria-label") ?? "")).map(node => node.getAttribute("aria-checked")),
+      });
+      (root.querySelector('button[data-id="separate"]') as HTMLElement).click();
+      (Array.from(root.querySelectorAll('[role="switch"]')).find(node => /^Open the /.test(node.getAttribute("aria-label") ?? "")) as HTMLElement).click();
+      const chosen = { several: ["separate"], open: [String(dialog.s.openAfterExport)] };
+      assert.equal(dialog.s.multiMode, "separate");
+      assert.deepEqual(state(), chosen);
+      dialog.setFormat("pdf");
+      assert.deepEqual(state(), chosen);
+      (root.querySelector('button[data-id="merge"]') as HTMLElement).click();
+      dialog.setFormat("docx");
+      assert.deepEqual(state(), { ...chosen, several: ["merge"] });
+    } finally {
+      mod.stop();
+      world.dispose();
+    }
+  });
+
+  it("says after writing what the Word file shows differently and what the summary could not know", async () => {
+    const world = await createMockPdfWorld({ files: { "A.md": "$\\badmacro{x}$\n\n```mermaid\nbroken\n```" }, language: "en" });
+    const word = createMockWordAdapter({ savePath: "/out/a.docx" });
+    const mod = new ExportModule(world.adapter, { ...word.adapter, renderMermaid: async () => null });
+    try {
+      await mod.start();
+      const dialog = mod.openDialog([world.note("A.md")], { format: "docx" })!;
+      for (let i = 0; i < 40 && !world.dom.document.querySelector(".orbit-word-card"); i++) await new Promise(r => setTimeout(r, 15));
+      await dialog.doExport();
+      const said = world.messages.join("\n");
+      assert.match(said, /Word document saved/);
+      assert.match(said, /formula.*badmacro/i);
+      assert.match(said, /Mermaid diagrams could not be rendered/);
+    } finally {
+      mod.stop();
+      world.dispose();
+    }
+  });
+
+  it("says before a PDF is written that links hold the vault's name and paths, with Text only one click away", async () => {
+    const world = await createMockPdfWorld({ files: { "A.md": "a" }, language: "en" });
+    let links = 0;
+    world.onBuild = job => { job.vaultLinks = () => links; };
+    const mod = new ExportModule(world.adapter, createMockWordAdapter().adapter);
+    mod.pdf.createDocument = (files, title) => world.module.createDocument(files, title);
+    try {
+      await mod.start();
+      const open = async () => {
+        const dialog = mod.openDialog([world.note("A.md")], { format: "pdf" })!;
+        await world.settle(1000);
+        const root = world.dom.document.querySelector(".orbit-pdf-dialog") as HTMLElement;
+        return { dialog, line: root.querySelector(".orbit-vault-links") as HTMLElement };
+      };
+      const without = await open();
+      assert.equal(without.line.hidden, true);
+      without.dialog.close();
+
+      links = 2;
+      const { dialog, line } = await open();
+      assert.equal(line.hidden, false);
+      assert.match(line.textContent ?? "", /name of the vault and the paths of the linked notes/);
+      (line.querySelector("button") as HTMLElement).click();
+      assert.equal(dialog.s.internalLinks, "plain");
+      assert.equal(line.hidden, true);
+      const plain = world.dom.document.querySelector('.orbit-pdf-dialog button[data-id="plain"]')!;
+      assert.equal(plain.getAttribute("aria-checked"), "true");
+    } finally {
+      mod.stop();
+      world.dispose();
+    }
+  });
+
   it("keeps Word library lazily loaded and reads PNG/SVG dimensions cleanly", async () => {
     const dir = resolve(import.meta.dirname, "../../../src/modules/export");
     for (const file of ["note.ts", "run.ts", "module.ts", "index.ts", "pdf/dialog.ts"]) {
