@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { families, share, type Card, type Want } from "../../src/ui/parts/columns/layout.ts";
+import { arrange, families, fitRoom, share, type Card, type Want } from "../../src/ui/parts/columns/layout.ts";
 import { ugly, type Task } from "./gallery/ugly.ts";
 
 type Row = { readonly id: string; readonly lane: string; readonly of?: string };
@@ -50,8 +50,33 @@ test("columns without room become strips, the emptiest first, and spare room goe
 
 test("whatever the columns are, they never need more room than there is", () => {
   for (let turn = 0; turn < 2000; turn += 1) {
-    const lanes = Array.from({ length: 1 + turn % 9 }, (_, index) => lane(String(index), (turn * 7 + index * 13) % 60, { used: (turn + index) % 4 })), room = 34 + turn % 130, tracks = [...share(lanes, room, 40).values()];
-    const need = tracks.reduce((sum, count) => sum + (count ? count * 17 : 4), -1);
-    if (tracks.filter(Boolean).length > 1) assert.ok(need <= room, `${tracks} need ${need} of ${room}`);
+    const count = 1 + turn % 20, lanes = Array.from({ length: count }, (_, index) => lane(String(index), (turn * 7 + index * 13) % 60, { used: (turn + index) % 4 }));
+    const room = fitRoom(count) + turn % 90, tracks = [...share(lanes, room, 40).values()];
+    const need = tracks.reduce((sum, one) => sum + (one ? one * 17 : 4), -1);
+    assert.ok(need <= room, `${count} lanes: ${tracks} need ${need} of ${room}`);
+  }
+  assert.ok(fitRoom(14) > 46, "14 lanes at 760 px switch to tabs instead of squeezing the open lane to zero");
+});
+
+test("every row is counted in exactly one lane across random rows, unknown lanes, duplicates and explicit empty-ID lanes", () => {
+  const other = { id: "" };
+  const exact = arrange(shape([{ id: "1", lane: "a" }, { id: "2", lane: "b" }, { id: "3", lane: "lost" }]), [{ id: "a" }, { id: "b" }, { id: "" }], row => row.lane, other);
+  assert.deepEqual(exact.lanes.map(one => one.id), ["a", "b", ""]);
+  assert.deepEqual(exact.lanes.map(one => (exact.cards.get(one.id) ?? []).reduce((sum, card) => sum + card.parts.length, 0)), [1, 1, 1]);
+  let seed = 0x51a7b3d;
+  const next = (max: number) => { seed = (seed * 1664525 + 1013904223) >>> 0; return seed % max; };
+  const pool = ["", "a", "b", "c", "d", "lost", "gone", "p\nq"];
+  for (let round = 0; round < 1000; round += 1) {
+    const laneCount = next(8), declared = Array.from({ length: laneCount }, () => ({ id: pool[next(pool.length)]! }));
+    const rowCount = next(40), rows: Row[] = Array.from({ length: rowCount }, (_, i) => ({
+      id: next(6) === 0 && i > 0 ? `r${next(i)}` : `r${i}`,
+      lane: pool[next(pool.length)]!,
+      ...next(3) === 0 ? { of: next(4) === 0 ? "missing" : `r${next(Math.max(1, rowCount))}` } : {},
+    }));
+    const { lanes, cards } = arrange(shape(rows), declared, row => row.lane, other);
+    assert.equal(new Set(lanes.map(one => one.id)).size, lanes.length, `round ${round}: duplicate lane`);
+    const parts = lanes.flatMap(one => (cards.get(one.id) ?? []).flatMap(card => card.parts));
+    assert.equal(parts.length, rows.length, `round ${round}: counted ${parts.length} of ${rows.length}`);
+    assert.equal(new Set(parts.map(part => part.id)).size, rows.length, `round ${round}: lost or duplicated part ID`);
   }
 });

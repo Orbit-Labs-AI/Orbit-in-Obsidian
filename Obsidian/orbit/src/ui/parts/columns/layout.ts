@@ -3,6 +3,8 @@ import { keysOf } from "../../outline.ts";
 
 /** Lengths in letters, so that larger type behaves like a narrower board. */
 export const TRACK = 16, WIDEST = 27, GAP = 1, STRIP = 3, SINGLE = 34;
+/** Room needed for one readable column beside the rest as strips. */
+export const fitRoom = (lanes: number) => Math.max(SINGLE, TRACK + Math.max(0, lanes - 1) * (STRIP + GAP));
 /** So many parts of one card are drawn before somebody asks for the others. */
 export const PARTS = 6;
 
@@ -59,6 +61,26 @@ export function families<T>({ rows, id, name, parent }: Pick<Entries<T>, "rows" 
     if (list) list.push(shown); else result.set(lane, [shown]);
   }
   return result;
+}
+
+/** Deduplicates declared lanes, sends rows with unknown lanes to the catch-all lane, and appends `other` if needed. */
+export function arrange<T, L extends { readonly id: string }>(
+  shape: Pick<Entries<T>, "rows" | "id" | "name" | "parent">,
+  declared: readonly L[],
+  laneOf: (row: T) => string,
+  other: L,
+  before: ReadonlyMap<string, Card<T>> = new Map(),
+): { readonly lanes: readonly L[]; readonly cards: ReadonlyMap<string, readonly Card<T>[]> } {
+  const seen = new Set<string>(), unique: L[] = [];
+  for (const lane of declared) if (!seen.has(lane.id)) { seen.add(lane.id); unique.push(lane); }
+  let lost = false;
+  const cards = families(shape, row => {
+    const id = laneOf(row);
+    if (seen.has(id)) return id;
+    lost = true;
+    return other.id;
+  }, before);
+  return { lanes: lost && !seen.has(other.id) ? [...unique, other] : unique, cards };
 }
 
 export type Want = {

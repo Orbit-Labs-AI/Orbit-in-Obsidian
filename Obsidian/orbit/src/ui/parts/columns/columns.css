@@ -107,14 +107,18 @@
     inset-block-start: 0;
     z-index: 2;
     display: flex;
-    flex-wrap: wrap;
+    flex-wrap: nowrap;
     column-gap: 1.125em;
+    overflow-x: auto;
+    overflow-y: hidden;
     border-block-end: 1px solid var(--orbit-line);
     background: var(--orbit-ground);
   }
 
   .orbit-columns-tab {
     position: relative;
+    flex: none;
+    white-space: nowrap;
     color: var(--orbit-soft);
     font-size: 0.875em;
   }
@@ -216,7 +220,7 @@
 
   .orbit-columns-line > .orbit-unfolding-action {
     flex: none;
-    margin-block: calc((1.6em - var(--orbit-target)) / 2);
+    margin-block: max(0px, calc((1.6em - var(--orbit-target)) / 2));
   }
 
   .orbit-columns-name {
