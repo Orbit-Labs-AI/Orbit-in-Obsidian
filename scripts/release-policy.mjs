@@ -25,7 +25,7 @@ export const TOOLS = {
   },
 };
 
-const SHARED_PATHS = /^(?:(?:README|AGENTS|CONTRIBUTING)(?:\.zh-CN)?\.md|LICENSE|\.gitattributes|\.gitignore|\.jscpd\.json|\.oxlintrc\.json|\.markdownlint(?:-cli2)?\.jsonc|\.yamllint\.yaml|\.github\/.*|docs\/.*|scripts\/.*|Obsidian\/orbit-(?:core|testkit)\/.*|Pi\/pi-notify\/shared\/notification\.js)$/;
+const SHARED_PATHS = /^(?:(?:README|AGENTS|CONTRIBUTING)(?:\.zh-CN)?\.md|LICENSE|\.gitattributes|\.editorconfig|\.gitignore|\.jscpd\.json|\.oxlintrc\.json|\.markdownlint(?:-cli2)?\.jsonc|\.yamllint\.yaml|\.github\/.*|docs\/.*|scripts\/.*|Obsidian\/orbit-(?:core|testkit)\/.*|Pi\/pi-notify\/shared\/notification\.js)$/;
 const DATED_HEADING = /^## (\S+) (?:—|-) (\d{4}-\d{2}-\d{2})$/;
 
 const ownsPath = (tool, file) => (tool.paths ?? []).includes(file) || [tool.directory, ...Object.keys(tool.plugins ?? {}), ...(tool.folders ?? [])].some(directory => file.startsWith(`${directory}/`));
