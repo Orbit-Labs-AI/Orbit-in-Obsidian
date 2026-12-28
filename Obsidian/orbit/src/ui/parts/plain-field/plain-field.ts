@@ -102,8 +102,7 @@ export const PlainField = component({
   let ended = false;
   let timer: End | null = null;
   const cancelTimer = () => { timer?.(); timer = null; };
-  let unclaim: End | null = null;
-  const releaseKeys = () => { unclaim?.(); unclaim = null; };
+
 
   const externalDraft = () => { const p = ui.props.peek(); return !p.onCommit && isDraftField(p.value); };
   const syncBound = (next: string) => {
@@ -139,6 +138,7 @@ export const PlainField = component({
   };
 
   const currentText = () => externalDraft() ? ui.props.peek().value.peek() : field().peek();
+  const hasConflict = () => Boolean(ui.props.peek().changed) || (!externalDraft() && field().overtaken.peek());
   const hasPendingEdit = () => externalDraft() ? false : field().edit.peek() !== null;
 
   const writeText = (next: string) => {
@@ -151,7 +151,7 @@ export const PlainField = component({
     field().value = next;
     if (onCommit) {
       scheduleCommit(next);
-    } else if (!localCheck(next) && !field().overtaken.peek()) {
+    } else if (!localCheck(next) && !hasConflict()) {
       syncBound(next);
     }
   };
@@ -172,7 +172,7 @@ export const PlainField = component({
     if (locked || externalDraft()) return;
     const f = field();
     const raw = f.peek();
-    if (localCheck(raw) || f.overtaken.peek()) return;
+    if (localCheck(raw) || hasConflict()) return;
     if (!onCommit) {
       if (f.edit.peek() !== null) {
         syncBound(raw);
@@ -207,18 +207,26 @@ export const PlainField = component({
     const { debounceMs, onCommit, locked } = ui.props.peek();
     if (locked || !onCommit || debounceMs <= 0) return;
     cancelTimer();
-    if (localCheck(raw) || field().overtaken.peek()) return;
+    if (localCheck(raw) || hasConflict()) return;
     timer = ui.life.after(debounceMs, () => {
       timer = null;
       commitNow(false);
     });
   };
 
+  claimKeys(ui.ground, ui.life, event => {
+    if (event.key !== "Escape" || composing(event)) return false;
+    const active = ui.ground.win.peek().document.activeElement;
+    if (!active || !wrapBox.current?.contains(active)) return false;
+    return revertToStored();
+  });
+
   ui.life.own(() => {
-    const pending = !ended && !externalDraft() && field().edit.peek() !== null;
+    const hasPendingDebounce = timer !== null;
     cancelTimer();
-    releaseKeys();
-    if (pending && ui.props.peek().onCommit) commitNow(false);
+    if (!ended && hasPendingDebounce && !externalDraft() && field().edit.peek() !== null && ui.props.peek().onCommit && !hasConflict()) {
+      commitNow(false);
+    }
     draft.flush();
     ended = true;
   });
@@ -269,19 +277,11 @@ export const PlainField = component({
     }
   };
 
-  const onFocusIn = () => {
-    unclaim ??= claimKeys(ui.ground, ui.life, event => {
-      if (event.key !== "Escape" || composing(event)) return false;
-      return revertToStored();
-    });
-  };
-
   const onFocusOut = (event: FocusEvent) => {
     const next = event.relatedTarget as Node | null;
     if (next && wrapBox.current?.contains(next)) return;
-    releaseKeys();
     if (revealed.peek()) revealed.value = false;
-    if (hasPendingEdit()) commitNow(false);
+    if (hasPendingEdit() && !hasConflict()) commitNow(false);
   };
 
   return props => {
@@ -291,23 +291,37 @@ export const PlainField = component({
     const raw = ext ? value.value : f.value;
     const localErr = localCheck(raw);
     const err = localErr ?? problem ?? (!ext && draft.failure.value ? ui.words("saveFailed") : undefined);
-    const shownChanged: ForeignEdit | undefined = changed ?? (!ext && f.overtaken.value
+    const shownChanged: ForeignEdit | undefined = changed
       ? {
-        value: kind === "secret" ? "••••••" : f.stored.value,
+        ...changed,
         keep: () => {
-          f.insist();
-          if (!props.onCommit && !localCheck(f.peek())) syncBound(f.peek());
-          (kind === "code" ? areaRef.current : inputRef.current)?.focus();
+          if (!ext) f.insist();
+          changed.keep();
         },
         take: () => {
           cancelTimer();
           draft.failure.value = null;
-          f.yield();
-          if (!props.onCommit) syncBound(f.stored.peek());
-          (kind === "code" ? areaRef.current : inputRef.current)?.focus();
+          if (!ext) f.yield();
+          changed.take();
         },
       }
-      : undefined);
+      : (!ext && f.overtaken.value
+        ? {
+          value: kind === "secret" ? "••••••" : f.stored.value,
+          keep: () => {
+            f.insist();
+            if (!props.onCommit && !localCheck(f.peek())) syncBound(f.peek());
+            (kind === "code" ? areaRef.current : inputRef.current)?.focus();
+          },
+          take: () => {
+            cancelTimer();
+            draft.failure.value = null;
+            f.yield();
+            if (!props.onCommit) syncBound(f.stored.peek());
+            (kind === "code" ? areaRef.current : inputRef.current)?.focus();
+          },
+        }
+        : undefined);
     const described = describedOf(ids, { note, locked, problem: err });
     const isNum = kind === "number" || kind === "slider";
     const isMono = kind === "literal" || kind === "url" || kind === "path" || kind === "secret" || kind === "code";
@@ -431,7 +445,6 @@ export const PlainField = component({
     return createElement("div", {
       ...ui.at(undefined, { kind }),
       ref: wrapBox,
-      onFocusIn,
       onFocusOut,
     },
     createElement(Field, {

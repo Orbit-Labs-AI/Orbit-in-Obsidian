@@ -635,4 +635,61 @@ export const fields: readonly Proof[] = [
     })), { r: "first Monday", c: [["2026-10-16", "", "first Monday"]] });
     await screen.run(() => { delete (window as unknown as { dr?: unknown }).dr; });
   } },
+  { name: "plain field saves nothing on blur, Tab or pointer press while a conflict is open (both external changed and internal overtaken)", async run({ screen }) {
+    await screen.run(() => {
+      const extVal = orbit.state("mine"), extSolved = orbit.state(false), extCommits: string[] = [];
+      const intVal = orbit.state("mine"), intCommits: string[] = [];
+      Object.assign(window, { pfc: { extVal, extSolved, extCommits, intVal, intCommits } });
+      orbit.stand("pfc", () => [
+        orbit.h(orbit.PlainField, {
+          label: ["外部冲突", "External conflict"], value: extVal,
+          onCommit: x => { extCommits.push(x); },
+          changed: extSolved.value ? undefined : {
+            who: ["沈以宁", "Shen"], value: "theirs",
+            keep: () => { extSolved.value = true; },
+            take: () => { extVal.value = "theirs"; extSolved.value = true; },
+          },
+        }),
+        orbit.h(orbit.PlainField, {
+          label: ["内部冲突", "Internal conflict"], value: intVal,
+          onCommit: x => { intCommits.push(x); },
+        }),
+        orbit.h(orbit.Button, { label: ["别处", "Elsewhere"], onPress: () => {} }),
+      ], "width:420px;padding:16px");
+    });
+    await screen.rest(40);
+
+    await screen.click(await screen.at("#pfc .orbit-plain-field:nth-of-type(1) input"));
+    await screen.key("End");
+    await screen.type("-edited");
+    await screen.key("Tab");
+    await screen.rest(40);
+    assert.deepEqual(await screen.run(() => ({
+      commits: (window as unknown as { pfc: { extCommits: string[] } }).pfc.extCommits.slice(),
+      shown: document.querySelector<HTMLInputElement>("#pfc .orbit-plain-field:nth-of-type(1) input")!.value,
+    })), { commits: [], shown: "mine-edited" });
+
+    await screen.click(await screen.at("#pfc .orbit-plain-field:nth-of-type(1) .orbit-field-frame-changed-acts button", 1));
+    await screen.rest(50);
+    assert.deepEqual(await screen.run(() => ({
+      commits: (window as unknown as { pfc: { extCommits: string[] } }).pfc.extCommits.slice(),
+      val: (window as unknown as { pfc: { extVal: { peek(): string } } }).pfc.extVal.peek(),
+      shown: document.querySelector<HTMLInputElement>("#pfc .orbit-plain-field:nth-of-type(1) input")!.value,
+    })), { commits: [], val: "theirs", shown: "theirs" });
+
+    await screen.click(await screen.at("#pfc .orbit-plain-field:nth-of-type(2) input"));
+    await screen.key("End");
+    await screen.type("-local");
+    await screen.run(() => { (window as unknown as { pfc: { intVal: { value: string } } }).pfc.intVal.value = "remote"; });
+    await screen.rest(40);
+    await screen.key("Tab");
+    await screen.key("Tab");
+    await screen.key("Enter");
+    await screen.rest(50);
+    assert.deepEqual(await screen.run(() => ({
+      commits: (window as unknown as { pfc: { intCommits: string[] } }).pfc.intCommits.slice(),
+      shown: document.querySelector<HTMLInputElement>("#pfc .orbit-plain-field:nth-of-type(2) input")!.value,
+    })), { commits: [], shown: "remote" });
+    await screen.run(() => { delete (window as unknown as { pfc?: unknown }).pfc; });
+  } },
 ];
