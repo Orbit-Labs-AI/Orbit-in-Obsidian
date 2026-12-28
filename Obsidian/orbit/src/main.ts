@@ -3,7 +3,7 @@ import type { Module, Name, Setup } from "./kernel/index.ts";
 import { lacks } from "./platform/host/clock.ts";
 import type { Running, start } from "./platform/host/start.ts";
 import { failed } from "./platform/host/messages.ts";
-import type { HostServicesRuntime } from "./platform/services/index.ts";
+import type { HostServicesRuntime } from "./platform/services/obsidian.ts";
 
 export default class OrbitPlugin extends Plugin {
   readonly modules: readonly Module[] = [];
@@ -21,7 +21,7 @@ export default class OrbitPlugin extends Plugin {
     if (missing) return tell(missing);
     const [{ start }, { createHostServices, mergeSetup }] = await Promise.all([
       import("./platform/host/start.ts"),
-      import("./platform/services/index.ts"),
+      import("./platform/services/obsidian.ts"),
     ]);
     if (this.#closing) return;
     const services = await createHostServices({

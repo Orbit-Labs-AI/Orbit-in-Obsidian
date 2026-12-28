@@ -1,4 +1,4 @@
-import { TFile, TFolder, type App, type EventRef, type TAbstractFile } from "obsidian";
+import type { App, EventRef, TAbstractFile, TFile } from "obsidian";
 import { Refusal, type By, type Clock } from "../../kernel/index.ts";
 import { filesChanged, type FileChange, type FileInfo, type Files, type Origin } from "./contract.ts";
 
@@ -344,18 +344,27 @@ export class PathLocks {
   }
 }
 
+function isVaultFolder(file: TAbstractFile | null | undefined): boolean {
+  return Boolean(file && Array.isArray((file as { children?: unknown }).children));
+}
+
+function isVaultFile(file: TAbstractFile | null | undefined): file is TFile {
+  if (!file || isVaultFolder(file)) return false;
+  const stat = (file as { stat?: { size?: unknown; mtime?: unknown } }).stat;
+  return typeof stat?.size === "number" && typeof stat?.mtime === "number";
+}
+
 function toFileInfo(file: TAbstractFile): FileInfo | undefined {
   const path = normalizeVaultPath(file.path);
   if (!path) return undefined;
-  if (file instanceof TFolder) {
+  if (isVaultFolder(file)) {
     return { path, bytes: 0, changed: 0, folder: true };
   }
-  if (file instanceof TFile) {
+  if (isVaultFile(file)) {
     return { path, bytes: file.stat.size, changed: file.stat.mtime, folder: false };
   }
   const stat = (file as { stat?: { size: number; mtime: number } }).stat;
-  const isFolder = Array.isArray((file as { children?: unknown }).children);
-  return { path, bytes: stat?.size ?? 0, changed: stat?.mtime ?? 0, folder: isFolder };
+  return { path, bytes: stat?.size ?? 0, changed: stat?.mtime ?? 0, folder: false };
 }
 
 export interface ObsidianFilesController {
@@ -514,13 +523,13 @@ export function createObsidianFiles(options: {
     async read(path) {
       const clean = validPath(path);
       const found = app.vault.getAbstractFileByPath(clean);
-      if (found instanceof TFile) return await app.vault.read(found);
+      if (isVaultFile(found)) return await app.vault.read(found);
       return await app.vault.adapter.read(clean);
     },
     async bytes(path) {
       const clean = validPath(path);
       const found = app.vault.getAbstractFileByPath(clean);
-      const buffer = found instanceof TFile
+      const buffer = isVaultFile(found)
         ? await app.vault.readBinary(found)
         : await app.vault.adapter.readBinary(clean);
       return new Uint8Array(buffer);
@@ -540,13 +549,13 @@ export function createObsidianFiles(options: {
           return true;
         }
         if (!existsOnDisk) return false;
-        if (existing instanceof TFolder) return false;
-        const current = existing instanceof TFile
+        if (isVaultFolder(existing)) return false;
+        const current = isVaultFile(existing)
           ? await app.vault.read(existing)
           : await app.vault.adapter.read(clean);
         if (current !== seen) return false;
         origins.markOrbit(clean, { person }, "host");
-        if (existing instanceof TFile) {
+        if (isVaultFile(existing)) {
           await app.vault.modify(existing, text);
           const info = toFileInfo(existing);
           if (info) index.set(info.path, info);
@@ -581,7 +590,7 @@ export function createObsidianFiles(options: {
         if (!target) return;
         origins.markOrbit(clean, { person }, "host");
         await app.fileManager.trashFile(target);
-        removeFromIndex(clean, target instanceof TFolder);
+        removeFromIndex(clean, isVaultFolder(target));
       });
     },
   };

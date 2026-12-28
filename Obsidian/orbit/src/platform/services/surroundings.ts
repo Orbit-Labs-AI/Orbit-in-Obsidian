@@ -1,4 +1,4 @@
-import { getLanguage, type App, type EventRef } from "obsidian";
+import type { App, EventRef } from "obsidian";
 import type { Clock, Language } from "../../kernel/index.ts";
 import type { BorrowedReport } from "../borrowed.ts";
 import { surroundingsChanged, type Surroundings } from "./contract.ts";
@@ -64,13 +64,12 @@ export function createSurroundingsController(options: {
   };
 }
 
-function readLanguage(): Language {
+function readLanguage(getLanguage?: () => string): Language {
   try {
-    return getLanguage().toLowerCase().startsWith("zh") ? "zh" : "en";
-  } catch {
-    const nav = typeof navigator !== "undefined" ? navigator.language : "en";
-    return nav.toLowerCase().startsWith("zh") ? "zh" : "en";
-  }
+    if (getLanguage) return getLanguage().toLowerCase().startsWith("zh") ? "zh" : "en";
+  } catch {}
+  const nav = typeof navigator !== "undefined" ? navigator.language : "en";
+  return nav.toLowerCase().startsWith("zh") ? "zh" : "en";
 }
 
 function readTimeZone(): string {
@@ -97,9 +96,10 @@ export function createObsidianSurroundings(options: {
   readonly borrowed: BorrowedReport;
   readonly emit: (signal: typeof surroundingsChanged, snapshot: Surroundings) => void;
   readonly signal: AbortSignal;
+  readonly getLanguage?: () => string;
   readonly detectGit?: () => boolean;
 }): SurroundingsController {
-  const { app, clock, borrowed, emit, signal, detectGit } = options;
+  const { app, clock, borrowed, emit, signal, getLanguage, detectGit } = options;
   const windows = new Map<Window, { stop: AbortController; observer: MutationObserver | undefined }>();
 
   const readCarrier = (): Surroundings["carrier"] => {
@@ -119,7 +119,7 @@ export function createObsidianSurroundings(options: {
       });
     const online = typeof navigator !== "undefined" ? navigator.onLine !== false : true;
     return {
-      language: readLanguage(),
+      language: readLanguage(getLanguage),
       dark,
       fontSize: readFontSize(borrowed, doc),
       timeZone: readTimeZone(),

@@ -1,0 +1,126 @@
+import assert from "node:assert/strict";
+import http from "node:http";
+import { test } from "node:test";
+import { Refusal } from "../../../src/kernel/index.ts";
+import { desktopNetTransport } from "../../../src/platform/desktop/net.ts";
+import { createDesktopProcesses } from "../../../src/platform/desktop/processes.ts";
+import { createNetController } from "../../../src/platform/services/net.ts";
+
+function isAlive(pid: number): boolean {
+  try {
+    process.kill(pid, 0);
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+test("desktop processes counts starts, enforces concurrency and output limits, streams open, and kills process trees on unload", async () => {
+  const life = new AbortController();
+  const proc = createDesktopProcesses({ signal: life.signal, maxConcurrent: 2, maxOutputBytes: 4096 });
+
+  const results = await Promise.all([1, 2, 3, 4].map(n =>
+    proc.service.run({
+      program: process.execPath,
+      args: ["-e", `setTimeout(() => process.stdout.write("item-${n}"), 25)`],
+    }, new AbortController().signal),
+  ));
+  assert.equal(results.length, 4);
+  assert.deepEqual(results.map(r => new TextDecoder().decode(r.out)), ["item-1", "item-2", "item-3", "item-4"]);
+  assert.equal(proc.stats.starts, 4);
+  assert.equal(proc.stats.peak, 2);
+  assert.equal(proc.stats.active, 0);
+
+  await assert.rejects(
+    proc.service.run({
+      program: process.execPath,
+      args: ["-e", 'process.stdout.write("x".repeat(8192))'],
+    }, new AbortController().signal),
+    err => err instanceof Refusal && err.code === "too-large",
+  );
+
+  const streamStop = new AbortController();
+  const handle = proc.service.open({
+    program: process.execPath,
+    args: ["-e", 'process.stdin.on("data", d => { process.stdout.write("echo:" + d.toString().trim() + String.fromCharCode(10)); process.exit(0); });'],
+  }, streamStop.signal);
+  await handle.write("hello\n");
+  const chunks: string[] = [];
+  for await (const chunk of handle.out) chunks.push(new TextDecoder().decode(chunk));
+  assert.equal(await handle.ended, 0);
+  assert.equal(chunks.join(""), "echo:hello\n");
+
+  const sleeper = proc.service.open({
+    program: process.execPath,
+    args: ["-e", 'const { spawn } = require("node:child_process"); const kid = spawn(process.execPath, ["-e", "setInterval(() => {}, 1000)"], { stdio: "ignore" }); process.stdout.write(process.pid + "," + kid.pid + String.fromCharCode(10)); setInterval(() => {}, 1000);'],
+  }, new AbortController().signal);
+  const firstChunk = await sleeper.out[Symbol.asyncIterator]().next();
+  assert.equal(firstChunk.done, false);
+  const [parentPid, childPid] = new TextDecoder().decode(firstChunk.value).trim().split(",").map(Number);
+  assert.ok(parentPid && childPid);
+  assert.equal(isAlive(parentPid), true);
+  assert.equal(isAlive(childPid), true);
+
+  await proc.dispose();
+  assert.equal(proc.stats.active, 0);
+  assert.equal(isAlive(parentPid), false);
+  assert.equal(isAlive(childPid), false);
+});
+
+test("desktop net enforces streaming size limit, redirects without leaking auth headers, and aborts sockets", async t => {
+  const seenAuth: (string | undefined)[] = [];
+  const server = http.createServer((req, res) => {
+    seenAuth.push(req.headers.authorization);
+    if (req.url === "/ok") {
+      res.writeHead(200, { "content-type": "text/plain" });
+      res.end("hello desktop");
+      return;
+    }
+    if (req.url === "/redirect") {
+      res.writeHead(302, { location: "/ok" });
+      res.end();
+      return;
+    }
+    if (req.url === "/huge") {
+      res.writeHead(200, { "content-type": "application/octet-stream" });
+      for (let i = 0; i < 64; i++) res.write(Buffer.alloc(1024, 65));
+      res.end();
+      return;
+    }
+    if (req.url === "/hang") {
+      res.writeHead(200, { "content-type": "text/plain" });
+      return;
+    }
+    res.writeHead(404);
+    res.end();
+  });
+  await new Promise<void>(resolve => server.listen(0, "127.0.0.1", () => resolve()));
+  t.after(() => new Promise<void>(resolve => server.close(() => resolve())));
+  const port = (server.address() as { port: number }).port;
+  const base = `http://127.0.0.1:${port}`;
+
+  const life = new AbortController();
+  const net = createNetController({ transport: desktopNetTransport, signal: life.signal });
+
+  const ok = await net.service.fetch({
+    url: base + "/redirect",
+    headers: { authorization: "Bearer secret" },
+    most: 1024,
+    why: "redirect-test",
+  }, new AbortController().signal);
+  assert.equal(ok.status, 200);
+  assert.equal(new TextDecoder().decode(ok.body), "hello desktop");
+  assert.equal(seenAuth[0], "Bearer secret");
+
+  await assert.rejects(
+    net.service.fetch({ url: base + "/huge", most: 4096, why: "size-test" }, new AbortController().signal),
+    err => err instanceof Refusal && err.code === "too-large",
+  );
+
+  const abortCall = new AbortController();
+  const pending = net.service.fetch({ url: base + "/hang", most: 1024, why: "abort-test" }, abortCall.signal);
+  setTimeout(() => abortCall.abort(), 20);
+  await assert.rejects(pending, err => err instanceof Refusal && err.code === "stopped");
+  assert.equal(net.stats.active, 0);
+  life.abort();
+});

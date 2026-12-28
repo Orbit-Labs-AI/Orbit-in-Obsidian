@@ -1,4 +1,4 @@
-import { requestUrl } from "obsidian";
+import type { RequestUrlParam, RequestUrlResponse } from "obsidian";
 import { Refusal } from "../../kernel/index.ts";
 import type { Net, NetRequest, NetResponse } from "./contract.ts";
 
@@ -168,48 +168,53 @@ export function createNetController(options: {
   };
 }
 
-export const obsidianRequestUrlTransport: NetTransport = async (request, signal) => {
-  if (signal.aborted) throw stoppedRefusal();
-  const headers: Record<string, string> = {};
-  if (request.headers) {
-    for (const [k, v] of Object.entries(request.headers)) headers[k] = v;
-  }
-  let body: string | ArrayBuffer | undefined;
-  if (typeof request.body === "string") {
-    body = request.body;
-  } else if (request.body instanceof Uint8Array) {
-    body = request.body.buffer.slice(request.body.byteOffset, request.body.byteOffset + request.body.byteLength) as ArrayBuffer;
-  }
-  const abortPromise = new Promise<never>((_, reject) => {
-    signal.addEventListener("abort", () => reject(stoppedRefusal()), { once: true });
-  });
-  const response = await Promise.race([
-    requestUrl({
-      url: request.url,
-      method: request.method ?? "GET",
-      headers,
-      ...(body !== undefined ? { body } : {}),
-      throw: false,
-    }),
-    abortPromise,
-  ]);
-  const contentLength = Number(response.headers["content-length"] ?? response.headers["Content-Length"]);
-  if (Number.isFinite(contentLength) && contentLength > request.most) throw tooLargeRefusal(request.most);
-  const bytes = new Uint8Array(response.arrayBuffer);
-  if (bytes.byteLength > request.most) throw tooLargeRefusal(request.most);
-  const outHeaders: Record<string, string> = {};
-  for (const [k, v] of Object.entries(response.headers)) outHeaders[k.toLowerCase()] = v;
-  return { status: response.status, headers: outHeaders, body: bytes };
-};
+export function createRequestUrlTransport(
+  requestUrl: (request: RequestUrlParam) => Promise<RequestUrlResponse>,
+): NetTransport {
+  return async (request, signal) => {
+    if (signal.aborted) throw stoppedRefusal();
+    const headers: Record<string, string> = {};
+    if (request.headers) {
+      for (const [k, v] of Object.entries(request.headers)) headers[k] = v;
+    }
+    let body: string | ArrayBuffer | undefined;
+    if (typeof request.body === "string") {
+      body = request.body;
+    } else if (request.body instanceof Uint8Array) {
+      body = request.body.buffer.slice(request.body.byteOffset, request.body.byteOffset + request.body.byteLength) as ArrayBuffer;
+    }
+    const abortPromise = new Promise<never>((_, reject) => {
+      signal.addEventListener("abort", () => reject(stoppedRefusal()), { once: true });
+    });
+    const response = await Promise.race([
+      requestUrl({
+        url: request.url,
+        method: request.method ?? "GET",
+        headers,
+        ...(body !== undefined ? { body } : {}),
+        throw: false,
+      }),
+      abortPromise,
+    ]);
+    const contentLength = Number(response.headers["content-length"] ?? response.headers["Content-Length"]);
+    if (Number.isFinite(contentLength) && contentLength > request.most) throw tooLargeRefusal(request.most);
+    const bytes = new Uint8Array(response.arrayBuffer);
+    if (bytes.byteLength > request.most) throw tooLargeRefusal(request.most);
+    const outHeaders: Record<string, string> = {};
+    for (const [k, v] of Object.entries(response.headers)) outHeaders[k.toLowerCase()] = v;
+    return { status: response.status, headers: outHeaders, body: bytes };
+  };
+}
 
 export async function createObsidianNet(options: {
   readonly desktop: boolean;
+  readonly requestUrl: (request: RequestUrlParam) => Promise<RequestUrlResponse>;
   readonly isOnline?: () => boolean;
   readonly maxConcurrent?: number;
   readonly maxBytes?: number;
   readonly signal: AbortSignal;
 }): Promise<NetController> {
-  let transport: NetTransport = obsidianRequestUrlTransport;
+  let transport: NetTransport = createRequestUrlTransport(options.requestUrl);
   if (options.desktop) {
     const desktopNet = await import("../desktop/net.ts");
     transport = desktopNet.desktopNetTransport;
