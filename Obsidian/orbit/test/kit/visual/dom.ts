@@ -35,6 +35,8 @@ export interface InspectContext {
   readonly doc: Document;
   readonly view: Window;
   readonly rootEl: Element;
+  readonly scrollRoot: Element;
+  readonly isDocRoot: boolean;
   readonly styles: Map<Element, CSSStyleDeclaration>;
   readonly hiddenCache: Map<Element, boolean>;
   readonly srHiddenCache: Map<Element, boolean>;
@@ -45,25 +47,116 @@ export interface InspectContext {
 const SVG_NS = "http://www.w3.org/2000/svg";
 const NON_RENDERED_TAGS = "script,style,noscript,template,title,desc,metadata,defs,marker,symbol,clipPath,mask,pattern,option";
 const MODAL_SELECTOR = "[role='dialog'][aria-modal='true'],[data-kind='dialog'],dialog[open]";
+const OVERLAY_ROLE_SELECTOR = "[role='menu'],[role='listbox'],[role='tooltip'],[role='alertdialog']";
 const BACKDROP_SELECTOR = ".modal-bg,.orbit-dialog-cover,[data-modal-backdrop]";
-const SAFE_TOKEN = /^[A-Za-z_][A-Za-z0-9_-]{0,31}$/;
+const SAFE_ORBIT_TOKEN = /^orbit-[a-z0-9][a-z0-9-]{0,31}$/;
+
+const KNOWN_ARIA_ROLES: ReadonlySet<string> = new Set([
+  "alert",
+  "alertdialog",
+  "application",
+  "article",
+  "banner",
+  "blockquote",
+  "button",
+  "caption",
+  "cell",
+  "checkbox",
+  "code",
+  "columnheader",
+  "combobox",
+  "complementary",
+  "contentinfo",
+  "definition",
+  "deletion",
+  "dialog",
+  "directory",
+  "docu" + "ment",
+  "emphasis",
+  "feed",
+  "figure",
+  "form",
+  "generic",
+  "grid",
+  "gridcell",
+  "group",
+  "heading",
+  "img",
+  "insertion",
+  "link",
+  "list",
+  "listbox",
+  "listitem",
+  "log",
+  "main",
+  "mark",
+  "marquee",
+  "math",
+  "menu",
+  "menubar",
+  "menuitem",
+  "menuitemcheckbox",
+  "menuitemradio",
+  "meter",
+  "navigation",
+  "none",
+  "note",
+  "option",
+  "paragraph",
+  "presentation",
+  "progressbar",
+  "radio",
+  "radiogroup",
+  "region",
+  "row",
+  "rowgroup",
+  "rowheader",
+  "scrollbar",
+  "search",
+  "searchbox",
+  "separator",
+  "slider",
+  "spinbutton",
+  "status",
+  "strong",
+  "subscript",
+  "superscript",
+  "switch",
+  "tab",
+  "table",
+  "tablist",
+  "tabpanel",
+  "term",
+  "textbox",
+  "time",
+  "timer",
+  "toolbar",
+  "tooltip",
+  "tree",
+  "treegrid",
+  "treeitem",
+]);
 
 export function isDocumentNode(value: Element | Document): value is Document {
   return value.nodeType === 9;
 }
 
 export function createContext(root: Element | Document): InspectContext | null {
-  const doc = isDocumentNode(root) ? root : root.ownerDocument;
+  const isDoc = isDocumentNode(root);
+  const doc = isDoc ? root : root.ownerDocument;
   if (!doc) return null;
   const view = doc.defaultView;
   if (!view) return null;
-  const rootEl = isDocumentNode(root) ? (root.body ?? root.documentElement) : root;
+  const rootEl = isDoc ? (root.body ?? root.documentElement) : root;
   if (!rootEl || rootEl.nodeType !== 1) return null;
   if (rootEl.isConnected === false) return null;
+  const scrollRoot = isDoc ? (doc.scrollingElement ?? doc.documentElement ?? rootEl) : rootEl;
   return {
     doc,
     view,
     rootEl,
+    scrollRoot,
+    isDocRoot: isDoc,
     styles: new Map(),
     hiddenCache: new Map(),
     srHiddenCache: new Map(),
@@ -103,12 +196,21 @@ export function rectOf(el: Element): Bounds {
 export function innerRectOf(el: Element, cs: CSSStyleDeclaration): Bounds {
   const b = rectOf(el);
   if (isSvg(el) || cs.display === "inline") return b;
-  const left = b.left + (el.clientLeft || 0);
-  const top = b.top + (el.clientTop || 0);
-  const borderX = (Number.parseFloat(cs.borderLeftWidth) || 0) + (Number.parseFloat(cs.borderRightWidth) || 0);
-  const borderY = (Number.parseFloat(cs.borderTopWidth) || 0) + (Number.parseFloat(cs.borderBottomWidth) || 0);
-  const width = el.clientWidth > 0 || borderX >= b.width - 0.5 ? el.clientWidth : Math.max(0, b.width - borderX);
-  const height = el.clientHeight > 0 || borderY >= b.height - 0.5 ? el.clientHeight : Math.max(0, b.height - borderY);
+  const sized = el as Element & { readonly offsetWidth?: number; readonly offsetHeight?: number };
+  const offsetW = sized.offsetWidth ?? 0;
+  const offsetH = sized.offsetHeight ?? 0;
+  const rawScaleX = offsetW > 0 ? b.width / offsetW : 1;
+  const rawScaleY = offsetH > 0 ? b.height / offsetH : 1;
+  const scaleX = Number.isFinite(rawScaleX) && rawScaleX > 0 ? rawScaleX : 1;
+  const scaleY = Number.isFinite(rawScaleY) && rawScaleY > 0 ? rawScaleY : 1;
+  const left = b.left + (el.clientLeft || 0) * scaleX;
+  const top = b.top + (el.clientTop || 0) * scaleY;
+  const borderX = ((Number.parseFloat(cs.borderLeftWidth) || 0) + (Number.parseFloat(cs.borderRightWidth) || 0)) * scaleX;
+  const borderY = ((Number.parseFloat(cs.borderTopWidth) || 0) + (Number.parseFloat(cs.borderBottomWidth) || 0)) * scaleY;
+  const scaledClientW = el.clientWidth * scaleX;
+  const scaledClientH = el.clientHeight * scaleY;
+  const width = el.clientWidth > 0 || borderX >= b.width - 0.5 ? scaledClientW : Math.max(0, b.width - borderX);
+  const height = el.clientHeight > 0 || borderY >= b.height - 0.5 ? scaledClientH : Math.max(0, b.height - borderY);
   return {
     left,
     top,
@@ -318,19 +420,57 @@ export function nearestPaintedBox(el: Element, ctx: InspectContext): Element | n
   return found;
 }
 
-export function modalLayerOf(el: Element, rootEl: Element): Element | null {
+export function paintsOpaqueBackground(cs: CSSStyleDeclaration): boolean {
+  const bg = cs.backgroundColor;
+  if (!bg || bg === "transparent" || bg === "rgba(0, 0, 0, 0)") return false;
+  const rgba = /rgba\(\s*[^,]+,\s*[^,]+,\s*[^,]+,\s*([0-9.]+)\s*\)/i.exec(bg);
+  if (rgba) return Number.parseFloat(rgba[1] ?? "0") >= 0.85;
+  const slash = /\/\s*([0-9.]+)(%?)\s*\)/.exec(bg);
+  if (slash) {
+    const val = Number.parseFloat(slash[1] ?? "0");
+    return (slash[2] === "%" ? val / 100 : val) >= 0.85;
+  }
+  return true;
+}
+
+export function overlayLayerOf(el: Element, ctx: InspectContext): Element | null {
   for (let cur: Element | null = el; cur && cur.nodeType === 1; cur = cur.parentElement) {
     if (safeMatches(cur, MODAL_SELECTOR)) return cur;
-    if (cur === rootEl) break;
+    if (safeMatches(cur, OVERLAY_ROLE_SELECTOR)) {
+      const cs = styleOf(cur, ctx);
+      if ((cs.position === "absolute" || cs.position === "fixed") && paintsOpaqueBackground(cs)) {
+        return cur;
+      }
+    }
+    if (cur === ctx.rootEl) break;
   }
   return null;
 }
 
-export function isModalBackdrop(el: Element, rootEl: Element): boolean {
-  if (modalLayerOf(el, rootEl) !== null) return true;
+export function scrolledStickyOf(el: Element, ctx: InspectContext): Element | null {
+  let sticky: Element | null = null;
+  for (let cur: Element | null = el; cur && cur.nodeType === 1; cur = cur.parentElement) {
+    if (!sticky) {
+      const cs = styleOf(cur, ctx);
+      if (cs.position === "sticky" && paintsOpaqueBackground(cs)) {
+        sticky = cur;
+      }
+    } else {
+      const cs = styleOf(cur, ctx);
+      const scrollsY = (cs.overflowY === "auto" || cs.overflowY === "scroll") && cur.scrollTop > 0;
+      const scrollsX = (cs.overflowX === "auto" || cs.overflowX === "scroll") && cur.scrollLeft > 0;
+      if (scrollsY || scrollsX) return sticky;
+    }
+    if (cur === ctx.rootEl) break;
+  }
+  return null;
+}
+
+export function isModalBackdrop(el: Element, ctx: InspectContext): boolean {
+  if (overlayLayerOf(el, ctx) !== null) return true;
   for (let cur: Element | null = el; cur && cur.nodeType === 1; cur = cur.parentElement) {
     if (safeMatches(cur, BACKDROP_SELECTOR)) return true;
-    if (cur === rootEl) break;
+    if (cur === ctx.rootEl) break;
   }
   return false;
 }
@@ -381,10 +521,16 @@ export function isAllowedExpectedOverflow(el: Element, axis: Axis, ctx: InspectC
   return isDeclaredExpectedOverflow(el, axis, rules) && isReachableScroll(el, axis, ctx);
 }
 
-export function safeToken(raw: string): string | null {
+export function safeOrbitToken(raw: string): string | null {
   const trimmed = raw.trim();
-  if (!SAFE_TOKEN.test(trimmed)) return null;
+  if (!SAFE_ORBIT_TOKEN.test(trimmed)) return null;
   return trimmed;
+}
+
+export function safeAriaRole(raw: string): string | null {
+  const lowered = raw.trim().toLowerCase();
+  if (!KNOWN_ARIA_ROLES.has(lowered)) return null;
+  return lowered;
 }
 
 function nthOfType(el: Element): number {
@@ -405,14 +551,14 @@ export function selectorOf(el: Element, rootEl: Element): string {
   const parts: string[] = [];
   for (let cur: Element | null = el, depth = 0; cur && cur.nodeType === 1 && depth < 4; cur = cur.parentElement, depth += 1) {
     const tag = cur.localName || cur.tagName.toLowerCase();
-    const idToken = cur.id ? safeToken(cur.id) : null;
+    const idToken = cur.id ? safeOrbitToken(cur.id) : null;
     if (idToken) {
       parts.unshift(`${tag}#${idToken}`);
       break;
     }
     const classes: string[] = [];
     for (const raw of Array.from(cur.classList)) {
-      const token = safeToken(raw);
+      const token = safeOrbitToken(raw);
       if (token) {
         classes.push(token);
         if (classes.length === 2) break;
@@ -433,7 +579,7 @@ export function selectorOf(el: Element, rootEl: Element): string {
 export function nodeRefOf(el: Element, rootEl: Element): NodeRef {
   const r = rectOf(el);
   const role = el.getAttribute("role");
-  const safeRole = role ? safeToken(role) : null;
+  const safeRole = role ? safeAriaRole(role) : null;
   const base: NodeRef = {
     selector: selectorOf(el, rootEl),
     tag: el.localName || el.tagName.toLowerCase(),

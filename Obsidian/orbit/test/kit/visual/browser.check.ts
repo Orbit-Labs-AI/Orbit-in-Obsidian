@@ -6,19 +6,16 @@ import { stripTypeScriptTypes } from "node:module";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import type { Readable, Writable } from "node:stream";
-import { test } from "node:test";
+
 import type { Finding } from "./inspect.ts";
 
 interface CdpMessage {
   id?: number;
-  method?: string;
-  params?: Record<string, unknown>;
   result?: Record<string, unknown>;
   error?: { message: string };
 }
 
 const CHROME_PATHS = [
-  process.env.CHROME_PATH,
   "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome",
   "/Applications/Chromium.app/Contents/MacOS/Chromium",
   "/usr/bin/google-chrome",
@@ -39,8 +36,12 @@ const CHROME_FLAGS = [
 ];
 
 function findChrome(): string | null {
+  if (process.env.ORBIT_CHROME_PATH !== undefined) {
+    const explicit = process.env.ORBIT_CHROME_PATH.trim();
+    return explicit && existsSync(explicit) ? explicit : null;
+  }
   for (const candidate of CHROME_PATHS) {
-    if (candidate && existsSync(candidate)) return candidate;
+    if (existsSync(candidate)) return candidate;
   }
   return null;
 }
@@ -62,6 +63,7 @@ const FIXTURE_HTML = `<!doctype html>
   .expected-table { width: 100%; overflow-x: auto; overflow-y: hidden; border: 1px solid #ddd; }
   .expected-table-inner { width: 520px; height: 32px; display: flex; align-items: center; gap: 16px; }
   .trunc { width: 110px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .trunc-inner { display: block; width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
   .hard-clip { width: 90px; overflow: hidden; white-space: nowrap; }
   .clip-bar { width: 110px; height: 32px; overflow: hidden; display: flex; gap: 8px; }
   .clip-bar button { flex: none; width: 80px; height: 28px; }
@@ -78,12 +80,26 @@ const FIXTURE_HTML = `<!doctype html>
   .dialog-wide { width: 340px; height: 24px; }
   .blocked-scroll { width: 200px; height: 40px; overflow-x: auto; pointer-events: none; border: 1px solid #ccc; }
   .spill-card { width: 220px; padding: 8px; border: 1px solid #999; margin-top: 8px; }
-  .spill-btn { width: 390px; height: 28px; }
+  .spill-btn { width: 260px; height: 28px; }
+  .root-spill-btn { width: 390px; height: 28px; }
   .tiny-btn { width: 16px; height: 16px; padding: 0; }
   .modal-stage { position: relative; height: 80px; }
   .modal-bg-btn { position: absolute; left: 20px; top: 20px; width: 80px; height: 28px; }
   .modal-cover { position: absolute; inset: 0; background: rgba(0,0,0,0.2); }
   .modal-dialog { position: absolute; left: 10px; top: 10px; width: 180px; height: 60px; background: #fff; border: 1px solid #333; padding: 8px; }
+  .menu-stage { position: relative; height: 90px; margin-top: 8px; }
+  .open-menu { position: absolute; left: 0; top: 0; width: 180px; height: 80px; background: #fff; border: 1px solid #888; z-index: 5; }
+  .open-menu [role="menuitem"] { height: 28px; padding: 4px 8px; }
+  .sticky-stage { height: 80px; overflow-y: auto; border: 1px solid #ddd; margin-top: 8px; }
+  .sticky-head { position: sticky; top: 0; height: 28px; background: #eee; z-index: 2; }
+  .sticky-row { height: 24px; }
+  .glow-card { position: relative; width: 200px; height: 52px; overflow: hidden; border: 1px solid #bbb; padding: 8px; margin-top: 8px; }
+  .glow-shape { position: absolute; right: -40px; bottom: -40px; width: 90px; height: 90px; border-radius: 50%; background: #def; }
+  .glow-pseudo::after { content: ""; position: absolute; right: -40px; bottom: -40px; width: 90px; height: 90px; background: #def; }
+  .glow-cut-text { white-space: nowrap; }
+  .scale-wrap { height: 100px; margin-top: 8px; }
+  .scaled-ok { transform: scale(1.5); transform-origin: 0 0; width: 200px; height: 56px; overflow: hidden; border: 1px solid #888; padding: 4px; }
+  .scaled-bad { transform: scale(0.5); transform-origin: 0 0; width: 200px; height: 56px; overflow: hidden; border: 1px solid #888; }
   .sr-only { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
 </style>
 </head>
@@ -101,10 +117,35 @@ const FIXTURE_HTML = `<!doctype html>
     </div>
     <div class="row">
       <div class="trunc" title="Complete task title shown in native tooltip">Complete task title shown in native tooltip</div>
+      <button class="btn" style="width:120px" type="button" title="Complete task title revealed by parent button"><span class="trunc-inner">Complete task title revealed by parent button</span></button>
+      <div title="Complete task title revealed by parent container"><div class="trunc">Complete task title revealed by parent container</div></div>
       <div class="trunc" aria-describedby="tip-full">Complete task title with aria description</div>
       <span id="tip-full" hidden>Complete task title with aria description</span>
       <div class="trunc tree-cell">Complete task title revealed by host hint</div>
+      <div class="trunc" data-orbit-reveal="dialog">Complete task title with explicit reveal</div>
       <input type="text" style="width:120px;height:28px" value="Editable input value that scrolls with cursor keys">
+    </div>
+    <div class="glow-card"><span>Fits well</span><i aria-hidden="true" class="glow-shape"></i></div>
+    <div class="glow-card glow-pseudo"><span>Fits well with pseudo glow</span></div>
+    <div class="scale-wrap">
+      <div class="scaled-ok"><button class="btn" style="width:180px" type="button">Fits scaled</button></div>
+    </div>
+    <div class="menu-stage">
+      <p style="margin:0">Paragraph under open menu</p>
+      <button class="btn" type="button">Under</button>
+      <div class="open-menu" role="menu">
+        <div role="menuitem" tabindex="0">Rename</div>
+        <div role="menuitem" tabindex="0">Archive</div>
+      </div>
+    </div>
+    <div id="sticky-scroller" class="sticky-stage">
+      <div class="sticky-head">Sticky heading</div>
+      <div class="sticky-row">Row number 0</div>
+      <div class="sticky-row">Row number 1</div>
+      <div class="sticky-row">Row number 2</div>
+      <div class="sticky-row">Row number 3</div>
+      <div class="sticky-row">Row number 4</div>
+      <div class="sticky-row">Row number 5</div>
     </div>
     <button class="tiny-btn" hidden type="button">x</button>
     <button class="tiny-btn" style="display:none" type="button">x</button>
@@ -135,20 +176,29 @@ const FIXTURE_HTML = `<!doctype html>
     <div class="dialog-body">
       <div class="dialog-wide">Unexpected horizontal overflow inside dialog</div>
     </div>
-    <div class="blocked-scroll" data-orbit-expected-overflow="x">
+    <div class="blocked-scroll orbit-blocked-scroll" data-orbit-expected-overflow="x">
       <div class="dialog-wide">Unreachable scroll with pointer-events none</div>
     </div>
     <div class="hard-clip" data-orbit-expected-overflow="x">PrivateVaultNote2027 chopped hard without scroll</div>
-    <div class="trunc" id="/Users/alice/Private.md" data-path="/Users/alice/Private.md">PrivateVaultNote2027 truncated without any reveal</div>
+    <div class="glow-card orbit-glow-cut"><span class="glow-cut-text">Text that really overflows its decorative container box beyond right edge</span><i aria-hidden="true" class="glow-shape"></i></div>
+    <div class="trunc orbit-no-reveal" id="/Users/alice/Private.md" data-path="/Users/alice/Private.md">PrivateVaultNote2027 truncated without any reveal</div>
+    <div class="trunc orbit-unrelated-title" title="Open">Quarterly planning notes truncated with unrelated title</div>
+    <span id="short-hint" hidden>Press Enter</span>
+    <div class="trunc orbit-unrelated-desc" aria-describedby="short-hint">Quarterly planning notes truncated with unrelated description</div>
+    <div class="trunc orbit-unrelated-expanded" aria-expanded="false">Quarterly planning notes truncated with aria expanded false</div>
     <div class="clip-bar">
       <button type="button">First</button>
       <button class="cut-btn" type="button">Actions</button>
     </div>
+    <div class="scaled-bad"><button class="btn orbit-scaled-cut" style="width:300px;height:50px" type="button">Clipped scaled</button></div>
     <div class="spill-card">
-      <button class="spill-btn" type="button">Open system notification preferences</button>
+      <button class="spill-btn orbit-card-burst" type="button">Bursts painted card</button>
     </div>
+    <button class="root-spill-btn" type="button">Spills entire surface</button>
     <input class="clip-ph" type="text" style="width:90px;height:28px;padding:0 8px" placeholder="Very long placeholder that does not fit">
-    <button class="tiny-btn" type="button">x</button>
+    <div class="diary-of-alice-smith">
+      <button id="Salary-Alice-Smith-2027" role="AliceSecret" class="tiny-btn" type="button">x</button>
+    </div>
   </section>
 </body>
 </html>`;
@@ -219,10 +269,11 @@ function connectPipe(chrome: ChildProcess) {
   return { send };
 }
 
-test("controlled synthetic Chromium fixture verifies healthy, failing, narrow, hidden and detached popout layouts", async t => {
+async function runBrowserCheck(): Promise<void> {
   const chromePath = findChrome();
   if (!chromePath) {
-    t.skip("real Chrome binary not available");
+    console.error("visual geometry browser check cannot run: Chrome/Chromium binary not found (set ORBIT_CHROME_PATH)");
+    process.exitCode = 2;
     return;
   }
 
@@ -241,7 +292,7 @@ test("controlled synthetic Chromium fixture verifies healthy, failing, narrow, h
     await send(sessionId, "Runtime.enable");
     await send(sessionId, "Emulation.setDeviceMetricsOverride", {
       width: 480,
-      height: 1200,
+      height: 1600,
       deviceScaleFactor: 1,
       mobile: false,
     });
@@ -265,6 +316,8 @@ test("controlled synthetic Chromium fixture verifies healthy, failing, narrow, h
       returnByValue: true,
       expression: `(async () => {
         const { inspect } = await import("/inspect.ts");
+        const scroller = document.getElementById("sticky-scroller");
+        if (scroller) scroller.scrollTop = 40;
         const healthy = inspect(document.getElementById("healthy"), {
           mode: "desktop",
           canRevealText: ".tree-cell",
@@ -276,6 +329,15 @@ test("controlled synthetic Chromium fixture verifies healthy, failing, narrow, h
           mode: "touch",
           checks: ["small-target"],
         });
+
+        const frame = document.createElement("iframe");
+        frame.style.cssText = "width:300px;height:200px;border:0";
+        document.body.append(frame);
+        frame.contentDocument.open();
+        frame.contentDocument.write('<!doctype html><style>*{box-sizing:border-box;font:14px sans-serif}body{margin:0}</style><div class="orbit-abs-spill" style="position:absolute;left:0;top:0;width:540px;height:20px">wide</div>');
+        frame.contentDocument.close();
+        const absDocFindings = inspect(frame.contentDocument, { mode: "desktop" });
+        frame.remove();
 
         const pop = window.open("about:blank", "orbit-popout", "width=360,height=480");
         let popoutResult = null;
@@ -301,7 +363,7 @@ test("controlled synthetic Chromium fixture verifies healthy, failing, narrow, h
           pop.close();
           popoutResult = { distinctDoc, okFindings, badFindings, docFindings };
         }
-        return { healthy, failing, touchHealthy, popoutResult };
+        return { healthy, failing, touchHealthy, absDocFindings, popoutResult };
       })()`,
     }) as {
       result?: {
@@ -309,6 +371,7 @@ test("controlled synthetic Chromium fixture verifies healthy, failing, narrow, h
           healthy: Finding[];
           failing: Finding[];
           touchHealthy: Finding[];
+          absDocFindings: Finding[];
           popoutResult: {
             distinctDoc: boolean;
             okFindings: Finding[];
@@ -341,18 +404,34 @@ test("controlled synthetic Chromium fixture verifies healthy, failing, narrow, h
     assert.ok(failCodes.has("placeholder-clipped"));
     assert.ok(failCodes.has("target-too-small"));
 
-    const blockedScrollerFound = data.failing.some(
-      f => f.code === "container-horizontal-spill" && f.target.selector.includes("blocked-scroll"),
-    );
-    assert.equal(blockedScrollerFound, true);
+    const hasFailure = (code: Finding["code"], token: string) =>
+      data.failing.some(f => f.code === code && f.target.selector.includes(token));
+
+    assert.equal(hasFailure("container-horizontal-spill", "orbit-blocked-scroll"), true);
+    assert.equal(hasFailure("text-clipped", "orbit-glow-cut"), true);
+    assert.equal(hasFailure("truncated-without-reveal", "orbit-no-reveal"), true);
+    assert.equal(hasFailure("truncated-without-reveal", "orbit-unrelated-title"), true);
+    assert.equal(hasFailure("truncated-without-reveal", "orbit-unrelated-desc"), true);
+    assert.equal(hasFailure("truncated-without-reveal", "orbit-unrelated-expanded"), true);
+    assert.equal(hasFailure("element-clipped", "orbit-scaled-cut"), true);
+    assert.equal(hasFailure("element-horizontal-spill", "orbit-card-burst"), true);
 
     const serialized = JSON.stringify(data.failing);
     assert.equal(serialized.includes("PrivateVaultNote2027"), false);
     assert.equal(serialized.includes("/Users/alice"), false);
     assert.equal(serialized.includes("Private.md"), false);
+    assert.equal(serialized.includes("Salary"), false);
+    assert.equal(serialized.includes("Alice"), false);
+    assert.equal(serialized.includes("alice"), false);
+    assert.equal(serialized.includes("Smith"), false);
+    assert.equal(serialized.includes("diary"), false);
+    assert.equal(serialized.includes("Secret"), false);
 
     assert.ok(data.touchHealthy.length > 0);
     assert.ok(data.touchHealthy.every(f => f.code === "target-too-small"));
+
+    assert.ok(data.absDocFindings.some(f => f.code === "root-horizontal-spill"));
+    assert.ok(data.absDocFindings.some(f => f.code === "element-horizontal-spill" && f.target.selector.includes("orbit-abs-spill")));
 
     assert.ok(data.popoutResult, "expected detached popout window in Chromium");
     assert.equal(data.popoutResult.distinctDoc, true);
@@ -361,6 +440,8 @@ test("controlled synthetic Chromium fixture verifies healthy, failing, narrow, h
     assert.ok(popCodes.has("target-too-small"));
     assert.ok(popCodes.has("root-horizontal-spill") || popCodes.has("element-horizontal-spill"));
     assert.ok(data.popoutResult.docFindings.some(f => f.code === "target-too-small"));
+
+    console.log(`visual geometry browser check passed: healthy=0, failing=${data.failing.length} (${failCodes.size} codes), absDoc=${data.absDocFindings.length}, popout=ok`);
   } finally {
     if (pid) {
       try {
@@ -371,4 +452,6 @@ test("controlled synthetic Chromium fixture verifies healthy, failing, narrow, h
     await new Promise<void>(done => server.close(() => done()));
     rmSync(profile, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
   }
-});
+}
+
+await runBrowserCheck();

@@ -50,8 +50,12 @@ interface FakeElementInit {
   clientHeight?: number;
   clientLeft?: number;
   clientTop?: number;
+  offsetWidth?: number;
+  offsetHeight?: number;
   scrollWidth?: number;
   scrollHeight?: number;
+  scrollTop?: number;
+  scrollLeft?: number;
   style?: FakeStyleInit;
   textRects?: readonly FakeRect[];
   value?: string;
@@ -107,8 +111,12 @@ class FakeElement {
   clientHeight: number;
   clientLeft: number;
   clientTop: number;
+  offsetWidth: number;
+  offsetHeight: number;
   scrollWidth: number;
   scrollHeight: number;
+  scrollTop: number;
+  scrollLeft: number;
   styleData: Required<FakeStyleInit>;
   value: string;
   placeholder: string;
@@ -126,8 +134,12 @@ class FakeElement {
     this.clientTop = init.clientTop ?? 0;
     this.clientWidth = init.clientWidth ?? this.rect.width;
     this.clientHeight = init.clientHeight ?? this.rect.height;
+    this.offsetWidth = init.offsetWidth ?? this.rect.width;
+    this.offsetHeight = init.offsetHeight ?? this.rect.height;
     this.scrollWidth = init.scrollWidth ?? this.clientWidth;
     this.scrollHeight = init.scrollHeight ?? this.clientHeight;
+    this.scrollTop = init.scrollTop ?? 0;
+    this.scrollLeft = init.scrollLeft ?? 0;
     this.value = init.value ?? "";
     this.placeholder = init.placeholder ?? "";
     this.type = init.type ?? "";
@@ -352,6 +364,7 @@ class FakeDocument {
   readonly defaultView: FakeWindow;
   readonly documentElement: FakeElement;
   readonly body: FakeElement;
+  scrollingElement: FakeElement;
   hitTest: ((x: number, y: number) => FakeElement | null) | undefined;
 
   constructor(width = 1100, height = 800, coarse = false) {
@@ -368,6 +381,7 @@ class FakeDocument {
       clientWidth: width,
       clientHeight: height,
     });
+    this.scrollingElement = this.documentElement;
     this.documentElement.append(this.body);
   }
 
@@ -597,7 +611,7 @@ test("detects overlapping controls, overlapping text, and occluded controls whil
   });
   const bgBtn = doc.el({
     tag: "button",
-    classes: ["bg-btn"],
+    classes: ["orbit-bg-btn"],
     rect: { left: 200, top: 20, width: 80, height: 28 },
   });
   const modal = doc.el({
@@ -607,7 +621,7 @@ test("detects overlapping controls, overlapping text, and occluded controls whil
   });
   const modalBtn = doc.el({
     tag: "button",
-    classes: ["modal-ok"],
+    classes: ["orbit-modal-ok"],
     rect: { left: 200, top: 20, width: 80, height: 28 },
   });
   modal.append(modalBtn);
@@ -646,13 +660,13 @@ test("detects horizontal spill and honors explicit expected overflow only when s
   });
   const spillBtn = doc.el({
     tag: "button",
-    classes: ["open-settings"],
+    classes: ["orbit-open-settings"],
     text: "Open system",
     rect: { left: 160, top: 16, width: 160, height: 28 },
   });
   card.append(spillBtn);
   const unexpectedScroller = doc.el({
-    classes: ["dialog-body"],
+    classes: ["orbit-dialog-body"],
     rect: { left: 8, top: 80, width: 212, height: 80 },
     clientWidth: 212,
     clientHeight: 80,
@@ -661,7 +675,7 @@ test("detects horizontal spill and honors explicit expected overflow only when s
     style: { overflowX: "auto", overflowY: "auto" },
   });
   const allowedScroller = doc.el({
-    classes: ["wide-table"],
+    classes: ["orbit-wide-table"],
     attrs: { "data-orbit-expected-overflow": "x" },
     rect: { left: 8, top: 170, width: 212, height: 80 },
     clientWidth: 212,
@@ -671,7 +685,7 @@ test("detects horizontal spill and honors explicit expected overflow only when s
     style: { overflowX: "auto", overflowY: "auto" },
   });
   const fakeAllowed = doc.el({
-    classes: ["blocked-scroller"],
+    classes: ["orbit-blocked-scroller"],
     attrs: { "data-orbit-expected-overflow": "x" },
     rect: { left: 8, top: 260, width: 212, height: 60 },
     clientWidth: 212,
@@ -681,9 +695,10 @@ test("detects horizontal spill and honors explicit expected overflow only when s
     style: { overflowX: "auto", pointerEvents: "none" },
   });
   const hiddenAllowed = doc.el({
-    classes: ["hidden-claimed-scroll"],
+    classes: ["orbit-hidden-claimed-scroll"],
     attrs: { "data-orbit-expected-overflow": "x" },
     text: "Clipped despite attribute",
+    textRects: [{ left: 8, top: 340, width: 390, height: 18 }],
     rect: { left: 8, top: 330, width: 212, height: 40 },
     clientWidth: 212,
     clientHeight: 40,
@@ -709,8 +724,9 @@ test("distinguishes unreachable clipping from ellipsis with available full-text 
     rect: { left: 0, top: 0, width: 420, height: 420 },
   });
   const hardClip = doc.el({
-    classes: ["hard-clip"],
+    classes: ["orbit-hard-clip"],
     text: "Chopped text",
+    textRects: [{ left: 16, top: 19, width: 160, height: 18 }],
     rect: { left: 16, top: 16, width: 80, height: 24 },
     clientWidth: 80,
     clientHeight: 24,
@@ -719,8 +735,9 @@ test("distinguishes unreachable clipping from ellipsis with available full-text 
     style: { overflowX: "hidden" },
   });
   const badEllipsis = doc.el({
-    classes: ["no-reveal"],
+    classes: ["orbit-no-reveal"],
     text: "Truncated without reveal",
+    textRects: [{ left: 16, top: 55, width: 180, height: 18 }],
     rect: { left: 16, top: 52, width: 80, height: 24 },
     clientWidth: 80,
     clientHeight: 24,
@@ -729,9 +746,10 @@ test("distinguishes unreachable clipping from ellipsis with available full-text 
     style: { overflowX: "hidden", textOverflow: "ellipsis" },
   });
   const emptyTitleEllipsis = doc.el({
-    classes: ["empty-title"],
+    classes: ["orbit-empty-title"],
     attrs: { title: "   " },
     text: "Whitespace title fails",
+    textRects: [{ left: 16, top: 91, width: 180, height: 18 }],
     rect: { left: 16, top: 88, width: 80, height: 24 },
     clientWidth: 80,
     clientHeight: 24,
@@ -740,9 +758,10 @@ test("distinguishes unreachable clipping from ellipsis with available full-text 
     style: { overflowX: "hidden", textOverflow: "ellipsis" },
   });
   const goodTitle = doc.el({
-    classes: ["with-title"],
+    classes: ["orbit-with-title"],
     attrs: { title: "Complete accessible title" },
     text: "Complete accessible title",
+    textRects: [{ left: 16, top: 127, width: 180, height: 18 }],
     rect: { left: 16, top: 124, width: 80, height: 24 },
     clientWidth: 80,
     clientHeight: 24,
@@ -757,9 +776,10 @@ test("distinguishes unreachable clipping from ellipsis with available full-text 
     rect: { left: 0, top: 0, width: 0, height: 0 },
   });
   const goodDescribed = doc.el({
-    classes: ["with-described"],
+    classes: ["orbit-with-described"],
     attrs: { "aria-describedby": "full-tip" },
     text: "Complete described text",
+    textRects: [{ left: 16, top: 163, width: 180, height: 18 }],
     rect: { left: 16, top: 160, width: 80, height: 24 },
     clientWidth: 80,
     clientHeight: 24,
@@ -768,9 +788,10 @@ test("distinguishes unreachable clipping from ellipsis with available full-text 
     style: { overflowX: "hidden", textOverflow: "ellipsis" },
   });
   const brokenDescribed = doc.el({
-    classes: ["dangling-described"],
+    classes: ["orbit-dangling-described"],
     attrs: { "aria-describedby": "does-not-exist" },
     text: "Broken reference",
+    textRects: [{ left: 16, top: 199, width: 180, height: 18 }],
     rect: { left: 16, top: 196, width: 80, height: 24 },
     clientWidth: 80,
     clientHeight: 24,
@@ -779,8 +800,9 @@ test("distinguishes unreachable clipping from ellipsis with available full-text 
     style: { overflowX: "hidden", textOverflow: "ellipsis" },
   });
   const goodOptionReveal = doc.el({
-    classes: ["tree-cell"],
+    classes: ["orbit-tree-cell", "tree-cell"],
     text: "Hinted by option",
+    textRects: [{ left: 16, top: 235, width: 180, height: 18 }],
     rect: { left: 16, top: 232, width: 80, height: 24 },
     clientWidth: 80,
     clientHeight: 24,
@@ -789,8 +811,9 @@ test("distinguishes unreachable clipping from ellipsis with available full-text 
     style: { overflowX: "hidden", textOverflow: "ellipsis" },
   });
   const vScroll = doc.el({
-    classes: ["v-scroll"],
+    classes: ["orbit-v-scroll"],
     text: "Tall vertical content",
+    textRects: [{ left: 16, top: 270, width: 180, height: 220 }],
     rect: { left: 16, top: 268, width: 200, height: 60 },
     clientWidth: 200,
     clientHeight: 60,
@@ -799,7 +822,7 @@ test("distinguishes unreachable clipping from ellipsis with available full-text 
     style: { overflowY: "auto" },
   });
   const clipParent = doc.el({
-    classes: ["clip-bar"],
+    classes: ["orbit-clip-bar"],
     rect: { left: 16, top: 340, width: 100, height: 32 },
     clientWidth: 100,
     clientHeight: 32,
@@ -809,7 +832,7 @@ test("distinguishes unreachable clipping from ellipsis with available full-text 
   });
   const cutButton = doc.el({
     tag: "button",
-    classes: ["cut-action"],
+    classes: ["orbit-cut-action"],
     text: "Actions",
     rect: { left: 96, top: 342, width: 64, height: 28 },
   });
@@ -843,7 +866,7 @@ test("detects undersized targets for desktop, touch auto-detection, and detached
   });
   const tiny = popoutDoc.el({
     tag: "button",
-    classes: ["tiny-btn"],
+    classes: ["orbit-tiny-btn"],
     rect: { left: 60, top: 16, width: 18, height: 18 },
   });
   popoutDoc.body.append(btn, tiny);
@@ -938,8 +961,13 @@ test("boundary tolerances, line-clamp reveal, editable input value vs crushed he
     rect: { left: 75, top: 16, width: 60, height: 28 },
   });
   const clampedNoReveal = doc.el({
-    classes: ["clamp-bad"],
+    classes: ["orbit-clamp-bad"],
     text: "Multi-line clamped text",
+    textRects: [
+      { left: 16, top: 60, width: 116, height: 18 },
+      { left: 16, top: 78, width: 116, height: 18 },
+      { left: 16, top: 96, width: 116, height: 18 },
+    ],
     rect: { left: 16, top: 60, width: 120, height: 36 },
     clientWidth: 120,
     clientHeight: 36,
@@ -948,9 +976,14 @@ test("boundary tolerances, line-clamp reveal, editable input value vs crushed he
     style: { overflowY: "hidden", webkitLineClamp: "2" },
   });
   const clampedWithReveal = doc.el({
-    classes: ["clamp-good"],
+    classes: ["orbit-clamp-good"],
     attrs: { "data-orbit-reveal": "dialog" },
     text: "Multi-line clamped text",
+    textRects: [
+      { left: 16, top: 110, width: 116, height: 18 },
+      { left: 16, top: 128, width: 116, height: 18 },
+      { left: 16, top: 146, width: 116, height: 18 },
+    ],
     rect: { left: 16, top: 110, width: 120, height: 36 },
     clientWidth: 120,
     clientHeight: 36,
@@ -972,7 +1005,7 @@ test("boundary tolerances, line-clamp reveal, editable input value vs crushed he
   const crushedInput = doc.el({
     tag: "input",
     type: "text",
-    classes: ["crushed-input"],
+    classes: ["orbit-crushed-input"],
     value: "Cut",
     rect: { left: 16, top: 200, width: 120, height: 24 },
     clientWidth: 120,
@@ -981,7 +1014,7 @@ test("boundary tolerances, line-clamp reveal, editable input value vs crushed he
   });
   const ignoredTiny = doc.el({
     tag: "button",
-    classes: ["ignored-btn"],
+    classes: ["orbit-ignored-btn", "ignored-btn"],
     rect: { left: 200, top: 16, width: 10, height: 10 },
   });
   root.append(touchA, touchB, clampedNoReveal, clampedWithReveal, healthyInput, crushedInput, ignoredTiny);
@@ -1003,7 +1036,7 @@ test("a truncated text passes only when its reveal holds the full text, also fro
   const root = doc.el({ rect: { left: 0, top: 0, width: 420, height: 200 } });
   const fullText = "Quarterly planning notes";
   const line = (name: string, top: number, attrs: Readonly<Record<string, string>>) => doc.el({
-    classes: [name],
+    classes: [`orbit-${name}`],
     attrs,
     text: fullText,
     textRects: [{ left: 16, top: top + 3, width: 180, height: 18 }],
@@ -1038,7 +1071,7 @@ test("a box that clips only decoration is not reported as clipping its text", ()
   const root = doc.el({ rect: { left: 0, top: 0, width: 420, height: 200 } });
   const card = (name: string, top: number, textWidth: number) => {
     const box = doc.el({
-      classes: [name],
+      classes: [`orbit-${name}`],
       text: "Fits well",
       textRects: [{ left: 16, top: top + 8, width: textWidth, height: 18 }],
       rect: { left: 16, top, width: 200, height: 60 },
@@ -1073,8 +1106,8 @@ test("a control that bursts out of its painted card is reported although the sur
     style: { backgroundColor: "rgb(240, 240, 240)" },
   });
   card.append(
-    doc.el({ tag: "button", classes: ["inside"], rect: { left: 24, top: 24, width: 80, height: 28 } }),
-    doc.el({ tag: "button", classes: ["burst"], rect: { left: 120, top: 24, width: 140, height: 28 } }),
+    doc.el({ tag: "button", classes: ["orbit-inside"], rect: { left: 24, top: 24, width: 80, height: 28 } }),
+    doc.el({ tag: "button", classes: ["orbit-burst"], rect: { left: 120, top: 24, width: 140, height: 28 } }),
   );
   root.append(card);
   doc.body.append(root);
@@ -1083,4 +1116,200 @@ test("a control that bursts out of its painted card is reported although the sur
   assert.deepEqual(spills.map(f => f.code), ["element-horizontal-spill"]);
   assert.equal(spills[0]?.target.selector.includes("burst"), true);
   assert.equal(spills[0]?.metrics.overflowPx, 44);
+});
+
+test("rejects incidental description, tooltip or aria-expanded while honoring ancestor full-text reveals", () => {
+  const doc = new FakeDocument(420, 640, false);
+  const root = doc.el({ rect: { left: 0, top: 0, width: 420, height: 300 } });
+  const fullText = "Quarterly architecture review notes";
+  const makeCut = (name: string, top: number, attrs: Readonly<Record<string, string>>) => doc.el({
+    classes: [`orbit-${name}`],
+    attrs,
+    text: fullText,
+    textRects: [{ left: 16, top: top + 3, width: 220, height: 18 }],
+    rect: { left: 16, top, width: 90, height: 24 },
+    clientWidth: 90,
+    clientHeight: 24,
+    scrollWidth: 220,
+    scrollHeight: 24,
+    style: { overflowX: "hidden", textOverflow: "ellipsis" },
+  });
+  const shortHint = doc.el({ id: "hint-short", attrs: { hidden: "" }, text: "Press Enter", rect: { left: 0, top: 0, width: 0, height: 0 } });
+  const fullHint = doc.el({ id: "hint-full", attrs: { hidden: "" }, text: `Full title: ${fullText}`, rect: { left: 0, top: 0, width: 0, height: 0 } });
+  const ancestorDiv = doc.el({ attrs: { title: fullText }, rect: { left: 16, top: 132, width: 100, height: 26 } });
+  ancestorDiv.append(makeCut("ancestor-div-title", 132, {}));
+  const ancestorBtn = doc.el({ tag: "button", attrs: { "aria-describedby": "hint-full" }, rect: { left: 16, top: 168, width: 100, height: 28 } });
+  ancestorBtn.append(makeCut("ancestor-btn-desc", 170, {}));
+  const withSr = makeCut("sr-child-title", 206, { title: fullText });
+  withSr.append(doc.el({
+    tag: "span",
+    text: "Hidden helper",
+    rect: { left: 16, top: 206, width: 1, height: 1 },
+    style: { position: "absolute", clipPath: "inset(50%)", overflowX: "hidden", overflowY: "hidden" },
+  }));
+  root.append(
+    shortHint,
+    fullHint,
+    makeCut("bad-desc", 16, { "aria-describedby": "hint-short" }),
+    makeCut("bad-tooltip", 52, { "data-tooltip": "Open" }),
+    makeCut("bad-expanded", 88, { "aria-expanded": "false" }),
+    ancestorDiv,
+    ancestorBtn,
+    withSr,
+  );
+  doc.body.append(root);
+
+  const selectors = runInspect(root, { checks: ["unreachable-clipping"] }).map(f => f.target.selector);
+  assert.equal(selectors.some(s => s.includes("bad-desc")), true);
+  assert.equal(selectors.some(s => s.includes("bad-tooltip")), true);
+  assert.equal(selectors.some(s => s.includes("bad-expanded")), true);
+  assert.equal(selectors.some(s => s.includes("ancestor-div-title")), false);
+  assert.equal(selectors.some(s => s.includes("ancestor-btn-desc")), false);
+  assert.equal(selectors.some(s => s.includes("sr-child-title")), false);
+});
+
+test("strips name-like ids, non-orbit classes and unknown roles while preserving orbit tokens and ARIA roles", () => {
+  const doc = new FakeDocument(420, 640, false);
+  const root = doc.el({ classes: ["diary-of-alice-smith"], rect: { left: 0, top: 0, width: 420, height: 200 } });
+  const leaky = doc.el({
+    tag: "button",
+    id: "Salary-Alice-Smith-2027",
+    classes: ["alice-personal-note"],
+    attrs: { role: "AliceSecret" },
+    rect: { left: 12, top: 12, width: 10, height: 10 },
+  });
+  const safe = doc.el({
+    tag: "div",
+    id: "orbit-action-save",
+    classes: ["orbit-compact-btn"],
+    attrs: { role: "button", tabindex: "0" },
+    rect: { left: 40, top: 12, width: 10, height: 10 },
+  });
+  root.append(leaky, safe);
+  doc.body.append(root);
+
+  const findings = runInspect(root, { checks: ["small-target"] });
+  assert.equal(findings.length, 2);
+  const serialized = JSON.stringify(findings);
+  assert.equal(serialized.includes("Alice"), false);
+  assert.equal(serialized.includes("alice"), false);
+  assert.equal(serialized.includes("Salary"), false);
+  assert.equal(serialized.includes("Smith"), false);
+  assert.equal(serialized.includes("diary"), false);
+  assert.equal(serialized.includes("Secret"), false);
+  assert.equal(findings[0]?.target.selector, "div>button");
+  assert.equal(findings[0]?.target.role, undefined);
+  assert.equal(findings[1]?.target.selector, "div#orbit-action-save");
+  assert.equal(findings[1]?.target.role, "button");
+});
+
+test("handles scaled containers, document scrollingElement absolute spill, opaque overlays and scrolled sticky headers", () => {
+  const doc = new FakeDocument(300, 400, false);
+  doc.body.rect = { left: 0, top: 0, width: 300, height: 0 };
+  doc.body.clientWidth = 300;
+  doc.body.clientHeight = 0;
+  doc.body.scrollWidth = 300;
+  doc.body.scrollHeight = 0;
+  doc.documentElement.scrollWidth = 600;
+  const wideAbs = doc.el({
+    classes: ["orbit-abs-wide"],
+    rect: { left: 0, top: 0, width: 600, height: 24 },
+    style: { position: "absolute" },
+  });
+  doc.body.append(wideAbs);
+  const docSpills = runInspect(doc, { checks: ["horizontal-spill"] });
+  assert.ok(docSpills.some(f => f.code === "root-horizontal-spill"));
+  assert.ok(docSpills.some(f => f.code === "element-horizontal-spill" && f.target.selector.includes("abs-wide")));
+
+  const doc2 = new FakeDocument(500, 500, false);
+  const surface = doc2.el({ rect: { left: 0, top: 0, width: 500, height: 500 } });
+  const scaledOk = doc2.el({
+    classes: ["orbit-scaled-ok"],
+    rect: { left: 10, top: 10, width: 303, height: 93 },
+    offsetWidth: 202,
+    offsetHeight: 62,
+    clientLeft: 1,
+    clientTop: 1,
+    clientWidth: 200,
+    clientHeight: 60,
+    style: { overflowX: "hidden", overflowY: "hidden", transform: "scale(1.5)" },
+  });
+  scaledOk.append(doc2.el({
+    tag: "button",
+    classes: ["orbit-scaled-fit"],
+    rect: { left: 11.5, top: 11.5, width: 270, height: 42 },
+  }));
+  const scaledBad = doc2.el({
+    classes: ["orbit-scaled-bad"],
+    rect: { left: 10, top: 120, width: 100, height: 30 },
+    offsetWidth: 200,
+    offsetHeight: 60,
+    clientWidth: 200,
+    clientHeight: 60,
+    style: { overflowX: "hidden", overflowY: "hidden", transform: "scale(0.5)" },
+  });
+  scaledBad.append(doc2.el({
+    tag: "button",
+    classes: ["orbit-scaled-cut"],
+    rect: { left: 10, top: 120, width: 150, height: 28 },
+  }));
+
+  const underBtn = doc2.el({ tag: "button", classes: ["orbit-under"], text: "Under", rect: { left: 10, top: 180, width: 80, height: 28 } });
+  const menu = doc2.el({
+    attrs: { role: "menu" },
+    rect: { left: 10, top: 180, width: 160, height: 80 },
+    style: { position: "absolute", backgroundColor: "rgb(255, 255, 255)" },
+  });
+  const menuItem = doc2.el({ attrs: { role: "menuitem", tabindex: "0" }, text: "Rename", rect: { left: 14, top: 184, width: 140, height: 28 } });
+  menu.append(menuItem);
+
+  const scroller = doc2.el({
+    rect: { left: 10, top: 280, width: 200, height: 80 },
+    scrollTop: 40,
+    style: { overflowY: "auto" },
+  });
+  const stickyOk = doc2.el({
+    text: "Sticky heading",
+    rect: { left: 10, top: 280, width: 200, height: 28 },
+    textRects: [{ left: 12, top: 284, width: 100, height: 18 }],
+    style: { position: "sticky", backgroundColor: "rgb(238, 238, 238)" },
+  });
+  const scrolledRow = doc2.el({
+    text: "Row 1",
+    rect: { left: 10, top: 284, width: 200, height: 24 },
+    textRects: [{ left: 12, top: 286, width: 80, height: 18 }],
+  });
+  scroller.append(stickyOk, scrolledRow);
+
+  const unscrolled = doc2.el({
+    rect: { left: 240, top: 280, width: 200, height: 80 },
+    scrollTop: 0,
+    style: { overflowY: "auto" },
+  });
+  const stickyBad = doc2.el({
+    classes: ["orbit-sticky-bad"],
+    text: "Unscrolled sticky",
+    rect: { left: 240, top: 280, width: 200, height: 28 },
+    textRects: [{ left: 242, top: 284, width: 120, height: 18 }],
+    style: { position: "sticky", backgroundColor: "rgb(238, 238, 238)" },
+  });
+  const badRow = doc2.el({
+    classes: ["orbit-row-bad"],
+    text: "Colliding row",
+    rect: { left: 240, top: 284, width: 200, height: 24 },
+    textRects: [{ left: 242, top: 286, width: 100, height: 18 }],
+  });
+  unscrolled.append(stickyBad, badRow);
+
+  surface.append(scaledOk, scaledBad, underBtn, menu, scroller, unscrolled);
+  doc2.body.append(surface);
+
+  const clipFindings = runInspect(surface, { checks: ["unreachable-clipping"] });
+  assert.equal(clipFindings.some(f => f.target.selector.includes("scaled-fit")), false);
+  assert.equal(clipFindings.some(f => f.code === "element-clipped" && f.target.selector.includes("scaled-cut")), true);
+
+  const ovFindings = runInspect(surface, { checks: ["overlap"] });
+  assert.equal(ovFindings.some(f => f.target.selector.includes("under")), false);
+  assert.equal(ovFindings.some(f => f.code === "text-overlap" && f.target.selector.includes("sticky-bad")), true);
+  assert.equal(ovFindings.length, 1);
 });
