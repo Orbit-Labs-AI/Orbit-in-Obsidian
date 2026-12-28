@@ -170,7 +170,7 @@ if (scenario === "ways") {
     const off = await standing(hand);
     assert.deepEqual([off.commands, off.signs], [0, 0]);
     await hand.press("switch on", "Switch on");
-    await hand.until("the view is back", shows, "List menu");
+    await hand.until("the view is back", () => document.querySelector(".orbit-sample-words")?.textContent === "List menu");
     await hand.until("the sign is back", () => document.querySelector('.side-dock-ribbon-action[aria-label="Open the sample list"]'));
     assert.deepEqual({ ...await standing(hand), drawn: 0 }, { ...before, drawn: 0 });
   });
@@ -184,7 +184,7 @@ if (scenario === "ways") {
     await hand.picture("failed");
     await hand.run(() => { (window as any).orbitSample.fail = false; });
     await hand.press("again", "Try again");
-    await hand.until("the view is back", shows, "List menu");
+    await hand.until("the view is back", () => document.querySelector(".orbit-sample-words")?.textContent === "List menu");
   });
   step("in a second window the view, its messages and its dialogs stand there, and closing it ends the view", async () => {
     const second = await other(session, () => hand.run(() => { const { workspace } = (window as any).app; workspace.moveLeafToPopout(workspace.getLeavesOfType("orbit-sample.list").find((leaf: any) => leaf.getViewState().state.input?.filter === "menu")); }));
@@ -195,6 +195,12 @@ if (scenario === "ways") {
     await second.until("the dialog stands there", () => document.querySelector(".orbit-dialog"));
     await second.picture("popout");
     assert.equal(await hand.run(() => document.querySelectorAll(".orbit-dialog").length), 0);
+    await second.press("close", "Close");
+    await second.until("the dialog is gone", () => !document.querySelector(".orbit-dialog"));
+    await hand.run(async () => { const { orbit } = (window as any).app.plugins.plugins.orbit.running; await orbit.me.call(orbit.named("runtime.switch-module"), { module: "sample", on: false, for: "device" }, { press: orbit.press() }); });
+    await second.until("it is off there too", shows, "Sample is switched off.");
+    await second.press("switch on", "Switch on");
+    await second.until("the view is back there", () => document.querySelector(".orbit-sample-words")?.textContent === "List menu");
     const ended = await hand.run(() => (window as any).orbitSample.ended.length);
     await hand.run(() => { const { workspace } = (window as any).app; workspace.floatingSplit.children[0].win.close(); });
     await hand.until("the view has ended", (ended: number) => (window as any).orbitSample.ended.length > ended, ended);
@@ -212,6 +218,15 @@ if (scenario === "ways") {
     await hand.until("the view is back", shows, "List kept");
     assert.deepEqual(before, ["orbit-sample.list:kept", "orbit-sample.list:old"]);
     assert.deepEqual(await leaves(hand), before);
+  });
+  step("a view in a second window comes back there after a restart, with its input", async () => {
+    await other(session, () => hand.run(async () => { await (window as any).app.workspace.openPopoutLeaf().setViewState({ type: "orbit-sample.list", active: true, state: { input: { filter: "beside" } } }); }));
+    await hand.run(async () => { await (window as any).app.workspace.saveLayout(); });
+    await session.relaunch();
+    await ready(hand);
+    const there = () => { let found = ""; (window as any).app.workspace.iterateAllLeaves((leaf: any) => { if (leaf.view.containerEl.ownerDocument !== document && leaf.getViewState().state.input?.filter === "beside") found = leaf.view.containerEl.innerText; }); return found.includes("List beside"); };
+    await hand.until("the view stands in its own window", there);
+    await hand.run(() => { (window as any).app.workspace.floatingSplit.children[0].win.close(); });
   });
   step("a block of a note is drawn", async () => {
     await hand.run(async () => { const { workspace, vault } = (window as any).app; await workspace.getLeaf("tab").openFile(vault.getAbstractFileByPath("Alpha.md"), { state: { mode: "preview" } }); });
