@@ -63,41 +63,41 @@ class IndexChecks {
 
   async check(engine, index, entries, named) {
     const listed = new Map(entries.map(e => [e.path, e])), folders = new FoldersOnTheWay(engine);
-    const backdated = await this.records(engine, index.source), inspect = new Map();
+    const backdated = await this.records(engine, index.source), compare = [], inspect = [];
     const touched = new Set([...named].map(p => this.byName.get(pathKey(p))).filter(Boolean));
-    for (const item of new Set([...backdated, ...touched])) {
+    const modified = item => {
       const p = item.path, shown = listed.get(p);
-      if ((shown && shown.y !== " ") || engine.privatePath(p)) continue;
-      if (await folders.obstacle(p)) continue;
-      const st = await engine.fs.lstat(engine.workFile(p), { bigint: true }).catch(err => { if (!isGone(err)) throw err; });
-      if (!st?.isFile()) continue;
-      if (!touched.has(item) && st.ctimeNs === item.ctime && st.mtimeNs === item.mtime && item.ctime % SECOND) continue;
-      if (st.size > engine.settings.maxBytes) {
-        if (!shown) entries.push({ path: p, x: " ", y: "M" });
-        continue;
-      }
-      inspect.set(p, { item, st });
-    }
-    if (!inspect.size) return;
-    const compare = [];
-    for (const [p, { item }] of inspect) {
-      const data = await engine.readBounded(p);
-      if (!data || blobOid(data, item.sha.length) !== item.sha) compare.push(p);
-    }
-    const hashes = await engine.hashFiles(compare);
-    for (const [p, { item, st }] of inspect) {
-      const shown = listed.get(p);
-      if (!hashes.has(p) || hashes.get(p) === item.sha) {
-        item.ctime = st.ctimeNs;
-        item.mtime = st.mtimeNs;
-        const e = engine.deliveries.get(p);
-        if (!shown && e?.state === "local" && e.seq <= engine.commitSeq) engine.setDelivery(p, "committed", e.seq);
-        continue;
-      }
       if (engine.deliveries.get(p)?.state !== "local") engine.setDelivery(p, "local", engine.commitSeq);
       index.refresh.set(p, item);
       if (shown) shown.y = "M";
       else entries.push({ path: p, x: " ", y: "M" });
+    };
+    for (const item of new Set([...backdated, ...touched])) {
+      const p = item.path, shown = listed.get(p);
+      if ((shown && shown.y !== " ") || engine.privatePath(p)) continue;
+      let st;
+      try {
+        if (await folders.obstacle(p)) continue;
+        st = await engine.fs.lstat(engine.workFile(p), { bigint: true });
+      } catch (err) {
+        if (!isGone(err)) modified(item);
+        continue;
+      }
+      if (!st.isFile()) continue;
+      if (!touched.has(item) && st.ctimeNs === item.ctime && st.mtimeNs === item.mtime && item.ctime % SECOND) continue;
+      if (st.size > engine.settings.maxBytes) { modified(item); continue; }
+      const data = await engine.readBounded(p), same = data && blobOid(data, item.sha.length) === item.sha;
+      if (!same) compare.push(p);
+      inspect.push({ item, st, same });
+    }
+    const hashes = await engine.hashFiles(compare, index);
+    for (const { item, st, same } of inspect) {
+      const p = item.path;
+      if (!same && hashes.get(p) !== item.sha) { modified(item); continue; }
+      item.ctime = st.ctimeNs;
+      item.mtime = st.mtimeNs;
+      const e = engine.deliveries.get(p);
+      if (!listed.has(p) && e?.state === "local" && e.seq <= engine.commitSeq) engine.setDelivery(p, "committed", e.seq);
     }
   }
 }

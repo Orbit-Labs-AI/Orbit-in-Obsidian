@@ -514,7 +514,7 @@ class SyncEngine {
     if (this.privatePath(p)) return;
     if (!this.isSelfWrite(p)) act(); else void this.holdsSelfWrite(p).then(own => { if (!own) act(); });
   }
-  markDirty(p = "") { this.onEdit(p, () => { this.dirty = true; if (p) this.namedEdits.add(p); }); }
+  markDirty(p = "") { this.onEdit(p, () => this.noteEdit(p, true)); }
   isActive() { try { return this.hooks.active ? this.hooks.active() !== false : true; } catch { return true; } }
   idleDelay(active = this.isActive()) {
     const base = active ? this.settings.fetchMs : Math.max(this.settings.fetchMs, this.settings.idleFetchMs ?? IDLE_FETCH_MS);
@@ -527,9 +527,10 @@ class SyncEngine {
     this.lazyTimer = null;
   }
   touch(p = "") { if (!layoutMod.temporaryPath(p)) this.onEdit(p, () => this.noteEdit(p)); }
-  noteEdit(p) {
+  noteEdit(p, raw = false) {
     this.dirty = true;
-    if (p) { this.namedEdits.add(p); this.writeSeq += 1; this.setDelivery(p, "local", this.writeSeq); }
+    if (p) { this.namedEdits.add(p); this.setDelivery(p, "local", ++this.writeSeq); }
+    if (raw) return;
     if (p && !this.isOwnFile(p)) this.diskNames.note(p);
     const waitMs = storeStateWaitMs(p);
     if (!waitMs) {
@@ -1183,6 +1184,7 @@ class SyncEngine {
 
   async commitLocal(repo, options) {
     const named = this.namedEdits;
+    for (const item of this.state.skipped) if (item.reason === UNREADABLE) named.add(item.path);
     this.namedEdits = new Set();
     try { return await this.withCommitIndex(index => this.commitThrough(index, repo, options, named)); }
     catch (err) { for (const p of named) this.namedEdits.add(p); throw err; }
@@ -1382,10 +1384,10 @@ class SyncEngine {
     const inStage = new Set(stage), here = [...candidates.keys()].filter(p => tracked.has(p) && !deletedOf(candidates.get(p))), stays = [...skipped.map(i => i.path), ...candidates.keys(), ...waiting(now)].filter(p => index.left.has(p) || !inStage.has(p));
     const { half, tied } = await this.halfMoves.find(this, { ...movesOf(stage.filter(p => now.get(p) === null), now), changed: here, going: stage.filter(p => now.has(p)), stays, tracked });
     await this.halfMoves.end(this, waiting(now));
+    if (skipped.some(i => i.reason === UNREADABLE)) this.dirty = true;
     if (half.size || tied.length) {
       const left = new Set([...half, ...tied]);
       stage = stage.filter(p => !left.has(p));
-      if (skipped.some(i => i.reason === UNREADABLE)) this.dirty = true;
       skipped.push(...[...half].map(path => ({ path, reason: HALF_MOVE })), ...tied.map(path => ({ path, reason: TIED })));
       this.setSkipped(skipped);
     }
@@ -1591,14 +1593,21 @@ class SyncEngine {
     for (const [p, e] of await lsTreeBlobs(this.git, "HEAD", paths)) out.set(p, e.sha);
     return out;
   }
-  async hashFiles(paths) {
+  async hashFiles(paths, index) {
     const out = new Map(), odd = paths.filter(p => /[\r\n]/.test(p)), list = paths.filter(p => !odd.includes(p));
     if (!paths.length) return out;
-    if (list.length) try {
-      const shas = (await this.git.text(["hash-object", "--stdin-paths"], { input: Buffer.from(list.map(p => `${p}\n`).join(""), "utf8") })).split("\n").filter(Boolean);
-      if (shas.length === list.length) list.forEach((p, i) => out.set(p, shas[i]));
-    } catch {}
-    for (const p of out.size ? odd : paths) { try { out.set(p, (await this.git.trimmed(["hash-object", "--", p])) || ""); } catch {} }
+    const batch = async files => {
+      try {
+        const shas = (await this.git.text(["hash-object", "--stdin-paths"], { input: Buffer.from(files.map(p => `${p}\n`).join(""), "utf8") })).split("\n").filter(Boolean);
+        if (shas.length === files.length) files.forEach((p, i) => out.set(p, shas[i]));
+      } catch {}
+    };
+    if (list.length) await batch(list);
+    if (index && list.length && !out.size) {
+      const refused = await index.unreadable(list);
+      if (refused.size && refused.size < list.length) await batch(list.filter(p => !refused.has(p)));
+    }
+    for (const p of out.size || index ? odd : paths) { try { out.set(p, (await this.git.trimmed(["hash-object", "--", p])) || ""); } catch {} }
     return out;
   }
 
