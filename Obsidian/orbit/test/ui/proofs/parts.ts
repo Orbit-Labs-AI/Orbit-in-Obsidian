@@ -27,6 +27,33 @@ const beside = (screen: Screen) => screen.run(() => ({ x: 5, y: innerHeight - 10
 const write = async (screen: Screen, text: string) => { await screen.run(() => { const input = document.querySelector<HTMLInputElement>(".orbit-dialog input")!; input.focus(); input.select(); }); await screen.type(text); };
 
 export const parts: readonly Proof[] = [
+  { name: "the Close label leaves the Move control reachable", async run({ screen }) {
+    await screen.run(view);
+    await screen.run(() => orbit.speak("en"));
+    await openIt(screen);
+    assert.deepEqual(await unfolds(screen, ".orbit-dialog-head", "> button:last-child", "> button:last-child .orbit-icon-button-words"), []);
+  } },
+  { name: "a restored draft warns of a conflict before Save is pressed", async run({ screen }) {
+    await screen.run(() => {
+      orbit.speak("en");
+      orbit.host.keep.write("draft:task:T-1", { at: 0, values: { title: "Mine" }, since: { title: "Old" } });
+    });
+    await screen.run(view);
+    await openIt(screen);
+    assert.equal(await screen.run(title), "Mine");
+    assert.match(await screen.run(news) ?? "", /somebody has changed/i);
+  } },
+  { name: "a broken component leaves its siblings in the same mount usable", async run({ screen }) {
+    await screen.run(() => {
+      orbit.stand("siblings", () => [
+        orbit.h(orbit.IconButton, { icon: "link", label: ["链接", "Link"], onPress: () => {} }),
+        orbit.h(orbit.broken.throwing, {}),
+      ]);
+    });
+    await screen.rest(50);
+    assert.deepEqual(await screen.run(() => orbit.errors.splice(0)), ["broken while drawing"]);
+    assert.equal(await screen.run(() => document.querySelector("#siblings .orbit-icon-button")?.textContent), "链接");
+  } },
   { name: "words unfold without moving a neighbour, cover no control, and a press on them is a press on their button", async run({ screen }) {
     await screen.run(() => { orbit.stand("column", (ground, life) => orbit.stock[0]!.examples[0]!.draw(ground, life), "width:400px;padding:20px"); });
     for (const index of [1, 2, 3]) assert.deepEqual(await unfolds(screen, "#column", `.orbit-icon-button:nth-of-type(${index})`, `.orbit-icon-button:nth-of-type(${index}) .orbit-icon-button-words`), []);

@@ -94,6 +94,26 @@ test("a failed write keeps the words, a stored one removes them", async () => {
   assert.deepEqual([keep.size, draft.changed.value], [0, false]);
 });
 
+test("an edit back to the starting words during a write survives the live echo of that write", async () => {
+  const keep = fakeKeep(), clock = fakeClock(), draft = new Draft("note", { title: "A" }, keep, clock);
+  draft.fields.title.value = "B";
+  const saving = draft.save(async () => {});
+  draft.fields.title.value = "A";
+  draft.follow({ title: "B" });
+  const outcome = await saving;
+  assert.deepEqual([outcome, new Draft("note", { title: "B" }, keep, clock).fields.title.value], ["stored, but newer input waits", "A"]);
+});
+
+test("a late acknowledgment cannot make a colleague's newer text into my draft", async () => {
+  const keep = fakeKeep(), clock = fakeClock(), draft = new Draft("note", { title: "A" }, keep, clock);
+  draft.fields.title.value = "B";
+  const saving = draft.save(async () => {});
+  draft.follow({ title: "B" });
+  draft.follow({ title: "C" });
+  await saving;
+  assert.deepEqual([draft.changes(), new Draft("note", { title: "D" }, keep, clock).fields.title.value], [{}, "D"]);
+});
+
 test("what is typed while a write runs is neither lost nor taken for stored", async () => {
   const clock = fakeClock(), keep = fakeKeep(), draft = new Draft("task:1", start, keep, clock), sent: unknown[] = [];
   let finish = () => {};

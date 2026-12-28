@@ -19,6 +19,34 @@ const nest = () => {
 };
 
 export const layers: readonly Proof[] = [
+  { name: "a replacement popover still listens for outside presses", async run({ screen }) {
+    await screen.run(nest);
+    await screen.click(await screen.at("#first"));
+    await screen.run(() => {
+      orbit.openLayer(orbit.grounds.get("nest")!, orbit.lives.get("nest")!, {
+        kind: "popover", anchor: document.querySelector("#aside-button")!, draw: () => "replacement",
+      });
+    });
+    assert.equal(await screen.run(open, ".outer"), false);
+    assert.equal(await screen.run(open, ".orbit-layer"), true);
+    await screen.click({ x: 260, y: 240 });
+    await screen.rest(50);
+    assert.equal(await screen.run(open, ".orbit-layer"), false);
+  } },
+  { name: "an open menu moves with its anchor instead of staying in the original window", async run({ screen, popout }) {
+    await screen.run(nest);
+    const other = await popout();
+    await screen.run(() => {
+      orbit.openLayer(orbit.grounds.get("nest")!, orbit.lives.get("nest")!, {
+        kind: "menu", anchor: document.querySelector("#first")!, draw: () => "choices", beside: true,
+      });
+      const target = (window as unknown as { other: Window }).other.document;
+      orbit.stage(target).append(document.querySelector("#nest")!);
+    });
+    await other.rest(100);
+    const selector = ".orbit-layer[data-kind=menu]";
+    assert.deepEqual([await screen.run(open, selector), await other.run(open, selector)], [false, true]);
+  } },
   { name: "Escape closes one layer at a time, the newest first, and the focus goes back where it came from", async run({ screen }) {
     await screen.run(nest);
     await screen.click(await screen.at("#first"));
