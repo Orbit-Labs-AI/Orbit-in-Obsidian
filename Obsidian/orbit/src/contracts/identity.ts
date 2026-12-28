@@ -11,6 +11,8 @@ export type DeviceId = Stamp["device"];
 export type KeyText = string;
 export type GroupId = string;
 
+export type SigningPurpose = "identity" | "delivery";
+
 export interface Signed {
   readonly line: string;
   readonly key: KeyText;
@@ -20,7 +22,10 @@ export interface Signed {
 export interface ThisDevice {
   readonly id: DeviceId;
   readonly key: KeyText | null;
-  sign(purpose: string, line: string): Promise<Signed>;
+  readonly name?: string;
+  readonly form?: "computer" | "phone" | "tablet";
+  readonly called?: string;
+  sign(purpose: SigningPurpose, line: string): Promise<Signed>;
   renew(why: "team" | "removed" | "copied" | "person"): Promise<void>;
 }
 
