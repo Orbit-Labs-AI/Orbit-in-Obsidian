@@ -14,7 +14,7 @@ function hands(lab: LabHost) {
       text: box?.innerText ?? "", draft: writing ? writing.querySelector(".cm-placeholder") ? "" : writing.innerText.trim() : null,
       strong: [...box?.querySelectorAll(".orbit-shown strong") ?? []].map(one => one.textContent), entries: box?.querySelectorAll("[data-entry]").length ?? 0,
       focused: Boolean(document.activeElement?.closest(".orbit-composer")), sideways,
-      whole: (box?.getBoundingClientRect().bottom ?? 0) - ([...box?.querySelectorAll(".orbit-composer button") ?? []].at(-1)?.getBoundingClientRect().bottom ?? 0) >= 0,
+      over: [...box?.querySelectorAll<HTMLElement>(".orbit-dialog-body") ?? []].reduce((most, one) => Math.max(most, one.scrollHeight - one.clientHeight), 0),
     };
   });
   const until = async (holds: (now: Awaited<ReturnType<typeof seen>>) => boolean, most = 3000) => {
@@ -62,7 +62,8 @@ const route: Part = async (lab, { check, note }) => {
   const answered = await until(now => now.entries === 2);
   check("a reply stands below it", answered.entries === 2 && /fee[\s\S]*For every boat/.test(answered.text), answered);
   await lab.picture("answered");
-  check("a short thread fits its window, down to the button that sends", (await until(now => now.whole)).whole);
+  const fitting = await until(now => now.over <= 1, 1000);
+  check("a short thread fits its window, down to the button that sends", fitting.over <= 1, fitting.over);
   for (let turn = 0; turn < 8 && !await lab.eval(() => document.activeElement?.textContent?.includes("Resolve") ?? false); turn += 1) await lab.tab({ shift: true, wait: 30 });
   await lab.enter({ wait: 0 });
   const resolved = await until(now => now.text.includes("is resolved"));
