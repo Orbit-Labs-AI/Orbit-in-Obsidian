@@ -318,9 +318,6 @@ export async function createMockPdfWorld(opts: MockPdfHostOptions = {}): Promise
       const idx = p.lastIndexOf("/");
       return idx <= 0 ? "/" : p.slice(0, idx);
     },
-    async readLegacyOrbitPdfData(): Promise<Record<string, unknown> | null> {
-      return legacyData ? { ...legacyData } : null;
-    },
   };
 
   const pdfJsLib: PdfJsLib = {
@@ -330,6 +327,9 @@ export async function createMockPdfWorld(opts: MockPdfHostOptions = {}): Promise
         const parsed = JSON.parse(new TextDecoder().decode(data)) as Record<string, unknown>;
         if (opts.pagesFor) count = opts.pagesFor(parsed);
       } catch {
+      }
+      if (data.buffer.byteLength > 0) {
+        structuredClone(data, { transfer: [data.buffer] });
       }
       const page = {
         getViewport: ({ scale }: { scale: number }) => ({ width: A4_PT.width * scale, height: A4_PT.height * scale }),

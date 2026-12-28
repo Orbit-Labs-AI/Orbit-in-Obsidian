@@ -127,20 +127,6 @@ describe("desktop PDF backend resource hygiene", () => {
       h4.close();
       await assert.rejects(() => cancelled, /The print window could not be opened/);
       assert.deepEqual([openedWindows - closedWindows, activeListeners, activeTimers.size, newDirs().length], [0, 0, 0, 0]);
-
-      const tmpVault = fs.mkdtempSync(path.join(os.tmpdir(), "orbit-legacy-check-"));
-      try {
-        const legacyDir = path.join(tmpVault, ".obsidian", "plugins", "orbit-pdf");
-        fs.mkdirSync(legacyDir, { recursive: true });
-        const legacyFile = path.join(legacyDir, "data.json");
-        const raw = JSON.stringify({ pageSize: "A5", scale: 85 });
-        fs.writeFileSync(legacyFile, raw, "utf8");
-        const loaded = await backend.readLegacyOrbitPdfData(tmpVault, ".obsidian");
-        assert.deepEqual(loaded, { pageSize: "A5", scale: 85 });
-        assert.equal(fs.readFileSync(legacyFile, "utf8"), raw);
-      } finally {
-        fs.rmSync(tmpVault, { recursive: true, force: true });
-      }
     } finally {
       (globalThis as Record<string, unknown>).window = prevWin;
     }

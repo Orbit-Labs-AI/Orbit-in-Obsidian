@@ -20,6 +20,7 @@ const ZH_CATALOG: Readonly<Record<string, string>> = Object.freeze({
   "The save dialog is not available.": "无法打开保存弹窗。",
   "The folder dialog is not available.": "无法打开文件夹弹窗。",
   "The settings were not saved: the settings file could not be written.": "设置没有保存：无法写入设置文件。",
+  "The settings were not saved: the settings file cannot be read, and no copy of it could be kept.": "设置没有保存：原来的设置文件读不出来，也无法另存一份。",
   "Rendering the note…": "正在渲染笔记…",
   "Exporting {i} of {n}…": "正在导出第 {i} 个，共 {n} 个…",
   "1 page": "1 页",

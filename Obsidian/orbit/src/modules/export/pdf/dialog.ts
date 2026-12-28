@@ -198,6 +198,17 @@ function addSegmented<T extends string | number>(
       button.setAttribute("aria-checked", String(active));
       button.tabIndex = active ? 0 : -1;
     }
+    if (!buttons.has(next) && buttons.size > 0) {
+      const first = buttons.values().next().value;
+      if (first) first.tabIndex = 0;
+    }
+  };
+
+  const choose = (next: T, focus = false) => {
+    const changed = next !== current;
+    set(next);
+    if (focus) buttons.get(next)?.focus();
+    if (changed) spec.onChange(next);
   };
 
   for (const opt of spec.options) {
@@ -211,14 +222,33 @@ function addSegmented<T extends string | number>(
       adapter.setIcon(iconEl, opt.icon);
     }
     el(button, "span", "orbit-ui-segmented-label", opt.label);
-    button.addEventListener("click", () => {
-      if (opt.id !== current) {
-        set(opt.id);
-        spec.onChange(opt.id);
-      }
-    });
+    button.addEventListener("click", () => choose(opt.id));
     buttons.set(opt.id, button);
   }
+
+  root.addEventListener("keydown", ev => {
+    const delta = ev.key === "ArrowRight" || ev.key === "ArrowDown"
+      ? 1
+      : ev.key === "ArrowLeft" || ev.key === "ArrowUp"
+        ? -1
+        : 0;
+    if (!delta && ev.key !== "Home" && ev.key !== "End") return;
+    const target = ev.target as HTMLButtonElement | null;
+    const hasLayout = Boolean(target && typeof target.getClientRects === "function" && target.getClientRects().length > 0);
+    const list = Array.from(buttons).filter(([, item]) =>
+      !item.disabled && !item.hidden && (!hasLayout || item.getClientRects().length > 0),
+    );
+    const index = list.findIndex(([, item]) => item === target);
+    if (index < 0 || !list.length) return;
+    ev.preventDefault();
+    const picked = ev.key === "Home"
+      ? list[0]!
+      : ev.key === "End"
+        ? list[list.length - 1]!
+        : list[(index + delta + list.length) % list.length]!;
+    choose(picked[0], true);
+  });
+
   set(spec.value);
   return { root, set };
 }

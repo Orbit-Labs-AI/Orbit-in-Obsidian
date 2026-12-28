@@ -56,7 +56,7 @@ export class PdfPreview {
   async show(data: Uint8Array): Promise<PdfPreviewInfo | null> {
     const tok = ++this.tok;
     const lib = await this.opts.loadPdfJs();
-    const pdf = await lib.getDocument({ data }).promise;
+    const pdf = await lib.getDocument({ data: data.slice() }).promise;
     if (tok !== this.tok) {
       void pdf.destroy();
       return null;
