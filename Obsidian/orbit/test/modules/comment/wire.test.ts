@@ -7,6 +7,7 @@ import {
   comments,
   commentWindowDialog,
   createComment,
+  draftOf,
   openNew,
   openThread,
   reopenThread,
@@ -25,8 +26,10 @@ import {
   type FileState,
 } from "../../../src/contracts/document.ts";
 import {
+  drafts,
   editorModule,
   fields,
+  setDraft,
   type FieldsService,
 } from "../../../src/contracts/editor.ts";
 import {
@@ -466,14 +469,37 @@ test("a person starts separate task threads, an agent replies, and only an exist
 
     await h.reopenIn(team);
     const together = device.orbit.me;
-    await assert.rejects(world.finish(together.call(createComment, send)), { code: "private" });
+    const parts = [...draftOf(together.me, { on: item })], draft = JSON.stringify(parts);
+    await world.finish(together.call(setDraft, { draft, module: "comment", parts, preview: send.text, text: send.text, sending: "pending" }));
+    await assert.rejects(world.finish(together.call(createComment, send)), { code: "private", message: /team workspaces/ });
     await assert.rejects(world.finish(together.call(replyTo, reply)), { code: "private" });
+    await h.reopenIn(team);
+    assert.equal((await world.finish(device.orbit.me.text(drafts, draft, "text"))).text, send.text);
     await h.reopenIn({ kind: "solo", name: "" });
     const back = device.orbit.me;
     await world.finish(back.call(deleteTask, { tasks: [item] }, { expect: back.get(tasks, item)!.$.revision }));
-    await assert.rejects(world.finish(back.call(createComment, send)), { code: "private" });
+    await assert.rejects(world.finish(back.call(createComment, send)), { code: "private", message: /deleted or is unavailable/ });
     await assert.rejects(world.finish(back.call(replyTo, reply)), { code: "private" });
     assert.equal(back.get(comments, first.out.comment)?.said.text, send.text);
+  } finally {
+    await h.dispose();
+  }
+});
+
+test("on a task imported from dev.23 the discussion is read-only, not a private note", { tags: ["comment.in-item"] }, async () => {
+  const h = await createHarness({ withTasks: true });
+  try {
+    await h.open();
+    const { orbit } = h.device, item = "task:old-unknown";
+    await h.world.finish(orbit.part("task").start());
+    const set = { title: "Old words", status: "todo", priority: "none", rank: "m", archived: false, editing: "asker" };
+    const sum = await orbit.store.hash(["old.md", null, null, null, set]);
+    await h.world.finish(orbit.store.commit({
+      by: { person: "me" }, via: "window", op: "task.import",
+      do: [{ in: tasks.id, id: item, made: true, seen: [], set, old: { from: "dev23", place: "old.md", sum } }],
+    }));
+    await assert.rejects(h.world.finish(orbit.me.call(createComment, { on: { item }, text: "New" })), { code: "private", message: /earlier versions/ });
+    assert.equal([...orbit.me.all(threads)].length, 0);
   } finally {
     await h.dispose();
   }

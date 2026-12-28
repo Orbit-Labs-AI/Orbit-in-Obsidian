@@ -1,7 +1,8 @@
 import {
-  byPerson, collection, command, contract, dialog, digest, either, event, flag, json, key, list, maybe, one, operation, point, shape, text, whole, writes,
+  byPerson, collection, command, contract, dialog, digest, either, event, flag, give, json, key, list, maybe, one, operation, point, shape, text, whole, writes,
 } from "../kernel/index.ts";
 import type { Draw, Key, Name, Of, Rec } from "../kernel/index.ts";
+import { parts } from "./detail.ts";
 import { tasks } from "./task.ts";
 
 export type ThreadKey = Key<"thread">;
@@ -346,6 +347,7 @@ export const commentModule = contract({
       ],
     }),
     commentWindowDialog,
+    give(parts, { id: "comments", feature: "comment.in-item", data: { on: ["task"], name: { zh: "评论", en: "Comments" }, place: "main", order: 300, as: "own" } }),
   ],
   labels: {
     placeholder: { zh: "写评论", en: "Write a comment" },

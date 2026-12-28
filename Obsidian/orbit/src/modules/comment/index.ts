@@ -3,6 +3,7 @@ import {
   reopenThread, replyTo, resolveThread, restoreComment, restoreThread, threadOf, threads,
   type Comment, type CommentKey, type Said, type Thread, type ThreadKey,
 } from "../../contracts/comment.ts";
+import type { Place } from "../../contracts/detail.ts";
 import { implement, Refusal, type By, type Draw, type Eye, type Key, type Look, type Of, type Tx, type Words } from "../../kernel/index.ts";
 import { checkDeleteRight, checkDeleteThreadRight, hasDeletedUnseen, isDurableKey, myIdsFor, namesFit, sameSending, unsettled, type DeleteRefusal } from "./rules.ts";
 
@@ -109,6 +110,10 @@ export function createCommentModule(options: CommentOptions = {}) {
     },
   });
 
+  const draw: Draw = (screen, stay) => {
+    if (!options.draw) throw new Refusal("off", windowUnavailable);
+    return options.draw(screen, stay);
+  };
   return implement(commentModule, () => ({
     operations: {
       createComment: {
@@ -299,9 +304,15 @@ export function createCommentModule(options: CommentOptions = {}) {
       },
     },
     gives: {
-      "comment.window": (screen, stay) => {
-        if (!options.draw) throw new Refusal("off", windowUnavailable);
-        return options.draw(screen, stay);
+      "comment.window": draw,
+      comments: {
+        draw(screen, stay) {
+          const { item, at } = screen.input as Place;
+          const comment = at?.startsWith("comments/comment:") ? at.slice("comments/".length) as CommentKey : null;
+          const thread = comment && stay.get(comments, comment)?.thread;
+          const here = thread && stay.get(threads, thread)?.on === item ? { thread, comment } : {};
+          return draw({ ...screen, input: { on: item, embedded: true, ...here } }, stay);
+        },
       },
     },
   }));
