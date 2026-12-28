@@ -1,24 +1,11 @@
 // The shell in the real Obsidian, in an isolated profile and vault, with a module of the tests: node test/ui/shell/obsidian.app.check.ts [ways|states|restart|note|phone] [folder for pictures]
 import assert from "node:assert/strict";
-import { writeFile } from "node:fs/promises";
-import { join, resolve } from "node:path";
-import { build } from "esbuild";
+import { join } from "node:path";
 import { Cdp } from "../../../../orbit-collab-core/e2e/host.mjs";
-import { hostPackages } from "../../../scripts/policy.ts";
 import { openOrbitApp, type OrbitAppSession } from "../../e2e/app.ts";
-import { Hand, shows, walk } from "../../e2e/hand.ts";
+import { Hand, installWith, shows, walk } from "../../e2e/hand.ts";
 
-const [scenario = "ways", shots] = process.argv.slice(2), dir = resolve(import.meta.dirname, "../../.."), pictures = shots && join(shots, scenario + "-");
-
-async function withSample(folder: string) {
-  const registry = join(dir, "src/modules/index.ts");
-  const { outputFiles } = await build({
-    absWorkingDir: dir, entryPoints: ["src/main.ts"], bundle: true, platform: "browser", format: "cjs", target: "es2022", write: false, outdir: "x",
-    supported: { "dynamic-import": false }, external: [...hostPackages, "electron", "node:*"], define: { ORBIT_WORKERS: "{}" },
-    plugins: [{ name: "sample", setup: it => { it.onLoad({ filter: /modules\/index\.ts$/ }, ({ path }) => path === registry ? { contents: 'export { modules } from "../../test/ui/shell/index.ts"', resolveDir: join(dir, "src/modules"), loader: "ts" } : undefined); } }],
-  });
-  await writeFile(join(folder, "main.js"), outputFiles[0]!.contents);
-}
+const [scenario = "ways", shots] = process.argv.slice(2), pictures = shots && join(shots, scenario + "-");
 
 async function ready(hand: Hand) { await hand.until("the kernel runs", () => { const { plugins } = (window as any).app.plugins; return plugins.orbit?.running && document.querySelector('[aria-label="Open the sample list"], [aria-label="打开样例清单"]') || plugins.orbit?.running && (window as any).app.isMobile; }); }
 async function choose(hand: Hand, words: string) {
@@ -60,7 +47,7 @@ const step = (name: string, work: () => Promise<void>) => steps.push([name, work
 const session = await openOrbitApp({ name: "shell-" + scenario, deadlineMs: 170_000, seedFiles: { "Beta.md": "words in beta\n",
   "Alpha.md": "# Alpha\n\n```orbit-sample\nhello\n```\n", ".obsidian/hotkeys.json": JSON.stringify({ "orbit-old:open-list": [{ modifiers: ["Mod", "Shift"], key: "9" }] }),
 } });
-await withSample(session.pluginDir);
+await installWith(session.pluginDir, "../../test/ui/shell/index.ts");
 const hand = new Hand((method, params) => session.host.cdp!.send(method, params), pictures);
 
 if (scenario === "ways") {

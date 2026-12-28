@@ -1,0 +1,139 @@
+@layer orbit.parts {
+  .setting-item.orbit-settings-row {
+    display: block;
+    padding: 10px 18px;
+    border: 0;
+    border-radius: 0;
+    background: transparent;
+  }
+
+  .setting-item.orbit-settings-row.is-flashing {
+    background: color-mix(in oklab, var(--orbit-here) 16%, transparent);
+    border-radius: var(--radius-s);
+  }
+
+  .setting-item.orbit-settings-row > .setting-item-control {
+    flex: 1 1 100%;
+    display: block;
+    inline-size: 100%;
+    min-inline-size: 0;
+    text-align: start;
+  }
+
+  .orbit-setting-intro,
+  .orbit-setting-list-editor-empty {
+    margin: 0 0 8px;
+    color: var(--orbit-soft);
+    font-size: var(--orbit-side);
+    line-height: 1.6;
+  }
+
+  .orbit-setting-intro {
+    font-size: var(--orbit-text);
+  }
+
+  .orbit-setting-line {
+    display: grid;
+    grid-template-columns: minmax(0, 13em) minmax(0, 1fr);
+    gap: 2px 24px;
+    align-items: baseline;
+    padding: 4px 0;
+  }
+
+  .orbit-setting-line-label,
+  .orbit-setting-item-beside {
+    color: var(--orbit-soft);
+    font-size: var(--orbit-side);
+    line-height: 1.6;
+    overflow-wrap: anywhere;
+  }
+
+  .orbit-setting-line-value,
+  .orbit-setting-todo-body {
+    min-inline-size: 0;
+    line-height: 1.6;
+  }
+
+  .orbit-setting-todo {
+    display: grid;
+    grid-template-columns: 22px minmax(0, 1fr);
+    gap: 0 10px;
+    padding: 4px 0 8px;
+  }
+
+  .orbit-setting-todo-icon {
+    color: var(--orbit-warn);
+    padding-top: 3px;
+  }
+
+  .orbit-setting-todo-text {
+    margin: 0;
+  }
+
+  .orbit-setting-item {
+    display: grid;
+    grid-template-columns: auto minmax(0, 1fr) auto;
+    gap: 0 12px;
+    align-items: center;
+    min-block-size: 36px;
+    padding: 4px 0;
+  }
+
+  .orbit-setting-item-icon {
+    color: var(--orbit-soft);
+  }
+
+  .orbit-setting-item-main {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: baseline;
+    gap: 2px 10px;
+    min-inline-size: 0;
+  }
+
+  .orbit-setting-item-beside[data-waits] {
+    color: var(--orbit-warn);
+  }
+
+  .orbit-setting-item-acts {
+    display: flex;
+    align-items: center;
+    gap: 4px;
+  }
+
+  .orbit-setting-list-editor,
+  .orbit-setting-list-editor-items {
+    display: grid;
+    gap: 4px;
+    list-style: none;
+    margin: 0 4px;
+    padding: 0;
+  }
+
+  .orbit-setting-list-editor-entry {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+    min-block-size: 32px;
+    overflow-wrap: anywhere;
+    font-size: var(--orbit-side);
+  }
+
+  .orbit-setting-list-editor-add {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) auto;
+    gap: 6px;
+    align-items: center;
+  }
+
+  @container orbit (max-width: 520px) {
+    .orbit-setting-line {
+      grid-template-columns: minmax(0, 1fr);
+    }
+
+    .orbit-setting-item {
+      min-block-size: 44px;
+    }
+  }
+}

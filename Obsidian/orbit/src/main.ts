@@ -1,6 +1,7 @@
 import { getLanguage, Notice, Plugin } from "obsidian";
+import { settingsTab, startsWithOrbit } from "./contracts/config.ts";
 import type { FieldsService } from "./contracts/editor.ts";
-import type { Name, Setup } from "./kernel/index.ts";
+import { offer, type Name, type Setup } from "./kernel/index.ts";
 import { lacks } from "./platform/host/clock.ts";
 import type { Running, start } from "./platform/host/start.ts";
 import { failed } from "./platform/host/messages.ts";
@@ -39,7 +40,8 @@ export default class OrbitPlugin extends Plugin {
       import("./platform/services/obsidian.ts"),
       import("./ui/shell/shell.ts"),
       import("./ui/editor-fields.ts"),
-    ]).then(async ([{ start }, { modules }, { createHostServices, mergeSetup }, { Shell }, { createEditorServices }]) => {
+      import("./platform/services/settings-tab.ts"),
+    ]).then(async ([{ start }, { modules }, { createHostServices, mergeSetup }, { Shell }, { createEditorServices }, { createObsidianSettingsTab }]) => {
       if (this.#closing) return;
       const shell = this.shell = this.addChild(new Shell(this, modules, language));
       const services = await createHostServices({
@@ -53,8 +55,13 @@ export default class OrbitPlugin extends Plugin {
         return;
       }
       this.#services = services;
+      const tab = createObsidianSettingsTab(this.app, this, { device: {
+        form: services.desktop ? "computer" : "phone",
+        get carrier() { return services.surroundings.service.carrier; },
+      } });
+      this.register(() => tab.dispose());
       const setup = mergeSetup(this.setup, services), editor = this.#editor = createEditorServices(this.app);
-      return { start, modules: [...services.modules, ...modules], setup: { ...setup, services: [...editor.entries, ...setup.services ?? [], shell.service], refused: shell.refused }, services, shell, editor };
+      return { start, modules: [...services.modules, ...modules], setup: { ...setup, services: [...editor.entries, ...setup.services ?? [], shell.service, offer(settingsTab, { for: () => tab })], refused: shell.refused }, services, shell, editor };
     });
     const restart = () => {
       const previous = this.#window;
@@ -76,12 +83,14 @@ export default class OrbitPlugin extends Plugin {
         await services.attach(running.orbit);
         if (!this.#closing && this.ready === opening) {
           shell.attach(running.orbit);
+          running.orbit.me.items(startsWithOrbit, () => {});
           this.services = services;
           this.fields = editor.fields;
           this.running = running;
         }
-      }).catch(async () => {
+      }).catch(async error => {
         if (this.#closing || this.ready !== opening) return;
+        console.error(error);
         if (this.shell) this.shell.detach([failed.zh, failed.en]);
         tell(failed);
         await this.close();

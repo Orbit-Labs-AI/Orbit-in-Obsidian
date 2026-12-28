@@ -99,8 +99,8 @@ function hasEdgeBar(part: string | undefined, selector: string, body: string): b
     if ((x >= 2 && y === 0) || (y >= 2 && x === 0)) return true;
   }
   const isPseudo = /::(?:before|after)\b/.test(selector);
-  const isSlowButton = part === "button" && /\[data-slow\]::after\b/.test(selector);
-  if (isPseudo && !isSlowButton && /\bposition\s*:\s*absolute\b/.test(body) && /\bbackground(?:-color)?\s*:/i.test(body) && !/\bbackground\s*:\s*none\b/i.test(body)) {
+  const isProgress = (part === "button" || part === "switch") && /\[data-slow\].*::after\b/.test(selector);
+  if (isPseudo && !isProgress && /\bposition\s*:\s*absolute\b/.test(body) && /\bbackground(?:-color)?\s*:/i.test(body) && !/\bbackground\s*:\s*none\b/i.test(body)) {
     for (const match of body.matchAll(STRIP_SIZE)) if (Number(match[1]) >= 2) return true;
   }
   return false;

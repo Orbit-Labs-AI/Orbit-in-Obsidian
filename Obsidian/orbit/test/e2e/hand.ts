@@ -1,6 +1,24 @@
-import { mkdir, writeFile } from "node:fs/promises";
-import { dirname } from "node:path";
+import { mkdir, readFile, writeFile } from "node:fs/promises";
+import { dirname, join, resolve } from "node:path";
+import { build } from "esbuild";
+import { hostPackages } from "../../scripts/policy.ts";
 import type { OrbitAppSession } from "./app.ts";
+
+const dir = resolve(import.meta.dirname, "../..");
+
+/** Orbit as it is built, with the modules of a test in place of its own. */
+export async function installWith(folder: string, modules: string) {
+  const registry = join(dir, "src/modules/index.ts");
+  const { outputFiles } = await build({
+    absWorkingDir: dir, entryPoints: ["src/main.ts"], bundle: true, platform: "browser", format: "cjs", target: "es2022", write: false, outdir: "x",
+    supported: { "dynamic-import": false }, external: [...hostPackages, "electron", "node:*"], define: { ORBIT_WORKERS: "{}" },
+    plugins: [{ name: "sample", setup: it => {
+      it.onLoad({ filter: /\.jsonl$/ }, async ({ path }) => ({ contents: `export default [${(await readFile(path, "utf8")).trim().split("\n").join(",")}]`, loader: "js" }));
+      it.onLoad({ filter: /modules\/index\.ts$/ }, ({ path }) => path === registry ? { contents: `export { modules } from ${JSON.stringify(modules)}`, resolveDir: join(dir, "src/modules"), loader: "ts" } : undefined);
+    } }],
+  });
+  await writeFile(join(folder, "main.js"), outputFiles[0]!.contents);
+}
 
 export type Send = (method: string, params?: Record<string, unknown>) => Promise<any>;
 /** One window: what is seen there, and what a hand does there. */
@@ -18,17 +36,24 @@ export class Hand {
     for (const end = Date.now() + 8000; Date.now() < end; await new Promise(done => setTimeout(done, 60))) if (await this.run(test, ...all)) return;
     throw new Error(`${label}: ${(await this.run(() => document.body.innerText)).slice(-900)}`);
   }
-  async press(label: string, words: string, button: "left" | "right" = "left") {
-    const find = (words: string) => {
+  async press(label: string, words: string, button: "left" | "right" = "left", which = -1) {
+    const find = (words: string, which: number) => {
       const all = [...document.querySelectorAll<HTMLElement>("button, [role=button], [role=menuitem], [role=option], .menu-item, .nav-file-title, .side-dock-ribbon-action, .suggestion-item")];
-      const found = all.filter(one => one.getClientRects().length && (one.innerText.trim() === words || one.getAttribute("aria-label") === words)).at(-1);
+      const found = all.filter(one => one.getClientRects().length && (one.innerText.trim() === words || one.getAttribute("aria-label") === words)).at(which);
       if (!found) return null;
       const { left, top, width, height } = found.getBoundingClientRect();
       return { x: left + width / 2, y: top + height / 2 };
     };
-    await this.until(`${label}: no "${words}"`, find, words);
-    await new Promise(done => setTimeout(done, 120));
-    const { x, y } = (await this.run(find, words))!;
+    await this.until(`${label}: no "${words}"`, find, words, which);
+    let at = await this.run(find, words, which);
+    for (let still = 0, turn = 0; still < 2 && turn < 60; turn += 1) {
+      await new Promise(done => setTimeout(done, 60));
+      const next = await this.run(find, words, which);
+      still = next && at && next.x === at.x && next.y === at.y ? still + 1 : 0;
+      at = next;
+    }
+    if (!at) throw new Error(`${label}: "${words}" went away`);
+    const { x, y } = at;
     await this.click(x, y, button);
   }
   async click(x: number, y: number, button: "left" | "right" = "left") {
