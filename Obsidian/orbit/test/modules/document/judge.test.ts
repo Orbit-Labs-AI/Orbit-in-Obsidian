@@ -1,4 +1,4 @@
-import { notStrictEqual, ok, strictEqual } from "node:assert/strict";
+import { deepStrictEqual, notStrictEqual, ok, strictEqual } from "node:assert/strict";
 import { test } from "node:test";
 import { ensureFile, fileKey, documentModule, updateRegister, type FileKey } from "../../../src/contracts/document.ts";
 import { collection, contract, implement, key, maybe, operation, shape, text, undo, whole, writes, type By, type Module } from "../../../src/kernel/index.ts";
@@ -119,8 +119,15 @@ const add = operation({
   writes: [writes(notes, { create: true })], with: [ensureFile],
   says: ({ path }, lang) => (lang === "zh" ? `评论 ${path}` : `Comment on ${path}`),
 });
-const talk = contract({ id: "talktest", needs: [documentModule], collections: [notes], operations: { add } });
+const remove = operation({
+  id: "talktest.remove", feature: "talktest.write", does: "write", agent: "may",
+  name: { en: "Delete comment", zh: "删除评论" }, what: { en: "Deletes a comment.", zh: "删除评论。" },
+  input: shape({ id: key("comment") }), writes: [writes(notes, { delete: true })],
+  says: ({ id }) => id,
+});
+const talk = contract({ id: "talktest", needs: [documentModule], collections: [notes], operations: { add, remove } });
 const talkModule: Module = { of: talk, load: async () => ({ default: implement(talk, () => ({ operations: {
+  remove(tx, { id }) { tx.delete(notes, id); },
   add(tx, { path, body }) {
     const { file } = tx.do(ensureFile, { path });
     tx.create(notes, { file, body });
@@ -138,7 +145,9 @@ test("undoing the first comment keeps the key that another person's comment hang
   const second = await world.finish(bob.orbit.me.call(add, { path: "Plan.md", body: "bob's words" }));
   strictEqual(second.out.file, first.out.file);
   await sync();
-  await world.finish(ada.orbit.me.call(undo, { act: first.act! }));
+  const result = await world.finish(ada.orbit.me.call(undo, { act: first.act! }));
+  deepStrictEqual(result.out, { undone: 1, kept: [`document.files/${first.out.file}/$gone`] });
+  deepStrictEqual([...ada.orbit.me.all(notes)].map(note => note.body), ["bob's words"]);
   await sync();
   for (const d of [ada, bob]) strictEqual(where((await d.register()).about(second.out.file)), "here Plan.md");
 });
@@ -151,6 +160,8 @@ test("the first comment on a note can be undone", async () => {
   const first = await world.finish(d.orbit.me.call(add, { path: "Plan.md", body: "mine" }));
   const undone = await world.finish(d.orbit.me.call(undo, { act: first.act! })).then(() => "undone", (error: Error) => error.message);
   strictEqual(undone, "undone");
+  strictEqual([...d.orbit.me.all(notes)].length, 0);
+  strictEqual((await d.register()).keyOf("Plan.md"), first.out.file);
 });
 
 test("an agent cannot declare a move that did not happen", async () => {
