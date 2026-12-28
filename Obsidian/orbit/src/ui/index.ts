@@ -35,7 +35,7 @@ export { list, type ListProps } from "./parts/list/list.ts";
 export { Metric } from "./parts/metric/metric.ts";
 export { Path, type Step } from "./parts/path/path.ts";
 export { PersonMark } from "./parts/person-mark/person-mark.ts";
-export { createMatcher, type MatchEntry, type MatchHit, type MatchIndexLike } from "./parts/picker/match.ts";
+export type { MatchEntry, MatchHit, MatchIndex } from "../shared/match/index.ts";
 export { filterWorkspaceOptions, Picker, PickerList, type PickerOption, type PickerPerson, type PickerSource } from "./parts/picker/picker.ts";
 export { PlainField, type PlainKind } from "./parts/plain-field/plain-field.ts";
 export { popover } from "./parts/popover/popover.ts";

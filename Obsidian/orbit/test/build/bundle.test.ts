@@ -24,7 +24,30 @@ test("the plugin is a reproducible, desktop and phone Obsidian plugin without si
   assert.equal(manifest.version, "0.1.0-dev.24");
   assert.equal(manifest.minAppVersion, "1.15.0");
   assert.equal(manifest.isDesktopOnly, false);
+  const mainText = readFileSync(join(dir, "main.js"), "utf8");
+  assert.match(mainText, /UNICODE LICENSE V3/);
+  assert.match(mainText, /Apache License/);
   assert.throws(() => writePlugin(dir, first), /empty/);
+});
+
+test("bundling the shared matcher stays within budget and carries verbatim third-party licence notices", async t => {
+  const matchDir = new URL("../../src/shared/match/", import.meta.url);
+  const matchFiles: Record<string, string> = {};
+  for (const name of readdirSync(matchDir)) {
+    if (name.endsWith(".ts")) matchFiles[`src/shared/match/${name}`] = readFileSync(new URL(name, matchDir), "utf8");
+  }
+  const root = fixture(t, {
+    "manifest.json": "{}",
+    "THIRD_PARTY_NOTICES.txt": readFileSync(new URL("../../THIRD_PARTY_NOTICES.txt", import.meta.url), "utf8"),
+    "src/main.ts": 'export { createMatchIndex } from "./shared/match/index.ts";',
+    ...matchFiles,
+  });
+  const files = await buildPlugin(root);
+  assert.deepEqual([...files.keys()].sort(), ["main.js", "manifest.json"]);
+  const code = files.get("main.js")!.toString("utf8");
+  assert.match(code, /UNICODE LICENSE V3/);
+  assert.match(code, /opencc-data/);
+  assert.ok(files.get("main.js")!.length > 90_000);
 });
 
 test("a desktop adapter and a worker that imports shared code need no extra files or Node on a phone", async t => {

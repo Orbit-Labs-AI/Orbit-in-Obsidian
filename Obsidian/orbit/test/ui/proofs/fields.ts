@@ -210,7 +210,6 @@ export const fields: readonly Proof[] = [
     });
     assert.equal(aligned.lefts.length, 1);
     assert.equal(aligned.cellHeadHidden, true);
-    await screen.size(360, 700, true);
     await screen.run(() => {
       const longUrl = orbit.state("https://sync.orbit.test/api/v2/workspaces/migratory-birds-2026/attachments/long-path-segment");
       orbit.stand("long-pf", () => orbit.h(orbit.PlainField, { label: ["长地址", "Long URL"], kind: "url", icon: "globe", value: longUrl, clearable: true }), "width:320px");
@@ -233,6 +232,9 @@ export const fields: readonly Proof[] = [
         { id: "lin-bot", label: ["检索助手", "Researcher"] as const, person: { name: "检索助手", kind: "agent" as const, behalf: "林澈", status: "ready" as const } },
         { id: "bad-bot", label: ["未配置助手", "Unresolved bot"] as const, person: { name: "未配置助手", kind: "agent" as const, unresolved: true, status: "off" as const } },
         { id: "loop", label: ["循环项", "Loop item"] as const, refused: ["会造成循环。", "Would create a loop."] as const },
+        { id: "pei", label: ["林珮瑜", "Lin Peiyu"] as const, person: { name: "林珮瑜", kind: "person" as const } },
+        { id: "wu", label: ["吳叡人", "Wu Ruiren"] as const, person: { name: "吳叡人", kind: "person" as const } },
+        { id: "yun", label: ["贠娟", "Yun Juan"] as const, person: { name: "贠娟", kind: "person" as const } },
         ...Array.from({ length: 420 }, (_, i) => ({ id: `n-${i}`, label: [`观测记录 ${i}`, `Observation ${i}`] as const })),
       ];
       const one = orbit.state(""), soloVal = orbit.state("me"), aloneVal = orbit.state(""), multi = orbit.state<readonly string[]>(["birds"]), inlineVal = orbit.state(""), inlineQ = orbit.state("");
@@ -255,6 +257,36 @@ export const fields: readonly Proof[] = [
     await screen.rest(60);
     const virtualCount = await screen.run(() => document.querySelectorAll(".orbit-layer .orbit-picker-list-option").length);
     assert.ok(virtualCount > 5 && virtualCount < 40, `expected virtualized rows, got ${virtualCount}`);
+
+    await screen.key("ArrowUp");
+    await screen.rest(50);
+    const wrapped = await screen.run(() => {
+      const input = document.querySelector<HTMLInputElement>(".orbit-layer .orbit-picker-list-search")!;
+      const activeId = input.getAttribute("aria-activedescendant");
+      const activeEl = activeId ? document.getElementById(activeId) : null;
+      const box = document.querySelector<HTMLElement>(".orbit-layer .orbit-picker-list-listbox")!;
+      return { mounted: Boolean(activeEl), scrolled: box.scrollTop > 200 };
+    });
+    assert.deepEqual(wrapped, { mounted: true, scrolled: true });
+
+    await screen.type("linpeiyu");
+    await screen.rest(40);
+    assert.match(await screen.run(() => document.querySelector(".orbit-layer .orbit-picker-list-option")?.textContent ?? ""), /林珮瑜/);
+    assert.equal(await screen.run(() => document.querySelector<HTMLElement>(".orbit-layer .orbit-picker-list-listbox")!.scrollTop), 0);
+    await screen.key("Escape");
+    await screen.rest(40);
+
+    await screen.type("wurui");
+    await screen.rest(40);
+    assert.match(await screen.run(() => document.querySelector(".orbit-layer .orbit-picker-list-option")?.textContent ?? ""), /吳叡人/);
+    await screen.key("Escape");
+    await screen.rest(40);
+
+    await screen.type("yunjuan");
+    await screen.rest(40);
+    assert.match(await screen.run(() => document.querySelector(".orbit-layer .orbit-picker-list-option")?.textContent ?? ""), /贠娟/);
+    await screen.key("Escape");
+    await screen.rest(40);
 
     await screen.type("zmy");
     await screen.rest(40);
@@ -414,5 +446,47 @@ export const fields: readonly Proof[] = [
       await screen.rest(30);
     });
     assert.deepEqual(animated, []);
+  } },
+  { name: "fields work inside a popout window: PlainField typing, Picker pinyin search and DateField natural language", async run({ screen, popout }) {
+    const other = await popout();
+    await screen.run(() => {
+      const doc = (window as unknown as { other: Window }).other.document;
+      const txt = orbit.state("30"), who = orbit.state(""), due = orbit.state("2026-10-05");
+      const people = [
+        { id: "zhou", label: ["周牧远", "Zhou Muyuan"] as const, person: { name: "周牧远", kind: "person" as const } },
+        { id: "pei", label: ["林珮瑜", "Lin Peiyu"] as const, person: { name: "林珮瑜", kind: "person" as const } },
+      ];
+      Object.assign(window, { popFields: { txt, who, due } });
+      orbit.stand("pop-fields", () => [
+        orbit.h(orbit.PlainField, { label: ["同步间隔", "Sync interval"], kind: "number", value: txt }),
+        orbit.h(orbit.Picker, { label: ["负责人", "Assignee"], kind: "people", workspace: "team", options: people, value: who, searchable: true }),
+        orbit.h(orbit.DateField, { label: ["截止日期", "Due date"], value: due, today: "2026-10-05" }),
+      ], "width:380px;padding:16px", doc);
+    });
+    await other.rest(80);
+    await other.click(await other.at("#pop-fields .orbit-plain-field input"));
+    await other.type("5");
+    await other.key("Escape");
+    await other.rest(40);
+    assert.equal(await other.run(() => document.querySelector<HTMLInputElement>("#pop-fields .orbit-plain-field input")!.value), "30");
+
+    await other.click(await other.at("#pop-fields .orbit-picker-trigger"));
+    await other.rest(60);
+    assert.equal(await other.run(() => document.querySelectorAll(".orbit-layer .orbit-picker-list").length), 1);
+    await other.type("linpeiyu");
+    await other.rest(40);
+    await other.key("Enter");
+    await other.rest(60);
+    assert.equal(await screen.run(() => (window as unknown as { popFields: { who: { value: string } } }).popFields.who.value), "pei");
+
+    await other.click(await other.at("#pop-fields .orbit-date-field-trigger"));
+    await other.rest(60);
+    await other.type("明天");
+    await other.rest(40);
+    await other.key("Enter");
+    await other.rest(60);
+    assert.equal(await screen.run(() => (window as unknown as { popFields: { due: { value: string } } }).popFields.due.value), "2026-10-06");
+    assert.equal(await other.run(() => document.querySelectorAll(".orbit-layer").length), 0);
+    await screen.run(() => { delete (window as unknown as { popFields?: unknown }).popFields; });
   } },
 ];
