@@ -1,7 +1,7 @@
 import type { ReadonlySignal } from "@preact/signals";
 import { service, type Draw, type Gesture, type Given, type Json, type Stay } from "../kernel/index.ts";
 import type { Clock, Keep } from "./draft.ts";
-import type { Ground } from "./component.ts";
+import type { Ground, Live } from "./component.ts";
 import type { End, Life, Win } from "./life.ts";
 import type { Line } from "./parts/menu/lines.ts";
 import type { Language } from "./words.ts";
@@ -28,6 +28,13 @@ export interface Host {
   readonly life: Life;
 }
 
+/** What is open in the window of notes: a note, a canvas or a PDF. */
+export interface OpenNote {
+  readonly path: string;
+  /** Words are selected in it, in the editor as well as in the reading view. */
+  readonly selected: boolean;
+}
+
 /** What a module gets that opens layers itself, without a view of its own. */
 export interface Screens {
   readonly host: Host;
@@ -37,6 +44,8 @@ export interface Screens {
   pressed(event: unknown): Gesture | undefined;
   /** The window in which the person is now: the ground for a layer that belongs to no view. */
   readonly here: Ground;
+  /** The note that the person came from; null where none is open. It stays while he is in a dialog, the sidebar or another window. */
+  readonly note: Live<OpenNote | null>;
   /** Shows a declared view or dialog. What is open with the same input comes forward. */
   open(what: Given<Draw, "view" | "dialog">, input?: Json): Promise<void>;
   /** What all modules declare for the menu of this place; `about` is laid over their input. For `menu(() => …)`, which follows it. */
