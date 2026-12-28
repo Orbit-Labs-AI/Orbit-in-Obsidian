@@ -1,7 +1,8 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { nameOfAssignee, steps, taskRights, tasks, type Assignee, type Task, type TaskAction } from "../../../src/contracts/task.ts";
-import { acceptance, acceptorOf, allows, assignments, concerns, heldOf, stored, type Held, type Who } from "../../../src/modules/task/rights.ts";
+import { allows, assignments, stored, type Held } from "../../../src/modules/task/rights.ts";
+import { acceptance, acceptorOf, concerns, heldOf, type Who } from "../../../src/shared/held.ts";
 
 const agentOf = (person: string, agent = "alphaino"): Assignee => ({ to: "agent", person: person, agent: agent });
 const personOf = (person: string): Assignee => ({ to: "person", person: person });
@@ -48,7 +49,7 @@ test("2a.2, 2b.2: three solo agents, two devices called me and one join", async 
   assert.deepEqual(current.visible, ["a1", "a2", "a3"].map(agent => agentOf(alice, agent)));
   assert.deepEqual(current.change(mac, [agentOf(alice, "a1")]), { add: [], remove: [] });
   assert.deepEqual(current.change(mac, [], [agentOf(alice, "a1")]).remove, [raw[0]]);
-  const task = heldOf({ ...held(), $: { made: { by: { person: ME }, device: mac } }, askedBy: ME, editing: "asker", assignees: raw, editors: [ME] } as unknown as Task, who, wrote);
+  const task = heldOf({ ...held(), $: { made: { by: { person: ME }, device: mac } }, askedBy: ME, editing: "asker", assignees: raw, editors: [ME] } as unknown as Task, who, wrote, nameOfAssignee);
   assert.deepEqual([task.askedBy, task.madeBy, task.editors, concerns({ ...task, acceptance: "asked" })], [alice, alice, [], [alice]]);
   for (const action of ["update", "delete", "permission", "acceptor"] as const) {
     assert.equal(allows(action, { person: alice }, task), true);
@@ -69,4 +70,11 @@ test("A8, 2b.6: a later open descendant questions an acceptance, not a direct ti
   assert.equal(acceptance("done", true, [], true), "again");
   assert.equal(acceptance("done", null, [], true), null);
   assert.equal(acceptance("todo", true, ["title"]), null);
+});
+
+test("the maker can repair a missing asker without replacing a known one", () => {
+  for (const action of ["permission", "acceptor", "update"] as const) {
+    assert.ok(allows(action, { person: "gh-alice" }, held({ editing: "asker", askedBy: null })));
+    assert.ok(!allows(action, { person: "gh-alice" }, held({ editing: "asker", askedBy: "gh-bob" })));
+  }
 });

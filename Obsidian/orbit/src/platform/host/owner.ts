@@ -37,7 +37,7 @@ export async function owner(place: Place, signal: AbortSignal, tell: Tell): Prom
   try {
     db = await database(fail, signal, () => tell(blocked));
     const index = local(db, "folders", fail);
-    const registration = await register(index, spot, devices, signal);
+    const registration = await register(index, spot, devices, signal, files.read);
     const { image, movedTo } = registration;
     const release = await claim(image, signal, tell);
     try {

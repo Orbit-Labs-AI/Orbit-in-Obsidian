@@ -78,7 +78,7 @@ test("two views share a read, react to the record it used and keep the agent tha
   const stop = [1, 2].map(() => orbit.me.answer(get, { id: key }, (value, caller) => { seen.push(value + ":" + (caller.by.agent?.id ?? "me")); }));
   await world.run();
   await world.finish(orbit.me.call(rename, { id: other, title: "elsewhere" }));
-  await world.finish(orbit.as({ person: "ada", agent: { id: "helper" } }, "agent").call(rename, { id: key, title: "next" }));
+  await world.finish(orbit.as({ person: "ada", agent: { id: "helper" } }, "agent").call(rename, { id: key, title: "next" }, { expect: orbit.me.get(notes, key)!.$.revision }));
   assert.equal(reads, 2);
   assert.deepEqual(seen, ["first:me", "first:me", "next:helper", "next:helper"]);
   for (const end of stop) end();

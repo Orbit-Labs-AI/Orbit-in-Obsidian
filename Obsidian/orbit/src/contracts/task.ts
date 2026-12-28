@@ -165,7 +165,7 @@ const checkbox = shape({
 });
 export type Checkbox = Of<typeof checkbox>;
 
-export type TaskRole = "member" | "asked" | "made" | "has" | "accepts" | "editor" | "maintains" | "edits" | "self";
+export type TaskRole = "member" | "asked" | "made" | "has" | "accepts" | "editor" | "maintains" | "edits" | "self" | "submitted";
 const open = ["backlog", "todo", "in-progress", "in-review"] as const, all = [...open, "done", "canceled"] as const;
 const rule = <const K extends string>(id: K, agent: "may" | "asks" | "never", roles: readonly TaskRole[], from: readonly (Status | "deleted" | "archived")[] = all) => ({ id, agent, roles, from });
 const owner = ["asked", "maintains"] as const, remove = [...owner, "made"] as const;
@@ -179,9 +179,10 @@ export const taskRights = {
   assign: rule("task.assign", "may", ["edits"]),
   giveBack: rule("task.assign", "may", ["self"], [...all, "archived"]),
   plan: rule("task.update", "may", ["edits"], ["backlog"]),
+  pause: rule("task.update", "may", ["edits", "has"], ["in-progress"]),
   start: rule("task.update", "may", ["edits", "has"], ["backlog", "todo"]),
   submit: rule("task.submit", "may", ["edits", "has"], open),
-  "send-back": rule("task.update", "may", ["edits", "accepts"], ["in-review"]),
+  "send-back": rule("task.update", "may", ["accepts", "submitted"], ["in-review"]),
   "put-off": rule("task.update", "may", ["edits"], ["todo", "in-progress"]),
   finish: rule("task.finish", "never", ["edits", "accepts"], ["backlog", "todo", "in-progress"]),
   accept: rule("task.finish", "never", ["edits", "accepts"], ["in-review"]),
@@ -393,6 +394,7 @@ export const restoreTask = operation({
   input: shape({ tasks: which }),
   output: written,
   writes: [writes(tasks, { delete: true, only: { archived: [false] } })],
+  refuses: { "parent-closed": { zh: "请先重新打开上级任务“{parent}”，或请有权限的人恢复这项子任务。", en: "Reopen the parent “{parent}” first, or ask someone with access to restore this subtask." } },
   says: says({ zh: "恢复任务", en: "Restore" }),
 });
 
@@ -469,7 +471,7 @@ export const getDescription = operation({
   name: { zh: "读取任务的说明", en: "Read the description of a task" },
   what: { zh: "给出说明全文；两人改了同一处时，两种写法都给出。", en: "The whole description; where two people changed the same words, both versions." },
   input: shape({ task: key("task", { zh: "哪一个任务", en: "Which task" }) }),
-  output: shape({ text: text(limits.description), revision: text(400), clashes: list(shape({ mine: text(limits.description), theirs: text(limits.description) }), 100) }),
+  output: shape({ text: text(limits.description), revision: text<Revision>(1_600), clashes: list(shape({ mine: text(limits.description), theirs: text(limits.description) }), 100) }),
 });
 
 const value = either(text(300), number(-1e9, 1e9), flag(), orNull(text(0)));
@@ -527,6 +529,7 @@ export const beside = point<Record<never, never>, Beside>({ id: "task.beside", f
 
 export const steps = {
   plan: { zh: "安排", en: "Plan", from: taskRights["plan"].from, by: updateTask }, start: { zh: "开始", en: "Start", from: taskRights["start"].from, by: updateTask },
+  pause: { zh: "暂停", en: "Pause", from: taskRights.pause.from, by: updateTask },
   submit: { zh: "提交验收", en: "Submit for acceptance", from: taskRights["submit"].from, by: submitTask }, finish: { zh: "完成", en: "Done", from: taskRights["finish"].from, by: finishTask },
   accept: { zh: "验收通过", en: "Accept", from: taskRights["accept"].from, by: finishTask }, "accept-again": { zh: "再次验收", en: "Accept again", from: taskRights["accept-again"].from, by: finishTask },
   "send-back": { zh: "退回", en: "Send back", from: taskRights["send-back"].from, by: updateTask }, "put-off": { zh: "放回待规划", en: "Put off", from: taskRights["put-off"].from, by: updateTask },

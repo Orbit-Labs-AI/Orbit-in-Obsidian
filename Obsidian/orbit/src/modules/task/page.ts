@@ -8,7 +8,8 @@ import {
 import type { Day, Key, LongText, Name, Stay, Stop } from "../../kernel/index.ts";
 import { rankKey } from "../../shared/rank.ts";
 import { closed, type TaskIndex } from "../../shared/tasks.ts";
-import { accepted, acceptorOf, rights } from "./rights.ts";
+import { accepted, acceptorOf } from "../../shared/held.ts";
+import { rights } from "./rights.ts";
 import type { Work } from "./work.ts";
 
 type Index = TaskIndex<Task>;
@@ -20,7 +21,7 @@ const inOrder = (rows: readonly Task[]) => rows.map(row => ({ row, at: rankKey(r
 const ends = <T extends string>(...keys: readonly (T | undefined | null)[]) => keys.filter(key => key !== undefined && key !== null);
 
 const icons = {
-  plan: "calendar-plus", start: "play", submit: "send", finish: "check", accept: "check", "accept-again": "check", "send-back": "undo-2", "put-off": "archive", cancel: "circle-slash", reopen: "rotate-ccw",
+  plan: "calendar-plus", start: "play", pause: "pause", submit: "send", finish: "check", accept: "check", "accept-again": "check", "send-back": "undo-2", "put-off": "archive", cancel: "circle-slash", reopen: "rotate-ccw",
 } as const satisfies Record<Doing, string>;
 const inSight: Readonly<Record<Status, readonly Doing[]>> = {
   backlog: ["plan", "start"], todo: ["start", "finish"], "in-progress": ["finish", "submit"], "in-review": ["accept", "send-back"], done: ["accept-again", "reopen"], canceled: ["reopen"],
@@ -71,7 +72,7 @@ function stepOf(id: Doing, row: Task, index: Index): Step {
     };
   };
   const how: Record<Doing, () => Partial<Step> & Pick<Step, "act">> = {
-    plan: () => ({ act: status("todo") }), start: () => ({ act: status("in-progress") }), "put-off": () => ({ act: status("backlog") }),
+    plan: () => ({ act: status("todo") }), start: () => ({ act: status("in-progress") }), pause: () => ({ act: status("todo") }), "put-off": () => ({ act: status("backlog") }),
     finish: finishing, accept: finishing, "accept-again": finishing,
     submit: () => ({ words: { name: says.report }, act: ({ words }) => act(submitTask, { ...only, ...(words && { report: words }) }, expect) }),
     "send-back": () => ({ words: { name: says.missing, needed: true }, act: ({ words }) => act(updateTask, { ...only, status: "in-progress", reason: words }, expect) }),

@@ -3,7 +3,7 @@ import { createTask, finishSeen, finishTask, taskModule, tasks, type Assignee, t
 import { projectModule } from "../../../src/contracts/project.ts";
 import type { Setup } from "../../../src/kernel/index.ts";
 import { TaskIndex } from "../../../src/shared/tasks.ts";
-import { accepted } from "../../../src/modules/task/rights.ts";
+import { accepted } from "../../../src/shared/held.ts";
 import { Device as Alone, World } from "../../kit/world/world.ts";
 import { Hub, type Kind } from "../../kit/world/carriers.ts";
 
@@ -26,7 +26,10 @@ export async function people(...names: string[]) {
     return {
       device, orbit, finish, me: run(orbit.me), agent: run(agent), get: (key: TaskKey): any => orbit.me.get(tasks, key), open: (key: TaskKey): any[] => orbit.me.get(tasks, key).$.open,
 
-      yes: async (operation: any, input: any, key: string) => { const { plan } = await run(agent)(operation, input, { key, dry: true }); return run(agent)(operation, input, { key, plan: plan.seal, press: orbit.press(plan.seal) }); },
+      yes: async (operation: any, input: any, key: string, options = {}) => {
+        const { plan } = await run(agent)(operation, input, { key, ...options, dry: true });
+        return run(agent)(operation, input, { key, ...options, plan: plan.seal, press: orbit.press(plan.seal) });
+      },
     };
   });
   const meet = async (order: number[] = devices.map((_, n) => n), kind: Kind = "git") => {

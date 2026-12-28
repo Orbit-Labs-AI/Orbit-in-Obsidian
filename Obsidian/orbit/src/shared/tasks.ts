@@ -1,37 +1,21 @@
+import type { Prerequisite, Remainder as Place, Task, TaskKey as Key, Waiting } from "../contracts/task.ts";
+import type { ProjectKey as Project } from "../contracts/project.ts";
 import { readGraph, type GraphRead, type GraphTask } from "./graph/read.ts";
 
-type Key = `task:${string}`;
-type Project = `project:${string}`;
-type Day = `${number}-${string}-${string}`;
-type Tie = Key | `${"decision" | "review" | "github"}:${string}`;
+type Tie = Prerequisite;
+type Day = NonNullable<Task["start"]>;
 type Other = { readonly title: string; readonly state: "open" | "finished" | "canceled" };
-interface Place {
-  readonly key: Key;
-  readonly parent: Key | null;
-  readonly beforeMove: Project | null;
-  readonly project: Project | null;
-}
-interface Row extends Place {
-  readonly title: string;
-  readonly status: "todo" | "backlog" | "in-progress" | "in-review" | "done" | "canceled";
-  readonly rank: string;
-  readonly start: Day | null;
-  readonly due: Day | null;
-  readonly prerequisites: readonly Tie[];
-  readonly related: readonly Tie[];
-  readonly $?: { readonly open: readonly { readonly is: string }[] };
-}
+type Row = Place & Pick<Task, "title" | "status" | "rank" | "start" | "due" | "prerequisites" | "related">
+  & Partial<Pick<Task, "$" | "archived">>;
+const state = {
+  todo: "open", backlog: "open", "in-progress": "running", "in-review": "running", done: "done", canceled: "dropped",
+} as const satisfies Record<Task["status"], GraphTask["state"]>;
+
 interface Options {
   readonly today: string;
   readonly deleted?: (key: Key) => Place | undefined;
   readonly other?: (key: string) => Other | undefined;
 }
-type Wait =
-  | { on: "start"; day: Day; through: Key | null }
-  | { on: "circle"; tasks: Key[] }
-  | { on: "not-here"; through: Key | null }
-  | { on: "prerequisite"; key: Tie; title: string; through: Key | null };
-
 function add<K>(map: Map<K, Key[]>, at: K, key: Key) {
   const list = map.get(at);
   if (list) list.push(key);
@@ -52,6 +36,7 @@ export class TaskIndex<T extends Row> {
   readonly #gone = new Map<Key, Place | undefined>();
   readonly #options: Options;
   readonly #openBelow = new Set<Key>();
+  readonly #conflicts = new Set<Key>();
   #read?: GraphRead;
   #ready?: Set<string>;
   #next?: Set<string>;
@@ -59,19 +44,25 @@ export class TaskIndex<T extends Row> {
   constructor(rows: Iterable<T>, options: Options) {
     this.#options = options;
     for (const row of rows) {
+      const prior = this.rows.get(row.key);
+      if (prior) {
+        const a = JSON.stringify(prior), b = JSON.stringify(row);
+        if (a !== b) this.#conflicts.add(row.key);
+        if (a <= b) continue;
+      }
       this.rows.set(row.key, row);
+    }
+    const settled = new Set<Key>();
+    for (const row of this.rows.values()) {
       for (const key of row.prerequisites) add(this.dependents, key, row.key);
       for (const key of row.related) {
         this.#tie(key, row.key);
         this.#tie(row.key, key);
       }
-    }
-    const settled = new Set<Key>();
-    for (const row of this.rows.values()) {
       if (!settled.has(row.key)) this.#place(row, settled);
       const parent = this.#parent.get(row.key);
       if (parent && this.rows.has(parent)) add(this.children, parent, row.key);
-      if (!closed(row)) for (let at = parent; at && !this.#openBelow.has(at); at = this.#parent.get(at)) this.#openBelow.add(at);
+      if (!row.archived && !closed(row)) for (let at = parent; at && !this.#openBelow.has(at); at = this.#parent.get(at)) this.#openBelow.add(at);
     }
   }
 
@@ -133,7 +124,8 @@ export class TaskIndex<T extends Row> {
     for (const at of queue) for (const child of this.children.get(at) ?? []) {
       if (seen.has(child)) continue;
       seen.add(child);
-      if (!closed(this.rows.get(child)!)) open.push(child);
+      const row = this.rows.get(child)!;
+      if (!row.archived && !closed(row)) open.push(child);
       if (this.openBelow(child)) queue.push(child);
     }
     return open.sort();
@@ -155,9 +147,9 @@ export class TaskIndex<T extends Row> {
       const parent = this.#parent.get(key) ?? this.missing.get(key);
       nodes.push({
         id: key, rank, prerequisites,
-        state: status === "done" ? "done" : status === "canceled" ? "dropped" : status === "in-progress" || status === "in-review" ? "running" : "open",
+        state: row.archived ? "dropped" : state[status],
         planned: status === "todo",
-        conflicted: this.circles.has(key) || !!row.$?.open.some(one => one.is === "incomplete" || one.is === "unreadable"),
+        conflicted: this.#conflicts.has(key) || this.circles.has(key) || !!row.$?.open.some(one => one.is === "incomplete" || one.is === "unreadable"),
         ...(start && { start }), ...(due && { due }), ...(parent && { parent }),
       });
     }
@@ -167,8 +159,8 @@ export class TaskIndex<T extends Row> {
   get ready(): ReadonlySet<string> { return this.#ready ??= new Set(this.graph.ready); }
   get next(): ReadonlySet<string> { return this.#next ??= new Set(this.graph.next().map(row => row.id)); }
 
-  waiting(key: Key): Wait[] {
-    const read = this.graph.task(key), result: Wait[] = [];
+  waiting(key: Key): Waiting[] {
+    const read = this.graph.task(key), result: Waiting[] = [];
     if (!read) return result;
     for (const { id, reason, inheritedFrom } of read.waitingFor) {
       const through = (inheritedFrom ?? null) as Key | null;

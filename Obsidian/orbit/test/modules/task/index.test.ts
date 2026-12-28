@@ -52,3 +52,13 @@ test("a canceled or deleted prerequisite releases a task; an unknown one does no
   assert.deepEqual([...index.ready], ["task:a"]);
   assert.deepEqual(index.waiting("task:d"), [{ on: "not-here", through: null }]);
 });
+
+test("two conflicting records for the same key never make a task ready or change its project when reordered", () => {
+  const rows = [
+    { ...task("task:collision"), project: "project:book" as const },
+    { ...task("task:collision"), status: "done" as const, project: "project:art" as const },
+  ];
+  const first = new TaskIndex(rows, { today }), reverse = new TaskIndex([...rows].reverse(), { today });
+  assert.equal(first.project("task:collision"), reverse.project("task:collision"));
+  assert.equal(first.ready.size + reverse.ready.size + first.next.size + reverse.next.size, 0);
+});
