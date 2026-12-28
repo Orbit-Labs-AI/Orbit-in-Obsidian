@@ -123,7 +123,6 @@ export const stock: readonly { readonly group: keyof typeof groups; readonly dec
   { group: "patterns", declaration: Dialog.declaration, examples: dialog },
   { group: "patterns", declaration: Disclosure.declaration, examples: disclosure },
   { group: "patterns", declaration: Advanced.declaration, examples: advanced },
-  { group: "layers", declaration: Dialog.declaration, examples: dialog },
   { group: "lists", declaration: List.declaration, examples: list },
   { group: "lists", declaration: Table.declaration, examples: table },
   { group: "lists", declaration: Columns.declaration, examples: columns },
