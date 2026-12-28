@@ -77,7 +77,7 @@ export async function start() {
   const asked = new URLSearchParams(location.search), around = pageHost((asked.get("lang") ?? "zh") as "zh" | "en"), host: Host = around.host, team = asked.has("team"), me = team ? "林澈" : "me"
   wear(asked.get("theme") ?? "orbit-light", asked.get("size") ?? "16")
   let orbit!: Orbit
-  const place = document.querySelector<HTMLElement>("#board")!, opened: unknown[] = []
+  const place = document.querySelector<HTMLElement>("#place")!, opened: unknown[] = []
   let shown: AbortController | undefined
   const pressed = (event: unknown) => (event as Event | undefined)?.isTrusted ? orbit.press() : undefined
   const show = async (input: unknown = {}) => {
