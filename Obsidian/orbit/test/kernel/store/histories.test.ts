@@ -6,7 +6,7 @@ import { Disk, random, type File } from "./disk.ts";
 type Field = "title" | "status";
 type Values = Partial<Pick<Task, Field>>;
 interface Write {
-  act: string; id: string; values: Values; erased: boolean;
+  act: string; id: string; values: Values; erased: boolean; restores?: string;
   seen: string[]; replaced: Record<Field, string[]>;
 }
 type Carrier = "git" | "sync" | "cloud";
@@ -17,6 +17,11 @@ const year = 365 * 86400000;
 function heads(writes: Write[], field: Field) {
   const old = new Set(writes.filter(w => !w.erased).flatMap(w => w.replaced[field]));
   return writes.filter(w => field in w.values && !old.has(w.act));
+}
+
+function deletions(writes: Write[]) {
+  const withdrawn = new Set(writes.map(w => w.restores));
+  return writes.filter(w => w.erased && !withdrawn.has(w.act));
 }
 
 async function history(seed: number) {
@@ -45,15 +50,16 @@ async function history(seed: number) {
     known.get(d)!.add(act);
     writes++;
   };
-  const record = (d: Device, act: string, id: string, values: Values, agent?: string) => {
+  const record = (d: Device, act: string, id: string, values: Values, agent?: string, restores?: string) => {
     const complete = new Set<string>();
     const visible = edits.filter(e => {
       if (id !== e.id || !known.get(d)!.has(e.act) || e.seen.some(parent => !complete.has(parent))) return false;
       complete.add(e.act);
       return true;
     });
-    const replace = (f: Field) => f in values || !Object.keys(values).length ? heads(visible, f).map(w => w.act) : [];
-    edits.push({ act, id, values, seen: [...fields.flatMap(f => heads(visible, f).map(w => w.act)), ...visible.filter(w => w.erased).map(w => w.act)], erased: !Object.keys(values).length, replaced: { title: replace("title"), status: replace("status") } });
+    const erased = !restores && !Object.keys(values).length;
+    const replace = (f: Field) => f in values || erased ? heads(visible, f).map(w => w.act) : [];
+    edits.push({ act, id, values, seen: [...fields.flatMap(f => heads(visible, f).map(w => w.act)), ...deletions(visible).map(w => w.act)], erased, ...(restores && { restores }), replaced: { title: replace("title"), status: replace("status") } });
     remember(d, act, agent);
   };
   const make = async (d: Device, title: string, agent?: string) => {
@@ -113,10 +119,12 @@ async function history(seed: number) {
       await post(d, word, parent, agent);
     } else if (op === 4) {
       const id = await make(d, word);
+      const title = d.head(id, "title")!.act;
       const gone = await d.erase(id);
       record(d, gone.act!, id, {});
       const restored = await d.undo(gone.act!);
-      record(d, restored.act!, id, { title: word, status: "open" });
+      record(d, restored.act!, id, {}, undefined, gone.act!);
+      assert.equal(d.head(id, "title")?.act, title);
       assert.equal(d.task(id)?.title, word);
     } else if (op === 5 || !d.tasks().length) {
       await make(d, word, agent);
@@ -153,7 +161,7 @@ async function history(seed: number) {
     const ids = [...new Set(edits.map(e => e.id))];
     for (const id of ids) {
       const writes = edits.filter(e => e.id === id);
-      const erased = new Set(writes.filter(w => w.erased).flatMap(w => fields.flatMap(f => w.replaced[f])));
+      const erased = new Set(deletions(writes).flatMap(w => fields.flatMap(f => w.replaced[f])));
       const alive = fields.some(f => heads(writes, f).some(w => !erased.has(w.act)));
       assert.equal(d.fate(id), alive ? "here" : "deleted", "life of " + id);
       if (!alive) continue;
