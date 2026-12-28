@@ -1,5 +1,50 @@
 export { createField, noteOf, OrbitField, type Inner } from "./field.ts";
 export {
+  BLOCKED_TAGS,
+  codeLines,
+  codeSpanEnd,
+  escapeHtmlOutsideCode,
+  flattenLineBlocks,
+  joinBreaks,
+  renderSafeMarkdown,
+  SAFE_BREAK,
+  safeUrl,
+  sanitizeRenderedDom,
+  splitPlainTextParagraphs,
+  type EscapePolicy,
+  type SafeRenderOptions,
+  type SanitizeOptions,
+} from "./safe-markdown.ts";
+export {
+  boxesIn,
+  configureCheckboxes,
+  createShow,
+  draw,
+  gaps,
+  handleCheckboxTick,
+  isInEmbeddedPreview,
+  lively,
+  needsLineLeader,
+  ownCheckboxes,
+  prepareLineSource,
+  Shown,
+  sourceAt,
+  type ChecklistBox,
+  type DrawOptions,
+  type TickTarget,
+} from "./show.ts";
+export {
+  standInMergeThree,
+  Writing,
+  Writings,
+  type Kept,
+  type Question,
+  type UnheardEntry,
+  type WritingClock,
+} from "./drafts.ts";
+export { bring, Writer, type BarAction, type BarShow, type Shared } from "./writer.ts";
+export { createText, OrbitText } from "./text.ts";
+export {
   byOrbit,
   flattenOneLine,
   inDialog,
@@ -77,7 +122,11 @@ export {
   type Sending,
   type Sent,
   type Shape,
+  type ShowOptions,
   type Text,
+  type TextOptions,
+  type Tick,
+  type Ticked,
   type Trigger,
   type WritingOptions,
 } from "./types.ts";

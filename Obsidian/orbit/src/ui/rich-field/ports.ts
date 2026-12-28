@@ -1,7 +1,7 @@
 import type { Draft, DraftKey } from "./types.ts";
 
 export interface DraftStore {
-  get(key: DraftKey): Promise<Draft | null>;
+  get(key: DraftKey): Promise<Draft | null | undefined>;
   put(draft: Draft): Promise<void>;
   delete(key: DraftKey): Promise<void>;
   list(): Promise<readonly Draft[]>;

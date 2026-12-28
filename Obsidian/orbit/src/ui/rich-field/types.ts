@@ -96,6 +96,27 @@ export interface Composer extends Component {
   changed(base: Base): void;
 }
 
+export interface Tick {
+  readonly line: number;
+  readonly words: string;
+  readonly checked: boolean;
+  readonly event: Event;
+}
+
+export type Ticked =
+  | { readonly done: true; readonly base?: Base; readonly text?: string }
+  | { readonly failed: string };
+
+export interface TextOptions extends WritingOptions {
+  readonly base: Base;
+  readonly onTick?: (tick: Tick) => Promise<Ticked | void>;
+}
+
+export interface ShowOptions extends Pick<FieldOptions, "shape" | "note"> {
+  readonly text: string;
+  readonly onTick?: (tick: Tick) => Promise<Ticked | void>;
+}
+
 export interface Text extends Component {
   readonly el: HTMLElement;
   readonly field: Field | null;
@@ -106,12 +127,8 @@ export interface Text extends Component {
 export interface Fields {
   field(host: FieldHost, parent: HTMLElement, options: FieldOptions): Field;
   composer(host: FieldHost, parent: HTMLElement, options: ComposerOptions): Composer;
-  text(host: FieldHost, parent: HTMLElement, options: WritingOptions & { readonly base: Base }): Text;
-  show(
-    host: FieldHost,
-    parent: HTMLElement,
-    options: Pick<FieldOptions, "shape" | "note"> & { readonly text: string },
-  ): Component;
+  text(host: FieldHost, parent: HTMLElement, options: TextOptions): Text;
+  show(host: FieldHost, parent: HTMLElement, options: ShowOptions): Component;
 }
 
 export interface Asking<T = unknown> {
