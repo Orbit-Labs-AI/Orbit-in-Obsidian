@@ -12,7 +12,7 @@ export async function start() {
   const wear = (name: string) => {
     document.body.className = `theme-${name.endsWith("-dark") ? "dark" : "light"} mod-macos`;
     document.body.style.cssText = Object.entries(themes[name] ?? {}).map(([key, value]) => `${key}:${value}`).join(";");
-    if (asked.has("font")) for (const size of ["smaller", "small", "medium"]) document.body.style.setProperty(`--font-ui-${size}`, `${asked.get("font")}px`);
+    if (asked.has("font")) for (const size of ["--font-text-size", "--font-ui-smaller", "--font-ui-small", "--font-ui-medium"]) document.body.style.setProperty(size, `${asked.get("font")}px`);
   };
   wear(theme);
   document.documentElement.lang = language === "zh" ? "zh-CN" : "en";
@@ -33,6 +33,6 @@ function bar(themes: readonly string[], theme: string, language: Language) {
   };
   choose("theme", themes, theme);
   choose("lang", ["zh", "en"], language);
-  choose("font", ["13", "16", "20"], new URLSearchParams(location.search).get("font") ?? "13");
+  choose("font", ["14", "16", "20"], new URLSearchParams(location.search).get("font") ?? "16");
   document.body.append(nav);
 }

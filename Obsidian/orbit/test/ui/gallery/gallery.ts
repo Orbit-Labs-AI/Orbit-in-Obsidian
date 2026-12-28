@@ -16,7 +16,8 @@ export function openGallery(host: Host, place: HTMLElement): { readonly shelves:
   const add = (parent: HTMLElement, tag: string, name: string, text = "") => { const element = view.createElement(tag); element.className = name; element.textContent = text; parent.append(element); return element; };
   const root = add(place, "main", "gallery");
   for (const { declaration, examples } of stock) {
-    const part = add(root, "section", "gallery-part"), language = host.language.peek();
+    const part = add(root, "section", "gallery-part"); part.dataset.id = declaration.id;
+    const language = host.language.peek();
     add(part, "h2", "gallery-name", inLanguage(declaration.name, language));
     add(part, "p", "gallery-text", inLanguage(declaration.purpose, language));
     examples.forEach((example, index) => {

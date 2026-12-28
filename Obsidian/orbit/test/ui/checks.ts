@@ -32,6 +32,38 @@ export async function unfolds(screen: Screen, box: string, control: string, word
   return found;
 }
 
+export type Approach = { readonly moved: readonly string[]; readonly covered: readonly string[]; readonly words: string; readonly on: "the control" | "a slip" | "nothing"; readonly under: readonly string[] };
+
+/** What a pointer that rests on a control brings about: who moved, whom it can no longer press, and where the words can be read. */
+export async function approach(screen: Screen, box: string, index: number): Promise<Approach> {
+  const look = () => screen.run((box: string, CONTROLS: string) => [...document.querySelectorAll<HTMLElement>(box + " :is(" + CONTROLS + ")")].filter(element => getComputedStyle(element).visibility === "visible").map(element => {
+    const middle = (of: Element) => { const { left, top, width, height } = of.getBoundingClientRect(); return { x: left + width / 2, y: top + height / 2 }; };
+    const at = element.getBoundingClientRect(), spots = [[0.5, 0.5], [0.15, 0.5], [0.85, 0.5], [0.5, 0.15], [0.5, 0.85]].map(([x, y]) => document.elementFromPoint(at.left + at.width * x!, at.top + at.height * y!));
+    return { name: element.textContent!, place: [at.left, at.top, at.width, at.height].map(Math.round).join(), reach: spots.filter(spot => spot && element.contains(spot)).length, ...middle(element.querySelector(".orbit-icon") ?? element) };
+  }), box, CONTROLS);
+  await screen.move({ x: 1, y: 1 });
+  await screen.rest(260);
+  const before = await look(), own = before[index]!;
+  await screen.move(own);
+  await screen.rest(260);
+  const after = await look(), moved: string[] = [], covered: string[] = [];
+  before.forEach((one, at) => {
+    if (one.place !== after[at]?.place) moved.push(`${one.name}: ${one.place} to ${after[at]?.place}`);
+    if (at !== index && after[at] && after[at].reach < one.reach) covered.push(one.name);
+  });
+  const read = () => screen.run((box: string, index: number, CONTROLS: string) => {
+    const control = [...document.querySelectorAll<HTMLElement>(box + " :is(" + CONTROLS + ")")].filter(element => getComputedStyle(element).visibility === "visible")[index]!, words = control.querySelector<HTMLElement>("span:not(.orbit-icon)");
+    const at = words?.getBoundingClientRect(), hit = at && document.elementFromPoint(at.left + at.width / 2, at.top + at.height / 2), slip = document.querySelector(".orbit-layer[data-kind=hint]");
+    if (words && at && at.width > 4 && hit && control.contains(hit)) return { words: words.textContent!, on: "the control" as const, under: [] };
+    if (!slip) return { words: "", on: "nothing" as const, under: [] };
+    const its = slip.getBoundingClientRect(), under = [...document.querySelectorAll<HTMLElement>(box + " :is(" + CONTROLS + ")")].filter(other => { const { left, right, top, bottom } = (other.querySelector(".orbit-icon") ?? other).getBoundingClientRect(); return other !== control && left < its.right - 1 && right > its.left + 1 && top < its.bottom - 1 && bottom > its.top + 1; });
+    return { words: slip.textContent!, on: "a slip" as const, under: under.map(other => other.textContent!) };
+  }, box, index, CONTROLS);
+  let shown = await read();
+  if (shown.on === "nothing") { await screen.rest(400); shown = await read(); }
+  return { moved, covered, ...shown };
+}
+
 /** Whether something stays open while an input method still holds the keys, and closes on the next Escape. */
 export async function composes(screen: Screen, field: string, open: string): Promise<string[]> {
   const found: string[] = [], there = () => screen.run((open: string) => document.querySelector(open) !== null, open);

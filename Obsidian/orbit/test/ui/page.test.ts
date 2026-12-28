@@ -1,7 +1,9 @@
 import { provePages } from "./kit/pages.ts";
+import { actions } from "./proofs/actions.ts";
 import { layers } from "./proofs/layers.ts";
 import { mistakes } from "./proofs/mistakes.ts";
 import { parts } from "./proofs/parts.ts";
 import { table } from "./proofs/table.ts";
+import { tones } from "./proofs/tones.ts";
 
-provePages({ layers, parts, table, mistakes });
+provePages({ actions, tones, layers, parts, table, mistakes });

@@ -1,4 +1,4 @@
-import { IconButton, TextField, component, h, openDialog, s, state, treeTable, type Ground, type Life } from "../../src/ui/index.ts";
+import { Button, IconButton, TextField, Toolbar, UnfoldingAction, component, h, openDialog, s, state, treeTable, type Ground, type Life } from "../../src/ui/index.ts";
 
 /** What must not compile. tsc fails when one of these lines is right after all: then its mark is not needed. */
 export function wrongUses(ground: Ground, life: Life) {
@@ -19,6 +19,17 @@ export function wrongUses(ground: Ground, life: Life) {
   h("button", { onClick: onPress });
   // @ts-expect-error something inside of a component that takes nothing
   h(IconButton, { icon: "x", label, onPress }, "more");
+
+  h(UnfoldingAction, { icon: "x", label, onPress });
+  // @ts-expect-error an action without words
+  h(UnfoldingAction, { icon: "x", onPress });
+  h(Button, { label, onPress, tone: "main" });
+  // @ts-expect-error a button that is only an icon
+  h(Button, { icon: "x", onPress });
+  // @ts-expect-error switched off without a reason
+  h(Button, { label, onPress, blocked: true });
+  // @ts-expect-error an action of a toolbar without words
+  h(Toolbar, { label, actions: [{ id: "a", icon: "x", onPress }] });
 
   h(TextField, { label, value: title });
   // @ts-expect-error a value that could never be written back

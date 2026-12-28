@@ -3,11 +3,9 @@ import type { End, Win } from "../../../src/ui/life.ts";
 import type { Host } from "../../../src/ui/host.ts";
 import type { Language } from "../../../src/ui/words.ts";
 
-const shapes: Record<string, string> = {
-  x: "M6 6l12 12M18 6L6 18", check: "M5 12.5l4.5 4.5L19 7.5", "chevron-right": "M9 6l6 6-6 6", move: "M12 3v18M3 12h18M9 6l3-3 3 3M9 18l3 3 3-3M6 9l-3 3 3 3M18 9l3 3-3 3",
-  link: "M10 14l4-4M8 11l-2.500 2.500a3.500 3.500 0 0 0 5 5L13 16M16 13l2.500-2.500a3.500 3.500 0 0 0-5-5L11 8", archive: "M4 5h16v4H4zM6 9v10h12V9M10 13h4", pencil: "M4 20l1-4L16 5l3 3L8 19z",
-  "message-square": "M4 5h16v11H9l-5 4z", "undo-2": "M9 14l-5-5 5-5M4 9h10a6 6 0 0 1 0 12h-3", "trash-2": "M5 7h14M10 7V4.500h4V7M7 7l1 12.500h8L17 7",
-};
+type Shapes = Readonly<Record<string, readonly (readonly [tag: string, values: Readonly<Record<string, string | number>>])[]>>;
+/** Lucide, as Obsidian 1.16.2 carries it (ISC licence). */
+const shapes = await (await fetch(new URL("./icons.json", import.meta.url))).json() as Shapes;
 
 /** A host whose memory, errors and running timers the proofs can read. */
 export type Watched = {
@@ -28,10 +26,10 @@ export function pageHost(language: Language = "zh"): Watched {
     clock: { now: () => Date.now(), after(ms, run) { const id = window.setTimeout(() => { waiting.delete(id); run(); }, ms); waiting.add(id); return () => { window.clearTimeout(id); waiting.delete(id); }; } },
     keep: { read: key => { const text = kept.get(key); return text === undefined ? null : JSON.parse(text) as unknown; }, write(key, value) { if (value === null) kept.delete(key); else kept.set(key, JSON.stringify(value)); } },
     icon(name) {
-      const picture = document.createElementNS("http://www.w3.org/2000/svg", "svg"), line = document.createElementNS("http://www.w3.org/2000/svg", "path");
+      const drawn = shapes[name], svg = "http://www.w3.org/2000/svg", picture = document.createElementNS(svg, "svg");
+      if (!drawn) { errors.push(`no icon ${name}`); return null; }
       picture.setAttribute("viewBox", "0 0 24 24");
-      line.setAttribute("d", shapes[name] ?? "M5 5h14v14H5z");
-      picture.append(line);
+      for (const [tag, values] of drawn) { const part = document.createElementNS(svg, tag); for (const [key, value] of Object.entries(values)) part.setAttribute(key, String(value)); picture.append(part); }
       return picture;
     },
     keys(win: Win, _alone, take): End {

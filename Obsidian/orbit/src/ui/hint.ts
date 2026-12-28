@@ -1,6 +1,7 @@
 import type { Ground } from "./component.ts";
 import { openLayer, type Layer } from "./layers.ts";
 import type { End, Life } from "./life.ts";
+import type { Side } from "./place.ts";
 
 const REST_MS = 450;
 
@@ -9,16 +10,17 @@ export type Hint = {
   readonly at?: (target: Element) => HTMLElement | null;
   /** Asked when the hint is due; null means there is nothing to tell. */
   readonly text: (part: HTMLElement) => string | null;
+  readonly side?: () => Side;
 };
 
 /** Tells more when a pointer rests on a part, a finger is held on it or the keyboard comes to it. */
-export function hint(ground: Ground, owner: Life, element: HTMLElement, { at = () => element, text }: Hint): End {
+export function hint(ground: Ground, owner: Life, element: HTMLElement, { at = () => element, text, side = () => "below" }: Hint): End {
   const life = owner.child();
   let layer: Layer | null = null, waits: End | null = null, near: HTMLElement | null = null;
   const stop = () => { waits?.(); waits = null; near = null; layer?.close(); layer = null; };
   const show = (part: HTMLElement) => {
     const words = text(part);
-    if (words) layer = openLayer(ground, life, { kind: "hint", anchor: part, draw: () => words });
+    if (words) layer = openLayer(ground, life, { kind: "hint", anchor: part, side: side(), draw: () => words });
   };
   const come = (target: EventTarget | null, wait: boolean) => {
     const part = target ? at(target as Element) : null;
