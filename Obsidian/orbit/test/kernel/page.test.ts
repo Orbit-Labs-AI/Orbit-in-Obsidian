@@ -93,7 +93,14 @@ test("an old task page is taken over by two devices at once, while an old device
   const world = new World(2), hub = new Hub(world), [mac, mini] = [new Device(world, modules, "ada"), new Device(world, modules, "ben")] as const;
   await mac.open(); await mini.open();
   const meet = async (): Promise<void> => { for (const device of [mac, mini, mac, mini]) { await world.finish(hub.meet(device, "sync")); await world.finish(device.orbit.still()); } };
-  const take = async (page: string): Promise<number[]> => { const taken = []; for (const device of [mac, mini]) taken.push((await world.finish(takeOver(device.orbit.me, page))).out.taken); return taken; };
+  const previous = new Map<string, string>();
+  const take = async (page: string): Promise<number[]> => {
+    const taken = [];
+    for (const device of [mac, mini]) taken.push((await world.finish(takeOver(device.orbit.me, page, previous))).out.taken);
+    for (const batch of mac.disk.names("log")) for (const line of mac.disk.peek(batch)!.trim().split("\n"))
+      for (const change of JSON.parse(line).do ?? []) if (change.old) previous.set(change.id, change.old.sum);
+    return taken;
+  };
   deepStrictEqual(await take(oldPage([[1, "todo", "Plan"], [2, "in-progress", "Build", "2027-01-10"], [3, "done", "Ask"]])), [3, 3]);
   await meet();
   const row = (device: Device, n: number): unknown[] => { const task = device.orbit.store.table(tasks).get(uuid(n))!; return [task.title, task.status, task.due, task.people]; };

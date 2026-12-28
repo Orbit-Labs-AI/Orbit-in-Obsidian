@@ -34,7 +34,7 @@ type MayMiss<F> = { [P in keyof F]: F[P] extends { maybe: true } | { merges: str
 type Given<T> = T extends Maybe<infer V> ? V | null : Of<T>;
 type Initial<F> = { readonly [K in Exclude<keyof F, MayMiss<F>>]: Given<F[K]> } & { readonly [K in MayMiss<F>]?: Given<F[K]> };
 export type Values<C> = Initial<FieldsOf<C>>;
-export type OldRecord<C> = Omit<Origin, "sum"> & { readonly values: Values<C> | null };
+export type OldRecord<C> = Omit<Origin, "sum"> & { readonly values: Values<C> | null; readonly previous?: string };
 type Shown<T> = T extends Long ? LongText : Given<T>;
 export type Rec<C> = { readonly [P in keyof (C extends { key: infer Keys } ? Keys : never)]: KeyOf<C> }
   & { readonly [P in FieldOf<C>]: Shown<FieldsOf<C>[P]> } & { readonly $: About };
