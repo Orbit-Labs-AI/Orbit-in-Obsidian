@@ -70,6 +70,18 @@ test("a yes is for one agent, request and plan, and the resulting act names it",
   await assert.rejects(world.finish(me.call(agree, { question: question.key }, { press: orbit.press() })));
 });
 
+test("an unanswered plan is private to this person and disappears after one day", async () => {
+  const { world, device, orbit, me, make } = await start(), id = await make();
+  const agent = orbit.as(helper, "agent");
+  await assert.rejects(world.finish(agent.call(stamp, { id }, { key: "day" })), { code: "ask-first" });
+  const question = [...me.all(questions)][0]!;
+  const other = orbit.stay(orbit.as({ person: "bob" }, "window"), new AbortController().signal);
+  assert.equal(other.get(questions, question.key), undefined);
+  device.skew += 86_400_000;
+  assert.equal([...me.all(questions)].length, 0);
+  await assert.rejects(world.finish(me.call(agree, { question: question.key }, { press: orbit.press() })));
+});
+
 test("undo keeps a later title when its missing predecessor has been skipped", async () => {
   const { world, orbit, me, make } = await start(), id = await make(), missing = "missingtitle.1";
   const later = await world.finish(orbit.store.commit({ by: me.by, via: "window", op: rename.id,
