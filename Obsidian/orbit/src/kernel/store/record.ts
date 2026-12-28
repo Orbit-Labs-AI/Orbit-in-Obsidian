@@ -14,7 +14,7 @@ export interface Collection<K extends string = string, N extends string = string
   readonly label?: Words;
   readonly place?: "space" | "device";
   readonly most?: number;
-  readonly claims?: Readonly<Partial<Record<keyof F, readonly (keyof F & string)[]>>>;
+  readonly countsFor?: Readonly<Partial<Record<keyof F, readonly (keyof F & string)[]>>>;
   readonly furthest?: { readonly [P in keyof F]?: readonly Of<F[P]>[] };
   readonly quiet?: readonly (keyof F & string)[];
   readonly replaces?: readonly string[];
@@ -63,8 +63,14 @@ export type Open =
   | { readonly is: "other-value"; readonly field: string; readonly value: Json | LongText; readonly wrote: Stamp }
   | { readonly is: "in-question"; readonly field: string; readonly value: Json; readonly wrote: Stamp; readonly since: readonly string[] }
   | { readonly is: "deleted-unseen"; readonly wrote: Stamp; readonly since: readonly string[] }
-  | { readonly is: "incomplete"; readonly waiting: number; readonly from: readonly string[] }
+  | { readonly is: "incomplete"; readonly waiting: number; readonly since: string; readonly from: readonly string[] }
   | { readonly is: "unreadable"; readonly field: string };
+export interface Health {
+  readonly aside: readonly { readonly path: string; readonly line?: number; readonly why: "cut" | "altered" | "not-ours" | "newer" | "malformed" | "not-allowed"; readonly says: Words }[];
+  readonly missing: readonly { readonly act: ActId; readonly device: string | null; readonly waiting: number; readonly since: string }[];
+  readonly unwritten: number;
+  readonly held: readonly { readonly path: string; readonly why: string; readonly says: Words }[];
+}
 export type Fate = "here" | "deleted" | "on-its-way" | "unknown";
 export interface Look {
   get<C extends AnyCollection>(of: C, key: KeyOf<C>): Rec<C> | undefined;

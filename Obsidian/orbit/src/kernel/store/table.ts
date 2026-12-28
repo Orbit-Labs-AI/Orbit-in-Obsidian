@@ -36,7 +36,7 @@ export class Table {
   readonly rows = new Map<string, Row>();
   #ordered: string[] | undefined;
   readonly #fields: readonly [name: string, type: Type<any>][];
-  missing: (id: string) => readonly string[] = () => NONE;
+  missing: (id: string) => readonly { device: string; since: string }[] = () => NONE;
   last: Stamp | undefined;
   refused = 0;
   newer = 0;
@@ -44,7 +44,7 @@ export class Table {
   constructor(of: AnyCollection) {
     this.of = of;
     this.#fields = Object.entries(of.fields as Fields);
-    this.print = digest(JSON.stringify([2, of.version, of.kind, of.claims, of.furthest, of.quiet, this.#fields.map(([name, type]) => [name, type.json, type.each, type.optional, type.merges])]));
+    this.print = digest(JSON.stringify([2, of.version, of.kind, of.countsFor, of.furthest, of.quiet, this.#fields.map(([name, type]) => [name, type.json, type.each, type.optional, type.merges])]));
   }
 
   accepts(path: string, value: unknown): boolean {
@@ -91,7 +91,7 @@ export class Table {
         if (!valid) { this.refused++; if (!this.of.kind || !type) continue; }
         const apart = value !== null && type?.apart;
         const head: Head = { stamp, value: apart ? APART : value, ...(apart && { length: String(value).length }),
-          ...(this.of.claims?.[field] && { seen: change.seen ?? NONE }), ...(!valid && { unreadable: true }) };
+          ...(this.of.countsFor?.[field] && { seen: change.seen ?? NONE }), ...(!valid && { unreadable: true }) };
         heads.push(head);
         if (heads.length > 1) this.#rank(field, heads);
       }
@@ -165,7 +165,7 @@ export class Table {
       Object.defineProperties(found, { made: { enumerable: false }, last: { enumerable: false } });
       if (name !== "id") { Object.defineProperty(found, "id", { enumerable: false }); found[name] = row.id; }
       const from = this.missing(row.id);
-      if (from.length) open.push({ is: "incomplete", waiting: from.length, from: [...new Set(from)].sort() });
+      if (from.length) open.push({ is: "incomplete", waiting: from.length, since: from.map(x => x.since).sort()[0]!, from: [...new Set(from.map(x => x.device))].sort() });
       for (const mark of row.gone?.values() ?? []) open.push({ is: "deleted-unseen", wrote: mark.stamp, since: this.#since(row, mark.seen) });
       for (const rival of this.rivals(row.id)) open.push({ is: "other-value", field: rival.field, value: rival.value as Json, wrote: rival.stamp });
       found.$ = { of: this.of.name, revision: this.revision(row.id), made: row.made, last: row.last, private: this.of.place === "device", open };
@@ -174,11 +174,12 @@ export class Table {
       const head = row.heads.get(name)?.[0];
       if (type.each) {
         const held = (inner.get(name) ?? []).filter(([, heads]) => type.each === "set" ? heads.some(one => one.value === true) : heads[0]!.value !== null && !heads[0]!.unreadable).sort(([x], [y]) => x < y ? -1 : 1);
+        if (type.merges === "each") held.sort(([a, first], [b, next]) => created(first[0]!.stamp, next[0]!.stamp) || (a < b ? -1 : 1));
         const values = new Map(held.map(([key, heads]) => [key, heads[0]!.value]));
         if (type.merges === "each") found[name] = [...new Set([...(head?.value as string[] ?? []), ...values.keys()])].filter(key => values.has(key)).map(key => values.get(key));
         else found[name] = type.each === "set" ? [...values.keys()] : Object.fromEntries(values);
       } else if (head && head.value !== null && !head.unreadable) {
-        const since = head.seen && this.#since(row, head.seen, this.of.claims?.[name], head.stamp.act);
+        const since = head.seen && this.#since(row, head.seen, this.of.countsFor?.[name], head.stamp.act);
         if (since?.length) {
           found[name] = null;
           open.push({ is: "in-question", field: name, value: head.value as Json, wrote: head.stamp, since });
@@ -200,7 +201,7 @@ export class Table {
     if (!row) return [];
     return [...row.heads].flatMap(([field, heads]) => {
       const set = this.of.fields[field.split("/")[0]!]?.each === "set";
-      if (set || heads.length < 2 || this.of.quiet?.includes(field.split("/")[0]!)) return [];
+      if (set || heads.length < 2 || this.of.quiet?.includes(field.split("/")[0]!) || this.of.fields[field]?.merges === "each") return [];
       return heads.slice(1).filter(head => head.value === APART || !same(head.value, heads[0]!.value)).map(head => ({ field, value: head.value, stamp: head.stamp }));
     }).sort((a, b) => a.field < b.field ? -1 : a.field > b.field ? 1 : newer(a.stamp, b.stamp));
   }
