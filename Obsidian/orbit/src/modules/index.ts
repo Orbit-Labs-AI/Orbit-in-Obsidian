@@ -1,3 +1,4 @@
+import { anchorModule } from "../contracts/anchor.ts";
 import { boardModule } from "../contracts/board.ts";
 import { commentModule } from "../contracts/comment.ts";
 import { config } from "../contracts/config.ts";
@@ -10,6 +11,7 @@ import { taskModule } from "../contracts/task.ts";
 import type { Module } from "../kernel/index.ts";
 
 export const modules: readonly Module[] = [
+  { of: anchorModule, load: () => import("./anchor/index.ts") },
   { of: boardModule, load: () => import("./board/index.ts") },
   { of: commentModule, load: () => import("./comment/wire.ts") },
   { of: config, load: () => import("./config/main.ts") },

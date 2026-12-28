@@ -1,0 +1,797 @@
+import assert from "node:assert/strict";
+import { test } from "node:test";
+import {
+  anchorModule,
+  anchors,
+  createAnchor,
+  getPassage,
+  moveAnchor,
+  passages,
+  seen,
+  setSeen,
+  setStep,
+  versionHistory,
+  type AnchorKey,
+  type Anchors,
+  type Evidence,
+  type FileKey,
+  type Shown,
+  type VersionsNeed,
+} from "../../../src/contracts/anchor.ts";
+import { documentModule, ensureFile, updateRegister } from "../../../src/contracts/document.ts";
+import {
+  collection,
+  contract,
+  give,
+  implement,
+  key,
+  maybe,
+  operation,
+  Refusal,
+  resolveConflict,
+  shape,
+  switchModule,
+  text,
+  undo,
+  writes,
+  type Clock,
+  type Module,
+  type Setup,
+} from "../../../src/kernel/index.ts";
+import { choiceHistoryOf, digestOld, spotAt, versionOf } from "../../../src/modules/anchor/rules.ts";
+import { parse } from "../../../src/shared/markdown/parser.ts";
+import { placeOf } from "../../../src/shared/markdown/place.ts";
+import { createTestServices, type TestServicesKit } from "../../kit/services/index.ts";
+import { Hub } from "../../kit/world/carriers.ts";
+import { Device as BaseDevice, World } from "../../kit/world/world.ts";
+
+const anchorMod: Module = { of: anchorModule, load: () => import("../../../src/modules/anchor/index.ts") };
+const docMod: Module = { of: documentModule, load: () => import("../../../src/modules/document/index.ts") };
+
+const NOTE_PATH = "Notes/Harbour.md";
+const OTHER_PATH = "Notes/Tide.md";
+const INITIAL_TEXT = "# Harbour\n\nThe fee is 40 crowns for every boat. The pump team meets on Monday.\n\nSkippers report cargo before the northern gate opens.\n";
+const OTHER_TEXT = "# Tide\n\nLow water stands at noon.\n";
+
+const refused = (code: string) => (error: unknown) => error instanceof Refusal && error.code === code;
+
+async function startNode(
+  world: World,
+  person: string,
+  options: {
+    readonly workspace?: Setup["workspace"];
+    readonly extraModules?: readonly Module[];
+    readonly notes?: Readonly<Record<string, string>>;
+  } = {},
+) {
+  const clock: Clock = {
+    now: () => world.now,
+    wait: (ms: number, signal: AbortSignal) => new Promise<void>(resolve => {
+      if (signal.aborted) { resolve(); return; }
+      const stop = world.later(ms, resolve);
+      signal.addEventListener("abort", () => { stop(); resolve(); }, { once: true });
+    }),
+    woke: () => {},
+    frame: () => world.pause(1),
+    idle: () => world.pause(1),
+  };
+  const services: TestServicesKit = createTestServices({ clock, person });
+  for (const [path, body] of Object.entries(options.notes ?? { [NOTE_PATH]: INITIAL_TEXT, [OTHER_PATH]: OTHER_TEXT })) {
+    services.files.seed(path, body);
+  }
+  const allModules: Module[] = [...services.modules, docMod, anchorMod, ...(options.extraModules ?? [])];
+  class NodeDevice extends BaseDevice {
+    override setup(): Setup {
+      return services.setup({
+        ...super.setup(),
+        workspace: options.workspace ?? { kind: "team", name: "Harbour" },
+      });
+    }
+  }
+  const device = new NodeDevice(world, allModules, person);
+  await device.open();
+  await world.finish(services.attach(device.orbit));
+  for (const mod of [docMod, anchorMod, ...(options.extraModules ?? [])]) {
+    await world.finish(device.orbit.part(mod.of.id).start());
+  }
+  await world.run();
+
+  let api: Anchors | undefined;
+  const stopItems = device.orbit.me.items(anchors, items => {
+    api = items[0]?.code;
+  });
+  await world.run();
+
+  const call = <I, O>(op: any, input: I, opts: any = {}) => world.finish(device.orbit.me.call(op, input, opts)) as Promise<{ out: O; act?: string }>;
+  const as = (by: any) => <I, O>(op: any, input: I, opts: any = {}) => world.finish(device.orbit.as(by, "agent").call(op, input, opts)) as Promise<{ out: O; act?: string }>;
+  const close = async () => {
+    stopItems();
+    await device.close();
+    await world.finish(services.dispose());
+  };
+
+  return {
+    device,
+    orbit: device.orbit,
+    services,
+    get anchors(): Anchors {
+      assert.ok(api, "anchor.anchors point should provide Anchors");
+      return api;
+    },
+    call,
+    as,
+    get: (id: AnchorKey) => device.orbit.me.get(passages, id),
+    seen: (id: AnchorKey) => device.orbit.me.get(seen, id),
+    close,
+  };
+}
+
+async function startPair(notes?: Readonly<Record<string, string>>) {
+  const world = new World(17);
+  const hub = new Hub(world);
+  const ann = await startNode(world, "gh-ann", notes ? { notes } : {});
+  const bo = await startNode(world, "gh-bo", notes ? { notes } : {});
+  const meet = async () => {
+    for (let round = 0; round < 2; round++) {
+      for (const node of [ann, bo]) {
+        await world.finish(hub.meet(node.device, "git"));
+        await world.run();
+      }
+    }
+  };
+  const { out: { file } } = await ann.call<{ path: string }, { file: FileKey }>(ensureFile, { path: NOTE_PATH });
+  const { out: { file: other } } = await ann.call<{ path: string }, { file: FileKey }>(ensureFile, { path: OTHER_PATH });
+  await meet();
+  return {
+    world,
+    hub,
+    ann,
+    bo,
+    file,
+    other,
+    meet,
+    close: async () => {
+      await ann.close();
+      await bo.close();
+    },
+  };
+}
+
+test("anchor.create works inside with:[createAnchor] of comment/task operations and syncs unchanged across devices", async () => {
+  const notesCol = collection({
+    id: "synthetic.items",
+    feature: "anchor.find",
+    key: { key: key("item") },
+    fields: { file: text(80), anchor: maybe(key("anchor")), body: text(400) },
+  });
+  const makeFromSpan = operation({
+    id: "synthetic.create-from-passage",
+    feature: "anchor.find",
+    does: "write",
+    agent: "may",
+    name: { zh: "由原文创建", en: "Create from passage" },
+    what: { zh: "在 with 中调用 anchor.create。", en: "Calls anchor.create via with." },
+    input: shape({ at: text(400), since: text(80), from: maybe(text(40)), body: text(400) }),
+    output: shape({ item: key("item"), anchor: key("anchor") }),
+    writes: [writes(notesCol, { create: true })],
+    with: [createAnchor],
+    says: () => "create from passage",
+  });
+  let hostAnchors: Anchors | undefined;
+  const syntheticContract = contract({
+    id: "synthetic",
+    name: { zh: "测试", en: "Synthetic" },
+    what: { zh: "测试 with 调用。", en: "Tests with calls." },
+    collections: [notesCol],
+    operations: { makeFromSpan },
+  });
+  const syntheticMod: Module = {
+    of: syntheticContract,
+    load: async () => ({
+      default: implement(syntheticContract, ctx => {
+        ctx.items(anchors, items => {
+          hostAnchors = items[0]?.code;
+        });
+        return {
+          operations: {
+            makeFromSpan: {
+              async look({ at, since, from }) {
+                assert.ok(hostAnchors);
+                const parsedSpan = from ? JSON.parse(from) as { from: number; to: number } : undefined;
+                return await hostAnchors.read(at, since, parsedSpan);
+              },
+              do(tx, { body }, read) {
+                if (!body.trim()) throw new Refusal("empty", "empty");
+                const { anchor } = tx.do(createAnchor, read);
+                const item = tx.create(notesCol, { file: read.file, anchor, body });
+                return { item, anchor };
+              },
+            },
+          },
+        };
+      }),
+    }),
+  };
+
+  const world = new World(3);
+  const ann = await startNode(world, "gh-ann", { extraModules: [syntheticMod] });
+  try {
+    const { out: { file } } = await ann.call<{ path: string }, { file: FileKey }>(ensureFile, { path: NOTE_PATH });
+    const since = ann.anchors.versionOf(INITIAL_TEXT);
+    const from = INITIAL_TEXT.indexOf("40 crowns");
+    const span = { from, to: from + "40 crowns".length };
+
+    await assert.rejects(
+      ann.call(makeFromSpan, { at: file, since, from: JSON.stringify(span), body: "   " }),
+      refused("empty"),
+    );
+    assert.equal([...ann.orbit.me.all(passages)].length, 0);
+
+    const { out } = await ann.call<any, { item: string; anchor: AnchorKey }>(makeFromSpan, {
+      at: file,
+      since,
+      from: JSON.stringify(span),
+      body: "Check the crowns figure",
+    }, { key: "req-with-1" });
+    const retry = await ann.call<any, { item: string; anchor: AnchorKey }>(makeFromSpan, {
+      at: file,
+      since,
+      from: JSON.stringify(span),
+      body: "Check the crowns figure",
+    }, { key: "req-with-1" });
+    assert.equal(out.anchor, retry.out.anchor);
+
+    const row = ann.get(out.anchor);
+    assert.ok(row);
+    assert.equal(row.file, file);
+    assert.equal(row.read?.words, "40 crowns");
+    assert.deepEqual(row.read?.span, span);
+    const explicitKey = "anchor:explicit001" as AnchorKey;
+    const read1 = await ann.anchors.read(file, since, span);
+    const createdExplicit = await ann.call<any, { anchor: AnchorKey }>(createAnchor, { ...read1, anchor: explicitKey });
+    assert.equal(createdExplicit.out.anchor, explicitKey);
+    const repeatedExplicit = await ann.call<any, { anchor: AnchorKey }>(createAnchor, { ...read1, anchor: explicitKey });
+    assert.equal(repeatedExplicit.out.anchor, explicitKey);
+    const otherFrom = INITIAL_TEXT.indexOf("pump team");
+    const read2 = await ann.anchors.read(file, since, { from: otherFrom, to: otherFrom + "pump team".length });
+    await assert.rejects(ann.call(createAnchor, { ...read2, anchor: explicitKey }), refused("taken"));
+  } finally {
+    await ann.close();
+  }
+});
+
+test("anchors.read handles exact {from,to} on repeated words, live unsaved text via see(), and refuses stale/unproven", async () => {
+  const world = new World(5);
+  const twinsText = "# Harbour\n\nRent is 40, food is 40.\n";
+  const ann = await startNode(world, "gh-ann", { notes: { [NOTE_PATH]: twinsText } });
+  try {
+    const { out: { file } } = await ann.call<{ path: string }, { file: FileKey }>(ensureFile, { path: NOTE_PATH });
+    const tree = parse(twinsText);
+    const since = ann.anchors.versionOf(twinsText);
+    const second = { from: twinsText.lastIndexOf("40"), to: twinsText.lastIndexOf("40") + 2 };
+    const place = placeOf(tree, file, spotAt(tree, second)!);
+
+    await assert.rejects(ann.anchors.read(place, since), refused("unproven"));
+    await assert.rejects(ann.anchors.read(place, "wrong-version"), refused("stale"));
+    await assert.rejects(ann.anchors.read(place, since, { from: 0, to: 4 }), refused("unproven"));
+
+    const got = await ann.anchors.read(place, since, second);
+    assert.equal(got.file, file);
+    assert.equal(got.read.words, "40");
+    assert.deepEqual(got.read.span, second);
+
+    const unsaved = "# Harbour\n\nRent is 55, food is 40.\n";
+    const live = ann.anchors.see(file, unsaved);
+    const from55 = unsaved.indexOf("55");
+    const liveGot = await ann.anchors.read(file, live.version, { from: from55, to: from55 + 2 });
+    assert.equal(liveGot.read.words, "55");
+    assert.equal(liveGot.read.version, live.version);
+  } finally {
+    await ann.close();
+  }
+});
+
+test("anchor.get-passage reports here/target, around changed, rewritten, unsure, gone (no-source without Git), deleted, and history trail when provided", async () => {
+  const world = new World(9);
+  const ann = await startNode(world, "gh-ann");
+  try {
+    const { out: { file } } = await ann.call<{ path: string }, { file: FileKey }>(ensureFile, { path: NOTE_PATH });
+    const since = ann.anchors.versionOf(INITIAL_TEXT);
+    const from = INITIAL_TEXT.indexOf("40 crowns");
+    const read1 = await ann.anchors.read(file, since, { from, to: from + "40 crowns".length });
+    const { out: { anchor } } = await ann.call<any, { anchor: AnchorKey }>(createAnchor, read1);
+
+    const first = await ann.call<any, any>(getPassage, { anchors: [anchor] });
+    assert.equal(first.out.passages.length, 1);
+    assert.equal(first.out.passages[0].was.text, "40 crowns");
+    assert.equal(first.out.passages[0].was.pointedBy, "gh-ann");
+    assert.equal(first.out.passages[0].now.is, "here");
+    assert.equal(first.out.passages[0].now.words, "same");
+    assert.equal(first.out.passages[0].now.around, "same");
+    assert.ok(first.out.passages[0].now.target);
+
+    // Edit surrounding paragraph unseen -> words same, around changed, no target
+    ann.services.files.seed(NOTE_PATH, INITIAL_TEXT.replace("every boat", "small boats"));
+    const aroundChanged = await ann.call<any, any>(getPassage, { anchors: [anchor] });
+    assert.equal(aroundChanged.out.passages[0].now.is, "here");
+    assert.equal(aroundChanged.out.passages[0].now.words, "same");
+    assert.equal(aroundChanged.out.passages[0].now.around, "changed");
+    assert.equal(aroundChanged.out.passages[0].now.target, null);
+
+    // Rewrite the words in the paragraph -> rewritten
+    ann.services.files.seed(NOTE_PATH, INITIAL_TEXT.replace("40 crowns", "eighty silver"));
+    const rewritten = await ann.call<any, any>(getPassage, { anchors: [anchor] });
+    assert.equal(rewritten.out.passages[0].now.is, "rewritten");
+
+    // Duplicate paragraph without distinguishing neighbours -> unsure with candidates and no places
+    const para = "The fee is 40 crowns for every boat. The pump team meets on Monday.";
+    ann.services.files.seed(NOTE_PATH, `# Renamed\n\n${para}\n\n${para}\n`);
+    const unsure = await ann.call<any, any>(getPassage, { anchors: [anchor] });
+    assert.equal(unsure.out.passages[0].now.is, "unsure");
+    assert.equal(unsure.out.passages[0].now.why, "alike");
+    assert.equal(unsure.out.passages[0].now.among.length, 2);
+    assert.equal("place" in unsure.out.passages[0].now.among[0], false);
+
+    // Remove paragraph completely -> gone with history:"no-source", zero processes started
+    ann.services.files.seed(NOTE_PATH, "# Harbour\n\nNothing left here.\n");
+    const gone = await ann.call<any, any>(getPassage, { anchors: [anchor] });
+    assert.equal(gone.out.passages[0].now.is, "gone");
+    assert.equal(gone.out.passages[0].now.history, "no-source");
+    assert.equal(ann.services.processes.calls.length, 0);
+
+    // Delete file -> deleted
+    await ann.services.files.service.trash(NOTE_PATH);
+    await world.run();
+    const deleted = await ann.call<any, any>(getPassage, { anchors: [anchor] });
+    assert.equal(deleted.out.passages[0].now.is, "deleted");
+  } finally {
+    await ann.close();
+  }
+});
+
+test("anchor.get-passage uses history.get-versions point once registered without spawning any process", async () => {
+  const world = new World(12);
+  let historyCalls = 0;
+  const v1Text = INITIAL_TEXT;
+  const v2Text = INITIAL_TEXT.replace("40 crowns", "55 crowns");
+  const v3Text = "# Harbour\n\nTotally rewritten harbour charter.\n\nThe fee is 55 crowns for every boat. The pump team meets on Monday.\n";
+  const v1 = versionOf(parse(v1Text));
+  const v2 = versionOf(parse(v2Text));
+  const v3 = versionOf(parse(v3Text));
+
+  const fakeHistoryContract = contract({
+    id: "fake-history",
+    name: { zh: "历史", en: "Fake history" },
+    what: { zh: "测试历史提供者。", en: "Fake history provider for trail." },
+    gives: [give(versionHistory, { id: "fake-history.versions", feature: "anchor.follow-versions", data: {} })],
+  });
+  const provider: VersionsNeed = {
+    async getVersions(wanted) {
+      historyCalls += 1;
+      return wanted.map(() => ({
+        is: "versions" as const,
+        texts: [
+          { version: v1, at: "2026-12-29T01:00:00.000Z", text: v1Text, more: false },
+          { version: v2, at: "2026-12-29T01:10:00.000Z", text: v2Text, more: false },
+          { version: v3, at: "2026-12-29T01:20:00.000Z", text: v3Text, more: false },
+        ],
+      }));
+    },
+  };
+  const fakeHistoryMod: Module = {
+    of: fakeHistoryContract,
+    load: async () => ({ default: implement(fakeHistoryContract, () => ({ gives: { "fake-history.versions": provider } })) }),
+  };
+
+  const ann = await startNode(world, "gh-ann", { extraModules: [fakeHistoryMod] });
+  try {
+    const { out: { file } } = await ann.call<{ path: string }, { file: FileKey }>(ensureFile, { path: NOTE_PATH });
+    const from = v1Text.indexOf("40 crowns");
+    const read1 = await ann.anchors.read(file, v1, { from, to: from + "40 crowns".length });
+    const { out: { anchor } } = await ann.call<any, { anchor: AnchorKey }>(createAnchor, read1);
+
+    ann.services.files.seed(NOTE_PATH, v3Text);
+    const res = await ann.call<any, any>(getPassage, { anchors: [anchor] });
+    assert.equal(historyCalls, 1);
+    assert.equal(res.out.passages[0].now.is, "here");
+    assert.equal(res.out.passages[0].now.text, "55 crowns");
+    assert.equal(res.out.passages[0].now.words, "changed");
+    assert.equal(res.out.passages[0].now.target, null);
+    assert.equal(ann.services.processes.calls.length, 0);
+  } finally {
+    await ann.close();
+  }
+});
+
+test("anchor.move moves within same note, goes back to original, refuses invalid inputs before write, supports undo and history of choices", async () => {
+  const { ann, bo, file, other, meet, world, close } = await startPair();
+  try {
+    const since = ann.anchors.versionOf(INITIAL_TEXT);
+    const spanOfWords = (words: string) => {
+      const from = INITIAL_TEXT.indexOf(words);
+      return { from, to: from + words.length };
+    };
+    const read1 = await ann.anchors.read(file, since, spanOfWords("40 crowns"));
+    const { out: { anchor } } = await ann.call<any, { anchor: AnchorKey }>(createAnchor, read1);
+    await meet();
+
+    assert.deepEqual({ ...bo.get(anchor)!.read }, read1.read);
+
+    // Refusals before any write
+    const otherSince = ann.anchors.versionOf(OTHER_TEXT);
+    await assert.rejects(
+      ann.call(moveAnchor, { anchor, to: { at: other, since: otherSince, span: { from: 0, to: 6 } } }),
+      refused("other-note"),
+    );
+    await assert.rejects(
+      ann.call(moveAnchor, { anchor, to: { at: file, since: "old-version", span: spanOfWords("northern gate") } }),
+      refused("stale"),
+    );
+    await assert.rejects(
+      ann.call(moveAnchor, { anchor, to: { at: file, since, span: { from: 9999, to: 10000 } } }),
+      refused("unproven"),
+    );
+    assert.equal(ann.get(anchor)!.chosen, null);
+
+    // Bo moves to "northern gate"
+    const moveAct = await bo.call(moveAnchor, { anchor, to: { at: file, since, span: spanOfWords("northern gate") } });
+    await meet();
+    assert.equal(ann.get(anchor)!.chosen?.words, "northern gate");
+    assert.deepEqual({ ...ann.get(anchor)!.read }, read1.read);
+    assert.equal(ann.get(anchor)!.$.made.by.person, "gh-ann");
+    assert.equal(ann.get(anchor)!.$.last.by.person, "gh-bo");
+
+    // Ann goes back to the original
+    await ann.call(moveAnchor, { anchor });
+    await meet();
+    assert.equal(ann.get(anchor)!.chosen, null);
+    assert.equal(bo.get(anchor)!.chosen, null);
+
+    // Full history of choices in store log
+    const rawHistory = await world.finish(ann.orbit.store.history(passages, anchor));
+    assert.deepEqual(
+      rawHistory.map(act => [act.op, act.by.person]),
+      [["anchor.create", "gh-ann"], ["anchor.move", "gh-bo"], ["anchor.move", "gh-ann"]],
+    );
+    const projected = choiceHistoryOf(ann.get(anchor)!, rawHistory);
+    assert.deepEqual(
+      projected.map(one => ({ op: one.op, by: one.by, original: one.original, text: one.text })),
+      [
+        { op: "anchor.create", by: "gh-ann", original: true, text: "40 crowns" },
+        { op: "anchor.move", by: "gh-bo", original: false, text: "northern gate" },
+        { op: "anchor.move", by: "gh-ann", original: true, text: "40 crowns" },
+      ],
+    );
+
+    // Undo a move restores previous chosen
+    const move2 = await ann.call(moveAnchor, { anchor, to: { at: file, since, span: spanOfWords("pump team") } });
+    assert.equal(ann.get(anchor)!.chosen?.words, "pump team");
+    await ann.call(undo, { act: move2.act! });
+    assert.equal(ann.get(anchor)!.chosen, null);
+    assert.ok(moveAct.act);
+  } finally {
+    await close();
+  }
+});
+
+test("two devices choose concurrently: both stand, target is null, and ops.resolve-conflict settles for both", async () => {
+  const { ann, bo, file, meet, close } = await startPair();
+  try {
+    const since = ann.anchors.versionOf(INITIAL_TEXT);
+    const spanOfWords = (words: string) => {
+      const from = INITIAL_TEXT.indexOf(words);
+      return { from, to: from + words.length };
+    };
+    const read1 = await ann.anchors.read(file, since, spanOfWords("40 crowns"));
+    const { out: { anchor } } = await ann.call<any, { anchor: AnchorKey }>(createAnchor, read1);
+    await meet();
+
+    await ann.call(moveAnchor, { anchor, to: { at: file, since, span: spanOfWords("northern gate") } });
+    await bo.call(moveAnchor, { anchor, to: { at: file, since, span: spanOfWords("pump team") } });
+    await meet();
+
+    for (const who of [ann, bo]) {
+      const res = await who.call<any, any>(getPassage, { anchors: [anchor] });
+      const report = res.out.passages[0];
+      assert.equal(report.now.is, "unsure");
+      assert.equal(report.now.why, "two-choices");
+      assert.deepEqual(report.now.among.map((c: any) => c.text).sort(), ["northern gate", "pump team"]);
+      assert.equal(report.choices.length, 2);
+    }
+
+    await ann.call(
+      resolveConflict,
+      { of: passages.id, key: anchor, field: "chosen", take: "shown" },
+      { expect: ann.get(anchor)!.$.revision },
+    );
+    await meet();
+
+    for (const who of [ann, bo]) {
+      assert.deepEqual(who.get(anchor)!.$.open, []);
+      const res = await who.call<any, any>(getPassage, { anchors: [anchor] });
+      assert.equal(res.out.passages[0].now.is, "here");
+      assert.ok(res.out.passages[0].now.target);
+    }
+    assert.deepEqual(ann.get(anchor)!.chosen, bo.get(anchor)!.chosen);
+  } finally {
+    await close();
+  }
+});
+
+for (const [back, chooses] of [[0, 1], [1, 0]] as const) {
+  for (const first of ["back", "choice"] as const) {
+    for (const take of ["original", "choice"] as const) {
+      test(`device ${back} goes back to original while device ${chooses} chooses (${first} first, settle ${take}) (#2136)`, async () => {
+        const { ann, bo, file, meet, world, close } = await startPair();
+        try {
+          const all = [ann, bo] as const;
+          const since = ann.anchors.versionOf(INITIAL_TEXT);
+          const spanOfWords = (words: string) => {
+            const from = INITIAL_TEXT.indexOf(words);
+            return { from, to: from + words.length };
+          };
+          const read1 = await ann.anchors.read(file, since, spanOfWords("40 crowns"));
+          const { out: { anchor } } = await ann.call<any, { anchor: AnchorKey }>(createAnchor, read1);
+          await meet();
+
+          await ann.call(moveAnchor, { anchor, to: { at: file, since, span: spanOfWords("pump team") } });
+          await meet();
+
+          const doBack = () => all[back]!.call(moveAnchor, { anchor });
+          const doChoice = () => all[chooses]!.call(moveAnchor, { anchor, to: { at: file, since, span: spanOfWords("northern gate") } });
+          if (first === "back") {
+            await doBack();
+            await world.run();
+            await doChoice();
+          } else {
+            await doChoice();
+            await world.run();
+            await doBack();
+          }
+          await meet();
+
+          for (const who of all) {
+            const res = await who.call<any, any>(getPassage, { anchors: [anchor] });
+            const report = res.out.passages[0];
+            assert.equal(report.now.is, "unsure");
+            assert.equal(report.now.why, "two-choices");
+            assert.deepEqual(report.now.among.map((c: any) => c.text).sort(), ["40 crowns", "northern gate"]);
+            assert.deepEqual(
+              report.choices.map((one: any) => [one.original, one.by, one.text]).sort(),
+              [
+                [false, ["gh-ann", "gh-bo"][chooses], "northern gate"],
+                [true, ["gh-ann", "gh-bo"][back], "40 crowns"],
+              ],
+            );
+          }
+
+          const annReport = (await ann.call<any, any>(getPassage, { anchors: [anchor] })).out.passages[0];
+          const taken = annReport.choices.find((one: any) => one.original === (take === "original"));
+          assert.ok(taken);
+          await ann.call(
+            resolveConflict,
+            { of: passages.id, key: anchor, field: "chosen", take: taken.take },
+            { expect: ann.get(anchor)!.$.revision },
+          );
+          await meet();
+
+          for (const who of all) {
+            assert.deepEqual(who.get(anchor)!.$.open, []);
+            const res = await who.call<any, any>(getPassage, { anchors: [anchor] });
+            assert.equal(res.out.passages[0].now.is, "here");
+            assert.equal(res.out.passages[0].now.text, take === "original" ? "40 crowns" : "northern gate");
+            assert.ok(res.out.passages[0].now.target);
+          }
+          assert.deepEqual({ ...bo.get(anchor)!.read }, read1.read);
+        } finally {
+          await close();
+        }
+      });
+    }
+  }
+}
+
+test("anchors.watch updates on create, move, live edits, file edits, and stops cleanly on unsubscribe or module disable", async () => {
+  const world = new World(21);
+  const ann = await startNode(world, "gh-ann");
+  try {
+    const { out: { file } } = await ann.call<{ path: string }, { file: FileKey }>(ensureFile, { path: NOTE_PATH });
+    const snapshots: ReadonlyMap<AnchorKey, Shown>[] = [];
+    const stop = ann.anchors.watch(file, map => {
+      snapshots.push(map);
+    });
+    await world.run();
+    assert.ok(snapshots.length >= 1);
+    assert.equal(snapshots.at(-1)!.size, 0);
+
+    const since = ann.anchors.versionOf(INITIAL_TEXT);
+    const from = INITIAL_TEXT.indexOf("40 crowns");
+    const read1 = await ann.anchors.read(file, since, { from, to: from + "40 crowns".length });
+    const { out: { anchor } } = await ann.call<any, { anchor: AnchorKey }>(createAnchor, read1);
+    await world.run();
+
+    const afterCreate = snapshots.at(-1)!.get(anchor);
+    assert.ok(afterCreate);
+    assert.equal(afterCreate.standing.is, "here");
+    assert.deepEqual(afterCreate.span, { from, to: from + "40 crowns".length });
+    assert.ok(afterCreate.target);
+
+    // Live edit followed by see() updates watch and allows setSeen / setStep
+    const editedText = INITIAL_TEXT.replace("40 crowns", "55 crowns");
+    const shift = { mapPos: (at: number) => at, get invertedDesc() { return shift; } };
+    ann.anchors.see(file, editedText, [shift]);
+    await world.run();
+
+    const afterEdit = snapshots.at(-1)!.get(anchor);
+    assert.ok(afterEdit);
+    assert.equal(afterEdit.standing.is, "here");
+    assert.equal(afterEdit.now.is === "here" && afterEdit.now.text, "55 crowns");
+    assert.equal(afterEdit.now.is === "here" && afterEdit.now.words, "changed");
+    assert.ok(afterEdit.target);
+
+    // Agent is refused for setStep; person succeeds
+    await assert.rejects(
+      ann.as({ person: "gh-ann", agent: { id: "alphaino" } })(setStep, { anchor }),
+      refused("not-seen"),
+    );
+    await ann.call(setSeen, { anchor });
+    assert.ok(ann.seen(anchor)?.step);
+    await ann.call(setStep, { anchor });
+    assert.ok(ann.get(anchor)?.step);
+
+    // Unsubscribe stops further callbacks
+    const countBefore = snapshots.length;
+    stop();
+    const pumpFrom = editedText.indexOf("pump team");
+    await ann.call(moveAnchor, { anchor, to: { at: file, since: ann.anchors.versionOf(editedText), span: { from: pumpFrom, to: pumpFrom + "pump team".length } } });
+    await world.run();
+    assert.equal(snapshots.length, countBefore);
+
+    // Disabling anchor module drops the point cleanly
+    await ann.call(switchModule, { module: "anchor", on: false, for: "person" }, { press: ann.orbit.press() });
+    await world.run();
+    assert.throws(() => ann.anchors);
+  } finally {
+    await ann.close();
+  }
+});
+
+test("setStep and setSeen refuse unclaimed steps and a shared step proves target on the other device", async () => {
+  const { ann, bo, file, meet, close } = await startPair();
+  try {
+    const since = ann.anchors.versionOf(INITIAL_TEXT);
+    const from = INITIAL_TEXT.indexOf("40 crowns");
+    const read1 = await ann.anchors.read(file, since, { from, to: from + "40 crowns".length });
+    const { out: { anchor } } = await ann.call<any, { anchor: AnchorKey }>(createAnchor, read1);
+    await meet();
+
+    await assert.rejects(ann.call(setStep, { anchor }), refused("not-seen"));
+    await assert.rejects(ann.call(setSeen, { anchor }), refused("not-seen"));
+
+    const editedText = INITIAL_TEXT.replace("40 crowns", "55 crowns");
+    const shift = { mapPos: (at: number) => at, get invertedDesc() { return shift; } };
+    ann.anchors.see(file, editedText, [shift]);
+    ann.services.files.seed(NOTE_PATH, editedText);
+    bo.services.files.seed(NOTE_PATH, editedText);
+
+    // Before sharing step, Bo cannot prove target (words rewritten)
+    const boBefore = await bo.call<any, any>(getPassage, { anchors: [anchor] });
+    assert.equal(boBefore.out.passages[0].now.is, "rewritten");
+
+    // Ann shares step -> Bo now finds "55 crowns" with a proven target
+    await ann.call(setStep, { anchor });
+    await meet();
+    const boAfter = await bo.call<any, any>(getPassage, { anchors: [anchor] });
+    assert.equal(boAfter.out.passages[0].now.is, "here");
+    assert.equal(boAfter.out.passages[0].now.text, "55 crowns");
+    assert.ok(boAfter.out.passages[0].now.target);
+  } finally {
+    await close();
+  }
+});
+
+test("anchor resolves aliased file keys via document.same without string comparison, and reads zero files at startup", async () => {
+  const world = new World(29);
+  const ann = await startNode(world, "gh-ann");
+  try {
+    let readCount = 0;
+    const origRead = ann.services.files.service.read.bind(ann.services.files.service);
+    const rawService = ann.services.files.service as { read: typeof origRead };
+    rawService.read = async (path: string) => {
+      readCount += 1;
+      return origRead(path);
+    };
+    await world.run();
+    assert.equal(readCount, 0);
+
+    const { out: { file: keyA } } = await ann.call<{ path: string }, { file: FileKey }>(ensureFile, { path: NOTE_PATH });
+    const { out: { file: keyB } } = await ann.call<{ path: string }, { file: FileKey }>(ensureFile, { path: OTHER_PATH });
+    await ann.call(updateRegister, { merged: [{ alias: keyB, into: keyA }] });
+    await world.run();
+
+    const since = ann.anchors.versionOf(INITIAL_TEXT);
+    const from = INITIAL_TEXT.indexOf("40 crowns");
+    const read1 = await ann.anchors.read(keyB, since, { from, to: from + "40 crowns".length });
+    const { out: { anchor } } = await ann.call<any, { anchor: AnchorKey }>(createAnchor, { file: keyB, read: read1.read });
+
+    const report = await ann.call<any, any>(getPassage, { anchors: [anchor] });
+    assert.equal(report.out.passages[0].now.is, "here");
+    assert.equal(report.out.passages[0].now.text, "40 crowns");
+    assert.ok(report.out.passages[0].now.target);
+
+    const pumpFrom = INITIAL_TEXT.indexOf("pump team");
+    await ann.call(moveAnchor, { anchor, to: { at: keyA, since, span: { from: pumpFrom, to: pumpFrom + "pump team".length } } });
+    assert.equal(ann.get(anchor)!.chosen?.words, "pump team");
+  } finally {
+    await ann.close();
+  }
+});
+
+test("old record with repeated word shows the exact offset and withholds target via leadsTo", async () => {
+  const twinsText = "# Harbour\n\nRent is 40, food is 40.\n";
+  const world = new World(31);
+  const ann = await startNode(world, "gh-ann", { notes: { [NOTE_PATH]: twinsText } });
+  try {
+    const { out: { file } } = await ann.call<{ path: string }, { file: FileKey }>(ensureFile, { path: NOTE_PATH });
+    const secondFrom = twinsText.lastIndexOf("40");
+    const oldAnchor = "anchor:oldrepeated01" as AnchorKey;
+    const sum = "0123456789abcdef0123";
+    await world.finish(ann.orbit.store.commit({
+      by: { person: "gh-old" },
+      via: "migration",
+      op: "transfer.take-over",
+      do: [{
+        in: passages.id,
+        id: oldAnchor,
+        made: true,
+        seen: [],
+        old: {
+          from: "team/orbit-comments",
+          place: "state/anchors/legacy.json",
+          by: { person: "gh-old" },
+          at: "2026-11-10T08:00:00.000Z",
+          made: { by: { person: "gh-old" }, at: "2026-11-10T08:00:00.000Z" },
+          sum,
+        },
+        set: {
+          file,
+          read: null,
+          old: {
+            first: {
+              text: digestOld(twinsText),
+              from: secondFrom,
+              length: 2,
+              quote: "40",
+              before: "food is ",
+              after: ".",
+              headings: ["Harbour"],
+            },
+            last: null,
+          },
+          chosen: null,
+          step: null,
+        },
+      }],
+    }, ann.orbit.me.signal));
+
+    const res = await ann.call<any, any>(getPassage, { anchors: [oldAnchor] });
+    const report = res.out.passages[0];
+    assert.equal(report.was.text, "40");
+    assert.equal(report.was.pointedBy, "gh-old");
+    assert.equal(report.now.is, "here");
+    assert.equal(report.now.text, "40");
+    assert.equal(report.now.target, null);
+
+    let watched: ReadonlyMap<AnchorKey, Shown> | undefined;
+    const stop = ann.anchors.watch(file, map => { watched = map; });
+    await world.run();
+    stop();
+    const shown = watched?.get(oldAnchor);
+    assert.ok(shown);
+    assert.deepEqual(shown.span, { from: secondFrom, to: secondFrom + 2 });
+    assert.equal(shown.standing.is === "here" && shown.standing.proven, false);
+    assert.equal(shown.target, null);
+  } finally {
+    await ann.close();
+  }
+});
