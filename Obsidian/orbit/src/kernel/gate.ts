@@ -5,7 +5,7 @@ import type { Host } from "./store/host.ts";
 import { collection, type AnyCollection, type Archive, type Look, type Revision } from "./store/record.ts";
 import { Refusal, text, type Words } from "./store/schema.ts";
 import type { Store } from "./store/store.ts";
-import { agree, expired, questions, resolveConflict, stopWaiting, switchModule, undo } from "./own.ts";
+import { agree, expired, questions, resolveConflict, stopWaiting, switchModule, undo, type UndoPlan } from "./own.ts";
 import { freeze, GONE, ORDER, same } from "./store/table.ts";
 import { reviewed, Tx } from "./store/tx.ts";
 import type { Work } from "./work.ts";
@@ -441,7 +441,8 @@ export class Gate {
       seen = await inspect(home, living, doing.look.bind(doing), input);
     }
 
-    const resolving = operation === resolveConflict, undoing: Act | undefined = operation === undo ? (seen as { act: Act }).act : undefined;
+    const reversing = operation === undo ? seen as UndoPlan : undefined;
+    const resolving = operation === resolveConflict, undoing = reversing?.act;
     if (undoing && (this.#guards.length || this.#store.privateAct(undoing.act))) for (const c of undoing.do) {
       const of = this.#find(c.in);
       if (!of || !this.sees(by, of, c.id)) throw privateRead();
@@ -452,10 +453,10 @@ export class Gate {
       const original = this.#homes.get(source)?.operation ?? this.#aliases.get(source);
       if (original) {
         invoked.set(original, undefined);
+        const owner = this.#homes.get(original.id)!.home;
         const change = undoing?.do.length === 1 && undoing.do[0], fields = Object.entries(original.input.fields ?? {});
         const field = fields.length === 1 && fields[0];
         if (change && !change.made && field && field[1].prefix && field[1].check(change.id).ok && original.does === "write") {
-          const owner = this.#homes.get(original.id)!.home;
           const active = owner.living ?? await owner.start(), action = active.doing.get(original.id);
           const of = this.#find(change.in);
           if (of && action?.look) {
@@ -463,6 +464,12 @@ export class Gate {
             await inspect(owner, active, action.look.bind(action), { [field[0]]: change.id });
             if (row !== this.#store.table(of).get(change.id)) throw new Refusal("changed", "the record changed during review");
           }
+        }
+        if (reversing && original.with?.length) for (const change of reversing.act.do) {
+          const of = this.#find(change.in);
+          if (!change.made || !of || owner.owns(of)) continue;
+          const rules = this.#rules.get(of.id);
+          if (rules?.some(([, rule]) => rule.create) && !rules.some(([, rule]) => rule.delete)) reversing.keep.add(of.id);
         }
       }
       else if (by.agent || via !== "window") throw new Refusal("person-only", "only a person may settle a change from an unknown operation");
