@@ -95,7 +95,7 @@ export class Session {
     return true;
   }
 
-  async handle(message: Exclude<Command, { kind: "open" | "close" }>) {
+  async handle(message: Exclude<Command, { kind: "list" | "open" | "close" }>) {
     switch (message.kind) {
       case "submit": {
         const { callId, revision, model, text } = message;

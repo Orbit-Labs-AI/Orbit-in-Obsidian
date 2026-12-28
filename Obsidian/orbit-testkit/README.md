@@ -35,6 +35,7 @@ A test imports what it needs by path. The examples below are complete files for 
 | `git.mjs`, `devices.mjs` | Real Git with a remote and clones; devices with the real Orbit Sync engine |
 | `dom.mjs` | Windows and documents as strict as a browser, a person who clicks, types and drags, and Obsidian's DOM helpers |
 | `comparisons.mjs`, `print.mjs`, `process-guard.mjs` | Short failures and a limit on memory |
+| `old-stores/` | Real stores from older Team and Personal builds, damage fixtures, and plain-JSON expectations ([README](old-stores/README.md)) |
 
 ## Loader and clock
 

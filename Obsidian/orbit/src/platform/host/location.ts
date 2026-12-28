@@ -41,7 +41,6 @@ export async function workspace(adapter: VaultFiles, configDir: string, name: st
         if (info.type !== "folder") return team;
         const { files, folders } = await adapter.list(folder);
         const entries = [...files, ...folders].filter(path => !path.slice(folder.length + 1).startsWith("."));
-        if (!entries.length && !folder.startsWith(configDir + "/")) return team;
         for (const path of entries) {
           const entry = path.slice(folder.length + 1);
           if (!sign.test(entry)) continue;

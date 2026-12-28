@@ -196,6 +196,41 @@ test("the owner refuses conflicting reuse and busy work, and a later call sees n
   await peer.close();
 });
 
+test("listing models needs no open scope and leaves a running call, its record and its lock alone", async () => {
+  const { worker, disks, locks } = lab();
+  const visitor = worker();
+  visitor.send({ kind: "list", providers: ["google"] });
+  const listed = visitor.events.shift();
+  assert.equal(listed?.kind, "catalogue");
+  assert.deepEqual([visitor.events.length, disks.size, locks.size], [0, 0, 0]);
+
+  const peer = worker();
+  await peer.open();
+  await peer.submit();
+  const request = await peer.next("model");
+  const disk = [...disks.values()][0]!;
+  const writes = disk.writes.length;
+  peer.send({ kind: "list", providers: ["google"] });
+  assert.deepEqual(peer.events.shift(), listed);
+  assert.equal(disk.writes.length, writes);
+  peer.send({ kind: "delta", exchangeId: request.exchangeId, text: "done" });
+  peer.send({ kind: "list", providers: [] });
+  assert.equal((await peer.next("catalogue")).snapshot.providers.length, 0);
+  assert.equal((await peer.next("draft")).text, "done");
+  peer.send({ kind: "finish", exchangeId: request.exchangeId, ...usage });
+  assert.equal((await peer.next("settled")).status, "done");
+  await peer.close();
+});
+
+test("a malformed list is refused and lists nothing", () => {
+  const { worker } = lab();
+  for (const providers of ["google", [""], [1], null]) {
+    const peer = worker();
+    peer.send({ kind: "list", providers } as never);
+    assert.deepEqual(peer.events, [{ kind: "refused", reason: "invalid" }]);
+  }
+});
+
 test("the browser bundle contains no external or hidden Node module imports", async () => {
   const { source, imports } = await workerBundle();
   assert.deepEqual(imports, []);

@@ -8,10 +8,36 @@ export const PAGES: readonly Page[] = [
       "zh": "通用",
       "en": "General"
     },
-    "what": {
-      "zh": "Orbit 用什么语言，笔记正文有多宽。",
-      "en": "Orbit's language, and how wide note text is."
-    },
+    "what": [
+      {
+        "of": [
+          "ui.language"
+        ],
+        "zh": "界面语言",
+        "en": "Orbit's language"
+      },
+      {
+        "of": [
+          "ui.look"
+        ],
+        "zh": "外观",
+        "en": "its look"
+      },
+      {
+        "of": [
+          "identity.workspace"
+        ],
+        "zh": "这个仓库给谁用",
+        "en": "whom this vault is for"
+      },
+      {
+        "of": [
+          "layout.text-width-default"
+        ],
+        "zh": "笔记正文的宽度",
+        "en": "how wide note text is"
+      }
+    ],
     "tells": "identity.workspace",
     "groups": [
       {
@@ -37,10 +63,22 @@ export const PAGES: readonly Page[] = [
         }
       }
     ],
-    "advanced": {
-      "zh": "状态栏里不显示什么，外观由谁决定。",
-      "en": "What the status bar leaves out, and who decides the look."
-    }
+    "advanced": [
+      {
+        "of": [
+          "layout.status-bar-entries"
+        ],
+        "zh": "状态栏里不显示什么",
+        "en": "what the status bar leaves out"
+      },
+      {
+        "of": [
+          "config.keep-own-appearance"
+        ],
+        "zh": "外观由谁决定",
+        "en": "who decides the look"
+      }
+    ]
   },
   {
     "id": "features",
@@ -49,10 +87,12 @@ export const PAGES: readonly Page[] = [
       "zh": "功能",
       "en": "Features"
     },
-    "what": {
-      "zh": "Orbit 能做的事。不用的可以停用，笔记和记录都会留着。",
-      "en": "Switch off what you don't use; notes and records stay."
-    },
+    "what": [
+      {
+        "zh": "Orbit 能做的事。不用的可以停用，笔记和记录都会留着",
+        "en": "Switch off what you don't use; notes and records stay"
+      }
+    ],
     "parts": [
       "config.modules"
     ],
@@ -66,10 +106,15 @@ export const PAGES: readonly Page[] = [
       "zh": "同步与备份",
       "en": "Sync and backup"
     },
-    "what": {
-      "zh": "这台设备怎样与其他设备保持一致。",
-      "en": "How this device stays in step with your others."
-    },
+    "what": [
+      {
+        "of": [
+          "sync."
+        ],
+        "zh": "这台设备怎样与其他设备保持一致",
+        "en": "how this device stays in step with your others"
+      }
+    ],
     "tells": "sync.method",
     "module": "sync",
     "groups": [
@@ -93,10 +138,15 @@ export const PAGES: readonly Page[] = [
         }
       }
     ],
-    "advanced": {
-      "zh": "这台设备上的 Git：检查间隔、分支和程序。",
-      "en": "Git on this device: how often it looks, branch and program."
-    }
+    "advanced": [
+      {
+        "of": [
+          "git."
+        ],
+        "zh": "这台设备上 Git 的检查间隔、分支和程序",
+        "en": "how often Git looks on this device, its branch and program"
+      }
+    ]
   },
   {
     "id": "files",
@@ -105,10 +155,30 @@ export const PAGES: readonly Page[] = [
       "zh": "文件",
       "en": "Files"
     },
-    "what": {
-      "zh": "文件怎样列出，归档放在哪里，Orbit 读取哪些笔记。",
-      "en": "How files are listed, and what Orbit reads."
-    },
+    "what": [
+      {
+        "of": [
+          "split."
+        ],
+        "zh": "文件怎样列出",
+        "en": "how files are listed"
+      },
+      {
+        "of": [
+          "lifecycle.archive-folder"
+        ],
+        "zh": "归档放在哪里",
+        "en": "where the archive is"
+      },
+      {
+        "of": [
+          "document.",
+          "property."
+        ],
+        "zh": "Orbit 读取和写入什么",
+        "en": "what Orbit reads and writes"
+      }
+    ],
     "tells": "split.layout",
     "groups": [
       {
@@ -142,10 +212,49 @@ export const PAGES: readonly Page[] = [
         }
       }
     ],
-    "advanced": {
-      "zh": "不显示哪些文件、分区规则、归档和读取的文件夹。",
-      "en": "Hidden files, section rules, the archive and what Orbit reads."
-    }
+    "advanced": [
+      {
+        "of": [
+          "split.hidden-",
+          "split.show-hidden"
+        ],
+        "zh": "不显示哪些文件",
+        "en": "which files stay hidden"
+      },
+      {
+        "of": [
+          "split.section-property",
+          "split.default-move-scope",
+          "split.device-rules",
+          "split.keep-history"
+        ],
+        "zh": "分区规则",
+        "en": "section rules"
+      },
+      {
+        "of": [
+          "document.watched-folders",
+          "document.excluded-folders"
+        ],
+        "zh": "读取哪些文件夹",
+        "en": "which folders are read"
+      },
+      {
+        "of": [
+          "lifecycle.archive-folder"
+        ],
+        "zh": "归档放在哪里",
+        "en": "where the archive is"
+      },
+      {
+        "of": [
+          "property.",
+          "document.write-page-id"
+        ],
+        "zh": "写进笔记的内容",
+        "en": "what is written into notes"
+      }
+    ]
   },
   {
     "id": "writing",
@@ -154,10 +263,36 @@ export const PAGES: readonly Page[] = [
       "zh": "写作与导出",
       "en": "Writing and export"
     },
-    "what": {
-      "zh": "评论、链接卡片、示意图和导出。",
-      "en": "Comments, link cards, diagrams and export."
-    },
+    "what": [
+      {
+        "of": [
+          "comment."
+        ],
+        "zh": "评论",
+        "en": "comments"
+      },
+      {
+        "of": [
+          "card."
+        ],
+        "zh": "链接卡片",
+        "en": "link cards"
+      },
+      {
+        "of": [
+          "diagram."
+        ],
+        "zh": "示意图",
+        "en": "diagrams"
+      },
+      {
+        "of": [
+          "export."
+        ],
+        "zh": "导出",
+        "en": "export"
+      }
+    ],
     "groups": [
       {
         "id": "everyday",
@@ -210,10 +345,36 @@ export const PAGES: readonly Page[] = [
         }
       }
     ],
-    "advanced": {
-      "zh": "评论、链接卡片的样子、示意图和 PDF 的 CSS。",
-      "en": "Comments, how link cards look, diagrams and CSS for PDFs."
-    }
+    "advanced": [
+      {
+        "of": [
+          "comment."
+        ],
+        "zh": "评论",
+        "en": "comments"
+      },
+      {
+        "of": [
+          "card."
+        ],
+        "zh": "链接卡片的样子",
+        "en": "how link cards look"
+      },
+      {
+        "of": [
+          "diagram."
+        ],
+        "zh": "示意图",
+        "en": "diagrams"
+      },
+      {
+        "of": [
+          "export."
+        ],
+        "zh": "PDF 的 CSS",
+        "en": "CSS for PDFs"
+      }
+    ]
   },
   {
     "id": "notify",
@@ -222,10 +383,16 @@ export const PAGES: readonly Page[] = [
       "zh": "通知",
       "en": "Notifications"
     },
-    "what": {
-      "zh": "什么事情通知你，在这台设备上怎样通知。",
-      "en": "What you are told about, and how on this device."
-    },
+    "what": [
+      {
+        "of": [
+          "notify.",
+          "calendar."
+        ],
+        "zh": "什么事情通知你，在这台设备上怎样通知",
+        "en": "what you are told about, and how on this device"
+      }
+    ],
     "tells": "notify.system-banners",
     "module": "notify",
     "groups": [
@@ -251,10 +418,15 @@ export const PAGES: readonly Page[] = [
         }
       }
     ],
-    "advanced": {
-      "zh": "多次修改怎样合成一条通知。",
-      "en": "How several edits become one notification."
-    }
+    "advanced": [
+      {
+        "of": [
+          "notify.group-minutes"
+        ],
+        "zh": "多次修改怎样合成一条通知",
+        "en": "how several edits become one notification"
+      }
+    ]
   },
   {
     "id": "agents",
@@ -263,10 +435,29 @@ export const PAGES: readonly Page[] = [
       "zh": "Agent",
       "en": "Agents"
     },
-    "what": {
-      "zh": "AlphainO 用哪个模型，怎样回答，什么时候可以自己动手。",
-      "en": "Which model, how it answers, what it may do alone."
-    },
+    "what": [
+      {
+        "of": [
+          "model.accounts"
+        ],
+        "zh": "用哪个模型",
+        "en": "which model answers"
+      },
+      {
+        "of": [
+          "alphaino."
+        ],
+        "zh": "AlphainO 怎样回答",
+        "en": "how AlphainO answers"
+      },
+      {
+        "of": [
+          "agent."
+        ],
+        "zh": "Agent 什么时候可以自己动手",
+        "en": "what agents may do alone"
+      }
+    ],
     "parts": [
       "model.accounts"
     ],
@@ -313,10 +504,44 @@ export const PAGES: readonly Page[] = [
       }
     ],
     "tells": "model.accounts",
-    "advanced": {
-      "zh": "同时处理几个请求，最长多久，中断后怎么办。",
-      "en": "How many requests at once, how long, and what follows a break."
-    }
+    "advanced": [
+      {
+        "of": [
+          "alphaino.enter-sends"
+        ],
+        "zh": "怎样发送",
+        "en": "how a message is sent"
+      },
+      {
+        "of": [
+          "agent.at-once"
+        ],
+        "zh": "同时处理几个请求",
+        "en": "how many requests run at once"
+      },
+      {
+        "of": [
+          "agent.minutes"
+        ],
+        "zh": "最长多久",
+        "en": "how long one may take"
+      },
+      {
+        "of": [
+          "agent.try-again"
+        ],
+        "zh": "中断后怎么办",
+        "en": "what follows a break"
+      },
+      {
+        "of": [
+          "agent.program-paths",
+          "agent.programs"
+        ],
+        "zh": "程序在哪里",
+        "en": "where programs are"
+      }
+    ]
   },
   {
     "id": "github",
@@ -325,10 +550,15 @@ export const PAGES: readonly Page[] = [
       "zh": "GitHub",
       "en": "GitHub"
     },
-    "what": {
-      "zh": "Orbit 怎样连接 GitHub。",
-      "en": "How Orbit connects to GitHub."
-    },
+    "what": [
+      {
+        "of": [
+          "forge."
+        ],
+        "zh": "Orbit 怎样连接 GitHub",
+        "en": "how Orbit connects to GitHub"
+      }
+    ],
     "parts": [
       "forge.account"
     ],
@@ -345,10 +575,15 @@ export const PAGES: readonly Page[] = [
       }
     ],
     "tells": "forge.account",
-    "advanced": {
-      "zh": "怎样连接，连到哪个地址。",
-      "en": "How to connect, and to which address."
-    }
+    "advanced": [
+      {
+        "of": [
+          "forge."
+        ],
+        "zh": "怎样连接，连到哪个地址",
+        "en": "how to connect, and to which address"
+      }
+    ]
   },
   {
     "id": "identity",
@@ -357,10 +592,15 @@ export const PAGES: readonly Page[] = [
       "zh": "身份与设备",
       "en": "Identity and devices"
     },
-    "what": {
-      "zh": "我是谁，哪些设备和 Agent 是我的。",
-      "en": "Who I am, my devices and my agents."
-    },
+    "what": [
+      {
+        "of": [
+          "identity."
+        ],
+        "zh": "我是谁，哪些设备和 Agent 是我的",
+        "en": "who I am, my devices and my agents"
+      }
+    ],
     "parts": [
       "identity.overview"
     ],
@@ -377,10 +617,12 @@ export const PAGES: readonly Page[] = [
       "zh": "团队",
       "en": "Team"
     },
-    "what": {
-      "zh": "对所有成员都有效的规则和约定，由维护者修改。",
-      "en": "Rules and arrangements for all members, changed by maintainers."
-    },
+    "what": [
+      {
+        "zh": "对所有成员都有效的规则和约定，由维护者修改",
+        "en": "rules and arrangements for all members, changed by maintainers"
+      }
+    ],
     "parts": [
       "config.shared"
     ],
@@ -406,10 +648,44 @@ export const PAGES: readonly Page[] = [
         }
       }
     ],
-    "advanced": {
-      "zh": "平票、文件夹、名单、指南和密钥。",
-      "en": "Ties, folders, the list of members, the guide and the key."
-    }
+    "advanced": [
+      {
+        "of": [
+          "decision.tie-breaker"
+        ],
+        "zh": "平票",
+        "en": "ties"
+      },
+      {
+        "of": [
+          "identity.member-folder",
+          "identity.weekly-folder"
+        ],
+        "zh": "文件夹",
+        "en": "folders"
+      },
+      {
+        "of": [
+          "identity.roster-note"
+        ],
+        "zh": "名单",
+        "en": "the list of members"
+      },
+      {
+        "of": [
+          "system.guide-note"
+        ],
+        "zh": "指南",
+        "en": "the guide"
+      },
+      {
+        "of": [
+          "guard."
+        ],
+        "zh": "密钥",
+        "en": "the key"
+      }
+    ]
   },
   {
     "id": "maintenance",
@@ -418,10 +694,22 @@ export const PAGES: readonly Page[] = [
       "zh": "维护",
       "en": "Maintenance"
     },
-    "what": {
-      "zh": "是否发送使用数据。",
-      "en": "Whether usage data is sent."
-    },
+    "what": [
+      {
+        "of": [
+          "system."
+        ],
+        "zh": "Orbit 的版本和修复",
+        "en": "Orbit's version and repair"
+      },
+      {
+        "of": [
+          "telemetry."
+        ],
+        "zh": "是否发送使用数据",
+        "en": "whether usage data is sent"
+      }
+    ],
     "parts": [
       "system.state"
     ],

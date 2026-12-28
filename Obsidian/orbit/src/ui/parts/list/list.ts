@@ -69,8 +69,6 @@ export const List = component({
     heads: s.preset(s.flag(), false),
     /** With it, rows can be chosen: Space, a click on the ring, Shift for a range. */
     chosen: s.optional(s.bound(s.own<ReadonlySet<string>>())),
-    /** The last line in sight, null at the top. The list begins with it in sight and says where one has scrolled to; whoever gives it keeps it. */
-    sight: s.optional(s.bound(s.own<string | null>())),
   },
   words: WORDS,
   role: "treegrid",
@@ -90,7 +88,7 @@ export const List = component({
   const { life, ground, host } = ui;
   const root = createRef<HTMLElement>(), top = createRef<HTMLElement>(), em = state(TEXT_PX), room = state(0);
   const slim = derived(() => room.value < SLIM);
-  const { sight, stay = sight && { current: null, top: sight.peek(), focused: false } } = ui.props.peek() as { readonly sight?: State<string | null>; readonly stay?: RowStay };
+  const stay = (ui.props.peek() as { readonly stay?: RowStay }).stay;
   const set = rowset(ui, { guess: derived(() => Math.round(em.value * (slim.value ? 4 : 2.25))), lid: () => (top.current?.offsetHeight ?? 0) + PATH_PX, parts: ".orbit-stem-fold", ...stay ? { stay } : {} }), { rows, steps } = set;
   const { widthOf, measure } = needing(ui, root, em, () => ui.props.peek().facts);
   const how = steady<How>(() => {
@@ -99,12 +97,7 @@ export const List = component({
     return { name, title, sign, after, more, belongs, facts, unread, actions, slim: slim.value, picks: chosen !== undefined, beside: standing(facts.map(widthOf), room.value, least, GAP) };
   });
   const doing: Doing = { at: ui.at, language: host.language, fold: set.fold, actions: set.actions };
-  let begun = false, reached = sight?.peek() === null;
-  if (sight) life.effect(() => {
-    const at = rows.under.value ? set.lines.value[Math.max(rows.first.value, Math.floor(rows.rest.value) - 1)]?.id ?? null : null;
-    reached ||= at !== null;
-    if (reached && root.current?.getClientRects().length) sight.value = at;
-  });
+  let begun = false;
   ui.drawn(() => {
     if (!begun && root.current) {
       begun = true;
@@ -139,6 +132,6 @@ export const List = component({
   };
 });
 
-export type ListProps<T> = Entries<T> & { readonly heads?: boolean | undefined; readonly chosen?: State<ReadonlySet<string>> | undefined; readonly sight?: State<string | null> | undefined };
+export type ListProps<T> = Entries<T> & { readonly heads?: boolean | undefined; readonly chosen?: State<ReadonlySet<string>> | undefined };
 /** The list with the type of its rows, so that every fact knows what it draws. */
 export const list = <T>(props: ListProps<T>): Child => createElement(List, props as unknown as ListProps<Row>);

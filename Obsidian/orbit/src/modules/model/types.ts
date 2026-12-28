@@ -1,5 +1,5 @@
 import type {
-  CatalogueSource,
+  CatalogueSnapshot,
   PiAnyModel,
   PiImageResizeOptions,
   PiInputLimits,
@@ -7,7 +7,7 @@ import type {
   PiModelCost,
   PiModelType,
   PiThinkingLevel,
-} from "./pi-port.ts";
+} from "../../shared/model/catalogue.ts";
 
 export type DeviceForm = "computer" | "phone";
 
@@ -146,8 +146,7 @@ export interface HostActionCapabilities {
 export interface ModelHostPort {
   readonly form: DeviceForm;
   readonly secretStorage: SecretStorageKind;
-  readonly catalogue: CatalogueSource;
-  readonly catalogueRevision?: number | undefined;
+  readonly catalogue: CatalogueSnapshot;
   readonly accounts: AccountRegistryPort;
   readonly policy?: ProviderPolicyConfig | undefined;
 }
