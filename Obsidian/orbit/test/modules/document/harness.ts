@@ -1,4 +1,5 @@
-import { documentModule, fileRegister, type FileRegister } from "../../../src/contracts/document.ts";
+import { strictEqual } from "node:assert/strict";
+import { documentModule, fileRegister, type FileRegister, type FileState } from "../../../src/contracts/document.ts";
 import {
   contract,
   files,
@@ -187,9 +188,6 @@ const signalBridgeContract = contract({
   name: { en: "Test host signals", zh: "测试宿主信号" },
   what: { en: "Delivers filesChanged signals in tests.", zh: "在测试中发送文件变更信号。" },
 });
-
-import { strictEqual } from "node:assert/strict";
-import type { FileState } from "../../../src/contracts/document.ts";
 
 export function expectState<K extends FileState["is"]>(state: FileState, is: K): Extract<FileState, { readonly is: K }> {
   strictEqual(state.is, is);

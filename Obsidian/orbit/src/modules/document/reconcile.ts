@@ -269,7 +269,7 @@ export function planStartupReconciliation(
   vault: Files | undefined,
   deviceId: string,
 ): ReconcilePlan {
-  const merged = index.unlinkedDuplicatesFor(deviceId);
+  const merged = index.pendingAliasSyncFor(deviceId);
   if (!vault) {
     return { moved: [], deleted: [], restored: [], merged, snapshotDirty: false, diskTouched: false };
   }
@@ -351,12 +351,31 @@ export function planLiveFileChange(
     }
   };
 
+  const refreshSnapshotAt = (liveKey: FileKey, path: string): void => {
+    const livePath = index.rowOf(liveKey)?.path ?? path;
+    const info = findFileInfo(vault, livePath);
+    if (info && !snapshot.matches(liveKey, livePath, info.bytes, info.changed)) {
+      snapshot.set(liveKey, livePath, info.bytes, info.changed);
+      snapshotDirty = true;
+    }
+  };
+
   for (const entry of change.moved) {
     const from = normalizePath(entry.from);
     const to = normalizePath(entry.to);
     if (!from || !to || from === to) continue;
     if (entry.origin.is === "carrier") {
       diskTouched = true;
+      if (vault) {
+        if (entry.folder) {
+          for (const child of index.liveUnderFolder(to)) {
+            refreshSnapshotAt(child.key, child.path);
+          }
+        } else {
+          const liveKey = index.keyOf(to);
+          if (liveKey) refreshSnapshotAt(liveKey, to);
+        }
+      }
       continue;
     }
     if (entry.folder) {
@@ -372,19 +391,24 @@ export function planLiveFileChange(
         }
       }
     } else {
-      if (movedToCurrent.has(from) || index.hasLivePath(from)) {
+      if (movedToCurrent.has(from)) {
         recordMove(from, to);
+      } else {
+        const liveKey = index.keyOf(from);
+        if (liveKey) {
+          const canonicalFrom = index.rowOf(liveKey)?.path ?? from;
+          recordMove(canonicalFrom, to);
+        }
       }
     }
   }
 
-  for (const [from, to] of movedFromOriginal) {
-    if (from !== to) moved.push({ from, to });
-  }
-
   const localDeletedMissing: MissingEntry[] = [];
   const localAppeared: FileInfo[] = [];
-  const movedTargets = new Set(moved.map(m => m.to));
+  const movedTargets = new Set<string>();
+  for (const [from, to] of movedFromOriginal) {
+    if (from !== to) movedTargets.add(to);
+  }
 
   for (const entry of change.files) {
     const path = normalizePath(entry.path);
@@ -393,37 +417,51 @@ export function planLiveFileChange(
       diskTouched = true;
       const liveKey = index.keyOf(path);
       if (liveKey && entry.is !== "deleted") {
-        const info = findFileInfo(vault, path);
-        if (info && !snapshot.matches(liveKey, path, info.bytes, info.changed)) {
-          snapshot.set(liveKey, path, info.bytes, info.changed);
-          snapshotDirty = true;
-        }
+        refreshSnapshotAt(liveKey, path);
       }
       continue;
     }
 
     if (entry.is === "changed") {
       const liveKey = index.keyOf(path);
-      if (liveKey) {
-        const info = findFileInfo(vault, path);
-        if (info && !snapshot.matches(liveKey, path, info.bytes, info.changed)) {
-          snapshot.set(liveKey, path, info.bytes, info.changed);
-          snapshotDirty = true;
-        }
-      }
+      if (liveKey) refreshSnapshotAt(liveKey, path);
       continue;
     }
 
     if (entry.is === "deleted") {
       if (movedFromOriginal.has(path)) continue;
-      if (findFileInfo(vault, path)) continue;
+      const infoOnDisk = findFileInfo(vault, path);
+      if (infoOnDisk) {
+        if (movedTargets.has(path)) {
+          const displacedKey = index.keyOf(path);
+          if (displacedKey) {
+            const displacedPath = index.rowOf(displacedKey)?.path ?? path;
+            if (!movedFromOriginal.has(displacedPath)) deleted.push(displacedPath);
+          }
+        }
+        continue;
+      }
+      const movedOriginal = movedToCurrent.get(path);
+      if (movedOriginal !== undefined) {
+        movedFromOriginal.delete(movedOriginal);
+        movedToCurrent.delete(path);
+        if (index.hasLivePath(movedOriginal)) deleted.push(movedOriginal);
+        const displacedKey = index.keyOf(path);
+        if (displacedKey) {
+          const displacedPath = index.rowOf(displacedKey)?.path ?? path;
+          if (!movedFromOriginal.has(displacedPath)) deleted.push(displacedPath);
+        }
+        continue;
+      }
       const liveKey = index.keyOf(path);
       if (!liveKey) continue;
+      const livePath = index.rowOf(liveKey)?.path ?? path;
+      if (movedFromOriginal.has(livePath)) continue;
       const prev = snapshot.get(liveKey);
-      if (prev && prev[0] === path) {
-        localDeletedMissing.push({ key: liveKey, path, bytes: prev[1], changed: prev[2] });
+      if (prev && prev[0] === livePath) {
+        localDeletedMissing.push({ key: liveKey, path: livePath, bytes: prev[1], changed: prev[2] });
       } else {
-        deleted.push(path);
+        deleted.push(livePath);
       }
       continue;
     }
@@ -433,11 +471,7 @@ export function planLiveFileChange(
       if (movedTargets.has(path)) continue;
       const liveKey = index.keyOf(path);
       if (liveKey) {
-        const info = findFileInfo(vault, path);
-        if (info && !snapshot.matches(liveKey, path, info.bytes, info.changed)) {
-          snapshot.set(liveKey, path, info.bytes, info.changed);
-          snapshotDirty = true;
-        }
+        refreshSnapshotAt(liveKey, path);
         continue;
       }
       if (index.deletedKeyOf(path)) {
@@ -447,6 +481,10 @@ export function planLiveFileChange(
       const info = findFileInfo(vault, path);
       if (info) localAppeared.push(info);
     }
+  }
+
+  for (const [from, to] of movedFromOriginal) {
+    if (from !== to) moved.push({ from, to });
   }
 
   if (localDeletedMissing.length > 0) {

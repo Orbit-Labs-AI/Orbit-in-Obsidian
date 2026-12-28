@@ -7,6 +7,8 @@ import {
   fileRegister,
   getFile,
   registeredFiles,
+  updateRegister,
+  type FileAnswer,
   type FileKey,
   type FileRegister,
 } from "../../../src/contracts/document.ts";
@@ -272,4 +274,81 @@ test("a file that comes back to its place has its old key again, while another f
   strictEqual(expectState(reg.about(moverOut.file), "here").path, "Notes/OldGone.md");
   strictEqual(reg.about(goneOut.file).is, "deleted");
   strictEqual(reg.same(goneOut.file, moverOut.file), false);
+});
+
+test("pre-frame about(key1) after a multi-file move never hides key2, dry ensureFile never pollutes index, answer(getFile) reacts to new keys, and restricted eye cannot leak or pollute shared index", async () => {
+  const hiddenKeys = new Set<string>();
+  const guardContract = contract({
+    id: "guardtest",
+    guards: true,
+    fixed: true,
+    name: { en: "Test guard", zh: "测试守卫" },
+    what: { en: "Hides selected file keys from agents.", zh: "对代理隐藏指定文件编号。" },
+  });
+  const guardMod: Module = {
+    of: guardContract,
+    load: async () => ({
+      default: implement(guardContract, () => ({
+        guard: {
+          may: () => ({ yes: true }),
+          sees: (by, of, id) => !(by.agent && of === registeredFiles && hiddenKeys.has(id)),
+        },
+      })),
+    }),
+  };
+
+  const world = new World(15);
+  const device = new VaultDevice(world, [guardMod]);
+  device.vault.seed("Notes/One.md", "one");
+  device.vault.seed("Notes/Two.md", "two");
+  device.vault.seed("Notes/Watched.md", "watched");
+  device.vault.seed("Notes/Secret.md", "secret");
+  device.vault.seed("Notes/DryOnly.md", "dry");
+  await device.open();
+  await world.finish(device.orbit.part("guardtest").start());
+  await world.finish(device.orbit.still());
+  const reg = await device.register();
+
+  const k1 = (await world.finish(device.orbit.me.call(ensureFile, { path: "Notes/One.md" }))).out.file;
+  const k2 = (await world.finish(device.orbit.me.call(ensureFile, { path: "Notes/Two.md" }))).out.file;
+  const kSecret = (await world.finish(device.orbit.me.call(ensureFile, { path: "Notes/Secret.md" }))).out.file;
+  await world.finish(device.orbit.still());
+
+  await world.finish(device.orbit.me.call(ensureFile, { path: "Notes/DryOnly.md" }, { dry: true }));
+  strictEqual(reg.keyOf("Notes/DryOnly.md"), undefined);
+
+  device.vault.renameSilent("Notes/One.md", "Notes/One-moved.md");
+  device.vault.renameSilent("Notes/Two.md", "Notes/Two-moved.md");
+  await world.finish(device.orbit.me.call(updateRegister, {
+    moved: [
+      { from: "Notes/One.md", to: "Notes/One-moved.md" },
+      { from: "Notes/Two.md", to: "Notes/Two-moved.md" },
+    ],
+  }));
+  strictEqual(expectState(reg.about(k1), "here").path, "Notes/One-moved.md");
+  strictEqual(reg.keyOf("Notes/Two-moved.md"), k2);
+  strictEqual(expectState(reg.about(k2), "here").path, "Notes/Two-moved.md");
+
+  const answers: FileAnswer[] = [];
+  const stopAnswer = device.orbit.me.answer(getFile, { path: "Notes/Watched.md" }, answer => {
+    answers.push(answer);
+  });
+  await world.finish(device.orbit.still());
+  strictEqual(answers.at(-1)?.is, "unknown");
+
+  const kWatched = (await world.finish(device.orbit.me.call(ensureFile, { path: "Notes/Watched.md" }))).out.file;
+  await world.finish(device.orbit.still());
+  strictEqual(answers.at(-1)?.is, "here");
+  strictEqual(answers.at(-1)?.key, kWatched);
+  stopAnswer();
+
+  hiddenKeys.add(kSecret);
+  const bot = device.orbit.as({ person: "ada", agent: { id: "bot:1" } }, "agent");
+  const byKey = await world.finish(bot.call(getFile, { file: kSecret }));
+  strictEqual(byKey.out.is, "unknown");
+  const byPath = await world.finish(bot.call(getFile, { path: "Notes/Secret.md" }));
+  strictEqual(byPath.out.is, "unknown");
+
+  strictEqual(reg.keyOf("Notes/Secret.md"), kSecret);
+  strictEqual(expectState(reg.about(kSecret), "here").path, "Notes/Secret.md");
 });

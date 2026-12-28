@@ -1,6 +1,6 @@
 import { deepStrictEqual, ok, strictEqual } from "node:assert/strict";
 import { test } from "node:test";
-import { ensureFile, registerChanged, type FileKey, type RegisterChange } from "../../../src/contracts/document.ts";
+import { ensureFile, registerChanged, updateRegister, type FileKey, type RegisterChange } from "../../../src/contracts/document.ts";
 import { Hub } from "../../kit/world/carriers.ts";
 import { World } from "../../kit/world/world.ts";
 import { expectState, VaultDevice } from "./harness.ts";
@@ -222,4 +222,168 @@ test("external delete+create pair in one filesChanged batch with matching unique
 
   strictEqual(expectState(reg.about(k), "here").path, "Notes/MovedExternally.md");
   strictEqual(reg.keyOf("Notes/MovedExternally.md"), k);
+});
+
+test("same-batch swap, delete-then-move onto replaced path, and move-then-delete preserve distinct keys without false merges", async () => {
+  const world = new World(25);
+  const device = new VaultDevice(world);
+  device.vault.seed("Notes/Alpha.md", "alpha body", 1000);
+  device.vault.seed("Notes/Beta.md", "beta body", 1100);
+  device.vault.seed("Notes/Keep.md", "keep body", 1200);
+  device.vault.seed("Notes/Replaced.md", "replaced body", 1300);
+  device.vault.seed("Notes/ShortLived.md", "short lived", 1400);
+  await device.open();
+  const reg = await device.register();
+
+  const kAlpha = (await world.finish(device.orbit.me.call(ensureFile, { path: "Notes/Alpha.md" }))).out.file;
+  const kBeta = (await world.finish(device.orbit.me.call(ensureFile, { path: "Notes/Beta.md" }))).out.file;
+  const kKeep = (await world.finish(device.orbit.me.call(ensureFile, { path: "Notes/Keep.md" }))).out.file;
+  const kReplaced = (await world.finish(device.orbit.me.call(ensureFile, { path: "Notes/Replaced.md" }))).out.file;
+  const kShort = (await world.finish(device.orbit.me.call(ensureFile, { path: "Notes/ShortLived.md" }))).out.file;
+  await world.finish(device.orbit.still());
+
+  device.vault.renameSilent("Notes/Alpha.md", "Notes/SwapTmp.md");
+  device.vault.renameSilent("Notes/Beta.md", "Notes/Alpha.md");
+  device.vault.renameSilent("Notes/SwapTmp.md", "Notes/Beta.md");
+  device.vault.removeSilent("Notes/Replaced.md");
+  device.vault.renameSilent("Notes/Keep.md", "Notes/Replaced.md");
+  device.vault.removeSilent("Notes/ShortLived.md");
+  device.vault.emitRaw({
+    files: [
+      { path: "Notes/Replaced.md", is: "deleted", origin: { is: "typed" } },
+      { path: "Notes/ShortLivedGone.md", is: "deleted", origin: { is: "typed" } },
+    ],
+    moved: [
+      { from: "Notes/Alpha.md", to: "Notes/SwapTmp.md", folder: false, origin: { is: "typed" } },
+      { from: "Notes/Beta.md", to: "Notes/Alpha.md", folder: false, origin: { is: "typed" } },
+      { from: "Notes/SwapTmp.md", to: "Notes/Beta.md", folder: false, origin: { is: "typed" } },
+      { from: "Notes/Keep.md", to: "Notes/Replaced.md", folder: false, origin: { is: "typed" } },
+      { from: "Notes/ShortLived.md", to: "Notes/ShortLivedGone.md", folder: false, origin: { is: "typed" } },
+    ],
+  });
+  await world.finish(device.orbit.still());
+
+  strictEqual(expectState(reg.about(kAlpha), "here").path, "Notes/Beta.md");
+  strictEqual(expectState(reg.about(kBeta), "here").path, "Notes/Alpha.md");
+  strictEqual(reg.keyOf("Notes/Beta.md"), kAlpha);
+  strictEqual(reg.keyOf("Notes/Alpha.md"), kBeta);
+  strictEqual(reg.same(kAlpha, kBeta), false);
+
+  strictEqual(expectState(reg.about(kKeep), "here").path, "Notes/Replaced.md");
+  strictEqual(reg.keyOf("Notes/Replaced.md"), kKeep);
+  strictEqual(reg.about(kReplaced).is, "deleted");
+  strictEqual(reg.same(kKeep, kReplaced), false);
+
+  strictEqual(reg.about(kShort).is, "deleted");
+});
+
+test("carrier rename in log-first order updates device snapshot so later offline rename and delete reconcile cleanly", async () => {
+  const world = new World(26);
+  const hub = new Hub(world);
+  const mac = new VaultDevice(world, [], "ada");
+  const mini = new VaultDevice(world, [], "bob");
+  mac.vault.seed("Notes/CarrierMove.md", "carrier moved body 1", 2001);
+  mac.vault.seed("Notes/CarrierDel.md", "carrier deleted body 2", 2002);
+  mini.vault.seed("Notes/CarrierMove.md", "carrier moved body 1", 2001);
+  mini.vault.seed("Notes/CarrierDel.md", "carrier deleted body 2", 2002);
+  await mac.open();
+  await mini.open();
+
+  const syncLogs = async () => {
+    for (const d of [mac, mini, mac]) {
+      await world.finish(hub.meet(d, "sync"));
+      await world.finish(d.orbit.still());
+    }
+  };
+
+  const kMove = (await world.finish(mac.orbit.me.call(ensureFile, { path: "Notes/CarrierMove.md" }))).out.file;
+  const kDel = (await world.finish(mac.orbit.me.call(ensureFile, { path: "Notes/CarrierDel.md" }))).out.file;
+  await syncLogs();
+
+  mac.vault.rename("Notes/CarrierMove.md", "Notes/CarrierMove-v2.md", { is: "typed" });
+  mac.vault.rename("Notes/CarrierDel.md", "Notes/CarrierDel-v2.md", { is: "typed" });
+  await world.finish(mac.orbit.still());
+
+  await syncLogs();
+  mini.vault.rename("Notes/CarrierMove.md", "Notes/CarrierMove-v2.md", { is: "carrier" });
+  mini.vault.rename("Notes/CarrierDel.md", "Notes/CarrierDel-v2.md", { is: "carrier" });
+  await world.finish(mini.orbit.still());
+  await mini.close();
+
+  mini.vault.renameSilent("Notes/CarrierMove-v2.md", "Notes/CarrierMove-v3.md");
+  mini.vault.removeSilent("Notes/CarrierDel-v2.md");
+  await mini.open();
+  const miniReg = await mini.register();
+
+  strictEqual(expectState(miniReg.about(kMove), "here").path, "Notes/CarrierMove-v3.md");
+  strictEqual(miniReg.keyOf("Notes/CarrierMove-v3.md"), kMove);
+  strictEqual(miniReg.about(kDel).is, "deleted");
+});
+
+test("registerChanged emits moved entries for >200-file folder moves and even when keyOf runs before the live frame ticks", async () => {
+  const world = new World(27);
+  const device = new VaultDevice(world);
+  device.vault.seed("Notes/Single.md", "single");
+  device.vault.seed("Notes/Untouched.md", "untouched");
+  for (let i = 0; i < 250; i++) {
+    device.vault.seed(`Batch/Old/doc-${String(i).padStart(3, "0")}.md`, `body ${i}`, 3000 + i);
+  }
+  await device.open();
+  const reg = await device.register();
+
+  const kSingle = (await world.finish(device.orbit.me.call(ensureFile, { path: "Notes/Single.md" }))).out.file;
+  const kUntouched = (await world.finish(device.orbit.me.call(ensureFile, { path: "Notes/Untouched.md" }))).out.file;
+  const batchKeys: FileKey[] = [];
+  for (let i = 0; i < 250; i++) {
+    const path = `Batch/Old/doc-${String(i).padStart(3, "0")}.md`;
+    batchKeys.push((await world.finish(device.orbit.me.call(ensureFile, { path }))).out.file);
+  }
+  await world.finish(device.orbit.still());
+
+  const changes: RegisterChange[] = [];
+  device.orbit.me.on(registerChanged, change => { changes.push(change); });
+
+  device.vault.renameSilent("Notes/Single.md", "Notes/Single-v2.md");
+  await world.finish(device.orbit.me.call(updateRegister, { moved: [{ from: "Notes/Single.md", to: "Notes/Single-v2.md" }] }));
+  strictEqual(reg.keyOf("Notes/Single-v2.md"), kSingle);
+  await world.finish(device.orbit.still());
+
+  ok(changes.some(c => c.moved.some(m => m.key === kSingle && m.from === "Notes/Single.md" && m.to === "Notes/Single-v2.md")));
+
+  changes.length = 0;
+  device.vault.moveFolder("Batch/Old", "Batch/New", { is: "typed" });
+  await world.finish(device.orbit.still());
+
+  const allMoved = changes.flatMap(c => c.moved);
+  const allKeys = new Set(changes.flatMap(c => c.keys));
+  strictEqual(allMoved.length, 250);
+  for (const k of batchKeys) ok(allKeys.has(k));
+  strictEqual(allKeys.has(kUntouched), false);
+});
+
+test("macOS NFD and NFC equivalent paths resolve to the same registered file during live events and startup", async () => {
+  const world = new World(28);
+  const device = new VaultDevice(world);
+  const nfc = "Notes/caf\u00e9.md";
+  const nfd = "Notes/cafe\u0301.md";
+  device.vault.seed(nfd, "espresso notes", 4100);
+  await device.open();
+  const reg = await device.register();
+
+  const k = (await world.finish(device.orbit.me.call(ensureFile, { path: nfc }))).out.file;
+  await world.finish(device.orbit.still());
+  strictEqual(reg.keyOf(nfc), k);
+  strictEqual(reg.keyOf(nfd), k);
+  strictEqual(expectState(reg.about(k), "here").key, k);
+
+  await device.close();
+  await device.open();
+  const regAfter = await device.register();
+  strictEqual(regAfter.keyOf(nfc), k);
+  strictEqual(regAfter.keyOf(nfd), k);
+
+  device.vault.rename(nfd, "Notes/latte.md", { is: "typed" });
+  await world.finish(device.orbit.still());
+  strictEqual(expectState(regAfter.about(k), "here").path, "Notes/latte.md");
+  strictEqual(regAfter.keyOf("Notes/latte.md"), k);
 });

@@ -185,3 +185,74 @@ test("undo and crash recovery keep the register consistent", async () => {
   strictEqual(expectState(afterKill.about(ensured.out.file), "here").path, "Notes/Keep.md");
   strictEqual(afterKill.keyOf("Notes/Keep.md"), ensured.out.file);
 });
+
+test("concurrent duplicate-key link on Device B and rename on Device A never leaves a ghost old path and converges nameOf", async () => {
+  const world = new World(33);
+  const hub = new Hub(world);
+  const a = new VaultDevice(world, [], "ada");
+  const b = new VaultDevice(world, [], "bob");
+  a.vault.seed("Notes/Race.md", "shared content", 1000);
+  b.vault.seed("Notes/BOnly.md", "advance b lamport clock", 900);
+  b.vault.seed("Notes/Race.md", "shared content", 1000);
+  await a.open();
+  await b.open();
+
+  await world.finish(b.orbit.me.call(ensureFile, { path: "Notes/BOnly.md" }));
+  const kA = (await world.finish(a.orbit.me.call(ensureFile, { path: "Notes/Race.md" }))).out.file;
+  const kB = (await world.finish(b.orbit.me.call(ensureFile, { path: "Notes/Race.md" }))).out.file;
+  notStrictEqual(kA, kB);
+
+  await world.finish(hub.meet(a, "sync"));
+  await world.finish(hub.meet(b, "sync"));
+  await world.finish(b.orbit.still());
+
+  a.vault.rename("Notes/Race.md", "Notes/RaceMoved.md", { is: "typed" });
+  await world.finish(a.orbit.still());
+
+  b.vault.rename("Notes/Race.md", "Notes/RaceMoved.md", { is: "carrier" });
+  for (const d of [a, b, a, b]) {
+    await world.finish(hub.meet(d, "sync"));
+    await world.finish(d.orbit.still());
+  }
+
+  const regA = await a.register();
+  const regB = await b.register();
+  for (const [dev, reg] of [[a, regA], [b, regB]] as const) {
+    strictEqual(reg.canonical(kB), kA);
+    strictEqual(reg.keyOf("Notes/Race.md"), undefined);
+    strictEqual(reg.keyOf("Notes/RaceMoved.md"), kA);
+    strictEqual(expectState(reg.about(kA), "here").path, "Notes/RaceMoved.md");
+    strictEqual(expectState(reg.about(kB), "here").path, "Notes/RaceMoved.md");
+    strictEqual(dev.orbit.me.nameOf(kA), "Notes/RaceMoved.md");
+    strictEqual(dev.orbit.me.nameOf(kB), "Notes/RaceMoved.md");
+  }
+});
+
+test("pre-frame about(k1) right after syncing a remote multi-file move does not hide k2 from keyOf", async () => {
+  const world = new World(34);
+  const hub = new Hub(world);
+  const a = new VaultDevice(world, [], "ada");
+  const b = new VaultDevice(world, [], "bob");
+  for (const d of [a, b]) {
+    d.vault.seed("Folder/One.md", "one", 1000);
+    d.vault.seed("Folder/Two.md", "two", 1001);
+    await d.open();
+  }
+  const k1 = (await world.finish(a.orbit.me.call(ensureFile, { path: "Folder/One.md" }))).out.file;
+  const k2 = (await world.finish(a.orbit.me.call(ensureFile, { path: "Folder/Two.md" }))).out.file;
+  for (const d of [a, b, a]) {
+    await world.finish(hub.meet(d, "sync"));
+    await world.finish(d.orbit.still());
+  }
+  const regB = await b.register();
+
+  a.vault.moveFolder("Folder", "Moved", { is: "typed" });
+  await world.finish(a.orbit.still());
+  await world.finish(hub.meet(a, "sync"));
+  b.vault.moveFolderSilent("Folder", "Moved");
+  await world.finish(hub.meet(b, "sync"));
+
+  strictEqual(expectState(regB.about(k1), "here").path, "Moved/One.md");
+  strictEqual(regB.keyOf("Moved/Two.md"), k2);
+  strictEqual(expectState(regB.about(k2), "here").path, "Moved/Two.md");
+});

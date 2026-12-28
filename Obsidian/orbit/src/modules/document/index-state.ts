@@ -13,9 +13,34 @@ export function compareStamps(a: Pick<Stamp, "act" | "n">, b: Pick<Stamp, "act" 
 }
 
 function compareRowsForCanonical(a: FileRecord, b: FileRecord): number {
-  const rootDiff = Number(a.sameAs !== null) - Number(b.sameAs !== null);
-  if (rootDiff !== 0) return rootDiff;
   return compareStamps(a.$.made, b.$.made) || (a.file < b.file ? -1 : a.file === b.file ? 0 : 1);
+}
+
+function lookupBucket(
+  map: Map<string, FileKey | FileKey[]>,
+  clean: string,
+): { readonly path: string; readonly bucket: FileKey | FileKey[] } | undefined {
+  const exact = map.get(clean);
+  if (exact !== undefined) return { path: clean, bucket: exact };
+  let ascii = true;
+  for (let i = 0; i < clean.length; i++) {
+    if (clean.charCodeAt(i) > 127) {
+      ascii = false;
+      break;
+    }
+  }
+  if (ascii) return undefined;
+  const nfc = clean.normalize("NFC");
+  if (nfc !== clean) {
+    const found = map.get(nfc);
+    if (found !== undefined) return { path: nfc, bucket: found };
+  }
+  const nfd = clean.normalize("NFD");
+  if (nfd !== clean && nfd !== nfc) {
+    const found = map.get(nfd);
+    if (found !== undefined) return { path: nfd, bucket: found };
+  }
+  return undefined;
 }
 
 function addToBucket(map: Map<string, FileKey | FileKey[]>, path: string, key: FileKey): boolean {
@@ -66,6 +91,10 @@ export class RegisterIndex {
 
   rowOf(key: FileKey): FileRecord | undefined {
     return this.#byKey.get(key);
+  }
+
+  cloneRows(): Map<FileKey, FileRecord> {
+    return new Map(this.#byKey);
   }
 
   rebuild(rows: Iterable<FileRecord>): void {
@@ -252,43 +281,52 @@ export class RegisterIndex {
     return this.#byKey.has(root) ? [root] : [key];
   }
 
-  keyOf(path: string): FileKey | undefined {
-    const clean = normalizePath(path);
-    if (!clean) return undefined;
-    const bucket = this.#liveByPath.get(clean);
-    if (bucket === undefined) return undefined;
-    const first = typeof bucket === "string" ? bucket : bucket[0]!;
-    const root = this.canonical(first);
-    const rootRow = this.#byKey.get(root);
-    if (rootRow && !rootRow.gone && rootRow.path === clean) return root;
-    if (typeof bucket !== "string") {
-      for (const k of bucket) {
-        const candidate = this.canonical(k);
-        const row = this.#byKey.get(candidate);
-        if (row && !row.gone && row.path === clean) return candidate;
-      }
-    }
-    return root;
-  }
-
-  deletedKeyOf(path: string): FileKey | undefined {
-    const clean = normalizePath(path);
-    if (!clean) return undefined;
-    const bucket = this.#deletedByPath.get(clean);
-    if (bucket === undefined) return undefined;
+  #liveKeyAtClean(clean: string): FileKey | undefined {
+    const hit = lookupBucket(this.#liveByPath, clean);
+    if (!hit) return undefined;
+    const { path: matchedPath, bucket } = hit;
     if (typeof bucket === "string") {
       const root = this.canonical(bucket);
       const rootRow = this.#byKey.get(root);
-      return rootRow?.gone && rootRow.path === clean ? root : undefined;
+      return rootRow && !rootRow.gone && rootRow.path === matchedPath ? root : undefined;
+    }
+    for (const k of bucket) {
+      const candidate = this.canonical(k);
+      const row = this.#byKey.get(candidate);
+      if (row && !row.gone && row.path === matchedPath) return candidate;
+    }
+    return undefined;
+  }
+
+  keyOf(path: string): FileKey | undefined {
+    const clean = normalizePath(path);
+    if (!clean) return undefined;
+    return this.#liveKeyAtClean(clean);
+  }
+
+  #deletedKeyAtClean(clean: string): FileKey | undefined {
+    const hit = lookupBucket(this.#deletedByPath, clean);
+    if (!hit) return undefined;
+    const { path: matchedPath, bucket } = hit;
+    if (typeof bucket === "string") {
+      const root = this.canonical(bucket);
+      const rootRow = this.#byKey.get(root);
+      return rootRow?.gone && rootRow.path === matchedPath ? root : undefined;
     }
     let best: FileRecord | undefined;
     for (const key of bucket) {
       const root = this.canonical(key);
       const row = this.#byKey.get(root);
-      if (!row || !row.gone || row.path !== clean) continue;
+      if (!row || !row.gone || row.path !== matchedPath) continue;
       if (!best || compareStamps(row.$.last, best.$.last) > 0) best = row;
     }
     return best?.file;
+  }
+
+  deletedKeyOf(path: string): FileKey | undefined {
+    const clean = normalizePath(path);
+    if (!clean) return undefined;
+    return this.#deletedKeyAtClean(clean);
   }
 
   keysOf(target: FileKey | string): readonly FileKey[] {
@@ -339,19 +377,38 @@ export class RegisterIndex {
   }
 
   hasLivePath(path: string): boolean {
-    return this.#liveByPath.has(path);
+    return this.#liveKeyAtClean(path) !== undefined;
   }
 
   hasDeletedPath(path: string): boolean {
-    return this.#deletedByPath.has(path);
+    return this.#deletedKeyAtClean(path) !== undefined;
   }
 
   liveUnderFolder(folder: string): { readonly key: FileKey; readonly path: string }[] {
     const out: { readonly key: FileKey; readonly path: string }[] = [];
+    const seen = this.#groupOf.size > 0 ? new Set<FileKey>() : undefined;
     for (const [path, bucket] of this.#liveByPath) {
       if (!isUnderFolder(path, folder)) continue;
-      const first = typeof bucket === "string" ? bucket : bucket[0]!;
-      out.push({ key: this.canonical(first), path });
+      if (typeof bucket === "string") {
+        const key = this.canonical(bucket);
+        if (seen) {
+          if (seen.has(key)) continue;
+          const row = this.#byKey.get(key);
+          if (!row || row.gone || row.path !== path) continue;
+          seen.add(key);
+        }
+        out.push({ key, path });
+      } else {
+        for (const member of bucket) {
+          const key = this.canonical(member);
+          if (seen?.has(key)) continue;
+          const row = this.#byKey.get(key);
+          if (!row || row.gone || row.path !== path) continue;
+          seen?.add(key);
+          out.push({ key, path });
+          break;
+        }
+      }
     }
     return out;
   }
@@ -365,33 +422,47 @@ export class RegisterIndex {
     }
     const yielded = new Set<FileKey>();
     for (const [path, bucket] of this.#liveByPath) {
-      const first = typeof bucket === "string" ? bucket : bucket[0]!;
-      const key = this.canonical(first);
-      if (yielded.has(key)) continue;
-      yielded.add(key);
-      const row = this.#byKey.get(key);
-      if (row && !row.gone && row.path === path) visit(key, path);
+      const candidates = typeof bucket === "string" ? [bucket] : bucket;
+      for (const member of candidates) {
+        const key = this.canonical(member);
+        if (yielded.has(key)) continue;
+        const row = this.#byKey.get(key);
+        if (row && !row.gone && row.path === path) {
+          yielded.add(key);
+          visit(key, path);
+        }
+      }
     }
   }
 
   forEachDeletedCanonical(visit: (key: FileKey, path: string) => void): void {
     if (this.#deletedByPath.size === 0) return;
     for (const [path, bucket] of this.#deletedByPath) {
-      const key = typeof bucket === "string" ? this.canonical(bucket) : this.deletedKeyOf(path);
+      const key = typeof bucket === "string" ? this.canonical(bucket) : this.#deletedKeyAtClean(path);
       if (!key) continue;
       const row = this.#byKey.get(key);
       if (row && row.gone && row.path === path) visit(key, path);
     }
   }
 
-  unlinkedDuplicatesFor(deviceId: string): { readonly alias: FileKey; readonly into: FileKey }[] {
+  pendingAliasSyncFor(deviceId: string): { readonly alias: FileKey; readonly into: FileKey }[] {
     if (this.#groupOf.size === 0) return [];
     const out: { readonly alias: FileKey; readonly into: FileKey }[] = [];
     for (const [canonical, members] of this.#groupOf) {
+      const canonicalRow = this.#byKey.get(canonical);
       for (const member of members) {
         if (member === canonical) continue;
         const row = this.#byKey.get(member);
-        if (row && row.sameAs !== canonical && row.$.made.device === deviceId) {
+        if (!row) continue;
+        if (row.sameAs !== canonical) {
+          if (row.$.made.device === deviceId) {
+            out.push({ alias: member, into: canonical });
+          }
+        } else if (
+          canonicalRow
+          && (row.path !== canonicalRow.path || row.gone !== canonicalRow.gone)
+          && (canonicalRow.$.last.device === deviceId || row.$.made.device === deviceId)
+        ) {
           out.push({ alias: member, into: canonical });
         }
       }

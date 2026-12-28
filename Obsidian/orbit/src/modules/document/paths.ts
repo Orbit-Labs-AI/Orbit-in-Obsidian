@@ -21,12 +21,30 @@ export function assertValidPath(raw: string): string {
   return clean;
 }
 
+export function samePath(a: string, b: string): boolean {
+  if (a === b) return true;
+  return a.normalize("NFC") === b.normalize("NFC");
+}
+
 export function isUnderFolder(path: string, folder: string): boolean {
-  return path.length > folder.length && path.startsWith(folder) && path.charCodeAt(folder.length) === 47;
+  if (path.length > folder.length && path.startsWith(folder) && path.charCodeAt(folder.length) === 47) return true;
+  let ascii = true;
+  for (let i = 0; i < folder.length; i++) {
+    if (folder.charCodeAt(i) > 127) { ascii = false; break; }
+  }
+  if (ascii) return false;
+  const nfcPath = path.normalize("NFC");
+  const nfcFolder = folder.normalize("NFC");
+  return nfcPath.length > nfcFolder.length && nfcPath.startsWith(nfcFolder) && nfcPath.charCodeAt(nfcFolder.length) === 47;
 }
 
 export function rebasePath(path: string, fromFolder: string, toFolder: string): string {
-  return toFolder + path.slice(fromFolder.length);
+  if (path.startsWith(fromFolder) && path.charCodeAt(fromFolder.length) === 47) {
+    return toFolder + path.slice(fromFolder.length);
+  }
+  const nfcPath = path.normalize("NFC");
+  const nfcFrom = fromFolder.normalize("NFC");
+  return toFolder + nfcPath.slice(nfcFrom.length);
 }
 
 export function basename(path: string): string {
