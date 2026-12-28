@@ -1,4 +1,4 @@
-import { canonical, digest, parents, type AboutPaths, type Act, type ActId, type Change, type Origin } from "./act.ts";
+import { canonical, digest, namedAuthor, parents, type AboutPaths, type Act, type ActId, type Change, type Origin } from "./act.ts";
 import type { Stamp } from "../declare.ts";
 import type { AnyCollection, Open, Rec, Revision } from "./record.ts";
 import type { Fields, Json, Solid, Type } from "./schema.ts";
@@ -60,10 +60,14 @@ export class Table {
   }
   #shown(row: Row, stamp: Stamp, made = false): Stamp {
     const origin = row.snapshots?.find(s => this.name(s.stamp.act) === this.name(stamp.act))?.origin;
-    if (!origin) return stamp;
+    if (!origin) {
+      if (namedAuthor(stamp.by)) return stamp;
+      const { by, ...unknown } = stamp;
+      return unknown;
+    }
     const { from, place } = origin, { by, at } = (made ? origin.made : origin) ?? {};
-    return { act: stamp.act, n: stamp.n, device: null, old: { from, place, broughtBy: stamp.by! },
-      ...(by && { by }), ...(at !== undefined && { at }) };
+    return { act: stamp.act, n: stamp.n, device: null, old: { from, place, ...(namedAuthor(stamp.by) && { broughtBy: stamp.by }) },
+      ...(namedAuthor(by) && { by }), ...(at !== undefined && { at }) };
   }
   get last(): Stamp | undefined {
     if (!this.#last) for (const row of this.rows.values()) if (!this.#last || created(this.#last, row.last) < 0) this.#last = this.#shown(row, row.last);
@@ -166,7 +170,11 @@ export class Table {
     if (!list) return NONE;
     const all = list.map(h => this.#order.stamp(h.stamp) === h.stamp ? h : { ...h, stamp: this.#order.stamp(h.stamp) });
     all.sort((a, b) => Number(!!this.#since(id, a).length) - Number(!!this.#since(id, b).length) || this.compare(path, a, b));
-    return row?.snapshots ? all.map(h => ({ ...h, stamp: this.#shown(row, h.stamp) })) : all;
+    for (const [i, head] of all.entries()) {
+      const stamp = this.#shown(row!, head.stamp);
+      if (stamp !== head.stamp) all[i] = { ...head, stamp };
+    }
+    return all;
   }
   revision(id: string): Revision {
     const fields = new Map<string, string[]>();

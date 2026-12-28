@@ -8,7 +8,7 @@ import { checked, Refusal, type Json, type Type, type Words } from "./store/sche
 export type Feature = `${string}.${string}`;
 export interface Stamp {
   readonly act: ActId; readonly n: number; readonly at?: string; readonly by?: By; readonly device: string | null;
-  readonly old?: { readonly from: string; readonly place: string; readonly broughtBy: By };
+  readonly old?: { readonly from: string; readonly place: string; readonly broughtBy?: By };
 }
 
 export interface Property<T = any> {

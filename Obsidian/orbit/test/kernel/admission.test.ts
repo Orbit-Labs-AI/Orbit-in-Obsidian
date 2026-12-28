@@ -25,6 +25,17 @@ async function copy(source: Device, extra: Module[] = []) {
   return orbit;
 }
 
+test("a missing person or agent ID never writes a record, even under a request key", { tags: ["ops.operator-attribution"] }, async () => {
+  const world = new World(), device = new Device(world, [rows]);
+  const orbit = await device.open();
+  await world.finish(orbit.part(of.id).start());
+  for (const by of [{ person: "" }, { person: "ann", agent: { id: "" } }, { person: "  " }, null]) {
+    await assert.rejects(world.finish(orbit.as(by!, "agent").call(add, {}, { key: "bad" })), { code: "invalid" });
+    assert.equal(orbit.me.get(records, "record:one"), undefined);
+  }
+  assert.equal((await copy(device)).me.get(records, "record:one"), undefined);
+});
+
 test("a colleague leaving does not remove their old work from a fresh device", async () => {
   const world = new World(), author = new Device(world, [rows]);
   const a = await author.open();

@@ -1,4 +1,4 @@
-import { type Act, type ActId, type By, type Change } from "./store/act.ts";
+import { namedAuthor, type Act, type ActId, type By, type Change } from "./store/act.ts";
 import { options, type Collection, type Contract, type Gesture, type Operation, type Writes } from "./declare.ts";
 import type { Reach, Speaker } from "./orbit.ts";
 import type { Host } from "./store/host.ts";
@@ -172,6 +172,7 @@ export class Gate {
   operations(): Operation[] { return [...this.#homes.values()].filter(({ home }) => home.on).map(({ operation }) => operation); }
 
   #available({ by, via }: Pick<Caller, "by" | "via">, operation: Operation): May {
+    if (!namedAuthor(by)) return no("invalid", "a named author is required", "需要有效的作者身份");
     const found = this.#homes.get(operation.id);
     if (found?.operation !== operation || !found.home.on) return no("off", `${operation.id} is switched off`, "模块未开启");
     const missing = found.home.missing(operation);
@@ -363,6 +364,7 @@ export class Gate {
 
   async became<O>(caller: Caller, operation: Operation<any, O, any>, token: string): Promise<Outcome<O>> {
     if (caller.signal.aborted) throw new Refusal("over", "the callback is over");
+    if (!namedAuthor(caller.by)) throw new Refusal("invalid", "a named author is required");
     const key = await request(this.#store, caller.by, token), had = this.#store.keys.get(key);
     const local = operation.does === "reach" && this.#store.has(reaches) ? this.#store.lookUp.get(reaches, key) : undefined;
     if (local && local.op === operation.id && !local.answer) return { is: "uncertain" };

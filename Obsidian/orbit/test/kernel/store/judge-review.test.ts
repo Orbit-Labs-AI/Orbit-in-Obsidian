@@ -31,6 +31,20 @@ async function decide(d: Device, fn: (tx: Tx) => void, of: AnyCollection = note,
 }
 const titles = (d: Device) => d.tasks().map(task => task.title).sort();
 
+test("a saved line with an unnamed author keeps the words but never credits a person", { tags: ["ops.operator-attribution"] }, async () => {
+  const a = await open(1), b = await open(2);
+  const act = await decide(a, tx => tx.create(note, { title: "old", stage: "draft" }, { key: id }));
+  await b.store.load(note);
+  const authors = [{ person: "" }, { person: "ann", agent: { id: "" } }];
+  await b.receive([file(authors.map((by, i) => ({ ...act, act: "handmade0000." + (i + 1), by, do: [{ ...act!.do[0], id: id + i }] })))]);
+  for (const i of authors.keys()) {
+    const key = `${id}${i}` as const, row = b.store.lookUp.get(note, key)!;
+    assert.equal(row.title, "old");
+    assert.equal(row.$.made.by, undefined);
+    assert.equal(b.store.lookUp.wrote(note, key, "title")!.by, undefined);
+  }
+});
+
 test("what arrives while records are being read from the log is in the records", async () => {
   const phone = await open(1), laptop = await open(2), colleague = await open(3, { person: "ben" });
   await phone.create("only on the phone");
