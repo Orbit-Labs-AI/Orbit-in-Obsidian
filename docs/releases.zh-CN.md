@@ -16,7 +16,7 @@ updated: 2026-12-29
 | 团队协作版，发布时名为 Orbit in Obsidian Team | `orbit-collab` | `Obsidian/orbit-core` 和它的测试工具包 `Obsidian/orbit-testkit`（都由两个版本共用）、`Obsidian/orbit-collab-core`、它的 `plugins.mjs` 列出的 10 个插件，以及安装程序 `Obsidian/install.sh` 和 `Obsidian/installer/` | 套件有一个版本号，每个插件也各有一个（[规则](#orbit-collab-的版本号)）；`orbit-collab-v<suite version>` |
 | 个人效率版，发布时名为 Orbit Personal | `orbit-personal` | `Obsidian/orbit-personal` | 只有一个版本号；`orbit-personal-v<version>` |
 
-`main` 是默认分支，只放已发布的版本。小而完整的改进要经常提交到所属版本的开发线；主题分支从开发线建立，再合回这条线。成员能看到的改动写进所属版本的更新日志，放在 `## Unreleased` 下（[更新日志](#更新日志)）。开发线准备好之后，从它向 `main` 提一个版本发布拉取请求，用合并提交合入。公开发布之后，把 `main` 合回这条开发线。每个版本的文件夹只在它自己的开发线上修改：一次发布绝不混入两个版本的工作。
+`main` 是默认分支，只放已发布的版本。小而完整的改进要经常提交到所属版本的开发线；主题分支从开发线建立，再合回这条线。成员能看到的改动写进所属版本的更新日志，放在 `## Unreleased` 下（[更新日志](#更新日志)）。开发线准备好之后，从它向 `main` 提一个版本发布拉取请求，用合并提交合入。公开发布之后，把 `main` 合回这条开发线。每个版本的文件夹只在它自己的开发线上修改，开发统一插件时在 `next` 上修改：一次发布绝不混入两个版本的工作。
 
 `Obsidian/orbit-core/` 和它的测试要加载的 `Obsidian/orbit-testkit/` 在两条开发线上相同，以 `orbit-collab` 上的为准。在 `orbit-personal` 上运行 `node scripts/sync-orbit-core.mjs --from orbit-collab` 就会把两者都取来；加上 `--check` 时，脚本不改任何文件，两边不同就报错。个人效率版有自己的存储和产品规则。
 

@@ -1,6 +1,6 @@
 ---
 added: 2026-10-23
-updated: 2026-12-23
+updated: 2026-12-29
 ---
 
 # Developing Orbit in Obsidian Team
@@ -14,7 +14,7 @@ Members keep editing while their devices update. A fix must work with the record
 1. Record the build, the steps and what the member expected. Read the [diagnostics](#reading-diagnostics), the relevant Git history and any conflict record without changing the vault. Never put a member's text, settings or credentials in a test or a commit.
 2. Reproduce the failure with synthetic data. Write a test that fails for the same reason before the fix. For a race, control the order of the reads and writes. Check the final text on each device, not just the return value.
 3. Agree on the record format, public interface and owner of each file before working in parallel. Fix a shared rule once, next to its data. A rule used by both editions belongs in `orbit-core`; one used only by Team plugins can live in `orbit-collab-core`.
-4. Work on `orbit-collab` or a topic branch from it. Update the relevant specifications, guides and package READMEs together in English and Simplified Chinese. Record a change members will see once under Unreleased in the [changelog](../CHANGELOG.md) in both languages.
+4. Start a topic branch from `next` for the unified plugin, or from `orbit-collab` for a fix to the existing Team edition. Update the relevant specifications, guides and package READMEs together in English and Simplified Chinese. Record a change members will see once under Unreleased in the [changelog](../CHANGELOG.md) in both languages.
 5. Run [the checks](#build-and-check) and report the commit, results, skips and failures. Commit each complete change with explicit pathspecs, `<type>(orbit-collab): <summary>` and the trailer `Assisted-by: <agent>:<model>`. Keep merge commits and never rewrite published history.
 
 ## Reading diagnostics
