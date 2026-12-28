@@ -20,10 +20,12 @@ import {
   digest, Refusal,
   type Context, type Eye, type Key, type Speaker,
 } from "../../kernel/index.ts";
+import { writtenAt } from "../../shared/author.ts";
 import { parse } from "../../shared/markdown/parser.ts";
 import { find, hashOf, placeOf, read, spotOf, type Place, type Spot } from "../../shared/markdown/place.ts";
 import type { MarkdownTree } from "../../shared/markdown/tree.ts";
 import {
+  authorLabel,
   formatProjectSummary, formatTaskSummary, formatThreadBounded, sortComments,
 } from "./format.ts";
 import {
@@ -837,7 +839,7 @@ export async function buildContextPacket(
     }
 
     const changed = seen !== null && seen !== row.$.revision;
-    const text = `[${row.comment}] ${row.$.made.by.person} (${row.$.made.at}):\n${row.said.text}`;
+    const text = `[${row.comment}] ${authorLabel(row)} (${writtenAt(row.$.made) ?? "unknown time"}):\n${row.said.text}`;
     if (text.length <= remaining()) {
       pushSource({
         kind: "thread",
