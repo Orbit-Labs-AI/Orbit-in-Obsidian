@@ -24,6 +24,20 @@ export interface Done<O> { readonly out: O; readonly plan?: Plan; readonly act?:
 
 export type Outcome<O> = { readonly is: "never" } | { readonly is: "uncertain" } | { readonly is: "done"; readonly out: O; readonly act: ActId | null };
 const request = (store: Store, by: By, key: string) => store.hash([by.person, by.agent?.id ?? null, key]);
+function undoInput(original: Operation, ids: string[]): unknown {
+  const inputs = Object.entries(original.input.fields ?? {}).flatMap(([name, type]) => {
+    const value = type.prefix && ids.length === 1 ? ids[0] : type.of?.prefix ? ids : undefined;
+    if (!ids.length || !value) return [];
+    const input = original.input.check({ [name]: value });
+    return input.ok ? [input.value] : [];
+  });
+  if (inputs.length !== 1) throw new Refusal("private", {
+    en: "Orbit cannot check access again. Change the record directly instead of undoing this action.",
+    zh: "Orbit 无法重新核实访问权限。请直接修改记录，不要撤销此操作。",
+  });
+  return inputs[0];
+}
+
 const privateRead = () => new Refusal("missing", { en: "The record is not here.", zh: "找不到这条记录。" });
 const reaches = collection({ id: "ops.reaches", feature: "ops.dispatch", place: "device", key: { id: text(80) },
   fields: { op: text(200), sum: text(80), answer: text(5_000_000) } });
@@ -443,7 +457,7 @@ export class Gate {
 
     const reversing = operation === undo ? seen as UndoPlan : undefined;
     const resolving = operation === resolveConflict, undoing = reversing?.act;
-    if (undoing && (this.#guards.length || this.#store.privateAct(undoing.act))) for (const c of undoing.do) {
+    if (undoing) for (const c of undoing.do) {
       const of = this.#find(c.in);
       if (!of || !this.sees(by, of, c.id)) throw privateRead();
     }
@@ -454,15 +468,17 @@ export class Gate {
       if (original) {
         invoked.set(original, undefined);
         const owner = this.#homes.get(original.id)!.home;
-        const change = undoing?.do.length === 1 && undoing.do[0], fields = Object.entries(original.input.fields ?? {});
-        const field = fields.length === 1 && fields[0];
-        if (change && !change.made && field && field[1].prefix && field[1].check(change.id).ok && original.does === "write") {
+        if (undoing && original !== resolveConflict && original.does === "write") {
           const active = owner.living ?? await owner.start(), action = active.doing.get(original.id);
-          const of = this.#find(change.in);
-          if (of && action?.look) {
-            const row = this.#store.table(of).get(change.id);
-            await inspect(owner, active, action.look.bind(action), { [field[0]]: change.id });
-            if (row !== this.#store.table(of).get(change.id)) throw new Refusal("changed", "the record changed during review");
+          if (!action) throw privateRead();
+          if (action.look) {
+            const checked = undoing.do.filter(c => !c.made).map(c => {
+              const of = this.#find(c.in), table = of && this.#store.table(of), row = table?.get(c.id);
+              if (!table || !row) throw privateRead();
+              return { table, row, id: c.id };
+            });
+            await inspect(owner, active, action.look.bind(action), undoInput(original, checked.map(c => c.id)));
+            if (checked.some(c => c.row !== c.table.get(c.id))) throw new Refusal("changed", "the record changed during review");
           }
         }
         if (reversing && original.with?.length) for (const change of reversing.act.do) {
@@ -472,6 +488,7 @@ export class Gate {
           if (rules?.some(([, rule]) => rule.create) && !rules.some(([, rule]) => rule.delete)) reversing.keep.add(of.id);
         }
       }
+      else if (undoing) throw privateRead();
       else if (by.agent || via !== "window") throw new Refusal("person-only", "only a person may settle a change from an unknown operation");
     }
     const reaching = operation.does === "reach" && !("legacy" in operation);
@@ -509,6 +526,7 @@ export class Gate {
       const { of, key } = input as { of: string; key: string };
       const collection = this.#find(of);
       if (!collection || !this.sees(by, collection, key)) throw privateRead();
+      observe(of, key);
       if (resolving && !hasSeen(of, key)) throw new Refusal("unseen", "review the alternatives first");
     }
     checked(operation);

@@ -1,7 +1,7 @@
 import { strict as assert } from "node:assert";
 import { test } from "node:test";
 import {
-  collection, contract, event, flag, implement, key, maybe, operation, Orbit, Refusal, shape, text, undo, writes,
+  collection, contract, event, flag, implement, key, maybe, operation, Orbit, Refusal, shape, stopWaiting, text, undo, writes,
   type Host, type Module,
 } from "../../../src/kernel/index.ts";
 import { Disk, hash, random, Time } from "./disk.ts";
@@ -15,7 +15,7 @@ const rename = operation({ id: "note.rename", name, what: name, feature, does: "
   input: shape({ id: key("note"), title: text(200) }), writes: [writes(notes, { fields: ["title"] })] });
 const titles = operation({ id: "note.titles", name, what: name, feature, does: "read", agent: "may", input: shape({}), output: text(500) });
 const resolve = operation({ id: "note.resolve", name, what: name, feature, does: "write", agent: "may", says: input => input.thread,
-  input: shape({ thread: key("note") }), writes: [writes(notes, { fields: ["title"] })] });
+  input: shape({ thread: key("note"), reply: maybe(text(100)) }), writes: [writes(notes, { create: true, fields: ["title"] })] });
 const send = operation({ id: "note.send", name, what: name, feature, does: "reach", agent: "may", says: () => "Send",
   input: shape({ title: text(200) }) });
 const retire = operation({ id: "note.retire", name, what: name, feature, does: "write", agent: "may", says: () => "End this copy",
@@ -56,7 +56,10 @@ async function start(more: Partial<Host> = {}, team = false, person = "ann") {
           if (!policy.shared && eye.get(notes, thread)) throw new Refusal("private", "Page became private");
           return null;
         },
-        do: (tx, { thread }) => tx.change(notes, thread, { title: "Resolved" }),
+        do(tx, { thread, reply }) {
+          if (reply) tx.create(notes, { title: reply, parent: thread });
+          tx.change(notes, thread, { title: "Resolved" });
+        },
       },
       send: { run: async () => { policy.sent++; } },
       titles: (_, eye) => [...eye.all(notes)].map(row => row.title + ":" + row.$.private).join(","),
@@ -165,10 +168,32 @@ test("a write cannot put a private title from its asynchronous read into a share
   await orbit.close();
 });
 
-test("undo of a thread decision repeats the key-only privacy check on the page as it is now", async () => {
+test("stopping a wait for a private parent keeps its missing ID out of the shared receipt and log", async () => {
+  const first = await start(), second = await start();
+  const parent = await first.me.call(write, secret);
+  const edit = await first.me.call(rename, { id: parent.out, title: "Private update" });
+  for (const [path, body] of first.disk.data) if (body.includes('"act":"' + edit.act + '"')) second.disk.data.set(path, body);
+  await second.orbit.store.look();
+  const skip = await second.me.call(stopWaiting, { of: notes.id, key: parent.out }, { key: "skip" });
+  assert.deepEqual(skip.out.without, [parent.act]);
+  assert.equal(contents(second.disk, "log/"), "");
+  assert.ok(second.orbit.store.privateAct(skip.act));
+  await first.orbit.close();
+  await second.orbit.close();
+});
+
+test("undo refuses a guarded creation when the original input cannot be reconstructed", async () => {
+  const { me, orbit } = await start();
+  const { out: id } = await me.call(write, common);
+  const copyAct = await me.call(copy, { id });
+  await assert.rejects(Promise.resolve(me.call(undo, { act: copyAct.act! })), { code: "private" });
+  await orbit.close();
+});
+
+for (const reply of [undefined, "Reply"]) test(`undo repeats the thread check even with optional fields and a reply: ${reply ?? "no reply"}`, async () => {
   const { me, orbit, policy, disk } = await start();
   const { out: thread } = await me.call(write, common);
-  const resolved = await me.call(resolve, { thread });
+  const resolved = await me.call(resolve, { thread, reply });
   policy.shared = false;
   const before = disk.counts.write;
   await assert.rejects(Promise.resolve(me.call(resolve, { thread })), { code: "private" });

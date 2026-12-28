@@ -19,7 +19,7 @@ Reuse a request key only for the same work. Ask `caller.became` for an earlier r
 
 ## What remains visible
 
-The owner sees shared and private records in one view. Follow the [private record rules](store/README.md) before saving or sending anything. When undoing a change to one record, Orbit repeats the original `look` if its entire input was that record’s typed key. If access changed, the check can stop undo without saving anything.
+The owner sees shared and private records in one view. Follow the [private record rules](store/README.md) before saving or sending anything. Undo repeats the original `look` with the affected key or keys. If Orbit cannot reconstruct a valid request or access has changed, it refuses the undo. When you stop waiting for a missing private change, its ID stays in your private log.
 
 Read through the caller’s view. `live` follows rows and `answer` follows a read operation. Draw synchronously and use the callback’s caller for automatic actions. A click belongs to the person. Closing a view ends the watches, not a call already sent. Use `signal` or `stop()` to cancel. A view has one second in `leaving` to save its draft.
 
