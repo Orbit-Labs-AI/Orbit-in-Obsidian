@@ -58,7 +58,7 @@ step("a parent is done together with the open subtask that was named", async () 
   await hand.press("done", "Done").catch(() => hand.press("done", "完成"))
   await hand.until("the name of the subtask", () => document.querySelector(".orbit-layer")?.textContent?.includes("Check the maps"))
   await hand.picture("done")
-  await hand.press("all", "Done all 2").catch(() => hand.press("all", "完成 2 项"))
+  await hand.press("all", "Finish all 2").catch(() => hand.press("all", "全部完成（2 项）"))
   await until("both done", async () => (await one("Print the guide")).status === "done" && (await one("Check the maps")).status === "done")
 })
 step("after Obsidian was closed everything stands as it was, in the list and in the columns", async () => {

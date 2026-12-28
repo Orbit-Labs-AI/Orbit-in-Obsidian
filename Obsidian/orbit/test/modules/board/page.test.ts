@@ -113,7 +113,7 @@ describe("the board on a page, on the real kernel", { concurrency: 3 }, () => {
     await page.screen.drag(await middle(parent), await lane("done"))
     await page.until("the names of what is open below", () => document.querySelector(".orbit-layer")?.textContent?.includes("open subtasks"))
     strictEqual((await page.get(parent)).status, "in-progress")
-    await page.press("Done all", ".orbit-layer")
+    await page.press("Finish all", ".orbit-layer")
     await page.is(parent, "status", "done")
   }))
 
@@ -157,6 +157,21 @@ describe("the board on a page, on the real kernel", { concurrency: 3 }, () => {
     }
   }))
 
+  test("opened and closed twenty times, the board leaves nothing on the page and no timer", { timeout: 40_000 }, () => stand({ data: "solo" }, async page => {
+    const left = await page.screen.run(async () => {
+      board.end()
+      await new Promise(done => setTimeout(done, 400))
+      const before = { nodes: document.querySelectorAll("*").length, timers: board.waiting.size }
+      for (let turn = 0; turn < 20; turn++) { await board.show({ view: { layout: turn % 2 ? "list" : "columns" } }); await new Promise(done => requestAnimationFrame(done)) }
+      board.end()
+      await new Promise(done => setTimeout(done, 400))
+      return { nodes: document.querySelectorAll("*").length - before.nodes, timers: board.waiting.size - before.timers }
+    })
+    deepStrictEqual(left, { nodes: 0, timers: 0 })
+  }))
+})
+
+describe("measured alone, when no other page takes the processor", () => {
   test("of 2,000 tasks only what is seen is on the page, a key in the search is answered within two pictures, and one changed task draws one row", { timeout: 55_000 }, () => stand({ data: "2000", team: true, lang: "en", view: { layout: "list" } }, async page => {
     const elements = await page.screen.run(() => document.querySelectorAll("*").length)
     ok(elements < 2500, `${elements} elements`)
@@ -183,18 +198,5 @@ describe("the board on a page, on the real kernel", { concurrency: 3 }, () => {
       return { touched: touched.size, shown: rows()[0]!.innerText.includes("Another name") }
     })
     deepStrictEqual(drawn, { touched: 1, shown: true })
-  }))
-
-  test("opened and closed twenty times, the board leaves nothing on the page and no timer", { timeout: 40_000 }, () => stand({ data: "solo" }, async page => {
-    const left = await page.screen.run(async () => {
-      board.end()
-      await new Promise(done => setTimeout(done, 400))
-      const before = { nodes: document.querySelectorAll("*").length, timers: board.waiting.size }
-      for (let turn = 0; turn < 20; turn++) { await board.show({ view: { layout: turn % 2 ? "list" : "columns" } }); await new Promise(done => requestAnimationFrame(done)) }
-      board.end()
-      await new Promise(done => setTimeout(done, 400))
-      return { nodes: document.querySelectorAll("*").length - before.nodes, timers: board.waiting.size - before.timers }
-    })
-    deepStrictEqual(left, { nodes: 0, timers: 0 })
   }))
 })
