@@ -7,8 +7,9 @@ import { Refusal, text, type Words } from "./store/schema.ts";
 import type { Store } from "./store/store.ts";
 import { same } from "./store/table.ts";
 import { Tx } from "./store/tx.ts";
+import type { Work } from "./work.ts";
 
-export interface Caller { readonly by: By; readonly via: string; readonly cause?: Act; readonly hops?: number; readonly signal: AbortSignal }
+export interface Caller { readonly by: By; readonly via: string; readonly cause?: Act; readonly hops?: number; readonly automaticKey?: true; readonly signal: AbortSignal }
 export interface Options {
   readonly key?: string;
   readonly expect?: Revision | readonly Revision[] | Readonly<Record<string, Readonly<Record<string, unknown>>>>;
@@ -50,6 +51,7 @@ export interface Home {
   readonly living: Living | undefined;
   start(): Promise<Living>;
   owns(of: Collection<any>): boolean;
+  missing(operation: Operation): Words | undefined;
 }
 
 export const HOPS = 8;
@@ -107,6 +109,7 @@ export class Gate {
   }
   readonly #store: Store;
   readonly #host: Host;
+  readonly #work: Work;
   readonly #find: (name: string) => Collection<any> | undefined;
   readonly #speak: (caller: Caller) => Speaker;
   readonly #aliases = new Map<string, Operation>();
@@ -115,11 +118,12 @@ export class Gate {
   readonly #running = new Map<string, { readonly sum: string; readonly done: Promise<Done<any>> }>();
   readonly #report: (where: string, error: unknown) => void;
 
-  constructor(store: Store, host: Host, report: (where: string, error: unknown) => void, find: (name: string) => Collection<any> | undefined, speak: (caller: Caller) => Speaker) {
+  constructor(store: Store, host: Host, work: Work, report: (where: string, error: unknown) => void, find: (name: string) => Collection<any> | undefined, speak: (caller: Caller) => Speaker) {
     this.#speak = speak;
     this.#find = find;
     this.#store = store;
     this.#host = host;
+    this.#work = work;
     this.#report = report;
   }
 
@@ -133,7 +137,7 @@ export class Gate {
       this.#homes.set(operation.id, { operation, home });
       for (const old of operation.replaces ?? []) {
         const id = old.split("/").at(-1)!;
-        if (this.#aliases.has(id)) throw new Error(`two operations replace ${id}`);
+        if (this.#aliases.has(id) && this.#aliases.get(id) !== operation) throw new Error(`two operations replace ${id}`);
         this.#aliases.set(id, operation);
       }
     }
@@ -150,7 +154,11 @@ export class Gate {
   may({ by, via }: Pick<Caller, "by" | "via">, operation: Operation, input?: unknown, changes?: readonly Change[]): May {
     const found = this.#homes.get(operation.id);
     if (found?.operation !== operation || !found.home.on) return no("off", `${operation.id} is switched off`, "模块未开启");
-    if (operation.agent === "never" && (by.agent || via !== "window")) return no("legacy" in operation ? "person" : "person-only", `${operation.id} is done by the person in the window, by nobody else`, "只有本人可以在窗口中操作");
+    const missing = found.home.missing(operation);
+    if (missing) return { yes: false, code: "off", says: missing };
+    if (via === "note" && by.agent) return no("person-only", `${operation.id} is done by the person in the window, by nobody else`, "只有本人可以在窗口中操作");
+    if (via === "note" && !("legacy" in operation) && (operation.does === "read" || !operation.inNotes)) return no("not-allowed", `${operation.id} cannot be started from a note`, "笔记中不可触发此操作");
+    if (operation.agent === "never" && (by.agent || (via !== "window" && via !== "note"))) return no("legacy" in operation ? "person" : "person-only", `${operation.id} is done by the person in the window, by nobody else`, "只有本人可以在窗口中操作");
     for (const home of this.#guards) {
       if (!home.on) continue;
       const living = home.living;
@@ -159,6 +167,7 @@ export class Gate {
         const asked = { by, via, operation, input, ...(changes ? { changes } : {}) };
         if (living.guard) {
           const result = living.guard.may(asked);
+          if (result instanceof Promise) void result.catch(error => this.#report(home.id, error));
           if (result.yes === false) return result;
           if (result.yes === true) continue;
         } else if (living.may) { living.may(asked); continue; }
@@ -175,7 +184,11 @@ export class Gate {
     return this.#guards.every(home => {
       if (!home.on) return true;
       try {
-        if (home.living?.guard) return home.living.guard.sees(by, of, id) === true;
+        if (home.living?.guard) {
+          const result: unknown = home.living.guard.sees(by, of, id);
+          if (result instanceof Promise) void result.catch(error => this.#report(home.id, error));
+          return result === true;
+        }
         return false;
       } catch (error) { if (!(error instanceof Refusal)) this.#report(home.id, error); return false; }
     });
@@ -223,7 +236,8 @@ export class Gate {
             if (field === "$gone") return !!(rule.delete || (reverse && rule.create));
             if (!explicit && change.made && !rule.create) return false;
             const values = Object.hasOwn(rule.only ?? {}, field) ? rule.only![field] : undefined;
-            return values ? values.some(wanted => same(wanted, value)) : !!((!explicit && change.made) || rule.fields?.includes(field));
+            return values ? (reverse && !explicit && personal && op.agent === "never") || values.some(wanted => same(wanted, value))
+              : !!((!explicit && change.made) || rule.fields?.includes(field));
           });
         };
         if (permitted && !permitted.some(op => permits(op))) throw new Refusal("forbidden", `${operation!.id} cannot write ${change.in}.${path}`);
@@ -241,7 +255,9 @@ export class Gate {
 
   admit(act: Act): true {
     const operation = this.#homes.get(act.op)?.operation ?? this.#aliases.get(act.op);
-    const personal = act.via === "window" && !act.by.agent;
+    const personal = (act.via === "window" || act.via === "note") && !act.by.agent;
+    if (act.via === "note" && !personal) throw new Refusal("person-only", `only a person may do ${act.op} from a note`);
+    if (act.via === "note" && operation && !("legacy" in operation) && (operation.does === "read" || !operation.inNotes)) throw new Refusal("not-allowed", `${act.op} cannot be started from a note`);
     if (operation?.agent === "never" && !personal) throw new Refusal("person-only", `only a person may do ${act.op}`);
     for (const change of act.do) {
       const of = this.#find(change.in);
@@ -290,7 +306,9 @@ export class Gate {
     if ((caller.hops ?? 0) >= HOPS) throw new Refusal("loop", `${HOPS} automatic steps followed each other; the chain ends here`);
     const input = operation.input.check(given, "");
     allow(this.may(caller, operation, input));
-    if (!options.key) return this.#run(found.home, operation, input, caller, options, call);
+    const pressed = caller.via === "note";
+    if (pressed && (!options.press || !this.#presses.delete(options.press))) throw new Refusal("person-only", "a personal confirmation is required");
+    if (!options.key) return this.#run(found.home, operation, input, caller, options, call, undefined, undefined, pressed);
 
     const key = request(caller.by, options.key), sum = digest(JSON.stringify([operation.id, input]));
     const differs = (): never => { throw new Refusal("reused", "this key was used for another call", { key: options.key }); };
@@ -318,13 +336,13 @@ export class Gate {
       }
     }
     if (had) return replay({ out: had.out as O, act: had.act });
-    const done = this.#run<O>(found.home, operation, input, caller, options, call, key, sum);
+    const done = this.#run<O>(found.home, operation, input, caller, options, call, key, sum, pressed);
     if (options.dry) return done;
     this.#running.set(key, { sum, done });
     try { return await done; } finally { this.#running.delete(key); }
   }
 
-  async #run<O>(home: Home, operation: Operation, input: unknown, caller: Caller, options: Options, call: Call<O, any>, key?: string, sum?: string): Promise<Done<O>> {
+  async #run<O>(home: Home, operation: Operation, input: unknown, caller: Caller, options: Options, call: Call<O, any>, key?: string, sum?: string, pressed = false): Promise<Done<O>> {
     const { by, via, cause } = caller;
     const stopped = (): void => { if (call.stopped) throw new Refusal("cancelled", "cancelled; nothing was changed"); };
     for (const used of operation.with ?? []) {
@@ -346,7 +364,8 @@ export class Gate {
     if (doing.look) {
       allow(this.may(caller, operation, input));
       const signal = AbortSignal.any([call.signal, living.signal]);
-      try { seen = await this.#look(doing.look(input, { signal, by, ...this.look(by, signal) }), call); }
+      let last = this.#host.clock.now();
+      try { seen = await this.#work.limit(60_000, signal, turn => this.#look(doing.look!(input, { signal: turn, by, ...this.look(by, turn) }), call, () => { last = this.#host.clock.now(); }), () => last); }
       catch (error) { stopped(); if (living.signal.aborted) throw new Refusal("off", `"${home.id}" was switched off`); step(() => { throw error; }); }
       stopped();
       if (home.living !== living) throw new Refusal("off", `"${home.id}" was switched off`, { module: home.id });
@@ -359,20 +378,27 @@ export class Gate {
     if (undoing) allow(this.may(caller, effective, input));
     const reaching = operation.does === "reach" && !("legacy" in operation);
     const asks = by.agent && effective.agent === "asks";
-    if (!options.dry && !("legacy" in effective) && effective.agent === "never" && (!options.press || !this.#presses.delete(options.press))) throw new Refusal("person-only", "a personal confirmation is required");
+    if (!pressed && !options.dry && !("legacy" in effective) && effective.agent === "never" && (!options.press || !this.#presses.delete(options.press))) throw new Refusal("person-only", "a personal confirmation is required");
     const salt = options.plan?.split(".")[0] ?? (options.dry ? this.#host.random(16) : "");
     const tx = new Tx(this.#store, by, this.#host.clock.now(), key ?? (salt || undefined), length => this.#host.random(length), of => home.owns(of) || !!undoing || resolving,
       (inner, used, value) => this.#within(inner, operation, used, value, caller));
     this.#expect(options.expect, tx);
     let out = (reaching ? undefined : step(() => doing.do(tx, input, seen))) as O;
-    if (typeof (out as any)?.then === "function") throw new Refusal("failed", `${operation.id} has to decide in one step, without waiting`);
+    if (typeof (out as any)?.then === "function") {
+      void Promise.resolve(out).catch(error => this.#report(operation.id, error));
+      throw new Refusal("failed", `${operation.id} has to decide in one step, without waiting`);
+    }
     if (!reaching && operation.output && !("legacy" in operation)) out = operation.output.check(out, "out") as O;
     const changes = tx.end();
     if (operation.does === "read" && changes.length) throw new Refusal("failed", `${operation.id} says that it only reads`);
-    this.#check(effective, changes, !!undoing, !by.agent && via === "window");
+    this.#check(effective, changes, !!undoing, !by.agent && (via === "window" || via === "note"));
     allow(this.may(caller, effective, input, changes));
+    for (const used of effective.with ?? []) {
+      const own = changes.filter(change => this.#homes.get(used.id)?.home.owns(this.#find(change.in)!));
+      if (own.length) allow(this.may(caller, used, undefined, own));
+    }
     if (options.dry || options.plan !== undefined || asks) {
-      const say = (language: keyof Words) => operation.does === "read" ? operation.name[language] : operation.says(input, language, key => this.#store.nameOf(key, (of, id) => this.sees(by, of, id)));
+      const say = (language: keyof Words) => operation.does === "read" || !("says" in operation) || !operation.says ? operation.name[language] : operation.says(input, language, key => this.#store.nameOf(key, (of, id) => this.sees(by, of, id)));
       const says = { en: say("en"), zh: say("zh") };
       const seal = salt + "." + digest(JSON.stringify([salt, by, via, key, operation.id, input, says, changes, out]));
       if (options.plan !== undefined && options.plan !== seal) throw new Refusal("plan-changed", { en: "The plan changed; review it again.", zh: "方案有变化，请重新确认。" });
@@ -399,37 +425,40 @@ export class Gate {
       allow(this.may(caller, operation, input, changes));
       const end = new AbortController(), scope = AbortSignal.any([signal, end.signal]);
       try {
-        const speaker = this.#speak({ ...caller, signal: scope, hops: (caller.hops ?? 0) + 1 });
         const reach = doing as unknown as Reach<unknown, O, any>;
-        const result = await this.#look(reach.run(input, { ...speaker, ...this.look(by, scope) }), call);
+        let last = this.#host.clock.now();
+        const result = await this.#work.limit(60_000, scope, turn => this.#look(reach.run(input, { ...this.#speak({ ...caller, signal: turn, hops: (caller.hops ?? 0) + 1 }), ...this.look(by, turn) }), call, () => { last = this.#host.clock.now(); }), () => last);
         stopped();
         out = (operation.output ? operation.output.check(result, "out") : result) as O;
         await record(JSON.stringify({ out }));
       } finally { end.abort(); }
     }
-    if (!changes.length && (!key || operation.does === "read")) return { out };
+    if (!changes.length && (!key || operation.does === "read" || (caller.automaticKey && !reaching && out === undefined))) return { out };
+    const deviceOnly = changes.length > 0 && changes.every(change => this.#find(change.in)?.place === "device");
     const { act, saved } = this.#store.commit({ by, via, op: effective.id, do: changes, ...(undoing ? { undoes: undoing.act } : {}),
       ...(tx.words ? { words: tx.words } : {}), ...(key && sum ? { key, sum, ...(!reaching && { out }) } : {}), ...(cause ? { cause: cause.act } : {}),
       ...(caller.hops !== undefined ? { hops: caller.hops + 1 } : {}) }, signal);
     await saved;
-    return { out, act: act.act };
+    return deviceOnly ? { out } : { out, act: act.act };
   }
 
   #within(tx: Tx, outer: Operation, used: Operation, value: unknown, caller: Caller): unknown {
     const found = this.#homes.get(used.id), doing = found?.home.living?.doing.get(used.id);
     if (!outer.with?.includes(used) || !doing || doing.look || used.does !== "write") throw new Refusal("failed", `${outer.id} has to name ${used.id} in "with"`);
     if (used.agent === "never" && outer.agent !== "never") throw new Refusal("person", `${used.id} is done by the person in the window, by nobody else`);
+    if (caller.by.agent && used.agent === "asks" && outer.agent === "may") throw new Refusal("ask-first", "the outer operation must ask for confirmation too");
     const checked = used.input.check(value, "");
     allow(this.may(caller, used, checked));
     return tx.inside(of => found!.home.owns(of), () => doing.do(tx, checked, undefined));
   }
 
-  async #look(work: Promise<unknown> | AsyncGenerator<unknown, unknown, void>, call: Call<any, any>): Promise<unknown> {
+  async #look(work: Promise<unknown> | AsyncGenerator<unknown, unknown, void>, call: Call<any, any>, alive?: () => void): Promise<unknown> {
     if (!work || typeof work !== "object" || !(Symbol.asyncIterator in work)) return work;
     for (;;) {
       const { done, value } = await work.next();
       if (done) return value;
       if (call.stopped) { await work.return(undefined); return undefined; }
+      alive?.();
       call.step(value);
     }
   }
@@ -438,7 +467,7 @@ export class Gate {
     if (typeof expect === "string") return tx.expect(expect);
     if (Array.isArray(expect)) { for (const revision of expect) tx.expect(revision); return; }
     for (const [ref, saw] of Object.entries(expect ?? {})) {
-      const cut = ref.indexOf("/"), table = this.#store.table({ name: ref.slice(0, cut) } as Collection), id = ref.slice(cut + 1);
+      const cut = ref.indexOf("/"), table = this.#store.table({ id: ref.slice(0, cut) } as Collection), id = ref.slice(cut + 1);
       const now = table.get(id) as Record<string, unknown> | undefined;
       const changed = Object.keys(saw).filter(field => table.heads(id, field).length > 1 || !same(now?.[field] ?? null, saw[field] ?? null))
         .map(field => ({ field, saw: saw[field], now: now?.[field], by: table.heads(id, field)[0]?.stamp.by, at: table.heads(id, field)[0]?.stamp.at }));

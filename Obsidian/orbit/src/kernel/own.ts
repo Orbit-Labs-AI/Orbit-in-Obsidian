@@ -7,32 +7,32 @@ import type { Store } from "./store/store.ts";
 import { APART, GONE } from "./store/table.ts";
 
 const fields = { values: named(json(2_000_000), 10_000) }, key = { id: text(300) };
-export const settings = collection({ id: "settings", feature: "runtime.shared-engines", key, fields });
-export const deviceSettings = collection({ id: "settings.device", feature: "runtime.local-readiness", key, fields, place: "device" });
+export const settings = collection({ id: "config.settings", feature: "config.unified-settings", key, fields });
+export const deviceSettings = collection({ id: "config.device-settings", feature: "config.unified-settings", key, fields, place: "device" });
 const layers = one("team", "person", "device");
 const config = [settings, deviceSettings].map(of => writes(of, { create: true, fields: ["values"] }));
 const undoName = { en: "Undo", zh: "撤销" };
 export const undo = operation({
-  id: "ops.undo", feature: "ops.dispatch", does: "write", name: undoName, what: undoName, agent: "may", writes: [],
+  id: "ops.undo", feature: "ops.undo", does: "write", name: undoName, what: undoName, agent: "may", writes: [],
   input: shape({ act: text(100) }), output: shape({ undone: whole(0, 1_000_000), kept: list(text(1000), 1_000_000) }),
-  says: ({ act }, language) => language === "en" ? `Undo the change ${act}.` : `撤销更改 ${act}。`,
+  says: ({ act }, language) => language === "en" ? `Undo the change ${act}.` : `撤销修改 ${act}。`,
 });
 const choice = shape({ of: text(160), key: text(300), field: maybe(text(300)), member: maybe(text(300)), take: text(100) });
 const chooseName = { en: "Resolve a conflict", zh: "解决冲突" };
 export const resolveConflict = operation({
-  id: "ops.resolve-conflict", feature: "ops.edit-verdict", does: "write", agent: "may", writes: [],
+  id: "ops.resolve-conflict", feature: "sync.conflict-card", does: "write", agent: "may", writes: [],
   name: chooseName, what: chooseName, input: choice,
   says: (input, language) => `${chooseName[language]}: ${JSON.stringify(input)}`,
 });
-const settingName = { en: "Change settings", zh: "更改设置" };
+const settingName = { en: "Change settings", zh: "修改设置" };
 export const updateSettings = operation({
-  id: "config.update", feature: "runtime.shared-engines", does: "write", agent: "may", writes: config,
+  id: "config.update", feature: "config.unified-settings", does: "write", agent: "may", writes: config,
   name: settingName, what: settingName, input: shape({ set: fields.values, for: layers }),
   says: (input, language) => `${settingName[language]}: ${JSON.stringify(input)}`,
 });
 const switchName = { en: "Switch a module on or off", zh: "开启或关闭模块" };
 export const switchModule = operation({
-  id: "runtime.switch-module", feature: "runtime.local-readiness", does: "write", agent: "never", writes: config,
+  id: "runtime.switch-module", feature: "runtime.switch-modules", does: "write", agent: "never", writes: config,
   name: switchName, what: switchName, input: shape({ module: text(80), on: flag(), for: layers }),
   says: (input, language) => `${switchName[language]}: ${JSON.stringify(input)}`,
 });
