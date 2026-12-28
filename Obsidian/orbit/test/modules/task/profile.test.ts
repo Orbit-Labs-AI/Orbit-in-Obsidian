@@ -123,10 +123,11 @@ test("the nearest of two paths to a prerequisite wins across all waiting pages",
 });
 
 test("long real revisions round-trip through the full description read", async () => {
-  const { alice, key } = await two({
-    description: "A **page**", tags: ["ink"], files: ["file:page"], start: "2026-12-12", due: "2026-12-13",
-    project: "project:one", rank: "b", estimate: 4, editors: ["gh-bob"], editing: "participants",
-    assignees: [{ to: "person", person: "gh-bob" }], prerequisites: ["task:first"], related: ["task:second"],
+  const { alice, key: first } = await two(), { out: { project } } = await alice.me(createProject, { name: "One" });
+  const { out: { tasks: [key] } } = await alice.me(createTask, {
+    title: "Print", description: "A **page**", tags: ["ink"], files: ["file:page"], start: "2026-12-12", due: "2026-12-13",
+    project, rank: "b", estimate: 4, editors: ["gh-bob"], editing: "participants",
+    assignees: [{ to: "person", person: "gh-bob" }], prerequisites: [first], related: [first],
   });
   const revision = alice.get(key).$.revision;
   assert.ok(revision.length > 400);
@@ -165,8 +166,8 @@ test("related tasks show their actual state at both ends, including submitted fi
 });
 
 test("default ranks append within a project or sibling group in input order, including a split", async () => {
-  const { alice, key } = await two({ project: "project:one", subtasks: [{ title: "A" }, { title: "B" }] });
-  const another = (await alice.me(createTask, { title: "Second", project: "project:one" })).out.tasks[0];
+  const { alice, key } = await two({ project: "One", subtasks: [{ title: "A" }, { title: "B" }] });
+  const another = (await alice.me(createTask, { title: "Second", project: alice.get(key).project })).out.tasks[0];
   assert.ok(alice.get(key).rank < alice.get(another).rank);
   await alice.me(splitTask, { task: key, into: [{ title: "C" }, { title: "D" }] });
   const profile: TaskProfile = (await alice.me(getTask, { task: key })).out;
@@ -177,8 +178,9 @@ test("default ranks append within a project or sibling group in input order, inc
 });
 
 test("a page boundary never hides an unresolved wait or exposes its key", async () => {
-  const prerequisites = Array.from({ length: 12 }, (_, i) => `task:unknown-${i}`);
-  const { alice, key } = await two({ prerequisites });
+  const { alice, key, world } = await two(), { store } = alice.orbit;
+  const links = Object.fromEntries(Array.from({ length: 12 }, (_, i) => [`prerequisites/task:unknown-${i}`, true]));
+  await world.finish(store.commit({ by: { person: "gh-alice" }, via: "window", op: "task.update", do: [store.table(tasks).change(key, links)] }));
   const first: TaskProfile = (await alice.me(getTask, { task: key })).out;
   assert.equal(first.waiting.rows.length, 10);
   assert.ok(first.waiting.more);

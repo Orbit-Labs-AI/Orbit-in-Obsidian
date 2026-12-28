@@ -7,6 +7,8 @@ English | [简体中文](README.zh-CN.md)
 
 [Startup](../../main.ts) checks for ES2024 and Web Locks before importing the kernel and [module registry](../../modules/index.ts). Use iOS 17.4 or newer, or a current Android WebView. Obsidian need not wait for disk access. Wait for `plugin.ready` and check `plugin.running` before using Orbit. Windows of one app share a kernel. A second owner of a local image waits for a browser lock. On quit Orbit drains pending work, but waits at most 5 seconds for a stuck start or close.
 
+Before opening the kernel, the host checks the [Team store and settings paths](location.ts) once. A Team record, a Team-only setting or a directory it cannot check means Team. An old plugin folder alone does not count. A Personal vault stays solo. If Team data arrives while Orbit is open, restart Orbit before working with it. Callers of `Orbit.open` must supply `setup.workspace`.
+
 ## What survives
 
 [File writes](disk.ts) stage UTF-8 text under a unique hidden name beside the destination. On a phone, Orbit moves an existing file aside before publishing the new one. If interrupted, it restores the old file when the destination is missing. The first scan cleans Orbit’s own staging files throughout `Orbit/` after a day. An invalid entry is reported and skipped.

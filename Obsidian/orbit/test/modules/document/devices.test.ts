@@ -1,6 +1,6 @@
 import { deepStrictEqual, notStrictEqual, ok, strictEqual } from "node:assert/strict";
 import { test } from "node:test";
-import { ensureFile, updateRegister, type FileKey } from "../../../src/contracts/document.ts";
+import { ensureFile, getFile, updateRegister, type FileKey } from "../../../src/contracts/document.ts";
 import { undo } from "../../../src/kernel/index.ts";
 import { Hub } from "../../kit/world/carriers.ts";
 import { World } from "../../kit/world/world.ts";
@@ -155,6 +155,63 @@ test("three devices apart give the same file three keys and all three converge a
       strictEqual(expectState(reg.about(k), "here").path, "Notes/Triple-v2.md");
     }
   }
+});
+
+test("a carrier departure survives restart and a replacement key reaches a third device before the move", async () => {
+  const world = new World(53);
+  const hub = new Hub(world);
+  const a = new VaultDevice(world, [], "ada");
+  const b = new VaultDevice(world, [], "bob");
+  const c = new VaultDevice(world, [], "cy");
+  const sync = async (...devices: VaultDevice[]) => {
+    for (const d of devices) {
+      await world.finish(hub.meet(d, "sync"));
+      await world.finish(d.orbit.still());
+    }
+  };
+  for (const d of [a, b, c]) {
+    d.vault.seed("Plan.md", "old", 1000);
+    await d.open();
+  }
+  const old = (await world.finish(a.orbit.me.call(ensureFile, { path: "Plan.md" }))).out.file;
+  await sync(a, b, c);
+  a.vault.rename("Plan.md", "Archive.md");
+  await world.finish(a.orbit.still());
+  const carrier = { is: "carrier" } as const;
+  b.vault.rename("Plan.md", "Archive.md", carrier);
+  b.vault.create("Plan.md", "new", carrier, 2000);
+  await world.finish(b.orbit.still());
+  await b.close();
+  await b.open();
+  const register = await b.register();
+  strictEqual(register.about(old).is, "on-its-way");
+  strictEqual(register.keyOf("Plan.md"), undefined);
+  strictEqual((await world.finish(b.orbit.me.call(getFile, { file: old }))).out.is, "on-its-way");
+  const next = (await world.finish(b.orbit.me.call(ensureFile, { path: "Plan.md" }))).out.file;
+  notStrictEqual(next, old);
+  await sync(b, c, b);
+  strictEqual((await c.register()).same(old, next), false);
+  await sync(a, b, c, a);
+  strictEqual(register.keyOf("Archive.md"), old);
+  strictEqual(register.keyOf("Plan.md"), next);
+  strictEqual(register.same(old, next), false);
+  strictEqual((await c.register()).same(old, next), false);
+});
+
+test("a carrier batch detects a rename and path reuse from metadata even without a move event", async () => {
+  const world = new World(54);
+  const d = new VaultDevice(world);
+  d.vault.seed("Plan.md", "old", 1000);
+  await d.open();
+  const old = (await world.finish(d.orbit.me.call(ensureFile, { path: "Plan.md" }))).out.file;
+  await world.finish(d.orbit.still());
+  d.vault.renameSilent("Plan.md", "Archive.md");
+  d.vault.seed("Plan.md", "replacement", 2000);
+  const origin = { is: "carrier" } as const;
+  d.vault.emitRaw({ moved: [], files: [{ path: "Plan.md", is: "changed", origin }, { path: "Archive.md", is: "created", origin }] });
+  await world.finish(d.orbit.still());
+  strictEqual((await d.register()).about(old).is, "on-its-way");
+  notStrictEqual((await world.finish(d.orbit.me.call(ensureFile, { path: "Plan.md" }))).out.file, old);
 });
 
 test("an explicit deletion arriving before the file leaves is not echoed as a restoration", async () => {

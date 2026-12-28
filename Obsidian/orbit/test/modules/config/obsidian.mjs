@@ -132,6 +132,8 @@ const mountRealConfig = async (screen, options = {}) => {
       "git.branch",
       "git.program",
       "document.excluded-folders",
+      "lifecycle.archive-folder",
+      "card.cache-limit",
       "comment.show-in-margin",
       "card.paste-as-card",
       "card.fetch-online",
@@ -169,6 +171,10 @@ const mountRealConfig = async (screen, options = {}) => {
       errors,
       standin,
       tabCtrl,
+      word: id => tabCtrl.tab.renderedItems.flatMap(group => group.children ?? []).find(row => row.def.id === id)?.settingEl.querySelector(".orbit-editable-word") ?? null,
+      again: () => standin.setModules(modules.map(one => ({ ...one }))),
+      without: id => standin.setModules(modules.map(one => ({ ...one, settings: one.settings.filter(setting => setting.id !== id) }))),
+      refuseActs: standin.refuseActs,
       openRoot() {
         app.setting.open();
         app.setting.openTabById(plugin.manifest.id);
@@ -460,6 +466,195 @@ try {
       }
     });
     assert.deepEqual(faults, []);
+  });
+
+  const FIELD = ".orbit-layer[data-kind=popover] .orbit-plain-field :is(input:not([type=range]), textarea)";
+  const freshPage = async (page, rowId) => {
+    await screen.run(() => {
+      window.orbitConfigE2E.standin.reset(["git.branch", "document.excluded-folders", "lifecycle.archive-folder"]);
+      window.orbitConfigE2E.closeSettings();
+    });
+    await screen.run(path => {
+      window.orbitConfigE2E.language.value = "zh";
+      window.orbitConfigE2E.openPage(path);
+    }, page);
+    await screen.rest(300);
+    if (!rowId) return;
+    await screen.run(id => {
+      window.orbitConfigE2E.word(id).scrollIntoView({ block: "center" });
+      window.orbitConfigE2E.word(id).focus();
+    }, rowId);
+    await screen.key("Enter");
+    await screen.rest(200);
+  };
+  const clearField = async () => {
+    await screen.run(selector => { const field = document.querySelector(selector); field.focus(); field.select(); }, FIELD);
+    await screen.key("Backspace");
+  };
+  const pressIn = async (words, root = ".orbit-layer") => {
+    const spot = await screen.run((said, within) => {
+      const button = [...document.querySelectorAll(`${within} :is(button, [role=button])`)].find(one => (one.getAttribute("aria-label") ?? "").includes(said) || one.textContent.includes(said));
+      if (!button) return null;
+      const box = button.getBoundingClientRect();
+      return { x: box.left + box.width / 2, y: box.top + box.height / 2 };
+    }, words, root);
+    assert.ok(spot, `no button says ${words}`);
+    await screen.click(spot);
+    await screen.rest(260);
+  };
+  const seen = rowId => screen.run((selector, id) => ({
+    calls: window.orbitConfigE2E.standin.stats.updateCalls.map(({ id, value }) => [id, value]),
+    word: window.orbitConfigE2E.word(id)?.innerText.trim() ?? null,
+    field: document.querySelector(selector)?.value ?? null,
+    slip: document.querySelector(".orbit-layer[data-kind=popover]") !== null,
+    says: document.querySelector(".orbit-layer[data-kind=popover]")?.innerText ?? "",
+    onField: document.activeElement !== null && document.activeElement === document.querySelector(selector),
+    toast: [...document.querySelectorAll(".orbit-layer[data-kind=message]")].map(one => one.textContent).join(" "),
+    errors: [...window.orbitConfigE2E.errors],
+  }), FIELD, rowId);
+
+  await check("Escape gives back what was stored, in a line of text and in a number", async () => {
+    for (const [page, id, typed] of [[["sync", "sync.advanced"], "git.branch", "half"], [["general"], "layout.text-width-default", "1200"]]) {
+      await freshPage(page, id);
+      const before = (await seen(id)).word;
+      await clearField();
+      await screen.type(typed);
+      await screen.key("Escape");
+      await screen.rest(200);
+      await screen.key("Escape");
+      await screen.rest(260);
+      const after = await seen(id);
+      assert.deepEqual({ calls: after.calls, word: after.word, slip: after.slip }, { calls: [], word: before, slip: false }, id);
+    }
+  });
+
+  await check("Take theirs takes theirs, by pointer and by keyboard, and leaving a conflict saves nothing", async () => {
+    const conflict = async () => {
+      await freshPage(["sync", "sync.advanced"], "git.branch");
+      await screen.type("mine");
+      await screen.run(() => { window.orbitConfigE2E.standin.setRemote("git.branch", "theirs", "device"); });
+      await screen.rest(150);
+    };
+    await conflict();
+    await saveShot(screen, "10-conflict.png");
+    await pressIn("采用对方", ".orbit-layer[data-kind=popover]");
+    let after = await seen("git.branch");
+    assert.deepEqual([after.calls, after.word], [[], "theirs"]);
+
+    await conflict();
+    for (let turn = 0; turn < 8; turn += 1) {
+      await screen.key("Tab");
+      if (await screen.run(() => document.activeElement?.textContent.includes("采用对方"))) break;
+    }
+    assert.ok(await screen.run(() => document.activeElement?.textContent.includes("采用对方")), "Tab reaches Take theirs");
+    await screen.key("Enter");
+    await screen.rest(260);
+    after = await seen("git.branch");
+    assert.deepEqual([after.calls, after.word], [[], "theirs"]);
+
+    await conflict();
+    await screen.run(() => { window.orbitConfigE2E.closeSettings(); });
+    await screen.rest(200);
+    await screen.run(() => { window.orbitConfigE2E.openPage(["sync", "sync.advanced"]); });
+    await screen.rest(300);
+    after = await seen("git.branch");
+    assert.deepEqual([after.calls, after.word], [[], "theirs"]);
+    await screen.run(() => { window.orbitConfigE2E.word("git.branch").focus(); });
+    await screen.key("Enter");
+    await screen.rest(200);
+    after = await seen("git.branch");
+    assert.equal(after.field, "mine", "what was typed waits until the person decides");
+    await pressIn("采用对方", ".orbit-layer[data-kind=popover]");
+    after = await seen("git.branch");
+    assert.deepEqual([after.calls, after.word, after.field], [[], "theirs", "theirs"]);
+  });
+
+  await check("a list opens where a new entry is written, Remove is never first, and a removal can be undone", async () => {
+    const id = "document.excluded-folders";
+    await freshPage(["files"], null);
+    await screen.run(path => { window.orbitConfigE2E.openPage(path); }, ["files", "files.advanced"]);
+    await screen.rest(250);
+    await screen.run(row => { window.orbitConfigE2E.word(row).focus(); }, id);
+    await screen.key("Enter");
+    await screen.rest(200);
+    assert.equal((await seen(id)).onField, true, "the first press stands in the new entry");
+    await screen.key("Enter");
+    await screen.rest(200);
+    assert.deepEqual((await seen(id)).calls, []);
+    await screen.type("Drafts");
+    await screen.key("Enter");
+    await screen.rest(200);
+    const added = await seen(id);
+    assert.equal(added.calls.length, 1);
+    assert.ok(added.calls[0][1].includes("Drafts") && added.calls[0][1].includes("Templates"));
+    assert.deepEqual([added.field, added.onField], ["", true]);
+    await saveShot(screen, "11-list.png");
+    await pressIn("移除 Templates", ".orbit-layer[data-kind=popover]");
+    const removed = await seen(id);
+    assert.equal(removed.calls.at(-1)[1].includes("Templates"), false);
+    assert.equal(removed.onField, true, "after a removal the focus is not on the next Remove");
+    await pressIn("撤销", ".orbit-layer[data-kind=message]");
+    assert.deepEqual((await seen(id)).calls.at(-1)[1], added.calls[0][1]);
+  });
+
+  await check("a field that cannot be empty says so, saves nothing, and offers the default", async () => {
+    const id = "lifecycle.archive-folder";
+    await freshPage(["files", "files.advanced"], id);
+    const before = (await seen(id)).word;
+    await clearField();
+    await screen.rest(120);
+    const empty = await seen(id);
+    assert.match(empty.says, /不能留空/);
+    await saveShot(screen, "12-empty.png");
+    await screen.key("Tab");
+    await screen.rest(150);
+    assert.deepEqual((await seen(id)).calls, []);
+    await pressIn("恢复默认", ".orbit-layer[data-kind=popover]");
+    const after = await seen(id);
+    assert.deepEqual([after.calls, after.word, after.errors], [[], before, []]);
+  });
+
+  await check("modules that come and go leave the open slip, its words and the focus where they are", async () => {
+    await freshPage(["sync", "sync.advanced"], "git.branch");
+    await screen.type("half a bran");
+    await screen.run(() => { window.orbitConfigE2E.again(); });
+    await screen.rest(300);
+    let now = await seen("git.branch");
+    assert.deepEqual([now.slip, now.field, now.onField, now.calls], [true, "half a bran", true, []]);
+
+    const rows = () => screen.run(() => [...document.querySelectorAll(".vertical-tab-content .orbit-settings-row")].filter(row => row.getBoundingClientRect().height > 0).length);
+    const before = await rows();
+    await screen.run(() => { window.orbitConfigE2E.without("git.program"); });
+    await screen.rest(300);
+    now = await seen("git.branch");
+    assert.equal(await rows(), before - 1);
+    assert.deepEqual([now.slip, now.field, now.onField, now.calls], [true, "half a bran", true, []]);
+    await screen.run(() => { window.orbitConfigE2E.without(null); });
+    await screen.rest(300);
+    assert.equal(await rows(), before);
+    await screen.type("ch");
+    await screen.key("Enter");
+    await screen.rest(260);
+    now = await seen("git.branch");
+    assert.deepEqual([now.calls, now.word, now.errors], [[["git.branch", "half a branch"]], "half a branch", []]);
+  });
+
+  await check("the line below the heading has no card and no stop, and an act that fails says why", async () => {
+    await freshPage(["sync"], null);
+    const intro = await screen.run(() => {
+      const line = [...document.querySelectorAll(".vertical-tab-content .orbit-setting-intro")].find(one => one.getBoundingClientRect().height > 0), stops = [], cards = [];
+      for (let at = line; at && !at.classList.contains("vertical-tab-content"); at = at.parentElement) {
+        if (at.tabIndex >= 0) stops.push(at.className);
+        const { backgroundColor, borderTopWidth } = getComputedStyle(at);
+        if (backgroundColor !== "rgba(0, 0, 0, 0)" || parseFloat(borderTopWidth) > 0) cards.push([at.className, backgroundColor, borderTopWidth]);
+      }
+      return { stops, cards };
+    });
+    assert.deepEqual(intro, { stops: [], cards: [] });
+    await screen.run(() => { window.orbitConfigE2E.refuseActs({ zh: "这台设备现在没有网络。", en: "This device is offline." }); });
+    await pressIn("查看较早的版本", ".vertical-tab-content");
+    assert.match((await seen("sync.method")).toast, /这台设备现在没有网络。/);
+    await screen.run(() => { window.orbitConfigE2E.refuseActs(null); });
   });
 
   await check("closing modal and closing popout settings window leave activeCount === 0 and 0 setting listeners", async () => {

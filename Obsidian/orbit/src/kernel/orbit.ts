@@ -87,7 +87,7 @@ interface Kept { readonly soloPerson?: string; readonly follows: KeptFollows; re
 type Reader = (value: any, act?: Act, error?: unknown) => void;
 interface Answer { readers: Set<Reader>; refresh(act?: Act): void; stop(): void; current?: [unknown, Act | undefined, unknown] }
 
-export interface Setup { readonly person?: string; readonly language?: keyof Words; readonly environment?: Pick<When, "carrier" | "device" | "role">; readonly workspace?: Watch["workspace"]; readonly services?: readonly (readonly [Service, unknown])[];
+export interface Setup { readonly person?: string; readonly language?: keyof Words; readonly environment?: Pick<When, "carrier" | "device" | "role">; readonly workspace: Watch["workspace"]; readonly services?: readonly (readonly [Service, unknown])[];
   /** Hears why an act of the person did not happen when nobody has awaited it. */
   readonly refused?: (error: unknown) => void }
 export type Provider<T> = T | { readonly for: (who: { readonly module: string; readonly by: By; readonly signal: AbortSignal }) => T };
@@ -135,7 +135,7 @@ export class Orbit {
   readonly #sound = new Set<string>();
   readonly #ended = new Map<string, number>();
 
-  private constructor(host: Host, device: string, modules: readonly Module[], { person = "me", services = [], workspace = { kind: "solo", name: "" }, language = "zh", environment, refused }: Setup) {
+  private constructor(host: Host, device: string, modules: readonly Module[], { person = "me", services = [], workspace, language = "zh", environment, refused }: Setup) {
     this.#workspace = freeze(workspace);
     this.#language = language;
     this.#environment = { workspace: workspace.kind, ...environment };
@@ -207,7 +207,7 @@ export class Orbit {
     for (const part of this.#parts.values()) depth = Math.max(depth, visit(part));
   }
 
-  static async open(host: Host, modules: readonly Module[], setup: Setup = {}): Promise<Orbit> {
+  static async open(host: Host, modules: readonly Module[], setup: Setup): Promise<Orbit> {
     const opening = slot(Orbit.#homes, host.local, async () => {
       let head = await memory(host);
       if (host.device && head && host.device.id !== head.device) {
@@ -284,10 +284,11 @@ export class Orbit {
       ? [{ id: op.id, name: op.name, what: op.what, agent: op.agent, does: op.does, input: op.input.json, output: op.output.json }] : []);
   }
 
-  #when(when?: When): boolean {
-    return !when || (["workspace", "device", "carrier", "role"] as const).every(key => !when[key] || this.#environment[key] === when[key])
-      && (!when.module || !!this.#parts.get(when.module.id)?.on);
+  /** The first condition that does not hold here: words for the screen, never a reason to let something through. */
+  unmet(when?: When): keyof When | undefined {
+    return (["workspace", "device", "carrier", "role"] as const).find(key => when?.[key] && this.#environment[key] !== when[key]) ?? (when?.module && !this.#parts.get(when.module.id)?.on ? "module" : undefined);
   }
+  #when(when?: When): boolean { return this.unmet(when) === undefined; }
 
   #has(id: string, service: Service): boolean {
     return this.#services.has(service) && (!service.only || service.only.includes(id));

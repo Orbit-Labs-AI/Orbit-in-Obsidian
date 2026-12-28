@@ -1,4 +1,4 @@
-// The dialog of an item in the real Obsidian, with the real field and the real store, in an isolated profile and vault: node test/modules/detail/detail.app.check.ts [folder for pictures] [phone]
+// The dialog of an item in the real Obsidian, with the real field and the real store, in an isolated profile and vault: node test/modules/detail/detail.app.check.ts [folder for pictures] [phone | judged]
 import assert from "node:assert/strict";
 import { join } from "node:path";
 import { openOrbitApp } from "../../e2e/app.ts";
@@ -8,7 +8,7 @@ const [shots, scenario = "desk"] = process.argv.slice(2), TEXT = "核对环志�
 const steps: [string, () => Promise<void>][] = [];
 const step = (name: string, work: () => Promise<void>) => steps.push([name, work]);
 const session = await openOrbitApp({ name: "detail", deadlineMs: 170_000, seedFiles: { "Alpha.md": "# Alpha\n" } });
-const hand = new Hand((method, params) => session.host.cdp!.send(method, params), shots && join(shots, scenario === "phone" ? "phone-" : "obsidian-"));
+const hand = new Hand((method, params) => session.host.cdp!.send(method, params), shots && join(shots, scenario === "desk" ? "obsidian-" : scenario + "-"));
 
 const ready = () => hand.until("the kernel runs", () => (window as any).app.plugins.plugins.orbit?.running && (window as any).app.commands.commands["orbit:task.new"]);
 const call = (name: string, input: unknown) => hand.run(async (name: string, input: unknown) => { const { orbit } = (window as any).app.plugins.plugins.orbit.running; return (await orbit.me.call(orbit.named(name), input)).out; }, name, input);
@@ -56,7 +56,7 @@ step("a title is written, and the next task comes at once: the words are those o
   await into(0);
   await hand.type(" twice");
   await hand.press("next", "Next");
-  await hand.until("the next one stands", () => document.querySelector(".orbit-dialog .orbit-text")?.textContent?.trim() === "Second");
+  await hand.until("the next one stands", () => document.querySelector(".orbit-dialog .orbit-text .orbit-shown")?.textContent?.trim() === "Second");
   await hand.picture("next");
   assert.deepEqual(await titles(), ["Second", TEXT + " twice"]);
   await hand.key(...ESCAPE);
@@ -129,6 +129,99 @@ step("killed in the middle of a title, the words are offered in the same field a
   await hand.picture("after-kill");
 });
 
+const field = (task: string, name: string) => call("task.get", { task }).then((done: any) => done.fields[name]);
+const holds = (name: string, task: string, field: string, wanted: string) => hand.until(name, async (task: string, field: string, wanted: string) => { const { orbit } = (window as any).app.plugins.plugins.orbit.running; return JSON.stringify((await orbit.me.call(orbit.named("task.get"), { task })).out.fields[field]).includes(wanted); }, task, field, wanted);
+const says = (words: string) => hand.until("it says: " + words, (words: string) => document.querySelector(".orbit-dialog")?.textContent?.includes(words), words);
+let given = "";
+const judged: typeof steps = [
+  ["a task is given to an agent on its page, and with nothing beside it the text has the width of the dialog", async () => {
+    const me = await hand.run(() => (window as any).app.plugins.plugins.orbit.running.orbit.me.me);
+    await call("task.create", { title: "Count the rings", assignees: [{ to: "agent", person: me, agent: "alphaino" }] });
+    given = (await call("task.create", { title: "Captions for the waders", description: "Twenty-eight species, one line each. ".repeat(6) }) as any).tasks[0];
+    await call("detail.open", { item: given });
+    await hand.until("the page stands", dialog);
+    await hand.until("the text stands", rests, 1);
+    const [text, frame] = await hand.run(() => [document.querySelectorAll(".orbit-dialog .orbit-text")[1]!, document.querySelector(".orbit-dialog")!].map(one => one.getBoundingClientRect().width)) as [number, number];
+    assert.ok(text > Math.min(690, frame - 80), `the text is ${text} px wide in ${frame}`);
+    await hand.press("add", "Add");
+    await hand.press("agent", "Agent");
+    await hand.press("alphaino", "alphaino");
+    await hand.until("it is given", async (task: string) => { const { orbit } = (window as any).app.plugins.plugins.orbit.running; return JSON.stringify(orbit.store.table({ id: "task.tasks" }).get(task).assignees).includes("alphaino"); }, given);
+    await says("given to alphaino");
+    await hand.picture("given");
+  }],
+  ["what the agent has handed in is sent back with a reason, handed in again and accepted", async () => {
+    await call("task.submit", { tasks: [given], report: "All captions are written." });
+    await says("It waits for you to accept it.");
+    await hand.picture("handed-in");
+    await hand.press("send back", "Send back");
+    await hand.until("the field stands", () => document.activeElement?.closest(".orbit-composer"));
+    await hand.type("The figures are missing");
+    await hand.picture("send-back");
+    await hand.key("Enter", "Enter", 13, META);
+    await holds("it is sent back", given, "status", "in-progress");
+    await call("task.submit", { tasks: [given] });
+    await says("It waits for you to accept it.");
+    await hand.press("accept", "Accept");
+    await says("Since you opened it, this was changed elsewhere");
+    assert.equal(await field(given, "status"), "in-review");
+    await hand.picture("accept");
+    await hand.press("accept what is shown", "Accept");
+    await holds("it is accepted", given, "status", "done");
+    await hand.picture("accepted");
+    await hand.key(...ESCAPE);
+    await hand.until("it is closed", none);
+  }],
+  ["two versions of a title and a text stand there with when they were written, and one of each is chosen", async () => {
+    const [task] = (await call("task.create", { title: "Plan", description: "Original" }) as any).tasks;
+    await hand.run(async (task: string) => {
+      const { orbit } = (window as any).app.plugins.plugins.orbit.running, by = { person: orbit.me.me }, made = orbit.store.table({ id: "task.tasks" }).get(task).$.made.act;
+      for (const [title, description] of [["Plan for the printer", "Written on the Mac: the plates go first."], ["Plan for the harbour", "Written on the tablet: the maps go first."]]) {
+        await orbit.store.commit({ op: "task.update", via: "window", by, do: [{ in: "task.tasks", id: task, set: { title, description }, seen: [made], over: { title: [made], description: [made] } }] });
+      }
+    }, task);
+    await call("detail.open", { item: task });
+    await says("Title has two versions");
+    await says("Description has two versions");
+    await hand.until("both texts stand there", () => ["on the Mac", "on the tablet"].every(words => document.querySelector(".orbit-dialog")!.textContent!.includes(words)));
+    await hand.picture("versions");
+    const shown = await field(task, "title"), choose = async (bar: string, words: string) => {
+      const spot = await hand.run((bar: string, words: string) => {
+        const at = [...document.querySelectorAll<HTMLElement>(".orbit-dialog .orbit-alert-bar")].find(one => one.textContent!.includes(bar))!, button = [...at.querySelectorAll<HTMLElement>("button")].find(one => one.innerText.trim() === words)!;
+        button.scrollIntoView({ block: "center" });
+        const { left, top, width, height } = button.getBoundingClientRect();
+        return { x: left + width / 2, y: top + height / 2 };
+      }, bar, words);
+      await hand.click(spot.x, spot.y);
+      await hand.until("it is chosen", (bar: string) => !document.querySelector(".orbit-dialog")!.textContent!.includes(bar), bar);
+    };
+    await choose("Title has two versions", "Take the other one");
+    await choose("Description has two versions", "Keep the one here");
+    assert.notEqual(await field(task, "title"), shown);
+    await hand.picture("chosen");
+    await hand.press("done", "Done");
+    await holds("it can be finished now", task, "status", "done");
+    await hand.key(...ESCAPE);
+    await hand.until("it is closed", none);
+  }],
+  ["back at a task that lies below, the window shows it, the keys act on it, and it opens again after closing", async () => {
+    const [parent] = (await call("task.create", { title: "Parent" }) as any).tasks, [child] = (await call("task.create", { title: "Child" }) as any).tasks, titled = (words: string) => document.querySelector(".orbit-dialog-title")?.textContent?.includes(words), aim = () => hand.run(() => { document.querySelector<HTMLElement>(".orbit-dialog-title")!.focus(); });
+    await call("detail.open", { item: child, among: [parent, child] });
+    await hand.until("the child stands", titled, "Child");
+    await call("detail.open", { item: parent });
+    await hand.until("the parent stands", titled, "Parent");
+    for (const [key, code, words] of [["ArrowUp", 38, "Parent"], ["ArrowDown", 40, "Child"]] as const) { await aim(); await hand.key(key, key, code, 1); await hand.until(words + " is in sight", titled, words); }
+    await aim();
+    await hand.key("Enter", "Enter", 13, META);
+    await holds("the child is begun", child, "status", "in-progress");
+    assert.equal(await field(parent, "status"), "todo");
+    await hand.key(...ESCAPE);
+    await hand.until("it is closed", none);
+    await call("detail.open", { item: child });
+    await hand.until("it opens again", titled, "Child");
+  }],
+];
+
 const phone: typeof steps = [["on a phone, in Chinese and dark, the page fills the window, nothing is cut off, and the title is written where it stands", async () => {
   await hand.run(() => { localStorage.setItem("language", "zh"); (window as any).app.changeTheme?.("obsidian"); });
   await session.host.cdp!.send("Emulation.setDeviceMetricsOverride", { width: 390, height: 780, deviceScaleFactor: 2, mobile: true });
@@ -151,4 +244,4 @@ const phone: typeof steps = [["on a phone, in Chinese and dark, the page fills t
   await hand.until("the title is stored", async (task: string) => { const { orbit } = (window as any).app.plugins.plugins.orbit.running; return (await orbit.me.call(orbit.named("task.get"), { task })).out.fields.title.includes("。"); }, task);
 }]];
 
-await walk(session, hand, "detail", ready, scenario === "phone" ? phone : steps);
+await walk(session, hand, "detail", ready, scenario === "phone" ? phone : scenario === "judged" ? judged : steps);

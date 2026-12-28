@@ -1,4 +1,4 @@
-import { deepStrictEqual, ok, strictEqual } from "node:assert/strict";
+import { deepStrictEqual, ok, rejects, strictEqual } from "node:assert/strict";
 import { test } from "node:test";
 import { ensureFile, registerChanged, updateRegister, type FileKey, type RegisterChange } from "../../../src/contracts/document.ts";
 import { coalesceFileEvents } from "../../../src/platform/services/files.ts";
@@ -115,6 +115,7 @@ test("a rename that arrived from another device via carrier is not written a sec
   await syncLogs();
   const actsAfterLogSync = await mini.countActs();
   strictEqual(actsAfterLogSync, actsBeforeLogFirst + 1);
+  await rejects(world.finish(mini.orbit.me.call(ensureFile, { path: "Notes/Shared1.md" })), { code: "on-its-way" });
   mini.vault.rename("Notes/Shared1.md", "Notes/Shared1-moved.md", { is: "carrier" });
   await world.finish(mini.orbit.still());
   strictEqual(await mini.countActs(), actsAfterLogSync);
@@ -129,6 +130,86 @@ test("a rename that arrived from another device via carrier is not written a sec
   await syncLogs();
   strictEqual(await mini.countActs(), actsBeforeFileFirst + 1);
   strictEqual(expectState(miniReg.about(k2), "here").path, "Notes/Shared2-moved.md");
+});
+
+test("a carrier move onto a deleted note cannot link the two keys before the log arrives", async () => {
+  const world = new World(47);
+  const hub = new Hub(world);
+  const a = new VaultDevice(world, [], "ada");
+  const b = new VaultDevice(world, [], "bob");
+  for (const d of [a, b]) {
+    d.vault.seed("From.md", "mover", 1000);
+    d.vault.seed("To.md", "displaced", 2000);
+    await d.open();
+  }
+  const sync = async () => {
+    for (const d of [a, b]) {
+      await world.finish(hub.meet(d, "sync"));
+      await world.finish(d.orbit.still());
+    }
+  };
+  const mover = (await world.finish(a.orbit.me.call(ensureFile, { path: "From.md" }))).out.file;
+  const displaced = (await world.finish(a.orbit.me.call(ensureFile, { path: "To.md" }))).out.file;
+  await sync();
+  for (const d of [a, b]) {
+    const origin = d === a ? { is: "typed" } as const : { is: "carrier" } as const;
+    d.vault.removeSilent("To.md");
+    d.vault.renameSilent("From.md", "To.md");
+    const batch = coalesceFileEvents([
+      { kind: "deleted", path: "To.md", folder: false, bytes: 9, origin },
+      { kind: "moved", from: "From.md", to: "To.md", folder: false, origin },
+    ]);
+    ok(batch);
+    d.vault.emitRaw(batch);
+    await world.finish(d.orbit.still());
+  }
+  const reg = await b.register();
+  strictEqual(reg.same(mover, displaced), false);
+  strictEqual(reg.about(displaced).is, "on-its-way");
+  await sync();
+  strictEqual(reg.about(displaced).is, "deleted");
+  strictEqual(expectState(reg.about(mover), "here").path, "To.md");
+  strictEqual(reg.same(mover, displaced), false);
+});
+
+for (const order of ["log first", "files first"]) test(`a carrier swap waits for both files and log: ${order}`, async () => {
+  const world = new World(46);
+  const hub = new Hub(world);
+  const a = new VaultDevice(world, [], "ada");
+  const b = new VaultDevice(world, [], "bob");
+  for (const d of [a, b]) {
+    d.vault.seed("A.md", "alpha", 1000);
+    d.vault.seed("B.md", "beta", 2000);
+    await d.open();
+  }
+  const sync = async () => {
+    for (const d of [a, b]) {
+      await world.finish(hub.meet(d, "sync"));
+      await world.finish(d.orbit.still());
+    }
+  };
+  const alpha = (await world.finish(a.orbit.me.call(ensureFile, { path: "A.md" }))).out.file;
+  const beta = (await world.finish(a.orbit.me.call(ensureFile, { path: "B.md" }))).out.file;
+  await sync();
+  const swap = async (d: VaultDevice, origin: { is: "typed" | "carrier" }) => {
+    const moves = [["A.md", "T.md"], ["B.md", "A.md"], ["T.md", "B.md"]] as const;
+    for (const [from, to] of moves) d.vault.renameSilent(from, to);
+    const batch = coalesceFileEvents(moves.map(([from, to]) => ({ kind: "moved", from, to, folder: false, origin })));
+    ok(batch);
+    d.vault.emitRaw(batch);
+    await world.finish(d.orbit.still());
+  };
+  await swap(a, { is: "typed" });
+  const reg = await b.register();
+  if (order === "log first") await sync();
+  else await swap(b, { is: "carrier" });
+  strictEqual(reg.about(alpha).is, "on-its-way");
+  strictEqual(reg.about(beta).is, "on-its-way");
+  if (order === "log first") await swap(b, { is: "carrier" });
+  else await sync();
+  strictEqual(expectState(reg.about(alpha), "here").path, "B.md");
+  strictEqual(expectState(reg.about(beta), "here").path, "A.md");
+  strictEqual(reg.same(alpha, beta), false);
 });
 
 test("while Orbit was closed: clear single rename and clear 500-note folder move are followed without reading notes; ambiguous cases become deleted and new", async () => {

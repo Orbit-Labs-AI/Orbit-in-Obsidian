@@ -7,7 +7,10 @@ Opens any item in one dialog, the same from everywhere. A new item is the same p
 ## What it does
 
 - `detail.open` shows an item, at a named part if one is given, with its neighbours in the list for previous and next. While a person looks at something, an agent can only offer an item.
-- `detail.open-new` shows the empty page of an operation, such as `task.create`. Each empty page keeps its words and its key for sending on this device until the item exists.
+- `detail.open-new` shows the empty page of an operation, such as `task.create`. It takes only what that page shows and the operation accepts, and refuses anything else by name. Each empty page keeps its words and its key for sending on this device, for its author and workspace, until the item exists.
+- Two versions of a field, written on devices that did not know of each other, stand on the page with who and when. The choice goes through `ops.resolve-conflict`, with the revision that was shown.
+- A slip that stays open keeps the value and version with which it opened. A change in between is said, and the choice is asked for anew.
+- Over words that the device can't keep, the dialog asks before it closes.
 - `detail.showing` tells the list behind which item is shown, and with `open: false` which row gets the focus back.
 
 ## How a module adds a kind of item
@@ -27,6 +30,8 @@ node --test Obsidian/orbit/test/modules/detail/rules.test.ts
 node --test Obsidian/orbit/test/modules/detail/desk.test.ts
 node --test Obsidian/orbit/test/modules/detail/page.test.ts
 node Obsidian/orbit/test/modules/detail/detail.app.check.ts <folder for pictures>
+node Obsidian/orbit/test/modules/detail/detail.app.check.ts <folder for pictures> judged
+node Obsidian/orbit/test/modules/detail/detail.app.check.ts <folder for pictures> phone
 ```
 
-The third opens the page in Chrome with the real kernel and a plain field. The last one needs Obsidian Desktop; it checks the real field in an isolated vault, also after Obsidian was killed.
+The third opens the page in Chrome with the real kernel and a plain field. The last three need Obsidian Desktop and an isolated vault: the real field, also after Obsidian was killed; giving, sending back, accepting and choosing between versions; and the page on an emulated phone.

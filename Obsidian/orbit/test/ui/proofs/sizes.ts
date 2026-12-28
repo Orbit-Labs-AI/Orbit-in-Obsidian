@@ -26,7 +26,7 @@ export const sizes: readonly Proof[] = [1440, 1100, 760, 360].flatMap(width => [
         const pieces = [...place.querySelectorAll<HTMLElement>("[tabindex]")].flatMap(target => [...target.getClientRects()].map(at => ({ target, at })));
         for (const [index, { target, at }] of pieces.entries()) for (const other of pieces.slice(index + 1)) if (other.target !== target && Math.min(at.right, other.at.right) - Math.max(at.left, other.at.left) > 2 && Math.min(at.bottom, other.at.bottom) - Math.max(at.top, other.at.top) > 2) say(target, `lies over ${other.target.textContent}`);
       }
-      const found = orbit.faults(box, { edge: { left: edge.left - 14, right: edge.right + 12 }, page });
+      const found = orbit.faults(box, { edge: { left: edge.left - 14, right: edge.right + 12 }, page, aside: ASIDE });
       looked += found.looked;
       for (const one of found.wrong) wrong.add(`${theme} ${language} ${size}: ${one}`);
     } }

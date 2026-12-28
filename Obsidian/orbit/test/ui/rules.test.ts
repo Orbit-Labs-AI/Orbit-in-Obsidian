@@ -65,17 +65,19 @@ const RICH_FIELD_EXTERNALS = [
   "@lezer/highlight",
 ] as const;
 
-test("the interface draws with two packages, and only its adapter, its shell and the rich field know Obsidian", () => {
+test("the interface draws with two packages, and only its adapter, its shell and the text field know Obsidian", () => {
   const api = new API();
   try {
-    const users = new Map<string, string[]>();
-    for (const file of list("src/ui/**/*.ts")) for (const { name, mode, target } of imports(api, orbit, file)) if (!target && mode !== "type") users.set(name, [...users.get(name) ?? [], file]);
+    const users = new Map<string, string[]>(), editorOutside: string[] = [];
+    for (const file of list("src/ui/**/*.ts")) for (const { name, mode, target } of imports(api, orbit, file)) {
+      if (/^@(codemirror|lezer)\//.test(name) && !file.startsWith("src/ui/rich-field/")) editorOutside.push(`${file}: ${name}`);
+      if (!target && mode !== "type") users.set(name, [...users.get(name) ?? [], file]);
+    }
+    assert.deepEqual(editorOutside, []);
     assert.deepEqual([...users.keys()].sort(), [...RICH_FIELD_EXTERNALS, "@preact/signals", "obsidian", "preact"].sort());
     assert.deepEqual(users.get("obsidian"), ["src/ui/obsidian.ts", "src/ui/rich-field/internals.ts", "src/ui/shell/note.ts", "src/ui/shell/shell.ts", "src/ui/shell/view.ts"]);
     for (const pkg of RICH_FIELD_EXTERNALS) {
       assert.ok(hostPackages.includes(pkg), `${pkg} must be external in the build`);
-      const files = users.get(pkg) ?? [];
-      assert.ok(files.every(file => file.startsWith("src/ui/rich-field/")), `${pkg}: ${files.join(", ")}`);
     }
     const indexImports = imports(api, orbit, "src/ui/index.ts");
     for (const edge of indexImports) {
@@ -117,19 +119,18 @@ const STRIP_SIZE = /(?:^|;)\s*(?:inline-size|block-size|width|height)\s*:\s*([0-
 
 function hasEdgeBar(part: string | undefined, selector: string, body: string): boolean {
   const tabLine = part === "segmented" && /\.orbit-segmented-option(?:\[[^\]]+\])?::after\b/.test(selector);
-  const wordLine = part === "editable-word";
-  const columnsLine = part === "columns" && selector.split(/,(?![^()]*\))/).every(one => /\.orbit-columns-(?:edge|tab)(?![\w-])[^\s]*::after\s*$/.test(one));
-  if (tabLine || wordLine || columnsLine) return false;
+  const wordLine = part === "editable-word", columnLine = part === "columns" && /\.orbit-columns-(?:edge|tab)\b[^,]*::after\b/.test(selector);
+  if (tabLine || wordLine || columnLine) return false;
   for (const match of body.matchAll(ONE_SIDE_BORDER)) if (Number(match[1]) >= 2) return true;
   for (const match of body.matchAll(INSET_SIDE_BAR)) {
     const x = Math.abs(Number(match[1])), y = Math.abs(Number(match[2]));
     if ((x >= 2 && y === 0) || (y >= 2 && x === 0)) return true;
   }
   const isPseudo = /::(?:before|after)\b/.test(selector);
-  const isProgress = (part === "button" || part === "switch") && /\[data-slow\].*::after\b/.test(selector);
-  if (isPseudo && !isProgress && /\bposition\s*:\s*absolute\b/.test(body) && /\bbackground(?:-color)?\s*:/i.test(body) && !/\bbackground\s*:\s*none\b/i.test(body)) {
-    const sizes = [...body.matchAll(STRIP_SIZE)].map(match => Number(match[1])), dash = sizes.length === 2 && sizes.every(size => size <= 16);
-    if (!dash && sizes.some(size => size >= 2)) return true;
+  const isSlow = (part === "button" || part === "switch") && /\[data-slow\].*::after\b/.test(selector);
+  if (isPseudo && !isSlow && /\bposition\s*:\s*absolute\b/.test(body) && /\bbackground(?:-color)?\s*:/i.test(body) && !/\bbackground\s*:\s*none\b/i.test(body)) {
+    const sizes = [...body.matchAll(STRIP_SIZE)].map(match => Number(match[1])), sign = sizes.length === 2 && sizes.every(size => size <= 16);
+    if (!sign && sizes.some(size => size >= 2)) return true;
   }
   return false;
 }
@@ -157,13 +158,10 @@ test("styles stay in our layers, on their own component, with the colours of the
   assert.deepEqual(styleOffences("src/ui/parts/thread/x.css", "@layer orbit.parts { .orbit-thread-a { border-inline-start: 2px solid var(--orbit-ai); } .orbit-thread-b::before { position: absolute; inset-inline-start: 0; inline-size: 3px; background: var(--orbit-here); } .orbit-thread-c { box-shadow: inset 3px 0 0 0 var(--orbit-warn); } }").map(line => line.split(": ").at(-1)),
     ["a bar of 2 px or more at one side", "a bar of 2 px or more at one side", "a bar of 2 px or more at one side"]);
   assert.deepEqual(styleOffences("src/ui/parts/segmented/x.css", "@layer orbit.parts { .orbit-segmented[data-along=\"row\"] > .orbit-segmented-option::after { position: absolute; block-size: 2px; background: var(--orbit-here); } }"), []);
-  const strip = "position: absolute; background: var(--orbit-here);", bar = ["a bar of 2 px or more at one side"];
-  const told = (part: string, rule: string) => styleOffences(`src/ui/parts/${part}/x.css`, `@layer orbit.parts { ${rule} }`).map(line => line.split(": ").at(-1));
-  assert.deepEqual(told("columns", `.orbit-columns-edge:hover::after, .orbit-columns[data-pulling] .orbit-columns-edge:active::after { ${strip} inline-size: 2px; }`), []);
-  assert.deepEqual(told("columns", `.orbit-columns-tab[aria-selected="true"]::after { ${strip} block-size: 2px; }`), []);
-  assert.deepEqual(told("date-field", `.orbit-date-field-slip-day[data-cued]::after { ${strip} inline-size: 14px; block-size: 2px; }`), []);
-  assert.deepEqual(told("columns", `.orbit-columns-card::before { ${strip} inline-size: 3px; }`), bar);
-  assert.deepEqual(told("date-field", `.orbit-date-field-slip::before { ${strip} inline-size: 3px; }`), bar);
+  const strip = (selector: string, sizes: string) => `@layer orbit.parts { ${selector} { position: absolute; ${sizes} background: var(--orbit-here); } }`, bar = ["a bar of 2 px or more at one side"], columns = "src/ui/parts/columns/x.css", days = "src/ui/parts/date-field/x.css";
+  const said = (file: string, css: string) => styleOffences(file, css).map(line => line.split(": ").at(-1));
+  assert.deepEqual([said(columns, strip(".orbit-columns-edge:hover::after", "inline-size: 2px;")), said(columns, strip('.orbit-columns-tab[aria-selected="true"]::after', "block-size: 2px;")), said(days, strip(".orbit-date-field-slip-day[data-cued]::after", "inline-size: 14px; block-size: 2px;"))], [[], [], []], "a handle, the line of a tab and a small sign are no bars");
+  assert.deepEqual([said(columns, strip(".orbit-columns-card::before", "inline-size: 3px;")), said(days, strip(".orbit-date-field-slip-day::before", "inline-size: 3px;")), said(days, strip(".orbit-date-field-slip-day::before", "inline-size: 3px; block-size: 40px;"))], [bar, bar, bar]);
 });
 
 test("every variable of Obsidian that we read exists in Obsidian and in all recorded themes", () => {

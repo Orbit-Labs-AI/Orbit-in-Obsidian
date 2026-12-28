@@ -59,9 +59,9 @@ const Pick = component({
     const options = (): readonly PickerOption[] => (board.code.value?.choices(field, item.key, board.stay) ?? []).map(one => { found.set(id(one.value), one.value); return { id: id(one.value), label: asWritten(one.title) } })
     return h(PickerList, { spec: {
       label: pair(field === "assignees" && board.alone ? taskKind.fields.assignees.alone : taskFields[field]), options, kind: "generic", workspace: board.alone ? "personal" : "team", wakeableOnly: false, multiple: field === "assignees", query, showSearch: true, inline: false, selectedIds: chosen, onClose: close,
-      onSelect: option => {
+      onSelect: (option, event) => {
         const had = chosen().includes(option.id), value = found.get(option.id)
-        if (field === "project") { close(); void board.write(item, field, had ? null : value) } else void board.write(now(), field, had ? { remove: [value] } : { add: [value] })
+        if (field === "project") { close(); void board.write(item, field, had ? null : value, event) } else void board.write(now(), field, had ? { remove: [value] } : { add: [value] }, event)
       },
     } })
   }
@@ -94,7 +94,7 @@ export const whoWord = (board: Board, item: Item): Child => {
 export const priorityWord = (board: Board, item: Item): Child => {
   if (item.row.priority === "none") return null
   const value = pair(priorities[item.row.priority])
-  return !board.mayEdit(item) ? sentence(value, {}) : h(EditableWord, { name: pair(taskFields.priority), value, tone: item.row.priority === "urgent" ? "warn" : "ink", change: { slip: (close: () => void) => h(Segmented, { label: pair(taskFields.priority), along: "column", value: state<string>(item.row.priority), options: priorityOptions, onPick: (value: string) => { close(); if (value !== item.row.priority) void board.write(item, "priority", value) } }) } })
+  return !board.mayEdit(item) ? sentence(value, {}) : h(EditableWord, { name: pair(taskFields.priority), value, tone: item.row.priority === "urgent" ? "warn" : "ink", change: { slip: (close: () => void) => h(Segmented, { label: pair(taskFields.priority), along: "column", value: state<string>(item.row.priority), options: priorityOptions, onPick: (value: string, event: Event) => { close(); if (value !== item.row.priority) void board.write(item, "priority", value, event) } }) } })
 }
 export const mark = (item: Item) => h(StateMark, { state: item.row.status, words: "none" })
 

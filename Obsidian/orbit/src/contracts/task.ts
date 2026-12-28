@@ -1,4 +1,4 @@
-import { createProject, projects } from "./project.ts";
+import { createProject, noPerson, projects } from "./project.ts";
 import {
   collection, command, contract, give, day, each, either, event, flag, key, list, long, maybe, moment, named, number, one, operation, orNull, patch, point, shape, text, whole, writes,
 } from "../kernel/index.ts";
@@ -7,11 +7,6 @@ import { act, itemKind, items, openNew } from "./detail.ts";
 
 export type TaskKey = Key<"task">;
 export type FileKey = Key<"file">;
-export type DecisionKey = Key<"decision">;
-
-export type ReviewKey = Key<"review">;
-
-export type GitHubKey = Key<"github">;
 export type ThreadKey = Key<"thread">;
 export type RunKey = Key<"run">;
 
@@ -133,32 +128,6 @@ export const waiting = either(
 export type Waiting = Of<typeof waiting>;
 export type RunState = "working" | "waiting" | "failed";
 
-export interface TaskFacts {
-
-  readonly belongs: {
-    readonly project: { readonly key: Key<"project">; readonly name: string; readonly own: boolean } | null;
-    readonly parents: readonly { readonly key: TaskKey; readonly title: string }[];
-
-    readonly loose: "not-here" | "circle" | null;
-  };
-
-  readonly subtasks: Count | null;
-
-
-  readonly waiting: readonly Waiting[];
-
-  readonly ready: boolean;
-
-  readonly next: boolean;
-  readonly overdue: boolean;
-
-  readonly acceptance: "asked" | "accepted" | "again" | null;
-
-  readonly concerns: readonly By["person"][];
-
-  readonly run: RunState | null;
-}
-
 export type TaskRole = "member" | "asked" | "made" | "has" | "accepts" | "editor" | "maintains" | "edits" | "self" | "submitted" | "solo";
 const open = ["backlog", "todo", "in-progress", "in-review"] as const, all = [...open, "done", "canceled"] as const;
 const rule = <const K extends string>(id: K, agent: "may" | "asks" | "never", roles: readonly TaskRole[], from: readonly (Status | "deleted" | "archived")[] = all) => ({ id, agent, roles, from });
@@ -232,10 +201,9 @@ const closed: Name = { zh: "任务已结束，先重新打开", en: "The task is
 const unavailable: Name = { zh: "暂时不能保存私人任务，尚未写入。", en: "Private storage isn't available yet. Nothing was written." };
 
 const openBelow: Name = { zh: "请先查看还有哪些子任务未完成。", en: "Review the open subtasks before finishing." };
+const stillWaits: Name = { zh: "任务还在等待", en: "The task still waits" };
 const untitled: Name = { zh: "请写标题", en: "It needs a title" };
 const hidden: Name = { zh: "仅自己可见的任务不能成为团队任务的一部分或前置", en: "A task that only you can see can't be part or prerequisite of one that the team sees" };
-
-export interface Circle { readonly circle: readonly { readonly key: TaskKey; readonly then: "waits for" | "is part of" | "contains" }[] }
 
 export const createTask = operation({
   ...authority("create"), feature: "task.create", does: "write",
@@ -249,7 +217,7 @@ export const createTask = operation({
   }),
   output: written,
   writes: [writes(tasks, { create: true })],
-  refuses: { untitled, circle, "too-deep": deep, hidden, closed, off: unavailable },
+  refuses: { untitled, circle, "too-deep": deep, hidden, closed, off: unavailable, waiting: stillWaits, "unknown-person": noPerson },
   says: ({ title: name, ...more }, language, nameOf) => says({ zh: "新建任务", en: "Make a task" })({ tasks: [name], ...more }, language, nameOf),
   replaces: ["team/orbit-identity/operation/task.create", "personal/orbit-personal/operation/task.create"],
   example: { input: { title: "Book the room", due: "2026-12-31" } },
@@ -265,14 +233,13 @@ export const splitTask = operation({
   }),
   output: written,
   writes: [writes(tasks, { create: true }), writes(tasks, { fields: ["description"] })],
-  refuses: { untitled, circle, hidden, "too-deep": deep, closed, off: unavailable, "step-changed": { zh: "找不到唯一对应的清单行", en: "The checklist line is missing or ambiguous" } },
+  refuses: { untitled, circle, hidden, "too-deep": deep, closed, off: unavailable, waiting: stillWaits, "unknown-person": noPerson, "step-changed": { zh: "找不到唯一对应的清单行", en: "The checklist line is missing or ambiguous" } },
   says: ({ task: parent, into }, language, nameOf) => says({ zh: "拆分任务", en: "Split the task" })({ tasks: [parent], ...{ into } }, language, nameOf),
 });
 
 const change = patch(tasks, ["title", "description", "names", "priority", "tags", "prerequisites", "related", "files", "home",
 
       "start", "due", "estimate"], { zh: "只写要改的；列表写加入和移除", en: "Only what changes; of lists what is added and removed" });
-export type TaskUpdate = Of<typeof change>;
 export const updateTask = operation({
   ...authority("update"), feature: "task.edit", does: "write",
   name: { zh: "修改任务", en: "Change a task" },
@@ -285,7 +252,7 @@ export const updateTask = operation({
       "start", "due", "estimate"],
     only: { status: ["backlog", "todo", "in-progress"] },
   })],
-  refuses: { untitled, circle, closed, hidden, waiting: { zh: "任务还在等待", en: "The task still waits" } },
+  refuses: { untitled, circle, closed, hidden, waiting: stillWaits },
   says: says({ zh: "修改任务", en: "Change" }),
   replaces: [
     "team/orbit-identity/operation/task.update", "team/orbit-identity/operation/task.link", "team/orbit-identity/operation/task.unlink",
@@ -311,6 +278,7 @@ export const assignTask = operation({
   input: shape({ tasks: which, add: maybe(list(assignee, limits.members)), remove: maybe(list(assignee, limits.members)), reason }),
   output: written,
   writes: [writes(tasks, { fields: ["assignees"] })],
+  refuses: { "unknown-person": noPerson },
   says: says({ zh: "交给", en: "Give to" }),
 });
 
@@ -321,7 +289,7 @@ export const submitTask = operation({
   input: shape({ tasks: which, report: maybe(text(limits.words, { zh: "做了什么，怎么核对", en: "What was done and how to check it" })), files: maybe(list(file, limits.members, { zh: "成果", en: "The results" })) }),
   output: written,
   writes: [writes(tasks, { fields: ["files"], only: { status: ["in-review"] } })],
-  refuses: { closed },
+  refuses: { closed, "already-submitted": { zh: "任务已在等待验收，这份说明没有保存。请先退回，再重新提交。", en: "It already awaits acceptance, so this report wasn't saved. Send it back first, then submit it again." } },
   says: says({ zh: "提交验收", en: "Submit for acceptance" }),
 });
 
@@ -399,6 +367,7 @@ export const setPermission = operation({
   input: shape({ tasks: which, editing: maybe(one(["team", "participants", "asker"])), add: maybe(list(person, limits.members)), remove: maybe(list(person, limits.members)) }),
   output: written,
   writes: [writes(tasks, { fields: ["editing", "editors"] })],
+  refuses: { "unknown-person": noPerson },
   says: says({ zh: "设置编辑权限", en: "Set who may change" }),
 });
 
@@ -406,9 +375,10 @@ export const setAcceptor = operation({
   ...authority("acceptor"), feature: "task.acceptance", does: "write", when: { workspace: "team" },
   name: { zh: "更换由谁验收", en: "Change who accepts" },
   what: { zh: "请另一位成员验收；提出人不变。", en: "Asks another member to accept it; who asked for it stays." },
-  input: shape({ tasks: which, acceptor: person }),
+  input: shape({ tasks: which, acceptor: orNull(person) }),
   output: written,
   writes: [writes(tasks, { fields: ["acceptor"] })],
+  refuses: { "unknown-person": noPerson },
   says: says({ zh: "更换验收人", en: "Change the acceptor of" }),
 });
 
@@ -536,7 +506,7 @@ export const taskItem = on.item({
     tags: on.field(f.tags, { name: taskFields.tags, in: "facts", write: ({ key }, tags) => act(updateTask, { tasks: [key], set: { tags } }, []) }),
     start: on.field(f.start, { name: taskFields.start, in: "facts", write: ({ key, revision }, start) => act(updateTask, { tasks: [key], set: { start } }, [revision]) }),
     estimate: on.field(f.estimate, { name: taskFields.estimate, in: "facts", write: ({ key, revision }, estimate) => act(updateTask, { tasks: [key], set: { estimate } }, [revision]) }),
-    acceptor: on.field(f.acceptor, { name: taskFields.acceptor, in: "facts", for: "team", write: ({ key, revision }, acceptor) => act(setAcceptor, { tasks: [key], acceptor: acceptor ?? "" }, [revision]) }),
+    acceptor: on.field(f.acceptor, { name: taskFields.acceptor, in: "facts", for: "team", write: ({ key, revision }, acceptor) => act(setAcceptor, { tasks: [key], acceptor: acceptor ?? null }, [revision]) }),
     askedBy: on.field(f.askedBy, { name: taskFields.askedBy, in: "facts", for: "team" }),
     description: on.field(f.description, { name: taskFields.description, in: "text", write: ({ key, revision }, description) => act(updateTask, { tasks: [key], set: { description: String(description ?? "") } }, [revision]) }),
     prerequisites: on.field(f.prerequisites, { name: taskFields.prerequisites, in: "rows" }),
@@ -581,7 +551,7 @@ export const taskItem = on.item({
 });
 
 export const taskModule = contract({
-  id: "task", name: { zh: "任务", en: "Tasks" }, what: { zh: "要做什么，做到哪里，等什么，由谁来做。", en: "What is to be done, how far it is, what it waits for and who does it." },
+  id: "task", name: { zh: "任务", en: "Tasks" }, what: { zh: "任务，以及它们的状态、日期、子任务和要等的事。", en: "Tasks with state, day, subtasks and what they wait for." },
 
   collections: [tasks], reads: [projects],
   operations: {
@@ -603,20 +573,12 @@ export const taskModule = contract({
     "waits-for": { zh: "等待“{title}”完成", en: "Waits for {title}" }, "waits-until": { zh: "等到 {day}", en: "Waits until {day}" }, "waits-not-here": { zh: "等待还没到这台设备的内容", en: "Waits for something that isn't here yet" },
     "waits-circle": { zh: "互相放到了对方下面，请选择", en: "Each was put below the other: choose" }, "waits-acceptance": { zh: "等待 {person} 验收", en: "Waits for {person} to accept" },
     "accepted-by": { zh: "{person} 已验收", en: "Accepted by {person}" }, "accepted-for": { zh: "{person} 代 {other} 验收", en: "Accepted by {person} for {other}" },
-    "changed-since": { zh: "验收后又改了{fields}", en: "Changed since it was accepted: {fields}" }, "made-task": { zh: "已转为任务", en: "Now a task" },
+    "changed-since": { zh: "验收后又改了{fields}", en: "Changed since it was accepted: {fields}" }, "undo-kept": { zh: "说明后来又改过，所以保留了子任务“{title}”，步骤没有丢。", en: "The description was changed since, so the subtask “{title}” stays and its step isn't lost." }, "made-task": { zh: "已转为任务", en: "Now a task" },
   },
   skill: {
     zh: "先用 task.get 看任务全貌，修改时把 revision 作为 expect 交回。自己计划的步骤写成说明里的复选框，不要建成任务；只有需要别人单独负责或等待的部分才用 task.split。做完用 task.submit，由人验收。取消、重新打开、归档、删除和恢复要先得到同意。",
     en: "Read the whole task with task.get and give its revision back as expect when you change it. Write the steps that you plan for yourself as checkboxes in the description, not as tasks; use task.split only for parts that somebody else does or something waits for. When you are finished use task.submit; a person accepts. Canceling, reopening, archiving, deleting and restoring need a yes first.",
   },
 });
-
-type OldKey = `${"team" | "personal" | "orbit"}/${string}/${string}/${string}`;
-const property = (edition: "team/orbit-core" | "team/orbit-identity" | "personal/orbit-personal", ...ids: string[]): OldKey[] => ids.map((id): OldKey => `${edition}/property/${id}`);
-export const retired: readonly { readonly key: OldKey; readonly why: string }[] = [
-  ...property("team/orbit-core", "orbit_archived", "orbit_blocked_by", "orbit_cycle", "orbit_description", "orbit_id", "orbit_labels", "orbit_parent_id", "orbit_project", "orbit_rank", "orbit_related_note", "orbit_title"),
-  ...property("team/orbit-identity", "orbit_assignees", "orbit_due", "orbit_priority", "orbit_status"),
-  ...property("personal/orbit-personal", "orbit_due", "orbit_id", "orbit_priority", "orbit_status"),
-].map(key => ({ key, why: "A task is a record now. The property stays in its page and is only read when old tasks are taken over." }));
 
 export type TaskPatch = Patch<typeof tasks>;

@@ -4,9 +4,10 @@ import {
   type FileState,
 } from "../../contracts/document.ts";
 import type { Files, Look, Rec, Stamp } from "../../kernel/index.ts";
-import { findFileInfo, isUnderFolder, normalizePath } from "./paths.ts";
+import { findFileInfo, isUnderFolder, normalizePath, samePath } from "./paths.ts";
 
 export type FileRecord = Rec<typeof registeredFiles>;
+export type Departures = Map<FileKey, { readonly from: string; readonly to: string | null }>;
 
 export function compareStamps(a: Pick<Stamp, "act" | "n">, b: Pick<Stamp, "act" | "n">): number {
   return a.n - b.n || (a.act < b.act ? -1 : a.act === b.act ? 0 : 1);
@@ -64,8 +65,33 @@ export class RegisterIndex {
   readonly #ambiguous = new Set<string>();
   readonly #createdHere: (row: FileRecord) => boolean;
 
-  constructor(createdHere: (row: FileRecord) => boolean) {
+  readonly #departures: Departures;
+
+  constructor(createdHere: (row: FileRecord) => boolean, departures: Departures = new Map()) {
     this.#createdHere = createdHere;
+    this.#departures = departures;
+  }
+
+  waiting(key: FileKey): boolean {
+    return this.#departures.has(this.canonical(key));
+  }
+
+  left(path: string): FileKey | undefined {
+    for (const [key, move] of this.#departures) if (samePath(move.from, path)) return this.canonical(key);
+    return undefined;
+  }
+
+  awaitMoves(moves: Departures): void {
+    const changed: FileRecord[] = [];
+    for (const [key, move] of moves) {
+      for (const member of this.groupMembers(key)) {
+        const row = this.rowOf(member);
+        if (!row || row.gone || !samePath(row.path, move.from)) continue;
+        this.#departures.set(member, move);
+        changed.push(row);
+      }
+    }
+    this.apply(changed);
   }
 
   ambiguous(path: string): boolean {
@@ -107,7 +133,10 @@ export class RegisterIndex {
   }
 
   apply(rows: Iterable<FileRecord>, removed: Iterable<FileKey> = []): void {
-    for (const key of removed) this.#detach(key);
+    for (const key of removed) {
+      this.#detach(key);
+      this.#departures.delete(key);
+    }
     this.#attach(rows, false);
   }
 
@@ -117,6 +146,11 @@ export class RegisterIndex {
       if (!fresh) this.#detach(key);
       this.#byKey.set(key, row);
       if (row.sameAs !== null) this.#aliasLinks.add(key);
+      if (this.#departures.size) {
+        const move = this.#departures.get(key);
+        if (move && !row.gone && samePath(move.from, row.path)) continue;
+        if (move) this.#departures.delete(key);
+      }
       const path = pathKey(row.path);
       if (row.gone) addToBucket(this.#deletedByPath, path, key);
       else if (addToBucket(this.#liveByPath, path, key)) this.#collidingPaths.add(path);
@@ -158,12 +192,13 @@ export class RegisterIndex {
     for (const path of this.#collidingPaths) {
       const bucket = this.#liveByPath.get(path);
       if (!Array.isArray(bucket) || bucket.length < 2) continue;
-      let first: FileKey | undefined;
+      const created = new Map<FileKey | null, FileKey>();
       for (const key of bucket) {
         const row = this.#byKey.get(key)!;
         if (row.sameAs || !this.#createdHere(row)) continue;
+        const first = created.get(row.replaces);
         if (first) unite(first, key);
-        else first = key;
+        else created.set(row.replaces, key);
       }
     }
 
@@ -317,7 +352,7 @@ export class RegisterIndex {
     if (row.gone) {
       return { is: "deleted", key: root, path: row.path, keys };
     }
-    const info = this.ambiguous(row.path) ? undefined : findFileInfo(vault, row.path);
+    const info = this.waiting(root) || this.ambiguous(row.path) ? undefined : findFileInfo(vault, row.path);
     if (info) {
       return { is: "here", key: root, path: row.path, file: info, keys };
     }
@@ -337,12 +372,12 @@ export class RegisterIndex {
   }
 
   forEachLiveCanonical(visit: (key: FileKey, path: string) => void): void {
-    if (!this.#groupOf.size && !this.#ambiguous.size) {
+    if (!this.#groupOf.size && !this.#ambiguous.size && !this.#departures.size) {
       for (const row of this.#byKey.values()) if (!row.gone) visit(row.file, row.path);
       return;
     }
     for (const row of this.#byKey.values()) {
-      if (!row.gone && this.canonical(row.file) === row.file && !this.ambiguous(row.path)) visit(row.file, row.path);
+      if (!row.gone && !this.waiting(row.file) && this.canonical(row.file) === row.file && !this.ambiguous(row.path)) visit(row.file, row.path);
     }
   }
 
@@ -353,9 +388,18 @@ export class RegisterIndex {
     }
   }
 
-  pendingAliasSyncFor(deviceId: string): { readonly alias: FileKey; readonly into: FileKey }[] {
-    if (this.#groupOf.size === 0) return [];
+  carrierAliases(): { readonly alias: FileKey; readonly into: FileKey }[] {
     const out: { readonly alias: FileKey; readonly into: FileKey }[] = [];
+    for (const [alias, { to }] of this.#departures) {
+      if (!to || this.canonical(alias) !== alias) continue;
+      const into = this.keyOf(to);
+      if (into && !this.same(alias, into)) out.push({ alias, into });
+    }
+    return out;
+  }
+
+  pendingAliasSyncFor(deviceId: string): { readonly alias: FileKey; readonly into: FileKey }[] {
+    const out = this.carrierAliases();
     for (const [canonical, members] of this.#groupOf) {
       const canonicalRow = this.#byKey.get(canonical);
       for (const member of members) {

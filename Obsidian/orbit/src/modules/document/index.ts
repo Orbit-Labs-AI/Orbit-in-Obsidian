@@ -61,13 +61,12 @@ function chunk<T>(items: readonly T[], size: number): T[][] {
 
 export default implement(documentModule, context => {
   const vault: Files | undefined = context.has(files) ? context.use(files) : undefined;
-  const index = new RegisterIndex(row => context.wrote(registeredFiles, row.file, "path")?.act === row.$.made.act);
+  const snapshot: SnapshotMap = parseSnapshot(context.get(fileSnapshot, SNAPSHOT_SLOT)?.entries);
+  const index = new RegisterIndex(row => context.wrote(registeredFiles, row.file, "path")?.act === row.$.made.act, snapshot.departures);
   index.rebuild(context.all(registeredFiles));
   let broadcastRows: Map<FileKey, FileRecord> | undefined;
   const ensureBroadcast = (): Map<FileKey, FileRecord> => (broadcastRows ??= index.cloneRows());
 
-  const snapshotRow = context.get(fileSnapshot, SNAPSHOT_SLOT);
-  const snapshot: SnapshotMap = parseSnapshot(snapshotRow?.entries);
   let snapshotDirty = false;
   let lastIndexedAct = context.newest(registeredFiles)?.act;
   let initialLiveSeen = false;
@@ -148,7 +147,7 @@ export default implement(documentModule, context => {
       if (snapshot.delete(root)) snapshotDirty = true;
       return;
     }
-    if (index.ambiguous(row.path)) return;
+    if (index.waiting(root) || index.ambiguous(row.path) || snapshot.awaitingFile(root, row.path, vault)) return;
     const info = findFileInfo(vault, row.path);
     if (!info) return;
     if (!snapshot.matches(root, row.path, info.bytes, info.changed)) {
@@ -242,15 +241,22 @@ export default implement(documentModule, context => {
     }
   };
 
+  const awaitingFile = (key: FileKey): boolean => {
+    const root = index.canonical(key);
+    const row = index.rowOf(root);
+    return !!row && snapshot.awaitingFile(root, row.path, vault);
+  };
+
   const register: FileRegister = {
     keyOf(path) {
       syncIndexFromStore();
-      return index.keyOf(path);
+      const key = index.keyOf(path);
+      return key && !awaitingFile(key) ? key : undefined;
     },
     about(key) {
       syncIndexFromStore();
       refreshKeyFromContext(key);
-      return index.about(key, context, vault);
+      return index.about(key, context, awaitingFile(key) ? undefined : vault);
     },
     canonical(key) {
       syncIndexFromStore();
@@ -258,7 +264,8 @@ export default implement(documentModule, context => {
     },
     keysOf(target) {
       syncIndexFromStore();
-      return index.keysOf(target);
+      const keys = index.keysOf(target);
+      return !target.startsWith("file:") && keys.length && awaitingFile(keys[0]!) ? [] : keys;
     },
     same(a, b) {
       syncIndexFromStore();
@@ -436,6 +443,10 @@ export default implement(documentModule, context => {
           throw new Refusal("changed", { en: "Two files claim this path. Resolve the move first.", zh: "两个文件指向同一路径，请先解决移动冲突。" });
         }
         const existing = liveKeyInTx(tx, clean);
+        const moving = snapshot.movingFrom(clean);
+        if ((existing && awaitingFile(existing)) || (moving && awaitingFile(moving))) {
+          throw new Refusal("on-its-way", { en: "The file move has not reached this device yet.", zh: "文件移动尚未同步到本机。" });
+        }
         if (existing) {
           const existingRow = tx.get(registeredFiles, existing);
           const storedPath = existingRow?.path ?? clean;
@@ -451,7 +462,8 @@ export default implement(documentModule, context => {
           rememberTx(tx, storedPath, existing);
           return { file: existing, created: false };
         }
-        const returning = deletedKeyInTx(tx, clean);
+        const replaces = index.left(clean);
+        const returning = replaces ? undefined : deletedKeyInTx(tx, clean);
         if (returning) {
           const oldRow = tx.get(registeredFiles, returning);
           const storedPath = oldRow?.path ?? clean;
@@ -460,7 +472,7 @@ export default implement(documentModule, context => {
           return { file: returning, created: false };
         }
         const createdKey = makeKey(tx, context.device, clean);
-        tx.create(registeredFiles, { path: clean, gone: false, sameAs: null }, { key: createdKey });
+        tx.create(registeredFiles, { path: clean, gone: false, sameAs: null, replaces: replaces ?? null }, { key: createdKey });
         noteTxTouch(createdKey);
         rememberTx(tx, clean, createdKey);
         return { file: createdKey, created: true };
@@ -498,7 +510,7 @@ export default implement(documentModule, context => {
           if (eyeRow.gone) {
             return { is: "deleted", key: root, path: eyeRow.path, keys: visibleKeys };
           }
-          const info = index.ambiguous(eyeRow.path) ? undefined : findFileInfo(vault, eyeRow.path);
+          const info = index.waiting(root) || awaitingFile(root) || index.ambiguous(eyeRow.path) ? undefined : findFileInfo(vault, eyeRow.path);
           if (info) {
             return {
               is: "here",

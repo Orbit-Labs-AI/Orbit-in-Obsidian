@@ -26,7 +26,7 @@ export const Segmented = component({
     value: s.bound(s.text()),
     along: s.preset(s.choice("row", "column"), "row"),
     /** After a choice, also when it was the same as before: a slip closes with it. */
-    onPick: s.optional(s.act<[id: string]>()),
+    onPick: s.optional(s.act<[id: string, event: Event]>()),
   },
   words: {},
   role: "radiogroup",
@@ -49,11 +49,11 @@ export const Segmented = component({
     all[(to + all.length) % all.length]!.focus();
   };
   /** Asked again at the moment of the choice: the caller may have blocked it or taken it away since it was drawn. */
-  const pick = (id: string) => {
+  const pick = (id: string, event: Event) => {
     const { options, value, onPick } = ui.props.peek(), option = options.find(option => option.id === id);
     if (!option || option.blocked) return;
     value.value = id;
-    onPick?.(id);
+    onPick?.(id, event);
   };
   let told = false, had: HTMLElement | null = null;
   ui.drawn(() => {
@@ -70,7 +70,7 @@ export const Segmented = component({
       options.map((option, index) => createElement("button", {
         ...ui.at("option", { blocked: Boolean(option.blocked) }), key: option.id, type: "button", role: "radio", "aria-checked": index === chosen,
         "aria-disabled": option.blocked ? true : undefined, "aria-describedby": option.blocked ? ui.id(`why-${option.id}`) : undefined, tabIndex: index === Math.max(0, chosen) ? 0 : -1, "data-first": index === chosen && along === "column" ? "" : undefined,
-        onClick: () => pick(option.id),
+        onClick: (event: Event) => pick(option.id, event),
       },
       along === "column" && createElement("i", ui.at("ring")),
       option.icon && createElement(Icon, { name: option.icon }),

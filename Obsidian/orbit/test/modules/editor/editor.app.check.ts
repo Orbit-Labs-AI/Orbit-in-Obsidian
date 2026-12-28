@@ -2,10 +2,12 @@ import assert from "node:assert/strict";
 import { readdir } from "node:fs/promises";
 import { join } from "node:path";
 import { isPidAlive, openOrbitApp, sha256Of, type CleanupProof } from "../../e2e/app.ts";
+import { pastFirstPage } from "../../e2e/hand.ts";
 
 const SEED_NOTE_PATH = "Note.md";
 const SEED_NOTE_BODY = "# Seed Note\n\nOriginal untouched note content.\n";
 const DRAFT_WORDS = "Unfinished draft \u672a\u5b8c\u6210\u8349\u7a3f 2026-24";
+const LAST_WORDS = " and the words of the last moment";
 const DRAFT_KEY = ["comment", "e2e", "new", "draft-1"] as const;
 
 async function listNonConfigFiles(vaultDir: string, relPrefix = ""): Promise<string[]> {
@@ -42,6 +44,7 @@ export async function runEditorAppCheck() {
     assert.deepEqual(filesBefore, [SEED_NOTE_PATH]);
 
     const launch1 = await session.launch({ enableOrbit: true });
+    await pastFirstPage(session);
     const inspect1 = await session.inspectOrbit();
     assert.equal(inspect1.orbit.loaded, true, "orbit plugin must be loaded");
     assert.equal(inspect1.orbit.enabled, true, "orbit plugin must be enabled");
@@ -171,11 +174,12 @@ export async function runEditorAppCheck() {
     assert.deepEqual(inspect2.consoleErrors, [], "no console errors after restart");
 
     const phase2 = await session.host.eval(
-      async ({ draftKey }: { draftKey: readonly string[] }) => {
+      async ({ draftKey, lastWords }: { draftKey: readonly string[]; lastWords: string }) => {
         const w = globalThis as unknown as {
           app: {
             plugins: {
               plugins: Record<string, any>;
+              enablePlugin(id: string): Promise<unknown>;
               disablePlugin(id: string): Promise<void>;
             };
             workspace: {
@@ -233,11 +237,19 @@ export async function runEditorAppCheck() {
         await composer.ready;
 
         const restoredText = composer.field.text;
+        const type = (words: string) => {
+          const view = composer.field.view;
+          view.dispatch({ changes: { from: view.state.doc.length, insert: words }, userEvent: "input.type" });
+        };
+        type(lastWords.slice(0, 4));
+        await new Promise(resolve => setTimeout(resolve, 50));
+        type(lastWords.slice(4));
         const composerEl = composer.el as HTMLElement;
         const connectedBeforeDisable = composerEl.isConnected;
         const suggestsBeforeDisable = w.app.workspace.editorSuggest?.suggests?.length ?? 0;
 
         await w.app.plugins.disablePlugin("orbit");
+        await plugin.close();
 
         const runningAfterDisable = plugin.running;
         const fieldsAfterDisable = plugin.fields;
@@ -250,9 +262,23 @@ export async function runEditorAppCheck() {
           refusedCode = typeof error?.code === "string" ? error.code : String(error);
         }
 
+        await w.app.plugins.enablePlugin("orbit");
+        const reopened = w.app.plugins.plugins["orbit"];
+        await reopened.ready;
+        const again = reopened.fields(makeLife()).composer(root, {
+          label: "Comment After Reopening",
+          draft: draftKey,
+          send: async () => ({ done: true }),
+        });
+        await again.ready;
+        const reopenedText = again.field.text;
+        await w.app.plugins.disablePlugin("orbit");
+        await reopened.close();
+
         root.remove();
 
         return {
+          reopenedText,
           restoredText,
           connectedBeforeDisable,
           connectedAfterDisable,
@@ -263,10 +289,11 @@ export async function runEditorAppCheck() {
           refusedCode,
         };
       },
-      { draftKey: DRAFT_KEY },
+      { draftKey: DRAFT_KEY, lastWords: LAST_WORDS },
     );
 
     assert.equal(phase2.restoredText, DRAFT_WORDS, "draft text must survive hard process kill and restart");
+    assert.equal(phase2.reopenedText, DRAFT_WORDS + LAST_WORDS, "words typed within the pause must survive switching the plugin off and on");
     assert.equal(phase2.connectedBeforeDisable, true, "composer element must be connected while plugin is enabled");
     assert.equal(phase2.connectedAfterDisable, false, "composer element must be unloaded and detached when plugin is switched off");
     assert.equal(phase2.runningAfterDisable, false, "plugin.running must be cleared after plugin is switched off");

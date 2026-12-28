@@ -1,13 +1,15 @@
 import {
+  DRAFTS_KEPT,
   deleteDraft,
   draftChanged,
   drafts,
+  fields,
   setDraft,
   type DraftKey,
   type DraftRecord,
   type EditorDraftPort,
 } from "../../contracts/editor.ts";
-import { digest, type Context, type Rec } from "../../kernel/index.ts";
+import { digest, Refusal, type Context, type Rec } from "../../kernel/index.ts";
 
 const MAX_KEY_LENGTH = 240;
 const MAX_PREVIEW_LENGTH = 240;
@@ -47,7 +49,14 @@ export function rowToDraftRecord(row: Rec<typeof drafts>, text: string): DraftRe
   };
 }
 
-export function createKernelDraftPort(context: Context): EditorDraftPort {
+const editedAt = (row: Rec<typeof drafts>) => Date.parse(row.at ?? row.$.last.at);
+
+export function createKernelDraftPort(context: Context, isOpen: (key: DraftKey) => boolean): EditorDraftPort {
+  const mustRun = () => {
+    if (context.signal.aborted) throw new Refusal("off", fields.missing);
+  };
+  const oldestClosed = () =>
+    [...context.all(drafts)].filter(row => !isOpen(draftPartsOf(row))).sort((a, b) => editedAt(a) - editedAt(b))[0];
   return {
     async get(key) {
       if (context.signal.aborted) return undefined;
@@ -58,18 +67,24 @@ export function createKernelDraftPort(context: Context): EditorDraftPort {
       return rowToDraftRecord(row, text);
     },
     async put(draft) {
-      if (context.signal.aborted) return;
+      mustRun();
       const id = draftKeyToId(draft.key);
       const module = draft.key[0];
       await context.work.run({ keys: ["drafts"], lane: "now" }, async caller => {
+        const isFull = !context.get(drafts, id) && [...context.all(drafts)].length >= DRAFTS_KEPT;
+        const oldest = isFull ? oldestClosed() : undefined;
+        if (oldest) {
+          await caller.call(deleteDraft, { draft: oldest.key }, { expect: oldest.$.revision });
+          context.emit(draftChanged, { draft: oldest.key, module: oldest.module, kind: "deleted" });
+        }
         await caller.call(setDraft, {
           draft: id,
           module,
           parts: [...draft.key],
           preview: draftPreview(draft.text),
           text: draft.text,
-          picks: draft.picks ? [...draft.picks] : [],
-          base: draft.base ?? null,
+          picks: (draft.picks ?? []).map(({ id, trigger, value, text, from, to }) => ({ id, trigger, value, text, from, to })),
+          base: draft.base ? { text: draft.base.text, revision: draft.base.revision } : null,
           sending: draft.sending ?? null,
           question: draft.question ?? null,
           at: draft.at,
@@ -80,7 +95,7 @@ export function createKernelDraftPort(context: Context): EditorDraftPort {
       }
     },
     async delete(key) {
-      if (context.signal.aborted) return;
+      mustRun();
       const id = draftKeyToId(key);
       const module = key[0];
       let removed = false;

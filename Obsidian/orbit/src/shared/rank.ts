@@ -6,8 +6,13 @@ function token(text: string): string {
   return encoded + "01"
 }
 
+const long = 150
+const mark = (id: string) => "H" + token(id.slice(-16))
+
+export const knownRank = (rank: string) => /^(?!0{80}|z{80})[0-9A-Za-z]+$/.test(rank)
+
 export function rankKey(rank: number | string | null | undefined, id: string): string {
-  if (typeof rank === "string" && rank) return rank
+  if (typeof rank === "string" && rank) return knownRank(rank) ? rank : "01" + token(id)
   const value = typeof rank === "number" && Number.isFinite(rank) ? rank : 0
   const data = new DataView(new ArrayBuffer(8))
   data.setFloat64(0, value || 0)
@@ -30,45 +35,50 @@ export function validGap(after: string | null, before: string | null) {
   return true
 }
 
+function step(rank: string, by: 1 | -1): string {
+  const edge = by > 0 ? "z" : "0"
+  let end = rank.search(by > 0 ? /[^z]|$/ : /[^0]/) + 9
+  const head = [...rank.slice(0, end).padEnd(end, "0")]
+  while (head[--end] === edge) head[end] = by > 0 ? "0" : "z"
+  head[end] = digits[digits.indexOf(head[end]!) + by]!
+  return head.join("")
+}
+
 export function rankBetween(after: string | null, before: string | null, changeId: string): string {
   if (!changeId || !validGap(after, before)) throw new RangeError("Invalid rank interval")
-  let prefix = ""
+  if (before === null) return (after === null || after < "n" ? "n00000000" : step(after, 1)) + mark(changeId)
+  if (after === null) return step(before, -1) + mark(changeId)
+  let prefix = "", high: string | null = before
   for (let i = 0; ; i++) {
-    const low = digits.indexOf(after?.[i] ?? "0")
-    const high = before === null ? digits.length : digits.indexOf(before[i]!)
-    if (high - low > 1) return prefix + digits[(low + high) >> 1] + "H" + token(changeId)
+    const low = digits.indexOf(after[i] ?? "0"), top = high === null ? digits.length : digits.indexOf(high[i]!)
+    if (top - low > 1) return prefix + digits[(low + top) >> 1] + mark(changeId)
     prefix += digits[low]
-    if (low !== high) before = null
+    if (low !== top) high = null
   }
 }
 
 interface Ranked { readonly key: string; readonly rank: string }
-const COUNTED = /^n[0-9A-Za-z]{8}/
-function behind(last: string | null, changeId: string): string {
-  if (last === null || last < "n") return "n00000000H" + token(changeId)
-  const count = COUNTED.exec(last)?.[0].slice(1)
-  if (!count || /^z+$/.test(count)) return rankBetween(last, null, changeId)
-  const at = count.search(/[^z]z*$/)
-  return "n" + count.slice(0, at) + digits[digits.indexOf(count[at]!) + 1] + "0".repeat(count.length - at - 1) + "H" + token(changeId)
-}
 export const rankAfter = (all: readonly Ranked[], changeId: string): string =>
-  behind(all.map(one => rankKey(one.rank, one.key)).reduce<string | null>((most, one) => most !== null && most > one ? most : one, null), changeId)
+  rankBetween(all.map(one => rankKey(one.rank, one.key)).reduce<string | null>((most, one) => most !== null && most > one ? most : one, null), null, changeId)
+
+function spread<T extends Ranked>(rows: readonly T[], after: string | null, before: string | null) {
+  const changes: { readonly row: T; readonly rank: string }[] = []
+  for (const row of rows) {
+    if (!validGap(after, before)) return null
+    after = rankBetween(after, before, row.key)
+    if (before !== null && after.length > long) return null
+    changes.push({ row, rank: after })
+  }
+  return changes
+}
 
 export function moveInOrder<T extends Ranked>(all: readonly T[], from: number, to: number): readonly { readonly row: T; readonly rank: string }[] {
   const order = [...all], [moved] = order.splice(from, 1)
   if (!moved || from === to) return []
   order.splice(to, 0, moved)
   const at = order.indexOf(moved), place = (n: number) => order[n] ? rankKey(order[n].rank, order[n].key) : null
-  const changes = []
-  let last = place(at - 1)
-  const next = place(at + 1)
-  if (next === null) return [{ row: moved, rank: behind(last, moved.key) }]
-  if (validGap(last, next)) return [{ row: moved, rank: rankBetween(last, next, moved.key) }]
-  for (const row of order.slice(at)) {
-    const own = rankKey(row.rank, row.key)
-    if (row !== moved && (last === null || own > last)) break
-    last = behind(last, row.key)
-    changes.push({ row, rank: last })
+  for (let end = at + 1; ; end++) {
+    const changes = spread(order.slice(at, end), place(at - 1), place(end))
+    if (changes) return changes
   }
-  return changes
 }

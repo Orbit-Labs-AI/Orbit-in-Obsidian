@@ -23,6 +23,8 @@ export type LayerOptions = {
   /** Where the focus goes when what had it is gone. */
   readonly back?: () => HTMLElement | null;
   readonly onClose?: (reason: Reason) => void;
+  /** Asked before a person closes it: true keeps it open, and `go` closes it later. What ends with its owner or its window isn't asked. */
+  readonly holds?: ((go: () => void) => boolean) | undefined;
   /** The dialog to which this one belongs: a press in one is no press outside the other, and Tab goes through both. */
   readonly partner?: Layer | undefined;
   /** The focus stays where it is, as in a field with suggestions below it. */
@@ -265,7 +267,7 @@ export class Layer {
 
   close(reason: Reason = "done") {
     const stack = this.#stack, { layers } = stack;
-    if (!this.open) return;
+    if (!this.open || ["closed", "escape", "outside"].includes(reason) && this.#options.holds?.(() => { this.close(reason); })) return;
     for (const inner of [...layers].reverse()) if (inner !== this && inner.anchor && this.element.contains(inner.anchor)) inner.close(reason === "window" ? "window" : "owner");
     const view = this.element.ownerDocument, active = view.activeElement;
     const hadFocus = !active || active === view.body || this.element.contains(active);

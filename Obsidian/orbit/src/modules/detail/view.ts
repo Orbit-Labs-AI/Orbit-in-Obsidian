@@ -1,11 +1,12 @@
 import { placesOf, type Choice, type Line, type Row, type Seen, type Step, type Text, type Values, type Workspace } from "../../contracts/detail.ts";
-import type { Day, Key, Name, Type } from "../../kernel/index.ts";
+import type { Day, Key, Name, Stamp, Type } from "../../kernel/index.ts";
+import { localDay } from "../../shared/day.ts";
 import {
-  ActionRow, Advanced, AlertBar, asWritten, Button, dateSlip, derived, Disclosure, EditableWord, fill, formatDay, h, list, menu, Native, Path, PickerList, PlainField, popover, PropertyList, Segmented, sentence, state, StateMark, UnfoldingAction,
+  ActionRow, Advanced, AlertBar, asWritten, Button, component, dateSlip, derived, Disclosure, EditableWord, fill, formatDay, h, list, menu, Native, Path, PickerList, PlainField, popover, PropertyList, s, Segmented, sentence, state, StateMark, UnfoldingAction,
   type Child, type Form, type From, type Life, type Line as MenuLine, type PickerOption, type Property, type State, type ToolbarAction, type Words,
 } from "../../ui/index.ts";
 import { Blank } from "./blank.ts";
-import { Page, shownOf, type Part, type Saved } from "./page.ts";
+import { Page, shownOf, type Part, type Rival, type Saved, type Version } from "./page.ts";
 import { arrange, controlOf, hasValue, nameOfField, ticked } from "./rules.ts";
 import type { Screen } from "./screen.ts";
 
@@ -22,22 +23,35 @@ const words = {
   open: ["打开“{title}”", "Open {title}"], refused: ["{field}没有改：{reason}", "{field} was not changed: {reason}"], stepRefused: ["没有完成：{reason}", "It was not done: {reason}"], close: ["知道了", "Understood"],
   loading: ["正在打开…", "Opening…"], away: ["它还没到这台设备。连上同步后会自己出现。", "It isn’t on this device yet. It appears by itself once this device has synced."], unknown: ["找不到这一条。它可能已经删除，或者你看不到它。", "This can’t be found. It may have been deleted, or you may not be able to see it."],
   deleted: ["它已经删除，这里是它最后的内容。", "It has been deleted; this is what it said last."], failed: ["这一部分没能显示。", "This part could not be shown."],
-  since: ["打开之后，别人改了：{names}。", "Since you opened it, others have changed: {names}."], seen: ["我看过了", "I have seen it"], again: ["提问之后又有变化：{what}。看过再决定。", "Something changed after the question was asked: {what}. Look at it before you decide."],
+  since: ["打开之后，别人改了：{names}。", "Since you opened it, others have changed: {names}."], sinceAlone: ["打开之后，在别处改过：{names}。", "Since you opened it, this was changed elsewhere: {names}."],
+  anyway: ["仍改成“{value}”", "Change it to {value}"], clearAnyway: ["仍然清空", "Clear it"], seen: ["我看过了", "I have seen it"], again: ["提问之后又有变化：{what}。看过再决定。", "Something changed after the question was asked: {what}. Look at it before you decide."],
   gone: ["现在不能这样做了，因为它的状态已经变化。", "This can’t be done any more, because its state has changed."], drop: ["先不", "Not now"], withThis: ["{name}，连同这 1 项", "{name}, with this one"], withThese: ["{name}，连同这 {n} 项", "{name}, with these {n}"], withChosen: ["{name}，连同选中的 {n} 项", "{name}, with the {n} chosen"], moved: ["这一行已经变了，请再看一次。", "This line has changed. Look at it again."],
   changed: ["“{title}”改了", "{title} changed"], came: ["“{title}”是新加的", "{title} was added"], went: ["“{title}”不在了", "{title} is gone"], many: ["还有 {n} 项", "{n} more"],
   done: ["{done} / {all}", "{done} of {all}"], up: ["上移", "Move up"], down: ["下移", "Move down"], next: ["下一条", "Next"], previous: ["上一条", "Previous"], nothing: ["还没有", "Nothing yet"],
   advanced: ["谁可以修改，以及平常用不到的内容。", "Who may change it, and what is rarely needed."], create: ["新建", "Create"], unfinished: ["“{title}”写到一半，还没有新建。", "{title} was begun and isn’t created yet."], untitled: ["没有标题的条目", "An item without a title"],
   goOn: ["接着写", "Go on with it"], discard: ["丢弃", "Throw it away"], elsewhere: ["归到别处", "Put it elsewhere"], belongs: ["归到项目或任务", "Put it in a project or task"], out: ["移出“{title}”", "Take it out of {title}"],
+  versions: ["{name}有两个版本：“{here}”（{mine}）和“{other}”（{theirs}）。", "{name} has two versions: {here} ({mine}) and {other} ({theirs})."], versionsLong: ["{name}有两个版本：这里显示的（{mine}）和下面的另一个（{theirs}）。", "{name} has two versions: the one shown here ({mine}) and the other one below ({theirs})."],
+  keep: ["保留这里的", "Keep the one here"], takeOther: ["换成另一个", "Take the other one"], otherVersion: ["{name}的另一个版本", "The other version of {name}"], wroteBy: ["{who}，{when}", "{who}, {when}"], yes: ["是", "Yes"],
 } satisfies Record<string, Words>;
+
+interface Held { readonly value: unknown; readonly typed: State<string>; readonly seen: Seen | null }
+const Opened = component({
+  id: "detail-opened", name: ["打开时的样子", "What stood there when it opened"], purpose: ["记住小窗打开时显示的值和版本，选择据此提交。", "Remembers the value and the version that a slip showed when it opened, for the choice that is made on it."],
+  props: { hold: s.own<() => Held>(), draw: s.own<(held: Held) => Child>() }, words: {}, role: "none", keys: [], states: { rest: ["平时", "At rest"] },
+}, ui => {
+  const held = ui.props.peek().hold();
+  return ({ draw }) => draw(held);
+});
 
 interface Source {
   readonly data: Page["data"];
   readonly key: string;
   values(): Values;
-  change(name: string, value: unknown): unknown;
+  seen(): Seen | null;
+  change(name: string, value: unknown, event?: Event, seen?: Seen | null): unknown;
   may(name: string): boolean;
   mayMake(name: string): boolean;
-  make(name: string, words: string): unknown;
+  make(name: string, words: string, event?: Event, seen?: Seen | null): unknown;
   choices(name: string): readonly Choice[];
   nameOf(name: string, value: unknown): string;
 }
@@ -72,9 +86,9 @@ abstract class View {
     return asWritten(control === "one" ? this.source.nameOf(name, value) : typeof value === "string" && !["title", "text"].includes(this.source.data.fields[name]!.in) ? this.source.nameOf(name, value) : String(value));
   }
   options(type: Type<any>): Readonly<Record<string, Name>> { return type.options ?? type.of?.options ?? {}; }
-  async commit(name: string, value: unknown) { if (await this.source.change(name, value) === false) this.typed[name]!.value = text(this.source.values()[name]); }
+  async commit(name: string, value: unknown, event?: Event, seen?: Seen | null) { if (await this.source.change(name, value, event, seen) === false) this.typed[name]!.value = text(this.source.values()[name]); }
 
-  picks(name: string, label: Words, choices: () => readonly Choice[], chosen: () => readonly unknown[], pick: (value: unknown, had: boolean) => void, close: () => void, more: { readonly multiple?: boolean; readonly make?: (words: string) => void } = {}): Child {
+  picks(name: string, label: Words, choices: () => readonly Choice[], chosen: () => readonly unknown[], pick: (value: unknown, had: boolean, event: Event) => void, close: () => void, more: { readonly multiple?: boolean; readonly make?: (words: string, event: Event) => void } = {}): Child {
     const byId = new Map<string, unknown>(), options = (): readonly PickerOption[] => {
       const all = [...choices()], had = chosen().filter(value => !all.some(one => idOf(one.value) === idOf(value))).map(value => ({ value, title: this.source.nameOf(name, value) }) as Choice);
       return [...had, ...all].map(one => { byId.set(idOf(one.value), one.value); return { id: idOf(one.value), label: asWritten(one.title), ...(one.under && { note: asWritten(one.under) }), ...(one.mark && { state: one.mark }) }; });
@@ -83,20 +97,22 @@ abstract class View {
     return h(PickerList, { spec: {
       label, options, kind: "generic", workspace: this.workspace === "solo" ? "personal" : "team", wakeableOnly: false, multiple: more.multiple === true, showSearch: true, inline: false,
       query: this.asked[name]!, selectedIds: () => chosen().map(idOf), onClose: () => { this.asked[name]!.value = ""; close(); },
-      ...(make && { onCreate: (query: string) => { make(query); this.asked[name]!.value = ""; if (!more.multiple) close(); } }),
-      onSelect: (option: PickerOption) => { pick(byId.get(option.id), chosen().some(one => idOf(one) === option.id)); if (!more.multiple) { this.asked[name]!.value = ""; close(); } },
+      ...(make && { onCreate: (query: string, event: Event) => { make(query, event); this.asked[name]!.value = ""; if (!more.multiple) close(); } }),
+      onSelect: (option: PickerOption, event: Event) => { pick(byId.get(option.id), chosen().some(one => idOf(one) === option.id), event); if (!more.multiple) { this.asked[name]!.value = ""; close(); } },
     } });
   }
 
-  control(name: string, close: () => void): Child {
+  hold(name: string): Held { const value = this.source.values()[name]; return { value, typed: state(text(value)), seen: this.source.seen() }; }
+  opened(name: string, close: () => void): Child { return h(Opened, { hold: () => this.hold(name), draw: held => this.control(name, close, held) }); }
+  control(name: string, close: () => void, held = this.hold(name)): Child {
     const { type } = this.source.data.fields[name]!, label = this.nameOf(name), typed = this.typed[name]!, control = controlOf(type), value = () => this.source.values()[name];
-    if (control === "choice") return h(Segmented, { label, along: "column", value: typed, options: Object.entries(this.options(type)).map(([id, one]) => ({ id, label: pair(one) })), onPick: (id: string) => { void this.commit(name, id); close(); } });
-    if (control === "day") return dateSlip({ label, value: String(value() ?? ""), onCommit: day => { void this.commit(name, day || null); }, onClose: close });
-    if (control === "one" || control === "line") return this.picks(name, label, () => this.source.choices(name), () => hasValue(value()) ? [value()] : [], (one, had) => { void this.commit(name, had ? null : one); }, close,
-      this.source.mayMake(name) ? { make: words => { void this.source.make(name, words); } } : {});
+    if (control === "choice") return h(Segmented, { label, along: "column", value: held.typed, options: Object.entries(this.options(type)).map(([id, one]) => ({ id, label: pair(one) })), onPick: (id: string, event: Event) => { void this.commit(name, id, event, held.seen); close(); } });
+    if (control === "day") return dateSlip({ label, value: String(held.value ?? ""), onCommit: day => { void this.commit(name, day || null, undefined, held.seen); }, onClose: close });
+    if (control === "one" || control === "line") return this.picks(name, label, () => this.source.choices(name), () => hasValue(held.value) ? [held.value] : [], (one, had, event) => { void this.commit(name, had ? null : one, event, held.seen); }, close,
+      this.source.mayMake(name) ? { make: (words, event) => { void this.source.make(name, words, event, held.seen); } } : {});
     if (control === "many" || control === "words") {
-      return this.picks(name, label, () => this.source.choices(name), () => (value() as readonly unknown[] | undefined) ?? [], (one, had) => { void this.commit(name, had ? { remove: [one] } : { add: [one] }); }, close,
-        { multiple: true, ...(control === "words" && { make: (words: string) => { void this.commit(name, { add: [words] }); } }) });
+      return this.picks(name, label, () => this.source.choices(name), () => (value() as readonly unknown[] | undefined) ?? [], (one, had, event) => { void this.commit(name, had ? { remove: [one] } : { add: [one] }, event); }, close,
+        { multiple: true, ...(control === "words" && { make: (words: string, event: Event) => { void this.commit(name, { add: [words] }, event); } }) });
     }
     return h(PlainField, { label, value: typed, kind: "number", min: 0, first: true, onCommit: (entered: string) => { void this.commit(name, entered.trim() ? Number(entered) : null); close(); } });
   }
@@ -104,7 +120,7 @@ abstract class View {
   word(name: string): Child {
     const field = this.source.data.fields[name]!, said = this.said(name, this.source.values()[name]), missing = pair(field.empty ?? nameOfField(field, this.workspace));
     if (!field.write || !this.source.may(name)) return sentence(said ?? missing, {});
-    return h(EditableWord, { name: this.nameOf(name), ...(said && { value: said }), missing, change: { slip: (close: () => void) => this.control(name, close) } });
+    return h(EditableWord, { name: this.nameOf(name), ...(said && { value: said }), missing, change: { slip: (close: () => void) => this.opened(name, close) } });
   }
   sentence(words: Name, stateWord: Child): Child {
     return sentence(pair(words), Object.fromEntries(placesOf(words.en).map(place => [place, place === "state" ? stateWord : this.word(place)])) as never);
@@ -112,7 +128,7 @@ abstract class View {
   facts(names: readonly string[], label: Words = words.facts): Child {
     const values = this.source.values(), properties = names.map((name): Property => {
       const field = this.source.data.fields[name]!, said = this.said(name, values[name]);
-      return field.write && this.source.may(name) ? { id: name, name: this.nameOf(name), ...(said && { value: said }), missing: pair(field.empty ?? { zh: words.nothing[0], en: words.nothing[1] }), change: { slip: close => this.control(name, close) } }
+      return field.write && this.source.may(name) ? { id: name, name: this.nameOf(name), ...(said && { value: said }), missing: pair(field.empty ?? { zh: words.nothing[0], en: words.nothing[1] }), change: { slip: close => this.opened(name, close) } }
         : { id: name, name: this.nameOf(name), draw: said ?? words.nothing };
     });
     return names.length > 0 && h(PropertyList, { label, properties });
@@ -120,7 +136,7 @@ abstract class View {
   adds(names: readonly string[], parts: readonly Part[], add: (part: Part, close: () => void) => Child): Child {
     return names.length > 0 && h(Button, { key: "add", icon: "plus", label: words.add, onPress: menu(() => names.filter(name => this.offers(name, parts)).map(name => {
       const part = this.source.data.fields[name] && this.source.data.fields[name].in !== "rows" ? undefined : parts.find(one => one.name === name), label = part?.data.add ? pair(part.data.name) : this.nameOf(name);
-      return { id: `detail.${name}`, label, onPress: (from: From) => popover({ title: label, head: "heard", draw: close => part ? add(part, close) : this.control(name, close) })(from) };
+      return { id: `detail.${name}`, label, onPress: (from: From) => popover({ title: label, head: "heard", draw: close => part ? add(part, close) : this.opened(name, close) })(from) };
     })) });
   }
   offers(name: string, parts: readonly Part[]): boolean {
@@ -141,7 +157,7 @@ export class PageView extends View {
   constructor(screen: Screen, page: Page, life: Life) {
     const { stay } = page;
     super(screen, {
-      data: page.data, key: page.key, values: () => shownOf(page.now.value)?.values ?? {}, change: (name, value) => page.change(name, value), may: name => page.may(name), mayMake: name => page.mayMake(name), make: (name, words) => page.make(name, words),
+      data: page.data, key: page.key, values: () => shownOf(page.now.value)?.values ?? {}, seen: () => page.item, change: (name, value, event, seen) => page.change(name, value, event, seen ?? undefined), may: name => page.may(name), mayMake: name => page.mayMake(name), make: (name, words, event, seen) => page.make(name, words, event, seen ?? undefined),
       choices: name => page.choices(name), nameOf: (name, value) => page.code.nameOf(name, value, stay),
     }, stay.workspace.kind, life, page.parts.map(part => part.name));
     this.page = page;
@@ -156,10 +172,10 @@ export class PageView extends View {
     ];
   }
   places(names: readonly string[]) {
-    const values = this.source.values();
+    const values = this.source.values(), seen = this.source.seen();
     return [
-      ...names.filter(name => this.offers(name, [])).map(name => { const label = this.nameOf(name); return { id: `detail.${name}`, label, onPress: popover({ title: label, head: "heard", draw: close => this.control(name, close) }) }; }),
-      ...names.filter(name => hasValue(values[name])).map(name => ({ id: `detail.${name}.out`, label: fill(words.out, { title: this.said(name, values[name])! }), onPress: () => this.commit(name, null) })),
+      ...names.filter(name => this.offers(name, [])).map(name => { const label = this.nameOf(name); return { id: `detail.${name}`, label, onPress: popover({ title: label, head: "heard", draw: close => this.opened(name, close) }) }; }),
+      ...names.filter(name => hasValue(values[name])).map(name => ({ id: `detail.${name}.out`, label: fill(words.out, { title: this.said(name, values[name])! }), onPress: ({ event }: From) => this.commit(name, null, event, seen) })),
     ];
   }
   heading(): Child {
@@ -198,6 +214,31 @@ export class PageView extends View {
     } });
   }
 
+  wrote(stamp: Stamp | null): Words {
+    if (!stamp) return words.nothing;
+    const { by, at } = stamp, time = new Date(at), when = both(language => `${formatDay(localDay(at) as Day, language)} ${String(time.getHours()).padStart(2, "0")}:${String(time.getMinutes()).padStart(2, "0")}`);
+    return !by.agent && this.workspace === "solo" ? when : fill(words.wroteBy, { who: asWritten(by.agent ? by.agent.id : this.source.nameOf("person", by.person)), when });
+  }
+  version({ path, field }: Rival, { value }: Version): Words {
+    const known = path === field && this.page.data.fields[field], type = this.page.typeOf(field);
+    if (known) return this.said(field, value) ?? words.nothing;
+    if (!hasValue(value)) return words.nothing;
+    return value === true ? words.yes : typeof value === "string" ? pair(type && this.options(type)[value] || { zh: value, en: value }) : asWritten(text(value));
+  }
+  rivals(): Child {
+    const { page, screen } = this;
+    return page.rivals.value.map(rival => {
+      const { path, field, long, here, other } = rival, name = pair(rival.name), stamps = { name, mine: this.wrote(here.wrote), theirs: this.wrote(other.wrote) }, ready = !long || other.text !== undefined, key = `rival:${path}:${other.wrote.act}`;
+      const free = ready && (!page.data.fields[field]?.write || page.may(field)), settle = (take: "this" | "other") => ({ event }: From) => page.settle(rival, take, event);
+      return [
+        h(AlertBar, { key, tone: "warn", text: long ? fill(words.versionsLong, stamps) : fill(words.versions, { ...stamps, here: this.version(rival, here), other: this.version(rival, other) }),
+          ...(free && { exits: [{ label: words.keep, onPress: settle("this") }, { label: words.takeOther, onPress: settle("other") }] as const }) }),
+        long && ready && h(Disclosure, { key: `${key}:text`, title: fill(words.otherVersion, { name }), open: this.#other }, h(Native, { mount: (element: HTMLElement, life: Life) => { screen.writing(life).show(element, { text: other.text!, shape: "long" }); } })),
+      ];
+    });
+  }
+  readonly #other = state(true);
+
   lineWords(line: Line): Words {
     return fill(pair(line.words), Object.fromEntries(Object.entries(line.with ?? {}).map(([name, one]) => [name, typeof one !== "object" ? one : "day" in one ? both(language => formatDay(one.day, language)) : "person" in one ? asWritten(this.source.nameOf("person", one.person)) : one.title])));
   }
@@ -209,9 +250,11 @@ export class PageView extends View {
   }
 
   troubles(): Child {
-    return [...this.page.troubles.value].map(([spot, reason]) => {
-      const field = this.page.data.fields[spot], name = field ? this.nameOf(spot) : undefined;
-      return h(AlertBar, { key: `trouble:${spot}`, tone: "crit", text: name ? fill(words.refused, { field: name, reason: pair(reason) }) : fill(words.stepRefused, { reason: pair(reason) }), onDismiss: () => { this.page.forget(spot); } });
+    const { page } = this, item = shownOf(page.now.value)?.item;
+    return [...page.troubles.value].map(([spot, { says, wanted }]) => {
+      const name = page.data.fields[spot] ? this.nameOf(spot) : undefined, value = wanted && this.said(spot, wanted.value);
+      const exits = wanted && item && page.may(spot) ? { exits: [{ label: value ? fill(words.anyway, { value }) : words.clearAnyway, onPress: ({ event }: From) => page.change(spot, wanted.value, event, item) }] as const } : {};
+      return h(AlertBar, { key: `trouble:${spot}`, tone: "crit", text: name ? fill(words.refused, { field: name, reason: pair(says) }) : fill(words.stepRefused, { reason: pair(says) }), ...exits, onDismiss: () => { page.forget(spot); } });
     });
   }
 
@@ -240,13 +283,18 @@ export class PageView extends View {
     const changes: Words = [[...few.map(one => one[0]), ...rest ? [fill(words.many, { n: rest })[0]] : []].join("、"), [...few.map(one => one[1]), ...rest ? [fill(words.many, { n: rest })[1]] : []].join(", ")];
     return [
       again ? h(AlertBar, { key: "question", tone: "warn", text: fill(words.again, { what: changes }), exits: [{ label: words.seen, onPress: () => { this.page.look(); } }, { label: words.drop, onPress: drop }] })
-        : fields.length > 0 && h(AlertBar, { key: "since", tone: "warn", text: fill(words.since, { names: this.fieldNames(fields) }) }),
+        : fields.length > 0 && h(AlertBar, { key: "since", tone: "warn", text: fill(this.workspace === "solo" ? words.sinceAlone : words.since, { names: this.fieldNames(fields) }) }),
       along.length > 0 && sentence(pair(step.along!.name), {}),
       along.length > 0 && list<Seen>({ ...this.along(step), rows: along, ...(!step.along!.whole && { chosen: this.chosen }) }),
       !again && (step.words ? this.reason(step) : h(ActionRow, { key: "answer", label: name },
         h(Button, { key: "yes", icon: step.icon, tone: "main", label: this.yes(name, step), onPress: (from: From) => this.page.confirm("", this.chosen.peek(), from.event) }),
         h(Button, { key: "no", label: words.drop, onPress: drop }))),
     ];
+  }
+  answer(event: unknown): boolean {
+    const question = this.page.question.peek();
+    if (question && !question.step.words) void this.page.confirm("", this.chosen.peek(), event);
+    return question !== null;
   }
   yes(name: Words, { along }: Step): Words {
     const n = !along ? 0 : along.whole ? along.items.length : this.chosen.value.size;
@@ -262,10 +310,12 @@ export class PageView extends View {
     const { page, screen } = this, { words: asked } = step;
     return h(Native, { key: `reason:${step.id}`, mount: (element: HTMLElement, life: Life) => {
       const label = screen.say(pair(asked!.name));
-      screen.writing(life).composer(element, {
+      const composer = screen.writing(life).composer(element, {
         shape: "short", label, hint: label, draft: this.draft(`step:${step.id}`), sendLabel: screen.say(pair(step.name)), ...(!asked!.needed && { sendEmpty: screen.say(pair(step.name)) }), onCancel: () => { page.drop(); },
-        send: async typed => await page.confirm(typed, this.chosen.peek(), null) ? { done: true } : { failed: screen.say(pair(page.troubles.peek().get(step.id) ?? { zh: words.gone[0], en: words.gone[1] })) },
-      }).field.focus();
+        send: async typed => await page.confirm(typed, this.chosen.peek(), null) ? { done: true } : { failed: screen.say(pair(page.troubles.peek().get(step.id)?.says ?? { zh: words.gone[0], en: words.gone[1] })) },
+      });
+      life.own(page.writes({ settle: () => composer.settle(), get field() { return !composer.field.empty; } }));
+      composer.field.focus();
     } });
   }
 
@@ -275,17 +325,18 @@ export class PageView extends View {
     if (found) return found;
     const at = (row: Row) => (page.rows[name]!.peek() ?? []).findIndex(one => one.key === row.key);
     const actions = (row: Row): readonly ToolbarAction[] => {
+      if (!page.writable) return [];
       const place = at(row), last = (page.rows[name]!.peek()?.length ?? 0) - 1, mayMove = data.move && page.may(name);
       return [
-        ...mayMove && place > 0 ? [{ id: "up", icon: "arrow-up", label: words.up, onPress: () => page.move(name, place, place - 1) }] : [],
-        ...mayMove && place < last ? [{ id: "down", icon: "arrow-down", label: words.down, onPress: () => page.move(name, place, place + 1) }] : [],
-        ...row.remove ? [{ id: "remove", icon: "x", label: pair(row.remove.name), onPress: () => page.remove(name, row) }] : [],
+        ...mayMove && place > 0 ? [{ id: "up", icon: "arrow-up", label: words.up, onPress: ({ event }: From) => page.move(name, place, place - 1, event) }] : [],
+        ...mayMove && place < last ? [{ id: "down", icon: "arrow-down", label: words.down, onPress: ({ event }: From) => page.move(name, place, place + 1, event) }] : [],
+        ...row.remove ? [{ id: "remove", icon: "x", label: pair(row.remove.name), onPress: ({ event }: From) => page.remove(name, row, event) }] : [],
       ];
     };
     found = {
       label: pair(data.name), place: `detail.${page.data.kind}.${name}`, id: row => row.key, name: row => row.title, done: row => row.over === true, empty: pair(data.empty ?? { zh: words.nothing[0], en: words.nothing[1] }), actions,
       facts: [{ id: "under", name: words.facts, width: 168, end: true, draw: row => row.under ? this.lineWords(row.under) : null }],
-      sign: row => row.tick?.step ? h(UnfoldingAction, { icon: row.tick.done ? "circle-check" : "circle", words: "icon", label: pair(row.tick.step.name), onPress: (from: From) => this.take(row.tick!.step!, from) }) : row.mark && h(StateMark, { state: row.mark, words: "hidden" }),
+      sign: row => row.tick?.step && page.writable ? h(UnfoldingAction, { icon: row.tick.done ? "circle-check" : "circle", words: "icon", label: pair(row.tick.step.name), onPress: (from: From) => this.take(row.tick!.step!, from) }) : row.mark && h(StateMark, { state: row.mark, words: "hidden" }),
       after: row => row.mark && row.tick?.step && !["todo", "done"].includes(row.mark) ? h(StateMark, { state: row.mark }) : null,
       onOpen: row => row.item && this.go(row.item.key),
     };
@@ -294,10 +345,11 @@ export class PageView extends View {
   }
   add(part: Part, close: () => void): Child {
     const { page } = this, { data, name } = part, can = data.add as { readonly typed?: unknown; readonly chosen?: unknown };
-    return this.picks(name, pair(data.add!.name), () => can.chosen ? page.choices(name) : [], () => [], value => { void page.add(name, { one: value as Seen }); }, close, can.typed ? { make: typed => { void page.add(name, { words: typed }); } } : {});
+    return this.picks(name, pair(data.add!.name), () => can.chosen ? page.choices(name) : [], () => [], (value, _had, event) => { void page.add(name, { one: value as Seen }, event); }, close, can.typed ? { make: (typed, event) => { void page.add(name, { words: typed }, event); } } : {});
   }
   mark(name: string): Child {
     return h(Native, { key: "mark", mount: (element: HTMLElement, life: Life) => {
+      element.dataset["part"] = name;
       life.effect(() => { if (this.screen.desk.at.value?.split("/")[0] === name) { this.#open[name]!.value = true; element.scrollIntoView({ block: "center" }); } });
     } });
   }
@@ -331,6 +383,7 @@ export class PageView extends View {
       this.sentence(said.words, stateWord),
       now.fate === "deleted" && h(AlertBar, { key: "deleted", tone: "warn", text: words.deleted }),
       ...shown.lines.slice(0, 3).map((line, at) => this.line(line, at)),
+      this.rivals(),
       this.troubles(),
       page.question.value ? this.question() : this.steps(this.adds(add, page.parts, (part, close) => this.add(part, close))),
       this.facts(facts),
@@ -339,8 +392,8 @@ export class PageView extends View {
     ];
   }
   aside(): Child {
-    if (!shownOf(this.page.now.value)) return undefined;
-    return this.arranged.value.beside.map(name => this.part(this.page.parts.find(part => part.name === name)!));
+    const { beside } = this.arranged.value;
+    return !shownOf(this.page.now.value) || !beside.length ? undefined : beside.map(name => this.part(this.page.parts.find(part => part.name === name)!));
   }
 }
 
@@ -352,10 +405,18 @@ export class BlankView extends View {
   constructor(screen: Screen, blank: Blank, life: Life) {
     const { stay } = blank;
     super(screen, {
-      data: blank.data, key: blank.key, values: () => blank.values.value, change: (name, value) => { blank.change(name, value); }, may: name => blank.may(name), mayMake: name => blank.mayMake(name), make: (name, words) => blank.make(name, words),
+      data: blank.data, key: blank.key, values: () => blank.values.value, seen: () => null, change: (name, value) => blank.change(name, value), may: name => blank.may(name), mayMake: name => blank.mayMake(name), make: (name, words, event) => blank.make(name, words, event),
       choices: name => blank.code.choices(name, null, stay), nameOf: (name, value) => blank.code.nameOf(name, value, stay),
     }, stay.workspace.kind, life, Object.keys(blank.data.parts));
     this.blank = blank;
+    let had: HTMLElement | null = null;
+    life.effect(() => {
+      const held = blank.busy.value, element = this.form?.layer.element;
+      if (!element) return;
+      if (held) had = element.ownerDocument.activeElement as HTMLElement | null;
+      element.toggleAttribute("inert", held);
+      if (!held && had?.isConnected) had.focus({ preventScroll: true });
+    });
   }
 
   typing(name: string, shape: "line" | "long", hint: Name | undefined): Child {

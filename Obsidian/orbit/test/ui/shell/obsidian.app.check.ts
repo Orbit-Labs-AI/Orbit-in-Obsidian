@@ -1,4 +1,4 @@
-// The shell in the real Obsidian, in an isolated profile and vault, with a module of the tests: node test/ui/shell/obsidian.app.check.ts [ways|states|restart|note|phone] [folder for pictures]
+// The shell in the real Obsidian, in an isolated profile and vault, with a module of the tests: node test/ui/shell/obsidian.app.check.ts [ways|states|offered|lost|restart|note|phone] [folder for pictures]
 import assert from "node:assert/strict";
 import { join } from "node:path";
 import { Cdp } from "../../../../orbit-collab-core/e2e/host.mjs";
@@ -45,9 +45,9 @@ const openWith = async (filter: string) => {
 const steps: [string, () => Promise<void>][] = [];
 const step = (name: string, work: () => Promise<void>) => steps.push([name, work]);
 const session = await openOrbitApp({ name: "shell-" + scenario, deadlineMs: 170_000, seedFiles: { "Beta.md": "words in beta\n",
-  "Alpha.md": "# Alpha\n\n```orbit-sample\nhello\n```\n", ".obsidian/hotkeys.json": JSON.stringify({ "orbit-old:open-list": [{ modifiers: ["Mod", "Shift"], key: "9" }] }),
+  "Alpha.md": "# Alpha\n\n```orbit-sample\nhello\n```\n", "Crew.md": "# Together\n\n```orbit-crew\nours\n```\n\n```orbit-desk\nmine\n```\n", ".obsidian/hotkeys.json": JSON.stringify({ "orbit-old:open-list": [{ modifiers: ["Mod", "Shift"], key: "9" }] }),
 } });
-await installWith(session.pluginDir, "../../test/ui/shell/index.ts");
+await installWith(session.pluginDir, "../../test/ui/shell/index.ts", ["offered", "lost"].includes(scenario) ? "withEdges" : "modules");
 const hand = new Hand((method, params) => session.host.cdp!.send(method, params), pictures);
 
 if (scenario === "ways") {
@@ -112,7 +112,7 @@ if (scenario === "ways") {
     const off = await standing(hand);
     assert.deepEqual([off.commands, off.signs], [0, 0]);
     await hand.press("switch on", "Switch on");
-    await hand.until("the view is back", () => document.querySelector(".orbit-sample-words")?.textContent === "List menu");
+    await hand.until("the view is back", () => document.querySelector(".orbit-sentence-pattern")?.textContent === "List menu");
     await hand.until("the sign is back", () => document.querySelector('.side-dock-ribbon-action[aria-label="Open the sample list"]'));
     assert.deepEqual({ ...await standing(hand), drawn: 0 }, { ...before, drawn: 0 });
   });
@@ -126,7 +126,7 @@ if (scenario === "ways") {
     await hand.picture("failed");
     await hand.run(() => { (window as any).orbitSample.fail = false; });
     await hand.press("again", "Try again");
-    await hand.until("the view is back", () => document.querySelector(".orbit-sample-words")?.textContent === "List menu");
+    await hand.until("the view is back", () => document.querySelector(".orbit-sentence-pattern")?.textContent === "List menu");
   });
   step("in a second window the view, its messages and its dialogs stand there, and closing it ends the view", async () => {
     const second = await other(session, () => hand.run(() => { const { workspace } = (window as any).app; workspace.moveLeafToPopout(workspace.getLeavesOfType("orbit-sample.list").find((leaf: any) => leaf.getViewState().state.input?.filter === "menu")); }));
@@ -142,10 +142,119 @@ if (scenario === "ways") {
     await hand.run(async () => { const { orbit } = (window as any).app.plugins.plugins.orbit.running; await orbit.me.call(orbit.named("runtime.switch-module"), { module: "sample", on: false, for: "device" }, { press: orbit.press() }); });
     await second.until("it is off there too", shows, "Sample is switched off.");
     await second.press("switch on", "Switch on");
-    await second.until("the view is back there", () => document.querySelector(".orbit-sample-words")?.textContent === "List menu");
+    await second.until("the view is back there", () => document.querySelector(".orbit-sentence-pattern")?.textContent === "List menu");
     const ended = await hand.run(() => (window as any).orbitSample.ended.length);
     await hand.run(() => { const { workspace } = (window as any).app; workspace.floatingSplit.children[0].win.close(); });
     await hand.until("the view has ended", (ended: number) => (window as any).orbitSample.ended.length > ended, ended);
+  });
+} else if (scenario === "offered") {
+  const ways = () => hand.run(() => {
+    const { commands, workspace } = (window as any).app, ours = /^(edges|desk|pocket|crew)\./;
+    return {
+      signs: workspace.leftRibbon.items.filter((one: any) => one.id.startsWith("orbit:") && one.buttonEl?.isConnected).map((one: any) => one.id.slice(6)).filter((one: string) => one !== "Open the sample list" && one !== "Open Desk extra").sort(),
+      commands: Object.values<any>(commands.commands).filter(({ id }) => id.startsWith("orbit:") && ours.test(id.slice(6))).filter(one => one.checkCallback(true)).map(({ id }) => id.slice(6)).sort(),
+    };
+  });
+  const deny = (denied: string[], tell = true) => hand.run(async (denied, tell) => { (window as any).orbitEdges.denied = denied; const { orbit } = (window as any).app.plugins.plugins.orbit.running; if (tell) orbit.rightsChanged(); await orbit.still(); }, denied, tell);
+  const all = { signs: ["Choose an item", "Guarded act", "Open Desk tool"], commands: ["desk.open", "edges.choose", "edges.guarded"] };
+  step("ribbon and commands hold only what can be done here, now, by this person", async () => {
+    assert.deepEqual(await ways(), all);
+    await hand.picture("ribbon");
+    await deny(["edges.guarded"]);
+    assert.deepEqual(await ways(), { signs: ["Choose an item", "Open Desk tool"], commands: ["desk.open", "edges.choose"] });
+    await deny([]);
+    assert.deepEqual(await ways(), all);
+  });
+  step("asked again at the press, it says why it is not done", async () => {
+    await deny(["edges.guarded"], false);
+    await hand.press("sign", "Guarded act");
+    await hand.until("the reason is said", shows, "The keeper does not allow this.");
+    await quietly(hand);
+    await deny([]);
+    await hand.press("sign", "Guarded act");
+    await hand.until("it is done", () => (window as any).orbitEdges.did.includes("guarded"));
+  });
+  step("the menu of a file asks with this file, and again at the press", async () => {
+    await deny(["edges.mark:Beta.md"]);
+    await hand.press("file", "Beta", "right");
+    await hand.until("the menu stands", () => [...document.querySelectorAll<HTMLElement>(".menu-item")].some(one => one.innerText.trim() === "Handle this note"));
+    assert.equal(await hand.run(() => [...document.querySelectorAll<HTMLElement>(".menu-item")].some(one => one.innerText.trim() === "Mark this note")), false);
+    await hand.key("Escape", "Escape", 27);
+    await hand.press("file", "Alpha", "right");
+    await deny(["edges.mark:Alpha.md"], false);
+    await hand.press("line", "Mark this note");
+    await hand.until("the reason is said", shows, "The keeper does not allow this.");
+    assert.equal(await hand.run(() => (window as any).orbitEdges.did.some((one: string) => one.startsWith("mark"))), false);
+    await deny([]);
+  });
+} else if (scenario === "lost") {
+  const show = (type: string, state: object = {}) => hand.run(async (type, state) => { await (window as any).app.workspace.getLeaf("tab").setViewState({ type, active: true, state }); }, type, state);
+  const pane = () => hand.run(() => { const { view } = (window as any).app.workspace.activeLeaf; return { says: view.contentEl.querySelector(".orbit-empty-state-reason")?.innerText, buttons: [...view.contentEl.querySelectorAll("button")].map((one: any) => one.innerText.trim()), state: view.leaf.getViewState().state }; });
+  const turn = (module: string, on: boolean) => hand.run(async (module, on) => { const { orbit } = (window as any).app.plugins.plugins.orbit.running; await orbit.me.call(orbit.named("runtime.switch-module"), { module, on, for: "device" }, { press: orbit.press() }); await orbit.still(); }, module, on);
+  step("each reason has its own sentence, and only what the person can change has a button", async () => {
+    await show("orbit-desk.view");
+    await hand.until("the view stands", shows, "Desk tool stands here.");
+    await turn("desk", false);
+    await hand.until("it is off", shows, "Desk tool is switched off.");
+    assert.deepEqual((await pane()).buttons, ["Switch on"]);
+    await hand.press("on", "Switch on");
+    await hand.until("the view is back", shows, "Desk tool stands here.");
+    for (const [type, says] of [["orbit-pocket.view", "Pocket tool does not work on this device."], ["orbit-crew.view", "Crew board is not for this workspace."]] as const) {
+      await show(type);
+      await hand.until("it says why", shows, says);
+      assert.deepEqual((await pane()).buttons, [], says);
+    }
+    await hand.picture("elsewhere");
+  });
+  step("what stands on a module that is off names each one that has to be switched on, in turn", async () => {
+    await turn("ondesk", false);
+    await turn("desk", false);
+    await show("orbit-ondesk.view");
+    await hand.until("the lower one is named", shows, "Desk tool is switched off.");
+    await hand.press("on", "Switch on");
+    await hand.until("then this one", shows, "Desk extra is switched off.");
+    await hand.press("on", "Switch on");
+    await hand.until("the view stands", shows, "Desk extra stands here.");
+  });
+  step("input that is no longer valid stays in the layout, the module is not asked, and the way back opens", async () => {
+    await show("orbit-edges.one", { input: { id: 999 } });
+    await hand.until("it says so", shows, "What was open here can't be found.");
+    await hand.picture("lost");
+    const lost = { says: "What was open here can't be found.", buttons: ["Choose an item", "Close"], state: { input: { id: 999 } } };
+    assert.deepEqual(await pane(), lost);
+    await hand.run(async () => { await (window as any).app.workspace.saveLayout(); });
+    await session.relaunch();
+    await ready(hand);
+    await hand.until("it says so again", shows, lost.says);
+    assert.deepEqual(await pane(), lost);
+    assert.deepEqual(await hand.run(() => (window as any).orbitEdges.drawn.filter((one: string) => one.startsWith("edges.one"))), []);
+    await hand.press("back", "Choose an item");
+    await hand.until("one can choose", shows, "All items stands here.");
+    await show("old-edges-one", { id: "kept", oldSort: "asc" });
+    await hand.until("the old layout still knows its item", shows, "One item stands here.");
+    assert.deepEqual((await pane()).state, { input: { id: "kept" } });
+  });
+  step("a block of a team feature stays the text it is for somebody alone, and is drawn for a team", async () => {
+    const look = (mode: string) => hand.run(async mode => { const { workspace, vault } = (window as any).app; await workspace.getLeaf("tab").openFile(vault.getAbstractFileByPath("Crew.md"), { state: { mode, source: false } }); }, mode);
+    await look("preview");
+    await hand.until("the other block is drawn", () => (window as any).app.workspace.activeLeaf.view.contentEl.innerText.includes("Desk tool stands here."));
+    assert.equal(await hand.run(() => (window as any).app.workspace.activeLeaf.view.contentEl.querySelector("pre > code.language-orbit-crew")?.textContent.trim()), "ours");
+    await hand.picture("alone");
+    await look("source");
+    await hand.until("the other block is drawn in the editor", () => (window as any).app.workspace.activeLeaf.view.contentEl.querySelector(".block-language-orbit-desk"));
+    assert.equal(await hand.run(() => (window as any).app.workspace.activeLeaf.view.contentEl.querySelectorAll(".block-language-orbit-crew").length), 0);
+    await hand.run(async () => {
+      const { plugins } = (window as any).app;
+      await plugins.disablePlugin("orbit");
+      let kept: any;
+      Object.defineProperty(plugins.plugins, "orbit", { configurable: true, enumerable: true, get: () => kept, set: next => { if (next) next.setup.workspace = { kind: "team", name: "Crew" }; kept = next; } });
+      await plugins.enablePlugin("orbit");
+    });
+    await hand.until("the kernel runs for a team", () => (window as any).app.plugins.plugins.orbit?.running?.orbit.me.workspace.kind === "team");
+    await hand.until("the block is drawn in the open editor", () => (window as any).app.workspace.activeLeaf.view.contentEl.querySelector(".block-language-orbit-crew")?.innerText.includes("Crew board stands here."));
+    await look("preview");
+    await hand.until("the block is drawn in reading view", () => (window as any).app.workspace.activeLeaf.view.contentEl.innerText.includes("Crew board stands here."));
+    await hand.picture("team");
   });
 } else if (scenario === "restart") {
   step("after a restart the views come back with their input, and an old view type opens the new one", async () => {
@@ -181,7 +290,7 @@ if (scenario === "ways") {
       assert.deepEqual(await standing(hand), { commands: 0, types: 0, signs: 0, drawn: 0 });
       await hand.run(async () => { await (window as any).app.plugins.enablePlugin("orbit"); });
       await ready(hand);
-      await hand.until("the view is back", () => document.querySelector(".orbit-sample-words"));
+      await hand.until("the view is back", () => document.querySelector(".orbit-sentence-pattern"));
     }
   });
 } else if (scenario === "note") {

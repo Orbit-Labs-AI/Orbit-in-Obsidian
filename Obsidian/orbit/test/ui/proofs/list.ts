@@ -37,6 +37,28 @@ const visible = (id: string) => { const row = document.querySelector(`[data-id="
 const scroll = async (screen: Screen, top: number) => { await screen.run((top: number) => { document.querySelector("#list")!.scrollTop = top; }, top); await screen.rest(20); };
 
 export const list: readonly Proof[] = [
+  { name: "a list begins where its owner says one had read, says where one has scrolled to, and forgets it at the top", async run({ screen }) {
+    await screen.run(() => {
+      const rows = Array.from({ length: 900 }, (_, index) => ({ id: `r${index}`, name: `${index} ${index % 3 ? "校对" : "Recalculate the autumn body-condition index for five affected shorebird species, then tell the others"}` })), sight = orbit.state<string | null>(null), shown = orbit.state(true);
+      Object.assign(window, { reading: { sight, shown } });
+      orbit.stand("reading", () => shown.value ? orbit.list({ label: ["列表", "List"], place: "reading", empty: ["空", "Empty"], rows, id: row => row.id, name: row => row.name, facts: [], sight }) : null, "height:480px;width:520px;overflow:auto");
+    });
+    type Reading = { reading: { sight: { value: string | null }; shown: { value: boolean } } };
+    const sight = () => (window as unknown as Reading).reading.sight.value, seen = () => { const box = document.querySelector("#reading")!.getBoundingClientRect(); return [...document.querySelectorAll<HTMLElement>("#reading .orbit-list-line")].filter(line => { const at = line.getBoundingClientRect(); return at.top >= box.top && at.bottom <= box.bottom; }).map(line => line.dataset.id!); };
+    await screen.rest(80);
+    assert.equal(await screen.run(sight), null);
+    await screen.run(() => { document.querySelector("#reading")!.scrollTop = 14_000; });
+    await screen.rest(120);
+    const before = await screen.run(seen), last = await screen.run(sight);
+    assert.ok(before.length > 3 && last === before.at(-1), `${last} of ${before}`);
+    await screen.run(async () => { const { shown } = (window as unknown as Reading).reading; shown.value = false; await new Promise(done => setTimeout(done, 60)); document.querySelector("#reading")!.scrollTop = 0; shown.value = true; });
+    await screen.rest(200);
+    const again = await screen.run(seen);
+    assert.ok(again.includes(last!) && again.filter(id => before.includes(id)).length >= before.length - 1, `${before} and then ${again}`);
+    await screen.run(() => { document.querySelector("#reading")!.scrollTop = 0; });
+    await screen.rest(120);
+    assert.equal(await screen.run(sight), null);
+  } },
   { name: "of ten thousand rows only the seen ones are in the page, in the scroll bar of the place around it, and the last one can be reached", async run({ screen }) {
     await screen.run(long, 10_000);
     await screen.rest(60);

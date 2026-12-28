@@ -31,7 +31,7 @@ export const PlainField = component({
     label: s.words(),
     value: s.bound(s.text()),
     kind: s.preset(s.choice("words", "literal", "url", "path", "secret", "number", "slider", "code"), "literal"),
-    place: s.preset(s.choice("dialog", "settings", "cell"), "dialog"),
+    place: s.preset(s.choice("dialog", "settings", "cell", "slip"), "dialog"),
     note: s.optional(s.words()),
     placeholder: s.optional(s.words()),
     problem: s.optional(s.words()),
@@ -49,6 +49,12 @@ export const PlainField = component({
     scope: s.optional(s.choice("team", "person", "device")),
     onReset: s.optional(s.act()),
     changed: s.optional(s.own<ForeignEdit>()),
+    /** Who wrote what is stored now, named when it stands against what is typed. */
+    changedBy: s.optional(s.words()),
+    /** Where words wait that were typed and not saved, when the field has gone. Without it they go with the field. */
+    keep: s.optional(s.own<Keep>()),
+    /** What was taken goes elsewhere, such as into a list, and the field is empty again. */
+    clears: s.preset(s.flag(), false),
     first: s.preset(s.flag(), false),
   },
   words: {
@@ -86,6 +92,7 @@ export const PlainField = component({
     changed: ["编辑期间收到他人改动", "Foreign edit while typing"],
     settings: ["设置行布局", "Settings row alignment"],
     cell: ["表格单元格紧凑布局", "Compact table cell alignment"],
+    slip: ["浮卡里，纠错写在字段下面", "In a slip, with what is wrong below it"],
   },
 }, ui => {
   const ids = fieldIds(ui);
@@ -94,10 +101,10 @@ export const PlainField = component({
   const wrapBox = createRef<HTMLDivElement>();
   const revealed = state(false);
   const wrapped = state(true);
-  const memoryKeep: Keep = { read: () => null, write: () => true };
   const initial = ui.props.peek();
+  const waiting: Keep = initial.keep ?? { read: () => null, write: () => true };
   let boundRef = initial.value;
-  let draft = new Draft("plain", { value: initial.value.peek() }, memoryKeep, ui.host.clock);
+  let draft = new Draft("plain", { value: initial.value.peek() }, waiting, ui.host.clock);
   const field = () => draft.fields.value;
   let syncing = false;
   let ended = false;
@@ -119,10 +126,12 @@ export const PlainField = component({
     if (syncing) return;
     if (bound !== boundRef) {
       boundRef = bound;
-      draft = new Draft("plain", { value: incoming }, memoryKeep, ui.host.clock);
+      draft = new Draft("plain", { value: incoming }, waiting, ui.host.clock);
       return;
     }
-    if (!externalDraft()) draft.follow({ value: incoming });
+    /** Where every letter is stored at once, what the member reads back when the owner draws again are his own words and no news. */
+    const own = !ui.props.peek().onCommit && incoming === field().peek();
+    if (!externalDraft() && !own) draft.follow({ value: incoming });
   });
 
   const localCheck = (raw: string): Words | undefined => {
@@ -195,11 +204,15 @@ export const PlainField = component({
         syncOk = true;
       }
     });
-    if (syncOk && !isAsync && ui.props.peek().value.peek() === boundBefore && !ui.props.peek().problem) {
+    if (syncOk && !isAsync && !ui.props.peek().clears && ui.props.peek().value.peek() === boundBefore && !ui.props.peek().problem) {
       syncBound(raw);
     }
     void run.then(outcome => {
       if (ended || (outcome !== "stored" && outcome !== "stored, but newer input waits")) return;
+      if (ui.props.peek().clears) {
+        if (outcome === "stored") draft.follow({ value: "" });
+        return;
+      }
       if (isAsync && ui.props.peek().value.peek() === boundBefore && !ui.props.peek().problem) syncBound(raw);
     });
   };
@@ -308,6 +321,7 @@ export const PlainField = component({
       }
       : (!ext && f.overtaken.value
         ? {
+          who: props.changedBy,
           value: kind === "secret" ? "••••••" : f.stored.value,
           keep: () => {
             f.insist();
@@ -449,7 +463,12 @@ export const PlainField = component({
       onFocusOut,
     },
     createElement(Field, {
-      label, place, note, problem: err, locked, scope, onReset, changed: shownChanged,
+      label, place, note, problem: err, locked, scope, changed: shownChanged,
+      onReset: onReset && (() => {
+        revertToStored();
+        onReset();
+        (kind === "code" ? areaRef.current : inputRef.current)?.focus();
+      }),
       framed: kind !== "code" && kind !== "slider",
       invalid: Boolean(err),
       controlId: ids.control,

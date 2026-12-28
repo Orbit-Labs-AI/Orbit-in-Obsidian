@@ -9,8 +9,8 @@ export const PAGES: readonly Page[] = [
       "en": "General"
     },
     "what": {
-      "zh": "Orbit 说什么语言、长什么样子，这个仓库给谁用。",
-      "en": "How Orbit speaks and looks, and whom this vault is for."
+      "zh": "Orbit 用什么语言，笔记正文有多宽。",
+      "en": "Orbit's language, and how wide note text is."
     },
     "tells": "identity.workspace",
     "groups": [
@@ -38,8 +38,8 @@ export const PAGES: readonly Page[] = [
       }
     ],
     "advanced": {
-      "zh": "状态栏里显示什么，外观由谁决定。",
-      "en": "What the status bar shows, and who decides the look."
+      "zh": "状态栏里不显示什么，外观由谁决定。",
+      "en": "What the status bar leaves out, and who decides the look."
     }
   },
   {
@@ -67,8 +67,8 @@ export const PAGES: readonly Page[] = [
       "en": "Sync and backup"
     },
     "what": {
-      "zh": "这台设备怎样与其他设备保持一致，旧版本在哪里。",
-      "en": "How devices stay in step, and earlier versions."
+      "zh": "这台设备怎样与其他设备保持一致。",
+      "en": "How this device stays in step with your others."
     },
     "tells": "sync.method",
     "module": "sync",
@@ -326,8 +326,8 @@ export const PAGES: readonly Page[] = [
       "en": "GitHub"
     },
     "what": {
-      "zh": "用哪个账号查看和发布仓库里的内容。",
-      "en": "Which account reads and publishes to repositories."
+      "zh": "Orbit 怎样连接 GitHub。",
+      "en": "How Orbit connects to GitHub."
     },
     "parts": [
       "forge.account"
@@ -419,8 +419,8 @@ export const PAGES: readonly Page[] = [
       "en": "Maintenance"
     },
     "what": {
-      "zh": "版本、修复和使用数据。",
-      "en": "Version, repair and usage data."
+      "zh": "是否发送使用数据。",
+      "en": "Whether usage data is sent."
     },
     "parts": [
       "system.state"

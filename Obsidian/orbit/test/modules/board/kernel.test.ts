@@ -4,9 +4,11 @@ import { boardModule, countWaiting, looks, moveCard, updateLook } from "../../..
 import { detailModule } from "../../../src/contracts/detail.ts"
 import { editorModule } from "../../../src/contracts/editor.ts"
 import { createProject } from "../../../src/contracts/project.ts"
-import { archiveTask, createTask, submitTask, tasks, updateTask, type TaskKey } from "../../../src/contracts/task.ts"
+import { archiveTask, createTask, submitTask, tasks, updateTask, type Task, type TaskKey } from "../../../src/contracts/task.ts"
 import { undo, type Module, type Orbit, type Refusal } from "../../../src/kernel/index.ts"
 import { asAct, dropOf } from "../../../src/modules/board/moves.ts"
+import type { Board } from "../../../src/modules/board/view/board.ts"
+import { lineOf } from "../../../src/modules/board/view/rows.ts"
 import { Tasks } from "../../../src/modules/board/tasks.ts"
 import { Hub } from "../../kit/world/carriers.ts"
 import { Device as Alone, World } from "../../kit/world/world.ts"
@@ -82,7 +84,7 @@ test("the board remembers on this device how it looked, and forgets it on demand
   strictEqual(me.get(looks, place)!.changed, null)
 })
 
-test("two people apart: one moves a card, the other renames it; both hold, and the Undo of the move leaves the new name", async () => {
+async function apart() {
   const world = new World(9), hub = new Hub(world), desks: { readonly device: Member; readonly orbit: Orbit }[] = []
   for (const name of ["ada", "bob"]) {
     const device = new Member(world, [project, module, ...beside, board], name), orbit = await device.open()
@@ -92,6 +94,24 @@ test("two people apart: one moves a card, the other renames it; both hold, and t
   const meet = async () => { for (let round = 0; round < 2; round++) for (const { device } of desks) { await world.finish(hub.meet(device, "git")); await world.run() } }
   const [ada, bob] = desks as [typeof desks[0], typeof desks[0]], key = (await world.finish(ada.orbit.me.call(createTask, { title: "Print the book" }))).out.tasks[0]!
   await meet()
+  return { world, desks, meet, ada, bob, key }
+}
+
+test("a day that two people have set apart from each other is marked on the row, before anything else, until one of them sets it again", async () => {
+  const { world, desks, meet, ada, bob, key } = await apart(), at = ({ me }: Orbit, due: Task["due"]) => world.finish(me.call(updateTask, { tasks: [key], set: { due } }, { expect: [me.get(tasks, key)!.$.revision] }))
+  const lines = () => desks.map(({ orbit: { me, store } }) => { const { items } = new Tasks([...me.all(tasks)], { look: me, me: me.me, device: store.device, workspace: "team", today: "2026-12-29" }); return lineOf({ stay: me, today: { value: "2026-12-29" } } as unknown as Board, items[0]!) })
+  await at(ada.orbit, "2027-01-05")
+  await at(bob.orbit, "2027-01-10")
+  deepStrictEqual(lines(), [null, null])
+  await meet()
+  for (const line of lines()) deepStrictEqual([line?.state, line?.label[1]], ["failed", "Due date: changed differently on two devices; open the task and choose"])
+  await at(ada.orbit, "2027-01-08")
+  await meet()
+  deepStrictEqual(lines(), [null, null])
+})
+
+test("two people apart: one moves a card, the other renames it; both hold, and the Undo of the move leaves the new name", async () => {
+  const { world, desks, meet, ada, bob, key } = await apart()
   const move = dropOf({ key, status: "todo" }, { status: "in-progress", priority: "high" })
   ok(!("refused" in move))
   const { by, input, expect } = asAct(move, [ada.orbit.me.get(tasks, key)!.$.revision]), { act } = await world.finish(ada.orbit.me.call(by, input, { expect, press: ada.orbit.press() }))

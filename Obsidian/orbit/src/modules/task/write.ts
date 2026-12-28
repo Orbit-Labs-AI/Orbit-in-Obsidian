@@ -1,17 +1,24 @@
 import {
-  createTask, finishTask, limits, restoreTask, solo as soloWords, splitTask, tasks, updateTask, type NewTask, type Task, type TaskAction, type TaskKey, type TaskPatch, type taskModule,
+  createTask, finishTask, limits, restoreTask, solo as soloWords, splitTask, submitTask, tasks, updateTask, type NewTask, type Task, type TaskAction, type TaskKey, type TaskPatch, type taskModule,
 } from "../../contracts/task.ts";
+import { noProject, projects } from "../../contracts/project.ts";
 import { Refusal, type Implementation, type Of, type Tx } from "../../kernel/index.ts";
-import { rankAfter } from "../../shared/rank.ts";
+import { knownRank, rankAfter } from "../../shared/rank.ts";
 import { closed, type TaskIndex } from "../../shared/tasks.ts";
-import { accepted, identities } from "../../shared/held.ts";
-import { assignments, denied, rights } from "./rights.ts";
+import { accepted, identities, people } from "../../shared/held.ts";
+import { assignments, denied, rights, unknownPerson } from "./rights.ts";
 import { changed, missing, need, type Work } from "./work.ts";
 
 type Writes = Omit<Implementation<typeof taskModule>["operations"], "getTask" | "getDescription" | "listTasks">;
 type Draft = NewTask & Pick<Of<typeof createTask.input>, "home" | "rank">;
 const refuse = (code: string): never => { throw new Refusal(code, createTask.refuses![code]!); };
 const invalid = () => new Refusal("invalid", { zh: "请列出任务，每个任务只写一次", en: "Name each task once." });
+
+const raise = (error: Refusal): never => { throw error; };
+
+function checkRank(rank: string | null | undefined) {
+  if (rank != null && !knownRank(rank)) throw new Refusal("invalid", { zh: "这个顺序值无效，请重新排序", en: "This isn't a place in the order. Move the task again." });
+}
 
 function unique(keys: readonly TaskKey[]) {
   if (!keys.length || new Set(keys).size !== keys.length) throw invalid();
@@ -39,7 +46,21 @@ export function writes(work: Work): Writes {
   const solo = context.workspace.kind === "solo";
 
   function check(tx: Tx, row: Task, action: TaskAction) {
-    if (!rights(context, tx, tx.by, row, action === "restore").may(action)) throw denied();
+    const { may, refusal } = rights(context, tx, tx.by, row, action === "restore");
+    if (!may(action)) throw refusal(action);
+  }
+
+  function named(tx: Tx, keys: readonly string[] = [], project?: Task["project"]) {
+    const sees = (row: { readonly $?: unknown } | undefined, committed: () => unknown) => row && (!row.$ || committed());
+    for (const key of keys) if (key.startsWith("task:")) {
+      const task = key as TaskKey;
+      if (!sees(tx.get(tasks, task), () => context.get(tasks, task))) throw missing();
+    }
+    if (project && !sees(tx.get(projects, project), () => context.get(projects, project))) throw new Refusal("missing", noProject);
+  }
+
+  function resolved(ids: readonly string[]) {
+    return (people([], who, context.device, () => null, { add: ids }) ?? raise(unknownPerson())).add;
   }
 
   function destination(tx: Tx, key: TaskKey) {
@@ -47,6 +68,13 @@ export function writes(work: Work): Writes {
     if (closed(row) || row.archived) refuse("closed");
     check(tx, row, "attach");
     return row;
+  }
+
+  function holding(tx: Tx, key: TaskKey, set: TaskPatch) {
+    return (set.related?.remove ?? []).flatMap(other => {
+      const end = other.startsWith("task:") ? tx.get(tasks, other as TaskKey) : undefined;
+      return end?.related.includes(key) && context.get(tasks, end.key) ? [end] : [];
+    });
   }
 
   function append(tx: Tx, parent: Task | undefined, project?: Task["project"]) {
@@ -63,6 +91,8 @@ export function writes(work: Work): Writes {
     const { title, private: personal, editing, editors, priority, status, assignees, rank, ...rest } = input;
     if (!title.trim()) refuse("untitled");
     if (personal || parent?.$?.private) refuse("off");
+    checkRank(rank || null);
+    named(tx, [...input.prerequisites ?? [], ...input.related ?? []], input.project);
     if (status === "done" && tx.by.agent) throw new Refusal("person-only", { zh: "只有人能完成任务", en: "Only a person can finish a task." });
     if (solo && (editing || editors)) throw denied();
     const inherited = parent?.$ ? rights(context, tx, tx.by, parent).held : parent;
@@ -72,7 +102,7 @@ export function writes(work: Work): Writes {
       ...rest, title: title.trim(), status: status ?? "todo", priority: priority ?? parent?.priority ?? "none",
       rank: rank ?? "", archived: false, askedBy: tx.by.person, parent: parent?.key ?? null,
       editing: editing === "team" ? null : editing ?? parent?.editing ?? null,
-      editors: editors ?? (editing === undefined ? inherited?.editors ?? [] : []), assignees: assigneesToStore,
+      editors: editors ? resolved(editors) : (editing === undefined ? inherited?.editors ?? [] : []), assignees: assigneesToStore,
     });
     if (!rank) (next ?? append(tx, parent, input.project))(key);
     return key;
@@ -80,19 +110,25 @@ export function writes(work: Work): Writes {
 
   function validateCreated(tx: Tx, keys: TaskKey[]) {
     const rows = keys.map(key => need(tx, key));
-    if (!rows.some(row => row.parent || row.prerequisites.length)) return;
+    const running = tx.by.agent ? rows.filter(row => row.status === "in-progress") : [];
+    if (!running.length && !rows.some(row => row.parent || row.prerequisites.length)) return;
+    for (const { key } of running) tx.change(tasks, key, { status: "todo" });
     const index = work.index(tx);
+    for (const { key } of running) {
+      if (index.waiting(key).length) refuse("waiting");
+      tx.change(tasks, key, { status: "in-progress" });
+    }
     checkBranch(index, keys);
     if (rows.some(row => row.prerequisites.length)) checkEdges(index, "blocks", new Map(rows.map(row => [row.key, row.prerequisites])));
   }
 
-  function apply(tx: Tx, keys: readonly TaskKey[], action: TaskAction, set: TaskPatch, words?: string) {
+  function apply(tx: Tx, keys: readonly TaskKey[], action: TaskAction, set: TaskPatch | ((row: Task) => TaskPatch), words?: string) {
     unique(keys);
     for (const key of keys) {
       const row = need(tx, key);
       if ((action === "submit" || action === "cancel") && closed(row)) refuse("closed");
       check(tx, row, action);
-      tx.change(tasks, key, set);
+      tx.change(tasks, key, typeof set === "function" ? set(row) : set);
     }
     if (words) tx.say(words);
     return { tasks: keys };
@@ -139,7 +175,7 @@ export function writes(work: Work): Writes {
     updateTask(tx, { tasks: keys, set = {}, status, reason }) {
       unique(keys);
       if (set.title !== undefined && !set.title.trim()) refuse("untitled");
-      const still = new Set<TaskKey>(), added = new Map<TaskKey, readonly string[]>();
+      const added = new Map<TaskKey, readonly string[]>();
       const start = new Set<TaskKey>();
       for (const key of keys) {
         const row = need(tx, key);
@@ -154,15 +190,13 @@ export function writes(work: Work): Writes {
         const links = set.prerequisites?.add?.filter(link => !row.prerequisites.includes(link));
         if (links?.length) added.set(key, links);
         if (set.related?.add?.includes(key)) refuse("circle");
+        named(tx, [...links ?? [], ...set.related?.add?.filter(link => !row.related.includes(link)) ?? []]);
         tx.change(tasks, key, { ...set, ...(set.title && { title: set.title.trim() }), ...(transition && !start.has(key) && { status }) });
-        for (const other of set.related?.remove ?? []) {
-          if (!other.startsWith("task:")) continue;
-          const end = tx.get(tasks, other as TaskKey);
-          if (!end?.related.includes(key) || !context.get(tasks, end.key)) continue;
+        if (!tx.by.agent) for (const end of holding(tx, key, set)) {
           if (rights(context, tx, tx.by, end).may("update")) tx.change(tasks, end.key, { related: { remove: [key] } });
-          else still.add(end.key);
         }
       }
+      const still = new Set(keys.flatMap(key => holding(tx, key, set).map(end => end.key)));
       if (added.size) checkEdges(work.index(tx), "blocks", added);
       if (start.size) {
         const index = work.index(tx);
@@ -176,12 +210,14 @@ export function writes(work: Work): Writes {
     },
     moveTask(tx, { tasks: keys, parent, project, rank }) {
       unique(keys);
+      checkRank(rank);
       if (parent) destination(tx, parent);
       const before = parent === undefined ? undefined : work.index(tx);
       const moved = new Map<TaskKey, readonly string[]>();
       for (const key of keys) {
         const row = need(tx, key);
         check(tx, row, "move");
+        if (project !== row.project) named(tx, [], project);
         const old = before?.project(key) ?? null;
         if (parent && parent !== row.parent) moved.set(key, [parent]);
         tx.change(tasks, key, {
@@ -200,15 +236,20 @@ export function writes(work: Work): Writes {
     assignTask(tx, { tasks: keys, add, remove, reason }) {
       unique(keys);
       for (const key of keys) {
-        const { may, change } = rights(context, tx, tx.by, need(tx, key));
-        if (!may("assign", remove) && (add?.length || !may("giveBack", remove))) throw denied();
+        const { may, change, refusal } = rights(context, tx, tx.by, need(tx, key));
+        if (!may("assign", remove) && (add?.length || !may("giveBack", remove))) throw refusal("assign", remove);
         tx.change(tasks, key, { assignees: change(add, remove) });
       }
       if (reason) tx.say(reason);
       return { tasks: keys };
     },
     submitTask(tx, { tasks: keys, report, files }) {
-      return apply(tx, keys, "submit", { status: "in-review", ...(files && { files: { add: files } }) }, report);
+      return apply(tx, keys, "submit", row => {
+        if (report && row.status === "in-review" && !files?.some(file => !row.files.includes(file))) {
+          throw new Refusal("already-submitted", submitTask.refuses!["already-submitted"]!);
+        }
+        return { status: "in-review", ...(files && { files: { add: files } }) };
+      }, report);
     },
     finishTask: {
       async look({ tasks: keys }, eye) {
@@ -237,11 +278,12 @@ export function writes(work: Work): Writes {
     cancelTask: (tx, input) => apply(tx, input.tasks, "cancel", { status: "canceled", accepted: null }, input.reason),
     reopenTask: (tx, input) => apply(tx, input.tasks, "reopen", { status: "todo", accepted: null }, input.reason),
     archiveTask: (tx, input) => apply(tx, input.tasks, "archive", { archived: true }),
-    setAcceptor: (tx, input) => apply(tx, input.tasks, "acceptor", { acceptor: input.acceptor }),
+    setAcceptor: (tx, input) => apply(tx, input.tasks, "acceptor", { acceptor: input.acceptor === null ? null : resolved([input.acceptor])[0]! }),
     setPermission(tx, { tasks: keys, editing, add, remove }) {
-      return apply(tx, keys, "permission", {
-        ...(editing && { editing: editing === "team" ? null : editing }), editors: { ...(add && { add }), ...(remove && { remove }) },
-      });
+      return apply(tx, keys, "permission", row => ({
+        ...(editing && { editing: editing === "team" ? null : editing }),
+        editors: people(row.editors, who, context.device, member => tx.wrote(tasks, row.key, "editors", member), { add, remove }) ?? raise(unknownPerson()),
+      }));
     },
     deleteTask(tx, { tasks: keys, reason }) {
       unique(keys);

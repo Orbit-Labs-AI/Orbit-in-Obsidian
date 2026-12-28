@@ -11,7 +11,7 @@ import type { Shell } from "./ui/shell/shell.ts";
 import type { HostServicesRuntime } from "./platform/services/obsidian.ts";
 
 export default class OrbitPlugin extends Plugin {
-  readonly setup: Setup = {};
+  readonly setup: Omit<Setup, "workspace"> = {};
   running: Running | undefined;
   services: HostServicesRuntime | undefined;
   fields: FieldsService | undefined;

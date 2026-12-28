@@ -15,7 +15,7 @@ const loadFinds = () =>
 test("the settings register passes every rule with zero errors", () => {
   const result = checkSettings();
   assert.deepEqual(result.errors, []);
-  assert.equal(result.summary.settings, 75);
+  assert.equal(result.summary.settings, 74);
   assert.equal(result.summary.pages, 11);
   assert.equal(result.summary.sentences, 368);
 });

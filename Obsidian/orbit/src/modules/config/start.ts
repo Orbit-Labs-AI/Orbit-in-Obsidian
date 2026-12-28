@@ -1,5 +1,5 @@
 import type { Stay, Tx } from "../../kernel/index.ts";
-import { beginStart, finishStart, start, type ModuleState, type Setting, type SettingsPartItem, type SettingsStay, type Stop } from "../../contracts/config.ts";
+import { beginStart, finishStart, start, type ModuleState, type Name, type Setting, type SettingsPartItem, type SettingsStay, type Stop } from "../../contracts/config.ts";
 import { Button, component, h, openDialog, s, SettingIntro, SettingSheet, type Child, type Screens, type Words } from "../../ui/index.ts";
 import { PartRowView, SettingRowView } from "./rows.ts";
 import { matchesWhen } from "./sentence.ts";
@@ -29,12 +29,12 @@ export function finished(tx: Tx, { settings }: Settings): void {
   if (row) tx.change(start, "here", now); else tx.create(start, now, { key: "here" });
 }
 
-type Line = { readonly first: number; readonly id: string } & ({ readonly setting: Setting } | { readonly part: SettingsPartItem });
+type Line = { readonly first: number; readonly id: string } & ({ readonly setting: Setting; readonly feature: Name } | { readonly part: SettingsPartItem });
 /** The settings themselves and the parts of pages that are marked `first`, of the modules that are there and on. */
 export function firstLines(stay: SettingsStay, modules: readonly ModuleState[], parts: readonly SettingsPartItem[]): readonly Line[] {
   const env = { workspace: stay.workspace, form: stay.form, carrier: stay.carrier };
   return [
-    ...modules.filter(({ state }) => state !== "off").flatMap(({ settings = [] }) => settings).filter(({ first, when }) => first !== undefined && matchesWhen(when, env)).map(setting => ({ first: setting.first!, id: setting.id, setting })),
+    ...modules.filter(({ state }) => state !== "off").flatMap(({ settings = [], name }) => settings.filter(({ first, when }) => first !== undefined && matchesWhen(when, env)).map(setting => ({ first: setting.first!, id: setting.id, setting, feature: name }))),
     ...parts.filter(({ data }) => data.first !== undefined && matchesWhen(data.when, env)).map(part => ({ first: part.data.first!, id: part.id, part })),
   ].sort((a, b) => a.first - b.first || (a.id < b.id ? -1 : 1));
 }
@@ -51,7 +51,7 @@ const FirstPage = component({
 }, () => ({ stay, lines, intro, onDone }) => h(SettingSheet, { act: h(Button, { label: words.go, tone: "main", onPress: onDone }) },
   h(SettingIntro, { text: intro }),
   ...lines.map((line): Child => "setting" in line
-    ? h(SettingRowView, { key: line.id, setting: line.setting, stay })
+    ? h(SettingRowView, { key: line.id, setting: line.setting, feature: line.feature, stay })
     : h(PartRowView, { key: line.id, part: line.part, stay }))));
 
 /** What a watch shows at first. */

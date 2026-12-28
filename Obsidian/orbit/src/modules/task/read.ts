@@ -62,7 +62,7 @@ function guidance(row: Task, waits: boolean, may: (action: TaskAction) => boolea
   const denied = work.context.say(work.context.workspace.kind === "solo" ? solo.unavailable : { zh: "目前不能执行此操作", en: "Not available in this state or role" });
   const allowed = new Set<string>(), mayNot: Record<string, string> = {};
   for (const action of Object.keys(taskRights) as (keyof typeof taskRights)[]) {
-    if (action === "policy" || action === "attach") continue;
+    if (action === "policy" || action === "create" || action === "attach") continue;
     const { id } = taskRights[action];
     if (work.context.workspace.kind === "solo" && (action === "permission" || action === "acceptor")) continue;
     if (may(action)) allowed.add(id);

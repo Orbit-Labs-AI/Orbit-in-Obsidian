@@ -1,14 +1,21 @@
-import { deepStrictEqual, ok, strictEqual } from "node:assert/strict";
+import { deepStrictEqual, ok, rejects, strictEqual } from "node:assert/strict";
 import { test } from "node:test";
-import { blanks, detailModule, keepBlank, type Seen, type Text } from "../../../src/contracts/detail.ts";
+import { blanks, detailModule, dropBlank, keepBlank, type Seen, type Text } from "../../../src/contracts/detail.ts";
 import { editorModule } from "../../../src/contracts/editor.ts";
 import { createProject, projectModule, projects } from "../../../src/contracts/project.ts";
-import { archiveTask, createTask, taskModule, tasks, updateTask, type TaskKey } from "../../../src/contracts/task.ts";
-import type { Key, Module, Orbit, Stay } from "../../../src/kernel/index.ts";
+import { archiveTask, createTask, moveTask, taskItem, taskModule, tasks, updateTask, type TaskKey } from "../../../src/contracts/task.ts";
+import { resolveConflict, type Key, type Module, type Orbit, type Stay } from "../../../src/kernel/index.ts";
 import { Blank } from "../../../src/modules/detail/blank.ts";
 import { Desk, type DeskPorts, type Shown } from "../../../src/modules/detail/desk.ts";
-import { Page } from "../../../src/modules/detail/page.ts";
+import { Page, type Rival } from "../../../src/modules/detail/page.ts";
+import { controlOf } from "../../../src/modules/detail/rules.ts";
+import type { Screen } from "../../../src/modules/detail/screen.ts";
+import { BlankView, PageView } from "../../../src/modules/detail/view.ts";
+import { Life } from "../../../src/ui/life.ts";
+import { encode } from "../../kernel/store/adapter.ts";
+import { Hub } from "../../kit/world/carriers.ts";
 import { Device, World } from "../../kit/world/world.ts";
+import { Device as TeamDevice } from "../task/fixture.ts";
 
 const modules: readonly Module[] = [
   { of: projectModule, load: () => import("../../../src/modules/project/index.ts") }, { of: taskModule, load: () => import("../../../src/modules/task/index.ts") }, { of: detailModule, load: () => import("../../../src/modules/detail/index.ts") }, { of: editorModule, load: () => import("../../../src/modules/editor/index.ts") },
@@ -18,6 +25,7 @@ async function begin(device: Device) {
   const { world } = device, orbit: Orbit = await device.open(), end = new AbortController();
   for (const name of ["project", "task", "detail"]) await world.finish(orbit.part(name).start());
   const told: Told[] = [], said: { item: Key; open: boolean }[] = [], shown: { how: string; what: Shown }[] = [], errors: unknown[] = [];
+  const stays = { now: false };
   let full = false;
   const during = (signal: AbortSignal): Stay => {
     const one = orbit.stay(orbit.me, signal), call = (of: { readonly id: string }, ...more: readonly unknown[]) => full && of.id === keepBlank.id ? Promise.reject(new Error("no room")) : (one.call as (...all: readonly unknown[]) => unknown)(of, ...more);
@@ -26,13 +34,25 @@ async function begin(device: Device) {
   const desk: Desk = new Desk({
     stay: during(end.signal), during: signal => during(AbortSignal.any([end.signal, signal])), pressed: event => event === "click" ? orbit.press() : undefined, tell: note => { told.push(note); }, report: error => { errors.push(error); },
     say: one => { said.push(one); }, wait: (ms, run) => world.later(ms, run), random: () => String(world.below(1e9)),
-  }, { show: (what, how) => { shown.push({ how, what }); }, close: () => { void desk.closed(desk.top!); }, back: () => { void desk.closed(desk.top!); } });
+  }, { leaves: async what => what.mayLeave = !what.writing || await what.keeps() || stays.now, show: (what, how) => { shown.push({ how, what }); }, close: () => { void desk.closed(desk.top!); }, back: () => { void desk.closed(desk.top!); } });
   const make = async (input: object) => (await world.finish(orbit.me.call(createTask, input as never))).out.tasks as TaskKey[];
   const change = (key: TaskKey, set: object) => world.finish(orbit.me.call(updateTask, { tasks: [key], set } as never));
   const open = async (item: Key, among?: readonly Key[]) => { await world.finish(desk.open({ item, ...(among && { among }) })); await world.run(); return desk.top as Page; };
-  return { world, device, orbit, me: orbit.me, desk, told, said, shown, errors, make, change, open, blank: () => desk.top as Blank, fill: (now: boolean) => { full = now; } };
+  return { world, device, orbit, stays, me: orbit.me, desk, told, said, shown, errors, make, change, open, blank: () => desk.top as Blank, fill: (now: boolean) => { full = now; } };
 }
+type Here = Awaited<ReturnType<typeof begin>>;
 const alone = () => begin(new Device(new World(5), modules, "ada"));
+const team = (person = "ada") => begin(new TeamDevice(new World(5), modules, person));
+async function pair() {
+  const world = new World(14), hub = new Hub(world), a = await begin(new TeamDevice(world, modules, "ada")), b = await begin(new TeamDevice(world, modules, "bob"));
+  const meet = async () => { for (let turn = 0; turn < 2; turn++) for (const { device } of [a, b]) { await world.finish(hub.meet(device, "git")); await world.run(); } };
+  return { world, a, b, meet };
+}
+const click = "click" as unknown as Event;
+const viewOf = ({ desk }: Here, page: Page) => new PageView({ desk, ui: { lines: () => [] }, say: (words: readonly string[]) => words[1] } as unknown as Screen, page, new Life({ report: (error: unknown) => { throw error; } } as never));
+const blankOf = ({ desk }: Here, blank: Blank) => new BlankView({ desk, ui: { lines: () => [] }, say: (words: readonly string[]) => words[1] } as unknown as Screen, blank, new Life({ report: (error: unknown) => { throw error; } } as never));
+/** What a control on the slip was given, as the picker, the calendar or the segments get it. */
+const given = (drawn: unknown) => { const { props } = drawn as { props: any }; return props.spec ?? props; };
 const step = (page: Page, id: string) => { const now = page.now.peek(); return now?.fate === "here" ? now.steps.find(one => one.id === id)! : undefined!; };
 
 test("a title that is refused stays with its own task: the next one is not touched, and the person hears whose it was", async () => {
@@ -159,7 +179,7 @@ test("subtasks are added at the end, moved by hand and taken out; five prerequis
   strictEqual(await world.finish(page.move("subtasks", 2, 0)), true);
   deepStrictEqual(titles(), ["three", "one", "two"]);
   const row = page.rows["subtasks"]!.peek()![0]!.key;
-  deepStrictEqual([await world.finish(page.shift(row, 1)), titles(), await world.finish(page.shift(row, -1)), await world.finish(page.shift(row, -1)), titles()], [true, ["one", "three", "two"], true, false, ["three", "one", "two"]]);
+  deepStrictEqual([await world.finish(page.shift("subtasks", row, 1)), titles(), await world.finish(page.shift("subtasks", row, -1)), await world.finish(page.shift("subtasks", row, -1)), titles()], [true, ["one", "three", "two"], true, false, ["three", "one", "two"]]);
   strictEqual(await world.finish(page.remove("subtasks", page.rows["subtasks"]!.peek()![1]!)), true);
   deepStrictEqual(titles(), ["three", "two"]);
   const [inside] = page.rows["subtasks"]!.peek()!, others = (await Promise.all(["a", "b"].map(title => make({ title })))).flat();
@@ -275,4 +295,286 @@ test("an agent never takes the place of what a person looks at, and what no modu
   strictEqual(await world.finish(desk.openNew("task.create", { title: "From the agent" }, true)), "offered");
   deepStrictEqual([desk.top?.key, told.map(note => note.title), desk.waiting.peek().map(one => one.title)], [a, ["b", "From the agent"], ["From the agent"]]);
   await world.finish(desk.open({ item: "decision:one" as Key })).then(() => ok(false), (error: { code: string }) => { strictEqual(error.code, "no-view"); });
+});
+
+test("who accepts is chosen on the page with a press of the person, from the list and by its keys; without one it stays as it was", async () => {
+  const here = await team(), { world, me, make, open } = here, [key] = await make({ title: "One", assignees: [{ to: "person", person: "bob" }] }), page = await open(key!), view = viewOf(here, page);
+  const pick = async (event: Event) => { const spec = given(view.control("acceptor", () => {})); spec.onSelect(spec.options().find((one: { id: string }) => one.id === "bob"), event); await world.run(); return me.get(tasks, key!)!.acceptor; };
+  deepStrictEqual([await pick("a script" as unknown as Event), [...page.troubles.peek().keys()]], [null, ["acceptor"]]);
+  deepStrictEqual([await pick(click), page.troubles.peek().size], ["bob", 0]);
+});
+
+test("every field whose change asks for a press has a control that brings one", () => {
+  const asks = Object.entries(taskItem.fields).filter(([, field]) => field.write && (field.write as unknown as (item: Seen, change: unknown) => { by: { agent: string } })({ key: "task:a" as Key, title: "", revision: "" as Seen["revision"] }, {}).by.agent === "never");
+  deepStrictEqual(asks.map(([name]) => name), ["acceptor"]);
+  for (const [name, field] of asks) ok(["one", "line", "many", "words", "choice"].includes(controlOf(field.type)), name);
+});
+
+test("while a new task is made its page takes nothing more: what is sent is what was shown, and a refusal gives the page back", async () => {
+  const { world, desk, blank, me } = await alone();
+  await world.finish(desk.openNew("task.create", {}));
+  const page = blank();
+  page.change("title", "A");
+  const making = desk.create(page, click);
+  deepStrictEqual([page.busy.peek(), page.change("title", "A plus the last word"), page.title], [true, false, "A"]);
+  strictEqual(await page.make("project", "Late"), false);
+  const made = await world.finish(making) as TaskKey;
+  deepStrictEqual([me.get(tasks, made)?.title, [...me.all(blanks)].length, desk.top], ["A", 0, null]);
+  await world.finish(desk.openNew("task.create", { title: "B", parent: "task:nowhere" }));
+  strictEqual(await world.finish(desk.create(blank(), click)), null);
+  deepStrictEqual([blank().busy.peek(), blank().change("parent", null), blank().title], [false, true, "B"]);
+});
+
+test("a project that is still being made when Create is pressed goes along with the task", async () => {
+  const { world, desk, blank, me } = await alone();
+  await world.finish(desk.openNew("task.create", { title: "A" }));
+  const page = blank(), project = page.make("project", "Guide"), made = await world.finish(desk.create(page, click)) as TaskKey;
+  strictEqual(await project, true);
+  strictEqual(me.get(projects, me.get(tasks, made)!.project!)?.name, "Guide");
+});
+
+test("a new task that is made only after one has gone on closes no other page, and isn’t called unfinished", async () => {
+  const { world, desk, blank, me, told, make, open } = await alone(), [other] = await make({ title: "Already there" });
+  await world.finish(desk.openNew("task.create", { title: "First" }));
+  const page = blank(), making = desk.create(page, click), leaving = desk.closed(page);
+  await open(other!);
+  await world.finish(Promise.all([making, leaving]));
+  deepStrictEqual([desk.top?.key, told.map(note => [note.title, note.says.en])], [other, [["First", "Created"]]]);
+  await world.finish(desk.openNew("task.create", { title: "Second" }));
+  const below = blank(), late = desk.create(below, click);
+  desk.trail.value = null;
+  await open((await make({ title: "Third" }))[0]!);
+  await world.finish(late);
+  deepStrictEqual([[...me.all(tasks)].length, (desk.top as Page).title], [4, "Third"]);
+  await world.finish(desk.closed(desk.top!));
+  strictEqual(desk.top?.key, other);
+});
+
+test("a task that lies below already is come back to, never shown twice: what the keys do is done to the one in sight", async () => {
+  const { world, me, desk, shown, make, open } = await alone(), [parent] = await make({ title: "Parent" }), [child] = await make({ title: "Child" });
+  const first = await open(child!, [parent!, child!]);
+  await open(parent!);
+  strictEqual(await world.finish(desk.go(-1)), true);
+  strictEqual(await world.finish(desk.go(1)), true);
+  deepStrictEqual([desk.top === first, shown.length], [true, 2]);
+  await world.finish((desk.top as Page).take(step(desk.top as Page, "start"), click));
+  deepStrictEqual([me.get(tasks, child!)?.status, me.get(tasks, parent!)?.status], ["in-progress", "todo"]);
+});
+
+test("while a question stands the key for the next step answers it or does nothing; it never takes the step behind it", async () => {
+  const here = await alone(), { world, me, make, change, open } = here, [key, part] = await make({ title: "Report", status: "in-progress", subtasks: [{ title: "Part" }] }), page = await open(key!), view = viewOf(here, page);
+  strictEqual(view.answer(click), false);
+  await world.finish(page.take(step(page, "cancel"), click));
+  strictEqual(view.answer(click), true);
+  await world.run();
+  deepStrictEqual([me.get(tasks, key!)?.status, page.question.peek()?.step.id], ["in-progress", "cancel"]);
+  page.drop();
+  await world.finish(page.take(step(page, "finish"), click));
+  await change(part!, { description: "changed" });
+  strictEqual(view.answer(click), true);
+  await world.run();
+  strictEqual(me.get(tasks, key!)?.status, "in-progress");
+  page.look();
+  strictEqual(view.answer(click), true);
+  await world.run();
+  deepStrictEqual([me.get(tasks, key!)?.status, page.question.peek()], ["done", null]);
+});
+
+test("on a record that this device can't read in full nothing is changed, not even through its rows", async () => {
+  const here = await alone(), { world, device, me, make, change, open } = here, [first] = await make({ title: "Proof" }), [key] = await make({ title: "Guide", due: "2027-01-05", prerequisites: [first], subtasks: [{ title: "Cover" }] }), page = await open(key!), view = viewOf(here, page);
+  await change(key!, { due: "2027-01-06" });
+  const acts = device.disk.names("log").flatMap(name => device.disk.peek(name)!.trim().split("\n").map(line => JSON.parse(line))).filter(one => one.do?.some((each: { set?: object }) => each.set && "due" in each.set)), last = acts.at(-1);
+  const [path, text] = encode([{ ...last, act: "stranger0001.1", n: last.n + 1, do: [{ ...last.do[0], seen: [last.act], set: { due: 7 } }] }], "log/import/stranger0001-1-1");
+  device.disk.put(path, text);
+  await world.run();
+  strictEqual(page.now.peek()?.fate, "damaged");
+  for (const name of ["prerequisites", "subtasks"]) {
+    const row = page.rows[name]!.peek()![0]!, shown = view.rows(page.parts.find(part => part.name === name)!);
+    deepStrictEqual([shown.actions!(row), row.remove && await world.finish(page.remove(name, row, click))], [[], row.remove && false]);
+  }
+  deepStrictEqual([me.get(tasks, key!)?.prerequisites, [...me.all(tasks)].find(row => row.title === "Cover")?.parent], [[first], key]);
+});
+
+test("a task that stands in two lists is moved in the one in which it has the focus", async () => {
+  const { world, me, make, open } = await alone(), [a] = await make({ title: "A" }), [b] = await make({ title: "B" }), [key] = await make({ title: "Plan", prerequisites: [a, b], related: [a] }), page = await open(key!);
+  strictEqual(await world.finish(page.shift("related", a!, 1)), false);
+  deepStrictEqual(me.get(tasks, key!)?.prerequisites, [a, b]);
+  strictEqual(await world.finish(page.shift("prerequisites", a!, 1)), true);
+  deepStrictEqual(me.get(tasks, key!)?.prerequisites, [b, a]);
+});
+
+test("what two devices wrote without knowing of each other stands there in both versions, with who and when, and one is chosen", async () => {
+  const { world, a, b, meet } = await pair(), [key] = await a.make({ title: "Plan", description: "Original", due: "2027-01-01" });
+  await meet();
+  await a.change(key!, { title: "Title A", description: "First text", due: "2027-01-02" });
+  await b.change(key!, { title: "Title B", description: "Second text", due: "2027-01-02" });
+  await meet();
+  const page = await a.open(key!), view = viewOf(a, page), row = () => a.me.get(tasks, key!)!;
+  await world.run();
+  const seen = Object.fromEntries(page.rivals.peek().map(one => [one.field, one])), both = (one: { readonly value: unknown; readonly text?: string }, two: typeof one, how: (version: typeof one) => unknown) => [how(one), how(two)].toSorted();
+  deepStrictEqual(Object.keys(seen).toSorted(), ["description", "title"]);
+  const { title, description } = seen as Record<string, Rival>;
+  deepStrictEqual([both(title!.here, title!.other, one => one.value), both(description!.here, description!.other, one => one.text)], [["Title A", "Title B"], ["First text", "Second text"]]);
+  deepStrictEqual([title!.here.wrote?.by.person, title!.other.wrote.by.person].toSorted(), ["ada", "bob"]);
+  const bars = (view.rivals() as readonly (readonly unknown[])[]).map(([bar]) => given(bar) as { text: readonly string[]; exits: readonly { label: readonly string[]; onPress: (from: { event: Event }) => Promise<boolean> }[] });
+  for (const word of ["Title has two versions", "Title A", "Title B", "bob", "我"]) ok(bars.some(bar => bar.text[1]!.includes(word)), word);
+  strictEqual(await world.finish(page.take(step(page, "finish"), click)), false);
+  deepStrictEqual(page.troubles.peek().get("finish")?.says.en, "It has two versions. Choose one of them first.");
+  const chosen = bars.find(bar => bar.text[1]!.startsWith("Title"))!.exits;
+  strictEqual(await world.finish(chosen[1]!.onPress({ event: click })), true);
+  strictEqual(await world.finish(page.settle(page.rivals.peek()[0]!, "this", click)), true);
+  await world.run();
+  deepStrictEqual([row().title, (await world.finish(a.me.text(tasks, key!, "description"))).text, page.rivals.peek(), row().$.open], [title!.other.value, description!.here.text, [], []]);
+  strictEqual(await world.finish(page.take(step(page, "finish"), click)), page.question.peek() === null);
+  await meet();
+  deepStrictEqual([b.me.get(tasks, key!)?.title, b.me.get(tasks, key!)?.$.open], [title!.other.value, []]);
+});
+
+test("a choice between two versions counts only for the two that were shown; a third one asks anew", async () => {
+  const { world, a, b, meet } = await pair(), [key] = await a.make({ title: "Plan", status: "todo" });
+  await meet();
+  await world.finish(a.me.call(updateTask, { tasks: [key!], status: "in-progress" }, { expect: a.me.get(tasks, key!)!.$.revision }));
+  await world.finish(b.me.call(updateTask, { tasks: [key!], status: "backlog" }, { expect: b.me.get(tasks, key!)!.$.revision }));
+  await meet();
+  const page = await a.open(key!), view = viewOf(a, page), [old] = page.rivals.peek();
+  deepStrictEqual([page.rivals.peek().map(one => one.field), (["In progress", "Backlog"]).every(one => given(((view.rivals() as unknown[][])[0])![0]).text[1].includes(one))], [["status"], true]);
+  await world.finish(b.me.call(resolveConflict, { of: tasks.id, key: key!, field: "status", take: "shown" }, { expect: b.me.get(tasks, key!)!.$.revision }));
+  await meet();
+  strictEqual(await world.finish(page.settle(old!, "other", click)), false);
+  deepStrictEqual([page.rivals.peek(), a.me.get(tasks, key!)?.status], [[], b.me.get(tasks, key!)?.status]);
+});
+
+test("a title that both devices changed alike is no question", async () => {
+  const { a, b, meet } = await pair(), [key] = await a.make({ title: "Plan" });
+  await meet();
+  for (const one of [a, b]) await one.change(key!, { title: "The same" });
+  await meet();
+  deepStrictEqual((await a.open(key!)).rivals.peek(), []);
+});
+
+test("a calendar that stays open chooses for the day that it showed: a change in between is said, and the choice is asked for anew", async () => {
+  const { world, a, b, meet } = await pair(), [key] = await a.make({ title: "Send", due: "2027-01-01" });
+  await meet();
+  const page = await a.open(key!), view = viewOf(a, page), held = view.hold("due"), day = () => given(view.control("due", () => {}, held));
+  await b.change(key!, { due: "2027-01-02" });
+  await meet();
+  strictEqual(day().savedDate, "2027-01-01");
+  day().onCommit("2027-01-03");
+  await world.run();
+  deepStrictEqual([a.me.get(tasks, key!)?.due, [...page.troubles.peek()].map(([spot, { wanted }]) => [spot, wanted])], ["2027-01-02", [["due", { value: "2027-01-03" }]]]);
+  const bar = given((view.troubles() as unknown[])[0]);
+  ok(bar.exits[0].label[1].startsWith("Change it to "));
+  await b.change(key!, { due: "2027-01-05" });
+  await meet();
+  strictEqual(await world.finish(bar.exits[0].onPress({ event: click })), false);
+  strictEqual(await world.finish(given((view.troubles() as unknown[])[0]).exits[0].onPress({ event: click })), true);
+  deepStrictEqual([a.me.get(tasks, key!)?.due, page.troubles.peek().size], ["2027-01-03", 0]);
+});
+
+test("a list from which one takes one thing keeps its version as well, and what somebody else changed on the page beside it stops nothing", async () => {
+  const { world, a, b, meet } = await pair(), [key] = await a.make({ title: "Send" }), [one] = await a.make({ title: "Book" }), [two] = await a.make({ title: "Map" });
+  await meet();
+  const page = await a.open(key!), view = viewOf(a, page), pick = async (held: ReturnType<typeof view.hold>, id: TaskKey) => { const spec = given(view.control("parent", () => {}, held)); spec.onSelect(spec.options().find((each: { id: string }) => each.id === id), click); await world.run(); return a.me.get(tasks, key!)?.parent; }, first = view.hold("parent");
+  await b.change(key!, { due: "2027-01-02" });
+  await meet();
+  strictEqual(await pick(first, one!), one);
+  await meet();
+  const second = view.hold("parent");
+  await world.finish(b.me.call(moveTask, { tasks: [key!], parent: null }, { expect: b.me.get(tasks, key!)!.$.revision }));
+  await meet();
+  strictEqual(await pick(second, two!), null);
+  deepStrictEqual([...page.troubles.peek().keys()], ["parent"]);
+});
+
+test("alone, what changed since one opened the page is told without other people", async () => {
+  for (const [here, wanted] of [[await alone(), "Since you opened it, this was changed elsewhere: Description."], [await team(), "Since you opened it, others have changed: Description."]] as const) {
+    const [key] = await here.make({ title: "A", description: "a" }), page = await here.open(key!), view = viewOf(here, page);
+    await here.change(key!, { description: "b" });
+    await here.world.finish(page.take(step(page, "finish"), click));
+    strictEqual(given((view.question() as unknown[])[0]).text[1], wanted);
+  }
+});
+
+test("an empty page takes only what it shows: anything else is refused by name before it opens, and what is made is what stood there", async () => {
+  const here = await team(), { world, desk, blank, me, shown, make } = here;
+  await make({ title: "Past", assignees: [{ to: "person", person: "bob" }] });
+  const refused: readonly [object, RegExp][] = [
+    [{ title: "A", status: "done" }, /Status/], [{ title: "A", subtasks: [{ title: "Extra", status: "done" }], editing: "asker" }, /Subtasks, Permission/], [{ title: "A", acceptor: "bob" }, /Acceptor/], [{ title: "A", due: "soon" }, /Due date/], [{ title: "A", whatever: 1 }, /whatever/],
+  ];
+  for (const [values, names] of refused) await rejects(world.finish(desk.openNew("task.create", values as never, true)), (error: { code: string; message: string }) => error.code === "no-place" && names.test(error.message));
+  deepStrictEqual([shown.length, desk.top], [0, null]);
+  await world.finish(desk.openNew("task.create", { title: "Good", status: "backlog", due: "2027-01-05", tags: ["map"], description: "Text", parent: null }));
+  const view = blankOf(here, blank());
+  view.body();
+  for (const name of ["acceptor", "askedBy", "editing", "prerequisites"]) strictEqual(blank().may(name), false, name);
+  const made = me.get(tasks, await world.finish(desk.create(blank(), click)) as TaskKey)!;
+  deepStrictEqual([made.title, made.status, made.due, made.tags, made.acceptor], ["Good", "backlog", "2027-01-05", ["map"], null]);
+});
+
+test("a kept page with something that has no place opens with the words it holds and says what will not go along", async () => {
+  const here = await alone(), { world, me, desk, blank } = here;
+  await world.finish(me.call(keepBlank, { blank: "blank:old", by: "task.create", values: { title: "x".repeat(5_000), description: "Words", status: "done", tags: "map", subtasks: [] }, sent: false }));
+  strictEqual(await world.finish(desk.resume("blank:old")), true);
+  blankOf(here, blank()).body();
+  deepStrictEqual([Object.keys(blank().values.peek()), blank().title.length], [["title", "description"], 5_000]);
+  for (const name of ["Status", "Tags", "Subtasks"]) ok(blank().trouble.peek()!.en.includes(name), name);
+});
+
+test("a kept page belongs to who wrote it and to the workspace: nobody else is offered it, opens it, writes over it or throws it away", async () => {
+  const world = new World(5), first = new TeamDevice(world, modules, "ada"), a = await begin(first);
+  await world.finish(a.desk.openNew("task.create", {}));
+  const page = a.blank();
+  page.change("title", "Ada's plan");
+  await world.finish(a.desk.closed(page));
+  await world.run();
+  await first.close();
+  const next = async (person: string, name = "Spring guide") => { const device = new TeamDevice(world, modules, person), setup = device.setup.bind(device); device.disk = first.disk; device.local = first.local; device.setup = () => ({ ...setup(), workspace: { kind: "team", name } }); const here = await begin(device); await world.run(); return here; };
+  const bob = await next("bob");
+  deepStrictEqual([bob.desk.waiting.peek(), await world.finish(bob.desk.resume(page.key)), bob.desk.top], [[], false, null]);
+  await world.finish(bob.desk.forget(page.key));
+  await rejects(world.finish(bob.me.call(keepBlank, { blank: page.key, by: "task.create", values: { title: "Bob's" }, sent: false })), { code: "missing" });
+  await rejects(world.finish(bob.me.call(dropBlank, { blank: page.key }, { expect: bob.me.get(blanks, page.key)!.$.revision })), { code: "missing" });
+  await bob.device.close();
+  const elsewhere = await next("ada", "Another team");
+  deepStrictEqual(elsewhere.desk.waiting.peek(), []);
+  await elsewhere.device.close();
+  const back = await next("ada");
+  deepStrictEqual(back.desk.waiting.peek().map(one => one.title), ["Ada's plan"]);
+});
+
+test("the column beside the text is there only when something stands in it", async () => {
+  const here = await alone(), { make, open, world } = here, [first] = await make({ title: "First" }), [key] = await make({ title: "One", description: "Text" }), page = await open(key!), view = viewOf(here, page);
+  strictEqual(view.aside(), undefined);
+  await world.finish(page.add("prerequisites", { one: { key: first!, title: "First", revision: here.me.get(tasks, first!)!.$.revision } }));
+  strictEqual((view.aside() as unknown[]).length, 1);
+});
+
+test("a page that one has emptied again is not kept", async () => {
+  const { world, me, desk, told, blank } = await alone();
+  await world.finish(desk.openNew("task.create", {}));
+  blank().change("title", "I changed my mind");
+  await world.run();
+  blank().change("title", "");
+  await world.finish(desk.closed(blank()));
+  deepStrictEqual([[...me.all(blanks)].length, told], [0, []]);
+});
+
+test("words that this device can't keep hold the page: Next stays there until one has said yes, and then nothing is told again", async () => {
+  const { world, desk, told, stays, make, open } = await alone(), [a] = await make({ title: "A" }), [b] = await make({ title: "B" }), page = await open(a!, [a!, b!]);
+  page.writes({ field: {}, settle: async () => "only here" });
+  deepStrictEqual([await world.finish(desk.go(1)), desk.top?.key, told], [false, a, []]);
+  stays.now = true;
+  deepStrictEqual([await world.finish(desk.go(1)), desk.top?.key, told], [true, b, []]);
+});
+
+test("an empty page knows whether its words are kept: it asks only while they aren't", async () => {
+  const { world, desk, blank, fill } = await alone();
+  await world.finish(desk.openNew("task.create", {}));
+  strictEqual(blank().writing, false);
+  blank().change("title", "A");
+  deepStrictEqual([blank().writing, await world.finish(blank().keeps()), blank().writing], [true, true, false]);
+  fill(true);
+  blank().change("title", "AB");
+  deepStrictEqual([await world.finish(blank().keeps()), blank().writing], [false, true]);
+  strictEqual(typeof await world.finish(desk.create(blank(), click)), "string");
 });

@@ -57,7 +57,7 @@ test("a listener already watching before host attachment gets the startup change
   const world = new World(22);
   const mac = new Device(world, []);
   const kit = createTestServices({ clock: mac.clock });
-  const orbit = await world.finish(Orbit.open(mac.host(), kit.modules, kit.setup({ person: "me" })));
+  const orbit = await world.finish(Orbit.open(mac.host(), kit.modules, kit.setup({ person: "me", workspace: { kind: "solo", name: "" } })));
   try {
     const paths: string[] = [];
     orbit.me.on(filesChanged, event => paths.push(...event.files.map(file => file.path)));
@@ -95,7 +95,7 @@ test("a module can write as the device person or as the current caller without l
       }) };
     },
   };
-  const orbit = await world.finish(Orbit.open(mac.host(), [...kit.modules, probe], kit.setup({ person: "me" })));
+  const orbit = await world.finish(Orbit.open(mac.host(), [...kit.modules, probe], kit.setup({ person: "me", workspace: { kind: "solo", name: "" } })));
   try {
     await world.finish(kit.attach(orbit));
     await world.finish(orbit.part("writer").start());
@@ -139,7 +139,7 @@ test("a missing service delivers its actual bilingual explanation to the module"
       }) };
     },
   };
-  const orbit = await world.finish(Orbit.open(mac.host(), [...kit.modules, probe], kit.setup({ person: "me" })));
+  const orbit = await world.finish(Orbit.open(mac.host(), [...kit.modules, probe], kit.setup({ person: "me", workspace: { kind: "solo", name: "" } })));
   try {
     await world.finish(orbit.part("absent").start());
     assert.deepEqual(words, printing.missing);
@@ -259,7 +259,7 @@ test("module listeners get the two-second window even with a slow peer", async (
       }) };
     },
   };
-  const orbit = await world.finish(Orbit.open(mac.host(), [...kit.modules, probe], kit.setup({ person: "me" })));
+  const orbit = await world.finish(Orbit.open(mac.host(), [...kit.modules, probe], kit.setup({ person: "me", workspace: { kind: "solo", name: "" } })));
   try {
     await world.finish(kit.attach(orbit));
     await world.finish(orbit.part("save").start());

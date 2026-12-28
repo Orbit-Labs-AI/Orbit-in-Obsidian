@@ -48,6 +48,16 @@ export function writeSentence(template: string, value: Json, mod = "⌘"): strin
     });
 }
 
+/** A value from an old version or another device may have a type or an option that no sentence was written for. */
+function isSayable(setting: Setting, value: Json): boolean {
+  const kind = settingKind(setting);
+  const says = (setting.says ?? {}) as Readonly<Record<string, Name | undefined>>;
+  if (kind === "flag") return typeof value === "boolean";
+  if (kind === "whole") return typeof value === "number";
+  if (kind === "list") return Array.isArray(value) && value.every(entry => typeof entry === "string");
+  return typeof value === "string" && (kind === "one" ? says[value] !== undefined : value.trim() !== "" || says.none !== undefined);
+}
+
 export function saysKeyOf(setting: Setting, value: Json): string {
   const kind = settingKind(setting);
   const says = (setting.says ?? {}) as Readonly<Record<string, Name | undefined>>;
@@ -57,7 +67,7 @@ export function saysKeyOf(setting: Setting, value: Json): string {
     const len = Array.isArray(value) ? value.length : 0;
     return len > 1 ? "some" : len === 1 ? "one" : "none";
   }
-  if ((value === "" || value === 0) && says.none) return "none";
+  if ((value === 0 || typeof value === "string" && !value.trim()) && says.none) return "none";
   return "some";
 }
 
@@ -88,12 +98,20 @@ function splitOne(raw: string, value: Json, mod: string): { readonly template: `
 export function splitSentence(setting: Setting, value: Json, mod = "⌘"): SplitSentence {
   const says = (setting.says ?? {}) as Readonly<Record<string, Name | undefined>>;
   const key = saysKeyOf(setting, value);
-  const text = says[key] ?? { zh: `${setting.name.zh}：{${String(value)}}。`, en: `${setting.name.en}: {${String(value)}}.` };
+  const text = isSayable(setting, value) ? says[key] : undefined;
+  if (!text) {
+    const raw = (typeof value === "string" ? value : value === null || value === undefined ? "" : JSON.stringify(value)).trim(), word: Words = raw ? [raw, raw] : ["（空）", "(empty)"];
+    return {
+      template: [`${setting.name.zh}：{word}。`, `${setting.name.en}: {word}.`],
+      word,
+      plain: { zh: `${setting.name.zh}：${word[0]}。`, en: `${setting.name.en}: ${word[1]}.` },
+    };
+  }
   const zh = splitOne(text.zh, value, mod);
   const en = splitOne(text.en, value, mod);
   return {
     template: [zh.template, en.template],
-    word: [zh.word || " ", en.word || " "],
+    word: [zh.word, en.word],
     plain: { zh: zh.plain, en: en.plain },
   };
 }

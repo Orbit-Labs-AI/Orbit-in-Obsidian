@@ -3,6 +3,7 @@ import { existsSync } from "node:fs";
 import { mkdir, readdir, readFile, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { openOrbitApp, sha256Of, type CleanupProof, type OrbitAppSession } from "../../e2e/app.ts";
+import { pastFirstPage } from "../../e2e/hand.ts";
 
 const NOTE_PATH = "Notes/Harbour.md";
 const OTHER_PATH = "Notes/Tide.md";
@@ -236,6 +237,7 @@ export async function runCommentWireAppCheck() {
     assert.equal(noteBefore.sha256, sha256Of(Buffer.from(NOTE_BODY, "utf8")));
 
     const launch1 = await session.launch({ enableOrbit: true });
+    await pastFirstPage(session);
     const inspect1 = await session.inspectOrbit();
     assert.equal(inspect1.orbit.loaded, true, "orbit plugin must be loaded");
     assert.equal(inspect1.orbit.enabled, true, "orbit plugin must be enabled");
