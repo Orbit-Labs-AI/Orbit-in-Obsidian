@@ -10,7 +10,7 @@ import type { Place, Version } from "../../shared/markdown/place.ts"
 import { GrowingText } from "../../ui/note-layer/answer.ts"
 import { onNoteEditor } from "../../ui/note-layer/index.ts"
 import { Draft } from "./draft.ts"
-import { Notes, versionOf } from "./notes.ts"
+import { Notes } from "./notes.ts"
 import { HERE, proveInSource } from "./prove.ts"
 import { outlineOf, readPage } from "./reading.ts"
 import type { Edit, Guard, Patched } from "./types.ts"
@@ -43,7 +43,7 @@ export default implement(docmodelModule, context => {
     intents: {
       get(key) {
         const row = context.get(intents, key)
-        return row && { path: row.path, file: row.file ?? null, request: row.request, was: row.was as Version, version: row.version as Version, back: JSON.parse(row.back) as Edit[], done: row.done }
+        return row && { path: row.path, file: row.file ?? null, request: row.request, was: row.was, version: row.version, back: JSON.parse(row.back) as Edit[], done: row.done }
       },
       async set(key, intent, from) { await from!.call(keepIntent, { ...intent, key, back: JSON.stringify(intent.back) }) },
     },
@@ -123,7 +123,7 @@ export default implement(docmodelModule, context => {
         const { path, ...now } = await reading(file, by), [, from, offset, rest] = /^([^.]+)\.([0-9a-z]+)\.(.*)$/s.exec(after ?? "") ?? []
         const tree = from === undefined ? now.tree : notes!.told(path, from as Version)
         if (!tree || (after !== undefined && from === undefined)) throw stale()
-        const version = versionOf(tree), asked = from === undefined ? isWhole(at) ? "" : placeIn(path, at!, 0) : rest!
+        const version = from ?? now.version, asked = from === undefined ? isWhole(at) ? "" : placeIn(path, at!, 0) : rest!
         let part: Parameters<typeof readPage>[1] = {}, place = ""
         if (asked) {
           const found = from === undefined ? notes!.where(path, asked as Place, (since ?? version) as Version) : proveInSource(tree, asked as Place)

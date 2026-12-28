@@ -20,7 +20,9 @@ Notes are reached only through `Pages` of the host. Without it the operations an
 ## Behaviour
 
 - **What looks alike may be shown, it is never written.** A place may be written if every edit since the reading was seen, or if its author's `^id` stands in the note exactly once. Everything else is refused with the text that stands there now, its place and the version to pass next.
-- Keys pressed in an editor are seen, in whichever editor of the note they were pressed. A change that arrives from the disk is a comparison of two texts: it carries a block only if the block stands unchanged between the same neighbours and its words nowhere else. In a closed note nothing is seen.
+- Keys pressed in an editor are seen, in whichever editor of the note they were pressed. A change that arrives from the disk is a comparison of two texts: it carries a block only if the block stands unchanged between the same neighbours, its words nowhere else, and theirs as often as before. In a closed note nothing is seen.
+- An `^id` is the block that carries it, as in Obsidian. If somebody copies a block with its `^id` and deletes the first one, the copy is meant.
+- A version names one moment of a note. A note that comes back to an old text gets a new version.
 - Everything is checked before the first byte moves: overlapping edits, open code blocks, formulas and comments, repeated `^id`s, blocks that were not named, the regions of other modules, characters cut in two.
 - With a `key` the text before and after is kept on the device before the note is touched. After a crash the same key finds the one (nothing was written) or the other (it was). If the note reads otherwise by then, the answer is `conflict`, and nothing is written twice.
 - `saved` says whether the file has the words. `false` means that they stand in the open note and are saved with it.

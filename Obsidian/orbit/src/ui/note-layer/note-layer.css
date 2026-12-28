@@ -1,10 +1,13 @@
 @layer orbit.parts {
   .orbit-growing {
+    block-size: auto;
     margin-block: calc(var(--orbit-text) * 0.5);
     padding: calc(var(--orbit-text) * 0.5) calc(var(--orbit-text) * 0.75);
     border-radius: var(--orbit-round);
     background: var(--orbit-near);
     color: var(--orbit-ink);
+    font: inherit;
+    line-height: inherit;
     white-space: normal;
     cursor: default;
   }

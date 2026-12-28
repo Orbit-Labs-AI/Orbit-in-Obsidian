@@ -42,8 +42,9 @@ export interface Intent {
   readonly path: string
   readonly file: string | null
   readonly request: string
-  readonly was: Version
-  readonly version: Version
+  /** What the text was, and what it is to become. */
+  readonly was: string
+  readonly version: string
   readonly back: readonly Edit[]
   readonly done: boolean
 }

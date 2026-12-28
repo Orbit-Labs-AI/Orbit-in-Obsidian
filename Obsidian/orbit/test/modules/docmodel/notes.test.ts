@@ -87,6 +87,39 @@ test("a write that was answered is known for good, also after others have change
   assert.equal(file(pages).match(/order/g)!.length, 1)
 })
 
+test("a note that comes back to an old text: who reads it now can write, and who read it then is asked again", { tags: ["docmodel.patch"] }, async () => {
+  const { pages, notes, at, version } = await desk(0), place = at("The first"), edits = [words(place, "coast", "shore")]
+  pages.outside(PATH, TEXT.replace("The first", "Another"))
+  await reading(notes)
+  pages.outside(PATH, TEXT)
+  const now = await reading(notes)
+  assert.notEqual(now.version, version)
+  const then = await notes.patch({ path: PATH, since: version, edits, by: AGENT })
+  assert.ok(!then.ok && then.refused[0]!.why === "unsure" && then.version === now.version)
+  assert.ok((await notes.patch({ path: PATH, since: now.version, edits, by: AGENT })).ok)
+})
+
+test("a colleague copies a table and changes a row of the old one: nobody can tell which row was read", { tags: ["docmodel.patch"] }, async () => {
+  const table = "| Name | State |\n| --- | --- |\n| Bo | open |\n| Eve | done |\n", { pages, notes, open: [pane], at, version } = await desk(1, `${table}\nThe end of it.\n`), later = `${table}\n${table.replace("| Bo | open |", "| Bo | shut |")}\nThe end of it.\n`
+  pages.outside(PATH, later)
+  const no = await notes.patch({ path: PATH, since: version, edits: [{ do: "remove", at: at("| Bo") }], by: AGENT })
+  assert.ok(!no.ok && no.refused[0]!.why === "unsure")
+  assert.equal(pane!.text, later)
+})
+
+test("an ^id names the block that carries it: cut and put elsewhere it is found, copied it is found nowhere until one is left", { tags: ["docmodel.patch", "docmodel.places"] }, async () => {
+  const { notes, open: [pane], at, version } = await desk(1, SHORT), edits = [words(at("Alice"), "due", "paid")], line = "Alice due today ^a\n\n"
+  pane!.type({ from: 0, to: line.length, insert: "" })
+  pane!.type({ from: pane!.text.length, to: pane!.text.length, insert: `\n${line.trimEnd()}\n` })
+  assert.ok((await notes.patch({ path: PATH, since: version, edits, by: AGENT, dryRun: true })).ok)
+  pane!.type({ from: 0, to: 0, insert: line })
+  const twice = await notes.patch({ path: PATH, edits, by: AGENT })
+  assert.ok(!twice.ok && twice.refused[0]!.why === "unsure" && twice.refused[0]!.candidates!.length === 2)
+  pane!.type({ from: 0, to: line.length, insert: "" })
+  assert.ok((await notes.patch({ path: PATH, edits, by: AGENT })).ok)
+  assert.equal(pane!.text, "Bob waits ^b\n\nAlice paid today ^a\n")
+})
+
 test("a key belongs to one note and one request", { tags: ["docmodel.patch"] }, async () => {
   const { pages, notes, at, version } = await desk(0, SHORT), edits = (text: string) => [{ do: "insert", at: at("Alice"), where: "after", text } as const], patch = { path: PATH, since: version, edits: edits("New order"), by: AGENT, key: "k" }
   assert.ok((await notes.patch(patch)).ok)

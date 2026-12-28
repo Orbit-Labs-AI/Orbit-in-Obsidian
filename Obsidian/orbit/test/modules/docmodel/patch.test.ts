@@ -239,7 +239,7 @@ test("Astra targets.mjs #3: words never looks beyond the named block's surviving
   assert.equal(pane.text, "Ann paid Bob due\n")
 })
 
-test("split block with inserted middle block and empty/erased cell with swapped headers are refused as unsure", { tags: ["docmodel.patch"] }, async () => {
+test("split block with inserted middle block and empty/erased cell with swapped headers are refused as unsure; swapped twins are told apart", { tags: ["docmodel.patch"] }, async () => {
   // 1. Splitting a block and inserting a new block in between never lets words overwrite the middle block
   {
     const host = new MemoryPages(), notes = notesOn(host)
@@ -294,9 +294,13 @@ test("split block with inserted middle block and empty/erased cell with swapped 
     // Swap twin 2 before twin 1 (text hash repeats)
     pane.type([{ from: 0, to: 0, insert: "Twin paragraph.\n\n" }, { from: 17, to: 34, insert: "" }])
     notes.rested(PATH)
-    await reading(notes)
-    const res = await notes.patch({ path: PATH, since: version, edits: [{ do: "remove", at: firstTwin }], by: AGENT, key: "twin-swap" })
-    assert.ok(!res.ok && res.refused[0]!.why === "unsure" && (res.refused[0]!.candidates?.length ?? 0) === 2)
+    const { version: later } = await reading(notes)
+    assert.notEqual(later, version, "the same text at another moment")
+    for (const [since, from] of [[version, 17], [later, 0]] as const) {
+      const res = await notes.patch({ path: PATH, since, edits: [{ do: "remove", at: firstTwin }], by: AGENT, dryRun: true })
+      assert.ok(res.ok, JSON.stringify(res))
+      assert.equal(res.changes[0]!.from, from, "each reader means the one that was first when he read")
+    }
   }
   {
     const raw = "Owner: Bo\n\nTail.\n"
@@ -308,7 +312,7 @@ test("split block with inserted middle block and empty/erased cell with swapped 
     pane.type({ from: 0, to: 0, insert: "Owner: Bo\n\n" })
     notes.rested(PATH)
     const res = await notes.patch({ path: PATH, since: version, edits: [{ do: "replace", at: ownerAt, text: "Owner: Chen" }], by: AGENT, key: "retype-same" })
-    assert.ok(!res.ok && res.refused[0]!.why === "unsure")
+    assert.ok(!res.ok && res.refused[0]!.why === "gone" && res.refused[0]!.candidates![0]!.text === "Owner: Bo")
     assert.equal(pane.text, raw)
   }
   // 4. Prepending a copied line directly onto a block (joined with \n) keeps core strictly on the original block

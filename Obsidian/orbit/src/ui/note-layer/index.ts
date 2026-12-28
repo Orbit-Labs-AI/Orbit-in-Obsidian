@@ -73,7 +73,7 @@ class Answer extends WidgetType {
   override eq(other: Answer) { return other.of.key === this.of.key && other.of.mount === this.of.mount && other.of.isLost === this.of.isLost; }
   override toDOM(view: EditorView) {
     const box = view.dom.ownerDocument.createElement("div");
-    box.className = "orbit-growing";
+    box.className = "orbit orbit-root orbit-growing";
     box.toggleAttribute("data-lost", this.of.isLost);
     box.setAttribute("aria-busy", "true");
     if (this.of.isLost) {

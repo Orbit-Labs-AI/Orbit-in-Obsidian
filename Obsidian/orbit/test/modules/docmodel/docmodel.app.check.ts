@@ -1,15 +1,15 @@
-// Writing into notes in the real Obsidian, with the real store and the real way to the file, in an isolated profile and vault: node test/modules/docmodel/docmodel.app.check.ts [folder for pictures] [part of the name of one step]
+// Writing into notes in the real Obsidian, with the real store and the real way to the file, in an isolated profile and vault: node test/modules/docmodel/docmodel.app.check.ts [folder for pictures] [desk | phone] [part of the name of one step]
 import assert from "node:assert/strict";
 import { readFile, stat, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { openOrbitApp } from "../../e2e/app.ts";
 import { Hand, walk } from "../../e2e/hand.ts";
 
-const [shots, only = ""] = process.argv.slice(2), META = 4, WORDS = "The dam holds back 120 million tonnes.";
+const [shots, scenario = "desk", only = ""] = process.argv.slice(2), META = 4, WORDS = "The dam holds back 120 million tonnes.";
 const DELTA = "# Delta\n\nThe coast retreats each year.\n\n" + WORDS + "\n\n- [ ] call Anna\n- [ ] ask for the figures\n\nThe last paragraph stands here.\n";
 const MIXED = "\uFEFF# Mixed\r\n\r\nWritten on Windows.\r\n\r\nA line of a Mac.\n\nThe end 🙂.\r\n";
-const session = await openOrbitApp({ name: "docmodel", deadlineMs: 170_000, seedFiles: { "Delta.md": DELTA, "Mixed.md": MIXED, "Mixed open.md": MIXED, "Closed.md": DELTA, "Twice.md": DELTA, "Disk.md": DELTA, "Answer.md": DELTA, "Last.md": "# Last\n\nNo line break behind me", "Other.md": "# Other\n" } });
-const hand = new Hand((method, params) => session.host.cdp!.send(method, params), shots && join(shots, "obsidian-"));
+const session = await openOrbitApp({ name: "docmodel", deadlineMs: 170_000, seedFiles: { "Delta.md": DELTA, "Mixed.md": MIXED, "Mixed open.md": MIXED, "Closed.md": DELTA, "Twice.md": DELTA, "Disk.md": DELTA, "Answer.md": DELTA, "Last.md": "# Last\n\nNo line break behind me", "Other.md": "# Other\n", "Formula.md": "$x$\n" } });
+const hand = new Hand((method, params) => session.host.cdp!.send(method, params), shots && join(shots, scenario + "-"));
 const file = (name: string) => readFile(join(session.vault, name), "utf8"), rest = (ms = 700) => new Promise(done => setTimeout(done, ms));
 
 const ready = async () => {
@@ -124,6 +124,9 @@ const steps: [string, () => Promise<void>][] = [
     assert.equal((await stat(join(session.vault, "Other.md"))).mtimeMs, before);
   }],
   ["an answer grows beside its block while the person writes, enters the note once, and one undo takes it back", async () => {
+    // The first formula of a session makes Obsidian replace the first letter by itself, which is a step of undo.
+    await open("Formula.md");
+    await rest(900);
     await open("Answer.md");
     const { at, since } = await read("Answer.md", "tonnes");
     await begin("Answer.md", at, since, "one");
@@ -136,8 +139,8 @@ const steps: [string, () => Promise<void>][] = [
     await hand.until("the answer is drawn", () => document.querySelector(".orbit-growing table td") && document.querySelector(".orbit-growing strong"));
     await rest(300);
     await hand.picture("growing");
-    const beside = await hand.run(() => { const lines = [...document.querySelectorAll(".cm-line")], block = lines.find(one => one.textContent!.includes("million"))!.getBoundingClientRect(), box = document.querySelector(".orbit-growing")!.getBoundingClientRect(), next = lines.find(one => one.textContent!.includes("call Anna"))!.getBoundingClientRect(); return [block.bottom <= box.top + 1, box.bottom <= next.top + 1, box.width <= document.querySelector(".cm-content")!.getBoundingClientRect().width + 1]; });
-    assert.deepEqual(beside, [true, true, true]);
+    const beside = await hand.run(() => { const lines = [...document.querySelectorAll(".cm-line")], block = lines.find(one => one.textContent!.includes("million"))!.getBoundingClientRect(), box = document.querySelector(".orbit-growing")!.getBoundingClientRect(), next = lines.find(one => one.textContent!.includes("call Anna"))!.getBoundingClientRect(); return [block.bottom <= box.top + 1, box.bottom <= next.top + 1, box.width <= document.querySelector(".cm-content")!.getBoundingClientRect().width + 1, box.bottom - document.querySelector(".orbit-growing")!.lastElementChild!.getBoundingClientRect().bottom < 40]; });
+    assert.deepEqual(beside, [true, true, true, true], "directly behind its block, before the next, no wider than the text, no higher than the answer");
     assert.equal((await finish()).refused, undefined);
     assert.deepEqual(await box(), []);
     const whole = mine.replace(typed + ".", typed + ".\n\n" + answer.trimEnd());
@@ -187,6 +190,11 @@ const steps: [string, () => Promise<void>][] = [
   }],
   ["its paragraph is deleted: the answer says so, enters nowhere, and comes home with the undo", async () => {
     await hand.run(() => { const [, second] = (window as any).app.workspace.getLeavesOfType("markdown").filter((leaf: any) => leaf.view.file?.path === "Answer.md"); second?.detach(); });
+    await open("Other.md");
+    await writeFile(join(session.vault, "Answer.md"), DELTA);
+    await rest(300);
+    await open("Answer.md");
+    await rest(200);
     const { at, since } = await read("Answer.md", "retreats");
     await begin("Answer.md", at, since, "three");
     await push("It has no home now.");
@@ -200,4 +208,28 @@ const steps: [string, () => Promise<void>][] = [
     assert.ok((await texts("Answer.md"))[0]!.includes("The coast retreats each year.\n\nIt has no home now.\n\nThe dam"));
   }],
 ];
-await walk(session, hand, "docmodel", ready, steps.filter(([name]) => name.includes(only)));
+const phone: typeof steps = [["on a phone, in Chinese and dark, 360 px wide: the answer stands in the width of the note, its table too, and says when it has lost its place", async () => {
+  await hand.run(() => { localStorage.setItem("language", "zh"); (window as any).app.changeTheme?.("obsidian"); });
+  await session.host.cdp!.send("Emulation.setDeviceMetricsOverride", { width: 360, height: 760, deviceScaleFactor: 2, mobile: true });
+  await hand.run(() => { setTimeout(() => (window as any).app.emulateMobile(true), 0); });
+  await rest(2500);
+  await hand.until("the phone stands", () => (window as any).app?.isMobile && (window as any).app.workspace.layoutReady);
+  await ready();
+  await writeFile(join(session.vault, "Answer.md"), "# 三角洲\n\n大坝每年拦住 1.2 亿吨泥沙。\n\n@AlphainO 海岸为什么后退？\n\n- [ ] 给安娜打电话\n");
+  await rest(400);
+  await open("Answer.md");
+  const { at, since } = await read("Answer.md", "海岸");
+  await begin("Answer.md", at, since, "phone");
+  await push("因为**三分之一**的泥沙留在了大坝后面：\n\n| 年份 | 泥沙 | 海岸线的变化和测量方法 |\n| --- | --- | --- |\n| 1990 | 1.2 亿吨 | 每年后退 3 米，由航空照片测得 |\n\n- [ ] 与 2025 年的测量核对\n");
+  await hand.until("it is drawn", () => document.querySelector(".orbit-growing table td"));
+  await rest(500);
+  const [left, right, box] = await hand.run(() => { const { left, right } = document.querySelector(".orbit-growing")!.getBoundingClientRect(); return [left, right, getComputedStyle(document.querySelector(".orbit-growing")!).backgroundColor]; });
+  assert.ok(left >= 0 && right <= 360 && !/, 0\)$/.test(String(box)), String([left, right, box]));
+  await hand.picture("growing");
+  await hand.run(() => { const [cm] = (window as any).check.editors("Answer.md"), text = cm.state.doc.toString(); cm.dispatch({ changes: { from: text.indexOf("@AlphainO"), to: text.indexOf("- [ ]") }, userEvent: "delete.selection" }); });
+  await hand.until("it says so", () => document.querySelector(".orbit-growing-lost")?.textContent?.includes("段落已不在这里"));
+  await hand.picture("lost");
+  await hand.run(() => (window as any).check.answer.drop());
+  await hand.until("it is gone", () => !document.querySelector(".orbit-growing"));
+}]];
+await walk(session, hand, "docmodel", ready, (scenario === "phone" ? phone : steps).filter(([name]) => name.includes(only)));

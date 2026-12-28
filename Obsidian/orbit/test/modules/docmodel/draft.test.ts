@@ -12,7 +12,7 @@ import { dice, FILE } from "../../shared/markdown/world.ts"
 import { AGENT, Crash, MemoryPages, notesOn, PATH, reading } from "./pages.ts"
 import type { TestPane } from "./pages.ts"
 
-const runs = Number(process.env.WORLDS ?? 60), seed = Number(process.env.SEED ?? 1), tags = ["docmodel.drafts"]
+const runs = Number(process.env.WORLDS ?? 60), seed = Number(process.env.SEED ?? 1)
 const TEXT = "# Delta\n\nThe first paragraph says why the coast retreats each year.\n\n@ao how much sediment is lost since the dam was built?\n\n- [ ] call Anna\n- [ ] ask for the figures of last winter\n\nThe last paragraph stands here.\n"
 const ANSWER = "About a third is held back by the dam.\n\n- 1990: 120 million tonnes\n- 2020: 80 million tonnes"
 
@@ -31,7 +31,7 @@ const boxesIn = (pane: TestPane) => { const at: number[] = []; for (const set of
 const refused = (answer: { readonly refused: readonly Refused[] } | object): Refused => { assert.ok("refused" in answer, JSON.stringify(answer)); return (answer.refused as Refused[])[0]! }
 const written = (answer: object) => assert.ok(!("refused" in answer), JSON.stringify(answer))
 
-test("a person types around and inside the block while the answer grows, and one step of undo takes the answer back", { tags }, async () => {
+test("a person types around and inside the block while the answer grows, and one step of undo takes the answer back", { tags: ["docmodel.drafts"] }, async () => {
   for (let run = 0; run < runs; run++) {
     const d = dice(seed * 7001 + run), { pages, notes, draft } = await desk(1 + d.below(2)), one = await draft("@ao", "one")
     let mine = TEXT
@@ -60,7 +60,7 @@ test("a person types around and inside the block while the answer grows, and one
   }
 })
 
-test("the cursor stays where the person writes, also at the end of the block that gets the answer", { tags }, async () => {
+test("the cursor stays where the person writes, also at the end of the block that gets the answer", { tags: ["docmodel.drafts"] }, async () => {
   const { panes: [pane], draft } = await desk(1), one = await draft("@ao", "one"), end = pane!.text.indexOf("was built?") + "was built?".length
   pane!.dispatch({ selection: { anchor: end } })
   one.push(ANSWER)
@@ -85,7 +85,7 @@ test("what is typed at once before and directly behind an answer are steps of un
   assert.equal(pane!.text, TEXT)
 })
 
-test("several answers at once: at one place in the order in which they began, one dropped, one in another block", { tags }, async () => {
+test("several answers at once: at one place in the order in which they began, one dropped, one in another block", { tags: ["docmodel.drafts"] }, async () => {
   const { panes: [pane], draft } = await desk(1), all = [await draft("@ao", "a"), await draft("@ao", "b"), await draft("@ao", "c"), await draft("The first", "d", { where: "instead" })] as const
   all.forEach((one, i) => one.push("Answer " + "ABCD"[i] + "."))
   const shown = () => growingIn(pane!).map(({ key }) => key)
@@ -96,7 +96,7 @@ test("several answers at once: at one place in the order in which they began, on
   assert.match(pane!.text, /^# Delta\n\nAnswer D\.\n\n@ao [^\n]*\n\nAnswer A\.\n\nAnswer C\.\n\n- \[ \] call/)
 })
 
-test("the box of an answer hangs at the beginning of a line, where typing beside it costs no line break", { tags }, async () => {
+test("the box of an answer hangs at the beginning of a line, where typing beside it costs no line break", { tags: ["docmodel.drafts"] }, async () => {
   const { panes: [pane], draft } = await desk(1)
   for (const [i, where] of (["after", "before", "end"] as const).entries()) await draft("@ao", String(i), { where })
   const check = () => { for (const at of boxesIn(pane!)) assert.equal(pane!.state.doc.lineAt(at).from, at) }
@@ -106,7 +106,7 @@ test("the box of an answer hangs at the beginning of a line, where typing beside
   assert.equal(boxesIn(pane!).length, 3)
 })
 
-test("a rewrite is refused once somebody wrote in the block, and the answer stays to be seen", { tags }, async () => {
+test("a rewrite is refused once somebody wrote in the block, and the answer stays to be seen", { tags: ["docmodel.drafts"] }, async () => {
   const { panes: [pane], draft } = await desk(1), one = await draft("The first", "one", { where: "instead" })
   one.push("A better first paragraph.")
   typeAfter(pane!, "each year", ", they say")
@@ -118,7 +118,7 @@ test("a rewrite is refused once somebody wrote in the block, and the answer stay
   assert.equal(growingIn(pane!).length, 1)
 })
 
-test("a rewrite of a block that has changed since it was read doesn't even begin", { tags }, async () => {
+test("a rewrite of a block that has changed since it was read doesn't even begin", { tags: ["docmodel.drafts"] }, async () => {
   const { pages, notes, panes: [pane], request } = await desk(1), asked = request("The first", "one", { where: "instead" })
   typeAfter(pane!, "each year", ", they say")
   const no = await notes.begin(asked)
@@ -126,7 +126,7 @@ test("a rewrite of a block that has changed since it was read doesn't even begin
   assert.equal(growingIn(pages.panes(PATH)[0]!).length, 0)
 })
 
-test("its paragraph deleted, an answer is homeless and enters nowhere; the undo of the deletion brings it home", { tags }, async () => {
+test("its paragraph deleted, an answer is homeless and enters nowhere; the undo of the deletion brings it home", { tags: ["docmodel.drafts"] }, async () => {
   const { panes: [pane], notes, draft } = await desk(1), one = await draft("@ao", "one"), from = pane!.text.indexOf("@ao")
   one.push(ANSWER)
   pane!.type({ from, to: pane!.text.indexOf("- [ ] call"), insert: "" })
@@ -144,7 +144,7 @@ test("its paragraph deleted, an answer is homeless and enters nowhere; the undo 
   assert.equal(pane!.text, TEXT.replace("was built?\n", "was built?\n\n" + ANSWER + "\n"))
 })
 
-test("a colleague writes elsewhere in the open note while the answer grows: all of it stands", { tags }, async () => {
+test("a colleague writes elsewhere in the open note while the answer grows: all of it stands", { tags: ["docmodel.drafts"] }, async () => {
   const { pages, panes: [pane], draft } = await desk(1), one = await draft("@ao", "one")
   one.push("A third.")
   typeAfter(pane!, "stands here", ", still")
@@ -155,7 +155,7 @@ test("a colleague writes elsewhere in the open note while the answer grows: all 
   assert.equal(pages.files.get(PATH), pane!.text)
 })
 
-test("the note is closed in the middle and changed elsewhere: by its ^id the answer finds home, without one it is refused with what may be meant", { tags }, async () => {
+test("the note is closed in the middle and changed elsewhere: by its ^id the answer finds home, without one it is refused with what may be meant", { tags: ["docmodel.drafts"] }, async () => {
   for (const id of [" ^q1", ""]) {
     const text = TEXT.replace("was built?", "was built?" + id), { pages, notes, open, panes: [pane], draft } = await desk(1, text), one = await draft("@ao", "one")
     one.push(ANSWER.slice(0, 20))
@@ -179,7 +179,7 @@ test("the note is closed in the middle and changed elsewhere: by its ^id the ans
   }
 })
 
-test("a stopped answer that ends inside a fence, a formula or a comment is closed and swallows nothing", { tags }, async () => {
+test("a stopped answer that ends inside a fence, a formula or a comment is closed and swallows nothing", { tags: ["docmodel.drafts"] }, async () => {
   for (const [cut, mark] of [["Run this:\n\n~~~js\nconst a = 1", "~~~"], ["So:\n\n$$\na + b", "$$"], ["Hm.\n\n%%\nnot sure", "%%"]] as const) {
     assert.equal(ended(cut), cut + "\n" + mark)
     const { panes: [pane], draft } = await desk(1), one = await draft("@ao", "one")
@@ -189,7 +189,7 @@ test("a stopped answer that ends inside a fence, a formula or a comment is close
   }
 })
 
-test("an agent that is stopped leaves nothing behind, and neither does Orbit when it ends", { tags }, async () => {
+test("an agent that is stopped leaves nothing behind, and neither does Orbit when it ends", { tags: ["docmodel.drafts"] }, async () => {
   const stop = new AbortController(), { pages, panes, draft } = await desk(2), one = await draft("@ao", "one", { from: { signal: stop.signal } as never })
   one.push("| a | b |\n| -")
   stop.abort()
@@ -205,7 +205,7 @@ test("an agent that is stopped leaves nothing behind, and neither does Orbit whe
   assert.ok(two.state === "dropped" && growingIn(panes[0]!).length === 0)
 })
 
-test("nobody writes into a note in which somebody is composing", { tags }, async () => {
+test("nobody writes into a note in which somebody is composing", { tags: ["docmodel.drafts"] }, async () => {
   const { panes: [pane], draft } = await desk(1), one = await draft("@ao", "one")
   one.push("Done.")
   pane!.composing = true
@@ -218,7 +218,7 @@ test("nobody writes into a note in which somebody is composing", { tags }, async
   assert.ok(pane!.text.includes("Done."))
 })
 
-test("one key is one answer: asked again it is the same, on another note it is refused, and closing one editor takes it from no other", { tags }, async () => {
+test("one key is one answer: asked again it is the same, on another note it is refused, and closing one editor takes it from no other", { tags: ["docmodel.drafts"] }, async () => {
   const { pages, notes, panes: [first, second], request, open } = await desk(2), one = await notes.begin(request("@ao", "k")), again = await notes.begin(request("@ao", "k"))
   assert.ok(one instanceof Draft && one === again)
   pages.close(first!)
@@ -233,7 +233,7 @@ test("one key is one answer: asked again it is the same, on another note it is r
   assert.equal(second!.text.split("Once.").length, 2)
 })
 
-test("a crash while the answer is written: the agent that begins again under its key writes it once", { tags }, async () => {
+test("a crash while the answer is written: the agent that begins again under its key writes it once", { tags: ["docmodel.drafts"] }, async () => {
   for (const moment of ["decided", "replaced"] as const) {
     const { pages, draft, request } = await desk(0), one = await draft("@ao", "k")
     one.push("The first wording.")
@@ -251,7 +251,7 @@ test("a crash while the answer is written: the agent that begins again under its
   }
 })
 
-test("an answer to the note as a whole stands at its end, whatever is written there meanwhile", { tags }, async () => {
+test("an answer to the note as a whole stands at its end, whatever is written there meanwhile", { tags: ["docmodel.drafts"] }, async () => {
   const { panes: [pane], notes } = await desk(1), one = await notes.begin({ path: PATH, at: "" as Place, where: "end", by: AGENT, key: "end" })
   assert.ok(one instanceof Draft)
   one.push("Summary.")
@@ -261,7 +261,7 @@ test("an answer to the note as a whole stands at its end, whatever is written th
   assert.ok(pane!.text.endsWith("And one more.\n\nSummary.\n"))
 })
 
-test("after its end a handle does nothing, also to a new answer under the same key", { tags }, async () => {
+test("after its end a handle does nothing, also to a new answer under the same key", { tags: ["docmodel.drafts"] }, async () => {
   const { panes: [pane], draft } = await desk(1), old = await draft("@ao", "x")
   old.push("OLD")
   old.drop()

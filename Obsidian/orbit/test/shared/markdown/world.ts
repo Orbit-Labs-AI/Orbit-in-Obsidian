@@ -146,7 +146,7 @@ export class World {
       const raw = this.text.slice(from, to), kept: number[] = []
       let body = ""
       for (let i = 0; i < raw.length; ) {
-        const mark = /^ \^id-\d+/.exec(raw.slice(i))
+        const mark = /^ \^[\w-]+(?=\n|$)/.exec(raw.slice(i))
         if (mark) { i += mark[0].length; continue }
         body += raw[i]!; kept.push(this.owner[from + i]!); i++
       }
