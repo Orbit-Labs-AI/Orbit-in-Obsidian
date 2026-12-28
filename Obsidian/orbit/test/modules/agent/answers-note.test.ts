@@ -157,3 +157,10 @@ test("after a crash in the write and an edit since, nobody claims to know: nothi
     if (written) assert.equal(why, "unclear");
   }
 });
+
+test("a note that was written although its receipt failed counts as answered, not as kept", { tags: ["agent.once"] }, async () => {
+  const desk = await new NoteDesk().open(), sent = await desk.askNote();
+  desk.notes.meanwhile = moment => { if (moment === "replaced") desk.device.local.fails = 1; };
+  await desk.go();
+  assert.deepEqual([desk.text, desk.state(sent), desk.kept(sent)], [DONE, ["answered", null], undefined]);
+});

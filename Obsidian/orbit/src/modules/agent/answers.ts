@@ -133,7 +133,7 @@ export class Answers implements Answering {
   async finish(draft: Growing): Promise<Why | null> {
     if (!draft.text.trim()) return "no-answer";
     const { handoff } = draft, { request } = handoff;
-    let begun = false, isKept = false;
+    let begun = false, isKept = false, isWaiting = false;
     try {
       await handoff.publish(async signal => {
         begun = true;
@@ -142,12 +142,13 @@ export class Answers implements Answering {
           const kept = await this.#fresh(this.#keptOf(draft, {}));
           await this.#keep(request, kept);
           isKept = true;
-          if (kept.why === "asks") return null;
+          if (kept.why === "asks") { isWaiting = true; return null; }
           if (kept.why) throw refusal("unplaced");
           try { return await this.#write(request, kept, { signal, isLive: () => this.#isPublishing(handoff) }); }
           catch (error) { if (tries === TRIES || !(error instanceof Refusal && error.code === "moved")) throw error; }
         }
       });
+      if (!isWaiting) await this.#drop(request).catch(error => this.#report(error));
       return null;
     } catch (error) {
       const known = error instanceof Refusal;
@@ -201,24 +202,18 @@ export class Answers implements Answering {
     try {
       if (!way) throw refusal("no-place");
       if (turn.from) await this.#keep(request, kept);
-      const run = await this.#as(kept.agent, way, turn), past = await way.became(run);
-      if (past.is === "unclear") throw refusal("uncertain");
-      return await this.#placed(request, past.is === "written" ? past.answer : await way.put(run));
+      return await way.put(await this.#as(kept.agent, way, turn));
     } catch (error) {
       if (this.#context.signal.aborted) throw error;
       const known = error instanceof Refusal, isSure = known && !IN_DOUBT.has(error.code);
       if (!known) this.#report(error);
       const fate = way && await this.#fate(kept, way).catch((): Fate => ({ is: isSure && kept.why !== "unclear" ? "never" : "unclear" }));
-      if (fate?.is === "written") return await this.#placed(request, fate.answer);
+      if (fate?.is === "written") return fate.answer;
       const isClear = !fate || fate.is === "never", moved = isClear && isNote(kept.to) && hasMoved(error);
       await this.#keep(request, { ...kept, state: "kept", why: moved ? "changed" : isClear ? "refused" : "unclear", says: known && !moved ? { ...error.says } : null });
       if (moved) throw refusal("moved");
       throw new Refusal(isClear ? "unplaced" : "uncertain", known ? error.says : answerRefusals[isClear ? "unplaced" : "uncertain"]);
     } finally { this.#writing.delete(request); }
-  }
-  async #placed(request: RequestKey, answer: Key | null): Promise<Key | null> {
-    await this.#drop(request).catch(error => this.#report(error));
-    return answer;
   }
 
   async #recover(): Promise<void> {
@@ -265,7 +260,9 @@ export class Answers implements Answering {
         if (now.seen === null) throw refusal("no-place");
         if (now.seen !== seen) throw refusal("moved");
         const kept: Kept = { ...this.#plain(this.#kept(request)), to, state: "writing", session: this.#session };
-        return { answer: await this.#write(request, kept, { signal: turn.signal, isLive: () => !turn.signal.aborted, from: turn }) };
+        const answer = await this.#write(request, kept, { signal: turn.signal, isLive: () => !turn.signal.aborted, from: turn });
+        await this.#drop(request).catch(error => this.#report(error));
+        return { answer };
       },
     },
   };
