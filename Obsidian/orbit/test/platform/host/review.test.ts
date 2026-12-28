@@ -10,8 +10,11 @@ import { phone } from "../../../src/platform/host/disk.ts";
 import { kernel, type Host } from "../../../src/platform/host/kernel.ts";
 import * as location from "../../../src/platform/host/location.ts";
 import { owner } from "../../../src/platform/host/owner.ts";
-import { offline, projection, recover } from "../../../src/platform/host/storage.ts";
+import { guarded, offline, projection, recover } from "../../../src/platform/host/storage.ts";
 import { Orbit, switchModule, type Name } from "../../../src/kernel/index.ts";
+import { postComment } from "../../kit/world/contracts/comments.ts";
+import { modules } from "../../kit/world/modules/index.ts";
+import { Device, World } from "../../kit/world/world.ts";
 import { Disk as Memory, Time } from "../../kernel/store/disk.ts";
 
 async function folder(t: TestContext) {
@@ -151,7 +154,7 @@ test("an original that returns after its copy was opened is told what it lost", 
 
 function obsidian() {
   const files = new Map<string, string>(), dirs = new Set<string>();
-  const within = (dir: string) => (path: string) => path.slice(0, path.lastIndexOf("/")) === dir;
+  const within = (dir: string) => (path: string) => path.slice(0, Math.max(0, path.lastIndexOf("/"))) === dir;
   return {
     async stat(path: string) {
       if (!files.has(path) && !dirs.has(path)) return null;
@@ -184,7 +187,7 @@ test("an empty vault, Personal 0.0.12 and an old plugin folder alone are solo", 
 
 test("team records or team-only settings count even when only a directory entry arrived", async () => {
   for (const path of ["Collaboration/store.json", "collaboration/team/team.json", "Collaboration/log/events",
-    "Tools/obsidian/access.json", "Tools/obsidian/sync.json", ".mobile/plugins/orbit-identity/data.json"]) {
+    "Tools/obsidian/access.json", "tools/obsidian/sync.json", "COLLABORATION/store.json", "Agent/collaboration/tasks", ".mobile/plugins/orbit-identity/data.json"]) {
     const vault = obsidian();
     for (let pos = path.indexOf("/"); pos !== -1; pos = path.indexOf("/", pos + 1)) await vault.mkdir(path.slice(0, pos));
     await vault.write(path, "");
@@ -194,17 +197,140 @@ test("team records or team-only settings count even when only a directory entry 
   }
 });
 
-test("a failed team check shares less; a team arriving during a session counts on restart", async () => {
-  const vault = obsidian();
-  const open = () => location.workspace(vault, ".obsidian", "Work");
-  const initial = await open();
-  await vault.mkdir("Tools/obsidian");
-  await vault.write("Tools/obsidian/access.json", "{}");
-  assert.equal(initial.kind, "solo");
+test("only grouped store paths distinguish a team from personal folders inside Collaboration", async () => {
+  const vault = obsidian(), open = () => location.workspace(vault, ".obsidian", "Notes");
+  await vault.mkdir("Collaboration");
   assert.equal((await open()).kind, "team");
-  await vault.remove("Tools/obsidian/access.json");
+  for (const name of ["Documents", "Tasks", "Events", "Accounts", "history", "Log", "Team"]) {
+    await vault.mkdir("Collaboration/" + name);
+    assert.equal((await open()).kind, "solo", name);
+  }
+  await vault.mkdir("Collaboration/records");
+  assert.equal((await open()).kind, "team");
+});
+
+test("an unreadable location or partial team folder is not safe to treat as solo", async () => {
+  const vault = obsidian(), open = () => location.workspace(vault, ".obsidian", "Work");
+  await vault.mkdir("Tools/obsidian");
+  assert.equal((await open()).kind, "team");
   vault.list = async () => { throw new Error("EACCES"); };
   assert.equal((await open()).kind, "team");
+});
+
+test("an old Sync installation counts only with team evidence or an unreadable state", async () => {
+  const folder = ".mobile/plugins/orbit-sync";
+  for (const name of ["config-state.json", "local.json", "device.json"]) {
+    const vault = obsidian(), open = () => location.workspace(vault, ".mobile", "Notes");
+    await vault.mkdir(folder);
+    await vault.write(folder + "/main.js", "");
+    for (const [value, kind] of [['{"maintainers":null}', "solo"], ['{"enabled":false}', "solo"], ['{"maintainers":[]}', "team"], ['{"maintainers":["ada"]}', "team"], ['{', "team"]] as const) {
+      await vault.write(folder + "/" + name, value);
+      assert.equal((await open()).kind, kind, name + ": " + value);
+    }
+    if (name === "config-state.json") {
+      await vault.write(folder + "/" + name, JSON.stringify({ appliedHead: "7".repeat(40) }));
+      assert.equal((await open()).kind, "team", "a Team device overlay is arriving before the records");
+    }
+    vault.read = async () => { throw new Error("not downloaded"); };
+    assert.equal((await open()).kind, "team");
+  }
+});
+
+test("a sign arriving during the initial scan changes the answer before recovery", async () => {
+  const vault = obsidian(), stat = vault.stat;
+  const state = location.monitor(vault, ".obsidian", "Work", () => assert.fail("not open yet"));
+  let arrived = false;
+  vault.stat = async path => {
+    if (!arrived && path.endsWith("orbit-sync")) {
+      arrived = true;
+      await vault.mkdir("Collaboration");
+      state.arrived("Collaboration");
+    }
+    return stat(path);
+  };
+  assert.equal((await state.open()).kind, "team");
+  assert.equal(arrived, true);
+});
+
+test("an incomplete directory and a Sync update while open stop writes without waiting for a second event", async () => {
+  for (const path of ["Collaboration", "tools/obsidian/sync.json", ".obsidian/plugins/orbit-sync/config-state.json"]) {
+    const vault = obsidian(), joined = Promise.withResolvers<void>();
+    const state = location.monitor(vault, ".obsidian", "Work", joined.resolve);
+    assert.equal((await state.open()).kind, "solo");
+    state.arrived("Collaboration/Documents/Notes.md");
+    assert.equal(state.paused(), false);
+    if (!path.includes("/")) await vault.mkdir(path);
+    else {
+      await vault.mkdir(path.slice(0, path.lastIndexOf("/")));
+      await vault.write(path, "{");
+    }
+    state.arrived(path);
+    const storage = guarded(phone(vault), () => true, () => assert.fail("not a device failure"), state.paused);
+    await assert.rejects(storage.write("log/me/1.jsonl", "simultaneous"), { code: "read-only" });
+    await joined.promise;
+    assert.equal(await storage.read("log/me/1.jsonl"), undefined);
+    await vault.remove(path);
+    state.arrived(path);
+    assert.equal(state.paused(), true);
+  }
+});
+
+test("a desktop write staged before the first sign cannot publish after it", async t => {
+  const root = await folder(t), vault = obsidian(), open = fs.open;
+  const state = location.monitor(vault, ".obsidian", "Work", () => {});
+  await state.open();
+  fs.open = async (path, flags, mode) => {
+    const handle = await open(path, flags, mode);
+    if (flags === "wx") {
+      const sync = handle.sync.bind(handle);
+      handle.sync = async () => {
+        await sync();
+        await vault.mkdir("Collaboration");
+        state.arrived("Collaboration");
+      };
+    }
+    return handle;
+  };
+  syncBuiltinESMExports();
+  t.after(() => { fs.open = open; syncBuiltinESMExports(); });
+  const disk = guarded(computer(root), () => true, () => assert.fail("not a device failure"), state.paused);
+  await assert.rejects(disk.write("log/me/comment.jsonl", "unsent"), { code: "read-only" });
+  assert.deepEqual(await readdir(join(root, "Orbit/log/me")), []);
+});
+
+test("a team sign immediately blocks both logs and a staged comment, never device drafts", async () => {
+  const vault = obsidian(), local = projection(), restarted = Promise.withResolvers<void>();
+  let starts = 0;
+  const state = location.monitor(vault, ".obsidian", "Work", () => { starts++; restarted.resolve(); });
+  const workspace = await state.open();
+  assert.equal(workspace.kind, "solo");
+  const storage = guarded(phone(vault), () => true, () => assert.fail("not a device failure"), state.paused);
+  const disk = { ...storage, watch() {} };
+  const host: Host = { random, hash, local, ...offline(disk), device: await device(local), clock: new Time(), lacks: null, form: "phone" };
+  const orbit = await Orbit.open(kernel(host), modules, { ...new Device(new World(), modules).setup(), workspace });
+  const post = (text: string) => orbit.me.call(postComment, { on: "note", text });
+  await post("before");
+  const write = vault.write;
+  vault.write = async (path, text) => {
+    await write(path, text);
+    await vault.mkdir("Collaboration");
+    state.arrived("Collaboration");
+    assert.equal(state.paused(), true);
+    await vault.mkdir("Collaboration/team");
+    state.arrived("Collaboration/team");
+  };
+  await assert.rejects(Promise.resolve(post("during")), { code: "read-only" });
+  await restarted.promise;
+  await assert.rejects(Promise.resolve(post("after")), { code: "read-only" });
+  await assert.rejects(storage.write("private/log/me/one.jsonl", "private"), { code: "read-only" });
+  await local.write(new Map([["draft", "unsent"]]));
+  assert.equal((await local.read(["draft"])).get("draft"), "unsent");
+  const files = (await vault.list("Orbit/log/" + host.device.id)).files;
+  assert.equal(files.length, 1);
+  assert.match(await vault.read(files[0]!), /before/);
+  state.arrived("Collaboration/store.json");
+  assert.equal(starts, 1);
+  await orbit.close();
 });
 
 test("a phone can replace a file, although Obsidian refuses to rename onto one", async () => {
