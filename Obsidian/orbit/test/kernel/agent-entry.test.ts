@@ -410,3 +410,25 @@ test("a private context read ends an overlapping reach before its result can be 
   assert.equal(await world.finish(pending), "private");
   assert.equal(active?.aborted, true);
 });
+
+test("an alarm and its one-of-mine receipt name the agent that set it", { tags: ["ops.operator-attribution"] }, async () => {
+  const schedule = operation({ ...base("signal"), id: "alarms.set", does: "read", agent: "may", input: given });
+  const alarms = contract({ id: "alarms", name: words("alarms"), operations: { schedule } });
+  const heard: kernel.By[] = [];
+  const { run, world, orbit, stop } = await setup([drive(alarms, ctx => ({ operations: {
+    schedule: ({ id }: { id: string }) => ctx.work.at(new Date(ctx.now() + 100).toISOString(), id, async caller => { heard.push(caller.by); }, "one-of-mine"),
+  } }))]);
+  await world.finish(run.call(schedule, { id: "remind" }));
+  const second = run.call(schedule, { id: "cancelled" });
+  await world.run(world.now + 25);
+  await second;
+  stop.abort();
+  await world.run(world.now + 500);
+  assert.deepEqual(heard, [run.by]);
+  const receipts = await world.finish((async () => {
+    const found: kernel.By[] = [];
+    for await (const acts of orbit.store.log.all()) for (const act of acts) if (act.op === "runtime.rang") found.push(act.by);
+    return found;
+  })());
+  assert.deepEqual(receipts, heard);
+});
