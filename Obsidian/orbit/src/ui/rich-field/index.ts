@@ -65,7 +65,16 @@ export {
 } from "./native.ts";
 export { addPicks, dropPicks, picked, picksOf, pickStands, repicked } from "./picks.ts";
 export { isInsideCodeFence, markdownParser, plainContinuesEnter, plainCore } from "./plain.ts";
-export { choose, literalAt, opened, openedAll, textCommands, Triggers, type Opened } from "./triggers.ts";
+export {
+  choose,
+  literalAt,
+  opened,
+  openedAll,
+  registeredTriggers,
+  textCommands,
+  Triggers,
+  type Opened,
+} from "./triggers.ts";
 export { detectLanguage, FIELD_WORDS, say, type FieldLanguage, type FieldWords } from "./words.ts";
 export type { ActionButton, BannerHost, ButtonHost, DraftStore, MergeThree } from "./ports.ts";
 export {
@@ -82,6 +91,7 @@ export {
   type Field,
   type FieldHost,
   type FieldOptions,
+  type FieldOptionsBase,
   type Fields,
   type FurtherAction,
   type Picked,

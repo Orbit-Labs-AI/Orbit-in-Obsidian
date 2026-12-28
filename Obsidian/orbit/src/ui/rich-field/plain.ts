@@ -7,11 +7,12 @@ import {
 } from "@codemirror/autocomplete";
 import { defaultKeymap, history, historyKeymap, indentLess, indentMore } from "@codemirror/commands";
 import { HighlightStyle, StreamLanguage, syntaxHighlighting, type StreamParser } from "@codemirror/language";
-import { EditorSelection, EditorState, Prec } from "@codemirror/state";
+import { Compartment, EditorSelection, EditorState, Prec, Transaction } from "@codemirror/state";
 import { EditorView, keymap, placeholder } from "@codemirror/view";
 import { tags } from "@lezer/highlight";
 import { attachFieldScope } from "./commands.ts";
 import {
+  byOrbit,
   flattenOneLine,
   isComposingKey,
   isInsideCodeFence,
@@ -175,6 +176,7 @@ export function plainCore(
   };
 
   const contributed = async (context: CompletionContext): Promise<CompletionResult | null> => {
+    if (signal.aborted) return null;
     const at = context.state.doc.lineAt(context.pos);
     const before = at.text.slice(0, context.pos - at.from);
     const candidates = openedAll(
@@ -184,10 +186,13 @@ export function plainCore(
     );
     const activePicks = picksOf(context.state);
     for (const found of candidates) {
+      if (signal.aborted) return null;
       const start = at.from + found.from;
       if (activePicks.some(pick => pick.from === start)) continue;
       const abort = new AbortController();
-      context.addEventListener("abort", () => abort.abort());
+      const cancel = (): void => abort.abort();
+      signal.addEventListener("abort", cancel, { once: true });
+      context.addEventListener("abort", cancel);
       const asking: Asking = {
         query: found.query,
         note: options.note(),
@@ -196,7 +201,13 @@ export function plainCore(
         inside: [],
         signal: abort.signal,
       };
-      const items = await found.trigger.find(asking);
+      let items: readonly unknown[];
+      try {
+        items = await found.trigger.find(asking);
+      } finally {
+        signal.removeEventListener("abort", cancel);
+      }
+      if (abort.signal.aborted || signal.aborted) return null;
       if (!items.length) continue;
       return {
         from: start,
@@ -250,13 +261,14 @@ export function plainCore(
   };
 
   const initialDoc = line ? flattenOneLine(options.text) : options.text;
+  const undoHistory = new Compartment();
 
   const view = new EditorView({
     parent,
     state: EditorState.create({
       doc: initialDoc,
       extensions: [
-        history(),
+        undoHistory.of(history()),
         picked,
         unlocked,
         EditorView.lineWrapping,
@@ -355,7 +367,13 @@ export function plainCore(
     set text(value) {
       view.dispatch({
         changes: { from: 0, to: view.state.doc.length, insert: line ? flattenOneLine(value) : value },
+        annotations: [Transaction.addToHistory.of(false), byOrbit.of("box")],
+        effects: undoHistory.reconfigure([]),
         userEvent: "set",
+      });
+      view.dispatch({
+        annotations: [Transaction.addToHistory.of(false), byOrbit.of("box")],
+        effects: undoHistory.reconfigure(history()),
       });
     },
     focus: () => view.focus(),

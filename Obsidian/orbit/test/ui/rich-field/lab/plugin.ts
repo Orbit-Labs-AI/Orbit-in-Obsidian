@@ -12,8 +12,10 @@ import {
   picksOf,
   textCommands,
   Triggers,
+  createField,
   type Base,
   type FieldOptions,
+  type FieldOptionsBase,
   type ObsidianEditor,
   type Owner,
   type Picked,
@@ -42,7 +44,9 @@ export interface Held {
   readonly log: unknown[];
 }
 
-export interface OpenSpec extends Partial<Omit<FieldOptions, "onSubmit" | "onEscape">> {
+export interface OpenSpec extends Partial<Omit<FieldOptionsBase, "onEscape">> {
+  readonly shape?: Shape;
+  readonly enter?: "line" | "send";
   readonly kind?: "field" | "composer";
   readonly title?: string;
   readonly width?: string;
@@ -248,6 +252,8 @@ export default class RichFieldLab extends Plugin {
   readonly picksOf = picksOf;
   readonly byOrbit = byOrbit;
   readonly allowFieldCommand = (reg: Parameters<typeof allowFieldCommand>[1]) => allowFieldCommand(this.app, reg);
+  readonly createField = (parent: HTMLElement, options: FieldOptions) =>
+    createField({ app: this.app, owner: this }, parent, options);
   readonly noteOf = (note?: string) => noteOf(this.app, note);
 
   override onload(): void {
@@ -309,9 +315,20 @@ export default class RichFieldLab extends Plugin {
     const at = this.held.length;
 
     const build = (parent: HTMLElement, owner: Component): OrbitField | TestComposerStandIn => {
+      const submit = (): void => {
+        log.push("submit");
+      };
       const common: FieldOptions = {
         label: title,
         ...options,
+        onSubmit: submit,
+        ...(escape
+          ? {
+              onEscape: () => {
+                log.push("escape");
+              },
+            }
+          : {}),
       };
       if (kind === "composer") {
         return owner.addChild(
@@ -325,24 +342,7 @@ export default class RichFieldLab extends Plugin {
         );
       }
       return owner.addChild(
-        new OrbitField(
-          { app: this.app },
-          parent,
-          {
-            ...common,
-            onSubmit: () => {
-              log.push("submit");
-            },
-            ...(escape
-              ? {
-                  onEscape: () => {
-                    log.push("escape");
-                  },
-                }
-              : {}),
-          },
-          { triggers: this.triggers.all },
-        ),
+        new OrbitField({ app: this.app }, parent, common, { triggers: this.triggers.all }),
       );
     };
 
