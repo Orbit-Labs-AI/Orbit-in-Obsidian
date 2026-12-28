@@ -1,6 +1,6 @@
 import type { EditorView } from "@codemirror/view";
 import { picksOf } from "./picks.ts";
-import { defaultFieldClock, type DraftStore, type FieldClock } from "./ports.ts";
+import type { DraftStore, FieldClock } from "./ports.ts";
 import type { Base, Draft, DraftKey, Picked, SendingQuestion } from "./types.ts";
 
 const PAUSE_MS = 250;
@@ -45,6 +45,7 @@ export class Writing {
   sendingQuestion: SendingQuestion | undefined;
   failed: string | undefined;
   question: Question | undefined;
+  slowSend: { readonly back: () => void } | undefined;
   unheard: readonly UnheardEntry[] = [];
   theirs: Base | undefined;
   meanwhile: readonly Base[] = [];
@@ -57,7 +58,7 @@ export class Writing {
 
   #due = false;
   #writingLoop: Promise<void> | undefined;
-  #pauseHandle: unknown = undefined;
+  #pauseCancel: (() => void) | undefined;
   #pauseWake: (() => void) | undefined;
   #queue: Promise<void> = Promise.resolve();
   #forgetGen = 0;
@@ -65,9 +66,10 @@ export class Writing {
   #loaded: Promise<void> | undefined;
   #isLoaded = false;
   #unread = false;
+  #join: ((found: Draft) => void) | undefined;
   readonly #withdrawnKeys = new Set<string>();
 
-  constructor(store: DraftStore, key: DraftKey, clock: FieldClock = defaultFieldClock) {
+  constructor(store: DraftStore, key: DraftKey, clock: FieldClock) {
     this.#store = store;
     this.key = key;
     this.#clock = clock;
@@ -75,6 +77,10 @@ export class Writing {
 
   get loaded(): boolean {
     return this.#isLoaded;
+  }
+
+  get unread(): boolean {
+    return this.#unread;
   }
 
   get loadVersion(): number {
@@ -119,9 +125,11 @@ export class Writing {
   }
 
   load(join: (found: Draft) => void): Promise<void> {
-    if (this.#loaded) return this.#loaded;
+    this.#join = join;
+    if (this.#loaded && !this.#unread) return this.#loaded;
     if (this.#forgetGen > 0) {
       this.#isLoaded = true;
+      this.#unread = false;
       this.#loaded = Promise.resolve();
       return this.#loaded;
     }
@@ -129,9 +137,10 @@ export class Writing {
     this.#loaded = this.#store.get(this.key).then(
       found => {
         this.#isLoaded = true;
+        this.#unread = false;
         if (found && gen === this.#forgetGen) {
           this.#loadVersion++;
-          join(found);
+          this.#join?.(found);
         }
       },
       () => {
@@ -140,6 +149,20 @@ export class Writing {
       },
     );
     return this.#loaded;
+  }
+
+  async #retryRead(targetForgetGen: number): Promise<void> {
+    if (!this.#unread) return;
+    try {
+      const found = await this.#store.get(this.key);
+      this.#unread = false;
+      if (found && targetForgetGen === this.#forgetGen) {
+        this.#loadVersion++;
+        this.#join?.(found);
+      }
+    } catch {
+      this.#unread = true;
+    }
   }
 
   adopt({ text, picks = [], base, sending, question, at }: Draft): void {
@@ -167,10 +190,9 @@ export class Writing {
   }
 
   #cancelPause(): void {
-    if (this.#pauseHandle !== undefined) {
-      this.#clock.clearTimeout(this.#pauseHandle);
-      this.#pauseHandle = undefined;
-    }
+    const cancel = this.#pauseCancel;
+    this.#pauseCancel = undefined;
+    cancel?.();
     const wake = this.#pauseWake;
     this.#pauseWake = undefined;
     wake?.();
@@ -189,11 +211,11 @@ export class Writing {
         if (!this.mine && !this.#due) break;
         await new Promise<void>(resolve => {
           this.#pauseWake = resolve;
-          this.#pauseHandle = this.#clock.setTimeout(() => {
-            this.#pauseHandle = undefined;
+          this.#pauseCancel = this.#clock.after(PAUSE_MS, () => {
+            this.#pauseCancel = undefined;
             this.#pauseWake = undefined;
             resolve();
-          }, PAUSE_MS);
+          });
         });
       }
     } finally {
@@ -209,9 +231,14 @@ export class Writing {
         if (targetForgetGen !== this.#forgetGen) return;
       }
       if (!isForget && this.mine) this.read();
+      const prevKept = this.kept;
+      if (!isForget && this.#unread) {
+        await this.#retryRead(targetForgetGen);
+        if (targetForgetGen !== this.#forgetGen) return;
+        if (this.mine) this.read();
+      }
       const { key, text, picks, base, sending, sendingQuestion } = this;
       const own = !isForget && this.mine && (Boolean(sending) || (base ? text !== base.text : Boolean(text.trim())));
-      const prevKept = this.kept;
       if (own) {
         if (this.#unread) {
           if (targetForgetGen === this.#forgetGen && this.mine) this.kept = "only here";
@@ -235,11 +262,9 @@ export class Writing {
       } else {
         try {
           if (!this.#unread) await this.#store.delete(key);
-          if (targetForgetGen === this.#forgetGen && !this.mine) this.kept = "nothing";
+          if (targetForgetGen === this.#forgetGen) this.kept = "nothing";
         } catch {
-          if (targetForgetGen === this.#forgetGen && !this.mine) {
-            this.kept = isForget ? "nothing" : "only here";
-          }
+          if (targetForgetGen === this.#forgetGen) this.kept = "nothing";
         }
       }
       if (prevKept !== this.kept) this.tell();
@@ -261,6 +286,29 @@ export class Writing {
     await this.#enqueueSave(this.#forgetGen, false);
   }
 
+  async confirmSent(sentText: string, base?: Base, clearViews?: () => void): Promise<boolean> {
+    const current = this.read();
+    if (current === sentText) {
+      clearViews?.();
+      await this.forget(base);
+      return true;
+    }
+    this.base = base;
+    this.sending = undefined;
+    this.sendingQuestion = undefined;
+    this.slowSend = undefined;
+    this.failed = undefined;
+    this.theirs = undefined;
+    this.restored = undefined;
+    this.restoredSending = undefined;
+    this.mergedNotice = false;
+    this.mine = true;
+    this.#due = false;
+    this.#cancelPause();
+    await this.#enqueueSave(this.#forgetGen, false);
+    return false;
+  }
+
   async forget(base?: Base, options?: ForgetOptions): Promise<void> {
     if (options?.withdraw && this.sending) this.#withdrawnKeys.add(this.sending);
     this.#forgetGen++;
@@ -271,6 +319,7 @@ export class Writing {
     this.mine = false;
     this.sending = undefined;
     this.sendingQuestion = undefined;
+    this.slowSend = undefined;
     this.failed = undefined;
     this.theirs = undefined;
     this.restored = undefined;
@@ -284,21 +333,28 @@ export class Writing {
 
 export class Writings {
   readonly store: DraftStore;
-  readonly #clock: FieldClock;
+  readonly clock: FieldClock;
   readonly #open = new Map<string, { writing: Writing; users: number }>();
 
-  constructor(store: DraftStore, clock: FieldClock = defaultFieldClock) {
+  constructor(store: DraftStore, clock: FieldClock) {
     this.store = store;
-    this.#clock = clock;
+    this.clock = clock;
   }
 
   async flush(): Promise<void> {
-    await Promise.all([...this.#open.values()].map(({ writing }) => writing.flush()));
+    await Promise.all(
+      [...this.#open.entries()].map(async ([name, known]) => {
+        await known.writing.flush();
+        if (known.users === 0 && known.writing.kept !== "only here") {
+          this.#open.delete(name);
+        }
+      }),
+    );
   }
 
   take(key: DraftKey): { readonly writing: Writing; readonly first: boolean; readonly leave: () => Promise<void> } {
     const name = JSON.stringify(key);
-    const known = this.#open.get(name) ?? { writing: new Writing(this.store, key, this.#clock), users: 0 };
+    const known = this.#open.get(name) ?? { writing: new Writing(this.store, key, this.clock), users: 0 };
     const first = known.users === 0;
     this.#open.set(name, known);
     known.users++;
@@ -310,12 +366,12 @@ export class Writings {
       while (known.writing.away) await known.writing.away;
       if (known.writing.mine) await known.writing.flush();
       if (known.users === 1) known.writing.stopPendingTimer();
-      if (!--known.users) this.#open.delete(name);
+      if (!--known.users && known.writing.kept !== "only here") this.#open.delete(name);
     };
     return { writing: known.writing, first, leave };
   }
 
-  async tidy(now = this.#clock.now()): Promise<void> {
+  async tidy(now = this.clock.now()): Promise<void> {
     const cutoff = now - RETENTION_DAYS * DAY_MS;
     for (const { key, at } of await this.store.list()) {
       if (this.#open.has(JSON.stringify(key))) continue;

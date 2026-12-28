@@ -37,14 +37,12 @@ export class FakeClock implements FieldClock {
     return this.#timers.size;
   }
 
-  setTimeout(fn: () => void, ms: number): unknown {
+  after(ms: number, fn: () => void): () => void {
     const id = this.#nextId++;
     this.#timers.set(id, { at: this.#now + Math.max(0, ms), fn });
-    return id;
-  }
-
-  clearTimeout(handle: unknown): void {
-    this.#timers.delete(handle as number);
+    return () => {
+      this.#timers.delete(id);
+    };
   }
 
   async flushMicrotasks(turns = 24): Promise<void> {
@@ -74,6 +72,14 @@ export class FakeClock implements FieldClock {
   }
 }
 
+export const systemClock: FieldClock = {
+  now: () => Date.now(),
+  after(ms, run) {
+    const handle = setTimeout(run, ms);
+    return () => clearTimeout(handle);
+  },
+};
+
 export class MemoryDraftStore implements DraftStore {
   readonly data = new Map<string, Draft>();
   readonly events: string[] = [];
@@ -81,6 +87,7 @@ export class MemoryDraftStore implements DraftStore {
   #putGates: Array<() => Promise<void>> = [];
   #deleteGates: Array<() => Promise<void>> = [];
   #failGetError: Error | null = null;
+  #failAllGetsError: Error | null = null;
   #failPutError: Error | null = null;
   #failDeleteError: Error | null = null;
 
@@ -110,6 +117,10 @@ export class MemoryDraftStore implements DraftStore {
     this.#failGetError = new Error(message);
   }
 
+  failGets(message: string | null): void {
+    this.#failAllGetsError = message === null ? null : new Error(message);
+  }
+
   failPuts(message: string | null): void {
     this.#failPutError = message === null ? null : new Error(message);
   }
@@ -123,6 +134,10 @@ export class MemoryDraftStore implements DraftStore {
     this.events.push(`get:start:${id}`);
     const gate = this.#getGates.shift();
     if (gate) await gate();
+    if (this.#failAllGetsError) {
+      this.events.push(`get:error:${id}`);
+      throw this.#failAllGetsError;
+    }
     if (this.#failGetError) {
       const err = this.#failGetError;
       this.#failGetError = null;

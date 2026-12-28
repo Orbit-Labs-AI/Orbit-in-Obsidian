@@ -21,17 +21,21 @@ import {
   type TextOptions,
 } from "../../../src/contracts/editor.ts";
 import {
+  collection,
   contract,
   give,
   implement,
   leaving,
+  long,
   offer,
   Orbit,
   operation,
   Refusal,
   shape,
   switchModule,
+  text as textField,
   undo,
+  writes,
   type Module,
 } from "../../../src/kernel/index.ts";
 import type {
@@ -501,5 +505,167 @@ test("randomized draft save, edit, delete and restart sequences preserve every i
     const loaded = await world.finish(orbit.me.text(drafts, id, "text"));
     assert.equal(loaded.text, want.text, "long text round-trips intact for " + id);
   }
+  await device.close();
+});
+
+test("drafts keep a real multi-field kernel revision, long vault-path draft key segments, and large pick payloads", async () => {
+  const world = new World(77);
+  const taskItems = collection({
+    id: "work.task",
+    feature: "work.task",
+    name: { zh: "任务", en: "Task" },
+    place: "space",
+    key: { id: textField(200) },
+    shownAs: "title",
+    fields: {
+      title: textField(300),
+      description: long(200_000),
+      status: textField(40),
+      priority: textField(40),
+      project: textField(120),
+      assignee: textField(120),
+      owner: textField(120),
+      milestone: textField(120),
+      stage: textField(120),
+      rank: textField(200),
+      due: textField(40),
+      home: textField(400),
+      parent: textField(200),
+      report: textField(2_000),
+      reason: textField(2_000),
+    },
+  });
+  const createTask = operation({
+    id: "work.create-task",
+    feature: "work.task",
+    does: "write",
+    agent: "may",
+    name: { zh: "创建任务", en: "Create task" },
+    what: { zh: "创建真实多字段任务记录以产生内核版本。", en: "Create a realistic multi-field task record to obtain a real kernel revision." },
+    input: shape({
+      id: textField(200),
+      title: textField(300),
+      description: textField(200_000),
+    }),
+    writes: [
+      writes(taskItems, {
+        create: true,
+        fields: [
+          "title",
+          "description",
+          "status",
+          "priority",
+          "project",
+          "assignee",
+          "owner",
+          "milestone",
+          "stage",
+          "rank",
+          "due",
+          "home",
+          "parent",
+          "report",
+          "reason",
+        ],
+      }),
+    ],
+    says: ({ title }, lang) => (lang === "zh" ? `创建任务：${title}` : `Create task: ${title}`),
+  });
+  let gotFields: FieldsService | undefined;
+  const taskContract = contract({
+    id: "work",
+    name: { zh: "任务", en: "Work" },
+    what: { zh: "真实任务版本测试模块。", en: "Real task revision test module." },
+    needs: [editorModule],
+    collections: [taskItems],
+    operations: { createTask },
+  });
+  const taskMod: Module = {
+    of: taskContract,
+    load: async () => ({
+      default: implement(taskContract, context => {
+        gotFields = context.use(fields);
+        return {
+          operations: {
+            createTask(tx, input) {
+              tx.create(
+                taskItems,
+                {
+                  title: input.title,
+                  description: input.description,
+                  status: "in-progress",
+                  priority: "high",
+                  project: "project:orbit-round",
+                  assignee: "ada",
+                  owner: "ada",
+                  milestone: "dev.24",
+                  stage: "build",
+                  rank: "00001000",
+                  due: "2026-12-31",
+                  home: "Projects/Orbit/Tasks/Task-1.md",
+                  parent: "task:root",
+                  report: "Initial report",
+                  reason: "Scheduled for noon",
+                },
+                { key: input.id },
+              );
+            },
+          },
+        };
+      }),
+    }),
+  };
+
+  const { device, orbit, fake } = await openDevice(world, [editor, taskMod]);
+  await world.finish(
+    orbit.me.call(createTask, {
+      id: "task:existing-task-with-many-fields-01",
+      title: "Fix draft revision limit",
+      description: "Original description",
+    }),
+  );
+
+  const row = orbit.me.get(taskItems, "task:existing-task-with-many-fields-01");
+  assert.ok(row, "real task record must exist");
+  const realRevision = row.$.revision;
+  assert.ok(realRevision.length > 400, "real multi-field kernel revision must exceed old 120-char cap: " + realRevision.length);
+  assert.ok(realRevision.length <= 1_600, "real kernel revision fits within 1,600 chars: " + realRevision.length);
+
+  const longNotePath = "file:" + "产品与研发/Orbit in Obsidian/Team 单插件设计/".repeat(6) + "总体架构与模块全景-draft-test.md";
+  assert.ok(longNotePath.length > 150, "note path key segment exceeds old 120-char parts cap");
+  const longKey: DraftKey = ["detail", "ada", "Orbit Workspace", longNotePath, "description"];
+
+  const longPlace = "Projects/" + "deep-folder-segment/".repeat(22) + "Spec.md#Section";
+  const pickValue = JSON.stringify({ target: { to: "place", place: longPlace }, wake: "ask" });
+  const pickText = "[[" + longPlace + "|Long linked note title]]";
+  assert.ok(pickValue.length > 450, "real JSON target payload exceeds old 400-char pick value cap");
+  assert.ok(pickText.length > 450, "real wikilink text exceeds old 400-char pick text cap");
+
+  assert.ok(gotFields, "task module received editor.fields");
+  const life = createFakeLife();
+  const box = gotFields!(life).composer(fake.parent(), {
+    label: "Description",
+    draft: longKey,
+    base: { text: "Original description", revision: realRevision },
+    send: async () => ({ done: true }),
+  });
+
+  await world.run(world.now + 30);
+  fake.typeIn(box, pickText + " updated words", [
+    { id: "p-long", trigger: "talk.mention", value: pickValue, text: pickText, from: 0, to: pickText.length },
+  ]);
+  await world.run(world.now + 400);
+
+  const listed = await world.finish(orbit.me.call(listDrafts, { module: "detail" }));
+  assert.equal(listed.out.drafts.length, 1, "draft with real kernel revision, long key segment and large pick must save");
+  const storedId = listed.out.drafts[0]!.key;
+  const storedRow = orbit.me.get(drafts, storedId);
+  assert.ok(storedRow, "stored draft row exists");
+  assert.equal(storedRow.base?.revision, realRevision, "stored draft preserves exact kernel revision");
+  assert.deepEqual(storedRow.parts, longKey, "stored draft preserves full long DraftKey segments");
+  assert.equal(storedRow.picks[0]?.value, pickValue, "stored draft preserves full pick target payload");
+  assert.equal(storedRow.picks[0]?.text, pickText, "stored draft preserves full pick inserted text");
+
+  life.end();
   await device.close();
 });

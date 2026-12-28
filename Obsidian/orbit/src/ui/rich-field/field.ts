@@ -1,8 +1,9 @@
-import { Component, Platform, type App } from "obsidian";
+import type { App } from "obsidian";
 import type { EditorView, ViewUpdate } from "@codemirror/view";
 import { setLocked, type Core, type CoreOptions } from "./core.ts";
 import { bindFrameControl, resolveFrame } from "./frame.ts";
-import { giveUp, look } from "./internals.ts";
+import { Component, giveUp, look, Platform } from "./internals.ts";
+import type { FieldClock } from "./ports.ts";
 import { nativeCore } from "./native.ts";
 import { plainCore } from "./plain.ts";
 import { registeredTriggers } from "./triggers.ts";
@@ -18,6 +19,7 @@ export function noteOf(app: App, note: FieldOptions["note"] = ""): () => string 
 export interface Inner {
   readonly triggers?: Iterable<Trigger>;
   readonly sends?: boolean;
+  readonly clock?: FieldClock;
   onUpdate?(typed: boolean, update: ViewUpdate): void;
 }
 
@@ -38,6 +40,7 @@ export class OrbitField extends Component implements Field {
       hint: options.hint ?? "",
       enterSends: shape === "line" || options.enter === "send",
       sends: inner.sends ?? false,
+      ...(inner.clock ? { clock: inner.clock } : {}),
       note: noteOf(app, options.note),
       onChange: (typed, update) => {
         inner.onUpdate?.(typed, update);
@@ -72,7 +75,7 @@ export class OrbitField extends Component implements Field {
       lang,
     );
     const frame = resolveFrame(parent, options.frame);
-    bindFrameControl(box, options.label, shape !== "line", shape === "line" ? undefined : tabDesc, frame);
+    bindFrameControl(box, options.label, shape !== "line", shape === "line" ? undefined : tabDesc, frame, this.el);
   }
 
   get kind(): "native" | "plain" {

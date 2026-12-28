@@ -97,8 +97,9 @@ type ListProps = {
   readonly recentKey?: string | undefined;
   readonly index?: MatchIndex<PickerOption> | undefined;
   readonly thinking?: State<string> | undefined;
-  readonly onCreate?: ((query: string) => PickerOption | string | void) | undefined;
-  readonly onSelect: (option: PickerOption) => void;
+  /** With the press or the key itself: an operation that only a person may start looks at it. */
+  readonly onCreate?: ((query: string, event: Event) => PickerOption | string | void) | undefined;
+  readonly onSelect: (option: PickerOption, event: Event) => void;
   readonly onClose: (reason?: "done" | "closed" | "escape") => void;
   readonly onBackspaceEmpty?: (() => void) | undefined;
 };
@@ -190,23 +191,23 @@ export const PickerList = component({
     return !allOptions.value.some(o => foldText(o.label[0]).trim() === folded || foldText(o.label[1]).trim() === folded || foldText(o.id).trim() === folded);
   });
 
-  const pickOption = (option: PickerOption) => {
+  const pickOption = (option: PickerOption, event: Event) => {
     if (effectiveRefused(option)) return;
     const { onSelect, recentKey, multiple, onClose } = ui.props.peek().spec;
     writeRecent(ui.host.keep, recentKey, option.id);
-    onSelect(option);
+    onSelect(option, event);
     if (!multiple) onClose("done");
   };
 
-  const triggerCreate = () => {
+  const triggerCreate = (event: Event) => {
     const { onCreate, query, onSelect, multiple, onClose } = ui.props.peek().spec;
     const q = query.peek().trim();
     if (!onCreate || !q) return;
-    const made = onCreate(q);
+    const made = onCreate(q, event);
     if (made && typeof made === "object") {
-      onSelect(made);
+      onSelect(made, event);
     } else if (typeof made === "string") {
-      onSelect({ id: made, label: asWritten(q) });
+      onSelect({ id: made, label: asWritten(q) }, event);
     }
     query.value = "";
     if (!multiple) onClose("done");
@@ -293,13 +294,13 @@ export const PickerList = component({
       if (!cur) return;
       if (cur === "__create__") {
         event.preventDefault();
-        triggerCreate();
+        triggerCreate(event);
         return;
       }
       const opt = rows.find(r => r.id === cur);
       if (opt) {
         event.preventDefault();
-        pickOption(opt);
+        pickOption(opt, event);
       }
     }
   };
@@ -424,7 +425,7 @@ export const PickerList = component({
             "aria-describedby": refused ? `${optDomId}-why` : undefined,
             onPointerMove: (event: PointerEvent) => { if (event.pointerType === "mouse" && activeId.peek() !== option.id) activeId.value = option.id; },
             onMouseDown: inline ? (event: MouseEvent) => { event.preventDefault(); } : undefined,
-            onClick: () => pickOption(option),
+            onClick: (event: Event) => pickOption(option, event),
           },
           createElement("span", ui.at("tick"), isChosen ? createElement(Icon, { name: "check" }) : null),
           createElement("span", ui.at("body"),

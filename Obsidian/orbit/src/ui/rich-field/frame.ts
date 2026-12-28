@@ -35,19 +35,47 @@ export function resolveFrame(
   return ids ? { ids } : undefined;
 }
 
+let labelSequence = 0;
+
+export function setAccessibleLabel(
+  target: HTMLElement,
+  label: string,
+  holder?: HTMLElement | null,
+): void {
+  const host = holder ?? target.parentElement;
+  const doc = target.ownerDocument;
+  if (!host || !doc) return;
+  const existing = target.getAttribute("aria-labelledby");
+  let span: HTMLElement | null = null;
+  if (existing && typeof host.querySelector === "function") {
+    span = host.querySelector(`[id="${existing}"]`);
+  }
+  if (!span) {
+    const id = `orbit-field-label-${++labelSequence}`;
+    span = doc.createElement("span");
+    span.className = "orbit";
+    span.setAttribute("data-unseen", "");
+    span.setAttribute("id", id);
+    host.appendChild(span);
+    target.setAttribute("aria-labelledby", id);
+  }
+  span.textContent = label;
+}
+
 export function bindFrameControl(
   textbox: HTMLElement,
   label: string,
   multiline: boolean,
   description: string | undefined,
   frame: FieldFrame | undefined,
+  labelHost?: HTMLElement | null,
 ): void {
   const ids = frame?.ids;
   if (ids?.control) textbox.setAttribute("id", ids.control);
   textbox.setAttribute("role", "textbox");
   textbox.setAttribute("aria-multiline", String(multiline));
   if (ids?.label) textbox.setAttribute("aria-labelledby", ids.label);
-  else textbox.setAttribute("aria-label", label);
+  else setAccessibleLabel(textbox, label, labelHost);
   const described = [ids?.note, ids?.locked, ids?.problem].filter(Boolean).join(" ");
   if (described) textbox.setAttribute("aria-describedby", described);
   if (description) textbox.setAttribute("aria-description", description);

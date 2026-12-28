@@ -562,6 +562,81 @@ export async function run(lab: LabHost, { check, note }: Reporter): Promise<void
     return true;
   });
   await lab.size(1280, 860);
+  const scrolledLong: Record<string, unknown> = {};
+  for (const width of [1280, 360] as const) {
+    await lab.size(width, 800);
+    const longBody =
+      Array.from({ length: 40 }, (_, i) => `Paragraph number ${i} with ordinary words that wrap once or twice on a narrow screen.`).join("\n\n")
+      + "\n\nThe LAST words.\n\nend";
+    await open({
+      kind: "text",
+      shape: "long",
+      height: "640px",
+      draft: ["lab", `scrolled-${width}`, "d"],
+      base: { text: longBody, revision: "1" },
+    });
+    await sleep(320);
+    const at = await lab.eval(() => {
+      const shown = document.querySelector(".modal .orbit-shown")!;
+      const walker = document.createTreeWalker(shown, NodeFilter.SHOW_TEXT);
+      for (let node = walker.nextNode(); node; node = walker.nextNode()) {
+        const idx = node.nodeValue?.indexOf("LAST") ?? -1;
+        if (idx >= 0) {
+          const range = document.createRange();
+          range.setStart(node, idx);
+          range.setEnd(node, idx + 1);
+          (node.parentElement as HTMLElement).scrollIntoView({ block: "center" });
+          const rect = range.getBoundingClientRect();
+          return { x: rect.x + 1, y: Math.round(rect.y + rect.height / 2), restScroll: Math.round(shown.scrollTop) };
+        }
+      }
+      return null;
+    });
+    let entered: { visible: boolean; y: number; scrollTop: number; leftScroll: number } | null = null;
+    if (at) {
+      await lab.clickAt(at, { wait: 350 });
+      const inEdit = await lab.eval((i: number) => {
+        const field = (globalThis as unknown as LabWindow).__lab.held[i]!.box!.field;
+        if (!field) return null;
+        const head = field.view.state.selection.main.head;
+        const coords = field.view.coordsAtPos(head);
+        const scroller = (field.view as unknown as { scrollDOM: HTMLElement }).scrollDOM;
+        const box = scroller.getBoundingClientRect();
+        return {
+          visible: Boolean(coords && coords.top >= box.top - 2 && coords.bottom <= box.bottom + 2),
+          y: coords ? Math.round((coords.top + coords.bottom) / 2) : -1,
+          scrollTop: Math.round(scroller.scrollTop),
+        };
+      }, id);
+      await lab.escape({ wait: 300 });
+      const leftScroll = await lab.eval(() => {
+        const shown = document.querySelector(".modal .orbit-shown");
+        return shown ? Math.round(shown.scrollTop) : -1;
+      });
+      if (inEdit) entered = { ...inEdit, leftScroll };
+    }
+    scrolledLong[String(width)] = { at, entered };
+    await close();
+    await sleep(80);
+  }
+  await lab.size(1280, 860);
+  note("scrolledLong", scrolledLong);
+  check(
+    "scrolled long text keeps caret on the clicked word and keeps scroll place on leaving at 1280 and 360 px",
+    Object.values(scrolledLong).every(entry => {
+      const e = entry as { at: { y: number; restScroll: number } | null; entered: { visible: boolean; y: number; scrollTop: number; leftScroll: number } | null };
+      return Boolean(
+        e.at
+        && e.at.restScroll > 1000
+        && e.entered
+        && e.entered.visible
+        && Math.abs(e.entered.y - e.at.y) <= 8
+        && e.entered.scrollTop > 1000
+        && e.entered.leftScroll > 1000,
+      );
+    }),
+    scrolledLong,
+  );
   note("responsive", responsive);
   check(
     "picture, table and formula render cleanly and click-to-edit puts caret on TARGET with no jump at 1440, 760 and 360 px in light and dark",

@@ -71,7 +71,7 @@ test("B2.4: failed store.get prevents clobbering while typing and forget() clear
   const store = new MemoryDraftStore();
   const key: DraftKey = ["atk", "unread"];
   store.seed({ key, text: "older on disk", at: new Date(clock.now()).toISOString() });
-  store.failNextGet("IDB busy");
+  store.failGets("IDB busy");
 
   const writing = new Writing(store, key, clock);
   await writing.load(() => {});
@@ -233,9 +233,9 @@ test("real-file stand-in DraftStore survives SIGKILL mid-process and preserves s
   try {
     const script = `
       import { Writing } from ${JSON.stringify(draftsUrl)};
-      import { FileDraftStore } from ${JSON.stringify(standinsUrl)};
+      import { FileDraftStore, systemClock } from ${JSON.stringify(standinsUrl)};
       const store = new FileDraftStore(${JSON.stringify(dir)});
-      const writing = new Writing(store, ["crash", "sigkill"]);
+      const writing = new Writing(store, ["crash", "sigkill"], systemClock);
       await writing.load(() => {});
       writing.mine = true;
       writing.text = "Hello @AlphainO before kill";

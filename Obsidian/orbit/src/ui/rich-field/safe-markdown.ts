@@ -1,4 +1,5 @@
-import { MarkdownPreviewRenderer, MarkdownRenderer, type App, type Component } from "obsidian";
+import type { App, Component } from "obsidian";
+import { MarkdownPreviewRenderer, MarkdownRenderer } from "./internals.ts";
 
 export const BLOCKED_TAGS = new Set([
   "SCRIPT",

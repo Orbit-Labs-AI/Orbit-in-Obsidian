@@ -1,4 +1,39 @@
-import { EditorSuggest, TFile, type App, type Component, type Editor, type Hotkey } from "obsidian";
+import {
+  Component,
+  EditorSuggest,
+  FuzzySuggestModal,
+  Keymap,
+  MarkdownPreviewRenderer,
+  MarkdownRenderer,
+  Notice,
+  Platform,
+  Scope,
+  TFile,
+  htmlToMarkdown,
+  parseLinktext,
+  prepareFuzzySearch,
+  setIcon,
+  type App,
+  type Editor,
+  type Hotkey,
+} from "obsidian";
+
+export {
+  Component,
+  EditorSuggest,
+  FuzzySuggestModal,
+  Keymap,
+  MarkdownPreviewRenderer,
+  MarkdownRenderer,
+  Notice,
+  Platform,
+  Scope,
+  TFile,
+  htmlToMarkdown,
+  parseLinktext,
+  prepareFuzzySearch,
+  setIcon,
+};
 import { Language } from "@codemirror/language";
 import type { ChangeSet, Extension } from "@codemirror/state";
 import type { EditorView, ViewUpdate } from "@codemirror/view";
@@ -254,9 +289,7 @@ const INLINE_MODE_SPEC = {
 
 export function inlineMode(win?: Window | null): object | null {
   try {
-    const cm =
-      (win as (Window & { CodeMirror?: LegacyCodeMirror }) | null | undefined)?.CodeMirror
-      ?? (globalThis as { CodeMirror?: LegacyCodeMirror }).CodeMirror;
+    const cm = (win as (Window & { CodeMirror?: LegacyCodeMirror }) | null | undefined)?.CodeMirror;
     const mode = cm?.getMode({}, INLINE_MODE_SPEC);
     return mode && mode.name !== "null" ? mode : null;
   } catch {
@@ -267,8 +300,8 @@ export function inlineMode(win?: Window | null): object | null {
 function hostDocument(app: InternalApp): Document | null {
   const fromWorkspace = app.workspace?.containerEl?.ownerDocument;
   if (fromWorkspace) return fromWorkspace;
-  const fromGlobal = (globalThis as { activeDocument?: Document }).activeDocument;
-  return fromGlobal ?? null;
+  const activeEditor = (app.workspace as { activeEditor?: { editMode?: { cm?: { dom?: HTMLElement } } } } | undefined)?.activeEditor;
+  return activeEditor?.editMode?.cm?.dom?.ownerDocument ?? null;
 }
 
 function makeProbeContainer(app: InternalApp): HTMLElement {
