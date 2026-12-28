@@ -7,9 +7,9 @@ export type Dispute = {
   base: string; ours: string; theirs: string
   from: number; to: number
   pointer?: Pointer
-  reason?: "changed" | "deletion" | "unsafe" | "missing" | "unrelated" | "managed"
 }
-export type Clash = Required<Omit<Dispute, "pointer">> & Pick<Dispute, "pointer"> & {
+export type Clash = Dispute & {
+  reason: "changed" | "deletion" | "unsafe" | "missing" | "unrelated" | "managed"
   quote: string; prefix: string; suffix: string; line: number
 }
 export type Draft = { text: string; conflicts: Dispute[] }

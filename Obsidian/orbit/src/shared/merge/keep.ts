@@ -43,7 +43,7 @@ export function preserve(all: Part[], lines: boolean) {
     const said = spokenBy[i]!
     if (join(p.rows) === join(p.v[1])) continue
     for (const key of said[1]!) {
-      const ns = counts.get(key)!, [b, a, t, n] = ns as [number, number, number, number]
+      const [b, a, t, n] = counts.get(key) as [number, number, number, number]
       if (n >= Math.max(Math.min(a, t, a + t - b), replaced[1]!.has(key) && replaced[2]!.has(key) ? 0 : Math.min(1, a, t))) continue
       hold(p)
       for (const key of said[1]!) counts.get(key)![3]!++

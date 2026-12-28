@@ -5,22 +5,21 @@ import { word } from "./align.ts"
 export type Row = {
   text: string; raw: string; key: string; rank: number; kind: string; literal: boolean
   index: number; place?: number; side: number; source: Row[]; peers: Row[]; id?: string; num?: number; list?: Row[]
-  fixed?: boolean; unsafe?: boolean
+  fixed?: boolean; unsafe?: boolean; words?: string[]
 }
 export type Part = { v: Three<Row[]>; rows: Row[]; clash: boolean; held?: boolean }
-export const lines = (s: string) => s.match(/[^\n]*\n|[^\n]+$/g) ?? []
+const lines = (s: string) => s.match(/[^\n]*\n|[^\n]+$/g) ?? []
 export const join = (rows: Row[]) => rows.map(r => r.text).join("")
 export const raw = (rows: Row[]) => rows.map(r => r.raw).join("")
 export const peers = (r: Row) => r.peers.length ? r.peers : [r]
-const number = /^([>\s]*)\d{1,9}(?=[.)]\s)/
-export const uncount = (s: string) => s.replace(number, "$1\uFDD0")
+export const uncount = (s: string) => s.replace(/^([>\s]*)\d{1,9}(?=[.)]\s)/, "$1\uFDD0")
 
 export function read(text: string, side: number, markdown: boolean) {
   const rows: Row[] = []
   for (const raw of lines(text)) {
     const s = raw.endsWith("\n") ? raw : raw + "\n"
     rows.push({ text: s, raw, key: s, index: rows.length, side, source: rows, peers: [], literal: false,
-      kind: "", rank: s.trim() ? 7 + /^\s*/.exec(s)![0].replaceAll("\t", "    ").length : Infinity })
+      kind: "", rank: s.trim() ? 7 + /^[>\s]*/.exec(s)![0].length : Infinity })
   }
   if (!markdown) return rows
   const tree = parse(text)
@@ -28,7 +27,7 @@ export function read(text: string, side: number, markdown: boolean) {
     const { line, endLine } = tree.locate(b), r = rows[line]
     if (!r) continue
     if (b.kind === "heading") { r.rank = b.level; r.kind = "#" }
-    if (b.kind === "item") { r.kind = "-"; r.rank = 7 + /^[>\s]*/.exec(r.text)![0].length }
+    if (b.kind === "item") r.kind = "-"
     if (b.kind === "list" && b.ordered) {
       const list: Row[] = []
       for (const item of b.children) if (item.kind === "item" && item.number !== null) {
@@ -39,7 +38,7 @@ export function read(text: string, side: number, markdown: boolean) {
         list.push(row)
       }
     }
-    if (b.kind === "code" || b.kind === "formula" || b.kind === "html" || b.kind === "comment") {
+    if (["code","formula","html","comment"].includes(b.kind)) {
       for (let i = line; i <= endLine && i < rows.length; i++) rows[i]!.literal = true
       r.unsafe = (b.kind === "code" && !b.closed) || tree.issues.some(issue => issue.block === b)
     }
@@ -89,12 +88,11 @@ function numbered(list: Row[]) {
   for (const s of [1, 2]) {
     const own = src.map(group => group.find(row => row.side === s))
     if (own.every((r, i) => r?.list?.length === list.length && r.list[i] === r) &&
-      src.every((g, i) => g.length < 3 || g.some(r => r.side !== 3 - s && r.num === g.find(p => p.side === 3 - s)?.num))) {
+      src.every(g => g.length < 3 || [g[0]!.num, g[s]!.num].includes(g[3 - s]!.num))) {
       return own.map(r => r!.num!)
     }
   }
-  const start = (s: number) => src.flat().find(r => r.side === s)?.list?.[0]?.num
-  const base = start(0), a = start(1), b = start(2)
+  const [base, a, b] = [0,1,2].map(s => src.flat().find(r => r.side === s)?.list?.[0]?.num)
   let n = (base === a ? b : a) ?? a ?? b ?? 1
   const moved = src.some(g => g.some(r => !r.side) && new Set(g.map(r => r.num)).size > 1)
   return list.map((r, i) => {

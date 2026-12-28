@@ -50,3 +50,38 @@ test("a task page cannot be rewritten as ordinary prose without its format rules
   assert.equal(result.clashes[0]!.reason, "managed")
   assert.equal(apply(result.text, result.clashes[0]!, "theirs"), null)
 })
+
+test("a horizontal rule is not a properties block; a property-only note retains its last line ending", () => {
+  const note = merge("note", {base:"---\n\nbody",ours:"---\n\nchanged",theirs:"---\n\nbody\nmore"})
+  assert.equal(note.text,"---\n\nchanged\nmore")
+  const page = (n: number) => "---\na: " + n + "\n---"
+  assert.equal(merge("note", {base:page(1),ours:page(2),theirs:page(3)}).text,page(2))
+})
+
+test("a document with its own constructor and prototype keys merges them as ordinary data", () => {
+  const base = '{"constructor":"first","__proto__":{"x":1}}'
+  const got = merge("json",{base,ours:base.replace("first","last"),theirs:base.replace("1","2")})
+  assert.deepEqual(JSON.parse(got.text),JSON.parse('{"constructor":"last","__proto__":{"x":2}}'))
+})
+
+test("a late choice of a JSON field can remove it without treating JSON null as a deletion", () => {
+  const input = {base:'{"keep":1,"x":1}',ours:'{"keep":1}',theirs:'{"keep":1,"x":null}'}
+  const {text,clashes} = merge("json",input)
+  assert.equal(apply(text,clashes[0]!,"ours"),input.ours)
+  assert.equal(apply(text,clashes[0]!,"theirs"),input.theirs)
+})
+
+test("a new sibling must not become the parent of the other writer's child", () => {
+  const base = "- A\n", ours = base + "  - one\n- B\n", theirs = base + "  - two\n"
+  const result = merge("note",{base,ours,theirs})
+  assert.equal(result.clashes.length,0)
+  assert.ok(result.text.endsWith("- B\n"), result.text)
+})
+
+test("an unrelated edit above a conflict cannot flip the choice on a retry", () => {
+  for (const kind of ["note","text","lines"] as const) {
+    const base = "a\nanchor\nold\n", ours = "x\nanchor\nbar\n", theirs = "a\nanchor\nfoo\n"
+    const {text} = merge(kind, {base,ours,theirs})
+    for (const side of [ours,theirs]) assert.equal(merge(kind,{base,ours:text,theirs:side}).text,text)
+  }
+})

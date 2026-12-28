@@ -17,7 +17,7 @@ function narrow([b, a, t]: Three<string>, work: Work) {
     }
     return lo
   }
-  const start = b.lastIndexOf("\n", common(limit, true) - 1) + 1
+  const start = b.slice(0, common(limit, true)).lastIndexOf("\n") + 1
   const end = b.indexOf("\n", b.length - common(limit - start, false))
   const tail = end < 0 ? 0 : b.length - end - 1
   const rows = each([b, a, t], s => s.slice(start, s.length - tail))
@@ -26,32 +26,29 @@ function narrow([b, a, t]: Three<string>, work: Work) {
 }
 
 function guard(parts: Part[]) {
-  const out: Part[] = []
   const empty = (p: Part) => p.v.flat().every(r => !r.text.trim())
   const missing = (p: Part) => !p.v[1].length ? 1 : !p.v[2].length ? 2 : 0
-  for (const p of parts) {
-    const prev = out.at(-1), s = missing(p)
-    if (prev && s && s === missing(prev) && (empty(p) && prev.clash || empty(prev) && p.clash)) {
-      const gap = empty(p) ? p : prev
-      gap.rows = gap.v[1]
-      gap.clash = true
+  const hold = (p: Part) => { p.rows = p.v[1]; p.clash = true }
+  for (const [n, p] of parts.entries()) {
+    const prev = parts[n - 1]
+    if (!prev) continue
+    if (missing(p) && missing(p) === missing(prev)) {
+      if (p.clash && empty(prev)) hold(prev)
+      if (prev.clash && empty(p)) hold(p)
     }
-    if (p.clash || p.rows.some(r => r.kind === "-" && !p.v[0].length)) {
-      let i = out.length
-      while (i && empty(out[i - 1]!)) i--
-      const before = out[i - 1]
-      const orphan = (b: Part) => p.rows.some(r => b.v[r.side]!.some(q => q.kind && q.rank < r.rank))
-      while (i && !out[i - 1]!.rows.length && !orphan(out[i - 1]!)) i--
-      if (before && p.clash && before.clash && (p.held || before.held) ||
-          i && !out[i - 1]!.rows.length && orphan(out[i - 1]!)) {
-        for (const gap of [...out.slice(i - 1), p]) { gap.rows = gap.v[1]; gap.clash = true }
-      }
+    if (!p.clash && (p.v[0].length || !p.rows.some(r => r.kind === "-"))) continue
+    let i = n - 1
+    while (i && empty(parts[i]!)) i--
+    const before = parts[i]!
+    if (!(before.clash && p.clash && (p.held || before.held))) {
+      while (i >= 0 && !parts[i]!.rows.length && !p.rows.every(r => parts[i]!.v[r.side]!.some(q => q.kind && q.rank < r.rank))) i--
+      if (i < 0 || parts[i]!.rows.length || !p.rows.length) continue
     }
-    out.push(p)
+    for (; i <= n; i++) hold(parts[i]!)
   }
 }
 
-function render(parts: Part[], nl: boolean, byLine: boolean, local: boolean): Draft {
+function render(parts: Part[], nl: boolean, byLine: boolean): Draft {
   const rows = parts.flatMap(p => p.rows)
   const changes = byLine ? new Map<Row, string>() : space(rows, new Set(parts.flatMap(p => p.clash ? p.rows : [])))
   recount(rows)
@@ -81,7 +78,6 @@ function render(parts: Part[], nl: boolean, byLine: boolean, local: boolean): Dr
   for (const c of conflicts) {
     c.from = Math.min(text.length, c.from)
     c.to = Math.min(text.length, c.to)
-    if (local) c.ours = text.slice(c.from, c.to)
   }
   return { text, conflicts }
 }
@@ -94,7 +90,7 @@ export function mergeText(input: Three<string>, kind: Kind, work: Work): Draft {
   const parts = plan(v, work, byLine)
   preserve(parts, byLine)
   guard(parts)
-  const result = render(parts, !a || (window?.rows[1] ?? a).endsWith("\n"), byLine, work.local)
+  const result = render(parts, !a || (window?.rows[1] ?? a).endsWith("\n"), byLine)
   if (window) {
     result.text = base.slice(0, window.start) + result.text + window.tail
     for (const c of result.conflicts) { c.from += window.start; c.to += window.start }

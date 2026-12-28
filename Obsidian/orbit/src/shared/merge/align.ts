@@ -52,7 +52,7 @@ export function* gaps(to: number[], size: number) {
 }
 
 export function link(a: string[], b: string[], work: Work) {
-  const positions = (list: string[]) => list.flatMap((s, i) => word(s) ? [i] : [])
+  const positions = (v: string[]) => v.flatMap((s, i) => word(s) ? [i] : [])
   const x = positions(a), y = positions(b)
   const to = new Array<number>(a.length).fill(-1)
   align(x.map(i => a[i]!), y.map(j => b[j]!), work).forEach((j, i) => {

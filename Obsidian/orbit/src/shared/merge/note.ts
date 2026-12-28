@@ -19,7 +19,7 @@ function items(raw = "") {
   return null
 }
 
-function union(base: string | undefined, a: string | undefined, b: string | undefined) {
+function union(base?: string, a?: string, b?: string) {
   const old = items(base), x = items(a), y = items(b)
   if (!old || !x || !y) return null
   const kept = new Map<string, string>()
@@ -42,7 +42,7 @@ function page(s: string) {
   }
   if ((props.keys[0]?.from ?? props.body.to) !== props.body.from) return null
   let review
-  if (s.includes("|orbit-review-") && value(fields.get("origin") ?? "") !== "agent") {
+  if (s.includes("|orbit-review-") && !(fields.has("orbit_reviewers") && value(fields.get("origin") ?? "") === "agent")) {
     const who = items(fields.get("Reviewer") ?? fields.get("orbit_reviewers"))?.map(plain)
     const banners = Array.from(tree.blocks()).filter(b => b.kind === "callout" && b.type.includes("|orbit-review-"))
     if (who?.length && banners.length === 1) {
@@ -63,7 +63,7 @@ function page(s: string) {
 export function header(input: Three<string>, work: Work) {
   const pages = each(input, page)
   if (pages.some(v => !v)) return null
-  const [base, a, b] = each(pages, p => p!.fields)
+  const [, a, b] = each(pages, p => p!.fields)
   const [old, x, y] = each(pages, p => p!.review)
   if (old && !old.verdict && x?.verdict && y?.verdict && old.key === x.key && x.key === y.key) {
     const winner = y.no ? y : x
@@ -75,7 +75,7 @@ export function header(input: Three<string>, work: Work) {
   let text = "---\n"
   const conflicts: Dispute[] = []
   for (const key of new Set([...a.keys(), ...b.keys()])) {
-    const v: Three<string | undefined> = [base.get(key), a.get(key), b.get(key)]
+    const v = each(pages, p => p!.fields.get(key))
     const [was, o, t] = v, side = pick(...v)
     let chosen: string | undefined | null = side ? v[side] : null
     if (o && t && latest.test(key)) {
@@ -90,6 +90,7 @@ export function header(input: Three<string>, work: Work) {
     }
     if (chosen !== undefined) text += chosen + "\n"
   }
-  const keep = text !== "---\n" || (pages[1]!.props && pages[2]!.props) || !pages[0]!.props
-  return { text: keep ? text + "---\n" : "", conflicts, body: each(pages, p => p!.body) }
+  const body = each(pages, p => p!.body)
+  const keep = text !== "---\n" || (pages[0]!.props ? pages[1]!.props && pages[2]!.props : pages.some(p => p!.props))
+  return { text: keep ? text + (input[1].endsWith("\n") || body.some(Boolean) ? "---\n" : "---") : "", conflicts, body }
 }

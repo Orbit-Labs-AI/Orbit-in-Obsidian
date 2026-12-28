@@ -11,9 +11,8 @@ export function apply(text: string, clash: Clash, choice: "ours" | "theirs" | "b
   if (clash.reason === "managed") return null
   const { prefix, quote, suffix } = clash, value = clash[choice]
   if (clash.kind === "json" && clash.pointer) return jsonChoice(text, clash, value)
-  const needle = prefix + quote + suffix
-  const at = text.indexOf(needle)
-  if (at < 0 || at !== text.lastIndexOf(needle) || (!quote && !needle && text)) return null
+  const needle = prefix + quote + suffix, at = text.indexOf(needle)
+  if (at < 0 || at !== text.lastIndexOf(needle)) return null
   const start = at + prefix.length
   return text.slice(0, start) + value + text.slice(start + quote.length)
 }
@@ -28,8 +27,7 @@ function body(v: Three<string>, kind: Kind, work: Work): Draft | null {
   if (kind === "note" && v.some(s => s.startsWith("---"))) {
     const h = header(v, work)
     if (!h) return null
-    const rest = mergeText(h.body, kind, work)
-    const n = h.text.length
+    const rest = mergeText(h.body, kind, work), n = h.text.length
     return { text: h.text + rest.text, conflicts: [...h.conflicts, ...rest.conflicts.map(c => ({ ...c, from: c.from + n, to: c.to + n }))] }
   }
   return mergeText(v, kind, work)
@@ -38,19 +36,14 @@ function body(v: Three<string>, kind: Kind, work: Work): Draft | null {
 const clean = (v: string) => v.replace(/^\uFEFF/, "").replace(/\r\n?/g, "\n")
 const covers = (a: string, b: string) => {
   if (a.startsWith(b.trimEnd()) || a.endsWith(b)) return true
-  const left = a.split("\n").map(uncount), right = b.split("\n").map(uncount)
+  const right = b.split("\n").map(uncount)
   let i = 0
-  for (const s of left) if (right[i] === s) i++
+  for (const s of a.split("\n")) if (right[i] === uncount(s)) i++
   return i === right.length
 }
 
-export function merge(kind: Kind, input: Versions): Result {
-  return run(kind, input, false)
-}
-
-export function preview(kind: Kind, input: Versions): Result {
-  return run(kind, input, true)
-}
+export const merge = (kind: Kind, input: Versions) => run(kind, input, false)
+export const preview = (kind: Kind, input: Versions) => run(kind, input, true)
 
 function run(kind: Kind, { base, ours, theirs, unrelated, tasks }: Versions, local: boolean): Result {
   const work = { steps: 0, local }
@@ -83,7 +76,7 @@ function run(kind: Kind, { base, ours, theirs, unrelated, tasks }: Versions, loc
   return done(text, draft.conflicts.map(c => {
     const pos = locate(text, at(c.from), at(c.to))
     if (c.kind === "json") pos.quote = local || (c.ours && (!c.theirs || c.ours < c.theirs)) ? c.ours : c.theirs
-    const a = c.pointer ? c.ours : show(c.ours), b = c.pointer ? c.theirs : show(c.theirs)
-    return { ...c, ...pos, ours: swap ? b : a, theirs: swap ? a : b, reason: managed ? "managed" : c.reason ?? (!a || !b ? "deletion" : "changed") }
+    const a = local ? pos.quote : show(c.ours), b = show(c.theirs)
+    return { ...c, ...pos, ours: swap ? b : a, theirs: swap ? a : b, reason: managed ? "managed" : !a || !b ? "deletion" : "changed" }
   }))
 }
