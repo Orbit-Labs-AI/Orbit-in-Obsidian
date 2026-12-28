@@ -81,8 +81,11 @@ test("Concurrent drops between tied siblings land inside the same gap on both de
 test("A protected task, derived column, ambiguous identity, stale gap or automatic order refuses with a reason", () => {
   const between = { kind: "between", after: "b", before: "a", changeId: "device:1" } as const
   const onto = { kind: "onto", id: "a" } as const
+  const locked = { zh: "这条任务已锁定", en: "This task is locked" }
+  const lockedResult = planDrop(records, { ...source, mayEdit: () => locked }, view, "x", onto)
+  assert.deepEqual(lockedResult, { ok: false, reason: "read-only", field: "parent", says: locked })
   const attempts = [
-    planDrop(records, { ...source, canEdit: () => false }, view, "x", onto),
+    lockedResult,
     planDrop(records, source, { ...view, group: "waiting" }, "x", { kind: "group", value: false }),
     planDrop([...records, records[1]!], source, view, "x", onto),
     planDrop(records, source, view, "x", between),
@@ -90,17 +93,26 @@ test("A protected task, derived column, ambiguous identity, stale gap or automat
     planDrop(records, source, view, "x", { ...between, after: "top" }),
     planDrop(records, source, view, "x", { ...between, before: "gone" }),
     planDrop(records, source, view, "x", { ...between, before: "x" }),
+    planDrop(records, source, view, "x", { ...between, after: "x" }),
   ]
   assert.deepEqual(attempts.map(result => result.ok || result.reason), [
-    "read-only", "read-only", "ambiguous-id", "invalid-gap", "sorted", "different-parents", "missing-id", "invalid-gap",
+    "read-only", "read-only", "ambiguous-id", "no-gap", "sorted", "different-parents", "missing-id", "no-change", "no-change",
   ])
+  for (const bad of [
+    { kind: "between", after: "a", before: "a", changeId: "c1" },
+    { kind: "between", after: null, before: null, changeId: "c1" },
+    { kind: "between", after: "a", before: "b", changeId: "" },
+  ] as const) {
+    assert.throws(() => planDrop(records, source, view, "x", bad), TypeError)
+  }
 })
 
-test("A protected destination is refused and a drop above the first row honors descending manual order", () => {
+test("A protected destination is refused with says and a drop above the first row honors descending manual order", () => {
+  const restricted = { zh: "不能移到这个项目", en: "Cannot move to this project" }
   const protectedTarget = planDrop(records, {
-    ...source, canEdit: (_task, field, value) => field !== "project" || value !== "restricted",
+    ...source, mayEdit: (_task, field, value) => field === "project" && value === "restricted" ? restricted : true,
   }, view, "x", { kind: "group", value: "restricted" })
-  assert.deepEqual(protectedTarget, { ok: false, reason: "read-only", field: "project" })
+  assert.deepEqual(protectedTarget, { ok: false, reason: "read-only", field: "project", says: restricted })
   const descending: BoardView = { ...view, order: [{ field: "rank", direction: "desc" }] }
   const move = planDrop(records, source, descending, "x", {
     kind: "between", after: null, before: "b", changeId: "first",
@@ -136,7 +148,7 @@ test("With levels off, between drops ignore parents and only set rank and target
   }
 })
 
-test("Missing ancestor does not refuse drop; equal string ranks refuse with equal-ranks; trailing-zero ranks and different-cells work", () => {
+test("Missing ancestor does not refuse drop; equal and impossible rank gaps refuse with no-gap; trailing-zero ranks and different-cells work", () => {
   const orphanItems: Task[] = [
     ...records,
     { id: "orphan", parent: "gone-999", project: "guide", assignees: ["mei"], rank: 5 },
@@ -150,8 +162,25 @@ test("Missing ancestor does not refuse drop; equal string ranks refuse with equa
     { id: "m", parent: null, project: "guide", assignees: ["mei"], rank: "VH1006201" },
   ]
   const tiedRes = planDrop(tiedStrings, source, view, "m", { kind: "between", after: "s1", before: "s2", changeId: "c1" })
-  assert.equal(tiedRes.ok, false)
-  if (!tiedRes.ok) assert.equal(tiedRes.reason, "equal-ranks")
+  assert.deepEqual(tiedRes, { ok: false, reason: "no-gap" })
+
+  for (const [r1, r2] of [["1", "10"], ["10", "100"]] as const) {
+    const tight: Task[] = [
+      { id: "n1", parent: null, project: "guide", assignees: ["mei"], rank: r1 },
+      { id: "n2", parent: null, project: "guide", assignees: ["mei"], rank: r2 },
+      { id: "m", parent: null, project: "guide", assignees: ["mei"], rank: "5" },
+    ]
+    assert.deepEqual(planDrop(tight, source, view, "m", { kind: "between", after: "n1", before: "n2", changeId: "c1" }), {
+      ok: false, reason: "no-gap",
+    })
+  }
+  const beforeZero: Task[] = [
+    { id: "z0", parent: null, project: "guide", assignees: ["mei"], rank: "0" },
+    { id: "m", parent: null, project: "guide", assignees: ["mei"], rank: "5" },
+  ]
+  assert.deepEqual(planDrop(beforeZero, source, view, "m", { kind: "between", after: null, before: "z0", changeId: "c1" }), {
+    ok: false, reason: "no-gap",
+  })
 
   const zeroEnded: Task[] = [
     { id: "z1", parent: null, project: "guide", assignees: ["mei"], rank: "10" },

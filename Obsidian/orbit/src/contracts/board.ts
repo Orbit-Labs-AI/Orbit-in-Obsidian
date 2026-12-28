@@ -71,7 +71,7 @@ export interface RowSource<T> {
   readonly states?: Readonly<Partial<Record<HiddenState, Readonly<Record<string, readonly Value[]>>>>>
   readonly finished?: string
   readonly reparent?: boolean
-  canEdit?(item: T, field: string, value: Value): boolean
+  mayEdit?(item: T, field: string, value: Value): true | Name
 }
 
 export interface Place {
