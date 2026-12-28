@@ -228,6 +228,22 @@ export const parts: readonly Proof[] = [
     await screen.rest(30);
     assert.deepEqual(await screen.run(() => [document.querySelector("#whole")!.textContent, document.querySelector("#half")!.textContent]), ["Link", "This part could not be shown.Try again"]);
   } },
+  { name: "on a system that is too old one plain sentence stands there, nothing is drawn and nothing is written", async run({ screen }) {
+    const shown = await screen.run(async () => {
+      const real = CSS.supports, drawn = { times: 0 }, rest = () => new Promise(done => setTimeout(done));
+      CSS.supports = ((...asked: string[]) => !asked.join().includes("color-mix") && real.call(CSS, ...asked as [string])) as typeof CSS.supports;
+      try {
+        orbit.stand("old", () => { drawn.times += 1; return "drawn"; });
+        const root = document.querySelector("#old orbit-root")!, first = root.textContent;
+        orbit.speak("en");
+        await rest();
+        return { first, second: root.textContent, inside: root.childElementCount, times: drawn.times, kept: orbit.kept.has("draft:old") };
+      } finally { CSS.supports = real; }
+    });
+    assert.deepEqual([shown.inside, shown.times, shown.kept], [0, 0, false]);
+    assert.match(shown.first!, /^这台设备的系统太旧.*iOS 16\.2.*没有任何改动。$/);
+    assert.match(shown.second!, /^The system of this device is too old.*iOS 16\.2.*not been touched\.$/);
+  } },
   { name: "after fifty times open and closed the engine holds nothing more, for every example", async run({ screen }) {
     const once = () => screen.run(async () => {
       const gallery = orbit.openGallery(orbit.host, orbit.box("all", "width:800px"));

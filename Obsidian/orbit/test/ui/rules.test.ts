@@ -84,7 +84,7 @@ export function rulesOf(css: string): Rule[] {
   return rules;
 }
 
-/** Later than the oldest phone and desktop we name (iOS 16.4, Chromium 111), by the tables of MDN. */
+/** Later than the oldest phone and desktop we name (iOS 16.2, Chromium 111), by the tables of MDN. */
 const LATER = /\b(anchor-name|position-anchor|position-try|anchor\(|interpolate-size|calc-size\(|field-sizing|text-autospace|corner-shape|reading-flow|animation-timeline|light-dark\(|scrollbar-gutter|content-visibility|transition-behavior|text-wrap)\b|@starting-style|@scope|:popover-open|::backdrop|\bif\(/;
 
 /** What a stylesheet may not hold. */
