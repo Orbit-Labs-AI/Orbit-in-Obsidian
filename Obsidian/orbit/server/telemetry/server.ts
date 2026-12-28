@@ -71,7 +71,7 @@ export function serve({ store, phrase, log, now = Date.now, seconds = caps.secon
   const receiving = new Set<IncomingMessage>(), unfinished = new Set<IncomingMessage>(), attempts = new Attempts();
   let disk: Trouble | "ready" | undefined, failed = false;
 
-  function say(request: IncomingMessage, response: ServerResponse, status: number, body = "", headers: Record<string, string | number> = {}, patience = 1_000): void {
+  function say(request: IncomingMessage, response: ServerResponse, status: number, body = "", headers: Record<string, string | number> = {}, crowded = false): void {
     if (response.headersSent || response.destroyed) return;
     const all = { "cache-control": "no-store", "x-content-type-options": "nosniff", ...status === 204 ? {} : { "content-length": Buffer.byteLength(body) }, ...headers };
     const short = request.complete || Number(request.headers["content-length"]) <= limits.bytes;
@@ -80,8 +80,9 @@ export function serve({ store, phrase, log, now = Date.now, seconds = caps.secon
       response.writeHead(status, { ...all, connection: "close" });
       if (body) response.write(body); else response.flushHeaders();
     }
-    // Closing at once would reset the connection, and the sender would lose the answer with it.
-    if (!request.complete) setTimeout(() => { if (!short || !request.complete) request.socket.destroy(); }, patience).unref();
+    // Closing at once can reset the connection, and the sender loses the answer with it. In a crowd the place counts more: no answer means "later" too.
+    if (crowded) request.socket.destroySoon();
+    else if (!request.complete) setTimeout(() => { if (!short || !request.complete) request.socket.destroy(); }, 1_000).unref();
   }
   /** Who opens a request and doesn't finish it makes room for who comes next. */
   function admit(request: IncomingMessage): void {
@@ -105,14 +106,14 @@ export function serve({ store, phrase, log, now = Date.now, seconds = caps.secon
   }
 
   async function receive(request: IncomingMessage, response: ServerResponse): Promise<void> {
-    const answer = (status: number, body?: object, patience?: number): void =>
-      say(request, response, status, body && JSON.stringify(body), { "access-control-allow-origin": "*", ...body && { "content-type": "application/json" } }, patience);
+    const answer = (status: number, body?: object, crowded?: boolean): void =>
+      say(request, response, status, body && JSON.stringify(body), { "access-control-allow-origin": "*", ...body && { "content-type": "application/json" } }, crowded);
     const refuse = (status: number, why: Why, at: string, version = ""): void => {
       const reasons = counts.refused.get(version) ?? new Map<Why, number>();
       counts.refused.set(version, reasons.set(why, (reasons.get(why) ?? 0) + 1));
       answer(status, { why, at });
     };
-    if (receiving.size >= caps.receiving) { counts.tooMany++; answer(429, undefined, 50); return; }
+    if (receiving.size >= caps.receiving) { counts.tooMany++; answer(429, undefined, true); return; }
     receiving.add(request);
     try {
       if (!bucket.take()) { counts.tooMany++; answer(429); return; }
