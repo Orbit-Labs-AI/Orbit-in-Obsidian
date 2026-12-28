@@ -1,0 +1,341 @@
+import { test } from "node:test";
+import assert from "node:assert/strict";
+import * as kernel from "../../src/kernel/index.ts";
+import { accept, add, added, base, deskModule, drive, fetchTitle, given, hang, id, notes, rename, send, split, start, title, words } from "./review/desk.ts";
+import { Device, World } from "../kit/world/world.ts";
+
+const { agentEntry, contract, operation, switchModule, undo } = kernel;
+const agent = { id: "assistant", session: "first", model: "local" };
+const allow = () => ({ yes: true } as const);
+const over = { code: "over" };
+type Bounds = Parameters<kernel.AgentEntry["open"]>[0]["bounds"];
+
+function client(id = "agent", declared = true) {
+  const of = contract({ id, name: words(id), ...(declared && { uses: [agentEntry] }) });
+  let context: kernel.Context;
+  return {
+    module: drive(of, ctx => { context = ctx; return {}; }),
+    async load(orbit: kernel.Orbit, world: World) {
+      await world.finish(orbit.part(id).start());
+      return context;
+    },
+  };
+}
+
+async function setup(more: kernel.Module[] = [], bounds: Bounds = allow) {
+  const host = client();
+  const desk = await start([host.module, ...more]);
+  const context = await host.load(desk.orbit, desk.world);
+  const entry = context.use(agentEntry), stop = new AbortController();
+  const run = entry.open({ from: desk.me, agent, bounds, signal: stop.signal });
+  return { ...desk, context, entry, run, stop, host };
+}
+
+test("only agent and tool can obtain the declared entry, and only a live caller of this Orbit can launch it", { tags: ["ops.operator-attribution"] }, async () => {
+  assert.equal(agentEntry?.id, "agentEntry");
+  for (const [id, declared, allowed] of [["tool", true, true], ["agent", false, false], ["other", true, false]] as const) {
+    const host = client(id, declared);
+    const { world, orbit } = await start([host.module]);
+    const context = await host.load(orbit, world);
+    assert.equal(context.has(agentEntry), allowed);
+    if (!allowed) assert.throws(() => context.use(agentEntry), { code: "off" });
+    else {
+      const entry = context.use(agentEntry), signal = new AbortController().signal;
+      const open = (from: kernel.Caller) => entry.open({ from, agent, signal, bounds: allow });
+      assert.throws(() => open({ ...orbit.me }), over);
+      assert.throws(() => open(orbit.as({ person: "ada" }, "window", AbortSignal.abort())), over);
+      assert.throws(() => entry.open({ from: orbit.me, agent: { id: " " }, signal, bounds: allow }), { code: "invalid" });
+      const by = open(orbit.as({ person: "another" }, "automatic")).by;
+      assert.deepEqual(by, { person: "ada", agent });
+    }
+  }
+});
+
+test("the run stops with its signal or module, even after an operation began looking", { tags: ["ops.operator-attribution"] }, async () => {
+  for (const closing of ["signal", "module"]) {
+    const { world, orbit, me, run, stop, make, entry } = await setup();
+    const id = await make();
+    const pending = Promise.withResolvers<string>();
+    let looked = false;
+    hang.look = () => { looked = true; return pending.promise; };
+    try {
+      const write = run.call(fetchTitle, { id }, { expect: me.get(notes, id)!.$.revision });
+      const denied = assert.rejects(Promise.resolve(write), over);
+      await world.run(world.now + 30);
+      assert.ok(looked);
+      if (closing === "signal") stop.abort();
+      else await world.finish(me.call(switchModule, { module: "agent", on: false, for: "person" }, { press: orbit.press() }));
+      pending.resolve("too late");
+      await world.finish(denied);
+      assert.ok(run.signal.aborted);
+      assert.equal(run.may(add).yes, false);
+      await assert.rejects(world.finish(run.call(add, { title: "late" })), over);
+      await assert.rejects(world.finish(run.became(add, "key")), over);
+      if (closing === "module") assert.throws(() => entry.open({ agent, from: me, signal: stop.signal, bounds: allow }), over);
+      assert.equal(title(orbit, id), "first");
+    } finally { hang.look = undefined; }
+  }
+});
+
+test("bounds run after access, before reading, and with the actual proposal; errors and changes of mind can only refuse", { tags: ["ops.check-access"] }, async () => {
+  let access = false, decision = "yes";
+  const denied = { yes: false, code: "not-allowed", says: words("no") } as const;
+  const guard = contract({ id: "access", name: words("access"), guards: true });
+  const trace: string[] = [];
+  const { world, orbit, run, entry } = await setup([drive(guard, () => ({ guard: {
+    may: () => { trace.push("access"); return access ? allow() : denied; }, sees: () => true,
+  } }))], ({ input, changes }) => {
+    trace.push(changes ? "after" : "before");
+    if (decision === "error") throw new Error("rule failed");
+    if (decision === "before" || decision === "after" && changes?.some(change => change.set.title === "proposal")) return denied;
+    if (input) assert.ok(Object.isFrozen(input));
+    return allow();
+  });
+  const input = { title: "proposal" }, no = { code: "not-allowed" };
+  trace.length = 0;
+  await assert.rejects(world.finish(run.call(add, input)), no);
+  assert.deepEqual(trace, ["access"]);
+  access = true;
+  for (decision of ["error", "before", "after"]) await assert.rejects(world.finish(run.call(add, input)), no);
+  assert.deepEqual(trace.slice(-2), ["access", "after"]);
+  assert.equal([...orbit.me.all(notes)].length, 0);
+  decision = "yes";
+  const key = "bound";
+  await world.finish(run.call(add, input, { key }));
+  decision = "before";
+  assert.equal(run.may(add, input).yes, false);
+  await assert.rejects(world.finish(run.call(add, input, { key })), no);
+  await assert.rejects(world.finish(run.became(add, key)), no);
+  const child = entry.open({ from: run, agent: { id: "child" }, signal: new AbortController().signal, bounds: allow });
+  await assert.rejects(world.finish(child.call(add, input)), no);
+});
+
+test("the record, event and log name the agent; the owner takes it back, never the other way round", { tags: ["ops.operator-attribution", "ops.undo"] }, async () => {
+  const witness = contract({ id: "witness", name: words("witness"), follows: { added: { event: added, runs: "once", feature: "witness.added" } } });
+  const events: kernel.By[] = [];
+  const { run, world, me, orbit } = await setup([drive(witness, () => ({ follows: {
+    added(event: kernel.Happened) { events.push(event.by); },
+  } }))]);
+  const first = await world.finish(run.call(add, { title: "comment" }));
+  await world.run(world.now + 50);
+  const by = { person: "ada", agent };
+  assert.deepEqual(me.get(notes, first.out.id)?.$.made.by, by);
+  assert.deepEqual(events, [by]);
+  assert.deepEqual((await world.finish(orbit.store.log.find(first.act!)))?.by, by);
+  const back = await world.finish(me.call(undo, { act: first.act! }));
+  assert.equal(back.out.undone, 1);
+  assert.equal(me.get(notes, first.out.id), undefined);
+  const history = await world.finish(orbit.store.log.find(back.act!));
+  assert.deepEqual(history?.by, me.by);
+  assert.equal(history?.undoes, first.act);
+  const person = await world.finish(me.call(add, { title: "person" }));
+  await assert.rejects(world.finish(run.call(undo, { act: person.act! }, { dry: true })), { code: "person-only" });
+  assert.equal(title(orbit, person.out.id), "person");
+});
+
+test("a restart recovers only this agent's answer, distinguishes an interrupted reach and never runs it again", { tags: ["ops.dispatch"] }, async () => {
+  const { device, world, host, run } = await setup();
+  const first = await world.finish(run.call(add, { title: "answer" }, { key: "answer" }));
+  let sent = 0;
+  hang.send = () => { sent++; return new Promise(() => {}); };
+  try {
+    void run.call(send, first.out, { key: "send" });
+    await world.run(world.now + 50);
+    device.cut("power");
+    const again = await device.open();
+    const entry = (await host.load(again, world)).use(agentEntry);
+    const open = (id: string) => entry.open({ from: again.me, agent: { id, session: "second" }, signal: new AbortController().signal, bounds: allow });
+    const same = open(agent.id);
+    assert.deepEqual(await world.finish(same.became(add, "answer")), { is: "done", out: first.out, act: first.act });
+    assert.deepEqual(await world.finish(same.became(send, "send")), { is: "uncertain" });
+    assert.deepEqual(await world.finish(open("other").became(add, "answer")), { is: "never" });
+    assert.equal(again.part("desk").state, "idle");
+    assert.equal(sent, 1);
+  } finally { hang.send = undefined; }
+});
+
+test("a launch from a reach preserves its caller, count and every parent restriction", { tags: ["ops.check-access"] }, async () => {
+  const startRun = operation({ ...base("launch"), id: "tool.launch", does: "reach", agent: "may", input: given, uses: [agentEntry], says: () => "launch" });
+  const of = contract({ id: "tool", name: words("tool"), operations: { startRun } });
+  const signal = new AbortController().signal;
+  let child: kernel.Caller | undefined;
+  const tool = drive(of, ctx => ({ operations: { startRun: { async run(_: unknown, from: kernel.Caller) {
+    child = ctx.use(agentEntry).open({ from, agent: { id: "child" }, signal, bounds: allow });
+  } } } }));
+  const { run, world, entry, stop } = await setup([tool], ({ operation }) => operation === add ? { yes: false, code: "not-allowed", says: words("no") } : allow());
+  await world.finish(run.call(startRun, { id: "one" }));
+  assert.ok(child);
+  await assert.rejects(world.finish(child.call(add, { title: "forbidden" })), { code: "not-allowed" });
+  let next = child;
+  for (let i = 0; i < 5; i++) next = entry.open({ from: next, agent, signal, bounds: allow });
+  await assert.rejects(world.finish(next.call(startRun, { id: "two" })), { code: "loop" });
+  stop.abort();
+  assert.equal(child.signal.aborted, true);
+});
+
+test("closing a run while its act is being signed prevents even the queued write, without cancelling its neighbour", { tags: ["ops.operator-attribution"] }, async () => {
+  const world = new World(), host = client(), stop = new AbortController(), wait = Promise.withResolvers<string>();
+  let signing = false;
+  const device = new Device(world, [deskModule, host.module], "ada", { keys: {
+    id: "ada", check: async () => true, sign: async line => {
+      if (!line.includes('"agent":')) return "signed";
+      signing = true;
+      return wait.promise;
+    },
+  } });
+  const orbit = await device.open();
+  const entry = (await host.load(orbit, world)).use(agentEntry);
+  const run = entry.open({ from: orbit.me, signal: stop.signal, agent, bounds: allow });
+  const attempt = assert.rejects(Promise.resolve(run.call(add, { title: "cancelled" })), { code: /^(cancelled|over)$/ });
+  await world.run(world.now + 30);
+  assert.ok(signing);
+  const person = orbit.me.call(add, { title: "kept" });
+  stop.abort();
+  wait.resolve("signed");
+  await world.finish(Promise.all([attempt, person]));
+  assert.deepEqual([...orbit.me.all(notes)].map(row => row.title), ["kept"]);
+});
+
+test("private reads restrict the whole run, including children, receipts, direct transaction reads and reaches", { tags: ["ops.check-access"] }, async () => {
+  const inspect = operation({ ...base("inspect"), id: "inspect.title", does: "read", agent: "may", input: given, output: kernel.text(300) });
+  const show = contract({ id: "inspect", name: words("inspect"), operations: { inspect } });
+  const pending = Promise.withResolvers<void>();
+  const { orbit, me, world, entry, run } = await setup([drive(show, () => ({ operations: {
+    inspect: async ({ id }: { id: string }, eye: kernel.Eye) => {
+      if (id === "delayed") await pending.promise;
+      return id === "delayed" ? [...eye.all(notes)][0]!.title : eye.get(notes, id)?.title;
+    },
+  } }))]);
+  const open = (from: kernel.Caller) => entry.open({ agent, from, bounds: allow, signal: new AbortController().signal });
+  const { out: { id } } = await world.finish(run.call(add, { title: "private" }, { key: "mine" }));
+  const row = me.get(notes, id)!;
+  orbit.store.table(notes).rows.get(id)!.shown = { ...row, $: { ...row.$, private: true } };
+  assert.equal(me.get(notes, id)?.$.private, true);
+  assert.equal((await world.finish(open(run).call(inspect, { id }))).out, "private");
+  const denied = { code: "private" };
+  const write = (who: kernel.Caller) => world.finish(who.call(add, { title: "copy" }));
+  await assert.rejects(write(run), denied);
+  await assert.rejects(write(open(run)), denied);
+  await assert.rejects(world.finish(run.call(send, { id: "copy" })), denied);
+  const sameKey = open(me);
+  const delayed = { id: "delayed" };
+  const first = open(me).call(inspect, delayed, { key: "same" });
+  const second = sameKey.call(inspect, delayed, { key: "same" });
+  await world.run(world.now + 20);
+  pending.resolve();
+  const result = await world.finish(Promise.all([first, second]));
+  assert.equal(result[1].out, "private");
+  await assert.rejects(write(sameKey), denied);
+  const later = open(me);
+  assert.equal((await world.finish(later.became(add, "mine"))).is, "done");
+  await assert.rejects(write(later), denied);
+  await assert.rejects(world.finish(open(me).call(split, { id })), denied);
+  assert.equal([...me.all(notes)].length, 1);
+  await write(open(me));
+});
+
+test("each nested invocation must pass bounds with its own input and the full set of effects", { tags: ["ops.check-access"] }, async () => {
+  const both = operation({ ...base("both"), id: "pair.both", does: "write", says: () => "both", agent: "may", writes: [],
+    input: kernel.shape({ left: id, right: id }), with: [rename] });
+  const of = contract({ id: "pair", name: words("pair"), operations: { both } });
+  const pair = drive(of, () => ({ operations: {
+    both(tx: kernel.Tx, { left, right }: { left: string; right: string }) {
+      tx.do(rename, { id: left, title: "blocked" });
+      tx.do(rename, { id: right, title: "allowed" });
+    },
+  } }));
+  const { world, orbit, run } = await setup([pair], ({ operation, input, changes }) =>
+    operation === rename && (input as { title: string }).title === "blocked" && changes?.length === 2
+      ? { yes: false, code: "not-allowed", says: words("blocked") } : allow());
+  const make = async (title: string) => (await world.finish(run.call(add, { title }))).out.id;
+  const left = await make("left"), right = await make("right");
+  await assert.rejects(world.finish(run.call(both, { left, right })), { code: "not-allowed" });
+  assert.deepEqual([title(orbit, left), title(orbit, right)], ["left", "right"]);
+});
+
+test("a signal emitted from a read keeps the run after an await and cannot turn into a person's automatic action", { tags: ["ops.check-access"] }, async () => {
+  const ping = kernel.signal<string>("relay.ping");
+  const read = operation({ ...base("read"), id: "relay.read", does: "read", agent: "may", input: given });
+  const of = contract({ id: "relay", name: words("relay"), operations: { read } });
+  const results: string[] = [];
+  const relay = drive(of, context => {
+    context.hear(ping, async (id, caller) => {
+      results.push(caller.by.agent?.id ?? "person");
+      for (const attempt of [caller.call(add, { title: "forbidden" }), caller.call(accept, { id }, { dry: true })]) {
+        await attempt.then(() => results.push("wrote"), error => results.push((error as kernel.Refusal).code));
+      }
+    });
+    return { operations: { async read({ id }: { id: string }) { await Promise.resolve(); context.emit(ping, id); } } };
+  });
+  const { world, run, make, orbit } = await setup([relay], ({ operation }) => operation === add ? { yes: false, code: "not-allowed", says: words("no") } : allow());
+  await world.finish(run.call(read, { id: await make() }));
+  await world.run(world.now + 50);
+  assert.deepEqual(results, [agent.id, "not-allowed", "person-only"]);
+  assert.equal([...orbit.me.all(notes)].length, 1);
+});
+
+test("an operation triggered by the agent's own event has the same live limits even if the handler starts later", { tags: ["ops.check-access"] }, async () => {
+  const witness = contract({ id: "witness", name: words("witness"), follows: { added: { event: added, runs: "once", feature: "witness.added" } } });
+  const wait = Promise.withResolvers<void>();
+  let outcome = "pending", unlocked = true;
+  const { run, world, orbit } = await setup([drive(witness, () => ({ follows: {
+    async added(event: kernel.Happened, caller: kernel.Caller) {
+      await wait.promise;
+      await caller.call(rename, { id: event.record, title: "indirect" }).then(() => { outcome = "wrote"; }, error => { outcome = (error as kernel.Refusal).code; });
+    },
+  } }))], ({ operation }) => !unlocked && operation === rename ? { yes: false, code: "not-allowed", says: words("no") } : allow());
+  const made = run.call(add, { title: "original" });
+  await world.run(world.now + 30);
+  unlocked = false;
+  wait.resolve();
+  await world.run(world.now + 50);
+  const { out } = await world.finish(made);
+  assert.equal(outcome, "not-allowed");
+  assert.equal(title(orbit, out.id), "original");
+});
+
+test("overlapping agent callbacks cannot borrow one another's implicit caller", { tags: ["ops.check-access"] }, async () => {
+  const ping = kernel.signal<string>("relay.ping");
+  const read = operation({ ...base("read"), id: "relay.read", does: "read", agent: "may", input: given });
+  const of = contract({ id: "relay", name: words("relay"), operations: { read } });
+  const wait = Promise.withResolvers<void>();
+  const relay = drive(of, context => {
+    context.hear(ping, async (title, caller) => { await caller.call(add, { title }); });
+    return { operations: { async read({ id }: { id: string }) {
+      if (id === "wait") return wait.promise;
+      context.emit(ping, "forbidden");
+    } } };
+  });
+  const { entry, me, run, world, orbit } = await setup([relay]);
+  const other = entry.open({ from: me, agent: { id: "other" }, signal: new AbortController().signal,
+    bounds: ({ operation }) => operation === add ? { yes: false, code: "not-allowed", says: words("no") } : allow() });
+  const pending = run.call(read, { id: "wait" });
+  await world.run(world.now + 25);
+  const denied = assert.rejects(Promise.resolve(other.call(read, { id: "emit" })), { code: "not-allowed" });
+  await world.run(world.now + 25);
+  wait.resolve();
+  await world.finish(Promise.all([pending, denied]));
+  await world.run(world.now + 25);
+  assert.equal([...orbit.me.all(notes)].length, 0);
+});
+
+test("a marked step inside another operation must be shown and its terms stay sealed; a wrapper cannot make a personal step available", { tags: ["ops.dispatch", "ops.check-access"] }, async () => {
+  let terms = "free", asked = 0;
+  const choose = operation({ ...base("choose"), id: "batch.choose", agent: "may", shown: true, does: "write", says: () => terms, writes: [], input: given });
+  const bundle = operation({ ...base("bundle"), id: "batch.bundle", agent: "may", does: "write", says: () => "bundle", writes: [], input: given, with: [choose] });
+  const confirm = operation({ ...base("confirm"), id: "batch.confirm", agent: "may", does: "write", says: () => "confirm", writes: [], input: given, with: [accept] });
+  const of = contract({ id: "batch", name: words("batch"), operations: { choose, bundle, confirm } });
+  const { run, me, make, orbit, world } = await setup([drive(of, () => ({ operations: {
+    choose() { asked++; },
+    bundle(tx: kernel.Tx, value: { id: string }) { tx.do(choose, value); },
+    confirm(tx: kernel.Tx, value: { id: string }) { tx.do(accept, value); },
+  } }))]);
+  const value = { id: await make() }, changed = { code: "plan-changed" };
+  await assert.rejects(world.finish(run.call(confirm, value, { press: orbit.press() })), { code: "person-only" });
+  await assert.rejects(world.finish(me.call(bundle, value)), changed);
+  assert.equal(asked, 0);
+  const preview = (await world.finish(me.call(bundle, value, { dry: true }))).plan!;
+  assert.match(preview.says.en, /free/);
+  terms = "paid";
+  await assert.rejects(world.finish(me.call(bundle, value, { plan: preview.seal })), changed);
+});

@@ -1,6 +1,6 @@
-import { canonical, type Act, type By } from "./store/act.ts";
+import { canonical, namedAuthor, type Act, type By, type Change } from "./store/act.ts";
 import { Follows, type KeptFollows } from "./follow.ts";
-import { options, signal, views, type Collection, type Contract, type Follow, type Gesture, type Given, type Setting, type Screen, type When, type Happened, type Module, type Operation, type Point, type Rec, type Service, type Signal, type Stamp } from "./declare.ts";
+import { options, service, signal, views, type Collection, type Contract, type Follow, type Gesture, type Given, type Setting, type Screen, type When, type Happened, type Module, type Operation, type Point, type Rec, type Service, type Signal, type Stamp } from "./declare.ts";
 import { Gate, HOPS, type Call, type Caller, type Doing, type Eye, type Guard, type May, type Options, type Outcome, type Rule } from "./gate.ts";
 import { writeWhole, type Host } from "./store/host.ts";
 import { deviceSettings, doings, own, personSettings, settings } from "./own.ts";
@@ -21,6 +21,15 @@ export interface Speaker {
   may<I>(operation: Operation<I, any, any>, input?: I): May;
   call<I, O, P>(operation: Operation<I, O, P>, input: I, options?: Options): Call<O, P>;
 }
+export interface AgentEntry {
+  open(run: {
+    readonly agent: NonNullable<By["agent"]>;
+    readonly from: Speaker;
+    readonly signal: AbortSignal;
+    readonly bounds: (asked: { readonly operation: Operation; readonly input?: unknown; readonly changes?: readonly Change[] }) => May;
+  }): Speaker;
+}
+export const agentEntry = freeze(service<AgentEntry>("agentEntry", { en: "An agent run is not available here.", zh: "此处无法启动智能体。" }, ["agent", "tool"]));
 export type Stop = () => void;
 export interface Item<Data, Code> { readonly module: string; readonly id: string; readonly data: Data; readonly order?: number; readonly code: Code | undefined; load(): Promise<Code> }
 export interface ModuleState { readonly of: Contract; readonly state: Part["state"]; readonly says?: Words; readonly takes: readonly string[] }
@@ -68,7 +77,7 @@ export interface Handlers {
 }
 export type Read<I, O, P> = (input: I, eye: Eye) => O | Promise<O> | AsyncGenerator<P, O, void>;
 export type Write<I, O, P> = ((tx: Tx, input: I) => O) | Required<Doing<I, O, P>>;
-export interface Reach<I, O, P> { run(input: I, turn: Eye & Speaker): Promise<O> | AsyncGenerator<P, O, void> }
+export interface Reach<I, O, P> { run(input: I, turn: Eye & Speaker & { readonly key: string }): Promise<O> | AsyncGenerator<P, O, void> }
 type Does<Op> = Op extends Operation<infer I, infer O, infer P> ? Op extends { legacy: true } ? Doing<I, O, P>
   : Op["does"] extends "read" ? Read<I, O, P> : Op["does"] extends "write" ? Write<I, O, P> : Reach<I, O, P> : never;
 type Doings<C extends Contract> = { readonly [K in keyof NonNullable<C["operations"]>]: Does<NonNullable<C["operations"]>[K]> };
@@ -132,6 +141,7 @@ export class Orbit {
   readonly #follows: Follows;
   readonly #hears = new Map<Signal<any>, Set<(value: any, from: Caller) => void>>();
   readonly #callers = new WeakMap<Speaker, Caller>();
+  readonly #runs = new WeakMap<By, NonNullable<Caller["run"]>>();
   readonly #turns = new WeakMap<AbortSignal, Set<Caller>>();
   readonly #gifts = new Map<Point, Map<object, unknown>>();
   readonly #watching = new Map<Point, Set<() => void>>();
@@ -166,14 +176,14 @@ export class Orbit {
     this.#gate = new Gate(this.store, host, this.work, (where, error, unheard) => {
       this.report(where, error);
       if (unheard?.via === "window") refused?.(error);
-    }, find, (caller, more) => {
-      const speaker = Object.freeze({ ...this.#speaker(caller), ...more });
-      this.#callers.set(speaker, caller);
-      return speaker;
-    });
+    }, find, (owner, caller, eye, key) => {
+      const turn = Object.freeze({ ...this.#speaker(this.#bind(owner, caller)), ...eye, key });
+      this.#callers.set(turn, caller);
+      return turn;
+    }, (owner, caller) => this.#bind(owner, caller));
     this.me = this.stay(this.as({ person }, "window"), this.#stop.signal);
     const check = (module: string, name: string, value: Json): Json => {
-      const setting = options(this.part(module).of).find(([id]) => id === name || module + "." + id === name)?.[1];
+      const setting = options(this.part(module).of).find(([id, option]) => id === name || !("for" in option) && module + "." + id === name)?.[1];
       if (!setting) throw new Refusal("invalid", `"${module}" has no setting "${name}"`);
       return value === null ? null : setting.type.check(value, name);
     };
@@ -199,7 +209,7 @@ export class Orbit {
       freeze(module.of);
       const part = new Part(around, module);
       this.#parts.set(module.of.id, part);
-      this.#gate.add(part, Object.values(module.of.operations ?? {}), module.of.guards ?? false);
+      this.#gate.add(part, module.of);
       this.#follows.add(part);
     }
     const seen = new Map<Part, number>(), checking = new Set<Part>();
@@ -311,14 +321,18 @@ export class Orbit {
   #when(when?: When): boolean { return this.unmet(when) === undefined; }
 
   #has(id: string, service: Service): boolean {
+    const of = this.#parts.get(id)?.of;
+    const named = Object.values(of?.operations ?? {}).some(operation => operation.uses?.includes(service));
+    if (service === agentEntry) return !!service.only?.includes(id) && (named || !!of?.uses?.includes(service));
     if (!this.#services.has(service)) return false;
-    if (service.only !== "named") return !service.only || service.only.includes(id);
-    return Object.values(this.#parts.get(id)?.of.operations ?? {}).some(operation => operation.uses?.includes(service));
+    return service.only === "named" ? named : !service.only || service.only.includes(id);
   }
 
   #notify(): void { for (const tell of this.#states) this.work.frame(tell, tell); }
 
   #bind(owner: AbortSignal, turn: Caller): Caller {
+    const run = this.#runs.get(turn.by);
+    if (run && !turn.run) turn = { ...turn, run };
     const turns = slot(this.#turns, owner, () => new Set());
     turns.add(turn);
     turn.signal.addEventListener("abort", () => turns.delete(turn), { once: true });
@@ -328,6 +342,7 @@ export class Orbit {
   #source(owner: Caller): Caller {
     let from: Caller | undefined;
     for (const turn of this.#turns.get(owner.signal) ?? []) {
+      if (from && from.run !== turn.run) throw new Refusal("not-allowed", "pass the source caller when runs overlap");
       if (!from || (from.hops ?? 0) < (turn.hops ?? 0)) from = turn;
     }
     return from ?? owner;
@@ -624,6 +639,19 @@ export class Orbit {
       use: <T>(service: Service<T>, from?: Speaker): T => {
         living();
         if (!this.#has(part.id, service)) throw new Refusal("off", service.missing, this.#services.has(service) ? { module: part.id, unnamed: service.id } : null);
+        if (service === agentEntry) return slot(services, service, (): AgentEntry => ({
+          open: ({ agent, from, signal: until, bounds }) => {
+            if (!from || signal.aborted || until.aborted) throw new Refusal("over", "the run is over");
+            const parent = source(from);
+            const by = { person: this.person, agent: { ...agent } };
+            if (!namedAuthor(by)) throw new Refusal("invalid", "a named agent is required");
+            const lifetime = AbortSignal.any([signal, until, ...(parent.run ? [parent.run.signal] : [])]);
+            const run = { signal: lifetime, bounds: [...parent.run?.bounds ?? [], bounds], reads: parent.run?.reads ?? { private: false } };
+            this.#runs.set(by, run);
+            lifetime.addEventListener("abort", () => { run.bounds.length = 0; }, { once: true });
+            return this.#speaker({ by, via: "agent", signal: lifetime, run, hops: (parent.hops ?? 0) + 1, ...(parent.cause && { cause: parent.cause }) });
+          },
+        })) as T;
         const provider = this.#services.get(service) as Provider<T>;
         const given = (turn: Caller, life: AbortSignal): T => provider && typeof provider === "object" && "for" in provider && typeof provider.for === "function"
           ? provider.for(Object.freeze({ module: part.id, by: turn.by, signal: life })) : provider as T;

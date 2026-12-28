@@ -1,4 +1,4 @@
-import { canonical, digest, LAST_N, parents, type Act, type ActId } from "./act.ts";
+import { canonical, digest, LAST_N, namedAuthor, parents, type Act, type ActId } from "./act.ts";
 import type { Rec, Stamp } from "../declare.ts";
 import type { AnyCollection, Archive, Difference, Health, Look } from "./record.ts";
 import { writeWhole, type Host } from "./host.ts";
@@ -269,6 +269,8 @@ export class Store {
     return pending.length ? Promise.allSettled(pending).then(() => undefined) : undefined;
   }
   commit(what: Write, signal?: AbortSignal): Promise<Act> {
+    if (!namedAuthor(what.by) || what.do.some(({ old }) => old && [old.by, old.made?.by].some(author => author !== undefined && !namedAuthor(author))))
+      throw new Refusal("invalid", "an author needs a person and, for an agent, its ID");
     const local = what.do.find(c => this.#tables.get(c.in)?.of.place === "device");
     if (local && (what.req || what.do.some(c => c.in !== local.in))) throw new Refusal("invalid", "a device change must stay in one device collection without a request");
     if (this.busy(what.do)) throw new Refusal("stale", "an earlier change is being saved");

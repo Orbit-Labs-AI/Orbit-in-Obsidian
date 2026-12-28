@@ -74,6 +74,69 @@ test("a crash after sending cannot silently send a second time", async () => {
   assert.equal(sends, 1);
 });
 
+test("only a resumable reach sees the original key again after a crash, with the same author, input and current permission", { tags: ["ops.dispatch"] }, async () => {
+  const patch = operation({ id: "page.patch", feature: "page.patch", name, what: name, agent: "may", does: "reach", resumes: true,
+    input: send.input, output: send.output, says: send.says });
+  const page = contract({ id: "page", name, operations: { patch } }), access = contract({ id: "access", name, guards: true });
+  const keys: string[] = [], world = new World();
+  let allowed = true, writes = 0;
+  const mac = new Device(world, [
+    { of: page, load: async () => ({ default: implement(page, () => ({ operations: { patch: {
+      async run(_, turn) {
+        keys.push(turn.key);
+        if (!writes) { writes++; return new Promise<never>(() => {}); }
+        return secret;
+      },
+    } } })) }) },
+    { of: access, load: async () => ({ default: implement(access, () => ({ guard: {
+      sees: () => true, may: () => allowed ? { yes: true } : { yes: false, code: "not-allowed", says: name },
+    } })) }) },
+  ]);
+  const by = { person: "ada", agent: { id: "writer" } };
+  void (await mac.open()).as(by, "agent").call(patch, input, options);
+  await world.run(world.now + 100);
+  assert.equal(writes, 1);
+  mac.cut("power");
+  const reopened = await mac.open(), writer = reopened.as(by, "agent");
+  assert.equal((await world.finish(writer.became(patch, options.key))).is, "uncertain");
+  for (const other of [{ person: "ben", agent: by.agent }, { person: "ada", agent: { id: "other" } }, { person: "ada" }])
+    assert.equal((await world.finish(reopened.as(other, "agent").became(patch, options.key))).is, "never");
+  await assert.rejects(world.finish(writer.call(patch, { letter: "changed" }, options)), { code: "reused" });
+  allowed = false;
+  await assert.rejects(world.finish(writer.call(patch, input, options)), { code: "not-allowed" });
+  allowed = true;
+  assert.deepEqual((await world.finish(writer.call(patch, input, options))).out, secret);
+  assert.equal((await world.finish(writer.call(patch, input, options))).again, true);
+  assert.deepEqual(keys, [options.key, options.key]);
+  assert.equal(writes, 1);
+});
+
+test("a call marked shown requires its sealed preview before loading, sending or replaying", { tags: ["ops.dispatch"] }, async () => {
+  let terms = "free", sent = 0;
+  const start = operation({ id: "paid.start", feature: "paid.start", name, what: name, agent: "may", does: "reach",
+    shown: true, input: send.input, output: send.output, says: () => terms });
+  const paid = contract({ id: "paid", name, operations: { start } }), world = new World();
+  const orbit = await new Device(world, [{ of: paid, load: async () => ({ default: implement(paid, () => ({
+    operations: { start: { run: async () => { sent++; return secret; } } },
+  })) }) }]).open();
+  const changed = { code: "plan-changed" };
+  await assert.rejects(world.finish(orbit.me.call(start, input, { ...options, press: orbit.press() })), changed);
+  assert.equal(orbit.part("paid").state, "idle");
+  const agent = orbit.as({ person: "me", agent: { id: "a" } }, "agent");
+  await assert.rejects(world.finish(agent.call(start, input)), changed);
+  const preview = async () => (await world.finish(orbit.me.call(start, input, { ...options, dry: true }))).plan!.seal;
+  const old = await preview();
+  terms = "paid";
+  await assert.rejects(world.finish(orbit.me.call(start, input, { ...options, plan: old })), changed);
+  assert.equal(sent, 0);
+  const plan = await preview();
+  await world.finish(orbit.me.call(start, input, { ...options, plan }));
+  await assert.rejects(world.finish(orbit.me.call(start, input, options)), changed);
+  await assert.rejects(world.finish(orbit.me.call(start, input, { ...options, plan: old })), { code: "reused" });
+  assert.equal((await world.finish(orbit.me.call(start, input, { ...options, plan }))).again, true);
+  assert.equal(sent, 1);
+});
+
 test("an agent's confirmation is for one exact plan, not another run", async () => {
   const world = new World();
   let sends = 0;
