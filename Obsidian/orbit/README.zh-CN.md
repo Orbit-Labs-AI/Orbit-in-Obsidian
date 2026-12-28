@@ -47,3 +47,10 @@ node Obsidian/orbit/test/ui/shell/obsidian.app.check.ts ways
 - 界面： 在模块的契约中声明视图、弹窗、命令、功能区图标、菜单项和代码块。[界面外壳](src/ui/shell/shell.ts)负责把它们放进 Obsidian，并随模块一起移除。操作通过 [`ui.host`](src/ui/host.ts) 的 `context.use(screens).open(view, input)` 打开已声明的视图或弹窗；该服务还提供当前打开的笔记，以及自行打开弹窗时所需的窗口。命令缺少输入时，会打开以该操作为 `main` 的弹窗；没有这样的弹窗，就不提供该命令。标为 `at: "file"` 或 `at: "editor"` 的菜单项出现在 Obsidian 的菜单中，并收到 `{ path }`。需要就地说明的拒绝请用 `await` 接住，其余拒绝由界面外壳用短提示说明。[样例](test/ui/shell/sample.ts)包含以上每一种用法。
 - 工作线程： 新建 `src/workers/<id>.ts`。辅助文件放在子目录中，只有直接放在 `src/workers/` 下的文件才会成为工作线程入口。平台代码将线程 ID 传给[工作线程创建函数](src/platform/worker.ts)，释放资源时终止线程。线程代码内嵌于 `main.js`，通过 Blob 运行。
 - 依赖： 检查许可证、手机端兼容性和打包体积。在根目录运行 `npm install --save-exact --ignore-scripts <name>@<version>`。开发工具加上 `--save-dev`。每个运行时导入只在所属层通过 `npm:<specifier>` 放行，为该边界添加测试，并一同提交根目录的包清单和锁文件。
+
+## 第三方数据许可声明
+
+`src/shared/match/` 中内置的语言数据表不引入任何 npm 依赖，数据源自以下两个上游项目，完整英文许可证原文见 [THIRD_PARTY_NOTICES.txt](THIRD_PARTY_NOTICES.txt)：
+
+- `src/shared/match/pinyin-data.ts`：收录自 Unicode 18.0.0 Unihan（<https://www.unicode.org/Public/18.0.0/ucd/Unihan.zip>）的 8,105 个通用规范汉字（kTGH）及普通话读音（kTGHZ2013 与 kXHC1983），采用 `Unicode-3.0` 许可证。
+- `src/shared/match/t2s-data.ts`：收录自 `opencc-js` 1.4.2 TSCharacters（源自 `opencc-data`，<https://github.com/nk2028/opencc-data>）的 2,974 组繁简对照，采用 `Apache-2.0` 许可证。
