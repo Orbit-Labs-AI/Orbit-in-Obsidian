@@ -59,13 +59,13 @@ export class Hand {
     const { x, y } = at;
     await this.click(x, y, button);
   }
-  /** Presses the middle of what `find` gives (of its first line), once it rests, can be used and is what a person sees there. What stays covered isn't pressed, and the error names what covers it. Gives back what a person had to wait for. */
+  /** Presses the middle of what `find` gives (of its first line), once it rests, can be used and is what a person sees there. What stays covered isn't pressed, and the error names what covers it. Gives back what lay over it until then. */
   async reach<A extends unknown[]>(label: string, find: (...all: A) => Element | null | undefined, ...all: A) {
     const spot = (found: Element | null | undefined) => {
       if (!found?.getClientRects().length) return null;
       found.scrollIntoView({ block: "nearest" });
       const { left, top, width, height } = found.getClientRects()[0]!, x = left + width / 2, y = top + height / 2, seen = document.elementFromPoint(x, y);
-      const off = found.closest(":disabled, [aria-disabled=true]") ? "it is switched off" : found.contains(seen) ? "" : seen ? `<${seen.tagName.toLowerCase()} class="${seen.getAttribute("class") ?? ""}"> "${(seen.closest<HTMLElement>("[class*=toast], .notice, [role=dialog], .modal") ?? seen as HTMLElement).innerText?.replace(/\s+/g, " ").slice(0, 120)}" lies over it` : "it is outside the window";
+      const off = seen && !found.contains(seen) && !seen.contains(found) ? `<${seen.tagName.toLowerCase()} class="${seen.getAttribute("class") ?? ""}"> "${(seen.closest<HTMLElement>("[class*=toast], .notice, [role=dialog], .modal") ?? seen as HTMLElement).innerText?.replace(/\s+/g, " ").slice(0, 120)}" lies over it` : !seen ? "it is outside the window" : found.closest(":disabled, [aria-disabled=true]") || !found.contains(seen) ? "it takes no press" : "";
       return { x, y, off };
     };
     const look = (): Promise<{ x: number; y: number; off: string } | null> => this.#evaluate(`(${spot})((${find})(...${JSON.stringify(all)}))`);
@@ -75,7 +75,7 @@ export class Hand {
       const next = await look();
       rests = next && at && next.x === at.x && next.y === at.y ? rests + 1 : 0;
       at = next;
-      if (rests >= 2 && at?.off) waited = at.off;
+      if (rests >= 2 && at?.off.endsWith("lies over it")) waited = at.off;
     }
     if (!at || at.off || rests < 2) throw new Error(`${label}: not pressed, ${at ? at.off || "it doesn't come to rest" : "it isn't there"}`);
     await this.click(at.x, at.y);

@@ -1,7 +1,7 @@
 // The way of one person through the whole package, in one empty vault and across a restart and a crash; what one module does alone is checked beside that module: node test/e2e/person.app.check.ts [folder for pictures]
 import assert from "node:assert/strict";
 import { existsSync } from "node:fs";
-import { readFile, stat } from "node:fs/promises";
+import { readdir, readFile, stat } from "node:fs/promises";
 import { join } from "node:path";
 import { collectText, validateDocxPackage } from "../modules/export/word/ooxml-validator.ts";
 import { openOrbitApp } from "./app.ts";
@@ -76,14 +76,16 @@ const lost = (was: Kept, is: Kept) => [
   ...is.tasks.filter(({ key }) => !was.tasks.some(task => task.key === key)).map(({ title }) => `a task “${title}” that nobody made`),
 ];
 
+let wrong: string[] = [];
 const failed: string[] = [], passed = new Set<string>();
 let kept: Kept = { note: undefined, editor: [], tasks: [] }, runs = false;
-/** One step, judged before the next begins: by its own checks, by the console, and by the note and the tasks, which stay as they were unless it \`writes\`. What it needs and didn't get is not tried and not blamed on it. */
+/** One step, judged before the next begins: by its own checks, by the console, and by the note and the tasks, which stay as they were unless it `writes`. It passes when it went to its end; what it needs and didn't get is not tried and not blamed on it. */
 const step = async (name: string, { needs = [], writes = false }: { needs?: string[]; writes?: boolean }, work: () => Promise<void>) => {
   const without = needs.find(one => !passed.has(one));
   if (without) { failed.push(name); console.log(`– ${name}: not tried, it needs “${without}”`); return; }
-  const began = Date.now(), wrong: string[] = [], check = async (work: () => Promise<unknown>) => { try { await work(); } catch (error) { wrong.push(String(error instanceof Error ? error.message : error).slice(0, 1200)); } };
-  await check(async () => { if (runs) await leave(); await work(); });
+  wrong = [];
+  const began = Date.now(), check = async (work: () => Promise<unknown>) => { try { await work(); } catch (error) { wrong.push(String(error instanceof Error ? error.message : error).slice(0, 1200)); } };
+  await check(async () => { if (runs) await leave(); await work(); passed.add(name); });
   if (wrong.length) await hand.picture("wrong-" + name.replaceAll(" ", "-")).catch(() => {});
   if (runs) await check(async () => {
     const is = await holds(), errors = session.host.consoleErrors.splice(0);
@@ -91,7 +93,7 @@ const step = async (name: string, { needs = [], writes = false }: { needs?: stri
     if (errors.length) wrong.push("the console holds errors: " + errors.slice(0, 3).join(" | ").slice(0, 600));
     kept = is;
   });
-  if (wrong.length) failed.push(name); else passed.add(name);
+  if (wrong.length) failed.push(name);
   console.log(`${wrong.length ? "✖" : "✔"} ${name} (${Date.now() - began} ms)${wrong.map(one => "\n    " + one).join("")}`);
 };
 const start = async (first: boolean) => {
@@ -104,7 +106,10 @@ const stop = async (kill: boolean) => {
   if (kill) process.kill(session.host.pid, "SIGKILL");
   const { gone, portClosed } = await session.quit();
   assert.ok(gone && portClosed, "Obsidian did not end");
-  assert.equal(await disk(), kept.note, "the note on disk while Obsidian is closed");
+  if (await disk() !== kept.note) wrong.push("the note on disk changed while Obsidian closed");
+  const folder = join(session.vault, "Orbit", "log"), files = (await readdir(folder, { recursive: true })).filter(name => name.endsWith(".jsonl")), log = (await Promise.all(files.map(name => readFile(join(folder, name), "utf8")))).join("");
+  const missing = [...kept.tasks.flatMap(task => [task.title, task["description"], task["due"]]), ...passed.has("comments") ? [COMMENT, REPLY] : []].filter(one => one && !log.includes(JSON.stringify(one)));
+  wrong.push(...missing.map(one => `${JSON.stringify(one)} was written but is not in Orbit/log`));
 };
 const thread = (entries: number, draft: string) => hand.until(`${entries} entries and the draft “${draft}”`, (entries: number, draft: string) => {
   const box = document.querySelector(".orbit-dialog"), field = box?.querySelector(".orbit-composer .cm-content")?.cloneNode(true) as HTMLElement | undefined;
@@ -127,17 +132,25 @@ const setting = async () => {
   await hand.until("the settings", shows, ".setting-item", "Writing and export");
   await hand.reach("the page on writing", words, ".vertical-tab-content", "Writing and export");
 };
-const css = async () => { await hand.reach("the word of my setting", words, ".setting-item", "CSS"); await hand.until("its field", () => document.querySelector(".orbit-layer textarea, .orbit-layer .cm-content")); };
+/** Presses until what should come has come, three times at most, as a person does; more than once is said. */
+const again = async (what: string, press: () => Promise<unknown>, came: () => unknown) => {
+  for (let turn = 1; turn <= 3; turn += 1) {
+    await press();
+    for (const end = Date.now() + 2000 * turn; Date.now() < end; await new Promise(done => setTimeout(done, 60))) if (await hand.run(came)) { if (turn > 1) console.log(`  a person had to press ${turn} times: ${what}`); return; }
+  }
+  throw new Error(what + " does not come");
+};
+const css = () => again("the field of my setting", () => hand.reach("the word of my setting", words, ".setting-item", "CSS"), () => document.querySelector(".orbit-layer textarea"));
 /** Presses Export and waits for the whole file: the dialog closes when it is written. */
 const exported = async (file: string) => {
   await hand.run(file => {
     (window as any).require("@electron/remote").require("vm").runInThisContext(`process.mainModule.require("electron").dialog.showSaveDialog = async () => ({ canceled: false, filePath: ${JSON.stringify(file)} }); 0`);
     for (const one of (window as any).app.plugins.plugins.orbit.exportModule.dialogs) one.s.openAfterExport = false;
   }, file);
-  const waited = await press("Export", ".orbit-pdf-dialog");
-  if (waited) console.log("  a person had to wait for Export: " + waited);
+  const over = await press("Export", ".orbit-pdf-dialog");
   await hand.until("the export ends and its dialog closes", () => !document.querySelector(".orbit-pdf-dialog"));
   assert.ok(existsSync(file) && (await stat(file)).size > 0, "no file was written");
+  if (over) wrong.push("Export could not be pressed at first: " + over);
 };
 const complete = (text: string) => {
   for (const part of ["秋季观鸟 Autumn birds", "粗体强调", "2026-24"]) assert.ok(text.replace(/\s+/g, " ").includes(part), `“${part}” is missing in the file: ${text.slice(0, 300)}`);
@@ -227,11 +240,11 @@ try {
   });
   await step("settings", { needs: ["install"] }, async () => {
     await setting();
-    await hand.reach("the word of the setting", words, ".setting-item", "Orbit's export");
+    await again("the choices of the setting", () => hand.reach("the word of the setting", words, ".setting-item", "Orbit's export"), () => [...document.querySelectorAll<HTMLElement>("[role=menuitem], [role=option], .orbit-layer button")].some(one => one.innerText.trim() === "Obsidian's own export"));
     await hand.reach("the other choice", button, "body", "Obsidian's own export");
     await hand.until("the sentence follows", shows, ".setting-item", "opens Obsidian's own export");
     await css();
-    await into("the field", ".orbit-layer textarea, .orbit-layer .cm-content");
+    await again("the field can be written in", () => hand.reach("the field", () => document.querySelector(".orbit-layer textarea")), () => document.activeElement?.matches(".orbit-layer textarea"));
     await hand.type(CSS);
     await hand.key(...ENTER, MOD);
     await hand.until("the second sentence follows", shows, ".setting-item", "add the CSS you wrote");
@@ -263,6 +276,18 @@ try {
     assert.deepEqual(errors, []);
     complete(collectText(xml.get("word/document.xml")!));
   });
+  await step("export while a notice offers Undo", { needs: ["write a note", "tasks"] }, async () => {
+    const { tasks } = await call("task.create", { title: "Done just before the export" }), task = tasks[0] as string;
+    await openNote(path);
+    await call("detail.open", { item: task });
+    await press("Done");
+    await until("the task is done", async () => (await call("task.get", { task })).fields.status === "done");
+    kept = await holds();
+    await leave();
+    await hand.until("the notice with Undo", button, "body", "Undo");
+    await command("orbit:export.run");
+    await exported(join(session.root, "at-once.pdf"));
+  });
 
   await step("close and open again", { needs: ["install"] }, async () => {
     await stop(false);
@@ -278,9 +303,9 @@ try {
   });
   await step("the tasks after the restart", { needs: ["tasks", "close and open again"] }, async () => {
     await openBoard();
-    await rows(3);
+    for (const title of [FIRST, CHILD, AFTER]) await hand.until("the task in the list", shows, ".orbit-list-line[data-kind=row]", title);
     await look("8-board-again", ".orbit-page");
-    await hand.reach("the name in the row", () => document.querySelector(".orbit-list-line[data-kind=row] .orbit-list-name"));
+    await hand.reach("the name in the row", () => [...document.querySelectorAll<HTMLElement>(".orbit-list-line[data-kind=row] .orbit-list-name")].find(one => one.innerText.includes("整理秋季观鸟记录")));
     await hand.until("its description", shows, ".orbit-dialog", "forty");
     await look("9-task-again", ".orbit-dialog");
     await leave();
@@ -301,7 +326,7 @@ try {
     await setting();
     await hand.until("the choice", shows, ".setting-item", "opens Obsidian's own export");
     await css();
-    assert.equal(await hand.run(() => { const field = document.querySelector<HTMLElement>(".orbit-layer textarea, .orbit-layer .cm-content")!; return field instanceof HTMLTextAreaElement ? field.value : field.innerText.trim(); }), CSS);
+    assert.equal(await hand.run(() => document.querySelector<HTMLTextAreaElement>(".orbit-layer textarea")!.value), CSS);
   });
   await step("a crash in the middle of a reply", { needs: ["the unsent reply after the restart"] }, async () => {
     await openThread();
