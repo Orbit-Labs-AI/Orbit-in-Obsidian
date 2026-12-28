@@ -141,12 +141,14 @@ const looks: Part = async (lab, { check, note }) => {
   await put(long);
   await lab.eval(() => { const { orbit } = (globalThis as any).lab, call = orbit.stay; (globalThis as any).labStay = call; orbit.stay = (...given: any[]) => ({ ...call.apply(orbit, given), call: async () => { throw new Error("the disk is full"); } }); });
   await open(NOTE);
+  await until(now => now.draft!.includes("harbour"));
   await lab.enter({ mod: true, wait: 0 });
   const failed = await until(now => now.text.includes("disk is full"));
   check("a sending that fails says why and keeps the words", failed.text.includes("Not sent: the disk is full") && failed.draft!.includes("harbour") && (await lines()).length === 0, failed);
   await lab.picture("failed");
   await lab.eval(() => { (globalThis as any).lab.orbit.stay = (globalThis as any).labStay; });
   await open(NOTE);
+  await until(now => now.draft!.includes("harbour"));
   await lab.enter({ mod: true, wait: 0 });
   const sent = await until(now => now.entries === 1 && now.draft === "");
   check("tried again it is posted once", sent.entries === 1 && (await lines()).length === 1, sent);
