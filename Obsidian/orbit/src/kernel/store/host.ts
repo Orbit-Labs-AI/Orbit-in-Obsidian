@@ -1,4 +1,5 @@
 import type { Act, Seal } from "./act.ts";
+import type { Words } from "./schema.ts";
 
 export interface Disk {
   list(folder: string): Promise<string[]>;
@@ -25,6 +26,13 @@ export interface Keys {
   check(text: string, seal: Seal & { readonly sig: string }, act: Act): Promise<boolean>;
 }
 
+export interface Carrier {
+  readonly most: number;
+  carries(path: string, bytes: number): { yes: true } | { yes: false; why: string; says: Words };
+  arrived(piece: { path: string; bytes: number; sum: string }): "yes" | "not-yet" | "never";
+  nudge(): void;
+}
+
 export interface Host {
   readonly device?: { readonly id: string };
   readonly disk: Disk;
@@ -33,7 +41,7 @@ export interface Host {
   random(length: number): string;
   hash(text: string): Promise<string>;
   readonly keys?: Keys;
-  sent?(file: string): boolean;
+  readonly carrier?: Carrier;
 }
 
 export async function writeWhole(disk: Disk, path: string, text: string): Promise<void> {

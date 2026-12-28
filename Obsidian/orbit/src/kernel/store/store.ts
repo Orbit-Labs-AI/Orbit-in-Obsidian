@@ -108,6 +108,7 @@ export class Store {
     wrote: (of, id, field, member) => this.table(of).heads(id, member === undefined ? field : field + "/" + member)[0]?.stamp ?? null,
   };
   readonly archive: Archive = {
+    travel: async act => this.log.travel(act),
     text: async (of, id, field) => {
       const table = this.table(of), heads = table.heads(id, field), revision = table.revision(id);
       const all = await this.log.findAll(new Set(heads.map(h => h.stamp.act)));
@@ -154,7 +155,7 @@ export class Store {
     this.#work = work;
     this.#news = news;
     this.device = device;
-    this.log = new Log(host, device, stop);
+    this.log = new Log(host, device, stop, () => void work.watch("carrier", () => host.carrier?.nudge()));
   }
 
   async open(head: Head | undefined, more: () => unknown): Promise<void> {
@@ -471,7 +472,7 @@ export class Store {
       const device = child?.device ?? null;
       return { act, device, waiting: waiting?.size ?? 0, since: this.#since.get(act) ?? when(this.#host.clock.now()) };
     });
-    return { aside, missing: absent, unwritten, held: [] };
+    return { aside, missing: absent, unwritten, held: this.log.held() };
   }
 
   async check(): Promise<{ unread: [string, string][]; missing: string[]; unwritten: number; refused: number; newer: number }> {

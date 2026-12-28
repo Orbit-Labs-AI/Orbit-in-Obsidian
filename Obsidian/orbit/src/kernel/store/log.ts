@@ -1,5 +1,6 @@
 import { readLine, splitId, type Act, type ActId, type Seal } from "./act.ts";
 import { writeWhole, type Host } from "./host.ts";
+import type { Archive, Health } from "./record.ts";
 import { Refusal } from "./schema.ts";
 import { Seen } from "./seen.ts";
 
@@ -17,7 +18,11 @@ export class Log {
   readonly #host: Host;
   readonly #device: string;
   readonly #stop: AbortSignal;
-  readonly writer: string;
+  readonly #nudge: () => void;
+  #writer: string;
+  #stored = 0;
+  get writer(): string { return this.#writer; }
+  get #limit(): number { return Math.min(LIMIT, this.#host.carrier?.most ?? LIMIT); }
   readonly files = new Map<string, File>();
   readonly unread = new Map<string, string>();
   readonly #queue: { act: Act; line: string; length: number; signal: AbortSignal | undefined; done(): void; fail(error: unknown): void }[] = [];
@@ -26,13 +31,13 @@ export class Log {
   #registered: Promise<void> | undefined;
   readonly #writers = new Set<string>();
   #writing: Promise<void> | undefined;
-  failing: unknown;
 
-  constructor(host: Host, device: string, stop: AbortSignal) {
+  constructor(host: Host, device: string, stop: AbortSignal, nudge: () => void) {
     this.#host = host;
     this.#device = device;
     this.#stop = stop;
-    this.writer = host.random(12);
+    this.#writer = host.random(12);
+    this.#nudge = nudge;
   }
 
   owns(act: Act): boolean {
@@ -42,11 +47,12 @@ export class Log {
 
   get waiting(): number { return this.#queue.length; }
 
-  nextId(): ActId { return `${this.writer}.${++this.#number}`; }
+  nextId(): ActId { return `${this.writer}.${this.#number + 1}`; }
 
   append(act: Act, line: string, signal?: AbortSignal): Promise<void> {
     const length = bytes(line) + 1;
-    if (length > LIMIT) throw new Refusal("invalid", "an act must fit in a 5,000,000-byte file");
+    if (length + 48 > this.#limit) throw new Refusal("invalid", "an act must fit in one carrier file");
+    if (!act.key) this.#number++;
     const { promise, resolve, reject } = Promise.withResolvers<void>();
     this.#queue.push({ act, line: `${line}\n`, length, signal, done: resolve, fail: reject });
     this.#writing ??= this.#write();
@@ -63,29 +69,32 @@ export class Log {
         continue;
       }
       let length = 0, count = 0;
-      while (count < this.#queue.length && !this.#queue[count]!.signal?.aborted && (count === 0 || length + this.#queue[count]!.length <= FULL)) length += this.#queue[count++]!.length;
+      while (count < this.#queue.length && !this.#queue[count]!.signal?.aborted && (count === 0 || length + this.#queue[count]!.length + 64 <= Math.min(FULL, this.#limit))) length += this.#queue[count++]!.length;
       const batch = this.#queue.slice(0, count);
       try {
         const lines = batch.map(item => item.line).join("");
         const { keys } = this.#host;
         const seal: Seal = { seal: keys?.id ?? "", of: count, sum: await this.#hash(lines), ...(keys && { sig: await keys.sign(lines) }) };
         const text = `${lines}${JSON.stringify(seal)}\n`;
-        const from = splitId(batch[0]!.act.act)[1], to = splitId(batch.at(-1)!.act.act)[1];
+        const from = this.#stored + 1, to = this.#stored + count;
         const name = `log/${this.#device}/${this.writer}-${from}-${to}.${await this.#hash(text)}.jsonl`;
         const length = bytes(text);
-        if (length > LIMIT) throw new Refusal("invalid", "the signed act is too large for sync");
+        if (length > this.#limit) throw new Refusal("invalid", "the signed act is too large for sync");
         this.#staging = name;
         await (this.#registered ??= writeWhole(this.#host.local, "kernel/origin." + this.writer, this.#device));
         await writeWhole(this.#host.disk, name, text);
         const holds = new Seen();
         for (const item of batch) holds.add(...splitId(item.act.act));
         this.files.set(name, { holds, length });
-        this.failing = undefined;
+        this.#stored = to;
         this.#queue.splice(0, count);
         for (const item of batch) item.done();
+        void Promise.resolve().then(this.#nudge);
       } catch (error) {
         this.#registered = undefined;
-        this.failing = error;
+        this.#writers.add(this.writer);
+        this.#writer = this.#host.random(12);
+        this.#number = this.#stored = 0;
         for (const item of this.#queue.splice(0)) item.fail(error instanceof Refusal ? error : new Refusal("failed", String(error)));
       } finally { this.#staging = ""; }
     }
@@ -190,6 +199,26 @@ export class Log {
     return false;
   }
 
+  #arrived(path: string, file: File): boolean {
+    return this.#host.carrier?.arrived({ path, bytes: file.length, sum: NAME.exec(path)![5]! }) === "yes";
+  }
+
+  held(): Health["held"] {
+    return this.#own().flatMap(([path, file]) => {
+      if (this.#arrived(path, file)) return [];
+      const can = this.#host.carrier?.carries(path, file.length);
+      return can?.yes === false ? [{ path, why: can.why, says: can.says }] : [];
+    });
+  }
+
+  travel(id: ActId): Awaited<ReturnType<Archive["travel"]>> {
+    const here = [...this.files].filter(([, file]) => file.holds.has(id));
+    if (here.some(([name, file]) => this.#arrived(name, file))) return { is: "elsewhere", says: { en: "Delivery confirmed", zh: "已确认送达" } };
+    const held = this.held().find(item => here.some(([path]) => path === item.path));
+    if (held) return { is: "held", says: held.says };
+    return here.length && this.#host.carrier ? { is: "on-its-way", says: { en: "Awaiting confirmation", zh: "等待确认" } } : { is: "only-here", says: { en: "No delivery confirmed", zh: "尚未确认送达" } };
+  }
+
   #own(): [string, File][] { return [...this.files].filter(([name]) => name.startsWith(`log/${this.#device}/`) && !this.unread.has(name)); }
 
   async tidy(): Promise<void> {
@@ -200,7 +229,7 @@ export class Log {
       const parts: string[] = [];
       let length = 0;
       for (const [name, file] of files.sort(([a], [b]) => a < b ? -1 : 1)) {
-        if (length + file.length > 2 * FULL) continue;
+        if (length + file.length > Math.min(2 * FULL, this.#limit)) continue;
         const content = await this.#read(name);
         if (typeof content === "string" || content.warning) { this.#keep(name, content); continue; }
         parts.push(content.text);
@@ -212,9 +241,10 @@ export class Log {
       if (this.files.has(name) || this.unread.has(name)) continue;
       await writeWhole(this.#host.disk, name, text);
       this.#keep(name, await this.#read(name));
+      if (!this.unread.has(name)) void Promise.resolve().then(this.#nudge);
     }
     for (const [name, whole] of this.#own()) {
-      if (!name.includes("/joined.") || !this.#host.sent?.(name)) continue;
+      if (!name.includes("/joined.") || !this.#arrived(name, whole)) continue;
       const held = this.#own().filter(([, file]) => file.length < whole.length && file.holds.within(whole.holds));
       if (!held.length) continue;
       const copy = await this.#read(name);

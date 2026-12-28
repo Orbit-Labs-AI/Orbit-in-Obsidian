@@ -4,6 +4,7 @@ import { commentToTask, comments, postComment } from "../kit/world/contracts/com
 import { changeTask, createTask, moveBranch, tasks } from "../kit/world/contracts/tasks.ts";
 import type { Orbit } from "../../src/kernel/index.ts";
 import { modules } from "../kit/world/modules/index.ts";
+import { carrier } from "../kit/world/carriers.ts";
 import { Device, World, type Cut } from "../kit/world/world.ts";
 
 const FROM = Number(process.env["ORBIT_FROM"] ?? 1), MORE = Number(process.env["ORBIT_MORE"] ?? 1);
@@ -31,7 +32,7 @@ async function days(world: World, orbit: Orbit, said: Said): Promise<void> {
 }
 
 async function trial(seed: number, cut: Cut, at: number): Promise<number | undefined> {
-  const world = new World(seed), mac = new Device(world, modules, "me", { sent: () => true }), said: Said = { made: new Set(), done: new Set(), linked: new Map(), moved: false };
+  const world = new World(seed), mac = new Device(world, modules, "me", { carrier: carrier(() => true) }), said: Said = { made: new Set(), done: new Set(), linked: new Map(), moved: false };
   mac.fuse.left = at;
   let ended = false, device = "";
   void (async () => {
