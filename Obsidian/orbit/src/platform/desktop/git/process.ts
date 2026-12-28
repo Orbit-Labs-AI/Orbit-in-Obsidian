@@ -135,8 +135,12 @@ export class GitProcess {
     if (signal?.aborted) throw new GitError("cancelled");
   }
 
-  async #acquire(signal: AbortSignal) {
+  lifetime(signal?: AbortSignal) {
     this.check(signal);
+    return signal ? AbortSignal.any([this.#lifetime.signal, signal]) : this.#lifetime.signal;
+  }
+
+  async #acquire(signal: AbortSignal) {
     if (this.stats.active >= (this.#options.concurrency ?? 4)) {
       await new Promise<void>((resolve, reject) => {
         const enter = () => {
@@ -164,7 +168,7 @@ export class GitProcess {
   }
 
   async *stream(args: string[], options: Run = {}): AsyncGenerator<Buffer> {
-    const signal = options.signal ? AbortSignal.any([this.#lifetime.signal, options.signal]) : this.#lifetime.signal;
+    const signal = this.lifetime(options.signal);
     await this.#acquire(signal);
     let child;
     try {
