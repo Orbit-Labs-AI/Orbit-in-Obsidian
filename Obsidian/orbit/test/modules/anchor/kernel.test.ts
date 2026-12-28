@@ -84,7 +84,7 @@ async function startNode(
     override setup(): Setup {
       return services.setup({
         ...super.setup(),
-        workspace: options.workspace ?? { kind: "team", name: "Harbour" },
+        workspace: options.workspace ?? { kind: "solo", name: "" },
       });
     }
   }
@@ -1304,5 +1304,102 @@ test("gone passage reports last.text as the passage as it last stood rather than
     assert.equal(behindReport.now.target, null);
   } finally {
     await ann.close();
+  }
+});
+
+test("anchor.create, anchor.move, and anchor.set-step refuse with private before any write unless the note is shared (talk-16)", async () => {
+  const world = new World(53);
+  const soloNode = await startNode(world, "gh-ann", { workspace: { kind: "solo", name: "" } });
+  try {
+    const { out: { file } } = await soloNode.call<{ path: string }, { file: FileKey }>(ensureFile, { path: NOTE_PATH });
+    const since = soloNode.anchors.versionOf(INITIAL_TEXT);
+    const from = INITIAL_TEXT.indexOf("40 crowns");
+    const read1 = await soloNode.anchors.read(file, since, { from, to: from + "40 crowns".length });
+    const { out: { anchor } } = await soloNode.call<any, { anchor: AnchorKey }>(createAnchor, read1);
+
+    const editedText = INITIAL_TEXT.replace("40 crowns", "55 crowns");
+    const shift = { mapPos: (at: number) => at, get invertedDesc() { return shift; } };
+    soloNode.anchors.see(file, INITIAL_TEXT);
+    soloNode.anchors.see(file, editedText, [shift]);
+
+    await soloNode.services.files.service.trash(NOTE_PATH);
+    await world.run();
+    const historyBeforeTrash = await world.finish(soloNode.orbit.store.history(passages, anchor));
+    const pumpFrom = INITIAL_TEXT.indexOf("pump team");
+
+    await assert.rejects(
+      soloNode.call(createAnchor, { file, read: read1.read }),
+      refused("private"),
+    );
+    await assert.rejects(
+      soloNode.call(moveAnchor, { anchor, to: { at: file, since, span: { from: pumpFrom, to: pumpFrom + "pump team".length } } }),
+      refused("private"),
+    );
+    await assert.rejects(
+      soloNode.call(moveAnchor, { anchor }),
+      refused("private"),
+    );
+    await assert.rejects(
+      soloNode.call(setStep, { anchor }),
+      refused("private"),
+    );
+    assert.equal((await world.finish(soloNode.orbit.store.history(passages, anchor))).length, historyBeforeTrash.length);
+  } finally {
+    await soloNode.close();
+  }
+
+  const teamWorld = new World(59);
+  const teamNode = await startNode(teamWorld, "gh-ann", { workspace: { kind: "team", name: "Harbour" } });
+  try {
+    const { out: { file } } = await teamNode.call<{ path: string }, { file: FileKey }>(ensureFile, { path: NOTE_PATH });
+    const since = teamNode.anchors.versionOf(INITIAL_TEXT);
+    const from = INITIAL_TEXT.indexOf("40 crowns");
+    const read1 = await teamNode.anchors.read(file, since, { from, to: from + "40 crowns".length });
+    const seededAnchor = "anchor:privatecheck1" as AnchorKey;
+    await teamWorld.finish(teamNode.orbit.store.commit({
+      by: { person: "gh-ann" },
+      via: "test",
+      op: "anchor.create",
+      do: [{
+        in: passages.id,
+        id: seededAnchor,
+        made: true,
+        seen: [],
+        set: { file, read: read1.read, old: null, chosen: null, step: null },
+      }],
+    }, teamNode.orbit.me.signal));
+    await teamWorld.run();
+
+    const historyBefore = await teamWorld.finish(teamNode.orbit.store.history(passages, seededAnchor));
+    const editedText = INITIAL_TEXT.replace("40 crowns", "55 crowns");
+    const shift = { mapPos: (at: number) => at, get invertedDesc() { return shift; } };
+    teamNode.anchors.see(file, INITIAL_TEXT);
+    teamNode.anchors.see(file, editedText, [shift]);
+
+    await assert.rejects(
+      teamNode.call(createAnchor, read1),
+      refused("private"),
+    );
+    const pumpFrom = editedText.indexOf("pump team");
+    await assert.rejects(
+      teamNode.call(moveAnchor, {
+        anchor: seededAnchor,
+        to: { at: file, since: teamNode.anchors.versionOf(editedText), span: { from: pumpFrom, to: pumpFrom + "pump team".length } },
+      }),
+      refused("private"),
+    );
+    await assert.rejects(
+      teamNode.call(moveAnchor, { anchor: seededAnchor }),
+      refused("private"),
+    );
+    await assert.rejects(
+      teamNode.call(setStep, { anchor: seededAnchor }),
+      refused("private"),
+    );
+
+    assert.equal([...teamNode.orbit.me.all(passages)].length, 1);
+    assert.equal((await teamWorld.finish(teamNode.orbit.store.history(passages, seededAnchor))).length, historyBefore.length);
+  } finally {
+    await teamNode.close();
   }
 });

@@ -164,6 +164,11 @@ export const notSelected = {
   unproven: { zh: "这个位置已不能确定，请重新选择", en: "This place is no longer certain; choose again" },
 } as const satisfies Record<string, Name>;
 
+const privateNote: Name = {
+  zh: "私密笔记暂时不能记下原文，以免内容离开这台设备",
+  en: "Private notes can’t keep passages yet, so that nothing leaves this device",
+};
+
 const exampleEvidence: Evidence = {
   version: "a1b2c3d4e5",
   place: "file:k7m2q9xd4p/p/k3f9x2ab",
@@ -199,6 +204,7 @@ export const createAnchor = operation({
   refuses: {
     taken: { zh: "这个编号下已有另一处原文", en: "Another passage stands under this key" },
     "other-note": { zh: "原文证据与目标笔记不一致", en: "The passage evidence belongs to another note" },
+    private: privateNote,
   },
   says: ({ file, read }, language, nameOf) =>
     language === "zh"
@@ -317,6 +323,7 @@ export const moveAnchor = operation({
   refuses: {
     ...notSelected,
     "other-note": { zh: "只能选择同一篇笔记里的原文", en: "Only a passage of the same note can be chosen" },
+    private: privateNote,
   },
   replaces: ["personal/orbit-personal/operation/comment.reattach", "team/orbit-identity/operation/comment.reattach"],
   says: ({ to }, language) =>
@@ -356,7 +363,7 @@ export const setStep = operation({
   },
   input: shape({ anchor: anchorKey }),
   writes: [writes(passages, { fields: ["step"] })],
-  refuses: { "not-seen": notSeen },
+  refuses: { "not-seen": notSeen, private: privateNote },
   says: (_, language) => (language === "zh" ? "更新原文的位置" : "Update where the passage stands"),
   example: { input: { anchor: "anchor:k7m2q9xd4p" } },
 });

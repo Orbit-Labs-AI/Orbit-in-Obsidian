@@ -54,7 +54,7 @@ export interface AnchorOptions {
 
 type MovePlan =
   | { readonly kind: "missing" }
-  | { readonly kind: "original" }
+  | { readonly kind: "original"; readonly file: FileKey }
   | { readonly kind: "chosen"; readonly file: FileKey; readonly evidence: Evidence };
 
 export function createAnchorModule(options: AnchorOptions = {}) {
@@ -440,6 +440,9 @@ export function createAnchorModule(options: AnchorOptions = {}) {
     return {
       operations: {
         createAnchor(tx, { file, read, anchor }) {
+          if (notes.privacy(file) !== "shared") {
+            throw new Refusal("private", createAnchor.refuses.private);
+          }
           const placeFile = fileOfPlace(read.place);
           if (!placeFile || !placeFile.startsWith("file:") || !notes.same(placeFile, file)) {
             throw new Refusal("other-note", createAnchor.refuses["other-note"]);
@@ -477,14 +480,20 @@ export function createAnchorModule(options: AnchorOptions = {}) {
           async look({ anchor, to }, eye): Promise<MovePlan> {
             const row = eye.get(passages, anchor);
             if (!row) return { kind: "missing" };
-            if (!to) return { kind: "original" };
+            await notes.ready;
+            if (!row.file || notes.privacy(row.file) !== "shared") {
+              throw new Refusal("private", moveAnchor.refuses.private);
+            }
+            if (!to) return { kind: "original", file: row.file };
             const toFile = fileOfPlace(to.at);
             if (!toFile || !toFile.startsWith("file:")) {
               throw new Refusal("unproven", notSelected.unproven);
             }
-            await notes.ready;
-            if (!row.file || !notes.same(toFile, row.file)) {
+            if (!notes.same(toFile, row.file)) {
               throw new Refusal("other-note", moveAnchor.refuses["other-note"]);
+            }
+            if (notes.privacy(toFile) !== "shared") {
+              throw new Refusal("private", moveAnchor.refuses.private);
             }
             const snapshot = await notes.snapshotAt(toFile, to.since);
             if (!snapshot) {
@@ -498,13 +507,22 @@ export function createAnchorModule(options: AnchorOptions = {}) {
           },
           do(tx, { anchor }, plan: MovePlan) {
             const live = tx.need(passages, anchor);
+            if (!live.file || notes.privacy(live.file) !== "shared") {
+              throw new Refusal("private", moveAnchor.refuses.private);
+            }
             if (plan.kind === "original") {
+              if (!notes.same(plan.file, live.file)) {
+                throw new Refusal("other-note", moveAnchor.refuses["other-note"]);
+              }
               tx.change(passages, anchor, { chosen: null });
               return;
             }
             if (plan.kind === "chosen") {
-              if (!live.file || !notes.same(plan.file, live.file)) {
+              if (!notes.same(plan.file, live.file)) {
                 throw new Refusal("other-note", moveAnchor.refuses["other-note"]);
+              }
+              if (notes.privacy(plan.file) !== "shared") {
+                throw new Refusal("private", moveAnchor.refuses.private);
               }
               tx.change(passages, anchor, { chosen: plan.evidence });
             }
@@ -531,12 +549,20 @@ export function createAnchorModule(options: AnchorOptions = {}) {
           },
         },
         setStep: {
-          async look({ anchor }) {
+          async look({ anchor }, eye) {
+            await notes.ready;
+            const row = eye.get(passages, anchor);
+            if (row && (!row.file || notes.privacy(row.file) !== "shared")) {
+              throw new Refusal("private", setStep.refuses.private);
+            }
             return notes.followedStepOf(anchor);
           },
           do(tx, { anchor }, local) {
-            if (tx.by.agent || !local || !local.sure) throw new Refusal("not-seen", setStep.refuses["not-seen"]);
             const row = tx.need(passages, anchor);
+            if (!row.file || notes.privacy(row.file) !== "shared") {
+              throw new Refusal("private", setStep.refuses.private);
+            }
+            if (tx.by.agent || !local || !local.sure) throw new Refusal("not-seen", setStep.refuses["not-seen"]);
             const basis = row.chosen ?? row.read;
             if (!basis || local.of !== nameOf({ ...basis, around: basis.around ?? null, span: basis.span ?? null })) {
               throw new Refusal("not-seen", setStep.refuses["not-seen"]);

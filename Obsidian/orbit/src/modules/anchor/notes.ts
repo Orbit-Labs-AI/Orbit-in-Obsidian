@@ -23,6 +23,7 @@ import {
 import { parse } from "../../shared/markdown/parser.ts";
 import { follow, Moves } from "../../shared/markdown/place.ts";
 import type { MarkdownTree } from "../../shared/markdown/tree.ts";
+import { classifyTarget, type TargetPrivacy } from "../../shared/privacy.ts";
 import {
   nameOf,
   normalizeText,
@@ -59,6 +60,7 @@ export interface AnchorNoteManager {
   same(a: FileKey, b: FileKey): boolean;
   canonical(file: FileKey): FileKey;
   about(file: FileKey): Promise<FileState>;
+  privacy(file: FileKey): TargetPrivacy;
   current(file: FileKey): Promise<NoteState>;
   snapshotAt(file: FileKey, since: Version): Promise<NoteSnapshot | null>;
   see(file: FileKey, rawText: string, edits?: readonly EditStep[]): { readonly version: Version; readonly text: string };
@@ -107,6 +109,7 @@ export function createNoteManager(context: Context): AnchorNoteManager {
 
   const canonical = (file: FileKey): FileKey => (register ? register.canonical(file) : file);
   const same = (a: FileKey, b: FileKey): boolean => (register ? register.same(a, b) : a === b);
+  const privacy = (file: FileKey): TargetPrivacy => classifyTarget(context.workspace, register, file);
 
   const vaultFiles = (): Files | undefined => (context.has(files) ? context.use(files) : undefined);
 
@@ -372,6 +375,7 @@ export function createNoteManager(context: Context): AnchorNoteManager {
     same,
     canonical,
     about,
+    privacy,
     current,
     snapshotAt,
     see,
