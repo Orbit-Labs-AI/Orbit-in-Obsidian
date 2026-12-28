@@ -42,6 +42,7 @@ Version 0.1.0 is in development: these are the changes since 0.0.9 (2026-10-29),
 
 #### Process
 
+- **Suite**: Issue forms separate reproduction steps from expected and actual results, and pull requests ask for evidence in both languages.
 - **Suite**: Pull requests into `next` now link to a parent issue and use consistent labels for zone, kind, risk, size and review state.
 
 ### Development build 0.1.0-dev.23 (2026-12-23)

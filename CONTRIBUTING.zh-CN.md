@@ -6,7 +6,7 @@
 
 ## 报告问题
 
-在 GitHub 上新建议题，用[问题报告](.github/ISSUE_TEMPLATE/bug_report.md)或[功能建议](.github/ISSUE_TEMPLATE/feature_request.md)的表单，英文或中文都可以。问题报告要写明：你期望什么、实际发生了什么、怎样重现；用的是哪个版本、版本号是多少（在 Obsidian 的“设置 → 第三方插件”里能看到每个插件的版本号）；操作系统和 Obsidian 的版本。不要粘贴凭据、私人知识库的笔记内容或个人配置，改用文字描述，或者先遮掉。
+在 GitHub 上新建议题，用[问题报告](.github/ISSUE_TEMPLATE/bug_report.yml)或[功能建议](.github/ISSUE_TEMPLATE/feature_request.yml)的表单，英文或中文都可以。问题报告要写明：你期望什么、实际发生了什么、怎样重现；用的是哪个版本、版本号是多少（在 Obsidian 的“设置 → 第三方插件”里能看到每个插件的版本号）；操作系统和 Obsidian 的版本。不要粘贴凭据、私人知识库的笔记内容或个人配置，改用文字描述，或者先遮掉。
 
 ## 开发环境
 
