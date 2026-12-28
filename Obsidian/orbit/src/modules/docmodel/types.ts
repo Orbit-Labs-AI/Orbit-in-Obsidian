@@ -1,5 +1,5 @@
 import type { NoteCandidate, NoteRefusal, NoteWhy } from "../../contracts/docmodel.ts"
-import type { By, Caller, Pages } from "../../kernel/index.ts"
+import type { By, Pages } from "../../kernel/index.ts"
 import type { Place, Spot, Version } from "../../shared/markdown/place.ts"
 import type { Block, Change, MarkdownTree, Span } from "../../shared/markdown/tree.ts"
 
@@ -30,14 +30,19 @@ export type Yes = {
   readonly back: readonly Edit[]
   /** false: it stands in the open note, and the file follows with the next save. */
   readonly saved: boolean
-  /** It stood there before this call. */
+  /** It was written before this call, once. Whoever has changed or undone it since was free to. */
   readonly already: boolean
+  /** What the note was right after that. */
+  readonly wrote?: Version
 }
 export type Patched = Yes | No
 
 export interface Guard { readonly owner: string; readonly use: string; regions(tree: MarkdownTree): Iterable<Span> }
 
-/** Kept on this device before the first byte moves, so that the same key can be asked again after a crash. */
+/**
+ * Kept on this device before the first byte moves, so that the same key can be asked again after a crash.
+ * `meant`: about to be written. `pending`: it was written into the text, and nobody knows yet whether the disk has it. `saved`: the disk has had it.
+ */
 export interface Intent {
   readonly path: string
   readonly file: string | null
@@ -46,14 +51,14 @@ export interface Intent {
   readonly was: string
   readonly version: string
   readonly back: readonly Edit[]
-  readonly done: boolean
+  readonly state: "meant" | "pending" | "saved"
 }
 
 export interface Host {
   readonly pages: Pages
   readonly signal: AbortSignal
   readonly guards: () => readonly Guard[]
-  readonly intents: { get(key: string): Intent | undefined; set(key: string, intent: Intent, from: Caller | undefined): Promise<void> }
+  readonly intents: { get(key: string): Intent | undefined; set(key: string, intent: Intent): Promise<void> }
   exists(path: string): boolean
   /** Runs once, soon, however often it is asked for under this name. */
   soon(name: string, run: () => void): void
@@ -71,15 +76,12 @@ export interface PatchRequest {
   readonly edits: readonly Edit[]
   readonly by: By
   readonly key?: string | undefined
-  /** Whose call this is, for what is kept under its key. */
-  readonly from?: Caller | undefined
   readonly dryRun?: boolean | undefined
 }
 export interface WriteRequest {
   readonly path: string
   readonly by: By
   readonly key?: string | undefined
-  readonly from?: Caller | undefined
   readonly module: string
   readonly undo: "own step" | "none"
   make(tree: MarkdownTree): readonly Change[]

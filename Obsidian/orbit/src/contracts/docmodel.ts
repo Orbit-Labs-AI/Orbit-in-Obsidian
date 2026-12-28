@@ -119,15 +119,16 @@ export const patchNote = operation({
     file: noteAt,
     since: maybe(version({ en: "`version` of the reading from which the places come. Only blocks with an author's ^id can do without it", zh: "给出这些位置的那次读取的 version；只有作者写了 ^id 的块可以不带" })),
     edits: list(noteEdit, 200, { en: "The changes; all places count from the note as it was read", zh: "各处修改，位置都以读到的笔记为准" }),
-    key: maybe(text(200, { en: "A name for this piece of work, if it may be asked twice: the same key never writes twice", zh: "这次写入的名称；同一名称再次请求也只写一次" })),
+    key: maybe(text(200, { en: "A name for this piece of work, if it may be asked twice: the same call with the same key never writes twice", zh: "这次写入的名称；同一次调用用同一名称再次请求，也只写一次" })),
     dryRun: maybe(flag({ en: "Check everything and write nothing", zh: "只检查，不写入" })),
   }),
   output: shape({
     path: text(1_100, { en: "Where the note is", zh: "笔记路径" }),
     version: version({ en: "The note as it is now; pass it as `since` of the next change", zh: "写入后的版本，下次修改时作为 since" }),
-    back: list(noteEdit, 1_000, { en: "The edits that take this change back; new blocks are named here", zh: "撤回这次修改所需的 edits，新块的位置也在其中" }),
-    saved: flag({ en: "Whether it is in the file; false: it stands in the open note and is saved with it", zh: "是否已写入文件；false 表示已在打开的笔记中，随笔记一起保存" }),
-    already: flag({ en: "Whether it stood there before this call", zh: "调用之前是否已经写入" }),
+    back: list(noteEdit, 1_000, { en: "The edits that take this change back; new blocks are named here. Empty if the note was changed after an earlier write", zh: "撤回这次修改所需的 edits，新块的位置也在其中；如果先前写入之后笔记又有修改，则为空" }),
+    saved: flag({ en: "Whether it got into the file; false: it stands in the open note and is saved with it", zh: "是否已写入文件；false 表示已在打开的笔记中，随笔记一起保存" }),
+    already: flag({ en: "Whether it was written before this call. It was written once; somebody may have changed or undone it since", zh: "调用之前是否已经写入。只写入过一次，之后可能有人修改或撤销" }),
+    wrote: maybe(version({ en: "With `already`: the version right after that write. Another one than `version` means that the note has changed since", zh: "与 already 一起给出：那次写入后的版本；与 version 不同，说明之后笔记又有修改" })),
   }),
   says: ({ file, edits }, language, nameOf) => {
     const name = file.startsWith("file:") ? nameOf(file) : file;
@@ -144,12 +145,18 @@ export const patchNote = operation({
     broken: { en: "The text would break the note.", zh: "这段文字会破坏笔记的结构。" },
     managed: { en: "Orbit keeps this part of the note by itself.", zh: "这一部分由 Orbit 自行维护。" },
     conflict: { en: "It cannot be told whether an earlier attempt was written.", zh: "无法确定之前那次是否已经写入。" },
-    reused: { en: "The key belongs to another change.", zh: "这个 key 已用于另一次修改。" },
+    reused: { en: "The key belongs to another call.", zh: "这个 key 已用于另一次调用。" },
     busy: { en: "The note cannot be changed at this moment.", zh: "暂时无法修改这篇笔记。" },
     "no-note": { en: "There is no such note.", zh: "没有这篇笔记。" },
   },
   example: { input: { file: "Projects/Delta.md", since: "k3f9x2ab01", edits: [{ do: "words", at: "/7mq2c1xd", find: "120 million", text: "about 118 million" }, { do: "insert", at: "/p0s8wz4e", where: "after", text: "Checked against the survey of 2025." }] } },
 });
+
+const receipt = one({
+  meant: { en: "About to be written", zh: "即将写入" },
+  pending: { en: "Written into the text, not known to be in the file", zh: "已写入正文，尚未确认存入文件" },
+  saved: { en: "Known to have been in the file", zh: "已确认存入文件" },
+}, { en: "How far it got", zh: "写到哪一步" });
 
 export const intents = collection({
   id: "docmodel.intents",
@@ -166,7 +173,7 @@ export const intents = collection({
     was: text(40, { en: "Version before", zh: "写入前的版本" }),
     version: text(40, { en: "Version after", zh: "写入后的版本" }),
     back: text(5_000_000, { en: "What takes it back", zh: "撤回所需的修改" }),
-    done: flag({ en: "Known to be written", zh: "已确认写入" }),
+    state: receipt,
   },
 });
 
@@ -186,9 +193,9 @@ export const keepIntent = operation({
     was: text(40, { en: "Version before", zh: "写入前的版本" }),
     version: text(40, { en: "Version after", zh: "写入后的版本" }),
     back: text(5_000_000, { en: "What takes it back", zh: "撤回所需的修改" }),
-    done: flag({ en: "Known to be written", zh: "已确认写入" }),
+    state: receipt,
   }),
-  writes: [writes(intents, { create: true, fields: ["path", "file", "request", "was", "version", "back", "done"] })],
+  writes: [writes(intents, { create: true, fields: ["path", "file", "request", "was", "version", "back", "state"] })],
 });
 
 export type NoteWhy =
@@ -218,7 +225,7 @@ export interface GrowingRequest {
   readonly since?: string | undefined;
   /** `instead` puts the answer in place of the block, and only if nobody has changed the block meanwhile. */
   readonly where: "before" | "after" | "end" | "instead";
-  /** One answer has one key: asking again gives the same answer, and it is written once. */
+  /** One answer has one key: the same request gives the same answer, and it is written once. With another place, version, side or text the key is refused. */
   readonly key: string;
 }
 /** An answer that is shown in the note while it grows, and is no part of the note before `finish`. Once it has ended, every call does nothing. */
@@ -228,13 +235,13 @@ export interface GrowingAnswer {
   readonly state: "open" | "homeless" | "written" | "dropped";
   /** Takes the next piece of Markdown. It is drawn once a frame, however many pieces come. */
   push(more: string): void;
-  /** Writes the whole answer in one step of undo. After a refusal nothing is written and the answer is still there. */
+  /** Writes the whole answer in one step of undo, also if the caller ends meanwhile. After a refusal nothing is written, and `text` still has the answer. */
   finish(): Promise<NoteWritten | NoteRefused>;
   /** Takes it away; the note stays as it is. */
   drop(): void;
 }
 export interface GrowingAnswers {
-  /** `caller` is the one that a callback was given; its end drops an answer that is not finished. */
+  /** `caller` is the one that a callback was given; its end drops an answer for which `finish` was not called. */
   begin(request: GrowingRequest, caller: Caller): Promise<GrowingAnswer | NoteRefused>;
 }
 export const growingAnswers = point<Record<never, never>, GrowingAnswers>({

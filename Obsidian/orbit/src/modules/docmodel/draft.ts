@@ -1,15 +1,15 @@
 import type { GrowingAnswer, GrowingRequest, NoteCandidate, NoteRefused, NoteWritten } from "../../contracts/docmodel.ts"
 import type { By, Caller, Pane } from "../../kernel/index.ts"
 import { parse, reparse } from "../../shared/markdown/parser.ts"
-import { follow, hashOf, Moves, placeOf, spanOf, spotOf } from "../../shared/markdown/place.ts"
+import { follow, hashOf, Moves, placeOf, spanOf } from "../../shared/markdown/place.ts"
 import type { Place, Spot, Version } from "../../shared/markdown/place.ts"
 import type { MarkdownTree, Span } from "../../shared/markdown/tree.ts"
-import { unitsOf, wholeOf } from "../../shared/markdown/units.ts"
 import { hideGrowing, showGrowing } from "../../ui/note-layer/index.ts"
+import type { Edited } from "../../ui/note-layer/index.ts"
 import { plan } from "./patch.ts"
 import type { Plan, PrepareRaw } from "./patch.ts"
-import { asProven, HERE, proveById } from "./prove.ts"
-import type { Guard, Proven, Refused } from "./types.ts"
+import { asProven, HERE, proveById, proveFollow } from "./prove.ts"
+import type { Guard, Refused } from "./types.ts"
 
 export interface DraftRequest extends Omit<GrowingRequest, "file" | "at" | "since"> {
   readonly path: string
@@ -24,7 +24,7 @@ export interface Desk {
   readonly lost: string
   panes(): readonly Pane[]
   candidates(tree: MarkdownTree, place: Place): readonly NoteCandidate[]
-  write(draft: Draft, text: string): Promise<NoteWritten | NoteRefused>
+  write(text: string): Promise<NoteWritten | NoteRefused>
   left(draft: Draft): void
   /** Runs once, soon, however often it is asked for. */
   soon(draw: () => void): void
@@ -44,10 +44,11 @@ export function ended(text: string): string {
 /** One answer that grows beside its block in every editor of the note, and enters the text once, when it is finished. */
 export class Draft implements GrowingAnswer {
   readonly key: string
+  /** Its place, version and side as they were asked for. */
+  readonly asked: string
   state: GrowingAnswer["state"] = "open"
   readonly #where: DraftRequest["where"]
   readonly #desk: Desk
-  readonly #whole: string
   readonly #hash: string
   readonly #caller: AbortSignal | undefined
   readonly #drawn = new Set<{ draw(): void; end(): void }>()
@@ -56,23 +57,25 @@ export class Draft implements GrowingAnswer {
   #spot: Spot | null
   /** Where it is shown, also when its block is gone. */
   #seat: Span
+  /** Its block, in the text from which a single edit has deleted it. */
+  #left: { readonly tree: MarkdownTree; readonly spot: Spot } | null = null
   #tree: MarkdownTree
   #finishing: Promise<NoteWritten | NoteRefused> | undefined
 
-  constructor({ key, at, where, from }: DraftRequest, tree: MarkdownTree, spot: Spot | null, desk: Desk) {
+  constructor({ key, at, where, from }: DraftRequest, asked: string, tree: MarkdownTree, spot: Spot | null, desk: Desk) {
     this.key = key
+    this.asked = asked
     this.#where = where
     this.#desk = desk
     this.#tree = tree
     this.#spot = spot
     this.#place = spot ? placeOf(tree, HERE, spot) : at
     this.#seat = spot ? spanOf(tree, spot) : { from: tree.text.trimEnd().length, to: tree.text.trimEnd().length }
-    this.#whole = spot ? wholeOf(tree, spot.blocks[0]) : ""
     this.#hash = spot ? hashOf(tree, spot) : ""
     this.#caller = from?.signal
     this.#caller?.addEventListener("abort", this.#stopped)
   }
-  readonly #stopped = () => this.drop()
+  readonly #stopped = () => { if (!this.#finishing) this.drop() }
   get text() { return this.#answer.text }
   get isOver() { return this.state === "written" || this.state === "dropped" }
   /** It belongs to the note as a whole, not to a block. */
@@ -96,35 +99,30 @@ export class Draft implements GrowingAnswer {
     this.#desk.soon(() => { for (const drawn of this.#drawn) drawn.draw() })
   }
 
-  follow(before: MarkdownTree, after: MarkdownTree, moves: Moves | null, carry: (spot: Spot) => Proven | null) {
+  /** Home is where every edit led, where its `^id` stands once, or where the undo of exactly the deletion has put it back. What only looks like it may show it, no more. */
+  follow(before: MarkdownTree, after: MarkdownTree, moves: Moves, isExact: boolean, answers: Edited["answers"]) {
     if (this.isOver) return
     this.#tree = after
     if (this.#isAtEnd) { const end = after.text.trimEnd().length; this.#seat = { from: end, to: end }; return }
-    const mapped = moves ? clamp({ from: Math.min(moves.at(this.#seat.from, 1), moves.at(this.#seat.to, -1)), to: moves.at(this.#seat.to, -1) }, after.text.length) : clamp(this.#seat, after.text.length)
-    if (this.#spot) {
-      const found = carry(this.#spot) ?? proveById(after, this.#place)
-      if (found && "at" in found) { this.#settle(found.at); return }
-      const shown = follow(before, after, this.#spot, null)
-      this.#seat = "at" in shown ? spanOf(after, shown.at) : mapped
-      this.#spot = null
-      this.state = "homeless"
-      this.show()
+    const spot = this.#spot, left = this.#left, isOwn = answers.includes(this.#mount)
+    const found = spot && isExact ? proveFollow(before, after, spot, moves) : isOwn && left?.tree.text === after.text ? proveFollow(left.tree, after, left.spot, new Moves([])) : proveById(after, this.#place)
+    if (found && "at" in found) {
+      this.#settle(found.at)
+      if (!spot) { this.state = "open"; this.#left = null; this.show() }
       return
     }
-    const home = this.#returned(after, moves) ?? proveById(after, this.#place)
-    if (home && "at" in home) { this.state = "open"; this.#settle(home.at); this.show() } else this.#seat = mapped
+    const shown = spot ? follow(before, after, spot, null) : null
+    this.#seat = shown && "at" in shown ? spanOf(after, shown.at) : clamp({ from: Math.min(moves.at(this.#seat.from, 1), moves.at(this.#seat.to, -1)), to: moves.at(this.#seat.to, -1) }, after.text.length)
+    if (!spot) return
+    this.#left = isOwn ? { tree: before, spot } : null
+    this.#spot = null
+    this.state = "homeless"
+    this.show()
   }
   #settle(spot: Spot) {
     this.#spot = spot
     this.#seat = spanOf(this.#tree, spot)
     this.#place = placeOf(this.#tree, HERE, spot)
-  }
-  /** Taking back the deletion of its block brings it home. */
-  #returned(after: MarkdownTree, moves: Moves | null): Proven | null {
-    if (!moves) return null
-    const { from, to } = clamp({ from: moves.at(this.#seat.from, -1), to: moves.at(this.#seat.to, 1) }, after.text.length)
-    const [one, more] = unitsOf(after).all.filter(unit => unit.from >= from && unit.to <= to && wholeOf(after, unit.block) === this.#whole && !moves.back(unit))
-    return one && !more ? asProven({ state: "same", at: spotOf([one.block]), by: "edits" }) : null
   }
 
   plan(tree: MarkdownTree, text: string, guards: readonly Guard[], prepareRaw: PrepareRaw): Plan | { readonly refused: readonly Refused[] } {
@@ -136,12 +134,15 @@ export class Draft implements GrowingAnswer {
     return plan(tree, [this.#where === "instead" ? { do: "replace", at: this.#place, text } : { do: "insert", at: this.#place, where: this.#where, text }], () => target, guards, prepareRaw)
   }
 
+  /** From here on the end of its caller doesn't take it away any more, unless it is refused. */
   finish(): Promise<NoteWritten | NoteRefused> {
-    return this.#finishing ??= this.#desk.write(this, ended(this.text)).then(answer => {
-      if ("refused" in answer) this.#finishing = undefined
+    if (this.state === "dropped" && !this.#finishing) return Promise.resolve({ version: null, refused: [{ edit: 0, why: "closed" }] })
+    const reopen = () => { this.#finishing = undefined; if (this.#caller?.aborted) this.drop() }
+    return this.#finishing ??= this.#desk.write(ended(this.text)).then(answer => {
+      if ("refused" in answer) reopen()
       else this.#end("written")
       return answer
-    }, (error: unknown) => { this.#finishing = undefined; throw error })
+    }, (error: unknown) => { reopen(); throw error })
   }
   drop() { if (!this.isOver) this.#end("dropped") }
   #end(state: "written" | "dropped") {

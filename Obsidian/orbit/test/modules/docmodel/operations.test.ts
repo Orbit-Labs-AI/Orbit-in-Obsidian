@@ -230,6 +230,45 @@ test("another module lets an answer grow in a note, and a caller that ends takes
   assert.equal(one.pages.files.get(DELTA)!.includes("Half"), false)
 })
 
+for (const isOpen of [true, false]) for (const moment of ["at once", "read", "kept", "decided", "replaced"]) test("its caller ends, " + moment + ", after the answer is finished, in " + (isOpen ? "an open" : "a closed") + " note: it stands there once, is reported as written, and its key knows it", { tags: ["docmodel.drafts"] }, async () => {
+  const one = await desk(), pane = isOpen ? one.pages.open(DELTA) : null, { version, blocks } = await one.read({ file: DELTA, words: "tonnes" }), stop = new AbortController()
+  let answers: GrowingAnswers | undefined
+  one.orbit.me.items(growingAnswers, items => { answers = items[0]?.code })
+  await one.world.finish(one.orbit.part("docmodel").start())
+  await one.world.run()
+  const begin = (signal?: AbortSignal) => one.world.finish(answers!.begin({ file: DELTA, at: blocks[0]!.at, since: version, where: "after", key: "k" }, one.orbit.as({ person: "ada", agent: { id: "alphaino" } } as never, "tool", signal))) as Promise<GrowingAnswer>
+  const answer = await begin(stop.signal)
+  answer.push("The whole answer.")
+  let reads = 0
+  one.pages.meanwhile = now => { if (now === moment || (moment === "kept" && now === "read" && ++reads === 2)) stop.abort() }
+  const running = answer.finish()
+  if (moment === "at once") stop.abort()
+  const done = await one.world.finish(running)
+  assert.ok(stop.signal.aborted && "saved" in done && done.saved && !done.already, JSON.stringify(done))
+  assert.equal(answer.state, "written")
+  one.pages.meanwhile = () => {}
+  const again = await begin()
+  again.push("The whole answer.")
+  const known = await one.world.finish(again.finish())
+  assert.ok("already" in known && known.already && known.saved)
+  assert.equal(one.pages.files.get(DELTA), TEXT.replace("tonnes.", "tonnes.\n\nThe whole answer."))
+  assert.ok(!pane || (pane.text === one.pages.files.get(DELTA) && growingIn(pane).length === 0))
+  await one.close()
+})
+
+for (const moment of ["read", "decided", "replaced"]) test("a call with a key is stopped, " + moment + ": what it wrote stands once, and the same call is told so", { tags: ["docmodel.patch"] }, async () => {
+  const one = await desk(), { version, blocks } = await one.read({ file: DELTA, words: "tonnes" }), stop = new AbortController()
+  const input = { file: DELTA, since: version, edits: [{ do: "insert" as const, at: blocks[0]!.at, text: "The answer." }], key: "k" }
+  one.pages.meanwhile = now => { if (now === moment) stop.abort() }
+  await assert.rejects(one.finish(one.agent.call(patchNote, input, { signal: stop.signal })))
+  await one.world.run()
+  one.pages.meanwhile = () => {}
+  const done = await one.patch(input)
+  assert.ok(done.already && done.saved && done.wrote === done.version && done.back.length === 1, JSON.stringify(done))
+  assert.equal(one.pages.files.get(DELTA), TEXT.replace("tonnes.", "tonnes.\n\nThe answer."))
+  await one.close()
+})
+
 test("without a way into notes the operations say so", { tags: ["docmodel.patch"] }, async () => {
   const one = await desk({ [DELTA]: TEXT }, false)
   for (const call of [() => one.read({ file: DELTA }), () => one.patch({ file: DELTA, edits: [{ do: "insert", text: "x" }] })])

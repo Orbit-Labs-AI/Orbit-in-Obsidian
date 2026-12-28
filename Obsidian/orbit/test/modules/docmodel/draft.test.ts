@@ -1,5 +1,7 @@
 import assert from "node:assert/strict"
 import test from "node:test"
+import { isolateHistory } from "@codemirror/commands"
+import { Transaction } from "@codemirror/state"
 import { EditorView } from "@codemirror/view"
 import { Draft, ended } from "../../../src/modules/docmodel/draft.ts"
 import type { DraftRequest } from "../../../src/modules/docmodel/draft.ts"
@@ -165,15 +167,83 @@ test("its paragraph deleted, an answer is homeless and enters nowhere; the undo 
   assert.equal(pane!.text, TEXT.replace("was built?\n", "was built?\n\n" + ANSWER + "\n"))
 })
 
-test("a colleague writes elsewhere in the open note while the answer grows: all of it stands", { tags: ["docmodel.drafts"] }, async () => {
-  const { pages, panes: [pane], draft } = await desk(1), one = await draft("@ao", "one")
-  one.push("A third.")
-  typeAfter(pane!, "stands here", ", still")
-  pages.save(PATH)
-  pages.outside(PATH, pages.files.get(PATH)!.replace("# Delta", "# The delta"))
-  written(await one.finish())
-  assert.equal(pane!.text, TEXT.replace("# Delta", "# The delta").replace("built?", "built?\n\nA third.").replace("stands here", "stands here, still"))
-  assert.equal(pages.files.get(PATH), pane!.text)
+test("a colleague writes elsewhere in the open note while the answer grows: with an ^id all of it stands, without one the answer is refused and nothing is lost", { tags: ["docmodel.drafts"] }, async () => {
+  for (const id of [" ^q1", ""]) {
+    const text = TEXT.replace("was built?", "was built?" + id), { pages, panes: [pane], draft } = await desk(1, text), one = await draft("@ao", "one")
+    one.push("A third.")
+    typeAfter(pane!, "stands here", ", still")
+    pages.save(PATH)
+    pages.outside(PATH, pages.files.get(PATH)!.replace("# Delta", "# The delta"))
+    const later = text.replace("# Delta", "# The delta").replace("stands here", "stands here, still"), done = await one.finish()
+    if (id) written(done)
+    else assert.ok(refused(done).why === "homeless" && refused(done).candidates![0]!.text.startsWith("@ao") && one.text === "A third." && growingIn(pane!)[0]!.isLost)
+    assert.equal(pane!.text, id ? later.replace(id, id + "\n\nA third.") : later)
+    assert.equal(pages.files.get(PATH), pane!.text)
+  }
+})
+
+test("what is written where the lost paragraph stood, or where the answer is shown, is a new paragraph, whatever its words", { tags: ["docmodel.drafts"] }, async () => {
+  const QUESTION = "@ao how much sediment is lost since the dam was built?\n\n", END = "The last paragraph stands here.\n"
+  for (const isMoved of [false, true]) for (const how of ["input.type", "input.paste", "orbit.sync", "undo", "another undo", "the undo, after a colleague"]) {
+    const { pages, notes, panes: [pane], draft } = await desk(1), one = await draft("@ao", "one", { where: "instead" }), from = TEXT.indexOf("@ao"), later = TEXT.replace(QUESTION, ""), at = isMoved ? later.indexOf(END) : from
+    one.push(ANSWER)
+    if (how === "another undo") {
+      pane!.type({ from, to: from + QUESTION.length, insert: "" }, { userEvent: "delete.cut" })
+      pane!.type({ from: at, to: at, insert: QUESTION }, { userEvent: "input.paste" })
+      pane!.type({ from: at, to: at + QUESTION.length, insert: "" }, { userEvent: "delete.selection", annotations: isolateHistory.of("full") })
+      notes.rested(PATH)
+      pane!.undo()
+    } else {
+      pane!.type([{ from, to: from + QUESTION.length, insert: "" }], { userEvent: "delete.cut" })
+      notes.rested(PATH)
+      assert.equal(one.state, "homeless")
+      if (how.startsWith("the undo")) { pages.save(PATH); pages.outside(PATH, later.replace("# Delta", "# The delta")); pane!.undo() }
+      else pane!.type({ from: at, to: at, insert: QUESTION }, { userEvent: how })
+    }
+    notes.rested(PATH)
+    const { text } = pane!
+    assert.equal(text.split(QUESTION).length, 2)
+    assert.equal(one.state, "homeless", how)
+    assert.equal(refused(await one.finish()).why, "homeless")
+    assert.ok(pane!.text === text && one.text === ANSWER)
+  }
+})
+
+test("the undo of exactly the deletion brings an answer home, whatever was typed in the paragraph before, also again and in another editor", { tags: ["docmodel.drafts"] }, async () => {
+  for (const isRested of [true, false]) {
+    const { notes, panes: [first, second], draft } = await desk(2), one = await draft("@ao", "one"), rest = () => { if (isRested) notes.rested(PATH) }
+    one.push(ANSWER)
+    typeAfter(second!, "was built", " in 1970")
+    rest()
+    for (let again = 0; again < 2; again++) {
+      const from = second!.text.indexOf("@ao")
+      second!.type({ from, to: second!.text.indexOf("- [ ] call"), insert: "" }, { userEvent: "delete.cut", annotations: isolateHistory.of("full") })
+      rest()
+      if (isRested) assert.equal(one.state, "homeless")
+      second!.undo()
+      notes.rested(PATH)
+      assert.equal(one.state, "open")
+    }
+    written(await one.finish())
+    assert.equal(first!.text, TEXT.replace("was built?\n", "was built in 1970?\n\n" + ANSWER + "\n"))
+  }
+})
+
+test("a colleague has put an equal paragraph in its place before the undo: the old text is back, and nobody can tell which of the two is meant", { tags: ["docmodel.drafts"] }, async () => {
+  const text = "# T\n\nsame\n\nsame\n\nmid\n\nend\n", { notes, panes: [pane], version } = await desk(1, text), { tree } = await reading(notes)
+  const one = await notes.begin({ path: PATH, at: placeOf(tree, FILE, spotOf([tree.roots[2]!])), since: version, where: "instead", by: AGENT, key: "one" })
+  assert.ok(one instanceof Draft)
+  one.push("New.")
+  pane!.type({ from: 11, to: 17, insert: "" }, { userEvent: "delete.cut" })
+  notes.rested(PATH)
+  assert.equal(one.state, "homeless")
+  for (const changes of [{ from: 16, to: 16, insert: "same\n\n" }, { from: 5, to: 16, insert: "" }, { from: 11, to: 11, insert: "mid\n\n" }]) pane!.dispatch({ changes, userEvent: "orbit.sync", annotations: Transaction.addToHistory.of(false) })
+  pane!.undo()
+  notes.rested(PATH)
+  assert.equal(pane!.text, text)
+  assert.equal(one.state, "homeless")
+  assert.equal(refused(await one.finish()).why, "homeless")
+  assert.equal(pane!.text, text)
 })
 
 test("the note is closed in the middle and changed elsewhere: by its ^id the answer finds home, without one it is refused with what may be meant", { tags: ["docmodel.drafts"] }, async () => {
@@ -239,36 +309,53 @@ test("nobody writes into a note in which somebody is composing", { tags: ["docmo
   assert.ok(pane!.text.includes("Done."))
 })
 
-test("one key is one answer: asked again it is the same, on another note it is refused, and closing one editor takes it from no other", { tags: ["docmodel.drafts"] }, async () => {
+test("one key is one answer: the same request gives the same, any other is refused, and closing one editor takes it from no other", { tags: ["docmodel.drafts"] }, async () => {
   const { pages, notes, panes: [first, second], request, open } = await desk(2), one = await notes.begin(request("@ao", "k")), again = await notes.begin(request("@ao", "k"))
   assert.ok(one instanceof Draft && one === again)
   pages.close(first!)
   assert.equal(growingIn(second!).length, 1)
   assert.equal(growingIn(open()).length, 1)
   pages.files.set("Other.md", "Another note.\n")
-  const no = await notes.begin({ ...request("@ao", "k"), path: "Other.md", at: "" as Place })
-  assert.ok(!(no instanceof Draft) && no.refused[0]!.why === "reused")
+  const others = [request("The first", "k"), request("@ao", "k", { where: "instead" }), { ...request("@ao", "k"), path: "Other.md", at: "" as Place }]
+  for (const other of others) { const no = await notes.begin(other); assert.ok(!(no instanceof Draft) && no.refused[0]!.why === "reused") }
   one.push("Once.")
   const [a, b] = await Promise.all([one.finish(), one.finish()])
   assert.equal(a, b)
-  assert.equal(second!.text.split("Once.").length, 2)
+  const { text } = second!, late = await notes.begin(others[0]!)
+  assert.equal(text.split("Once.").length, 2)
+  assert.ok(late instanceof Draft)
+  late.push("Once.")
+  assert.equal(refused(await late.finish()).why, "reused")
+  assert.equal(second!.text, text)
 })
 
-test("a crash while the answer is written: the agent that begins again under its key writes it once", { tags: ["docmodel.drafts"] }, async () => {
-  for (const moment of ["decided", "replaced"] as const) {
-    const { pages, draft, request } = await desk(0), one = await draft("@ao", "k")
+test("a caller that has ended before its answer is shown leaves nothing behind, also when it waited for the note", { tags: ["docmodel.drafts"] }, async () => {
+  for (const when of ["before", "while it waits"]) {
+    const { pages, notes, panes, request } = await desk(2), stop = new AbortController()
+    if (when === "before") stop.abort(); else pages.meanwhile = () => stop.abort()
+    const no = await notes.begin(request("@ao", "k", { from: { signal: stop.signal } as never }))
+    assert.ok(!(no instanceof Draft) && no.refused[0]!.why === "stopped")
+    assert.ok(panes.every(pane => growingIn(pane).length === 0))
+    pages.meanwhile = () => {}
+    assert.ok(await notes.begin(request("The first", "k")) instanceof Draft, "and its key is free")
+  }
+})
+
+test("a crash while the answer is written: the same answer under its key is written once, and another one is refused", { tags: ["docmodel.drafts"] }, async () => {
+  for (const moment of ["decided", "replaced"] as const) for (const words of ["The first wording.", "Another wording."]) {
+    const text = TEXT.replace("was built?", "was built? ^q1"), { pages, draft, request } = await desk(0, text), more = { since: undefined }, one = await draft("@ao", "k", more)
     one.push("The first wording.")
     pages.meanwhile = now => { if (now === moment) throw new Crash() }
     await assert.rejects(one.finish(), Crash)
     pages.meanwhile = () => {}
-    const later = notesOn(pages), { version } = await reading(later), two = await later.begin({ ...request("@ao", "k"), since: version })
-    assert.ok(two instanceof Draft || moment === "replaced")
-    if (!(two instanceof Draft)) continue
-    two.push("Another wording.")
+    const two = await notesOn(pages).begin(request("@ao", "k", more)), stood = pages.files.get(PATH)!
+    assert.ok(two instanceof Draft)
+    two.push(words)
     const done = await two.finish()
+    if (words.startsWith("Another")) { assert.equal(refused(done).why, "reused"); assert.equal(pages.files.get(PATH), stood); continue }
     written(done)
     assert.equal("already" in done && done.already, moment === "replaced")
-    assert.equal(pages.files.get(PATH)!.match(/wording/g)!.length, 1)
+    assert.equal(pages.files.get(PATH), text.replace("^q1", "^q1\n\nThe first wording."))
   }
 })
 
@@ -298,4 +385,24 @@ test("after its end a handle does nothing, also to a new answer under the same k
   written(await same.finish())
   assert.equal(growingIn(pane!).length, 1, "a rewrite that changes nothing is over too")
   assert.equal(same.state, "written")
+})
+
+test("a finished answer is refused after its caller has ended: it is taken out of the editors, and its words can still be read", { tags: ["docmodel.drafts"] }, async () => {
+  const stop = new AbortController(), { panes, draft } = await desk(2), one = await draft("The first", "one", { where: "instead", from: { signal: stop.signal } as never })
+  one.push("A better first paragraph.")
+  typeAfter(panes[0]!, "each year", ", they say")
+  const done = one.finish()
+  stop.abort()
+  assert.ok(!one.isOver)
+  assert.equal(refused(await done).why, "changed")
+  assert.ok(one.state === "dropped" && one.text === "A better first paragraph." && panes.every(pane => growingIn(pane).length === 0))
+})
+
+test("an answer that was dropped stays dropped, also once another one under its key is written", { tags: ["docmodel.drafts"] }, async () => {
+  const { panes: [pane], draft } = await desk(1), old = await draft("@ao", "x"), fresh = (old.push("Same."), old.drop(), await draft("@ao", "x"))
+  fresh.push("Same.")
+  written(await fresh.finish())
+  assert.equal(refused(await old.finish()).why, "closed")
+  assert.equal(old.state, "dropped")
+  assert.equal(pane!.text.split("Same.").length, 2)
 })
