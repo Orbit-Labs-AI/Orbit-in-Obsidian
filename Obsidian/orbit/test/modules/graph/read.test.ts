@@ -9,8 +9,8 @@ function task(id: string, fields: Partial<GraphTask> = {}): GraphTask {
 test("what can start now differs from beginnings: running and future work are not suggestions", () => {
   const graph = readGraph([
     task("closed", { state: "done" }), task("gone", { state: "dropped" }), task("underway", { state: "running" }),
-    task("later", { start: "2027-01-03" }), task("now", { blockedBy: ["closed"], start: "2027-01-02" }),
-    task("then", { blockedBy: ["underway"] }), task("first", { rank: "abc", related: ["now"] }),
+    task("later", { start: "2027-01-03" }), task("now", { prerequisites: ["closed"], start: "2027-01-02" }),
+    task("then", { prerequisites: ["underway"] }), task("first", { rank: "abc", related: ["now"] }),
   ], { today: "2027-01-02" });
   assert.deepEqual(graph.beginnings, ["first", "later", "now", "underway"]);
   assert.deepEqual(graph.ready, ["first", "now"]);
@@ -23,7 +23,7 @@ test("what can start now differs from beginnings: running and future work are no
 });
 
 test("someone can begin only a planned task, never an item still in the backlog", () => {
-  const graph = readGraph([task("planned"), task("backlog", { planned: false }), task("after", { blockedBy: ["backlog"] })]);
+  const graph = readGraph([task("planned"), task("backlog", { planned: false }), task("after", { prerequisites: ["backlog"] })]);
   assert.deepEqual(graph.ready, ["planned"]);
   assert.deepEqual(graph.beginnings, ["backlog", "planned"]);
   assert.deepEqual(graph.waiting, ["after"]);
@@ -31,8 +31,8 @@ test("someone can begin only a planned task, never an item still in the backlog"
 
 test("a diamond has one root and one goal; finishing one arm alone does not unlock the join", () => {
   const graph = readGraph([
-    task("a"), task("b", { blockedBy: ["a"] }), task("c", { blockedBy: ["a"] }),
-    task("d", { blockedBy: ["b", "c"] }), task("e", { blockedBy: ["d"] }),
+    task("a"), task("b", { prerequisites: ["a"] }), task("c", { prerequisites: ["a"] }),
+    task("d", { prerequisites: ["b", "c"] }), task("e", { prerequisites: ["d"] }),
   ]);
   assert.deepEqual(graph.ready, ["a"]);
   assert.deepEqual(graph.waiting, ["b", "c", "d", "e"]);
@@ -48,9 +48,9 @@ test("a diamond has one root and one goal; finishing one arm alone does not unlo
 
 test("a parent is a frame, not a step: its waits and start apply to parts, never the other way round", () => {
   const graph = readGraph([
-    task("a"), task("frame", { blockedBy: ["a"], start: "2027-01-03" }), task("nested", { parent: "frame" }),
-    task("b", { parent: "nested" }), task("c", { parent: "frame", blockedBy: ["a"] }),
-    task("goal", { blockedBy: ["frame"] }),
+    task("a"), task("frame", { prerequisites: ["a"], start: "2027-01-03" }), task("nested", { parent: "frame" }),
+    task("b", { parent: "nested" }), task("c", { parent: "frame", prerequisites: ["a"] }),
+    task("goal", { prerequisites: ["frame"] }),
   ], { today: "2027-01-02" });
   assert.deepEqual(graph.beginnings, ["a"]);
   assert.deepEqual(graph.ends, ["goal"]);
@@ -68,7 +68,7 @@ test("a parent is a frame, not a step: its waits and start apply to parts, never
 test("only a person's Done releases a frame, without hiding unfinished parts or adding an automatic step", () => {
   const records = [
     task("frame"), task("a", { parent: "frame", state: "done" }),
-    task("b", { parent: "frame" }), task("goal", { blockedBy: ["frame"] }),
+    task("b", { parent: "frame" }), task("goal", { prerequisites: ["frame"] }),
   ];
   const graph = readGraph(records);
   assert.deepEqual(graph.ready, ["b"]);
@@ -86,14 +86,17 @@ test("only a person's Done releases a frame, without hiding unfinished parts or 
   assert.deepEqual(early.ready, ["b", "goal"]);
 });
 
-test("missing or dropped prerequisites stay visible as contradictions but do not strand a follower", () => {
+test("unknown prerequisites hold work until sync arrives; deleted and dropped ones only warn", () => {
   const graph = readGraph([
-    task("a", { blockedBy: ["deleted", "gone", "missing"] }), task("b", { blockedBy: ["a"] }),
+    task("a", { prerequisites: ["deleted", "gone", "missing"] }), task("b", { prerequisites: ["a"] }),
     task("gone", { state: "dropped" }), task("orphan", { parent: "p" }),
   ], { deleted: new Set(["deleted"]) });
-  assert.deepEqual(graph.ready, ["a", "orphan"]);
-  assert.deepEqual(graph.task("a")?.waitingFor, []);
-  assert.deepEqual(graph.task("b")?.roots, ["a"]);
+  assert.deepEqual(graph.ready, ["orphan"]);
+  assert.deepEqual(graph.task("a")?.waitingFor, [{ id: "missing", reason: "missing" }]);
+  assert.deepEqual(graph.task("b")?.roots, ["missing"]);
+  const resolved = readGraph([task("a", { prerequisites: ["deleted", "gone"] }), task("gone", { state: "dropped" })],
+    { deleted: new Set(["deleted"]) });
+  assert.deepEqual(resolved.ready, ["a"]);
   assert.deepEqual(graph.task("orphan")?.roots, []);
   assert.deepEqual(graph.issues, [
     { code: "deleted", id: "a", other: "deleted" }, { code: "dropped", id: "a", other: "gone" },
@@ -104,7 +107,7 @@ test("missing or dropped prerequisites stay visible as contradictions but do not
 
 test("a parent due before a part and a task due before its prerequisite are both contradictions", () => {
   const graph = readGraph([
-    task("a", { due: "2027-01-04" }), task("b", { due: "2027-01-02", blockedBy: ["a"] }),
+    task("a", { due: "2027-01-04" }), task("b", { due: "2027-01-02", prerequisites: ["a"] }),
     task("c", { due: "2027-01-03", parent: "b" }),
   ]);
   assert.deepEqual(graph.issues, [
@@ -117,7 +120,7 @@ test("a parent due before a part and a task due before its prerequisite are both
 
 test("merged circles, duplicate IDs and unknown states are visible and deterministic, not fake beginnings", () => {
   const records = [
-    task("a", { blockedBy: ["b"] }), task("b", { blockedBy: ["a"] }), task("c", { blockedBy: ["b"] }),
+    task("a", { prerequisites: ["b"] }), task("b", { prerequisites: ["a"] }), task("c", { prerequisites: ["b"] }),
     task("d", { parent: "e" }), task("e", { parent: "d" }), task("x"), task("x", { state: "done" }),
     task("bad", { state: "future-format" as GraphTask["state"] }), task("ok"),
   ];
@@ -133,7 +136,7 @@ test("merged circles, duplicate IDs and unknown states are visible and determini
 
 test("a task waiting for a parent can form a circle through an inner part, separate work is unaffected", () => {
   const graph = readGraph([
-    task("p"), task("a", { parent: "p", blockedBy: ["b"] }), task("b", { blockedBy: ["p"] }), task("ok"),
+    task("p"), task("a", { parent: "p", prerequisites: ["b"] }), task("b", { prerequisites: ["p"] }), task("ok"),
   ]);
   assert.deepEqual(graph.issues.map(i => i.code), ["cycle"]);
   assert.deepEqual(graph.ready, ["ok"]);

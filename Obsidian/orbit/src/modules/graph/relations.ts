@@ -4,7 +4,7 @@ export type GraphTask = {
   readonly id: string;
   readonly state: "open" | "running" | "done" | "dropped";
   readonly parent?: string;
-  readonly blockedBy?: readonly string[];
+  readonly prerequisites?: readonly string[];
   readonly related?: readonly string[];
   readonly assignees?: readonly string[];
   readonly planned?: boolean;
@@ -118,7 +118,7 @@ export class Relations {
       formal, id => ({ id, state: "open", conflicted: true }), compareRank,
     );
     this.tasks = tasks.map(task => ({
-      ...task, blockedBy: unique(task.blockedBy), related: unique(task.related), assignees: task.assignees?.slice(),
+      ...task, prerequisites: unique(task.prerequisites), related: unique(task.related), assignees: task.assignees?.slice(),
     }));
     const n = tasks.length;
     this.index = index;
@@ -129,14 +129,14 @@ export class Relations {
 
     // A part inherits the frame's entry; the frame's exit covers its parts. Neither is a task step.
     this.arcs = Array.from({ length: n * 2 }, (_, i) => i < n ? [] : [i - n]);
-    this.tasks.forEach(({ id, parent, blockedBy, related }, i) => {
+    this.tasks.forEach(({ id, parent, prerequisites, related }, i) => {
       const p = parent && this.index.get(parent);
       if (typeof p === "number") {
         this.arcs[i].push(p);
         this.arcs[n + p].push(n + i);
         this.edges.push({ kind: "parent", from: parent!, to: id, cycle: false });
       }
-      for (const from of blockedBy!) {
+      for (const from of prerequisites!) {
         const j = this.index.get(from);
         if (j === undefined) continue;
         this.arcs[i].push(n + j);
@@ -208,7 +208,7 @@ export class Relations {
     if (target.conflicted || this.tasks[j].conflicted) return refuse("conflicted");
     if (kind === "related") return;
     if (kind !== "parent" && kind !== "blocks") return refuse("missing");
-    if (kind === "parent" ? target.parent === from : target.blockedBy!.includes(from)) return;
+    if (kind === "parent" ? target.parent === from : target.prerequisites!.includes(from)) return;
     if (target.inline) return refuse("inline");
     if (kind === "blocks") {
       const up = this.lineage(j), down = this.lineage(i);

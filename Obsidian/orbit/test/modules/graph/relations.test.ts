@@ -8,7 +8,7 @@ function task(id: string, fields: Partial<GraphTask> = {}): GraphTask {
 
 test("a parent points to its part, a prerequisite to its follower, related appears once on both sides", () => {
   const graph = new Relations([
-    task("a"), task("b", { parent: "a", blockedBy: ["c", "c"], related: ["d", "b", "d"] }),
+    task("a"), task("b", { parent: "a", prerequisites: ["c", "c"], related: ["d", "b", "d"] }),
     task("c"), task("d", { related: ["b"] }), task("e", { related: ["b"] }),
   ]);
   assert.deepEqual(graph.edges.map(({kind, from, to}) => [kind, from, to]), [
@@ -20,9 +20,9 @@ test("a parent points to its part, a prerequisite to its follower, related appea
 
 test("the picker and the write guard share all seven refusals, including inline and existing links", () => {
   const graph = new Relations([
-    task("p"), task("c", { parent: "p" }), task("g", { parent: "c" }), task("w", { blockedBy: ["p"] }),
+    task("p"), task("c", { parent: "p" }), task("g", { parent: "c" }), task("w", { prerequisites: ["p"] }),
     task("x", { conflicted: true }), task("i", { inline: true }), task("m", { kind: "other" }),
-    task("free"), task("other"), task("inlinePart", { parent: "p", inline: true, blockedBy: ["w"] }),
+    task("free"), task("other"), task("inlinePart", { parent: "p", inline: true, prerequisites: ["w"] }),
   ]);
   assert.equal(graph.refusal("related", "p", "p")?.code, "self");
   assert.equal(graph.refusal("related", "p", "gone")?.code, "missing");
@@ -44,7 +44,7 @@ test("the picker and the write guard share all seven refusals, including inline 
 });
 
 test("a refusal explains A waits for B, B for C, C for A, in the order a person reads it", () => {
-  const graph = new Relations([task("A"), task("B", { blockedBy: ["C"] }), task("C", { blockedBy: ["A"] })]);
+  const graph = new Relations([task("A"), task("B", { prerequisites: ["C"] }), task("C", { prerequisites: ["A"] })]);
   assert.deepEqual(graph.refusal("blocks", "B", "A"), {
     code: "cycle", path: ["A", "B", "C", "A"], via: ["waitsFor", "waitsFor", "waitsFor"],
   });
@@ -52,8 +52,8 @@ test("a refusal explains A waits for B, B for C, C for A, in the order a person 
 
 test("moving a subtree cannot make a prerequisite a relative or close a loop through a frame", () => {
   const graph = new Relations([
-    task("p"), task("q", { parent: "p" }), task("s"), task("c", { parent: "s", blockedBy: ["p"] }),
-    task("x", { blockedBy: ["s"] }), task("y", { blockedBy: ["x"] }),
+    task("p"), task("q", { parent: "p" }), task("s"), task("c", { parent: "s", prerequisites: ["p"] }),
+    task("x", { prerequisites: ["s"] }), task("y", { prerequisites: ["x"] }),
   ]);
   assert.equal(graph.refusal("parent", "q", "s")?.code, "family");
   assert.equal(graph.refusal("parent", "s", "y")?.code, "cycle");
@@ -65,8 +65,8 @@ test("moving a subtree cannot make a prerequisite a relative or close a loop thr
 
 test("a merge marks exactly the directed relations on a circle, never a related line", () => {
   const graph = new Relations([
-    task("a", { blockedBy: ["c"] }), task("b", { parent: "a" }),
-    task("c", { blockedBy: ["b"], related: ["a"] }), task("d", { parent: "a" }),
+    task("a", { prerequisites: ["c"] }), task("b", { parent: "a" }),
+    task("c", { prerequisites: ["b"], related: ["a"] }), task("d", { parent: "a" }),
   ]);
   assert.deepEqual(graph.edges.filter(edge => edge.cycle).map(edge => [edge.kind, edge.from, edge.to]), [
     ["blocks", "c", "a"], ["parent", "a", "b"], ["blocks", "b", "c"],
@@ -76,12 +76,12 @@ test("a merge marks exactly the directed relations on a circle, never a related 
 
 test("preparing once reads no records again; re-reading sees in-place edits and replacements", () => {
   const before = "11111111-2222-3333-4444-555555555555", after = "11111111-2922-3333-4444-555555555555";
-  const blockedBy: string[] = [], related: string[] = [];
-  const child = { ...task("child"), blockedBy, related, parent: before };
+  const prerequisites: string[] = [], related: string[] = [];
+  const child = { ...task("child"), prerequisites, related, parent: before };
   const records = [task(before), task(after), child, task("x"), task("y")];
   const first = new Relations(records);
   child.parent = after;
-  blockedBy.push("x");
+  prerequisites.push("x");
   related.push("y");
   records[0] = task(before, { conflicted: true });
   const second = new Relations(records);
