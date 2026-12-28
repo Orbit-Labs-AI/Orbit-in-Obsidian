@@ -36,8 +36,8 @@ export function eligible(action: TaskAction, actor: Actor, task: Held, removed: 
   const row = taskRights[action];
   if (actor.agent && row.agent === "never") return false;
   const { person, agent } = actor;
-  const self = removed.length > 0 && removed.every(one => one.person === person && (!agent || one.to === "agent" && one.agent === agent));
-  if (agent && removed.length && !self) return false;
+  const own = removed.length > 0 && removed.every(one => one.person === person && (!agent || one.to === "agent" && one.agent === agent));
+  if (agent && removed.length && !own) return false;
   const roles = new Set<TaskRole>(["member"]);
   if (actor.maintains) roles.add("maintains");
   if ((task.askedBy ?? task.madeBy) === person) roles.add("asked");
@@ -48,7 +48,7 @@ export function eligible(action: TaskAction, actor: Actor, task: Held, removed: 
   if (!agent && acceptorOf(task) === person) roles.add("accepts");
   if (assigned) roles.add("has");
   if (task.editors.includes(person)) roles.add("editor");
-  if (self && roles.has("has")) roles.add("self");
+  if (own && roles.has("has")) roles.add("self");
   if (taskRights.policy[task.editing ?? "team"].some(role => roles.has(role))) roles.add("edits");
   return row.roles.some(role => roles.has(role));
 }
