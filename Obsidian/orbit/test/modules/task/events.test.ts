@@ -5,7 +5,7 @@ import { contract, implement, undo, type Event, type Module } from "../../../src
 import { Device, World } from "../../kit/world/world.ts";
 import { module, project } from "./fixture.ts";
 
-test("events describe only committed task changes and the guard sees undo, not a new submission", async () => {
+test("events follow committed changes and undo checks the restored status rather than asking to finish again", async () => {
   const events: string[] = [], judged: string[] = [];
   function hear(event: Event<typeof tasks>): Module {
     const name = event.id.replace(".", "-");
@@ -34,7 +34,11 @@ test("events describe only committed task changes and the guard sees undo, not a
   const { act } = await world.finish(me.call(finishTask, input, { expect: me.get(tasks, child)!.$.revision, press: orbit.press() }));
   judged.length = 0;
   await world.finish(me.call(undo, { act: act! }, { press: orbit.press() }));
-  assert.deepEqual([...new Set(judged)], [undo.id]);
+  assert.ok(judged.includes(undo.id));
+  assert.ok(judged.includes(submitTask.id));
+  assert.ok(!judged.includes(finishTask.id));
+  assert.equal(me.get(tasks, child)?.status, "in-review");
+  assert.equal(me.get(tasks, child)?.accepted, null);
   await world.finish(me.call(deleteTask, input, { expect: me.get(tasks, child)!.$.revision }));
   await world.finish(me.call(restoreTask, input, { expect: orbit.store.table(tasks).revision(child) }));
   await world.finish(orbit.still());
