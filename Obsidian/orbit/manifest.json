@@ -1,0 +1,10 @@
+{
+  "id": "orbit",
+  "name": "Orbit in Obsidian",
+  "version": "0.1.0-dev.24",
+  "minAppVersion": "1.15.0",
+  "description": "A modular workspace for notes, projects and collaboration.",
+  "author": "Orbit Labs",
+  "authorUrl": "https://github.com/Orbit-Labs-AI",
+  "isDesktopOnly": false
+}

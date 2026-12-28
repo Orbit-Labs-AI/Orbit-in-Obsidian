@@ -25,6 +25,8 @@ const { NotificationDelivery } = require("../notifications");
 const { analyzeBatch, planBatch, rowId, sameText } = require("../activity");
 const { GitHistory } = require("../git-history");
 
+const FIXED_AFTERNOON = new Date(2026, 4, 16, 15, 0, 0).getTime();
+
 function bundledStringModule(bundle, id) {
   const head = `${JSON.stringify(id)}: (module, exports) => {\nmodule.exports = `;
   const start = bundle.indexOf(head);
@@ -356,9 +358,10 @@ const releasesMod = loadLocal(path.join(NOTIFY_SRC, "releases.js"), defaultHost)
 const teamFeedMod = loadLocal(path.join(NOTIFY_SRC, "team-feed.js"), defaultHost);
 const todosMod = loadLocal(path.join(NOTIFY_SRC, "todos.js"), defaultHost);
 
-function withTempGitRepo(fn) {
+function withTempGitRepo(fn, { now = FIXED_AFTERNOON } = {}) {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), "orbit-notify-test-"));
-  const env = gitEnvironment();
+  const stamp = `@${Math.floor(now / 1000)} +0000`;
+  const env = { ...gitEnvironment(), GIT_AUTHOR_DATE: stamp, GIT_COMMITTER_DATE: stamp };
   const git = (...args) => execFileSync("git", args, { cwd: dir, env, encoding: "utf8" }).trim();
   git("init", "-q");
   git("config", "user.name", "Alice");
@@ -368,7 +371,7 @@ function withTempGitRepo(fn) {
     .finally(() => fs.rmSync(dir, { recursive: true, force: true }));
 }
 
-function makeStatsHarness({ dir = "", api = null, git = null } = {}) {
+function makeStatsHarness({ dir = "", api = null, git = null, now = () => FIXED_AFTERNOON } = {}) {
   const { Stats } = statsDataMod;
   class TestStats extends Stats {
     constructor() {
@@ -376,7 +379,7 @@ function makeStatsHarness({ dir = "", api = null, git = null } = {}) {
       this.active = true;
       this.epoch = 0;
       this.statsVersion = 0;
-      this.statsOptions = { scheduler: quietScheduler() };
+      this.statsOptions = { now, scheduler: quietScheduler() };
       this.files = new Map();
       this.frontmatters = new Map();
       this.app = {
@@ -435,12 +438,15 @@ test("V2-COMP-01 & V2-COMP-02: the Notify bundle carries the kit's charts layer,
     git("commit", "-q", "-m", "Add initial note\n\nOrbit-Editing: Notes/Plan.md");
 
     const instance = makeStatsHarness({ dir, api: null });
-    instance.files.set("Notes/Plan.md", true);
-    const result = await instance.statsData({ days: 7 });
-    assert.ok(result.totals.total.commits >= 1);
-    assert.ok(result.totals.total.words > 0);
-    assert.equal(result.project.build, "");
-    instance.dropStats();
+    try {
+      instance.files.set("Notes/Plan.md", true);
+      const result = await instance.statsData({ days: 7 });
+      assert.ok(result.totals.total.commits >= 1);
+      assert.ok(result.totals.total.words > 0);
+      assert.equal(result.project.build, "");
+    } finally {
+      instance.dropStats();
+    }
   });
 });
 
@@ -518,7 +524,7 @@ test("V3-22: unsafe HTML elements, event handlers, javascript URIs and CSS expre
 test("PERF-01: statsDays merges fileEvents/addedFiles across chunks and prioritizes foreground locks", async () => {
   let fileEventsCalls = 0, addedFilesCalls = 0, patchLogs = 0;
   const head = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa";
-  const today = dayKey(Date.now());
+  const today = dayKey(FIXED_AFTERNOON);
   const shas = Array.from({ length: 28 }, (_, i) => (i + 1).toString(16).padStart(40, "0"));
   const fakeGit = {
     head: async () => head,
@@ -557,11 +563,11 @@ test("PERF-01: statsDays merges fileEvents/addedFiles across chunks and prioriti
 
 test("PERF-13: statsMemo reuses results, keywords.days getters evaluate lazily, and stats widgets update in place", async () => {
   let indexCalls = 0;
-  const today = dayKey(Date.now());
+  const today = dayKey(FIXED_AFTERNOON);
   const head = "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb";
   const fakeGit = {
     head: async () => head,
-    dayIndex: async () => { indexCalls++; return [{ sha: "c".repeat(40), at: Date.now(), login: "alice" }]; },
+    dayIndex: async () => { indexCalls++; return [{ sha: "c".repeat(40), at: FIXED_AFTERNOON, login: "alice" }]; },
     commitBefore: async () => "",
     fileEvents: async () => [],
     addedFiles: async () => [],
@@ -600,6 +606,7 @@ test("PERF-13: statsMemo reuses results, keywords.days getters evaluate lazily, 
     facts: [],
     roster: [{ id: "alice", label: "Alice", hue: 20 }],
     range: { days: 7, to: today },
+    now: FIXED_AFTERNOON,
   });
   const desc = Object.getOwnPropertyDescriptor(r1.keywords.days, d0);
   assert.equal(typeof desc.get, "function", "keywords.days should use lazy getters");
@@ -635,6 +642,7 @@ test("PERF-13: statsMemo reuses results, keywords.days getters evaluate lazily, 
       facts: [],
       roster: [{ id: "alice", label: "Alice", hue: 30 }, { id: "bob", label: "Bob", hue: 200 }],
       range: { days: 7, to: today },
+      now: FIXED_AFTERNOON,
     });
     const hostEl = document.createElement("div");
     document.body.appendChild(hostEl);
@@ -953,7 +961,7 @@ test("NOTIFY-BUG-06: CACHE_VERSION=4, manual refresh forces baseline days, and c
   assert.equal(statsCacheMod.STATS_CACHE_VERSION, 4);
 
   const forcedSeen = [];
-  const today = dayKey(Date.now());
+  const today = dayKey(FIXED_AFTERNOON);
   const head = "cccccccccccccccccccccccccccccccccccccccc";
   const harness = makeStatsHarness({
     dir: os.tmpdir(),
@@ -1176,7 +1184,7 @@ test("NOTIFY-BUG-07: team graph drops agent accounts, Monday weekday is 1 start-
     assert.equal(mondayTable.columns[0].align, "start");
     assert.equal(mondayTable.rows[0].weekday, 1);
 
-    const today = dayKey(Date.now());
+    const today = dayKey(FIXED_AFTERNOON);
     const board = viewMod.createStatsBoard({
       host: document.createElement("div"),
       model,
@@ -1185,6 +1193,7 @@ test("NOTIFY-BUG-07: team graph drops agent accounts, Monday weekday is 1 start-
         facts: [],
         roster: [{ id: "alice", label: "Alice", hue: 10 }],
         range: { days: 7, to: today },
+        now: FIXED_AFTERNOON,
       }),
       state: { range: 7, scope: null, layout: [], choices: {}, hidden: model.layout.map(item => item.id), version: model.version },
       saveState: () => {},
@@ -1211,12 +1220,13 @@ test("the ranking shows its legend only when the tile has room for it, and decid
     const { teamModel, rankingLegendFits, RANKING_ROW_PX, RANKING_LEGEND_LINE_PX, RANKING_LEGEND_ITEM_PX } = loadLocal(path.join(NOTIFY_SRC, "stats-team.js"), host);
     assert.equal(rankingLegendFits({ width: RANKING_LEGEND_ITEM_PX * 6, height: RANKING_ROW_PX * 2 + RANKING_LEGEND_LINE_PX, rows: 2, notes: 0, items: 6 }), true);
     assert.equal(rankingLegendFits({ width: RANKING_LEGEND_ITEM_PX * 3, height: RANKING_ROW_PX * 2 + RANKING_LEGEND_LINE_PX, rows: 2, notes: 0, items: 6 }), false, "a legend that wraps to two lines needs two lines of room");
-    const today = dayKey(Date.now());
+    const today = dayKey(FIXED_AFTERNOON);
     const roster = ["alice", "bob", "carol", "dave", "erin", "frank"].map((id, index) => ({ id, label: id, hue: index * 50 }));
     const stats = statsBuild.buildStats({
       records: { [today]: { day: today, key: "1:r", commits: 6, series: Object.fromEntries(roster.map(item => [item.id, { commits: 1, files: 0, hours: new Array(24).fill(0), pages: { [`Notes/${item.id}.md`]: [50, 0, 0, 0, 0, 0, 0, 0, 8] }, terms: [], mentions: [] }])) } },
       roster,
       range: { days: 7, to: today },
+      now: FIXED_AFTERNOON,
     });
     const model = teamModel();
     const ranking = model.widgets.find(item => item.id === "ranking");
@@ -1278,7 +1288,7 @@ test("NOTIFY-BUG-08: moved review targets stay archived under prior IDs and @men
     title: "Moved", reason: "Pending review", acknowledged: false,
   };
   assert.equal(lists.archivedAt(movedRow, lists.store(), { api, actor: "bob" }), 123456, "prior ID archive mark keeps moved review archived");
-  const todo = lists.todoList([movedRow], api, "bob", Date.now(), { record: false });
+  const todo = lists.todoList([movedRow], api, "bob", FIXED_AFTERNOON, { record: false });
   assert.equal(todo.open.length, 0);
   assert.equal(todo.archived.length, 1);
 
