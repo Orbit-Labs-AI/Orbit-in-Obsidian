@@ -40,6 +40,13 @@ export type Example = {
 };
 export const Standing = createContext<Ground | null>(null);
 
+export function brokenView(ground: Ground, retry: () => void): VNode {
+  const language = ground.host.language.value;
+  return createElement("p", { class: "orbit orbit-broken", role: "alert" },
+    inLanguage(["这一部分没有显示出来。", "This part could not be shown."], language),
+    createElement("button", { type: "button", class: "orbit orbit-broken-again", onClick: retry }, inLanguage(["再试一次", "Try again"], language)));
+}
+
 export type Ui<P extends Props, W extends Dictionary> = {
   readonly life: Life;
   readonly ground: Ground;
@@ -91,42 +98,69 @@ export function component<const P extends Props, const W extends Dictionary>(
     static override contextType = Standing;
     static override displayName = declaration.id;
     static declaration = declaration;
-    readonly #life: Life;
-    readonly #props: Signal<Drawn<P>>;
-    readonly #after: (() => void)[] = [];
     readonly #ground: Ground;
-    readonly #draw: (props: Drawn<P>) => Child;
+    readonly #props: Signal<Drawn<P>>;
+    readonly #name: string;
+    #life: Life;
+    #after: (() => void)[] = [];
+    #draw: ((props: Drawn<P>) => Child) | null = null;
+    #broken = false;
 
     constructor(given: Given<P>, context: Ground | null) {
       super(given, context);
       if (!context) throw new Error(`${declaration.id} stands outside of mount()`);
       this.#ground = context;
+      this.#name = `${root}-${++serial}`;
       this.#life = new Life(context);
       this.#props = signal(complete(given));
-      const name = `${root}-${++serial}`, { host } = context;
+      this.#start();
+    }
+
+    #start() {
+      this.#after = [];
+      const { host } = this.#ground;
       try {
         this.#draw = setup({
-          life: this.#life, ground: context, host, props: computed(() => this.#props.value),
+          life: this.#life, ground: this.#ground, host, props: computed(() => this.#props.value),
           say: words => inLanguage(typeof words === "string" ? declaration.words[words]! : words, host.language.value),
-          id: part => `${name}-${part}`,
+          id: part => `${this.#name}-${part}`,
           at: (part, states) => attributes(part ? `${root}-${part}` : root, states),
           drawn: run => { this.#after.push(run); },
         });
+        this.#broken = false;
       } catch (error) {
-        this.#life.end();
-        throw error;
+        this.#fail(error);
       }
     }
 
+    #fail(error: unknown) {
+      this.#life.end();
+      this.#after = [];
+      this.#draw = null;
+      this.#broken = true;
+      this.#ground.report(error);
+    }
+
+    #retry = () => {
+      this.#life = new Life(this.#ground);
+      this.#start();
+      this.forceUpdate();
+    };
+
     override componentWillReceiveProps(next: Given<P>) { this.#props.value = complete(next); }
-    override componentDidMount() { this.#drawn(); }
-    override componentDidUpdate() { this.#drawn(); }
+    override componentDidMount() { if (!this.#broken) this.#drawn(); }
+    override componentDidUpdate() { if (!this.#broken) this.#drawn(); }
     override componentWillUnmount() { this.#life.end(); }
 
     override render(): Child {
+      if (this.#broken || !this.#draw) return brokenView(this.#ground, this.#retry);
       const outer = drawing;
       drawing = declaration.id;
-      try { return this.#draw(this.#props.peek()); } finally { drawing = outer; }
+      try { return this.#draw(this.#props.peek()); }
+      catch (error) {
+        this.#fail(error);
+        return brokenView(this.#ground, this.#retry);
+      } finally { drawing = outer; }
     }
 
     #drawn() {

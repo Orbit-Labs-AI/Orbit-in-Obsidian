@@ -54,6 +54,46 @@ export const parts: readonly Proof[] = [
     assert.deepEqual(await screen.run(() => orbit.errors.splice(0)), ["broken while drawing"]);
     assert.equal(await screen.run(() => document.querySelector("#siblings .orbit-icon-button")?.textContent), "链接");
   } },
+  { name: "typed words in a sibling field survive a part that breaks in setup or render and then recovers on retry", async run({ screen }) {
+    await screen.run(() => {
+      const text = orbit.state(""), failRender = orbit.state(false);
+      let failSetup = true;
+      const FlakySetup = orbit.component({ id: "flaky-setup", name: ["坏", "Flaky"], purpose: ["坏", "Flaky"], role: "group", props: {}, words: { ok: ["好了", "Ready"] }, keys: [], states: {} }, ui => {
+        if (failSetup) throw new Error("setup failed");
+        return () => orbit.createElement("span", { class: "orbit recovered-setup" }, ui.say("ok"));
+      });
+      const FlakyRender = orbit.component({ id: "flaky-render", name: ["坏", "Flaky"], purpose: ["坏", "Flaky"], role: "group", props: {}, words: { ok: ["正常", "Healthy"] }, keys: [], states: {} }, ui => () => {
+        if (failRender.value) throw new Error("render failed");
+        return orbit.createElement("span", { class: "orbit recovered-render" }, ui.say("ok"));
+      });
+      Object.assign(window, { flaky: { setFailSetup(v: boolean) { failSetup = v; }, failRender } });
+      orbit.stand("typed-siblings", () => [
+        orbit.h(orbit.TextField, { label: ["标题", "Title"], value: text }),
+        orbit.h(FlakySetup, {}),
+        orbit.h(FlakyRender, {}),
+      ]);
+    });
+    await screen.rest(40);
+    assert.deepEqual(await screen.run(() => orbit.errors.splice(0)), ["setup failed"]);
+    await screen.click(await screen.at("#typed-siblings input"));
+    await screen.type("Keep these words");
+    await screen.run(() => { (window as unknown as { flaky: { failRender: { value: boolean } } }).flaky.failRender.value = true; });
+    await screen.rest(40);
+    assert.deepEqual(await screen.run(() => orbit.errors.splice(0)), ["render failed"]);
+    assert.equal(await screen.run(() => document.querySelector<HTMLInputElement>("#typed-siblings input")!.value), "Keep these words");
+    assert.equal(await screen.run(() => document.querySelectorAll("#typed-siblings .orbit-broken").length), 2);
+    await screen.run(() => { const f = (window as unknown as { flaky: { setFailSetup(v: boolean): void; failRender: { value: boolean } } }).flaky; f.setFailSetup(false); f.failRender.value = false; });
+    await screen.click(await screen.at("#typed-siblings .orbit-broken-again", 0));
+    await screen.click(await screen.at("#typed-siblings .orbit-broken-again", 0));
+    await screen.rest(40);
+    assert.deepEqual(await screen.run(() => [
+      document.querySelector<HTMLInputElement>("#typed-siblings input")!.value,
+      document.querySelector("#typed-siblings .recovered-setup")?.textContent,
+      document.querySelector("#typed-siblings .recovered-render")?.textContent,
+      document.querySelectorAll("#typed-siblings .orbit-broken").length,
+    ]), ["Keep these words", "好了", "正常", 0]);
+    await screen.run(() => { delete (window as unknown as { flaky?: unknown }).flaky; });
+  } },
   { name: "words unfold without moving a neighbour, cover no control, and a press on them is a press on their button", async run({ screen }) {
     await screen.run(() => { orbit.stand("column", (ground, life) => orbit.stock[0]!.examples[0]!.draw(ground, life), "width:400px;padding:20px"); });
     for (const index of [1, 2, 3]) assert.deepEqual(await unfolds(screen, "#column", `.orbit-icon-button:nth-of-type(${index})`, `.orbit-icon-button:nth-of-type(${index}) .orbit-icon-button-words`), []);
