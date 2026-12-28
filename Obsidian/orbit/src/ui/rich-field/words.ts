@@ -153,4 +153,7 @@ export const FIELD_WORDS = {
     "上次不询问发送中断，未自动重发，草稿已保留。",
     "Previous send without asking was interrupted. Nothing was sent automatically; your draft is kept.",
   ],
+  noAnswer: ["没有收到结果。", "No result was returned."],
+  stillSending: ["仍在发送中。", "Still sending."],
+  stillSaving: ["仍在保存中。", "Still saving."],
 } as const satisfies Record<string, FieldWords>;

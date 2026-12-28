@@ -192,8 +192,21 @@ class TestEl {
     return { top: this.rectTop, bottom: this.rectTop + this.clientHeight, left: 0, right: 600, width: 600, height: this.clientHeight };
   }
   focus(): void {}
-  addEventListener(): void {}
-  removeEventListener(): void {}
+  readonly #listeners = new Map<string, Array<(e: unknown) => void>>();
+  addEventListener(type: string, fn: (e: unknown) => void): void {
+    const list = this.#listeners.get(type) ?? [];
+    list.push(fn);
+    this.#listeners.set(type, list);
+  }
+  removeEventListener(type: string, fn: (e: unknown) => void): void {
+    const list = this.#listeners.get(type);
+    if (!list) return;
+    const at = list.indexOf(fn);
+    if (at >= 0) list.splice(at, 1);
+  }
+  click(): void {
+    for (const fn of [...(this.#listeners.get("click") ?? [])]) fn({});
+  }
   closest(): TestEl | null { return null; }
   querySelector(): TestEl | null { return null; }
   querySelectorAll(): TestEl[] { return []; }
@@ -203,6 +216,7 @@ class HeadlessField extends Component {
   readonly el: TestEl;
   readonly view: EditorView;
   readonly kind = "plain" as const;
+  readonly options: FieldOptions;
   #locked = false;
   #state: EditorState;
   readonly #onUpdate: (typed: boolean, update: ViewUpdate) => void;
@@ -213,11 +227,14 @@ class HeadlessField extends Component {
     onUpdate: (typed: boolean, update: ViewUpdate) => void,
   ) {
     super();
+    this.options = options;
     this.el = parent.createDiv("orbit-field");
     this.#onUpdate = onUpdate;
     const shape = options.shape ?? "short";
+    const raw = options.text ?? "";
+    const doc = shape === "line" ? raw.replace(/\r?\n[ \t]*/g, " ") : raw.replace(/\r\n?/g, "\n");
     this.#state = EditorState.create({
-      doc: options.text ?? "",
+      doc,
       extensions: [picked, unlocked, ...(shape === "line" ? [oneLine] : [])],
     });
     const scroller = this.el.createDiv("cm-scroller");
@@ -849,4 +866,189 @@ test("blocker 3: a scrolled long text keeps its scroll place when entering edit 
   assert.equal(text.field, null);
   assert.ok(rest.scrollTop > 2000, `expected rest scrollTop preserved on leave, got ${rest.scrollTop}`);
   host.owner.unload();
+});
+
+test("smaller points: returning nothing from send fails instead of dropping the draft", async () => {
+  const clock = new FakeClock();
+  const store = new MemoryDraftStore();
+  const writings = new Writings(store, clock);
+  const shared: Shared = { triggers: [], writings, clock, merge: standInMergeThree, notify: () => {} };
+  const host = makeHost();
+  const key: DraftKey = ["comment", "void-send"];
+  const composer = host.owner.addChild(
+    new TestableComposer(
+      host,
+      new TestEl("div", "en") as unknown as HTMLElement,
+      {
+        label: "Reply",
+        draft: key,
+        send: (async () => undefined) as unknown as ComposerOptions["send"],
+      },
+      shared,
+    ),
+  );
+  await composer.ready;
+  composer.headlessField.type("Must not disappear");
+  await composer.send();
+  assert.equal(composer.state, "failed");
+  assert.equal(composer.headlessField.text, "Must not disappear");
+  assert.equal((await store.get(key))?.text, "Must not disappear");
+  host.owner.unload();
+});
+
+test("smaller points: Escape on a line conflict adopts theirs and clears conflict buttons", async () => {
+  const clock = new FakeClock();
+  const store = new MemoryDraftStore();
+  const writings = new Writings(store, clock);
+  const shared: Shared = { triggers: [], writings, clock, merge: standInMergeThree, notify: () => {} };
+  const host = makeHost();
+  const parent = new TestEl("div", "en");
+  const key: DraftKey = ["task", "esc-conflict", "title"];
+  const text = host.owner.addChild(
+    new TestableText(
+      host,
+      parent as unknown as HTMLElement,
+      {
+        shape: "line",
+        label: "Title",
+        draft: key,
+        base: { text: "Old title", revision: "1" },
+        send: async value => ({ done: true, base: { text: value, revision: "3" } }),
+      },
+      shared,
+    ),
+  );
+  await text.ready;
+  text.edit();
+  text.headlessField!.view.dispatch({
+    changes: { from: 0, to: text.headlessField!.text.length, insert: "Mine" },
+    userEvent: "input.type",
+  });
+  assert.equal(text.changed({ text: "Theirs", revision: "2" }), false);
+  const bar = (text.el as unknown as TestEl).children.find(c => c.classes.has("orbit-writing-bar"))!;
+  assert.ok(bar.children.some(c => c.textContent === "Take theirs"));
+
+  text.headlessField!.options.onEscape?.();
+  await clock.flushMicrotasks();
+
+  assert.equal(text.field, null);
+  assert.equal(bar.classes.has("is-empty"), true);
+  assert.equal(bar.children.length, 0);
+  assert.equal(await store.get(key), null);
+  const reopened = text.edit() as unknown as HeadlessField;
+  assert.equal(reopened.text, "Theirs");
+  assert.equal(await text.settle(), "saved");
+  host.owner.unload();
+});
+
+test("smaller points: clicking in and out never sends when source has CRLF or a line break in a title", async () => {
+  const clock = new FakeClock();
+  const store = new MemoryDraftStore();
+  const writings = new Writings(store, clock);
+  const shared: Shared = { triggers: [], writings, clock, merge: standInMergeThree, notify: () => {} };
+  const calls: string[] = [];
+
+  for (const [shape, source] of [
+    ["short", "Line one\r\n\r\nLine two"],
+    ["line", "One\nTwo"],
+  ] as const) {
+    const host = makeHost();
+    const text = host.owner.addChild(
+      new TestableText(
+        host,
+        new TestEl("div", "en") as unknown as HTMLElement,
+        {
+          shape,
+          label: "Field",
+          draft: ["task", `crlf-${shape}`, "x"],
+          base: { text: source, revision: "1" },
+          send: async value => {
+            calls.push(value);
+            return { done: true, base: { text: value, revision: "2" } };
+          },
+        },
+        shared,
+      ),
+    );
+    await text.ready;
+    text.edit();
+    assert.equal(await text.settle(), "saved");
+    assert.equal(text.field, null);
+    host.owner.unload();
+  }
+  assert.deepEqual(calls, []);
+});
+
+test("smaller points: a hanging send warns after a few seconds and lets the person go back with the same key", async () => {
+  const clock = new FakeClock();
+  const store = new MemoryDraftStore();
+  const writings = new Writings(store, clock);
+  const shared: Shared = { triggers: [], writings, clock, merge: standInMergeThree, notify: () => {} };
+  const keys: string[] = [];
+  let attempt = 0;
+  const host1 = makeHost();
+  const key: DraftKey = ["comment", "hang-send"];
+  const c1 = host1.owner.addChild(
+    new TestableComposer(
+      host1,
+      new TestEl("div", "en") as unknown as HTMLElement,
+      {
+        label: "Reply",
+        draft: key,
+        send: (_text, sending) => {
+          keys.push(sending.key);
+          attempt++;
+          if (attempt === 1) return new Promise<Sent>(() => {});
+          return Promise.resolve({ done: true });
+        },
+      },
+      shared,
+    ),
+  );
+  await c1.ready;
+  c1.headlessField.type("Stuck message");
+  void c1.send();
+  await clock.flushMicrotasks();
+  assert.equal(c1.state, "sending");
+  assert.equal(c1.headlessField.locked, true);
+
+  await clock.advance(4_000);
+  const bar1 = (c1.el as unknown as TestEl).children.find(c => c.classes.has("orbit-writing-bar"))!;
+  assert.ok(bar1.textContent.includes("Still sending"), `expected Still sending in bar, got ${bar1.textContent}`);
+  host1.owner.unload();
+  await clock.flushMicrotasks();
+
+  const host2 = makeHost();
+  const c2 = host2.owner.addChild(
+    new TestableComposer(
+      host2,
+      new TestEl("div", "en") as unknown as HTMLElement,
+      {
+        label: "Reply",
+        draft: key,
+        send: (_text, sending) => {
+          keys.push(sending.key);
+          return Promise.resolve({ done: true });
+        },
+      },
+      shared,
+    ),
+  );
+  await c2.ready;
+  assert.equal(c2.state, "sending");
+  assert.equal(c2.headlessField.locked, true);
+  const bar2 = (c2.el as unknown as TestEl).children.find(c => c.classes.has("orbit-writing-bar"))!;
+  const backBtn = bar2.children.find(c => c.tagName === "BUTTON" && c.textContent === "Back to the text");
+  assert.ok(backBtn, `expected Back to the text button, got ${bar2.textContent}`);
+
+  backBtn!.click();
+  await clock.flushMicrotasks();
+  assert.equal(c2.state, "draft");
+  assert.equal(c2.headlessField.locked, false);
+
+  await c2.send();
+  assert.equal(keys.length, 2);
+  assert.equal(keys[0], keys[1]);
+  assert.equal(await store.get(key), null);
+  host2.owner.unload();
 });

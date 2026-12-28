@@ -56,6 +56,7 @@ export type BarSpec = FieldFrameStatus;
 export type BarRenderer = (spec: BarSpec | null) => void;
 
 export const SETTLE_TIMEOUT_MS = 10_000;
+export const SLOW_SEND_MS = 4_000;
 
 export const quietly = (what: "box" | "draft" | "empty"): TransactionSpec => ({
   userEvent: "set",
@@ -438,17 +439,47 @@ export abstract class Writer extends Component {
     const sendingKey = writing.sending!;
     if (writing.forgetGeneration !== sendEpoch || writing.isWithdrawn(sendingKey)) return release();
 
+    let backOut: (() => void) | undefined;
+    const backed = new Promise<"back">(resolve => {
+      backOut = () => resolve("back");
+    });
+    const slowHandle = { back: () => backOut?.() };
+    const cancelSlow = this.clock.after(SLOW_SEND_MS, () => {
+      if (writing.away && writing.forgetGeneration === sendEpoch && !writing.isWithdrawn(sendingKey)) {
+        writing.slowSend = slowHandle;
+        writing.tell();
+      }
+    });
+    const sendCall: Promise<{ readonly value: Sent }> = Promise.resolve()
+      .then(() =>
+        options.send(text, {
+          key: sendingKey,
+          picks: going,
+          base,
+          action,
+          question,
+        }),
+      )
+      .then(
+        raw => ({
+          value:
+            raw && typeof raw === "object" && ("done" in raw || "failed" in raw || "changed" in raw)
+              ? raw
+              : { failed: say(FIELD_WORDS.noAnswer, this.#language) },
+        }),
+        error => ({ value: { failed: errorWords(error) } }),
+      );
     let result: Sent;
     try {
-      result = (await options.send(text, {
-        key: sendingKey,
-        picks: going,
-        base,
-        action,
-        question,
-      })) ?? { done: true };
-    } catch (error) {
-      result = { failed: errorWords(error) };
+      const outcome = await Promise.race([sendCall, backed]);
+      if (outcome === "back") {
+        if (writing.slowSend === slowHandle) writing.slowSend = undefined;
+        return release();
+      }
+      result = outcome.value;
+    } finally {
+      cancelSlow();
+      if (writing.slowSend === slowHandle) writing.slowSend = undefined;
     }
 
     if (writing.forgetGeneration !== sendEpoch || writing.isWithdrawn(sendingKey)) return release();
@@ -691,6 +722,13 @@ export abstract class Writer extends Component {
           ? joinColon(say(FIELD_WORDS.nobodyAsked, lang), question.failed, lang)
           : say(FIELD_WORDS.waitingForAnswer, lang),
         actions,
+      });
+    } else if (writing.slowSend) {
+      const { back } = writing.slowSend;
+      show({
+        tone: "info",
+        message: say(this.action === "send" ? FIELD_WORDS.stillSending : FIELD_WORDS.stillSaving, lang),
+        actions: [{ label: say(FIELD_WORDS.backToText, lang), onClick: () => back() }],
       });
     } else if (writing.theirs) {
       show({

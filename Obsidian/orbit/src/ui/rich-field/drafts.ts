@@ -45,6 +45,7 @@ export class Writing {
   sendingQuestion: SendingQuestion | undefined;
   failed: string | undefined;
   question: Question | undefined;
+  slowSend: { readonly back: () => void } | undefined;
   unheard: readonly UnheardEntry[] = [];
   theirs: Base | undefined;
   meanwhile: readonly Base[] = [];
@@ -295,6 +296,7 @@ export class Writing {
     this.base = base;
     this.sending = undefined;
     this.sendingQuestion = undefined;
+    this.slowSend = undefined;
     this.failed = undefined;
     this.theirs = undefined;
     this.restored = undefined;
@@ -317,6 +319,7 @@ export class Writing {
     this.mine = false;
     this.sending = undefined;
     this.sendingQuestion = undefined;
+    this.slowSend = undefined;
     this.failed = undefined;
     this.theirs = undefined;
     this.restored = undefined;

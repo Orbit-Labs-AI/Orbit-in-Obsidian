@@ -1,9 +1,9 @@
-import { isComposingKey } from "./core.ts";
+import { flattenOneLine, isComposingKey } from "./core.ts";
 import type { OrbitField } from "./field.ts";
 import { setAccessibleLabel } from "./frame.ts";
 import { Component } from "./internals.ts";
 import { draw, handleCheckboxTick, lively, sourceAt } from "./show.ts";
-import type { Base, FieldHost, Picked, SettleResult, Text, TextOptions, Tick, Ticked } from "./types.ts";
+import type { Base, FieldHost, Picked, SettleResult, Shape, Text, TextOptions, Tick, Ticked } from "./types.ts";
 import { FIELD_WORDS, say } from "./words.ts";
 import { Writer, type BarRenderer, type Shared } from "./writer.ts";
 
@@ -57,13 +57,17 @@ function applyScroll(target: HTMLElement, snap: ScrollSnapshot): void {
   target.scrollTop = Math.max(0, Math.min(max, desired));
 }
 
+function editorTextOf(text: string, shape: Shape): string {
+  return shape === "line" ? flattenOneLine(text).replace(/\r/g, " ") : text.replace(/\r\n?/g, "\n");
+}
+
 export class OrbitText extends Writer implements Text {
   protected readonly action = "save";
   readonly el: HTMLElement;
   field: OrbitField | null = null;
   readonly #rest: HTMLElement;
   readonly #show: BarRenderer;
-  readonly #onTick: ((tick: Tick) => Promise<Ticked | void>) | undefined;
+  readonly #onTick: ((tick: Tick) => Promise<Ticked>) | undefined;
   #base: Base;
   #drawn: Component | undefined;
   #openedAt = 0;
@@ -284,7 +288,9 @@ export class OrbitText extends Writer implements Text {
   };
 
   get #same(): boolean {
-    return this.field?.text === (this.writing.base ?? this.#base).text;
+    if (!this.writing.mine) return true;
+    const shape = this.options.shape ?? "short";
+    return this.field?.text === editorTextOf((this.writing.base ?? this.#base).text, shape);
   }
 
   #leave(explicit: boolean): void {
@@ -297,7 +303,10 @@ export class OrbitText extends Writer implements Text {
 
   async #back(): Promise<void> {
     if (this.writing.away) return;
-    await this.writing.forget(this.#base, { withdraw: true });
+    const base = this.writing.theirs ?? this.writing.base ?? this.#base;
+    this.#base = base;
+    await this.writing.forget(base, { withdraw: true });
+    this.writing.tell();
     await this.#close();
   }
 
@@ -383,6 +392,7 @@ export class OrbitText extends Writer implements Text {
     if (field && writing.settled !== this.#openedAt && !writing.mine && !writing.away) {
       this.#openedAt = writing.settled;
       void this.#close();
+      this.say(this.#show);
       return;
     }
     const away = Boolean(writing.away);

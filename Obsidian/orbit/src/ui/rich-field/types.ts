@@ -95,7 +95,7 @@ export interface WritingOptions extends Omit<FieldOptionsBase, "onInput"> {
   readonly enter?: "line" | "send";
   readonly draft: DraftKey;
   readonly base?: Base;
-  readonly send: (text: string, sending: Sending) => Promise<Sent | void>;
+  readonly send: (text: string, sending: Sending) => Promise<Sent>;
 }
 
 export interface ComposerOptions extends WritingOptions {
@@ -130,12 +130,12 @@ export type Ticked =
 
 export interface TextOptions extends WritingOptions {
   readonly base: Base;
-  readonly onTick?: (tick: Tick) => Promise<Ticked | void>;
+  readonly onTick?: (tick: Tick) => Promise<Ticked>;
 }
 
 export interface ShowOptions extends Pick<FieldOptions, "shape" | "note"> {
   readonly text: string;
-  readonly onTick?: (tick: Tick) => Promise<Ticked | void>;
+  readonly onTick?: (tick: Tick) => Promise<Ticked>;
 }
 
 export interface Text extends Component {

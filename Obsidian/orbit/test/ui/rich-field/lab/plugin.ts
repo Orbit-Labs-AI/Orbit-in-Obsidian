@@ -394,7 +394,7 @@ export default class RichFieldLab extends Plugin {
     parent: HTMLElement,
     text: string,
     note = "",
-    options: { readonly shape?: Shape; readonly onTick?: (tick: Tick) => Promise<Ticked | void> } = {},
+    options: { readonly shape?: Shape; readonly onTick?: (tick: Tick) => Promise<Ticked> } = {},
   ): Shown {
     return this.addChild(
       new Shown(this.app, parent, {
@@ -478,7 +478,7 @@ export default class RichFieldLab extends Plugin {
               ...common,
               draft: options.draft ?? ["lab", String(at)],
               base: textBase,
-              send: async (text, sending): Promise<Sent | void> => {
+              send: async (text, sending): Promise<Sent> => {
                 log.push({ text, ...sending });
                 if (delay > 0) await new Promise(resolve => globalThis.setTimeout(resolve, delay));
                 const custom = await this.answer?.(text, sending);
@@ -490,7 +490,7 @@ export default class RichFieldLab extends Plugin {
               },
               ...(tickable
                 ? {
-                    onTick: async (tick: Tick): Promise<Ticked | void> => {
+                    onTick: async (tick: Tick): Promise<Ticked> => {
                       ticks.push({
                         line: tick.line,
                         words: tick.words,
