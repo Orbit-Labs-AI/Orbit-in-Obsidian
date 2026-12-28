@@ -90,6 +90,7 @@ export class Lab extends Bench {
   readonly locks = new Set<string>();
   readonly fault: { open: (() => Promise<void>) | undefined };
   readonly heard: string[] = [];
+  crashAt: string | undefined;
   answering!: Answering;
 
   constructor({ worker, packet, more = [] }: { worker?: FakeWorkerBehavior; packet?: () => ContextPacket; more?: readonly Module[] } = {}) {
@@ -112,9 +113,17 @@ export class Lab extends Bench {
   #real({ post, onMessage, onTerminate }: Parameters<FakeWorkerBehavior>[0]): void {
     const held = new Set<string>();
     const free = (): void => { for (const name of held) this.locks.delete(name); held.clear(); };
-    onTerminate(free);
+    onTerminate(() => {
+      for (const name of held) if (this.disks.has(name)) this.disks.set(name, new Disk([...this.disks.get(name)!.writes]));
+      free();
+    });
     const receive = createWorker({
-      send: event => { this.heard.push(event.kind); post(event); },
+      send: event => {
+        this.heard.push(event.kind);
+        if (event.kind !== this.crashAt) return post(event);
+        this.crashAt = undefined;
+        this.workers.dispose();
+      },
       open: async name => {
         await this.fault.open?.();
         const disk = new Disk(this.disks.get(name)?.writes);
@@ -141,7 +150,10 @@ export class Lab extends Bench {
   async question(text = "How many labels? @AlphainO", key = "asked"): Promise<CommentKey> {
     return (await this.soon(this.orbit.me.call(createComment, { on: { item: TASK }, text, comment: commentOf(key) }))).out.comment;
   }
-  on(item: Key): NewRequest { return this.request({ about: [{ on: { to: "item", item }, seen: null, words: null, why: "here" }] }); }
+  #port: ReturnType<Bench["port"]> | undefined;
+  override port() { return this.#port ??= super.port(); }
+  override async again(): Promise<this> { this.#port = undefined; return super.again(); }
+  on(item: Key, key: string = item): NewRequest { return this.request({ key, about: [{ on: { to: "item", item }, seen: null, words: null, why: "here" }] }); }
   async ask(item?: Key): Promise<NewRequest> { return this.send(this.on(item ?? await this.question())); }
   async until(what: string, is: () => boolean, ms = 4_000): Promise<void> {
     for (const end = this.world.now + ms; !is(); ) {

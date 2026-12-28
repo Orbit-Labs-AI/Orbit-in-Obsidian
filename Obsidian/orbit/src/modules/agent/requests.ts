@@ -63,12 +63,10 @@ export class Runs {
   }
 
   async terms(request: NewRequest, signal: AbortSignal): Promise<Terms> {
-    const driver = await this.#only().load(), over = new AbortController(), until = AbortSignal.any([signal, over.signal]);
-    try {
-      const terms = await this.#context.work.run({ lane: "now", signal }, from => driver.terms(request, this.#reader(from, { id: BUILT_IN }, until)));
-      keepsWish(request, terms);
-      return terms;
-    } finally { over.abort(); }
+    const driver = await this.#only().load();
+    const terms = await this.#context.work.run({ lane: "now", signal }, from => driver.terms(request, this.#reader(from, { id: BUILT_IN }, signal)));
+    keepsWish(request, terms);
+    return terms;
   }
 
   #reader(from: Speaker, agent: NonNullable<By["agent"]>, signal: AbortSignal): Speaker {
