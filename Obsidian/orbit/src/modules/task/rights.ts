@@ -1,6 +1,7 @@
 import { noPerson } from "../../contracts/project.ts";
 import { nameOfAssignee, solo as soloWords, taskRights, tasks, type Assignee, type StoredAssignee, type Task, type TaskAction, type TaskRole } from "../../contracts/task.ts";
 import { Refusal, type By, type Context, type Look } from "../../kernel/index.ts";
+import { authorOf } from "../../shared/author.ts";
 import { acceptorOf, address, assigned, heldOf, identities, type Held as HeldBy, type Who, type WroteOf } from "../../shared/held.ts";
 
 export interface Held extends HeldBy { readonly submitted?: By | undefined; readonly deleted?: boolean }
@@ -63,8 +64,9 @@ export function rights(context: Context, look: Look, by: By, row: Task, deleted 
   const who = identities(context.workspace.kind, context.me, context.device);
   const wrote: WroteOf = (field, member) => look.wrote(tasks, row.key, field, member);
   const stamp = row.status === "in-review" ? look.wrote(tasks, row.key, "status") : null;
-  const person = stamp && who(stamp.by.person, stamp);
-  const submitted = stamp && person ? { ...stamp.by, person } : undefined;
+  const author = authorOf(stamp);
+  const person = stamp && author ? who(author.person, stamp) : null;
+  const submitted = author && person ? { ...author, person } : undefined;
   const held = { ...heldOf(row, who, wrote, nameOfAssignee), deleted, submitted };
   const solo = context.workspace.kind === "solo";
   const owner = solo && by.person === context.me;

@@ -1,5 +1,6 @@
 import { deviceSettings, personSettings, settings, settingsParts, updateSettings, type AnyOperation, type Gesture, type Given, type Look, type Stay } from "../../kernel/index.ts";
 import type { Finding, Json, ModuleState, Setting, SettingExplain, SettingsPartItem, SettingsStay, SettingsTab, Stamp } from "../../contracts/config.ts";
+import { authorOf, writtenAt } from "../../shared/author.ts";
 
 export interface Ways {
   readonly device: SettingsTab["device"];
@@ -20,8 +21,10 @@ export function explained<T>(stay: Look & Pick<Stay, "me" | "workspace"> & { set
   const layers = [["device", deviceSettings, module], ["person", settings, mine], ["team", settings, module]] as const;
   const found = layers.find(([, from, id]) => id !== undefined && (value(stay, from, id) ?? null) !== null), suggested = value(stay, settings, module) ?? null;
   const wrote = found && stay.wrote(found[1] as typeof settings, found[2]!, "values", of.id);
-  const stamp: Stamp | null = wrote ? {
-    act: wrote.act, at: Date.parse(wrote.at), device: wrote.device, by: { kind: "person", id: wrote.by.person, name: stay.nameOf(wrote.by.person) },
+  const by = authorOf(wrote), at = writtenAt(wrote);
+  const stamp: Stamp | null = wrote && by && at !== null && wrote.device !== null ? {
+    act: wrote.act, at: Date.parse(at), device: wrote.device,
+    by: by.agent ? { kind: "agent", id: by.agent.id, owner: by.person, name: stay.nameOf(by.person) } : { kind: "person", id: by.person, name: stay.nameOf(by.person) },
   } : null;
   return { value: stay.setting(of), from: found?.[0] ?? "normal", locked: false, wrote: stamp, ...team && suggested !== null && found?.[0] !== "team" ? { team: suggested as T } : {} };
 }

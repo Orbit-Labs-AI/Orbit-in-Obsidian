@@ -1,6 +1,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { cancelTask, createTask, deleteTask, finishTask, submitTask, taskModule, tasks, updateTask } from "../../../src/contracts/task.ts";
+import { authorOf } from "../../../src/shared/author.ts";
 import { Hub } from "../../kit/world/carriers.ts";
 import { World } from "../../kit/world/world.ts";
 import { contract, implement, operation, resolveConflict, undo, writes } from "../../../src/kernel/index.ts";
@@ -101,7 +102,7 @@ for (const [id, from, to] of [
   await world.finish(agent.call(legacy, { tasks: [key] }, { expect: b.orbit.me.get(tasks, key)!.$.revision }));
   assert.equal(b.orbit.me.get(tasks, key)!.status, to);
   await meet();
-  assert.deepEqual([a.orbit.me.get(tasks, key)!.status, a.orbit.me.wrote(tasks, key, "status")!.by.agent?.id], [to, "alphaino"]);
+  assert.deepEqual([a.orbit.me.get(tasks, key)!.status, authorOf(a.orbit.me.wrote(tasks, key, "status"))?.agent?.id], [to, "alphaino"]);
   for (const device of [a, b]) await device.close();
 });
 

@@ -1,5 +1,6 @@
 import { placesOf, type FieldData, type ItemData, type PartData, type Sentence, type Values, type Workspace } from "../../contracts/detail.ts";
 import type { Key, Name, Type } from "../../kernel/index.ts";
+import { samePerson, type Stamped } from "../../shared/author.ts";
 
 const holds = (one: { readonly for?: Workspace }, workspace: Workspace) => (one.for ?? workspace) === workspace;
 export const hasValue = (value: unknown): boolean => value !== undefined && value !== null && value !== "" && value !== false && !(Array.isArray(value) && value.length === 0);
@@ -9,7 +10,7 @@ export function sentenceOf(data: ItemData, values: Values, workspace: Workspace)
 }
 export const nameOfField = (field: FieldData, workspace: Workspace): Name => workspace === "solo" && field.alone || field.name;
 
-export const sameDraft = (row: { readonly workspace: string; readonly $: { readonly made: { readonly by: { readonly person: string } } } }, person: string, workspace: string): boolean => row.$.made.by.person === person && row.workspace === workspace;
+export const sameDraft = (row: { readonly workspace: string; readonly $: { readonly made: Stamped } }, person: string, workspace: string): boolean => samePerson(row.$.made, person) && row.workspace === workspace;
 
 export function takenByNew(data: ItemData, workspace: Workspace): ReadonlySet<string> {
   const { by, states } = data.creates!, inputs = by.input.json["properties"] as Readonly<Record<string, unknown>>;
