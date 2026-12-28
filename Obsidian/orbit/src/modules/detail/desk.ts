@@ -2,7 +2,7 @@ import { blanks, items, openItem, openNew, parts, showing, type BlankKey, type I
 import { Refusal, type Item, type Key } from "../../kernel/index.ts";
 import { state } from "../../ui/index.ts";
 import { Blank } from "./blank.ts";
-import { onlyHere, Page, type Note, type Part, type Ports } from "./page.ts";
+import { onlyHere, Page, type Home, type Note, type Part, type Ports } from "./page.ts";
 import { along } from "./rules.ts";
 
 export type Shown = Page | Blank;
@@ -30,6 +30,7 @@ export class Desk {
   readonly #ground = state<readonly Shown[]>([]);
   #kinds: readonly Kind[] = [];
   #others: readonly Other[] = [];
+  #homes: ReadonlyMap<string, Home> = new Map();
 
   readonly #unkept = new Map<BlankKey, { readonly by: string; readonly values: unknown; readonly sent: boolean }>();
   readonly #made = new WeakSet<Shown>();
@@ -46,6 +47,9 @@ export class Desk {
       })),
       new Promise<void>(ready => ports.stay.items(parts, all => { this.#others = all; ready(); })),
     ]);
+    ports.stay.modules(all => {
+      this.#homes = new Map(all.flatMap(({ of: { collections = [], labels = {} } }) => collections.flatMap(of => { const kind = Object.values(of.key)[0]?.prefix; return kind && of.place !== "device" ? [[kind, { of, labels }] as const] : []; })));
+    });
     ports.stay.live(blanks, {}, rows => {
       this.waiting.value = rows.map(row => ({ key: row.key, title: String((row.values as Values)["title"] ?? "") }));
     });
@@ -144,7 +148,7 @@ export class Desk {
     for (const other of this.#others) if (other.data.on === "every" || other.data.on.includes(kind.data.kind)) {
       others.push({ name: other.id, data: other.data, code: other.code ?? await other.load().catch((error: unknown) => { this.ports.report(error); return undefined; }) });
     }
-    const page = new Page(this.ports, item, kind.data, code, others);
+    const page = new Page(this.ports, item, kind.data, code, others, this.#homes.get(kind.data.kind));
     await page.ready();
     this.at.value = at;
     this.#place(page, how === "open" && this.top ? "into" : how !== "open" && !this.top ? "open" : how);

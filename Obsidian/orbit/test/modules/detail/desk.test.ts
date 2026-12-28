@@ -4,10 +4,10 @@ import { blanks, detailModule, keepBlank, type Seen, type Text } from "../../../
 import { editorModule } from "../../../src/contracts/editor.ts";
 import { createProject, projectModule, projects } from "../../../src/contracts/project.ts";
 import { archiveTask, createTask, taskItem, taskModule, tasks, updateTask, type TaskKey } from "../../../src/contracts/task.ts";
-import type { Key, Module, Orbit, Stay } from "../../../src/kernel/index.ts";
+import { resolveConflict, type Key, type Module, type Orbit, type Stay } from "../../../src/kernel/index.ts";
 import { Blank } from "../../../src/modules/detail/blank.ts";
 import { Desk, type DeskPorts, type Shown } from "../../../src/modules/detail/desk.ts";
-import { Page } from "../../../src/modules/detail/page.ts";
+import { Page, type Rival } from "../../../src/modules/detail/page.ts";
 import { controlOf } from "../../../src/modules/detail/rules.ts";
 import type { Screen } from "../../../src/modules/detail/screen.ts";
 import { PageView } from "../../../src/modules/detail/view.ts";
@@ -399,4 +399,53 @@ test("a task that stands in two lists is moved in the one in which it has the fo
   deepStrictEqual(me.get(tasks, key!)?.prerequisites, [a, b]);
   strictEqual(await world.finish(page.shift("prerequisites", a!, 1)), true);
   deepStrictEqual(me.get(tasks, key!)?.prerequisites, [b, a]);
+});
+
+test("what two devices wrote without knowing of each other stands there in both versions, with who and when, and one is chosen", async () => {
+  const { world, a, b, meet } = await pair(), [key] = await a.make({ title: "Plan", description: "Original", due: "2027-01-01" });
+  await meet();
+  await a.change(key!, { title: "Title A", description: "First text", due: "2027-01-02" });
+  await b.change(key!, { title: "Title B", description: "Second text", due: "2027-01-02" });
+  await meet();
+  const page = await a.open(key!), view = viewOf(a, page), row = () => a.me.get(tasks, key!)!;
+  await world.run();
+  const seen = Object.fromEntries(page.rivals.peek().map(one => [one.field, one])), both = (one: { readonly value: unknown; readonly text?: string }, two: typeof one, how: (version: typeof one) => unknown) => [how(one), how(two)].toSorted();
+  deepStrictEqual(Object.keys(seen).toSorted(), ["description", "title"]);
+  const { title, description } = seen as Record<string, Rival>;
+  deepStrictEqual([both(title!.here, title!.other, one => one.value), both(description!.here, description!.other, one => one.text)], [["Title A", "Title B"], ["First text", "Second text"]]);
+  deepStrictEqual([title!.here.wrote?.by.person, title!.other.wrote.by.person].toSorted(), ["ada", "bob"]);
+  const bars = (view.rivals() as readonly (readonly unknown[])[]).map(([bar]) => given(bar) as { text: readonly string[]; exits: readonly { label: readonly string[]; onPress: (from: { event: Event }) => Promise<boolean> }[] });
+  for (const word of ["Title has two versions", "Title A", "Title B", "bob", "我"]) ok(bars.some(bar => bar.text[1]!.includes(word)), word);
+  strictEqual(await world.finish(page.take(step(page, "finish"), click)), false);
+  deepStrictEqual(page.troubles.peek().get("finish")?.en, "It has two versions. Choose one of them first.");
+  const chosen = bars.find(bar => bar.text[1]!.startsWith("Title"))!.exits;
+  strictEqual(await world.finish(chosen[1]!.onPress({ event: click })), true);
+  strictEqual(await world.finish(page.settle(page.rivals.peek()[0]!, "this", click)), true);
+  await world.run();
+  deepStrictEqual([row().title, (await world.finish(a.me.text(tasks, key!, "description"))).text, page.rivals.peek(), row().$.open], [title!.other.value, description!.here.text, [], []]);
+  strictEqual(await world.finish(page.take(step(page, "finish"), click)), page.question.peek() === null);
+  await meet();
+  deepStrictEqual([b.me.get(tasks, key!)?.title, b.me.get(tasks, key!)?.$.open], [title!.other.value, []]);
+});
+
+test("a choice between two versions counts only for the two that were shown; a third one asks anew", async () => {
+  const { world, a, b, meet } = await pair(), [key] = await a.make({ title: "Plan", status: "todo" });
+  await meet();
+  await world.finish(a.me.call(updateTask, { tasks: [key!], status: "in-progress" }, { expect: a.me.get(tasks, key!)!.$.revision }));
+  await world.finish(b.me.call(updateTask, { tasks: [key!], status: "backlog" }, { expect: b.me.get(tasks, key!)!.$.revision }));
+  await meet();
+  const page = await a.open(key!), view = viewOf(a, page), [old] = page.rivals.peek();
+  deepStrictEqual([page.rivals.peek().map(one => one.field), (["In progress", "Backlog"]).every(one => given(((view.rivals() as unknown[][])[0])![0]).text[1].includes(one))], [["status"], true]);
+  await world.finish(b.me.call(resolveConflict, { of: tasks.id, key: key!, field: "status", take: "shown" }, { expect: b.me.get(tasks, key!)!.$.revision }));
+  await meet();
+  strictEqual(await world.finish(page.settle(old!, "other", click)), false);
+  deepStrictEqual([page.rivals.peek(), a.me.get(tasks, key!)?.status], [[], b.me.get(tasks, key!)?.status]);
+});
+
+test("a title that both devices changed alike is no question", async () => {
+  const { a, b, meet } = await pair(), [key] = await a.make({ title: "Plan" });
+  await meet();
+  for (const one of [a, b]) await one.change(key!, { title: "The same" });
+  await meet();
+  deepStrictEqual((await a.open(key!)).rivals.peek(), []);
 });

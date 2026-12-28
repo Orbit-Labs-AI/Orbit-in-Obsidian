@@ -1,5 +1,5 @@
-import type { Act, Choice, ItemCode, ItemData, ItemNow, PartCode, PartData, Row, Seen, Step, Text } from "../../contracts/detail.ts";
-import { Refusal, undo, type Gesture, type Key, type Name, type Revision, type Stay } from "../../kernel/index.ts";
+import { act, type Act, type Choice, type ItemCode, type ItemData, type ItemNow, type PartCode, type PartData, type Row, type Seen, type Step, type Text } from "../../contracts/detail.ts";
+import { Refusal, resolveConflict, undo, type Collection, type Gesture, type Key, type Name, type Open, type Revision, type Stamp, type Stay, type Type } from "../../kernel/index.ts";
 import { moveInOrder, rankAfter } from "../../shared/rank.ts";
 import { state, type State } from "../../ui/index.ts";
 import { controlOf } from "./rules.ts";
@@ -14,6 +14,9 @@ export interface Ports {
   wait(ms: number, run: () => void): () => void;
 }
 export interface Part { readonly name: string; readonly data: PartData; readonly code: PartCode | undefined }
+export interface Home { readonly of: Collection<any>; readonly labels: Readonly<Record<string, Name>> }
+export interface Version { readonly value: unknown; readonly text?: string; readonly wrote: Stamp | null }
+export interface Rival { readonly path: string; readonly field: string; readonly name: Name; readonly long: boolean; readonly here: Version; readonly other: Version & { readonly wrote: Stamp }; readonly revision: Revision }
 export interface Difference { readonly title: string; readonly is: "changed" | "came" | "went" }
 export interface Question { readonly step: Step; readonly fields: readonly string[]; readonly differs: readonly Difference[]; readonly again: boolean; readonly gone: boolean }
 export type Saved = { readonly done: true; readonly base?: Text } | { readonly failed: Name } | { readonly changed: Text };
@@ -21,10 +24,12 @@ export type Saved = { readonly done: true; readonly base?: Text } | { readonly f
 type Shown = Extract<ItemNow, { readonly item: Seen }>;
 const words = {
   failed: { zh: "没有完成，请再试一次。", en: "It did not work. Try again." },
+  changed: { zh: "它刚刚在别处改过，这里显示的是新的内容。请看过再决定。", en: "It has just been changed elsewhere, and what stands here now is new. Look at it before you decide." },
+  conflict: { zh: "它有两个版本，请先选定一个。", en: "It has two versions. Choose one of them first." },
   onlyHere: { zh: "这台设备存不下刚写的内容。请在关闭 Obsidian 之前再打开它，保存或复制。", en: "This device has no room for what you just wrote. Open it again and save or copy it before Obsidian closes." },
 } satisfies Record<string, Name>;
 export const { onlyHere } = words;
-export const reasonOf = (error: unknown): Name => error instanceof Refusal ? error.says : words.failed;
+export const reasonOf = (error: unknown): Name => !(error instanceof Refusal) ? words.failed : error.code === "changed" ? words.changed : error.code === "conflict" ? words.conflict : error.says;
 export const shownOf = (now: ItemNow | null): Shown | null => now && "item" in now ? now : null;
 const SHOWN_AFTER_MS = 2_000, DRAWN_AFTER_MS = 300;
 const same = (a: unknown, b: unknown) => JSON.stringify(a) === JSON.stringify(b);
@@ -33,6 +38,11 @@ function namesOfChanges(was: Shown, now: Shown): string[] {
   const names = new Set([...Object.keys(was.values), ...Object.keys(now.values), ...Object.keys(was.texts)]);
   const found = [...names].filter(name => !same(was.values[name], now.values[name]) || was.texts[name] && now.texts[name] && was.texts[name].text !== now.texts[name].text);
   return same(was.state.words, now.state.words) ? found : [...found, "state"];
+}
+
+function disputesThatChanged(was: Shown, now: Shown): string[] {
+  const disputes = (one: Shown) => new Map(("open" in one ? one.open : []).flatMap(each => each.is === "other-value" ? [[`${each.field} ${each.wrote.act}`, each.field]] : [])), before = disputes(was), after = disputes(now);
+  return [...before, ...after].filter(([id]) => before.has(id) !== after.has(id)).map(([, field]) => field.split("/", 1)[0]!);
 }
 
 export class Page {
@@ -45,8 +55,10 @@ export class Page {
   readonly rows: Readonly<Record<string, State<readonly Row[] | null>>>;
   readonly troubles = state<ReadonlyMap<string, Name>>(new Map());
   readonly question = state<Question | null>(null);
+  readonly rivals = state<readonly Rival[]>([]);
   readonly news = state<readonly string[]>([]);
   readonly #ports: Ports;
+  readonly #home: Home | undefined;
   readonly #end = new AbortController();
   readonly #newer = new Map<Revision, Revision>();
   readonly #waiting = new Set<() => void>();
@@ -58,8 +70,9 @@ export class Page {
   #confirming = false;
   #left = false;
 
-  constructor(ports: Ports, key: Key, data: ItemData, code: ItemCode, others: readonly Part[]) {
+  constructor(ports: Ports, key: Key, data: ItemData, code: ItemCode, others: readonly Part[], home?: Home) {
     this.#ports = ports;
+    this.#home = home;
     this.key = key;
     this.data = data;
     this.code = code;
@@ -83,6 +96,8 @@ export class Page {
     const now = shownOf(this.now.peek());
     return !now ? null : this.data.fields[name]?.in === "title" ? { text: now.item.title, revision: now.item.revision } : now.texts[name] ?? null;
   }
+
+  typeOf(field: string): Type<any> | undefined { return this.#home?.of.fields[field]; }
 
   may(name: string): boolean {
     const now = this.now.peek(), item = this.item;
@@ -177,6 +192,27 @@ export class Page {
     try { await last(); return true; } catch (error) { this.#fail("undo", error); return false; }
   }
 
+  settle({ path, field, other, revision }: Rival, take: "this" | "other", event?: unknown): Promise<boolean> {
+    const member = path.slice(field.length + 1);
+    return this.#try(field, act(resolveConflict, { of: this.#home!.of.id, key: this.key, field, ...(member && { member }), take: take === "this" ? "shown" : other.wrote.act }, [revision]), [field], event);
+  }
+  async #findRivals(now: ItemNow): Promise<void> {
+    const home = this.#home, open = now.fate === "here" ? now.open.filter((one): one is Extract<Open, { readonly is: "other-value" }> => one.is === "other-value") : [], row = home && open.length ? this.stay.get(home.of, this.key) : undefined;
+    if (!open.length) { if (this.rivals.peek().length) this.rivals.value = []; return; }
+    if (!home || !row) return;
+    const { revision } = row.$, long = (field: string) => home.of.fields[field]?.apart === true, texts = new Map<string, Awaited<ReturnType<Stay["text"]>>>();
+    const found = (): readonly Rival[] => open.map(({ field: path, value, wrote }) => {
+      const field = path.split("/", 1)[0]!, whole = path === field, read = texts.get(field), theirs = read?.clashes.find(one => one.wrote.act === wrote.act)?.theirs;
+      return {
+        path, field, name: home.labels[field] ?? this.data.fields[field]?.name ?? { zh: field, en: field }, long: long(field), revision,
+        here: { value: whole ? (row as Readonly<Record<string, unknown>>)[field] : undefined, ...(read && { text: read.text }), wrote: this.stay.wrote(home.of, this.key, field, whole ? undefined : path.slice(field.length + 1)) }, other: { value, ...(theirs !== undefined && { text: theirs }), wrote },
+      };
+    });
+    this.rivals.value = found();
+    for (const field of new Set(open.map(one => one.field))) if (long(field)) texts.set(field, await this.stay.text(home.of, this.key, field));
+    if (texts.size && this.item?.revision === revision) this.rivals.value = found();
+  }
+
   writes(text: { settle(): Promise<unknown> }): () => void { this.#texts.add(text); return () => { this.#texts.delete(text); }; }
   async leave(): Promise<void> {
     if (this.#left) return;
@@ -241,9 +277,10 @@ export class Page {
     if (next) this.#settled = next;
     if (was && next) {
       const own = new Set(this.#writing), foreign = namesOfChanges(was, next).filter(name => !own.has(name));
-      if (was.item.revision !== next.item.revision && !foreign.length) this.#newer.set(was.item.revision, next.item.revision);
+      if (was.item.revision !== next.item.revision && !foreign.length && disputesThatChanged(was, next).every(field => own.has(field))) this.#newer.set(was.item.revision, next.item.revision);
       if (foreign.length) this.news.value = [...new Set([...this.news.peek(), ...foreign])];
     }
+    this.#findRivals(now).catch(error => { this.#ports.report(error); });
     this.#compare();
     this.#wake();
   }

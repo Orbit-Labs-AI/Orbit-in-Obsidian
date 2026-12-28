@@ -1,11 +1,12 @@
 import { placesOf, type Choice, type Line, type Row, type Seen, type Step, type Text, type Values, type Workspace } from "../../contracts/detail.ts";
-import type { Day, Key, Name, Type } from "../../kernel/index.ts";
+import type { Day, Key, Name, Stamp, Type } from "../../kernel/index.ts";
+import { localDay } from "../../shared/day.ts";
 import {
   ActionRow, Advanced, AlertBar, asWritten, Button, dateSlip, derived, Disclosure, EditableWord, fill, formatDay, h, list, menu, Native, Path, PickerList, PlainField, popover, PropertyList, Segmented, sentence, state, StateMark, UnfoldingAction,
   type Child, type Form, type From, type Life, type Line as MenuLine, type PickerOption, type Property, type State, type ToolbarAction, type Words,
 } from "../../ui/index.ts";
 import { Blank } from "./blank.ts";
-import { Page, shownOf, type Part, type Saved } from "./page.ts";
+import { Page, shownOf, type Part, type Rival, type Saved, type Version } from "./page.ts";
 import { arrange, controlOf, hasValue, nameOfField, ticked } from "./rules.ts";
 import type { Screen } from "./screen.ts";
 
@@ -28,6 +29,8 @@ const words = {
   done: ["{done} / {all}", "{done} of {all}"], up: ["上移", "Move up"], down: ["下移", "Move down"], next: ["下一条", "Next"], previous: ["上一条", "Previous"], nothing: ["还没有", "Nothing yet"],
   advanced: ["谁可以修改，以及平常用不到的内容。", "Who may change it, and what is rarely needed."], create: ["新建", "Create"], unfinished: ["“{title}”写到一半，还没有新建。", "{title} was begun and isn’t created yet."], untitled: ["没有标题的条目", "An item without a title"],
   goOn: ["接着写", "Go on with it"], discard: ["丢弃", "Throw it away"], elsewhere: ["归到别处", "Put it elsewhere"], belongs: ["归到项目或任务", "Put it in a project or task"], out: ["移出“{title}”", "Take it out of {title}"],
+  versions: ["{name}有两个版本：“{here}”（{mine}）和“{other}”（{theirs}）。", "{name} has two versions: {here} ({mine}) and {other} ({theirs})."], versionsLong: ["{name}有两个版本：这里显示的（{mine}）和下面的另一个（{theirs}）。", "{name} has two versions: the one shown here ({mine}) and the other one below ({theirs})."],
+  keep: ["保留这里的", "Keep the one here"], takeOther: ["换成另一个", "Take the other one"], otherVersion: ["{name}的另一个版本", "The other version of {name}"], wroteBy: ["{who}，{when}", "{who}, {when}"], yes: ["是", "Yes"],
 } satisfies Record<string, Words>;
 
 interface Source {
@@ -198,6 +201,31 @@ export class PageView extends View {
     } });
   }
 
+  wrote(stamp: Stamp | null): Words {
+    if (!stamp) return words.nothing;
+    const { by, at } = stamp, time = new Date(at), when = both(language => `${formatDay(localDay(at) as Day, language)} ${String(time.getHours()).padStart(2, "0")}:${String(time.getMinutes()).padStart(2, "0")}`);
+    return !by.agent && this.workspace === "solo" ? when : fill(words.wroteBy, { who: asWritten(by.agent ? by.agent.id : this.source.nameOf("person", by.person)), when });
+  }
+  version({ path, field }: Rival, { value }: Version): Words {
+    const known = path === field && this.page.data.fields[field], type = this.page.typeOf(field);
+    if (known) return this.said(field, value) ?? words.nothing;
+    if (!hasValue(value)) return words.nothing;
+    return value === true ? words.yes : typeof value === "string" ? pair(type && this.options(type)[value] || { zh: value, en: value }) : asWritten(text(value));
+  }
+  rivals(): Child {
+    const { page, screen } = this;
+    return page.rivals.value.map(rival => {
+      const { path, field, long, here, other } = rival, name = pair(rival.name), stamps = { name, mine: this.wrote(here.wrote), theirs: this.wrote(other.wrote) }, ready = !long || other.text !== undefined, key = `rival:${path}:${other.wrote.act}`;
+      const free = ready && (!page.data.fields[field]?.write || page.may(field)), settle = (take: "this" | "other") => ({ event }: From) => page.settle(rival, take, event);
+      return [
+        h(AlertBar, { key, tone: "warn", text: long ? fill(words.versionsLong, stamps) : fill(words.versions, { ...stamps, here: this.version(rival, here), other: this.version(rival, other) }),
+          ...(free && { exits: [{ label: words.keep, onPress: settle("this") }, { label: words.takeOther, onPress: settle("other") }] as const }) }),
+        long && ready && h(Disclosure, { key: `${key}:text`, title: fill(words.otherVersion, { name }), open: this.#other }, h(Native, { mount: (element: HTMLElement, life: Life) => { screen.writing(life).show(element, { text: other.text!, shape: "long" }); } })),
+      ];
+    });
+  }
+  readonly #other = state(true);
+
   lineWords(line: Line): Words {
     return fill(pair(line.words), Object.fromEntries(Object.entries(line.with ?? {}).map(([name, one]) => [name, typeof one !== "object" ? one : "day" in one ? both(language => formatDay(one.day, language)) : "person" in one ? asWritten(this.source.nameOf("person", one.person)) : one.title])));
   }
@@ -338,6 +366,7 @@ export class PageView extends View {
       this.sentence(said.words, stateWord),
       now.fate === "deleted" && h(AlertBar, { key: "deleted", tone: "warn", text: words.deleted }),
       ...shown.lines.slice(0, 3).map((line, at) => this.line(line, at)),
+      this.rivals(),
       this.troubles(),
       page.question.value ? this.question() : this.steps(this.adds(add, page.parts, (part, close) => this.add(part, close))),
       this.facts(facts),
