@@ -309,17 +309,25 @@ export function parseRepeat(raw: string): RepeatSpec | null {
   const s = raw.trim().toLowerCase();
   if (!s) return null;
   if (s === "daily" || s === "weekdays" || s === "weekly" || s === "biweekly" || s === "monthly") return { kind: s };
-  const m = /^every:(\d{1,3}):(days|weeks|months)$/.exec(s);
-  if (m) {
+  const m = /^every (\d{1,3}) (day|week|month)s?$/.exec(s);
+  if (m && Number(m[1]) >= 1) {
     const n = Math.max(1, Math.min(365, Number(m[1])));
-    return { kind: "every", n, unit: m[2] as "days" | "weeks" | "months" };
+    return { kind: "every", n, unit: `${m[2]}s` as "days" | "weeks" | "months" };
   }
   return null;
 }
 
+export function formatRepeatValue(spec: RepeatSpec): string {
+  if (spec.kind !== "every") return spec.kind;
+  const n = Math.max(1, Math.min(365, Math.round(spec.n) || 1));
+  return `every ${n} ${n === 1 ? spec.unit.slice(0, -1) : spec.unit}`;
+}
+
 export function formatRepeat(raw: string, lang: Language): string {
-  const spec = parseRepeat(raw);
-  if (!spec) return "";
+  const trimmed = raw.trim();
+  if (!trimmed) return "";
+  const spec = parseRepeat(trimmed);
+  if (!spec) return trimmed;
   const table: Readonly<Record<string, Words>> = {
     daily: ["每天", "Daily"],
     weekdays: ["每个工作日", "Weekdays"],

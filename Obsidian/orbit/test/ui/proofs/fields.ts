@@ -422,7 +422,7 @@ export const fields: readonly Proof[] = [
     assert.deepEqual(await screen.run(() => {
       const df = (window as unknown as { df: { due: { value: string }; rep: { value: string } } }).df;
       return [df.due.value, df.rep.value];
-    }), ["2026-10-14", "every:2:weeks"]);
+    }), ["2026-10-14", "every 2 weeks"]);
     await screen.run(() => { delete (window as unknown as { df?: unknown }).df; });
   } },
   { name: "switch and checkbox leave nothing behind after fifty mounts and respect reduced motion", async run({ screen }) {
@@ -598,5 +598,41 @@ export const fields: readonly Proof[] = [
       return { count: rows.length, overlaps, clipped };
     });
     assert.deepEqual(check, { count: 14, overlaps: [], clipped: [] });
+  } },
+  { name: "date field reads dev.23 custom repeats and preserves unrecognized repeat text when changing the date", async run({ screen }) {
+    await screen.run(() => {
+      const d1 = orbit.state("2026-10-08"), r1 = orbit.state("every 3 weeks"), c1: string[][] = [];
+      const d2 = orbit.state("2026-10-08"), r2 = orbit.state("first Monday"), c2: string[][] = [];
+      Object.assign(window, { dr: { d1, r1, c1, d2, r2, c2 } });
+      orbit.stand("dr", () => [
+        orbit.h(orbit.DateField, { label: ["例会", "Meeting"], value: d1, repeat: r1, today: "2026-10-05", onCommit: (a, b, c) => { c1.push([a, b, c]); } }),
+        orbit.h(orbit.DateField, { label: ["月报", "Monthly"], value: d2, repeat: r2, today: "2026-10-05", onCommit: (a, b, c) => { c2.push([a, b, c]); } }),
+      ], "width:360px;padding:16px");
+    });
+    await screen.rest(40);
+    const shown = await screen.run(() => [...document.querySelectorAll("#dr .orbit-date-field-trigger")].map(e => e.textContent ?? ""));
+    assert.match(shown[0]!, /每 3 周/);
+    assert.match(shown[1]!, /first Monday/);
+
+    await screen.click(await screen.at("#dr .orbit-date-field-trigger", 0));
+    await screen.rest(80);
+    await screen.click(await screen.at('[data-day="2026-10-15"]'));
+    await screen.click(await screen.at(".orbit-date-field-slip-foot button:last-child"));
+    await screen.rest(60);
+    assert.deepEqual(await screen.run(() => ({
+      r: (window as unknown as { dr: { r1: { peek(): string }; c1: string[][] } }).dr.r1.peek(),
+      c: (window as unknown as { dr: { r1: { peek(): string }; c1: string[][] } }).dr.c1,
+    })), { r: "every 3 weeks", c: [["2026-10-15", "", "every 3 weeks"]] });
+
+    await screen.click(await screen.at("#dr .orbit-date-field-trigger", 1));
+    await screen.rest(80);
+    await screen.click(await screen.at('[data-day="2026-10-16"]'));
+    await screen.click(await screen.at(".orbit-date-field-slip-foot button:last-child"));
+    await screen.rest(60);
+    assert.deepEqual(await screen.run(() => ({
+      r: (window as unknown as { dr: { r2: { peek(): string }; c2: string[][] } }).dr.r2.peek(),
+      c: (window as unknown as { dr: { r2: { peek(): string }; c2: string[][] } }).dr.c2,
+    })), { r: "first Monday", c: [["2026-10-16", "", "first Monday"]] });
+    await screen.run(() => { delete (window as unknown as { dr?: unknown }).dr; });
   } },
 ];

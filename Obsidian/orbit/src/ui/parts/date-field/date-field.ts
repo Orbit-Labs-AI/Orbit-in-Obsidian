@@ -5,12 +5,12 @@ import { hint } from "../../hint.ts";
 import { Icon } from "../../icon.ts";
 import { claimKeys, composing, openLayer, type Layer } from "../../layers.ts";
 import { s } from "../../schema.ts";
-import type { Words } from "../../words.ts";
+import { asWritten, type Words } from "../../words.ts";
 import { Button } from "../button/button.ts";
 import { UnfoldingAction } from "../unfolding-action/unfolding-action.ts";
 import {
   addDays, addMonths, CN_HOLIDAYS, daysInMonth, formatDay, formatIso, formatMonthTitle, formatRelativeOffset,
-  formatRepeat, formatSpokenDay, inRange, isDay, MAX_DAY, MIN_DAY, mondayIndex, monthStart, parseIsoParts,
+  formatRepeat, formatRepeatValue, formatSpokenDay, inRange, isDay, MAX_DAY, MIN_DAY, mondayIndex, monthStart, parseIsoParts,
   parseNaturalDate, parseRepeat, quickDateChoices, todayDay, type DateCue, type Day, type DayMark,
 } from "./calendar.ts";
 
@@ -78,7 +78,8 @@ const DateSlip = component({
   const pendingDay = state<Day>(isDay(start.savedDate) ? start.savedDate : "");
   const pendingTime = state(start.savedTime);
   const parsedRep = parseRepeat(start.savedRepeat);
-  const pendingRepeatKind = state(parsedRep ? parsedRep.kind : "");
+  const rawRepeat = !parsedRep && start.savedRepeat.trim() ? start.savedRepeat : "";
+  const pendingRepeatKind = state(parsedRep ? parsedRep.kind : rawRepeat ? "__raw__" : "");
   const customN = state(parsedRep?.kind === "every" ? String(parsedRep.n) : "2");
   const customUnit = state<"days" | "weeks" | "months">(parsedRep?.kind === "every" ? parsedRep.unit : "weeks");
   const activeDay = state<Day>(initialDay);
@@ -90,9 +91,10 @@ const DateSlip = component({
   const currentRepeatString = (): string => {
     const kind = pendingRepeatKind.peek();
     if (!kind) return "";
+    if (kind === "__raw__") return rawRepeat;
     if (kind !== "every") return kind;
     const n = Math.max(1, Math.min(365, Math.round(Number(customN.peek()) || 1)));
-    return `every:${n}:${customUnit.peek()}`;
+    return formatRepeatValue({ kind: "every", n, unit: customUnit.peek() });
   };
 
   claimKeys(ui.ground, ui.life, event => {
@@ -313,7 +315,7 @@ const DateSlip = component({
       withRepeat && createElement("div", ui.at("extra-col"),
         createElement("span", { ...ui.at("extra-label"), id: ui.id("rep-label") }, ui.say("repeatLabel")),
         createElement("div", { ...ui.at("rep-chips"), role: "radiogroup", "aria-labelledby": ui.id("rep-label") },
-          REPEAT_PRESETS.map(p => createElement("button", {
+          [...REPEAT_PRESETS, ...(rawRepeat ? [{ id: "__raw__", label: asWritten(rawRepeat.trim()) }] : [])].map(p => createElement("button", {
             ...ui.at("rep-btn", { on: pendingRepeatKind.value === p.id }),
             key: p.id || "none",
             type: "button",
