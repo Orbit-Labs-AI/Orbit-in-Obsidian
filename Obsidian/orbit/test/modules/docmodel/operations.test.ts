@@ -1,10 +1,11 @@
 import assert from "node:assert/strict"
 import test from "node:test"
-import { docmodelModule, getBlocks, getOutline, patchNote } from "../../../src/contracts/docmodel.ts"
-import type { NoteRefusal } from "../../../src/contracts/docmodel.ts"
+import { docmodelModule, getBlocks, getOutline, growingAnswers, patchNote } from "../../../src/contracts/docmodel.ts"
+import type { GrowingAnswer, GrowingAnswers, NoteRefusal } from "../../../src/contracts/docmodel.ts"
 import { documentModule, ensureFile } from "../../../src/contracts/document.ts"
 import { files, offer, pages, Refusal } from "../../../src/kernel/index.ts"
 import type { Call, FileInfo, Files, Module, Of, Setup } from "../../../src/kernel/index.ts"
+import { growingIn } from "../../../src/ui/note-layer/index.ts"
 import { Device, World } from "../../kit/world/world.ts"
 import type { Cut } from "../../kit/world/world.ts"
 import { Crash, MemoryPages } from "./pages.ts"
@@ -178,6 +179,34 @@ test("the same key of a person and of his agent are two pieces of work", { tags:
   assert.ok(one.pages.files.get(DELTA)!.endsWith("From the agent.\n\nFrom Ada.\n"))
   assert.equal((await one.refused(input("Something else."))).code, "reused")
   await one.close()
+})
+
+test("another module lets an answer grow in a note, and a caller that ends takes an unfinished one with it", { tags: ["docmodel.drafts"] }, async () => {
+  const one = await desk(), pane = one.pages.open(DELTA), { version, blocks } = await one.read({ file: DELTA, words: "tonnes" })
+  let answers: GrowingAnswers | undefined
+  one.orbit.me.items(growingAnswers, items => { answers = items[0]?.code })
+  await one.world.finish(one.orbit.part("docmodel").start())
+  await one.world.run()
+  const begin = async (key: string, signal?: AbortSignal) => {
+    const answer = await one.world.finish(answers!.begin({ file: DELTA, at: blocks[0]!.at, since: version, where: "after", key }, one.orbit.as({ person: "ada", agent: { id: "alphaino" } } as never, "tool", signal)))
+    assert.ok("push" in answer, JSON.stringify(answer))
+    return answer as GrowingAnswer
+  }
+  const answer = await begin("a")
+  answer.push("A third of it.")
+  assert.equal(pane.text, TEXT)
+  assert.equal(growingIn(pane).length, 1)
+  const done = await one.world.finish(answer.finish())
+  assert.ok("saved" in done && done.saved)
+  assert.equal(pane.text, TEXT.replace("tonnes.", "tonnes.\n\nA third of it."))
+  const stop = new AbortController(), other = await begin("b", stop.signal)
+  other.push("Half a sen")
+  stop.abort()
+  assert.equal(other.state, "dropped")
+  await begin("c")
+  await one.close()
+  assert.equal(growingIn(pane).length, 0, "the module has ended")
+  assert.equal(one.pages.files.get(DELTA)!.includes("Half"), false)
 })
 
 test("without a way into notes the operations say so", { tags: ["docmodel.patch"] }, async () => {

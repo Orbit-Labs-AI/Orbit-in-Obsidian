@@ -1,4 +1,4 @@
-import { collection, contract, flag, list, maybe, one, operation, orNull, pages, point, shape, text, whole, writes } from "../kernel/index.ts";
+import { collection, contract, flag, give, list, maybe, one, operation, orNull, pages, point, shape, text, whole, writes } from "../kernel/index.ts";
 import type { Caller, Of, Words } from "../kernel/index.ts";
 
 const PLACE = 2_000;
@@ -212,7 +212,7 @@ export interface NoteRefused { readonly refused: readonly NoteRefusal[]; readonl
 export interface GrowingRequest {
   /** Path of the note or its lasting key. */
   readonly file: string;
-  /** The block it belongs to, as docmodel.get named it. */
+  /** The block it belongs to, as docmodel.get named it; empty for the end of the note. */
   readonly at: string;
   /** The version in which `at` was named. */
   readonly since?: string | undefined;
@@ -223,7 +223,6 @@ export interface GrowingRequest {
 }
 /** An answer that is shown in the note while it grows, and is no part of the note before `finish`. Once it has ended, every call does nothing. */
 export interface GrowingAnswer {
-  readonly key: string;
   readonly text: string;
   /** `homeless`: its block is gone or can't be told apart any more; it stays visible, and `finish` is refused with the places that may be meant. */
   readonly state: "open" | "homeless" | "written" | "dropped";
@@ -261,7 +260,8 @@ export const docmodelModule = contract({
   what: { en: "Reads notes as blocks and is the only one that writes into them, exactly where it was meant.", zh: "按块读取笔记，并作为唯一的写入途径，只改指定的位置。" },
   collections: [intents],
   operations: { getBlocks, getOutline, patchNote, keepIntent },
-  points: [noteRegions],
+  points: [growingAnswers, noteRegions],
+  gives: [give(growingAnswers, { id: "docmodel.growing", feature: "docmodel.drafts", data: {} })],
   skill: {
     en: "To change a note: docmodel.get-outline if it is long, docmodel.get for the part you need, then docmodel.patch with `since` = the version you read and `at` = the places you were given. Copy places, never make them up. Prefer `words` for a small change. If it is refused, nothing was written: the refusal gives the fresh version, place and text, so decide again with these and call once more. Never retype a whole note to change a part of it.",
     zh: "修改笔记时：笔记较长先用 docmodel.get-outline，再用 docmodel.get 读需要的部分，然后调用 docmodel.patch，since 填读到的 version，at 照抄得到的位置，不要自己编造。小改动优先用 words。被拒绝表示什么都没有写入，提示中会给出最新的版本、位置和文字，据此重新判断后再调用一次。不要为了改一处而重写整篇笔记。",

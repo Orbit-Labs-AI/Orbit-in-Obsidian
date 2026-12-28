@@ -54,6 +54,12 @@ export interface Host {
   readonly guards: () => readonly Guard[]
   readonly intents: { get(key: string): Intent | undefined; set(key: string, intent: Intent, from: Caller | undefined): Promise<void> }
   exists(path: string): boolean
+  /** Runs once, soon, however often it is asked for under this name. */
+  soon(name: string, run: () => void): void
+  /** What stands above an answer whose block is gone. */
+  readonly lost: string
+  /** Draws an answer that grows; `blocks` are its parts of this moment. */
+  mount(box: HTMLElement, path: string, blocks: () => readonly string[], grown: () => void): { draw(): void; end(): void }
   /** The lasting key of a note, if it has one. */
   keyOf(path: string): string | null
 }

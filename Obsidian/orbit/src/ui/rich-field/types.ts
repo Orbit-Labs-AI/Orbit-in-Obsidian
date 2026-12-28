@@ -150,7 +150,7 @@ export interface Fields {
   field(host: FieldHost, parent: HTMLElement, options: FieldOptions): Field;
   composer(host: FieldHost, parent: HTMLElement, options: ComposerOptions): Composer;
   text(host: FieldHost, parent: HTMLElement, options: TextOptions): Text;
-  show(host: FieldHost, parent: HTMLElement, options: ShowOptions): Component;
+  show(host: FieldHost, parent: HTMLElement, options: ShowOptions): Component & { update(text: string): Promise<void> };
 }
 
 export interface Asking<T = unknown> {

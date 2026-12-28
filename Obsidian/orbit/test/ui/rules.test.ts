@@ -24,6 +24,7 @@ const allowed: Record<string, readonly string[]> = {
   "src/ui/shell/shell.ts": ["window", "activeWindow", "setTimeout"],
   "src/ui/shell/press.ts": ["Event"],
   "src/ui/rich-field/plain.ts": ["addEventListener"],
+  "src/modules/docmodel/draft.ts": ["addEventListener"],
   "src/modules/export/pdf/dialog.ts": ["addEventListener", "aria-label"],
   "src/modules/export/pdf/engine.ts": ["window", "globalThis", "setTimeout", "document", "innerHTML", "MutationObserver", "addEventListener"],
   "src/modules/export/pdf/layout.ts": ["navigator", "document"],

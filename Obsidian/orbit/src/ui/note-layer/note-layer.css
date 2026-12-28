@@ -1,0 +1,29 @@
+@layer orbit.parts {
+  .orbit-growing {
+    margin-block: calc(var(--orbit-text) * 0.5);
+    padding: calc(var(--orbit-text) * 0.5) calc(var(--orbit-text) * 0.75);
+    border-radius: var(--orbit-round);
+    background: var(--orbit-near);
+    color: var(--orbit-ink);
+    white-space: normal;
+    cursor: default;
+  }
+  .orbit-growing[data-lost] {
+    background: none;
+    outline: 1px dashed var(--orbit-edge);
+    outline-offset: -1px;
+  }
+  .orbit-growing-lost {
+    margin-block-end: calc(var(--orbit-text) * 0.5);
+    color: var(--orbit-soft);
+    font-size: var(--orbit-small);
+  }
+  .orbit-growing > .orbit-shown.markdown-rendered {
+    padding: 0 !important;
+    font-size: inherit !important;
+    line-height: inherit !important;
+  }
+  .orbit-growing > .orbit-shown + .orbit-shown {
+    margin-block-start: 1em;
+  }
+}

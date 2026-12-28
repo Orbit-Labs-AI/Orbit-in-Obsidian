@@ -1,11 +1,15 @@
 import { docmodelModule, intents, keepIntent, noteRegions } from "../../contracts/docmodel.ts"
 import type { NoteEdit, NoteRegion } from "../../contracts/docmodel.ts"
+import { fields } from "../../contracts/editor.ts"
 import { fileRegister } from "../../contracts/document.ts"
 import type { FileKey, FileRegister } from "../../contracts/document.ts"
-import { digest, files, filesChanged, implement, pages } from "../../kernel/index.ts"
-import type { By, Item } from "../../kernel/index.ts"
+import { digest, files, filesChanged, implement, pages, Refusal } from "../../kernel/index.ts"
+import type { By, Item, Pane } from "../../kernel/index.ts"
 import { placeOf, read, spanOf } from "../../shared/markdown/place.ts"
 import type { Place, Version } from "../../shared/markdown/place.ts"
+import { GrowingText } from "../../ui/note-layer/answer.ts"
+import { onNoteEditor } from "../../ui/note-layer/index.ts"
+import { Draft } from "./draft.ts"
 import { Notes, versionOf } from "./notes.ts"
 import { HERE, proveInSource } from "./prove.ts"
 import { outlineOf, readPage } from "./reading.ts"
@@ -13,6 +17,8 @@ import type { Edit, Guard, Patched } from "./types.ts"
 import { elsewhere, mistake, noNote, onItsWay, refuse, stale } from "./words.ts"
 
 const nameOf = (path: string) => path.split("/").at(-1)!.replace(/\.md$/i, "").toLowerCase()
+/** Once in two frames is as often as somebody can read. */
+const SOON = 32
 const isWhole = (at: string | undefined) => at === undefined || at === "" || at === "/"
 /** One key of two people, or of a person and his agent, is two pieces of work. */
 const keyOfWork = ({ person, agent }: By, key: string) => digest(JSON.stringify([person, agent?.id ?? null, key]))
@@ -21,11 +27,19 @@ export default implement(docmodelModule, context => {
   let register: FileRegister | undefined, guards: readonly Guard[] = [], regions: readonly Item<{ readonly use: string }, (text: string) => Iterable<NoteRegion>>[] = []
   context.defer(context.items(fileRegister, items => { register = items[0]?.code }))
   context.defer(context.items(noteRegions, items => { regions = items }))
+  const due = new Set<string>(), arrived = new Set<Pane>()
   const vault = context.has(files) ? context.use(files) : undefined
   const notes = context.has(pages) ? new Notes({
     pages: context.use(pages), signal: context.signal, guards: () => guards,
     exists: path => vault?.get(path) !== undefined,
     keyOf: path => register?.keyOf(path) ?? null,
+    soon(name, run) { if (!due.has(name)) { due.add(name); context.work.after(SOON, name, () => { due.delete(name); run() }) } },
+    lost: context.say({ en: "The paragraph this answers is no longer here. It is not in the note yet.", zh: "所回答的段落已不在这里，这段回答还没有写入笔记。" }),
+    mount(box, path, blocks, grown) {
+      const ends: (() => void)[] = [], shown = context.use(fields)({ own: end => { ends.push(end); return () => { ends.splice(ends.indexOf(end), 1) } } })
+      const drawn = new GrowingText(box, (parent, text) => shown.show(parent, { text, shape: "long", note: path }), grown)
+      return { draw: () => drawn.draw(blocks()), end: () => { drawn.end(); for (const end of ends.splice(0)) end() } }
+    },
     intents: {
       get(key) {
         const row = context.get(intents, key)
@@ -34,6 +48,8 @@ export default implement(docmodelModule, context => {
       async set(key, intent, from) { await from!.call(keepIntent, { ...intent, key, back: JSON.stringify(intent.back) }) },
     },
   }) : undefined
+  if (notes) context.defer(() => notes.end())
+  if (notes) context.defer(onNoteEditor(pane => { arrived.add(pane); context.work.after(SOON, "arrived", () => { for (const one of [...arrived]) { arrived.delete(one); notes.opened(one) } }) }))
   context.hear(filesChanged, ({ moved }) => { for (const { from, to } of moved) notes?.renamed(from, to) })
 
   function noteAt(asked: string): string {
@@ -87,6 +103,17 @@ export default implement(docmodelModule, context => {
   }
 
   return {
+    gives: {
+      "docmodel.growing": {
+        async begin({ file, at, since, where, key }, caller) {
+          if (!notes) throw new Refusal("off", pages.missing)
+          const path = noteAt(file)
+          await loadGuards()
+          const begun = await notes.begin({ path, at: isWhole(at) ? HERE as string as Place : placeIn(path, at, 0), since: since as Version | undefined, where, by: caller.by, from: caller, key: keyOfWork(caller.by, key) })
+          return begun instanceof Draft ? begun : { version: begun.version, refused: begun.refused }
+        },
+      },
+    },
     operations: {
       async getOutline({ file }, { by }) {
         const { path, tree, version } = await reading(file, by)

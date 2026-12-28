@@ -1,43 +1,134 @@
 import { isolateHistory } from "@codemirror/commands";
-import { StateField, Transaction } from "@codemirror/state";
-import type { ChangeSet, EditorState, Extension, TransactionSpec } from "@codemirror/state";
+import { StateEffect, StateField, Transaction } from "@codemirror/state";
+import type { ChangeSet, EditorState, Extension, StateEffectType, Text, TransactionSpec } from "@codemirror/state";
+import { Decoration, EditorView, ViewPlugin, WidgetType } from "@codemirror/view";
+import type { DecorationSet } from "@codemirror/view";
 import type { Pane } from "../../kernel/index.ts";
 
 const KEPT = 10_000;
 const EXACT = ["input", "delete", "move", "undo", "redo", "orbit.write", "orbit.mirror"];
 
 /** One change of an editor and the one before it. `isExact`: these are the very keys that somebody pressed, not a comparison of two texts. */
-export interface Edited { readonly changes: ChangeSet | null; readonly isExact: boolean; readonly count: number; before: Edited | null }
-const start = (): Edited => ({ changes: null, isExact: false, count: 0, before: null });
+export interface Edited { readonly doc: Text; readonly changes: ChangeSet | null; readonly isExact: boolean; readonly count: number; before: Edited | null }
+const start = (doc: Text): Edited => ({ doc, changes: null, isExact: false, count: 0, before: null });
 
 const edited = StateField.define<Edited>({
-  create: start,
+  create: ({ doc }) => start(doc),
   update(last, tr) {
     if (!tr.docChanged) return last;
-    const from = last.count < KEPT ? last : start();
-    return { changes: tr.changes, isExact: EXACT.some(event => tr.isUserEvent(event)), count: from.count + 1, before: from };
+    const from = last.count < KEPT ? last : start(tr.startState.doc);
+    return { doc: tr.newDoc, changes: tr.changes, isExact: EXACT.some(event => tr.isUserEvent(event)), count: from.count + 1, before: from };
   },
 });
 
 const stateOf = (pane: Pane) => pane.state as unknown as EditorState;
 export const lastEdit = (pane: Pane): Edited | null => stateOf(pane).field(edited, false) ?? null;
 
-/** What was changed in this editor since then, first to last. null: that can't be told. */
-export function editsSince(pane: Pane, mark: Edited): readonly { readonly changes: ChangeSet; readonly isExact: boolean }[] | null {
-  const edits: { changes: ChangeSet; isExact: boolean }[] = [];
-  for (let at = lastEdit(pane); at; at = at.before) {
-    if (at === mark) return edits.reverse();
-    if (at.changes) edits.push({ changes: at.changes, isExact: at.isExact });
+/** The keys that were pressed in this editor from the one text to the other. */
+function pressed(pane: Pane, from: Text, to: Text): Edited[] | null {
+  for (let last = lastEdit(pane); last; last = last.before) {
+    if (!last.doc.eq(to)) continue;
+    const keys: Edited[] = [];
+    for (let at: Edited | null = last; at; at = at.before) {
+      if (keys.length && at.doc.eq(from)) return keys.reverse();
+      if (!at.isExact) break;
+      keys.push(at);
+    }
   }
   return null;
 }
 
-/** One step of undo of its own: neither the typing before nor the typing after joins it. */
-export const asOneStep = (changes: TransactionSpec["changes"]): TransactionSpec =>
-  ({ ...(changes && { changes }), userEvent: "orbit.write", annotations: isolateHistory.of("full") });
+/** What was changed in the first editor since then, first to last. What another editor of the note has handed on counts as it was typed there. null: that can't be told. */
+export function editsSince([pane, ...others]: readonly Pane[], mark: Edited): readonly { readonly changes: ChangeSet; readonly isExact: boolean }[] | null {
+  const steps: Edited[][] = [];
+  for (let at = pane ? lastEdit(pane) : null; at; at = at.before) {
+    if (at === mark) return steps.reverse().flat().map(({ changes, isExact }) => ({ changes: changes!, isExact }));
+    const { before, doc, isExact } = at;
+    let keys: Edited[] | null = null;
+    if (!isExact && before) for (const other of others) if ((keys = pressed(other, before.doc, doc))) break;
+    if (at.changes) steps.push(keys ?? [at]);
+  }
+  return null;
+}
+
+/** Beside which block an answer is shown, and what draws it there. It is no part of the text. */
+export interface Growing {
+  readonly key: string;
+  readonly from: number;
+  readonly to: number;
+  readonly where: "before" | "after";
+  /** Its block is gone. */
+  readonly isLost: boolean;
+  /** What is said then. */
+  readonly lost: string;
+  /** Draws into the box; `grown` tells the editor that its height has changed. Gives back what ends it. */
+  mount(box: HTMLElement, grown: () => void): () => void;
+}
+const show: StateEffectType<Growing> = StateEffect.define<Growing>();
+const hide: StateEffectType<string> = StateEffect.define<string>();
+
+class Answer extends WidgetType {
+  readonly of: Growing;
+  constructor(of: Growing) { super(); this.of = of; }
+  override eq(other: Answer) { return other.of.key === this.of.key && other.of.mount === this.of.mount && other.of.isLost === this.of.isLost; }
+  override toDOM(view: EditorView) {
+    const box = view.dom.ownerDocument.createElement("div");
+    box.className = "orbit-growing";
+    box.toggleAttribute("data-lost", this.of.isLost);
+    box.setAttribute("aria-busy", "true");
+    if (this.of.isLost) {
+      const words = box.appendChild(view.dom.ownerDocument.createElement("div"));
+      words.className = "orbit-growing-lost";
+      words.textContent = this.of.lost;
+    }
+    ends.set(box, this.of.mount(box, () => view.requestMeasure()));
+    return box;
+  }
+  override destroy(box: HTMLElement) { ends.get(box)?.(); ends.delete(box); }
+}
+const ends = new WeakMap<HTMLElement, () => void>();
+
+interface Drawn { readonly growing: readonly Growing[]; readonly marks: DecorationSet }
+const seatOf = ({ doc }: EditorState, { from, to, where }: Growing) => (where === "before" ? doc.lineAt(from).from : doc.lineAt(to).to);
+const answers = StateField.define<Drawn>({
+  create: () => ({ growing: [], marks: Decoration.none }),
+  update(value, tr) {
+    let { growing } = value;
+    if (tr.docChanged && growing.length) growing = growing.map(one => {
+      const from = tr.changes.mapPos(one.from, 1), to = tr.changes.mapPos(one.to, -1);
+      return to > from || one.from === one.to ? { ...one, from: Math.min(from, to), to } : { ...one, from: to, to, isLost: true };
+    });
+    for (const effect of tr.effects) {
+      if (effect.is(show)) growing = growing.some(({ key }) => key === effect.value.key) ? growing.map(one => (one.key === effect.value.key ? effect.value : one)) : [...growing, effect.value];
+      else if (effect.is(hide)) growing = growing.filter(({ key }) => key !== effect.value);
+    }
+    if (growing === value.growing) return value;
+    const marks = growing.map((one, i) => Decoration.widget({ widget: new Answer(one), block: true, side: one.where === "before" ? i - growing.length : i + 1 }).range(seatOf(tr.state, one)));
+    return { growing, marks: Decoration.set(marks, true) };
+  },
+  provide: field => EditorView.decorations.from(field, ({ marks }) => marks),
+});
+export const growingIn = (pane: Pane): readonly Growing[] => stateOf(pane).field(answers, false)?.growing ?? [];
+export const showGrowing = (pane: Pane, one: Growing) => pane.dispatch({ effects: show.of(one) });
+export const hideGrowing = (pane: Pane, key: string) => { if (growingIn(pane).some(one => one.key === key)) pane.dispatch({ effects: hide.of(key) }); };
+
+const listeners = new Set<(pane: Pane) => void>();
+/** Tells of every editor that begins to show a note, also when it goes from one note to the next; the editor is only being built then. */
+export function onNoteEditor(tell: (pane: Pane) => void): () => void {
+  listeners.add(tell);
+  return () => { listeners.delete(tell); };
+}
+const arrivals = ViewPlugin.define(view => {
+  for (const tell of [...listeners]) tell(view);
+  return {};
+});
+
+/** One step of undo of its own: neither the typing before nor the typing after joins it. `ends`: the answer that these changes put into the text. */
+export const asOneStep = (changes: TransactionSpec["changes"], ends?: string): TransactionSpec =>
+  ({ ...(changes && { changes }), ...(ends !== undefined && { effects: hide.of(ends) }), userEvent: "orbit.write", annotations: isolateHistory.of("full") });
 /** Without a step of undo: in further editors of the note, and for what Orbit writes by itself. */
-export const asMirror = (changes: TransactionSpec["changes"]): TransactionSpec =>
-  ({ ...(changes && { changes }), userEvent: "orbit.mirror", annotations: Transaction.addToHistory.of(false) });
+export const asMirror = (changes: TransactionSpec["changes"], ends?: string): TransactionSpec =>
+  ({ ...(changes && { changes }), ...(ends !== undefined && { effects: hide.of(ends) }), userEvent: "orbit.mirror", annotations: Transaction.addToHistory.of(false) });
 
 /** For every editor of a note. */
-export const noteLayer: Extension = [edited];
+export const noteLayer: Extension = [edited, answers, arrivals];
