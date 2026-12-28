@@ -173,9 +173,23 @@ test("example contract projects all five items with file and handler, stays test
 
 test("readTests never marks a feature proven without a validated proof reader", () => {
   const files = [{ testFile: "test/modules/shelf/a.test.ts", source: 'test("x", { tags: ["shelf.pin"] }, () => {})' }];
-  assert.equal(readTests(files).tests.get("shelf.pin"), "named");
+  const res = readTests(files);
+  assert.deepEqual(res.errors, []);
+  assert.equal(res.tests.get("shelf.pin"), "named");
   assert.equal(readTests(files, () => false).tests.get("shelf.pin"), "named");
   assert.equal(readTests(files, (id, list) => id === "shelf.pin" && list.includes("test/modules/shelf/a.test.ts")).tests.get("shelf.pin"), "passed");
+});
+
+test("readTests collects unreadable test tags as errors and keeps reading later files", () => {
+  const res = readTests([
+    { testFile: "test/modules/shelf/bad1.test.ts", source: 'const tags = ["shelf.pin"]; test("a", { tags }, () => {})' },
+    { testFile: "test/modules/shelf/good.test.ts", source: 'test("ok", { tags: ["shelf.pin"] }, () => {})' },
+    { testFile: "test/modules/shelf/bad2.test.ts", source: 'test("b", { tags: ["bad tag"] }, () => {})' },
+  ]);
+  assert.equal(res.tests.get("shelf.pin"), "named");
+  assert.equal(res.errors.length, 2);
+  assert.match(res.errors[0]!, /test\/modules\/shelf\/bad1\.test\.ts: line 1: write tags as an array of plain strings/);
+  assert.match(res.errors[1]!, /test\/modules\/shelf\/bad2\.test\.ts: line 1: invalid test tag/);
 });
 
 test("projectContract reads Core Contract kinds, handlers, refs, labels, Collection.label, Setting replaces objects, and checks section order", () => {
@@ -519,4 +533,30 @@ test("validateMergeRows catches every staging merge defect and splitMerge conver
   checkErr([row("shelf.a", { solo: "sometimes" })], /give what, solo/);
   checkErr([row("shelf.a", { fate: "drop" })], /set fate and give why/);
   checkErr([row("shelf.a", { fate: "new", from: ["work/shelf.a"] })], /list survey\/id keys in from; only new uses \[\]/);
+});
+
+test("operation.with allows an optional cross-module operation without needs, while still refusing undeclared targets", () => {
+  const { input } = sample();
+  const deskContract: ContractLike = {
+    id: "desk",
+    name: { zh: "书桌", en: "Desk" },
+    operations: {
+      add: { kind: "operation", id: "desk.add", feature: "desk.add", name: { zh: "放到书桌", en: "Add to desk" }, with: [{ id: "shelf.pin" }] },
+    },
+  };
+  const desk = projectContract(deskContract, [{ id: "desk.add", zh: "放到书桌", en: "Add to desk", what: "Place an item on desk." }]);
+  assert.deepEqual(desk.errors, []);
+  const ok = check({ ...input, modules: [...input.modules, desk.module] } as unknown as RegistryInput);
+  assert.deepEqual(ok.errors, []);
+
+  const brokenContract: ContractLike = {
+    id: "desk",
+    name: { zh: "书桌", en: "Desk" },
+    operations: {
+      add: { kind: "operation", id: "desk.add", feature: "desk.add", name: { zh: "放到书桌", en: "Add to desk" }, with: [{ id: "shelf.ghost" }] },
+    },
+  };
+  const broken = projectContract(brokenContract, [{ id: "desk.add", zh: "放到书桌", en: "Add to desk", what: "Place an item on desk." }]);
+  const bad = check({ ...input, modules: [...input.modules, broken.module] } as unknown as RegistryInput);
+  assert.match(bad.errors.join("\n"), /operation:desk\.add: declare operation:shelf\.ghost or fix the reference/);
 });
