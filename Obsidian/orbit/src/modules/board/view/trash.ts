@@ -25,7 +25,7 @@ export const Trash = component({
   ]
   const own = {
     label: words.title, place: "board/trash", facts, empty: words.empty, id: (row: InTrash) => row.key, name: (row: InTrash) => row.title, parent: (row: InTrash) => row.parent, sign: (row: InTrash) => h(StateMark, { state: row.status, words: "none" }), onOpen: (row: InTrash) => board.open(row),
-    actions: (row: InTrash) => row.may ? [{ id: "restore", icon: "archive-restore", label: words.restore, onPress: ({ event }: From) => board.restore(row, event) }] : [],
+    actions: (row: InTrash) => board.mayRestore(row) ? [{ id: "restore", icon: "archive-restore", label: words.restore, onPress: ({ event }: From) => board.restore(row, event) }] : [],
   }
   return () => {
     const found = board.inTrash.value

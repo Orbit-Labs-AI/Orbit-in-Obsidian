@@ -1,4 +1,4 @@
-import { tasks, type Task, type TaskAction, type TaskKey } from "../../contracts/task.ts";
+import { restoreTask, tasks, type Task, type TaskAction, type TaskKey } from "../../contracts/task.ts";
 import type { Look } from "../../kernel/index.ts";
 import { closed } from "../../shared/tasks.ts";
 import { rights } from "./rights.ts";
@@ -10,9 +10,10 @@ export class Trash {
   readonly #below = new Map<TaskKey, Task[]>();
   readonly #may: (row: Task, action: TaskAction) => boolean;
 
-  constructor(work: Work, look: Look, all: Iterable<Task> = look.deletedOf(tasks)) {
+  constructor(work: Work, look: Look & { may?: (operation: typeof restoreTask, input?: { readonly tasks: readonly TaskKey[] }) => { readonly yes: boolean } }, all: Iterable<Task> = look.deletedOf(tasks)) {
     this.rows = [...all].filter(row => work.deleted(look, row.key));
-    this.#may = (row, action) => rights(work.context, look, look.by, row, action === "restore").may(action);
+    this.#may = (row, action) => rights(work.context, look, look.by, row, action === "restore").may(action)
+      && (action !== "restore" || (look.may?.(restoreTask, { tasks: [row.key] }).yes ?? true));
     const rows = new Map(this.rows.map(row => [row.key, row]));
     for (const row of this.rows) {
       const met = new Set([row.key]);
