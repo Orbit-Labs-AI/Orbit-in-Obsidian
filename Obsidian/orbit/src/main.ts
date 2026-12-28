@@ -1,23 +1,34 @@
 import { Plugin } from "obsidian";
-import { ExportPdfModule } from "./modules/export/pdf/module.ts";
+import { ExportModule, type ExportRunInput, type ExportRunOutput } from "./modules/export/index.ts";
+import type { ExportPdfModule } from "./modules/export/pdf/module.ts";
 import { createObsidianExportAdapter } from "./platform/export-adapter.ts";
+import { createObsidianWordAdapter } from "./platform/word-adapter.ts";
 
 export default class Orbit extends Plugin {
+  exportModule: ExportModule | null = null;
   exportPdf: ExportPdfModule | null = null;
 
   override async onload(): Promise<void> {
     const adapter = createObsidianExportAdapter(this);
-    const pdf = new ExportPdfModule(adapter);
-    this.exportPdf = pdf;
-    await pdf.start();
+    const wordAdapter = createObsidianWordAdapter(this);
+    const mod = new ExportModule(adapter, wordAdapter);
+    this.exportModule = mod;
+    this.exportPdf = mod.pdf;
+    await mod.start();
+  }
+
+  runExport(input: ExportRunInput): Promise<ExportRunOutput> {
+    if (!this.exportModule) throw new Error("Export module is not loaded.");
+    return this.exportModule.run(input);
   }
 
   override onExternalSettingsChange(): void {
-    void this.exportPdf?.onExternalSettingsChange();
+    void this.exportModule?.onExternalSettingsChange();
   }
 
   override onunload(): void {
-    this.exportPdf?.stop();
+    this.exportModule?.stop();
+    this.exportModule = null;
     this.exportPdf = null;
   }
 }

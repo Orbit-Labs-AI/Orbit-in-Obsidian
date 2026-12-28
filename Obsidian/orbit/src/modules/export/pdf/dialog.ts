@@ -7,10 +7,45 @@ import type {
   PdfSettings,
 } from "../../../platform/export-adapter.ts";
 import { PrintDocument, sleep, type PdfEngineHost } from "./engine.ts";
-import type { TranslateFn } from "./i18n.ts";
+import { isZhLanguage, type TranslateFn } from "./i18n.ts";
 import { fontChoices, num, parsePageRange } from "./layout.ts";
 import { PdfPreview, type PdfPreviewInfo } from "./preview.ts";
 import { DEFAULT_SETTINGS, MAX_PAGE_MM, PLUGIN_KEYS, clamp, settingsKey } from "./settings.ts";
+
+export type ExportDialogFormat = "pdf" | "docx";
+
+export interface ExportDialogWordSummary {
+  readonly title: string;
+  readonly language: string;
+  readonly fileName: string;
+  readonly stats: {
+    readonly notes: number;
+    readonly headings: number;
+    readonly tables: number;
+    readonly formulas: number;
+    readonly pictures: number;
+    readonly footnotes: number;
+  };
+  readonly omissions: readonly {
+    readonly kind: string;
+    readonly count: number;
+    readonly message: { readonly zh: string; readonly en: string };
+  }[];
+}
+
+export interface ExportDialogWordSupport {
+  readonly pdfAvailable: boolean;
+  readonly canOpenAfterExport: boolean;
+  inspect(files: readonly ExportNoteRef[], title: string): Promise<ExportDialogWordSummary>;
+  exportNotes(options: {
+    readonly files: readonly ExportNoteRef[];
+    readonly title: string;
+    readonly multiMode: "merge" | "separate";
+    readonly openAfterExport: boolean;
+    readonly onProgress?: (done: number, total: number) => void;
+    readonly signal?: AbortSignal;
+  }): Promise<{ readonly written: readonly string[]; readonly bytes: number }>;
+}
 
 export interface ExportDialogOwner {
   readonly adapter: ExportHostAdapter;
@@ -18,6 +53,7 @@ export interface ExportDialogOwner {
   readonly dialogs: Set<ExportDialogController>;
   readonly settings: PdfSettings;
   readonly t: TranslateFn;
+  readonly word?: ExportDialogWordSupport;
   rememberSettings(settings: PdfSettings | null, dir?: string): Promise<void>;
   exportSeparately(
     files: readonly ExportNoteRef[],
@@ -598,24 +634,43 @@ export class ExportDialogController {
   private modal: ExportModalHandle | null = null;
   private modalEl!: HTMLElement;
   private contentEl!: HTMLElement;
+  format: ExportDialogFormat = "pdf";
+  private headingEl!: HTMLHeadingElement;
   private st!: HTMLDivElement;
   private mt!: HTMLSpanElement;
   private rt!: HTMLSpanElement;
   private ab!: HTMLButtonElement;
+  private scEl!: HTMLDivElement;
+  private wordPane!: HTMLDivElement;
   private ld!: HTMLDivElement;
   private lt!: HTMLSpanElement;
   private sd!: HTMLDivElement;
+  private pdfOptsEl!: HTMLDivElement;
+  private wordOptsEl!: HTMLDivElement;
+  private resetBtn!: HTMLButtonElement;
   private eb!: HTMLButtonElement;
   private rg!: HTMLDivElement;
   private rm!: SegmentedControl<"all" | "range">;
   private ri!: HTMLInputElement;
   private rh!: HTMLSpanElement;
+  private wordSummary: ExportDialogWordSummary | null = null;
+  private wordInspecting = false;
+  private wordAbort: AbortController | null = null;
+  private pdfStarted = false;
 
-  constructor(owner: ExportDialogOwner, files: readonly ExportNoteRef[], title: string) {
+  constructor(
+    owner: ExportDialogOwner,
+    files: readonly ExportNoteRef[],
+    title: string,
+    initialFormat?: ExportDialogFormat,
+  ) {
     this.owner = owner;
     this.files = files;
     this.title = title;
     this.s = { ...owner.settings };
+    if (owner.word) {
+      this.format = owner.word.pdfAvailable ? (initialFormat ?? "pdf") : "docx";
+    }
     this.schedule = owner.adapter.debounce(() => {
       void this.refresh();
     }, 350, true);
@@ -643,11 +698,14 @@ export class ExportDialogController {
     this.contentEl.classList.add("md");
 
     const hr = el(this.contentEl, "header", "orbit-ui-modal-hero hr");
-    const heading = el(hr, "h2", "modal-title tt", t("Export to PDF"));
-    heading.id = "op-d-" + ++dialogSerial;
+    const initialTitle = this.owner.word
+      ? (this.owner.word.pdfAvailable ? t("Export note") : t("Export to Word"))
+      : t("Export to PDF");
+    this.headingEl = el(hr, "h2", "modal-title tt", initialTitle);
+    this.headingEl.id = "op-d-" + ++dialogSerial;
     el(hr, "div", "sub", this.title);
     this.modalEl.removeAttribute("aria-label");
-    this.modalEl.setAttribute("aria-labelledby", heading.id);
+    this.modalEl.setAttribute("aria-labelledby", this.headingEl.id);
 
     this.st = el(this.contentEl, "div", "orbit-ui-banner st");
     this.st.hidden = true;
@@ -668,16 +726,19 @@ export class ExportDialogController {
     });
     this.ab.hidden = true;
 
-    const sc = el(pn, "div", "sc");
-    this.ld = el(sc, "div", "ld");
+    this.scEl = el(pn, "div", "sc");
+    this.ld = el(this.scEl, "div", "ld");
     addSpinner(this.ld);
     this.lt = el(this.ld, "span", "", t("Rendering the note…"));
+
+    this.wordPane = el(pn, "div", "orbit-word-pane");
+    this.wordPane.hidden = true;
 
     this.sd = el(bd, "div", "sd");
     this.drawOptions();
 
     const ft = el(this.contentEl, "footer", "orbit-ui-modal-footer ft");
-    addButton(ft, adapter, { label: t("Reset the options"), variant: "quiet", onClick: () => this.reset() });
+    this.resetBtn = addButton(ft, adapter, { label: t("Reset the options"), variant: "quiet", onClick: () => this.reset() });
     el(ft, "span", "orbit-ui-spacer");
     addButton(ft, adapter, { label: t("Cancel"), onClick: () => this.close() });
     this.eb = addButton(ft, adapter, {
@@ -692,18 +753,134 @@ export class ExportDialogController {
       if (!this.eb.disabled) void this.doExport();
     });
 
-    this.pv = new PdfPreview(sc, {
-      loadPdfJs: () => adapter.loadPdfJs(),
-      onPageClick: (page, ev) => this.pickPage(page, ev.shiftKey),
-      label: page => t("Page {n}", { n: page }),
-    });
-    void this.start();
+    if (!this.owner.word || this.owner.word.pdfAvailable) {
+      this.pv = new PdfPreview(this.scEl, {
+        loadPdfJs: () => adapter.loadPdfJs(),
+        onPageClick: (page, ev) => this.pickPage(page, ev.shiftKey),
+        label: page => t("Page {n}", { n: page }),
+      });
+    }
+    this.applyFormatView();
+  }
+
+  setFormat(next: ExportDialogFormat): void {
+    if (!this.owner.word) return;
+    if (next === "pdf" && !this.owner.word.pdfAvailable) return;
+    if (this.format === next) return;
+    this.format = next;
+    this.st.hidden = true;
+    this.applyFormatView();
+  }
+
+  private applyFormatView(): void {
+    const isWord = this.format === "docx" && Boolean(this.owner.word);
+    this.modalEl.dataset.format = isWord ? "docx" : "pdf";
+    this.scEl.hidden = isWord;
+    this.wordPane.hidden = !isWord;
+    if (this.pdfOptsEl) this.pdfOptsEl.hidden = isWord;
+    if (this.wordOptsEl) this.wordOptsEl.hidden = !isWord;
+    if (this.resetBtn) this.resetBtn.hidden = isWord;
+    if (isWord) {
+      this.ab.hidden = true;
+      this.rt.textContent = "";
+      void this.ensureWordSummary();
+    } else {
+      if (this.info) this.updateRange();
+      this.eb.disabled = this.exporting || !this.job?.ready;
+      if (!this.pdfStarted) {
+        this.pdfStarted = true;
+        void this.start();
+      }
+    }
+  }
+
+  private async ensureWordSummary(): Promise<void> {
+    const word = this.owner.word;
+    const { t } = this.owner;
+    if (!word || this.closed) return;
+    if (this.wordSummary) {
+      this.renderWordSummary(this.wordSummary);
+      this.eb.disabled = this.exporting;
+      return;
+    }
+    if (this.wordInspecting) return;
+    this.wordInspecting = true;
+    this.eb.disabled = true;
+    this.mt.textContent = t("Preparing Word summary…");
+    this.wordPane.replaceChildren();
+    const loading = el(this.wordPane, "div", "orbit-word-loading");
+    addSpinner(loading);
+    el(loading, "span", "", t("Preparing Word summary…"));
+    try {
+      const summary = await word.inspect(this.files, this.title);
+      if (this.closed) return;
+      this.wordSummary = summary;
+      if (this.format === "docx") {
+        this.renderWordSummary(summary);
+        this.eb.disabled = this.exporting;
+      }
+    } catch (err) {
+      if (!this.closed && this.format === "docx") {
+        const msg = err instanceof Error ? t(err.message) : String(err);
+        this.st.textContent = t("The Word document could not be made: {error}", { error: msg });
+        this.st.hidden = false;
+      }
+    } finally {
+      this.wordInspecting = false;
+    }
+  }
+
+  private renderWordSummary(summary: ExportDialogWordSummary): void {
+    const { t, adapter } = this.owner;
+    const zh = isZhLanguage(adapter.getLanguage());
+    this.mt.textContent = summary.fileName;
+    this.rt.textContent = summary.language.toLowerCase().startsWith("zh") ? t("Chinese") : t("English");
+    this.wordPane.replaceChildren();
+
+    const card = el(this.wordPane, "section", "orbit-word-card");
+    el(card, "div", "orbit-word-title", summary.title);
+    const meta = el(card, "div", "orbit-word-meta");
+    const pills: string[] = [];
+    if (summary.stats.headings > 0) pills.push(t("{n} headings", { n: summary.stats.headings }));
+    if (summary.stats.tables > 0) pills.push(t("{n} tables", { n: summary.stats.tables }));
+    if (summary.stats.formulas > 0) pills.push(t("{n} formulas", { n: summary.stats.formulas }));
+    if (summary.stats.pictures > 0) pills.push(t("{n} pictures", { n: summary.stats.pictures }));
+    if (summary.stats.footnotes > 0) pills.push(t("{n} footnotes", { n: summary.stats.footnotes }));
+    for (const pill of pills) el(meta, "span", "orbit-word-pill", pill);
+
+    const omSection = el(this.wordPane, "section", "orbit-word-omissions");
+    el(omSection, "h3", "orbit-word-omissions-title", t("What will be left out or couldn't be drawn"));
+    if (summary.omissions.length === 0) {
+      el(omSection, "p", "orbit-word-clean", t("Nothing private or unsupported was left out."));
+    } else {
+      const list = el(omSection, "ul", "orbit-word-omissions-list");
+      for (const item of summary.omissions) {
+        const li = el(list, "li", "orbit-word-omission-item", zh ? item.message.zh : item.message.en);
+        li.dataset.kind = item.kind;
+      }
+    }
   }
 
   drawOptions(): void {
-    const { adapter, t } = this.owner;
+    const { adapter, t, word } = this.owner;
     this.sd.replaceChildren();
-    this.rg = el(this.sd, "div", "orbit-ui-field fld rng");
+
+    if (word && word.pdfAvailable) {
+      const fmtWrap = el(this.sd, "div", "orbit-ui-field fld orbit-export-format");
+      el(fmtWrap, "span", "orbit-ui-field-label", t("Format"));
+      addSegmented<ExportDialogFormat>(fmtWrap, adapter, {
+        options: [
+          { id: "pdf", label: "PDF" },
+          { id: "docx", label: "Word" },
+        ],
+        value: this.format,
+        label: t("Format"),
+        onChange: next => this.setFormat(next),
+      });
+    }
+
+    this.pdfOptsEl = el(this.sd, "div", "orbit-pdf-opts");
+    this.rg = el(this.pdfOptsEl, "div", "orbit-ui-field fld rng");
     el(this.rg, "span", "orbit-ui-field-label", t("Pages to export"));
     const line = el(this.rg, "div", "inl");
     this.rm = addSegmented<"all" | "range">(line, adapter, {
@@ -734,7 +911,7 @@ export class ExportDialogController {
     );
     this.rh.hidden = !this.pageRange;
 
-    buildOptions(el(this.sd, "div", "opts"), this.s, {
+    buildOptions(el(this.pdfOptsEl, "div", "opts"), this.s, {
       adapter,
       t,
       multiple: this.files.length > 1,
@@ -744,6 +921,43 @@ export class ExportDialogController {
         else this.schedule();
       },
     });
+
+    if (word) {
+      this.wordOptsEl = el(this.sd, "div", "orbit-word-opts");
+      if (this.files.length > 1) {
+        const mulWrap = el(this.wordOptsEl, "div", "orbit-ui-field fld");
+        el(mulWrap, "span", "orbit-ui-field-label", t("Several notes"));
+        addSegmented<"merge" | "separate">(mulWrap, adapter, {
+          options: [
+            { id: "merge", label: t("One Word file") },
+            { id: "separate", label: t("One Word file for each note") },
+          ],
+          value: this.s.multiMode,
+          label: t("Several notes"),
+          onChange: val => {
+            this.s.multiMode = val;
+          },
+        });
+      }
+      if (word.canOpenAfterExport) {
+        const row = el(this.wordOptsEl, "div", "row");
+        const rt = el(row, "div", "rt");
+        el(rt, "span", "rl", t("Open the file when it is saved"));
+        const sw = addSwitch(row, {
+          value: this.s.openAfterExport,
+          label: t("Open the file when it is saved"),
+          onChange: val => {
+            this.s.openAfterExport = val;
+          },
+        });
+        row.addEventListener("click", ev => {
+          if (!sw.contains(ev.target as Node | null)) sw.click();
+        });
+      } else {
+        el(this.wordOptsEl, "p", "orbit-ui-field-help nt", t("This file will be saved in your vault."));
+      }
+    }
+
     this.modeChanged();
   }
 
@@ -931,7 +1145,59 @@ export class ExportDialogController {
   }
 
   async doExport(): Promise<void> {
-    if (this.closed || this.exporting || !this.job?.ready) return;
+    if (this.closed || this.exporting) return;
+    if (this.format === "docx" && this.owner.word) {
+      this.exporting = true;
+      this.eb.disabled = true;
+      this.st.hidden = true;
+      this.eb.classList.add("is-loading");
+      this.wordAbort = new AbortController();
+      const { adapter, t, word } = this.owner;
+      try {
+        this.mt.textContent = t("Exporting Word document…");
+        const multiMode = this.files.length > 1 ? this.s.multiMode : "merge";
+        const result = await word.exportNotes({
+          files: this.files,
+          title: this.title,
+          multiMode,
+          openAfterExport: this.s.openAfterExport,
+          signal: this.wordAbort.signal,
+          onProgress: (done, total) => {
+            if (!this.closed && total > 1) {
+              this.mt.textContent = t("Exporting {i} of {n}…", { i: Math.min(done + 1, total), n: total });
+            }
+          },
+        });
+        if (!this.closed && result.written.length > 0) {
+          if (result.written.length === 1) {
+            adapter.showNotice(t("Word document saved: {path}", { path: result.written[0]! }));
+          } else {
+            const firstPath = result.written[0]!;
+            const slash = Math.max(firstPath.lastIndexOf("/"), firstPath.lastIndexOf("\\"));
+            const dirLabel = slash > 0 ? firstPath.slice(0, slash) : firstPath;
+            adapter.showNotice(t("{n} Word files saved in {path}", { n: result.written.length, path: dirLabel }));
+          }
+          this.close();
+        }
+      } catch (err) {
+        if (!this.closed) {
+          const msg = err instanceof Error ? t(err.message) : String(err);
+          this.st.textContent = t("The Word document could not be made: {error}", { error: msg });
+          this.st.hidden = false;
+        }
+      } finally {
+        this.wordAbort = null;
+        this.exporting = false;
+        if (!this.closed) {
+          this.eb.disabled = false;
+          this.eb.classList.remove("is-loading");
+          if (this.wordSummary) this.mt.textContent = this.wordSummary.fileName;
+        }
+      }
+      return;
+    }
+
+    if (!this.job?.ready) return;
     this.exporting = true;
     this.eb.disabled = true;
     this.st.hidden = true;
@@ -1023,6 +1289,8 @@ export class ExportDialogController {
   onClose(): void {
     if (this.closed) return;
     this.closed = true;
+    this.wordAbort?.abort();
+    this.wordAbort = null;
     this.schedule.cancel();
     this.owner.dialogs.delete(this);
     this.pv?.destroy();
