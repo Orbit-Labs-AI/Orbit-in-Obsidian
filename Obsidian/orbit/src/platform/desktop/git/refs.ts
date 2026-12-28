@@ -5,7 +5,7 @@ import { GitError, type GitProcess } from "./process.ts";
 import { decode, Frames, oid, pathOf } from "./format.ts";
 
 export async function* refs(git: GitProcess, signal?: AbortSignal) {
-  const frames = new Frames(git.stream(["for-each-ref", "--include-root-refs", "--format=%(refname)%00%(objectname)%00%(symref)%00"], { signal }));
+  const frames = new Frames(git.stream(["for-each-ref", "--include-root-refs", "--format=%(refname)%00%(objectname)%00%(symref)%00"], { signal, walk: true }));
   try {
     for (let field; (field = await frames.field(true));) {
       git.check(signal);

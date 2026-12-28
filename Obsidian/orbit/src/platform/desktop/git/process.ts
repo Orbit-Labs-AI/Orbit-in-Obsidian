@@ -75,6 +75,7 @@ function environment(network = false) {
 export interface Run {
   signal?: AbortSignal | undefined;
   walk?: boolean;
+  batch?: boolean;
   network?: boolean;
   input?: string | Uint8Array | undefined;
   limit?: number;
@@ -134,6 +135,7 @@ export class GitProcess {
   readonly #lifetime = new AbortController();
   readonly #walks = new Slots();
   readonly #commands = new Slots();
+  readonly #batches = new Slots();
   readonly #running = new Set<Promise<void>>();
 
   constructor(root: string, options: Options = {}) {
@@ -182,7 +184,7 @@ export class GitProcess {
 
   async *stream(args: string[], options: Run = {}): AsyncGenerator<Buffer> {
     const signal = options.signal ? AbortSignal.any([this.#lifetime.signal, options.signal]) : this.#lifetime.signal;
-    const slots = options.walk ? this.#walks : this.#commands;
+    const slots = options.walk ? this.#walks : options.batch ? this.#batches : this.#commands;
     await this.#acquire(signal, slots);
     let child;
     try {

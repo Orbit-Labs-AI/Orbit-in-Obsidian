@@ -1,6 +1,6 @@
 import { access, realpath } from "node:fs/promises";
 import { constants } from "node:fs";
-import { isAbsolute, join, relative, sep } from "node:path";
+import { basename, delimiter, dirname, isAbsolute, join, relative, sep } from "node:path";
 import { GitError, GitProcess } from "./process.ts";
 import { oid } from "./format.ts";
 import { blobId, diff, objects, tree, type ObjectSpec, type Page } from "./objects.ts";
@@ -19,24 +19,36 @@ export type { FailureKind } from "./process.ts";
 export type { ObjectSpec, Page } from "./objects.ts";
 export type { Change } from "./format.ts";
 
-async function binary(root: string) {
-  const folders = process.platform === "win32" ? ["C:\\Program Files\\Git\\cmd", "C:\\Program Files (x86)\\Git\\cmd"]
-    : process.platform === "darwin" ? ["/opt/homebrew/bin", "/usr/local/bin", "/Library/Developer/CommandLineTools/usr/bin",
+async function binary(root: string, preferred?: string, signal?: AbortSignal) {
+  const name = process.platform === "win32" ? "git.exe" : "git";
+  const folders = process.platform === "win32" ? ["C:\\Program Files\\Git\\cmd", "C:\\Program Files (x86)\\Git\\cmd", "C:\\ProgramData\\chocolatey\\bin"]
+    : process.platform === "darwin" ? ["/opt/homebrew/bin", "/usr/local/bin", "/opt/local/bin", "/Library/Developer/CommandLineTools/usr/bin",
       "/Applications/Xcode.app/Contents/Developer/usr/bin"]
-    : ["/usr/bin", "/usr/local/bin", "/bin", "/run/current-system/sw/bin"];
-  for (const dir of folders) {
+    : ["/usr/bin", "/usr/local/bin", "/bin", "/run/current-system/sw/bin", "/home/linuxbrew/.linuxbrew/bin"];
+  folders.unshift(...(process.env.PATH ?? "").split(delimiter).filter(isAbsolute));
+  if (preferred && basename(preferred) === name && folders.includes(dirname(preferred))) folders.unshift(dirname(preferred));
+  const seen = new Set<string>();
+  let old = 0;
+  for (const dir of new Set(folders)) {
+    if (process.platform === "darwin" && dir === "/usr/bin") continue;
     try {
-      const file = await realpath(join(dir, process.platform === "win32" ? "git.exe" : "git"));
+      const file = await realpath(join(dir, name));
       const rel = relative(root, file);
-      if (!isAbsolute(rel) && !rel.startsWith(".." + sep)) continue;
-      if (!folders.includes(file.slice(0, file.lastIndexOf(sep))) && !/^\/(?:opt\/homebrew\/Cellar\/git|usr\/local\/Cellar\/git|nix\/store)\//.test(file)) continue;
+      if (seen.has(file) || (!isAbsolute(rel) && !rel.startsWith(".." + sep))) continue;
+      seen.add(file);
       await access(file, constants.X_OK);
-      return file;
-    } catch (cause) {
-      if (!["ENOENT", "EACCES"].includes((cause as NodeJS.ErrnoException).code ?? "")) throw new GitError("failed");
+      const git = new GitProcess(root, { binary: file });
+      requireVersion(await git.text(["--version"], { signal }));
+      git.stats.starts += old;
+      return git;
+    } catch (error) {
+      if (error instanceof GitError) {
+        if (error.kind === "too-old") old++;
+        else if (error.kind !== "no-git") throw error;
+      } else if (!["ENOENT", "EACCES", "ENOTDIR"].includes((error as NodeJS.ErrnoException).code ?? "")) throw new GitError("failed");
     }
   }
-  throw new GitError("no-git");
+  throw new GitError(old ? "too-old" : "no-git");
 }
 
 export function requireVersion(version: string) {
@@ -47,8 +59,7 @@ export function requireVersion(version: string) {
 export async function openGit(folder: string, signal?: AbortSignal, options: { deviceDir?: string; gitPath?: string } = {}) {
   if (signal?.aborted) throw new GitError("cancelled");
   const root = await realpath(folder).catch(() => { throw new GitError("not-repository"); });
-  const git = new GitProcess(root, { binary: await binary(root) });
-  requireVersion(await git.text(["--version"], { signal }));
+  const git = await binary(root, options.gitPath, signal);
   const info = await git.text(["rev-parse", "--show-object-format", "--show-ref-format", "--is-shallow-repository",
     "--show-prefix", "--path-format=absolute", "--absolute-git-dir", "--git-common-dir"], { signal });
   const [format, storage, shallow, prefix, gitDir, commonDir, extra] = info.split("\n");

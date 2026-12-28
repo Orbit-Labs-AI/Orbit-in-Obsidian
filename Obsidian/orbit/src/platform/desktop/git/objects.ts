@@ -28,7 +28,7 @@ export async function* objects(git: GitProcess, format: string, specs: readonly 
   });
   const input = [...directories.keys()].map(name => "contents " + name + "\0").join("")
     + requests.map(name => (check ? "info " : "contents ") + name + "\0").join("");
-  const frames = new Frames(git.stream(["cat-file", "--batch-command", "-Z"], { signal, input }));
+  const frames = new Frames(git.stream(["cat-file", "--batch-command", "-Z"], { signal, input, batch: true }));
   async function next(request: string, directory = false) {
     git.check(signal);
     const field = await frames.field();
@@ -71,7 +71,7 @@ export async function* objects(git: GitProcess, format: string, specs: readonly 
 
 export async function* tree(git: GitProcess, id: string, signal?: AbortSignal, paths: string[] = []) {
   const only = Buffer.byteLength(paths.join("\0")) < 16000 ? paths : [];
-  const frames = new Frames(git.stream(["--literal-pathspecs", "ls-tree", "-r", "-z", "--full-tree", id, "--", ...only], { signal }));
+  const frames = new Frames(git.stream(["--literal-pathspecs", "ls-tree", "-r", "-z", "--full-tree", id, "--", ...only], { signal, walk: true }));
   try {
     for (let field; (field = await frames.field());) {
       git.check(signal);
@@ -83,7 +83,7 @@ export async function* tree(git: GitProcess, id: string, signal?: AbortSignal, p
 }
 
 export async function* diff(git: GitProcess, base: string, head: string, signal?: AbortSignal) {
-  const frames = new Frames(git.stream(["diff", ...diffOptions, base, head, "--"], { signal }));
+  const frames = new Frames(git.stream(["diff", ...diffOptions, base, head, "--"], { signal, walk: true }));
   try {
     for (let field; (field = await frames.field());) {
       git.check(signal);

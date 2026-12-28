@@ -75,3 +75,18 @@ test("a shell's Git repository, tracing and config cannot redirect reads or rece
   assert.equal(await at(other, "for-each-ref"), "");
   await assert.rejects(stat(trace), { code: "ENOENT" });
 });
+
+test("Git from the user's PATH is checked, a too-old one is skipped and the vault never supplies Git", { skip: process.platform === "win32" }, async t => {
+  const { home, root, write } = await lab(t);
+  const old = process.env.PATH;
+  process.env.PATH = [root, home, old].join(":");
+  t.after(() => { process.env.PATH = old; });
+  const marker = join(home, "checked");
+  await writeFile(join(home, "git"), '#!/bin/sh\necho home >> "' + marker + '"\necho git version 2.37.1\n', { mode: 0o755 });
+  await writeFile(join(root, "git"), '#!/bin/sh\necho vault >> "' + marker + '"\n', { mode: 0o755 });
+  await write("file", "body");
+  const repo = await openGit(root);
+  t.after(() => repo.dispose());
+  assert.equal(await repo.head(), null);
+  assert.equal(await readFile(marker, "utf8"), "home\n");
+});

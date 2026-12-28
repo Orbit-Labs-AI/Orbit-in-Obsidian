@@ -234,3 +234,19 @@ test("the vault disappeared, not the Git executable", async t => {
   await rename(root, join(home, "away"));
   await assert.rejects(repo.head(), { kind: "not-repository" });
 });
+
+test("a tree walk can read each blob and its consumer can ask for HEAD", async t => {
+  const { root, write, commit } = await lab(t);
+  await write("note", "body".repeat(64000));
+  const head = await commit();
+  const repo = await openGit(root);
+  t.after(() => repo.dispose());
+  const signal = AbortSignal.timeout(2000);
+  for await (const row of repo.tree(head, signal)) {
+    for await (const item of repo.objects(Array(6).fill({ oid: row.oid }), { signal })) {
+      assert.equal(item?.bytes.length, 256000);
+      assert.equal(await repo.head(signal), head);
+      break;
+    }
+  }
+});

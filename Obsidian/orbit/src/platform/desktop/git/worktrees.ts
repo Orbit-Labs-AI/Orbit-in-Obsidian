@@ -14,7 +14,7 @@ export interface Worktree {
 }
 
 export async function* worktrees(git: GitProcess, signal?: AbortSignal) {
-  const frames = new Frames(git.stream(["worktree", "list", "--porcelain", "-z"], { signal }));
+  const frames = new Frames(git.stream(["worktree", "list", "--porcelain", "-z"], { signal, walk: true }));
   let current: Worktree | undefined;
   try {
     for (let field; (field = await frames.field());) {
