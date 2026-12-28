@@ -75,6 +75,15 @@ test("markdown: inline comments stop at a paragraph break; an opener by itself p
   )
 })
 
+test("plain text strips actual multiline prefixes and block IDs, never a caret inside literal text or an alias", () => {
+  const raw = "- [ ] first\n\tsecond ^marker\n\n`a ^code`\n\n[[Plan|keep ^alias]]\n\n~~~\nexample ^value\n~~~"
+  const tree = parse(raw)
+  assert.deepEqual(
+    tree.roots.map((b) => tree.plainText(b)),
+    ["first\nsecond", "a ^code", "keep ^alias", "example ^value"],
+  )
+})
+
 test("plain text visits container children once, without list, quote, heading or mark syntax", () => {
   const tree = parse("> [!info] **News**\n> - [ ] see [[Plan|plan]] ^one\n> - [x] done")
   assert.equal(tree.plainText(tree.roots[0]!), "News\nsee plan\ndone")

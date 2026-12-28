@@ -1,3 +1,4 @@
+import { trailingId } from "./inline.ts"
 import type { Block, Issue, MarkdownTree, Mark, Properties, Range } from "./tree.ts"
 
 const keyLine = /^(?:"((?:[^"\\]|\\.)*)"|'((?:[^']|'')*)'|([^\s#\[\]{}'"][^\r\n]*?)):(?=[ \t]|$)/
@@ -39,8 +40,7 @@ export interface Catalog {
   issues: Issue[]
 }
 
-const orbit = /^<!--[ \t]*orbit-(id|task):([\s\S]*?)-->$/
-const id = /(?:^|[ \t])\^([A-Za-z0-9-]+)[ \t]*$/
+const orbit = /^<!--[ \t]*orbit-(id|container-id|task):([\s\S]*?)-->$/
 
 export function catalog(tree: MarkdownTree, problem: (block: Block) => Issue["kind"] | null): Catalog {
   const marks = new Map<Block, Mark[]>(),
@@ -57,28 +57,39 @@ export function catalog(tree: MarkdownTree, problem: (block: Block) => Issue["ki
     if (owners.length && mark.kind === "id") issues.push({ ...mark, block, kind: "duplicate-id" })
     owners.push(block)
   }
-  const owner = (block: Block, standalone: boolean, obsidian: boolean) => {
+  const owner = (block: Block, standalone: boolean, kind: string) => {
     const { parent, index, line } = tree.locate(block)
-    if (obsidian) {
+    if (kind === "obsidian") {
       if (previous?.kind !== "list") return previous ?? block
       for (let p = parent; p; p = tree.locate(p).parent) if (p.kind === "item") return p
       return block
     }
+    if (kind === "container-id") {
+      for (let p: Block | null = block; p; p = tree.locate(p).parent)
+        if (p.kind === "quote" || p.kind === "callout") return p
+      return block
+    }
     const siblings = parent ? parent.children : tree.roots
-    if (standalone && index && (!parent || parent.kind !== "item")) return siblings[index - 1]!
+    if (kind === "task" && standalone) {
+      const next = siblings[index + 1]
+      if (next?.kind === "list" && next.children[0] && tree.locate(next).line === line + 1) return next.children[0]
+      return block
+    }
+    const before = siblings[index - 1]
+    if (standalone && before && (parent?.kind !== "item" || before.kind === "table")) return before
     if (!parent) return block
-    if (parent.kind === "item" && (standalone || tree.locate(parent).line === line)) return parent
+    if (parent.kind === "item" && (standalone || (block.kind === "paragraph" && tree.locate(parent).line === line)))
+      return parent
     if (standalone && (parent.kind === "quote" || parent.kind === "callout")) return parent
     return block
   }
   const markComment = (block: Block, span: Range, raw: string, standalone: boolean) => {
     const m = orbit.exec(raw)
-    if (m)
-      add(owner(block, standalone, false), {
-        ...span,
-        kind: m[1] === "id" ? "orbit-id" : "orbit-task",
-        value: m[2]!.trim(),
-      })
+    if (!m) return
+    const kind = m[1]!,
+      value = m[2]!.trim()
+    if (!value || (kind === "task" && !(value.startsWith("{") && value.endsWith("}")))) return
+    add(owner(block, standalone, kind), { ...span, kind: kind === "task" ? "orbit-task" : "orbit-id", value })
   }
   let previous: Block | null = null
   const gaps = (stop: number) => {
@@ -116,7 +127,9 @@ export function catalog(tree: MarkdownTree, problem: (block: Block) => Issue["ki
     if (block.kind !== "heading" && block.kind !== "paragraph" && block.kind !== "cell" && block.kind !== "callout")
       continue
     const firstOnly = block.kind === "callout" || (block.kind === "heading" && block.setext)
-    const raw = tree.text.slice(from, firstOnly ? tree.locate(block).own.to : to)
+    const raw = firstOnly
+      ? tree.text.slice(from, tree.locate(block).own.to).split(/\r\n?|\n/, 1)[0]!
+      : tree.text.slice(from, to)
     if (raw.includes("orbit-")) {
       let n = line,
         at = from
@@ -131,12 +144,12 @@ export function catalog(tree: MarkdownTree, problem: (block: Block) => Issue["ki
       }
     }
     if (!raw.includes("^")) continue
-    const m = id.exec(raw)
+    const m = trailingId.exec(raw)
     if (!m || (!parent && raw.trim() === "^" + m[1])) continue
     const at = from + m.index + (m[0][0] === "^" ? 0 : 1)
     if (tree.literals(block).some((s) => s.from <= at && s.to > at)) continue
     const n = firstOnly ? line : endLine
-    add(owner(block, raw.trim() === "^" + m[1], true), {
+    add(owner(block, raw.trim() === "^" + m[1], "obsidian"), {
       kind: "id",
       value: m[1]!,
       from: at,

@@ -46,6 +46,18 @@ test("a closing comment occupies only its own characters on a shared line", () =
   assert.equal(changed.issues[0]?.kind, "unclosed-comment")
 })
 
+test("a setext heading owns its underline; title markers keep their raw offsets", () => {
+  const text = "Title ^id\r\n===\r\n\r\nbody"
+  const tree = parse(text)
+  const [heading] = tree.roots
+  assert.ok(heading?.kind === "heading")
+  const { own, from, to } = tree.locate(heading)
+  assert.equal(own.to, to)
+  assert.equal(text.slice(from, to), "Title ^id\r\n===")
+  assert.equal(tree.marks(heading)[0]?.from, text.indexOf("^id"))
+  assert.equal(tree.plainText(heading), "Title")
+})
+
 test("a reference links to a multiline definition without reparsing its value", () => {
   const text = '[r]:\n <path here>\n "the title"\n\nGo [r] or [via][r]'
   const tree = parse(text)
@@ -91,6 +103,17 @@ test("frontmatter-end: three closing dashes accept trailing space and tabs, but 
       assert.equal(tree.properties?.endLine, 4)
     }
   for (const closer of ["--- Plan", "..."]) assert.equal(parse("---\na: b\n" + closer).properties, null)
+})
+
+test("a nested block that starts on a tabbed continuation keeps that tab for reinsertion", () => {
+  const raw = "- first\n\t- child\n\t  continued\n\t- sibling"
+  const tree = parse(raw)
+  const [, child, other] = find(tree, "item")
+  assert.ok(child && other)
+  assert.equal(tree.prefix(child), "\t")
+  assert.equal(tree.prefix(other), "\t")
+  assert.equal(tree.source(child), "- child\n  continued")
+  assert.equal(tree.prefix(child.children[0]!), "\t  ")
 })
 
 test("nested blocks retain a continuation prefix, source, parent and ordinal", () => {
@@ -151,6 +174,36 @@ test("markdown: keep escaped and code pipes in cells and keep following code out
   assert.ok(tree.named("tbl")[0] === table)
   assert.equal(tree.source(paragraph), "Intro")
   assert.deepEqual([code.kind, code.fence, code.info, code.closed], ["code", "```", "js one", true])
+})
+
+test("personal task headers name the next item, not the preceding heading or end marker", () => {
+  const raw =
+    '## 待处理\n<!-- orbit-task:{"id":"abc","nested":{"n":1}} -->\n- [ ] Work ^orbit-abc\n\n<!-- orbit-content:begin -->\ntext\n<!-- orbit-content:end -->\n<!-- orbit-task:end abc -->'
+  const tree = parse(raw)
+  const [item] = find(tree, "item")
+  assert.ok(item)
+  assert.deepEqual(
+    tree.marks(item).map(({ kind, value, line }) => [kind, value, line]),
+    [
+      ["orbit-task", '{"id":"abc","nested":{"n":1}}', 1],
+      ["id", "orbit-abc", 2],
+    ],
+  )
+  assert.equal([...tree.blocks()].flatMap((b) => tree.marks(b)).length, 2)
+})
+
+test("collab-markdown: dev.23 container markers name the nearest quote, and table markers stay with the table", () => {
+  const raw =
+    "> [!note] Outer\n> > Plan <!-- orbit-container-id:inside -->\n>\n> more <!-- orbit-container-id:outside -->\n\n- [ ] Plan\n\n  | a | b |\n  | - | - |\n  | 1 | 2 |\n\n  <!-- orbit-id:table -->"
+  const tree = parse(raw)
+  assert.equal(tree.named("inside")[0]?.kind, "quote")
+  assert.equal(tree.named("outside")[0]?.kind, "callout")
+  assert.equal(tree.named("table")[0]?.kind, "table")
+  const [quote] = tree.named("inside")
+  assert.ok(quote)
+  const [mark] = tree.marks(quote)
+  assert.ok(mark)
+  assert.equal(raw.slice(mark.from, mark.to), "<!-- orbit-container-id:inside -->")
 })
 
 test("collab-markdown: marks identify the intended occurrence, never examples", () => {

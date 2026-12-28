@@ -196,6 +196,7 @@ function list(input: Lines, start: number, firstMarker: RegExpExecArray, jobs: J
     const body = cut(head, padding > 4 ? labelWidth + 1 : match[0].length)
     const box = checkbox.exec(body.text)
     const rows = [box ? cut(body, box[0].length) : body]
+    let continuation: string | undefined
     let j = i + 1
     last = i
     for (let row; (row = input.at(j)); j++) {
@@ -207,6 +208,7 @@ function list(input: Lines, start: number, firstMarker: RegExpExecArray, jobs: J
       const pad = indent(row.text, width)
       if (pad.width < width && (last + 1 < j || interrupts(row.text, "item")) && !/^ {0,3}\d+[.)]\S/.test(row.text))
         break
+      if (pad.width >= width) continuation ??= row.text.slice(0, pad.count)
       rows.push(cut(row, pad.width < width ? 0 : pad.count))
       last = j
     }
@@ -220,7 +222,7 @@ function list(input: Lines, start: number, firstMarker: RegExpExecArray, jobs: J
       work,
     )
     children.push(parent)
-    jobs.push({ input: new Interior(input.prefix + " ".repeat(width), rows), parent })
+    jobs.push({ input: new Interior(input.prefix + (continuation ?? " ".repeat(width)), rows), parent })
     i = j
     const row = input.at(i)
     match = row ? item.exec(row.text) : null

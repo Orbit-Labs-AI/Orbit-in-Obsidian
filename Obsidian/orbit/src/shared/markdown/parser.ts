@@ -60,7 +60,7 @@ class Snapshot implements MarkdownTree {
     const { entry, offset, lines, index, parent } = pos
     const extent = range(pos)
     let own = extent
-    if (entry.children.length || block.kind === "callout" || (block.kind === "heading" && block.setext)) {
+    if (entry.children.length || block.kind === "callout") {
       const lead = entry.children[0]
       if (block.kind === "item" && lead?.block.kind === "paragraph" && lead.line === entry.line) {
         own = { ...extent, to: lead.to + offset, endLine: lead.endLine + lines }
@@ -206,7 +206,7 @@ class Snapshot implements MarkdownTree {
       const title = block.kind === "heading" || block.kind === "callout"
       const text = title ? block.title : this.text.slice(from, to)
       const start = title ? from + this.text.slice(from, own.to).lastIndexOf(text) : from
-      parsed = readInline(text, start, this.work, this.defined)
+      parsed = readInline(text, start, this.work, this.defined, this.position(block).entry)
     }
     this.content.set(block, parsed)
     return parsed
@@ -226,17 +226,8 @@ class Snapshot implements MarkdownTree {
       const pos = stack.pop()!
       const current = this.remember(pos)
       const plain = this.inside(current).plain
-      if (plain) {
-        const prefix = pos.entry.prefix
-        const lines = plain.split(/\r\n?|\n/)
-        for (let i = 1; i < lines.length && prefix; i++)
-          if (lines[i]!.startsWith(prefix)) lines[i] = lines[i]!.slice(prefix.length)
-        const value = lines
-          .join("\n")
-          .replace(/(?:^|[ \t])\^[A-Za-z0-9-]+[ \t]*$/, "")
-          .trim()
-        if (value) pieces.push(value)
-      }
+      const value = plain.replace(/\r\n?/g, "\n").trim()
+      if (value) pieces.push(value)
       for (let i = pos.entry.children.length - 1; i >= 0; i--) stack.push(child(pos, i))
     }
     return pieces.join("\n")

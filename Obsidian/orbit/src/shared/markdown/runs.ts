@@ -121,7 +121,7 @@ function share(roots: Runs, start: number, stop: number, entries: Entry[], chang
   }
 }
 
-const word = /^[\p{L}\p{M}]*$/u
+const word = /^[\p{L}\p{M}\d .,!?;，。！？、；]*$/u
 
 function insideWord(roots: Runs, old: string, change: Change, work: Work, delta: number) {
   const { from, to, insert } = change
@@ -141,7 +141,8 @@ function insideWord(roots: Runs, old: string, change: Change, work: Work, delta:
   if (entry.block.kind !== "cell" && entry.block.kind !== "paragraph") return null
   if (to > entry.firstEnd + offset || from <= entry.from + offset) return null
   const lead = old.slice(entry.from + offset, entry.from + offset + 4)
-  if (/^ {0,3}[<\[]/.test(lead)) return null
+  if (/^ {0,3}[<\[^]/.test(lead)) return null
+  if (entry.block.kind === "cell" && to === entry.to + offset && insert.endsWith(" ")) return null
   work.characters += lead.length + 1 + (to - from) + insert.length
   work.blocks += path.length
   let edited = entry.edited(from - offset, delta, -1)

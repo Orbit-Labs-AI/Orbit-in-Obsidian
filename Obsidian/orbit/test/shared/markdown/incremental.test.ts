@@ -243,6 +243,17 @@ test("typing within one item, cell or callout paragraph touches its ancestors, n
   }
 })
 
+test("typing punctuation at a prose word in a long list updates only its ancestry", () => {
+  const text = "- [ ] alpha text\n".repeat(600)
+  const tree = parse(text)
+  const from = text.indexOf(" text", text.length >> 1)
+  for (const insert of [" ", "!", "。", "，"]) {
+    const edited = reparse(tree, { from, to: from, insert })
+    assert.ok(cost(edited).blocks < 8, JSON.stringify(cost(edited)))
+    assert.ok(edited.blockAt(from + 12) === tree.blockAt(from + 11))
+  }
+})
+
 test("typing through a series of siblings preserves both their ranges and tree equality when structure changes next", () => {
   const n = random(589)
   for (const rows of [

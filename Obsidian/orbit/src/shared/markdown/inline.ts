@@ -1,5 +1,5 @@
 import type { Inline, Span } from "./tree.ts"
-import type { Work } from "./source.ts"
+import type { Entry, Work } from "./source.ts"
 
 export interface InlineContent {
   parts: Inline[]
@@ -95,15 +95,28 @@ function wiki(value: string) {
   return { target, heading: block === null ? part : null, block, alias }
 }
 
-export function readInline(text: string, base: number, work: Work, defined: (id: string) => boolean): InlineContent {
+export const trailingId = /(?:^|[ \t])\^([A-Za-z0-9-]+)[ \t]*$/
+
+export function readInline(
+  text: string,
+  base: number,
+  work: Work,
+  defined: (id: string) => boolean,
+  entry: Entry,
+): InlineContent {
   const parts: Inline[] = [],
     literals: Span[] = []
-  if (!/[\\`$%<\[\]#*_~=]|:\/\/|www\.|mailto:/i.test(text)) return { parts, literals, plain: text }
+  if (!entry.skips && !/[\\`$%<\[\]#*_~=^]|:\/\/|www\.|mailto:/i.test(text)) return { parts, literals, plain: text }
   const ends = pairs(text, work)
   const opened = new Map<string, number>()
   const replace = new Map<number, { end: number; value: string }>()
   const span = (i: number, end: number) => ({ from: base + i, to: base + end })
   const hide = (i: number, end: number, value = "") => replace.set(i, { end, value })
+  if (entry.block.kind === "paragraph" && entry.skips) {
+    for (const skip of entry.skips) hide(skip.from - entry.from, skip.to - entry.from, "\n")
+  }
+  const id = trailingId.exec(text)
+  if (id) hide(id.index, text.length)
   const lastBracket = text.lastIndexOf("]")
   for (let i = 0; i < text.length;) {
     work.steps++
