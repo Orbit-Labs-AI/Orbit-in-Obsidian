@@ -14,6 +14,8 @@
     "check:boundaries": "node Obsidian/orbit/scripts/boundaries.ts",
     "check:budgets": "node Obsidian/orbit/scripts/build.ts --check",
     "build": "node Obsidian/orbit/scripts/build.ts",
+    "test": "node Obsidian/orbit/scripts/test.ts",
+    "test:changed": "node Obsidian/orbit/scripts/test.ts --changed",
     "check:docs": "node --test --test-concurrency=2 \"Obsidian/orbit-collab-core/test/rule-docs-*.test.mjs\""
   },
   "devDependencies": {
