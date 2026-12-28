@@ -80,6 +80,19 @@ test("desktop imports use the host loader only when requested, not native import
   assert.deepEqual(loaded, ["node:os"]);
 });
 
+test("the editor uses the host copies of CodeMirror and Lezer, not bundled copies", async t => {
+  const root = fixture(t, {
+    "manifest.json": "{}",
+    "src/main.ts": 'import "@codemirror/view"; import "@lezer/common"',
+    "node_modules/@codemirror/view/index.js": 'throw new Error("duplicate view")',
+    "node_modules/@lezer/common/index.js": 'throw new Error("duplicate parser")',
+  });
+  const loaded: string[] = [];
+  const files = await buildPlugin(root);
+  runInNewContext(files.get("main.js")!.toString(), { require: (name: string) => loaded.push(name) });
+  assert.deepEqual(loaded, ["@codemirror/view", "@lezer/common"]);
+});
+
 test("an optional UI stylesheet and its local imports become one syncable stylesheet", async t => {
   const root = fixture(t, {
     "manifest.json": "{}",

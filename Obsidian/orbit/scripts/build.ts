@@ -3,7 +3,7 @@ import { builtinModules } from "node:module";
 import { basename, join, relative, resolve, sep } from "node:path";
 import { parseArgs } from "node:util";
 import { build, type Metafile } from "esbuild";
-import { desktopPackage, layer } from "./policy.ts";
+import { desktopPackage, hostPackages, layer } from "./policy.ts";
 
 const root = resolve(import.meta.dirname, "..");
 const budgets = new Map([["main.js", 50_000], ["manifest.json", 2_000], ["styles.css", 10_000]]);
@@ -65,7 +65,7 @@ export async function buildPlugin(dir = root) {
     absWorkingDir: dir, entryPoints, entryNames: "[name]", outdir: "dist", bundle: true, platform: "browser",
     format: "cjs", target: "es2022", minify: true, write: false, metafile: true,
     supported: { "dynamic-import": false },
-    external: ["obsidian", "electron", "node:*", ...builtinModules],
+    external: [...hostPackages, "electron", "node:*", ...builtinModules],
     define: { ORBIT_WORKERS: JSON.stringify(await workerSources(dir)) },
   });
   checkPhoneGraph(result.metafile);

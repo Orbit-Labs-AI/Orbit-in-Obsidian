@@ -4,6 +4,7 @@ import { join } from "node:path";
 import { createEnv, destroyEnv } from "../../../orbit-collab-core/e2e/env.mjs";
 import { Host } from "../../../orbit-collab-core/e2e/host.mjs";
 import { buildPlugin, writePlugin } from "../../scripts/build.ts";
+import { hostPackages } from "../../scripts/policy.ts";
 
 async function desktopImport(host, device, config) {
   const id = "orbit-desktop-probe";
@@ -13,6 +14,7 @@ async function desktopImport(host, device, config) {
     id, name: "Desktop probe", version: "1.0.0", minAppVersion: "1.15.0", isDesktopOnly: true,
   }));
   await writeFile(join(dir, "src/main.ts"), `
+    ${hostPackages.map(name => `import "${name}";`).join("\n")}
     import { Plugin } from "obsidian";
     import { desktop } from "./platform/host.ts";
     export default class extends Plugin { desktop = desktop; }`);
@@ -31,7 +33,7 @@ async function desktopImport(host, device, config) {
   }, id);
   assert.equal(platform, process.platform);
   assert.deepEqual(host.consoleErrors, []);
-  console.log(`Desktop: dynamic node:os returned ${platform}`);
+  console.log(`Desktop: ${hostPackages.length} host packages loaded, dynamic node:os returned ${platform}`);
 }
 
 async function resources(host) {
