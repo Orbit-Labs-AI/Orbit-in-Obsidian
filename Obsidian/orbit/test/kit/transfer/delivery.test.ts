@@ -266,9 +266,7 @@ test("Path containment rejects lowercase drives, dot segments and uncaptured inv
     "constructor",
     "toString",
   ];
-  for (let i = 0; i < allowed.length; i += 1) {
-    source.write(allowed[i], Uint8Array.of(i + 1));
-  }
+  for (const [i, name] of allowed.entries()) source.write(name, Uint8Array.of(i + 1));
   const batch = source.capture(allowed);
 
   const rejected = [".", "..", "dir/./file", "dir/.", "c:/escape", "z:escape", "\\escape", "file:///etc/passwd"];
