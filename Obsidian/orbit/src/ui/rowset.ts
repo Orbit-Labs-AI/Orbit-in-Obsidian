@@ -149,12 +149,12 @@ export function rowset({ life, ground, host, props }: { readonly life: Life; rea
       return [...here >= 0 && here < from ? [out(here)] : [], ...Array.from({ length: Math.max(0, end - from) }, (_, at) => ({ index: from + at, away: null })), ...here >= end ? [out(here)] : []];
     },
     settle() {
+      steps.settle();
       if (stay && !restored && rows.body.current) {
         restored = true;
         if (stay.top !== null) { const at = rows.index(stay.top); if (at >= 0) rows.go(at); }
         if (stay.focused) { const at = steps.here(); if (at >= 0) steps.to(at); }
       }
-      steps.settle();
       if (counted === lines.peek()) return;
       counted = lines.peek();
       const { id } = props.peek(), now = new Set(counted.flatMap(line => line.kind === "row" ? [id(line.row)] : [])), old = known;

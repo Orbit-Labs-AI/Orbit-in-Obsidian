@@ -1,5 +1,5 @@
 /** What somebody would see at once: parts that run over an edge, cut-off words, words that are hard to read. Everything is measured on what is drawn now. */
-export function faults(box: HTMLElement, { edge, page, few = false }: { readonly edge: { readonly left: number; readonly right: number }; readonly page: string; readonly few?: boolean }): { readonly wrong: string[]; readonly looked: number } {
+export function faults(box: HTMLElement, { edge, page, few = false, aside }: { readonly edge: { readonly left: number; readonly right: number }; readonly page: string; readonly few?: boolean; /** What scrolls sideways on purpose. */ readonly aside?: string }): { readonly wrong: string[]; readonly looked: number } {
   const wrong: string[] = [], say = (element: Element, what: string) => wrong.push(`${what}: ${(element.closest("[data-from]") as HTMLElement | null)?.dataset.from ?? ""} ${element.getAttribute("class")?.replaceAll("orbit ", "")} ${element.textContent!.slice(0, 30)}`);
   let looked = 0;
   const known = new Map<Element, readonly string[] | null>();
@@ -17,9 +17,9 @@ export function faults(box: HTMLElement, { edge, page, few = false }: { readonly
     if (style.visibility !== "visible" || style.display === "none" || element.closest("[data-unseen], [hidden]") || element.parentElement!.closest("svg")) continue;
     looked += 1;
     const hidden = element.closest(".orbit-unfolding-action-words, .orbit-toolbar") && matchMedia("(hover: hover)").matches;
-    const at = element.getBoundingClientRect();
-    if (!hidden && (at.right > edge.right || at.left < edge.left)) say(element, `runs over by ${Math.round(Math.max(at.right - edge.right, edge.left - at.left))}`);
-    if (style.overflowX !== "visible" && element.scrollWidth > element.clientWidth + 1) say(element, "cut off");
+    const at = element.getBoundingClientRect(), apart = aside !== undefined && element.closest(aside) !== null;
+    if (!hidden && !apart && (at.right > edge.right || at.left < edge.left)) say(element, `runs over by ${Math.round(Math.max(at.right - edge.right, edge.left - at.left))}`);
+    if (!apart && style.overflowX !== "visible" && element.scrollWidth > element.clientWidth + 1) say(element, "cut off");
     if (few && element.matches("button, input, [role=menuitem], [role=option], [role=menuitemcheckbox]") && !hidden && Math.min(at.width, at.height) < (matchMedia("(hover: none)").matches ? 44 : 24)) say(element, `a target of ${Math.round(at.width)} by ${Math.round(at.height)}`);
     if (![...element.childNodes].some(node => node.nodeType === 3 && node.textContent!.trim())) continue;
     const grounds = below(element);
