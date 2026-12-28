@@ -4,7 +4,8 @@ import type { End, Life } from "./life.ts";
 
 export type Drag = {
   move(dx: number, dy: number, event: PointerEvent): void;
-  drop(): void;
+  /** With the event that let go: it proves that a person did it. */
+  drop(event: PointerEvent): void;
   /** Escape, a lost pointer or the end of the owner: everything goes back. */
   cancel(): void;
 };
@@ -55,7 +56,7 @@ export function drag(ground: Ground, life: Life, handle: HTMLElement, start: (ev
       one.end();
       if (!ended) return;
       swallowClick(own, view);
-      ended.drop();
+      ended.drop(event);
     });
     one.on(view, "pointercancel", event => { if (event.pointerId === down.pointerId) one.end(); });
     one.on(view, "touchmove", event => { if (drag) event.preventDefault(); }, { passive: false });

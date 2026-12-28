@@ -14,7 +14,7 @@ const board = (rows: readonly Row[], style = "height:600px;width:1000px;overflow
   const list = orbit.state(rows), log: string[] = [], drawn: string[] = [], id = (row: Row) => row.id, of = (row: Row) => row.of ?? null, lane = (row: Row) => row.lane;
   const facts = [{ id: "who", name: ["谁", "Who"] as const, width: 90, draw: (row: Row) => { drawn.push(row.id); return "沈以宁"; } }, { id: "due", name: ["截止", "Due"] as const, width: 90, draw: () => "1月9日" }];
   const means = (_: Row, to: string) => to === "shut" ? { refused: ["它的笔记读不出来", "Its note cannot be read"] as const } : to === "b" ? ["提交，请人验收", "Hands it in"] as const : ["改到这一列", "Changes the column"] as const;
-  const onMove = (row: Row, to: string) => { log.push(`${row.id} to ${to}`); list.value = list.peek().map(one => one.id === row.id ? { ...one, lane: to } : one); };
+  const onMove = (row: Row, to: string, event: Event) => { log.push(`${row.id} to ${to}${event.isTrusted ? "" : " by nobody"}`); list.value = list.peek().map(one => one.id === row.id ? { ...one, lane: to } : one); };
   orbit.stand("board", () => [
     orbit.createElement("button", { class: "orbit before", type: "button" }, "before"),
     orbit.columns<Row>({ label: ["看板", "Board"], place: "board", empty: ["没有", "None"], rows: list.value, id, name: id, parent: of, facts, lane, lanes: [{ id: "a", name: ["甲", "A"] }, { id: "b", name: ["乙", "B"] }, ...more.few ? [] : [{ id: "shut", name: ["丙", "C"] as const }], { id: "done", name: ["完", "Done"], folded: true }], means, onMove, onOpen: row => { log.push(`open ${row.id}`); } }),

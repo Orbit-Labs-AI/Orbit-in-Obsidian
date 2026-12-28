@@ -158,7 +158,8 @@ export const Columns = component({
     parts: s.optional(s.own<readonly Group[]>()),
     /** Said at the pointer and in the list of Move to, before anything happens. */
     means: s.optional(s.own<(row: Row, lane: string) => Verdict>()),
-    onMove: s.optional(s.act<[row: Row, lane: string]>()),
+    /** With the event of the person who let go or chose: some moves, such as accepting, may be made by a person only. */
+    onMove: s.optional(s.act<[row: Row, lane: string, event: Event]>()),
     onAdd: s.optional(s.act<[lane: string]>()),
   },
   words: WORDS,
@@ -268,12 +269,12 @@ export const Columns = component({
   const here = derived(() => { steps.current.value; const at = steps.here(); return ways.value.steps[at]?.id ?? null; });
 
   const verdictOf = (row: Row, lane: string): Verdict => { const { means } = ui.props.peek(), name = lanes.peek().find(one => one.id === lane)?.name ?? OTHERS.name; return means?.(row, lane) ?? fill(WORDS.to, { name }); };
-  const move = (row: Row, id: string, lane: string) => {
+  const move = (row: Row, id: string, lane: string, event: Event) => {
     const verdict = verdictOf(row, lane), { onMove } = ui.props.peek(), name = lanes.peek().find(one => one.id === lane)?.name ?? OTHERS.name;
     if (isRefused(verdict)) { said.value = verdict.refused; return; }
     steps.current.value = id;
     said.value = fill(WORDS.moved, { name });
-    try { void Promise.resolve(onMove?.(row, lane)).catch(error => ground.report(error)); } catch (error) { ground.report(error); }
+    try { void Promise.resolve(onMove?.(row, lane, event)).catch(error => ground.report(error)); } catch (error) { ground.report(error); }
   };
   /** The way of the keys: what is picked up stands at the column that it would go to, with what that means. */
   let carrying: ReturnType<typeof life.child> | null = null;
@@ -290,7 +291,7 @@ export const Columns = component({
       const now = moving.peek();
       if (event.key === "ArrowLeft" || event.key === "ArrowRight") choose(event.key === "ArrowRight" ? 1 : -1);
       else if (event.key === "Escape" || event.key === "Tab") { one.end(); said.value = WORDS.back; }
-      else if (event.key === " " || event.key === "Enter") { one.end(); if (now && now.to !== null && now.to !== now.from) move(now.row, now.id, now.to); else said.value = WORDS.back; }
+      else if (event.key === " " || event.key === "Enter") { one.end(); if (now && now.to !== null && now.to !== now.from) move(now.row, now.id, now.to, event); else said.value = WORDS.back; }
       return true;
     });
   };
@@ -304,11 +305,14 @@ export const Columns = component({
   };
 
   const moveTo = (entry: Entry, anchor: Element) => {
-    const { row } = entry.part, from = laneOf(entry.id), value = state(from ?? "");
-    openLayer(ground, life, { kind: "popover", anchor, align: "end", draw: layer => createElement(Segmented, {
-      label: WORDS.move, along: "column", value, onPick: lane => { layer.close(); if (lane !== from) move(row, entry.id, lane); },
+    const { row } = entry.part, from = laneOf(entry.id), value = state(from ?? ""), one = life.child();
+    /** The press or key that chooses, which the list itself does not hand on. */
+    let chose: Event | null = null;
+    const layer = openLayer(ground, one, { kind: "popover", anchor, align: "end", draw: layer => createElement(Segmented, {
+      label: WORDS.move, along: "column", value, onPick: lane => { layer.close(); if (lane !== from && chose) move(row, entry.id, lane, chose); },
       options: lanes.value.map(lane => { const verdict = lane.id === from ? WORDS.is : verdictOf(row, lane.id); return { id: lane.id, label: lane.name, count: countOf(cardsIn(lane.id)), ...isRefused(verdict) ? { blocked: verdict.refused, note: verdict.refused } : { note: verdict } }; }),
-    }) });
+    }), onClose: () => { one.end(); } });
+    if (layer) for (const type of ["click", "keydown"] as const) one.on(layer.element, type, event => { chose = event; }, { capture: true });
   };
   const doing: Doing = {
     at: ui.at, language: host.language, here, lifted: derived(() => moving.value?.id ?? null),
@@ -346,7 +350,7 @@ export const Columns = component({
     follow(down);
     return {
       move(_dx: number, _dy: number, event: PointerEvent) { went = true; follow(event); },
-      drop() { const now = moving.peek(); moving.value = null; if (!went) doing.menu(entry); else if (now && now.to !== null && now.to !== lane) move(row, hit.id, now.to); },
+      drop(event: PointerEvent) { const now = moving.peek(); moving.value = null; if (!went) doing.menu(entry); else if (now && now.to !== null && now.to !== lane) move(row, hit.id, now.to, event); },
       cancel() { moving.value = null; said.value = WORDS.back; },
     };
   };
@@ -410,7 +414,7 @@ export const Columns = component({
 export type ColumnsProps<T> = Entries<T> & {
   readonly lanes: readonly Lane[]; readonly lane: (row: T) => string; readonly by?: string | undefined; readonly dense?: boolean | undefined;
   readonly part?: ((row: T) => string) | undefined; readonly parts?: readonly Group[] | undefined;
-  readonly means?: ((row: T, lane: string) => Verdict) | undefined; readonly onMove?: ((row: T, lane: string) => unknown) | undefined; readonly onAdd?: ((lane: string) => unknown) | undefined;
+  readonly means?: ((row: T, lane: string) => Verdict) | undefined; readonly onMove?: ((row: T, lane: string, event: Event) => unknown) | undefined; readonly onAdd?: ((lane: string) => unknown) | undefined;
 };
 /** The columns with the type of their rows. */
 export const columns = <T>(props: ColumnsProps<T>): Child => createElement(Columns, props as unknown as ColumnsProps<Row>);

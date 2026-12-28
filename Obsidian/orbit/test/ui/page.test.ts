@@ -9,7 +9,8 @@ import { mistakes } from "./proofs/mistakes.ts";
 import { parts } from "./proofs/parts.ts";
 import { sizes } from "./proofs/sizes.ts";
 import { table } from "./proofs/table.ts";
+import { treeTable } from "./proofs/tree-table.ts";
 import { tones } from "./proofs/tones.ts";
 import { words } from "./proofs/words.ts";
 
-provePages({ actions, words, sizes, tones, dialog, layers, parts, facts, list, columns, table, mistakes });
+provePages({ actions, words, sizes, tones, dialog, layers, parts, facts, list, columns, table, treeTable, mistakes });

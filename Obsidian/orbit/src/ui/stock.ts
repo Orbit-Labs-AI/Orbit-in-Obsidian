@@ -31,6 +31,8 @@ import { examples as sentencePattern } from "./parts/sentence-pattern/examples.t
 import { SentencePattern } from "./parts/sentence-pattern/sentence-pattern.ts";
 import { examples as stateMark } from "./parts/state-mark/examples.ts";
 import { StateMark } from "./parts/state-mark/state-mark.ts";
+import { examples as table } from "./parts/table/examples.ts";
+import { Table } from "./parts/table/table.ts";
 import { examples as textField } from "./parts/text-field/examples.ts";
 import { TextField } from "./parts/text-field/text-field.ts";
 import { examples as time } from "./parts/time/examples.ts";
@@ -69,6 +71,7 @@ export const stock: readonly { readonly group: keyof typeof groups; readonly dec
   { group: "fields", declaration: TextField.declaration, examples: textField },
   { group: "layers", declaration: Dialog.declaration, examples: dialog },
   { group: "lists", declaration: List.declaration, examples: list },
+  { group: "lists", declaration: Table.declaration, examples: table },
   { group: "lists", declaration: Columns.declaration, examples: columns },
   { group: "lists", declaration: PropertyList.declaration, examples: propertyList },
   { group: "lists", declaration: TreeTable.declaration, examples: treeTable },

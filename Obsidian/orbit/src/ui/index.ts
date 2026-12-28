@@ -23,6 +23,7 @@ export { PropertyList, type Property } from "./parts/property-list/property-list
 export { Segmented, type Option } from "./parts/segmented/segmented.ts";
 export { sentence, type Place } from "./parts/sentence-pattern/sentence-pattern.ts";
 export { StateMark } from "./parts/state-mark/state-mark.ts";
+export { table, type Sort, type TableProps } from "./parts/table/table.ts";
 export { TextField } from "./parts/text-field/text-field.ts";
 export { Time } from "./parts/time/time.ts";
 export { Toolbar, type ToolbarAction } from "./parts/toolbar/toolbar.ts";

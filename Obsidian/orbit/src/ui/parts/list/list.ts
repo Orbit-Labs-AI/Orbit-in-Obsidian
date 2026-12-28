@@ -1,7 +1,8 @@
 import { createElement, createRef } from "preact";
 import { component, derived, state, type Child, type Live, type State, type Ui } from "../../component.ts";
-import { drawCell, entryProps, isNothing, type Entries, type Fact, type Row } from "../../entries.ts";
+import { drawCell, entryProps, isNothing, type Entries, type Row } from "../../entries.ts";
 import { named } from "../../named.ts";
+import { needing } from "../../needs.ts";
 import { standing, type Line } from "../../outline.ts";
 import { rowset } from "../../rowset.ts";
 import { s } from "../../schema.ts";
@@ -85,29 +86,16 @@ export const List = component({
   },
 }, ui => {
   const { life, ground, host } = ui;
-  const root = createRef<HTMLElement>(), top = createRef<HTMLElement>(), em = state(TEXT_PX), room = state(0), needs = state<Readonly<Record<string, number>>>({});
+  const root = createRef<HTMLElement>(), top = createRef<HTMLElement>(), em = state(TEXT_PX), room = state(0);
   const slim = derived(() => room.value < SLIM);
   const set = rowset(ui, { guess: derived(() => Math.round(em.value * (slim.value ? 4 : 2.25))), lid: () => (top.current?.offsetHeight ?? 0) + PATH_PX, parts: ".orbit-stem-fold" }), { rows, steps } = set;
-  /** As wide as the widest entry that was seen, and never wider than it says. */
-  const widthOf = (fact: Fact<Row>) => Math.min(fact.width / TEXT_PX, needs.value[fact.id] ?? Infinity);
+  const { widthOf, measure } = needing(ui, root, em, () => ui.props.peek().facts);
   const how = steady<How>(() => {
     const { name, title, sign, after, more, belongs, facts, unread, actions, chosen } = ui.props.value;
     const least = LEAST_NAME + (actions ? 2 + GAP : 0) + (chosen ? 1.75 : 0);
     return { name, title, sign, after, more, belongs, facts, unread, actions, slim: slim.value, picks: chosen !== undefined, beside: standing(facts.map(widthOf), room.value, least, GAP) };
   });
   const doing: Doing = { at: ui.at, language: host.language, fold: set.fold, actions: set.actions };
-  life.effect(() => { host.language.value; needs.value = {}; });
-  /** A cell that has wrapped would like to be wider than it is; how much, nobody knows, so its column gets all that it may have. */
-  const measure = () => {
-    const found: Record<string, number> = { ...needs.peek() }, { facts } = ui.props.peek(), size = em.peek();
-    for (const cell of root.current?.querySelectorAll<HTMLElement>("[data-fact]") ?? []) {
-      const id = cell.dataset.fact!, range = cell.ownerDocument.createRange();
-      range.selectNodeContents(cell);
-      const { width, height } = range.getBoundingClientRect(), need = height > size * 2.2 ? facts.find(fact => fact.id === id)!.width / TEXT_PX : Math.ceil(width / size * 8 + 1) / 8;
-      if (width && need > (found[id] ?? 0)) found[id] = need;
-    }
-    if (Object.keys(found).some(id => found[id] !== needs.peek()[id])) needs.value = found;
-  };
   let begun = false;
   ui.drawn(() => {
     if (!begun && root.current) {

@@ -56,7 +56,7 @@ export function bench(around: Watched) {
       return [...document.querySelectorAll(".orbit, orbit-root")].map(element => element.className);
     },
     /** A table whose rows can be changed from outside. */
-    table(id: string, count: number, style = "height:400px;width:700px", more: Partial<ui.TreeTableProps<Task>> = {}, view: Document = document) {
+    treeOf(id: string, count: number, style = "height:400px;width:700px", more: Partial<ui.TreeTableProps<Task>> = {}, view: Document = document) {
       const rows = component.state(tasks(count));
       const mounted = this.stand(id, () => ui.treeTable<Task>({ label: ["任务", "Tasks"], empty: ["还没有任务", "No tasks"], place: id, rows: rows.value, id: row => row.id, parent: row => row.parent, columns, onMove: move => { rows.value = moved(rows.peek(), move); }, ...more }), style, view);
       return { rows, mounted };
