@@ -1,5 +1,7 @@
 import type { Declaration, Example } from "./component.ts";
 import { Advanced } from "./parts/advanced/advanced.ts";
+import { ActionRow } from "./parts/action-row/action-row.ts";
+import { examples as actionRow } from "./parts/action-row/examples.ts";
 import { examples as advanced } from "./parts/advanced/examples.ts";
 import { AlertBar } from "./parts/alert-bar/alert-bar.ts";
 import { examples as alertBar } from "./parts/alert-bar/examples.ts";
@@ -94,6 +96,7 @@ export const stock: readonly { readonly group: keyof typeof groups; readonly dec
   { group: "actions", declaration: UnfoldingAction.declaration, examples: unfoldingAction },
   { group: "actions", declaration: Toolbar.declaration, examples: toolbar },
   { group: "actions", declaration: Button.declaration, examples: button },
+  { group: "actions", declaration: ActionRow.declaration, examples: actionRow },
   { group: "actions", declaration: Segmented.declaration, examples: segmented },
   { group: "actions", declaration: FilterChip.declaration, examples: filterChip },
   { group: "fields", declaration: TextField.declaration, examples: textField },

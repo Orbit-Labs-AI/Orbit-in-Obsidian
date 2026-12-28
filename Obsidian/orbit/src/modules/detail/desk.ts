@@ -6,11 +6,10 @@ import { Page, type Note, type Part, type Ports } from "./page.ts";
 import { along } from "./rules.ts";
 
 export type Shown = Page | Blank;
-export interface Stage { show(shown: Shown, how: "open" | "into" | "instead"): void; close(): void }
+export interface Stage { show(shown: Shown, how: "open" | "into" | "instead"): void; back(): void; close(): void }
 export interface DeskPorts extends Omit<Ports, "tell"> {
   tell(note: Note & { readonly blank?: BlankKey }): void;
   say(shown: { readonly item: Key; readonly open: boolean }): void;
-  wait(ms: number, run: () => void): () => void;
   random(): string;
 }
 interface Trail { readonly among: readonly Key[]; readonly anchor: Key }
@@ -100,9 +99,8 @@ export class Desk {
     const item = await blank.create(event);
     if (!item) return null;
     this.ports.tell({ key: `${item}:done`, title: blank.title, says: made, item });
-    const alone = this.#ground.peek().length === 1;
-    this.stage.close();
-    if (alone) this.ports.say({ item, open: false });
+    if (this.#ground.peek().length > 1) this.stage.back();
+    else { this.stage.close(); this.ports.say({ item, open: false }); }
     return item;
   }
 

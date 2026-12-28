@@ -1,5 +1,5 @@
 import { placesOf, type FieldData, type ItemData, type PartData, type Sentence, type Values, type Workspace } from "../../contracts/detail.ts";
-import type { Key, Language, Name, Type } from "../../kernel/index.ts";
+import type { Key, Name, Type } from "../../kernel/index.ts";
 
 const holds = (one: { readonly for?: Workspace }, workspace: Workspace) => (one.for ?? workspace) === workspace;
 export const hasValue = (value: unknown): boolean => value !== undefined && value !== null && value !== "" && value !== false && !(Array.isArray(value) && value.length === 0);
@@ -8,9 +8,6 @@ export function sentenceOf(data: ItemData, values: Values, workspace: Workspace)
   return data.sentences.find(one => holds(one, workspace) && (one.has ?? []).every(name => hasValue(values[name])))!;
 }
 export const nameOfField = (field: FieldData, workspace: Workspace): Name => workspace === "solo" && field.alone || field.name;
-export function piecesOf(words: Name, language: Language): readonly (string | { readonly place: string })[] {
-  return words[language].split(/(\{[a-zA-Z-]+\})/).filter(Boolean).map(piece => piece.startsWith("{") ? { place: piece.slice(1, -1) } : piece);
-}
 
 export type Control = "line" | "long" | "choice" | "switch" | "number" | "day" | "one" | "many" | "words";
 export function controlOf(type: Type<any>): Control {
@@ -67,7 +64,9 @@ export function commandOf({ key, alt, mod, shift, composing }: Press, inside: "p
   return inside === "page" && key === "ArrowDown" ? "next" : inside === "page" && key === "ArrowUp" ? "previous" : null;
 }
 
-export function changed(list: readonly unknown[], change: { readonly add?: readonly unknown[]; readonly remove?: readonly unknown[] }): readonly unknown[] {
-  const text = (one: unknown) => JSON.stringify(one), out = new Set(change.remove?.map(text)), kept = list.filter(one => !out.has(text(one))), had = new Set(kept.map(text));
-  return [...kept, ...(change.add ?? []).filter(one => !had.has(text(one)))];
+export function changed(list: readonly unknown[], { add = [], remove = [] }: { readonly add?: readonly unknown[]; readonly remove?: readonly unknown[] }): readonly unknown[] {
+  const members = new Map(list.map(one => [JSON.stringify(one), one]));
+  for (const one of remove) members.delete(JSON.stringify(one));
+  for (const one of add) if (!members.has(JSON.stringify(one))) members.set(JSON.stringify(one), one);
+  return [...members.values()];
 }

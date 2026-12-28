@@ -11,6 +11,7 @@ export interface Ports {
   pressed(event: unknown): Gesture | undefined;
   tell(note: Note): void;
   report(error: unknown): void;
+  wait(ms: number, run: () => void): () => void;
 }
 export interface Part { readonly name: string; readonly data: PartData; readonly code: PartCode | undefined }
 export interface Difference { readonly title: string; readonly is: "changed" | "came" | "went" }
@@ -24,6 +25,7 @@ const words = {
 } satisfies Record<string, Name>;
 export const reasonOf = (error: unknown): Name => error instanceof Refusal ? error.says : words.failed;
 export const shownOf = (now: ItemNow | null): Shown | null => now && "item" in now ? now : null;
+const SHOWN_AFTER_MS = 2_000;
 const same = (a: unknown, b: unknown) => JSON.stringify(a) === JSON.stringify(b);
 
 function namesOfChanges(was: Shown, now: Shown): string[] {
@@ -133,9 +135,10 @@ export class Page {
     const add = this.parts.find(one => one.name === part)!.data.add as unknown as { typed(item: Seen, words: string, rank: string): Act; chosen(item: Seen, one: Seen, rank: string): Act }, item = this.item;
     if (!item) return false;
     const rows = (this.rows[part]?.peek() ?? []).map(row => ({ key: row.key, rank: row.rank ?? "" })), rank = rankAfter(rows, `${item.revision.length}${item.key}${rows.length}`);
-    return this.#try(part, "one" in given ? add.chosen(item, given.one, rank) : add.typed(item, given.words, rank), [part]);
+    return this.#try(part, "one" in given ? add.chosen(item, given.one, rank) : add.typed(item, given.words, rank), this.#own(part));
   }
-  remove(part: string, row: Row): Promise<boolean> { return this.#try(part, row.remove!.act, [part]); }
+  remove(part: string, row: Row): Promise<boolean> { return this.#try(part, row.remove!.act, this.#own(part)); }
+  #own(part: string): readonly string[] { return this.data.fields[part] ? [part] : []; }
   async move(part: string, from: number, to: number): Promise<boolean> {
     const rows = this.rows[part]?.peek() ?? [], move = this.parts.find(one => one.name === part)!.data.move as unknown as (item: Seen, moved: Seen, to: { rank: string; order: readonly string[] }) => Act, item = this.item;
     const order = rows.map(row => row.key);
@@ -183,7 +186,10 @@ export class Page {
       try {
         const done = await stay.call(act.by, act.input, { expect, ...(press && { press }) });
         if (!done.act) return null;
-        while (writes.length && !this.#left && (this.#settled?.item.revision === before || !this.#isSettled())) await this.#next();
+        let late = false;
+        const stop = writes.length ? this.#ports.wait(SHOWN_AFTER_MS, () => { late = true; this.#wake(); }) : null;
+        while (writes.length && !late && !this.#left && (this.#settled?.item.revision === before || !this.#isSettled())) await this.#next();
+        stop?.();
         const { act: id } = done;
         return this.#last = async () => { await stay.call(undo, { act: id }); };
       } finally { this.#writing = []; }
@@ -231,6 +237,7 @@ export class Page {
     this.question.value = differs.length ? { step: fresh, fields: this.news.peek(), differs: [...question.again ? question.differs : [], ...differs], again: true, gone: false } : { ...question, step: fresh, gone: false };
   }
 
+  forget(spot: string): void { this.#clear(spot); }
   #clear(spot: string): void {
     if (!this.troubles.peek().has(spot)) return;
     const troubles = new Map(this.troubles.peek());

@@ -3,12 +3,13 @@ import { implement } from "../../kernel/index.ts";
 import { screens } from "../../ui/host.ts";
 import { Desk } from "./desk.ts";
 import { Screen } from "./screen.ts";
+import { fields } from "./writing.ts";
 
 export default implement(detailModule, context => {
   let desk: Desk | undefined;
   const start = () => {
     if (desk) return desk;
-    const ui = context.use(screens), screen = new Screen(ui, context.signal);
+    const ui = context.use(screens), screen = new Screen(ui, context.use(fields));
     return desk = screen.desk = new Desk({
       stay: ui.stay(context.signal), during: signal => ui.stay(AbortSignal.any([context.signal, signal])), pressed: event => ui.pressed(event),
       tell: note => { screen.tell(note); }, report: error => { ui.host.report(error); }, say: shown => { context.emit(showing, shown); },

@@ -2,11 +2,12 @@
 export { component, derived, h, state, together, type Child, type Declaration, type Example, type Ground, type Live, type State, type Ui } from "./component.ts";
 export type { Clock, Keep, Plain, Values } from "./draft.ts";
 export type { Entries, Fact, Group } from "./entries.ts";
-export type { Host } from "./host.ts";
+export { screens, type Host, type Screens } from "./host.ts";
 export { Life, type End } from "./life.ts";
 export { mount, type Mounted } from "./mount.ts";
 export type { AnswerState, KernelScreen, KernelStay, Stop, Surface } from "./surface.ts";
 export { Native } from "./native.ts";
+export { ActionRow } from "./parts/action-row/action-row.ts";
 export { Advanced } from "./parts/advanced/advanced.ts";
 export { AlertBar, type Exit } from "./parts/alert-bar/alert-bar.ts";
 export { Button } from "./parts/button/button.ts";

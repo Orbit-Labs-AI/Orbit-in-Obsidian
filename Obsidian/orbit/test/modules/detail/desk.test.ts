@@ -3,7 +3,7 @@ import { test } from "node:test";
 import { blanks, detailModule, type Seen, type Text } from "../../../src/contracts/detail.ts";
 import { createProject, projectModule } from "../../../src/contracts/project.ts";
 import { archiveTask, createTask, taskModule, tasks, updateTask, type TaskKey } from "../../../src/contracts/task.ts";
-import { implement, type Key, type Module, type Orbit, type Stay } from "../../../src/kernel/index.ts";
+import type { Key, Module, Orbit, Stay } from "../../../src/kernel/index.ts";
 import { Blank } from "../../../src/modules/detail/blank.ts";
 import { Desk, type DeskPorts, type Shown } from "../../../src/modules/detail/desk.ts";
 import { Page } from "../../../src/modules/detail/page.ts";
@@ -20,7 +20,7 @@ async function begin(device: Device) {
   const desk: Desk = new Desk({
     stay, during: signal => orbit.stay(orbit.me, AbortSignal.any([end.signal, signal])), pressed: event => event === "click" ? orbit.press() : undefined, tell: note => { told.push(note); }, report: error => { errors.push(error); },
     say: one => { said.push(one); }, wait: (ms, run) => world.later(ms, run), random: () => String(world.below(1e9)),
-  }, { show: (what, how) => { shown.push({ how, what }); }, close: () => { const top = desk.top; if (top) void desk.closed(top); } });
+  }, { show: (what, how) => { shown.push({ how, what }); }, close: () => { void desk.closed(desk.top!); }, back: () => { void desk.closed(desk.top!); } });
   await world.run();
   const make = async (input: object) => (await world.finish(orbit.me.call(createTask, input as never))).out.tasks as TaskKey[];
   const change = (key: TaskKey, set: object) => world.finish(orbit.me.call(updateTask, { tasks: [key], set } as never));
@@ -106,7 +106,7 @@ test("Done on a page that somebody else has changed since one opened it asks fir
   strictEqual(await world.finish(page.take(step(page, "finish"), "click")), false);
   deepStrictEqual([page.question.peek()?.fields, me.get(tasks, key!)?.status], [["description"], "todo"]);
   strictEqual(await world.finish(page.confirm("", new Set(), "click")), true);
-  strictEqual(me.get(tasks, key!)?.accepted, true);
+  strictEqual(me.get(tasks, key!)?.status, "done");
 });
 
 test("the tick of a subtask with open ones below asks the same question, and what is over since then is said", async () => {
@@ -198,7 +198,7 @@ test("killed at any write while a new task is created, there is one task in the 
     void here.desk.create(here.blank(), "click").catch(() => {});
     await world.run();
     const dead = device.fuse.dead;
-    if (dead) device.crash("killed"); else await world.finish(device.close());
+    if (dead) device.cut("killed"); else await device.close();
     const again = await begin(device), [waiting] = again.desk.waiting.peek();
     if (waiting) {
       await world.finish(again.desk.resume(waiting.key));
@@ -206,7 +206,7 @@ test("killed at any write while a new task is created, there is one task in the 
     }
     await world.run();
     deepStrictEqual([[...again.me.all(tasks)].map(row => row.title), again.desk.waiting.peek()], [["One click"], []], `after ${left} writes`);
-    await world.finish(device.close());
+    await device.close();
     if (!dead) { ok(left > 3); return; }
   }
   throw new Error("it was never finished");
@@ -234,4 +234,3 @@ test("an agent never takes the place of what a person looks at, and what no modu
   deepStrictEqual([desk.top?.key, told.map(note => note.title), desk.waiting.peek().map(one => one.title)], [a, ["b", "From the agent"], ["From the agent"]]);
   await world.finish(desk.open({ item: "decision:one" as Key })).then(() => ok(false), (error: { code: string }) => { strictEqual(error.code, "no-view"); });
 });
-void implement;
