@@ -41,4 +41,5 @@ export { treeTable, type Cell, type Column, type Move, type TreeTableProps } fro
 export { UnfoldingAction } from "./parts/unfolding-action/unfolding-action.ts";
 export type { From, Opens } from "./press.ts";
 export { s } from "./schema.ts";
+export { belongs, type Known } from "./belongs.ts";
 export { asWritten, counted, fill, type Language, type Words } from "./words.ts";

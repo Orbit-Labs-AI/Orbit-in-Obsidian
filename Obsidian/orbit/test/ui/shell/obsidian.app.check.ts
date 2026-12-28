@@ -1,4 +1,4 @@
-// The shell in the real Obsidian, in an isolated profile and vault, with a module of the tests: node test/ui/shell/obsidian.app.check.ts [ways|states|offered|lost|restart|note|phone] [folder for pictures]
+// The shell in the real Obsidian, in an isolated profile and vault, with a module of the tests: node test/ui/shell/obsidian.app.check.ts [ways|states|offered|lost|team|restart|note|phone] [folder for pictures]
 import assert from "node:assert/strict";
 import { mkdir, writeFile } from "node:fs/promises";
 import { join, resolve } from "node:path";
@@ -14,7 +14,7 @@ async function withSample(folder: string) {
   const { outputFiles } = await build({
     absWorkingDir: dir, entryPoints: ["src/main.ts"], bundle: true, platform: "browser", format: "cjs", target: "es2022", write: false, outdir: "x",
     supported: { "dynamic-import": false }, external: [...hostPackages, "electron", "node:*"], define: { ORBIT_WORKERS: "{}" },
-    plugins: [{ name: "sample", setup: it => { it.onLoad({ filter: /modules\/index\.ts$/ }, ({ path }) => path === registry ? { contents: `export { ${["offered", "lost"].includes(scenario) ? "withEdges as modules" : "modules"} } from "../../test/ui/shell/index.ts"`, resolveDir: join(dir, "src/modules"), loader: "ts" } : undefined); } }],
+    plugins: [{ name: "sample", setup: it => { it.onLoad({ filter: /modules\/index\.ts$/ }, ({ path }) => path === registry ? { contents: `export { ${["offered", "lost", "team", "phone"].includes(scenario) ? "withEdges as modules" : "modules"} } from "../../test/ui/shell/index.ts"`, resolveDir: join(dir, "src/modules"), loader: "ts" } : undefined); } }],
   });
   await writeFile(join(folder, "main.js"), outputFiles[0]!.contents);
 }
@@ -98,11 +98,14 @@ const openWith = async (filter: string) => {
   await hand.run(filter => { const { orbit } = (window as any).app.plugins.plugins.orbit.running; void orbit.me.call(orbit.named("sample.open"), { filter }); }, filter);
   await hand.until("the view stands", shows, "List " + filter);
 };
+const show = (type: string, state: object = {}) => hand.run(async (type, state) => { await (window as any).app.workspace.getLeaf("tab").setViewState({ type, active: true, state }); }, type, state);
+const pane = () => hand.run(() => { const { view } = (window as any).app.workspace.activeLeaf; return { says: view.contentEl.querySelector(".orbit-empty-state-reason")?.innerText, buttons: [...view.contentEl.querySelectorAll("button")].map((one: any) => one.innerText.trim()), state: view.leaf.getViewState().state }; });
+const turn = (module: string, on: boolean) => hand.run(async (module, on) => { const { orbit } = (window as any).app.plugins.plugins.orbit.running; await orbit.me.call(orbit.named("runtime.switch-module"), { module, on, for: "device" }, { press: orbit.press() }); await orbit.still(); }, module, on);
 const begun = Date.now();
 const steps: [string, () => Promise<void>][] = [];
 const step = (name: string, work: () => Promise<void>) => steps.push([name, work]);
 const session = await openOrbitApp({ name: "shell-" + scenario, deadlineMs: 170_000, seedFiles: { "Beta.md": "words in beta\n",
-  "Alpha.md": "# Alpha\n\n```orbit-sample\nhello\n```\n", "Crew.md": "# Together\n\n```orbit-crew\nours\n```\n\n```orbit-desk\nmine\n```\n", ".obsidian/hotkeys.json": JSON.stringify({ "orbit-old:open-list": [{ modifiers: ["Mod", "Shift"], key: "9" }] }),
+  "Alpha.md": "# Alpha\n\n```orbit-sample\nhello\n```\n", "Together.md": "# Together\n\n```orbit-crew\nours\n```\n\n```orbit-beside\ntheirs\n```\n\n```orbit-desk\nmine\n```\n", ".obsidian/hotkeys.json": JSON.stringify({ "orbit-old:open-list": [{ modifiers: ["Mod", "Shift"], key: "9" }] }),
 } });
 const installed = Date.now();
 await withSample(session.pluginDir);
@@ -245,10 +248,38 @@ if (scenario === "ways") {
     assert.equal(await hand.run(() => (window as any).orbitEdges.did.some((one: string) => one.startsWith("mark"))), false);
     await deny([]);
   });
+  step("a line that was withdrawn while the menu stood open does nothing, and that is said without a name", async () => {
+    await hand.press("file", "Alpha", "right");
+    await hand.until("the menu stands", () => [...document.querySelectorAll<HTMLElement>(".menu-item")].some(one => one.innerText.trim() === "Mark at the desk"));
+    await turn("desk", false);
+    await hand.press("line", "Mark at the desk");
+    await hand.until("it is refused", shows, "That can't be used here now.");
+    assert.equal(await hand.run(() => (window as any).orbitEdges.did.some((one: string) => one.startsWith("mark"))), false);
+    await quietly(hand);
+    await turn("desk", true);
+  });
+  step("a command that lacks an open note keeps its hotkey, the palette hides it, and the hotkey says what is missing", async () => {
+    const mark = () => hand.run(() => { const { commands, hotkeyManager } = (window as any).app; return { known: "orbit:edges.mark" in commands.commands, listed: commands.listCommands().some((one: any) => one.id === "orbit:edges.mark"), keys: hotkeyManager.printHotkeyForCommand("orbit:edges.mark") !== "" }; });
+    const press = () => hand.key("K", "KeyK", 75, 12);
+    assert.deepEqual(await mark(), { known: true, listed: false, keys: true });
+    await press();
+    await hand.until("it says what is missing", shows, "Open a note first.");
+    await hand.picture("no-note");
+    await quietly(hand);
+    await hand.run(() => { const { setting } = (window as any).app; setting.open(); setting.openTabById("hotkeys"); });
+    await hand.until("Obsidian's list of hotkeys holds it", () => (window as any).app.setting.activeTab?.containerEl.innerText.includes("Mark this note"));
+    await hand.run(() => { (window as any).app.setting.close(); });
+    await hand.run(async () => { const { workspace, vault } = (window as any).app; await workspace.getLeaf("tab").openFile(vault.getAbstractFileByPath("Alpha.md"), { active: true }); });
+    await hand.until("the palette offers it", () => (window as any).app.commands.listCommands().some((one: any) => one.id === "orbit:edges.mark"));
+    assert.deepEqual(await mark(), { known: true, listed: true, keys: true });
+    await press();
+    await hand.until("it is done with the open note", () => (window as any).orbitEdges.did.includes("mark:Alpha.md"));
+    await deny(["edges.mark"]);
+    assert.equal((await mark()).known, false);
+    await deny([]);
+    assert.equal(await hand.run(() => "orbit:edges.crew-act" in (window as any).app.commands.commands), false);
+  });
 } else if (scenario === "lost") {
-  const show = (type: string, state: object = {}) => hand.run(async (type, state) => { await (window as any).app.workspace.getLeaf("tab").setViewState({ type, active: true, state }); }, type, state);
-  const pane = () => hand.run(() => { const { view } = (window as any).app.workspace.activeLeaf; return { says: view.contentEl.querySelector(".orbit-empty-state-reason")?.innerText, buttons: [...view.contentEl.querySelectorAll("button")].map((one: any) => one.innerText.trim()), state: view.leaf.getViewState().state }; });
-  const turn = (module: string, on: boolean) => hand.run(async (module, on) => { const { orbit } = (window as any).app.plugins.plugins.orbit.running; await orbit.me.call(orbit.named("runtime.switch-module"), { module, on, for: "device" }, { press: orbit.press() }); await orbit.still(); }, module, on);
   step("each reason has its own sentence, and only what the person can change has a button", async () => {
     await show("orbit-desk.view");
     await hand.until("the view stands", shows, "Desk tool stands here.");
@@ -257,11 +288,9 @@ if (scenario === "ways") {
     assert.deepEqual((await pane()).buttons, ["Switch on"]);
     await hand.press("on", "Switch on");
     await hand.until("the view is back", shows, "Desk tool stands here.");
-    for (const [type, says] of [["orbit-pocket.view", "Pocket tool does not work on this device."], ["orbit-crew.view", "Crew board is not for this workspace."]] as const) {
-      await show(type);
-      await hand.until("it says why", shows, says);
-      assert.deepEqual((await pane()).buttons, [], says);
-    }
+    await show("orbit-pocket.view");
+    await hand.until("it says why", shows, "Pocket tool does not work on this device.");
+    assert.deepEqual((await pane()).buttons, []);
     await hand.picture("elsewhere");
   });
   step("what stands on a module that is off names each one that has to be switched on, in turn", async () => {
@@ -292,27 +321,76 @@ if (scenario === "ways") {
     await hand.until("the old layout still knows its item", shows, "One item stands here.");
     assert.deepEqual((await pane()).state, { input: { id: "kept" } });
   });
-  step("a block of a team feature stays the text it is for somebody alone, and is drawn for a team", async () => {
-    const look = (mode: string) => hand.run(async mode => { const { workspace, vault } = (window as any).app; await workspace.getLeaf("tab").openFile(vault.getAbstractFileByPath("Crew.md"), { state: { mode, source: false } }); }, mode);
-    await look("preview");
-    await hand.until("the other block is drawn", () => (window as any).app.workspace.activeLeaf.view.contentEl.innerText.includes("Desk tool stands here."));
-    assert.equal(await hand.run(() => (window as any).app.workspace.activeLeaf.view.contentEl.querySelector("pre > code.language-orbit-crew")?.textContent.trim()), "ours");
-    await hand.picture("alone");
-    await look("source");
-    await hand.until("the other block is drawn in the editor", () => (window as any).app.workspace.activeLeaf.view.contentEl.querySelector(".block-language-orbit-desk"));
-    assert.equal(await hand.run(() => (window as any).app.workspace.activeLeaf.view.contentEl.querySelectorAll(".block-language-orbit-crew").length), 0);
+} else if (scenario === "team") {
+  const NOTHING = "There is nothing to show here right now.", ours = /crew|团队/i;
+  const look = (mode: string) => hand.run(async mode => { const { workspace, vault } = (window as any).app; await workspace.getLeaf("tab").openFile(vault.getAbstractFileByPath("Together.md"), { state: { mode, source: false } }); }, mode);
+  const raw = (block: string) => hand.run(block => (window as any).app.workspace.activeLeaf.view.contentEl.querySelector("pre > code.language-orbit-" + block)?.textContent.trim(), block);
+  const asTeam = async () => {
     await hand.run(async () => {
-      const { plugins } = (window as any).app;
+      const { plugins } = (window as any).app, old = plugins.plugins.orbit;
       await plugins.disablePlugin("orbit");
+      await old.close();
       let kept: any;
       Object.defineProperty(plugins.plugins, "orbit", { configurable: true, enumerable: true, get: () => kept, set: next => { if (next) next.setup.workspace = { kind: "team", name: "Crew" }; kept = next; } });
       await plugins.enablePlugin("orbit");
     });
     await hand.until("the kernel runs for a team", () => (window as any).app.plugins.plugins.orbit?.running?.orbit.me.workspace.kind === "team");
-    await hand.until("the block is drawn in the open editor", () => (window as any).app.workspace.activeLeaf.view.contentEl.querySelector(".block-language-orbit-crew")?.innerText.includes("Crew board stands here."));
+  };
+  const tabs = () => hand.run(() => {
+    const all: { type: string; title: string; icon: string; head: string; state: unknown; deferred: boolean }[] = [];
+    (window as any).app.workspace.iterateAllLeaves((leaf: any) => { const { type, title, icon, state } = leaf.getViewState(); if (/crew|beside/.test(type)) all.push({ type, title, icon, head: leaf.tabHeaderInnerTitleEl.textContent, state, deferred: leaf.isDeferred }); });
+    return all.sort((a, b) => a.type < b.type ? -1 : 1);
+  });
+  const input = { input: { id: "kept" } };
+  step("alone, a view of a team says nothing of it, whichever condition leads there", async () => {
+    for (const [type, state] of [["orbit-crew.view", {}], ["orbit-beside.view", input]] as const) {
+      await show(type, state);
+      await hand.until("it is neutral", (says: string) => (window as any).app.workspace.activeLeaf.view.contentEl.innerText.includes(says), NOTHING);
+      assert.deepEqual(await pane(), { says: NOTHING, buttons: [], state });
+      const { title, icon, page } = await hand.run(() => { const { view } = (window as any).app.workspace.activeLeaf; return { title: view.getDisplayText(), icon: view.getIcon(), page: document.body.innerText }; });
+      assert.deepEqual([title, icon, ours.test(page)], ["Orbit", "orbit", false]);
+    }
+    await hand.picture("neutral");
+  });
+  step("a block of a team feature stays the text it is for somebody alone, and is drawn for a team", async () => {
     await look("preview");
-    await hand.until("the block is drawn in reading view", () => (window as any).app.workspace.activeLeaf.view.contentEl.innerText.includes("Crew board stands here."));
+    await hand.until("the other block is drawn", () => (window as any).app.workspace.activeLeaf.view.contentEl.innerText.includes("Desk tool stands here."));
+    assert.deepEqual([await raw("crew"), await raw("beside")], ["ours", "theirs"]);
+    await hand.picture("alone");
+    await look("source");
+    await hand.until("the other block is drawn in the editor", () => (window as any).app.workspace.activeLeaf.view.contentEl.querySelector(".block-language-orbit-desk"));
+    assert.equal(await hand.run(() => (window as any).app.workspace.activeLeaf.view.contentEl.querySelectorAll(".block-language-orbit-crew, .block-language-orbit-beside").length), 0);
+    await asTeam();
+    for (const [block, says] of [["crew", "Crew board stands here."], ["beside", "Beside the crew stands here."]] as const) await hand.until("the block is drawn in the open editor", (block: string, says: string) => (window as any).app.workspace.activeLeaf.view.contentEl.querySelector(".block-language-orbit-" + block)?.innerText.includes(says), block, says);
+    await look("preview");
+    await hand.until("the blocks are drawn in reading view", () => ["Crew board stands here.", "Beside the crew stands here."].every(says => (window as any).app.workspace.activeLeaf.view.contentEl.innerText.includes(says)));
     await hand.picture("team");
+  });
+  step("its tabs are neutral from the first moment of a start alone, and whole again when the team is back", async () => {
+    await hand.run(async () => { const { workspace } = (window as any).app; workspace.detachLeavesOfType("markdown"); for (const type of ["orbit-crew.view", "orbit-beside.view"]) workspace.detachLeavesOfType(type); });
+    await show("orbit-crew.view");
+    await hand.until("the first stands", shows, "Crew board stands here.");
+    await show("orbit-beside.view", input);
+    await hand.until("the second stands", shows, "Beside the crew stands here.");
+    const before = await tabs();
+    assert.deepEqual(before.map(({ title, icon, head }) => [title, icon, head]), [["Beside the crew", "users", "Beside the crew"], ["Crew board", "monitor", "Crew board"]]);
+    await hand.run(async () => { await (window as any).app.workspace.saveLayout(); });
+    await session.relaunch();
+    await ready(hand);
+    await hand.until("the open one is neutral", shows, NOTHING);
+    const alone = await tabs(), early = await hand.run(() => (window as any).orbitEdges.early);
+    await hand.picture("restarted");
+    assert.deepEqual(alone.map(({ deferred }) => deferred), [false, true]);
+    assert.deepEqual(alone.map(({ title, icon, head }) => [title, icon, head]), [["Orbit", "orbit", "Orbit"], ["Orbit", "orbit", "Orbit"]]);
+    assert.deepEqual(alone.map(({ type, state }) => [type, state]), before.map(({ type, state }) => [type, state]));
+    assert.ok(early.includes(NOTHING) && early.includes("Orbit"), JSON.stringify(early));
+    assert.deepEqual(early.filter((one: string) => ours.test(one)), []);
+    await hand.run(async () => { await (window as any).app.workspace.saveLayout(); });
+    await asTeam();
+    await hand.until("the view is whole again", shows, "Beside the crew stands here.");
+    assert.deepEqual(await hand.run(() => (window as any).orbitEdges.drawn.at(-1)), 'beside.view:{"id":"kept"}');
+    assert.deepEqual((await tabs()).map(({ title, icon, head, state }) => ({ title, icon, head, state })), before.map(({ title, icon, head, state }) => ({ title, icon, head, state })));
+    await hand.picture("back");
   });
 } else if (scenario === "restart") {
   step("after a restart the views come back with their input, and an old view type opens the new one", async () => {
@@ -422,6 +500,10 @@ if (scenario === "ways") {
     await hand.picture("off");
     await hand.press("on", "开启");
     await hand.until("it is back", shows, "清单 全部");
+    await show("orbit-crew.view");
+    await hand.until("what is for a team stays neutral", shows, "这里现在没有可以显示的内容。");
+    assert.equal(await hand.run(() => document.body.innerText.includes("团队")), false);
+    await hand.picture("neutral");
   });
 }
 
