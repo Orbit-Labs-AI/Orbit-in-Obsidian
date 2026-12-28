@@ -1,7 +1,7 @@
 import { deepStrictEqual, notStrictEqual, strictEqual } from "node:assert/strict";
 import { test } from "node:test";
 import { ensureFile, fileKey, documentModule, type FileKey } from "../../../src/contracts/document.ts";
-import { collection, contract, implement, key, operation, shape, text, undo, writes, type Module } from "../../../src/kernel/index.ts";
+import { collection, contract, implement, key, maybe, operation, shape, text, undo, writes, type Module } from "../../../src/kernel/index.ts";
 import { Hub } from "../../kit/world/carriers.ts";
 import { World } from "../../kit/world/world.ts";
 import { VaultDevice } from "./harness.ts";
@@ -17,7 +17,7 @@ const tryGive = (d: VaultDevice, path: string) => d.world.finish(d.orbit.me.call
 
 const comments = collection({
   id: "talktest.comments", feature: "talktest.write", name: { en: "Comments", zh: "评论" },
-  key: { id: key("comment") }, fields: { file: fileKey, body: text(500) },
+  key: { id: key("comment") }, fields: { file: maybe(fileKey), body: text(500) },
 });
 const add = operation({
   id: "talktest.add", feature: "talktest.write", does: "write", agent: "may",
