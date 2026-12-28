@@ -256,10 +256,11 @@
   }
 
   .orbit-rail-page-mark {
-    background: var(--text-selection);
-    color: inherit;
+    background: var(--orbit-near);
+    color: var(--orbit-here);
+    font-weight: 600;
     border-radius: 2px;
-    padding-inline: 1px;
+    padding-inline: 2px;
   }
 
   .orbit-rail-page-advanced {
