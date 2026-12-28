@@ -35,6 +35,7 @@ export class Tx {
     this.#within = within;
   }
 
+  nameOf(key: string): string { this.#check(); return this.#store.nameOf(key); }
   say(words: string): void { this.#check(); if (words.length > 20_000) throw new Refusal("invalid", "the report is too long"); this.words = words; }
   expect(revision: Revision): void {
     this.#check();

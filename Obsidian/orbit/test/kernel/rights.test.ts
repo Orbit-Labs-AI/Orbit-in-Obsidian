@@ -121,6 +121,25 @@ test("a saved preview binds the request and the actual changed heads, not just t
   assert.equal(a.task(id)?.title, "original");
 });
 
+test("a preview or a saved edit costs less than a millisecond through the gate", async t => {
+  const a = await open(7);
+  const first = await a.create("initial");
+  const count = 10_000;
+  const start = performance.now();
+  for (let i = 0; i < count; i++) await a.edit(first.out.id, { title: "preview" + i }, { dry: true });
+  const previews = performance.now() - start;
+  assert.equal(a.task(first.out.id)?.title, "initial");
+  const ids: string[] = [];
+  const writes = performance.now();
+  for (let i = 0; i < 100; i++) ids.push((await a.create("task" + i)).out.id);
+  for (let i = 100; i < count; i++) await a.edit(ids[i % 100]!, { title: "edit" + i });
+  const elapsed = performance.now() - writes;
+  t.diagnostic(`${count} previews: ${previews.toFixed(1)} ms; ${count} saved writes: ${elapsed.toFixed(1)} ms`);
+  assert.equal(a.task(ids[99]!)?.title, "edit9999");
+  assert.ok(previews / count < 1 && elapsed / count < 1);
+  await a.close();
+});
+
 test("dry runs check a request key and never offer a duplicate write", async () => {
   const a = await open(1);
   const first = await a.create("one", { key: "once" });

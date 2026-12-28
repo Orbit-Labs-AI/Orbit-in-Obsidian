@@ -11,9 +11,9 @@ import type { Work } from "../work.ts";
 export interface Query<T> { readonly where?: (row: T) => boolean; readonly order?: (a: T, b: T) => number; readonly limit?: number }
 export interface Receipt { readonly act: ActId; readonly sum: string; readonly out: unknown; readonly source?: string }
 export type News = (act: Act, past: boolean) => void;
-interface Image { readonly print: string; readonly file: string; readonly since: Act[] }
+interface Image { readonly print: string; readonly file: string; readonly since: Act[]; readonly delta?: string }
 export interface Head {
-  readonly v: 1; readonly device: string; readonly began: boolean; readonly seen: string; readonly n: number; readonly mine?: ActId; readonly missing: ActId[];
+  readonly v: 1; readonly device: string; readonly began: boolean; readonly origins: string; readonly seen: string; readonly n: number; readonly mine?: ActId; readonly missing: ActId[];
   readonly files: [name: string, holds: string, length: number][]; readonly unread: [string, string][]; readonly incoming: [Act, boolean][];
   readonly blocked: [Act, boolean][];
   readonly denied: [ActId, string][];
@@ -23,7 +23,7 @@ export interface Head {
 
 const HEAD = "kernel/head.json";
 export const IMAGES = "kernel:images";
-const SAVE_ACTS = 200;
+const DELTA_ROWS = 200;
 const SAVE_QUIET = 300_000;
 const source = (act: Act): string => act.n.toString().padStart(16, "0") + ":" + act.device + ":" + (act.writer ?? "");
 const when = (ms: number) => new Date(Math.min(8.64e15, Math.max(0, Number.isFinite(ms) ? ms : 0))).toISOString();
@@ -99,6 +99,7 @@ export class Store {
   readonly device: string;
   readonly log: Log;
   readonly lookUp: Look = {
+    nameOf: key => this.nameOf(key),
     get: (of, id) => this.table(of).get(id) as any,
     all: of => this.table(of).all() as any,
     fate: (of, id) => {
@@ -111,6 +112,7 @@ export class Store {
     travel: async act => this.log.travel(act),
     text: async (of, id, field) => {
       const table = this.table(of), heads = table.heads(id, field), revision = table.revision(id);
+      if (of.place === "device") return { text: String(heads[0]?.value ?? ""), revision, clashes: [] };
       const all = await this.log.findAll(new Set(heads.map(h => h.stamp.act)));
       const values = heads.map(head => {
         const value = all.get(head.stamp.act)?.do.find(c => c.in === of.name && c.id === id)?.set[field];
@@ -122,8 +124,13 @@ export class Store {
     },
     texts: async (of, ids, field) => {
       const table = this.table(of), heads = ids.flatMap(id => table.heads(id, field).slice(0, 1).map(head => [id, head.stamp.act] as const));
+      if (of.place === "device") return new Map(heads.map(([id]) => [id, String(table.heads(id, field)[0]?.value ?? "")]));
       const acts = await this.log.findAll(new Set(heads.map(([, act]) => act)));
-      return new Map(heads.map(([id, act]) => [id, String(acts.get(act)?.do.find(c => c.in === of.name && c.id === id)?.set[field] ?? "")]));
+      return new Map(heads.map(([id, act]) => {
+        const value = acts.get(act)?.do.find(c => c.in === of.name && c.id === id)?.set[field];
+        if (value === undefined) throw new Refusal("on-its-way", "a text is not here yet");
+        return [id, String(value ?? "")];
+      }));
     },
   };
   readonly keys = new Map<string, Receipt>();
@@ -163,6 +170,7 @@ export class Store {
     if (!head) return this.saveNow();
     this.#began = head.began;
     this.#seen = Seen.from(head.seen);
+    this.log.origins = Seen.from(head.origins ?? "");
     this.#n = head.n;
     this.#mine = head.mine;
     for (const id of head.missing) this.#missing.add(id);
@@ -280,7 +288,7 @@ export class Store {
         this.#touch(change.in, change.id, act);
       }
       const tail = this.#images.get(change.in)?.since;
-      if (tail && tail.at(-1) !== act && (!table || tail.length <= SAVE_ACTS)) tail.push(act);
+      if (!table && tail && tail.at(-1) !== act) tail.push(act);
     }
     this.#seen.add(...splitId(act.act));
     this.#missing.delete(act.act);
@@ -326,6 +334,16 @@ export class Store {
     }, signal);
   }
 
+  nameOf(key: string, sees?: (of: Collection<any>, id: string) => boolean): string {
+    for (const table of this.#tables.values()) {
+      const of = table.of, field = of.shownAs, prefix = Object.values(of.key ?? {})[0]?.prefix;
+      if (typeof field !== "string" || !prefix || !key.startsWith(prefix + ":") || (sees && !sees(of, key))) continue;
+      const label = table.get(key)?.[field];
+      if (typeof label === "string" && label) return label;
+    }
+    return key;
+  }
+
   table(of: Collection<any>): Table {
     const table = this.#tables.get(of.name);
     if (!table) throw new Refusal("failed", `the records "${of.name}" are not open here; name them in "reads"`);
@@ -349,10 +367,13 @@ export class Store {
         return;
       }
       const image = this.#images.get(of.name), empty = new Table(of);
-      const text = image?.print === empty.print ? await this.#host.local.read(image.file).catch(() => undefined) : undefined;
-      let table = empty, acts: Act[] = [], since = image?.since ?? [];
-      if (text !== undefined) table = Table.from(of, text);
-      else {
+      let table: Table | undefined, acts: Act[] = [], since = image?.since ?? [];
+      if (image?.print === empty.print) try {
+        table = Table.from(of, await this.#host.local.read(image.file));
+        if (image.delta) table.overlay(image.delta);
+      } catch (error) { table = undefined; this.#work.report(image.file, error); }
+      if (!table) {
+        table = empty;
         this.#images.set(of.name, { print: "", file: "", since: since = [] });
         for await (const some of this.log.all()) acts.push(...some.filter(act => act.do.some(change => change.in === of.name)));
         acts = acts.filter(act => this.#accepted(act));
@@ -425,12 +446,20 @@ export class Store {
     await this.log.tidy();
     if (this.log.waiting) return;
     const { local } = this.#host, old = [...this.#images.values()].map(image => image.file), fresh = new Map<string, { image: Image; text: string }>();
-    for (const [name, table] of this.#tables) if (table.of.place !== "device" && (!this.#images.get(name)?.file || this.#images.get(name)!.since.length > SAVE_ACTS)) {
-      fresh.set(name, { image: { print: table.print, file: `kernel/${name}.${this.#host.random(8)}.json`, since: [] }, text: table.toText() });
+    for (const [name, table] of this.#tables) {
+      if (table.of.place === "device") continue;
+      const image = this.#images.get(name);
+      if (!image?.file || table.dirty.size > DELTA_ROWS) {
+        fresh.set(name, { image: { print: table.print, file: `kernel/${name}.${this.#host.random(8)}.json`, since: [] }, text: table.toText() });
+        table.dirty.clear();
+      } else if (table.dirty.size || image.since.length) {
+        this.#images.set(name, { ...image, delta: table.toText(table.dirty), since: [] });
+      }
     }
     const images = [...this.#images].filter(([name]) => !fresh.has(name)).concat([...fresh].map(([name, { image }]) => [name, image]));
+    const captured = [...this.log.captured];
     const head: Head = {
-      v: 1, device: this.device, began: this.#began, seen: this.#seen.toString(), n: this.#n, ...(this.#mine ? { mine: this.#mine } : {}), missing: [...this.#missing],
+      v: 1, device: this.device, began: this.#began, origins: this.log.origins.toString(), seen: this.#seen.toString(), n: this.#n, ...(this.#mine ? { mine: this.#mine } : {}), missing: [...this.#missing],
       files: [...this.log.files].map(([name, file]) => [name, file.holds.toString(), file.length]), unread: [...this.log.unread], incoming: this.#incoming,
       denied: [...this.#denied], since: [...this.#since], keys: [...this.keys], blocked: [...this.#blocked.values()], images, more: this.#more(),
     };
@@ -443,6 +472,7 @@ export class Store {
       for (const name of fresh.keys()) this.#images.delete(name);
       throw error;
     }
+    await this.log.retire(captured);
     const used = new Set(images.map(([, image]) => image.file));
     for (const file of old) if (file && !used.has(file)) await local.remove(file).catch(() => undefined);
   }

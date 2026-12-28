@@ -16,7 +16,8 @@ export interface Rival { readonly field: string; readonly value: unknown; readon
 
 export const GONE = "$gone";
 export const APART = "$apart";
-const NONE: readonly never[] = [];
+const NONE: readonly never[] = Object.freeze([]);
+const EMPTY = Object.freeze({});
 const newer = (a: Stamp, b: Stamp): number => b.n - a.n || (a.act < b.act ? 1 : -1);
 export const same = (a: unknown, b: unknown): boolean => a === b || JSON.stringify(a) === JSON.stringify(b);
 const freeze = <T>(value: T): T => {
@@ -34,6 +35,7 @@ export class Table {
   readonly of: AnyCollection;
   readonly print: string;
   readonly rows = new Map<string, Row>();
+  readonly dirty = new Set<string>();
   #ordered: string[] | undefined;
   readonly #fields: readonly [name: string, type: Type<any>][];
   missing: (id: string) => readonly { device: string; since: string }[] = () => NONE;
@@ -72,9 +74,10 @@ export class Table {
       try { change = this.of.upgrade(given, from); } catch { this.refused++; return; }
     }
     if (!this.last || newer(stamp, this.last) < 0) this.last = stamp;
+    this.dirty.add(change.id);
     let row = this.rows.get(change.id);
     if (!row) { this.#ordered = undefined; this.rows.set(change.id, row = { id: change.id, heads: new Map(), made: stamp, last: stamp }); }
-    if (newer(stamp, row.made) > 0) { row.made = stamp; this.#ordered = undefined; }
+    if (change.made && newer(stamp, row.made) > 0) { row.made = stamp; this.#ordered = undefined; }
     if (newer(stamp, row.last) < 0) row.last = stamp;
     for (const path of [...Object.keys(change.set), ...change.off ?? NONE]) {
       const over = change.over?.[path] ?? NONE;
@@ -90,7 +93,7 @@ export class Table {
         const valid = this.accepts(path, value);
         if (!valid) { this.refused++; if (!this.of.kind || !type) continue; }
         const apart = value !== null && type?.apart;
-        const head: Head = { stamp, value: apart ? APART : value, ...(apart && { length: String(value).length }),
+        const head: Head = { stamp, value: apart && this.of.place !== "device" ? APART : value, ...(apart && { length: String(value).length }),
           ...(this.of.countsFor?.[field] && { seen: change.seen ?? NONE }), ...(!valid && { unreadable: true }) };
         heads.push(head);
         if (heads.length > 1) this.#rank(field, heads);
@@ -173,11 +176,19 @@ export class Table {
     for (const [name, type] of this.#fields) {
       const head = row.heads.get(name)?.[0];
       if (type.each) {
-        const held = (inner.get(name) ?? []).filter(([, heads]) => type.each === "set" ? heads.some(one => one.value === true) : heads[0]!.value !== null && !heads[0]!.unreadable).sort(([x], [y]) => x < y ? -1 : 1);
+        const members = inner.get(name);
+        if (!members) { found[name] = type.each === "set" || type.merges === "each" ? NONE : EMPTY; continue; }
+        if (type.each === "set") {
+          const keys: string[] = [];
+          for (const [key, heads] of members) if (heads.some(one => one.value === true)) keys.push(key);
+          found[name] = keys.sort();
+          continue;
+        }
+        const held = members.filter(([, heads]) => heads[0]!.value !== null && !heads[0]!.unreadable).sort(([x], [y]) => x < y ? -1 : 1);
         if (type.merges === "each") held.sort(([a, first], [b, next]) => created(first[0]!.stamp, next[0]!.stamp) || (a < b ? -1 : 1));
         const values = new Map(held.map(([key, heads]) => [key, heads[0]!.value]));
         if (type.merges === "each") found[name] = [...new Set([...(head?.value as string[] ?? []), ...values.keys()])].filter(key => values.has(key)).map(key => values.get(key));
-        else found[name] = type.each === "set" ? [...values.keys()] : Object.fromEntries(values);
+        else found[name] = Object.fromEntries(values);
       } else if (head && head.value !== null && !head.unreadable) {
         const since = head.seen && this.#since(row, head.seen, this.of.countsFor?.[name], head.stamp.act);
         if (since?.length) {
@@ -206,7 +217,7 @@ export class Table {
     }).sort((a, b) => a.field < b.field ? -1 : a.field > b.field ? 1 : newer(a.stamp, b.stamp));
   }
 
-  toText(): string {
+  toText(ids?: ReadonlySet<string>): string {
     const stamps: Stamp[] = [], paths: string[] = [];
     const place = <T>(list: T[], known: Map<T, number>, item: T): number => {
       let at = known.get(item);
@@ -214,12 +225,21 @@ export class Table {
       return at;
     };
     const stampAt = new Map<Stamp, number>(), pathAt = new Map<string, number>();
-    const rows = [...this.rows.values()].map(row => [
+    const rows = (ids ? [...ids].map(id => this.rows.get(id)!) : [...this.rows.values()]).map(row => [
       row.id, place(stamps, stampAt, row.made), place(stamps, stampAt, row.last),
       [...row.heads].flatMap(([path, heads]) => [place(paths, pathAt, path), heads.flatMap(head => [place(stamps, stampAt, head.stamp), head.seen || head.unreadable || head.length !== undefined || Array.isArray(head.value) ? [head.value, head.seen, head.length, head.unreadable] : head.value])]),
       [...row.gone ?? NONE],
     ]);
     return JSON.stringify({ paths, newer: this.newer, refused: this.refused, last: this.last && place(stamps, stampAt, this.last), stamps, rows });
+  }
+
+  overlay(text: string): void {
+    const delta = Table.from(this.of, text);
+    for (const [id, row] of delta.rows) { this.rows.set(id, row); this.dirty.add(id); }
+    this.last = delta.last;
+    this.newer = delta.newer;
+    this.refused = delta.refused;
+    this.#ordered = undefined;
   }
 
   static from(of: AnyCollection, text: string): Table {

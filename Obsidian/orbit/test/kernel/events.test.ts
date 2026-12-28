@@ -55,6 +55,42 @@ test("signals cannot bounce forever, including across an await, and a saved call
   await mac.close();
 });
 
+test("a live row, a signal and scheduled work keep the original act across an await", async () => {
+  const world = new World(), of = contract({ id: "chain", words, reads: [tasks] });
+  let deliveries = 0;
+  const calls: string[] = [];
+  const watch = implement(of, context => {
+    context.live(tasks, {}, async rows => {
+      if (!rows.length || deliveries > 12) return;
+      await Promise.resolve();
+      context.emit(ping, ++deliveries);
+    });
+    context.hear(ping, async n => {
+      await Promise.resolve();
+      await context.work.run({ lane: "now" }, async caller => {
+        const result = await caller.call(createTask, { title: "automatic" + n });
+        if (result.act) calls.push(result.act);
+      });
+    });
+    return {};
+  });
+  const mac = new Device(world, [...modules, { of, load: async () => ({ default: watch }) }]);
+  const orbit = await mac.open();
+  await world.finish(orbit.part(of.id).start());
+  const first = await world.finish(orbit.me.call(createTask, { title: "start" }));
+  await world.run();
+  assert.ok(calls.length && calls.length <= 8);
+  assert.match(String(orbit.problems.at(-1)?.error), /automatic steps/);
+  let cause = first.act, steps = 0;
+  for (const id of calls) {
+    const act = await world.finish(orbit.store.log.find(id));
+    assert.equal(act?.cause, cause);
+    assert.ok(act?.hops && act.hops > steps);
+    steps = act.hops;
+    cause = id;
+  }
+});
+
 test("opening and disabling a view ten times leaves no watches or scheduled work", async () => {
   const world = new World(), mac = new Device(world, modules), orbit = await mac.open(), before = orbit.count();
   for (let i = 0; i < 10; i++) {

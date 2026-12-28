@@ -1,8 +1,9 @@
 import { digest, type Act, type ActId, type By, type Change } from "./store/act.ts";
-import type { Collection, Gesture, Operation, Rec } from "./declare.ts";
+import type { Collection, Gesture, Operation } from "./declare.ts";
+import type { Reach, Speaker } from "./orbit.ts";
 import type { Host } from "./store/host.ts";
-import type { AnyCollection, Archive, Look, Revision } from "./store/record.ts";
-import { Refusal, type Words } from "./store/schema.ts";
+import { collection, type AnyCollection, type Archive, type Look, type Revision } from "./store/record.ts";
+import { Refusal, text, type Words } from "./store/schema.ts";
 import type { Store } from "./store/store.ts";
 import { same } from "./store/table.ts";
 import { Tx } from "./store/tx.ts";
@@ -19,6 +20,10 @@ export interface Options {
 export interface Plan { readonly says: Words; readonly records: readonly Change[]; readonly destroys: boolean; readonly reaches: boolean; readonly seal: string }
 export interface Done<O> { readonly out: O; readonly plan?: Plan; readonly act?: ActId; readonly would?: readonly Change[]; readonly again?: true }
 
+export type Outcome<O> = { readonly is: "never" } | { readonly is: "uncertain" } | { readonly is: "done"; readonly out: O; readonly act: ActId | null };
+const request = (by: By, key: string) => JSON.stringify([by.person, by.agent?.id ?? null, key]);
+const reaches = collection({ id: "ops.reaches", feature: "ops.dispatch", place: "device", key: { id: text(80) },
+  fields: { op: text(200), sum: text(80), answer: text(5_000_000) } });
 export interface Eye extends Look, Archive {
   readonly signal: AbortSignal;
   readonly by: By;
@@ -103,17 +108,23 @@ export class Gate {
   readonly #store: Store;
   readonly #host: Host;
   readonly #find: (name: string) => Collection<any> | undefined;
+  readonly #speak: (caller: Caller) => Speaker;
   readonly #aliases = new Map<string, Operation>();
   readonly #homes = new Map<string, { readonly operation: Operation; readonly home: Home }>();
   readonly #guards: Home[] = [];
   readonly #running = new Map<string, { readonly sum: string; readonly done: Promise<Done<any>> }>();
   readonly #report: (where: string, error: unknown) => void;
 
-  constructor(store: Store, host: Host, report: (where: string, error: unknown) => void, find: (name: string) => Collection<any> | undefined) {
+  constructor(store: Store, host: Host, report: (where: string, error: unknown) => void, find: (name: string) => Collection<any> | undefined, speak: (caller: Caller) => Speaker) {
+    this.#speak = speak;
     this.#find = find;
     this.#store = store;
     this.#host = host;
     this.#report = report;
+  }
+
+  async open(): Promise<void> {
+    if ([...this.#homes.values()].some(({ operation }) => operation.does === "reach" && !("legacy" in operation))) await this.#store.load(reaches);
   }
 
   add(home: Home, operations: readonly Operation[], guards: boolean): void {
@@ -175,6 +186,7 @@ export class Gate {
     const allowed = (of: AnyCollection, id: string) => !signal.aborted && this.sees(by, of, id);
     return {
       travel: act => archive.travel(act),
+      nameOf: key => this.#store.nameOf(key, allowed),
       get: (of, id) => allowed(of, id) ? lookUp.get(of, id) : undefined,
       all: function* (of) {
         const key = Object.keys(of.key ?? {})[0] ?? "id";
@@ -243,6 +255,29 @@ export class Gate {
     return true;
   }
 
+  async #access(caller: Caller, operation: Operation, id: ActId, input?: unknown): Promise<boolean> {
+    const act = await this.#store.log.find(id);
+    if (!act || caller.signal.aborted) return false;
+    if (operation.id !== "ops.undo" ? operation.id !== act.op : !act.undoes) return false;
+    const effective = this.named(act.op);
+    if (!this.may(caller, effective, input, act.do).yes || (operation !== effective && !this.may(caller, operation, input).yes)) throw new Refusal("not-allowed", "this answer is private");
+    if (this.#guards.length) for (const change of act.do) {
+      const of = this.#find(change.in);
+      if (!of || !this.sees(caller.by, of, change.id)) throw new Refusal("not-allowed", "this answer is private");
+    }
+    return true;
+  }
+
+  async became<O>(caller: Caller, operation: Operation<any, O, any>, token: string): Promise<Outcome<O>> {
+    if (caller.signal.aborted) throw new Refusal("over", "the callback is over");
+    const key = request(caller.by, token), had = this.#store.keys.get(key);
+    const local = operation.does === "reach" && this.#store.has(reaches) ? this.#store.lookUp.get(reaches, digest(key)) : undefined;
+    if (local && local.op === operation.id && !local.answer) return { is: "uncertain" };
+    if (!had?.act || !await this.#access(caller, operation, had.act)) return { is: "never" };
+    if (operation.does === "reach" && !("legacy" in operation) && !local) throw new Refusal("not-allowed", "the answer stayed on the other device");
+    return { is: "done", out: local ? JSON.parse(local.answer).out : had.out, act: had.act };
+  }
+
   call<I, O, P>(operation: Operation<I, O, P>, input: I, caller: Caller, options: Options = {}): Call<O, P> {
     const call = new Call<O, P>(options.signal ? AbortSignal.any([options.signal, caller.signal]) : caller.signal, String(++this.#next));
     return call.run(this.#once(operation, input, caller, options, call));
@@ -257,20 +292,12 @@ export class Gate {
     allow(this.may(caller, operation, input));
     if (!options.key) return this.#run(found.home, operation, input, caller, options, call);
 
-    const key = JSON.stringify([caller.by.person, caller.by.agent?.id ?? null, options.key]), sum = digest(JSON.stringify([operation.id, input]));
+    const key = request(caller.by, options.key), sum = digest(JSON.stringify([operation.id, input]));
     const differs = (): never => { throw new Refusal("reused", "this key was used for another call", { key: options.key }); };
     if (!this.#store.ready) await this.#store.look();
     const replay = async (done: Done<O>): Promise<Done<O>> => {
-      const act = done.act && await this.#store.log.find(done.act);
-      if (done.act && !act) throw new Refusal("missing", "the saved answer is not available");
+      if (done.act && !await this.#access(caller, operation, done.act, input)) throw new Refusal("missing", "the saved answer is not available");
       if (call.stopped) throw new Refusal("cancelled", "stopped");
-      if (act) {
-        allow(this.may(caller, this.named(act.op), input, act.do));
-        if (this.#guards.length) for (const change of act.do) {
-          const of = this.#find(change.in);
-          if (!of || !this.sees(caller.by, of, change.id)) throw new Refusal("forbidden", "this answer is private");
-        }
-      }
       return { ...done, again: true, ...(options.dry ? { would: [] } : {}) };
     };
     for (let before; (before = this.#running.get(key));) {
@@ -280,7 +307,17 @@ export class Gate {
       return replay(done);
     }
     const had = this.#store.keys.get(key);
-    if (had) return had.sum === sum ? replay({ out: had.out as O, act: had.act }) : differs();
+    if (had && had.sum !== sum) differs();
+    if (this.#store.has(reaches)) {
+      const local = this.#store.lookUp.get(reaches, digest(key));
+      if (local && (local.sum !== sum || local.op !== operation.id)) differs();
+      if (local && (!local.answer || !had)) throw new Refusal("uncertain", "this call may have been sent; check before trying again");
+      if (had && operation.does === "reach" && !("legacy" in operation)) {
+        if (!local) throw new Refusal("not-allowed", "the answer stayed on the other device");
+        return replay({ out: JSON.parse(local.answer).out as O, act: had.act });
+      }
+    }
+    if (had) return replay({ out: had.out as O, act: had.act });
     const done = this.#run<O>(found.home, operation, input, caller, options, call, key, sum);
     if (options.dry) return done;
     this.#running.set(key, { sum, done });
@@ -320,35 +357,60 @@ export class Gate {
     const undoing: Act | undefined = operation.id === "ops.undo" ? (seen as { act: Act }).act : undefined;
     const effective = undoing ? this.named(undoing.op) : operation;
     if (undoing) allow(this.may(caller, effective, input));
-    if (!options.dry && !("legacy" in effective) && (effective.agent === "never" || (by.agent && effective.agent === "asks"))) {
-      const press = options.press;
-      if (!press || !this.#presses.has(press) || (by.agent && (!options.plan || this.#presses.get(press) !== options.plan))) throw new Refusal(by.agent ? "ask-first" : "person-only", "a personal confirmation is required");
-      this.#presses.delete(press);
-    }
+    const reaching = operation.does === "reach" && !("legacy" in operation);
+    const asks = by.agent && effective.agent === "asks";
+    if (!options.dry && !("legacy" in effective) && effective.agent === "never" && (!options.press || !this.#presses.delete(options.press))) throw new Refusal("person-only", "a personal confirmation is required");
     const salt = options.plan?.split(".")[0] ?? (options.dry ? this.#host.random(16) : "");
     const tx = new Tx(this.#store, by, this.#host.clock.now(), key ?? (salt || undefined), length => this.#host.random(length), of => home.owns(of) || !!undoing || resolving,
       (inner, used, value) => this.#within(inner, operation, used, value, caller));
     this.#expect(options.expect, tx);
-    const out = step(() => doing.do(tx, input, seen)) as O;
+    let out = (reaching ? undefined : step(() => doing.do(tx, input, seen))) as O;
     if (typeof (out as any)?.then === "function") throw new Refusal("failed", `${operation.id} has to decide in one step, without waiting`);
+    if (!reaching && operation.output && !("legacy" in operation)) out = operation.output.check(out, "out") as O;
     const changes = tx.end();
     if (operation.does === "read" && changes.length) throw new Refusal("failed", `${operation.id} says that it only reads`);
     this.#check(effective, changes, !!undoing, !by.agent && via === "window");
     allow(this.may(caller, effective, input, changes));
-    if (options.dry || options.plan !== undefined) {
-      const say = (language: keyof Words) => operation.does === "read" ? operation.name[language] : operation.says(input, language, key => key);
+    if (options.dry || options.plan !== undefined || asks) {
+      const say = (language: keyof Words) => operation.does === "read" ? operation.name[language] : operation.says(input, language, key => this.#store.nameOf(key, (of, id) => this.sees(by, of, id)));
       const says = { en: say("en"), zh: say("zh") };
       const seal = salt + "." + digest(JSON.stringify([salt, by, via, key, operation.id, input, says, changes, out]));
       if (options.plan !== undefined && options.plan !== seal) throw new Refusal("plan-changed", { en: "The plan changed; review it again.", zh: "方案有变化，请重新确认。" });
-      if (options.dry) {
-        const records = structuredClone(changes);
-        return { out, would: records, plan: { says, records, seal, destroys: records.some(c => "$gone" in c.set), reaches: operation.does === "reach" } };
+      const records = structuredClone(changes);
+      const plan = { says, records, seal, destroys: records.some(c => "$gone" in c.set), reaches: operation.does === "reach" };
+      if (options.dry) return { out, would: records, plan };
+      if (asks) {
+        const press = options.press;
+        if (!key || !press || this.#presses.get(press) !== seal || options.plan !== seal) throw new Refusal("ask-first", "a personal confirmation is required", plan);
+        this.#presses.delete(press);
       }
     }
-    if (!changes.length) return { out };
+    const signal = AbortSignal.any([call.signal, living.signal]);
+    if (reaching) {
+      const id = key && digest(key);
+      const record = async (answer: string) => {
+        if (!id || !sum) return;
+        const pending = this.#store.lookUp.get(reaches, id);
+        const change = pending ? { seen: [pending.$.last.act], over: { answer: [pending.$.last.act] }, set: { answer } } : { made: true as const, set: { op: operation.id, sum, answer } };
+        await this.#store.commit({ by, via, op: operation.id, do: [{ in: reaches.id, id, ...change }] }, signal).saved;
+      };
+      await record("");
+      stopped();
+      allow(this.may(caller, operation, input, changes));
+      const end = new AbortController(), scope = AbortSignal.any([signal, end.signal]);
+      try {
+        const speaker = this.#speak({ ...caller, signal: scope, hops: (caller.hops ?? 0) + 1 });
+        const reach = doing as unknown as Reach<unknown, O, any>;
+        const result = await this.#look(reach.run(input, { ...speaker, ...this.look(by, scope) }), call);
+        stopped();
+        out = (operation.output ? operation.output.check(result, "out") : result) as O;
+        await record(JSON.stringify({ out }));
+      } finally { end.abort(); }
+    }
+    if (!changes.length && (!key || operation.does === "read")) return { out };
     const { act, saved } = this.#store.commit({ by, via, op: effective.id, do: changes, ...(undoing ? { undoes: undoing.act } : {}),
-      ...(tx.words ? { words: tx.words } : {}), ...(key && sum ? { key, sum, out } : {}), ...(cause ? { cause: cause.act } : {}),
-      ...(caller.hops !== undefined ? { hops: caller.hops + 1 } : {}) }, AbortSignal.any([call.signal, living.signal]));
+      ...(tx.words ? { words: tx.words } : {}), ...(key && sum ? { key, sum, ...(!reaching && { out }) } : {}), ...(cause ? { cause: cause.act } : {}),
+      ...(caller.hops !== undefined ? { hops: caller.hops + 1 } : {}) }, signal);
     await saved;
     return { out, act: act.act };
   }
