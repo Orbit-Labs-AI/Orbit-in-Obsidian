@@ -27,6 +27,7 @@ class Vault implements Secrets {
   says: Error | undefined;
   holdsOn = false;
   slow: Promise<void> = Promise.resolve();
+  storing: Promise<void> = Promise.resolve();
   constructor(world: World) { this.#world = world; }
   async #turn() {
     await this.#world.pause(this.#world.random());
@@ -37,7 +38,7 @@ class Vault implements Secrets {
   async get(name: string) { await this.#turn(); const text = this.raw.get(name); await this.slow; return text; }
   async set(name: string, value: string | null) {
     await this.#turn();
-    if (value !== null) this.raw.set(name, value);
+    if (value !== null) { await this.storing; this.raw.set(name, value); }
     else if (this.holdsOn) throw new Error("locked");
     else this.raw.delete(name);
   }
@@ -130,7 +131,9 @@ test("an account is ready only when its provider has said so, and says otherwise
     ok(!holds(JSON.stringify([blocked, it.orbit.problems])));
     it.providers.mood = "answers";
     deepStrictEqual(await it.call(checkAccount, { account }), { state: "ready", blocked: null });
-    match((await it.list())[0]!.checked!, /^2026-12-29T/);
+    const { checked, trouble } = it.orbit.me.get(accounts, account)!;
+    match(checked!, /^2026-12-29T/);
+    strictEqual(trouble, null);
   }
 });
 
@@ -268,15 +271,19 @@ test("a key that the keychain won't let go of is out of use, stays visible, and 
 });
 
 test("an account that is removed while its key is being stored takes the key along", { tags: ["auth.remove-account"] }, async () => {
-  for (let seed = 1; seed <= 40; seed++) {
-    const it = await open({ seed }), { account } = await it.connect(), entry = await it.entry();
-    const changing = entry.replace({ account, key: other }, it.by()).catch(() => undefined);
-    await it.world.run(it.world.now + seed / 8);
-    const removing = it.orbit.me.call(deleteAccount, { account }, { press: it.orbit.press() });
-    await it.world.finish(Promise.all([changing, removing]));
-    await it.world.run();
-    deepStrictEqual([seed, await it.list(), it.vault.raw.size], [seed, [], 0]);
-  }
+  const it = await open(), { account } = await it.connect(), entry = await it.entry();
+  let go!: () => void;
+  it.vault.storing = new Promise<void>(done => { go = done; });
+  const changing = rejects(entry.replace({ account, key: other }, it.by()), code("gone"));
+  await it.world.run(it.world.now + 50);
+  const removing = it.orbit.me.call(deleteAccount, { account }, { press: it.orbit.press() });
+  await it.world.run(it.world.now + 50);
+  await removing;
+  strictEqual(it.orbit.me.get(accounts, account)?.state, "leaving");
+  go();
+  await it.world.run();
+  await changing;
+  deepStrictEqual([await it.list(), it.vault.raw.size], [[], 0]);
 });
 
 test("a full disk while adding, changing or removing leaves what was there", { tags: ["auth.api-key", "auth.remove-account"] }, async () => {
@@ -308,10 +315,10 @@ test("whenever Orbit dies, no key is left that no account knows, and no account 
     void work(it, account).catch(() => undefined);
     await it.world.run();
     await it.restart("killed");
-    const rows = await it.list(), text = it.kept();
+    const rows = await it.list();
     strictEqual(it.vault.raw.size <= rows.length, true, `${name} ${left}: a key without an account`);
     for (const { account } of await it.facts()) await it.call(checkAccount, { account });
-    for (const { state, account } of await it.facts()) if (state === "ready") ok(text.includes(account), `${name} ${left}: ready without a key`);
+    for (const { state, account } of await it.facts()) if (state === "ready") ok(it.vault.raw.has(`auth/${account}`), `${name} ${left}: ready without a key`);
     ok(rows.every(({ state }) => state !== "leaving"), `${name} ${left}: still leaving`);
     seen.add(`${name}: ${rows.map(({ state }) => state).sort().join(" ")}`);
   }
@@ -361,8 +368,19 @@ test("a removal while the keychain is still being read wins", { tags: ["auth.rem
   strictEqual(sent, false);
 });
 
+test("a key of an earlier time or of another account does not open an account", { tags: ["auth.api-key"] }, async () => {
+  const it = await open(), { account } = await it.connect(), id = `auth/${account}`, earlier = it.vault.raw.get(id)!;
+  await it.replace(account, other);
+  it.vault.raw.set(id, earlier);
+  strictEqual((await it.call(checkAccount, { account })).state, "missing");
+  const work = await it.connect(sampleKeys.anthropic, "Second key"), home = await it.connect(third, "Home key");
+  it.vault.raw.set(`auth/${work.account}`, it.vault.raw.get(`auth/${home.account}`)!);
+  strictEqual((await it.call(checkAccount, { account: work.account })).state, "missing");
+  strictEqual((await it.call(checkAccount, { account: home.account })).state, "ready");
+});
+
 test("a key that was exchanged behind Orbit's back is never used, and has to be entered here", { tags: ["auth.api-key"] }, async () => {
-  const tampers: readonly ((text: string) => string)[] = [() => other, text => text.replace(sampleKeys.anthropic, other), text => text.replace(",1,", ",2,"), () => "[]", () => "null"];
+  const tampers: readonly ((text: string) => string)[] = [() => other, text => text.replace(sampleKeys.anthropic, other), text => text.replace(sampleKeys.anthropic, sampleKeys.anthropic.toUpperCase()), text => JSON.stringify(["", JSON.parse(text)[1]]), () => "[]", () => "null"];
   for (const tamper of tampers) {
     const it = await open(), { account } = await it.connect(), keys = await it.keys(), asked = it.providers.asked.length, [[id, text]] = [...it.vault.raw] as [[string, string]];
     it.vault.raw.set(id, tamper(text));

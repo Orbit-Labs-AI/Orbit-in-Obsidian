@@ -21,8 +21,8 @@ export function keyEntryFor(context: Context, chain: Keychain): KeyEntry {
   };
   const take = async (account: AccountKey, revision: number, key: string): Promise<Connected> => {
     const failed = await context.work.run({ keys: [chain.turnOf(account)], lane: "now" }, async () => {
-      const { label, state, revision: now } = rowOf(account);
-      return now === revision && !await chain.keep(account, revision, key) ? { account, state, blocked: notKept(label) } : null;
+      const { label, state } = rowOf(account);
+      return await chain.keep(account, revision, key) ? null : { account, state, blocked: notKept(label) };
     });
     return failed ?? context.work.run({ lane: "now" }, async caller => ({ account, ...(await caller.call(checkAccount, { account })).out }));
   };

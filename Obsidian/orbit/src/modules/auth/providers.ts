@@ -64,7 +64,6 @@ const lists = (body: string, holds: string): boolean => {
 };
 
 export async function ask(provider: Provider, key: string, net: Net, signal: AbortSignal): Promise<Answer> {
-  if (!net.online) return "offline";
   const { path, holds, headers } = provider.list;
   try {
     const { status, out } = await net.open({

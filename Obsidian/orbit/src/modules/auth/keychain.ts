@@ -11,14 +11,14 @@ function opened(text: string, account: AccountKey, revision: number): string | u
   let parts: unknown;
   try { parts = JSON.parse(text); } catch { return undefined; }
   if (!Array.isArray(parts)) return undefined;
-  const [of, at, seal, key] = parts as readonly unknown[];
-  return of === account && at === revision && typeof key === "string" && seal === sealOf(account, revision, key) ? key : undefined;
+  const [seal, key] = parts as readonly unknown[];
+  return typeof key === "string" && seal === sealOf(account, revision, key) ? key : undefined;
 }
 
 export const keychain = (secrets: () => Secrets) => ({
   turnOf: (account: AccountKey) => `key:${account}`,
   async keep(account: AccountKey, revision: number, key: string): Promise<boolean> {
-    try { await secrets().set(nameOf(account), JSON.stringify([account, revision, sealOf(account, revision, key), key])); return true; } catch { return false; }
+    try { await secrets().set(nameOf(account), JSON.stringify([sealOf(account, revision, key), key])); return true; } catch { return false; }
   },
   async read(account: AccountKey, revision: number): Promise<Kept | null> {
     let text: string | undefined;
