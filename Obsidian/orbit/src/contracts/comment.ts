@@ -1,7 +1,7 @@
 import {
-  byPerson, collection, command, contract, dialog, digest, either, flag, json, key, list, maybe, one, operation, shape, text, whole, writes,
+  byPerson, collection, command, contract, dialog, digest, either, flag, json, key, list, maybe, one, operation, point, shape, text, whole, writes,
 } from "../kernel/index.ts";
-import type { Key, Name, Of, Rec } from "../kernel/index.ts";
+import type { Draw, Key, Name, Of, Rec } from "../kernel/index.ts";
 
 export type ThreadKey = Key<"thread">;
 export type CommentKey = Key<"comment">;
@@ -233,12 +233,18 @@ export const commentWindowDialog = dialog({
   }),
 });
 
+export interface BelowComment { readonly on: CommentKey }
+export const below = point<Record<never, never>, { readonly draw: Draw }>({
+  id: "comment.below", feature: "comment.reply", name: { zh: "评论下方的内容", en: "What stands below a comment" }, eager: true,
+});
+
 export const commentModule = contract({
   id: "comment",
   name: { zh: "评论", en: "Comments" },
   what: { zh: "保存对笔记、块、原文或多篇笔记的讨论。", en: "Keeps threads on a note, block, passage or several notes." },
   collections: [comments, threads],
   operations: { createComment, openThread, openNew, reopenThread, replyTo, resolveThread },
+  points: [below],
   gives: [
     command(openNew, {
       icon: "message-square-plus",

@@ -1,9 +1,12 @@
 import { agentModule, cannot, requests, stopRequest } from "../../contracts/agent.ts";
+import { fields } from "../../contracts/editor.ts";
 import type { NewRequest } from "../../contracts/mention.ts";
 import { implement, Refusal, type Look } from "../../kernel/index.ts";
+import { screens } from "../../ui/host.ts";
 import { admit, farthest, isPast, itemsOf, outdated } from "./admission.ts";
 import { Answers } from "./answers.ts";
 import { Runs } from "./requests.ts";
+import { drawRequests } from "./view.ts";
 
 export default implement(agentModule, async context => {
   const runs = new Runs(context, crypto.randomUUID());
@@ -11,8 +14,9 @@ export default implement(agentModule, async context => {
   const answers = new Answers(context, runs.session);
   const check = (request: NewRequest, now: number, look: Pick<Look, "by" | "get" | "all">): void =>
     admit(request, { me: context.me, by: look.by, now, session: runs.session, had: look.get(requests, request.ask.request), rows: look.all(requests) });
+  const draw = drawRequests(answers, () => ({ host: context.use(screens).host, fields: context.use(fields) }));
   return {
-    gives: { "agent.here": { session: runs.session }, "agent.answers-here": answers },
+    gives: { "agent.here": { session: runs.session }, "agent.answers-here": answers, "agent.below-comment": { draw } },
     operations: {
       ...answers.operations,
       settleRequest(tx, { request, answer }) {

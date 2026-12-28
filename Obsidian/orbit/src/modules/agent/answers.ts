@@ -1,12 +1,12 @@
 import { cannot, isActive, requests, settleRequest, type Handoff, type Why } from "../../contracts/agent.ts";
 import {
-  answerRefusals, answers, dropAnswer, keepAnswer, placeAnswer, viewAnswer, type Answering, type Draft, type KeptAnswer, type KeptWhy, type Placement,
+  answerRefusals, answers, dropAnswer, keepAnswer, placeAnswer, viewAnswer, type Answering, type Draft, type KeptAnswer, type KeptWhy, type Placement, type TakeBack,
 } from "../../contracts/answer.ts";
 import { comments, threadOf, type CommentKey, type ThreadKey } from "../../contracts/comment.ts";
 import type { Ask, RequestKey } from "../../contracts/mention.ts";
 import { agentEntry, digest, leaving, Refusal, type Context, type Key, type Of, type Speaker, type Tx } from "../../kernel/index.ts";
 import { hasMoved, isAsAsked, isNote, passageAt, wordsOf, type Passage } from "./note.ts";
-import { wayTo, type Fate, type Way } from "./ways.ts";
+import { wayTo, type Fate, type Undo, type Way } from "./ways.ts";
 
 type Kept = Of<typeof keepAnswer.input>["as"];
 type Seen = Of<typeof viewAnswer.output>;
@@ -48,6 +48,7 @@ export class Answers implements Answering {
   readonly #session: string;
   readonly #drafts = new Map<RequestKey, Growing>();
   readonly #watching = new Map<RequestKey, Set<Show>>();
+  readonly #undos = new Map<RequestKey, Undo>();
   readonly #writing = new Set<RequestKey>();
   readonly #recording = new Set<RequestKey>();
   readonly #proven = new Map<RequestKey, Key | null>();
@@ -81,6 +82,12 @@ export class Answers implements Answering {
     this.#watching.set(request, all.add(show));
     this.#show(show, this.#drafts.get(request)?.text ?? null);
     return () => { if (all.delete(show) && !all.size && this.#watching.get(request) === all) this.#watching.delete(request); };
+  }
+  async undoing(request: RequestKey, caller: Speaker): Promise<TakeBack | null> {
+    const undo = this.#undos.get(request);
+    if (!undo) return null;
+    try { await undo(caller, { dry: true }); } catch (error) { if (error instanceof Refusal) return null; throw error; }
+    return async press => { await undo(caller, { press }); this.#undos.delete(request); };
   }
   tell(request: RequestKey, whole: string | null): void { for (const show of [...this.#watching.get(request) ?? []]) this.#show(show, whole); }
   #show(show: Show, whole: string | null): void { try { show(whole); } catch (error) { this.#report(error); } }
@@ -203,7 +210,9 @@ export class Answers implements Answering {
     try {
       if (!way) throw refusal("no-place");
       if (turn.from) await this.#keep(request, kept);
-      return await way.put(await this.#as(kept.agent, way, turn));
+      const { answer, undo } = await way.put(await this.#as(kept.agent, way, turn));
+      if (undo) this.#undos.set(request, undo);
+      return answer;
     } catch (error) {
       if (this.#context.signal.aborted) throw error;
       const known = error instanceof Refusal, isSure = known && !IN_DOUBT.has(error.code);

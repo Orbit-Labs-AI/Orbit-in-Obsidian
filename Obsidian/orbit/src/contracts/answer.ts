@@ -1,5 +1,5 @@
 import {
-  collection, either, flag, give, key, list, maybe, one, operation, orNull, point, shape, text, writes, type Key, type Of, type Rec, type Stop, type Words,
+  collection, either, flag, give, key, list, maybe, one, operation, orNull, point, shape, text, writes, type Gesture, type Key, type Of, type Rec, type Speaker, type Stop, type Words,
 } from "../kernel/index.ts";
 import type { Handoff, Why } from "./agent.ts";
 import type { RequestKey } from "./mention.ts";
@@ -131,9 +131,11 @@ export interface Draft {
   say(whole: string): void;
   finish(): Promise<Why | null>;
 }
+export type TakeBack = (press: Gesture | undefined) => Promise<void>;
 export interface Answering {
   begin(handoff: Handoff): Draft;
   follow(request: RequestKey, show: (whole: string | null) => void): Stop;
+  undoing(request: RequestKey, caller: Speaker): Promise<TakeBack | null>;
 }
 export const answering = point<Record<never, never>, Answering>({
   id: "agent.answering", feature: "agent.answer-in-note", name: { zh: "写下 Agent 的回答", en: "Writes the answer of an agent" }, eager: true,

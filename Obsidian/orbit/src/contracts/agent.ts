@@ -3,7 +3,7 @@ import {
   type By, type Gesture, type Key, type Of, type Rec, type Speaker, type Stop, type Watch, type Words,
 } from "../kernel/index.ts";
 import { answerGift, answering, answers, dropAnswer, keepAnswer, placeAnswer, viewAnswer } from "./answer.ts";
-import { comments } from "./comment.ts";
+import { below, comments } from "./comment.ts";
 import { asked, isWhole, type Ask, type CannotAsk, type NewRequest, type RequestKey, type Requests } from "./mention.ts";
 
 export const BUILT_IN = "alphaino";
@@ -180,7 +180,7 @@ export const agentModule = contract({
   uses: [agentEntry],
   operations: { createRequest, dropAnswer, forgetRequests, keepAnswer, moveRequest, placeAnswer, settleRequest, stopRequest, viewAnswer },
   points: [answering, desk, drivers],
-  gives: [answerGift, give(desk, { id: "agent.here", feature: "agent.progress", data: {} })],
+  gives: [answerGift, give(below, { id: "agent.below-comment", feature: "agent.progress", data: {} }), give(desk, { id: "agent.here", feature: "agent.progress", data: {} })],
 });
 
 export interface RequestSeen {
