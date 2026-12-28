@@ -8,11 +8,13 @@ installObsidianStub();
 
 const { opened, openedAll } = await import("../../../src/ui/rich-field/triggers.ts");
 const {
+  attachFieldScope,
   canRunCommand,
   collectSafePaletteCommands,
   isSafePaletteCommand,
   isSafeSlashCommand,
   isSafeTextCommand,
+  prependScopeHandler,
 } = await import("../../../src/ui/rich-field/commands.ts");
 
 function makeTrigger(partial: Partial<Trigger> & Pick<Trigger, "id" | "opens">): Trigger {
@@ -164,4 +166,70 @@ test("collectSafePaletteCommands includes safe text and search commands and excl
 
   assert.equal(canRunCommand(editorCommands["broken:cmd"]), false);
   assert.equal(canRunCommand(editorCommands["disabled:cmd"]), false);
+});
+
+test("attachFieldScope prepends an app.scope guard for open popovers, ignores other windows, and unregisters on leave", async () => {
+  const { Scope } = await import("obsidian");
+  const rootScope = new Scope();
+  const baseHandler = rootScope.register(null, null, () => "base" as unknown as boolean);
+  const pushed: unknown[] = [];
+  const popped: unknown[] = [];
+  const app = {
+    scope: rootScope,
+    keymap: {
+      pushScope(s: unknown) {
+        pushed.push(s);
+      },
+      popScope(s: unknown) {
+        popped.push(s);
+      },
+    },
+    commands: { commands: {}, editorCommands: {} },
+    hotkeyManager: { getHotkeys: () => [], getDefaultHotkeys: () => [] },
+  };
+  const listeners = new Map<string, Array<(ev: unknown) => void>>();
+  const activeNode = {};
+  const doc = { activeElement: activeNode, defaultView: null };
+  const otherDoc = { activeElement: {} };
+  const parent = {
+    isConnected: true,
+    ownerDocument: doc,
+    contains: (node: unknown) => node === activeNode,
+    addEventListener(type: string, fn: (ev: unknown) => void) {
+      listeners.set(type, [...(listeners.get(type) ?? []), fn]);
+    },
+  };
+  const view = { hasFocus: true, setTabFocusMode() {} };
+  const stop = new AbortController();
+
+  const handle = attachFieldScope(app as never, parent as never, view as never, {
+    shape: "short",
+    allowCommands: true,
+    restoreFocus: () => {},
+    signal: stop.signal,
+  });
+  handle.enter();
+
+  const keys = (rootScope as unknown as { keys: Array<{ func: (ev: KeyboardEvent) => unknown }> }).keys;
+  assert.equal(keys.length, 2);
+  assert.equal(keys[1], baseHandler as unknown);
+  assert.equal(keys[0]!.func({ target: { ownerDocument: doc } } as unknown as KeyboardEvent), true);
+  assert.equal(keys[0]!.func({ target: { ownerDocument: otherDoc } } as unknown as KeyboardEvent), undefined);
+
+  handle.leave();
+  assert.equal(keys.length, 1);
+  assert.equal(pushed.length, 1);
+  assert.equal(popped.length, 1);
+
+  handle.enter();
+  assert.equal(keys.length, 2);
+  stop.abort();
+  assert.equal(keys.length, 1);
+
+  const extra = new Scope();
+  const first = extra.register([], "Escape", () => false);
+  const prepended = prependScopeHandler(extra, null, null, () => true);
+  const extraKeys = (extra as unknown as { keys: unknown[] }).keys;
+  assert.equal(extraKeys[0], prepended);
+  assert.equal(extraKeys[1], first);
 });

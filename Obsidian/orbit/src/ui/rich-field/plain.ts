@@ -7,11 +7,19 @@ import {
 } from "@codemirror/autocomplete";
 import { defaultKeymap, history, historyKeymap, indentLess, indentMore } from "@codemirror/commands";
 import { HighlightStyle, StreamLanguage, syntaxHighlighting, type StreamParser } from "@codemirror/language";
-import { EditorSelection, EditorState, Prec, type Text } from "@codemirror/state";
+import { EditorSelection, EditorState, Prec } from "@codemirror/state";
 import { EditorView, keymap, placeholder } from "@codemirror/view";
 import { tags } from "@lezer/highlight";
 import { attachFieldScope } from "./commands.ts";
-import { flattenOneLine, isComposingKey, oneLine, unlocked, type Core, type CoreOptions } from "./core.ts";
+import {
+  flattenOneLine,
+  isComposingKey,
+  isInsideCodeFence,
+  oneLine,
+  unlocked,
+  type Core,
+  type CoreOptions,
+} from "./core.ts";
 import { picked, picksOf, repicked } from "./picks.ts";
 import { choose, openedAll } from "./triggers.ts";
 import type { Asking, Trigger } from "./types.ts";
@@ -80,26 +88,10 @@ const look = syntaxHighlighting(
   ]),
 );
 
+export { isInsideCodeFence };
+
 const LIST = /^(\s*)([-*+]|(\d+)([.)]))(\s+)(\[.\]\s+)?/;
 const TABLE_ROW = /^\s*\|/;
-const FENCE_OPEN = /^\s{0,3}(`{3,}|~{3,})/;
-
-export function isInsideCodeFence(doc: Text, lineNumber: number): boolean {
-  let fence = "";
-  for (let n = 1; n <= lineNumber; n++) {
-    const text = doc.line(n).text;
-    const match = FENCE_OPEN.exec(text)?.[1];
-    if (!fence) {
-      if (match) {
-        fence = match;
-        if (n === lineNumber) return true;
-      }
-    } else if (match && match[0] === fence[0] && match.length >= fence.length && text.trim() === match) {
-      fence = "";
-    }
-  }
-  return Boolean(fence);
-}
 
 export function plainContinuesEnter(state: EditorState): boolean {
   const { main } = state.selection;

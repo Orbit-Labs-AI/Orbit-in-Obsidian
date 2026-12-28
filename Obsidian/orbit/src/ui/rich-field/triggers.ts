@@ -7,7 +7,6 @@ import {
   type Editor,
   type EditorPosition,
   type EditorSuggestTriggerInfo,
-  type KeymapEventHandler,
   type Modifier,
 } from "obsidian";
 import { isolateHistory } from "@codemirror/commands";
@@ -19,6 +18,7 @@ import {
   FIRST_TEXT_COMMANDS,
   INLINE_TEXT_COMMANDS,
   isSafeSlashCommand,
+  prependScopeHandler,
 } from "./commands.ts";
 import { isComposingKey } from "./core.ts";
 import type { EditorCommand, InternalApp, SuggestList } from "./internals.ts";
@@ -136,24 +136,6 @@ export function choose(
     if (pick) main.dispatch({ effects: addPicks.of([pick]) });
   }
   trigger.chosen?.(item, { asking, view: main, at, now, ...(pick ? { pick } : {}) });
-}
-
-function prependScopeHandler(
-  scope: App["scope"],
-  modifiers: Modifier[] | null,
-  key: string | null,
-  func: (event: KeyboardEvent) => boolean | void,
-): KeymapEventHandler {
-  const handler = scope.register(modifiers, key, func);
-  const keys = (scope as unknown as { keys?: KeymapEventHandler[] }).keys;
-  if (Array.isArray(keys)) {
-    const at = keys.lastIndexOf(handler);
-    if (at > 0) {
-      keys.splice(at, 1);
-      keys.unshift(handler);
-    }
-  }
-  return handler;
 }
 
 export class Triggers extends EditorSuggest<Row> {

@@ -1,4 +1,4 @@
-import { FuzzySuggestModal, Scope, type App, type Hotkey } from "obsidian";
+import { FuzzySuggestModal, Scope, type App, type Hotkey, type KeymapEventHandler, type Modifier } from "obsidian";
 import type { EditorView } from "@codemirror/view";
 import { isComposingKey } from "./core.ts";
 import type { EditorCommand, InternalApp } from "./internals.ts";
@@ -163,6 +163,24 @@ export interface FieldScopeHandle {
   replay(event: { readonly key: string; readonly code: string }): void;
 }
 
+export function prependScopeHandler(
+  scope: Scope,
+  modifiers: Modifier[] | null,
+  key: string | null,
+  func: (event: KeyboardEvent) => boolean | void,
+): KeymapEventHandler {
+  const handler = scope.register(modifiers, key, func);
+  const keys = (scope as unknown as { keys?: KeymapEventHandler[] }).keys;
+  if (Array.isArray(keys)) {
+    const at = keys.lastIndexOf(handler);
+    if (at > 0) {
+      keys.splice(at, 1);
+      keys.unshift(handler);
+    }
+  }
+  return handler;
+}
+
 function hotkeysOf(app: InternalApp, id: string): readonly Hotkey[] {
   return app.hotkeyManager?.getHotkeys?.(id) ?? app.hotkeyManager?.getDefaultHotkeys?.(id) ?? [];
 }
@@ -217,20 +235,34 @@ export function attachFieldScope(
   const doc = parent.ownerDocument;
   const win = doc.defaultView ?? null;
   let scope: Scope | undefined;
+  let rootGuard: KeymapEventHandler | undefined;
 
   const enter = (): void => {
     if (!scope) {
       scope = buildFieldScope(internal, view, win, options);
       app.keymap.pushScope(scope);
     }
+    if (!rootGuard && app.scope) {
+      rootGuard = prependScopeHandler(app.scope, null, null, event => {
+        if (!parent.isConnected) return undefined;
+        const target = event.target as { ownerDocument?: Document } | null;
+        if (target?.ownerDocument && target.ownerDocument !== doc) return undefined;
+        return parent.contains(doc.activeElement) ? true : undefined;
+      });
+    }
   };
   const leave = (): void => {
+    if (rootGuard) {
+      app.scope?.unregister(rootGuard);
+      rootGuard = undefined;
+    }
     if (scope) {
       app.keymap.popScope(scope);
       scope = undefined;
     }
   };
 
+  options.signal.addEventListener("abort", leave, { once: true });
   parent.addEventListener("focusin", enter, { signal: options.signal });
   parent.addEventListener(
     "focusout",

@@ -20,6 +20,7 @@ export {
   isSafeSlashCommand,
   isSafeTextCommand,
   openTextCommandPalette,
+  prependScopeHandler,
   type FieldScopeHandle,
   type ScopeOptions,
 } from "./commands.ts";

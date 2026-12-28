@@ -1,4 +1,4 @@
-import { Annotation, Compartment, EditorState, type Extension } from "@codemirror/state";
+import { Annotation, Compartment, EditorState, type Extension, type Text } from "@codemirror/state";
 import type { EditorView, ViewUpdate } from "@codemirror/view";
 import type { Shape } from "./types.ts";
 
@@ -44,6 +44,25 @@ export const setLocked = (view: EditorView, locked: boolean): void => {
 };
 
 export const flattenOneLine = (text: string): string => text.replace(/\r?\n[ \t]*/g, " ");
+
+const FENCE_OPEN = /^\s{0,3}(`{3,}|~{3,})/;
+
+export function isInsideCodeFence(doc: Text, lineNumber: number): boolean {
+  let fence = "";
+  for (let n = 1; n <= lineNumber; n++) {
+    const text = doc.line(n).text;
+    const match = FENCE_OPEN.exec(text)?.[1];
+    if (!fence) {
+      if (match) {
+        fence = match;
+        if (n === lineNumber) return true;
+      }
+    } else if (match && match[0] === fence[0] && match.length >= fence.length && text.trim() === match) {
+      fence = "";
+    }
+  }
+  return Boolean(fence);
+}
 
 const MAY_JOIN = ["input.paste", "input.drop", "input.type", "input.merge", "input.complete", "set"] as const;
 

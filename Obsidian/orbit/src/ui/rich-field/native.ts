@@ -3,7 +3,16 @@ import { Prec, type Extension } from "@codemirror/state";
 import { EditorView, keymap, placeholder, type ViewUpdate } from "@codemirror/view";
 import { Language, StreamLanguage, syntaxTree, type StreamParser } from "@codemirror/language";
 import { attachFieldScope } from "./commands.ts";
-import { flattenOneLine, inDialog, isComposingKey, oneLine, unlocked, type Core, type CoreOptions } from "./core.ts";
+import {
+  flattenOneLine,
+  inDialog,
+  isComposingKey,
+  isInsideCodeFence,
+  oneLine,
+  unlocked,
+  type Core,
+  type CoreOptions,
+} from "./core.ts";
 import {
   getter,
   inlineMode,
@@ -206,7 +215,11 @@ export function indents(view: EditorView, back: boolean): boolean {
   const { main } = state.selection;
   const first = state.doc.lineAt(main.from);
   if (first.number !== state.doc.lineAt(main.to).number) return true;
-  if (!MARKER.test(first.text) && !INDENTS.test(syntaxTree(state).resolveInner(first.from, 1).type.name)) {
+  if (
+    !MARKER.test(first.text)
+    && !isInsideCodeFence(state.doc, first.number)
+    && !INDENTS.test(syntaxTree(state).resolveInner(first.from, 1).type.name)
+  ) {
     return false;
   }
   return !back || /^\s/.test(first.text);
@@ -217,7 +230,14 @@ export function continuesEnter(view: EditorView): boolean {
   const { main } = state.selection;
   const first = state.doc.lineAt(main.from);
   if (first.number !== state.doc.lineAt(main.to).number) return true;
-  if (MARKER.test(first.text) || TABLE_ROW.test(first.text) || FENCE_LINE.test(first.text)) return true;
+  if (
+    MARKER.test(first.text)
+    || TABLE_ROW.test(first.text)
+    || FENCE_LINE.test(first.text)
+    || isInsideCodeFence(state.doc, first.number)
+  ) {
+    return true;
+  }
   return CONTINUES.test(syntaxTree(state).resolveInner(first.from, 1).type.name);
 }
 
@@ -383,6 +403,19 @@ export function nativeCore(
         letGo();
       }
     }),
+    (workspace as unknown as { on(name: string, cb: (...args: unknown[]) => void): EventRef }).on(
+      "editor-selection-change",
+      (_otherEditor: unknown, info: unknown) => {
+        if (!info || info === owner) return;
+        const infoDoc = (info as { containerEl?: HTMLElement; editMode?: { cm?: { dom?: HTMLElement } } })
+          .containerEl?.ownerDocument
+          ?? (info as { editMode?: { cm?: { dom?: HTMLElement } } }).editMode?.cm?.dom?.ownerDocument;
+        if ((infoDoc && infoDoc !== doc) || !inside(doc.activeElement)) {
+          if (infoDoc && infoDoc !== doc) scope.leave();
+          letGo();
+        }
+      },
+    ),
   ];
 
   return {
