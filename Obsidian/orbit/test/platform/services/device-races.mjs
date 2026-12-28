@@ -1,0 +1,227 @@
+import assert from "node:assert/strict";
+import { mkdir, rename, writeFile } from "node:fs/promises";
+import { createServer } from "node:http";
+import { join } from "node:path";
+import { setTimeout as delay } from "node:timers/promises";
+import { createEnv, destroyEnv } from "../../../../orbit-collab-core/e2e/env.mjs";
+import { Host } from "../../../../orbit-collab-core/e2e/host.mjs";
+import { buildPlugin, writePlugin } from "../../../scripts/build.ts";
+
+async function enable(host) {
+  await host.enablePlugins([]);
+  await host.eval(async () => {
+    await app.plugins.enablePlugin("orbit");
+    if (!app.plugins.plugins.orbit?.running) throw Error("Host services did not load");
+  });
+}
+
+async function incomingFolder(host, device) {
+  const folder = join(device.dir, "incoming");
+  await mkdir(folder);
+  for (let i = 0; i < 200; i++) await writeFile(join(folder, i + ".txt"), String(i));
+  await host.eval(() => {
+    const { files, bridge } = app.plugins.plugins.orbit.services;
+    files.flush();
+    const send = bridge.emit;
+    const batches = [];
+    bridge.emit = (sig, detail) => {
+      if (sig.id === "host.filesChanged") {
+        const count = detail.files.filter(item => item.path.startsWith("incoming/")).length;
+        if (count) batches.push(count);
+      }
+      return send(sig, detail);
+    };
+    window.finishBatch = () => {
+      files.flush();
+      bridge.emit = send;
+      delete window.finishBatch;
+      return batches;
+    };
+  });
+  await rename(folder, join(device.vault, "incoming"));
+  await host.waitFor(() => [...app.plugins.plugins.orbit.services.files.service.all()]
+    .filter(file => file.path.startsWith("incoming/")).length === 200, [], { timeout: 8000, label: "incoming folder" });
+  return await host.eval(() => window.finishBatch());
+}
+
+async function concurrentWrite(host) {
+  return await host.eval(async () => {
+    const { vault } = app;
+    const { service } = app.plugins.plugins.orbit.services.files;
+    const file = await vault.create("shared.txt", "base");
+    const read = vault.read;
+    let intervened = false;
+    vault.read = async function (target, ...args) {
+      const value = await read.call(this, target, ...args);
+      if (!intervened && target === file) {
+        intervened = true;
+        await vault.modify(file, "newer");
+      }
+      return value;
+    };
+    try {
+      const wrote = await service.write(file.path, "base", "stale");
+      const result = await vault.adapter.read(file.path);
+      return { wrote, intervened, result };
+    } finally {
+      vault.read = read;
+    }
+  });
+}
+
+async function cancelledInput(host) {
+  await host.eval(async () => {
+    const file = await app.vault.create("editor.md", "base");
+    await app.workspace.getLeaf().openFile(file, { state: { mode: "source" } });
+    const { files, bridge } = app.plugins.plugins.orbit.services;
+    files.flush();
+    const send = bridge.emit;
+    window.observed = { trusted: false };
+    bridge.emit = (sig, detail) => {
+      if (sig.id === "host.filesChanged") {
+        for (const item of detail.files) if (item.path === file.path) window.observed.origin = item.origin.is;
+      }
+      return send(sig, detail);
+    };
+    window.finishInput = async () => {
+      try {
+        await app.vault.modify(file, "from a different writer");
+        files.flush();
+        return { ...window.observed, active: app.workspace.getActiveFile()?.path };
+      } finally {
+        bridge.emit = send;
+        delete window.observed;
+        delete window.finishInput;
+      }
+    };
+  });
+  await host.waitFor(() => document.querySelector(".workspace-leaf.mod-active .cm-content") != null, [], { timeout: 3000, label: "note editor" });
+  await host.eval(() => {
+    const editor = document.querySelector(".workspace-leaf.mod-active .cm-content");
+    editor.focus();
+    document.addEventListener("beforeinput", event => {
+      event.preventDefault();
+      event.stopImmediatePropagation();
+      window.observed.trusted = event.isTrusted && event.defaultPrevented;
+    }, { capture: true, once: true });
+  });
+  await host.cdp.send("Input.insertText", { text: "x" });
+  return await host.eval(() => window.finishInput());
+}
+
+async function leaving(host) {
+  return await host.eval(async () => {
+    const plugin = app.plugins.plugins.orbit;
+    const { bridge, leaving } = plugin.services;
+    const emit = bridge.emit;
+    let signal;
+    bridge.emit = (sig, value) => {
+      if (sig.id === "host.leaving") signal = sig;
+      return emit(sig, value);
+    };
+    await leaving.trigger();
+    bridge.emit = emit;
+    let started = false;
+    let saved = false;
+    plugin.running.orbit.me.on(signal, async () => {
+      started = true;
+      await new Promise(resolve => setTimeout(resolve, 100));
+      saved = true;
+    });
+    const { timedOut } = await leaving.trigger();
+    const atReturn = { started, saved, timedOut };
+    await new Promise(resolve => setTimeout(resolve, 150));
+    return atReturn;
+  });
+}
+
+async function phoneNet(host) {
+  const arrived = Promise.withResolvers();
+  let closed = false;
+  const server = createServer((_, res) => {
+    res.on("close", () => { closed = true; });
+    res.writeHead(200, { "Content-Type": "text/plain" });
+    res.write("ongoing");
+    arrived.resolve(true);
+  });
+  await new Promise(resolve => server.listen(0, "127.0.0.1", resolve));
+  try {
+    await host.eval(url => {
+      const { net, desktop } = app.plugins.plugins.orbit.services;
+      if (desktop) throw Error("Expected phone");
+      window.stopped = net.service.fetch({ url, most: 100, why: "test unload" }, new AbortController().signal)
+        .then(() => "answered", reason => reason.code);
+    }, "http://127.0.0.1:" + server.address().port + "/");
+    const received = await Promise.race([arrived.promise, delay(3000, false, { ref: false })]);
+    const after = await host.eval(async () => {
+      const plugin = app.plugins.plugins.orbit;
+      const { net } = plugin.services;
+      await app.plugins.disablePlugin("orbit");
+      await plugin.close();
+      const answer = await window.stopped;
+      delete window.stopped;
+      return { answer, active: net.stats.active };
+    });
+    await delay(250);
+    return { received, closed, ...after };
+  } finally {
+    server.closeAllConnections();
+    await new Promise(resolve => server.close(resolve));
+  }
+}
+
+const files = await buildPlugin();
+const env = await createEnv({ devices: [{ name: "device-races", login: "maint" }] });
+const results = {};
+try {
+  const [device] = env.devices;
+  const config = join(device.vault, ".obsidian");
+  await rename(join(config, "plugins"), join(device.dir, "legacy"));
+  await writeFile(join(config, "community-plugins.json"), "[]");
+  await mkdir(join(device.vault, "Orbit"), { recursive: true });
+  writePlugin(join(config, "plugins", "orbit"), files);
+  const host = new Host(device, { log: console.log });
+  try {
+    await host.launch();
+    await host.openVault();
+    await enable(host);
+    results.batches = await incomingFolder(host, device);
+    results.write = await concurrentWrite(host);
+    results.input = await cancelledInput(host);
+    results.leaving = await leaving(host);
+    await host.eval(async () => {
+      const plugin = app.plugins.plugins.orbit;
+      await app.plugins.disablePlugin("orbit");
+      await plugin.close();
+    });
+    await host.cdp.send("Emulation.setDeviceMetricsOverride", { width: 390, height: 844, deviceScaleFactor: 2, mobile: true });
+    const before = await host.eval(() => performance.timeOrigin);
+    await host.eval(() => app.emulateMobile(true));
+    await host.waitFor(origin => performance.timeOrigin !== origin && window.app?.workspace?.layoutReady, [before], { timeout: 30000, label: "phone emulation" });
+    await enable(host);
+    results.net = await phoneNet(host);
+  } finally {
+    console.log("Device race observations:", JSON.stringify(results));
+    const quit = await host.quit();
+    assert.ok(quit.gone && quit.portClosed);
+  }
+} finally {
+  await destroyEnv(env.root);
+}
+assert.deepEqual({
+  oneBatch: results.batches.length === 1 && results.batches[0] === 200,
+  keptConcurrentEdit: results.write.intervened
+    ? !results.write.wrote && results.write.result === "newer"
+    : results.write.wrote && results.write.result === "stale",
+  cancelledInputWasTrusted: results.input.trusted && results.input.active === "editor.md",
+  honestOrigin: ["other", "carrier"].includes(results.input.origin),
+  waitedForSave: results.leaving.started && results.leaving.saved && !results.leaving.timedOut,
+  phoneTransportClosed: results.net.received && results.net.closed && results.net.active === 0,
+}, {
+  oneBatch: true,
+  keptConcurrentEdit: true,
+  cancelledInputWasTrusted: true,
+  honestOrigin: true,
+  waitedForSave: true,
+  phoneTransportClosed: true,
+});
