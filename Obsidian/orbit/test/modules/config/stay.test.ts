@@ -22,7 +22,8 @@ async function open() {
   orbit = await world.finish(Orbit.open(mac.host(), modules, { ...mac.setup(), services: [offer(screens, { for: () => ui }), offer(settingsTab, { for: () => tab })] }));
   orbit.me.items(startsWithOrbit, () => {});
   await world.finish(orbit.still());
-  return { world, orbit, opened, pages: () => groups.flatMap(({ rows }) => rows.map(({ id }) => id)), fills: () => fills };
+  return { world, orbit, opened, pages: () => groups.flatMap(({ rows }) => rows.map(({ id }) => id)), fills: () => fills,
+    rows: (page: string) => groups.flatMap(({ rows }) => rows).flatMap(row => row.id === page && "groups" in row ? row.groups.flatMap(({ rows }) => rows.map(({ id }) => id)) : []) };
 }
 
 test("the settings stand on the real kernel as soon as it runs, and config.open leads to a page and a sentence", async () => {
@@ -48,14 +49,15 @@ test("the nearest layer decides: this device, then me, then the team, then the d
   assert.deepEqual(from(), [false, "team", undefined]);
 });
 
-test("a feature that is only started draws no page again; one that is switched off does", async () => {
-  const { world, orbit, fills } = await open(), before = fills();
+test("a feature that is only started draws no page again; one that is switched off leaves one line in the place of its settings", async () => {
+  const { world, orbit, fills, rows } = await open(), before = fills();
   await world.finish(orbit.me.call(orbit.named("card.refresh"), {}).then(() => {}, () => {}));
   await world.finish(orbit.still());
   assert.equal(fills(), before);
   await world.finish(orbit.me.call(switchModule, { module: "card", on: false, for: "device" }, { press: orbit.press() }));
   await world.finish(orbit.still());
   assert.ok(fills() > before);
+  assert.deepEqual(rows("writing"), ["writing.what", "part:off:card"]);
 });
 
 const here = (orbit: Orbit) => { const { told, on, shown, seen } = orbit.me.get(start, "here")!; return { told, on, shown, seen: Boolean(seen) }; };
