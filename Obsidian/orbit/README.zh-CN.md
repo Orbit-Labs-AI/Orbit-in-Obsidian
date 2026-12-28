@@ -28,7 +28,7 @@ node Obsidian/orbit/test/ui/shell/obsidian.app.check.ts ways
 
 在 `npm test --` 后指定测试文件或文件名片段，不筛选时运行全部离线测试。测试程序支持 TypeScript 和 JavaScript 的 `*.test.*` 文件，包括 `.mjs` 与 `.cjs`，会在跑完所有批次后再报告失败。`test:changed` 会沿导入关系（包括类型导入与动态导入）追踪本包及相邻包的辅助文件，并直接由 Node 解析相对 CommonJS `require()`（`createRequire(importer).resolve`）以及本地 `new URL(..., import.meta.url)` 文件或目录引用（`URL` 与 `fileURLToPath`）。已删除的文件和目录仍会匹配引用它们的调用方；修改 `.snapshot` 会同时选中所属测试和读取该目录的测试。用 `new URL("./note.md", import.meta.url)` 引用测试数据；拿不准时会退到上一级测试套件，并列出所有没有已知读取者的改动文件。
 
-`node Obsidian/orbit/test/modules/config/connected.app.check.ts` 在 Obsidian 中检查设置、首页和查找，可选部分为 `kept`、`off`、`first`、`again`、`find`、`looks-en` 和 `looks-zh`。
+`node Obsidian/orbit/test/modules/config/connected.app.check.ts` 在 Obsidian 中检查设置、首页和查找，可选部分为 `kept`、`off`、`first`、`again`、`find`、`looks-en`、`looks-zh`、`ways-one`、`ways-six` 和 `ways-ribbon`。在 `kept`、`off` 或 `find` 后加上 `-own`，设置会在独立窗口中打开，这也是 Obsidian 的默认方式。
 
 `node Obsidian/orbit/test/modules/comment/passages.app.check.ts` 在 Obsidian 中走一遍对选中文字的评论：几处原文、之后补充一处、重新选择一处、阅读视图和重启。设置 `ORBIT_SHOTS=<文件夹>` 后，会在浅色和深色下按 1100 和 360 像素截图。
 

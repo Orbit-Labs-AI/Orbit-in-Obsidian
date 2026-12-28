@@ -1,5 +1,6 @@
 import { BACKGROUND_CONTEXT as ctx } from "@earendil-works/chord/context";
 import type { Storage } from "@earendil-works/pi-durable";
+import { list } from "./catalogue.ts";
 import type { Command, Send } from "./protocol.ts";
 import { Session } from "./session.ts";
 
@@ -59,7 +60,13 @@ export function createWorker(host: Host) {
   return (message: Command) => {
     if (stopping) return;
     if (!message || typeof message !== "object") return host.send({ kind: "refused", reason: "invalid" });
-    if (message.kind === "open") {
+    if (message.kind === "list") {
+      const { providers } = message;
+      if (providers !== undefined && !(Array.isArray(providers) && providers.every(id => typeof id === "string" && id.trim()))) {
+        return host.send({ kind: "refused", reason: "invalid" });
+      }
+      host.send({ kind: "catalogue", ...list(providers) });
+    } else if (message.kind === "open") {
       if (started || ![message.vaultId, message.agentId].every(value => typeof value === "string" && value.trim())) {
         return host.send({ kind: "refused", reason: "invalid" });
       }

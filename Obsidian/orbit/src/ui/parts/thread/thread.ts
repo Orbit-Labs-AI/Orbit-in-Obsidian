@@ -345,7 +345,7 @@ export const Thread = component({
 
   type Hold =
     | { readonly kind: "end" }
-    | { readonly kind: "at" | "unread"; readonly id: string; focused: boolean };
+    | { readonly kind: "at" | "unread"; readonly id: string; focused: HTMLElement | null };
 
   let wasStreaming = false;
   let prevSig = "";
@@ -394,7 +394,7 @@ export const Thread = component({
       const target = openingTarget(entries, firstUnread, at);
       holdTarget = target.kind === "end"
         ? { kind: "end" }
-        : { kind: target.kind, id: target.id, focused: false };
+        : { kind: target.kind, id: target.id, focused: null };
     }
     const held = holdTarget;
     if (held.kind === "end") {
@@ -416,10 +416,10 @@ export const Thread = component({
     if (node) {
       const offset = el.scrollTop + (node.getBoundingClientRect().top - el.getBoundingClientRect().top);
       setScroll(el, offset);
-      if (held.kind === "at" && (!held.focused || el.ownerDocument.activeElement === el.ownerDocument.body)) {
+      if (held.kind === "at" && (!held.focused || !held.focused.isConnected && el.ownerDocument.activeElement === el.ownerDocument.body)) {
         const article = node.querySelector<HTMLElement>("[data-entry]");
         if (article) {
-          held.focused = true;
+          held.focused = article;
           article.focus({ preventScroll: true });
         }
       }
@@ -651,10 +651,11 @@ export const Thread = component({
     const wasExpected = expectedScroll !== null && Math.abs(nowTop - expectedScroll) <= 2;
     expectedScroll = null;
     const wasClamped = holding && max < lastMaxScroll - 1 && nowTop < lastScrollTop - 1 && Math.abs(nowTop - max) <= 2;
+    const stayed = holding && Math.abs(nowTop - lastScrollTop) < 0.5;
     lastScrollTop = nowTop;
     lastMaxScroll = max;
     if (Math.abs(scrollTop.peek() - nowTop) >= 0.5) scrollTop.value = nowTop;
-    if (wasExpected || wasClamped) return;
+    if (wasExpected || wasClamped || stayed) return;
     releaseHold();
     const near = isNearBottom(nowTop, el.clientHeight, el.scrollHeight);
     followBottom.value = near;

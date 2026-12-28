@@ -1,4 +1,4 @@
-import { getModelType, type ProviderSnapshot } from "./pi-port.ts";
+import { getModelType, type ProviderSnapshot } from "../../shared/model/catalogue.ts";
 import { reasonFor } from "./reasons.ts";
 import type {
   AuthMethodCapability,

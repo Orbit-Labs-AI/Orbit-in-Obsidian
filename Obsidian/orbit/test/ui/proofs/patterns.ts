@@ -1001,4 +1001,51 @@ export const patterns: readonly Proof[] = [
       assert.equal(afterWrite.top, 0, `writing in composer must release opening hold: ${JSON.stringify(afterWrite)}`);
     },
   },
+  {
+    name: "thread of 40 comments whose texts come late opens at its end or at the linked comment, and leaves the focus where the person put it",
+    async run({ screen }) {
+      const open = (at: string, late: number) => screen.run(async (at: string, late: number) => {
+        orbit.clear();
+        const text = "核对鸻鹬类物种页的翅长与体重标注。".repeat(6);
+        const make = (i: number) => ({
+          id: `m${i}`,
+          author: { name: "林澈", kind: "person" as const },
+          at: "2026-12-28T16:20:00+08:00",
+          body: {
+            key: `k${i}`,
+            draw(el: HTMLElement, life: { after(ms: number, run: () => void): void; own(end: () => void): void }) {
+              life.after(late + i * 7 % 40, () => {
+                const p = el.ownerDocument.createElement("p");
+                p.className = "orbit";
+                p.textContent = `#${i} ${text}`;
+                el.replaceChildren(p);
+              });
+              life.own(() => el.replaceChildren());
+            },
+          },
+        });
+        const list = orbit.state(Array.from({ length: 40 }, (_, i) => make(i)));
+        Object.assign(window, { reply: () => { list.value = [...list.peek(), make(list.peek().length)]; } });
+        orbit.stand("thr-long", () => orbit.h(orbit.Thread, { label: ["长讨论", "Long talk"], entries: list.value, ...(at ? { at } : {}) }), "width:420px;height:385px");
+        await new Promise(r => setTimeout(r, late + 400));
+        const s = document.querySelector<HTMLElement>("#thr-long .orbit-thread-stream")!, b = s.getBoundingClientRect();
+        const r = s.querySelector<HTMLElement>(`[data-item="${at}"]`)?.getBoundingClientRect();
+        const there = at ? Boolean(r && r.bottom > b.top + 5 && r.top < b.bottom - 5) : s.scrollHeight - s.clientHeight - s.scrollTop < 3;
+        return there ? "" : `${at || "end"} after ${late} ms`;
+      }, at, late);
+      const missed: string[] = [];
+      for (const at of ["", "m36"]) for (const late of [0, 16, 16, 40, 60, 60]) missed.push(await open(at, late));
+      assert.deepEqual(missed.filter(Boolean), []);
+
+      const focus = () => screen.run(() => (document.activeElement as HTMLElement | null)?.dataset.entry ?? document.activeElement?.tagName);
+      await open("m20", 60);
+      assert.equal(await focus(), "m20");
+      await screen.click({ x: 900, y: 600 });
+      assert.equal(await focus(), "BODY");
+      await screen.run(() => { (window as unknown as { reply(): void }).reply(); });
+      await screen.rest(300);
+      assert.equal(await focus(), "BODY", "a reply took the focus back");
+      await screen.run(() => { delete (window as unknown as { reply?: unknown }).reply; });
+    },
+  },
 ];

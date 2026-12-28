@@ -197,22 +197,34 @@ test("team records or team-only settings count even when only a directory entry 
   }
 });
 
-test("only grouped store paths distinguish a team from personal folders inside Collaboration", async () => {
+test("only grouped store paths distinguish a team from an empty or personal Collaboration folder", async () => {
   const vault = obsidian(), open = () => location.workspace(vault, ".obsidian", "Notes");
+  let restarts = 0;
+  const state = location.monitor(vault, ".obsidian", "Notes", () => { restarts++; });
+  assert.equal((await state.open()).kind, "solo");
   await vault.mkdir("Collaboration");
-  assert.equal((await open()).kind, "team");
+  state.arrived("Collaboration");
+  await new Promise(r => setTimeout(r, 20));
+  assert.equal((await open()).kind, "solo");
+  await vault.write("Collaboration/Meeting.md", "# Note");
+  assert.equal((await open()).kind, "solo");
+  assert.equal(restarts, 0);
+  assert.equal(state.paused(), false);
   for (const name of ["Documents", "Tasks", "Events", "Accounts", "history", "Log", "Team"]) {
     await vault.mkdir("Collaboration/" + name);
     assert.equal((await open()).kind, "solo", name);
   }
   await vault.mkdir("Collaboration/records");
+  state.arrived("Collaboration/records");
+  await new Promise(r => setTimeout(r, 20));
   assert.equal((await open()).kind, "team");
+  assert.equal(restarts, 1);
 });
 
-test("an unreadable location or partial team folder is not safe to treat as solo", async () => {
+test("an empty store folder stays solo while an unreadable location is treated as team", async () => {
   const vault = obsidian(), open = () => location.workspace(vault, ".obsidian", "Work");
   await vault.mkdir("Tools/obsidian");
-  assert.equal((await open()).kind, "team");
+  assert.equal((await open()).kind, "solo");
   vault.list = async () => { throw new Error("EACCES"); };
   assert.equal((await open()).kind, "team");
 });
@@ -244,7 +256,8 @@ test("a sign arriving during the initial scan changes the answer before recovery
     if (!arrived && path.endsWith("orbit-sync")) {
       arrived = true;
       await vault.mkdir("Collaboration");
-      state.arrived("Collaboration");
+      await vault.mkdir("Collaboration/records");
+      state.arrived("Collaboration/records");
     }
     return stat(path);
   };
@@ -252,8 +265,8 @@ test("a sign arriving during the initial scan changes the answer before recovery
   assert.equal(arrived, true);
 });
 
-test("an incomplete directory and a Sync update while open stop writes without waiting for a second event", async () => {
-  for (const path of ["Collaboration", "tools/obsidian/sync.json", ".obsidian/plugins/orbit-sync/config-state.json"]) {
+test("a team sign and a Sync update while open stop writes without waiting for a second event", async () => {
+  for (const path of ["Collaboration/store.json", "tools/obsidian/sync.json", ".obsidian/plugins/orbit-sync/config-state.json"]) {
     const vault = obsidian(), joined = Promise.withResolvers<void>();
     const state = location.monitor(vault, ".obsidian", "Work", joined.resolve);
     assert.equal((await state.open()).kind, "solo");
@@ -286,7 +299,8 @@ test("a desktop write staged before the first sign cannot publish after it", asy
       handle.sync = async () => {
         await sync();
         await vault.mkdir("Collaboration");
-        state.arrived("Collaboration");
+        await vault.mkdir("Collaboration/records");
+        state.arrived("Collaboration/records");
       };
     }
     return handle;
