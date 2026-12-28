@@ -1,13 +1,13 @@
 import { digest, type ActId, type Change } from "./act.ts";
-import type { Collection, Rec, Stamp } from "../declare.ts";
-import type { Fields, Type } from "./schema.ts";
+import type { Rec, Stamp } from "../declare.ts";
+import type { AnyCollection, Open, Revision } from "./record.ts";
+import type { Fields, Json, Solid, Type } from "./schema.ts";
 
-export interface Head { readonly stamp: Stamp; readonly value: unknown }
+export interface Head { readonly stamp: Stamp; readonly value: unknown; readonly seen?: readonly ActId[]; readonly length?: number; readonly unreadable?: true }
 export interface Row {
   readonly id: string;
   readonly heads: Map<string, readonly Head[]>;
-  late?: Map<string, ActId[]>;
-  gone?: Set<ActId>;
+  gone?: Map<ActId, { stamp: Stamp; seen: readonly ActId[] }>;
   made: Stamp;
   last: Stamp;
   shown?: Rec<any> | null | undefined;
@@ -25,30 +25,35 @@ const freeze = <T>(value: T): T => {
 };
 
 // A deletion lists the acts it had seen. A record lives while one of its values is not on such a list.
-const alive = (row: Row): boolean => !row.gone || [...row.heads.values()].some(heads => heads.some(head => !row.gone!.has(head.stamp.act)));
+export const hidden = (row: Row, id: ActId): boolean => !!row.gone?.size && [...row.gone.values()].some(mark => mark.seen.includes(id));
+const alive = (row: Row): boolean => !row.gone?.size || [...row.heads.values()].some(heads => heads.some(head => !hidden(row, head.stamp.act)));
+export const created = (a: Stamp, b: Stamp): number => a.n - b.n || (a.act < b.act ? -1 : a.act === b.act ? 0 : 1);
+export const standing = (row: Row): ActId[] => [...new Set([...row.heads.values()].flatMap(heads => heads.map(h => h.stamp.act)).concat([...row.gone?.keys() ?? []]))].sort();
 
 export class Table {
-  readonly of: Collection<any>;
+  readonly of: AnyCollection;
   readonly print: string;
   readonly rows = new Map<string, Row>();
   #ordered: string[] | undefined;
   readonly #fields: readonly [name: string, type: Type<any>][];
-  incomplete: (id: string) => boolean = () => false;
+  missing: (id: string) => readonly string[] = () => NONE;
   last: Stamp | undefined;
   refused = 0;
   newer = 0;
 
-  constructor(of: Collection<any>) {
+  constructor(of: AnyCollection) {
     this.of = of;
     this.#fields = Object.entries(of.fields as Fields);
-    this.print = digest(JSON.stringify([of.version, this.#fields.map(([name, type]) => [name, type.json, type.each, type.optional])]));
+    this.print = digest(JSON.stringify([2, of.version, of.kind, of.claims, of.furthest, of.quiet, this.#fields.map(([name, type]) => [name, type.json, type.each, type.optional, type.merges])]));
   }
 
-  #accepts(path: string, value: unknown): boolean {
+  accepts(path: string, value: unknown): boolean {
     const cut = path.indexOf("/");
     const name = cut < 0 ? path : path.slice(0, cut);
     const type: Type<any> | undefined = Object.hasOwn(this.of.fields, name) ? this.of.fields[name] : undefined;
+    if (type?.merges === "each" && cut < 0) return Array.isArray(value) && value.every(key => typeof key === "string");
     if (!type || (cut >= 0) !== (type.each !== undefined)) return false;
+    if (type.names && !type.names.check(path.slice(cut + 1)).ok) return false;
     try {
       if (type.each === "set") {
         type.of!.check(path.slice(cut + 1), path);
@@ -59,38 +64,61 @@ export class Table {
     } catch { return false; }
   }
 
-  fold(stamp: Stamp, given: Change, has: (id: ActId) => boolean): void {
+  fold(stamp: Stamp, given: Change): void {
     const from = given.v ?? 1;
     if (from > this.of.version) return void this.newer++;
-    const change = from < this.of.version && this.of.upgrade ? this.of.upgrade(given, from) : given;
+    let change = given;
+    if (from < this.of.version && this.of.upgrade) {
+      try { change = this.of.upgrade(given, from); } catch { this.refused++; return; }
+    }
     if (!this.last || newer(stamp, this.last) < 0) this.last = stamp;
     let row = this.rows.get(change.id);
     if (!row) { this.#ordered = undefined; this.rows.set(change.id, row = { id: change.id, heads: new Map(), made: stamp, last: stamp }); }
-    if (newer(stamp, row.made) > 0) row.made = stamp;
+    if (newer(stamp, row.made) > 0) { row.made = stamp; this.#ordered = undefined; }
     if (newer(stamp, row.last) < 0) row.last = stamp;
-    for (const path of Object.keys(change.set)) {
-      const value = change.set[path];
-      if (path === GONE) { row.gone = new Set([...row.gone ?? NONE, ...value as ActId[]]); continue; }
-      if (!this.#accepts(path, value)) { this.refused++; continue; }
-      const over = change.over && Object.hasOwn(change.over, path) ? change.over[path]! : NONE;
-      const heads = row.heads.get(path) ?? NONE;
-      const left = over.length ? heads.filter(head => !over.includes(head.stamp.act)) : heads;
-      const late = row.late?.get(path);
-      const replaced = late?.includes(stamp.act) ?? false;
-      const waiting = [...(late ?? NONE).filter(id => id !== stamp.act), ...over.filter(id => !has(id))];
-      if (waiting.length) (row.late ??= new Map()).set(path, waiting);
-      else if (late) row.late!.delete(path);
-      const head: Head = { stamp, value: value !== null && this.of.fields[path]?.apart ? APART : value };
-      row.heads.set(path, replaced ? left : left.length ? [...left, head].sort((a, b) => newer(a.stamp, b.stamp)) : [head]);
+    for (const path of [...Object.keys(change.set), ...change.off ?? NONE]) {
+      const over = change.over?.[path] ?? NONE;
+      const off = !Object.hasOwn(change.set, path), value = change.set[path];
+      if (path === GONE) {
+        for (const id of over) row.gone?.delete(id);
+        if (!off) (row.gone ??= new Map()).set(stamp.act, { stamp, seen: value as ActId[] });
+        continue;
+      }
+      const field = path.split("/")[0]!, type = this.of.fields[field];
+      const heads = (row.heads.get(path) ?? NONE).filter(head => !over.includes(head.stamp.act));
+      if (!off) {
+        const valid = this.accepts(path, value);
+        if (!valid) { this.refused++; if (!this.of.kind || !type) continue; }
+        const apart = value !== null && type?.apart;
+        const head: Head = { stamp, value: apart ? APART : value, ...(apart && { length: String(value).length }),
+          ...(this.of.claims?.[field] && { seen: change.seen ?? NONE }), ...(!valid && { unreadable: true }) };
+        heads.push(head);
+        const ranks = this.of.furthest?.[field];
+        if (heads.length > 1) heads.sort((a, b) => (ranks ? ranks.indexOf(b.value) - ranks.indexOf(a.value) : 0)
+          || Number(!!a.stamp.by.agent) - Number(!!b.stamp.by.agent) || newer(a.stamp, b.stamp));
+      }
+      if (heads.length) row.heads.set(path, heads); else row.heads.delete(path);
     }
     row.shown = undefined;
+  }
+
+  revision(id: string): Revision {
+    const row = this.rows.get(id);
+    return JSON.stringify([this.of.name, id, digest(JSON.stringify(row ? standing(row) : []))]) as Revision;
+  }
+
+  #since(row: Row, seen: readonly ActId[], fields?: readonly string[], own?: ActId): string[] {
+    return [...new Set([...row.heads].flatMap(([path, heads]) => {
+      const key = path.split("/")[0]!;
+      return (!fields || fields.includes(key)) && heads.some(h => h.stamp.act !== own && !seen.includes(h.stamp.act)) ? [key] : [];
+    }))].sort();
   }
 
   heads(id: string, path: string): readonly Head[] { return this.rows.get(id)?.heads.get(path) ?? NONE; }
 
   fate(id: string): "here" | "deleted" | "travelling" {
     const row = this.rows.get(id);
-    return this.incomplete(id) ? "travelling" : this.get(id) ? "here" : row?.gone && !alive(row) ? "deleted" : "travelling";
+    return this.missing(id).length ? "travelling" : this.get(id) ? "here" : row?.gone && !alive(row) ? "deleted" : "travelling";
   }
 
   get(id: string): Rec<any> | undefined {
@@ -109,20 +137,40 @@ export class Table {
       const name = path.slice(0, cut), all = inner.get(name);
       if (all) all.push([path.slice(cut + 1), heads]); else inner.set(name, [[path.slice(cut + 1), heads]]);
     }
+    const declared = !!this.of.kind, open: Open[] = [];
     const found: Record<string, unknown> = { id: row.id, made: row.made, last: row.last };
+    if (declared) {
+      const name = Object.keys(this.of.key!)[0]!;
+      if (name !== "id") { Object.defineProperty(found, "id", { enumerable: false }); found[name] = row.id; }
+      const from = this.missing(row.id);
+      if (from.length) open.push({ is: "incomplete", waiting: from.length, from: [...new Set(from)].sort() });
+      for (const mark of row.gone?.values() ?? []) open.push({ is: "deleted-unseen", wrote: mark.stamp, since: this.#since(row, mark.seen) });
+      for (const rival of this.rivals(row.id)) open.push({ is: "other-value", field: rival.field, value: rival.value as Json, wrote: rival.stamp });
+      found.$ = { of: this.of.name, revision: this.revision(row.id), made: row.made, last: row.last, private: this.of.place === "device", open };
+    }
     for (const [name, type] of this.#fields) {
       const head = row.heads.get(name)?.[0];
       if (type.each) {
-        const held = (inner.get(name) ?? []).filter(([, heads]) => type.each === "set" ? heads.some(one => one.value === true) : heads[0]!.value !== null).sort(([x], [y]) => x < y ? -1 : 1);
-        found[name] = type.each === "set" ? held.map(([key]) => key) : Object.fromEntries(held.map(([key, heads]) => [key, heads[0]!.value]));
-      } else if (head && head.value !== null) found[name] = type.apart ? head.stamp.act : head.value;
-      else if (!type.optional) return null;
+        const held = (inner.get(name) ?? []).filter(([, heads]) => type.each === "set" ? heads.some(one => one.value === true) : heads[0]!.value !== null && !heads[0]!.unreadable).sort(([x], [y]) => x < y ? -1 : 1);
+        const values = new Map(held.map(([key, heads]) => [key, heads[0]!.value]));
+        if (type.merges === "each") found[name] = [...new Set([...(head?.value as string[] ?? []), ...values.keys()])].filter(key => values.has(key)).map(key => values.get(key));
+        else found[name] = type.each === "set" ? [...values.keys()] : Object.fromEntries(values);
+      } else if (head && head.value !== null && !head.unreadable) {
+        const since = head.seen && this.#since(row, head.seen, this.of.claims?.[name], head.stamp.act);
+        if (since?.length) {
+          found[name] = null;
+          open.push({ is: "in-question", field: name, value: head.value as Json, wrote: head.stamp, since });
+        } else found[name] = type.apart ? (declared ? { long: true, length: head.length } : head.stamp.act) : head.value;
+      } else if (declared) {
+        if (head?.unreadable) open.push({ is: "unreadable", field: name });
+        found[name] = type.apart ? { long: true, length: 0 } : type.optional ? null : (type as Solid<unknown>).empty;
+      } else if (!type.optional) return null;
     }
     return freeze(found) as Rec<any>;
   }
 
   *all(): Iterable<Rec<any>> {
-    for (const id of this.#ordered ??= [...this.rows.keys()].sort()) { const found = this.get(id); if (found) yield found; }
+    for (const id of this.#ordered ??= [...this.rows.values()].sort((a, b) => created(a.made, b.made) || (a.id < b.id ? -1 : 1)).map(row => row.id)) { const found = this.get(id); if (found) yield found; }
   }
 
   rivals(id: string): Rival[] {
@@ -130,7 +178,7 @@ export class Table {
     if (!row) return [];
     return [...row.heads].flatMap(([field, heads]) => {
       const set = this.of.fields[field.split("/")[0]!]?.each === "set";
-      if (set || heads.length < 2 || row.late?.has(field)) return [];
+      if (set || heads.length < 2 || this.of.quiet?.includes(field.split("/")[0]!)) return [];
       return heads.slice(1).filter(head => head.value === APART || !same(head.value, heads[0]!.value)).map(head => ({ field, value: head.value, stamp: head.stamp }));
     }).sort((a, b) => a.field < b.field ? -1 : a.field > b.field ? 1 : newer(a.stamp, b.stamp));
   }
@@ -145,26 +193,30 @@ export class Table {
     const stampAt = new Map<Stamp, number>(), pathAt = new Map<string, number>();
     const rows = [...this.rows.values()].map(row => [
       row.id, place(stamps, stampAt, row.made), place(stamps, stampAt, row.last),
-      [...row.heads].flatMap(([path, heads]) => [place(paths, pathAt, path), heads.flatMap(head => [place(stamps, stampAt, head.stamp), head.value])]),
-      [...row.late ?? NONE], [...row.gone ?? NONE],
+      [...row.heads].flatMap(([path, heads]) => [place(paths, pathAt, path), heads.flatMap(head => [place(stamps, stampAt, head.stamp), head.seen || head.unreadable || head.length !== undefined || Array.isArray(head.value) ? [head.value, head.seen, head.length, head.unreadable] : head.value])]),
+      [...row.gone ?? NONE],
     ]);
     return JSON.stringify({ paths, newer: this.newer, refused: this.refused, last: this.last && place(stamps, stampAt, this.last), stamps, rows });
   }
 
-  static from(of: Collection<any>, text: string): Table {
+  static from(of: AnyCollection, text: string): Table {
     const table = new Table(of);
-    const { newer = 0, refused = 0, paths, last: newest, stamps, rows } = JSON.parse(text) as { newer?: number; refused?: number; paths: string[]; last?: number; stamps: Stamp[]; rows: [string, number, number, (number | unknown[])[], [string, ActId[]][], ActId[]][] };
+    const { newer = 0, refused = 0, paths, last: newest, stamps, rows } = JSON.parse(text) as { newer?: number; refused?: number; paths: string[]; last?: number; stamps: Stamp[]; rows: [string, number, number, (number | unknown[])[], [string, { stamp: Stamp; seen: ActId[] }][]][] };
     table.newer = newer;
     table.refused = refused;
     if (newest !== undefined) table.last = stamps[newest];
-    for (const [id, made, last, flat, late, gone] of rows) {
+    for (const [id, made, last, flat, gone] of rows) {
       const heads = new Map<string, Head[]>();
       for (let i = 0; i < flat.length; i += 2) {
         const pairs = flat[i + 1] as unknown[], list: Head[] = [];
-        for (let k = 0; k < pairs.length; k += 2) list.push({ stamp: stamps[pairs[k] as number]!, value: pairs[k + 1] });
+        for (let k = 0; k < pairs.length; k += 2) {
+          const stamp = stamps[pairs[k] as number]!, raw = pairs[k + 1];
+          if (!Array.isArray(raw)) list.push({ stamp, value: raw });
+          else list.push({ stamp, value: raw[0], ...(raw[1] && { seen: raw[1] }), ...(raw[2] != null && { length: raw[2] }), ...(raw[3] && { unreadable: true }) });
+        }
         heads.set(paths[flat[i] as number]!, list);
       }
-      table.rows.set(id, { id, heads, made: stamps[made]!, last: stamps[last]!, ...(late.length ? { late: new Map(late) } : {}), ...(gone.length ? { gone: new Set(gone) } : {}) });
+      table.rows.set(id, { id, heads, made: stamps[made]!, last: stamps[last]!, ...(gone.length ? { gone: new Map(gone) } : {}) });
     }
     return table;
   }

@@ -2,16 +2,21 @@ export interface Words { readonly en: string; readonly zh: string }
 
 export type Reason =
   | "unknown" | "off" | "invalid" | "forbidden" | "person" | "missing"
-  | "stale" | "conflict" | "reused" | "cancelled" | "loop" | "failed";
+  | "stale" | "conflict" | "reused" | "cancelled" | "loop" | "failed"
+  | "too-large" | "not-allowed" | "person-only" | "ask-first" | "read-only" | "deleted" | "on-its-way"
+  | "changed" | "plan-changed" | "over" | "stopped" | "too-long" | "uncertain" | "not-saved";
 
 export class Refusal extends Error {
-  readonly reason: Reason;
-  readonly detail: unknown;
-  constructor(reason: Reason, message: string, detail?: unknown) {
-    super(message);
+  readonly reason: Reason | (string & {});
+  readonly code: Reason | (string & {});
+  readonly says: Words;
+  readonly detail: Json;
+  constructor(code: Reason | (string & {}), message: string | Words, detail: unknown = null) {
+    super(typeof message === "string" ? message : message.en);
     this.name = "Refusal";
-    this.reason = reason;
-    this.detail = detail;
+    this.code = this.reason = code;
+    this.says = typeof message === "string" ? { en: message, zh: "无法完成此操作，请检查输入和当前权限。" } : message;
+    this.detail = detail as Json;
   }
 }
 
