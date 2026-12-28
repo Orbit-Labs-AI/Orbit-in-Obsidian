@@ -49,12 +49,12 @@ export class Part implements Home {
     this.#around = around;
     this.of = module.of;
     this.#load = () => module.load();
-    this.names = new Set(module.of.collections?.map(one => one.name));
+    this.names = new Set(module.of.collections?.map(one => one.id));
   }
 
   get id(): string { return this.of.id; }
   get state(): "off" | "idle" | "starting" | "running" | "failed" { return this.living ? "running" : this.#starting ? "starting" : !this.on ? "off" : this.failure ? "failed" : "idle"; }
-  owns(of: Collection<any>): boolean { return this.names.has(of.name); }
+  owns(of: Collection<any>): boolean { return this.names.has(of.id); }
   missing(op: Operation): Words | undefined { return this.#around.missing(this.id, op); }
 
   start(): Promise<Alive> {

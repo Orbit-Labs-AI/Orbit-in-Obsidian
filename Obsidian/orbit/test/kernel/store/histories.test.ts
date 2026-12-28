@@ -24,6 +24,7 @@ function deletions(writes: Write[]) {
   return writes.filter(w => w.erased && !withdrawn.has(w.act));
 }
 
+const late = { taken: 0, refused: 0 };
 async function history(seed: number) {
   const pick = random(seed), choose = <T>(rows: T[]) => rows[pick(rows.length)]!;
   const route = routes[seed % routes.length]!;
@@ -126,6 +127,11 @@ async function history(seed: number) {
       record(d, restored.act!, id, {}, undefined, gone.act!);
       assert.equal(d.head(id, "title")?.act, title);
       assert.equal(d.task(id)?.title, word);
+    } else if (op === 6 && edits.some(e => e.erased && known.get(d)!.has(e.act)) && pick(2)) {
+      const gone = choose(edits.filter(e => e.erased && known.get(d)!.has(e.act)));
+      const restored = await d.undo(gone.act).then(done => done, (error: any) => { if (!["stale", "missing"].includes(error.code)) throw error; return undefined; });
+      late[restored ? "taken" : "refused"]++;
+      if (restored) record(d, restored.act!, gone.id, {}, undefined, gone.act);
     } else if (op === 5 || !d.tasks().length) {
       await make(d, word, agent);
     } else if (op === 6) {
@@ -184,7 +190,7 @@ async function history(seed: number) {
   return { writes, prefix, partial, sleeps, route };
 }
 
-test("three replicas and a fresh reader agree on all acts, rivals, replies and deletions after delivery", async t => {
+test("three replicas and a fresh reader agree after late undoing of deletions, on all acts, rivals, replies and deletions after delivery", async t => {
   const start = Number(process.env.ORBIT_SEED ?? 1), count = Number(process.env.ORBIT_HISTORIES ?? 60);
   let acts = 0, partial = 0, warningsMissed = 0, affected = 0;
   const affectedSeeds: number[] = [];
@@ -198,5 +204,5 @@ test("three replicas and a fresh reader agree on all acts, rivals, replies and d
     if (result.prefix) { affected++; affectedSeeds.push(seed); }
   }
   assert.equal(warningsMissed, 0, `unmarked histories: ${affectedSeeds.join()}`);
-  t.diagnostic(JSON.stringify({ start, count, kinds, acts, incompletePrefixes: partial, unmarked: warningsMissed, affected, affectedSeeds }));
+  t.diagnostic(JSON.stringify({ late, start, count, kinds, acts, incompletePrefixes: partial, unmarked: warningsMissed, affected, affectedSeeds }));
 });

@@ -136,7 +136,7 @@ export class Work {
     });
   }
 
-  jobs(prefix: string, owner: AbortSignal, capture: () => (signal: AbortSignal) => Speaker): Jobs {
+  jobs(prefix: string, owner: AbortSignal, capture: (from?: Speaker) => (signal: AbortSignal) => Speaker): Jobs {
     const alarms = new Set<string>(), held = new Map<AbortSignal, { keys: readonly string[]; lane: Lane; last: number }>();
     owner.addEventListener("abort", () => { for (const key of alarms) this.forget(prefix + key); }, { once: true });
     const job = <T>(work: Run<T>, signal = owner, keys: readonly string[] = [], lane: Lane = "now") => {

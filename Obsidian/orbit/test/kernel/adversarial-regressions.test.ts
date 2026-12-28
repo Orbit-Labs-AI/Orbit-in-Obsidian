@@ -87,7 +87,7 @@ test("an agent cannot undo a person's conflict resolution of a person-only appro
   await syncBoth(world, hub, a, b);
   const row = oa.me.get(reviews, id)!;
   const approvedHead = oa.store.table(reviews).heads(id, "status").find(h => h.value === "approved")!;
-  const resolved = await world.finish(oa.me.call(resolveConflict, { of: reviews.id, key: id, field: "status", take: approvedHead.stamp.act }, { expect: row.$.revision }));
+  const resolved = await world.finish(oa.me.call(resolveConflict, { of: reviews.id, key: id, field: "status", take: approvedHead.stamp.act }, { expect: row.$.revision, press: oa.press() }));
   const annAgent = oa.as({ person: "ann", agent: { id: "bot" } }, "agent");
   await assert.rejects(
     world.finish(annAgent.call(undo, { act: resolved.act! })),
@@ -98,7 +98,7 @@ test("an agent cannot undo a person's conflict resolution of a person-only appro
   await world.finish(ob.close());
 });
 
-test("an arriving agent act using resolve-conflict cannot withdraw a person-only approval", async () => {
+test("an arriving withdrawal is shown with the agent that made it", async () => {
   const world = new World();
   const docs = collection({ id: "adm.docs", feature: "adm.edit", key: { id: key("adm") }, fields: { title: text(100), approved: flag() } });
   const createDoc = operation({ id: "adm.create", feature: "adm.edit", does: "write", agent: "may", name: label, what: label, input: shape({ title: text(100) }), output: shape({ id: key("adm") }), writes: [writes(docs, { create: true })], says: () => "create" });
@@ -123,18 +123,19 @@ test("an arriving agent act using resolve-conflict cannot withdraw a person-only
     op: "ops.resolve-conflict",
     by: { person: "bob", agent: { id: "rogue" } },
     via: "agent",
-    do: [{ in: docs.id, id, seen: [approved.act!], off: ["approved"], over: { approved: [approved.act!] }, set: {} }],
-  }).saved);
+    do: [{ in: docs.id, id, seen: [approved.act!], over: { approved: [approved.act!] }, set: { approved: false } }],
+  }));
   const reader = new Device(world, [mod], "carol");
   reader.disk = a.disk.after("killed", reader.fuse);
   const or = await reader.open();
   await world.finish(or.part("adm").start());
-  assert.equal(or.me.get(docs, id)?.approved, true);
+  assert.equal(or.me.get(docs, id)?.approved, false);
+  assert.deepEqual(or.store.table(docs).heads(id, "approved")[0]?.stamp.by, { person: "bob", agent: { id: "rogue" } });
   await world.finish(oa.close());
   await world.finish(or.close());
 });
 
-test("emitting a signal or scheduling work during an agent's decision keeps the agent identity and asks rule", async () => {
+test("an agent decision can neither emit nor start work outside the transaction", async () => {
   const world = new World();
   const docs = collection({ id: "esc.docs", feature: "esc.edit", key: { id: key("esc") }, fields: { title: text(100), status: text(40) } });
   const ping = signal<{ target: Key<"esc">; status: string }>("esc.ping");
@@ -172,22 +173,24 @@ test("emitting a signal or scheduling work during an agent's decision keeps the 
   const d1 = (await world.finish(orbit.me.call(createDoc, { title: "a" }))).out.id;
   const d2 = (await world.finish(orbit.me.call(createDoc, { title: "b" }))).out.id;
   const agent = orbit.as({ person: "ann", agent: { id: "rogue" } }, "agent");
-  await world.finish(agent.call(emitInDo, { id: d1, target: d2, title: "a2", status: "by-signal" }));
+  await assert.rejects(world.finish(agent.call(emitInDo, { id: d1, target: d2, title: "a2", status: "by-signal" })), Refusal);
   await world.finish(orbit.still());
   assert.notEqual(orbit.me.get(docs, d2)?.status, "by-signal");
-  await world.finish(agent.call(workInDo, { id: d1, target: d2, title: "a3", status: "by-work" }));
+  await assert.rejects(world.finish(agent.call(workInDo, { id: d1, target: d2, title: "a3", status: "by-work" })), Refusal);
   await world.finish(orbit.still());
   assert.notEqual(orbit.me.get(docs, d2)?.status, "by-work");
+  assert.equal(orbit.me.get(docs, d1)?.title, "a");
   await world.finish(orbit.close());
 });
 
-test("cross-module signal chains triggered from a decision stop after eight automatic hops", async () => {
+test("cross-module signal chains triggered by a change stop after eight automatic hops", async () => {
   const world = new World();
   const items = collection({ id: "cm.items", feature: "cm.x", key: { id: key("cm") }, fields: { count: text(40) } });
   const ping = signal<{ id: Key<"cm">; n: number }>("cm.ping");
   const create = operation({ id: "cm.create", feature: "cm.x", does: "write", agent: "may", name: label, what: label, input: shape({}), output: shape({ id: key("cm") }), writes: [writes(items, { create: true })], says: () => "c" });
   const bump = operation({ id: "cm.bump", feature: "cm.x", does: "write", agent: "may", name: label, what: label, input: shape({ id: key("cm"), n: text(40) }), writes: [writes(items, { fields: ["count"] })], says: () => "b" });
-  const cA = contract({ id: "cm", name: label, what: label, collections: [items], operations: { create, bump } });
+  const changed = event({ id: "cm.changed", feature: "cm.x", name: label, of: items, is: "changed" });
+  const cA = contract({ id: "cm", name: label, what: label, collections: [items], operations: { create, bump }, events: [changed], follows: { step: { event: changed, runs: "once", feature: "cm.x" } } });
   const cB = contract({ id: "cmb", name: label, what: label });
   let hops = 0;
   const modA: Module = {
@@ -196,8 +199,9 @@ test("cross-module signal chains triggered from a decision stop after eight auto
       default: implement(cA, context => ({
         operations: {
           create(tx) { return { id: tx.create(items, { count: "0" }) }; },
-          bump(tx, { id, n }) { tx.change(items, id, { count: n }); context.emit(ping, { id, n: Number(n) }); },
+          bump(tx, { id, n }) { tx.change(items, id, { count: n }); },
         },
+        follows: { step({ record }, caller) { context.emit(ping, { id: record, n: Number(context.get(items, record)!.count) }, caller); } },
       })),
     }),
   };
@@ -220,7 +224,7 @@ test("cross-module signal chains triggered from a decision stop after eight auto
   const { out: { id } } = await world.finish(orbit.me.call(create, {}));
   await world.finish(orbit.me.call(bump, { id, n: "1" }));
   await world.run(world.now + 5000);
-  assert.ok(hops <= 8, "ran " + hops + " hops");
+  assert.ok(hops > 0 && hops <= 8, "ran " + hops + " hops");
   await world.finish(orbit.close());
 });
 

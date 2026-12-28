@@ -60,9 +60,11 @@ async function cycle(host, peers, phone) {
     for (let turn = 0; turn < turns; turn++) {
       await plugins.enablePlugin("orbit");
       const current = plugins.plugins.orbit;
-      if (!current?._loaded || current === previous) throw new Error("Orbit did not load a fresh instance");
+      const kernel = current?.running?.orbit;
+      if (!current?._loaded || !kernel || current === previous) throw new Error("Orbit did not load a fresh kernel");
       await plugins.disablePlugin("orbit");
-      if (current._loaded || current._children?.length || plugins.plugins.orbit || plugins.enabledPlugins.has("orbit")) {
+      await current.close();
+      if (current.running || !kernel.me.signal.aborted || current._loaded || current._children?.length || plugins.plugins.orbit || plugins.enabledPlugins.has("orbit")) {
         throw new Error("Orbit remained active after unload");
       }
       if (Object.keys(commands.commands).some(id => id.startsWith("orbit:")) || setting.pluginTabs.some(tab => tab.plugin === current)) {
@@ -92,6 +94,7 @@ async function run(device, peers, files) {
     await rename(join(config, "plugins"), join(device.dir, "legacy"));
     await writeFile(join(config, "community-plugins.json"), "[]");
   }
+  await mkdir(join(device.vault, "Orbit"), { recursive: true });
   const install = join(config, "plugins", "orbit");
   writePlugin(install, files);
   const host = new Host(device, { log: console.log });
