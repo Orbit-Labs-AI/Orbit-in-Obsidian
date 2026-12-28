@@ -1,79 +1,92 @@
 import { getLanguage, Notice, Plugin } from "obsidian";
-import type { Module, Name, Setup } from "./kernel/index.ts";
+import type { Name, Setup } from "./kernel/index.ts";
 import { lacks } from "./platform/host/clock.ts";
 import type { Running, start } from "./platform/host/start.ts";
 import { failed } from "./platform/host/messages.ts";
-import type { ObsidianPagesController } from "./platform/pages/obsidian.ts";
+import type { PagesRuntime } from "./platform/pages/obsidian.ts";
 import type { HostServicesRuntime } from "./platform/services/obsidian.ts";
 
 export default class OrbitPlugin extends Plugin {
-  readonly modules: readonly Module[] = [];
   readonly setup: Setup = {};
   running: Running | undefined;
   services: HostServicesRuntime | undefined;
-  pages: ObsidianPagesController | undefined;
+  pages: PagesRuntime | undefined;
+  ready: Promise<void> | undefined;
+  readonly #opening = new AbortController();
   #window: ReturnType<typeof start> | undefined;
   #services: HostServicesRuntime | undefined;
-  #pages: ObsidianPagesController | undefined;
-  #pagesLifetime: AbortController | undefined;
+  #pages: PagesRuntime | undefined;
+  #home: Running | undefined;
   #closing: Promise<void> | undefined;
 
   override async onload() {
     const language = getLanguage().startsWith("zh") ? "zh" : "en";
-    const tell = (words: Name) => { new Notice(words[language], 10000); };
+    const shown = new Set<string>();
+    const tell = (words: Name) => {
+      if (!shown.has(words.en)) new Notice(words[language], 10000);
+      shown.add(words.en);
+    };
     const missing = lacks();
     if (missing) return tell(missing);
-    const [{ start }, { createHostServices, mergeSetup }, { createObsidianPages }, { pages: pagesToken }, { clock }, { offer }] = await Promise.all([
+    this.registerEvent(this.app.workspace.on("quit", tasks => tasks.add(() => this.close())));
+    const loaded = Promise.all([
       import("./platform/host/start.ts"),
+      import("./modules/index.ts"),
       import("./platform/services/obsidian.ts"),
       import("./platform/pages/obsidian.ts"),
-      import("./platform/pages/contract.ts"),
-      import("./platform/host/clock.ts"),
-      import("./kernel/index.ts"),
-    ]);
-    if (this.#closing) return;
-    const services = await createHostServices({
-      app: this.app,
-      ...(this.setup.person !== undefined ? { person: this.setup.person } : {}),
-    });
-    if (this.#closing) {
-      await services.dispose();
-      return;
-    }
-    const pagesLifetime = new AbortController();
-    const pagesCtrl = createObsidianPages({
-      app: this.app,
-      clock: clock(window, document, pagesLifetime.signal),
-      emit: (sig, change) => { services.bridge.emit(sig, change); },
-      origins: services.files.origins,
-      registerEditorExtension: ext => this.registerEditorExtension(ext),
-      signal: pagesLifetime.signal,
-    });
-    this.#services = services;
-    this.#pages = pagesCtrl;
-    this.#pagesLifetime = pagesLifetime;
-    const baseSetup = mergeSetup(this.setup, services);
-    const setupWithPages: Setup = {
-      ...baseSetup,
-      services: [offer(pagesToken, pagesCtrl.service), ...(baseSetup.services ?? [])],
-    };
-    this.#window = start(this.app, [...services.modules, ...this.modules], setupWithPages, tell);
-    this.registerEvent(this.app.workspace.on("quit", tasks => tasks.add(() => this.close())));
-    try {
-      const running = await this.#window.ready;
+    ]).then(async ([{ start }, { modules }, { createHostServices, mergeSetup }, { createObsidianPages }]) => {
       if (this.#closing) return;
-      await services.attach(running.orbit);
-      if (!this.#closing) {
-        this.services = services;
-        this.pages = pagesCtrl;
-        this.running = running;
+      const services = await createHostServices({
+        app: this.app,
+        signal: this.#opening.signal,
+        registerEditorExtension: extension => this.registerEditorExtension(extension),
+        ...(this.setup.person !== undefined ? { person: this.setup.person } : {}),
+      });
+      if (this.#closing) {
+        await services.dispose();
+        return;
       }
-    } catch (error) {
-      if (this.#closing) return;
-      await this.close();
-      tell(failed);
-      throw error;
-    }
+      const pages = createObsidianPages({
+        app: this.app,
+        emit: (sig, change) => { services.bridge.emit(sig, change); },
+        origins: services.files.origins,
+        storage: () => this.#home?.host.local,
+        registerEditorExtension: extension => this.registerEditorExtension(extension),
+      });
+      this.#services = services;
+      this.#pages = pages;
+      const setup = mergeSetup(this.setup, services);
+      return { start, modules: [...services.modules, pages.module, ...modules], setup: { ...setup, services: [pages.entry, ...setup.services ?? []] }, services, pages };
+    });
+    const restart = () => {
+      const previous = this.#window;
+      this.running = undefined;
+      this.services = undefined;
+      this.pages = undefined;
+      const opening = this.ready = loaded.then(async runtime => {
+        if (!runtime || this.#closing || this.ready !== opening) return;
+        if (previous) {
+          await runtime.services.leaving.trigger();
+          await previous.close();
+        }
+        if (this.#closing || this.ready !== opening) return;
+        const { start, modules, setup, services, pages } = runtime;
+        this.#window = start(this.app, modules, setup, tell, { language, desktop: services.desktop, restart });
+        const running = this.#home = await this.#window.ready;
+        if (this.#closing || this.ready !== opening) return;
+        await services.attach(running.orbit);
+        if (!this.#closing && this.ready === opening) {
+          this.services = services;
+          this.pages = pages;
+          this.running = running;
+        }
+      }).catch(async () => {
+        if (this.#closing || this.ready !== opening) return;
+        tell(failed);
+        await this.close();
+      });
+    };
+    restart();
   }
 
   close(): Promise<void> {
@@ -81,18 +94,20 @@ export default class OrbitPlugin extends Plugin {
     this.services = undefined;
     this.pages = undefined;
     return this.#closing ??= (async () => {
+      if (!this.#services) this.#opening.abort();
       try {
         await this.#services?.leaving.trigger();
-      } catch {}
-      try {
-        await this.#window?.close();
       } finally {
-        this.#pagesLifetime?.abort();
-        this.#pages?.dispose();
-        this.#pages = undefined;
-        this.#pagesLifetime = undefined;
-        await this.#services?.dispose();
-        this.#services = undefined;
+        try { await this.#pages?.close(); }
+        finally {
+          this.#pages = undefined;
+          this.#home = undefined;
+          try { await this.#window?.close(); }
+          finally {
+            await this.#services?.dispose();
+            this.#services = undefined;
+          }
+        }
       }
     })();
   }

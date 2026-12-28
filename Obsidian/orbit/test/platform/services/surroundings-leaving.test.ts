@@ -123,6 +123,29 @@ test("obsidian surroundings tracks a second popout window and detaches all liste
   assert.equal(refCount, 0);
 });
 
+test("leaving starts the draft writers and pending file drain together, without waiting for unrelated jobs", async () => {
+  const world = new World(12);
+  const device = new Device(world, []);
+  const { signal } = new AbortController();
+  const start = world.now;
+  const events: [string, number][] = [];
+  const ctrl = createLeavingController({
+    clock: device.clock, signal,
+    drain: async () => {
+      events.push(["drain", world.now - start]);
+      await world.pause(60);
+    },
+  });
+  ctrl.listen(async () => {
+    events.push(["listener", world.now - start]);
+    await world.pause(150);
+  }, signal);
+  const result = await world.finish(ctrl.trigger());
+  assert.equal(result.timedOut, false);
+  assert.deepEqual(events, [["listener", 0], ["drain", 0], ["drain", 150]]);
+  assert.equal(world.now - start, 210);
+});
+
 test("leaving gives listeners two seconds and a hanging or throwing listener holds up nobody", async () => {
   const world = new World(11);
   const device = new Device(world, []);

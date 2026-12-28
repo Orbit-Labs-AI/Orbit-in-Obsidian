@@ -10,20 +10,19 @@ export default implement(commentPart, context => {
     operations: {
       postComment: { do(tx, values) {
         if (values.answers) tx.need(comments, values.answers);
-        return { id: tx.add(comments, { ...values, mood: {} }) };
+        return { id: tx.create(comments, values) };
       } },
-      solveComment: { do: (tx, { id, solved }) => tx.put(comments, id, { solved }) },
+      solveComment: { do: (tx, { id, solved }) => tx.change(comments, id, { solved }) },
       reactToComment: { do(tx, { id, mood }) {
-        const { [tx.by.person]: _, ...others } = tx.need(comments, id).mood;
-        tx.put(comments, id, { mood: mood ? { ...others, [tx.by.person]: mood } : others });
+        tx.change(comments, id, { mood: { [tx.by.person]: mood ?? null } });
       } },
       commentToTask: { do(tx, { id }) {
         const { id: task } = tx.do(createTask, { title: tx.need(comments, id).text.slice(0, 300) });
-        tx.put(comments, id, { task });
+        tx.change(comments, id, { task });
         return { task };
       } },
       settleWithTask: { do(tx, { task }) {
-        for (const one of tx.all(comments)) if (one.task === task && !one.solved) tx.put(comments, one.id, { solved: true });
+        for (const one of tx.all(comments)) if (one.task === task && !one.solved) tx.change(comments, one.id, { solved: true });
       } },
     },
     follows: {

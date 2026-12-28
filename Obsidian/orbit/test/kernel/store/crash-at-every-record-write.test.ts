@@ -4,6 +4,19 @@ import { open } from "./adapter.ts";
 import { Disk } from "./disk.ts";
 import { page, id as oldId } from "./legacy.ts";
 
+test("a stale source on a second device cannot retire an import it never saw, even with a cold image", async () => {
+  const a = await open(76);
+  await a.importTasks(page("newer source"));
+  const b = await open(77, { disk: a.disk.fork() });
+  await b.importTasks(page("stale copy"));
+  const cold = await open(78, { disk: b.disk.fork() });
+  for (const d of [b, cold]) {
+    const titles = [d.task(oldId)?.title, ...d.conflicts(oldId).filter(r => r.field === "title").map(r => r.value)];
+    assert.deepEqual(titles.sort(), ["newer source", "stale copy"]);
+    assert.equal((await d.importTasks(page("stale copy"))).out.taken, 0);
+  }
+});
+
 test("cut each disk step of reply, conversion, completion, import and image replacement", async t => {
   const disk = new Disk(), local = new Disk();
   let acknowledged = 0;
@@ -40,9 +53,9 @@ test("cut each disk step of reply, conversion, completion, import and image repl
       if (ack >= 1) assert.equal(b.comment(root.out.id)?.text, "root", step);
       if (ack >= 2) {
         assert.equal(c?.answers, root.out.id, step);
-        assert.equal(c?.made.by.agent?.id, "helper", step);
+        assert.equal(c?.$.made.by.agent?.id, "helper", step);
       }
-      assert.equal(c?.task, row?.id, "partial conversion at " + step);
+      assert.equal(c?.task ?? null, row?.id ?? null, "partial conversion at " + step);
       if (ack >= 3) assert.equal(row?.title, "reply", step);
       if (ack >= 4) assert.equal(row?.status, "done", step);
       if (ack >= 5) assert.equal(b.task(oldId)?.title, "old", step);

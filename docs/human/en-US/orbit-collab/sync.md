@@ -20,7 +20,7 @@ The item at the bottom of the window shows the time of the last sync. A number b
 | A time | What you wrote until then is with the team, apart from what the number counts |
 | **Offline** | There is no connection. Go on writing: your changes go out later by themselves |
 | **Sync paused** | You have paused, or Orbit is changing many files: see [Pause](#pause) |
-| **Waiting for Git** | Another program works in the repository. Sync goes on by itself |
+| **Waiting for Git** | Another program is using the repository, or your editor is still saving a change or saved it too late for the last commit. Sync continues automatically |
 | **Sign in to GitHub again** | GitHub refused your login. Sign in with the program that you use for Git, for example with `gh auth login` in a terminal, then choose **Sync now** |
 | **Git unavailable**, **Update Git** | Install Git, version 2.38 or newer |
 | **Sync stopped** | Somebody has to act: see [When sync stops](#when-sync-stops) |

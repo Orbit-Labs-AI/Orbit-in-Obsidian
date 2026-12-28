@@ -1,13 +1,13 @@
-import { collection, contract, day, fact, gift, json, long, map, maybe, one, operation, set, shape, text, views, whole, type Type } from "../../../../src/kernel/index.ts";
+import { collection, contract, day, each, fact, gift, key, long, maybe, one, operation, set, shape, text, views, whole, type Type } from "../../../../src/kernel/index.ts";
 
 const title = text(300), date: Type<string> = day();
 const status = one("open", "doing", "done", "dropped");
 const people = set(text(80));
 const ref = text(200);
 
-export const tasks = collection("tasks", {
-  title, status, due: maybe(date), people, waitsFor: set(ref), parent: maybe(ref), accepted: maybe(text(80)), body: long(200_000), old: map(json()),
-}, { feature: "task.records" });
+export const tasks = collection({ id: "tasks", feature: "task.records", key: { id: key("task") as Type<string> }, fields: {
+  title, status, due: maybe(date), people: each(text(80), 10000), waitsFor: each(ref, 10000), parent: maybe(ref), accepted: maybe(text(80)), body: long(200_000),
+} });
 
 export const created = fact(tasks, change => change.made);
 export const completed = fact(tasks, change => change.set.status === "done");
@@ -38,7 +38,8 @@ export const findTasks = operation({
 
 export const takeOverTasks = operation({
   name: "tasks.takeOver", does: "write", feature: "task.take-over", words: { en: "Take over an old task page", zh: "接管旧任务页" },
-  input: shape({ page: text(4_000_000) }), output: shape({ taken: whole(0, 1e6), unread: whole(0, 1e6) }),
+  input: shape({ id: ref, title, status, due: maybe(date), people, parent: maybe(ref), by: maybe(ref), at: maybe(ref), previous: maybe(text(20)) }),
+  output: shape({ taken: whole(0, 1) }),
 });
 
 export const taskPart = contract({

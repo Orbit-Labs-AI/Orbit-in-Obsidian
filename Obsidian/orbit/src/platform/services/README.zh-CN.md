@@ -13,7 +13,7 @@
 | --- | --- | --- | --- |
 | `files` | 支持（Obsidian 笔记库与内存索引） | 支持（Obsidian 笔记库与内存索引） | Vault files are not available on this device. / 当前设备无法访问笔记库文件。 |
 | `surroundings` | 支持（所有窗口、主题、字号、时区、减弱动态效果、网络、同步方式） | 支持（窗口、主题、字号、时区、减弱动态效果、网络、同步方式） | Window surroundings are not available on this device. / 当前设备无法读取窗口环境信息。 |
-| `net` | 支持（Node HTTP/HTTPS 流式读取、全局限流、总开关） | 支持（Obsidian `requestUrl`、全局限流、总开关） | Network access is not available on this device. / 此设备当前无法访问网络。 |
+| `net` | 支持（Node HTTP/HTTPS 流式读取、全局限流、总开关） | 仅支持 WebView 和服务器跨域策略允许的、可取消的 `fetch` 流式请求 | Network access is not available on this device. / 此设备当前无法访问网络。 |
 | `secrets` | 支持（Obsidian `secretStorage` / 系统钥匙串） | 支持（Obsidian `secretStorage` / 设备钥匙串） | Secure key storage is not available on this device. / 此设备不支持安全密钥存储。 |
 | `processes` | 支持（启动计数、并发限制、中止与卸载时清理进程组） | 不支持 | Running external programs is only available on desktop. / 仅桌面端支持运行外部程序。 |
 | `workers` | 支持（由 `main.js` 创建 Blob 模块工作线程，上限 4） | 支持（由 `main.js` 创建 Blob 模块工作线程，上限 2） | Background workers are not available on this device. / 此设备不支持后台工作线程。 |
@@ -23,17 +23,20 @@
 
 ## 信号与保证
 
-- `filesChanged`：将突发事件（例如一次拉取带来的 200 个文件）合并为一条信号，并将文件夹重命名（无论在 Obsidian 内完成，还是由外部程序以删除加新建方式完成）折叠为一条 `moved` 记录。`all()` 与 `get()` 直接从内存返回。`write(path, seen, text)` 在按路径串行化的锁内比对 `seen` 后再写入。除非观测到该路径上受信任的编辑器输入事件，否则 `origin` 绝不会标记为 `"typed"`。
+- `filesChanged` 将一次拉取 200 个文件这类密集变更合并通知。布局就绪时的笔记库索引是初始状态，不作为新建事件发布。如果此时内核还在启动，之后收到的每批变更只补发一次。明确的文件夹重命名只记录一次移动；删除和新建仍分别记录，即使每个子文件的名称和大小都相同。只有一批变更中的每次修订都完全来自笔记自身编辑器内可核实的键盘操作，且各次修订与对应的保存文本一致时，才标记为 `typed`。输入法组字、回车、删除和撤销这些操作都算键入。取消的输入、粘贴的文本和来源不明的修改都不会唤醒智能体。
+- `files.all()` 和 `get()` 查询内存索引。`write(path, seen, text)` 用 `Vault.create` 创建不存在的文件，用 `Vault.process` 在同一步骤中比对和替换内容。其他人先保存了修改时返回 `false`。不会直接调用适配器无条件覆盖未索引的文件。请通过 docmodel 编辑 Markdown。操作中使用 `context.use(files, turn)`，让写入记录模块和执行者，并确保取消后不能开始写入。
+- 手机上，`net` 边读取边检查字节数，超过上限就取消响应，直至取消完成才释放并发名额。如果 WebView 不支持可中止的流式传输，请求会被拒绝，并提示“此手机不支持在下载过程中停止传输或检查响应大小。”不会改用不受限的下载方式重试。
+- 响应跳转到另一个源时，桌面端的 `net` 只带上 `accept`、`accept-language` 和 `content-type`，其他标头只发给调用者指定的主机。手机的 WebView 不会透露跳转目标，因此只要请求带有其他标头，遇到第一次跳转就会被拒绝，即使目标仍在同一主机。只带这三种标头的请求在两端都会跟随跳转。
 - `surroundingsChanged`：通过 `css-change`、body 类名与样式监听、`prefers-reduced-motion`、`online`/`offline`、`languagechange`、`clock.woke` 以及所有弹出窗口（`window-open`/`window-close`）响应变化，不使用轮询。
-- `leaving`：在 Obsidian `quit`、`window-close`、`pagehide`、`freeze` 以及隐藏态 `visibilitychange` 时触发。所有监听者共享 2 秒上限；挂起或抛错的监听者不会阻塞退出。
+- `leaving`：在 Obsidian `quit`、`window-close`、`pagehide`、`freeze` 以及隐藏态 `visibilitychange` 时触发。直接监听者、内核订阅者和进行中的写入共用 2 秒期限。即使某个监听者挂起，其他保存操作仍会立即启动。
 - `secrets`：通过 SHA-256 将每个密钥名映射为 `orbit-` 加 56 位十六进制字符的标识，绝不在错误或日志中暴露密钥内容或底层原始报错。
-- 借用的 Obsidian 未公开内部接口统一登记在 [`src/platform/borrowed.ts`](../borrowed.ts)，仅在启动时检查一次（包括用于切换主题的 `app.customCss`）。缺失任一项时仅停用对应功能并给出双语提示。
+- 借用的 Obsidian 未公开内部接口统一登记在 [`src/platform/borrowed.ts`](../borrowed.ts)，仅在启动时检查一次（包括用于切换主题的 `app.customCss`）。接口缺失或调用时抛错都只影响对应功能。如果读取字号偏好失败，就从窗口样式获取字号。
 
 ## 统一的桌面进程运行器
 
-`Processes`（[`src/platform/desktop/processes.ts`](../desktop/processes.ts)）作为桌面端唯一的进程运行器保留。它继承了 `core/git` 已验证的进程组清理机制（`detached`、`SIGTERM` 升级至 `SIGKILL`、Windows `taskkill`、退出兜底）、启动与字节计数、并发上限和输出限制，同时提供 `run()` 与交互式流式 `open()`，可供 Git、命令行工具及外部智能体使用。`core/git` 中的 Git 库在 `Processes` 之上仅保留 Git 专用参数、受控环境变量、stderr 错因分类与进度解析。
+`Processes`（[桌面端实现](../desktop/processes.ts)）的 `run()` 和交互式 `open()` 共用并发名额和未读取输出的大小上限。主进程退出后，先停止其辅助进程，再等待输出管道关闭。命令只接收显式指定的环境变量；未指定时只传入少量系统路径、临时目录和语言环境变量。Git 提供自己的环境变量白名单、参数、错误分类和进度解析，无须另一套进程管理器。
 
 ## 验证方式
 
 - 离线测试与测试替身：[`test/kit/services/`](../../../test/kit/services/) 与 [`test/platform/services/`](../../../test/platform/services/)。
-- 隔离 Obsidian 桌面端与手机模拟测试：[`test/platform/services/obsidian.mjs`](../../../test/platform/services/obsidian.mjs)。
+- 隔离的桌面端与手机模拟环境：[服务检查](../../../test/platform/services/obsidian.mjs)和[并发保存、输入、工作线程及卸载](../../../test/platform/services/device-races.mjs)。

@@ -24,7 +24,7 @@ test("a quiet hour costs nothing: no wake-up, no file, no timer", async () => {
 test("an alarm rings at its moment, right after three days of sleep, once, and not when its part is gone", async () => {
   const rang: number[] = [], alarm = contract({ id: "alarm", words: { en: "Alarm", zh: "提醒" }, gives: [], collections: [] });
   let set!: (moment: number) => void;
-  const part: Module = { of: alarm, load: async () => ({ default: implement(alarm, context => { set = moment => context.at(moment, "one", () => rang.push(moment)); return {}; }) }) };
+  const part: Module = { of: alarm, load: async () => ({ default: implement(alarm, context => { set = moment => context.work.at(new Date(moment).toISOString(), "one", () => { rang.push(moment); }); return {}; }) }) };
   const world = new World(2), mac = new Device(world, [part]), orbit = await mac.open();
   await world.finish(orbit.part("alarm").start());
   const moment = world.now + 60 * 24 * HOUR;
@@ -90,7 +90,7 @@ test("a view is asked to draw only when its answer changed", async () => {
   const before = orbit.count()["lives"];
   const ids = (await world.finish(Promise.all(Array.from({ length: 300 }, (_, i) => orbit.me.call(createTask, { title: `T${i}`, ...(i % 3 ? {} : { due: "2027-01-01" }) }))))).map(done => done.out.id);
   const drawn = { due: 0, doing: 0, all: 0 };
-  stay.live(tasks, { where: task => task.due !== undefined }, () => drawn.due++);
+  stay.live(tasks, { where: task => task.due !== null }, () => drawn.due++);
   stay.live(tasks, { where: task => task.status === "doing" }, () => drawn.doing++);
   stay.live(tasks, {}, () => drawn.all++);
   await world.run();

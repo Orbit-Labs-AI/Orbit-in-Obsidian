@@ -29,7 +29,7 @@ test("the carrier limit counts the closing line too and a refusal never opens a 
   const a = await open(1, { carrier: { get most() { return most; }, nudge() {}, carries: () => ({ yes: true }), arrived: () => "never" } });
   const first = await a.create("任务");
   most = Buffer.byteLength(a.file(first.act!)[1]) - 1;
-  await assert.rejects(Promise.resolve(a.create("任务")), { reason: "invalid" });
+  await assert.rejects(Promise.resolve(a.create("任务")), { reason: "too-large" });
   most = 5_000_000;
   await a.create("works again");
   assert.equal(a.tasks().length, 2);

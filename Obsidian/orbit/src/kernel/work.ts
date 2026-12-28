@@ -5,24 +5,26 @@ import { Refusal } from "./store/schema.ts";
 export type Lane = "now" | "soon" | "idle";
 type Run<T> = (caller: Speaker) => T | Promise<T>;
 export interface Jobs {
-  run<T>(job: { keys?: readonly string[]; lane?: Lane; signal?: AbortSignal }, work: Run<T>): Promise<T>;
-  once(key: string, lane: Lane, work: Run<void>): void;
-  breathe(): Promise<void>;
-  at(moment: string, key: string, rings: Run<void>): void;
-  after(ms: number, key: string, then: Run<void>): void;
+  run<T>(job: { keys?: readonly string[]; lane?: Lane; signal?: AbortSignal; from?: Speaker }, work: Run<T>): Promise<T>;
+  once(key: string, lane: Lane, work: Run<void>, from?: Speaker): void;
+  breathe(from?: Speaker): Promise<void>;
+  at(moment: string, key: string, rings: Run<void>, on?: "every-device" | "one-of-mine", from?: Speaker): void;
+  after(ms: number, key: string, then: Run<void>, from?: Speaker): void;
   forget(key: string): void;
   minute(tell: (now: string) => void, signal: AbortSignal): void;
 }
 const ROOM: Readonly<Record<Lane, number>> = { now: Infinity, soon: 2, idle: 1 };
 const SLICE = 8;
+const blocked = (outer: Pick<Job, "keys" | "lane"> | undefined, keys: readonly string[], lane: Lane) =>
+  !!outer && (keys.some(key => outer.keys.includes(key)) || (lane !== "now" && outer.lane === lane));
 
-interface Job { readonly keys: readonly string[]; readonly lane: Lane; start(): void }
+interface Job { readonly owner: string; readonly keys: readonly string[]; readonly lane: Lane; start(): void }
 
 export class Work {
   readonly #clock: Clock;
   readonly #waiting = new Set<Job>();
   readonly #busy = new Set<string>();
-  readonly #running: Record<Lane, number> = { now: 0, soon: 0, idle: 0 };
+  readonly #running = new Set<Job>();
   readonly #next = new Map<string, Promise<void>>();
   readonly #timers = new Map<string, AbortController>();
   readonly #frame = new Map<unknown, () => void>();
@@ -37,29 +39,29 @@ export class Work {
   }
 
   get open(): { jobs: number; timers: number; frames: number } {
-    return { jobs: this.#waiting.size + this.#running.now + this.#running.soon + this.#running.idle, timers: this.#timers.size, frames: this.#frame.size };
+    return { jobs: this.#waiting.size + this.#running.size, timers: this.#timers.size, frames: this.#frame.size };
   }
 
-  do<T>(keys: readonly string[], lane: Lane, run: () => Promise<T>, signal?: AbortSignal): Promise<T> {
+  do<T>(keys: readonly string[], lane: Lane, run: () => Promise<T>, signal?: AbortSignal, owner = "", awaited = true): Promise<T> {
     const outer = this.#inside;
-    if (outer && (keys.some(key => outer.keys.includes(key)) || (lane !== "now" && outer.lane === lane))) return Promise.reject(new Refusal("loop", "a job cannot wait for itself"));
+    if (awaited && outer?.owner === owner && blocked(outer, keys, lane)) return Promise.reject(new Refusal("loop", "a job cannot wait for itself"));
     const { promise, resolve, reject } = Promise.withResolvers<T>();
     const leave = (): void => {
       if (this.#waiting.delete(job)) { reject(new Refusal("cancelled", "cancelled before it began")); this.#pump(); }
     };
     const job: Job = {
-      keys, lane,
+      keys, lane, owner,
       start: () => {
         signal?.removeEventListener("abort", leave);
         this.#waiting.delete(job);
-        this.#running[lane]++;
+        this.#running.add(job);
         for (const key of keys) this.#busy.add(key);
         let active = true;
         const end = (): void => {
           if (!active) return;
           active = false;
           signal?.removeEventListener("abort", cancel);
-          this.#running[lane]--;
+          this.#running.delete(job);
           for (const key of keys) this.#busy.delete(key);
           this.#pump();
         };
@@ -85,18 +87,19 @@ export class Work {
   #pump(): void {
     const wanted = new Set(this.#busy);
     for (const job of this.#waiting) {
-      const free = this.#running[job.lane] < ROOM[job.lane] && !job.keys.some(key => wanted.has(key));
+      const free = !job.keys.some(key => wanted.has(key)) && (job.lane === "now" ||
+        [...this.#running].filter(active => active.owner === job.owner && active.lane === job.lane).length < ROOM[job.lane]);
       for (const key of job.keys) wanted.add(key);
       if (free) job.start();
     }
-    if (this.#waiting.size + this.#running.now + this.#running.soon + this.#running.idle === 0) for (const rest of this.#resting.splice(0)) rest();
+    if (this.#waiting.size + this.#running.size === 0) for (const rest of this.#resting.splice(0)) rest();
   }
 
-  once(key: string, lane: Lane, run: () => Promise<void>, also: readonly string[] = []): Promise<void> {
+  once(key: string, lane: Lane, run: () => Promise<void>, also: readonly string[] = [], owner = ""): Promise<void> {
     const next = this.#next.get(key);
     if (next) return next;
     let begun = false;
-    const done = this.do([key, ...also], lane, () => { begun = true; this.#next.delete(key); return run(); }).catch((error: unknown) => this.report(key, error));
+    const done = this.do([key, ...also], lane, () => { begun = true; this.#next.delete(key); return run(); }, undefined, owner, false).catch((error: unknown) => this.report(key, error));
     if (!begun) this.#next.set(key, done);
     return done;
   }
@@ -113,8 +116,9 @@ export class Work {
   }
 
   at(moment: number, key: string, run: () => void): void {
+    if (!Number.isFinite(moment)) throw new Refusal("invalid", "an alarm needs a valid moment");
     const left = moment - this.#clock.now();
-    this.after(Math.max(0, Math.min(left, 2 ** 31 - 1)), key, () => { if (this.#clock.now() < moment) this.at(moment, key, run); else run(); });
+    this.after(Math.max(0, Math.min(left, 2 ** 31 - 1)), key, () => { if (this.#clock.now() < moment) this.at(moment, key, run); else return run(); });
     this.#clock.woke(() => this.at(moment, key, run), this.#timers.get(key)!.signal);
   }
 
@@ -134,34 +138,49 @@ export class Work {
     });
   }
 
-  jobs(prefix: string, owner: AbortSignal, capture: () => (signal: AbortSignal) => Speaker): Jobs {
-    const alarms = new Set<string>(), held = new WeakMap<AbortSignal, { keys: readonly string[]; lane: Lane }>();
+  jobs(prefix: string, owner: AbortSignal, capture: (from?: Speaker) => (signal: AbortSignal) => Speaker,
+    ring: (at: number, key: string, run: () => Promise<void>, later: () => void) => Promise<void>): Jobs {
+    const alarms = new Set<string>(), held = new Map<AbortSignal, { keys: readonly string[]; lane: Lane; last: number }>();
     owner.addEventListener("abort", () => { for (const key of alarms) this.forget(prefix + key); }, { once: true });
-    const job = <T>(work: Run<T>, signal = owner, keys: readonly string[] = [], lane: Lane = "now") => {
-      const speak = capture();
-      return () => this.limit(60_000, signal, turn => {
-        held.set(turn, { keys, lane });
-        return work(speak(turn));
-      });
+    const job = <T>(work: Run<T>, signal = owner, keys: readonly string[] = [], lane: Lane = "now", from?: Speaker) => {
+      const speak = capture(from);
+      return () => {
+        const current = { keys, lane, last: this.#clock.now() };
+        return this.limit(60_000, signal, turn => {
+          held.set(turn, current);
+          turn.addEventListener("abort", () => held.delete(turn), { once: true });
+          return work(speak(turn));
+        }, () => current.last);
+      };
     };
-    const set = (key: string, work: Run<void>) => {
+    const set = (key: string, work: Run<void>, from?: Speaker) => {
       if (owner.aborted) throw new Refusal("over", "the module is off");
-      const run = job(work);
+      const run = job(work, owner, [], "now", from);
       alarms.add(key);
       return () => { alarms.delete(key); return run(); };
     };
     let serial = 0;
     return {
-      run: ({ keys = [], lane = "soon", signal }, work) => {
-        const parent = signal && held.get(signal);
-        if (parent && (keys.some(k => parent.keys.includes(k)) || (lane !== "now" && parent.lane === lane))) return Promise.reject(new Refusal("loop", "a job cannot wait for itself"));
+      run: ({ keys: names = [], lane = "soon", signal, from }, work) => {
+        const keys = names.map(name => prefix + name);
+        const parent = from ? held.get(from.signal) : signal && held.get(signal);
+        if (blocked(parent, keys, lane)) return Promise.reject(new Refusal("loop", "a job cannot wait for itself"));
         const stop = signal ? AbortSignal.any([signal, owner]) : owner;
-        return this.do(keys, lane, job(work, stop, keys, lane), stop);
+        return this.do(keys, lane, job(work, stop, keys, lane, from), stop, prefix);
       },
-      once: (key, lane, work) => { if (!owner.aborted) void this.once(prefix + key, lane, job(work, owner, [prefix + key], lane)); },
-      breathe: () => this.breathe(),
-      at: (moment, key, work) => this.at(Date.parse(moment), prefix + key, set(key, work)),
-      after: (ms, key, work) => this.after(ms, prefix + key, set(key, work)),
+      once: (key, lane, work, from) => { if (!owner.aborted) void this.once(prefix + key, lane, job(work, owner, [prefix + key], lane, from), [], prefix); },
+      breathe: () => {
+        for (const current of held.values()) current.last = this.#clock.now();
+        return this.breathe();
+      },
+      at: (moment, key, work, on, from) => {
+        const at = Date.parse(moment);
+        if (!Number.isFinite(at)) throw new Refusal("invalid", "an alarm needs a valid moment");
+        const run = set(key, work, from);
+        const wake = () => ring(at, prefix + key, run, () => { if (!owner.aborted) this.at(at + 600_000, prefix + key, wake); });
+        this.at(at, prefix + key, on === "one-of-mine" ? wake : run);
+      },
+      after: (ms, key, work, from) => this.after(ms, prefix + key, set(key, work, from)),
       forget: key => { alarms.delete(key); this.forget(prefix + key); },
       minute: (tell, signal) => {
         const key = prefix + "minute:" + ++serial, stop = AbortSignal.any([owner, signal]);
@@ -177,11 +196,19 @@ export class Work {
     };
   }
 
-  async limit<T>(ms: number, parent: AbortSignal | undefined, run: (signal: AbortSignal) => T | Promise<T>): Promise<T> {
+  async limit<T>(ms: number, parent: AbortSignal | undefined, run: (signal: AbortSignal) => T | Promise<T>, last?: () => number): Promise<T> {
     const end = new AbortController(), signal = parent ? AbortSignal.any([parent, end.signal]) : end.signal;
     if (signal.aborted) throw new Refusal("off", "the callback is over");
-    const late = this.#clock.wait(ms, signal).then(() => { throw new Refusal(signal.aborted ? "off" : "failed", signal.aborted ? "the callback is over" : "the time limit expired"); });
-    try { return await Promise.race([late, (async () => run(signal))()]); } finally { end.abort(); }
+    const late = async (): Promise<never> => {
+      let left = ms;
+      do {
+        await this.#clock.wait(left, signal);
+        if (signal.aborted) throw new Refusal("off", "the callback is over");
+        left = last ? last() + ms - this.#clock.now() : 0;
+      } while (left > 0);
+      throw new Refusal("too-long", "the time limit expired");
+    };
+    try { return await Promise.race([late(), (async () => run(signal))()]); } finally { end.abort(); }
   }
 
   async watch(where: string, show: () => void): Promise<void> {

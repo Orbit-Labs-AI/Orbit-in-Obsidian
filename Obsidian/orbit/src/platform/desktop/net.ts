@@ -2,10 +2,9 @@ import http from "node:http";
 import https from "node:https";
 import { Refusal } from "../../kernel/index.ts";
 import type { NetRequest, NetResponse } from "../services/contract.ts";
-import type { NetTransport } from "../services/net.ts";
+import { openHeaders, REDIRECT_CODES, type NetTransport } from "../services/net.ts";
 
 const MAX_REDIRECTS = 5;
-const REDIRECT_CODES = new Set([301, 302, 303, 307, 308]);
 
 function stopped(): Refusal {
   return new Refusal("stopped", { en: "The network request was stopped.", zh: "网络请求已中止。" });
@@ -25,16 +24,6 @@ function normalizeHeaders(raw: http.IncomingHttpHeaders): Record<string, string>
     out[key.toLowerCase()] = Array.isArray(value) ? value.join(", ") : value;
   }
   return out;
-}
-
-function stripSensitive(headers: Record<string, string>): Record<string, string> {
-  const next: Record<string, string> = {};
-  for (const [key, value] of Object.entries(headers)) {
-    const lower = key.toLowerCase();
-    if (lower === "authorization" || lower === "cookie" || lower === "proxy-authorization") continue;
-    next[key] = value;
-  }
-  return next;
 }
 
 function sendOnce(
@@ -59,8 +48,9 @@ function sendOnce(
       const status = res.statusCode ?? 0;
       const resHeaders = normalizeHeaders(res.headers);
       if (REDIRECT_CODES.has(status) && resHeaders["location"]) {
-        res.resume();
-        return finish(() => resolve({ status, headers: resHeaders, body: new Uint8Array(0) }));
+        res.once("close", () => finish(() => resolve({ status, headers: resHeaders, body: new Uint8Array(0) })));
+        res.destroy();
+        return;
       }
       const declared = Number(resHeaders["content-length"]);
       if (Number.isFinite(declared) && declared > most) {
@@ -122,7 +112,7 @@ export const desktopNetTransport: NetTransport = async (request: NetRequest, sig
     if (nextUrl.protocol !== "http:" && nextUrl.protocol !== "https:") {
       throw new Refusal("invalid", { en: "Redirect target is not http or https.", zh: "重定向目标不是 http 或 https 地址。" });
     }
-    if (nextUrl.origin !== url.origin) headers = stripSensitive(headers);
+    if (nextUrl.origin !== url.origin) headers = openHeaders(headers);
     if (response.status === 303 || ((response.status === 301 || response.status === 302) && method === "POST")) {
       method = "GET";
       body = undefined;

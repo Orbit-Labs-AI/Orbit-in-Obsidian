@@ -1,4 +1,4 @@
-import { deepStrictEqual, match, ok, strictEqual } from "node:assert";
+import { deepStrictEqual, match, ok, rejects, strictEqual } from "node:assert";
 import { test } from "node:test";
 import { commentToTask, comments, postComment, solveComment } from "../kit/world/contracts/comments.ts";
 import { changeTask, completed, createTask, tasks } from "../kit/world/contracts/tasks.ts";
@@ -72,7 +72,9 @@ test("a device that lost its memory is a new one: it knows everything again and 
   await world.finish(mac.orbit.still());
   const state = mac.orbit.store.state(), device = mac.orbit.store.device;
   await mac.close();
-  for (const name of mac.local.names()) mac.local.put(name, "{ torn");
+  mac.local.put("kernel/head.json", "{ torn");
+  await rejects(mac.open(), SyntaxError);
+  for (const name of mac.local.names()) await world.finish(mac.local.remove(name));
   await mac.open();
   for (const name of ["tasks", "comments"]) await world.finish(mac.orbit.part(name).start());
   await world.finish(mac.orbit.still());
@@ -117,6 +119,20 @@ test("a part catches up with everything it missed, if it asks for the past", asy
   await world.finish(mac.orbit.me.call(switchModule, { module: "index", on: true, for: "person" }, { press: mac.orbit.press() }));
   await world.finish(mac.orbit.still());
   strictEqual(index.size, 28);
+});
+
+test("completing unrelated tasks produces no empty replies or extra files", async () => {
+  const world = new World(), mac = new Device(world, modules), orbit = await mac.open();
+  const made = await world.finish(orbit.me.call(createTask, { title: "no comment" }));
+  const done = await world.finish(orbit.me.call(changeTask, { id: made.out.id, status: "done" }));
+  await world.finish(orbit.still());
+  const delivered = await world.finish((async () => {
+    const ids: string[] = [];
+    for await (const batch of orbit.store.log.all()) for (const act of batch) ids.push(act.act);
+    return ids;
+  })());
+  deepStrictEqual(new Set(delivered), new Set([made.act, done.act]));
+  await mac.close();
 });
 
 test("a follower on Ann's device credits Ann, not Bob who sent the news", async () => {

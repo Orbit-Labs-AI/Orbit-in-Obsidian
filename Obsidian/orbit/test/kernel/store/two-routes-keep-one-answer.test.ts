@@ -17,7 +17,7 @@ test("immutable receipts and data across a route change and duplicate deliveries
   for (const device of [a, b, phone]) {
     assert.equal(device.comments().length, 2);
     assert.equal(device.comment(reply.out.id)?.answers, root.out.id);
-    assert.equal(device.comment(reply.out.id)?.made.by.agent?.id, "helper");
+    assert.equal(device.comment(reply.out.id)?.$.made.by.agent?.id, "helper");
     const replay = await device.post("answer", root.out.id, { key: "answer" }, "helper");
     assert.equal(replay.again, true);
     assert.equal(replay.act, reply.act);

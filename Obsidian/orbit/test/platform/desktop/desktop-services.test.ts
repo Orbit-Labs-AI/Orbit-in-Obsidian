@@ -4,7 +4,7 @@ import { test } from "node:test";
 import { Refusal } from "../../../src/kernel/index.ts";
 import { desktopNetTransport } from "../../../src/platform/desktop/net.ts";
 import { createDesktopProcesses } from "../../../src/platform/desktop/processes.ts";
-import { createNetController } from "../../../src/platform/services/net.ts";
+import { createNetController, createObsidianNet } from "../../../src/platform/services/net.ts";
 
 function isAlive(pid: number): boolean {
   try {
@@ -124,3 +124,30 @@ test("desktop net enforces streaming size limit, redirects without leaking auth 
   assert.equal(net.stats.active, 0);
   life.abort();
 });
+
+for (const desktop of [true, false]) {
+  test(`a redirect to another host never takes a model key along ${desktop ? "on desktop" : "on a phone"}`, async t => {
+    const seen: http.IncomingHttpHeaders[] = [];
+    const listen = async (answer: http.RequestListener) => {
+      const server = http.createServer(answer);
+      await new Promise<void>(resolve => server.listen(0, "127.0.0.1", () => resolve()));
+      t.after(() => { server.closeAllConnections(); return new Promise(resolve => server.close(resolve)); });
+      return `http://127.0.0.1:${(server.address() as { port: number }).port}/`;
+    };
+    const other = await listen((req, res) => { seen.push(req.headers); res.end("other host"); });
+    const named = await listen((_, res) => { res.writeHead(307, { location: other }); res.end(); });
+    const { signal } = new AbortController();
+    const net = await createObsidianNet({ desktop, isOnline: () => true, signal });
+    const open = { Accept: "application/json", "Accept-Language": "zh", "Content-Type": "application/json" };
+    const ask = (headers: Record<string, string>) => net.service.fetch({ url: named, method: "POST", body: "{}", headers, most: 1024, why: "model" }, signal);
+    const arrived = () => seen.map(headers => [headers.accept, headers["accept-language"], headers["content-type"]]);
+
+    assert.equal((await ask(open)).status, 200);
+    const guarded = ask({ ...open, "X-Orbit-Model-Key": "SECRET-KEY", "x-goog-api-key": "SECRET-GOOGLE", Authorization: "Bearer SECRET" });
+    if (desktop) assert.equal((await guarded).status, 200);
+    else await assert.rejects(guarded, err => err instanceof Refusal && err.code === "failed" && /leads to another address/.test(err.says.en));
+    assert.deepEqual(arrived(), Array(desktop ? 2 : 1).fill(["application/json", "zh", "application/json"]));
+    assert.ok(!JSON.stringify(seen).includes("SECRET"), "a key reached a host that the caller did not name");
+    assert.equal(net.stats.active, 0);
+  });
+}

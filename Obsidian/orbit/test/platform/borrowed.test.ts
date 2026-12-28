@@ -54,6 +54,25 @@ test("a throwing or missing borrowed internal costs only that feature and never 
   );
 });
 
+test("a borrowed theme switch that fails when called is disabled without losing other features", async () => {
+  let attempts = 0;
+  const report = probeBorrowed({
+    customCss: {
+      theme: "",
+      readThemes() { attempts++; throw new Error("incompatible version"); },
+      setTheme() {},
+    },
+    vault: { getConfig() { return 17; } },
+  }, { desktop: false });
+  for (const theme of ["light", "dark"]) {
+    await assert.rejects(switchTheme(report, theme), { code: "off", says: report.explain("customCss") });
+  }
+  assert.equal(attempts, 1);
+  assert.equal(report.has("customCss"), false);
+  assert.ok(report.missing.includes("customCss"));
+  assert.equal(report.get("vaultConfig")?.getConfig("baseFontSize"), 17);
+});
+
 test("customCss switches themes when available and reports a plain bilingual message when absent", async () => {
   const calls: string[] = [];
   const report = probeBorrowed({

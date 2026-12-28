@@ -1,31 +1,34 @@
-import type { Collection, Contract, Module } from "./declare.ts";
+import type { Collection, Contract, Module, Operation } from "./declare.ts";
 import type { Doing, Guard, Home, Living, Rule } from "./gate.ts";
 import type { Context, Handlers, Speaker } from "./orbit.ts";
-import { Refusal } from "./store/schema.ts";
+import { Refusal, type Words } from "./store/schema.ts";
 import type { Work } from "./work.ts";
 
-const START = 10_000, STOP = 3000;
+const START = 10_000;
 
 export class Ends {
   readonly #ends: (() => void | Promise<void>)[] = [];
   defer(end: () => void | Promise<void>): void { this.#ends.push(end); }
   async run(around: Around, id: string): Promise<void> {
-    const until = around.now() + STOP;
+    const until = around.now() + around.cleanup;
     for (const end of this.#ends.splice(0).reverse()) try {
       await around.work.limit(Math.max(0, until - around.now()), undefined, end);
     } catch (error) { around.report(id, error); }
   }
 }
 
-export interface Alive extends Living { readonly handlers: Handlers; readonly end: Ends; readonly stop: AbortController; readonly jobs: Set<Promise<unknown>> }
+export interface Alive extends Living { readonly handlers: Handlers; readonly end: Ends; readonly stop: AbortController }
 
 export interface Around {
   part(id: string): Part;
+  missing(id: string, operation: Operation): Words | undefined;
+  changed(): void;
   begin(id: string): Promise<void>;
   began(id: string): Promise<void>;
   open(of: Collection<any>, end: Pick<Ends, "defer">): Promise<void>;
   give(part: Part, alive: Alive, signal: AbortSignal): [Context, Speaker];
   readonly work: Work;
+  readonly cleanup: number;
   now(): number;
   report(where: string, error: unknown): void;
 }
@@ -47,24 +50,29 @@ export class Part implements Home {
     this.#around = around;
     this.of = module.of;
     this.#load = () => module.load();
-    this.names = new Set(module.of.collections?.map(one => one.name));
+    this.names = new Set(module.of.collections?.map(one => one.id));
   }
 
   get id(): string { return this.of.id; }
   get state(): "off" | "idle" | "starting" | "running" | "failed" { return this.living ? "running" : this.#starting ? "starting" : !this.on ? "off" : this.failure ? "failed" : "idle"; }
-  owns(of: Collection<any>): boolean { return this.names.has(of.name); }
+  owns(of: Collection<any>): boolean { return this.names.has(of.id); }
+  missing(op: Operation): Words | undefined { return this.#around.missing(this.id, op); }
 
   start(): Promise<Alive> {
     if (!this.on) return Promise.reject(new Refusal("off", `"${this.id}" is switched off`, { module: this.id }));
     if (this.living) return Promise.resolve(this.living);
     if (this.failure) return Promise.reject(this.failure);
-    return this.#starting ??= this.#begin().finally(() => { this.#starting = undefined; });
+    if (!this.#starting) {
+      this.#starting = this.#begin().finally(() => { this.#starting = undefined; this.#around.changed(); });
+      this.#around.changed();
+    }
+    return this.#starting;
   }
 
   async #begin(): Promise<Alive> {
-    const around = this.#around, stop = this.#pending = new AbortController(), end = new Ends(), jobs = new Set<Promise<unknown>>();
+    const around = this.#around, stop = this.#pending = new AbortController(), end = new Ends();
     const doing = new Map<string, Doing>();
-    const alive = { signal: stop.signal, stop, end, jobs, doing, handlers: {} as Handlers, may: undefined as Rule | undefined, guard: undefined as Guard | undefined };
+    const alive = { signal: stop.signal, stop, end, doing, handlers: {} as Handlers, may: undefined as Rule | undefined, guard: undefined as Guard | undefined };
     try {
       alive.handlers = await around.work.limit(START, stop.signal, async signal => {
         await this.#stopping;
@@ -111,13 +119,13 @@ export class Part implements Home {
     const alive = this.living, starting = this.#starting;
     if (!alive && !starting) return this.#stopping ?? Promise.resolve();
     this.living = undefined;
+    this.#around.changed();
     this.#pending?.abort();
     return this.#stopping ??= (async () => {
       await Promise.all(this.dependants.map(part => part.stop()));
       if (starting) await Promise.allSettled([starting]);
       if (alive) {
         alive.stop.abort();
-        await Promise.allSettled(alive.jobs);
         await alive.end.run(this.#around, this.id);
       }
     })().finally(() => { this.#stopping = undefined; });

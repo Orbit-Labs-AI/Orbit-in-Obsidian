@@ -13,7 +13,7 @@ Modules request device capabilities by service token from [contract.ts](contract
 | --- | --- | --- | --- |
 | `files` | Yes (Obsidian vault + memory index) | Yes (Obsidian vault + memory index) | Vault files are not available on this device. / 当前设备无法访问笔记库文件。 |
 | `surroundings` | Yes (all windows, theme, font size, time zone, reduced motion, network, carrier) | Yes (window, theme, font size, time zone, reduced motion, network, carrier) | Window surroundings are not available on this device. / 当前设备无法读取窗口环境信息。 |
-| `net` | Yes (Node HTTP/HTTPS streaming, global limits, off switch) | Yes (Obsidian `requestUrl`, global limits, off switch) | Network access is not available on this device. / 此设备当前无法访问网络。 |
+| `net` | Yes (Node HTTP/HTTPS streaming, global limits, off switch) | Only cancellable `fetch` streams permitted by the WebView and the server’s cross-origin policy | Network access is not available on this device. / 此设备当前无法访问网络。 |
 | `secrets` | Yes (Obsidian `secretStorage` / OS keychain) | Yes (Obsidian `secretStorage` / device keychain) | Secure key storage is not available on this device. / 此设备不支持安全密钥存储。 |
 | `processes` | Yes (counted, bounded, process-group reaped on abort/unload) | No | Running external programs is only available on desktop. / 仅桌面端支持运行外部程序。 |
 | `workers` | Yes (Blob module worker from `main.js`, cap 4) | Yes (Blob module worker from `main.js`, cap 2) | Background workers are not available on this device. / 此设备不支持后台工作线程。 |
@@ -23,17 +23,20 @@ Modules request device capabilities by service token from [contract.ts](contract
 
 ## Signals and guarantees
 
-- `filesChanged`: batches burst events (such as 200 files of one pull) into one signal and collapses a renamed folder (whether renamed in Obsidian or externally via delete and create) into one `moved` entry. `all()` and `get()` answer from memory. `write(path, seen, text)` checks `seen` under a per-path lock before writing. `origin` is never `"typed"` unless a trusted editor input event was observed for that path.
+- `filesChanged` groups bursts such as a 200-file pull. The vault index at layout readiness is the initial state, not a batch of creations. Changes after that point are replayed once if the kernel is still starting. An explicit folder rename is one move; a deletion and a creation remain separate, even if every child has the same name and size. A batch is `typed` only if every revision contains exclusively verified keyboard changes in the page’s own editor and matches the saved text. Composition, Enter, deletion and undo of those edits count. Cancelled input, pasted text and uncertain changes cannot wake an agent.
+- `files.all()` and `get()` use the memory index. `write(path, seen, text)` uses `Vault.create` for an absent file and `Vault.process` for an atomic comparison and replacement. A conflicting save returns `false`. An unindexed file is never replaced by an unconditional adapter write. Edit Markdown through docmodel. In an operation, use `context.use(files, turn)` so a write identifies its module and actor and cannot start after cancellation.
+- On a phone, `net` checks the byte limit while reading, cancels oversized responses and keeps the slot until cancellation completes. If the WebView lacks abortable streams, the request is refused: “This phone cannot stop a download or check its size while receiving it.” It does not retry through an unbounded download.
+- When an answer leads to another origin, `net` on desktop takes only `accept`, `accept-language` and `content-type` along; every other header stays with the host that the caller named. A phone’s WebView does not reveal where a redirect leads, so a request with any other header is refused at the first redirect, even one within the same host. Requests with only these three headers follow redirects on both.
 - `surroundingsChanged`: observes `css-change`, body class/style mutations, `prefers-reduced-motion`, `online`/`offline`, `languagechange`, `clock.woke`, and every popout window (`window-open`/`window-close`) without polling.
-- `leaving`: fires on Obsidian `quit`, `window-close`, `pagehide`, `freeze`, and hidden `visibilitychange`. Listeners share a 2-second budget; a hanging or throwing listener does not block shutdown.
+- `leaving`: fires on Obsidian `quit`, `window-close`, `pagehide`, `freeze`, and hidden `visibilitychange`. Direct listeners, kernel subscribers and pending writes share one 2-second deadline. A hanging listener does not delay the start of another save.
 - `secrets`: maps every key name through a SHA-256 ID (`orbit-` + 56 hex characters) and never includes secret values or raw backend error text in errors or logs.
-- Undocumented Obsidian internals live in one table in [`src/platform/borrowed.ts`](../borrowed.ts), checked once at startup (including `app.customCss` for switching themes). A missing internal disables only that feature with a bilingual sentence.
+- Undocumented Obsidian internals live in one table in [`src/platform/borrowed.ts`](../borrowed.ts), checked once at startup (including `app.customCss` for switching themes). If a member is missing or throws when called, only its feature is affected. The window supplies the font size if the preference fails.
 
 ## One desktop process runner
 
-`Processes` ([`src/platform/desktop/processes.ts`](../desktop/processes.ts)) is the single process runner for desktop. It keeps the process-group reaping (`detached`, `SIGTERM` to `SIGKILL` escalation, Windows `taskkill`, exit cleanup), start/byte counters, concurrency cap, and output limits proven in `core/git`, while supporting both `run()` and interactive streaming `open()` for Git, CLI tools, and external agent harnesses. The Git library on `core/git` should keep only its Git-specific flags, sanitized environment, stderr classifier, and progress parser on top of `Processes`.
+`Processes` ([desktop implementation](../desktop/processes.ts)) shares slots and an unread-output limit between `run()` and interactive `open()`. When a leader exits, its helpers are stopped before waiting for their output pipes. A command gets only its explicit environment, or a small list of system paths, temporary directories and locale variables. Git supplies its own allowlist, flags, error classification and progress parsing; it does not need a second process manager.
 
 ## Verification
 
 - Offline tests and replacements: [`test/kit/services/`](../../../test/kit/services/) and [`test/platform/services/`](../../../test/platform/services/).
-- Isolated Obsidian desktop and phone emulation test: [`test/platform/services/obsidian.mjs`](../../../test/platform/services/obsidian.mjs).
+- Isolated desktop and phone emulation: [service checks](../../../test/platform/services/obsidian.mjs) and [concurrent saves, input, workers and unload](../../../test/platform/services/device-races.mjs).

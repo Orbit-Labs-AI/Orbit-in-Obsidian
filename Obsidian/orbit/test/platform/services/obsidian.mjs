@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import http from "node:http";
-import { mkdir, rename, writeFile } from "node:fs/promises";
+import { mkdir, readFile, rename, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { createEnv, destroyEnv } from "../../../../orbit-collab-core/e2e/env.mjs";
 import { Host } from "../../../../orbit-collab-core/e2e/host.mjs";
@@ -20,6 +20,7 @@ async function enableOrbit(host) {
     const { plugins } = window.app;
     await plugins.enablePlugin("orbit");
     const plugin = plugins.plugins.orbit;
+    await plugin?.ready;
     if (!plugin?.running || !plugin?.services) {
       throw new Error("Orbit services failed to start: " + document.querySelector(".notice")?.textContent);
     }
@@ -84,23 +85,27 @@ async function testFiles(host, vaultPath, tag) {
 
     try {
       const alpha = prefix + "/alpha.md";
+      const data = prefix + "/data.txt";
       const beta = prefix + "/beta.md";
       const linker = prefix + "/linker.md";
       const folderA = prefix + "-folderA";
       const folderB = prefix + "-folderB";
-      const created = await files.service.write(alpha, null, "hello alpha");
-      const dupCreate = await files.service.write(alpha, null, "overwrite");
-      const wrongSeen = await files.service.write(alpha, "stale", "nope");
-      const rightSeen = await files.service.write(alpha, "hello alpha", "updated alpha");
-      const readBack = await files.service.read(alpha);
-      const rawBytes = (await files.service.bytes(alpha)).byteLength;
-      await files.service.write(linker, null, `See [[${prefix}/alpha]].`);
+      const created = await files.service.write(data, null, "hello alpha");
+      const dupCreate = await files.service.write(data, null, "overwrite");
+      const wrongSeen = await files.service.write(data, "stale", "nope");
+      const rightSeen = await files.service.write(data, "hello alpha", "updated alpha");
+      const readBack = await files.service.read(data);
+      const rawBytes = (await files.service.bytes(data)).byteLength;
+      await app.vault.create(alpha, "draft");
+      await app.vault.create(linker, `See [[${prefix}/alpha]].`);
+      const refusal = await files.service.write(alpha, "draft", "bypass").then(() => null, error => error.code);
+      const page = await files.service.read(alpha);
       const moved = await files.service.move(alpha, beta);
       const linkerAfter = await files.service.read(linker);
       const inMemory = Boolean(files.service.get(beta)) && !files.service.get(alpha);
 
-      await files.service.write(folderA + "/one.md", null, "1");
-      await files.service.write(folderA + "/sub/two.md", null, "2");
+      await files.service.write(folderA + "/one.txt", null, "1");
+      await files.service.write(folderA + "/sub/two.txt", null, "2");
       files.flush();
       seen.length = 0;
 
@@ -110,7 +115,7 @@ async function testFiles(host, vaultPath, tag) {
       const folderMovedEntries = seen.flatMap(batch => batch.moved);
       const countAll = [...files.service.all()].length;
       return {
-        created, dupCreate, wrongSeen, rightSeen, readBack, rawBytes,
+        created, dupCreate, wrongSeen, rightSeen, readBack, rawBytes, refusal, page,
         moved, linkerAfter, inMemory, folderMoved, folderMovedEntries, countAll,
       };
     } finally {
@@ -118,6 +123,8 @@ async function testFiles(host, vaultPath, tag) {
     }
   }, tag);
   assert.equal(result.created, true);
+  assert.equal(result.refusal, "forbidden");
+  assert.equal(result.page, "draft");
   assert.equal(result.dupCreate, false);
   assert.equal(result.wrongSeen, false);
   assert.equal(result.rightSeen, true);
@@ -198,7 +205,8 @@ async function testSurroundings(host, desktop) {
   if (desktop) assert.equal(result.popoutChecked, true);
 }
 
-async function testNetSecretsClipboardLeaving(host, serverBase) {
+async function testNetSecretsClipboardLeaving(host, serverBase, desktop) {
+  arrivals.length = 0;
   const result = await host.eval(async base => {
     const plugin = window.app.plugins.plugins.orbit;
     const { net, secrets, clipboard, leaving } = plugin.services;
@@ -210,6 +218,12 @@ async function testNetSecretsClipboardLeaving(host, serverBase) {
     } catch (error) {
       tooLargeCode = error.code;
     }
+    const guarded = await net.service.fetch({
+      url: base + "/away",
+      headers: { "X-Orbit-Model-Key": "SECRET-KEY", Accept: "application/json" },
+      most: 1024,
+      why: "e2e-model",
+    }, new AbortController().signal).then(answer => answer.status, error => error.code);
     net.setEnabled(false);
     let offCode = "";
     const onlineWhenOff = net.service.online;
@@ -249,6 +263,7 @@ async function testNetSecretsClipboardLeaving(host, serverBase) {
       status: okRes.status,
       okText,
       tooLargeCode,
+      guarded,
       onlineWhenOff,
       offCode,
       secretRoundTrip,
@@ -261,6 +276,10 @@ async function testNetSecretsClipboardLeaving(host, serverBase) {
   assert.equal(result.status, 200);
   assert.equal(result.okText, "orbit-net-ok");
   assert.equal(result.tooLargeCode, "too-large");
+  assert.equal(result.guarded, desktop ? 200 : "failed");
+  assert.deepEqual(arrivals, desktop
+    ? [{ path: "/away", key: "SECRET-KEY" }, { path: "/elsewhere", key: undefined }]
+    : [{ path: "/away", key: "SECRET-KEY" }]);
   assert.equal(result.onlineWhenOff, false);
   assert.equal(result.offCode, "off");
   if (result.secretRoundTrip !== null) {
@@ -338,7 +357,21 @@ async function testWorkerInObsidian(host) {
   assert.equal(result, "ok:ping");
 }
 
+const arrivals = [];
 const server = http.createServer((req, res) => {
+  res.setHeader("Access-Control-Allow-Origin", "*");
+  res.setHeader("Access-Control-Allow-Headers", "*");
+  if (req.method === "OPTIONS") {
+    res.writeHead(204);
+    res.end();
+    return;
+  }
+  if (req.url === "/away" || req.url === "/elsewhere") {
+    arrivals.push({ path: req.url, key: req.headers["x-orbit-model-key"] });
+    res.writeHead(req.url === "/away" ? 307 : 200, req.url === "/away" ? { location: `http://localhost:${server.address().port}/elsewhere` } : {});
+    res.end();
+    return;
+  }
   if (req.url === "/ok") {
     res.writeHead(200, { "content-type": "text/plain" });
     res.end("orbit-net-ok");
@@ -393,7 +426,7 @@ try {
     await host.cdp.send("Performance.enable");
     await testFiles(host, device.vault, "desktop");
     await testSurroundings(host, true);
-    await testNetSecretsClipboardLeaving(host, serverBase);
+    await testNetSecretsClipboardLeaving(host, serverBase, true);
     await testWorkerInObsidian(host);
     await testDesktopProcessesAndPrinting(host);
     await host.cdp.send("HeapProfiler.collectGarbage");
@@ -431,15 +464,25 @@ try {
     console.log("Phone borrowed internals:", JSON.stringify(phoneState.borrowed));
     await testFiles(host, device.vault, "phone");
     await testSurroundings(host, false);
-    await testNetSecretsClipboardLeaving(host, serverBase);
+    await testNetSecretsClipboardLeaving(host, serverBase, false);
     await testWorkerInObsidian(host);
     await disableOrbit(host);
+    await enableOrbit(host);
+    await host.eval(() => {
+      const { leaving, files } = window.app.plugins.plugins.orbit.services;
+      leaving.listen(async () => {
+        await new Promise(resolve => setTimeout(resolve, 100));
+        await files.service.write("unsaved-words.txt", null, "kept on quit");
+      }, new AbortController().signal);
+    });
     console.log("Phone emulation services verified: desktop-only services absent, mobile services working, clean unload");
   } finally {
     const report = await host.quit();
     assert.ok(report.gone && report.portClosed, JSON.stringify(report));
+    console.log("Quit:", report.how);
     assert.deepEqual(host.consoleErrors, []);
   }
+  assert.equal(await readFile(join(device.vault, "unsaved-words.txt"), "utf8"), "kept on quit");
 } finally {
   await new Promise(resolve => server.close(() => resolve()));
   await destroyEnv(env.root);

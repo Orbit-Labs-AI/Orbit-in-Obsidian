@@ -8,22 +8,25 @@ export const hostPackages = [
 ];
 
 const allowed: Record<string, readonly string[]> = {
-  main: ["kernel", "platform", "ui", "shared", "modules", "obsidian"],
-  shared: ["shared"],
+  main: ["kernel", "contracts", "platform", "ui", "shared", "registry", "obsidian"],
+  registry: ["kernel", "contracts", "modules"],
+  shared: ["shared", "contracts:type"],
+  contracts: ["contracts", "kernel"],
   kernel: ["kernel", "shared"],
-  platform: ["platform", "kernel", "shared", "obsidian", "desktop:dynamic"],
-  desktop: ["desktop", "platform", "kernel", "shared", "obsidian", "node"],
-  ui: ["ui", "kernel", "shared", "obsidian"],
-  modules: ["self", "kernel", "ui", "shared", "platform:type"],
-  workers: ["workers", "kernel", "shared"],
+  platform: ["platform", "kernel", "contracts", "shared", "obsidian", "desktop:dynamic"],
+  desktop: ["desktop", "platform", "kernel", "contracts", "shared", "obsidian", "node"],
+  ui: ["ui", "kernel", "contracts", "shared", "obsidian"],
+  modules: ["self", "kernel", "contracts", "ui", "shared", "platform:type"],
+  workers: ["workers", "kernel", "shared", "contracts:type"],
 };
 
 export function layer(file: string) {
   if (file === "src/main.ts") return "main";
+  if (file === "src/modules/index.ts") return "registry";
   if (file.startsWith("src/platform/desktop/")) return "desktop";
   const [src, folder, name, child] = file.split("/");
   if (src !== "src" || !folder || !name || folder === "modules" && !child) return;
-  if (folder !== "main" && folder !== "desktop" && Object.hasOwn(allowed, folder)) return folder;
+  if (folder !== "main" && folder !== "desktop" && folder !== "registry" && Object.hasOwn(allowed, folder)) return folder;
 }
 
 export function desktopPackage(name: string) {

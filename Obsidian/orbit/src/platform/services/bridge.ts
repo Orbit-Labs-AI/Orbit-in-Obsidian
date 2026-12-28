@@ -15,14 +15,20 @@ const hostContract = contract({
 
 export function createSignalBridge(): SignalBridge {
   let context: Context | undefined;
+  let startup: ((ctx: Context) => void)[] | undefined = [];
   const module: Module = {
     of: hostContract,
     async load() {
       return {
         default: implement(hostContract, ctx => {
           context = ctx;
+          const pending = startup;
+          startup = undefined;
+          for (const deliver of pending ?? []) deliver(ctx);
           ctx.defer(() => {
-            if (context === ctx) context = undefined;
+            if (context !== ctx) return;
+            context = undefined;
+            startup = [];
           });
           return {};
         }),
@@ -33,7 +39,10 @@ export function createSignalBridge(): SignalBridge {
     module,
     ready: () => Boolean(context && !context.signal.aborted),
     emit<T>(sig: Signal<T>, value: T): boolean {
-      if (!context || context.signal.aborted) return false;
+      if (!context || context.signal.aborted) {
+        startup?.push(ctx => ctx.emit(sig, value));
+        return false;
+      }
       context.emit(sig, value);
       return true;
     },

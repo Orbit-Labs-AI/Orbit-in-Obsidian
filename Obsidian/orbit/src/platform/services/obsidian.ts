@@ -1,6 +1,8 @@
-import { getLanguage, Platform, requestUrl, type App, type FileSystemAdapter } from "obsidian";
+import { EditorView, type ViewUpdate } from "@codemirror/view";
+import type { Extension, StateField, Text } from "@codemirror/state";
+import { editorInfoField, getLanguage, MarkdownView, Platform, type App, type FileSystemAdapter } from "obsidian";
 import { offer, type Module, type Orbit, type Service, type Setup } from "../../kernel/index.ts";
-import { probeBorrowed, type BorrowedReport, type DesktopProbes } from "../borrowed.ts";
+import { probeBorrowed, type BorrowedReport } from "../borrowed.ts";
 import { clock as createClock } from "../host/clock.ts";
 import { createSignalBridge, type SignalBridge } from "./bridge.ts";
 import { createObsidianClipboard } from "./clipboard.ts";
@@ -38,26 +40,100 @@ export interface HostServicesRuntime {
   dispose(): Promise<void>;
 }
 
-export function isDesktopApp(app: App): boolean {
-  const info = app as App & { isMobile?: boolean };
-  return !Platform.isMobile && !info.isMobile;
+function pageInput(files: ObsidianFilesController): Extension {
+  const pending = new WeakMap<EditorView, InputEvent | KeyboardEvent>();
+  const history = new WeakMap<EditorView, Text[]>();
+
+  function remember(event: InputEvent | KeyboardEvent, view: EditorView) {
+    pending.delete(view);
+    if (event.isTrusted && event.target === view.contentDOM) pending.set(view, event);
+  }
+
+  function fromKeys(update: ViewUpdate, event: InputEvent | KeyboardEvent, previous: Text[]): boolean {
+    const { view, transactions } = update;
+    if (!view.hasFocus || event.defaultPrevented || view.contentDOM.ownerDocument.defaultView!.performance.now() - event.timeStamp > 250) return false;
+    const changes = transactions.filter(tx => tx.docChanged);
+    if (changes.length !== 1) return false;
+    const tx = changes[0]!;
+    const input = "inputType" in event ? event.inputType : event.key;
+    if (tx.isUserEvent("undo") && (input === "historyUndo" ||
+      ("key" in event && (event.ctrlKey || event.metaKey) && event.key.toLowerCase() === "z"))) {
+      const at = previous.findLastIndex(doc => doc.eq(update.state.doc));
+      if (at < 0) return false;
+      previous.length = at;
+      return true;
+    }
+    let inserted = "";
+    tx.changes.iterChanges((_a, _b, _c, _d, text) => { inserted += text.toString(); });
+    if (input === "Backspace" || input === "Delete" || /^delete(?:Content|Word|SoftLine|HardLine)/.test(input)) {
+      return !inserted && (tx.isUserEvent("delete") || tx.isUserEvent("input.type")) && !tx.isUserEvent("delete.cut");
+    }
+    if (input === "Enter" || input === "insertParagraph" || input === "insertLineBreak") {
+      return /^\n[ \t]*$/.test(inserted) && !tx.isUserEvent("input.paste") && !tx.isUserEvent("input.drop");
+    }
+    if (!("data" in event) || !tx.isUserEvent("input.type")) return false;
+    if (input === "insertCompositionText" || input === "insertFromComposition") {
+      return event.data !== null && event.data.includes(inserted);
+    }
+    return input === "insertText" && !!event.data && inserted === event.data;
+  }
+
+  return [
+    EditorView.domEventObservers({
+      beforeinput: remember,
+      keydown: remember,
+      paste(_event, view) { pending.delete(view); },
+      drop(_event, view) { pending.delete(view); },
+    }),
+    EditorView.updateListener.of(update => {
+      if (!update.docChanged) return;
+      const { view, state } = update;
+      const event = pending.get(view);
+      pending.delete(view);
+      const info = state.field(editorInfoField as unknown as StateField<unknown>, false);
+      if (!(info instanceof MarkdownView) || !info.file || !info.containerEl.contains(view.contentDOM)) return;
+      const previous = history.get(view) ?? [];
+      const typed = !!event && fromKeys(update, event, previous);
+      if (!typed) {
+        history.delete(view);
+        if (!event && !update.startState.doc.length && state.doc.toString() === info.data) return;
+      } else if (!update.transactions.some(tx => tx.isUserEvent("undo"))) {
+        if (previous.length === 100) previous.shift();
+        previous.push(update.startState.doc);
+        history.set(view, previous);
+      }
+      files.edited(info.file, typed ? state.doc : null);
+    }),
+  ];
 }
 
-export async function createHostServices(options: {
+interface HostServicesOptions {
+  readonly signal?: AbortSignal;
+  readonly registerEditorExtension: (extension: Extension) => void;
   readonly app: App;
   readonly person?: string;
-}): Promise<HostServicesRuntime> {
-  const { app } = options;
-  const desktop = isDesktopApp(app);
-  const lifetime = new AbortController();
-  const { signal } = lifetime;
+}
 
-  let probes: DesktopProbes = {};
+export async function createHostServices(options: HostServicesOptions): Promise<HostServicesRuntime> {
+  const lifetime = new AbortController();
+  try {
+    return await prepareServices(options, lifetime);
+  } catch (error) {
+    lifetime.abort();
+    throw error;
+  }
+}
+
+async function prepareServices(options: HostServicesOptions, lifetime: AbortController): Promise<HostServicesRuntime> {
+  const { app } = options;
+  const signal = options.signal ? AbortSignal.any([lifetime.signal, options.signal]) : lifetime.signal;
+  const borrowed = probeBorrowed(app, { desktop: false });
+  const desktop = !Platform.isMobile && !borrowed.get("appMobileFlag");
   let detectGit: (() => boolean) | undefined;
   let defaultCwd: string | undefined;
   if (desktop) {
     const desktopProbes = await import("../desktop/probes.ts");
-    probes = await desktopProbes.probeDesktopInternals();
+    borrowed.checkDesktop(await desktopProbes.probeDesktopInternals());
     const adapter = app.vault.adapter as Partial<FileSystemAdapter>;
     if (typeof adapter.getBasePath === "function") {
       const basePath = adapter.getBasePath();
@@ -66,9 +142,9 @@ export async function createHostServices(options: {
     }
   }
 
-  const borrowed = probeBorrowed(app, { desktop, probes });
+  signal.throwIfAborted();
   const bridge = createSignalBridge();
-  const time = createClock(window, document, signal);
+  const time = createClock(window, document, signal, !desktop);
 
   const filesCtrl = createObsidianFiles({
     app,
@@ -90,7 +166,6 @@ export async function createHostServices(options: {
 
   const netCtrl = await createObsidianNet({
     desktop,
-    requestUrl,
     isOnline: () => surroundingsCtrl.service.online,
     signal,
   });
@@ -106,23 +181,19 @@ export async function createHostServices(options: {
   const saveAsSvc = await createObsidianSaveAs({ desktop, borrowed });
   const printingCtrl = await createObsidianPrinting({ desktop, borrowed, signal });
 
+  signal.throwIfAborted();
   let attachedOrbit: Orbit | undefined;
   const leavingCtrl = createLeavingController({
     clock: time,
-    emit: (sig, event) => { bridge.emit(sig, event); },
-    drain: async () => {
-      if (!attachedOrbit) return;
-      await Promise.resolve();
-      await attachedOrbit.work.rest();
-      await attachedOrbit.store.log.settle();
-    },
+    notify: () => attachedOrbit?.leaving(),
+    drain: () => filesCtrl.settle(),
     onError: error => { attachedOrbit?.report("host.leaving", error); },
     signal,
   });
   const unbindLeaving = bindObsidianLeaving(app, leavingCtrl, signal);
 
   const entries: (readonly [Service, unknown])[] = [
-    offer<Files>(files, filesCtrl.service),
+    offer<Files>(files, filesCtrl.provider),
     offer<Surroundings>(surroundings, surroundingsCtrl.service),
     offer<Net>(net, netCtrl.service),
   ];
@@ -157,6 +228,7 @@ export async function createHostServices(options: {
     await orbit.part(bridge.module.of.id).start();
   }
 
+  options.registerEditorExtension(pageInput(filesCtrl));
   return {
     desktop,
     borrowed,

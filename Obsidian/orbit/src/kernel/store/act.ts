@@ -7,15 +7,21 @@ export interface By {
   readonly agent?: { readonly id: string; readonly model?: string; readonly session?: string };
 }
 
+export type AboutPaths = Readonly<Record<string, readonly ActId[]>>;
+export interface Origin {
+  readonly from: string; readonly place: string; readonly by?: By; readonly at?: string; readonly sum: string;
+  readonly made?: { readonly by?: By; readonly at?: string };
+}
+
 export interface Change {
   readonly in: string;
   readonly id: string;
   readonly made?: true;
-  readonly off?: readonly string[];
-  readonly seen?: readonly ActId[];
+  readonly seen: readonly ActId[];
   readonly set: Readonly<Record<string, unknown>>;
-  readonly over?: Readonly<Record<string, readonly ActId[]>>;
-  readonly v?: number;
+  readonly over?: AboutPaths;
+  readonly for?: Readonly<Record<string, AboutPaths>>;
+  readonly old?: Origin;
 }
 
 export interface Act {
@@ -25,10 +31,10 @@ export interface Act {
   readonly at: string;
   readonly by: By;
   readonly device: string;
-  readonly writer?: string;
   readonly via: string;
   readonly op: string;
-  readonly key?: string;
+  readonly req?: string;
+  readonly skips?: readonly ActId[];
   readonly sum?: string;
   readonly out?: unknown;
   readonly cause?: ActId;
@@ -48,40 +54,45 @@ export interface Seal {
 
 export const LAST_N = 9e15;
 const ID = /^[a-z0-9]{12,64}\.[1-9]\d{0,8}$/;
-const ids = (x: unknown): x is ActId[] => Array.isArray(x) && x.every(id => typeof id === "string" && ID.test(id));
+const valid = (id: unknown): id is string => typeof id === "string" && ID.test(id);
+const ids = (x: unknown): x is ActId[] => Array.isArray(x) && x.every(valid);
+const sum = (x: unknown): boolean => typeof x === "string" && /^[0-9a-f]{20}$/.test(x);
+const by = (x: unknown): boolean => plain(x) && typeof x.person === "string" && (x.agent === undefined || (plain(x.agent) && typeof x.agent.id === "string"));
+const dated = (x: unknown): boolean => plain(x) && by(x.by) && typeof x.at === "string";
+const oldAuthor = (x: unknown): boolean => plain(x) && (x.by === undefined || by(x.by)) && (x.at === undefined || typeof x.at === "string");
 const isChange = (x: unknown): x is Change =>
-  plain(x) && typeof x["in"] === "string" && typeof x["id"] === "string" && !!x.id && x.id.length <= 200 && plain(x.set)
-  && (x.made === undefined || x.made === true) && (x.seen === undefined || ids(x.seen))
-  && (x.off === undefined || (Array.isArray(x.off) && x.off.every(path => typeof path === "string" && !Object.hasOwn(x.set as object, path))))
-  && (!Object.hasOwn(x.set, "$gone") || ids(x.set.$gone))
+  plain(x) && typeof x.in === "string" && typeof x.id === "string" && !!x.id && x.id.length <= 200 && plain(x.set)
+  && (x.made === undefined || x.made === true) && ids(x.seen)
+  && (!Object.hasOwn(x.set, "$gone") || (Object.keys(x.set).length === 1 && (x.set.$gone === null || (x.set.$gone === true && plain(x.for) && plain(x.for.$gone) && Array.isArray(x.for.$gone["*"])))))
   && (x.over === undefined || (plain(x.over) && Object.values(x.over).every(ids)))
-  && (x.v === undefined || (Number.isSafeInteger(x.v) && Number(x.v) > 0));
+  && (x.for === undefined || (plain(x.for) && Object.values(x.for).every(about => plain(about) && Object.values(about).every(list =>
+    Array.isArray(list) && list.every(id => id === "this" || valid(id) || (typeof id === "string" && id.startsWith("?") && valid(id.slice(1))))))))
+  && (x.old === undefined || (plain(x.old) && oldAuthor(x.old) && typeof x.old.from === "string" && typeof x.old.place === "string" && sum(x.old.sum) && (x.old.made === undefined || oldAuthor(x.old.made))));
 
 export function readLine(line: string): Act | Seal | "newer" | "broken" {
   let x: unknown;
   try { x = JSON.parse(line); } catch { return "broken"; }
   if (!plain(x)) return "broken";
-  if (typeof x.seal === "string" && Number.isSafeInteger(x.of) && Number(x.of) > 0
-    && (x.sum === undefined || (typeof x.sum === "string" && /^[0-9a-f]{20}$/.test(x.sum)))
-    && (x.seal ? typeof x.sig === "string" : !!x.sum)) return x as unknown as Seal;
-  if (typeof x["v"] === "number" && x["v"] > 1) return "newer";
-  const by = x["by"], n = x["n"], changes = x["do"];
-  const whole = x["v"] === 1 && typeof x["act"] === "string" && ID.test(x["act"])
-    && Number.isInteger(n) && (n as number) > 0 && (n as number) <= LAST_N
-    && typeof x["at"] === "string" && typeof x["op"] === "string"
-    && plain(by) && typeof by["person"] === "string" && typeof x["device"] === "string" && typeof x["via"] === "string"
-    && (by.agent === undefined || (plain(by.agent) && typeof by.agent.id === "string"))
+  if (typeof x.seal === "string" && Number.isSafeInteger(x.of) && Number(x.of) > 0 && sum(x.sum) && (!x.seal || typeof x.sig === "string")) return x as unknown as Seal;
+  if (typeof x.v === "number" && x.v > 1) return "newer";
+  const whole = x.v === 1 && valid(x.act) && dated(x)
+    && Number.isInteger(x.n) && Number(x.n) > 0 && Number(x.n) <= LAST_N
+    && typeof x.op === "string" && typeof x.device === "string" && typeof x.via === "string"
     && (x.words === undefined || (typeof x.words === "string" && x.words.length <= 20_000))
-    && [x.after, x.cause, x.undoes].every(id => id === undefined || (typeof id === "string" && ID.test(id)))
+    && [x.after, x.cause, x.undoes].every(id => id === undefined || valid(id))
     && (x.hops === undefined || (Number.isSafeInteger(x.hops) && Number(x.hops) >= 0))
-    && (x.key === undefined || (typeof x.key === "string" && typeof x.sum === "string"))
-    && Array.isArray(changes) && changes.every(isChange);
+    && (x.req === undefined || (sum(x.req) && sum(x.sum))) && (x.skips === undefined || ids(x.skips))
+    && Array.isArray(x.do) && x.do.every(isChange);
   return whole ? x as unknown as Act : "broken";
 }
 
 export const parents = (change: Change): ActId[] => [
-  ...change.seen ?? [], ...Object.values(change.over ?? {}).flat(), ...change.set.$gone as ActId[] ?? [],
+  ...change.seen, ...Object.values(change.over ?? {}).flat(),
+  ...Object.values(change.for ?? {}).flatMap(about => Object.values(about).flat().filter(id => id !== "this" && !id.startsWith("?"))),
 ];
+
+export const canonical = (value: unknown): string => Array.isArray(value) ? "[" + Array.from(value, item => canonical(item ?? null)).join(",") + "]" : plain(value) ?
+  "{" + Object.keys(value).filter(key => value[key] !== undefined).sort().map(key => JSON.stringify(key) + ":" + canonical(value[key])).join(",") + "}" : JSON.stringify(value);
 
 export const splitId = (id: ActId): [writer: string, number: number] => {
   const dot = id.lastIndexOf(".");

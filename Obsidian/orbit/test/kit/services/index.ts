@@ -4,7 +4,6 @@ import {
   createLeavingController,
   createSignalBridge,
   files,
-  leaving,
   net,
   printing,
   processes,
@@ -102,20 +101,15 @@ export function createTestServices(options: {
   let attachedOrbit: Orbit | undefined;
   const leavingCtrl = createLeavingController({
     clock: options.clock,
-    emit: (sig, event) => { bridge.emit(sig, event); },
-    drain: async () => {
-      if (!attachedOrbit) return;
-      await Promise.resolve();
-      await attachedOrbit.work.rest();
-      await attachedOrbit.store.log.settle();
-    },
+    notify: () => attachedOrbit?.leaving(),
+    drain: () => memFiles.settle(),
     onError: error => { attachedOrbit?.report("host.leaving", error); },
     signal,
     ...(options.leavingBudgetMs !== undefined ? { budgetMs: options.leavingBudgetMs } : {}),
   });
 
   const entries: (readonly [Service, unknown])[] = [];
-  if (!omit.has("files")) entries.push(offer(files, memFiles.service));
+  if (!omit.has("files")) entries.push(offer(files, memFiles.provider));
   if (!omit.has("surroundings")) entries.push(offer(surroundings, fakeSurroundings.service));
   if (!omit.has("net")) entries.push(offer(net, fakeNet.service));
   if (!omit.has("secrets")) entries.push(offer(secrets, fakeSecrets.service));

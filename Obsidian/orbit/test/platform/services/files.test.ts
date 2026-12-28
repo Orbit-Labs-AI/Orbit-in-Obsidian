@@ -33,7 +33,7 @@ test("200 files of one pull coalesce into a single filesChanged signal", async (
   stop.abort();
 });
 
-test("a renamed folder becomes one moved entry whether renamed directly or via external delete and create", async () => {
+test("only a proven folder rename becomes a single move", async () => {
   const world = new World(2);
   const device = new Device(world, []);
   const stop = new AbortController();
@@ -52,7 +52,7 @@ test("a renamed folder becomes one moved entry whether renamed directly or via e
   await world.run();
   assert.equal(received.length, 1);
   assert.deepEqual(received[0]!.moved, [{ from: "docs", to: "archive", folder: true, origin: { is: "other" } }]);
-  assert.deepEqual(received[0]!.files, []);
+  assert.equal(received[0]!.files.length, 0);
   assert.equal(mem.service.get("docs"), undefined);
   assert.equal(mem.service.get("docs/sub/b.md"), undefined);
   assert.equal(await mem.service.read("archive/sub/deep/c.md"), "gamma");
@@ -61,10 +61,22 @@ test("a renamed folder becomes one moved entry whether renamed directly or via e
   assert.equal(mem.rename("archive", "vault-docs", { is: "carrier" }, "delete-create"), true);
   await world.run();
   assert.equal(received.length, 1);
-  assert.deepEqual(received[0]!.moved, [{ from: "archive", to: "vault-docs", folder: true, origin: { is: "carrier" } }]);
-  assert.deepEqual(received[0]!.files, []);
+  assert.deepEqual(received[0]!.moved, []);
+  assert.ok(received[0]!.files.some(item => item.path === "archive/sub/b.md" && item.is === "deleted"));
+  assert.ok(received[0]!.files.some(item => item.path === "vault-docs/sub/b.md" && item.is === "created"));
   assert.equal(await mem.service.read("vault-docs/a.md"), "alpha");
   stop.abort();
+});
+
+test("edits follow a proven rename chain to the final path, without claiming the move was typed", () => {
+  const origin = { is: "other" } as const;
+  const result = coalesceFileEvents([
+    { kind: "changed", path: "a.md", bytes: 10, changed: 1, origin: { is: "typed" } },
+    { kind: "moved", from: "a.md", to: "b.md", folder: false, origin },
+    { kind: "moved", from: "b.md", to: "c.md", folder: false, origin },
+  ]);
+  assert.deepEqual(result?.moved, [{ from: "a.md", to: "c.md", folder: false, origin }]);
+  assert.deepEqual(result?.files, [{ path: "c.md", is: "changed", origin }]);
 });
 
 test("all and get answer from memory at 10,000 files and 500 folders", () => {
@@ -109,29 +121,61 @@ test("write only succeeds when the file still matches seen, and move refuses exi
     signal: stop.signal,
   });
 
-  assert.equal(await mem.service.write("note.md", "wrong", "v1"), false);
-  assert.equal(await mem.service.write("note.md", null, "v1"), true);
-  assert.equal(await mem.service.write("note.md", null, "v2"), false);
-  assert.equal(await mem.service.read("note.md"), "v1");
+  assert.equal(await mem.service.write("note.txt", "wrong", "v1"), false);
+  assert.equal(await mem.service.write("note.txt", null, "v1"), true);
+  assert.equal(await mem.service.write("note.txt", null, "v2"), false);
+  assert.equal(await mem.service.read("note.txt"), "v1");
 
   const [first, second] = await Promise.all([
-    mem.service.write("note.md", "v1", "v2-a"),
-    mem.service.write("note.md", "v1", "v2-b"),
+    mem.service.write("note.txt", "v1", "v2-a"),
+    mem.service.write("note.txt", "v1", "v2-b"),
   ]);
   assert.notEqual(first, second);
-  assert.equal(await mem.service.read("note.md"), first ? "v2-a" : "v2-b");
+  assert.equal(await mem.service.read("note.txt"), first ? "v2-a" : "v2-b");
 
-  assert.equal(await mem.service.write("taken.md", null, "occupied"), true);
-  assert.equal(await mem.service.move("note.md", "taken.md"), false);
-  assert.equal(await mem.service.move("note.md", "moved.md"), true);
-  assert.equal(mem.service.get("note.md"), undefined);
-  assert.ok(mem.service.get("moved.md"));
+  assert.equal(await mem.service.write("taken.txt", null, "occupied"), true);
+  assert.equal(await mem.service.move("note.txt", "taken.txt"), false);
+  assert.equal(await mem.service.move("note.txt", "moved.txt"), true);
+  assert.equal(mem.service.get("note.txt"), undefined);
+  assert.ok(mem.service.get("moved.txt"));
 
-  await mem.service.trash("moved.md");
-  assert.equal(mem.service.get("moved.md"), undefined);
+  await mem.service.trash("moved.txt");
+  assert.equal(mem.service.get("moved.txt"), undefined);
   await world.run();
   assert.ok(received.length >= 1);
   stop.abort();
+});
+
+test("page creation and replacement are reserved for docmodel, including mixed-case paths", async () => {
+  const mem = new MemoryFiles({
+    clock: new Device(new World(9), []).clock, emit() {}, signal: new AbortController().signal,
+  });
+  for (const path of ["note.md", "folder/note.Md", "page.markdown"]) {
+    await assert.rejects(mem.service.write(path, null, "new"), { code: "forbidden" });
+    assert.equal(mem.service.get(path), undefined);
+    mem.seed(path, "draft");
+    await assert.rejects(mem.service.write(path, "draft", "replacement"), { code: "forbidden" });
+    assert.equal(await mem.service.read(path), "draft");
+  }
+});
+
+test("a cancelled file writer cannot change a queued path or take credit for another writer", async () => {
+  const received: FileChange[] = [];
+  const mem = new MemoryFiles({
+    clock: new Device(new World(13), []).clock,
+    signal: new AbortController().signal, emit: (_, change) => received.push(change),
+  });
+  const by = { person: "me", agent: { id: "agent" } };
+  const life = new AbortController();
+  const scoped = mem.provider.for({ by, module: "tasks", signal: life.signal });
+  await scoped.write("test.txt", null, "before");
+  const pending = scoped.write("test.txt", "before", "late");
+  life.abort();
+  await assert.rejects(pending, { code: "stopped" });
+  await assert.rejects(scoped.trash("test.txt"), { code: "stopped" });
+  assert.equal(await mem.service.read("test.txt"), "before");
+  mem.flush();
+  assert.deepEqual(received[0]?.files[0]?.origin, { is: "orbit", by, module: "tasks" });
 });
 
 test("origin is honest: unknown or carrier edits are never marked as typed", () => {
@@ -142,20 +186,15 @@ test("origin is honest: unknown or carrier edits are never marked as typed", () 
   assert.deepEqual(origins.consume("a.md", "changed"), { is: "other" });
   assert.deepEqual(origins.consume("a.md", "created"), { is: "other" });
 
-  origins.markTyped("a.md");
-  assert.deepEqual(origins.consume("a.md", "created"), { is: "other" });
-  origins.clearTyped("a.md");
-  assert.deepEqual(origins.consume("a.md", "changed"), { is: "other" });
-
-  origins.markTyped("a.md");
-  assert.deepEqual(origins.consume("a.md", "changed"), { is: "typed" });
-  assert.deepEqual(origins.consume("a.md", "changed"), { is: "other" });
-
   origins.markOrbit("b.md", { person: "me" }, "tasks");
   assert.deepEqual(origins.consume("b.md", "changed"), { is: "orbit", by: { person: "me" }, module: "tasks" });
 
+  const retire = origins.markOrbit("aborted.txt", { person: "me" }, "tasks", "created");
+  assert.deepEqual(origins.consume("aborted.txt", "changed"), { is: "other" });
+  retire();
+  assert.deepEqual(origins.consume("aborted.txt", "created"), { is: "other" });
+
   const endCarrier = origins.beginCarrier();
-  origins.markTyped("c.md");
   assert.deepEqual(origins.consume("c.md", "changed"), { is: "carrier" });
   endCarrier();
   assert.deepEqual(origins.consume("d.md", "changed"), { is: "other" });

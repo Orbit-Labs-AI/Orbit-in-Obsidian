@@ -1,26 +1,115 @@
 import { strict as assert } from "node:assert";
 import { test } from "node:test";
-import { device, hash, random } from "../../../src/platform/host/device.ts";
-import { choose, type Location } from "../../../src/platform/host/location.ts";
+import { device, hash, random, person } from "../../../src/platform/host/device.ts";
+import { register } from "../../../src/platform/host/location.ts";
+import { projection } from "../../../src/platform/host/storage.ts";
 import { type Local } from "../../../src/platform/host/local.ts";
 
-test("only a move can keep a desktop device and its drafts; a copy cannot", async () => {
-  const previous: Location = { folder: "/old", image: "first", retired: [] };
-  const moved = await choose([previous], "/new", async () => false);
-  assert.equal(moved.image, previous.image);
-  const copy = await choose([previous], "/new", async () => true);
-  assert.notEqual(copy.image, previous.image);
-  const twoMissing = await choose([previous, copy], "/third", async () => false);
-  assert.ok(![previous.image, copy.image].includes(twoMissing.image));
+test("the vault's local author survives restarts and name changes, never coming from another vault", async () => {
+  const here = projection();
+  const first = await person(here, "  乔 ", "zh");
+  assert.equal(first.name, "乔");
+  assert.equal((await person(here, "Other", "en")).id, first.id);
+  assert.equal((await person(here, "Other", "en")).name, "Other");
+  const other = await person(projection(), "", "en");
+  assert.equal(other.name, "Me");
+  assert.notEqual(first.id, other.id);
+  assert.equal((await person(projection(), undefined, "zh")).name, "我");
 });
 
-test("after a phone move the old folder cannot borrow its identity back", async () => {
-  const previous: Location = { folder: "one", image: "first", retired: [] };
-  const moved = await choose([previous], "two");
-  assert.equal(moved.image, previous.image);
-  const copy = await choose([moved], "one");
-  assert.notEqual(copy.image, previous.image);
-  assert.equal((await choose([moved, copy], "two")).image, previous.image);
+test("desktop moves on one volume keep the image; a new path and inode require confirmation", async () => {
+  const registry = projection(), signal = new AbortController().signal;
+  const open = (folder: string, number: string) => register(registry, { folder, number }, ["dev"], signal);
+  const first = await open("old", "vol:1");
+  await first.remember("dev");
+  assert.equal((await open("renamed", "vol:1")).image, first.image);
+  const replacement = await open("renamed", "vol:2");
+  assert.notEqual(replacement.image, first.image);
+  assert.equal(replacement.offer?.from, "renamed");
+  const copy = await open("copy", "vol:3");
+  assert.notEqual(copy.image, first.image);
+  assert.equal(copy.offer?.from, "renamed");
+  assert.equal((await open("copy", "vol:3")).offer?.from, "renamed");
+  assert.equal((await open("renamed", "vol:2")).image, replacement.image);
+});
+
+test("after a confirmed phone move the old folder opens as a new device and is told where its drafts went", async () => {
+  const registry = projection(), signal = new AbortController().signal;
+  const open = (folder: string) => register(registry, { folder }, ["dev"], signal);
+  const first = await open("one");
+  await first.remember("dev");
+  const copy = await open("two");
+  assert.notEqual(copy.image, first.image);
+  assert.ok(await copy.offer?.accept());
+  assert.equal((await open("two")).image, first.image);
+  const back = await open("one");
+  assert.notEqual(back.image, first.image);
+  assert.equal(back.movedTo, "two");
+  assert.equal(back.offer, undefined);
+  assert.equal((await open("one")).movedTo, undefined);
+});
+
+test("a move from computer to phone releases the original inode as well as its path", async () => {
+  const registry = projection(), signal = new AbortController().signal;
+  const old = { folder: "/vault", number: "vol:1" };
+  const first = await register(registry, old, [], signal);
+  await first.remember("dev");
+  const phone = await register(registry, { folder: "appId" }, ["dev"], signal);
+  assert.ok(await phone.offer?.accept());
+  const back = await register(registry, old, ["dev"], signal);
+  assert.notEqual(back.image, first.image);
+  assert.equal(back.movedTo, "appId");
+});
+
+test("a desktop path without a usable file number only reuses the image with a matching log", async () => {
+  const registry = projection(), signal = new AbortController().signal, spot = { folder: "/vault", number: "" };
+  const first = await register(registry, spot, [], signal);
+  await first.remember("dev");
+  await first.written("log/dev/group.jsonl", "our act");
+  const known = await register(registry, spot, ["dev"], signal, async () => "our act");
+  assert.equal(known.image, first.image);
+  const other = await register(registry, spot, ["dev"], signal, async () => "different act");
+  assert.notEqual(other.image, first.image);
+  assert.equal(other.offer?.from, spot.folder);
+  assert.notEqual((await register(registry, spot, [], signal)).image, first.image);
+});
+
+test("a new session can answer a pending move but an empty phone vault is never asked", async () => {
+  const registry = projection(), signal = new AbortController().signal;
+  const open = (folder: string, devices: string[]) => register(registry, { folder }, devices, signal);
+  const first = await open("phone", []);
+  await first.remember("old");
+  assert.equal((await open("phone", [])).offer, undefined);
+  const copy = await open("copy", ["old"]);
+  assert.equal(copy.offer?.from, "phone");
+  await copy.remember("copy-id");
+  const again = await open("copy", ["old"]);
+  assert.equal(again.offer?.from, "phone");
+  await again.offer!.decline();
+  assert.equal((await open("copy", ["old"])).offer, undefined);
+});
+
+test("a second vault cannot take over a running device or use a stale confirmation", async () => {
+  const registry = projection(), signal = new AbortController().signal;
+  const open = (folder: string) => register(registry, { folder }, ["dev"], signal);
+  const first = await open("one");
+  await first.remember("dev");
+  const second = await open("two"), third = await open("three");
+  await navigator.locks.request("orbit:image:" + first.image, async () => { assert.equal(await second.offer?.accept(), false); });
+  assert.equal(await third.offer?.accept(), true);
+  assert.equal(await second.offer?.accept(), false);
+});
+
+test("the profile learns the new device before reopening after a copied writer", async () => {
+  const local = projection(), reported: string[] = [];
+  const first = await device(local, async (id, why) => {
+    assert.equal((await device(local)).id, id);
+    reported.push(why + ":" + id);
+  });
+  const previous = first.id;
+  await first.renew("copied");
+  assert.notEqual(first.id, previous);
+  assert.deepEqual(reported, ["copied:" + first.id]);
 });
 
 test("device keys survive structured clone, stay private and sign only the named purpose", async () => {

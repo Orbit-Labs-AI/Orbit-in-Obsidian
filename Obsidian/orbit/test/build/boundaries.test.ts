@@ -54,14 +54,16 @@ test("each forbidden edge names the importer, import and broken rule, including 
 
 test("every source layer enforces its row for each target and import form", t => {
   const rows = [
-    ["main", "src/main.ts", "kernel platform ui shared modules other host"],
-    ["shared", "src/shared/from.ts", "shared"],
+    ["main", "src/main.ts", "kernel contracts platform ui shared registry host"],
+    ["registry", "src/modules/index.ts", "kernel contracts modules other"],
+    ["shared", "src/shared/from.ts", "shared contracts:type"],
+    ["contracts", "src/contracts/from.ts", "contracts kernel"],
     ["kernel", "src/kernel/from.ts", "kernel shared"],
-    ["platform", "src/platform/from.ts", "platform kernel shared host desktop:dynamic"],
-    ["desktop", "src/platform/desktop/from.ts", "desktop platform kernel shared host node electron"],
-    ["ui", "src/ui/from.ts", "ui kernel shared host"],
-    ["modules", "src/modules/a/from.ts", "modules kernel ui shared platform:type"],
-    ["workers", "src/workers/from.ts", "workers kernel shared"],
+    ["platform", "src/platform/from.ts", "platform kernel contracts shared host desktop:dynamic"],
+    ["desktop", "src/platform/desktop/from.ts", "desktop platform kernel contracts shared host node electron"],
+    ["ui", "src/ui/from.ts", "ui kernel contracts shared host"],
+    ["modules", "src/modules/a/from.ts", "modules kernel contracts ui shared platform:type"],
+    ["workers", "src/workers/from.ts", "workers kernel shared contracts:type"],
   ] as const;
   const targets = [
     ...rows.map(([layer, file]) => [layer, file.replace("/from.ts", "/to.ts")] as const),
@@ -109,7 +111,8 @@ test("every source layer enforces its row for each target and import form", t =>
 
 test("the host, a module and its own files, worker and desktop adapter can use their public dependencies", t => {
   const root = fixture(t, {
-    "src/main.ts": 'import "obsidian"; import "./platform/api.ts"; import "./modules/a/main.ts";',
+    "src/main.ts": 'import "obsidian"; import "./platform/api.ts"; import "./modules/index.ts";',
+    "src/modules/index.ts": 'import "./a/main.ts"; import("./b/code.ts")',
     "src/shared/string.ts": 'export const label = (document: string) => new Map([[document, document.trim()]])',
     "src/kernel/port.ts": 'export * from "../shared/string.ts"',
     "src/ui/view.ts": 'import "obsidian"; import "../kernel/port.ts"',

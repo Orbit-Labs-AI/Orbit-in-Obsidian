@@ -95,10 +95,10 @@ export class MemoryDisk implements Disk {
   #move(change: (names: Map<string, Node>) => void): void { change(this.#names); this.#moves.push(change); }
 
   list(folder: string): Promise<string[]> { return this.#step("list", () => this.names(folder).map(name => ({ name, order: this.#world.random() })).sort((a, b) => a.order - b.order).map(({ name }) => name)); }
-  read(path: string): Promise<string> {
+  read(path: string): Promise<string | undefined> {
     return this.#step("read", () => {
       const node = this.#names.get(path);
-      if (!node) throw new Error(`ENOENT: ${path}`);
+      if (!node) return undefined;
       this.count.characters += node.text.length;
       return node.text;
     });
@@ -198,10 +198,13 @@ export class Device {
     };
   }
 
+  readonly reviews: string[] = [];
+  replaceEdited = false;
   get notes(): Notes {
     const { disk } = this;
     return {
       read: async path => { await this.world.pause(0); return disk.peek(path); },
+      review: async path => { this.reviews.push(path); return this.replaceEdited; },
       replace: async (path, seen, text) => { await this.world.pause(0); if (disk.peek(path) !== seen) return false; await disk.write(path, text); await disk.flush(path); disk.tell(); return true; },
       watch: (path, look, signal) => { let seen = disk.peek(path); disk.watch(() => { const now = disk.peek(path); if (now !== seen) { seen = now; look(); } }, signal); },
     };
