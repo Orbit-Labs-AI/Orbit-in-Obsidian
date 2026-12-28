@@ -1,0 +1,114 @@
+import { taskKind, todayParts, type BoardView, type Head, type Name, type TodayPart } from "../../../contracts/board.ts"
+import { statuses, type Status } from "../../../contracts/task.ts"
+import { daysBetween } from "../../../shared/day.ts"
+import { asWritten, Button, counted, fill, formatDay, h, Path, StateMark, type Child, type Entries, type Fact, type Group, type Lane, type Step, type Words } from "../../../ui/index.ts"
+import { whenOf, type Item } from "../tasks.ts"
+import { actionsOf, dueWord, mark, priorityWord, stateWord, whoWord } from "./change.ts"
+import { pair, type Board, type Row } from "./board.ts"
+
+const MANY = 200, SEVEN = 7
+const words = {
+  tasks: ["任务", "Tasks"], none: ["没有任务", "No tasks"], about: ["进展", "Progress"],
+  late: ["逾期 {n} 天", "{n} days overdue"], lateOne: ["逾期 1 天", "1 day overdue"],
+  waits: ["等“{title}”完成", "Waits for {title}"], more: ["等“{title}”和另外 {n} 项完成", "Waits for {title} and {n} more"], start: ["{day}起可以做", "Can begin on {day}"], away: ["等的内容还没到这台设备", "Waits for something that isn’t here yet"], circle: ["在互相等待，请选择", "They wait for each other; choose"],
+  accept: ["等 {person} 验收", "Waits for {person} to accept"], mine: ["等你验收", "Waits for you to accept"], again: ["验收后又改过，等你再看", "Changed since it was accepted; look again"],
+  progress: ["{all} 项中完成 {done} 项", "{done} of {all} done"], progressLate: ["{all} 项中完成 {done} 项，逾期 {late} 项", "{done} of {all} done, {late} overdue"], lateIn: ["逾期 {n}", "{n} overdue"],
+  all: ["在列表中查看全部 {n} 项", "See all {n} in the list"],
+} as const satisfies Record<string, Words>
+
+const dayWords = (day: string): Words => [formatDay(day, "zh"), formatDay(day, "en")]
+
+export function lineOf(board: Board, item: Item): { readonly state: "in-review" | "waiting" | "ready"; readonly label: Words } | null {
+  if (item.acceptance === "again") return { state: "in-review", label: words.again }
+  if (item.status === "in-review") return { state: "in-review", label: item.acceptor === board.stay.me || item.acceptor === null ? words.mine : fill(words.accept, { person: board.personOf(item.acceptor) }) }
+  const on = item.waiting.filter(one => one.on === "prerequisite"), first = on[0], [other] = item.waiting
+  if (first?.on === "prerequisite") return { state: "waiting", label: on.length > 1 ? fill(words.more, { title: first.title, n: on.length - 1 }) : fill(words.waits, { title: first.title }) }
+  if (!other) return null
+  return { state: "waiting", label: other.on === "start" ? fill(words.start, { day: dayWords(other.day) }) : other.on === "circle" ? words.circle : words.away }
+}
+
+export function dueOf(item: Item, today: string): { readonly said: Words | undefined; readonly late: boolean } {
+  if (!item.due) return { said: undefined, late: false }
+  const late = item.overdue ? daysBetween(item.due, today) : 0
+  return { said: !late ? dayWords(item.due) : late === 1 ? words.lateOne : fill(words.late, { n: late }), late: late > 0 }
+}
+
+export class Rows {
+  readonly board: Board
+  readonly facts: readonly Fact<Row>[]
+  constructor(board: Board) {
+    this.board = board
+    const fact = (id: string, name: Name | Words, width: number, draw: (item: Item) => Child, more: Partial<Fact<Row>> = {}): Fact<Row> => ({ id, name: "zh" in name ? pair(name) : name, width, draw: row => draw(row.item), ...more })
+    const { fields } = taskKind
+    this.facts = [
+      fact("about", words.about, 230, item => { const line = lineOf(board, item); return line && h(StateMark, line) }),
+      fact("priority", fields.priority.name, 72, item => priorityWord(board, item)),
+      ...board.people ? [fact("who", board.alone ? fields.assignees.alone : fields.assignees.name, 120, item => whoWord(board, item))] : [],
+      fact("status", fields.status.name, 104, item => stateWord(board, item)),
+      fact("due", fields.due.name, 128, item => { const { said, late } = dueOf(item, board.today.value); return dueWord(board, item, said, late) }, { end: true }),
+    ]
+  }
+
+  id = (row: Row) => row.key
+  name = (row: Row) => row.item.title
+  sign = (row: Row) => mark(row.item)
+  done = (row: Row) => row.item.status === "done" || row.item.status === "canceled"
+  open = (row: Row) => this.board.open(row.item)
+  actions = (row: Row) => actionsOf(this.board, row.item)
+  group = (row: Row) => String(row.group ?? "")
+
+  #place(row: Row, project: boolean): Child {
+    const { item } = row, tasks = this.board.tasks.peek()!, up = tasks.index.parents(item.key), key = project ? item.project : null, name = key && this.board.projects.peek().find(one => one.key === key)?.name
+    const steps: Step[] = [
+      ...key && name ? [{ id: key, name: asWritten(name) }] : [],
+      ...up.map(one => ({ id: one, name: asWritten(tasks.index.rows.get(one)!.title), onOpen: () => { const found = tasks.byKey.get(one); if (found) void this.board.open(found) } })),
+    ]
+    return steps.length > 0 && h(Path, { steps })
+  }
+
+  entries(rows: readonly Row[], view: BoardView, empty: Child): Entries<Row> {
+    const { board } = this, today = view.layout === "today", keys = new Map(rows.map(row => [`${String(row.group)}\n${row.id}`, row.key]))
+    return {
+      label: words.tasks, place: `board/${view.layout}`, rows, empty, facts: this.facts, id: this.id, name: this.name, sign: this.sign, done: today ? undefined : this.done, actions: this.actions, onOpen: this.open,
+      parent: row => row.item.parent && keys.get(`${String(row.group)}\n${row.item.parent}`) || (row.item.parent || today && row.item.project ? "\naway" : null),
+      belongs: row => this.#place(row, today),
+      ...view.group && { group: this.group, groups: today ? this.parts(rows) : this.heads(board.shown.value?.groups ?? []) },
+    }
+  }
+
+  heads(groups: readonly Head[]): readonly Group[] {
+    const { board } = this, late = new Map(board.counts.value.values["project"]?.map(one => [one.value, one.overdue])), { search, filters } = board.view.value
+    const folds = !search && !filters && (board.shown.value?.count ?? 0) > MANY, mine = new Set(folds ? board.tasks.value!.items.filter(item => item.concerns.includes(board.stay.me) && (item.overdue || item.status === "in-progress")).map(item => item.project) : [])
+    return groups.filter(head => !head.empty).map(head => {
+      const { all, done } = head, overdue = late.get(head.value) ?? 0, name: Words = head.value === null ? pair(taskKind.fields.project.none) : asWritten(head.label)
+      return { id: String(head.value ?? ""), name, more: overdue ? fill(words.progressLate, { all, done, late: overdue }) : fill(words.progress, { all, done }), folded: folds && !mine.has(head.value as Item["project"]) }
+    })
+  }
+
+  parts(rows: readonly Row[]): readonly Group[] {
+    return Object.entries(todayParts).map(([id, name]) => ({ id, name: pair(name), ...this.#more(id as TodayPart, rows) }))
+  }
+  #more(part: TodayPart, rows: readonly Row[]) {
+    const all = this.board.shown.value?.groups.find(head => head.value === part)?.count ?? 0, shown = rows.reduce((sum, row) => sum + Number(row.group === part), 0)
+    return { more: all > shown ? h(Button, { label: fill(words.all, { n: all }), onPress: () => this.board.all(part) }) : counted(all, "项", "task", "tasks") }
+  }
+  today(): readonly Row[] {
+    const seen = new Map<unknown, number>()
+    return this.items().filter(row => { const n = (seen.get(row.group) ?? 0) + 1; seen.set(row.group, n); return row.group === "for-me" || n <= SEVEN })
+  }
+  items(): readonly Row[] { return this.board.shown.value?.rows.filter((row): row is Row => row.kind === "item" && !row.context) ?? [] }
+
+  lanes(): readonly Lane[] {
+    const late = new Map(this.board.counts.value.values["status"]?.map(one => [one.value, one.overdue]))
+    return Object.entries(statuses).map(([id, name]) => {
+      const n = late.get(id) ?? 0
+      return { id, name: pair(name), sign: h(StateMark, { state: id as Status, words: "none" }), folded: id === "done" || id === "canceled", ...n > 0 && { more: fill(words.lateIn, { n }) } }
+    })
+  }
+  lane = (row: Row) => row.item.row.status
+  part = (row: Row) => whenOf(row.item, this.board.today.peek())
+}
+export const whens: readonly Group[] = [
+  { id: "overdue", name: ["逾期", "Overdue"] }, { id: "week", name: ["7 天内", "Within 7 days"] }, { id: "later", name: ["以后", "Later"] }, { id: "none", name: ["没有日期", "No date"] },
+  { id: "just", name: ["最近 7 天", "In the last 7 days"] }, { id: "before", name: ["更早", "Earlier"] },
+]
