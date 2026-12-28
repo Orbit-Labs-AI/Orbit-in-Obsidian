@@ -68,7 +68,6 @@ export interface RowSource<T> {
   readonly fields: Readonly<Record<string, Field<T>>>
   readonly context?: FilterContext
   match?(item: T, search: string): boolean
-  state?(item: T): "open" | HiddenState
   readonly states?: Readonly<Partial<Record<HiddenState, Readonly<Record<string, readonly Value[]>>>>>
   readonly finished?: string
   readonly reparent?: boolean

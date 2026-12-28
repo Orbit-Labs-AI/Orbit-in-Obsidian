@@ -76,7 +76,7 @@ export function query<T>(source: RowSource<T>, view: BoardView, issues: BoardIss
     }
     return false
   }
-  const stateMatchers = source.state ? [] : hiddenStates.flatMap(state => {
+  const stateMatchers = hiddenStates.flatMap(state => {
     const rules = source.states?.[state]
     if (!rules) return []
     const checks = Object.entries(rules).flatMap(([name, values]) => {
@@ -91,30 +91,25 @@ export function query<T>(source: RowSource<T>, view: BoardView, issues: BoardIss
     })
     return checks.length ? [{ state, test: (item: T) => checks.some(check => check(item)) }] : []
   })
-  const stateOf = source.state ?? ((item: T): "open" | HiddenState => {
+  const stateOf = (item: T): "open" | HiddenState => {
     for (const matcher of stateMatchers) if (matcher.test(item)) return matcher.state
     return "open"
-  })
-  const done = view.done === "all" || requested("done") ? Infinity : Math.max(0, Math.floor(view.done ?? 0))
+  }
+  const doneLimit = view.done === "all" || requested("done") ? Infinity : Math.max(0, Math.floor(view.done ?? 0))
   const canceled = view.showCanceled || requested("canceled")
   const archived = requested("archived")
-  let shownDone = 0
-  function include(item: T) {
+  const finished = source.finished ? fieldOf(source, source.finished) : undefined
+  function classify(item: T): "open" | HiddenState | null {
     for (const filter of filters) {
       if (filter.test(item)) continue
       hidden.filters[filter.name]!++
-      return false
+      return null
     }
     if (search && !match(item, search)) {
       hidden.search++
-      return false
+      return null
     }
-    const state = stateOf(item)
-    if ((state === "done" && shownDone++ >= done) || (state === "canceled" && !canceled) || (state === "archived" && !archived)) {
-      hidden[state]++
-      return false
-    }
-    return true
+    return stateOf(item)
   }
   const order = (view.order ?? []).flatMap(({ field: name, direction }) => {
     const field = resolve(name)
@@ -126,5 +121,5 @@ export function query<T>(source: RowSource<T>, view: BoardView, issues: BoardIss
     }
     return [{ key, compareValues }]
   })
-  return { include, hidden, order, resolve }
+  return { classify, hidden, order, resolve, doneLimit, canceled, archived, finished }
 }

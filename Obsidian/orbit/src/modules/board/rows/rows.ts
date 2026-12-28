@@ -111,9 +111,54 @@ function compareIssues(a: BoardIssue, b: BoardIssue): number {
   return 0
 }
 
+interface DoneCandidate<T> {
+  readonly node: Branch<T>
+  readonly index: number
+  readonly value: Value
+}
+
+function latestDone<T>(candidates: DoneCandidate<T>[], limit: number, compareDesc: (a: Value, b: Value) => number): DoneCandidate<T>[] {
+  if (candidates.length <= limit) return candidates
+  const better = (a: DoneCandidate<T>, b: DoneCandidate<T>) => {
+    const delta = compareDesc(a.value, b.value)
+    return delta !== 0 ? delta < 0 : a.index < b.index
+  }
+  const heap: DoneCandidate<T>[] = []
+  for (const candidate of candidates) {
+    if (heap.length < limit) {
+      let i = heap.length
+      heap.push(candidate)
+      while (i > 0) {
+        const parent = (i - 1) >> 1
+        if (!better(heap[parent]!, heap[i]!)) break
+        const swap = heap[parent]!
+        heap[parent] = heap[i]!
+        heap[i] = swap
+        i = parent
+      }
+    } else if (better(candidate, heap[0]!)) {
+      heap[0] = candidate
+      let i = 0
+      while (true) {
+        const left = i * 2 + 1
+        const right = left + 1
+        let worst = i
+        if (left < limit && better(heap[worst]!, heap[left]!)) worst = left
+        if (right < limit && better(heap[worst]!, heap[right]!)) worst = right
+        if (worst === i) break
+        const swap = heap[i]!
+        heap[i] = heap[worst]!
+        heap[worst] = swap
+        i = worst
+      }
+    }
+  }
+  return heap
+}
+
 export function boardRows<T>(items: readonly T[], source: RowSource<T>, view: RowView, previous?: BoardRows<T>): BoardRows<T> {
   const issues: BoardIssue[] = []
-  const { include, hidden, order, resolve } = query(source, view, issues)
+  const { classify, hidden, order, resolve, doneLimit, canceled, archived, finished } = query(source, view, issues)
   const reuse = reuseRows(previous)
   const levels = view.levels !== false
   const collapsed = (key: string) => view.collapsed?.[key] === true
@@ -124,8 +169,8 @@ export function boardRows<T>(items: readonly T[], source: RowSource<T>, view: Ro
   const lanes = axis(view.swimlane ? resolve(view.swimlane) : undefined, totals)
   const byGroup = new Map<Value, Map<Value, Bucket<T>>>()
   const nodes = forest(items, source, order, issues)
-  for (const node of nodes) {
-    if (!include(node.item)) continue
+
+  function accept(node: Branch<T>) {
     const group = groups.value(node.item)
     const swimlane = lanes.value(node.item)
     let column = byGroup.get(group)
@@ -150,6 +195,44 @@ export function boardRows<T>(items: readonly T[], source: RowSource<T>, view: Ro
       laneTotal.sums[name]! += value
       cell.sums[name]! += value
     }
+  }
+
+  let shownDone = 0
+  const doneCandidates: DoneCandidate<T>[] = []
+  const rankFinished = finished !== undefined && doneLimit > 0 && doneLimit < Infinity
+  for (let i = 0; i < nodes.length; i++) {
+    const node = nodes[i]!
+    const state = classify(node.item)
+    if (state === null) continue
+    if (state === "canceled" && !canceled) {
+      hidden.canceled++
+      continue
+    }
+    if (state === "archived" && !archived) {
+      hidden.archived++
+      continue
+    }
+    if (state === "done") {
+      if (doneLimit === 0) {
+        hidden.done++
+        continue
+      }
+      if (rankFinished) {
+        doneCandidates.push({ node, index: i, value: first(finished.read(node.item)) })
+        continue
+      }
+      if (shownDone >= doneLimit) {
+        hidden.done++
+        continue
+      }
+      shownDone++
+    }
+    accept(node)
+  }
+  if (doneCandidates.length) {
+    const kept = latestDone(doneCandidates, doneLimit, valueOrder(finished!, true))
+    hidden.done += doneCandidates.length - kept.length
+    for (const entry of kept) accept(entry.node)
   }
   const tree = preorder(nodes)
   const path: Branch<T>[] = []

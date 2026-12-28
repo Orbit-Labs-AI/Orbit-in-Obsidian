@@ -218,12 +218,15 @@ test("Archived and closed states come from the source, never hardcoded literals;
   assert.equal(onlyClosed.hidden.done, 0)
   assert.equal(onlyClosed.hidden.archived, 1)
 
-  const customState: RowSource<RecordItem> = {
-    ...declared,
-    state: r => r.archived ? "archived" : r.status === "closed" ? "done" : r.status === "dropped" ? "canceled" : "open",
+  const statusArchived: RowSource<{ id: string; status: string }> = {
+    id: r => r.id,
+    fields: { status: { read: r => r.status } },
+    states: { done: { status: ["done"] }, archived: { status: ["archived"] } },
   }
-  assert.deepEqual(boardRows(items, customState, { filters: { archived: [true] } }).cells[0]!.rows.map(r => r.id), ["a1"])
-  assert.deepEqual(boardRows(items, customState, { filters: { status: ["closed"] } }).cells[0]!.rows.map(r => r.id), ["d1"])
+  assert.deepEqual(
+    boardRows([{ id: "a", status: "archived" }, { id: "b", status: "todo" }], statusArchived, { filters: { status: ["archived"] } }).cells[0]!.rows.map(r => r.id),
+    ["a"],
+  )
 
   const excluded = boardRows(items, declared, { filters: { status: { not: ["open"] } } })
   assert.equal(excluded.count, 0)
@@ -291,4 +294,46 @@ test("With levels off, elsewhere stays empty; sibling context splits cards; head
   assert.notEqual(second.groups[0], first.groups[0])
   assert.equal(second.groups[0]!.sums.estimate, 58)
   assert.equal(second.groups[1], first.groups[1])
+})
+
+test("With finished declared, view.done picks the latest-finished items regardless of view order and never leaks input order", () => {
+  interface TimedTask { id: string; status: string; estimate: number; finished?: string | null }
+  const timedSource: RowSource<TimedTask> = {
+    id: t => t.id,
+    states: { done: { status: ["done"] }, canceled: { status: ["canceled"] } },
+    finished: "finished",
+    fields: {
+      status: { read: t => t.status },
+      estimate: { read: t => t.estimate, sum: true },
+      finished: { read: t => t.finished },
+    },
+  }
+  const records: TimedTask[] = [
+    { id: "open1", status: "open", estimate: 10 },
+    { id: "old", status: "done", estimate: 1, finished: "2026-12-01" },
+    { id: "mid", status: "done", estimate: 2, finished: "2026-12-15" },
+    { id: "newest", status: "done", estimate: 50, finished: "2026-12-28" },
+    { id: "recent", status: "done", estimate: 30, finished: "2026-12-25" },
+    { id: "undated", status: "done", estimate: 0, finished: null },
+  ]
+  const view: BoardView = { done: 2, order: [{ field: "estimate", direction: "asc" }] }
+  const forward = boardRows(records, timedSource, view)
+  const backward = boardRows(records.slice().reverse(), timedSource, view)
+  assert.deepEqual(forward.cells[0]!.rows.map(r => r.id), ["open1", "recent", "newest"])
+  assert.deepEqual(backward.cells[0]!.rows.map(r => r.id), ["open1", "recent", "newest"])
+  assert.equal(forward.hidden.done, 3)
+
+  const tied: TimedTask[] = [
+    { id: "b", status: "done", estimate: 5, finished: "2026-12-20" },
+    { id: "a", status: "done", estimate: 5, finished: "2026-12-20" },
+    { id: "c", status: "done", estimate: 1, finished: null },
+  ]
+  const tieF = boardRows(tied, timedSource, { done: 1 })
+  const tieR = boardRows(tied.slice().reverse(), timedSource, { done: 1 })
+  assert.deepEqual(tieF.cells[0]!.rows.map(r => r.id), ["a"])
+  assert.deepEqual(tieR.cells[0]!.rows.map(r => r.id), ["a"])
+
+  const allByFilter = boardRows(records, timedSource, { done: 1, filters: { status: ["done"] } })
+  assert.equal(allByFilter.count, 5)
+  assert.equal(allByFilter.hidden.done, 0)
 })
