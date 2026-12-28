@@ -60,7 +60,7 @@ export const Segmented = component({
       createElement("span", { class: "orbit", id: ui.id("label"), hidden: true }, ui.say(label)),
       options.map((option, index) => createElement("button", {
         ...ui.at("option", { blocked: Boolean(option.blocked) }), key: option.id, type: "button", role: "radio", "aria-checked": index === chosen,
-        "aria-disabled": option.blocked ? true : undefined, tabIndex: index === Math.max(0, chosen) ? 0 : -1, "data-first": index === chosen && along === "column" ? "" : undefined,
+        "aria-disabled": option.blocked ? true : undefined, "aria-describedby": option.blocked ? ui.id(`why-${option.id}`) : undefined, tabIndex: index === Math.max(0, chosen) ? 0 : -1, "data-first": index === chosen && along === "column" ? "" : undefined,
         onClick: () => { if (option.blocked) return; value.value = option.id; onPick?.(option.id); },
       },
       along === "column" && createElement("i", ui.at("ring")),
@@ -68,6 +68,6 @@ export const Segmented = component({
       createElement("span", { ...ui.at("words"), "data-words": ui.say(option.label) }, ui.say(option.label),
         option.count !== undefined && createElement("span", ui.at("count"), " ", option.count),
         option.note && along === "column" && createElement("span", ui.at("note"), ui.say(option.note)),
-        option.blocked && along === "column" && createElement("span", ui.at("note"), ui.say(option.blocked))))));
+        option.blocked && createElement("span", { ...ui.at("note"), id: ui.id(`why-${option.id}`), hidden: along === "row" }, ui.say(option.blocked))))));
   };
 });

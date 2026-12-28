@@ -106,6 +106,14 @@ export const words: readonly Proof[] = [
       await screen.click(await screen.at("#shelf [role=radio]", 0));
     }
   } },
+  { name: "an option that cannot be chosen says why, stays reachable and is not chosen", async run({ screen }) {
+    await shelf(screen, "segmented", 2);
+    await screen.key("Tab"); await screen.key("ArrowRight");
+    const { role, name, description, disabled } = await heard(screen);
+    assert.deepEqual([role, name.replace(/\s+/g, ""), description, disabled], ["radio", "语义", "索引还在建立，大约还要 3 分钟", true]);
+    await screen.key("Enter");
+    assert.equal(await screen.run(() => document.activeElement!.getAttribute("aria-checked")), "false");
+  } },
   { name: "a filter says whether it is on, and one in effect is removed with Delete", async run({ screen }) {
     await shelf(screen, "filter-chip", 0);
     await screen.key("Tab"); await screen.key("Tab");
