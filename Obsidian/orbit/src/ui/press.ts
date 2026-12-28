@@ -1,34 +1,59 @@
 import { state, type Ground, type Live } from "./component.ts";
+import { Layer } from "./layers.ts";
 import type { Life } from "./life.ts";
 import type { Words } from "./words.ts";
 
 /** Work that ends sooner than this needs no sign that it is under way. */
 const SLOW_MS = 150;
 
-type Pressed = { readonly onPress: () => unknown; readonly blocked: Words | undefined };
-export type Pressing = { readonly busy: Live<boolean>; readonly slow: Live<boolean>; press(): void };
+/** What was pressed, where it stands, and the life of its component, which owns whatever opens beside it. */
+export type From = { readonly at: Element; readonly ground: Ground; readonly life: Life };
+/** A press that opens a layer. It is a value, so the button can say beforehand what will open. */
+export type Opens = ((from: From) => Layer | null) & { readonly opens: "menu" | "dialog" };
+export const opensOf = (onPress: unknown): Opens["opens"] | undefined => (onPress as Partial<Opens>).opens;
 
-/** One press does the work once: while a promise is under way it takes no second one, and a failure is told, not swallowed. */
+type Pressed = { readonly onPress: (from: From) => unknown; readonly blocked: Words | undefined };
+export type Pressing = {
+  readonly busy: Live<boolean>;
+  readonly slow: Live<boolean>;
+  press(event: Event): void;
+  /** What a screen reader hears about the layer that this press opens. */
+  popup(): { readonly "aria-haspopup"?: Opens["opens"]; readonly "aria-expanded"?: boolean };
+};
+
+/** One press does the work once: while a promise is under way it takes no second one, and a failure is told, not swallowed. What a press has opened, the next one closes. */
 export function pressing(ui: { readonly life: Life; readonly ground: Ground }, now: () => Pressed): Pressing {
-  const busy = state(false), slow = state(false);
+  const busy = state(false), slow = state(false), open = state(false);
+  let layer: Layer | null = null;
   return {
     busy, slow,
-    press() {
+    press(event) {
       const { onPress, blocked } = now();
       if (busy.peek() || blocked) return;
+      if (layer?.open) return layer.close("closed");
       let work: unknown;
-      try { work = onPress(); } catch (error) { return ui.ground.report(error); }
+      try { work = onPress({ at: event.currentTarget as Element, ground: ui.ground, life: ui.life }); } catch (error) { return ui.ground.report(error); }
+      if (work instanceof Layer) {
+        layer = work;
+        open.value = true;
+        work.life.own(() => { open.value = false; });
+        return;
+      }
       if (typeof work !== "object" || work === null || !("then" in work)) return;
       busy.value = true;
       const waits = ui.life.after(SLOW_MS, () => { slow.value = true; });
       void Promise.resolve(work).catch(error => ui.ground.report(error)).finally(() => { waits(); busy.value = slow.value = false; });
     },
+    popup() {
+      const opens = opensOf(now().onPress);
+      return opens ? { "aria-haspopup": opens, "aria-expanded": open.value } : {};
+    },
   };
 }
 
 /** For words that wrap with their sentence, which a real button cannot do: the two keys of a button. */
-export const byKeys = (press: () => void) => (event: KeyboardEvent) => {
+export const byKeys = (press: (event: Event) => void) => (event: KeyboardEvent) => {
   if (event.isComposing || event.key !== "Enter" && event.key !== " ") return;
   event.preventDefault();
-  if (!event.repeat) press();
+  if (!event.repeat) press(event);
 };
