@@ -11,7 +11,7 @@ const notes = collection({ id: "note.notes", key: { id: key("note") }, fields: {
 const write = operation({ id: "note.write", name, what: name, feature, does: "write", agent: "may", says: input => input.title,
   input: shape({ title: text(200), secret: flag(), parent: maybe(key("note")), both: maybe(flag()), moved: maybe(flag()) }),
   output: key("note"), writes: [writes(notes, { create: true })] });
-const rename = operation({ id: "note.rename", name, what: name, feature, does: "write", agent: "may", says: input => input.title,
+const rename = operation({ id: "note.rename", name, what: name, feature, does: "write", agent: "asks", says: input => input.title,
   input: shape({ id: key("note"), title: text(200) }), writes: [writes(notes, { fields: ["title"] })] });
 const titles = operation({ id: "note.titles", name, what: name, feature, does: "read", agent: "may", input: shape({}), output: text(500) });
 const resolve = operation({ id: "note.resolve", name, what: name, feature, does: "write", agent: "may", says: input => input.thread,
@@ -212,6 +212,57 @@ test("team Git must prove that private files and history are excluded before eve
   assert.equal(me.get(notes, made.out)?.title, secret.title);
   assert.equal((await me.travel(made.act!)).is, "only-here");
   await orbit.close();
+});
+
+test("a concurrent common edit does not wait for Git proof; cancelling the private one while it waits leaves no file", async () => {
+  const entered = Promise.withResolvers<void>(), proof = Promise.withResolvers<"excluded">();
+  const { me, disk, orbit } = await start({ carrier: carrier("git"), privacy: { git: () => { entered.resolve(); return proof.promise; } } }, true);
+  const call = me.call(write, secret), cancelled = Promise.resolve(call);
+  await entered.promise;
+  const other = await me.call(write, common);
+  call.cancel();
+  proof.resolve("excluded");
+  await assert.rejects(cancelled, { code: "cancelled" });
+  assert.equal(contents(disk, "private/log/"), "");
+  assert.equal(me.get(notes, other.out)?.title, common.title);
+  await orbit.close();
+});
+
+test("a question to the owner about a private edit, including its title, stays on the device", async () => {
+  const { me, disk, local, orbit } = await start();
+  const made = await me.call(write, secret);
+  const agent = orbit.as({ person: me.by.person, agent: { id: "helper" } }, "tool");
+  await assert.rejects(Promise.resolve(agent.call(rename, { id: made.out, title: "Plan only" }, {
+    key: "please", expect: me.get(notes, made.out)!.$.revision,
+  })), { code: "ask-first" });
+  assert.ok(contents(local, "kernel/device.").includes("Plan only"));
+  assert.ok(!contents(disk).includes("Plan only"));
+  assert.equal(contents(disk, "log/"), "");
+  assert.equal(me.get(notes, made.out)?.title, secret.title);
+  await orbit.close();
+});
+
+test("joining and a new writer keep the two chains independent", async () => {
+  const route = carrier("obsidian-sync");
+  const { me, disk, local, orbit } = await start({ carrier: route });
+  let shared = "", mine = "";
+  for (let i = 0; i < 17; i++) {
+    const [first, second] = await Promise.all([me.call(write, common), me.call(write, secret)]);
+    shared = first.act!;
+    mine = second.act!;
+  }
+  assert.notEqual(shared.split(".")[0], mine.split(".")[0]);
+  await orbit.close();
+  assert.ok([...disk.data.keys()].filter(name => name.includes("/joined.")).length >= 2);
+  const again = await start({ disk, local, carrier: route });
+  const next = await again.me.call(write, common), other = await again.me.call(write, secret);
+  assert.equal((await again.orbit.store.log.find(next.act!))?.after, shared);
+  assert.equal((await again.orbit.store.log.find(other.act!))?.after, mine);
+  assert.equal([...again.me.all(notes, "shared")].length, 18);
+  assert.equal([...again.me.all(notes)].length, 36);
+  assert.ok(!contents(disk, "log/").includes(secret.title));
+  assert.ok(!contents(disk, "private/log/").includes(common.title));
+  await again.orbit.close();
 });
 
 test("a team machine does not index a foreign private folder, including after a profile changes hands", async () => {

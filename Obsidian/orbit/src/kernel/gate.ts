@@ -553,7 +553,7 @@ export class Gate {
         const yes = this.#agreements.get(seal);
         const click = options.press && this.#presses.get(options.press) === seal && this.#presses.delete(options.press);
         if (!key || !options.plan || (!click && !yes)) {
-          if (key) await this.#question(by, operation, plan, now, signal, tx.private || this.#store.privateAct(cause?.act));
+          if (key) await this.#question(by, operation, plan, now, signal);
           throw new Refusal("ask-first", "a personal confirmation is required", plan);
         }
         if (yes) { this.#agreements.delete(seal); because = yes; }
@@ -600,12 +600,12 @@ export class Gate {
     return deviceOnly ? { out } : { out, act: act.act };
   }
 
-  async #question(by: By, operation: Operation, plan: Plan, now: number, signal: AbortSignal, mine: boolean): Promise<void> {
+  async #question(by: By, operation: Operation, plan: Plan, now: number, signal: AbortSignal): Promise<void> {
     const id = "question:" + await this.#store.hash(plan.seal), table = this.#store.table(questions);
     if (table.get(id)) return;
     const set = { by, operation: operation.id, says: plan.says, plan, at: new Date(now).toISOString() };
-    const obsolete = [...this.#store.lookUp.all(questions)].filter(row => row.$.private === mine && expired(row.at, now)).map(row => table.change(row.key, { [GONE]: true }));
-    await this.#store.commit({ by, via: "automatic", op: operation.id, do: [...obsolete, table.change(id, set, true)] }, signal, mine);
+    const obsolete = [...this.#store.lookUp.all(questions)].filter(row => expired(row.at, now)).map(row => table.change(row.key, { [GONE]: true }));
+    await this.#store.commit({ by, via: "automatic", op: operation.id, do: [...obsolete, table.change(id, set, true)] }, signal);
   }
 
   async #look(work: Promise<unknown> | AsyncGenerator<unknown, unknown, void>, call: Call<any, any>, alive?: () => void): Promise<unknown> {

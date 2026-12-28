@@ -118,6 +118,7 @@ export class Log {
         const to = from + batch.length - 1;
         const name = `${writer.folder}/${this.#device}/${writer.name}-${from}-${to}.${await this.#hash(text)}.jsonl`;
         if (writer === this.personal) await this.privacy.check();
+        if (this.#stop.aborted || writer.queue.slice(0, batch.length).some(item => item.signal?.aborted)) continue;
         writer.staging = name;
         await writeWhole(local, ORIGIN + sum, this.#device);
         try { await writeWhole(disk, name, text); } catch (error) {
