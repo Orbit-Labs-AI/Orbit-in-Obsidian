@@ -70,6 +70,21 @@ test("the cursor stays where the person writes, also at the end of the block tha
   assert.ok(pane!.text.includes("was built? Please hurry.\n\nAbout a third"))
 })
 
+test("what is typed at once before and directly behind an answer are steps of undo of their own", { tags: ["docmodel.drafts", "docmodel.undo-own"] }, async () => {
+  const { panes: [pane], draft } = await desk(1), one = await draft("@ao", "one")
+  typeAfter(pane!, "was built?", " Now")
+  one.push("A third.")
+  written(await one.finish())
+  const answered = pane!.text
+  typeAfter(pane!, "A third.", " Or so")
+  pane!.undo()
+  assert.equal(pane!.text, answered)
+  pane!.undo()
+  assert.equal(pane!.text, TEXT.replace("was built?", "was built? Now"))
+  pane!.undo()
+  assert.equal(pane!.text, TEXT)
+})
+
 test("several answers at once: at one place in the order in which they began, one dropped, one in another block", { tags }, async () => {
   const { panes: [pane], draft } = await desk(1), all = [await draft("@ao", "a"), await draft("@ao", "b"), await draft("@ao", "c"), await draft("The first", "d", { where: "instead" })] as const
   all.forEach((one, i) => one.push("Answer " + "ABCD"[i] + "."))
