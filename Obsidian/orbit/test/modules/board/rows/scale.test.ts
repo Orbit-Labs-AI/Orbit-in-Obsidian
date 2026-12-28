@@ -1,14 +1,14 @@
 import { strict as assert } from "node:assert"
 import { test } from "node:test"
 import { boardRows } from "../../../../src/modules/board/rows/rows.ts"
-import type { BoardSource, BoardView } from "../../../../src/modules/board/rows/types.ts"
+import type { BoardView, RowSource } from "../../../../src/contracts/board.ts"
 
 test("10,000 things, five levels, two groupings: one edited leaf replaces only its own row", t => {
   const items = Array.from({ length: 10_000 }, (_, i) => ({
     id: String(i), parent: i % 5 ? String(i - 1) : null, title: "周报 " + i,
     project: "p" + (Math.floor(i / 5) % 7), status: i % 11 ? "todo" : "waiting", estimate: i % 7,
   }))
-  const source: BoardSource<typeof items[number]> = {
+  const source: RowSource<typeof items[number]> = {
     id: item => item.id, parent: item => item.parent,
     fields: {
       project: { read: item => item.project },
@@ -17,7 +17,7 @@ test("10,000 things, five levels, two groupings: one edited leaf replaces only i
     },
   }
   const view: BoardView = {
-    version: 1, group: "project", swimlane: "status", order: [{ field: "estimate" }], filters: { estimate: { from: 0 } },
+    group: "project", swimlane: "status", order: [{ field: "estimate" }], filters: { estimate: { from: 0 } },
   }
   const start = performance.now()
   const first = boardRows(items, source, view)

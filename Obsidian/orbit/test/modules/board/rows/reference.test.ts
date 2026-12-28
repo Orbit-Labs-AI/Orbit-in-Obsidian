@@ -1,7 +1,7 @@
 import { strict as assert } from "node:assert"
 import { test } from "node:test"
 import { boardRows } from "../../../../src/modules/board/rows/rows.ts"
-import type { BoardSource, BoardView } from "../../../../src/modules/board/rows/types.ts"
+import type { BoardView, RowSource } from "../../../../src/contracts/board.ts"
 
 interface Thing {
   id: string
@@ -12,7 +12,7 @@ interface Thing {
   waiting: boolean
 }
 
-const source: BoardSource<Thing> = {
+const source: RowSource<Thing> = {
   id: t => t.id, parent: t => t.parent,
   states: { done: { status: ["done"] } },
   fields: {
@@ -67,7 +67,7 @@ test("Seeded workspaces agree with checking each possible cell and tracing every
     const descending = !!draw(2)
     const done = draw(6)
     const view: BoardView = {
-      version: 1, group: "project", swimlane: "status", done, levels,
+      group: "project", swimlane: "status", done, levels,
       filters: waiting ? { waiting: [true] } : {}, order: [{ field: "estimate", direction: descending ? "desc" : "asc" }],
     }
     const result = boardRows(items.slice().reverse(), source, view)

@@ -41,6 +41,12 @@ test("A filter accepts only its declared forms, including missing fields, number
   assert.equal(compileFilter({ from: 3 })([0, 3]), true)
   assert.equal(compileFilter({ not: ["a"] })(["a", "b"]), false)
   assert.equal(compileFilter([])("any"), false)
+  for (const nonFinite of [NaN, Infinity, -Infinity]) {
+    assert.equal(compileFilter([null])(nonFinite), true)
+    assert.equal(compileFilter({ not: [null] })(nonFinite), false)
+    assert.equal(compileFilter({ from: 0 })(nonFinite), false)
+    assert.equal(compileFilter({ to: 100 })(nonFinite), false)
+  }
 })
 
 test("My agents expands at read time; a reader with no agents never sees everyone's work", () => {
