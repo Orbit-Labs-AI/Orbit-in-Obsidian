@@ -143,17 +143,31 @@ const PaneBlock = component({
   role: "region",
   keys: [],
   states: { rest: ["展开", "Expanded"], collapsed: ["收起", "Collapsed"] },
-}, () => {
+}, ui => {
   const showOverflow = state(false);
-  const openState = state(true);
+  const openState = state(!ui.props.peek().collapsed);
+  let lastCollapsed = ui.props.peek().collapsed;
+  let syncing = false;
+  ui.life.own(openState.subscribe(isOpen => {
+    if (syncing) return;
+    const wantCollapsed = !isOpen;
+    if (wantCollapsed !== lastCollapsed) {
+      const { listing, stay } = ui.props.peek();
+      lastCollapsed = wantCollapsed;
+      void stay.call(togglePane, { pane: listing.pane.id, collapsed: wantCollapsed });
+    }
+  }));
   return ({ listing, collapsed, forcedVisible, hasAgentPane, activeScope, sortOrder, search, chosen, stay, engine, onClearSearch, onInspect }) => {
     const pane = listing.pane;
     const paneTitle: Words = [pane.name.zh, pane.name.en];
     const visibleFolders = showOverflow.value ? listing.topFolders : listing.topFolders.slice(0, MAX_SWITCHER_CHIPS);
     const overflowCount = Math.max(0, listing.topFolders.length - MAX_SWITCHER_CHIPS);
 
-    if (openState.peek() === collapsed) {
+    if (collapsed !== lastCollapsed) {
+      lastCollapsed = collapsed;
+      syncing = true;
       openState.value = !collapsed;
+      syncing = false;
     }
 
     const orders: readonly [SortOrder, Words][] = [
@@ -188,9 +202,7 @@ const PaneBlock = component({
       ? h(EmptyState, { reason: fill(W.emptySearch, { q: search.trim() }), kind: "filtered", primary: { label: W.clearFilter, onPress: onClearSearch } })
       : h(EmptyState, { reason: W.emptyPane });
 
-    const onToggleOpen = () => {
-      void stay.call(togglePane, { pane: pane.id, collapsed: !collapsed });
-    };
+
 
     const switcher: Child = listing.topFolders.length > 0
       ? h(ActionRow, { label: W.switcherLabel }, [
@@ -230,10 +242,7 @@ const PaneBlock = component({
       title: paneTitle,
       summary: fill(W.countItems, { n: listing.rows.length }),
       open: openState,
-      action: h(Toolbar, { label: W.paneToolsLabel, actions: ([
-        ...paneTools,
-        { id: "fold", icon: collapsed ? "chevron-right" : "chevron-down", label: paneTitle, onPress: onToggleOpen },
-      ] as readonly ToolbarAction[]) }),
+      action: h(Toolbar, { label: W.paneToolsLabel, actions: paneTools }),
     }, [
       forcedVisible && h(AlertBar, { tone: "warn", text: W.forcedCatchAll }),
       switcher,
@@ -447,6 +456,26 @@ export function drawSplitView(surface: Surface<Screen, Stay>, engine: SplitEngin
         );
       }
     });
+
+    bodyItems.push(
+      h(Native, {
+        key: "split-live-region",
+        mount: (hostEl: HTMLElement) => {
+          const doc = ground.win.peek().document;
+          const live = doc.createElement("span");
+          live.className = "orbit-split-sr-only";
+          live.setAttribute("role", "status");
+          live.setAttribute("aria-live", "polite");
+          live.textContent = announce.peek();
+          const stopAnnounce = announce.subscribe(text => { live.textContent = text; });
+          hostEl.replaceChildren(live);
+          return () => {
+            stopAnnounce();
+            live.remove();
+          };
+        },
+      }),
+    );
 
     const stats = current.stats;
     const foot = h(FootLine, {}, [

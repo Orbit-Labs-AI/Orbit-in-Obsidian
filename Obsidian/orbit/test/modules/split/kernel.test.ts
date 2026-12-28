@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import {
   check, createInPane, createSnapshot, expandAll, focusMemberFolder, hookDegradedSignal, inspectPath,
-  listHistory, listPanes, markKind, openAgent, places, restoreSnapshot, reveal, scopePane, setSort,
+  listHistory, listPanes, markKind, moveDeviceRulesToVault, openAgent, panes, places, restoreSnapshot, reveal, scopePane, setSort,
   splitChangedSignal, splitHost, splitModule, status, switchSection, toggleKindVisibility, togglePane,
   toggleUnified, undoDeviceChange, updatePane, updateRules,
   type SplitHostAdapter,
@@ -258,6 +258,101 @@ test("pane options, folder scoping, unified view, create-in-pane, member folders
   assert.ok(folderIds.includes("split.menu-show-agent-notes"));
   assert.ok(!multiIds.includes("split.menu-new-note"), "single-folder actions must not appear in files-multi");
   assert.ok(!fileIds.includes("split.menu-move-to-folder"), "disk move menu entry omitted in first half");
+
+  // When Agent pane is hidden, guard.may omits invisible-destination menus & commands (split.md §2.3)
+  await world.finish(orbit.me.call(updatePane, { action: "hide", pane: "agent", scope: "device" }));
+  const hiddenFileIds = linesOf(offers, allWays, "file", { path: "Notes/plan.md" }, press).map(l => l.id);
+  const hiddenFolderIds = linesOf(offers, allWays, "folder", { path: "Notes" }, press).map(l => l.id);
+  const hiddenMultiIds = linesOf(offers, allWays, "files-multi", { paths: ["Notes/plan.md", "Drafts/idea.md"] }, press).map(l => l.id);
+  const hiddenCmdIds = linesOf(offers, allWays, "commands", undefined, press).map(l => l.id);
+  for (const agentOnly of ["split.menu-switch-agent", "split.menu-mark-log", "split.menu-mark-agent-note"]) {
+    assert.ok(!hiddenFileIds.includes(agentOnly), `file menu must omit ${agentOnly} when Agent pane hidden`);
+    assert.ok(!hiddenFolderIds.includes(agentOnly), `folder menu must omit ${agentOnly} when Agent pane hidden`);
+    assert.ok(!hiddenMultiIds.includes(agentOnly), `files-multi menu must omit ${agentOnly} when Agent pane hidden`);
+  }
+  assert.ok(!hiddenCmdIds.includes("split.move-to-agent"), "commands must omit split.move-to-agent when Agent pane hidden");
+  assert.ok(hiddenFileIds.includes("split.menu-switch-human"), "Human switch stays offered");
+  assert.ok(hiddenFolderIds.includes("split.menu-new-note"), "New note stays offered");
+
+  await world.finish(orbit.me.call(updatePane, { action: "show", pane: "agent", scope: "device" }));
+  const restoredFileIds = linesOf(offers, allWays, "file", { path: "Notes/plan.md" }, press).map(l => l.id);
+  assert.ok(restoredFileIds.includes("split.menu-switch-agent"), "Agent menu returns once Agent pane is shown");
+});
+
+test("moveDeviceRulesToVault and restoreSnapshot cross space+device cleanly via reach, and updatePane supports ops.undo and two-device merge", { tags: ["split.section-rules", "split.section-history", "split.manage-panes"] }, async () => {
+  const { world, orbit } = await openSplit();
+
+  // Private path in device rules refuses moveDeviceRulesToVault before touching vault
+  await world.finish(orbit.me.call(switchSection, { paths: ["Private/diary.md"], section: "agent", scope: "device" }));
+  await assert.rejects(
+    world.finish(orbit.me.call(moveDeviceRulesToVault, {})),
+    { code: "private-in-vault" },
+  );
+  await world.finish(orbit.me.call(undoDeviceChange, {}));
+
+  // Non-private device rules move cleanly to vault and clear device rules
+  await world.finish(orbit.me.call(switchSection, { paths: ["Drafts/idea.md"], section: "agent", scope: "device" }));
+  await world.finish(orbit.me.call(updateRules, {
+    scope: "device",
+    patterns: [{ pattern: "*.scratch.md", target: "agent", negated: false, foldersOnly: false }],
+  }));
+  const snap = (await world.finish(orbit.me.call(createSnapshot, { name: "With device rules" }))).out.snapshot;
+
+  const moved = (await world.finish(orbit.me.call(moveDeviceRulesToVault, {}))).out;
+  assert.equal(moved.patterns, 1);
+  assert.equal(moved.places, 1);
+  assert.equal(orbit.me.get(places, "Drafts/idea.md")?.section, "agent");
+  assert.equal((await world.finish(orbit.me.call(inspectPath, { path: "Notes/temp.scratch.md" }))).out.section, "agent");
+
+  // Mutate both vault and device rules, then restoreSnapshot restores BOTH vault and device rules
+  await world.finish(orbit.me.call(switchSection, { paths: ["Drafts/idea.md"], section: "human", scope: "vault" }));
+  await world.finish(orbit.me.call(updateRules, { scope: "vault", patterns: [] }));
+  assert.equal((await world.finish(orbit.me.call(inspectPath, { path: "Drafts/idea.md" }))).out.section, "human");
+  assert.equal((await world.finish(orbit.me.call(inspectPath, { path: "Notes/temp.scratch.md" }))).out.section, "human");
+
+  await world.finish(orbit.me.call(restoreSnapshot, { snapshot: snap }));
+  assert.equal((await world.finish(orbit.me.call(inspectPath, { path: "Drafts/idea.md" }))).out.section, "agent");
+  assert.equal((await world.finish(orbit.me.call(inspectPath, { path: "Notes/temp.scratch.md" }))).out.section, "agent");
+
+  // Verdict #1: ops.undo of a pane change reverts cleanly while keeping catch-all invariant
+  const createdAct = await world.finish(orbit.me.call(updatePane, {
+    action: "create",
+    name: { zh: "参考", en: "Reference" },
+    section: "human",
+    folders: [{ path: "Drafts", icon: "folder" }],
+  }));
+  assert.equal((await world.finish(orbit.me.call(listPanes, {}))).out.panes.length, 4);
+  await world.finish(orbit.me.call(undo, { act: createdAct.act! }));
+  const afterUndo = (await world.finish(orbit.me.call(listPanes, {}))).out;
+  assert.equal(afterUndo.panes.length, 3);
+  assert.equal(afterUndo.catchAll, "middle");
+
+  // Verdict #8: two devices publishing concurrent pane layouts preserve both panes and catch-all invariant
+  const w2 = new World(30);
+  const hub = new Hub(w2);
+  const fA = memoryFiles({ "Notes/plan.md": "a", "Drafts/x.md": "b" });
+  const fB = memoryFiles({ "Notes/plan.md": "a", "Drafts/x.md": "b" });
+  const devA = new Device(w2, [splitMod], "ann");
+  const devB = new Device(w2, [splitMod], "ben");
+  const orbA = await w2.finish(Orbit.open(devA.host(), [splitMod], { ...devA.setup(), workspace: { kind: "team", name: "Team" }, services: [offer(files, fA.service), offer(splitHost, makeHost())] }));
+  const orbB = await w2.finish(Orbit.open(devB.host(), [splitMod], { ...devB.setup(), workspace: { kind: "team", name: "Team" }, services: [offer(files, fB.service), offer(splitHost, makeHost())] }));
+
+  await w2.finish(orbA.me.call(updatePane, { action: "hide", pane: "upper", scope: "vault" }));
+  await w2.finish(orbB.me.call(updatePane, { action: "hide", pane: "middle", scope: "vault" }));
+  await w2.finish(hub.meet(devA, "git"));
+  await w2.finish(hub.meet(devB, "git"));
+  await w2.finish(hub.meet(devA, "git"));
+  await w2.finish(orbA.still());
+  await w2.finish(orbB.still());
+
+  // Both devices resolve a visible catch-all Human pane and never lose Notes/plan.md even when both Human panes were concurrently hidden
+  assert.ok(orbA.me.get(panes, "default"));
+  const insA = (await w2.finish(orbA.me.call(inspectPath, { path: "Notes/plan.md" }))).out;
+  const insB = (await w2.finish(orbB.me.call(inspectPath, { path: "Notes/plan.md" }))).out;
+  assert.equal(insA.visible, true);
+  assert.equal(insB.visible, true);
+  assert.ok((await w2.finish(orbA.me.call(listPanes, {}))).out.panes.some(p => p.pane.section === "human"));
+  assert.ok((await w2.finish(orbB.me.call(listPanes, {}))).out.panes.some(p => p.pane.section === "human"));
 });
 
 test("filesChanged updates rules on local rename, keeps carrier rename device-local, and takes over ongoing .split-explorer edits", { tags: ["split.section-rules", "split.incremental-refresh"] }, async () => {

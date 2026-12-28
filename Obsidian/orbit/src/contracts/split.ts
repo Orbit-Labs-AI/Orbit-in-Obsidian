@@ -306,6 +306,26 @@ export const paneModes = point<PaneModeData, PaneModeHandler>({
 
 const emptyInput = shape({});
 
+export const applyVaultSnapshot = operation({
+  id: "split.apply-vault-snapshot",
+  feature: "split.section-history",
+  does: "write",
+  agent: "asks",
+  name: { zh: "应用快照中的仓库配置", en: "Apply vault configuration from snapshot" },
+  what: {
+    zh: "将本机快照中的分栏配置、路径分区与仓库通配符规则写回仓库；并发发布的分栏布局保留为冲突。",
+    en: "Writes panes, per-path places, and vault glob patterns from a saved snapshot back to the vault; concurrent pane layouts stay as rival values.",
+  },
+  input: shape({ snapshot: key("split-snapshot") }),
+  output: shape({ restored: flag() }),
+  writes: [
+    writes(panes, { create: true, fields: ["panes"] }),
+    writes(places, { create: true, fields: ["section", "kind"] }),
+    writes(vaultRules, { create: true, fields: ["patterns"] }),
+  ],
+  says: ({ snapshot }, lang, nameOf) => lang === "zh" ? `应用快照“${nameOf(snapshot)}”中的仓库配置` : `Apply vault settings from snapshot "${nameOf(snapshot)}"`,
+});
+
 export const check = operation({
   id: "split.check",
   feature: "split.inspect-path",
@@ -456,6 +476,24 @@ export const markKind = operation({
   says: ({ paths, kind }, lang) => lang === "zh" ? `修改 ${paths.length} 项的 ${kind === "record" ? "Agent 日志" : "Agent 笔记"}标记` : `Toggle ${kind === "record" ? "Agent log" : "Agent note"} mark on ${paths.length} item(s)`,
 });
 
+export const moveDeviceRulesToVault = operation({
+  id: "split.move-device-rules-to-vault",
+  feature: "split.section-rules",
+  does: "reach",
+  agent: "asks",
+  name: { zh: "将本机分区规则移入仓库规则", en: "Move device section rules to vault" },
+  what: {
+    zh: "将这台设备的精确分区与通配符规则合并进仓库共享规则，并清空本机规则（私有路径会被拒绝）。",
+    en: "Merges this device's exact places and glob patterns into shared vault rules and clears device rules; refuses private paths.",
+  },
+  input: emptyInput,
+  output: shape({ patterns: whole(0, 500), places: whole(0, 2_000) }),
+  refuses: {
+    "private-in-vault": { zh: "仓库规则不能包含私有或被忽略路径。", en: "Vault rules may not reference private or ignored paths." },
+  },
+  says: (_input, lang) => lang === "zh" ? "将本机分区规则移入仓库规则" : "Move this-device section rules to vault",
+});
+
 export const openAgent = operation({
   id: "split.open-agent",
   feature: "split.sections",
@@ -481,20 +519,15 @@ export const openHistory = operation({
 export const restoreSnapshot = operation({
   id: "split.restore-snapshot",
   feature: "split.section-history",
-  does: "write",
+  does: "reach",
   agent: "asks",
   name: { zh: "恢复本机分区快照", en: "Restore device split snapshot" },
   what: {
-    zh: "恢复指定的本机分区快照；与其他设备同时发布的分栏配置并列显示为冲突，不会静默覆盖。",
-    en: "Restores a saved device-local split snapshot; layouts published concurrently remain rival values for conflict resolution.",
+    zh: "恢复指定的本机分区快照中的仓库配置与本机规则；与其他设备同时发布的分栏配置并列显示为冲突，不会静默覆盖。",
+    en: "Restores vault configuration and device rules from a saved device-local split snapshot; concurrent pane layouts remain rival values for conflict resolution.",
   },
   input: shape({ snapshot: key("split-snapshot") }),
   output: shape({ restored: flag() }),
-  writes: [
-    writes(panes, { create: true, fields: ["panes"] }),
-    writes(places, { create: true, fields: ["section", "kind"] }),
-    writes(vaultRules, { create: true, fields: ["patterns"] }),
-  ],
   says: ({ snapshot }, lang, nameOf) => lang === "zh" ? `恢复分区快照“${nameOf(snapshot)}”` : `Restore split snapshot "${nameOf(snapshot)}"`,
 });
 
@@ -660,14 +693,15 @@ export const updateRules = operation({
   agent: "asks",
   name: { zh: "保存分区通配符规则", en: "Save file section glob rules" },
   what: {
-    zh: "保存仓库或本机的通配符规则（不支持正则表达式），或将本机规则迁入仓库规则。",
-    en: "Saves vault or device glob rules (regular expressions rejected), or moves this-device rules into vault rules.",
+    zh: "保存仓库或本机的通配符规则与精确路径归属（不支持正则表达式）。",
+    en: "Saves vault or device glob rules and optional exact path places (regular expressions rejected).",
   },
   input: shape({
     scope: ruleScopeType,
     patterns: list(globRuleShape, 500),
     hiddenExceptions: maybe(list(pathText, 500)),
-    moveDeviceToVault: maybe(flag()),
+    places: maybe(named(placeEntryShape, 2_000, pathText)),
+    clearPlaces: maybe(flag()),
   }),
   output: shape({ count: whole(0, 500) }),
   writes: [
@@ -679,9 +713,9 @@ export const updateRules = operation({
     "private-in-vault": { zh: "仓库规则不能包含私有或被忽略路径。", en: "Vault rules may not reference private or ignored paths." },
     "regex-unsupported": { zh: "分区规则仅支持通配符，不支持正则表达式。", en: "Section rules support globs only, not regular expressions." },
   },
-  says: ({ scope, moveDeviceToVault }, lang) => lang === "zh"
-    ? (moveDeviceToVault ? "将本机分区规则移入仓库规则" : `保存${scope === "vault" ? "仓库" : "本机"}分区规则`)
-    : (moveDeviceToVault ? "Move this-device rules to vault rules" : `Save ${scope} file section rules`),
+  says: ({ scope }, lang) => lang === "zh"
+    ? `保存${scope === "vault" ? "仓库" : "本机"}分区规则`
+    : `Save ${scope} file section rules`,
 });
 
 export const settingDefaultMoveScope = setting({
@@ -1107,6 +1141,7 @@ export const viewSplit = view({
 
 export const splitModule = contract({
   id: "split",
+  guards: true,
   name: { zh: "分栏视图", en: "Split view" },
   what: {
     zh: "把文件分栏列出，人和 Agent 的分开。",
@@ -1114,6 +1149,7 @@ export const splitModule = contract({
   },
   collections: [deviceRules, deviceState, panes, places, snapshots, vaultRules],
   operations: {
+    applyVaultSnapshot,
     check,
     createInPane,
     createSnapshot,
@@ -1123,6 +1159,7 @@ export const splitModule = contract({
     listHistory,
     listPanes,
     markKind,
+    moveDeviceRulesToVault,
     openAgent,
     openHistory,
     restoreSnapshot,
