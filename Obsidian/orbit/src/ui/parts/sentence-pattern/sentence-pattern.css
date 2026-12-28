@@ -9,6 +9,9 @@
     font-size: var(--orbit-side);
   }
 
+  .orbit-sentence-pattern-place[data-after] { margin-inline-start: 0.125em; }
+  .orbit-sentence-pattern-place[data-before] { margin-inline-end: 0.125em; }
+
   @supports (text-wrap: pretty) {
     .orbit-sentence-pattern {
       text-wrap: pretty;

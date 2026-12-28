@@ -4,7 +4,7 @@ import { stripTypeScriptTypes } from "node:module";
 import { dirname, extname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 
-const orbit = resolve(import.meta.dirname, "../../..");
+export const orbit = resolve(import.meta.dirname, "../../..");
 const types: Record<string, string> = { ".html": "text/html", ".js": "text/javascript", ".mjs": "text/javascript", ".ts": "text/javascript", ".css": "text/css", ".json": "application/json" };
 const packages: Record<string, string> = {
   preact: "dist/preact.mjs", "preact/hooks": "hooks/dist/hooks.mjs", "@preact/signals": "dist/signals.mjs", "@preact/signals-core": "dist/signals-core.mjs",
@@ -18,6 +18,13 @@ const folderOf = (name: string) => {
   return folder;
 };
 
+/** Where a source or a package lies, by the address under which a page asks for it. */
+export function fileOf(name: string): { readonly file: string; readonly type: string } {
+  const own = Object.keys(packages).find(key => name === `/npm/${key}`), file = own ? join(folderOf(own), packages[own]!) : resolve(orbit, `.${name}`);
+  if (!own && !file.startsWith(orbit)) throw new Error("outside of the package");
+  return { file, type: types[extname(file)] ?? "text/plain" };
+}
+
 /** The one stylesheet as text: what the build does with its imports, without a build. */
 export function styles(file = join(orbit, "src/ui/styles.css")): string {
   return readFileSync(file, "utf8").replace(/@import "(.+?)";/g, (_, name: string) => styles(join(dirname(file), name)));
@@ -30,14 +37,11 @@ export async function serve() {
     response.setHeader("access-control-allow-origin", "*");
     response.setHeader("cache-control", "no-store");
     try {
-      const own = Object.keys(packages).find(key => name === `/npm/${key}`);
-      const file = own ? join(folderOf(own), packages[own]!) : resolve(orbit, `.${name}`);
-      if (!own && !file.startsWith(orbit)) throw new Error("outside of the package");
-      const type = extname(file);
+      const { file, type } = fileOf(name);
       let body: string = name === "/styles.css" ? styles() : readFileSync(file, "utf8");
-      if (type === ".ts") body = stripTypeScriptTypes(body);
-      if (types[type] === "text/javascript") body = body.replace(/((?:from|import)\s*)(["'])([^"'./][^"']*)\2/g, (all, start: string, quote: string, key: string) => packages[key] || given[key] ? `${start}${quote}${given[key] ?? `/npm/${key}`}${quote}` : all);
-      response.setHeader("content-type", types[type] ?? "text/plain").end(body);
+      if (extname(file) === ".ts") body = stripTypeScriptTypes(body);
+      if (type === "text/javascript") body = body.replace(/((?:from|import)\s*)(["'])([^"'./][^"']*)\2/g, (all, start: string, quote: string, key: string) => packages[key] || given[key] ? `${start}${quote}${given[key] ?? `/npm/${key}`}${quote}` : all);
+      response.setHeader("content-type", type).end(body);
     } catch (error) {
       response.writeHead(404).end(String(error));
     }

@@ -35,25 +35,32 @@ import { examples as treeTable } from "./parts/tree-table/examples.ts";
 import { TreeTable } from "./parts/tree-table/tree-table.ts";
 import { examples as unfoldingAction } from "./parts/unfolding-action/examples.ts";
 import { UnfoldingAction } from "./parts/unfolding-action/unfolding-action.ts";
+import type { Words } from "./words.ts";
+
+/** The seven groups of the stock, in the order in which one looks for something. */
+export const groups = {
+  words: ["文字与标记", "Words and marks"], actions: ["操作", "Actions"], fields: ["输入与字段", "Fields"], layers: ["浮层", "Layers above the page"],
+  lists: ["列表与数据", "Lists and data"], charts: ["统计图", "Charts"], patterns: ["整块模式", "Whole patterns"],
+} as const satisfies Record<string, Words>;
 
 /** Every component with its examples, for the gallery, the checks, the wiki and agents. The product itself does not load it. */
-export const stock: readonly { readonly declaration: Declaration; readonly examples: readonly Example[] }[] = [
-  { declaration: IconButton.declaration, examples: iconButton },
-  { declaration: EditableWord.declaration, examples: editableWord },
-  { declaration: SentencePattern.declaration, examples: sentencePattern },
-  { declaration: ItemLink.declaration, examples: itemLink },
-  { declaration: StateMark.declaration, examples: stateMark },
-  { declaration: PersonMark.declaration, examples: personMark },
-  { declaration: Time.declaration, examples: time },
-  { declaration: Chip.declaration, examples: chip },
-  { declaration: Metric.declaration, examples: metric },
-  { declaration: KeyHint.declaration, examples: keyHint },
-  { declaration: UnfoldingAction.declaration, examples: unfoldingAction },
-  { declaration: Toolbar.declaration, examples: toolbar },
-  { declaration: Button.declaration, examples: button },
-  { declaration: Segmented.declaration, examples: segmented },
-  { declaration: FilterChip.declaration, examples: filterChip },
-  { declaration: TextField.declaration, examples: textField },
-  { declaration: Dialog.declaration, examples: dialog },
-  { declaration: TreeTable.declaration, examples: treeTable },
+export const stock: readonly { readonly group: keyof typeof groups; readonly declaration: Declaration; readonly examples: readonly Example[] }[] = [
+  { group: "actions", declaration: IconButton.declaration, examples: iconButton },
+  { group: "words", declaration: EditableWord.declaration, examples: editableWord },
+  { group: "words", declaration: SentencePattern.declaration, examples: sentencePattern },
+  { group: "words", declaration: ItemLink.declaration, examples: itemLink },
+  { group: "words", declaration: StateMark.declaration, examples: stateMark },
+  { group: "words", declaration: PersonMark.declaration, examples: personMark },
+  { group: "words", declaration: Time.declaration, examples: time },
+  { group: "words", declaration: Chip.declaration, examples: chip },
+  { group: "words", declaration: Metric.declaration, examples: metric },
+  { group: "words", declaration: KeyHint.declaration, examples: keyHint },
+  { group: "actions", declaration: UnfoldingAction.declaration, examples: unfoldingAction },
+  { group: "actions", declaration: Toolbar.declaration, examples: toolbar },
+  { group: "actions", declaration: Button.declaration, examples: button },
+  { group: "actions", declaration: Segmented.declaration, examples: segmented },
+  { group: "actions", declaration: FilterChip.declaration, examples: filterChip },
+  { group: "fields", declaration: TextField.declaration, examples: textField },
+  { group: "layers", declaration: Dialog.declaration, examples: dialog },
+  { group: "lists", declaration: TreeTable.declaration, examples: treeTable },
 ];

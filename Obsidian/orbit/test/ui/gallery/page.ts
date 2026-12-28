@@ -1,38 +1,33 @@
+import { effect } from "@preact/signals";
+import { createElement } from "preact";
+import { state } from "../../../src/ui/component.ts";
+import { mount } from "../../../src/ui/index.ts";
 import type { Language } from "../../../src/ui/words.ts";
+import themes from "../host/themes.json" with { type: "json" };
 import { bench } from "./bench.ts";
-import { openGallery } from "./gallery.ts";
+import { Book, type Settings } from "./book.ts";
 import { pageHost } from "./host.ts";
 
-type Themes = Record<string, Record<string, string>>;
-
-/** The page outside Obsidian: `?theme=minimal-dark&lang=en&font=20` or by the choices on top. */
-export async function start() {
-  const asked = new URLSearchParams(location.search), themes = await (await fetch("../host/themes.json")).json() as Themes;
-  const language = (asked.get("lang") ?? "zh") as Language, theme = asked.get("theme") ?? "default-light";
-  const wear = (name: string) => {
-    document.body.className = `theme-${name.endsWith("-dark") ? "dark" : "light"} mod-macos`;
-    document.body.style.cssText = Object.entries(themes[name] ?? {}).map(([key, value]) => `${key}:${value}`).join(";");
-    if (asked.has("font")) for (const size of ["--font-text-size", "--font-ui-smaller", "--font-ui-small", "--font-ui-medium"]) document.body.style.setProperty(size, `${asked.get("font")}px`);
-  };
-  wear(theme);
-  document.documentElement.lang = language === "zh" ? "zh-CN" : "en";
-  if (!asked.has("bare")) bar(Object.keys(themes), theme, language);
-  const around = pageHost(language), gallery = asked.has("bare") ? null : openGallery(around.host, document.body);
-  Object.assign(window, { orbit: { ...bench(around), gallery, wear } });
+/** Puts on a recorded theme, and a size of text that a person has chosen. */
+function wear(name: string, size: string) {
+  document.body.className = `theme-${name.endsWith("-dark") ? "dark" : "light"} mod-macos`;
+  document.body.style.cssText = Object.entries((themes as Record<string, Record<string, string>>)[name] ?? {}).map(([key, value]) => `${key}:${value}`).join(";");
+  document.body.style.setProperty("--font-text-size", `${size}px`);
 }
 
-function bar(themes: readonly string[], theme: string, language: Language) {
-  const nav = document.createElement("nav");
-  nav.className = "gallery-bar";
-  const choose = (name: string, values: readonly string[], now: string) => {
-    const select = document.createElement("select");
-    select.name = name;
-    for (const value of values) select.append(new Option(value, value, false, value === now));
-    select.onchange = () => { const next = new URLSearchParams(location.search); next.set(name, select.value); location.search = next.toString(); };
-    nav.append(select);
-  };
-  choose("theme", themes, theme);
-  choose("lang", ["zh", "en"], language);
-  choose("font", ["14", "16", "20"], new URLSearchParams(location.search).get("font") ?? "16");
-  document.body.append(nav);
+/** The page outside Obsidian, such as `?theme=minimal-dark&lang=en&size=20&width=360#editable-word`. What is chosen on it stays in its address. */
+export function start() {
+  const asked = new URLSearchParams(location.search), language = (asked.get("lang") ?? "zh") as Language, around = pageHost(language);
+  const bare = asked.has("bare");
+  const settings: Settings = { theme: state(asked.get("theme") ?? (bare ? "default-light" : "orbit-light")), language: around.host.language as Settings["language"], size: state(asked.get("size") ?? "16"), width: state(asked.get("width") ?? ""), page: state(location.hash.slice(1) || "start") };
+  effect(() => { wear(settings.theme.value, settings.size.value); });
+  effect(() => {
+    document.documentElement.lang = settings.language.value === "zh" ? "zh-CN" : "en";
+    if (bare) return;
+    const { theme, language, size, width, page } = settings;
+    history.replaceState(null, "", `?${new URLSearchParams({ theme: theme.value, lang: language.value, size: size.value, ...width.value ? { width: width.value } : {} })}#${page.value}`);
+  });
+  addEventListener("hashchange", () => { settings.page.value = location.hash.slice(1) || "start"; });
+  if (!bare) mount(around.host, document.body, () => createElement(Book, { settings }));
+  Object.assign(window, { orbit: { ...bench(around), wear, settings } });
 }
