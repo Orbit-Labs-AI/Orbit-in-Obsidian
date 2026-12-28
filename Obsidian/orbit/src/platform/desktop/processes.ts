@@ -32,10 +32,12 @@ function stopPid(pid: number, force: boolean): void {
 }
 
 async function finishGroup(pid: number): Promise<void> {
-  if (process.platform === "win32" || !signalGroup(pid, "SIGKILL")) return;
-  for (const ms of [1, 2, 4, 8, 16, 32, 64]) {
-    await delay(ms);
+  if (process.platform === "win32") return;
+  signalGroup(pid, "SIGKILL");
+  for (const ms of [1, 2, 4, 8, 16, 32, 64, 128, 256]) {
     if (!signalGroup(pid, 0)) return;
+    signalGroup(pid, "SIGKILL");
+    await delay(ms);
   }
 }
 
