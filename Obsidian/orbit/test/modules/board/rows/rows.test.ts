@@ -9,8 +9,8 @@ interface Task {
   status: string
   project?: string
   estimate: number
-  blocked?: boolean
-  pages?: string[]
+  waiting?: boolean
+  files?: string[]
 }
 
 const source: BoardSource<Task> = {
@@ -23,8 +23,8 @@ const source: BoardSource<Task> = {
     },
     project: { read: task => task.project, none: "No project" },
     estimate: { read: task => task.estimate, sum: true },
-    blocked: { read: task => task.blocked },
-    pages: { read: task => task.pages },
+    waiting: { read: task => task.waiting },
+    files: { read: task => task.files },
   },
   match: (task, search) => task.id === search || (search === "ren" && task.id === "人"),
 }
@@ -32,7 +32,7 @@ const source: BoardSource<Task> = {
 const tasks: Task[] = [
   { id: "guide", status: "open", project: "book", estimate: 8 },
   { id: "photos", parent: "guide", status: "waiting", project: "book", estimate: 3 },
-  { id: "人", parent: "photos", status: "waiting", project: "book", estimate: 2, blocked: true, pages: ["a", "b"] },
+  { id: "人", parent: "photos", status: "waiting", project: "book", estimate: 2, waiting: true, files: ["a", "b"] },
   { id: "map", parent: "guide", status: "open", project: "book", estimate: 5 },
   { id: "other", status: "done", estimate: 9 },
 ]
@@ -54,9 +54,9 @@ test("A part stands in its own cell, its parents travel as context and each thin
   assert.equal(result.hidden.done, 1)
 })
 
-test("Blocked, no parent and of this page are ordinary filters; a hidden parent gives context, not another match", () => {
+test("Waiting, no parent and of this page are ordinary filters; a hidden parent gives context, not another match", () => {
   const result = boardRows(tasks, source, {
-    version: 1, filters: { pages: ["b"], blocked: [true] }, search: "ren",
+    version: 1, filters: { files: ["b"], waiting: [true] }, search: "ren",
   })
   assert.deepEqual(result.cells[0]!.rows.map(r => [r.id, r.context]), [["guide", true], ["photos", true], ["人", false]])
   assert.equal(result.count, 1)
@@ -89,8 +89,8 @@ test("The first failing filter accounts for each hidden thing, including a filte
   assert.deepEqual(missing.issues, [{ kind: "unknown-field", field: "permission" }])
   assert.equal(missing.hidden.filters.permission, 5)
   assert.equal(missing.count, 0)
-  const result = boardRows(tasks, source, { version: 1, filters: { pages: { not: ["a"] }, parent: [null] } })
-  assert.deepEqual(result.hidden, { done: 1, canceled: 0, archived: 0, search: 0, filters: { pages: 1, parent: 2 }, folded: 0 })
+  const result = boardRows(tasks, source, { version: 1, filters: { files: { not: ["a"] }, parent: [null] } })
+  assert.deepEqual(result.hidden, { done: 1, canceled: 0, archived: 0, search: 0, filters: { files: 1, parent: 2 }, folded: 0 })
 })
 
 test("Closed work stays out of the way until requested or selected by status; the count limit follows the chosen order", () => {
@@ -129,7 +129,7 @@ test("Folding a branch hides just its cell's descendants; folding a group does n
 test("When just one thing changes, the table reuses every unchanged row; the cards point to those very rows", () => {
   const view: BoardView = { version: 1, group: "status" }
   const first = boardRows(tasks, source, view)
-  const changed = tasks.map(task => task.id === "人" ? { ...task, blocked: false } : task)
+  const changed = tasks.map(task => task.id === "人" ? { ...task, waiting: false } : task)
   const second = boardRows(changed, source, view, first)
   assert.deepEqual(second.rows.filter((r, index) => r !== first.rows[index]).map(r => r.kind === "item" && r.id), ["人"])
   assert.ok(second.cells[1]!.cards[0]!.parts[0] === second.rows.at(-1))
@@ -151,11 +151,11 @@ test("Reordering flat rows keeps unchanged rows by key, not by index, even with 
 })
 
 test("A saved note filter cannot expand a list when its context is unavailable, even for an exclusion", () => {
-  const view: BoardView = { version: 1, filters: { pages: { not: [{ ref: "note" }] } } }
+  const view: BoardView = { version: 1, filters: { files: { not: [{ ref: "note" }] } } }
   const unavailable = boardRows(tasks, source, view)
   assert.equal(unavailable.count, 0)
-  assert.deepEqual(unavailable.issues, [{ kind: "unresolved-filter", field: "pages", ref: "note" }])
-  assert.equal(unavailable.hidden.filters.pages, 5)
+  assert.deepEqual(unavailable.issues, [{ kind: "unresolved-filter", field: "files", ref: "note" }])
+  assert.equal(unavailable.hidden.filters.files, 5)
   const available = boardRows(tasks, { ...source, context: { note: "a" } }, view)
   assert.equal(available.count, 3)
 })
@@ -175,7 +175,7 @@ test("Reloading plain data after an edit does not redraw unaffected records or c
   const view: BoardView = { version: 1, group: "status" }
   const first = boardRows(tasks, source, view)
   const copy = structuredClone(tasks)
-  copy[2]!.pages!.push("c")
+  copy[2]!.files!.push("c")
   const next = boardRows(copy, source, view, first)
   const changed = next.rows.filter((r, i) => first.rows[i] !== r)
   assert.equal(changed.length, 1)
