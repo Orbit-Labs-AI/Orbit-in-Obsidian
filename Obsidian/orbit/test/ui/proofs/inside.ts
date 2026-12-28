@@ -201,6 +201,32 @@ export const inside: readonly Proof[] = [
     assert.equal(await other.run(() => document.querySelectorAll(".orbit-layer[data-kind=menu]").length), 0);
     await screen.run(() => { orbit.clear(); (window as unknown as { leaf: { detach(): void } }).leaf.detach(); });
   } },
+  { name: "a menu moved out of a popout still takes Escape after the popout closes", async run({ screen, popout }) {
+    const other = await popout();
+    await screen.run(() => {
+      const source = (window as unknown as { other: Window }).other.document;
+      orbit.stand("return", () => orbit.createElement("button", { id: "anchor" }, "menu"), "padding:20px", source);
+      orbit.openLayer(orbit.grounds.get("return")!, orbit.lives.get("return")!, {
+        kind: "menu", anchor: source.querySelector("#anchor")!, draw: () => "choices", beside: true,
+      });
+    });
+    const menu = ".orbit-layer[data-kind=menu]";
+    await other.rest(80);
+    assert.equal(await other.run(there, menu), true);
+    await screen.run(() => {
+      const { other } = window as unknown as { other: Window };
+      orbit.stage(document).append(other.document.querySelector("#return")!);
+      other.close();
+    });
+    await screen.send("Page.bringToFront");
+    await screen.run(() => { window.focus(); });
+    await screen.rest(300);
+    assert.equal(await screen.run(() => activeWindow === window && document.hasFocus()), true);
+    assert.equal(await screen.run(there, menu), true);
+    await screen.key("Escape");
+    await screen.rest(80);
+    assert.equal(await screen.run(there, menu), false);
+  } },
   { name: "a layer for a window that is not in front gets its keys when that window comes forward", async run({ screen, popout }) {
     const other = await popout();
     await screen.send("Page.bringToFront");
