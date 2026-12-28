@@ -2,11 +2,12 @@ import { deepStrictEqual, ok, strictEqual } from "node:assert/strict";
 import { test } from "node:test";
 import { commentOf, comments, commentModule, reopenThread, resolveThread, threads, type ThreadKey } from "../../../../src/contracts/comment.ts";
 import type { Key } from "../../../../src/kernel/index.ts";
+import { createCommentModule } from "../../../../src/modules/comment/index.ts";
 import { replyIn, startOn } from "../../../../src/modules/comment/window/sending.ts";
 import type { Picked, Sending } from "../../../../src/ui/rich-field/index.ts";
 import { Device, World } from "../../../kit/world/world.ts";
 
-const comment = { of: commentModule, load: () => import("../../../../src/modules/comment/index.ts") };
+const comment = { of: commentModule, load: async () => ({ default: createCommentModule({ privacy: () => "shared" }) }) };
 const HARBOUR = "file:k7m2q9xd4p" as Key, TIDE = "file:t1d3tab1es" as Key;
 const sending = (key: string, picks: readonly Picked[] = []): Sending => ({ key, picks, base: undefined, action: "send", question: "none" });
 const open = async (world: World, device: Device) => { await device.open(); await world.finish(device.orbit.part("comment").start()); };
@@ -27,11 +28,14 @@ test("a sending makes one thread on its note, and pressed again or sent again af
   deepStrictEqual([...me.all(threads)].map(row => [row.on, row.anchor, row.resolved]), [[HARBOUR, null, null]]);
 });
 
-test("the same sending with other words says so and keeps what was said first", async () => {
-  const { world, device } = await opened(4), { send } = startOn(device.orbit.me, HARBOUR, () => {});
-  await world.finish(send("40 crowns", sending("k1")));
-  const again = await world.finish(send("50 crowns", sending("k1")));
-  ok("failed" in again! && again.failed.length > 0);
+test("the same sending with other words or about another note says so and keeps what was said first", async () => {
+  const { world, device } = await opened(4), { me } = device.orbit, begun: ThreadKey[] = [];
+  await world.finish(startOn(me, HARBOUR, () => {}).send("40 crowns", sending("k1")));
+  for (const [on, text] of [[HARBOUR, "50 crowns"], [TIDE, "40 crowns"]] as const) {
+    const again = await world.finish(startOn(me, on, thread => begun.push(thread)).send(text, sending("k1")));
+    ok("failed" in again! && again.failed.length > 0);
+  }
+  deepStrictEqual(begun, []);
   deepStrictEqual([...device.orbit.me.all(comments)].map(row => row.said.text), ["40 crowns"]);
 });
 

@@ -1,4 +1,4 @@
-import { commentOf, createComment, draftOf, replyTo, threads, type CommentKey, type ThreadKey } from "../../../contracts/comment.ts";
+import { commentOf, createComment, draftOf, replyTo, type CommentKey, type ThreadKey } from "../../../contracts/comment.ts";
 import type { Json, Key, Stay } from "../../../kernel/index.ts";
 import type { ComposerOptions, Picked } from "../../../ui/rich-field/index.ts";
 import { reasonOf } from "./words.ts";
@@ -22,8 +22,5 @@ export const startOn = (stay: Stay, on: Key, started: (thread: ThreadKey) => voi
 
 export const replyIn = (stay: Stay, thread: ThreadKey): Writes => ({
   draft: draftOf(stay.me, { reply: thread }),
-  send: carry(stay, async (said, key) => {
-    const now = stay.get(threads, thread)?.$.revision;
-    await stay.call(replyTo, { thread, ...said }, { key, ...now && { expect: now } });
-  }),
+  send: carry(stay, async (said, key) => { await stay.call(replyTo, { thread, ...said }, { key }); }),
 });

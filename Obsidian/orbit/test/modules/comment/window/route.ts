@@ -14,6 +14,7 @@ function hands(lab: LabHost) {
       text: box?.innerText ?? "", draft: writing ? writing.querySelector(".cm-placeholder") ? "" : writing.innerText.trim() : null,
       strong: [...box?.querySelectorAll(".orbit-shown strong") ?? []].map(one => one.textContent), entries: box?.querySelectorAll("[data-entry]").length ?? 0,
       focused: Boolean(document.activeElement?.closest(".orbit-composer")), sideways,
+      whole: (box?.getBoundingClientRect().bottom ?? 0) - ([...box?.querySelectorAll(".orbit-composer button") ?? []].at(-1)?.getBoundingClientRect().bottom ?? 0) >= 0,
     };
   });
   const until = async (holds: (now: Awaited<ReturnType<typeof seen>>) => boolean, most = 3000) => {
@@ -60,9 +61,13 @@ const route: Part = async (lab, { check, note }) => {
   await lab.enter({ mod: true, wait: 0 });
   const answered = await until(now => now.entries === 2);
   check("a reply stands below it", answered.entries === 2 && /fee[\s\S]*For every boat/.test(answered.text), answered);
-  await press("Resolve");
+  await lab.picture("answered");
+  check("a short thread fits its window, down to the button that sends", (await until(now => now.whole)).whole);
+  for (let turn = 0; turn < 8 && !await lab.eval(() => document.activeElement?.textContent?.includes("Resolve") ?? false); turn += 1) await lab.tab({ shift: true, wait: 30 });
+  await lab.enter({ wait: 0 });
   const resolved = await until(now => now.text.includes("is resolved"));
-  check("a resolved thread says so and can still be read", resolved.text.includes("is resolved") && resolved.entries === 2, resolved);
+  await lab.picture("resolved");
+  check("resolved from the keyboard the thread says so and can still be read", resolved.text.includes("is resolved") && resolved.entries === 2, resolved);
   await press("Reopen");
   const reopened = await until(now => !now.text.includes("is resolved"));
   check("reopened it is open again", !reopened.text.includes("is resolved") && reopened.entries === 2, reopened);
@@ -120,12 +125,13 @@ const apart: Part = async (lab, { check }) => {
   }, NOTE);
   const chosen = await until(now => now.text.includes("whole note"));
   const count = (await lines()).length;
+  await lab.picture("selected");
   check("selected words are never taken for the whole note: the box says so and waits", chosen.draft === null && chosen.text.includes("the words you selected"), chosen);
   await press("Comment on the whole note");
   check("after the choice one can write", (await until(now => now.draft === "")).draft === "" && (await lines()).length === count, await until(() => true));
 };
 
-const looks: Part = async (lab, { check }) => {
+const looks: Part = async (lab, { check, note }) => {
   const { until, press, open, lines } = hands(lab);
   const long = `A long word: ${"harbour".repeat(30)}\n\n${"The keeper of the lamp writes down every boat that comes in before dawn. ".repeat(20)}\n\n| Boat | Fee |\n| --- | --- |\n| Skiff | 40 |\n\n\`\`\`\n${"x".repeat(200)}\n\`\`\``;
   const put = (text: string) => lab.eval((words: string) => { const data = new DataTransfer(); data.setData("text/plain", words); document.activeElement?.dispatchEvent(new ClipboardEvent("paste", { clipboardData: data, bubbles: true, cancelable: true })); }, text);
@@ -159,6 +165,14 @@ const looks: Part = async (lab, { check }) => {
     }
   }
   await lab.eval(() => { (globalThis as any).lab.language.value = "en"; });
+  await lab.eval(async () => { const { lab: own } = globalThis as any, thread = await own.answer(40); own.close(); await own.openThread(thread); });
+  const many = await until(now => now.entries > 0 && now.draft !== null);
+  check("a thread of 42 comments opens with its words and its box", /Reply \d+ of the harbour office/.test(many.text) && many.draft === "" && many.sideways === 0, many);
+  await sleep(200);
+  await lab.picture("many");
+  note("many", { drawn: many.entries });
+  await lab.eval(async () => { const { lab: own } = globalThis as any; own.close(); await own.openThread("thread:zzzzzzzzzzzzzzzzzzzz").then(undefined, (error: any) => { (globalThis as any).labRefused = error.code; }); await own.openThread((await own.answer(0))); });
+  check("a thread that is not here is refused in words, not drawn empty", await lab.eval(() => (globalThis as any).labRefused) === "missing" && (await until(now => now.entries > 0)).entries > 0, await until(() => true));
   await press("All threads on this note");
   await until(now => now.entries === 0 && now.draft !== null);
   await lab.picture("note-phone-dark");
