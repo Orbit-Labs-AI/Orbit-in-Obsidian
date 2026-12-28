@@ -1,6 +1,7 @@
 import { isJsonValue } from "@earendil-works/chord/json";
 import type { Message } from "@earendil-works/pi-ai";
 import type { JsonObject } from "@earendil-works/pi-durable";
+import type { Listing } from "./catalogue.ts";
 
 export type Call = { callId: string; revision: string; model: string; text: string };
 export type Route = Omit<Call, "text">;
@@ -44,6 +45,7 @@ export function validReply(reply: Reply) {
 }
 
 export type Command =
+  | { kind: "list"; providers?: readonly string[] }
   | { kind: "open"; vaultId: string; agentId: string }
   | ({ kind: "submit" } & Call)
   | ({ kind: "decide"; allow: boolean } & Decision)
@@ -52,6 +54,7 @@ export type Command =
   | Reply;
 
 export type WorkerEvent =
+  | ({ kind: "catalogue" } & Listing)
   | { kind: "ready" }
   | { kind: "closed" }
   | { kind: "refused"; reason: "owned" | "unavailable" | "busy" | "conflict" | "stale" | "invalid"; callId?: string }
