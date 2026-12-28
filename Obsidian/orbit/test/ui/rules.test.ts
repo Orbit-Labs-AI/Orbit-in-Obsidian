@@ -20,6 +20,8 @@ const STARTS = new Set(["addEventListener", "setInterval", "setTimeout", "reques
 const allowed: Record<string, readonly string[]> = {
   "src/ui/life.ts": ["addEventListener", "requestAnimationFrame", "ResizeObserver", "IntersectionObserver"],
   "src/ui/obsidian.ts": ["activeWindow", "addEventListener"],
+  "src/ui/shell/shell.ts": ["window", "activeWindow", "setTimeout"],
+  "src/ui/shell/press.ts": ["Event"],
 };
 
 /** What a source takes from the wrong window, starts beside its life, or tells Obsidian to show as a hint. */
@@ -47,13 +49,13 @@ test("no source of the interface or of a module takes a window by its bare name 
   } finally { api.close(); }
 });
 
-test("the interface draws with two packages, and only its adapter knows Obsidian", () => {
+test("the interface draws with two packages, and only its adapter and its shell know Obsidian", () => {
   const api = new API();
   try {
     const users = new Map<string, string[]>();
     for (const file of list("src/ui/**/*.ts")) for (const { name, mode, target } of imports(api, orbit, file)) if (!target && mode !== "type") users.set(name, [...users.get(name) ?? [], file]);
     assert.deepEqual([...users.keys()].sort(), ["@preact/signals", "obsidian", "preact"]);
-    assert.deepEqual(users.get("obsidian"), ["src/ui/obsidian.ts"]);
+    assert.deepEqual(users.get("obsidian"), ["src/ui/obsidian.ts", "src/ui/shell/shell.ts", "src/ui/shell/view.ts"]);
   } finally { api.close(); }
 });
 

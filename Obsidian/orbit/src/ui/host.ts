@@ -1,8 +1,9 @@
 import type { ReadonlySignal } from "@preact/signals";
-import { service, type Gesture, type Stay } from "../kernel/index.ts";
+import { service, type Draw, type Gesture, type Given, type Json, type Stay } from "../kernel/index.ts";
 import type { Clock, Keep } from "./draft.ts";
 import type { Ground } from "./component.ts";
 import type { End, Life, Win } from "./life.ts";
+import type { Line } from "./parts/menu/lines.ts";
 import type { Language } from "./words.ts";
 
 /** All that the interface needs from the program around it. Obsidian is one, a page with the gallery another. */
@@ -19,7 +20,8 @@ export interface Host {
   keys(win: Win, alone: boolean, take: (event: KeyboardEvent) => boolean): End;
   /** Whether this belongs to something that the program itself has put above this layer, such as its menu or its suggestions. */
   above(target: Element, layer: Element): boolean;
-  report(error: unknown): void;
+  /** With `pressed`, the place of a press whose failure is said nowhere yet, the person hears of it there. */
+  report(error: unknown, pressed?: Ground): void;
   /** The first window of the program, for what belongs to no view or has lost its window. */
   readonly home: Ground;
   /** Ends when the program lets go of us: the owner of what outlives the view that began it. */
@@ -33,5 +35,14 @@ export interface Screens {
   stay(signal: AbortSignal): Stay;
   /** His click, for an operation that only a person may start. */
   pressed(event: unknown): Gesture | undefined;
+  /** The window in which the person is now: the ground for a layer that belongs to no view. */
+  readonly here: Ground;
+  /** Shows a declared view or dialog. What is open with the same input comes forward. */
+  open(what: Given<Draw, "view" | "dialog">, input?: Json): Promise<void>;
+  /** What all modules declare for the menu of this place; `about` is laid over their input. For `menu(() => …)`, which follows it. */
+  lines(at: string, about?: Json): readonly Line[];
+}
+declare module "../kernel/declare.ts" {
+  interface Screen { readonly host?: Host }
 }
 export const screens = service<Screens>("ui.host", { zh: "这里没有可以打开弹窗的窗口。", en: "There is no window here in which a dialog could open." });

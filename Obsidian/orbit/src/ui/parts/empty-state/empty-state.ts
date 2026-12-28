@@ -1,13 +1,14 @@
 import { createElement } from "preact";
 import { component } from "../../component.ts";
 import { Icon } from "../../icon.ts";
+import type { From } from "../../press.ts";
 import { s } from "../../schema.ts";
 import type { Words } from "../../words.ts";
 import { Button } from "../button/button.ts";
 
 export type EmptyExit = {
   readonly label: Words;
-  readonly onPress: () => unknown;
+  readonly onPress: (from: From) => unknown;
   readonly icon?: string | undefined;
   readonly blocked?: Words | undefined;
 };

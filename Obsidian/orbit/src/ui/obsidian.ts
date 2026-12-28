@@ -1,5 +1,6 @@
 import { signal } from "@preact/signals";
 import { Scope, getIcon, type App } from "obsidian";
+import type { Ground } from "./component.ts";
 import type { Clock } from "./draft.ts";
 import type { Host } from "./host.ts";
 import { Life, type End, type Win } from "./life.ts";
@@ -13,7 +14,7 @@ const HIGHER = ".menu, .suggestion-container, .notice-container, .tooltip";
  * which it would get every key before us. Not taken: Modal, which closes on the Escape of an input method and cannot be
  * moved, and Menu for our own lists; a menu that other plugins add to stays Obsidian's.
  */
-export function obsidianHost(app: App, around: { readonly language: Host["language"]; readonly clock: Clock; readonly leaving: AbortSignal; report(error: unknown): void }): Host {
+export function obsidianHost(app: App, around: { readonly language: Host["language"]; readonly clock: Clock; readonly leaving: AbortSignal; report(error: unknown, pressed?: Ground): void }): Host {
   const first = { win: signal(app.workspace.containerEl.ownerDocument.defaultView as Win), clock: around.clock, report: (error: unknown) => around.report(error) }, life = new Life(first);
   if (around.leaving.aborted) life.end(); else life.on(around.leaving as EventTarget, "abort", () => life.end());
   const host: Host = {
@@ -21,7 +22,7 @@ export function obsidianHost(app: App, around: { readonly language: Host["langua
     life,
     language: around.language,
     clock: around.clock,
-    report: error => around.report(error),
+    report: (error, pressed) => around.report(error, pressed),
     keep: {
       read(key) {
         try { return app.loadLocalStorage(KEPT + key) as unknown; } catch (error) { around.report(error); return null; }
