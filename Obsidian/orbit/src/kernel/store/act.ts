@@ -24,6 +24,7 @@ export interface Act {
   readonly at: string;
   readonly by: By;
   readonly device: string;
+  readonly writer?: string;
   readonly via: string;
   readonly op: string;
   readonly key?: string;

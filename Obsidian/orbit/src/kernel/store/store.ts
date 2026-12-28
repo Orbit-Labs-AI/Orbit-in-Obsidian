@@ -35,25 +35,47 @@ export async function memory(host: Host): Promise<Head | undefined> {
 
 class Live {
   readonly #query: Query<any>;
-  readonly #show: (rows: readonly any[]) => void;
-  readonly #ids = new Set<string>();
+  readonly #show: (rows: readonly any[], act?: Act) => void;
+  #cause: Act | undefined;
+  readonly #dirty = new Set<string>();
+  readonly #byId = new Map<string, Rec<any>>();
+  #rows: Rec<any>[] = [];
+  #page: readonly Rec<any>[] | undefined;
   #table: Table | undefined;
-  constructor(query: Query<any>, show: (rows: readonly any[]) => void) { this.#query = query; this.#show = show; }
+  #reset = false;
+  constructor(query: Query<any>, show: (rows: readonly any[], act?: Act) => void) { this.#query = query; this.#show = show; }
 
-  attach(table: Table | undefined): void {
-    this.#table = table;
-    this.#ids.clear();
-    for (const row of table?.all() ?? []) if (this.#query.where?.(row) ?? true) this.#ids.add(row.id);
-  }
-  touch(id: string): boolean {
-    const before = this.#ids.has(id), row = this.#table?.get(id), now = row !== undefined && (this.#query.where?.(row) ?? true);
-    if (now) this.#ids.add(id); else this.#ids.delete(id);
-    return before || now;
+  attach(table: Table | undefined): void { this.#table = table; this.#reset = true; }
+  touch(id: string, act: Act): void { this.#dirty.add(id); this.#cause = act; }
+  #order = (a: Rec<any>, b: Rec<any>): number => a.id === b.id ? 0 : this.#query.order?.(a, b) || (a.id < b.id ? -1 : 1);
+  #at(row: Rec<any>): number {
+    let lo = 0, hi = this.#rows.length;
+    while (lo < hi) {
+      const mid = (lo + hi) >>> 1;
+      if (this.#order(this.#rows[mid]!, row) < 0) lo = mid + 1; else hi = mid;
+    }
+    return lo;
   }
   show(): void {
-    const rows = [...this.#ids].map(id => this.#table!.get(id)!);
-    if (this.#query.order) rows.sort(this.#query.order);
-    this.#show(this.#query.limit === undefined ? rows : rows.slice(0, this.#query.limit));
+    if (this.#reset) {
+      this.#byId.clear();
+      for (const row of this.#table?.all() ?? []) if (this.#query.where?.(row) ?? true) this.#byId.set(row.id, row);
+      this.#rows = [...this.#byId.values()].sort(this.#order);
+      this.#reset = false;
+    } else for (const id of this.#dirty) {
+      const before = this.#byId.get(id), now = this.#table?.get(id);
+      if (before) { this.#rows.splice(this.#at(before), 1); this.#byId.delete(id); }
+      if (now && (this.#query.where?.(now) ?? true)) {
+        this.#byId.set(id, now);
+        this.#rows.splice(this.#at(now), 0, now);
+      }
+    }
+    this.#dirty.clear();
+    const page = this.#rows.slice(0, this.#query.limit);
+    const cause = this.#cause;
+    this.#cause = undefined;
+    if (this.#page?.length === page.length && page.every((row, i) => row === this.#page![i])) return;
+    return this.#show(this.#page = Object.freeze(page), cause);
   }
 }
 
@@ -81,7 +103,7 @@ export class Store {
   readonly #missing = new Set<ActId>();
   readonly #tables = new Map<string, Table>();
   readonly #images = new Map<string, Image>();
-  readonly #changed = new Set<string>();
+  #admit: (act: Act) => true | string = () => true;
   readonly #lives = new Map<string, Set<Live>>();
   #more: () => unknown = () => undefined;
 
@@ -109,6 +131,9 @@ export class Store {
     for (const [act, past] of head.blocked ?? []) this.#receive(act, past);
   }
 
+  admit(rule: (act: Act) => true | string): void { this.#admit = rule; }
+  origin(act: Act): boolean { return this.log.owns(act); }
+
   // Nobody acts on news before all that lies on the disk is read: the answer to it may lie there too.
   look(path?: string, audit = false): Promise<void> {
     if (path === undefined) this.#scan = true;
@@ -119,15 +144,22 @@ export class Store {
       const first = !this.#began, paths = this.#scan ? undefined : [...this.#paths], verify = this.#audit;
       this.#scan = this.#audit = false;
       this.#paths.clear();
-      for await (const acts of this.log.look(paths, verify)) {
-        for (const act of acts) this.#receive(act, first && act.device !== this.device);
+      for await (const [name, acts] of this.log.look(paths, verify)) {
+        for (const act of acts) {
+          if (this.#seen.has(act.act)) continue;
+          try {
+            const allowed = this.#admit(act);
+            if (allowed !== true) { this.log.unread.set(name, act.act + ": " + allowed); continue; }
+          } catch (error) { this.log.unread.set(name, act.act + ": " + String(error)); continue; }
+          this.#receive(act, first && !this.origin(act));
+        }
         await this.#work.breathe();
       }
       this.#began = this.ready = true;
       const news = this.#incoming.splice(0);
       for (const [act, past] of news) this.#tell(act, past);
-      if (first) this.#unsaved = SAVE_ACTS;
-      if (news.length || first) this.keep();
+      if (first) void this.#work.once("kernel:save", "idle", () => this.#save(), [IMAGES]);
+      else if (news.length) this.keep();
     });
   }
 
@@ -173,9 +205,10 @@ export class Store {
       const table = this.#tables.get(change.in);
       if (table) {
         table.fold(stamp, change, id => this.#seen.has(id));
-        this.#touch(change.in, change.id);
-      } else this.#images.get(change.in)?.since.push(act);
-      this.#changed.add(change.in);
+        this.#touch(change.in, change.id, act);
+      }
+      const tail = this.#images.get(change.in)?.since;
+      if (tail && tail.at(-1) !== act && (!table || tail.length <= SAVE_ACTS)) tail.push(act);
     }
     this.#seen.add(...splitId(act.act));
     this.#missing.delete(act.act);
@@ -194,7 +227,7 @@ export class Store {
     const n = this.#n + 1;
     if (n > LAST_N) throw new Refusal("failed", "no later act is possible in this space");
     const first = what.key ? digest(JSON.stringify([what.key, what.sum, what.do, what.out])) + ".1" : this.log.nextId();
-    const line = JSON.stringify({ v: 1, act: first, n, at: new Date(now).toISOString(), device: this.device, ...what, ...(first.endsWith(".1") && this.#mine ? { after: this.#mine } : {}) });
+    const line = JSON.stringify({ v: 1, act: first, n, at: new Date(now).toISOString(), device: this.device, ...(what.key ? { writer: this.log.writer } : {}), ...what, ...(first.endsWith(".1") && this.#mine ? { after: this.#mine } : {}) });
     const act = readLine(line);
     if (typeof act === "string" || !("act" in act)) throw new Refusal("failed", "this act could not be read again");
     const write = this.log.append(act, line, signal);
@@ -229,7 +262,6 @@ export class Store {
         this.#images.set(of.name, { print: "", file: "", since: since = [] });
         for await (const some of this.log.all()) acts.push(...some.filter(act => act.do.some(change => change.in === of.name)));
         acts = acts.filter(act => this.#seen.has(act.act));
-        this.#changed.add(of.name);
       }
       acts = [...new Map([...acts, ...since].map(act => [act.act, act])).values()].sort(byOrder);
       const left = new Set(acts.map(act => act.act));
@@ -256,14 +288,14 @@ export class Store {
     });
   }
 
-  live<C extends Collection<any>>(of: C, query: Query<Rec<C>>, show: (rows: readonly Rec<C>[]) => void, signal: AbortSignal): void {
+  live<C extends Collection<any>>(of: C, query: Query<Rec<C>>, show: (rows: readonly Rec<C>[], act?: Act) => void, signal: AbortSignal): void {
     if (signal.aborted) return;
     const live = new Live(query, show);
     const lives = this.#lives.get(of.name) ?? new Set();
     this.#lives.set(of.name, lives.add(live));
     signal.addEventListener("abort", () => { lives.delete(live); if (!lives.size) this.#lives.delete(of.name); }, { once: true });
     const table = this.#tables.get(of.name);
-    if (table) { live.attach(table); this.#work.frame(live, () => { if (!signal.aborted) live.show(); }); }
+    if (table) { live.attach(table); this.#show(of.name, live); }
   }
 
   get watched(): number { return [...this.#lives.values()].reduce((sum, lives) => sum + lives.size, 0); }
@@ -271,15 +303,20 @@ export class Store {
   #attach(name: string, table: Table | undefined): void {
     for (const live of this.#lives.get(name) ?? []) { live.attach(table); this.#show(name, live); }
   }
-  #touch(name: string, id: string): void {
-    for (const live of this.#lives.get(name) ?? []) if (live.touch(id)) this.#show(name, live);
+  refresh(): void { for (const name of this.#lives.keys()) this.#attach(name, this.#tables.get(name)); }
+  #touch(name: string, id: string, act: Act): void {
+    for (const live of this.#lives.get(name) ?? []) { live.touch(id, act); this.#show(name, live); }
   }
-  #show(name: string, live: Live): void { this.#work.frame(live, () => { if (this.#lives.get(name)?.has(live)) live.show(); }); }
+  #show(name: string, live: Live): void {
+    this.#work.frame(live, () => {
+      if (this.#lives.get(name)?.has(live)) void Promise.resolve(live.show()).catch(error => this.#work.report(name, error));
+    });
+  }
 
   // The image only shortens the next start; without it the same acts are read from their files.
   keep(): void {
     const save = (): void => { this.#unsaved = 0; this.#work.forget("kernel:save"); void this.#work.once("kernel:save", "idle", () => this.#save(), [IMAGES]); };
-    if (++this.#unsaved >= SAVE_ACTS) save(); else this.#work.after(SAVE_QUIET, "kernel:save", save);
+    if (!this.#unsaved++) this.#work.after(SAVE_QUIET, "kernel:save", save);
   }
 
   async #save(): Promise<void> {
@@ -287,7 +324,7 @@ export class Store {
     await this.log.tidy();
     if (this.log.waiting) return;
     const { local } = this.#host, old = [...this.#images.values()].map(image => image.file), fresh = new Map<string, { image: Image; text: string }>();
-    for (const [name, table] of this.#tables) if (this.#changed.has(name) || !this.#images.get(name)?.file) {
+    for (const [name, table] of this.#tables) if (!this.#images.get(name)?.file || this.#images.get(name)!.since.length > SAVE_ACTS) {
       fresh.set(name, { image: { print: table.print, file: `kernel/${name}.${this.#host.random(8)}.json`, since: [] }, text: table.toText() });
     }
     const images = [...this.#images].filter(([name]) => !fresh.has(name)).concat([...fresh].map(([name, { image }]) => [name, image]));
@@ -296,16 +333,15 @@ export class Store {
       files: [...this.log.files].map(([name, file]) => [name, file.holds.toString(), file.length]), unread: [...this.log.unread], incoming: this.#incoming,
       keys: [...this.keys], blocked: [...this.#blocked.values()], images, more: this.#more(),
     };
-    const text = JSON.stringify(head), changed = [...this.#changed];
-    this.#changed.clear();
+    const text = JSON.stringify(head);
+    for (const [name, { image }] of fresh) this.#images.set(name, image);
     try {
       for (const { image, text: rows } of fresh.values()) await writeWhole(local, image.file, rows);
       await writeWhole(local, HEAD, text);
     } catch (error) {
-      for (const name of changed) this.#changed.add(name);
+      for (const name of fresh.keys()) this.#images.delete(name);
       throw error;
     }
-    for (const [name, { image }] of fresh) this.#images.set(name, image);
     const used = new Set(images.map(([, image]) => image.file));
     for (const file of old) if (file && !used.has(file)) await local.remove(file).catch(() => undefined);
   }

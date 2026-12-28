@@ -23,6 +23,8 @@ export class Log {
   readonly #queue: { act: Act; line: string; length: number; signal: AbortSignal | undefined; done(): void; fail(error: unknown): void }[] = [];
   #staging = "";
   #number = 0;
+  #registered: Promise<void> | undefined;
+  readonly #writers = new Set<string>();
   #writing: Promise<void> | undefined;
   failing: unknown;
 
@@ -31,6 +33,11 @@ export class Log {
     this.#device = device;
     this.#stop = stop;
     this.writer = host.random(12);
+  }
+
+  owns(act: Act): boolean {
+    const writer = act.writer ?? splitId(act.act)[0];
+    return act.device === this.#device && (writer === this.writer || this.#writers.has(writer));
   }
 
   get waiting(): number { return this.#queue.length; }
@@ -67,6 +74,7 @@ export class Log {
         const length = bytes(text);
         if (length > LIMIT) throw new Refusal("invalid", "the signed act is too large for sync");
         this.#staging = name;
+        await (this.#registered ??= writeWhole(this.#host.local, "kernel/origin." + this.writer, this.#device));
         await writeWhole(this.#host.disk, name, text);
         const holds = new Seen();
         for (const item of batch) holds.add(...splitId(item.act.act));
@@ -75,6 +83,7 @@ export class Log {
         this.#queue.splice(0, count);
         for (const item of batch) item.done();
       } catch (error) {
+        this.#registered = undefined;
         this.failing = error;
         for (const item of this.#queue.splice(0)) item.fail(error instanceof Refusal ? error : new Refusal("failed", String(error)));
       } finally { this.#staging = ""; }
@@ -113,7 +122,7 @@ export class Log {
     this.files.set(name, { holds, length: bytes(content.text) });
   }
 
-  async *look(changed?: Iterable<string>, audit = false): AsyncIterable<readonly Act[]> {
+  async *look(changed?: Iterable<string>, audit = false): AsyncIterable<[string, Act[]]> {
     const names = new Set(changed ?? await this.#host.disk.list("log"));
     if (!changed) {
       for (const name of this.files.keys()) if (!names.has(name)) this.files.delete(name);
@@ -132,7 +141,7 @@ export class Log {
         const name = some[k]!;
         if (changed && typeof content === "string" && content.includes("ENOENT")) { this.files.delete(name); this.unread.delete(name); continue; }
         this.#keep(name, content);
-        if (typeof content !== "string") yield content.acts;
+        if (typeof content !== "string") yield [name, content.acts];
       }
     }
   }
@@ -213,6 +222,7 @@ export class Log {
   }
 
   async clean(): Promise<void> {
+    for (const path of await this.#host.local.list("kernel")) if (path.startsWith("kernel/origin.")) this.#writers.add(path.slice("kernel/origin.".length));
     const own = `log/${this.#device}/.`;
     for (const name of await this.#host.disk.list("log")) if (name.startsWith(own) && name.endsWith(".part")) await this.#host.disk.remove(name);
   }
