@@ -1,4 +1,4 @@
-import type { App, EditorSuggest } from "obsidian";
+import type { App, EditorSuggest, KeymapEventHandler } from "obsidian";
 import {
   editorHost,
   fields,
@@ -32,7 +32,8 @@ import {
   type Shared,
   type Trigger,
 } from "./rich-field/index.ts";
-import { Component, look, Notice, type MarkdownPostProcessor } from "./rich-field/internals.ts";
+import { prependScopeHandler } from "./rich-field/commands.ts";
+import { Component, look, Notice, type InternalApp, type MarkdownPostProcessor } from "./rich-field/internals.ts";
 import { createNoteHost, type NoteExtension } from "./rich-field/note-host.ts";
 
 export interface EditorServiceOptions {
@@ -136,6 +137,13 @@ export function createEditorServices(
         notePanels: () => runtime.notePanels?.() ?? [],
         isSuggestOpen: () => triggerSuggest.hasOpenList(),
       });
+      const rootScope = (app as InternalApp).scope;
+      let modEnterHandler: KeymapEventHandler | undefined;
+      if (rootScope) {
+        modEnterHandler = prependScopeHandler(rootScope, ["Mod"], "Enter", event =>
+          noteHost.handleModEnter(event) ? false : undefined,
+        );
+      }
 
       const shared: Shared = {
         triggers: triggerSuggest.all,
@@ -213,6 +221,10 @@ export function createEditorServices(
         for (const owner of [...activeOwners]) {
           activeOwners.delete(owner);
           owner.unload();
+        }
+        if (modEnterHandler && rootScope) {
+          rootScope.unregister(modEnterHandler);
+          modEnterHandler = undefined;
         }
         openFields.clear();
         noteHost.deactivate();

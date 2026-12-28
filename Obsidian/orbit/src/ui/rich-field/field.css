@@ -251,6 +251,7 @@
     display: none;
   }
   .orbit-note-pick-action {
+    position: relative;
     display: inline-flex;
     align-items: center;
     gap: 4px;
@@ -325,6 +326,7 @@
     background: color-mix(in srgb, var(--interactive-accent) 18%, transparent);
   }
   .orbit-note-mark-badge {
+    position: relative;
     display: inline-flex;
     align-items: center;
     gap: 3px;

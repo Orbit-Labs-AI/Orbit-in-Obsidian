@@ -640,6 +640,15 @@ test(
     assert.equal(pane.fireDom("keydown", new MiniEvent("keydown", { key: "Enter", ...modKey })), false, "Vim normal mode must block note Mod+Enter");
     pane.setVimNormal(false);
 
+    const scopeEvent = new MiniEvent("keydown", { key: "Enter", target: pane.dom, ...modKey });
+    assert.equal(host.handleModEnter(scopeEvent as unknown as KeyboardEvent), true, "app.scope Mod+Enter must fire before Obsidian checklist hotkey");
+    assert.equal(scopeEvent.defaultPrevented, true);
+    assert.equal(pane.fireDom("keydown", scopeEvent), false, "already-handled scope Mod+Enter must not double-fire in CM6 domEventHandlers");
+    assert.equal(runs.length, 1);
+    asked.clear();
+    runs[0]!.refresh();
+    runs.length = 0;
+
     const keyEvent = new MiniEvent("keydown", { key: "Enter", ...modKey });
     assert.equal(pane.fireDom("keydown", keyEvent), true, "Mod+Enter in waiting paragraph must trigger act");
     assert.equal(keyEvent.defaultPrevented, true);

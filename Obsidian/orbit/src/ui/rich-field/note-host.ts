@@ -20,6 +20,7 @@ export interface NoteHostController {
   readonly extension: Extension;
   readonly postProcessor: MarkdownPostProcessor;
   activate(ports: NoteHostPorts): void;
+  handleModEnter(event: KeyboardEvent): boolean;
   syncTriggers(): void;
   syncNoteMarks(): void;
   syncNotePanels(): void;
@@ -39,7 +40,7 @@ export function createNoteHost(): NoteHostController {
   const getNotePanels = (): readonly ContributedNotePanels[] => (active && ports ? ports.notePanels() : []);
   const isSuggestOpen = (): boolean => (active && ports ? ports.isSuggestOpen() : false);
 
-  const picksExtension = createNotePicksExtension({
+  const picksHost = createNotePicksExtension({
     isActive,
     triggers: getTriggers,
     isSuggestOpen,
@@ -76,7 +77,7 @@ export function createNoteHost(): NoteHostController {
   const readingHost = createNoteReadingHost(isActive, getNoteMarks);
 
   return {
-    extension: [picksExtension, marksExtension, panelsExtension],
+    extension: [picksHost.extension, marksExtension, panelsExtension],
     postProcessor: readingHost.processor,
     activate(nextPorts) {
       ports = nextPorts;
@@ -85,6 +86,9 @@ export function createNoteHost(): NoteHostController {
       for (const pane of [...markPanes]) pane.sync();
       for (const pane of [...panelPanes]) pane.sync();
       readingHost.sync();
+    },
+    handleModEnter(event) {
+      return picksHost.handleModEnter(event);
     },
     syncTriggers() {
       for (const pane of [...pickPanes]) pane.refresh();

@@ -131,10 +131,16 @@ class PickActionWidget extends WidgetType {
   }
 }
 
-export function createNotePicksExtension(runtime: NotePicksRuntime): Extension {
+export interface NotePicksExtension {
+  readonly extension: Extension;
+  handleModEnter(event: KeyboardEvent): boolean;
+}
+
+export function createNotePicksExtension(runtime: NotePicksRuntime): NotePicksExtension {
   const findTrigger = (id: string): Trigger | undefined =>
     runtime.triggers().find(trigger => trigger.id === id);
   const paneRefreshes = new WeakMap<EditorView, () => void>();
+  const liveViews = new Set<EditorView>();
 
   const buildDecorations = (
     view: EditorView,
@@ -198,6 +204,7 @@ export function createNotePicksExtension(runtime: NotePicksRuntime): Extension {
             this.#updating = false;
           }
         }
+        liveViews.add(view);
         paneRefreshes.set(view, this.#refresh);
         this.#unregister = runtime.registerPane({
           refresh: this.#refresh,
@@ -312,6 +319,7 @@ export function createNotePicksExtension(runtime: NotePicksRuntime): Extension {
 
       destroy(): void {
         this.#alive = false;
+        liveViews.delete(this.#view);
         paneRefreshes.delete(this.#view);
         this.#unregister();
         if (this.#lastPicks.length) {
@@ -326,54 +334,81 @@ export function createNotePicksExtension(runtime: NotePicksRuntime): Extension {
     },
   );
 
+  const runModEnter = (event: KeyboardEvent, view: EditorView): boolean => {
+    if (event.defaultPrevented || !runtime.isActive()) return false;
+    if (!isModEnter(event)) return false;
+    if (isComposingKey(event, view) || runtime.isSuggestOpen() || isVimNormalMode(view)) return false;
+    const info = noteInfoOf(view.state);
+    if (!info) return false;
+    const allPicks = picksOf(view.state);
+    if (!allPicks.length) return false;
+    const head = view.state.selection.main.head;
+    const paragraph = paragraphAt(view.state.doc, head);
+    const pane = paneIdOf(view);
+    const byTrigger = new Map<Trigger, Picked[]>();
+    for (const pick of allPicks) {
+      if (pick.from < paragraph.from || pick.to > paragraph.to) continue;
+      const trigger = findTrigger(pick.trigger);
+      if (!trigger?.waiting || !trigger.act) continue;
+      const action = trigger.waiting({ note: info.note, pane, pick, paragraph });
+      if (!action) continue;
+      const list = byTrigger.get(trigger) ?? [];
+      list.push(pick);
+      byTrigger.set(trigger, list);
+    }
+    if (!byTrigger.size) return false;
+    event.preventDefault();
+    event.stopPropagation();
+    const rect = rectFromCoords(view.coordsAtPos(head));
+    const refresh = paneRefreshes.get(view) ?? (() => {
+      if (!noteInfoOf(view.state)) return;
+      view.dispatch({ effects: refreshWaiting.of(undefined) });
+    });
+    for (const [trigger, waitingPicks] of byTrigger) {
+      void trigger.act?.({
+        note: info.note,
+        pane,
+        paragraph,
+        picks: waitingPicks,
+        how: "key",
+        event,
+        ...(rect ? { rect } : {}),
+        refresh,
+      });
+    }
+    return true;
+  };
+
   const keyHandler = Prec.high(
     EditorView.domEventHandlers({
       keydown(event, view) {
-        if (!runtime.isActive()) return false;
-        if (!isModEnter(event)) return false;
-        if (isComposingKey(event, view) || runtime.isSuggestOpen() || isVimNormalMode(view)) return false;
-        const info = noteInfoOf(view.state);
-        if (!info) return false;
-        const allPicks = picksOf(view.state);
-        if (!allPicks.length) return false;
-        const head = view.state.selection.main.head;
-        const paragraph = paragraphAt(view.state.doc, head);
-        const pane = paneIdOf(view);
-        const byTrigger = new Map<Trigger, Picked[]>();
-        for (const pick of allPicks) {
-          if (pick.from < paragraph.from || pick.to > paragraph.to) continue;
-          const trigger = findTrigger(pick.trigger);
-          if (!trigger?.waiting || !trigger.act) continue;
-          const action = trigger.waiting({ note: info.note, pane, pick, paragraph });
-          if (!action) continue;
-          const list = byTrigger.get(trigger) ?? [];
-          list.push(pick);
-          byTrigger.set(trigger, list);
-        }
-        if (!byTrigger.size) return false;
-        event.preventDefault();
-        event.stopPropagation();
-        const rect = rectFromCoords(view.coordsAtPos(head));
-        const refresh = paneRefreshes.get(view) ?? (() => {
-          if (!noteInfoOf(view.state)) return;
-          view.dispatch({ effects: refreshWaiting.of(undefined) });
-        });
-        for (const [trigger, waitingPicks] of byTrigger) {
-          void trigger.act?.({
-            note: info.note,
-            pane,
-            paragraph,
-            picks: waitingPicks,
-            how: "key",
-            event,
-            ...(rect ? { rect } : {}),
-            refresh,
-          });
-        }
-        return true;
+        return runModEnter(event, view);
       },
     }),
   );
 
-  return [picked, plugin, keyHandler];
+  const handleModEnter = (event: KeyboardEvent): boolean => {
+    if (event.defaultPrevented || !runtime.isActive() || !isModEnter(event)) return false;
+    const target = event.target as Node | null;
+    if (target) {
+      for (const view of liveViews) {
+        if (view.dom.contains(target)) return runModEnter(event, view);
+      }
+    }
+    const targetDoc = target?.ownerDocument ?? null;
+    for (const view of liveViews) {
+      const doc = view.dom.ownerDocument;
+      if (targetDoc && doc && doc !== targetDoc) continue;
+      const activeEl = doc?.activeElement as Node | null;
+      if (view.hasFocus || (activeEl && view.dom.contains(activeEl))) {
+        return runModEnter(event, view);
+      }
+    }
+    return false;
+  };
+
+  return {
+    extension: [picked, plugin, keyHandler],
+    handleModEnter,
+  };
 }
