@@ -1,5 +1,5 @@
 import type { EditorView } from "@codemirror/view";
-import { picksOf } from "./picks.ts";
+import { forcedOf, lapsedOf, picksOf } from "./picks.ts";
 import type { DraftStore, FieldClock } from "./ports.ts";
 import type { Base, Draft, DraftKey, Picked, SendingQuestion } from "./types.ts";
 
@@ -39,6 +39,8 @@ export class Writing {
   readonly views = new Set<EditorView>();
   text = "";
   picks: readonly Picked[] = [];
+  lapsed: readonly Picked[] = [];
+  forced: ReadonlySet<string> = new Set();
   base: Base | undefined;
   mine = false;
   sending: string | undefined;
@@ -110,6 +112,8 @@ export class Writing {
     if (view) {
       this.text = view.state.doc.toString();
       this.picks = picksOf(view.state);
+      this.lapsed = lapsedOf(view.state);
+      this.forced = forcedOf(view.state);
     }
     return this.text;
   }
@@ -168,9 +172,11 @@ export class Writing {
     }
   }
 
-  adopt({ text, picks = [], base, sending, question, at }: Draft): void {
+  adopt({ text, picks = [], lapsed = [], base, sending, question, at }: Draft): void {
     this.text = text;
     this.picks = [...picks];
+    this.lapsed = [...lapsed];
+    this.forced = new Set();
     this.base = base ?? this.base;
     this.sending = sending;
     this.sendingQuestion = question;
@@ -240,7 +246,7 @@ export class Writing {
         if (targetForgetGen !== this.#forgetGen) return;
         if (this.mine) this.read();
       }
-      const { key, text, picks, base, sending, sendingQuestion } = this;
+      const { key, text, picks, lapsed, base, sending, sendingQuestion } = this;
       const own = !isForget && this.mine && (Boolean(sending) || (base ? text !== base.text : Boolean(text.trim())));
       if (own) {
         if (this.#unread) {
@@ -251,6 +257,7 @@ export class Writing {
             text,
             at: new Date(this.#clock.now()).toISOString(),
             ...(picks.length ? { picks } : {}),
+            ...(lapsed.length ? { lapsed } : {}),
             ...(base ? { base } : {}),
             ...(sending ? { sending } : {}),
             ...(sending && sendingQuestion ? { question: sendingQuestion } : {}),
@@ -318,6 +325,8 @@ export class Writing {
     this.settled++;
     this.text = "";
     this.picks = [];
+    this.lapsed = [];
+    this.forced = new Set();
     this.base = base;
     this.mine = false;
     this.sending = undefined;

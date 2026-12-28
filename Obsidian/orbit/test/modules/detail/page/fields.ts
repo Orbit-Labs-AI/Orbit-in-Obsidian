@@ -31,7 +31,7 @@ export const standIn = (life: Life) => ({
       own.el.remove();
       el.hidden = false;
       if (typed === base.text) { drafts.delete(key); return; }
-      const from = base, sent: Sent | void = await send(typed, { key: "k", picks: [], base: from, action: "save", question: "none" });
+      const from = base, sent: Sent | void = await send(typed, { key: "k", picks: [], lapsed: [], base: from, action: "save", question: "none" });
       if (sent && "done" in sent) { drafts.delete(key); if (sent.base) base = sent.base; } else drafts.set(key, typed);
       draw();
     };
@@ -61,7 +61,7 @@ export const standIn = (life: Life) => ({
     bar.className = "standin-bar";
     no.textContent = "×";
     no.onclick = () => onCancel?.();
-    yes.onclick = async () => { const sent = await send(field.text, { key: "k", picks: [], base: undefined, action: "send", question: "none" }); if (sent && "done" in sent) drafts.delete(key); };
+    yes.onclick = async () => { const sent = await send(field.text, { key: "k", picks: [], lapsed: [], base: undefined, action: "send", question: "none" }); if (sent && "done" in sent) drafts.delete(key); };
     names();
     bar.append(yes, no);
     parent.append(bar);
