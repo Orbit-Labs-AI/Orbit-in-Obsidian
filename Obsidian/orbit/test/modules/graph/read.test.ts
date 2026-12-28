@@ -119,6 +119,22 @@ test("a parent due before a part and a task due before its prerequisite are both
   assert.equal(graph.task("b")?.issues.length, 2);
 });
 
+test("a nested part names every inherited deadline conflict once, even across an undated frame", () => {
+  const graph = readGraph([
+    task("early", { due: "2027-01-01", prerequisites: ["first", "last", "closed"] }),
+    task("middle", { parent: "early", prerequisites: ["first"] }),
+    task("part", { parent: "middle", due: "2027-01-03" }),
+    task("first", { due: "2027-01-04" }), task("last", { due: "2027-01-05" }),
+    task("closed", { state: "dropped", due: "2027-01-31" }),
+  ]);
+  const issues = graph.issues.filter(issue => issue.id === "part" || issue.other === "part");
+  assert.deepEqual(issues, [
+    { code: "parentDueBeforePart", id: "early", other: "part" },
+    { code: "dueBeforePrerequisite", id: "part", other: "first", inheritedFrom: "middle" },
+    { code: "dueBeforePrerequisite", id: "part", other: "last", inheritedFrom: "early" },
+  ]);
+});
+
 test("merged circles, duplicate IDs and unknown states are visible and deterministic, not fake beginnings", () => {
   const records = [
     task("a", { prerequisites: ["b"] }), task("b", { prerequisites: ["a"] }), task("c", { prerequisites: ["b"] }),

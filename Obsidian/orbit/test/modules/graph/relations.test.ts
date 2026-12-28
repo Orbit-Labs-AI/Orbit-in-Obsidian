@@ -63,6 +63,17 @@ test("moving a subtree cannot make a prerequisite a relative or close a loop thr
   assert.equal(graph.refusal("parent", "p", "s")?.code, "family");
 });
 
+test("both insertion orders and a mutual wait between two frames are refused before they deadlock", () => {
+  const partFirst = new Relations([task("p"), task("a", { parent: "p", prerequisites: ["x"] }), task("x")]);
+  assert.equal(partFirst.refusal("blocks", "p", "x")?.code, "cycle");
+  const frameFirst = new Relations([task("p"), task("a", { parent: "p" }), task("x", { prerequisites: ["p"] })]);
+  assert.equal(frameFirst.refusal("blocks", "x", "a")?.code, "cycle");
+  const mutual = new Relations([
+    task("p"), task("a", { parent: "p", prerequisites: ["q"] }), task("q"), task("b", { parent: "q" }),
+  ]);
+  assert.equal(mutual.refusal("blocks", "p", "b")?.code, "cycle");
+});
+
 test("moving a part drops both inherited waits and membership of the old frame before checking the new one", () => {
   const graph = new Relations([
     task("old", { prerequisites: ["first"] }), task("part", { parent: "old" }),

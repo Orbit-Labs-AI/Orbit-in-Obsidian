@@ -1,3 +1,4 @@
+import { at } from "./relations.ts";
 import type { Network } from "./network.ts";
 
 export type WorkingDay = (day: string, offsetFromFirstWorkingDayOnOrAfter: number) => string;
@@ -32,6 +33,7 @@ function workdays(origin: string, calendar: WorkingDay) {
   function onOrAfter(date: string) {
     const known = offsets.get(date);
     if (known !== undefined) return known;
+    if (date === day(0)) return 0;
     let low = -1, high = 0;
     if (date > day(0)) {
       high = 1;
@@ -65,7 +67,7 @@ function inputs(network: Network, options: GraphOptions, scope?: Set<number>) {
   let origin = options.today, count = 0;
   for (let i = 0; i < tasks.length; i++) {
     if (scope && !scope.has(i)) continue;
-    const task = tasks[i];
+    const task = at(tasks, i);
     if (network.gaps.has(i)) unresolved.push(task.id);
     if (network.cyclic.has(i)) cycle.push(task.id);
     if (!network.action[i]) continue;
@@ -90,8 +92,12 @@ function inputs(network: Network, options: GraphOptions, scope?: Set<number>) {
 export function planFor(network: Network, options: GraphOptions, goal?: string): Plan {
   const { index, tasks } = network.relations, size = network.before.length;
   const target = goal === undefined ? undefined : index.get(goal);
-  const scope = goal === undefined ? undefined : target === undefined || !network.live[target] || tasks[target].state === "done"
-    ? new Set<number>() : network.walk(network.exit(target), network.before);
+  let scope: Set<number> | undefined;
+  if (goal !== undefined) {
+    const task = target === undefined ? undefined : at(tasks, target);
+    scope = target === undefined || task?.state === "done" || task?.state === "dropped"
+      ? new Set() : network.walk(network.exit(target), network.before);
+  }
   const { missing, origin } = inputs(network, options, scope);
   if (goal !== undefined && target === undefined) missing.push({ code: "unresolved", ids: [goal] });
   const dates = !missing.length && origin && options.calendar ? workdays(origin, options.calendar) : undefined;
@@ -101,10 +107,11 @@ export function planFor(network: Network, options: GraphOptions, goal?: string):
   for (const i of network.order) {
     if (scope && !scope.has(i)) continue;
     let earliest = 0, previous = -1;
-    for (const j of network.before[i]) {
-      if (finish[j] > earliest || (finish[j] === earliest && last[j] < previous)) {
-        earliest = finish[j];
-        previous = last[j];
+    for (const j of at(network.before, i)) {
+      const value = at(finish, j), tail = at(last, j);
+      if (value > earliest || (value === earliest && tail < previous)) {
+        earliest = value;
+        previous = tail;
       }
     }
     if (network.action[i]) {
@@ -116,41 +123,44 @@ export function planFor(network: Network, options: GraphOptions, goal?: string):
           previous = -1;
         }
       }
-      duration[i] = dates ? tasks[i].estimate! : 1;
+      duration[i] = dates ? at(tasks, i).estimate! : 1;
       prior[i] = previous;
       last[i] = i;
     } else last[i] = previous;
-    finish[i] = earliest + duration[i];
-    if (duration[i] && (end < 0 || finish[i] > finish[end] || (finish[i] === finish[end] && i < end))) end = i;
+    const value = earliest + at(duration, i);
+    finish[i] = value;
+    if (duration[i] && (end < 0 || value > at(finish, end) || (value === finish[end] && i < end))) end = i;
   }
 
   const chain: string[] = [], deciding: string[] = [], timing = new Map<string, Timing>();
-  for (let at = end; at >= 0; at = prior[at]) chain.push(tasks[at].id);
+  for (let i = end; i >= 0; i = at(prior, i)) chain.push(at(tasks, i).id);
   chain.reverse();
   const result: Plan = { kind: dates && end >= 0 ? "criticalPath" : "longestOpenChain", missing, chain, deciding, timing };
   if (end < 0) return result;
-  const latest = new Float64Array(size).fill(finish[end]);
+  const total = at(finish, end);
+  const latest = new Float64Array(size).fill(total);
   for (let k = network.order.length - 1; k >= 0; k--) {
-    const i = network.order[k];
+    const i = network.order[k]!;
     if (scope && !scope.has(i)) continue;
-    for (const j of network.before[i]) latest[j] = Math.min(latest[j], latest[i] - duration[i]);
+    const limit = at(latest, i) - at(duration, i);
+    for (const j of at(network.before, i)) latest[j] = Math.min(at(latest, j), limit);
   }
   for (let i = 0; i < tasks.length; i++) {
     if (!duration[i]) continue;
-    const slack = latest[i] - finish[i], id = tasks[i].id;
+    const value = at(finish, i), slack = at(latest, i) - value, id = at(tasks, i).id;
     if (!slack) deciding.push(id);
     if (dates) timing.set(id, {
-      start: dates.day(Math.floor(finish[i] - duration[i])), end: dates.day(Math.ceil(finish[i]) - 1), slack,
+      start: dates.day(Math.floor(value - at(duration, i))), end: dates.day(Math.ceil(value) - 1), slack,
     });
   }
   if (dates) {
-    result.expectedEnd = dates.day(Math.ceil(finish[end]) - 1);
-    const singleEnd = network.ends.length === 1 ? tasks[index.get(network.ends[0])!].due : undefined;
-    const due = target === undefined ? options.due ?? singleEnd : tasks[target].due ?? options.due;
+    result.expectedEnd = dates.day(Math.ceil(total) - 1);
+    const singleEnd = network.ends.length === 1 ? at(tasks, index.get(network.ends[0]!)!).due : undefined;
+    const due = target === undefined ? options.due ?? singleEnd : at(tasks, target).due ?? options.due;
     if (due) {
       result.due = due;
       const offset = dates.onOrAfter(due);
-      result.margin = offset + Number(dates.day(offset) === due) - finish[end];
+      result.margin = offset + Number(dates.day(offset) === due) - total;
     }
   }
   return result;
