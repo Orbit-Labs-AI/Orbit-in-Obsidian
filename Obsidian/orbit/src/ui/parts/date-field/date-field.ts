@@ -33,6 +33,7 @@ type SlipProps = {
   readonly today: Day;
   readonly withTime: boolean;
   readonly withRepeat: boolean;
+  readonly clearable: boolean;
   readonly chineseHolidays: boolean;
   readonly dayMarks?: Readonly<Record<Day, DayMark>> | undefined;
   readonly cues: readonly DateCue[];
@@ -47,7 +48,7 @@ const DateSlip = component({
   purpose: ["输入自然语言日期或从单月日历选择，可附带时间和重复规则。", "Natural-language date input and single-month calendar with optional time and repeat."],
   props: { spec: s.own<SlipProps>() },
   words: {
-    placeholder: ["输入日期，如 明天、下周五、3 天后、next fri", "Type a date: tomorrow, next fri, in 3 days"],
+    placeholder: ["明天、下周五、3 天后、next fri", "tomorrow, next fri, in 3 days"],
     prevMonth: ["上个月", "Previous month"],
     nextMonth: ["下个月", "Next month"],
     rangeError: ["请选择 2000 至 2100 年间的日期。", "Choose a date between 2000 and 2100."],
@@ -124,6 +125,7 @@ const DateSlip = component({
   const pickDay = (day: Day) => {
     if (!isDay(day) || !inRange(day)) return;
     const { withTime, withRepeat, onCommit, onClose } = ui.props.peek().spec;
+    typed.value = "";
     pendingDay.value = day;
     activeDay.value = day;
     viewMonth.value = monthStart(day);
@@ -257,9 +259,9 @@ const DateSlip = component({
         }, ui.say(q.label)))),
       createElement("div", ui.at("cal"),
         createElement("div", ui.at("cal-head"),
-          createElement(UnfoldingAction, { icon: "chevron-left", label: ui.words("prevMonth"), toward: "end", onPress: () => shiftMonth(-1) }),
+          createElement(UnfoldingAction, { icon: "chevron-left", label: ui.words("prevMonth"), words: "icon", toward: "end", onPress: () => shiftMonth(-1) }),
           createElement("span", { ...ui.at("month"), id: ui.id("month") }, formatMonthTitle(shownMonth, lang)),
-          createElement(UnfoldingAction, { icon: "chevron-right", label: ui.words("nextMonth"), toward: "start", onPress: () => shiftMonth(1) })),
+          createElement(UnfoldingAction, { icon: "chevron-right", label: ui.words("nextMonth"), words: "icon", toward: "start", onPress: () => shiftMonth(1) })),
         createElement("div", { ...ui.at("grid"), ref: gridRef, role: "grid", "aria-labelledby": ui.id("month"), onKeyDown: onGridKey },
           createElement("div", { ...ui.at("row"), role: "row" },
             headers.map(h => createElement("span", { ...ui.at("wd"), key: h, role: "columnheader" }, h))),
@@ -340,7 +342,7 @@ const DateSlip = component({
               onClick: () => { customUnit.value = u; },
             }, ui.say(u)))))),
       createElement("div", ui.at("foot"),
-        (pendingDay.value || spec.savedDate) && createElement(Button, { label: ui.words("clear"), onPress: () => { onClear(); onClose("done"); } }),
+        spec.clearable && (pendingDay.value || spec.savedDate) && createElement(Button, { label: ui.words("clear"), onPress: () => { onClear(); onClose("done"); } }),
         (withTime || withRepeat) && createElement(Button, { label: ui.words("apply"), tone: "main", onPress: applyAll })));
   };
 });
@@ -417,6 +419,7 @@ export const DateField = component({
             today: baseToday,
             withTime: Boolean(cur.time),
             withRepeat: Boolean(cur.repeat),
+            clearable: cur.clearable,
             chineseHolidays: cur.chineseHolidays,
             dayMarks: cur.dayMarks,
             cues: cur.cues,
@@ -503,12 +506,13 @@ export const DateField = component({
         clearable && !locked && Boolean(raw) && createElement(UnfoldingAction, {
           icon: "x",
           label: ui.words("clear"),
+          words: "icon",
           toward: "start",
           onPress: () => {
             value.value = "";
             if (time) time.value = "";
             if (repeat) repeat.value = "";
-            props.onCommit?.("", "", "");
+            ui.props.peek().onCommit?.("", "", "");
             triggerRef.current?.focus();
           },
         }))));

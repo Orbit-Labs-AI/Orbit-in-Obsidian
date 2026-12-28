@@ -314,6 +314,7 @@ export const PlainField = component({
         clearable && !locked && raw.length > 0 && createElement(UnfoldingAction, {
           icon: "x",
           label: ui.words("clear"),
+          words: "icon",
           toward: "start",
           onPress: () => {
             value.value = "";
@@ -324,6 +325,7 @@ export const PlainField = component({
         isSecret && !locked && createElement(UnfoldingAction, {
           icon: revealed.value ? "eye-off" : "eye",
           label: ui.words(revealed.value ? "hide" : "reveal"),
+          words: "icon",
           toward: "start",
           onPress: () => {
             revealed.value = !revealed.peek();
@@ -346,10 +348,12 @@ export const PlainField = component({
       noteId: ids.note,
       lockedId: ids.locked,
       problemId: ids.problem,
+      below: isSecret && keychain && place !== "cell"
+        ? createElement("p", ui.at("keychain"),
+          createElement(Icon, { name: "key-round" }),
+          createElement("span", { class: "orbit" }, ui.say(keychain)))
+        : undefined,
     },
-    inputEl,
-    isSecret && keychain && place !== "cell" && createElement("p", ui.at("keychain"),
-      createElement(Icon, { name: "key-round" }),
-      createElement("span", { class: "orbit" }, ui.say(keychain)))));
+    inputEl));
   };
 });
