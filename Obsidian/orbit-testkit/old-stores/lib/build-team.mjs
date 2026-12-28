@@ -1186,7 +1186,7 @@ export async function buildTeamStore({ name, obsidianRoot, peerObsidianRoot = nu
       folder: () => "Collaboration/log/diagnostics",
       login: "linwei",
       device: TEAM_MEMBERS[0].devices[0].id,
-      mkdir: p => ensureDir(adapter, p),
+      mkdir: p => ensureDir(adapter, p.slice(0, p.lastIndexOf("/"))),
     });
     diagSink.configure({
       login: "linwei",
@@ -1198,11 +1198,14 @@ export async function buildTeamStore({ name, obsidianRoot, peerObsidianRoot = nu
       plugin: "orbit-identity",
       build: meta.build,
     });
+    const diagError = Object.assign(new Error("Synthetic diagnostic warning"), {
+      code: "E_SYNTHETIC_CHECK",
+      stack: "Error: Synthetic diagnostic warning\n    at storeCheck (orbit-identity/main.js:1:1)",
+    });
     diagLog.warn("sync.delayed", { path: "Docs/同步冲突页.md", count: 1 });
-    diagLog.error("store.check", new Error("Synthetic diagnostic warning"), { layout: 2 });
+    diagLog.error("store.check", diagError, { layout: 2 });
     await diagSink.flush();
-    diagLog.dispose?.();
-    diagSink.stop?.();
+    await diagLog.dispose?.();
 
     const explorerDevHex = TEAM_MEMBERS[0].devices[0].short;
     const explorerEntries = [
