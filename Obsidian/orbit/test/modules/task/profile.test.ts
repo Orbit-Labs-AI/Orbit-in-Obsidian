@@ -61,12 +61,12 @@ test("a profile and its cursors stay bounded in UTF-8, with a lossless descripti
   }
 });
 
-test("an agent can send back or submit but never accept; task.list continues from the same position after a new row arrives", async () => {
+test("an agent cannot send back or accept a human submission; task.list continues from the same position after a new row arrives", async () => {
   const { alice, key } = await two();
   await alice.me(submitTask, { tasks: [key] });
   assert.equal((await alice.me(getTask, { task: key })).out.step, "accept");
   const agent = (await alice.agent(getTask, { task: key })).out;
-  assert.equal(agent.step, "send-back");
+  assert.equal(agent.step, null);
   assert.equal(agent.mayNot["task.finish"], "目前不能执行此操作");
   await alice.me(createTask, { title: "Second" });
   const { out } = await alice.me(listTasks, { limit: 1 });

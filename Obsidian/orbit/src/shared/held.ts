@@ -53,5 +53,8 @@ export function accepted(row: Task, openBelow: boolean) {
   return acceptance(row.status, row.accepted || !!question, question?.is === "in-question" ? question.since : [], openBelow);
 }
 
-export const identities = (workspace: "solo" | "team", me: string, device: string): Who => (id, wrote) =>
-  !id.trim() || id === "me" && wrote.device !== device ? null : workspace === "team" || id === me ? id : null;
+export const identities = (workspace: "solo" | "team", me: string, device: string): Who => (id, wrote) => {
+  if (!id.trim()) return null;
+  if (id === "me") return workspace === "solo" || wrote.device === device ? me : null;
+  return workspace === "team" || id === me ? id : null;
+};
