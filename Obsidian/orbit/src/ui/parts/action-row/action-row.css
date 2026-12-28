@@ -1,0 +1,13 @@
+@layer orbit.parts {
+  .orbit-action-row {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 4px 12px;
+  }
+
+  .orbit-action-row-end {
+    display: flex;
+    margin-inline: auto -10px;
+  }
+}

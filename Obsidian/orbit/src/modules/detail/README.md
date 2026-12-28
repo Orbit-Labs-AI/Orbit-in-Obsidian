@@ -1,0 +1,38 @@
+# Module `detail`
+
+English | [简体中文](README.zh-CN.md)
+
+Opens any item in one dialog, the same from everywhere. A new item is the same page, empty. The [contract](../../contracts/detail.ts) says what a module gives so that its items open here; the task is the [first example](../../contracts/task.ts) (`taskItem`), with its code in [`task/page.ts`](../task/page.ts).
+
+## What it does
+
+- `detail.open` shows an item, at a named part if one is given, with its neighbours in the list for previous and next. While a person looks at something, an agent can only offer an item.
+- `detail.open-new` shows the empty page of an operation, such as `task.create`. It takes only what that page shows and the operation accepts, and refuses anything else by name. Each empty page keeps its words and its key for sending on this device, for its author and workspace, until the item exists.
+- Two versions of a field, written on devices that did not know of each other, stand on the page with who and when. The choice goes through `ops.resolve-conflict`, with the revision that was shown.
+- A slip that stays open keeps the value and version with which it opened. A change in between is said, and the choice is asked for anew.
+- A step with `says` or `along` always asks first. One that `destroys` stands last among all actions, and its button is red. A deleted item opens with its last words, when and by whom it was deleted, and the step that restores it.
+- Over words that the device can't keep, the dialog asks before it closes.
+- `detail.showing` tells the list behind which item is shown, and with `open: false` which row gets the focus back.
+
+## How a module adds a kind of item
+
+1. Describe the page in the contract of the module with `itemKind("lamp")`: `field`, `part`, `item`. The control follows from the type of the record. A page that can't be drawn is refused when the module is loaded.
+2. Give it: `give(items, { id: "lamp.item", feature: "detail.item", data: lampItem })`.
+3. Its code answers with `ItemNow`: values, texts, path, state, lines and the steps that this person may take now.
+4. Make every change with `act(operation, input, expect)`. `expect` holds the revisions of what the page showed. Rights and states stay with the owner of the record.
+5. Set and clear every field in a test, and read the record afterwards.
+
+A module can also add a part to the items of others through `detail.parts`.
+
+## Tests
+
+```sh
+node --test Obsidian/orbit/test/modules/detail/rules.test.ts
+node --test Obsidian/orbit/test/modules/detail/desk.test.ts
+node --test Obsidian/orbit/test/modules/detail/page.test.ts
+node Obsidian/orbit/test/modules/detail/detail.app.check.ts PICTURES
+node Obsidian/orbit/test/modules/detail/detail.app.check.ts PICTURES judged
+node Obsidian/orbit/test/modules/detail/detail.app.check.ts PICTURES phone
+```
+
+The third opens the page in Chrome with the real kernel and a plain field. The last three need Obsidian Desktop and an isolated vault: the real field, also after Obsidian was killed; giving, sending back, accepting and choosing between versions; and the page on an emulated phone.
