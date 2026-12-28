@@ -74,7 +74,12 @@ const unproven: Record<string, [RegExp, (run: Run) => unknown[] | void]> = {
   "a lost connection": [/broke at mini: transport/, run => { run.pair.first = { machine: "mini", code: 125, reason: "transport or protocol failure" }; }],
   "a pair that is still running": [/ended as running/, run => { run.pair.state = "running"; }],
   "no record of a pair": [/no record of the pair/, run => { Object.assign(run, { pair: null }); }],
-  "a defect in a run that is not clean": [/did not confirm its cleanup/, run => { run.mini.looks.answer = look(question); run.pair.hosts.mini.cleanup.ok = false; }]
+  "a defect in a run that is not clean": [/did not confirm its cleanup/, run => { run.mini.looks.answer = look(question); run.pair.hosts.mini.cleanup.ok = false; }],
+  "a side that left processes behind in its cleanup": [/here did not confirm its cleanup/, run => { run.pair.hosts.here.cleanup.pidsGone = false; }],
+  "a side that left its debugging port open": [/mini did not confirm its cleanup/, run => { run.pair.hosts.mini.cleanup.portsClosed = false; }],
+  "processes that the gate still saw after a side ended": [/did not confirm the cleanup of here/, run => { run.pair.hosts.here.gate.pidsGone = false; }],
+  "a report line that holds a JSON primitive instead of a report": [/incomplete/, run => [run.here, readReport("123")]],
+  "an extra malformed entry beside two valid reports": [/incomplete/, run => [run.here, run.mini, { junk: true }]]
 };
 
 for (const [name, [reason, change]] of Object.entries(unproven)) {
@@ -94,7 +99,10 @@ const failed: Record<string, [RegExp, (run: Run) => void]> = {
   "an answer under the wrong name": [/the answer from maint instead of bob/, run => { run.here.looks.answer = look(question, { ...answer, author: "maint" }); }],
   "an answer that hangs on nothing": [/the answer at another place/, run => { run.mini.looks.answer = look(question, { ...answer, parent: null }); }],
   "a thread that is there twice": [/2 threads instead of 1/, run => { run.here.looks.answer = { ...look(question, answer), threads: 2 }; }],
-  "words that the comments pane does not show": [/other words in the comments pane/, run => { run.mini.looks.answer = { ...look(question, answer), shown: [plan.question] }; }]
+  "words that the comments pane does not show": [/other words in the comments pane/, run => { run.mini.looks.answer = { ...look(question, answer), shown: [plan.question] }; }],
+  "an answer whose parent points to itself": [/the answer at another place/, run => { run.here.looks.answer = look(question, { ...answer, parent: answer.id }); }],
+  "comments in reversed order after the answer": [/the question with other words/, run => { run.here.looks.answer = look(answer, question); }],
+  "an extra third comment after the answer": [/3 comments instead of 2/, run => { run.mini.looks.answer = look(question, answer, { ...answer, id: "a2" }); }]
 };
 
 for (const [name, [reason, change]] of Object.entries(failed)) {
