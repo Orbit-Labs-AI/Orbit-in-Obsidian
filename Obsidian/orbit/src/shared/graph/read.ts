@@ -2,7 +2,7 @@ import { at, Relations, type GraphTask } from "./relations.ts";
 import { Network, type Issue, type TaskRead } from "./network.ts";
 import { planFor, type GraphOptions, type Plan } from "./plan.ts";
 
-export type { Cycle, Edge, GraphTask, Refusal, RelationKind, RelationStep } from "./relations.ts";
+export type { Cycle, Edge, GraphTask, Refusal, RelationKind, RelationStep, Relations } from "./relations.ts";
 export type { Issue, TaskRead, Wait, WaitingUntil } from "./network.ts";
 export type { GraphOptions, Plan, PlanMissing, Timing, WorkingDay } from "./plan.ts";
 
@@ -33,7 +33,7 @@ function suggestions(network: Network, plan: Plan, { today, soonThrough, calenda
   const ranked = actionable.map(id => {
     const i = index.get(id)!, { due } = at(tasks, i);
     const reasons: Reason[] = [];
-    const urgency = due && today && due < today ? 2 : due && soon && due <= soon ? 1 : 0;
+    const urgency = due ? (due < today ? 2 : due <= soon ? 1 : 0) : 0;
     if (urgency) reasons.push(Object.freeze({ code: urgency === 2 ? "late" : "dueSoon" }));
     const onChain = deciding.has(id), count = network.unlocks[i]?.length ?? 0;
     if (onChain) reasons.push(Object.freeze({ code: "deciding" }));
