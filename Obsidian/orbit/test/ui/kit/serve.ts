@@ -33,7 +33,7 @@ export function styles(file = join(orbit, "src/ui/styles.css")): string {
   return readFileSync(file, "utf8").replace(/@import "(.+?)";/g, (_, name: string) => styles(join(dirname(file), name)));
 }
 
-/** Our sources as a browser takes them: types stripped, packages by address, nothing bundled. */
+/** Our sources as a browser takes them: types stripped, packages by address, nothing bundled. The server alone doesn't keep a program running, `stay` does. */
 export async function serve() {
   const server = createServer((request, response) => {
     const { pathname, search } = new URL(request.url ?? "/", "http://orbit"), name = decodeURIComponent(pathname);
@@ -50,13 +50,15 @@ export async function serve() {
       response.writeHead(404).end(String(error));
     }
   });
-  await new Promise<void>(done => server.listen(0, "127.0.0.1", done));
+  await new Promise<void>((done, fail) => server.once("error", fail).listen(0, "127.0.0.1", done));
+  server.unref();
   const address = server.address();
   if (!address || typeof address === "string") throw new Error("no port");
-  return { url: `http://127.0.0.1:${address.port}`, close: () => { server.closeAllConnections(); server.close(); } };
+  return { url: `http://127.0.0.1:${address.port}`, stay: () => { server.ref(); }, close: () => { server.closeAllConnections(); server.close(); } };
 }
 
 if (import.meta.main) {
-  const { url } = await serve();
+  const { url, stay } = await serve();
+  stay();
   console.log(`${url}/test/ui/gallery/index.html`);
 }

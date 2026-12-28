@@ -18,7 +18,7 @@ export type Answer = {
   readonly trouble: { readonly of: Trouble; readonly leads: boolean } | null;
   readonly hits: readonly Other[];
 };
-export type Scope = { readonly env: SettingEnv; readonly modules: readonly ModuleState[]; readonly commands: readonly Line[]; readonly pages: ReadonlySet<string> };
+export type Scope = { readonly env: SettingEnv; readonly modules: readonly ModuleState[]; readonly commands: readonly Line[]; readonly pages: { has(id: string): boolean } };
 
 const MOST = 12;
 export const levelOf = ({ at }: Setting): { readonly page: Page; readonly advanced: boolean } => {

@@ -1,46 +1,5 @@
 export { createModelCapabilityAdapter } from "./adapter.ts";
-export {
-  checkAttachments,
-  cloneModel,
-  projectPiCatalogue,
-  projectPiProvider,
-  resolveAnswerLimit,
-  validateThinkingLevel,
-} from "./capabilities.ts";
-export {
-  getModelType,
-  getSupportedThinkingLevels,
-  isChatModel,
-  isClassifierModel,
-  isImageModel,
-  PI_THINKING_LEVELS,
-} from "./pi-port.ts";
-export type {
-  CatalogueSnapshot,
-  CatalogueSource,
-  PiAnyModel,
-  PiApiKeyAuth,
-  PiBaseModel,
-  PiCatalogue,
-  PiChatModel,
-  PiClassifierModel,
-  PiCostRates,
-  PiCostTier,
-  PiImageInputLimits,
-  PiImageModel,
-  PiImageResizeOptions,
-  PiInputLimits,
-  PiInputModality,
-  PiModelCost,
-  PiModelType,
-  PiOAuthAuth,
-  PiProvider,
-  PiProviderAuth,
-  PiThinkingLevel,
-  PiThinkingLevelMap,
-  ProviderAuthSnapshot,
-  ProviderSnapshot,
-} from "./pi-port.ts";
+export { checkAttachments, resolveAnswerLimit, validateThinkingLevel } from "./capabilities.ts";
 export {
   evaluateProviderPolicy,
   excludesClassifierModelsForAuth,

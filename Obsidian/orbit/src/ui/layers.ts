@@ -389,6 +389,9 @@ export function openLayer(ground: Ground, owner: Life, options: LayerOptions): L
 /** Whether a dialog lies over the views of this window, so that what happens below it is not seen. */
 export const isCovered = (ground: Ground) => stacks.get(ground.host)?.get(ground.win.peek())?.layers.some(layer => layer.kind === "dialog") ?? false;
 
+/** What of ours stands in front of the views of this window and can be pressed. */
+export const inFront = (ground: Ground): readonly Element[] => stacks.get(ground.host)?.get(ground.win.peek())?.layers.filter(({ kind }) => kind !== "hint" && kind !== "message").map(({ element }) => element) ?? [];
+
 /** Asks for keys before every layer, for as long as a gesture or an open list needs them. */
 export function claimKeys(ground: Ground, owner: Life, take: (event: KeyboardEvent) => boolean): End {
   if (owner.ended) return () => {};
