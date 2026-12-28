@@ -1,7 +1,7 @@
 import { digest, type AboutPaths, type ActId, type By, type Change, type Origin } from "./act.ts";
 import type { Operation, Writes } from "../declare.ts";
 import type { AnyCollection, FieldOf, KeyOf, Look, OldRecord, Patch, Rec, Revision, Values } from "./record.ts";
-import { plain, Refusal, type Each, type Fields, type ListChange } from "./schema.ts";
+import { plain, privateRead, Refusal, type Each, type Fields, type ListChange } from "./schema.ts";
 import type { Store } from "./store.ts";
 import { freeze, GONE, ORDER, same, type Table } from "./table.ts";
 
@@ -89,7 +89,7 @@ export class Tx {
   need<C extends AnyCollection>(of: C, id: KeyOf<C>): Rec<C> {
     const found = this.get(of, id);
     if (found) return found;
-    throw new Refusal("missing", "the record is not here", { in: of.id, id, fate: this.fate(of, id) });
+    throw privateRead();
   }
   *all<C extends AnyCollection>(of: C): Iterable<Rec<C>> {
     this.#check();
@@ -284,7 +284,11 @@ export class Tx {
         if (!heads.length && value === null || (heads.length && !table.of.countsFor?.[field] && same(heads[0]!.value, type?.apart && value !== null && table.of.place !== "device" ? digest(String(value)) : value))) { delete set[path]; continue; }
         if (!seen && heads.length > 1 && table.rivals(id).some(r => r.field === path)) throw new Refusal("conflict", "review every value before replacing it", { in: table.of.id, id, field: path, values: heads.map(h => h.stamp.act) });
       }
-      if ((!made && !old && !Object.keys(set).length) || (made && set[GONE])) continue;
+      if (!made && !old && !Object.keys(set).length) {
+        if (this.#visible?.().fate(table.of, id) === "unknown") throw privateRead();
+        continue;
+      }
+      if (made && set[GONE]) continue;
       const change = table.change(id, set, made, original);
       if (old) {
         const { values, ...source } = old, sum = await this.#store.hash([old.place, old.by ?? null, old.at ?? null, old.made ?? null, values]);

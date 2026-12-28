@@ -3,7 +3,7 @@ import { options, type Collection, type Contract, type Gesture, type Operation, 
 import type { Reach, Speaker } from "./orbit.ts";
 import type { Host } from "./store/host.ts";
 import { collection, type AnyCollection, type Archive, type Look, type Revision } from "./store/record.ts";
-import { Refusal, text, type Words } from "./store/schema.ts";
+import { privateRead, Refusal, text, type Words } from "./store/schema.ts";
 import type { Store } from "./store/store.ts";
 import { agree, expired, questions, resolveConflict, settings, stopWaiting, switchModule, undo, type UndoPlan } from "./own.ts";
 import { freeze, GONE, ORDER, same, type DeviceAnswer } from "./store/table.ts";
@@ -24,7 +24,6 @@ export interface Done<O> { readonly out: O; readonly plan?: Plan; readonly act?:
 
 export type Outcome<O> = { readonly is: "never" } | { readonly is: "uncertain" } | { readonly is: "done"; readonly out: O; readonly act: ActId | null };
 const request = (store: Store, by: By, key: string) => store.hash([by.person, by.agent?.id ?? null, key]);
-const privateRead = () => new Refusal("missing", { en: "The record is not here.", zh: "找不到这条记录。" });
 const reaches = collection({ id: "ops.reaches", feature: "ops.dispatch", place: "device", key: { id: text(80) },
   fields: { op: text(200), sum: text(80), answer: text(5_000_000) } });
 export interface Eye extends Look, Archive {
@@ -470,6 +469,13 @@ export class Gate {
         throw new Refusal("failed", error instanceof Error ? error.message : String(error));
       }
     };
+    const resolving = operation === resolveConflict;
+    if (resolving || operation === stopWaiting) {
+      const { of, key } = input as { of: string; key: string }, collection = this.#find(of);
+      if (!collection) throw privateRead();
+      await this.#openRules([{ in: of }]);
+      if (!this.sees(by, collection, key)) throw privateRead();
+    }
     let seen: unknown;
     if (doing.look) {
       allow(this.may(caller, operation, input));
@@ -482,7 +488,7 @@ export class Gate {
     }
 
     const reversing = operation === undo ? seen as UndoPlan : undefined;
-    const resolving = operation === resolveConflict, undoing = reversing?.act;
+    const undoing = reversing?.act;
     if (undoing) await this.#openRules(undoing.do);
     if (undoing && this.#guards.length) for (const c of undoing.do) {
       const of = this.#find(c.in);

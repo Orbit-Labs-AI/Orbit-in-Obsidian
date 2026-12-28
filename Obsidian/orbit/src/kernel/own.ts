@@ -2,7 +2,7 @@ import type { Act, By, Change } from "./store/act.ts";
 import { collection, contract, operation, writes, type Collection } from "./declare.ts";
 import type { Doing, Plan } from "./gate.ts";
 import { looking } from "./gate.ts";
-import { flag, json, key as recordKey, list, maybe, named, one, Refusal, shape, text, whole, type Json, type Of, type Solid } from "./store/schema.ts";
+import { flag, json, key as recordKey, list, maybe, named, one, privateRead, Refusal, shape, text, whole, type Json, type Of, type Solid } from "./store/schema.ts";
 import type { Store } from "./store/store.ts";
 import { GONE, same as equal, type Head } from "./store/table.ts";
 
@@ -94,7 +94,7 @@ export function doings(store: Store, find: (name: string) => Collection<any> | u
     [undo.id, looking<{ act: string }, { undone: number; kept: readonly string[] }, never, UndoPlan & { steps: Step[] }>({
       async look({ act: id }) {
         const act = await store.log.find(id);
-        if (!act) throw new Refusal("missing", "this act is not here", { act: id });
+        if (!act) throw privateRead();
         const steps = await Promise.all(act.do.map(async change => {
           const of = find(change.in);
           if (of && !store.has(of)) await store.load(of);
@@ -151,6 +151,7 @@ export function doings(store: Store, find: (name: string) => Collection<any> | u
         if (!of) throw new Refusal("unknown", "unknown collection");
         await store.load(of);
         const table = store.table(of), path = input.field ? input.field + (input.member ? "/" + input.member : "") : GONE;
+        if (store.lookUp.fate(of, input.key) === "unknown") throw privateRead();
         const heads = table.heads(input.key, path);
         if (path === GONE && heads.length && ["delete", "keep"].includes(input.take)) return { of, path, value: input.take === "delete" ? true : null };
         const head = input.take === "shown" ? heads[0] : heads.find(h => h.stamp.act === input.take);

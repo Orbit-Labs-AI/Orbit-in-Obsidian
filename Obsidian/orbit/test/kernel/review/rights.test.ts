@@ -88,6 +88,21 @@ test("an agent allowed to edit but not see a task gets missing, including a nest
   assert.deepEqual([title(orbit, visible), title(orbit, hidden)], ["first", "secret"]);
 });
 
+test("a hidden record, a correct guess and an absent record give the same refusal, also for undo and choice", { tags: ["ops.check-access"] }, async () => {
+  let hidden = "";
+  const { world, orbit, me, make } = await start([guard({ sees: (by, _, id) => !by.agent || id !== hidden })]);
+  hidden = await make("secret");
+  const agent = orbit.as(helper, "agent"), row = me.get(notes, hidden)!;
+  for (const id of [hidden, "absent"]) {
+    const missing = { code: "missing", message: "The record is not here.", detail: null };
+    for (const title of ["secret", "wrong"])
+      await assert.rejects(world.finish(agent.call(rename, { id, title })), missing);
+    const act = id === hidden ? row.$.made.act : "absentrecord.1";
+    await assert.rejects(world.finish(agent.call(undo, { act })), missing);
+    await assert.rejects(world.finish(agent.call(resolveConflict, { of: notes.id, key: id, field: "title", take: "shown" }, { expect: row.$.revision })), missing);
+  }
+});
+
 test("a decision sees only the caller's parents but can still check all records for cycles", { tags: ["ops.check-access"] }, async () => {
   const choose = operation({ ...base("choose"), id: "board.choose", does: "write", agent: "may", says: () => "choose", input: shape({}), output: list(text(100), 10), writes: [] });
   const board = contract({ id: "board", needs: [desk], reads: [notes], operations: { choose } });
