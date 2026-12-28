@@ -399,6 +399,10 @@ export class Gate {
     }
 
     const resolving = operation === resolveConflict, undoing: Act | undefined = operation === undo ? (seen as { act: Act }).act : undefined;
+    if (undoing && this.#guards.length) for (const c of undoing.do) {
+      const of = this.#find(c.in);
+      if (!of || !this.sees(by, of, c.id)) throw privateRead();
+    }
     const source = undoing?.op ?? (resolving ? (seen as { source?: string }).source : undefined);
     const invoked = new Map<Operation, unknown>([[operation, input]]);
     if (source) {
@@ -475,10 +479,11 @@ export class Gate {
       || !!undoing && (undoing.by.person !== by.person || undoing.by.agent?.id !== by.agent?.id);
     const signal = AbortSignal.any([call.signal, living.signal]);
     let because = cause?.act;
-    if (options.dry || options.plan !== undefined || (by.agent && asks)) {
+    if (options.dry || options.plan !== undefined || (by.agent && asks) || (undoing && tx.words)) {
       const list = changes.flatMap(c => Object.entries(c.set).map(([path, value]) => ({ what: `${c.in}/${c.id}/${path}`, after: JSON.stringify(value) })));
       const say = (language: keyof Words) => {
         const title = operation.does === "read" || !operation.says ? operation.name[language] : operation.says(input, language, id => this.#store.nameOf(id, (of, key) => this.sees(by, of, key)));
+        if (undoing && tx.words) return (language === "en" ? "Choose again: " : "请重新选择：") + tx.words;
         return undoing || resolving ? title + ": " + list.map(c => c.what + " = " + c.after).join(", ") : title;
       };
       const says = { en: say("en"), zh: say("zh") };
@@ -495,6 +500,7 @@ export class Gate {
         }
         if (yes) { this.#agreements.delete(seal); because = yes; }
       }
+      if (!changes.length && undoing && tx.words) return { out, plan };
       this.#effects(caller, invoked, changes, !!undoing || resolving, pressed);
     }
     if (reaching) {

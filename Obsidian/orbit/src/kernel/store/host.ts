@@ -36,6 +36,7 @@ export interface Carrier {
 }
 
 export interface Host {
+  readonly person?: { readonly id: string; readonly name: string };
   readonly device?: { readonly id: string; renew?(why: "copied"): Promise<void> };
   readonly disk: Disk;
   readonly local: Disk;

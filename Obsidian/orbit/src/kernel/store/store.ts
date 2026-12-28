@@ -295,7 +295,7 @@ export class Store {
       const label = table.get(key)?.[field];
       if (typeof label === "string" && label) return label;
     }
-    return key;
+    return this.#host.person?.id === key ? this.#host.person.name : key;
   }
 
   table(of: AnyCollection): Table {
