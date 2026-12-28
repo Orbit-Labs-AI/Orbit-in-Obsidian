@@ -106,6 +106,29 @@ export class Life {
     };
   }
 
+  /** Tells of what comes, goes or changes in these elements, and of what is added to the page itself. `watch` names the elements anew. */
+  changes(run: () => void): { watch(elements: readonly Element[]): void; readonly end: End } {
+    let watched: readonly Element[] = [], begin = nothing;
+    const end = this.#inWindow(win => {
+      const observer = new win.MutationObserver(() => this.#safely(run));
+      begin = () => {
+        observer.disconnect();
+        observer.observe(win.document.body, { childList: true });
+        for (const element of watched) observer.observe(element, { childList: true, subtree: true, attributes: true, characterData: true });
+      };
+      begin();
+      return () => { begin = nothing; observer.disconnect(); };
+    });
+    return {
+      watch(elements) {
+        if (elements.length === watched.length && elements.every((element, index) => element === watched[index])) return;
+        watched = elements;
+        begin();
+      },
+      end,
+    };
+  }
+
   /** Whether any part of the element can be seen, also behind the edge of a list that scrolls. */
   seen(element: Element, run: (seen: boolean) => void): End {
     return this.#inWindow(win => {

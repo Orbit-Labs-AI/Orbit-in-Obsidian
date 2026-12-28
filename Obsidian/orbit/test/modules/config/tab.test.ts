@@ -41,6 +41,7 @@ function fakeHost(lang: "zh" | "en" = "zh"): Host {
     icon: () => null,
     keys: () => () => {},
     above: () => false,
+    front: () => ({ elements: [], presses: "", bars: [] }),
   };
 }
 

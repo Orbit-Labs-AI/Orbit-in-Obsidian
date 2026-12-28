@@ -5,12 +5,12 @@ import type { Host } from "../../host.ts";
 import { Icon } from "../../icon.ts";
 import { claimKeys, isCovered, openLayer, roomOf, type Layer } from "../../layers.ts";
 import type { End, Life, Win } from "../../life.ts";
-import { px } from "../../place.ts";
 import type { From } from "../../press.ts";
 import { s } from "../../schema.ts";
 import { fill, type Words } from "../../words.ts";
 import { Button } from "../button/button.ts";
 import { UnfoldingAction } from "../unfolding-action/unfolding-action.ts";
+import { settleIn } from "./corner.ts";
 import { act, Shelf, type Note, type ToastSpec } from "./shelf.ts";
 
 /** Said aloud once; after that it would only stand in the page a second time for a screen reader. */
@@ -52,14 +52,22 @@ export const Toast = component({
     const soon = life.frame(() => { said.value = words; }), later = life.after(SAID_MS, () => { said.value = ""; });
     return () => { soon(); later(); };
   });
-  const lift = () => {
-    if (ui.props.peek().place === "foot") return;
-    const win = ground.win.peek(), room = roomOf(win), below = win.innerHeight - room.top - room.height;
-    if (stack.current) stack.current.style.marginBlockEnd = below > 1 ? px(below) : "";
-  };
-  const seen = ground.win.peek().visualViewport;
-  if (seen) for (const type of ["resize", "scroll"]) life.on(seen as EventTarget, type, lift);
-  ui.drawn(lift);
+  if (ui.props.peek().place === "corner") {
+    let waits: End | null = null;
+    const soon = () => { waits ??= life.frame(() => { waits = null; ask(); }); }, changes = life.changes(soon), { cap, most } = shelf.stand;
+    const ask = () => {
+      if (!stack.current) return;
+      const { fits, fronts } = settleIn(stack.current, ground), next = fits < Math.min(shelf.notes.peek().length, cap.peek()) ? fits : cap.peek();
+      changes.watch(fronts);
+      if (next === most.peek()) return;
+      most.value = next;
+      shelf.settle();
+    };
+    const win = ground.win.peek(), { visualViewport } = win;
+    for (const type of ["resize", "scroll", "transitionend", "animationend"]) life.on(win as EventTarget, type, soon, { capture: true, passive: true });
+    if (visualViewport) for (const type of ["resize", "scroll"]) life.on(visualViewport as EventTarget, type, soon);
+    ui.drawn(ask);
+  }
   const within = (target: EventTarget | null) => stack.current?.contains(target as Node | null) ?? false;
   const come = (event: FocusEvent) => { if (!within(event.relatedTarget)) back = event.relatedTarget as HTMLElement | null; shelf.hold("focus", true); };
   const go = (event: FocusEvent) => { if (!within(event.relatedTarget)) shelf.hold("focus", false); };
@@ -82,9 +90,9 @@ export const Toast = component({
     pressed.add(note);
     return act(note, async () => { await note.spec.action!.onPress({ ...from, ground, life: ui.host.life }); if (note.shelf === shelf) close(note); }, error => ui.host.report(error));
   };
-  const draw = (note: Note) => {
+  const draw = (note: Note, waits: boolean) => {
     const { spec: { text, tone, action }, times, failed, busy, id } = note, sign = failed.value ? "crit" : tone ?? "ink", name = ui.id(`text-${id}`);
-    return createElement("div", { ...ui.at("card", { tone: sign, note: id }), key: id, role: sign === "crit" ? "alert" : "group", "aria-labelledby": name },
+    return createElement("div", { ...ui.at("card", { tone: sign, note: id, waits }), key: id, role: sign === "crit" ? "alert" : "group", "aria-labelledby": name },
       sign !== "ink" && createElement(Icon, { name: "circle-alert" }),
       createElement("p", { ...ui.at("text"), id: name }, failed.value ? ui.say(fill(words.failed, { what: action!.label })) : ui.say(text), times > 1 && createElement("span", ui.at("times"), ` ×${times}`)),
       createElement("div", ui.at("actions"),
@@ -92,11 +100,11 @@ export const Toast = component({
         createElement(UnfoldingAction, { icon: "x", label: ui.words("close"), toward: "start", onPress: () => close(note) })));
   };
   return ({ place }) => {
-    const notes = shelf.notes.value, most = shelf.stand.most.value, waiting = notes.length - most;
+    const notes = shelf.notes.value, most = shelf.stand.most.value, waiting = notes.length - most, shown = notes.slice(-shelf.stand.cap.value);
     return createElement("div", { ...ui.at(undefined, { place }), ref: stack, onPointerEnter: () => shelf.hold("pointer", true), onPointerLeave: () => shelf.hold("pointer", false), onFocusIn: come, onFocusOut: go },
       createElement("span", { class: "orbit", role: "status", "data-unseen": "" }, said.value),
-      waiting > 0 && createElement("p", ui.at("waiting"), ui.say(fill(words.waiting, { count: waiting }))),
-      notes.slice(-most).map(draw));
+      waiting > 0 && most > 0 && createElement("p", ui.at("waiting"), ui.say(fill(words.waiting, { count: waiting }))),
+      shown.map((note, index) => draw(note, index < shown.length - most)));
   };
 });
 
@@ -113,12 +121,13 @@ function cornerOf(ground: Ground): Shelf {
   const { host } = ground, win = ground.win.peek(), { corners } = shelvesOf(host), known = corners.get(win);
   if (known) return known;
   const own: Ground = { ...ground, win: signal(win) };
-  const most = state(mostIn(win));
+  const cap = state(mostIn(win)), most = state(cap.peek());
   let layer: Layer | null = null;
   const shelf = new Shelf(own, shelf => ({
-    most,
+    cap, most,
     open() {
       if (layer?.open) return layer.life;
+      cap.value = most.value = mostIn(win);
       layer = openLayer(own, host.life, { kind: "message", draw: () => createElement(Toast, { shelf, ground: own }), onClose: () => {
         layer = null;
         corners.delete(win);
@@ -127,8 +136,7 @@ function cornerOf(ground: Ground): Shelf {
       } });
       const view = win.document, sight = () => shelf.hold("hidden", view.hidden);
       layer?.life.on(view, "visibilitychange", sight);
-      layer?.life.on(win, "resize", () => { most.value = mostIn(win); shelf.settle(); });
-      most.value = mostIn(win);
+      layer?.life.on(win, "resize", () => { cap.value = mostIn(win); });
       if (layer) sight();
       return layer?.life ?? null;
     },
@@ -140,7 +148,7 @@ function cornerOf(ground: Ground): Shelf {
 
 /** Makes the last line of a view the place for what happens in it. When the line goes, what still stands there goes to the corner. */
 export function footShelf(ground: Ground, life: Life, seen: () => boolean): Shelf {
-  const { feet } = shelvesOf(ground.host), shelf = new Shelf(ground, () => ({ most: state(1), open: () => life, close: () => {} }));
+  const { feet } = shelvesOf(ground.host), shelf = new Shelf(ground, () => ({ cap: state(1), most: state(1), open: () => life, close: () => {} }));
   feet.set(ground.view, { shelf, seen });
   life.own(() => {
     if (feet.get(ground.view)?.shelf === shelf) feet.delete(ground.view);
