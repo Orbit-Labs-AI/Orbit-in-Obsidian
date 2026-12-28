@@ -1,0 +1,144 @@
+import { strict as assert } from "node:assert"
+import { test } from "node:test"
+import { boardRows } from "../../../../src/modules/board/rows/rows.ts"
+import type { BoardSource, BoardView } from "../../../../src/modules/board/rows/types.ts"
+
+interface Task {
+  id: string
+  parent?: string
+  status: string
+  project?: string
+  estimate: number
+  blocked?: boolean
+  pages?: string[]
+}
+
+const source: BoardSource<Task> = {
+  id: task => task.id,
+  parent: task => task.parent,
+  fields: {
+    status: {
+      read: task => task.status,
+      values: ["open", "waiting", "done"].map(value => ({ value, label: value })),
+    },
+    project: { read: task => task.project, none: "No project" },
+    estimate: { read: task => task.estimate, sum: true },
+    blocked: { read: task => task.blocked },
+    pages: { read: task => task.pages },
+  },
+  match: (task, search) => task.id === search || (search === "ren" && task.id === "人"),
+}
+
+const tasks: Task[] = [
+  { id: "guide", status: "open", project: "book", estimate: 8 },
+  { id: "photos", parent: "guide", status: "waiting", project: "book", estimate: 3 },
+  { id: "人", parent: "photos", status: "waiting", project: "book", estimate: 2, blocked: true, pages: ["a", "b"] },
+  { id: "map", parent: "guide", status: "open", project: "book", estimate: 5 },
+  { id: "other", status: "done", estimate: 9 },
+]
+
+test("A part stands in its own cell, its parents travel as context and each thing counts once", () => {
+  const view: BoardView = { version: 1, group: "project", swimlane: "status", order: [{ field: "estimate" }] }
+  const result = boardRows(tasks, source, view)
+  assert.deepEqual(result.rows.map(row => row.kind === "item" ? [row.id, row.level, row.context] : row.label), [
+    "book", "open", ["guide", 0, false], ["map", 1, false],
+    "waiting", ["guide", 0, true], ["photos", 1, false], ["人", 2, false],
+  ])
+  assert.deepEqual(result.groups.map(g => [g.label, g.count, g.sums.estimate]), [["book", 4, 18], ["No project", 0, 0]])
+  assert.deepEqual(result.swimlanes.map(l => [l.value, l.count, l.empty]), [["open", 2, false], ["waiting", 2, false], ["done", 0, true]])
+  const [open, waiting] = result.cells
+  assert.deepEqual(open!.rows[0]!.elsewhere, [{ id: "photos", group: "book", swimlane: "waiting" }])
+  assert.deepEqual(waiting!.rows[2]!.path, ["guide", "photos"])
+  assert.deepEqual(waiting!.cards.map(c => [c.row.id, c.parts.map(p => p.id)]), [["photos", ["人"]]])
+  assert.ok(waiting!.cards[0]!.row === result.rows[6])
+  assert.equal(result.hidden.done, 1)
+})
+
+test("Blocked, no parent and of this page are ordinary filters; a hidden parent gives context, not another match", () => {
+  const result = boardRows(tasks, source, {
+    version: 1, filters: { pages: ["b"], blocked: [true] }, search: "ren",
+  })
+  assert.deepEqual(result.cells[0]!.rows.map(r => [r.id, r.context]), [["guide", true], ["photos", true], ["人", false]])
+  assert.equal(result.count, 1)
+  const roots = boardRows(tasks, source, { version: 1, filters: { parent: [null] }, done: "all" })
+  assert.deepEqual(roots.cells[0]!.rows.map(row => row.id), ["guide", "other"])
+})
+
+test("Inclusive ranges on dates or numbers and everything but a named value work in notes and on the board", () => {
+  const result = boardRows(tasks, { ...source, fields: {
+    ...source.fields, due: { read: task => task.id === "map" ? "2027-01-03" : undefined },
+  } }, { version: 1, filters: {
+    status: { not: ["waiting"] }, estimate: { from: 5 }, due: { from: "2026-12-29", to: "2027-01-03" },
+  } })
+  assert.deepEqual(result.cells[0]!.rows.map(r => r.id), ["guide", "map"])
+  assert.equal(result.count, 1)
+})
+
+test("A matching descendant keeps five levels; sorting never drags a whole branch below one of its parts", () => {
+  const deep: Task[] = Array.from({ length: 6 }, (_, i) => ({
+    id: String(i), status: "open", parent: i ? String(i - 1) : "", estimate: 6 - i,
+  }))
+  const tree = boardRows(deep.toReversed(), source, { version: 1, order: [{ field: "estimate" }] })
+  assert.deepEqual(tree.cells[0]!.rows.map(r => r.level), [0, 1, 2, 3, 4, 5])
+  const flat = boardRows(deep, source, { version: 1, search: "5", levels: false })
+  assert.deepEqual(flat.cells[0]!.rows.map(r => [r.id, r.level, r.path]), [["5", 0, ["0", "1", "2", "3", "4"]]])
+})
+
+test("The first failing filter accounts for each hidden thing, including a filter the source does not know", () => {
+  const missing = boardRows(tasks, source, { version: 1, filters: { permission: [true], project: ["book"] } })
+  assert.deepEqual(missing.issues, [{ kind: "unknown-field", field: "permission" }])
+  assert.equal(missing.hidden.filters.permission, 5)
+  assert.equal(missing.count, 0)
+  const result = boardRows(tasks, source, { version: 1, filters: { pages: { not: ["a"] }, parent: [null] } })
+  assert.deepEqual(result.hidden, { done: 1, canceled: 0, archived: 0, search: 0, filters: { pages: 1, parent: 2 }, folded: 0 })
+})
+
+test("Closed work stays out of the way until requested or selected by status; the count limit follows the chosen order", () => {
+  const records = ["done", "done", "canceled", "archived"].map((status, i) => ({ id: String(i), status, estimate: i }))
+  const some = boardRows(records, source, { version: 1, done: 1, order: [{ field: "estimate", direction: "desc" }] })
+  assert.deepEqual(some.cells[0]!.rows.map(r => r.id), ["1"])
+  assert.deepEqual(some.hidden, { done: 1, canceled: 1, archived: 1, search: 0, filters: {}, folded: 0 })
+  const all = boardRows(records, source, { version: 1, filters: { status: ["done", "canceled", "archived"] } })
+  assert.equal(all.count, 4)
+})
+
+test("Missing parents, cycles and duplicate IDs cannot hide a thing, even after grouping", () => {
+  const records = [["a", "b"], ["b", "a"], ["c", "c"], ["x", "gone"], ["y", "x"], ["d", ""], ["d", ""], ["e", "d"]]
+    .map(([id, parent]) => ({ id: id!, parent: parent!, status: "unknown", estimate: 1 }))
+  const result = boardRows(records, source, { version: 1, group: "status" })
+  assert.equal(result.count, records.length)
+  assert.equal(new Set(result.rows.map(r => r.key)).size, records.length + 1)
+  assert.deepEqual(result.issues.map(i => i.kind).sort(), ["ambiguous-parent", "cycle", "cycle", "cycle", "duplicate-id", "missing-parent"])
+  assert.equal(result.groups.at(-1)!.value, "unknown")
+})
+
+test("Folding a branch hides just its cell's descendants; folding a group does not change counts and sums", () => {
+  const view: BoardView = { version: 1, group: "status" }
+  const initial = boardRows(tasks, source, view)
+  const folded = { [initial.cells[0]!.rows[0]!.key]: true }
+  const result = boardRows(tasks, source, { ...view, folded }, initial)
+  assert.deepEqual(result.cells.map(c => c.rows.map(r => r.id)), [["guide"], ["guide", "photos", "人"]])
+  assert.equal(result.hidden.folded, 1)
+  folded[result.groups[1]!.key] = true
+  const closed = boardRows(tasks, source, { ...view, folded }, result)
+  assert.equal(closed.hidden.folded, 3)
+  assert.equal(closed.count, 4)
+  assert.equal(closed.sums.estimate, 18)
+})
+
+test("When just one thing changes, the table reuses every unchanged row; the cards point to those very rows", () => {
+  const view: BoardView = { version: 1, group: "status" }
+  const first = boardRows(tasks, source, view)
+  const changed = tasks.map(task => task.id === "人" ? { ...task, blocked: false } : task)
+  const second = boardRows(changed, source, view, first)
+  assert.deepEqual(second.rows.filter((r, index) => r !== first.rows[index]).map(r => r.kind === "item" && r.id), ["人"])
+  assert.ok(second.cells[1]!.cards[0]!.parts[0] === second.rows.at(-1))
+})
+
+test("A part returning across columns stays under the nearest matching ancestor in table order", () => {
+  const records = tasks.map(task => task.id === "人" ? { ...task, status: "open" } : task)
+  const result = boardRows(records, source, { version: 1, group: "status" })
+  assert.deepEqual(result.cells[0]!.cards.map(card => [card.row.id, card.parts.map(p => p.id)]), [
+    ["guide", ["人", "map"]],
+  ])
+})
