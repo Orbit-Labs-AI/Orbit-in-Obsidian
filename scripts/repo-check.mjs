@@ -8,7 +8,7 @@ const credentialFile = /(?:^|\/)(?:\.env(?:\..+)?|\.npmrc|\.netrc|\.pypirc|crede
 const generated = /(?:^|\/)(?:node_modules|dist|coverage|test-results|playwright-report|\.cache|\.obsidian|\.pi|\.idea|\.DS_Store)(?:\/|$)|\.(?:log|tmp|tsbuildinfo|map|zip|tgz)$/i;
 const credential = /\b(?:gh[pousr]_[a-zA-Z0-9]{30,}|github_pat_[\w]{50,}|AKIA[A-Z0-9]{16}|AIza[\w-]{35}|glpat-[\w-]{20,}|npm_[a-zA-Z0-9]{36}|hf_[a-zA-Z0-9]{30,}|xox[abprs]-[\w-]{20,}|sk-(?:proj-)?[\w-]{32,})(?![\w-])/;
 const privateKey = /-----BEGIN (?:[A-Z0-9]+ )*PRIVATE KEY(?: BLOCK)?-----/;
-const passwordUrl = /https?:\/\/[^\s/:]+:(?!(?:pass(?:word)?|secret|token)@|\$|\d+["'`),;\]}])[^\s/@"`<>]+@(?!(?:[\w-]+\.)*(?:invalid|test|localhost|example(?:\.(?:com|net|org))?)(?![\w-]|\.\w))/;
+const passwordUrl = /https?:\/\/[^\s/:]+:(?!(?:pass(?:word)?|secret|token)@|\$\{|\$[A-Z_][A-Z0-9_]*@|\d{1,5}["'`),;\]}])[^\s/@"`<>]+@(?!(?:[\w-]+\.)*(?:invalid|test|localhost|example(?:\.(?:com|net|org))?)(?![\w-]|\.\w))/;
 const sensitive = value => credential.test(value) || privateKey.test(value) || passwordUrl.test(value);
 const git = (...args) => execFileSync("git", args, { encoding: "utf8", maxBuffer: 32 * 1024 * 1024, timeout: 30000 });
 const isMerge = () => existsSync(resolve(git("rev-parse", "--git-path", "MERGE_HEAD").trim()));
@@ -22,7 +22,8 @@ export function checkTitle(title) {
 export function checkMessage(message, merge) {
   if (sensitive(message)) throw new Error("Possible credential in commit message");
   const title = message.split(/\r?\n/)[0];
-  if (!merge && !/^Revert "Merge /.test(title)) checkTitle(title.replace(/^(?:(?:Revert|Reapply) ")+(.+?)"+$/, "$1"));
+  const inner = title.endsWith('"') ? title.replace(/^(?:(?:Revert|Reapply) ")+/, "") : title;
+  if (!merge && (inner === title || !inner.startsWith("Merge "))) checkTitle(inner === title ? title : inner.replace(/"+$/, ""));
 }
 
 export function checkFile(name, added, contents) {
