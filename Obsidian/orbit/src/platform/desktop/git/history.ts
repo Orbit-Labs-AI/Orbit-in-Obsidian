@@ -16,7 +16,7 @@ export interface Commit {
   oid: string;
   tree: string;
   parents: string[];
-  author: { name: string; email: string; at: number };
+  author: { name: string; email: string; at: number; unusual?: true };
   message: string;
   diffs: ParentDiff[];
   credits?: LineCredit[];
@@ -31,12 +31,14 @@ function parseHeader(text: string) {
   const split = text.indexOf("\n\n");
   const header = split === -1 ? text : text.slice(0, split);
   const id = /^commit ([a-f0-9]+)(?: \(from ([a-f0-9]+)\))?\ntree ([a-f0-9]+)\n/.exec(header);
-  const author = /^author (.*) <([^>]*)> (\d+) [+-]\d{4}$/m.exec(header);
-  if (!id || !author) throw new GitError("damaged");
+  if (!id) throw new GitError("damaged");
+  const line = /^author (.*)$/m.exec(header)?.[1] ?? "";
+  const author = /^(.*?)\s*<(.*)> (-?\d+)/.exec(line);
+  const usual = /^[^<>]+ <[^<>]*> \d+ [+-]\d{4}$/.test(line) && author?.[1];
   const parents = Array.from(header.matchAll(/^parent ([a-f0-9]+)$/gm), match => oid(match[1]!));
   const commit: Commit = {
     oid: oid(id[1]!), tree: oid(id[3]!), parents,
-    author: { name: author[1]!, email: author[2]!, at: Number(author[3]) * 1000 },
+    author: { name: author?.[1] ?? "", email: author?.[2] ?? "", at: Number(author?.[3] ?? 0) * 1000, ...(!usual && { unusual: true as const }) },
     message: split < 0 ? "" : text.slice(split + 2).replace(/^    /gm, "").replace(/\n+$/, ""),
     diffs: (parents.length ? parents : [null]).map(parent => ({ parent, changes: [] })),
   };
@@ -79,7 +81,7 @@ async function lineMap(git: GitProcess, head: string, paths: string[], signal?: 
   if (paths.length) await load(paths);
   return async (edit: Change, line: number, prior: string | null): Promise<number | FailureKind | null> => {
     if (!edit.after) return "invalid-input";
-    if (!edit.mode.startsWith("100")) return "unsupported";
+    if (/[\udc80-\udcff]/u.test(edit.path) || (prior && /[\udc80-\udcff]/u.test(prior)) || !edit.mode.startsWith("100")) return "unsupported";
     if (edit.status === "T") return null;
     const key = (edit.before ?? "0".repeat(head.length)) + ".." + edit.after;
     if (prior && edit.oldPath !== edit.path && edit.before !== edit.after && !ranges.has(key)) {

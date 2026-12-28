@@ -15,8 +15,7 @@ export function pathOf(path: string, local = false) {
 }
 
 export function decode(bytes: Buffer) {
-  if (!isUtf8(bytes)) throw new GitError("unsupported");
-  return bytes.toString();
+  return isUtf8(bytes) ? bytes.toString() : bytes.toString("latin1").replace(/[\x80-\xff]/g, byte => String.fromCharCode(0xdc00 + byte.charCodeAt(0)));
 }
 
 export class Frames {
@@ -44,7 +43,7 @@ export class Frames {
   name() {
     const field = this.field();
     if (!field) throw new GitError("damaged");
-    return pathOf(decode(field));
+    return decode(field);
   }
 }
 

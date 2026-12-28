@@ -68,7 +68,7 @@ async function* objectPage(git: GitProcess, format: string, specs: ObjectSpec[],
     for (let pos = 0; pos < tree.length;) {
       const space = tree.indexOf(32, pos), zero = tree.indexOf(0, pos);
       if (space <= pos || zero <= space) throw new GitError("damaged");
-      const entry = tree.toString("utf8", space + 1, zero);
+      const entry = decode(tree.subarray(space + 1, zero));
       entries.add(entry);
       if (tree[pos] === 52) entries.add(entry + "/");
       pos = zero + 1 + dir.oid.length / 2;
@@ -86,7 +86,7 @@ export async function* tree(git: GitProcess, id: string, signal?: AbortSignal, p
     git.check(signal);
     const match = /^(\d{6}) (blob|commit) ([0-9a-f]+)\t(.+)$/s.exec(decode(field));
     if (!match) throw new GitError("damaged");
-    yield { path: pathOf(match[4]!), mode: match[1]!, type: match[2]!, oid: oid(match[3]!) };
+    yield { path: match[4]!, mode: match[1]!, type: match[2]!, oid: oid(match[3]!) };
   }
 }
 
