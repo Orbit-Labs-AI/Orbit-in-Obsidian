@@ -8,8 +8,6 @@ Earlier versions: [0.0.1 to 0.0.9](./CHANGELOG-0.0.md). Until 0.1.0 the product 
 
 ## Unreleased
 
-- Contributors can check staged changes with Git hooks and verify every commit again before merging. Branch rules for a public repository are available for review.
-
 Version 0.1.0 is in development: these are the changes since 0.0.9 (2026-10-29), which members receive as development builds. "dev.N" names the development build 0.1.0-dev.N that brought a change. The plugins keep the versions of 0.0.9 until 0.1.0 is released. A development build normally reads what a later one wrote; when a build writes records that earlier builds cannot read, its Major changes say so first, as 0.1.0-dev.18 does for comments.
 
 ### Development builds
@@ -1082,6 +1080,7 @@ You install nothing. When your inbox names the new version, restart Obsidian onc
 
 ### Process
 
+- **Suite**: A reviewed copy of the Git hooks protects every worktree of the clone, and the merge checks inspect every commit again (dev.24).
 - **Suite**: Establishes a 5-tier verification suite including a seeded formal state-machine model checker (`formal-*.test.mjs`), adversarial corner-case suite (`corner-cases.test.mjs`), 10k-record stress and performance gate (`stress-perf.test.mjs`), and a 10-hop hidden Obsidian E2E journey (`95-journey-team-full.mjs`): `3,905 / 3,905` offline tests PASS across 365 suites (`ORBIT_REQUIRE_DEV20=1`), `32 / 32` release-policy tests PASS, `10 / 10` `build.mjs --check` PASS (with static dynamic-`require` guard), `0` comments across 952 files, and all 8 live-E2E root causes plus 9 polish items fixed and verified 100% green (`43 / 43` combined verified Team hidden E2E scenarios including 10-hop `journey-team-full` `26/26`, `split-view` `81/81`, `board` `72/72`, `kit` `61/61`, `notify-senders` `15/15`, `board-tabs` `12/12`, `board-message-board` `30/30`, `comments-sidebar` `15/15`, `qa-visual`, `qa-bridge`, plus 9/9 recaptured `新手指南` screenshots) (dev.20).
 - **Suite**: Orbit in Obsidian moved to the repository Orbit-Labs-AI/Orbit-in-Obsidian with its history and tags: releases are published there, the one-step installers download from it, and the documentation names it, its branches and the Personal edition's guide on its own branch (dev.19).
 - **Suite**: A rule test fails when a plugin adds a key to the page property model, so a new page property needs the maintainer's approval (dev.17).

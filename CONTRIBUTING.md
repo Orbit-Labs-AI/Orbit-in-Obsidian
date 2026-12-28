@@ -32,9 +32,11 @@ Behaviour inside Obsidian is checked only in the isolated end-to-end harness, wh
 
 ## Local checks and branch protection
 
-Check `git config --get core.hooksPath` first. In a new clone with no existing hooks, run `git config --local core.hooksPath .githooks`. This setting affects all worktrees of that clone. With existing hooks, call the two scripts in `.githooks` from them instead. Never install hooks from unreviewed branches.
+From a reviewed checkout, run `node scripts/repo-check.mjs install` once in a new clone. It copies the checker, `pre-commit` and `commit-msg` into the shared Git hooks directory. The copies protect every worktree even on branches that do not contain this script. The installer refuses a custom `core.hooksPath` or conflicting files. To update, compare the installed copies with the reviewed version before replacing them.
 
-Work on topic branches. The hooks reject direct commits to `main`, `next`, `orbit-collab` and `orbit-personal`, malformed subjects, common credential formats and new build output. Existing checked-in plugin bundles still have to match their sources. Use `node scripts/repo-check.mjs range BASE HEAD` with the merge base as `BASE` to check every commit, even a file deleted in a later one. A pattern check cannot certify a diff is safe; review it yourself.
+Commit to a topic branch. Use an English `type(scope): summary` of at most 120 characters, for example `fix(core): preserve the original file`. Standard Git revert and reapply subjects can wrap a valid subject. The hooks reject direct commits to `main`, `next`, `orbit-collab` and `orbit-personal`. They scan the index for likely credentials and new generated output. Existing plugin bundles must still match their sources.
+
+Run `node scripts/repo-check.mjs range BASE HEAD` with an ancestor of `HEAD` as `BASE`. It checks every commit, including files deleted later. If a pushed change is refused, do not rewrite it: start a clean topic branch from the target and reapply only the corrected changes. Revoke an exposed credential before doing anything else. Hooks do not see untracked files, other clones or direct pushes. Review the diff yourself.
 
 Local hooks do not protect the remote. Before going public, arrange for another maintainer to review changes and confirm the `Verify` job runs on every pull request to `next`. Preview the rules with `node scripts/rulesets.mjs`. Once public, a repository administrator can run `node scripts/rulesets.mjs --apply` to require reviewed merge commits, block branch deletion and force pushes, and require that check on `next`.
 
