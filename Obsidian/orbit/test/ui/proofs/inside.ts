@@ -44,7 +44,7 @@ export const inside: readonly Proof[] = [
   { name: "an exception while keeping a draft on Save does not leave the dialog permanently busy", async run({ screen }) {
     const sent = await screen.run(async () => {
       const titles: string[] = [], rest = () => new Promise(done => setTimeout(done, 80));
-      const press = () => document.querySelector<HTMLButtonElement>(".orbit-dialog-foot button")?.click();
+      const press = () => document.querySelector<HTMLButtonElement>(".orbit-dialog-foot [data-tone=main]")?.click();
       orbit.stand("retry", () => null);
       orbit.taskDialog(orbit.grounds.get("retry")!, orbit.lives.get("retry")!, "task:retry", async ({ title }) => { titles.push(title); });
       await rest();

@@ -185,6 +185,7 @@
 
   .orbit-layer[data-kind="message"] {
     z-index: var(--layer-notice);
+    inset: auto 0 0 auto;
     padding: 0;
     border: 0;
     background: none;
