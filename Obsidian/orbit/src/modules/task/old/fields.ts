@@ -44,10 +44,11 @@ export type OldField = Exclude<keyof OldTask, "id" | "edition" | "kind" | "place
 type Rule<T> = readonly [none: T, read: (value: unknown) => T | undefined];
 type Rules = { readonly [F in OldField]: Rule<OldTask[F]> };
 
+const FIRST = Date.parse("0001-01-01"), END = Date.parse("+010000-01-01");
 const words = (most = 1_024): Rule<string> => ["", value => typeof value === "string" && value.length <= most ? value : undefined];
 const id: Rule<string> = ["", value => value === "" || typeof value === "string" && UUID.test(value) ? value : undefined];
 const person: Rule<string> = ["", value => typeof value === "string" && value.length <= 80 && !/[\r\n\0]/.test(value) ? value.trim() : undefined];
-const moment: Rule<string> = ["", value => value === "" || typeof value === "string" && value.length <= 40 && Number.isFinite(timeOf(value)) ? value : undefined];
+const moment: Rule<string> = ["", value => value === "" || typeof value === "string" && value.length <= 40 && timeOf(value) >= FIRST && timeOf(value) < END ? value : undefined];
 const list = ([, read]: Rule<string>): Rule<readonly string[]> => [[], value => {
   if (!Array.isArray(value)) return;
   const found = value.map(read);

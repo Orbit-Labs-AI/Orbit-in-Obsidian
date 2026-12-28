@@ -124,3 +124,84 @@ test("a second reading, here or on another device, makes nothing twice and adds 
   await b.receive(a.files());
   assert.deepEqual([...b.store.lookUp.all(collection)].map(one => [one.key, one.files, one.$.open]).sort(), [[`task:${uuid(1)}`, ["file:Docs/Late.md"], []], [`task:${uuid(2)}`, [], []], [`task:${uuid(3)}`, [], []]]);
 });
+
+const personalPage = (title: string, description: string, day: number, where = "Orbit/任务.md") => readNote(where, pageOf([{ data: old(1, { title, createdAt: "2026-09-01T00:00:00.000Z", updatedAt: `2026-09-0${day}T00:00:00.000Z` }), text: description }]).replace('"owner":"linwei",', ""), "personal", one => one === "Orbit/任务.md");
+const logOf = (...rows: string[]) => readTaskLogs([{ path: "Orbit/data/tasks/2026-09/local--a.jsonl", text: rows.join("\n") }]);
+const offered = (remarks: readonly Remark[]) => remarks.filter(one => one.is === "version" || one.is === "decided").map(one => one.words).join("\n");
+
+test("a deletion that arrives before its task is kept until the task comes", () => {
+  const alone = settle([], logOf(log(1, "delete", 4)));
+  assert.deepEqual([alone.tasks, alone.remarks.map(one => [one.is, one.id])], [[], [["link", uuid(1)]]]);
+  for (const rows of [[log(1, "delete", 4)], [log(1, "create", 1), log(1, "delete", 4)]]) assert.deepEqual(settle([personalPage("Print", "first", 1)], logOf(...rows)).tasks.map(one => one.deletedAt), ["2026-09-04T00:00:00.000Z"]);
+  assert.equal(settle([personalPage("Rewritten", "new", 6)], logOf(log(1, "create", 1), log(1, "delete", 4))).tasks[0]!.deletedAt, undefined);
+});
+
+test("words that only a page or a copy of it has are offered, also when the page is older, as old or deleted", () => {
+  const pages = [personalPage("Print", "first", 1), personalPage("Print", "offline words", 1, "Orbit/任务 2.md")];
+  for (const rows of [[log(1, "create", 1), log(1, "update", 3, { title: "Later" })], [log(1, "create", 1)], [log(1, "create", 1), log(1, "delete", 4)]]) {
+    const { tasks, remarks } = settle(pages, logOf(...rows));
+    assert.ok(offered(remarks).includes("offline words"), rows.at(-1));
+    assert.deepEqual(settle([...pages].reverse(), logOf(...rows)), { tasks, remarks });
+  }
+});
+
+test("a move by hand that loses is offered, and tasks of one rank keep the order of dev.23", () => {
+  const { remarks } = settle([page([old(1, { rank: 9 })]), page([old(1, { rank: 2, updatedAt: "2026-09-12T00:00:00.000Z" })], path.replace(".md", " 2.md"))]);
+  assert.deepEqual(remarks.map(one => [one.is, one.words]), [["version", '{\n  "rank": 9\n}']]);
+  const { tasks } = taken(page([old(1, { rank: 0, createdAt: "2026-09-01T00:00:00.000Z" }), old(2, { rank: 0, createdAt: "2026-09-02T00:00:00.000Z" }), old(3, { rank: -2 }), old(4, { rank: 3 })]));
+  assert.deepEqual([...tasks].sort((a, b) => a.record.values.rank! < b.record.values.rank! ? -1 : 1).map(one => Number(one.key.slice(-1))), [3, 2, 1, 4]);
+});
+
+const box = (state: string, words: string) => `- [${state}] ${words} ^orbit-${uuid(9)}\n`;
+test("one ID at two different checkboxes leaves the task that names it open, and both places are named", () => {
+  for (const other of ["Docs/A.md", "Docs/Plan 2.md", "Docs/Plan (Conflict 2026-09-02).md"]) {
+    const pages = [readNote("Docs/Plan.md", box(" ", "Original"), "team"), readNote(other, box("x", "Replaced"), "team", one => one === "Docs/Plan.md"), page([old(1, { blockedBy: [uuid(9)] })])], { tasks, remarks } = taken(...pages);
+    assert.deepEqual([tasks.length, values(tasks, 1).prerequisites], [1, [`task:${uuid(9)}`]]);
+    assert.deepEqual([remarks[0]!.is, remarks[0]!.words!.split("\n").sort()], ["link", ["Docs/Plan.md:1 [ ] Original", `${other}:1 [x] Replaced`].sort()]);
+  }
+  assert.equal(taken(readNote("Docs/Plan.md", box("x", "Same"), "team"), readNote("Docs/Plan 2.md", box("x", "Same"), "team", one => one === "Docs/Plan.md"), page([old(1, { blockedBy: [uuid(9)] })])).tasks.length, 2);
+});
+
+const mention = { sourceId: uuid(60), note: "Docs/A.md" };
+const ofLin = page([old(1, { ...mention, title: "Of Lin", createdAt: "2026-09-01T00:00:00.000Z" })]), ofMaya = page([old(1, { ...mention, title: "Of Maya", owner: "maya", createdBy: "maya", createdAt: "2026-09-02T00:00:00.000Z" })], "团队/Maya (@maya)/任务与待办.md");
+test("a task from elsewhere that names an ID of two tasks waits for both", () => {
+  const { tasks, remarks } = settle([ofLin, ofMaya, page([old(2, { blockedBy: [uuid(1)] })], "团队/Bea (@bea)/任务与待办.md")]), maya = tasks.find(one => one.title === "Of Maya")!;
+  assert.deepEqual([[...tasks.find(one => one.id === uuid(2))!.blockedBy].sort(), remarks.some(one => one.is === "link" && one.field === "blockedBy")], [[uuid(1), maya.id].sort(), true]);
+});
+
+test("an ID that was taken over stays with its first maker, whoever arrives later", async () => {
+  const device = await open(21), sums = new Map<string, string>(), person = (login: string) => `gh-${login}`;
+  const earlier = { person, made: (id: string) => [...device.store.lookUp.all(collection)].some(one => one.key === `task:${id}`) ? { by: { person: "gh-maya" }, at: "2026-09-02T00:00:00.000Z" } : undefined };
+  await device.store.load(collection);
+  await take(device, toRecords(settle([ofMaya], undefined, earlier), known).tasks, sums);
+  for (const pages of [[ofMaya, ofLin], [ofLin, ofMaya], [ofLin]]) {
+    const { tasks } = settle(pages, undefined, earlier), lin = tasks.find(one => one.title === "Of Lin")!;
+    assert.notEqual(lin.id, uuid(1));
+    assert.ok(!tasks.some(one => one.id === uuid(1) && one.title !== "Of Maya"));
+  }
+  assert.equal((await take(device, toRecords(settle([ofLin, ofMaya], undefined, earlier), known).tasks, sums)).length, 1);
+  assert.deepEqual([...device.store.lookUp.all(collection)].map(one => [one.title, one.askedBy]).sort(), [["Of Lin", "gh-linwei"], ["Of Maya", "gh-maya"]]);
+  await device.close();
+});
+
+test("an edit in Personal to a note that is a task keeps the note as its place, and a lost note is named", () => {
+  const document = readNote("Docs/Plan.md", `---\norbit_kind: document-task\norbit_id: ${uuid(1)}\n---\nBody\n`, "personal"), done = settle([document], logOf(log(1, "update", 3, { title: "Plan", status: "done", note: "Docs/Plan.md" })));
+  assert.deepEqual([values(toRecords(done, known).tasks, 1).status, values(toRecords(done, known).tasks, 1).home], ["done", { file: "file:Docs/Plan.md", as: "note", at: "", words: "Plan" }]);
+  assert.ok(toRecords(settle([document]), { ...known, file: () => null }).remarks.some(one => one.field === "home" && one.words === "Docs/Plan.md"));
+});
+
+test("who made or changed a task and isn't known any more is named, and so is a project that isn't there yet", () => {
+  const { tasks, remarks } = toRecords(settle([page([old(1, { createdBy: "retired", updatedBy: "left", project: "Guide" })])]), { ...known, project: () => null, person: login => login === "linwei" ? "gh-linwei" : null });
+  assert.deepEqual([tasks[0]!.record.values.project, tasks[0]!.later.project], [null, "Guide"]);
+  assert.deepEqual(remarks.map(one => [one.is, one.field, one.words]), [["later", "project", "Guide"], ["link", "createdBy", "retired"], ["link", "updatedBy", "left"]]);
+});
+
+test("whatever an old page holds, the store takes the record, and what doesn't fit is named", async () => {
+  const device = await open(71), long = "a".repeat(420), line = readNote("Docs/Plan.md", `- [ ] Morning ^${long}\n`, "team");
+  const labels = ["\ud800", "\ufffd", "l".repeat(101), ...Array.from({ length: 101 }, (_, n) => `tag ${n}`)], raw = pageOf([{ data: old(1, { blockedBy: [line.boxes[0]!.former], labels: ["here"] }) }]).replace('["here"]', JSON.stringify(labels));
+  const { tasks, remarks } = taken(line, readNote(path, raw, "team"));
+  assert.equal((await take(device, tasks)).length, 2);
+  assert.deepEqual([values(tasks, 1).tags!.length, tasks.find(one => one.key !== `task:${uuid(1)}`)!.record.values.home!.at], [100, ""]);
+  assert.ok(remarks.some(one => one.field === "home" && one.words!.includes(long)) && remarks.some(one => one.field === "tags" && one.words!.includes("tag 100") && one.words!.includes("l".repeat(101))));
+  await device.close();
+});

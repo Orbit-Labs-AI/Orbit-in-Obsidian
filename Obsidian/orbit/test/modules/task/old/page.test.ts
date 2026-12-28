@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
+import { readNote } from "../../../../src/modules/task/old/note.ts";
 import { readTaskPage } from "../../../../src/modules/task/old/page.ts";
 import { canonical } from "../../../../src/shared/old.ts";
 import type { OldTask } from "../../../../src/modules/task/old/index.ts";
@@ -106,4 +107,16 @@ test("a thousand tasks are read in 30 ms", () => {
   const raw = pageOf([]).concat("\n<!-- orbit-tasks:begin -->\n", Array.from({ length: 1_000 }, (_, i) => pageOf([{ data: old(i + 1), text: "A line.\n- [ ] and a step" }]).match(/<!-- orbit-task:\{[^]*?orbit-task:end .*\n/)![0]).join("\n"), "<!-- orbit-tasks:end -->\n");
   const times = Array.from({ length: 7 }, () => { const from = performance.now(); assert.equal(readTaskPage(path, raw, "team").tasks.length, 1_000); return performance.now() - from; });
   assert.ok(Math.min(...times) < 30, `${Math.min(...times).toFixed(1)} ms`);
+});
+
+test("words outside the marked region stay words, also when they look like a task", () => {
+  const page = pageOf([{ data: old(1) }]), before = 'API example: {"id":"123","title":"Hello"}\n\n- [ ] A real box\n\n> ```md\n> <!-- orbit-task:' + JSON.stringify(old(2)) + " -->\n> ```\n\n", text = page.replace("# Tasks\n", "# Tasks\n\n" + before);
+  const { tasks, boxes, remarks, rest } = readNote(path, text, "team");
+  assert.deepEqual([tasks.map(one => one.id), boxes.map(one => one.title), remarks], [[uuid(1)], ["A real box"], []]);
+  assert.ok(rest.some(({ from, to }) => text.slice(from, to).includes("API example")));
+});
+
+test("a Team task cut before its owner is still one of the Team edition", () => {
+  const raw = pageOf([{ data: old(1) }]), { remarks: [cut] } = readNote(path, raw.replace(/"owner"[^\n]*/, ""), "team");
+  assert.deepEqual([cut!.is, cut!.found!.edition], ["damaged", "team"]);
 });

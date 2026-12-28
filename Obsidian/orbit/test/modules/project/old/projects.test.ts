@@ -69,3 +69,31 @@ test("old IDs are never given to another project, and a name that fits two is as
   assert.deepEqual([two.keyOf("guide"), two.questions.map(one => one.is), two.projects[0]!.later.folders, two.projects[1]!.later.folders], ["project:a", ["folder", "which", "same"], ["Docs"], []]);
   assert.equal(new Set(two.projects.map(one => one.key)).size, 4);
 });
+
+test("each edition keeps the folders that its own build refused, and no others", () => {
+  const folders = ["Archive", "Collaboration", "私有", "Docs"];
+  assert.deepEqual(personal(folders.map((folder, n) => ({ id: "p" + n, name: folder, repo: "me/p" + n, folder }))).projects.flatMap(one => one.connection.folders), folders);
+  for (const folder of [...folders, "Orbit", "", "/"]) {
+    const { projects, remarks } = team({ p: { name: "P", folder, repo: "me/p" } }), isRefused = Boolean(oldBindings().parse(JSON.stringify({ schema: 1, projects: { p: { name: "P", folder, repo: "me/p" } } })).error);
+    assert.deepEqual([projects[0]!.connection.folders, remarks.map(one => one.field)], isRefused ? [[], ["folder"]] : [[folder], []], folder);
+  }
+});
+
+test("a host or repository that can't be read never becomes one on GitHub, and what hung on it is named", () => {
+  const { projects, remarks } = personal([{ id: "a", name: "A", repo: "team/app", host: "https://git.corp.internal", branch: "main" }, { id: "b", name: "B", repo: "https://gitlab.example.com/x/y/z", branch: "develop" }]);
+  assert.deepEqual(projects.map(one => [one.connection.repositories, one.connection.branches]), [[[], {}], [[], {}]]);
+  assert.deepEqual(remarks.map(one => [one.id, one.field, one.words]), [["a", "host", "https://git.corp.internal"], ["a", "repo", "team/app"], ["a", "branch", "main"], ["b", "repo", "https://gitlab.example.com/x/y/z"], ["b", "branch", "develop"]]);
+});
+
+test("an ID too long to be kept still leads to its project, and the exact name goes before a similar one", () => {
+  const long = "p".repeat(195), one = settleProjects([personal([{ id: long, name: "Long", repo: "me/long" }])], [long]), two = settleProjects([personal([{ id: "z", name: "Guide", repo: "me/z" }, { id: "a", name: "guide", repo: "me/a" }])], ["Guide"]);
+  assert.deepEqual([one.projects.length, one.keyOf(long), one.remarks.filter(({ is }) => is === "decided").map(({ words }) => words)], [1, one.projects[0]!.key, [long]]);
+  assert.equal(two.keyOf("Guide"), "project:z");
+});
+
+test("names that become equal when they are shortened are kept once, and an empty file says nothing", () => {
+  const { projects, remarks } = settleProjects([], ["A".repeat(120) + "x", "a".repeat(120) + "X", "Ａ".repeat(120) + "x"]);
+  for (const { record } of projects) for (const [field, type] of Object.entries(collection.fields)) { const value = (record.values as Record<string, unknown>)[field]; if (value !== null) type.check(value, field); }
+  assert.equal(remarks.filter(one => one.is === "value").length, 2);
+  for (const text of ["", "  \n", "\ufeff"]) assert.deepEqual(readPersonalProjects(text), { projects: [], remarks: [] });
+});
