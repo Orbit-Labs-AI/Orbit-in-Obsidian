@@ -32,6 +32,7 @@ export class Desk {
   #others: readonly Other[] = [];
 
   readonly #unkept = new Map<BlankKey, { readonly by: string; readonly values: unknown; readonly sent: boolean }>();
+  readonly #made = new WeakSet<Shown>();
   readonly #ready: Promise<unknown>;
 
   constructor(ports: DeskPorts, stage: Stage) {
@@ -107,9 +108,14 @@ export class Desk {
     const item = await blank.create(event);
     if (!item) return null;
     this.ports.tell({ key: `${item}:done`, title: blank.title, says: made, item });
-    if (this.#ground.peek().length > 1) this.stage.back();
-    else { this.stage.close(); this.ports.say({ item, open: false }); }
+    this.#made.add(blank);
+    if (this.#ground.peek().length === 1 && this.top === blank) this.ports.say({ item, open: false });
+    this.#clear();
     return item;
+  }
+  #clear(): void {
+    if (!this.top || !this.#made.has(this.top)) return;
+    if (this.#ground.peek().length > 1) this.stage.back(); else this.stage.close();
   }
 
   async closed(shown: Shown): Promise<void> {
@@ -120,6 +126,7 @@ export class Desk {
     if (shown instanceof Page && !ground.length) this.ports.say({ item: shown.key, open: false });
     else if (below instanceof Page) this.ports.say({ item: below.key, open: true });
     if (!ground.length) this.trail.value = null;
+    this.#clear();
     await this.#leave(shown);
   }
   async #leave(shown: Shown): Promise<void> {
@@ -127,11 +134,12 @@ export class Desk {
     if (!(shown instanceof Blank)) return;
     this.#unkept.delete(shown.key);
     if (left === "only here") this.#unkept.set(shown.key, { by: shown.data.creates!.by.id, values: shown.values.peek(), sent: false });
-    if (left && left !== "empty") this.ports.tell({ key: shown.key, title: shown.title, blank: shown.key, ...(left === "kept" ? { says: kept } : { says: onlyHere, tone: "warn", lasting: true }) });
+    if (left === "kept" || left === "only here") this.ports.tell({ key: shown.key, title: shown.title, blank: shown.key, ...(left === "kept" ? { says: kept } : { says: onlyHere, tone: "warn", lasting: true }) });
   }
 
   async #show(kind: Kind, item: Key, how: "open" | "into" | "instead", at: string | null): Promise<void> {
-    if (this.top?.key === item) { this.at.value = at; return; }
+    const ground = this.#ground.peek(), found = ground.findIndex(shown => shown.key === item);
+    if (found >= 0) { for (const _ of ground.slice(found + 1)) this.stage.back(); this.at.value = at; return; }
     const code = kind.code ?? await kind.load(), others: Part[] = [];
     for (const other of this.#others) if (other.data.on === "every" || other.data.on.includes(kind.data.kind)) {
       others.push({ name: other.id, data: other.data, code: other.code ?? await other.load().catch((error: unknown) => { this.ports.report(error); return undefined; }) });

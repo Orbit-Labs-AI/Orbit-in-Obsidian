@@ -29,7 +29,7 @@ export class Screen implements Stage {
     else if (how === "into") form.go(spec);
     else form.instead(spec);
   }
-  back(): void { this.#form?.back(); }
+  back(): void { if (this.#form?.layer.open) this.#form.back(); }
   close(): void { this.#form?.layer.close("done"); }
 
   tell({ key, title, says, tone, lasting, item, undo, blank }: Told): void {
@@ -77,11 +77,11 @@ export class Screen implements Stage {
       if (top instanceof Blank) { void desk.create(top, event); return; }
       if (!top) return;
       if (command === "next" || command === "previous") void desk.go(command === "next" ? 1 : -1);
-      else if (command === "up" || command === "down") void top.shift(row!.dataset["id"]!, command === "down" ? 1 : -1);
+      else if (command === "up" || command === "down") void top.shift(row!.closest('[role="region"]')?.querySelector<HTMLElement>("[data-part]")?.dataset["part"] ?? "", row!.dataset["id"]!, command === "down" ? 1 : -1, event);
       else if (command === "back") this.back();
       else if (command === "undo") void top.undo();
       else if (command === "actions") menu(() => this.#pages.get(top)?.rare() ?? [])({ at: layer.element.ownerDocument.activeElement ?? layer.element, ground: this.ui.here, life: layer.life, event });
-      else if (command === "step") { const now = top.now.peek(), step = now?.fate === "here" && now.steps.find(one => one.id === now.next); if (step) void top.take(step, event); }
+      else if (command === "step" && !this.#pages.get(top)?.answer(event)) { const now = top.now.peek(), step = now?.fate === "here" && now.steps.find(one => one.id === now.next); if (step) void top.take(step, event); }
     }, { capture: true });
   }
   #keyed: DetailForm["layer"] | null = null;

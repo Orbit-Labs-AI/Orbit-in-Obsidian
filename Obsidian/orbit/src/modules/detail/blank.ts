@@ -1,5 +1,5 @@
 import { blanks, dropBlank, keepBlank, type Act, type BlankKey, type ItemCode, type ItemData, type Values } from "../../contracts/detail.ts";
-import type { Key, Name, Stay } from "../../kernel/index.ts";
+import type { Gesture, Key, Name, Stay } from "../../kernel/index.ts";
 import { state } from "../../ui/index.ts";
 import { reasonOf, type Ports } from "./page.ts";
 import { changed, hasValue } from "./rules.ts";
@@ -25,6 +25,8 @@ export class Blank {
   #timer: (() => void) | null = null;
   #saving: Promise<unknown> = Promise.resolve();
   #kept: boolean;
+  #making: Promise<unknown> = Promise.resolve();
+  #creating: Promise<Key | null> | null = null;
   #full = false;
 
   constructor(ports: Ports, data: ItemData, code: ItemCode, key: BlankKey, values: Values, wait: Wait, kept = false) {
@@ -44,7 +46,12 @@ export class Blank {
   get missing(): boolean { return this.data.creates!.needs.some(name => !hasValue(typeof this.values.value[name] === "string" ? (this.values.value[name] as string).trim() : this.values.value[name])); }
   may(name: string): boolean { return name in this.data.fields; }
 
-  change(name: string, value: unknown): void {
+  change(name: string, value: unknown): boolean {
+    if (this.busy.peek()) return false;
+    this.#set(name, value);
+    return true;
+  }
+  #set(name: string, value: unknown): void {
     const list = this.data.fields[name]?.type.merges === "each";
     this.values.value = { ...this.values.peek(), [name]: list ? changed((this.values.peek()[name] as readonly unknown[] | undefined) ?? [], value as object) : value };
     this.trouble.value = null;
@@ -52,18 +59,26 @@ export class Blank {
   }
 
   mayMake(name: string): boolean { const { make } = this.data.fields[name]!; return make !== undefined && this.stay.may(make.act("x").by).yes; }
-  async make(name: string, words: string): Promise<boolean> {
-    const { act, made } = this.data.fields[name]!.make!, { by, input } = act(words);
-    try { this.change(name, (made as (out: unknown) => unknown)((await this.#ports.stay.call(by, input)).out)); return true; } catch (error) { this.trouble.value = reasonOf(error); return false; }
+  make(name: string, words: string, event?: unknown): Promise<boolean> {
+    if (this.busy.peek()) return Promise.resolve(false);
+    const { act, made } = this.data.fields[name]!.make!, { by, input } = act(words), press = by.agent === "never" ? this.#ports.pressed(event) : undefined;
+    const making = this.#ports.stay.call(by, input, press && { press }).then(({ out }) => { this.#set(name, (made as (out: unknown) => unknown)(out)); return true; }, (error: unknown) => { this.trouble.value = reasonOf(error); return false; });
+    this.#making = Promise.all([this.#making, making]);
+    return making;
   }
 
-  async create(event: unknown): Promise<Key | null> {
-    if (this.busy.peek()) return null;
-    const { by, missing, act, made } = this.data.creates!, press = by.agent === "never" ? this.#ports.pressed(event) : undefined;
-    if (this.missing) { this.trouble.value = missing; return null; }
+  create(event: unknown): Promise<Key | null> {
+    if (this.busy.peek()) return Promise.resolve(null);
+    const { by, missing } = this.data.creates!, press = by.agent === "never" ? this.#ports.pressed(event) : undefined;
+    if (this.missing) { this.trouble.value = missing; return Promise.resolve(null); }
     this.busy.value = true;
     this.trouble.value = null;
+    return this.#creating = this.#create(press);
+  }
+  async #create(press: Gesture | undefined): Promise<Key | null> {
+    const { by, act, made } = this.data.creates!;
     try {
+      await this.#making;
       await this.#keep(true);
       const values = Object.fromEntries(Object.entries(this.values.peek()).filter(([, value]) => hasValue(value) || value === false));
       const { out } = await this.#ports.stay.call(by, (act as unknown as (values: Values) => Act)(values).input, { key: this.key, ...(press && { press }) });
@@ -73,7 +88,7 @@ export class Blank {
       this.trouble.value = reasonOf(error);
       await this.#keep(false);
       return null;
-    } finally { this.busy.value = false; }
+    } finally { this.busy.value = false; this.#creating = null; }
   }
 
   async became(): Promise<Key | null> {
@@ -93,7 +108,8 @@ export class Blank {
     if (row) await this.#ports.stay.call(dropBlank, { blank: this.key }, { expect: row.$.revision });
   }
 
-  async leave(): Promise<"kept" | "only here" | "empty"> {
+  async leave(): Promise<"kept" | "only here" | "empty" | "made"> {
+    if (await this.#creating) { this.#end.abort(); return "made"; }
     const waits = this.#timer !== null;
     this.#stop();
     if ((waits || this.#full) && this.touched) await this.#keep(false);

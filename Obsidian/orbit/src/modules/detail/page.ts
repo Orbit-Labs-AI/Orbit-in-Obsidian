@@ -78,6 +78,7 @@ export class Page {
   }
   get item(): Seen | null { return shownOf(this.now.peek())?.item ?? null; }
   get title(): string { return this.item?.title ?? ""; }
+  get writable(): boolean { return this.now.value?.fate === "here"; }
   text(name: string): Text | null {
     const now = shownOf(this.now.peek());
     return !now ? null : this.data.fields[name]?.in === "title" ? { text: now.item.title, revision: now.item.revision } : now.texts[name] ?? null;
@@ -93,16 +94,16 @@ export class Page {
   }
   choices(name: string): readonly Choice[] { return this.code.choices(name, this.key, this.stay); }
 
-  change(name: string, value: unknown): Promise<boolean> {
+  change(name: string, value: unknown, event?: unknown): Promise<boolean> {
     const write = this.data.fields[name]!.write as unknown as (item: Seen, change: unknown) => Act, item = this.item;
-    return item ? this.#try(name, write(item, value), [name]) : Promise.resolve(false);
+    return item ? this.#try(name, write(item, value), [name], event) : Promise.resolve(false);
   }
 
   mayMake(name: string): boolean { const { make } = this.data.fields[name]!; return make !== undefined && this.stay.may(make.act("x").by).yes; }
-  async make(name: string, words: string): Promise<boolean> {
-    const { act, made } = this.data.fields[name]!.make!, { by, input } = act(words);
+  async make(name: string, words: string, event?: unknown): Promise<boolean> {
+    const { act, made } = this.data.fields[name]!.make!, { by, input } = act(words), press = by.agent === "never" ? this.#ports.pressed(event) : undefined;
     this.#clear(name);
-    try { return await this.change(name, (made as (out: unknown) => unknown)((await this.#ports.stay.call(by, input)).out)); } catch (error) { this.#fail(name, error); return false; }
+    try { return await this.change(name, (made as (out: unknown) => unknown)((await this.#ports.stay.call(by, input, press && { press })).out), event); } catch (error) { this.#fail(name, error); return false; }
   }
 
   async save(name: string, text: string, base: Text): Promise<Saved> {
@@ -123,6 +124,7 @@ export class Page {
   }
 
   take(step: Step, event: unknown): Promise<boolean> {
+    if (!this.writable) return Promise.resolve(false);
     const own = step.item.key === this.key, plain = step.along || step.words ? null : step.act({ words: "", along: [] });
     if (plain && !(plain.by.agent === "never" && own && this.news.peek().length)) return this.#step(step, plain, event);
     this.#clear(step.id);
@@ -146,28 +148,25 @@ export class Page {
     return done;
   }
 
-  async add(part: string, given: { readonly words: string } | { readonly one: Seen }): Promise<boolean> {
+  async add(part: string, given: { readonly words: string } | { readonly one: Seen }, event?: unknown): Promise<boolean> {
     const add = this.parts.find(one => one.name === part)!.data.add as unknown as { typed(item: Seen, words: string, rank: string): Act; chosen(item: Seen, one: Seen, rank: string): Act }, item = this.item;
     if (!item) return false;
     const rows = (this.rows[part]?.peek() ?? []).map(row => ({ key: row.key, rank: row.rank ?? "" })), rank = rankAfter(rows, `${item.revision.length}${item.key}${rows.length}`);
-    return this.#try(part, "one" in given ? add.chosen(item, given.one, rank) : add.typed(item, given.words, rank), this.#own(part));
+    return this.#try(part, "one" in given ? add.chosen(item, given.one, rank) : add.typed(item, given.words, rank), this.#own(part), event);
   }
-  remove(part: string, row: Row): Promise<boolean> { return this.#try(part, row.remove!.act, this.#own(part)); }
+  remove(part: string, row: Row, event?: unknown): Promise<boolean> { return this.#try(part, row.remove!.act, this.#own(part), event); }
   #own(part: string): readonly string[] { return this.data.fields[part] ? [part] : []; }
-  shift(row: string, by: 1 | -1): Promise<boolean> {
-    for (const { name, data } of this.parts) {
-      const at = data.move && this.may(name) ? this.rows[name]!.peek()?.findIndex(one => one.key === row) ?? -1 : -1;
-      if (at >= 0) return this.move(name, at, at + by);
-    }
-    return Promise.resolve(false);
+  shift(part: string, row: string, by: 1 | -1, event?: unknown): Promise<boolean> {
+    const at = this.rows[part]?.peek()?.findIndex(one => one.key === row) ?? -1;
+    return at >= 0 && this.parts.find(one => one.name === part)!.data.move && this.may(part) ? this.move(part, at, at + by, event) : Promise.resolve(false);
   }
-  async move(part: string, from: number, to: number): Promise<boolean> {
+  async move(part: string, from: number, to: number, event?: unknown): Promise<boolean> {
     const rows = this.rows[part]?.peek() ?? [], move = this.parts.find(one => one.name === part)!.data.move as unknown as (item: Seen, moved: Seen, to: { rank: string; order: readonly string[] }) => Act, item = this.item;
     const order = rows.map(row => row.key);
     order.splice(to, 0, ...order.splice(from, 1));
     if (!item || from === to || !rows[from] || !rows[to]) return false;
-    if (rows.some(row => row.rank === undefined)) return this.#try(part, move(item, rows[from].item ?? { key: rows[from].key as Key, title: rows[from].title, revision: item.revision }, { rank: "", order }), [part]);
-    for (const { row, rank } of moveInOrder(rows as readonly (Row & { readonly rank: string })[], from, to)) if (!await this.#try(part, move(item, row.item!, { rank, order }), [])) return false;
+    if (rows.some(row => row.rank === undefined)) return this.#try(part, move(item, rows[from].item ?? { key: rows[from].key as Key, title: rows[from].title, revision: item.revision }, { rank: "", order }), [part], event);
+    for (const { row, rank } of moveInOrder(rows as readonly (Row & { readonly rank: string })[], from, to)) if (!await this.#try(part, move(item, row.item!, { rank, order }), [], event)) return false;
     return true;
   }
 
@@ -198,9 +197,10 @@ export class Page {
       return true;
     } catch (error) { this.#fail(step.id, error); return false; }
   }
-  async #try(spot: string, act: Act, writes: readonly string[]): Promise<boolean> {
+  async #try(spot: string, act: Act, writes: readonly string[], event?: unknown): Promise<boolean> {
+    if (!this.writable) return false;
     this.#clear(spot);
-    try { await this.#do(act, writes); return true; } catch (error) { this.#fail(spot, error); return false; }
+    try { await this.#do(act, writes, event); return true; } catch (error) { this.#fail(spot, error); return false; }
   }
 
   #do(act: Act, writes: readonly string[], event?: unknown): Promise<(() => Promise<unknown>) | null> {

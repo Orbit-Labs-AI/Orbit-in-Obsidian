@@ -34,10 +34,10 @@ interface Source {
   readonly data: Page["data"];
   readonly key: string;
   values(): Values;
-  change(name: string, value: unknown): unknown;
+  change(name: string, value: unknown, event?: Event): unknown;
   may(name: string): boolean;
   mayMake(name: string): boolean;
-  make(name: string, words: string): unknown;
+  make(name: string, words: string, event?: Event): unknown;
   choices(name: string): readonly Choice[];
   nameOf(name: string, value: unknown): string;
 }
@@ -72,9 +72,9 @@ abstract class View {
     return asWritten(control === "one" ? this.source.nameOf(name, value) : typeof value === "string" && !["title", "text"].includes(this.source.data.fields[name]!.in) ? this.source.nameOf(name, value) : String(value));
   }
   options(type: Type<any>): Readonly<Record<string, Name>> { return type.options ?? type.of?.options ?? {}; }
-  async commit(name: string, value: unknown) { if (await this.source.change(name, value) === false) this.typed[name]!.value = text(this.source.values()[name]); }
+  async commit(name: string, value: unknown, event?: Event) { if (await this.source.change(name, value, event) === false) this.typed[name]!.value = text(this.source.values()[name]); }
 
-  picks(name: string, label: Words, choices: () => readonly Choice[], chosen: () => readonly unknown[], pick: (value: unknown, had: boolean) => void, close: () => void, more: { readonly multiple?: boolean; readonly make?: (words: string) => void } = {}): Child {
+  picks(name: string, label: Words, choices: () => readonly Choice[], chosen: () => readonly unknown[], pick: (value: unknown, had: boolean, event: Event) => void, close: () => void, more: { readonly multiple?: boolean; readonly make?: (words: string, event: Event) => void } = {}): Child {
     const byId = new Map<string, unknown>(), options = (): readonly PickerOption[] => {
       const all = [...choices()], had = chosen().filter(value => !all.some(one => idOf(one.value) === idOf(value))).map(value => ({ value, title: this.source.nameOf(name, value) }) as Choice);
       return [...had, ...all].map(one => { byId.set(idOf(one.value), one.value); return { id: idOf(one.value), label: asWritten(one.title), ...(one.under && { note: asWritten(one.under) }), ...(one.mark && { state: one.mark }) }; });
@@ -83,20 +83,20 @@ abstract class View {
     return h(PickerList, { spec: {
       label, options, kind: "generic", workspace: this.workspace === "solo" ? "personal" : "team", wakeableOnly: false, multiple: more.multiple === true, showSearch: true, inline: false,
       query: this.asked[name]!, selectedIds: () => chosen().map(idOf), onClose: () => { this.asked[name]!.value = ""; close(); },
-      ...(make && { onCreate: (query: string) => { make(query); this.asked[name]!.value = ""; if (!more.multiple) close(); } }),
-      onSelect: (option: PickerOption) => { pick(byId.get(option.id), chosen().some(one => idOf(one) === option.id)); if (!more.multiple) { this.asked[name]!.value = ""; close(); } },
+      ...(make && { onCreate: (query: string, event: Event) => { make(query, event); this.asked[name]!.value = ""; if (!more.multiple) close(); } }),
+      onSelect: (option: PickerOption, event: Event) => { pick(byId.get(option.id), chosen().some(one => idOf(one) === option.id), event); if (!more.multiple) { this.asked[name]!.value = ""; close(); } },
     } });
   }
 
   control(name: string, close: () => void): Child {
     const { type } = this.source.data.fields[name]!, label = this.nameOf(name), typed = this.typed[name]!, control = controlOf(type), value = () => this.source.values()[name];
-    if (control === "choice") return h(Segmented, { label, along: "column", value: typed, options: Object.entries(this.options(type)).map(([id, one]) => ({ id, label: pair(one) })), onPick: (id: string) => { void this.commit(name, id); close(); } });
+    if (control === "choice") return h(Segmented, { label, along: "column", value: typed, options: Object.entries(this.options(type)).map(([id, one]) => ({ id, label: pair(one) })), onPick: (id: string, event: Event) => { void this.commit(name, id, event); close(); } });
     if (control === "day") return dateSlip({ label, value: String(value() ?? ""), onCommit: day => { void this.commit(name, day || null); }, onClose: close });
-    if (control === "one" || control === "line") return this.picks(name, label, () => this.source.choices(name), () => hasValue(value()) ? [value()] : [], (one, had) => { void this.commit(name, had ? null : one); }, close,
-      this.source.mayMake(name) ? { make: words => { void this.source.make(name, words); } } : {});
+    if (control === "one" || control === "line") return this.picks(name, label, () => this.source.choices(name), () => hasValue(value()) ? [value()] : [], (one, had, event) => { void this.commit(name, had ? null : one, event); }, close,
+      this.source.mayMake(name) ? { make: (words, event) => { void this.source.make(name, words, event); } } : {});
     if (control === "many" || control === "words") {
-      return this.picks(name, label, () => this.source.choices(name), () => (value() as readonly unknown[] | undefined) ?? [], (one, had) => { void this.commit(name, had ? { remove: [one] } : { add: [one] }); }, close,
-        { multiple: true, ...(control === "words" && { make: (words: string) => { void this.commit(name, { add: [words] }); } }) });
+      return this.picks(name, label, () => this.source.choices(name), () => (value() as readonly unknown[] | undefined) ?? [], (one, had, event) => { void this.commit(name, had ? { remove: [one] } : { add: [one] }, event); }, close,
+        { multiple: true, ...(control === "words" && { make: (words: string, event: Event) => { void this.commit(name, { add: [words] }, event); } }) });
     }
     return h(PlainField, { label, value: typed, kind: "number", min: 0, first: true, onCommit: (entered: string) => { void this.commit(name, entered.trim() ? Number(entered) : null); close(); } });
   }
@@ -141,7 +141,7 @@ export class PageView extends View {
   constructor(screen: Screen, page: Page, life: Life) {
     const { stay } = page;
     super(screen, {
-      data: page.data, key: page.key, values: () => shownOf(page.now.value)?.values ?? {}, change: (name, value) => page.change(name, value), may: name => page.may(name), mayMake: name => page.mayMake(name), make: (name, words) => page.make(name, words),
+      data: page.data, key: page.key, values: () => shownOf(page.now.value)?.values ?? {}, change: (name, value, event) => page.change(name, value, event), may: name => page.may(name), mayMake: name => page.mayMake(name), make: (name, words, event) => page.make(name, words, event),
       choices: name => page.choices(name), nameOf: (name, value) => page.code.nameOf(name, value, stay),
     }, stay.workspace.kind, life, page.parts.map(part => part.name));
     this.page = page;
@@ -159,7 +159,7 @@ export class PageView extends View {
     const values = this.source.values();
     return [
       ...names.filter(name => this.offers(name, [])).map(name => { const label = this.nameOf(name); return { id: `detail.${name}`, label, onPress: popover({ title: label, head: "heard", draw: close => this.control(name, close) }) }; }),
-      ...names.filter(name => hasValue(values[name])).map(name => ({ id: `detail.${name}.out`, label: fill(words.out, { title: this.said(name, values[name])! }), onPress: () => this.commit(name, null) })),
+      ...names.filter(name => hasValue(values[name])).map(name => ({ id: `detail.${name}.out`, label: fill(words.out, { title: this.said(name, values[name])! }), onPress: ({ event }: From) => this.commit(name, null, event) })),
     ];
   }
   heading(): Child {
@@ -248,6 +248,11 @@ export class PageView extends View {
         h(Button, { key: "no", label: words.drop, onPress: drop }))),
     ];
   }
+  answer(event: unknown): boolean {
+    const question = this.page.question.peek();
+    if (question && !question.step.words) void this.page.confirm("", this.chosen.peek(), event);
+    return question !== null;
+  }
   yes(name: Words, { along }: Step): Words {
     const n = !along ? 0 : along.whole ? along.items.length : this.chosen.value.size;
     return n === 0 ? name : fill(!along!.whole ? words.withChosen : n === 1 ? words.withThis : words.withThese, { name, n });
@@ -275,17 +280,18 @@ export class PageView extends View {
     if (found) return found;
     const at = (row: Row) => (page.rows[name]!.peek() ?? []).findIndex(one => one.key === row.key);
     const actions = (row: Row): readonly ToolbarAction[] => {
+      if (!page.writable) return [];
       const place = at(row), last = (page.rows[name]!.peek()?.length ?? 0) - 1, mayMove = data.move && page.may(name);
       return [
-        ...mayMove && place > 0 ? [{ id: "up", icon: "arrow-up", label: words.up, onPress: () => page.move(name, place, place - 1) }] : [],
-        ...mayMove && place < last ? [{ id: "down", icon: "arrow-down", label: words.down, onPress: () => page.move(name, place, place + 1) }] : [],
-        ...row.remove ? [{ id: "remove", icon: "x", label: pair(row.remove.name), onPress: () => page.remove(name, row) }] : [],
+        ...mayMove && place > 0 ? [{ id: "up", icon: "arrow-up", label: words.up, onPress: ({ event }: From) => page.move(name, place, place - 1, event) }] : [],
+        ...mayMove && place < last ? [{ id: "down", icon: "arrow-down", label: words.down, onPress: ({ event }: From) => page.move(name, place, place + 1, event) }] : [],
+        ...row.remove ? [{ id: "remove", icon: "x", label: pair(row.remove.name), onPress: ({ event }: From) => page.remove(name, row, event) }] : [],
       ];
     };
     found = {
       label: pair(data.name), place: `detail.${page.data.kind}.${name}`, id: row => row.key, name: row => row.title, done: row => row.over === true, empty: pair(data.empty ?? { zh: words.nothing[0], en: words.nothing[1] }), actions,
       facts: [{ id: "under", name: words.facts, width: 168, end: true, draw: row => row.under ? this.lineWords(row.under) : null }],
-      sign: row => row.tick?.step ? h(UnfoldingAction, { icon: row.tick.done ? "circle-check" : "circle", words: "icon", label: pair(row.tick.step.name), onPress: (from: From) => this.take(row.tick!.step!, from) }) : row.mark && h(StateMark, { state: row.mark, words: "hidden" }),
+      sign: row => row.tick?.step && page.writable ? h(UnfoldingAction, { icon: row.tick.done ? "circle-check" : "circle", words: "icon", label: pair(row.tick.step.name), onPress: (from: From) => this.take(row.tick!.step!, from) }) : row.mark && h(StateMark, { state: row.mark, words: "hidden" }),
       after: row => row.mark && row.tick?.step && !["todo", "done"].includes(row.mark) ? h(StateMark, { state: row.mark }) : null,
       onOpen: row => row.item && this.go(row.item.key),
     };
@@ -294,10 +300,11 @@ export class PageView extends View {
   }
   add(part: Part, close: () => void): Child {
     const { page } = this, { data, name } = part, can = data.add as { readonly typed?: unknown; readonly chosen?: unknown };
-    return this.picks(name, pair(data.add!.name), () => can.chosen ? page.choices(name) : [], () => [], value => { void page.add(name, { one: value as Seen }); }, close, can.typed ? { make: typed => { void page.add(name, { words: typed }); } } : {});
+    return this.picks(name, pair(data.add!.name), () => can.chosen ? page.choices(name) : [], () => [], (value, _had, event) => { void page.add(name, { one: value as Seen }, event); }, close, can.typed ? { make: (typed, event) => { void page.add(name, { words: typed }, event); } } : {});
   }
   mark(name: string): Child {
     return h(Native, { key: "mark", mount: (element: HTMLElement, life: Life) => {
+      element.dataset["part"] = name;
       life.effect(() => { if (this.screen.desk.at.value?.split("/")[0] === name) { this.#open[name]!.value = true; element.scrollIntoView({ block: "center" }); } });
     } });
   }
@@ -352,10 +359,18 @@ export class BlankView extends View {
   constructor(screen: Screen, blank: Blank, life: Life) {
     const { stay } = blank;
     super(screen, {
-      data: blank.data, key: blank.key, values: () => blank.values.value, change: (name, value) => { blank.change(name, value); }, may: name => blank.may(name), mayMake: name => blank.mayMake(name), make: (name, words) => blank.make(name, words),
+      data: blank.data, key: blank.key, values: () => blank.values.value, change: (name, value) => blank.change(name, value), may: name => blank.may(name), mayMake: name => blank.mayMake(name), make: (name, words, event) => blank.make(name, words, event),
       choices: name => blank.code.choices(name, null, stay), nameOf: (name, value) => blank.code.nameOf(name, value, stay),
     }, stay.workspace.kind, life, Object.keys(blank.data.parts));
     this.blank = blank;
+    let had: HTMLElement | null = null;
+    life.effect(() => {
+      const held = blank.busy.value, element = this.form?.layer.element;
+      if (!element) return;
+      if (held) had = element.ownerDocument.activeElement as HTMLElement | null;
+      element.toggleAttribute("inert", held);
+      if (!held && had?.isConnected) had.focus({ preventScroll: true });
+    });
   }
 
   typing(name: string, shape: "line" | "long", hint: Name | undefined): Child {
