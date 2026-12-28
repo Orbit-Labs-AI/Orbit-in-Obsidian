@@ -1,8 +1,26 @@
 import { diffKeys, plain } from "./text.ts";
 
+export interface Clash {
+  readonly kind: "text" | "frontmatter";
+  readonly base: string;
+  readonly ours: string;
+  readonly theirs: string;
+  readonly from: number;
+  readonly to: number;
+}
+
 export interface JoinResult {
   readonly text: string;
   readonly clean: boolean;
+  readonly clashes: readonly Clash[];
+}
+
+function joinResult(text: string, clashes: readonly Clash[] = []): JoinResult {
+  return { text, clean: !clashes.length, clashes };
+}
+
+function placed(clashes: readonly Clash[], at: number, kind?: Clash["kind"]): Clash[] {
+  return clashes.map(clash => ({ ...clash, ...(kind ? { kind } : {}), from: at + clash.from, to: at + clash.to }));
 }
 
 export type JoinFn = (path: string, base: string, ours: string, theirs: string) => JoinResult;
@@ -139,7 +157,7 @@ function subSections(
   return out.length ? out : [{ at: piece.at, end: piece.end }];
 }
 
-function mergeLineWords(baseLine: string, oursLine: string, theirsLine: string): JoinResult {
+function mergeLineWords(baseLine: string, oursLine: string, theirsLine: string): { readonly text: string; readonly clean: boolean } {
   const bTok = baseLine.match(TOKEN_RE) ?? [];
   const oTok = oursLine.match(TOKEN_RE) ?? [];
   const tTok = theirsLine.match(TOKEN_RE) ?? [];
@@ -205,9 +223,9 @@ function mergeAtomic(b: readonly string[], o: readonly string[], t: readonly str
 }
 
 function mergeBody(base: string, ours: string, theirs: string): JoinResult {
-  if (ours === theirs) return { text: ours, clean: true };
-  if (ours === base) return { text: theirs, clean: true };
-  if (theirs === base) return { text: ours, clean: true };
+  if (ours === theirs) return joinResult(ours);
+  if (ours === base) return joinResult(theirs);
+  if (theirs === base) return joinResult(ours);
 
   const normalizeEnd = (s: string) => (s === "" || s.endsWith("\n") ? s : s + "\n");
   const bLines = splitLines(normalizeEnd(base));
@@ -224,11 +242,11 @@ function mergeBody(base: string, ours: string, theirs: string): JoinResult {
     i => oMap[i]! >= 0 && tMap[i]! >= 0,
   );
 
-  const out: string[] = [];
-  let clean = true;
+  let joined = "";
+  const clashes: Clash[] = [];
   for (const piece of pieces) {
     if (piece.firm) {
-      out.push(...bLines.slice(piece.at[0], piece.end[0]));
+      joined += bLines.slice(piece.at[0], piece.end[0]).join("");
       continue;
     }
     const b = bLines.slice(piece.at[0], piece.end[0]);
@@ -236,26 +254,31 @@ function mergeBody(base: string, ours: string, theirs: string): JoinResult {
     const t = tLines.slice(piece.at[2], piece.end[2]);
     const settled = settleList(b, o, t);
     if (settled) {
-      out.push(...settled);
+      joined += settled.join("");
       continue;
     }
-    for (const sub of subSections(oLines.length, tLines.length, oMap, tMap, piece)) {
+    const parts = subSections(oLines.length, tLines.length, oMap, tMap, piece).map(sub => {
       const sb = bLines.slice(sub.at[0], sub.end[0]);
       const so = oLines.slice(sub.at[1], sub.end[1]);
       const st = tLines.slice(sub.at[2], sub.end[2]);
-      const res = mergeAtomic(sb, so, st);
-      if (!res.clean) clean = false;
-      out.push(...res.lines);
+      return { sb, so, st, res: mergeAtomic(sb, so, st) };
+    });
+    const wentHere = !o.length || !t.length;
+    for (const { sb, so, st, res } of wentHere && parts.some(part => !part.res.clean) ? [{ sb: b, so: o, st: t, res: { lines: o, clean: false } }] : parts) {
+      const text = res.lines.join("");
+      if (!res.clean) {
+        clashes.push({ kind: "text", base: sb.join(""), ours: so.join(""), theirs: st.join(""), from: joined.length, to: joined.length + text.length });
+      }
+      joined += text;
     }
   }
 
-  let joined = out.join("");
   const dropNewline = (
     (ours !== "" && !ours.endsWith("\n") && (theirs === base || !theirs.endsWith("\n")))
     || (theirs !== "" && !theirs.endsWith("\n") && ours === base)
   );
   if (dropNewline && joined.endsWith("\n")) joined = joined.slice(0, -1);
-  return { text: joined, clean };
+  return joinResult(joined, clashes.map(clash => ({ ...clash, from: Math.min(clash.from, joined.length), to: Math.min(clash.to, joined.length) })));
 }
 
 interface FrontMatterSplit {
@@ -368,9 +391,9 @@ function mergeDateValue(ours: string, theirs: string): string {
 }
 
 function mergeFrontMatter(baseYaml: string, oursYaml: string, theirsYaml: string): JoinResult {
-  if (oursYaml === theirsYaml) return { text: oursYaml, clean: true };
-  if (oursYaml === baseYaml) return { text: theirsYaml, clean: true };
-  if (theirsYaml === baseYaml) return { text: oursYaml, clean: true };
+  if (oursYaml === theirsYaml) return joinResult(oursYaml);
+  if (oursYaml === baseYaml) return joinResult(theirsYaml);
+  if (theirsYaml === baseYaml) return joinResult(oursYaml);
 
   const bm = parseYamlBlocks(baseYaml);
   const om = parseYamlBlocks(oursYaml);
@@ -386,11 +409,16 @@ function mergeFrontMatter(baseYaml: string, oursYaml: string, theirsYaml: string
     }
   }
   let out = "";
-  let clean = true;
+  const clashes: Clash[] = [];
   for (const key of keys) {
     const bv = bm.get(key);
     const ov = om.get(key);
     const tv = tm.get(key);
+    const clash = () => {
+      const kept = ov ?? "";
+      clashes.push({ kind: "frontmatter", base: bv ?? "", ours: kept, theirs: tv ?? "", from: out.length, to: out.length + kept.length });
+      out += kept;
+    };
     if (ov === tv) {
       if (ov !== undefined) out += ov;
     } else if (ov === bv) {
@@ -402,26 +430,24 @@ function mergeFrontMatter(baseYaml: string, oursYaml: string, theirsYaml: string
       if (merged !== null) {
         out += merged;
       } else {
-        clean = false;
-        out += ov;
+        clash();
       }
     } else if (ov !== undefined && tv !== undefined && DATE_KEY.test(key)) {
       out += mergeDateValue(ov, tv);
     } else {
-      clean = false;
-      if (ov !== undefined) out += ov;
+      clash();
     }
   }
-  return { text: out, clean };
+  return joinResult(out, clashes);
 }
 
 export function joinPages(_path: string, baseRaw: string, oursRaw: string, theirsRaw: string): JoinResult {
   const base = plain(baseRaw);
   const ours = plain(oursRaw);
   const theirs = plain(theirsRaw);
-  if (ours === theirs) return { text: ours, clean: true };
-  if (ours === base) return { text: theirs, clean: true };
-  if (theirs === base) return { text: ours, clean: true };
+  if (ours === theirs) return joinResult(ours);
+  if (ours === base) return joinResult(theirs);
+  if (theirs === base) return joinResult(ours);
 
   const bFm = splitFrontMatter(base);
   const oFm = splitFrontMatter(ours);
@@ -431,24 +457,27 @@ export function joinPages(_path: string, baseRaw: string, oursRaw: string, their
     const bodyRes = mergeBody(bFm.body, oFm.body, tFm.body);
     const close = oFm.hadTrailingNewline || tFm.hadTrailingNewline || bodyRes.text.length > 0 ? "---\n" : "---";
     const head = yamlRes.text.length > 0 ? "---\n" + yamlRes.text + close : "---\n" + close;
-    return { text: head + bodyRes.text, clean: yamlRes.clean && bodyRes.clean };
+    return joinResult(head + bodyRes.text, [
+      ...placed(yamlRes.clashes, "---\n".length, "frontmatter"),
+      ...placed(bodyRes.clashes, head.length),
+    ]);
   }
   if (!bFm && !oFm && !tFm) {
     return mergeBody(base, ours, theirs);
   }
   if (bFm && !oFm && tFm) {
-    if (tFm.yaml === bFm.yaml) {
-      const bodyRes = mergeBody(bFm.body, ours, tFm.body);
-      return { text: bodyRes.text, clean: bodyRes.clean };
-    }
-    return { text: ours, clean: false };
+    const bodyRes = mergeBody(bFm.body, ours, tFm.body);
+    if (tFm.yaml === bFm.yaml) return bodyRes;
+    return joinResult(bodyRes.text, [{ kind: "frontmatter", base: bFm.yaml, ours: "", theirs: tFm.yaml, from: 0, to: 0 }, ...bodyRes.clashes]);
   }
   if (bFm && oFm && !tFm) {
-    if (oFm.yaml === bFm.yaml) {
-      const bodyRes = mergeBody(bFm.body, oFm.body, theirs);
-      return { text: bodyRes.text, clean: bodyRes.clean };
-    }
-    return { text: ours, clean: false };
+    const bodyRes = mergeBody(bFm.body, oFm.body, theirs);
+    if (oFm.yaml === bFm.yaml) return bodyRes;
+    const head = "---\n" + oFm.yaml + "---\n";
+    return joinResult(head + bodyRes.text, [
+      { kind: "frontmatter", base: bFm.yaml, ours: oFm.yaml, theirs: "", from: "---\n".length, to: "---\n".length + oFm.yaml.length },
+      ...placed(bodyRes.clashes, head.length),
+    ]);
   }
   return mergeBody(base, ours, theirs);
 }

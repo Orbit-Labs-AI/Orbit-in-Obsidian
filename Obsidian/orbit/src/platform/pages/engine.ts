@@ -1,14 +1,16 @@
 import type { Clock } from "../../kernel/index.ts";
-import { normalizeVaultPath, PathLocks } from "../services/files.ts";
+import { normalizeVaultPath } from "../services/files.ts";
+import { clashKeys, clashRecord, type ClashStore } from "./clash.ts";
 import type { Origin, PageChange, PageNow, Pages, PageWork, Pane } from "./contract.ts";
-import { joinPages, type JoinFn } from "./join.ts";
+import { joinPages, type Clash, type JoinFn } from "./join.ts";
 import { PageRestEmitter } from "./rest.ts";
-import { patchRaw, plain } from "./text.ts";
+import { patchRaw, plain, takeBack } from "./text.ts";
 
 export interface ManagedPane {
   readonly pane: Pane;
   readonly view?: unknown;
   text(): string;
+  base?(): string | undefined;
   isComposing(): boolean;
   apply(nextText: string, options: { readonly addToHistory: boolean; readonly userEvent: string }): boolean;
   markSaved?(raw: string, plainText: string): void;
@@ -16,40 +18,61 @@ export interface ManagedPane {
   waitComposeEnd?(signal: AbortSignal): Promise<void>;
 }
 
-export interface ProcessDiskResult {
-  readonly found: boolean;
-  readonly raw?: string;
+export interface LooseWords {
+  readonly base: string;
+  readonly text: string;
+  saved?(): void;
 }
 
 export interface PagesHostAdapter {
   readonly clock: Clock;
   readonly signal: AbortSignal;
+  readonly clashes: ClashStore;
   readonly join?: JoinFn;
   readonly restMs?: number;
   readonly composePollMs?: number;
   emit(change: PageChange): void;
-  readDisk(path: string): Promise<string | undefined>;
-  processDisk(
-    path: string,
-    origin: Origin,
-    work: (found: string) => { readonly write: string | null },
-  ): Promise<ProcessDiskResult>;
+  exists(path: string): Promise<boolean>;
+  read(path: string): Promise<string>;
+  process(path: string, origin: Origin, work: (found: string) => string | null): Promise<void>;
   panesOf(path: string): readonly ManagedPane[];
-  isCarrierActive?(path: string): boolean;
-}
-
-interface ClosingSnapshot {
-  readonly base: string;
-  readonly text: string;
+  looseOf(path: string): readonly LooseWords[];
+  carries(path: string): boolean;
+  keptAside(path: string, others: readonly string[]): void;
 }
 
 interface TornWrite {
   readonly was: string;
   readonly wanted: string;
-  readonly kept: string;
 }
 
-const MAX_TURN_ROUNDS = 24;
+interface Page {
+  path: string;
+  base: string | undefined;
+  closing: LooseWords[];
+  torn: TornWrite | undefined;
+  waiting: Origin | undefined;
+  turning: boolean;
+  told: boolean;
+  readonly kept: Map<string, { readonly id: string; readonly other: string }>;
+  readonly settled: Set<string>;
+  users: number;
+  tail: Promise<void>;
+  readonly wakes: Set<() => void>;
+}
+
+interface Write {
+  is: "written" | "changed" | "ended";
+}
+
+interface Plan {
+  readonly text: string;
+  readonly clashes: readonly Clash[];
+  readonly loose: readonly LooseWords[];
+}
+
+const MAX_ROUNDS = 24;
+const OTHER: Origin = { is: "other" };
 
 function isValidPagePath(path: string): string | null {
   const clean = normalizeVaultPath(path);
@@ -64,22 +87,19 @@ function isTorn(found: string, cut: TornWrite): boolean {
   return found !== cut.was && found !== cut.wanted && cut.wanted.startsWith(found.replace(/\uFFFD+$/, ""));
 }
 
+function recover(page: Page, found: string): string {
+  return page.torn && isTorn(found, page.torn) ? page.torn.was : found;
+}
+
 export class PagesEngine {
   readonly #adapter: PagesHostAdapter;
   readonly #join: JoinFn;
-  readonly #locks = new PathLocks();
   readonly #rest: PageRestEmitter;
-  readonly #diskBase = new Map<string, string>();
-  readonly #closing = new Map<string, ClosingSnapshot[]>();
+  readonly #pages = new Map<string, Page>();
   readonly #paneKnown = new WeakMap<Pane, string>();
   readonly #paneHistory = new WeakMap<Pane, string[]>();
   readonly #paneTick = new WeakMap<Pane, number>();
   #tick = 0;
-  readonly #inTurn = new Set<string>();
-  readonly #selfWrites = new Map<string, string[]>();
-  readonly #pendingExternal = new Set<string>();
-  readonly #torn = new Map<string, TornWrite>();
-  readonly #composeWaiters = new Map<string, Set<() => void>>();
   readonly #composePollMs: number;
   readonly service: Pages;
 
@@ -106,66 +126,45 @@ export class PagesEngine {
 
   panes(path: string): readonly Pane[] {
     const clean = isValidPagePath(path);
-    if (!clean) return [];
-    return this.#adapter.panesOf(clean).map(item => item.pane);
+    return clean ? this.#adapter.panesOf(clean).map(item => item.pane) : [];
   }
 
   diskBase(path: string): string | undefined {
-    const clean = isValidPagePath(path);
-    return clean ? this.#diskBase.get(clean) : undefined;
+    return this.#known(path)?.base;
   }
 
   heldSnapshots(path: string): readonly string[] {
-    const clean = isValidPagePath(path);
-    if (!clean) return [];
-    return (this.#closing.get(clean) ?? []).map(item => item.text);
+    return (this.#known(path)?.closing ?? []).map(item => item.text);
   }
 
   isInTurn(path: string): boolean {
-    const clean = isValidPagePath(path);
-    return clean !== null && this.#inTurn.has(clean);
-  }
-
-  seedOpen(path: string, diskRaw: string, paneText?: string): void {
-    const clean = isValidPagePath(path);
-    if (!clean) return;
-    if (!this.#diskBase.has(clean)) this.#diskBase.set(clean, diskRaw);
-    this.#rest.seedKnown(clean, paneText ?? plain(diskRaw));
+    return this.#known(path)?.turning ?? false;
   }
 
   isMirroredText(path: string, pane: Pane, text: string): boolean {
     const clean = isValidPagePath(path);
     if (!clean) return false;
-    for (const item of this.#adapter.panesOf(clean)) {
-      if (item.pane === pane) continue;
-      if (item.text() === text || this.#paneKnown.get(item.pane) === text) return true;
-    }
-    return false;
+    return this.#adapter.panesOf(clean).some(item =>
+      item.pane !== pane && (item.text() === text || this.#paneKnown.get(item.pane) === text));
   }
 
   onPaneOpened(path: string, managed: ManagedPane, diskRaw: string): void {
     const clean = isValidPagePath(path);
     if (!clean) return;
-    const hasOthers = this.#adapter.panesOf(clean).some(item => item.pane !== managed.pane);
-    if (!this.#diskBase.has(clean) || (!hasOthers && !this.#hasClosing(clean))) {
-      this.#diskBase.set(clean, diskRaw);
-    }
+    const page = this.#page(clean);
+    const alone = !this.#adapter.panesOf(clean).some(item => item.pane !== managed.pane);
+    if (page.base === undefined || (alone && !page.closing.length)) page.base = recover(page, diskRaw);
     const text = managed.text();
-    this.#paneKnown.set(managed.pane, text);
-    this.#paneTick.set(managed.pane, 0);
-    this.#resetHistory(managed.pane, text);
-    this.#rest.seedKnown(clean, text);
+    this.#seen(managed.pane, text, 0);
+    if (!alone) return;
+    const told = this.#rest.latest(clean);
+    if (told === undefined) this.#rest.seedKnown(clean, text);
+    else if (told !== text) this.#rest.schedule(clean, text, this.#outside(clean), true);
   }
 
-  onPaneClosed(path: string, closingView?: unknown): void {
-    const clean = isValidPagePath(path);
-    if (!clean) return;
-    const remaining = this.#adapter.panesOf(clean).filter(
-      item => closingView === undefined || item.view !== closingView,
-    );
-    if (!remaining.length && !this.#hasClosing(clean)) {
-      this.#diskBase.delete(clean);
-    }
+  onPaneClosed(path: string): void {
+    const page = this.#known(path);
+    if (page) this.#release(page);
   }
 
   onPaneMirrored(pane: Pane, text: string): void {
@@ -174,114 +173,69 @@ export class PagesEngine {
     this.#pushHistory(pane, text);
   }
 
-  onPaneEdited(path: string, pane: Pane, text: string, typed: boolean): void {
+  onPaneEdited(path: string, pane: Pane, text: string, typed: boolean, before?: () => string): void {
     const clean = isValidPagePath(path);
-    if (!clean || this.#inTurn.has(clean)) return;
-    const prev = this.#paneKnown.get(pane);
-    if (prev !== undefined) this.#pushHistory(pane, prev);
+    if (!clean || this.isInTurn(clean)) return;
+    const was = this.#paneKnown.get(pane) ?? before?.();
+    if (was !== undefined) {
+      this.#pushHistory(pane, was);
+      const told = this.#rest.latest(clean);
+      if (told === undefined) this.#rest.seedKnown(clean, was);
+      else if (told !== was) this.#rest.schedule(clean, was, OTHER, false);
+    }
     this.#paneKnown.set(pane, text);
     this.#paneTick.set(pane, ++this.#tick);
     this.#pushHistory(pane, text);
-    this.#rest.schedule(clean, text, typed ? { is: "typed" } : { is: "other" }, false);
+    this.#rest.schedule(clean, text, typed ? { is: "typed" } : OTHER, false);
   }
 
   onCompositionEnd(path: string): void {
-    const clean = isValidPagePath(path);
-    if (!clean) return;
-    const waiters = this.#composeWaiters.get(clean);
-    if (waiters) {
-      this.#composeWaiters.delete(clean);
-      for (const wake of waiters) wake();
-    }
-    if (this.#pendingExternal.has(clean)) {
-      this.#pendingExternal.delete(clean);
-      void this.onExternalDiskChange(clean).catch(() => {
-        this.#pendingExternal.add(clean);
-      });
-    }
+    const page = this.#known(path);
+    if (!page) return;
+    for (const wake of [...page.wakes]) wake();
+    const origin = page.waiting;
+    page.waiting = undefined;
+    if (origin) void this.#changed(page.path, origin).catch(() => { page.waiting = origin; });
   }
 
-  async onPaneClosing(path: string, snapshotText: string, fallbackBaseRaw?: string): Promise<boolean> {
+  async onPaneClosing(path: string, text: string, baseRaw: string): Promise<boolean> {
     const clean = isValidPagePath(path);
-    if (!clean || this.#adapter.signal.aborted) return false;
-    return await this.#locks.run([clean], async () => {
-      const baseRaw = this.#diskBase.get(clean) ?? fallbackBaseRaw;
-      if (baseRaw !== undefined) {
-        if (!this.#diskBase.has(clean)) this.#diskBase.set(clean, baseRaw);
-        const list = this.#closing.get(clean) ?? [];
-        list.push({ base: plain(baseRaw), text: snapshotText });
-        this.#closing.set(clean, list);
-      }
-      return await this.#saveOpenLocked(clean, { is: "other" });
+    if (!clean) return false;
+    return await this.#on(clean, async page => {
+      if (plain(baseRaw) !== text) page.closing.push({ base: plain(baseRaw), text });
+      return await this.#save(page);
     });
   }
 
-  async saveOpen(path: string, origin: Origin = { is: "other" }): Promise<boolean> {
+  async saveOpen(path: string): Promise<boolean> {
     const clean = isValidPagePath(path);
-    if (!clean || this.#adapter.signal.aborted) return false;
-    return await this.#locks.run([clean], () => this.#saveOpenLocked(clean, origin));
+    return clean ? await this.#on(clean, page => this.#save(page)) : false;
   }
 
-  async onExternalDiskChange(path: string, originHint?: Origin): Promise<void> {
+  async onExternalDiskChange(path: string): Promise<void> {
     const clean = isValidPagePath(path);
-    if (!clean || this.#adapter.signal.aborted) return;
-    await this.#locks.run([clean], async () => {
-      if (this.#adapter.signal.aborted) return;
-      const diskRaw = await this.#adapter.readDisk(clean);
-      if (diskRaw === undefined) {
-        this.#forget(clean);
-        return;
-      }
-      if (this.#consumeSelfWrite(clean, diskRaw)) return;
-      const effectiveDisk = this.#recoverTorn(clean, diskRaw);
-      const origin: Origin = originHint
-        ?? (this.#adapter.isCarrierActive?.(clean) ? { is: "carrier" } : { is: "other" });
-      const managed = this.#adapter.panesOf(clean);
-      if (!managed.length && !this.#hasClosing(clean)) {
-        this.#diskBase.delete(clean);
-        this.#rest.schedule(clean, plain(effectiveDisk), origin, true);
-        return;
-      }
-      if (managed.some(p => p.isComposing())) {
-        this.#pendingExternal.add(clean);
-        return;
-      }
-      const beforeText = managed[0]?.text() ?? this.#rest.known(clean) ?? null;
-      const rec = this.#reconcile(clean, effectiveDisk, managed);
-      if (!rec.ok) return;
-      if (beforeText !== null && rec.paneText !== beforeText) {
-        this.#rest.schedule(clean, rec.paneText, origin, rec.paneText === plain(effectiveDisk), beforeText);
-      } else if (beforeText === null) {
-        this.#rest.schedule(clean, rec.paneText, origin, rec.paneText === plain(effectiveDisk), null);
-      }
-    });
+    if (clean && !this.#adapter.signal.aborted) await this.#changed(clean, this.#outside(clean));
   }
 
   onFileDeleted(path: string): void {
-    const clean = isValidPagePath(path);
-    if (clean) this.#forget(clean);
+    const page = this.#known(path);
+    if (page) {
+      Object.assign(page, { base: undefined, closing: [], torn: undefined, waiting: undefined });
+      this.#release(page);
+    }
+    this.#rest.forget(path);
   }
 
   onFileRenamed(from: string, to: string): void {
     const cleanFrom = isValidPagePath(from);
     const cleanTo = isValidPagePath(to);
     if (!cleanFrom || !cleanTo || cleanFrom === cleanTo) return;
-    const base = this.#diskBase.get(cleanFrom);
-    if (base !== undefined) {
-      this.#diskBase.delete(cleanFrom);
-      this.#diskBase.set(cleanTo, base);
+    const page = this.#pages.get(cleanFrom);
+    if (page) {
+      this.#pages.delete(cleanFrom);
+      page.path = cleanTo;
+      this.#pages.set(cleanTo, page);
     }
-    const closing = this.#closing.get(cleanFrom);
-    if (closing) {
-      this.#closing.delete(cleanFrom);
-      this.#closing.set(cleanTo, closing);
-    }
-    const torn = this.#torn.get(cleanFrom);
-    if (torn) {
-      this.#torn.delete(cleanFrom);
-      this.#torn.set(cleanTo, torn);
-    }
-    if (this.#pendingExternal.delete(cleanFrom)) this.#pendingExternal.add(cleanTo);
     this.#rest.rename(cleanFrom, cleanTo);
   }
 
@@ -289,17 +243,18 @@ export class PagesEngine {
     this.#rest.flush(path);
   }
 
+  async settled(): Promise<void> {
+    for (;;) {
+      const busy = [...this.#pages.values()].filter(page => page.users);
+      if (!busy.length) return;
+      await Promise.all(busy.map(page => page.tail));
+    }
+  }
+
   dispose(): void {
     this.#rest.clear();
-    for (const waiters of this.#composeWaiters.values()) {
-      for (const wake of waiters) wake();
-    }
-    this.#composeWaiters.clear();
-    this.#diskBase.clear();
-    this.#closing.clear();
-    this.#selfWrites.clear();
-    this.#pendingExternal.clear();
-    this.#torn.clear();
+    for (const page of this.#pages.values()) for (const wake of [...page.wakes]) wake();
+    this.#pages.clear();
   }
 
   async turn<T>(
@@ -309,477 +264,400 @@ export class PagesEngine {
     signal: AbortSignal,
   ): Promise<T | null> {
     const clean = isValidPagePath(path);
-    if (!clean || signal.aborted || this.#adapter.signal.aborted) return null;
-    return await this.#locks.run([clean], async () => {
-      let retryRaw: string | undefined;
-      for (let round = 0; round < MAX_TURN_ROUNDS; round++) {
-        if (signal.aborted || this.#adapter.signal.aborted) return null;
-        const managed = this.#adapter.panesOf(clean);
-        if (!managed.length && !this.#hasClosing(clean)) {
-          const readRaw = retryRaw ?? await this.#adapter.readDisk(clean);
-          retryRaw = undefined;
-          if (readRaw === undefined) return null;
-          if (signal.aborted || this.#adapter.signal.aborted) return null;
-          if (this.#adapter.panesOf(clean).length > 0) continue;
-          const effectiveRead = this.#recoverTorn(clean, readRaw);
-          const beforePlain = plain(effectiveRead);
-          this.#rest.seedKnown(clean, beforePlain);
-          const step = work({ raw: effectiveRead, panes: [] });
-          if (step.write === null) {
-            return signal.aborted || this.#adapter.signal.aborted ? null : step.then(true);
-          }
-          if (signal.aborted || this.#adapter.signal.aborted) return null;
-
-          let aborted = false;
-          let opened = false;
-          let changedRaw: string | undefined;
-          let saved = false;
-          const wanted = step.write;
-          const proc = await this.#adapter.processDisk(clean, origin, found => {
-            if (signal.aborted || this.#adapter.signal.aborted) {
-              aborted = true;
-              return { write: null };
-            }
-            if (this.#adapter.panesOf(clean).length > 0) {
-              opened = true;
-              return { write: null };
-            }
-            const current = this.#recoverTorn(clean, found);
-            if (current !== effectiveRead) {
-              changedRaw = current;
-              return { write: null };
-            }
-            saved = true;
-            if (wanted === found) return { write: null };
-            this.#rememberSelfWrite(clean, wanted);
-            this.#torn.set(clean, { was: current, wanted, kept: plain(wanted) });
-            return { write: wanted };
-          });
-          this.#torn.delete(clean);
-          if (!proc.found || aborted) return null;
-          if (opened) continue;
-          if (changedRaw !== undefined) {
-            retryRaw = changedRaw;
-            continue;
-          }
-          if (saved) {
-            const afterPlain = plain(wanted);
-            if (afterPlain !== beforePlain) {
-              this.#rest.emitImmediate(clean, beforePlain, afterPlain, origin, true);
-            }
-            return step.then(true);
-          }
-          continue;
-        }
-
-        const ready = await this.#waitNotComposing(clean, signal);
-        if (!ready || signal.aborted || this.#adapter.signal.aborted) return null;
-        const diskRaw = await this.#adapter.readDisk(clean);
-        if (diskRaw === undefined) return null;
-        if (signal.aborted || this.#adapter.signal.aborted) return null;
-        const effectiveDisk = this.#recoverTorn(clean, diskRaw);
-        const livePanes = this.#adapter.panesOf(clean);
-        if (!livePanes.length && !this.#hasClosing(clean)) {
-          retryRaw = effectiveDisk;
-          continue;
-        }
-        if (livePanes.some(p => p.isComposing())) continue;
-
-        const preReconcileText = livePanes[0]?.text() ?? this.#rest.known(clean) ?? null;
-        const rec = this.#reconcile(clean, effectiveDisk, livePanes);
-        if (!rec.ok) return null;
-        if (rec.diskMerged && preReconcileText !== null && rec.paneText !== preReconcileText) {
-          this.#rest.flush(clean);
-          const externalOrigin: Origin = this.#adapter.isCarrierActive?.(clean) ? { is: "carrier" } : { is: "other" };
-          this.#rest.emitImmediate(clean, preReconcileText, rec.paneText, externalOrigin, rec.paneText === plain(effectiveDisk));
-        } else if (origin.is !== "typed") {
-          this.#rest.flush(clean);
-        }
-        if (signal.aborted || this.#adapter.signal.aborted) return null;
-        if (livePanes.some(p => p.isComposing())) continue;
-
-        const beforeText = rec.paneText;
-        this.#rest.seedKnown(clean, beforeText);
-        const rawPanes = livePanes.map(item => item.pane);
-        this.#inTurn.add(clean);
-        let step: PageWork<T>;
-        try {
-          step = work({ raw: rec.nowRaw, panes: rawPanes });
-        } finally {
-          this.#inTurn.delete(clean);
-        }
-
-        const workMutated = livePanes.some(item => item.text() !== beforeText);
-        if (step.write === null) {
-          return signal.aborted || this.#adapter.signal.aborted ? null : step.then(true);
-        }
-        if (signal.aborted || this.#adapter.signal.aborted) {
-          if (!workMutated) this.#syncPanesTo(clean, livePanes, beforeText, "orbit.abort");
-          return null;
-        }
-
-        const targetPlain = plain(step.write);
-        if (!this.#syncPanesTo(clean, livePanes, targetPlain, origin.is === "orbit" ? "orbit.write" : "orbit.sync")) {
-          return null;
-        }
-        if (signal.aborted || this.#adapter.signal.aborted) {
-          if (!workMutated) this.#syncPanesTo(clean, livePanes, beforeText, "orbit.abort");
-          return null;
-        }
-
-        let aborted = false;
-        let diskChanged = false;
-        let saved = false;
-        const wanted = step.write;
-        const proc = await this.#adapter.processDisk(clean, origin, found => {
-          if (signal.aborted || this.#adapter.signal.aborted) {
-            aborted = true;
-            return { write: null };
-          }
-          const current = this.#recoverTorn(clean, found);
-          if (current !== effectiveDisk) {
-            diskChanged = true;
-            return { write: null };
-          }
-          saved = true;
-          if (wanted === found) return { write: null };
-          this.#rememberSelfWrite(clean, wanted);
-          this.#torn.set(clean, { was: current, wanted, kept: targetPlain });
-          return { write: wanted };
-        });
-        this.#torn.delete(clean);
-        if (aborted) {
-          if (!workMutated) this.#syncPanesTo(clean, livePanes, beforeText, "orbit.abort");
-          return null;
-        }
-        if (!proc.found) return null;
-        if (diskChanged) {
-          for (const item of livePanes) {
-            this.#paneKnown.set(item.pane, targetPlain);
-            this.#paneTick.set(item.pane, ++this.#tick);
-            this.#resetHistory(item.pane, targetPlain);
-            item.markDirty?.();
-          }
-          if (targetPlain !== beforeText) {
-            this.#rest.emitImmediate(clean, beforeText, targetPlain, origin, false);
-          }
-          return step.then(false);
-        }
-        if (saved) {
-          this.#diskBase.set(clean, wanted);
-          this.#closing.delete(clean);
-          for (const item of livePanes) {
-            this.#paneKnown.set(item.pane, targetPlain);
-            this.#paneTick.set(item.pane, ++this.#tick);
-            this.#resetHistory(item.pane, targetPlain);
-            item.markSaved?.(wanted, targetPlain);
-          }
-          if (targetPlain !== beforeText) {
-            this.#rest.emitImmediate(clean, beforeText, targetPlain, origin, true);
-          }
-          if (!this.#adapter.panesOf(clean).length) this.#diskBase.delete(clean);
-          return step.then(true);
-        }
+    const ended = () => signal.aborted || this.#adapter.signal.aborted;
+    if (!clean || ended()) return null;
+    return await this.#on(clean, async page => {
+      for (let round = 0; round < MAX_ROUNDS && !ended(); round++) {
+        if (!this.#adapter.panesOf(page.path).length) {
+          if (this.#wordsOf(page).length && !await this.#save(page)) return null;
+        } else if (!await this.#waitNotComposing(page, signal)) return null;
+        const found = await this.#read(page);
+        if (found === undefined || ended()) return null;
+        const disk = recover(page, found);
+        const panes = this.#adapter.panesOf(page.path);
+        if (panes.some(item => item.isComposing())) continue;
+        const done = panes.length
+          ? await this.#turnOpen(page, disk, panes, origin, work, ended)
+          : this.#wordsOf(page).length ? undefined : await this.#turnClosed(page, disk, origin, work, ended);
+        if (done) return done.answer();
       }
       return null;
     });
   }
 
-  async #saveOpenLocked(clean: string, origin: Origin): Promise<boolean> {
-    const managed = this.#adapter.panesOf(clean);
-    if (!managed.length && !this.#hasClosing(clean)) return true;
-    if (managed.some(p => p.isComposing())) {
-      this.#pendingExternal.add(clean);
-      return false;
-    }
-
-    let conflict = false;
-    let applied = false;
-    let finalRaw: string | undefined;
-    let finalPlain: string | undefined;
-    let beforeText: string | null = managed[0]?.text() ?? this.#rest.known(clean) ?? null;
-
-    const proc = await this.#adapter.processDisk(clean, origin, found => {
-      const effectiveDisk = this.#recoverTorn(clean, found);
-      const livePanes = this.#adapter.panesOf(clean);
-      if (livePanes.some(p => p.isComposing())) {
-        this.#pendingExternal.add(clean);
-        conflict = true;
-        return { write: null };
+  async #turnClosed<T>(
+    page: Page, disk: string, origin: Origin, work: (now: PageNow) => PageWork<T>, ended: () => boolean,
+  ): Promise<{ answer(): T | null } | undefined> {
+    page.base = undefined;
+    const before = plain(disk);
+    this.#rest.seedKnown(page.path, before);
+    const step = work({ raw: disk, panes: [] });
+    if (ended()) return { answer: () => null };
+    const { write } = step;
+    if (write === null) return { answer: () => step.then(true) };
+    const outcome: Write = { is: "ended" };
+    const isThere = await this.#process(page, origin, found => {
+      if (ended()) return null;
+      if (this.#adapter.panesOf(page.path).length || recover(page, found) !== disk) {
+        outcome.is = "changed";
+        return null;
       }
-      const rec = this.#reconcile(clean, effectiveDisk, livePanes);
-      if (!rec.ok) {
-        conflict = true;
-        return { write: null };
-      }
-      finalPlain = rec.paneText;
-      finalRaw = patchRaw(effectiveDisk, rec.paneText);
-      applied = true;
-      if (finalRaw === found) return { write: null };
-      this.#rememberSelfWrite(clean, finalRaw);
-      this.#torn.set(clean, { was: effectiveDisk, wanted: finalRaw, kept: rec.paneText });
-      return { write: finalRaw };
+      outcome.is = "written";
+      return write;
     });
-    this.#torn.delete(clean);
+    if (!isThere || outcome.is === "ended") return { answer: () => null };
+    if (outcome.is === "changed") return undefined;
+    this.#rest.tell(page.path, before, plain(write), origin, true);
+    return { answer: () => step.then(true) };
+  }
 
-    if (!proc.found || conflict || !applied || finalRaw === undefined || finalPlain === undefined) {
-      return false;
+  async #turnOpen<T>(
+    page: Page, disk: string, panes: readonly ManagedPane[], origin: Origin, work: (now: PageNow) => PageWork<T>, ended: () => boolean,
+  ): Promise<{ answer(): T | null } | undefined> {
+    const plan = this.#plan(page, disk, panes);
+    if (plan.clashes.length) return { answer: () => null };
+    if (origin.is !== "typed") this.#rest.flush(page.path);
+    if (!this.#settle(page, disk, panes, plan, this.#outside(page.path))) return { answer: () => null };
+    if (origin.is !== "typed") this.#rest.flush(page.path);
+    const before = plan.text;
+    const own = new Map<ManagedPane, string>();
+    const outcome: Write = { is: "ended" };
+    let step: PageWork<T>;
+    let target: string;
+    try {
+      page.turning = true;
+      try {
+        step = work({ raw: patchRaw(disk, before), panes: panes.map(item => item.pane) });
+      } finally {
+        page.turning = false;
+        for (const item of panes) own.set(item, item.text());
+      }
+      const { write } = step;
+      target = write === null ? panes[0]!.text() : plain(write);
+      if (ended() || !this.#show(page, panes, target, origin.is === "orbit" ? "orbit.write" : "orbit.sync")) {
+        this.#undo(page, before, own, origin);
+        return { answer: () => null };
+      }
+      for (const item of panes) own.set(item, target);
+      if (target !== before) this.#rest.schedule(page.path, target, origin, false, before);
+      if (write === null) return { answer: () => step.then(true) };
+      await this.#process(page, origin, found => {
+        if (ended()) return null;
+        if (recover(page, found) !== disk) {
+          outcome.is = "changed";
+          return null;
+        }
+        outcome.is = "written";
+        return write;
+      });
+      if (outcome.is === "written") {
+        page.base = this.#adapter.panesOf(page.path).length ? write : undefined;
+        for (const item of panes) item.markSaved?.(write, target);
+        this.#rest.markSaved(page.path, target);
+      }
+    } catch (error) {
+      this.#undo(page, before, own, origin);
+      throw error;
     }
+    if (outcome.is === "ended") {
+      this.#undo(page, before, own, origin);
+      return { answer: () => null };
+    }
+    if (outcome.is === "changed") for (const item of panes) item.markDirty?.();
+    if (this.#rest.latest(page.path) === target) this.#rest.flush(page.path);
+    return { answer: () => step.then(outcome.is === "written") };
+  }
 
-    this.#diskBase.set(clean, finalRaw);
-    this.#closing.delete(clean);
-    for (const item of this.#adapter.panesOf(clean)) {
-      this.#paneKnown.set(item.pane, finalPlain);
-      this.#resetHistory(item.pane, finalPlain);
-      item.markSaved?.(finalRaw, finalPlain);
+  #undo(page: Page, before: string, own: ReadonlyMap<ManagedPane, string>, origin: Origin): void {
+    const live = new Set(this.#adapter.panesOf(page.path).map(item => item.pane));
+    let left: string | undefined;
+    for (const [item, mine] of own) {
+      if (!live.has(item.pane)) continue;
+      const now = item.text();
+      const next = takeBack(before, mine, now);
+      if (next !== now) this.#show(page, [item], next, "orbit.abort");
+      left ??= item.text();
     }
-    if (beforeText !== null && finalPlain !== beforeText) {
-      const effectiveOrigin: Origin = this.#adapter.isCarrierActive?.(clean) ? { is: "carrier" } : origin;
-      this.#rest.schedule(clean, finalPlain, effectiveOrigin, true, beforeText);
-    } else {
-      this.#rest.markSaved(clean, finalPlain);
+    if (left !== undefined && left !== this.#rest.latest(page.path)) this.#rest.schedule(page.path, left, origin, false);
+  }
+
+  async #changed(path: string, origin: Origin): Promise<void> {
+    await this.#on(path, async page => {
+      const found = await this.#read(page);
+      if (found === undefined || this.#adapter.signal.aborted) return;
+      const disk = recover(page, found);
+      const panes = this.#adapter.panesOf(page.path);
+      if (!panes.length) {
+        page.base = undefined;
+        if (!page.closing.length) this.#rest.schedule(page.path, plain(disk), origin, true);
+        return;
+      }
+      if (panes.some(item => item.isComposing())) {
+        page.waiting = origin;
+        return;
+      }
+      const plan = this.#plan(page, disk, panes);
+      if (plan.clashes.length) for (const item of panes) item.markDirty?.();
+      else this.#settle(page, disk, panes, plan, origin);
+    });
+  }
+
+  async #save(page: Page): Promise<boolean> {
+    if (!this.#adapter.panesOf(page.path).length && !this.#wordsOf(page).length) return true;
+    const { kept } = page;
+    for (let round = 0; round < MAX_ROUNDS; round++) {
+      const settled: { plan?: Plan; raw?: string } = {};
+      let open: [string, Clash][] = [];
+      let text = "";
+      const isThere = await this.#process(page, OTHER, found => {
+        const disk = recover(page, found);
+        const panes = this.#adapter.panesOf(page.path);
+        const plan = this.#plan(page, disk, panes);
+        text = plan.text;
+        open = [...clashKeys(plan.clashes)].filter(([key]) => !kept.has(key));
+        if (open.length || !this.#settle(page, disk, panes, plan, this.#outside(page.path))) return null;
+        return Object.assign(settled, { plan, raw: patchRaw(disk, plan.text) }).raw;
+      });
+      if (!isThere) return false;
+      if (settled.plan && settled.raw !== undefined) {
+        await this.#saved(page, settled.plan, settled.raw);
+        return true;
+      }
+      if (!open.length) return false;
+      for (const [key, clash] of open) {
+        const id = crypto.randomUUID();
+        await this.#adapter.clashes.write(id, clashRecord(id, page.path, clash, text, this.#adapter.clock.now()));
+        kept.set(key, { id, other: clash.theirs });
+      }
     }
-    if (!this.#adapter.panesOf(clean).length) this.#diskBase.delete(clean);
+    return false;
+  }
+
+  async #saved(page: Page, plan: Plan, raw: string): Promise<void> {
+    const panes = this.#adapter.panesOf(page.path);
+    page.base = panes.length ? raw : undefined;
+    page.closing = [];
+    for (const words of plan.loose) words.saved?.();
+    for (const item of panes) item.markSaved?.(raw, plan.text);
+    this.#rest.markSaved(page.path, plan.text);
+    const lasting = new Set([...clashKeys(plan.clashes).keys(), ...page.settled]);
+    const kept = [...page.kept].filter(([key]) => lasting.has(key));
+    const over = [...page.kept].filter(([key]) => !lasting.has(key));
+    page.kept.clear();
+    page.settled.clear();
+    if (kept.length && !page.told) {
+      page.told = true;
+      this.#adapter.keptAside(page.path, kept.map(([, { other }]) => other));
+    }
+    for (const [, { id }] of over) await this.#adapter.clashes.remove(id);
+  }
+
+  #wordsOf(page: Page): readonly LooseWords[] {
+    return [...page.closing, ...this.#adapter.looseOf(page.path)].filter(words => words.text !== words.base);
+  }
+
+  #plan(page: Page, disk: string, panes: readonly ManagedPane[]): Plan {
+    const { path } = page;
+    const loose = this.#wordsOf(page);
+    const clashes: Clash[] = [];
+    let text = plain(disk);
+    if (panes.length) {
+      const base = plain(page.base ?? panes.map(item => item.base?.()).find(raw => raw !== undefined) ?? disk);
+      const mine = this.#unify(path, base, panes);
+      const joined = this.#join(path, base, mine.text, text);
+      clashes.push(...mine.clashes, ...joined.clashes);
+      text = joined.text;
+    }
+    for (const words of loose) {
+      if (panes.some(item => this.#wentOnFrom(item.pane, words))) continue;
+      const joined = panes.length ? this.#join(path, words.base, text, words.text) : this.#join(path, words.base, words.text, text);
+      clashes.push(...joined.clashes);
+      text = joined.text;
+    }
+    return { text, clashes, loose };
+  }
+
+  #wentOnFrom(pane: Pane, words: LooseWords): boolean {
+    const history = this.#paneHistory.get(pane) ?? [];
+    return history.lastIndexOf(words.text) > history.lastIndexOf(words.base);
+  }
+
+  #settle(page: Page, disk: string, panes: readonly ManagedPane[], plan: Plan, origin: Origin): boolean {
+    const told = this.#rest.latest(page.path) ?? panes[0]?.text() ?? plan.loose[0]?.base ?? null;
+    if (panes.length) {
+      if (!this.#show(page, panes, plan.text, "orbit.sync")) return false;
+      page.base = disk;
+      page.closing = [];
+      for (const key of clashKeys(plan.clashes).keys()) page.settled.add(key);
+      for (const words of plan.loose) words.saved?.();
+      for (const item of panes) item.markSaved?.(disk, plain(disk));
+    }
+    if (plan.text !== told) this.#rest.schedule(page.path, plan.text, origin, plan.text === plain(disk), told);
     return true;
   }
 
-  #reconcile(
-    clean: string,
-    diskRaw: string,
-    managed: readonly ManagedPane[],
-  ): { readonly ok: true; readonly paneText: string; readonly nowRaw: string; readonly diskMerged: boolean } | { readonly ok: false } {
-    const baseRaw = this.#diskBase.get(clean) ?? diskRaw;
-    if (!this.#diskBase.has(clean)) this.#diskBase.set(clean, baseRaw);
-    const basePlain = plain(baseRaw);
-    const diskPlain = plain(diskRaw);
-
-    const unified = this.#unifyPaneTexts(clean, basePlain, managed);
-    if (!unified.ok) return { ok: false };
-    let paneText = unified.text;
-
-    if (diskRaw === baseRaw) {
-      if (!this.#syncPanesTo(clean, managed, paneText, "orbit.sync")) return { ok: false };
-      return { ok: true, paneText, nowRaw: patchRaw(diskRaw, paneText), diskMerged: false };
-    }
-
-    if (diskPlain === basePlain) {
-      if (!this.#syncPanesTo(clean, managed, paneText, "orbit.sync")) return { ok: false };
-      this.#diskBase.set(clean, diskRaw);
-      return { ok: true, paneText, nowRaw: patchRaw(diskRaw, paneText), diskMerged: false };
-    }
-
-    if (paneText === basePlain) {
-      if (!this.#syncPanesTo(clean, managed, diskPlain, "orbit.sync")) return { ok: false };
-      this.#diskBase.set(clean, diskRaw);
-      for (const item of managed) {
-        this.#paneKnown.set(item.pane, diskPlain);
-        item.markSaved?.(diskRaw, diskPlain);
-      }
-      return { ok: true, paneText: diskPlain, nowRaw: diskRaw, diskMerged: true };
-    }
-
-    if (paneText === diskPlain) {
-      if (!this.#syncPanesTo(clean, managed, diskPlain, "orbit.sync")) return { ok: false };
-      this.#diskBase.set(clean, diskRaw);
-      for (const item of managed) {
-        this.#paneKnown.set(item.pane, diskPlain);
-        item.markSaved?.(diskRaw, diskPlain);
-      }
-      return { ok: true, paneText: diskPlain, nowRaw: diskRaw, diskMerged: true };
-    }
-
-    const joined = this.#join(clean, basePlain, paneText, diskPlain);
-    if (!joined.clean) return { ok: false };
-    paneText = joined.text;
-    if (!this.#syncPanesTo(clean, managed, paneText, "orbit.sync")) return { ok: false };
-    this.#diskBase.set(clean, diskRaw);
-    for (const item of managed) {
-      this.#paneKnown.set(item.pane, paneText);
-      this.#resetHistory(item.pane, paneText);
-    }
-    return { ok: true, paneText, nowRaw: patchRaw(diskRaw, paneText), diskMerged: true };
-  }
-
-  #unifyPaneTexts(
-    clean: string,
-    basePlain: string,
-    managed: readonly ManagedPane[],
-  ): { readonly ok: true; readonly text: string } | { readonly ok: false } {
-    const snapshots: { readonly base: string; readonly history: readonly string[]; readonly text: string; readonly tick: number }[] = [];
-    for (const item of managed) {
-      const text = item.text();
-      const history = this.#paneHistory.get(item.pane) ?? [basePlain];
-      const tick = this.#paneTick.get(item.pane) ?? 0;
-      snapshots.push({ base: basePlain, history, text, tick });
-    }
-    for (const closed of this.#closing.get(clean) ?? []) {
-      snapshots.push({ base: closed.base, history: [closed.base], text: closed.text, tick: 0 });
-    }
-    if (!snapshots.length) return { ok: true, text: basePlain };
-
-    const texts = new Set(snapshots.map(s => s.text));
-    if (texts.size === 1) return { ok: true, text: snapshots[0]!.text };
-
-    const maxTickFor = new Map<string, number>();
-    for (const s of snapshots) {
-      const prev = maxTickFor.get(s.text) ?? -1;
-      if (s.tick > prev) maxTickFor.set(s.text, s.tick);
-    }
-
-    const subsumed = new Set<string>();
-    const ordered = snapshots.map(s => {
-      let ancestor: string | null = null;
-      for (let i = s.history.length - 1; i >= 0; i--) {
-        const past = s.history[i]!;
-        if (past !== s.text && texts.has(past) && s.tick > (maxTickFor.get(past) ?? -1)) {
-          ancestor = past;
-          subsumed.add(past);
-          break;
-        }
-      }
-      const effectiveBase = ancestor ?? s.base;
-      return { base: effectiveBase, text: s.text, changed: s.text !== effectiveBase, fromOther: ancestor !== null };
+  #unify(path: string, base: string, panes: readonly ManagedPane[]): { readonly text: string; readonly clashes: readonly Clash[] } {
+    const states = panes.map(item => {
+      const known = this.#paneHistory.get(item.pane);
+      const own = known ? base : plain(item.base?.() ?? base);
+      return { base: own, history: known ?? [own], text: item.text(), tick: this.#paneTick.get(item.pane) ?? 0 };
     });
+    const texts = new Set(states.map(state => state.text));
+    if (texts.size === 1) return { text: states[0]!.text, clashes: [] };
 
-    const active = ordered.filter(s => !subsumed.has(s.text));
+    const latest = new Map<string, number>();
+    for (const state of states) latest.set(state.text, Math.max(latest.get(state.text) ?? -1, state.tick));
+    const passed = new Set<string>();
+    const ordered = states.map(state => {
+      const from = state.history.findLast(past => past !== state.text && texts.has(past) && state.tick > latest.get(past)!);
+      if (from !== undefined) passed.add(from);
+      return { base: state.base, text: state.text, changed: state.text !== (from ?? state.base), wentOn: from !== undefined };
+    });
+    const active = ordered.filter(state => !passed.has(state.text));
     const pool = active.length ? active : ordered;
-    const lead = pool.find(s => s.fromOther && s.changed) ?? pool.find(s => s.changed) ?? pool[0]!;
-    let current = lead.text;
-    let currentChanged = lead.changed;
-    for (const next of pool) {
-      if (next === lead || next.text === current) continue;
-      if (!next.changed) continue;
-      if (!currentChanged) {
-        current = next.text;
-        currentChanged = true;
-        continue;
-      }
-      const joined = this.#join(clean, next.base, current, next.text);
-      if (!joined.clean) return { ok: false };
-      current = joined.text;
+    const lead = pool.find(state => state.wentOn && state.changed) ?? pool.find(state => state.changed) ?? pool[0]!;
+    const clashes: Clash[] = [];
+    let { text } = lead;
+    for (const state of pool) {
+      if (state === lead || state.text === text || !state.changed) continue;
+      const joined = this.#join(path, state.base, text, state.text);
+      clashes.push(...joined.clashes);
+      text = joined.text;
     }
-    return { ok: true, text: current };
+    return { text, clashes };
   }
 
-  #syncPanesTo(
-    clean: string,
-    managed: readonly ManagedPane[],
-    targetPlain: string,
-    userEvent: string,
-  ): boolean {
-    if (!managed.length) return true;
-    for (const item of managed) {
-      if (item.text() !== targetPlain && item.isComposing()) return false;
-    }
-    const applied: { readonly item: ManagedPane; readonly prev: string }[] = [];
-    this.#inTurn.add(clean);
+  #show(page: Page, panes: readonly ManagedPane[], target: string, userEvent: string): boolean {
+    if (panes.some(item => item.text() !== target && item.isComposing())) return false;
+    const changed: { readonly item: ManagedPane; readonly was: string }[] = [];
+    page.turning = true;
     try {
-      for (const item of managed) {
-        const prev = item.text();
-        if (prev === targetPlain) {
-          this.#paneKnown.set(item.pane, targetPlain);
-          this.#resetHistory(item.pane, targetPlain);
-          continue;
-        }
-        const ok = item.apply(targetPlain, { addToHistory: false, userEvent });
-        if (!ok || item.text() !== targetPlain) {
-          for (const done of applied.reverse()) {
-            if (!done.item.isComposing()) {
-              done.item.apply(done.prev, { addToHistory: false, userEvent: "orbit.rollback" });
-              this.#paneKnown.set(done.item.pane, done.prev);
-              this.#resetHistory(done.item.pane, done.prev);
+      for (const item of panes) {
+        const was = item.text();
+        if (was !== target) {
+          if (!item.apply(target, { addToHistory: false, userEvent }) || item.text() !== target) {
+            for (const done of changed.reverse()) {
+              done.item.apply(done.was, { addToHistory: false, userEvent: "orbit.rollback" });
+              this.#seen(done.item.pane, done.item.text());
             }
+            return false;
           }
-          return false;
+          changed.push({ item, was });
         }
-        applied.push({ item, prev });
-        this.#paneKnown.set(item.pane, targetPlain);
-        this.#resetHistory(item.pane, targetPlain);
+        this.#seen(item.pane, target);
       }
       return true;
     } finally {
-      this.#inTurn.delete(clean);
+      page.turning = false;
     }
   }
 
-  async #waitNotComposing(clean: string, signal: AbortSignal): Promise<boolean> {
+  async #read(page: Page): Promise<string | undefined> {
+    const { path } = page;
+    try {
+      return await this.#adapter.read(path);
+    } catch (error) {
+      if (await this.#adapter.exists(path)) throw error;
+      return undefined;
+    }
+  }
+
+  async #process(page: Page, origin: Origin, work: (found: string) => string | null): Promise<boolean> {
+    const { path } = page;
+    try {
+      await this.#adapter.process(path, origin, found => {
+        const wanted = work(found);
+        if (wanted === null || wanted === found) return null;
+        page.torn = { was: recover(page, found), wanted };
+        return wanted;
+      });
+      page.torn = undefined;
+      return true;
+    } catch (error) {
+      if (!await this.#adapter.exists(path)) return false;
+      if (page.torn) await this.#mend(page);
+      throw error;
+    }
+  }
+
+  async #mend(page: Page): Promise<void> {
+    try {
+      await this.#adapter.process(page.path, OTHER, found => page.torn && isTorn(found, page.torn) ? page.torn.was : null);
+      page.torn = undefined;
+    } catch {
+      for (const item of this.#adapter.panesOf(page.path)) item.markDirty?.();
+    }
+  }
+
+  async #waitNotComposing(page: Page, signal: AbortSignal): Promise<boolean> {
     for (;;) {
       if (signal.aborted || this.#adapter.signal.aborted) return false;
-      const composing = this.#adapter.panesOf(clean).filter(item => item.isComposing());
+      const composing = this.#adapter.panesOf(page.path).filter(item => item.isComposing());
       if (!composing.length) return true;
       const stop = new AbortController();
       const scope = AbortSignal.any([this.#adapter.signal, signal, stop.signal]);
-      const manualWake = new Promise<void>(resolve => {
-        let set = this.#composeWaiters.get(clean);
-        if (!set) {
-          set = new Set();
-          this.#composeWaiters.set(clean, set);
-        }
-        const wake = () => {
-          set?.delete(wake);
-          if (set && !set.size) this.#composeWaiters.delete(clean);
-          resolve();
-        };
-        set.add(wake);
-        scope.addEventListener("abort", wake, { once: true });
-      });
-      const domWaits = composing
-        .map(item => item.waitComposeEnd?.(scope))
-        .filter((p): p is Promise<void> => p !== undefined);
-      const pollWait = this.#adapter.clock.wait(this.#composePollMs, scope).catch(() => {});
-      await Promise.race([manualWake, pollWait, ...domWaits]);
+      const woken = Promise.withResolvers<void>();
+      page.wakes.add(woken.resolve);
+      scope.addEventListener("abort", () => woken.resolve(), { once: true });
+      const ends = composing.flatMap(item => item.waitComposeEnd?.(scope) ?? []);
+      const poll = this.#adapter.clock.wait(this.#composePollMs, scope).catch(() => {});
+      await Promise.race([woken.promise, poll, ...ends]);
+      page.wakes.delete(woken.resolve);
       stop.abort();
     }
   }
 
-  #resetHistory(pane: Pane, text: string): void {
+  #outside(path: string): Origin {
+    return this.#adapter.carries(path) ? { is: "carrier" } : OTHER;
+  }
+
+  #seen(pane: Pane, text: string, tick = ++this.#tick): void {
+    this.#paneKnown.set(pane, text);
+    this.#paneTick.set(pane, tick);
     this.#paneHistory.set(pane, [text]);
   }
 
   #pushHistory(pane: Pane, text: string): void {
     const list = this.#paneHistory.get(pane);
-    if (!list) {
-      this.#paneHistory.set(pane, [text]);
-      return;
+    if (!list) this.#paneHistory.set(pane, [text]);
+    else if (list.at(-1) !== text) {
+      list.push(text);
+      if (list.length > 256) list.shift();
     }
-    if (list.at(-1) === text) return;
-    list.push(text);
-    if (list.length > 256) list.shift();
   }
 
-  #hasClosing(clean: string): boolean {
-    const list = this.#closing.get(clean);
-    return Boolean(list && list.length > 0);
+  #known(path: string): Page | undefined {
+    return this.#pages.get(normalizeVaultPath(path));
   }
 
-  #recoverTorn(clean: string, found: string): string {
-    const cut = this.#torn.get(clean);
-    return cut && isTorn(found, cut) ? cut.was : found;
+  #page(path: string): Page {
+    let page = this.#pages.get(path);
+    if (!page) {
+      page = { path, base: undefined, closing: [], torn: undefined, waiting: undefined, turning: false, told: false, kept: new Map(), settled: new Set(), users: 0, tail: Promise.resolve(), wakes: new Set() };
+      this.#pages.set(path, page);
+    }
+    return page;
   }
 
-  #rememberSelfWrite(clean: string, raw: string): void {
-    const list = this.#selfWrites.get(clean) ?? [];
-    list.push(raw);
-    if (list.length > 8) list.shift();
-    this.#selfWrites.set(clean, list);
+  async #on<T>(path: string, run: (page: Page) => Promise<T>): Promise<T> {
+    const page = this.#page(path);
+    const before = page.tail;
+    const over = Promise.withResolvers<void>();
+    page.tail = over.promise;
+    page.users++;
+    await before;
+    try {
+      return await run(page);
+    } finally {
+      page.users--;
+      this.#release(page);
+      over.resolve();
+    }
   }
 
-  #consumeSelfWrite(clean: string, raw: string): boolean {
-    const list = this.#selfWrites.get(clean);
-    if (!list) return false;
-    const idx = list.indexOf(raw);
-    if (idx < 0) return false;
-    list.splice(idx, 1);
-    if (!list.length) this.#selfWrites.delete(clean);
-    return true;
-  }
-
-  #forget(clean: string): void {
-    this.#diskBase.delete(clean);
-    this.#closing.delete(clean);
-    this.#selfWrites.delete(clean);
-    this.#pendingExternal.delete(clean);
-    this.#torn.delete(clean);
-    this.#rest.forget(clean);
+  #release(page: Page): void {
+    if (this.#adapter.panesOf(page.path).length) return;
+    page.base = undefined;
+    if (!page.users && !page.closing.length && !page.torn && this.#pages.get(page.path) === page) this.#pages.delete(page.path);
   }
 }

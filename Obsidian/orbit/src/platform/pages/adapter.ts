@@ -1,10 +1,11 @@
 import { Transaction, type Extension, type StateField } from "@codemirror/state";
-import { EditorView } from "@codemirror/view";
+import { EditorView, type ViewUpdate } from "@codemirror/view";
 import type { App, EventRef, MarkdownView, TAbstractFile, TFile, WorkspaceLeaf } from "obsidian";
 import type { Clock } from "../../kernel/index.ts";
 import { normalizeVaultPath, type OriginTracker } from "../services/files.ts";
-import { pageChanged, type Origin, type PageChange, type Pages, type Pane } from "./contract.ts";
-import { PagesEngine, type ManagedPane } from "./engine.ts";
+import type { ClashStore } from "./clash.ts";
+import { pageChanged, type PageChange, type Pages, type Pane } from "./contract.ts";
+import { PagesEngine, type LooseWords, type ManagedPane } from "./engine.ts";
 import type { JoinFn } from "./join.ts";
 import { bare, cursorBehindSplit, minimalChanges, plain } from "./text.ts";
 
@@ -19,28 +20,40 @@ export interface ObsidianPagesController {
   readonly extension: Extension;
   readonly internals: PageInternalsReport;
   flush(): void;
+  close(): Promise<void>;
   dispose(): void;
 }
 
-interface InternalMarkdownView {
+type Editor = EditorView & Pane & { Transaction?: typeof Transaction };
+
+interface Saves {
   file: TFile | null;
-  data?: string;
   lastSavedData?: string | null;
   dirty?: boolean;
-  saving?: boolean;
   containerEl?: HTMLElement;
-  editor?: {
-    cm?: EditorView & { Transaction?: typeof Transaction };
-    getValue?: () => string;
-  };
+  requestSave?: () => void;
+}
+
+interface InternalMarkdownView extends Saves {
+  data?: string;
+  editor?: { cm?: Editor };
   getViewType?: () => string;
   getMode?: () => string;
   getViewData?: () => string;
   setViewData?: (data: string, clear: boolean) => void;
   loadFrontmatter?: (data: string) => void;
-  writeData?: (file: TFile, data: string, before: string) => Promise<void>;
-  loadFileInternal?: (file: TFile, clear: boolean) => Promise<void>;
-  onClose?: () => Promise<void>;
+}
+
+interface Card extends Saves {
+  data: string;
+  text?: string;
+  subpath?: string;
+  editMode?: { cm?: Editor } | null;
+  register?: (end: () => void) => void;
+}
+
+interface Internals {
+  readonly embedRegistry?: { readonly embedByExtension?: Record<string, (...args: unknown[]) => unknown> };
 }
 
 interface PendingTrustedInput {
@@ -51,8 +64,13 @@ interface PendingTrustedInput {
   readonly event: Event;
 }
 
+type Prototype = Record<string, unknown>;
+type Native = (...args: unknown[]) => unknown;
+
 const DIALOG_SELECTOR = ".modal-container, .orbit-dialog, .orbit-modal, [role='dialog'], [aria-modal='true']";
 const TRUSTED_WINDOW_MS = 250;
+const PANE_METHODS = ["save", "writeData", "loadFileInternal"];
+const LINE_BREAK = /^\n[ \t]*(?:>[ \t]*)*(?:(?:[-*+]|\d+[.)])[ \t]+(?:\[[^\]\n]\][ \t]+)?)?$/;
 
 function isVaultFile(file: TAbstractFile | null | undefined): file is TFile {
   if (!file) return false;
@@ -78,70 +96,41 @@ function isPageMarkdownView(view: unknown, markdownViewClass?: abstract new (...
     && maybe.getViewType?.() === "markdown";
 }
 
-function isPageEditorOf(view: InternalMarkdownView, cm: unknown): cm is EditorView & Pane {
+function isPageEditorOf(owner: Saves, cm: unknown): cm is Editor {
   if (!cm || typeof cm !== "object") return false;
   const candidate = cm as Partial<EditorView>;
   if (typeof candidate.dispatch !== "function" || typeof candidate.state?.doc?.toString !== "function") return false;
-  if (view.editor?.cm !== cm) return false;
-  if (view.containerEl && view.containerEl.isConnected === false) return false;
+  const { containerEl } = owner;
+  if (containerEl && containerEl.isConnected === false) return false;
   const dom = candidate.contentDOM ?? candidate.dom;
-  if (dom) {
-    if (view.containerEl && typeof view.containerEl.contains === "function" && !view.containerEl.contains(dom)) {
-      return false;
-    }
-    if (isInsideDialog(dom)) return false;
-  }
-  return true;
+  return !dom || (!isInsideDialog(dom) && (typeof containerEl?.contains !== "function" || containerEl.contains(dom)));
 }
 
-function resolveTransaction(cm: Pane & { Transaction?: typeof Transaction }): typeof Transaction {
-  return cm.Transaction ?? Transaction;
+function shownIn(view: InternalMarkdownView): string {
+  if (view.getMode?.() !== "preview" && view.editor?.cm) return view.editor.cm.state.doc.toString();
+  return plain(view.getViewData?.() ?? view.data ?? "");
 }
 
-function applyToView(
-  view: InternalMarkdownView,
-  cm: Pane & { Transaction?: typeof Transaction; state: EditorView["state"] },
-  nextText: string,
-  options: { readonly addToHistory: boolean; readonly userEvent: string },
-): boolean {
-  try {
-    if (cm.composing) return false;
-    const before = cm.state.doc.toString();
-    const changes = minimalChanges(before, nextText);
-    if (changes.length) {
-      const Tr = resolveTransaction(cm);
-      const annotations = !options.addToHistory && Tr?.addToHistory?.of ? [Tr.addToHistory.of(false)] : undefined;
-      cm.dispatch({
-        changes: changes.length === 1 ? changes[0] : changes,
-        userEvent: options.userEvent,
-        ...cursorBehindSplit(cm.state, changes),
-        ...(annotations ? { annotations } : {}),
-      });
-    }
-    if (view.getMode?.() === "preview") {
-      view.data = nextText;
-      view.setViewData?.(nextText, false);
-      view.loadFrontmatter?.(nextText);
-    } else if (typeof view.data === "string" && plain(view.data) !== nextText) {
-      view.data = nextText;
-      view.loadFrontmatter?.(nextText);
-    }
-    if (cm.state.doc.toString() !== nextText) return false;
-    return true;
-  } catch {
-    return false;
-  }
+function saveLater(owner: Saves): void {
+  owner.dirty = true;
+  owner.requestSave?.();
 }
 
-export function probePageInternals(proto: Record<string, unknown> | null | undefined): PageInternalsReport {
-  const names = ["writeData", "loadFileInternal", "onClose"];
-  const available: string[] = [];
-  const missing: string[] = [];
-  for (const name of names) {
-    if (proto && typeof proto[name] === "function") available.push(name);
-    else missing.push(name);
-  }
-  return { available, missing };
+function changeEditor(cm: Editor, nextText: string, options: { readonly addToHistory: boolean; readonly userEvent: string }): void {
+  const changes = minimalChanges(cm.state.doc.toString(), nextText);
+  if (!changes.length) return;
+  const { addToHistory } = cm.Transaction ?? Transaction;
+  cm.dispatch({
+    changes,
+    userEvent: options.userEvent,
+    ...cursorBehindSplit(cm.state, changes),
+    ...(options.addToHistory ? {} : { annotations: [addToHistory.of(false)] }),
+  });
+}
+
+export function probePageInternals(proto: Prototype | null | undefined): PageInternalsReport {
+  const isThere = (name: string) => typeof proto?.[name] === "function";
+  return { available: PANE_METHODS.filter(isThere), missing: PANE_METHODS.filter(name => !isThere(name)) };
 }
 
 export function createObsidianPages(options: {
@@ -149,97 +138,113 @@ export function createObsidianPages(options: {
   readonly clock: Clock;
   readonly emit: (sig: typeof pageChanged, change: PageChange) => void;
   readonly signal: AbortSignal;
-  readonly origins?: OriginTracker;
-  readonly onTypedEdit?: (file: TFile, doc: { toString(): string } | null) => void;
+  readonly origins: OriginTracker;
+  readonly clashes: ClashStore;
+  readonly keptAside: (path: string, others: readonly string[]) => void;
   readonly join?: JoinFn;
   readonly restMs?: number;
   readonly composePollMs?: number;
-  readonly viewPrototype?: Record<string, unknown>;
+  readonly viewPrototype?: Prototype;
   readonly markdownViewClass?: abstract new (...args: never[]) => unknown;
   readonly editorInfoField?: StateField<unknown>;
   readonly registerEditorExtension?: (extension: Extension) => void;
 }): ObsidianPagesController {
-  const { app, clock, emit, signal, origins, onTypedEdit, markdownViewClass, editorInfoField } = options;
+  const { app, clock, emit, signal, origins, markdownViewClass, editorInfoField } = options;
+  const stopping = new AbortController();
   const lastFocus = new WeakMap<object, number>();
   const pendingInputs = new WeakMap<EditorView, PendingTrustedInput>();
-  const taintedSinceSave = new WeakSet<TFile>();
-  const loadingViews = new WeakSet<InternalMarkdownView>();
+  const leaving = new WeakSet<Saves>();
+  const cards = new Set<Card>();
   let focusTick = 0;
   let active = true;
 
   const markFocused = (view: object | null | undefined) => {
     if (view) lastFocus.set(view, ++focusTick);
   };
+  const shows = (owner: Saves, cleanPath: string) => isVaultFile(owner.file) && normalizeVaultPath(owner.file.path) === cleanPath
+    && typeof owner.lastSavedData === "string" && !leaving.has(owner);
+  const editorOfCard = (card: Card): Editor | undefined => {
+    const cm = card.editMode?.cm;
+    return !card.subpath && isPageEditorOf(card, cm) ? cm : undefined;
+  };
 
-  const collectMarkdownViews = (cleanPath: string): { readonly view: InternalMarkdownView; readonly cm: EditorView & Pane }[] => {
-    const seen = new Set<InternalMarkdownView>();
-    const out: { readonly view: InternalMarkdownView; readonly cm: EditorView & Pane }[] = [];
+  const collectOpen = (cleanPath: string): { readonly owner: InternalMarkdownView | Card; readonly cm: Editor }[] => {
+    const seen = new Set<InternalMarkdownView | Card>();
+    const out: { readonly owner: InternalMarkdownView | Card; readonly cm: Editor }[] = [];
     const inspectLeaf = (leaf: WorkspaceLeaf | null | undefined) => {
       const view = leaf?.view;
-      if (!isPageMarkdownView(view, markdownViewClass) || seen.has(view)) return;
-      if (!isVaultFile(view.file)) return;
-      if (normalizeVaultPath(view.file.path) !== cleanPath) return;
+      if (!isPageMarkdownView(view, markdownViewClass) || seen.has(view) || !shows(view, cleanPath)) return;
       const cm = view.editor?.cm;
       if (!isPageEditorOf(view, cm)) return;
       seen.add(view);
-      out.push({ view, cm });
+      out.push({ owner: view, cm });
     };
     for (const leaf of app.workspace?.getLeavesOfType?.("markdown") ?? []) inspectLeaf(leaf);
     app.workspace?.iterateAllLeaves?.(leaf => inspectLeaf(leaf));
+    for (const card of cards) {
+      const cm = shows(card, cleanPath) ? editorOfCard(card) : undefined;
+      if (cm) out.push({ owner: card, cm });
+    }
 
     const activeView: unknown = markdownViewClass
       ? (app.workspace?.getActiveViewOfType?.(markdownViewClass as typeof MarkdownView) ?? null)
       : null;
     out.sort((a, b) => {
-      const aActive = (a.view as unknown) === activeView || a.cm.hasFocus ? 1 : 0;
-      const bActive = (b.view as unknown) === activeView || b.cm.hasFocus ? 1 : 0;
+      const aActive = (a.owner as unknown) === activeView || a.cm.hasFocus ? 1 : 0;
+      const bActive = (b.owner as unknown) === activeView || b.cm.hasFocus ? 1 : 0;
       if (aActive !== bActive) return bActive - aActive;
-      return (lastFocus.get(b.view) ?? 0) - (lastFocus.get(a.view) ?? 0);
+      return (lastFocus.get(b.owner) ?? 0) - (lastFocus.get(a.owner) ?? 0);
     });
     return out;
   };
 
-  const toManagedPane = (view: InternalMarkdownView, cm: EditorView & Pane): ManagedPane => ({
+  const managedPane = (owner: Saves, cm: Editor, text: () => string, bring: (next: string) => void): ManagedPane => ({
     pane: cm,
-    view,
-    text: () => {
-      if (view.getMode?.() === "preview" && typeof view.getViewData === "function") {
-        return plain(view.getViewData());
-      }
-      return cm.state.doc.toString();
-    },
+    view: owner,
+    text,
+    base: () => owner.lastSavedData ?? undefined,
     isComposing: () => cm.composing === true,
-    apply: (nextText, opts) => applyToView(view, cm, nextText, opts),
+    apply: (next, opts) => {
+      if (cm.composing) return false;
+      try {
+        changeEditor(cm, next, opts);
+        bring(next);
+        return cm.state.doc.toString() === next;
+      } catch {
+        return false;
+      }
+    },
     markSaved: (raw, plainText) => {
-      const bareRaw = bare(raw);
-      view.lastSavedData = bareRaw;
-      const current = view.getMode?.() === "preview" && typeof view.getViewData === "function"
-        ? plain(view.getViewData())
-        : cm.state.doc.toString();
-      if (current === plainText) {
-        view.data = plainText;
-        view.dirty = false;
-        if (isVaultFile(view.file)) taintedSinceSave.delete(view.file);
-      } else {
-        view.dirty = true;
-      }
+      owner.lastSavedData = bare(raw);
+      owner.dirty = text() !== plainText;
     },
-    markDirty: () => {
-      view.dirty = true;
-    },
-    waitComposeEnd: waitSignal => {
-      const dom = cm.contentDOM;
-      if (!dom || typeof dom.addEventListener !== "function") {
-        return new Promise<void>(resolve => {
-          waitSignal.addEventListener("abort", () => resolve(), { once: true });
-        });
-      }
-      return new Promise<void>(resolve => {
-        const done = () => resolve();
-        dom.addEventListener("compositionend", done, { once: true, signal: waitSignal });
-        waitSignal.addEventListener("abort", done, { once: true });
-      });
-    },
+    markDirty: () => saveLater(owner),
+    waitComposeEnd: waitSignal => new Promise<void>(resolve => {
+      waitSignal.addEventListener("abort", () => resolve(), { once: true });
+      cm.contentDOM?.addEventListener?.("compositionend", () => resolve(), { once: true, signal: waitSignal });
+    }),
+  });
+  const viewPane = (view: InternalMarkdownView, cm: Editor) => managedPane(view, cm, () => shownIn(view), next => {
+    const isPreview = view.getMode?.() === "preview";
+    if (!isPreview && (typeof view.data !== "string" || plain(view.data) === next)) return;
+    view.data = next;
+    if (isPreview) view.setViewData?.(next, false);
+    view.loadFrontmatter?.(next);
+  });
+  const cardPane = (card: Card, cm: Editor) => managedPane(card, cm, () => cm.state.doc.toString(), next => {
+    card.data = next;
+    card.text = next;
+  });
+
+  const looseOf = (cleanPath: string): LooseWords[] => [...cards].flatMap(card => {
+    if (!shows(card, cleanPath) || editorOfCard(card)) return [];
+    const text = plain(card.data);
+    const base = plain(card.lastSavedData ?? "");
+    if (text === base) return [];
+    return { base, text, saved: () => {
+      card.lastSavedData = text;
+      card.dirty = plain(card.data) !== text;
+    } };
   });
 
   const findFile = (cleanPath: string): TFile | null => {
@@ -249,64 +254,38 @@ export function createObsidianPages(options: {
 
   const engine = new PagesEngine({
     clock,
-    signal,
+    signal: AbortSignal.any([signal, stopping.signal]),
+    clashes: options.clashes,
     ...(options.join ? { join: options.join } : {}),
     ...(options.restMs !== undefined ? { restMs: options.restMs } : {}),
     ...(options.composePollMs !== undefined ? { composePollMs: options.composePollMs } : {}),
     emit: change => emit(pageChanged, change),
-    readDisk: async cleanPath => {
-      const file = findFile(cleanPath);
-      if (file) {
-        try {
-          return await app.vault.read(file);
-        } catch {
-          return undefined;
-        }
-      }
-      try {
-        if (await app.vault.adapter.exists(cleanPath)) return await app.vault.adapter.read(cleanPath);
-      } catch {}
-      return undefined;
+    exists: path => app.vault.adapter.exists(path),
+    read: path => {
+      const file = findFile(path);
+      return file ? app.vault.read(file) : app.vault.adapter.read(path);
     },
-    processDisk: async (cleanPath, origin, work) => {
-      const file = findFile(cleanPath);
-      if (!file) return { found: false };
-      let finalRaw: string | undefined;
+    process: async (path, origin, work) => {
+      const file = findFile(path);
+      if (!file) throw new Error("There is no file at " + path);
+      let retire: (() => void) | undefined;
       try {
         await app.vault.process(file, found => {
-          const decision = work(found);
-          if (decision.write === null || decision.write === found) {
-            finalRaw = found;
-            return found;
-          }
-          if (origin.is === "orbit") {
-            origins?.markOrbit(cleanPath, origin.by, origin.module);
-          }
-          finalRaw = decision.write;
-          return decision.write;
+          const wanted = work(found);
+          if (wanted === null) return found;
+          if (origin.is === "orbit") retire = origins.markOrbit(file.path, origin.by, origin.module);
+          return wanted;
         });
-        return { found: true, ...(finalRaw !== undefined ? { raw: finalRaw } : {}) };
-      } catch (error) {
-        const code = (error as { code?: string } | null)?.code;
-        if (code === "ENOENT") return { found: false };
-        throw error;
+      } finally {
+        retire?.();
       }
     },
-    panesOf: cleanPath => collectMarkdownViews(cleanPath).map(({ view, cm }) => toManagedPane(view, cm)),
+    panesOf: path => collectOpen(path).map(({ owner, cm }) => "editMode" in owner ? cardPane(owner, cm) : viewPane(owner as InternalMarkdownView, cm)),
+    looseOf,
+    carries: path => origins.carries(path),
+    keptAside: options.keptAside,
   });
-
-  const initialSeen = new Set<InternalMarkdownView>();
-  const registerInitialLeaf = (leaf: WorkspaceLeaf | null | undefined) => {
-    const view = leaf?.view;
-    if (!isPageMarkdownView(view, markdownViewClass) || initialSeen.has(view) || !isVaultFile(view.file)) return;
-    const cm = view.editor?.cm;
-    if (!isPageEditorOf(view, cm)) return;
-    initialSeen.add(view);
-    const base = typeof view.lastSavedData === "string" ? view.lastSavedData : cm.state.doc.toString();
-    engine.onPaneOpened(view.file.path, toManagedPane(view, cm), base);
-  };
-  for (const leaf of app.workspace?.getLeavesOfType?.("markdown") ?? []) registerInitialLeaf(leaf);
-  app.workspace?.iterateAllLeaves?.(leaf => registerInitialLeaf(leaf));
+  const noticed = (path: string) => engine.onExternalDiskChange(path).catch(() => {});
 
   const classifyTrusted = (
     view: EditorView,
@@ -335,7 +314,7 @@ export function createObsidianPages(options: {
     }
     if (pending.kind === "newline") {
       return docChanging.every(tr => tr.isUserEvent("input.type") || tr.isUserEvent("input"))
-        && inserted.includes("\n");
+        && deleted === 0 && LINE_BREAK.test(inserted);
     }
     if (pending.kind === "delete") {
       return docChanging.every(tr => (tr.isUserEvent("delete") || tr.isUserEvent("input.type")) && !tr.isUserEvent("delete.cut"))
@@ -344,12 +323,47 @@ export function createObsidianPages(options: {
     return false;
   };
 
+  const pageOwner = (cm: EditorView): { readonly owner: InternalMarkdownView | Card; readonly file: TFile } | undefined => {
+    const info: unknown = editorInfoField ? cm.state.field(editorInfoField, false) : undefined;
+    const owner = isPageMarkdownView(info, markdownViewClass)
+      ? (isPageEditorOf(info, cm) && info.editor?.cm === cm ? info : undefined)
+      : [...cards].find(card => editorOfCard(card) === cm);
+    return owner && isVaultFile(owner.file) && typeof owner.lastSavedData === "string" ? { owner, file: owner.file } : undefined;
+  };
+
+  const edited = (update: ViewUpdate) => {
+    if (!active || !update.docChanged) return;
+    const { view, state } = update;
+    const pending = pendingInputs.get(view);
+    pendingInputs.delete(view);
+    const at = pageOwner(view);
+    if (!at) return;
+    const { owner, file: { path } } = at;
+    if (engine.isInTurn(path)) return;
+    const docText = state.doc.toString();
+    if (!pending && !update.startState.doc.length && typeof owner.data === "string" && docText === plain(owner.data)) {
+      engine.onPaneMirrored(view, docText);
+      return;
+    }
+    let inserted = "";
+    let deleted = 0;
+    update.changes.iterChanges((fromA, toA, _fromB, _toB, text) => {
+      deleted += toA - fromA;
+      inserted += text.toString();
+    });
+    const isTyped = classifyTrusted(view, pending, update.transactions, inserted, deleted);
+    if (!isTyped && !view.hasFocus && engine.isMirroredText(path, view, docText)) {
+      engine.onPaneMirrored(view, docText);
+      return;
+    }
+    if (view.hasFocus || isTyped) markFocused(owner);
+    engine.onPaneEdited(path, view, docText, isTyped, () => update.startState.doc.toString());
+  };
+
   const extension: Extension = [
     EditorView.domEventObservers({
       focus(_event, view) {
-        if (!active) return;
-        const info = (editorInfoField ? view.state.field(editorInfoField, false) : undefined);
-        if (isPageMarkdownView(info, markdownViewClass) && isPageEditorOf(info, view)) markFocused(info);
+        if (active) markFocused(pageOwner(view)?.owner);
       },
       paste(_event, view) {
         pendingInputs.delete(view);
@@ -387,213 +401,158 @@ export function createObsidianPages(options: {
       },
       compositionend(event, view) {
         if (!active) return;
-        const info = (editorInfoField ? view.state.field(editorInfoField, false) : undefined);
-        if (!isPageMarkdownView(info, markdownViewClass) || !isVaultFile(info.file) || !isPageEditorOf(info, view)) return;
+        const at = pageOwner(view);
+        if (!at) return;
         if (event.isTrusted) {
           const win = view.contentDOM.ownerDocument?.defaultView ?? null;
           pendingInputs.set(view, { kind: "compose", data: event.data ?? "", timeStamp: event.timeStamp, win, event });
         }
-        const path = info.file.path;
         queueMicrotask(() => {
-          if (active) engine.onCompositionEnd(path);
+          if (active) engine.onCompositionEnd(at.file.path);
         });
       },
     }),
-    EditorView.updateListener.of(update => {
-      if (!active || !update.docChanged) return;
-      const { view, state } = update;
-      const pending = pendingInputs.get(view);
-      pendingInputs.delete(view);
-      const info = (editorInfoField ? state.field(editorInfoField, false) : undefined);
-      if (!isPageMarkdownView(info, markdownViewClass) || !isVaultFile(info.file) || !isPageEditorOf(info, view)) return;
-      if (loadingViews.has(info)) return;
-      const path = info.file.path;
-      if (engine.isInTurn(path)) return;
-      const docText = state.doc.toString();
-      if (!pending && !update.startState.doc.length && typeof info.data === "string" && docText === plain(info.data)) {
-        engine.onPaneMirrored(view, docText);
-        return;
-      }
-      let inserted = "";
-      let deleted = 0;
-      update.changes.iterChanges((fromA, toA, _fromB, _toB, text) => {
-        deleted += toA - fromA;
-        inserted += text.toString();
-      });
-      const isTyped = classifyTrusted(view, pending, update.transactions, inserted, deleted);
-      if (!isTyped && !view.hasFocus && engine.isMirroredText(path, view, docText)) {
-        engine.onPaneMirrored(view, docText);
-        return;
-      }
-      if (view.hasFocus || isTyped) markFocused(info);
-      if (!isTyped) taintedSinceSave.add(info.file);
-      onTypedEdit?.(info.file, isTyped && !taintedSinceSave.has(info.file) ? state.doc : null);
-      engine.onPaneEdited(path, view, docText, isTyped);
-    }),
+    EditorView.updateListener.of(edited),
   ];
 
-  options.registerEditorExtension?.(extension);
-
-  const proto = options.viewPrototype
-    ?? (typeof markdownViewClass === "function" ? (markdownViewClass.prototype as unknown as Record<string, unknown>) : undefined);
-  const internals = probePageInternals(proto);
   const restores: (() => void)[] = [];
-
-  const wrapMethod = (
-    name: string,
-    handler: (view: InternalMarkdownView, native: (...args: unknown[]) => unknown, args: unknown[]) => unknown,
-  ) => {
-    if (!proto || typeof proto[name] !== "function") return;
+  const guarded = new Set<Prototype>();
+  const wrap = <V extends Saves>(proto: Prototype, name: string, handler: (view: V, native: Native, args: unknown[]) => unknown) => {
+    if (typeof proto[name] !== "function") return;
     const own = Object.hasOwn(proto, name);
-    const native = proto[name] as (...args: unknown[]) => unknown;
-    const wrapped = function (this: InternalMarkdownView, ...args: unknown[]) {
-      if (!active) return native.apply(this, args);
-      return handler(this, native, args);
+    const native = proto[name] as Native;
+    const wrapped = function (this: V, ...args: unknown[]) {
+      return active ? handler(this, native, args) : native.apply(this, args);
     };
     proto[name] = wrapped;
     restores.push(() => {
-      if (proto[name] === wrapped) {
-        if (own) proto[name] = native;
-        else delete proto[name];
-      }
+      if (proto[name] !== wrapped) return;
+      if (own) proto[name] = native;
+      else delete proto[name];
     });
   };
 
-  wrapMethod("writeData", async (view, native, args) => {
-    const file = args[0] as TFile | undefined;
-    const data = args[1] as string | undefined;
-    const before = args[2] as string | undefined;
-    if (!isVaultFile(file) || !isMarkdownPath(file.path)) return await native.apply(view, args);
-    if (typeof before === "string") engine.seedOpen(file.path, before);
-    const cleanPath = normalizeVaultPath(file.path);
-    const stillOpen = collectMarkdownViews(cleanPath).some(item => item.view === view);
-    let saved = false;
+  const saveThroughPages = (textOf: (owner: Saves) => string) => async (owner: Saves, native: Native, args: unknown[]) => {
+    const [file, data, before] = args as [TFile | undefined, string, string];
+    if (!isVaultFile(file) || !isMarkdownPath(file.path) || typeof data !== "string" || typeof before !== "string") return await native.apply(owner, args);
+    owner.lastSavedData = before;
+    const isHere = () => owner.file === file && shows(owner, normalizeVaultPath(file.path)) && (!("editMode" in owner) || cards.has(owner as Card));
     const modify = async () => {
-      saved = stillOpen
-        ? await engine.saveOpen(file.path, { is: "other" })
-        : await engine.onPaneClosing(file.path, plain(data ?? ""), typeof before === "string" ? before : undefined);
-    };
-    const proxyVault = Object.create(app.vault, { modify: { value: modify } });
-    const proxyApp = Object.create(app, { vault: { value: proxyVault } });
-    const proxyView = Object.create(view, { app: { value: proxyApp } });
-    try {
-      const result = await native.call(proxyView, file, data, before);
-      if (view.file === file) {
-        if (saved) {
-          const latest = engine.diskBase(file.path);
-          if (latest !== undefined) {
-            view.lastSavedData = bare(latest);
-            const current = view.getMode?.() === "preview" && typeof view.getViewData === "function"
-              ? plain(view.getViewData())
-              : (view.editor?.cm?.state.doc.toString() ?? plain(data ?? ""));
-            view.dirty = current !== plain(latest);
-            if (!view.dirty) taintedSinceSave.delete(file);
-          }
-        } else {
-          if (typeof before === "string") view.lastSavedData = before;
-          view.dirty = true;
-        }
-      }
-      return result;
-    } catch (error) {
-      if (view.file === file) {
-        if (typeof before === "string") view.lastSavedData = before;
-        view.dirty = true;
-      }
-      throw error;
-    }
-  });
-
-  wrapMethod("loadFileInternal", async (view, native, args) => {
-    const file = args[0] as TFile | undefined;
-    const clear = Boolean(args[1]);
-    if (!isVaultFile(file) || !isMarkdownPath(file.path)) return await native.apply(view, args);
-    if (!clear) {
-      if (view.file === file) {
-        await engine.onExternalDiskChange(file.path);
+      if (isHere()) {
+        if (!await engine.saveOpen(file.path)) saveLater(owner);
         return;
       }
-      return await native.apply(view, args);
-    }
-    const previousFile = view.file && view.file !== file && isMarkdownPath(view.file.path) ? view.file : null;
-    if (previousFile) {
-      const currentText = typeof view.getViewData === "function" ? plain(view.getViewData()) : null;
-      const lastSaved = typeof view.lastSavedData === "string" ? view.lastSavedData : undefined;
-      const knownBase = engine.diskBase(previousFile.path);
-      const needsFlush = currentText !== null && (
-        (lastSaved !== undefined && currentText !== plain(lastSaved))
-        || (knownBase !== undefined && currentText !== plain(knownBase))
-      );
-      if (needsFlush) {
-        await engine.onPaneClosing(previousFile.path, currentText, lastSaved);
+      let base = before;
+      for (let text = plain(data); text !== plain(base); text = owner.file === file && typeof owner.lastSavedData === "string" ? textOf(owner) : text) {
+        await engine.onPaneClosing(file.path, text, base);
+        base = text;
+        if (typeof owner.lastSavedData === "string") owner.lastSavedData = text;
       }
-    }
-    loadingViews.add(view);
+    };
+    const vault = Object.create(app.vault, { modify: { value: modify } });
+    const guardedOwner = Object.create(owner, { app: { value: Object.create(app, { vault: { value: vault } }) } });
     try {
-      const result = await native.apply(view, args);
+      return await native.call(guardedOwner, file, data, before);
+    } catch (error) {
+      owner.dirty = true;
+      throw error;
+    }
+  };
+
+  const proto = options.viewPrototype
+    ?? (typeof markdownViewClass === "function" ? (markdownViewClass.prototype as unknown as Prototype) : undefined);
+  const internals = probePageInternals(proto);
+  if (proto) {
+    wrap<InternalMarkdownView>(proto, "save", async (view, native, args) => {
+      if (args[0] !== true) return await native.apply(view, args);
+      leaving.add(view);
+      try {
+        return await native.apply(view, args);
+      } catch (error) {
+        leaving.delete(view);
+        throw error;
+      } finally {
+        if (view.file) engine.onPaneClosed(view.file.path);
+      }
+    });
+    wrap<InternalMarkdownView>(proto, "writeData", saveThroughPages(owner => shownIn(owner as InternalMarkdownView)));
+    wrap<InternalMarkdownView>(proto, "loadFileInternal", async (view, native, args) => {
+      const [file, clear] = args as [TFile | undefined, boolean];
+      if (!isVaultFile(file) || !isMarkdownPath(file.path)) return await native.apply(view, args);
+      if (!clear) return view.file === file ? await noticed(file.path) : await native.apply(view, args);
+      leaving.add(view);
+      try {
+        await native.apply(view, args);
+      } finally {
+        leaving.delete(view);
+      }
       const cm = view.editor?.cm;
-      if (view.file === file && isPageEditorOf(view, cm)) {
-        const base = typeof view.lastSavedData === "string" ? view.lastSavedData : cm.state.doc.toString();
-        engine.onPaneOpened(file.path, toManagedPane(view, cm), base);
-      }
-      return result;
-    } finally {
-      loadingViews.delete(view);
-      if (previousFile) engine.onPaneClosed(previousFile.path, view);
+      if (view.file !== file || typeof view.lastSavedData !== "string" || !isPageEditorOf(view, cm)) return;
+      engine.onPaneOpened(file.path, viewPane(view, cm), view.lastSavedData);
+      if (engine.panes(file.path).length > 1) await engine.saveOpen(file.path).catch(() => saveLater(view));
+    });
+  }
+
+  const welcome = (made: unknown) => {
+    const card = made as Card & { writeData?: unknown } | null | undefined;
+    if (!card || typeof card.writeData !== "function" || cards.has(card)) return;
+    const cardProto = Object.getPrototypeOf(card) as Prototype;
+    if (!guarded.has(cardProto)) {
+      guarded.add(cardProto);
+      wrap<Card>(cardProto, "writeData", saveThroughPages(owner => plain((owner as Card).data)));
     }
+    cards.add(card);
+    card.register?.(() => {
+      cards.delete(card);
+      if (active && isVaultFile(card.file)) engine.onPaneClosed(card.file.path);
+    });
+  };
+  const makers = (app as unknown as Internals).embedRegistry?.embedByExtension;
+  const maker = makers?.["md"];
+  if (makers && maker) {
+    const greeting = function (this: unknown, ...args: unknown[]) {
+      const made = maker.apply(this, args);
+      if (active) welcome(made);
+      return made;
+    };
+    makers["md"] = greeting;
+    restores.push(() => { if (makers["md"] === greeting) makers["md"] = maker; });
+  }
+
+  app.workspace?.iterateAllLeaves?.(leaf => {
+    const view: unknown = leaf?.view;
+    const nodes = (view as { canvas?: { nodes?: Map<string, { child?: unknown }> } } | null)?.canvas?.nodes;
+    if (nodes) for (const node of nodes.values()) welcome(node.child);
+    if (!isPageMarkdownView(view, markdownViewClass) || !isVaultFile(view.file) || typeof view.lastSavedData !== "string") return;
+    const cm = view.editor?.cm;
+    if (isPageEditorOf(view, cm)) engine.onPaneOpened(view.file.path, viewPane(view, cm), view.lastSavedData);
   });
 
-  wrapMethod("onClose", async (view, native, args) => {
-    const file = view.file;
-    const closingPath = isVaultFile(file) && isMarkdownPath(file.path) ? file.path : null;
-    if (closingPath) {
-      const currentText = typeof view.getViewData === "function" ? plain(view.getViewData()) : null;
-      const lastSaved = typeof view.lastSavedData === "string" ? view.lastSavedData : undefined;
-      const knownBase = engine.diskBase(closingPath);
-      const needsFlush = currentText !== null && (
-        (lastSaved !== undefined && currentText !== plain(lastSaved))
-        || (knownBase !== undefined && currentText !== plain(knownBase))
-      );
-      if (needsFlush) {
-        await engine.onPaneClosing(closingPath, currentText, lastSaved);
-      }
-    }
-    try {
-      return await native.apply(view, args);
-    } finally {
-      if (closingPath) engine.onPaneClosed(closingPath, view);
-    }
-  });
-
+  options.registerEditorExtension?.(extension);
   const refs: EventRef[] = [
     app.vault.on("modify", file => {
-      if (!active || !isVaultFile(file) || !isMarkdownPath(file.path)) return;
-      void engine.onExternalDiskChange(file.path).catch(() => {});
+      if (active && isVaultFile(file) && isMarkdownPath(file.path)) void noticed(file.path);
     }),
     app.vault.on("delete", file => {
-      if (!active || !isVaultFile(file)) return;
-      engine.onFileDeleted(file.path);
+      if (active && isVaultFile(file)) engine.onFileDeleted(file.path);
     }),
     app.vault.on("rename", (file, oldPath) => {
-      if (!active || !isVaultFile(file)) return;
-      engine.onFileRenamed(oldPath, file.path);
+      if (active && isVaultFile(file)) engine.onFileRenamed(oldPath, file.path);
     }),
     app.workspace.on("active-leaf-change", leaf => {
-      if (!active) return;
-      if (isPageMarkdownView(leaf?.view, markdownViewClass)) markFocused(leaf.view);
+      if (active && isPageMarkdownView(leaf?.view, markdownViewClass)) markFocused(leaf.view);
     }),
   ];
 
-  let disposed = false;
   const dispose = () => {
-    if (disposed) return;
-    disposed = true;
+    if (!active) return;
     active = false;
-    for (const restore of restores.splice(0)) restore();
+    for (const restore of restores.splice(0).reverse()) restore();
     for (const ref of refs.splice(0)) {
       app.vault.offref(ref);
       app.workspace.offref(ref);
     }
+    cards.clear();
     engine.dispose();
   };
   signal.addEventListener("abort", dispose, { once: true });
@@ -604,6 +563,14 @@ export function createObsidianPages(options: {
     extension,
     internals,
     flush: () => engine.flushChanges(),
+    async close() {
+      stopping.abort();
+      try {
+        await engine.settled();
+      } finally {
+        dispose();
+      }
+    },
     dispose,
   };
 }

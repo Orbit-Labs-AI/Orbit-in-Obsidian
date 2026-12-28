@@ -1,3 +1,5 @@
+import { ChangeSet, Text } from "@codemirror/state";
+
 export interface TextStyle {
   readonly bom: boolean;
   readonly crlf: boolean;
@@ -344,6 +346,13 @@ export function patchRaw(raw: string, nextPlain: string): string {
   }
   out += raw.slice(cursor);
   return plain(out) === nextPlain ? out : inStyle(nextPlain, style);
+}
+
+export function takeBack(before: string, own: string, now: string): string {
+  if (now === own) return before;
+  const typed = ChangeSet.of(minimalChanges(own, now), own.length);
+  const back = ChangeSet.of(minimalChanges(own, before), own.length).map(typed);
+  return back.apply(Text.of(now.split("\n"))).toString();
 }
 
 export function cursorBehindSplit(

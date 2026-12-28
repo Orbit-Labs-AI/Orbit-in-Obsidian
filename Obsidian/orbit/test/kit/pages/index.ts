@@ -1,16 +1,19 @@
 import { Annotation, ChangeSet, EditorState, StateField, Transaction, type TransactionSpec } from "@codemirror/state";
 import { offer, type Clock, type Module, type Orbit, type Service, type Setup } from "../../../src/kernel/index.ts";
-import { createSignalBridge, normalizeVaultPath, type SignalBridge } from "../../../src/platform/services/index.ts";
+import { createSignalBridge, normalizeVaultPath, OriginTracker, type SignalBridge } from "../../../src/platform/services/index.ts";
 import {
+  bare,
   cursorBehindSplit,
+  deviceClashes,
   minimalChanges,
   pageChanged,
   pages,
   PagesEngine,
+  pagesModule,
   plain,
   type JoinFn,
+  type LooseWords,
   type ManagedPane,
-  type Origin,
   type PageChange,
   type Pages,
   type Pane,
@@ -74,7 +77,9 @@ export class MemoryPane implements Pane {
   composing = false;
   refuses = false;
   readonly windowId: string;
-  readonly path: string;
+  path: string;
+  lastSavedData = "";
+  dirty = false;
   readonly isDialog: boolean;
   readonly #onEdit: (pane: MemoryPane, text: string, typed: boolean) => void;
   readonly #onComposeEnd: (pane: MemoryPane) => void;
@@ -227,6 +232,20 @@ export class MemoryPane implements Pane {
 
 export type DiskFaultKind = "" | "read" | "write" | "cut";
 
+export class MemorySection {
+  readonly path: string;
+  data: string;
+  lastSavedData: string;
+  constructor(path: string, raw: string) {
+    this.path = path;
+    this.data = this.lastSavedData = plain(raw);
+  }
+
+  type(find: string, by: string): void {
+    this.data = this.data.replace(find, by);
+  }
+}
+
 export class MemoryPages {
   readonly files = new Map<string, string>();
   readonly bridge: SignalBridge;
@@ -237,9 +256,12 @@ export class MemoryPages {
   readonly events: PageChange[] = [];
   readonly #open = new Map<string, MemoryPane[]>();
   readonly #dialogs = new Map<string, MemoryPane[]>();
+  readonly #sections = new Set<MemorySection>();
+  readonly #paths = new Map<string, { path: string }>();
+  readonly origins: OriginTracker;
+  readonly told: { readonly path: string; readonly others: readonly string[] }[] = [];
   readonly #lifetime: AbortController;
   readonly #clock: Clock;
-  #carrierActive = 0;
   beforeProcess: ((path: string) => void | Promise<void>) | null = null;
   fault: DiskFaultKind = "";
 
@@ -253,51 +275,82 @@ export class MemoryPages {
     this.#clock = options.clock;
     this.#lifetime = new AbortController();
     this.bridge = createSignalBridge();
-    this.modules = [this.bridge.module];
+    this.origins = new OriginTracker(options.clock);
+    const { files } = this;
+    const clashes = deviceClashes(() => ({
+      read: async keys => new Map(keys.map(key => [key, files.get("device:" + key)])),
+      async write(put, remove = []) {
+        for (const key of remove) files.delete("device:" + key);
+        for (const [key, value] of put) files.set("device:" + key, String(value));
+      },
+      keys: async prefix => [...files.keys()].filter(key => key.startsWith("device:" + prefix)).map(key => key.slice("device:".length)),
+    }));
+    this.modules = [this.bridge.module, pagesModule(clashes)];
     this.engine = new PagesEngine({
       clock: options.clock,
       signal: this.#lifetime.signal,
       ...(options.join ? { join: options.join } : {}),
       ...(options.restMs !== undefined ? { restMs: options.restMs } : {}),
       ...(options.composePollMs !== undefined ? { composePollMs: options.composePollMs } : {}),
-      isCarrierActive: () => this.#carrierActive > 0,
+      clashes,
+      carries: path => this.origins.carries(path),
+      keptAside: (path, others) => { this.told.push({ path, others }); },
       emit: change => {
         this.events.push(change);
         this.bridge.emit(pageChanged, change);
         options.emit?.(change);
       },
-      readDisk: async cleanPath => {
+      exists: async path => this.files.has(path),
+      read: async path => {
         if (this.fault === "read") {
           this.fault = "";
-          throw Object.assign(new Error("EBUSY: resource busy"), { code: "EBUSY" });
+          throw new Error("EBUSY: resource busy");
         }
-        return this.files.get(cleanPath);
+        return this.#found(path);
       },
-      processDisk: async (cleanPath, _origin, work) => {
-        if (this.beforeProcess) await this.beforeProcess(cleanPath);
-        const found = this.files.get(cleanPath);
-        if (found === undefined) return { found: false };
-        const decision = work(found);
-        if (decision.write === null || decision.write === found) {
-          return { found: true, raw: found };
-        }
+      process: async (path, _origin, work) => {
+        const file = this.#file(path);
+        if (this.beforeProcess) await this.beforeProcess(path);
+        const wanted = work(this.#found(file.path));
+        if (wanted === null) return;
         if (this.fault === "write" || this.fault === "cut") {
           const kind = this.fault;
           this.fault = "";
           if (kind === "cut") {
-            const cutLen = Math.max(1, Math.floor(decision.write.length * 0.4));
-            this.files.set(cleanPath, decision.write.slice(0, cutLen));
-            throw Object.assign(new Error("ENOSPC: disk full"), { code: "ENOSPC" });
+            const cutLen = Math.max(1, Math.floor(wanted.length * 0.4));
+            this.files.set(file.path, wanted.slice(0, cutLen));
+            throw new Error("ENOSPC: disk full");
           }
-          throw Object.assign(new Error("EBUSY: disk busy"), { code: "EBUSY" });
+          throw new Error("EBUSY: disk busy");
         }
-        this.files.set(cleanPath, decision.write);
-        return { found: true, raw: decision.write };
+        this.files.set(file.path, wanted);
       },
       panesOf: cleanPath => (this.#open.get(cleanPath) ?? []).map(pane => this.#wrapPane(pane)),
+      looseOf: path => [...this.#sections].filter(card => card.path === path).map((card): LooseWords => {
+        const { data } = card;
+        return { base: plain(card.lastSavedData), text: data, saved: () => { card.lastSavedData = data; } };
+      }),
     });
     this.service = this.engine.service;
     this.entries = [offer<Pages>(pages, this.service)];
+  }
+
+  #found(path: string): string {
+    const raw = this.files.get(path);
+    if (raw === undefined) throw new Error("ENOENT: no such file");
+    return raw;
+  }
+
+  #file(path: string): { path: string } {
+    let file = this.#paths.get(path);
+    if (!file) this.#paths.set(path, file = { path });
+    return file;
+  }
+
+  openSection(path: string): MemorySection {
+    const card = new MemorySection(normalizeVaultPath(path), this.#found(normalizeVaultPath(path)));
+    this.#sections.add(card);
+    return card;
   }
 
   seed(path: string, raw: string): void {
@@ -321,12 +374,14 @@ export class MemoryPages {
       windowId,
       onEdit: (target, nextText, typed) => {
         this.focusPane(target);
-        this.engine.onPaneEdited(clean, target, nextText, typed);
+        target.dirty = true;
+        this.engine.onPaneEdited(target.path, target, nextText, typed);
       },
-      onComposeEnd: () => {
-        this.engine.onCompositionEnd(clean);
+      onComposeEnd: target => {
+        this.engine.onCompositionEnd(target.path);
       },
     });
+    pane.lastSavedData = existing[0]?.lastSavedData ?? bare(diskRaw);
     this.#open.set(clean, [pane, ...existing]);
     this.engine.onPaneOpened(clean, this.#wrapPane(pane), diskRaw);
     return pane;
@@ -362,28 +417,28 @@ export class MemoryPages {
     if (remaining.length) this.#open.set(clean, remaining);
     else this.#open.delete(clean);
     try {
-      return await this.engine.onPaneClosing(clean, text, this.files.get(clean));
+      return await this.engine.onPaneClosing(clean, text, pane.lastSavedData);
     } finally {
       this.engine.onPaneClosed(clean);
     }
   }
 
-  async save(path: string, origin: Origin = { is: "other" }): Promise<boolean> {
-    return await this.engine.saveOpen(path, origin);
+  async save(path: string): Promise<boolean> {
+    return await this.engine.saveOpen(path);
   }
 
-  async externalWrite(path: string, nextRaw: string, origin: Origin = { is: "other" }): Promise<void> {
+  async externalWrite(path: string, nextRaw: string): Promise<void> {
     const clean = normalizeVaultPath(path);
     this.files.set(clean, nextRaw);
-    await this.engine.onExternalDiskChange(clean, origin);
+    await this.engine.onExternalDiskChange(clean);
   }
 
   async carrierWrite(path: string, nextRaw: string): Promise<void> {
-    this.#carrierActive++;
+    const end = this.origins.beginCarrier();
     try {
-      await this.externalWrite(path, nextRaw, { is: "carrier" });
+      await this.externalWrite(path, nextRaw);
     } finally {
-      this.#carrierActive = Math.max(0, this.#carrierActive - 1);
+      end();
     }
   }
 
@@ -394,10 +449,14 @@ export class MemoryPages {
     if (raw === undefined) return;
     this.files.delete(cleanFrom);
     this.files.set(cleanTo, raw);
+    const file = this.#file(cleanFrom);
+    this.#paths.delete(cleanFrom);
+    file.path = cleanTo;
+    this.#paths.set(cleanTo, file);
     const open = this.#open.get(cleanFrom);
     if (open) {
       this.#open.delete(cleanFrom);
-      for (const pane of open) (pane as { path: string }).path = cleanTo;
+      for (const pane of open) pane.path = cleanTo;
       this.#open.set(cleanTo, open);
     }
     this.engine.onFileRenamed(cleanFrom, cleanTo);
@@ -438,7 +497,14 @@ export class MemoryPages {
   #wrapPane(pane: MemoryPane): ManagedPane {
     return {
       pane,
+      view: pane,
       text: () => pane.text,
+      base: () => pane.lastSavedData,
+      markSaved: (raw, plainText) => {
+        pane.lastSavedData = bare(raw);
+        pane.dirty = pane.text !== plainText;
+      },
+      markDirty: () => { pane.dirty = true; },
       isComposing: () => pane.composing,
       apply: (nextText, options) => {
         if (pane.composing) return false;

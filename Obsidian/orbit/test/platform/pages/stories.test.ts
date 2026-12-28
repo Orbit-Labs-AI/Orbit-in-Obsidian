@@ -313,7 +313,7 @@ describe("seeded multi-actor stories: typing, saves, pulls, Orbit turns, composi
           const merged = joinPages(one.path, one.synced, one.head, one.remote);
           if (!merged.clean) {
             for (const w of one.remote.match(WORD_RE) ?? []) {
-              if (!merged.text.includes(w)) refusedWords.add(w);
+              if (!one.head.includes(w)) refusedWords.add(w);
             }
             one.remote = one.synced = one.head;
             continue;
@@ -425,9 +425,10 @@ describe("seeded multi-actor stories: typing, saves, pulls, Orbit turns, composi
         const diskPlain = plain(kit.readRaw(one.path)!);
         const inPane = openPanes.some(p => p.path === one.path && p.text.includes(word));
         const inHeld = kit.engine.heldSnapshots(one.path).some(s => s.includes(word));
+        const inRecord = [...kit.files].some(([key, text]) => key.startsWith("device:") && text.includes(word));
         const waitingRemote = !cleanSaved.has(one.path) && one.remote.includes(word);
         assert.ok(
-          diskPlain.includes(word) || inPane || inHeld || waitingRemote,
+          diskPlain.includes(word) || inPane || inHeld || inRecord || waitingRemote,
           `seed ${seed} ${one.path}: word ${word} was silently lost`,
         );
       }

@@ -2,7 +2,8 @@ import assert from "node:assert/strict";
 import { describe, it } from "node:test";
 import { ChangeSet, Transaction } from "@codemirror/state";
 import type { App, EventRef, TAbstractFile, TFile } from "obsidian";
-import { createObsidianPages, pageChanged, pages, plain, type Origin, type PageChange, type Pages, type Pane } from "../../../src/platform/pages/index.ts";
+import { OriginTracker } from "../../../src/platform/services/index.ts";
+import { createObsidianPages, deviceClashes, pageChanged, pages, plain, type Origin, type PageChange, type Pages, type Pane } from "../../../src/platform/pages/index.ts";
 import { isolateHistory, MemoryPages, MemoryPane } from "../../kit/pages/index.ts";
 import { Device, World } from "../../kit/world/world.ts";
 
@@ -27,7 +28,6 @@ interface PagesHarness {
   readonly service: Pages;
   readonly events: PageChange[];
   readonly world: World;
-  readonly typedMarks: (string | null)[];
   seed(path: string, raw: string): void;
   readDisk(path: string): string | undefined;
   diskBase(path: string): string | undefined;
@@ -35,7 +35,7 @@ interface PagesHarness {
   openDialogField(path: string, text?: string): HarnessPane;
   closePane(pane: HarnessPane): Promise<boolean>;
   save(path: string): Promise<boolean>;
-  externalWrite(path: string, raw: string, origin?: Origin): Promise<void>;
+  externalWrite(path: string, raw: string): Promise<void>;
   carrierWrite(path: string, raw: string): Promise<void>;
   setRawDiskQuietly(path: string, raw: string): void;
   setBeforeProcess(fn: ((path: string) => void | Promise<void>) | null): void;
@@ -72,7 +72,6 @@ function createMemoryHarness(): PagesHarness {
     service: kit.service,
     events: kit.events,
     world,
-    typedMarks: [],
     seed: (path, raw) => kit.seed(path, raw),
     readDisk: path => kit.readRaw(path),
     diskBase: path => kit.engine.diskBase(path),
@@ -80,7 +79,7 @@ function createMemoryHarness(): PagesHarness {
     openDialogField: (path, text = "") => wrap(kit.openDialogField(path, text)),
     closePane: h => kit.closePane(paneMap.get(h)!),
     save: path => kit.save(path),
-    externalWrite: (path, raw, origin) => kit.externalWrite(path, raw, origin),
+    externalWrite: (path, raw) => kit.externalWrite(path, raw),
     carrierWrite: (path, raw) => kit.carrierWrite(path, raw),
     setRawDiskQuietly: (path, raw) => { kit.files.set(path, raw); },
     setBeforeProcess: fn => { kit.beforeProcess = fn; },
@@ -93,12 +92,12 @@ function createObsidianHarness(): PagesHarness {
   const world = new World(2);
   const device = new Device(world, []);
   const lifetime = new AbortController();
+  const origins = new OriginTracker(device.clock);
   const files = new Map<string, string>();
   const fileObjects = new Map<string, TFile>();
   const vaultListeners = new Map<string, Set<(...args: unknown[]) => void>>();
   const wsListeners = new Map<string, Set<(...args: unknown[]) => void>>();
   const events: PageChange[] = [];
-  const typedMarks: (string | null)[] = [];
   let beforeProcess: ((path: string) => void | Promise<void>) | null = null;
 
   const ensureFile = (path: string): TFile => {
@@ -137,10 +136,20 @@ function createObsidianHarness(): PagesHarness {
     getMode() { return "source"; }
     getViewData() { return this.editor.cm.text; }
     setViewData(data: string, _clear: boolean) { this.data = data; }
-    async writeData(file: TFile, data: string, _before: string) {
-      await this.app.vault.modify(file, data);
-      this.lastSavedData = data;
+    requestSave() { this.dirty = true; }
+    async save(clear = false) {
       this.dirty = false;
+      const { file } = this;
+      const data = this.getViewData();
+      if (!file || this.lastSavedData === null || this.lastSavedData === data) return;
+      const before = this.lastSavedData;
+      this.lastSavedData = data;
+      await this.writeData(file, data, before);
+      if (clear) this.lastSavedData = null;
+    }
+    async writeData(file: TFile, data: string, before: string) {
+      try { await this.app.vault.modify(file, data); }
+      catch (error) { this.lastSavedData = before; throw error; }
     }
     async loadFileInternal(file: TFile, clear: boolean) {
       if (clear) {
@@ -151,6 +160,7 @@ function createObsidianHarness(): PagesHarness {
       }
     }
     async onClose() {
+      await this.save(true);
       this.containerEl = { isConnected: false, contains: () => false } as unknown as HTMLElement;
     }
   }
@@ -222,9 +232,17 @@ function createObsidianHarness(): PagesHarness {
     restMs: 100,
     composePollMs: 10,
     viewPrototype: FakeMarkdownView.prototype as unknown as Record<string, unknown>,
-    onTypedEdit: (_file, doc) => { typedMarks.push(doc ? doc.toString() : null); },
+    origins,
+    clashes: deviceClashes(() => undefined),
+    keptAside: () => {},
   });
 
+  const path = (view: FakeMarkdownView) => view.file?.path ?? "";
+  const externalWrite = async (at: string, raw: string) => {
+    files.set(at, raw);
+    emitMap(vaultListeners, "modify", ensureFile(at));
+    await ctrl.engine.settled();
+  };
   const viewMap = new Map<HarnessPane, FakeMarkdownView>();
   const wrapView = (view: FakeMarkdownView): HarnessPane => {
     const mp = view.editor.cm;
@@ -270,7 +288,6 @@ function createObsidianHarness(): PagesHarness {
     service: ctrl.service,
     events,
     world,
-    typedMarks,
     seed: (path, raw) => {
       files.set(path, raw);
       ensureFile(path);
@@ -342,25 +359,24 @@ function createObsidianHarness(): PagesHarness {
     },
     closePane: async h => {
       const view = viewMap.get(h)!;
+      await view.onClose();
       const idx = leaves.findIndex(l => l.view === view);
       if (idx >= 0) leaves.splice(idx, 1);
       if (activeView === view) activeView = leaves[0]?.view ?? null;
-      await view.onClose();
+      ctrl.engine.onPaneClosed(path(view));
       return !view.dirty;
     },
     save: async path => {
       const leaf = leaves.find(l => l.view.file?.path === path);
-      if (!leaf || !leaf.view.file) return await ctrl.engine.saveOpen(path);
-      await leaf.view.writeData(leaf.view.file, leaf.view.getViewData(), leaf.view.lastSavedData ?? "");
+      if (!leaf) return await ctrl.engine.saveOpen(path);
+      await leaf.view.save();
       return !leaf.view.dirty;
     },
-    externalWrite: async (path, raw, origin) => {
-      files.set(path, raw);
-      await ctrl.engine.onExternalDiskChange(path, origin);
-    },
+    externalWrite,
     carrierWrite: async (path, raw) => {
-      files.set(path, raw);
-      await ctrl.engine.onExternalDiskChange(path, { is: "carrier" });
+      const end = origins.beginCarrier();
+      try { await externalWrite(path, raw); }
+      finally { end(); }
     },
     setRawDiskQuietly: (path, raw) => { files.set(path, raw); },
     setBeforeProcess: fn => { beforeProcess = fn; },

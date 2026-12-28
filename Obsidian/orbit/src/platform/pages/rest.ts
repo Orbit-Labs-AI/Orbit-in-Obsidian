@@ -47,8 +47,9 @@ export class PageRestEmitter {
     options.signal.addEventListener("abort", () => this.clear(), { once: true });
   }
 
-  known(path: string): string | undefined {
-    return this.#known.get(normalizeVaultPath(path));
+  latest(path: string): string | undefined {
+    const clean = normalizeVaultPath(path);
+    return this.#pending.get(clean)?.after ?? this.#known.get(clean);
   }
 
   seedKnown(path: string, text: string): void {
@@ -99,7 +100,7 @@ export class PageRestEmitter {
 
     const existing = this.#pending.get(clean);
     if (existing) {
-      const splitOrigins = (existing.origin.is === "orbit" && !sameOrigin(existing.origin, origin))
+      const splitOrigins = ((existing.origin.is === "orbit" || origin.is === "orbit") && !sameOrigin(existing.origin, origin))
         || (existing.origin.is === "typed" && origin.is === "carrier")
         || (existing.origin.is === "carrier" && origin.is === "typed");
       if (splitOrigins) {
@@ -124,26 +125,12 @@ export class PageRestEmitter {
     this.#arm(clean);
   }
 
-  emitImmediate(path: string, before: string | null, after: string, origin: Origin, saved: boolean): void {
-    if (this.#signal.aborted) return;
+  tell(path: string, before: string | null, after: string, origin: Origin, saved: boolean): void {
     const clean = normalizeVaultPath(path);
-    if (!clean) return;
     const existing = this.#pending.get(clean);
-    if (existing) {
-      if ((existing.before === null || existing.after !== existing.before) && !sameOrigin(existing.origin, origin)) {
-        this.flush(clean);
-      } else {
-        existing.waitStop?.abort();
-        this.#pending.delete(clean);
-      }
-    }
-    const actualBefore = before !== null ? before : (this.#known.get(clean) ?? null);
-    if (actualBefore !== null && actualBefore === after) {
-      this.#known.set(clean, after);
-      return;
-    }
-    this.#known.set(clean, after);
-    this.#emit({ path: clean, origin, before: actualBefore, after, saved });
+    if (existing && !sameOrigin(existing.origin, origin)) this.flush(clean);
+    this.schedule(clean, after, origin, saved, before);
+    this.flush(clean);
   }
 
   flush(path?: string): void {
