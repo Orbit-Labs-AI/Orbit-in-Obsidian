@@ -14,7 +14,7 @@ export async function installWith(folder: string, modules: string) {
     supported: { "dynamic-import": false }, external: [...hostPackages, "electron", "node:*"], define: { ORBIT_WORKERS: "{}" },
     plugins: [{ name: "sample", setup: it => {
       it.onLoad({ filter: /\.jsonl$/ }, async ({ path }) => ({ contents: `export default [${(await readFile(path, "utf8")).trim().split("\n").join(",")}]`, loader: "js" }));
-      it.onLoad({ filter: /modules\/index\.ts$/ }, ({ path }) => path === registry ? { contents: `export { modules } from ${JSON.stringify(modules)}`, resolveDir: join(dir, "src/modules"), loader: "ts" } : undefined);
+      it.onLoad({ filter: /modules\/index\.ts$/ }, ({ path }) => path === registry ? { contents: `export { modules } from ${JSON.stringify(modules)}; export const loadExport = () => import("./export/index.ts");`, resolveDir: join(dir, "src/modules"), loader: "ts" } : undefined);
     } }],
   });
   await writeFile(join(folder, "main.js"), outputFiles[0]!.contents);

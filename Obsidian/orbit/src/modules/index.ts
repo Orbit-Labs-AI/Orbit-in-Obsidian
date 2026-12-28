@@ -18,3 +18,6 @@ export const modules: readonly Module[] = [
   { of: projectModule, load: () => import("./project/index.ts") },
   { of: taskModule, load: () => import("./task/index.ts") },
 ];
+
+export type { ExportModule, ExportRunInput, ExportRunOutput } from "./export/index.ts";
+export const loadExport = () => import("./export/index.ts");

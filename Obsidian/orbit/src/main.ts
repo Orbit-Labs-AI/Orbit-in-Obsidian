@@ -4,7 +4,8 @@ import type { FieldsService } from "./contracts/editor.ts";
 import { offer, type Name, type Setup } from "./kernel/index.ts";
 import { lacks } from "./platform/host/clock.ts";
 import type { Running, start } from "./platform/host/start.ts";
-import { failed } from "./platform/host/messages.ts";
+import { exportFailed, failed } from "./platform/host/messages.ts";
+import type { ExportModule, ExportRunInput, ExportRunOutput } from "./modules/index.ts";
 import type { OfferedEditorServices } from "./ui/editor-fields.ts";
 import type { Shell } from "./ui/shell/shell.ts";
 import type { HostServicesRuntime } from "./platform/services/obsidian.ts";
@@ -16,6 +17,7 @@ export default class OrbitPlugin extends Plugin {
   fields: FieldsService | undefined;
   ready: Promise<void> | undefined;
   shell: Shell | undefined;
+  exportModule: ExportModule | undefined;
   readonly #opening = new AbortController();
   #window: ReturnType<typeof start> | undefined;
   #services: HostServicesRuntime | undefined;
@@ -87,6 +89,7 @@ export default class OrbitPlugin extends Plugin {
           this.services = services;
           this.fields = editor.fields;
           this.running = running;
+          if (!this.exportModule) await this.#offerExport().catch(error => { console.error(error); tell(exportFailed); });
         }
       }).catch(async error => {
         if (this.#closing || this.ready !== opening) return;
@@ -99,8 +102,29 @@ export default class OrbitPlugin extends Plugin {
     restart();
   }
 
+  async #offerExport() {
+    const [{ loadExport }, { createObsidianExportAdapter }, { createObsidianWordAdapter }] = await Promise.all([
+      import("./modules/index.ts"), import("./platform/export-adapter.ts"), import("./platform/word-adapter.ts"),
+    ]);
+    const { ExportModule } = await loadExport();
+    if (this.#closing) return;
+    this.exportModule = new ExportModule(createObsidianExportAdapter(this), createObsidianWordAdapter(this));
+    await this.exportModule.start();
+  }
+
+  get exportPdf() { return this.exportModule?.pdf; }
+
+  async runExport(input: ExportRunInput): Promise<ExportRunOutput> {
+    if (!this.exportModule) throw new Error("Export has not started.");
+    return this.exportModule.run(input);
+  }
+
+  override onExternalSettingsChange() { void this.exportModule?.onExternalSettingsChange(); }
+
   close(): Promise<void> {
     this.running = undefined;
+    this.exportModule?.stop();
+    this.exportModule = undefined;
     this.services = undefined;
     this.fields = undefined;
     return this.#closing ??= (async () => {
