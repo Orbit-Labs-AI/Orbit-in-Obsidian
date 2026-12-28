@@ -19,11 +19,11 @@
   }
 
   .orbit-text-field[data-wrong] > .orbit-text-field-input {
-    border-color: var(--orbit-danger);
+    border-color: var(--orbit-crit);
   }
 
   .orbit-text-field-problem {
     min-block-size: 1.5em;
-    color: var(--orbit-danger);
+    color: var(--orbit-crit);
   }
 }
