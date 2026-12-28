@@ -2,7 +2,6 @@ import type { Clock } from "./store/host.ts";
 import { Refusal } from "./store/schema.ts";
 
 export type Lane = "now" | "soon" | "idle";
-const LANES: readonly Lane[] = ["now", "soon", "idle"];
 const ROOM: Readonly<Record<Lane, number>> = { now: Infinity, soon: 2, idle: 1 };
 const SLICE = 8;
 
@@ -17,6 +16,7 @@ export class Work {
   readonly #timers = new Map<string, AbortController>();
   readonly #frame = new Map<unknown, () => void>();
   readonly #resting: (() => void)[] = [];
+  #inside: Job | undefined;
   #slice = 0;
   readonly report: (where: string, error: unknown) => void;
 
@@ -30,6 +30,8 @@ export class Work {
   }
 
   do<T>(keys: readonly string[], lane: Lane, run: () => Promise<T>, signal?: AbortSignal): Promise<T> {
+    const outer = this.#inside;
+    if (outer && (keys.some(key => outer.keys.includes(key)) || (lane !== "now" && outer.lane === lane))) return Promise.reject(new Refusal("loop", "a job cannot wait for itself"));
     const { promise, resolve, reject } = Promise.withResolvers<T>();
     const leave = (): void => {
       if (this.#waiting.delete(job)) { reject(new Refusal("cancelled", "cancelled before it began")); this.#pump(); }
@@ -41,12 +43,25 @@ export class Work {
         this.#waiting.delete(job);
         this.#running[lane]++;
         for (const key of keys) this.#busy.add(key);
+        let active = true;
         const end = (): void => {
+          if (!active) return;
+          active = false;
+          signal?.removeEventListener("abort", cancel);
           this.#running[lane]--;
           for (const key of keys) this.#busy.delete(key);
           this.#pump();
         };
-        (lane === "idle" ? this.#clock.idle().then(run) : (async () => run())()).then(value => { end(); resolve(value); }, (error: unknown) => { end(); reject(error); });
+        const cancel = (): void => { end(); reject(new Refusal("cancelled", "the job was stopped")); };
+        signal?.addEventListener("abort", cancel, { once: true });
+        const begin = async (): Promise<T> => {
+          if (lane === "idle") await this.#clock.idle();
+          if (!active) throw new Refusal("cancelled", "the job was stopped");
+          const prior = this.#inside;
+          this.#inside = job;
+          try { return run(); } finally { this.#inside = prior; }
+        };
+        begin().then(value => { end(); resolve(value); }, (error: unknown) => { end(); reject(error); });
       },
     };
     if (signal?.aborted) return Promise.reject(new Refusal("cancelled", "cancelled before it began"));
@@ -58,18 +73,14 @@ export class Work {
 
   #pump(): void {
     const wanted = new Set(this.#busy);
-    for (const lane of LANES) {
-      for (const job of this.#waiting) {
-        if (job.lane !== lane) continue;
-        const free = this.#running[lane] < ROOM[lane] && !job.keys.some(key => wanted.has(key));
-        for (const key of job.keys) wanted.add(key);
-        if (free) job.start();
-      }
+    for (const job of this.#waiting) {
+      const free = this.#running[job.lane] < ROOM[job.lane] && !job.keys.some(key => wanted.has(key));
+      for (const key of job.keys) wanted.add(key);
+      if (free) job.start();
     }
     if (this.#waiting.size + this.#running.now + this.#running.soon + this.#running.idle === 0) for (const rest of this.#resting.splice(0)) rest();
   }
 
-  // Waiting for a job from inside a job is safe only towards a faster lane.
   once(key: string, lane: Lane, run: () => Promise<void>, also: readonly string[] = []): Promise<void> {
     const next = this.#next.get(key);
     if (next) return next;
@@ -85,9 +96,9 @@ export class Work {
     this.#timers.set(key, stop);
     void this.#clock.wait(ms, stop.signal).then(() => {
       if (stop.signal.aborted) return;
-      this.#timers.delete(key);
-      run();
-    });
+      this.forget(key);
+      return run();
+    }).catch(error => this.report(key, error));
   }
 
   at(moment: number, key: string, run: () => void): void {
@@ -102,13 +113,18 @@ export class Work {
   }
 
   frame(key: unknown, run: () => void): void {
+    const scheduled = this.#frame.size > 0;
     this.#frame.set(key, run);
-    if (this.#frame.size > 1) return;
+    if (scheduled) return;
     void this.#clock.frame().then(() => {
       const due = [...this.#frame.values()];
       this.#frame.clear();
-      for (const show of due) try { show(); } catch (error) { this.report("frame", error); }
+      for (const show of due) void this.watch("frame", show);
     });
+  }
+
+  async watch(where: string, show: () => void): Promise<void> {
+    try { await show(); } catch (error) { this.report(where, error); }
   }
 
   async breathe(): Promise<void> {
