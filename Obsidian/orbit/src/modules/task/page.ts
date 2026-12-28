@@ -23,6 +23,10 @@ const ends = <T extends string>(...keys: readonly (T | undefined | null)[]) => k
 const icons = {
   plan: "calendar-plus", start: "play", pause: "pause", submit: "send", finish: "check", accept: "check", "accept-again": "check", "send-back": "undo-2", "put-off": "archive", cancel: "circle-slash", reopen: "rotate-ccw",
 } as const satisfies Record<Doing, string>;
+const after = {
+  plan: statuses.todo, start: statuses["in-progress"], pause: { zh: "已暂停", en: "Paused" }, submit: { zh: "已提交，等待验收", en: "Submitted for acceptance" }, finish: statuses.done, accept: { zh: "已验收", en: "Accepted" }, "accept-again": { zh: "已再次验收", en: "Accepted again" },
+  "send-back": { zh: "已退回", en: "Sent back" }, "put-off": { zh: "已放回待规划", en: "Put off" }, cancel: statuses.canceled, reopen: { zh: "已重新打开", en: "Opened again" },
+} as const satisfies Record<Doing, Name>;
 const inSight: Readonly<Record<Status, readonly Doing[]>> = {
   backlog: ["plan", "start"], todo: ["start", "finish"], "in-progress": ["finish", "submit"], "in-review": ["accept", "send-back"], done: ["accept-again", "reopen"], canceled: ["reopen"],
 };
@@ -50,13 +54,12 @@ const says = {
 } as const satisfies Record<string, Name>;
 
 function under(index: Index, key: TaskKey, wanted: (row: Task) => boolean): Task[] {
-  const found: Task[] = [], met = new Set([key]), queue = [key];
-  for (const at of queue) for (const child of index.children.get(at) ?? []) {
-    if (met.has(child)) continue;
-    met.add(child);
-    queue.push(child);
-    const row = index.rows.get(child)!;
+  const found: Task[] = [], met = new Set([key]), below = (at: TaskKey) => inOrder((index.children.get(at) ?? []).map(child => index.rows.get(child)!)).reverse(), next = below(key);
+  for (let row = next.pop(); row; row = next.pop()) {
+    if (met.has(row.key)) continue;
+    met.add(row.key);
     if (wanted(row)) found.push(row);
+    next.push(...below(row.key));
   }
   return found;
 }
@@ -65,7 +68,7 @@ function stepOf(id: Doing, row: Task, index: Index): Step {
   const { key, $: { revision } } = row, only = { tasks: [key] }, item = seen(row), expect = [revision];
   const status = (next: "todo" | "backlog" | "in-progress") => (): ReturnType<typeof act> => act(updateTask, { ...only, status: next }, expect);
   const finishing = (): Partial<Step> & Pick<Step, "act"> => {
-    const open = index.omitted([key]).map(one => seen(index.rows.get(one)!));
+    const left = new Set(index.omitted([key])), open = under(index, key, one => left.has(one.key)).map(seen);
     return {
       ...open.length && { along: { name: says.along, items: open, whole: true } },
       act: ({ along }) => act(finishTask, { tasks: [key, ...along.map(one => one.key as TaskKey)] }, [revision, ...along.map(one => one.revision)]),
@@ -80,21 +83,21 @@ function stepOf(id: Doing, row: Task, index: Index): Step {
     reopen: () => ({ act: () => act(reopenTask, only, expect) }),
   };
   const { zh, en } = steps[id];
-  return { id, name: { zh, en }, icon: icons[id], item, ...how[id]() };
+  return { id, name: { zh, en }, after: after[id], icon: icons[id], item, ...how[id]() };
 }
 
 const states = (row: Task) => (Object.keys(steps) as Doing[]).filter(id => (steps[id].from as readonly string[]).includes(row.status));
 
 function stepsOf(row: Task, index: Index, { may }: Held, solo: boolean): Step[] {
   const { key, $: { revision } } = row, only = { tasks: [key] }, item = seen(row);
-  if (row.archived) return may("unarchive") ? [{ id: "unarchive", name: says.unarchive, icon: "archive-restore", item, act: () => act(restoreTask, only, [revision]) }] : [];
+  if (row.archived) return may("unarchive") ? [{ id: "unarchive", name: says.unarchive, after: { zh: "已取消归档", en: "Out of the archive" }, icon: "archive-restore", item, act: () => act(restoreTask, only, [revision]) }] : [];
   const shown = inSight[row.status], place = (id: Doing) => { const at = shown.indexOf(id); return at < 0 ? shown.length : at; };
   const found = states(row).filter(id => may(id) && !(id === "submit" && (solo || row.status === "in-review")) && !(id === "accept-again" && accepted(row, index.openBelow(key)) !== "again"));
   const all: Step[] = found.sort((a, b) => place(a) - place(b)).map(id => ({ ...stepOf(id, row, index), ...(!shown.includes(id) && { rare: true as const }) }));
   if (may("archive")) {
     const below = under(index, key, one => !one.archived).map(seen);
     all.push({
-      id: "archive", name: says.archive, icon: "archive", item, rare: true, ...(below.length && { along: { name: says.below, items: below } }),
+      id: "archive", name: says.archive, after: { zh: "已归档", en: "Archived" }, icon: "archive", item, rare: true, ...(below.length && { along: { name: says.below, items: below } }),
       act: ({ along }) => act(archiveTask, { tasks: [key, ...along.map(one => one.key as TaskKey)] }, [revision, ...along.map(one => one.revision)]),
     });
   }
@@ -118,7 +121,7 @@ const daysBetween = (from: Day, to: string) => Math.round((Date.parse(to) - Date
 function linesOf(row: Task, index: Index, work: Work, held: Held, me: string, overdue: boolean, again: boolean): Line[] {
   const lines: Line[] = [], waits = closed(row) ? [] : index.waiting(row.key), solo = work.context.workspace.kind === "solo";
   if (row.archived) lines.push({ words: says.isArchived });
-  if (index.circles.has(row.key) || waits.some(one => one.on === "circle")) lines.push({ tone: "warn", words: says.circle });
+  if (index.circles.has(row.key) || waits.some(one => one.on === "circle") || waits.length > 0 && index.graph.task(row.key)?.issues.some(one => one.code === "cycle")) lines.push({ tone: "warn", words: says.circle });
   if (overdue) { const days = daysBetween(row.due!, work.today); lines.push({ tone: "crit", words: days === 1 ? says.late : says.overdue, with: { days } }); }
   const named = waits.filter(one => one.on === "prerequisite"), first = named[0];
   if (first) {
@@ -194,12 +197,12 @@ class Source {
     };
   }
 
-  row(key: TaskKey, more: Partial<Row> = {}): Row {
-    const { index, stay } = this, row = index.rows.get(key);
+  row(key: TaskKey, more: Partial<Row> = {}, page?: TaskKey): Row {
+    const { index, stay } = this, row = index.rows.get(key), known = new Set(page && [page, ...index.parents(page)]);
     if (!row) return { key, title: stay.say(stay.deleted(tasks, key) ? says.gone : says.away), ...more };
     const { may } = this.held(row), { title, status, rank, due } = row, id = status === "done" ? "reopen" : status === "in-review" ? "accept" : "finish";
     return {
-      key, title, item: seen(row), mark: index.waiting(key).length && status !== "in-review" ? "waiting" : status, rank, ...(closed(row) && { over: true }),
+      key, title, item: seen(row), mark: status !== "in-review" && index.waiting(key).some(one => !("through" in one && one.through && known.has(one.through as TaskKey))) ? "waiting" : status, rank, ...(closed(row) && { over: true }),
       ...(due && !closed(row) && { under: { words: says.due, with: { day: { day: due } } } }),
       ...(status !== "canceled" && !row.archived && { tick: { done: status === "done", ...(may(id) && { step: stepOf(id, row, index) }) } }), ...more,
     };
@@ -275,7 +278,7 @@ export function page(work: Work): ItemCode {
     },
     parts: {
       subtasks: rows((row, source) => inOrder((source.index.children.get(row.key) ?? []).map(key => source.index.rows.get(key)!)).map(child =>
-        source.row(child.key, source.held(child).may("move") ? { remove: { name: says.out, act: act(moveTask, { tasks: [child.key], parent: null }, [child.$.revision]) } } : {}))),
+        source.row(child.key, source.held(child).may("move") ? { remove: { name: says.out, act: act(moveTask, { tasks: [child.key], parent: null }, [child.$.revision]) } } : {}, row.key))),
       prerequisites: rows((row, source) => row.prerequisites.map(key => source.other(key, source.held(row).may("update") ? { remove: { name: says.off, act: act(updateTask, { tasks: [row.key], set: { prerequisites: { remove: [key] } } }, []) } } : {}))),
       dependents: rows((row, source) => (source.index.dependents.get(row.key) ?? []).map(key => source.row(key))),
       related: rows((row, source) => ends(...source.index.related.get(row.key) ?? []).map(key => source.other(key as Related, source.held(row).may("update") ? { remove: { name: says.off, act: act(updateTask, { tasks: [row.key], set: { related: { remove: [key as Related] } } }, []) } } : {}))),

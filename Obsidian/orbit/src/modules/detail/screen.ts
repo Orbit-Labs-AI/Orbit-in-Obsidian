@@ -1,6 +1,6 @@
 import type { FieldsService } from "../../contracts/editor.ts";
 import type { Draw, Screen as Surface, Stay } from "../../kernel/index.ts";
-import { asWritten, fill, openDialog, toast, type Child, type DialogSpec, type Life, type Screens, type Words } from "../../ui/index.ts";
+import { asWritten, fill, menu, openDialog, toast, type Child, type DialogSpec, type Life, type Screens, type Words } from "../../ui/index.ts";
 import { Blank } from "./blank.ts";
 import type { Desk, DeskPorts, Shown, Stage } from "./desk.ts";
 import type { Saved } from "./page.ts";
@@ -16,6 +16,7 @@ export class Screen implements Stage {
   readonly writing: FieldsService;
   desk!: Desk;
   #form: DetailForm | null = null;
+  readonly #pages = new WeakMap<Shown, PageView>();
 
   constructor(ui: Screens, writing: FieldsService) { this.ui = ui; this.writing = writing; }
 
@@ -48,7 +49,8 @@ export class Screen implements Stage {
     const viewOf = (form: DetailForm) => {
       if (view) return view;
       this.#form = form;
-      view = shown instanceof Blank ? new BlankView(this, shown, form.layer.life) : new PageView(this, shown, form.layer.life);
+      if (shown instanceof Blank) view = new BlankView(this, shown, form.layer.life);
+      else this.#pages.set(shown, view = new PageView(this, shown, form.layer.life));
       view.form = form;
       this.#keys(form);
       return view;
@@ -66,7 +68,7 @@ export class Screen implements Stage {
     if (this.#keyed === layer) return;
     this.#keyed = layer;
     layer.life.on(layer.element, "keydown", event => {
-      const inside = (event.target as Element).closest(TEXT) ? "text" : (event.target as Element).closest('[role="row"]') ? "row" : "page", top = desk.top;
+      const target = event.target as Element, row = target.closest<HTMLElement>('[role="row"][data-id]'), inside = target.closest(TEXT) ? "text" : row ? "row" : "page", top = desk.top;
       const mod = event.metaKey || event.ctrlKey, composing = event.isComposing || event.keyCode === 229;
       const command = commandOf({ key: event.key, alt: event.altKey, mod, shift: event.shiftKey, composing }, inside);
       if (top instanceof Blank ? !(event.key === "Enter" && mod && !composing) : !command || event.defaultPrevented) return;
@@ -75,8 +77,10 @@ export class Screen implements Stage {
       if (top instanceof Blank) { void desk.create(top, event); return; }
       if (!top) return;
       if (command === "next" || command === "previous") void desk.go(command === "next" ? 1 : -1);
+      else if (command === "up" || command === "down") void top.shift(row!.dataset["id"]!, command === "down" ? 1 : -1);
       else if (command === "back") this.back();
       else if (command === "undo") void top.undo();
+      else if (command === "actions") menu(() => this.#pages.get(top)?.rare() ?? [])({ at: layer.element.ownerDocument.activeElement ?? layer.element, ground: this.ui.here, life: layer.life, event });
       else if (command === "step") { const now = top.now.peek(), step = now?.fate === "here" && now.steps.find(one => one.id === now.next); if (step) void top.take(step, event); }
     }, { capture: true });
   }

@@ -4,8 +4,7 @@ import type { Line, Section } from "../parts/menu/lines.ts";
 import { inLanguage, type Language } from "../words.ts";
 import type { Pressed } from "./press.ts";
 import { pair } from "./refusal.ts";
-import type { Declared } from "./stage.ts";
-import { taken } from "./view.ts";
+import { taken, type Declared } from "./stage.ts";
 
 export type AnyWay = Item<Way, never>;
 type Go = (press: Gesture | undefined) => Promise<unknown>;

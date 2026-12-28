@@ -12,7 +12,7 @@ import { PersonMark } from "../person-mark/person-mark.ts";
 import { Segmented, type Option as SegOption } from "../segmented/segmented.ts";
 import { StateMark } from "../state-mark/state-mark.ts";
 import { UnfoldingAction } from "../unfolding-action/unfolding-action.ts";
-import { createMatcher, foldQuery, type MatchEntry, type MatchIndexLike } from "./match.ts";
+import { createMatchIndex, foldText, type MatchEntry, type MatchIndex } from "../../../shared/match/index.ts";
 
 const SEARCH_ABOVE = 8;
 const MAX_ROWS = 150;
@@ -84,7 +84,7 @@ type ListProps = {
   readonly showSearch: boolean;
   readonly inline: boolean;
   readonly recentKey?: string | undefined;
-  readonly index?: MatchIndexLike<PickerOption> | undefined;
+  readonly index?: MatchIndex<PickerOption> | undefined;
   readonly thinking?: State<string> | undefined;
   readonly onCreate?: ((query: string) => PickerOption | string | void) | undefined;
   readonly onSelect: (option: PickerOption) => void;
@@ -131,18 +131,22 @@ export const PickerList = component({
     const { index } = ui.props.value.spec;
     if (index) return index;
     const opts = allOptions.value;
-    const entries: MatchEntry<PickerOption>[] = opts.map(option => ({
-      id: option.id,
-      name: option.label[0],
-      altName: option.label[1] !== option.label[0] ? option.label[1] : option.note?.[0],
-      oldNames: [
+    const entries: MatchEntry<PickerOption>[] = opts.map(option => {
+      const altName = option.label[1] !== option.label[0] ? option.label[1] : option.note?.[0];
+      const oldNames = [
         ...(option.keywords ?? []),
         ...(option.person ? [option.person.name, ...(option.person.behalf ? [option.person.behalf] : []), ...(option.person.model ? [option.person.model] : [])] : []),
         ...(option.note ? [option.note[0], option.note[1]] : []),
-      ],
-      data: option,
-    }));
-    return createMatcher(entries);
+      ];
+      return {
+        id: option.id,
+        name: option.label[0],
+        ...(altName ? { altName } : {}),
+        ...(oldNames.length ? { oldNames } : {}),
+        data: option,
+      };
+    });
+    return createMatchIndex(entries);
   });
 
   const matched = derived(() => {
@@ -151,14 +155,14 @@ export const PickerList = component({
     const opts = allOptions.value;
     const byId = new Map(opts.map(o => [o.id, o]));
     const recentIds = readRecent(ui.host.keep, recentKey);
-    const hits = matcher.value.search(q, { limit: MAX_ROWS + 1, recentIds });
+    const res = matcher.value.searchDetailed(q, { limit: MAX_ROWS + 1, recentIds });
     const rows: PickerOption[] = [];
-    for (const hit of hits) {
+    for (const hit of res.hits) {
       const opt = hit.entry.data ?? byId.get(hit.id);
       if (opt) rows.push(opt);
     }
     const capped = rows.length > MAX_ROWS;
-    return { rows: capped ? rows.slice(0, MAX_ROWS) : rows, total: Math.max(rows.length, opts.length), capped };
+    return { rows: capped ? rows.slice(0, MAX_ROWS) : rows, total: res.total, capped };
   });
 
   const effectiveRefused = (option: PickerOption): Words | undefined => {
@@ -171,8 +175,8 @@ export const PickerList = component({
     const { onCreate, query } = ui.props.value.spec;
     const q = query.value.trim();
     if (!onCreate || !q) return false;
-    const folded = foldQuery(q);
-    return !allOptions.value.some(o => foldQuery(o.label[0]) === folded || foldQuery(o.label[1]) === folded || foldQuery(o.id) === folded);
+    const folded = foldText(q).trim();
+    return !allOptions.value.some(o => foldText(o.label[0]).trim() === folded || foldText(o.label[1]).trim() === folded || foldText(o.id).trim() === folded);
   });
 
   const pickOption = (option: PickerOption) => {
@@ -197,6 +201,11 @@ export const PickerList = component({
     if (!multiple) onClose("done");
   };
 
+  const resetScroll = () => {
+    scrollTop.value = 0;
+    if (listRef.current) listRef.current.scrollTop = 0;
+  };
+
   const moveActive = (delta: number) => {
     const rows = matched.peek().rows;
     const createAllowed = canCreate.peek();
@@ -207,8 +216,26 @@ export const PickerList = component({
     const nextIdx = idx < 0 ? (delta > 0 ? 0 : ids.length - 1) : (idx + delta + ids.length) % ids.length;
     const next = ids[nextIdx]!;
     activeId.value = next;
-    const el = listRef.current?.querySelector<HTMLElement>(`[data-opt="${CSS.escape(next)}"]`);
-    el?.scrollIntoView({ block: "nearest" });
+    const box = listRef.current;
+    if (box && rows.length > 40) {
+      if (next === "__create__") {
+        const target = Math.max(0, box.scrollHeight - box.clientHeight);
+        box.scrollTop = target;
+        scrollTop.value = target;
+      } else {
+        const estTop = nextIdx * ROW_ESTIMATE_PX;
+        const viewH = viewHeight.peek();
+        if (estTop < box.scrollTop || estTop + ROW_ESTIMATE_PX > box.scrollTop + viewH) {
+          const target = Math.max(0, estTop - Math.floor(viewH / 2));
+          box.scrollTop = target;
+          scrollTop.value = target;
+        }
+      }
+    }
+    ui.life.frame(() => {
+      const el = listRef.current?.querySelector<HTMLElement>(`[data-opt="${CSS.escape(next)}"]`);
+      el?.scrollIntoView({ block: "nearest" });
+    });
   };
 
   const onKeyDown = (event: KeyboardEvent) => {
@@ -234,6 +261,7 @@ export const PickerList = component({
         event.stopPropagation();
         query.value = "";
         activeId.value = null;
+        resetScroll();
         return;
       }
       event.preventDefault();
@@ -270,6 +298,7 @@ export const PickerList = component({
     if (active && (active === inputRef.current || listRef.current?.contains(active))) {
       query.value = "";
       activeId.value = null;
+      resetScroll();
       return true;
     }
     return false;
@@ -305,7 +334,7 @@ export const PickerList = component({
     const activeOption = rows.find(r => r.id === curId) ?? rows.find(r => selected.has(r.id));
     const thinkingLevels = activeOption?.thinkingLevels;
 
-    let lastGroup: string | null = null;
+    let lastGroup: string | null = virtual && startIdx > 0 && rows[startIdx - 1]?.group ? ui.say(rows[startIdx - 1]!.group!) : null;
 
     return createElement("div", { ...ui.at(undefined, { inline }), onKeyDown },
       createElement("span", { class: "orbit", id: ui.id("list-label"), "data-unseen": "" }, ui.say(label)),
@@ -329,15 +358,18 @@ export const PickerList = component({
           onInput: (event: InputEvent) => {
             query.value = (event.currentTarget as HTMLInputElement).value;
             activeId.value = null;
+            resetScroll();
           },
         }),
         query.value.length > 0 && createElement(UnfoldingAction, {
           icon: "x",
           label: ["清除搜索", "Clear search"],
+          words: "icon",
           toward: "start",
           onPress: () => {
             query.value = "";
             activeId.value = null;
+            resetScroll();
             inputRef.current?.focus();
           },
         })),
@@ -435,7 +467,7 @@ export const Picker = component({
     clearable: s.preset(s.flag(), false),
     searchable: s.preset(s.flag(), false),
     recentKey: s.optional(s.text()),
-    index: s.optional(s.own<MatchIndexLike<PickerOption>>()),
+    index: s.optional(s.own<MatchIndex<PickerOption>>()),
     thinking: s.optional(s.bound(s.text())),
     onCreate: s.optional(s.own<(query: string) => PickerOption | string | void>()),
     onPick: s.optional(s.act<[option: PickerOption]>()),
@@ -699,6 +731,7 @@ export const Picker = component({
           clearable && !locked && singleOption && createElement(UnfoldingAction, {
             icon: "x",
             label: ui.words("clear"),
+            words: "icon",
             toward: "start",
             onPress: () => {
               const v = ui.props.peek().value;

@@ -55,7 +55,7 @@ test("the interface draws with two packages, and only its adapter and its shell 
     const users = new Map<string, string[]>();
     for (const file of list("src/ui/**/*.ts")) for (const { name, mode, target } of imports(api, orbit, file)) if (!target && mode !== "type") users.set(name, [...users.get(name) ?? [], file]);
     assert.deepEqual([...users.keys()].sort(), ["@preact/signals", "obsidian", "preact"]);
-    assert.deepEqual(users.get("obsidian"), ["src/ui/obsidian.ts", "src/ui/shell/shell.ts", "src/ui/shell/view.ts"]);
+    assert.deepEqual(users.get("obsidian"), ["src/ui/obsidian.ts", "src/ui/shell/note.ts", "src/ui/shell/shell.ts", "src/ui/shell/view.ts"]);
   } finally { api.close(); }
 });
 

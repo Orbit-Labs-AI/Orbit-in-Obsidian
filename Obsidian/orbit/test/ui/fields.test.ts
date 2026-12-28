@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { CN_HOLIDAYS, formatDay, formatRepeat, parseNaturalDate, parseRepeat, quickDateChoices } from "../../src/ui/parts/date-field/calendar.ts";
-import { createMatcher } from "../../src/ui/parts/picker/match.ts";
+import { createMatchIndex } from "../../src/shared/match/index.ts";
 import { filterWorkspaceOptions, type PickerOption } from "../../src/ui/parts/picker/picker.ts";
 
 test("natural-language dates parse Chinese and English phrases, roll forward cleanly, and reject out-of-range dates", () => {
@@ -39,15 +39,21 @@ test("Chinese holidays, adjusted workdays, quick-pick deduplication, and repeat 
   assert.equal(formatDay("2026-10-08", "en", { relative: false, base: "2026-10-05" }), "Thu, Oct 8");
 });
 
-test("picker matcher finds Chinese, pinyin, typos, and personal workspace filters out all colleagues and others' agents", () => {
-  const index = createMatcher([
+test("picker matcher finds Chinese, pinyin, typos, non-TGH names, and personal workspace filters out all colleagues and others' agents", () => {
+  const index = createMatchIndex([
     { id: "zhou", name: "周牧远", altName: "Zhou Muyuan" },
     { id: "marta", name: "Marta Okafor" },
     { id: "guide", name: "候鸟手册" },
+    { id: "pei", name: "林珮瑜" },
+    { id: "wu", name: "吳叡人" },
+    { id: "yun", name: "贠娟" },
   ]);
   assert.equal(index.search("zmy")[0]?.id, "zhou");
   assert.equal(index.search("houniao")[0]?.id, "guide");
   assert.equal(index.search("mrata")[0]?.id, "marta");
+  assert.equal(index.search("linpeiyu")[0]?.id, "pei");
+  assert.equal(index.search("wurui")[0]?.id, "wu");
+  assert.equal(index.search("yunjuan")[0]?.id, "yun");
 
   const people: readonly PickerOption[] = [
     { id: "me", label: ["沈以宁", "Shen"], person: { name: "沈以宁", kind: "me" } },

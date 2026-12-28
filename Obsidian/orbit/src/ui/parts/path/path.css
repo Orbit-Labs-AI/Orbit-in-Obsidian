@@ -67,6 +67,11 @@
     .orbit-path-step {
       min-inline-size: 44px;
       padding-block: calc((45px - 1.6em) / 2);
+      vertical-align: middle;
+    }
+
+    .orbit-path-item > .orbit-icon {
+      vertical-align: middle;
     }
 
     .orbit-path-more {

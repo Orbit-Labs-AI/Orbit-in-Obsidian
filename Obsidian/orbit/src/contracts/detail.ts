@@ -90,6 +90,7 @@ export interface Answer { readonly words: string; readonly along: readonly Seen[
 export interface Step {
   readonly id: string;
   readonly name: Name;
+  readonly after: Name;
   readonly icon: string;
   readonly item: Seen;
   readonly rare?: true;

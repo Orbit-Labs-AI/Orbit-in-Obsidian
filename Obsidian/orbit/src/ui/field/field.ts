@@ -58,6 +58,7 @@ export const Field = component({
     noteId: s.optional(s.text()),
     lockedId: s.optional(s.text()),
     problemId: s.optional(s.text()),
+    below: s.optional(s.slot()),
     children: s.optional(s.slot()),
   },
   words: {
@@ -95,7 +96,7 @@ export const Field = component({
     });
   });
 
-  return ({ label, place, note, problem, locked, scope, onReset, changed, framed, invalid, controlId, labelId, noteId, lockedId, problemId, children }) => {
+  return ({ label, place, note, problem, locked, scope, onReset, changed, framed, invalid, controlId, labelId, noteId, lockedId, problemId, below, children }) => {
     const ids: FieldIds = {
       control: controlId ?? ui.id("control"),
       label: labelId ?? ui.id("label"),
@@ -114,6 +115,7 @@ export const Field = component({
       !cell && note && createElement("p", { ...ui.at("note"), id: ids.note }, ui.say(note)),
       createElement("div", { ...ui.at("control"), ref: controlBox },
         createElement(FieldContext.Provider, { value: ids }, children)),
+      !cell && below && createElement("div", ui.at("below"), below),
       !cell && locked && createElement("p", { ...ui.at("locked"), id: ids.locked },
         createElement(Icon, { name: "lock" }),
         createElement("span", { class: "orbit" }, ui.say(locked))),

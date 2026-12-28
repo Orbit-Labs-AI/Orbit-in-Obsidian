@@ -111,26 +111,44 @@ describe("8,105 TGH pinyin table, names, unlisted characters, pinyin typos, and 
     }
   });
 
-  it("never breaks matching when a name contains an unlisted character; the character matches as itself", () => {
+  it("finds common non-TGH name characters 珮, 叡, and 贠 by full pinyin, initials, and typo", () => {
     const entries: readonly MatchEntry[] = [
       { id: "pei", name: "林珮瑜" },
+      { id: "huang", name: "黃珮瑄" },
+      { id: "wu", name: "吳叡人" },
+      { id: "yun", name: "贠娟" },
+      { id: "yun-trad", name: "貟娟" },
+    ];
+    const index = createMatchIndex(entries);
+
+    assert.ok(readingsOf("珮").includes("pei"));
+    assert.ok(readingsOf("叡").includes("rui"));
+    assert.ok(readingsOf("贠").includes("yun"));
+    assert.ok(readingsOf("貟").includes("yun"));
+
+    assert.equal(index.search("linpeiyu")[0]?.id, "pei");
+    assert.equal(index.search("lpy")[0]?.id, "pei");
+    assert.equal(index.search("huangpeixuan")[0]?.id, "huang");
+    assert.equal(index.search("huangpeixaun")[0]?.id, "huang");
+    assert.equal(index.search("wurui")[0]?.id, "wu");
+    assert.equal(index.search("wuruiren")[0]?.id, "wu");
+    assert.equal(index.search("yunjuan")[0]?.id, "yun");
+    assert.equal(index.search("yj")[0]?.id, "yun");
+    assert.ok(index.search("yunjuan").some(hit => hit.id === "yun-trad"));
+  });
+
+  it("never breaks matching when a name contains an unlisted character; the character matches as itself", () => {
+    const entries: readonly MatchEntry[] = [
       { id: "wei", name: "钱韡" },
       { id: "moqi", name: "万俟卨" },
       { id: "astral", name: "林𤆬明" },
     ];
     const index = createMatchIndex(entries);
 
-    assert.equal(readingsOf("珮").length, 0);
     assert.equal(readingsOf("韡").length, 0);
     assert.equal(readingsOf("卨").length, 0);
     assert.equal(readingsOf("𤆬").length, 0);
 
-    assert.equal(index.search("lin珮yu")[0]?.id, "pei");
-    assert.equal(index.search("linyu")[0]?.id, "pei");
-    assert.deepEqual(
-      index.search("linyu")[0]!.ranges.map(r => "林珮瑜".slice(r.start, r.end)),
-      ["林", "瑜"],
-    );
     assert.equal(index.search("qian韡")[0]?.id, "wei");
     assert.equal(index.search("q韡")[0]?.id, "wei");
     assert.equal(index.search("moqi卨")[0]?.id, "moqi");

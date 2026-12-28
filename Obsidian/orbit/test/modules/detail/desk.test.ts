@@ -138,7 +138,7 @@ test("where a task belongs is changed on its page and on an empty one: a project
 test("a step is told with a way back, and undo takes back the last thing one did here", async () => {
   const { world, me, told, make, open } = await alone(), [key] = await make({ title: "One" }), page = await open(key!);
   strictEqual(await world.finish(page.take(step(page, "start"), "click")), true);
-  strictEqual(told[0]!.says.en, "Done: Start");
+  strictEqual(told[0]!.says.en, "In progress");
   await world.finish(told[0]!.undo!());
   strictEqual(me.get(tasks, key!)?.status, "todo");
   await world.finish(page.change("due", "2027-01-01"));
@@ -153,6 +153,8 @@ test("subtasks are added at the end, moved by hand and taken out; five prerequis
   deepStrictEqual(titles(), ["one", "two", "three"]);
   strictEqual(await world.finish(page.move("subtasks", 2, 0)), true);
   deepStrictEqual(titles(), ["three", "one", "two"]);
+  const row = page.rows["subtasks"]!.peek()![0]!.key;
+  deepStrictEqual([await world.finish(page.shift(row, 1)), titles(), await world.finish(page.shift(row, -1)), await world.finish(page.shift(row, -1)), titles()], [true, ["one", "three", "two"], true, false, ["three", "one", "two"]]);
   strictEqual(await world.finish(page.remove("subtasks", page.rows["subtasks"]!.peek()![1]!)), true);
   deepStrictEqual(titles(), ["three", "two"]);
   const [inside] = page.rows["subtasks"]!.peek()!, others = (await Promise.all(["a", "b"].map(title => make({ title })))).flat();

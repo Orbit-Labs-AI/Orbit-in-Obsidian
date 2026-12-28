@@ -21,7 +21,6 @@ export type Saved = { readonly done: true; readonly base?: Text } | { readonly f
 type Shown = Extract<ItemNow, { readonly item: Seen }>;
 const words = {
   failed: { zh: "没有完成，请再试一次。", en: "It did not work. Try again." },
-  done: { zh: "已完成操作：{name}", en: "Done: {name}" },
 } satisfies Record<string, Name>;
 export const reasonOf = (error: unknown): Name => error instanceof Refusal ? error.says : words.failed;
 export const shownOf = (now: ItemNow | null): Shown | null => now && "item" in now ? now : null;
@@ -153,6 +152,13 @@ export class Page {
   }
   remove(part: string, row: Row): Promise<boolean> { return this.#try(part, row.remove!.act, this.#own(part)); }
   #own(part: string): readonly string[] { return this.data.fields[part] ? [part] : []; }
+  shift(row: string, by: 1 | -1): Promise<boolean> {
+    for (const { name, data } of this.parts) {
+      const at = data.move && this.may(name) ? this.rows[name]!.peek()?.findIndex(one => one.key === row) ?? -1 : -1;
+      if (at >= 0) return this.move(name, at, at + by);
+    }
+    return Promise.resolve(false);
+  }
   async move(part: string, from: number, to: number): Promise<boolean> {
     const rows = this.rows[part]?.peek() ?? [], move = this.parts.find(one => one.name === part)!.data.move as unknown as (item: Seen, moved: Seen, to: { rank: string; order: readonly string[] }) => Act, item = this.item;
     const order = rows.map(row => row.key);
@@ -185,7 +191,7 @@ export class Page {
     try {
       const undoing = await this.#do(act, step.item.key === this.key ? ["state"] : [], event);
       if (step.item.key === this.key) this.news.value = [];
-      if (undoing) this.#ports.tell({ key: `${step.item.key}:done`, title: step.item.title, says: { zh: words.done.zh.replace("{name}", step.name.zh), en: words.done.en.replace("{name}", step.name.en) }, undo: undoing });
+      if (undoing) this.#ports.tell({ key: `${step.item.key}:done`, title: step.item.title, says: step.after, undo: undoing });
       return true;
     } catch (error) { this.#fail(step.id, error); return false; }
   }

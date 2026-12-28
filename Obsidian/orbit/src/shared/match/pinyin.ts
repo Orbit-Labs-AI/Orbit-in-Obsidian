@@ -5,6 +5,7 @@ const CJK_START = 0x4e00;
 const CJK_END = 0x9fff;
 const CJK_LEN = CJK_END - CJK_START + 1;
 const EMPTY_READINGS: readonly string[] = [];
+const EXTRA_NAME_READINGS = "pei:珮|rui:叡|yun:贠貟";
 
 const UV_EQUIV = new Set([
   "ju", "jun", "jue", "juan",
@@ -162,14 +163,15 @@ export function ensurePinyin(): void {
   const ids = new Map<string, number>();
   const byFirst: string[][] = Array.from({ length: 26 }, () => []);
 
+  const source = `${PINYIN_TABLE}|${EXTRA_NAME_READINGS}`;
   let pos = 0;
-  const len = PINYIN_TABLE.length;
+  const len = source.length;
   while (pos < len) {
-    const colon = PINYIN_TABLE.indexOf(":", pos);
+    const colon = source.indexOf(":", pos);
     if (colon < 0) break;
-    let pipe = PINYIN_TABLE.indexOf("|", colon + 1);
+    let pipe = source.indexOf("|", colon + 1);
     if (pipe < 0) pipe = len;
-    const syl = PINYIN_TABLE.slice(pos, colon);
+    const syl = source.slice(pos, colon);
     const sylId = registerSyllable(syls, ids, byFirst, syl);
     const alt = UV_EQUIV.has(syl)
       ? (syl.includes("v") ? syl.replace("v", "u") : syl.replace("u", "v"))
@@ -177,7 +179,7 @@ export function ensurePinyin(): void {
     const altId = alt ? registerSyllable(syls, ids, byFirst, alt) : -1;
 
     for (let i = colon + 1; i < pipe; ) {
-      const cp = PINYIN_TABLE.codePointAt(i)!;
+      const cp = source.codePointAt(i)!;
       i += cp > 0xffff ? 2 : 1;
       if (cp >= CJK_START && cp <= CJK_END) {
         const slot = cp - CJK_START;

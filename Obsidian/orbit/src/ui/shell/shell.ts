@@ -10,10 +10,11 @@ import { arrange, type Line } from "../parts/menu/lines.ts";
 import { toast } from "../parts/toast/toast.ts";
 import type { Win } from "../life.ts";
 import type { Language, Words } from "../words.ts";
+import { openNote } from "./note.ts";
 import { presses } from "./press.ts";
 import { isUnsaid, pair, refusals } from "./refusal.ts";
-import { giftKey, stage, type Declared, type Seat } from "./stage.ts";
-import { reveal, taken, typeOf, viewOf } from "./view.ts";
+import { giftKey, stage, taken, type Declared, type Seat } from "./stage.ts";
+import { reveal, typeOf, viewOf } from "./view.ts";
 import { goes, intoMenu, linesOf, Ways, type AnyWay, type Offers } from "./ways.ts";
 
 const missing: Words = ["打开它还缺少内容：{what}", "Something is missing to open it: {what}"];
@@ -32,6 +33,7 @@ export class Shell extends Component {
   readonly #declared: ReadonlyMap<unknown, Declared>;
   readonly #pressed = presses(() => this.#running?.press());
   readonly #refused = refusals(() => this.#running, this.#pressed);
+  readonly #note: ReturnType<typeof openNote>;
   #attached: AbortController | null = null;
 
   constructor(plugin: Plugin, modules: readonly Module[], language: Language) {
@@ -48,6 +50,7 @@ export class Shell extends Component {
         if (at) this.#refused(error, at);
       },
     });
+    this.#note = openNote(plugin.app, this.host.life);
   }
 
   get #running(): Orbit | null { const now = this.#orbit.peek(); return now === null || Array.isArray(now) ? null : now as Orbit; }
@@ -61,6 +64,7 @@ export class Shell extends Component {
       return {
         host: this.host,
         get here() { return shell.here; },
+        get note() { return shell.#note(); },
         stay: until => {
           if (!shell.#running) throw notReady();
           return shell.#running.stay(shell.#running.me, AbortSignal.any([until, signal]));

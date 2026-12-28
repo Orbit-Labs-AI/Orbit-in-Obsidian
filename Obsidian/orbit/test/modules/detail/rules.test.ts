@@ -96,7 +96,7 @@ test("a key belongs to the input method first, then to the text, then to the row
   const keys = [[{ key: "Enter", mod: true }, "step"], [{ key: "k", mod: true }, "actions"], [{ key: "ArrowDown", alt: true }, "next"], [{ key: "ArrowUp", alt: true }, "previous"], [{ key: "ArrowLeft", alt: true }, "back"], [{ key: "z", mod: true }, "undo"]] as const;
   for (const [press, command] of keys) {
     strictEqual(commandOf(press, "page"), command);
-    strictEqual(commandOf(press, "row"), command === "next" || command === "previous" ? null : command);
+    strictEqual(commandOf(press, "row"), command === "next" ? "down" : command === "previous" ? "up" : command);
     strictEqual(commandOf(press, "text"), null);
     strictEqual(commandOf({ ...press, composing: true }, "page"), null);
   }

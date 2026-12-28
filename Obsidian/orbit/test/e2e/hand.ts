@@ -20,7 +20,7 @@ export class Hand {
   }
   async press(label: string, words: string, button: "left" | "right" = "left") {
     const find = (words: string) => {
-      const all = [...document.querySelectorAll<HTMLElement>("button, [role=menuitem], [role=option], .menu-item, .nav-file-title, .side-dock-ribbon-action, .suggestion-item")];
+      const all = [...document.querySelectorAll<HTMLElement>("button, [role=button], [role=menuitem], [role=option], .menu-item, .nav-file-title, .side-dock-ribbon-action, .suggestion-item")];
       const found = all.filter(one => one.getClientRects().length && (one.innerText.trim() === words || one.getAttribute("aria-label") === words)).at(-1);
       if (!found) return null;
       const { left, top, width, height } = found.getBoundingClientRect();
@@ -33,6 +33,10 @@ export class Hand {
   }
   async click(x: number, y: number, button: "left" | "right" = "left") {
     for (const type of ["mousePressed", "mouseReleased"]) await this.#send("Input.dispatchMouseEvent", { type, x, y, button, clickCount: 1 });
+  }
+  async clickOn(selector: string) {
+    const { left, top, height } = await this.run(selector => document.querySelector(selector)!.getBoundingClientRect().toJSON(), selector) as DOMRect;
+    await this.click(left + 12, top + height / 2);
   }
   async key(key: string, code = key, windowsVirtualKeyCode = 0, modifiers = 0) {
     for (const type of ["keyDown", "keyUp"]) await this.#send("Input.dispatchKeyEvent", { type, key, code, windowsVirtualKeyCode, modifiers });

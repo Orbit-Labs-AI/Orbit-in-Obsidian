@@ -1,4 +1,4 @@
-// The shell in the real Obsidian, in an isolated profile and vault, with a module of the tests: node test/ui/shell/obsidian.app.check.ts [ways|states|restart|phone] [folder for pictures]
+// The shell in the real Obsidian, in an isolated profile and vault, with a module of the tests: node test/ui/shell/obsidian.app.check.ts [ways|states|restart|note|phone] [folder for pictures]
 import assert from "node:assert/strict";
 import { writeFile } from "node:fs/promises";
 import { join, resolve } from "node:path";
@@ -57,7 +57,7 @@ const openWith = async (filter: string) => {
 };
 const steps: [string, () => Promise<void>][] = [];
 const step = (name: string, work: () => Promise<void>) => steps.push([name, work]);
-const session = await openOrbitApp({ name: "shell-" + scenario, deadlineMs: 170_000, seedFiles: {
+const session = await openOrbitApp({ name: "shell-" + scenario, deadlineMs: 170_000, seedFiles: { "Beta.md": "words in beta\n",
   "Alpha.md": "# Alpha\n\n```orbit-sample\nhello\n```\n", ".obsidian/hotkeys.json": JSON.stringify({ "orbit-old:open-list": [{ modifiers: ["Mod", "Shift"], key: "9" }] }),
 } });
 await withSample(session.pluginDir);
@@ -182,9 +182,56 @@ if (scenario === "ways") {
       await hand.until("the view is back", () => document.querySelector(".orbit-sample-words"));
     }
   });
+} else if (scenario === "note") {
+  const note = () => hand.run(async () => { const { orbit } = (window as any).app.plugins.plugins.orbit.running; return (await orbit.me.call(orbit.named("sample.look"), {})).out.note; });
+  const openAlpha = (mode: string) => hand.run(async mode => { const { workspace, vault } = (window as any).app; await workspace.getLeaf(false).openFile(vault.getAbstractFileByPath("Alpha.md"), { state: { mode, source: false } }); }, mode);
+  const select = (all: boolean) => hand.run(all => { const { editor } = (window as any).app.workspace.activeEditor; editor.focus(); if (all) editor.setSelection({ line: 0, ch: 0 }, { line: 0, ch: 5 }); else editor.setCursor(0); }, all);
+  step("no note is open, then one, and words are selected in the editor", async () => {
+    assert.equal(await note(), null);
+    await openAlpha("source");
+    assert.deepEqual(await note(), { path: "Alpha.md", selected: false });
+    await select(true);
+    assert.deepEqual(await note(), { path: "Alpha.md", selected: true });
+    await select(false);
+    assert.deepEqual(await note(), { path: "Alpha.md", selected: false });
+  });
+  step("the note and its selection stay in a dialog, in the sidebar and with the palette", async () => {
+    await select(true);
+    await choose(hand, "New sample");
+    await hand.until("the dialog stands", () => document.querySelector(".orbit-dialog input"));
+    await hand.run(() => { document.querySelector<HTMLElement>(".orbit-dialog input")!.focus(); });
+    assert.deepEqual(await note(), { path: "Alpha.md", selected: true });
+    await hand.press("close", "Close");
+    await choose(hand, "Open the sample side");
+    await hand.until("the side stands", shows, "Side");
+    assert.deepEqual(await note(), { path: "Alpha.md", selected: true });
+  });
+  step("words selected in the reading view count, also after the palette has taken the focus", async () => {
+    await openAlpha("preview");
+    await hand.until("it is read", () => document.querySelector(".markdown-preview-view h1"));
+    assert.deepEqual(await note(), { path: "Alpha.md", selected: false });
+    const words = await hand.run(() => { const { left, top, height } = document.querySelector(".markdown-preview-view h1")!.getBoundingClientRect(); return { x: left + 12, y: top + height / 2 }; });
+    for (const type of ["mousePressed", "mouseReleased", "mousePressed", "mouseReleased"].entries()) await session.host.cdp!.send("Input.dispatchMouseEvent", { type: type[1], ...words, button: "left", clickCount: type[0] < 2 ? 1 : 2 });
+    assert.equal(await hand.run(() => String(getSelection())), "Alpha");
+    assert.deepEqual(await note(), { path: "Alpha.md", selected: true });
+    await choose(hand, "A refused act");
+    await hand.until("the refusal is said", shows, "The sample does not allow this.");
+    assert.deepEqual(await note(), { path: "Alpha.md", selected: true });
+  });
+  step("in a second window it is the note there, and a tab that covers the note ends it", async () => {
+    const second = await other(session, () => hand.run(async () => { const { workspace, vault } = (window as any).app; await workspace.openPopoutLeaf().openFile(vault.getAbstractFileByPath("Beta.md")); }));
+    await second.until("the note stands there", shows, "in beta");
+    await second.clickOn(".cm-line, .markdown-preview-view p");
+    assert.deepEqual(await note(), { path: "Beta.md", selected: false });
+    await hand.run(async () => { const { workspace, vault } = (window as any).app; workspace.floatingSplit.children[0].win.close(); await vault.rename(vault.getAbstractFileByPath("Alpha.md"), "Gamma.md"); });
+    await hand.run(() => { const { workspace } = (window as any).app; workspace.setActiveLeaf(workspace.getLeavesOfType("markdown")[0], { focus: true }); });
+    assert.equal((await note())?.path, "Gamma.md");
+    await openWith("over");
+    assert.equal(await note(), null);
+  });
 } else {
   step("in Chinese, dark and on a phone the ways lead to the same", async () => {
-    await hand.run(() => { localStorage.setItem("language", "zh"); (window as any).app.changeTheme?.("obsidian"); });
+    await hand.run(() => { localStorage.setItem("language", "zh"); (window as any).app.vault.setConfig("theme", "obsidian"); return (window as any).app.vault.saveConfig?.(); });
     await session.host.cdp!.send("Emulation.setDeviceMetricsOverride", { width: 390, height: 780, deviceScaleFactor: 2, mobile: true });
     await hand.run(() => { setTimeout(() => (window as any).app.emulateMobile(true), 0); });
     await new Promise(done => setTimeout(done, 2500));

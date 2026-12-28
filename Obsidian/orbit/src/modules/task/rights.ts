@@ -28,8 +28,13 @@ export function assignments(current: readonly StoredAssignee[], who: Who, wrote:
 }
 export interface Actor { person: string; agent?: string; maintains?: boolean }
 export function allows(action: TaskAction, actor: Actor, task: Held, removed: readonly Assignee[] = []): boolean {
-  const row = taskRights[action], state = task.deleted ? "deleted" : task.archived ? "archived" : task.status;
-  if (!row.from.includes(state) || actor.agent && row.agent === "never") return false;
+  const state = task.deleted ? "deleted" : task.archived ? "archived" : task.status;
+  return taskRights[action].from.includes(state) && eligible(action, actor, task, removed);
+}
+
+export function eligible(action: TaskAction, actor: Actor, task: Held, removed: readonly Assignee[] = []): boolean {
+  const row = taskRights[action];
+  if (actor.agent && row.agent === "never") return false;
   const { person, agent } = actor;
   const self = removed.length > 0 && removed.every(one => one.person === person && (!agent || one.to === "agent" && one.agent === agent));
   if (agent && removed.length && !self) return false;

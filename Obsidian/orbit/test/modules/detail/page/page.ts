@@ -3,7 +3,7 @@ import { editorModule, fields, type FieldsService } from "../../../../src/contra
 import { createProject, projectModule } from "../../../../src/contracts/project.ts";
 import { createTask, submitTask, taskModule, tasks, updateTask, type TaskKey } from "../../../../src/contracts/task.ts";
 import { offer, Orbit, type Disk, type Host as Kernel, type Module } from "../../../../src/kernel/index.ts";
-import { screens, type Host } from "../../../../src/ui/index.ts";
+import { screens, state, type Host } from "../../../../src/ui/index.ts";
 import { pageHost } from "../../../ui/gallery/host.ts";
 import themes from "../../../ui/host/themes.json" with { type: "json" };
 import { kept, standIn } from "./fields.ts";
@@ -39,15 +39,18 @@ export async function start() {
   const writing = standIn as unknown as FieldsService;
   orbit = await Orbit.open(kernel(), modules, {
     person: "ada", language: around.host.language.value, workspace: { kind: team ? "team" : "solo", name: "Spring guide" },
-    services: [offer(screens, { host, here: host.home, open: async () => {}, lines: () => [], stay: signal => orbit.stay(orbit.me, signal), pressed: event => (event as Event | undefined)?.isTrusted ? orbit.press() : undefined }), offer(fields, writing)],
+    services: [offer(screens, { host, here: host.home, note: state(null), open: async () => {}, lines: () => [], stay: signal => orbit.stay(orbit.me, signal), pressed: event => (event as Event | undefined)?.isTrusted ? orbit.press() : undefined }), offer(fields, writing)],
   });
   await orbit.caughtUp();
   const { me } = orbit;
   const make = async (input: object): Promise<TaskKey[]> => [...(await me.call(createTask, input as never)).out.tasks];
   const project = async (name: string) => (await me.call(createProject, { name })).out.project;
-  Object.assign(window, { detail: {
-    orbit, me, make, project, wear, host, kept, errors: around.errors, waiting: around.waiting, speak: around.speak, tasks,
+  const bench = {
+    orbit, me, all: () => [...me.all(tasks)].map(row => row.key), make, project, wear, host, kept, errors: around.errors, waiting: around.waiting, speak: around.speak, tasks,
     open: (item: string, among?: string[]) => me.call(openItem, { item, ...(among && { among }) } as never).then(done => done.out), openNew: (values = {}) => me.call(openNew, { by: createTask.id, with: values } as never).then(done => done.out),
     change: (key: TaskKey, set: object) => me.call(updateTask, { tasks: [key], set } as never).then(() => null), submit: (key: TaskKey) => me.call(submitTask, { tasks: [key] }).then(() => null), get: (key: TaskKey) => { const row = me.get(tasks, key); return row && { title: row.title, status: row.status, due: row.due, tags: row.tags, priority: row.priority, parent: row.parent, assignees: row.assignees }; },
-  } });
+  };
+  Object.assign(window, { detail: bench });
+  return bench;
 }
+export type Bench = Awaited<ReturnType<typeof start>>;

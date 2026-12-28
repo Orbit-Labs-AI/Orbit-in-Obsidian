@@ -211,7 +211,7 @@ test("drafts persist on device after the first typing pause, survive crash, touc
   const box = seen.talk!(life).composer(fake.parent(), {
     label: "Comment",
     draft: key,
-    base: { text: "Base", revision: "rev-1" },
+    base: { text: "Base", revision: "r".repeat(1_600) },
     send: async () => ({ done: true }),
   });
 
