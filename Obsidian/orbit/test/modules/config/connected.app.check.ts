@@ -145,7 +145,7 @@ if (scenario === "first") {
     await pane.until("the cause is said", found, "This feature is off.");
     await walk("Switch it on");
     await pane.key("Enter", "Enter", 13);
-    await pane.until("it is on", () => "orbit:card.refresh" in (window as any).app.commands.commands);
+    await hand.until("it is on", () => "orbit:card.refresh" in (window as any).app.commands.commands);
     assert.equal(await pane.run(() => document.querySelector<HTMLInputElement>(".orbit-setting-find input")!.value), "link card missing");
   });
   step("an action is done from there, and an empty search shows the pages again", async () => {
@@ -155,7 +155,7 @@ if (scenario === "first") {
     await type("open the cards");
     await walk("Open the cards");
     await pane.key("Enter", "Enter", 13);
-    await pane.until("the view stands", shows, "cards stand here");
+    await hand.until("the view stands", shows, "cards stand here");
   });
 } else if (scenario === "kept") {
   step("the command opens the list of pages, with nothing about a team", async () => {
