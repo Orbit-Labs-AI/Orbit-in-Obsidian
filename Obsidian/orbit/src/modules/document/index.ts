@@ -26,6 +26,7 @@ import {
 import { RegisterIndex, type FileRecord } from "./index-state.ts";
 import { assertValidPath, findFileInfo, isFolderOnDisk, normalizePath, samePath } from "./paths.ts";
 import {
+  canRestore,
   parseSnapshot,
   planLiveFileChange,
   planStartupReconciliation,
@@ -177,30 +178,39 @@ export default implement(documentModule, context => {
     }
   };
 
-  const scheduleMergeDuplicates = (): void => {
-    const merges = index.pendingAliasSyncFor(context.device);
-    if (merges.length === 0 || context.signal.aborted) return;
-    void context.work.once("document:merge", "soon", async speaker => {
-      syncIndexFromStore();
-      const pending = index.pendingAliasSyncFor(context.device);
-      if (pending.length === 0) return;
-      for (const part of chunk(pending, MAX_BATCH)) {
-        await speaker.call(updateRegister, { merged: part });
-      }
-    });
+  const pendingRestores = new Set<FileKey>();
+  const scheduleRepairs = (touched: ReadonlySet<FileKey>): void => {
+    for (const key of touched) {
+      if (index.rowOf(key)?.missingAt && canRestore(index, vault, key)) pendingRestores.add(key);
+    }
+    if (!pendingRestores.size && !index.pendingAliasSyncFor(context.device).length) return;
+    context.work.once("repair", "soon", () =>
+      context.work.run({ keys: [RECONCILE], lane: "now" }, async speaker => {
+        syncIndexFromStore();
+        const restored: string[] = [];
+        for (const key of pendingRestores) {
+          if (index.rowOf(key)?.missingAt && canRestore(index, vault, key)) restored.push(index.rowOf(key)!.path);
+        }
+        pendingRestores.clear();
+        for (const part of chunk(restored, MAX_BATCH)) await speaker.call(updateRegister, { restored: part });
+        syncIndexFromStore();
+        for (const part of chunk(index.pendingAliasSyncFor(context.device), MAX_BATCH)) await speaker.call(updateRegister, { merged: part });
+      }));
   };
 
   const applyPlan = async (plan: ReconcilePlan, speaker: Speaker, afterEdit = false): Promise<void> => {
-    const total = plan.moved.length + plan.deleted.length + plan.restored.length + plan.merged.length;
+    const total = plan.moved.length + plan.deleted.length + plan.missing.length + plan.restored.length + plan.merged.length;
     if (total > 0) {
       if (total <= MAX_BATCH) {
         await speaker.call(updateRegister, {
           ...(plan.moved.length ? { moved: plan.moved } : {}),
           ...(plan.deleted.length ? { deleted: plan.deleted } : {}),
+          ...(plan.missing.length ? { missing: plan.missing } : {}),
           ...(plan.restored.length ? { restored: plan.restored } : {}),
           ...(plan.merged.length ? { merged: plan.merged } : {}),
         });
       } else {
+        for (const part of chunk(plan.missing, MAX_BATCH)) await speaker.call(updateRegister, { missing: part });
         for (const part of chunk(plan.deleted, MAX_BATCH)) await speaker.call(updateRegister, { deleted: part });
         for (const part of chunk(plan.moved, MAX_BATCH)) await speaker.call(updateRegister, { moved: part });
         for (const part of chunk(plan.restored, MAX_BATCH)) await speaker.call(updateRegister, { restored: part });
@@ -335,7 +345,7 @@ export default implement(documentModule, context => {
     }
 
     scheduleSnapshot();
-    scheduleMergeDuplicates();
+    scheduleRepairs(touchedKeys);
     if (touchedKeys.size > 0 || movedList.length > 0) {
       emitChange({ moved: movedList, keys: [...touchedKeys] });
     }
@@ -356,6 +366,7 @@ export default implement(documentModule, context => {
   const startupHasWrites =
     startupPlan.moved.length > 0
     || startupPlan.deleted.length > 0
+    || startupPlan.missing.length > 0
     || startupPlan.restored.length > 0
     || startupPlan.merged.length > 0;
   if (startupPlan.snapshotDirty) snapshotDirty = true;
@@ -418,14 +429,17 @@ export default implement(documentModule, context => {
     map.set(path, key);
   };
 
-  const writeGroupState = (tx: Tx, canonicalKey: FileKey, path: string, gone: boolean): void => {
+  const writeGroupState = (tx: Tx, canonicalKey: FileKey, path: string, gone: boolean, inferred = false): void => {
     const members = index.groupMembers(canonicalKey);
     for (const member of members) {
       const row = tx.get(registeredFiles, member);
       if (!row) continue;
-      const patch: { path?: string; gone?: boolean; sameAs?: FileKey | null } = {};
+      const patch: { path?: string; gone?: boolean; missingAt?: string | null; sameAs?: FileKey | null } = {};
       if (row.path !== path) patch.path = path;
-      if (row.gone !== gone) patch.gone = gone;
+      if (row.gone !== gone) {
+        patch.gone = gone;
+        patch.missingAt = inferred ? path : null;
+      }
       if (member === canonicalKey) {
         if (row.sameAs !== null) patch.sameAs = null;
       } else if (row.sameAs !== canonicalKey) {
@@ -461,7 +475,7 @@ export default implement(documentModule, context => {
             if (member === existing) continue;
             const row: FileRecord | undefined = tx.get(registeredFiles, member);
             if (row && (row.sameAs !== existing || row.path !== storedPath || row.gone)) {
-              tx.change(registeredFiles, member, { sameAs: existing, path: storedPath, gone: false });
+              tx.change(registeredFiles, member, { sameAs: existing, path: storedPath, gone: false, missingAt: null });
               noteTxTouch(member);
             }
           }
@@ -564,7 +578,8 @@ export default implement(documentModule, context => {
 
         const resolvedDeletes: { readonly key: FileKey; readonly path: string }[] = [];
         const deletingKeys = new Set<FileKey>();
-        for (const rawPath of input.deleted ?? []) {
+        const missing = new Set(input.missing);
+        for (const rawPath of [...(input.deleted ?? []), ...missing]) {
           const clean = normalizePath(rawPath);
           if (!clean) continue;
           const key = liveKeyInTx(tx, clean);
@@ -583,7 +598,7 @@ export default implement(documentModule, context => {
         }
 
         for (const { key, path } of resolvedDeletes) {
-          writeGroupState(tx, key, path, true);
+          writeGroupState(tx, key, path, true, missing.has(path));
           deletedCount++;
         }
 
@@ -616,7 +631,8 @@ export default implement(documentModule, context => {
             tx.change(registeredFiles, targetKey, { sameAs: null });
             noteTxTouch(targetKey);
           }
-          const patch: { path?: string; gone?: boolean; sameAs?: FileKey | null } = {};
+          const patch: { path?: string; gone?: boolean; missingAt?: string | null; sameAs?: FileKey | null } = {};
+          if (aliasRow.missingAt !== targetRow.missingAt) patch.missingAt = targetRow.missingAt;
           if (aliasRow.sameAs !== targetKey) patch.sameAs = targetKey;
           if (aliasRow.path !== targetRow.path) patch.path = targetRow.path;
           if (aliasRow.gone !== targetRow.gone) patch.gone = targetRow.gone;

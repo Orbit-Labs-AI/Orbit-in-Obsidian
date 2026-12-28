@@ -150,7 +150,12 @@ test("while Orbit was closed: clear single rename and clear 500-note folder move
   const kTwinB = (await world.finish(device.orbit.me.call(ensureFile, { path: "Notes/TwinB.md" }))).out.file;
   const kGone = (await world.finish(device.orbit.me.call(ensureFile, { path: "Notes/Gone.md" }))).out.file;
   const kComeBack = (await world.finish(device.orbit.me.call(ensureFile, { path: "Notes/ComeBack.md" }))).out.file;
-  const kNeverSeen = (await world.finish(device.orbit.me.call(ensureFile, { path: "Notes/StillSyncing.md" }))).out.file;
+  const peer = new VaultDevice(world, [], "peer");
+  peer.vault.seed("Notes/StillSyncing.md", "not here yet", 4200);
+  await peer.open();
+  const kNeverSeen = (await world.finish(peer.orbit.me.call(ensureFile, { path: "Notes/StillSyncing.md" }))).out.file;
+  const hub = new Hub(world);
+  for (const d of [peer, device]) await world.finish(hub.meet(d, "sync"));
   const packKeys: [FileKey, string][] = [];
   for (let i = 0; i < 500; i++) {
     const oldPath = `Docs/Pack/file-${String(i).padStart(3, "0")}.md`;
@@ -198,6 +203,23 @@ test("while Orbit was closed: clear single rename and clear 500-note folder move
 
   strictEqual(expectState(reg.about(kNeverSeen), "on-its-way").path, "Notes/StillSyncing.md");
   deepStrictEqual(device.orbit.problems, []);
+});
+
+test("an offline edit stays put if no other file carries the earlier size and time", async () => {
+  const world = new World(45);
+  const d = new VaultDevice(world);
+  d.vault.seed("A.md", "first", 1000);
+  await d.open();
+  const { out } = await world.finish(d.orbit.me.call(ensureFile, { path: "A.md" }));
+  await world.finish(d.orbit.still());
+  await d.close();
+  d.vault.seed("A.md", "revision", 2000);
+  await d.open();
+  strictEqual((await d.register()).keyOf("A.md"), out.file);
+  await d.close();
+  d.vault.renameSilent("A.md", "B.md");
+  await d.open();
+  strictEqual((await d.register()).keyOf("B.md"), out.file);
 });
 
 test("external delete+create pair in one filesChanged batch with matching unique metadata is recognized as a move", async () => {

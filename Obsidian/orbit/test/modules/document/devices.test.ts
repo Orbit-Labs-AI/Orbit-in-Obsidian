@@ -157,6 +157,55 @@ test("three devices apart give the same file three keys and all three converge a
   }
 });
 
+test("an explicit deletion arriving before the file leaves is not echoed as a restoration", async () => {
+  const world = new World(52);
+  const hub = new Hub(world);
+  const ada = new VaultDevice(world, [], "ada");
+  const bob = new VaultDevice(world, [], "bob");
+  for (const d of [ada, bob]) {
+    d.vault.seed("Old.md", "old", 1000);
+    await d.open();
+  }
+  const { out: { file } } = await world.finish(ada.orbit.me.call(ensureFile, { path: "Old.md" }));
+  for (const d of [ada, bob]) await world.finish(hub.meet(d, "sync"));
+  ada.vault.remove("Old.md", { is: "typed" });
+  await world.finish(ada.orbit.still());
+  for (const d of [ada, bob]) await world.finish(hub.meet(d, "sync"));
+  await world.finish(bob.orbit.still());
+  bob.vault.remove("Old.md", { is: "carrier" });
+  await world.finish(bob.orbit.still());
+  strictEqual((await bob.register()).about(file).is, "deleted");
+});
+
+test("an inferred deletion cannot hide a move whose file is still travelling", async () => {
+  const world = new World(51);
+  const hub = new Hub(world);
+  const ada = new VaultDevice(world, [], "ada");
+  const bob = new VaultDevice(world, [], "bob");
+  for (const d of [ada, bob]) {
+    d.vault.seed("Before.md", "before", 1000);
+    await d.open();
+  }
+  const meet = async () => {
+    for (const d of [ada, bob]) {
+      await world.finish(hub.meet(d, "sync"));
+      await world.finish(d.orbit.still());
+    }
+  };
+  const { out: { file } } = await world.finish(ada.orbit.me.call(ensureFile, { path: "Before.md" }));
+  await meet();
+  ada.vault.rename("Before.md", "After.md");
+  await world.finish(ada.orbit.still());
+  bob.vault.remove("Before.md", { is: "other" });
+  await world.finish(bob.orbit.still());
+  await meet();
+  const reg = await bob.register();
+  strictEqual(expectState(reg.about(file), "on-its-way").path, "After.md");
+  bob.vault.create("After.md", "before", { is: "carrier" }, 5000);
+  await world.finish(bob.orbit.still());
+  strictEqual(expectState(reg.about(file), "here").path, "After.md");
+});
+
 test("undo and crash recovery keep the register consistent", async () => {
   const world = new World(32);
   const device = new VaultDevice(world);

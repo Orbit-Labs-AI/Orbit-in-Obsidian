@@ -22,7 +22,8 @@ Declared in `Obsidian/orbit/src/contracts/document.ts`:
 - Agents can ask for keys, but cannot report moves, deletions, merges or device snapshots. Each batch uses the paths before the batch, including swaps. The next batch waits for the previous write.
 - Edits update the device snapshot in memory. It is saved after two quiet seconds or when Obsidian sends `leaving`.
 - Live renames and folder moves from Obsidian, external tools, or Orbit modules are recorded in one act; renames arriving from another device (`origin.is === "carrier"`) are never written a second time.
-- On startup, previously seen files missing from disk are matched against new unregistered files using only path structure and file metadata (`bytes`, `changed`), without reading note contents. Clear single-file renames and folder moves keep their keys; ambiguous cases become `deleted` and new.
+- On startup, a missing file and a changed size or modification time both trigger a search for a move. A unique match can be at an occupied path, including a swap. With no other match an in-place edit keeps its key. Orbit reads no note contents.
+- An inferred absence (`missingAt`) applies only to the path checked. A concurrent move takes precedence. If the file is back, Orbit restores it without restarting. An explicit deletion is not reversed just because another device still has its copy.
 - Files synced from other devices that have not reached this device yet report `on-its-way` rather than `deleted`.
 - When two offline devices assign different keys to the same file, both keys stay valid forever, resolve to the same canonical key and current path, and follow subsequent renames, deletions, and restores together.
 - When a deleted file comes back to its former path, it regains its old key.

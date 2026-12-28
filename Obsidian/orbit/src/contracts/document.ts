@@ -62,8 +62,9 @@ export const registeredFiles = collection({
     path: filePath,
     gone: flag({ en: "Whether the file was deleted from the vault", zh: "文件是否已从仓库删除" }),
     sameAs: maybe(fileKey),
+    missingAt: maybe(filePath),
   },
-  quiet: ["path", "gone", "sameAs"],
+  quiet: ["path", "gone", "missingAt", "sameAs"],
 });
 
 export const fileSnapshot = collection({
@@ -136,7 +137,7 @@ export const ensureFile = operation({
     file: fileKey,
     created: flag({ en: "True when a new key was created", zh: "新建编号时为真" }),
   }),
-  writes: [writes(registeredFiles, { create: true, fields: ["path", "gone", "sameAs"] })],
+  writes: [writes(registeredFiles, { create: true, fields: ["path", "gone", "missingAt", "sameAs"] })],
   says: ({ path }, language) => (language === "zh" ? `登记文件“${path}”` : `Register file "${path}"`),
   example: { input: { path: "Notes/Plan.md" } },
 });
@@ -172,6 +173,7 @@ export const updateRegister = operation({
   input: shape({
     moved: maybe(list(shape({ from: filePath, to: filePath }), 5_000)),
     deleted: maybe(list(filePath, 5_000)),
+    missing: maybe(list(filePath, 5_000)),
     restored: maybe(list(filePath, 5_000)),
     merged: maybe(list(shape({ alias: fileKey, into: fileKey }), 5_000)),
   }),
@@ -181,9 +183,9 @@ export const updateRegister = operation({
     restored: whole(0, 5_000),
     merged: whole(0, 5_000),
   }),
-  writes: [writes(registeredFiles, { fields: ["path", "gone", "sameAs"] })],
-  says: ({ moved, deleted, restored, merged }, language) => {
-    const count = (moved?.length ?? 0) + (deleted?.length ?? 0) + (restored?.length ?? 0) + (merged?.length ?? 0);
+  writes: [writes(registeredFiles, { fields: ["path", "gone", "missingAt", "sameAs"] })],
+  says: ({ moved, deleted, missing, restored, merged }, language) => {
+    const count = (moved?.length ?? 0) + (deleted?.length ?? 0) + (missing?.length ?? 0) + (restored?.length ?? 0) + (merged?.length ?? 0);
     return language === "zh" ? `更新 ${count} 项文件登记` : `Update ${count} file register entries`;
   },
 });

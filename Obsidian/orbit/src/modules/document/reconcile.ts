@@ -1,7 +1,7 @@
 import type { FileKey } from "../../contracts/document.ts";
 import type { FileChange, FileInfo, Files } from "../../kernel/index.ts";
 import type { RegisterIndex } from "./index-state.ts";
-import { basename, dirname, extname, findFileInfo, isUnderFolder, normalizePath, rebasePath } from "./paths.ts";
+import { basename, dirname, extname, findFileInfo, isUnderFolder, normalizePath, rebasePath, samePath } from "./paths.ts";
 
 export type SnapshotEntry = readonly [path: string, bytes: number, changed: number];
 
@@ -102,6 +102,7 @@ export interface MovePair {
 export interface ReconcilePlan {
   readonly moved: readonly MovePair[];
   readonly deleted: readonly string[];
+  readonly missing: readonly string[];
   readonly restored: readonly string[];
   readonly merged: readonly { readonly alias: FileKey; readonly into: FileKey }[];
   readonly snapshotDirty: boolean;
@@ -263,6 +264,12 @@ export function matchOfflineMoves(
   return { moved, deleted };
 }
 
+export function canRestore(index: RegisterIndex, vault: Files | undefined, key: FileKey): boolean {
+  const row = index.rowOf(key);
+  return !!row?.gone && !index.hasLivePath(row.path) && index.deletedKeyOf(row.path) === key &&
+    (!!row.missingAt && !samePath(row.missingAt, row.path) || !!findFileInfo(vault, row.path));
+}
+
 export function planStartupReconciliation(
   index: RegisterIndex,
   snapshot: SnapshotMap,
@@ -271,35 +278,30 @@ export function planStartupReconciliation(
 ): ReconcilePlan {
   const merged = index.pendingAliasSyncFor(deviceId);
   if (!vault) {
-    return { moved: [], deleted: [], restored: [], merged, snapshotDirty: false, diskTouched: false };
+    return { moved: [], deleted: [], missing: [], restored: [], merged, snapshotDirty: false, diskTouched: false };
   }
 
   const missing: MissingEntry[] = [];
+  const doubtful = new Map<string, FileInfo>();
   const restored: string[] = [];
   let snapshotDirty = false;
 
   index.forEachLiveCanonical((key, path) => {
     const exact = vault.get(path);
     const info = exact ? (exact.folder ? undefined : exact) : findFileInfo(vault, path);
-    if (info) {
-      if (!snapshot.matches(key, path, info.bytes, info.changed)) {
-        snapshot.set(key, path, info.bytes, info.changed);
-        snapshotDirty = true;
-      }
-      return;
-    }
+    if (info && snapshot.matches(key, path, info.bytes, info.changed)) return;
     const prev = snapshot.get(key);
     if (prev && prev[0] === path) {
       missing.push({ key, path, bytes: prev[1], changed: prev[2] });
+      if (info) doubtful.set(path.normalize("NFC"), info);
+    } else if (info) {
+      snapshot.set(key, path, info.bytes, info.changed);
+      snapshotDirty = true;
     }
   });
 
-  index.forEachDeletedCanonical((_key, path) => {
-    if (index.hasLivePath(path)) return;
-    const exact = vault.get(path);
-    if (exact ? !exact.folder : Boolean(findFileInfo(vault, path))) {
-      restored.push(path);
-    }
+  index.forEachDeletedCanonical((key, path) => {
+    if (canRestore(index, vault, key)) restored.push(path);
   });
 
   let moved: MovePair[] = [];
@@ -307,21 +309,31 @@ export function planStartupReconciliation(
   if (missing.length > 0) {
     const appeared: FileInfo[] = [];
     const liveDiskFolders = new Set<string>();
-    const restoredSet = new Set(restored);
     for (const info of vault.all()) {
       if (info.folder) continue;
       const clean = normalizePath(info.path);
       if (!clean) continue;
       addAncestors(liveDiskFolders, clean);
-      if (index.hasLivePath(clean) || index.hasDeletedPath(clean) || restoredSet.has(clean)) continue;
+      if (index.hasLivePath(clean) && !doubtful.has(clean.normalize("NFC"))) continue;
       appeared.push(clean === info.path ? info : { ...info, path: clean });
     }
     const matched = matchOfflineMoves(missing, appeared, liveDiskFolders);
     moved = matched.moved;
-    deleted = matched.deleted;
+    const targets = new Set(moved.map(move => move.to.normalize("NFC")));
+    for (const path of matched.deleted) {
+      const normalized = path.normalize("NFC");
+      const info = doubtful.get(normalized);
+      if (!info || targets.has(normalized)) {
+        deleted.push(path);
+      } else {
+        const key = index.keyOf(path)!;
+        snapshot.set(key, path, info.bytes, info.changed);
+        snapshotDirty = true;
+      }
+    }
   }
 
-  return { moved, deleted, restored, merged, snapshotDirty, diskTouched: false };
+  return { moved, deleted: [], missing: deleted, restored, merged, snapshotDirty, diskTouched: false };
 }
 
 export function planLiveFileChange(
@@ -383,6 +395,7 @@ export function planLiveFileChange(
     }
   }
 
+  const inferred = new Set<string>();
   const localDeletedMissing: MissingEntry[] = [];
   const localAppeared: FileInfo[] = [];
   const movedTargets = new Set<string>();
@@ -437,6 +450,7 @@ export function planLiveFileChange(
       if (!liveKey) continue;
       const livePath = index.rowOf(liveKey)?.path ?? path;
       if (movedFromOriginal.has(livePath)) continue;
+      if (entry.origin.is === "other") inferred.add(livePath);
       const prev = snapshot.get(liveKey);
       if (prev && prev[0] === livePath) {
         localDeletedMissing.push({ key: liveKey, path: livePath, bytes: prev[1], changed: prev[2] });
@@ -479,5 +493,8 @@ export function planLiveFileChange(
     }
   }
 
-  return { moved, deleted, restored, merged: [], snapshotDirty, diskTouched };
+  return {
+    moved, deleted: deleted.filter(path => !inferred.has(path)), missing: deleted.filter(path => inferred.has(path)),
+    restored, merged: [], snapshotDirty, diskTouched,
+  };
 }
