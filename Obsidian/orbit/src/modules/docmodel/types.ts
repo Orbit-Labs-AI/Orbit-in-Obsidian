@@ -1,6 +1,6 @@
 import type { NoteCandidate, NoteRefusal, NoteWhy } from "../../contracts/docmodel.ts"
-import type { By, Pages } from "../../kernel/index.ts"
-import type { Place, Spot, Step, Version } from "../../shared/markdown/place.ts"
+import type { By, Caller, Pages } from "../../kernel/index.ts"
+import type { Place, Spot, Version } from "../../shared/markdown/place.ts"
 import type { Block, Change, MarkdownTree, Span } from "../../shared/markdown/tree.ts"
 
 declare const proven: unique symbol
@@ -52,14 +52,11 @@ export interface Host {
   readonly pages: Pages
   readonly signal: AbortSignal
   readonly guards: () => readonly Guard[]
-  readonly intents: { get(key: string): Intent | undefined; set(key: string, intent: Intent): Promise<void> }
+  readonly intents: { get(key: string): Intent | undefined; set(key: string, intent: Intent, from: Caller | undefined): Promise<void> }
   exists(path: string): boolean
   /** The lasting key of a note, if it has one. */
   keyOf(path: string): string | null
 }
-
-/** One step of an open or closed note from one text to the next. */
-export interface Advance { readonly path: string; readonly before: MarkdownTree; readonly after: MarkdownTree; readonly moves: readonly Step[] | null; readonly by: By | "typed" | "outside" }
 
 export interface PatchRequest {
   readonly path: string
@@ -67,12 +64,15 @@ export interface PatchRequest {
   readonly edits: readonly Edit[]
   readonly by: By
   readonly key?: string | undefined
+  /** Whose call this is, for what is kept under its key. */
+  readonly from?: Caller | undefined
   readonly dryRun?: boolean | undefined
 }
 export interface WriteRequest {
   readonly path: string
   readonly by: By
   readonly key?: string | undefined
+  readonly from?: Caller | undefined
   readonly module: string
   readonly undo: "own step" | "none"
   make(tree: MarkdownTree): readonly Change[]

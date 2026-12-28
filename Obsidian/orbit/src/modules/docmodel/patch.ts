@@ -276,17 +276,34 @@ function spills(before: MarkdownTree, after: MarkdownTree, moves: Edits, named: 
 }
 
 const unitsIn = (tree: MarkdownTree, from: number, to: number) => [...tree.blocks(from, to)].filter(block => isUnit(tree, block) && tree.locate(block).own.from >= from && tree.locate(block).own.to <= to)
-const breaks = (before: MarkdownTree, after: MarkdownTree, moves: Edits, inside: Span | null) =>
-  inside !== null && unitsIn(before, inside.from, inside.to).map(block => pathOf(before, block)).join() !== unitsIn(after, moves.mapPos(inside.from, -1), moves.mapPos(inside.to, 1)).map(block => pathOf(after, block)).join()
+const breaks = (before: MarkdownTree, after: MarkdownTree, inside: Span, now: Span) =>
+  unitsIn(before, inside.from, inside.to).map(block => pathOf(before, block)).join() !== unitsIn(after, now.from, now.to).map(block => pathOf(after, block)).join()
 
 /** A cell edit must keep the row's cell count, the column name unique, and every sibling cell unchanged. */
-function cellSpills(after: MarkdownTree, moves: Edits, check: NonNullable<Step["cellCheck"]>): boolean {
-  const units = unitsIn(after, moves.mapPos(check.row.from, -1), moves.mapPos(check.row.to, 1))
+function cellSpills(after: MarkdownTree, now: Span, check: NonNullable<Step["cellCheck"]>): boolean {
+  const units = unitsIn(after, now.from, now.to)
   const row = units.length === 1 ? units[0] : null
   if (!row || row.kind !== "row" || row.children.length !== check.beforeCells.length) return true
   const looked = cellByColumn(after, row, check.col)
   if (looked.state !== "ok") return true
   return row.children.some((cell, i) => cell !== looked.cell && after.source(cell) !== check.beforeCells[i])
+}
+
+/** Where a block is afterwards, without what the other edits have put directly before or behind it. */
+function seatOf({ from, to }: Span, own: readonly Change[], all: readonly Change[], moves: Edits): Span {
+  const beside = (at: number) => all.reduce((sum, change) => sum + (change.from === at && change.to === at && !own.includes(change) ? change.insert.length : 0), 0)
+  return { from: moves.mapPos(from, -1) + beside(from), to: moves.mapPos(to, 1) - beside(to) }
+}
+
+/** The run of blocks that several edits have changed, as it was. */
+function wayBack(before: MarkdownTree, after: MarkdownTree): Edit[] {
+  const [was, now] = middle(before, after), text = was.to > was.from ? before.text.slice(was.from, was.to) : ""
+  const run = after.roots.filter(root => { const { from, to } = after.locate(root); return from >= now.from && to <= now.to })
+  if (run.length) { const at = placeOf(after, HERE, spotOf(run)); return [text ? { do: "replace", at, text } : { do: "remove", at }] }
+  if (!text) return []
+  const next = after.roots.findIndex(root => after.locate(root).from >= now.from), last = after.roots.at(next < 0 ? -1 : next - 1), isFirst = next === 0
+  if (isFirst || !last) return [{ do: "insert", at: isFirst ? placeOf(after, HERE, spotOf([after.roots[0]!])) : HERE as string as Place, where: isFirst ? "before" : "end", text }]
+  return [{ do: "insert", at: placeOf(after, HERE, spotOf([last])), where: "after", text }]
 }
 
 function reads(after: MarkdownTree, landed: Landed, fresh: Step["fresh"]): boolean {
@@ -348,7 +365,12 @@ export function verify(tree: MarkdownTree, changes: readonly Change[], guards: r
   const landed: Landed = change => seats.get(change)!
   if (spills(tree, after, moves, named)) return { refused: [{ edit: 0, why: "spills" }] }
   if (extra.steps) {
-    if (!reads(after, landed, extra.steps.flatMap(s => s.fresh)) || extra.steps.some(s => breaks(tree, after, moves, s.inside) || (s.cellCheck !== undefined && cellSpills(after, moves, s.cellCheck))))
+    const isSpilt = ({ inside, changes: own, cellCheck }: Step) => {
+      if (!inside) return false
+      const now = seatOf(inside, own, sorted, moves)
+      return breaks(tree, after, inside, now) || (cellCheck !== undefined && cellSpills(after, now, cellCheck))
+    }
+    if (!reads(after, landed, extra.steps.flatMap(s => s.fresh)) || extra.steps.some(isSpilt))
       return { refused: [{ edit: 0, why: "spills" }] }
   }
 
@@ -358,7 +380,7 @@ export function verify(tree: MarkdownTree, changes: readonly Change[], guards: r
     if (built === null) return { refused: [{ edit: 0, why: "broken" }] }
     raw = built
   }
-  const back = extra.steps ? extra.steps.toReversed().flatMap(s => s.back(after, moves, landed)) : []
+  const [only, more] = extra.steps ?? [], back = only && !more ? only.back(after, moves, landed) : wayBack(tree, after)
   return { changes: sorted, moves, after, back, ...(raw !== undefined && { raw }) }
 }
 

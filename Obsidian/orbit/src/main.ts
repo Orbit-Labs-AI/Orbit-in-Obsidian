@@ -43,8 +43,10 @@ export default class OrbitPlugin extends Plugin {
       import("./ui/shell/shell.ts"),
       import("./ui/editor-fields.ts"),
       import("./platform/services/settings-tab.ts"),
-    ]).then(async ([{ start }, { modules }, { createHostServices, mergeSetup }, { Shell }, { createEditorServices }, { createObsidianSettingsTab }]) => {
+      import("./ui/note-layer/index.ts"),
+    ]).then(async ([{ start }, { modules }, { createHostServices, mergeSetup }, { Shell }, { createEditorServices }, { createObsidianSettingsTab }, { noteLayer }]) => {
       if (this.#closing) return;
+      this.registerEditorExtension(noteLayer);
       const shell = this.shell = this.addChild(new Shell(this, modules, language));
       const services = await createHostServices({
         app: this.app,

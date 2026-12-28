@@ -1,5 +1,5 @@
-import type { By, Pane, PageNow } from "../../kernel/index.ts"
-import { find, Moves, read, spanOf, spotOf } from "../../shared/markdown/place.ts"
+import type { By, Caller, Pane, PageNow } from "../../kernel/index.ts"
+import { find, idOf, Moves, placeOf, read, spanOf, spotOf } from "../../shared/markdown/place.ts"
 import type { Place, Spot, Step, Version } from "../../shared/markdown/place.ts"
 import { parse, reparse } from "../../shared/markdown/parser.ts"
 import { cellByColumn } from "../../shared/markdown/table.ts"
@@ -10,8 +10,8 @@ import { asMirror, asOneStep, editsSince, lastEdit, type Edited } from "../../ui
 import { fileWith, minimalChange } from "./diff.ts"
 import { checked, plan } from "./patch.ts"
 import type { Plan, PrepareRaw } from "./patch.ts"
-import { asCandidates, asProven, proveById, proveFollow, proveInSource } from "./prove.ts"
-import type { Advance, Host, Intent, No, Patched, PatchRequest, Proven, Refused, Why, WriteRequest } from "./types.ts"
+import { asCandidates, asProven, HERE, proveById, proveFollow, proveInSource } from "./prove.ts"
+import type { Host, Intent, No, Patched, PatchRequest, Proven, Refused, Why, WriteRequest } from "./types.ts"
 
 const told = new WeakMap<MarkdownTree, Version>()
 export function versionOf(tree: MarkdownTree): Version {
@@ -20,14 +20,14 @@ export function versionOf(tree: MarkdownTree): Version {
   return version
 }
 
-const VERSIONS = 16, CHARACTERS = 8_000_000, EDITS = 10_000, TRIES = 20
+const VERSIONS = 16, CHARACTERS = 8_000_000, EDITS = 10_000, TRIES = 8
 /** What led from one version to the next. `isExact`: keys that somebody pressed; otherwise two texts were compared, which can take one of two equal blocks for the other. */
 interface Way { readonly steps: Step[]; readonly isExact: boolean }
 interface Link { readonly tree: MarkdownTree; readonly way: Way | null }
 interface Live { tree: MarkdownTree; readonly past: Link[]; readonly marks: WeakMap<Pane, Edited> }
 
 type Made = Plan | { readonly refused: readonly Refused[] }
-interface Job { readonly by: By; readonly module: string; readonly key?: string | undefined; readonly request: string; readonly quiet?: boolean; readonly dryRun?: boolean | undefined }
+interface Job { readonly by: By; readonly module: string; readonly key?: string | undefined; readonly from?: Caller | undefined; readonly request: string; readonly quiet?: boolean; readonly dryRun?: boolean | undefined }
 interface Before { readonly intent: Intent }
 
 const textOf = ({ raw, panes }: PageNow): string => panes[0]?.state.doc.toString() ?? new FileText(raw).text
@@ -67,27 +67,27 @@ function standing(tree: MarkdownTree, spot: Spot): string | null {
   return words.length ? JSON.stringify(words) : null
 }
 
-/** A comparison of two texts carries a block only if it stands unchanged between the same neighbours, and its words nowhere else. */
+/** A comparison of two texts carries a block only if it stands unchanged between the same neighbours, and its words nowhere else; or by its `^id`. */
 function carry(before: MarkdownTree, after: MarkdownTree, spot: Spot, { steps, isExact }: Way): Proven {
   const next = proveFollow(before, after, spot, new Moves(steps))
   if (isExact || !("at" in next) || next.by === "id") return next
+  const id = spot.blocks.length === 1 ? idOf(before, spot.blocks[0]) : undefined, [named, more] = id ? after.named(id) : []
+  if (named && !more && named === next.at.blocks[0] && before.named(id!).length === 1) return asProven({ ...next, by: "id" })
   const was = standing(before, spot)
   return next.state === "same" && was !== null && was === standing(after, next.at) ? next : asProven({ state: "unsure", candidates: [next.at] })
 }
 
 export class Notes {
   readonly #host: Host
-  readonly #tell: (step: Advance) => void
   readonly #live = new Map<string, Live>()
-  constructor(host: Host, tell: (step: Advance) => void = () => {}) { this.#host = host; this.#tell = tell }
+  constructor(host: Host) { this.#host = host }
 
-  #advance(path: string, live: Live, after: MarkdownTree, way: Way | null, by: Advance["by"]) {
+  #advance(live: Live, after: MarkdownTree, way: Way | null) {
     const { past, tree: before } = live, last = past.at(-1)
     if (last?.way?.isExact && way?.isExact && !told.has(before)) last.way.steps.push(...way.steps)
     else if (last || told.has(before)) past.push({ tree: before, way: way && { ...way, steps: [...way.steps] } })
     while (past.length > VERSIONS || past.reduce((sum, { tree }) => sum + tree.text.length, 0) > CHARACTERS || past.reduce((sum, { way }) => sum + (way?.steps.length ?? 0), 0) > EDITS) past.shift()
     live.tree = after
-    this.#tell({ path, before, after, moves: way && way.steps, by })
   }
 
   /** Brings the tree to the text of the moment, through the edits that the editor has seen where it can. */
@@ -101,9 +101,9 @@ export class Notes {
       while (i < edits.length && edits[i]!.isExact === isExact) steps.push(edits[i++]!.changes)
       const changes: Change[] = []
       steps.reduce((all, one) => all.compose(one)).iterChanges((from, to, _a, _b, insert) => changes.push({ from, to, insert: insert.toString() }))
-      this.#advance(path, live, reparse(live.tree, changes), { steps, isExact }, isExact ? "typed" : "outside")
+      this.#advance(live, reparse(live.tree, changes), { steps, isExact })
     }
-    if (live.tree.text !== text) this.#advance(path, live, reparse(live.tree, [minimalChange(live.tree.text, text)]), null, "outside")
+    if (live.tree.text !== text) this.#advance(live, reparse(live.tree, [minimalChange(live.tree.text, text)]), null)
     this.#mark(live, now.panes)
     return live
   }
@@ -129,9 +129,13 @@ export class Notes {
   /** Only every edit seen since the reading, or an `^id` that stands once, makes a place one that may be written. */
   #prove(live: Live, place: Place, since?: Version): Proven {
     const { past } = live, treeAt = (i: number) => past[i]?.tree ?? live.tree
+    const now = () => {
+      const read = since === undefined ? undefined : [live.tree, ...past.map(({ tree }) => tree)].find(tree => told.get(tree) === since), then = read && proveInSource(read, place)
+      return proveById(live.tree, place) ?? unproven(live.tree, then && "at" in then ? placeOf(read!, HERE, then.at) : place)
+    }
     const follow = (at: number): Proven | null => {
       const start = proveInSource(treeAt(at), place)
-      if (!("at" in start)) return at === past.length ? start : proveById(live.tree, place) ?? start
+      if (!("at" in start)) return at === past.length ? start : now()
       let found = start
       for (let i = at; i < past.length;) {
         const from = i, way = past[i]!.way
@@ -139,7 +143,7 @@ export class Notes {
         const steps = [...way.steps]
         for (i++; way.isExact && past[i]?.way?.isExact; i++) steps.push(...past[i]!.way!.steps)
         const next = carry(treeAt(from), treeAt(i), found.at, { steps, isExact: way.isExact })
-        if (!("at" in next)) return next
+        if (!("at" in next)) return i === past.length ? next : now()
         found = { ...next, state: found.state === "edited" ? "edited" : next.state }
       }
       return found
@@ -153,7 +157,7 @@ export class Notes {
         return among.length ? asProven({ state: "unsure", candidates: among as unknown as [Spot, ...Spot[]] }) : first!
       }
     }
-    return proveById(live.tree, place) ?? unproven(live.tree, place)
+    return now()
   }
 
   async #turn<T>(path: string, job: Pick<Job, "by" | "module">, work: (now: PageNow, live: Live) => { readonly write: string | null; then(saved: boolean): T }): Promise<T | No> {
@@ -180,13 +184,13 @@ export class Notes {
     return { refused: { edit: 0, why: found.state, ...(found.state === "unsure" && { candidates: asCandidates(live.tree, found.candidates) }) } }
   }
 
-  async patch({ path, since, edits, by, key, dryRun }: PatchRequest): Promise<Patched> {
-    return this.#write(path, { by, key, dryRun, module: "docmodel", request: hash(JSON.stringify(["patch", edits]), 10) },
+  async patch({ path, since, edits, by, key, from, dryRun }: PatchRequest): Promise<Patched> {
+    return this.#write(path, { by, key, from, dryRun, module: "docmodel", request: hash(JSON.stringify(["patch", edits]), 10) },
       (live, prepareRaw) => plan(live.tree, edits, place => this.#prove(live, place, since), this.#host.guards(), prepareRaw))
   }
   /** For modules that work their changes out from the text of the moment. The same checks, except those of their own regions. */
-  async write({ path, by, key, module, undo, make }: WriteRequest): Promise<Patched> {
-    return this.#write(path, { by, key, module, quiet: undo === "none", request: hash(JSON.stringify(["write", module, undo]), 10) },
+  async write({ path, by, key, from, module, undo, make }: WriteRequest): Promise<Patched> {
+    return this.#write(path, { by, key, from, module, quiet: undo === "none", request: hash(JSON.stringify(["write", module, undo]), 10) },
       ({ tree }, prepareRaw) => checked(tree, make(tree), this.#host.guards().filter(({ owner }) => owner !== module), prepareRaw))
   }
 
@@ -218,15 +222,15 @@ export class Notes {
         if (job.dryRun) return stay({ ok: true, version, changes, back, saved: false, already: false })
         if (key !== undefined && (mine?.was !== was || mine.version !== version)) return stay({ intent: { path, file: keyOf(path), request, was, version, back, done: false } })
         panes.forEach((pane, i) => pane.dispatch(i || job.quiet ? asMirror(changes) : asOneStep(changes)))
-        const advance = () => { this.#advance(path, live, after, { steps: [moves], isExact: true }, job.by); this.#mark(live, panes) }
+        const advance = () => { this.#advance(live, after, { steps: [moves], isExact: true }); this.#mark(live, panes) }
         if (panes.length) advance()
         return { write: made.raw!, then: (saved): Patched => { if (!panes.length) advance(); return { ok: true, version, changes, back, saved, already: false } } }
       })
       if (!("intent" in answer)) {
-        if (answer.ok && mine && key !== undefined) await intents.set(key, { ...mine, done: true })
+        if (answer.ok && mine && key !== undefined) await intents.set(key, { ...mine, done: true }, job.from)
         return answer
       }
-      await intents.set(key!, (mine = answer.intent))
+      await intents.set(key!, (mine = answer.intent), job.from)
     }
     return { ok: false, version: null, refused: [{ edit: 0, why: "busy" }] }
   }

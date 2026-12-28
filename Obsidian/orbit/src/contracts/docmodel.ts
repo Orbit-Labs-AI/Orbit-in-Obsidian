@@ -77,7 +77,7 @@ export const getBlocks = operation({
     since: maybe(version({ en: "The version in which `at` was named", zh: "给出 at 时的版本" })),
     words: maybe(text(1_000, { en: "Only blocks in which these letters stand", zh: "只要含有这些文字的块" })),
     budget: maybe(whole(200, 200_000, { en: "Characters in one answer, 12,000 unless said otherwise", zh: "一次最多返回的字数，默认 12000" })),
-    after: maybe(text(80, { en: "`next` of the answer before", zh: "上一次回答中的 next" })),
+    after: maybe(text(PLACE + 80, { en: "`next` of the answer before", zh: "上一次回答中的 next" })),
   }),
   output: shape({
     path: text(1_100, { en: "Where the note is", zh: "笔记路径" }),
@@ -92,7 +92,7 @@ export const getBlocks = operation({
       blocks: whole(0, 1_000_000, { en: "Blocks not given yet", zh: "还没返回的块数" }),
       characters: whole(0, 100_000_000, { en: "Characters not given yet", zh: "还没返回的字数" }),
     }),
-    next: orNull(text(80, { en: "Pass it as `after` to read on; null at the end", zh: "作为 after 传入以继续读取；读完时为 null" })),
+    next: orNull(text(PLACE + 80, { en: "Pass it as `after` to read on; null at the end", zh: "作为 after 传入以继续读取；读完时为 null" })),
   }),
   refuses: {
     "no-note": { en: "There is no such note.", zh: "没有这篇笔记。" },
@@ -260,7 +260,7 @@ export const docmodelModule = contract({
   name: { en: "Document model", zh: "文档模型" },
   what: { en: "Reads notes as blocks and is the only one that writes into them, exactly where it was meant.", zh: "按块读取笔记，并作为唯一的写入途径，只改指定的位置。" },
   collections: [intents],
-  operations: { getOutline, getBlocks, patchNote, keepIntent },
+  operations: { getBlocks, getOutline, patchNote, keepIntent },
   points: [noteRegions],
   skill: {
     en: "To change a note: docmodel.get-outline if it is long, docmodel.get for the part you need, then docmodel.patch with `since` = the version you read and `at` = the places you were given. Copy places, never make them up. Prefer `words` for a small change. If it is refused, nothing was written: the refusal gives the fresh version, place and text, so decide again with these and call once more. Never retype a whole note to change a part of it.",
