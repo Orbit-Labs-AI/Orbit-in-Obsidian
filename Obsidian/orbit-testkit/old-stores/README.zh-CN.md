@@ -3,127 +3,181 @@ added: 2026-12-29
 updated: 2026-12-29
 ---
 
-# 旧版存储
+# 旧版存储测试样本
 
 [English](README.md) | 简体中文
 
-由历史团队版和个人版各自真实代码写入的确定性合成存储，并配有用对应版本自带读取器读出的纯 JSON 预期内容。后续迁移和新读取器都用这 21 个存储验证自身：解包一个存储、运行新读取器，并将结果与 `expected/` 中同名 JSON 逐项比对。
+由历史团队版与个人版自身代码生成的确定性合成存储样本，每份样本都配有由对应旧版读取器读出的纯 JSON 预期内容。后续每一项迁移与新读取器都将针对这 26 份存储样本完成校验：解包样本，在 `FIXTURE_CLOCK` 下运行新读取器，并将结果与 `expected/` 中对应的 JSON 逐项比对。
 
-## 预期内容
+## 预期内容格式
 
-每个存储在 `expected/` 下都有一个同名 `.json` 文件，顶层结构一致：
+每份存储都在 `expected/` 目录下对应一个同名 `.json` 文件，采用统一的顶层结构：
 
-- `store`、`edition`、`build`、`layout`、`storeRoot` 和 `description` 标识样本名称、版本线（`team` 或 `personal`）、布局版本及存储根目录（`Collaboration` 或 `Orbit`）。
-- `peopleMustStillSee` 在正常版本存储中为 `null`，在每个损坏或意外存储中是一句英文要求，说明人打开该存储后仍必须看到的内容。
-- `knownReaderDefects` 在正常存储中为 `[]`。当旧版本自身读取器在某个意外场景下读错时，`expected/` 仍保留正确预期而非错误结果，并把该缺陷记入 `knownReaderDefects`（含 `id`、`collection` 和 `summary`），以验证新读取器能找回旧读取器丢失的数据。
-- `collections` 按集合分组，用人能直接读懂的词表达每条记录，不含内部存储信封、日志头指针或原始 YAML 序列化形态。
-- `readerHealth` 记录旧读取器自身的健康计数（团队版为 `journalErrors`、`heldFiles`、`heldRecords`；个人版为 `commentSetAside`、`commentHeld`、`choiceUnreadable`、`publicationUnreadable`、`taskDamagedLines`）。
+- `store`、`edition`、`build`、`layout`、`storeRoot`、`referenceClock` 与 `description` 标识样本名称、版本线（`team` 或 `personal`）、布局版本、存储根目录（`Collaboration` 或 `Orbit`）以及参考时钟（`2026-09-15T12:00:00.000Z`）。
+- `peopleMustStillSee` 在正常版本、老化与叠加样本上为 `null`，在每一份损坏或事故样本上是一句英文说明，明确人在打开该存储后必须仍然看到的内容。
+- `knownReaderDefects` 在正常样本上为 `[]`。当旧版自身读取器对某类事故处理有缺陷时，`expected/` 保留正确预期而非错误输出，并在 `knownReaderDefects`（含 `id`、`collection`、`summary`）中标注该缺陷，以便新读取器证明自己找回了旧版丢失的数据。
+- `expectedWarnings` 独立于旧版计数器，按文件列出结构化告警（`path`、`kind`、`reason`，以及可选的 `entity`、`entityId`、`originalPath` 与 `uniqueEdit`）。
+- `collections` 按集合分组，全部使用人类可读的字段名，不含旧版内部封包、日志 head 或原始 YAML 格式。
+- `readerHealth` 记录旧版读取器自身的健康计数（团队版为 `journalErrors`、`heldFiles`、`heldRecords`；个人版为 `commentSetAside`、`commentHeld`、`choiceUnreadable`、`publicationUnreadable`、`taskDamagedLines`）。
 
-`collections` 内的每条记录都带有 `oldId`（旧标识）和 `oldFile`（所在仓库相对路径），以及易读字段：
+`collections` 内的每条记录都带有 `oldId`（旧版标识）和 `oldFile`（存放该记录的库内相对路径）以及可读字段：
 
-- 任务（`tasks`）：`origin`、`title`、`state`（`open`、`in-progress`、`in-review`、`done`、`cancelled`）、`priority`、`due`、`parent`、`blockedBy`、`relatedPages`、`archived`、`when`、`updatedAt`、`text`。团队任务额外包含 `who`、`assignees` 和 `relatedDecisions`；个人任务不含任何成员字段，额外包含 `labels`。
-- 评论（`comments`）：`page`、`quote`、`anchorMoved`、`anchorStatus`、`state`、`agent`、`when`、`text` 和 `answers`（每条回复含 `oldId`、`oldFile`、`when`、`text` 及可选 `who` / `agent`）。团队评论额外包含 `packed`、`who`、`adminBy`、`hintFiles`、`reactions` 以及 `fieldConflicts`（仅当并发写入留下相互竞争的字段值时出现）。
-- 决议（`decisions`，团队版）与选择（`choices`，个人版）：`title`、`text`、`state`、`options`、`when`；团队决议另含 `who`、`outcome`、`decidedBy`、`closesAt`、`votes`、`answers`、`referenceNote`、`packed` 及可选 `fieldConflicts`；个人选择另含 `chosenOption`、`rationale`、`priority`、`revisitAt`、`updatedAt` 和 `links`。
-- 消息（`messages`，团队版）：`title`、`text`、`who`、`agent`、`to`、`state`、`readBy`、`unreadBy`、`when`、`expires`、`addressFile`、`pages`、`tasks` 和 `decisions`。
-- 页面与生命周期（`pages`、`lifecycleOps`、`purged`、`attachments`）：当前路径与 `previousPaths`、`state`、权限、未完成或已完成的迁移步骤、清除回执以及个人附件清单。
-- 共享日志、配置与本机状态（`history`、`publications`、`releases`、`views`、`accountState`、`whiteboards`、`canvases`、`conflicts`、`explorer`、`diagnostics`、`reports`、`teamConfig` / `personalConfig`，以及包含 `pluginSettings`、`delivery`、`syncState`、`localStorage` 和 `secretRefs` 的 `deviceState`）。
+- 成员与设备（`people`、`devices`）：严格从库内已存储文件推导（`members.json`、日志中的 `member` 事件、成员目录文件、设备文件、`sync.json` 维护者列表、名册 Markdown，以及评论/通知中实际出现的 `observedAgents`）；绝不凭空编造未落盘的代理标识。
+- 任务（`tasks`）：`origin`、`title`、`state`（`open`、`in-progress`、`in-review`、`done`、`cancelled`）、`priority`、`due`、`parent`、`blockedBy`、`related`、`relatedPages`、`archived`、`when`、`updatedAt`、`text`。团队版任务额外包含 `who`、`assignees`、`permission`、`editors` 与 `relatedDecisions`；个人版任务不含任何成员字段，带有 `labels`，并且对 `note-checkbox` 与 `document-task` 显式输出 `timestampsRecorded: false` 与空 `when`/`updatedAt`，确保换一天扫描不会改变持久化事实。
+- 评论（`comments`）：`page`、`quote`、`anchorMoved`、`anchorStatus`、`state`、`agent`、`when`、`text` 以及 `answers`（每条回复含 `oldId`、`oldFile`、`when`、`text` 及可选的 `who` / `agent`）。团队版评论额外包含 `packed`、`who`、`adminBy`、`hintFiles`、`reactions` 与 `fieldConflicts`（仅在并发写入同一字段产生冲突时出现）。
+- 决策（`decisions`，团队版）与选择（`choices`，个人版）：团队版决策包含 `title`、`text`、`state`（`draft`、`open`、`ended`、`concluded`、`archived`）、`phase`、`waiting`、`counting`、`resolution`（`resolved`，或在缺少必需分片包时为 `open` 并附 `missing`）、`mode`、`allowOther`、`eligible`、`quorum`、`permission`、`editors`、`priority`、`taskId`、`links`、`options`、`who`、`outcome`、`decidedBy`、`tiebreak`、`closesAt`、`votes`、`answers`、`referenceNote`、`packed`、`when` 及可选 `fieldConflicts`；个人版选择包含 `title`、`text`、`state`、`options`、`chosenOption`、`rationale`、`priority`、`revisitAt`、`when`、`updatedAt` 与 `links`。
+- 通知消息（`messages`，团队版）：`title`、`text`、`who`、`agent`、`to`、`recipientsStatus`（`resolved`，或在地址文件缺失时为 `open` 并附 `missing`、`notify: false`、`wake: false`）、`state`、`readBy`、`unreadBy`、`when`、`expires`、`addressFile`、`pages`、`tasks` 与 `decisions`。已读与未读接收人由对应标签版本的 `Notices` 与 `Lists` 读取器结合 `accountState` 标记计算得出。
+- 页面与生命周期（`pages`、`lifecycleOps`、`lifecycleActions`、`purged`、`attachments`）：被移动的文档保留为一条存活记录并附有序 `previousPaths` 与 `moves` 别名（绝不把旧路径伪造为删除），已归档页面暴露 `state: "archived"` 与 `archivedFrom`，旧版前置属性记录在 `legacyProperties` 中，另含生命周期操作与动作日志、彻底删除凭据及附件清单。
+- 共享日志、配置与设备状态（`history`、`publications`、`releases`、`views`、`accountState`、`whiteboards`、`canvases`、`conflicts`、`explorer`、`diagnostics`、`reports`、`teamConfig` / `personalConfig`，以及包含 `pluginSettings`、`delivery`、`historyBaseline`、`syncDeviceFiles`、`syncState`、`recoveryState`、`rebuildableCaches`、`localStorage`、`secretRefs` 的 `deviceState`）。
 
-## 解包与接口
+## 如何比对某一类记录
 
-所有存储以纯文本、可读 diff 的 `ORBIT-STORE v1` 格式保存在 `stores/` 中（`lib/bundle.mjs`）。每条文件记录保存路径、编码（`utf8`、`base64` 或 `blob`）、末尾换行标记、字节长度与 SHA-256 摘要，文件头还保存清单级 `sha256`、`localStorage` 和 `secretStorage`。32 KiB 及以上的文件会在 `blobs/` 中去重保存一次，因此共用的 205 KiB 规格长文档只存一份，整个 `old-stores/` 目录远低于 3 MB 上限。打包格式也能让 Git 在各种操作系统上完整保存 `.git/orbit-sync/` 文件以及仅大小写或 Unicode 规范化形式不同的路径。
-
-`index.mjs` 导出 `TEAM_STORES`、`MIXED_STORES`、`PERSONAL_STORES`、`ACCIDENT_STORES`、`listAvailableStores`、`readStore`、`readExpected`、`unpackStore`、`unpackStoreToDisk` 和 `openUnpackedObsidian`：
+新读取器或迁移模块不必一次性实现全部集合。可以先挑一份样本和一类集合（例如 `decisions` 或 `messages`），在 `FIXTURE_CLOCK` 下打开解包后的存储，将新读取器输出投影为上述纯 JSON 形状，再按 `oldId` 逐条比对：
 
 ```js
-import { readExpected, unpackStore, unpackStoreToDisk } from "./index.mjs";
+import assert from "node:assert/strict";
+import { FIXTURE_CLOCK, openUnpackedObsidian, readExpected } from "./index.mjs";
+
+const storeName = "team-dev23";
+const expected = readExpected(storeName);
+const { host } = await openUnpackedObsidian(storeName, { now: FIXTURE_CLOCK });
+
+try {
+  const actualDecisions = await myNewReader.readDecisions(host.app);
+  const byId = list => new Map(list.map(row => [row.oldId, row]));
+
+  assert.deepEqual(
+    byId(actualDecisions),
+    byId(expected.collections.decisions),
+    "新读取器必须完整保留每条决策的字段、投票规则、投票资格与结果",
+  );
+} finally {
+  await host.dispose();
+}
+```
+
+编写比对测试时遵循四条原则：
+
+1. **始终传入 `FIXTURE_CLOCK`**（或在 `openUnpackedObsidian` 中省略 `now`，默认使用 `bundle.meta.referenceClock ?? FIXTURE_CLOCK`）以核对依赖时间的视图，例如 `messages[].state`（`active` 与 `expired`）或 `decisions[].phase`。换一天重读同一份存储，持久化事实必须保持完全一致。
+2. **绝不猜测缺失事实。** 当 `expected` 将记录标记为未决（`accident-pack-deletions-first` 的 `resolution: "open"` 或 `accident-notice-missing-address` 的 `recipientsStatus: "open"`）时，断言新读取器保留记录正文、将未知字段保持开放、不编造胜出结果或人类投递，并在配套的 `-stage2` 样本送达缺失文件后对同一个 `oldId` 完成精确收敛。
+3. **按文件核对告警，不只看计数。** 按 `path` 与 `kind` 将新读取器上报的告警或隔离文件与 `expected.expectedWarnings` 逐条对照，并验证同一集合内所有未受损的兄弟记录与 `expected` 完全一致。
+4. **证明测试能够失败。** 单独篡改一条落盘记录（移除投票人、清空 `editors`、调低 `quorum`、互换两条回复、打乱移动链、删去或损坏一条记录），确认比对测试会明确拒绝该样本。
+
+## 解包方式与接口
+
+所有存储以纯文本、便于 diff 审阅的 `ORBIT-STORE v1` 封包格式存放在 `stores/`（`lib/bundle.mjs`）。每条文件记录其路径、编码（`utf8`、`base64` 或 `blob`）、尾换行模式、字节长度与 SHA-256 摘要，封包头记录整体 `sha256`、`localStorage` 与 `secretStorage`。包含行尾空格或 Git 冲突标记行的负载会自动改用 `base64` 编码，既保证 `git diff --check` 完全干净，又精确还原解包字节。32 KiB 及以上的大文件会在 `blobs/` 中去重只存一份，使共享的 205 KiB 长文档仅占一次体积，整个 `old-stores/` 目录远低于 3 MB 上限（全部 26 份样本约 2.0 MB）。
+
+`index.mjs` 导出 `FIXTURE_CLOCK`、`TEAM_STORES`、`MIXED_STORES`、`AGED_STORES`、`OVERLAY_STORES`、`PERSONAL_STORES`、`ACCIDENT_STORES`、`listAvailableStores`、`readStore`、`readExpected`、`unpackStore`、`unpackStoreToDisk` 与 `openUnpackedObsidian`：
+
+```js
+import { FIXTURE_CLOCK, readExpected, unpackStore, unpackStoreToDisk } from "./index.mjs";
 import { createMemoryDisk } from "../disk.mjs";
 
 const expected = readExpected("team-dev23");
-unpackStore("team-dev23", "/tmp/unpacked-store");
+unpackStore("team-dev23", "/tmp/empty-target-dir");
 
 const disk = createMemoryDisk({}, { platform: "linux", ignoresCase: false });
 unpackStoreToDisk("accident-case-unicode-names", disk);
 ```
 
-在大小写不敏感或会自动做 Unicode 规范化的宿主机文件系统上，`unpackStore` 会检测路径冲突并抛出 `code === "ORBIT_FS_COLLISION"` 错误（可传入 `{ allowCollision: true }` 覆盖，或改用 `unpackStoreToDisk` 解包到区分大小写的内存磁盘）。
+安全与冲突规则：
+
+- 除非显式传入 `{ allowExisting: true }`，`unpackStore` 在探测或写入前会拒绝任何非空目标目录（`code === "ORBIT_TARGET_NOT_EMPTY"`）。文件系统冲突探测在独立临时子目录中进行，绝不触碰或删除目标目录中原有的文件。
+- `unpackStore`（在不区分大小写或执行 Unicode 规范化的宿主文件系统上）与 `unpackStoreToDisk`（在不区分大小写的 `darwin` 或 `win32` 内存盘上）都会在写入任何文件前预检路径冲突，一旦碰撞即抛出 `code === "ORBIT_FS_COLLISION"` 且保持磁盘零改动。若需同时保留两份碰撞拼写（`Docs/Plan.md` 与 `Docs/plan.md`、NFC `Docs/café.md` 与 NFD `Docs/cafe\u0301.md`），请解包到区分大小写的 Linux 内存盘（`createMemoryDisk({}, { platform: "linux", ignoresCase: false })`）或区分大小写的宿主卷。
 
 ## 重新生成
 
-`generate.mjs` 通过 `quiet-git.cjs` 调用 `git archive` 将历史 Git 标签解出到临时目录，使用固定时钟与确定性 ID 离线运行各标签自己的写入器与读取器，重新写出 `stores/`、`blobs/` 与 `expected/`，并在退出时删除临时目录：
+`generate.mjs` 通过 `quiet-git.cjs` 调用 `git archive` 将历史 Git 标签解出到带有 `.orbit-old-stores-tags.json` 归属标记的全新私有目录，离线运行各标签自身读写器（注入固定时钟与确定性 ID），写出 `stores/`、`blobs/` 与 `expected/`，并在退出时仅清理它自己创建并标记的私有目录：
 
 ```sh
 node Obsidian/orbit-testkit/old-stores/generate.mjs
 node Obsidian/orbit-testkit/old-stores/generate.mjs --check
 ```
 
-传入 `--only` 与逗号分隔的存储名可只重建子集；`--tags-dir` 指定解包目录；`--keep-tags` 保留解出的标签目录；`--skip-extract` 复用已有标签目录。执行 `--check` 会在不改动文件的前提下逐字节验证与已提交文件完全一致。
+`--tags-dir` 安全规则：
 
-## 旧版本
+- `generate.mjs` 与 `extractBuildTags` 会拒绝任何缺少 `.orbit-old-stores-tags.json` 归属标记或包含外部文件的现有非空 `--tags-dir`，调用方原有文件一概不受影响。
+- 当传入已存在的空目录或带标记目录且未指定 `--keep-tags` 时，`generate.mjs` 会在其下新建私有子目录用于解包，退出时只删除该子目录，绝不删除调用方目录。
+- 可传入 `--only`（逗号分隔样本名）重建子集、`--keep-tags` 保留解出的标签目录，或结合 `--tags-dir` 使用 `--skip-extract` 复用已有标签目录。执行 `--check` 可在不修改仓库文件的前提下验证逐字节确定性。
 
-7 个版本存储由 6 个 Git 标签生成：`orbit-collab-v0.1.0-dev.20`、`orbit-collab-v0.1.0-dev.21`、`orbit-collab-v0.1.0-dev.22`、`orbit-collab-v0.1.0-dev.23`、`orbit-personal-v0.0.11` 和 `orbit-personal-v0.0.12`，外加 `team-mixed-dev20-dev23`（由一台 `dev.20` 设备 `mayabrooks` 与 `dev.23` 设备 `linwei`、`chenmo` 交替写入）。每个团队版存储包含 3 位虚构成员（含中文姓名）、每人 2 台设备和 1 个助手；每个个人版存储包含 2 台设备且不含任何成员字段。所有版本存储均包含中文、表情符号和共用的 205 KiB 长文档。
+## 历史版本、老化样本与设备叠加样本
 
-### 各版本集合统计
+10 份正常、老化与设备叠加样本基于 6 个 Git 标签生成：`orbit-collab-v0.1.0-dev.20`、`orbit-collab-v0.1.0-dev.21`、`orbit-collab-v0.1.0-dev.22`、`orbit-collab-v0.1.0-dev.23`、`orbit-personal-v0.0.11` 与 `orbit-personal-v0.0.12`：
 
-| 集合 | `team-dev20` | `team-dev21` | `team-dev22` | `team-dev23` | `team-mixed-dev20-dev23` | `personal-0.0.11` | `personal-0.0.12` | 为空原因 |
-| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | --- |
-| `people` | 3 | 3 | 3 | 3 | 3 | — | — | 个人版只有单人使用，无成员名册 |
-| `devices` | 6 | 6 | 6 | 6 | 6 | 2 | 2 | — |
-| `tasks` | 9 | 9 | 9 | 9 | 9 | 8 | 8 | — |
-| `comments` | 3 | 3 | 3 | 3 | 3 | 2 | 2 | — |
-| `decisions` | 4 | 4 | 4 | 4 | 4 | — | — | 团队投票决议；个人版改用 `choices` |
-| `choices` | — | — | — | — | — | 4 | 4 | 个人单人选择；团队版改用 `decisions` |
-| `messages` | 4 | 4 | 4 | 4 | 4 | — | — | 团队通知与助手广播；个人版无此集合 |
-| `pages` | 6 | 6 | 6 | 6 | 7 | — | — | 团队受跟踪页面权限与移动记录；个人版无此集合 |
-| `lifecycleOps` | 4 | 4 | 4 | 4 | 4 | 4 | 4 | — |
-| `purged` | 1 | 1 | 1 | 1 | 1 | — | — | 团队日志清除回执；个人版无团队日志 |
-| `attachments` | — | — | — | — | — | 1 | 1 | 个人版附件清单；团队版无此集合 |
-| `history` | 3 | 3 | 3 | 3 | 3 | 6 | 8 | — |
-| `projects` | — | — | — | — | — | 1 | 1 | 个人版仓库绑定文件；团队版将仓库信息存在设置中 |
-| `publications` | 1 | 1 | 1 | 1 | 1 | 1 | 1 | — |
-| `releases` | 1 | 1 | 1 | 1 | 1 | — | — | 团队版本发布公告；个人版无此集合 |
-| `views` | 1 | 1 | 1 | 1 | 1 | — | — | 团队日志中的共享看板视图；个人版无此集合 |
-| `accountState` | 2 | 2 | 2 | 2 | 2 | 3 | 3 | — |
-| `whiteboards` | 1 | 1 | 1 | 1 | 1 | 2 | 2 | — |
-| `canvases` | 1 | 1 | 1 | 1 | 1 | 1 | 1 | — |
-| `conflicts` | 1 | 1 | 1 | 1 | 1 | — | — | 团队 `orbit-sync` 冲突卡片；个人版无 `orbit-sync` |
-| `explorer` | 2 | 2 | 2 | 2 | 2 | 1 | 1 | — |
-| `diagnostics` | 1 | 1 | 1 | 1 | 1 | 1 | 1 | — |
-| `reports` | 1 | 1 | 1 | 1 | 1 | — | — | 团队生成报告目录；个人版无此集合 |
-| `teamConfig` | 9 | 9 | 9 | 9 | 9 | — | — | 团队工作区配置键；个人版改用 `personalConfig` |
-| `personalConfig` | — | — | — | — | — | 6 | 6 | 个人工作区配置键；团队版改用 `teamConfig` |
-| `deviceState.pluginSettings` | 10 | 10 | 10 | 10 | 10 | 8 | 8 | — |
-| `deviceState.delivery` | 1 | 1 | 1 | 1 | 1 | 1 | 1 | — |
-| `deviceState.syncState` | 8 | 8 | 8 | 13 | 13 | — | — | 团队 `.git/orbit-sync/` 本机同步状态；个人版无此集合 |
-| `deviceState.localStorage` | 9 | 9 | 9 | 9 | 9 | 5 | 5 | — |
-| `deviceState.secretRefs` | 1 | 1 | 1 | 1 | 1 | 1 | 1 | — |
+- 4 份团队版（`team-dev20`–`team-dev23`）及 `team-mixed-dev20-dev23`（由 `dev.20` 与 `dev.23` 设备交替写入）：包含 3 位虚构成员（含中文名）、每人 2 台设备、记录中真实出现过的代理、中文文本、表情符号与共享的 205 KiB 长文档。
+- 2 份个人版（`personal-0.0.11`、`personal-0.0.12`）：包含 2 台设备、零成员字段、已取消任务、跨设备更新后删除的任务与共享的 205 KiB 长文档。
+- 1 份老化团队样本（`team-dev23-aged`）：包含 2 代压缩事件包及打包后对已打包评论线程的再次修订、2 代压缩历史包、改名成员及其保留别名、超过 180 天未活跃的退役设备、历经两次更名的页面与指向旧路径的任务链接、1 条已取消任务与 1 条已归档任务，以及携带全部 12 个调研旧版前置属性的笔记。
+- 2 份设备/配置叠加样本：`team-dev23-device-overlay`（覆盖 `Tools/obsidian/` 下全部 6 个托管配置文件，含 `layout.json`、`protection.json`、`projects.json`、`registries.json`；插件本地 `orbit-sync/{device,local,config-state}.json` 及自定义 `gitBinary`；生命周期重试队列；已验证布局缓存与工作区闩锁；分栏区段/私有历史/清理水位与库外 `.split-explorer-history/`；上次登录账号；按成员隔离的决策草稿；以及发布发件箱）与 `personal-0.0.12-device-overlay`（含 `sent` 与 `deleted` 条目的已删除发布缓存、未发送草稿与可重建快照缓存）。
 
-上表中有三处版本差异：`team-mixed-dev20-dev23` 有 7 个受跟踪 `pages`（`dev.20` 对端设备多跟踪了一个页面）；`team-dev23` 与 `team-mixed-dev20-dev23` 有 13 个 `deviceState.syncState` 文件而 `dev.20`–`dev.22` 为 8 个（`dev.23` 新增 `disk-names.json`、`half-moves.json`、`held-config.json`、`held-since.json` 与 `renames.json`）；`personal-0.0.12` 有 8 条 `history` 记录而 `personal-0.0.11` 为 6 条（因为 `0.0.11` 通过 `migrateFromMarkdown` 迁移嵌套依赖任务，且投递状态仍内联在 `data.json` 中而非按设备拆文件）。
+### 各版本集合计数
 
-### 损坏与意外场景
+| 集合 | `team-dev20` | `team-dev21` | `team-dev22` | `team-dev23` | `team-mixed` | `team-aged` | `team-overlay` | `personal-0.0.11` | `personal-0.0.12` | `personal-overlay` | 为空原因 |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | --- |
+| `people` | 3 | 3 | 3 | 3 | 3 | 3 | 3 | — | — | — | 个人版仅单人使用，无团队成员名册 |
+| `devices` | 6 | 6 | 6 | 6 | 6 | 2 | 1 | 2 | 2 | 1 | — |
+| `tasks` | 9 | 9 | 9 | 9 | 9 | 3 | 0 | 9 | 9 | 1 | 团队叠加样本聚焦团队配置与设备恢复状态 |
+| `comments` | 3 | 3 | 3 | 3 | 3 | 2 | 0 | 2 | 2 | 0 | 叠加样本聚焦设备/配置状态而非讨论串 |
+| `decisions` | 4 | 4 | 4 | 4 | 4 | 2 | 1 | — | — | — | 团队投票决策；个人版使用 `choices` |
+| `choices` | — | — | — | — | — | — | — | 4 | 4 | 0 | 个人单人选择；个人叠加样本聚焦发布缓存 |
+| `messages` | 4 | 4 | 4 | 4 | 4 | 0 | 0 | — | — | — | 团队通知；老化与叠加样本保持小而聚焦 |
+| `pages` | 5 | 5 | 5 | 5 | 6 | 2 | 0 | — | — | — | 团队受跟踪页面与移动别名；个人版无此集合 |
+| `lifecycleOps` | 4 | 4 | 4 | 4 | 4 | 0 | 1 | 4 | 4 | 0 | — |
+| `lifecycleActions` | 1 | 1 | 1 | 1 | 1 | 0 | 1 | — | — | — | 团队生命周期动作日志；个人版无此集合 |
+| `attachments` | 1 | 1 | 1 | 1 | 1 | 0 | 1 | 1 | 1 | 0 | — |
+| `purged` | 1 | 1 | 1 | 1 | 1 | 0 | 0 | — | — | — | 团队日志彻底删除凭据；个人版无团队日志 |
+| `history` | 3 | 3 | 3 | 3 | 3 | 5 | 0 | 10 | 12 | 1 | — |
+| `projects` | — | — | — | — | — | — | — | 1 | 1 | 1 | 个人版项目绑定文件；团队版使用 `teamConfig.projects` |
+| `publications` | 1 | 1 | 1 | 1 | 1 | 0 | 0 | 1 | 1 | 2 | — |
+| `releases` | 1 | 1 | 1 | 1 | 1 | 0 | 0 | — | — | — | 团队发布公告；个人版无此集合 |
+| `views` | 1 | 1 | 1 | 1 | 1 | 0 | 0 | — | — | — | 团队日志中的共享看板视图；个人版无此集合 |
+| `accountState` | 2 | 2 | 2 | 2 | 2 | 0 | 0 | 3 | 3 | 0 | — |
+| `whiteboards` | 1 | 1 | 1 | 1 | 1 | 0 | 0 | 2 | 2 | 0 | — |
+| `canvases` | 1 | 1 | 1 | 1 | 1 | 0 | 0 | 1 | 1 | 0 | — |
+| `conflicts` | 1 | 1 | 1 | 1 | 1 | 0 | 0 | — | — | — | 团队 `orbit-sync` 冲突卡片；个人版无 `orbit-sync` |
+| `explorer` | 2 | 2 | 2 | 2 | 2 | 0 | 1 | 1 | 1 | 0 | — |
+| `diagnostics` | 1 | 1 | 1 | 1 | 1 | 0 | 0 | 1 | 1 | 0 | — |
+| `reports` | 1 | 1 | 1 | 1 | 1 | 0 | 0 | — | — | — | 团队生成的报告目录；个人版无此集合 |
+| `teamConfig`（键数） | 12 | 12 | 12 | 12 | 12 | 12 | 16 | — | — | — | 团队配置键数（叠加样本补齐全部 6 个托管文件） |
+| `personalConfig`（键数） | — | — | — | — | — | — | — | 7 | 7 | 7 | 个人配置键数；团队版使用 `teamConfig` |
+| `deviceState.pluginSettings` | 10 | 10 | 10 | 10 | 10 | 0 | 1 | 8 | 8 | 1 | — |
+| `deviceState.delivery` | 1 | 1 | 1 | 1 | 1 | 0 | 0 | 1 | 1 | 0 | — |
+| `deviceState.historyBaseline` | 1 | 1 | 1 | 1 | 1 | 0 | 0 | — | — | — | 团队任务观测基线；个人版无此集合 |
+| `deviceState.syncDeviceFiles` | 2 | 2 | 2 | 2 | 2 | 0 | 3 | — | — | — | 团队插件本地 `orbit-sync` 设备文件；个人版无此集合 |
+| `deviceState.syncState` | 8 | 8 | 8 | 13 | 13 | 0 | 0 | — | — | — | 团队 `.git/orbit-sync/` 状态；个人版无此集合 |
+| `deviceState.recoveryState`（键数） | 2 | 2 | 2 | 4 | 4 | 0 | 10 | 2 | 2 | 3 | — |
+| `deviceState.rebuildableCaches` | 5 | 5 | 5 | 5 | 5 | 0 | 1 | 1 | 1 | 1 | 标明可重建缓存，绝不视作主数据 |
+| `deviceState.localStorage` | 7 | 7 | 7 | 9 | 9 | 1 | 11 | 5 | 5 | 5 | — |
+| `deviceState.secretRefs` | 1 | 1 | 1 | 1 | 1 | 0 | 1 | 1 | 1 | 1 | — |
 
-全部 14 个意外存储都是基于团队版 `dev.23` 的小型独立仓库，用于检验文件损坏、同步竞态与文件系统边界情况：
+主要版本差异：`team-mixed-dev20-dev23` 含 6 个受跟踪 `pages`（`dev.20` 对端设备额外跟踪 1 页）；`team-dev23` 与 `team-mixed-dev20-dev23` 含 13 个 `deviceState.syncState` 文件与 4 个 `recoveryState` 键，而 `dev.20`–`dev.22` 为 8 个与 2 个（`dev.23` 新增 `disk-names.json`、`half-moves.json`、`held-config.json`、`held-since.json`、`renames.json`、`keptSettings` 与 `storeRemovals`）；`personal-0.0.12` 记有 12 条 `history`，`personal-0.0.11` 为 10 条（且 `0.0.12` 将投递状态存放在按设备拆分的独立文件而非 `data.json` 内）。
 
-| 存储 | 损坏或意外情形 | 人仍必须看到的内容 | `dev.23` 读取器 |
+### 损坏与事故样本
+
+全部 16 份事故样本都是小巧独立的团队 `dev.23` 测试库，专门检验文件损坏、同步竞态、分阶段恢复与文件系统边界：
+
+| 样本 | 损坏或事故情形 | 人必须仍然看到的内容 | `dev.23` 读取器 |
 | --- | --- | --- | --- |
-| `accident-cut-file` | 完好记录旁存在被截断的 JSON 事件文件与截断的 JSONL 目录日志行 | 完好的评论、决议、通知、任务和有效日志行；被截断的事件文件报为不可读 | 通过 |
-| `accident-empty-file` | 完好记录旁存在零字节事件和通知文件 | 所有完好的评论、决议、通知和任务；零字节文件标记为不可读 | 通过 |
-| `accident-git-conflict-markers` | 完好记录旁的 JSON 事件文件与 Markdown 笔记含 Git 冲突标记 | 所有完好的评论、决议、通知和相邻完好任务；含冲突标记的文件被标记或拒绝而不破坏其余存储 | 通过 |
-| `accident-cloud-conflict-copies` | 有效原件旁存在 iCloud、Dropbox 与 Obsidian Sync 冲突副本 | 原评论、决议、通知和任务只显示一次；冲突副本既不重复生成也不遮挡有效数据 | 缺陷 core-08 |
-| `accident-case-unicode-names` | 仅字母大小写或 Unicode 形式（NFC 与 NFD）不同的文件名 | 全部 4 篇笔记各自独立的任务与评论，不会由一个路径静默覆盖另一个 | 缺陷 core-09 |
-| `accident-unknown-version` | 有效 schema 1 记录旁出现来自未来版本的 schema 99 事件和通知 | 所有已知版本的评论、决议、通知和任务完好可见；schema 99 记录被安全暂存 | 通过 |
-| `accident-concurrent-same-field` | 两台设备基于同一父版本并发修改同一条评论和同一条决议的同一字段 | 每个冲突字段的两个并发值都保留在 `fieldConflicts` 中，直到有人选定保留项 | 通过 |
-| `accident-clocks-year-apart` | 系统时钟分别在 2025 与 2027 年的设备对 2026 年记录写入回复与投票 | 无论时钟偏移多大，根评论、两条偏移时间的回复以及决议上的全部投票都可见 | 通过 |
-| `accident-pack-beside-events` | 打包文件与其所包含的活跃散落事件文件同时存在 | 打包中的每条决议、投票与评论恰好出现一次，无重复也无报错 | 通过 |
-| `accident-pack-without-index` | 散落事件已清理且打包文件到达，但伴随索引文件缺失 | 即使缺少索引文件，打包文件内的每条决议、投票与评论仍全部可见 | 通过 |
-| `accident-pack-deletions-first` | 打包文件到达前散落事件先被删除（一条缺起始事件，一条缺结案事件） | 基准决议完好，缺起始事件的决议带暂存告警，缺结案事件的决议仍保持已结案状态 | 缺陷 core-07 |
-| `accident-notice-missing-address` | 定向发给助手的通知缺少伴随地址文件 | 基准通知和定向助手通知都可见，不会把仅发给助手的通知静默扩大到人类成员 | 缺陷 core-06 |
-| `accident-zeroed-file` | 断电未落盘留下的全 NUL 字节事件文件与投递状态文件 | 所有完好的评论、决议、通知和任务；全零文件报为不可读而不崩溃 | 通过 |
-| `accident-mangled-task-page` | 托管任务页中一个任务块因字符级合并损坏，同页另一个任务块完好 | 托管页中完好的相邻任务和其他笔记中的全部任务都可见，并对损坏任务块给出告警 | 缺陷 core-05 |
+| `accident-cut-file` | 截断的 JSON 事件文件与截断的 JSONL 历史行与完好记录并存 | 完好评论、决策、通知、任务及有效历史行；截断文件在 `expectedWarnings` 中上报 | 正常 |
+| `accident-empty-file` | 零字节事件文件与通知文件与完好记录并存 | 所有完好评论、决策、通知与任务；零字节文件在 `expectedWarnings` 中标记 | 正常 |
+| `accident-git-conflict-markers` | 事件 JSON 与 Markdown 笔记内含 Git 冲突标记且与完好记录并存 | 所有完好评论、决策、通知与未受损兄弟任务；冲突文件被标记或拒绝而不拖垮整个存储 | 正常 |
+| `accident-cloud-conflict-copies` | iCloud、Dropbox 与 Obsidian Sync 冲突副本（其中一份包含独有离线编辑）与原文件并存 | 原记录只展示一次且不重复任务；冲突副本的独有编辑在 `expectedWarnings` 中保留一次供恢复 | 缺陷 core-08 |
+| `accident-case-unicode-names` | 仅在大小写或 Unicode 规范化形式（NFC 与 NFD）上不同的文件名 | 全部 4 篇笔记中各自独立的任务（保留各自真实的 `scanMarkdown` 派生 ID）与评论，互不静默覆盖 | 缺陷 core-09 |
+| `accident-unknown-version` | 未来 schema 99 事件与通知记录与合法 schema 1 记录并存 | 所有已知版本的评论、决策、通知与任务保持完好；schema 99 记录被安全暂存并告警 | 正常 |
+| `accident-concurrent-same-field` | 两台设备基于同一父节点并发修改评论与决策的同一字段 | 冲突字段的双方并发值全部保留在 `fieldConflicts` 中等待人工选择 | 正常 |
+| `accident-clocks-year-apart` | 系统时钟分别在 2025 与 2027 年的设备对 2026 年记录发表回复与投票 | 无论时钟偏移，原评论、两条偏时回复及决策的全部投票均完整可见 | 正常 |
+| `accident-pack-beside-events` | 压缩事件包与其已包含的活跃散落事件同时存在 | 所有已打包决策、投票与评论仅出现一次，无重复、无报错 | 正常 |
+| `accident-pack-without-index` | 散落事件已清理，仅收到事件包本体而缺少配套索引文件 | 即使没有索引文件，包内全部决策、投票与评论仍然可读 | 正常 |
+| `accident-pack-deletions-first` | 阶段 1：活跃散落事件先于事件包被删除（一条缺开案事件，一条缺结案事件） | 基线决策完好，缺开案决策触发暂存告警，缺结案决策如实展示 `ended` / `waiting: "owner"`、`outcome: null`、`resolution: "open"` 并指明缺失分片包（绝不猜测胜出选项） | 缺陷 core-07 |
+| `accident-pack-deletions-first-stage2` | 阶段 2：缺失的事件包送达 | 两条已打包决策按原 ID 恢复真实结果（`a` 与 `x`），暂存记录与告警归零 | 正常 |
+| `accident-notice-missing-address` | 阶段 1：定向发给代理的通知缺少配套地址文件 | 人类基线通知完好；代理通知保留完整正文与 ID，`to: []`、`recipientsStatus: "open"`、`notify: false`、`wake: false` 并指明缺失地址文件（绝不推断投递给人类） | 缺陷 core-06 |
+| `accident-notice-missing-address-stage2` | 阶段 2：缺失的配套地址文件送达 | 同一通知 ID 仅解析到 `chenmo@Orbit Agent@Synthetic-Lite`，零人类投递且重复到达幂等 | 正常 |
+| `accident-zeroed-file` | 断电未落盘导致事件文件与投递状态文件被 NUL 字节填满 | 所有完好评论、决策、通知与任务可见；全零文件在 `expectedWarnings` 中上报且不崩溃 | 正常 |
+| `accident-mangled-task-page` | 托管任务页中一条任务块被字符级合并破坏，同页另一任务块完好 | 同页未损坏任务与其他笔记中的任务仍可见，同时对损坏任务块发出告警 | 缺陷 core-05 |
 
-以下 5 个意外样本暴露了 `dev.23` 读取器的真实缺陷。这些样本在 `expected/` 中均保留正确预期并在 `knownReaderDefects` 中标出，由 `old-stores-accidents.test.mjs` 核验与 `dev.23` 的差异：
+以下 5 份事故样本暴露了 `dev.23` 读取器自身的真实缺陷。对于每一项，`expected/` 均保留正确预期、在 `knownReaderDefects` 中登记，并由 `old-stores-accidents.test.mjs` 按 ID 与字段断言精确差异，同时要求同一集合中所有未受损兄弟记录完全一致：
 
-- core-05（`dev23-mangled-task-page-drops-intact-siblings`）：单个任务块损坏时，`parsePersonalTasks` 中止整页解析并丢弃同页完好的相邻任务。
-- core-06（`dev23-notice-missing-address-broadens-to-human`）：伴随地址文件缺失时，`noticeRecipients` 回退到人类成员列表，把仅发给助手的通知错误扩大给本人。
-- core-07（`dev23-pack-deletions-first-silently-reopens-decision`）：结案事件在打包到达前被删除时，`Journal` 在无告警的情况下将已结案决议重新显示为 `open`。
-- core-08（`dev23-cloud-conflict-copy-duplicates-note-tasks`）：`scanMarkdown` 会扫描 Obsidian Sync 冲突副本笔记并重复生成任务。
-- core-09（`dev23-obsidian-nfc-collapses-nfd-sibling-note`）：NFC 路径规范化会把 NFD 同名兄弟笔记折叠到 NFC 笔记上，导致其中的任务被静默隐藏。
+- core-05（`dev23-mangled-task-page-drops-intact-siblings`）：托管任务页中单个任务块损坏时，`parsePersonalTasks` 会中止整页解析并静默丢弃同页完好任务。
+- core-06（`dev23-notice-missing-address-broadens-to-human`）：配套地址文件缺失时，`noticeRecipients` 会回退到人类接收人，将仅发给代理的通知扩大发给人类成员。
+- core-07（`dev23-pack-deletions-first-hides-incomplete-close`）：结案事件在分片包到达前被删除时，`Journal` 仅将决策显示为 `ended` / `waiting: "owner"` 且无不完整历史标记。
+- core-08（`dev23-cloud-conflict-copy-duplicates-note-tasks`）：`scanMarkdown` 会扫描 Obsidian Sync 的冲突副本 Markdown 文件并重复生成其中的任务。
+- core-09（`dev23-obsidian-nfc-collapses-nfd-sibling-note`）：NFC 路径规范化将 NFD 兄弟笔记折叠到 NFC 笔记上并隐藏其任务。
