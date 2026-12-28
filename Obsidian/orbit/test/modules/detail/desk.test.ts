@@ -311,6 +311,35 @@ test("next follows the list, a link comes back, and the list hears what is shown
   deepStrictEqual(said, [{ item: keys[0], open: true }, { item: keys[1], open: true }, { item: keys[2], open: true }, { item: keys[1], open: true }, { item: keys[2], open: true }, { item: keys[2], open: false }]);
 });
 
+test("closing the dialog while Next is loading never reopens it, and two rapid Next presses keep the latest one", async () => {
+  const { world, desk, make, open } = await alone(), [a] = await make({ title: "A" }), [b] = await make({ title: "B" }), [c] = await make({ title: "C" });
+  await open(a!, [a!, b!, c!]);
+  const going = desk.go(1);
+  await world.finish(desk.closed(desk.top!));
+  strictEqual(await world.finish(going), false);
+  deepStrictEqual([desk.top, desk.trail.peek()], [null, null]);
+  await open(a!, [a!, b!, c!]);
+  const first = desk.go(1);
+  await Promise.resolve();
+  const second = desk.go(1);
+  deepStrictEqual(await world.finish(Promise.all([first, second])), [false, true]);
+  deepStrictEqual([desk.top?.key, desk.trail.peek()?.anchor], [c, c]);
+});
+
+test("going back to an item from the list brings the list anchor back to it", async () => {
+  const { world, desk, make, open } = await alone(), [a, s] = await make({ title: "A", subtasks: [{ title: "S" }] }), [b] = await make({ title: "B" }), [c] = await make({ title: "C" });
+  await open(a!, [a!, b!, c!]);
+  await open(s!);
+  strictEqual(await world.finish(desk.go(1)), true);
+  deepStrictEqual([desk.top?.key, desk.trail.peek()?.anchor], [b, b]);
+  desk.stage.back();
+  await world.run();
+  deepStrictEqual([desk.top?.key, desk.trail.peek()?.anchor], [a, a]);
+  strictEqual(await world.finish(desk.go(-1)), false);
+  strictEqual(await world.finish(desk.go(1)), true);
+  strictEqual(desk.top?.key, b);
+});
+
 test("an agent never takes the place of what a person looks at, and what no module shows is refused in words", async () => {
   const { world, desk, told, make, open } = await alone(), [a] = await make({ title: "a" }), [b] = await make({ title: "b" });
   await open(a!);
@@ -356,6 +385,17 @@ test("a project that is still being made when Create is pressed goes along with 
   strictEqual(me.get(projects, me.get(tasks, made)!.project!)?.name, "Guide");
 });
 
+test("if a new project fails while Create waits for it, Create stops and leaves the page open with the reason", async () => {
+  const { world, desk, blank, me } = await alone();
+  await world.finish(me.call(createProject, { name: "Taken" }));
+  await world.finish(desk.openNew("task.create", { title: "A" }));
+  const page = blank(), making = page.make("project", "Taken", click), creating = desk.create(page, click);
+  deepStrictEqual(await world.finish(Promise.all([making, creating])), [false, null]);
+  deepStrictEqual([[...me.all(tasks)].length, desk.top === page, Boolean(page.trouble.peek())], [0, true, true]);
+  const second = await world.finish(desk.create(page, click)) as TaskKey;
+  deepStrictEqual([me.get(tasks, second)?.title, me.get(tasks, second)?.project, desk.top], ["A", null, null]);
+});
+
 test("a new task that is made only after one has gone on closes no other page, and isn’t called unfinished", async () => {
   const { world, desk, blank, me, told, make, open } = await alone(), [other] = await make({ title: "Already there" });
   await world.finish(desk.openNew("task.create", { title: "First" }));
@@ -382,6 +422,28 @@ test("a task that lies below already is come back to, never shown twice: what th
   deepStrictEqual([desk.top === first, shown.length], [true, 2]);
   await world.finish((desk.top as Page).take(step(desk.top as Page, "start"), click));
   deepStrictEqual([me.get(tasks, child!)?.status, me.get(tasks, parent!)?.status], ["in-progress", "todo"]);
+});
+
+test("jumping two levels back over a page with unkept words asks once and lands on the chosen ancestor", async () => {
+  const { world, desk, stays, make, open } = await alone();
+  const [grand, parent] = await make({ title: "Grandparent", subtasks: [{ title: "Parent" }] }), [child] = await make({ title: "Child", parent });
+  await open(grand!);
+  await open(parent!);
+  const leaf = await open(child!);
+  leaf.writes({ field: true, settle: async () => "only here" });
+  const holding = desk.stage.back.bind(desk.stage);
+  let heldBack = false;
+  desk.stage.back = () => {
+    const top = desk.top!;
+    if (!top.mayLeave && top.writing) { heldBack = true; void desk.stage.leaves(top).then(yes => { if (yes) holding(); }); return; }
+    holding();
+  };
+  stays.now = false;
+  await world.finish(desk.open({ item: grand! }));
+  strictEqual(desk.top?.key, child);
+  stays.now = true;
+  await world.finish(desk.open({ item: grand! }));
+  deepStrictEqual([desk.top?.key, heldBack], [grand, false]);
 });
 
 test("while a question stands the key for the next step answers it or does nothing; it never takes the step behind it", async () => {
@@ -545,6 +607,11 @@ test("an empty page takes only what it shows: anything else is refused by name b
   for (const name of ["acceptor", "askedBy", "editing", "prerequisites"]) strictEqual(blank().may(name), false, name);
   const made = me.get(tasks, await world.finish(desk.create(blank(), click)) as TaskKey)!;
   deepStrictEqual([made.title, made.status, made.due, made.tags, made.acceptor], ["Good", "backlog", "2027-01-05", ["map"], null]);
+  const solo = await alone();
+  await rejects(solo.world.finish(solo.desk.openNew("task.create", { title: "Solo", assignees: [{ to: "person", person: "bob" }] })), (error: { code: string; message: string }) => error.code === "no-place" && /Agent/.test(error.message));
+  strictEqual(solo.desk.top, null);
+  await solo.world.finish(solo.desk.openNew("task.create", { title: "Solo agent", assignees: [{ to: "agent", person: "ada", agent: "writer" }] }));
+  strictEqual(solo.blank().title, "Solo agent");
 });
 
 test("a kept page with something that has no place opens with the words it holds and says what will not go along", async () => {

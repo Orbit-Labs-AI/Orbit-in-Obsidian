@@ -93,8 +93,8 @@ export class Screen implements Stage {
     layer.life.on(layer.element, "keydown", event => {
       const target = event.target as Element, row = target.closest<HTMLElement>('[role="row"][data-id]'), inside = target.closest(TEXT) ? "text" : row ? "row" : "page", top = desk.top;
       const mod = event.metaKey || event.ctrlKey, composing = event.isComposing || event.keyCode === 229;
-      const command = commandOf({ key: event.key, alt: event.altKey, mod, shift: event.shiftKey, composing }, inside);
-      if (top instanceof Blank ? !(event.key === "Enter" && mod && !composing) : !command || event.defaultPrevented) return;
+      const command = commandOf({ key: event.key, alt: event.altKey, mod, shift: event.shiftKey, composing, prevented: event.defaultPrevented }, top instanceof Blank ? "blank" : inside);
+      if (!command) return;
       event.preventDefault();
       event.stopPropagation();
       if (top instanceof Blank) { void desk.create(top, event); return; }
