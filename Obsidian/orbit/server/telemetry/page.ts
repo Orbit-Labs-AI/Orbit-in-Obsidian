@@ -36,12 +36,12 @@ h1 { margin: 28px 0 6px; font-size: clamp(27px, 4.4vw, 46px); font-weight: 600; 
 h2 { margin: 64px 0 12px; font-size: 24px; font-weight: 600; line-height: 1.35; }
 p { max-width: 44em; color: var(--soft); text-wrap: pretty; }
 p + p, .note { margin-top: 8px; }
-.trouble { margin-top: 20px; padding: 14px 18px; background: var(--sheet); color: var(--bad); font-weight: 600; max-width: none; } .trouble p { color: inherit; max-width: none; }
+.trouble { margin-top: 20px; padding: 14px 18px; background: var(--sheet); color: var(--bad); font-weight: 600; max-width: none; } .trouble p { color: inherit; max-width: none; } .trouble code { display: inline-block; } .trouble + p { margin-top: 20px; }
 .chart { margin-top: 28px; }
 .plot { position: relative; height: clamp(170px, 26vw, 300px); padding-top: 24px; border-bottom: 1px solid var(--ink); }
 .plot svg { display: block; width: 100%; height: 100%; }
 .top { position: absolute; top: 0; left: 0; right: 0; border-bottom: 1px solid var(--line); height: 24px; color: var(--soft); font-size: 14px; line-height: 20px; }
-.v0 { fill: var(--gold); } .v1 { fill: var(--slate); } .v2 { fill: var(--pale); } .v3 { fill: var(--faint); }
+.v0 { fill: var(--gold); } .v1 { fill: var(--slate); } .v2 { fill: var(--pale); } .v3 { fill: var(--faint); } .odd rect { fill: var(--bad); }
 .days, .weeks { display: grid; column-gap: 0; color: var(--soft); font-size: 14px; font-variant-numeric: tabular-nums; }
 .days { margin-top: 4px; } .days span { text-align: center; grid-row: 1; }
 .weeks { margin-top: 2px; color: var(--ink); font-size: 16px; }
@@ -54,12 +54,12 @@ th { padding: 6px 20px 6px 0; border-bottom: 1px solid var(--ink); text-align: l
 td { padding: 9px 20px 9px 0; border-bottom: 1px solid var(--line); vertical-align: top; }
 th.n, td.n { text-align: right; } th:last-child, td:last-child { padding-right: 0; }
 td:first-child { font-weight: 600; overflow-wrap: anywhere; }
-.swatch { display: inline-block; width: 13px; height: 13px; margin-right: 9px; }
+.version { white-space: nowrap; } .swatch { display: inline-block; width: 13px; height: 13px; margin-right: 9px; }
 .long { display: flex; align-items: center; gap: 12px; } .long span { flex: none; min-width: 2.2em; text-align: right; }
 .long svg { flex: 1; min-width: 60px; height: 12px; } .long rect { fill: var(--slate); }
 .list span { display: inline-block; margin-right: 14px; white-space: nowrap; }
 code { font: 14px/1.6 Menlo, "SF Mono", Consolas, monospace; overflow-wrap: anywhere; }
-.trail code { display: block; } .trail code + code { color: var(--soft); }
+.trail code { display: block; } .trail code + code, .file { color: var(--soft); }
 .new { display: block; color: var(--gold); font-weight: 600; }
 details { margin-top: 14px; } summary { display: list-item; padding: 9px 0; cursor: pointer; }
 .unused { columns: 15em; column-gap: 32px; padding: 0; list-style: none; } .unused li { overflow-wrap: anywhere; }
@@ -104,11 +104,12 @@ const shade = (i: number): string => "v" + Math.min(i, 3);
 
 function chart(w: Words, report: Report): Html {
   const first = report.month + "-01", count = daysBetween(first, addMonths(first, 1)), order = report.versions.map(({ version }) => version).reverse();
-  const most = Math.max(1, ...report.days.map(day => day.messages)), column = (day: string): number => daysBetween(first, day);
-  const bars = report.days.map(({ day, versions, messages, devices }) => {
+  const most = Math.max(1, ...report.days.filter(day => !day.odd).map(day => day.messages)), column = (day: string): number => daysBetween(first, day);
+  const bars = report.days.map(({ day, versions, messages, devices, odd }) => {
+    const top = odd ? messages : most;
     let height = 0;
-    return html`<g><title>${day}: ${w.devices} ${devices}, ${w.messages} ${messages}</title>${order.filter(version => versions[version]).map(version => {
-      const size = 100 * versions[version]! / most;
+    return html`<g${odd && html` class="odd"`}><title>${day}: ${w.devices} ${devices}, ${w.messages} ${messages}</title>${order.filter(version => versions[version]).map(version => {
+      const size = 100 * versions[version]! / top;
       height += size;
       return html`<rect class="${shade(order.length - 1 - order.indexOf(version))}" x="${column(day) + 0.1}" y="${(100 - height).toFixed(2)}" width="0.8" height="${size.toFixed(2)}"/>`;
     })}</g>`;
@@ -126,7 +127,7 @@ function chart(w: Words, report: Report): Html {
 function versionTable(w: Words, rows: readonly VersionRow[], last: Tally): Html {
   const name = (key: string): string => w.names[key] ?? key, all = sum(Object.values(last));
   return html`<table class="wide"><thead><tr><th>${w.version}</th><th class="n">${w.messages}</th><th class="n">${w.share}</th><th>${w.system}</th><th>${w.app}</th><th>${w.workspace}</th><th>${w.carrier}</th><th>${w.notes}</th></tr></thead><tbody>
-${rows.map((row, i) => html`<tr><td><span><svg class="swatch" aria-hidden="true"><rect class="${shade(i)}" width="13" height="13"/></svg>${row.version}</span></td><td class="n" data-name="${w.messages}">${row.messages}</td><td class="n" data-name="${w.share}">${percent(last[row.version] ?? 0, all)}</td>
+${rows.map((row, i) => html`<tr><td><span class="version"><svg class="swatch" aria-hidden="true"><rect class="${shade(i)}" width="13" height="13"/></svg>${row.version}</span></td><td class="n" data-name="${w.messages}">${row.messages}</td><td class="n" data-name="${w.share}">${percent(last[row.version] ?? 0, all)}</td>
 <td data-name="${w.system}">${list(row.system, name)}</td><td data-name="${w.app}">${list(row.app)}</td><td data-name="${w.workspace}">${list(row.workspace, name)}</td><td data-name="${w.carrier}">${list(row.carrier, name)}</td><td data-name="${w.notes}">${list(row.notes, key => w.sizes[Number(key)]!)}</td></tr>`)}</tbody></table>`;
 }
 
@@ -153,8 +154,11 @@ ${some.map(row => html`<tr><td>${row.op}</td><td class="n" data-name="${w.calls}
 }
 
 function errors(w: Words, rows: readonly ErrorRow[], rest: number): Html {
-  const table = (some: readonly ErrorRow[]): Html => html`<table class="wide"><thead><tr><th>${w.errors}</th><th>${w.place}</th><th class="n">${w.devices}</th><th class="n">${w.messages}</th><th>${w.version}</th></tr></thead><tbody>
-${some.map(row => html`<tr><td>${row.kind}, ${row.in}</td><td class="trail" data-name="${w.place}">${row.source.length ? row.source.map(line => html`<code>${line === "?" ? w.unknownPlace : line}</code>`) : w.noPlace}</td><td class="n" data-name="${w.devices}">${row.devices}</td><td class="n" data-name="${w.messages}">${row.messages}</td><td data-name="${w.version}"><div>${row.version}${row.fresh && html`<span class="new">${w.fresh}</span>`}</div></td></tr>`)}</tbody></table>`;
+  const table = (some: readonly ErrorRow[]): Html => html`<table class="wide"><thead><tr><th>${w.error}</th><th>${w.place}</th><th class="n">${w.devices}</th><th class="n">${w.messages}</th><th>${w.version}</th></tr></thead><tbody>
+${some.map(row => html`<tr><td>${row.kind}, ${row.in}</td><td class="trail" data-name="${w.place}">${row.source.length ? row.source.map(line => {
+      const [file, ...code] = line.split(" ");
+      return html`<code>${line === "?" ? w.unknownPlace : html`<span class="file">${file}</span> ${code.join(" ")}`}</code>`;
+    }) : w.noPlace}</td><td class="n" data-name="${w.devices}">${row.devices}</td><td class="n" data-name="${w.messages}">${row.messages}</td><td data-name="${w.version}"><div><span class="version">${row.version}</span>${row.fresh && html`<span class="new">${w.fresh}</span>`}</div></td></tr>`)}</tbody></table>`;
   return html`<h2>${w.errors}</h2>${rows.length ? html`<p>${w.met}</p>${folded(w, rows, 10, table)}` : html`<p>${w.noErrors}</p>`}${rest > 0 && html`<p class="note">${w.rest(rest)}</p>`}`;
 }
 
@@ -194,7 +198,7 @@ export function page(language: Language, { report, today = "", trouble, counts, 
 <main>${report ? html`<h1>${report.days.length ? w.used(report.devices, w.month(report.month), today.startsWith(report.month)) : w.nothing(w.month(report.month))}</h1>` : html`<h1>${w.title}</h1>`}
 ${trouble && html`<p class="trouble" role="alert">${w.trouble[trouble]}</p>`}${unannounced(w, counts.unannounced)}
 ${report && report.days.length > 0 && html`${today.startsWith(report.month) && html`<p>${w.today}</p>`}${chart(w, report)}
-${odd.length > 0 && html`<p class="trouble">${w.odd} ${odd.map(({ day }) => day).join(", ")} ${w.remove(odd[0]!.day)}</p>`}
+${odd.length > 0 && html`<p class="trouble">${w.odd} ${odd.map(({ day, messages }) => day + " (" + messages + ")").join(", ")}. ${w.remove} <code>pulse delete --day ${odd[0]!.day}</code></p>`}
 <details><summary>${w.byDay}</summary><table><thead><tr><th>${w.day}</th><th class="n">${w.devices}</th><th class="n">${w.messages}</th></tr></thead><tbody>${report.days.map(({ day, devices, messages }) => html`<tr><td>${day}</td><td class="n">${devices}</td><td class="n">${messages}</td></tr>`)}</tbody></table></details>
 <h2>${w.versions}</h2>${versionTable(w, report.versions, report.days.at(-1)!.versions)}
 ${operations(w, report)}${slow(w, report.operations)}${errors(w, report.errors, report.rest)}`}

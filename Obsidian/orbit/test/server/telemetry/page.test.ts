@@ -48,11 +48,19 @@ test("the page answers in both languages, shows nothing as markup, and allows no
   for (const forged of ["9.9.9", "9.9.9", "8.8.8-rc.1"]) await send(port, text({ version: forged }));
   for (const [lang, wanted] of [["zh", [/到目前为止有 1 台设备使用 Orbit/, /版本 9\.9\.9 在发送数据，但从未登记：1 天里有 2 次请求/, /<html lang="zh-CN">/]], ["en", [/1 device used Orbit in January 2027 so far/, /Version 8\.8\.8-rc\.1 sends, but was never announced: 1 request on 1 day/, /<html lang="en">/]]] as const) {
     const { body, headers } = await ask(port, "GET", "/?lang=" + lang, { headers: { cookie } });
-    for (const one of [...wanted, /search\.find/, /too-long 1/, /<li>task\.never<\/li>/, /src\/task\.ts const x = new Map&lt;string, Note&gt;\(\); \/\/ &lt;script&gt;alert\(1\)&lt;\/script&gt; &quot;&#39;&amp;/]) match(body, one);
+    for (const one of [...wanted, /search\.find/, /too-long 1/, /<li>task\.never<\/li>/, /<span class="file">src\/task\.ts<\/span> const x = new Map&lt;string, Note&gt;\(\); \/\/ &lt;script&gt;alert\(1\)&lt;\/script&gt; &quot;&#39;&amp;/]) match(body, one);
     doesNotMatch(body, /<script|javascript:|\son\w+=|\sstyle=|undefined|NaN|\[object/);
     match(String(headers["content-security-policy"]), /^default-src 'none'; style-src 'sha256-[\w+/=]+'; form-action 'self'; frame-ancestors 'none'; base-uri 'none'$/);
     strictEqual(headers["cache-control"], "no-store");
   }
+});
+
+test("a month that doesn't exist shows this one, and a month without data says so", { tags }, async t => {
+  const { port } = await world(t), { cookie } = await signIn(port), title = async (month: string): Promise<string | undefined> =>
+    /<h1>(.*?)<\/h1>/.exec((await ask(port, "GET", "/?lang=en&month=" + month, { headers: { cookie } })).body)?.[1];
+  await send(port, text({ first: { day: true, week: true, month: true } }));
+  const now = "1 device used Orbit in January 2027 so far";
+  deepStrictEqual([await title("2027-13"), await title("x"), await title("2027-01"), await title("2026-11")], [now, now, now, "No usage data for November 2026"]);
 });
 
 test("versions that somebody invents fill neither the memory nor the page", { tags }, async t => {

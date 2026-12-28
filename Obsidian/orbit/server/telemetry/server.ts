@@ -1,14 +1,15 @@
 import { randomBytes } from "node:crypto";
 import { createServer, type IncomingMessage, type Server, type ServerResponse } from "node:http";
 import { setTimeout as pause } from "node:timers/promises";
-import { daysBetween } from "../../src/shared/day.ts";
+import { daysBetween, isDay } from "../../src/shared/day.ts";
 import { limits, route, type Why } from "../../src/shared/usage.ts";
 import { languages, page, signIn, style, type Language } from "./page.ts";
 import { reportOf } from "./report.ts";
 import { opens, type Settings } from "./settings.ts";
 import { Unavailable, type Store, type Trouble } from "./store.ts";
 
-export const caps = { perSecond: 10, burst: 100, receiving: 100, connections: 200, headers: 8_192, seconds: 10, session: 12 * 3_600_000, unannounced: 20 } as const;
+/** `idle`: a tunnel keeps a connection for 90 seconds. If the server closed it earlier, a message could run into the closing. */
+export const caps = { perSecond: 10, burst: 100, receiving: 100, connections: 200, headers: 8_192, seconds: 10, idle: 95, session: 12 * 3_600_000, unannounced: 20 } as const;
 
 /** Since the server started: counts, reasons of our own and names of releases. Only `unannounced` holds what somebody sent, numbers in the form of a version. */
 export interface Counts {
@@ -109,9 +110,10 @@ export function serve({ store, phrase, log, now = Date.now, seconds = caps.secon
         answer(taken.status);
       }
     } catch (error) {
-      if (!(error instanceof Unavailable)) throw error;
-      seen(error.why);
-      counts.unavailable.set(error.why, (counts.unavailable.get(error.why) ?? 0) + 1);
+      if (request.destroyed && !request.complete) return;
+      report(error);
+      const why = error instanceof Unavailable ? error.why : "broken";
+      counts.unavailable.set(why, (counts.unavailable.get(why) ?? 0) + 1);
       answer(503);
     } finally { receiving--; }
   }
@@ -166,7 +168,7 @@ export function serve({ store, phrase, log, now = Date.now, seconds = caps.secon
     let trouble: Trouble | undefined;
     try { await store.refresh(); } catch (error) { trouble = await store.trouble() ?? "broken"; report(error); }
     if (trouble === "missing") { html(503, page(language, { trouble, counts })); return; }
-    const asked = /^\d{4}-\d{2}$/.exec(url.searchParams.get("month") ?? "")?.[0] ?? store.today.slice(0, 7);
+    const wanted = url.searchParams.get("month"), asked = isDay(wanted + "-01") ? wanted! : store.today.slice(0, 7);
     html(200, page(language, { report: await reportOf(asked, store.sums(), await store.builds()), today: store.today, trouble: trouble ?? await store.trouble(), counts, broken: store.broken }));
   }
 
@@ -186,10 +188,11 @@ export function serve({ store, phrase, log, now = Date.now, seconds = caps.secon
     else say(request, response, 404);
   }
 
-  const server = createServer({ maxHeaderSize: caps.headers, headersTimeout: seconds * 1000, requestTimeout: seconds * 1000, connectionsCheckingInterval: seconds * 100, keepAliveTimeout: 5_000 }, (request, response) => {
+  const server = createServer({ maxHeaderSize: caps.headers, headersTimeout: seconds * 1000, requestTimeout: seconds * 1000, connectionsCheckingInterval: seconds * 100, keepAliveTimeout: caps.idle * 1000 }, (request, response) => {
     handle(request, response).catch((error: unknown) => {
-      if (!request.destroyed || request.complete) report(error);
-      say(request, response, 503, "", { "access-control-allow-origin": "*" });
+      if (request.destroyed && !request.complete) return;
+      report(error);
+      say(request, response, 503);
     });
   });
   server.maxConnections = caps.connections;

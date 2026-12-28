@@ -54,6 +54,13 @@ test("a whole line without its end is known, and the next one begins on a line o
   deepStrictEqual(await linesOf(place.folder), [one, two]);
 });
 
+test("a message that a failed flush left on the disk twice counts once", { tags }, async t => {
+  const { store, place } = await newStore(t, { now }), one = text();
+  await writeFile(place.folder + "/raw/" + quiet.day + ".jsonl", [one, text(), one, ""].join("\n"));
+  await store.refresh();
+  strictEqual((await all(store.sums()))[0]!.versions[quiet.version]!.messages, 2);
+});
+
 const why = (wanted: string) => (error: unknown): boolean => error instanceof Unavailable && error.why === wanted;
 
 test("without its own disk nothing is written, and it goes on by itself when the disk is back", { tags }, async t => {
