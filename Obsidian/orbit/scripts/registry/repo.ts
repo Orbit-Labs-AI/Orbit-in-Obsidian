@@ -2,13 +2,13 @@ import { existsSync, globSync, readdirSync, readFileSync } from "node:fs";
 import { join, relative, sep } from "node:path";
 import { pathToFileURL } from "node:url";
 import type {
-  ContractLike, Declaration, Feature, FeatureId, Module, ModuleEntry, Old, OldKey, Ref, RegistryInput, WordEntry,
+  ContractLike, Declaration, Feature, FeatureId, LabelEntry, Module, ModuleEntry, Old, OldKey, Ref, RegistryInput, WordEntry,
 } from "./types.ts";
 import { check, parseOldKey, projectContract, projectOrbitContract, readTests, sortThings } from "./check.ts";
 import { checkVocabulary } from "./words.ts";
 
-function readJsonLines<T>(file: string): T[] {
-  if (!existsSync(file)) return [];
+function readJsonLines<T>(file: string, label = file): T[] {
+  if (!existsSync(file)) throw new Error(`${label}: missing required registry file`);
   const raw = readFileSync(file, "utf8");
   const out: T[] = [];
   const lines = raw.split(/\r?\n/);
@@ -18,54 +18,41 @@ function readJsonLines<T>(file: string): T[] {
     try {
       out.push(JSON.parse(line) as T);
     } catch (error) {
-      throw new Error(`${file}:${i + 1}: ${error instanceof Error ? error.message : String(error)}`);
+      throw new Error(`${label}:${i + 1}: ${error instanceof Error ? error.message : String(error)}`);
     }
   }
   return out;
 }
 
-function readKeyLines(file: string): string[] {
-  if (!existsSync(file)) return [];
+function readKeyLines(file: string, optional = false, label = file): string[] {
+  if (!existsSync(file)) {
+    if (optional) return [];
+    throw new Error(`${label}: missing required registry file`);
+  }
   return readFileSync(file, "utf8").split(/\r?\n/).map(line => line.trim()).filter(Boolean);
 }
 
-function findExportedContract(exported: Record<string, unknown>, moduleId?: string): ContractLike | null {
+async function loadModule<T>(absPath: string, relPath: string): Promise<T> {
+  try {
+    return await import(pathToFileURL(absPath).href) as T;
+  } catch (error) {
+    throw new Error(`${relPath}: ${error instanceof Error ? error.message : String(error)}`);
+  }
+}
+
+function findExportedContracts(exported: Record<string, unknown>, moduleId?: string): ContractLike[] {
+  const seen = new Set<object>();
+  const out: ContractLike[] = [];
   for (const value of Object.values(exported)) {
-    if (!value || typeof value !== "object") continue;
+    if (!value || typeof value !== "object" || seen.has(value)) continue;
     const candidate = value as Partial<ContractLike>;
-    if (typeof candidate.id !== "string") continue;
+    if (typeof candidate.id !== "string" || "kind" in candidate) continue;
     if (moduleId !== undefined && candidate.id !== moduleId) continue;
     if (!candidate.name && !candidate.words) continue;
-    if (candidate.collections || candidate.operations || candidate.events || candidate.settings || candidate.properties || candidate.gives) {
-      return candidate as ContractLike;
-    }
+    seen.add(value);
+    out.push(candidate as ContractLike);
   }
-  return null;
-}
-
-function escapeRegExp(text: string): string {
-  return text.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
-}
-
-const QUOTE_CLASS = "[" + '"' + "'" + "`" + "]";
-
-function hasLegacyRegistration(corpus: string, kind: string, id: string): boolean {
-  const escaped = escapeRegExp(id);
-  if (kind === "command") {
-    return new RegExp(String.raw`\badd(?:Localized)?Command\s*\([^)]{0,240}\bid\s*:\s*` + QUOTE_CLASS + escaped + QUOTE_CLASS).test(corpus);
-  }
-  if (kind === "view") {
-    if (id.startsWith("settings:")) return /\baddSettingTab\s*\(/.test(corpus);
-    return new RegExp(String.raw`\bregisterView\s*\(\s*` + QUOTE_CLASS + escaped + QUOTE_CLASS).test(corpus);
-  }
-  if (kind === "fence") {
-    return new RegExp(String.raw`\bregisterMarkdownCodeBlockProcessor\s*\(\s*` + QUOTE_CLASS + escaped + QUOTE_CLASS).test(corpus);
-  }
-  if (kind === "link") {
-    const protocol = escapeRegExp(id.replace(/^obsidian:\/\//, ""));
-    return new RegExp(String.raw`\bregisterObsidianProtocolHandler\s*\(\s*` + QUOTE_CLASS + protocol + QUOTE_CLASS).test(corpus);
-  }
-  return false;
+  return out;
 }
 
 function legacyPluginDirs(rootDir: string): Map<string, string> {
@@ -92,37 +79,36 @@ export function findLiveTeamKeys(
   rootDir: string,
   releasedTeam: ReadonlySet<OldKey>,
   claimedKeys: ReadonlySet<OldKey>,
-): Set<OldKey> {
+): { live: Set<OldKey>; unclaimedByPlugin: Record<string, number> } {
   const live = new Set<OldKey>();
+  const counts = new Map<string, number>();
   const dirs = legacyPluginDirs(rootDir);
-  const corpusCache = new Map<string, string>();
+  const sourceCache = new Map<string, boolean>();
 
-  const pluginCorpus = (plugin: string, dir: string) => {
-    let text = corpusCache.get(plugin);
-    if (text === undefined) {
+  const hasPluginSource = (plugin: string, dir: string): boolean => {
+    let has = sourceCache.get(plugin);
+    if (has === undefined) {
       const files = globSync("**/*.{js,mjs,cjs,ts}", { cwd: dir, exclude: ["node_modules", "test", "locales"] })
         .map(file => file.split(sep).join("/"))
         .filter(file => file !== "main.js" && !file.startsWith("test/") && !file.includes("/test/") && !file.startsWith("locales/") && !file.includes("/locales/"));
-      text = files.map(file => readFileSync(join(dir, file), "utf8")).join("\n");
-      corpusCache.set(plugin, text);
+      has = files.length > 0;
+      sourceCache.set(plugin, has);
     }
-    return text;
+    return has;
   };
 
   for (const key of releasedTeam) {
+    if (claimedKeys.has(key)) continue;
     const parsed = parseOldKey(key);
     if (!parsed || parsed.product !== "team") continue;
     const dir = dirs.get(parsed.plugin);
-    if (!dir) continue;
-    if (!claimedKeys.has(key)) {
-      live.add(key);
-      continue;
-    }
-    if (hasLegacyRegistration(pluginCorpus(parsed.plugin, dir), parsed.kind, parsed.id)) {
-      live.add(key);
-    }
+    if (!dir || !hasPluginSource(parsed.plugin, dir)) continue;
+    live.add(key);
+    counts.set(parsed.plugin, (counts.get(parsed.plugin) ?? 0) + 1);
   }
-  return live;
+  const unclaimedByPlugin: Record<string, number> = {};
+  for (const plugin of [...counts.keys()].sort()) unclaimedByPlugin[plugin] = counts.get(plugin)!;
+  return { live, unclaimedByPlugin };
 }
 
 export type RepoCheckOptions = {
@@ -136,13 +122,13 @@ export async function loadRepoRegistry(rootDir: string, options: RepoCheckOption
   const registryDir = join(orbitDir, "registry");
   const errors: string[] = [];
 
-  const words = readJsonLines<WordEntry>(join(registryDir, "words.jsonl"));
-  const moduleEntries = readJsonLines<ModuleEntry>(join(registryDir, "modules.jsonl"));
-  const releasedTeam = new Set(readKeyLines(join(registryDir, "released-team.txt")) as OldKey[]);
-  const releasedPersonal = new Set(readKeyLines(join(registryDir, "released-personal.txt")) as OldKey[]);
-  const releasedOrbit = new Set(readKeyLines(join(registryDir, "released-orbit.txt")) as OldKey[]);
-  const origins = new Set(readKeyLines(join(registryDir, "origins.txt")));
-  const old = readJsonLines<Old>(join(registryDir, "old.jsonl"));
+  const words = readJsonLines<WordEntry>(join(registryDir, "words.jsonl"), "registry/words.jsonl");
+  const moduleEntries = readJsonLines<ModuleEntry>(join(registryDir, "modules.jsonl"), "registry/modules.jsonl");
+  const releasedTeam = new Set(readKeyLines(join(registryDir, "released-team.txt"), false, "registry/released-team.txt") as OldKey[]);
+  const releasedPersonal = new Set(readKeyLines(join(registryDir, "released-personal.txt"), false, "registry/released-personal.txt") as OldKey[]);
+  const releasedOrbit = new Set(readKeyLines(join(registryDir, "released-orbit.txt"), true, "registry/released-orbit.txt") as OldKey[]);
+  const origins = new Set(readKeyLines(join(registryDir, "origins.txt"), false, "registry/origins.txt"));
+  const old = readJsonLines<Old>(join(registryDir, "old.jsonl"), "registry/old.jsonl");
 
   errors.push(...checkVocabulary(words, moduleEntries));
 
@@ -162,13 +148,14 @@ export async function loadRepoRegistry(rootDir: string, options: RepoCheckOption
     for (const entry of entries) {
       const featuresPath = join(modulesDir, entry.name, "features.ts");
       if (!existsSync(featuresPath)) continue;
+      const rel = `src/modules/${entry.name}/features.ts`;
       if (!validModuleIds.has(entry.name)) {
-        errors.push(`src/modules/${entry.name}/features.ts: ${entry.name} is not one of the 65 modules in registry/modules.jsonl`);
+        errors.push(`${rel}: ${entry.name} is not a registered module in registry/modules.jsonl`);
         continue;
       }
-      const imported = await import(pathToFileURL(featuresPath).href) as { features?: unknown };
+      const imported = await loadModule<{ features?: unknown }>(featuresPath, rel);
       if (!Array.isArray(imported.features)) {
-        errors.push(`src/modules/${entry.name}/features.ts: export a features array`);
+        errors.push(`${rel}: export a features array`);
         continue;
       }
       featuresByModule.set(entry.name, imported.features as readonly Feature[]);
@@ -178,15 +165,20 @@ export async function loadRepoRegistry(rootDir: string, options: RepoCheckOption
   const contractsByModule = new Map<string, { file: string; contract: ContractLike | null; declarations?: readonly Declaration[] }>();
   const registerContractFile = async (absPath: string, expectedId?: string) => {
     const rel = relative(orbitDir, absPath).split(sep).join("/");
-    const imported = await import(pathToFileURL(absPath).href) as Record<string, unknown>;
-    const found = findExportedContract(imported);
+    const imported = await loadModule<Record<string, unknown>>(absPath, rel);
+    const foundList = findExportedContracts(imported);
+    if (foundList.length > 1) {
+      errors.push(`${rel}: export only one Contract per file (found ${foundList.map(c => c.id).join(", ")})`);
+      return;
+    }
+    const found = foundList[0];
     if (found) {
       if (found.id === "orbit") {
         errors.push(`${rel}: only src/kernel/own.ts may declare the "orbit" contract`);
         return;
       }
       if (!validModuleIds.has(found.id)) {
-        errors.push(`${rel}: module "${found.id}" is not one of the 65 modules in registry/modules.jsonl`);
+        errors.push(`${rel}: module "${found.id}" is not a registered module in registry/modules.jsonl`);
         return;
       }
       if (expectedId && found.id !== expectedId) {
@@ -202,7 +194,7 @@ export async function loadRepoRegistry(rootDir: string, options: RepoCheckOption
     }
     if (Array.isArray(imported["declarations"])) {
       if (!expectedId || !validModuleIds.has(expectedId)) {
-        errors.push(`${rel}: declarations must belong to one of the 65 modules in registry/modules.jsonl`);
+        errors.push(`${rel}: declarations must belong to a registered module in registry/modules.jsonl`);
         return;
       }
       if (contractsByModule.has(expectedId)) {
@@ -212,7 +204,9 @@ export async function loadRepoRegistry(rootDir: string, options: RepoCheckOption
       contractsByModule.set(expectedId, { file: rel, contract: null, declarations: imported["declarations"] as readonly Declaration[] });
       return;
     }
-    errors.push(`${rel}: export a Contract object or declarations array`);
+    if (expectedId && validModuleIds.has(expectedId)) {
+      errors.push(`${rel}: export a Contract object or declarations array`);
+    }
   };
 
   const contractsDir = join(orbitDir, "src", "contracts");
@@ -234,13 +228,15 @@ export async function loadRepoRegistry(rootDir: string, options: RepoCheckOption
   }
 
   const orbitByModule = new Map<string, { things: Declaration[]; refs: { at: string; target: Ref }[] }>();
-  const orbitLabels: { readonly zh: string; readonly en: string }[] = [];
+  const orbitLabels: LabelEntry[] = [];
   const ownPath = join(orbitDir, "src", "kernel", "own.ts");
   if (existsSync(ownPath)) {
-    const imported = await import(pathToFileURL(ownPath).href) as Record<string, unknown>;
-    const found = findExportedContract(imported);
-    if (found) {
-      const projected = projectOrbitContract(found, validModuleIds, {
+    const imported = await loadModule<Record<string, unknown>>(ownPath, "src/kernel/own.ts");
+    const foundList = findExportedContracts(imported);
+    if (foundList.length > 1) {
+      errors.push(`src/kernel/own.ts: export only one Contract per file (found ${foundList.map(c => c.id).join(", ")})`);
+    } else if (foundList[0]) {
+      const projected = projectOrbitContract(foundList[0], validModuleIds, {
         contractFile: "src/kernel/own.ts",
         implFile: "src/kernel/own.ts",
       });
@@ -256,7 +252,7 @@ export async function loadRepoRegistry(rootDir: string, options: RepoCheckOption
     const orbitExtra = orbitByModule.get(entry.id);
     let things: Declaration[] = [];
     let refs: { at: string; target: Ref }[] = [];
-    let labels: { readonly zh: string; readonly en: string }[] = [];
+    let labels: LabelEntry[] = [];
     let contractFile: string | undefined;
     let implFile: string | undefined;
     let needs: readonly string[] = entry.needs ?? [];
@@ -266,7 +262,6 @@ export async function loadRepoRegistry(rootDir: string, options: RepoCheckOption
         contractFile: contractRec.file,
         implFile: `src/modules/${entry.id}/index.ts`,
         ...(entry.shown !== undefined ? { shown: entry.shown } : {}),
-        extraNeeds: entry.needs ?? [],
       });
       errors.push(...projected.errors);
       things = [...projected.module.things];
@@ -321,7 +316,8 @@ export async function loadRepoRegistry(rootDir: string, options: RepoCheckOption
     ...modules.flatMap(m => m.things.flatMap(t => t.replaces ?? [])),
     ...old.filter(o => !o.to && released.has(o.old as OldKey)).map(o => o.old as OldKey),
   ]);
-  const live = findLiveTeamKeys(rootDir, releasedTeam, claimedKeys);
+  const liveScan = findLiveTeamKeys(rootDir, releasedTeam, claimedKeys);
+  const live = options.release ? new Set<OldKey>() : liveScan.live;
   const partial = options.release || options.full ? false : featuresByModule.size < moduleEntries.length;
 
   const input: RegistryInput = {
@@ -358,10 +354,12 @@ export async function loadRepoRegistry(rootDir: string, options: RepoCheckOption
       features: result.rows.length,
       ...counts,
       originsOwned: ownedOrigins,
+      originsUnmapped: origins.size - ownedOrigins,
       originsTotal: origins.size,
       releasedTeam: releasedTeam.size,
       releasedLive: live.size,
       releasedClaimed: result.claims.size,
+      unclaimedByPlugin: liveScan.unclaimedByPlugin,
       awaitedPersonal: releasedPersonal.size,
       words: words.length,
       errors: allErrors.length,

@@ -1,9 +1,27 @@
+import { realpathSync } from "node:fs";
 import { resolve } from "node:path";
 import { parseArgs } from "node:util";
-import { formatFeature } from "./registry/check.ts";
-import { loadRepoRegistry } from "./registry/repo.ts";
 
 const rootDir = resolve(import.meta.dirname, "../../..");
+
+function isEntryPoint(): boolean {
+  if (typeof import.meta.main === "boolean") return import.meta.main;
+  if (!process.argv[1]) return false;
+  try {
+    return realpathSync(resolve(process.argv[1])) === realpathSync(import.meta.filename);
+  } catch {
+    return false;
+  }
+}
+
+function formatLoadError(error: unknown): string {
+  const code = typeof error === "object" && error !== null && "code" in error ? (error as { code?: unknown }).code : undefined;
+  const message = error instanceof Error ? error.message : String(error);
+  if (code === "ERR_MODULE_NOT_FOUND" && /Cannot find package ['"]typescript['"]/.test(message)) {
+    return "registry: dependencies are not installed (missing package typescript); run npm ci first";
+  }
+  return message;
+}
 
 async function main() {
   const started = performance.now();
@@ -18,6 +36,11 @@ async function main() {
     },
     allowPositionals: false,
   });
+
+  const [{ formatFeature }, { loadRepoRegistry }] = await Promise.all([
+    import("./registry/check.ts"),
+    import("./registry/repo.ts"),
+  ]);
 
   const { summary, result, errors } = await loadRepoRegistry(rootDir, {
     release: values.release,
@@ -34,8 +57,10 @@ async function main() {
       console.log(JSON.stringify({ ...summary, ms, rows: result.rows }, null, 2));
     } else {
       console.log(
-        `registry: ${summary.modulesLoaded}/${summary.modulesTotal} modules, ${summary.features} features (${summary.proven} proven, ${summary.tested} tested, ${summary.open} open), ${summary.originsOwned}/${summary.originsTotal} origins, ${summary.releasedClaimed}/${summary.releasedTeam} released claimed (${summary.releasedLive} live), ${summary.awaitedPersonal} personal awaited, ${summary.words} words — ok (${ms} ms)`,
+        `registry: ${summary.modulesLoaded}/${summary.modulesTotal} modules, ${summary.features} features (${summary.proven} proven, ${summary.tested} tested, ${summary.open} open), ${summary.originsOwned}/${summary.originsTotal} origins (${summary.originsUnmapped} unmapped), ${summary.releasedClaimed}/${summary.releasedTeam} released claimed (${summary.releasedLive} live), ${summary.awaitedPersonal} personal awaited, ${summary.words} words — ok (${ms} ms)`,
       );
+      const unclaimed = Object.entries(summary.unclaimedByPlugin).map(([plugin, count]) => `${plugin} ${count}`);
+      if (unclaimed.length) console.log(`unclaimed dev.23: ${unclaimed.join(", ")}`);
       console.log(`proof: ${summary.proofReader}`);
     }
     return;
@@ -48,9 +73,9 @@ async function main() {
   process.exitCode = 1;
 }
 
-if (import.meta.main) {
+if (isEntryPoint()) {
   main().catch(error => {
-    console.error(error instanceof Error ? error.message : String(error));
+    console.error(formatLoadError(error));
     process.exitCode = 2;
   });
 }
