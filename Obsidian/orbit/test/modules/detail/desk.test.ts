@@ -615,12 +615,13 @@ test("Delete always asks first, then the page says so and offers Restore, and th
 });
 
 test("a task in the trash opens with its last words, and the refusal to restore it below a finished parent names that parent", async () => {
-  const { world, me, make, open } = await alone(), [book, page] = await make({ title: "Book", subtasks: [{ title: "Page", description: "Two columns" }] }) as [TaskKey, TaskKey];
+  const one = await alone(), { world, me, make, open } = one, [book, page] = await make({ title: "Book", subtasks: [{ title: "Page", description: "Two columns" }] }) as [TaskKey, TaskKey];
   await world.finish(me.call(deleteTask, { tasks: [page] }, { expect: [me.get(tasks, page)!.$.revision] }));
   await world.finish(me.call(updateTask, { tasks: [book], set: { title: "The book" } }));
   const shown = await open(page), now = shown.now.peek()!;
   if (now.fate !== "deleted") throw new Error(now.fate);
   strictEqual(now.texts["description"]!.text, "Two columns");
+  deepStrictEqual(viewOf(one, shown).word("due"), ["没有截止日期", "no due date"], "a word that can't be changed stands in its sentence as words, not as a paragraph of its own");
   const seen = me.get(tasks, book)!.$.revision;
   await world.finish(me.call(cancelTask, { tasks: [book] }, { expect: [seen] }));
   strictEqual(await world.finish(shown.take((shown.now.peek() as typeof now).steps[0]!, click)), false);
