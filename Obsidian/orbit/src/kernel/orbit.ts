@@ -49,7 +49,7 @@ export interface Context extends Watch {
   has(service: Service): boolean;
   now(): number;
   use<T>(service: Service<T>, from?: Speaker): T;
-  newest(of: Collection<any>): Stamp | undefined;
+  newest(of: Collection<any>, scope?: "shared"): Stamp | undefined;
   emit<T>(signal: Signal<T>, value: T, from?: Speaker): void;
   hear<T>(signal: Signal<T>, heard: (value: T, caller: Speaker) => void | Promise<void>): void;
   give<T>(point: Point<T>, item: T): void;
@@ -586,7 +586,7 @@ export class Orbit {
         const bind = () => provider.for(Object.freeze({ module: part.id, by: turn.by, signal: turn.signal }));
         return turn === caller ? slot(services, service, bind) as T : bind();
       },
-      newest: of => this.store.table(of).last,
+      newest: (of, scope) => this.store.table(of).newest(scope),
       emit: (heard, value, from) => {
         living();
         const cause = source(from);

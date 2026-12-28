@@ -38,6 +38,7 @@ export class Table {
   readonly #fields: Map<string, Type<any>>;
   #ordered: string[] | undefined;
   #last: Stamp | undefined;
+  #shared: Stamp | undefined;
   missing: (id: string) => readonly { device: string; since: string }[] = () => NONE;
 
   constructor(of: AnyCollection, order = new Order()) {
@@ -58,9 +59,14 @@ export class Table {
     }
     return table;
   }
-  get last(): Stamp | undefined {
-    if (!this.#last) for (const row of this.rows.values()) this.#last = this.#last ? later(this.#last, row.last) : row.last;
-    return this.#last;
+  #track(stamp: Stamp): void {
+    this.#last = this.#last ? later(this.#last, stamp) : stamp;
+    if (!this.#order.personal.has(stamp.act)) this.#shared = this.#shared ? later(this.#shared, stamp) : stamp;
+  }
+  get last(): Stamp | undefined { return this.newest(); }
+  newest(scope?: "shared"): Stamp | undefined {
+    if (!this.#last) for (const row of this.rows.values()) this.#track(row.last);
+    return scope === "shared" ? this.#shared : this.#last;
   }
   accepts(path: string, value: unknown): boolean {
     if (path === GONE) return value === true || value === null;
@@ -107,10 +113,10 @@ export class Table {
     }
     if (twin) {
       row.last = [...row.tips, ...row.heads.get(GONE)?.map(h => h.stamp) ?? []].map(this.#order.stamp).reduce(later, chosen);
-      this.#last = undefined;
+      this.#last = this.#shared = undefined;
     } else {
       row.last = later(row.last, chosen);
-      if (this.#last || this.rows.size === 1) this.#last = this.#last ? later(this.#last, chosen) : chosen;
+      if (this.#last || this.rows.size === 1) this.#track(chosen);
     }
   }
 
@@ -268,7 +274,7 @@ export class Table {
       ...(first && { first: new Map(first.map(([p, i]) => [p, stamps[i]!])) }), ...(holes && { holes: new Set(holes) }),
     });
     if (delta) for (const [id] of rows) this.dirty.add(id);
-    this.#ordered = this.#last = undefined;
+    this.#ordered = this.#last = this.#shared = undefined;
   }
   static from(of: AnyCollection, text: string, order?: Order): Table {
     const table = new Table(of, order);
