@@ -351,6 +351,9 @@ export class Gate {
     this.outside();
     const found = this.#homes.get(operation.id);
     if (found?.operation !== operation) throw new Refusal("unknown", `there is no operation "${operation.id}"`);
+    if (operation.does === "reach" && this.#store.privateAct(caller.cause?.act)) throw new Refusal("private", {
+      en: "A private event cannot send anything outside this device.", zh: "私密事件不能向这台设备以外发送内容。",
+    });
     if ((caller.hops ?? 0) >= HOPS) throw new Refusal("loop", `${HOPS} automatic steps followed each other; the chain ends here`);
     const input = freeze(operation.input.check(given, ""));
     allow(this.may(caller, operation, input));
@@ -412,15 +415,19 @@ export class Gate {
         throw new Refusal("failed", error instanceof Error ? error.message : String(error));
       }
     };
-    let seen: unknown;
-    if (doing.look) {
-      allow(this.may(caller, operation, input));
+    const inspect = async (home: Home, living: Living, look: NonNullable<Doing["look"]>, input: unknown) => {
       const signal = AbortSignal.any([call.signal, living.signal]);
-      let last = this.#host.clock.now();
-      try { seen = await this.#work.limit(60_000, signal, turn => this.#look(doing.look!(input, Object.freeze({ signal: turn, ...this.look(by, turn, caller.observe, of => home.owns(of)) })), call, () => { last = this.#host.clock.now(); }), () => last); }
+      let last = this.#host.clock.now(), result: unknown;
+      try { result = await this.#work.limit(60_000, signal, turn => this.#look(look(input, Object.freeze({ signal: turn, ...this.look(by, turn, caller.observe, of => home.owns(of)) })), call, () => { last = this.#host.clock.now(); }), () => last); }
       catch (error) { stopped(); if (living.signal.aborted) throw new Refusal("off", `"${home.id}" was switched off`); step(() => { throw error; }); }
       stopped();
       if (home.living !== living) throw new Refusal("off", `"${home.id}" was switched off`, { module: home.id });
+      return result;
+    };
+    let seen: unknown;
+    if (doing.look) {
+      allow(this.may(caller, operation, input));
+      seen = await inspect(home, living, doing.look.bind(doing), input);
     }
 
     const resolving = operation === resolveConflict, undoing: Act | undefined = operation === undo ? (seen as { act: Act }).act : undefined;
@@ -432,7 +439,21 @@ export class Gate {
     const invoked = new Map<Operation, unknown>([[operation, input]]);
     if (source) {
       const original = this.#homes.get(source)?.operation ?? this.#aliases.get(source);
-      if (original) invoked.set(original, undefined);
+      if (original) {
+        invoked.set(original, undefined);
+        const change = undoing?.do.length === 1 && undoing.do[0], fields = Object.entries(original.input.fields ?? {});
+        const field = fields.length === 1 && fields[0];
+        if (change && !change.made && field && field[1].prefix && field[1].check(change.id).ok && original.does === "write") {
+          const owner = this.#homes.get(original.id)!.home;
+          const active = owner.living ?? await owner.start(), action = active.doing.get(original.id);
+          const of = this.#find(change.in);
+          if (of && action?.look) {
+            const row = this.#store.table(of).get(change.id);
+            await inspect(owner, active, action.look.bind(action), { [field[0]]: change.id });
+            if (row !== this.#store.table(of).get(change.id)) throw new Refusal("changed", "the record changed during review");
+          }
+        }
+      }
       else if (by.agent || via !== "window") throw new Refusal("person-only", "only a person may settle a change from an unknown operation");
     }
     const reaching = operation.does === "reach" && !("legacy" in operation);

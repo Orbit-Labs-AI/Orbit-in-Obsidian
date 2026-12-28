@@ -1,7 +1,7 @@
 import { strict as assert } from "node:assert";
 import { test } from "node:test";
 import {
-  collection, contract, event, flag, implement, key, maybe, operation, Orbit, shape, text, undo, writes,
+  collection, contract, event, flag, implement, key, maybe, operation, Orbit, Refusal, shape, text, undo, writes,
   type Host, type Module,
 } from "../../../src/kernel/index.ts";
 import { Disk, hash, random, Time } from "./disk.ts";
@@ -14,12 +14,17 @@ const write = operation({ id: "note.write", name, what: name, feature, does: "wr
 const rename = operation({ id: "note.rename", name, what: name, feature, does: "write", agent: "may", says: input => input.title,
   input: shape({ id: key("note"), title: text(200) }), writes: [writes(notes, { fields: ["title"] })] });
 const titles = operation({ id: "note.titles", name, what: name, feature, does: "read", agent: "may", input: shape({}), output: text(500) });
+const resolve = operation({ id: "note.resolve", name, what: name, feature, does: "write", agent: "may", says: input => input.thread,
+  input: shape({ thread: key("note") }), writes: [writes(notes, { fields: ["title"] })] });
+const send = operation({ id: "note.send", name, what: name, feature, does: "reach", agent: "may", says: () => "Send",
+  input: shape({ title: text(200) }) });
 const created = event({ id: "note.created", name, feature, of: notes, is: "created" });
-const of = contract({ id: "note", name, collections: [notes], operations: { write, rename, titles }, follows: { added: { event: created, runs: "everywhere", feature, past: true } } });
+const of = contract({ id: "note", name, collections: [notes], operations: { write, rename, titles, resolve, send }, follows: { added: { event: created, runs: "everywhere", feature, past: true } } });
 
 let seed = 10;
 async function start(more: Partial<Host> = {}, team = false, person = "ann") {
   const disk = new Disk(), local = new Disk(), pick = random(++seed), notices: string[] = [];
+  const policy = { shared: true, sent: 0, refused: "", followed: false };
   const module: Module = { of, load: async () => ({ default: implement(of, () => ({
     operations: {
       write(tx, { title, secret, parent, both }) {
@@ -28,9 +33,24 @@ async function start(more: Partial<Host> = {}, team = false, person = "ann") {
         return tx.create(notes, { title, ...(parent && { parent }) }, { private: secret });
       },
       rename: (tx, { id, title }) => tx.change(notes, id, { title }),
+      resolve: {
+        async look({ thread }, eye) {
+          if (!policy.shared && eye.get(notes, thread)) throw new Refusal("private", "Page became private");
+          return null;
+        },
+        do: (tx, { thread }) => tx.change(notes, thread, { title: "Resolved" }),
+      },
+      send: { run: async () => { policy.sent++; } },
       titles: (_, eye) => [...eye.all(notes)].map(row => row.title + ":" + row.$.private).join(","),
     },
-    follows: { added: ({ act, private: mine }) => { if (!mine) notices.push(JSON.stringify(act)); } },
+    follows: { async added({ act, private: mine, now }, speaker) {
+      if (!mine) notices.push(JSON.stringify(act));
+      if (now()?.title !== "Trigger") return;
+      const { out } = await speaker.call(write, secret);
+      policy.followed = !!out;
+      try { await speaker.call(send, { title: secret.title }); }
+      catch (error) { if (!(error instanceof Refusal)) throw error; policy.refused = error.code; }
+    } },
   })) }) };
   const orbit = await Orbit.open({ disk, local, clock: new Time(), hash: async s => hash(s),
     random: n => Array.from({ length: n }, () => pick(36).toString(36)).join(""), ...more,
@@ -38,7 +58,7 @@ async function start(more: Partial<Host> = {}, team = false, person = "ann") {
   await orbit.caughtUp();
   await orbit.part("note").start();
   const { me } = orbit;
-  return { orbit, me, disk, local, notices, list: async () => (await me.call(titles, {})).out };
+  return { orbit, me, disk, local, notices, policy, list: async () => (await me.call(titles, {})).out };
 }
 const secret = { title: "Unsent diagnosis", secret: true };
 const common = { title: "Public meeting", secret: false };
@@ -92,6 +112,31 @@ test("a reply can name a teammate's task privately; no public parent, reply, or 
   assert.equal(await colleague.list(), common.title + ":false");
   assert.equal(colleague.me.fate(notes, mine.out), "unknown");
   await colleague.orbit.close();
+});
+
+test("undo of a thread decision repeats the key-only privacy check on the page as it is now", async () => {
+  const { me, orbit, policy, disk } = await start();
+  const { out: thread } = await me.call(write, common);
+  const resolved = await me.call(resolve, { thread });
+  policy.shared = false;
+  const before = disk.counts.write;
+  await assert.rejects(Promise.resolve(me.call(resolve, { thread })), { code: "private" });
+  await assert.rejects(Promise.resolve(me.call(undo, { act: resolved.act! })), { code: "private" });
+  assert.equal(disk.counts.write, before);
+  assert.equal(me.get(notes, thread)?.title, "Resolved");
+  await orbit.close();
+});
+
+test("a private event may change private records but cannot reach another person", async () => {
+  const { me, orbit, disk, policy } = await start();
+  await me.call(write, { title: "Trigger", secret: true });
+  await orbit.still();
+  assert.equal(policy.followed, true);
+  assert.equal(policy.sent, 0);
+  assert.equal(policy.refused, "private");
+  assert.equal(contents(disk, "log/"), "");
+  assert.ok(contents(disk, "private/log/").includes(secret.title));
+  await orbit.close();
 });
 
 const carrier = (kind: "git" | "obsidian-sync", nudged = () => {}) => ({
