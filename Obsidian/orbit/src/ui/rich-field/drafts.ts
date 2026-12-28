@@ -261,6 +261,28 @@ export class Writing {
     await this.#enqueueSave(this.#forgetGen, false);
   }
 
+  async confirmSent(sentText: string, base?: Base, clearViews?: () => void): Promise<boolean> {
+    const current = this.read();
+    if (current === sentText) {
+      clearViews?.();
+      await this.forget(base);
+      return true;
+    }
+    this.base = base;
+    this.sending = undefined;
+    this.sendingQuestion = undefined;
+    this.failed = undefined;
+    this.theirs = undefined;
+    this.restored = undefined;
+    this.restoredSending = undefined;
+    this.mergedNotice = false;
+    this.mine = true;
+    this.#due = false;
+    this.#cancelPause();
+    await this.#enqueueSave(this.#forgetGen, false);
+    return false;
+  }
+
   async forget(base?: Base, options?: ForgetOptions): Promise<void> {
     if (options?.withdraw && this.sending) this.#withdrawnKeys.add(this.sending);
     this.#forgetGen++;

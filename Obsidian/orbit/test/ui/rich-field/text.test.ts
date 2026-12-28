@@ -285,3 +285,40 @@ test("B2.3: two text boxes sharing one draft key close and sync base when either
   boxA.openEdit();
   assert.equal(boxA.editing, true);
 });
+
+test("blocker 1: finishing a save forgets only the sent text and keeps newer text as a draft on the new base", async () => {
+  const { store, map } = makeMemoryStore();
+  const writings = new Writings(store);
+  const shared: Shared = { triggers: [], writings, notify: () => {} };
+  const key: DraftKey = ["task", "b1-keep", "desc"];
+  let finishSend!: (res: Sent) => void;
+
+  const box = new FakeTextBox(
+    {
+      label: "Description",
+      draft: key,
+      base: { text: "Old text.", revision: "1" },
+      send: () =>
+        new Promise<Sent>(resolve => {
+          finishSend = resolve;
+        }),
+    },
+    shared,
+  );
+  await box.ready;
+  box.openEdit();
+  box.type("Old text. Mine.");
+
+  const saving = box.send();
+  await new Promise(resolve => setTimeout(resolve, 5));
+
+  box.type("Old text. Mine. Second thought.");
+  finishSend({ done: true, base: { text: "Old text. Mine.", revision: "2" } });
+  await saving;
+
+  assert.equal(box.editing, true);
+  assert.equal(box.base.text, "Old text. Mine.");
+  assert.equal(box.base.revision, "2");
+  assert.equal(map.get(JSON.stringify(key))?.text, "Old text. Mine. Second thought.");
+  assert.equal(map.get(JSON.stringify(key))?.base?.revision, "2");
+});

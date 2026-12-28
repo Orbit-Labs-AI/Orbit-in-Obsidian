@@ -3,7 +3,7 @@ import { Transaction, type TransactionSpec } from "@codemirror/state";
 import type { EditorView, ViewUpdate } from "@codemirror/view";
 import { byOrbit, flattenOneLine } from "./core.ts";
 import type { Writing, Writings } from "./drafts.ts";
-import { noteOf, OrbitField } from "./field.ts";
+import { noteOf, OrbitField, type Inner } from "./field.ts";
 import { frameBarParent, resolveFrame, syncFrameError } from "./frame.ts";
 import { addPicks, dropPicks, picksOf } from "./picks.ts";
 import {
@@ -218,11 +218,14 @@ export abstract class Writer extends Component {
     }
   }
 
+  protected createField(parent: HTMLElement, options: FieldOptions, inner: Inner): OrbitField {
+    return new OrbitField(this.host, parent, options, inner);
+  }
+
   protected open(parent: HTMLElement, options: FieldOptions): OrbitField {
     this.syncLanguage(parent);
     const frame = options.frame ?? this.fieldFrame;
-    const field = new OrbitField(
-      this.host,
+    const field = this.createField(
       parent,
       { ...options, ...(frame ? { frame } : {}) },
       {
@@ -237,6 +240,7 @@ export abstract class Writer extends Component {
       field.view.dispatch({ effects: addPicks.of(writing.picks), ...quietly("box") });
     }
     writing.views.add(field.view);
+    if (writing.away) field.locked = true;
     return field;
   }
 
@@ -439,14 +443,15 @@ export abstract class Writer extends Component {
           ? saved
           : (last ?? (base && { text, revision: base.revision }));
       const told = buildAsked(sendingKey, going);
-      if (!options.base) {
-        for (const view of writing.views) {
-          view.dispatch({ changes: { from: 0, to: view.state.doc.length }, ...quietly("empty") });
+      const forgotten = await writing.confirmSent(text, now, () => {
+        if (!options.base) {
+          for (const view of writing.views) {
+            view.dispatch({ changes: { from: 0, to: view.state.doc.length }, ...quietly("empty") });
+          }
         }
-      }
-      await writing.forget(now);
+      });
       writing.away = undefined;
-      this.sent(now);
+      if (forgotten) this.sent(now);
       if (question !== "skipped" && going.length > 0) {
         this.hear(told, result.made);
       }

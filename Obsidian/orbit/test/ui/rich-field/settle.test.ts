@@ -10,13 +10,13 @@ installObsidianStub();
 
 const { Component } = await import("obsidian");
 const { OrbitComposer } = await import("../../../src/ui/rich-field/composer.ts");
-const { byOrbit, oneLine, unlocked } = await import("../../../src/ui/rich-field/core.ts");
+const { byOrbit, oneLine, setLocked, unlocked } = await import("../../../src/ui/rich-field/core.ts");
 const { Writings } = await import("../../../src/ui/rich-field/drafts.ts");
 const { picked } = await import("../../../src/ui/rich-field/picks.ts");
 const { OrbitText } = await import("../../../src/ui/rich-field/text.ts");
 const { SETTLE_TIMEOUT_MS } = await import("../../../src/ui/rich-field/writer.ts");
 
-import type { OrbitField } from "../../../src/ui/rich-field/field.ts";
+import type { Inner, OrbitField } from "../../../src/ui/rich-field/field.ts";
 import type { Base, ComposerOptions, DraftKey, FieldOptions, Sent, TextOptions, Trigger } from "../../../src/ui/rich-field/types.ts";
 import type { Shared } from "../../../src/ui/rich-field/writer.ts";
 
@@ -195,7 +195,7 @@ class HeadlessField extends Component {
   readonly el: TestEl;
   readonly view: EditorView;
   readonly kind = "plain" as const;
-  locked = false;
+  #locked = false;
   #state: EditorState;
   readonly #onUpdate: (typed: boolean, update: ViewUpdate) => void;
 
@@ -250,6 +250,16 @@ class HeadlessField extends Component {
     return false;
   }
 
+  get locked(): boolean {
+    return this.#locked;
+  }
+
+  set locked(value: boolean) {
+    if (value === this.#locked) return;
+    this.#locked = value;
+    setLocked(this.view, value);
+  }
+
   focus(): void {}
 
   type(text: string): void {
@@ -259,22 +269,12 @@ class HeadlessField extends Component {
 }
 
 class TestableText extends OrbitText {
-  protected override open(parent: HTMLElement, options: FieldOptions): OrbitField {
-    this.syncLanguage(parent);
-    const field = new HeadlessField(parent as unknown as TestEl, options, (typed, update) => {
-      if (update.transactions.some(tr => tr.annotation(byOrbit))) return;
-      if (typed && !update.transactions.some(tr => tr.isUserEvent("input.merge"))) {
-        this.writing.failed = undefined;
-        this.writing.restored = undefined;
-        this.writing.restoredSending = undefined;
-        this.writing.mergedNotice = false;
-        this.writing.touch();
-      }
-      this.writing.tell();
-    });
-    field.load();
-    this.writing.views.add(field.view);
-    return field as unknown as OrbitField;
+  protected override createField(parent: HTMLElement, options: FieldOptions, inner: Inner): OrbitField {
+    return new HeadlessField(
+      parent as unknown as TestEl,
+      options,
+      (typed, update) => inner.onUpdate?.(typed, update),
+    ) as unknown as OrbitField;
   }
 
   get headlessField(): HeadlessField | null {
@@ -283,22 +283,12 @@ class TestableText extends OrbitText {
 }
 
 class TestableComposer extends OrbitComposer {
-  protected override open(parent: HTMLElement, options: FieldOptions): OrbitField {
-    this.syncLanguage(parent);
-    const field = new HeadlessField(parent as unknown as TestEl, options, (typed, update) => {
-      if (update.transactions.some(tr => tr.annotation(byOrbit))) return;
-      if (typed && !update.transactions.some(tr => tr.isUserEvent("input.merge"))) {
-        this.writing.failed = undefined;
-        this.writing.restored = undefined;
-        this.writing.restoredSending = undefined;
-        this.writing.mergedNotice = false;
-        this.writing.touch();
-      }
-      this.writing.tell();
-    });
-    field.load();
-    this.writing.views.add(field.view);
-    return field as unknown as OrbitField;
+  protected override createField(parent: HTMLElement, options: FieldOptions, inner: Inner): OrbitField {
+    return new HeadlessField(
+      parent as unknown as TestEl,
+      options,
+      (typed, update) => inner.onUpdate?.(typed, update),
+    ) as unknown as OrbitField;
   }
 
   get headlessField(): HeadlessField {
@@ -561,4 +551,87 @@ test("OrbitComposer.settle keeps unsent drafts without sending, awaits in-flight
     await clock.flushMicrotasks();
     host.owner.unload();
   }
+});
+
+test("blocker 1: a field opened while its text is being saved is locked immediately across reopen and second place", async () => {
+  const clock = new FakeClock();
+  const store = new MemoryDraftStore();
+  const writings = new Writings(store, clock);
+  const shared: Shared = { triggers: [], writings, clock, merge: standInMergeThree, notify: () => {} };
+  const key: DraftKey = ["task", "b1-lock", "desc"];
+  const gate = deferred<Sent>();
+  const sentTexts: string[] = [];
+
+  const host1 = makeHost();
+  const text1 = host1.owner.addChild(
+    new TestableText(
+      host1,
+      new TestEl("div", "en") as unknown as HTMLElement,
+      {
+        label: "Description",
+        draft: key,
+        base: { text: "Old text.", revision: "1" },
+        send: text => {
+          sentTexts.push(text);
+          return gate.promise;
+        },
+      },
+      shared,
+    ),
+  );
+  await text1.ready;
+  text1.edit();
+  text1.headlessField!.type(" Mine.");
+  host1.owner.unload();
+  await clock.flushMicrotasks();
+
+  const host2 = makeHost();
+  const text2 = host2.owner.addChild(
+    new TestableText(
+      host2,
+      new TestEl("div", "en") as unknown as HTMLElement,
+      {
+        label: "Description",
+        draft: key,
+        base: { text: "Old text.", revision: "1" },
+        send: async () => ({ done: true }),
+      },
+      shared,
+    ),
+  );
+  await text2.ready;
+  const opened = text2.edit() as unknown as HeadlessField;
+  assert.equal(opened.locked, true);
+  opened.type(" Second thought.");
+  assert.equal(opened.text, "Old text. Mine.");
+
+  const host3 = makeHost();
+  const text3 = host3.owner.addChild(
+    new TestableText(
+      host3,
+      new TestEl("div", "en") as unknown as HTMLElement,
+      {
+        label: "Description",
+        draft: key,
+        base: { text: "Old text.", revision: "1" },
+        send: async () => ({ done: true }),
+      },
+      shared,
+    ),
+  );
+  await text3.ready;
+  const secondPlace = text3.edit() as unknown as HeadlessField;
+  assert.equal(secondPlace.locked, true);
+  secondPlace.type(" A whole pasted paragraph.");
+  assert.equal(secondPlace.text, "Old text. Mine.");
+
+  gate.resolve({ done: true, base: { text: "Old text. Mine.", revision: "2" } });
+  await clock.flushMicrotasks();
+  assert.deepEqual(sentTexts, ["Old text. Mine."]);
+  assert.equal(text2.field, null);
+  assert.equal(text3.field, null);
+  assert.equal(await store.get(key), null);
+
+  host2.owner.unload();
+  host3.owner.unload();
 });

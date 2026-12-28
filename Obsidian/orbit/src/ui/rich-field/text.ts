@@ -167,7 +167,7 @@ export class OrbitText extends Writer implements Text {
     const field = this.open(this.el, {
       ...this.options,
       shape,
-      text: writing.mine ? writing.text : this.#base.text,
+      text: writing.mine ? writing.read() : this.#base.text,
       onSubmit: () => this.#leave(true),
       onEscape: () => {
         if (this.writing.away) return;
