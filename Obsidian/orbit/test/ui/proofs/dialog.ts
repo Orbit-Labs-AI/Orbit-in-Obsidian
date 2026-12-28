@@ -262,4 +262,18 @@ export const dialog: readonly Proof[] = [
       await screen.run(() => { orbit.clear(); orbit.kept.clear(); });
     }
   } },
+  { name: "an open dialog that comes along into another window takes the room of that one", async run({ screen, popout }) {
+    await screen.run(view);
+    await openIt(screen);
+    await write(screen, "Mine");
+    const other = await popout();
+    await screen.run(() => { const target = (window as unknown as { other: Window }).other.document; orbit.stage(target).append(document.querySelector("#view")!); });
+    await other.rest(150);
+    assert.deepEqual([await screen.run(there), await other.run(there), await other.run(title)], [false, true, "Mine"]);
+    await other.size(500, 400);
+    await other.rest(100);
+    assert.deepEqual(await other.run(frame), [0, 0, 500, 400]);
+    await other.key("Escape");
+    await other.rest(50);
+  } },
 ];

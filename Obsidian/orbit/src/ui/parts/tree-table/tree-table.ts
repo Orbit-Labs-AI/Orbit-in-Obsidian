@@ -328,8 +328,7 @@ export const TreeTable = component({
     createElement("span", { ...ui.at("label"), id: ui.id("label"), hidden: true }, ui.say(label)),
     createElement("div", { ...ui.at("head"), ref: head, role: "row", "aria-rowindex": 1 }, columns.map((own, index) => {
       assertWords(own.name, `tree-table.columns.${own.id}`);
-      return
-      createElement("div", { ...ui.at("name"), key: own.id, role: "columnheader", tabIndex: index === column.value && !list.length ? 0 : -1, "data-column": index },
+      return createElement("div", { ...ui.at("name"), key: own.id, role: "columnheader", tabIndex: index === column.value && !list.length ? 0 : -1, "data-column": index },
         createElement("span", ui.at("words"), ui.say(own.name)),
         createElement("i", { ...ui.at("edge"), ref: dragName(own), onDblClick: () => fitColumn(index) }));
     })),
