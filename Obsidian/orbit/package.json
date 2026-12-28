@@ -1,0 +1,12 @@
+{
+  "name": "@orbit-labs-ai/orbit",
+  "private": true,
+  "type": "module",
+  "license": "MIT",
+  "author": "Orbit Labs",
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/Orbit-Labs-AI/Orbit-in-Obsidian.git",
+    "directory": "Obsidian/orbit"
+  }
+}
