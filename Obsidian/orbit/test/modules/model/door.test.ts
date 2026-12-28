@@ -272,7 +272,7 @@ test("what never left or was turned away costs nothing, and no reply repeats the
     ["switched off", (it: Opened) => { it.web.setEnabled(false); }, "net-off", 0],
     ["busy", (it: Opened) => { it.providers.refuse(429); }, "used-up", 0],
     ["refused", (it: Opened) => { it.providers.refuse(400); }, "refused", 0],
-    ["broken there", (it: Opened) => { it.providers.refuse(500); }, "broken", 1],
+    ...[408, 409, 425, 499, 500, 503].map(status => [`left open with ${status}`, (it: Opened) => { it.providers.refuse(status); }, "broken", 1] as const),
     ["elsewhere", (it: Opened) => { it.providers.mood = "elsewhere"; it.providers.accepted.clear(); }, "broken", 1],
   ] as const) {
     const it = await open(t), { send, no, said, answer } = await it.begun();
@@ -283,6 +283,19 @@ test("what never left or was turned away costs nothing, and no reply repeats the
     deepStrictEqual([no(), it.rows().filter(one => one.cost > 0).length], [[reason], counted], name);
     ok(!JSON.stringify(said).includes("sent"), name);
   }
+});
+
+test("a model without a known price is sent only after words that say so, counts its tokens, and leaves the month alone", { tags: ["model.cost-limit", "model.disclosure"] }, async t => {
+  const it = await open(t, { model: "google/gemma-4-31b-it", month: 1, longest: 2_000 });
+  deepStrictEqual(it.terms.dearest, { read: 0, written: 0 });
+  match(it.terms.disclosure.en, /Orbit knows no price for it, so the limit for a month doesn't cover it/);
+  const one = await it.begun();
+  await answered(it, one, id => known(id, { written: 1_200 }));
+  await answered(it, one, unknown);
+  deepStrictEqual(it.rows().sort((a, b) => b.written - a.written), [{ written: 1_200, cost: 0, counted: true }, { written: 800, cost: 0, counted: false }]);
+  one.send();
+  await it.settle();
+  deepStrictEqual([one.no(), (await it.ask()).terms?.month.used], [["answer-full"], 0]);
 });
 
 test("a key that the provider no longer takes is checked at once and stays closed", { tags: ["auth.key-check", "model.why-not"] }, async t => {
