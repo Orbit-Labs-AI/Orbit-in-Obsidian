@@ -497,9 +497,10 @@ export const fields: readonly Proof[] = [
       const cellVal = orbit.state("30");
       const codeVal = orbit.state(".a{}");
       const pendVal = orbit.state("30"), pendSaved: string[] = [];
-      Object.defineProperty(navigator, "clipboard", { value: { writeText: () => Promise.reject(new Error("denied")) }, configurable: true });
+      const realWrite = navigator.clipboard.writeText;
+      navigator.clipboard.writeText = () => Promise.reject(new Error("denied"));
       const pendMount = orbit.stand("pf-pend", () => orbit.h(orbit.PlainField, { label: ["间隔", "Interval"], value: pendVal, debounceMs: 400, onCommit: x => { pendSaved.push(x); } }), "width:360px");
-      Object.assign(window, { pf1: { deb, debSaved, failVal, failProb, failSaved, foreignVal, foreignSaved, cellVal, pendVal, pendSaved, pendMount } });
+      Object.assign(window, { pf1: { deb, debSaved, failVal, failProb, failSaved, foreignVal, foreignSaved, cellVal, pendVal, pendSaved, pendMount, realWrite } });
       orbit.stand("pf1", () => [
         orbit.h(orbit.PlainField, { label: ["防抖间隔", "Debounced"], kind: "number", value: deb, min: 5, max: 600, debounceMs: 120, onCommit: x => { debSaved.push(x); } }),
         orbit.h(orbit.PlainField, { label: ["地址", "URL"], kind: "url", value: failVal, problem: failProb.value, onCommit: x => { failSaved.push(x); failProb.value = ["保存失败，请重试。", "Not saved; try again."]; } }),
@@ -570,7 +571,7 @@ export const fields: readonly Proof[] = [
     await screen.run(() => { (window as unknown as { pf1: { pendMount: { end(): void } } }).pf1.pendMount.end(); });
     await screen.rest(60);
     assert.deepEqual(await screen.run(() => (window as unknown as { pf1: { pendSaved: string[] } }).pf1.pendSaved.slice()), ["309"]);
-    await screen.run(() => { delete (window as unknown as { pf1?: unknown }).pf1; });
+    await screen.run(() => { navigator.clipboard.writeText = (window as unknown as { pf1: { realWrite: Clipboard["writeText"] } }).pf1.realWrite; delete (window as unknown as { pf1?: unknown }).pf1; });
   } },
   { name: "a field that is stored letter by letter can be emptied after its owner has drawn again while one typed", async run({ screen }) {
     await screen.run(() => {
