@@ -28,7 +28,7 @@ node Obsidian/orbit/test/ui/shell/obsidian.app.check.ts ways
 
 Pass test files or parts of filenames after `npm test --`; omit filters for all offline tests. The runner accepts `*.test.*` in TypeScript and JavaScript, including `.mjs` and `.cjs`, and finishes all batches before reporting failure. `test:changed` follows imports, including types and dynamic imports, through helpers in this package and its siblings. Refer to fixtures with `new URL("./note.md", import.meta.url)`; a changed fixture under `test/` with no known importer selects the nearest enclosing suite.
 
-`node Obsidian/orbit/test/modules/config/connected.app.check.ts` checks the settings, the first page and the search in Obsidian; its parts are `kept`, `off`, `first`, `again`, `find`, `looks-en` and `looks-zh`.
+`node Obsidian/orbit/test/modules/config/connected.app.check.ts` checks the settings, the first page and the search in Obsidian; its parts are `kept`, `off`, `first`, `again`, `find`, `looks-en`, `looks-zh`, `ways-one`, `ways-six` and `ways-ribbon`. With `-own` after `kept`, `off` or `find` the settings stand in a window of their own, as Obsidian does by default.
 
 The last two commands need Obsidian Desktop. The second one takes one of the parts `ways`, `states`, `restart`, `note` and `phone`, and shows a sample module in an isolated vault. For the first, the [isolated harness](../orbit-collab-core/docs/testing.md) checks desktop imports and looks for leftover nodes, listeners and globals after repeated reloads alone, in phone emulation and beside the existing plugins.
 

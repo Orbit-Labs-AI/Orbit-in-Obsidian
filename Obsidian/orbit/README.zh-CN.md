@@ -28,7 +28,7 @@ node Obsidian/orbit/test/ui/shell/obsidian.app.check.ts ways
 
 在 `npm test --` 后指定测试文件或文件名片段，不筛选时运行全部离线测试。测试程序支持 TypeScript 和 JavaScript 的 `*.test.*` 文件，包括 `.mjs` 与 `.cjs`，会在跑完所有批次后再报告失败。`test:changed` 会沿导入关系追踪本包和相邻包的辅助文件，包括类型导入和动态导入。用 `new URL("./note.md", import.meta.url)` 引用测试数据；如果 `test/` 下改动的数据文件找不到导入者，就运行最近一级包含测试的目录下的测试。
 
-`node Obsidian/orbit/test/modules/config/connected.app.check.ts` 在 Obsidian 中检查设置、首页和查找，可选部分为 `kept`、`off`、`first`、`again`、`find`、`looks-en` 和 `looks-zh`。
+`node Obsidian/orbit/test/modules/config/connected.app.check.ts` 在 Obsidian 中检查设置、首页和查找，可选部分为 `kept`、`off`、`first`、`again`、`find`、`looks-en`、`looks-zh`、`ways-one`、`ways-six` 和 `ways-ribbon`。在 `kept`、`off` 或 `find` 后加上 `-own`，设置会在独立窗口中打开，这也是 Obsidian 的默认方式。
 
 最后两条命令需要 Obsidian 桌面端。第二条接受 `ways`、`states`、`restart`、`note` 或 `phone` 之一，在隔离的仓库中检查样例模块。第一条使用的[隔离测试环境](../orbit-collab-core/docs/testing.zh-CN.md)会检查桌面端的导入，并在单独加载、模拟手机以及与原有插件同时加载时，检查反复重载后是否残留节点、监听器或全局变量。
 
