@@ -4,7 +4,7 @@ import { createProject } from "../../../src/contracts/project.ts";
 import { createTask, deleteTask, finishTask, getTask, listTasks, moveTask, restoreTask, tasks, updateTask } from "../../../src/contracts/task.ts";
 import { contract, implement } from "../../../src/kernel/index.ts";
 import { World } from "../../kit/world/world.ts";
-import { Device, module, project } from "./fixture.ts";
+import { Device, taskModules } from "./fixture.ts";
 
 async function guarded() {
   const world = new World(), hidden = new Set<string>();
@@ -13,7 +13,7 @@ async function guarded() {
     sees: (by, _, key) => by.person !== "bob" || !hidden.has(key),
     may: () => ({ yes: true }),
   } })) }) };
-  const device = new Device(world, [module, project, guard], "ada");
+  const device = new Device(world, [...taskModules, guard], "ada");
   const orbit = await device.open();
   const agent = orbit.as({ person: "bob", agent: { id: "alpha" } }, "agent");
   return { orbit, device, world, hidden, agent };
