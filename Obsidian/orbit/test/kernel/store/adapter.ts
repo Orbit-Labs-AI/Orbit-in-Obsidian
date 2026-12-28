@@ -114,7 +114,7 @@ export async function open(seed: number, setup: Setup = {}, preload = true) {
     via: (entry: string, title: string) => orbit.as({ person }, entry).call(createTask, { title }),
     importTasks: (page: string) => me.call(takeOverTasks, { page }),
     search: (words: string) => me.call(findTasks, { words, most: 1 }),
-    toggle: (module: string, on: boolean) => me.call(switchModule, { module, on, for: "me" }),
+    toggle: (module: string, on: boolean) => me.call(switchModule, { module, on, for: "person" }, { press: orbit.press() }),
     observeReads() {
       let n = 0;
       const table = all(), get = table.get.bind(table);

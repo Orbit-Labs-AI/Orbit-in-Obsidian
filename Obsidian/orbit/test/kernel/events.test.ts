@@ -61,7 +61,7 @@ test("opening and disabling a view ten times leaves no watches or scheduled work
     const stop = new AbortController();
     await world.finish(orbit.show("tasks.board", { show() {} }, stop.signal));
     await world.finish(orbit.me.call(createTask, { title: "Cycle " + i }));
-    for (const on of [false, true]) await world.finish(orbit.me.call(switchModule, { module: "tasks", on, for: "me" }));
+    for (const on of [false, true]) await world.finish(orbit.me.call(switchModule, { module: "tasks", on, for: "person" }, { press: orbit.press() }));
     stop.abort();
   }
   await world.finish(orbit.still());

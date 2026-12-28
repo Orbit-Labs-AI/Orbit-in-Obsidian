@@ -21,7 +21,7 @@ test("a part starts on first need, and switched off it leaves nothing behind", a
     await world.finish(orbit.me.call(postComment, { on: "page:x", text: `Round ${round}` }));
     await world.finish(orbit.still());
     ok(orbit.count()["lives"]! > before["lives"]!, "it runs and listens");
-    await world.finish(orbit.me.call(switchModule, { module: "comments", on: false, for: "me" }));
+    await world.finish(orbit.me.call(switchModule, { module: "comments", on: false, for: "person" }, { press: orbit.press() }));
     await world.finish(orbit.still());
     strictEqual(orbit.part("comments").state, "off");
     deepStrictEqual({ ...orbit.count(), gifts: before["gifts"]! - 1 }, { ...before, gifts: before["gifts"]! - 1 }, "same numbers as before, without its own gift");
@@ -29,7 +29,7 @@ test("a part starts on first need, and switched off it leaves nothing behind", a
     strictEqual(mac.disk.watchers, watchers);
     strictEqual(world.waiting, 0);
     await rejects(world.finish(orbit.me.call(postComment, { on: "page:x", text: "No" })), reason("off"));
-    await world.finish(orbit.me.call(switchModule, { module: "comments", on: true, for: "me" }));
+    await world.finish(orbit.me.call(switchModule, { module: "comments", on: true, for: "person" }, { press: orbit.press() }));
     await world.finish(orbit.still());
     deepStrictEqual(orbit.count(), before);
   }
@@ -42,13 +42,13 @@ test("what arrives while a part is off is there when it is on again, and its swi
   const world = new World(4), hub = new Hub(world), [mac, mini] = [new Device(world, modules), new Device(world, modules)] as const;
   await mac.open(); await mini.open();
   const meet = async (): Promise<void> => { for (const device of [mac, mini, mac]) { await world.finish(hub.meet(device, "sync")); await world.finish(device.orbit.still()); } };
-  await world.finish(mac.orbit.me.call(switchModule, { module: "comments", on: false, for: "all" }));
+  await world.finish(mac.orbit.me.call(switchModule, { module: "comments", on: false, for: "team" }, { press: mac.orbit.press() }));
   await world.finish(mini.orbit.me.call(postComment, { on: "page:x", text: "Written while it was off elsewhere" }));
   await meet();
   strictEqual(mini.orbit.part("comments").state, "off", "a switch for all is a record like any other");
   await mac.close(); await mac.open();
   strictEqual(mac.orbit.part("comments").state, "off", "it stays off after a restart");
-  await world.finish(mac.orbit.me.call(switchModule, { module: "comments", on: true, for: "all" }));
+  await world.finish(mac.orbit.me.call(switchModule, { module: "comments", on: true, for: "team" }, { press: mac.orbit.press() }));
   await world.finish(mac.orbit.still());
   await world.finish(mac.orbit.part("comments").start());
   deepStrictEqual([...mac.orbit.store.table(comments).all()].map(one => one.text), ["Written while it was off elsewhere"]);
@@ -77,7 +77,7 @@ test("a part that throws, forgets an operation or never ends does not touch the 
     return { operations: { write: { do: (tx, input) => { tx.add(notes, input); } } } };
   }) }))]), orbit = await mac.open();
   await world.finish(orbit.me.call(write, { text: "x" }));
-  await world.finish(orbit.me.call(switchModule, { module: "notes", on: false, for: "me" }));
+  await world.finish(orbit.me.call(switchModule, { module: "notes", on: false, for: "person" }, { press: orbit.press() }));
   await world.run();
   strictEqual(orbit.part("notes").state, "off", "a job that never ends holds nobody up");
   match(String(orbit.problems[0]?.error), /fails while leaving/);
@@ -109,11 +109,11 @@ test("a part that needs another one goes and comes with it", async () => {
   const orbit = await mac.open();
   await world.finish(orbit.me.call(upper.operations.ring, {}));
   strictEqual(orbit.part("notes").state, "running");
-  await world.finish(orbit.me.call(switchModule, { module: "notes", on: false, for: "me" }));
+  await world.finish(orbit.me.call(switchModule, { module: "notes", on: false, for: "person" }, { press: orbit.press() }));
   await world.finish(orbit.still());
   strictEqual(orbit.part("upper").state, "off");
   await rejects(world.finish(orbit.me.call(upper.operations.ring, {})), reason("off"));
-  await world.finish(orbit.me.call(switchModule, { module: "notes", on: true, for: "me" }));
+  await world.finish(orbit.me.call(switchModule, { module: "notes", on: true, for: "person" }, { press: orbit.press() }));
   await world.finish(orbit.me.call(upper.operations.ring, {}));
 });
 
@@ -131,7 +131,7 @@ test("contributions and signals end with their part, and a dead part cannot act"
   await world.finish(orbit.me.call(write, { text: "x" }));
   await world.run();
   late!();
-  await world.finish(orbit.me.call(switchModule, { module: "notes", on: false, for: "me" }));
+  await world.finish(orbit.me.call(switchModule, { module: "notes", on: false, for: "person" }, { press: orbit.press() }));
   await world.run();
   deepStrictEqual([seen.at(-2), seen.at(-1)], [["Discussion", "Notes"], ["Discussion"]]);
   let refused: unknown;

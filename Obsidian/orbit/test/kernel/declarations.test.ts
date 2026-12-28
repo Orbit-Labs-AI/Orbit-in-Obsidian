@@ -1,7 +1,7 @@
 import { deepStrictEqual, rejects, strictEqual } from "node:assert/strict";
 import { test } from "node:test";
 import { Device, World } from "../kit/world/world.ts";
-import { collection, command, contract, event, flag, implement, key, operation, Refusal, setSetting, setting, shape, text, undo, view, writes } from "../../src/kernel/index.ts";
+import { collection, command, contract, event, flag, implement, key, operation, Refusal, resolveConflict, setting, updateSettings, shape, text, undo, view, writes } from "../../src/kernel/index.ts";
 
 const entries = collection({
   id: "later.entries", feature: "later.list", key: { key: key("later") },
@@ -147,7 +147,7 @@ test("review requests notify the reviewer, respect their switch and expire on ti
   await world.run(world.now + 100);
   await approval;
   await rejects(Promise.resolve(orbit.me.call(decide, out, { press })), { code: "person-only" });
-  const change = orbit.me.call(setSetting, { module: request.id, name: reminders.id, for: "me", value: false });
+  const change = orbit.me.call(updateSettings, { set: { [reminders.id]: false }, for: "person" });
   await world.run(world.now + 100);
   await change;
   const next = await world.finish(agent.call(ask, input));
@@ -156,4 +156,49 @@ test("review requests notify the reviewer, respect their switch and expire on ti
   strictEqual(orbit.me.get(reviews, out.id)?.status, "approved");
   strictEqual(orbit.me.get(reviews, next.out.id)?.status, "overdue");
   await mac.close();
+});
+
+test("the first picture uses the nearest setting and a device choice never leaves the device", async () => {
+  const world = new World(), mac = new Device(world, [later]);
+  const orbit = await mac.open(), shown: boolean[] = [];
+  const stop = orbit.me.settings([showRead], () => { shown.push(orbit.me.setting(showRead)); });
+  await world.run();
+  const set = (layer: "team" | "person" | "device", value: boolean | null) => world.finish(orbit.me.call(updateSettings, { set: { [showRead.id]: value }, for: layer }));
+  await set("team", true);
+  await set("person", false);
+  await rejects(world.finish(orbit.me.call(updateSettings, { for: "person", set: { [showRead.id]: true, "later.missing": true } })), { code: "invalid" });
+  strictEqual(orbit.me.setting(showRead), false);
+  await set("device", true);
+  strictEqual(orbit.me.setting(showRead), true);
+  stop();
+  deepStrictEqual(shown, [false, true, false, true]);
+  await mac.close();
+  const other = new Device(world, [later]);
+  other.disk = mac.disk.after("killed", other.fuse);
+  strictEqual((await other.open()).me.setting(showRead), false);
+  const again = await mac.open();
+  strictEqual(again.me.setting(showRead), true);
+  await world.finish(again.me.call(updateSettings, { for: "device", set: { [showRead.id]: null } }));
+  strictEqual(again.me.setting(showRead), false);
+  await world.finish(again.me.call(updateSettings, { for: "person", set: { [showRead.id]: null } }));
+  strictEqual(again.me.setting(showRead), true);
+});
+
+test("choosing a disputed title requires seeing the same alternatives", async () => {
+  const world = new World(), mac = new Device(world, [later]), orbit = await mac.open();
+  const { out, act } = await world.finish(orbit.me.call(addEntry, whales));
+  const key = out.entry, old = orbit.me.get(entries, key)!.$.revision;
+  for (const title of ["first", "second"]) {
+    await world.finish(orbit.store.commit({ op: "future.rename", via: "window", by: { person: title },
+      do: [{ in: entries.id, id: key, set: { title }, seen: [act!], over: { title: [act!] } }] }).saved);
+  }
+  const now = orbit.me.get(entries, key)!;
+  const alternative = now.$.open.find(row => row.is === "other-value");
+  if (!alternative) throw new Error("missing alternative");
+  const input = { of: entries.id, key, field: "title", take: alternative.wrote.act };
+  await rejects(world.finish(orbit.me.call(resolveConflict, input)));
+  await rejects(world.finish(orbit.me.call(resolveConflict, input, { expect: old })));
+  await world.finish(orbit.me.call(resolveConflict, input, { expect: now.$.revision }));
+  strictEqual(orbit.me.get(entries, key)?.title, alternative.value);
+  deepStrictEqual(orbit.me.get(entries, key)?.$.open, []);
 });

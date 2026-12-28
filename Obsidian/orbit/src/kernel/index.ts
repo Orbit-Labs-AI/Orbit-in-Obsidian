@@ -8,7 +8,7 @@ export { looking } from "./gate.ts";
 export type { Asked, Call, Doing, Done, Eye, Guard, May, Options, Plan } from "./gate.ts";
 export { implement, offer, Orbit } from "./orbit.ts";
 export type { Context, Handlers, HandlersOf as Implementation, Item, Read, Reach, Setup, Speaker, Speaker as Caller, Stay, Stop, Watch, Write } from "./orbit.ts";
-export { setSetting, settings, switchModule, undo } from "./own.ts";
+export { resolveConflict, settings, switchModule, undo, updateSettings } from "./own.ts";
 export { byPerson, day, each, either, flag, json, key, list, long, map, maybe, moment, named, number, one, orNull, Refusal, set, shape, text, whole } from "./store/schema.ts";
 export type { ByPerson, Checked, Day, Each, Fields, Json, JsonSchema, Key, Language, ListChange, Long, LongText, Maybe, Mistake, Moment, Name, Named, Of, Reason, Shape, Solid, Type, Words } from "./store/schema.ts";
 export { patch } from "./store/record.ts";

@@ -27,7 +27,7 @@ export interface Doing<I = any, O = any, P = any, S = any> {
   look?(input: I, eye: Eye): Promise<S> | AsyncGenerator<P, S, void>;
   do(tx: Tx, input: I, seen: S): O;
 }
-export const looking = <I, O, P, S>(doing: { look(input: I, eye: Eye): Promise<S> | AsyncGenerator<P, S, void>; do(tx: Tx, input: I, seen: S): O }): Doing<I, O, P> => doing;
+export const looking = <I, O = void, P = never, S = unknown>(doing: { look(input: I, eye: Eye): Promise<S> | AsyncGenerator<P, S, void>; do(tx: Tx, input: I, seen: S): O }): Doing<I, O, P> => doing;
 
 export interface Asked { readonly by: By; readonly via: string; readonly operation: Operation; readonly input: unknown; readonly changes?: readonly Change[] }
 export type May = { readonly yes: true } | { readonly yes: false; readonly code: string; readonly says: Words; readonly decides?: string };
@@ -143,7 +143,7 @@ export class Gate {
     for (const home of this.#guards) {
       if (!home.on) continue;
       const living = home.living;
-      if (!living && operation.id === "orbit.switch" && (input as any)?.module === home.id && (input as any)?.on === false) continue;
+      if (!living && operation.id === "runtime.switch-module" && (input as any)?.module === home.id && (input as any)?.on === false) continue;
       if (living) try {
         const asked = { by, via, operation, input, ...(changes ? { changes } : {}) };
         if (living.guard) {
@@ -195,7 +195,9 @@ export class Gate {
   }
 
   #check(operation: Operation | undefined, changes: readonly Change[], reverse: boolean, personal: boolean): void {
-    const permitted = operation && [operation, ...operation.with ?? []];
+    const resolving = operation?.id === "ops.resolve-conflict";
+    if (resolving && (changes.length !== 1 || changes[0]!.made || Object.keys(changes[0]!.set).length + (changes[0]!.off?.length ?? 0) !== 1)) throw new Refusal("invalid", "choose exactly one disputed field");
+    const permitted = operation && !resolving ? [operation, ...operation.with ?? []] : undefined;
     for (const change of changes) {
       if (change.made && permitted && !permitted.some(op => "legacy" in op || (op.does === "write" && op.writes.some(rule => rule.in === change.in && rule.create)))) throw new Refusal("forbidden", `${operation!.id} cannot create ${change.in}`);
       for (const path of [...Object.keys(change.set), ...change.off ?? []]) {
@@ -312,7 +314,9 @@ export class Gate {
       if (home.living !== living) throw new Refusal("off", `"${home.id}" was switched off`, { module: home.id });
     }
 
-    const undoing: Act | undefined = operation.id === "orbit.undo" ? (seen as { act: Act }).act : undefined;
+    const resolving = operation.id === "ops.resolve-conflict";
+    if (resolving && options.expect !== (seen as { revision: Revision }).revision) throw new Refusal("changed", "the alternatives have changed or haven't been reviewed");
+    const undoing: Act | undefined = operation.id === "ops.undo" ? (seen as { act: Act }).act : undefined;
     const effective = undoing ? this.named(undoing.op) : operation;
     if (undoing) allow(this.may(caller, effective, input));
     if (!options.dry && !("legacy" in effective) && (effective.agent === "never" || (by.agent && effective.agent === "asks"))) {
@@ -321,7 +325,7 @@ export class Gate {
       this.#presses.delete(press);
     }
     const salt = options.plan?.split(".")[0] ?? (options.dry ? this.#host.random(16) : "");
-    const tx = new Tx(this.#store, by, this.#host.clock.now(), key ?? (salt || undefined), length => this.#host.random(length), of => home.owns(of) || !!undoing,
+    const tx = new Tx(this.#store, by, this.#host.clock.now(), key ?? (salt || undefined), length => this.#host.random(length), of => home.owns(of) || !!undoing || resolving,
       (inner, used, value) => this.#within(inner, operation, used, value, caller));
     this.#expect(options.expect, tx);
     const out = step(() => doing.do(tx, input, seen)) as O;

@@ -1,30 +1,44 @@
 import type { Act, Change } from "./store/act.ts";
-import { collection, contract, operation, type Collection } from "./declare.ts";
+import { collection, contract, operation, writes, type Collection } from "./declare.ts";
 import type { Doing } from "./gate.ts";
 import { looking } from "./gate.ts";
-import { flag, json, map, maybe, one, Refusal, shape, text } from "./store/schema.ts";
+import { flag, json, list, maybe, named, one, Refusal, shape, text, whole, type Json, type Of } from "./store/schema.ts";
 import type { Store } from "./store/store.ts";
-import { GONE } from "./store/table.ts";
+import { APART, GONE } from "./store/table.ts";
 
-export const settings = collection("settings", { values: map(json()) });
-
+const fields = { values: named(json(2_000_000), 10_000) }, key = { id: text(300) };
+export const settings = collection({ id: "settings", feature: "runtime.shared-engines", key, fields });
+export const deviceSettings = collection({ id: "settings.device", feature: "runtime.local-readiness", key, fields, place: "device" });
+const layers = one("team", "person", "device");
+const config = [settings, deviceSettings].map(of => writes(of, { create: true, fields: ["values"] }));
+const undoName = { en: "Undo", zh: "撤销" };
 export const undo = operation({
-  name: "orbit.undo", does: "write", words: { en: "Undo", zh: "撤销" },
-  input: shape({ act: text(80) }), output: shape({ undone: whole(), kept: whole() }),
+  id: "ops.undo", feature: "ops.dispatch", does: "write", name: undoName, what: undoName, agent: "may", writes: [],
+  input: shape({ act: text(100) }), output: shape({ undone: whole(0, 1_000_000), kept: list(text(1000), 1_000_000) }),
+  says: ({ act }, language) => language === "en" ? `Undo the change ${act}.` : `撤销更改 ${act}。`,
 });
-export const setSetting = operation({
-  name: "orbit.set", does: "write", words: { en: "Change a setting", zh: "更改设置" },
-  input: shape({ module: text(60), name: text(60), value: json(), for: one("me", "all") }),
+const choice = shape({ of: text(160), key: text(300), field: maybe(text(300)), member: maybe(text(300)), take: text(100) });
+const chooseName = { en: "Resolve a conflict", zh: "解决冲突" };
+export const resolveConflict = operation({
+  id: "ops.resolve-conflict", feature: "ops.edit-verdict", does: "write", agent: "may", writes: [],
+  name: chooseName, what: chooseName, input: choice,
+  says: (input, language) => `${chooseName[language]}: ${JSON.stringify(input)}`,
 });
+const settingName = { en: "Change settings", zh: "更改设置" };
+export const updateSettings = operation({
+  id: "config.update", feature: "runtime.shared-engines", does: "write", agent: "may", writes: config,
+  name: settingName, what: settingName, input: shape({ set: fields.values, for: layers }),
+  says: (input, language) => `${settingName[language]}: ${JSON.stringify(input)}`,
+});
+const switchName = { en: "Switch a module on or off", zh: "开启或关闭模块" };
 export const switchModule = operation({
-  name: "orbit.switch", does: "write", who: "person", words: { en: "Switch a part on or off", zh: "开启或关闭模块" },
-  input: shape({ module: text(60), on: flag(), for: one("me", "all") }),
+  id: "runtime.switch-module", feature: "runtime.local-readiness", does: "write", agent: "never", writes: config,
+  name: switchName, what: switchName, input: shape({ module: text(80), on: flag(), for: layers }),
+  says: (input, language) => `${switchName[language]}: ${JSON.stringify(input)}`,
 });
-function whole() { return maybe(json()); }
-
 export const own = contract({
   id: "orbit", fixed: true, words: { en: "Orbit", zh: "Orbit" },
-  collections: [settings], operations: { undo, setSetting, switchModule },
+  collections: [settings, deviceSettings], operations: { undo, resolveConflict, updateSettings, switchModule },
 });
 
 export async function previous(store: Store, change: Change, path: string): Promise<unknown> {
@@ -34,15 +48,15 @@ export async function previous(store: Store, change: Change, path: string): Prom
   return null;
 }
 
-export function doings(store: Store, find: (name: string) => Collection<any> | undefined, check: (module: string, name: string, value: unknown) => unknown): Map<string, Doing> {
-  const put = (tx: Parameters<Doing["do"]>[0], id: string, name: string, value: unknown): void => {
-    const had = tx.get(settings, id);
-    const values = { ...had?.values, [name]: value };
-    if (had) tx.put(settings, id, { values }); else tx.add(settings, { values }, id);
+export function doings(store: Store, find: (name: string) => Collection<any> | undefined, check: (module: string, name: string, value: Json) => Json): Map<string, Doing> {
+  const put = (tx: Parameters<Doing["do"]>[0], layer: string, module: string, name: string, value: Json): void => {
+    const table = layer === "device" ? deviceSettings : settings, id = layer === "person" ? `${module}@${tx.by.person}` : module;
+    const values = { [name]: value };
+    if (tx.get(table, id)) tx.change(table, id, { values }); else if (value !== null) tx.create(table, { values }, { key: id });
   };
   type Step = { readonly change: Change; readonly path: string; readonly before: unknown };
   return new Map<string, Doing>([
-    [undo.id, looking<{ act: string }, { undone: number; kept: number }, never, { act: Act; steps: Step[] }>({
+    [undo.id, looking<{ act: string }, { undone: number; kept: readonly string[] }, never, { act: Act; steps: Step[] }>({
       async look({ act: id }) {
         const act = await store.log.find(id);
         if (!act) throw new Refusal("missing", "this act is not here", { act: id });
@@ -55,16 +69,18 @@ export function doings(store: Store, find: (name: string) => Collection<any> | u
         return { act, steps: steps.flat() };
       },
       do(tx, _, { act, steps }) {
-        let undone = 0, kept = 0;
+        let undone = 0;
+        const kept: string[] = [];
         for (const { change, path, before } of steps) {
           const of = find(change.in), row = of && store.has(of) ? store.table(of).rows.get(change.id) : undefined;
-          if (!of || !row) { kept++; continue; }
+          const target = `${change.in}/${change.id}/${path}`;
+          if (!of || !row) { kept.push(target); continue; }
           if (change.made || change.off?.includes(GONE)) {
             const later = [...row.heads.values()].some(heads => heads.some(head => head.stamp.act !== act.act && !change.seen?.includes(head.stamp.act)));
-            if (row.last.act !== act.act || row.gone?.size || later || !tx.get(of, change.id)) { kept++; continue; }
+            if (row.last.act !== act.act || row.gone?.size || later || !tx.get(of, change.id)) { kept.push(target); continue; }
             tx.remove(of, change.id);
           } else {
-            if (path === GONE ? !row.gone?.has(act.act) : !tx.get(of, change.id) || !row.heads.get(path)?.some(head => head.stamp.act === act.act)) { kept++; continue; }
+            if (path === GONE ? !row.gone?.has(act.act) : !tx.get(of, change.id) || !row.heads.get(path)?.some(head => head.stamp.act === act.act)) { kept.push(target); continue; }
             tx.restore(of, change.id, path, before ?? null, act.act);
           }
           undone++;
@@ -73,7 +89,32 @@ export function doings(store: Store, find: (name: string) => Collection<any> | u
         return { undone, kept };
       },
     })],
-    [setSetting.id, { do: (tx, { module, name, value, for: whose }) => put(tx, whose === "me" ? `${module}@${tx.by.person}` : module, name, check(module, name, value)) }],
-    [switchModule.id, { do: (tx, { module, on, for: whose }) => put(tx, whose === "me" ? `orbit@${tx.by.person}` : "orbit", `on.${module}`, on) }],
+    [resolveConflict.id, looking({
+      async look(input: Of<typeof choice>) {
+        const of = find(input.of);
+        if (!of) throw new Refusal("unknown", "unknown collection");
+        await store.load(of);
+        const table = store.table(of), path = input.field ? input.field + (input.member ? "/" + input.member : "") : GONE;
+        const revision = table.revision(input.key);
+        if (path === GONE && table.rows.get(input.key)?.gone?.size && ["delete", "keep"].includes(input.take)) return { of, path, revision, value: null };
+        const heads = table.heads(input.key, path);
+        const head = input.take === "shown" ? heads[0] : heads.find(h => h.stamp.act === input.take);
+        if (!head || !table.get(input.key)) throw new Refusal("changed", "that alternative is no longer present");
+        const value = head.value !== APART ? head.value : (await store.log.find(head.stamp.act))?.do.find(c => c.in === input.of && c.id === input.key)?.set[path];
+        if (value === undefined) throw new Refusal("on-its-way", "the original is not here");
+        return { of, path, revision, value };
+      },
+      do(tx, input, { of, path, revision, value }) {
+        if (path === GONE && input.take === "delete") tx.remove(of, input.key);
+        else tx.resolve(of, input.key, path, value, revision);
+      },
+    })],
+    [updateSettings.id, { do(tx, input: Of<typeof updateSettings.input>) {
+      for (const [id, value] of Object.entries(input.set)) {
+        const module = id.split(".")[0]!;
+        put(tx, input.for, module, id, check(module, id, value));
+      }
+    } }],
+    [switchModule.id, { do: (tx, { module, on, for: layer }) => put(tx, layer, "orbit", `on.${module}`, on) }],
   ]);
 }
