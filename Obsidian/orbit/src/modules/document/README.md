@@ -18,8 +18,8 @@ Declared in `Obsidian/orbit/src/contracts/document.ts`:
 
 ## Behaviour
 
-- Use `pagePrivacy(workspace, path)` before attaching records. Hidden paths and the vault’s `Orbit/` folder are unknown. A folder named `Private` (any case), `私有` or `私人` at any depth is private. Other files, including archives, are shared in a solo workspace. In a team they are unknown until classified. Unknown paths get no key.
-- A shared file moving into a private folder leaves its old key behind as gone. Only the new private record names the new path. A move out of a private folder never publishes a key or copies private text. Create a new shared record only after an explicit decision.
+- Use `pagePrivacy(workspace, path)` before attaching records. Hidden paths and the vault’s `Orbit/` folder are unknown. A folder named `Private` (any case), `私有` or `私人` at any depth is private. Other files, including archives, are shared in a solo workspace. In a team they are unknown until classified. Unknown paths get no new key. Until both paths have a known sharing scope, a move stays in this device’s snapshot. The register does not move the key or mark the file missing.
+- A shared file moving into a private folder leaves its old key behind as gone. Only the new private record names the new path. A folder move registers the new private paths in one batch. A file that returns to its old shared path regains its old key immediately. A move out of a private folder never publishes a key or copies private text. Create a new shared record only after an explicit decision.
 
 - Keys are allocated on first need without writing to vault files. When the vault is available, a missing path or folder cannot get a key.
 - Agents can ask for keys, but cannot report moves, deletions, merges or device snapshots. Each batch uses the paths before the batch, including swaps. The next batch waits for the previous write.

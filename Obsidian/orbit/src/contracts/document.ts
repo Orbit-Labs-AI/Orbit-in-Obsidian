@@ -180,6 +180,7 @@ export const updateRegister = operation({
     zh: "在一次操作中记录文件改名、文件夹移动、删除、恢复或重复编号合并。",
   },
   input: shape({
+    privatePaths: maybe(list(filePath, 5_000)),
     moved: maybe(list(shape({ from: filePath, to: filePath }), 5_000)),
     deleted: maybe(list(filePath, 5_000)),
     missing: maybe(list(filePath, 5_000)),
@@ -192,9 +193,10 @@ export const updateRegister = operation({
     restored: whole(0, 5_000),
     merged: whole(0, 5_000),
   }),
+  with: [ensureFile],
   writes: [writes(registeredFiles, { fields: ["path", "gone", "missingAt", "sameAs"] })],
-  says: ({ moved, deleted, missing, restored, merged }, language) => {
-    const count = (moved?.length ?? 0) + (deleted?.length ?? 0) + (missing?.length ?? 0) + (restored?.length ?? 0) + (merged?.length ?? 0);
+  says: ({ moved, deleted, missing, restored, merged, privatePaths }, language) => {
+    const count = (privatePaths?.length ?? 0) + (moved?.length ?? 0) + (deleted?.length ?? 0) + (missing?.length ?? 0) + (restored?.length ?? 0) + (merged?.length ?? 0);
     return language === "zh" ? `更新 ${count} 项文件登记` : `Update ${count} file register entries`;
   },
 });

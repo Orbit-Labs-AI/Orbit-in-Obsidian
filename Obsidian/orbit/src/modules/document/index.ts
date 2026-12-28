@@ -209,11 +209,12 @@ export default implement(documentModule, context => {
   };
 
   const emptyPlan: ReconcilePlan = { moved: [], deleted: [], missing: [], restored: [], merged: [], snapshotDirty: false, diskTouched: false };
-  const applyBatch = async (plan: ReconcilePlan, speaker: Speaker): Promise<number> => {
-    const total = plan.moved.length + plan.deleted.length + plan.missing.length + plan.restored.length + plan.merged.length;
+  const applyBatch = async (plan: ReconcilePlan, speaker: Speaker, privatePaths: string[]): Promise<number> => {
+    const total = privatePaths.length + plan.moved.length + plan.deleted.length + plan.missing.length + plan.restored.length + plan.merged.length;
     if (total > 0) {
       if (total <= MAX_BATCH) {
         await speaker.call(updateRegister, {
+          ...(privatePaths.length ? { privatePaths } : {}),
           ...(plan.moved.length ? { moved: plan.moved } : {}),
           ...(plan.deleted.length ? { deleted: plan.deleted } : {}),
           ...(plan.missing.length ? { missing: plan.missing } : {}),
@@ -221,6 +222,7 @@ export default implement(documentModule, context => {
           ...(plan.merged.length ? { merged: plan.merged } : {}),
         });
       } else {
+        for (const part of chunk(privatePaths, MAX_BATCH)) await speaker.call(updateRegister, { privatePaths: part });
         for (const part of chunk(plan.missing, MAX_BATCH)) await speaker.call(updateRegister, { missing: part });
         for (const part of chunk(plan.deleted, MAX_BATCH)) await speaker.call(updateRegister, { deleted: part });
         for (const part of chunk(plan.moved, MAX_BATCH)) await speaker.call(updateRegister, { moved: part });
@@ -232,26 +234,38 @@ export default implement(documentModule, context => {
   };
 
   const applyPlan = async (plan: ReconcilePlan, speaker: Speaker, afterEdit = false): Promise<void> => {
-    const moved = [], deleted = [...plan.deleted], keepPrivate = [];
+    const moved = [], deleted = [...plan.deleted], restored = [...plan.restored], keepPrivate: string[] = [];
     for (const pair of plan.moved) {
-      const from = privacy(pair.from), to = privacy(pair.to);
-      if (from === to && to !== "unknown") moved.push(pair);
+      const from = privacy(pair.from), to = privacy(pair.to), key = index.keyOf(pair.from);
+      if (from === "unknown" || to === "unknown") {
+        if (key && snapshot.pending.get(key) !== pair.to) {
+          snapshot.pending.set(key, pair.to);
+          snapshotDirty = true;
+        }
+        continue;
+      }
+      if (key && snapshot.pending.delete(key)) snapshotDirty = true;
+      if (from === to) moved.push(pair);
       else {
         deleted.push(pair.from);
         if (to === "private") keepPrivate.push(pair.to);
+        else if (index.deletedKeyOf(pair.to)) restored.push(pair.to);
       }
     }
     let total = 0;
-    for (const mine of [false, true]) {
-      const matches = (path: string) => (privacy(path) === "private") === mine;
+    for (const scope of ["shared", "private"] as const) {
+      const matches = (path: string) => privacy(path) === scope;
+      const belongs = (key: FileKey) => {
+        const row = index.rowOf(key);
+        return !!row && matches(row.path) && row.$.private === (scope === "private");
+      };
       total += await applyBatch({
         ...plan, moved: moved.filter(pair => matches(pair.from)), deleted: deleted.filter(matches),
-        missing: plan.missing.filter(matches), restored: plan.restored.filter(path => matches(path) && privacy(path) !== "unknown"),
-        merged: plan.merged.filter(pair => !!index.rowOf(pair.alias)?.$.private === mine),
-      }, speaker);
+        missing: plan.missing.filter(matches), restored: restored.filter(matches),
+        merged: plan.merged.filter(pair => belongs(pair.alias) && belongs(pair.into)),
+      }, speaker, scope === "private" ? keepPrivate : []);
     }
-    for (const path of keepPrivate) await speaker.call(ensureFile, { path });
-    if (plan.snapshotDirty) {
+    if (plan.snapshotDirty || snapshotDirty) {
       snapshotDirty = true;
       scheduleSnapshot(afterEdit);
     }
@@ -454,6 +468,8 @@ export default implement(documentModule, context => {
     for (const member of members) {
       const row = tx.get(registeredFiles, member);
       if (!row) continue;
+      requireScope(row.path, row.$?.private);
+      requireScope(path, row.$?.private);
       const patch: { path?: string; gone?: boolean; missingAt?: string | null; sameAs?: FileKey | null } = {};
       if (row.path !== path) patch.path = path;
       if (row.gone !== gone) {
@@ -628,6 +644,8 @@ export default implement(documentModule, context => {
           const targetKey = index.canonical(into);
           const targetRow = tx.get(registeredFiles, targetKey);
           if (!aliasRow || !targetRow) continue;
+          requireScope(aliasRow.path, aliasRow.$.private);
+          requireScope(targetRow.path, aliasRow.$.private);
           if (targetRow.sameAs !== null) {
             tx.change(registeredFiles, targetKey, { sameAs: null });
             noteTxTouch(targetKey);
@@ -644,6 +662,10 @@ export default implement(documentModule, context => {
           }
         }
 
+        for (const path of input.privatePaths ?? []) {
+          requireScope(path, true);
+          tx.do(ensureFile, { path });
+        }
         return { moved: movedCount, deleted: deletedCount, restored: restoredCount, merged: mergedCount };
       },
 
