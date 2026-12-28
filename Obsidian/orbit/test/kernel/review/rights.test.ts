@@ -30,6 +30,9 @@ test("device settings cannot enter a shared layer and an agent needs consent eve
     await assert.rejects(world.finish(agent.call(updateSettings, { set, for: layer }, { key: layer })), { code: "invalid" });
   }
   const input = { set, for: "device" as const };
+  const clear = { set: { [local.id]: null }, for: "device" as const }, before = device.disk.names("log/");
+  assert.equal((await world.finish(me.call(updateSettings, clear, { key: "empty" }))).act, undefined);
+  assert.deepEqual(device.disk.names("log/"), before);
   await assert.rejects(world.finish(agent.call(updateSettings, input, { key: "screen" })), { code: "ask-first" });
   assert.equal(me.setting(local), false);
   const question = [...me.all(questions)][0]!;
@@ -48,6 +51,7 @@ test("device settings cannot enter a shared layer and an agent needs consent eve
   assert.deepEqual(await world.finish(helperAgain.became(updateSettings, key)), { is: "done", act: null, out: undefined });
   assert.equal((await world.finish(helperAgain.call(updateSettings, input, { key }))).again, true);
   assert.equal((await world.finish(again.me.call(updateSettings, input, { key: "already set" }))).again, true);
+  assert.equal((await world.finish(again.me.call(updateSettings, clear, { key: "empty" }))).again, true);
   await assert.rejects(world.finish(helperAgain.call(updateSettings, reset, { key })), { code: "reused" });
   assert.equal(again.me.setting(local), false);
   assert.deepEqual(device.disk.names("log/"), log);
