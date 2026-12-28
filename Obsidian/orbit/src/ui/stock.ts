@@ -7,6 +7,8 @@ import { examples as button } from "./parts/button/examples.ts";
 import { Button } from "./parts/button/button.ts";
 import { examples as chip } from "./parts/chip/examples.ts";
 import { Chip } from "./parts/chip/chip.ts";
+import { examples as diagram } from "./parts/diagram/examples.ts";
+import { Diagram } from "./parts/diagram/diagram.ts";
 import { examples as dialog } from "./parts/dialog/examples.ts";
 import { Dialog } from "./parts/dialog/dialog.ts";
 import { examples as editableWord } from "./parts/editable-word/examples.ts";
@@ -69,4 +71,5 @@ export const stock: readonly { readonly group: keyof typeof groups; readonly dec
   { group: "charts", declaration: TrendChart.declaration, examples: trendChart },
   { group: "charts", declaration: BarChart.declaration, examples: barChart },
   { group: "charts", declaration: Heatmap.declaration, examples: heatmap },
+  { group: "charts", declaration: Diagram.declaration, examples: diagram },
 ];

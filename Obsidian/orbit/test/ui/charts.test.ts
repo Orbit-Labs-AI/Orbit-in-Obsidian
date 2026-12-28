@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { buildCalendar, formatValue, heatScale, limitSeries, niceScale, stackLabels, xTickIndices } from "../../src/ui/charts.ts";
+import { buildCalendar, formatValue, heatScale, isolateSvgText, limitSeries, niceScale, stackLabels, xTickIndices } from "../../src/ui/charts.ts";
 
 test("niceScale starts at zero by default and handles zero, single, huge, and negative values", () => {
   const zero = niceScale(0, 0);
@@ -96,4 +96,16 @@ test("buildCalendar aligns Monday-start weeks and handles single day and empty i
   assert.equal(one.weeks, 1);
   assert.equal(one.cells.length, 7);
   assert.equal(one.cells.find(c => c.date === "2026-12-29")?.value, 7);
+});
+
+test("isolateSvgText rewrites id, url(#...), href, aria-labelledby, and style references across copies", () => {
+  const src = '<svg id="d1" aria-labelledby="t1"><style>#n1 { fill: red; }</style><defs><marker id="arr"/></defs><g id="n1" marker-end="url(#arr)"><use href="#arr"/></g><title id="t1">Flow</title></svg>';
+  const a = isolateSvgText(src, "copyA");
+  const b = isolateSvgText(src, "copyB");
+  assert.notEqual(a, b);
+  assert.match(a, /id="copyA-arr"/);
+  assert.match(a, /url\(#copyA-arr\)/);
+  assert.match(a, /href="#copyA-arr"/);
+  assert.match(a, /aria-labelledby="copyA-t1"/);
+  assert.match(a, /#copyA-n1 \{ fill: red; \}/);
 });

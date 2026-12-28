@@ -127,7 +127,7 @@
 
   .orbit-heatmap-svg {
     display: block;
-    inline-size: 100%;
+    max-inline-size: 100%;
     block-size: auto;
   }
 

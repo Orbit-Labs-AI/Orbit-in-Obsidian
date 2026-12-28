@@ -208,22 +208,22 @@ export const Heatmap = component({
                   onPointerLeave: frozen ? undefined : () => { focus.value = null; },
                   onBlur: frozen ? undefined : () => { focus.value = null; },
                 },
-                createElement("svg", { ...ui.at("svg"), viewBox: `0 0 ${svgW} ${svgH}`, "aria-hidden": "true" },
+                createElement("svg", { ...ui.at("svg"), width: svgW, height: svgH, viewBox: `0 0 ${svgW} ${svgH}`, "aria-hidden": "true" },
                   ...filteredMonths.map(m => createElement("text", {
                     key: `m-${m.week}`,
                     x: round1(leftPad + (m.week - startWeek) * step),
-                    y: 13,
+                    y: 14,
                     fill: "var(--orbit-soft)",
-                    "font-size": 11,
+                    "font-size": 13,
                     class: "orbit-heatmap-tick",
                   }, inLanguage(MONTHS[m.month]!, lang))),
                   ...[0, 2, 4].map(d => createElement("text", {
                     key: `d-${d}`,
                     x: leftPad - 6,
-                    y: round1(topPad + d * step + cellSize * 0.78),
+                    y: round1(topPad + d * step + cellSize * 0.8),
                     "text-anchor": "end",
                     fill: "var(--orbit-soft)",
-                    "font-size": 11,
+                    "font-size": 13,
                     class: "orbit-heatmap-tick",
                   }, inLanguage(WEEKDAYS[d]!, lang))),
                   ...Array.from({ length: shownWeeks }, (_, wi) => {
@@ -263,8 +263,8 @@ export const Heatmap = component({
     const scale = heatScale(allVals);
     const labelW = clamp(Math.round(boxW * (compact ? 0.22 : 0.18)), 52, 112);
     const topPad = 24, gap = 2;
-    const cellW = nCols > 0 ? Math.max(10, Math.floor((boxW - labelW - 6) / nCols) - gap) : 14;
-    const cellH = clamp(cellW, 12, 24);
+    const cellW = nCols > 0 ? clamp(Math.floor((boxW - labelW - 6) / nCols) - gap, 10, 24) : 16;
+    const cellH = clamp(cellW, 14, 24);
     const stepX = cellW + gap, stepY = cellH + gap;
     const svgW = labelW + Math.max(1, nCols) * stepX + 4;
     const svgH = topPad + Math.max(1, nRows) * stepY + 4;
@@ -345,7 +345,7 @@ export const Heatmap = component({
                 onPointerLeave: frozen ? undefined : () => { focus.value = null; },
                 onBlur: frozen ? undefined : () => { focus.value = null; },
               },
-              createElement("svg", { ...ui.at("svg"), viewBox: `0 0 ${svgW} ${svgH}`, "aria-hidden": "true" },
+              createElement("svg", { ...ui.at("svg"), width: svgW, height: svgH, viewBox: `0 0 ${svgW} ${svgH}`, "aria-hidden": "true" },
                 ...colTicks.map(ci => {
                   const col = columns[ci]!;
                   return createElement("text", {
@@ -354,7 +354,7 @@ export const Heatmap = component({
                     y: 15,
                     "text-anchor": "middle",
                     fill: "var(--orbit-soft)",
-                    "font-size": 11,
+                    "font-size": 13,
                     class: "orbit-heatmap-tick",
                   }, inLanguage(compact ? (col.short ?? col.label) : col.label, lang));
                 }),
@@ -362,10 +362,10 @@ export const Heatmap = component({
                   createElement("text", {
                     key: `r-${row.id}`,
                     x: labelW - 8,
-                    y: round1(topPad + rIdx * stepY + cellH * 0.72),
+                    y: round1(topPad + rIdx * stepY + cellH * 0.74),
                     "text-anchor": "end",
                     fill: "var(--orbit-soft)",
-                    "font-size": 11,
+                    "font-size": 13,
                     class: "orbit-heatmap-tick",
                   }, inLanguage(compact ? (row.short ?? row.label) : row.label, lang)),
                   ...columns.map((col, cIdx) => {

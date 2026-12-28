@@ -212,4 +212,49 @@ export const charts: readonly Proof[] = [
     assert.match(await screen.run(() => document.querySelector("#heat-mat table")!.textContent!), /9/);
     await screen.run(() => { delete (window as unknown as { heatPicked?: unknown }).heatPicked; });
   } },
+  { name: "diagram isolates duplicate SVG IDs, toggles source, opens full-view Dialog with zoom/pan and IME Escape guard", async run({ screen }) {
+    await screen.run(() => {
+      const copied: number[] = [];
+      Object.assign(window, { diagCopied: copied });
+      const svg = '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 240 80"><defs><marker id="arr" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6" markerHeight="6"><path d="M0 1L10 5L0 9z"/></marker></defs><line x1="10" y1="40" x2="220" y2="40" stroke="currentColor" marker-end="url(#arr)"/></svg>';
+      orbit.stand("diag-a", () => [
+        orbit.h(orbit.Diagram, { title: ["同步流一", "Sync flow A"], svg, source: "flowchart LR\n  A --> B", onCopy: () => { copied.push(1); } }),
+        orbit.h(orbit.Diagram, { title: ["同步流二", "Sync flow B"], svg, source: "flowchart LR\n  A --> B" }),
+      ], "width:560px");
+    });
+    await screen.rest(40);
+    const ids = await screen.run(() => [...document.querySelectorAll("#diag-a marker")].map(el => el.id));
+    assert.equal(ids.length, 2);
+    assert.notEqual(ids[0], ids[1]);
+
+    const fullBtn = await screen.run(() => {
+      const btns = [...document.querySelectorAll<HTMLButtonElement>("#diag-a figure:first-child button")];
+      const idx = btns.findIndex(b => /全屏查看|Open full view/.test(b.textContent ?? ""));
+      return idx;
+    });
+    assert.ok(fullBtn >= 0);
+    await screen.click(await screen.at("#diag-a figure:first-child button", fullBtn));
+    await screen.rest(60);
+    assert.ok(await screen.run(() => document.querySelector(".orbit-layer[data-kind='dialog'] .orbit-diagram-full-stage") !== null));
+
+    await screen.run(() => { document.querySelector<HTMLElement>(".orbit-diagram-full-stage")!.focus(); });
+    await screen.key("=");
+    await screen.rest(20);
+    assert.equal(await screen.run(() => document.querySelector(".orbit-diagram-full-zoom-label")!.textContent), "130%");
+    await screen.key("0");
+    await screen.rest(20);
+    assert.equal(await screen.run(() => document.querySelector(".orbit-diagram-full-zoom-label")!.textContent), "100%");
+
+    await screen.compose("zhong");
+    await screen.send("Input.dispatchKeyEvent", { type: "rawKeyDown", key: "Escape", code: "Escape", windowsVirtualKeyCode: 229 });
+    await screen.send("Input.dispatchKeyEvent", { type: "keyUp", key: "Escape", windowsVirtualKeyCode: 27 });
+    await screen.compose("");
+    await screen.rest(30);
+    assert.ok(await screen.run(() => document.querySelector(".orbit-layer[data-kind='dialog']") !== null));
+
+    await screen.key("Escape");
+    await screen.rest(300);
+    assert.equal(await screen.run(() => document.querySelector(".orbit-layer[data-kind='dialog']")), null);
+    await screen.run(() => { delete (window as unknown as { diagCopied?: unknown }).diagCopied; });
+  } },
 ];

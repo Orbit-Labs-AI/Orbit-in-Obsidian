@@ -9,6 +9,7 @@ export { Native } from "./native.ts";
 export { BarChart, type BarItem } from "./parts/bar-chart/bar-chart.ts";
 export { Button } from "./parts/button/button.ts";
 export { Chip } from "./parts/chip/chip.ts";
+export { Diagram, type DiagramError } from "./parts/diagram/diagram.ts";
 export { openDialog, type DialogSpec, type Form } from "./parts/dialog/dialog.ts";
 export { EditableWord, type Change } from "./parts/editable-word/editable-word.ts";
 export { FilterChip } from "./parts/filter-chip/filter-chip.ts";
