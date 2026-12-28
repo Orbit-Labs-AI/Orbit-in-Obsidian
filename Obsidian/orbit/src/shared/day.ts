@@ -44,6 +44,11 @@ function asDay(date: Date): Day {
   return next
 }
 
+export function localDay(at: number | string): Day {
+  const date = new Date(at)
+  return asDay(new Date(date.getTime() - date.getTimezoneOffset() * 60_000))
+}
+
 export function daysBetween(from: Day, to: Day): number {
   return (timeOf(to) - timeOf(from)) / dayLength
 }

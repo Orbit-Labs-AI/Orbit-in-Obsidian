@@ -1,0 +1,311 @@
+@layer orbit.parts {
+  .orbit-layer[data-kind="dialog"] {
+    inset: 0;
+    inline-size: auto;
+    max-inline-size: none;
+    overflow: visible;
+    border: 0;
+    border-radius: 0;
+    background: none;
+    box-shadow: none;
+  }
+
+  .orbit-dialog-cover {
+    position: absolute;
+    inset: 0;
+    background: var(--orbit-cover);
+  }
+
+  .orbit-dialog {
+    --orbit-dialog-aside: 0px;
+    position: absolute;
+    pointer-events: auto;
+    display: flex;
+    flex-direction: column;
+    border: 1px solid var(--orbit-line);
+    border-radius: var(--orbit-round);
+    background: var(--orbit-ground);
+    box-shadow: var(--orbit-shadow);
+    container: orbit / inline-size;
+  }
+
+  .orbit-dialog[data-page] {
+    border: 0;
+    border-radius: 0;
+  }
+
+  .orbit-dialog-inside {
+    flex: 1 1 auto;
+    min-block-size: 0;
+    display: flex;
+    flex-direction: column;
+  }
+
+  .orbit-dialog-head {
+    flex: none;
+    display: grid;
+    grid-template: "title tools controls" auto / minmax(0, auto) minmax(var(--orbit-target), 1fr) auto;
+    align-items: start;
+    column-gap: 12px;
+    padding: 12px 12px 6px 24px;
+    touch-action: none;
+    cursor: grab;
+  }
+
+  .orbit-dialog-head[data-leads] {
+    grid-template-areas: "path tools controls" "title title title";
+  }
+
+  .orbit-dialog[data-page] .orbit-dialog-head {
+    grid-template: "title controls" auto "tools tools" auto / minmax(0, 1fr) auto;
+    padding-inline: 20px 12px;
+    touch-action: auto;
+    cursor: default;
+  }
+
+  .orbit-dialog[data-page] .orbit-dialog-head[data-leads] {
+    grid-template: "path controls" auto "title title" auto "tools tools" auto / minmax(0, 1fr) auto;
+  }
+
+  .orbit-dialog-tools {
+    grid-area: tools;
+    margin-inline-end: 4px;
+    display: flex;
+    min-inline-size: 0;
+  }
+
+  .orbit-dialog-path {
+    grid-area: path;
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 0 10px;
+    min-block-size: var(--orbit-target);
+    font-size: var(--orbit-side);
+  }
+
+  .orbit-dialog-path > .orbit-path {
+    flex: 1 1 12em;
+  }
+
+  .orbit-dialog-title {
+    grid-area: title;
+    align-self: center;
+    outline: none;
+    font-size: var(--orbit-part);
+    font-weight: 600;
+    line-height: 1.4;
+    overflow-wrap: anywhere;
+  }
+
+  .orbit-dialog-words {
+    cursor: text;
+    user-select: text;
+  }
+
+  .orbit-dialog-controls {
+    grid-area: controls;
+    display: flex;
+    justify-content: flex-end;
+    min-inline-size: 0;
+  }
+
+  .orbit-dialog-move > .orbit-unfolding-action {
+    cursor: grab;
+  }
+
+  .orbit-dialog-pages {
+    position: relative;
+    flex: 1 1 auto;
+    min-block-size: 0;
+    display: flex;
+    flex-direction: column;
+  }
+
+  .orbit-dialog-body {
+    flex: 1 1 auto;
+    min-block-size: 0;
+    overflow: auto;
+    overscroll-behavior: contain;
+    padding: 6px 24px 20px;
+  }
+
+  /* What is written where it stands keeps the line of the page; the edge of its field stands outside. */
+  .orbit-dialog .orbit-text {
+    margin-inline: -11px;
+  }
+
+  .orbit-dialog-text .orbit-text {
+    max-inline-size: 722px;
+  }
+
+  /* In a title that is being written the cursor is enough. */
+  .orbit-dialog-title .orbit-field {
+    border-color: transparent !important;
+    background: none !important;
+  }
+
+  .orbit-dialog-title .orbit-field:not(.orbit-text *) {
+    margin-inline: -11px;
+  }
+
+  .orbit-dialog-text,
+  .orbit-dialog-aside {
+    display: grid;
+    align-content: start;
+    gap: 10px;
+  }
+
+  .orbit-dialog-body:has(> .orbit-dialog-text > .orbit-thread) {
+    display: flex;
+    flex-direction: column;
+    overflow: hidden;
+  }
+
+  .orbit-dialog-text:has(> .orbit-thread),
+  .orbit-dialog-aside:has(> .orbit-thread) {
+    display: flex;
+    flex-direction: column;
+    flex: 1 1 auto;
+    block-size: 100%;
+    min-block-size: 0;
+  }
+
+  .orbit-dialog-text:has(> .orbit-thread) > :not(.orbit-thread),
+  .orbit-dialog-aside:has(> .orbit-thread) > :not(.orbit-thread) {
+    flex: none;
+  }
+
+  .orbit-dialog-text:has(> .orbit-thread) > :is(.orbit-button, .orbit-unfolding-action),
+  .orbit-dialog-aside:has(> .orbit-thread) > :is(.orbit-button, .orbit-unfolding-action) {
+    align-self: flex-start;
+  }
+
+  .orbit-dialog-body[inert] {
+    position: absolute;
+    inset: 0;
+    visibility: hidden;
+  }
+
+  .orbit-dialog[data-page] :is(.orbit-dialog-body, .orbit-dialog-news, .orbit-dialog-foot) {
+    padding-inline: 20px;
+  }
+
+  .orbit-dialog-aside {
+    margin-block-start: 20px;
+    font-size: var(--orbit-side);
+  }
+
+  @container orbit (inline-size >= 860px) {
+    .orbit-dialog-body[data-beside] {
+      display: grid;
+      grid-template: minmax(0, 1fr) / minmax(0, 1fr) minmax(260px, 34%);
+      column-gap: 40px;
+      overflow: hidden;
+      padding-block-end: 0;
+    }
+
+    .orbit-dialog-body[data-beside] > :is(.orbit-dialog-text, .orbit-dialog-aside) {
+      overflow: auto;
+      overscroll-behavior: contain;
+      margin: 0 -12px;
+      padding: 0 12px 20px;
+    }
+  }
+
+  .orbit-dialog[data-short] .orbit-dialog-inside {
+    overflow: auto;
+    scroll-padding-block: calc(var(--orbit-target) + 16px) 8px;
+  }
+
+  .orbit-dialog[data-short] .orbit-dialog-head::after {
+    content: "";
+    grid-area: controls;
+    inline-size: var(--orbit-dialog-aside);
+    block-size: var(--orbit-target);
+  }
+
+  .orbit-dialog[data-short] .orbit-dialog-controls {
+    position: absolute;
+    inset-block-start: 12px;
+    inset-inline-end: 12px;
+    z-index: 1;
+    border-radius: var(--orbit-round);
+    background: var(--orbit-ground);
+  }
+
+  .orbit-dialog[data-short] :is(.orbit-dialog-pages, .orbit-dialog-body:not([inert])) {
+    flex-shrink: 0;
+    overflow: visible;
+  }
+
+  .orbit-dialog-news {
+    flex: none;
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 4px 8px;
+    padding: 4px 24px;
+  }
+
+  .orbit-dialog-said {
+    flex: 0 1 auto;
+    margin: 0;
+    overflow-wrap: anywhere;
+  }
+
+  .orbit-dialog-version {
+    flex: 1 1 100%;
+    min-inline-size: 0;
+  }
+
+  .orbit-dialog-by {
+    margin: 0;
+    color: var(--orbit-soft);
+    font-size: var(--orbit-side);
+  }
+
+  .orbit-dialog-quote {
+    max-block-size: 6em;
+    margin: 0;
+    padding-inline-start: 8px;
+    border-inline-start: 1px solid var(--orbit-line);
+    overflow: auto;
+    overflow-wrap: anywhere;
+    white-space: pre-wrap;
+    user-select: text;
+  }
+
+  .orbit-dialog-choice {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 4px 8px;
+  }
+
+  .orbit-dialog-news[data-tone="danger"] {
+    color: var(--orbit-crit);
+  }
+
+  .orbit-dialog-foot {
+    flex: none;
+    display: flex;
+    flex-wrap: wrap;
+    justify-content: flex-end;
+    gap: 8px;
+    padding: 10px 24px 16px;
+  }
+
+  .orbit-dialog-edge {
+    position: absolute;
+    touch-action: none;
+  }
+
+  .orbit-dialog-edge:is([data-edge="n"], [data-edge="s"]) { inset-inline: 8px; block-size: 8px; cursor: ns-resize; }
+  .orbit-dialog-edge:is([data-edge="e"], [data-edge="w"]) { inset-block: 8px; inline-size: 8px; cursor: ew-resize; }
+  .orbit-dialog-edge:is([data-edge="ne"], [data-edge="sw"]) { inline-size: 14px; block-size: 14px; cursor: nesw-resize; }
+  .orbit-dialog-edge:is([data-edge="nw"], [data-edge="se"]) { inline-size: 14px; block-size: 14px; cursor: nwse-resize; }
+  .orbit-dialog-edge:is([data-edge="n"], [data-edge="ne"], [data-edge="nw"]) { top: -4px; }
+  .orbit-dialog-edge:is([data-edge="s"], [data-edge="se"], [data-edge="sw"]) { bottom: -4px; }
+  .orbit-dialog-edge:is([data-edge="e"], [data-edge="ne"], [data-edge="se"]) { right: -4px; }
+  .orbit-dialog-edge:is([data-edge="w"], [data-edge="nw"], [data-edge="sw"]) { left: -4px; }
+}

@@ -41,6 +41,7 @@ async function resources(host) {
   const { metrics } = await host.cdp.send("Performance.getMetrics");
   const counts = await host.eval(() => ({
     head: document.head.childElementCount, body: document.body.childElementCount,
+    standing: [...document.body.children].map(one => one.outerHTML.slice(0, 160)),
     globals: Object.getOwnPropertyNames(window),
   }));
   for (const key of ["Nodes", "JSEventListeners"]) counts[key] = metrics.find(m => m.name === key).value;
@@ -60,9 +61,12 @@ async function cycle(host, peers, phone) {
     for (let turn = 0; turn < turns; turn++) {
       await plugins.enablePlugin("orbit");
       const current = plugins.plugins.orbit;
-      if (!current?._loaded || current === previous) throw new Error("Orbit did not load a fresh instance");
+      await current?.ready;
+      const kernel = current?.running?.orbit;
+      if (!current?._loaded || !kernel || current === previous) throw new Error("Orbit did not load a fresh kernel");
       await plugins.disablePlugin("orbit");
-      if (current._loaded || current._children?.length || plugins.plugins.orbit || plugins.enabledPlugins.has("orbit")) {
+      await current.close();
+      if (current.running || !kernel.me.signal.aborted || current._loaded || current._children?.length || plugins.plugins.orbit || plugins.enabledPlugins.has("orbit")) {
         throw new Error("Orbit remained active after unload");
       }
       if (Object.keys(commands.commands).some(id => id.startsWith("orbit:")) || setting.pluginTabs.some(tab => tab.plugin === current)) {
@@ -79,7 +83,7 @@ async function cycle(host, peers, phone) {
   const after = await resources(host);
   assert.deepEqual(after.globals.filter(name => name !== "__obsidianPluginScript" && !before.globals.includes(name)), []);
   for (const key of ["head", "body", "Nodes", "JSEventListeners"]) {
-    assert.ok(after[key] <= before[key], `${key} grew from ${before[key]} to ${after[key]}`);
+    assert.ok(after[key] <= before[key], `${key} grew from ${before[key]} to ${after[key]}: ${after.standing.filter(one => !before.standing.includes(one)).join("\n")}`);
   }
   assert.deepEqual(state, { mobile: phone, phone, loaded: [...peers].sort() });
   assert.deepEqual(host.consoleErrors, []);
@@ -92,6 +96,7 @@ async function run(device, peers, files) {
     await rename(join(config, "plugins"), join(device.dir, "legacy"));
     await writeFile(join(config, "community-plugins.json"), "[]");
   }
+  await mkdir(join(device.vault, "Orbit"), { recursive: true });
   const install = join(config, "plugins", "orbit");
   writePlugin(install, files);
   const host = new Host(device, { log: console.log });

@@ -1,0 +1,131 @@
+import type { Menu, Plugin } from "obsidian";
+import { Refusal, type AnyOperation, type DialogData, type Gesture, type Json, type Item, type Orbit, type Way } from "../../kernel/index.ts";
+import type { Line, Section } from "../parts/menu/lines.ts";
+import { inLanguage, type Language, type Words } from "../words.ts";
+import { pair } from "./absence.ts";
+import { taken, type Declared } from "./stage.ts";
+
+export type AnyWay = Item<Way, never>;
+type Go = (press: Gesture | undefined) => Promise<unknown>;
+/** A press on a way: it is asked again then, and what is refused rejects. */
+export type Press = (way: AnyWay, about: Json | undefined, event: unknown) => Promise<void>;
+export type Offers = {
+  readonly orbit: Orbit;
+  /** The path of the open note. */
+  readonly note?: string | null | undefined;
+  readonly dialogs: readonly Declared[];
+  open(dialog: Declared, input: unknown): Promise<void>;
+};
+
+const missing: Words = ["打开它还缺少内容：{what}", "Something is missing to open it: {what}"];
+export const lacking = ({ zh, en }: { readonly zh: string; readonly en: string }) => new Refusal("invalid", { zh: missing[0].replace("{what}", zh), en: missing[1].replace("{what}", en) });
+
+const SECTIONS: Record<NonNullable<Way["group"]>, Section> = { open: "open", change: "change", copy: "share", danger: "danger" };
+const isObject = (value: unknown): value is Readonly<Record<string, Json>> => typeof value === "object" && value !== null && !Array.isArray(value);
+const over = (fixed: Json | undefined, about: Json | undefined) => isObject(fixed) && isObject(about) ? { ...fixed, ...about } : about ?? fixed;
+
+/** The one question for every way: can it be offered here, now, to this person, with exactly this input? Then what a press does: the operation itself, or the dialog that takes this input and asks for the rest. Else why not. */
+export function ask({ orbit, note, dialogs, open }: Offers, { data: { invokes, input, needs } }: AnyWay, about?: Json): Go | Refusal {
+  if (needs === "note" && !note) return new Refusal("missing", { zh: "先打开一篇笔记。", en: "Open a note first." });
+  const given = over(input, needs === "note" && invokes.input.fields?.path ? over({ path: note! }, about) : about), whole = (given === undefined ? [undefined, {}, null] : [given]).map(one => ({ one, found: invokes.input.check(one) })).find(({ found }) => found.ok);
+  const may = orbit.me.may(invokes, whole?.found.ok ? whole.found.value : given);
+  if (!may.yes) return new Refusal(may.code, may.says, may);
+  if (whole) return async press => { await orbit.me.call(invokes as AnyOperation, whole.one, { press }); };
+  const dialog = dialogs.find(({ what }) => (what.data as DialogData).main === invokes), start = dialog && taken((dialog.what.data as DialogData).input, given);
+  return dialog && start?.ok ? () => open(dialog, start.value) : lacking(invokes.name);
+}
+const offered = (offers: Offers, way: AnyWay, about?: Json) => !(ask(offers, way, about) instanceof Refusal);
+
+/** The one sign of this module that only shows something, which is where one chooses. With several nobody says which it is, so there is none. */
+export function frontOf(offers: Offers, ways: readonly AnyWay[], module: string): AnyWay | undefined {
+  const [front, ...more] = ways.filter(way => way.module === module && way.data.kind === "ribbon" && way.data.invokes.does === "read");
+  return front && !more.length && offered(offers, front) ? front : undefined;
+}
+
+/** The lines of all modules for the menu of one place, or all `commands` or signs of the `ribbon` that can work now. `about` is what the menu belongs to; it is laid over the input of the way. */
+export function linesOf(offers: Offers, ways: readonly AnyWay[], at: string, about: Json | undefined, press: Press): readonly Line[] {
+  return ways.filter(way => (at === "commands" ? way.data.kind === "command" : at === "ribbon" ? way.data.kind === "ribbon" : way.data.kind === "menu" && way.data.at === at) && offered(offers, way, about)).map((way): Line => {
+    const { data } = way;
+    return {
+      id: way.id, label: pair(data.name ?? data.invokes.name), icon: data.icon, order: data.order,
+      section: data.group && SECTIONS[data.group], onPress: ({ event }) => press(way, about, event),
+    };
+  });
+}
+
+/** A menu of Obsidian gets the same lines, in one group of its own. */
+export function intoMenu(menu: Menu, lines: readonly (readonly Line[])[], language: Language, press: (line: Line, event: Event) => void) {
+  for (const line of lines.flat()) menu.addItem(item => {
+    item.setSection("orbit").setTitle(inLanguage(line.label, language)).onClick(event => press(line, event));
+    if (line.icon) item.setIcon(line.icon);
+    if (line.section === "danger") item.setWarning(true);
+  });
+}
+
+type Known = { readonly item: AnyWay; end(): void };
+type Inside = {
+  readonly commands: { readonly commands: Readonly<Record<string, unknown>> };
+  readonly hotkeyManager: { readonly customKeys?: Readonly<Record<string, Hotkey[] | undefined>> };
+  readonly workspace: { readonly leftRibbon: { removeRibbonAction(id: string): void } };
+};
+
+/** `team/orbit-board/command/new-task` is `orbit-board:new-task` for Obsidian. */
+export const oldCommand = (key: string) => /^[^/]+\/([^/]+)\/command\/(.+)$/.exec(key)?.slice(1).join(":");
+
+type Hotkey = { modifiers: import("obsidian").Modifier[]; key: string };
+/** What the person has set for the old commands, even if that is none; else the one it is declared with. Nothing while an old command still stands there. */
+export function hotkeysOf({ data }: AnyWay, known: Readonly<Record<string, unknown>>, custom: Readonly<Record<string, Hotkey[] | undefined>> = {}): Hotkey[] {
+  const old = [...new Set([...data.replaces ?? [], ...data.invokes.replaces ?? []].flatMap(key => oldCommand(key) ?? []))], mine = old.flatMap(id => custom[id] ? [id] : []);
+  if (mine.length) return mine.filter(id => !Object.hasOwn(known, id)).flatMap(id => custom[id]!);
+  if (!data.hotkey || old.some(id => Object.hasOwn(known, id))) return [];
+  const parts = data.hotkey.split("+");
+  return [{ modifiers: parts.slice(0, -1) as Hotkey["modifiers"], key: parts.at(-1)! }];
+}
+
+/** The commands and the signs in the ribbon that stand in Obsidian now: those of the declared ones that are offered. */
+export class Ways {
+  readonly #known = new Map<string, Known>();
+  readonly #plugin: Plugin;
+  readonly #language: Language;
+  readonly #run: (way: AnyWay, event: unknown) => void;
+  readonly #offers: () => Offers | null;
+
+  constructor(plugin: Plugin, language: Language, offers: () => Offers | null, run: (way: AnyWay, event: unknown) => void) {
+    this.#plugin = plugin;
+    this.#language = language;
+    this.#offers = offers;
+    this.#run = run;
+  }
+
+  #offered(way: AnyWay) { const offers = this.#offers(); return offers !== null && offered(offers, way); }
+
+  show(ways: readonly AnyWay[]) {
+    const wanted = new Map(ways.filter(way => (way.data.kind === "command" || way.data.kind === "ribbon") && this.#offered(way)).map(way => [`${way.data.kind}:${way.id}`, way]));
+    for (const [key, { item, end }] of this.#known) if (wanted.get(key)?.data !== item.data) { end(); this.#known.delete(key); }
+    for (const [key, item] of wanted) if (!this.#known.has(key)) this.#known.set(key, { item, end: item.data.kind === "command" ? this.#command(item) : this.#sign(item) });
+  }
+
+  #name({ data }: AnyWay) { return inLanguage(pair(data.name ?? data.invokes.name), this.#language); }
+
+  #command(way: AnyWay) {
+    const { app } = this.#plugin, { commands, hotkeyManager } = app as unknown as Inside;
+    const hotkeys = hotkeysOf(way, commands.commands, hotkeyManager.customKeys);
+    this.#plugin.addCommand({
+      id: way.id, name: this.#name(way), ...way.data.icon ? { icon: way.data.icon } : {}, ...hotkeys.length ? { hotkeys } : {},
+      checkCallback: asks => {
+        if (asks) return this.#offered(way);
+        this.#run(way, app.lastEvent);
+        return true;
+      },
+    });
+    return () => this.#plugin.removeCommand(way.id);
+  }
+
+  #sign(way: AnyWay) {
+    const { app, manifest } = this.#plugin, name = this.#name(way), sign = this.#plugin.addRibbonIcon(way.data.icon ?? "circle", name, event => this.#run(way, event));
+    return () => {
+      sign.detach();
+      (app as unknown as Inside).workspace.leftRibbon.removeRibbonAction(`${manifest.id}:${name}`);
+    };
+  }
+}

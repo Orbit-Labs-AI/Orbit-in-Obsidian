@@ -1,0 +1,224 @@
+import { projects } from "../../contracts/project.ts";
+import {
+  getTask, limits, nameOfAssignee, parts, solo, taskRights, tasks,
+  type Task, type TaskAction, type TaskKey, type TaskLine, type TaskProfile, type taskModule,
+} from "../../contracts/task.ts";
+import { Refusal, type Eye, type Implementation, type Of, type Stamp } from "../../kernel/index.ts";
+import { localDay } from "../../shared/day.ts";
+import { compileFilter, isFilter, type FieldValue } from "../../shared/filter.ts";
+import { closed, type TaskIndex } from "../../shared/tasks.ts";
+import { accepted, acceptorOf, concerns } from "../../shared/held.ts";
+import { rights } from "./rights.ts";
+import { changed, need, type Work } from "./work.ts";
+
+type Reads = Pick<Implementation<typeof taskModule>["operations"], "getTask" | "getDescription" | "listTasks">;
+type Request = Of<typeof getTask.input>;
+type Part = typeof parts[number];
+type Run = TaskProfile["runs"]["rows"][number];
+type Item<T> = { place: string; row: T };
+const encoder = new TextEncoder();
+const bytes = (value: unknown) => encoder.encode(JSON.stringify(value)).length;
+const compare = (a: string, b: string) => a < b ? -1 : a > b ? 1 : 0;
+const ordered = <T>(a: Item<T>, b: Item<T>) => compare(a.place, b.place);
+const fold = (text: string) => text.normalize("NFKC").toLowerCase();
+const position = ({ n, act }: Stamp, key: TaskKey) => JSON.stringify([String(n).padStart(16, "0"), act, key]);
+
+function page<T>({ part, after }: Request, name: Part, make: () => Item<T>[], sorted = false) {
+  const rows: T[] = [];
+  if (part && part !== name) return { rows, more: null };
+  const items = make();
+  let start = 0;
+  if (part && after && after !== "*") {
+    if (sorted) {
+      const next = items.findIndex(item => item.place > after);
+      start = next < 0 ? items.length : next;
+    } else {
+      start = items.findIndex(item => item.place === after) + 1;
+      if (!start) throw changed();
+    }
+  }
+  let size = 2;
+  for (; start < items.length && rows.length < limits.page; start++) {
+    const row = items[start]!.row;
+    size += bytes(row) + (rows.length ? 1 : 0);
+    if (rows.length && size > limits.pageBytes) break;
+    rows.push(row);
+  }
+  return { rows, more: start < items.length ? items[start - 1]!.place : null };
+}
+
+function bounded(profile: TaskProfile) {
+  if (bytes(profile) < limits.profileBytes) return profile;
+  const result = { ...profile };
+  for (const part of [...parts].reverse()) if (result[part].rows.length) {
+    result[part] = { rows: [], more: "*" };
+    if (bytes(result) < limits.profileBytes) return result;
+  }
+  if (result.fields) result.fields = { ...result.fields, description: { text: "", more: !!result.fields.description.text } };
+  return result;
+}
+
+function guidance(row: Task, waits: boolean, may: (action: TaskAction) => boolean, work: Work) {
+  const denied = work.context.say(work.context.workspace.kind === "solo" ? solo.unavailable : { zh: "目前不能执行此操作", en: "Not available in this state or role" });
+  const allowed = new Set<string>(), mayNot: Record<string, string> = {};
+  for (const action of Object.keys(taskRights) as (keyof typeof taskRights)[]) {
+    if (action === "policy" || action === "create" || action === "attach") continue;
+    const { id } = taskRights[action];
+    if (work.context.workspace.kind === "solo" && (action === "permission" || action === "acceptor")) continue;
+    if (may(action)) allowed.add(id);
+    else mayNot[id] = denied;
+  }
+  for (const id of allowed) delete mayNot[id];
+  const step: TaskProfile["step"] = row.status === "in-review" ? may("accept") ? "accept" : may("send-back") ? "send-back" : null
+    : !waits && may("start") ? "start" : row.status === "in-progress" && may("submit") ? "submit" : null;
+  return { step, mayNot };
+}
+
+function runsFor(work: Work, keys: readonly TaskKey[], eye: Eye) {
+  const runs = new Map<TaskKey, Run[]>();
+  for (const source of work.beside) for (const [key, values] of source.runs?.(keys, eye) ?? []) {
+    runs.set(key, [...runs.get(key) ?? [], ...values]);
+  }
+  return runs;
+}
+
+function facts(row: Task, index: TaskIndex<Task>, today: string) {
+  return {
+    ready: index.ready.has(row.key), next: index.next.has(row.key),
+    overdue: !closed(row) && !!row.due && row.due < today, acceptance: accepted(row, index.openBelow(row.key)),
+  };
+}
+
+function belongs(row: Task, index: TaskIndex<Task>, eye: Eye) {
+  const key = index.project(row.key);
+  const project = key ? eye.get(projects, key) : undefined;
+  const note = project?.note;
+  return project ? { key: project.key, name: project.name, note: note && eye.nameOf(note) !== note ? note : null } : null;
+}
+
+async function profile(work: Work, input: Request, eye: Eye): Promise<TaskProfile> {
+  const { task: key, part } = input;
+  const row = need(eye, key);
+  const { context } = work;
+  const [words, threads] = await Promise.all([
+    part ? null : eye.text(tasks, key, "description"),
+    !part || part === "threads" ? Promise.all(work.beside.map(source => source.threads?.(key, eye) ?? [])) : [],
+  ]);
+  if (need(eye, key).$.revision !== row.$.revision || words && words.revision !== row.$.revision) throw changed();
+  const index = work.index(eye);
+  const { held, may } = rights(context, eye, eye.by, row);
+  const acceptor = acceptorOf(held);
+  const path = index.parents(key);
+  const missing = (task: Task) => index.missing.has(task.key) || !!index.project(task.key) && !belongs(task, index, eye)
+    || task.prerequisites.some(link => link.startsWith("task:") ? !index.rows.has(link as TaskKey) && eye.fate(tasks, link as TaskKey) !== "deleted" : !work.other(link, eye))
+    || task.related.some(link => link.startsWith("task:") ? !index.rows.has(link as TaskKey) : !work.other(link, eye))
+    || task.files.some(file => eye.nameOf(file) === file);
+  const lines = (keys: readonly TaskKey[] = []): Item<TaskLine>[] => keys.map(key => {
+    const { title, rank, status, due } = index.rows.get(key)!;
+    return { place: JSON.stringify([rank, key]), row: { key, title, status, due, ready: index.ready.has(key) } };
+  }).sort(ordered);
+  const text = words?.text ?? "";
+  const { title, status, priority, start, due, estimate, archived } = row;
+  const waiting = !part || part === "waiting" ? index.waiting(key) : [];
+  const result: TaskProfile = {
+    task: key, revision: row.$.revision,
+    fields: part ? null : {
+      title, status, priority, start, due, estimate, archived, created: row.$.made.at, private: row.$.private,
+      description: { text: text.slice(0, limits.firstWords).toWellFormed(), more: text.length > limits.firstWords },
+    },
+    project: part ? null : belongs(row, index, eye),
+    parents: part ? [] : path.slice(-limits.levels).map(key => ({ key, title: index.rows.get(key)!.title })),
+    facts: part ? null : facts(row, index, work.today),
+    people: part || context.workspace.kind === "solo" || !acceptor ? null : { askedBy: held.askedBy, acceptor, editing: row.editing ?? "team" },
+    ...(part ? { step: null, mayNot: {} } : guidance(row, !!waiting.length, may, work)),
+    tags: page(input, "tags", () => row.tags.map(row => ({ row, place: JSON.stringify(row) }))),
+    assignees: page(input, "assignees", () => held.assignees.map(row => ({ row, place: nameOfAssignee(row) }))),
+    subtasks: page(input, "subtasks", () => lines(index.children.get(key)), true),
+    dependents: page(input, "dependents", () => lines(index.dependents.get(key)), true),
+    waiting: page(input, "waiting", () => {
+      const seen = new Map<string, number>();
+      return waiting.map(row => {
+        const origin = row.on === "circle" ? [row.on, row.tasks[0]] :
+          [row.through, row.on, row.on === "prerequisite" ? row.key : row.on === "start" ? row.day : null];
+        const name = JSON.stringify(origin), occurrence = (seen.get(name) ?? 0) + 1;
+        seen.set(name, occurrence);
+        return { row, place: JSON.stringify([...origin, String(occurrence).padStart(8, "0")]) };
+      }).sort(ordered);
+    }, true),
+    related: page(input, "related", () => [...index.related.get(key) ?? []].flatMap(at => {
+      const task = index.rows.get(at as TaskKey);
+      const other = task ? { title: task.title, state: task.status === "done" ? "finished" as const : task.status === "canceled" ? "canceled" as const : "open" as const } : work.other(at, eye);
+      return other ? [{ place: at, row: { key: at, ...other } }] : [];
+    }).sort(ordered), true),
+    files: page(input, "files", () => row.files.flatMap(key => {
+      const name = eye.nameOf(key);
+      return name === key ? [] : [{ place: key, row: { key, name } }];
+    })),
+    threads: page(input, "threads", () => threads.flat().map(row => ({ row, place: row.key }))),
+    runs: page(input, "runs", () => (runsFor(work, [key], eye).get(key) ?? []).map(row => ({ row, place: row.key }))),
+    partial: missing(row) || path.some(key => missing(index.rows.get(key)!)),
+  };
+  return bounded(result);
+}
+
+export function reads(work: Work): Reads {
+  const { context } = work;
+  return {
+    getTask: (input, eye) => profile(work, input, eye),
+    async getDescription({ task }, eye) {
+      need(eye, task);
+      const { text, revision, clashes } = await eye.text(tasks, task, "description");
+      if (need(eye, task).$.revision !== revision) throw changed();
+      return { text, revision, clashes: clashes.map(({ mine, theirs }) => ({ mine, theirs })) };
+    },
+    async listTasks({ in: scope = "open", search, filters, limit = 100, after }, eye) {
+      const index = work.index(eye), today = work.today;
+      const tests = Object.entries(filters ?? {}).map(([field, filter]) => {
+        if (!isFilter(filter)) throw new Refusal("invalid", { zh: "筛选条件有误", en: "Invalid filter." });
+        return { field, test: compileFilter(filter) };
+      });
+      const query = fold(search ?? "");
+      const candidates = [...index.rows.values()].filter(row => scope === "all" || (scope === "archive" ? row.archived : !row.archived && closed(row) === (scope === "closed")));
+      const keys = candidates.map(row => row.key);
+      const runs = runsFor(work, keys, eye);
+      const descriptions = query ? await eye.texts(tasks, keys, "description") : null;
+      const ordered = candidates.map(row => ({ row, place: position(row.$.made, row.key) })).sort((a, b) => compare(b.place, a.place));
+      const found = [];
+      const visible = (link: string) => link.startsWith("task:") ? index.rows.has(link as TaskKey) : !!work.other(link, eye);
+      const waits = tests.some(({ field }) => field === "waits") ? new Set(index.graph.waiting) : null;
+      let more = null, last = "";
+      for (const { row, place } of ordered) {
+        if (after && place >= after) continue;
+        const { title, key, status, priority, due } = row;
+        if (query && ![title, ...row.tags, descriptions?.get(key) ?? ""].some(value => fold(value).includes(query))) continue;
+        const project = belongs(row, index, eye);
+        const path = index.parents(key);
+        const { held } = rights(context, eye, eye.by, row);
+        const details = facts(row, index, today);
+        const run = runs.get(key)?.map(item => item.state).find(state => state !== "ended") ?? null;
+        if (tests.length) {
+          const files = row.files.filter(file => eye.nameOf(file) !== file);
+          const finished = status === "done" ? eye.wrote(tasks, key, "status") : null;
+          const fields: Record<string, FieldValue> = {
+            title, status, priority, tags: row.tags, parent: path.at(-1) ?? null, parents: path, project: project?.key ?? null,
+            prerequisites: row.prerequisites.filter(visible), related: [...index.related.get(key) ?? []].filter(visible), files,
+            file: row.home && eye.nameOf(row.home.file) !== row.home.file ? [row.home.file, ...files] : files, start: row.start, due, estimate: row.estimate,
+            assignees: held.assignees.map(one => one.to === "agent" ? one.agent : one.person),
+            askedBy: held.askedBy, acceptor: acceptorOf(held), archived: row.archived, created: localDay(row.$.made.at),
+            finished: finished ? localDay(finished.at) : null,
+            ...details, waits: waits?.has(key), concerns: concerns({ ...held, acceptance: details.acceptance }), run,
+          };
+          if (!tests.every(({ field, test }) => test(fields[field]))) continue;
+        }
+        if (found.length === limit) { more = last; break; }
+        last = place;
+        found.push({
+          key, title, status, priority, due, ...details, run, assignees: held.assignees,
+          project: project && { key: project.key, name: project.name },
+          parents: path.slice(-limits.levels).map(at => index.rows.get(at)!.title),
+        });
+      }
+      return { tasks: found, more };
+    },
+  };
+}

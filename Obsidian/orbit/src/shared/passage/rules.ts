@@ -373,7 +373,7 @@ export function createPassageEngine<
       const all = [activeChoice, ...kept.others].map(choice => standChoice(tree, version, kept, choice, sameFile));
       const first = all[0]!;
       if (first.is === "here" && all.every(one => one.is === "here" && sameSpan(tree, first.at, one.at))) {
-        return all.find(one => one.is === "here" && one.proven) ?? first;
+        return { ...first, proven: false };
       }
       const among: Spot<TBlock>[] = [];
       for (const one of all) {
@@ -389,25 +389,30 @@ export function createPassageEngine<
     const basis = kept.chosen ?? kept.read;
     if (!basis) return kept.old ? standOld(tree, kept.old) : { is: "gone", near: null };
     const basisName = nameOf(basis);
-    const matchingSteps = [kept.seen, kept.step].filter(
-      (step): step is Step<TPlace, TVersion> => step !== null && step.of === basisName,
-    );
-    const stepStandings = matchingSteps.map(step => locate(tree, version, step, basis, sameFile));
+    const stepStandings = [kept.seen, kept.step]
+      .filter((step): step is Step<TPlace, TVersion> => step !== null && step.of === basisName)
+      .map(step => ({ step, standing: locate(tree, version, step, basis, sameFile) }));
     const hereSteps = stepStandings.filter(
-      (one): one is Extract<Standing<TBlock>, { readonly is: "here" }> => one.is === "here",
+      (one): one is { readonly step: Step<TPlace, TVersion>; readonly standing: Extract<Standing<TBlock>, { readonly is: "here" }> } =>
+        one.standing.is === "here",
     );
-    const firstHere = hereSteps[0];
-    const secondHere = hereSteps[1];
-    if (firstHere && secondHere && !sameSpan(tree, firstHere.at, secondHere.at)) {
-      const among = [firstHere.at, secondHere.at].filter((spot): spot is Spot<TBlock> => spot !== null);
-      return { is: "unsure", why: "disagree", among };
+    const [firstHere, secondHere] = hereSteps;
+    if (firstHere && secondHere) {
+      if (!sameSpan(tree, firstHere.standing.at, secondHere.standing.at)) {
+        const among = [firstHere.standing.at, secondHere.standing.at].filter((spot): spot is Spot<TBlock> => spot !== null);
+        return { is: "unsure", why: "disagree", among };
+      }
+      return firstHere.standing.proven ? firstHere.standing : secondHere.standing;
     }
-    if (firstHere && secondHere) return firstHere.proven ? firstHere : secondHere;
-    if (firstHere) return firstHere;
+    if (firstHere) {
+      return stepStandings.length > 1 && firstHere.step.version !== version
+        ? { ...firstHere.standing, proven: false }
+        : firstHere.standing;
+    }
 
     const start = locate(tree, version, basis, basis, sameFile);
     if (start.is === "here") return stepStandings.length > 0 ? { ...start, proven: false } : start;
-    const all = [...stepStandings, start];
+    const all = [...stepStandings.map(one => one.standing), start];
     return all.find(one => one.is === "rewritten") ?? all.find(one => one.is === "unsure") ?? all[0]!;
   }
 

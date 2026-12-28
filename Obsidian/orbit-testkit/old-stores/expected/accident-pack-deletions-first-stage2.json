@@ -1,0 +1,367 @@
+{
+  "store": "accident-pack-deletions-first-stage2",
+  "edition": "team",
+  "build": "orbit-collab-v0.1.0-dev.23",
+  "layout": 2,
+  "storeRoot": "Collaboration",
+  "referenceClock": "2026-09-15T12:00:00.000Z",
+  "description": "Survey #6 (stage 2): the delayed event pack arrives after deletions-first, restoring both decisions to their true concluded winners.",
+  "peopleMustStillSee": "A person must see the baseline decision plus both packed decisions restored to concluded state with outcomes a and x and zero held records once the delayed pack arrives.",
+  "knownReaderDefects": [],
+  "expectedWarnings": [],
+  "collections": {
+    "people": [
+      {
+        "oldId": "chenmo",
+        "oldFile": "Collaboration/team/members.json",
+        "name": "陈默",
+        "aliases": [],
+        "role": "member",
+        "folder": "",
+        "weeklyFolder": "",
+        "observedAgents": [],
+        "devices": [
+          "11111111-1111-4111-8111-000000000005"
+        ]
+      },
+      {
+        "oldId": "linwei",
+        "oldFile": "Collaboration/team/members.json",
+        "name": "林微",
+        "aliases": [],
+        "role": "maintainer",
+        "folder": "",
+        "weeklyFolder": "",
+        "observedAgents": [],
+        "devices": [
+          "11111111-1111-4111-8111-000000000001"
+        ]
+      },
+      {
+        "oldId": "mayabrooks",
+        "oldFile": "Collaboration/team/members.json",
+        "name": "Maya Brooks",
+        "aliases": [],
+        "role": "member",
+        "folder": "",
+        "weeklyFolder": "",
+        "observedAgents": [],
+        "devices": [
+          "11111111-1111-4111-8111-000000000003"
+        ]
+      }
+    ],
+    "devices": [
+      {
+        "oldId": "chenmo--11111111-1111-4111-8111-000000000005",
+        "oldFile": "Collaboration/state/devices/chenmo--11111111-1111-4111-8111-000000000005.json",
+        "who": "chenmo",
+        "device": "11111111-1111-4111-8111-000000000005",
+        "build": "0.1.0+2026.09.15-dev.23",
+        "decisionFormat": 2,
+        "when": "2026-09-14T10:00:00.000Z"
+      },
+      {
+        "oldId": "linwei--11111111-1111-4111-8111-000000000001",
+        "oldFile": "Collaboration/state/devices/linwei--11111111-1111-4111-8111-000000000001.json",
+        "who": "linwei",
+        "device": "11111111-1111-4111-8111-000000000001",
+        "build": "0.1.0+2026.09.15-dev.23",
+        "decisionFormat": 2,
+        "when": "2026-09-14T10:00:00.000Z"
+      },
+      {
+        "oldId": "mayabrooks--11111111-1111-4111-8111-000000000003",
+        "oldFile": "Collaboration/state/devices/mayabrooks--11111111-1111-4111-8111-000000000003.json",
+        "who": "mayabrooks",
+        "device": "11111111-1111-4111-8111-000000000003",
+        "build": "0.1.0+2026.09.15-dev.23",
+        "decisionFormat": 2,
+        "when": "2026-09-14T10:00:00.000Z"
+      }
+    ],
+    "tasks": [
+      {
+        "oldId": "0d9d7964-b54b-45b6-a891-38ef7910b98f",
+        "oldFile": "Docs/季度方案.md",
+        "origin": "note-checkbox",
+        "title": "核对事故样例中的有效待办 ✅ 📅 2026-09-25",
+        "state": "open",
+        "priority": "none",
+        "who": "linwei",
+        "assignees": [
+          "linwei"
+        ],
+        "permission": "team",
+        "editors": [],
+        "due": "2026-09-25",
+        "parent": null,
+        "blockedBy": [],
+        "related": [],
+        "relatedPages": [
+          "Docs/季度方案.md"
+        ],
+        "relatedDecisions": [],
+        "archived": false,
+        "when": "",
+        "updatedAt": "",
+        "text": ""
+      }
+    ],
+    "comments": [
+      {
+        "oldId": "91000000-0000-4000-8000-000000000001",
+        "oldFile": "Collaboration/log/events/2026-09/0000038f-0000-4000-8000-000000000003.json",
+        "packed": false,
+        "page": "Docs/季度方案.md",
+        "quote": "无论相邻文件出现何种损坏，有效批注与任务都应继续可见。",
+        "anchorMoved": false,
+        "anchorStatus": "attached",
+        "hintFiles": [],
+        "state": "open",
+        "who": "linwei",
+        "agent": null,
+        "adminBy": null,
+        "when": "2026-09-03T09:00:00.000Z",
+        "text": "基准有效批注：不应受损坏文件影响。",
+        "reactions": [],
+        "answers": []
+      }
+    ],
+    "decisions": [
+      {
+        "oldId": "90000000-0000-4000-8000-000000000001",
+        "oldFile": "Collaboration/log/events/2026-09/0000038f-0000-4000-8000-000000000001.json",
+        "referenceNote": null,
+        "packed": false,
+        "title": "基准有效决议",
+        "text": "用于验证受损文件旁边的有效决议仍完整可读。",
+        "mode": "single",
+        "allowOther": false,
+        "eligible": [
+          "chenmo",
+          "linwei",
+          "mayabrooks"
+        ],
+        "quorum": 2,
+        "permission": "team",
+        "editors": [],
+        "priority": "medium",
+        "taskId": null,
+        "links": [],
+        "state": "open",
+        "phase": "voting",
+        "waiting": "",
+        "counting": false,
+        "resolution": "resolved",
+        "outcome": null,
+        "decidedBy": null,
+        "who": "linwei",
+        "when": "2026-09-01T09:00:00.000Z",
+        "closesAt": "2026-09-30T12:00:00.000Z",
+        "options": [
+          {
+            "id": "keep",
+            "label": "保留"
+          },
+          {
+            "id": "change",
+            "label": "调整"
+          }
+        ],
+        "votes": [
+          {
+            "oldId": "90000000-0000-4000-8000-000000000001--mayabrooks",
+            "oldFile": "Collaboration/log/events/2026-09/0000038f-0000-4000-8000-000000000002.json",
+            "packed": false,
+            "who": "mayabrooks",
+            "choices": [
+              "keep"
+            ],
+            "otherText": "",
+            "withdrawn": false,
+            "when": "2026-09-02T09:00:00.000Z"
+          }
+        ],
+        "answers": []
+      },
+      {
+        "oldId": "90000000-0000-4000-8000-000000000002",
+        "oldFile": "Collaboration/log/packs/events/0000038f-0000-4000-8000-000000000008.json",
+        "referenceNote": null,
+        "packed": true,
+        "title": "起始事件先被删除的决议",
+        "text": "起始事件在 pack 到达前先被删除。",
+        "mode": "single",
+        "allowOther": false,
+        "eligible": [
+          "linwei",
+          "mayabrooks"
+        ],
+        "quorum": 1,
+        "permission": "team",
+        "editors": [],
+        "priority": "low",
+        "taskId": null,
+        "links": [],
+        "state": "concluded",
+        "phase": "closed",
+        "waiting": "",
+        "counting": false,
+        "resolution": "resolved",
+        "outcome": "a",
+        "decidedBy": "owner",
+        "who": "linwei",
+        "when": "2026-08-21T09:00:00.000Z",
+        "closesAt": "2026-08-25T12:00:00.000Z",
+        "options": [
+          {
+            "id": "a",
+            "label": "选项 A"
+          },
+          {
+            "id": "b",
+            "label": "选项 B"
+          }
+        ],
+        "votes": [],
+        "answers": []
+      },
+      {
+        "oldId": "90000000-0000-4000-8000-000000000003",
+        "oldFile": "Collaboration/log/events/2026-08/0000038f-0000-4000-8000-000000000006.json",
+        "referenceNote": null,
+        "packed": false,
+        "title": "结案事件先被删除的决议",
+        "text": "结案事件在 pack 到达前先被删除。",
+        "mode": "single",
+        "allowOther": false,
+        "eligible": [
+          "linwei",
+          "mayabrooks"
+        ],
+        "quorum": 1,
+        "permission": "team",
+        "editors": [],
+        "priority": "low",
+        "taskId": null,
+        "links": [],
+        "state": "concluded",
+        "phase": "closed",
+        "waiting": "",
+        "counting": false,
+        "resolution": "resolved",
+        "outcome": "x",
+        "decidedBy": "owner",
+        "who": "linwei",
+        "when": "2026-08-21T11:00:00.000Z",
+        "closesAt": "2026-08-25T12:00:00.000Z",
+        "options": [
+          {
+            "id": "x",
+            "label": "选项 X"
+          },
+          {
+            "id": "y",
+            "label": "选项 Y"
+          }
+        ],
+        "votes": [],
+        "answers": []
+      }
+    ],
+    "messages": [
+      {
+        "oldId": "92000000-0000-4000-8000-000000000001",
+        "oldFile": "Collaboration/records/notices/2026-09/92000000-0000-4000-8000-000000000001.json",
+        "addressFile": null,
+        "title": "基准有效通知",
+        "text": "确认有效通知在事故场景下仍可见。",
+        "who": "linwei",
+        "agent": null,
+        "to": [
+          "mayabrooks",
+          "chenmo"
+        ],
+        "recipientsStatus": "resolved",
+        "state": "active",
+        "readBy": [],
+        "unreadBy": [
+          "chenmo",
+          "mayabrooks"
+        ],
+        "when": "2026-09-04T09:00:00.000Z",
+        "expires": "2026-10-04T09:00:00.000Z",
+        "pages": [
+          "Docs/季度方案.md"
+        ],
+        "tasks": [],
+        "decisions": []
+      }
+    ],
+    "pages": [],
+    "lifecycleOps": [],
+    "lifecycleActions": [],
+    "attachments": [],
+    "purged": [],
+    "history": [],
+    "publications": [],
+    "releases": [],
+    "views": [],
+    "accountState": [],
+    "whiteboards": [],
+    "canvases": [],
+    "conflicts": [],
+    "explorer": [],
+    "diagnostics": [],
+    "reports": [],
+    "teamConfig": {
+      "scopeFile": "Collaboration/team/scope.json",
+      "teamFile": "Collaboration/team/team.json",
+      "tieBreaker": "linwei",
+      "decisionFormat": 2,
+      "watchedFolders": [
+        ""
+      ],
+      "excludedFolders": [
+        "Templates",
+        "Attachments",
+        "Tools",
+        "Memory",
+        "Guides",
+        "Collaboration",
+        "templates",
+        "attachments",
+        "tools",
+        "memory",
+        "guides",
+        "materials",
+        "collaboration",
+        "Agent/templates",
+        "Agent/attachments"
+      ],
+      "rosterSource": "团队/成员名册.md",
+      "sectionRulesFile": null,
+      "sectionRules": [],
+      "teamRulesFiles": []
+    },
+    "deviceState": {
+      "pluginSettings": [],
+      "delivery": [],
+      "historyBaseline": [],
+      "syncDeviceFiles": [],
+      "syncState": [],
+      "recoveryState": {},
+      "rebuildableCaches": [],
+      "localStorage": {
+        "orbit-identity-device": "11111111-1111-4111-8111-000000000001"
+      },
+      "secretRefs": []
+    }
+  },
+  "readerHealth": {
+    "journalErrors": 0,
+    "heldFiles": 0,
+    "heldRecords": 0
+  }
+}

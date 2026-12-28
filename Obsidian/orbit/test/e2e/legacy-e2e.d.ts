@@ -45,6 +45,8 @@ declare module "*orbit-collab-core/e2e/host.mjs" {
     close(): void;
   }
 
+  export const Cdp: { connect(url: string): Promise<CdpClient> };
+
   export class Host {
     device: E2EDevice;
     pid: number;
@@ -53,6 +55,7 @@ declare module "*orbit-collab-core/e2e/host.mjs" {
     constructor(device: E2EDevice, options?: { shots?: string; log?: (message: string) => void; probe?: string });
     launch(options?: { earlyAttach?: boolean }): Promise<void>;
     openVault(): Promise<void>;
+    targets(): Promise<{ readonly id: string; readonly type: string; readonly webSocketDebuggerUrl: string }[]>;
     eval<T, A extends unknown[]>(fn: (...args: A) => T | Promise<T>, ...args: A): Promise<T>;
     raw(expression: string, timeout?: number): Promise<unknown>;
     waitFor<T, A extends unknown[]>(

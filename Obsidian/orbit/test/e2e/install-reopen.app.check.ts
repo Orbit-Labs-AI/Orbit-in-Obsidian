@@ -19,6 +19,7 @@ import {
   type OrbitInspection,
   type PluginManifestInfo,
 } from "./app.ts";
+import { pastFirstPage } from "./hand.ts";
 
 const syntheticHeading = "# \u8f68\u9053\u5355\u5305\u5b89\u88c5\u9a8c\u6536";
 const syntheticBody = "\u7a7a\u5e93\u5b89\u88c5\u4e0e\u91cd\u542f\u6301\u4e45\u5316\u5408\u6210\u6837\u672c\uff1a\u4e2d\u6587\u4e0e\u7f16\u53f7 2026-24\u3002";
@@ -369,6 +370,7 @@ export async function runInstallReopenCheck(options: { deadlineMs?: number; nega
     });
 
     const launch1 = await session.launch({ enableOrbit: true });
+    await pastFirstPage(session);
     const beforeInspection = await session.inspectOrbit();
     verifyLoadedOrbit(beforeInspection, session.build.manifest);
 

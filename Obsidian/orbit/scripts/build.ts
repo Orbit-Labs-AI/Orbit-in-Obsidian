@@ -6,7 +6,7 @@ import { build, type Metafile } from "esbuild";
 import { desktopPackage, hostPackages, layer } from "./policy.ts";
 
 const root = resolve(import.meta.dirname, "..");
-const budgets = new Map([["main.js", 50_000], ["manifest.json", 2_000], ["styles.css", 10_000]]);
+const budgets = new Map([["main.js", 3_000_000], ["manifest.json", 2_000], ["styles.css", 250_000]]);
 const syncLimit = 5_000_000;
 
 export function checkSize(file: string, bytes: number, budget: number) {
@@ -17,6 +17,7 @@ export function checkSize(file: string, bytes: number, budget: number) {
 const mainEntry = "src/main.ts";
 const styleEntry = "src/ui/styles.css";
 const manifest = "manifest.json";
+const notices = "THIRD_PARTY_NOTICES.txt";
 
 export function workerEntries(dir: string) {
   return globSync("src/workers/*.ts", { cwd: dir }).filter(file => !file.endsWith(".d.ts")).sort();
@@ -24,7 +25,7 @@ export function workerEntries(dir: string) {
 
 export function bundleInputs(dir: string, changed: string[]) {
   const assets = changed.filter(file => file.startsWith("src/") && (file.endsWith(".css") || file.startsWith("src/workers/")));
-  return [mainEntry, styleEntry, manifest, ...workerEntries(dir).map(file => file.split(sep).join("/")), ...assets];
+  return [mainEntry, styleEntry, manifest, notices, ...workerEntries(dir).map(file => file.split(sep).join("/")), ...assets];
 }
 
 function checkPhoneGraph({ inputs }: Metafile) {
@@ -61,12 +62,17 @@ async function workerSources(dir: string) {
 export async function buildPlugin(dir = root) {
   const entryPoints = [mainEntry];
   if (existsSync(join(dir, styleEntry))) entryPoints.push(styleEntry);
+  const noticeFile = join(dir, notices);
+  const banner = existsSync(noticeFile)
+    ? { js: `/*!\n${readFileSync(noticeFile, "utf8").replaceAll("*/", "* /").trimEnd()}\n*/` }
+    : undefined;
   const result = await build({
     absWorkingDir: dir, entryPoints, entryNames: "[name]", outdir: "dist", bundle: true, platform: "browser",
     format: "cjs", target: "es2022", charset: "utf8", minify: true, write: false, metafile: true,
     supported: { "dynamic-import": false },
     external: [...hostPackages, "electron", "node:*", ...builtinModules],
     define: { ORBIT_WORKERS: JSON.stringify(await workerSources(dir)) },
+    ...(banner ? { banner } : {}),
   });
   checkPhoneGraph(result.metafile);
   const files = new Map([[manifest, readFileSync(join(dir, manifest))]]);

@@ -1,0 +1,31 @@
+import { test } from "node:test";
+import assert from "node:assert/strict";
+import { open } from "./adapter.ts";
+import { turn } from "./disk.ts";
+
+test("a checkpoint during delivery cannot remember the act but forget to notify the follower", async () => {
+  const source = await open(1);
+  await source.create("news");
+  let heard = 0;
+  const hooks = [{ follow: async () => { heard++; } }];
+  const d = await open(2, { hooks });
+  const frame = Promise.withResolvers<void>(), resume = Promise.withResolvers<void>();
+  d.clock.advance(50);
+  d.clock.frame = async () => { frame.resolve(); await resume.promise; };
+  for (const [name, text] of source.files()) d.disk.data.set(name, text);
+  d.disk.notify();
+  await frame.promise;
+  assert.equal(d.tasks().length, 1);
+  assert.equal(heard, 0);
+  await d.save();
+  const saved = { disk: d.disk.fork(), local: d.local.fork() };
+  resume.resolve();
+  await turn();
+  await d.still();
+  assert.equal(heard, 1, "control: without a crash the event is delivered");
+  heard = 0;
+  const restarted = await open(3, { ...saved, hooks });
+  await restarted.still();
+  assert.equal(restarted.tasks().length, 1);
+  assert.equal(heard, 1, "the saved checkpoint ate the notification");
+});
