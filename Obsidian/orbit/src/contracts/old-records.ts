@@ -1,0 +1,63 @@
+import {
+  json, maybe, one, operation, point, shape, text, writes,
+  type AnyCollection, type Feature, type Key, type KeyOf, type Of, type OldRecord, type Tx, type Words,
+} from "../kernel/index.ts";
+
+export interface OldFile { readonly path: string; readonly text: string; readonly event?: string }
+export interface OldSource {
+  readonly edition: "team" | "personal";
+  readonly roster: readonly { login: string; label?: string; alias?: string; aliases?: readonly string[] }[];
+  files(): AsyncIterable<OldFile>;
+  isHere(path: string): boolean;
+  file(path: string, at: string): Key<"file"> | null;
+  person(login: string): string | null;
+  project(text: string): Key<"project"> | null;
+  private(path: string): boolean;
+  pause(): Promise<void>;
+}
+export interface OldRemark {
+  readonly is: string; readonly says: Words; readonly words?: string; readonly id?: string;
+  readonly path?: string; readonly line?: number; readonly endLine?: number; readonly field?: string;
+}
+export type Reading<C extends AnyCollection> =
+  | { readonly key: KeyOf<C>; readonly record: OldRecord<C>; readonly deletedAt?: string; readonly private?: boolean; readonly later?: unknown }
+  | { readonly remark: OldRemark; readonly unread?: boolean };
+export interface OldKind<C extends AnyCollection = AnyCollection> {
+  readonly feature: Feature;
+  readonly writer: OldWriter<C>;
+  accepts(path: string, event?: string): boolean;
+  read(source: OldSource): AsyncIterable<Reading<C>> | Iterable<Reading<C>>;
+}
+export const oldKinds = point<{ feature: Feature }, OldKind>({
+  id: "transfer.old-kinds", feature: "transfer.import-records", name: { en: "Old record readers", zh: "旧版记录读取器" },
+});
+
+const by = maybe(shape({ person: text(200), agent: maybe(shape({ id: text(200), model: maybe(text(200)), session: maybe(text(200)) })) }));
+const signed = { by, at: maybe(text(100)) };
+const input = shape({ key: text(200), sum: text(20), record: shape({
+  from: text(200), place: text(4096), ...signed, made: maybe(shape(signed)), previous: maybe(text(20)), values: json(),
+}) });
+const output = one(["taken", "nothing-new", "deleted-here", "already-deleted", "no-predecessor"]);
+export type OldWriter<C extends AnyCollection> = ReturnType<typeof oldWriter<C>>;
+
+export function oldWriter<C extends AnyCollection>(of: C, feature: Feature) {
+  const name = { en: "Carry over an old record", zh: "接管一条旧版记录" };
+  const id = of.id.replace(".", ".import-");
+  const spec = {
+    feature, name, does: "write", imports: true, agent: "never", input, output, writes: [writes(of, {})],
+    what: { en: "Keep the old source, author and date without editing the original.", zh: "保留旧记录的来源、作者和日期，不修改原文。" },
+    says: ({ key }: Of<typeof input>, language: keyof Words) => name[language] + " " + key,
+  } as const;
+  return {
+    of,
+    team: operation({ ...spec, id, when: { workspace: "team", role: "maintainer" } }),
+    solo: operation({ ...spec, id: id + "-solo", when: { workspace: "solo" } }),
+    take(tx: Tx, item: Of<typeof input>): Of<typeof output> {
+      const key: KeyOf<C> = Object.values(of.key)[0]!.check(item.key, "key");
+      const record = item.record as OldRecord<C>, sums = tx.oldSums(of, key, record.from);
+      if (sums.includes(item.sum)) return tx.fate(of, key) === "deleted" ? "already-deleted" : "nothing-new";
+      if (record.values === null && (!record.previous || !sums.includes(record.previous))) return "no-predecessor";
+      return tx.takeOver(of, key, record);
+    },
+  };
+}
