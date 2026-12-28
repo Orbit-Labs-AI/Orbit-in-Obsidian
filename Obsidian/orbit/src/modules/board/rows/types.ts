@@ -1,15 +1,10 @@
-export type Value = string | number | boolean | null
-
-export type Filter =
-  | readonly Value[]
-  | { readonly not: readonly Value[] }
-  | { readonly from: string | number; readonly to?: string | number }
-  | { readonly from?: string | number; readonly to: string | number }
+import type { FieldInfo, FieldValue, FilterContext, FilterIssue, Filters, Value } from "../../../shared/filter.ts"
+export type { Filter, Filters, Value } from "../../../shared/filter.ts"
 
 export interface BoardView {
   readonly version: 1
   readonly search?: string
-  readonly filters?: Readonly<Record<string, Filter>>
+  readonly filters?: Filters
   readonly group?: string | null
   readonly swimlane?: string | null
   readonly order?: readonly Order[]
@@ -33,6 +28,7 @@ export interface BoardSource<T> {
   id(item: T): string
   parent?(item: T): string | null | undefined
   readonly fields: Readonly<Record<string, Field<T>>>
+  readonly context?: FilterContext
   match?(item: T, search: string): boolean
   state?(item: T): "open" | "done" | "canceled" | "archived"
   readonly reparent?: boolean
@@ -40,7 +36,8 @@ export interface BoardSource<T> {
 }
 
 export interface Field<T> {
-  read(item: T): Value | readonly Value[] | undefined
+  read(item: T): FieldValue
+  readonly info?: FieldInfo
   readonly values?: readonly { value: Value; label: string }[]
   readonly none?: string
   readonly sum?: boolean
@@ -91,6 +88,7 @@ export type BoardIssue =
   | { kind: "missing-parent" | "ambiguous-parent" | "cycle"; id: string; parent: string }
   | { kind: "duplicate-id"; id: string }
   | { kind: "unknown-field"; field: string }
+  | (FilterIssue & { field: string })
 
 export interface BoardRows<T> extends Totals {
   readonly rows: readonly (Head | ItemRow<T>)[]
