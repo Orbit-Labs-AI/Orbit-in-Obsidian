@@ -47,7 +47,9 @@ test("nonsense in the folder harms nobody", async () => {
   const { store } = mac.orbit;
   deepStrictEqual([...store.table(tasks).all()].map(task => task.title).sort(), ["Good", "p"]);
   strictEqual(({} as any).polluted, undefined);
-  strictEqual((await world.finish(store.check())).unread.length, 8);
+  const unread = (await world.finish(store.check())).unread;
+  strictEqual(unread.length, 9);
+  ok(unread.some(([file]) => file.includes("conflicted copy")));
   await world.finish(mac.orbit.me.call(createTask, { title: "Goes on" }));
   deepStrictEqual(mac.orbit.problems, []);
 });
@@ -155,7 +157,7 @@ test("small files go only when the file that joins them is whole and has gone ou
 });
 
 test("a year of work stays a small number of files, and joining them loses nothing", async context => {
-  const world = new World(6), mac = new Device(world, modules), DAY = 86_400_000;
+  const world = new World(6), mac = new Device(world, modules, "me", { sent: () => true }), DAY = 86_400_000;
   await mac.open();
   const ids: string[] = [];
   let acts = 0;

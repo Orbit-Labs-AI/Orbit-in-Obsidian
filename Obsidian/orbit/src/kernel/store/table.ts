@@ -146,12 +146,14 @@ export class Table {
       [...row.heads].flatMap(([path, heads]) => [place(paths, pathAt, path), heads.flatMap(head => [place(stamps, stampAt, head.stamp), head.value])]),
       [...row.late ?? NONE], [...row.gone ?? NONE],
     ]);
-    return JSON.stringify({ paths, last: this.last && place(stamps, stampAt, this.last), stamps, rows });
+    return JSON.stringify({ paths, newer: this.newer, refused: this.refused, last: this.last && place(stamps, stampAt, this.last), stamps, rows });
   }
 
   static from(of: Collection<any>, text: string): Table {
     const table = new Table(of);
-    const { paths, last: newest, stamps, rows } = JSON.parse(text) as { paths: string[]; last?: number; stamps: Stamp[]; rows: [string, number, number, (number | unknown[])[], [string, ActId[]][], ActId[]][] };
+    const { newer = 0, refused = 0, paths, last: newest, stamps, rows } = JSON.parse(text) as { newer?: number; refused?: number; paths: string[]; last?: number; stamps: Stamp[]; rows: [string, number, number, (number | unknown[])[], [string, ActId[]][], ActId[]][] };
+    table.newer = newer;
+    table.refused = refused;
     if (newest !== undefined) table.last = stamps[newest];
     for (const [id, made, last, flat, late, gone] of rows) {
       const heads = new Map<string, Head[]>();

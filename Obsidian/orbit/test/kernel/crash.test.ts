@@ -31,7 +31,7 @@ async function days(world: World, orbit: Orbit, said: Said): Promise<void> {
 }
 
 async function trial(seed: number, cut: Cut, at: number): Promise<number | undefined> {
-  const world = new World(seed), mac = new Device(world, modules), said: Said = { made: new Set(), done: new Set(), linked: new Map(), moved: false };
+  const world = new World(seed), mac = new Device(world, modules, "me", { sent: () => true }), said: Said = { made: new Set(), done: new Set(), linked: new Map(), moved: false };
   mac.fuse.left = at;
   let ended = false, device = "";
   void (async () => {

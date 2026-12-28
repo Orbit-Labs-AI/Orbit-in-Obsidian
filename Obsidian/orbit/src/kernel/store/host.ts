@@ -7,7 +7,7 @@ export interface Disk {
   flush(path: string): Promise<void>;
   rename(from: string, to: string): Promise<void>;
   remove(path: string): Promise<void>;
-  watch(look: () => void, signal: AbortSignal): void;
+  watch(look: (path?: string) => void, signal: AbortSignal): void;
 }
 
 export interface Clock {

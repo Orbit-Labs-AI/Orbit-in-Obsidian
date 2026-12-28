@@ -1,3 +1,5 @@
+import { plain } from "./schema.ts";
+
 export type ActId = string;
 
 export interface By {
@@ -39,11 +41,12 @@ export interface Seal {
 
 export const LAST_N = 9e15;
 const ID = /^[a-z0-9]{12,64}\.[1-9]\d{0,8}$/;
-const plain = (x: unknown): x is Record<string, unknown> => typeof x === "object" && x !== null && !Array.isArray(x);
+const ids = (x: unknown): x is ActId[] => Array.isArray(x) && x.every(id => typeof id === "string" && ID.test(id));
 const isChange = (x: unknown): x is Change =>
-  plain(x) && typeof x["in"] === "string" && typeof x["id"] === "string" && plain(x["set"])
-  && (x["over"] === undefined || (plain(x["over"]) && Object.values(x["over"]).every(ids => Array.isArray(ids) && ids.every(id => typeof id === "string"))))
-  && (x["v"] === undefined || Number.isInteger(x["v"]));
+  plain(x) && typeof x["in"] === "string" && typeof x["id"] === "string" && !!x.id && x.id.length <= 200 && plain(x.set)
+  && (!Object.hasOwn(x.set, "$gone") || ids(x.set.$gone))
+  && (x.over === undefined || (plain(x.over) && Object.values(x.over).every(ids)))
+  && (x.v === undefined || (Number.isSafeInteger(x.v) && Number(x.v) > 0));
 
 export function readLine(line: string): Act | Seal | "newer" | "broken" {
   let x: unknown;
@@ -56,6 +59,10 @@ export function readLine(line: string): Act | Seal | "newer" | "broken" {
     && Number.isInteger(n) && (n as number) > 0 && (n as number) <= LAST_N
     && typeof x["at"] === "string" && typeof x["op"] === "string"
     && plain(by) && typeof by["person"] === "string" && typeof x["device"] === "string" && typeof x["via"] === "string"
+    && (by.agent === undefined || (plain(by.agent) && typeof by.agent.id === "string"))
+    && [x.after, x.cause].every(id => id === undefined || (typeof id === "string" && ID.test(id)))
+    && (x.hops === undefined || (Number.isSafeInteger(x.hops) && Number(x.hops) >= 0))
+    && (x.key === undefined || (typeof x.key === "string" && typeof x.sum === "string"))
     && Array.isArray(changes) && changes.every(isChange);
   return whole ? x as unknown as Act : "broken";
 }

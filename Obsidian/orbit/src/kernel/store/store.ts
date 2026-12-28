@@ -13,7 +13,7 @@ export type News = (act: Act, past: boolean) => void;
 interface Image { readonly print: string; readonly file: string; readonly since: Act[] }
 export interface Head {
   readonly v: 1; readonly device: string; readonly began: boolean; readonly seen: string; readonly n: number; readonly mine?: ActId; readonly missing: ActId[];
-  readonly files: [name: string, holds: string, length: number][]; readonly joined: [string, number][];
+  readonly files: [name: string, holds: string, length: number][]; readonly unread: [string, string][]; readonly incoming: [Act, boolean][];
   readonly keys: [string, Receipt][]; readonly images: [string, Image][]; readonly more: unknown;
 }
 
@@ -70,6 +70,11 @@ export class Store {
   #began = false;
   ready = false;
   #unsaved = 0;
+  readonly #paths = new Set<string>();
+  readonly #reserved = new Set<string>();
+  readonly #incoming: [Act, boolean][] = [];
+  #scan = false;
+  #audit = false;
   readonly #missing = new Set<ActId>();
   readonly #tables = new Map<string, Table>();
   readonly #images = new Map<string, Image>();
@@ -94,24 +99,36 @@ export class Store {
     this.#mine = head.mine;
     for (const id of head.missing) this.#missing.add(id);
     for (const [name, holds, length] of head.files) this.log.files.set(name, { holds: Seen.from(holds), length });
-    for (const [name, at] of head.joined) this.log.joined.set(name, at);
+    for (const [name, reason] of head.unread ?? []) this.log.unread.set(name, reason);
+    for (const one of head.incoming ?? []) this.#incoming.push(one);
     for (const [key, receipt] of head.keys) this.keys.set(key, receipt);
     for (const [name, image] of head.images) this.#images.set(name, image);
   }
 
   // Nobody acts on news before all that lies on the disk is read: the answer to it may lie there too.
-  look(): Promise<void> {
+  look(path?: string, audit = false): Promise<void> {
+    if (path === undefined) this.#scan = true;
+    else if (path.startsWith("log/")) this.#paths.add(path);
+    else return Promise.resolve();
+    this.#audit ||= audit;
     return this.#work.once("kernel:look", "now", async () => {
-      const first = !this.#began, news: Act[] = [];
-      for await (const acts of this.log.look(this.#seen)) {
-        for (const act of acts) if (this.#take(act)) news.push(act);
+      const first = !this.#began, paths = this.#scan ? undefined : [...this.#paths], verify = this.#audit;
+      this.#scan = this.#audit = false;
+      this.#paths.clear();
+      for await (const acts of this.log.look(paths, verify)) {
+        for (const act of acts) if (this.#take(act)) this.#incoming.push([act, first && act.device !== this.device]);
         await this.#work.breathe();
       }
       this.#began = this.ready = true;
-      for (const act of news) this.#news(act, first && act.device !== this.device);
+      const news = this.#incoming.splice(0);
+      for (const [act, past] of news) this.#tell(act, past);
       if (first) this.#unsaved = SAVE_ACTS;
-      if (this.#changed.size || first) this.keep();
+      if (news.length || first) this.keep();
     });
+  }
+
+  #tell(act: Act, past: boolean): void {
+    try { this.#news(act, past); } catch (error) { this.#work.report(act.op, error); }
   }
 
   #take(act: Act): boolean {
@@ -137,16 +154,23 @@ export class Store {
     return true;
   }
 
-  commit(what: { by: By; via: string; op: string; do: readonly Change[]; key?: string; sum?: string; out?: unknown; cause?: ActId; hops?: number }): { act: Act; saved: Promise<void> } {
+  commit(what: { by: By; via: string; op: string; do: readonly Change[]; key?: string; sum?: string; out?: unknown; cause?: ActId; hops?: number }, signal?: AbortSignal): { act: Act; saved: Promise<void> } {
     const said = this.#host.clock.now(), now = Number.isFinite(said) ? Math.min(Math.max(Math.trunc(said), 0), 8.64e15) : 0;
-    const n = Math.max(now, this.#n + 1, 1);
+    const records = what.do.map(change => `${change.in}/${change.id}`);
+    if (records.some(id => this.#reserved.has(id))) throw new Refusal("stale", "an earlier change is being saved");
+    const n = this.#n + 1;
     if (n > LAST_N) throw new Refusal("failed", "no later act is possible in this space");
     const first = this.log.nextId();
     const line = JSON.stringify({ v: 1, act: first, n, at: new Date(now).toISOString(), device: this.device, ...what, ...(first.endsWith(".1") && this.#mine ? { after: this.#mine } : {}) });
     const act = readLine(line);
     if (typeof act === "string" || !("act" in act)) throw new Refusal("failed", "this act could not be read again");
-    this.#take(act);
-    const saved = this.log.append(act, line).then(() => { this.#news(act, false); this.keep(); });
+    const write = this.log.append(act, line, signal);
+    for (const id of records) this.#reserved.add(id);
+    this.#n = n;
+    const saved = write.finally(() => { for (const id of records) this.#reserved.delete(id); }).then(() => {
+      if (this.#take(act)) this.#tell(act, false);
+      this.keep();
+    });
     return { act, saved };
   }
 
@@ -225,7 +249,6 @@ export class Store {
   }
 
   async #save(): Promise<void> {
-    if (this.log.failing) return;
     await this.log.settle();
     await this.log.tidy();
     if (this.log.waiting) return;
@@ -236,7 +259,7 @@ export class Store {
     const images = [...this.#images].filter(([name]) => !fresh.has(name)).concat([...fresh].map(([name, { image }]) => [name, image]));
     const head: Head = {
       v: 1, device: this.device, began: this.#began, seen: this.#seen.toString(), n: this.#n, ...(this.#mine ? { mine: this.#mine } : {}), missing: [...this.#missing],
-      files: [...this.log.files].map(([name, file]) => [name, file.holds.toString(), file.length]), joined: [...this.log.joined],
+      files: [...this.log.files].map(([name, file]) => [name, file.holds.toString(), file.length]), unread: [...this.log.unread], incoming: this.#incoming,
       keys: [...this.keys], images, more: this.#more(),
     };
     const text = JSON.stringify(head), changed = [...this.#changed];
@@ -266,6 +289,7 @@ export class Store {
   }
 
   async check(): Promise<{ unread: [string, string][]; missing: string[]; unwritten: number; refused: number; newer: number }> {
+    await this.look(undefined, true);
     const held = new Seen();
     for (const file of this.log.files.values()) for (const [writer, from, to] of file.holds.runs()) held.add(writer, from, to);
     const lost = [...this.#seen.runs()].filter(([writer, from, to]) => writer !== this.log.writer && !held.covers(writer, from, to)).map(([writer, from, to]) => `${writer}:${from}-${to}`);
