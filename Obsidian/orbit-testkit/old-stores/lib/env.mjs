@@ -55,13 +55,73 @@ export function createDeterministicIds(prefix = 1) {
   return { nextUuid, nextBytes, cryptoBuiltin, webCrypto };
 }
 
+export const TAGS_MARKER = ".orbit-old-stores-tags.json";
+const TAGS_MARKER_OWNER = "orbit-testkit/old-stores";
+const ALLOWED_TAG_ENTRIES = new Set([TAGS_MARKER, ...Object.keys(BUILD_TAGS)]);
+
+export function isMarkedTagsDir(dir) {
+  const markerPath = path.join(dir, TAGS_MARKER);
+  if (!fs.existsSync(markerPath)) return false;
+  try {
+    const parsed = JSON.parse(fs.readFileSync(markerPath, "utf8"));
+    return parsed?.owner === TAGS_MARKER_OWNER && parsed?.schema === 1;
+  } catch {
+    return false;
+  }
+}
+
+export function listStrangerEntries(dir) {
+  if (!fs.existsSync(dir)) return [];
+  return fs.readdirSync(dir).filter(entry => !ALLOWED_TAG_ENTRIES.has(entry)).sort();
+}
+
+export function markTagsDir(dir) {
+  fs.mkdirSync(dir, { recursive: true });
+  fs.writeFileSync(path.join(dir, TAGS_MARKER), `${JSON.stringify({ owner: TAGS_MARKER_OWNER, schema: 1 })}\n`, "utf8");
+}
+
+export function assertSafeTagsDir(dir) {
+  if (!fs.existsSync(dir)) return;
+  if (!fs.statSync(dir).isDirectory()) {
+    throw new Error(`Refusing to use non-directory tags path "${dir}".`);
+  }
+  const entries = fs.readdirSync(dir);
+  if (entries.length === 0) return;
+  if (!isMarkedTagsDir(dir)) {
+    throw new Error(`Refusing to overwrite or delete existing folder "${dir}": it was not created and marked by old-stores.`);
+  }
+  const strangers = listStrangerEntries(dir);
+  if (strangers.length > 0) {
+    throw new Error(`Refusing to modify marked tags folder "${dir}": contains unrelated entries (${strangers.join(", ")}).`);
+  }
+}
+
+export function removeMarkedTagsDir(dir) {
+  if (!dir || !fs.existsSync(dir)) return;
+  if (!isMarkedTagsDir(dir)) {
+    throw new Error(`Refusing to remove unmarked folder "${dir}".`);
+  }
+  const strangers = listStrangerEntries(dir);
+  if (strangers.length > 0) {
+    throw new Error(`Refusing to remove folder "${dir}": contains unrelated entries (${strangers.join(", ")}).`);
+  }
+  fs.rmSync(dir, { recursive: true, force: true });
+}
+
 export function extractBuildTags(destRoot, names = Object.keys(BUILD_TAGS)) {
+  assertSafeTagsDir(destRoot);
+  markTagsDir(destRoot);
   const env = quietGit.gitEnvironment();
   for (const name of names) {
     const tag = BUILD_TAGS[name];
     if (!tag) throw new Error(`Unknown build name: ${name}`);
     const target = path.join(destRoot, name);
-    fs.rmSync(target, { recursive: true, force: true });
+    if (fs.existsSync(target)) {
+      if (!isMarkedTagsDir(destRoot) || listStrangerEntries(destRoot).length > 0) {
+        throw new Error(`Refusing to replace existing folder "${target}".`);
+      }
+      fs.rmSync(target, { recursive: true, force: true });
+    }
     fs.mkdirSync(target, { recursive: true });
     const tar = childProcess.execFileSync("git", ["archive", tag], {
       cwd: REPO_ROOT,

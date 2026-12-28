@@ -13,7 +13,11 @@ function isPlainUtf8(buffer) {
   if (buffer.includes(0) || buffer.includes(13)) return false;
   const text = buffer.toString("utf8");
   if (Buffer.compare(Buffer.from(text, "utf8"), buffer) !== 0) return false;
-  for (const line of text.split("\n")) if (line === END_MARKER) return false;
+  for (const line of text.split("\n")) {
+    if (line === END_MARKER) return false;
+    if (/[ \t]$/.test(line)) return false;
+    if (/^(?:<{7}|={7}|>{7})(?: |$)/.test(line) || /^\|{7} /.test(line)) return false;
+  }
   return true;
 }
 
@@ -168,12 +172,23 @@ export function parseStoreBundle(text, baseDir = "") {
   return { name: header.store, meta, files, localStorage, secretStorage, sha256: computed };
 }
 
+function existingAncestor(targetDir) {
+  let cur = path.resolve(targetDir);
+  while (!fs.existsSync(cur)) {
+    const parent = path.dirname(cur);
+    if (parent === cur) break;
+    cur = parent;
+  }
+  return cur;
+}
+
 function hostCollisionKeys(targetDir, filePaths) {
-  const probeA = path.join(targetDir, ".orbit-probe-Case");
-  const probeB = path.join(targetDir, ".orbit-probe-case");
-  const probeNfc = path.join(targetDir, ".orbit-probe-caf\u00e9");
-  const probeNfd = path.join(targetDir, ".orbit-probe-cafe\u0301");
-  fs.mkdirSync(targetDir, { recursive: true });
+  const probeParent = existingAncestor(targetDir);
+  const probeDir = fs.mkdtempSync(path.join(probeParent, ".orbit-probe-"));
+  const probeA = path.join(probeDir, "Case");
+  const probeB = path.join(probeDir, "case");
+  const probeNfc = path.join(probeDir, "caf\u00e9");
+  const probeNfd = path.join(probeDir, "cafe\u0301");
   let caseInsensitive = false;
   let unicodeEquiv = false;
   try {
@@ -182,10 +197,7 @@ function hostCollisionKeys(targetDir, filePaths) {
     fs.writeFileSync(probeNfc, "u");
     unicodeEquiv = fs.existsSync(probeNfd);
   } finally {
-    fs.rmSync(probeA, { force: true });
-    fs.rmSync(probeB, { force: true });
-    fs.rmSync(probeNfc, { force: true });
-    fs.rmSync(probeNfd, { force: true });
+    fs.rmSync(probeDir, { recursive: true, force: true });
   }
   if (!caseInsensitive && !unicodeEquiv) return [];
   const seen = new Map();
@@ -200,15 +212,48 @@ function hostCollisionKeys(targetDir, filePaths) {
   return collisions;
 }
 
-export function unpackParsedStore(bundle, targetDir, { allowCollision = false } = {}) {
+function diskCollisionKeys(disk, filePaths) {
+  if (!disk?.ignoresCase) return [];
+  const foldSegment = seg => (disk.platform === "darwin"
+    ? seg.normalize("NFD").toUpperCase().toLowerCase().normalize("NFD")
+    : seg.toUpperCase());
+  const seen = new Map();
+  const collisions = [];
+  for (const rel of filePaths) {
+    const key = rel.split("/").map(foldSegment).join("/");
+    if (seen.has(key)) collisions.push([seen.get(key), rel]);
+    else seen.set(key, rel);
+  }
+  return collisions;
+}
+
+function collisionError(collisions, scope) {
+  const pairs = collisions.map(([a, b]) => `${JSON.stringify(a)} <-> ${JSON.stringify(b)}`).join(", ");
+  const error = new Error(`${scope} cannot store colliding paths simultaneously: ${pairs}. Unpack into a case-sensitive memory disk or pass allowCollision: true.`);
+  error.code = "ORBIT_FS_COLLISION";
+  error.collisions = collisions;
+  return error;
+}
+
+export function unpackParsedStore(bundle, targetDir, { allowCollision = false, allowExisting = false } = {}) {
+  if (fs.existsSync(targetDir)) {
+    const stat = fs.statSync(targetDir);
+    if (!stat.isDirectory()) {
+      const error = new Error(`Refusing to unpack "${bundle.name}" into non-directory path "${targetDir}".`);
+      error.code = "ORBIT_TARGET_NOT_EMPTY";
+      throw error;
+    }
+    if (!allowExisting && fs.readdirSync(targetDir).length > 0) {
+      const error = new Error(`Refusing to unpack "${bundle.name}" into non-empty folder "${targetDir}".`);
+      error.code = "ORBIT_TARGET_NOT_EMPTY";
+      throw error;
+    }
+  }
   const collisions = hostCollisionKeys(targetDir, [...bundle.files.keys()]);
   if (collisions.length && !allowCollision) {
-    const pairs = collisions.map(([a, b]) => `${JSON.stringify(a)} <-> ${JSON.stringify(b)}`).join(", ");
-    const error = new Error(`Host filesystem cannot store colliding paths simultaneously: ${pairs}. Unpack into a case-sensitive memory disk or pass allowCollision: true.`);
-    error.code = "ORBIT_FS_COLLISION";
-    error.collisions = collisions;
-    throw error;
+    throw collisionError(collisions, "Host filesystem");
   }
+  fs.mkdirSync(targetDir, { recursive: true });
   for (const [rel, buffer] of bundle.files) {
     const dest = path.join(targetDir, ...rel.split("/"));
     fs.mkdirSync(path.dirname(dest), { recursive: true });
@@ -235,14 +280,20 @@ export function unpackParsedStore(bundle, targetDir, { allowCollision = false } 
   };
 }
 
-export function unpackParsedStoreToDisk(bundle, disk) {
+export function unpackParsedStoreToDisk(bundle, disk, { allowCollision = false } = {}) {
+  const collisions = diskCollisionKeys(disk, [...bundle.files.keys()]);
+  if (collisions.length && !allowCollision) {
+    throw collisionError(collisions, `Memory disk (${disk.platform})`);
+  }
   for (const [rel, buffer] of bundle.files) {
     disk.outside.write(rel, buffer);
   }
-  for (const [rel, buffer] of bundle.files) {
-    const actual = disk.bytes(rel);
-    if (!actual || Buffer.compare(actual, buffer) !== 0) {
-      throw new Error(`Unpacked disk bytes differ for ${rel}`);
+  if (!collisions.length) {
+    for (const [rel, buffer] of bundle.files) {
+      const actual = disk.bytes(rel);
+      if (!actual || Buffer.compare(actual, buffer) !== 0) {
+        throw new Error(`Unpacked disk bytes differ for ${rel}`);
+      }
     }
   }
   return {
@@ -252,5 +303,6 @@ export function unpackParsedStoreToDisk(bundle, disk) {
     localStorage: bundle.localStorage,
     secretStorage: bundle.secretStorage,
     sha256: bundle.sha256,
+    collisions,
   };
 }

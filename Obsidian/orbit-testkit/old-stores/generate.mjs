@@ -17,7 +17,7 @@ import {
 import { buildAccidentStore } from "./lib/build-accidents.mjs";
 import { buildPersonalStore } from "./lib/build-personal.mjs";
 import { buildTeamStore } from "./lib/build-team.mjs";
-import { extractBuildTags } from "./lib/env.mjs";
+import { assertSafeTagsDir, extractBuildTags, markTagsDir, removeMarkedTagsDir } from "./lib/env.mjs";
 
 export const ALL_STORE_NAMES = Object.freeze([
   ...TEAM_STORES,
@@ -75,9 +75,34 @@ export async function generateStores({
   check = false,
   onStore = null,
 } = {}) {
-  const workTagsDir = tagsDir
-    ? path.resolve(tagsDir)
-    : fs.mkdtempSync(path.join(os.tmpdir(), "orbit-old-stores-tags-"));
+  let workTagsDir = null;
+  let cleanupTagsDir = null;
+  if (skipExtract) {
+    if (!tagsDir) throw new Error("--skip-extract requires --tags-dir");
+    workTagsDir = path.resolve(tagsDir);
+  } else if (!tagsDir) {
+    workTagsDir = fs.mkdtempSync(path.join(os.tmpdir(), "orbit-old-stores-tags-"));
+    markTagsDir(workTagsDir);
+    if (!keepTags) cleanupTagsDir = workTagsDir;
+  } else {
+    const resolved = path.resolve(tagsDir);
+    const existed = fs.existsSync(resolved);
+    if (existed) {
+      assertSafeTagsDir(resolved);
+      if (keepTags) {
+        workTagsDir = resolved;
+      } else {
+        workTagsDir = fs.mkdtempSync(path.join(resolved, ".orbit-old-stores-tags-"));
+        markTagsDir(workTagsDir);
+        cleanupTagsDir = workTagsDir;
+      }
+    } else {
+      fs.mkdirSync(resolved, { recursive: true });
+      markTagsDir(resolved);
+      workTagsDir = resolved;
+      if (!keepTags) cleanupTagsDir = resolved;
+    }
+  }
   const checkBlobRoot = check ? fs.mkdtempSync(path.join(os.tmpdir(), "orbit-old-stores-check-")) : null;
   const checkBlobDir = checkBlobRoot ? path.join(checkBlobRoot, "blobs") : null;
   const results = [];
@@ -130,7 +155,7 @@ export async function generateStores({
     return { results, mismatches: [...new Set(mismatches)].sort() };
   } finally {
     if (checkBlobRoot) fs.rmSync(checkBlobRoot, { recursive: true, force: true });
-    if (!keepTags && !skipExtract) fs.rmSync(workTagsDir, { recursive: true, force: true });
+    if (cleanupTagsDir) removeMarkedTagsDir(cleanupTagsDir);
   }
 }
 

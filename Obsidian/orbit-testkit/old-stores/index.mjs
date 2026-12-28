@@ -54,8 +54,8 @@ export function unpackStore(name, targetDir, options = {}) {
   return unpackParsedStore(readStore(name), targetDir, options);
 }
 
-export function unpackStoreToDisk(name, disk) {
-  return unpackParsedStoreToDisk(readStore(name), disk);
+export function unpackStoreToDisk(name, disk, options = {}) {
+  return unpackParsedStoreToDisk(readStore(name), disk, options);
 }
 
 export async function openUnpackedObsidian(name, { now = "2026-09-20T12:00:00.000Z", platform = "linux", appId = "orbit-old-store", ...options } = {}) {
