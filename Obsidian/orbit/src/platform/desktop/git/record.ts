@@ -1,5 +1,5 @@
 import { createHash, randomUUID } from "node:crypto";
-import { mkdir, readFile, realpath, rename, rm, writeFile } from "node:fs/promises";
+import { mkdir, readdir, readFile, realpath, rename, rm, writeFile } from "node:fs/promises";
 import { join, isAbsolute, relative, sep } from "node:path";
 import { GitError, type GitProcess } from "./process.ts";
 import { oid, pathOf } from "./format.ts";
@@ -165,15 +165,44 @@ export class Recorder {
   async #transfer(remote: string, args: string[], { signal, progress }: Transfer) {
     const url = remoteUrl(remote);
     const env = { ...await this.isolated(signal), GIT_CONFIG_COUNT: "1", GIT_CONFIG_KEY_0: "remote.orbit.url", GIT_CONFIG_VALUE_0: url };
-    return this.#git.text(args, { signal, progress, env, network: !isAbsolute(url), timeout: 900_000, idleTimeout: 120_000 });
+    const run = () => this.#git.text(args, { signal, progress, env, network: !isAbsolute(url), timeout: 900_000, idleTimeout: 120_000 });
+    try { return await run(); }
+    catch (error) {
+      if (args[0] !== "fetch" || !(error instanceof GitError && error.kind === "damaged")) throw error;
+      const repaired = await this.#repair(join(env.GIT_DIR, "refs/remotes/orbit"), signal).catch(cause => {
+        if (cause instanceof GitError) throw cause;
+        if (cause.code === "EEXIST") throw new GitError("locked");
+        throw error;
+      });
+      if (!repaired) throw error;
+      return run();
+    }
+  }
+
+  async #repair(folder: string, signal?: AbortSignal) {
+    const files = (await readdir(folder)).filter(name => /^[a-f0-9]{64}$/.test(name)).map(name => join(folder, name));
+    const refs = await Promise.all(files.map(file => readFile(file, "utf8")));
+    const input = refs.map(id => /^(?:[a-f0-9]{40}|[a-f0-9]{64})\n$/.test(id) ? id : "-\n").join("");
+    const types = (await this.#git.text(["cat-file", "--batch-check=%(objecttype)"], { input, signal })).split("\n");
+    let repaired = false;
+    for (const [i, file] of files.entries()) {
+      if (types[i] === "commit") continue;
+      const lock = file + ".lock";
+      await writeFile(lock, "", { flag: "wx" });
+      try {
+        if (await readFile(file, "utf8") === refs[i]) { await rm(file); repaired = true; }
+      } finally { await rm(lock); }
+    }
+    return repaired;
   }
 
   async fetch(remote: string, branch: string, options: Transfer = {}) {
     const ref = refName("refs/heads/" + branch);
     const head = await this.#git.text(["rev-parse", "--verify", "--quiet", "HEAD^{commit}"], { signal: options.signal, ok: [0, 1] });
     const tips = head ? ["--negotiation-tip=" + oid(head, this.#format), "--negotiation-tip=refs/remotes/*"] : [];
+    const key = createHash("sha256").update(branch).digest("hex");
     const result = await this.#transfer(remote, ["fetch", ...tips, "--verbose", "--porcelain", "--progress", "--no-tags",
-      "--no-recurse-submodules", "--no-write-fetch-head", "--no-auto-maintenance", "orbit", "+" + ref + ":refs/remotes/orbit/" + branch], options).catch(error => {
+      "--no-recurse-submodules", "--no-write-fetch-head", "--no-auto-maintenance", "orbit", "+" + ref + ":refs/remotes/orbit/" + key], options).catch(error => {
         if (error instanceof GitError && error.kind === "branch-missing") return null;
         throw error;
       });

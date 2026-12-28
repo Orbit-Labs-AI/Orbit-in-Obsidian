@@ -262,3 +262,23 @@ test("only the user's URL rewrites, proxy and helper run for SSH and HTTPS addre
   assert.equal(authenticated, 1);
   await assert.rejects(stat(marker), { code: "ENOENT" });
 });
+
+test("a damaged private tracking ref or a fetched object pruned from the shared store can be fetched again", async t => {
+  const { root, home, at, write, commit } = await lab(t);
+  await write("base", "a");
+  await commit();
+  const peer = join(home, "peer");
+  await at(home, "clone", "-q", "--no-local", root, peer);
+  await at(peer, "commit", "--allow-empty", "-qm", "peer");
+  const tip = await at(peer, "rev-parse", "HEAD");
+  const repo = await openGit(root);
+  t.after(() => repo.dispose());
+  assert.equal(await repo.fetch(peer, "main"), tip);
+  const dir = join(home, (await readdir(home)).find(name => name.startsWith("orbit-git-"))!, "refs/remotes/orbit");
+  const ref = join(dir, (await readdir(dir))[0]!);
+  await writeFile(ref, "broken");
+  assert.equal(await repo.fetch(peer, "main"), tip);
+  await rm(join(root, ".git/objects", tip.slice(0, 2), tip.slice(2)));
+  assert.equal(await repo.fetch(peer, "main"), tip);
+  assert.equal(await at(root, "cat-file", "-t", tip), "commit");
+});

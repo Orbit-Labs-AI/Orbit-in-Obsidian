@@ -5,7 +5,7 @@ import { lab, openLocalGit as openGit } from "./lab.ts";
 import { paths, populate } from "./scale.ts";
 import { type GitRepository } from "../../../../src/platform/desktop/git/index.ts";
 
-test("20,000 commits, 1,501 pages and all line authors fit the Git process budgets", { timeout: 150000 }, async t => {
+test("20,000 commits, 1,501 pages and all line authors fit the Git process budgets", { timeout: 20000 }, async t => {
   const fixture = await lab(t);
   const { root, home, at } = fixture;
   const initial = await populate(fixture, 20000);

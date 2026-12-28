@@ -162,3 +162,14 @@ test("an edited rename follows the prior name even when both names are requested
   const credits = await all(repo.lineAuthors(head, new Map([["old", [1]], ["new", [1, 4]]])));
   assert.deepEqual(credits.map(c => c.oid), [head, second, first]);
 });
+
+test("a malformed line request belongs to that page, not the whole list", async t => {
+  const { root, write, commit } = await lab(t);
+  await write("valid", "line\n");
+  const head = await commit();
+  const repo = await openGit(root);
+  t.after(() => repo.dispose());
+  const credits = await all(repo.lineAuthors(head, new Map([["valid", [1, 0, 3]], ["../bad", [1]]])));
+  assert.equal(credits.filter(c => c.error === "invalid-input").length, 3);
+  assert.equal(credits.find(c => c.path === "valid" && c.line === 1)?.oid, head);
+});

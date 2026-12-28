@@ -203,15 +203,19 @@ export async function* lineAuthors(git: GitProcess, head: string, wanted: Readon
 
 async function* attributed(git: GitProcess, head: string, wanted: ReadonlyMap<string, readonly number[]>, stopWhenResolved: boolean, signal?: AbortSignal) {
   git.check(signal);
-  const start: Lines = new Map();
+  const start: Lines = new Map(), invalid: LineCredit[] = [];
   for (const [path, numbers] of wanted) {
-    pathOf(path);
+    let valid = true;
+    try { pathOf(path); } catch { valid = false; }
     for (const line of new Set(numbers)) {
-      if (!Number.isSafeInteger(line) || line < 1) throw new GitError("invalid-input");
+      if (!valid || !Number.isSafeInteger(line) || line < 1) {
+        invalid.push({ path, line, oid: null, author: null, error: "invalid-input" });
+        continue;
+      }
       pass(start, path, { path, line, position: line });
     }
   }
-  if (!start.size && stopWhenResolved) return;
+  if (!start.size && !invalid.length && stopWhenResolved) return;
   const previousLine = await lineMap(git, head, [...start.keys()], signal);
   const pending = new Map([[head, start]]);
   for await (const commit of commits(git, head, { signal })) {
@@ -220,7 +224,7 @@ async function* attributed(git: GitProcess, head: string, wanted: ReadonlyMap<st
       if (!stopWhenResolved) yield commit;
       continue;
     }
-    const credits: LineCredit[] = [];
+    const credits = invalid.splice(0);
     pending.delete(commit.oid);
     const inherited = new Map<string, Lines>();
     const diffs = commit.diffs.map(diff => ({ ...diff, sources: replaced(diff.changes), byPath: new Map(diff.changes.map(change => [change.path, change])) }));
