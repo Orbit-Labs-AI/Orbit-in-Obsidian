@@ -31,6 +31,29 @@ export const inside: readonly Proof[] = [
     await screen.rest(80);
     assert.equal(await screen.run(() => document.querySelector<HTMLInputElement>(".orbit-dialog input")!.value), "Unsaved title");
   } },
+  { name: "an exception while keeping a draft on Save does not leave the dialog permanently busy", async run({ screen }) {
+    const sent = await screen.run(async () => {
+      const titles: string[] = [], rest = () => new Promise(done => setTimeout(done, 80));
+      const press = () => document.querySelector<HTMLButtonElement>(".orbit-dialog-foot button")?.click();
+      orbit.stand("retry", () => null);
+      orbit.taskDialog(orbit.grounds.get("retry")!, orbit.lives.get("retry")!, "task:retry", async ({ title }) => { titles.push(title); });
+      await rest();
+      const { app } = window.orbitProof, save = app.saveLocalStorage;
+      const input = document.querySelector<HTMLInputElement>(".orbit-dialog input")!;
+      input.value = "Retry me";
+      input.dispatchEvent(new Event("input", { bubbles: true }));
+      app.saveLocalStorage = (key, value) => {
+        if (key.endsWith("draft:task:retry")) throw new DOMException("Storage full", "QuotaExceededError");
+        save.call(app, key, value);
+      };
+      try { press(); await rest(); } finally { app.saveLocalStorage = save; }
+      press();
+      await rest();
+      return titles;
+    });
+    assert.deepEqual(sent, ["Retry me"]);
+    assert.ok((await screen.run(() => orbit.errors.splice(0))).every(error => error.includes("Storage full") || error.includes("draft:task:retry")));
+  } },
   { name: "when the storage of the device is really full, the member hears it while he types, the words stay, and they are kept once there is room", async run({ screen }) {
     await openDialog(screen);
     await screen.run(() => {
@@ -198,6 +221,32 @@ export const inside: readonly Proof[] = [
     await other.rest(60);
     assert.equal(await other.run(() => document.querySelectorAll(".orbit-layer[data-kind=menu]").length), 0);
     await screen.run(() => { orbit.clear(); (window as unknown as { leaf: { detach(): void } }).leaf.detach(); });
+  } },
+  { name: "a menu moved out of a popout still takes Escape after the popout closes", async run({ screen, popout }) {
+    const other = await popout();
+    await screen.run(() => {
+      const source = (window as unknown as { other: Window }).other.document;
+      orbit.stand("return", () => orbit.createElement("button", { id: "anchor" }, "menu"), "padding:20px", source);
+      orbit.openLayer(orbit.grounds.get("return")!, orbit.lives.get("return")!, {
+        kind: "menu", anchor: source.querySelector("#anchor")!, draw: () => "choices", beside: true,
+      });
+    });
+    const menu = ".orbit-layer[data-kind=menu]";
+    await other.rest(80);
+    assert.equal(await other.run(there, menu), true);
+    await screen.run(() => {
+      const { other } = window as unknown as { other: Window };
+      orbit.stage(document).append(other.document.querySelector("#return")!);
+      other.close();
+    });
+    await screen.send("Page.bringToFront");
+    await screen.run(() => { window.focus(); });
+    await screen.rest(300);
+    assert.equal(await screen.run(() => activeWindow === window && document.hasFocus()), true);
+    assert.equal(await screen.run(there, menu), true);
+    await screen.key("Escape");
+    await screen.rest(80);
+    assert.equal(await screen.run(there, menu), false);
   } },
   { name: "a layer for a window that is not in front gets its keys when that window comes forward", async run({ screen, popout }) {
     const other = await popout();
