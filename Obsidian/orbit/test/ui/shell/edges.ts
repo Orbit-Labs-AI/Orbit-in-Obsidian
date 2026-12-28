@@ -22,7 +22,7 @@ const crewAct = operation({ ...named("edges.crew-act", "团队操作", "Crew act
 const mark = operation({ ...named("edges.mark", "标记这篇笔记", "Mark this note"), input: shape({ path: text(400), loud: flag() }) });
 const edges = contract({
   id: "edges", name: { zh: "边界", en: "Edges" }, operations: { guarded, needy, crewAct, mark },
-  gives: [...[guarded, needy, crewAct].flatMap(one => [command(one), way("ribbon", one, { icon: "star" })]),
+  gives: [...[guarded, needy, crewAct].flatMap(one => [command(one, one === guarded ? { hotkey: "Mod+Shift+J" } : {}), way("ribbon", one, { icon: "star" })]),
     way("menu", mark, { at: "file", input: { loud: true } }), command(mark, { needs: "note", hotkey: "Mod+Shift+K", input: { loud: true } }),
     way("menu", mark, { id: "edges.mark-desk", name: { zh: "在桌面上标记", en: "Mark at the desk" }, at: "file", input: { loud: true }, when: { module: { id: "desk" } } })],
 });

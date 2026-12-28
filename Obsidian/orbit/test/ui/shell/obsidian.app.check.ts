@@ -105,7 +105,7 @@ const begun = Date.now();
 const steps: [string, () => Promise<void>][] = [];
 const step = (name: string, work: () => Promise<void>) => steps.push([name, work]);
 const session = await openOrbitApp({ name: "shell-" + scenario, deadlineMs: 170_000, seedFiles: { "Beta.md": "words in beta\n",
-  "Alpha.md": "# Alpha\n\n```orbit-sample\nhello\n```\n", "Together.md": "# Together\n\n```orbit-crew\nours\n```\n\n```orbit-beside\ntheirs\n```\n\n```orbit-desk\nmine\n```\n", ".obsidian/hotkeys.json": JSON.stringify({ "orbit-old:open-list": [{ modifiers: ["Mod", "Shift"], key: "9" }] }),
+  "Alpha.md": "# Alpha\n\n```orbit-sample\nhello\n```\n", "Together.md": "# Together\n\n```orbit-crew\nours\n```\n\n```orbit-beside\ntheirs\n```\n\n```orbit-desk\nmine\n```\n", ".obsidian/hotkeys.json": JSON.stringify({ "app:go-back": [{ modifiers: ["Mod", "Shift"], key: "J" }], "orbit-old:open-list": [{ modifiers: ["Mod", "Shift"], key: "9" }] }),
 } });
 const installed = Date.now();
 await withSample(session.pluginDir);
@@ -278,6 +278,9 @@ if (scenario === "ways") {
     assert.equal((await mark()).known, false);
     await deny([]);
     assert.equal(await hand.run(() => "orbit:edges.crew-act" in (window as any).app.commands.commands), false);
+  });
+  step("keys that the person has given to another command are not taken from it, and our command stands without any", async () => {
+    assert.deepEqual(await hand.run(() => { const { commands, hotkeyManager } = (window as any).app; return ["orbit:edges.guarded", "app:go-back"].map(id => [id in commands.commands, hotkeyManager.printHotkeyForCommand(id) !== ""]); }), [[true, false], [true, true]]);
   });
 } else if (scenario === "lost") {
   step("each reason has its own sentence, and only what the person can change has a button", async () => {
