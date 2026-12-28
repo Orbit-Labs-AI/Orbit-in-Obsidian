@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { contract, implement, operation, resolveConflict, shape, text, undo, updateSettings, writes, type Module } from "../../../src/kernel/index.ts";
+import { agree, collection, contract, questions, flag, implement, list, maybe, operation, resolveConflict, shape, text, undo, updateSettings, writes, type Module } from "../../../src/kernel/index.ts";
 import { Device, World } from "../../kit/world/world.ts";
 import { accept, add, base, count, desk, deskModule, drive, erase, finish, notes, rename, settle, stamp, start, title, vote, words } from "./desk.ts";
 
@@ -45,9 +45,29 @@ test("R13 finishing by mistake can be undone", async () => {
 test("R13b an agent that undoes cannot bring an acceptance back", async () => {
   const { world, orbit, me, make } = await start(), key = await make();
   await world.finish(me.call(accept, { id: key }, { press: orbit.press() }));
-  const { act } = await world.finish(orbit.as(helper, "mcp").call(finish, { id: key }));
+  await assert.rejects(world.finish(orbit.as(helper, "mcp").call(finish, { id: key })), { code: "person-only" });
+  const { act } = await world.finish(me.call(finish, { id: key }));
   await settle(world, orbit.as(helper, "mcp").call(undo, { act: act! }));
   assert.notEqual(orbit.me.get(notes, key)!.status, "accepted");
+});
+
+test("a yes is for one agent, request and plan, and the resulting act names it", async () => {
+  const { world, orbit, me, make } = await start(), id = await make(), agent = orbit.as(helper, "mcp");
+  await assert.rejects(world.finish(agent.call(stamp, { id }, { key: "here" })), { code: "ask-first" });
+  const question = [...me.all(questions)][0]!;
+  assert.equal(question.by.agent?.id, helper.agent.id);
+  const yes = await world.finish(me.call(agree, { question: question.key }, { press: orbit.press() }));
+  assert.ok(yes.act);
+  await world.run(world.now + 10_000);
+  const options = { key: "here", plan: question.plan.seal };
+  const other = orbit.as({ person: helper.person, agent: { id: "other" } }, "mcp");
+  await assert.rejects(world.finish(other.call(stamp, { id }, options)), { code: "plan-changed" });
+  await assert.rejects(world.finish(agent.call(stamp, { id }, { ...options, key: "there" })), { code: "plan-changed" });
+  const done = await world.finish(agent.call(stamp, { id }, options));
+  assert.equal((await world.finish(orbit.store.log.find(done.act!)))!.cause, yes.act);
+  assert.equal(me.get(notes, id)!.at, question.at);
+  assert.equal([...me.all(questions)].length, 0);
+  await assert.rejects(world.finish(me.call(agree, { question: question.key }, { press: orbit.press() })));
 });
 
 test("R14 a rule that answers later is no yes", async () => {
@@ -64,6 +84,36 @@ test("R15 only the rights of what was really done are asked", async () => {
     guard({ may: ({ operation }) => operation.id === "desk.erase" ? { yes: false, code: "not-allowed", says: words("only a maintainer deletes") } : { yes: true } }),
   ]);
   assert.equal(await settle(world, me.call(both, { title: "x" })), "done");
+});
+
+test("one drag judges the card and both subtasks with one press, or names the stale subtask and writes none", async () => {
+  const id = text(50), card = collection({ id: "card.items", feature: "card.drag", key: { id }, fields: { title: text(50), done: maybe(flag()) }, countsFor: { done: ["title"] } });
+  const base = { feature: "card.drag", name: words("card"), what: words("card"), says: () => "card", does: "write" } as const;
+  const put = operation({ ...base, id: "card.put", input: shape({ id, title: text(50) }), agent: "may", writes: [writes(card, { create: true, fields: ["title"] })] });
+  const judge = operation({ ...base, id: "card.judge", input: shape({ id }), agent: "never", writes: [writes(card, { fields: ["done"] })] });
+  const move = operation({ ...base, id: "board.move", input: shape({ ids: list(id, 10) }), agent: "never", writes: [], with: [judge] });
+  const owner = contract({ id: "card", collections: [card], operations: { put, judge } });
+  const board = contract({ id: "board", needs: [owner], operations: { move } });
+  const { world, orbit, me } = await start([
+    { of: owner, load: async () => ({ default: implement(owner, () => ({ operations: {
+      put(tx, { id, title }) { if (tx.get(card, id)) tx.change(card, id, { title }); else tx.create(card, { title }, { key: id }); },
+      judge(tx, { id }) { tx.change(card, id, { done: true }); },
+    } })) }) },
+    { of: board, load: async () => ({ default: implement(board, () => ({ operations: {
+      move(tx, { ids }) { for (const id of ids) tx.do(judge, { id }); },
+    } })) }) },
+  ]);
+  const ids = ["parent", "first", "second"];
+  for (const id of ids) await world.finish(me.call(put, { id, title: id }));
+  const drawn = () => ids.map(id => me.get(card, id)!.$.revision);
+  const expect = drawn();
+  await world.finish(me.call(put, { id: "second", title: "edited" }));
+  await assert.rejects(world.finish(me.call(move, { ids }, { press: orbit.press() })), { code: "unseen" });
+  await assert.rejects(world.finish(me.call(move, { ids }, { expect: expect.slice(0, 2), press: orbit.press() })), { code: "unseen" });
+  await assert.rejects(world.finish(me.call(move, { ids }, { expect, press: orbit.press() })), (e: any) => e.code === "changed" && JSON.stringify(e.detail).includes("second"));
+  assert.ok(ids.every(id => !me.get(card, id)!.done));
+  await world.finish(me.call(move, { ids }, { expect: drawn(), press: orbit.press() }));
+  assert.ok(ids.every(id => me.get(card, id)!.done));
 });
 
 test("R19 what one device takes from a colleague's vote, the other takes too", async () => {

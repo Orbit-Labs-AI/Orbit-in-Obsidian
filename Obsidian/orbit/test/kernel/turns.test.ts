@@ -153,6 +153,24 @@ test("an asynchronous job waiting for its own key is refused before the timeout"
   assert.equal(result, "loop");
 });
 
+test("work that yields to the window keeps its slot while a silent job releases it", async () => {
+  const world = new World(), of = contract({ id: "jobs", words: { en: "Jobs", zh: "作业" } });
+  const results: string[] = [];
+  const mac = new Device(world, [{ of, load: async () => ({ default: implement(of, context => {
+    void context.work.run({ keys: ["progress"] }, async () => {
+      await world.pause(40_000);
+      await context.work.breathe();
+      await world.pause(40_000);
+      return "finished";
+    }).then(word => results.push(word), error => results.push(error.code));
+    return {};
+  }) }) }]);
+  const orbit = await mac.open();
+  await world.finish(orbit.part(of.id).start());
+  assert.deepEqual(results, ["finished"]);
+  await mac.close();
+});
+
 test("a frozen cleanup cannot hold the next cleanup or quitting hostage", async () => {
   const world = new World(), of = contract({ id: "slow", words: { en: "Slow", zh: "慢" } });
   let done = false;

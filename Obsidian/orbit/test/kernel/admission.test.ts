@@ -6,7 +6,7 @@ import { Device, World } from "../kit/world/world.ts";
 const name = { en: "Records", zh: "记录" };
 const records = collection({ id: "records.rows", feature: "records.change", key: { key: key("record") }, fields: { title: text(100), decision: text(20) } });
 const base = { name, what: name, input: shape({}), says: () => name.en, feature: "records.change" } as const;
-const edit = operation({ ...base, id: "records.rename", does: "write", agent: "may", writes: [writes(records, { fields: ["title"] })], replaces: ["orbit/records/operation/records.edit"] });
+const edit = operation({ ...base, id: "records.rename", does: "write", agent: "may", writes: [writes(records, { fields: ["title"] })], replaces: ["orbit/records/operation/records.edit", "personal/records/operation/records.edit"] });
 const accept = operation({ ...base, id: "records.accept", does: "write", agent: "never", writes: [writes(records, { only: { decision: ["yes"] } })] });
 const add = operation({ ...base, id: "records.create", does: "write", agent: "may", writes: [writes(records, { create: true })] });
 const of = contract({ id: "records", name, what: name, operations: { add, edit, accept }, collections: [records] });
@@ -43,13 +43,13 @@ test("a colleague leaving does not remove their old work from a fresh device", a
   }
 });
 
-test("old and newer names preserve ordinary work without granting an agent personal decisions", async () => {
+test("old names still call the declared operation and arriving decisions show their authors", async () => {
   const world = new World(), author = new Device(world, [rows]);
   const a = await author.open();
   const first = await world.finish(a.me.call(add, {}));
   await assert.rejects(world.finish(a.me.call(edit, {})), /cannot write/);
   const base = { in: records.id, id: "record:one", seen: [first.act!] };
-  const send = (op: string, set: Record<string, string>) => world.finish(a.store.commit({ op, by: { person: "ann", agent: { id: "agent" } }, via: "agent", do: [{ ...base, set, over: Object.fromEntries(Object.keys(set).map(field => [field, [first.act!]])) }] }).saved);
+  const send = (op: string, set: Record<string, string>) => world.finish(a.store.commit({ op, by: { person: "ann", agent: { id: "agent" } }, via: "agent", do: [{ ...base, set, over: Object.fromEntries(Object.keys(set).map(field => [field, [first.act!]])) }] }));
   await send("records.edit", { title: "past" });
   const renamed = await copy(author);
   assert.equal(renamed.me.get(records, "record:one")?.title, "past");
@@ -60,6 +60,7 @@ test("old and newer names preserve ordinary work without granting an agent perso
   await send("records.accept", { decision: "yes" });
   const fresh = await copy(author);
   assert.equal(fresh.me.get(records, "record:one")?.title, "future");
-  assert.equal(fresh.me.get(records, "record:one")?.decision, "");
-  assert.ok(fresh.store.log.unread.size > 0);
+  assert.equal(fresh.named("records.edit").id, edit.id);
+  assert.equal(fresh.me.get(records, "record:one")?.decision, "yes");
+  assert.equal(fresh.me.get(records, "record:one")?.$.last.by.agent?.id, "agent");
 });

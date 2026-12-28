@@ -72,7 +72,7 @@ test("a part that throws, forgets an operation or never ends does not touch the 
     strictEqual([...orbit.store.table(tasks).all()].length, 1);
   }
   const world = new World(6), mac = new Device(world, [...modules, notesPart(async () => ({ default: implement(part, context => {
-    void context.run([], "now", () => new Promise(() => undefined));
+    void context.work.run({ lane: "now" }, () => new Promise(() => undefined)).catch(error => strictEqual(error.code, "too-long"));
     context.defer(() => { throw new Error("fails while leaving"); });
     return { operations: { write: { do: (tx, input) => { tx.add(notes, input); } } } };
   }) }))]), orbit = await mac.open();
