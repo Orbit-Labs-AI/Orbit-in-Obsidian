@@ -18,7 +18,9 @@ Declared in `Obsidian/orbit/src/contracts/document.ts`:
 
 ## Behaviour
 
-- Keys are allocated lazily on first need and never touch vault files.
+- Keys are allocated on first need without writing to vault files. When the vault is available, a missing path or folder cannot get a key.
+- Agents can ask for keys, but cannot report moves, deletions, merges or device snapshots. Each batch uses the paths before the batch, including swaps. The next batch waits for the previous write.
+- Edits update the device snapshot in memory. It is saved after two quiet seconds or when Obsidian sends `leaving`.
 - Live renames and folder moves from Obsidian, external tools, or Orbit modules are recorded in one act; renames arriving from another device (`origin.is === "carrier"`) are never written a second time.
 - On startup, previously seen files missing from disk are matched against new unregistered files using only path structure and file metadata (`bytes`, `changed`), without reading note contents. Clear single-file renames and folder moves keep their keys; ambiguous cases become `deleted` and new.
 - Files synced from other devices that have not reached this device yet report `on-its-way` rather than `deleted`.

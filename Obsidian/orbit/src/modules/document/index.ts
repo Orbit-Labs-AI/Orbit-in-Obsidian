@@ -36,6 +36,11 @@ import {
 
 const SNAPSHOT_SLOT = "latest";
 const MAX_BATCH = 5_000;
+const RECONCILE = "document:reconcile";
+
+function requireHost(tx: Tx): void {
+  if (tx.by.agent) throw new Refusal("not-allowed", { en: "Only the vault can report file changes.", zh: "只有笔记库可以报告文件变更。" });
+}
 
 function makeKey(tx: Tx, device: string, path: string): FileKey {
   for (let attempt = 0; ; attempt++) {
@@ -151,14 +156,25 @@ export default implement(documentModule, context => {
     }
   };
 
-  const scheduleSnapshot = (): void => {
+  const flushSnapshot = async (speaker: Speaker): Promise<void> => {
     if (!snapshotDirty || context.signal.aborted) return;
-    void context.work.once("document:snapshot", "soon", async speaker => {
-      if (!snapshotDirty || context.signal.aborted) return;
-      snapshotDirty = false;
-      const entries = serializeSnapshot(snapshot);
+    const entries = serializeSnapshot(snapshot);
+    snapshotDirty = false;
+    try {
       await speaker.call(saveSnapshot, { entries });
-    });
+    } catch (error) {
+      snapshotDirty = true;
+      throw error;
+    }
+  };
+
+  const scheduleSnapshot = (afterEdit = false): void => {
+    if (!snapshotDirty || context.signal.aborted) return;
+    if (afterEdit) context.work.after(2_000, "snapshot:quiet", () => scheduleSnapshot());
+    else {
+      context.work.forget("snapshot:quiet");
+      context.work.once("snapshot", "soon", flushSnapshot);
+    }
   };
 
   const scheduleMergeDuplicates = (): void => {
@@ -174,7 +190,7 @@ export default implement(documentModule, context => {
     });
   };
 
-  const applyPlan = async (plan: ReconcilePlan, speaker: Speaker): Promise<void> => {
+  const applyPlan = async (plan: ReconcilePlan, speaker: Speaker, afterEdit = false): Promise<void> => {
     const total = plan.moved.length + plan.deleted.length + plan.restored.length + plan.merged.length;
     if (total > 0) {
       if (total <= MAX_BATCH) {
@@ -193,7 +209,7 @@ export default implement(documentModule, context => {
     }
     if (plan.snapshotDirty) {
       snapshotDirty = true;
-      scheduleSnapshot();
+      scheduleSnapshot(afterEdit);
     }
     if (plan.diskTouched && total === 0) {
       notifyWatchers();
@@ -325,17 +341,15 @@ export default implement(documentModule, context => {
     }
   });
 
-  context.hear(filesChanged, async (change, speaker) => {
-    syncIndexFromStore();
-    const plan = planLiveFileChange(change, index, snapshot, vault);
-    await applyPlan(plan, speaker);
-  });
+  context.hear(filesChanged, (change, from) =>
+    context.work.run({ keys: [RECONCILE], lane: "now", from }, async speaker => {
+      syncIndexFromStore();
+      const plan = planLiveFileChange(change, index, snapshot, vault);
+      await applyPlan(plan, speaker, !change.moved.length && change.files.every(entry => entry.is === "changed"));
+    }));
 
-  context.hear(leaving, async (_value, speaker) => {
-    if (!snapshotDirty) return;
-    snapshotDirty = false;
-    await speaker.call(saveSnapshot, { entries: serializeSnapshot(snapshot) });
-  });
+  context.hear(leaving, (_value, from) =>
+    context.work.run({ keys: [RECONCILE, "snapshot"], lane: "now", from }, flushSnapshot));
 
   const startupPlan = planStartupReconciliation(index, snapshot, vault, context.device);
   const startupActAtPlan = lastIndexedAct;
@@ -346,7 +360,7 @@ export default implement(documentModule, context => {
     || startupPlan.merged.length > 0;
   if (startupPlan.snapshotDirty) snapshotDirty = true;
   if (startupHasWrites) {
-    void context.work.once("document:reconcile", "now", async speaker => {
+    void context.work.once(RECONCILE, "now", async speaker => {
       syncIndexFromStore();
       const plan = context.newest(registeredFiles)?.act === startupActAtPlan
         ? startupPlan
@@ -434,6 +448,9 @@ export default implement(documentModule, context => {
             en: "A folder cannot have a file key.",
             zh: "文件夹不能分配文件编号。",
           });
+        }
+        if (vault && !findFileInfo(vault, clean)) {
+          throw new Refusal("missing", { en: "No file exists at this path.", zh: "该路径下没有文件。" });
         }
         const existing = liveKeyInTx(tx, clean);
         if (existing) {
@@ -524,6 +541,7 @@ export default implement(documentModule, context => {
       },
 
       updateRegister(tx, input) {
+        requireHost(tx);
         syncIndexFromStore();
         let movedCount = 0;
         let deletedCount = 0;
@@ -613,6 +631,7 @@ export default implement(documentModule, context => {
       },
 
       saveSnapshot(tx, { entries }) {
+        requireHost(tx);
         if (tx.get(fileSnapshot, SNAPSHOT_SLOT)) {
           tx.change(fileSnapshot, SNAPSHOT_SLOT, { entries });
         } else {
