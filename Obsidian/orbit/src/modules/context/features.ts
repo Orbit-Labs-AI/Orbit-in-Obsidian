@@ -5,7 +5,7 @@ export const features = [
     id: "context.budget",
     zh: "按字数限额优先裁剪上下文",
     en: "Bound context packet by one character limit",
-    what: "Keeps the request and primary passage first, adds nearest context in whole units within one caller-supplied character limit, and names what did not fit without cutting mid-sentence.",
+    what: "Counts the entire packet, citations and omissions included, and takes whole units nearest the chosen passage before more distant context.",
   },
   {
     id: "context.freshness",
@@ -17,12 +17,12 @@ export const features = [
     id: "context.pack",
     zh: "组装本地请求上下文包",
     en: "Pack context for one local request",
-    what: "Builds a typed, citable list of sources from notes, passages, tables, comment threads, tasks and projects for one local Ask.",
+    what: "Reads notes, passages, tables, discussions, tasks and projects as the caller and gives each source a citation for one local Ask.",
   },
   {
     id: "context.privacy",
     zh: "标记私密来源并保护可见范围",
     en: "Mark private sources and enforce visibility",
-    what: "Labels private notes and records so a later writer never copies them into a shared place, and omits disallowed sources without disclosing their title or content.",
+    what: "Checks record privacy in the caller’s view and keeps private sources for the owner’s own request, without naming them in shared sources.",
   },
 ] as const satisfies readonly Feature<"context">[];

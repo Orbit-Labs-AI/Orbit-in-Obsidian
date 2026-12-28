@@ -1,128 +1,16 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { commentModule, createComment, replyTo } from "../../../src/contracts/comment.ts";
-import {
-  contextModule, packContext, privacy,
-  type Ask, type ContextPacket, type PrivacyClassifier, type Visibility,
-} from "../../../src/contracts/context.ts";
-import { detailModule } from "../../../src/contracts/detail.ts";
-import { documentModule, ensureFile, files } from "../../../src/contracts/document.ts";
-import { editorModule } from "../../../src/contracts/editor.ts";
-import { asks, type Handle } from "../../../src/contracts/mention.ts";
-import { createProject, projectModule } from "../../../src/contracts/project.ts";
-import { createTask, taskModule } from "../../../src/contracts/task.ts";
-import {
-  contract, digest, give, implement, offer, switchModule,
-  type By, type Guard, type Key, type Module, type Operation, type Options, type Setup,
-} from "../../../src/kernel/index.ts";
-import { createCommentModule } from "../../../src/modules/comment/index.ts";
+import { createComment, replyTo } from "../../../src/contracts/comment.ts";
+import { createProject } from "../../../src/contracts/project.ts";
 import { parse } from "../../../src/shared/markdown/parser.ts";
 import { placeOf, spotOf } from "../../../src/shared/markdown/place.ts";
-import { Device, World } from "../../kit/world/world.ts";
-import { VaultFiles } from "../document/harness.ts";
-
-async function openEdgeHarness(options: {
-  readonly person?: string;
-  readonly workspace?: "solo" | "team";
-  readonly classify?: (target: Key, path?: string) => Visibility;
-  readonly guard?: Guard;
-} = {}) {
-  const world = new World(77);
-  const person = options.person ?? "me";
-  const workspace = options.workspace ?? "solo";
-  const vault = new VaultFiles(() => Math.floor(world.now), () => undefined);
-
-  const extra: Module[] = [];
-  if (options.classify) {
-    const c = contract({
-      id: "edge-privacy",
-      name: { zh: "边界隐私", en: "Edge privacy" },
-      gives: [give(privacy, { id: "edge-privacy.classifier", feature: "context.privacy", data: {} })],
-    });
-    extra.push({
-      of: c,
-      load: async () => ({
-        default: implement(c, () => ({
-          gives: {
-            "edge-privacy.classifier": {
-              classify: (target: Key, path?: string) => options.classify!(target, path),
-            } satisfies PrivacyClassifier,
-          },
-        })),
-      }),
-    });
-  }
-  if (options.guard) {
-    const c = contract({
-      id: "edge-guard",
-      guards: true,
-      name: { zh: "边界权限", en: "Edge guard" },
-    });
-    extra.push({
-      of: c,
-      load: async () => ({
-        default: implement(c, () => ({ guard: options.guard! })),
-      }),
-    });
-  }
-
-  const allModules: Module[] = [
-    { of: detailModule, load: () => import("../../../src/modules/detail/index.ts") },
-    { of: documentModule, load: () => import("../../../src/modules/document/index.ts") },
-    { of: editorModule, load: () => import("../../../src/modules/editor/index.ts") },
-    { of: projectModule, load: () => import("../../../src/modules/project/index.ts") },
-    { of: taskModule, load: () => import("../../../src/modules/task/index.ts") },
-    { of: commentModule, load: async () => ({ default: createCommentModule({ privacy: () => "shared" }) }) },
-    { of: contextModule, load: () => import("../../../src/modules/context/index.ts") },
-    ...extra,
-  ];
-
-  class EdgeDevice extends Device {
-    override setup(): Setup {
-      return {
-        ...super.setup(),
-        workspace: { kind: workspace, name: workspace === "solo" ? "Solo" : "Team" },
-        services: [offer(files, vault.service)],
-      };
-    }
-  }
-
-  const device = new EdgeDevice(world, allModules, person);
-  const orbit = await device.open();
-  for (const mod of allModules) await world.finish(orbit.part(mod.of.id).start());
-
-  const call = <I, O>(op: Operation<I, O, any>, input: I, callOptions: Options = {}) =>
-    world.finish(orbit.me.call(op, input, callOptions));
-  const as = (by: By) => <I, O>(op: Operation<I, O, any>, input: I, callOptions: Options = {}) =>
-    world.finish(orbit.as(by, "agent").call(op, input, callOptions));
-  const addNote = async (path: string, text: string) => {
-    vault.seed(path, text);
-    return (await call(ensureFile, { path })).out.file;
-  };
-  return { world, device, orbit, vault, call, as, addNote, close: () => device.close() };
-}
-
-function makeAsk(
-  words: string,
-  about: readonly [Handle, ...Handle[]],
-  options: { readonly asker?: string; readonly toPerson?: string } = {},
-): Ask {
-  const asker = options.asker ?? "me";
-  const toPerson = options.toPerson ?? asker;
-  return asks({
-    key: `edge:${digest(words + JSON.stringify(about))}`,
-    asker,
-    words,
-    names: [],
-    to: [{ agent: { person: toPerson, agent: "alphaino" }, wish: null }],
-    about,
-    answer: "reply",
-  })[0]!;
-}
+import { makeAsk, openHarness } from "./harness.ts";
+import type { ContextPacket } from "../../../src/contracts/context.ts";
+import { createTask, taskModule } from "../../../src/contracts/task.ts";
+import { digest, switchModule, type Key } from "../../../src/kernel/index.ts";
 
 function assertInvariants(packet: ContextPacket): void {
-  const sum = packet.words.length + packet.sources.reduce((acc, s) => acc + s.chars, 0);
-  assert.equal(packet.used, sum);
+  assert.equal(packet.used, JSON.stringify(packet).length);
   assert.ok(packet.used <= packet.limit);
   assert.equal(packet.hasPrivate, packet.sources.some(s => s.private));
   for (const item of packet.omitted) {
@@ -135,7 +23,7 @@ function assertInvariants(packet: ContextPacket): void {
 }
 
 test("whole 500 KB file handle fits leading whole blocks without mid-sentence cuts and names omitted tail", { tags: ["context.budget"] }, async () => {
-  const env = await openEdgeHarness();
+  const env = await openHarness();
   try {
     const blocks = Array.from(
       { length: 700 },
@@ -147,7 +35,7 @@ test("whole 500 KB file handle fits leading whole blocks without mid-sentence cu
     const ask = makeAsk("@AlphainO summarize", [
       { on: { to: "file", file }, seen: digest(body), words: null, why: "here" },
     ]);
-    const { out: packet } = await env.call(packContext, { ask, limit: 1_500 });
+    const packet = await env.pack(ask, 1_500);
     assertInvariants(packet);
     assert.equal(packet.sources.length, 1);
     assert.equal(packet.sources[0]!.kind, "note");
@@ -160,7 +48,7 @@ test("whole 500 KB file handle fits leading whole blocks without mid-sentence cu
 });
 
 test("single atomic block larger than remaining budget is omitted as too-long instead of sliced mid-sentence", { tags: ["context.budget"] }, async () => {
-  const env = await openEdgeHarness();
+  const env = await openHarness();
   try {
     const hugeParagraph = "Alpha ".repeat(300) + "end.";
     const file = await env.addNote("Docs/Atomic.md", hugeParagraph);
@@ -169,7 +57,7 @@ test("single atomic block larger than remaining budget is omitted as too-long in
     const ask = makeAsk("@AlphainO check", [
       { on: { to: "place", place }, seen: null, words: null, why: "here" },
     ]);
-    const { out: packet } = await env.call(packContext, { ask, limit: 300 });
+    const packet = await env.pack(ask, 300);
     assertInvariants(packet);
     assert.equal(packet.sources.length, 0);
     const omitted = packet.omitted.find(o => o.why === "too-long");
@@ -180,7 +68,7 @@ test("single atomic block larger than remaining budget is omitted as too-long in
 });
 
 test("ambiguous duplicated passage is omitted as changed rather than guessed", { tags: ["context.freshness"] }, async () => {
-  const env = await openEdgeHarness();
+  const env = await openHarness();
   try {
     const v1 = [
       "# Log",
@@ -214,7 +102,7 @@ test("ambiguous duplicated passage is omitted as changed rather than guessed", {
     const ask = makeAsk("@AlphainO which one?", [
       { on: { to: "place", place }, seen: digest(v1), words: tree1.source(mid), why: "here" },
     ]);
-    const { out: packet } = await env.call(packContext, { ask, limit: 4_000 });
+    const packet = await env.pack(ask, 4_000);
     assertInvariants(packet);
     assert.equal(packet.sources.length, 0);
     const omitted = packet.omitted.find(o => o.address === place);
@@ -226,7 +114,7 @@ test("ambiguous duplicated passage is omitted as changed rather than guessed", {
 });
 
 test("huge table under tight budget preserves header and whole rows and names omitted rows", { tags: ["context.budget", "context.pack"] }, async () => {
-  const env = await openEdgeHarness();
+  const env = await openHarness();
   try {
     const rows = [
       "| Region | Metric | Value |",
@@ -241,7 +129,7 @@ test("huge table under tight budget preserves header and whole rows and names om
     const ask = makeAsk("@AlphainO inspect latency", [
       { on: { to: "place", place }, seen: digest(note), words: null, why: "here" },
     ]);
-    const { out: packet } = await env.call(packContext, { ask, limit: 500 });
+    const packet = await env.pack(ask, 850);
     assertInvariants(packet);
     const tableSrc = packet.sources.find(s => s.kind === "table");
     assert.ok(tableSrc);
@@ -254,7 +142,7 @@ test("huge table under tight budget preserves header and whole rows and names om
 });
 
 test("long comment thread under tight budget keeps root, focal comment, and newest replies and names omitted ones", { tags: ["context.budget", "context.pack"] }, async () => {
-  const env = await openEdgeHarness();
+  const env = await openHarness();
   try {
     const { out: { tasks: [taskKey] } } = await env.call(createTask, { title: "Audit budget" });
     const first = await env.call(createComment, { on: { item: taskKey! }, text: "Root question about Q4 totals." });
@@ -271,12 +159,12 @@ test("long comment thread under tight budget keeps root, focal comment, and newe
     const ask = makeAsk("@AlphainO review reply 3", [
       { on: { to: "item", item: focalComment }, seen: null, words: null, why: "here" },
     ]);
-    const { out: packet } = await env.call(packContext, { ask, limit: 1_200 });
+    const packet = await env.pack(ask, 1_550);
     assertInvariants(packet);
     const threadSrc = packet.sources.find(s => s.kind === "thread");
     assert.ok(threadSrc);
     assert.match(threadSrc.text, /Root question/);
-    assert.match(threadSrc.text, /[focus]/);
+    assert.match(threadSrc.text, /\[focus\]/);
     assert.match(threadSrc.text, /Reply 8:/);
     assert.ok(packet.omitted.some(o => o.kind === "thread" && o.why === "too-long"));
 
@@ -286,7 +174,7 @@ test("long comment thread under tight budget keeps root, focal comment, and newe
       "parent task must either fit or be explicitly named as too-long",
     );
 
-    const { out: roomy } = await env.call(packContext, { ask, limit: 4_000 });
+    const roomy = await env.pack(ask, 4_000);
     assertInvariants(roomy);
     const parentTask = roomy.sources.find(s => s.kind === "task" && s.address === taskKey);
     assert.ok(parentTask, "comment on a task must pull the task as parent when budget allows");
@@ -302,7 +190,7 @@ test("team workspace defaults unknown note visibility to private and hides forbi
   let hiddenParent: Key<"task"> | undefined;
   let hiddenProject: Key<"project"> | undefined;
 
-  const env = await openEdgeHarness({
+  const env = await openHarness({
     person: "alice",
     workspace: "team",
     guard: {
@@ -321,10 +209,7 @@ test("team workspace defaults unknown note visibility to private and hides forbi
     const ownerAsk = makeAsk("@AlphainO read draft", [
       { on: { to: "file", file }, seen: null, words: null, why: "here" },
     ], { asker: "alice", toPerson: "alice" });
-    const { out: ownerPacket } = await env.as({ person: "alice", agent: { id: "alphaino" } })(packContext, {
-      ask: ownerAsk,
-      limit: 4_000,
-    });
+    const ownerPacket = await env.pack(ownerAsk, 4_000, env.orbit.as({ person: "alice", agent: { id: "alphaino" } }, "agent"));
     assertInvariants(ownerPacket);
     assert.equal(ownerPacket.hasPrivate, true, "unclassified team note fails closed as private");
     assert.equal(ownerPacket.sources[0]!.private, true);
@@ -338,10 +223,7 @@ test("team workspace defaults unknown note visibility to private and hides forbi
     const bobAsk = makeAsk("@AlphainO check PublicSubtask", [
       { on: { to: "item", item: child! }, seen: null, words: null, why: "here" },
     ], { asker: "bob", toPerson: "bob" });
-    const { out: bobPacket } = await env.as({ person: "bob", agent: { id: "alphaino" } })(packContext, {
-      ask: bobAsk,
-      limit: 4_000,
-    });
+    const bobPacket = await env.pack(bobAsk, 4_000, env.orbit.as({ person: "bob", agent: { id: "alphaino" } }, "agent"));
     assertInvariants(bobPacket);
     const dumped = JSON.stringify(bobPacket);
     assert.doesNotMatch(dumped, new RegExp(hiddenParentTitle));
@@ -352,7 +234,7 @@ test("team workspace defaults unknown note visibility to private and hides forbi
 });
 
 test("deduplicates repeated handles keeping highest priority, supports selected words, and respects switched-off modules", { tags: ["context.pack", "context.privacy"] }, async () => {
-  const env = await openEdgeHarness();
+  const env = await openHarness();
   try {
     const note = "# Notes\n\nTotal cost is 42,000 yuan for the whole cluster.";
     const file = await env.addNote("Notes/Cost.md", note);
@@ -366,7 +248,7 @@ test("deduplicates repeated handles keeping highest priority, supports selected 
       { on: { to: "place", place: wordPlace }, seen: null, words: "42,000 yuan", why: "here" },
       { on: { to: "place", place: wordPlace }, seen: null, words: "42,000 yuan", why: "chosen" },
     ]);
-    const { out: packet } = await env.call(packContext, { ask, limit: 4_000 });
+    const packet = await env.pack(ask, 4_000);
     assertInvariants(packet);
     const passages = packet.sources.filter(s => s.kind === "passage");
     assert.equal(passages.length, 1);
@@ -378,7 +260,7 @@ test("deduplicates repeated handles keeping highest priority, supports selected 
     const offAsk = makeAsk("@AlphainO check task while module off", [
       { on: { to: "item", item: taskKey! }, seen: null, words: null, why: "here" },
     ]);
-    const { out: offPacket } = await env.call(packContext, { ask: offAsk, limit: 4_000 });
+    const offPacket = await env.pack(offAsk, 4_000);
     assertInvariants(offPacket);
     assert.equal(offPacket.sources.length, 0);
     assert.equal(offPacket.omitted[0]!.why, "not-allowed");

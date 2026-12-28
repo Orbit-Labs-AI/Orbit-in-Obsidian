@@ -2,18 +2,23 @@ import { MemoryStorage, type StorageWrite } from "@earendil-works/pi-durable";
 import { alphainoModule } from "../../../src/contracts/alphaino.ts";
 import { answering, answers, type Answering } from "../../../src/contracts/answer.ts";
 import { commentModule, commentOf, comments, createComment, threads, type CommentKey } from "../../../src/contracts/comment.ts";
-import { contextModule, type ContextPacket } from "../../../src/contracts/context.ts";
+import { contextModule, packer, type ContextPacket } from "../../../src/contracts/context.ts";
 import { modelDoor } from "../../../src/contracts/door.ts";
 import { requests } from "../../../src/contracts/agent.ts";
 import type { NewRequest } from "../../../src/contracts/mention.ts";
 import { workers } from "../../../src/contracts/services.ts";
-import { implement, offer, type Key, type Module } from "../../../src/kernel/index.ts";
+import { contract, give, implement, offer, type Key, type Module } from "../../../src/kernel/index.ts";
 import { createCommentModule } from "../../../src/modules/comment/index.ts";
 import { createWorker } from "../../../src/workers/alphaino/owner.ts";
 import { createFakeWorkers, type FakeWorkerBehavior, type FakeWorkers } from "../../kit/services/workers.ts";
 import { Device } from "../../kit/world/world.ts";
 import { Bench, TASK } from "../agent/bench.ts";
 import { doorPart, StandInDoor } from "./door.ts";
+
+const packetPart = (packet: () => ContextPacket): Module => {
+  const of = contract({ id: "standinpacket", points: [packer], gives: [give(packer, { id: "standinpacket.packet", feature: "context.pack", data: {} })] });
+  return { of, load: async () => ({ default: implement(of, () => ({ gives: { "standinpacket.packet": { pack: async () => packet() } } })) }) };
+};
 
 class Disk extends MemoryStorage {
   readonly writes: (readonly StorageWrite[])[] = [];
@@ -41,7 +46,7 @@ export class Lab extends Bench {
     super({ programs: 0, more: [
       { of: alphainoModule, load: () => import("../../../src/modules/alphaino/index.ts") },
       { of: commentModule, load: async () => ({ default: createCommentModule({ privacy: () => "shared" }) }) },
-      { of: contextModule, load: packet ? async () => ({ default: implement(contextModule, () => ({ operations: { packContext: async () => packet() } })) }) : () => import("../../../src/modules/context/index.ts") },
+      packet ? packetPart(packet) : { of: contextModule, load: () => import("../../../src/modules/context/index.ts") },
       doorPart(door, [modelDoor]), ...more,
     ] });
     this.door = door;
