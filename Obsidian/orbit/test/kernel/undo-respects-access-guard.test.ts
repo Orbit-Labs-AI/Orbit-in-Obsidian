@@ -35,6 +35,24 @@ test("before judging a change the guard can read a collection whose module has n
   assert.equal(started, false);
 });
 
+test("a broken reads declaration refuses writes and saved answers without exposing the error", { tags: ["ops.check-access"] }, async () => {
+  const access = contract({ id: "access", name: words("access"), guards: true });
+  let reads: () => unknown = () => [];
+  const { world, me, orbit } = await start([drive(access, () => ({
+    guard: { reads: () => reads(), sees: () => true, may: () => ({ yes: true }) },
+  }))]);
+  const write = (key: string) => world.finish(me.call(add, { title: "one" }, { key }));
+  await write("saved");
+  const broken = new Error("private rule failure");
+  for (reads of [() => { throw broken; }, () => [null], () => new Promise(() => {}), () => Promise.reject(broken)]) {
+    for (const call of [() => write("new"), () => write("saved"), () => world.finish(me.became(add, "saved"))]) {
+      await assert.rejects(call(), { code: "forbidden", message: "rights cannot be checked" });
+    }
+  }
+  assert.ok(orbit.problems.some(p => p.where === access.id && p.error === broken));
+  assert.equal([...me.all(notes)].length, 1);
+});
+
 test("a saved answer is checked for visibility, not for permission to make the same change again", { tags: ["ops.check-access"] }, async () => {
   const access = contract({ id: "access", name: words("access"), guards: true });
   let changed = false, visible = true, past = 0;

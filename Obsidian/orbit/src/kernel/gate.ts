@@ -334,24 +334,31 @@ export class Gate {
   async openForSight(of: AnyCollection) {
     await this.#store.load(of);
     if (this.#store.table(of).rows.size) {
-      const opened = this.#openRules([{ in: of.id }]);
+      const opened = this.#openRules([{ in: of.id }], true);
       if (opened) { await opened; this.#store.refresh(); }
     }
   }
 
-  #openRules(changes: readonly Pick<Change, "in">[]) {
+  #openRules(changes: readonly Pick<Change, "in">[], warming = false) {
     if (!this.#guards.length || !changes.length) return;
     const cold = new Set<AnyCollection>();
     for (const name of new Set(changes.map(c => c.in))) {
       const of = this.#find(name);
       if (!of) continue;
       if (!this.#store.has(of)) cold.add(of);
-      for (const home of this.#guards) if (home.on) {
+      for (const home of this.#guards) if (home.on) try {
         const guard = home.living?.guard;
-        for (const read of guard?.reads?.(of) ?? []) {
-          if (this.#find(read.id) !== read) throw new Refusal("failed", "unknown collection in access rule");
+        if (!guard?.reads) continue;
+        const reads: unknown = guard.reads(of);
+        if (reads instanceof Promise) void reads.catch(error => this.#report(home.id, error));
+        if (!Array.isArray(reads)) throw new Error("access reads must be a list");
+        for (const read of reads) {
+          if (!read || this.#find(read.id) !== read) throw new Error("unknown collection in access rule");
           if (!this.#store.has(read)) cold.add(read);
         }
+      } catch (error) {
+        this.#report(home.id, error);
+        if (!warming) throw new Refusal("forbidden", { en: "rights cannot be checked", zh: "无法检查权限" });
       }
     }
     if (cold.size) return Promise.all([...cold].map(of => this.#store.load(of)));
