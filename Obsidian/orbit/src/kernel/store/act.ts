@@ -91,8 +91,8 @@ export const parents = (change: Change): ActId[] => [
   ...Object.values(change.for ?? {}).flatMap(about => Object.values(about).flat().filter(id => id !== "this" && !id.startsWith("?"))),
 ];
 
-export const canonical = (value: unknown): string => Array.isArray(value) ? "[" + value.map(canonical).join(",") + "]" : plain(value) ?
-  "{" + Object.keys(value).sort().map(key => JSON.stringify(key) + ":" + canonical(value[key])).join(",") + "}" : JSON.stringify(value);
+export const canonical = (value: unknown): string => Array.isArray(value) ? "[" + Array.from(value, item => canonical(item ?? null)).join(",") + "]" : plain(value) ?
+  "{" + Object.keys(value).filter(key => value[key] !== undefined).sort().map(key => JSON.stringify(key) + ":" + canonical(value[key])).join(",") + "}" : JSON.stringify(value);
 
 export const splitId = (id: ActId): [writer: string, number: number] => {
   const dot = id.lastIndexOf(".");

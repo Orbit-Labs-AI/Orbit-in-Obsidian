@@ -5,7 +5,7 @@ import type { Host } from "./store/host.ts";
 import { collection, type AnyCollection, type Archive, type Look, type Revision } from "./store/record.ts";
 import { Refusal, text, type Words } from "./store/schema.ts";
 import type { Store } from "./store/store.ts";
-import { agree, expired, questions, resolveConflict, stopWaiting, undo } from "./own.ts";
+import { agree, expired, questions, resolveConflict, stopWaiting, switchModule, undo } from "./own.ts";
 import { freeze, GONE, ORDER, same } from "./store/table.ts";
 import { reviewed, Tx } from "./store/tx.ts";
 import type { Work } from "./work.ts";
@@ -24,7 +24,7 @@ export interface Done<O> { readonly out: O; readonly plan?: Plan; readonly act?:
 
 export type Outcome<O> = { readonly is: "never" } | { readonly is: "uncertain" } | { readonly is: "done"; readonly out: O; readonly act: ActId | null };
 const request = (store: Store, by: By, key: string) => store.hash([by.person, by.agent?.id ?? null, key]);
-const privateRead = () => new Refusal("not-allowed", "this record is private");
+const privateRead = () => new Refusal("missing", { en: "The record is not here.", zh: "找不到这条记录。" });
 const reaches = collection({ id: "ops.reaches", feature: "ops.dispatch", place: "device", key: { id: text(80) },
   fields: { op: text(200), sum: text(80), answer: text(5_000_000) } });
 export interface Eye extends Look, Archive {
@@ -200,14 +200,14 @@ export class Gate {
     return { yes: true };
   }
 
-  sees(by: By, of: Collection<any>, id: string): boolean {
+  sees(by: By, of: Collection<any>, id: string, disabling?: string): boolean {
     if (of === questions) {
       const key = questions.key.key.check(id);
       const row = key.ok && this.#store.lookUp.get(questions, key.value);
       if (!row || row.by.person !== by.person || (by.agent && by.agent.id !== row.by.agent?.id) || expired(row.at, this.#host.clock.now())) return false;
     }
     return this.#guards.every(home => {
-      if (!home.on) return true;
+      if (!home.on || (!home.living && home.id === disabling)) return true;
       try {
         if (home.living?.guard) {
           const result: unknown = home.living.guard.sees(by, of, id);
@@ -258,15 +258,20 @@ export class Gate {
   #effects(caller: Caller, invoked: Map<Operation, unknown>, changes: readonly Change[], special: boolean, pressed: boolean, hasSeen: (name: string, key: string) => boolean): boolean {
     const personal = !caller.by.agent && (caller.via === "window" || caller.via === "note");
     let asks = false;
-    const need = (op: Operation, input?: unknown) => {
-      allow(invoked.has(undo) && op !== undo ? this.#available(caller, op) : this.may(caller, op, input, changes));
+    const need = (op: Operation, input?: unknown, reversed = false) => {
+      allow(reversed ? this.#available(caller, op) : this.may(caller, op, input, changes));
       if (op.agent === "asks") asks = true;
       if (op.agent === "never" && !("legacy" in op) && !pressed) throw new Refusal("person-only", "a personal confirmation is required");
     };
-    for (const [op, input] of invoked) need(op, input);
+    const toggle = invoked.get(switchModule) as { module: string; on: boolean } | undefined;
+    const disabling = toggle?.on === false ? toggle.module : undefined;
     for (const change of changes) {
       const of = this.#find(change.in);
-      if (!of || (special && !this.sees(caller.by, of, change.id))) throw privateRead();
+      if (!of || (!change.made && !this.sees(caller.by, of, change.id, disabling))) throw privateRead();
+    }
+    for (const [op, input] of invoked) need(op, input, invoked.has(undo) && op !== undo);
+    for (const change of changes) {
+      const of = this.#find(change.in)!;
       const rules = this.#rules.get(change.in) ?? [], direct = rules.filter(([op]) => invoked.has(op));
       const legacy = [...invoked.keys()].some(op => "legacy" in op && !("writes" in op) && op.does !== "read");
       const allowed = (ok: boolean, path: string) => {
@@ -276,7 +281,7 @@ export class Gate {
       const requireOne = (options: typeof rules) => {
         const choices = options.map(([op]) => op);
         const best = choices.find(op => op.agent === "may") ?? choices.find(op => op.agent === "asks") ?? choices[0];
-        if (best && !invoked.has(best)) need(best);
+        if (best && (!invoked.has(best) || invoked.has(undo))) need(best);
       };
       for (const [path, value] of Object.entries(change.set)) {
         const field = path.startsWith(ORDER) ? path.slice(ORDER.length) : path.split("/")[0]!;
@@ -354,12 +359,12 @@ export class Gate {
       (!binding || (caller.via === "note" && !options.dry && options.plan === binding.note));
     if (!pressed && (caller.via === "note" || (operation.agent === "never" && !("legacy" in operation) && !options.dry))) throw new Refusal("person-only", "a personal confirmation is required");
     if (operation === resolveConflict && !options.expect) throw new Refusal("unseen", "review the alternatives first");
+    if (!this.#store.ready && (operation.does === "write" || options.key)) await this.#store.look();
     if (!options.key) return this.#run(found.home, operation, input, caller, options, call, undefined, undefined, pressed);
 
     const [key, sum] = await Promise.all([request(this.#store, caller.by, options.key), this.#store.hash([operation.id, input])]);
     if (caller.skipped?.has(key)) return { out: undefined as O, again: true };
     const differs = (): never => { throw new Refusal("reused", "this key was used for another call", { key: options.key }); };
-    if (!this.#store.ready) await this.#store.look();
     const replay = async (done: Done<O>): Promise<Done<O>> => {
       if (done.act && !await this.#access(caller, operation, done.act, input)) throw new Refusal("missing", "the saved answer is not available");
       if (call.stopped) throw new Refusal("cancelled", "stopped");

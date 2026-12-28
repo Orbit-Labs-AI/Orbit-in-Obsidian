@@ -10,7 +10,7 @@ import { phone } from "../../../src/platform/host/disk.ts";
 import { kernel, type Host } from "../../../src/platform/host/kernel.ts";
 import { owner } from "../../../src/platform/host/owner.ts";
 import { offline, projection, recover } from "../../../src/platform/host/storage.ts";
-import { Orbit, switchModule, type Name } from "../../../src/kernel/index.ts";
+import { leaving, Orbit, switchModule, type Name } from "../../../src/kernel/index.ts";
 import { Disk as Memory, Time } from "../../kernel/store/disk.ts";
 
 async function folder(t: TestContext) {
@@ -95,8 +95,7 @@ test("a different vault in the old folder cannot open its predecessor's drafts",
   await mkdir(path);
   const replacement = await owner(place(path), life.signal, () => {});
   const leaked = (await replacement.local.read(["draft"])).has("draft");
-  assert.equal(replacement.registration?.offer?.from, path);
-  assert.equal(replacement.registration?.offer?.samePath, true);
+  assert.equal(replacement.registration?.offer, undefined, "a new empty vault must not be asked to restore a previous one");
   await replacement.close();
   const original = await owner(place(parked), life.signal, () => {});
   assert.equal((await original.local.read(["draft"])).get("draft"), "private");
@@ -241,17 +240,36 @@ test("small files stay while another device shares the folder and nothing proves
   assert.equal(names.filter(name => !name.startsWith("joined.")).length, 20);
 });
 
-async function plugin(t: TestContext) {
+async function plugin(t: TestContext, adapter?: ReturnType<typeof obsidian>) {
+  const document = Object.assign(new EventTarget(), { documentElement: { style: {} } });
+  Object.assign(globalThis, { window: Object.assign(new EventTarget(), { document }), document, requestAnimationFrame: setImmediate, cancelAnimationFrame: clearImmediate });
+  t.after(() => {
+    Reflect.deleteProperty(globalThis, "window");
+    Reflect.deleteProperty(globalThis, "document");
+    Reflect.deleteProperty(globalThis, "requestAnimationFrame");
+    Reflect.deleteProperty(globalThis, "cancelAnimationFrame");
+  });
   const hooks = registerHooks({
     resolve: (name, context, next) => name === "obsidian" ? { url: "stub:obsidian", shortCircuit: true } : next(name, context),
-    load: (url, context, next) => url === "stub:obsidian" ? { format: "module", shortCircuit: true, source: "export class Plugin { constructor(app) { this.app = app; } registerEvent() {} } export class Notice {} export const getLanguage = () => 'en'; export const Platform = { isMobile: true };" } : next(url, context),
+    load: (url, context, next) => url === "stub:obsidian" ? { format: "module", shortCircuit: true, source: "export class Plugin { constructor(app) { this.app = app; } registerEvent() {} registerEditorExtension() {} } export class MarkdownView {} export const editorInfoField = {}; export class Notice {} export const getLanguage = () => 'en'; export const Platform = { isMobile: true };" } : next(url, context),
   });
   t.after(() => hooks.deregister());
   const { default: OrbitPlugin } = await import("../../../src/main.ts");
   const never = new Promise<never>(() => {}), asked = Promise.withResolvers<void>();
-  const app = { appId: "vault", workspace: { on() {} }, vault: { on() {}, offref() {}, adapter: { stat() { asked.resolve(); return never; } } } };
-  const orbit = new (OrbitPlugin as unknown as new (app: unknown) => { onload(): Promise<void>; close(): Promise<void> })(app);
-  return { orbit, asked: asked.promise };
+  const quitting: ((tasks: { add(task: () => Promise<void>): void }) => void)[] = [];
+  const workspace = {
+    on(name: string, hear: typeof quitting[number]) { if (name === "quit") quitting.push(hear); },
+    offref() {},
+    onLayoutReady(ready: () => void) { ready(); },
+  };
+  const app = { appId: "vault", workspace, vault: { on() {}, offref() {}, getAllLoadedFiles() { return []; }, adapter: adapter ?? { stat() { asked.resolve(); return never; } } } };
+  const orbit = new (OrbitPlugin as unknown as new (app: unknown) => { onload(): Promise<void>; close(): Promise<void>; ready?: Promise<void>; running?: { orbit: Orbit } })(app);
+  const quit = async () => {
+    const tasks: Promise<void>[] = [];
+    for (const hear of quitting) hear({ add: task => { tasks.push(task()); } });
+    await Promise.all(tasks);
+  };
+  return { orbit, asked: asked.promise, quit };
 }
 
 const within = (ms: number, work: Promise<unknown>) => {
@@ -261,12 +279,31 @@ const within = (ms: number, work: Promise<unknown>) => {
   return promise;
 };
 
+test("when Obsidian quits, words that are not saved yet are kept before Orbit closes", async t => {
+  profile(t);
+  const adapter = obsidian(), { orbit, quit } = await plugin(t, adapter);
+  await orbit.onload();
+  await orbit.ready;
+  assert.ok(orbit.running, "Orbit runs");
+  const running = orbit.running.orbit, { me } = running;
+  let open = false;
+  me.on(leaving, async () => {
+    await Promise.resolve();
+    open = !me.signal.aborted;
+    await me.call(switchModule, { module: "unsaved-words", on: false, for: "person" }, { press: running.press() });
+  });
+  await quit();
+  const names = await Promise.all((await adapter.list("Orbit/log")).folders.map(folder => adapter.list(folder)));
+  const kept = await Promise.all(names.flatMap(({ files }) => files).map(file => adapter.read(file)));
+  assert.deepEqual({ open, kept: kept.some(text => text.includes("unsaved-words")), closed: me.signal.aborted }, { open: true, kept: true, closed: true });
+});
+
 test("a disk that does not answer keeps neither Obsidian from opening nor from quitting", async t => {
   profile(t);
   const { orbit, asked } = await plugin(t), opening = orbit.onload();
   opening.catch(() => {});
   const opened = await within(1_000, opening);
-  await asked;
+  assert.equal(await within(2000, asked), "done", "startup reached the deliberately stalled adapter");
   const quit = await within(6_000, orbit.close());
   assert.deepEqual({ opened, quit }, { opened: "done", quit: "done" });
 });
