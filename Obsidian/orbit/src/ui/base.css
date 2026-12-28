@@ -89,7 +89,7 @@
     }
   }
 
-  .orbit-layer:is([data-kind="popover"], [data-kind="menu"]) {
+  .orbit-layer:is([data-kind="popover"], [data-kind="menu"], [data-kind="message"]) {
     --orbit-ground: var(--menu-background);
     --orbit-line: var(--menu-border-color);
     --orbit-shadow: var(--menu-shadow);
@@ -180,13 +180,17 @@
     font-size: var(--orbit-side);
     overflow-wrap: anywhere;
     pointer-events: none;
+    box-shadow: var(--shadow-s);
   }
 
   .orbit-layer[data-kind="message"] {
-    inset-block-end: 24px;
-    inset-inline: 0;
-    margin-inline: auto;
-    padding: 8px 12px;
+    z-index: var(--layer-notice);
+    padding: 0;
+    border: 0;
+    background: none;
+    box-shadow: none;
+    overflow: visible;
+    pointer-events: none;
   }
 
   .orbit-broken {

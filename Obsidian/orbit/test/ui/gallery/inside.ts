@@ -1,6 +1,5 @@
 import { signal } from "@preact/signals";
 import type { App } from "obsidian";
-import type { Host } from "../../../src/ui/host.ts";
 import { obsidianHost } from "../../../src/ui/obsidian.ts";
 import type { Language } from "../../../src/ui/words.ts";
 import { bench } from "./bench.ts";
@@ -16,9 +15,8 @@ export function start() {
   };
   const hostUntil = (leaving: AbortSignal) => obsidianHost(app, { ...around, leaving }), host = hostUntil(new AbortController().signal);
   const keep = { read: host.keep.read, write(key: string, value: unknown) { used.add(key); return host.keep.write(key, value); } };
-  const own: Host = { ...host, keep, get home() { return { ...host.home, host: own }; } };
   Object.assign(window, { hostUntil, orbit: bench({
-    host: own, errors, waiting, speak: next => { language.value = next; },
+    host: { ...host, keep }, errors, waiting, speak: next => { language.value = next; },
     stage(view) {
       let stage = view.querySelector<HTMLElement>(".orbit-proof-stage");
       if (!stage) {

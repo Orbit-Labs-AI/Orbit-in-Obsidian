@@ -32,6 +32,11 @@ export const examples: readonly Example[] = [
       { id: "done", icon: "check", label: ["标为完成", "Mark as done"], blocked: ["还在等“核对 2025 年计数”", "Still waits for 核对 2025 年计数"], onPress: nothing },
       { id: "link", icon: "link", label: ["复制链接", "Copy link"], onPress: nothing },
     ]) }) },
+  { name: ["一个文件夹：两行调用同一个操作，给的内容不同，两行都在", "A folder: two lines call one operation with different input, and both stand there"], shows: ["rest"], press: true, draw: () =>
+    createElement(UnfoldingAction, { icon: "plus", label: ["在这里新建", "New here"], onPress: menu([
+      { id: "split.new-note", icon: "file-text", label: ["在这里新建笔记", "New note here"], onPress: nothing },
+      { id: "split.new-folder", icon: "folder", label: ["在这里新建文件夹", "New folder here"], onPress: nothing },
+    ]) }) },
   { name: ["旁边再打开一份", "Another menu beside a line"], shows: ["beside"], press: true, draw: () =>
     createElement(Button, { label: ["这篇笔记", "This note"], icon: "file-text", onPress: menu([
       { id: "copy", icon: "copy", label: ["复制成新笔记", "Copy as a new note"], section: "change", onPress: nothing },

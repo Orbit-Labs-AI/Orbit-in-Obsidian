@@ -20,7 +20,9 @@ test("the lines of several modules stand in one order, whichever module started 
   for (const one of all) assert.deepEqual(one, all[0]);
 });
 
-test("an operation that two modules bring stands there once", () => {
+test("an entry that comes twice stands there once, and two entries of one operation with different input both stand there", () => {
+  const create = () => {};
+  assert.deepEqual(ids([line("split.new-note", { onPress: create }), line("split.new-folder", { onPress: create })]), [["split.new-note", "split.new-folder"]]);
   const mine = line("notes.archive", { section: "danger" }), theirs = line("notes.archive", { section: "danger", label: ["归档", "Archive"] });
   for (const lines of [[mine, theirs], [theirs, mine]]) assert.deepEqual(arrange(lines).flat().map(({ label }) => label[1]), ["Archive"]);
   assert.deepEqual(ids([line("a.x", { section: "danger" }), line("a.x", { section: "open" })]), [["a.x"]]);

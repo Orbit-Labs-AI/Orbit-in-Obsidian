@@ -45,6 +45,7 @@ body { margin: 0; background: var(--background-primary); }
   .gallery-still { inline-size: 100%; margin-block-start: 6px; }
   .gallery-still > .orbit-layer { position: static; max-inline-size: 100%; animation: none; max-block-size: 420px; overflow: hidden; }
   .gallery-still .orbit-dialog { position: static; max-inline-size: 100%; }
+  .gallery-still .orbit-toast { position: static; inline-size: auto; justify-items: start; }
   .gallery-still .orbit-dialog-cover { display: none; }
   .gallery-guide { padding-block: 5px; text-indent: 9px; background: repeating-linear-gradient(90deg, var(--orbit-pen) 0 1px, transparent 1px var(--orbit-step)) 0 0 / calc(var(--orbit-step) * var(--gallery-level) + 1px) 100% no-repeat; }
   .gallery-choices { grid-column: 2 / -1; list-style: none; }

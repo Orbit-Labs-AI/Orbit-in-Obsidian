@@ -57,8 +57,8 @@ export const inside: readonly Proof[] = [
       await screen.key("Escape");
       await screen.rest(80);
       assert.deepEqual([await screen.run(there, ".orbit-dialog"), await screen.run(() => orbit.kept.has("draft:task:inside"))], [false, false]);
-      assert.match(await line(".orbit-layer[data-kind=message]") ?? "", /没有保存。这台设备存不下/);
-      await screen.click(await screen.at(".orbit-layer[data-kind=message] .orbit-button"));
+      assert.match(await line(".orbit-toast-text") ?? "", /没有保存。这台设备存不下/);
+      await screen.click(await screen.at(".orbit-toast .orbit-button"));
       await screen.rest(80);
       assert.equal(await value(), "Unsaved title");
     } finally {
@@ -67,7 +67,7 @@ export const inside: readonly Proof[] = [
     assert.ok((await screen.run(() => orbit.errors.splice(0))).every(error => error === "This device did not keep draft:task:inside"));
     await screen.key("Escape");
     await screen.rest(80);
-    assert.deepEqual([await line(".orbit-layer[data-kind=message]"), await screen.run(() => orbit.kept.has("draft:task:inside"))], ["没有保存。输入的内容还留着。 重新打开", true]);
+    assert.deepEqual([await line(".orbit-toast-text"), await screen.run(() => orbit.kept.has("draft:task:inside"))], ["没有保存。输入的内容还留着。", true]);
   } },
   { name: "Obsidian's own dialog above ours gets the Escape and the presses first, then ours is on top again", async run({ screen }) {
     await openDialog(screen);

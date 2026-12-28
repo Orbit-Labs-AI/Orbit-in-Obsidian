@@ -52,9 +52,14 @@ export const EditableWord = component({
 }, ui => {
   const word = createRef<HTMLElement>();
   let told = false;
+  /** Reads what holds now: the options may change while the slip is open. */
+  const choices = (close: () => void): Child => {
+    const { change, name } = ui.props.value;
+    return "slip" in change ? change.slip(close) : "options" in change ? createElement(Segmented, { label: name, along: "column", ...change, onPick: close }) : null;
+  };
   const { busy, open, press, popup } = pressing(ui, () => {
     const { change, name, locked } = ui.props.peek();
-    return { blocked: locked, onPress: "turn" in change ? change.turn : popover({ title: name, head: "heard", draw: close => "slip" in change ? change.slip(close) : createElement(Segmented, { label: name, along: "column", ...change, onPick: close }) }) };
+    return { blocked: locked, onPress: "turn" in change ? change.turn : popover({ title: name, head: "heard", draw: choices }) };
   });
   ui.drawn(() => {
     if (told || !word.current) return;

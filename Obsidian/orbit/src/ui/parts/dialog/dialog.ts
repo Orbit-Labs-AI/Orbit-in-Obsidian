@@ -10,6 +10,7 @@ import { clamp, fit, px, stretch, type Box, type Edge } from "../../place.ts";
 import { s } from "../../schema.ts";
 import { fill, inLanguage, type Words } from "../../words.ts";
 import { Button } from "../button/button.ts";
+import { toast, untoast } from "../toast/toast.ts";
 import { UnfoldingAction } from "../unfolding-action/unfolding-action.ts";
 
 const WIDTH_PX = { small: 420, medium: 640, large: 920 }, LEAST = { width: 300, height: 180 };
@@ -198,24 +199,22 @@ type Matter<V extends Values> = {
   readonly held: State<boolean>;
   layer: Layer | null;
 };
-type Desk = { readonly matters: Map<string, Matter<Values>>; readonly messages: Map<string, Layer> };
-const desks = new WeakMap<Host, Desk>();
-const MESSAGE_MS = 10_000;
+const desks = new WeakMap<Host, Map<string, Matter<Values>>>();
 const isLive = <V extends Values>(start: V | Live<V>): start is Live<V> => typeof (start as Live<V>).peek === "function";
 const quoteOf = (value: Plain) => typeof value === "string" || typeof value === "number" ? String(value) : undefined;
 
 function deskOf(host: Host) {
   let desk = desks.get(host);
-  if (!desk) desks.set(host, desk = { matters: new Map(), messages: new Map() });
+  if (!desk) desks.set(host, desk = new Map());
   return desk;
 }
 
 /** Opens the dialog of one matter. However it closes, what was typed and not stored is still there next time. */
 export function openDialog<V extends Values>(ground: Ground, owner: Life, spec: DialogSpec<V>): Layer | null {
-  const { host } = ground, { matters, messages } = deskOf(host), start = isLive(spec.start) ? spec.start.peek() : spec.start;
+  const { host } = ground, matters = deskOf(host), about = `dialog:${spec.key}`, start = isLive(spec.start) ? spec.start.peek() : spec.start;
   const known = matters.get(spec.key) as Matter<V> | undefined;
   if (known?.layer?.open) { known.layer.focus(); return known.layer; }
-  messages.get(spec.key)?.close();
+  untoast(host, about);
   known?.draft.follow(start);
   const make = (): Matter<V> => { const draft = new Draft(spec.key, start, host.keep, host.clock); return { draft, restored: state(draft.restored), newer: state(false), held: state(false), layer: null }; };
   const matter = known ?? make(), { draft, restored, newer, held } = matter, resumed = known !== undefined;
@@ -225,17 +224,11 @@ export function openDialog<V extends Values>(ground: Ground, owner: Life, spec: 
   const where = () => draft.unkept.peek() ? words.unkept : words.kept;
   const reason = (error: unknown) => error instanceof Error ? error.message : String(error);
 
-  /** Said beside the page after the dialog has closed. It stays if the words would be lost with the program. */
+  /** Said in the corner after the dialog has closed. It stays if the words would be lost with the program. */
   const tell = (text: Words) => {
     if (owner.ended) return;
-    const lasting = draft.unkept.peek(), message = openLayer(ground, owner, { kind: "message", onClose: () => { if (messages.get(spec.key) === message) messages.delete(spec.key); }, draw: layer => [
-      createElement("span", { class: "orbit" }, inLanguage(text, host.language.value), " "),
-      h(Button, { icon: "undo-2", label: words.again, onPress: () => { layer.close(); openDialog(ground, owner, spec); } }),
-      lasting && h(Button, { icon: "trash-2", label: words.discard, onPress: () => { draft.discard(); layer.close(); release(); } }),
-    ] });
-    if (!message) return;
-    messages.set(spec.key, message);
-    if (!lasting) message.life.after(MESSAGE_MS, () => message.close());
+    const { close } = toast(ground, { key: about, text, lasting: draft.unkept.peek(), action: { label: words.again, onPress: () => { openDialog(ground, owner, spec); } } });
+    owner.own(close);
   };
 
   const save = async () => {

@@ -24,7 +24,7 @@ type Nested = From & { readonly above?: Above };
 export const Menu = component({
   id: "menu",
   name: ["菜单", "Menu"],
-  purpose: ["一列命令，选一个就收起。几个模块的命令合成一份，顺序总是一样，同一个操作只出现一次。", "A list of commands that closes with the choice. Commands of several modules make one list, always in the same order, each operation once."],
+  purpose: ["一列命令，选一个就收起。几个模块的命令合成一份，顺序总是一样。", "A list of commands that closes with the choice. Commands of several modules make one list, always in the same order."],
   props: {
     lines: s.own<Lines>(),
     /** Without it the menu is called like the button that opened it. */

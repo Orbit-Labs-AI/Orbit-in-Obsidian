@@ -30,7 +30,7 @@ const stand = () => {
 const first = "#menus button";
 
 /** The parts whose examples open a layer. */
-const ABOVE = ["menu", "popover", "tooltip"];
+const ABOVE = ["menu", "popover", "tooltip", "toast"];
 const THEMES = ["default", "minimal", "blue-topaz", "orbit"].flatMap(name => [`${name}-light`, `${name}-dark`]);
 
 /** The dark half of a look has the same fonts and sizes as the light one, so only its first half waits until the layer has found its place again. */
@@ -50,13 +50,14 @@ const everywhere = [1440, 1100, 760, 360].map((width): Proof => ({ name: `every 
     const found = await screen.run(async (THEMES: string[], at: string) => {
       const wrong = new Set<string>(), layers = [...document.querySelectorAll<HTMLElement>(".orbit-layer")];
       let looked = 0;
+      document.querySelector(".orbit-toast")?.dispatchEvent(new PointerEvent("pointerenter"));
       if (!layers.length) wrong.add("nothing has opened");
       for (const language of ["zh", "en"] as const) for (const size of ["16", "20"]) for (const theme of THEMES) {
         orbit.speak(language);
         orbit.wear(theme, size);
         if (theme.endsWith("light")) await new Promise(done => requestAnimationFrame(() => requestAnimationFrame(() => setTimeout(done))));
         for (const layer of layers) {
-          const { left, right, top, bottom } = (layer.querySelector(".orbit-dialog") ?? layer).getBoundingClientRect(), say = (what: string) => wrong.add(`${at} ${theme} ${language} ${size}: ${what}`);
+          const { left, right, top, bottom } = (layer.querySelector(".orbit-dialog, .orbit-toast") ?? layer).getBoundingClientRect(), say = (what: string) => wrong.add(`${at} ${theme} ${language} ${size}: ${what}`);
           if (!layer.isConnected) { say("it has closed"); continue; }
           if (left < -1 || top < -1 || right > innerWidth + 1 || bottom > innerHeight + 1) say(`outside of the window: ${[left, top, right, bottom].map(Math.round)}`);
           const seen = orbit.faults(layer, { edge: { left: left - 1, right: right + 1 }, page: getComputedStyle(document.body).getPropertyValue("--background-primary"), few: true });

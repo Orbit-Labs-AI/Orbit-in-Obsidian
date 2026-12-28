@@ -6,7 +6,7 @@ export const SECTIONS = ["open", "change", "talk", "share", "other", "danger"] a
 export type Section = typeof SECTIONS[number];
 
 export type Line = {
-  /** The operation it starts, such as `tasks.archive`. If two modules bring the same one, it stands there once. */
+  /** Its own name, such as `tasks.archive`, begun with that of its module. The same entry stands there once; two that call one operation with different input have two names. */
   readonly id: string;
   /** A verb with its object, or the name of what is chosen. */
   readonly label: Words;
@@ -30,7 +30,7 @@ const moduleOf = (id: string) => id.includes(".") ? id.slice(0, id.indexOf("."))
 const text = (a: string, b: string) => a < b ? -1 : a > b ? 1 : 0;
 const inSection = (a: Line, b: Line) => SECTIONS.indexOf(a.section ?? "other") - SECTIONS.indexOf(b.section ?? "other") || (a.order ?? 0) - (b.order ?? 0);
 
-/** The lines of all modules in one order that does not depend on who came first, each operation once. */
+/** The lines of all modules in one order that does not depend on who came first, each entry once. */
 export function arrange(lines: readonly Line[]): readonly (readonly Line[])[] {
   const once = new Map<string, Line>();
   for (const line of lines) {

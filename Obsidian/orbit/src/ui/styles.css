@@ -18,5 +18,6 @@
 @import "./parts/menu/menu.css";
 @import "./parts/popover/popover.css";
 @import "./parts/tooltip/tooltip.css";
+@import "./parts/toast/toast.css";
 @import "./parts/dialog/dialog.css";
 @import "./parts/tree-table/tree-table.css";

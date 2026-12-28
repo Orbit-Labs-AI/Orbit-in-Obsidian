@@ -83,8 +83,8 @@ export const dialog: readonly Proof[] = [
     assert.deepEqual([await screen.run(there), await screen.run(() => writes.sent.length)], [false, 1]);
     await screen.run(() => { writes.fail!(new Error("offline")); });
     await screen.rest(50);
-    assert.equal(await screen.run(() => document.querySelector(".orbit-layer[data-kind=message]")?.textContent), "没有保存成功：offline。输入的内容还留着。 重新打开");
-    await screen.click(await screen.at(".orbit-layer[data-kind=message] .orbit-button"));
+    assert.equal(await screen.run(() => document.querySelector(".orbit-toast-text")?.textContent), "没有保存成功：offline。输入的内容还留着。");
+    await screen.click(await screen.at(".orbit-toast .orbit-button"));
     await screen.rest(60);
     assert.equal(await screen.run(title), "Closed while writing");
     await screen.key("Meta+Enter");

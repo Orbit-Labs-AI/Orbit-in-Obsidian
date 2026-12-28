@@ -31,6 +31,8 @@ import { examples as textField } from "./parts/text-field/examples.ts";
 import { TextField } from "./parts/text-field/text-field.ts";
 import { examples as time } from "./parts/time/examples.ts";
 import { Time } from "./parts/time/time.ts";
+import { examples as toast } from "./parts/toast/examples.ts";
+import { Toast } from "./parts/toast/toast.ts";
 import { examples as toolbar } from "./parts/toolbar/examples.ts";
 import { Toolbar } from "./parts/toolbar/toolbar.ts";
 import { examples as tooltip } from "./parts/tooltip/examples.ts";
@@ -67,6 +69,7 @@ export const stock: readonly { readonly group: keyof typeof groups; readonly dec
   { group: "layers", declaration: Menu.declaration, examples: menu },
   { group: "layers", declaration: Popover.declaration, examples: popover },
   { group: "layers", declaration: Tooltip.declaration, examples: tooltip },
+  { group: "layers", declaration: Toast.declaration, examples: toast },
   { group: "layers", declaration: Dialog.declaration, examples: dialog },
   { group: "lists", declaration: TreeTable.declaration, examples: treeTable },
 ];

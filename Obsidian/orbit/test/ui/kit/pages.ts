@@ -31,7 +31,7 @@ export function provePages(groups: Readonly<Record<string, readonly Proof[]>>) {
     for (const [group, proofs] of Object.entries(groups)) for (const proof of proofs) test(`${group}: ${proof.name}`, { timeout: 30_000 }, async () => {
       const opened = [await page()], [screen] = opened as [Screen];
       try {
-        await prove(proof, { screen, popout: async () => { const other = await chrome.popout(() => screen.run(openOther)); opened.push(other); return other; } });
+        await prove(proof, { screen, popout: async () => { const other = await chrome.popout(screen, () => screen.run(openOther)); opened.push(other); return other; } });
       } finally {
         for (const one of opened.reverse()) await one.close().catch(() => {});
       }

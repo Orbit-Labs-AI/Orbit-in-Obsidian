@@ -7,7 +7,8 @@ import { mistakes } from "./proofs/mistakes.ts";
 import { parts } from "./proofs/parts.ts";
 import { sizes } from "./proofs/sizes.ts";
 import { table } from "./proofs/table.ts";
+import { toasts } from "./proofs/toast.ts";
 import { tones } from "./proofs/tones.ts";
 import { words } from "./proofs/words.ts";
 
-provePages({ above, actions, words, sizes, tones, dialog, layers, parts, table, mistakes });
+provePages({ above, toasts, actions, words, sizes, tones, dialog, layers, parts, table, mistakes });
