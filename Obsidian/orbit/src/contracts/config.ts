@@ -1,9 +1,12 @@
 import {
+  collection,
   command,
   contract as declare,
   dialog,
   flag as yesNo,
   maybe,
+  moment,
+  one as oneOf,
   operation,
   point,
   service,
@@ -11,6 +14,8 @@ import {
   settingsPart,
   shape,
   text as line,
+  whole as count,
+  writes,
   give,
   type Type,
 } from "../kernel/index.ts";
@@ -469,6 +474,33 @@ export const openSettings = operation({
   input: shape({ page: maybe(line(40)), setting: maybe(line(160)) }),
 });
 
+/** What this device has seen of the first page. `seen` is set once somebody has closed it, and nothing about the use of Orbit is sent before. */
+export const start = collection({
+  id: "config.start",
+  feature: "config.first-start",
+  place: "device",
+  name: { zh: "首次启动", en: "First start" },
+  key: { key: oneOf("here") },
+  fields: { shown: count(0, 2), seen: maybe(moment()) },
+});
+
+const starts = { feature: "config.first-start", does: "write", silent: true, agent: "asks", input: shape({}), writes: [writes(start, { create: true, fields: ["shown", "seen"] })] } as const;
+
+export const beginStart = operation({
+  ...starts,
+  id: "config.begin-start",
+  name: { zh: "开始首次启动", en: "Begin the first start" },
+  what: { zh: "判断这台设备是否还要显示首页；没关掉就退出时，只再显示一次。", en: "Says whether this device still has to show the first page; if Obsidian ended before it was closed, it comes once more." },
+  output: shape({ show: yesNo() }),
+});
+
+export const finishStart = operation({
+  ...starts,
+  id: "config.finish-start",
+  name: { zh: "完成首次启动", en: "Finish the first start" },
+  what: { zh: "记下这台设备已经看过首页，此后才会发送使用数据。", en: "Notes that this device has shown the first page; only from then on is usage data sent." },
+});
+
 export const modulesPart = settingsPart({
   id: "config.modules",
   feature: "runtime.switch-modules",
@@ -493,7 +525,8 @@ export const config = declare({
   what: { zh: "一个入口，一页一类，用自己的话就能找到。", en: "One entry, one page for each kind, found in one's own words." },
   fixed: true,
   settings: [keepOwnAppearance],
-  operations: { open: openSettings },
+  collections: [start],
+  operations: { open: openSettings, beginStart, finishStart },
   gives: [
     give(startsWithOrbit, { id: "config.pages", feature: "config.unified-settings", data: null }),
     modulesPart,

@@ -2,22 +2,23 @@ import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { test } from "node:test";
 import { offer, Orbit, switchModule, updateSettings, type Setting } from "../../../src/kernel/index.ts";
-import { settingsTab, startsWithOrbit, type SettingsTab, type TabGroup } from "../../../src/contracts/config.ts";
+import { beginStart, finishStart, start, settingsTab, startsWithOrbit, type SettingsTab, type TabGroup } from "../../../src/contracts/config.ts";
 import { modules as own } from "../../../src/modules/index.ts";
-import { explained } from "../../../src/modules/config/stay.ts";
+import { firstLines } from "../../../src/modules/config/start.ts";
+import { explained, settingsStay } from "../../../src/modules/config/stay.ts";
 import { screens, type Screens } from "../../../src/ui/host.ts";
 import { Device, World } from "../../kit/world/world.ts";
-import { cards } from "./registered.ts";
+import { cards, holds } from "./registered.ts";
 
 const register = readFileSync(new URL("../../../scripts/settings/register.jsonl", import.meta.url), "utf8").trim().split("\n").map(line => JSON.parse(line) as unknown);
-const modules = [...own, ...cards(register)];
+const modules = [...own, ...cards(register), holds(register, "ui", "UI"), holds(register, "telemetry", "Usage")];
 
 async function open() {
   const world = new World(5), mac = new Device(world, modules), opened: unknown[] = [];
   let groups: readonly TabGroup[] = [], fills = 0;
   const tab: SettingsTab = { device: { form: "computer", carrier: null }, fill(next) { groups = next; fills += 1; }, refresh() {}, async open(path, row) { opened.push([path, row]); } };
   let orbit!: Orbit;
-  const ui = { host: { language: { peek: () => "en", subscribe: () => () => {} } }, stay: (signal: AbortSignal) => orbit.stay(orbit.me, signal), pressed: () => orbit.press() } as unknown as Screens;
+  const ui = { host: { report() {}, language: { peek: () => "en", subscribe: () => () => {} } }, stay: (signal: AbortSignal) => orbit.stay(orbit.me, signal), pressed: () => orbit.press() } as unknown as Screens;
   orbit = await world.finish(Orbit.open(mac.host(), modules, { ...mac.setup(), services: [offer(screens, { for: () => ui }), offer(settingsTab, { for: () => tab })] }));
   orbit.me.items(startsWithOrbit, () => {});
   await world.finish(orbit.still());
@@ -26,7 +27,7 @@ async function open() {
 
 test("the settings stand on the real kernel as soon as it runs, and config.open leads to a page and a sentence", async () => {
   const { world, orbit, opened, pages } = await open();
-  assert.deepEqual(pages(), ["features", "writing"]);
+  assert.deepEqual(pages(), ["general", "features", "writing", "maintenance"]);
   await world.finish(orbit.me.call(orbit.named("config.open"), { page: "writing", setting: "card.fetch-online" }));
   assert.deepEqual(opened, [[["writing"], "card.fetch-online"]]);
 });
@@ -55,4 +56,28 @@ test("a feature that is only started draws no page again; one that is switched o
   await world.finish(orbit.me.call(switchModule, { module: "card", on: false, for: "device" }, { press: orbit.press() }));
   await world.finish(orbit.still());
   assert.ok(fills() > before);
+});
+
+test("the first page comes once; if Obsidian ends before it is closed it comes once more, and never a third time", async () => {
+  const { world, orbit } = await open(), show = async () => (await world.finish(orbit.me.call(beginStart, {}))).out.show;
+  const before = orbit.me.get(start, "here")!;
+  assert.deepEqual([before.shown, before.seen], [1, null]);
+  assert.equal(await show(), true);
+  assert.equal(orbit.me.get(start, "here")!.seen, null);
+  assert.equal(await show(), false);
+  assert.ok(orbit.me.get(start, "here")!.seen);
+});
+
+test("closed by the person, the first page is over", async () => {
+  const { world, orbit } = await open();
+  await world.finish(orbit.me.call(finishStart, {}));
+  assert.ok(orbit.me.get(start, "here")!.seen);
+  assert.equal((await world.finish(orbit.me.call(beginStart, {}))).out.show, false);
+});
+
+test("the first page holds the settings that are marked for it, in their order, and none of a module that is off", async () => {
+  const { orbit } = await open(), stay = settingsStay(orbit.me, { device: { form: "computer", carrier: null }, pressed: () => undefined, open: async () => {} });
+  const all = modules.map(({ of }) => ({ id: of.id, name: of.name!, what: of.name!, state: "idle" as const, takes: [], settings: of.settings as never }));
+  assert.deepEqual(firstLines(stay, all, []).map(({ id }) => id), ["ui.language", "telemetry.send"]);
+  assert.deepEqual(firstLines(stay, all.map(one => one.id === "ui" ? { ...one, state: "off" as const } : one), []).map(({ id }) => id), ["telemetry.send"]);
 });
