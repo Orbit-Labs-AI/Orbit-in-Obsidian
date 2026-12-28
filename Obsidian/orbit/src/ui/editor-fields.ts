@@ -77,7 +77,8 @@ function adaptTrigger(item: ContributedTrigger, language: () => "zh" | "en"): Tr
             }),
         }
       : {}),
-    ...(code.strip ? { strip: (picks, line, change) => code.strip!(picks, line, change) } : {}),
+    ...(code.going ? { going: now => code.going!(now) } : {}),
+    ...(code.strip ? { strip: (picks, line, change, now) => code.strip!(picks, line, change, now) } : {}),
     ...(code.before ? { before: (asked, signal) => code.before!(asked, signal) } : {}),
     ...(code.sent ? { sent: (asked, made) => code.sent!(asked, made) } : {}),
   };

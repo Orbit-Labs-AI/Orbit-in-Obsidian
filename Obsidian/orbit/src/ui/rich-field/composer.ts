@@ -2,7 +2,7 @@ import type { Question, UnheardEntry } from "./drafts.ts";
 import type { OrbitField } from "./field.ts";
 import { setAccessibleLabel } from "./frame.ts";
 import { setIcon } from "./internals.ts";
-import { picksOf } from "./picks.ts";
+import { lapsedOf, picksOf } from "./picks.ts";
 import type { ActionButton } from "./ports.ts";
 import type { Asked, Composer, ComposerOptions, FieldHost, Picked, SettleResult, Trigger } from "./types.ts";
 import { FIELD_WORDS, say } from "./words.ts";
@@ -115,13 +115,21 @@ export class OrbitComposer extends Writer implements Composer {
   }
 
   #drawStrip(): void {
-    const picks = picksOf(this.field.view.state);
-    const all = pickNames(picks);
+    const { state } = this.field.view;
+    const text = this.field.text;
+    const lines = [...this.shared.triggers].flatMap(trigger => {
+      if (!trigger.strip) return [];
+      const own = (picks: readonly Picked[]): readonly Picked[] => picks.filter(pick => pick.trigger === trigger.id);
+      const now = { text, picks: own(picksOf(state)), lapsed: own(lapsedOf(state)) };
+      const key = trigger.going ? trigger.going(now) : pickNames(now.picks);
+      return key ? [{ trigger, now, key }] : [];
+    });
+    const all = lines.map(({ trigger, key }) => `${trigger.id} ${key}`).join("\n");
     if (all === this.#drawn) return;
     this.#drawn = all;
     this.#strip.empty();
-    for (const [trigger, own] of this.#of(picks)) {
-      trigger.strip?.(own, this.#strip.createDiv(), (id, value) => this.revalue(this.field.view, id, value));
+    for (const { trigger, now } of lines) {
+      trigger.strip!(now.picks, this.#strip.createDiv(), (id, value) => this.revalue(this.field.view, id, value), now);
     }
   }
 

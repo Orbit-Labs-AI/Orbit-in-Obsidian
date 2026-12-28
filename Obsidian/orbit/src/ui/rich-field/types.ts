@@ -134,8 +134,15 @@ export interface TextOptions extends WritingOptions {
   readonly onTick?: (tick: Tick) => Promise<Ticked>;
 }
 
+export interface ShownName {
+  readonly from: number;
+  readonly to: number;
+  readonly title: string;
+}
+
 export interface ShowOptions extends Pick<FieldOptions, "shape" | "note"> {
   readonly text: string;
+  readonly names?: readonly ShownName[];
   readonly onTick?: (tick: Tick) => Promise<Ticked>;
 }
 
@@ -180,6 +187,12 @@ export interface Asked {
   readonly at: string;
 }
 
+export interface StripNow {
+  readonly text: string;
+  readonly picks: readonly Picked[];
+  readonly lapsed: readonly Picked[];
+}
+
 export interface Trigger<T = unknown> {
   readonly id: string;
   readonly opens: string;
@@ -190,10 +203,11 @@ export interface Trigger<T = unknown> {
   show(item: T, row: HTMLElement): void;
   into?(item: T): boolean;
   text(item: T, asking: Asking<T>): string | undefined;
-  value?(item: T): string;
+  value?(item: T): string | undefined;
   readonly now?: string;
   chosen?(item: T, choice: Choice<T>): void;
-  strip?(picks: readonly Picked[], line: HTMLElement, change: (id: string, value: string) => void): void;
+  going?(now: StripNow): string;
+  strip?(picks: readonly Picked[], line: HTMLElement, change: (id: string, value: string) => void, now: StripNow): void;
   before?(asked: Asked, signal: AbortSignal): Promise<boolean>;
   sent?(asked: Asked, made: string | undefined): void | Promise<void>;
 }

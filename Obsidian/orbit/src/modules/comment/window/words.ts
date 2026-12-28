@@ -31,6 +31,14 @@ export const words = {
   picture: ["图片", "Picture"],
   formula: ["公式", "Formula"],
   me: ["我", "Me"],
+  myAgent: ["你的 Agent", "Your agent"],
+  agent: ["Agent", "Agent"],
+  unasked: ["还没有请求 {agents}。", "{agents}: not asked yet."],
+  unaskedWhy: ["还没有请求 {agents}：{reason}。", "{agents}: not asked yet. {reason}."],
+  request: ["给 Agent 的请求", "Request to an agent"],
+  checking: ["正在确认 Agent 有没有收到请求。", "Checking whether the agent has the request."],
+  askNow: ["现在请求", "Ask now"],
+  discard: ["放弃", "Discard"],
 } satisfies Record<string, Words>;
 
 export function reasonOf(error: unknown): Name {

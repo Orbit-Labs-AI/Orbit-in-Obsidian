@@ -250,4 +250,8 @@
   .orbit-composer-strip:empty {
     display: none;
   }
+  .orbit-composer-strip > * {
+    flex: 1 1 100%;
+    min-width: 0;
+  }
 }

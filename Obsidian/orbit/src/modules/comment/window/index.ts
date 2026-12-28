@@ -1,13 +1,15 @@
 import { comments, openNew, reopenThread, resolveThread, threads, type CommentKey, type ThreadKey } from "../../../contracts/comment.ts";
 import type { FieldsService } from "../../../contracts/editor.ts";
-import { Refusal, type Draw, type Key, type Rec, type Stay } from "../../../kernel/index.ts";
+import type { Asker } from "../../../contracts/mention.ts";
+import { Refusal, type Draw, type Gesture, type Key, type Rec, type Stay } from "../../../kernel/index.ts";
 import {
   ActionRow, AlertBar, Button, Disclosure, EmptyState, ItemLink, Native, Thread, asWritten, derived, fill, h, mount, state,
-  type Child, type Host, type Life, type Surface, type ThreadEntry, type Words,
+  type Child, type Host, type Life, type Live, type Surface, type ThreadEntry, type Words,
 } from "../../../ui/index.ts";
 import { standingOf } from "../rules.ts";
 import { firstWords } from "./preview.ts";
-import { draftedOn, replyIn, startOn, type Writes } from "./sending.ts";
+import { draftedOn, replyIn, startOn, type Asks, type Writes } from "./sending.ts";
+import { unaskedIn } from "./unasked.ts";
 import { reasonOf, words } from "./words.ts";
 
 export interface WindowInput {
@@ -20,6 +22,8 @@ export interface WindowInput {
 export interface Around {
   readonly host: Host;
   readonly fields: FieldsService;
+  readonly asker: Live<Asker | null>;
+  fileOf(path: string): Promise<Key<"file">>;
   about(on: Key): { readonly name: string; readonly path: string } | null;
   same(one: Key, other: Key): boolean;
 }
@@ -28,8 +32,12 @@ type ThreadRow = Rec<typeof threads>;
 type CommentRow = Rec<typeof comments>;
 
 const NARROW_PX = 600;
+const agentsIn = ({ said }: CommentRow, me: boolean, say: (text: Words) => string) => said.names.flatMap(({ from, to, target }) => {
+  const agent = target as { readonly to?: string; readonly person?: string } | null;
+  return agent?.to === "agent" ? [{ from, to, title: say(me ? words.myAgent : words.agent) }] : [];
+});
 
-function windowOf({ host, fields, about, same }: Around, { stay, life, title, live }: Surface<any, Stay>, input: WindowInput): () => Child {
+function windowOf({ host, fields, about, same, asker, fileOf }: Around, { screen, stay, life, title, live }: Surface<any, Stay>, input: WindowInput): () => Child {
   const wanted = input.thread ?? null, say = (text: Words) => text[host.language.value === "zh" ? 0 : 1];
   const on = state<Key | null>(input.on ?? (wanted && stay.get(threads, wanted)?.on) ?? null);
   const shown = state<ThreadKey | null>(wanted), selected = state(input.selected === true), problem = state<Words | null>(null);
@@ -55,8 +63,13 @@ function windowOf({ host, fields, about, same }: Around, { stay, life, title, li
   };
 
   const path = () => note.peek()?.path ?? "";
-  const writer = (writes: Writes, hint: Words, send: Words, focusedFrom: number) => (element: HTMLElement, own: Life) => {
-    const { field } = fields(own).composer(element, { ...writes, shape: "short", label: say(hint), hint: say(hint), sendLabel: say(send), note: path }), focus = () => field.focus("end");
+  const byPerson = (event: unknown) => screen.pressed(event) as Gesture | undefined, unasked = unaskedIn(stay, life, asker, byPerson);
+  const writer = (writesOf: (asks: Asks) => Writes, hint: Words, send: Words, focusedFrom: number) => (element: HTMLElement, own: Life) => {
+    let last: Event | null = null;
+    own.on(element, "click", event => { last = event; }, { capture: true });
+    own.on(element, "keydown", event => { if (event.key === "Enter") last = event; }, { capture: true });
+    const writes = writesOf({ get asker() { return asker.peek(); }, fileOf, now: () => host.clock.now(), press: () => { const event = last; last = null; return byPerson(event); } });
+    const { field } = fields(own).composer(element, { ...writes, send: async (text, sending) => { try { return await writes.send(text, sending); } finally { unasked.look(); } }, shape: "short", label: say(hint), hint: say(hint), sendLabel: say(send), note: path }), focus = () => field.focus("end");
     if (!pressed && element.ownerDocument.defaultView!.innerWidth >= focusedFrom) own.frame(focus);
     pressed = false;
     return focus;
@@ -65,7 +78,8 @@ function windowOf({ host, fields, about, same }: Around, { stay, life, title, li
     const { made } = row.$, { person, agent } = made.by, me = person === stay.me && !("old" in made && made.old), known = stay.nameOf(person), name = me && known === person ? say(words.me) : known;
     return {
       id: row.comment, at: made.at,
-      body: { key: row.$.revision, draw: (element, own) => { fields(own).show(element, { text: row.said.text, shape: "short", note: path }); } },
+      body: { key: row.$.revision, draw: (element, own) => { fields(own).show(element, { text: row.said.text, shape: "short", note: path, names: agentsIn(row, me, say) }); } },
+      block: unasked.under(row.comment),
       author: agent ? { kind: "agent", name: agent.id, ...me ? {} : { behalf: name } } : { kind: me ? "me" : "person", name },
     };
   };
@@ -83,7 +97,7 @@ function windowOf({ host, fields, about, same }: Around, { stay, life, title, li
     return [
       selected.value
         ? h(AlertBar, { key: "selected", tone: "warn", text: words.selected, exits: [{ label: words.whole, onPress: () => { selected.value = false; } }] })
-        : h(Native, { key: `${about} ${host.language.value}`, mount: (element, own) => writer(startOn(stay, draftedOn(stay, about, same), show), words.placeholder, words.send, 0)(element, own) }),
+        : h(Native, { key: `${about} ${host.language.value}`, mount: (element, own) => writer(asks => startOn(stay, draftedOn(stay, about, same), show, asks), words.placeholder, words.send, 0)(element, own) }),
       list("open", words.open, rows.filter(row => !resolved.includes(row)), true),
       list("resolved", words.resolved, resolved, false),
     ];
@@ -107,7 +121,7 @@ function windowOf({ host, fields, about, same }: Around, { stay, life, title, li
       problem.value && h(AlertBar, { key: "problem", tone: "crit", text: problem.value }),
       h(Thread, {
         key: thread, label: name.value ? fill(words.thread, { name: name.value }) : words.bare, entries: rows.map(entry), place: thread, ...at ? { at } : {},
-        composer: { key: `${thread} ${resolved} ${host.language.value}`, mount: writer(replyIn(stay, thread), words.answer, resolved ? words.replyReopen : words.reply, at ? Infinity : NARROW_PX) },
+        composer: { key: `${thread} ${resolved} ${host.language.value}`, mount: writer(asks => replyIn(stay, thread, asks), words.answer, resolved ? words.replyReopen : words.reply, at ? Infinity : NARROW_PX) },
       }),
     ];
   };
