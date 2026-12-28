@@ -12,6 +12,7 @@ import {
   digest,
   digestOld,
   evidenceOf,
+  headingsAt,
   normalizeText,
   pick,
   projectNow,
@@ -283,6 +284,15 @@ test("choicesOf and choiceHistoryOf preserve original, competing choices, and ch
   );
   assert.equal(goneNow.is, "gone");
   assert.equal(goneNow.is === "gone" && goneNow.history, "no-source");
+});
+
+test("headingsAt tracks nested headings inside quotes and callouts in exact document order", () => {
+  const md = "# Top\n\nIntro.\n\n> ## Quoted\n>\n> > ### Deep\n>\n> Inside quote.\n\n## Sibling\n\nAfter sibling.\n";
+  const tree = parse(md);
+  assert.deepEqual(headingsAt(tree, 0), ["Top"]);
+  assert.deepEqual(headingsAt(tree, md.indexOf("Intro.")), ["Top"]);
+  assert.deepEqual(headingsAt(tree, md.indexOf("Inside quote.")), ["Top", "Quoted", "Deep"]);
+  assert.deepEqual(headingsAt(tree, md.indexOf("After sibling.")), ["Top", "Sibling"]);
 });
 
 test("shownOf uses file equality callback instead of string equality for aliased file keys", () => {

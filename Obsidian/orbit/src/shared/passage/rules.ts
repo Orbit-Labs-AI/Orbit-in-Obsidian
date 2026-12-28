@@ -50,7 +50,7 @@ function safeEnd(text: string, at: number): number {
   return splitsSurrogate(text, clamped) ? clamped - 1 : clamped;
 }
 
-function sliceSafe(text: string, rawFrom: number, rawTo: number): string {
+export function sliceSafe(text: string, rawFrom: number, rawTo: number): string {
   const from = safeStart(text, rawFrom);
   const to = safeEnd(text, rawTo);
   return to > from ? text.slice(from, to) : "";

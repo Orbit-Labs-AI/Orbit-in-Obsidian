@@ -1403,3 +1403,124 @@ test("anchor.create, anchor.move, and anchor.set-step refuse with private before
     await teamNode.close();
   }
 });
+
+test("incremental reparse and passage carryover match fresh shownOf bit-for-bit across heading, duplicate, substring, landmark, rival, ^id, live edit, and save transitions", { tags: ["anchor.find", "anchor.follow-typing"] }, async () => {
+  const baseText = [
+    "# Harbour",
+    "",
+    "## North Dock",
+    "",
+    "The fee is 40 crowns for every boat. The pump team meets on Monday.",
+    "",
+    "Skippers report cargo before the northern gate opens.",
+    "",
+    "## South Dock",
+    "",
+    "Rent is 30, food is 20. ^budget",
+    "",
+    "Lantern keepers check oil drums before midnight fog settles across the pier.",
+    "",
+    "Watchmen record timber bales at the eastern crane every Friday.",
+    "",
+  ].join("\n");
+
+  const world = new World(61);
+  const ann = await startNode(world, "gh-ann", { notes: { [NOTE_PATH]: baseText, [OTHER_PATH]: OTHER_TEXT } });
+  try {
+    const { out: { file } } = await ann.call<{ path: string }, { file: FileKey }>(ensureFile, { path: NOTE_PATH });
+    const v0 = ann.anchors.versionOf(baseText);
+    const targets = ["40 crowns", "northern gate", "30", "midnight fog", "eastern crane"];
+    const anchorKeys: AnchorKey[] = [];
+    for (const words of targets) {
+      const from = baseText.indexOf(words);
+      const read = await ann.anchors.read(file, v0, { from, to: from + words.length });
+      const { out: { anchor } } = await ann.call<any, { anchor: AnchorKey }>(createAnchor, read);
+      anchorKeys.push(anchor);
+    }
+
+    let latestWatch: ReadonlyMap<AnchorKey, Shown> = new Map();
+    const stop = ann.anchors.watch(file, map => { latestWatch = map; });
+    await world.run();
+
+    const checkParity = async (label: string, expectedText: string) => {
+      const freshTree = parse(expectedText);
+      const freshVersion = versionOf(freshTree);
+      const report = (await ann.call<any, any>(getPassage, { anchors: anchorKeys })).out.passages;
+      for (let i = 0; i < anchorKeys.length; i += 1) {
+        const key = anchorKeys[i]!;
+        const watched = latestWatch.get(key);
+        const reported = report[i];
+        assert.ok(watched, `${label}: watch missing ${key}`);
+        assert.equal(watched.version, freshVersion, `${label}: watch version mismatch`);
+        assert.deepEqual(watched.now, reported.now, `${label}: watch vs getPassage mismatch for ${targets[i]}`);
+        if (watched.target) {
+          assert.equal(watched.target.since, freshVersion);
+          const verified = await ann.anchors.read(watched.target.at, freshVersion);
+          assert.ok(verified.read.place, `${label}: target.at must verify under pick for ${targets[i]}`);
+        }
+        if (watched.now.is === "here" && watched.span) {
+          assert.equal(
+            expectedText.slice(watched.span.from, watched.span.to),
+            watched.now.text,
+            `${label}: span text mismatch for ${targets[i]}`,
+          );
+        }
+      }
+    };
+
+    const steps: { readonly label: string; readonly next: (prev: string) => string; readonly live?: boolean }[] = [
+      { label: "edit heading above passages", next: t => t.replace("## North Dock", "## North Dock East") },
+      { label: "edit landmark right above lantern keepers", next: t => t.replace("## South Dock", "## South Quay") },
+      { label: "duplicate Skippers paragraph", next: t => t + "\nSkippers report cargo before the northern gate opens.\n" },
+      { label: "remove duplicate Skippers paragraph", next: t => t.replace("\nSkippers report cargo before the northern gate opens.\n", "") },
+      { label: "add substring match of Skippers inside another block", next: t => t + "\nNote: Skippers report cargo before the northern gate opens. Extra.\n" },
+      { label: "remove substring match block", next: t => t.replace("\nNote: Skippers report cargo before the northern gate opens. Extra.\n", "") },
+      { label: "add near-rival of lantern keepers", next: t => t + "\nLantern keepers check oil drums before midnight fog settles across the wall.\n" },
+      { label: "remove near-rival", next: t => t.replace("\nLantern keepers check oil drums before midnight fog settles across the wall.\n", "") },
+      { label: "add duplicate ^budget id", next: t => t + "\nAnother line. ^budget\n" },
+      { label: "remove duplicate ^budget id", next: t => t.replace("\nAnother line. ^budget\n", "") },
+      { label: "edit inside watchmen paragraph", next: t => t.replace("eastern crane", "western crane") },
+      { label: "restore watchmen paragraph", next: t => t.replace("western crane", "eastern crane") },
+      { label: "insert above via live see", next: t => "# Notice\n\n" + t, live: true },
+      { label: "append below via live see", next: t => t + "\nClosing line.\n", live: true },
+    ];
+
+    let cur = baseText;
+    let syncedSee = false;
+    for (const step of steps) {
+      const next = step.next(cur);
+      if (step.live) {
+        if (!syncedSee) {
+          ann.anchors.see(file, cur);
+          syncedSee = true;
+        }
+        if (next.startsWith("# Notice\n\n") && next.endsWith(cur)) {
+          ann.anchors.see(file, next, [insertStep(0, "# Notice\n\n".length)]);
+        } else {
+          ann.anchors.see(file, next, [insertStep(cur.length, next.length - cur.length)]);
+        }
+      } else {
+        syncedSee = false;
+        ann.services.files.put(NOTE_PATH, next);
+      }
+      await world.run();
+      await checkParity(step.label, next);
+      cur = next;
+    }
+
+    const crownsKey = anchorKeys[0]!;
+    const editedCrowns = cur.replace("40 crowns", "55 crowns");
+    const identityShift = { mapPos: (at: number) => at, get invertedDesc() { return identityShift; } };
+    ann.anchors.see(file, cur);
+    ann.anchors.see(file, editedCrowns, [identityShift]);
+    const shiftedAgain = "# Top\n\n" + editedCrowns;
+    ann.anchors.see(file, shiftedAgain, [insertStep(0, "# Top\n\n".length)]);
+    await world.run();
+    await ann.call(setStep, { anchor: crownsKey });
+    const expectedFrom = shiftedAgain.indexOf("55 crowns");
+    assert.deepEqual(ann.get(crownsKey)!.step?.span, { from: expectedFrom, to: expectedFrom + "55 crowns".length });
+    stop();
+  } finally {
+    await ann.close();
+  }
+});
