@@ -48,8 +48,10 @@ test("an unfinished word or module is refused", () => {
   complains(checkVocabulary(changed("view-layout", { id: "layout" }), modules), "layout: the id is module layout, not board");
   complains(checkVocabulary(changed("member", { teamOnly: "yes" }), modules), "member: teamOnly must be true or false");
   complains(checkVocabulary(changed("vault", { mixed: [{ name: "x", is: "nowhere" }] }), modules), "points to no word: nowhere");
-  complains(checkVocabulary(words, modules.slice(1)), "64 in place of 65");
   complains(checkVocabulary(words, changedModule("sync", { zone: "" })), "sync: no zone");
+  complains(checkVocabulary(changed("approve", { plain: "通过" }), modules), "approve: plain must be a list of non-empty phrases");
+  complains(checkVocabulary(changed("vault", { plain: ["仓库"] }), modules), "vault: plain is only for teamOnly words");
+  complains(checkVocabulary(changed("alias", { plain: ["Note alais"] }), modules), 'alias: plain "Note alais" does not contain this word');
   complains(checkVocabulary(words, changedModule("runtime", { needs: ["sync"] })), "need each other in a circle");
 });
 
@@ -69,13 +71,19 @@ test("a name that is right elsewhere counts as wrong only when the other languag
   assert.deepEqual(wrong({ en: "Open the vault", zh: "打开仓库" }), []);
 });
 
-test("teamOnlyHits ignores plain-language 通过 and English review, while catching bilingual and unambiguous team-only terms", () => {
+test("teamOnlyHits uses plain phrases from words.jsonl and refuses team-only terms in solo copy", () => {
   const ids = (label: { zh: string; en: string }) => teamOnlyHits(words, [label]).map(hit => hit.id);
   assert.deepEqual(ids({ zh: "通过选择器移动到文件夹", en: "Move items to a chosen folder" }), []);
   assert.deepEqual(ids({ zh: "通过操作查询同步状态", en: "Query sync status via operation" }), []);
   assert.deepEqual(ids({ zh: "通过操作查询与刷盘诊断日志", en: "Query and flush diagnostics via operation" }), []);
   assert.deepEqual(ids({ zh: "拦截崩溃后变空的笔记等待决定", en: "Hold unexpectedly emptied notes for review" }), []);
+  assert.deepEqual(ids({ zh: "给命令分配快捷键", en: "Assign a hotkey to a command" }), []);
+  assert.deepEqual(ids({ zh: "笔记的别名", en: "Note aliases" }), []);
+  assert.deepEqual(ids({ zh: "GitHub 仓库所有者", en: "GitHub repository owner" }), []);
+  assert.deepEqual(ids({ zh: "集合的成员", en: "Members of a set" }), []);
+  assert.deepEqual(ids({ zh: "审阅 Agent 的修改", en: "Review an agent's changes" }), []);
   assert.deepEqual(ids({ zh: "通过审阅", en: "Approve review" }), ["approve", "review"]);
+  assert.deepEqual(ids({ zh: "分配给成员", en: "Assign to a member" }), ["assign", "member"]);
   assert.deepEqual(ids({ zh: "维护者设置", en: "Workspace settings" }), ["maintainer"]);
   assert.deepEqual(ids({ zh: "成员设置", en: "Workspace settings" }), ["member"]);
   assert.deepEqual(ids({ zh: "共享设置", en: "Team settings" }), ["team"]);

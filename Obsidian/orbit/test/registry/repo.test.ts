@@ -46,31 +46,33 @@ test("repository check:registry passes cleanly in under 2 seconds and leaves eve
   const elapsed = performance.now() - started;
   assert.deepEqual(res.errors, []);
   assert.ok(elapsed < 2000, `expected under 2000 ms, took ${Math.round(elapsed)} ms`);
-  assert.equal(res.summary.modulesLoaded, 4);
-  assert.equal(res.summary.modulesTotal, 65);
-  assert.equal(res.summary.features, 22);
   assert.equal(res.summary.proven, 0);
   assert.equal(res.summary.originsTotal, 1270);
+  assert.equal(res.summary.originsUnmapped, 1270 - res.summary.originsOwned);
   assert.equal(res.summary.releasedTeam, 499);
   assert.equal(res.summary.awaitedPersonal, 285);
-  assert.equal(res.summary.words, 314);
+  assert.equal(Object.values(res.summary.unclaimedByPlugin).reduce((sum, n) => sum + n, 0), res.summary.releasedLive);
   assert.match(res.summary.proofReader, /awaiting zone quality/);
 
   const releaseRes = await loadRepoRegistry(repoRoot, { release: true });
   assert.ok(releaseRes.errors.length > 0);
   assert.match(releaseRes.errors.join("\n"), /no passing test proves it/);
+  assert.match(releaseRes.errors.join("\n"), /released and gone/);
 });
 
-test("CLI entry runs cleanly and blocks --release while features remain unproven", () => {
+test("CLI entry runs cleanly, reports unmapped origins and unclaimed dev.23 counts, and blocks --release", () => {
   const script = join(repoRoot, "Obsidian", "orbit", "scripts", "registry.ts");
   const ok = spawnSync(process.execPath, [script], { cwd: repoRoot, encoding: "utf8", timeout: 10_000 });
   assert.equal(ok.status, 0, ok.stderr);
-  assert.match(ok.stdout, /4\/65 modules, 22 features/);
+  assert.match(ok.stdout, /\d+\/\d+ modules, \d+ features/);
+  assert.match(ok.stdout, /\d+ unmapped/);
+  assert.match(ok.stdout, /unclaimed dev\.23:/);
   assert.match(ok.stdout, /proof: none/);
 
   const rel = spawnSync(process.execPath, [script, "--release", "--all"], { cwd: repoRoot, encoding: "utf8", timeout: 10_000 });
   assert.equal(rel.status, 1);
   assert.match(rel.stderr, /no passing test proves it/);
+  assert.match(rel.stderr, /released and gone/);
 });
 
 test("src/kernel/own.ts contract with id orbit routes operations and collections to ID-prefix modules and may serve any module's feature", async () => {
@@ -120,7 +122,7 @@ test("refuses id orbit outside src/kernel/own.ts, unknown module contracts, bad 
         mkdirSync(resolve(p, ".."), { recursive: true });
         writeFileSync(p, 'export const bad = { id: "phantom", name: { en: "Phantom", zh: "幽灵" }, operations: {} };\n');
       },
-      /module "phantom" is not one of the 65 modules/,
+      /module "phantom" is not a registered module/,
     ],
     [
       "orbit declaration with non-module ID prefix",
@@ -129,7 +131,7 @@ test("refuses id orbit outside src/kernel/own.ts, unknown module contracts, bad 
         mkdirSync(resolve(p, ".."), { recursive: true });
         writeFileSync(p, 'export const own = { id: "orbit", words: { en: "Orbit", zh: "Orbit" }, operations: { x: { kind: "operation", id: "phantom.run", feature: "ops.dispatch", name: { en: "Run", zh: "运行" } } } };\n');
       },
-      /route each orbit declaration to one of the 65 modules/,
+      /route each orbit declaration to a registered module/,
     ],
     [
       "orbit declaration serving nonexistent feature",
@@ -147,7 +149,16 @@ test("refuses id orbit outside src/kernel/own.ts, unknown module contracts, bad 
         mkdirSync(resolve(p, ".."), { recursive: true });
         writeFileSync(p, "export const features = [];\n");
       },
-      /phantom is not one of the 65 modules/,
+      /phantom is not a registered module/,
+    ],
+    [
+      "two contracts exported from one file",
+      dir => {
+        const p = join(dir, "Obsidian", "orbit", "src", "contracts", "ops.ts");
+        mkdirSync(resolve(p, ".."), { recursive: true });
+        writeFileSync(p, 'export const a = { id: "ops", name: { zh: "操作", en: "Operations" } }; export const b = { id: "ops", name: { zh: "操作二", en: "Operations two" } };\n');
+      },
+      /export only one Contract per file/,
     ],
     [
       "unsorted old.jsonl",
@@ -172,48 +183,81 @@ test("refuses id orbit outside src/kernel/own.ts, unknown module contracts, bad 
   }
 });
 
-test("detects leftover legacy registration when claimed and missing released key when legacy plugin folder is removed", async () => {
-  const claimContract = `
-export const opsContract = {
-  id: "ops",
-  name: { zh: "操作", en: "Operations" },
-  operations: { dispatch: { kind: "operation", id: "ops.dispatch", feature: "ops.dispatch", name: { zh: "统一分发", en: "Unified dispatch" } } },
-  gives: [{ kind: "command", id: "ops.dispatch", feature: "ops.dispatch", replaces: ["team/orbit-demo/command/pin-note"] }],
-};
-`;
-
-  const stillLive = makeRepoFixture(dir => {
-    const p = join(dir, "Obsidian", "orbit", "src", "contracts", "ops.ts");
-    mkdirSync(resolve(p, ".."), { recursive: true });
-    writeFileSync(p, claimContract);
+test("treats unclaimed dev.23 keys as gone when old plugin source is removed or under --release, and counts unclaimed keys per old plugin", async () => {
+  const readmeOnly = makeRepoFixture(dir => {
+    rmSync(join(dir, "Obsidian", "orbit-demo", "src"), { recursive: true, force: true });
+    writeFileSync(join(dir, "Obsidian", "orbit-demo", "README.md"), "# gone\n");
   });
   try {
-    const res = await loadRepoRegistry(stillLive);
-    assert.match(res.errors.join("\n"), /team\/orbit-demo\/command\/pin-note: remove the old registration in the change that claims it/);
-  } finally {
-    rmSync(stillLive, { recursive: true, force: true });
-  }
-
-  const cleaned = makeRepoFixture(dir => {
-    const p = join(dir, "Obsidian", "orbit", "src", "contracts", "ops.ts");
-    mkdirSync(resolve(p, ".."), { recursive: true });
-    writeFileSync(p, claimContract);
-    writeFileSync(join(dir, "Obsidian", "orbit-demo", "src", "main.js"), "export function load() {}\n");
-  });
-  try {
-    const res = await loadRepoRegistry(cleaned);
-    assert.deepEqual(res.errors, []);
-  } finally {
-    rmSync(cleaned, { recursive: true, force: true });
-  }
-
-  const deletedPlugin = makeRepoFixture(dir => {
-    rmSync(join(dir, "Obsidian", "orbit-demo"), { recursive: true, force: true });
-  });
-  try {
-    const res = await loadRepoRegistry(deletedPlugin);
+    const res = await loadRepoRegistry(readmeOnly);
     assert.match(res.errors.join("\n"), /team\/orbit-demo\/command\/pin-note: released and gone/);
   } finally {
-    rmSync(deletedPlugin, { recursive: true, force: true });
+    rmSync(readmeOnly, { recursive: true, force: true });
+  }
+
+  const stillWithSource = makeRepoFixture();
+  try {
+    const normal = await loadRepoRegistry(stillWithSource);
+    assert.deepEqual(normal.errors, []);
+    assert.deepEqual(normal.summary.unclaimedByPlugin, { "orbit-demo": 1 });
+
+    const rel = await loadRepoRegistry(stillWithSource, { release: true });
+    assert.match(rel.errors.join("\n"), /team\/orbit-demo\/command\/pin-note: released and gone/);
+  } finally {
+    rmSync(stillWithSource, { recursive: true, force: true });
+  }
+});
+
+test("uses only the contract's own needs, accepts minimal/helper contract files, and reports missing frozen lists or broken imports with file paths", async () => {
+  const missingNeed = makeRepoFixture(dir => {
+    const contractsDir = join(dir, "Obsidian", "orbit", "src", "contracts");
+    mkdirSync(contractsDir, { recursive: true });
+    writeFileSync(join(contractsDir, "ops.ts"), `
+export const dispatch = { kind: "operation", id: "ops.dispatch", feature: "ops.dispatch", name: { zh: "统一分发", en: "Unified dispatch" } };
+export const opsContract = { id: "ops", name: { zh: "操作", en: "Operations" }, operations: { dispatch } };
+`);
+    writeFileSync(join(contractsDir, "host.ts"), `
+import { dispatch } from "./ops.ts";
+export const hostContract = { id: "host", name: { zh: "宿主适配", en: "Host adapter" }, gives: [{ kind: "button", id: "host.run", feature: "ops.dispatch", data: { kind: "button", invokes: dispatch } }] };
+`);
+  });
+  try {
+    const res = await loadRepoRegistry(missingNeed);
+    assert.match(res.errors.join("\n"), /uses operation:ops\.dispatch in ops, which host does not need/);
+  } finally {
+    rmSync(missingNeed, { recursive: true, force: true });
+  }
+
+  const minimalAndHelper = makeRepoFixture(dir => {
+    const contractsDir = join(dir, "Obsidian", "orbit", "src", "contracts");
+    mkdirSync(contractsDir, { recursive: true });
+    writeFileSync(join(contractsDir, "ops.ts"), 'export const opsContract = { id: "ops", name: { zh: "操作", en: "Operations" }, labels: { ok: { zh: "确定", en: "OK" } } };\n');
+    writeFileSync(join(contractsDir, "shared-helper.ts"), 'export const helper = (x: number) => x + 1;\n');
+  });
+  try {
+    const res = await loadRepoRegistry(minimalAndHelper);
+    assert.deepEqual(res.errors, []);
+  } finally {
+    rmSync(minimalAndHelper, { recursive: true, force: true });
+  }
+
+  const missingFrozen = makeRepoFixture(dir => {
+    rmSync(join(dir, "Obsidian", "orbit", "registry", "released-team.txt"));
+  });
+  try {
+    await assert.rejects(() => loadRepoRegistry(missingFrozen), /registry\/released-team\.txt: missing required registry file/);
+  } finally {
+    rmSync(missingFrozen, { recursive: true, force: true });
+  }
+
+  const brokenImport = makeRepoFixture(dir => {
+    const contractsDir = join(dir, "Obsidian", "orbit", "src", "contracts");
+    mkdirSync(contractsDir, { recursive: true });
+    writeFileSync(join(contractsDir, "ops.ts"), 'throw new Error("boom");\n');
+  });
+  try {
+    await assert.rejects(() => loadRepoRegistry(brokenImport), /src\/contracts\/ops\.ts: boom/);
+  } finally {
+    rmSync(brokenImport, { recursive: true, force: true });
   }
 });

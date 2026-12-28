@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import type { ContractLike, Declaration, Feature, FeatureId, MergeRow, Module, OldKey, RegistryInput, Term, TestState } from "../../scripts/registry/types.ts";
 import { command } from "../../scripts/registry/types.ts";
-import { check, formatFeature, oldKey, orbitKey, parseOldKey, projectContract, projectOrbitContract, readTests, splitMerge, validateMergeRows } from "../../scripts/registry/check.ts";
+import { check, formatFeature, orbitKey, parseOldKey, projectContract, projectOrbitContract, readTests, splitMerge, validateMergeRows } from "../../scripts/registry/check.ts";
 
 function shelfFixture() {
   const features: Feature<"shelf">[] = [
@@ -45,10 +45,11 @@ function shelfFixture() {
   ]);
   const words: Term[] = [
     { id: "shelf", zh: "书架", en: "Shelf", not: ["书柜", "bookcase"], forms: ["shelves"] },
-    { id: "approve", zh: "通过", en: "Approve", not: [], teamOnly: true },
-    { id: "review", zh: "审阅", en: "Review", not: [], teamOnly: true },
+    { id: "approve", zh: "通过", en: "Approve", not: [], plain: ["通过"], teamOnly: true },
+    { id: "review", zh: "审阅", en: "Review", not: [], plain: ["Review", "审阅 Agent 的修改", "Review an agent's changes"], teamOnly: true },
     { id: "maintainer", zh: "维护者", en: "Maintainer", not: ["管理员", "Admin"], teamOnly: true },
     { id: "team", zh: "团队", en: "Team", not: [], teamOnly: true },
+    { id: "member", zh: "成员", en: "Member", not: [], teamOnly: true },
   ];
   const registry: RegistryInput = {
     modules: [shelf],
@@ -75,7 +76,7 @@ type MutableModule = {
   features: Record<string, unknown>[];
   things: Record<string, unknown>[];
   refs?: { at: string; target: string }[];
-  labels?: { zh: string; en: string }[];
+  labels?: { zh: string; en: string; at?: string; feature?: FeatureId }[];
   contractFile?: string;
   implFile?: string;
 };
@@ -197,26 +198,70 @@ test("projectContract reads Core Contract kinds, handlers, refs, labels, Collect
       replaces: [{ key: "team/demo/setting/desk-max" }],
       fromOld: (x: unknown) => x,
     }],
-    properties: [{ kind: "property", id: "orbit_desk", feature: "desk.add" }],
+    signals: [{ kind: "signal", id: "desk.focused", feature: "desk.add", name: { zh: "焦点切换", en: "Focus changed" }, replaces: ["team/demo/event/desk-focused"] }],
+    properties: [{ kind: "property", id: "orbit_desk", feature: "desk.add", name: { zh: "书桌状态", en: "Desk status" }, replaces: ["team/demo/property/orbit_desk"] }],
     follows: { onPin: { event: { id: "shelf.pinned" }, feature: "desk.add" } },
     gives: [
-      { kind: "view", id: "desk.view", feature: "desk.add", name: { zh: "书桌视图", en: "Desk view" } },
-      { kind: "fence", id: "desk.block", feature: "desk.add", data: { fence: "orbit-desk" } },
+      { kind: "fence", id: "desk.block", feature: "desk.add", name: { zh: "书桌块", en: "Desk block" }, fence: "orbit-desk", replaces: ["team/demo/fence/orbit-desk"], data: { fence: "orbit-desk" } },
+      { kind: "dialog", id: "desk.dialog", feature: "desk.add", name: { zh: "整理弹窗", en: "Sort dialog" }, data: { feature: "desk.add", name: { zh: "整理弹窗", en: "Sort dialog" } } },
+      { kind: "menu", id: "desk.menu", feature: "desk.add", name: { zh: "书桌菜单", en: "Desk menu" }, data: { kind: "menu", invokes: { id: "shelf.pin" }, name: { zh: "书桌菜单", en: "Desk menu" } } },
       { kind: "link", id: "desk.open", feature: "desk.add", data: { kind: "link", invokes: opA } },
-      { kind: "menu", id: "desk.menu", feature: "desk.add", data: { kind: "menu", invokes: { id: "shelf.pin" } } },
+      { kind: "view", id: "desk.view", feature: "desk.add", name: { zh: "书桌视图", en: "Desk view" } },
     ],
-    labels: { empty: { zh: "空的", en: "Empty" } },
+    labels: {
+      empty: { zh: "空的", en: "Empty" },
+      teamNote: { zh: "团队备注", en: "Team note", feature: "desk.add" },
+    },
   };
   const { module, errors } = projectContract(contract, [{ id: "desk.add", zh: "放到书桌上", en: "Put on desk", what: "Place an item." }]);
   assert.match(errors.join("\n"), /desk\/operations: keep declarations in the order of their IDs/);
   assert.equal(module.zh, "书桌");
   assert.equal(module.things.find(t => t.kind === "record")?.name?.en, "Desk items");
   assert.equal(module.things.find(t => t.kind === "operation" && t.id === "desk.add")?.handler, "src/modules/desk/index.ts#operations.add");
+  assert.equal(module.things.find(t => t.kind === "event" && t.id === "desk.focused")?.at, "src/contracts/desk.ts#signal:desk.focused");
+  assert.deepEqual(module.things.find(t => t.kind === "event" && t.id === "desk.focused")?.replaces, ["team/demo/event/desk-focused"]);
+  assert.equal(module.things.find(t => t.kind === "property" && t.id === "orbit_desk")?.name?.en, "Desk status");
+  assert.deepEqual(module.things.find(t => t.kind === "property" && t.id === "orbit_desk")?.replaces, ["team/demo/property/orbit_desk"]);
   assert.equal(module.things.find(t => t.kind === "view")?.handler, 'src/modules/desk/index.ts#gives["desk.view"]');
   assert.equal(module.things.find(t => t.kind === "fence")?.id, "orbit-desk");
+  assert.equal(module.things.find(t => t.kind === "fence")?.handler, 'src/modules/desk/index.ts#gives["desk.block"]');
+  assert.deepEqual(module.things.find(t => t.kind === "fence")?.replaces, ["team/demo/fence/orbit-desk"]);
   assert.deepEqual(module.things.find(t => t.kind === "setting")?.replaces, ["team/demo/setting/desk-max"]);
   assert.equal(module.things.find(t => t.kind === "setting")?.handler, "src/contracts/desk.ts#setting:desk.max.fromOld");
   assert.equal(module.refs?.length, 2);
+  assert.equal(module.labels?.length, 4);
+  assert.equal(module.labels?.find(l => l.en === "Sort dialog")?.feature, "desk.add");
+  assert.equal(module.labels?.find(l => l.en === "Team note")?.feature, "desk.add");
+});
+
+test("projectContract reads core property() and fence() shapes cleanly through check()", () => {
+  const contract: ContractLike = {
+    id: "shelf",
+    name: { zh: "书架", en: "Shelf" },
+    properties: [
+      { kind: "property", id: "orbit_shelf", feature: "shelf.pin", name: { zh: "书架标记", en: "Shelf marker" }, replaces: ["team/demo/property/orbit_shelf"] },
+    ],
+    gives: [
+      { kind: "fence", id: "shelf.block", feature: "shelf.pin", name: { zh: "书架代码块", en: "Shelf fence" }, fence: "orbit-shelf", replaces: ["team/demo/fence/orbit-shelf"], data: {} },
+    ],
+  };
+  const { module, errors } = projectContract(contract, [{ id: "shelf.pin", zh: "置顶书架上的笔记", en: "Pin a note on the shelf", what: "Pin a note." }]);
+  assert.deepEqual(errors, []);
+  const res = check({
+    modules: [module],
+    words: [],
+    released: new Set<OldKey>(["team/demo/property/orbit_shelf", "team/demo/fence/orbit-shelf"]),
+    awaited: new Set(),
+    live: new Set(),
+    rows: new Set(),
+    old: [],
+    tests: new Map([["shelf.pin", "passed"]]),
+  }, true);
+  assert.deepEqual(res.errors, []);
+  assert.deepEqual(res.takeover, [
+    { from: "team/demo/fence/orbit-shelf", to: "fence:orbit-shelf" },
+    { from: "team/demo/property/orbit_shelf", to: "property:orbit_shelf" },
+  ]);
 });
 
 test("projectOrbitContract routes src/kernel/own.ts declarations to ID-prefix modules and allows cross-module features, refusing any other ID", () => {
@@ -272,13 +317,12 @@ test("projectOrbitContract routes src/kernel/own.ts declarations to ID-prefix mo
     words: { zh: "Orbit", en: "Orbit" },
     operations: { bad: { kind: "operation", id: "phantom.run", feature: "ops.dispatch", name: { zh: "坏", en: "Bad" } } },
   }, valid);
-  assert.match(unknownPrefix.errors.join("\n"), /route each orbit declaration to one of the 65 modules/);
+  assert.match(unknownPrefix.errors.join("\n"), /route each orbit declaration to a registered module/);
 });
 
-test("oldKey keeps the last segment unencoded and maps hotkey to command", () => {
-  assert.equal(oldKey({ product: "team", plugin: "orbit-identity", kind: "event", id: "orbit-identity:changed" }), "team/orbit-identity/event/orbit-identity:changed");
-  assert.equal(oldKey({ product: "team", plugin: "orbit-identity", kind: "record", id: "Collaboration/team/members.json" }), "team/orbit-identity/record/Collaboration/team/members.json");
-  assert.equal(oldKey({ product: "team", plugin: "demo", kind: "hotkey", id: "pin-note" }), "team/demo/command/pin-note");
+test("parseOldKey keeps the last segment unencoded and rejects malformed keys", () => {
+  assert.deepEqual(parseOldKey("team/orbit-identity/event/orbit-identity:changed"), { product: "team", plugin: "orbit-identity", kind: "event", id: "orbit-identity:changed" });
+  assert.deepEqual(parseOldKey("team/orbit-identity/record/Collaboration/team/members.json"), { product: "team", plugin: "orbit-identity", kind: "record", id: "Collaboration/team/members.json" });
   assert.deepEqual(parseOldKey("orbit/orbit/setting/shelf.limit"), { product: "orbit", plugin: "orbit", kind: "setting", id: "shelf.limit" });
   assert.equal(parseOldKey("bad/key"), null);
 });
@@ -346,15 +390,33 @@ test("properties, records and events may share names across modules; operations,
   assert.deepEqual(check(input as unknown as RegistryInput, true).errors, []);
 });
 
-test("plain-language 通过 and English review do not trip teamOnly solo check; hidden and changed solo rows may mention team words", () => {
+test("a command with a preset input keeps its own name and the function of its operation", () => {
+  const ctx = sample();
+  ctx.shelf.things.push({
+    kind: "command",
+    id: "shelf.unpin-all",
+    feature: "shelf.unpin",
+    refs: ["operation:shelf.unpin"],
+    name: { zh: "全部取消置顶", en: "Unpin all" },
+  });
+  const { errors, rows } = check(ctx.input as unknown as RegistryInput);
+  assert.deepEqual(errors, []);
+  const item = rows.flatMap(r => r.items).find(i => i.id === "shelf.unpin-all");
+  assert.equal(item?.name.en, "Unpin all");
+  assert.equal(item?.handler, "src/modules/shelf/index.ts#operations.unpin");
+});
+
+test("plain-language 通过, English review and hidden solo rows (and their labels) pass teamOnly solo check", () => {
   const ctx = sample();
   ctx.shelf.features.push(
     { id: "shelf.via-picker", zh: "通过选择器置顶笔记", en: "Pin a note via picker", what: "Open picker." },
     { id: "shelf.via-op", zh: "通过操作查询书架", en: "Query shelf via operation", what: "Expose op." },
     { id: "shelf.wait-check", zh: "拦截异常书架等待决定", en: "Hold broken shelf for review", what: "Hold for check." },
     { id: "shelf.team-only-hidden", zh: "由维护者审阅书架", en: "Maintainer review of shelf", what: "Team only.", solo: "hidden" },
-    { id: "shelf.team-changed", zh: "通过团队审批", en: "Approve with team", what: "Team approval.", solo: "changed: skip approval alone" },
   );
+  ctx.shelf.labels = [
+    { zh: "由成员管理", en: "Managed by member", at: "src/contracts/shelf.ts#labels.team", feature: "shelf.team-only-hidden" },
+  ];
   ctx.shelf.features.sort((a, b) => String(a["id"]).localeCompare(String(b["id"])));
   for (const f of ctx.shelf.features) ctx.input.tests.set(f["id"] as FeatureId, "passed");
   assert.deepEqual(check(ctx.input as unknown as RegistryInput, false).errors, []);
@@ -365,6 +427,8 @@ for (const [title, change, message, release = true] of [
   ["duplicate feature name (case/width folded)", ({ shelf }: SampleContext) => { shelf.features[1]!["en"] = "ＰＩＮ  a NOTE on the shelf"; }, /is already called/],
   ["bad module ID", ({ shelf }: SampleContext) => { shelf.id = "Bad_Id"; }, /use a unique lowercase module ID/],
   ["duplicate module ID", ({ input }: SampleContext) => { input.modules.push({ id: "shelf", zh: "书架二", en: "Shelf two", needs: [], features: [], things: [] }); }, /use a unique lowercase module ID/],
+  ["module needs unknown module", ({ shelf }: SampleContext) => { shelf.needs.push("hsitory"); }, /module:shelf: needs unknown module "hsitory"/],
+  ["modules need each other in a circle", ({ input, shelf }: SampleContext) => { shelf.needs.push("desk"); input.modules.push({ id: "desk", zh: "书桌", en: "Desk", needs: ["shelf"], features: [], things: [] }); }, /modules: need each other in a circle/],
   ["unsorted features array", ({ shelf }: SampleContext) => { shelf.features.reverse(); }, /keep features in the order of their IDs/],
   ["handwritten derived field on product feature", ({ shelf }: SampleContext) => { shelf.features[0]!["status"] = "proven"; }, /keep only id, zh, en, what/],
   ["new ID with wrong module prefix", ({ shelf }: SampleContext) => { shelf.things.unshift({ kind: "setting", id: "desk.colour", feature: "shelf.pin", name: { zh: "颜色", en: "Colour" } }); }, /a new ID is shelf\.<short-name>/],
@@ -376,6 +440,10 @@ for (const [title, change, message, release = true] of [
   ["thing without an existing feature", ({ by }: SampleContext) => { delete by("command", "shelf.pin")["feature"]; }, /name an existing feature/],
   ["thing serves another module's feature without needs", ({ input }: SampleContext) => { input.modules.push({ id: "desk", zh: "书桌", en: "Desk", needs: [], features: [{ id: "desk.lay", zh: "放到书桌上", en: "Lay on the desk", what: "Lay." }], things: [{ kind: "setting", id: "desk.sort", feature: "shelf.pin", name: { zh: "排序", en: "Sort" } }] }); input.tests.set("desk.lay", "passed"); }, /serves shelf\.pin in shelf, which desk does not need/],
   ["command with its own name", ({ by }: SampleContext) => { by("command", "shelf.pin")["name"] = { zh: "放到最前", en: "Keep on top" }; }, /remove name; a command has the name of its operation/],
+  ["preset command without a name", ({ shelf }: SampleContext) => { shelf.things.push({ kind: "command", id: "shelf.unpin-all", feature: "shelf.unpin", refs: ["operation:shelf.unpin"] }); }, /give it a name; only a command with the ID of its operation/],
+  ["preset command named like an operation", ({ shelf, by }: SampleContext) => { shelf.things.push({ kind: "command", id: "shelf.unpin-all", feature: "shelf.unpin", refs: ["operation:shelf.unpin"], name: { zh: "另一个名称", en: (by("operation", "shelf.pin")["name"] as { en: string }).en } }); }, /is already called/],
+  ["preset command of a missing operation", ({ shelf }: SampleContext) => { shelf.things.push({ kind: "command", id: "shelf.unpin-all", feature: "shelf.unpin", refs: ["operation:shelf.gone"], name: { zh: "全部取消置顶", en: "Unpin all" } }); }, /declare operation:shelf\.gone or fix the reference/],
+  ["preset command with teamOnly name on solo feature", ({ shelf }: SampleContext) => { shelf.things.push({ kind: "command", id: "shelf.unpin-all", feature: "shelf.unpin", refs: ["operation:shelf.unpin"], name: { zh: "按成员取消置顶", en: "Unpin by member" } }); }, /is team-only; hide this feature in solo/],
   ["command without its operation", ({ drop }: SampleContext) => { drop("operation", "shelf.unpin"); }, /declare operation:shelf\.unpin or fix the reference/],
   ["cross-module reference without needs", ({ input }: SampleContext) => { input.modules.push({ id: "desk", zh: "书桌", en: "Desk", needs: [], features: [{ id: "desk.lay", zh: "放到书桌上", en: "Lay on the desk", what: "Lay." }], things: [{ kind: "operation", id: "desk.lay", feature: "desk.lay" }], refs: [{ at: "desk#button:desk.btn", target: "operation:shelf.pin" }] }); input.tests.set("desk.lay", "passed"); }, /uses operation:shelf\.pin in shelf, which desk does not need/],
   ["replaces unknown released key", ({ by }: SampleContext) => { by("command", "shelf.pin")["replaces"] = ["team/demo/command/typo"]; }, /no released version has team\/demo\/command\/typo/],
@@ -393,6 +461,11 @@ for (const [title, change, message, release = true] of [
   ["teamOnly bilingual approve leak in solo-same feature", ({ shelf }: SampleContext) => { shelf.features[0]!["zh"] = "通过书架置顶"; shelf.features[0]!["en"] = "Approve shelf pin"; }, /is team-only; hide this feature in solo/],
   ["teamOnly unambiguous maintainer leak in solo-same setting", ({ by }: SampleContext) => { by("setting", "shelf.limit")["name"] = { zh: "维护者上限", en: "Pin limit" }; }, /"维护者" \(维护者 \/ Maintainer\) is team-only/],
   ["teamOnly module name on shown module with solo-same feature", ({ shelf }: SampleContext) => { shelf.zh = "团队书架"; shelf.en = "Team shelf"; }, /module:shelf: "团队" \(团队 \/ Team\) is team-only/],
+  ["teamOnly leak in changed solo feature name", ({ shelf }: SampleContext) => { shelf.features[0]!["solo"] = "changed: hide member filter"; shelf.features[0]!["zh"] = "按成员置顶书架"; shelf.features[0]!["en"] = "Pin shelf by member"; }, /is team-only; hide this feature in solo/],
+  ["teamOnly leak in operation of changed solo feature", ({ shelf, by }: SampleContext) => { shelf.features[0]!["solo"] = "changed: hide member filter"; by("operation", "shelf.pin")["name"] = { zh: "按成员置顶", en: "Pin by member" }; }, /is team-only; hide this feature in solo/],
+  ["teamOnly leak in dialog/button label of solo feature", ({ shelf }: SampleContext) => { shelf.labels = [{ zh: "请成员审阅", en: "Ask a member to review", at: "src/contracts/shelf.ts#button:shelf.btn", feature: "shelf.pin" }]; }, /is team-only; hide this feature in solo/],
+  ["teamOnly leak in contract label without feature", ({ shelf }: SampleContext) => { shelf.labels = [{ zh: "团队设置", en: "Team settings", at: "src/contracts/shelf.ts#labels.team" }]; }, /is team-only; hide this feature in solo/],
+  ["not-word in dialog name from gives", ({ shelf }: SampleContext) => { shelf.labels = [{ zh: "管理员记录", en: "Admin log", at: "src/contracts/shelf.ts#dialog:shelf.d", feature: "shelf.pin" }]; }, /say 维护者 \/ Maintainer, not "管理员"/],
   ["test names nonexistent feature", ({ input }: SampleContext) => { input.tests.set("shelf.ghost", "passed"); }, /tests: shelf\.ghost is not a feature/],
   ["unproven feature blocks release", ({ input }: SampleContext) => { input.tests.set("shelf.unpin", "named"); }, /shelf\.unpin: tested; no passing test proves it/],
   ["open feature blocks release", ({ input }: SampleContext) => { input.tests.delete("shelf.unpin"); }, /shelf\.unpin: open; no passing test proves it/],
