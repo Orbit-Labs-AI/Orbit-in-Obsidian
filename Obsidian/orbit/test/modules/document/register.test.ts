@@ -5,6 +5,7 @@ import {
   ensureFile,
   fileKey,
   fileRegister,
+  fileSnapshot,
   getFile,
   registeredFiles,
   updateRegister,
@@ -111,7 +112,9 @@ test("about(key) and document.get-key answer all four states: here, on-its-way, 
   strictEqual(liveRead.out.is, "here");
   strictEqual(liveRead.out.key, liveOut.file);
 
+  device.vault.seed("Notes/NotArrived.md", "waiting for sync");
   const { out: missingOut } = await world.finish(device.orbit.me.call(ensureFile, { path: "Notes/NotArrived.md" }));
+  device.vault.removeSilent("Notes/NotArrived.md");
   const onItsWay = reg.about(missingOut.file);
   strictEqual(onItsWay.is, "on-its-way");
   strictEqual(onItsWay.path, "Notes/NotArrived.md");
@@ -214,6 +217,33 @@ test("giving a key composes inside another module act via with, including double
   strictEqual(secondComment.out.file, committed.out.file);
   const secondAct = await world.finish(device.orbit.store.log.find(secondComment.act!));
   deepStrictEqual(secondAct!.do.map(c => c.in), [notesComments.id]);
+});
+
+test("a burst of saves keeps the snapshot in memory until quiet and flushes when leaving", async () => {
+  const world = new World(18);
+  const device = new VaultDevice(world);
+  device.vault.seed("One.md", "one", 1000);
+  await device.open();
+  const { out } = await world.finish(device.orbit.me.call(ensureFile, { path: "One.md" }));
+  await world.finish(device.orbit.still());
+  const snapshot = () => device.orbit.me.get(fileSnapshot, "latest")?.entries;
+  const first = snapshot();
+  ok(first);
+  for (let i = 0; i < 5; i++) {
+    device.vault.edit("One.md", "x".repeat(i + 1), { is: "typed" }, 2000 + i);
+    await world.run(world.now + 100);
+    strictEqual(snapshot(), first);
+  }
+  await world.run(world.now + 3_000);
+  await world.finish(device.orbit.still());
+  ok(snapshot()?.includes("2004"));
+  device.vault.edit("One.md", "last edit", { is: "typed" }, 3000);
+  await world.run(world.now + 100);
+  await world.finish(device.orbit.leaving());
+  await device.close();
+  device.vault.renameSilent("One.md", "Two.md");
+  await device.open();
+  strictEqual((await device.register()).keyOf("Two.md"), out.file);
 });
 
 test("rejects invalid paths and folder paths when giving a key", async () => {

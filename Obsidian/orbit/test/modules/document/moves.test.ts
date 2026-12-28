@@ -1,6 +1,7 @@
 import { deepStrictEqual, ok, strictEqual } from "node:assert/strict";
 import { test } from "node:test";
 import { ensureFile, registerChanged, updateRegister, type FileKey, type RegisterChange } from "../../../src/contracts/document.ts";
+import { coalesceFileEvents } from "../../../src/platform/services/files.ts";
 import { Hub } from "../../kit/world/carriers.ts";
 import { World } from "../../kit/world/world.ts";
 import { expectState, VaultDevice } from "./harness.ts";
@@ -248,19 +249,20 @@ test("same-batch swap, delete-then-move onto replaced path, and move-then-delete
   device.vault.removeSilent("Notes/Replaced.md");
   device.vault.renameSilent("Notes/Keep.md", "Notes/Replaced.md");
   device.vault.removeSilent("Notes/ShortLived.md");
-  device.vault.emitRaw({
-    files: [
-      { path: "Notes/Replaced.md", is: "deleted", origin: { is: "typed" } },
-      { path: "Notes/ShortLivedGone.md", is: "deleted", origin: { is: "typed" } },
-    ],
-    moved: [
-      { from: "Notes/Alpha.md", to: "Notes/SwapTmp.md", folder: false, origin: { is: "typed" } },
-      { from: "Notes/Beta.md", to: "Notes/Alpha.md", folder: false, origin: { is: "typed" } },
-      { from: "Notes/SwapTmp.md", to: "Notes/Beta.md", folder: false, origin: { is: "typed" } },
-      { from: "Notes/Keep.md", to: "Notes/Replaced.md", folder: false, origin: { is: "typed" } },
-      { from: "Notes/ShortLived.md", to: "Notes/ShortLivedGone.md", folder: false, origin: { is: "typed" } },
-    ],
-  });
+  const origin = { is: "typed" } as const;
+  const move = (from: string, to: string) => ({ kind: "moved", from, to, folder: false, origin } as const);
+  const remove = (path: string) => ({ kind: "deleted", path, folder: false, bytes: 0, origin } as const);
+  const batch = coalesceFileEvents([
+    move("Notes/Alpha.md", "Notes/SwapTmp.md"),
+    move("Notes/Beta.md", "Notes/Alpha.md"),
+    move("Notes/SwapTmp.md", "Notes/Beta.md"),
+    remove("Notes/Replaced.md"),
+    move("Notes/Keep.md", "Notes/Replaced.md"),
+    move("Notes/ShortLived.md", "Notes/ShortLivedGone.md"),
+    remove("Notes/ShortLivedGone.md"),
+  ]);
+  ok(batch);
+  device.vault.emitRaw(batch);
   await world.finish(device.orbit.still());
 
   strictEqual(expectState(reg.about(kAlpha), "here").path, "Notes/Beta.md");

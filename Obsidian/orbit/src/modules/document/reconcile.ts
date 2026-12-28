@@ -339,16 +339,9 @@ export function planLiveFileChange(
   const movedFromOriginal = new Map<string, string>();
   const movedToCurrent = new Map<string, string>();
 
-  const recordMove = (originalFrom: string, to: string): void => {
-    const priorOriginal = movedToCurrent.get(originalFrom);
-    if (priorOriginal !== undefined) {
-      movedToCurrent.delete(originalFrom);
-      movedFromOriginal.set(priorOriginal, to);
-      movedToCurrent.set(to, priorOriginal);
-    } else {
-      movedFromOriginal.set(originalFrom, to);
-      movedToCurrent.set(to, originalFrom);
-    }
+  const recordMove = (from: string, to: string): void => {
+    movedFromOriginal.set(from, to);
+    movedToCurrent.set(to, from);
   };
 
   const refreshSnapshotAt = (liveKey: FileKey, path: string): void => {
@@ -384,22 +377,9 @@ export function planLiveFileChange(
         if (movedFromOriginal.has(child.path)) continue;
         recordMove(child.path, rebasePath(child.path, from, to));
       }
-      for (const [current, original] of [...movedToCurrent]) {
-        if (isUnderFolder(current, from)) {
-          recordMove(current, rebasePath(current, from, to));
-          void original;
-        }
-      }
     } else {
-      if (movedToCurrent.has(from)) {
-        recordMove(from, to);
-      } else {
-        const liveKey = index.keyOf(from);
-        if (liveKey) {
-          const canonicalFrom = index.rowOf(liveKey)?.path ?? from;
-          recordMove(canonicalFrom, to);
-        }
-      }
+      const liveKey = index.keyOf(from);
+      if (liveKey) recordMove(index.rowOf(liveKey)?.path ?? from, to);
     }
   }
 
