@@ -399,7 +399,7 @@ export function computeQuerySylBloom(q: string): {
   let lastPos = -10;
   for (let i = 0; i < iuvGroups.length; i++) {
     const g = iuvGroups[i]!;
-    if (g.pos - lastPos >= 3) {
+    if (g.pos - lastPos >= 11) {
       disjointIuvGroups.push(g);
       lastPos = g.pos;
     }

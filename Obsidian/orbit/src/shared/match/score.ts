@@ -1254,7 +1254,6 @@ function matchMultiToken(
         tokStart = cpIndexToUtf16Offset(folded, py.cpIndices[0]!);
       } else if (
         plan.tokenPinyinTypo[t]! &&
-        sylBloomOverlaps(sylBloom, plan.tokenSylBits[t]!) &&
         passesDisjointIuvTypo1(sylBloom, plan.tokenDisjointIuv[t]!)
       ) {
         const pyTypo = matchPinyinTypo1(folded, tok, field !== "symptom");
@@ -1479,7 +1478,6 @@ function evaluateFieldCore(
           plan.hanCount === 0 &&
           plan.compactCanTypo1 &&
           bestScore < 620 &&
-          sylBloomOverlaps(sylBloom, plan.compactSylBits) &&
           passesDisjointIuvTypo1(sylBloom, plan.compactDisjointIuv)
         ) {
           const pyTypo = matchPinyinTypo1(folded, plan.compact, field !== "symptom");
