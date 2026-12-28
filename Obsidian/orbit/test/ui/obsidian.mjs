@@ -44,12 +44,13 @@ try {
   const screen = new Screen((method, params) => host.cdp.send(method, params));
   await screen.run(async url => { const { start } = await import(`${url}/test/ui/gallery/inside.ts`); start(); }, files.url);
   console.log(await screen.run(() => navigator.userAgent.match(/obsidian\/\S+ Chrome\/\S+/)[0]));
-  const popout = async () => {
+  const popout = async (open = () => { window.orbitProof.app.workspace.openPopoutLeaf({ size: { width: 760, height: 700 } }); }) => {
     const known = new Set((await host.targets()).map(target => target.id));
-    await screen.run(() => new Promise(done => {
-      const { workspace } = window.orbitProof.app, heard = workspace.on("window-open", (_, win) => { workspace.offref(heard); window.other = win; done(); });
-      workspace.openPopoutLeaf({ size: { width: 760, height: 700 } });
+    const heard = screen.run(() => new Promise(done => {
+      const { workspace } = window.orbitProof.app, opened = workspace.on("window-open", (_, win) => { workspace.offref(opened); window.other = win; done(); });
     }));
+    await screen.run(open);
+    await heard;
     for (let turn = 0; turn < 60; turn += 1) {
       const target = (await host.targets()).find(item => item.type === "page" && !known.has(item.id));
       if (target) { const cdp = await Cdp.connect(target.webSocketDebuggerUrl), other = new Screen((method, params) => cdp.send(method, params)); await other.send("Runtime.enable"); await other.send("Page.enable"); await other.send("Page.bringToFront"); await other.rest(150); return other; }

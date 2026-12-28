@@ -35,16 +35,18 @@ export const parts: readonly Proof[] = [
     await screen.run(() => {
       Object.assign(window, { pressed: 0 });
       orbit.stand("once", () => [
-        orbit.createElement(orbit.IconButton, { icon: "check", label: ["保存", "Save"], words: "shown", onPress: () => { (window as unknown as { pressed: number }).pressed += 1; return new Promise<void>(done => setTimeout(done, 300)); } }),
+        orbit.createElement(orbit.IconButton, { icon: "check", label: ["保存", "Save"], words: "shown", onPress: () => { (window as unknown as { pressed: number }).pressed += 1; return new Promise<void>(done => { Object.assign(window, { done }); }); } }),
         orbit.createElement(orbit.IconButton, { icon: "archive", label: ["归档", "Archive"], words: "shown", blocked: ["还有任务没有完成", "Tasks are open"], onPress: () => { (window as unknown as { pressed: number }).pressed += 100; } }),
       ], "padding:40px");
     });
     const at = await screen.at(".orbit-icon-button");
     await screen.click(at); await screen.click(at); await screen.click(at);
     assert.deepEqual(await screen.run(() => [(window as unknown as { pressed: number }).pressed, document.querySelector(".orbit-icon-button")!.getAttribute("aria-busy")]), [1, "true"]);
-    await screen.rest(350);
+    await screen.run(() => { (window as unknown as { done(): void }).done(); });
+    await screen.rest(30);
     await screen.click(at);
     assert.equal(await screen.run(() => (window as unknown as { pressed: number }).pressed), 2);
+    await screen.run(() => { (window as unknown as { done(): void }).done(); });
     await screen.click(await screen.at(".orbit-icon-button", 1));
     await screen.move({ x: 2, y: 2 }); await screen.move(await screen.at(".orbit-icon-button", 1));
     await screen.rest(550);
@@ -105,6 +107,45 @@ export const parts: readonly Proof[] = [
     await screen.run(() => { writes.finish!(); });
     await screen.rest(50);
     assert.deepEqual([await screen.run(there), await screen.run(() => orbit.kept.has("draft:task:T-1")), await screen.run(() => orbit.errors.splice(0))], [false, false, ["offline"]]);
+  } },
+  { name: "a dialog opened again while its write still runs is the same matter: one write, and no false news", async run({ screen }) {
+    await screen.run(view);
+    await openIt(screen);
+    await write(screen, "Slow");
+    await screen.key("Meta+Enter");
+    await screen.key("Escape");
+    await openIt(screen);
+    assert.deepEqual([await screen.run(title), await screen.run(news)], ["Slow", "正在保存…"]);
+    await screen.key("Meta+Enter");
+    await screen.run(() => { writes.finish!(); });
+    await screen.rest(50);
+    assert.deepEqual([await screen.run(() => writes.sent.length), await screen.run(news), await screen.run(title), await screen.run(() => orbit.kept.has("draft:task:T-1"))], [1, null, "Slow", false]);
+    await screen.key("Escape");
+    await screen.rest(50);
+    assert.equal(await screen.run(() => document.querySelector(".orbit-layer")), null, "nothing was lost, so nothing is said");
+  } },
+  { name: "what somebody else writes meanwhile is seen in untouched fields, and told where both have written", async run({ screen }) {
+    await screen.run(() => {
+      const task = orbit.state({ title: "Old", owner: "Lin" });
+      Object.assign(window, { task });
+      orbit.stand("view", (ground, life) => orbit.createElement(orbit.IconButton, { icon: "pencil", label: ["编辑", "Edit"], words: "shown", onPress: () => {
+        orbit.openDialog(ground, life, { key: "task:T-2", title: ["编辑", "Edit"], start: task, save: { label: ["保存", "Save"], run: async (_, changes) => { Object.assign(window, { changes }); } },
+          draw: form => [orbit.createElement(orbit.TextField, { label: ["标题", "Title"], value: form.fields.title }), orbit.createElement(orbit.TextField, { label: ["负责人", "Owner"], value: form.fields.owner })] });
+      } }), "padding:20px");
+    });
+    await openIt(screen);
+    await write(screen, "Mine");
+    const other = (title: string, owner: string) => screen.run((title: string, owner: string) => { (window as unknown as { task: { value: unknown } }).task.value = { title, owner }; }, title, owner);
+    const fields = () => screen.run(() => [...document.querySelectorAll<HTMLInputElement>(".orbit-dialog input")].map(input => input.value));
+    await other("Old", "Ada");
+    await screen.rest(30);
+    assert.deepEqual([await fields(), await screen.run(news)], [["Mine", "Ada"], null]);
+    await other("Theirs", "Ada");
+    await screen.rest(30);
+    assert.deepEqual([await fields(), await screen.run(news)], [["Mine", "Ada"], "别人刚改了你正在写的内容，保存会用你的版本。"]);
+    await screen.key("Meta+Enter");
+    await screen.rest(50);
+    assert.deepEqual(await screen.run(() => (window as unknown as { changes: unknown }).changes), { title: "Mine" }, "only what the member typed is written");
   } },
   { name: "words typed during a write stay, and the dialog says that they are not saved yet", async run({ screen }) {
     await screen.run(view);

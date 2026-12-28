@@ -90,6 +90,35 @@ export const inside: readonly Proof[] = [
     assert.ok(result.count > 100);
     assert.deepEqual([result.wrong, result.mine], [[], ["3px", "0px"]]);
   } },
+  { name: "a real view moves into a popout window: scroll place, typed text and folded rows come along, and its observers work there", async run({ screen, popout }) {
+    await screen.run(async () => {
+      const leaf = window.orbitProof.app.workspace.getLeaf("tab");
+      await leaf.setViewState({ type: "orbit-ui-proof", active: true });
+      Object.assign(window, { leaf });
+      const text = orbit.state("");
+      orbit.table("real", 2000, "height:300px;width:600px");
+      orbit.stand("field", () => orbit.createElement(orbit.TextField, { label: ["标题", "Title"], value: text }));
+      leaf.view.containerEl.querySelector(".view-content")!.append(document.querySelector("#field")!, document.querySelector("#real")!);
+      document.querySelector(".orbit-proof-stage")!.remove();
+    });
+    await screen.rest(80);
+    await screen.click(await screen.at("#field input"));
+    await screen.type("half written");
+    await screen.run(() => { document.querySelector("#real .orbit-tree-table")!.scrollTop = 6400; });
+    await screen.rest(60);
+    const top = await screen.run(() => Math.round(document.querySelector("#real .orbit-tree-table")!.scrollTop));
+    const other = await popout(() => { window.orbitProof.app.workspace.moveLeafToPopout((window as unknown as { leaf: import("obsidian").WorkspaceLeaf }).leaf, { size: { width: 760, height: 800 } }); });
+    await other.rest(200);
+    const look = () => { const table = document.querySelector("#real .orbit-tree-table")!, view = table.getBoundingClientRect(); return { text: document.querySelector<HTMLInputElement>("#field input")!.value, top: Math.round(table.scrollTop), rows: document.querySelectorAll(".orbit-tree-table-row:not([data-away])").length, bottom: Math.round(view.bottom - [...document.querySelectorAll(".orbit-tree-table-row:not([data-away])")].at(-1)!.getBoundingClientRect().bottom) }; };
+    const before = await other.run(look);
+    await other.run(() => { document.querySelector<HTMLElement>("#real")!.style.height = "560px"; });
+    await other.rest(80);
+    const after = await other.run(look);
+    assert.deepEqual([before.text, before.top, after.top], ["half written", top, top]);
+    assert.ok(top > 6000);
+    assert.ok(after.rows > before.rows + 5 && after.bottom <= 0, JSON.stringify([before, after]));
+    await screen.run(() => { orbit.clear(); (window as unknown as { leaf: { detach(): void } }).leaf.detach(); });
+  } },
   { name: "a layer for a window that is not in front gets its keys when that window comes forward", async run({ screen, popout }) {
     const other = await popout();
     await screen.send("Page.bringToFront");

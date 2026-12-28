@@ -34,6 +34,9 @@ export function wrongUses(ground: Ground, life: Life) {
   // @ts-expect-error a field that the draft does not know, so it would not be kept
   openDialog(ground, life, { key: "task:1", title: label, start: { name: "" }, draw: form => h(TextField, { label, value: form.fields.title }) });
 
+  // @ts-expect-error a date does not survive being kept; its text does
+  openDialog(ground, life, { key: "task:1", title: label, start: { due: new Date() }, draw: () => null });
+
   const words = { hello: ["你好", "Hello"] } as const, more = { name: label, purpose: label, role: "group", keys: [], states: {} };
   component({ ...more, id: "right", props: { size: s.preset(s.number(), 1) }, words }, ui => ({ size }) => ui.say("hello") + size.toFixed());
   // @ts-expect-error words that were not declared

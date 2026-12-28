@@ -4,8 +4,8 @@ import type { Screen } from "./screen.ts";
 declare const orbit: Bench;
 export type Stage = {
   readonly screen: Screen;
-  /** Opens a second window of the same program; `window.other` is it. */
-  popout(): Promise<Screen>;
+  /** Opens a second window of the same program, or lets `open` do it; `window.other` is it. */
+  popout(open?: () => unknown): Promise<Screen>;
 };
 export type Proof = { readonly name: string; run(stage: Stage): Promise<void> };
 

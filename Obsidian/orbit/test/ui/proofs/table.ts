@@ -176,7 +176,7 @@ export const table: readonly Proof[] = [
     await scroll(screen, 3200);
     const top = await screen.run(() => (Math.round(document.querySelector(".orbit-tree-table")!.scrollTop)));
     const other = await popout();
-    await screen.run((top: number) => { const { other } = window as unknown as { other: Window }, box = document.querySelector<HTMLElement>("#long")!; other.document.body.append(box); box.querySelector(".orbit-tree-table")!.scrollTop = top; }, top);
+    await screen.run((top: number) => { const { other } = window as unknown as { other: Window }, box = document.querySelector<HTMLElement>("#long")!; orbit.stage(other.document).append(box); box.querySelector(".orbit-tree-table")!.scrollTop = top; }, top);
     await other.rest(80);
     const rows = (await other.run(ids)).length;
     assert.equal(await other.run(holes), 0);

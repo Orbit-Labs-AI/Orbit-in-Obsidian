@@ -120,6 +120,28 @@ test("a write that ends late never takes away what was typed since in a window o
   assert.equal(new Draft("task:1", start, keep, clock).fields.title.value, "First and more");
 });
 
+test("a draft brings back only what was typed; the other fields show what others have written since", async () => {
+  const clock = fakeClock(), keep = fakeKeep(), draft = new Draft("task:1", { title: "Old", owner: "Lin", note: "" }, keep, clock);
+  draft.fields.title.value = "Mine";
+  draft.flush();
+  const again = new Draft("task:1", { title: "Old", owner: "Ada", note: "new" }, keep, clock);
+  assert.deepEqual(again.values.value, { title: "Mine", owner: "Ada", note: "new" });
+  assert.deepEqual([again.changes(), again.overtaken.value], [{ title: "Mine" }, []]);
+  const both = new Draft("task:1", { title: "Theirs", owner: "Ada", note: "" }, keep, clock);
+  assert.deepEqual([both.values.value.title, both.overtaken.value], ["Mine", ["title"]], "both have changed it: the member has to know");
+});
+
+test("while a dialog is open, untouched fields follow what others write and typed ones stay", () => {
+  const clock = fakeClock(), keep = fakeKeep(), draft = new Draft("task:1", { title: "Old", owner: "Lin" }, keep, clock);
+  draft.fields.title.value = "Mine";
+  draft.follow({ title: "Old", owner: "Ada" });
+  assert.deepEqual([draft.values.value, draft.changes(), draft.overtaken.value], [{ title: "Mine", owner: "Ada" }, { title: "Mine" }, []]);
+  draft.follow({ title: "Theirs", owner: "Ada" });
+  assert.deepEqual([draft.values.value.title, draft.overtaken.value], ["Mine", ["title"]]);
+  draft.discard();
+  assert.deepEqual([draft.values.value, draft.overtaken.value, draft.changed.value], [{ title: "Theirs", owner: "Ada" }, [], false]);
+});
+
 type Task = { id: string; parent: string | null };
 const task = (id: string, parent: string | null = null): Task => ({ id, parent });
 const forest = [task("a"), task("a1", "a"), task("a2", "a"), task("a21", "a2"), task("b"), task("c")];
@@ -136,6 +158,12 @@ test("rows stand below their parent in the order they came, and a closed one hid
 
 test("a row whose parent is missing or above itself in a circle is still shown, once", () => {
   assert.equal(line(lay([task("x", "gone"), task("y", "z"), task("z", "y"), task("w", "w")])), "x w y -z");
+});
+
+test("a chain of fifty thousand levels is laid out like any other tree", () => {
+  const chain = Array.from({ length: 50_000 }, (_, index) => task(`n${index}`, index ? `n${index - 1}` : null));
+  const items = lay(chain);
+  assert.deepEqual([items.length, items.at(-1)!.level], [50_000, 49_999]);
 });
 
 test("a dragged row lands where the line shows it, never inside itself", () => {
