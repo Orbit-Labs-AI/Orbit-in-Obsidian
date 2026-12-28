@@ -158,7 +158,7 @@ export interface TaskFacts {
   readonly run: RunState | null;
 }
 
-export type TaskRole = "member" | "asked" | "made" | "has" | "accepts" | "editor" | "maintains" | "edits" | "self" | "submitted";
+export type TaskRole = "member" | "asked" | "made" | "has" | "accepts" | "editor" | "maintains" | "edits" | "self" | "submitted" | "solo";
 const open = ["backlog", "todo", "in-progress", "in-review"] as const, all = [...open, "done", "canceled"] as const;
 const rule = <const K extends string>(id: K, agent: "may" | "asks" | "never", roles: readonly TaskRole[], from: readonly (Status | "deleted" | "archived")[] = all) => ({ id, agent, roles, from });
 const owner = ["asked", "maintains"] as const, remove = [...owner, "made"] as const;
@@ -175,7 +175,7 @@ export const taskRights = {
   pause: rule("task.update", "may", ["edits", "has"], ["in-progress"]),
   start: rule("task.update", "may", ["edits", "has"], ["backlog", "todo"]),
   submit: rule("task.submit", "may", ["edits", "has"], open),
-  "send-back": rule("task.update", "may", ["accepts", "submitted"], ["in-review"]),
+  "send-back": rule("task.update", "may", ["accepts", "submitted", "solo"], ["in-review"]),
   "put-off": rule("task.update", "may", ["edits"], ["todo", "in-progress"]),
   finish: rule("task.finish", "never", ["edits", "accepts"], ["backlog", "todo", "in-progress"]),
   accept: rule("task.finish", "never", ["edits", "accepts"], ["in-review"]),
