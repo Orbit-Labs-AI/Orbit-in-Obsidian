@@ -36,6 +36,9 @@ test("the terms cover the versions of what the person named, not the thread that
   strictEqual(versionOf(packet([thread, source({}), source({ id: "S4", why: "around", address: "task:next" })])), before);
   notStrictEqual(versionOf(packet([source({ revision: "r2" })])), before);
   notStrictEqual(versionOf(packet([source({}), source({ why: "chosen", address: "file:tide" })])), before);
+  const passage = (more: Partial<ContextSource>) => versionOf(packet([source({ kind: "passage", address: "file:harbour/b1", text: "Nine pay.", ...more })]));
+  strictEqual(passage({ revision: "r2" }), passage({}), "typing elsewhere in the note");
+  notStrictEqual(passage({ text: "Ten pay." }), passage({}));
 });
 
 test("what changed between the click and the start is not sent", { tags: ["agent.offer", "agent.once"] }, async () => {

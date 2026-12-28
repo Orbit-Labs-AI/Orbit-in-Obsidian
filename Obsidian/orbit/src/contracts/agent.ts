@@ -58,7 +58,7 @@ export const reasons = {
   unclear: { zh: "写入回答时中断，请先查看原处再决定是否重新请求", en: "It broke off while the answer was being written; look at the place before you ask again" },
   unavailable: { zh: "Agent 无法继续工作", en: "The agent can’t go on" },
   limit: { zh: "额度已用完", en: "The limit is reached" },
-  model: { zh: "模型服务出错", en: "The model provider reported an error" },
+  model: { zh: "模型服务出错，或连接中断", en: "The model provider reported an error, or the connection broke" },
   steps: { zh: "达到步数上限", en: "It reached the number of steps one run may take" },
   time: { zh: "超过时间上限", en: "It took longer than one run may take" },
   changed: { zh: "提问之后，条件或 Agent 要读的内容有变化，没有发出任何内容", en: "The terms or what the agent was to read have changed since the question; nothing was sent" },

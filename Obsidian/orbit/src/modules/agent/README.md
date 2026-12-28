@@ -13,7 +13,7 @@ Hands one request that a person has confirmed to the built-in agent on this devi
 - Views show the newest 500 requests. An older one keeps only its key, its end and its latest start, and goes when that has passed. A stop without a request is remembered for 30 days, as long as any request made before it could still arrive.
 - One request is worked on at a time. The next one is refused, not queued.
 - After a restart nothing goes on by itself, and a seal of before is worth nothing. An open request ends as `interrupted`, or as `unclear` if the answer was being written.
-- The records stay on this device: state, terms and place. The words of a question are held in memory for the run and never reach a disk.
+- The records stay on this device: state, terms and place. This module holds the words of a question in memory for the run and never writes them to a disk. What the program keeps while it works is described [there](../alphaino/README.md#what-holds).
 
 ## For the box with Send
 

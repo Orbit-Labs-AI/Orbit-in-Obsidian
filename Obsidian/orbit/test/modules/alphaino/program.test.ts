@@ -1,6 +1,7 @@
 import { deepStrictEqual, match, ok, strictEqual } from "node:assert/strict";
 import { test } from "node:test";
-import { Lab, MODEL } from "./lab.ts";
+import { MODEL } from "./door.ts";
+import { Lab } from "./lab.ts";
 
 test("a question in a comment gets one answer in its thread, written by the agent, and its words are seen while they grow", { tags: ["alphaino.program", "alphaino.live-answer", "agent.answer-in-note"] }, async () => {
   const lab = await new Lab().open(), grown: (string | null)[] = [];
