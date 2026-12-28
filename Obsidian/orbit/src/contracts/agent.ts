@@ -4,7 +4,7 @@ import {
 } from "../kernel/index.ts";
 import { answerGift, answering, answers, dropAnswer, keepAnswer, placeAnswer, viewAnswer } from "./answer.ts";
 import { comments } from "./comment.ts";
-import { asked, isWhole, type Ask, type CannotAsk, type NewRequest, type RequestKey, type Requests } from "./mention.ts";
+import { asked, isWhole, stops, type Ask, type CannotAsk, type NewRequest, type RequestKey, type Requests, type Stopped } from "./mention.ts";
 
 export const BUILT_IN = "alphaino";
 
@@ -30,6 +30,16 @@ export const refusals = {
   rule: { zh: "你的设置不允许这样请求", en: "Your settings don’t allow this request" },
 } as const satisfies Partial<Record<CannotAsk, Words>>;
 export const cannot = (code: keyof typeof refusals, says: Words = refusals[code]): Refusal => new Refusal(code, says, { cannot: code });
+
+const other = {
+  no: { zh: "你选择了返回，没有发送", en: "You went back; nothing was sent" },
+  closed: { zh: "窗口已关闭，没有发送", en: "The window was closed; nothing was sent" },
+};
+
+export function whyNot(why: string, dropped: readonly { readonly text: string }[] = []): Words {
+  const said = { ...stops, ...refusals, ...other }[why as Stopped["stopped"] & keyof typeof stops] ?? stops.unusable, names = [...new Set(dropped.map(({ text }) => text))];
+  return { zh: said.zh.replace("{names}", names.join("、")), en: said.en.replace("{names}", names.join(", ")) };
+}
 
 export const states = {
   working: { zh: "处理中", en: "Working" },
