@@ -229,14 +229,15 @@ export class Table {
     });
     return JSON.stringify({ rows, stamps, sources: [...this.#sources].map(([from, table]) => [from, table.toText(ids)]) });
   }
-  overlay(text: string): void {
+  overlay(text: string, delta = false): void {
     const { stamps, rows, sources } = JSON.parse(text) as { stamps: Stamp[]; rows: [string, number | null, number, number[], [string, [number, Omit<Head, "stamp">][]][], [string, number][] | null, string[] | null][]; sources: [string, string][] };
     for (const [id, made, last, tips, heads, first, holes] of rows) this.rows.set(id, {
       id, ...(made !== null && { made: stamps[made]! }), last: stamps[last]!, tips: tips.map(i => stamps[i]!),
       heads: new Map(heads.map(([p, hs]) => [p, hs.map(([i, h]) => ({ ...h, stamp: stamps[i]! }))])),
       ...(first && { first: new Map(first.map(([p, i]) => [p, stamps[i]!])) }), ...(holes && { holes: new Set(holes) }),
     });
-    for (const [from, data] of sources) this.source(from).overlay(data);
+    if (delta) for (const [id] of rows) this.dirty.add(id);
+    for (const [from, data] of sources) this.source(from).overlay(data, delta);
     this.#ordered = this.#last = undefined;
   }
   static from(of: AnyCollection, text: string, order?: Order): Table {
