@@ -32,8 +32,11 @@ import type {
 import { implement, Refusal } from "../../kernel/index.ts";
 import type { Draw, Eye, Of, Tx } from "../../kernel/index.ts";
 import { screens } from "../../ui/host.ts";
+import { drawOverview } from "./overview.ts";
 import * as rules from "./rules.ts";
 import type { List, Me, No, Proven, Row } from "./rules.ts";
+import { drawStatus } from "./status.ts";
+import { drawIdentityPage } from "./view.ts";
 
 export interface IdentityOptions {
   readonly first?: FirstCard;
@@ -335,16 +338,22 @@ export const createIdentityModule = (options: IdentityOptions = {}) =>
       },
       gives: {
         "identity.reads": reads,
-        "identity.page": (screen, stay) => {
-          if (!options.draw) throw new Refusal("off", identityModule.name);
-          return options.draw(screen, stay);
-        },
-        "identity.overview": (_stay, show) => {
-          show([]);
-        },
-        "identity.status": (_stay, show) => {
-          show({ words: "" });
-        },
+        "identity.page": options.draw ?? drawIdentityPage(key => claims.get(key)?.card.person ?? null),
+        "identity.overview": drawOverview(reads),
+        "identity.status": drawStatus(
+          reads,
+          () => {
+            const list = now();
+            const current = me();
+            for (const [key, { card }] of claims) {
+              if (key === current.key || rules.isGone(list, current, key)) continue;
+              const row = list.get(key);
+              if (!row || (!row.self && row.answer === null)) return card.name;
+            }
+            return null;
+          },
+          language,
+        ),
       },
     };
   });
