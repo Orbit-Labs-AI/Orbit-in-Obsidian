@@ -10,7 +10,7 @@ import { host, setup } from "../kit/world/platform/desktop/node.ts";
 
 const COUNT = 10_000;
 const counted = (disk: Disk): Disk & { readonly reads: string[]; characters: number } => {
-  const watched = { ...disk, reads: [] as string[], characters: 0, read: async (path: string) => { watched.reads.push(path); const text = await disk.read(path); watched.characters += text.length; return text; } };
+  const watched = { ...disk, reads: [] as string[], characters: 0, read: async (path: string) => { watched.reads.push(path); const text = await disk.read(path); watched.characters += text?.length ?? 0; return text; } };
   return watched;
 };
 const middle = (times: number[]): number => times.sort((a, b) => a - b)[times.length >> 1]!;

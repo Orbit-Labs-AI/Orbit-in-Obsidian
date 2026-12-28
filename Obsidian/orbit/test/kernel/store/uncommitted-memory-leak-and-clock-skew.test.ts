@@ -1,7 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { open } from "./adapter.ts";
-import { hash } from "./disk.ts";
+import { encode, open } from "./adapter.ts";
 import { turn } from "./disk.ts";
 
 test("an unavailable disk ends the call without publishing an uncommitted result", async () => {
@@ -22,8 +21,7 @@ test("an unavailable disk ends the call without publishing an uncommitted result
 test("a file at the maximum causal number cannot lock later writes out of the space", async () => {
   const a = await open(1), b = await open(2);
   const made = await a.create("earlier");
-  const line = JSON.stringify({ ...await a.act(made.act!), n: 9e15 }) + "\n";
-  await b.receive([["log/import/joined." + hash(line).slice(0, 20) + ".jsonl", line]]);
+  await b.receive([encode([{ ...await a.act(made.act!), n: 9e15 }])]);
   await b.edit(made.out.id, { title: "later" });
   assert.equal(b.task(made.out.id)?.title, "later");
 });

@@ -131,7 +131,7 @@ export class Table {
       if (Object.hasOwn(original, path)) about[path] = original[path]!;
       else if (value !== null && Array.isArray(fields)) about[path] = Object.fromEntries(fields.map(key => [key, this.#standing(id, key, set)]));
     }
-    return { in: this.of.id, id, ...(made && { made }), seen, set, ...(Object.keys(over).length && { over }), ...(Object.keys(about).length && { for: about }) };
+    return { in: this.of.id, id, ...(made && { made }), seen, set: { ...set }, ...(Object.keys(over).length && { over: { ...over } }), ...(Object.keys(about).length && { for: { ...about } }) };
   }
 
   #since(id: string, head: Head): string[] {

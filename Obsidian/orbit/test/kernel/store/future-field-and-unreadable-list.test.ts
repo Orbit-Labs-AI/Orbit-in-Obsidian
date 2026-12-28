@@ -3,16 +3,15 @@ import { test } from "node:test";
 import { collection } from "../../../src/kernel/store/record.ts";
 import { each, key, maybe, one, text } from "../../../src/kernel/store/schema.ts";
 import { Tx } from "../../../src/kernel/store/tx.ts";
-import { open, type Device } from "./adapter.ts";
-import { hash } from "./disk.ts";
+import { encode, open, type Device } from "./adapter.ts";
 
 async function decide(d: Device, of: ReturnType<typeof collection>, fn: (tx: Tx) => void) {
   await d.store.load(of);
   const by = { person: d.person };
   const tx = new Tx(d.store, by, d.clock.now(), undefined, () => "fixedid000000001", c => c === of, () => assert.fail("no nested decision"));
   fn(tx);
-  const { act, saved } = d.store.commit({ by, via: "window", op: "t.evo", do: tx.end() });
-  await saved;
+  const act = await d.store.commit({ by, via: "window", op: "t.evo", do: await tx.end() });
+
   return act;
 }
 
@@ -41,12 +40,12 @@ test("an unreadable value on an ordered list bare path is marked instead of cras
   const a = await open(1);
   try {
     await a.store.load(col);
-    const line = JSON.stringify({
+    const line = {
       v: 1, act: "aaaaaaaaaaaa.1", n: 1, at: "2026-01-01T00:00:00.000Z", device: "dev1",
       by: { person: "ann" }, via: "window", op: "t.edit",
-      do: [{ in: "t.items", id: "item:1", made: true, set: { tags: 42, "tags/red": "red" } }],
-    }) + "\n";
-    await a.receive([["log/dev1/aaaaaaaaaaaa-1-1." + hash(line).slice(0, 20) + ".jsonl", line]]);
+      do: [{ in: "t.items", id: "item:1", made: true, seen: [], set: { tags: 42, "tags/red": "red" } }],
+    };
+    await a.receive([encode([line], "log/dev1/aaaaaaaaaaaa-1-1")]);
     const row = a.store.lookUp.get(col, "item:1")!;
     assert.deepEqual(row.tags, ["red"]);
     assert.ok(row.$.open.some(o => o.is === "unreadable" && o.field === "tags"));
