@@ -54,6 +54,29 @@ test("an agent allowed to edit but not see a task gets missing, including a nest
   assert.deepEqual([title(orbit, visible), title(orbit, hidden)], ["first", "secret"]);
 });
 
+test("a decision sees only the caller's parents but can still check all records for cycles", { tags: ["ops.check-access"] }, async () => {
+  const choose = operation({ ...base("choose"), id: "board.choose", does: "write", agent: "may", says: () => "choose", input: shape({}), output: list(text(100), 10), writes: [] });
+  const board = contract({ id: "board", needs: [desk], reads: [notes], operations: { choose } });
+  let hidden = "";
+  const { world, orbit, make } = await start([
+    guard({ sees: (by, _, key) => !by.agent || key !== hidden }),
+    { of: board, load: async () => ({ default: implement(board, () => ({ operations: {
+      choose(tx) {
+        const look = tx.visible;
+        assert.equal(look.by.agent?.id, helper.agent.id);
+        assert.equal(look.get(notes, hidden), undefined);
+        assert.equal(look.wrote(notes, hidden, "title"), null);
+        assert.equal(look.fate(notes, hidden), "unknown");
+        assert.equal([...tx.all(notes)].length, 2);
+        return [...look.all(notes)].map(row => row.title);
+      },
+    } })) }) },
+  ]);
+  hidden = await make("secret");
+  await make("parent");
+  assert.deepEqual((await world.finish(orbit.as(helper, "agent").call(choose, {}))).out, ["parent"]);
+});
+
 test("only the owner can enumerate trash and only for records the caller may see", async () => {
   let hidden = "";
   const { world, orbit, me, make } = await start([guard({ sees: (by, _, key) => !by.agent || key !== hidden })]);

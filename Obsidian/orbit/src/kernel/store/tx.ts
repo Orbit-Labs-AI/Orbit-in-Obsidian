@@ -1,6 +1,6 @@
 import { digest, type AboutPaths, type ActId, type By, type Change, type Origin } from "./act.ts";
 import type { Operation, Writes } from "../declare.ts";
-import type { AnyCollection, FieldOf, KeyOf, OldRecord, Patch, Rec, Revision, Values } from "./record.ts";
+import type { AnyCollection, FieldOf, KeyOf, Look, OldRecord, Patch, Rec, Revision, Values } from "./record.ts";
 import { plain, Refusal, type Each, type Fields, type ListChange } from "./schema.ts";
 import type { Store } from "./store.ts";
 import { freeze, GONE, ORDER, same, type Table } from "./table.ts";
@@ -41,12 +41,13 @@ export class Tx {
   readonly #seed: string | undefined;
   readonly #random: (length: number) => string;
   readonly #within: Within;
+  readonly #visible: (() => Look) | undefined;
   readonly #edits = new Map<string, Edit>();
   #made = 0;
   #open = true;
   #settling = false;
 
-  constructor(store: Store, by: By, now: number, seed: string | undefined, random: (length: number) => string, owned: (of: AnyCollection) => boolean, within: Within) {
+  constructor(store: Store, by: By, now: number, seed: string | undefined, random: (length: number) => string, owned: (of: AnyCollection) => boolean, within: Within, visible?: () => Look) {
     this.#store = store;
     this.by = by;
     this.now = new Date(Math.min(8.64e15, Math.max(-8.64e15, Number.isFinite(now) ? now : 0))).toISOString();
@@ -54,6 +55,13 @@ export class Tx {
     this.#random = random;
     this.#owned = owned;
     this.#within = within;
+    this.#visible = visible;
+  }
+
+  get visible(): Look {
+    this.#check();
+    if (!this.#visible) throw new Refusal("failed", "a caller is required");
+    return this.#visible();
   }
 
   #check(): void { if (!this.#open) throw new Refusal("failed", "this step ended with the function it was given to"); }

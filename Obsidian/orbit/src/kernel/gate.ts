@@ -236,7 +236,7 @@ export class Gate {
         const row = allowed(of, id) ? await archive.asOf(of, id, act) : undefined;
         return allowed(of, id) ? row : undefined;
       },
-      deleted: (of, id) => !signal.aborted && owns?.(of) ? lookUp.deleted(of, id) : undefined,
+      deleted: (of, id) => owns?.(of) && allowed(of, id) ? lookUp.deleted(of, id) : undefined,
       deletedOf: function* (of) {
         if (signal.aborted || !owns?.(of)) return;
         observe?.(of.id);
@@ -486,6 +486,9 @@ export class Gate {
         outer = used;
         try { return inner.inside(of => found!.home.owns(of), () => doing.do(inner, given, undefined)); }
         finally { outer = previous; }
+      }, () => {
+        const owner = this.#homes.get(outer.id)!.home;
+        return this.look(by, caller.signal, caller.observe, of => owner.owns(of));
       });
     this.#expect(options.expect, tx, by);
     const revisions: readonly Revision[] = typeof options.expect === "string" ? [options.expect] : Array.isArray(options.expect) ? options.expect : [];
