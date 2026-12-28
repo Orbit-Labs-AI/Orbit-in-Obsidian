@@ -24,7 +24,7 @@ import {
   type CoreOptions,
 } from "./core.ts";
 import { picked, picksOf, repicked } from "./picks.ts";
-import { choose, openedAll } from "./triggers.ts";
+import { choose, collectTriggerFound, openedAll } from "./triggers.ts";
 import type { Asking, Trigger } from "./types.ts";
 
 const INLINE: readonly [RegExp, string][] = [
@@ -205,7 +205,7 @@ export function plainCore(
       };
       let items: readonly unknown[];
       try {
-        items = await found.trigger.find(asking);
+        items = await collectTriggerFound(found.trigger.find(asking), abort.signal);
       } finally {
         stopAbort();
       }

@@ -7,7 +7,7 @@ import type {
 } from "obsidian";
 import { isolateHistory } from "@codemirror/commands";
 import { syntaxTree } from "@codemirror/language";
-import type { EditorState } from "@codemirror/state";
+import type { EditorState, StateField, Text } from "@codemirror/state";
 import type { EditorView } from "@codemirror/view";
 import {
   canRunCommand,
@@ -19,6 +19,7 @@ import {
 import { isComposingKey } from "./core.ts";
 import { setAccessibleLabel } from "./frame.ts";
 import {
+  editorInfoField,
   EditorSuggest,
   Platform,
   prepareFuzzySearch,
@@ -30,7 +31,7 @@ import {
 import { fieldLife } from "./ports.ts";
 import type { Life } from "../life.ts";
 import { addPicks, picksOf } from "./picks.ts";
-import type { Asking, Picked, Shape, Trigger } from "./types.ts";
+import type { Asking, Picked, Shape, Trigger, TriggerFound } from "./types.ts";
 import { detectLanguage, FIELD_WORDS, say } from "./words.ts";
 
 type WithView = Editor & { readonly cm?: EditorView };
@@ -81,13 +82,53 @@ export interface Opened {
   readonly from: number;
 }
 
+interface ProgressiveFound {
+  readonly items: readonly unknown[];
+  readonly more: Promise<readonly unknown[]> | AsyncIterable<readonly unknown[]>;
+}
+
 interface Open {
   readonly trigger: Trigger;
   readonly asking: Asking;
   readonly view: EditorView;
   readonly main: EditorView;
   readonly from: number;
-  readonly found: readonly unknown[] | Promise<readonly unknown[]>;
+  readonly found: TriggerFound;
+}
+
+export function isProgressiveFound<T>(found: TriggerFound<T>): found is {
+  readonly items: readonly T[];
+  readonly more: Promise<readonly T[]> | AsyncIterable<readonly T[]>;
+} {
+  return Boolean(found && typeof found === "object" && "items" in found && "more" in found);
+}
+
+export function isAsyncIterable<T>(value: unknown): value is AsyncIterable<T> {
+  return Boolean(value && typeof value === "object" && Symbol.asyncIterator in value);
+}
+
+export async function collectTriggerFound<T>(found: TriggerFound<T>, signal?: AbortSignal): Promise<readonly T[]> {
+  if (Array.isArray(found)) return found;
+  if (found instanceof Promise) return await found;
+  const progressive = found as { readonly items: readonly T[]; readonly more: Promise<readonly T[]> | AsyncIterable<readonly T[]> };
+  const out = [...progressive.items];
+  if (signal?.aborted) return out;
+  if (isAsyncIterable<readonly T[]>(progressive.more)) {
+    for await (const batch of progressive.more) {
+      if (signal?.aborted) break;
+      if (batch.length) out.push(...batch);
+    }
+  } else {
+    const extra = await progressive.more;
+    if (!signal?.aborted && extra.length) out.push(...extra);
+  }
+  return out;
+}
+
+export function readTriggerPrefix(doc: Text, head: number, maxBack = LONGEST + 20): string {
+  const line = doc.lineAt(head);
+  const start = Math.max(line.from, head - maxBack);
+  return doc.sliceString(start, head);
 }
 
 const LITERAL = /codeblock|inline-code|math|comment/;
@@ -208,6 +249,10 @@ export class Triggers extends EditorSuggest<Row> {
     );
   }
 
+  get isOpen(): boolean {
+    return this.#open !== null;
+  }
+
   onEscapeKey(event: KeyboardEvent): void {
     if (isComposingKey(event)) return;
     this.close();
@@ -255,6 +300,7 @@ export class Triggers extends EditorSuggest<Row> {
   }
 
   #where({ cm }: WithView): Place | null {
+    if (!cm) return null;
     const owner = (this.app.workspace as unknown as {
       activeEditor?: {
         editor?: WithView;
@@ -267,13 +313,22 @@ export class Triggers extends EditorSuggest<Row> {
       } | null;
     }).activeEditor;
     const main = owner?.editor?.cm;
-    if (!owner || !main || !cm || !main.dom.contains(cm.dom)) return null;
+    if (owner && main && main.dom.contains(cm.dom)) {
+      return {
+        main,
+        ...(owner.signal ? { signal: owner.signal } : {}),
+        at: owner.orbitField
+          ? { where: owner.shape ?? "short", note: owner.path ?? "", sends: owner.sends ?? false }
+          : { where: "note", note: owner.file?.path ?? "", sends: false },
+      };
+    }
+    const info = cm.state.field(editorInfoField as unknown as StateField<unknown>, false) as
+      | { file?: { path?: string } | null; orbitField?: true }
+      | undefined;
+    if (!info || info.orbitField) return null;
     return {
-      main,
-      ...(owner.signal ? { signal: owner.signal } : {}),
-      at: owner.orbitField
-        ? { where: owner.shape ?? "short", note: owner.path ?? "", sends: owner.sends ?? false }
-        : { where: "note", note: owner.file?.path ?? "", sends: false },
+      main: cm,
+      at: { where: "note", note: info.file?.path ?? "", sends: false },
     };
   }
 
@@ -301,7 +356,7 @@ export class Triggers extends EditorSuggest<Row> {
     if (!place || !view) return null;
     const head = view.state.selection.main.head;
     if (literalAt(view.state, head)) return null;
-    const linePrefix = editor.getLine(cursor.line).slice(Math.max(0, cursor.ch - LONGEST - 20), cursor.ch);
+    const linePrefix = readTriggerPrefix(view.state.doc, head);
     const candidates = openedAll(this.all, linePrefix, place.at.where);
     if (!candidates.length) return null;
     const { main, at } = place;
@@ -328,7 +383,12 @@ export class Triggers extends EditorSuggest<Row> {
       }
       const asking: Asking = { query, ...at, inside, signal: asked.signal };
       const found = trigger.find(asking);
-      if (found instanceof Promise ? /\s/.test(query) : !found.length && !inside.length) {
+      if (isProgressiveFound(found)) {
+        if (!found.items.length && !inside.length && /\s/.test(query)) {
+          this.#abortAsked();
+          continue;
+        }
+      } else if (found instanceof Promise ? /\s/.test(query) : !found.length && !inside.length) {
         this.#abortAsked();
         continue;
       }
@@ -337,13 +397,49 @@ export class Triggers extends EditorSuggest<Row> {
     return null;
   }
 
+  #appendMore(open: Open, initial: Row[], more: ProgressiveFound["more"]): void {
+    const live = [...initial];
+    const apply = (batch: readonly unknown[]): void => {
+      if (!batch.length || open.asking.signal.aborted || this.#open !== open) return;
+      for (const item of batch) live.push({ trigger: open.trigger, item });
+      const { suggestions } = this.#list;
+      if (!suggestions) return;
+      const marked = suggestions.selectedItem ?? 0;
+      const hadRows = (suggestions.values?.length ?? 0) > 0;
+      if (typeof suggestions.setSuggestions === "function") {
+        suggestions.setSuggestions([...live]);
+        if (hadRows && typeof suggestions.setSelectedItem === "function") {
+          suggestions.setSelectedItem(Math.min(marked, live.length - 1), false);
+        }
+      } else if (Array.isArray(suggestions.values)) {
+        suggestions.values.push(...batch.map(item => ({ trigger: open.trigger, item })));
+      }
+    };
+    const consume = async (): Promise<void> => {
+      try {
+        if (isAsyncIterable<readonly unknown[]>(more)) {
+          for await (const batch of more) {
+            if (open.asking.signal.aborted || this.#open !== open) return;
+            apply(batch);
+          }
+        } else {
+          const batch = await more;
+          apply(batch);
+        }
+      } catch {
+      }
+    };
+    void consume();
+  }
+
   override getSuggestions(): Row[] | Promise<Row[]> {
-    if (!this.#open) return [];
-    const { trigger, asking, found } = this.#open;
+    const open = this.#open;
+    if (!open) return [];
+    const { trigger, asking, found } = open;
     const rows = (items: readonly unknown[]): Row[] =>
       asking.signal.aborted ? [] : items.map(item => ({ trigger, item }));
     const suggestEl = this.#list.suggestEl;
-    if (suggestEl) {
+    if (suggestEl?.ownerDocument) {
       const way = this.#wayEl(suggestEl.ownerDocument);
       way.empty();
       for (const item of asking.inside) {
@@ -357,6 +453,40 @@ export class Triggers extends EditorSuggest<Row> {
         ? [{ command: Platform.isMacOS ? "\u2318 \u21b5" : "Ctrl \u21b5", purpose: trigger.now }]
         : [],
     );
+    if (isProgressiveFound(found)) {
+      const initial = rows(found.items);
+      if (initial.length > 0 || asking.inside.length > 0) {
+        this.#appendMore(open, initial, found.more);
+        return initial;
+      }
+      return (async () => {
+        if (isAsyncIterable<readonly unknown[]>(found.more)) {
+          const iterator = found.more[Symbol.asyncIterator]();
+          try {
+            while (!asking.signal.aborted && this.#open === open) {
+              const step = await iterator.next();
+              if (step.done) return [];
+              const first = rows(step.value);
+              if (first.length) {
+                const rest: AsyncIterable<readonly unknown[]> = {
+                  [Symbol.asyncIterator]: () => iterator,
+                };
+                this.#appendMore(open, first, rest);
+                return first;
+              }
+            }
+          } catch {
+            return [];
+          }
+          return [];
+        }
+        try {
+          return rows(await found.more);
+        } catch {
+          return [];
+        }
+      })();
+    }
     return found instanceof Promise ? found.then(rows) : rows(found);
   }
 
@@ -476,7 +606,7 @@ export function textCommands(app: App): Trigger<EditorCommand> {
   return {
     id: "editor.text",
     opens: "/",
-    where: ["line", "short", "long"],
+    where: ["note", "line", "short", "long"],
     find({ query, where }) {
       const shape: Shape = where === "note" ? "short" : where;
       const all = commands?.editorCommands ?? {};

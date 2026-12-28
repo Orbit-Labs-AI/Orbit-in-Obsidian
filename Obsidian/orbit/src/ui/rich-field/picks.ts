@@ -9,18 +9,57 @@ import {
   type Text,
   type Transaction,
 } from "@codemirror/state";
-import type { Picked } from "./types.ts";
+import { byOrbit } from "./core.ts";
+import type { Picked, PicksChangeReason } from "./types.ts";
 
 const LONGER_NAME = /^[A-Za-z0-9_-]/;
 const BEFORE_PICK = /[A-Za-z0-9_@/\\.+-]/;
 
-export const pickStands = (doc: Text, { from, to, text }: Picked): boolean =>
-  from >= 0
-  && from < to
-  && to <= doc.length
-  && doc.sliceString(from, to) === text
-  && (from === 0 || !BEFORE_PICK.test(doc.sliceString(from - 1, from)))
-  && !LONGER_NAME.test(doc.sliceString(to, to + 1));
+const isDelimitedPick = (text: string): boolean =>
+  (text.startsWith("[") && text.endsWith(")")) || (text.startsWith("@{") && text.endsWith("}"));
+
+export const pickStands = (doc: Text, { from, to, text }: Picked): boolean => {
+  if (from < 0 || from >= to || to > doc.length || doc.sliceString(from, to) !== text) return false;
+  if (isDelimitedPick(text)) return true;
+  return (
+    (from === 0 || !BEFORE_PICK.test(doc.sliceString(from - 1, from)))
+    && !LONGER_NAME.test(doc.sliceString(to, to + 1))
+  );
+};
+
+export function picksChangeReason(transactions: readonly Transaction[]): PicksChangeReason {
+  if (transactions.some(tr => tr.isUserEvent("input.complete") && tr.effects.some(effect => effect.is(addPicks)))) {
+    return "picked";
+  }
+  if (
+    transactions.some(
+      tr => tr.isUserEvent("undo") || tr.isUserEvent("redo") || tr.annotation(byOrbit) === "draft",
+    )
+  ) {
+    return "restored";
+  }
+  return "edited";
+}
+
+export function picksEqual(a: readonly Picked[], b: readonly Picked[]): boolean {
+  if (a === b) return true;
+  if (a.length !== b.length) return false;
+  for (let i = 0; i < a.length; i++) {
+    const left = a[i]!;
+    const right = b[i]!;
+    if (
+      left.id !== right.id
+      || left.trigger !== right.trigger
+      || left.value !== right.value
+      || left.text !== right.text
+      || left.from !== right.from
+      || left.to !== right.to
+    ) {
+      return false;
+    }
+  }
+  return true;
+}
 
 const moved = (picks: readonly Picked[], changes: ChangeDesc): readonly Picked[] =>
   picks
