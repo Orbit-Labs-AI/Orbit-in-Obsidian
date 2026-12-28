@@ -20,6 +20,7 @@ export interface FieldData {
   readonly shown?: "always" | "set";
   readonly for?: Workspace;
   readonly empty?: Name;
+  readonly fits?: (value: never, workspace: Workspace) => boolean;
   readonly write?: (item: never, change: never) => Act;
   readonly make?: { readonly act: (words: string) => Act; readonly made: (out: never) => unknown };
 }
@@ -74,7 +75,7 @@ function sound(data: ItemData): ItemData {
 }
 
 export const itemKind = <const K extends string>(kind: K) => ({
-  field: <const T extends Type<any>>(type: T, more: Omit<FieldData, "type" | "write"> & { readonly write?: (item: Seen<Key<K>>, change: Change<T>) => Act }) => ({ type, ...more }) as FieldData,
+  field: <const T extends Type<any>>(type: T, more: Omit<FieldData, "type" | "write" | "fits"> & { readonly fits?: (value: Of<T>, workspace: Workspace) => boolean; readonly write?: (item: Seen<Key<K>>, change: Change<T>) => Act }) => ({ type, ...more }) as FieldData,
   part: <const C extends string = K>(more: Omit<PartData, "add" | "move"> & {
     readonly add?: { readonly name: Name; readonly typed?: (item: Seen<Key<K>>, words: string, rank: string) => Act; readonly chosen?: (item: Seen<Key<K>>, one: Seen<Key<C>>, rank: string) => Act };
     readonly move?: (item: Seen<Key<K>>, moved: Seen<Key<C>>, to: Moved) => Act;

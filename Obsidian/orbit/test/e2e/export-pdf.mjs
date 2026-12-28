@@ -359,6 +359,7 @@ try {
   );
 
   await hostNew.eval(async () => {
+    window.localStorage.setItem("language", "zh-CN");
     const mod = window.app.plugins.plugins.orbit.exportPdf;
     mod.settings.pageSize = "A4";
     mod.settings.landscape = false;
@@ -619,7 +620,7 @@ try {
   });
   check(
     "Obsidian's workspace:export-pdf opens Orbit's dialog with live preview, aligned title and slider fill",
-    dialogFacts.title === "导出为 PDF"
+    dialogFacts.title === "导出笔记"
       && dialogFacts.canvases >= 1
       && !dialogFacts.error
       && dialogFacts.bar.includes("210 × 297 mm")
@@ -651,14 +652,14 @@ try {
   await hostNew.cdp.send("Emulation.setDeviceMetricsOverride", { width: 1360, height: 960, deviceScaleFactor: 1, mobile: false });
 
   await hostNew.eval(() => {
-    for (const d of [...window.app.plugins.plugins.orbit.exportPdf.dialogs]) d.close();
+    for (const d of [...window.app.plugins.plugins.orbit.exportModule.dialogs]) d.close();
     window.localStorage.setItem("language", "en");
     window.app.workspace.trigger("orbit-language:changed");
   });
   await sleep(150);
   await openDialog(hostNew);
   const enTitle = await hostNew.eval(() => document.querySelector(".orbit-pdf-dialog h2")?.textContent || "");
-  check("Switching language to English renders the export dialog in English", enTitle === "Export to PDF", { enTitle });
+  check("Switching language to English renders the export dialog in English", enTitle === "Export note", { enTitle });
   await shot(hostNew, "dialog-light-en");
   await hostNew.eval(() => {
     document.body.classList.remove("theme-light");
@@ -669,7 +670,7 @@ try {
   await hostNew.eval(() => {
     document.body.classList.remove("theme-dark");
     document.body.classList.add("theme-light");
-    for (const d of [...window.app.plugins.plugins.orbit.exportPdf.dialogs]) d.close();
+    for (const d of [...window.app.plugins.plugins.orbit.exportModule.dialogs]) d.close();
     window.localStorage.setItem("language", "zh-CN");
     window.app.workspace.trigger("orbit-language:changed");
   });
@@ -722,7 +723,7 @@ try {
       const mod = window.app.plugins.plugins.orbit.exportPdf;
       mod.openDialog([mod.adapter.getNoteByPath("Notes/Long100k.md")]);
       await new Promise(r => setTimeout(r, ms));
-      for (const d of [...mod.dialogs]) d.close();
+      for (const d of [...window.app.plugins.plugins.orbit.exportModule.dialogs]) d.close();
     }, delay);
   }
   await sleep(1200);
@@ -792,8 +793,8 @@ try {
     return { mobile: window.app.isMobile, avail, cmds, rejected };
   });
   check(
-    "On phone emulation, PDF export reports unavailable, registers no commands, and never loads Node/Electron",
-    phoneState.mobile === true && phoneState.avail.available === false && phoneState.cmds.length === 0 && phoneState.rejected.length > 0,
+    "On phone emulation, PDF export reports unavailable and refuses, and only the commands for Word are registered",
+    phoneState.mobile === true && phoneState.avail.available === false && phoneState.cmds.sort().join("|") === "orbit:export.run|orbit:export.run-word" && phoneState.rejected.length > 0,
     phoneState,
   );
 

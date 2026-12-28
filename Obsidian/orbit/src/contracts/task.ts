@@ -3,7 +3,7 @@ import {
   collection, command, contract, give, day, each, either, event, flag, key, list, long, maybe, moment, named, number, one, operation, orNull, patch, point, shape, text, whole, writes,
 } from "../kernel/index.ts";
 import type { By, Eye, FieldOf, Key, Language, Look, Name, Of, Patch, Rec, Revision, Type } from "../kernel/index.ts";
-import { act, itemKind, items, openNew } from "./detail.ts";
+import { act, detailModule, itemKind, items, openNew } from "./detail.ts";
 
 export type TaskKey = Key<"task">;
 export type FileKey = Key<"file">;
@@ -208,7 +208,7 @@ const hidden: Name = { zh: "仅自己可见的任务不能成为团队任务的�
 export const createTask = operation({
   ...authority("create"), feature: "task.create", does: "write",
 
-  name: { zh: "新建任务", en: "New task" },
+  name: { zh: "创建任务", en: "Create a task" },
   what: { zh: "新建一个任务，可以连同子任务。提出人是新建的人；由提及而来的，是写下提及的人。", en: "Makes a task, with its subtasks if you like. Whoever makes it has asked for it; when it comes from a mention, whoever wrote the mention has." },
   input: shape({
     ...draft, parent: tasks.fields.parent, rank: maybe(tasks.fields.rank), home: tasks.fields.home,
@@ -526,7 +526,7 @@ export const taskItem = on.item({
     title: on.field(f.title, { name: taskFields.title, in: "title", write: ({ key, revision }, title) => act(updateTask, { tasks: [key], set: { title: title ?? "" } }, [revision]) }),
     project: on.field(f.project, { name: taskFields.project, in: "path", make: { act: name => act(createProject, { name }, []), made: ({ project }: Of<typeof createProject.output>) => project }, write: ({ key, revision }, project) => act(moveTask, { tasks: [key], project }, [revision]) }),
     parent: on.field(f.parent, { name: taskFields.parent, in: "path", write: ({ key, revision }, parent) => act(moveTask, { tasks: [key], parent }, [revision]) }),
-    assignees: on.field(givenTo, { name: taskFields.assignees, alone: solo.assignees, in: "sentence", empty: { zh: "还没有人", en: "nobody yet" }, write: ({ key }, { add, remove }) => act(assignTask, { tasks: [key], ...(add && { add }), ...(remove && { remove }) }, []) }),
+    assignees: on.field(givenTo, { name: taskFields.assignees, alone: solo.assignees, in: "sentence", empty: { zh: "还没有人", en: "nobody yet" }, fits: (all, workspace) => workspace === "team" || all.every(one => one.to === "agent"), write: ({ key }, { add, remove }) => act(assignTask, { tasks: [key], ...(add && { add }), ...(remove && { remove }) }, []) }),
     due: on.field(f.due, { name: taskFields.due, in: "sentence", empty: { zh: "没有截止日期", en: "no due date" }, write: ({ key, revision }, due) => act(updateTask, { tasks: [key], set: { due } }, [revision]) }),
     priority: on.field(f.priority, { name: taskFields.priority, in: "facts", write: ({ key, revision }, priority) => act(updateTask, { tasks: [key], set: { priority: priority ?? "none" } }, [revision]) }),
     tags: on.field(f.tags, { name: taskFields.tags, in: "facts", write: ({ key }, tags) => act(updateTask, { tasks: [key], set: { tags } }, []) }),
@@ -579,7 +579,7 @@ export const taskItem = on.item({
 export const taskModule = contract({
   id: "task", name: { zh: "任务", en: "Tasks" }, what: { zh: "任务，以及它们的状态、日期、子任务和要等的事。", en: "Tasks with state, day, subtasks and what they wait for." },
 
-  collections: [tasks], reads: [projects],
+  needs: [detailModule], collections: [tasks], reads: [projects],
   operations: {
     archiveTask, assignTask, cancelTask, createTask, deleteTask, deletedPlaces, finishTask, getTask, getDescription, listTasks, listDeleted, moveTask, reopenTask, restoreTask, setAcceptor, setPermission, splitTask, submitTask,
     updateTask,

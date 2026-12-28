@@ -3,7 +3,7 @@ import { test } from "node:test";
 import { created, deleted, finished, moved, restored, submitted, updated, createTask, deleteTask, finishSeen, finishTask, moveTask, restoreTask, submitTask, tasks, updateTask } from "../../../src/contracts/task.ts";
 import { contract, implement, undo, type Event, type Module } from "../../../src/kernel/index.ts";
 import { Device, World } from "../../kit/world/world.ts";
-import { module, project } from "./fixture.ts";
+import { taskModules } from "./fixture.ts";
 
 test("events follow committed changes and undo checks the restored status rather than asking to finish again", async () => {
   const events: string[] = [], judged: string[] = [];
@@ -21,7 +21,7 @@ test("events follow committed changes and undo checks the restored status rather
     },
   } })) }) };
   const world = new World(), device = new Device(world, [
-    module, project, check, ...[created, deleted, restored, submitted, finished, moved, updated].map(hear),
+    ...taskModules, check, ...[created, deleted, restored, submitted, finished, moved, updated].map(hear),
   ], "ada");
   const orbit = await device.open(), { me } = orbit;
   const create = async (title: string) => (await world.finish(me.call(createTask, { title }))).out.tasks[0]!;

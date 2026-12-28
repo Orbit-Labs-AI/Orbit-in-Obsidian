@@ -121,6 +121,34 @@ export const inside: readonly Proof[] = [
     assert.equal(await screen.run(there, ".orbit-dialog"), true);
     await screen.key("Escape");
   } },
+  { name: "a message that stands in the corner makes room for a dialog of Obsidian, so that its button gets the click, and comes back afterwards", async run({ screen }) {
+    await screen.run(() => {
+      const { Modal } = window.orbitProof.obsidian as unknown as { Modal: new (app: unknown) => { modalEl: HTMLElement; contentEl: HTMLElement; open(): void; close(): void } }, own = Object.assign(window, { did: [] as string[] });
+      orbit.toast(orbit.host.home, { text: ["已完成“印导览册”", "Done: print the guide"], lasting: true, action: { label: ["撤销", "Undo"], onPress: () => { own.did.push("undo"); } } });
+      const modal = new Modal(window.orbitProof.app), foot = document.createElement("div"), button = document.createElement("button");
+      Object.assign(window, { modal });
+      modal.modalEl.style.cssText = "position:fixed;inset:12px;width:auto;height:auto;max-width:none;max-height:none";
+      foot.style.cssText = "position:absolute;right:24px;bottom:30px";
+      button.className = "mod-cta proof-export";
+      button.textContent = "Export";
+      button.onclick = () => { own.did.push("export"); };
+      foot.append(button);
+      modal.contentEl.append(foot);
+    });
+    const card = () => screen.run(() => { const card = document.querySelector(".orbit-toast-card")!, { left, top, bottom, right } = card.getBoundingClientRect(); return { seen: getComputedStyle(card).visibility === "visible", corner: right > innerWidth - 40 && bottom > innerHeight - 90, left, top }; });
+    await screen.rest(80);
+    const before = await card();
+    assert.deepEqual([before.seen, before.corner], [true, true]);
+    await screen.run(() => { (window as unknown as { modal: { open(): void } }).modal.open(); });
+    await screen.rest(80);
+    await screen.click(await screen.at(".proof-export"));
+    assert.deepEqual(await screen.run(() => (window as unknown as { did: string[] }).did), ["export"]);
+    await screen.run(() => { (window as unknown as { modal: { close(): void } }).modal.close(); });
+    await screen.rest(80);
+    assert.deepEqual(await card(), before);
+    await screen.click(await screen.at(".orbit-toast-actions .orbit-button"));
+    assert.deepEqual(await screen.run(() => (window as unknown as { did: string[] }).did), ["export", "undo"]);
+  } },
   { name: "a popover opened from Obsidian's settings lies above them and closes on a press beside it, and the settings stay", async run({ screen }) {
     await screen.run(() => {
       const { app, obsidian } = window.orbitProof, own = new obsidian.Modal(app);

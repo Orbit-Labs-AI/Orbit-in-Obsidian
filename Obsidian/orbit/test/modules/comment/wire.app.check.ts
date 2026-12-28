@@ -242,13 +242,14 @@ export async function runCommentWireAppCheck() {
     assert.equal(inspect1.orbit.loaded, true, "orbit plugin must be loaded");
     assert.equal(inspect1.orbit.enabled, true, "orbit plugin must be enabled");
     assert.deepEqual(inspect1.legacyOrbitIds, [], "no legacy orbit-* plugins installed");
-    assert.ok(inspect1.entries.commands.includes("orbit:comment.open-new"), "orbit:comment.open-new command must be registered");
+    assert.equal(inspect1.entries.commands.includes("orbit:comment.open-new"), false, "without an open note the command is not offered");
     assert.deepEqual(inspect1.consoleErrors, [], "no console errors on initial load");
 
     const hostInfo1 = await waitOrbitReady(session);
 
     await openNoteAndRunCommand(session, NOTE_PATH);
     const opened = await waitDialog(session, "open-new dialog ready", snap => snap.open && snap.hasComposer && snap.focused);
+    assert.ok((await session.inspectOrbit()).entries.commands.includes("orbit:comment.open-new"), "with an open note the command is offered");
     assert.ok(opened.text.includes("Harbour"), "dialog title must reflect note name Harbour");
     assert.equal(FORBIDDEN_SOLO.test(opened.text), false, "solo dialog must contain no colleague/login words: " + opened.text);
 

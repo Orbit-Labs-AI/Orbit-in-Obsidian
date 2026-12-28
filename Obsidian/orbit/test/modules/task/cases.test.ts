@@ -191,6 +191,7 @@ test("a description that changes between the look and the split is reviewed agai
     const { alice: { device }, key, world } = await two({ description: "- [ ] cover" });
     await device.close();
     const { me } = await device.open(), said = (call: Promise<unknown>) => call.then(() => "done", (error: any) => error.code);
+    await world.finish(device.orbit.part("task").start());
     const update = said(me.call(updateTask, { ...one(key), set: { description: "- [ ] cover\n- [ ] pages" } }));
     const split = said(world.pause(gap).then(() => me.call(splitTask, { task: key, into: [{ title: "Cover", step: "- [ ] cover" }] })));
     const [first, answer] = await world.finish(Promise.all([update, split]));

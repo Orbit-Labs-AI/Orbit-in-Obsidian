@@ -29,7 +29,7 @@ export class Blank {
   #timer: (() => void) | null = null;
   #saving: Promise<unknown> = Promise.resolve();
   #kept: boolean;
-  #making: Promise<unknown> = Promise.resolve();
+  #making: Promise<Name | null> = Promise.resolve(null);
   #creating: Promise<Key | null> | null = null;
   #full = false;
   mayLeave = false;
@@ -68,9 +68,16 @@ export class Blank {
   make(name: string, words: string, event?: unknown): Promise<boolean> {
     if (this.busy.peek()) return Promise.resolve(false);
     const { act, made } = this.data.fields[name]!.make!, { by, input } = act(words), press = by.agent === "never" ? this.#ports.pressed(event) : undefined;
-    const making = this.#ports.stay.call(by, input, press && { press }).then(({ out }) => { this.#set(name, (made as (out: unknown) => unknown)(out)); return true; }, (error: unknown) => { this.trouble.value = reasonOf(error); return false; });
-    this.#making = Promise.all([this.#making, making]);
-    return making;
+    const making = this.#ports.stay.call(by, input, press && { press }).then(
+      ({ out }) => { this.#set(name, (made as (out: unknown) => unknown)(out)); return null; },
+      (error: unknown) => this.trouble.value = reasonOf(error),
+    );
+    const chain = Promise.all([this.#making, making]).then(([before, now]) => {
+      if (this.#making === chain) this.#making = Promise.resolve(null);
+      return now ?? before;
+    });
+    this.#making = chain;
+    return making.then(failed => failed === null);
   }
 
   create(event: unknown): Promise<Key | null> {
@@ -84,7 +91,8 @@ export class Blank {
   async #create(press: Gesture | undefined): Promise<Key | null> {
     const { by, act, made } = this.data.creates!;
     try {
-      await this.#making;
+      const failed = await this.#making;
+      if (failed) { this.trouble.value = failed; return null; }
       await this.#keep(true);
       const values = given(this.values.peek());
       const { out } = await this.#ports.stay.call(by, (act as unknown as (values: Values) => Act)(values).input, { key: this.key, ...(press && { press }) });

@@ -23,6 +23,7 @@ import { drawSearch, type Search } from "./search.ts";
 import {
   aliasesOf,
   isChanged,
+  lineOf,
   matchesWhen,
   pendingShortValueOf,
   sayName,
@@ -281,6 +282,17 @@ function buildTab(options: BuildTabOptions): { readonly groups: readonly TabGrou
 
     if (pageTopParts.length === 0 && mainGroups.length === 0 && advancedGroups.length === 0) continue;
 
+    const partsHere = [
+      ...(page.parts ?? []).map(id => partsById.get(id)).filter((p): p is SettingsPartItem => Boolean(p)),
+      ...(partsByPlace.get(page.id) ?? []),
+      ...page.groups.flatMap(g => (g.parts ?? []).map(ref => partsById.get(ref.part)).filter((p): p is SettingsPartItem => Boolean(p))),
+    ];
+    const here = [
+      ...options.modules.flatMap(({ settings = [] }) => settings).filter(one => one.at?.split("/")[0] === page.id && matchesWhen(one.when, env)).map(({ id }) => id),
+      ...partsHere.filter(({ data }) => matchesWhen(data.when, env)).map(({ id }) => id),
+    ];
+    const what = lineOf(page.what, here);
+
     const groups: TabGroup[] = [
       {
         id: `${page.id}.intro`,
@@ -293,7 +305,7 @@ function buildTab(options: BuildTabOptions): { readonly groups: readonly TabGrou
             aliases: [],
             searchable: false,
             shown: () => true,
-            draw: drawn.draw(`${page.id}.what`, [], () => drawIntroRow(options.host, toWords(page.what))),
+            draw: drawn.draw(`${page.id}.what`, [what.zh], () => drawIntroRow(options.host, toWords(what))),
           },
         ],
       },
@@ -311,7 +323,7 @@ function buildTab(options: BuildTabOptions): { readonly groups: readonly TabGrou
       const advPage: TabPage = {
         id: `${page.id}.advanced`,
         name: language === "zh" ? "高级" : "Advanced",
-        desc: page.advanced ? sayName(page.advanced, language) : "",
+        desc: sayName(lineOf(page.advanced ?? [], here), language),
         value: () => {
           const count = advancedSettings.filter(s => isChanged(s, readExplain(options.stay, s))).length;
           return changedSummary(count, language);
@@ -343,15 +355,10 @@ function buildTab(options: BuildTabOptions): { readonly groups: readonly TabGrou
 
     const tellsSetting = page.tells ? settingsById.get(page.tells) : undefined;
     const tellsPart = page.tells ? partsById.get(page.tells) : undefined;
-    const pageParts = [
-      ...(page.parts ?? []).map(id => partsById.get(id)).filter((p): p is SettingsPartItem => Boolean(p)),
-      ...(partsByPlace.get(page.id) ?? []),
-      ...page.groups.flatMap(g => (g.parts ?? []).map(ref => partsById.get(ref.part)).filter((p): p is SettingsPartItem => Boolean(p))),
-    ];
     pageEntries.push({
       id: page.id,
       name: sayName(page.name, language),
-      desc: sayName(page.what, language),
+      desc: sayName(what, language),
       value: () => {
         if (page.id === "features") {
           const off = switchable(options.modules).filter(({ state }) => state === "off").length;
@@ -367,7 +374,7 @@ function buildTab(options: BuildTabOptions): { readonly groups: readonly TabGrou
         if (tellsPart?.data.tells) return sayName(tellsPart.data.tells(), language);
         return "";
       },
-      warns: () => pageParts.some(p => Boolean(p.data.warns?.())),
+      warns: () => partsHere.some(p => Boolean(p.data.warns?.())),
       shown: () => matchesWhen(page.when, env),
       groups,
     });
@@ -390,13 +397,13 @@ export function connectSettingsTab(options: ConnectSettingsTabOptions): Stop {
   let latestModules: readonly ModuleState[] = [];
   let latestParts: readonly SettingsPartItem[] = [];
   let active = true;
-  let pages: ReadonlySet<string> = new Set();
+  let pages: ReadonlyMap<string, string> = new Map();
   const { finds, stay, tab, host, mod = "⌘" } = options;
   const searches = finds && drawSearch(host, { stay, tab, mod, ...finds, env: () => envOf(stay, latestModules), modules: () => latestModules, pages: () => pages });
 
   /** The list of pages makes room for the results. */
   const withSearch = (groups: readonly TabGroup[]): readonly TabGroup[] => {
-    pages = new Set(groups.flatMap(({ rows }) => rows.map(({ id }) => id)));
+    pages = new Map(groups.flatMap(({ rows }) => rows.map(({ id, desc }) => [id, desc] as const)));
     if (!searches || !pages.size) return groups;
     const idle = () => !finds.now.query.peek().trim();
     return [
