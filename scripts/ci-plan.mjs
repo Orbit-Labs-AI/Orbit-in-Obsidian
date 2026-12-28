@@ -1,5 +1,5 @@
 const approved = new Set(["MIT", "ISC", "Apache-2.0", "BSD-2-Clause", "BSD-3-Clause", "0BSD", "CC0-1.0", "BlueOak-1.0.0", "Unlicense"]);
-const testFile = /\.test\.[cm]?js$/;
+const testFile = /\.test\.[cm]?[jt]s$/;
 const infra = /^(?:scripts\/|\.github\/|\.githooks\/|\.[^/]+$)/;
 const docs = /(?:\.md$|^docs\/|^\.github\/(?:ISSUE_TEMPLATE\/|pull_request_template))/;
 const legacySuite = /\/test\/run-suites\.mjs$/;
@@ -26,7 +26,9 @@ export function plan(files, changed, reads = () => "") {
   const root = files.includes("package.json");
   const runner = files.find(file => legacySuite.test(file));
   const oldRoot = runner?.slice(0, runner.indexOf("/") + 1);
-  const tests = files.filter(file => testFile.test(file));
+  const tsRoots = files.filter(file => file.endsWith("/tsconfig.json")).map(file => file.slice(0, file.lastIndexOf("/") + 1));
+  const unified = file => root && tsRoots.some(dir => file.startsWith(dir));
+  const tests = files.filter(file => testFile.test(file) && !unified(file));
   const selected = new Set(changed.filter(file => tests.includes(file)));
   const reasons = [];
   const select = (reason, match) => {
@@ -43,8 +45,7 @@ export function plan(files, changed, reads = () => "") {
   const checkDocs = documents || self || product.length > 0;
   if (!root && runner && checkDocs) select("active documentation", file => file.includes("/rule-docs-"));
   const areaOf = file => file.split("/").slice(0, 2).join("/");
-  const oldAreas = new Set(tests.filter(file => file.includes("/test/")).map(areaOf));
-  const legacy = product.filter(file => file.startsWith(oldRoot) && (!root || oldAreas.has(areaOf(file))));
+  const legacy = product.filter(file => file.startsWith(oldRoot) && !unified(file));
   if (!root) {
     for (const file of product.filter(file => !legacy?.includes(file) && !selected.has(file))) {
       const directory = file.slice(0, file.lastIndexOf("/"));

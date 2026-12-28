@@ -46,8 +46,17 @@ test("package migration and CI changes never silently turn off checks", () => {
   assert.ok(tooling.tests.includes(old[5]));
 });
 
+test("changed TypeScript tests outside the unified package are discovered directly", () => {
+  for (const extension of ["ts", "cts", "mts"]) {
+    const file = "kit/alpha/test/features.test." + extension;
+    const job = plan([...old, file], [file]);
+    assert.ok(job.tests.includes(file));
+    assert.ok(!job.tests.includes(old[3]));
+  }
+});
+
 test("a TypeScript package beside the old suite runs its own changed tests, not every old plugin", () => {
-  const mixed = [...old, "package.json", "kit/unified/test/features.test.ts"];
+  const mixed = [...old, "package.json", "kit/unified/tsconfig.json", "kit/unified/test/features.test.ts"];
   const unified = plan(mixed, ["kit/unified/src/main.ts", "kit/unified/test/features.test.ts"]);
   assert.ok(unified.scripts && unified.docs);
   assert.equal(unified.oldBuild, null);
