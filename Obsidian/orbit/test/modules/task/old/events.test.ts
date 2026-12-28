@@ -60,3 +60,33 @@ test("a change whose beginning hasn't arrived shows the task it carries, a delet
   assert.equal(read([], [event(2, 2, "update", { title: "Here first" })]).tasks[0]!.title, "Here first");
   assert.deepEqual(read([event(2, 2, "delete")]).gone?.map(one => [one.id, one.at]), [[uuid(1), "2026-09-02T00:00:00.000Z"]]);
 });
+
+test("two devices that wrote without seeing each other: the later counts as in Personal, the other is offered whatever its revision", () => {
+  const { tasks, remarks } = read([event(1, 1, "create"), event(2, 2, "update", { title: "To the lab" })], [event(3, 2, "update", { description: "Notes" }), event(4, 3, "update", { title: "To the house", description: "Notes" }, { changed: ["title"] })]);
+  assert.deepEqual([tasks[0]!.title, tasks[0]!.description, remarks.map(one => [one.is, one.field, one.words])], ["To the house", "Notes", [["version", "title", "To the lab"]]]);
+});
+
+test("both sides of a Git conflict in one log are read, and the one that loses is offered", () => {
+  const { tasks, remarks } = read([event(1, 1, "create"), "<<<<<<< HEAD", event(2, 2, "update", { title: "Ours" }), "=======", event(3, 2, "update", { title: "Theirs" }), ">>>>>>> branch"]);
+  assert.deepEqual([tasks[0]!.title, remarks.map(one => [one.is, one.field, one.words])], ["Theirs", [["version", undefined, undefined], ["version", "title", "Ours"]]]);
+});
+
+test("an operation, a time or a list of changes that can't be read changes nothing and stands there word for word", () => {
+  const made = event(1, 1, "create"), gone = event(3, 2, "delete"), sibling = event(1, 1, "create", { title: "Sibling" }, { id: uuid(2) }), late = { updatedAt: "2026-09-02T00:00:00.000Z", title: "Zombie" };
+  for (const more of [{ op: "updat" }, { op: undefined }, { op: { toString: 11 } }, { op: "corrupted", rev: 9 }, { at: "n/a" }, { at: 7 }]) {
+    const hurt = event(5, 3, "update", late, more), { tasks, remarks } = read([made, gone, hurt, sibling]);
+    assert.deepEqual([tasks.map(one => [one.title, one.deletedAt !== undefined]), remarks.map(one => [one.is, one.words])], [[["Print", true], ["Sibling", false]], [["damaged", hurt]]], JSON.stringify(more));
+  }
+  const halfDeleted = event(4, 3, "delete", {}, { op: "delet" });
+  assert.deepEqual([read([made, halfDeleted]).tasks[0]!.deletedAt, read([made, halfDeleted]).remarks[0]!.words], [undefined, halfDeleted]);
+  for (const changed of [["tile"], [null, 7], "title"]) { const hurt = event(2, 2, "update", { title: "We sent it" }, { changed }); assert.deepEqual(read([made, hurt]).remarks.map(one => [one.is, one.words]), [["damaged", hurt]]); }
+});
+
+test("a time without a zone is UTC on every device, and is named where it decides", () => {
+  const rows = [event(1, 1, "create"), event(8, 3, "delete", {}, { at: "2026-09-08T05:00:00Z" }), event(9, 4, "update", { title: "Edited", updatedAt: "2026-09-08T08:00:00" })], zone = process.env.TZ;
+  try {
+    const all = ["America/New_York", "Asia/Shanghai"].map(name => { process.env.TZ = name; return read(rows); });
+    assert.deepEqual(all[0], all[1]);
+    assert.deepEqual([all[0]!.tasks[0]!.deletedAt, all[0]!.remarks.map(one => one.is)], [undefined, ["guess"]]);
+  } finally { if (zone === undefined) delete process.env.TZ; else process.env.TZ = zone; }
+});

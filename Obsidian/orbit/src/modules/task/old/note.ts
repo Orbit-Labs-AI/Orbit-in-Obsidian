@@ -47,6 +47,7 @@ export function copyOf(path: string, isHere: (path: string) => boolean): string 
 }
 
 const says = {
+  unused: { zh: "旧版 Orbit 没有采用这个编号，原值附在这里。", en: "The old Orbit didn't use this ID. It stands here as it was." },
   property: { zh: "这个属性无法识别，原文附在这里。", en: "This property can't be understood. It stands here as it was." },
   id: { zh: "这篇笔记里的任务编号已损坏，任务未导入；笔记保持原样。", en: "The ID of the task in this note is damaged, so the task wasn't taken over. The note stays as it is." },
   name: { zh: "这篇笔记里的任务编号已损坏，已改用旧版 Orbit 会给它的编号。原编号附在这里。", en: "The ID of the task in this note is damaged. It has the ID that the old Orbit would give it; the damaged one stands here." },
@@ -138,44 +139,81 @@ function visible(tree: MarkdownTree): string {
   return seen + text.slice(last);
 }
 
+function endOf(text: string, from: number, to: number, isQuote: boolean): number {
+  const start = text.lastIndexOf("\n", from - 1) + 1, [, marks, indent] = QUOTED.exec(text.slice(start, from))!, depth = marks!.replace(/[^>]/g, "").length + Number(isQuote);
+  for (let at = text.indexOf("\n", from) + 1; at > 0 && at < to; at = text.indexOf("\n", at) + 1) {
+    const end = text.indexOf("\n", at), hidden = /^[ \t]*<!--/.test(text.slice(at, end < 0 ? to : end)) ? text.indexOf("-->", at) : -1;
+    if (hidden >= 0) { at = hidden; continue; }
+    let row = text.slice(at, end < 0 ? to : end), level = 0;
+    for (let mark = /^ {0,3}> ?/.exec(row); mark && level < depth; mark = /^ {0,3}> ?/.exec(row)) { row = row.slice(mark[0].length); level++; }
+    if (row.trim() && (level < depth || !isQuote && /^[ \t]*/.exec(row)![0].length <= indent!.length)) return at;
+  }
+  return to;
+}
+
 interface Page { readonly path: string; readonly edition: Edition; readonly roster: Roster; readonly front: Front; readonly people: People }
 function boxesOf(page: Page, text: string, ids: Ids, lineOf: (line: number) => number): OldBox[] {
   if (!/\[[^\]]\]/.test(text)) return [];
   const { path, edition, roster, front } = page, isTeam = edition === "team", tree = parse(text), seen = isTeam ? visible(tree) : text, at = new Map<Block, number>(), people = new Map<Block, People>(), trail: { readonly level: number; readonly title: string; readonly people: People }[] = [];
   const boxes: (Omit<OldBox, "former" | "others"> & { readonly name: string; readonly nth: readonly [number, number]; readonly seed: string })[] = [];
+  const ends = new Map<Block, number>();
+  function* above(block: Block): Generator<Block> {
+    const { from, parent } = tree.locate(block);
+    for (let up = parent; up; up = tree.locate(up).parent) if (from < (ends.get(up) ?? Infinity)) yield up;
+  }
   const inherited = (block: Block): People => {
-    for (let up = tree.locate(block).parent; up; up = tree.locate(up).parent) if (people.has(up)) return people.get(up)!;
+    for (const up of above(block)) if (people.has(up)) return people.get(up)!;
     return trail.at(-1)?.people ?? page.people;
   };
+  const readPeople = (shown: string, up: People): People => {
+    const found = mentioned(shown, roster);
+    return found.logins.length || found.unclear.length ? { logins: [...new Set([...up.logins, ...found.logins])], unclear: [...new Set([...up.unclear, ...found.unclear])] } : up;
+  };
+  const idIn = (words: string, given: string | undefined, name: string | null) => { const id = name?.startsWith("orbit-") ? name.slice(6) : given ?? NOTE_ID.exec(words)?.[1] ?? ""; return V4.test(id) ? id : null; };
+  const weigh = (words: string, shown: string, { logins, unclear }: People, name: string | null, id: string | null, isSure: boolean) => {
+    if (/^\s*\^[A-Za-z0-9-]+\s*$/.test(words)) return;
+    const isTask = logins.length > 0 || DECISION.test(shown);
+    if (isTask || unclear.length) ids.count(name ?? clean(words), isTask && isSure);
+    if (isTask && id) ids.used.add(id);
+  };
+  let outside: { readonly rows: readonly Row[]; readonly people: People } | null = null, quote: { readonly block: Block; readonly around: Block | null; readonly to: number; readonly endLine: number } | null = null;
+  const passOutside = () => {
+    if (!outside) return;
+    const words = wordsIn(text, outside.rows, false).join("\n"), shown = wordsIn(seen, outside.rows, false).join("\n"), name = ID_END.exec(words)?.[1] ?? null;
+    weigh(words, shown, readPeople(shown, outside.people), name, idIn(words, undefined, name), true);
+    outside = null;
+  };
   for (const block of tree.blocks()) {
-    const { kind } = block, { line, endLine, own, parent: around } = tree.locate(block), isBox = kind === "item" && block.checkbox !== null;
+    const { kind } = block, { from, to, line, endLine, parent: around } = tree.locate(block), isBox = kind === "item" && block.checkbox !== null, isQuote = kind === "quote" || kind === "callout";
+    if (outside && from >= outside.rows[0]!.from) passOutside();
     if (kind === "heading") while (trail.length && trail.at(-1)!.level >= block.level) trail.pop();
-    const isCounted = isBox || isTeam && (kind === "heading" || kind === "item" || kind === "table" || kind === "quote" || kind === "callout" || kind === "paragraph" && around?.kind !== "item");
+    const isCounted = isBox || isTeam && (kind === "heading" || kind === "item" || kind === "table" || isQuote || kind === "paragraph" && around?.kind !== "item");
     if (!isCounted) continue;
-    const rows = kind === "heading" ? [block.title] : ownRows(tree, block, own, text), first = rows[0]!;
+    if (kind === "item" || isQuote) ends.set(block, endOf(text, from, to, isQuote));
+    if (isQuote) {
+      const end = ends.get(block)!, isSame: boolean = quote !== null && quote.around === around && line - quote.endLine <= 2 && !text.slice(quote.to, from).replace(/[\s>]/g, "");
+      if (isSame) people.set(block, people.get(quote!.block)!);
+      quote = { block: isSame ? quote!.block : block, around, to: end, endLine: end < to ? line + text.slice(from, end).split("\n").length - 2 : endLine };
+      if (end < to && isTeam) { passOutside(); outside = { rows: rowsIn(text, end, to).filter(row => row.depth === 0 && !isBlank(text, row)), people: inherited(block) }; }
+      if (isSame) continue;
+    }
+    const spans = kind === "heading" ? null : rowsOf(tree, block), rows = spans ? wordsIn(text, spans, kind === "item") : [block.kind === "heading" ? block.title : ""], first = rows[0]!;
     let all = page.people, shown = "";
     if (isTeam) {
-      shown = seen === text ? rows.join("\n") : ownRows(tree, block, own, seen).join("\n");
-      const up = inherited(block), found = mentioned(shown, roster);
-      all = found.logins.length || found.unclear.length ? { logins: [...new Set([...up.logins, ...found.logins])], unclear: [...new Set([...up.unclear, ...found.unclear])] } : up;
+      shown = spans && seen !== text ? wordsIn(seen, spans, kind === "item").join("\n") : rows.join("\n");
+      all = readPeople(shown, inherited(block));
       people.set(block, all);
+      if (kind === "item" && ![...above(block)].some(up => up.kind === "item")) { const left = leftBy(tree, block).filter(row => row.indent >= 0); if (left.length) { passOutside(); outside = { rows: left, people: inherited(block) }; } }
     }
     if (kind === "heading") trail.push({ level: block.level, title: oneLine(block.title.replace(ID_END, "")), people: all });
-    const name1 = tree.marks(block).find(one => one.kind === "id")?.value ?? ID_END.exec(first)?.[1] ?? null, explicit = name1?.startsWith("orbit-") ? name1.slice(6) : tree.marks(block).find(one => one.kind === "orbit-id")?.value ?? NOTE_ID.exec(first)?.[1] ?? "", id = V4.test(explicit) ? explicit : null;
-    const name = name1 ?? clean(rows.join("\n"));
-    if (!isBox) {
-      if (kind === "paragraph" && /^\s*\^[A-Za-z0-9-]+\s*$/.test(first)) continue;
-      const isTask = all.logins.length > 0 || DECISION.test(shown);
-      if (isTask || all.unclear.length) ids.count(name, isTask && kind !== "table" && kind !== "quote" && kind !== "callout");
-      if (isTask && id) ids.used.add(id);
-      continue;
-    }
+    const name1 = tree.marks(block).find(one => one.kind === "id")?.value ?? ID_END.exec(first)?.[1] ?? null, id = idIn(first, tree.marks(block).find(one => one.kind === "orbit-id")?.value, name1), name = name1 ?? clean(rows.join("\n"));
+    if (!isBox) { weigh(rows.join("\n"), shown, all, name1, id, kind !== "table" && !isQuote); continue; }
     const title = clean(first);
     if (!title) continue;
     if (id) ids.used.add(id);
     const inline = STATE.exec(first)?.[1], mark = block.checkbox!, priority = isTeam ? urgency.find(([sign]) => shown.split("\n")[0]!.includes(sign))?.[1] : undefined, due = isTeam ? DUE.exec(shown)?.[1] : undefined;
     let parent: number | null = null;
-    for (let up = around; up && parent === null; up = tree.locate(up).parent) parent = at.get(up) ?? null;
+    for (const up of above(block)) if ((parent = at.get(up) ?? null) !== null) break;
     at.set(block, boxes.length);
     boxes.push({
       id, block: name1, at: placeOf(tree, "file:0", spotOf([block])).slice(6), title, mark, parent, line: lineOf(line), endLine: lineOf(endLine), headings: trail.map(one => one.title), name, nth: ids.count(name), seed: `cb:${path}:${lineOf(line)}:${first.trimEnd()}`,
@@ -185,19 +223,38 @@ function boxesOf(page: Page, text: string, ids: Ids, lineOf: (line: number) => n
   }
   return boxes.map(({ name, nth, seed, ...box }) => { const [first, ...others] = isTeam ? box.id ? [box.id] : ids.give(name, nth) : [former(seed)]; return { ...box, former: first!, others }; });
 }
-const QUOTED = /^((?: {0,3}> ?)*)([ \t]*)/, depth = (marks: string) => marks.replace(/[^>]/g, "").length;
-function ownRows(tree: MarkdownTree, block: Block, own: { readonly from: number; readonly to: number }, text = tree.text): string[] {
-  const lead = QUOTED.exec(text.slice(text.lastIndexOf("\n", own.from - 1) + 1, own.to))!, all = text.slice(own.from, own.to).split(/\r?\n/), rows = [all[0]!];
-  for (const row of all.slice(1)) {
-    const [, marks, indent] = QUOTED.exec(row)!, words = row.slice(marks!.length);
-    if (words.trim() && (depth(marks!) < depth(lead[1]!) || indent!.length <= lead[2]!.length)) break;
-    rows.push(words);
+const QUOTED = /^((?: {0,3}> ?)*)([ \t]*)/;
+interface Row { readonly from: number; readonly to: number; readonly indent: number; readonly depth: number }
+function rowsIn(text: string, from: number, to: number): Row[] {
+  const rows: Row[] = [];
+  for (let at = from; at <= to;) {
+    const next = text.indexOf("\n", at), end = next < 0 || next > to ? to : next, start = at === from ? text.lastIndexOf("\n", from - 1) + 1 : at, [, marks, indent] = QUOTED.exec(text.slice(start, end))!;
+    rows.push({ from: at === from ? from : start + marks!.length, to: end > at && text[end - 1] === "\r" ? end - 1 : end, indent: indent!.length, depth: marks!.replace(/[^>]/g, "").length });
+    at = end + 1;
   }
-  if (block.kind !== "item") { rows[0] = rows[0]!.replace(QUOTED, "").replace(/^\[![^\]]+\][+-]?\s*/, ""); return rows; }
-  rows[0] = block.checkbox === null ? rows[0]!.replace(/^[\s>]*(?:[-*+]|\d+[.)])\s+/, "") : rows[0]!.replace(/^.*?\[[^\]]\]\s*/, "");
-  for (const child of block.children) if (child.kind === "paragraph" && tree.locate(child).from >= own.to) { const { from, to } = tree.locate(child); rows.push(...text.slice(from, to).split(/\r?\n/)); }
   return rows;
 }
+const isBlank = (text: string, { from, to }: Row) => !text.slice(from, to).trim();
+function splitItem(tree: MarkdownTree, item: Block): { readonly first: Row; readonly own: readonly Row[]; readonly left: readonly Row[] } {
+  const { own } = tree.locate(item), [first, ...rest] = rowsIn(tree.text, own.from, own.to), isOutside = (row: Row) => !isBlank(tree.text, row) && (row.depth < first!.depth || row.indent <= first!.indent), at = rest.findIndex(isOutside);
+  let least = Infinity;
+  return { first: first!, own: [first!, ...(at < 0 ? rest : rest.slice(0, at))], left: at < 0 ? [] : rest.slice(at).filter(row => !isBlank(tree.text, row)).map(row => ({ ...row, indent: least = Math.min(least, row.depth < first!.depth ? -1 : row.indent) })) };
+}
+const itemsIn = (block: Block) => block.children.flatMap(one => one.kind === "list" ? one.children : []);
+function leftBy(tree: MarkdownTree, item: Block): Row[] {
+  const { first, left } = splitItem(tree, item);
+  return [...itemsIn(item).flatMap(child => leftBy(tree, child)).filter(row => row.indent <= first.indent), ...left];
+}
+function rowsOf(tree: MarkdownTree, block: Block): readonly Row[] {
+  const { from, to, own } = tree.locate(block);
+  if (block.kind === "quote" || block.kind === "callout") return rowsIn(tree.text, from, to).slice(0, 1);
+  if (block.kind !== "item") return rowsIn(tree.text, from, to);
+  const { first, own: rows } = splitItem(tree, block), back = itemsIn(block).flatMap(child => leftBy(tree, child)).filter(row => row.indent > first.indent);
+  const later = block.children.flatMap(child => { const at = tree.locate(child); return child.kind === "paragraph" && at.from >= own.to ? rowsIn(tree.text, at.from, at.to) : []; });
+  return [...rows, ...[...back, ...later].sort((a, b) => a.from - b.from)];
+}
+const LEAD = /^[\s>]*(?:(?:[-*+]|\d+[.)])\s+(?:\[[^\]]\]\s*)?)?/;
+const wordsIn = (text: string, rows: readonly Row[], isItem: boolean) => rows.map(({ from, to }, n) => n || !isItem ? n ? text.slice(from, to) : text.slice(from, to).replace(QUOTED, "") : text.slice(from, to).replace(LEAD, ""));
 
 const known = new Set(["orbit_kind", "orbit_title", "orbit_description", "orbit_status", "orbit_priority", "orbit_due", "orbit_labels", "orbit_project", "orbit_cycle", "orbit_archived", "orbit_rank", "orbit_parent_id", "orbit_blocked_by", "orbit_related", "orbit_decision", "orbit_related_note"]);
 const teamOnly = new Set(["orbit_owner", "orbit_author", "orbit_permission", "orbit_editors", "orbit_assignees"]);
@@ -244,7 +301,7 @@ export function readNote(path: string, text: string, edition: Edition, isHere: (
     }
     if (!isTask) continue;
     for (const [name, value] of Object.entries(found)) if (name.startsWith("orbit_") && value !== null && !known.has(name) && !(edition === "team" && teamOnly.has(name)) && name !== (kind === "task" || edition === "personal" ? "orbit_id" : "orbit_document_id"))
-      add({ is: "value", says: fieldSays.unknown, words: canonical(value), field: name, path });
+      add({ is: "value", says: name === "orbit_id" || name === "orbit_document_id" ? says.unused : fieldSays.unknown, words: canonical(value), field: name, path });
     const place = { path, line: 0, endLine: lines.length - 1 }, own1 = isWhole ? asked : given(found.orbit_id), isGiven = typeof own1 === "string" && (edition === "team" ? V4 : UUID).test(own1);
     if (!isGiven && (kind === "task" || typeof own1 === "string" && own1.trim())) add({ is: isWhole ? "value" : "damaged", says: isWhole ? says.name : says.id, words: isWhole ? String(own1) : wordsOf(own), field: "id", ...place });
     if (!isGiven && !isWhole) continue;

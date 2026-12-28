@@ -1,3 +1,4 @@
+import { createHash } from "node:crypto";
 import { createRequire } from "node:module";
 import { seeded } from "../../../kit/world/world.ts";
 
@@ -5,6 +6,7 @@ const require = createRequire(import.meta.url);
 export const oldPages = require("../../../../../orbit-core/collab/personal-tasks.js");
 export const { scanMarkdown } = require("../../../../../orbit-core/collab/markdown.js");
 export const { parseYaml } = require("../../../../../orbit-testkit/obsidian/yaml.mjs");
+const { splitFrontmatter } = require("../../../../../orbit-core/markdown/frontmatter.js");
 export const oldBindings = () => require("../../../../../orbit-projects/src/bindings.js");
 
 export const path = "团队/林微 (@linwei)/任务与待办.md";
@@ -47,3 +49,17 @@ export function anyNote(seed: number) {
   const random = seeded(seed), front = random() < 0.4 ? "---\nadded: 2026-08-20\ntags: [a, b]\n---\n" : "", used = new Set<string>();
   return front + Array.from({ length: 4 + Math.floor(random() * 14) }, () => rows[Math.floor(random() * rows.length)]!).filter(row => !row.includes("orbit-3") && !row.includes("orbit-id") || !used.has(row) && used.add(row)).join("\n") + "\n";
 }
+
+export const members = [{ login: "linwei", label: "Lin Wei", aliases: ["林微"] }, { login: "maya", label: "Maya" }, { login: "bea", label: "Bea" }, { login: "lin", label: "Lin Yu" }, { login: "wei", label: "Wei Yang" }];
+const busy = [
+  "@maya Check the map", "Check the map", "- [ ] @bea Check the map", "- [x] @bea Check the map", "## @linwei Print", "- @maya plain", "- [ ] @林微 核对 ⏫ 📅 2026-09-30", "- [ ] `@bea` says 🔽", "  - [ ] below @{Lin Wei}", "> @maya Check the map", "> - [ ] Check the map", "#decision Check the map",
+  "- [ ] outer\n  - [ ] inner\n  goes on outside", "- [ ] outer\n  - [ ] inner", "- [ ] outer goes on outside", "- [ ] @all meet", "- [ ] [[Notes|@bea]] linked", "| @maya | b |\n| - | - |\n| 1 | 2 |", "Words for @maya\ngo on",
+];
+const fronts = ["Owner: maya", "Author: linwei", "orbit_author: bea", "Owner: agent", "orbit_permission: owner", "orbit_permission: participants", "orbit_editors: [maya, bea]", "orbit_assignees: Lin Wei", "orbit_assignees: [maya, \"@bea\"]", "orbit_priority: high", "orbit_labels: [\"a #1\", b]", "orbit_project: 2026", "orbit_archived: true", "orbit_rank: 7", "orbit_kind: document-task", "orbit_title: Check the map", "orbit_document_id: " + uuid(77), "orbit_id: " + uuid(78)];
+export function busyNote(seed: number) {
+  const random = seeded(seed), named = new Set<string>(), front = fronts.filter(one => random() < 0.18 && !named.has(one.split(":")[0]!) && named.add(one.split(":")[0]!));
+  return (front.length ? `---\n${front.join("\n")}\n---\n` : "") + Array.from({ length: 3 + Math.floor(random() * 9) }, () => { const from = random() < 0.7 ? busy : rows; return from[Math.floor(random() * from.length)]!; }).filter(row => !/orbit-3|orbit-id/.test(row)).join(random() < 0.5 ? "\n" : "\n\n") + "\n";
+}
+
+const personalId = (seed: string) => createHash("sha256").update(seed).digest("hex").slice(0, 30).replace(/^(.{8})(.{4})(.{3})(.{3})(.{12})$/, "$1-$2-4$3-8$4-$5");
+export const personalNote = (where: string, text: string) => { const { orbit_id: id = "" } = splitFrontmatter(text, parseYaml).properties; return { id: /^[0-9a-f-]{36}$/.test(id) ? id : personalId(`doc:${where}`) }; };
