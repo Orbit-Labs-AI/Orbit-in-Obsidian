@@ -43,6 +43,7 @@ class Vault implements Secrets {
     else if (this.holdsOn) throw new Error("locked");
     else this.raw.delete(name);
   }
+  readonly service: Secrets = { get: name => this.get(name), set: (name, value) => this.set(name, value) };
 }
 
 interface Setting { readonly device?: "computer" | "phone"; readonly keychain?: boolean; readonly seed?: number }
@@ -53,7 +54,7 @@ async function open({ device = "computer", keychain = true, seed = 7 }: Setting 
   providers.accepted.add(other).add(third);
   const begin = async () => {
     here.orbit = await world.finish(Orbit.open(here.host(), modules, {
-      ...here.setup(), environment: { device }, services: [offer(net, web.service), ...keychain ? [offer(secrets, vault as Secrets)] : []],
+      ...here.setup(), environment: { device }, services: [offer(net, web.service), ...keychain ? [offer(secrets, vault.service)] : []],
     }));
     await world.finish(here.orbit.caughtUp());
   };
@@ -450,4 +451,211 @@ test("accounts survive a restart, and a phone is told that they work on a comput
   const phone = await open({ device: "phone" });
   await rejects(phone.connect(), code("off"));
   await rejects(phone.call(listAccounts, {}), code("off"));
+});
+
+test("a check never sends the old key after the account leaves or gets another key while the keychain is read", { tags: ["auth.key-check", "auth.remove-account"] }, async () => {
+  for (const change of ["remove", "replace"] as const) {
+    const it = await open(), { account } = await it.connect(), entry = await it.entry(), asked = it.providers.asked.length;
+    let go!: () => void;
+    it.vault.slow = new Promise<void>(done => { go = done; });
+    const checking = it.orbit.me.call(checkAccount, { account });
+    await it.world.run(it.world.now + 10);
+    if (change === "remove") {
+      const removing = it.orbit.me.call(deleteAccount, { account }, { press: it.orbit.press() });
+      await it.world.run(it.world.now + 50);
+      await removing;
+      strictEqual(it.orbit.me.get(accounts, account)?.state, "leaving");
+      go();
+      await rejects(it.world.finish(checking), code("gone"));
+      deepStrictEqual(it.providers.asked.slice(asked), []);
+    } else {
+      it.vault.slow = Promise.resolve();
+      const replacing = entry.replace({ account, key: other }, it.by());
+      await it.world.run(it.world.now + 50);
+      strictEqual((await replacing).state, "ready");
+      go();
+      strictEqual((await it.world.finish(checking)).out.state, "ready");
+      deepStrictEqual(it.providers.asked.slice(asked), [{ provider: "anthropic", key: other }]);
+    }
+  }
+});
+
+test("an open provider check ends at once when the account leaves or gets another key", { tags: ["auth.key-check", "auth.remove-account"] }, async () => {
+  for (const change of ["remove", "replace"] as const) {
+    const it = await open(), { account } = await it.connect(), entry = await it.entry();
+    let seen: AbortSignal | undefined, release!: () => void, held = false;
+    const waits = new Promise<void>(done => { release = done; });
+    it.web.setHandler((request, signal) => {
+      if (held) return it.providers.answer(request, signal);
+      held = true;
+      seen = signal;
+      return new Promise((resolve, reject) => {
+        signal.addEventListener("abort", () => reject(signal.reason), { once: true });
+        void waits.then(() => it.providers.answer(request, signal)).then(resolve, reject);
+      });
+    });
+    const checking = it.orbit.me.call(checkAccount, { account });
+    const outcome = checking.then(done => ({ ok: true as const, state: done.out.state }), error => ({ ok: false as const, error }));
+    await it.world.run(it.world.now + 10);
+    ok(seen);
+    strictEqual(seen.aborted, false);
+    try {
+      if (change === "remove") {
+        it.vault.holdsOn = true;
+        const removing = it.orbit.me.call(deleteAccount, { account }, { press: it.orbit.press() });
+        await it.world.run(it.world.now + 50);
+        await removing;
+        strictEqual(it.orbit.me.get(accounts, account)?.state, "leaving");
+        strictEqual(seen.aborted, true);
+        const result = await it.world.finish(outcome);
+        strictEqual(result.ok, false);
+        ok(code("gone")(result.error));
+      } else {
+        const replacing = entry.replace({ account, key: other }, it.by());
+        await it.world.run(it.world.now + 50);
+        strictEqual((await replacing).state, "ready");
+        strictEqual(seen.aborted, true);
+        const result = await it.world.finish(outcome);
+        strictEqual(result.ok, true);
+        ok(result.state === "missing" || result.state === "ready");
+        deepStrictEqual((await it.facts()).map(({ revision, state }) => [revision, state]), [[2, "ready"]]);
+      }
+    } finally { release(); }
+  }
+});
+
+test("only the latest check may update an account, and removing never waits for a slow check", { tags: ["auth.key-check", "auth.remove-account"] }, async () => {
+  const it = await open(), { account } = await it.connect();
+  let release!: () => void, held = false;
+  const waits = new Promise<void>(done => { release = done; });
+  it.web.setHandler(async (request, signal) => {
+    if (held) return it.providers.answer(request, signal);
+    held = true;
+    const answer = await it.providers.answer(request, signal);
+    await waits;
+    return answer;
+  });
+  const first = it.orbit.me.call(checkAccount, { account });
+  await it.world.run(it.world.now + 10);
+  it.providers.accepted.delete(sampleKeys.anthropic);
+  const second = it.orbit.me.call(checkAccount, { account });
+  await it.world.run(it.world.now + 50);
+  strictEqual((await second).out.state, "refused");
+  release();
+  strictEqual((await it.world.finish(first)).out.state, "refused");
+  deepStrictEqual((await it.facts()).map(({ revision, state }) => [revision, state]), [[1, "refused"]]);
+
+  const slowCase = await open(), slowAccount = (await slowCase.connect()).account;
+  slowCase.providers.mood = "silent";
+  const slow = slowCase.orbit.me.call(checkAccount, { account: slowAccount });
+  const slowGone = rejects(Promise.resolve(slow), code("gone"));
+  await slowCase.world.run(slowCase.world.now + 10);
+  const started = slowCase.world.now;
+  await slowCase.remove(slowAccount);
+  ok(slowCase.world.now - started < 5_000);
+  await slowGone;
+  deepStrictEqual([await slowCase.list(), slowCase.vault.raw.size], [[], 0]);
+});
+
+test("a missing keychain entry raises the revision once so restoring the old entry does not revive it", { tags: ["auth.key-check", "auth.api-key"] }, async () => {
+  const it = await open(), { account } = await it.connect(), id = `auth/${account}`, earlier = it.vault.raw.get(id)!;
+  it.vault.says = new Error("locked");
+  strictEqual((await it.call(checkAccount, { account })).state, "unchecked");
+  deepStrictEqual((await it.facts()).map(({ revision, state }) => [revision, state]), [[1, "unchecked"]]);
+  strictEqual((await it.call(checkAccount, { account })).state, "ready");
+  deepStrictEqual((await it.facts()).map(({ revision, state }) => [revision, state]), [[1, "ready"]]);
+  it.vault.raw.delete(id);
+  strictEqual((await it.call(checkAccount, { account })).state, "missing");
+  deepStrictEqual((await it.facts()).map(({ revision, state }) => [revision, state]), [[2, "missing"]]);
+  strictEqual((await it.call(checkAccount, { account })).state, "missing");
+  deepStrictEqual((await it.facts()).map(({ revision, state }) => [revision, state]), [[2, "missing"]]);
+  it.vault.raw.set(id, earlier);
+  strictEqual((await it.call(checkAccount, { account })).state, "missing");
+  deepStrictEqual((await it.facts()).map(({ revision, state }) => [revision, state]), [[2, "missing"]]);
+});
+
+test("two connects at once cannot make duplicate names, and a slow check does not hold up another connect", { tags: ["auth.api-key"] }, async () => {
+  const it = await open(), entry = await it.entry();
+  const both = await it.world.finish(Promise.allSettled([
+    entry.connect({ provider: "anthropic", label: "Same", key: sampleKeys.anthropic }, it.by()),
+    entry.connect({ provider: "anthropic", label: "Same", key: other }, it.by()),
+  ]));
+  const kept = both.filter(one => one.status === "fulfilled"), refused = both.filter(one => one.status === "rejected");
+  strictEqual(kept.length, 1);
+  strictEqual(refused.length, 1);
+  ok(code("name-taken")(refused[0]!.reason));
+  deepStrictEqual((await it.list()).map(({ label, state }) => [label, state]), [["Same", "ready"]]);
+
+  const overlap = await open(), entry2 = await overlap.entry();
+  let release!: () => void;
+  const waits = new Promise<void>(done => { release = done; });
+  overlap.web.setHandler(async (request, signal) => {
+    if (request.headers?.["x-api-key"] === sampleKeys.anthropic) await waits;
+    return overlap.providers.answer(request, signal);
+  });
+  const first = entry2.connect({ provider: "anthropic", label: "First", key: sampleKeys.anthropic }, overlap.by());
+  await overlap.world.run(overlap.world.now + 10);
+  const second = entry2.connect({ provider: "anthropic", label: "Second", key: other }, overlap.by());
+  await overlap.world.run(overlap.world.now + 50);
+  strictEqual((await second).state, "ready");
+  release();
+  strictEqual((await overlap.world.finish(first)).state, "ready");
+  strictEqual((await overlap.list()).length, 2);
+});
+
+test("an account past the device limit is refused", { tags: ["auth.api-key"] }, async () => {
+  const it = await open();
+  for (let i = 0; i < 100; i++) await it.call(createAccount, { provider: "anthropic", label: `Key ${i}` }, { press: it.orbit.press() });
+  strictEqual((await it.list()).length, 100);
+  await rejects(it.call(createAccount, { provider: "anthropic", label: "Key 100" }, { press: it.orbit.press() }), code("too-many"));
+});
+
+test("a key that is not ready is never sent", { tags: ["auth.api-key", "auth.key-check"] }, async () => {
+  const it = await open(), address = "https://api.anthropic.com/v1/messages";
+  it.providers.accepted.delete(sampleKeys.anthropic);
+  const { account, state } = await it.connect();
+  strictEqual(state, "refused");
+  const keys = await it.keys();
+  let sent = false;
+  await rejects(it.world.finish(keys.use({ account, revision: 1, address }, async () => { sent = true; }, new AbortController().signal)), code("refused"));
+  strictEqual(sent, false);
+});
+
+test("an already cancelled send never receives the key", { tags: ["auth.api-key"] }, async () => {
+  const it = await open(), { account } = await it.connect(), keys = await it.keys();
+  const stop = new AbortController();
+  stop.abort(new Error("already stopped"));
+  let sent = false;
+  await rejects(it.world.finish(keys.use({ account, revision: 1, address: "https://api.anthropic.com/v1/messages" }, async () => { sent = true; }, stop.signal)));
+  strictEqual(sent, false);
+});
+
+test("an open send ends when the caller cancels or the module stops", { tags: ["auth.api-key"] }, async () => {
+  for (const cause of ["caller", "module"] as const) {
+    const it = await open(), { account } = await it.connect(), keys = await it.keys(), stop = new AbortController();
+    let seen: AbortSignal | undefined, release!: () => void;
+    const using = keys.use({ account, revision: 1, address: "https://api.anthropic.com/v1/messages" }, (_, until) => {
+      seen = until;
+      return new Promise<void>((done, reject) => {
+        release = done;
+        until.addEventListener("abort", () => reject(until.reason), { once: true });
+      });
+    }, stop.signal);
+    const settled = using.then(() => "done", () => "aborted");
+    await it.world.run();
+    ok(seen);
+    strictEqual(seen.aborted, false);
+    if (cause === "caller") stop.abort(new Error("cancelled"));
+    else await it.here.close();
+    try { strictEqual(seen.aborted, true); } finally { release(); }
+    strictEqual(await settled, "aborted");
+  }
+});
+
+test("finish-removal refuses an account that is not being removed, even without a stored key", { tags: ["auth.remove-account"] }, async () => {
+  const it = await open();
+  const { account } = await it.call(createAccount, { provider: "anthropic", label: "Work key" }, { press: it.orbit.press() });
+  const row = it.orbit.me.get(accounts, account)!;
+  await rejects(it.call(finishRemoval, { account }, { expect: row.$.revision }), code("gone"));
+  strictEqual((await it.list()).length, 1);
 });
