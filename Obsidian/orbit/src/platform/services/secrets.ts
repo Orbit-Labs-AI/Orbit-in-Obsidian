@@ -1,7 +1,7 @@
 import type { App } from "obsidian";
 import { Refusal } from "../../kernel/index.ts";
 import type { BorrowedReport, SecretDeleteApi } from "../borrowed.ts";
-import type { Secrets } from "./contract.ts";
+import type { Secrets } from "../../contracts/services.ts";
 
 const PREFIX = "v1:";
 const utf8 = new TextEncoder();

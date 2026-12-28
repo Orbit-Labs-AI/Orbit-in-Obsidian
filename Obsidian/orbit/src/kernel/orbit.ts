@@ -10,6 +10,7 @@ import { memory, Store, type Head, type Query } from "./store/store.ts";
 import { Work, type Jobs } from "./work.ts";
 import type { AnyCollection, Archive, Difference, KeyOf, Look } from "./store/record.ts";
 import { freeze } from "./store/table.ts";
+import { held } from "./held.ts";
 import type { Tx } from "./store/tx.ts";
 
 export interface Speaker {
@@ -165,7 +166,11 @@ export class Orbit {
     this.#gate = new Gate(this.store, host, this.work, (where, error, unheard) => {
       this.report(where, error);
       if (unheard?.via === "window") refused?.(error);
-    }, find, caller => this.#speaker(caller));
+    }, find, (caller, more) => {
+      const speaker = Object.freeze({ ...this.#speaker(caller), ...more });
+      this.#callers.set(speaker, caller);
+      return speaker;
+    });
     this.me = this.stay(this.as({ person }, "window"), this.#stop.signal);
     const check = (module: string, name: string, value: Json): Json => {
       const setting = options(this.part(module).of).find(([id]) => id === name || module + "." + id === name)?.[1];
@@ -306,7 +311,9 @@ export class Orbit {
   #when(when?: When): boolean { return this.unmet(when) === undefined; }
 
   #has(id: string, service: Service): boolean {
-    return this.#services.has(service) && (!service.only || service.only.includes(id));
+    if (!this.#services.has(service)) return false;
+    if (service.only !== "named") return !service.only || service.only.includes(id);
+    return Object.values(this.#parts.get(id)?.of.operations ?? {}).some(operation => operation.uses?.includes(service));
   }
 
   #notify(): void { for (const tell of this.#states) this.work.frame(tell, tell); }
@@ -616,8 +623,15 @@ export class Orbit {
       now: () => this.host.clock.now(),
       use: <T>(service: Service<T>, from?: Speaker): T => {
         living();
-        if (!this.#has(part.id, service)) throw new Refusal("off", service.missing);
+        if (!this.#has(part.id, service)) throw new Refusal("off", service.missing, this.#services.has(service) ? { module: part.id, unnamed: service.id } : null);
         const provider = this.#services.get(service) as Provider<T>;
+        if (service.only === "named") {
+          const life = from ? source(from).signal : signal;
+          return held(service as Service<object>, provider as object, life, () => {
+            living();
+            if (life.aborted) throw new Refusal("over", "the callback is over");
+          }) as T;
+        }
         if (!provider || typeof provider !== "object" || !("for" in provider) || typeof provider.for !== "function") return provider as T;
         const turn = source(from);
         const bind = () => provider.for(Object.freeze({ module: part.id, by: turn.by, signal: turn.signal }));
