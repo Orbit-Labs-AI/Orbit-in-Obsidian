@@ -38,7 +38,7 @@ export function plan(files, changed, reads = () => "") {
   const self = changed.some(file => /^scripts\/ci(?:-plan)?\.mjs$|^\.github\/workflows\/verify\.yml$/.test(file));
   const product = changed.filter(file => !docs.test(file) && !infra.test(file) && file !== "LICENSE");
   if (policy) select("repository automation", file => file.startsWith("scripts/"));
-  if (runner && documents) select("active documentation", file => file.includes("/rule-docs-"));
+  if (runner && (documents || self || product.length)) select("active documentation", file => file.includes("/rule-docs-"));
   const legacy = runner && product.filter(file => file.startsWith(oldRoot));
   if (!root) {
     for (const file of product.filter(file => !legacy?.includes(file) && !selected.has(file))) {
@@ -53,7 +53,7 @@ export function plan(files, changed, reads = () => "") {
     for (const area of areas) select(area, file => file.startsWith(area + "/test/"));
   }
   return {
-    runner, scripts: root && (self || product.length > 0), docs: root && (documents || self || !runner),
+    runner, scripts: root && (self || product.length > 0), docs: root && !runner,
     oldBuild: runner && (self || legacy.length > 0) ? runner.replace(/test\/run-suites\.mjs$/, "build.mjs") : null,
     tests: [...selected].sort(), reasons
   };

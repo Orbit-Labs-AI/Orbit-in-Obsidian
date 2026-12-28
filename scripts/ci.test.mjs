@@ -16,13 +16,13 @@ test("a documentation change need not rebuild; an implementation change exercise
   assert.deepEqual(docs.tests, [old[2]]);
   assert.equal(docs.oldBuild, null);
   const code = plan(old, ["kit/alpha/src/input.js", "kit/beta/main.js"]);
-  assert.deepEqual(code.tests, [old[3], old[1]]);
+  assert.deepEqual(code.tests, [old[3], old[2], old[1]]);
   assert.equal(code.oldBuild, "kit/tools/build.mjs");
   assert.equal(code.scripts, false);
   assert.throws(() => plan(old, ["kit/gamma/src/input.js"]), /No checks/);
   assert.throws(() => plan(old, ["shared/hooks.js"]), /No checks/);
   const indirect = plan(old, ["shared/hooks.js"], file => file === old[3] ? "../shared/hooks.js" : "");
-  assert.deepEqual(indirect.tests, [old[3]]);
+  assert.deepEqual(indirect.tests, [old[3], old[2]]);
 });
 
 test("package migration and CI changes never silently turn off checks", () => {
@@ -32,7 +32,8 @@ test("package migration and CI changes never silently turn off checks", () => {
   assert.equal(source.docs, true);
   assert.equal(source.oldBuild, null);
   const tooling = plan([...old, "package.json"], [".github/workflows/verify.yml"]);
-  assert.ok(tooling.scripts && tooling.docs && tooling.oldBuild);
+  assert.ok(tooling.scripts && tooling.oldBuild);
+  assert.ok(tooling.tests.includes(old[2]));
   assert.ok(tooling.tests.includes(old[5]));
 });
 
