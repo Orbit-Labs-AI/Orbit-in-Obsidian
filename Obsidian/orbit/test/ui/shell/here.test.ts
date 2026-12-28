@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import { contract, implement, maybe, offer, Orbit, shape, switchModule, text, type Contract, type Module, type Setup, type When } from "../../../src/kernel/index.ts";
 import { screens, type Screens } from "../../../src/ui/host.ts";
+import { belongs } from "../../../src/ui/belongs.ts";
 import { absence, retry } from "../../../src/ui/shell/absence.ts";
 import { restored } from "../../../src/ui/shell/stage.ts";
 import { Device, World } from "../../kit/world/world.ts";
@@ -54,6 +55,15 @@ test("where the person may not switch it on, the reason stands without a way out
   assert.deepEqual(why("base"), ["off", "base", true]);
   locked = true;
   assert.deepEqual(why("base"), ["off", "base", false]);
+});
+
+test("whether something is for this workspace is asked along all that it stands on, and is open until the kernel runs", async () => {
+  const crew = part("crew", { when: { workspace: "team" } }), pocket = part("pocket", { when: { device: "phone", module: crew.of } }), top = part("top", { needs: [pocket.of] }), plain = part("plain"), alone = part("alone", { when: { workspace: "solo" } });
+  const all = [crew, pocket, top, plain, alone], { orbit, why } = await open(all), of = (id: string) => all.find(one => one.of.id === id)?.of;
+  const ask = (now: Orbit | null, module: string, when?: When) => belongs(now?.me.workspace.kind, of, module, when);
+  assert.deepEqual(["crew", "pocket", "top", "plain", "alone"].map(one => [ask(null, one), ask(orbit, one)]), [[undefined, false], [undefined, false], [undefined, false], [true, true], [undefined, true]]);
+  assert.deepEqual([ask(null, "plain", { module: { id: "top" } }), ask(orbit, "plain", { module: { id: "top" } }), ask(null, "plain", { module: { id: "unknown" } })], [undefined, false, undefined]);
+  assert.deepEqual([why("top"), why("plain", { device: "phone", module: { id: "crew" } })], [["workspace"], ["workspace"]]);
 });
 
 test("trying again tries what it stands on too", async () => {

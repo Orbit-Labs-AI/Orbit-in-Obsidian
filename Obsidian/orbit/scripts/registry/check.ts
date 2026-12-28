@@ -3,7 +3,7 @@ import type {
   LabelEntry, MergeRow, Module, Name, Old, OldKey, Ref, RegistryInput, Solo, Takeover, TestState,
 } from "./types.ts";
 import { kinds } from "./types.ts";
-import { taggedFeaturesMany } from "./tags.ts";
+import { taggedFeatures } from "../../test/kit/features.ts";
 import { finder, fold, mismatches, teamOnlyHits } from "./terms.ts";
 
 const slug = /^[a-z][a-z0-9]*(?:-[a-z0-9]+)*$/;
@@ -110,7 +110,7 @@ function collectContractItems(
     kind: Kind,
     id: string,
     feature: FeatureId,
-    more: { name?: Name; replaces?: readonly OldKey[]; refs?: readonly Ref[]; handler?: string; at?: string },
+    more: { name?: Name; replaces?: readonly OldKey[]; refs?: readonly Ref[]; softRefs?: readonly Ref[]; handler?: string; at?: string },
   ) => {
     things.push({
       kind,
@@ -120,6 +120,7 @@ function collectContractItems(
       ...(more.name ? { name: more.name } : {}),
       ...(more.replaces?.length ? { replaces: more.replaces } : {}),
       ...(more.refs?.length ? { refs: more.refs } : {}),
+      ...(more.softRefs?.length ? { softRefs: more.softRefs } : {}),
       ...(more.handler ? { handler: more.handler } : {}),
       ...(options.anyFeatureModule ? { anyFeatureModule: true as const } : {}),
     });
@@ -142,7 +143,7 @@ function collectContractItems(
     add("operation", op.id, op.feature, {
       name: op.name,
       ...(replaces ? { replaces } : {}),
-      ...(op.with?.length ? { refs: op.with.map(w => `operation:${w.id}` as Ref) } : {}),
+      ...(op.with?.length ? { softRefs: op.with.map(w => `operation:${w.id}` as Ref) } : {}),
       handler: `${implFile}#operations.${key}`,
     });
   }
@@ -322,14 +323,22 @@ export function projectOrbitContract(
 export function readTests(
   files: readonly { readonly testFile: string; readonly source: string }[],
   prove?: (id: FeatureId, testFiles: readonly string[]) => boolean,
-): { tests: Map<FeatureId, TestState>; filesByFeature: Map<FeatureId, string[]> } {
+): { tests: Map<FeatureId, TestState>; filesByFeature: Map<FeatureId, string[]>; errors: string[] } {
   const filesByFeature = new Map<FeatureId, string[]>();
-  for (const [testFile, ids] of taggedFeaturesMany(files)) {
+  const errors: string[] = [];
+  for (const { testFile, source } of files) {
+    let ids: FeatureId[];
+    try {
+      ids = taggedFeatures(source);
+    } catch (error) {
+      errors.push(`${testFile}: ${error instanceof Error ? error.message : String(error)}`);
+      continue;
+    }
     for (const id of ids) filesByFeature.set(id, [...filesByFeature.get(id) ?? [], testFile]);
   }
   const tests = new Map<FeatureId, TestState>();
   for (const [id, list] of filesByFeature) tests.set(id, prove?.(id, list) ? "passed" : "named");
-  return { tests, filesByFeature };
+  return { tests, filesByFeature, errors };
 }
 
 export function formatFeature(row: FeatureView): string {
@@ -376,7 +385,7 @@ export function check(input: RegistryInput, release = false) {
   const there = new Map<OldKey, string>();
   const claims = new Map<OldKey, string>();
   const takeover: Takeover[] = [];
-  const refsToCheck: { moduleId: string; needs: readonly string[]; at: string; target: Ref }[] = [];
+  const refsToCheck: { moduleId: string; needs: readonly string[]; at: string; target: Ref; soft?: boolean }[] = [];
   const itemsByFeature = new Map<FeatureId, { thing: Declaration; at: string }[]>();
   const resolvedNames = new Map<Ref, Name>();
   const handlers = new Map<Ref, string>();
@@ -513,19 +522,20 @@ export function check(input: RegistryInput, release = false) {
 
       if (t.handler) handlers.set(ref, t.handler);
       for (const target of t.refs ?? []) refsToCheck.push({ moduleId: m.id, needs: m.needs, at: ref, target });
+      for (const target of t.softRefs ?? []) refsToCheck.push({ moduleId: m.id, needs: m.needs, at: ref, target, soft: true });
       for (const from of t.replaces ?? []) claim(from, ref, { from, to: ref }, t.kind);
       if (owner) itemsByFeature.set(t.feature, [...itemsByFeature.get(t.feature) ?? [], { thing: t, at: t.at ?? `${file}#${ref}` }]);
     }
     for (const r of m.refs ?? []) refsToCheck.push({ moduleId: m.id, needs: m.needs, at: r.at, target: r.target });
   }
 
-  for (const { moduleId, needs, at, target } of refsToCheck) {
+  for (const { moduleId, needs, at, target, soft } of refsToCheck) {
     const colon = target.indexOf(":");
     const kind = target.slice(0, colon) as Kind;
     const id = target.slice(colon + 1);
     const targetMod = kindSet.has(kind) ? there.get(orbitKey(kind, id)) : undefined;
     if (!targetMod) errors.push(`${at}: declare ${target} or fix the reference`);
-    else if (targetMod !== moduleId && !needs.includes(targetMod)) {
+    else if (!soft && targetMod !== moduleId && !needs.includes(targetMod)) {
       errors.push(`${at}: uses ${target} in ${targetMod}, which ${moduleId} does not need`);
     }
   }
