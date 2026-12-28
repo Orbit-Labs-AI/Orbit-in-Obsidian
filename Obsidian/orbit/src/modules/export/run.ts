@@ -273,9 +273,17 @@ export function buildNoteWays(
         says: ref.alt || ref.target,
       };
     },
-    ...(renderDiagrams && wordAdapter.renderMermaid
+    ...(wordAdapter.renderMermaid
       ? {
           mermaid: async (source: string) => {
+            if (!renderDiagrams) {
+              return {
+                data: { kind: "svg", svg: "<svg xmlns='http://www.w3.org/2000/svg' width='480' height='240'></svg>" },
+                width: 480,
+                height: 240,
+                says: "Mermaid diagram",
+              };
+            }
             const rendered = await wordAdapter.renderMermaid!(source, note.path);
             if (!rendered) return null;
             const data: StillImageData = rendered.png
