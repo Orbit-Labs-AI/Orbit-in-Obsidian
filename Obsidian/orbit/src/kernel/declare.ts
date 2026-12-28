@@ -267,6 +267,21 @@ export const files: Service<Files> = service<Files>("files", {
 
 export const filesChanged: Signal<FileChange> = signal<FileChange>("host.filesChanged");
 
+export interface ClipboardData {
+  readonly text: string;
+  readonly html?: string;
+  readonly picture?: Uint8Array;
+}
+
+export interface Clipboard {
+  write(data: ClipboardData): Promise<void>;
+}
+
+export const clipboard: Service<Clipboard> = service<Clipboard>("clipboard", {
+  en: "Clipboard access is not available on this device.",
+  zh: "此设备不支持写入剪贴板。",
+});
+
 export const pages = service<Pages>("host.pages", { en: "Notes cannot be read or written here.", zh: "当前无法读写笔记。" }, ["docmodel"]) as Service<Pages> & { readonly only: readonly ["docmodel"] };
 
 interface Option<T = any> { readonly words: Words; readonly type: Type<T>; readonly normal: T; readonly feature?: Feature }

@@ -1,6 +1,6 @@
-import { service, signal, files, type Gesture, type Json, type Language, type Moment, type Service, type Signal, type Words } from "../../kernel/index.ts";
+import { clipboard, files, service, signal, type Gesture, type Json, type Language, type Moment, type Service, type Signal, type Words } from "../../kernel/index.ts";
 
-export { files, filesChanged, type FileChange, type FileInfo, type Files, type Origin } from "../../kernel/index.ts";
+export { clipboard, files, filesChanged, type Clipboard, type ClipboardData, type FileChange, type FileInfo, type Files, type Origin } from "../../kernel/index.ts";
 
 export interface NetRequest {
   readonly url: string;
@@ -111,20 +111,7 @@ export interface Leaving {
 
 export { leaving } from "../../kernel/index.ts";
 
-export interface ClipboardData {
-  readonly text: string;
-  readonly html?: string;
-  readonly picture?: Uint8Array;
-}
 
-export interface Clipboard {
-  write(data: ClipboardData): Promise<void>;
-}
-
-export const clipboard: Service<Clipboard> = service<Clipboard>("clipboard", {
-  en: "Clipboard access is not available on this device.",
-  zh: "此设备不支持写入剪贴板。",
-});
 
 export interface SaveAs {
   save(name: string, data: Uint8Array, by: Gesture): Promise<string | null>;
