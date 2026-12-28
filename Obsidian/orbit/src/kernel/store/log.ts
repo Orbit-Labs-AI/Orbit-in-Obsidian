@@ -273,6 +273,7 @@ export class Log {
       if (path.startsWith(ORIGIN)) this.#markers.add(path.slice(ORIGIN.length));
       else if (path.startsWith("kernel/.origin.") && path.endsWith(".part")) await this.#host.local.remove(path);
     }
+    if (this.#host.disk.writeWhole) return;
     const own = `log/${this.#device}/.`;
     for (const name of await this.#host.disk.list("log")) if (name.startsWith(own) && name.endsWith(".part")) await this.#host.disk.remove(name);
   }

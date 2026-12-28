@@ -13,13 +13,16 @@ import { Time } from "../../kernel/store/disk.ts";
 test("two windows use one image; another profile reconstructs its view from real acts", async t => {
   const root = await mkdtemp(join(tmpdir(), "orbit-work-"));
   t.after(() => rm(root, { force: true, recursive: true }));
+  let scans = 0;
   async function computerHost(): Promise<Host> {
-    const local = projection(), disk = { ...computer(root), watch() {} };
+    const local = projection(), files = computer(root);
+    const disk = { ...files, async list(folder: string) { scans++; return files.list(folder); }, watch() {} };
     return { random, hash, local, ...offline(disk), device: await device(local), clock: new Time(), lacks: null, form: "computer" };
   }
   const host = await computerHost(), one = await Orbit.open(kernel(host), []), two = await Orbit.open(kernel(host), []);
   assert.ok(one === two);
   await one.settled;
+  assert.equal(scans, 1);
   assert.equal(one.store.device, host.device.id);
   await one.close();
   const done = await two.me.call(switchModule, { module: "demo", on: false, for: "person" }, { press: two.press() });
