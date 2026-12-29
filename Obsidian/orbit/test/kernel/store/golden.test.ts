@@ -4,7 +4,7 @@ import { readFile, readdir } from "node:fs/promises";
 import { test } from "node:test";
 import { readLine, type Act } from "../../../src/kernel/store/act.ts";
 import { hash } from "./disk.ts";
-import { open } from "./adapter.ts";
+import { logRoot, open } from "./adapter.ts";
 
 test("the frozen log keeps every line, group, request and signature, also on a device that sees the last file first", { tags: ["store.task-event-log"] }, async () => {
   const root = new URL("./golden/", import.meta.url);
@@ -45,7 +45,8 @@ test("a request hashes the author and canonical input but never becomes an act n
   const act = (await writer.act(result.act!))!;
   const req = hash(JSON.stringify(["gh-ben", null, "draft:7f3k"])).slice(0, 20);
   assert.equal(act.req, req);
-  assert.equal(act.sum, hash(JSON.stringify(["comments.post", { on: "note", text: "Both languages, please." }])).slice(0, 20));
+  const input = { on: "note", ...(logRoot.startsWith("private/") && { private: true }), text: "Both languages, please." };
+  assert.equal(act.sum, hash(JSON.stringify(["comments.post", input])).slice(0, 20));
   assert.equal(result.out.id, "comment:" + req);
   assert.match(act.act, /^[a-z0-9]{12}\.1$/);
   assert.ok(!("key" in act || "writer" in act));

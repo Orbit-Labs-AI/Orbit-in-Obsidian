@@ -59,6 +59,8 @@ async function main() {
       console.log(
         `registry: ${summary.modulesLoaded}/${summary.modulesTotal} modules, ${summary.features} features (${summary.proven} proven, ${summary.tested} tested, ${summary.open} open), ${summary.originsOwned}/${summary.originsTotal} origins (${summary.originsUnmapped} unmapped), ${summary.releasedClaimed}/${summary.releasedTeam} released claimed (${summary.releasedLive} live), ${summary.awaitedPersonal} personal awaited, ${summary.words} words — ok (${ms} ms)`,
       );
+      const missingPlatforms = Object.entries(summary.platformsMissingByModule).map(([mod, count]) => `${mod} ${count}`);
+      if (missingPlatforms.length) console.log(`missing platforms (${summary.platformsMissing}): ${missingPlatforms.join(", ")}`);
       const unclaimed = Object.entries(summary.unclaimedByPlugin).map(([plugin, count]) => `${plugin} ${count}`);
       if (unclaimed.length) console.log(`unclaimed dev.23: ${unclaimed.join(", ")}`);
       console.log(`proof: ${summary.proofReader}`);
