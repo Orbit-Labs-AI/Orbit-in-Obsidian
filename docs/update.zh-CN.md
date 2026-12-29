@@ -17,8 +17,8 @@
 
 ### 已验证的保留范围
 
-- 从测试包 `c129edc97` 更新到 `b845c33c1` 已在隔离的 Obsidian 中走查：任务、评论、决策、审阅、收件箱、保存的视图、未发出的草稿以及停用的功能开关全部保留。
-- 从 `b845c33c1` 更新到下一个测试包的完整升级检查尚未在真实 Obsidian 中走完；每次更新前请以随压缩包附带的说明为准。
+- 在隔离的 Obsidian 环境中，从第四个测试包升级到第五个后，任务、评论、决策、审阅、收件箱条目、已保存的视图、未发送的草稿和已停用的功能设置都保留了下来。
+- 从第五个测试包升级到下一版的全过程尚未在 Obsidian 中验证。更新前，请查看压缩包随附的发布说明，确认哪些升级路径已经过测试。
 
 ## 从旧版多插件迁移
 
@@ -34,7 +34,7 @@ Orbit in Obsidian 用单个插件（`orbit`）取代了原有的十插件协作�
 | 原个人版组合（`orbit-personal`） | `orbit-personal`、`orbit-board`、`orbit-notify`、`orbit-split-explorer`、`orbit-diagrams`、`orbit-pdf`，以及可选的 `orbit-projects` 和 `orbit-tweet-card` |
 | 已停用的更早 ID | `orbit-service`、`orbit-core-service` |
 
-### 测试包 `b845c33c1` 当前状态
+### 当前测试版的迁移限制
 
 当前测试版的自动迁移尚未达到日常使用条件。只要 `.obsidian/community-plugins.json` 中启用了任意旧版 Orbit 插件，新版 `orbit` 就会在启动时主动保持休眠，不启动内核、视图、命令或写入器（见 `Obsidian/orbit/src/modules/transfer/README.md`），也不会在运行期间自行启停其他插件。
 
