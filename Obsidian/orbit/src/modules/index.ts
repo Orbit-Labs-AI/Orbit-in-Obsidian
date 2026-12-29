@@ -22,6 +22,7 @@ import { identityModule } from "../contracts/identity.ts";
 import { inboxModule } from "../contracts/inbox.ts";
 import { layoutModule } from "../contracts/layout.ts";
 import { lifecycleModule } from "../contracts/lifecycle.ts";
+import { logsModule } from "../contracts/logs.ts";
 import { mentionModule } from "../contracts/mention.ts";
 import { messageModule } from "../contracts/message.ts";
 import { metricsModule } from "../contracts/metrics.ts";
@@ -29,6 +30,7 @@ import { modelModule } from "../contracts/model.ts";
 import { projectModule } from "../contracts/project.ts";
 import { reviewModule } from "../contracts/review.ts";
 import { storeModule } from "../contracts/store.ts";
+import { syncModule } from "../contracts/sync.ts";
 import { taskModule, tasks } from "../contracts/task.ts";
 import { transferModule } from "../contracts/transfer.ts";
 import { uiModule } from "../contracts/ui.ts";
@@ -65,6 +67,7 @@ export const modules: readonly Module[] = [
   { of: inboxModule, load: () => import("./inbox/index.ts") },
   { of: layoutModule, load: () => import("./layout/index.ts") },
   { of: lifecycleModule, load: () => import("./lifecycle/index.ts") },
+  { of: logsModule, load: () => import("./logs/index.ts") },
   { of: mentionModule, load: () => import("./mention/index.ts") },
   { of: messageModule, load: () => import("./message/index.ts") },
   { of: metricsModule, load: () => import("./metrics/index.ts") },
@@ -72,6 +75,7 @@ export const modules: readonly Module[] = [
   { of: projectModule, load: () => import("./project/index.ts") },
   { of: reviewModule, load: () => import("./review/index.ts") },
   { of: storeModule, load: () => import("./store/index.ts") },
+  { of: syncModule, load: () => import("./sync/index.ts") },
   { of: guarded(taskModule, recordRule(tasks, mayChangeTask)), load: () => import("./task/index.ts") },
   { of: transferModule, load: () => import("./transfer/index.ts") },
   { of: uiModule, load: () => import("./ui/index.ts") },
