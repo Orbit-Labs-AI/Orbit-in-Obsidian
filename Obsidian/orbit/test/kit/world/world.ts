@@ -187,7 +187,9 @@ export function withNeeds(given: readonly Module[]): readonly Module[] {
 export class Device {
   readonly world: World;
   readonly person: string;
-  readonly modules: readonly Module[];
+  #given: readonly Module[];
+  get modules(): readonly Module[] { return withNeeds(this.#given); }
+  set modules(modules: readonly Module[]) { this.#given = modules; }
   disk: MemoryDisk;
   local: MemoryDisk;
   fuse = new Fuse();
@@ -201,7 +203,7 @@ export class Device {
     this.world = world;
     if (modules.some(module => module.of.id === "calendar" && module.of.alarms)) world.standing();
     this.person = person;
-    this.modules = withNeeds(modules);
+    this.#given = modules;
     this.disk = new MemoryDisk(world, this.fuse);
     this.local = new MemoryDisk(world, this.fuse);
     this.#more = more;
