@@ -150,6 +150,8 @@ export function mountBlock(options: BlockMountOptions): void {
 
   mount(host, screen, stay, surface => {
     const { life, ground } = surface;
+    screen.el.classList.add("orbit-block");
+    life.own(() => screen.el.classList.remove("orbit-block"));
     if (onMount) life.own(onMount());
     const near = state(false);
     const tick = state(0);
@@ -372,7 +374,17 @@ export function mountBlock(options: BlockMountOptions): void {
         blockOffset: offset,
         here,
       });
-      const placed: Placed = place(reading, here, world);
+      let placed: Placed;
+      try {
+        placed = place(reading, here, world);
+      } catch (error) {
+        syncAsk(undefined);
+        host.report(error);
+        hasDrawnContent = true;
+        applyHeldHeight(false);
+        onDraw?.();
+        return drawFailed(error, here, () => { tick.value += 1; });
+      }
       if (placed.target) extraNames.set(placed.target.table.at, placed.target.called);
 
       const wrong = placed.findings.filter(one => one.level === "wrong");
@@ -480,11 +492,14 @@ export function mountBlock(options: BlockMountOptions): void {
           return { ...act, on: target, says, ...(blocked ? { blocked } : {}) };
         },
         async run(readyAct: ReadyAct, event: Event, typed?: Readonly<Record<string, string>>): Promise<PressOutcome> {
-          if (checkArchivedNow() !== archivedNow) {
+          const archivedAtPress = checkArchivedNow();
+          if (archivedAtPress !== archivedNow) {
             return {
               done: false,
               why: "stale",
-              says: say(here, "This note was archived meanwhile. Nothing was done.", "这篇笔记刚刚被归档，什么也没有做。"),
+              says: archivedAtPress
+                ? say(here, "This note was archived meanwhile. Nothing was done.", "这篇笔记刚刚被归档，什么也没有做。")
+                : say(here, "This note changed meanwhile. Try again.", "这篇笔记刚刚变过，请再试一次。"),
             };
           }
           if (readyAct.blocked) {

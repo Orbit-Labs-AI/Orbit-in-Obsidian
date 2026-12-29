@@ -60,7 +60,7 @@ export function drawWrong({ source, findings, here, onRepair }: WrongProps): Chi
     mount(root: HTMLElement, life: Life) {
       const doc = root.ownerDocument;
       const section = doc.createElement("section");
-      section.className = "orbit orbit-block orbit-block-wrong";
+      section.className = "orbit orbit-block-wrong";
       section.setAttribute("role", "group");
 
       const summary = doc.createElement("p");

@@ -192,10 +192,12 @@ export function createAgentOperations(context: Context, registry: BlockRegistry,
       if (!isOrbitCode(block)) throw new Refusal("no-block", noBlock);
 
       const body = blockBody(tree, block);
-      const here = registry.here({ note: note.path, archived: archivedPath(note.path), language: lang });
+      const extraNames = new Map<string, string>();
+      const here = registry.here({ note: note.path, archived: archivedPath(note.path), language: lang, extraNameOf: key => extraNames.get(key) });
       const reading = read(body, registry.knows(workspace), false);
       const world = registry.worldFor({ tree, file: note.path, since: note.version, blockOffset: tree.locate(block).from, here });
       const placed = reading.kind ? place(reading, here, world) : null;
+      if (placed?.target) extraNames.set(placed.target.table.at, placed.target.called);
       const rawFindings = placed?.findings ?? reading.findings;
       const findings = reading.kind ? rawFindings : withOffModule(body, rawFindings, registry, workspace);
       const wrong = findings.filter(one => one.level === "wrong");

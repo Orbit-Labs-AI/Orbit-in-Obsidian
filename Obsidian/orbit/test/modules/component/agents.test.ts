@@ -68,6 +68,7 @@ const formKindData: KindData = {
 const formKindCode: KindCode = {
   lines: {
     into: { words: words("Into", "写到哪里"), takes: source() },
+    does: { words: words("Does", "做什么"), takes: textVal(100) },
   },
   inputs: { usual: "component.add-row" },
   wants: values => ({ table: (values["into"] as { table: "above" | "below" } | undefined) ?? { table: "above" } }),
@@ -268,5 +269,45 @@ test("component.get returns frozen Markdown with its day and respects caller rea
   const fullAgent = run("full", [getBlock, getBlocks, readItems]);
   const allowedGet = await one.world.finish(fullAgent.speaker.call(getBlock, { file: "Notes.md", at: blockAt }));
   assert.match(allowedGet.out.markdown, /Check project:p1/);
+  await one.close();
+});
+
+test("component.check and component.get handle twin blocks and reject prototype keys like does: constructor safely", { tags: ["component.check", "component.frozen"] }, async () => {
+  const note = [
+    "# Twins",
+    "",
+    "| Species | Count |",
+    "| --- | ---: |",
+    "| Dunlin | 14 |",
+    "",
+    "```orbit",
+    "form: Log",
+    "```",
+    "",
+    "| Day | Note |",
+    "| --- | --- |",
+    "| Mon | Sunny |",
+    "",
+    "```orbit",
+    "form: Log",
+    "```",
+  ].join("\n") + "\n";
+
+  const one = await desk({ "Twins.md": note }, true, demoModules());
+  await one.world.finish(one.orbit.part("component").start());
+  await one.world.finish(one.orbit.part("demo-blocks").start());
+
+  const checked = await one.world.finish(one.orbit.me.call(checkBlocks, { file: "Twins.md" }));
+  assert.equal(checked.out.blocks.length, 2);
+  assert.notEqual(checked.out.blocks[0]!.at, checked.out.blocks[1]!.at);
+
+  const first = await one.world.finish(one.orbit.me.call(getBlock, { file: "Twins.md", at: checked.out.blocks[0]!.at!, since: checked.out.since }));
+  const second = await one.world.finish(one.orbit.me.call(getBlock, { file: "Twins.md", at: checked.out.blocks[1]!.at!, since: checked.out.since }));
+  assert.match(first.out.says, /Twins|表|table/);
+  assert.notEqual(first.out.says, second.out.says, "two twin forms below two tables name different tables");
+
+  const protoCheck = await one.world.finish(one.orbit.me.call(checkBlocks, { text: "form: Safe\ndoes: constructor" }));
+  assert.equal(protoCheck.out.blocks.length, 1);
+  assert.equal(protoCheck.out.blocks[0]!.findings.some(f => f.level === "wrong" && f.code === "operation"), true);
   await one.close();
 });
