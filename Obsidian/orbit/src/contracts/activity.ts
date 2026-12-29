@@ -76,8 +76,8 @@ export type Grouping = keyof typeof groupings;
 
 const filters = {
   period: maybe(one(periods, { zh: "哪段时间；不写就是全部", en: "Which time; everything without it" })),
-  who: maybe(list(text(170), limits.sources, { zh: "谁做的：`me`（本人亲自）、`mine`（本人的其他设备）、`agents`、`others`、`outside`，或答案中 `who` 给出的 `id`", en: "Who did it: me (the person himself), mine (his other devices), agents, others, outside, or an id from `who` in the answer" })),
-  what: maybe(list(text(100), limits.sources, { zh: "哪些模块或哪种事，如 `task`、`task.finished`、`document`", en: "Which modules or kinds, such as task, task.finished or document" })),
+  who: maybe(list(text(170), limits.sources, { zh: "谁做的：本人、自己的其他设备、Agent、其他人、外部来源，或上次查询返回的人员编号", en: "Who did it: me (the person himself), mine (his other devices), agents, others, outside, or an id from `who` in the answer" })),
+  what: maybe(list(text(100), limits.sources, { zh: "哪些模块或哪种事，如任务、任务完成、笔记", en: "Which modules or kinds, such as task, task.finished or document" })),
   where: maybe(text(limits.path, { zh: "哪个文件夹，或哪个项目的编号", en: "A folder, or the key of a project" })),
   search: maybe(text(200, { zh: "标题、位置或名字里的文字", en: "Words in the title, the place or the name" })),
   concerns: maybe(flag({ zh: "只看与使用者有关的", en: "Only what concerns the person" })),
