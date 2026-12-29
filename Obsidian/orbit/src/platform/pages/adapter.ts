@@ -287,7 +287,7 @@ export function createObsidianPages(options: {
   });
 
   const looseOf = (cleanPath: string): LooseWords[] => [...cards].flatMap(card => {
-    if (!shows(card, cleanPath) || editorOfCard(card)) return [];
+    if (!shows(card, cleanPath) || editorOfCard(card) || (!card.editMode && card.dirty === false)) return [];
     const text = plain(card.data);
     const base = plain(card.lastSavedData ?? "");
     if (text === base) return [];
