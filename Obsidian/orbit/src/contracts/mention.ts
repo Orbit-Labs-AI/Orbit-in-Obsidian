@@ -746,6 +746,29 @@ export const unlinkMention = operation({
   says: (_, language) => language === "zh" ? "取消提及关联" : "Unlink mention",
 });
 
+const noteMention = shape({
+  target: either(toPerson, shape({ to: one(["group"]), group: id }), shape({ to: one(["everyone"]) })),
+  count: whole(1, 10_000_000),
+  passages: list(text(20_000), 500),
+});
+export const noteCalls = collection({
+  id: "mention.note-calls", feature: "mention.called", place: "device",
+  name: { zh: "这台设备上的提及提醒", en: "Mention reminders on this device" },
+  key: { file: key("file") },
+  fields: {
+    person: id, parts: list(noteMention, 500),
+    since: maybe(moment()), round: text(80), version: text(80),
+  },
+});
+
+export const rememberCall = operation({
+  id: "mention.remember", feature: "mention.called", does: "write", silent: true, agent: "may", when: { workspace: "team" },
+  name: { zh: "更新本机提及提醒", en: "Update a local mention reminder" },
+  what: { zh: "只在这台设备上记住共享笔记里提到自己的段落，避免重复提醒。", en: "Keep track of passages that name me in shared notes on this device, so a small edit does not notify me twice." },
+  input: shape({ file: key("file"), version: text(80) }),
+  writes: [writes(noteCalls, { create: true, fields: ["person", "parts", "since", "round", "version"] })],
+});
+
 export const resendRefusals = {
   "not-allowed": { zh: "你没有权限重新发送本页提及", en: "You don’t have permission to send mentions on this note again" },
   changed: { zh: "笔记刚刚有变化，请再看一次后发送", en: "The note changed meanwhile; review it and send again" },
@@ -818,15 +841,16 @@ export const mentionModule = contract({
   id: "mention",
   name: { zh: "提及", en: "Mention" },
   what: { zh: "把 @ 变成人、Agent、笔记、条目或工具，并把请求交给 Agent。", en: "Turns an @ into a person, an agent, a note, an item or a tool, and hands requests to agents." },
-  collections: [putAway, sendings],
+  collections: [noteCalls, putAway, sendings],
   reads: [comments, threads],
-  operations: { openMention, putAwayRequest, resendMentions, settleSending, showRequest, storeSending },
+  operations: { openMention, putAwayRequest, rememberCall, resendMentions, settleSending, showRequest, storeSending },
   properties: [notifyRewrites, notifyRound, notifySenders],
   points: [asking, mentionReads],
   gives: [
     give(asking, { id: "mention.asker", feature: "mention.ask", data: {} }),
     give(triggers, { id: TRIGGER, feature: "mention.choose", data: { opens: "@", blanks: true, order: -10 } }),
     give(noteMarks, { id: "mention.buttons", feature: "mention.name-button", data: { order: 30, modes: ["live", "source"] } }),
+    give(inboxWaiting, { id: "mention.inbox", feature: "mention.called", when: { workspace: "team" }, data: {} }),
     mentionLink,
     give(mentionReads, { id: "mention.reader", feature: "mention.names", data: {} }),
     command(resendMentions, { needs: "note", when: { workspace: "team" }, icon: "bell", replaces: ["team/orbit-notify/command/resend-mentions"] }),

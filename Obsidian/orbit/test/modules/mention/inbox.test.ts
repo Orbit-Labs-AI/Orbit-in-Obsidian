@@ -1,0 +1,40 @@
+import assert from "node:assert/strict";
+import { test } from "node:test";
+import { ensureFile } from "../../../src/contracts/document.ts";
+import { listWaiting, updateEntries } from "../../../src/contracts/inbox.ts";
+import { sendings } from "../../../src/contracts/mention.ts";
+import type { Origin } from "../../../src/kernel/index.ts";
+import { path, vault } from "./team.ts";
+
+test("the inbox keeps a single round for moved mentions; rewrites may wake it again and removal ends it", { tags: ["mention.called", "inbox.open"] }, async t => {
+  const app = await vault("Harbour");
+  t.after(() => app.close());
+  const { out: { file } } = await app.press(ensureFile, { path });
+  const list = async () => (await app.finish(app.orbit.me.call(listWaiting, {}))).entries.filter(row => row.kind === "mention");
+  const edit = async (text: string, origin: Origin = { is: "carrier" }) => {
+    app.pages.files.set(path, text);
+    app.kit.files.put(path, text, origin);
+    app.kit.files.flush();
+    await app.world.run();
+    assert.deepEqual(app.orbit.problems, []);
+    return list();
+  };
+  assert.deepEqual(await list(), []);
+  const first = "@Ada please look at this plan";
+  const [one] = await edit(first);
+  assert.ok(one);
+  assert.deepEqual([one.item, one.read, one.where], [file, false, path]);
+  await app.press(updateEntries, { entries: [{ entry: one.entry, round: one.round }], set: { read: true } });
+  assert.deepEqual((await edit("Another paragraph.\n\n" + first + ".")).map(row => [row.round, row.read]), [[one.round, true]]);
+  const changed = await edit("@Ada which night rate applies after Friday?");
+  assert.equal(changed.length, 1);
+  assert.notEqual(changed[0]!.round, one.round);
+  assert.equal(changed[0]!.read, false);
+  assert.deepEqual(await edit("Harbour"), []);
+  assert.deepEqual(await edit("@Ada this is my own line", { is: "typed" }), []);
+  assert.deepEqual(await edit("> @Ada quoted"), []);
+  assert.equal((await edit("@Crew please check")).length, 1);
+  assert.equal((await edit("@all @Ada @everyone")).length, 1);
+  assert.deepEqual([...app.orbit.me.all(sendings)], []);
+  assert.deepEqual(app.orbit.problems, []);
+});

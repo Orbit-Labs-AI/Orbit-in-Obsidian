@@ -2,6 +2,7 @@ import { canonical, isWhole, mentionModule, openMention, putAway, refusals, requ
 import type { NotePanelsCode, TriggerCode } from "../../contracts/editor.ts";
 import { implement, Refusal, type Gesture, type Of } from "../../kernel/index.ts";
 import { state, type Live } from "../../ui/index.ts";
+import { NoteInbox } from "./inbox.ts";
 import { buttons } from "./buttons.ts";
 import { Names } from "./names.ts";
 import { reader } from "./reads.ts";
@@ -39,12 +40,15 @@ export const createMentionModule = (around: Around, front?: Front, names: Live<N
   };
   front?.by(asker);
   const reads = reader(() => names.peek(), front?.card);
+  const inbox = new NoteInbox(context, team, names);
   return {
     gives: {
       "mention.asker": asker, "mention.at": front?.list ?? shut, "mention.waiting": front?.panels ?? noPanels,
-      "mention.reader": reads, "mention.buttons": buttons(names, reads.open, front?.everyone),
+      "mention.reader": reads,
+      "mention.inbox": inbox, "mention.buttons": buttons(names, reads.open, front?.everyone),
     },
     operations: {
+      rememberCall: inbox.remember,
       resendMentions: resend(context, team, reads),
       async openMention({ target }) {
         if (!await front?.openName(target)) throw new Refusal("missing", openMention.refuses.missing);

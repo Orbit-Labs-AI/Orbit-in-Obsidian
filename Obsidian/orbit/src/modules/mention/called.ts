@@ -8,13 +8,14 @@ const LIMIT = 250_000;
 
 type Audience = Exclude<Address, { to: "agent" }>;
 interface Mentions { readonly target: Audience; readonly passages: string[] }
+interface Previous { readonly count: number; readonly passages: readonly string[] }
 
 export function propertiesOf(tree: MarkdownTree) {
   const body = tree.properties?.body;
   return body ? readYaml(tree.text.slice(body.from, body.to)).values : {};
 }
 
-function mentions(tree: MarkdownTree, names: Names, by: string | null): Map<string, Mentions> {
+export function mentions(tree: MarkdownTree, names: Names, by: string | null): Map<string, Mentions> {
   const result = new Map<string, Mentions>();
   for (const { target, block, quoted } of read(tree, names, nowhere).names) {
     if (quoted || target.to !== "person" && target.to !== "group" && target.to !== "everyone") continue;
@@ -52,12 +53,16 @@ export function called(names: Names, before: string, after: string, by: string |
   if (!names.team || before === after || !after.includes("@") && !after.includes("obsidian://orbit?")) return [];
   const tree = parse(after), now = mentions(tree, names, by);
   if (!now.size) return [];
-  const previous = mentions(parse(before), names, by), again = opts?.again !== false && propertiesOf(tree)?.orbit_notify_rewrites !== false;
+  const previous = new Map([...mentions(parse(before), names, by)].map(([key, { passages }]) => [key, { passages, count: passages.length }]));
+  return changed(previous, now, opts?.again !== false && propertiesOf(tree)?.orbit_notify_rewrites !== false);
+}
+
+export function changed(previous: ReadonlyMap<string, Previous>, now: ReadonlyMap<string, Mentions>, again: boolean): readonly Audience[] {
   let budget = LIMIT;
   const changes = [...now].map(([key, { target, passages }]) => {
-    const old = previous.get(key)?.passages ?? [];
-    const added = passages.length > old.length;
-    const was = new Set(old), fresh = added || !again ? [] : passages.filter(text => !was.has(text));
+    const prior = previous.get(key), old = prior?.passages ?? [];
+    const added = passages.length > (prior?.count ?? 0);
+    const was = new Set(old), fresh = added || !again || !old.length ? [] : passages.filter(text => !was.has(text));
     budget -= old.length * fresh.length;
     return { target, added, old, fresh };
   });
