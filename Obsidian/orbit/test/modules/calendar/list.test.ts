@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { dated, listDated, listReminders, markRead, openReminders, readReminders, remind, reminded, type Reminded, type Listed } from "../../../src/contracts/calendar.ts";
+import { announce, dated, listDated, listReminders, markRead, openReminders, readReminders, remind, reminded, type Reminded, type Listed } from "../../../src/contracts/calendar.ts";
 import { conclude, createDecision, decisionModule, decisions, getDecision } from "../../../src/contracts/decision.ts";
 import type { Act } from "../../../src/contracts/detail.ts";
 import { inboxModule, listWaiting } from "../../../src/contracts/inbox.ts";
@@ -156,6 +156,11 @@ test("the message is off without hiding the list; a private item never even coun
   const { call, task, on, orbit } = await desk(device);
   const heard: Reminded[] = [], settle = () => world.run(world.now + 200);
   orbit.me.on(reminded, event => { heard.push(event); });
+  const helper = { person: orbit.me.me, agent: { id: "helper" } };
+  const offered = orbit.offered(helper, "agent").map(op => op.id);
+  assert.ok(offered.includes(openReminders.id));
+  assert.ok(!offered.includes(announce.id));
+  await assert.rejects(world.finish(orbit.as(helper, "agent").call(announce, {})), { code: "person-only" });
   await settle();
   assert.equal(heard.length, 0);
   assert.equal(world.waiting, 1);
@@ -166,6 +171,7 @@ test("the message is off without hiding the list; a private item never even coun
   assert.equal(heard.length, 0);
   await call(updateSettings, { for: "person", set: { [remind.id]: true } });
   await settle();
+  assert.deepEqual(orbit.problems.map(problem => [problem.where, String(problem.error)]), []);
   assert.deepEqual(heard, [{ day: on(0), only: key, counts: { overdue: 1, today: 0, soon: 0, again: 0 } }]);
   const before = reads;
   await task("Another", { due: on(0) });

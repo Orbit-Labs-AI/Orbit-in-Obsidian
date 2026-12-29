@@ -32,7 +32,7 @@ export function daily(context: Context, dates: Dates) {
         if (!rows.length) return;
         const { out } = await caller.call(announce, {});
         if (out.first) context.emit(reminded, { day, counts: totals(rows), ...(rows.length === 1 && { only: rows[0]!.item }) });
-      });
+      }, context.own);
     }
     if (!context.has(screens)) return;
     if (notice?.open) {

@@ -122,7 +122,7 @@ export const announced = collection({
   key: { speaker: key("speaker") }, fields: { day: maybe(day()) },
 });
 export const announce = operation({
-  id: "calendar.announce", feature: "calendar.reminders", does: "write", agent: "may", silent: true,
+  id: "calendar.announce", feature: "calendar.reminders", does: "write", agent: "never", silent: true,
   name: { zh: "记录今天已通知", en: "Remember today's notification" },
   what: { zh: "避免在同一台设备上重复发送当天的通知。", en: "Prevents a second notification on this device today." },
   input: shape({}), output: shape({ first: flag() }), writes: [writes(announced, { create: true, fields: ["day"] })],
