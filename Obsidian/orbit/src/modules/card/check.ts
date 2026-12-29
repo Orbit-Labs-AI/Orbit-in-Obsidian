@@ -303,7 +303,7 @@ export function makeCheckCards(deps: CheckDeps) {
         id: "marked-nocard",
         fine: false,
         says: {
-          zh: `${formatLines(nocardLines, "zh")}的链接带有 nocard 标记，因此只显示为普通链接。`,
+          zh: `${formatLines(nocardLines, "zh")}的链接带有 "nocard" 标记，因此只显示为普通链接。`,
           en: `The link on ${formatLines(nocardLines, "en")} carries the nocard title, so it stays a plain link.`,
         },
       });
@@ -314,7 +314,7 @@ export function makeCheckCards(deps: CheckDeps) {
         id: "needs-card-title",
         fine: false,
         says: {
-          zh: `${formatLines(needsCardTitleLines, "zh")}的网页或 GitHub 链接缺少 card 标题，因此保持为普通链接。`,
+          zh: `${formatLines(needsCardTitleLines, "zh")}的网页或 GitHub 链接缺少 "card" 标题，因此保持为普通链接。`,
           en: `The web or GitHub link on ${formatLines(needsCardTitleLines, "en")} has no card title, so it stays a plain link.`,
         },
       });

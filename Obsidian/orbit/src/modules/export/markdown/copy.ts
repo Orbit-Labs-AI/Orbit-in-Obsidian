@@ -20,7 +20,7 @@ import type { MakeBundle } from "./parts.ts";
 type Live = Operation<{ file: string; at: string; since?: string }, { markdown: string }, unknown>;
 export interface MarkdownHost extends Pick<ExportHostAdapter, "getVaultName" | "getVaultConfig" | "markdownPlace">,
   Pick<WordHostAdapter, "drawDiagram"> {
-  getLanguage(): string;
+  language(): "zh" | "en";
   picked(): Picked | null;
   readonly stay?: Speaker;
   readonly getBlock?: Live;
@@ -98,7 +98,7 @@ export function markdownFor(context: Context, host: MarkdownHost, tools: Markdow
       return row.is === "here" ? row.path : noNote();
     };
     const source: MarkdownSource = {
-      vault: host.getVaultName(), language: host.getLanguage().startsWith("zh") ? "zh" : "en",
+      vault: host.getVaultName(), language: host.language(),
       breaks: host.getVaultConfig("strictLineBreaks") !== true,
       shared: path => canRegisterPath(path) && register.privacy(path, look) === "shared",
       follow: (target, from) => links.follow(target, from, source.shared)?.path ?? null,

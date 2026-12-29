@@ -35,7 +35,7 @@ async function open() {
   const exports: Module = { of, load: async () => ({ default: implement(of, context => {
     const api = markdownFor(context, {
       picked: () => selection, getVaultName: () => "SecretVault", getVaultConfig: () => false,
-      getLanguage: () => "en",
+      language: () => "en",
     }, tools);
     return { operations: api.operations };
   }) }) };

@@ -22,7 +22,7 @@ export default implement(exportModule, async context => {
   const { adapter, word } = await host.open() as { readonly adapter: ExportHostAdapter; readonly word: WordHostAdapter };
   const markdown = markdownFor(context, {
     ...adapter,
-    getLanguage: () => ui.host.language.peek(),
+    language: () => ui.host.language.peek(),
     getBlock,
     stay: me,
     picked: () => ui.notes?.picked?.() ?? null,

@@ -474,7 +474,7 @@ export const cardModule = contract({
   what: { zh: "把 X、GitHub 与网页链接解析并缓存为结构化卡片。", en: "Recognizes, fetches and caches X, GitHub and web page links as structured cards." },
   needs: [docmodelModule], uses: [surroundings],
   collections: [cardCache, cardFailures], operations: { checkCards, copyLink, deleteCache, fetchCard, getCard, listCards, loadCard, openMenu, refreshCards, setCache, setOnline, statusCard, takeOver, updateCard },
-  gives: [give(managedNotes, { id: "card.notes", feature: "card.agent", data: {} }), menuCommand, refreshCommand, onlineCommand, give(startsWithOrbit, { id: "card.start", feature: "card.show", data: null }), give(deviceTakers, { id: "card.take-over", feature: "card.cache", data: { name: takeOver.name, take: takeOver } }), toggleCommand, toggleInMenu, keptPart, lookDialog],
+  gives: [keptPart, lookDialog, give(managedNotes, { id: "card.notes", feature: "card.agent", data: {} }), menuCommand, refreshCommand, onlineCommand, give(startsWithOrbit, { id: "card.start", feature: "card.show", data: null }), give(deviceTakers, { id: "card.take-over", feature: "card.cache", data: { name: takeOver.name, take: takeOver } }), toggleCommand, toggleInMenu],
   settings: [
     align, cacheLimit, colorScheme, dateFormat, density, fetchOnline, mediaHeight, namedLinks, pasteAsCard, refreshHours, showIn, showInArchive, cardWidth,
     xCommunityNotes, xCounts, xCoverSensitive, xMedia, xPlayHere, xPreviews, xQuotes, xReplyTo,

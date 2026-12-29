@@ -289,7 +289,7 @@ test("export.markdown: partial comment/property selections, live blocks, and den
               picked: () => selection,
               getVaultName: () => "HiddenVault",
               getVaultConfig: () => false,
-              getLanguage: () => "en",
+              language: () => "en",
               ...withBlock ? { getBlock } : {},
             }, realTools);
             return { operations: api.operations };
