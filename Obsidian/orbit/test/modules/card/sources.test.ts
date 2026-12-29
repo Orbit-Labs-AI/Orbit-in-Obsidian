@@ -1,17 +1,16 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { Refusal } from "../../../src/kernel/index.ts";
-import { createFakeNet } from "../../kit/services/net.ts";
 import {
   fetchGitHub,
   fetchWeb,
   fetchX,
+  ghItem,
   ghLocalLookup,
   parseWebHead,
   prunePost,
   resolveCard,
   syndicationToken,
-  X_FETCH_BUDGET_MS,
 } from "../../../src/modules/card/sources.ts";
 import type { GitHubCardData, GitHubSource, WebCardData, XCardData, XSegment } from "../../../src/contracts/card.ts";
 import * as fixtures from "./fixtures.ts";
@@ -138,18 +137,18 @@ test("X post normalization keeps emoji, entities, replies, polls, quotes, videos
   assert.equal(/[\u0000-\u001f\u202a-\u202e\u2066-\u2069]/.test(hostile.user.name), false);
   assert.equal(/[\u202a-\u202e\u2066-\u2069]/.test(hostile.article?.title ?? ""), false);
   assert.equal(/[\u202a-\u202e\u2066-\u2069]/.test(hostile.communityNote?.title ?? ""), false);
-
 });
 
-test("X fetch maps syndication answers, falls back to oEmbed without DOMParser, and shares one 15 s budget", { tags: ["card.x-fetch"] }, async t => {
+test("X fetch uses public web without headers, sends workspace language, falls back to oEmbed and shares a 15 s budget", { tags: ["card.x-fetch"] }, async t => {
   const life = new AbortController();
   t.after(() => life.abort());
   const clock = fixtures.makeFakeClock();
-  const fake = createFakeNet({ signal: life.signal });
-
+  const fake = fixtures.createFakeWeb();
   const ref = (id: string) => resolveCard(`https://x.com/sample/status/${id}`, false)!;
 
   fake.setHandler(async req => {
+    assert.deepEqual(Object.keys(req).sort(), ["kind", "most", "url"]);
+    assert.equal(req.kind, "page");
     const u = new URL(req.url);
     if (u.hostname === "cdn.syndication.twimg.com") {
       const id = u.searchParams.get("id");
@@ -174,15 +173,21 @@ test("X fetch maps syndication answers, falls back to oEmbed without DOMParser, 
     return { status: 500, headers: {}, body: enc("unexpected") };
   });
 
-  const ok = await fetchX(ref("1001"), { net: fake.service, clock, signal: life.signal });
-  assert.equal(ok.state, "ok");
-  assert.equal((await fetchX(ref("1"), { net: fake.service, clock, signal: life.signal })).state, "gone");
-  assert.equal((await fetchX(ref("2"), { net: fake.service, clock, signal: life.signal })).state, "gone");
-  const wr = await fetchX(ref("1009"), { net: fake.service, clock, signal: life.signal });
+  const okZh = await fetchX(ref("1001"), { web: fake.service, clock, signal: life.signal, language: "zh" });
+  assert.equal(okZh.state, "ok");
+  assert.equal(new URL(fake.requests[0]!.url).searchParams.get("lang"), "zh");
+
+  const okEn = await fetchX(ref("1001"), { web: fake.service, clock, signal: life.signal, language: "en" });
+  assert.equal(okEn.state, "ok");
+  assert.equal(new URL(fake.requests[1]!.url).searchParams.get("lang"), "en");
+
+  assert.equal((await fetchX(ref("1"), { web: fake.service, clock, signal: life.signal })).state, "gone");
+  assert.equal((await fetchX(ref("2"), { web: fake.service, clock, signal: life.signal })).state, "gone");
+  const wr = await fetchX(ref("1009"), { web: fake.service, clock, signal: life.signal });
   assert.equal(wr.state, "ok");
   if (wr.state === "ok") assert.equal((wr.data as XCardData).id, "1009");
 
-  const oembed = await fetchX(ref("3"), { net: fake.service, clock, signal: life.signal });
+  const oembed = await fetchX(ref("3"), { web: fake.service, clock, signal: life.signal });
   assert.equal(oembed.state, "ok");
   if (oembed.state === "ok") {
     assert.equal(oembed.partial, true);
@@ -192,13 +197,13 @@ test("X fetch maps syndication answers, falls back to oEmbed without DOMParser, 
     assert.equal(xd.segments[0]?.text, "Hello & welcome!\nSecond line");
   }
 
-  await assert.rejects(() => fetchX(ref("4"), { net: fake.service, clock, signal: life.signal }), /syndication HTTP 200/);
+  await assert.rejects(() => fetchX(ref("4"), { web: fake.service, clock, signal: life.signal }), /syndication HTTP 200/);
 
   const late = Promise.withResolvers<{ status: number; headers: Record<string, string>; body: Uint8Array }>();
   fake.setHandler(async (req, signal) => {
     const u = new URL(req.url);
     if (u.hostname === "cdn.syndication.twimg.com") {
-      await new Promise<void>(resolve => clock.after(X_FETCH_BUDGET_MS - 10, resolve));
+      await new Promise<void>(resolve => clock.after(14_990, resolve));
       return { status: 429, headers: {}, body: enc("slow") };
     }
     return await new Promise((resolve, reject) => {
@@ -208,11 +213,11 @@ test("X fetch maps syndication answers, falls back to oEmbed without DOMParser, 
   });
 
   let settled: string | null = null;
-  const p = fetchX(ref("5"), { net: fake.service, clock, signal: life.signal }).then(
+  const p = fetchX(ref("5"), { web: fake.service, clock, signal: life.signal }).then(
     () => { settled = "ok"; },
     err => { settled = String(err); },
   );
-  await clock.advance(X_FETCH_BUDGET_MS - 10);
+  await clock.advance(14_990);
   assert.equal(settled, null);
   await clock.advance(10);
   await p;
@@ -221,17 +226,18 @@ test("X fetch maps syndication answers, falls back to oEmbed without DOMParser, 
   late.resolve({ status: 404, headers: {}, body: enc("") });
 });
 
-test("GitHub fetch handles public API, ETag 304, rate limits, disconnected suggestions and connected private repos", { tags: ["card.github", "card.github-private"] }, async t => {
+test("GitHub fetch uses public web without headers, preserves issue description, enforces rate limits and separates private repos", { tags: ["card.github", "card.github-private"] }, async t => {
   const life = new AbortController();
   t.after(() => life.abort());
   const clock = fixtures.makeFakeClock();
-  const fake = createFakeNet({ signal: life.signal });
+  const fake = fixtures.createFakeWeb();
   const rateLimits = new WeakMap<object, { until: number }>();
   const scopeKey = {};
 
   fake.setHandler(async req => {
+    assert.deepEqual(Object.keys(req).sort(), ["kind", "most", "url"]);
+    assert.equal(new URL(req.url).hostname, "api.github.com");
     if (req.url === "https://api.github.com/repos/Orbit-Labs-AI/orbit-tools") {
-      if (req.headers?.["If-None-Match"] === '"v1"') return { status: 304, headers: {}, body: new Uint8Array() };
       return jsonRes({
         full_name: "Orbit-Labs-AI/orbit-tools",
         description: "Orbit Obsidian plugins",
@@ -239,36 +245,56 @@ test("GitHub fetch handles public API, ETag 304, rate limits, disconnected sugge
         language: "TypeScript",
         updated_at: "2026-11-14T10:00:00Z",
         owner: { login: "Orbit-Labs-AI" },
-      }, 200, { etag: '"v1"' });
+      });
     }
     if (req.url === "https://api.github.com/repos/private-org/secret-repo") return jsonRes({ message: "Not Found" }, 404);
     if (req.url === "https://api.github.com/repos/rate/limited") return jsonRes({ message: "API rate limit exceeded" }, 403);
     if (req.url === "https://api.github.com/repos/Orbit-Labs-AI/orbit-tools/issues/8") {
-      return jsonRes({ title: "Public Issue 8", number: 8, state: "open", user: { login: "bob" }, updated_at: "2026-11-14T10:00:00Z" });
+      return jsonRes({
+        title: "Public Issue 8",
+        body: "deadline",
+        number: 8,
+        state: "open",
+        user: { login: "bob" },
+        updated_at: "2026-11-14T10:00:00Z",
+      });
     }
     return jsonRes({ message: "Server Error" }, 500);
   });
 
   const repoRef = resolveCard("https://github.com/Orbit-Labs-AI/orbit-tools", true)!;
-  const pub = await fetchGitHub(repoRef, { net: fake.service, clock, signal: life.signal, rateLimits, scopeKey });
+  const pub = await fetchGitHub(repoRef, { web: fake.service, clock, signal: life.signal, rateLimits, scopeKey });
   assert.equal(pub.state, "ok");
   assert.equal(pub.public, true);
-  assert.equal(pub.etag, '"v1"');
   if (pub.state === "ok") {
     const gd = pub.data as GitHubCardData;
     assert.equal(gd.stars, 42);
     assert.equal(gd.site, "GitHub · Orbit-Labs-AI/orbit-tools");
   }
 
-  const same = await fetchGitHub(repoRef, { net: fake.service, clock, signal: life.signal, previous: { etag: '"v1"' }, rateLimits, scopeKey });
-  assert.equal(same.state, "same");
+  const issueRef = resolveCard("https://github.com/Orbit-Labs-AI/orbit-tools/issues/8", true)!;
+  const issueRes = await fetchGitHub(issueRef, { web: fake.service, clock, signal: life.signal, rateLimits, scopeKey });
+  assert.equal(issueRes.state, "ok");
+  if (issueRes.state === "ok") {
+    assert.equal(issueRes.data.description, "deadline");
+    assert.equal((issueRes.data as GitHubCardData).itemKind, "issue");
+  }
+
+  const fromLookup = ghItem(
+    { kind: "issue", owner: "Book", repo: "Test", number: 7 },
+    { repo: "Book/Test", itemKind: "issue", number: 7, title: "Late", description: "deadline", state: "open", handle: "Author", updatedAt: "2024-02-13" },
+    false,
+  );
+  assert.equal(fromLookup.description, "deadline");
+  assert.equal(fromLookup.author, "Author");
+  assert.equal(fromLookup.date, "2024-02-13");
 
   const disconnected: GitHubSource = { connected: () => false, lookup: () => null, fetchCard: async () => null };
   const secretRef = resolveCard("https://github.com/private-org/secret-repo", true)!;
-  assert.equal((await fetchGitHub(secretRef, { net: fake.service, clock, signal: life.signal, githubSource: disconnected, rateLimits, scopeKey })).state, "connect");
+  assert.equal((await fetchGitHub(secretRef, { web: fake.service, clock, signal: life.signal, githubSource: disconnected, rateLimits, scopeKey })).state, "connect");
   const rateRef = resolveCard("https://github.com/rate/limited", true)!;
-  assert.equal((await fetchGitHub(rateRef, { net: fake.service, clock, signal: life.signal, githubSource: disconnected, rateLimits, scopeKey })).state, "connect");
-  await assert.rejects(() => fetchGitHub(rateRef, { net: fake.service, clock, signal: life.signal, rateLimits, scopeKey }), /HTTP 403/);
+  assert.equal((await fetchGitHub(rateRef, { web: fake.service, clock, signal: life.signal, githubSource: disconnected, rateLimits, scopeKey })).state, "connect");
+  await assert.rejects(() => fetchGitHub(rateRef, { web: fake.service, clock, signal: life.signal, rateLimits, scopeKey }), /HTTP 403/);
 
   const calls: { url: string; opts?: unknown }[] = [];
   const fetchedAt = clock.now();
@@ -281,7 +307,7 @@ test("GitHub fetch handles public API, ETag 304, rate limits, disconnected sugge
       calls.push({ url, opts });
       if (url.endsWith("/issues/9")) return { state: "gone", status: 404 };
       if (url.endsWith("/issues/8")) return { state: "mismatch" };
-      return { repo: "Orbit-Labs-AI/orbit-tools", kind: "issue", number: 7, title: "Private fix", state: "open", author: "alice" };
+      return { repo: "Orbit-Labs-AI/orbit-tools", kind: "issue", number: 7, title: "Private fix", body: "internal detail", state: "open", author: "alice" };
     },
   };
 
@@ -290,30 +316,39 @@ test("GitHub fetch handles public API, ETag 304, rate limits, disconnected sugge
   assert.equal(local?.state, "ok");
   assert.equal(local?.stale, false);
   if (local?.state === "ok") assert.equal((local.data as GitHubCardData).state, "merged");
-  clock.shiftWallClock(-3600e3);
+  clock.shiftWallClock(-3_600_000);
   const shifted = ghLocalLookup(prRef, connected, clock.now());
   assert.equal(shifted?.state === "ok" && shifted.stale, true);
 
   const privIssue = resolveCard("https://github.com/Orbit-Labs-AI/orbit-tools/issues/7", true)!;
-  const privRes = await fetchGitHub(privIssue, { net: fake.service, clock, signal: life.signal, githubSource: connected, force: true, rateLimits, scopeKey });
+  const privRes = await fetchGitHub(privIssue, { web: fake.service, clock, signal: life.signal, githubSource: connected, force: true, rateLimits, scopeKey });
   assert.equal(privRes.state, "ok");
-  assert.equal(privRes.public, undefined, "private repo response is never flagged public");
+  assert.equal(privRes.public, undefined);
+  if (privRes.state === "ok") assert.equal(privRes.data.description, "internal detail");
   assert.deepEqual(calls[0]?.opts, { force: true, status: true });
 
   const goneIssue = resolveCard("https://github.com/Orbit-Labs-AI/orbit-tools/issues/9", true)!;
-  assert.equal((await fetchGitHub(goneIssue, { net: fake.service, clock, signal: life.signal, githubSource: connected, rateLimits, scopeKey })).state, "gone");
+  assert.equal((await fetchGitHub(goneIssue, { web: fake.service, clock, signal: life.signal, githubSource: connected, rateLimits, scopeKey })).state, "gone");
 
   const mismatchIssue = resolveCard("https://github.com/Orbit-Labs-AI/orbit-tools/issues/8", true)!;
-  const mmRes = await fetchGitHub(mismatchIssue, { net: fake.service, clock, signal: life.signal, githubSource: connected, rateLimits, scopeKey });
+  const mmRes = await fetchGitHub(mismatchIssue, { web: fake.service, clock, signal: life.signal, githubSource: connected, rateLimits, scopeKey });
   assert.equal(mmRes.state, "ok");
   assert.equal(mmRes.public, true);
   if (mmRes.state === "ok") assert.equal(mmRes.data.author, "bob");
 });
 
-test("web page parsing extracts site, title, description, picture, icon, author and date while neutralizing hostile markup and URLs", { tags: ["card.web", "card.refused-reason"] }, async t => {
+test("web page parsing extracts metadata, handles BOM/GB2312/hostile boundaries, maps web refusals and bounds canonical IDs", { tags: ["card.web", "card.refused-reason", "card.safe-fetch"] }, async t => {
   const life = new AbortController();
   t.after(() => life.abort());
-  const fake = createFakeNet({ signal: life.signal, streams: true });
+  const fake = fixtures.createFakeWeb();
+
+  const longUrl = `https://example.com/${"a".repeat(3_900)}`;
+  const longRef = resolveCard(longUrl, true);
+  assert.ok(longRef);
+  assert.ok(longRef.id.startsWith("web:"));
+  assert.ok(longRef.id.length <= 64);
+  assert.equal(longRef.url, longUrl);
+  assert.equal(resolveCard(`https://example.com/${"a".repeat(4_001)}`, true), null);
 
   const html = [
     "<!doctype html><html><head>",
@@ -325,7 +360,7 @@ test("web page parsing extracts site, title, description, picture, icon, author 
     '<meta name="author" content="Ada Lovelace">',
     '<meta property="article:published_time" content="2026-12-01T08:00:00Z">',
     '<link rel="icon" href="/favicon.ico">',
-    "</head><body><meta property=\"og:title\" content=\"Body Poison\"></body></html>",
+    '</head><body><meta property="og:title" content="Body Poison"></body></html>',
   ].join("");
 
   const parsed = parseWebHead(html, "https://example.com/posts/1");
@@ -338,7 +373,7 @@ test("web page parsing extracts site, title, description, picture, icon, author 
   assert.equal(parsed.date, "2026-12-01T08:00:00Z");
 
   const hostileMedia = parseWebHead(
-    '<head><meta property="og:image" content="javascript:alert(1)"><link rel="icon" href="https://127.0.0.1/x.ico"><title>Safe</title></head>',
+    '<head><meta property="og:image" content="javascript:alert(1)"><link rel="icon" href="data:image/png;base64,abc"><title>Safe</title></head>',
     "https://example.com/p",
   );
   assert.equal(hostileMedia.picture, "");
@@ -360,23 +395,14 @@ test("web page parsing extracts site, title, description, picture, icon, author 
   ];
   for (const tag of hostileBoundaries) {
     const page = `<head>${tag}<meta property="og:title" content="Wanted"></head><body><meta property="og:title" content="Not wanted"></body>`;
-    let stoppedEarly = false;
-    fake.setHandler(async () => ({
-      status: 200,
-      headers: { "content-type": "text/html; charset=utf-8" },
-      out: (async function* () {
-        const bytes = enc(page);
-        try {
-          for (let i = 0; i < bytes.length; i++) yield bytes.subarray(i, i + 1);
-        } finally {
-          stoppedEarly = true;
-        }
-      })(),
-    }));
+    fake.setHandler(async req => {
+      assert.equal(req.kind, "head");
+      assert.equal(req.most, 512 * 1024);
+      return { status: 200, headers: { "content-type": "text/html; charset=utf-8" }, body: enc(page) };
+    });
     const ref = resolveCard("https://example.com/report", true)!;
-    const res = await fetchWeb(ref, { net: fake.service, signal: life.signal });
+    const res = await fetchWeb(ref, { web: fake.service, signal: life.signal });
     assert.equal(res.state, "ok", tag);
-    assert.equal(stoppedEarly, true, tag);
     if (res.state === "ok") assert.equal(res.data.title, "Wanted", tag);
   }
 
@@ -387,11 +413,9 @@ test("web page parsing extracts site, title, description, picture, icon, author 
     fake.setHandler(async () => ({
       status: 200,
       headers: { "content-type": "text/html; charset=windows-1252" },
-      out: (async function* () {
-        for (let i = 0; i < body.length; i++) yield new Uint8Array(body.subarray(i, i + 1));
-      })(),
+      body: new Uint8Array(body),
     }));
-    const res = await fetchWeb(resolveCard("https://example.com/bom", true)!, { net: fake.service, signal: life.signal });
+    const res = await fetchWeb(resolveCard("https://example.com/bom", true)!, { web: fake.service, signal: life.signal });
     assert.equal(res.state, "ok");
     if (res.state === "ok") assert.equal(res.data.title, "测试");
   }
@@ -399,28 +423,30 @@ test("web page parsing extracts site, title, description, picture, icon, author 
   const gbHead = "<head><script>" + "x".repeat(2000) + '</script><meta charset="gb2312"><title>';
   const gbBody = Buffer.concat([Buffer.from(gbHead), Buffer.from("b2e2cad4", "hex"), Buffer.from("</title></head>")]);
   fake.setHandler(async () => ({ status: 200, headers: { "content-type": "text/html" }, body: new Uint8Array(gbBody) }));
-  const gbRes = await fetchWeb(resolveCard("https://example.com/gb", true)!, { net: fake.service, signal: life.signal });
+  const gbRes = await fetchWeb(resolveCard("https://example.com/gb", true)!, { web: fake.service, signal: life.signal });
   assert.equal(gbRes.state, "ok");
   if (gbRes.state === "ok") assert.equal(gbRes.data.title, "测试");
 
-  fake.setHandler(async () => ({ status: 200, headers: { "content-type": "text/html", "content-encoding": "zstd" }, body: enc("x") }));
-  await assert.rejects(() => fetchWeb(resolveCard("https://example.com/zstd", true)!, { net: fake.service, signal: life.signal }), /unsupported-content-encoding/);
-
   fake.setHandler(async () => ({ status: 200, headers: { "content-type": "application/pdf" }, body: enc("%PDF-1.7") }));
-  const nonHtml = await fetchWeb(resolveCard("https://example.com/doc.pdf", true)!, { net: fake.service, signal: life.signal });
+  const nonHtml = await fetchWeb(resolveCard("https://example.com/doc.pdf", true)!, { web: fake.service, signal: life.signal });
   assert.equal(nonHtml.state, "ok");
   if (nonHtml.state === "ok") assert.equal((nonHtml.data as WebCardData).title, "");
 
   fake.requests.length = 0;
-  const blocked = await fetchWeb({ id: "web:https://198.18.0.5/p", provider: "web", key: "https://198.18.0.5/p", url: "https://198.18.0.5/p" }, { net: fake.service, signal: life.signal });
-  assert.equal(blocked.state, "refused");
-  if (blocked.state === "refused") assert.equal(blocked.reason, "blocked-address");
-  assert.equal(fake.requests.length, 0, "private/fake-ip URL is refused before calling net");
+  const badUrl = await fetchWeb({ id: "web:bad", provider: "web", key: "http://example.com/p", url: "http://example.com/p" }, { web: fake.service, signal: life.signal });
+  assert.equal(badUrl.state, "refused");
+  if (badUrl.state === "refused") assert.equal(badUrl.reason, "blocked-url");
+  assert.equal(fake.requests.length, 0);
 
-  fake.setHandler(async () => {
-    throw new Refusal("blocked-address", { en: "Blocked private IP", zh: "已阻止私网地址" });
-  });
-  const netRefused = await fetchWeb(resolveCard("https://example.com/proxy", true)!, { net: fake.service, signal: life.signal });
-  assert.equal(netRefused.state, "refused");
-  if (netRefused.state === "refused") assert.equal(netRefused.reason, "blocked-address");
+  for (const [code, expectedState, expectedReason] of [
+    ["blocked-address", "refused", "blocked-address"],
+    ["blocked-redirect", "refused", "blocked-redirect"],
+    ["refused", "refused", "blocked-address"],
+    ["off", "offline", undefined],
+  ] as const) {
+    fake.setHandler(async () => { throw new Refusal(code, { en: code, zh: code }); });
+    const res = await fetchWeb(resolveCard("https://example.com/proxy", true)!, { web: fake.service, signal: life.signal });
+    assert.equal(res.state, expectedState, code);
+    if (res.state === "refused") assert.equal(res.reason, expectedReason, code);
+  }
 });

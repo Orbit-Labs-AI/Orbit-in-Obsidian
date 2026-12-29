@@ -1,15 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { createFakeNet } from "../../kit/services/net.ts";
-import {
-  CACHE_FILE_MAX_CHARS,
-  CACHE_VERSION,
-  CardStore,
-  FETCH_JOB_DEADLINE_MS,
-  MAX_PARALLEL,
-  RETRY_MAX,
-  retryAfter,
-} from "../../../src/modules/card/store.ts";
+import { CardStore, retryAfter } from "../../../src/modules/card/store.ts";
 import { resolveCard } from "../../../src/modules/card/sources.ts";
 import type { CardDiagnostic, CardResult, GitHubSource } from "../../../src/contracts/card.ts";
 import * as fixtures from "./fixtures.ts";
@@ -18,10 +9,8 @@ const enc = (s: string) => new TextEncoder().encode(s);
 const jsonRes = (body: unknown, status = 200) => ({ status, headers: { "content-type": "application/json" }, body: enc(JSON.stringify(body)) });
 
 test("CardStore deduplicates in-flight loads, caps parallelism at 4, enforces 20 s job deadline and backs off failures", { tags: ["card.load-policy", "card.cache"] }, async t => {
-  const life = new AbortController();
-  t.after(() => life.abort());
   const clock = fixtures.makeFakeClock();
-  const fake = createFakeNet({ signal: life.signal });
+  const fake = fixtures.createFakeWeb();
   const gate = Promise.withResolvers<void>();
   let active = 0;
   let peak = 0;
@@ -37,94 +26,90 @@ test("CardStore deduplicates in-flight loads, caps parallelism at 4, enforces 20
     return !id || id === "13" ? { status: 500, headers: {}, body: enc("err") } : jsonRes({ ...fixtures.reply, id_str: id });
   });
 
-  let saves = 0;
-  const store = new CardStore({ net: fake.service, clock, persist: () => { saves += 1; } });
+  const store = new CardStore({ web: fake.service, clock });
   t.after(() => store.dispose());
   const post = (id: string) => resolveCard(`https://x.com/sample/status/${id}`, false)!;
 
   const pending = Promise.all(["1", "2", "3", "4", "5", "6", "7", "8", "1", "2"].map(id => store.load(post(id))));
   await clock.advance(0);
-  assert.equal(active, MAX_PARALLEL);
+  assert.equal(active, 4);
   gate.resolve();
   const results = await pending;
   assert.ok(results.every(r => r.state === "ok"));
-  assert.equal(calls, 8, "duplicate IDs share one request");
-  assert.ok(peak <= MAX_PARALLEL);
+  assert.equal(calls, 8);
+  assert.equal(peak, 4);
   assert.equal(store.peek(post("3"))?.state, "ok");
-  assert.ok(saves >= 8);
 
   const fail = await store.load(post("13"));
   assert.equal(fail.state, "error");
   assert.equal(store.peek(post("13"))?.state, "error");
-  await clock.advance(61e3);
+  await clock.advance(61_000);
   assert.equal(store.peek(post("13")), null);
 
-  assert.equal(RETRY_MAX, 5 * 60e3);
-  assert.equal(retryAfter({ state: "error", count: 10 }), 5 * 60e3);
-  assert.equal(retryAfter({ state: "gone", count: 1 }), 3600e3);
-  assert.equal(retryAfter({ state: "connect", count: 1 }), 10 * 60e3);
+  assert.equal(retryAfter({ state: "error", count: 1 }), 60_000);
+  assert.equal(retryAfter({ state: "error", count: 2 }), 120_000);
+  assert.equal(retryAfter({ state: "error", count: 10 }), 300_000);
+  assert.equal(retryAfter({ state: "gone", count: 1 }), 3_600_000);
+  assert.equal(retryAfter({ state: "connect", count: 1 }), 600_000);
 
   const signals: AbortSignal[] = [];
   const hungStore = new CardStore({
-    net: fake.service,
+    web: fake.service,
     clock,
-    persist: () => {},
     fetcher: async (_ref, ctx) => {
       signals.push(ctx.signal);
       return await new Promise<CardResult>(() => {});
     },
   });
   t.after(() => hungStore.dispose());
-  const loads = Array.from({ length: MAX_PARALLEL + 1 }, (_, i) => hungStore.load(post(String(100 + i))));
+  const loads = Array.from({ length: 5 }, (_, i) => hungStore.load(post(String(100 + i))));
   await clock.advance(0);
-  assert.equal(signals.length, MAX_PARALLEL);
-  await clock.advance(FETCH_JOB_DEADLINE_MS);
-  assert.equal(signals.length, MAX_PARALLEL + 1, "deadline frees slot for queued card");
-  assert.ok(signals.slice(0, MAX_PARALLEL).every(s => s.aborted));
-  assert.equal(signals[MAX_PARALLEL]?.aborted, false);
-  const settled = await Promise.all(loads.slice(0, MAX_PARALLEL));
+  assert.equal(signals.length, 4);
+  await clock.advance(20_000);
+  assert.equal(signals.length, 5);
+  assert.ok(signals.slice(0, 4).every(s => s.aborted));
+  assert.equal(signals[4]?.aborted, false);
+  const settled = await Promise.all(loads.slice(0, 4));
   assert.ok(settled.every(r => r.state === "error"));
 });
 
-test("backwards wall-clock shifts neither block retries nor hide stale cached cards when online", { tags: ["card.cache", "card.load-policy"] }, async t => {
-  const life = new AbortController();
-  t.after(() => life.abort());
+test("backwards wall-clock shifts neither block retries nor hide stale cached cards", { tags: ["card.cache", "card.load-policy"] }, async t => {
   const clock = fixtures.makeFakeClock();
-  const fake = createFakeNet({ signal: life.signal, handler: async () => jsonRes({ ...fixtures.reply, id_str: "21" }) });
-  const store = new CardStore({ net: fake.service, clock, persist: () => {} });
+  const fake = fixtures.createFakeWeb({ handler: async () => jsonRes({ ...fixtures.reply, id_str: "21" }) });
+  const store = new CardStore({ web: fake.service, clock });
   t.after(() => store.dispose());
   const post = (id: string) => resolveCard(`https://x.com/sample/status/${id}`, false)!;
 
-  store.fail(post("1"), "error");
-  store.fail(post("2"), "gone");
-  clock.shiftWallClock(-3600e3);
-  await clock.advance(120e3);
+  await store.fail(post("1"), "error");
+  await store.fail(post("2"), "gone");
+  clock.shiftWallClock(-3_600_000);
+  await clock.advance(120_000);
   assert.equal(store.peek(post("1")), null);
-  store.fail(post("1"), "error");
+  await store.fail(post("1"), "error");
   store.trim();
   assert.equal(store.failures.has("x:2"), false);
-  await clock.advance(60e3);
+  await clock.advance(60_000);
   assert.equal(store.peek(post("1")), null);
 
   await store.load(post("21"));
-  const reloaded = new CardStore({ net: fake.service, clock, persist: () => {}, saved: JSON.parse(store.serialize()) });
-  t.after(() => reloaded.dispose());
-  const freshPeek = reloaded.peek(post("21"));
+  const freshPeek = store.peek(post("21"));
   assert.equal(freshPeek?.state, "ok");
   if (freshPeek?.state === "ok") assert.equal(freshPeek.stale, false);
-  clock.shiftWallClock(-3600e3);
-  const stalePeek = reloaded.peek(post("21"));
+  clock.shiftWallClock(-3_600_000);
+  const stalePeek = store.peek(post("21"));
+  assert.equal(stalePeek?.state, "ok");
   if (stalePeek?.state === "ok") assert.equal(stalePeek.stale, true);
-  reloaded.offline = true;
-  const offPeek = reloaded.peek(post("21"));
-  if (offPeek?.state === "ok") assert.equal(offPeek.stale, false);
 });
 
-test("private GitHub repos are never cached or serialized, and cache size/char limits keep MRU entries and heights", { tags: ["card.cache", "card.github-private", "card.show"] }, async t => {
-  const life = new AbortController();
-  t.after(() => life.abort());
+test("private GitHub repos are never cached, MRU cache limit holds including 0, and height map caps at 500", { tags: ["card.cache", "card.github-private", "card.show"] }, async t => {
   const clock = fixtures.makeFakeClock();
-  const fake = createFakeNet({ signal: life.signal });
+  const fake = fixtures.createFakeWeb({
+    handler: async req => ({
+      status: 200,
+      headers: { "content-type": "text/html; charset=utf-8" },
+      body: enc(`<head><title>${new URL(req.url).pathname}</title></head>`),
+    }),
+  });
 
   const privateSource: GitHubSource = {
     connected: () => true,
@@ -132,58 +117,37 @@ test("private GitHub repos are never cached or serialized, and cache size/char l
     fetchCard: async () => ({ repo: "acme/secret", kind: "issue", number: 1, title: "Secret", state: "open", author: "ada" }),
   };
 
-  let saves = 0;
-  const store = new CardStore({ net: fake.service, clock, persist: () => { saves += 1; }, githubSource: () => privateSource });
+  const store = new CardStore({ web: fake.service, clock, githubSource: () => privateSource });
   t.after(() => store.dispose());
   const privRef = resolveCard("https://github.com/acme/secret/issues/1", true)!;
   const privRes = await store.load(privRef);
   assert.equal(privRes.state, "ok");
-  assert.equal(store.entries.has(privRef.id), false, "private GitHub card never enters cache");
-  assert.equal(saves, 0);
+  assert.equal(store.entries.has(privRef.id), false);
 
-  const poisoned = {
-    v: CACHE_VERSION,
-    entries: {
-      "github:issue:acme/secret#1": { data: { kind: "github", v: 1, itemKind: "issue", repo: "acme/secret", url: privRef.url, site: "GitHub", title: "Leak", description: "", picture: "", icon: "", author: "", date: "" }, fetched: clock.now(), used: clock.now() },
-      "x:bad": { data: { v: 0 }, fetched: 1, used: 1 },
-    },
-    heights: { "x:1": 240 },
-  };
-  const hydrated = new CardStore({ net: fake.service, clock, persist: () => {}, saved: poisoned });
-  t.after(() => hydrated.dispose());
-  assert.equal(hydrated.entries.size, 0, "private GitHub and old schema entries dropped on hydrate");
-  assert.equal(hydrated.heights.get("x:1"), 240);
-
-  const mru = new CardStore({ net: fake.service, clock, persist: () => {} });
+  const mru = new CardStore({ web: fake.service, clock, limit: 2 });
   t.after(() => mru.dispose());
-  const bigDesc = "x".repeat(Math.ceil(CACHE_FILE_MAX_CHARS / 3));
-  for (let i = 0; i < 5; i++) {
-    mru.entries.set(`web:https://example.com/${i}`, {
-      data: { kind: "web", v: 1, url: `https://example.com/${i}`, site: "example.com", title: String(i), description: bigDesc, picture: "", icon: "", author: "", date: "" },
-      fetched: i,
-      used: i,
-    });
-  }
-  const serialized = JSON.parse(mru.serialize()) as { entries: Record<string, unknown> };
-  assert.ok(JSON.stringify(serialized).length <= CACHE_FILE_MAX_CHARS + 400);
-  assert.deepEqual(Object.keys(serialized.entries), ["web:https://example.com/4", "web:https://example.com/3"]);
+  const ref = (s: string) => resolveCard(`https://example.com/${s}`, true)!;
+  await mru.load(ref("a"));
+  await mru.load(ref("b"));
+  assert.equal(mru.peek(ref("a"))?.state, "ok");
+  await mru.load(ref("c"));
+  assert.deepEqual([...mru.entries.keys()], [ref("a").id, ref("c").id]);
 
   mru.limit = 0;
-  assert.deepEqual(Object.keys(JSON.parse(mru.serialize()).entries), []);
   mru.trim();
-  assert.equal(mru.entries.size, 5, "memory keeps working set even when persisted limit is 0");
+  assert.equal(mru.entries.size, 0);
+  await mru.load(ref("d"));
+  assert.equal(mru.entries.size, 0);
+  assert.equal(mru.peek(ref("d")), null);
 
   for (let i = 0; i < 510; i++) mru.recordHeight(`x:${i}`, 100 + i);
   assert.equal(mru.heights.size, 500);
 });
 
 test("offline mode cancels in-flight and queued requests, blocks late responses and keeps cached cards visible", { tags: ["card.offline"] }, async t => {
-  const life = new AbortController();
-  t.after(() => life.abort());
   const clock = fixtures.makeFakeClock();
   const gate = Promise.withResolvers<void>();
-  const fake = createFakeNet({
-    signal: life.signal,
+  const fake = fixtures.createFakeWeb({
     handler: async req => {
       const id = new URL(req.url).searchParams.get("id");
       await gate.promise;
@@ -191,19 +155,19 @@ test("offline mode cancels in-flight and queued requests, blocks late responses 
     },
   });
 
-  const store = new CardStore({ net: fake.service, clock, persist: () => {} });
+  const store = new CardStore({ web: fake.service, clock });
   t.after(() => store.dispose());
-  const refs = Array.from({ length: MAX_PARALLEL * 2 }, (_, i) => resolveCard(`https://x.com/reader/status/${i + 1}`, false)!);
+  const refs = Array.from({ length: 8 }, (_, i) => resolveCard(`https://x.com/reader/status/${i + 1}`, false)!);
   const pending = refs.map(r => store.load(r));
   await clock.advance(0);
-  assert.equal(fake.requests.length, MAX_PARALLEL);
-  assert.equal(store.queue.length, MAX_PARALLEL);
+  assert.equal(fake.requests.length, 4);
+  assert.equal(store.queue.length, 4);
 
   store.offline = true;
   gate.resolve();
   await clock.advance(0);
   await Promise.all(pending);
-  assert.equal(fake.requests.length, MAX_PARALLEL, "no fallback or queued requests started after going offline");
+  assert.equal(fake.requests.length, 4);
   assert.equal(store.entries.size, 0);
   assert.equal(store.failures.size, 0);
   assert.equal(store.loading.size, 0);
@@ -217,21 +181,18 @@ test("offline mode cancels in-flight and queued requests, blocks late responses 
   store.offline = true;
   store.offline = false;
   await early;
-  assert.equal(store.entries.has(refs[2]!.id), false, "offline-then-online invalidates prior load");
+  assert.equal(store.entries.has(refs[2]!.id), false);
 });
 
-test("refresh keeps cached card on transient failure or partial downgrade, replaces on gone, and emits URL-free diagnostics", { tags: ["card.refresh", "card.refused-reason", "card.diagnostics"] }, async t => {
-  const life = new AbortController();
-  t.after(() => life.abort());
+test("failed renewal returns kept card with true age, partial never downgrades, gone deletes, and diagnostics stay URL-free", { tags: ["card.refresh", "card.refused-reason", "card.diagnostics"] }, async t => {
   const clock = fixtures.makeFakeClock();
-  const fake = createFakeNet({ signal: life.signal });
+  const fake = fixtures.createFakeWeb();
   const diags: CardDiagnostic[] = [];
 
   let mode: "ok" | "partial" | "fail" | "gone" | "refused" = "ok";
   const store = new CardStore({
-    net: fake.service,
+    web: fake.service,
     clock,
-    persist: () => {},
     onDiagnostic: d => diags.push(d),
     fetcher: async ref => {
       if (mode === "fail") throw new Error("timeout");
@@ -257,17 +218,22 @@ test("refresh keeps cached card on transient failure or partial downgrade, repla
   mode = "partial";
   const partialRes = await store.load(ref, { force: true });
   assert.equal(partialRes.state, "ok");
-  if (partialRes.state === "ok") assert.equal(partialRes.data.title, "Full", "partial response never downgrades full cached card");
+  if (partialRes.state === "ok") assert.equal(partialRes.data.title, "Full");
 
+  await clock.advance(8 * 24 * 3_600_000);
   mode = "fail";
   const failRes = await store.load(ref, { force: true });
-  assert.equal(failRes.state, "error");
-  assert.equal(store.peek(ref)?.state, "ok", "cached card survives transient refresh failure");
+  assert.equal(failRes.state, "ok");
+  if (failRes.state === "ok") {
+    assert.equal(failRes.data.title, "Full");
+    assert.equal(failRes.stale, true);
+  }
+  assert.equal(store.recentFailure(ref.id)?.state, "error");
 
   mode = "gone";
   const goneRes = await store.load(ref, { force: true });
   assert.equal(goneRes.state, "gone");
-  assert.equal(store.entries.has(ref.id), false, "definitive 404/410 deletes cached card");
+  assert.equal(store.entries.has(ref.id), false);
 
   mode = "refused";
   const refRes = await store.load(ref, { force: true });
@@ -276,14 +242,7 @@ test("refresh keeps cached card on transient failure or partial downgrade, repla
 
   assert.ok(diags.length >= 4);
   for (const d of diags) {
-    assert.equal(JSON.stringify(d).includes("secret-path"), false, "diagnostics never contain URLs");
+    assert.equal(JSON.stringify(d).includes("secret-path"), false);
     assert.equal(JSON.stringify(d).includes("token=xyz"), false);
   }
-
-  let forgetWrites = 0;
-  const quiet = new CardStore({ net: fake.service, clock, persist: () => { forgetWrites += 1; } });
-  t.after(() => quiet.dispose());
-  quiet.forget(["x:missing"]);
-  quiet.clear();
-  assert.equal(forgetWrites, 0);
 });
