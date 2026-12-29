@@ -1,8 +1,13 @@
+import { legacyOrbitRoot, orbitRoot } from "../../shared/orbit-root.ts";
 import type { DataAdapter } from "obsidian";
 import type { Setup } from "../../kernel/index.ts";
 import { hash, random } from "./device.ts";
 import type { Storage } from "./disk.ts";
 import type { Local } from "./local.ts";
+import type { Tell } from "./messages.ts";
+
+export const teamMarker = "team.json";
+const marked = new RegExp("^" + teamMarker.replace(/[.*+?^${}()|[\]\\]/g, "\\$&") + "$", "i");
 
 type VaultFiles = Pick<DataAdapter, "stat" | "list" | "read">;
 const grouped = /^(?:store\.json|catalog\.json|team|records|log|state|reports)$/;
@@ -27,6 +32,10 @@ export async function workspace(adapter: VaultFiles, configDir: string, name: st
   const team = { kind: "team", name } as const;
   try {
     const roots = (await adapter.list("")).folders;
+    for (const root of [orbitRoot, legacyOrbitRoot]) for (const spelling of new Set([...roots.filter(dir => dir.toLowerCase() === root.toLowerCase()), root])) {
+      if (await adapter.stat(spelling + "/" + teamMarker)) return team;
+      if (await adapter.stat(spelling) && (await adapter.list(spelling)).files.some(file => file.slice(spelling.length + 1).toLowerCase() === teamMarker)) return team;
+    }
     for (const [expected, sign] of signs(configDir)) {
       const [root, ...rest] = expected.split("/");
       const variants = roots.filter(dir => dir.toLowerCase() === root!.toLowerCase());
@@ -54,8 +63,24 @@ export async function workspace(adapter: VaultFiles, configDir: string, name: st
   return { kind: "solo", name };
 }
 
+export async function markTeam(adapter: Pick<DataAdapter, "stat" | "write" | "mkdir">, tell: Tell): Promise<boolean> {
+  const path = orbitRoot + "/" + teamMarker;
+  try {
+    if (await adapter.stat(path)) return false;
+    if (!await adapter.stat(orbitRoot)) await adapter.mkdir(orbitRoot);
+    await adapter.write(path, '{"schema":1}\n');
+    return true;
+  } catch {
+    tell({
+      en: `Orbit could not mark this vault as a team in ${orbitRoot}. Other devices may open it as a personal vault.`,
+      zh: `Orbit 无法在 ${orbitRoot} 中把这个仓库标记为团队。其他设备可能会把它当作个人仓库打开。`,
+    });
+    return false;
+  }
+}
+
 export function monitor(adapter: VaultFiles, config: string, name: string, restart: () => void) {
-  const markers = signs(config);
+  const markers: readonly (readonly [string, RegExp])[] = [...signs(config), [orbitRoot, marked], [legacyOrbitRoot, marked]];
   let mode: "opening" | "solo" | "checking" | "team" | "stopped" = "opening", revision = 0;
   async function open() {
     for (;;) {

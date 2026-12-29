@@ -38,13 +38,14 @@ export const Menu = component({
   keys: [
     { press: "ArrowDown", does: ["到下一行", "Goes to the next line"] }, { press: "ArrowUp", does: ["到上一行", "Goes to the line before"] },
     { press: "Home", does: ["到第一行", "Goes to the first line"] }, { press: "End", does: ["到最后一行", "Goes to the last line"] },
-    { press: "ArrowRight", does: ["打开旁边的菜单", "Opens the menu beside"] }, { press: "ArrowLeft", does: ["收起旁边的菜单", "Closes the menu beside"] },
+    { press: "ArrowRight", does: ["打开旁边的菜单，或到右边一列", "Opens the menu beside, or goes to the column at the right"] }, { press: "ArrowLeft", does: ["收起旁边的菜单，或到左边一列", "Closes the menu beside, or goes to the column at the left"] },
     { press: "Enter", does: ["执行这一行", "Does what the line says"] }, { press: " ", does: ["执行这一行", "Does what the line says"] },
     { press: "Escape", does: ["收起，不执行", "Closes without doing anything"] },
   ],
   states: {
     rest: ["分成几组，会删除东西的在最后", "In sections; what destroys comes last"],
-    checked: ["可以打开和关闭的选项", "Lines that switch something on and off"],
+    checked: ["可以打开和关闭的选项，打开的在行尾有勾", "Lines that switch something on and off, with a check at the end of those that are on"],
+    chosen: ["每行保留图标，选中的在行尾有勾；其他页面排成两列", "Every line keeps its sign, and a check at its end marks what is chosen; other pages stand in two columns"],
     blocked: ["有一行暂时不能用，并说明原因", "One line cannot be used now, with the reason"],
     beside: ["一行带着自己的菜单", "A line with a menu of its own"],
     searched: ["选项多时可以查找", "With many lines, a field to search"],
@@ -89,13 +90,34 @@ export const Menu = component({
     on.value = line.id;
     elementOf(line.id)?.scrollIntoView({ block: "nearest" });
   };
+  /** Where a line stands in its section, which may have more than one column. */
+  const placeOf = (line: Line) => {
+    const block = shown.peek().find(lines => lines.includes(line))!, box = elementOf(line.id)?.parentElement;
+    return { block, at: block.indexOf(line), wide: box ? ui.ground.win.peek().getComputedStyle(box).gridTemplateColumns.split(" ").length : 1 };
+  };
+  const down = (lines: readonly Line[], line: Line | undefined) => {
+    if (!line) return lines[0];
+    const { block, at, wide } = placeOf(line), end = block.length - 1;
+    return Math.floor(at / wide) < Math.floor(end / wide) ? block[Math.min(at + wide, end)] : lines[(lines.indexOf(block[end]!) + 1) % lines.length];
+  };
+  const up = (lines: readonly Line[], line: Line | undefined) => {
+    if (!line) return lines.at(-1);
+    const { block, at, wide } = placeOf(line);
+    return at >= wide ? block[at - wide] : lines.at(lines.indexOf(block[0]!) - 1);
+  };
+  const across = (line: Line, by: 1 | -1) => {
+    const { block, at, wide } = placeOf(line), to = at + by;
+    return to >= 0 && Math.floor(to / wide) === Math.floor(at / wide) ? block[to] : undefined;
+  };
   const byKey = (event: KeyboardEvent) => {
     if (composing(event) || event.ctrlKey || event.metaKey || event.altKey) return;
     const field = event.target instanceof (ui.ground.win.peek().HTMLInputElement) ? event.target : null;
     const lines = flat.peek(), line = now.peek(), at = line ? lines.indexOf(line) : -1, { key } = event;
+    const beyond = line && (key === "ArrowRight" && (!field || field.selectionStart === field.value.length) ? across(line, 1) : key === "ArrowLeft" && !field?.selectionStart ? across(line, -1) : undefined);
     if (key === "Tab") return root.close("closed");
-    if (key === "ArrowDown") go(lines[(at + 1) % lines.length]);
-    else if (key === "ArrowUp") go(lines.at(at < 0 ? -1 : at - 1));
+    if (key === "ArrowDown") go(down(lines, line));
+    else if (key === "ArrowUp") go(up(lines, line));
+    else if (beyond) go(beyond);
     else if (key === "Home" && !field) go(lines[0]);
     else if (key === "End" && !field) go(lines.at(-1));
     else if (key === "Enter" || key === " " && !field) { if (line && !event.repeat) choose(line.id, true, event); }
@@ -127,7 +149,7 @@ export const Menu = component({
     if (searched) Object.assign(list.current.style, { minWidth: `${list.current.offsetWidth}px`, minHeight: `${Math.min(list.current.offsetHeight, roomOf(ui.ground.win.peek()).height / 2)}px` });
   });
   return () => {
-    const { label } = offer(), current = now.value, sections = shown.value, marks = all.value.flat().some(line => line.icon || line.checked !== undefined);
+    const { label } = offer(), current = now.value, sections = shown.value, every = all.value.flat(), marks = every.some(line => line.icon), ticks = every.some(line => line.checked !== undefined || line.current);
     const idOf = (line: Line) => ui.id(`line-${line.id.replace(/\s/g, "-")}`);
     const line = (one: Line) => {
       const opens = opensOf(one.onPress) === "menu", more = one.blocked ?? one.note, id = idOf(one);
@@ -138,9 +160,10 @@ export const Menu = component({
         "aria-haspopup": opens ? "menu" : undefined, "aria-expanded": opens ? beside.value === one.id : undefined,
         onPointerMove: cross(one), onClick: (event: MouseEvent) => choose(one.id, false, event),
       },
-      marks && createElement("span", ui.at("sign"), one.checked ? createElement(Icon, { name: "check" }) : one.icon ? createElement(Icon, { name: one.icon }) : null),
+      marks && createElement("span", ui.at("sign"), one.icon ? createElement(Icon, { name: one.icon }) : null),
       createElement("span", ui.at("words"), createElement("span", { class: "orbit", id: `${id}-name` }, ui.say(one.label)), more && createElement("span", { ...ui.at("note"), id: `${id}-more` }, ui.say(more))),
       one.keys && createElement(KeyHint, { keys: one.keys }),
+      ticks && createElement("span", ui.at("check"), one.checked || one.current ? createElement(Icon, { name: "check" }) : null),
       opens && createElement("span", ui.at("beside"), createElement(Icon, { name: "chevron-right" })));
     };
     const active = current && idOf(current);
@@ -152,7 +175,7 @@ export const Menu = component({
         onInput: (event: InputEvent) => { inner?.close("closed"); asked.value = (event.currentTarget as HTMLInputElement).value; on.value = null; },
       }),
       createElement("div", { ...ui.at("list"), ref: list, id: ui.id("list"), role: searched ? "listbox" : "menu", tabIndex: -1, "data-first": searched && !touch ? undefined : "", "aria-labelledby": ui.id("label"), "aria-activedescendant": searched ? undefined : active },
-        sections.map(lines => createElement("div", { ...ui.at("section", { last: lines[0]!.section === "danger" || lines[0]!.section === "places" }), key: lines[0]!.section ?? "other", role: "none" }, lines.map(line))),
+        sections.map(lines => createElement("div", { ...ui.at("section", { last: lines[0]!.section === "danger" || lines[0]!.section === "places", places: lines[0]!.section === "places" }), key: lines[0]!.section ?? "other", role: "none" }, lines.map(line))),
         !sections.length && createElement("p", { ...ui.at("nothing"), role: "status" }, ui.say("nothing"))));
   };
 });

@@ -308,6 +308,32 @@ export const drawAlong: DrawAlong = ({ context, surface, subjects, probe }, chat
     now,
     sendable,
     hear,
+    clip: () => [
+      h(UnfoldingAction, { icon: "paperclip", words: "icon", label: words.attach, onPress: openPicker }),
+      h(Native, {
+        key: "picker",
+        mount(el: HTMLElement, own: Life) {
+          const input = el.ownerDocument.createElement("input");
+          input.type = "file";
+          input.multiple = true;
+          input.accept = ACCEPT;
+          input.hidden = true;
+          input.tabIndex = -1;
+          input.className = "orbit-chat-file-input";
+          el.append(input);
+          picker = input;
+          own.on(input, "change", () => {
+            const picked = filesOfList(input.files as never);
+            input.value = "";
+            if (picked.length) void ingest(picked);
+          });
+          own.own(() => {
+            if (picker === input) picker = null;
+            input.remove();
+          });
+        },
+      }),
+    ],
     chips: always => {
       const handles = [
         ...always.map(handle => ({ handle, stays: true })),
@@ -360,34 +386,10 @@ export const drawAlong: DrawAlong = ({ context, surface, subjects, probe }, chat
             take: h(UnfoldingAction, { icon: "x", words: "icon", label: fill(words.take, { what }), onPress: () => dismissRejected(item.id) }),
           }, "side");
         }),
-        h(UnfoldingAction, { icon: "paperclip", words: "unfold", label: words.attach, onPress: openPicker }),
-        h(Native, {
-          key: "picker",
-          mount(el: HTMLElement, own: Life) {
-            const input = el.ownerDocument.createElement("input");
-            input.type = "file";
-            input.multiple = true;
-            input.accept = ACCEPT;
-            input.hidden = true;
-            input.tabIndex = -1;
-            input.className = "orbit-chat-file-input";
-            el.append(input);
-            picker = input;
-            own.on(input, "change", () => {
-              const picked = filesOfList(input.files as never);
-              input.value = "";
-              if (picked.length) void ingest(picked);
-            });
-            own.own(() => {
-              if (picker === input) picker = null;
-              input.remove();
-            });
-          },
-        }),
       ];
 
       return [
-        h(ActionRow, { label: words.acts }, items),
+        items.length > 0 && h(ActionRow, { label: words.acts }, items),
         ...warnings,
       ];
     },
