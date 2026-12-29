@@ -573,7 +573,7 @@ export abstract class View {
     }
     return h(EditableWord, { name: this.nameOf(name), ...(said && { value: said }), missing, change: { slip: (close: () => void) => this.opened(name, close) } });
   }
-  factRow(said: Name, stateProp: Property | null, whereProp: Property | null, lines: readonly Line[] = [], lineWords?: (line: Line) => Words): { readonly child: Child; readonly attached: ReadonlySet<string> } {
+  factRow(said: Name, stateProp: Property | null, whereProp: Property | null, lines: readonly Line[] = [], lineWords?: (line: Line) => Words, extra: readonly Property[] = []): { readonly child: Child; readonly attached: ReadonlySet<string> } {
     return buildFactRow({
       fields: this.source.data.fields,
       workspace: this.workspace,
@@ -595,7 +595,7 @@ export abstract class View {
         check();
         life.own(life.size(host, check));
       },
-    }, said, stateProp, whereProp, lines, lineWords);
+    }, said, stateProp, whereProp, lines, lineWords, extra);
   }
   facts(names: readonly string[], label: Words = words.facts): Child {
     const values = this.source.values(), properties = names.map((name): Property => {
@@ -638,7 +638,7 @@ export abstract class View {
     }), ...more]);
     return iconOnly ? h(UnfoldingAction, { key: "add", icon: "plus", words: "icon", label, onPress }) : h(Button, { key: "add", icon: "plus", label, onPress });
   }
-  begin(_name: string): void {}
+  begin(_name?: string): void {}
   offers(name: string, parts: readonly Part[]): boolean {
     const field = this.source.data.fields[name], add = parts.find(part => part.name === name)?.data.add;
     if (parts.some(part => part.name === name && part.data.edit)) return true;

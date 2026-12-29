@@ -109,6 +109,8 @@ export function external(context:Context,pending:Pending,lib:Library,notes:Writi
       if(!rows.length) failed("none");
       const vault=context.use(files,turn);
       const seen=replace && vault.get(path)?await lib.readVisible(path,turn):null;
+      const allowed=turn.may(exportReferences,{path,...of && {of},replace:seen!==null},"permission");
+      if(!allowed.yes) throw new Refusal(allowed.code,allowed.says);
       if (seen===undefined || lib.privacy(path,turn)!=="shared" || !await vault.write(path,seen,serialize(rows.map(info),/\.bib$/i.test(path)))) failed("exists");
       return {path,count:rows.length};
     }}

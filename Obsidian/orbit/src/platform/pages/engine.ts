@@ -85,7 +85,7 @@ interface Page {
   written: ReadonlyMap<Pane, Written> | undefined;
   turnWords: { readonly before: string; readonly own: ReadonlyMap<ManagedPane, string> } | undefined;
   readonly leaving: Set<Leaving>;
-  composed: { readonly pane: Pane; readonly typed: boolean } | undefined;
+  composed: { readonly pane: Pane; readonly typed: EditSource } | undefined;
   base: string | undefined;
   joined?: boolean;
   superseded?: boolean;
@@ -115,6 +115,13 @@ interface Plan {
 const MAX_ROUNDS = 24;
 const OTHER: Origin = { is: "other" };
 const TYPED: Origin = { is: "typed" };
+export type EditSource = boolean | "pasted" | "history";
+
+function editOrigin(source: EditSource): Origin {
+  if (source === "pasted") return { is: "typed", pasted: true };
+  if (source === "history") return { is: "typed", history: true };
+  return source ? TYPED : OTHER;
+}
 const CARRIER: Origin = { is: "carrier" };
 
 function isValidPagePath(path: string): string | null {
@@ -245,11 +252,11 @@ export class PagesEngine {
     if (mapped.length) this.#typed.set(pane, mapped); else this.#typed.delete(pane);
   }
 
-  onPaneEdited(path: string, pane: Pane, text: string, typed: boolean, isComposing: boolean, before?: () => string): void {
+  onPaneEdited(path: string, pane: Pane, text: string, typed: EditSource, isComposing: boolean, before?: () => string): void {
     const clean = isValidPagePath(path);
     if (!clean || this.isInTurn(clean)) return;
     const page = this.#page(clean);
-    const isTyped = typed && page.composed?.typed !== false;
+    const source = page.composed?.typed === false || !typed ? false : page.composed?.typed === "pasted" ? "pasted" : typed;
     const was = this.#paneKnown.get(pane) ?? before?.();
     if (typed) this.#rememberTyped(pane);
     if (was !== undefined && !page.composed) {
@@ -261,9 +268,9 @@ export class PagesEngine {
     this.#paneKnown.set(pane, text);
     this.#paneTick.set(pane, ++this.#tick);
     this.#pushHistory(pane, text);
-    page.composed = isComposing ? { pane, typed: isTyped } : undefined;
+    page.composed = isComposing ? { pane, typed: source } : undefined;
     if (!isComposing) {
-      this.#rest.schedule(clean, text, isTyped ? TYPED : OTHER, false);
+      this.#rest.schedule(clean, text, editOrigin(source), false);
       this.#clearDrafts(page);
     }
   }
@@ -273,7 +280,7 @@ export class PagesEngine {
     if (!page) return;
     const { composed } = page;
     page.composed = undefined;
-    if (composed) this.#rest.schedule(page.path, this.#paneKnown.get(composed.pane)!, composed.typed ? TYPED : OTHER, false);
+    if (composed) this.#rest.schedule(page.path, this.#paneKnown.get(composed.pane)!, editOrigin(composed.typed), false);
     this.#clearDrafts(page);
     for (const wake of [...page.wakes]) wake();
     const origin = page.waiting;

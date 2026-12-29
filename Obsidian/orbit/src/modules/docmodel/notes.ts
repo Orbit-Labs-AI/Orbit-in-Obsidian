@@ -31,7 +31,7 @@ interface Link { readonly tree: MarkdownTree; readonly steps: Step[] | null; rep
 interface Live { path: string; tree: MarkdownTree; readonly past: Link[]; readonly marks: WeakMap<Pane, Edited>; readonly drafts: Set<Draft>; readonly standing: Map<string, Standing>; readonly told: WeakMap<MarkdownTree, Version>; readonly times: Map<string, number> }
 
 type Made = Plan | { readonly refused: readonly Refused[] }
-interface Job { readonly rawBack?: readonly Change[] | undefined; readonly by: By; readonly check?: CheckNote | undefined; readonly module: string; readonly key?: string | undefined; readonly request: string; readonly quiet?: boolean; readonly dryRun?: boolean | undefined; readonly ends?: string; readonly life?: AbortSignal | undefined; ask?(): void; askFor?(tree: MarkdownTree, changes: readonly Change[], at: Version): Refused | (() => void) | null }
+interface Job { readonly rawBack?: readonly Change[] | undefined; readonly by: By; readonly check?: CheckNote | undefined; readonly module: string; readonly key?: string | undefined; readonly request: string; readonly quiet?: boolean; readonly dryRun?: boolean | undefined; readonly ends?: string; readonly life?: AbortSignal | undefined; ask?(before?: string, after?: string): void; askFor?(tree: MarkdownTree, changes: readonly Change[], at: Version): Refused | (() => void) | null }
 
 export const asWritten = (path: string, { version, back, saved, already, wrote, kept }: Yes): NoteWritten => ({ path, version, back, saved, already, ...(wrote && { wrote }), ...(kept && { kept }) })
 const characters = ({ tree, past }: Live) => past.reduce((sum, link) => sum + link.tree.text.length, tree.text.length)
@@ -264,7 +264,7 @@ export class Notes {
       })
   }
   /** For modules that work their changes out from the text of the moment. The same checks, except those of their own regions. */
-  async write({ path, by, key, module, undo, work, life, check, ask, askFor, make, rawBack }: WriteRequest): Promise<Patched> {
+  async write({ path, by, key, module, undo, work, life, check, ask, askFor, make, rawBack, dryRun }: WriteRequest): Promise<Patched> {
     const encoded = rawBack === undefined ? undefined : Array.isArray(rawBack) ? encodeBack(rawBack) : null
     if (encoded === null) return { ok: false, version: null, refused: [{ edit: 0, why: "changed" }] }
     const others = () => this.#host.guards().filter(({ owner }) => owner !== module)
@@ -273,15 +273,15 @@ export class Notes {
       if (!edits) return { edit: 0, why: "spills" }
       return edits.length ? () => askFor(edits, at) : null
     }
-    return this.#write(path, { by, key, module, check, quiet: undo === "none", life, ask, askFor: permit, rawBack: encoded ? JSON.parse(encoded) : undefined, request: hash(JSON.stringify(["write", module, undo, work, ...(encoded ? [encoded] : [])]), 10) },
+    return this.#write(path, { by, key: dryRun ? undefined : key, dryRun, module, check, quiet: undo === "none", life, ask, askFor: permit, rawBack: encoded ? JSON.parse(encoded) : undefined, request: hash(JSON.stringify(["write", module, undo, work, ...(encoded ? [encoded] : [])]), 10) },
       (live, prepareRaw) => checked(live.tree, make(live.tree, this.#version(live)), others(), prepareRaw))
   }
 
   /** A whole new note, or nothing. After a crash the same key finds the note that it has made. */
-  async create({ path, by, key, module, work, text, put, check }: CreateRequest): Promise<Patched> {
+  async create({ path, by, key, module, work, text, raw, put, check }: CreateRequest): Promise<Patched> {
     return this.#alone(key, async () => {
       check?.(path)
-      const { intents, exists, guards } = this.#host, request = hash(JSON.stringify(["create", module, work, text]), 10), tree = parse(text), digest = digestOf(tree)
+      const { intents, exists, guards } = this.#host, request = hash(JSON.stringify(["create", module, work, text, ...(raw === undefined ? [] : [raw])]), 10), tree = parse(text), digest = digestOf(tree)
       const no = (why: Why, use?: string): No => ({ ok: false, version: null, refused: [{ edit: 0, why, ...(use !== undefined && { use }) }] })
       const old = key === undefined ? undefined : intents.get(key)
       const keep = async (state: Intent["state"]) => { if (key !== undefined) await intents.set(key, { path, file: null, request, was: "", version: digest, back: [], state }) }
@@ -289,11 +289,12 @@ export class Notes {
         const now = await this.now(path, by, check)
         return { ok: true, version: now.ok ? now.version : digest as Version, changes: [], back: [], saved: true, already, ...(already && { wrote: digest as Version }) }
       }
+      if (raw !== undefined && (typeof raw !== "string" || JSON.stringify(raw).length > rawBackLimit || new FileText(raw).text !== text)) return no("broken")
       if (old && (old.request !== request || old.path !== path)) return no("reused")
       if (old?.state === "saved") return stands(true)
       if (exists(path)) {
         if (!old) return no("exists")
-        if ((await this.#read(path)) !== text) return no("conflict")
+        if (raw === undefined ? (await this.#read(path)) !== text : (await this.#host.disk(path)) !== raw) return no("conflict")
         await keep("saved")
         return stands(true)
       }
@@ -301,7 +302,7 @@ export class Notes {
       const kept = guards().find(({ owner, regions }) => owner !== module && [...regions(tree)].length > 0)
       if (kept) return no("managed", kept.use)
       await keep("meant")
-      if (!(await put(path, text))) return no("exists")
+      if (!(await put(path, raw ?? text))) return no("exists")
       await keep("saved")
       return stands(false)
     })
@@ -403,13 +404,14 @@ export class Notes {
         const { made } = last
         if ("refused" in made) return no(...made.refused)
         const { changes, moves, after, back } = made, version = digestOf(after), isDone = after.text === tree.text
+        if (!isDone) job.ask?.(tree.text, after.text)
         const permit = isDone ? null : job.askFor?.(tree, changes, at)
         if (permit && typeof permit !== "function") return no(permit)
         permit?.()
         const confirm = () => {
           try {
             check?.(now.path)
-            job.ask?.()
+            job.ask?.(tree.text, after.text)
             permit?.()
           } catch (error) {
             refusedAtFile = true

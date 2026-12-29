@@ -115,9 +115,10 @@ const EN_MONTHS = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep"
 const EN_MONTHS_LONG = ["January", "February", "March", "April", "May", "June", "July", "August", "September", "October", "November", "December"];
 
 const NEAR = 7;
-export function dayWords(day: string, today: string): Words {
+/** The one short way to write a day in a list: Today, Thu 31 Dec, 5 Jan, and the year only where it could be mistaken. */
+export function dayWords(day: string, today: string = localDay(Date.now())): Words {
   const away = daysBetween(today, day), at = new Date(`${day}T12:00:00`), year = saysYear(day, today);
-  if (Math.abs(away) < 2) return [formatDay(day, "zh", { base: today }), formatDay(day, "en", { base: today })];
+  if (Math.abs(away) < 2) return [formatDay(day as Day, "zh", { base: today as Day }), formatDay(day as Day, "en", { base: today as Day })];
   const say = (locale: string) => new Intl.DateTimeFormat(locale, { month: "short", day: "numeric", ...away > 0 && away < NEAR && { weekday: "short" }, ...year && { year: "numeric" } }).format(at);
   return [say("zh-CN"), say("en-GB")];
 }

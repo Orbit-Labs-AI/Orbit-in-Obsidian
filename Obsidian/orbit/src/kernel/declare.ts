@@ -183,8 +183,8 @@ export interface Way {
   readonly id?: string; readonly kind: "command" | "menu" | "ribbon" | "link" | "button"; readonly invokes: Operation; readonly input?: Json;
   readonly at?: string; readonly group?: "open" | "change" | "copy" | "danger"; readonly order?: number; readonly icon?: string;
   readonly name?: Words; readonly when?: When; readonly replaces?: readonly string[];
-  /** Offered only while a note is open; its operation gets the note as `path` if it takes one. */
-  readonly needs?: "note";
+  /** `note`: offered only while a note is open; its operation gets the note as `path` if it takes one. `link`: only while the cursor is in a line of the note that is one link; it gets `path` and `line`, from 1. */
+  readonly needs?: "note" | "link";
   readonly readOld?: (params: Readonly<Record<string, string>>, workspace: "solo" | "team") => Readonly<Record<string, string>> | null;
   /** In the menu of a file or of several: offered only if one of them is such a thing. */
   readonly only?: readonly ("note" | "folder" | "other")[];
@@ -239,7 +239,7 @@ export interface Pane {
 export interface PageNow { readonly path: string; readonly raw: string; readonly panes: readonly Pane[] }
 export type RequestVia = "window" | "note" | "agent";
 export type Origin =
-  | { readonly is: "typed" }
+  | { readonly is: "typed"; readonly pasted?: true; readonly history?: true }
   | { readonly is: "orbit"; readonly by: By; readonly module: string; readonly via?: RequestVia }
   | { readonly is: "carrier" }
   | { readonly is: "other" };
@@ -270,6 +270,7 @@ export interface FileInfo {
 }
 
 export interface Files {
+  readonly notes?: number;
   all(): Iterable<FileInfo>;
   get(path: string): FileInfo | undefined;
   read(path: string): Promise<string>;
@@ -293,6 +294,7 @@ export const filesChanged: Signal<FileChange> = signal<FileChange>("host.filesCh
 
 export const pages = service<Pages>("host.pages", { en: "Notes cannot be read or written here.", zh: "当前无法读写笔记。" }, ["docmodel"]) as Service<Pages> & { readonly only: readonly ["docmodel"] };
 
+
 export type Says<T> =
   0 extends 1 & T ? Readonly<Record<string, Words | undefined>>
   : [T] extends [boolean] ? { readonly on: Words; readonly off: Words }
@@ -306,7 +308,7 @@ export interface Setting<T = any> extends Meta {
   readonly locks?: readonly T[];
   readonly for: "team" | "person" | "device"; readonly private?: true; readonly level: "main" | "advanced"; readonly words?: readonly Words[];
   readonly when?: When; readonly restarts?: true; readonly replaces?: readonly { readonly key: string; readonly read?: (old: Json) => T | undefined }[];
-  readonly agent?: "may" | "asks";
+  readonly agent: "may" | "asks";
 }
 export const setting = <T, const M extends Meta = Meta>(spec: Omit<Setting<T>, "kind" | "normal" | "type" | "locks"> & { type: Type<T>; normal: NoInfer<T>; locks?: readonly NoInfer<T>[] } & M): Setting<T> & M => ({ ...spec, kind: "setting" });
 export interface Contract {
@@ -320,6 +322,7 @@ export interface Contract {
   readonly needs?: readonly Contract[];
   readonly uses?: readonly Service[];
   readonly reads?: readonly AnyCollection[];
+  readonly writeReads?: readonly AnyCollection[];
   readonly collections?: readonly AnyCollection[];
   readonly operations?: Readonly<Record<string, Operation>>;
   readonly events?: readonly Event<any>[];

@@ -363,10 +363,11 @@ test("six test groups partition every file discovered by Obsidian/orbit/scripts/
 
   assert.equal(seen.size, expected.length);
   assert.deepEqual([...seen.keys()].sort(), expected);
-  assert.deepEqual(groups["ui-1"], ["test/ui/page-actions.test.ts"]);
-  assert.deepEqual(groups["ui-2"], ["test/ui/page-parts.test.ts"]);
-  assert.equal(seen.get("test/ui/page-layers.test.ts"), "ui-3");
-  assert.equal(seen.get("test/ui/page-views.test.ts"), "ui-3");
+  assert.equal(seen.get("test/ui/proofs/actions.test.ts"), "ui-1");
+  assert.equal(seen.get("test/ui/proofs/parts.test.ts"), "ui-2");
+  assert.equal(seen.get("test/ui/proofs/window.test.ts"), "ui-3");
+  assert.ok(groups["ui-1"].every(file => file.startsWith("test/ui/proofs/")));
+  assert.ok(groups["ui-2"].every(file => file.startsWith("test/ui/proofs/")));
   assert.equal(seen.get("test/ui/chrome.test.ts"), "ui-3");
   assert.equal(seen.get("test/ui/gallery.test.ts"), "ui-3");
   assert.equal(seen.get("test/registry/check.test.ts"), "rest");
@@ -538,7 +539,6 @@ test("verify executes title, range, license, syntax, build, docs, registry, type
       selectPackageTests: options.selectPackageTests ?? (() => []),
       writeOutput: (key, value) => outputs.push(`${key}=${value}`),
       git: (...args) => {
-        if (args[0] === "rev-parse") return args.at(-1) === "HEAD" ? "current" : options.newest ?? "current";
         if (args[0] === "merge-base") return (args[2] === "prhead99" ? "forkbase77" : "base123") + "\n";
         if (args[0] === "ls-files") return [...repoFiles, ...(options.extraFiles ?? [])].join("\0") + "\0";
         if (args[0] === "diff") return changed.join("\0") + "\0";
@@ -644,8 +644,7 @@ test("verify executes title, range, license, syntax, build, docs, registry, type
   assert.ok(!bootstrap.steps.some(step => step.startsWith("run:node --test") || step.startsWith("npm:test")));
   assert.ok(runRecorded(["README.md"], { phase: "group", group: "1", mode: "full",
     env: { ...marker, CI_ROUND_OUT: "out" } }).steps.some(step => step.includes("kit/beta/test/display.test.mjs")));
-  const stale = runRecorded(["scripts/ci.mjs"], { phase: "fast", env: marker, newest: "other" });
-  assert.deepEqual(stale, { steps: [], outputs: ["stale=true"] });
+  assert.deepEqual(runRecorded(["scripts/ci.mjs"], { phase: "fast", env: marker }).outputs, roundOutputs);
 
   const affectedUiSet = [
     "test/modules/b.test.ts",
@@ -1147,12 +1146,14 @@ test("PR_HEAD on a merge commit verifies PR commits against fork base and checks
   });
 
   assert.notEqual(forkBase, nextHead);
-  const pushCalls = runVerify({ GITHUB_EVENT_NAME: "push", PR_BASE: nextHead, PR_HEAD: "", PR_TITLE: "" });
+  const newer = git("commit-tree", "HEAD^{tree}", "-p", "HEAD", "-m", "chore(repo): advance next during checkout");
+  git("update-ref", "refs/remotes/origin/next", newer);
+  const pushCalls = runVerify({ GITHUB_EVENT_NAME: "push", GITHUB_REF: "refs/heads/ci/next", PR_BASE: nextHead, PR_HEAD: "", PR_TITLE: "" });
   assert.deepEqual(pushCalls, [
     "run check:docs", "run check:registry", "run typecheck", "run check:boundaries", "run check:craft",
     "run build -- --out TMP", "run check:budgets",
     `output:test_groups=${JSON.stringify(linuxParts)}`, "output:test_mode=full", "output:windows_checks=false"
-  ], "a docs-only push rechecks the merged product and schedules all Linux shares, without a PR title");
+  ], "a docs-only marker checks its own commit and schedules every Linux share even after next advances");
   assert.deepEqual(localCalls, ["run check:docs", "run check:registry", "output:test_groups=[]", "output:test_mode=inline", "output:windows_checks=false"]);
   assert.deepEqual(hostedCalls, [
     "ci --ignore-scripts --no-audit --no-fund",
@@ -1467,7 +1468,7 @@ test("workflows enforce read-only permissions, pinned actions, full-history chec
   assert.match(workflow, /PR_HEAD:\s*\$\{\{\s*github\.event\.pull_request\.head\.sha\s*\}\}/);
   assert.match(workflow, /PR_TITLE:\s*\$\{\{\s*github\.event\.pull_request\.title\s*\}\}/);
   assert.match(jobBlocks.fast, /fetch-depth:\s*0/);
-  assert.match(jobBlocks.fast, /stale:\s*\$\{\{\s*steps\.check\.outputs\.stale\s*\}\}/);
+  assert.doesNotMatch(jobBlocks.fast, /\bstale\b/);
   assert.match(jobBlocks.fast, /run:\s*node scripts\/ci\.mjs --phase fast/);
   assert.match(jobBlocks.fast, /runs-on:\s*ubuntu-latest/);
   assert.match(jobBlocks.fast, /test_groups:\s*\$\{\{\s*steps\.check\.outputs\.test_groups\s*\}\}/);
@@ -1520,8 +1521,9 @@ test("workflows enforce read-only permissions, pinned actions, full-history chec
   assert.match(daily.jobBlocks["package-tests"], new RegExp(`group:\\s*\\[${PACKAGE_TEST_GROUPS.join(", ")}\\]`));
   assert.match(daily.jobBlocks["package-tests"], /run:\s*node scripts\/ci\.mjs --phase group/);
 
-  auditWorkflow("windows-app.yml", appWorkflow, 1, 2, 10, 1);
+  auditWorkflow("windows-app.yml", appWorkflow, 1, 3, 10, 2);
   assert.match(appWorkflow, /- name: Run packaged app checks\n        timeout-minutes: 8\n/);
+  assert.match(appWorkflow, /windows-app\.mjs\n      - name: Run the installer on synthetic vaults\n        if: matrix\.shard == 1\n        timeout-minutes: \d+\n        shell: bash\n        run: node Obsidian\/orbit\/test\/e2e\/installer-app\.mjs "\$RUNNER_TEMP\/orbit"\n      - name: Run packaged app checks\n/);
   assert.match(appWorkflow, /^on:\n  workflow_call:\n    inputs:\n      artifact_name:\n        required: true\n        type: string\n\n/m);
   assert.match(appWorkflow, /actions\/download-artifact@[a-f0-9]{40}[^\n]*\n        with:\n          name: \$\{\{ inputs\.artifact_name \}\}/);
   assert.match(packageWorkflow, /outputs:\n      artifact_name: \$\{\{ steps\.stage\.outputs\.artifact_name \}\}/);
@@ -1697,7 +1699,6 @@ test("workflows enforce read-only permissions, pinned actions, full-history chec
     draft = false,
     deleted = false,
     forced = false,
-    stale = false,
     action,
     label = undefined,
     labels = ["state: ready"],
@@ -1732,8 +1733,7 @@ test("workflows enforce read-only permissions, pinned actions, full-history chec
         outputs: {
           test_groups: fastResult === "success" ? testGroups : "",
           test_mode: fastResult === "success" ? testMode : "",
-          windows_checks: fastResult === "success" ? windowsChecks : "",
-          stale: stale ? "true" : ""
+          windows_checks: fastResult === "success" ? windowsChecks : ""
         }
       }
       : { result: "skipped", outputs: { test_groups: "", test_mode: "", windows_checks: "" } };
@@ -1799,7 +1799,6 @@ test("workflows enforce read-only permissions, pinned actions, full-history chec
     { ...cross, packageTestsRuns: true });
   assert.equal(simulateWorkflow({ ...request, cancelled: true }).verifyRuns, false);
   assert.deepEqual(simulateWorkflow({ eventName: "push" }), real);
-  assert.deepEqual(simulateWorkflow({ eventName: "push", stale: true }), { ...skipped, group: real.group, fastRuns: true });
   for (const mode of [full, affected]) {
     assert.deepEqual(simulateWorkflow({ eventName: "push", ...mode }), { ...real, packageTestsRuns: true });
   }

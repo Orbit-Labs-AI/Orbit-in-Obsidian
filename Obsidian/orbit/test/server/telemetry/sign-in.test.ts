@@ -6,6 +6,7 @@ import { caps } from "../../../server/telemetry/server.ts";
 import { lock, markOf, traceOf } from "../../../server/telemetry/settings.ts";
 import { route } from "../../../src/shared/usage.ts";
 import { ask, send, signIn, text, words, world } from "./http.ts";
+import { inTime } from "../../kit/timing.ts";
 
 /** Long enough for a busy machine. Behind sixty guesses in one line it was fourteen seconds. */
 const soon = 4_000;
@@ -53,7 +54,8 @@ test("a stranger who tries one phrase after the other doesn't keep the right one
   going = false;
   await Promise.all(strangers);
   strictEqual(got.status, 303);
-  ok(ms < soon && tried >= strangers.length, "It took " + Math.round(ms) + " ms beside " + tried + " guesses");
+  ok(tried >= strangers.length, tried + " guesses");
+  inTime(ms, soon, "Signing in beside " + tried + " guesses");
 });
 
 test("who hangs up, sends too much or nothing at all doesn't keep the maintainer out", { tags: ["telemetry.send"] }, async t => {
@@ -86,7 +88,7 @@ test("a wrong phrase that passes the mark is hashed once, however often it comes
   strictEqual(await attempts.judge(one, phrase, here), "wrong");
   const many = await timed(Promise.all(Array.from({ length: 500 }, () => attempts.judge(one, phrase, here))));
   deepStrictEqual([...new Set(many.got)], ["wrong"]);
-  ok(many.ms < 500, Math.round(many.ms) + " ms");
+  inTime(many.ms, 500, "Refusing one phrase 500 times");
   strictEqual(await attempts.judge(words, phrase, here), "right");
 
   const full = await Promise.all(others.map(other => attempts.judge(other, phrase, here)));
@@ -103,7 +105,7 @@ test("only so many wrong phrases are remembered, and the oldest is forgotten fir
 test("who has hung up leaves the line before any work is done", { tags: ["telemetry.send"] }, async () => {
   const attempts = new Attempts(), [first, ...gone] = lucky(4) as [string, ...string[]], one = await timed(attempts.judge(first, phrase, here));
   const left = await timed(Promise.all(gone.map(other => attempts.judge(other, phrase, () => true))));
-  ok(left.ms < one.ms, Math.round(left.ms) + " ms for three who left, " + Math.round(one.ms) + " for one who stayed");
+  inTime(left.ms, one.ms, "Passing over three who left");
   strictEqual(await attempts.judge(words, phrase, () => true), "wrong");
 });
 

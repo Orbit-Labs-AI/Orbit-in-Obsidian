@@ -1,8 +1,9 @@
 import {
-  collection, command, contract, flag, key, list, maybe, moment, one, operation, setting, settingsPart, shape, text, whole, writes,
+  collection, command, contract, flag, give, key, list, maybe, moment, one, operation, setting, settingsPart, shape, text, whole, writes,
 } from "../kernel/index.ts";
 import type { Json, Key, Name, Setting } from "../kernel/index.ts";
 import type { Kind } from "./inbox.ts";
+import { reportSources } from "./old-records.ts";
 import { banners } from "./services.ts";
 
 export const limits = { remembered: 5_000, atOnce: 500, sources: 100, title: 120, line: 500, gatherSeconds: 3, reviewSeconds: 120, threadMinutes: 5 } as const;
@@ -234,7 +235,10 @@ export const groupMinutes = setting({
   name: { zh: "同类通知合并间隔", en: "Group repeated notifications" }, what: { zh: "将同一成员在设定时间窗口内（5 至 240 分钟）对同一篇笔记的连续修改合并为一条通知，避免高频编辑产生过多提醒。", en: "Combines repeated edits by the same member on one note within this time window (5 to 240 minutes) into a single notification." },
   says: { some: { zh: "同一篇笔记在 {<n> 分钟}内的多次修改，只通知我一次。", en: "Several edits of one note within {<n> minutes} make one notification." } },
   words: [{ zh: "合并 折叠 防打扰 连续通知 刷屏", en: "group fold coalesce minutes spam repeated alerts" }, { zh: "别人改一次弹十条通知", en: "getting too many notifications for rapid edits" }],
-  replaces: [{ key: "team/orbit-notify/setting/foldMinutes", read: old => typeof old === "number" ? Math.min(240, Math.max(5, Math.round(old))) : undefined }],
+  replaces: [
+    { key: "team/orbit-notify/setting/foldMinutes", read: old => typeof old === "number" ? Math.min(240, Math.max(5, Math.round(old))) : undefined },
+    { key: "personal/orbit-notify/setting/foldMinutes", read: old => typeof old === "number" ? Math.min(240, Math.max(5, Math.round(old))) : undefined },
+  ],
 });
 
 export const quietHours = setting({
@@ -252,7 +256,7 @@ export const notifyModule = contract({
   collections: [here, told],
   operations: { checkBanners, confirmTest, rememberTold, openSystemSettings, testBanner, withdrawTold },
   settings: [agents, comments, decisions, edits, groupMinutes, mentions, quietHours, reviews, systemBanners, tasks],
-  gives: [mobileBanners, command(testBanner, { icon: "bell-ring", replaces: [
+  gives: [mobileBanners, give(reportSources, { id: "notify.personal-reports", feature: "notify.personal-device-migration", data: {} }), command(testBanner, { icon: "bell-ring", replaces: [
     "team/orbit-notify/command/send-test-banner", "personal/orbit-notify/command/send-test-banner", "team/orbit-notify/command/request-permission", "team/orbit-notify/command/retry-banners",
   ] }), checkLine],
   skill: {

@@ -1,4 +1,3 @@
-import type { Kind } from "../contracts/component.ts";
 import { read, type Knows } from "./block/read.ts";
 import { write } from "./block/write.ts";
 import type { LinkForm } from "../contracts/embed.ts";
@@ -7,7 +6,7 @@ export type ItemKey = `${string}:${string}`;
 type Key = ItemKey;
 import { nameOf } from "./markdown/place.ts";
 import type { Block, MarkdownTree } from "./markdown/tree.ts";
-import { dress, isUnit } from "./markdown/units.ts";
+import { isUnit } from "./markdown/units.ts";
 
 const ITEM_KINDS = new Set(["task", "decision", "review", "project", "thread", "message", "comment"]);
 const LEGACY_HOSTS = new Set(["orbit-board", "orbit-decisions", "orbit-comments"]);
@@ -121,13 +120,9 @@ export function itemTitle(title: string): string {
   return title.replace(/\r\n?|\n/g, " ").trim();
 }
 
-export function writeItemMarkdown(item: Key, title: string, form: "link" | "card" | Kind = "link", prefix = ""): string {
+export function writeItemMarkdown(item: Key, title: string, form: "link" | "card" = "link"): string {
   const words = itemTitle(title) || "Item";
-  if (typeof form !== "string") {
-    const body = write({ kind: form, title: words, values: { id: item }, inputs: {}, at: {}, written: {}, findings: [], complete: 2 }, null);
-    return dress("```orbit\n" + body + "\n```", prefix);
-  }
-  const label = words.replace(/[\\[\]]/g, "\\$&");
+  const label = words.replace(/[\\[\]|]/g, "\\$&");
   const url = writeItemAddress(item);
   if (form === "card") return `[${label}](${url} "card")`;
   return `[${label}](${url})`;
@@ -209,7 +204,7 @@ export function findItemLinks(tree: MarkdownTree, blocks?: Knows): FoundItemLink
         item: parsed.item,
         kind: parsed.kind,
         form,
-        label: part.label.replace(/\\([\\[\]])/g, "$1"),
+        label: part.label.replace(/\\([\\[\]|])/g, "$1"),
         prefix: tree.prefix(block),
         from: part.from,
         to: part.to,

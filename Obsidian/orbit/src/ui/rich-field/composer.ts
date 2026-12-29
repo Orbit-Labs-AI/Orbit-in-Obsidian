@@ -2,7 +2,6 @@ import type { Question, UnheardEntry } from "./drafts.ts";
 import type { OrbitField } from "./field.ts";
 import { setAccessibleLabel } from "./frame.ts";
 import { setIcon } from "./internals.ts";
-import { lapsedOf, picksOf } from "./picks.ts";
 import type { ActionButton } from "./ports.ts";
 import type { Asked, AtWork, Composer, ComposerOptions, FieldHost, Picked, SettleResult, Trigger } from "./types.ts";
 import { FIELD_WORDS, say } from "./words.ts";
@@ -12,9 +11,6 @@ const LATE_QUESTION_MS = 400;
 /** A second press that was still meant for Send ends nothing. */
 const MEANT_MS = 500;
 
-const pickNames = (picks: readonly Picked[]): string =>
-  picks.map(({ id, value }) => `${id} ${value}`).join("\n");
-
 export class OrbitComposer extends Writer implements Composer {
   protected readonly action = "send";
   readonly el: HTMLElement;
@@ -22,7 +18,6 @@ export class OrbitComposer extends Writer implements Composer {
   readonly #send: HTMLButtonElement;
   readonly #show: BarRenderer;
   readonly #strip: HTMLElement;
-  #drawn = "";
   #question: Question | undefined;
   #work: AtWork | null = null;
   #endsSince: number | null = null;
@@ -66,7 +61,7 @@ export class OrbitComposer extends Writer implements Composer {
     }
     this.#send = this.#button(foot, {
       label: options.sendLabel ?? say(FIELD_WORDS.send, this.language),
-      primary: true,
+      primary: options.sendTone !== "quiet",
       onClick: () => {
         if (this.#endsSince === null) void this.send();
         else if (this.clock.now() - this.#endsSince > MEANT_MS) this.#work?.stop();
@@ -124,31 +119,8 @@ export class OrbitComposer extends Writer implements Composer {
     const label = ends?.label ?? (field.empty && sendEmpty ? sendEmpty : sendLabel);
     if (this.#send.textContent !== label) this.#send.setText(label);
     this.#send.disabled = away || (state === "empty" && !sendEmpty && !ends);
-    this.#drawStrip();
+    this.drawStrip(field, this.#strip, this.#send);
     this.say(this.#show);
-  }
-
-  #drawStrip(): void {
-    const { field } = this, { state } = field.view;
-    // This runs at every key, and joining the text costs more the longer it is: only a trigger that looks at it pays, once.
-    let whole: string | undefined;
-    const lines = [...this.shared.triggers].flatMap(trigger => {
-      if (!trigger.strip) return [];
-      const own = (picks: readonly Picked[]): readonly Picked[] => picks.filter(pick => pick.trigger === trigger.id);
-      const now = { get text() { return whole ??= field.text; }, picks: own(picksOf(state)), lapsed: own(lapsedOf(state)) };
-      const key = trigger.going ? trigger.going(now) : pickNames(now.picks);
-      return key ? [{ trigger, now, key }] : [];
-    });
-    const all = lines.map(({ trigger, key }) => `${trigger.id} ${key}`).join("\n");
-    if (all === this.#drawn) return;
-    this.#drawn = all;
-    this.#strip.empty();
-    const change = (id: string, value: string): void => {
-      this.revalue(this.field.view, id, value);
-      this.life.after(0, () => { if (this.el.doc.activeElement === this.el.doc.body) this.field.view.focus(); });
-    };
-    for (const { trigger, now } of lines) trigger.strip!(now.picks, this.#strip.createDiv(), change, now);
-    if (lines.length && this.field.view.hasFocus) this.life.after(0, () => this.#send.scrollIntoView({ block: "nearest" }));
   }
 
   #of(picks: readonly Picked[]): [Trigger, readonly Picked[]][] {
@@ -273,8 +245,10 @@ export class OrbitComposer extends Writer implements Composer {
   }
 
   protected sent(): void {
-    const win = this.el.ownerDocument.defaultView;
-    if (win) this.el.dispatchEvent(new win.Event("orbit-sent", { bubbles: true }));
+    const { ownerDocument: doc } = this.el, win = doc.defaultView;
+    if (!win) return;
+    this.el.dispatchEvent(new win.Event("orbit-sent", { bubbles: true }));
+    if (!win.matchMedia("(hover: none)").matches) this.life.after(0, () => { if (doc.activeElement === doc.body) this.field.view.focus(); });
   }
 
   override onunload(): void {

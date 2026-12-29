@@ -8,7 +8,7 @@ import { offer, Orbit, updateSettings } from "../../../src/kernel/index.ts";
 import { Device, World } from "../../kit/world/world.ts";
 import { domHost } from "../../ui/dom-host.ts";
 import { Pages } from "../../ui/shell/pages.ts";
-import { forgeModules } from "./fixture.ts";
+import { asMaintainer, forgeModules } from "./fixture.ts";
 import { FakeGitHub, repo, response } from "./fake-github.ts";
 
 const keys = { alice: "synthetic-first-entry", bob: "synthetic-second-entry" };
@@ -57,7 +57,7 @@ async function setup(t: TestContext, { team = false, from }: { team?: boolean; f
   }
   let entry = await open("alice");
   t.after(() => device.close());
-  if (!from) await world.finish(me().call(createProject, { name: "Tools", repositories: [repo] }));
+  if (!from) await asMaintainer(device.orbit, () => world.finish(me().call(createProject, { name: "Tools", repositories: [repo] })));
   const change = (name: keyof typeof keys | null) => entry.change(name && keys[name], me(), device.orbit.press());
   const connect = async (name: keyof typeof keys = "alice") => {
     const result = await world.finish(change(name));

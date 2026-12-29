@@ -116,14 +116,14 @@ async function broken(from = says(), left = 2): Promise<Device> {
   return device;
 }
 
-test("my own agent and named tools start at Send; one yes covers other people's agents", { tags: ["agent.offer"] }, async () => {
+test("my own agent starts at Send, while other people’s agents and external tools need confirmation", { tags: ["agent.offer"] }, async () => {
   const device = new Device();
   assert.equal(done(await send(device, says({ to: [mine] }))).asked.length, 1);
   assert.equal(device.asked.length, 0);
   await send(device, says({ key: "k2", to: [bob, mine, yining], about: [here, exa] }));
   await send(device, says({ key: "k3", to: [mine], about: [here, exa] }));
-  assert.deepEqual(device.asked.map(({ asks: all }) => all.length), [3]);
-  assert.deepEqual(device.asked[0]!.terms[0]!.tools, [{ tool: "exa", to: "exa.ai" }]);
+  assert.deepEqual(device.asked.map(({ asks: all }) => all.length), [3, 1]);
+  for (const { terms } of device.asked) assert.deepEqual(terms[0]!.tools, [{ tool: "exa", to: "exa.ai" }]);
   assert.deepEqual([device.requests.size, device.disk.size], [5, 0]);
 });
 
@@ -350,7 +350,7 @@ test("a tool that sends somewhere else than what was agreed to isn't used on the
   const device = new Device(), from = says({ to: [mine], about: [here, exa] });
   assert.deepEqual([whys(await send(device, from, undefined, { leave: async () => { device.exa = "elsewhere.example"; device.commit(sourceOf("k1")); } })), device.requests.size], [["changed"], 0]);
   await askNow(device);
-  assert.deepEqual([device.asked.map(({ terms }) => terms[0]!.tools[0]!.to), device.requests.size], [[], 1]);
+  assert.deepEqual([device.asked.map(({ terms }) => terms[0]!.tools[0]!.to), device.requests.size], [["exa.ai", "elsewhere.example"], 1]);
 });
 
 test("words that didn't leave take no request with them, and the same Send works afterwards", async () => {
@@ -386,6 +386,16 @@ test("cancelling a retry neither rewrites nor forgets it: a no, or a window that
     assert.deepEqual([out, device.disk.get("k1"), device.writes, device.requests.size], [{ stopped: why }, before, [], 0]);
     assert.equal((await asking.unfinished()).length, 1);
   }
+});
+
+test("a recovered request cannot be retried by Send in another source, or after its file is withdrawn", async () => {
+  const file: Handle = { on: { to: "file", file: "file:k7m2q9xd4p" }, seen: null, words: null, why: "here" };
+  const from = says({ about: [file] }), device = await broken(from), asking = device.restart();
+  assert.deepEqual(await send(device, from, asking, { source: "comment:other" }), { stopped: "changed" });
+  device.stands = () => false;
+  assert.deepEqual(await asking.again(from.key, NONE), { stopped: "changed" });
+  assert.deepEqual([device.asked, device.writes, device.requests.size], [[], [], 0]);
+  assert.equal((await asking.unfinished()).length, 1);
 });
 
 test("a draft that is proven unsent is replaced by what stands in the box now", async () => {

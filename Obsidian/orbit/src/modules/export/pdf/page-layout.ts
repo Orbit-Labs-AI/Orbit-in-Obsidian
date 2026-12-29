@@ -13,7 +13,7 @@ export interface PageRuleHost {
   getVaultName(): string;
 }
 
-function makeEl<K extends keyof HTMLElementTagNameMap>(
+export function makeEl<K extends keyof HTMLElementTagNameMap>(
   doc: Document,
   parent: Node | null,
   tag: K,

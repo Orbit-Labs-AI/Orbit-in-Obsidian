@@ -3,7 +3,8 @@ import {
   checked, contract, deviceSettings, flag, give, list, maybe, moment, one, operation, orNull, point, service, setting, settings, shape, signal, text,
   Refusal, updateSettings, whole, type Name, type Of,
 } from "../kernel/index.ts";
-import { recordRule } from "./access.ts";
+import { recordRule } from "./access-records.ts";
+import { placeRules } from "./access-touches.ts";
 import { maintainers } from "./maintainers.ts";
 import { oldKinds } from "./old-records.ts";
 import {
@@ -18,6 +19,8 @@ export { guardReasons, type GuardReason };
 export type Moving = Readonly<{
   path: string; gone: boolean; ignored: boolean | null; tracked: boolean;
   version?: string; device?: string | null; byOrbit?: true; created?: true; earlier?: true; topLevelChange?: true; tip?: string;
+  previous?: string; from?: string;
+  before?: () => Promise<string | null>; after?: () => Promise<string | null>;
 }>;
 export type PrivacyRules = Readonly<{ folder: string | null; additional?: readonly string[]; ignored: boolean | null }>;
 
@@ -72,7 +75,7 @@ export const privateFolder = setting({
   replaces: [{ key: "team/orbit-sync/setting/protection.privateFolder", read: oldFolder }],
   level: "advanced", agent: "asks", at: "sync/method", order: 20, when: { workspace: "team", role: "maintainer" },
   name: { zh: "额外的私有文件夹", en: "Additional private folder" },
-  what: { zh: "输入一个文件夹名，任何层级下的同名文件夹都不共享；默认没有额外的私有文件夹，私有、私人、private 和 Git 忽略文件仍保持私密。只有私有文件夹的团队选择尚未确认、设置存在冲突或旧保护清单无法读取时，发送才暂缓到维护者确认后恢复。", en: "Enter one folder name. Matching folders at any depth stay private. By default no extra folder is set. The built-in English and Chinese private folder names and Git-ignored files stay private; sending pauses until a maintainer confirms a choice when no private folder choice is confirmed, settings conflict, or a legacy protection file cannot be read." },
+  what: { zh: "输入一个文件夹名，任何层级下的同名文件夹都不共享，私有、私人、private 和 Git 忽略文件仍保持私密。在维护者确认额外的私有文件夹（或选择没有额外的私有文件夹）之前，或选择存在冲突、旧保护清单无法读取时，发送会暂缓。", en: "Enter one folder name. Matching folders at any depth stay private, along with the built-in English and Chinese private folder names and Git-ignored files. Sending pauses until a maintainer confirms the additional private folder or selects none, or while team choices conflict or a legacy protection file cannot be read." },
   says: {
     some: { zh: "名为 {<text>} 的文件夹也不共享。", en: "Folders named {<text>} also stay private." },
     none: { zh: "{没有额外的私有文件夹}。", en: "{No additional private folders}." },
@@ -89,9 +92,17 @@ export const deletionDecided = signal<null>({
 });
 
 
+
 export type LogPieces = Readonly<{ removed: ReadonlyMap<string, string>; kept: ReadonlyMap<string, string> }>;
 type Inspect = (files: readonly Moving[], signal: AbortSignal, logs?: LogPieces, scope?: "history") => Promise<ReadonlyMap<string, GuardReason>>;
+export interface SentChange {
+  readonly commit: string;
+  readonly person: string | null;
+  readonly at: number;
+  readonly files: readonly Moving[];
+}
 export interface Guard {
+  readonly audit?: ((commit: SentChange) => Promise<void>) | undefined;
   readonly generation: number;
   readonly limit: number;
   excluded(path: string): boolean;
@@ -246,6 +257,7 @@ export const guardModule = contract({
     give(oldKinds, { id: "guard.old-signer-pin", feature: "guard.maintainer-signatures", data: { feature: "guard.maintainer-signatures" } }),
     give(oldKinds, { id: "guard.old-signers", feature: "guard.maintainer-signatures", data: { feature: "guard.maintainer-signatures" } }),
     protectedPathsDialog,
+    give(placeRules, { id: "guard.places", feature: "guard.protected-paths", data: {} }),
     { ...recordRule(protectedRules, "owner"), id: "guard.protected" },
     give(maintainers, { id: "guard.roster", feature: "guard.maintainer-chain", data: {} }),
     { ...recordRule(teamSigners, "owner"), id: "guard.signers" },

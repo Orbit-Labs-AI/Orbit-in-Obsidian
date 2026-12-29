@@ -18,7 +18,13 @@
   }
 
   .orbit-text-field[data-wrong] > .orbit-text-field-input {
+    --orbit-here: var(--orbit-crit);
     border-color: var(--orbit-crit);
+  }
+
+  .orbit-text-field-problem {
+    font-size: var(--orbit-side);
+    line-height: 1.5;
   }
 
   .orbit-text-field[data-size="title"] > .orbit-text-field-input {
@@ -39,8 +45,6 @@
 
   .orbit-text-field[data-size="title"] > .orbit-text-field-problem {
     min-block-size: 0;
-    font-size: var(--orbit-side);
     font-weight: 400;
-    line-height: 1.5;
   }
 }

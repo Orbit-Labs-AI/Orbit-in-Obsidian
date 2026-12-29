@@ -13,14 +13,14 @@ Hands a request that the person confirmed to the agent on this device and says t
 
 ## Settings
 
-### Requests at the same time (`agent.at-once`)
+### Parallel Swarm subtasks (`agent.at-once`)
 
-The others wait in line and begin by themselves.
+This device handles one request at a time, with at most four Swarm subtasks in parallel.
 
 | Property | Value |
 | --- | --- |
-| Normal | `2` requests |
-| Type and limits | `integer (1..8), step 1` requests |
+| Normal | `2` subtasks |
+| Type and limits | `integer (1..8), step 1` subtasks |
 | Who may set it | This device only |
 | Level | Advanced |
 

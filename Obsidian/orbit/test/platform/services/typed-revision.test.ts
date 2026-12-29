@@ -58,6 +58,37 @@ test("notes written by Obsidian Sync are told as carrier, while local foreign ed
   } finally { life.abort(); }
 });
 
+test("the file index counts Markdown notes through duplicate events, renames and removal without another vault scan", () => {
+  const life = new AbortController(), events = new Map<string, (file: object, from?: string) => void>();
+  let reads = 0;
+  const page = { path: "a.md", stat: { size: 1, mtime: 1 } };
+  const app = {
+    workspace: { onLayoutReady(run: () => void) { run(); } },
+    vault: {
+      getAllLoadedFiles() { reads++; return [page, { path: "looks.md", children: [] }]; },
+      on(name: string, handle: (file: object, from?: string) => void) { events.set(name, handle); return name; },
+      offref(name: string) { events.delete(name); },
+    },
+  } as unknown as App;
+  const { service } = createObsidianFiles({
+    app, signal: life.signal, clock: new Device(new World(), []).clock, emit: () => {},
+    protection: { check() {}, async keep() { assert.fail("counting notes must not write to the vault"); } },
+  });
+  try {
+    assert.equal(service.notes, 1);
+    events.get("create")!(page);
+    events.get("modify")!(page);
+    assert.equal(service.notes, 1);
+    events.get("rename")!({ ...page, path: "a.txt" }, page.path);
+    assert.equal(service.notes, 0);
+    events.get("rename")!({ ...page, path: "nested/B.MD" }, "a.txt");
+    assert.equal(service.notes, 1);
+    events.get("delete")!({ path: "nested", children: [] });
+    assert.equal(service.notes, 0);
+    assert.equal(reads, 1);
+  } finally { life.abort(); }
+});
+
 test("no file is trashed or overwritten before its complete contents are kept", { tags: ["guard.kept-versions"] }, async () => {
   const world = new World(), life = new AbortController(), file = { path: "one.txt", stat: { size: 3, mtime: 1 } };
   const writes: string[] = [];

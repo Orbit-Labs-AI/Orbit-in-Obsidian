@@ -13,6 +13,10 @@ Starting with `0.1.0-dev.24`, Orbit in Obsidian ships as one plugin (`orbit`). C
 
 ## [Unreleased]
 
+- [Projects](docs/guide/projects.md) check folder privacy before lookup and stop publishing to disputed destinations. Only team maintainers can change team repositories. Agents ask before changing bindings, including the whole vault at project creation, and opening a shared project no longer counts as reading private content.
+- PDF export keeps the Personal edition’s extra CSS and choice of export window until you change or reset each setting. Changing the paper size keeps your place in the preview.
+- Conflict review now shows which version is in the file without guessing who wrote it. If only one unnamed version matches, choose **Keep what is in the file** or **Use the other version**.
+
 - **New team chat** shares new questions and complete answers under each member’s name. Repeated sends appear once. Only the owner can resolve conflicts. Existing private chats, instructions, drafts and attachments stay private. Orbit filters provider keys and OAuth tokens out of prompts and keeps interrupted or credential-bearing replies out of team chats.
 
 - Memory now shows current entries, a timeline and sources. Save a selection privately, correct or undo what an agent remembered, and review an entry before sharing it.
@@ -21,11 +25,16 @@ Starting with `0.1.0-dev.24`, Orbit in Obsidian ships as one plugin (`orbit`). C
 Work in progress on `next` toward finishing the `0.1.0-dev.24` consolidation:
 
 - Bringing the remaining features of the Team and Personal plugins into the unified plugin (`Obsidian/orbit/`).
+- Enforcing edit rules across open notes, task moves, conflict choices and publication. Git holds restricted changes on this device and keeps a local copy before replacing them. Imported names need confirmation before they grant access.
 - Finishing automatic import of earlier tasks, comments, and records into the unified store.
 - Orbit now stores records in `Orbit-Ob/`. On upgrade, it copies verified records from `Orbit/` once, leaves the originals and unrelated notes in place, and reports conflicts without overwriting files. Team Git excludes both private folders.
+- Ask about selected text without inserting an agent’s name, or choose **Save and ask** in a task or decision. The @ list includes team names, skills and available tools. Note checks flag unclear names and broken links.
+- Import earlier notices without repeating alerts. Personal agent reports stay private, and only confirmed recipients see late Team notices in their Inbox.
 - Completing settings and history pages for Git sync (required for team spaces) and real-time Git backup, remaining team collaboration features, Markdown export dialog wiring, link cards, note properties, lint rules, and the split-pane file explorer (note history, interactive note blocks, and remote agent delivery have landed on `next` awaiting walkthroughs).
 - Testing AlphainO with live provider APIs, clarifying billing and API key errors, and checking that prompts for shared notes exclude private note text before the next preview ships.
 - Testing the unified plugin on real Windows, iPhone, and iPad devices.
+- Each member can select separate Pi subscription profiles on a computer. Pi keeps the login outside the vault. Orbit also separates API accounts and local model servers by member and device.
+- On a computer, each member can choose and approve separate Google or personal server models for semantic search and result ranking. Switching the paying account stops a pending search. Turning either model off withdraws its permission without affecting the other model or chat.
 
 ### Added
 
@@ -33,11 +42,13 @@ Work in progress on `next` toward finishing the `0.1.0-dev.24` consolidation:
 
 ### Changed
 
+- The [Inbox](docs/guide/waiting.md) shows one notice at a time and expands excerpts on request. [Comments](docs/guide/comment.md) keep Resolve below Reply even for multiple passages, and the phone block selector fits on one line.
 - Board search opens from the magnifying glass, Tab or `/`. An active search stays highlighted. Long view names get more room before **Filter** and **Display** lose their labels.
 - On touchscreens, a task’s expand button no longer overlaps its status control. Comment boxes now have a single underline, and the send button is filled only when enabled.
 
 ### Fixed
 
+- The consent notice now explains that a hosted model with an unknown price adds nothing to the estimate but still stops receiving requests when the monthly limit is reached.
 - A local model server that needs no key now works without a cloud account. Only you can check its model list. Sending content still requires separate consent.
 - Only the author can remove or merge shared memories. After joining a team, your agent can still merge private entries and forget them with your approval. Sharing or taking back a changed entry requires another review. Shared answers can use relevant lent sentences without exposing private sources, details or state errors.
 - Private chat summaries now cite the selected memories instead of relying on automatic matches. Shared questions exclude those selections.
@@ -47,26 +58,39 @@ Work in progress on `next` toward finishing the `0.1.0-dev.24` consolidation:
 
 ## [0.1.0-dev.24] — in preparation
 
-Development preview line. No final release tag has been published yet. Changes listed under Added and Changed reflect what is already in the fifth preview package or on `next` as of 2026-12-29; features still on branches appear under [Unreleased](#unreleased).
+Development pre-release line. No `orbit-v0.1.0-dev.24` tag has been published yet. Changes below reflect what is in the unified `orbit` plugin on `next`; items still waiting on branches stay under [Unreleased](#unreleased).
 
 ### Added
 
-- **Single unified plugin**: One `orbit` plugin (`Obsidian/orbit/`) replaces the 10 legacy `orbit-collab` plugins and 8 legacy `orbit-personal` plugins, serving both solo vaults and team vaults from one package. Solo vaults hide colleague controls.
-- **AlphainO built-in agent**: Newly built on `@earendil-works/pi-durable` and `@earendil-works/pi-ai`. Supports connecting Anthropic, OpenAI, or Google API keys stored in the device keychain (never written to the vault or synced), choosing a model, reviewing a sending-and-cost confirmation dialog (default monthly estimate limit of 20 USD, adjustable), and asking `@AlphainO` in notes, comments, and tasks with streaming replies, stop, and undo. Tested with stub providers only so far.
-- **Tasks and planning**: Task dialog showing title, status and date summary, rich text body, expandable details, repeating tasks, and a default due date one week ahead (changeable or clearable). Board view adds a resizable **Table** view and a **Dependency graph** view.
-- **Comments, decisions, and review**: Anchored note comments with drafts that persist across restarts, structured decisions with options and rationale, and note review (Submit for review, approve, or request changes).
-- **Export and diagrams**: PDF and Word export combined in one window, plus diagrams, heatmaps, and folder maps.
-- **Appearance and settings**: One searchable **Orbit in Obsidian** settings entry with module pages and feature toggles that keep stored data when turned off. Adds Orbit's own light and dark look alongside following the active Obsidian theme.
-- **Fewer confirmations**: Reversible actions such as deleting tasks and decisions complete immediately and show an **Undo** notice in the corner.
-- **Unified release and provenance checks**: Adds `draft-release.yml` for `orbit-v<version>` tags, `scripts/provenance-guard.mjs`, `scripts/public-readiness.mjs`, and automated generation and verification of third-party notices (`npm run notices` and `npm run check:notices`).
+- **Single unified plugin**: One `orbit` plugin (`Obsidian/orbit/`) replaces the 10 legacy `orbit-collab` plugins and 8 legacy `orbit-personal` plugins, serving both solo and team vaults from one package. Solo vaults hide colleague controls.
+- **Built-in AlphainO agent**: Written anew on `@earendil-works/pi-durable` and `@earendil-works/pi-ai`. Supports API keys for 10 cloud providers (Anthropic, OpenAI, Google, DeepSeek, Moonshot AI, MiniMax, xAI, OpenRouter, Groq, and Mistral) stored in your device keychain and never synced, plus local or self-hosted OpenAI-compatible model servers (with or without a key). Adds sending-and-cost confirmation (default 20 USD monthly estimate limit), a daily remote request limit (default 20 requests), streaming `@AlphainO` replies in notes, comments, tasks, and the chat view with stop, replace or append in notes, and undo.
+- **Shared team chats, remote delivery, memory, logs, and tools**: **New team chat** shares new questions and complete answers under each member's name (repeated sends appear once; only the owner resolves conflicts; existing private chats, instructions, drafts, and attachments stay private; provider keys and OAuth tokens are filtered out of prompts and shared replies). Adds cross-device remote agent delivery in shared comments, a Memory page (current entries, timeline, sources, private save, correction/undo, and review before sharing), agent logs and state views, and built-in tools and skills.
+- **Tasks, projects, decisions, review, and GitHub**: Refreshed task dialog (title, status and date summary, rich text body, collapsible details, subtasks, repeat schedules, and a default due date one week ahead), Board views including resizable **Table** and **Dependency graph**, folder-based Projects, structured Decisions, human-only Note review, and GitHub issue/pull-request integration and publishing.
+- **Discussions and team collaboration**: Anchored note comments with drafts kept across restarts, mentions, a team Message board, an Inbox with collapsible sections, configurable Notifications, and team identity and device management.
+- **Sync, history, and lifecycle**: Git sync and live backup (required for team spaces; optional for personal vaults), Obsidian Sync support for personal vaults (including consent-based setup prompts), Note history across Git and Obsidian Sync or recovery sources, and crash-safe note archive, delete, and restore (personal vaults today).
+- **Writing, search, and export**: Live-rendered rich fields with `/` commands and `@` mentions, interactive note blocks and charts, diagrams, heatmaps, folder maps, note templates, writing checks (`lint`), [Citations](docs/guide/cite.md) using ordinary Markdown footnotes (offline search, optional online register and local Zotero lookup, and bibliography formatting), full-vault search with semantic search (local EmbeddingGemma 2 on supported computers—check license and disk space, approve or stop the download, and remove the model—as well as optional remote embeddings), and combined PDF (desktop, defaulting to A4) and Word export in one window.
+- **Appearance, settings, and undo**: One searchable **Orbit in Obsidian** settings entry with feature toggles that keep stored data when turned off, Orbit's own light and dark appearance alongside your Obsidian theme, and immediate reversible actions (such as deleting tasks and decisions) with an **Undo** notice in the corner.
+- **Unified installer, release, and provenance checks**: Adds the offline desktop installer (`orbit-installer.zip`), `draft-release.yml` for `orbit-v<version>` tags, `scripts/provenance-guard.mjs`, `scripts/public-readiness.mjs`, and automated third-party notices (`npm run notices` and `npm run check:notices`).
 
 ### Changed
 
 - **Minimum Obsidian version**: Requires Obsidian `1.15.0` or later (`minAppVersion: "1.15.0"`), removing the Obsidian `1.14` fallback.
-- **Single language setting**: All modules share Orbit's global language setting (English or Simplified Chinese).
-- **Safe legacy switchover**: On desktop, Orbit stays asleep while earlier Orbit plugins are active, keeps legacy folders, settings, and drafts untouched, translates `hotkeys.json` entries without overwriting existing or unrelated shortcuts, reads `replaceBuiltin` and `customCss` from `orbit-pdf/data.json`, and supports returning via **Switch back to legacy plugins** ([details](docs/guide/earlier.md)). Automatic import of legacy tasks and comments is still in progress.
-- **Consistent terminology**: Standardizes English and Simplified Chinese labels (such as `Vault`, `Note`, `Board`, `Thread`, `Message`, `Owner`, `Assignee`, `Maintainer`, `this device`, and American English spelling).
-- **Release documentation**: Moves active release tracking to this root changelog and updates [docs/releases.md](docs/releases.md) for the single `orbit-v<version>` release line.
+- **Unified data root (`Orbit-Ob/`)**: Orbit now stores records in `Orbit-Ob/`. On upgrade, it copies verified records from `Orbit/` once, leaves the originals and unrelated notes in place, and reports conflicts without overwriting files. Team Git excludes both `Orbit-Ob/private/` and `Orbit/private/`.
+- **Single language setting**: All features share Orbit's single global language setting (English or Simplified Chinese).
+- **Legacy switchover and record import**: While earlier Orbit plugins are enabled, Orbit stays asleep so old and new versions never write together. Once awake on a computer (after disabling earlier Orbit plugins in Settings → Community plugins), Orbit translates `hotkeys.json` once without overwriting existing or unrelated shortcuts, reads saved PDF layout and format options from `orbit-pdf/data.json`, keeps legacy `orbit-decision` and `orbit-choice` blocks rendering in place, and provides **Review legacy plugins** → **Check only** → **Import records** and **Import old drafts on this device** ([details](docs/guide/earlier.md)).
+- **Board toolbar and mobile input**: Board search opens from the magnifying glass, Tab, or `/`, stays highlighted while active, and gives long view names more room before **Filter** and **Display** lose their labels. On touchscreens, a task's expand button no longer overlaps its status control, comment boxes have a single underline, and the send button is filled only when enabled.
+- **Consistent terminology and release docs**: Standardizes English and Simplified Chinese labels (such as `Vault`, `Note`, `Board`, `Thread`, `Message`, `Owner`, `Assignee`, `Maintainer`, `this device`, and American English spelling) and moves active release tracking to this root changelog and [docs/releases.md](docs/releases.md).
+
+### Fixed
+
+- The GitHub sign-in dialog closes when a retry reconnects the same account. When you switch accounts, Orbit stops showing the previous account as connected and removes its cached review requests, pull request status and news, even if cleanup was interrupted.
+- **Private content in shared prompts**: A colleague's request now omits private quotes from shared notes, and Orbit rejects stale context when a file moves, disappears, or changes sharing scope.
+- **Keyless local model servers**: A local model server that needs no key now works without a cloud account; only you can check its model list, and sending content still requires separate consent.
+- **Shared memory ownership and boundaries**: Only the author can remove or merge shared memories. After joining a team, your agent can still merge private entries and forget them with your approval. Sharing or taking back a changed entry requires another review, and shared answers can use relevant lent sentences without exposing private sources, details, or state errors.
+- **Private chat summary memories**: Private chat summaries now cite the selected memories instead of relying on automatic matches. Shared questions exclude those selections.
+- **Daily remote request limit receipt**: When a colleague's device reaches its daily request limit, the receipt names the colleague and tells you to try again after local midnight.
+- **Identity recovery after local reset**: After local storage is cleared, Orbit waits for you to choose an identity even if the vault has only one author, warns about missing local drafts, and no longer opens that author's private records automatically.
+- **Export, ribbon, and first-start fixes**: PDF export defaults to A4, corner Undo notices stay clear of Export dialog controls, Orbit ribbon hide/reorder preferences reapply on Obsidian `1.16.2`, and marked first-start appearance choices persist on exit.
 
 ### Removed
 
@@ -77,16 +101,15 @@ Confirmed removals by owner decision on 2026-12-29 and items already retired bef
 - Resizable inbox pane heights (replaced by one list with collapsible headings) and external third-party plugin inbox providers (internal modules supply rows now, while standard interfaces stay for agents).
 - Agents submitting final review verdicts on behalf of people (final verdicts stay with people).
 - Git text-merge collaboration on the `.split-explorer` file (moved to per-device kernel store collections; legacy `.split-explorer` files remain readable during transition) and silently enabling a separate sync plugin.
-- Legacy Obsidian `1.14` Mermaid fallback, early startup scanning of the retired hidden event folder (imported once during migration), and separate comment-service registration into Identity.
-- Already-retired legacy items: `board.bases-view`, `board.old-display`, `diagram.old-crop`, `detail.old-dialog`, `split.legacy-header-controls`, `task.db-copy`, `decision.manual-result`, and unsupported `0.0.1` store / `orbit-service` formats (blocked safely before start).
+- Legacy Obsidian `1.14` Mermaid fallback, early startup scanning of the retired hidden event folder (imported once during migration), separate comment-service registration into Identity, and legacy per-plugin flush/lifecycle/identity-change workarounds handled by the unified kernel.
+- Already-retired legacy items: `board.bases-view`, `board.old-display`, `diagram.old-crop`, `detail.old-dialog`, `split.legacy-header-controls`, `task.db-copy`, `decision.manual-result`, retired comments sidebar, legacy UI stylesheet ID, and unsupported `0.0.1` store / `orbit-service` formats (blocked safely before start).
 
 ### Known limitations
 
-- Preview builds are for a new, empty test vault only. Do not install them into a vault containing important notes.
-- AlphainO has not yet been tested against real Anthropic, OpenAI, or Google APIs, and subscription logins (such as Claude or ChatGPT memberships) are not supported yet.
-- Team collaboration (members, notifications, GitHub integration, Git sync and live backup), note history, link cards, the split-pane file explorer, Markdown export, and editing posted comments are not yet available in the preview package.
-- Avoid bulk note-reorganization actions until multi-file crash-safety fixes land.
-- Verified on macOS with Obsidian `1.16.2` (Chinese and English, light and dark). Real-device checks on iPhone and iPad have not run yet; Windows installation and recovery were tried; Android is deferred.
+- Development builds are for a new, empty test vault only; do not install them into a vault containing real notes.
+- Features listed under [Unreleased](#unreleased) (including split view, link cards, note properties, Markdown export dialog wiring, full calendar/statistics pages, activity feed, automated flows, built-in Guide reader, clean-up/diagnostics, comment editing/reactions/margin threads, and subscription sign-ins) are not in this build yet.
+- Open defects in this build include: team note archive, delete, and restore refusing unconditionally; protected or locked notes not opening read-only in the editor yet (Git transfer enforces rules today); team vaults with an undecided extra private folder failing open to shared; in-dialog automatic plugin switching remaining preview-only; legacy `orbit-pdf` `replaceBuiltin` and `customCss` settings not being imported; Git sync edge cases and full-note history restore refusals when paragraphs changed; team review requests lacking reviewer/deadline/rule selection; solo decisions losing management controls after a colleague joins; and private tab-handoff/snapshot/IME-crash defects. See [docs/release-notes/0.1.0-dev.24.md](docs/release-notes/0.1.0-dev.24.md) for the user summary.
+- Windows, Linux, and real iPhone and iPad devices have not been verified on this release build yet; Android is paused for now.
 
 ## Earlier release lines
 

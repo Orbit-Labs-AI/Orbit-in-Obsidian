@@ -21,7 +21,7 @@ import {
   whole,
   writes,
 } from "../kernel/index.ts";
-import type { Name, Pane } from "../kernel/index.ts";
+import type { Key, Name, Pane } from "../kernel/index.ts";
 import { eraseCopies } from "./erase.ts";
 import type { NoteMarksCode, NoteMarksData, NotePaneId, NoteViewMode } from "./editor-marks.ts";
 
@@ -159,12 +159,14 @@ export interface WritingOptions extends Omit<FieldOptionsBase, "onInput"> {
   readonly enter?: "line" | "send";
   readonly draft: DraftKey;
   readonly asksAgents?: boolean;
+  readonly askAbout?: Key;
   readonly base?: DraftBase;
   readonly send: (text: string, sending: Sending) => Promise<Sent>;
 }
 
 export interface ComposerOptions extends WritingOptions {
   readonly sendLabel?: string;
+  readonly sendTone?: "main" | "quiet";
   readonly sendEmpty?: string;
   readonly more?: readonly FurtherAction[];
   readonly onCancel?: () => void;
@@ -336,7 +338,9 @@ export interface TriggerData {
   readonly order?: number;
 }
 
+export type AfterSave = (text: string, sending: Sending) => Promise<void>;
 export interface StripNow {
+  readonly save?: { readonly item: Key; run(after: AfterSave): Promise<void> };
   readonly text: string;
   readonly picks: readonly PickedItem[];
   readonly lapsed: readonly PickedItem[];
@@ -414,7 +418,13 @@ export interface ContributedNotePanels {
   readonly code: NotePanelsCode;
 }
 
+export interface EditorDraftCheckpoints {
+  list(): readonly DraftRecord[];
+  remove(key: DraftKey): void;
+}
+
 export interface EditorDraftPort {
+  attachCheckpoints?(checkpoints: EditorDraftCheckpoints): void;
   get(key: DraftKey): Promise<DraftRecord | undefined>;
   put(draft: DraftRecord): Promise<void>;
   delete(key: DraftKey): Promise<void>;
@@ -427,6 +437,7 @@ export interface EditorClockPort {
 }
 
 export interface EditorRuntimePort {
+  readonly holdDraft?: () => () => void;
   readonly moduleOf: (id: string) => string | undefined;
   readonly store: EditorDraftPort;
   readonly clock: EditorClockPort;

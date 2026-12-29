@@ -35,4 +35,11 @@
     padding-block: calc((var(--orbit-target) - 1.5em) / 2);
     line-height: 1.5;
   }
+
+  .orbit-alert-bar-text[data-brief] {
+    display: -webkit-box;
+    -webkit-box-orient: vertical;
+    -webkit-line-clamp: 2;
+    overflow: hidden;
+  }
 }

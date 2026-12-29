@@ -1,49 +1,88 @@
-import { evaluateReview, reviewModule, reviews, type ReviewRequest } from "../../contracts/review.ts";
-import type { Context, Implementation, Tx } from "../../kernel/index.ts";
-import type { Reviews } from "./read.ts";
-import { createReview, entryId, filed, momentOf, prepare, refuse, type Seen } from "./state.ts";
+import { reviewLimits, reviewModule, reviews, type Enough, type Review, type ReviewRequest } from "../../contracts/review.ts";
+import type { Context, Day, Eye, Implementation, Tx } from "../../kernel/index.ts";
+import type { Prepared, Reviews } from "./read.ts";
+import type { Held } from "./rights.ts";
+import { createReview, entryId, filed, momentOf, prepare, refuse, type TargetInput } from "./state.ts";
 
 type Ops = Implementation<typeof reviewModule>["operations"];
+type Step = ReviewRequest["kind"] | "update";
+interface Changes {
+  readonly add?: readonly string[] | undefined;
+  readonly remove?: readonly string[] | undefined;
+  readonly enough?: Enough | undefined;
+  readonly due?: Day | null | undefined;
+}
+type Plan = Pick<Held, "asked" | "enough" | "due">;
 
-/** The steps that begin a round: whoever has to look again looks again, and what was said before stays in its round. */
-export function asking(context: Context, reads: Reviews): Pick<Ops, "submitReview" | "reviseReview" | "reopenReview"> {
-  const entry = (tx: Tx, { note: { version, versionAt } }: Seen, kind: ReviewRequest["kind"], round: number, note: string, seed: string): ReviewRequest => ({
-    id: entryId(context.device, tx, kind, `${seed}:${round}:${version}`), round, kind, version, versionAt, note, by: tx.by.person, agent: kind === "reopen" ? null : tx.by.agent?.id ?? null, at: momentOf(tx),
-  });
-  const step = (tx: Tx, seen: Seen, kind: "revise" | "reopen", note: string) => {
+function apply(tx: Tx, rows: readonly Review[], target: Review, plan: Plan, entry: ReviewRequest | null, changed: Changes) {
+  const add = plan.asked.filter(person => !rows.some(row => row.asked.includes(person)));
+  for (const row of rows) {
+    const first = row === target, remove = row.asked.filter(person => !plan.asked.includes(person));
+    const settings = first || !entry || row.asked.length > 0;
+    const patch = {
+      ...first && entry && { requests: { add: [entry] } },
+      ...(first && add.length || remove.length) && { asked: { add: first ? add : [], remove } },
+      ...settings && changed.enough !== undefined && (row.enough !== plan.enough || row.$.open.some(one => one.is === "other-value" && one.field === "enough")) && { enough: plan.enough },
+      ...settings && changed.due !== undefined && (row.due !== plan.due || row.$.open.some(one => one.is === "other-value" && one.field === "due")) && { due: plan.due },
+    };
+    if (Object.keys(patch).length) tx.change(reviews, row.review, patch);
+  }
+}
+
+export function asking(context: Context, reads: Reviews): Pick<Ops, "submitReview" | "reviseReview" | "reopenReview" | "giveBackReview" | "updateReview" | "withdrawReview"> {
+  const look = async (input: TargetInput, eye: Eye, needed = true) => reads.prepare(await prepare(input, eye, await reads.register(), reads.vault, needed), eye);
+  const write = (tx: Tx, seen: Prepared, kind: Step, note = "", changes: Changes = {}) => {
     if (seen.private && !reads.solo) refuse("private");
-    const { file, rows } = filed(tx, seen), first = rows[0];
-    if (!first) refuse("no-review");
-    const now = reads.of(tx, seen.register, rows, seen.note.version), round = now.round + 1;
-    if (kind === "revise" && now.state !== "sent-back") refuse("not-sent-back");
-    if (kind === "reopen" && now.state !== "approved" && now.state !== "changed") refuse("not-approved");
-    tx.change(reviews, first.review, { requests: { add: [entry(tx, seen, kind, round, note, first.review)] } });
-    return { review: first.review, file, round, state: kind === "revise" ? "revised" as const : "waiting" as const, version: seen.note.version };
+    const { file, rows } = filed(tx, seen), { version, versionAt } = seen.note;
+    const now = rows.length ? reads.of(tx, seen.register, rows, version, seen.holds) : null;
+    if (!now && kind !== "submit") refuse("no-review");
+    const running = now?.state === "waiting" || now?.state === "revised";
+    if (kind === "give-back" && now?.people.some(one => one.person === tx.by.person && one.decision)) refuse("answered");
+    if (now && !now.can.includes(kind)) {
+      if (kind === "submit") refuse(now.state === "approved" ? "already-approved" : "already-asked");
+      if (kind === "revise") refuse("not-sent-back");
+      if (kind === "reopen") refuse("not-approved");
+      if (kind === "give-back") refuse("not-asked");
+      refuse("not-yours");
+    }
+    const previous = now?.held, prior = previous?.asked ?? [];
+    const remove = new Set(kind === "give-back" ? [tx.by.person] : changes.remove);
+    if (now?.people.some(one => one.decision && remove.has(one.person))) refuse("answered");
+    const plan: Plan = reads.solo ? { asked: [], enough: "one", due: null } : (() => {
+      const { reviewers } = reads;
+      const names = changes.add ?? (kind === "submit" && tx.by.agent ? [tx.by.person] : []);
+      if (kind === "submit" && !names.length) refuse("nobody-asked");
+      const added = reviewers.people(names);
+      const kept = prior.filter(id => !remove.has(id) && (kind !== "reopen" && (kind !== "submit" || running) || !changes.add || now?.people.some(one => one.person === id && one.decision)));
+      const asked = [...new Set([...kept, ...added])];
+      if (kind !== "give-back" && kind !== "withdraw" && !asked.length) refuse("nobody-asked");
+      if (asked.length > reviewLimits.people) refuse("too-many");
+      return { asked, enough: reviewers.enough(changes.enough, previous?.enough), due: reviewers.day(changes.due, previous?.due ?? null) };
+    })();
+    const round = !now ? 1 : kind === "give-back" || kind === "update" || kind === "submit" && running ? now.round : now.round + 1;
+    const same = kind === "submit" && running && now?.latestRequest?.version === version && note.trim() === now.note;
+    const entry: ReviewRequest | null = kind === "update" || same ? null : {
+      id: entryId(context.device, tx, kind, `${file}:${round}:${version}:${previous?.requests.length ?? 0}`),
+      round, kind, version, versionAt, note: note.trim(), by: tx.by.person, agent: tx.by.agent?.id ?? null, at: momentOf(tx),
+    };
+    const held: Held = { ...plan, requests: [...previous?.requests ?? [], ...entry ? [entry] : []], decisions: previous?.decisions ?? [], void: previous?.void ?? [] };
+    const review = now?.review ?? createReview(tx, file, { requests: held.requests, decisions: [], ...!reads.solo && plan }, seen.private);
+    if (now) {
+      const target = reads.recordFor(tx, rows, kind === "give-back" ? "reviewer" : "asker");
+      if (!target && kind === "give-back") refuse("not-asked");
+      apply(tx, rows, target ?? rows[0]!, plan, entry, reads.solo ? {} : changes);
+    }
+    return { review, file, round, state: reads.evaluate(held, version, seen.holds).evaluation.state, version };
   };
-
   return {
     submitReview: {
-      look: async (input, eye) => prepare(input, eye, await reads.register(), reads.vault),
-      do(tx, input, seen) {
-        if (seen.private && !reads.solo) refuse("private");
-        const { file, rows } = filed(tx, seen), { version } = seen.note, note = input.note?.trim() ?? "";
-        const now = rows.length ? reads.of(tx, seen.register, rows, version) : null, running = now?.state === "waiting" || now?.state === "revised";
-        if (now?.state === "approved") refuse("already-approved");
-        if (now && running && now.latestRequest?.version === version && note === now.note) return { review: now.review, file, round: now.round, state: now.state, version };
-        const one = entry(tx, seen, "submit", !now ? 1 : running ? now.round : now.round + 1, note, `${file}:${now?.held.requests.length ?? 0}`);
-        const key = now?.review ?? createReview(tx, file, { requests: [one], decisions: [] }, seen.private);
-        if (now) tx.change(reviews, key, { requests: { add: [one] } });
-        const next = evaluateReview({ requests: [...now?.held.requests ?? [], one], decisions: now?.held.decisions ?? [] }, version);
-        return { review: key, file, round: next.round, state: next.state, version };
-      },
+      look: (input, eye) => look(input, eye, false),
+      do: (tx, { people, note, ...fields }, seen) => write(tx, seen, "submit", note, { ...fields, add: people }),
     },
-    reviseReview: {
-      look: async (input, eye) => prepare(input, eye, await reads.register(), reads.vault, true),
-      do: (tx, { note }, seen) => step(tx, seen, "revise", note?.trim() ?? ""),
-    },
-    reopenReview: {
-      look: async (input, eye) => prepare(input, eye, await reads.register(), reads.vault, true),
-      do: (tx, _, seen) => step(tx, seen, "reopen", ""),
-    },
+    reviseReview: { look, do: (tx, { note }, seen) => write(tx, seen, "revise", note) },
+    reopenReview: { look, do: (tx, { people, ...fields }, seen) => write(tx, seen, "reopen", "", { ...fields, add: people }) },
+    giveBackReview: { look, do: (tx, { note }, seen) => write(tx, seen, "give-back", note) },
+    withdrawReview: { look, do: (tx, { note }, seen) => write(tx, seen, "withdraw", note) },
+    updateReview: { look, do: (tx, { people, ...fields }, seen) => write(tx, seen, "update", "", { ...fields, ...people }) },
   };
 }

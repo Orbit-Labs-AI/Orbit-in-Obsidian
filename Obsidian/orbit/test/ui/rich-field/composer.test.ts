@@ -4,6 +4,7 @@ import { test } from "node:test";
 import { EditorState, type Transaction, type TransactionSpec } from "@codemirror/state";
 import type { EditorView, ViewUpdate } from "@codemirror/view";
 import type { App } from "obsidian";
+import { fakeKeep } from "../fakes.ts";
 import { installObsidianStub } from "./obsidian-stub.ts";
 import { deferred, FakeClock, MemoryDraftStore, standInMergeThree } from "./test-standins.ts";
 
@@ -33,7 +34,9 @@ import type { Shared } from "../../../src/ui/rich-field/writer.ts";
 class FakeDomElement {
   readonly tagName: string;
   readonly ownerDocument: {
-    readonly defaultView: { readonly Event: typeof Event; readonly localStorage: { getItem(k: string): string | null }; readonly document: { readonly documentElement: { readonly lang: string } } };
+    readonly defaultView: { readonly Event: typeof Event; readonly localStorage: { getItem(k: string): string | null }; readonly document: { readonly documentElement: { readonly lang: string } }; matchMedia(query: string): { readonly matches: boolean } };
+    readonly body: object;
+    activeElement: object | null;
     createElement(tag: string): FakeDomElement;
   };
   readonly classes = new Set<string>();
@@ -59,7 +62,10 @@ class FakeDomElement {
         Event,
         localStorage: { getItem: key => (key === "language" ? lang : null) },
         document: { documentElement: { lang } },
+        matchMedia: () => ({ matches: false }),
       },
+      body: {},
+      activeElement: null,
       createElement: (tag: string) => new FakeDomElement(tag, lang),
     };
     this.classList = {
@@ -447,6 +453,114 @@ function makeMentionTrigger(hooks: Partial<Trigger> = {}): Trigger {
     ...hooks,
   };
 }
+
+test("an embedded Reply remains available without taking the main accent", { tags: ["editor.composer"] }, async () => {
+  const clock = new FakeClock();
+  const composer = new HeadlessComposer(makeHost(), new FakeDomElement("div") as unknown as HTMLElement, {
+    label: "Comment", sendLabel: "Reply", sendTone: "quiet", draft: ["item", "comment"], send: async () => ({ done: true }),
+  }, { triggers: [], writings: new Writings(new MemoryDraftStore(), clock), merge: standInMergeThree, clock });
+  composer.load();
+  await composer.ready;
+  composer.headlessField.append("Yes");
+  const reply = composer.root.findButton("Reply");
+  assert.ok(reply && !reply.disabled);
+  assert.equal(reply.classList.contains("mod-cta"), false);
+  composer.unload();
+});
+
+test("editor.composer: a crash on the first change after compositionend restores Hanzi even after the preedit was acknowledged", async () => {
+  const clock = new FakeClock(), keep = fakeKeep(), store = new MemoryDraftStore();
+  const key = ["comment", "commit"] as const;
+  const reopen = async (disk: MemoryDraftStore) => {
+    const box = new HeadlessComposer(
+      makeHost(), new FakeDomElement("div", "en") as unknown as HTMLElement,
+      { label: "Reply", draft: key, send: async () => assert.fail("Sent automatically") },
+      { triggers: [], writings: new Writings(disk, clock, { keep, person: "Lin" }), clock },
+    );
+    box.load();
+    await box.ready;
+    return box;
+  };
+  const field = (await reopen(store)).headlessField;
+  field.composing = true;
+  field.append(" 我们明天去hai'bian");
+  await clock.flushMicrotasks();
+  const before = await store.get(key);
+  assert.equal(before?.text, " 我们明天去hai'bian");
+  assert.equal(keep.size, 0);
+  const blocked = store.holdNextPut();
+  field.endComposition();
+  field.typeAt(" 我们明天去".length, field.text.length, "海边", "input.type.compose");
+  const restarted = new MemoryDraftStore();
+  restarted.seed(before!);
+  const restored = await reopen(restarted);
+  blocked.resolve();
+  await clock.flushMicrotasks();
+  assert.equal(restored.headlessField.text, " 我们明天去海边");
+  assert.equal((await restarted.get(key))?.text, " 我们明天去海边");
+  assert.equal(keep.size, 0);
+});
+
+for (const prefixSaved of [false, true]) test(`editor.composer: a crash before IME commit restores the latest preedit without sending (prefix saved: ${prefixSaved})`, async () => {
+  const clock = new FakeClock(), keep = fakeKeep(), store = new MemoryDraftStore();
+  const draft = ["comment", "forms"] as const;
+  const prefix = " 我们明天去";
+  let sent = 0;
+  const reopen = async (disk: MemoryDraftStore, person = "Lin", key: string = draft[1]) => {
+    const composer = new HeadlessComposer(
+      makeHost(), new FakeDomElement("div", "en") as unknown as HTMLElement,
+      { label: "Reply", draft: [draft[0], key], send: async () => { sent++; return { done: true }; } },
+      { triggers: [], writings: new Writings(disk, clock, { keep, person }), clock },
+    );
+    composer.load();
+    await composer.ready;
+    return composer;
+  };
+  const original = await reopen(store);
+  const first = store.holdNextPut();
+  const field = original.headlessField;
+  field.append(prefix);
+  await clock.flushMicrotasks();
+  field.composing = true;
+  for (const step of ["h", "ha", "hai", "hai'b", "hai'bian"]) {
+    field.typeAt(prefix.length, field.text.length, step, "input.type.compose");
+  }
+  const blocked = prefixSaved ? store.holdNextPut() : first;
+  if (prefixSaved) {
+    first.resolve();
+    await clock.flushMicrotasks();
+  }
+  assert.equal(field.text, prefix + "hai'bian");
+  assert.equal((await reopen(new MemoryDraftStore(), "Yu")).headlessField.text, "");
+  assert.equal((await reopen(new MemoryDraftStore(), "Lin", "elsewhere")).headlessField.text, "");
+  const restarted = new MemoryDraftStore();
+  const before = await store.get(draft);
+  assert.equal(before?.text, prefixSaved ? prefix : undefined);
+  if (before) restarted.seed(before);
+  const restored = await reopen(restarted);
+  assert.equal(restored.headlessField.text, prefix + "hai'bian");
+  assert.equal((await restarted.get(draft))?.text, prefix + "hai'bian");
+  assert.equal(keep.size, 0);
+  field.typeAt(prefix.length, field.text.length, "海边", "input.type.compose");
+  field.endComposition();
+  blocked.resolve();
+  await clock.flushMicrotasks();
+  assert.equal(field.text, prefix + "海边");
+  assert.equal((await store.get(draft))?.text, prefix + "海边");
+  assert.equal(keep.size, 0);
+  assert.equal(sent, 0);
+
+  const held = restarted.holdNextPut();
+  restored.headlessField.composing = true;
+  restored.headlessField.append("an");
+  await clock.flushMicrotasks();
+  assert.equal(keep.size, 1);
+  const discarded = restored.discard();
+  assert.equal(keep.size, 0);
+  held.resolve();
+  await discarded;
+  assert.equal((await reopen(restarted)).headlessField.text, "");
+});
 
 test("B2.1: pressing Send before a slow disk load finishes aborts sending and preserves both old and new text", { tags: ["editor.composer"] }, async () => {
   const clock = new FakeClock();
@@ -1442,6 +1556,31 @@ test("Send without asking (question=skipped) sends empty lapsed alongside empty 
   assert.equal(dragSent[0]?.lapsed.length, 1);
   assert.equal(dragSent[0]?.lapsed[0]?.id, "p3");
   reopened.unload();
+});
+
+test("once it is sent one can write on at once, and after a finger the keyboard stays away", { tags: ["editor.composer"] }, async () => {
+  const focused = async (finger: boolean, elsewhere = false): Promise<number> => {
+    const clock = new FakeClock();
+    const composer = new HeadlessComposer(
+      makeHost(),
+      new FakeDomElement("div", "en") as unknown as HTMLElement,
+      { label: "Reply", draft: ["atk", "write-on"], send: async () => ({ done: true }) },
+      { triggers: [], writings: new Writings(new MemoryDraftStore(), clock), merge: standInMergeThree, clock },
+    );
+    composer.load();
+    await composer.ready;
+    const { ownerDocument: doc } = composer.el as unknown as FakeDomElement;
+    let times = 0;
+    Object.assign(composer.field.view, { focus: () => { times += 1; } });
+    doc.defaultView.matchMedia = () => ({ matches: finger });
+    doc.activeElement = elsewhere ? {} : doc.body;
+    composer.headlessField.append("Fine, take number 21.");
+    await composer.send();
+    await clock.advance(1);
+    composer.unload();
+    return times;
+  };
+  assert.deepEqual([await focused(false), await focused(true), await focused(false, true)], [1, 0, 0]);
 });
 
 test("while what was sent is at work the button of the empty field ends it, words written meanwhile go out, and a second press for Send ends nothing", { tags: ["editor.composer"] }, async () => {

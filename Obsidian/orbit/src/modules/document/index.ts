@@ -355,7 +355,11 @@ export default implement(documentModule, async context => {
     return key && awaitingFile(key) ? key : undefined;
   };
 
+  const startupMoves: RegisterChange["moved"][number][] = [];
   const register: FileRegister = {
+    startupMoves(eye) {
+      return startupMoves.filter(({ key, from, to }) => register.privacy(from, eye) === "shared" && register.privacy(to, eye) === "shared" && eye.get(registeredFiles, key)?.path === to);
+    },
     privacy(path, eye) {
       const scope = privacy(path);
       if (scope === "unknown") return scope;
@@ -488,6 +492,10 @@ export default implement(documentModule, async context => {
       const plan = revision === startupRevision
         ? startupPlan
         : planStartupReconciliation(index, snapshot, vault, context.device);
+      for (const { from, to } of plan.moved) {
+        const key = index.keyOf(from);
+        if (key) startupMoves.push({ key, from, to });
+      }
       await applyPlan(plan, speaker);
     });
   } else if (snapshotDirty) {

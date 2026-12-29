@@ -32,6 +32,8 @@ export const words = {
   leaveOut: ["不请求它，只留下名字", "Don’t ask it, keep only the name"],
   ask: ["请求它", "Ask it"],
   askHere: ["提问", "Ask"],
+  saveAndAsk: ["保存并请求", "Save and ask"],
+  tells: ["会通知 {names}", "Tells {names}"],
   askAgain: ["再问一次", "Ask again"],
   asked: ["会请求谁", "Who is asked"],
   hide: ["收起", "Hide"],

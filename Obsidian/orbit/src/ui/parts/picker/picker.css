@@ -5,6 +5,37 @@
     gap: 6px;
   }
 
+  .orbit-picker-val {
+    flex: 1 1 0;
+    min-inline-size: 0;
+    overflow-wrap: anywhere;
+  }
+
+  .orbit-picker-trigger[data-still] {
+    inline-size: 100%;
+    padding: 0 8px;
+  }
+
+  .orbit-picker-trigger[data-still]:not([aria-disabled="true"]):is(:hover, [aria-expanded="true"]) {
+    background: var(--orbit-near);
+  }
+
+  .orbit-picker-trigger[data-still] > .orbit-picker-val {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 2px 14px;
+  }
+
+  .orbit-picker[data-bar] .orbit-picker-trigger {
+    padding-inline: 4px;
+  }
+
+  .orbit-picker[data-bar] .orbit-picker-val {
+    flex-wrap: nowrap;
+    gap: 4px;
+  }
+
   .orbit-picker-value-wrap {
     flex-wrap: wrap;
     gap: 4px 8px;

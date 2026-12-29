@@ -13,6 +13,7 @@ export function createFakeSurroundings(options: {
 }): FakeSurroundings {
   let state: Surroundings = {
     ...hostDevice({ isTablet: options.initial?.form === "tablet", isPhone: options.initial?.form === "phone" }),
+    app: "1.16",
     language: "zh",
     dark: false,
     fontSize: 16,

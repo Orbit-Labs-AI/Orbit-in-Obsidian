@@ -247,7 +247,28 @@ interface Writer {
   check(): void;
 }
 
+export class FileIndex<T extends { readonly folder: boolean }> extends Map<string, T> {
+  #notes = 0;
+  get notes() { return this.#notes; }
+
+  override set(path: string, entry: T): this {
+    if (/\.md$/i.test(path)) this.#notes += Number(!entry.folder) - Number(this.get(path)?.folder === false);
+    return super.set(path, entry);
+  }
+
+  override delete(path: string) {
+    if (/\.md$/i.test(path) && this.get(path)?.folder === false) this.#notes--;
+    return super.delete(path);
+  }
+
+  override clear() {
+    this.#notes = 0;
+    super.clear();
+  }
+}
+
 interface FileBackend extends Pick<Files, "all" | "get" | "read" | "bytes" | "trashDestination"> {
+  readonly notes: number;
   write(path: string, seen: string | null, text: string, writer: Writer): Promise<boolean>;
   move(from: string, to: string, writer: Writer, links?: "stay", evidence?: string): Promise<boolean>;
   trash(path: string, writer: Writer, review?: Parameters<Files["trash"]>[1]): Promise<void>;
@@ -274,13 +295,20 @@ export function fileAccess(
           }
         },
       };
-      const effect = (operation: string): Writer => module === "lifecycle" && (localOperation === operation || localOperation === "lifecycle.retry")
-        ? { ...writer, origin: { ...writer.origin, via: "window" } } : writer;
+      const effect = (kind: "move" | "trash"): Writer => {
+        if (module !== "lifecycle") return writer;
+        const requested = kind === "move"
+          ? localOperation === "lifecycle.archive" || localOperation === "lifecycle.restore"
+          : !by.agent && localOperation === "lifecycle.delete";
+        if (!requested && (by.agent || localOperation !== "lifecycle.retry")) return writer;
+        return { ...writer, origin: { ...writer.origin, via: by.agent ? "agent" : "window" } };
+      };
       const change = <T>(paths: string[], work: () => Promise<T>) => locks.run(paths, () => {
         writer.check();
         return work();
       });
       return {
+        get notes() { return backend.notes; },
         all: () => visible(),
         get(path) {
           let clean: string;
@@ -306,12 +334,12 @@ export function fileAccess(
           const target = assertVaultPath(to, pathOptions);
           if (source === target) return false;
           const links = options?.links;
-          return change([source, target], () => backend.move(source, target, effect("lifecycle.archive"), links, options?.evidence));
+          return change([source, target], () => backend.move(source, target, effect("move"), links, options?.evidence));
         },
         trashDestination: () => backend.trashDestination?.(),
         async trash(path, review) {
           const clean = assertVaultPath(path, pathOptions);
-          await change([clean], () => backend.trash(clean, effect("lifecycle.delete"), module === "lifecycle" ? review : undefined));
+          await change([clean], () => backend.trash(clean, effect("trash"), module === "lifecycle" ? review : undefined));
         },
       };
     },
@@ -369,7 +397,7 @@ export function createObsidianFiles(options: {
   readonly downloaded?: (path: string, content: string) => boolean;
 }): ObsidianFilesController {
   const { app, clock, emit, signal } = options;
-  const index = new Map<string, FileInfo>();
+  const index = new FileIndex<FileInfo>();
   const origins = new OriginTracker(clock);
   const batcher = new FileEventBatcher({
     clock,
@@ -523,6 +551,7 @@ export function createObsidianFiles(options: {
     if (`${digest(value)}:${bytes.length}:${file.stat.mtime}` !== expected) throw changed();
   };
   const access = fileAccess({ ...options, configDir }, {
+    get notes() { return index.notes; },
     trashDestination,
     all: () => index.values(),
     get: path => index.get(normalizeVaultPath(path)),

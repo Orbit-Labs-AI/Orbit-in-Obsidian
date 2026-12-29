@@ -24,6 +24,7 @@ export interface BoardUpdateEntry {
   readonly id: string;
   readonly entry: string;
   readonly round: string;
+  readonly private: boolean;
   readonly title: string;
   readonly line: string | null;
   readonly read: boolean;
@@ -57,6 +58,7 @@ export function boardUpdateEntries(
         id: `update:${item.entry}`,
         entry: item.entry,
         round: item.round,
+        private: Boolean(item.private),
         title: item.title,
         line: item.line,
         read: mark.read,
@@ -162,8 +164,9 @@ export const boardView = ({ context }: BoardDeps): Draw => (screen, stay) => {
       screen.keep?.({ audience: audience.value, unread: unreadOnly.value, waiting: waitingOnly.value, search: search.value });
     });
 
-    const liveMessages = surface.live<Message>(messages, { where: (row: Message) => !row.$.private });
-    const liveMarks = surface.live<MarkRecord>(marks, { where: (row: MarkRecord) => !row.$.private });
+    const liveMessages = surface.live<Message>(messages, { where: (row: Message) =>
+      !row.$.private || stay.workspace.kind === "solo" && row.$.made.old?.edition === "personal" });
+    const liveMarks = surface.live<MarkRecord>(marks, { where: (row: MarkRecord) => !row.$.private || stay.workspace.kind === "solo" });
     const liveWaits = surface.live<ReplyWait>(replyWaits, {});
     const liveRequests = surface.live<RequestRow>(requests, {});
 
@@ -188,19 +191,20 @@ export const boardView = ({ context }: BoardDeps): Draw => (screen, stay) => {
       });
     };
 
-    const setEntryMarks = async (entries: readonly { readonly entry: string; readonly round: string }[], set: { readonly read: boolean } | { readonly away: boolean }, undoText?: Words) => {
+    const setEntryMarks = async (entries: readonly { readonly entry: string; readonly round: string; readonly private: boolean }[], set: { readonly read: boolean } | { readonly away: boolean }, undoText?: Words) => {
       let lastAct: ActId | undefined;
-      for (let at = 0; at < entries.length; at += inboxLimits.atOnce) {
-        const slice = entries.slice(at, at + inboxLimits.atOnce);
-        const done = await guarded(() => stay.call(updateEntries, { entries: slice, set }));
-        if (!done) return false;
-        lastAct = done.act;
+      for (const personal of [false, true]) {
+        const group = entries.filter(one => one.private === personal);
+        for (let at = 0; at < group.length; at += inboxLimits.atOnce) {
+          const slice = group.slice(at, at + inboxLimits.atOnce).map(({ entry, round }) => ({ entry, round }));
+          const done = await guarded(() => stay.call(updateEntries, { entries: slice, set, ...(personal && { private: true }) }));
+          if (!done) return false;
+          lastAct = done.act;
+        }
       }
-      if (undoText && entries.length <= inboxLimits.atOnce) showUndo(`message.mark:${entries[0]!.entry}`, undoText, lastAct);
+      if (undoText && entries.length <= inboxLimits.atOnce && entries.every(one => one.private === entries[0]!.private)) showUndo(`message.mark:${entries[0]!.entry}`, undoText, lastAct);
       return true;
     };
-    const setMarks = (keys: readonly MessageKey[], set: { readonly read: boolean } | { readonly away: boolean }, undoText?: Words) =>
-      setEntryMarks(keys.map(markedAs), set, undoText);
 
     const withdrawOne = async (row: Message) => {
       const done = await guarded(() => stay.call(withdrawMessage, { message: row.message }, { expect: row.$.revision }));
@@ -210,7 +214,7 @@ export const boardView = ({ context }: BoardDeps): Draw => (screen, stay) => {
     let shownEntries: readonly BoardEntry[] = [];
 
     const entryId = (one: BoardEntry) => one.is === "update" ? one.id : one.row.message;
-    const entryMarkKey = (one: BoardEntry) => one.is === "update" ? { entry: one.entry, round: one.round } : markedAs(one.row.message);
+    const entryMarkKey = (one: BoardEntry) => one.is === "update" ? { entry: one.entry, round: one.round, private: one.private } : { ...markedAs(one.row.message), private: Boolean(one.row.$.private) };
 
     const openEntry = async (entry: BoardEntry) => {
       if (entry.is === "update") {
@@ -218,13 +222,13 @@ export const boardView = ({ context }: BoardDeps): Draw => (screen, stay) => {
           const { by, input, expect } = entry.openAct;
           await guarded(() => stay.call(by, input, expect.length ? { expect } : {}));
         }
-        if (!entry.read) await setEntryMarks([{ entry: entry.entry, round: entry.round }], { read: true });
+        if (!entry.read) await setEntryMarks([entryMarkKey(entry)], { read: true });
         return;
       }
       const keys = shownEntries.filter((one): one is Extract<BoardEntry, { readonly is: "message" }> => one.is === "message").map(one => one.row.message);
       const opened = await guarded(() => stay.call(openItem, { item: entry.row.message, among: amongOf(keys, entry.row.message) }));
       if (opened && !entry.read && entry.concern !== "from-me") {
-        await setMarks([entry.row.message], { read: true });
+        await setEntryMarks([entryMarkKey(entry)], { read: true });
       }
     };
 
@@ -313,7 +317,7 @@ export const boardView = ({ context }: BoardDeps): Draw => (screen, stay) => {
         const concern = messageConcern(row, meBy, mine, stay, alone);
         if (concern === null) continue;
         const { entry, round } = markedAs(row.message);
-        const mark = readMarkState(stay, entry, round, meBy, alone);
+        const mark = readMarkState(stay, entry, round, meBy, alone, row.$.private, row.asWritten?.read);
         const atMs = row.$.made.at ? Date.parse(row.$.made.at) : Number.NaN;
         const expired = standsUntil(row) <= now;
         allEntries.push({

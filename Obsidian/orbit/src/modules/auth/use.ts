@@ -1,6 +1,7 @@
 import { accounts, checkAccount, type AccountKey, type Keys } from "../../contracts/auth.ts";
 import { surroundings } from "../../contracts/services.ts";
 import { Refusal, type Context } from "../../kernel/index.ts";
+import { belongsTo } from "../../shared/model/profiles.ts";
 import type { Keychain, Kept } from "./keychain.ts";
 import { takes, type Provider } from "./providers.ts";
 import { changed, elsewhere, standingOf, troubleWith, type Account } from "./words.ts";
@@ -27,7 +28,7 @@ export function keyGuardFor(context: Context, chain: Keychain, providerAt: (id: 
       row.revision === of.revision && (of.readyOnly ? row.state === "ready" : row.state !== "leaving");
     const fit = () => {
       const row = context.get(accounts, of.account);
-      if (!row || row.state === "leaving") throw new Refusal("gone", checkAccount.refuses.gone);
+      if (!row || !belongsTo(context)(row) || row.state === "leaving") throw new Refusal("gone", checkAccount.refuses.gone);
       if (row.revision !== of.revision) throw new Refusal("changed", changed(row.label));
       if (of.readyOnly) {
         const { blocked } = standingOf(row);

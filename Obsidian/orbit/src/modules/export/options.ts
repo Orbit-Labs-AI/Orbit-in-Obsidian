@@ -1,5 +1,5 @@
 import type { PdfSettings } from "../../platform/export-adapter.ts";
-import { asWritten, derived, EditableWord, fill, h, PickerList, PlainField, PropertyList, sentence, state, Switch, together, type Child, type Live, type Property, type State, type Words } from "../../ui/index.ts";
+import { asWritten, derived, EditableWord, fill, h, PickerList, PlainField, PropertyList, sentence, state, Switch, together, type Change, type Child, type Live, type Place, type Property, type State, type Words } from "../../ui/index.ts";
 import { fontChoices } from "./pdf/layout.ts";
 import { DEFAULT_SETTINGS, MAX_PAGE_MM, clamp } from "./pdf/settings.ts";
 
@@ -15,20 +15,50 @@ type Line =
 type Rule = (now: PdfSettings) => boolean;
 export type Group = { readonly id: string; readonly title: Words; readonly says?: () => Child; readonly lines: readonly (Line & { readonly when?: Rule })[] };
 
+export const sizeOf = (bytes: number) => bytes >= 1024 ** 2 ? `${(bytes / 1024 ** 2).toFixed(1)} MB` : `${Math.max(1, Math.round(bytes / 1024))} KB`;
+export const word = (key: string, name: Words, change: Change, value?: Words, wrong?: Words | null) => h(EditableWord, { key, name, change, ...value && { value }, ...wrong && { wrong } });
+
+export const listed = (facts: readonly Place[]) => {
+  const names = facts.map((_, index) => `{fact${index}}`);
+  return sentence([names.join("，"), names.join(", ")] as Words, Object.fromEntries(facts.map((fact, index) => [`fact${index}`, fact])), "side");
+};
+
+export function several(options: Options) {
+  return word("several", ["多篇笔记", "Several notes"], {
+    options: [
+      { id: "merge", label: ["合并为一个文件", "One file"] },
+      { id: "separate", label: ["每篇笔记一个文件", "One file for each note"] },
+    ],
+    value: options.text("multiMode"),
+  });
+}
+
+export function previewItem(parent: HTMLElement, tag: string, kind = "", text?: string) {
+  const node = parent.ownerDocument.createElement(tag);
+  node.className = kind ? "orbit orbit-export-" + kind : "orbit";
+  if (text !== undefined) node.textContent = text;
+  parent.append(node);
+  return node;
+}
+
 const mm: Words = ["毫米", "mm"];
 const side = (key: Of<number>, name: Words) => ({ key, name, unit: mm, from: 0, to: 100, when: (now: PdfSettings) => now.margin === "custom" });
 const slots = (): Choices => ({ "": ["不显示", "Nothing"], "{{title}}": ["笔记标题", "Note title"], "{{date}}": ["日期", "Date"], "{{page}}": ["页码", "Page number"], "{{page}} / {{pages}}": ["页码 / 总页数", "Page / total"] });
 const slot = (key: Of<string>, name: Words) => ({ key, name, choices: slots, own: true }) as const;
 const fonts = (first: Words, cjk: boolean) => (doc: Document): Choices => ({ "": first, ...Object.fromEntries(fontChoices(cjk, doc).map(([id, label]) => [id, asWritten(label)])) });
 
-export const PAPER_CHOICES: Choices = {
+export const MOBILE_PAPER_CHOICES: Choices = {
   A4: ["A4", "A4"],
   A3: ["A3", "A3"],
   A5: ["A5", "A5"],
-  B5: ["B5", "B5"],
   Letter: ["美国信纸", "US Letter"],
   Legal: ["美国法律用纸", "US Legal"],
   Tabloid: ["美国小报", "US Tabloid"],
+};
+
+export const PAPER_CHOICES: Choices = {
+  ...MOBILE_PAPER_CHOICES,
+  B5: ["B5", "B5"],
   Custom: ["自定义大小", "Custom size"],
   Single: ["单张长页", "One long page"],
 };
@@ -76,11 +106,18 @@ export const more: readonly Group[] = [
     { key: "fontSize", name: ["正文字号", "Text size"], choices: { 0: ["与笔记相同", "Same as the note"], ...Object.fromEntries([12, 13, 14, 15, 16, 17, 18, 20].map(size => [size, [`${size} 像素`, `${size} px`] as const])) } },
   ] },
   { id: "links", title: ["链接和保存", "Links and saving"], lines: [
-    { key: "internalLinks", name: ["指向其他笔记的链接", "Links to other notes"], choices: { obsidian: ["在 Obsidian 中打开", "Open in Obsidian"], plain: ["仅保留文字", "Text only"] } },
+    { key: "internalLinks", name: ["指向其他笔记的链接", "Links to other notes"], choices: { obsidian: ["在 Obsidian 中打开", "Open in Obsidian"], plain: ["仅保留文字", "Text only"], path: ["路径文字", "Path text"], embed: ["嵌入链接笔记预览", "Embed linked notes"] } },
     { key: "usePrintStyles", name: ["主题的打印样式", "Print styles of the theme"], note: ["加上主题和 CSS 片段专为打印准备的样式。", "Adds what the theme and your snippets keep for printing."] },
     after,
   ] },
 ];
+const MOBILE_OMITTED_LINES = new Set<Key>(["outline", "openAfterExport"]);
+export function moreFor(mobilePdf: boolean): readonly Group[] {
+  if (!mobilePdf) return more;
+  return more
+    .filter(group => group.id !== "header")
+    .map(group => ({ ...group, lines: group.lines.filter(line => !MOBILE_OMITTED_LINES.has(line.key)) }));
+}
 /** What a Word file has to choose from: everything else follows the note. */
 export const saving: Group = { id: "saving", title: ["保存后", "After saving"], lines: [after] };
 const folded: readonly Key[] = more.flatMap(({ lines }) => lines.map(({ key }) => key));
