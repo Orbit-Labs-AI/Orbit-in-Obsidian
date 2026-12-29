@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { computeDiff, rowsOf, tokenizeWords, wordRanges } from "../../src/ui/parts/diff/engine.ts";
+import { World } from "../kit/world/world.ts";
+import { applyDecisions, computeDiff, rowsOf, tokenizeWords, wordRanges, type Decision } from "../../src/ui/parts/diff/engine.ts";
 
 test("tokenizes Chinese text without spaces, mixed Latin words, and emoji cleanly", () => {
   const toks = tokenizeWords("崇明东滩2026年观测🌊记录");
@@ -41,5 +42,48 @@ test("a line ending, a nested property, a table cell and an unclosed header are 
     assert.equal(diff.beforeLines.join(""), a);
     assert.equal(diff.afterLines.join(""), b);
     assert.ok(computeDiff(b, b).identical);
+  }
+});
+
+test("the same words at another place, or new words at the same place, cannot inherit a decision", () => {
+  const before = "a\nx\na\n", after = "b\nx\nb\n";
+  const { passage } = computeDiff(before, after).hunks[1]!;
+  const choices = [{ passage, choice: "after" }] as const;
+  assert.equal(applyDecisions(before, after, choices), "a\nx\nb\n");
+  assert.equal(applyDecisions(before, "a\nx\nb\n", choices), "a\nx\nb\n");
+  assert.equal(applyDecisions(before, "b\nx\nc\n", choices), before);
+  assert.equal(applyDecisions(before, "b\nx\na\n", choices), before);
+  assert.equal(applyDecisions(before, "bb\nx\nb\n", choices), before);
+  assert.equal(applyDecisions("aaaa\nx\na\n", after, choices), "aaaa\nx\na\n");
+});
+
+test("generated whole notes, edits and partial decisions keep every unchosen byte", () => {
+  const world = new World(24);
+  const line = () => world.pick(["", "  ", "🌊", "\uFEFF---", "---", "tags:", " - 甲", "  note: |", "# 字", "x", "| A | B |", "e\u0301"]) + world.pick(["\n", "\r\n", "\r", ""]);
+  for (let round = 0; round < 800; round++) {
+    const original = Array.from({ length: world.below(60) }, line);
+    const edited = [...original];
+    for (let i = world.below(15); i; i--) edited.splice(world.below(edited.length + 1), world.below(4), ...Array.from({ length: world.below(4) }, line));
+    const before = original.join(""), after = edited.join("");
+    const { identical, hunks } = computeDiff(before, after);
+    assert.equal(identical, before === after);
+    assert.equal(hunks.length === 0, identical);
+    const decisions: Decision[] = [];
+    let expected = before;
+    for (const { passage } of hunks.toReversed()) {
+      for (const side of ["before", "after"] as const) {
+        const { from, text } = passage[side];
+        assert.equal((side === "before" ? before : after).slice(from, from + text.length), text);
+      }
+      const choice = world.pick(["before", "after", null] as const);
+      if (choice) decisions.push({ passage, choice });
+      if (choice === "after") {
+        const { from, text } = passage.before;
+        expected = expected.slice(0, from) + passage.after.text + expected.slice(from + text.length);
+      }
+    }
+    assert.equal(applyDecisions(before, after, decisions), expected);
+    assert.equal(applyDecisions(before, after, []), before);
+    assert.equal(applyDecisions(before, after, hunks.map(({ passage }) => ({ passage, choice: "after" }))), after);
   }
 });

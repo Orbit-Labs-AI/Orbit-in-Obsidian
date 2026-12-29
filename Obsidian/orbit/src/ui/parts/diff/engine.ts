@@ -14,14 +14,15 @@ export function tokenizeWords(text: string): readonly string[] {
   return text.match(WORD_RE) ?? [];
 }
 
+const offsets = (list: readonly string[]) => {
+  const out = new Int32Array(list.length + 1);
+  for (let i = 0; i < list.length; i += 1) out[i + 1] = out[i]! + list[i]!.length;
+  return out;
+};
+
 export function wordRanges(before: string, after: string, maxEdits = 200): { readonly removed: readonly WordRange[]; readonly added: readonly WordRange[] } {
   if (before === after) return { removed: [], added: [] };
   const left = tokenizeWords(before), right = tokenizeWords(after);
-  const offsets = (list: readonly string[]) => {
-    const out = new Int32Array(list.length + 1);
-    for (let i = 0; i < list.length; i += 1) out[i + 1] = out[i]! + list[i]!.length;
-    return out;
-  };
   const sa = offsets(left), sb = offsets(right);
   const removed: WordRange[] = [], added: WordRange[] = [];
   const push = (target: WordRange[], starts: Int32Array, toks: readonly string[], from: number, to: number) => {
@@ -38,21 +39,50 @@ export function wordRanges(before: string, after: string, maxEdits = 200): { rea
 
 const lines = (text: string) => text.match(/[^\r\n]*(?:\r\n?|\n|$)/g)!.slice(0, -1);
 
+type Span = { readonly from: number; readonly text: string };
+export type Passage = { readonly before: Span; readonly after: Span };
+export type Decision = { readonly passage: Passage; readonly choice: "before" | "after" };
+type Change = DiffHunk & { readonly passage: Passage };
+
 export function computeDiff(before: string, after: string) {
   const identical = before === after;
   const beforeLines = lines(before), afterLines = identical ? beforeLines : lines(after);
-  const hunks = identical ? [] : diffKeys(beforeLines, afterLines);
+  const a = offsets(beforeLines), b = identical ? a : offsets(afterLines);
   let additions = 0, deletions = 0;
-  for (const { a0, a1, b0, b1 } of hunks) {
+  const hunks: Change[] = identical ? [] : diffKeys(beforeLines, afterLines).map(({ a0, a1, b0, b1 }) => {
     additions += b1 - b0;
     deletions += a1 - a0;
+    const passage = {
+      before: { from: a[a0]!, text: before.slice(a[a0], a[a1]) },
+      after: { from: b[b0]!, text: after.slice(b[b0], b[b1]) },
+    };
+    return { a0, a1, b0, b1, passage };
+  });
+  const at = new Map(hunks.map(({ passage }) => [passage.before.from, passage]));
+  const current = (passage: Passage) => {
+    const here = at.get(passage.before.from);
+    return here && here.after.from === passage.after.from && here.before.text === passage.before.text && here.after.text === passage.after.text ? here : undefined;
+  };
+  return { identical, beforeLines, afterLines, hunks, additions, deletions, current };
+}
+
+export function applyDecisions(before: string, after: string, decisions: readonly Decision[]): string {
+  const { hunks, current } = computeDiff(before, after);
+  const selected = new Map(decisions.map(({ passage, choice }) => [current(passage), choice]));
+  const parts: string[] = [];
+  let start = 0;
+  for (const { passage } of hunks) {
+    if (selected.get(passage) !== "after") continue;
+    const { from, text } = passage.before;
+    parts.push(before.slice(start, from), passage.after.text);
+    start = from + text.length;
   }
-  return { identical, beforeLines, afterLines, hunks, additions, deletions };
+  return parts.join("") + before.slice(start);
 }
 
 type Row =
   | { kind: "folded"; key: string; count: number }
-  | { kind: "line"; key: string; a: number; b: number; change?: DiffHunk };
+  | { kind: "line"; key: string; a: number; b: number; change?: Change };
 
 export function rowsOf(diff: ReturnType<typeof computeDiff>, open: ReadonlySet<string>): Row[] {
   const rows: Row[] = [];
