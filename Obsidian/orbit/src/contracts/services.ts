@@ -1,4 +1,14 @@
-import { service, signal, type Gesture, type Json, type Language, type Moment, type Service, type Signal } from "../kernel/index.ts";
+import { service, signal, type Gesture, type Json, type Language, type Moment, type Origin, type Service, type Signal } from "../kernel/index.ts";
+
+export interface PageChange {
+  readonly path: string;
+  readonly origin: Origin;
+  readonly before: string | null;
+  readonly after: string;
+  readonly saved: boolean;
+}
+
+export const pageChanged: Signal<PageChange> = signal<PageChange>("host.pageChanged");
 
 export interface NetRequest {
   readonly url: string;
