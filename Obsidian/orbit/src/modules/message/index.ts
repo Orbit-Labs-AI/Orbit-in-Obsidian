@@ -4,6 +4,7 @@ import { messageBoard, messageModule } from "../../contracts/message.ts";
 import { implement } from "../../kernel/index.ts";
 import { screens, toast } from "../../ui/index.ts";
 import { boardView } from "./board.ts";
+import { composeDialog } from "./compose.ts";
 import { messageItemCode } from "./item.ts";
 import { words } from "./words.ts";
 import { writeOps } from "./write.ts";
@@ -37,6 +38,7 @@ export default implement(messageModule, context => {
     gives: {
       "message.board": boardView(deps),
       "message.item": messageItemCode(deps),
+      "message.new": composeDialog(deps),
     },
   };
 });

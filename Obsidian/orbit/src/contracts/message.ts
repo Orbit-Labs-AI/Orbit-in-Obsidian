@@ -245,11 +245,13 @@ export const newMessage = dialog({
 export const messageModule = contract({
   id: "message", name: { zh: "消息板", en: "Message board" }, what: { zh: "你和你的 Agent 写给对方的话。", en: "What you and your agents write to each other." },
   when: { workspace: "solo" },
-  needs: [detailModule, documentModule, editorModule, inboxModule], collections: [messages], reads: [decisions, marks, registeredFiles, tasks],
-  operations: { createMessage, createFromOrbit, openMessages, withdrawMessage },
+  needs: [detailModule, documentModule, editorModule, inboxModule], collections: [drafts, messages], reads: [decisions, marks, registeredFiles, tasks],
+  operations: { createMessage, createFromOrbit, openMessages, setDraft, withdrawMessage },
   gives: [
     messageBoard,
+    command(createMessage, { icon: "pen-line" }),
     give(items, { id: "message.item", feature: "message.board", data: messageItem }),
+    newMessage,
     command(openMessages, { icon: "messages-square" }),
   ],
   labels: messageFields,

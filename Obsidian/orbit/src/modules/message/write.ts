@@ -3,12 +3,13 @@ import { decisions, type DecisionKey } from "../../contracts/decision.ts";
 import { ensureFile, pagePrivacy, registeredFiles, type FileKey, type FileRegister } from "../../contracts/document.ts";
 import type { IdentityReads } from "../../contracts/identity.ts";
 import {
-  concernOf, createFromOrbit, createMessage, itemsOf, limits, mayWithdraw, messageFields, messageOf, messageRefusals, messages, withdrawMessage,
+  concernOf, createFromOrbit, createMessage, drafts, itemsOf, limits, mayWithdraw, messageFields, messageOf, messageRefusals, messages, setDraft, withdrawMessage,
   type Message, type MessageKey, type Recipient,
 } from "../../contracts/message.ts";
 import { tasks, type TaskKey } from "../../contracts/task.ts";
 import { Refusal, type By, type Context, type Key, type Name, type Of, type Tx } from "../../kernel/index.ts";
 import { classifyTarget } from "../../shared/privacy.ts";
+import { dedupeRecipients, recipientKey } from "./recipients.ts";
 import { deriveTitle, mineOf } from "./words.ts";
 
 export interface WriteDeps {
@@ -27,23 +28,7 @@ const fieldLabels: Readonly<Record<string, Name>> = {
   days: messageFields.days,
 };
 
-function recipientKey(one: Recipient, alone: boolean): string {
-  if (one.to === "everyone") return "everyone";
-  if (one.to === "person") return `person:${alone ? "" : one.person}`;
-  return `agent:${alone ? "" : one.person}:${one.agent}`;
-}
 
-function dedupeRecipients(list: readonly Recipient[], alone: boolean): Recipient[] {
-  const seen = new Set<string>();
-  const out: Recipient[] = [];
-  for (const one of list) {
-    const k = recipientKey(one, alone);
-    if (seen.has(k)) continue;
-    seen.add(k);
-    out.push(one);
-  }
-  return out;
-}
 
 function canonicalRecipients(list: readonly Recipient[], alone: boolean): string {
   return JSON.stringify(list.map(one => recipientKey(one, alone)).sort());
@@ -253,6 +238,24 @@ export function writeOps({ context, register, identity }: WriteDeps) {
         throw new Refusal("not-yours", messageRefusals["not-yours"]);
       }
       tx.delete(messages, message);
+    },
+
+    setDraft(tx: Tx, input: Of<typeof setDraft.input>) {
+      if (input.values === undefined) {
+        if (tx.get(drafts, input.draft)) {
+          tx.change(drafts, input.draft, { to: [], title: "", days: null });
+        }
+        return;
+      }
+      const alone = context.workspace.kind === "solo";
+      const to = dedupeRecipients(input.values.to, alone);
+      const title = input.values.title;
+      const days = input.values.days;
+      if (tx.get(drafts, input.draft)) {
+        tx.change(drafts, input.draft, { to, title, days });
+        return;
+      }
+      tx.create(drafts, { to, title, ...(days !== null ? { days } : {}) }, { key: input.draft });
     },
   };
 }

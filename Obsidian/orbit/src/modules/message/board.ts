@@ -3,13 +3,13 @@ import { registerChanged, type FileRegister } from "../../contracts/document.ts"
 import { identityChanged, identityReads, type IdentityReads } from "../../contracts/identity.ts";
 import { limits as inboxLimits, marks, readMarkState, updateEntries, type MarkRecord } from "../../contracts/inbox.ts";
 import {
-  concernOf, itemsOf, markedAs, mayWithdraw, messages, standsUntil, withdrawMessage,
+  concernOf, itemsOf, markedAs, mayWithdraw, messages, newMessage, standsUntil, withdrawMessage,
   type Concern, type Message, type MessageKey,
 } from "../../contracts/message.ts";
 import { Refusal, undo, type ActId, type Context, type Draw } from "../../kernel/index.ts";
 import { foldText } from "../../shared/match/fold.ts";
 import {
-  AlertBar, asWritten, Button, EmptyState, fill, FilterChip, find, FootLine, h, list, mount, Page, popover, Segmented, sentence, state, Time, toast,
+  AlertBar, asWritten, Button, EmptyState, fill, FilterChip, find, FootLine, h, list, mount, Page, popover, screens, Segmented, sentence, state, Time, toast,
   type Child, type Fact, type Group, type ToolbarAction, type Words,
 } from "../../ui/index.ts";
 import {
@@ -321,7 +321,17 @@ export const boardView = ({ context }: BoardDeps): Draw => (screen, stay) => {
         activeChips.push(h(FilterChip, { key: "unread", label: words.unreadOnly, onRemove: () => { unreadOnly.value = false; } }));
       }
 
-      const tools: Child[] = [];
+      const tools: Child[] = [
+        h(Button, {
+          key: "write",
+          icon: "pen-line",
+          tone: "main",
+          label: words.write,
+          onPress: () => {
+            if (context.has(screens)) void context.use(screens).open(newMessage);
+          },
+        }),
+      ];
       if (allEntries.length > 0 || hasFilter) {
         tools.push(h(Button, { key: "filter", icon: "sliders-horizontal", label: words.filter, onPress: filterPopover }));
       }
