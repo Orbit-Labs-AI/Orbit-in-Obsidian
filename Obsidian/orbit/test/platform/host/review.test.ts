@@ -35,6 +35,7 @@ function profile(t: TestContext) {
     getAll: (key: string) => request(rows.has(key) ? [structuredClone(rows.get(key))] : []),
     put: (value: unknown, key: string) => { rows.set(key, structuredClone(value)); },
     delete: (key: string) => { rows.delete(key); },
+    transaction: { commit() {} },
     openKeyCursor(start: string) {
       const keys = [...rows.keys()].filter(key => key >= start).sort();
       const one: { result: unknown; onsuccess?: () => void } = { result: null };
@@ -514,7 +515,7 @@ async function plugin(t: TestContext, adapter?: ReturnType<typeof obsidian>, syn
     for (const hear of quitting) hear({ add: task => { tasks.push(task()); } });
     await Promise.all(tasks);
   };
-  return { orbit, registrations, asked: asked.promise, quit, notices, choices: choices.choices, openPage: () => { for (const hear of opened) hear(); } };
+  return { app: app as unknown as import("obsidian").App, orbit, registrations, asked: asked.promise, quit, notices, choices: choices.choices, openPage: () => { for (const hear of opened) hear(); } };
 }
 
 const within = (ms: number, work: Promise<unknown>) => {
@@ -523,6 +524,35 @@ const within = (ms: number, work: Promise<unknown>) => {
   void work.then(() => { clearTimeout(timer); resolve("done"); });
   return promise;
 };
+
+test("a second person on this device neither lists nor opens the first person's kept file", { tags: ["guard.kept-versions"] }, async t => {
+  profile(t);
+  const { app } = await plugin(t, obsidian());
+  const { start } = await import("../../../src/platform/host/start.ts");
+  const { keepVersion, listVersions, readVersion } = await import("../../../src/platform/host/versions.ts");
+  const { createObsidianSyncAdapter } = await import("../../../src/platform/obsidian-sync/adapter.ts");
+  const { createFakeClock } = await import("../obsidian-sync/fake-app.ts");
+  const sync = createObsidianSyncAdapter({ app, clock: createFakeClock() });
+  t.after(() => sync.dispose());
+  const now = new World(3).now;
+  let first = "";
+  for (const person of ["ada", "ben", "ada"]) {
+    const session = start(app, [], { person }, () => {}, { language: "en", sync, restart: () => assert.fail("unexpected restart") });
+    try {
+      const { versions } = (await session.ready).host;
+      assert.ok(versions);
+      if (person === "ben") {
+        assert.equal((await listVersions(versions, now)).count, 0);
+        await assert.rejects(readVersion(versions, first, now), { code: "missing" });
+      }
+      if (!first || person === "ben") await keepVersion(versions, person + ".md", new TextEncoder().encode(person), "takeover", now);
+      const { versions: saved } = await listVersions(versions, now);
+      assert.deepEqual(saved.map(row => row.path), [person + ".md"]);
+      first ||= saved[0]!.id;
+      if (person === "ada") assert.equal(new TextDecoder().decode((await readVersion(versions, first, now)).bytes), "ada");
+    } finally { await session.close(); }
+  }
+});
 
 test("the plugin opens no store on a new device until Sync drains the first download", { tags: ["obsidian-sync.first-start-wait"] }, async t => {
   profile(t);

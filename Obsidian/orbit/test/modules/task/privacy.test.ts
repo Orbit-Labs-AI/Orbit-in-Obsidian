@@ -3,7 +3,9 @@ import { test } from "node:test";
 import type { ItemCode, ItemNow } from "../../../src/contracts/detail.ts";
 import { archiveProject, createProject, updateProject } from "../../../src/contracts/project.ts";
 import { archiveTask, assignTask, cancelTask, createTask, deletedPlaces, deleteTask, finishTask, getDescription, getTask, listDeleted, listTasks, moveTask, reopenTask, restoreTask, setAcceptor, setPermission, splitTask, submitTask, tasks, updateTask, type TaskKey } from "../../../src/contracts/task.ts";
-import { contract, implement } from "../../../src/kernel/index.ts";
+import { agentEntry, contract, implement, type AgentEntry, type Key, type Speaker } from "../../../src/kernel/index.ts";
+import { commentModule, comments, createComment, replyTo, threads } from "../../../src/contracts/comment.ts";
+import { createCommentModule } from "../../../src/modules/comment/index.ts";
 import { World } from "../../kit/world/world.ts";
 import { Device, taskModules } from "./fixture.ts";
 
@@ -20,6 +22,66 @@ async function guarded() {
   const agent = orbit.as({ person: "bob", agent: { id: "alpha" } }, "agent");
   return { orbit, device, world, hidden, agent, setDenyRestore: (on: boolean) => { denyRestore = on; orbit.rightsChanged(); } };
 }
+
+test("the same task question in a shared comment and my own chat gives only the shared answer to the thread", { tags: ["task.query", "comment.reply", "ops.check-access"] }, async t => {
+  const world = new World(42);
+  let entry!: AgentEntry;
+  const of = contract({ id: "agent", name: { en: "Agent", zh: "智能体" }, uses: [agentEntry] });
+  const agent = { of, load: async () => ({ default: implement(of, context => { entry = context.use(agentEntry); return {}; }) }) };
+  const comment = { of: commentModule, load: async () => ({ default: createCommentModule({
+    privacy: (key, eye) => eye.get(tasks, key as TaskKey)?.$.private === false ? "shared" : "unknown",
+  }) }) };
+  const device = new Device(world, [...taskModules, comment, agent], "ada", { privacy: { tell() {} } });
+  const orbit = await device.open(), { me } = orbit;
+  t.after(() => device.close());
+  await world.finish(orbit.part("agent").start());
+  const publicTask = (await world.finish(me.call(createTask, { title: "Print the guide" }))).out.tasks[0]!;
+  const question = "Which tasks are open?";
+  const { out: { thread, comment: asked } } = await world.finish(me.call(createComment, { on: { item: publicTask }, text: question }));
+  const saved = async (title: string) => {
+    const { would, out } = await world.finish(me.call(createTask, { title }, { dry: true }));
+    await world.finish(orbit.store.commit({ by: me.by, via: me.via, op: createTask.id, do: would! }, undefined, undefined, true));
+    return out.tasks[0]!;
+  };
+  const mine = await saved("Call the doctor"), gone = await saved("Cancelled appointment");
+  await world.finish(me.call(deleteTask, { tasks: [gone] }, { expect: me.get(tasks, gone)!.$.revision, press: orbit.press() }));
+  assert.equal(me.get(tasks, mine)?.$.private, true);
+  assert.equal(me.fate(tasks, gone), "deleted");
+  const notices: string[] = [];
+  const open = (at: "own-chat" | Key, asked: string[] = []) => entry.open({
+    from: me, agent: { id: "alphaino" }, signal: new AbortController().signal, bounds: () => ({ yes: true }),
+    answer: { at, asked, omitted: why => { notices.push(why.en); } },
+  });
+  const answer = async (caller: Speaker) => {
+    const { out: { tasks, more } } = await world.finish(caller.call(listTasks, {}));
+    assert.equal(more, null);
+    return tasks.map(task => task.title).sort().join("; ");
+  };
+  const shared = open(asked);
+  assert.equal(await answer(shared), "Print the guide");
+  assert.deepEqual((await world.finish(shared.call(listTasks, { search: "doctor" }))).out.tasks, []);
+  assert.deepEqual((await world.finish(shared.call(listDeleted, {}))).out.tasks, []);
+  assert.deepEqual((await world.finish(shared.call(deletedPlaces, {}))).out, { all: 0, places: [] });
+  for (const task of [mine, "task:nosuchitem" as const]) {
+    await assert.rejects(world.finish(shared.call(getTask, { task })), { code: "missing" });
+    await assert.rejects(world.finish(shared.call(getDescription, { task })), { code: "missing" });
+  }
+  assert.deepEqual(notices, []);
+  const reply = (caller: Speaker, text: string) => world.finish(caller.call(replyTo, { thread, after: asked, text }, { expect: me.get(threads, thread)!.$.revision }));
+  const { out } = await reply(shared, await answer(shared));
+  assert.equal(me.get(comments, out.comment)?.said.text, "Print the guide");
+  const chat = open("own-chat");
+  const privateText = await answer(chat);
+  assert.equal(privateText, "Call the doctor; Print the guide");
+  assert.equal((await world.finish(chat.call(deletedPlaces, {}))).out.all, 1);
+  await assert.rejects(reply(chat, privateText), { code: "private" });
+  const linked = open(asked, [mine]);
+  assert.equal(await answer(linked), "Print the guide");
+  assert.equal(await answer(linked), "Print the guide");
+  assert.equal(notices.length, 1);
+  const log = device.disk.names("log/").map(path => device.disk.peek(path)).join("");
+  for (const word of [mine, gone, "doctor", "appointment", notices[0]!]) assert.ok(!log.includes(word), word);
+});
 
 test("a hidden child cannot be identified in an open-below refusal, a page, a count or a filter", async () => {
   const { orbit, world, device, hidden } = await guarded();

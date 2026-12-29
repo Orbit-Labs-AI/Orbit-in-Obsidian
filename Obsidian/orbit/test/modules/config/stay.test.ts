@@ -4,14 +4,14 @@ import { test } from "node:test";
 import { offer, Orbit, switchModule, updateSettings, type Setting } from "../../../src/kernel/index.ts";
 import { beginStart, finishStart, start, settingsTab, startsWithOrbit, type SettingsTab, type TabGroup } from "../../../src/contracts/config.ts";
 import { modules as own } from "../../../src/modules/index.ts";
-import { firstLines, paletteWords } from "../../../src/modules/config/start.ts";
+import { firstLines, introWords, paletteWords } from "../../../src/modules/config/start.ts";
 import { explained, settingsStay } from "../../../src/modules/config/stay.ts";
 import { screens, type Screens } from "../../../src/ui/host.ts";
 import { Device, World } from "../../kit/world/world.ts";
 import { cards, holds, teamModules } from "./registered.ts";
 
 const register = readFileSync(new URL("../../../scripts/settings/register.jsonl", import.meta.url), "utf8").trim().split("\n").map(line => JSON.parse(line) as unknown);
-const modules = [...own, ...cards(register), holds(register, "ui", "UI"), holds(register, "telemetry", "Usage")];
+const modules = [...own.filter(({ of }) => of.id !== "ui"), ...cards(register), holds(register, "ui", "UI"), holds(register, "telemetry", "Usage")];
 
 async function open(person?: string, kind: "team" | "solo" = "solo") {
   const all = [...modules, ...teamModules];
@@ -41,7 +41,8 @@ test("the settings stand on the real kernel as soon as it runs, and config.open 
   assert.ok(rows("files").includes("split.layout"));
   await world.finish(orbit.me.call(orbit.named("config.open"), { page: "writing", setting: "card.fetch-online" }));
   await world.finish(orbit.me.call(orbit.named("config.open"), { page: "files", setting: "split.layout" }));
-  assert.deepEqual(opened, [[["writing"], "card.fetch-online"], [["files"], "split.layout"]]);
+  await world.finish(orbit.me.call(orbit.named("config.open"), { page: "files", setting: "document.excluded-folders" }));
+  assert.deepEqual(opened, [[["writing"], "card.fetch-online"], [["files"], "split.layout"], [["files"], "document.excluded-folders"]]);
 });
 
 for (const person of ["me", "lin"]) test(`the nearest layer decides for ${person}: this device, then me, then the team, then the default`, async () => {
@@ -96,6 +97,16 @@ test("a page without any setting is over too when it is closed", async () => {
   const { world, orbit } = await open(), begin = async () => (await world.finish(orbit.me.call(beginStart, { settings: [] }))).out.show;
   await world.finish(orbit.me.call(finishStart, { settings: [] }));
   assert.equal(await begin(), false);
+});
+
+test("the first page speaks of underlined words only where there are some, also after an update that brings a choice in pictures", async () => {
+  const setting = { first: 10, id: "ui.language", setting: {} as never, feature: { zh: "界面", en: "UI" } }, choice = { first: 20, id: "ui.look", part: {} as never };
+  const underlined = (again: boolean, ...lines: Parameters<typeof introWords>[1]) => introWords(again, lines).map(words => /带下划线的词|underlined word/.test(words));
+  for (const again of [false, true]) {
+    assert.deepEqual([underlined(again, setting), underlined(again, setting, choice)], [[true, true], [true, true]]);
+    assert.deepEqual([underlined(again, choice), underlined(again)], [[false, false], [false, false]]);
+  }
+  assert.notDeepEqual(introWords(true, [choice]), introWords(false, [choice]));
 });
 
 test("the first page holds the settings that are marked for it, in their order, and none of a module that is off", async () => {
