@@ -28,14 +28,20 @@ async function until(session: OrbitAppSession, label: string, holds: (now: Seen)
   return now;
 }
 async function press(session: OrbitAppSession, labels: readonly string[], which = 0): Promise<void> {
-  let at: { readonly x: number; readonly y: number } | null = null;
-  for (const end = Date.now() + 5_000; !at && Date.now() < end; await sleep(50)) at = await session.host.eval((wanted: readonly string[], nth: number) => {
+  const find = (): Promise<{ readonly x: number; readonly y: number } | null> => session.host.eval((wanted: readonly string[], nth: number) => {
     const found = [...document.querySelectorAll<HTMLElement>(".orbit button, .orbit [role=link], button.orbit")].filter(one => one.getClientRects().length && [one.innerText.trim(), one.textContent!.trim(), one.getAttribute("aria-label")].some(name => name !== null && wanted.includes(name)))[nth];
     if (!found) return null;
     found.scrollIntoView({ block: "nearest" });
     const { left, top, width, height } = found.getBoundingClientRect();
     return { x: left + width / 2, y: top + height / 2 };
   }, labels, which);
+  let at = await find(), rests = false;
+  for (const end = Date.now() + 5_000; !rests && Date.now() < end;) {
+    await sleep(60);
+    const next = await find();
+    rests = Boolean(next && at) && next!.x === at!.x && next!.y === at!.y;
+    at = next;
+  }
   assert.ok(at, `no button ${labels.join(" / ")}: ${(await seen(session)).text}`);
   for (const type of ["mousePressed", "mouseReleased"]) await session.host.cdp!.send("Input.dispatchMouseEvent", { type, ...at, button: "left", clickCount: 1 });
 }
