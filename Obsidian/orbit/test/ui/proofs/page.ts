@@ -5,6 +5,25 @@ import type { Proof } from "../kit/prove.ts";
 declare const orbit: Bench;
 
 export const pages: readonly Proof[] = [
+  { name: "the main search starts focused, stays open on blur, and Escape only clears the query", async run({ screen }) {
+    await screen.run(() => {
+      const { createElement: e, Page, state } = orbit, query = state("");
+      orbit.stand("search", () => e(Page, { title: ["搜索", "Search"], find: { label: ["搜索笔记", "Search notes"], value: query, stays: true } }), "width:900px;height:300px");
+    });
+    await screen.rest();
+    const look = () => screen.run(() => {
+      const field = document.querySelector<HTMLInputElement>(".orbit-page-find input")!;
+      return [document.activeElement === field, field.value, field.getBoundingClientRect().width];
+    });
+    assert.deepEqual(await look(), [true, "", 208]);
+    await screen.type("notes");
+    await screen.key("Escape");
+    await screen.key("Escape");
+    assert.deepEqual(await look(), [true, "", 208]);
+    await screen.run(() => (document.activeElement as HTMLElement).blur());
+    await screen.run(async () => { await Promise.all(document.querySelector(".orbit-page-field")!.getAnimations().map(one => one.finished)); });
+    assert.deepEqual(await look(), [false, "", 208]);
+  } },
   { name: "a heading that is cut is a stop for the keys and says its whole name there; one that has room is none", async run({ screen }) {
     const name = "一个很长的名称".repeat(5), at = () => screen.run(() => [document.activeElement!.tagName, ...[...document.querySelectorAll(".orbit-layer")].map(one => one.textContent)]);
     await screen.run((name: string) => {

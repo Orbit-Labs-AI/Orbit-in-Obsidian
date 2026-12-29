@@ -1,5 +1,6 @@
 import { deviceAccess, type Net, type NetOpening, type ProcessCommand, type Processes, type SaveAs, type Secrets, type Web } from "../../contracts/services.ts";
 import { start } from "../../contracts/config.ts";
+import { probes } from "../../contracts/crew.ts";
 import { deviceSettings, Refusal, type Orbit, type ServiceCall, type Setting, type Stop } from "../../kernel/index.ts";
 
 type Rule = { net?: string; web?: string; processes?: string };
@@ -103,7 +104,7 @@ export class DeviceAccess {
     const programs = agent && orbit.part(agent.id).of.collections?.find(c => c.id === deviceAccess.agent.processes);
     if (programs?.place === "device") this.#stops.push(me.live(programs, {}, rows => {
       const next = new Set<string>();
-      for (const row of rows) if (row.status === "ready" && typeof row.executable === "string") next.add(row.executable);
+      for (const row of rows) if (row.status === "ready" && row.agreed && typeof row.executable === "string") next.add(row.executable);
       for (const path of this.#programs) if (!next.has(path)) this.preference("program:" + path, false);
       for (const path of next) this.preference("program:" + path, true);
       this.#programs = next;
@@ -217,7 +218,7 @@ export class DeviceAccess {
             }
             return service.run(command, this.#scope(who, stop, permission));
           }
-          const probe = command.args.length === 1 && (command.args[0] === "--version" || command.args[0] === "--list-models")
+          const probe = Object.values(probes).some(args => args.length === command.args.length && args.every((arg, i) => arg === command.args[i]))
             && !command.env && !command.input && !command.cwd;
           return service.run(command, scope(command.program, stop, probe));
         },

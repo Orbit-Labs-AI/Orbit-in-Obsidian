@@ -1,3 +1,4 @@
+import { logFolder as log } from "../../shared/orbit-root.ts";
 import type { CarrierState, Piece } from "../../contracts/sync.ts";
 
 interface Native {
@@ -34,7 +35,6 @@ interface Native {
 type Plugin = { enabled: boolean; instance: Native };
 const validNumber = (n: number) => Number.isSafeInteger(n) && n >= 0;
 const dictionary = (o: object) => !!o && typeof o === "object" && [null, Object.prototype].includes(Object.getPrototypeOf(o));
-const log = "Orbit/log/";
 const sample = log + "record.jsonl";
 const encryptedOverhead = 12 + 16;
 type Reason = CarrierState["phase"] | "unknown" | "other-types-off" | "excluded";

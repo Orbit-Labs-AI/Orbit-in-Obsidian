@@ -4,8 +4,9 @@ import { after, before, test, type TestContext } from "node:test";
 import { getIdentity, identityModule, identityReads, listDevices, renewDevice, update, type IdentityReads } from "../../../src/contracts/identity.ts";
 import { collection, contract, flag, implement, key, leaving, operation, shape, text, writes, type Module, type Orbit } from "../../../src/kernel/index.ts";
 import { pageSays } from "../../../src/modules/identity/page.ts";
-import { changePerson, currentOf, discoverVaultPersons, type PersonChange, type Roster } from "../../../src/platform/host/people.ts";
+import { phone } from "../../../src/platform/host/disk.ts";
 import { hostDevice } from "../../../src/platform/host/form.ts";
+import { changePerson, currentOf, discoverVaultPersons, type PersonChange, type Roster } from "../../../src/platform/host/people.ts";
 import { createFakeClock } from "../obsidian-sync/fake-app.ts";
 import type { PendingIdentity, Running } from "../../../src/platform/host/start.ts";
 
@@ -468,7 +469,7 @@ test("proof 1 + rule 4: private stays private on the same device (solo and team)
   await dev2.writeNote("Ada phone private", true);
   await dev2.close();
   for (const [path, content] of dev2Adapter.snapshot()[0]) {
-    if (path.startsWith("Orbit/")) await adapter.write(path, content);
+    if (path.startsWith("Orbit-Ob/")) await adapter.write(path, content);
   }
 
   await dev1.renew({ before: "other", person: adaId });
@@ -902,6 +903,7 @@ test("rule 8: storage loss requires an explicit choice even with one solo author
   await s2.close();
 
   solo2Profile.rows.clear();
+  await solo2Adapter.write("Orbit/README.md", "# Unrelated notebook");
   const filesBeforeChoice = new Set([...solo2Adapter.snapshot()[0].keys()]);
   let askedSolo: PendingIdentity | undefined;
   const unclaimedSolo = await openSeat(t, solo2Adapter, { appId: "vault-r8-solo2", onAskIdentity: p => { askedSolo = p; } });
@@ -969,21 +971,7 @@ test("rule 8: storage loss requires an explicit choice even with one solo author
   assert.equal(unclaimedTeam.identity.who("ada", { device: teamAdaDev }), null);
   assert.equal((await unclaimedTeam.identity.verify("delivery", teamAdaSigned)).ok, false);
 
-  const discovered = await discoverVaultPersons(
-    {
-      list: async folder => {
-        const res = await teamAdapter.list("Orbit/" + folder).catch(() => ({ files: [], folders: [] }));
-        const out: { path: string; bytes: number; changed: number }[] = [];
-        for (const f of res.folders) {
-          const inner = await teamAdapter.list(f).catch(() => ({ files: [], folders: [] }));
-          for (const p of inner.files) out.push({ path: p.slice(6), bytes: 1, changed: 1 });
-        }
-        return out;
-      },
-      read: async path => teamAdapter.read("Orbit/" + path).catch(() => undefined),
-    },
-    false,
-  );
+  const discovered = await discoverVaultPersons(phone(teamAdapter), false);
   assert.ok(discovered.some(d => d.id === "ada" && d.name === "Ada Team"));
 });
 
@@ -1010,7 +998,7 @@ for (const mode of ["solo", "team"] as const) {
       const origWrite = adapter.write.bind(adapter);
       adapter.write = async (p: string, d: string) => {
         await origWrite(p, d);
-        if (p.startsWith("Orbit/log/")) capture("disk:" + p.slice(0, 24));
+        if (p.startsWith("Orbit-Ob/log/")) capture("disk:" + p.slice(0, 24));
       };
       recording = true;
 
@@ -1064,7 +1052,7 @@ for (const mode of ["solo", "team"] as const) {
         const peopleByDevice = new Map<string, Set<string>>();
         const sealsByDevice = new Map<string, Set<string>>();
         for (const [path, content] of restoredVault.snapshot()[0]) {
-          const match = /^Orbit\/(?:private\/)?log\/([^/]+)\//.exec(path);
+          const match = /^Orbit-Ob\/(?:private\/)?log\/([^/]+)\//.exec(path);
           if (!match) continue;
           const dev = match[1]!;
           for (const line of content.split("\n").filter(Boolean)) {

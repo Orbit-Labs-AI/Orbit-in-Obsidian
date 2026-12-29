@@ -1,6 +1,7 @@
 import { conflictLimits, conflicts, oldConflictWriter } from "../../../contracts/conflict.ts";
 import type { OldKind, OldSource, Reading } from "../../../contracts/old-records.ts";
-import { canonical, plain, sha256, UUID } from "../../../shared/old.ts";
+import { canonical, plain, UUID } from "../../../shared/old.ts";
+import { sha256 } from "../../../kernel/index.ts";
 
 const accepts = (path: string) => /^(?:Agent\/collaboration\/conflicts|Collaboration\/state\/conflicts)\/[^/]+\.json$/i.test(path);
 const unreadable = {
