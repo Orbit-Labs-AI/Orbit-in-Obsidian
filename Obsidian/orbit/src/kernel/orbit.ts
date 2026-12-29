@@ -13,6 +13,7 @@ import type { AnyCollection, Archive, Difference, KeyOf, Look } from "./store/re
 import { freeze, same } from "./store/table.ts";
 import { held } from "./held.ts";
 import type { Tx } from "./store/tx.ts";
+import { hasBlockedSharedValue } from "../shared/config-policy.ts";
 import { SettingLoop } from "../shared/setting-loop.ts";
 
 export interface Speaker {
@@ -226,6 +227,9 @@ export class Orbit {
           : { en: "This setting belongs only to the team.", zh: "这项设置只对整个团队生效，不能由个人或本机覆盖。" });
       }
       const checked = value === null ? null : found.type.check(value, name);
+      if (layer !== "device" && checked !== null && hasBlockedSharedValue(name, checked)) {
+        throw new Refusal("invalid", { en: "Secrets, executable paths, and device paths cannot be shared across devices.", zh: "密钥、可执行程序路径和本机路径不能跨设备共享。" });
+      }
       if (lock === true && "for" in found && !settingLockAllowed(found, checked)) {
         throw new Refusal("invalid", { en: "This value cannot be locked for the team.", zh: "团队不能将这项设置锁定为此值。" });
       }
@@ -584,6 +588,11 @@ export class Orbit {
         }
         const checked = this.#validValue(of, of.id, head.value);
         if (checked === undefined) {
+          sawCorrupt = true;
+          this.#reportCorrupt(layerKey, head.stamp.act, of.id, field);
+          continue;
+        }
+        if (table === settings && hasBlockedSharedValue(of.id, checked)) {
           sawCorrupt = true;
           this.#reportCorrupt(layerKey, head.stamp.act, of.id, field);
           continue;
