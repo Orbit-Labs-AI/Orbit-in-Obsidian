@@ -35,6 +35,9 @@
     user-select: none;
   }
 
+  .orbit-menu-line[data-level] {
+    padding-inline-start: 32px;
+  }
   .orbit-menu-sign,
   .orbit-menu-beside {
     flex: none;

@@ -4,7 +4,7 @@ import { test } from "node:test"
 import { boardModule } from "../../../src/contracts/board.ts"
 import { conclude, createDecision, getDecision } from "../../../src/contracts/decision.ts"
 import { detailModule } from "../../../src/contracts/detail.ts"
-import { registeredFiles, type FileKey } from "../../../src/contracts/document.ts"
+import { ensureFile, type FileKey } from "../../../src/contracts/document.ts"
 import { editorModule } from "../../../src/contracts/editor.ts"
 import { createProject, updateProject } from "../../../src/contracts/project.ts"
 import { createTask, deleteTask, tasks as taskRecords, TieSources, updateTask, type TaskKey } from "../../../src/contracts/task.ts"
@@ -12,6 +12,7 @@ import { type Module, type Orbit } from "../../../src/kernel/index.ts"
 import { BoardCache } from "../../../src/modules/board/cache.ts"
 import { modules as allModules } from "../../../src/modules/index.ts"
 import { Device as Alone, World } from "../../kit/world/world.ts"
+import { VaultDevice } from "../document/harness.ts"
 import { anchor, module as taskMod, project as projectMod } from "../task/fixture.ts"
 import { boardOn } from "./stand.ts"
 
@@ -45,13 +46,13 @@ async function openOnce(orbit: Orbit, world: World, cache: BoardCache | undefine
 }
 
 test("a List tab resolves file names after Today closed without reading filter choices", async () => {
-  const { world, device, orbit, cache } = await setup()
+  const { world, device, orbit, cache } = await setup(VaultDevice)
   try {
-    const file = "file:f5s46qfw3hot9r44" as FileKey
-    await world.finish(orbit.store.load(registeredFiles))
-    await world.finish(orbit.store.commit({ by: { person: "ada" }, via: "window", op: "document.ensure-key", do: [
-      { in: registeredFiles.id, id: file, made: true, seen: [], set: { path: "Notes/Project Spec.md", gone: false, sameAs: null } },
-    ] }))
+    ok(device instanceof VaultDevice)
+    const path = "Notes/Project Spec.md"
+    device.vault.seedFolder("Notes")
+    device.vault.seed(path, "Project details")
+    const { out: { file } } = await world.finish(orbit.me.call(ensureFile, { path }))
     await world.finish(orbit.me.call(createTask, { title: "Read the spec", files: [file] }))
     const today = await openOnce(orbit, world, cache, { input: { view: { layout: "today" } } })
     strictEqual(today.board.layout.value, "today")
@@ -60,7 +61,7 @@ test("a List tab resolves file names after Today closed without reading filter c
     try {
       strictEqual(list.board.layout.value, "list")
       strictEqual(list.tasks === today.tasks, true)
-      deepStrictEqual(list.source.fields.files!.values, [{ value: file, label: "Project Spec.md" }])
+      deepStrictEqual(list.source.fields.files!.values, [{ value: file, label: "Project Spec" }])
     } finally { await list.close() }
   } finally {
     cache.dispose()
@@ -79,14 +80,14 @@ test("the latest file and person labels win even before the first filter reads i
       const known = [{ to: "person", person: "ada" }] as const
       const source = (path: string, name: string, assignee: string) => cache.source(tasks, projects, "en", {
         me: "ada", today: tab.board.today.value, workspace: "team",
-      }, undefined, { items, projects, known: () => known, say: words => words.en, person: () => assignee, personOf: () => name, fileOf: () => path })
+      }, undefined, { items, projects, known: () => known, say: words => words.en, person: () => assignee, personOf: () => name, notes: { ...cache.notes, pathOf: () => path } })
       source("Old.md", "Old name", "Old assignee")
       const current = source("New.md", "Mei Chen", "Ada Tan")
       deepStrictEqual([
         current.fields.files!.values?.[0]?.label,
         current.fields.acceptor!.values?.find(one => one.value === "mei")?.label,
         current.fields.assignees!.values?.[0]?.label,
-      ], ["New.md", "Mei Chen", "Ada Tan"])
+      ], ["New", "Mei Chen", "Ada Tan"])
     } finally { await tab.close() }
   } finally {
     cache.dispose()

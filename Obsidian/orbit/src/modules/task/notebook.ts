@@ -3,7 +3,7 @@ import { registeredFiles, registerChanged } from "../../contracts/document.ts";
 import { pageChanged } from "../../contracts/services.ts";
 import { createTask, tasks, type FileKey, type taskModule } from "../../contracts/task.ts";
 import { makeNoteTask, updateCheckbox, type listCheckboxes } from "../../contracts/task-notes.ts";
-import { filesChanged, type Eye, type Implementation, type Of, type Rec, type Speaker } from "../../kernel/index.ts";
+import { filesChanged, rereading, type Eye, type Implementation, type Of, type Rec, type Speaker } from "../../kernel/index.ts";
 import { editYaml } from "../../shared/markdown/yaml.ts";
 import { minimalChange } from "../../shared/markdown/tree.ts";
 import { readNote } from "./old/note.ts";
@@ -25,10 +25,10 @@ export function notebook(work: Work, open: () => Promise<ManagedNotes>): Actions
   const { context } = work;
   let registered: readonly Rec<typeof registeredFiles>[] = [], ready: Promise<void> | undefined;
   const list = () => ready ??= new Promise<void>(resolve => {
-    context.live(registeredFiles, {
+    context.defer(context.live(registeredFiles, {
       where: row => !row.gone && !row.sameAs && row.path !== readable && /\.md$/i.test(row.path),
       order: (a, b) => a.file < b.file ? -1 : a.file > b.file ? 1 : 0,
-    }, rows => { registered = rows; resolve(); });
+    }, rows => { registered = rows; resolve(); }));
   });
   const cache = new Map<FileKey, readonly Row[]>();
   let generation = 0, weight = 0;
@@ -40,7 +40,9 @@ export function notebook(work: Work, open: () => Promise<ManagedNotes>): Actions
   context.hear(pageChanged, ({ path }) => forget(work.register?.keyOf(path, context)));
   context.hear(filesChanged, ({ files }) => { for (const { path } of files) forget(work.register?.keyOf(path, context)); });
   context.hear(registerChanged, ({ keys }) => { for (const file of keys) forget(file); });
-  context.rights(() => { generation++; cache.clear(); weight = 0; });
+  const forgetAll = () => { generation++; cache.clear(); weight = 0; };
+  context.defer(context.rights(forgetAll));
+  context.hear(rereading, forgetAll);
 
   async function rows(file: FileKey, turn: Turn, marked?: boolean, fresh = false) {
     const share = !turn.by.agent && turn.by.person === context.me && turn.may(getBlocks, { file }).yes;
@@ -134,7 +136,7 @@ export function notebook(work: Work, open: () => Promise<ManagedNotes>): Actions
         offset = 0;
         pos++;
       }
-      return { rows: page, more: pos < files.length ? files[pos]!.file + "/" + offset : null };
+      return { rows: page, more: pos < files.length ? files[pos]!.file + "/" + offset : null, read: pos, notes: files.length };
     } },
     updateCheckbox: { async run(input, turn) {
       const { file, at, words, ticked } = input;

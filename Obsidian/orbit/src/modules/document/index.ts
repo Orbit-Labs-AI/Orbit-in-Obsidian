@@ -26,6 +26,7 @@ import {
   implement,
   leaving,
   Refusal,
+  rereading,
   type Files,
   type Look,
   type Speaker,
@@ -487,6 +488,7 @@ export default implement(documentModule, async context => {
     || startupPlan.restored.length > 0
     || startupPlan.merged.length > 0;
   if (startupPlan.snapshotDirty) snapshotDirty = true;
+  const reconcile = async (speaker: Speaker) => { await applyPlan(planStartupReconciliation(index, snapshot, vault, context.device), speaker); };
   if (startupHasWrites) {
     void context.work.once(RECONCILE, "now", async speaker => {
       const plan = revision === startupRevision
@@ -501,6 +503,8 @@ export default implement(documentModule, async context => {
   } else if (snapshotDirty) {
     scheduleSnapshot();
   }
+
+  context.hear(rereading, (_value, from) => context.work.run({ keys: [RECONCILE], lane: "now", from }, reconcile));
 
   if (!guarded || guard) adoptPrivatePaths();
 

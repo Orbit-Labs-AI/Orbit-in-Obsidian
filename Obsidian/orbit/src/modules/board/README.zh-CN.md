@@ -16,10 +16,15 @@
 - 指向分组标题或打开其菜单（Shift+F10），可以按分组的值新建任务或打开所属项目。父任务旁的进度只计算直接子任务，不计已取消的任务。打开“显示”中的“高级”，开启“紧凑行距”可让屏幕容纳更多行，触控区域不缩小。
 - 在“更多”里选择字段及顺序、分组、排序、子任务缩进以及是否显示已完成、已取消和已归档任务，同时作用于列表、表格和分列。
 - 分列每列显示一个分组（默认按状态），列底说明下面还有多少项。列后的线用来调整列宽：拖动它，或在列名上按 Shift 加方向键；双击这条线，两侧的列又平分位置。把线拖过一列，那一列就收成窄条。列宽保存在这台设备上。
+- 项目和笔记在标题处选择，标题写明现在看的是什么：“全部任务”“Field guide”“关于 Rings”。按下标题会打开一个可搜索的列表：先是视图，然后是各个项目及其未完成和逾期的任务数，选中的项目下面列出它的笔记，“没有项目”排在最后，已归档的项目收在一行里。在一个项目里，分组标题和任务行都不再重复项目名称。笔记名称与 Obsidian 中的写法一致；两篇同名时会写出所在文件夹。按一下就只看它，再按一下回到原来的范围。其他筛选保持不变，“全部清除”也不改变所选的位置。在这里新建的任务会带上这个项目或这篇笔记。
+- 这篇笔记的任务可以从笔记或文件夹的菜单打开，也可以用命令对当前笔记打开。任务写在这篇笔记里、与它有关，或用 @ 指向它，都算在内。看板用持久编号识别笔记，所以改名后任务还在；笔记删除后，标题会写明已删除。还没有任何内容引用的笔记只会显示出来，不会因此登记；在这里新建第一项任务时才登记。这里只查询文件登记，不读取任何笔记。`board.open` 的 `path` 可以是笔记或文件夹的路径。
+- 笔记中的复选框是列表和表格下面的一行，平时收起。个人空间默认不显示；团队空间默认只包括带人、日期或优先级的。可以在“更多”的“分组和排序”里选择不显示、只看这些或全部。打开这一行之前不读取笔记；打开后每次最多读 20 篇，只有看到列表末尾时才继续，并写明读到了哪里。勾选会写回笔记，可以撤销。安排日期或交给某人后，这一行就成为任务。如果筛选的是只有任务才有的内容，例如状态，就不显示复选框。
+- 供整个团队使用的视图不能提到只有创建者能看到的笔记、文件夹、项目或任务（`board.create-view` 和 `board.update-view` 的 `private`）。
+- 刷新看板（在“更多”里，或用命令）重新读取这台设备上的记录，把文件登记与仓库核对一遍，并重新读取复选框。不需要网络，也不需要开启同步。
 - 点标题打开保存的视图和其他去处。视图切换、“更多”和“新建任务”与标题同排。空间不足时，从“更多”切换视图。搜索在原处铺满一行，改变宽度时焦点和正在输入的文字都保留。标题下用一句话显示搜索和筛选条件，包括选中的人，可以一并清除。
 - 名称下面有一行说明谁能看到已保存的视图；改过之后，这一行提供“存入”“另存为”和“恢复原样”。“另存为”之后撤销，会移除新视图。尚未处理的冲突和未保存的修改在重启后仍在。
 - 每个标签页通过 `screen.look` 和 `screen.keep` 独立记住自己的外观（无界面调用时回退到 `board.looks`），因此两个标签页可在重启和前进/后退后各自保留布局与筛选，搜索词绝不写入 `workspace.json` 或已保存的外观。
-- 视图菜单中的**复制链接**通过 `ui-links` 调用 `board.copy-link`（`obsidian://orbit?open=board&…`）：已保存的视图只写编号，未保存的视图只带布局和筛选、不带搜索词；指向不存在、已删除或不可见视图的链接会回退到全部任务并给出一条中性提示。`board.copy-link` 返回 `{ link }`，允许 Agent 调用且绝不写入本地剪贴板；仅本人调用时写入剪贴板并给出提示。`board.open` 在团队空间也接受 `person`（包括旧版 `obsidian://orbit-board?member=` 链接），且不改动已保存的标签页外观。
+- 视图菜单中的**复制链接**通过 `ui-links` 调用 `board.copy-link`（`obsidian://orbit?open=board&…`）：已保存的视图只写编号，未保存的视图只带布局和可共享的筛选条件，不带搜索词；指向不存在、已删除或不可见视图的链接会回退到全部任务并给出一条中性提示。`board.copy-link` 返回 `{ link }`，允许 Agent 调用且绝不写入本地剪贴板；仅本人调用时写入剪贴板并给出提示。如果有筛选条件被略去，提示会说明。笔记和文件夹都要经文件登记表确认可以共享，包括筛选条件排除的笔记和文件夹。`board.open` 在团队空间也接受 `person`（包括旧版 `obsidian://orbit-board?member=` 链接），且不改动已保存的标签页外观。
 - Agent 按所属的人和名称区分：两个人可以各有一个 `alphaino`，各有自己的头像和数量。
 - 每一步按下就做，相关的子任务一起，而且只针对看板当时显示的内容。如果同一时刻有人改过其中一项任务，就什么都不写入，提示会说明；再按一次时，以那时显示的内容为准。只有“退回”会先问，因为原因就是这一步本身；有人抢先修改时，已经写下的原因会保留。
 - 分组标题、人员、Agent 和筛选值旁的数字，就是点按后显示的数量。最近七天和未来七天都包含今天，按本人所在时区计算。
@@ -41,18 +46,19 @@
 | `rows/` | 分组、排序、筛选、计数和拖放，都是纯函数 |
 | `tasks.ts` | 每条记录对应的条目，以及视图各字段从中读取什么 |
 | `today.ts`、`moves.ts`、`looks.ts` | 今天的各个部分；移动背后的操作；保存的视图中哪些内容可以读取 |
+| `belongs.ts`、`notes.ts`、`boxes.ts` | 看板所在的项目或笔记及其数量；个人或一次运行能看到的文件登记；显示哪些复选框 |
 | `views.ts`、`list.ts` | 已保存视图（个人与共享）、看板从哪里开始，以及 `board.list` |
 | `view/fields.ts` | 唯一的字段目录：每个字段显示什么、怎样修改、宽度多少，适用于所有布局 |
 | `view/opened.ts` | 打开的是哪个视图、改了什么，以及这台设备保存其中哪些内容 |
-| `view/` | 页面，其中 `faults` 将数据异常收成可展开的一行，`foot` 绘制底栏摘要与进度，`views` 绘制已保存视图，`change` 是修改浮卡和任务菜单，`table` 和 `display` 是表格及其选项，`trash` 是回收站，`guest` 是其他模块的布局。所有绘制都来自 `src/ui`。 |
+| `view/` | 页面，其中 `faults` 将数据异常收成可展开的一行，`belongs` 给出标题以及项目和笔记列表，`boxes` 读取并绘制复选框，`foot` 绘制底栏摘要与进度，`views` 绘制已保存视图，`change` 是修改浮卡和任务菜单，`table` 和 `display` 是表格及其选项，`trash` 是回收站，`guest` 是其他模块的布局。所有绘制都来自 `src/ui`。 |
 
 看板不判断权限：它询问 `stay.may` 并显示结果。
 
 ## 测试
 
 ```sh
-node --test Obsidian/orbit/test/modules/board/board.test.ts Obsidian/orbit/test/modules/board/begun.test.ts Obsidian/orbit/test/modules/board/kernel.test.ts Obsidian/orbit/test/modules/board/views.test.ts Obsidian/orbit/test/modules/board/links.test.ts
-node --test Obsidian/orbit/test/modules/board/page.test.ts Obsidian/orbit/test/modules/board/begun.page.test.ts Obsidian/orbit/test/modules/board/views.page.test.ts
+node --test Obsidian/orbit/test/modules/board/board.test.ts Obsidian/orbit/test/modules/board/begun.test.ts Obsidian/orbit/test/modules/board/kernel.test.ts Obsidian/orbit/test/modules/board/views.test.ts Obsidian/orbit/test/modules/board/links.test.ts Obsidian/orbit/test/modules/board/belongs.test.ts Obsidian/orbit/test/modules/board/boxes.test.ts
+node --test Obsidian/orbit/test/modules/board/page.test.ts Obsidian/orbit/test/modules/board/belongs.page.test.ts Obsidian/orbit/test/modules/board/begun.page.test.ts Obsidian/orbit/test/modules/board/views.page.test.ts
 node Obsidian/orbit/test/modules/board/board.app.check.ts
 node Obsidian/orbit/test/modules/board/views.app.check.ts
 node Obsidian/orbit/test/modules/board/links.app.check.ts <folder for pictures>

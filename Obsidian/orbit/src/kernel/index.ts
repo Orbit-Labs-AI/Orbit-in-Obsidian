@@ -10,7 +10,7 @@ export { collection, command, contract, dialog, dialogs, event, fence, fences, f
 export type { AnyOperation, AnyProperty, DeclaredSignal, Fence, FenceData, FileChange, FileInfo, Files, Origin, RequestVia, PageNow, PageWork, Pages, Pane, Property, ReachSpec, ReadSpec, SilentWriteSpec, Spec, StatusData, When, Writes, WriteSpec, Changed, DialogData, Draw, Event, Gesture, Given, Line, Lines, LineWord, PageData, Press, Sample, Says, Screen, ViewData, Way, Code, Collection, Contract, Feature, Follow, Happened, Module, Operation, Point, Rec, Service, Setting, Signal, Stamp, Values, NotePlace, NotePress } from "./declare.ts";
 export { looking } from "./gate.ts";
 export type { Asked, Call, Doing, Done, Eye, Guard, May, Options, Outcome, Plan } from "./gate.ts";
-export { implement, leaving, offer, Orbit } from "./orbit.ts";
+export { implement, leaving, offer, Orbit, rereading } from "./orbit.ts";
 export { agentEntry, kernelErase, runtimeDiagnostics } from "./orbit.ts";
 export type { AgentEntry, ProblemEvent, RuntimeDiagnostics, Context, Explained, Handlers, HandlersOf as Implementation, Item, KernelErase, ModuleState, Offered, Provider, Read, Reach, ServiceCall, SettingConflict, Setup, Speaker, Speaker as Caller, Stay, Stop, Watch, Write } from "./orbit.ts";
 export { agree, deviceSettings, layerAllowed, personSettings, questions, resolveConflict, settingLockAllowed, settings, stopWaiting, switchModule, undo, updateSettings } from "./own.ts";

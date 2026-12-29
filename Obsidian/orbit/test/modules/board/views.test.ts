@@ -58,7 +58,7 @@ test("a saved view keeps every choice, also that only the title is shown and tha
   deepStrictEqual([now.fields, now.search, "group" in now, "showArchived" in now, now.filters], [["due"], "press", false, false, { due: { ref: "today" } }])
   await world.finish(me.call(updateView, { view: key, clear: ["filters", "fields"] }))
   deepStrictEqual(["filters", "fields"].map(field => field in viewOf(me.get(views, key)!)), [false, false])
-  deepStrictEqual(unsupportedIn(now).map(one => one.en), ["swimlanes", "note checkboxes"])
+  deepStrictEqual(unsupportedIn(now).map(one => one.en), ["swimlanes"])
   deepStrictEqual(unsupportedIn({ layout: "canvas" }).map(one => one.en), ["canvas layout"])
 })
 

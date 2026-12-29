@@ -3,6 +3,7 @@
 {"id":"alphaino.open","name":{"zh":"打开 AlphainO","en":"Open AlphainO"}}
 {"id":"alphaino.open-new","name":{"zh":"就这里问 AlphainO","en":"Ask AlphainO about this"},"when":"a note is open"}
 {"id":"board.open","name":{"zh":"打开看板","en":"Open the board"},"replaces":["team/orbit-board/command/open-board","personal/orbit-board/command/open-board"]}
+{"id":"board.open-about-note","name":{"zh":"这篇笔记的任务","en":"Tasks about this note"},"when":"a note is open"}
 {"id":"board.refresh","name":{"zh":"刷新看板","en":"Refresh board"},"replaces":["team/orbit-board/command/refresh-board","personal/orbit-board/command/refresh-board"]}
 {"id":"calendar.open","name":{"zh":"打开日历","en":"Open the calendar"}}
 {"id":"calendar.open-reminders","name":{"zh":"打开我的提醒","en":"Open my reminders"},"replaces":["team/orbit-identity/command/show-my-reminders","personal/orbit-personal/command/show-my-reminders"]}
