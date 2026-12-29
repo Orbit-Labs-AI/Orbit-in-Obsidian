@@ -89,7 +89,7 @@ await walk(session, hand, "walk-review", ready, [
         row?.focus();
         return [...row?.querySelectorAll<HTMLElement>(".orbit-list-actions button") ?? []].find(one => (one.getAttribute("aria-label") ?? one.innerText.trim()) === "更多") ?? null;
       });
-      await hand.until("menu offers expand excerpt", () => [...document.querySelectorAll<HTMLElement>(".orbit-menu-line")].some(one => one.innerText.includes("展开原文")));
+      await hand.until("the rest of the row offers expand excerpt", (words: string) => [...document.querySelectorAll<HTMLElement>(".orbit-layer button, .orbit-layer [role=menuitem]")].some(one => one.getClientRects().length > 0 && one.innerText.trim() === words), "展开原文");
       await press("展开原文");
     }
     await hand.until("inbox shows expanded request", () => {
