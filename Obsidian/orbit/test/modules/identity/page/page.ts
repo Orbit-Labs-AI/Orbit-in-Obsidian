@@ -1,5 +1,5 @@
 import {
-  confirmDevice, createMember, identityModule, identityReads, identitySeed, join, linkRecords, listDevices, removeDevice, renewDevice, thisDevice, trustDevice, updateAgent, updateMember, type ThisDevice,
+  confirmDevice, createMember, identityModule, identityReads, identitySeed, join, linkRecords, listDevices, removeDevice, renewDevice, thisDevice, trustDevice, updateAgent, updateMember,
 } from "../../../../src/contracts/identity.ts";
 import { offer, Orbit, views, type Disk, type Draw, type Operation } from "../../../../src/kernel/index.ts";
 import { device, person, type ThisDevice } from "../../../../src/platform/host/device.ts";
