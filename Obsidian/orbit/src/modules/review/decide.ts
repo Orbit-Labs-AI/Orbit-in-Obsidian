@@ -2,6 +2,7 @@ import {
   countedText, evaluateReview, reviewLimits, reviewModule, reviews, reviewTextKeyOf, reviewTexts, type ReviewDecision, type ReviewKey,
 } from "../../contracts/review.ts";
 import type { FileKey, FileRegister } from "../../contracts/document.ts";
+import { localRights } from "../../contracts/access.ts";
 import type { Act, Context, Eye, Implementation, Tx } from "../../kernel/index.ts";
 import { propertyChange } from "./properties.ts";
 import type { Prepared, Reviews } from "./read.ts";
@@ -46,8 +47,10 @@ export function deciding(context: Context, reads: Reviews): Pick<Ops, "approveRe
     if (seen.private && !reads.solo) refuse("private");
     const { file, rows } = filed(tx, seen), { version, versionAt } = seen.note;
     const now = rows.length ? reads.of(tx, seen.register, rows, version, seen.holds) : null;
+    const local = localRights(context, tx.by);
+    if (reads.solo && !local.solo) refuse("not-yours");
     const team = reads.solo || !now ? undefined : reads.reviewers.team(now.held);
-    const actor = { person: tx.by.person, solo: reads.solo, maintains: reads.solo || reads.reviewers.maintains(tx.by.person), writes: true, ...tx.by.agent && { agent: tx.by.agent } };
+    const actor = { person: tx.by.person, solo: local.solo, maintains: local.maintains, writes: !reads.solo || local.solo, ...tx.by.agent && { agent: tx.by.agent } };
     const can = mayDo(actor, now, team?.asker ?? null);
     if (!can.includes(kind)) {
       const own = now?.people.find(one => one.person === tx.by.person);

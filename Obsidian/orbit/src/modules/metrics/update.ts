@@ -21,10 +21,16 @@ export function keepLargest(notes: Record<string, NoteDay>, rest: DayCount["rest
   return smaller;
 }
 
+export function emptyCount(row: Of<typeof updateDays.input>["days"][number]) {
+  return row.from === "counted" && !Object.keys(row.notes).length && !row.changes && !row.attachments && !row.commits
+    && !row.rest && !row.arrived && !Object.keys(row.mentions ?? {}).length;
+}
+
 export function writeDays(tx: Tx, input: Of<typeof updateDays.input>, device: string) {
   for (const next of input.days) {
     const key = countKey(next.day, next.from, tx.by.person, device, input.private);
     const row = tx.get(days, key);
+    if (!row && emptyCount(next)) continue;
     const notes = { ...!input.complete && row?.notes, ...next.notes };
     const rest = keepLargest(notes, next.rest ?? (input.complete ? undefined : row?.rest));
     const batch = rest ? digest(JSON.stringify(next)) : undefined;

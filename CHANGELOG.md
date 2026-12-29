@@ -50,6 +50,7 @@ Work in progress on `next` toward finishing the `0.1.0-dev.24` consolidation:
 
 ### Fixed
 
+- Opening a team vault no longer writes an empty day of statistics on restart. Writing counts stay private until the team’s private folder policy is settled.
 - GitHub publishing now stops when Orbit cannot verify that the note, its attachments, embeds and linked files are shared. Issues, comments and reviews also check vault links before sending.
 - Undo and conflict choices now respect who owns a saved board view, who leads a project, and who can change team settings. They cannot remove someone else’s review decision.
 - The consent notice now explains that a hosted model with an unknown price adds nothing to the estimate but still stops receiving requests when the monthly limit is reached.
