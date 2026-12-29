@@ -1774,7 +1774,7 @@ test(
 );
 
 test(
-  "F6 and focusPanel move keyboard focus into the note panel without changing Tab in text, and Escape or close returns to the cursor",
+  "F6 enters a panel without changing Tab; Escape and close return focus, but closing the note never refocuses a dying view",
   { tags: ["editor.submit-keys", "editor.live-field"] },
   async () => {
     const body = "First paragraph.\n\nSecond paragraph.";
@@ -1879,7 +1879,10 @@ test(
       (Platform as { isMobile: boolean }).isMobile = prevMobile;
     }
 
+    secondBtn!.focus();
     pane.destroy();
+    await flushMicrotasks();
+    assert.equal(pane.view.hasFocus, false, "a focused panel must not focus an editor being destroyed");
     host.deactivate();
   },
 );
