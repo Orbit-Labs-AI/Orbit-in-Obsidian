@@ -89,7 +89,7 @@ export type TaskRecordChange = RecordChange<typeof tasks>;
 const yes: May = { yes: true };
 const notYours: May = { yes: false, code: "not-allowed", says: { en: "You cannot change this task.", zh: "没有权限修改这个任务。" } };
 const byField = {
-  parent: "move", project: "move", assignees: "assign", acceptor: "acceptor", editing: "permission", editors: "permission", askedBy: "permission", accepted: "accept",
+  parent: "move", project: "move", assignees: "assign", acceptor: "acceptor", editing: "permission", editors: "permission", askedBy: "permission", accepted: "accept", repeat: "repeat", repeatedFrom: "permission",
 } as const satisfies Partial<Record<TaskField, TaskAction>>;
 
 export function checkTaskRestoreParent(row: Task, parent: Task | null | undefined, solo: boolean): May {

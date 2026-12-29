@@ -1,5 +1,6 @@
 export type { Act, ActId, By, Change } from "./store/act.ts";
 export { digest } from "./store/act.ts";
+export { same } from "./store/table.ts";
 export type { Clock, Disk, Host, Keys } from "./store/host.ts";
 export { profile, writeWhole } from "./store/host.ts";
 export { beforeSharing, privatePath } from "./store/private.ts";
@@ -11,7 +12,7 @@ export { implement, leaving, offer, Orbit } from "./orbit.ts";
 export { agentEntry } from "./orbit.ts";
 export type { AgentEntry, Context, Handlers, HandlersOf as Implementation, Item, ModuleState, Offered, Provider, Read, Reach, Setup, Speaker, Speaker as Caller, Stay, Stop, Watch, Write } from "./orbit.ts";
 export { agree, deviceSettings, personSettings, questions, resolveConflict, settings, stopWaiting, switchModule, undo, updateSettings } from "./own.ts";
-export { byPerson, day, each, either, flag, json, key, list, long, maybe, moment, named, number, one, orNull, Refusal, set, shape, text, whole } from "./store/schema.ts";
+export { byPerson, checked, day, each, either, flag, json, key, list, long, maybe, moment, named, number, one, orNull, Refusal, set, shape, text, whole } from "./store/schema.ts";
 export type { ByPerson, Checked, Day, Each, Fields, Json, JsonSchema, Key, Language, ListChange, Long, LongText, Maybe, Mistake, Moment, Name, Named, Of, Reason, Shape, Solid, Type, Words } from "./store/schema.ts";
 export { patch } from "./store/record.ts";
 export type { About, AnyCollection, Archive, Difference, Fate, FieldOf, Health, KeyOf, Look, OldRecord, Open, Patch, Revision } from "./store/record.ts";

@@ -12,6 +12,8 @@ import { docmodelModule } from "../contracts/docmodel.ts";
 import { documentModule } from "../contracts/document.ts";
 import { editorModule } from "../contracts/editor.ts";
 import { exportModule } from "../contracts/export.ts";
+import { graphModule } from "../contracts/graph.ts";
+import { obsidianSyncModule } from "../contracts/obsidian-sync.ts";
 import { identityModule } from "../contracts/identity.ts";
 import { inboxModule } from "../contracts/inbox.ts";
 import { layoutModule } from "../contracts/layout.ts";
@@ -19,6 +21,7 @@ import { metricsModule } from "../contracts/metrics.ts";
 import { projectModule } from "../contracts/project.ts";
 import { reviewModule } from "../contracts/review.ts";
 import { taskModule, tasks } from "../contracts/task.ts";
+import { transferModule } from "../contracts/transfer.ts";
 import type { Contract, Given, Module } from "../kernel/index.ts";
 import { mayChangeDecision } from "./decision/write.ts";
 import { mayChangeTask } from "./task/rights.ts";
@@ -42,6 +45,8 @@ export const modules: readonly Module[] = [
   { of: documentModule, load: () => import("./document/index.ts") },
   { of: editorModule, load: () => import("./editor/index.ts") },
   { of: exportModule, load: () => import("./export/settings.ts") },
+  { of: graphModule, load: () => import("./graph/index.ts") },
+  { of: obsidianSyncModule, load: () => import("./obsidian-sync/index.ts") },
   { of: identityModule, load: () => import("./identity/index.ts") },
   { of: inboxModule, load: () => import("./inbox/index.ts") },
   { of: layoutModule, load: () => import("./layout/index.ts") },
@@ -49,7 +54,9 @@ export const modules: readonly Module[] = [
   { of: projectModule, load: () => import("./project/index.ts") },
   { of: reviewModule, load: () => import("./review/index.ts") },
   { of: guarded(taskModule, recordRule(tasks, mayChangeTask)), load: () => import("./task/index.ts") },
+  { of: transferModule, load: () => import("./transfer/index.ts") },
 ];
 
 export type { ExportModule, ExportRunInput, ExportRunOutput } from "./export/index.ts";
+export const loadTransfer = () => import("./transfer/dialog.ts");
 export const loadExport = () => import("./export/index.ts");

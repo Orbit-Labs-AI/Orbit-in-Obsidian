@@ -1,5 +1,6 @@
 import { layouts, taskKind, type BoardView, type ViewField } from "../../../contracts/board.ts"
 import { Refusal } from "../../../kernel/index.ts"
+import { authorLabel, authorOf } from "../../../shared/author.ts"
 import {
   ActionRow, AlertBar, asWritten, Button, Checkbox, component, confirm, fill, h, menu, openDialog, PlainField, s, sentence, state, toast, type Exit, type From, type Line, type Opens, type Words,
 } from "../../../ui/index.ts"
@@ -124,7 +125,7 @@ export const ViewNews = component({
   if (gone) return h(AlertBar, { tone: "warn", text: words.gone, exits: gone.draft ? [{ label: words.draft, onPress: naming(board, gone.draft) }, close] : [close] })
   if (!row || opened.today.value) return null
   if (!opened.changed.value) return h(ActionRow, { label: words.actions }, sentence(board.alone ? words.asSaved : "shared" in row && row.shared ? words.shared : words.onlyMe, {}))
-  const by = clash?.by, who = !by || by.person === board.stay.me && !by.agent ? null : asWritten(board.person(by.agent ? { to: "agent", person: by.person, agent: by.agent.id } : { to: "person", person: by.person }))
+  const stamp = clash?.wrote ?? (clash?.by ? { by: clash.by } : null), by = authorOf(stamp), named = stamp && by ? board.author(stamp) : null, who = named && !named.you ? authorLabel(named) : null
   return [
     clash && h(AlertBar, { tone: "warn", text: fill(who ? words.clash : words.clashHere, { ...who && { who }, what: joined([...clash.paths].map(path => choiceWords(board, path, opened.seen()))) }), exits: [{ label: who ? words.theirs : words.saveds, onPress: () => opened.settle(true) }, { label: words.mine, onPress: () => opened.settle(false) }] }),
     h(ActionRow, { label: words.actions }, sentence(words.changed, {}), !clash && opened.mine.value && h(Button, { key: "keep", label: words.keepShort, onPress: keep(board, row) }), h(Button, { key: "save-as", label: words.saveAs, onPress: (from: From) => naming(board, board.view.peek())(from) }), h(Button, { key: "reset", label: words.resetShort, onPress: () => opened.reset() })),
