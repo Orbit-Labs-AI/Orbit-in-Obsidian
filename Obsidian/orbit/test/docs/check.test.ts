@@ -494,7 +494,7 @@ describe("guide page checks (rules 1 to 5 and section 5)", () => {
 
       const book: PagesBook = {
         groups: [{ id: "work", for: "everybody", en: "Work", zh: "工作" }],
-        top: { everybody: ["publish", "tasks"] },
+        top: { everybody: ["publish", "tasks"], team: [], maintainer: [] },
         pages: [
           pg("publish", "work", [sec("a", ["forge.publish-pr"], { from: ["forge"] })]),
           pg("tasks", "work", [sec("a", ["task.make"], { from: ["task"] })]),
