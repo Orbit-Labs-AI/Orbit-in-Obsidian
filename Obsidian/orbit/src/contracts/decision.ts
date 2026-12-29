@@ -3,6 +3,10 @@ import { decisions as tellDecisions } from "./notify.ts";
 import { kinds as boardKinds, type KindData } from "./board.ts";
 import { dated } from "./calendar.ts";
 import { kinds } from "./component.ts";
+import { decisionDrafts, discardDecisionDraft, importLegacyDecisionDrafts, keepDecisionDraft, listDecisionDrafts, purgeDecisionDraft, restoreDecisionDraft } from "./decision-drafts.ts";
+import { decisionHistory } from "./decision-history.ts";
+export { DECISION_DRAFT_UNDO_MS, decisionDrafts, discardDecisionDraft, draftSources, importLegacyDecisionDrafts, keepDecisionDraft, listDecisionDrafts, purgeDecisionDraft, restoreDecisionDraft, type DecisionDraftKey } from "./decision-drafts.ts";
+export { decisionHistory, decisionHistoryKinds, decisionHistoryStates } from "./decision-history.ts";
 import { act, detailModule, itemKind, items, openNew } from "./detail.ts";
 import { reference } from "./reference.ts";
 import { progress, waiting } from "./inbox.ts";
@@ -267,11 +271,11 @@ export const decisionRefusals = {
   "not-tied": { zh: "只能在票数相同的选项中选", en: "Only one of the tied options can be chosen" }, "two-options": { zh: "投票至少要有两个选项", en: "A vote needs two options" },
   "draft-first": { zh: "请先创建草稿，再开始投票", en: "Create a draft before starting a vote" }, "past": { zh: "截止时间已过", en: "The deadline has passed" },
   deadline: { zh: "请给出新的截止时间，或写明不设截止时间。", en: "Say until when people can vote, or that there is no deadline." },
-  "task-changed": { zh: "相关任务已变化或无法查看，请按最新内容再决定。", en: "A related task changed or is no longer available. Review the updated effects before deciding." },
+  "task-changed": { zh: "相关任务已变化或无法查看，请按最新内容再决定。", en: "A related task changed or is no longer available. Check the updated effects before deciding." },
   unrelated: { zh: "请选择关联或等待这项决策的任务。", en: "Choose a task related to this decision or waiting for it." },
   "unknown-person": { zh: "请先确认你的身份。", en: "Confirm your identity first." },
   "not-owner": { zh: "请由发起人操作。", en: "Only the owner can do that." },
-  changed: { zh: "记录已变，请核对后再确认。", en: "The record changed. Review it before confirming." },
+  changed: { zh: "记录已变，请核对后再确认。", en: "The record changed. Check it before confirming." },
   "clock-ahead": { zh: "一张选票的时间过早，请检查设备时间。", en: "A voter's clock is too far ahead. Check the time before closing." },
   "voting-rules": { zh: "请检查投票人和投票规则。", en: "Check the voters and voting rules." },
   untitled: { zh: "请写下要决定的问题", en: "It needs a question" },
@@ -622,6 +626,7 @@ export const decisionItem = on.item({
     replaces: on.part<"decision">({ name: decisionFields.replaces, place: "folded", order: 220, as: "rows",
       add: { name: { zh: "取代之前的决策", en: "Replace an earlier decision" }, chosen: ({ key, revision }, all) => act(updateDecision, { decision: key, set: { replaces: { add: all.map(one => one.key) } } }, [revision]) },
     }),
+    history: on.part({ name: { zh: "历史记录", en: "History" }, place: "folded", order: 230, as: "own" }),
   },
   creates: {
     by: createDecision, stays: true, name: { zh: "新决策", en: "New decision" }, needs: ["question"], asks: { zh: "要决定什么？", en: "What has to be decided?" }, missing: { zh: "写好问题就能新建。", en: "It can be created once it has a question." },
@@ -673,12 +678,9 @@ export const decisionBlockKind = give(kinds, {
   data: {
     name: "decision", icon: "scale", words: { zh: "决策", en: "Decision" },
     when: { zh: "一个决策或投票，在讨论它的地方直接回答。", en: "One decision or vote, answered where it is discussed." },
-    examples: [
-      { zh: "decision: 第一版印多少册？\nid: decision:7d4e2a90-4c1b-4e8f-9a21-5f8b3c10d2e4", en: "decision: How many copies for the first print?\nid: decision:7d4e2a90-4c1b-4e8f-9a21-5f8b3c10d2e4" },
-    ],
+    examples: [{ zh: "decision: 第一版印多少册？\nid: decision:7d4e2a90-4c1b-4e8f-9a21-5f8b3c10d2e4", en: "decision: How many copies for the first print?\nid: decision:7d4e2a90-4c1b-4e8f-9a21-5f8b3c10d2e4" }],
   },
 });
-
 export const decisionsBlockKind = give(kinds, {
   id: "decision.list-block", feature: "decision.card", order: 65,
   data: {
@@ -700,8 +702,8 @@ const metrics: readonly Metric[] = [
 export const decisionModule = contract({
   id: "decision", name: { zh: "决策", en: "Decisions" }, what: { zh: "记下要决定的问题、选项、结果和理由，以后还能查到。", en: "Keeps questions to decide with their options, outcome and reason, so that they can be looked up later." },
   alarms: true, needs: [detailModule, taskModule],
-  collections: [decisions, proposals], reads: [tasks],
-  operations: { applyDecision, archiveDecision, conclude, correctWording, createDecision, deleteDecision, getDecision, listDecisions, objectToDecision, openDecisions, propose, reopenDecision, restoreDecision, reword, startVote, updateDecision, vote, withdraw },
+  collections: [decisions, decisionDrafts, proposals], reads: [tasks],
+  operations: { applyDecision, archiveDecision, conclude, correctWording, createDecision, deleteDecision, discardDecisionDraft, getDecision, decisionHistory, importLegacyDecisionDrafts, keepDecisionDraft, listDecisions, listDecisionDrafts, objectToDecision, openDecisions, propose, purgeDecisionDraft, reopenDecision, restoreDecision, restoreDecisionDraft, reword, startVote, updateDecision, vote, withdraw },
   events: [applied, concluded, created, deleted, restored, started, updated, voteCast], signals: [turned],
   gives: [
     decisionBlockKind,

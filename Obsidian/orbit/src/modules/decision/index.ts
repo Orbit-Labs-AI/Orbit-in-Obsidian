@@ -5,7 +5,9 @@ import { decisionKindCode, decisionsKindCode } from "./blocks.ts";
 import { decisionBoardCode } from "./board-kind.ts";
 import { countedDecisions } from "./counted.ts";
 import { datedDecisions } from "./dated.ts";
+import { decisionDraftOps, draftAlarms } from "./drafts.ts";
 import { finishedVotes } from "./happened.ts";
+import { readHistory } from "./history.ts";
 import { listView } from "./list.ts";
 import { page } from "./page.ts";
 import { ProposalReads } from "./proposal.ts";
@@ -17,10 +19,15 @@ import { writes } from "./write.ts";
 
 export default implement(decisionModule, context => {
   const receipts = new ProposalReads();
+  const pollAlarms = alarms(context);
+  const watchDrafts = draftAlarms(context);
   return {
-    alarms: alarms(context),
+    alarms() {
+      pollAlarms();
+      watchDrafts();
+    },
     operations: {
-      ...writes(context, receipts), ...reads(context, receipts),
+      ...writes(context, receipts), ...reads(context, receipts), ...readHistory(context), ...decisionDraftOps(context),
       async openDecisions(_, { by }) {
         const ui = context.use(screens), open = () => ui.open(decisionList);
         if (!by.agent) { await open(); return { shown: "here" }; }
@@ -32,7 +39,7 @@ export default implement(decisionModule, context => {
       "decision.block": decisionKindCode,
       "decision.board": decisionBoardCode(context),
       "decision.counted": countedDecisions(context), "decision.dated": datedDecisions(context), "decision.happened": finishedVotes(context),
-      "decision.item": page(context, receipts), "decision.list": listView, "decision.list-block": decisionsKindCode,
+      "decision.item": page(context, receipts), "decision.list": listView(context), "decision.list-block": decisionsKindCode,
       "decision.progress": progressDecisions(context), "decision.reference": decisionReferences(context), "decision.ties": source(context), "decision.waiting": waitingDecisions(context),
     },
   };
