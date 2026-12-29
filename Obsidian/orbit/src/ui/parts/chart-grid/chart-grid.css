@@ -46,6 +46,13 @@
     margin-block-end: 8px;
   }
 
+  @container orbit (inline-size < 680px) {
+    .orbit-chart-grid-tile:not([data-bare]) .orbit-chart-grid-tile-body .orbit-unfolding-action,
+    .orbit-chart-grid-tile[data-arranging] .orbit-chart-grid-tile-body .orbit-unfolding-action {
+      display: none;
+    }
+  }
+
   .orbit-chart-grid-tile-title {
     min-inline-size: 0;
     padding-block: calc((var(--orbit-target) - 1.4em) / 2);

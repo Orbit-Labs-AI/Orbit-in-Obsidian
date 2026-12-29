@@ -15,7 +15,7 @@ import { attachTies } from "../../ties.ts";
 import { walk } from "../../walk.ts";
 import { asWritten, fill, type Words } from "../../words.ts";
 import { menu } from "../menu/menu.ts";
-import { goalsSlip, Head, leads, type Heading } from "./head.ts";
+import { goalsSlip, Head, type Heading } from "./head.ts";
 import { Item, type Doing, type How } from "./items.ts";
 import { Lines, PORT, SPACE, type Geometry } from "./lines.ts";
 import { columnsOf, sheetOf, unsaid, type Piece } from "./sheet.ts";
@@ -56,6 +56,7 @@ export const DependencyGraph = component({
   },
 }, ui => {
   const { life, ground, props, at, say } = ui, root = createRef<HTMLElement>(), scroller = createRef<HTMLElement>(), { em, room, high, watch, measure } = filling(ui, root, LEAST_HIGH_EM), bodyWidth = state(0), wide = state(0);
+  const small = derived(() => room.value > 0 && room.value < NARROW);
   const map = derived(() => props.value.map ?? NONE), chosen = derived(() => props.value.chosen.value), byId = derived(() => { const { rows, id } = props.value; return new Map(rows.map(row => [id(row), row])); });
   /** What was asked for besides a task. */
   const asks = state<Telling | null>(null), markNow = state(false);
@@ -277,9 +278,9 @@ export const DependencyGraph = component({
     markNow.value = next;
   };
   const openAsk = () => { const item = firstAsk.peek(); if (item) openIt(item.id, false); };
-  const heading: Heading = { at, goals: goalsSlip({ host: ui.host, life, at, say }, props, nameOf), back: () => { props.peek().onBack(); }, now: toggleNow, ask: openAsk, wrong: nextWrong, faults: () => tell({ is: "faults" }) }, faulty = derived(() => faultWords(map.value.faults));
+  const heading: Heading = { at, goals: goalsSlip({ host: ui.host, life, at, say }, props, nameOf, { narrow: small, many: derived(() => wrongs.value.length), next: nextWrong }), back: () => { props.peek().onBack(); }, now: toggleNow, ask: openAsk, wrong: nextWrong, faults: () => tell({ is: "faults" }), ended: () => { tell({ is: "ended" }); } }, faulty = derived(() => faultWords(map.value.faults));
   const tells: Tells = { at, rowOf: id => byId.value.get(id), nameOf, openIt, menuOf, close };
-  const ended = () => { const count = map.value.closed.length; return count > 0 && createElement("div", { ...at("ended"), key: "ended" }, leads({ at, say }, "ended", endedWords(count), () => tell({ is: "ended" }), { expanded: telling.value?.is === "ended" })); };
+  const ended = derived(() => { const count = map.value.closed.length; return count > 0 ? { words: endedWords(count), open: telling.value?.is === "ended" } : null; });
 
   /** Each piece in its place on the grid of the rows that are drawn. */
   const draw = (piece: Piece, style: Record<string, string>) => {
@@ -318,15 +319,15 @@ export const DependencyGraph = component({
   const label = ui.id("label");
   const targetItem = (event: MouseEvent) => (event.target as Element).closest<HTMLElement>("[data-id]");
   return ({ map: given, empty, narrow }) => {
-    const small = room.value > 0 && room.value < NARROW, what = given ? telling.value : null, { back, goals, loose } = props.value, guard = (ref: typeof steps.before) => createElement("i", { ...at("guard"), ref, tabIndex: 0, "aria-hidden": "true", onFocus: steps.onGuard });
-    return createElement("div", { ...at(undefined, { beside: what !== null && room.value >= BESIDE, narrow: small }), ref: root, role: "group", "aria-labelledby": given ? label : undefined, style: { blockSize: small || !given ? null : `${high.value}px`, "--orbit-port": `${PORT}em` } },
+    const what = given ? telling.value : null, { back, goals, loose } = props.value, over = ended.value, guard = (ref: typeof steps.before) => createElement("i", { ...at("guard"), ref, tabIndex: 0, "aria-hidden": "true", onFocus: steps.onGuard });
+    return createElement("div", { ...at(undefined, { beside: what !== null && room.value >= BESIDE, narrow: small.value }), ref: root, role: "group", "aria-labelledby": given ? label : undefined, style: { blockSize: small.value || !given ? null : `${high.value}px`, "--orbit-port": `${PORT}em` } },
       !given ? createElement("div", at("empty"), drawCell(say, empty)) : [
-        createElement(Head, { key: "head", goal: given.goal, name: nameOf(given.goal.task), label: label, ...back !== undefined && { back: nameOf(back) }, ...firstAsk.value && { ask: firstAsk.value.name }, others: goals.length > 1 || loose !== undefined && loose.count > 0, marked: markNow.value, wrong: wrongs.value.length, faults: faulty.value, told: what?.is === "faults", doing: heading }),
-        small ? createElement("div", { ...at("rows"), key: "rows" }, ended(), narrow()) : createElement("div", {
+        createElement(Head, { key: "head", goal: given.goal, name: nameOf(given.goal.task), label: label, ...back !== undefined && { back: nameOf(back) }, ...firstAsk.value && { ask: firstAsk.value.name }, others: goals.length > 1 || loose !== undefined && loose.count > 0 || small.value && wrongs.value.length > 0, narrow: small.value, marked: markNow.value, wrong: wrongs.value.length, faults: faulty.value, told: what?.is === "faults", ...over && { ended: over.words, endedOpen: over.open }, doing: heading }),
+        small.value ? createElement("div", { ...at("rows"), key: "rows" }, narrow()) : createElement("div", {
           ...at("map"), key: "map", "data-map": "", role: "grid", "aria-labelledby": label, "aria-colcount": last.value + 1, onKeyDown: steps.onKeyDown, onFocusIn: steps.onFocusIn, onFocusOut: steps.onFocusOut, onClick,
           onContextMenu: (event: MouseEvent) => { const at = targetItem(event); if (at && byId.peek().has(at.dataset.id!) && props.peek().actions) { event.preventDefault(); openMenu(at.dataset.id!, at, event); } },
           onAuxClick: (event: MouseEvent) => { const id = targetItem(event)?.dataset.id; if (event.button === 1 && id !== undefined && !several(id)) openIt(id, true); },
-        }, createElement("div", { ...at("scroller"), ref: scroller }, ended(), guard(steps.before), plane(), guard(steps.after))),
+        }, createElement("div", { ...at("scroller"), ref: scroller }, guard(steps.before), plane(), guard(steps.after))),
         what && createElement(Told, { key: "told", what, of: props, doing: tells }),
       ]);
   };
