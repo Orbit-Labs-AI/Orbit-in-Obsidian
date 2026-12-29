@@ -499,7 +499,7 @@ async function plugin(t: TestContext, adapter?: ReturnType<typeof obsidian>) {
     containerEl: { ownerDocument: { defaultView: window } },
   };
   const app = { appId: "vault", viewRegistry: { viewByType: {} }, commands: { commands: {} }, hotkeyManager: { customKeys: {}, defaultKeys: {} }, workspace, vault: { configDir: ".obsidian", getName() { return "Vault"; }, on() {}, offref() {}, getAllLoadedFiles() { return []; }, adapter: adapter ?? { stat() { asked.resolve(); return never; } } } };
-  const orbit = new (OrbitPlugin as unknown as new (app: unknown) => { onload(): Promise<void>; close(): Promise<void>; ready?: Promise<void>; running?: { orbit: Orbit }; shell?: { say(words: readonly [string, string]): void } })(app);
+  const orbit = new (OrbitPlugin as unknown as new (app: unknown) => { onload(): Promise<void>; close(): Promise<void>; ready?: Promise<void>; setup: { person?: string }; running?: { orbit: Orbit }; shell?: { say(words: readonly [string, string]): void } })(app);
   const quit = async () => {
     const tasks: Promise<void>[] = [];
     for (const hear of quitting) hear({ add: task => { tasks.push(task()); } });
@@ -536,7 +536,9 @@ test("when Obsidian quits, words that are not saved yet are kept before Orbit cl
 
 test("the phone host signs on first open and restarts after each renewal with its drafts intact", { tags: ["identity.trust"] }, async t => {
   profile(t);
-  const { orbit: instance } = await plugin(t, obsidian());
+  const adapter = obsidian(), { orbit: instance } = await plugin(t, adapter);
+  instance.setup.person = "alice";
+  let lastKey: string | null;
   try {
     await instance.onload();
     await instance.ready;
@@ -551,10 +553,13 @@ test("the phone host signs on first open and restarts after each renewal with it
       return out;
     };
     let current = await here();
-    for (const before of ["me", "me", "other"] as const) {
+    assert.equal(current.person, "alice");
+    lastKey = current.key;
+    for (const before of ["me", "me", "other", "other"] as const) {
       const { orbit } = instance.running!;
       const previous = current;
-      await orbit.host.local.write("draft/note", "unfinished");
+      if (current.person === "alice") lastKey = current.key;
+      await orbit.host.local.write("draft/note", current.person);
       const closing = new Promise<void>(resolve => orbit.me.signal.addEventListener("abort", () => resolve(), { once: true }));
       await orbit.me.call(renewDevice, { before }, { press: orbit.press() });
       await closing;
@@ -564,11 +569,23 @@ test("the phone host signs on first open and restarts after each renewal with it
       assert.notEqual(current.device, previous.device);
       assert.notEqual(current.key, previous.key);
       assert.equal(current.person === previous.person, before === "me");
-      assert.equal(await instance.running!.orbit.host.local.read("draft/note"), "unfinished");
+      assert.equal(await instance.running!.orbit.host.local.read("draft/note"), before === "me" ? previous.person : undefined);
       assert.equal(notices.length, 1);
       assert.match(notices.shift()!, before === "me" ? /new comparison code/ : /new author and comparison code/);
     }
   } finally { await instance.close(); }
+  const { orbit: back } = await plugin(t, adapter);
+  back.setup.person = "alice";
+  try {
+    await back.onload();
+    await back.ready;
+    const { orbit } = back.running!;
+    const { out } = await orbit.me.call(getIdentity, {});
+    assert.equal(out.person, "alice");
+    assert.equal(await orbit.host.local.read("person"), "alice");
+    assert.ok(out.key && out.key !== lastKey);
+    assert.equal(await orbit.host.local.read("draft/note"), "alice");
+  } finally { await back.close(); }
 });
 
 test("a disk that does not answer keeps neither Obsidian from opening nor from quitting", async t => {

@@ -36,7 +36,7 @@ interface Options {
   readonly language: "en" | "zh";
   readonly desktop?: boolean;
   readonly carrier?: "git" | "obsidian-sync" | null;
-  restart(): void;
+  restart(newAuthor?: boolean): void;
 }
 
 async function location(app: App, tell: Tell, desktop?: boolean) {
@@ -122,6 +122,7 @@ async function run(app: App, modules: readonly Module[], setup: Omit<Setup, "wor
     const who = await person(memory.local, userName, options.language);
     const id = setup.person ?? who.id;
     const account = await profile(localDisk(memory.local), id, space.kind === "solo", true, (await memory.local.read(["device"])).has("device"));
+    if (id !== who.id) await memory.local.write(new Map([["person", id]]));
     const local = account.prefix ? memory.area(account.prefix.slice(0, -1)) : memory.local;
     if (memory.checkDevice && !account.other && !(await local.read(["device"])).size) tell(rebuilt);
     const files = await recover(storage, local, () => tell(changed), space.kind, tell);
@@ -129,15 +130,15 @@ async function run(app: App, modules: readonly Module[], setup: Omit<Setup, "wor
       try { await memory.registration?.remember(id); }
       finally {
         if (why !== "team" && !signal.aborted) {
-          options.restart();
+          options.restart(why === "person");
           tell(why === "copied"
             ? { en: "Another copy is using this device’s key. Orbit created a new device and key here.", zh: "另一份副本正在使用此设备的密钥。Orbit 已在这里创建新的设备身份和密钥。" }
             : why === "person"
-              ? { en: "Orbit is restarting with a new author and comparison code; drafts stay on this device.", zh: "Orbit 正以新作者和新核对码重新启动，草稿保留在本机。" }
+              ? { en: "Orbit is restarting with a new author and comparison code; earlier drafts stay with their author.", zh: "Orbit 正以新作者和新核对码重新启动，原有草稿仍由原作者保留。" }
               : { en: "Orbit is restarting with a new comparison code; your drafts stay on this device.", zh: "Orbit 正以新核对码重新启动，你的草稿保留在本机。" });
         }
       }
-    });
+    }, { root: memory.local, account });
     await memory.registration?.remember(identity.id);
     let cleanBefore = memory.writable() ? time.now() - 86_400_000 : undefined;
     const disk: Disk = {

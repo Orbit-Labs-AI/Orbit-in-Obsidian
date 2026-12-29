@@ -33,7 +33,7 @@ A new location gets a separate image and key. When the log identifies one previo
 
 ## Starting this device anew
 
-In **Identity and devices**, open **Advanced** and choose **Start anew…**. If you wrote here before, Orbit keeps your author ID. If somebody else did, it assigns a new one. Both choices give this device a new ID, signing key and comparison code. The change is one local transaction. Orbit restarts, keeps drafts here and asks you to compare codes again on your other devices.
+In **Identity and devices**, open **Advanced** and choose **Start anew…**. If you wrote here before, Orbit keeps your author ID. If somebody else did, it assigns a new one. Both choices give this device a new ID, signing key and comparison code. One local transaction retires the old key, records the current author and stores the new key in that author’s profile. Orbit restarts and asks you to compare codes again on your other devices. Drafts stay here with their author. When the previous author returns, they can reopen their drafts with a fresh key; nobody inherits their approvals.
 
 The [device service](kernel.ts) gives only `identity` and `delivery` the public key and a way to sign for their own purpose. Neither can sign a log entry or read the private key. Signing stops when the module ends or renewal starts. Only `identity` can request renewal. Only after an explicit same-author renewal does it receive the preceding public key with the new one. A copy or a change of author carries no such link.
 

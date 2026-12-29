@@ -1,7 +1,10 @@
 import { strict as assert } from "node:assert";
 import { test } from "node:test";
 import { device, hash, random, person, logKeys } from "../../../src/platform/host/device.ts";
+import { profile } from "../../../src/kernel/index.ts";
+import { localDisk } from "../../../src/platform/host/kernel.ts";
 import { register } from "../../../src/platform/host/location.ts";
+import { memoryProfile } from "./profile.ts";
 import { projection } from "../../../src/platform/host/storage.ts";
 import { type Local } from "../../../src/platform/host/local.ts";
 
@@ -154,6 +157,69 @@ test("only an explicit same-author renewal links to exactly one prior public key
     current = await device(here);
     assert.equal(current.previous, expected);
   }
+});
+
+test("a crash on either side of a change of author keeps each profile's keys and drafts separate, including on return", { tags: ["identity.devices", "identity.trust"] }, async () => {
+  const area = memoryProfile(), root = area("vault");
+  const view = async (as?: string) => {
+    const active = (await person(root, "", "en")).id, id = as ?? active;
+    const account = await profile(localDisk(root), id, true, true, (await root.read(["device"])).has("device"));
+    const local = account.prefix ? area("vault/" + account.prefix.slice(0, -1)) : root;
+    return { id, account, local };
+  };
+  const a = await view(), first = await device(a.local);
+  await a.local.write(new Map([["draft", "A"]]));
+  for (const words of ["A", "B"]) {
+    const { local, account, id } = await view(), old = await device(local);
+    await local.write(new Map([["draft", words]]));
+    for (const exit of ["before", "after"]) {
+      const cut: Local = {
+        ...root,
+        async write(put, remove) {
+          if (exit === "after") await root.write(put, remove);
+          throw new Error("exit");
+        },
+      };
+      const changing = await device(local, undefined, { root: cut, account });
+      await assert.rejects(changing.renew("person"), /exit/);
+      const fresh = await view(), record = await fresh.local.read(["device", "draft"]);
+      assert.ok(record.has("device"), "the selected profile already has its key before it reopens");
+      const current = await device(fresh.local);
+      assert.equal(current.key === old.key, exit === "before");
+      assert.equal(current.previous, undefined);
+      assert.equal(fresh.id === id, exit === "before");
+      assert.equal(record.get("draft"), exit === "before" ? words : undefined);
+      const retired = (await local.read(["device"])).get("device");
+      assert.equal(retired === null, exit === "after");
+    }
+  }
+  const back = await view(a.id), replacement = await device(back.local);
+  assert.equal((await back.local.read(["draft"])).get("draft"), "A");
+  assert.notEqual(replacement.key, first.key);
+  assert.equal(replacement.previous, undefined);
+  assert.equal((await replacement.sign("identity", "back")).key, replacement.key);
+  const stranger = await view("someone-else");
+  assert.equal((await stranger.local.read(["draft"])).has("draft"), false);
+});
+
+test("a copied device cannot resume signing or silently lose signing support after a failed rotation", { tags: ["identity.trust"] }, async () => {
+  const here = projection();
+  let full = false;
+  const host = await device({
+    ...here,
+    async write(put) {
+      if (full && (put.get("device") as { key: string | null }).key) throw new DOMException("cannot store this key", "DataCloneError");
+      await here.write(put);
+    },
+  });
+  const old = host.key;
+  full = true;
+  await assert.rejects(host.renew("copied"), { name: "DataCloneError" });
+  await assert.rejects(host.sign("delivery", "old address"));
+  assert.equal((await device(here)).key, old);
+  full = false;
+  await host.renew("copied");
+  assert.notEqual((await host.sign("delivery", "new address")).key, old);
 });
 
 test("a failed person renewal leaves the old device, key and person; losing the callback leaves all three new", { tags: ["identity.trust"] }, async () => {

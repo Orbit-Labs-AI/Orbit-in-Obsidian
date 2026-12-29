@@ -442,10 +442,10 @@ const steps: [string, () => Promise<void>][] = [
         const plugin = (window as any).app.plugins.plugins.orbit;
         const { host, orbit } = plugin.running;
         const { out } = await orbit.me.call(orbit.named("identity.get"), {});
-        const kept = await host.local.read(["device", "person", "draft/note"]);
+        const kept = await host.local.read(["device", "draft/note"]);
         return {
           id: out.device, person: out.person, code: out.code, key: out.key,
-          saved: out.device === kept.get("device").id && out.key === kept.get("device").key && out.person === kept.get("person"),
+          saved: out.device === kept.get("device").id && out.key === kept.get("device").key && out.person === host.person.id && out.person === orbit.person,
           private: kept.get("device").privateKey.extractable === false,
           draft: kept.get("draft/note"),
         };
@@ -474,7 +474,7 @@ const steps: [string, () => Promise<void>][] = [
         assert.notEqual(current.key, before.key);
         assert.notEqual(current.code, before.code);
         assert.equal(current.person === before.person, !other);
-        assert.equal(current.draft, "unfinished");
+        assert.equal(current.draft, other ? undefined : "unfinished");
         await hand.until("one notice about drafts", () => [...document.querySelectorAll(".orbit-toast [data-note]")].filter(el => /drafts|草稿/.test(el.textContent ?? "")).length === 1);
         await hand.picture(other ? "renew-person" : "renew-device");
         if (!other) await hand.reach("dismiss the first notice", () => document.querySelector(".orbit-toast [data-note] button"));

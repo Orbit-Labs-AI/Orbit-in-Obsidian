@@ -1,4 +1,4 @@
-import type { Keys } from "../../kernel/index.ts";
+import { profilePrefix, type Keys } from "../../kernel/index.ts";
 import type { Local } from "./local.ts";
 
 const utf8 = new TextEncoder();
@@ -49,12 +49,21 @@ export function logKeys(device: ThisDevice, person?: string): Keys | undefined {
   };
 }
 
-export async function device(local: Local, renewed?: (id: string, why: Parameters<ThisDevice["renew"]>[0]) => Promise<void>): Promise<ThisDevice> {
-  async function create(changePerson = false, previous?: string | null): Promise<Identity> {
+type Renewal = Parameters<ThisDevice["renew"]>[0];
+
+interface Area { readonly root: Local; readonly account: { readonly prefix: string } }
+
+export async function device(local: Local, renewed?: (id: string, why: Renewal) => Promise<void>, area?: Area): Promise<ThisDevice> {
+  async function create(why?: Renewal, old?: Identity): Promise<Identity> {
     const id = random(32), put = new Map<string, unknown>();
-    if (changePerson) put.set("person", random(32));
+    const previous = why === "removed" ? old?.key : undefined;
+    const next = why === "person" ? random(32) : undefined;
+    if (next) put.set("person", next);
     async function keep(identity: Identity) {
-      await local.write(put.set("device", identity));
+      if (area && next) {
+        put.set(area.account.prefix + "device", null);
+        await area.root.write(put.set(profilePrefix(next) + "device", identity));
+      } else await local.write(put.set("device", identity));
       return identity;
     }
     try {
@@ -62,13 +71,13 @@ export async function device(local: Local, renewed?: (id: string, why: Parameter
       const key = base64(await crypto.subtle.exportKey("raw", pair.publicKey));
       return await keep({ id, key, privateKey: pair.privateKey, ...(previous && { previous }) });
     } catch (error) {
-      if (!(error instanceof DOMException && ["NotSupportedError", "DataCloneError"].includes(error.name))) throw error;
+      if (old?.key || !(error instanceof DOMException && ["NotSupportedError", "DataCloneError"].includes(error.name))) throw error;
       return keep({ id, key: null });
     }
   }
 
   let current = (await local.read(["device"])).get("device") as Identity | undefined ?? await create();
-  let renewing = false;
+  let state: "ready" | "changing" | "blocked" = "ready";
   return {
     get id() { return current.id; },
     get key() { return current.key; },
@@ -76,18 +85,22 @@ export async function device(local: Local, renewed?: (id: string, why: Parameter
     async sign(purpose, line) {
       if (!purpose || /[\r\n]/.test(purpose)) throw new Error("Invalid signing purpose");
       const { key, privateKey } = current;
-      if (renewing || !key || !privateKey) throw new Error("This device cannot sign");
+      if (state !== "ready" || !key || !privateKey) throw new Error("This device cannot sign");
       const signature = await crypto.subtle.sign("Ed25519", privateKey, utf8.encode("orbit/" + purpose + "/1\n" + line));
-      if (renewing || current.key !== key) throw new Error("This device has changed");
+      if (state !== "ready" || current.key !== key) throw new Error("This device has changed");
       return { key, line, signature: base64(signature) };
     },
     async renew(why) {
-      if (renewing) throw new Error("This device is already changing");
-      renewing = true;
+      if (state === "changing") throw new Error("This device is already changing");
+      state = "changing";
       try {
-        current = await create(why === "person", why === "removed" ? current.key : null);
+        current = await create(why, current);
         await renewed?.(current.id, why);
-      } finally { renewing = false; }
+        state = "ready";
+      } catch (error) {
+        state = "blocked";
+        throw error;
+      }
     },
   };
 }
