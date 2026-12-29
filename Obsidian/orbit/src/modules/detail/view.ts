@@ -395,7 +395,7 @@ export class PageView extends View {
     ];
   }
   gone({ lines: [line], steps: [step] }: Extract<ItemNow, { readonly fate: "deleted" }>): Child {
-    return h(AlertBar, { key: "deleted", tone: "warn", text: line ? this.lineWords(line) : words.deleted, ...(step && { exits: [{ label: pair(step.name), onPress: (from: From) => this.take(step, from) }] as const }) });
+    return h(AlertBar, { key: "deleted", tone: "warn", text: line ? this.lineWords(line) : words.deleted, ...(step && !this.page.question.value && { exits: [{ label: pair(step.name), onPress: (from: From) => this.take(step, from) }] as const }) });
   }
   aside(): Child {
     const { beside } = this.arranged.value;

@@ -185,10 +185,11 @@ export function reads(work: Work): Reads {
       for (; at < families.length && (!at || found.length + families[at]!.rows.length <= limit); at++) found.push(...families[at]!.rows);
       return {
         tasks: found.map(row => {
-          const { key, title, status, $: { revision, last: { at, by: { person, agent } } } } = row;
+          const { key, title, status, $: { revision, last: { at, by: { person, agent } } } } = row, { along, stays } = trash.plan(row);
           return {
             key, title, status, revision, at, by: solo && !agent ? null : { person, agent: agent?.id ?? null }, may: trash.may(row), parent: trash.parent(row),
-            along: trash.along(row).slice(0, limits.atOnce - 1).map(({ key, $: { revision } }) => ({ key, revision })),
+            along: along.map(({ key, $: { revision } }) => ({ key, revision })),
+            stays: stays.slice(0, limits.atOnce).map(({ key, title }) => ({ key, title })),
           };
         }),
         more: at < families.length ? families[at - 1]!.place : null,
