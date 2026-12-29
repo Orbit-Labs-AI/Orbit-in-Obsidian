@@ -88,13 +88,13 @@ describe("writing an exported file", () => {
     });
   });
 
-  it("never lets cleanup rm or close failures hide the original write or open error", async () => {
+  it("never lets cleanup unlink or close failures hide the original write or open error", async () => {
     await inFolder(async dir => {
       const target = path.join(dir, "report.docx");
       const openFails: FileSystem = {
         ...fs,
         open: async () => { throw Object.assign(new Error("EROFS: read-only file system"), { code: "EROFS" }); },
-        rm: async () => { throw Object.assign(new Error("EPERM: operation not permitted"), { code: "EPERM" }); },
+        unlink: async () => { throw Object.assign(new Error("EPERM: operation not permitted"), { code: "EPERM" }); },
       };
       await assert.rejects(() => replaceFile(target, NEW, openFails), /EROFS/);
 
@@ -111,7 +111,7 @@ describe("writing an exported file", () => {
             },
           };
         },
-        rm: async () => { throw Object.assign(new Error("EPERM: rm failed"), { code: "EPERM" }); },
+        unlink: async () => { throw Object.assign(new Error("EPERM: unlink failed"), { code: "EPERM" }); },
       };
       await assert.rejects(() => replaceFile(target, NEW, writeAndCloseFail), /ENOSPC/);
     });

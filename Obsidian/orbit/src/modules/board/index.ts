@@ -8,6 +8,7 @@ import { screens } from "../../ui/host.ts"
 import { linkAddress, mount, toast, type Words } from "../../ui/index.ts"
 import { listBoardRows } from "./list.ts"
 import { forWorkspace } from "./looks.ts"
+import { runCreateMemberNote } from "./member-note.ts"
 import { callsOf } from "./moves.ts"
 import { BoardCache } from "./cache.ts"
 import { createSavedView, deleteSavedView, listViewsOf, ofTasks, updateSavedView, viewLinkInput } from "./views.ts"
@@ -85,6 +86,16 @@ export default implement(boardModule, context => {
       async listBoard(input, eye) {
         const places = await deleted()
         return listBoardRows(eye, { ...info(), now: context.now(), ties, places }, input)
+      },
+      refreshBoard(_input, eye) {
+        for (const _row of eye.all(taskRecords)) break
+        cache.invalidate()
+        return { refreshed: true, at: context.now() }
+      },
+      createMemberNote: {
+        async run(input, eye) {
+          return runCreateMemberNote(context, input, eye)
+        },
       },
     },
     gives: {

@@ -201,7 +201,7 @@ export function gitSource(root: string, options: GitSourceOptions = {}): GitNote
     if (disposed) throw new GitError("disposed");
     if (opened) return opened;
     if (!opening) {
-      opening = openGit(root, life.signal, options).then(
+      opening = openGit(root, life.signal, { ...options, historyOnly: true }).then(
         repo => {
           if (disposed) {
             void repo.dispose().catch(() => {});
@@ -311,10 +311,10 @@ export function gitSource(root: string, options: GitSourceOptions = {}): GitNote
         const mark = "git:" + head;
         if (!slice.length && skip === 0) return emptyList("empty", mark);
         return {
-          state: "ready",
+          state: repo.shallow ? "partial" : "ready",
           versions: slice.map(item => ({ ...item, isNew: arrived ? arrived.has(item.id) : false })),
           next: hasMore ? head + ":" + (skip + slice.length) : null,
-          mark,
+          mark: repo.shallow ? null : mark,
         };
       } catch (error) {
         if (isAbort(error, signal)) throw abortError(signal);
@@ -361,6 +361,7 @@ export function gitSource(root: string, options: GitSourceOptions = {}): GitNote
       }
       try {
         const head = await repo.head(signal);
+        if (repo.shallow) return new Map();
         const requested = new Map<string, number[]>();
         const wanted = new Map<string, number[]>();
         for (const [path, numbers] of lines) {
