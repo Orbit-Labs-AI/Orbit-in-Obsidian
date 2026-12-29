@@ -1,6 +1,6 @@
 import { createHash } from "node:crypto";
 import { net, notes, type Notes } from "./contracts/platform.ts";
-import type { Clock, Disk, Host, Module, Setup } from "../../../src/kernel/index.ts";
+import type { Clock, Disk, Host, Module, Screen, Setup } from "../../../src/kernel/index.ts";
 import { offer, Orbit } from "../../../src/kernel/index.ts";
 
 export function seeded(seed: number): () => number {

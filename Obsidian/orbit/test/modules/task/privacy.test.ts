@@ -88,7 +88,7 @@ test("approval words are no longer current after an edit to the title they cover
 async function guarded() {
   const world = new World(), hidden = new Set<string>();
   let denyRestore = false;
-  const of = contract({ id: "access", words: { en: "Access", zh: "权限" }, guards: true });
+  const of = contract({ id: "access", name: { en: "Access", zh: "权限" }, guards: true });
   const guard = { of, load: async () => ({ default: implement(of, () => ({ guard: {
     sees: (by, _, key) => by.person !== "bob" || !hidden.has(key),
     may: ({ operation }) => denyRestore && operation === restoreTask ? { yes: false, code: "forbidden", says: { en: "Read only", zh: "只读" } } : { yes: true },
