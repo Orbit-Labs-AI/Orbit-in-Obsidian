@@ -109,7 +109,11 @@ const phoneSteps: TouchStep[] = [
     await hand.run(() => {
       document.dispatchEvent(new Event("visibilitychange"));
       window.dispatchEvent(new Event("pagehide"));
-      try { localStorage.clear(); } catch {}
+      try {
+        for (const k of Object.keys(localStorage)) {
+          if (!/enable-plugin|vault|obsidian/i.test(k)) localStorage.removeItem(k);
+        }
+      } catch {}
       try { sessionStorage.clear(); } catch {}
     });
     await hand.killAndReturn(typed, 0);
