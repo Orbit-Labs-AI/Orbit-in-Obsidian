@@ -274,14 +274,14 @@ export class SearchKeep {
       this.#wanted.delete(path);
       if (file) {
         this.#reading = file;
-        try { await this.#read(file); }
+        try { await this.#readSharedNote(file); }
         finally { if (this.#reading === file) this.#reading = undefined; }
       }
       this.#scheduleRead();
     });
   }
 
-  async #read(file: NamedFile) {
+  async #readSharedNote(file: NamedFile) {
     const { path, changed, bytes } = file;
     const current = () => {
       if (!this.#awake || this.#files.get(path) !== file) return false;
