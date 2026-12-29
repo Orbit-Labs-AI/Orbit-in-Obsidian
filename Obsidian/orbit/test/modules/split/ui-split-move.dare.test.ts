@@ -107,7 +107,7 @@ describe("one file-list action through a week of interruptions", { tags: ["split
     const d = await desk(t, pair);
     d.policy.deny = path => path === next;
     for (const run of [d.move, d.copy]) {
-      await assert.rejects(() => run([source, next]), Refusal);
+      await assert.rejects(() => run([source, next]), { reason: "not-allowed-here" });
       assert.deepEqual(d.names(), [source, next]);
     }
   });
