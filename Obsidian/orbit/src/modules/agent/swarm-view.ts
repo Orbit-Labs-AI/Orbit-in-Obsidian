@@ -15,7 +15,7 @@ const written = ({ zh, en }: { zh: string; en: string }): Words => [zh, en];
 
 export function partRows(rows: readonly Row[], total: CostRecord | null, stop: (part: Row["part"]) => (from: From) => Promise<void>, folded = true): Child {
   if (!rows.length) return null;
-  const cost = costOf(total), title = fill(["分工 · {n} 项", "{n} parts"], { n: rows.length });
+  const cost = costOf(total), title = fill(["分工 · {n} 项", rows.length === 1 ? "1 part" : "{n} parts"], { n: rows.length });
   const summary: Words = cost ? [`${title[0]} · ${cost[0]}`, `${title[1]} · ${cost[1]}`] : title;
   const draw = () => rows.map(row => {
     const doing = isActive(row.state), agent = Object.hasOwn(programKinds, row.agent) ? written(programKinds[row.agent as ProgramKind]) : asWritten(row.agent);
