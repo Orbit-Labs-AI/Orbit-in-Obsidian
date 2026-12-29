@@ -78,7 +78,7 @@ async function start(t: TestContext, body = BODY) {
     host: {} as Screens["host"], here: {} as Screens["here"], note: state<OpenNote | null>(null), lines: () => [], pressed: () => undefined,
     again() {},
     stay: signal => device.orbit.stay(device.orbit.me, signal),
-    notes: { picked: () => null, show: async () => {}, text: async path => open.now.find(pane => pane.note === path)?.text ?? kit.files.service.read(path) },
+    notes: { picked: () => null, cursor: () => null, show: async () => {}, text: async path => open.now.find(pane => pane.note === path)?.text ?? kit.files.service.read(path) },
     open: async (_, input) => { opened.push(input); },
   });
   class Wired extends Device {

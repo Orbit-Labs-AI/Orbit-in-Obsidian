@@ -584,11 +584,18 @@ test("a pick that was lost on the way stops the Send before anything is written 
   assert.deepEqual(device.writes, []);
 });
 
-test("closing counts until the words leave: before, nothing is left behind; words that are stored without a source of their own go on", async () => {
+test("closing during leave settles a retry without a new source and never dispatches it", async () => {
+  const device = new Device(), closed = new AbortController();
+  const result = await send(device, says(), undefined, { source: null, signal: closed.signal, leave: async () => closed.abort() });
+  assert.deepEqual(result, { stopped: "closed" });
+  assert.deepEqual([device.requests.size, device.disk.size, await new Asking(device, device).unfinished()], [0, 0, []]);
+});
+
+test("closing counts until the words leave: before, nothing is left behind, including a retry without a source of its own", async () => {
   const device = new Device(), closed = new AbortController(), store = device.store.bind(device);
   device.store = async sending => { await store(sending); closed.abort(); };
-  assert.equal(done(await send(device, says(), undefined, { source: null, signal: closed.signal, leave: async () => {} })).asked.length, 1);
-  assert.deepEqual([device.disk.size, await new Asking(device, device).unfinished()], [0, []]);
+  assert.deepEqual(await send(device, says(), undefined, { source: null, signal: closed.signal, leave: async () => {} }), { stopped: "closed" });
+  assert.deepEqual([device.requests.size, device.disk.size, await new Asking(device, device).unfinished()], [0, 0, []]);
   assert.deepEqual([await send(device, says({ key: "k2", to: [] }), undefined, { signal: closed.signal }), device.sources.size], [{ stopped: "closed" }, 0]);
 });
 

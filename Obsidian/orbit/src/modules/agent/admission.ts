@@ -1,4 +1,5 @@
 import { BUILT_IN, cannot, isActive, reasons, requests, standsAs, type Permit, type Terms } from "../../contracts/agent.ts";
+import { limits } from "../../contracts/alphaino.ts";
 import { comments } from "../../contracts/comment.ts";
 import { isWhole, type Ask, type asked, type Handle, type NewRequest, type RequestKey } from "../../contracts/mention.ts";
 import { Refusal, type Key, type Look, type Of, type Tx } from "../../kernel/index.ts";
@@ -13,16 +14,17 @@ export function checked({ ask, until }: { ask: Of<typeof asked>; until: string }
   return { ask, until };
 }
 
-export function admit(request: NewRequest, me: string, session: string, now: number, look: Pick<Look, "by" | "get" | "all">, permit?: Permit): void {
+export function admit(request: NewRequest, me: string, session: string, now: number, look: Pick<Look, "by" | "get" | "all">, permit?: Permit, knownAgent: (agent: string) => boolean = agent => agent === BUILT_IN): void {
   const { ask, until } = request, had = look.get(requests, ask.request);
   if (look.by.person !== me || ask.asker !== (permit?.from.person ?? me) || (!permit && (ask.to.person !== me || ask.wish.at))) throw cannot("not-trusted");
   if (permit && (look.by.agent || !permit.valid())) throw cannot("rule");
-  if (ask.to.agent !== BUILT_IN) throw cannot("no-home");
+  if (permit ? ask.to.agent !== BUILT_IN : !knownAgent(ask.to.agent)) throw cannot("no-home");
   if (had) throw cannot(standsAs(had, request) === "over" ? "over" : "reused");
   if (isPast(until, now)) throw cannot("over");
+  let active = 0;
   for (const row of look.all(requests)) if (row.session === session && isActive(row.state)) {
     if (permit) throw new Refusal("busy", reasons.busy);
-    throw cannot("limit");
+    if (++active > limits.waiting) throw cannot("limit");
   }
 }
 
@@ -45,8 +47,9 @@ function itemOf({ on }: Handle): Key | undefined {
 }
 export const itemsOf = ({ ask }: NewRequest): readonly Key[] => [...new Set(ask.about.flatMap(handle => itemOf(handle) ?? []))];
 /** Where the answer will stand: only at a private place may the run see what is private. A comment that isn't posted yet will stand where the next handle says. */
-export function placeOf({ about: [first, second] }: Ask, look: Pick<Look, "get">, permit?: Permit): Key | undefined {
+export function placeOf({ about: [first, second] }: Ask, look: Pick<Look, "get">, permit?: Permit): Key | "own-chat" | undefined {
   if (permit) return undefined;
   const at = itemOf(first);
+  if (at?.startsWith("turn:")) return "own-chat";
   return second && at?.startsWith("comment:") && !look.get(comments, at as Key<"comment">) ? itemOf(second) : at;
 }

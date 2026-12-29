@@ -43,10 +43,10 @@ export interface Moments {
   /** Lets the module anchor look at the note just as this reader gets it, with what isn't saved yet. */
   show(file: FileKey, path: string, as: Reader): Promise<void>;
 }
-type Checks = (() => boolean)[];
+type Checks = ((phase?: "publishing") => boolean)[];
 const TURNS = 20;
 const current = new WeakMap<ContextPacket, Checks>();
-export const isCurrent = (packet: ContextPacket): boolean => current.get(packet)?.every(check => check()) ?? false;
+export const isCurrent = (packet: ContextPacket, phase?: "publishing"): boolean => current.get(packet)?.every(check => check(phase)) ?? false;
 
 export async function pack(...given: Given): Promise<ContextPacket> {
   for (let turn = 0; turn < TURNS; turn++) {
@@ -81,6 +81,7 @@ async function compose(checks: Checks, ...[context, as, ask, limit, { classify, 
   const own = ask.asker === context.me && ask.to.person === context.me && as.by.person === context.me
     && (!as.by.agent || as.by.agent.id === ask.to.agent);
   const notes = new Map<FileKey, Note>(), done = new Set<string>();
+  const focus = new Map<FileKey, Place>();
   const taskPrivacy = new Map<TaskKey, boolean>();
   const parents: Picked[] = [], around: Picked[] = [], discussions: TaskKey[] = [];
 
@@ -105,9 +106,10 @@ async function compose(checks: Checks, ...[context, as, ask, limit, { classify, 
     return { path: out.path, hidden };
   }
 
-  async function stays(path: string): Promise<Moments> {
-    const moments = await notesNow();
-    holds(() => moments.of(path), moments.of(path));
+  const destination = ask.answer === "reply" ? undefined : read(picked(ask.about[0]).address as Place)?.file;
+  async function stays(file: FileKey, path: string): Promise<Moments> {
+    const moments = await notesNow(), before = moments.of(path);
+    checks.push(phase => phase === "publishing" && file === destination || moments.of(path) === before);
     return moments;
   }
 
@@ -122,10 +124,10 @@ async function compose(checks: Checks, ...[context, as, ask, limit, { classify, 
       return;
     }
     if (packet.full) return packet.omit("note", pick.address, "too-long");
-    await stays(path);
+    await stays(file, path);
     const value = await Note.read(call, file, path, hidden);
     notes.set(file, value);
-    value.add(packet, pick);
+    value.add(packet, pick, focus.get(file));
   }
 
   /** What a thread stands on: each passage as it was chosen and as it stands today, with the rights and the privacy of its own note. */
@@ -137,7 +139,7 @@ async function compose(checks: Checks, ...[context, as, ask, limit, { classify, 
       try {
         if (!file) throw new Refusal("missing", "Not found");
         if (!opened.has(file)) {
-          const at = await open(file), moments = await stays(at.path);
+          const at = await open(file), moments = await stays(file, at.path);
           mayStays(getBlocks, { file });
           await moments.show(file, at.path, as);
           opened.set(file, at);
@@ -153,6 +155,7 @@ async function compose(checks: Checks, ...[context, as, ask, limit, { classify, 
       for (const { anchor, was, now } of out.passages) {
         const { row, file } = found.get(anchor)!, { path, hidden } = opened.get(file)!, words = row.chosen ?? row.read ?? was;
         if (!words || !quoteOf(words)) continue;
+        if (now.is === "here" && now.target && !focus.has(file)) focus.set(file, now.target.at as Place);
         const text = passageText(words, now, anchors.indexOf(anchor) + 1, anchors.length);
         packet.add({
           address: anchor, why, seen: null, kind: "passage", title: titleOf(path), private: hidden || row.$.private,

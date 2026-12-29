@@ -5,7 +5,8 @@ import { commentOf, comments, createComment, deleteComment, replyTo, threads } f
 import { readDiscussion } from "../../../src/contracts/context.ts";
 import { TRIGGER, noWish, type Sending } from "../../../src/contracts/mention.ts";
 import { contract, implement, type Key } from "../../../src/kernel/index.ts";
-import { replyIn, startOn } from "../../../src/modules/comment/window/sending.ts";
+import { sendFrom } from "../../../src/modules/mention/box.ts";
+import { replyIn, startOn, type Asks } from "../../../src/modules/comment/window/sending.ts";
 import { Offers } from "../../../src/modules/mention/offers.ts";
 import { Asking } from "../../../src/modules/mention/ask.ts";
 import { harbour, taskIn } from "./harbour.ts";
@@ -38,7 +39,10 @@ async function sendWhile(meanwhile: Meanwhile, isFirst: boolean) {
     }
     return terms(...input);
   };
-  const asks = { asker, fileOf: async () => { throw new Error("no notes here"); }, now: () => lab.world.now, press: () => ({ press: lab.orbit.press(), terms: offers.now() }) };
+  const fileOf = async (): Promise<never> => { throw new Error("no notes here"); };
+  const asks: Asks = { fileOf, bind: field => sendFrom(me, field, {
+    asker, fileOf, signal: me.signal, now: () => lab.world.now, press: () => ({ press: lab.orbit.press(), terms: offers.now() }),
+  }) };
   const pick = { id: "p", trigger: TRIGGER, text: "@AlphainO", from: 0, to: 9, value: JSON.stringify({ target: { to: "agent", person: me.me, agent: BUILT_IN }, wish: { model: null, thinking: null }, ask: true }) };
   const out = await lab.soon((thread ? replyIn(me, thread, asks) : startOn(me, task, () => {}, asks)).send(WORDS, { key: KEY, picks: [pick], lapsed: [], base: undefined, action: "send", question: "none" }));
   deepStrictEqual([out, looks, (await lab.soon(asker.unfinished())).length], [{ done: true, made: SOURCE }, 2, 0]);

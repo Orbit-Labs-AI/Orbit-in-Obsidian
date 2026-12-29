@@ -155,6 +155,7 @@ export interface ModelWanted { readonly model?: string | undefined; readonly lev
 export interface ModelDoor {
   terms(wanted: ModelWanted, signal: AbortSignal): Promise<Terms>;
   open(answer: ModelWanted & {
+    readonly pictures?: number;
     readonly request: Key<"request">;
     readonly seal: string;
     readonly signal: AbortSignal;

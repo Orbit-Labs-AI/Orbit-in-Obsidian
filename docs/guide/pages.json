@@ -2533,7 +2533,16 @@
           "from": [
             "memory"
           ],
-          "owns": [],
+          "owns": [
+            "memory.along",
+            "memory.browse",
+            "memory.by-itself",
+            "memory.in-item",
+            "memory.look-up",
+            "memory.sources",
+            "memory.sum-up",
+            "memory.write"
+          ],
           "says": "By person, project, time and further dimensions."
         },
         {
@@ -2544,7 +2553,12 @@
           "from": [
             "memory"
           ],
-          "owns": [],
+          "owns": [
+            "memory.correct",
+            "memory.forget",
+            "memory.merge",
+            "memory.now"
+          ],
           "says": "What happens to what was drawn from it."
         },
         {
@@ -2555,7 +2569,9 @@
           "from": [
             "memory"
           ],
-          "owns": []
+          "owns": [
+            "memory.dimensions"
+          ]
         }
       ]
     },
@@ -4179,6 +4195,14 @@
             "agent.rules"
           ],
           "says": "What each may have changed, and how often."
+        },
+        {
+          "id": "sharing",
+          "en": "Share a memory or allow it in a shared answer",
+          "zh": "分享记忆或允许在共享回答中使用记忆",
+          "for": "team",
+          "from": ["memory"],
+          "owns": ["memory.lend", "memory.share"]
         },
         {
           "id": "ask",

@@ -35,6 +35,8 @@ export class Packet {
     if (this.#left < 0) throw tooLong();
   }
 
+  get remaining() { return this.#left; }
+
   get full() {
     return this.#left <= summaryReserve || this.#sources.length >= contextLimits.maxSources;
   }
@@ -209,7 +211,8 @@ export class Packet {
       const last = this.#sources.pop();
       if (!last) throw tooLong();
       this.#left += size(last) + Number(this.#sources.length > 0);
-      this.omit(last.kind, last.address, "too-long");
+      this.omit(last.kind, last.private ? "" : last.address, "too-long");
+      omitted = left;
     }
     const packet = { ...this.#packet, omitted, hasPrivate: this.#sources.some(s => s.private) };
     const base = this.#packet.limit - this.#left + size(omitted) - 2 - Number(packet.hasPrivate) - String(packet.limit).length;

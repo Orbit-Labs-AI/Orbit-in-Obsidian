@@ -39,7 +39,7 @@ test("a batch wrapper tells the person to choose an executable or interpreter en
 });
 
 test("neither interactive nor ordinary launches accept an inline command, a shell, or a script from the vault", { tags: ["agent.programs"] }, async t => {
-  const host = createDesktopProcesses({ signal: t.signal, maxConcurrent: 1, defaultCwd: import.meta.dirname });
+  const host = createDesktopProcesses({ signal: t.signal, maxConcurrent: 1, vault: import.meta.dirname });
   t.after(() => host.dispose());
   for (const command of [
     { program, args: ["-e", "process.exit(0)"] }, { program, args: ["--eval=0"] },

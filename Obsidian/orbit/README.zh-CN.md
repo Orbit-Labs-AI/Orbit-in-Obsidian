@@ -13,6 +13,8 @@
 
 [存储模块](src/kernel/store/README.zh-CN.md)单独保存私密内容。[文件登记](src/modules/document/README.zh-CN.md)会在分配编号前检查路径。
 
+[内核](src/kernel/README.zh-CN.md)会逐项核对你同意的智能体方案。在窗口中点击一次最多可确认 50 项。已改变的方案需要重新审阅，不影响其余各项。
+
 ## 旧版本
 
 确认接管后，Orbit 只读取旧记录，不改动原件。在团队中，只有维护者可以发起接管。各模块按照[读取约定](src/contracts/old-records.ts)向 `oldKinds` 提供读取器，只写入自己管理的记录集合。[任务读取器](src/modules/task/old/import.ts)会合并任务页、任务日志和整篇笔记作为任务时的权限。除非有任务引用，复选框仍留在笔记中。
@@ -67,9 +69,17 @@ Agent 创建任务时不设置重复，设置或结束重复前先征求同意�
 
 Agent 或用户通过命令、菜单调用 `review.submit` 发起审阅后，笔记顶部会出现一行无边框细线状态条，显示待审阅、已退回、已修改、已通过或通过后有修改。审阅绑定在[文件登记契约](src/contracts/document.ts)的持久编号上，改名与互换名称各自保留记录，副本不会继承通过状态。只有本人按键才能调用[审阅契约](src/contracts/review.ts)中的 `review.approve`、`review.send-back` 和 `review.reopen`。确认通过时会保存全文快照，即使脱离 Git 或在 Obsidian 外修改笔记，也会自动提示变更并可一键查看对比后再次通过。
 
+## 界面语言
+
+打开设置，依次选择 Orbit in Obsidian 和通用。点击第一句话里带下划线的语言。Orbit 默认跟随 Obsidian，也可以选简体中文或英文。这个选择只对你生效，不影响队友。已打开的视图、菜单和弹窗会立即切换，草稿不会关闭。笔记不会被翻译，导出时使用笔记的语言。
+
 ## 在各处之间走动
 
-Orbit 的每个页面上方有一行，写出可以去的地方，当前所在的加粗。点一下，就在同一个标签页里换页；用 Obsidian 的“返回”会回到原来的页面，筛选和布局都在。已固定的标签页不会被换掉，会另开一个。按住 Cmd（Windows 和 Linux 上是 Ctrl）或用鼠标中键时，由 Obsidian 决定在哪里打开。手机和平板没有状态栏，用这一行和命令可以到达同样的地方。放不下的收进“更多”，“Orbit 的设置”也在那里。状态栏里的 *Orbit* 随时打开同一份位置菜单，Obsidian 隐藏功能区时也能用。命令和功能区图标会先切到当前窗口里已打开的页面，没有就切到最近用过的那个，再没有才新开标签页，绝不替换笔记。
+点 Orbit 的页面标题就能看到可以去的地方和设置，当前页面旁边有对勾。点一下，就在同一个标签页里换页；用 Obsidian 的“返回”会回到原来的页面，筛选和布局都在。已固定的标签页不会被换掉，会另开一个。按住 Cmd（Windows 和 Linux 上是 Ctrl）或用鼠标中键时，由 Obsidian 决定在哪里打开。手机和平板没有状态栏，用页面标题和命令可以到达同样的地方。列表页的“更多”里有搜索，放不下的视图切换也在这里。状态栏里的 *Orbit* 随时打开同一份位置菜单，Obsidian 隐藏功能区时也能用。命令和功能区图标会先切到当前窗口里已打开的页面，没有就切到最近用过的那个，再没有才新开标签页，绝不替换笔记。
+
+## 从电脑发送请求
+
+在源码中的本包目录下运行 `node agent.mjs --vault "My vault" --path "/absolute/path/to/My vault" --input request.json`。使用与构建时相同的 Node 版本，并启用 Obsidian 命令行。[宿主](src/platform/host/README.zh-CN.md#外部请求)会核对注册的仓库和已打开的仓库的实际路径。如果 Orbit 请你决定，在该仓库中回答。超时不代表修改失败。把返回的凭据交给 `--became` 查询，不要重复发送。
 
 ## 构建与测试
 
@@ -163,7 +173,7 @@ npm run test:apps
 - 模块： 新建 `src/modules/<id>/`，在对应的 `test/modules/<id>/` 中添加 `*.test.ts` 文件。在 `src/modules/index.ts` 中为该模块登记一项 `{ of, load }`。使用 ES 模块，显式写出导入路径的 `.ts` 后缀，只用 Node 可直接剥离类型的语法。
 - 界面： 在模块的契约中声明视图、弹窗、命令、功能区图标、菜单项和代码块。[界面外壳](src/ui/shell/shell.ts)负责把它们放进 Obsidian，并随模块一起移除。操作通过 [`ui.host`](src/ui/host.ts) 的 `context.use(screens).open(view, input)` 打开已声明的视图或弹窗；该服务还提供当前打开的笔记，以及自行打开弹窗时所需的窗口。只有当操作此时此地能由这个人用这份输入执行时，才会提供对应的功能区图标、命令或菜单项；按下时会再问一次，如果答案变了，会说明原因。缺少输入时，会打开以该操作为 `main` 的弹窗，前提是弹窗接受已有的输入。视图必须有输入而保存的输入已不适用时，不会调用该视图：界面会说明找不到之前的内容，如果模块恰好有一个只读操作的功能区图标，就以它作为返回的入口。不属于当前工作区的内容从不提及名称：沿着 `when`、`when.module` 和 `needs`，由 [`belongs`](src/ui/belongs.ts) 给出唯一的答案。这类代码块保持纯文本，命令、图标和菜单项不注册，已保存的视图只显示 Orbit 的标志和一句中性的话，在内核得知工作区之前也是如此；视图的输入仍保留在布局中。菜单打开期间被撤下的菜单项会被拒绝，且不提及名称。带有 `needs: "note"` 的命令只在打开笔记时提供；它始终留在 Obsidian 的快捷键列表中，没有打开笔记时按下快捷键会说明缺少什么。`hotkey` 是命令最初的快捷键，除非其他命令已经在用，包括默认占用的快捷键。注册命令前，检查笔记权限的规则会收到当前笔记的路径。组件和 `screens` 只从 [`src/ui/index.ts`](src/ui/index.ts) 导入。标为 `at: "file"` 或 `at: "editor"` 的菜单项出现在 Obsidian 的菜单中，并收到 `{ path }`。需要就地说明的拒绝请用 `await` 接住，其余拒绝由界面外壳用短提示说明。[样例](test/ui/shell/sample.ts)包含以上每一种用法。
 - 链接： 为只读操作声明 `way("link", openBoard, { id: "board.link" })`。[界面外壳](src/ui/shell/links.ts) 通过 `linkAddress(boardLink, input, context.workspace.name)` 生成 `obsidian://orbit?open=board`，并附上输入和仓库名。`readLink(boardLink, address)` 检查后返回输入，不符合时返回 `null`。`view` 参数最多容纳 8,000 个字符的 JSON。在 `replaces` 中保留 `obsidian://orbit-board` 等旧地址，用 `readOld` 转换旧参数。
-- 位置： 声明里带 `rank` 的视图就是一个位置，数字小的在前；`place: "side"` 的排在这一行的末尾，在笔记旁边打开。[这一行](src/ui/parts/places/places.ts)、状态栏菜单、命令和恢复的标签页对“它在不在”只问同一个问题，所以条件只需声明一次：在模块或视图上写 `when: { alone: { id: "…" } }`，表示独自工作的人只有在那个模块开启时才有它。标为 `at: "places"` 的菜单项排在各个位置下面。有筛选或布局的页面在出现时和每次改动后调用 `screen.keep(look)`，并从 `screen.look` 开始。样子属于那个标签页：两个标签页从不共用，复制出来的有自己的一份，“返回”会恢复它。Obsidian 的布局里只有一个键，样子本身留在这台设备上，保留最近用过的 200 份。页面调用 `keep` 之前，这一行会在新标签页里打开下一个位置，不动原来的页面。弹窗、代码块和设置没有 `look` 和 `keep`。
+- 位置： 声明里带 `rank` 的视图就是一个位置，数字小的在前；`place: "side"` 的排在主页面之后，在笔记旁边打开。[标题菜单](src/ui/parts/page/page.ts)、状态栏菜单、命令和恢复的标签页对“它在不在”只问同一个问题，所以条件只需声明一次：在模块或视图上写 `when: { alone: { id: "…" } }`，表示独自工作的人只有在那个模块开启时才有它。标为 `at: "places"` 的菜单项排在各个位置下面。有筛选或布局的页面在出现时和每次改动后调用 `screen.keep(look)`，并从 `screen.look` 开始。样子属于那个标签页：两个标签页从不共用，复制出来的有自己的一份，“返回”会恢复它。Obsidian 的布局里只有一个键，样子本身留在这台设备上，保留最近用过的 200 份。页面调用 `keep` 之前，这一行会在新标签页里打开下一个位置，不动原来的页面。弹窗、代码块和设置没有 `look` 和 `keep`。
 - 设置： 在模块的契约中声明设置，为每个值写一句话（`says`），并注明位置（`at`）。文字来自[设置登记表](scripts/settings/register.jsonl)，问题、以前的设置和命令登记在同一目录，都由 `npm run check:settings` 检查。带 `first` 的设置还会出现在新设备只显示一次的首页上，之后它的 ID 记在 [`config.start`](src/contracts/config.ts) 的 `told` 中；必须等用户看过说明才能开始的事可以据此判断。命令使用其操作的名称；`needs: "note"` 表示只在打开笔记时提供，`hotkey` 是初始快捷键。
 - 工作线程： 新建 `src/workers/<id>.ts`。辅助文件放在子目录中，只有直接放在 `src/workers/` 下的文件才会成为工作线程入口。平台代码将线程 ID 传给[工作线程创建函数](src/platform/worker.ts)，释放资源时终止线程。构建时用 gzip 压缩线程代码，再以 base64 嵌入 `main.js`。首次请求每个线程时，`fflate` 负责解压，即使手机不支持 `DecompressionStream` 也能使用。后续请求复用 Blob，不复用运行中的线程。[构建脚本](scripts/build.ts)在工作线程打包时将 `@earendil-works/pi-ai` 的环境辅助模块及三家模型 SDK 传输层替换为精简浏览器垫片，确保工作线程绝不导入 `node:*`、不读取 `process.env`、不绕过宿主重试且不打包未使用的 SDK 接口，一旦锁定版本、导出项或导入方发生变化即中止构建。
 - 依赖： 检查许可证、手机端兼容性和打包体积。在根目录运行 `npm install --save-exact --ignore-scripts <name>@<version>`。开发工具加上 `--save-dev`。每个运行时导入只在所属层通过 `npm:<specifier>` 放行，为该边界添加测试，打入包的依赖有变化时运行 `npm run notices`，并一同提交根目录的包清单、锁文件与 [THIRD_PARTY_NOTICES.txt](THIRD_PARTY_NOTICES.txt)。

@@ -8,19 +8,19 @@ The board shows the same tasks in **Today**, **List**, **Table**, and **Columns*
 
 Use **Table** when you want single-height rows to compare tasks side by side. Open the board with **Open the board** from the command palette and choose **Table**. On a narrow screen, **Table** becomes **List** automatically (under 34 letters wide, about 544 px at default text size), and **Columns** shows one column at a time with the others as tabs above it.
 
-Open **Display** to choose what appears under **Fields**. Press **Add field** to show a hidden field, or use **Move up**, **Move down**, and **Hide** beside an active field. The order you pick applies across **Table**, **List**, and **Columns**. Less common fields and **Compact rows** sit under **Advanced**; **Reset display** clears your overrides for the open view.
+Open **Fields** to choose which columns to show. Press **Add field** to show a hidden field, or use **Move up**, **Move down**, and **Hide** beside an active field. The order you pick applies across **Table**, **List**, and **Columns**. Less common fields and **Compact rows** sit under **Advanced**; **Reset display** clears your overrides for the open view.
 
 Drag the line after any column header (including the title) left or right to resize it; the title stays in sight and the table scrolls sideways while other columns keep their width. Drag a field header left or right to reorder columns. With the keyboard on a column header, press Shift+ArrowLeft or Shift+ArrowRight to resize, Shift+Enter to fit the content, and Alt+ArrowLeft or Alt+ArrowRight to reorder.
 
 ## Group, sort and order by hand
 
-Use **Display** to pick how tasks group and sort. Under **Group by**, choose **Status**, **Agent**, **Project**, **Notes**, **Priority**, **Tags**, **Parent task**, or **None** (in **Columns**, **None** is unavailable). Click a group heading or the fold chevron beside a parent task to collapse or expand it; Orbit remembers what you folded on this device across **List**, **Table**, and **Columns**.
+Use **Group and order** to pick how tasks group and sort. Under **Group by**, choose **Status**, **Agent**, **Project**, **Notes**, **Priority**, **Tags**, **Parent task**, or **None** (in **Columns**, **None** is unavailable). Click a group heading or the fold chevron beside a parent task to collapse or expand it; Orbit remembers what you folded on this device across **List**, **Table**, and **Columns**.
 
 Under **Order by**, pick a field and press the arrow beside it to switch direction, or choose **Manual order**. Clicking a column header in **Table** sorts by that column (ascending, descending, then back to **Manual order**).
 
 Manual order counts only when **Order by** is set to **Manual order**. Drag a row between two other rows to place it there; if the board is sorted automatically, dropping switches to **Manual order** and one **Undo** takes back both the move and the order change. To nest a task as a subtask, drop it onto the middle of another row (unless it would wait for itself or exceed 8 levels); dropping beside a row keeps that row's parent. When **Subtask levels** is off, or on a phone or tablet, open the row's **Move to…** menu and choose **Parent** (or **Make top-level task**) and **Place**.
 
-Finished, canceled, and archived tasks stay hidden in **List** and **Table** until you turn on **Show finished ones**, **Show canceled ones**, or **Show archived ones** in **Display** or press the matching button in the last line of the board.
+Finished, canceled, and archived tasks stay hidden in **List** and **Table** until you turn on **Show finished ones**, **Show canceled ones**, or **Show archived ones** in **Finished tasks** or press the matching button in the last line of the board.
 
 ## Save a view
 

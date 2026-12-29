@@ -4,13 +4,14 @@ import {
 import type { Handoff, Why } from "./agent.ts";
 import type { ContextPacket } from "./context.ts";
 import { noteEdit } from "./docmodel.ts";
-import type { RequestKey } from "./mention.ts";
+import type { RequestKey } from "./ask.ts";
 
 export const ANSWER_LIMIT = 1_000_000;
 const item = text<Key>(400);
 const passage = text(ANSWER_LIMIT);
 
 export const placement = either(
+  shape({ how: one(["turn"]), turn: key("turn") }),
   shape({ how: one(["reply"]), thread: key("thread"), after: orNull(key("comment")) }),
   shape({ how: one(["comment"]), on: either(shape({ item }), shape({ at: text(4_000), since: text(80) })) }),
   shape({
@@ -105,7 +106,7 @@ export const viewAnswer = operation({
     whole: flag(),
     why: orNull(one(keptWhys)),
     says: orNull(says),
-    how: orNull(one(["reply", "comment", "below", "instead"])),
+    how: orNull(one(["reply", "comment", "below", "instead", "turn"])),
     was: orNull(passage),
     now: orNull(passage),
     over: orNull(passage),

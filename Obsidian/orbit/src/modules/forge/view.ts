@@ -5,8 +5,8 @@ import { projects, repository, updateProject, type Project } from "../../contrac
 import { tasks, type Task, type TaskKey } from "../../contracts/task.ts";
 import type { Context, Draw, Key, Revision, Screen, Stay } from "../../kernel/index.ts";
 import {
-  AlertBar, Button, EmptyState, ItemLink, LoadingState, Native, Page, Picker, PlainField, Segmented, StateMark, Thread, Time, Toolbar,
-  asWritten, derived, fill, h, list, mount, screens, sentence, state, toast, type Child, type From, type Life, type Surface, type ToolbarAction, type Words,
+  AlertBar, Button, EmptyState, ItemLink, LoadingState, Native, Page, Picker, PlainField, StateMark, Thread, Time,
+  asWritten, derived, fill, h, list, mount, screens, sentence, state, toast, type Child, type From, type Life, type Line, type Surface, type Words,
 } from "../../ui/index.ts";
 import { empty, lifetime, withoutItem } from "./client.ts";
 import { address, bound, foreign, itemKey, linked, select, urlOf } from "./display.ts";
@@ -19,7 +19,7 @@ const words = {
   token: ["GitHub 个人访问令牌", "GitHub personal access token"], connect: ["连接 GitHub", "Connect to GitHub"],
   keychain: ["只保存在本机的 Obsidian 钥匙串中。同一库的其他插件也能读取。", "Stored only in this device’s Obsidian keychain. Other plugins in this vault can read it."],
   disconnect: ["断开连接", "Disconnect"], retry: ["重试", "Retry"], refresh: ["刷新", "Refresh"], loading: ["正在读取…", "Loading…"],
-  search: ["搜索标题、编号、作者或标签", "Search title, number, author or label"], hint: ["搜索条目", "Search items"],
+  search: ["搜索标题、编号、作者或标签", "Search title, number, author or label"], clear: ["清除筛选", "Clear filters"],
   all: ["全部", "All"], issue: ["议题", "Issues"], pull: ["拉取请求", "Pull requests"],
   kind: ["类型", "Type"], status: ["状态", "State"], open: ["未关闭", "Open"], closed: ["已关闭", "Closed"], merged: ["已合并", "Merged"],
   author: ["作者", "Author"], updates: ["更新", "Updated"], checks: ["检查", "Checks"],
@@ -127,7 +127,6 @@ function actions(ctx: Context, stay: Stay, repo: string, item: Item): ItemTool[]
     } },
   ];
 }
-const refresh = (reader: Observer): ToolbarAction => ({ id: "refresh", icon: "refresh-cw", label: words.refresh, onPress: reader.refresh });
 function visible(life: Life, element: HTMLElement, reader: Observer) {
   const doc = element.ownerDocument;
   let inView = false;
@@ -184,28 +183,40 @@ export const view = (ctx: Context, session: Session): Draw => (screen, stay) => 
       typed.value = "";
       repo.value = name;
     };
-    const filter = (label: Words, value: typeof kind, ids: (keyof typeof words)[]) =>
-      h(Segmented, { label, value, options: ids.map(id => ({ id, label: words[id] })) });
+    const kinds = (["all", "issue", "pull"] as const).map(id => ({ id, label: words[id] }));
+    const states = (["all", "open", "closed", "merged"] as const).map(id => ({ id, label: words[id] }));
+    const turns = (): Line[] => [
+      ...all.value.map((row, order): Line => ({
+        id: "forge.project." + order, label: asWritten(row.name), note: words.project, section: "open", order,
+        icon: selected.value === row.key ? "check" : "folder", onPress: () => { selected.value = row.key; },
+      })),
+      ...(project.value?.repositories ?? []).map((id, order): Line => ({
+        id: "forge.repository." + order, label: asWritten(id), note: words.repository, section: "change", order,
+        icon: repo.value === id ? "check" : "github", onPress: () => { repo.value = id; },
+      })),
+    ];
     return () => {
       const current = project.value, reading = read.value, name = repo.value, login = session.login;
       const rows = select(reading?.items ?? [], search.value, kind.value, scope.value);
       const listed = !!reading && reading.source !== "none";
-      const tools: ToolbarAction[] = [
-        ...(name && login ? [refresh(reader)] : []),
-        ...(current ? [{ id: "add", label: words.add, icon: "folder-plus", onPress: () => { adding.value = !adding.peek(); } }] : []),
-        ...(login ? [{ id: "disconnect", label: words.disconnect, icon: "log-out", onPress: connect(true) }] : []),
-      ];
+      const more: Line[] = [];
+      if (listed) {
+        for (const { id, label } of states) more.push({
+          id: "forge.state." + id, label, note: words.status, section: "change",
+          icon: scope.value === id ? "check" : undefined, onPress: () => { scope.value = id; },
+        });
+      }
+      if (current) more.push({ id: "forge.add", label: words.add, icon: "folder-plus", onPress: () => { adding.value = !adding.peek(); } });
+      if (login) more.push({ id: "forge.disconnect", label: words.disconnect, note: asWritten("@" + login), icon: "log-out", onPress: connect(true) });
+      const active = states.find(one => one.id === scope.value && one.id !== "all");
+      const filter = (at: 0 | 1) => [active?.label[at], search.value.trim()].filter(Boolean).join(" · ");
       return h(Page, {
-        title: words.github, ...(login && { beside: asWritten("@" + login) }),
-        tools: h(Toolbar, { label: words.github, actions: tools }),
-        controls: [
-          current && h(Picker, { label: words.project, place: "cell", value: selected, searchable: true, options: all.value.map(row => ({ id: row.key, label: asWritten(row.name) })) }),
-          name && h(Picker, { label: words.repository, place: "cell", value: repo, options: current?.repositories.map(id => ({ id, label: asWritten(id) })) ?? [] }),
-          listed && h(PlainField, { label: words.search, placeholder: words.hint, place: "cell", value: search, kind: "words", icon: "search", clearable: true }),
-          listed && filter(words.kind, kind, ["all", "issue", "pull"]),
-          listed && filter(words.status, scope, ["all", "open", "closed", "merged"]),
-        ],
-        says: reading && status(reading, ctx.now(), reader.refresh),
+        title: current ? asWritten(["GitHub", current.name, name].filter(Boolean).join(" · ")) : words.github,
+        ...current && { turns },
+        ...name && login && { act: { label: words.refresh, icon: "refresh-cw", onPress: reader.refresh } },
+        ...listed && { views: { label: words.kind, value: kind, options: kinds }, find: { label: words.search, value: search } },
+        ...listed && filter(0) && { narrowed: { text: [filter(0), filter(1)], clear: { label: words.clear, onPress: () => { search.value = ""; scope.value = "all"; } } } },
+        more, news: reading && status(reading, ctx.now(), reader.refresh),
       },
       error.value && h(AlertBar, { text: error.value, tone: "warn" }),
       !current ? h(EmptyState, { reason: words.projectFirst }) : [

@@ -151,11 +151,12 @@ export function doorOf<Known>(context: Context, { known, stands }: Rules<Known>)
       return (await find({ model, level }, signal)).terms;
     },
 
-    async open({ request, seal, model, level, signal, reply }): Promise<ModelAnswer> {
+    async open({ request, seal, model, level, signal, reply, pictures }): Promise<ModelAnswer> {
       if (draining > 0) throw ended("stopped");
       const until = AbortSignal.any([signal, context.signal]);
       const { all, terms, plan } = await find({ model, level, seal }, until), { handle, payer } = plan;
       if (draining > 0) throw ended("stopped");
+      if (pictures) allowed(stands(context, all, { model, level, pictures }));
       if (leftOf(context, request, terms, session) < 1) throw new Refusal("answer-full", reserveRequest.refuses["answer-full"]);
       const wanted = { model: terms.model, ...(terms.level !== null && { level: terms.level }), seal }, format = formats[handle.api as keyof typeof formats]!;
       const longest = Math.min(terms.answer ?? Infinity, handle.maxTokens!);
