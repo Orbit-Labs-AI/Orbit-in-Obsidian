@@ -70,7 +70,7 @@ export const privateFolder = setting({
   replaces: [{ key: "team/orbit-sync/setting/protection.privateFolder", read: oldFolder }],
   level: "advanced", agent: "asks", at: "sync/method", order: 20, when: { workspace: "team", role: "maintainer" },
   name: { zh: "额外的私有文件夹", en: "Additional private folder" },
-  what: { zh: "输入一个文件夹名，任何层级下的同名文件夹都不共享；默认没有额外的私有文件夹，私有、私人、private 和 Git 忽略文件仍保持私密。只有旧保护清单无法读取时才暂缓发送。", en: "Enter one folder name. Matching folders at any depth stay private. Defaults to none while 私有, 私人, private and Git-ignored files stay private; sending pauses only if an existing legacy protection file cannot be read." },
+  what: { zh: "输入一个文件夹名，任何层级下的同名文件夹都不共享；默认没有额外的私有文件夹，私有、私人、private 和 Git 忽略文件仍保持私密。只有旧保护清单无法读取时才暂缓发送。", en: "Enter one folder name. Matching folders at any depth stay private. By default no extra folder is set. The built-in English and Chinese private folder names and Git-ignored files stay private; sending pauses only if an existing legacy protection file cannot be read." },
   says: {
     some: { zh: "名为 {<text>} 的文件夹也不共享。", en: "Folders named {<text>} also stay private." },
     none: { zh: "{没有额外的私有文件夹}。", en: "{No additional private folders}." },

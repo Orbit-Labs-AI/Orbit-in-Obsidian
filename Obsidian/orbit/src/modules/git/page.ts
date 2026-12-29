@@ -229,13 +229,13 @@ export const page: Draw = (screen, stay) => {
           Page,
           {
             title,
-            says: sentence(
+            news: sentence(
               receipt
                 ? ["手机和平板无法运行 Git。下方为电脑最近签发的仓库备份回执，不代表本机最新修改已备份。", "Phones and tablets cannot run Git. Below is the last signed backup receipt from a computer; it does not claim newer edits on this device are backed up."]
                 : ["手机和平板无法运行 Git。在电脑上开启 Git 备份后，这里会显示核实后的备份时间。", "Phones and tablets cannot run Git. Enable Git backup on a computer to view verified backup receipts here."],
               {},
             ),
-            tools: [h(Button, { key: "settings", label: ["同步设置", "Sync settings"], onPress: openSyncSettings })],
+            act: { icon: "settings", label: ["同步设置", "Sync settings"], onPress: openSyncSettings },
           },
           failure.value && h(AlertBar, { tone: "crit", text: failure.value }),
           receipt
@@ -346,7 +346,7 @@ export const page: Draw = (screen, stay) => {
         Page,
         {
           title,
-          says: local.branch
+          news: local.branch
             ? sentence(
                 local.separate
                   ? ["这台电脑只备份到自己的分支 {branch}，不写回远端修改。", "This computer publishes only to its own branch {branch} and never brings remote files back."]
@@ -354,10 +354,10 @@ export const page: Draw = (screen, stay) => {
                 { branch: asWritten(local.branch) },
               )
             : sentence(["只从本机保存修改到 Git 仓库，不写回别处的修改。", "Saves changes from this computer to Git without writing remote edits back."], {}),
+          act: { label: ["立即备份", "Back up now"], icon: "upload", onPress: doBackupNow },
           tools: [
-            h(Button, { key: "now", label: ["立即备份", "Back up now"], icon: "upload", tone: "main", onPress: doBackupNow }),
-            h(Button, { key: "review", label: ["核对 Git 设置", "Review Git setup"], icon: "shield-check", onPress: doReview }),
-            h(Button, { key: "settings", label: ["同步设置", "Sync settings"], onPress: openSyncSettings }),
+            { id: "review", label: ["核对 Git 设置", "Review Git setup"], icon: "shield-check", onPress: doReview },
+            { id: "settings", label: ["同步设置", "Sync settings"], icon: "settings", onPress: openSyncSettings },
           ],
         },
         failure.value && h(AlertBar, { tone: "crit", text: failure.value }),
