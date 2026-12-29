@@ -1,0 +1,47 @@
+# Frequently asked questions
+
+English | [简体中文](faq.zh-CN.md)
+
+## What happened to the Team and Personal editions?
+
+They are replaced by one plugin: Orbit in Obsidian (`orbit`). When you use it in a vault by yourself, team UI does not appear. When a vault holds team records, team features activate in the same package. See [Update and migrate](update.md) for how older plugin IDs are handled.
+
+## Are my notes locked in a proprietary format?
+
+No. Your notes remain ordinary Markdown files in your vault. Orbit stores its structured records (tasks, comments, decisions, reviews, settings) in the `Orbit/` folder inside the vault, separate from your note text.
+
+## Can I install `0.1.0-dev.24` in my main vault today?
+
+No. Preview `0.1.0-dev.24` (`b845c33c1`) is unfinished, does not yet import records from earlier Orbit plugins, and is meant only for a new, empty test vault. See [Install Orbit in Obsidian](install.md).
+
+## Is Orbit open source, and what does it cost?
+
+Orbit in Obsidian is licensed under the [MIT License](../LICENSE). Using the plugin itself carries no fee. If you enable AlphainO, API requests are billed directly by your chosen provider (Anthropic, OpenAI, or Google) under your own API key.
+
+## Can I use a Claude, ChatGPT, or Google AI Ultra subscription for AlphainO?
+
+No. Subscription sign-ins are not supported (`Obsidian/orbit/src/modules/auth/providers.ts`): Anthropic does not permit third-party apps to sign in with Claude subscriptions, and Orbit is not registered for OpenAI or Google subscription OAuth flows. Use an API key instead.
+
+## Does Orbit work offline?
+
+Yes. Network requests and external processes stay off by default (`host.offline-default`). Tasks, comments, decisions, diagrams, and PDF/Word exports run locally without a network connection until you turn on an online feature.
+
+## Should I use Obsidian Sync or Git?
+
+Use Obsidian Sync if you want synchronization across desktop and mobile devices (turn on Sync all other types on every device). Git sync and Git backup are desktop-only optional features that can be turned off or used beside Obsidian Sync once enabled in the build. Note that Git sync and GitHub pages are not yet part of preview `b845c33c1`.
+
+## Which platforms are supported today?
+
+Desktop macOS (`1.16.2`) and core Windows (`1.16.2`) paths have been walked in real Obsidian. Linux has automated checks only. Physical iPhone, iPad, and Android devices have not been walked end to end yet; Android has only been checked in an emulator with known UI overlap defects. See the [platform status table](install.md#platform-status-at-a-glance).
+
+## Does Orbit send usage data?
+
+Community builds (`npm run build`, default) contain no usage-data code, settings, or upload URL. Direct builds compiled with `--usage` send only bucketed operational summaries once a receiver server is opened, never note content or keys; as of 2026-12-29, that server is not open publicly yet. Details and exact schema fields stand in [Privacy and data](privacy.md#usage-data).
+
+## Where are the guides for the former plugins?
+
+Older multi-plugin member guides stay under `docs/human/` while legacy code remains in the repository, and superseded design documents sit in `docs/archive/`. Active guides for using Orbit alone live under [docs/README.md](README.md).
+
+## How do I uninstall Orbit completely?
+
+First remove any connected API keys in Settings → Orbit in Obsidian → Agent so they leave the keychain. Then disable Orbit in Obsidian in Settings → Community plugins, quit Obsidian, and delete `<vault>/.obsidian/plugins/orbit/`. If you used a disposable test vault, delete that vault folder as well. Your other vaults are never modified.

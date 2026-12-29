@@ -7,7 +7,17 @@ updated: 2026-12-29
 
 English | [简体中文](README.zh-CN.md)
 
-Short guides for using Orbit in Obsidian on your own. Each page answers one question and exists in English and Simplified Chinese. What Orbit is and where to start stands in the [README](../README.md) of the repository.
+Orbit in Obsidian brings tasks, comments beside text, review and decisions, sync and history, export, and AlphainO into one Obsidian plugin. This page indexes the guides for using Orbit on your own. The project overview and other entry pages stand in the repository [README](../README.md).
+
+## Setup, privacy, and help
+
+| Page | What it answers |
+| --- | --- |
+| [Install Orbit in Obsidian](install.md) | Requirements, preview checksums, exact folder layout, platform paths, verification, and uninstall |
+| [Update and migrate](update.md) | Updating between preview packages and moving from earlier multi-plugin setups |
+| [Privacy and data](privacy.md) | Where data lives, usage data schema and switches, AlphainO providers and API keys |
+| [Troubleshooting](troubleshooting.md) | Fixes organized by what you see on screen |
+| [FAQ](faq.md) | Quick answers on unified packaging, Markdown notes, offline use, sync, and platforms |
 
 <!-- guide:start -->
 ## Start here
@@ -52,13 +62,25 @@ Short guides for using Orbit in Obsidian on your own. Each page answers one ques
 | [See what waits for you](guide/waiting.md) | What do I have to look at? |
 <!-- guide:end -->
 
-## For developers
+## For contributors
 
 | Page | What it tells you |
 | --- | --- |
-| [CONTRIBUTING.md](../CONTRIBUTING.md) | How to report a problem and propose a change, and which page changes with what |
-| [AGENTS.md](../AGENTS.md) | The rules for coding agents that work in this repository |
-| [Releases](releases.md) | Version numbers, changelogs, release checks and publishing |
+| [CONTRIBUTING.md](../CONTRIBUTING.md) | How to report a problem, propose a change, and keep documentation in step |
+| [Code of Conduct](../.github/CODE_OF_CONDUCT.md) | Community standards for participation |
+| [Security Policy](../.github/SECURITY.md) | How to report security issues privately |
+| [License](../LICENSE) | MIT license text |
+| [Releases](releases.md) | Version numbers, changelogs, release checks, and publishing |
+
+## For coding agents
+
+| Page | What it tells you |
+| --- | --- |
+| [AGENTS.md](../AGENTS.md) | Repository rules for coding agents |
+| [Agent bridge reference](agent/orbit-collab/agent-bridge-reference.md) | Historical multi-plugin bridge reference |
+| [Architecture](agent/orbit-collab/architecture.md) | Earlier architecture notes |
+| [Platform notes](agent/orbit-collab/platform-notes.md) | Observed Obsidian, Electron, Chromium, Git, and GitHub behaviors |
+| [UI kit](agent/orbit-collab/ui-kit.md) | Earlier interface kit notes |
 
 ## Pages that no longer hold
 
