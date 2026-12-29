@@ -1,11 +1,14 @@
-import { Refusal, type Context, type Of, type Speaker, type Stamp, type Tx } from "../../kernel/index.ts";
+import { looking, personalRow, Refusal, settings, updateSettings, type Context, type Eye, type Of, type Speaker, type Stamp, type TeamAct, type TeamReview, type TeamWrite, type Tx } from "../../kernel/index.ts";
 import {
-  guardGit, handOverMaintainers, keepErases as keepErasesOp, maintainerRoster, maintainersChanged,
+  beginTeam, guardGit, handOverMaintainers, importMaintainers, keepErases as keepErasesOp, maintainerRoster, maintainersChanged, teamOrigin,
   type GitMaintainerSnapshot, type GuardGit, type Maintainers, type MaintainerRoster,
 } from "../../contracts/guard-team.ts";
+import { privateFolder } from "../../contracts/guard.ts";
+import { parseLegacySyncJson } from "./old-turn.ts";
 import { identityChanged, identityReads, type IdentityReads } from "../../contracts/identity.ts";
+import { gitCarries } from "../../contracts/sync.ts";
 import {
-  TEAM_ROSTER_KEY, applyHandover, normalizeLogin, normalizePerson, resolveRoster,
+  TEAM_ROSTER_KEY, applyHandover, appointsOnly, importsVerified, keepsErases, foundingChoices, isValidPersonId, normalizeLogin, normalizePerson, resolveRoster,
   type ResolvedRoster, type RosterTerm,
 } from "./authority.ts";
 import { judgeTermRole, samePeople, type MaintainerTermChange } from "./replay.ts";
@@ -17,13 +20,19 @@ export interface MaintainersOptions {
 export interface MaintainersPart {
   readonly maintainers: Maintainers;
   readonly snapshot: () => ResolvedRoster;
-  readonly handOver: (tx: Tx, input: Of<typeof handOverMaintainers.input>) => Of<typeof handOverMaintainers.output>;
+  readonly refused: () => readonly TeamWrite[];
+  readonly handOver: ReturnType<typeof looking<Of<typeof handOverMaintainers.input>, Of<typeof handOverMaintainers.output>, never, readonly TeamAct[]>>;
   readonly keepErases: {
     readonly look: () => Promise<readonly { act: string; sum: string }[] | undefined>;
     readonly do: (tx: Tx, input: Of<typeof keepErasesOp.input>, ready: readonly { act: string; sum: string }[] | undefined) => Of<typeof keepErasesOp.output>;
   };
   readonly refreshGit: () => Promise<void>;
+  readonly canBegin: (eye: Eye) => Promise<boolean>;
+  readonly begin: ReturnType<typeof looking<Of<typeof beginTeam.input>, void, never, boolean>>;
 }
+
+type TermEntry = { at: string; before: string[]; after: string[]; pinned: string[]; erased?: { act: string; sum: string }[] };
+const MAX_PINNED = 5_000;
 
 const OID_RE = /^[0-9a-f]{40,64}$/i;
 const MAX_TERMS = 200;
@@ -39,16 +48,17 @@ function legacyLoginFromOld(wrote: Stamp): string | null {
 }
 
 /**
- * Three-valued evaluation of a person maintainer status at wrote.at against persisted Orbit roster transitions.
- * Survives cold restarts because transitions live in maintainerRoster.terms, and fails closed (null) on
- * missing timestamps across a role change, exact boundary ties, or conflicting concurrent transitions.
+ * Three-valued evaluation of a person maintainer status when they wrote, against persisted Orbit roster transitions.
+ * A write lies before a transition exactly when the transition pinned the digest of its act, so neither a backdated
+ * clock, an omitted parent nor a second act under a used ID moves it; transitions without pins, or pins that do not
+ * grow with the transitions, fail closed (null).
  */
 function judgeStoreTerms(
   terms: readonly RosterTerm[],
   currentMaintainers: readonly string[],
   disputed: ReadonlySet<string>,
   person: string,
-  wroteAt: string | undefined,
+  sums: readonly string[],
 ): boolean | null {
   const currentlyMaintains = currentMaintainers.includes(person);
   const roleChanged = terms.some(
@@ -59,34 +69,35 @@ function judgeStoreTerms(
     return disputed.has(person) ? null : currentlyMaintains;
   }
 
-  if (!wroteAt) return null;
-  const wroteMs = Date.parse(wroteAt);
-  if (!Number.isFinite(wroteMs)) return null;
+  const moves = terms.filter(t => t.before.includes(person) !== t.after.includes(person));
+  if (!moves.length || moves.some(t => !t.pinned)) return null;
+  const covered = moves.map(t => sums.some(sum => t.pinned!.has(sum)));
+  const first = covered.indexOf(true);
+  if (first < 0) return !disputed.has(person) && moves.at(-1)!.after.includes(person) === currentlyMaintains ? currentlyMaintains : null;
+  return covered.slice(first).every(Boolean) ? moves[first]!.before.includes(person) : null;
+}
 
-  if (terms.some(t => t.atMs === wroteMs)) return null;
+const emptyValue = (value: unknown) => value == null || typeof value === "object" && !Array.isArray(value) && !Object.keys(value).length;
 
-  const beforeWrote = terms.filter(t => t.atMs < wroteMs);
-  const afterWrote = terms.filter(t => t.atMs > wroteMs);
-  const candidates: boolean[] = [];
+function founds(set: Readonly<Record<string, unknown>>, person: string): boolean {
+  const first = maintainerRoster.fields.founding.check(set.founding);
+  const alone = (value: unknown) => Array.isArray(value) && value.length === 1 && value[0] === person;
+  return first.ok && first.value?.person === person && set.administrator === person && set["members/" + person] === true && alone(set.written)
+    && Object.entries(set).every(([field, value]) => ["administrator", "founding", "written", "members/" + person].includes(field)
+      || field === "$order/members" && alone(value) || (field === "terms" || field === "logins") && emptyValue(value)
+      || field === "genesis" && value == null || field === "source" && value === "store");
+}
 
-  if (beforeWrote.length > 0) {
-    const maxBeforeAt = beforeWrote[beforeWrote.length - 1]!.atMs;
-    for (const t of beforeWrote) {
-      if (t.atMs === maxBeforeAt) candidates.push(t.after.includes(person));
-    }
-  }
-  if (afterWrote.length > 0) {
-    const minAfterAt = afterWrote[0]!.atMs;
-    for (const t of afterWrote) {
-      if (t.atMs === minAfterAt) candidates.push(t.before.includes(person));
-    }
-  } else {
-    if (disputed.has(person)) return null;
-    candidates.push(currentlyMaintains);
-  }
-
-  if (!candidates.length) return null;
-  return candidates.every(v => v === candidates[0]) ? candidates[0]! : null;
+function yields(set: Readonly<Record<string, unknown>>, record: MaintainerRoster | undefined, person: string): boolean {
+  const founders = record && resolveRoster(record).founders;
+  const other = founders?.length === 2 && founders.includes(person) ? founders.find(one => one !== person) : undefined;
+  if (!record || !other) return false;
+  const first = maintainerRoster.fields.founding.check(set.founding);
+  const stays = (value: unknown) => Array.isArray(value) && value.includes(other) && new Set(value).size === value.length
+    && value.every(one => one !== person && record.members.includes(one));
+  return set.administrator === other && first.ok && first.value?.person === other && first.value.folder === foundingChoices(record).get(other)
+    && set["members/" + person] === null && stays(set.written)
+    && Object.keys(set).every(field => ["administrator", "founding", "written", "members/" + person].includes(field) || field === "$order/members" && stays(set[field]));
 }
 
 /**
@@ -107,6 +118,7 @@ export function createMaintainersPart(
   const solo = context.workspace.kind === "solo";
   const listeners = new Set<() => void>();
   let identity: IdentityReads | undefined;
+  let review: TeamReview | undefined;
   let gitSnapshot: GitMaintainerSnapshot | null = null;
   let currentRecord: MaintainerRoster | undefined;
   let gitTerms: readonly MaintainerTermChange[] | null = null;
@@ -159,12 +171,20 @@ export function createMaintainersPart(
     scheduleKeepErases();
   };
 
+  /** Who came and went before whom is read from the acts: two administrators' clocks may differ, or tie. */
+  const inOrder = (roster: ResolvedRoster): ResolvedRoster => {
+    if (!review || roster.terms.length < 2) return roster;
+    const place = new Map(review.inOrder(maintainerRoster.id, TEAM_ROSTER_KEY).map((act, i) => [act, i]));
+    const at = ({ id }: RosterTerm) => place.get(context.wrote(maintainerRoster, TEAM_ROSTER_KEY, "terms", id)?.act ?? "") ?? -1;
+    return { ...roster, terms: [...roster.terms].sort((a, b) => at(a) - at(b)) };
+  };
   const recompute = (): void => {
     const next: ResolvedRoster = solo
       ? { verified: true, administrator: null, maintainers: getSoloMine(), logins: {}, terms: [], disputed: new Set(), diverged: false, genesis: null, source: "store" }
-      : resolveRoster(currentRecord, gitSnapshot);
+      : inOrder(resolveRoster(currentRecord, gitSnapshot));
 
     state = next;
+    review?.reconsider();
     const fp = fingerprint(next);
     if (fp !== lastFingerprint) {
       lastFingerprint = fp;
@@ -217,7 +237,7 @@ export function createMaintainersPart(
       recompute();
     } catch {
       if (context.signal.aborted) return;
-      gitSnapshot = { verified: null, genesis: null, maintainers: [], diverged: false, terms: [] };
+      gitSnapshot = { verified: null, genesis: null, maintainers: [], diverged: false, terms: [], reason: handOverMaintainers.refuses.unverified };
       gitTerms = null;
       gitLines = new Map();
       gitTermsRead = false;
@@ -234,6 +254,7 @@ export function createMaintainersPart(
       recompute();
     }));
     if (context.has(guardGit)) void refreshGit();
+    context.defer(context.settings([gitCarries], () => { if (context.setting(gitCarries)) void refreshGit(); }));
   }
 
   const resolveCanonical = (person: string): string => {
@@ -253,15 +274,16 @@ export function createMaintainersPart(
     return state.maintainers.includes(canonical);
   };
 
-  const maintained = (wrote: Stamp): boolean | null => {
+  const maintained = (wrote: Stamp, signed?: TeamWrite): boolean | null => {
     if (identity && typeof identity.author !== "function") return null;
-    const resolvedAuthor = identity ? identity.author(wrote)
+    const resolvedAuthor = identity ? identity.author(wrote) ?? (signed ? wrote.by!.person : null)
       : wrote.device === context.device && wrote.by?.person === context.me ? context.me : null;
     if (solo) {
       if (!resolvedAuthor) return null;
       return state.maintainers.includes(normalizePerson(resolvedAuthor));
     }
     if (state.verified !== true) return null;
+    if (wrote.by?.agent && !signed) return false;
 
     let person = resolvedAuthor ? resolveCanonical(resolvedAuthor) : "";
     if (!person || !state.maintainers.includes(person)) {
@@ -284,8 +306,53 @@ export function createMaintainersPart(
       return state.disputed.has(person) ? null : state.maintainers.includes(person);
     }
 
-    return judgeStoreTerms(state.terms, state.maintainers, state.disputed, person, wrote.at);
+    return judgeStoreTerms(state.terms, state.maintainers, state.disputed, person, signed ? [signed.sum] : review?.sumsOf(wrote) ?? []);
   };
+
+  const gitUnsettled = () => context.has(guardGit) && !gitSnapshot
+    || !!(gitSnapshot?.maintainers.length || gitSnapshot?.terms.length || gitSnapshot?.diverged || gitSnapshot?.reason);
+
+  /** Whose act it is, asked the same way for every role: a device of its author signed it, and whoever removed that device had seen it. */
+  const signed = (write: TeamWrite): boolean => {
+    const { wrote, signedBy, local } = write, person = wrote.by?.person;
+    if (!person || !wrote.device) return false;
+    if (write.role === "member" && !identity) return true;
+    if (!signedBy || local && !identity?.isHere({ device: wrote.device, key: signedBy })) return local;
+    return identity?.vouches(signedBy, wrote.device, person, write) === true;
+  };
+
+  /** What its author might do, read from what lay before the act. */
+  const allowed = (write: TeamWrite): boolean => {
+    const { role, wrote, operation, local, signedBy, change, via, teamApproval } = write, by = wrote.by!;
+    if (personalRow(write)) {
+      const owner = change.id.slice(change.id.indexOf("@") + 1);
+      return owner === by.person || owner === "me" && by.person === context.me;
+    }
+    if (role === "member" || local && change.old) return true;
+    if (by.agent && !(role === "setting" && teamApproval && operation === updateSettings.id)) return false;
+    if (operation === beginTeam.id) {
+      if (!signedBy || via !== "window" || gitUnsettled()) return false;
+      if (role === "setting") return change.id === "guard" && Object.keys(change.set).every(key => key === "values/" + privateFolder.id)
+        && review?.accepted(maintainerRoster.id, TEAM_ROSTER_KEY, write) === true;
+      if (role !== "roster" || change.id !== TEAM_ROSTER_KEY) return false;
+      const record = write.previous as MaintainerRoster | undefined;
+      if (!change.made) return yields(change.set, record, by.person);
+      return !change.seen.length && !change.over && !change.for && (!record || !!record.founding)
+        && founds(change.set, by.person) && !write.concurrentHere?.some(other => other.operation === handOverMaintainers.id);
+    }
+    if (role === "roster") {
+      const previous = write.previous as MaintainerRoster | undefined, before = resolveRoster(previous, gitSnapshot);
+      if (operation === importMaintainers.team.id && change.old) return importsVerified(change, by.person, resolveRoster(undefined, gitSnapshot));
+      if (operation === keepErasesOp.id) return !(change.made && previous) && keepsErases(change, before, by.person);
+      if (operation !== handOverMaintainers.id) return false;
+      return before.verified === true && (before.administrator === by.person || appointsOnly(change, before, by.person));
+    }
+    return maintained(wrote, write) === true;
+  };
+  if (!solo) {
+    review = context.reviewTeamWrites(write => signed(write) && allowed(write), signed);
+    recompute();
+  }
 
   const people = (): readonly string[] => (state.verified === true ? state.maintainers : []);
 
@@ -294,16 +361,65 @@ export function createMaintainersPart(
     return () => { listeners.delete(changed); };
   };
 
-  const api: Maintainers = Object.freeze({ maintains, maintained, people, watch, administrator: () => state.administrator });
+  const api: Maintainers = Object.freeze({ maintains, maintained: (wrote: Stamp) => maintained(wrote), people, watch, administrator: () => state.administrator });
 
-  const handOver = (tx: Tx, input: Of<typeof handOverMaintainers.input>): Of<typeof handOverMaintainers.output> => {
+  const vacant = (look: Pick<Eye, "fate" | "by">) => !solo && !look.by.agent && look.by.person === context.me &&
+    isValidPersonId(context.me) && !state.verified && !state.diverged && !state.genesis && !currentRecord &&
+    !gitUnsettled() &&
+    !review?.refused().some(write => write.role === "roster") && !context.newest(maintainerRoster) && look.fate(maintainerRoster, TEAM_ROSTER_KEY) === "unknown";
+  async function canBegin(eye: Eye) {
+    if (!vacant(eye) || !context.has(teamOrigin)) return false;
+    try {
+      if (!await context.readyToFoundTeam() || !vacant(eye)) return false;
+      return await context.use(teamOrigin, caller).mayBegin(raw => {
+        const parsed = parseLegacySyncJson(raw);
+        return parsed.ok ? !parsed.value.maintainers.length : /^\s*\{\s*\}\s*$/.test(raw);
+      }, eye.signal);
+    } catch (error) {
+      if (eye.signal.aborted) throw error;
+      return false;
+    }
+  }
+  const begin = looking<Of<typeof beginTeam.input>, void, never, boolean>({
+    look: ({ yieldTo }, eye) => yieldTo ? context.readyToFoundTeam() : canBegin(eye),
+    do(tx, { folder, yieldTo }, cleared) {
+      const person = tx.by.person;
+      if (!cleared || tx.via !== "window" || tx.by.agent || person !== context.me) throw new Refusal("existing", beginTeam.refuses.existing);
+      if (yieldTo) {
+        const row = tx.get(maintainerRoster, TEAM_ROSTER_KEY);
+        const founders = resolveRoster(row, gitSnapshot).founders;
+        const chosen = row && foundingChoices(row).get(yieldTo);
+        if (!row || founders?.length !== 2 || !founders.includes(person) || yieldTo === person || chosen === undefined) {
+          throw new Refusal("existing", beginTeam.refuses.existing);
+        }
+        const members = row.members.filter(member => member !== person);
+        tx.expect(row.$.revision);
+        tx.change(maintainerRoster, TEAM_ROSTER_KEY, {
+          administrator: yieldTo, founding: { person: yieldTo, folder: chosen },
+          members: { remove: [person], order: members }, written: members,
+        });
+        const policies = tx.get(settings, "guard");
+        if (policies) tx.expect(policies.$.revision);
+        tx.do(updateSettings, { for: "team", set: { [privateFolder.id]: chosen } });
+        return;
+      }
+      if (!vacant(tx)) throw new Refusal("existing", beginTeam.refuses.existing);
+      tx.create(maintainerRoster, {
+        administrator: person, founding: { person, folder }, members: [person], written: [person], terms: {}, logins: {}, genesis: null, source: "store",
+      }, { key: TEAM_ROSTER_KEY });
+      tx.do(updateSettings, { for: "team", set: { [privateFolder.id]: folder } });
+    },
+  });
+
+  /** What the people who come or leave had written is read from every table, also those that nobody has open here. */
+  const handOver = looking<Of<typeof handOverMaintainers.input>, Of<typeof handOverMaintainers.output>, never, readonly TeamAct[]>({ look: () => context.teamActs(), do(tx, input, held) {
     const existing = tx.get(maintainerRoster, TEAM_ROSTER_KEY);
     const current = resolveRoster(existing, gitSnapshot);
     if (tx.by.agent || current.administrator !== state.administrator) throw new Refusal("denied", handOverMaintainers.refuses.denied);
     let plan = applyHandover(current, input, tx.by.person, options.knownPerson);
     if (existing && current.needsAppointment) {
       tx.expect(existing.$.revision);
-      tx.change(maintainerRoster, TEAM_ROSTER_KEY, { administrator: plan.administrator });
+      tx.change(maintainerRoster, TEAM_ROSTER_KEY, { administrator: plan.administrator, source: "store" });
       return { maintainers: [...plan.members], diverged: false };
     }
     const actor = normalizePerson(tx.by.person);
@@ -320,18 +436,23 @@ export function createMaintainersPart(
     const changedMembers = !samePeople(current.maintainers, plan.members);
     const recordTerm = changedMembers || (erased.length > 0 && plan.administrator !== current.administrator);
 
-    type TermPatch = { at: string; before: string[]; after: string[]; erased?: { act: string; sum: string }[] };
-    let termsPatch: Record<string, TermPatch | null> | undefined;
+    let termsPatch: Record<string, TermEntry | null> | undefined;
     if (recordTerm) {
       const currentTerms = existing?.terms ?? {};
       const entries = Object.entries(currentTerms);
-      const patch: Record<string, TermPatch | null> = {};
+      const patch: Record<string, TermEntry | null> = {};
       if (entries.length >= MAX_TERMS) {
         entries.sort((a, b) => (a[1].at < b[1].at ? -1 : a[1].at > b[1].at ? 1 : a[0] < b[0] ? -1 : 1));
         for (const [oldKey] of entries.slice(0, entries.length - (MAX_TERMS - 1))) patch[oldKey] = null;
       }
       const key = `${at}|${context.device}|${entries.length}_${++termSeq}`.slice(0, 120);
-      patch[key] = { at, before: [...current.maintainers], after: [...plan.members], ...(erased.length ? { erased } : {}) };
+      const added = plan.members.filter(person => !current.maintainers.includes(person));
+      const removed = current.maintainers.filter(person => !plan.members.includes(person));
+      const pinned = [...new Set([...held, ...review?.acts() ?? []].filter(act => {
+        const author = act.personal || !act.known ? "" : resolveCanonical(act.person);
+        return added.includes(author) || act.counts && removed.includes(author);
+      }).map(act => act.sum))];
+      patch[key] = { at, before: [...current.maintainers], after: [...plan.members], pinned: pinned.slice(0, MAX_PINNED), ...(erased.length ? { erased } : {}) };
       termsPatch = patch;
     }
 
@@ -350,7 +471,7 @@ export function createMaintainersPart(
       });
     } else {
       const initialTerms = termsPatch
-        ? Object.fromEntries(Object.entries(termsPatch).filter((entry): entry is [string, TermPatch] => entry[1] !== null))
+        ? Object.fromEntries(Object.entries(termsPatch).filter((entry): entry is [string, TermEntry] => entry[1] !== null))
         : {};
       tx.create(maintainerRoster, {
         administrator: plan.administrator,
@@ -363,7 +484,7 @@ export function createMaintainersPart(
       }, { key: TEAM_ROSTER_KEY });
     }
     return { maintainers: [...plan.members], diverged: plan.diverged, ...(keptAdministrator ? { keptAdministrator: true } : {}) };
-  };
+  } });
 
   const keepErases: MaintainersPart["keepErases"] = {
     async look() {
@@ -415,6 +536,8 @@ export function createMaintainersPart(
   return {
     maintainers: api,
     snapshot: () => state,
+    refused: () => review?.refused() ?? [],
+    begin, canBegin,
     handOver,
     keepErases,
     refreshGit,

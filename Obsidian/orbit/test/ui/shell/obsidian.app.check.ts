@@ -301,7 +301,7 @@ if (scenario === "detail") {
     await hand.press("on", "Switch on");
     await hand.until("the view is back", shows, "Desk tool stands here.");
     await show("orbit-pocket.view");
-    await hand.until("it says why", shows, "Pocket tool does not work on this device.");
+    await hand.until("it says why", shows, "Pocket tool works on a phone or a tablet.");
     assert.deepEqual((await pane()).buttons, []);
     await hand.picture("elsewhere");
   });
