@@ -126,14 +126,8 @@ export const PAGES: readonly Page[] = [
       },
       {
         "of": [
-          "guard.private-folder"
-        ],
-        "zh": "私有文件",
-        "en": "private files"
-      },
-      {
-        "of": [
-          "guard.deletion-limit"
+          "guard.",
+          "sync.state"
         ],
         "zh": "删除前的确认",
         "en": "asking before many files are deleted"
