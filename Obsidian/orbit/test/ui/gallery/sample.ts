@@ -1,7 +1,7 @@
 import { createElement } from "preact";
 import { component, state, type Child } from "../../../src/ui/component.ts";
 import { Button, Chip, EditableWord, FilterChip, ItemLink, PersonMark, StateMark, Time, Toolbar, asWritten, sentence, type Option, type Words } from "../../../src/ui/index.ts";
-import { taskActions } from "../../../src/ui/parts/toolbar/examples.ts";
+import { taskActions } from "../parts/toolbar/examples.ts";
 
 const day = (days: number) => { const date = new Date(); date.setDate(date.getDate() + days); return [date.getFullYear(), date.getMonth() + 1, date.getDate()].map(part => String(part).padStart(2, "0")).join("-"); };
 const ago = (minutes: number) => new Date(Date.now() - minutes * 60_000).toISOString();
