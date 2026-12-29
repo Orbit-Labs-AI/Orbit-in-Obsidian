@@ -1,11 +1,14 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { readFile, symlink } from "node:fs/promises";
+import type { PathLike } from "node:fs";
+import fs, { lstat, readFile, symlink } from "node:fs/promises";
+import { syncBuiltinESMExports } from "node:module";
+import type { TestContext } from "node:test";
 import { join } from "node:path";
 import { privateFolder, privateFolders } from "../../../src/shared/orbit-root.ts";
 import { digest } from "../../../src/kernel/index.ts";
 import { preCommitHook } from "../../../src/modules/guard/git-hook.ts";
-import { ignoredKind } from "../../../src/platform/desktop/git/private-sort.ts";
+import { ignoredKind, sortIgnored } from "../../../src/platform/desktop/git/private-sort.ts";
 import { DesktopGuard } from "../../../src/platform/desktop/guard-git.ts";
 import { lab, openLocalGit } from "../../platform/desktop/git/lab.ts";
 
@@ -113,6 +116,123 @@ test("Git attributes only hold binary candidates that would be rewritten", { tag
   const desk = new DesktopGuard(root, { now: Date.now }, () => undefined);
   assert.deepEqual(await desk.checkBinaryAttributes(["first.pdf", "second.png", "third.pdf"], signal), ["first.pdf"]);
 });
+
+const linkPatch = (t: TestContext, after: (src: string, linkRaw: typeof fs.link) => Promise<void>) => {
+  const orig = fs.link;
+  fs.link = (async (src, dst) => {
+    await orig(src, dst);
+    await after(String(src), orig);
+  }) as typeof fs.link;
+  syncBuiltinESMExports();
+  t.after(() => { fs.link = orig; syncBuiltinESMExports(); });
+};
+
+const sortInLab = async (root: string) => {
+  const repo = await openLocalGit(root);
+  try { return await sortIgnored(repo, root, "Private", { dryRun: false, openPaths: [] }, () => [], signal); }
+  finally { await repo.dispose(); }
+};
+
+test("private sorting leaves a linked target and names where it lies when the source vanishes after link", { tags: ["guard.private-sort"] }, async t => {
+  const { root, write, commit } = await lab(t);
+  await write(".gitignore", "outbox/\nPrivate/\n");
+  await commit();
+  await write("outbox/vanish.md", "only copy");
+  linkPatch(t, async src => { await fs.unlink(src); });
+  const res = await sortInLab(root);
+  assert.deepEqual(res, { moved: [{ from: "outbox/vanish.md", to: "Private/outbox/vanish.md" }], removed: [], secrets: 0, waiting: 1, failed: 0 });
+  assert.equal(await readFile(join(root, "Private/outbox/vanish.md"), "utf8"), "only copy");
+});
+
+test("private sorting removes only its extra link when rules change after link and leaves it if the source is gone too", { tags: ["guard.private-sort"] }, async t => {
+  const first = await lab(t), second = await lab(t);
+  for (const { root, write } of [first, second]) {
+    await write(".gitignore", "outbox/\nPrivate/\n");
+    await write("outbox/rule.md", "kept bytes");
+  }
+  await first.commit();
+  await second.commit();
+  linkPatch(t, async src => {
+    await fs.writeFile(src.replace("outbox/rule.md", ".gitignore"), "outbox/\nPrivate/\n# edited\n");
+    if (src.startsWith(second.root + "/")) await fs.unlink(src);
+  });
+  const a = await sortInLab(first.root), b = await sortInLab(second.root);
+  assert.equal(a.waiting, 1);
+  assert.deepEqual(a.moved, []);
+  assert.equal(await readFile(join(first.root, "outbox/rule.md"), "utf8"), "kept bytes");
+  await assert.rejects(lstat(join(first.root, "Private/outbox/rule.md")), { code: "ENOENT" });
+  assert.equal(b.waiting, 1);
+  assert.deepEqual(b.moved, [{ from: "outbox/rule.md", to: "Private/outbox/rule.md" }]);
+  assert.equal(await readFile(join(second.root, "Private/outbox/rule.md"), "utf8"), "kept bytes");
+});
+
+test("private sorting tidies a third-link race only while the old path still holds the inode", { tags: ["guard.private-sort"] }, async t => {
+  const { root, write, commit } = await lab(t);
+  await write(".gitignore", "outbox/\nPrivate/\n");
+  await commit();
+  await write("outbox/third.md", "third bytes");
+  await write("outbox/moved-out.md", "moved-out bytes");
+  linkPatch(t, async (src, linkRaw) => {
+    if (src.endsWith("outbox/third.md")) await linkRaw(src, join(root, "outbox/third-extra.md"));
+    if (src.endsWith("outbox/moved-out.md")) await fs.rename(src, join(root, "outbox/moved-out-away.md"));
+  });
+  const res = await sortInLab(root);
+  assert.equal(res.failed, 0);
+  assert.equal(res.waiting, 2);
+  assert.deepEqual(res.moved, [{ from: "outbox/moved-out.md", to: "Private/outbox/moved-out.md" }]);
+  assert.equal(await readFile(join(root, "outbox/third.md"), "utf8"), "third bytes");
+  assert.equal(await readFile(join(root, "outbox/third-extra.md"), "utf8"), "third bytes");
+  await assert.rejects(lstat(join(root, "Private/outbox/third.md")), { code: "ENOENT" });
+  assert.equal(await readFile(join(root, "Private/outbox/moved-out.md"), "utf8"), "moved-out bytes");
+});
+
+test("private sorting backs out safely when an error is thrown after link", { tags: ["guard.private-sort"] }, async t => {
+  const { root, write, commit } = await lab(t);
+  await write(".gitignore", "outbox/\nPrivate/\n");
+  await commit();
+  await write("outbox/io-err.md", "io bytes");
+  await write("outbox/stat-err.md", "stat bytes");
+  let linkedStat = false;
+  linkPatch(t, async src => { if (src.endsWith("outbox/stat-err.md")) linkedStat = true; });
+  const origUnlink = fs.unlink, origLstat = fs.lstat;
+  fs.unlink = (async (path: PathLike) => {
+    if (String(path) === join(root, "outbox/io-err.md")) throw Object.assign(new Error("EIO injected"), { code: "EIO" });
+    return origUnlink(path);
+  }) as typeof fs.unlink;
+  fs.lstat = (async (path: PathLike) => {
+    if (String(path) === join(root, "outbox/stat-err.md") && linkedStat) throw Object.assign(new Error("EACCES injected"), { code: "EACCES" });
+    return origLstat(path);
+  }) as typeof fs.lstat;
+  syncBuiltinESMExports();
+  t.after(() => { fs.unlink = origUnlink; fs.lstat = origLstat; syncBuiltinESMExports(); });
+  const res = await sortInLab(root);
+  assert.deepEqual(res, { moved: [{ from: "outbox/stat-err.md", to: "Private/outbox/stat-err.md" }], removed: [], secrets: 0, waiting: 2, failed: 0 });
+  assert.equal(await readFile(join(root, "outbox/io-err.md"), "utf8"), "io bytes");
+  await assert.rejects(lstat(join(root, "Private/outbox/io-err.md")), { code: "ENOENT" });
+  assert.equal(await readFile(join(root, "Private/outbox/stat-err.md"), "utf8"), "stat bytes");
+});
+
+test("private sorting clears only ignored OS metadata from emptied folders, never unignored or non-system files", { tags: ["guard.private-sort"] }, async t => {
+  const { root, write, commit } = await lab(t);
+  await write(".gitignore", "Private/\noutbox/junk/\noutbox/unignored/*\n!outbox/unignored/.DS_Store\noutbox/other/*\n");
+  await commit();
+  await write("outbox/junk/note.md", "junk folder note");
+  await write("outbox/junk/.DS_Store", "finder");
+  await write("outbox/unignored/note.md", "unignored folder note");
+  await write("outbox/unignored/.DS_Store", "keep unignored");
+  await write("outbox/other/note.md", "other folder note");
+  await write("outbox/other/notes.swp", "swap bytes");
+  const res = await sortInLab(root);
+  assert.equal(res.failed, 0);
+  assert.ok(res.removed.includes("outbox/junk"));
+  await assert.rejects(lstat(join(root, "outbox/junk")), { code: "ENOENT" });
+  assert.equal(await readFile(join(root, "outbox/unignored/.DS_Store"), "utf8"), "keep unignored");
+  assert.ok(!res.removed.includes("outbox/unignored"));
+  assert.equal(await readFile(join(root, "outbox/other/notes.swp"), "utf8"), "swap bytes");
+  assert.ok(!res.removed.includes("outbox/other"));
+  assert.equal(await readFile(join(root, "Private/outbox/junk/note.md"), "utf8"), "junk folder note");
+});
+
 
 test("private sorting retains dev.23 distinctions for dependencies, system files, secrets and ordinary documents", { tags: ["guard.private-sort"] }, () => {
   const cases = {
