@@ -7,6 +7,7 @@ import { normalizeVaultPath, type OriginTracker } from "../services/files.ts";
 import type { ClashStore } from "./clash.ts";
 import { pageChanged, type PageChange, type Pages, type Pane } from "./contract.ts";
 import { PagesEngine, type LooseWords, type ManagedPane } from "./engine.ts";
+import { encodeUtf8, isTruncatedBytes, isTruncatedText, type RecoveryReport, type WriteJournal } from "./journal.ts";
 import type { JoinFn } from "./join.ts";
 import { bare, cursorBehindSplit, minimalChanges, plain } from "./text.ts";
 
@@ -21,6 +22,7 @@ export interface ObsidianPagesController {
   readonly note: PagesEngine["note"];
   readonly extension: Extension;
   readonly internals: PageInternalsReport;
+  recover(): Promise<RecoveryReport>;
   flush(): void;
   close(): Promise<void>;
   dispose(): void;
@@ -168,6 +170,7 @@ export function createObsidianPages(options: {
   readonly signal: AbortSignal;
   readonly origins: OriginTracker;
   readonly clashes: ClashStore;
+  readonly journal?: WriteJournal;
   readonly protection: Pick<Protection, "excluded" | "check" | "keep">;
   readonly keptAside: (path: string, others: readonly string[]) => void;
   readonly outlived: (path: string) => void;
@@ -301,6 +304,7 @@ export function createObsidianPages(options: {
     clock,
     signal: AbortSignal.any([signal, stopping.signal]),
     clashes: options.clashes,
+    ...(options.journal ? { journal: options.journal } : {}),
     protection: options.protection,
     ...(options.join ? { join: options.join } : {}),
     ...(options.restMs !== undefined ? { restMs: options.restMs } : {}),
@@ -321,6 +325,54 @@ export function createObsidianPages(options: {
         if (path.includes("/") && !await adapter.exists(folder)) await adapter.mkdir(folder);
         await adapter.writeBinary(path, new Uint8Array(bytes).buffer);
       }
+    },
+    restoreText: async (path, was, wanted) => {
+      options.protection.check(path);
+      const file = findFile(path);
+      if (file) {
+        let restored = false;
+        await app.vault.process(file, found => {
+          options.protection.check(path);
+          if (file.path !== path || !isTruncatedText(found, was, wanted)) return found;
+          restored = true;
+          return was;
+        });
+        return restored;
+      }
+      const { adapter } = app.vault;
+      if (await adapter.exists(path)) {
+        const diskBytes = new Uint8Array(await adapter.readBinary(path));
+        if (!isTruncatedBytes(diskBytes, encodeUtf8(was), encodeUtf8(wanted))) return false;
+        options.protection.check(path);
+        await adapter.writeBinary(path, new Uint8Array(encodeUtf8(was)).buffer);
+        return true;
+      }
+      if (!was.length) return false;
+      const folder = path.slice(0, path.lastIndexOf("/"));
+      if (path.includes("/") && !await adapter.exists(folder)) await adapter.mkdir(folder);
+      options.protection.check(path);
+      if (await adapter.exists(path)) return false;
+      if (typeof app.vault.create === "function") await app.vault.create(path, was);
+      else await adapter.writeBinary(path, new Uint8Array(encodeUtf8(was)).buffer);
+      return true;
+    },
+    restoreBytes: async (path, was, wanted) => {
+      options.protection.check(path);
+      const { adapter } = app.vault;
+      if (await adapter.exists(path)) {
+        const diskBytes = new Uint8Array(await adapter.readBinary(path));
+        if (!isTruncatedBytes(diskBytes, was, wanted)) return false;
+        options.protection.check(path);
+        await adapter.writeBinary(path, new Uint8Array(was).buffer);
+        return true;
+      }
+      if (!was.byteLength) return false;
+      const folder = path.slice(0, path.lastIndexOf("/"));
+      if (path.includes("/") && !await adapter.exists(folder)) await adapter.mkdir(folder);
+      options.protection.check(path);
+      if (await adapter.exists(path)) return false;
+      await adapter.writeBinary(path, new Uint8Array(was).buffer);
+      return true;
     },
     process: async (path, origin, work, ownBase) => {
       const file = findFile(path);
@@ -648,6 +700,7 @@ export function createObsidianPages(options: {
     note: (path, isSeen, bytes) => engine.note(path, isSeen, bytes),
     extension,
     internals,
+    recover: () => engine.recover(),
     flush: () => engine.flushChanges(),
     async close() {
       stopping.abort();
