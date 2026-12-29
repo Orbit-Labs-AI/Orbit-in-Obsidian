@@ -1,4 +1,4 @@
-import { talkAbout } from "../../contracts/comment.ts";
+import { talkAbout } from "../../contracts/comment-items.ts";
 import { reviews } from "../../contracts/review.ts";
 
 export const talk = talkAbout(reviews, (row, { by }) => {

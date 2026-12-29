@@ -1,5 +1,5 @@
 import type { Anchors } from "../../../contracts/anchor.ts";
-import type { ItemTalk } from "../../../contracts/comment.ts";
+import type { ItemTalk } from "../../../contracts/comment-items.ts";
 import {
   pagePrivacy, registerChanged, registeredFiles,
   type FileKey, type FileRegister,

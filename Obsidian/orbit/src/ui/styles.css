@@ -64,6 +64,7 @@
 @import "./note-layer/note-layer.css";
 @import "../modules/agent/compare.css";
 @import "../modules/export/dialog.css";
+@import "../modules/identity/styles.css";
 @import "../modules/layout/styles.css";
 @import "../modules/review/styles.css";
 @import "../modules/diagram/styles.css";

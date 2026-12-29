@@ -1,6 +1,7 @@
+import type { ItemTalk } from "../../../contracts/comment-items.ts";
 import {
   listThreads, readThreads, threads,
-  type Comment, type ItemTalk, type Thread, type ThreadKey,
+  type Comment, type Thread, type ThreadKey,
 } from "../../../contracts/comment.ts";
 import { Refusal, type Eye, type Key, type Of, type Stamp } from "../../../kernel/index.ts";
 import {

@@ -1,5 +1,6 @@
 import { localRights } from "../../contracts/access.ts";
-import { itemRefusals, itemRules, type ItemRule, type ItemTalk } from "../../contracts/comment.ts";
+import { itemRules, type ItemRule, type ItemTalk } from "../../contracts/comment-items.ts";
+import { itemRefusals } from "../../contracts/comment.ts";
 import { Refusal, type By, type Context, type Item, type Key, type Look, type Stay } from "../../kernel/index.ts";
 import type { TargetPrivacy } from "../../shared/privacy.ts";
 import { PrivateGate } from "./read/scope.ts";
