@@ -1,3 +1,4 @@
+import { notePath } from "../../contracts/docmodel.ts"
 import type { FileKey, FileRegister } from "../../contracts/document.ts"
 import type { Files, Look } from "../../kernel/index.ts"
 import { limitedTo, nameOf, placeOf, spotOf } from "../../shared/markdown/place.ts"
@@ -8,7 +9,6 @@ import { HERE } from "./prove.ts"
 import { noNote, onItsWay } from "./words.ts"
 
 const titleOf = (path: string) => path.split("/").at(-1)!.replace(/\.md$/i, "").toLowerCase()
-const typed = (asked: string) => asked.trim().replace(/^\[\[|\]\]$/g, "").replaceAll("\\", "/").replace(/^\.?\/+/, "").normalize("NFC")
 
 export type ResolvedNote = ReturnType<typeof resolveNote>
 
@@ -22,7 +22,7 @@ export function resolveNote(asked: string, vault: Files | undefined, register: F
   const missing = (file: string) => {
     const near: string[] = []
     if (!file.startsWith("file:")) {
-      const name = titleOf(typed(file))
+      const name = titleOf(notePath(file))
       for (const info of vault?.all() ?? []) {
         if (info.folder || !/\.md$/i.test(info.path) || titleOf(info.path) !== name || !sees(info.path)) continue
         near.push(info.path)
@@ -37,7 +37,7 @@ export function resolveNote(asked: string, vault: Files | undefined, register: F
       if (state?.is === "here" && sees(state.path)) return state.path
       throw state?.is === "on-its-way" ? onItsWay() : missing(file)
     }
-    const name = typed(file), info = vault?.get(/\.md$/i.test(name) ? name : name + ".md")
+    const info = vault?.get(notePath(file))
     if (!info || info.folder || !sees(info.path)) throw missing(file)
     return info.path
   }
