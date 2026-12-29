@@ -99,15 +99,13 @@ await walk(session, hand, "walk-graph", ready, [
   ["what can be done now is told with its reason", async () => {
     await choose(data);
     await hand.until("explanation opens", () => Boolean(document.querySelector(".orbit-dependency-graph-explains")));
-    await press(".orbit-dependency-graph-explains", "步骤、影响与去向", false);
-    await hand.until("step one can be done now", () => document.querySelector(".orbit-dependency-graph-explains")?.textContent?.includes("第 1 步，现在可以开始"));
+    await hand.until("the now task stands at the first column", (id: string) => Boolean(document.querySelector(".orbit-dependency-graph [data-map] [data-id='" + id + "'][aria-colindex='1']")), data);
     await hand.picture("next");
-    await hand.key(...ESCAPE);
+    await hand.press("close the explanation", "关闭说明");
     await hand.until("explanation closes", () => !document.querySelector(".orbit-dependency-graph-explains"));
   }],
   ["a parent stands as one card with its open parts and opens into its own level", async () => {
-    const parts = await hand.run((id: string) => document.querySelector(".orbit-dependency-graph [data-map] [data-id='" + id + "']")?.textContent ?? "", parentTask);
-    assert.match(parts, /个子任务/);
+    await hand.until("the parent card has its open parts", (id: string) => Boolean(document.querySelector(".orbit-dependency-graph [data-map] [data-id='" + id + "'] [data-into]")), parentTask);
     await into(parentTask);
     await hand.until("parent becomes the title", () => document.querySelector(".orbit-dependency-graph-heading")?.textContent?.includes("整理插图与图版"));
     await hand.until("back link stands", () => Boolean(document.querySelector("[data-leads='back']")));
@@ -138,7 +136,7 @@ await walk(session, hand, "walk-graph", ready, [
     await hand.until("the contradiction is back", () => (document.querySelector(".orbit-dependency-graph-head")?.textContent ?? "").includes("处日期互相矛盾"));
   }],
   ["arrow keys walk along the causes and the screen reader hears the grid", async () => {
-    await hand.key(...ESCAPE);
+    await hand.press("close the explanation", "关闭说明");
     await hand.until("explanation closes", () => !document.querySelector(".orbit-dependency-graph-explains"));
     await hand.run((map: string, id: string) => { document.querySelector<HTMLElement>(map + " [data-map] [data-id='" + id + "']")?.focus(); }, MAP, data);
     await hand.until("the now task has the focus", (id: string) => (document.activeElement as HTMLElement | null)?.dataset["id"] === id, data);

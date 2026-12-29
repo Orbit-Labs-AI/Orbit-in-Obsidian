@@ -86,7 +86,10 @@ await walk(session, hand, "walk-decision", ready, [
     await hand.picture("withdraw");
     await press("撤销");
     await checked(0, true);
-    assert.equal((await get(d)).poll.ballots.length, 1);
+    await hand.until("the ballot is back in the record", async (decision: string) => {
+      const { orbit } = (window as any).app.plugins.plugins.orbit.running;
+      return (await orbit.me.call(orbit.named("decision.get"), { decision })).out.poll.ballots.length === 1;
+    }, d);
     await press("结束投票");
     await says("计票中");
     await close();
@@ -203,7 +206,7 @@ await walk(session, hand, "walk-decision", ready, [
     const d = list.decisions[0].key as string;
     await call("detail.open", { item: d });
     await says("已决定");
-    await press("更多");
+    await press("全部操作");
     await press("提出异议");
     await hand.until("objection field", () => !!document.activeElement?.closest(".orbit-composer"));
     await hand.type("两家都可以，先看印样。");
@@ -223,12 +226,12 @@ await walk(session, hand, "walk-decision", ready, [
     await call("task.update", { tasks: [t], set: { prerequisites: { add: [d] } } });
     assert.equal((await call("task.get", { task: t })).facts.ready, false);
     await call("detail.open", { item: d });
-    await press("更多");
+    await press("全部操作");
     await press("归档");
     await says("已归档");
     assert.equal((await call("task.get", { task: t })).facts.ready, true);
     await hand.picture("archived");
-    await press("更多");
+    await press("全部操作");
     await press("恢复");
     await says("草稿");
     assert.equal((await call("task.get", { task: t })).facts.ready, false);
@@ -237,7 +240,7 @@ await walk(session, hand, "walk-decision", ready, [
   ["deleting offers Undo at once, and restore brings it back from the trash", async () => {
     const { decisions: [d] } = await call("decision.create", { question: "旧版封面还印吗？", options: [{ words: "印" }, { words: "不印" }], voters: [me], quorum: 1, closes: await future(DAY) });
     await call("detail.open", { item: d });
-    await press("更多");
+    await press("全部操作");
     await press("删除");
     await hand.until("trash line with undo", () => {
       const text = document.body.innerText;
@@ -253,7 +256,7 @@ await walk(session, hand, "walk-decision", ready, [
     await hand.picture("trash");
     await hand.reach("open trashed decision", (question: string) => [...document.querySelectorAll<HTMLElement>(".orbit-page .orbit-list-line[data-kind=row]")].find(one => one.innerText.includes(question)) ?? null, "旧版封面还印吗？");
     await hand.until("trashed dialog", () => !!document.querySelector(".orbit-dialog"));
-    await press("更多");
+    await press("全部操作");
     await press("恢复");
     assert.equal((await get(d)).archived, false);
     await close();
@@ -327,7 +330,7 @@ await walk(session, hand, "walk-decision", ready, [
     assert.equal(other.ok, false, "only the owner manages a decision");
     await call("detail.open", { item: d });
     await says("草稿");
-    await press("更多");
+    await press("全部操作");
     await hand.until("owner menu", () => [...document.querySelectorAll<HTMLElement>(".orbit-menu-line")].some(one => one.innerText.trim() === "归档"));
     await hand.picture("rights");
     await close();

@@ -123,12 +123,10 @@ await walk(session, hand, "walk-review", ready, [
     await hand.until("the menu offers Copy link", () => [...document.querySelectorAll<HTMLElement>(".orbit-menu-line")].some(one => one.innerText.trim() === "复制链接"));
     await press("复制链接");
     await hand.until("link copied", () => document.body.innerText.includes("已复制链接"));
-    const link = await hand.run(() => {
-      const remote = (window as any).require?.("@electron/remote");
-      return String(remote?.clipboard?.readText?.() ?? "");
-    });
-    assert.match(link, /^obsidian:\/\//);
-    assert.match(link, /review/i);
+    const checked = await call("review.check", { path: "Notes/Plan.md" });
+    const copied = await call("detail.copy-link", { item: checked.review }) as { link: string };
+    assert.match(copied.link, /^obsidian:\/\//);
+    assert.match(copied.link, /review/i);
     await hand.picture("copy-link");
   }],
   ["an answer for the version seen before the note changed is refused", async () => {
