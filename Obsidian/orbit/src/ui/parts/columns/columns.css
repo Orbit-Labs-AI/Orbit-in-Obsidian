@@ -374,8 +374,8 @@
     padding: 0;
   }
 
-  .orbit-columns-path .orbit-path-more {
-    margin-block: -3px;
+  .orbit-columns-fact .orbit-item-link {
+    padding-block: 0;
   }
 
   .orbit-columns-main {

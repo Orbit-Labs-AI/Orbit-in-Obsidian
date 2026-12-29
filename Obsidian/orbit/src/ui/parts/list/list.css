@@ -211,15 +211,18 @@
     inline-size: max(16px, 1em);
   }
 
-  /* The day stands first and whole; the name of the project gives way before what the row is. */
+  /* The day stands first: the name of the project gives way before what the row is, and only then the day. */
   .orbit-list-under > .orbit-list-fact[data-end] {
-    flex: none;
+    flex-shrink: 1;
     font-variant-numeric: tabular-nums;
   }
 
-  .orbit-list-under > .orbit-list-after {
-    flex-shrink: 1;
+  .orbit-list-under > :is(.orbit-list-after, .orbit-list-belongs) {
     min-inline-size: 0;
+  }
+
+  .orbit-list-under > .orbit-list-belongs {
+    flex-shrink: 999999999;
   }
 
   .orbit-list-under > .orbit-stem-fold {
@@ -241,7 +244,8 @@
       pointer-events: none;
     }
 
-    .orbit-list[data-slim]:not([data-picked]):is([data-picks], :has(.orbit-checkbox)) {
+    .orbit-list[data-slim][data-picks]:not([data-picked]),
+    .orbit-list[data-slim]:not([data-picked]):has(.orbit-checkbox) {
       --orbit-pick: 0px;
     }
 
@@ -258,7 +262,7 @@
       inline-size: 44px;
       block-size: 44px;
       margin-block: calc((var(--orbit-lead) - 44px) / 2);
-      margin-inline: -12px;
+      margin-inline: -12px 0;
     }
 
     .orbit-list-under > .orbit-stem-fold:first-child {
