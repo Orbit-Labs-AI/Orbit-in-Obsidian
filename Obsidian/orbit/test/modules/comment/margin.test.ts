@@ -6,6 +6,7 @@ import {
   replyTo, resolveThread, retired, showInMargin, showResolved, threads, toggleMargin,
   type Comment, type CommentKey, type ThreadKey,
 } from "../../../src/contracts/comment.ts";
+import { ensureFile } from "../../../src/contracts/document.ts";
 import { setDraft } from "../../../src/contracts/editor.ts";
 import { updateSettings } from "../../../src/kernel/index.ts";
 import { reactionFacts, reactionsByThread } from "../../../src/modules/comment/margin/cards.ts";
@@ -371,4 +372,29 @@ test("the command puts the keyboard into the new comment box in the margin; a ca
   assert.deepEqual(h.write.here.at(-1)!.options.draft, draftOf(h.me.me, { reply: thread }));
   assert.equal(h.write.here.at(-1)!.focused, 0, "an opened thread takes no keyboard");
   assert.equal(h.dom.win.document.activeElement === note, true, "the keyboard stays in the note");
+});
+test("an agent's command to open a new comment is offered and takes no keyboard; the press on the offer opens the box with the keyboard in it", { tags: ["comment.margin", "comment.write"] }, async t => {
+  const h = await withMargin(t);
+  const note = h.dom.win.document.createElement("input");
+  h.dom.win.document.body.append(note);
+  t.after(() => note.remove());
+  note.focus();
+  const agent = h.device.orbit.as({ person: "me", agent: { id: "alphaino" } }, "agent");
+  await h.world.finish(agent.call(ensureFile, { path: A }));
+
+  const asked = await h.world.finish(agent.call(openNew, {}));
+  await h.settle();
+  assert.deepEqual(asked.out, { shown: "offered" }, "an agent's command is offered, not opened");
+  assert.equal(h.content()?.open ?? null, null, "no card stands open for an agent's command");
+  assert.equal(h.write.here.length, 0, "no box stands for an agent's command");
+  assert.equal(h.dom.win.document.activeElement === note, true, "the person keeps the keyboard");
+
+  const press = h.dom.win.document.querySelector<HTMLElement>(".orbit-toast-card button");
+  assert.ok(press, "the offer stands until somebody decides");
+  press.click();
+  await h.settle();
+  assert.equal(h.content()?.open, "new", "the press opens the new comment in the margin");
+  h.renderPart(h.content()!.cards[0]!.draw);
+  await h.settle();
+  assert.equal(h.dom.win.document.activeElement === h.write.here[0]!.area, true, "the press opens the box with the keyboard in it");
 });

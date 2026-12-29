@@ -39,7 +39,7 @@ export interface Shell {
   /** Lets the person choose a block of the open note, or of the one at this path, and opens the box on it. */
   choose(path?: string | null): Promise<unknown>;
   /** What an agent wants to show or to be told, for the person to open. */
-  offer(what: "list" | "block", open: () => Promise<unknown>): void;
+  offer(what: "list" | "block" | "new", open: () => Promise<unknown>): void;
 }
 
 export const commentWindow = ({ capture, here, open, list, choose, offer, toggleMargin: expand, about: locate, ready, signal }: Shell) => {
@@ -69,6 +69,7 @@ export const commentWindow = ({ capture, here, open, list, choose, offer, toggle
       const about = on ? { on: writeKey(locate, on, eye), ...selection ? { selection } : {} } : note && await here(note, eye, () => still(turn));
       if (!still(turn)) return { shown: "here" } as const;
       if (!about) throw new Refusal("no-note", openNew.refuses["no-note"]);
+      if (eye.by.agent) { offer("new", () => open(about)); return { shown: "offered" } as const; }
       await open(about);
       return { shown: "here" } as const;
     },
