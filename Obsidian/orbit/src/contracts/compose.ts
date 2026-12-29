@@ -1,6 +1,9 @@
-import { docmodelModule, managedNotes, noteEdit } from "./docmodel.ts";
+import { docmodelModule, managedNotes } from "./docmodel.ts";
+import { documentModule } from "./document.ts";
+import { startsWithOrbit } from "./config.ts";
+import { noteLinks } from "./lifecycle.ts";
 import {
-  collection, command, contract, dialog, event, flag, give, key, list, maybe, moment, one, operation, setting, shape, text, way, whole, writes,
+  collection, command, contract, dialog, event, files, flag, give, key, list, maybe, moment, one, operation, setting, shape, text, way, whole, writes,
 } from "../kernel/index.ts";
 import type { Key, Of, Words } from "../kernel/index.ts";
 
@@ -58,7 +61,7 @@ const refuses = {
 const nameIn = (nameOf: (key: string) => string, note: string) => note.startsWith("file:") ? nameOf(note) : note.replace(/^.*\//, "").replace(/\.md$/, "");
 
 export const moveBlocks = operation({
-  id: "compose.move", feature: "compose.move", does: "reach", resumes: true, agent: "may",
+  id: "compose.move", feature: "compose.move", does: "reach", resumes: true, agent: "may", uses: [files, noteLinks],
   name: { zh: "把块移到另一篇笔记", en: "Move blocks to another note" },
   what: { zh: "把一篇笔记里的块移到另一篇。脚注、链接、讨论和任务跟着走，每篇笔记撤销一次即可撤回。先写进新笔记，再从原笔记删去，所以中途断开也不会丢字。", en: "Moves blocks from one note to another. Their footnotes, links, threads and tasks go along, and one undo in each note takes it back. They are written into the new note before they leave the old one, so nothing is lost if it breaks off." },
   input: shape({ ...from, ...target, leave }),
@@ -72,7 +75,7 @@ export const moveBlocks = operation({
 
 const made = list(shape({ path: file({ zh: "新笔记的路径", en: "Where the new note is" }), title: text(500) }), limits.parts, { zh: "新建的笔记", en: "The notes that were made" });
 export const takeOut = operation({
-  id: "compose.take-out", feature: "compose.take-out", does: "reach", resumes: true, agent: "may",
+  id: "compose.take-out", feature: "compose.take-out", does: "reach", resumes: true, agent: "may", uses: [files, noteLinks],
   name: { zh: "把块变成新笔记", en: "Make a new note of blocks" },
   what: { zh: "把一篇笔记里的块取出来，成为一篇新笔记，并按设置在原处留下链接。", en: "Takes blocks out of a note into a new one and leaves a link in their place, or what the settings say." },
   input: shape({ ...from, title: maybe(text(500, { zh: "新笔记的标题；不写就用第一个小标题或开头几个字", en: "Title of the new note; without it its first heading or its first words" })), folder, leave }),
@@ -135,7 +138,7 @@ export const showElsewhere = operation({
 });
 
 export const undoWork = operation({
-  id: "compose.undo", feature: "compose.undo", does: "reach", resumes: true, agent: "may",
+  id: "compose.undo", feature: "compose.undo", does: "reach", resumes: true, agent: "may", uses: [files, noteLinks],
   name: { zh: "撤回整理", en: "Take a piece of work back" },
   what: { zh: "把移动、拆分或合并整个撤回：内容、讨论、任务和链接都回到原处。之后有人改过的部分留着，并说明是哪些。", en: "Takes a move, a split or a join back as a whole: the text, threads, tasks and links go back to where they were. What somebody has changed since stays, and is named." },
   input: shape({ work }),
@@ -146,6 +149,7 @@ export const undoWork = operation({
 
 const states = one({
   begun: { zh: "正在进行", en: "Under way" },
+  undoing: { zh: "正在撤回", en: "Being taken back" },
   twice: { zh: "两边都有", en: "Stands in both notes" },
   done: { zh: "已完成", en: "Done" },
   undone: { zh: "已撤回", en: "Taken back" },
@@ -153,25 +157,29 @@ const states = one({
 });
 const acts = one({ move: { zh: "移动", en: "Move" }, "take-out": { zh: "取出", en: "Take out" }, split: { zh: "拆分", en: "Split" }, join: { zh: "合并", en: "Join" }, show: { zh: "引用", en: "Show elsewhere" } });
 /** Each step is one write into one note under a key of its own. It is kept before it runs, so that after a crash one knows what may have happened. */
+const change = shape({ from: whole(0, 50_000_000), to: whole(0, 50_000_000), insert: text(5_000_000) });
+const changes = list(change, 5_000);
 export const workStep = shape({
   does: one({ write: { zh: "写入", en: "Write" }, make: { zh: "新建", en: "Make" }, trash: { zh: "进回收站", en: "To the trash" } }),
   path: file({ zh: "笔记路径", en: "Where the note is" }),
   file: maybe(text(200, { zh: "笔记的持久编号", en: "Its lasting key" })),
   key: text(200, { zh: "这一次写入的名称", en: "The key of this write" }),
-  since: maybe(text(40, { zh: "写入前的版本", en: "Version before" })),
-  edits: list(noteEdit, limits.blocks, { zh: "要做的修改", en: "What is to be written" }),
-  back: maybe(list(noteEdit, 1_000, { zh: "撤回它所需的修改", en: "What takes it back" })),
+  before: text(40), after: text(40), edits: changes, back: changes,
   text: maybe(text(5_000_000, { zh: "新笔记的全文，或进回收站的笔记原来的全文", en: "The whole text of a new note, or of one that goes to the trash" })),
-  is: one({ meant: { zh: "还没有写", en: "Not written yet" }, done: { zh: "已写入", en: "Written" }, refused: { zh: "没有写入", en: "Refused" } }),
+  is: one({ reverted: { zh: "已撤回", en: "Taken back" }, meant: { zh: "还没有写", en: "Not written yet" }, done: { zh: "已写入", en: "Written" }, refused: { zh: "没有写入", en: "Refused" } }),
 });
 export type WorkStep = Of<typeof workStep>;
 /** What this device has under way or has done. The words of the notes stay on this device. */
+const pair = shape({ was: text(400), is: text(400) });
+const pairs = list(pair, limits.blocks);
 export const works = collection({
   id: "compose.device", feature: "compose.recover", name: { zh: "笔记整理", en: "Work on notes" }, place: "device", most: 200, shownAs: "title",
   key: { work: key("work") },
   fields: {
     does: acts, title: text(500, { zh: "一句话说明", en: "What it is, in one sentence" }),
     state: states, steps: list(workStep, limits.steps), at: maybe(moment({ zh: "开始的时间", en: "When it began" })),
+    version: text(80), selection: from.blocks, leave: one(leaves), pairs, along, stayed: done.stayed,
+    agent: flag(), receipt: text(40),
   },
 });
 export type Work = Of<typeof keepWork.input>;
@@ -179,29 +187,26 @@ export const keepWork = operation({
   id: "compose.set-work", feature: "compose.recover", does: "write", silent: true, agent: "never",
   name: { zh: "记下整理的进度", en: "Keep how far a piece of work is" },
   what: { zh: "由模块自己在写每篇笔记前后记下进度，断开后接着做完或说明现状。", en: "By the module itself, before and after each note is written, so that it can go on after a crash or say how things stand." },
-  input: shape({ work, does: works.fields.does, title: works.fields.title, state: works.fields.state, steps: works.fields.steps }),
-  writes: [writes(works, { create: true, fields: ["does", "title", "state", "steps", "at"] })],
+  input: shape({ work, ...works.fields }),
+  writes: [writes(works, { create: true, fields: ["state", "steps", "pairs", "along", "stayed"] })],
 });
 
-const pair = shape({
-  was: text(400, { zh: "在原笔记里的位置", en: "Its place in the old note" }),
-  is: text(400, { zh: "在新笔记里的位置", en: "Its place in the new note" }),
-});
+
 /** Where blocks went, for everything that hangs on them: comments and tasks follow it on each device, and so does a link to the block. It holds places and no words. */
 export const moves = collection({
   id: "compose.moves", feature: "compose.follow", name: { zh: "移动过的块", en: "Blocks that moved" },
   key: { move: key("move") },
   fields: {
     from: maybe(key("file", { zh: "原来的笔记", en: "The old note" })), to: maybe(key("file", { zh: "现在的笔记", en: "The note where they are" })),
-    blocks: list(pair, limits.blocks), back: maybe(flag({ zh: "已经撤回", en: "It was taken back" })),
+    version: text(80), blocks: pairs, back: maybe(flag({ zh: "已经撤回", en: "It was taken back" })),
   },
   quiet: ["back"],
 });
 export const tellMoved = operation({
-  id: "compose.tell-moved", feature: "compose.follow", does: "write", agent: "never",
+  id: "compose.tell-moved", feature: "compose.follow", does: "write", agent: "may",
   name: { zh: "说明块移到了哪里", en: "Tell where blocks went" },
   what: { zh: "由模块自己在两篇笔记都写好之后调用，让讨论、任务和链接跟过去。", en: "By the module itself once both notes are written, so that threads, tasks and links follow." },
-  input: shape({ move: key("move"), from: key("file", { zh: "原来的笔记", en: "The old note" }), to: key("file", { zh: "现在的笔记", en: "The note where they are" }), blocks: moves.fields.blocks, back: moves.fields.back }),
+  input: shape({ move: key("move"), from: key("file", { zh: "原来的笔记", en: "The old note" }), to: key("file", { zh: "现在的笔记", en: "The note where they are" }), version: moves.fields.version, blocks: moves.fields.blocks, back: moves.fields.back }),
   writes: [writes(moves, { create: true, fields: ["blocks", "back"] })],
   says: ({ from: old, to, back }, language, nameOf) => {
     const [a, b] = back ? [to, old] : [old, to];
@@ -210,6 +215,13 @@ export const tellMoved = operation({
 });
 export const moved = event({ id: "compose.moved", feature: "compose.follow", name: { zh: "块移到了另一篇笔记", en: "Blocks went to another note" }, of: moves, is: "created" });
 export const movedBack = event({ id: "compose.moved-back", feature: "compose.follow", name: { zh: "移动已撤回", en: "A move was taken back" }, of: moves, is: "changed", fields: ["back"], to: { back: [true] } });
+
+export const resumeWork = operation({
+  id: "compose.recover", feature: "compose.recover", does: "reach", resumes: true, agent: "may", uses: [files, noteLinks],
+  name: { zh: "检查中断的整理", en: "Check interrupted work" },
+  what: { zh: "由 Orbit 在启动时检查两篇笔记，只有原文没有变化时才继续。", en: "Orbit checks both notes at startup and continues only if the original is unchanged." },
+  input: shape({ work }), says: (_, language) => language === "zh" ? "检查中断的整理" : "Check interrupted work",
+});
 
 export const listWorks = operation({
   id: "compose.list", feature: "compose.recover", does: "read", agent: "may",
@@ -221,7 +233,7 @@ export const listWorks = operation({
 });
 
 export const leaveSetting = setting({
-  id: "compose.leave", feature: "compose.take-out", for: "person", level: "advanced", at: "general/work", order: 40, normal: "link",
+  id: "compose.leave", feature: "compose.take-out", for: "person", level: "advanced", at: "general/window", order: 40, normal: "link",
   type: one(leaves),
   name: { zh: "取出内容后，原处留下", en: "After taking text out, leave" }, short: { zh: "原处留下", en: "Left in place" },
   what: { zh: "把内容变成新笔记或移走以后，原来的地方留下什么。", en: "What stays in the old place when text becomes a note of its own." },
@@ -249,9 +261,7 @@ export const composeDialog = dialog({ id: "compose.window", feature: "compose.ch
 const splitName = { zh: "按小标题拆分…", en: "Split at headings…" }, joinName = { zh: "合并笔记…", en: "Join notes…" };
 /** Everything that the module declares in the end. A piece moves its own part into the module when it brings the code, and the last one takes this away. */
 export const toBuild = {
-  "compose-move": { collections: [works], operations: { keepWork, listWorks, moveBlocks, takeOut, undoWork }, settings: [leaveSetting] },
   "compose-notes": { operations: { joinNotes, showElsewhere, splitNote } },
-  "compose-follow": { collections: [moves], operations: { tellMoved }, events: [moved, movedBack] },
   "compose-hand": {
     operations: { openCompose },
     gives: [
@@ -272,8 +282,13 @@ export const composeModule = contract({
   id: "compose",
   name: { zh: "块复用", en: "Block reuse" },
   what: { zh: "在笔记之间移动、拆分、合并和复用内容，脚注、链接、讨论和任务跟着走。", en: "Moves, splits, joins and reuses text across notes; footnotes, links, threads and tasks go along." },
-  needs: [docmodelModule],
-  gives: [give(managedNotes, { id: "compose.notes", feature: "compose.move", data: {} })],
+  needs: [docmodelModule, documentModule],
+  collections: [works, moves], settings: [leaveSetting], events: [moved, movedBack],
+  operations: { keepWork, listWorks, moveBlocks, takeOut, undoWork, resumeWork, tellMoved },
+  gives: [
+    give(managedNotes, { id: "compose.notes", feature: "compose.move", data: {} }),
+    give(startsWithOrbit, { id: "compose.recover", feature: "compose.recover", data: null }),
+  ],
   skill: {
     zh: "要把内容从一篇笔记搬到另一篇时，用 compose.move、compose.take-out、compose.split 或 compose.join，不要自己复制再删除：那样脚注、链接、讨论和任务会留在原处。做完把 along 和 stayed 用一句话告诉使用者；需要撤回时用 compose.undo。",
     en: "To bring text from one note to another use compose.move, compose.take-out, compose.split or compose.join. Never copy and delete by hand: footnotes, links, threads and tasks would stay behind. Tell the person in one sentence what `along` and `stayed` say; compose.undo takes it back.",
