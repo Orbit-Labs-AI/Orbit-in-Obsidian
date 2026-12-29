@@ -23,7 +23,7 @@ const shot = async (step: string) => {
   await wait(450);
   await hand.picture(step);
   const seen = await hand.run(() => {
-    const box = [...document.querySelectorAll<HTMLElement>(".orbit-dialog, .orbit-pdf-dialog, .modal")].at(-1) ?? document.querySelector<HTMLElement>(".orbit-page"), out: string[] = [], words = new Set<string>();
+    const box = [...document.querySelectorAll<HTMLElement>(".orbit-dialog, .orbit-pdf-dialog, .modal")].at(-1) ?? document.querySelector<HTMLElement>(".orbit-page, .orbit-toast-card"), out: string[] = [], words = new Set<string>();
     if (!box)
       return { out, words: [] as string[] };
     for (const one of [box, ...box.querySelectorAll<HTMLElement>("*")]) {
@@ -93,18 +93,15 @@ try {
   }
   ok("Orbit runs", await running());
   ok("the look", await hand.run((look: string) => document.body.classList.contains("theme-" + look), look));
-  ok("first page", await until(() => /Orbit is ready|Orbit 可以用了/.test([...document.querySelectorAll<HTMLElement>("[role=dialog]")].at(-1)?.innerText ?? "")));
+  ok("quiet first-start notice", await until(() => /Orbit has a look of its own|Orbit 有一套自己的外观/.test([...document.querySelectorAll<HTMLElement>(".orbit-toast-card")].at(-1)?.innerText ?? "")));
+  ok("no first-start dialog", !await hand.run(() => !!document.querySelector(".orbit-setting-sheet, .orbit-dialog")));
   if (phone && await until((words: string) => [...document.querySelectorAll<HTMLElement>("button")].some(one => one.innerText.trim() === words), W("这是副本", "Keep as copy"))) {
     await press("this is a copy", W("这是副本", "Keep as copy"));
     await wait(400);
   }
   await shot("1-first");
-  await press("the way to the board", W("打开看板", "Open the board")).then(async (good) => {
-    if (!good) {
-      await leave();
-      await command("orbit:board.open");
-    }
-  });
+  await leave();
+  await command("orbit:board.open");
   const board = await until(() => !!document.querySelector(".orbit-page-body input"));
   ok("board", board, board ? "" : { stands: await hand.run(() => { const { app } = window, leaves: string[] = []; app.workspace.iterateAllLeaves(leaf => { leaves.push(leaf.view.getViewType()); }); return { leaves: leaves.filter(one => /orbit|empty|markdown/.test(one)), page: document.querySelector<HTMLElement>(".orbit-page")?.innerText.slice(0, 200) ?? null, inputs: [...document.querySelectorAll("input")].map(one => (one.closest("[class]") as HTMLElement).className).slice(0, 6), dialogs: document.querySelectorAll("[role=dialog]").length, notices: [...document.querySelectorAll<HTMLElement>(".notice, .orbit-toast")].map(one => one.innerText) }; }), errors: session.host.consoleErrors.slice(0, 3) });
   await wait(500);

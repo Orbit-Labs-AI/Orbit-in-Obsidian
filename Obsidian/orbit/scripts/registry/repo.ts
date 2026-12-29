@@ -7,6 +7,7 @@ import type {
 } from "./types.ts";
 import { check, parseOldKey, projectContract, projectOrbitContract, readTests, sortThings, text } from "./check.ts";
 import { checkSourceWords } from "./language.ts";
+import { loadProof } from "./proof.ts";
 import { checkVocabulary } from "./words.ts";
 
 function readJsonLines<T>(file: string, label = file): T[] {
@@ -405,12 +406,15 @@ export type RepoCheckOptions = {
   readonly release?: boolean;
   readonly full?: boolean;
   readonly prove?: (id: FeatureId, testFiles: readonly string[]) => boolean;
+  readonly proof?: string;
 };
 
 export async function loadRepoRegistry(rootDir: string, options: RepoCheckOptions = {}) {
   const orbitDir = join(rootDir, "Obsidian", "orbit");
   const registryDir = join(orbitDir, "registry");
   const errors: string[] = [];
+  const roundProof = options.proof === undefined ? undefined : loadProof(rootDir, options.proof);
+  if (roundProof) errors.push(...roundProof.errors);
 
   const words = readJsonLines<WordEntry>(join(registryDir, "words.jsonl"), "registry/words.jsonl");
   const moduleEntries = readJsonLines<ModuleEntry>(join(registryDir, "modules.jsonl"), "registry/modules.jsonl");
@@ -632,7 +636,7 @@ export async function loadRepoRegistry(rootDir: string, options: RepoCheckOption
       testFiles.push({ testFile: `test/${file}`, source: readFileSync(join(testDir, file), "utf8") });
     }
   }
-  const { tests, errors: testErrors } = readTests(testFiles, options.prove);
+  const { tests, errors: testErrors } = readTests(testFiles, options.prove ?? roundProof?.prove);
   errors.push(...testErrors);
 
   const validFeatures = new Set<FeatureId>([...featuresByModule.values()].flatMap(list => list.map(f => f.id)));
@@ -665,7 +669,10 @@ export async function loadRepoRegistry(rootDir: string, options: RepoCheckOption
   checkOldOriginGrowth(rootDir, mapped, errors);
 
   const result = check(input, Boolean(options.release));
-  const allErrors = [...errors, ...result.errors];
+  const checkedErrors = roundProof?.errors.length
+    ? result.errors.filter(error => !error.endsWith("; no passing test proves it"))
+    : result.errors;
+  const allErrors = [...errors, ...checkedErrors];
   const counts = {
     open: result.rows.filter(r => r.state === "open").length,
     tested: result.rows.filter(r => r.state === "tested").length,
@@ -687,7 +694,7 @@ export async function loadRepoRegistry(rootDir: string, options: RepoCheckOption
     errors: allErrors,
     summary: {
       partial,
-      proofReader: options.prove ? "supplied" : "none (awaiting zone quality; all features stay unproven)",
+      proofReader: options.prove ? "supplied" : roundProof ? (roundProof.errors.length ? "invalid" : `kept round ${options.proof}`) : "none (awaiting zone quality; all features stay unproven)",
       modulesLoaded: featuresByModule.size,
       modulesTotal: moduleEntries.length,
       contractsLoaded: contractsByModule.size + (orbitByModule.size ? 1 : 0),
