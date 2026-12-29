@@ -28,14 +28,14 @@ Finished, canceled, and archived tasks stay hidden in **List** and **Table** unt
 
 ## Save a view
 
-**Today**, **All tasks**, and **With my agents** are built in. This device remembers automatically which view you opened last, any unsaved changes inside it, your column widths, and which groups and subtasks are collapsed.
+**Today**, **All tasks**, and **With my agents** are built in. This device remembers the last view you opened, your unsaved edits, column widths, and which groups and subtasks you collapsed.
 
 Save a named view when you want the same layout, grouping, sort, field order, density, display switches, search, and filters on all your synced devices. **Today** cannot be saved as a view.
 
 1. Open the view name menu beside the board title and choose **Save view…** (or **Save as…** inside an existing saved view).
 2. Type a name and press **Save view** (or Enter).
 
-When you change a saved view, the line below the heading offers **Keep** (or **Keep in this view** in the menu), **Save as…**, and **Go back** (**Go back to the saved one**). Open the view menu to **Rename…** or **Delete view**; deleting a view removes only the arrangement and keeps every task. If another device changed the same field while you were editing, Orbit asks whether to use the saved change or keep yours.
+When you change a saved view, the line below the heading offers **Keep** (or **Keep in this view** in the menu), **Save as…**, and **Go back** (**Go back to the saved one**). Open the view menu to **Rename…** or **Delete view**; deleting a view removes only the arrangement and keeps every task. If you edit the same field on two devices, Orbit asks whether to use the saved version or keep your edit.
 
 ## Use the keyboard
 
@@ -45,6 +45,6 @@ Use these keys on a computer (or a tablet with a physical keyboard) when focus i
 - On a focused task row, press `s` to change **Status**, `d` for **Due date**, or `p` for **Project**. Press `a` for **Agent** if you work alone and have agents.
 - Press `m` to open **Move to…**. Alt+ArrowUp and Alt+ArrowDown move a row among its siblings; the first press in an automatic order switches to **Manual order** and asks you to press again. Alt+ArrowLeft moves a row out one level, and Alt+ArrowRight nests it under the previous row (or moves a focused column header right in **Table**).
 - In **Table** and **Columns**, Shift+ArrowLeft and Shift+ArrowRight resize the focused column; Shift+Enter fits the column in **Table** or resets paired column widths in **Columns**.
-- Press Mod+Z (Cmd+Z on macOS, Ctrl+Z on Windows and Linux) to undo the last change. Press Escape to leave the trash view.
+- Press Mod+Z (Cmd+Z on macOS, Ctrl+Z on Windows and Linux) to undo your last edit. In the trash view, press Escape to return to the task list.
 
 Screen readers hear each row's level, position, group size, and every move warning or refusal notice shown on screen.

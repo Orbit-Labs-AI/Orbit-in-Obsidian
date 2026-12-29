@@ -23,13 +23,13 @@ For reviews that already have reviewers, the rule determines when the note is ap
 Open the note when the request reaches your Inbox. Read the current version, then use the line above the note. Open **More** for actions that are not on the line. Only a person can approve, request changes or reopen a review.
 
 - Choose **Approve** to accept this version.
-- Choose **Request changes**, explain what needs to change in **What should change?**, then press **Request changes** to send the reason to whoever asked. A comment alone does not change the review state.
+- Choose **Request changes**, explain why in **What should change?**, then press **Request changes** to send your explanation to the person who requested the review. A comment alone does not change the review state.
 
 If two reviewers answer at the same time, a request for changes takes precedence over an approval. If you answer on two devices before they sync, Orbit keeps both answers and shows **Another device also decided**. Your answer for the current version takes precedence.
 
 ## Revise, and what a later change does
 
 1. When the state is **Changes requested**, whoever asked gets the reason in the Inbox. After editing the note, choose **Mark revised**. The next round starts at **Revised, ready for re-review** and the reviewers who need to answer get a reminder.
-2. If the text or properties change after approval, **Approved** becomes **Approved, changed since**. Orbit waits 5 minutes after the last edit before reminding the reviewers whose approvals no longer apply. Choose **What changed** to compare versions, then **Approve again** or request changes.
+2. If the text or properties change after approval, **Approved** becomes **Approved, changed since**. After 5 minutes without further edits, Orbit reminds reviewers whose approvals no longer apply. Choose **What changed** to compare versions, then **Approve again** or request changes.
 
-To start another round without changing an approved note, run **Reopen review**. A **Withdrawn** review waits for nobody. Open **History** in the review dialog to see earlier rounds and answers.
+Run **Reopen review** to start another round without editing the approved note. A **Withdrawn** review needs no further replies. Open **History** in the review dialog to see earlier rounds and answers.
