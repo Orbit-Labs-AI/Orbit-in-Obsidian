@@ -194,8 +194,8 @@ export const actions: readonly Proof[] = [
       });
       await screen.rest(60);
       const seen = await screen.run(() => {
-        const place = document.querySelector("#row-lines")!.getBoundingClientRect(), signs = [...document.querySelectorAll("#row-lines .orbit-action-row > .orbit-button > svg")].map(one => one.getBoundingClientRect());
-        return { lines: new Set(signs.map(one => Math.round(one.top))).size, starts: signs.map(one => Math.round(one.left - place.left)), end: Math.round(place.right - document.querySelector("#row-lines .orbit-action-row-end > :last-child svg")!.getBoundingClientRect().right) };
+        const place = document.querySelector("#row-lines")!.getBoundingClientRect(), signs = [...document.querySelectorAll("#row-lines .orbit-action-row > .orbit-button > .orbit-icon")].map(one => one.getBoundingClientRect());
+        return { lines: new Set(signs.map(one => Math.round(one.top))).size, starts: signs.map(one => Math.round(one.left - place.left)), end: Math.round(place.right - document.querySelector("#row-lines .orbit-action-row-end > :last-child .orbit-icon")!.getBoundingClientRect().right) };
       });
       assert.deepEqual([seen.lines, seen.starts], [2, [0, 0]], JSON.stringify({ touch, ...seen }));
       assert.ok(seen.end >= 0 && seen.end <= 2, JSON.stringify({ touch, ...seen }));

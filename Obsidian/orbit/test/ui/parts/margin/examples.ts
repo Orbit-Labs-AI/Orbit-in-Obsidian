@@ -8,7 +8,7 @@ const ROW = 27, TEXT = 420;
 const card = (index: number, at: number | null, more: Partial<MarginCard> = {}): MarginCard => ({
   id: `c${index}`, at, mark: { text: String(1 + index % 4), name: [`第 ${index + 1} 张卡片`, `Card ${index + 1}`] },
   brief: { by: index % 2 ? "Lin" : "周文", at: "2026-12-28T09:00:00Z", text: index % 2 ? "Count the birds again at low tide, the second time from the dyke." : "低潮时再数一遍，第二次从堤上数。", facts: index % 3 ? [] : [["2 条回复", "2 replies"]] },
-  draw: () => createElement("div", { style: { minHeight: "140px" } }, "低潮时再数一遍，第二次从堤上数。这里是整段讨论。"), ...more,
+  draw: () => createElement("div", { class: "orbit", style: { minHeight: "140px" } }, "低潮时再数一遍，第二次从堤上数。这里是整段讨论。"), ...more,
 });
 
 type Look = { readonly life: Life; readonly rows: number; readonly cards: readonly MarginCard[]; readonly width: string; readonly open?: string; readonly height?: string };
