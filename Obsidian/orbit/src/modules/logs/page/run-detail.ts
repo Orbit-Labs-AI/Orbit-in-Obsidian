@@ -3,7 +3,7 @@ import { openNote } from "../../../contracts/detail.ts";
 import { getRun, type RunChangedRef, type RunKey, type RunOutcome, type RunReadRef } from "../../../contracts/logs.ts";
 import type { Key, Of } from "../../../kernel/index.ts";
 import {
-  ActionRow, AlertBar, asWritten, Button, Disclosure, fill, h, list, LoadingState, Opened, pair, sentence, state, type Child, type State, type ToolbarAction, type Words,
+  ActionRow, AlertBar, asWritten, Button, Disclosure, fill, h, list, LoadingState, LogOpened, pair, sentence, state, type Child, type State, type ToolbarAction, type Words,
 } from "../../../ui/index.ts";
 import { why, type Here } from "./here.ts";
 
@@ -60,7 +60,7 @@ export function runDetail(here: Here, run: State<RunKey | null>, onClose: () => 
 
   return () => {
     const one = found.value, because = one && reason(one);
-    return h(Opened, { title: one?.question || words.run[here.zh() ? 0 : 1], onClose },
+    return h(LogOpened, { title: one?.question || words.run[here.zh() ? 0 : 1], onClose },
       failed.value ? h(AlertBar, { tone: "crit", text: failed.value }) : !one ? h(LoadingState, { shape: "detail", count: 3 }) : [
         sentence(facts(one), {}),
         because && h(AlertBar, { key: "why", tone: "warn", text: because }),

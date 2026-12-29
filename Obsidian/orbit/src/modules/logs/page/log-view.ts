@@ -5,7 +5,7 @@ import type { Day, Key, Of, Operation, Revision } from "../../../kernel/index.ts
 import { localDay } from "../../../shared/day.ts";
 import { foldText } from "../../../shared/match/fold.ts";
 import {
-  AlertBar, asWritten, Beside, Button, dateSlip, dayWords, EmptyState, fill, FootLine, h, list, LoadingState, menu, Page, pair, popover, sentence, state, StateMark, together,
+  AlertBar, asWritten, LogBeside, Button, dateSlip, dayWords, EmptyState, fill, FootLine, h, list, LoadingState, menu, Page, pair, popover, sentence, state, StateMark, together,
   type Child, type Fact, type Line, type ToolbarAction, type Words,
 } from "../../../ui/index.ts";
 import { why, type Here } from "./here.ts";
@@ -145,6 +145,6 @@ export function logView(here: Here, head: () => Head, asked: Of<typeof openLogs.
         before.value !== null && h(Button, { label: words.newest, onPress: () => { before.value = null; } }),
         answer.next !== null && h(Button, { label: words.earlier, onPress: () => { before.value = answer.next; } }),
       ]) },
-    }, h(Beside, { list: body, ...run.value && { opened: detail() } }));
+    }, h(LogBeside, { list: body, ...run.value && { opened: detail() } }));
   };
 }
