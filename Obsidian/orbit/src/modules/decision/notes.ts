@@ -60,6 +60,15 @@ export function noteActions(context: Context, notes: DecisionNotes): Operations 
     const nextText = now.text.slice(0, from) + insert + now.text.slice(to);
     notes.preflight(now.path, nextText, turn);
     const reverse = { from, to: from + insert.length, insert: now.text.slice(from, to) };
+    const sameNote = async (): Promise<boolean> => {
+      try {
+        const seen = await door.read({ file }, turn);
+        return seen.path === now.path && seen.text === now.text;
+      } catch (readError) {
+        ui?.host.report(readError);
+        return false;
+      }
+    };
     const revert = async (expectedVersion?: string, rawBack?: readonly NoteChange[]): Promise<boolean> => {
       let after: NoteText;
       try {
@@ -68,28 +77,20 @@ export function noteActions(context: Context, notes: DecisionNotes): Operations 
         ui?.host.report(readError);
         return false;
       }
-      if (after.path === now.path && after.version === now.version && after.text === now.text) return true;
-      if (after.path === now.path && after.text === nextText && (expectedVersion === undefined || after.version === expectedVersion)) {
-        try {
-          await door.write({
-            file, key: `${turn.key}:rollback`, undo: "none", ...(rawBack && { rawBack }),
-            make(current) {
-              if (current.path !== after.path || current.version !== after.version || current.text !== nextText) throw changed();
-              return [reverse];
-            },
-          }, work);
-          return true;
-        } catch (rollbackError) {
-          ui?.host.report(rollbackError);
-          try {
-            const checked = await door.read({ file }, turn);
-            return checked.path === now.path && checked.text === now.text;
-          } catch {
-            return false;
-          }
-        }
+      if (after.path === now.path && after.text === now.text) return true;
+      if (after.path !== now.path || after.text !== nextText || (expectedVersion !== undefined && after.version !== expectedVersion)) return false;
+      try {
+        await door.write({
+          file, key: `${turn.key}:rollback`, undo: "none", ...(rawBack && { rawBack }),
+          make(current) {
+            if (current.path !== after.path || current.version !== after.version || current.text !== nextText) throw changed();
+            return [reverse];
+          },
+        }, work);
+      } catch (rollbackError) {
+        ui?.host.report(rollbackError);
       }
-      return expectedVersion === undefined && after.path === now.path && !after.text.includes(decision);
+      return sameNote();
     };
     let written: Awaited<ReturnType<typeof door.write>>;
     try {
@@ -174,6 +175,12 @@ export function noteActions(context: Context, notes: DecisionNotes): Operations 
         return { shown: "placed" as const, ...placed };
       } catch (failure) {
         if (!keepDecision) await restored(turn, acts);
+        else if (ui && !turn.by.agent) {
+          toast(ui.here, {
+            key: `decision-kept:${turn.key}`,
+            text: ["未能还原笔记，已保留这条决策。", "Could not restore the note, so the decision was kept."],
+          });
+        }
         throw failure;
       }
     } },
