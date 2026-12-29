@@ -24,7 +24,7 @@ for (const joining of [false, true]) test(`shuffled split operations: ${joining 
   const world = new World(seed), hub = new Hub(world), random = new World(seed);
   let connected = !joining, folder = "Reserved", ignored = "Excluded";
   const open = (person: string, device?: Device) => openSplit({
-    person, world, withGuard: true, ...(device && { device }), workspace: connected ? team : { kind: "solo" },
+    person, world, withGuard: true, confirmedFolder: "", ...(device && { device }), workspace: connected ? team : { kind: "solo" },
     host: { async showExplorer() { return true; }, moveActiveFile: () => true },
     privacy: path => pagePrivacy(team, path, { privacy: p => pathPrivacy(p, { folder, ignored: p.split("/")[0] === ignored }) }),
   });

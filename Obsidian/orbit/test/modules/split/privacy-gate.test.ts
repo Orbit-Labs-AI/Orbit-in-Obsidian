@@ -497,7 +497,7 @@ for (const maintainer of [false, true]) test(`unresolved privacy never clears a 
 test("pane creation checks the final folder for members and agents, including fallback", { tags: ["split.new-item-routing"] }, async () => {
   const made: string[] = [];
   const { world, orbit } = await openSplit({
-    workspace: team, privacy: "guarded", maintainer: false,
+    workspace: team, privacy: "guarded", maintainer: false, confirmedFolder: "",
     files: { "Tools/obsidian/setup.md": "", "Notes/one.md": "" },
     host: { topFolders: () => ["Tools/obsidian"], createFile: async path => { made.push(path); return path; } },
   });

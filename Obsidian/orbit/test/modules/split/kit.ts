@@ -1,8 +1,8 @@
 import { accessModule, recordRule } from "../../../src/contracts/access.ts";
 import { panes, places, splitHost, splitModule, vaultRules, type SplitHostAdapter } from "../../../src/contracts/split.ts";
 import { pagePrivacy } from "../../../src/contracts/document.ts";
-import { guardModule, policyChanged } from "../../../src/contracts/guard.ts";
-import { contract, files, filesChanged, implement, offer, Orbit, type Context, type FileChange, type FileInfo, type Files, type Module } from "../../../src/kernel/index.ts";
+import { guardModule, policyChanged, privateFolder } from "../../../src/contracts/guard.ts";
+import { contract, files, filesChanged, implement, offer, Orbit, updateSettings, type Context, type FileChange, type FileInfo, type Files, type Module } from "../../../src/kernel/index.ts";
 import { Device, World } from "../../kit/world/world.ts";
 
 const guardedSplit = {
@@ -76,6 +76,7 @@ export async function openSplit(options: {
   privacy?: ((path: string) => "shared" | "private" | "unknown") | "actual" | "guarded";
   maintainer?: boolean;
   withGuard?: boolean;
+  confirmedFolder?: string;
   person?: string;
 } = {}) {
   const world = options.device?.world ?? options.world ?? new World(10);
@@ -113,7 +114,11 @@ export async function openSplit(options: {
     workspace: options.workspace ? { kind: options.workspace.kind, name: options.workspace.kind === "team" ? options.workspace.name : "Solo" } : { kind: "solo", name: "Solo" },
     services: [offer(files, mem.service), offer(splitHost, host)],
   }));
-  if (isTeam && options.maintainer !== false) orbit.setRole("maintainer");
+  if (isTeam && (options.maintainer !== false || options.confirmedFolder !== undefined)) orbit.setRole("maintainer");
+  if (isTeam && options.confirmedFolder !== undefined) {
+    await world.finish(orbit.me.call(updateSettings, { for: "team", set: { [privateFolder.id]: options.confirmedFolder } }));
+    if (options.maintainer === false) orbit.setRole(undefined);
+  }
   await world.finish(orbit.part("split").start());
   await world.finish(orbit.part("test-files-emitter").start());
   await world.finish(orbit.settled);

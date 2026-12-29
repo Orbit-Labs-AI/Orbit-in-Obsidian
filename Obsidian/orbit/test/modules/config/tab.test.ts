@@ -71,10 +71,10 @@ test("system.diagnostics-log keeps the device log in Advanced even without telem
   assert.ok(page && isPage(page));
   const rows = page.groups.flatMap(g => g.rows);
   assert.ok(rows.some(row => row.id === "part:system.state"));
-  assert.ok(!rows.some(row => row.id === "part:system.log"));
-  const advanced = rows.find(row => row.id === "maintenance.advanced");
-  assert.ok(advanced && isPage(advanced));
-  assert.ok(advanced.groups.flatMap(g => g.rows).some(row => row.id === "part:system.log"));
+  const advanced = page.groups.find(group => group.look === "advanced");
+  assert.ok(advanced && advanced.rows.some(row => row.id === "maintenance.advanced"));
+  assert.ok(advanced.rows.some(row => row.id === "part:system.log"));
+  assert.ok(!page.groups.filter(group => group !== advanced).flatMap(group => group.rows).some(row => row.id === "part:system.log"));
 });
 
 test("the sync page can introduce protection without a sync module", { tags: ["guard.private-folder", "guard.mass-deletion"] }, () => {

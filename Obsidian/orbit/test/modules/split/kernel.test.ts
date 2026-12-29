@@ -138,7 +138,7 @@ test("two-device concurrent switchSection undo keeps place where the other perso
 });
 
 test("file, folder and multi-selection menus reflect the available destinations", { tags: ["split.pane-options", "split.new-item-routing"] }, async () => {
-  const { world, orbit, mem } = await openSplit({ workspace: { kind: "team", name: "Orbit" }, privacy: "guarded" });
+  const { world, orbit, mem } = await openSplit({ workspace: { kind: "team", name: "Orbit" }, privacy: "guarded", confirmedFolder: "" });
   const created = (await world.finish(orbit.me.call(createInPane, { kind: "note", folder: "Notes", name: "Spec" }))).out;
   assert.equal(created.path, "Notes/Spec.md");
   assert.ok(mem.map.has(created.path));

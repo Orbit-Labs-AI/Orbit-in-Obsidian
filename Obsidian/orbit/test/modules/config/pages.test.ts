@@ -402,16 +402,14 @@ describe("config settings pages in Chrome", () => {
         const { modules } = configHarness.buildSettingsFromRows(rows, [id]);
         const standin = configHarness.createBrowserStandin({ modules });
         const groups = configHarness.buildTabGroups({ host: orbit.host, stay: standin.stay, modules });
-        const page = groups[0].rows.find((row: { id: string }) => row.id === "writing");
+        const page = groups.flatMap((g: any) => g.rows).find((row: { id: string }) => row.id === "writing");
         const box = document.createElement("div");
         document.body.append(box);
         const stop = configHarness.renderTabPageInto(box, page);
         Object.assign(window, { cssSetting: { standin, stop } });
       }, RAW_ROWS, id);
-      await waitForText(screen, "use no CSS of your own");
-      await screen.click(await screen.at(`[data-row-id="${id}"] .orbit-editable-word`));
       await screen.rest();
-      await screen.run(() => document.querySelector<HTMLTextAreaElement>(".orbit-layer textarea")!.focus());
+      await screen.run((id: string) => document.querySelector<HTMLTextAreaElement>(`[data-row-id="${id}"] textarea`)!.focus(), id);
       const writes = () => screen.run(() => (window as any).cssSetting.standin.stats.updateCalls);
       await screen.type("h1 {");
       await screen.key("Enter");
@@ -419,7 +417,7 @@ describe("config settings pages in Chrome", () => {
       assert.deepEqual(await writes(), []);
       await screen.key(`${mod}+Enter`);
       assert.deepEqual(await writes(), [{ id, value: "h1 {\n  color: teal }", scope: "person" }]);
-      await waitForText(screen, "add the CSS you wrote");
+      assert.equal(await screen.run(() => document.activeElement?.tagName), "TEXTAREA");
       await screen.run(() => (window as any).cssSetting.stop());
     } finally {
       await screen.close();

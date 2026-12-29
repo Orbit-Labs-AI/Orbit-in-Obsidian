@@ -43,9 +43,9 @@ export const partLevelOf = (part: SettingsPartItem): { readonly page: Page; read
   return null;
 };
 export const featureOf = (all: readonly ModuleState[], { id }: Setting): Name => all.find(one => one.id === id.split(".")[0])?.name ?? { zh: "Orbit", en: "Orbit" };
-const spoken = (words: readonly Name[]) => words.flatMap(({ zh, en }) => [...new Set([zh.trim(), ...zh.split(" ").map(part => part.trim()), ...en.split("; ").map(part => part.trim())])].filter(Boolean));
+const spoken = (words: readonly Name[]) => [...new Set(words.flatMap(({ zh, en }) => [zh.trim(), ...zh.split(" ").map(part => part.trim()), ...en.split("; ").map(part => part.trim())]).filter(Boolean))];
 const entry = (id: string, { zh, en }: Name, data: Hit, more: { readonly words?: readonly Name[]; readonly symptoms?: readonly string[] } = {}): MatchEntry<Hit> =>
-  ({ id: `${data.kind}:${id}`, name: zh, altName: en, data, ...more.words ? { oldNames: spoken(more.words) } : {}, ...more.symptoms ? { symptoms: more.symptoms } : {} });
+  ({ id: `${data.kind}:${id}`, name: zh, altName: en, data, ...more.words ? { oldNames: spoken(more.words).filter(word => word !== zh && word !== en) } : {}, ...more.symptoms ? { symptoms: more.symptoms } : {} });
 const homeOf = ({ opens, id }: Former) => (opens?.split(".") ?? id.split("-"))[0]!;
 
 /** Everything that can be found, from what is declared; nothing is read for it. A setting that this device cannot have stays, so that the search can say so. */
@@ -66,17 +66,19 @@ export function entriesOf({ env, modules, parts = [], commands, pages }: Scope):
     ...switchable(modules).map(of => entry(of.id, of.name, { kind: "feature", of })),
     ...commands.map(of => entry(of.id, { zh: of.label[0], en: of.label[1] }, { kind: "command", of })),
     ...FINDS.flatMap(of => of.kind === "moved" ? here.has(homeOf(of)) ? [entry(of.id, of.name, { kind: "moved", of }, { words: [of.words] })] : []
-      : here.has(of.module) && matchesWhen(of.when, env) ? [entry(of.id, of.says, { kind: "complaint", of }, { symptoms: [...spoken([of.words]), of.says.zh, of.says.en] })] : []),
+      : here.has(of.module) && matchesWhen(of.when, env) ? [entry(of.id, of.says, { kind: "complaint", of }, { symptoms: spoken([of.words]) })] : []),
   ];
 }
 
 export function finder(scope: Scope): (words: string) => Answer {
   const entries = entriesOf(scope), index = createMatchIndex(entries);
   const STOP = new Set(["about", "after", "been", "change", "does", "from", "have", "into", "more", "only", "other", "show", "some", "than", "that", "them", "then", "there", "they", "this", "what", "when", "where", "which", "will", "with", "your"]);
-  const phrases = [...new Set(entries.flatMap(({ name, altName, oldNames = [], symptoms = [] }) =>
-    [name, altName ?? "", ...oldNames, ...symptoms].map(foldText).filter(text => text.length >= 3)))].sort((a, b) => b.length - a.length);
-  const keywords = [...new Set(entries.flatMap(({ name, altName, oldNames = [] }) =>
-    [name, altName ?? "", ...oldNames].flatMap(text => foldText(text).match(/[a-z]{4,}/g) ?? []).filter(word => !STOP.has(word))))].sort((a, b) => b.length - a.length);
+  const names = entries.map(({ name, altName, oldNames = [], symptoms = [] }) => ({
+    labels: [name, altName ?? "", ...oldNames].map(foldText), symptoms: symptoms.map(foldText),
+  }));
+  const phrases = [...new Set(names.flatMap(({ labels, symptoms }) => [...labels, ...symptoms].filter(text => text.length >= 3)))].sort((a, b) => b.length - a.length);
+  const keywords = [...new Set(names.flatMap(({ labels }) => labels.flatMap(text => text.match(/[a-z]{4,}/g) ?? []).filter(word => !STOP.has(word))))].sort((a, b) => b.length - a.length);
+  const written = new Map(entries.map((entry, i) => [entry, [...names[i]!.labels, ...names[i]!.symptoms].join("\n")]));
   const compactHan = (text: string) => text.replace(/(?<=\p{Script=Han})\s+(?=[a-z0-9])|(?<=[a-z0-9])\s+(?=\p{Script=Han})/gu, "");
   const search = (words: string) => {
     const hits = index.search(words);
@@ -87,7 +89,7 @@ export function finder(scope: Scope): (words: string) => Answer {
     const phrase = phrases.find(text => /\p{Script=Han}/u.test(text) ? compact.includes(compactHan(text)) : sentence.includes(" " + text + " "))
       ?? keywords.find(word => sentence.includes(" " + word + " "));
     if (phrase) {
-      const byPhrase = index.search(phrase);
+      const byPhrase = index.search(phrase, { filter: entry => written.get(entry)!.includes(phrase) });
       if (byPhrase.length) return byPhrase;
     }
     const parts = [...new Set(folded.split(/\s+/).map(part => part.replace(/[?!.,:;]/g, "")).filter(part => part.length >= 2 || /\p{Script=Han}/u.test(part)))];

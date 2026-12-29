@@ -22,7 +22,7 @@ import {
   type StartupEntry,
 } from "../../../src/contracts/layout.ts";
 import { guardModule, pathPrivacy, transferGuard, type Guard } from "../../../src/contracts/guard.ts";
-import { contract, give, implement, offer, Orbit, Refusal, settingsParts, statusItems, undo, view, ways, type Line, type Module } from "../../../src/kernel/index.ts";
+import { contract, give, implement, offer, Orbit, Refusal, settingsParts, statusItems, undo, updateSettings, view, ways, type Line, type Module } from "../../../src/kernel/index.ts";
 import { screens, state as signal, type Screens } from "../../../src/ui/index.ts";
 import guardImpl from "../../../src/modules/guard/index.ts";
 import { undoLayout } from "../../../src/modules/layout/feedback.ts";
@@ -525,6 +525,7 @@ describe("in a team, what one person has open or opens stays on the device", { t
       "an empty list never takes the place of the one that stands and never repeats the private path",
     );
     const sharedNote = { kind: "note", target: "Notes/Team welcome.md", place: "tab" } as const;
+    await world.finish(orbit.me.call(updateSettings, { for: "team", set: { "guard.private-folder": "" } }));
     const withShared = (await world.finish(orbit.me.call(setStartupViews, { scope: "team", entries: [sharedNote, pay] }, { press: orbit.press(), key: "team-list-shared" }))).out;
     assert.deepEqual(withShared, { count: 1, leftOut: [2] });
     const resetBack = (await world.finish(orbit.me.call(setStartupViews, { scope: "team", entries: [board] }, { press: orbit.press(), key: "team-list-board" }))).out;

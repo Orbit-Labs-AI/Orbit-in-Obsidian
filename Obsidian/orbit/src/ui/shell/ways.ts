@@ -106,7 +106,17 @@ export function frontOf(offers: Offers, ways: readonly AnyWay[], module: string)
 
 /** The lines of all modules for the menu of one place, or all `commands` or signs of the `ribbon` that can work now. `about` is what the menu belongs to; it is laid over the input of the way. */
 export function linesOf(offers: Offers, ways: readonly AnyWay[], at: string, about: Json | undefined, press: Press): readonly Line[] {
-  return ways.filter(way => (at === "commands" ? way.data.kind === "command" : at === "ribbon" ? way.data.kind === "ribbon" : way.data.kind === "menu" && atPlace(way.data.at, at)) && offered(offers, way, about)).map((way): Line => {
+  const checked = new Map<AnyOperation, { module: string; yes: boolean }>();
+  return ways.filter(way => {
+    const { data } = way;
+    if (!(at === "commands" ? data.kind === "command" : at === "ribbon" ? data.kind === "ribbon" : data.kind === "menu" && atPlace(data.at, at))) return false;
+    if (data.input !== undefined || data.needs || data.fits || data.when) return offered(offers, way, about);
+    const known = checked.get(data.invokes);
+    if (known?.module === way.module) return known.yes;
+    const yes = offered(offers, way, about);
+    checked.set(data.invokes, { module: way.module, yes });
+    return yes;
+  }).map((way): Line => {
     const { data } = way;
     return {
       id: way.id, label: pair(data.name ?? data.invokes.name), icon: data.icon, order: data.order,
