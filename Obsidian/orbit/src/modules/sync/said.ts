@@ -24,6 +24,7 @@ export const calm = (before: Status | null, now: Status): Status =>
 const clock = (at: string): Words => ["zh-CN", "en"].map(locale => new Intl.DateTimeFormat(locale, { hour: "2-digit", minute: "2-digit" }).format(new Date(at))) as unknown as Words;
 const files = (n: number): Words => [n + " 个文件", n === 1 ? "1 file" : n + " files"];
 const waits = (n: number): Words => fill(["{files}待发出", "{files} to send"], { files: files(n) });
+export const stillHere = (n: number): Words => fill(["{files}正等着发出。", "{files} waiting to be sent."], { files: files(n) });
 
 export function said(now: Status): Said {
   const asks = now.asks > 0;
@@ -31,16 +32,19 @@ export function said(now: Status): Said {
     switch (now.phase) {
       case "settled": return { mark: "synced", short: now.since ? fill(["{at} 已同步", "Synced {at}"], { at: clock(now.since) }) : ["已同步", "Synced"], long: now.held ? ["其余内容都已同步。", "Everything else is in step."] : ["这里的修改都已发出，别处的修改也已收到。", "Your changes are out, and those of others are here."] };
       case "working": return now.waiting
-        ? { mark: "waiting", short: waits(now.waiting), long: fill(["{files}正等着发出。", "{files} waiting to be sent."], { files: files(now.waiting) }) }
+        ? { mark: "waiting", short: waits(now.waiting), long: stillHere(now.waiting) }
         : { mark: "waiting", short: ["正在同步", "Syncing"], long: ["正在查看有没有新的修改。", "Looking for changes."] };
-      case "offline": return { mark: "waiting", short: now.waiting ? fill(["离线，{waits}", "Offline, {waits}"], { waits: waits(now.waiting) }) : ["离线", "Offline"], long: now.waiting ? fill(["现在离线，{files}在这里等着发出。", "Offline. {files} waiting here."], { files: files(now.waiting) }) : ["现在离线。", "You are offline."] };
+      case "offline": return { mark: "waiting", short: ["离线", "Offline"], long: ["现在离线。", "You are offline."] };
       case "paused": return { mark: "waiting", short: ["同步暂停", "Sync waits"], long: ["同步暂时停下，稍后自动继续。", "Sync waits for a moment and goes on by itself."] };
       case "not-set-up": return { mark: "canceled", short: ["同步未就绪", "Sync isn't ready"], long: ["同步还不能开始。", "Sync can't begin yet."] };
       case "stopped": return { mark: "failed", short: ["同步已停止", "Sync has stopped"], long: ["同步已停止，修改都保留在这台设备上。", "Sync has stopped. Your changes are safe on this device."] };
       case "failed": return { mark: "failed", short: ["同步没有完成", "Sync didn't finish"], long: ["同步没有完成，修改都保留在这台设备上。", "Sync didn't finish. Your changes are safe on this device."] };
     }
   })();
-  return { ...base, asks, ...asks && { short: fill(["{short} · {n} 项等你决定", "{short} · {n} for you to decide"], { short: base.short, n: now.asks }) } };
+  let { short } = base;
+  if (now.waiting && now.phase !== "working") short = fill(["{short}，{waits}", "{short}, {waits}"], { short, waits: waits(now.waiting) });
+  if (asks) short = fill(["{short} · {n} 项等你决定", "{short} · {n} for you to decide"], { short, n: now.asks });
+  return { ...base, short, asks };
 }
 
 export const troubled = ({ by, phase, cause }: Status) => by.includes("git") && phase !== "settled" && cause && cause !== "off" ? waysOut[cause] : null;

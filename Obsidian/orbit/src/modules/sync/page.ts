@@ -6,7 +6,7 @@ import {
   ActionRow, AlertBar, asWritten, Button, Disclosure, EmptyState, FailedState, fill, h, list, LoadingState, mount, Page, sentence, state, StateMark, type From, type Words,
 } from "../../ui/index.ts";
 import { follow } from "./follow.ts";
-import { calm, said, together, troubled, turns, type Status } from "./said.ts";
+import { calm, said, stillHere, together, troubled, turns, type Status } from "./said.ts";
 import { steps, type Step } from "./ways-out.ts";
 
 type Held = Of<typeof syncHeld.output>;
@@ -97,12 +97,12 @@ export const page: Draw = (screen, stay) => {
         h(StateMark, { key: "state", state: said(status).mark, label: said(status).long }),
         status.says && h(AlertBar, { key: "says", text: pair(status.says) }),
       ];
-      return h(FailedState, {
-        density: "inline", tone: out.by === "nobody" ? "warn" : "crit", live: out.by === "nobody" ? "region" : "alert",
+      return [h(FailedState, {
+        key: "stop", density: "inline", tone: out.by === "nobody" ? "warn" : "crit", live: out.by === "nobody" ? "region" : "alert",
         cause: fill(["{says}。{does}", "{says}. {does}"], { says: pair(status.says ?? { zh: said(status).short[0], en: said(status).short[1] }), does: out.does }),
         ...out.step && { retry: button(out.step) }, exits: out.by === "helper" ? [button("off")] : [],
         details: { raw: status.says?.en ?? "", code: status.cause!, module: "sync", ...status.since && { at: status.since } },
-      });
+      }), status.waiting > 0 && h(StateMark, { key: "waiting", state: "waiting", label: stillHere(status.waiting) })];
     };
 
     return () => {

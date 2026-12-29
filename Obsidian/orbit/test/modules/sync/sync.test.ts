@@ -67,6 +67,8 @@ test("the status bar says whether work is out, waits or has stopped, and is quie
   strictEqual(item(now({ by: ["obsidian-sync"] })).words, null);
   deepStrictEqual(item(now({ phase: "working", waiting: 3 })), { words: ["3 个文件待发出", "3 files to send"], tone: "quiet" });
   deepStrictEqual(item(now({ phase: "offline", waiting: 1, cause: "offline" })), { words: ["离线，1 个文件待发出", "Offline, 1 file to send"], tone: "quiet" });
+  for (const [phase, words] of [["paused", "Sync waits, 2 files to send"], ["stopped", "Sync has stopped, 2 files to send"], ["failed", "Sync didn't finish, 2 files to send"], ["not-set-up", "Sync isn't ready, 2 files to send"]] as const)
+    strictEqual(item(now({ phase, waiting: 2, cause: "held" })).words![1], words, "what waits is said in every state");
   deepStrictEqual(item(now({ phase: "stopped", cause: "authentication" })), { words: ["同步已停止", "Sync has stopped"], tone: "attention" });
   deepStrictEqual(item(now({ phase: "not-set-up", cause: "no-git" })), { words: ["同步未就绪", "Sync isn't ready"], tone: "attention" });
   deepStrictEqual(item(now({ asks: 2 })), { words: ["已同步 · 2 项等你决定", "Synced · 2 for you to decide"], tone: "attention" });

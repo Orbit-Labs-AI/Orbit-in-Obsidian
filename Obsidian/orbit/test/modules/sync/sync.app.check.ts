@@ -80,6 +80,9 @@ async function shared() {
   await rm(server, { recursive: true });
   await hand.press("sync now", say("立即同步", "Sync now"));
   await hand.until("the page says that the server is away", () => !!document.querySelector(".orbit-page .orbit-failed-state"));
+  await writeFile(join(session.vault, "table.csv"), "a,b\n1,5\n");
+  await barSays(say("离线，", "Offline, "));
+  await pageSays(say("正等着发出", "waiting to be sent"));
   await pictures("away");
 }
 async function deletions() {
