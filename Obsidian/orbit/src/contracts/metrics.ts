@@ -141,6 +141,78 @@ export const updateDays = operation({
   example: { input: { days: [{ day: "2026-12-29", from: "counted", notes: { "3k9x1m2p7qwe": { own: 120, ownCut: 4, is: "new" } }, changes: 3 }] } },
 });
 
+
+export interface Observation {
+  readonly note: string;
+  readonly title: string;
+  readonly bytes: number;
+  readonly changed: number;
+  readonly text: string | null;
+  readonly day: Day;
+  readonly hour: number;
+  readonly by: "typed" | "agent" | "orbit" | "carrier" | "other";
+  readonly apart: boolean;
+}
+
+export type Daily = Of<typeof updateDays.input>["days"][number] & { readonly apart: boolean };
+export interface DeviceDay {
+  readonly hours: readonly number[];
+  readonly terms: readonly { readonly word: string; readonly notes: readonly string[]; readonly titled: boolean }[];
+}
+export interface GitChange {
+  readonly note: string;
+  readonly was: string | null;
+  readonly title: string;
+  readonly apart: boolean;
+  readonly typed: boolean;
+  readonly before: string | null;
+  readonly after: string | null;
+  readonly attachment?: boolean;
+}
+export interface GitCommit {
+  readonly id: string;
+  readonly day: Day;
+  readonly at: number;
+  readonly hour: number;
+  readonly person: string | null;
+  readonly author: string;
+  readonly assisted: boolean;
+  readonly changes: readonly GitChange[];
+}
+export interface PastDay {
+  readonly day: Day;
+  readonly person: string | null;
+  readonly notes: Readonly<Record<string, NoteDay>>;
+  readonly commits: number;
+  readonly attachments?: number;
+}
+export interface DeviceReading {
+  readonly vault: { readonly notes: number; readonly words: number } | null;
+  readonly days: Map<Day, DeviceDay>;
+  readonly open: readonly Daily[];
+  readonly past: readonly PastDay[];
+}
+export type Memory = Map<string, unknown>;
+export type Inventory = readonly (readonly [note: string, bytes: number, changed: number])[];
+export interface MetricsRequests {
+  open: [{ store: string; memory?: Memory; bulk: number; keywords: number }, { memory: boolean; fresh: boolean }];
+  compare: [{ notes: Inventory }, { wants: string[]; gone: string[] }];
+  observe: [{ seen: readonly Observation[]; baseline?: boolean }, boolean];
+  move: [{ from: string; to: string; title: string; day: Day; apart: boolean }, boolean];
+  attach: [{ day: Day; apart: boolean; count: number }, boolean];
+  begin: [{ day: Day; at: Moment; apart: boolean }, void];
+  pending: [{}, { rows: Daily[]; mark: number }];
+  kept: [{ mark: number }, void];
+  read: [{ from: Day; to: Day }, DeviceReading];
+  sleep: [{}, Memory | undefined];
+  past: [{ rules: string; again: boolean }, string | null];
+  commits: [{ commits: readonly GitCommit[]; reset: boolean; head: string }, { ids: string[]; count: number }];
+  contents: [{ contents: readonly (readonly [string, ArrayBuffer | null])[] }, number];
+  finish: [{ me: string }, { rows: Daily[]; done: number; from: Day | null }];
+  publish: [{ head: string }, void];
+}
+export type MetricsCommand = { [K in keyof MetricsRequests]: { do: K } & MetricsRequests[K][0] }[keyof MetricsRequests];
+
 /** The metrics of this module: what is written into notes, and what follows from all others. */
 export const written: readonly Metric[] = [
   { id: "metrics.words", name: { zh: "成员写入的字数", en: "Words by members" }, unit: units.words, alone: { name: { zh: "我写的字数", en: "My words" } },
