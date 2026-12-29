@@ -70,11 +70,6 @@
     overflow: visible;
   }
 
-  .orbit-thread-passage-says {
-    color: var(--orbit-soft);
-    font-size: var(--orbit-side);
-  }
-
   .orbit-thread-passage-btn[data-still] {
     cursor: auto;
   }
@@ -94,6 +89,12 @@
     cursor: pointer;
   }
 
+  .orbit-thread-passage-btn:not([data-still]):hover,
+  .orbit-thread-quote:hover {
+    background: var(--orbit-near);
+    color: var(--orbit-ink);
+  }
+
   .orbit-thread-head-tools,
   .orbit-thread-entry-actions,
   .orbit-thread-reactions {
@@ -101,15 +102,6 @@
     flex-wrap: wrap;
     align-items: center;
     gap: 4px 8px;
-  }
-
-  .orbit-thread-stream {
-    position: relative;
-  }
-
-  .orbit-thread-item[data-away] {
-    position: absolute;
-    inset-inline: 0;
   }
 
   .orbit-thread-item {
@@ -168,21 +160,11 @@
     color: var(--orbit-soft);
   }
 
-  .orbit-thread-time {
-    color: var(--orbit-soft);
-    font-size: var(--orbit-small);
-  }
-
   .orbit-thread-entry-actions {
     align-self: center;
     margin-inline: auto var(--orbit-hang);
     margin-block: -6px;
     gap: 2px;
-  }
-
-  .orbit-thread-entry-action {
-    display: inline-flex;
-    align-items: center;
   }
 
   @media (hover: hover) {
@@ -227,11 +209,6 @@
     50% { background: transparent; }
   }
 
-  .orbit-thread-steps {
-    display: grid;
-    gap: 4px;
-  }
-
   .orbit-thread-steps-head,
   .orbit-thread-divider-btn,
   .orbit-thread-fold-btn,
@@ -249,15 +226,11 @@
     cursor: pointer;
   }
 
-  .orbit-thread-steps-chevron,
-  .orbit-thread-resolved-chevron {
-    display: inline-flex;
-    transition: transform var(--orbit-quick);
-  }
-
-  .orbit-thread-steps[data-open] .orbit-thread-steps-chevron,
-  .orbit-thread[data-open] .orbit-thread-resolved-chevron {
-    transform: rotate(90deg);
+  .orbit-thread-steps-head:hover,
+  .orbit-thread-divider-btn:hover,
+  .orbit-thread-resolved-toggle:hover {
+    background: var(--orbit-near);
+    color: var(--orbit-ink);
   }
 
   .orbit-thread-steps-list {
@@ -278,10 +251,6 @@
   .orbit-thread-step-title {
     color: var(--orbit-ink);
     font-weight: 500;
-  }
-
-  .orbit-thread-step-dur {
-    font-variant-numeric: tabular-nums;
   }
 
   .orbit-thread-divider {
@@ -315,16 +284,6 @@
     margin-inline-start: -6px;
   }
 
-  .orbit-thread-passage-btn:not([data-still]):hover,
-  .orbit-thread-quote:hover,
-  .orbit-thread-steps-head:hover,
-  .orbit-thread-divider-btn:hover,
-  .orbit-thread-resolved-toggle:hover,
-  .orbit-thread-reaction:hover {
-    background: var(--orbit-near);
-    color: var(--orbit-ink);
-  }
-
   .orbit-thread-reaction[data-mine] {
     background: var(--orbit-chosen);
     color: var(--orbit-ink);
@@ -356,6 +315,25 @@
     display: flex;
     flex-direction: column;
     min-block-size: 0;
+  }
+
+  .orbit-thread-resolved {
+    flex: none;
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px 12px;
+    padding: 6px 0;
+    border-bottom: 1px solid var(--orbit-line);
+    font-size: var(--orbit-side);
+    color: var(--orbit-soft);
+  }
+
+  .orbit-thread-resolved-toggle {
+    flex: 1 1 200px;
+    justify-content: flex-start;
+    text-align: start;
   }
 
   .orbit-thread[data-look="exchange"] .orbit-thread-item {
@@ -411,24 +389,5 @@
 
   .orbit-thread[data-look="exchange"] > .orbit-thread-foot {
     border-block-start: 0;
-  }
-
-  .orbit-thread-resolved {
-    flex: none;
-    display: flex;
-    flex-wrap: wrap;
-    align-items: center;
-    justify-content: space-between;
-    gap: 8px 12px;
-    padding: 6px 0;
-    border-bottom: 1px solid var(--orbit-line);
-    font-size: var(--orbit-side);
-    color: var(--orbit-soft);
-  }
-
-  .orbit-thread-resolved-toggle {
-    flex: 1 1 200px;
-    justify-content: flex-start;
-    text-align: start;
   }
 }
