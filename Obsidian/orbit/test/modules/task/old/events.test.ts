@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import test from "node:test";
 import { readTaskLogs, type OldTask } from "../../../../src/modules/task/old/index.ts";
+import { timeOf } from "../../../../src/shared/old.ts";
 import { seeded } from "../../../kit/world/world.ts";
 import { uuid } from "./old-build.ts";
 
@@ -82,9 +83,15 @@ test("an operation, a time or a list of changes that can't be read changes nothi
   for (const changed of [["tile"], [null, 7], "title"]) { const hurt = event(2, 2, "update", { title: "We sent it" }, { changed }); assert.deepEqual(read([made, hurt]).remarks.map(one => [one.is, one.words]), [["damaged", hurt]]); }
 });
 
-test("an impossible written day cannot delete, edit or revive a task, even with a zone offset", () => {
+test("a strict time uses UTC unless an explicit offset says otherwise", () => {
+  const midnight = Date.UTC(2024, 1, 29);
+  for (const time of ["2024-02-29", "2024-02-29 00:00", "2024-02-29T00:00Z", "2024-02-29 00:00 UTC", " 2024-02-29T00:00:00 GMT ", "2024-02-29T08:00+0800", "2024-02-28 19:00:00-05:00"]) assert.equal(timeOf(time), midnight, time);
+  assert.equal(timeOf("2024-02-29T00:00:00.1234Z"), midnight + 123);
+});
+
+test("an impossible day or malformed time cannot delete, edit or revive a task", () => {
   const made = event(1, 1, "create"), gone = event(2, 2, "delete"), sibling = event(4, 1, "create", { title: "Sibling" }, { id: uuid(2) });
-  for (const day of ["2026-09-31T00:00:00+08:00", "2026-02-29T23:00:00Z", "2026-09-31"]) {
+  for (const day of ["2026-09-31T00:00:00+08:00", "2026-02-29T23:00:00Z", "2026-09-31", "2026-09-30T24:00:00Z", "2026-09-30 24:00", "2026-09-30 (2027-01-01)", "2026-09-30T00:60:00Z", "2026-09-30T18:00:60Z", "2026-09-30T12:00:00+24:00", "2026-09-30 01:00:00+0060"]) {
     const edit = event(4, 3, "update", { updatedAt: day, title: "Wrong" });
     for (const [bad, deleted] of [[event(3, 2, "delete", {}, { at: day }), false], [edit, false], [edit, true]] as const) {
       const { tasks, remarks } = read([made, ...(deleted ? [gone] : []), bad, sibling]);
