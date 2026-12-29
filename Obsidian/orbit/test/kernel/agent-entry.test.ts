@@ -109,43 +109,33 @@ test("a module sees records in the speaker's view, never through a borrowed or e
   assert.deepEqual([...shared.all(notes)], []);
 });
 
-test("a module cannot lend the owner's view to a shared operation", { tags: ["ops.check-access"] }, async () => {
-  const read = operation({ ...base("peek"), id: "reader.peek", does: "read", agent: "may", input: given, output: kernel.text(100) });
-  const reader = contract({ id: "reader", name: words("reader"), reads: [notes], operations: { read } });
-  let borrowed: kernel.Look;
-  const { run, world, me, make, orbit } = await setup([drive(reader, ctx => ({
-    operations: { read: ({ id }: { id: string }) => (borrowed ??= ctx.look(me)).get(notes, id)?.title ?? "absent" },
-  }))]);
-  const id = await make("secret"), row = me.get(notes, id)!;
-  orbit.store.table(notes).rows.get(id)!.shown = { ...row, $: { ...row.$, private: true } };
-  assert.equal((await world.finish(me.call(read, { id }))).out, "secret");
-  assert.equal((await world.finish(run.call(read, { id }))).out, "absent");
-});
-
-for (const at of ["own-chat", "comment:shared"] as const) test(`an explicit private reader does not borrow the overlapping ${at} answer`, { tags: ["ops.check-access"] }, async () => {
-  const wait = operation({ ...base("wait"), id: "agent.wait", does: "reach", agent: "may", input: given, says: () => "wait" });
+for (const at of ["own-chat", "comment:shared"] as const) for (const does of ["read", "reach"] as const) test(`whoever is named is answered in his own name while a ${does} for ${at} is at work in the module`, { tags: ["ops.check-access"] }, async () => {
+  const what = { ...base("wait"), id: "agent.wait", agent: "may", input: given } as const;
+  const wait = does === "read" ? operation({ ...what, does }) : operation({ ...what, does, says: () => "wait" });
   const host = contract({ id: "agent", name: words("agent"), uses: [agentEntry], operations: { wait } });
   const hold = Promise.withResolvers<void>();
-  let context!: kernel.Context, waiting = false, omitted = false;
+  let context!: kernel.Context, isWaiting = false, hasOmitted = false;
+  const run = async () => { isWaiting = true; await hold.promise; };
   const { world, me, make, orbit } = await start([drive(host, ctx => {
     context = ctx;
-    return { operations: { wait: { async run() { waiting = true; await hold.promise; } } } };
+    return { operations: { wait: does === "reach" ? { run } : run } };
   })]);
   await world.finish(orbit.part("agent").start());
   const id = await make("secret"), row = me.get(notes, id)!;
   orbit.store.table(notes).rows.get(id)!.shown = { ...row, $: { ...row.$, private: true } };
   const entry = context.use(agentEntry), options = { from: me, agent, signal: new AbortController().signal, bounds: allow };
-  const reader = entry.open({ ...options, answer: ownChat });
-  const other = entry.open({ ...options, answer: { at, asked: [id], omitted: () => { omitted = true; } } });
+  const own = entry.open({ ...options, answer: ownChat }), team = entry.open({ ...options, answer: { at: "comment:shared" } });
+  const other = entry.open({ ...options, answer: { at, asked: [id], omitted: () => { hasOmitted = true; } } });
   const pending = Promise.resolve(other.call(wait, { id: "waiting" })).then(() => "done", error => error.code);
   await world.run(world.now + 25);
   try {
-    assert.equal(waiting, true);
-    assert.equal(entry.get(reader, notes, id)?.title, "secret");
-    assert.deepEqual([...context.look(reader).all(notes)].map(one => one.title), ["secret"]);
-    assert.equal(entry.drew(reader), true);
-    assert.equal(entry.drew(other), false);
-    assert.equal(omitted, false);
+    assert.equal(isWaiting, true);
+    for (const [speaker, titles] of [[me, ["secret"]], [own, ["secret"]], [team, []]] as const) {
+      const eye = context.look(speaker);
+      assert.deepEqual([[...eye.all(notes)].map(one => one.title), eye.get(notes, id)?.title], [titles, titles[0]]);
+    }
+    assert.equal(entry.get(own, notes, id)?.title, "secret");
+    assert.deepEqual([entry.drew(own), entry.drew(team), entry.drew(other), hasOmitted], [true, false, false, false]);
   } finally { hold.resolve(); await world.run(world.now + 25); }
   assert.equal(await world.finish(pending), "done");
 });

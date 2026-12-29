@@ -25,7 +25,7 @@ If the same caller confirms the same plan again while the first call is running,
 
 ## What remains visible
 
-If another module passes a `Speaker` to your contribution, use `context.look(from)` to read on that speaker’s behalf. The speaker must still belong to this session. A shared run cannot see a private record through `get` or `all`, and a private read counts against the run just as it does in an operation. Ask again before returning an answer after a wait. `sharedAnswer` tells whether others will read what this speaker is told. Keep apart by it whatever one answer could learn from the other, such as the keys of repeated calls.
+If another module passes a `Speaker` to your contribution, use `context.look(from)` to read on that speaker’s behalf. The speaker must still belong to this session, and the answer is his alone, whoever else is at work in your module. So take the look from the speaker that this call was given, never from one that you kept. A shared run cannot see a private record through `get` or `all`, and a private read counts against the run just as it does in an operation. Ask again before returning an answer after a wait. `sharedAnswer` tells whether others will read what this speaker is told. Keep apart by it whatever one answer could learn from the other, such as the keys of repeated calls.
 
 The owner sees shared and private records in one view. Follow the [private record rules](store/README.md) before saving or sending anything. Use `checkUndo(act, eye)` to verify the target again when access depends on it. Otherwise Orbit repeats `look` when it can reconstruct valid input. If it cannot, only an ordinary shared change can be undone. When you stop waiting for a missing private change, its ID stays in your private log.
 

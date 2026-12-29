@@ -52,6 +52,27 @@ async function refused(one: Desk, call: Promise<unknown>): Promise<string> {
   return why.code
 }
 
+test("an overlapping shared patch cannot hide a private note from its owner at the door or when starting a draft", { tags: ["docmodel.managed-regions", "docmodel.drafts"] }, async t => {
+  const path = "Private/Diary.md", { one, notes, answers, run } = await start({ [path]: KEPT, [DELTA]: TEXT })
+  t.after(() => one.close())
+  const { file } = await registered(one, path), { me } = one.orbit
+  const hold = Promise.withResolvers<void>(), original = one.pages.turn.bind(one.pages)
+  let waiting = false
+  one.pages.turn = async (...args) => {
+    if (args[0] === DELTA) { waiting = true; await hold.promise }
+    return original(...args)
+  }
+  const pending = run("ao").speaker.call(patchNote, { file: DELTA, edits: [{ do: "insert", text: "added" }] })
+  await one.world.run(one.world.now + 25)
+  try {
+    assert.ok(waiting)
+    assert.equal((await notes.read({ file }, me)).text, KEPT)
+    const answer = await answers.begin({ file, at: "", where: "end", key: "answer" }, me)
+    assert.ok("drop" in answer)
+    answer.drop()
+  } finally { hold.resolve(); await one.world.finish(pending) }
+})
+
 test("the owner can still read a note outside the register while a shared reader cannot use creation to discover it", { tags: ["docmodel.managed-regions"] }, async t => {
   const file = "Orbit/Tasks.md", { one, notes, bounded } = await start({ [file]: KEPT })
   t.after(() => one.close())
