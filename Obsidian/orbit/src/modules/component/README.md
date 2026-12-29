@@ -21,13 +21,13 @@ Declared in `Obsidian/orbit/src/contracts/component.ts`:
 
 ## Behaviour
 
-- **Offscreen gating and height retention**: a block asks for no data and draws nothing until it is within one screen of the viewport. When it leaves the viewport, its subscription closes and its last measured height is held so the note does not jump.
-- **Shared subscriptions and frame batching**: blocks asking the same question share one subscription, coalesce answers to one animation frame, renew on declared signals, and release the subscription when the last reader leaves.
-- **Quiet note updates**: `filesChanged` re-checks only the tables and headings a block actually depends on; prose typed elsewhere in the note triggers zero redraws.
-- **One midnight alarm**: all mounted blocks share a single kernel midnight alarm (plus wake refresh in `alarms()`) to update `today`; when no blocks are mounted, zero timers remain scheduled.
-- **Note place and archive safety**: uses `screen.stands` (`NotePlace`) to track the live path, surrounding text, `archived()` state (both folder paths and Obsidian's excluded files), and real user presses. If `archived()` changes after drawing, any press is refused as `stale`. In Canvas cards where `around()` is null, freshness checks the block's own text.
-- **Errors and repairs**: syntax, binding and table mistakes show the source lines with wavy marks, plain explanations and one-click repair buttons that patch the note via `docmodel.patch` with Undo. `skipped` (appearance-only) mistakes fold into a disclosure below the drawn block. Kinds from switched-off modules explain which switch turns them on. Throws in `place`, `wants` or `shows` are isolated per block and reported to the host.
-- **One centre and responsive columns**: a block has no outer box or nested frame; list ticks execute actions with Undo while clicks elsewhere on a row open detail; `multi-column` callouts arrange child callouts side by side where wide enough and stack into one column on narrow screens.
+- Offscreen gating and height retention: a block asks for no data and draws nothing until it is within one screen of the viewport. When it leaves the viewport, its subscription closes and its last measured height is held so the note does not jump.
+- Shared subscriptions and frame batching: blocks asking the same question share one subscription, coalesce answers to one animation frame, renew on declared signals, and release the subscription when the last reader leaves.
+- Quiet note updates: `filesChanged` re-checks only the tables and headings a block actually depends on; prose typed elsewhere in the note triggers zero redraws.
+- One midnight alarm: all mounted blocks share a single kernel midnight alarm (plus wake refresh in `alarms()`) to update `today`; when no blocks are mounted, zero timers remain scheduled.
+- Note place and archive safety: uses `screen.stands` (`NotePlace`) to track the live path, surrounding text, `archived()` state (both folder paths and Obsidian's excluded files), and real user presses. If `archived()` changes after drawing, any press is refused as `stale`. In Canvas cards where `around()` is null, freshness checks the block's own text.
+- Errors and repairs: syntax, binding and table mistakes show the source lines with wavy marks, plain explanations and one-click repair buttons that patch the note via `docmodel.patch` with Undo. `skipped` (appearance-only) mistakes fold into a disclosure below the drawn block. Kinds from switched-off modules explain which switch turns them on. Throws in `place`, `wants` or `shows` are isolated per block and reported to the host.
+- One centre and responsive columns: a block has no outer box or nested frame; list ticks execute actions with Undo while clicks elsewhere on a row open detail; `multi-column` callouts arrange child callouts side by side where wide enough and stack into one column on narrow screens.
 
 ## Limits
 
