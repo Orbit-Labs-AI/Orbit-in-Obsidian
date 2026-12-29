@@ -10,7 +10,7 @@ import { add, drive, notes, rename, stamp, start, words } from "../../kernel/rev
 import { domHost } from "../../ui/dom-host.ts";
 import { DELTA, deskWithRuns } from "../docmodel/desk.ts";
 
-test("tool.undo-steps reverses changes in order, keeps later human edits, redoes cleanly, and marks large note rewrites", { tags: ["alphaino.undo-run", "tool.rewrite-warning"] }, async () => {
+test("tool.undo-steps reverses changes in order, keeps later human edits, and redoes cleanly", { tags: ["alphaino.undo-run"] }, async () => {
   const part = modules.find(({ of }) => of === toolModule)!;
   const host = contract({ id: "agent", name: words("test agent"), uses: [agentEntry] });
   let context!: Context;
@@ -77,7 +77,10 @@ test("tool.undo-steps reverses changes in order, keeps later human edits, redoes
   } finally {
     await device.close();
   }
+});
 
+test("tool.rewrite-warning marks large note rewrites and Undo restores the exact note", { tags: ["tool.rewrite-warning", "alphaino.undo-run"] }, async () => {
+  const part = modules.find(({ of }) => of === toolModule)!;
   const longLines = Array.from({ length: 12 }, (_, i) => `Paragraph ${i + 1}: ${"harbour-note-".repeat(6)}`).join("\n\n");
   const { one, run } = await deskWithRuns({ [DELTA]: longLines }, [part]);
   const { speaker, stop } = run("alphaino", [getBlocks, patchNote]);
