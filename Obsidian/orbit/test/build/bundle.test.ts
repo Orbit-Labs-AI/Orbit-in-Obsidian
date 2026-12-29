@@ -123,6 +123,38 @@ test("packing saves bytes on short repeated values and preserves nested copies, 
   assert.ok(baseline - main.length >= 10_000, `Expected to save 10 kB; baseline ${baseline}, packed ${main.length}`);
 });
 
+test("the injected table shares repeated field names after bootstrap without changing methods or receivers", { tags: ["runtime.staged-startup"] }, async t => {
+  const keys = Array.from({ length: 600 }, (_, i) => "sharedRecordProperty" + i);
+  const root = fixture(t, {
+    "manifest.json": "{}",
+    "src/platform/worker.ts": readFileSync(new URL("../../src/platform/worker.ts", import.meta.url), "utf8"),
+    "src/platform/text-table.ts": readFileSync(new URL("../../src/platform/text-table.ts", import.meta.url), "utf8"),
+    "src/main.ts": `export function update(target) {
+      ${keys.map(key => `target.${key}++;target.${key} += target.${key};`).join("\n")}
+      return target;
+    }
+    export class Counter {
+      constructor() { this.sharedRecordProperty2 = 3; }
+      get sharedRecordProperty3() { return this.sharedRecordProperty2; }
+      set sharedRecordProperty3(n) { this.sharedRecordProperty2 = n; }
+      sharedRecordProperty1() { return this.sharedRecordProperty3; }
+    }`,
+  });
+  linkDependencies(root);
+  const code = (await buildPlugin(root)).get("main.js")!.toString();
+  const module = { exports: {} as { update(target: Record<string, number>): Record<string, number>;
+    Counter: new () => { sharedRecordProperty3: number; sharedRecordProperty1(): number } } };
+  runInNewContext(code, { module, atob, Uint8Array, TextDecoder }, { contextCodeGeneration: { strings: false, wasm: false } });
+  const counter = new module.exports.Counter();
+  counter.sharedRecordProperty3 = 42;
+  assert.equal(counter.sharedRecordProperty1(), 42);
+  assert.equal(counter.sharedRecordProperty1.name, "sharedRecordProperty1");
+  const target = Object.fromEntries(keys.map((key, i) => [key, i]));
+  assert.ok(module.exports.update(target) === target);
+  assert.ok(keys.every((key, i) => target[key] === (i + 1) * 2));
+  assert.ok(Buffer.byteLength(code) < 28_000, `expected compact shared keys, got ${Buffer.byteLength(code)} bytes`);
+});
+
 test("a large character table is shared with the isolated worker without rewriting its source", { tags: ["runtime.staged-startup"] }, async t => {
   const table = readFileSync(new URL("../../src/shared/match/pinyin-data.ts", import.meta.url), "utf8");
   const root = fixture(t, {
