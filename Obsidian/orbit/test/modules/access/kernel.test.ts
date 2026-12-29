@@ -233,4 +233,3 @@ test("one act of 10,000 changes asks exactly one question per record", async t =
   assert.equal(count, keys.size);
   await device.close();
 });
-
