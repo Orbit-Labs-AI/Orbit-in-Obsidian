@@ -1,0 +1,77 @@
+import assert from "node:assert/strict";
+import { test } from "node:test";
+import { listActivity, noteChanged } from "../../../../src/contracts/activity.ts";
+import type { OldDevice } from "../../../../src/contracts/old-records.ts";
+import { oldDevice } from "../../../../src/contracts/transfer.ts";
+import { offer } from "../../../../src/kernel/index.ts";
+import { setup } from "./work.ts";
+
+const deviceId = "22222222-2222-4222-8222-000000000001";
+const at = "2026-09-02T10:00:00.000Z";
+
+for (const [store, task, me] of [
+  ["team-dev23", "30000000-0000-4000-8000-000000000001", "linwei"],
+  ["personal-0.0.12", "80000000-0000-4000-8000-000000000001", "me"],
+] as const) test(`${store}: historical edits survive retry and reopening at their original time`, { tags: ["activity.partial-history"] }, async t => {
+  const { device, files, run, reports, world } = await setup(store, undefined, me, false, ["activity"]);
+  t.after(() => device.close());
+  const team = store === "team-dev23";
+  const path = team ? "Collaboration/log/packs/history/edits.json" : "Orbit/data/history/2026-09/" + deviceId + ".jsonl";
+  const broken = team ? "Collaboration/log/history/broken.json" : "Orbit/data/history/2026-09/broken.jsonl";
+  const row = team
+    ? { schema: 1, records: [{ schema: 1, id: deviceId, at, actor: "chenmo", action: "changed", ids: [task] }] }
+    : { v: 1, at, event: "changed", id: task, after: { title: "Edited" } };
+  files.set(path, Buffer.from(JSON.stringify(row)));
+  files.set(broken, Buffer.from("{broken"));
+  const history = async () => (await world.finish(device.orbit.me.call(listActivity, { each: true, git: false }))).out.lines
+    .filter(line => line.item === "task:" + task && line.at === at).map(line => [line.event, line.by?.person, line.fresh]);
+  await run();
+  const report = reports.at(-1)!;
+  assert.ok((team ? report : report.private)?.remarks.some(r => r.path === broken));
+  const expected = [["task.updated", team ? "chenmo" : "me", false]];
+  assert.deepEqual(await history(), expected);
+  await run();
+  await device.close();
+  await device.open();
+  assert.deepEqual(await history(), expected);
+  assert.equal(files.get(path)?.toString(), JSON.stringify(row));
+});
+
+test("only the recognized device reads the Personal log; bad lines stay reported and live edits survive", { tags: ["activity.personal-log"] }, async t => {
+  const requests: string[] = [];
+  const historic = "Old.md", live = "Live.md";
+  const row = JSON.stringify({ id: "a".repeat(40), at: Date.parse(at), source: "local", changes: [["M", historic]] });
+  let readable = true;
+  const old: OldDevice = {
+    edition: "personal", login: null, ids: [], activityDevice: deviceId, entries: () => ({}), list: async () => [],
+    async file(plugin, path) {
+      requests.push(plugin + "/" + path);
+      if (!readable) throw new Error("unavailable");
+      return [row, "{unreadable private words", row].join("\n");
+    },
+  };
+  const { world, device, orbit } = await setup("personal-0.0.12", undefined, "me", false, ["activity"], [offer(oldDevice, old)]);
+  t.after(() => device.close());
+  const now = new Date(world.now).toISOString();
+  await world.finish(orbit.me.call(noteChanged, { noted: now, changes: [{ is: "changed", from: "here", path: live, at: now }] }, { press: orbit.press() }));
+  const take = async () => (await world.finish(device.orbit.me.call(device.orbit.named("activity.take-over"), {}, { press: device.orbit.press() }))).out;
+  const first = await take();
+  assert.deepEqual(requests, ["orbit-notify/activity/" + deviceId + "/log.jsonl"]);
+  assert.equal(first.taken, 1);
+  assert.equal(first.left.length, 1);
+  assert.ok(!JSON.stringify(first).includes("private words"));
+  await device.close();
+  await device.open();
+  assert.equal((await take()).taken, 0);
+  const list = async (who = device.orbit.me) => (await world.finish(who.call(listActivity, { each: true, git: false }))).out.lines;
+  const lines = await list();
+  assert.deepEqual(lines.filter(line => line.path === historic).map(line => [line.at, line.private, line.times]), [[at, true, 1]]);
+  assert.ok(lines.some(line => line.path === live && line.at === now));
+  const agent = device.orbit.as({ person: "me", agent: { id: "test" } }, "agent");
+  assert.ok(!(await list(agent)).some(line => line.path === historic));
+  readable = false;
+  assert.equal((await take()).left.length, 1);
+  Object.assign(old, { activityDevice: null });
+  assert.equal((await take()).taken, 0);
+  assert.equal(requests.length, 3);
+});
