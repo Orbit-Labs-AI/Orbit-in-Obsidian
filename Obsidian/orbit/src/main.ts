@@ -159,7 +159,9 @@ export default class OrbitPlugin extends Plugin {
     const loaded = Promise.all([
       import("./platform/host/start.ts"),
       typeof ORBIT_USAGE !== "undefined" && ORBIT_USAGE
-        ? Promise.all([import("./modules/index.ts"), import("./modules/usage.ts")]).then(([{ modules }, { withUsage }]) => ({ modules: withUsage(modules, ORBIT_USAGE) }))
+        ? Promise.all([import("./modules/index.ts"), import("./modules/usage.ts")]).then(([registry, { withUsage }]) => ({
+          ...registry, modules: withUsage(registry.modules, ORBIT_USAGE),
+        }))
         : import("./modules/index.ts"),
       import("./platform/services/obsidian.ts"),
       import("./platform/pages/obsidian.ts"),
