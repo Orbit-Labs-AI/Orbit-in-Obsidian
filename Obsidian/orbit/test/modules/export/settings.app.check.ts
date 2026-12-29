@@ -16,13 +16,13 @@ const said = (words: string) => [...document.querySelectorAll<HTMLElement>(".set
 const found = (words: string) => (document.querySelector<HTMLElement>(".orbit-setting-find-results")?.innerText ?? "").replace(/\s+/g, " ").includes(words);
 const close = () => hand.run(() => { (window as any).app.setting.close(); });
 const values = () => hand.run(() => { const { replaceBuiltin, customCss, pageSize } = (window as any).app.plugins.plugins.orbit.exportPdf.settings; return [replaceBuiltin, customCss, pageSize]; });
+const choose = (words: string) => hand.reach("the choice " + words, (words: string) => [...document.querySelectorAll<HTMLElement>(".orbit-layer [role=radio], .orbit-layer [role=option], .orbit-layer [role=menuitem], .orbit-layer button")].find(one => one.innerText.split("\n")[0]!.trim() === words), words);
 const open = (page?: string) => hand.run(async page => { const { orbit } = (window as any).app.plugins.plugins.orbit.running; await orbit.me.call(orbit.named("config.open"), page ? { page } : {}); }, page ?? null);
 const search = async (words: string) => {
   await hand.run(() => { const field = document.querySelector<HTMLInputElement>(".orbit-setting-find input")!; field.focus(); field.select(); });
   await hand.type(words);
 };
 /** A choice in the slip carries a line of its own when it is the default. */
-const other = async (words: string) => { await hand.until("the slip stands", (words: string) => [...document.querySelectorAll("[role=radio]")].some(one => one.textContent!.startsWith(words)), words); await hand.press("the other choice", await hand.run((words: string) => [...document.querySelectorAll<HTMLElement>("[role=radio]")].find(one => one.textContent!.startsWith(words))!.innerText.trim(), words)); };
 const menu = async () => {
   await hand.run(async () => { const { app } = window as any; await app.workspace.getLeaf(false).openFile(app.vault.getAbstractFileByPath("Alpha.md")); });
   await hand.until("the note stands", () => document.querySelector(".workspace-leaf.mod-active .view-action[aria-label='More options'], .workspace-leaf.mod-active .view-action[aria-label='更多选项']"));
@@ -79,7 +79,7 @@ await walk(session, hand, "export-settings", ready, [
     await open("writing");
     await hand.until("the sentence stands", said, "“Export to PDF” opens Obsidian's own export.");
     await hand.press("the word", "Obsidian's own export");
-    await other("Orbit's export");
+    await choose("Orbit's export");
     await hand.until("the sentence follows", said, "“Export to PDF” opens Orbit's export.");
     await hand.picture("6-page-on-en");
     await close();
@@ -117,7 +117,7 @@ await walk(session, hand, "export-settings", ready, [
   ["switched back in the results, Obsidian has its own export again", async () => {
     await search("替换自带 PDF 导出");
     await hand.press("the word", "Orbit 的导出");
-    await other("Obsidian 自带的导出");
+    await choose("Obsidian 自带的导出");
     await hand.until("the export has it", () => (window as any).app.plugins.plugins.orbit.exportPdf.settings.replaceBuiltin === false);
     await close();
     const entries = await menu();

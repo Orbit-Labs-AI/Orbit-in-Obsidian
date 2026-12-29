@@ -3,7 +3,7 @@ import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
-import { stock } from "../../src/ui/stock.ts";
+import { stock } from "./stock.ts";
 import { codeOf } from "./gallery/code.ts";
 import { openChrome } from "./kit/chrome.ts";
 import { oneFile } from "./kit/one-file.ts";
