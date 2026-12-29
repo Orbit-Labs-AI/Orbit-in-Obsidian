@@ -61,9 +61,9 @@ function tokensOf(source: string): Token[] {
 }
 
 export interface TaggedCase {
-  readonly id: FeatureId;
+  readonly id: string;
   readonly line: number;
-  readonly title?: string;
+  readonly title: string | undefined;
   readonly held: boolean;
 }
 
@@ -159,7 +159,7 @@ export function taggedFeatures(source: string, visit?: (entry: TaggedCase) => vo
     for (const position of tagPositions) read(position, tags);
     for (const id of tags) {
       ids.add(id);
-      visit?.({ id: id as FeatureId, line: lineOf(source, token.at), title, held });
+      visit?.({ id, line: lineOf(source, token.at), title, held });
     }
   }
 
