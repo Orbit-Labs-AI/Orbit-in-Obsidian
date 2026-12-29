@@ -414,6 +414,7 @@ test("aborting stay right after storing an again sending halts before dispatch a
   const refused = await bench.soon(box.again(source, here, new win.Event("click")));
   assert.deepEqual(refused, whyNot("closed"));
   assert.equal(bench.program.runs.length, 1);
+  assert.equal([...me.all(requests)].filter(row => row.state === "stopped").length, 1);
   assert.equal([...me.all(sendings)].length, 0);
 });
 

@@ -566,6 +566,13 @@ test("a pick that was lost on the way stops the Send before anything is written 
   assert.deepEqual(device.writes, []);
 });
 
+test("closing during leave settles a retry without a new source and never dispatches it", async () => {
+  const device = new Device(), closed = new AbortController();
+  const result = await send(device, says(), undefined, { source: null, signal: closed.signal, leave: async () => closed.abort() });
+  assert.deepEqual(result, { stopped: "closed" });
+  assert.deepEqual([device.requests.size, device.disk.size, await new Asking(device, device).unfinished()], [0, 0, []]);
+});
+
 test("closing counts until the words leave: before, nothing is left behind, including a retry without a source of its own", async () => {
   const device = new Device(), closed = new AbortController(), store = device.store.bind(device);
   device.store = async sending => { await store(sending); closed.abort(); };

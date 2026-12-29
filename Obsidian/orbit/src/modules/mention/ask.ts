@@ -84,20 +84,15 @@ export class Asking implements Omit<Asker, "line" | "box"> {
       await this.#kept.store(sending);
       const after = this.#standing(sending);
       if (typeof after === "object") return after;
+      const closedBeforeLeave = signal.aborted;
+      if (!closedBeforeLeave) await from.leave();
       if (signal.aborted) {
-        if (after === "draft") await this.#clear(key);
-        else if (source === null) {
-          try {
-            for (const { request } of sending.asks) {
-              if (this.#around.known(request) === "never") await this.#around.stop(request);
-            }
-            await this.#clear(key);
-          } catch {}
+        if (source === null || (closedBeforeLeave && after === "draft")) {
+          const stopped = await this.#discard(key);
+          if (stopped) return stopped;
         }
         return { stopped: "closed" };
       }
-      await from.leave();
-      if (signal.aborted) return { stopped: "closed" };
       return this.#dispatch(sending, agreed);
     });
   }
@@ -112,21 +107,23 @@ export class Asking implements Omit<Asker, "line" | "box"> {
   }
 
   discard(key: string): Promise<Stopped | null> {
-    return this.#alone<null>(key, async () => {
-      const had = this.#stored(key), is = had && this.#standing(had);
-      if (!had || !is) return null;
-      if (typeof is === "object") return is;
-      if (is === "committed") {
-        for (const { request } of had.asks) {
-          if (this.#around.me() !== had.asks[0].asker) return { stopped: "other-person" };
-          if (this.#around.known(request) === "never") await this.#around.stop(request);
-        }
-        const done = this.#standing(had);
-        if (done !== "finished") return typeof done === "object" ? done : { stopped: "unsure" };
+    return this.#alone<null>(key, () => this.#discard(key));
+  }
+
+  async #discard(key: string): Promise<Stopped | null> {
+    const had = this.#stored(key), is = had && this.#standing(had);
+    if (!had || !is) return null;
+    if (typeof is === "object") return is;
+    if (is === "committed") {
+      for (const { request } of had.asks) {
+        if (this.#around.me() !== had.asks[0].asker) return { stopped: "other-person" };
+        if (this.#around.known(request) === "never") await this.#around.stop(request);
       }
-      await this.#kept.settle(key);
-      return null;
-    });
+      const done = this.#standing(had);
+      if (done !== "finished") return typeof done === "object" ? done : { stopped: "unsure" };
+    }
+    await this.#kept.settle(key);
+    return null;
   }
 
   async unfinished(): Promise<readonly Unfinished[]> {
