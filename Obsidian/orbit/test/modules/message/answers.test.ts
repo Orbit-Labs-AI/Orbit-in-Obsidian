@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { BUILT_IN, type RequestRow } from "../../../src/contracts/agent.ts";
+import { accessModule } from "../../../src/contracts/access.ts";
+import { BUILT_IN, stopRequest, type RequestRow } from "../../../src/contracts/agent.ts";
 import { commentModule, createComment, itemRules, type ItemRule } from "../../../src/contracts/comment.ts";
 import { decisionModule } from "../../../src/contracts/decision.ts";
 import { detailModule } from "../../../src/contracts/detail.ts";
@@ -10,6 +11,7 @@ import { createMessage, messageModule, messages, withdrawMessage, type MessageKe
 import { projectModule } from "../../../src/contracts/project.ts";
 import { taskModule } from "../../../src/contracts/task.ts";
 import type { Module, Operation, Options, Speaker } from "../../../src/kernel/index.ts";
+import { modules } from "../../../src/modules/index.ts";
 import { activeRequestsFor } from "../../../src/modules/message/asking.ts";
 import { World } from "../../kit/world/world.ts";
 import { Bench } from "../agent/bench.ts";
@@ -23,7 +25,7 @@ const extraModules: readonly Module[] = [
   { of: taskModule, load: () => import("../../../src/modules/task/index.ts") },
   { of: decisionModule, load: () => import("../../../src/modules/decision/index.ts") },
   { of: commentModule, load: () => import("../../../src/modules/comment/index.ts") },
-  { of: messageModule, load: () => import("../../../src/modules/message/index.ts") },
+  ...modules.filter(one => one.of === accessModule || one.of.id === messageModule.id),
 ];
 
 class VaultDevice extends BaseVaultDevice {
@@ -90,27 +92,29 @@ test("message.answers: concernOf governs item discussions; unauthorized agents a
   assert.deepEqual(rule.of(m1, scoutStay), { is: "missing" });
 });
 
-test("message.withdraw stops the working request and aborts its run", { tags: ["message.withdraw", "message.waiting", "agent.stop"] }, async t => {
+for (const author of ["person", "agent"]) test(`message.withdraw by the ${author} stops the working request and aborts its run`, { tags: ["message.withdraw", "message.waiting", "agent.stop"] }, async t => {
   const bench = new Bench({ more: [documentEntry, ...extraModules] });
   bench.program.work = ({ signal }) => new Promise(resolve => signal.addEventListener("abort", () => resolve(null), { once: true }));
   await bench.open();
   t.after(() => bench.device.close());
 
-  const { me } = bench.orbit;
+  const writer = author === "person" ? bench.orbit.me : bench.orbit.as({ person: "ada", agent: { id: "pi" } }, "agent");
   const text = "Check the dock.";
-  const { out: { message } } = await bench.soon(me.call(createMessage, {
+  const { out: { message } } = await bench.soon(writer.call(createMessage, {
     to: [{ to: "agent", person: "ada", agent: BUILT_IN }], text,
   }));
-  const { revision } = me.get(messages, message)!.$;
-  const { ask } = await bench.send(bench.request({
+  const { revision } = bench.orbit.me.get(messages, message)!.$;
+  const { ask: { request } } = await bench.send(bench.request({
     about: [{ on: { to: "item", item: message }, seen: revision, words: text, why: "here" }],
   }));
-  assert.equal(bench.row(ask.request)?.state, "working");
+  const bob = bench.orbit.as({ person: "bob" }, "window");
+  await assert.rejects(bench.soon(bob.call(stopRequest, { request }, { expect: bench.row(request)!.$.revision })), { code: "not-trusted" });
+  assert.equal(bench.row(request)?.state, "working");
   const { signal } = bench.program.runs[0]!;
   assert.equal(signal.aborted, false);
 
-  await bench.soon(me.call(withdrawMessage, { message }, { expect: revision }));
-  assert.equal(bench.row(ask.request)?.state, "stopped");
+  await bench.soon(writer.call(withdrawMessage, { message }, { expect: revision }));
+  assert.equal(bench.row(request)?.state, "stopped");
   assert.equal(signal.aborted, true);
 });
 

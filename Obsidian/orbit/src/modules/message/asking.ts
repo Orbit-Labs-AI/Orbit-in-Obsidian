@@ -1,14 +1,12 @@
 import { requests, stopRequest, type RequestRow } from "../../contracts/agent.ts";
 import { messages, messageWithdrawn, type MessageKey } from "../../contracts/message.ts";
-import type { Context } from "../../kernel/index.ts";
+import { Refusal, type Context } from "../../kernel/index.ts";
+
+const workingOn = (row: RequestRow, message: MessageKey) => row.state === "working" && row.on.includes(message);
 
 export function activeRequestsFor(rows: Iterable<RequestRow>, message: MessageKey): readonly RequestRow[] {
   const out: RequestRow[] = [];
-  for (const req of rows) {
-    if (req.state === "working" && req.on.includes(message)) {
-      out.push(req);
-    }
-  }
+  for (const row of rows) if (workingOn(row, message)) out.push(row);
   return out;
 }
 
@@ -24,7 +22,18 @@ export function followWithdrawnRequests(context: Context): void {
     }
   }));
   context.hear(messageWithdrawn, async ({ message }, caller) => {
-    const stops = activeRequestsFor(latest, message).map(({ request }) => caller.call(stopRequest, { request }));
+    const stop = async ({ request, $: { revision } }: RequestRow, retry: boolean): Promise<void> => {
+      try {
+        await caller.call(stopRequest, { request }, { expect: revision });
+      } catch (error) {
+        if (!(error instanceof Refusal)) throw error;
+        if (error.code === "late") return;
+        if (!retry || error.code !== "stale") throw error;
+        const current = context.look(caller).get(requests, request);
+        if (current && workingOn(current, message)) await stop(current, false);
+      }
+    };
+    const stops = activeRequestsFor(latest, message).map(row => stop(row, true));
     const failures = (await Promise.allSettled(stops)).filter(stop => stop.status === "rejected");
     if (failures.length) throw new AggregateError(failures.map(stop => stop.reason), stopRequest.id);
   });
