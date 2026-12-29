@@ -69,8 +69,11 @@
   }
 
   .orbit-step-rows-item[data-chosen] {
-    background: color-mix(in srgb, var(--orbit-here) 10%, var(--orbit-ground));
-    box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--orbit-here) 55%, var(--orbit-line));
+    background: var(--orbit-touched);
+  }
+
+  .orbit-step-rows-item[data-chosen] .orbit-step-rows-title {
+    font-weight: 600;
   }
 
   .orbit-step-rows-item[data-cause] {

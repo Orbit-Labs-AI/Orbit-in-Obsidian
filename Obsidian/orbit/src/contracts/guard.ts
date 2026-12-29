@@ -119,7 +119,7 @@ export type Version = Of<typeof version>;
 const keptList = shape({ versions: list(version, 100), count, used: count, limit: count });
 const keptCopy = shape({ info: version, offset: count, base64: text(65536), text: orNull(text(49152)) });
 export interface KeptVersions {
-  keep(path: string, previous: Uint8Array, reason: Version["reason"]): Promise<void>;
+  keep(path: string, previous: Uint8Array, reason: Version["reason"]): Promise<string | void>;
   list(offset: number): Promise<Of<typeof keptList>>;
   show(id: string, offset: number): Promise<Of<typeof keptCopy>>;
   restore(id: string, signal: AbortSignal): Promise<Version>;
