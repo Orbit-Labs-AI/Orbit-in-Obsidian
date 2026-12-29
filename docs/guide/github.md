@@ -10,6 +10,8 @@ Run **Open GitHub** from the command palette (Cmd+P on macOS, Ctrl+P on Windows 
 
 Orbit checks with GitHub who owns the token before saving it in this device's Obsidian keychain. Other plugins in this vault can read that keychain, so never paste the token into a note or into a chat with an agent.
 
+Starting a new sign-in disconnects the previous account before you confirm the new one. Choosing **Use another account** does not restore the old connection. If a retry succeeds, the window closes even when the login is the same.
+
 Press **Disconnect** to remove the saved token and delete the local copies on this device. **Disconnect** does not revoke the token on GitHub; revoke it in your GitHub settings if needed.
 
 ## Find an issue or a pull request

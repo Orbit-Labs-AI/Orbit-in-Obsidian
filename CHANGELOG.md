@@ -13,6 +13,8 @@ Starting with `0.1.0-dev.24`, Orbit in Obsidian ships as one plugin (`orbit`). C
 
 ## [Unreleased]
 
+- PDF export keeps the Personal edition’s extra CSS and choice of export window until you change or reset each setting. Changing the paper size keeps your place in the preview.
+
 Work not yet merged onto `next` or still open before public release:
 
 - Split-pane file explorer (`split`), link cards (`card`), note properties (`property`), Markdown export in the export dialog, activity feed (`activity`), full calendar view and reminders, full statistics pages (`metrics`), automated flows (`flow`), built-in Guide reader, clean-up and diagnostics (`system`), and opt-out usage reporting (`telemetry`).
@@ -48,6 +50,7 @@ Development pre-release line. No `orbit-v0.1.0-dev.24` tag has been published ye
 
 ### Fixed
 
+- The GitHub sign-in dialog closes when a retry reconnects the same account. When you switch accounts, Orbit stops showing the previous account as connected and removes its cached review requests, pull request status and news, even if cleanup was interrupted.
 - **Private content in shared prompts**: A colleague's request now omits private quotes from shared notes, and Orbit rejects stale context when a file moves, disappears, or changes sharing scope.
 - **Keyless local model servers**: A local model server that needs no key now works without a cloud account; only you can check its model list, and sending content still requires separate consent.
 - **Shared memory ownership and boundaries**: Only the author can remove or merge shared memories. After joining a team, your agent can still merge private entries and forget them with your approval. Sharing or taking back a changed entry requires another review, and shared answers can use relevant lent sentences without exposing private sources, details, or state errors.
