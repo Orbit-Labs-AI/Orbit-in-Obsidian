@@ -268,6 +268,26 @@ describe("one-centre DOM geometry and computed-style probe in Chrome", () => {
       );
       assert.equal(controlGroup.metrics.bars.count, 3, "a named group of controls only stays counted as a bar");
 
+      const sixKindsHtml = `<main id="root">
+        <h1>Notifications</h1>
+        <p class="intro">Manage system notification banners on this device.</p>
+        <div role="group" class="set" aria-labelledby="s-n" aria-describedby="s-w"><div><span class="name" id="s-n">System banners</span><p class="what" id="s-w">Controls whether banners appear.</p></div><div><button>On</button></div></div>
+        <div role="status" class="banner">Banners have not been tested yet.</div>
+        <p class="sub">Notification events</p>
+        <p class="tiny">Choose which events trigger notifications.</p>
+      </main>`;
+      const sixKindsCss = "#root{padding:16px}h1{font-size:22px;font-weight:700;margin:0 0 8px}.intro{font-size:14px;color:#656d76;margin:0 0 8px}.set{display:grid;grid-template-columns:1fr auto;padding:8px 0}.name{font-size:14px;font-weight:600}.what{font-size:12.5px;color:#656d76;margin:2px 0 0}button{font-size:14px;background:none;border:none}.banner{font-size:14px;color:#1f2328;margin:8px 0}.sub{font-size:14px;font-weight:700;color:#1f2328;margin:8px 0 4px}.tiny{font-size:12px;color:#656d76;margin:0}";
+      const settingsSix = await evalCentre(screen, sixKindsHtml, sixKindsCss, "#root", { kind: "page", page: "settings/notify" });
+      assert.equal(settingsSix.metrics.lineKinds.limit, 6, "settings pages allow six kinds of lines");
+      assert.equal(settingsSix.metrics.lineKinds.count, 6);
+      assert.equal(settingsSix.excesses.some(e => e.metric === "lineKinds"), false);
+      const identitySix = await evalCentre(screen, sixKindsHtml, sixKindsCss, "#root", { kind: "page", page: "identity" });
+      assert.equal(identitySix.metrics.lineKinds.limit, 6, "identity allows six kinds of lines");
+      assert.equal(identitySix.excesses.some(e => e.metric === "lineKinds"), false);
+      const boardFour = await evalCentre(screen, sixKindsHtml, sixKindsCss, "#root", { kind: "page", page: "board/list" });
+      assert.equal(boardFour.metrics.lineKinds.limit, 4, "a board page still has a limit of four kinds of lines");
+      assert.equal(boardFour.excesses.some(e => e.metric === "lineKinds"), true);
+
       const exclusions = await evalCentre(
         screen,
         `<div id="root" role="dialog" aria-modal="true">
