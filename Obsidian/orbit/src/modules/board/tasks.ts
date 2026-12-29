@@ -155,7 +155,7 @@ export interface Naming {
 const fold = (words: string) => words.normalize("NFKC").toLowerCase()
 interface Choice { readonly value: string; readonly label: string }
 
-export function sourceOf({ say, person, personOf = id => id, fileOf = key => key, items = [], projects, known }: Naming, { me, today, workspace }: Pick<Asking, "me" | "today" | "workspace">): RowSource<Item> {
+export function sourceOf({ say, person, personOf = id => id, fileOf = key => key, items = [], projects, known }: Naming, { me, today, workspace }: Pick<Asking, "me" | "today" | "workspace">): RowSource<Item> & { readonly choicesReady: boolean } {
   const names = new Map<string, string>(projects.map(one => [one.key, one.name])), hay = new WeakMap<Item, string>()
   const words = (options: Readonly<Record<string, Name>>) => Object.entries(options).map(([value, name]) => ({ value, label: say(name) }))
   const plain = (read: (item: Item) => Value | readonly Value[], more: Partial<Field<Item>> = {}): Field<Item> => ({ read, ...more })
@@ -208,6 +208,7 @@ export function sourceOf({ say, person, personOf = id => id, fileOf = key => key
   }
   const shown = Object.fromEntries(Object.entries(fields).filter(([name]) => workspace === "team" || !("for" in taskKind.fields[name as BoardField]))) as Record<string, Field<Item>>
   return {
+    get choicesReady() { return gathered !== undefined },
     id: item => item.key, parent: item => item.parent, context, fields: shown, finished: "finished", reparent: true,
     states: { done: { status: ["done"] }, canceled: { status: ["canceled"] }, archived: { status: ["archived"] } },
     match(item, search) {

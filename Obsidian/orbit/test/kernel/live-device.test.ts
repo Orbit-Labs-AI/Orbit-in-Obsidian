@@ -253,7 +253,7 @@ test("nothing of a device record or device setting enters the common log, everyw
           follows: {
             every: () => { heard.push(`${label}:every`); },
             once: () => { heard.push(`${label}:once`); },
-            changes: () => { heard.push(`:changes`); },
+            changes: () => { heard.push(`${label}:changes`); },
           },
         })),
       }),

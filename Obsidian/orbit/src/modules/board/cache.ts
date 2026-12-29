@@ -71,7 +71,7 @@ interface SourceEntry {
   /** Filled while the source is asked for its values. */
   readonly personLabels: ReadonlyMap<string, string>
   readonly fileLabels: ReadonlyMap<string, string>
-  readonly value: RowSource<Item>
+  readonly value: ReturnType<typeof sourceOf>
 }
 
 interface ShownEntry {
@@ -263,6 +263,7 @@ export class BoardCache {
       entry.today === ask.today &&
       entry.workspace === ask.workspace &&
       entry.code === code &&
+      entry.value.choicesReady &&
       entry.knownLabels.length === known.length &&
       entry.knownLabels.every((label, i) => naming.person(known[i]!) === label) &&
       [...entry.personLabels].every(([id, label]) => personOf(id) === label) &&
