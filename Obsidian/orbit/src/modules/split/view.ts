@@ -1,10 +1,10 @@
 import {
   createSnapshot, deviceRules, deviceState, dialogHistory, dialogPaneManager, listHistory, moveDeviceRulesToVault,
-  panes, restoreSnapshot, snapshots, status, undoDeviceChange, updatePane, type PaneConfig,
+  openFiles, panes, restoreSnapshot, snapshots, status, undoDeviceChange, updatePane, type PaneConfig,
 } from "../../contracts/split.ts";
 import type { Line, Lines, Screen, Stay } from "../../kernel/index.ts";
 import {
-  ActionRow, AlertBar, Button, Chip, component, EmptyState, h, mount, PlainField, state, type Child, type Surface, type Words,
+  ActionRow, AlertBar, Button, Chip, component, EmptyState, h, mount, Picker, PlainField, state, UnfoldingAction, type Child, type Surface, type Words,
 } from "../../ui/index.ts";
 import type { SplitEngine } from "./engine.ts";
 
@@ -12,15 +12,12 @@ const W = {
   managePanes: ["管理分栏", "Manage panes"],
   history: ["操作历史", "History"],
   addPane: ["新增分栏", "Add pane"],
-  paneName: ["新分栏名称", "New pane name"],
   hideLocal: ["本机隐藏", "Hide on this device"],
   showLocal: ["本机显示", "Show on this device"],
   hideVault: ["全部隐藏", "Hide everywhere"],
   showVault: ["全部显示", "Show everywhere"],
   setCatchAll: ["设为兜底栏", "Set as catch-all"],
   catchAllTag: ["兜底栏", "Catch-all"],
-  agentTag: ["Agent 区", "Agent"],
-  humanTag: ["人工区", "Human"],
   removePane: ["删除分栏", "Remove pane"],
   saveSnapshot: ["保存当前快照", "Save snapshot"],
   snapshotName: ["快照名称", "Snapshot name"],
@@ -35,63 +32,78 @@ export function drawPaneManagerDialog(surface: Surface<Screen, Stay>, engine: Sp
   const { stay } = surface;
   const panesLive = surface.live(panes);
   const stateLive = surface.live(deviceState);
-  const newName = state("");
-
+  const editing = state<PaneConfig | "new" | null>(null), name = state(""), folders = state<readonly string[]>([]);
+  const edit = (pane: PaneConfig | "new") => {
+    editing.value = pane;
+    name.value = pane === "new" ? "" : stay.say(pane.name);
+    folders.value = pane === "new" ? [] : pane.folders.map(f => f.path);
+  };
   const DialogBody = component({
-    id: "split-pane-manager",
-    name: W.managePanes,
-    purpose: ["可视化管理分栏的创建、命名、隐藏与兜底设置。", "Visually create, rename, hide, and configure catch-all panes."],
-    props: {},
-    words: W,
-    role: "none",
-    keys: [],
-    states: { rest: ["列表", "List"] },
+    id: "split-pane-manager", name: W.managePanes, purpose: W.managePanes, props: {}, words: W,
+    role: "none", keys: [], states: { rest: ["列表", "List"] },
   }, () => () => {
     void panesLive.value;
     void stateLive.value;
-    const resolved = engine.resolve(engine.context);
+    const resolved = engine.resolve(engine.context), selected = editing.value;
+    const shared = surface.may(updatePane, { action: "create" });
+    if (selected && shared.yes) {
+      const pane = selected === "new" ? null : selected;
+      const save = async () => {
+        const label = name.value.trim();
+        await stay.call(updatePane, {
+          ...pane ? { action: "update", pane: pane.id } : { action: "create" },
+          ...(!pane || label !== stay.say(pane.name)) && { name: { zh: label, en: label } },
+          folders: folders.value.map(path => pane?.folders.find(f => f.path === path) ?? { path, icon: "folder" }),
+        });
+        editing.value = null;
+      };
+      return [
+        h(PlainField, { label: ["栏名", "Pane name"], value: name, kind: "words" }),
+        pane?.section !== "agent" && h(Picker, {
+          label: ["顶层文件夹", "Top-level folders"], selected: folders, multiple: true, searchable: true,
+          note: ["已分配的文件夹将改在这里显示。", "Folders already assigned will move to this pane."],
+          options: () => engine.topFolders().map(id => ({ id, label: [id, id] as const, icon: "folder" })),
+        }),
+        h(ActionRow, { label: W.managePanes }, [
+          h(Button, { label: ["取消", "Cancel"], onPress: () => { editing.value = null; } }),
+          h(Button, { label: ["保存", "Save"], tone: "main", onPress: save,
+            ...(!name.value.trim() || name.value.trim().length > 80) && { blocked: ["请输入 1 到 80 个字符。", "Enter 1 to 80 characters."] } }),
+        ]),
+      ];
+    }
     const localHidden = engine.readDeviceState(engine.context).localHidden;
-
     return [
-      ...resolved.all.map((pane: PaneConfig) => {
-        const isLocalHidden = Boolean(localHidden[pane.id]);
-        const isCatchAll = resolved.catchAllId === pane.id;
-        return h(ActionRow, { key: pane.id, label: [pane.name.zh, pane.name.en] }, [
-          h(Chip, { label: [pane.name.zh, pane.name.en] }),
-          h(Chip, { label: pane.section === "agent" ? W.agentTag : W.humanTag }),
-          isCatchAll && h(Chip, { label: W.catchAllTag }),
-          pane.section === "human" && !isCatchAll && h(Button, {
-            label: W.setCatchAll,
-            onPress: () => { void stay.call(updatePane, { action: "set-catch-all", pane: pane.id }); },
+      !shared.yes && h(AlertBar, { tone: "ink", text: [shared.says.zh, shared.says.en] }),
+      ...resolved.all.map((pane, index) => {
+        const label: Words = [pane.name.zh, pane.name.en], local = localHidden[pane.id];
+        const move = (by: number) => {
+          const order = resolved.all.map(p => p.id);
+          order.splice(index, 1);
+          order.splice(index + by, 0, pane.id);
+          return stay.call(updatePane, { action: "reorder", order });
+        };
+        const apply = (action: "show" | "hide" | "remove" | "set-catch-all", scope: "device" | "vault" = "vault") =>
+          stay.call(updatePane, { action, scope, pane: pane.id });
+        const visibility = !pane.hidden && h(Button, {
+          label: local ? W.showLocal : W.hideLocal, onPress: () => apply(local ? "show" : "hide", "device"),
+        });
+        if (!shared.yes) return !pane.hidden && h(ActionRow, { key: pane.id, label }, [h(Chip, { label }), visibility]);
+        return h(ActionRow, { key: pane.id, label }, [
+          h(Button, { label, icon: "pencil", onPress: () => edit(pane) }),
+          index > 0 && h(UnfoldingAction, { label: ["上移", "Move up"], icon: "arrow-up", onPress: () => move(-1) }),
+          index + 1 < resolved.all.length && h(UnfoldingAction, { label: ["下移", "Move down"], icon: "arrow-down", onPress: () => move(1) }),
+          pane.section === "human" && (resolved.catchAllId === pane.id ? h(Chip, { label: W.catchAllTag })
+            : !local && !pane.hidden && h(Button, { label: W.setCatchAll, onPress: () => apply("set-catch-all") })),
+          visibility,
+          (pane.hidden || stay.workspace.kind === "team") && h(Button, {
+            label: pane.hidden ? W.showVault : W.hideVault, onPress: () => apply(pane.hidden ? "show" : "hide"),
           }),
-          h(Button, {
-            label: isLocalHidden ? W.showLocal : W.hideLocal,
-            onPress: () => { void stay.call(updatePane, { action: isLocalHidden ? "show" : "hide", pane: pane.id, scope: "device" }); },
-          }),
-          h(Button, {
-            label: pane.hidden ? W.showVault : W.hideVault,
-            onPress: () => { void stay.call(updatePane, { action: pane.hidden ? "show" : "hide", pane: pane.id, scope: "vault" }); },
-          }),
-          pane.id !== "upper" && pane.id !== "middle" && pane.id !== "agent" && h(Button, {
-            label: W.removePane,
-            tone: "danger",
-            onPress: () => { void stay.call(updatePane, { action: "remove", pane: pane.id }); },
+          !["upper", "middle", "agent"].includes(pane.id) && h(UnfoldingAction, {
+            label: W.removePane, icon: "trash", tone: "danger", onPress: () => apply("remove"),
           }),
         ]);
       }),
-      h(PlainField, { label: W.paneName, placeholder: W.paneName, value: newName, kind: "words" }),
-      h(ActionRow, { label: W.addPane }, [
-        h(Button, {
-          label: W.addPane,
-          tone: "main",
-          onPress: () => {
-            const label = newName.value.trim();
-            if (!label) return;
-            newName.value = "";
-            void stay.call(updatePane, { action: "create", name: { zh: label, en: label }, section: "human" });
-          },
-        }),
-      ]),
+      shared.yes && h(Button, { label: W.addPane, icon: "plus", onPress: () => edit("new") }),
     ];
   });
 
@@ -154,7 +166,7 @@ export function drawHistoryDialog(surface: Surface<Screen, Stay>, engine: SplitE
   return h(DialogBody, {});
 }
 
-export const statusSettingsLines: Lines = (stay, show) =>
+export const statusSettingsLines = (dots: boolean): Lines => (stay, show) =>
   stay.answer(status, {}, ({ humanCount, agentCount, logCount, agentNoteCount, hiddenCount }) => {
     const lines: Line[] = [
       {
@@ -177,11 +189,23 @@ export const statusSettingsLines: Lines = (stay, show) =>
         act: { opens: dialogHistory, name: { zh: "查看分区操作历史与快照", en: "Open file section history and snapshots" }, icon: "history" },
       },
     ];
+    if (!dots) lines.push({
+      kind: "says", id: "split-dots-unavailable", places: {},
+      says: { zh: "这里不能列出隐藏项，请在支持隐藏文件的桌面版 Obsidian 中打开。", en: "To list hidden files, use a desktop version of Obsidian that supports them." },
+    });
     if ([...stay.all(deviceRules)].some(row => row.patterns.length || Object.keys(row.places).length)) {
       lines.push({ kind: "act", id: "split-promote", act: { by: moveDeviceRulesToVault, input: {}, icon: "upload" } });
     }
     show(lines);
   });
+
+export function previousTab(screen: Screen, stay: Stay, pane: "agent" | "middle") {
+  const label: Words = ["打开文件列表", "Open Files"];
+  mount(screen, stay, () => h(EmptyState, {
+    icon: "folder-tree", density: "inline", reason: ["各栏现在都在 Obsidian 的文件列表里。", "Your panes are now together in Obsidian’s Files list."],
+    primary: { label, onPress: () => stay.call(openFiles, { pane }) },
+  }));
+}
 
 export function mountPaneManager(screen: Screen, stay: Stay, engine: SplitEngine): void {
   mount(screen, stay, surface => drawPaneManagerDialog(surface, engine));

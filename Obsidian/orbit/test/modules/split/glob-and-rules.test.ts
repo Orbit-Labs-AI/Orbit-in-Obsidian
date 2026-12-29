@@ -225,3 +225,17 @@ test("in a team only the winning exact path rule can override an old workspace p
     assert.equal(c.sectionOf("Notes/plan.md"), expected);
   }
 });
+
+test("a note's Types and tags outrank device kind patterns while a hand-set exception stays first", { tags: ["split.logs-and-agent-notes"] }, () => {
+  const c = new Classifier({
+    sectionProperty: "", isStoreRoot: () => false,
+    readNoteMeta: path => path.endsWith("/a.md") ? { frontmatter: { Types: ["Guide"] }, tags: [] } : { frontmatter: null, tags: ["#orbit/agent"] },
+  });
+  c.setState({
+    vaultPlaces: { "Notes/c.md": { kind: "ordinary" } }, devicePlaces: {}, vaultPatterns: [],
+    devicePatterns: takeoverLegacyRules("record: N*s/*.md").patterns,
+  });
+  assert.equal(c.kindOf("Notes/a.md"), null);
+  assert.equal(c.kindOf("Notes/b.md"), "audit");
+  assert.equal(c.kindOf("Notes/c.md"), null);
+});

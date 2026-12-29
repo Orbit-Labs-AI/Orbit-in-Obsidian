@@ -223,9 +223,6 @@ export class Classifier {
     const devExact = this.#devicePlaces.get(low);
     if (devExact?.kind) return { kind: devExact.kind === "ordinary" ? null : devExact.kind, reason: { by: "place", scope: "device", path } };
 
-    const devRule = ruleMatch(this.#deviceKindRules, target);
-    if (devRule) return { kind: devRule.kind ?? null, reason: { by: "glob", scope: "device", pattern: devRule.text } };
-
     const vaultExact = this.#vaultPlaces.get(low);
     if (vaultExact?.kind) return { kind: vaultExact.kind === "ordinary" ? null : vaultExact.kind, reason: { by: "place", scope: "vault", path } };
 
@@ -236,6 +233,8 @@ export class Classifier {
         return { kind: tag.kind, reason: tag.by === "type-property" ? { by: "type-property", value: tag.value } : { by: "tag", tag: tag.value } };
       }
     }
+    const devRule = ruleMatch(this.#deviceKindRules, target);
+    if (devRule) return { kind: devRule.kind ?? null, reason: { by: "glob", scope: "device", pattern: devRule.text } };
     const vaultRule = ruleMatch(this.#vaultKindRules, target);
     if (vaultRule) return { kind: vaultRule.kind ?? null, reason: { by: "glob", scope: "vault", pattern: vaultRule.text } };
 

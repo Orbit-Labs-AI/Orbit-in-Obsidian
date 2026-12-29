@@ -71,10 +71,10 @@ export function monitor(adapter: VaultFiles, config: string, name: string, resta
   return {
     open,
     paused: () => mode === "checking" || mode === "stopped",
-    arrived(path: string) {
+    arrived(path?: string) {
       if (mode === "team" || mode === "stopped") return;
-      const lower = path.toLowerCase();
-      if (!markers.some(([folder, sign]) => lower === folder.toLowerCase() ||
+      const lower = path?.toLowerCase();
+      if (path && lower && !markers.some(([folder, sign]) => lower === folder.toLowerCase() ||
         lower.startsWith(folder.toLowerCase() + "/") && sign.test(path.slice(folder.length + 1).split("/", 1)[0]!))) return;
       revision++;
       if (mode !== "solo") return;
@@ -95,6 +95,21 @@ interface Location extends Place {
   proof?: { path: string; sum: string };
 }
 
+function fileInode(number: string): { inode: string; born: boolean } {
+  const first = number.indexOf(":");
+  const second = first < 0 ? -1 : number.indexOf(":", first + 1);
+  return second > first
+    ? { inode: number.slice(0, second), born: second + 1 < number.length }
+    : { inode: number, born: false };
+}
+
+function byNumber(all: readonly Location[], number: string): Location | undefined {
+  const exact = all.find(item => item.number === number);
+  if (exact) return exact;
+  const { inode, born } = fileInode(number);
+  return born ? all.find(item => item.number === inode) : undefined;
+}
+
 export async function register(index: Local, here: Place, devices: readonly string[], signal: AbortSignal, readFile?: Storage["read"]) {
   const read = async () => (await index.read(["locations"])).get("locations") as Location[] | undefined ?? [];
   const save = (all: Location[]) => index.write(new Map([["locations", all]]));
@@ -112,7 +127,7 @@ export async function register(index: Local, here: Place, devices: readonly stri
     const candidates = all.filter(item => item.device && devices.includes(item.device));
     const sameFile = verified && atPath?.image === previous?.image && atPath?.proof?.sum === proof?.sum;
     const sameLog = atPath && (!here.number || !atPath.number) && (atPath.confirmed || sameFile || !atPath.proof);
-    const found = (here.number && all.find(item => item.number === here.number)) || (sameLog && atPath);
+    const found = (here.number && byNumber(all, here.number)) || (sameLog && atPath);
     if (found) {
       if (!samePath(found) || found.number !== here.number || found.confirmed) {
         delete found.confirmed;

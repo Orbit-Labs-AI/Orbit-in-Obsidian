@@ -1,42 +1,19 @@
 import type { FileSection, FolderEntry, PaneConfig, PaneId } from "../../contracts/split.ts";
-import { parentOf } from "../../shared/paths.ts";
 import { protectedPath } from "./hidden.ts";
 
 export const FOLDED_ROW_HEIGHT = 36;
 
 export function defaultPanes(workspaceKind: "solo" | "team", agentAvailable = true): readonly PaneConfig[] {
-  const base: PaneConfig[] = [
-    {
-      id: "upper",
-      name: { zh: "常用", en: "Pinned" },
-      section: "human",
-      folders: [],
-      order: 0,
-      hidden: false,
-      catchAll: false,
-    },
-    {
-      id: "middle",
-      name: { zh: workspaceKind === "team" ? "团队资料" : "资料", en: workspaceKind === "team" ? "Team" : "Files" },
-      section: "human",
-      folders: [],
-      order: 1,
-      hidden: false,
-      catchAll: true,
-    },
+  const pane = (id: PaneId, zh: string, en: string, order: number): PaneConfig => ({
+    id, name: { zh, en }, section: id === "agent" ? "agent" : "human", folders: [], order,
+    hidden: false, catchAll: id === "middle",
+  });
+  const team = workspaceKind === "team";
+  return [
+    pane("upper", "常用", "Pinned", 0),
+    pane("middle", team ? "团队资料" : "资料", team ? "Team" : "Files", 1),
+    ...agentAvailable ? [pane("agent", "Agent", "Agent", 2)] : [],
   ];
-  if (agentAvailable) {
-    base.push({
-      id: "agent",
-      name: { zh: "Agent", en: "Agent" },
-      section: "agent",
-      folders: [],
-      order: 2,
-      hidden: false,
-      catchAll: false,
-    });
-  }
-  return base;
 }
 
 export interface ResolvedPanes {
@@ -46,7 +23,7 @@ export interface ResolvedPanes {
   readonly forcedVisible: PaneId | null;
   readonly hasAgentPane: boolean;
   readonly agentPaneId: PaneId | null;
-  paneFor(path: string, section: FileSection): PaneId;
+  paneFor(path: string, section: FileSection, folder?: boolean): PaneId;
 }
 
 /**
@@ -57,79 +34,41 @@ export interface ResolvedPanes {
 export function resolvePanes(
   configured: readonly PaneConfig[],
   localHidden: Readonly<Record<string, boolean>> = {},
-  options: { readonly agentAvailable?: boolean } = {},
+  options: { readonly agentAvailable?: boolean; readonly twoLists?: boolean } = {},
 ): ResolvedPanes {
-  const agentAvailable = options.agentAvailable ?? true;
-  const source = configured.length ? configured : defaultPanes("solo", agentAvailable);
-  const sorted = [...source].sort((a, b) => a.order - b.order || (a.id < b.id ? -1 : a.id > b.id ? 1 : 0));
-
-  const isVisible = (pane: PaneConfig) =>
-    !pane.hidden && !localHidden[pane.id] && (pane.section !== "agent" || agentAvailable);
-
-  const visible: PaneConfig[] = sorted.filter(isVisible);
-  const visibleHuman = visible.filter(p => p.section === "human");
-
-  let catchAllId: PaneId;
-  let forcedVisible: PaneId | null = null;
-
-  const markedVisible = visibleHuman.find(p => p.catchAll);
-  if (markedVisible) {
-    catchAllId = markedVisible.id;
-  } else if (visibleHuman.length > 0) {
-    catchAllId = visibleHuman[0]!.id;
-  } else {
-    const fallbackHuman =
-      sorted.find(p => p.section === "human" && p.catchAll)
-      ?? sorted.find(p => p.section === "human")
-      ?? defaultPanes("solo", false)[0]!;
-    catchAllId = fallbackHuman.id;
-    forcedVisible = fallbackHuman.id;
-    if (!visible.some(p => p.id === fallbackHuman.id)) {
-      visible.push(fallbackHuman);
-      visible.sort((a, b) => a.order - b.order || (a.id < b.id ? -1 : a.id > b.id ? 1 : 0));
+  const agent = options.agentAvailable ?? true;
+  const compare = (a: PaneConfig, b: PaneConfig) => a.order - b.order || (a.id < b.id ? -1 : a.id > b.id ? 1 : 0);
+  const human = (p: PaneConfig) => p.section === "human";
+  const fallback = (panes: readonly PaneConfig[]) => panes.find(p => human(p) && p.catchAll) ?? panes.find(human);
+  const all = [...(configured.length ? configured : defaultPanes("solo", agent))].sort(compare);
+  const visible = all.filter(p => !p.hidden && !localHidden[p.id] && (human(p) || agent));
+  const marked = fallback(visible);
+  const catchAll = marked ?? fallback(all) ?? defaultPanes("solo", false)[0]!;
+  if (!marked && !visible.some(pane => pane.id === catchAll.id)) {
+    visible.push(catchAll);
+    visible.sort(compare);
+  }
+  const agentPaneId = visible.find(p => !human(p))?.id ?? null;
+  const shown = options.twoLists ? visible.filter(p => p.id === catchAll.id || p.id === agentPaneId) : visible;
+  const owners = { human: new Map<string, PaneId>(), agent: new Map<string, PaneId>() };
+  for (const pane of shown) {
+    const section = owners[pane.section];
+    for (const folder of pane.folders) {
+      const top = folder.path.split("/", 1)[0]!.toLowerCase();
+      if (top && !section.has(top)) section.set(top, pane.id);
     }
   }
-
-  const visibleAgent = visible.find(p => p.section === "agent") ?? null;
-  const folderOwners = new Map<string, PaneId>();
-  const agentFolderOwners = new Map<string, PaneId>();
-
-  for (const pane of visible) {
-    for (const entry of pane.folders) {
-      const top = entry.path.split("/")[0]?.toLowerCase();
-      if (!top) continue;
-      if (pane.section === "human") {
-        if (!folderOwners.has(top)) folderOwners.set(top, pane.id);
-      } else {
-        if (!agentFolderOwners.has(top)) agentFolderOwners.set(top, pane.id);
-      }
-    }
-  }
-
-  const paneFor = (path: string, section: FileSection): PaneId => {
-    const slash = path.indexOf("/");
-    const top = (slash < 0 ? path : path.slice(0, slash)).toLowerCase();
-    const isRootFile = slash < 0;
-    if (section === "agent") {
-      if (!visibleAgent) return catchAllId;
-      if (!isRootFile) {
-        const specific = agentFolderOwners.get(top);
-        if (specific) return specific;
-      }
-      return visibleAgent.id;
-    }
-    if (isRootFile) return catchAllId;
-    return folderOwners.get(top) ?? catchAllId;
-  };
-
   return {
-    all: sorted,
-    visible,
-    catchAllId,
-    forcedVisible,
-    hasAgentPane: visibleAgent !== null,
-    agentPaneId: visibleAgent?.id ?? null,
-    paneFor,
+    all, visible: shown, catchAllId: catchAll.id, forcedVisible: marked ? null : catchAll.id,
+    hasAgentPane: agentPaneId !== null, agentPaneId,
+    paneFor(path, section, folder = false) {
+      const slash = path.indexOf("/");
+      if (folder || slash >= 0) {
+        const owner = owners[section].get((slash < 0 ? path : path.slice(0, slash)).toLowerCase());
+        if (owner) return owner;
+      }
+      return section === "agent" && agentPaneId ? agentPaneId : catchAll.id;
+    },
   };
 }
 
@@ -263,7 +202,8 @@ export function resolveNewItemFolder(input: {
   readonly isProtected?: (path: string) => boolean;
   readonly allowVaultRoot: boolean;
   readonly currentMemberFolder?: string;
-}): string {
+  readonly fallback?: () => readonly string[];
+}): string | null {
   const archiveLow = input.archiveFolder.replace(/^\/+|\/+$/g, "").toLowerCase();
   const isBlocked = (folder: string): boolean => {
     if (!folder) return !input.allowVaultRoot;
@@ -274,16 +214,10 @@ export function resolveNewItemFolder(input: {
     return false;
   };
 
-  const candidates = [
-    input.requestedFolder?.replace(/^\/+|\/+$/g, "") ?? "",
-    input.activeScope?.replace(/^\/+|\/+$/g, "") ?? "",
-    ...input.paneFolders.map(entry => entry.path.replace(/^\/+|\/+$/g, "")),
-    input.currentMemberFolder?.replace(/^\/+|\/+$/g, "") ?? "",
-    "",
-  ];
-  for (const candidate of candidates) {
-    if (candidate === "" && !input.allowVaultRoot) continue;
-    if (!isBlocked(candidate)) return candidate;
+  for (const path of [input.requestedFolder, input.activeScope, ...input.paneFolders.map(f => f.path), input.currentMemberFolder]) {
+    const candidate = path?.replace(/^\/+|\/+$/g, "");
+    if (candidate && !isBlocked(candidate)) return candidate;
   }
-  return input.allowVaultRoot ? "" : (parentOf(input.currentMemberFolder ?? "") || "");
+  if (input.allowVaultRoot) return "";
+  return input.fallback?.().find(path => !isBlocked(path)) ?? null;
 }

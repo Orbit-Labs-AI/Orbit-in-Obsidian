@@ -141,24 +141,72 @@ export function findLiveTeamKeys(
   return { live, unclaimedByPlugin };
 }
 
-function gitText(rootDir: string, args: readonly string[]): string | null {
+export function gitText(rootDir: string, args: readonly string[]): string {
+  return execFileSync("git", args, { cwd: rootDir, encoding: "utf8", stdio: ["ignore", "pipe", "pipe"] }).trim();
+}
+
+export function gitFind(rootDir: string, args: readonly string[]): string | null {
   try {
-    return execFileSync("git", args, {
-      cwd: rootDir,
-      encoding: "utf8",
-      stdio: ["ignore", "pipe", "ignore"],
-    }).trim();
-  } catch {
-    return null;
+    return gitText(rootDir, args);
+  } catch (error) {
+    if ((error as { status?: unknown }).status === 1) return null;
+    throw error;
   }
 }
 
-function countMappedOriginsInCommit(
+export const DEFAULT_BASE_REFS = ["core/noon-next", "next", "core/noon", "origin/next"] as const;
+
+export function findBaseCommits(
+  rootDir: string,
+  refs: readonly string[] = DEFAULT_BASE_REFS,
+): Map<string, string> {
+  const bases = new Map<string, string>();
+  if (!existsSync(join(rootDir, ".git"))) return bases;
+  const head = gitFind(rootDir, ["rev-parse", "--verify", "--quiet", "HEAD"]);
+  if (!head) return bases;
+  for (const ref of refs) {
+    const resolved = gitFind(rootDir, ["rev-parse", "--verify", "--quiet", `${ref}^{commit}`]);
+    if (!resolved) continue;
+    const base = gitFind(rootDir, ["merge-base", "HEAD", resolved]);
+    if (base && !bases.has(base)) bases.set(base, `merge-base with ${ref}`);
+  }
+  return bases;
+}
+
+export function findPullRequestBase(
+  rootDir: string,
+  refs: readonly string[] = DEFAULT_BASE_REFS,
+  env: Readonly<Record<string, string | undefined>> = process.env,
+): { readonly commit: string; readonly label: string } | null {
+  if (!existsSync(join(rootDir, ".git"))) return null;
+  const head = gitFind(rootDir, ["rev-parse", "--verify", "--quiet", "HEAD"]);
+  if (!head) return null;
+  const explicit = env["PR_BASE"]?.trim();
+  const candidates = explicit ? [explicit, ...refs] : refs;
+  const bases = findBaseCommits(rootDir, candidates);
+  if (!bases.size) return null;
+  if (explicit) {
+    for (const [commit, label] of bases) {
+      if (label === `merge-base with ${explicit}`) return { commit, label };
+    }
+  }
+  let best: { readonly commit: string; readonly label: string } | null = null;
+  for (const [commit, label] of bases) {
+    if (!best) {
+      best = { commit, label };
+      continue;
+    }
+    const isNewer = gitFind(rootDir, ["merge-base", "--is-ancestor", best.commit, commit]) !== null;
+    if (isNewer) best = { commit, label };
+  }
+  return best;
+}
+
+function mappedOriginsIn(
   rootDir: string,
   commit: string,
-  origins: ReadonlySet<string>,
-  cache: Map<string, number>,
-): number {
+  cache: Map<string, ReadonlySet<string>>,
+): ReadonlySet<string> {
   const listed = gitText(rootDir, [
     "ls-tree",
     "-r",
@@ -167,7 +215,7 @@ function countMappedOriginsInCommit(
     "Obsidian/orbit/registry/old.jsonl",
     "Obsidian/orbit/registry/old",
   ]);
-  if (!listed) return 0;
+  if (!listed) return new Set();
   const entries = listed
     .split(/\r?\n/)
     .map(line => line.split("	"))
@@ -176,22 +224,17 @@ function countMappedOriginsInCommit(
       if (!oid || !path) return false;
       return path === "Obsidian/orbit/registry/old.jsonl" || (path.startsWith("Obsidian/orbit/registry/old/") && path.endsWith(".jsonl"));
     });
-  if (!entries.length) return 0;
+  if (!entries.length) return new Set();
   const signature = entries.map(([oid, path]) => `${oid}:${path}`).join("\n");
   const cached = cache.get(signature);
   if (cached !== undefined) return cached;
 
-  let raw: Buffer;
-  try {
-    raw = execFileSync("git", ["cat-file", "--batch"], {
-      cwd: rootDir,
-      input: entries.map(([oid]) => oid).join("\n") + "\n",
-      stdio: ["pipe", "pipe", "ignore"],
-      maxBuffer: 32 * 1024 * 1024,
-    });
-  } catch {
-    return 0;
-  }
+  const raw = execFileSync("git", ["cat-file", "--batch"], {
+    cwd: rootDir,
+    input: entries.map(([oid]) => oid).join("\n") + "\n",
+    stdio: ["pipe", "pipe", "pipe"],
+    maxBuffer: 32 * 1024 * 1024,
+  });
 
   const seen = new Set<string>();
   let offset = 0;
@@ -201,7 +244,7 @@ function countMappedOriginsInCommit(
     const header = raw.subarray(offset, nl).toString("utf8");
     offset = nl + 1;
     const parts = header.split(" ");
-    if (parts.length < 3 || parts[1] === "missing") continue;
+    if (parts.length < 3) throw new Error(`registry/old: Git cannot read ${header} of ${commit}`);
     const size = Number(parts[2]);
     if (!Number.isFinite(size) || size < 0 || offset + size > raw.length) break;
     const body = raw.subarray(offset, offset + size).toString("utf8");
@@ -211,56 +254,41 @@ function countMappedOriginsInCommit(
       if (!trimmed) continue;
       try {
         const parsed = JSON.parse(trimmed) as { old?: unknown };
-        if (typeof parsed.old === "string" && origins.has(parsed.old)) seen.add(parsed.old);
+        if (typeof parsed.old === "string") seen.add(parsed.old);
       } catch {
       }
     }
   }
-  cache.set(signature, seen.size);
-  return seen.size;
+  cache.set(signature, seen);
+  return seen;
 }
 
 function checkOldOriginGrowth(
   rootDir: string,
-  ownedOrigins: number,
-  origins: ReadonlySet<string>,
+  mapped: ReadonlySet<string>,
   errors: string[],
 ): void {
   if (!existsSync(join(rootDir, ".git"))) return;
-  const head = gitText(rootDir, ["rev-parse", "--verify", "HEAD"]);
+  const head = gitFind(rootDir, ["rev-parse", "--verify", "--quiet", "HEAD"]);
   if (!head) return;
 
   const baselines = new Map<string, string>();
   baselines.set(head, "HEAD");
 
-  for (const ref of ["next", "core/noon", "origin/next"]) {
-    const base = gitText(rootDir, ["merge-base", "HEAD", ref]);
-    if (base && !baselines.has(base)) baselines.set(base, `merge-base with ${ref}`);
+  for (const [base, label] of findBaseCommits(rootDir, ["next", "core/noon", "origin/next"])) {
+    if (!baselines.has(base)) baselines.set(base, label);
   }
 
   const parentsLine = gitText(rootDir, ["rev-list", "--parents", "-n", "1", "HEAD"]);
-  const parentShas = parentsLine ? parentsLine.split(" ").slice(1) : [];
-  if (parentShas.length > 1) {
-    for (let i = 0; i < parentShas.length; i++) {
-      const sha = parentShas[i]!;
-      if (!baselines.has(sha)) baselines.set(sha, `HEAD^${i + 1}`);
-    }
-  }
+  const parentShas = parentsLine.split(" ").slice(1);
+  for (const [i, sha] of parentShas.entries()) if (!baselines.has(sha)) baselines.set(sha, `HEAD^${i + 1}`);
 
-  const cache = new Map<string, number>();
-  let highest = ownedOrigins;
-  let highestLabel = "";
+  const cache = new Map<string, ReadonlySet<string>>();
   for (const [commit, label] of baselines) {
-    const count = countMappedOriginsInCommit(rootDir, commit, origins, cache);
-    if (count > highest) {
-      highest = count;
-      highestLabel = label;
-    }
-  }
-  if (highest > ownedOrigins) {
-    errors.push(
-      `registry/old: mapped origins shrank from ${highest} (at ${highestLabel}) to ${ownedOrigins}; old origin mappings may only grow`,
-    );
+    const lost = [...mappedOriginsIn(rootDir, commit, cache)].filter(origin => !mapped.has(origin)).sort();
+    if (!lost.length) continue;
+    errors.push(`registry/old: ${lost.length} old functions that have a place at ${label} have none here: ${lost.slice(0, 5).join(", ")}${lost.length > 5 ? " ..." : ""}`);
+    return;
   }
 }
 
@@ -519,8 +547,8 @@ export async function loadRepoRegistry(rootDir: string, options: RepoCheckOption
     partial,
   };
 
-  const ownedOrigins = new Set(old.filter(o => origins.has(o.old)).map(o => o.old)).size;
-  checkOldOriginGrowth(rootDir, ownedOrigins, origins, errors);
+  const mapped = new Set(old.map(o => o.old)), ownedOrigins = [...mapped].filter(key => origins.has(key)).length;
+  checkOldOriginGrowth(rootDir, mapped, errors);
 
   const result = check(input, Boolean(options.release));
   const allErrors = [...errors, ...result.errors];
@@ -529,6 +557,15 @@ export async function loadRepoRegistry(rootDir: string, options: RepoCheckOption
     tested: result.rows.filter(r => r.state === "tested").length,
     proven: result.rows.filter(r => r.state === "proven").length,
   };
+  const platformsMissingByModule: Record<string, number> = {};
+  let platformsMissing = 0;
+  for (const m of [...modules].sort((a, b) => a.id.localeCompare(b.id))) {
+    const missing = m.features.filter(f => f.platforms === undefined).length;
+    if (missing > 0) {
+      platformsMissingByModule[m.id] = missing;
+      platformsMissing += missing;
+    }
+  }
 
   return {
     input,
@@ -542,6 +579,8 @@ export async function loadRepoRegistry(rootDir: string, options: RepoCheckOption
       contractsLoaded: contractsByModule.size + (orbitByModule.size ? 1 : 0),
       features: result.rows.length,
       ...counts,
+      platformsMissing,
+      platformsMissingByModule,
       originsOwned: ownedOrigins,
       originsUnmapped: origins.size - ownedOrigins,
       originsTotal: origins.size,

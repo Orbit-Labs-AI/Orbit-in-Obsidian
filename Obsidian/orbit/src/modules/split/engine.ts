@@ -11,6 +11,10 @@ import { Classifier } from "./classifier.ts";
 import { isHiddenPath, normalizeExtensions, parseShowList, visibilityOf } from "./hidden.ts";
 import { defaultPanes, resolvePanes, type ResolvedPanes } from "./panes.ts";
 import { lineToGlobRule, validateGlobRules } from "./rules.ts";
+import { legacyUnion } from "./legacy.ts";
+import { ShareGate } from "./share.ts";
+import { pagePrivacy } from "../../contracts/document.ts";
+
 export const LEGACY_VAULT_RULES_FILE = ".split-explorer";
 
 const defaultState = shape(deviceState.fields).empty;
@@ -23,13 +27,15 @@ export class SplitEngine {
   readonly classifier: Classifier;
   readonly files: Files | undefined;
   readonly #host: SplitHostAdapter | undefined;
-  pendingLegacy?: readonly GlobRule[] | undefined;
+  readonly gate: ShareGate;
+  localLegacy: readonly GlobRule[] = [];
   #rulesSignature = "";
 
-  constructor(context: Context, files: Files | undefined, host: SplitHostAdapter | undefined) {
+  constructor(context: Context, files: Files | undefined, host: SplitHostAdapter | undefined, privacy = pagePrivacy) {
     this.context = context;
     this.files = files;
     this.#host = host;
+    this.gate = new ShareGate(this, privacy);
     context.defer(context.settings([settingSectionProperty, settingHiddenSection, settingDeviceRules], () => this.markDirty()));
     context.defer(context.rights(() => this.markDirty()));
     this.classifier = new Classifier({
@@ -41,6 +47,7 @@ export class SplitEngine {
     });
   }
 
+  topFolders(): string[] { return this.#host?.topFolders?.() ?? []; }
   configDir(): string { return this.#host?.configDir ?? ".obsidian"; }
   storeRoot(): string { return this.#host?.storeRoot ?? (this.context.workspace.kind === "team" ? "Collaboration" : "Orbit"); }
   isStoreRoot(path: string): boolean {
@@ -64,29 +71,37 @@ export class SplitEngine {
     return this.context.setting(settingHiddenSection) ?? "agent";
   }
 
-  isPrivate(path: string): boolean {
-    return Boolean(this.#host?.isPrivatePath?.(path));
-  }
-
   isProtected(path: string): boolean {
     return Boolean(this.#host?.isProtectedPath?.(path));
   }
 
   readDeviceState(look: Look) { return look.get(deviceState, this.context.device) ?? defaultState; }
-  readDeviceRules(look: Look) { return look.get(deviceRules, this.context.device) ?? defaultRules; }
-  readVaultRules(look: Look) { return look.get(vaultRules, "default") ?? defaultVault; }
+  readDeviceRules(look: Look) {
+    return this.gate.overlay(look.get(deviceRules, this.context.device) ?? defaultRules);
+  }
+  readVaultRules(look: Look) {
+    const row = look.get(vaultRules, "default");
+    return row ? { ...row, legacy: legacyUnion(row) } : defaultVault;
+  }
 
   readConfiguredPanes(look: Look): readonly PaneConfig[] {
     const rec = look.get(panes, "default");
-    if (rec?.panes.length) return rec.panes;
-    return defaultPanes(this.context.workspace.kind, true);
+    const base = rec?.panes.length ? rec.panes : defaultPanes(this.context.workspace.kind, true);
+    const localFolders = this.readDeviceRules(look).paneFolders;
+    if (!Object.keys(localFolders).length) return base;
+    return base.map(pane => {
+      const extra = localFolders[pane.id];
+      if (!extra?.length) return pane;
+      const seen = new Set(pane.folders.map(f => f.path.toLowerCase()));
+      return { ...pane, folders: [...pane.folders, ...extra.filter(f => !seen.has(f.path.toLowerCase()))] };
+    });
   }
 
   readVaultPlaces(look: Look): Record<string, PlaceEntry> {
     const out: Record<string, PlaceEntry> = {};
     for (const row of look.all(places)) {
       if (row.section || row.kind) {
-        out[row.path] = {
+        out[row.file ?? row.path] = {
           ...(row.section ? { section: row.section } : {}),
           ...(row.kind ? { kind: row.kind } : {}),
         };
@@ -106,7 +121,7 @@ export class SplitEngine {
     this.classifier.updateOptions({ sectionProperty: this.sectionProperty() });
     this.classifier.setState({
       vaultPlaces: this.readVaultPlaces(look), devicePlaces: device.places,
-      vaultPatterns: [...(this.pendingLegacy ?? vault.legacy?.patterns ?? []), ...vault.patterns],
+      vaultPatterns: [...(vault.legacy?.patterns ?? []), ...this.localLegacy, ...vault.patterns],
       devicePatterns: [...configured, ...device.patterns],
     });
     this.#rulesSignature = stamp;
@@ -115,7 +130,7 @@ export class SplitEngine {
   resolve(look: Look): ResolvedPanes {
     const configured = this.readConfiguredPanes(look);
     const state = this.readDeviceState(look);
-    return resolvePanes(configured, state.localHidden, { agentAvailable: true });
+    return resolvePanes(configured, state.localHidden, { twoLists: this.context.setting(settingLayout) === "lists" });
   }
 
   hiddenRules(look: Look) {
@@ -134,7 +149,7 @@ export class SplitEngine {
     const resolved = this.resolve(look);
     const { section, reason: sectionReason } = this.classifier.explainSection(path, folder);
     const { kind, reason: kindReason } = this.classifier.explainKind(path, folder);
-    const pane = resolved.paneFor(path, section);
+    const pane = resolved.paneFor(path, section, folder);
     const vis = visibilityOf(path, folder, section, kind, pane, this.visibility(look, resolved));
     return {
       path,
@@ -152,7 +167,7 @@ export class SplitEngine {
   visibility(look: Look, resolved: ResolvedPanes) {
     return {
       hiddenExtensions: this.hiddenExtensions(), desktop: this.desktop(),
-      showHidden: this.context.setting(settingShowHidden) ?? true, hiddenRules: this.hiddenRules(look),
+      showHidden: this.context.setting(settingShowHidden) ?? false, hiddenRules: this.hiddenRules(look),
       configDir: this.configDir(), reveals: new Set(this.readDeviceState(look).reveals), hasAgentPane: resolved.hasAgentPane,
     };
   }

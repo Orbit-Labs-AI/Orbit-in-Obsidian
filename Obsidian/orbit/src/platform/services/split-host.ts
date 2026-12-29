@@ -1,4 +1,5 @@
-import { TFile, type App, type Events } from "obsidian";
+import { TFile, TFolder, type App } from "obsidian";
+import { explorerHooks } from "./obsidian-explorer.ts";
 import type { NoteMeta, SplitHostAdapter } from "../../contracts/split.ts";
 
 export function createObsidianSplitHost(app: App, options: { readonly desktop: boolean }): SplitHostAdapter {
@@ -6,24 +7,24 @@ export function createObsidianSplitHost(app: App, options: { readonly desktop: b
     configDir: app.vault.configDir || ".obsidian",
     storeRoot: "Orbit",
     desktop: options.desktop,
+    ...explorerHooks(app, options.desktop),
+    topFolders: () => app.vault.getRoot().children.filter(f => f instanceof TFolder).map(f => f.path).sort(),
     async showExplorer() {
       const leaf = app.workspace.getLeavesOfType("file-explorer")[0];
       if (!leaf) return false;
       await app.workspace.revealLeaf(leaf);
       return true;
     },
-    moveActiveFile(path) {
-      const commands = (app as App & { commands: { executeCommandById(id: string): boolean } }).commands;
-      return app.workspace.getActiveFile()?.path === path && commands.executeCommandById("file-explorer:move-file");
-    },
     async readLegacyRules() {
       const { adapter } = app.vault;
       const info = await adapter.stat(".split-explorer");
       return info?.type === "file" ? adapter.read(".split-explorer") : null;
     },
-    watchLegacyRules(changed) {
-      const ref = (app.vault as Events).on("raw", path => { if (path === ".split-explorer") changed(); });
-      return () => app.vault.offref(ref);
+    ...app.metadataCache && {
+      watchMeta(changed: (path: string) => void) {
+        const event = app.metadataCache.on("changed", file => changed(file.path));
+        return () => app.metadataCache.offref(event);
+      },
     },
     noteMeta(path: string): NoteMeta | null {
       const file = app.vault.getAbstractFileByPath(path);

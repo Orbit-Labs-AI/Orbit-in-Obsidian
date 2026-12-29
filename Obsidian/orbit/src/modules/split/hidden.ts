@@ -2,7 +2,7 @@ import type { AgentItemKind, FileSection, HiddenBy, PaneId } from "../../contrac
 import { parentOf } from "../../shared/paths.ts";
 import { parseRules, ruleMatch, type CompiledRule, type CompiledRuleSet } from "./rules.ts";
 
-export const NEVER_SHOWN = new Set([".git", ".ds_store", "thumbs.db"]);
+export const NEVER_SHOWN = new Set([".git", ".obsidian", ".trash", ".split-explorer", ".ds_store", "thumbs.db"]);
 export const HISTORY_DIR = ".split-explorer-history";
 export const TRASH_DIR = ".trash";
 
@@ -108,7 +108,7 @@ export function visibilityOf(
       return { visible: false, hiddenBy: "dot-off" };
     }
   }
-  if (kind && section === "human" && input.hasAgentPane && !isKindRevealed(input.reveals, kind, pane, path)) {
+  if (!folder && kind && section === "human" && input.hasAgentPane && !isKindRevealed(input.reveals, kind, pane, path)) {
     return { visible: false, hiddenBy: "collapsed-kind" };
   }
   return { visible: true, hiddenBy: "shown" };

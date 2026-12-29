@@ -59,7 +59,7 @@ export interface Surface<Sc extends KernelScreen = KernelScreen, St extends Kern
   /** Reads a declared setting now and follows changes to it. */
   setting<T>(of: { readonly normal: T }): Live<T>;
   /** Checks whether an operation may run now and re-evaluates whenever rights, modules, or workspace state change. */
-  may<A extends Parameters<St["may"]>>(...args: A): ReturnType<St["may"]>;
+  readonly may: St["may"];
   /** Subscribes to contributions on a point. */
   items<Item = unknown>(of: unknown): Live<readonly Item[]>;
   /** Subscribes to running work when the kernel provides it. */

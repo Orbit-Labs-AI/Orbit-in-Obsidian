@@ -1,8 +1,9 @@
 import { signal } from "@preact/signals";
-import { Scope, getIcon, type App } from "obsidian";
+import { Platform, Scope, getIcon, type App } from "obsidian";
 import type { Ground } from "./component.ts";
 import type { Clock } from "./draft.ts";
 import type { Host } from "./host.ts";
+import { watchInput } from "./layers.ts";
 import { Life, type End, type Win } from "./life.ts";
 
 const KEPT = "orbit-ui:";
@@ -23,6 +24,8 @@ export function obsidianHost(app: App, around: { readonly language: Host["langua
     get home() { return { ...first, host, view: life }; },
     life,
     language: around.language,
+    mod: Platform.isMacOS || Platform.isIosApp ? "⌘" : "Ctrl",
+    pageWarning: signal(null),
     clock: around.clock,
     report: (error, pressed) => around.report(error, pressed),
     keep: {
@@ -47,12 +50,20 @@ export function obsidianHost(app: App, around: { readonly language: Host["langua
       return whenActive(app, around.clock, win, () => { app.keymap.pushScope(scope); return () => app.keymap.popScope(scope); }, take);
     },
     front: win => ({ elements: [...win.document.querySelectorAll(FRONT)], presses: PRESSES, bars: [...win.document.querySelectorAll(BARS)], dialog: win.document.querySelector(DIALOG) !== null }),
+    clearDrawers(win) {
+      if (win.document.body.classList.contains("is-sidebar-web-view")) return;
+      if (!Platform.isPhone && !win.document.body.classList.contains("is-phone")) return;
+      for (const split of [app.workspace.leftSplit, app.workspace.rightSplit]) {
+        if (split && !split.collapsed) split.collapse();
+      }
+    },
     above(target, layer) {
       if (target.closest(HIGHER)) return true;
       const dialog = target.closest(".modal-container");
       return dialog !== null && Boolean(layer.compareDocumentPosition(dialog) & layer.DOCUMENT_POSITION_FOLLOWING);
     },
   };
+  watchInput(host, first.win.peek());
   return host;
 }
 
