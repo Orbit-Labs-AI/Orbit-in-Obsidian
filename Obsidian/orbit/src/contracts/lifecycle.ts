@@ -78,6 +78,7 @@ export const outcomes = collection({
     left: list(path, limits.files, { en: "Files of the folder that stayed", zh: "文件夹中留下的文件" }),
     back: each(path, limits.files, { en: "What has come back since, by its former path", zh: "之后恢复的文件，按原路径" }),
   },
+  quiet: ["state", "destination", "left", "back"],
 });
 
 const linked = shape({
