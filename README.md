@@ -61,7 +61,7 @@ Write with a shared rich-text editor, draw Mermaid diagrams and heatmaps, and ex
 
 ### Sync and history
 
-Check Obsidian Sync status, handle conflicts, protect private folders and deletions, and run optional Git sync and live backup on desktop through private `refs/orbit/` references. [Sync](Obsidian/orbit/src/modules/sync/README.md).
+Check Obsidian Sync status in personal vaults, handle conflicts, protect private folders and deletions, and run Git sync (required for team spaces) and optional live backup on desktop through private `refs/orbit/` references. Note history views are registered in the package. [Sync](Obsidian/orbit/src/modules/sync/README.md).
 
 ### AlphainO
 
@@ -77,7 +77,7 @@ Work still in progress or planned is tracked in [Development milestone 1](https:
 
 - Your notes stay ordinary Markdown files in your vault. Orbit stores its own structured records inside `Orbit/log/` and `Orbit/private/log/`, and removes nothing from your notes if you disable the plugin.
 - Everything runs locally first. Tasks, comments, decisions, review, and export need no Orbit server. Unsent drafts and the local index sit outside the vault in this device's IndexedDB.
-- Sync is optional. Use Obsidian Sync, optional Git sync and live backup on a computer, or no sync at all.
+- Sync is optional for personal vaults: use Obsidian Sync, optional Git sync and live backup on a computer, both, or neither. Team spaces require Git; Obsidian Sync is for personal vaults only.
 - One plugin replaces separate Team and Personal packages. When you work alone, Orbit hides colleague lists, assignment controls, and voting rules instead of asking you to choose a second installer.
 
 ## Installation in three steps
@@ -142,15 +142,15 @@ Orbit requires Obsidian `1.15.0` or newer (`isDesktopOnly: false`). Building fro
   </picture>
 </p>
 
-Every button, command, and AlphainO tool call enters one operation and access layer before touching any record. That layer enforces visibility, dry-run confirmations, undo, and the rule that people confirm final acts. In a solo vault, Obsidian Sync carries `Orbit/private/` to your own devices; in a team vault using Obsidian Sync, private records stay on the device where they were written. For internal module boundaries and build commands, see the [architecture overview](docs/architecture.md), [package README](Obsidian/orbit/README.md), and [kernel guide](Obsidian/orbit/src/kernel/README.md).
+Every button, command, and AlphainO tool call enters one operation and access layer before touching any record. That layer enforces visibility, dry-run confirmations, undo, and the rule that people confirm final acts. Team spaces require Git, and private records under `Orbit/private/` stay on the device where they were written instead of being shared with teammates. Obsidian Sync is for personal vaults, where it carries `Orbit/private/` across your own devices. For internal module boundaries and build commands, see the [architecture overview](docs/architecture.md), [package README](Obsidian/orbit/README.md), and [kernel guide](Obsidian/orbit/src/kernel/README.md).
 
 ## Privacy in five lines
 
 1. Notes remain Markdown files in your vault; Orbit records live in `Orbit/log/` (shared) and `Orbit/private/log/` (private), and unsent drafts stay outside the vault in this device's IndexedDB.
-2. Folder separation is not encryption: sharing a vault or its Git history exposes prior contents of `Orbit/private/`, while team Obsidian Sync keeps private work on this device.
+2. Folder separation is not encryption: Orbit keeps `Orbit/private/` out of team Git sync, but manually sharing a vault folder or an uncleaned Git history exposes prior contents of `Orbit/private/`.
 3. Network requests and child processes stay off until you enable a feature that needs them, such as Git sync, GitHub, or AlphainO.
 4. Model API keys live only in Obsidian's device keychain (which other plugins in the same vault can read) and never enter the vault or sync; prompts go directly to your chosen provider only after you approve the disclosure and within your estimated monthly cap.
-5. Optional usage reporting code (`Obsidian/orbit/src/modules/telemetry/`, collector listening on `127.0.0.1`) lives in this repository and is excluded from default community builds; no public server is open. Full details stand in [docs/privacy.md](docs/privacy.md).
+5. Optional usage reporting (`Obsidian/orbit/src/modules/telemetry/` and the `127.0.0.1` collector `Obsidian/orbit/server/telemetry/pulse.ts`) lives in this repository and is excluded from default community builds; no public server is open. Full details stand in [docs/privacy.md](docs/privacy.md).
 
 ## Documentation, roadmap, and community
 

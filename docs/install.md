@@ -86,7 +86,9 @@ Follow the same steps as Windows, using your file manager's hidden-files toggle 
 
 Mobile installation has not been walked on a physical iPhone or iPad yet. Use only a disposable test vault and never your personal vault.
 
-### Path A: Obsidian Sync (recommended)
+### Path A: Obsidian Sync (personal vaults, recommended)
+
+Obsidian Sync is for personal vaults (team spaces require Git on desktop).
 
 1. Complete the macOS or Windows installation above in a disposable `Orbit Test` vault and verify it starts cleanly.
 2. Connect that desktop `Orbit Test` vault to a separate, disposable Obsidian Sync remote vault.
@@ -105,7 +107,7 @@ To open the command palette on iPhone or iPad, pull down from the top of the not
 
 ## Android
 
-Orbit on Android is not tested on physical hardware yet. Only an Android 15 emulator running the official Obsidian `1.16.2` APK has been checked. Known open mobile defects include system status bars and Obsidian's floating bars overlapping dialogs, task dialogs mounting behind the right sidebar, narrow-screen footer buttons sitting under the floating bottom bar, and WebView storage clears creating a new device ID. Wait for a mobile-verified build before relying on Android.
+Active Android development and testing are currently deferred, and Orbit on Android is not tested on physical hardware yet. Only an Android 15 emulator running the official Obsidian `1.16.2` APK has been checked. Known open mobile defects include system status bars and Obsidian's floating bars overlapping dialogs, task dialogs mounting behind the right sidebar, narrow-screen footer buttons sitting under the floating bottom bar, and WebView storage clears creating a new device ID. Wait for a mobile-verified build before relying on Android.
 
 ## Verify that installation worked
 
