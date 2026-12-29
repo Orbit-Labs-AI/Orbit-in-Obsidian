@@ -61,6 +61,12 @@ updated: 2026-12-29
 | --- | --- |
 | [查看等你处理的事](guide/waiting.zh-CN.md) | 有哪些事等我处理？ |
 | [收到通知，又不被打扰](guide/notices.zh-CN.md) | Orbit 什么时候弹出横幅，怎样关掉？ |
+
+## GitHub
+
+| 页面 | 回答的问题 |
+| --- | --- |
+| [使用 GitHub](guide/github.zh-CN.md) | 怎样在笔记旁边查看和回复议题、拉取请求？ |
 <!-- guide:end -->
 
 ## 给开发者

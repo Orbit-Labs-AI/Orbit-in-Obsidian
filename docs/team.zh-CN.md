@@ -10,11 +10,13 @@
 | 页面 | 回答的问题 |
 | --- | --- |
 | [查看等你处理的事](guide/waiting.zh-CN.md) | 有哪些事等我处理？ |
+| [和别人分担任务](guide/share-tasks.zh-CN.md) | 怎样把任务交给别人，由谁说它做完了？ |
 
 ## 在团队空间里
 
 | 页面 | 回答的问题 |
 | --- | --- |
+| [和别人分担任务](guide/share-tasks.zh-CN.md) | 怎样把任务交给别人，由谁说它做完了？ |
 | [加入团队](guide/join.zh-CN.md) | 怎样加入，别人会看到我的什么？ |
 | [共同决定](guide/vote.zh-CN.md) | 团队怎样投票，什么时候算数？ |
 
@@ -64,6 +66,12 @@
 | --- | --- |
 | [查看等你处理的事](guide/waiting.zh-CN.md) | 有哪些事等我处理？ |
 | [收到通知，又不被打扰](guide/notices.zh-CN.md) | Orbit 什么时候弹出横幅，怎样关掉？ |
+
+### GitHub
+
+| 页面 | 回答的问题 |
+| --- | --- |
+| [使用 GitHub](guide/github.zh-CN.md) | 怎样在笔记旁边查看和回复议题、拉取请求？ |
 <!-- guide:end -->
 
 ## 给成员

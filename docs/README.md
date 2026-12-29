@@ -61,6 +61,12 @@ Short guides for using Orbit in Obsidian on your own. Each page answers one ques
 | --- | --- |
 | [See what waits for you](guide/waiting.md) | What do I have to look at? |
 | [Be told without being disturbed](guide/notices.md) | When does Orbit show a banner, and how do I stop it? |
+
+## GitHub
+
+| Page | Question |
+| --- | --- |
+| [Work with GitHub](guide/github.md) | How do I see and answer issues and pull requests beside my notes? |
 <!-- guide:end -->
 
 ## For developers
