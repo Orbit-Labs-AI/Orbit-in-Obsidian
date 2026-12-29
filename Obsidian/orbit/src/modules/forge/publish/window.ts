@@ -138,7 +138,11 @@ export function openPublishWindow(ctx: Context, _session: Session, input: OpenIn
 
   const runPublish = async (from: From) => {
     const plan = planState.peek();
-    if (!plan?.account || !plan.repository || plan.stops.length || loading.peek() || stepText.peek() || !replaceOk.peek()) return;
+    if (!plan?.account || !plan.repository || plan.stops.length || loading.peek() || stepText.peek()) return;
+    if (!replaceOk.peek()) {
+      if (replacing(plan)) errorText.value = words.confirm;
+      return;
+    }
     errorText.value = null;
     stepText.value = pair(publishSteps.checking);
     try {
@@ -222,9 +226,10 @@ export function openPublishWindow(ctx: Context, _session: Session, input: OpenIn
         ]);
         if (left) {
           const branch = left.branch ?? "";
-          const anew = { label: fill(words.startAnew, { branch }), onPress: () => { useResume.value = false; } };
+          const resume = async (from: From) => { useResume.value = true; await runPublish(from); };
+          const anew = { label: fill(words.startAnew, { branch }), onPress: async (from: From) => { useResume.value = false; await runPublish(from); } };
           return banner(branch ? fill(["上次发布在分支 {branch} 中断。", "Last publish stopped on branch {branch}."], { branch }) : words.resume, "ink",
-            left.sameWords ? [{ label: words.resume, onPress: () => { useResume.value = true; } }, anew] : [anew]);
+            left.sameWords ? [{ label: words.resume, onPress: resume }, anew] : [anew]);
         }
         return into?.changedThere && banner(words.changedThere);
       };

@@ -4,7 +4,7 @@ import { authModule } from "../../../src/contracts/auth.ts";
 import { documentModule, ensureFile } from "../../../src/contracts/document.ts";
 import { identityModule } from "../../../src/contracts/identity.ts";
 import { connection, forgeModule, gitHubEntry, readGitHub } from "../../../src/contracts/forge.ts";
-import type { Account } from "../../../src/contracts/forge-act.ts";
+import { settleAttempt, type Account } from "../../../src/contracts/forge-act.ts";
 import { checkNote, listPublished, publishNote, recordPublication } from "../../../src/contracts/forge-publish.ts";
 import { createProject } from "../../../src/contracts/project.ts";
 import { net, secrets, surroundings, type Secrets } from "../../../src/contracts/services.ts";
@@ -112,6 +112,45 @@ test("publish window keeps its folds when a property, a file and an embedded not
   await settle();
   assert.match(body.textContent!, /Private reference/);
   assert.deepEqual(dom.errors.map(String), []);
+});
+
+test("the last-publish banner buttons publish at once: Continue resumes the left attempt and Start anew settles it", async t => {
+  for (const choice of ["Continue last publish", "Start anew"] as const) {
+    const dom = domHost();
+    t.after(dom.dispose);
+    const plan = {
+      as: "pull", account: { host: "github.com", login: "alice" }, base: "main", repository: repo,
+      title: "Guide", text: "read the guide", repositories: [repo], pulls: [], stops: [], sum: "one",
+      taken: [], ticked: { keep: [], notes: [], along: [] },
+      files: [{ to: "Guide.md", there: "nothing", bytes: 60 }],
+      left: { attempt: "attempt:left", branch: "previous", sameWords: true },
+    };
+    const calls: { readonly id: string }[] = [];
+    const reply = (out: unknown) => Object.assign(Promise.resolve({ out, act: "act-1" }), { [Symbol.asyncIterator]: async function* () {} });
+    const stay = {
+      get: () => ({ "$": { revision: "r1" } }),
+      call: async (op: { readonly id: string }) => {
+        calls.push(op);
+        return reply(op.id === publishNote.id ? { publication: "publication:x", as: "pull", number: 1 } : plan);
+      },
+    };
+    const ui = { here: dom.ground, host: dom.host, stay: () => stay, pressed: () => undefined };
+    const editor = () => ({ show(el: HTMLElement) { el.textContent = "rendered guide"; return { unload() {} }; } });
+    const ctx = { has: () => true, use: (service: unknown) => service === fields ? editor : service === surroundings ? { form: "computer" } : ui, now: () => 1000 };
+    openPublishWindow(ctx as never, {} as never, { path: "Guide.md" });
+    const body = dom.win.document.body;
+    const buttons = () => [...body.querySelectorAll("button")];
+    const settle = async () => { for (let i = 0; i < 8; i++) { await Promise.resolve(); dom.flushFrames(); } };
+    await settle();
+    assert.deepEqual(dom.errors.map(String), []);
+    const button = buttons().find(b => b.textContent?.includes(choice));
+    assert.ok(button, choice + " stands in the banner");
+    button!.click();
+    await settle();
+    assert.ok(calls.some(op => op.id === publishNote.id), choice + " publishes");
+    assert.equal(calls.some(op => op.id === settleAttempt.id), choice === "Start anew");
+    assert.deepEqual(dom.errors.map(String), []);
+  }
 });
 
 class MemoryVault implements Files {
