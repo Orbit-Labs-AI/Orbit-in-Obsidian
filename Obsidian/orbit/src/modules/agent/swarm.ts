@@ -179,7 +179,7 @@ export class Swarm {
       if (rows.length >= crewLimits.maxParts) throw crewCannot("parts-limit");
       const request: RequestKey = `request:${digest(JSON.stringify([root, parent, rows.length]))}`;
       const part = tx.create(swarmParts, {
-        root, request, parent, agent, title, depth, state: "working", activity: "", startedAt: tx.now, session: row.session,
+        root, request, parent, agent, title, depth, state: "waiting", activity: "", startedAt: tx.now, session: row.session,
         ...model && { model }, ...thinking && { thinking },
       }, { key: keyOf(root, rows.length) });
       tx.onSaved(() => {
@@ -200,7 +200,7 @@ export class Swarm {
       if (row.run && row.run !== run) throw crewCannot("not-running");
       if (!running(row)) return;
       tx.change(swarmParts, part, {
-        run, ...state && { state, endedAt: tx.now }, ...why && { why }, ...result && { result }, ...activity && { activity },
+        run, state: state ?? "working", ...state && { endedAt: tx.now }, ...why && { why }, ...result && { result }, ...activity && { activity },
         ...cost && { cost: cost.cumulative ? cost : addCost(row.cost ?? null, cost) },
       });
     },

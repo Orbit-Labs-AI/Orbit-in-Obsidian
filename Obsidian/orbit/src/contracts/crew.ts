@@ -1,6 +1,6 @@
 import {
   collection, dialog, flag, key, list, maybe, moment, number, one, operation, orNull, point, Refusal, setting, settingsPart, shape, text, whole, writes,
-  type Contract, type Look, type Of, type Rec, type Words,
+  type Look, type Of, type Rec, type Words,
 } from "../kernel/index.ts";
 import type { State, Why } from "./agent.ts";
 import type { RequestKey } from "./mention.ts";
@@ -17,7 +17,7 @@ export const crewLimits = {
   maxTimeoutMinutes: 240,
 } as const;
 
-const partStates = ["working", "publishing", "answered", "failed", "stopped"] as const satisfies readonly [State, ...State[]];
+const partStates = ["waiting", "working", "publishing", "answered", "failed", "stopped"] as const satisfies readonly [State, ...State[]];
 const partReasons = [
   "expired", "interrupted", "unclear", "unavailable", "limit", "provider",
   "busy", "model", "steps", "time", "changed", "rule", "cut", "no-answer", "not-placed", "signed-out", "program", "tools",
@@ -274,7 +274,6 @@ export const programsSettingsPart = settingsPart({
   feature: "agent.programs",
   name: { zh: "其他 Agent 程序", en: "Other agent programs" },
   icon: "terminal",
-  when: { device: "computer" },
 });
 
 export const swarmDialog = dialog({
@@ -565,14 +564,3 @@ export interface ProgramsHere { list(seen: Pick<Look, "get" | "all">): readonly 
 export const programsHere = point<Record<never, never>, ProgramsHere>({
   id: "agent.programs-here", feature: "agent.programs", name: { zh: "这台电脑上的 Agent 程序", en: "Agent programs on this computer" }, eager: true,
 });
-
-export const crewToBuild = {
-  swarm: {
-    collections: [swarmParts],
-    settings: [atOnce],
-    operations: { listParts, startPart, stopPart, updatePart },
-  },
-  views: {
-    gives: [programsSettingsPart, swarmDialog],
-  },
-} as const satisfies Readonly<Record<string, Partial<Contract>>>;

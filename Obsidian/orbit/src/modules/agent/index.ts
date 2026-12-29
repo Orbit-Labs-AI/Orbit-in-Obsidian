@@ -9,6 +9,8 @@ import { screens } from "../../ui/host.ts";
 import { acp } from "./acp.ts";
 import { admit, checked, itemsOf, trim } from "./admission.ts";
 import { Answers } from "./answers.ts";
+import { drawPrograms } from "./programs-view.ts";
+import { drawSwarm } from "./swarm-view.ts";
 import { drawBounds } from "./bounds.ts";
 import { once } from "./once.ts";
 import { ProgramDriver, Starts } from "./program-driver.ts";
@@ -50,7 +52,9 @@ export default implement(agentModule, async context => {
   const known = new Programs(context), starts = new Starts(), parts = { programs: known, answers, starts };
   return {
     gives: {
+      "agent.programs": drawPrograms,
       "agent.rules": drawBounds,
+      "agent.swarm": drawSwarm(() => context.use(screens).host),
       "agent.on-task": { rows: asked, draw: (screen, stay) => draw({ ...screen, input: { on: (screen.input as { readonly item: Key }).item, done: true } satisfies RequestsShown }, stay) },
       "agent.here": { session: runs.session },
       "agent.answers-here": answers,

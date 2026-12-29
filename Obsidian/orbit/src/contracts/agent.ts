@@ -4,7 +4,7 @@ import {
 } from "../kernel/index.ts";
 import { atOnce, listParts, startPart, stopPart, swarmParts, updatePart, type Crew, type PartWorker } from "./crew.ts";
 import { answerGift, answering, answers, confirmAnswer, dropAnswer, keepAnswer, placeAnswer, viewAnswer } from "./answer.ts";
-import { askProgram, connectProgram, costRecord, disconnectProgram, listPrograms, maxMinutes, noteModels, programKinds, programPaths, programs, programsHere, scanPrograms, type CostRecord } from "./crew.ts";
+import { askProgram, connectProgram, costRecord, disconnectProgram, listPrograms, maxMinutes, noteModels, programKinds, programPaths, programs, programsHere, programsSettingsPart, scanPrograms, swarmDialog, type CostRecord } from "./crew.ts";
 import { below, comments, threads } from "./comment.ts";
 import { tasks } from "./task.ts";
 import type { Reader } from "./context.ts";
@@ -275,7 +275,9 @@ export const agentModule = contract({
     give(drivers, { id: "agent.program-pi", feature: "agent.programs", data: { agent: "pi", sends: askProgram } }),
     give(programsHere, { id: "agent.programs-now", feature: "agent.programs", data: {} }),
     give(requestsView, { id: "agent.requests-here", feature: "agent.progress", data: {} }),
+    programsSettingsPart,
     settingsPart({ id: "agent.rules", feature: "agent.rules", name: { zh: "Agent 可以做什么", en: "What agents may do" }, icon: "shield-check" }),
+    swarmDialog,
   ],
 });
 
