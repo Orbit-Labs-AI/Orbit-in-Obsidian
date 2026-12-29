@@ -30,16 +30,22 @@ const box = () => {
     sendBottom: one?.querySelector<HTMLElement>(".orbit-composer-foot button:last-child")?.getBoundingClientRect().bottom ?? 0,
   };
 };
+type Box = Awaited<ReturnType<typeof box>>;
 const words = async () => (await hand.run(box)).words;
 const strip = async () => (await hand.run(box)).strip;
+const untilBox = async (label: string, holds: (state: Box) => boolean) => {
+  let state = await hand.run(box);
+  for (const end = Date.now() + 8000; Date.now() < end; await new Promise(done => setTimeout(done, 60))) { if (holds(state)) return; state = await hand.run(box); }
+  throw new Error(`${label}: ${JSON.stringify(state).slice(0, 600)}`);
+};
 const at = async (label: string, wanted: string, read: () => string | Promise<string>) => {
   let is = "";
-  for (const end = Date.now() + 4000; Date.now() < end; await new Promise(done => setTimeout(done, 50))) if ((is = await hand.run(read)) === wanted) return;
+  for (const end = Date.now() + 4000; Date.now() < end; await new Promise(done => setTimeout(done, 50))) if ((is = await read()) === wanted) return;
   assert.equal(is, wanted, label);
 };
 const line = async (label: string, wanted: string) => {
   let is = "";
-  for (const end = Date.now() + 4000; Date.now() < end; await new Promise(done => setTimeout(done, 50))) if ((is = await hand.run(strip)).startsWith(wanted)) return;
+  for (const end = Date.now() + 4000; Date.now() < end; await new Promise(done => setTimeout(done, 50))) if ((is = await strip()).startsWith(wanted)) return;
   assert.equal(is, wanted, label);
 };
 const listed = async (label: string, test: (rows: readonly string[]) => boolean) => {
@@ -49,7 +55,6 @@ const listed = async (label: string, test: (rows: readonly string[]) => boolean)
 };
 const letters = async (text: string) => { for (const one of text) await hand.type(one); };
 const key = (name: "ArrowDown" | "ArrowRight" | "Enter" | "Escape" | "Backspace" | "Tab", modifiers = 0) => hand.key(name, name, { ArrowDown: 40, ArrowRight: 39, Enter: 13, Escape: 27, Backspace: 8, Tab: 9 }[name], modifiers);
-const inField = async () => (await hand.run(box)).focused;
 const terms = () => (window as any).asked.map(({ terms: { model, account } }: any) => [model, account]);
 const byline = () => document.querySelectorAll<HTMLElement>(".orbit-thread [data-entry]")[1]!.innerText;
 const clear = async () => { await hand.key("a", "KeyA", 65, process.platform === "darwin" ? 4 : 2); await key("Backspace"); await at("empty", "", words); };
@@ -81,7 +86,7 @@ const pictures = async (name: string, open?: () => Promise<void>) => {
 
 const newBox = async () => {
   await hand.run(() => (window as any).app.commands.executeCommandById("orbit:comment.open-new"));
-  await hand.until("the box", async () => (await hand.run(box)).focused);
+  await untilBox("the box", ({ focused }) => focused);
 };
 const clickField = async () => { const { field } = await hand.run(box); await hand.click(field!.x, field!.y); };
 const openBox = async () => {
@@ -116,8 +121,8 @@ const references: readonly (readonly [string, () => Promise<void>])[] = [
     await hand.picture("sentences");
     await key("ArrowDown");
     await key("Enter");
-    await hand.until("the sentence alone", async () => (await hand.run(box)).words.includes("Three boats came in."));
-    assert.equal(await hand.run(strip), "");
+    await untilBox("the sentence alone", ({ words }) => words.includes("Three boats came in."));
+    assert.equal(await strip(), "");
     assert.equal(await hand.run(async () => {
       const { vault } = (window as any).app;
       return vault.read(vault.getAbstractFileByPath("Notes/Tide.md"));
@@ -145,7 +150,7 @@ const list: readonly (readonly [string, () => Promise<void>])[] = [
     await listed("open", all => all.length > 0);
     await key("Escape");
     await listed("closed by Escape", all => !all.length);
-    assert.equal(await hand.run(words), "meet @");
+    assert.equal(await words(), "meet @");
     assert.ok((await hand.run(box)).there, "the box stays");
     await clear();
     await letters("meet @ noon");
@@ -158,7 +163,7 @@ const list: readonly (readonly [string, () => Promise<void>])[] = [
     await listed("pinyin", all => all.length === 1 && all[0]!.startsWith("潮汐表"));
     const point = await hand.run(() => { const { left, top, height } = document.querySelector(".suggestion-container .suggestion-item")!.getBoundingClientRect(); return { x: left + 40, y: top + height / 2 }; });
     await hand.click(point.x, point.y);
-    await hand.until("link", async () => { const { doc, words } = await hand.run(box); return doc.trim() === "请看[[潮汐表]]" || words.includes("潮汐表"); });
+    await untilBox("link", ({ doc, words }) => doc.trim() === "请看[[潮汐表]]" || words.includes("潮汐表"));
     await at("no agent above Send", "", strip);
   }],
   ["the right arrow goes into a note and takes one of its headings", async () => {
@@ -171,7 +176,7 @@ const list: readonly (readonly [string, () => Promise<void>])[] = [
     await letters("night");
     await listed("one heading", all => all.length === 1 && all[0]!.startsWith("Night rate"));
     await key("Enter");
-    await hand.until("heading link", async () => (await hand.run(box)).words.includes("Night rate"));
+    await untilBox("heading link", ({ words }) => words.includes("Night rate"));
   }],
   ["a finger takes a row", async () => {
     await clear();
@@ -221,7 +226,7 @@ const choosing: typeof list = [
     const large = await hand.run(() => { const all = [...document.querySelectorAll<HTMLElement>("[role=radio], [role=option], [role=menuitemradio]")].filter(one => one.innerText.trim() === "Large" && one.getClientRects().length); const { left, top, width, height } = all.at(-1)!.getBoundingClientRect(); return { x: left + width / 2, y: top + height / 2 }; });
     await hand.click(large.x, large.y);
     await line("chosen", "Large Model default on your Sample account");
-    await hand.until("the field again", inField);
+    await untilBox("the field again", ({ focused }) => focused);
     await letters(" And @al");
     await listed("open", all => all.length > 0);
     await key("Enter");
@@ -248,7 +253,7 @@ const typing: typeof list = [
     for (let turn = 0; turn < 4 && await hand.run(() => (document.activeElement as HTMLElement).innerText.trim()) !== "Large"; turn++) await key("ArrowDown");
     await key("Enter");
     await line("chosen", "Large Model default on your Sample account");
-    await hand.until("the field again", inField);
+    await untilBox("the field again", ({ focused }) => focused);
     await letters("or @al");
     await listed("open", all => all.length > 0);
     await key("Enter");
@@ -267,7 +272,7 @@ const typing: typeof list = [
     await hand.until("said", shows, "so nothing was sent. Look at them");
     await line("the line names the other account", "Large Model default on your Sample account “Work”");
     assert.deepEqual(await hand.run(() => [(window as any).asked.length, document.querySelectorAll(".orbit-thread [data-entry]").length]), [0, 0]);
-    assert.equal(await hand.run(words), "how many or @AlphainO boats?");
+    assert.equal(await words(), "how many or @AlphainO boats?");
     await pictures("changed");
     await clickField();
     await key("Enter", mod);
@@ -316,7 +321,7 @@ const sending: typeof list = [
     await hand.type("@AlphainO is only text here");
     await listed("a pasted name opens no list", all => !all.length);
     await line("pasted", "AlphainO is only named and won’t be asked.");
-    await hand.until("the button stays in sight", async () => { const { cardBottom, sendBottom } = await hand.run(box); return sendBottom <= cardBottom; });
+    await untilBox("the button stays in sight", ({ cardBottom, sendBottom }) => sendBottom <= cardBottom);
     await hand.press("reply", "Reply");
     await hand.until("the reply", () => document.querySelectorAll(".orbit-thread [data-entry]").length === 5);
     assert.equal(await hand.run(() => (window as any).asked.length), 2);

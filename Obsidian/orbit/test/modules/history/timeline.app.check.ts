@@ -22,13 +22,14 @@ try {
   for (const [index, text] of drafts.entries()) {
     await writeFile(join(app.vault, path), text);
     await git(["add", path]);
-    await git(["commit", "-qm", "draft " + (index + 1)], `2026-12-29T0${index + 9}:00:00 +0000`);
+    await git(["commit", "-qm", "draft " + (index + 1)], `2026-12-29T${String(index + 9).padStart(2, "0")}:00:00 +0000`);
     tips.push(await git(["rev-parse", "HEAD"]));
   }
   const first = tips[0]!, second = tips[1]!;
 
   await app.launch({ enableOrbit: true });
   await pastFirstPage(hand);
+  await app.host.cdp!.send("Emulation.setDeviceMetricsOverride", { width: 800, height: 800, deviceScaleFactor: 1, mobile: false });
   await hand.run(asked => {
     const { app } = window as any;
     app.workspace.leftSplit.collapse();
@@ -43,15 +44,20 @@ try {
   }, first, second);
   await hand.picture("timeline");
 
-  await hand.clickOn('.orbit-page [data-id="git:' + first + '"]');
-  await hand.until("the first version is compared", () => document.querySelector<HTMLElement>(".orbit-page")?.innerText.includes("Alpha line.") ?? false);
+  const compare = async (version: string, added: string) => {
+    await hand.reach("open Git version " + version, id => document.querySelector('.orbit-page [data-id="git:' + id + '"]'), version);
+    await hand.until("the comparison shows " + added, line => [...document.querySelectorAll<HTMLElement>('.orbit-page [data-id^="edit:"]')]
+      .some(row => row.innerText.includes(line)), added);
+  };
+  await compare(first, "Alpha line.");
   await hand.until("the restore control is offered", () => [...document.querySelectorAll<HTMLElement>(".orbit-page button, .orbit-page [role=button]")]
     .some(one => one.innerText.trim() === "Restore this version"));
   await hand.picture("diff-and-restore");
-  const rows = await hand.run(() => [...document.querySelectorAll<HTMLElement>(".orbit-page [data-id]")].map(row => row.dataset["id"]));
-  assert.ok(rows.includes("git:" + second), JSON.stringify(rows));
+  await hand.reach("Back to the timeline", () => [...document.querySelectorAll<HTMLElement>(".orbit-page button, .orbit-page [role=button]")]
+    .find(one => one.innerText.trim() === "Back"));
+  await compare(second, "Beta line.");
   assert.deepEqual(app.host.consoleErrors.slice(0, 3), []);
-  console.log("history.note-timeline: three Git versions an hour apart are listed, the first is compared, the restore control is offered.");
+  console.log("history.note-timeline: compare the first Git version, see Restore, go back and compare the second version.");
 } catch (error) {
   if (app.host.cdp) await hand.picture("failure");
   throw error;
