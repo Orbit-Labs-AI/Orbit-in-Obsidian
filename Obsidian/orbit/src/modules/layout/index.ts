@@ -6,10 +6,10 @@ import {
 } from "../../contracts/layout.ts";
 import { pagePrivacy } from "../../contracts/document.ts";
 import { implement, leaving, Refusal, updateSettings, views, ways, type Speaker, type Stay } from "../../kernel/index.ts";
-import { fill, screens, type Words } from "../../ui/index.ts";
+import { fill, screens, state, type Words } from "../../ui/index.ts";
 import { collectMenuEntries, orderRibbonEntries, type DeclaredWay } from "./chrome.ts";
 import { layoutFeedback } from "./feedback.ts";
-import { availableOffers, drawLayoutOffers, layoutNotice, openedNotice, restoredNotice, tabsName, waiting } from "./offers.ts";
+import { availableOffers, drawLayoutOffers, layoutNotice, localTabs, openedNotice, restoredNotice, tabsName, waiting } from "./offers.ts";
 import { sideTabs } from "./panels.ts";
 import { createStatusBarHost } from "./status-bar.ts";
 import { clampScale, isActiveDeviceWidth, pixelsToScale, resolveTextWidth, scaleToPixels } from "./text-width.ts";
@@ -107,13 +107,22 @@ export default implement(layoutModule, (context, caller) => {
     return opened;
   };
 
+  const refused = state(false);
+  const carriesTabs = () => !inTeam && context.privateCarried && !refused.value;
   const flushTabHandoff = async (actor: Speaker = mine()) => {
-    if (!host?.getOpenMarkdownTabs || !actor.may(saveTabHandoff).yes) return;
+    if (inTeam || !host?.getOpenMarkdownTabs) return;
+    if (!actor.may(saveTabHandoff).yes) { refused.value = true; return; }
     const raw = host.getOpenMarkdownTabs();
     const clean = sanitizeTabPaths(raw.paths, raw.active, path => !isShared(path), 40);
     const prev = context.get(tabHandoff, handoffKey(context.me, context.device));
-    if (prev && JSON.stringify(prev.paths) === JSON.stringify(clean.paths) && (prev.active ?? null) === clean.active) return;
-    await actor.call(saveTabHandoff, { deviceName: host.deviceName ?? context.device, form: desktop ? "computer" : "phone", paths: [...clean.paths], active: clean.active });
+    if (prev?.$.private && !refused.value && JSON.stringify(prev.paths) === JSON.stringify(clean.paths) && (prev.active ?? null) === clean.active) return;
+    try {
+      const { out } = await actor.call(saveTabHandoff, { deviceName: host.deviceName ?? context.device, form: desktop ? "computer" : "phone", paths: [...clean.paths], active: clean.active });
+      refused.value = !out.saved;
+    } catch (error) {
+      refused.value = true;
+      if (!(error instanceof Refusal && error.reason === "private")) throw error;
+    }
   };
 
   const recordLiveTabs = () => {
@@ -175,7 +184,7 @@ export default implement(layoutModule, (context, caller) => {
       syncTextWidthVisuals(false);
     },
     onNoteWidthChange: () => { syncTextWidthVisuals(false); },
-    onIdleBlur: () => { void flushTabHandoff().catch(() => {}); },
+    onIdleBlur: () => { context.work.once("handoff", "now", flushTabHandoff); },
   });
 
   context.hear(leaving, async (_value, actor) => { await flushTabHandoff(actor); });
@@ -212,10 +221,8 @@ export default implement(layoutModule, (context, caller) => {
     }));
   };
   const listPendingTabs = () => {
-    if (inTeam) return [];
-    const lastApplied = readDevice().lastAppliedTabsAt ?? "";
-    return [...context.all(tabHandoff)]
-      .filter(row => row.person === context.me && row.device !== context.device && row.paths.length > 0 && (!lastApplied || (row.savedAt ?? "") > lastApplied))
+    if (!carriesTabs()) return [];
+    return waiting(context, context.device, desktop, context.get(deviceState, context.device), [], [...context.all(tabHandoff)]).tabs
       .map(row => ({ snapshotKey: row.key, fromDevice: row.device, fromDeviceName: row.deviceName, paths: [...row.paths], active: row.active ?? null, savedAt: row.savedAt ?? null }));
   };
 
@@ -263,8 +270,8 @@ export default implement(layoutModule, (context, caller) => {
       listTeamLayouts: () => ({ offers: listOffers(), dismissedIds: [...readDevice().dismissedTeamTemplates], canRestorePrevious: Boolean(readDevice().priorSidebars) }),
       openDeviceTabs: {
         run: async (input, turn) => {
-          const record = context.get(tabHandoff, input.snapshotKey);
-          if (!record) throw new Refusal("missing-snapshot", openDeviceTabs.refuses!["missing-snapshot"]!);
+          const record = carriesTabs() && turn.get(tabHandoff, input.snapshotKey);
+          if (!record || !record.$.private || record.person !== context.me || record.device === context.device) throw new Refusal("missing-snapshot", openDeviceTabs.refuses!["missing-snapshot"]!);
           const mode = input.mode ?? "append";
           if (mode === "replace") await checkGuards();
           const layout = host?.getWorkspaceLayout?.() ?? null, { lastAppliedTabsAt } = readDevice();
@@ -326,8 +333,10 @@ export default implement(layoutModule, (context, caller) => {
       saveTabHandoff: (tx, input) => {
         const key = handoffKey(context.me, context.device);
         const values = { person: context.me, device: context.device, deviceName: input.deviceName, form: input.form, paths: [...input.paths], active: input.active ?? null, savedAt: tx.now };
-        if (tx.get(tabHandoff, key)) tx.change(tabHandoff, key, values);
-        else tx.create(tabHandoff, values, { key });
+        const current = tx.get(tabHandoff, key);
+        if (current && !current.$.private) return { saved: false };
+        if (current) tx.change(tabHandoff, key, values);
+        else tx.create(tabHandoff, values, { key, private: true });
         return { saved: true };
       },
       setRibbonPrefs: (tx, input) => {
@@ -376,14 +385,18 @@ export default implement(layoutModule, (context, caller) => {
       },
     },
     gives: {
-      [dialogOffers.id]: drawLayoutOffers({ device: context.device, host, act: async (operation, input, { event }) => { const press = ui?.pressed(event); await mine().call(operation, input, press ? { press } : undefined); } }),
-      [offersPart.id]: (_stay, show) => show([{ kind: "act", id: openOffers.id, act: { by: openOffers, input: {}, name: dialogOffers.name, icon: "layout-panel-left" } }]),
+      [dialogOffers.id]: drawLayoutOffers({ device: context.device, host, carriesTabs, act: async (operation, input, { event }) => { const press = ui?.pressed(event); await mine().call(operation, input, press ? { press } : undefined); } }),
+      [offersPart.id]: (_stay, show) => refused.subscribe(() => show([
+        { kind: "act", id: openOffers.id, act: { by: openOffers, input: {}, name: dialogOffers.name, icon: "layout-panel-left" } },
+        ...carriesTabs() ? [] : [{ kind: "says" as const, id: "layout.local-tabs", says: { zh: localTabs[0], en: localTabs[1] }, places: {} }],
+      ])),
       [statusOffers.id]: (stay: Stay, show: (state: { readonly words: string }) => void) => {
         const tell = () => {
-          const { tabs } = waiting(stay, context.device, desktop, context.get(deviceState, context.device), [], [...context.all(tabHandoff)]);
+          const { tabs } = waiting(stay, context.device, desktop, context.get(deviceState, context.device), [], carriesTabs() ? [...context.all(tabHandoff)] : []);
           show({ words: tabs[0] ? inWords(tabsName(tabs[0])) : "" });
         };
         for (const kind of [deviceState, tabHandoff]) stay.live(kind, {}, tell);
+        stay.leaving(refused.subscribe(tell));
       },
       [statusTextWidth.id]: (stay: Stay, show: (state: { readonly words: string; readonly tone?: "quiet" | "attention" }) => void) => {
         textWidthShow = show;

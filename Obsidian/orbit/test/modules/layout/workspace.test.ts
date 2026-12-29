@@ -32,7 +32,7 @@ import {
   planDefaultRightTab,
   refusesSideLeaf,
 } from "../../../src/modules/layout/workspace.ts";
-import { Hub } from "../../kit/world/carriers.ts";
+import { carrier, Hub } from "../../kit/world/carriers.ts";
 import { Device, World } from "../../kit/world/world.ts";
 
 function fakeScreens(getOrbit: () => Orbit): Screens {
@@ -491,6 +491,78 @@ describe("after the start is over", { tags: ["layout.account-tabs", "layout.side
 });
 
 describe("cross-device tab handoff", { tags: ["layout.account-tabs"] }, () => {
+  it("only the same person's other device sees private handoffs; a later team sees no note in the shared log", async () => {
+    const world = new World(112), hub = new Hub(world), fake = createFakeWorkspaceHost({ openPaths: ["Notes/First.md"] });
+    const a = await bootDevice(world, fake), b = await bootDevice(world, createFakeWorkspaceHost());
+    for (const path of ["Notes/First.md", "Notes/Second.md"]) {
+      fake.setOpenPaths([path], path);
+      fake.triggerLayoutChange();
+      fake.triggerIdleBlur();
+      await world.finish(a.orbit.still());
+      const logs = (prefix: string) => a.dev.disk.names().filter(name => name.startsWith(prefix)).map(name => a.dev.disk.peek(name)).join("\n");
+      assert.doesNotMatch(logs("log/"), /Notes\/|layout\.save-tab-handoff/);
+      assert.ok(logs("private/log/").includes(path));
+      await world.finish(hub.meet(a.dev, "sync"));
+      await world.finish(hub.meet(b.dev, "sync"));
+      await world.finish(b.orbit.store.look());
+      const { snapshots } = (await world.finish(b.orbit.me.call(listDeviceTabs, {}))).out;
+      assert.deepEqual(snapshots.map(one => one.paths), [[path]]);
+    }
+    const [key] = [...b.orbit.me.all(tabHandoff)].map(row => row.key);
+    await world.finish(a.orbit.close());
+    await world.finish(b.orbit.close());
+    const workspace = { kind: "team" as const, name: "Crew" };
+    const owner = await bootDevice(world, fake, { device: a.dev, workspace });
+    await world.finish(owner.orbit.close());
+    await world.finish(hub.meet(a.dev, "sync"));
+    const other = new Device(world, [], "colleague");
+    await world.finish(hub.meet(other, "sync"));
+    const { orbit } = await bootDevice(world, createFakeWorkspaceHost(), { device: other, workspace });
+    assert.equal([...orbit.me.all(tabHandoff)].length, 0);
+    assert.deepEqual((await world.finish(orbit.me.call(listDeviceTabs, {}))).out.snapshots, []);
+    assert.equal(orbit.me.may(openDeviceTabs, { snapshotKey: key! }).yes, false);
+    await world.finish(orbit.close());
+  });
+
+  it("a shared row at the same key is never reused for a private handoff", async () => {
+    const world = new World(121), fake = createFakeWorkspaceHost({ openPaths: ["Notes/New.md"] });
+    const { orbit, dev } = await bootDevice(world, fake);
+    const key = `${orbit.person}--${orbit.store.device}`;
+    await world.finish(orbit.store.commit({ by: { person: orbit.person }, via: "sync", op: saveTabHandoff.id, do: [{
+      in: tabHandoff.id, id: key, made: true, seen: [], set: { key, person: orbit.person, device: orbit.store.device, deviceName: "Desk", form: "computer", paths: ["Old.md"] },
+    }] }));
+    await world.finish(orbit.leaving());
+    assert.deepEqual(orbit.me.get(tabHandoff, key)?.paths, ["Old.md"]);
+    assert.ok(!dev.disk.names().some(name => dev.disk.peek(name)?.includes("Notes/New.md")));
+    await world.finish(orbit.close());
+  });
+
+  it("Git alone keeps tabs local and offers none, even after switching from Sync", async () => {
+    const world = new World(117), route = { ...carrier(() => false), kind: "obsidian-sync" as "obsidian-sync" | "git" };
+    const dev = new Device(world, [], "me", { carrier: route }), fake = createFakeWorkspaceHost({ openPaths: ["Notes/Here.md"] });
+    const { orbit } = await bootDevice(world, fake, { device: dev });
+    const other = await bootDevice(world, createFakeWorkspaceHost({ openPaths: ["Notes/There.md"] }));
+    const hub = new Hub(world);
+    await world.finish(other.orbit.leaving());
+    await world.finish(hub.meet(other.dev, "sync"));
+    await world.finish(hub.meet(dev, "sync"));
+    await world.finish(orbit.store.look());
+    assert.equal((await world.finish(orbit.me.call(listDeviceTabs, {}))).out.snapshots.length, 1);
+    route.kind = "git";
+    const settings: Line[] = [];
+    orbit.me.items(settingsParts, items => items.find(item => item.id === "layout.window")?.code?.(orbit.me, lines => settings.push(...lines)));
+    assert.ok(settings.some(line => line.kind === "says" && line.says.en === "Open tabs stay on this device."));
+    fake.triggerLayoutChange();
+    await world.finish(orbit.leaving());
+    await world.finish(orbit.still());
+    assert.deepEqual((await world.finish(orbit.me.call(listDeviceTabs, {}))).out.snapshots, []);
+    assert.ok([...orbit.me.all(deviceState)].some(row => row.openTabs.includes("Notes/Here.md")));
+    assert.ok(!dev.disk.names().some(name => name.startsWith("log/") && dev.disk.peek(name)?.includes("Notes/Here.md")));
+    assert.ok(dev.disk.names().some(name => name.startsWith("private/log/") && dev.disk.peek(name)?.includes("Notes/Here.md")));
+    await world.finish(other.orbit.close());
+    await world.finish(orbit.close());
+  });
+
   it("writes compact non-private tabs only on leave/idle and offers append or guarded replace", async () => {
     const world = new World(24);
     const fakeA = createFakeWorkspaceHost({

@@ -10,6 +10,8 @@ import {
 import { changes, notesOf, sideTabs, sketchOf, typesOf, withStartup, type Naming } from "./panels.ts";
 import { applyTeamToLayout } from "./workspace.ts";
 
+export const localTabs: Words = ["打开的标签页只保留在这台设备上。", "Open tabs stay on this device."];
+
 const w = {
   offer: ["团队的窗口布局", "Your team's window layout"],
   former: ["你原来的窗口布局", "Your former window layout"],
@@ -73,7 +75,7 @@ export function waiting(stay: Pick<Stay, "me" | "workspace">, device: string, de
   const inTeam = stay.workspace.kind === "team", applied = own?.lastAppliedTabsAt ?? "";
   return {
     offers: inTeam && desktop ? availableOffers(offers, own?.dismissedTeamTemplates ?? []) : [],
-    tabs: inTeam ? [] : tabs.filter(one => one.person === stay.me && one.device !== device && one.paths.length > 0 && (!applied || (one.savedAt ?? "") > applied)).sort((a, b) => latest(a.savedAt, b.savedAt)),
+    tabs: inTeam ? [] : tabs.filter(one => one.$.private && one.person === stay.me && one.device !== device && one.paths.length > 0 && (!applied || (one.savedAt ?? "") > applied)).sort((a, b) => latest(a.savedAt, b.savedAt)),
   };
 }
 
@@ -84,7 +86,7 @@ type Matter = { readonly key: string; readonly name: Words; readonly icon: strin
 );
 
 /** `act` calls an operation for the person after the dialog has closed, as the Undo of a message does. */
-export function drawLayoutOffers({ device, host, act }: { readonly device: string; readonly host: LayoutHost | undefined; readonly act: <I>(operation: Operation<I, any, any>, input: I, from: From) => Promise<unknown> }): Draw {
+export function drawLayoutOffers({ device, host, carriesTabs, act }: { readonly carriesTabs: () => boolean; readonly device: string; readonly host: LayoutHost | undefined; readonly act: <I>(operation: Operation<I, any, any>, input: I, from: From) => Promise<unknown> }): Draw {
   return (screen, stay) => {
     mount(screen, stay, surface => {
       const { ground } = surface, inTeam = stay.workspace.kind === "team", desktop = host?.desktop ?? true;
@@ -96,7 +98,7 @@ export function drawLayoutOffers({ device, host, act }: { readonly device: strin
         called: type => host?.viewName?.(type) ?? null, has: path => host?.hasNote?.(path) ?? true,
       }));
       const matters = derived((): readonly Matter[] => {
-        const { offers, tabs } = waiting(stay, device, desktop, own.value, layouts.value, handed.value), sidebars = desktop ? own.value?.priorSidebars : undefined;
+        const { offers, tabs } = waiting(stay, device, desktop, own.value, layouts.value, carriesTabs() ? handed.value : []), sidebars = desktop ? own.value?.priorSidebars : undefined;
         return [
           ...offers.map((offer): Matter => ({ key: `offer:${offer.id}`, name: offerName(offer), icon: "layout-panel-left", is: "offer", offer })),
           ...tabs.map((tab): Matter => ({ key: `tabs:${tab.key}`, name: tabsName(tab), icon: tab.form === "phone" ? "smartphone" : "monitor", is: "tabs", tab })),
@@ -172,7 +174,7 @@ export function drawLayoutOffers({ device, host, act }: { readonly device: strin
       const choose = (one: Matter) => () => { chosen.value = one.key; };
       return () => {
         const matter = shown.value;
-        if (!matter) return h(EmptyState, { density: "inline", reason: !inTeam ? w.emptySolo : desktop ? w.emptyTeam : w.emptyPhone });
+        if (!matter) return h(EmptyState, { density: "inline", reason: inTeam ? desktop ? w.emptyTeam : w.emptyPhone : carriesTabs() ? w.emptySolo : localTabs });
         const { says, sketch, acts } = matter.is === "offer" ? offerDrawn(matter) : matter.is === "former" ? formerDrawn(matter) : tabsDrawn(matter);
         const others = matters.value.filter(one => one !== matter);
         const endLabel = (one: Matter): Words => one.is === "offer" ? anotherOfferLabel(one.offer) : one.name;
