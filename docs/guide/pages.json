@@ -1236,7 +1236,7 @@
           "zh": "选择格式",
           "for": "everybody",
           "from": [],
-          "owns": ["export.word"],
+          "owns": ["export.word", "export.markdown", "export.markdown-copy", "export.markdown-look"],
           "says": "PDF to hand on, Word to go on writing. Once Markdown can be chosen it joins here, and the page is called Make a PDF, Word or Markdown file, 导出 PDF、Word 或 Markdown.",
           "platforms": "PDF needs a computer until content-40 is repaired; Word opens on tablet and phone too. Say what was tried."
         },
@@ -2449,9 +2449,10 @@
           ],
           "owns": [
             "identity.agents",
-            "alphaino.program"
+            "alphaino.program",
+            "agent.rules"
           ],
-          "says": "On which device each one runs, and which answers your other devices."
+          "says": "On which device each agent runs, which of your other devices may ask it to reply, and how to withdraw permission."
         },
         {
           "id": "may",
@@ -3168,7 +3169,8 @@
             "history"
           ],
           "owns": [
-            "history.highlight-diff"
+            "history.highlight-diff",
+            "history.restore"
           ],
           "says": "One passage or all of it; what was written since stays findable."
         },

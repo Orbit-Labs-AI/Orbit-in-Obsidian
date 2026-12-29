@@ -234,16 +234,32 @@ export interface NumbersPart { readonly part: "numbers"; readonly items: readonl
 export interface OutlinePart { readonly part: "outline"; readonly items: readonly { readonly id: string; readonly text: string; readonly level: number; readonly line: number }[] }
 export interface ButtonPart { readonly part: "button"; readonly label: string; readonly act: Act; readonly says: string }
 export interface FormPart { readonly part: "form"; readonly fields: readonly Asked[]; readonly label: string; readonly act: Act; readonly says: string }
+export interface VoteOption {
+  readonly id: string;
+  readonly text: string;
+  readonly votes: number;
+  readonly mine: boolean;
+  readonly won: boolean;
+  readonly out?: boolean;
+  readonly voters?: readonly string[];
+  readonly act?: Act;
+  readonly undo?: Act;
+}
 export interface VotePart {
   readonly part: "vote";
   readonly question: string;
-  /** Alone nobody votes: no counts, one press settles it. */
+  readonly revision?: Revision;
   readonly votes: boolean;
-  readonly options: readonly { readonly id: string; readonly text: string; readonly votes: number; readonly mine: boolean; readonly won: boolean; readonly act?: Act }[];
+  readonly several?: boolean;
+  readonly tallyShown?: boolean;
+  readonly ballotCount?: number;
+  readonly archivedNote?: true;
+  readonly options: readonly VoteOption[];
   readonly state: { readonly id: "draft" | "open" | "ended" | "decided" | "archived"; readonly text: Said };
   readonly facts: readonly Said[];
   readonly withdraw?: Act;
-  readonly open: { readonly act: Act; readonly label: string; readonly first: boolean };
+  readonly withdrawUndo?: Act;
+  readonly open?: { readonly act: Act; readonly label: string; readonly first: boolean };
 }
 export type BlockPart = ListPart | ChartPart | NumbersPart | OutlinePart | ButtonPart | FormPart | VotePart;
 
@@ -475,7 +491,7 @@ export const componentModule = contract({
   needs: [docmodelModule], collections: [blockDrafts],
   operations: { addRow, checkBlocks, dropDraft, getBlock, keepDraft, listKinds },
   points: [kinds, acts, nameSources],
-  gives: [addRowAct, ownNotes, orbitFence],
+  gives: [addRowAct, ownNotes, choiceFence, decisionFence, orbitFence],
   skill: {
     zh: "需要会自己更新、能勾选、能点或能填的内容时，在笔记里写一个 orbit 块：第一行是“种类: 标题”，其余每行一项“名称: 值”，不嵌套。先用 component.list-kinds 看有哪些种类和写法，写完用 component.check 检查。普通文字、表格和列表照常写 Markdown。",
     en: "Where a note needs something that stays up to date, is ticked, pressed or filled in, write an orbit block: the first line is `kind: title`, each further line one fact `name: value`, never nested. See component.list-kinds for the kinds and their lines, and run component.check afterwards. Prose, tables and lists stay plain Markdown.",

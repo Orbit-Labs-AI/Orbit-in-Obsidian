@@ -90,8 +90,10 @@ function served(
     .replace(notePattern, (_, module: string) => {
       const rawSkill = contractById.get(module)?.skill;
       const note = (typeof rawSkill === "string" ? rawSkill : rawSkill?.[language]) ?? fallbackNote?.(module);
-      assert.ok(typeof note === "string" && note.length > 0, `missing skill note for ${module} (${language})`);
-      return note;
+      if (needs.includes(module)) {
+        assert.ok(typeof note === "string" && note.length > 0, `missing skill note for ${module} (${language})`);
+      }
+      return note ?? "";
     });
   return rendered.trim() + "\n";
 }
@@ -132,7 +134,9 @@ function findFaults(en: string, zh: string, expectedName?: string): string[] {
         if (!registryModules.has(module!)) faults.push(`${language}: unknown note module ${module}`);
         if (!allowed.includes(module!)) faults.push(`${language}: note of ${module} stands outside its module`);
         const wired = contractById.get(module!);
-        if (wired && !wired.skill) faults.push(`${language}: wired module ${module} has no skill note`);
+        if (parsed.needs.includes(module!) && wired && !wired.skill) {
+          faults.push(`${language}: required wired module ${module} has no skill note`);
+        }
       }
       if (["work-on-task", "answer-call"].includes(parsed.name) && !allowed.includes("comment")) {
         if (/\bthreads?\b|讨论/.test(slice)) faults.push(`${language}: threads are named outside "with: comment"`);

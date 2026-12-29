@@ -13,7 +13,8 @@ import { still } from "../../shared/block/still.ts";
 import { find as findName, words } from "../../shared/block/words.ts";
 import { parse } from "../../shared/markdown/parser.ts";
 import { find as findPlace, type Place } from "../../shared/markdown/place.ts";
-import { blockBody, headingsOf, isOrbitCode, orbitBlocksOf, placeFor, type BlockRegistry } from "./world.ts";
+import { readOldBlock } from "./old.ts";
+import { blockBody, blockFenceOf, componentBlocksOf, headingsOf, isComponentCode, placeFor, type BlockRegistry } from "./world.ts";
 
 type CheckInput = Of<typeof checkBlocks.input>;
 type CheckOutput = Of<typeof checkBlocks.output>;
@@ -156,13 +157,20 @@ export function createAgentOperations(context: Context, registry: BlockRegistry,
       const note = await notes.read(input.file, eye);
       const tree = parse(note.text);
       const here = registry.here({ note: note.path, archived: archivedPath(note.path), language: lang });
-      const blocks = orbitBlocksOf(tree).slice(0, blockLimits.blocks).map(block => {
-        const body = blockBody(tree, block);
+      const blocks = componentBlocksOf(tree).slice(0, blockLimits.blocks).map(block => {
+        const fence = blockFenceOf(block) ?? "orbit";
+        const rawBody = blockBody(tree, block);
+        const translated = fence === "orbit" ? { block: rawBody } : readOldBlock(fence, rawBody);
+        const extra: Finding[] = block.closed ? [] : [{ line: 1, from: 0, to: 0, code: "line", level: "wrong", says: unclosedFence }];
+        if (!translated) {
+          const invalid: Finding = { line: 1, from: 0, to: rawBody.length, code: "value", level: "wrong", says: words("This old decision block has an invalid ID. Check its id.", "这个旧决策块里的编号格式不对，请检查 id。") };
+          return { at: placeFor(tree, block), kind: "decision", title: "", findings: formatFindings([...extra, invalid], lang) };
+        }
+        const body = translated.block;
         const reading = read(body, registry.knows(workspace), false);
         const world = registry.worldFor({ tree, file: note.path, since: note.version, blockOffset: tree.locate(block).from, here });
         const placed = reading.kind ? place(reading, here, world) : null;
         const baseFindings = placed?.findings ?? reading.findings;
-        const extra: Finding[] = block.closed ? [] : [{ line: 1, from: 0, to: 0, code: "line", level: "wrong", says: unclosedFence }];
         const findings = [...extra, ...(reading.kind ? baseFindings : withOffModule(body, baseFindings, registry, workspace))];
         return {
           at: placeFor(tree, block),
@@ -190,9 +198,16 @@ export function createAgentOperations(context: Context, registry: BlockRegistry,
       const found = findPlace(tree, localPlace, !input.since || input.since === note.version);
       if (found.state === "gone" || found.state === "unsure") throw new Refusal("gone", goneBlock);
       const block = found.at.blocks[0];
-      if (!isOrbitCode(block)) throw new Refusal("no-block", noBlock);
+      if (!isComponentCode(block)) throw new Refusal("no-block", noBlock);
 
-      const body = blockBody(tree, block);
+      const fence = blockFenceOf(block) ?? "orbit";
+      const rawBody = blockBody(tree, block);
+      const translated = fence === "orbit" ? { block: rawBody } : readOldBlock(fence, rawBody);
+      if (!translated) {
+        const invalid: Finding = { line: 1, from: 0, to: rawBody.length, code: "value", level: "wrong", says: words("This old decision block has an invalid ID. Check its id.", "这个旧决策块里的编号格式不对，请检查 id。") };
+        return { kind: "decision", title: "", says: invalid.says[lang], markdown: "", since: note.version, findings: formatFindings([invalid], lang) };
+      }
+      const body = translated.block;
       const extraNames = new Map<string, string>();
       const here = registry.here({ note: note.path, archived: archivedPath(note.path), language: lang, extraNameOf: key => extraNames.get(key) });
       const reading = read(body, registry.knows(workspace), false);

@@ -272,7 +272,7 @@ export abstract class Writer extends Component {
       { ...options, ...(frame ? { frame } : {}) },
       {
         triggers: this.shared.triggers,
-        sends: this.action === "send",
+        sends: this.action === "send", asksAgents: this.options.asksAgents === true,
         clock: this.clock,
         ...(this.shared.pasting ? { pasting: this.shared.pasting } : {}),
         onUpdate: (typed, update) => this.#mirror(typed, update),

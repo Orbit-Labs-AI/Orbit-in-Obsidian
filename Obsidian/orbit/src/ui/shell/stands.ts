@@ -22,6 +22,7 @@ export const standing = (el: HTMLElement, section: Section, { path, excluded, or
   },
   archived: () => archivedPath(path()) || excluded(path()),
   pressed(event) {
+    if (archivedPath(path()) || excluded(path())) return undefined;
     const now = orbit(), press = pressed(event);
     return now && press ? { by: now.as(now.me.by, "note"), press } : undefined;
   },

@@ -12,6 +12,7 @@ export interface CoreOptions {
   readonly hint: string;
   readonly enterSends: boolean;
   readonly sends: boolean;
+  readonly asksAgents?: boolean;
   readonly clock?: FieldClock;
   readonly pasting?: Extension;
   note(): string;

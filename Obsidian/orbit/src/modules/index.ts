@@ -11,6 +11,7 @@ import { componentModule } from "../contracts/component.ts";
 import { config } from "../contracts/config.ts";
 import { contextModule } from "../contracts/context.ts";
 import { decisionModule, decisions, proposals } from "../contracts/decision.ts";
+import { deliveryModule } from "../contracts/delivery.ts";
 import { detailModule } from "../contracts/detail.ts";
 import { diagramModule } from "../contracts/diagram.ts";
 import { composeModule } from "../contracts/compose.ts";
@@ -22,6 +23,7 @@ import { forgeModule } from "../contracts/forge.ts";
 import { genuiModule } from "../contracts/genui.ts";
 import { graphModule } from "../contracts/graph.ts";
 import { guardModule } from "../contracts/guard.ts";
+import { historyModule } from "../contracts/history.ts";
 import { obsidianSyncModule } from "../contracts/obsidian-sync.ts";
 import { identityModule } from "../contracts/identity.ts";
 import { inboxModule } from "../contracts/inbox.ts";
@@ -62,6 +64,7 @@ export const modules: readonly Module[] = [
   { of: config, load: () => import("./config/main.ts") },
   { of: contextModule, load: () => import("./context/index.ts") },
   { of: guarded(decisionModule, recordRule(decisions, mayChangeDecision), recordRule(proposals, mayChangeProposal)), load: () => import("./decision/index.ts") },
+  { of: deliveryModule, load: () => import("./delivery/index.ts") },
   { of: detailModule, load: () => import("./detail/index.ts") },
   { of: diagramModule, load: () => import("./diagram/index.ts") },
   { of: docmodelModule, load: () => import("./docmodel/index.ts") },
@@ -73,6 +76,7 @@ export const modules: readonly Module[] = [
   { of: genuiModule, load: () => import("./genui/index.ts") },
   { of: graphModule, load: () => import("./graph/index.ts") },
   { of: guardModule, load: () => import("./guard/index.ts") },
+  { of: historyModule, load: () => import("./history/index.ts") },
   { of: obsidianSyncModule, load: () => import("./obsidian-sync/index.ts") },
   { of: identityModule, load: () => import("./identity/index.ts") },
   { of: inboxModule, load: () => import("./inbox/index.ts") },

@@ -10,6 +10,7 @@ import { find as findName } from "../../shared/block/words.ts";
 import { find as findPlace, placeFor, type Place } from "../../shared/markdown/place.ts";
 import { tableOf } from "../../shared/markdown/table.ts";
 import type { Block, MarkdownTree } from "../../shared/markdown/tree.ts";
+import { isOldDecisionFence, type BlockFence } from "./old.ts";
 
 export { placeFor };
 
@@ -20,8 +21,19 @@ export interface OffKind {
 
 export type CodeBlock = Extract<Block, { readonly kind: "code" }>;
 
+export function blockFenceOf(block: Block): BlockFence | null {
+  if (block.kind !== "code" || block.fence === null) return null;
+  const info = block.info.trim().split(/\s+/)[0]!.toLowerCase();
+  if (info === "orbit") return "orbit";
+  return isOldDecisionFence(info) ? info : null;
+}
+
 export function isOrbitCode(block: Block): block is CodeBlock {
-  return block.kind === "code" && block.fence !== null && block.info.trim().split(/\s+/)[0]!.toLowerCase() === "orbit";
+  return blockFenceOf(block) === "orbit";
+}
+
+export function isComponentCode(block: Block): block is CodeBlock {
+  return blockFenceOf(block) !== null;
 }
 
 export function blockBody(tree: MarkdownTree, block: CodeBlock): string {
@@ -33,6 +45,12 @@ export function blockBody(tree: MarkdownTree, block: CodeBlock): string {
 export function orbitBlocksOf(tree: MarkdownTree): readonly CodeBlock[] {
   const found: CodeBlock[] = [];
   for (const block of tree.blocks()) if (isOrbitCode(block)) found.push(block);
+  return found;
+}
+
+export function componentBlocksOf(tree: MarkdownTree): readonly CodeBlock[] {
+  const found: CodeBlock[] = [];
+  for (const block of tree.blocks()) if (isComponentCode(block)) found.push(block);
   return found;
 }
 
@@ -114,8 +132,9 @@ export function locateBlockInTree(
   tree: MarkdownTree,
   text: string,
   around: { readonly from: number; readonly to: number } | null,
+  fence: BlockFence = "orbit",
 ): CodeBlock | null {
-  const blocks = orbitBlocksOf(tree);
+  const blocks = componentBlocksOf(tree).filter(block => blockFenceOf(block) === fence);
   if (!blocks.length) return null;
   if (around) {
     const exact = blocks.find(b => {
@@ -333,6 +352,10 @@ export class BlockRegistry {
       const hit = entry.choices.find(c => c.id === key);
       if (hit?.words) return hit.words[language];
     }
+    if (key.includes(":")) {
+      const titled = this.#context.nameOf(key);
+      if (titled && titled !== key) return titled;
+    }
     if (this.#identity) {
       const me = this.#context.me;
       if (key.startsWith(`${me}/`)) {
@@ -340,6 +363,9 @@ export class BlockRegistry {
         const found = this.#identity.localAgents().find(a => a.id === agentId);
         if (found?.name) return found.name;
       }
+      const line = this.#identity.byline({ by: { person: key }, device: null });
+      const called = line?.name?.trim();
+      if (called) return called;
     }
     return key;
   }
