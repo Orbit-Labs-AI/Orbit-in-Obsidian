@@ -5,7 +5,7 @@ import type { ManagedNotes, ManagedWrite, NoteText } from "../../../src/contract
 import { contract, flag, give, implement, operation, Refusal, shape, switchModule, text } from "../../../src/kernel/index.ts"
 import type { Module, Speaker } from "../../../src/kernel/index.ts"
 import type { Cut } from "../../kit/world/world.ts"
-import { DELTA, Desk, desk as openDesk, deskWithRuns, TEXT } from "./desk.ts"
+import { DELTA, Desk, desk as openDesk, deskWithRuns, onEngine, TEXT } from "./desk.ts"
 import { Crash } from "./pages.ts"
 
 const words = (id: string) => ({ en: id, zh: id })
@@ -72,6 +72,8 @@ test("of the regions that modules keep only its own is open to a module", { tags
   await one.world.finish(notes.write(at("old", "new\nlines"), forWork(me)))
   assert.equal(await refused(one, notes.write(at("3", "4"), forWork(me))), "managed")
   await one.world.finish(notes.write(at("Mine.", "Ours."), forWork(me)))
+  one.pages.files.set("Vote.md", "One <vote>3</vote> two.\n")
+  assert.equal(await refused(one, notes.write(asTask({ file: "Vote.md", make: swap("two", "more") }), forWork(me))), "spills", "docmodel.patch can't say it without the region")
   assert.equal(one.pages.files.get(PAGE), KEPT.replace("old", "new\nlines").replace("Mine.", "Ours."))
   assert.equal(await refused(one, notes.create({ path: "Orbit/Votes.md", text: "<vote>\n9\n</vote>\n" }, forWork(me))), "managed")
   assert.equal(one.pages.files.has("Orbit/Votes.md"), false)
@@ -159,7 +161,7 @@ test("the rights of the one for whom a module writes count, before it reads and 
   assert.equal(await refused(one, notes.write(asTask({ make }), forWork(reader))), "not-allowed")
   assert.equal(await refused(one, notes.create(create, forWork(reader))), "not-allowed")
   one.pages.meanwhile = moment => { if (moment === "read") writer.stop.abort() }
-  assert.equal(await refused(one, notes.write(asTask({ make }), forWork(writer.speaker))), "over")
+  assert.equal(await refused(one, notes.write(asTask({ make }), forWork(writer.speaker))), "stopped")
   one.pages.meanwhile = () => {}
   assert.equal(await refused(one, notes.create(create, forWork(writer.speaker))), "over")
   assert.deepEqual([one.pages.files.get(DELTA), one.pages.files.has(PAGE)], [TEXT, false])
@@ -204,26 +206,23 @@ for (const isOpen of [true, false]) for (const key of ["k", undefined]) for (con
   let reads = 0, isLate = false
   one.pages.meanwhile = moment => { if (moment === "read" && ++reads === turnNumber) { isLate = true; first.stop.abort() } }
   const done = one.world.finish(write(first.speaker).then(() => "written", (error: Refusal) => error.code))
-  assert.equal(await done, isLate ? "over" : "written")
+  assert.equal(await done, isLate ? "stopped" : "written")
   assert.equal(isLate, turnNumber === 1 || key !== undefined)
   one.pages.meanwhile = () => {}
   if (!isLate) return one.close()
-  assert.deepEqual([one.pages.files.get(DELTA), pane?.text ?? TEXT], [TEXT, TEXT])
+  assert.deepEqual([one.pages.files.get(DELTA), pane?.text ?? TEXT, intentsOf(one)], [TEXT, TEXT, []])
   assert.equal((await one.world.finish(write(run("ao", all).speaker))).already, false)
   assert.equal(one.pages.files.get(DELTA), TEXT.replace("call Anna", "call Bo"))
   await one.close()
 })
 
 test("a right that ends between the turns ends the write, also inside the module's own region and before a new note is made", { tags: ["docmodel.managed-regions"] }, async () => {
-  const { one, notes, run, bounded } = await start({ [PAGE]: KEPT }), stopped = run("ao", [getBlocks, updates.task])
-  let reads = 0
-  one.pages.meanwhile = moment => { if (moment === "read" && ++reads === 2) stopped.stop.abort() }
-  assert.equal(await refused(one, notes.write(asTask({ file: PAGE, key: "k", make: swap("old", "new") }), forWork(stopped.speaker))), "over")
-  assert.equal(one.pages.files.get(PAGE), KEPT)
-  one.pages.meanwhile = () => {}
-  const loses = bounded("bo", ({ operation }) => operation !== patchNote || intentsOf(one).length < 2).speaker
-  assert.equal(await refused(one, notes.create({ path: "New.md", key: "n", text: "x\n" }, forWork(loses))), "not-allowed")
-  assert.deepEqual([intentsOf(one), one.pages.files.has("New.md")], [["meant", "meant"], false])
+  const { one, notes, bounded } = await start({ [PAGE]: KEPT }), loses = (id: string, right: unknown) => bounded(id, ({ operation }) => operation !== right || !intentsOf(one).length).speaker
+  for (const right of [updates.task, getBlocks]) assert.equal(await refused(one, notes.write(asTask({ file: PAGE, key: "k", make: swap("old", "new") }), forWork(loses("ao", right)))), "not-allowed")
+  assert.equal(await refused(one, notes.write(asTask({ file: PAGE, key: "k", make: swap("Mine.", "Ours.") }), forWork(loses("ao", patchNote)))), "not-allowed")
+  assert.deepEqual([one.pages.files.get(PAGE), intentsOf(one)], [KEPT, []], "and its receipt is gone, because nothing was written")
+  assert.equal(await refused(one, notes.create({ path: "New.md", key: "n", text: "x\n" }, forWork(loses("bo", patchNote)))), "not-allowed")
+  assert.deepEqual([intentsOf(one), one.pages.files.has("New.md")], [["meant"], false])
   await one.close()
 })
 
@@ -312,12 +311,65 @@ test("a module that needs docmodel gets its notes when it starts, whoever starts
   }
 })
 
-test("what a person's press in a note may start may also write through the door, and nothing else may be started from there", { tags: ["docmodel.managed-regions"], todo: "the kernel asks at each further step where it began, not only at the entry (#6454)" }, async () => {
+test("what a person's press in a note may start may also write through the door, and nothing else may be started from there", { tags: ["docmodel.managed-regions"] }, async () => {
   const { one } = await start({ [PAGE]: KEPT }), note = one.orbit.as({ person: "ada" }, "note"), input = { what: "pressed" }
   const patch = one.world.finish(note.call(patchNote, { file: PAGE, edits: [{ do: "insert", text: "x" }] }, { press: one.orbit.press() }))
   await assert.rejects(patch, { code: "not-allowed" })
   const press = one.orbit.press(), { plan } = await one.world.finish(note.call(pressed, input, { press, dry: true }))
   await one.world.finish(note.call(pressed, input, { press, plan: plan!.seal }))
   assert.equal(one.pages.files.get(PAGE), KEPT.replace("old", "pressed").replace("Mine.", "pressed"))
+  await one.close()
+})
+
+for (const route of ["docmodel.patch", "a module"]) for (const windows of [0, 2]) test(`a run is stopped after the last question and before the file (${route}, ${windows} windows): no word gets anywhere, and the same call of the next run writes once`, { tags: ["docmodel.managed-regions"] }, async () => {
+  for (const key of ["k", undefined]) {
+    const { one, notes, run } = await start(), { host, open, beforeFile } = onEngine(one), all = [getBlocks, updates.task, patchNote], ao = run("ao", all), panes = Array.from({ length: windows }, (_, i) => open(DELTA, "window " + i))
+    const { version, blocks } = await one.read({ file: DELTA, words: "call Anna" }), texts = () => [host.readRaw(DELTA), ...panes.map(({ text }) => text)]
+    const write = async (turn: Speaker) => { await (route === "a module" ? notes.write(asTask({ ...(key && { key }), make: swap("call Anna", "call Bo") }), forWork(turn)) : turn.call(patchNote, { file: DELTA, since: version, ...(key && { key }), edits: [{ do: "words", at: blocks[0]!.at, find: "call Anna", text: "call Bo" }] })) }
+    beforeFile(() => ao.stop.abort())
+    await assert.rejects(one.world.finish(write(ao.speaker)))
+    await one.world.run()
+    assert.deepEqual([texts(), intentsOf(one)], [Array(windows + 1).fill(TEXT), []])
+    await one.world.finish(write(run("ao", all).speaker))
+    assert.deepEqual([texts(), intentsOf(one)], [Array(windows + 1).fill(TEXT.replace("call Anna", "call Bo")), key ? ["saved"] : []])
+    host.dispose()
+    await one.close()
+  }
+})
+
+test("what a person sends is written although his dialog closes, whenever that is", { tags: ["docmodel.managed-regions", "docmodel.patch"] }, async () => {
+  for (const windows of [0, 1]) for (const moment of ["at once", "before the file"]) for (const operation of [patchNote, pressed] as const) {
+    const { one } = await start({ [PAGE]: KEPT }), { host, open, beforeFile } = onEngine(one), dialog = new AbortController(), view = one.orbit.stay(one.orbit.me, dialog.signal)
+    if (windows) open(PAGE, "main")
+    const sent = operation === pressed ? view.call(pressed, { what: "sent" }) : view.call(patchNote, { file: PAGE, key: "k", edits: [{ do: "insert", text: "sent" }] })
+    if (moment === "at once") dialog.abort(); else beforeFile(() => dialog.abort())
+    await one.world.finish(Promise.resolve(sent).then(() => {}, () => {}))
+    await one.world.run()
+    assert.ok(dialog.signal.aborted)
+    assert.equal(host.readRaw(PAGE), operation === pressed ? KEPT.replace("old", "sent").replace("Mine.", "sent") : KEPT + "\nsent\n", `${operation.id}, ${moment}, ${windows} windows`)
+    host.dispose()
+    await one.close()
+  }
+})
+
+for (const isOpen of [true, false]) test(`a write that finds ${isOpen ? "an open" : "a closed"} note as wanted has its key kept like any other: it never writes over what a person changes later, and no other request takes it`, { tags: ["docmodel.managed-regions"] }, async () => {
+  const done = TEXT.replace("[ ] call Anna", "[x] call Anna"), later = done.replace("[x] call Anna", "[ ] ask Anna first"), { one, notes } = await start({ [DELTA]: done }), pane = isOpen ? one.pages.open(DELTA) : null
+  const tick = (what = "x") => notes.write(asTask({ key: "k", make: now => (now.text.includes("[x] call Anna") ? [] : [{ from: now.text.indexOf("- [ ]"), to: now.text.indexOf("- [ ] ask for"), insert: "- [x] call Anna\n" }]) }), forWork(one.orbit.me, what))
+  const first = await one.world.finish(tick())
+  assert.deepEqual([first.saved, first.already, first.back, intentsOf(one)], [true, true, [], ["saved"]])
+  if (pane) pane.type({ from: done.indexOf("- [x]"), to: done.indexOf("- [ ] ask"), insert: "- [ ] ask Anna first\n" })
+  else one.pages.files.set(DELTA, later)
+  const again = await one.world.finish(tick())
+  assert.ok(again.already && again.version !== again.wrote)
+  assert.equal(pane?.text ?? one.pages.files.get(DELTA), later)
+  assert.equal(await refused(one, tick("something else")), "reused")
+  await one.close()
+})
+
+test("a new note is asked for by the name that its file gets", { tags: ["docmodel.managed-regions"] }, async () => {
+  const { one, notes, bounded } = await start(), asked = new Set<string>()
+  const turn = bounded("ao", ({ input }) => { if (input && "file" in (input as object)) asked.add((input as { file: string }).file); return true }).speaker
+  const made = await one.world.finish(notes.create({ path: "/Orbit\\Cafe\u0301.md", text: "x\n" }, forWork(turn)))
+  assert.deepEqual([made.path, [...asked], one.pages.files.get("Orbit/Caf\u00e9.md")], ["Orbit/Caf\u00e9.md", ["Orbit/Caf\u00e9.md"], "x\n"])
   await one.close()
 })

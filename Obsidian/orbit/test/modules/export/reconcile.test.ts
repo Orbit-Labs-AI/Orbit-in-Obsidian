@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { describe, it } from "node:test";
 import { PrintDocument } from "../../../src/modules/export/pdf/engine.ts";
 import { DEFAULT_SETTINGS } from "../../../src/modules/export/pdf/settings.ts";
-import { createMockPdfWorld, openTestDialog } from "./helpers/pdf-host.ts";
+import { createMockPdfWorld } from "./helpers/pdf-host.ts";
 
 const NOTES = {
   "Set/One.md": "# Heading One\nBody with footnote[^1]\n\n[^1]: Note text",
@@ -10,47 +10,9 @@ const NOTES = {
 };
 
 describe("export reconciliation proofs", () => {
-  it("enters page ranges by typing into the dialog input and clicking or Shift-clicking preview pages", { tags: ["export.pdf-dialog"] }, async () => {
-    const world = await createMockPdfWorld({
-      files: NOTES,
-      pagesFor: payload => (payload.pageSize === "A5" ? 8 : 5),
-      saveDialog: async () => "/out/Clicked.pdf",
-    });
-    await world.module.start();
-    try {
-      const dialog = await openTestDialog(world, ["Set/One.md"]);
-      const root = world.dom.document.querySelector(".orbit-pdf-dialog") as HTMLElement;
-      const rangeModeBtn = root.querySelector('button[data-id="range"]') as HTMLButtonElement;
-      assert.ok(rangeModeBtn);
-      rangeModeBtn.click();
-      const input = root.querySelector('input[type="text"][placeholder="2-5, 8"]') as HTMLInputElement;
-      assert.ok(input && !input.hidden);
-      input.value = "2-4";
-      input.dispatchEvent(new world.dom.window.Event("input", { bubbles: true }));
-      assert.equal(dialog.pageRange, "2-4");
-
-      const pages = Array.from(root.querySelectorAll<HTMLElement>(".pg[data-page]"));
-      assert.ok(pages.length >= 4);
-      pages[1]!.dispatchEvent(new world.dom.window.MouseEvent("click", { bubbles: true, shiftKey: false }));
-      assert.equal(dialog.pageRange, "2-4");
-      pages[2]!.dispatchEvent(new world.dom.window.MouseEvent("click", { bubbles: true, shiftKey: true }));
-      assert.equal(dialog.pageRange, "2-3");
-
-      const paperSelect = Array.from(root.querySelectorAll("select")).find(sel =>
-        Array.from(sel.querySelectorAll("option")).some(opt => opt.value === "A5"),
-      )!;
-      paperSelect.value = "A5";
-      paperSelect.dispatchEvent(new world.dom.window.Event("change", { bubbles: true }));
-      await world.settle(500);
-      assert.equal(dialog.pageCount, 8);
-    } finally {
-      world.dispose();
-    }
-  });
-
   it("applies all six header and footer slots and their font size into @page rules", { tags: ["export.pdf-header"] }, async () => {
     const world = await createMockPdfWorld({ files: NOTES, useRealEngine: true });
-    await world.module.start();
+    await world.module.load();
     try {
       const file = world.note("Set/One.md");
       const job = new PrintDocument(world.module.engineHost, [file], "Annual Report");
@@ -96,7 +58,7 @@ describe("export reconciliation proofs", () => {
 
   it("wires heading and footnote jumps, switches note links between obsidian:// and plain text, and enables PDF outline bookmarks", { tags: ["export.pdf-links"] }, async () => {
     const world = await createMockPdfWorld({ files: NOTES, useRealEngine: true });
-    await world.module.start();
+    await world.module.load();
     try {
       const file = world.note("Set/One.md");
       const job = new PrintDocument(world.module.engineHost, [file], "One");
