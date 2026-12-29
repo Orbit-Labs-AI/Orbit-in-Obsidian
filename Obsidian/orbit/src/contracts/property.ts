@@ -1,11 +1,12 @@
 import {
-  collection, command, contract, day, dialog, flag, give, list, maybe, one, operation, orNull, point, property, service, setting, shape, signal, text, whole, writes,
+  collection, command, contract, day, dialog, either, event, flag, give, key, list, maybe, moment, one, operation, orNull, point, property, service, setting, shape, signal, text, whole, writes,
 } from "../kernel/index.ts";
-import type { Day, Key, Of } from "../kernel/index.ts";
-import { docmodelModule, managedNotes } from "./docmodel.ts";
+import type { Language, Of, Solid } from "../kernel/index.ts";
+import { startsWithOrbit } from "./config.ts";
+import { docmodelModule, managedNotes, noteRegions } from "./docmodel.ts";
 
-const PATH = 1_100, HEADING = 200_000, MOST = 500;
-export const RUNS = 50, STEPS = 100;
+const PATH = 1_100, HEAD = 200_000, MOST = 500, NOTES = 1_000_000;
+export const RUNS = 50;
 
 const notePath = text(PATH, { zh: "哪篇笔记：在仓库中的路径，如 Projects/Delta.md，或持久编号（file:…）", en: "The note: its path in the vault, such as Projects/Delta.md, or its lasting key (file:…)" });
 const person = text(80), agentName = text(200), tag = text(200), propertyName = text(200);
@@ -23,15 +24,18 @@ export const added = property({ id: "added", ...dates, name: { zh: "创建日期
 export const updated = property({ id: "updated", ...dates, name: { zh: "更新日期", en: "Updated" }, replaces: ["team/orbit-identity/property/updated", "personal/orbit-personal/property/updated"] });
 export const agents = property({ id: "Agent", feature: "property.model", type: list(agentName, MOST), name: { zh: "参与的 Agent", en: "Agents that worked on it" }, replaces: ["team/orbit-identity/property/Agent", "personal/orbit-personal/property/Agent"] });
 export const types = property({ id: "Types", feature: "property.model", type: list(pageType, 12), name: { zh: "笔记类型", en: "Kinds of note" }, replaces: ["team/orbit-identity/property/Types", "personal/orbit-personal/property/Types"] });
-const team = { when: { workspace: "team" } } as const;
-export const authors = property({ id: "Author", feature: "property.change-authors", ...team, type: list(person, MOST), name: { zh: "作者", en: "Authors" }, replaces: ["team/orbit-identity/property/Author"] });
-export const owner = property({ id: "Owner", feature: "property.transfer-owner", ...team, type: maybe(person), name: { zh: "所有者", en: "Owner" }, replaces: ["team/orbit-identity/property/Owner"] });
-export const reviewers = property({ id: "Reviewer", feature: "property.change-reviewers", ...team, type: list(person, MOST), name: { zh: "审阅人", en: "Reviewers" }, replaces: ["team/orbit-identity/property/Reviewer"] });
+const inTeam = { when: { workspace: "team" } } as const;
+export const authors = property({ id: "Author", feature: "property.change-authors", ...inTeam, type: list(person, MOST), name: { zh: "作者", en: "Authors" }, replaces: ["team/orbit-identity/property/Author"] });
+export const owner = property({ id: "Owner", feature: "property.transfer-owner", ...inTeam, type: maybe(person), name: { zh: "所有者", en: "Owner" }, replaces: ["team/orbit-identity/property/Owner"] });
+export const reviewers = property({ id: "Reviewer", feature: "property.change-reviewers", ...inTeam, type: list(person, MOST), name: { zh: "审阅人", en: "Reviewers" }, replaces: ["team/orbit-identity/property/Reviewer"] });
 
-/** What a note says about itself. A property that the note lacks, or whose value can't be read, is null, never empty. */
+/** What a note says about itself. What it lacks is null, never empty. What stands there and can't be read is null too, and named in `unclear`: an owner who can't be read is not "nobody". */
 export const about = shape({
   path: text(PATH), added: orNull(day()), updated: orNull(day()), agents: orNull(list(agentName, MOST)), types: orNull(list(pageType, 12)),
-  authors: orNull(list(person, MOST)), owner: orNull(person), reviewers: orNull(list(person, MOST)),
+  people: orNull(shape({ authors: orNull(list(person, MOST)), owner: orNull(person), reviewers: orNull(list(person, MOST)) }), {
+    zh: "作者、所有者和审阅人；工作空间不在笔记里记录人员时为 null", en: "Authors, owner and reviewers; null where the workspace keeps no people in its notes",
+  }),
+  unclear: list(propertyName, MOST, { zh: "写了但读不懂的属性", en: "Properties that stand there and can't be read" }),
 });
 export type About = Of<typeof about>;
 export interface PropertyReads {
@@ -73,10 +77,19 @@ export const refusals = {
   unclear: { zh: "这篇笔记的属性有写法无法确定，已保持原样", en: "It is not certain how the properties of this note are meant, so they stay as they are" },
   changed: { zh: "这篇笔记刚有修改，请再试一次", en: "This note changed a moment ago. Try again" },
   "no-properties": { zh: "这个工作空间设为不写笔记属性", en: "This workspace writes no properties into notes" },
+  nothing: { zh: "没有说明要改什么", en: "Nothing was named that should change" },
 } as const;
 const peopleRefusals = { ...refusals, "no-person": { zh: "找不到这个人，请选择一位成员", en: "Nobody is known by that name. Choose a member" } } as const;
 
-const listChange = <T extends string>(of: ReturnType<typeof text<T>>) => shape({ add: maybe(list(of, MOST)), remove: maybe(list(of, MOST)) });
+/** Whom or what to add and take out, counted from the list as it is when it is written; or exactly this list, if the note still has the one that was read. */
+const listChange = <T extends string>(of: Solid<T>) => either(
+  shape({ add: list(of, MOST, { zh: "加入，以写入时的名单为准", en: "Goes into the list as it is then" }), remove: maybe(list(of, MOST)) }),
+  shape({ remove: list(of, MOST, { zh: "去掉", en: "Goes out of it" }) }),
+  shape({
+    set: list(of, MOST, { zh: "正好是这些；空列表表示清空", en: "Exactly these; an empty list clears it" }),
+    was: list(of, MOST, { zh: "读到时的名单；已经不同就拒绝并说明 changed", en: "The list as it was read; refused as `changed` if it is another one by now" }),
+  }),
+);
 const dryRun = maybe(flag({ zh: "只检查，不写入", en: "Check everything and write nothing" }));
 
 export const getProperties = operation({
@@ -97,22 +110,48 @@ export const updateProperties = operation({
   example: { input: { path: "Projects/Delta.md", types: ["Plan"] } },
 });
 export const updatePeople = operation({
-  id: "property.update-people", feature: "property.change-reviewers", ...inNote, agent: "may", when: { workspace: "team" }, properties: [authors, reviewers, updated],
+  id: "property.update-people", feature: "property.change-reviewers", ...inNote, ...inTeam, agent: "may", properties: [authors, reviewers, updated],
   name: { zh: "修改作者和审阅人", en: "Change authors and reviewers" },
-  what: { zh: "加入或去掉作者、审阅人，以笔记当时的名单为准。Agent 可以是作者，不能是审阅人。", en: "Adds or takes out authors and reviewers, counted from the list as it is then. An agent can be an author, never a reviewer." },
+  what: { zh: "加入或去掉作者、审阅人，或改成指定的名单。Agent 可以是作者，不能是审阅人。", en: "Adds or takes out authors and reviewers, or sets exactly this list. An agent can be an author, never a reviewer." },
   input: shape({ path: notePath, authors: maybe(listChange(person)), reviewers: maybe(listChange(person)) }),
   refuses: peopleRefusals,
   says: ({ path }, language) => language === "zh" ? `修改“${path}”的作者或审阅人` : `Change the authors or reviewers of "${path}"`,
   replaces: ["team/orbit-identity/operation/document.author", "team/orbit-identity/operation/document.authors", "team/orbit-identity/operation/document.reviewers"],
 });
 export const handOver = operation({
-  id: "property.hand-over", feature: "property.transfer-owner", ...inNote, agent: "asks", when: { workspace: "team" }, properties: [owner, updated],
+  id: "property.hand-over", feature: "property.transfer-owner", ...inNote, ...inTeam, agent: "asks", properties: [owner, updated],
   name: { zh: "转交笔记", en: "Hand over a note" },
   what: { zh: "把笔记交给另一位成员。只有所有者或维护者可以转交；没有所有者时，作者也可以。Agent 不能成为所有者。", en: "Gives the note to another member. Only its owner or a maintainer can; without an owner an author can too. An agent never becomes the owner." },
-  input: shape({ path: notePath, to: person, from: orNull(person) }),
+  input: shape({ path: notePath, to: person, from: orNull(person, { zh: "读到的所有者；null 表示没有。读不懂时不要写 null，会被拒绝并说明 unclear", en: "The owner as it was read; null for nobody. One who can't be read isn't nobody: refused as `unclear`" }) }),
   refuses: { ...peopleRefusals, "not-yours": { zh: "只有所有者或维护者可以转交这篇笔记", en: "Only the owner of this note or a maintainer can hand it over" } },
-  says: ({ path, to }, language) => language === "zh" ? `把“${path}”转交给 ${to}` : `Hand "${path}" over to ${to}`,
+  says: ({ path, to }, language, nameOf) => language === "zh" ? `把“${path}”转交给 ${nameOf(to)}` : `Hand "${path}" over to ${nameOf(to)}`,
   replaces: ["team/orbit-identity/operation/document.owner"],
+});
+
+/** Who gave which note to whom. Shared, because rights hang on it. It is written before the note, and "done" once the note says so; one that stays open did not happen. */
+export const handovers = collection({
+  id: "property.handovers", feature: "property.transfer-owner", name: { zh: "转交记录", en: "Handovers" },
+  key: { key: key("handover") },
+  fields: {
+    file: maybe(key("file", { zh: "哪篇笔记", en: "Which note" })), from: maybe(person), to: person,
+    done: flag({ zh: "笔记里已经写好", en: "The note says so" }),
+  },
+});
+export const handedOver = event({ id: "property.handed-over", feature: "property.transfer-owner", name: { zh: "转交了笔记", en: "Handed a note over" }, of: handovers, is: "changed", fields: ["done"], to: { done: [true] } });
+/** Orbit calls it by itself. It only names the handover, and what is written comes from the memory of the module: whoever else calls it can put nothing in. */
+export const saveHandover = operation({
+  id: "property.save-handover", feature: "property.transfer-owner", does: "write", ...inTeam, agent: "may",
+  name: { zh: "记下一次转交", en: "Keep a handover" }, what: { zh: "转交笔记时由 Orbit 自己调用，只说是哪一次。", en: "Called by Orbit itself while it hands a note over; it only names which handover." },
+  input: shape({ handover: key("handover", { zh: "哪一次转交", en: "Which handover" }) }), refuses: { "not-prepared": { zh: "只能由 Orbit 自己调用", en: "Only Orbit itself calls this" } },
+  writes: [writes(handovers, { create: true, fields: ["done"] })],
+  says: (_, language) => language === "zh" ? "记下笔记的转交" : "Keep the handover of a note",
+});
+export const creditNote = operation({
+  id: "property.credit", feature: "property.edit-credit", ...inNote, agent: "may", properties: [authors, owner, reviewers, added, updated],
+  name: { zh: "记下作者和日期", en: "Record author and date" },
+  what: { zh: "本人停笔后由 Orbit 自己调用：按他刚写下的内容更新作者和日期；改动已撤回时恢复原样。没有这样的改动就什么都不写。", en: "Called by Orbit itself once the person has stopped writing: brings author and date up to what he has just typed, or back when he took it back. Without such an edit it writes nothing." },
+  input: shape({ path: notePath }), refuses: refusals,
+  says: ({ path }, language) => language === "zh" ? `记下“${path}”的作者和日期` : `Record author and date of "${path}"`,
 });
 
 const noteChange = shape({
@@ -123,97 +162,149 @@ export type NoteChange = Of<typeof noteChange>;
 export const reasons = {
   duplicate: { zh: "有属性重复", en: "a property stands there twice" }, unclear: { zh: "有写法无法确定", en: "it is not certain how a line is meant" },
   unreadable: { zh: "Obsidian 读不了这些属性", en: "Obsidian can't read these properties" }, locked: { zh: "文件读不了", en: "the file can't be read" },
-  changed: { zh: "查看之后又有修改", en: "it changed after the look" }, right: { zh: "没有编辑权限", en: "you may not edit it" },
+  changed: { zh: "之后又有修改", en: "it was changed since" }, gone: { zh: "找不到这篇笔记", en: "the note is no longer there" },
+  empty: { zh: "整理后笔记会变成空白", en: "nothing would be left of the note" }, right: { zh: "没有编辑权限", en: "you may not edit it" },
 } as const;
 const reason = one(reasons);
-const noteRow = shape({ path: text(PATH), changes: list(noteChange, MOST), kept: list(propertyName, MOST, { zh: "值不明确而保留的属性", en: "Properties that stay because their value is not clear" }), refused: orNull(reason) });
+const rowFields = {
+  path: text(PATH), changes: list(noteChange, MOST),
+  kept: list(propertyName, MOST, { zh: "值不明确而保留的属性", en: "Properties that stay because their value is not clear" }),
+  missing: list(propertyName, MOST, { zh: "方案里有而笔记里没有的属性；只说明，不猜测", en: "Properties that the note lacks; they are told, never guessed" }),
+  refused: orNull(reason),
+};
+const noteRow = shape(rowFields);
 export type NoteRow = Of<typeof noteRow>;
 
-const choices = {
-  folder: maybe(text(PATH, { zh: "只看这个文件夹；不写就是整个仓库", en: "Only this folder; without it the whole vault" })),
-  removeTags: maybe(list(tag, MOST, { zh: "去掉哪些标签；不写就用建议的，空列表表示都保留", en: "Tags that go; without it those that are suggested, an empty list keeps all" })),
-  removeProperties: maybe(list(propertyName, MOST, { zh: "去掉哪些自设属性；不写就都保留", en: "Properties of the person's own that go; without it all stay" })),
+const count = (zh: string, en: string) => whole(0, NOTES, { zh, en });
+const removals = {
+  removeTags: list(tag, MOST, { zh: "去掉哪些标签；空列表表示都保留", en: "Tags that go; an empty list keeps all" }),
+  removeProperties: list(propertyName, MOST, { zh: "去掉哪些自设属性；空列表表示都保留", en: "Properties of the person's own that go; an empty list keeps all" }),
 };
-const count = whole(0, 1_000_000);
+const folder = maybe(text(PATH, { zh: "只限这个文件夹；不写就是整个仓库", en: "Only this folder; without it the whole vault" }));
+const lookId = { zh: "哪一次查看", en: "Which look" };
+/** One look stands for one reading of the notes, one scheme and one choice, so for exactly one set of changes. property.tidy-all takes this as it is; another choice is another look. */
+const choice = shape({
+  look: text(40, lookId), notes: count("会修改几篇笔记", "How many notes change"), folder, ...removals,
+});
+export type Choice = Of<typeof choice>;
+const quoted = (names: readonly string[], language: Language) => names.map(name => language === "zh" ? `“${name}”` : `"${name}"`).join(language === "zh" ? "" : ", ");
+/** Names whatever goes, all of it: this sentence is what a person agrees to. */
+function removing({ removeTags = [], removeProperties = [] }: Partial<Pick<Choice, keyof typeof removals>>, language: Language): string {
+  const zh = language === "zh", parts = [
+    ...(removeTags.length ? [`${zh ? "标签" : removeTags.length === 1 ? "the tag " : "the tags "}${quoted(removeTags, language)}`] : []),
+    ...(removeProperties.length ? [`${zh ? "属性" : removeProperties.length === 1 ? "the property " : "the properties "}${quoted(removeProperties, language)}`] : []),
+  ];
+  return parts.length ? zh ? `，并去掉${parts.join("和")}` : ` and remove ${parts.join(" and ")}` : "";
+}
+
 export const look = shape({
-  look: text(40, { zh: "这次查看的编号，整理时原样传入", en: "Names this look; pass it on to property.tidy-all" }),
-  notes: count, changing: count,
-  tags: list(shape({ tag, notes: count, suggested: flag({ zh: "标题、文件夹或其他属性已经说明，且正文、查询和数据库没有用到", en: "The title, a folder or another property says the same, and no text, query or base uses it" }) }), 5_000),
-  properties: list(shape({ name: propertyName, notes: count, examples: list(text(200), 3) }), 5_000),
-  rows: list(noteRow, MOST), next: orNull(count),
+  choice, notes: count("看了几篇笔记", "How many notes were looked through"),
+  tags: list(shape({ tag, notes: count("用在几篇笔记里", "Notes that have it"), suggested: flag({ zh: "标题、文件夹或其他属性已经说明，且正文、查询和数据库没有用到", en: "The title, a folder or another property says the same, and no text, query or base uses it" }) }), 5_000),
+  properties: list(shape({ name: propertyName, notes: count("用在几篇笔记里", "Notes that have it"), examples: list(text(200), 3) }), 5_000),
+  rows: list(noteRow, MOST), next: orNull(count("继续查看时作为 after 传入", "Pass it as after to read on")),
 });
 export type Look = Of<typeof look>;
+const lookAgain = { "look-again": { zh: "这次查看已失效，或传入的选择与它不同，请重新查看", en: "This look is over, or the choice is another one than it showed. Look again" } } as const;
 export const listChanges = operation({
   id: "property.list-changes", feature: "property.normalize-all", does: "read", agent: "may",
   name: { zh: "查看整理会改什么", en: "See what tidying would change" },
-  what: { zh: "看一遍笔记的属性，列出整理会带来的修改，以及可以去掉的标签和自设属性。什么都不写入。", en: "Looks through the properties of all notes and lists what tidying would change, with the tags and own properties that could go. Writes nothing." },
-  input: shape({ ...choices, look: maybe(text(40, { zh: "沿用上次查看，不再重读笔记", en: "Go on with an earlier look instead of reading the notes again" })), after: maybe(count) }),
-  output: look, progress: shape({ done: count, of: count }),
-  refuses: { "look-again": { zh: "这次查看已失效，请重新查看", en: "This look is over. Look again" } },
-  example: { input: { folder: "Projects" } },
-});
-export const tidyNote = operation({
-  id: "property.tidy", feature: "property.normalize-note", does: "reach", agent: "may", properties: [added, updated, agents, types],
-  name: { zh: "整理这篇笔记的属性", en: "Tidy the properties of this note" },
-  what: { zh: "把旧名称、顺序和写法改成 Orbit 的方案。不猜测缺少的值，看不明白的保持原样。", en: "Brings old names, order and form into the workspace's own scheme. Missing values are never guessed, and what isn't clear stays." },
-  input: shape({ path: notePath, removeTags: choices.removeTags, removeProperties: choices.removeProperties, dryRun }),
-  output: noteRow, refuses: refusals,
-  says: ({ path }, language) => language === "zh" ? `整理“${path}”的属性` : `Tidy the properties of "${path}"`,
-  replaces: ["team/orbit-identity/operation/document.normalize", "personal/orbit-personal/operation/document.normalize"],
-});
-export type RunKey = Key<"run">;
-const runId = text<RunKey>(80, { zh: "哪一次整理，如 run:…", en: "Which run, such as run:…" });
-const tidied = shape({ run: runId, written: count, left: list(shape({ path: text(PATH), why: reason }), MOST), more: count });
-export const tidyAll = operation({
-  id: "property.tidy-all", feature: "property.normalize-all", does: "reach", resumes: true, agent: "asks", properties: [added, updated, agents, types],
-  name: { zh: "整理所有笔记的属性", en: "Tidy the properties of all notes" },
-  what: { zh: "按 property.list-changes 的结果整理。之后有修改的笔记保持原样并列出；可以用 property.undo-tidy 撤销。团队中由维护者进行。", en: "Tidies what property.list-changes has shown. A note that changed since is left and named; property.undo-tidy takes it back. In a team a maintainer does it." },
-  input: shape({ ...choices, look: text(40, { zh: "property.list-changes 给出的编号", en: "As property.list-changes gave it" }) }),
-  output: tidied, progress: shape({ done: count, of: count }),
-  refuses: { ...refusals, "look-again": listChanges.refuses["look-again"], "not-yours": { zh: "只有维护者可以整理所有笔记", en: "Only a maintainer can tidy all notes" }, running: { zh: "正在整理，请稍候", en: "Orbit is tidying already" }, "no-way-back": { zh: "没能保存撤销所需的内容，因此没有修改任何笔记", en: "The way back could not be saved, so no note was changed" } },
-  says: ({ folder }, language) => language === "zh" ? `整理${folder ? `“${folder}”中` : "所有"}笔记的属性` : `Tidy the properties of ${folder ? `the notes in "${folder}"` : "all notes"}`,
-  replaces: ["team/orbit-identity/operation/document.normalizeAll", "personal/orbit-personal/operation/document.normalizeAll"],
-});
-const again = { does: "reach", agent: "asks", output: tidied, progress: tidyAll.progress, properties: tidyAll.properties, resumes: true } as const;
-export const continueTidy = operation({
-  id: "property.continue-tidy", feature: "property.normalize-all", ...again,
-  name: { zh: "继续整理", en: "Go on tidying" }, what: { zh: "接着做中途停下的整理；已改的不再改。", en: "Goes on with a run that was stopped; what is done isn't done again." },
-  input: shape({ run: runId }), refuses: tidyAll.refuses,
-  says: (_, language) => language === "zh" ? "继续整理笔记属性" : "Go on tidying properties",
-});
-export const undoTidy = operation({
-  id: "property.undo-tidy", feature: "property.undo", ...again,
-  name: { zh: "撤销整理", en: "Take back a tidying" },
-  what: { zh: `恢复一次整理之前的属性，最多可追溯最近 ${RUNS} 次；之后又改过属性的笔记保持原样并列出。`, en: `Gives notes the properties that they had before a run, one of the last ${RUNS}. A note whose properties changed since is left and named.` },
-  input: shape({ run: maybe(runId) }),
-  refuses: { ...tidyAll.refuses, "nothing-to-undo": { zh: "没有可以撤销的整理", en: "There is no tidying to take back" } },
-  says: (_, language) => language === "zh" ? "撤销整理笔记属性" : "Take back a tidying of properties",
-  replaces: ["personal/orbit-personal/operation/document.undoNormalize"],
+  what: { zh: "看一遍笔记的属性，列出整理会带来的修改，以及可以去掉的标签和自设属性。什么都不写入。整理时把回答里的 choice 原样传给 property.tidy-all。", en: "Looks through the properties of all notes and lists what tidying would change, with the tags and own properties that could go. Writes nothing. To tidy, pass the choice of the answer to property.tidy-all as it is." },
+  input: shape({
+    folder,
+    removeTags: maybe(list(tag, MOST, { zh: "去掉哪些标签；不写就用建议的", en: "Tags that go; without it those that are suggested" })),
+    removeProperties: maybe(removals.removeProperties),
+    look: maybe(text(40, { zh: "沿用这次查看，不再重读笔记；换了选择，回答就是另一次查看", en: "Go on with this look instead of reading the notes again; another choice makes another look" })),
+    after: maybe(count("上一次回答里的 next", "next of the answer before")),
+  }),
+  output: look, progress: shape({ done: count("已看几篇", "Notes looked through"), of: count("共几篇", "Of how many") }),
+  refuses: lookAgain, example: { input: { folder: "Projects" } },
 });
 
+const runKey = key("run", { zh: "哪一次整理，取自当时的回答或 property.list-runs", en: "Which tidying, from its answer or from property.list-runs" });
+export type RunKey = Of<typeof runKey>;
+/**
+ * A note in a run: its head before and after with the fences, and a digest of everything below. So both whole notes are known,
+ * and Orbit touches a note only while it reads, with every word in it, as one of the two. Anything else is \`left\`.
+ */
+const step = shape({ path: text(PATH), before: text(HEAD), after: text(HEAD), below: text(40), left: maybe(reason) });
+export type Step = Of<typeof step>;
+/** The way back. One record is one run with all its notes, on the disk before the first note is changed; the oldest goes as a whole. */
 export const runs = collection({
   id: "property.runs", feature: "property.undo", name: { zh: "整理记录", en: "Tidying runs" }, place: "device", most: RUNS,
-  key: { key: runId },
-  fields: { state: one({ writing: { zh: "进行中或中途停下", en: "At work, or stopped halfway" }, done: { zh: "已完成", en: "Done" }, undoing: { zh: "正在撤销，或撤销中途停下", en: "Being taken back, or stopped at it" }, undone: { zh: "已撤销", en: "Taken back" } }), notes: count },
+  key: { key: runKey }, shownAs: "name",
+  fields: {
+    name: text(PATH + 30, { zh: "何时、在哪里，如 2026-12-29 10:31 · Projects", en: "When and where, such as 2026-12-29 10:31 · Projects" }),
+    state: one({ writing: { zh: "进行中或中途停下", en: "At work, or stopped halfway" }, done: { zh: "已完成", en: "Done" }, undoing: { zh: "正在撤销，或撤销中途停下", en: "Being taken back, or stopped at it" }, undone: { zh: "已撤销", en: "Taken back" } }),
+    steps: list(step, NOTES),
+  },
 });
-const step = shape({ path: text(PATH), before: text(HEADING), after: text(HEADING), is: one(["meant", "written", "left", "undone"]) });
-export type Step = Of<typeof step>;
-/** The way back: the head of each note before and after, in parts of `STEPS` notes. Kept whole before the first note is changed. */
-export const parts = collection({
-  id: "property.steps", feature: "property.undo", name: { zh: "整理前后的属性", en: "Properties before and after" }, place: "device",
-  key: { key: text(100) }, fields: { run: runId, steps: list(step, STEPS) },
-});
-const upkeep = { does: "write", silent: true, agent: "may" } as const;
-export const keepRun = operation({
-  id: "property.save-run", feature: "property.undo", ...upkeep,
+/** Only for `context.own`: no agent is offered it, and no tool, note or automatic step can call it. */
+export const saveRun = operation({
+  id: "property.save-run", feature: "property.undo", does: "write", silent: true, agent: "never",
   name: { zh: "记下一次整理", en: "Keep a run" }, what: { zh: "由 Orbit 自己调用。", en: "Called by Orbit itself." },
-  input: shape({ run: runId, state: runs.fields.state, notes: count, parts: list(shape({ part: whole(0, 100_000), steps: list(step, STEPS) }), 1_000) }),
-  writes: [writes(runs, { create: true, fields: ["state", "notes"] }), writes(parts, { create: true, fields: ["run", "steps"] })],
+  input: shape({ run: runKey, ...runs.fields }), writes: [writes(runs, { create: true, fields: ["state", "steps"] })],
 });
-export const dropRun = operation({
-  id: "property.delete-run", feature: "property.undo", ...upkeep,
-  name: { zh: "去掉一次整理的记录", en: "Drop a run" }, what: { zh: "由 Orbit 自己调用。", en: "Called by Orbit itself." },
-  input: shape({ run: runId }), writes: [writes(runs, { delete: true }), writes(parts, { delete: true })],
+
+const ran = {
+  run: runKey, name: runs.fields.name, at: moment({ zh: "开始时间", en: "When it began" }), state: runs.fields.state,
+  notes: count("涉及几篇笔记", "How many notes it is about"), left: count("其中几篇保持原样", "How many of them were left as they are"),
+};
+const tidied = shape({
+  ...ran, rows: list(shape({ path: text(PATH), why: reason }), MOST, { zh: "保持原样的笔记和原因", en: "The notes that were left, and why" }),
+  next: orNull(count("还有更多：作为 after 传给 property.get-run", "There are more: pass it as after to property.get-run")),
+});
+export type Tidied = Of<typeof tidied>;
+const noRun = { "no-run": { zh: "这台设备上没有这次整理的记录", en: "This device doesn't know of this tidying" } } as const;
+export const listRuns = operation({
+  id: "property.list-runs", feature: "property.undo", does: "read", agent: "may",
+  name: { zh: "列出整理记录", en: "List the tidying runs" },
+  what: { zh: `列出这台设备上最近 ${RUNS} 次属性整理，最新的在前。继续或撤销时从这里取编号。`, en: `Lists the last ${RUNS} tidyings of properties on this device, the newest first. Whoever goes on with one or takes it back finds it here.` },
+  input: shape({}), output: shape({ runs: list(shape(ran), RUNS) }), example: { input: {} },
+});
+export const getRun = operation({
+  id: "property.get-run", feature: "property.undo", does: "read", agent: "may",
+  name: { zh: "查看一次整理", en: "Read a tidying run" },
+  what: { zh: "说明一次整理到了哪一步，以及哪些笔记保持原样、为什么。", en: "Says how far a tidying got, and which notes it left as they are and why." },
+  input: shape({ run: runKey, after: maybe(count("上一次回答里的 next", "next of the answer before")) }), output: tidied, refuses: noRun,
+});
+
+const seven = [agents, authors, owner, reviewers, types, added, updated] as const;
+export const tidyNote = operation({
+  id: "property.tidy", feature: "property.normalize-note", does: "reach", agent: "may", properties: seven,
+  name: { zh: "整理这篇笔记的属性", en: "Tidy the properties of this note" },
+  what: { zh: "把旧名称、顺序和写法改成 Orbit 的方案。不猜测缺少的值，看不明白的保持原样。", en: "Brings old names, order and form into the workspace's own scheme. Missing values are never guessed, and what isn't clear stays." },
+  input: shape({ path: notePath, removeTags: maybe(removals.removeTags), removeProperties: maybe(removals.removeProperties), dryRun }),
+  output: shape({ ...rowFields, run: maybe(key("run", { zh: "撤销时传给 property.undo-tidy；没有修改时不给出", en: "For property.undo-tidy; missing when nothing was changed" })) }), refuses: refusals,
+  says: ({ path, ...more }, language) => (language === "zh" ? `整理“${path}”的属性` : `Tidy the properties of "${path}"`) + removing(more, language),
+  replaces: ["team/orbit-identity/operation/document.normalize", "personal/orbit-personal/operation/document.normalize"],
+});
+const running = {
+  running: { zh: "正在整理，请稍候", en: "Orbit is tidying already" },
+  "no-way-back": { zh: "没能保存撤销所需的内容，因此没有修改任何笔记", en: "The way back could not be saved, so no note was changed" },
+  "no-properties": refusals["no-properties"],
+  "not-yours": { zh: "只有维护者可以整理所有笔记", en: "Only a maintainer can tidy all notes" },
+} as const;
+const ofMany = { does: "reach", agent: "asks", resumes: true, output: tidied, progress: listChanges.progress, properties: seven } as const;
+export const tidyAll = operation({
+  id: "property.tidy-all", feature: "property.normalize-all", ...ofMany,
+  name: { zh: "整理所有笔记的属性", en: "Tidy the properties of all notes" },
+  what: { zh: "按 property.list-changes 给出的 choice 整理，不多也不少。之后有修改的笔记保持原样并列出；可以用 property.undo-tidy 撤销。同一次查看只整理一次，再次调用就接着做完。团队中由维护者进行。", en: "Does what the choice of property.list-changes says, no more and no less. A note that was changed since is left and named; property.undo-tidy takes it back. One look is tidied once: asked again, it is finished. In a team a maintainer does it." },
+  input: choice, refuses: { ...running, ...lookAgain },
+  says: ({ notes, folder, ...more }, language) => (language === "zh" ? `整理${folder ? `“${folder}”中` : ""} ${notes} 篇笔记的属性` : `Tidy the properties of ${notes} ${notes === 1 ? "note" : "notes"}${folder ? ` in "${folder}"` : ""}`) + removing(more, language),
+  replaces: ["team/orbit-identity/operation/document.normalizeAll", "personal/orbit-personal/operation/document.normalizeAll"],
+});
+const ofRun = { ...ofMany, input: shape({ run: runKey }), refuses: { ...running, ...noRun } } as const;
+export const continueTidy = operation({
+  id: "property.continue-tidy", feature: "property.normalize-all", ...ofRun,
+  name: { zh: "继续整理", en: "Go on tidying" }, what: { zh: "接着做中途停下的整理；已改的不再改。", en: "Goes on with a tidying that was stopped; what is done isn't done again." },
+  says: ({ run }, language, nameOf) => language === "zh" ? `继续整理笔记属性（${nameOf(run)}）` : `Go on with the tidying of ${nameOf(run)}`,
+});
+export const undoTidy = operation({
+  id: "property.undo-tidy", feature: "property.undo", ...ofRun,
+  name: { zh: "撤销整理", en: "Take back a tidying" },
+  what: { zh: `恢复一次整理之前的属性，最多可追溯最近 ${RUNS} 次。每次都要说明是哪一次；之后又有修改的笔记保持原样并列出。`, en: `Gives notes the properties that they had before one of the last ${RUNS} tidyings, which has to be named. A note that was changed since is left and named.` },
+  says: ({ run }, language, nameOf) => language === "zh" ? `撤销笔记属性的整理（${nameOf(run)}）` : `Take back the tidying of ${nameOf(run)}`,
+  replaces: ["personal/orbit-personal/operation/document.undoNormalize"],
 });
 export const openTidy = operation({
   id: "property.open", feature: "property.normalize-all", does: "read", agent: "may",
@@ -258,22 +349,24 @@ export const tidyDialog = dialog({ id: "property.tidy-window", feature: "propert
 export const propertyModule = contract({
   id: "property", name: { zh: "属性", en: "Properties" },
   what: { zh: "按工作空间自己的方案读写和整理笔记开头的属性。", en: "Reads, writes and tidies the properties at the head of a note after the workspace's own scheme." },
-  needs: [docmodelModule], collections: [runs, parts],
+  needs: [docmodelModule], collections: [handovers, runs],
   operations: {
-    continueTidy, dropRun, getProperties, handOver, listChanges, openTidy, keepRun, tidyNote, tidyAll, undoTidy, updateProperties, updatePeople,
+    continueTidy, creditNote, getProperties, getRun, handOver, listChanges, listRuns, openTidy, saveHandover, saveRun, tidyNote, tidyAll, undoTidy, updateProperties, updatePeople,
   },
-  signals: [changed],
+  events: [handedOver], signals: [changed],
   settings: [auto, ownScheme, teamScheme],
-  properties: [agents, authors, owner, reviewers, types, added, updated],
+  properties: seven,
   points: [propertyReads],
   gives: [
-    give(propertyReads, { id: "property.reads", feature: "property.model", data: {} }),
+    give(startsWithOrbit, { id: "property.credit", feature: "property.edit-credit", data: null }),
     give(managedNotes, { id: "property.notes", feature: "property.safe-edit", data: {} }),
+    give(noteRegions, { id: "property.owner", feature: "property.transfer-owner", data: { use: handOver.id, sealed: true }, ...inTeam }),
+    give(propertyReads, { id: "property.reads", feature: "property.model", data: {} }),
     command(tidyNote, { icon: "list-checks", needs: "note", replaces: ["team/orbit-identity/command/normalize-document-properties", "personal/orbit-personal/command/normalize-document-properties"] }),
     tidyDialog,
   ],
   skill: {
-    zh: "改属性用 property.update，不要用 docmodel.patch。整理多篇时先用 property.list-changes 给使用者看，得到同意再用 property.tidy-all，并传入 look。被保留的笔记要逐一告诉他。",
-    en: "Change properties with property.update, not with docmodel.patch. For many notes show the person property.list-changes first, and only with his consent call property.tidy-all with its look. Name the notes that were left.",
+    zh: "改属性用 property.update，不要用 docmodel.patch。整理多篇时先把 property.list-changes 的结果给使用者看，得到同意后把其中的 choice 原样传给 property.tidy-all。保持原样的笔记要逐一告诉他。撤销前先用 property.list-runs 确定是哪一次。",
+    en: "Change properties with property.update, not with docmodel.patch. For many notes show the person property.list-changes first, and only with his consent pass its choice to property.tidy-all as it is. Name the notes that were left. Before you take one back, find out with property.list-runs which one is meant.",
   },
 });

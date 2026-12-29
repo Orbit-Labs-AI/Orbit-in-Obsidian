@@ -100,7 +100,7 @@ export default implement(docmodelModule, context => {
     })
   }
   async function loadGuards() {
-    guards = (await regions()).map(({ item, code }) => ({ owner: item.module, use: item.data.use, regions: ({ text }: { readonly text: string }) => code(text) }))
+    guards = (await regions()).map(({ item, code }) => ({ owner: item.module, use: item.data.use, isSealed: item.data.sealed === true, regions: ({ text }: { readonly text: string }) => code(text) }))
   }
   async function reading(asked: string, by: By) {
     const path = await noteAt(asked), now = await notes!.now(path, by)
