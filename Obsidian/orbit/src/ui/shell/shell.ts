@@ -1,5 +1,5 @@
 import { computed, signal } from "@preact/signals";
-import { Component, editorInfoField, MarkdownRenderChild, Platform, TFile, type Plugin, type TAbstractFile, type WorkspaceLeaf } from "obsidian";
+import { Component, editorInfoField, MarkdownRenderChild, Platform, TFile, TFolder, type Plugin, type TAbstractFile, type WorkspaceLeaf } from "obsidian";
 import { dialogs, fences, offer, Refusal, views, ways, type Contract, type DialogData, type FenceData, type Given, type Json, type Module, type Orbit, type Point, type ViewData } from "../../kernel/index.ts";
 import { belongs } from "../belongs.ts";
 import { h, state, type Ground } from "../component.ts";
@@ -147,9 +147,12 @@ export class Shell extends Component {
     for (const declared of this.#declared.values()) {
       const { what } = declared;
       if (what.to === views) {
-        const { type } = what.data as ViewData, View = viewOf(declared, () => this.#language, () => this.#belongs(declared), this.#around);
+        const { type } = what.data as ViewData;
         const types = [typeOf(declared), ...type && !Object.hasOwn(viewRegistry.viewByType, type) ? [type] : []];
-        for (const one of types) this.#plugin.registerView(one, leaf => new View(leaf));
+        for (const one of types) {
+          const View = viewOf(declared, () => this.#language, () => this.#belongs(declared), this.#around, one);
+          this.#plugin.registerView(one, leaf => new View(leaf));
+        }
         if (!this.#belongs(declared)) shown.push([declared, types]);
       } else if (what.to === fences) life.effect(() => { this.#fence(declared, this.#belongs(declared) === true); });
     }
@@ -173,8 +176,12 @@ export class Shell extends Component {
       event.preventDefault();
       this.refused(event.reason);
     });
-    this.registerEvent(app.workspace.on("file-menu", (menu, file) => intoMenu(menu, arrange(this.#lines("file", { path: file.path }, [file])), this.#language, this.#choose)));
-    this.registerEvent(app.workspace.on("files-menu", (menu, files) => intoMenu(menu, arrange(this.#lines("files", { paths: files.map(({ path }) => path) }, files)), this.#language, this.#choose)));
+    const menuLines = (places: readonly string[], about: Json, files: readonly TAbstractFile[]) => {
+      const seen = new Set<string>();
+      return places.flatMap(at => this.#lines(at, about, files)).filter(line => !seen.has(line.id) && (seen.add(line.id), true));
+    };
+    this.registerEvent(app.workspace.on("file-menu", (menu, file) => intoMenu(menu, arrange(menuLines(file instanceof TFolder ? ["folder", "file"] : ["file"], { path: file.path }, [file])), this.#language, this.#choose)));
+    this.registerEvent(app.workspace.on("files-menu", (menu, files) => intoMenu(menu, arrange(menuLines(["files", "files-multi"], { paths: files.map(({ path }) => path) }, files)), this.#language, this.#choose)));
     this.registerEvent(app.workspace.on("editor-menu", (menu, _, { file }) => { if (file) intoMenu(menu, arrange(this.#lines("editor", { path: file.path })), this.#language, this.#choose); }));
   }
   override onunload() { this.#attached?.abort(); this.#ending.abort(); }

@@ -48,7 +48,9 @@ import { createObsidianPrinting, type PrintingController } from "./printing.ts";
 import { createPrivateFiles } from "./private-files.ts";
 import { createObsidianProcesses, type ProcessesController } from "./processes.ts";
 import { createObsidianSaveAs } from "./save-as.ts";
+import { splitHost, type SplitHostAdapter } from "../../contracts/split.ts";
 import { createObsidianSecrets } from "./secrets.ts";
+import { createObsidianSplitHost } from "./split-host.ts";
 import { createObsidianSurroundings, type SurroundingsController } from "./surroundings.ts";
 import { createObsidianThemes } from "./themes.ts";
 import { createObsidianWorkers, type WorkersController } from "./workers.ts";
@@ -289,6 +291,7 @@ async function prepareServices(options: HostServicesOptions, lifetime: AbortCont
     });
   });
 
+  const splitHostSvc = createObsidianSplitHost(app, { desktop });
   const ignoresSvc = createObsidianIgnores(app, signal);
   const entries: (readonly [Service, unknown])[] = [
     offer<Files>(files, filesCtrl.provider),
@@ -300,6 +303,7 @@ async function prepareServices(options: HostServicesOptions, lifetime: AbortCont
     offer<Net>(net, netCtrl.service),
     offer<ObsidianSyncAdapter>(obsidianSync, obsidianSyncCtrl),
     offer<Web>(web, createObsidianWeb(desktop, time, signal, netCtrl)),
+    offer<SplitHostAdapter>(splitHost, splitHostSvc),
     offer<PrivateFiles>(privateFiles, createPrivateFiles(() => attachedOrbit?.store)),
   ];
   if (desktop) {

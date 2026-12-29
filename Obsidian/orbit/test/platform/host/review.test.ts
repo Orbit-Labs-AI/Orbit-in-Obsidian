@@ -692,6 +692,7 @@ test("when Obsidian quits, words that are not saved yet are kept before Orbit cl
   await orbit.ready;
   assert.ok(orbit.running, "Orbit runs");
   const running = orbit.running.orbit, { me } = running;
+  assert.deepEqual(running.problems.filter(p => p.where === "split").map(p => String(p.error)), []);
   let open = false;
   me.on(leaving, async () => {
     await Promise.resolve();

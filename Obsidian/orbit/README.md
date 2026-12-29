@@ -35,6 +35,20 @@ If the device cannot keep the words, the field says so. Orbit tries again with y
 
 A draft stays until you send it or throw it away. Once its field is closed it goes after 90 days on which you used Orbit and did not change it. A wrong clock does not shorten that.
 
+## Files in panes
+
+Open Files in the sidebar. In an older Agent or middle tab, choose “Open Files” to get there without losing the saved tab. Each pane uses Obsidian's own file list. A folder can appear in two panes when its notes belong to different file sections. Each note appears only once. Changing its file section does not move it on disk.
+
+Choose “Pane options”, then “Manage panes”. Select a name to rename the pane or choose its top-level folders. When a pane is hidden, its files stay in the catch-all pane. Drag a divider or focus it and use the arrow keys. “Use one list” returns to the original file tree. Run “Switch between panes and one list” to bring the panes back.
+
+In a solo vault, a note keeps its section when you rename it or move it into `Private/`. Orbit reads `.split-explorer` once when it takes over the vault. Later edits to that file have no effect.
+
+When you connect a team, Orbit checks each path separately. If you select both shared and private notes, teammates see the section changes and marks for the shared notes. Private paths and paths whose status is unknown stay on your device. The same check applies to pane folders, rules and restored snapshots. When a path becomes private, Orbit removes it from the current shared arrangement. This automatic change cannot be undone. Earlier log entries remain.
+
+When you take over an older Split View on this device, Orbit keeps the pane folders, their icons, scopes and heights, and which panes were collapsed. History shows the last 100 earlier steps. Existing snapshots stay on this device. Orbit fills the remaining slots in its list of 50 snapshots with the newest named ones and reports how many were left in the old history. If the same snapshot was saved locally and in the team log, Orbit uses the complete local copy. An interrupted move stays stopped. Orbit neither moves files nor changes the old records during takeover.
+
+On supported desktop versions, turn on “Show dot-prefixed items” to let Obsidian index hidden files. Configuration, Git, trash and split-rule files stay out. Turning this option off removes the extra entries from the index without deleting the files.
+
 ## Decisions in a solo workspace
 
 Use “New decision” to record the question. The dialog stays open. Add options and the points for and against each, then choose one or “Something else”. Write a reason and set a day to look again if you wish. If the options change, read them and choose again. Your draft stays with the question. Only “Decide” saves the answer.

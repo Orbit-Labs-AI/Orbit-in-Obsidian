@@ -23,11 +23,24 @@ export const lacking = ({ zh, en }: { readonly zh: string; readonly en: string }
 const SECTIONS: Record<NonNullable<Way["group"]>, Section> = { open: "open", change: "change", copy: "share", danger: "danger" };
 const isObject = (value: unknown): value is Readonly<Record<string, Json>> => typeof value === "object" && value !== null && !Array.isArray(value);
 const over = (fixed: Json | undefined, about: Json | undefined) => isObject(fixed) && isObject(about) ? { ...fixed, ...about } : about ?? fixed;
+const atPlace = (wayAt: Way["at"], at: string) => Array.isArray(wayAt) ? wayAt.includes(at) : wayAt === at;
+function fitAbout(invokes: AnyOperation, about: Json | undefined): Json | undefined {
+  if (!isObject(about) || typeof about.path !== "string") return about;
+  const fields = invokes.input.fields;
+  if (!fields || fields.path) return about;
+  const { path, ...rest } = about;
+  if (fields.paths && !("paths" in about)) return { ...rest, paths: [path] };
+  if (fields.folder && !("folder" in about)) return { ...rest, folder: path };
+  return about;
+}
 
 /** The one question for every way: can it be offered here, now, to this person, with exactly this input? Then what a press does: the operation itself, or the dialog that takes this input and asks for the rest. Else why not. */
 export function ask({ orbit, note, dialogs, open }: Offers, { data: { invokes, input, needs } }: AnyWay, about?: Json): Go | Refusal {
   if (needs === "note" && !note) return new Refusal("missing", { zh: "先打开一篇笔记。", en: "Open a note first." });
-  const given = over(input, needs === "note" && invokes.input.fields?.path ? over({ path: note! }, about) : about), whole = (given === undefined ? [undefined, {}, null] : [given]).map(one => ({ one, found: invokes.input.check(one) })).find(({ found }) => found.ok);
+  const fitted = fitAbout(invokes, about);
+  const fields = invokes.input.fields;
+  const active = needs === "note" && (fields?.path || fields?.paths) ? fitAbout(invokes, { path: note! }) : undefined;
+  const given = over(input, over(active, fitted)), whole = (given === undefined ? [undefined, {}, null] : [given]).map(one => ({ one, found: invokes.input.check(one) })).find(({ found }) => found.ok);
   const may = orbit.me.may(invokes, whole?.found.ok ? whole.found.value : given);
   if (!may.yes) return new Refusal(may.code, may.says, may);
   if (whole) return async press => { await orbit.me.call(invokes as AnyOperation, whole.one, { press }); };
@@ -49,7 +62,7 @@ export function frontOf(offers: Offers, ways: readonly AnyWay[], module: string)
 
 /** The lines of all modules for the menu of one place, or all `commands` or signs of the `ribbon` that can work now. `about` is what the menu belongs to; it is laid over the input of the way. */
 export function linesOf(offers: Offers, ways: readonly AnyWay[], at: string, about: Json | undefined, press: Press): readonly Line[] {
-  return ways.filter(way => (at === "commands" ? way.data.kind === "command" : at === "ribbon" ? way.data.kind === "ribbon" : way.data.kind === "menu" && way.data.at === at) && offered(offers, way, about)).map((way): Line => {
+  return ways.filter(way => (at === "commands" ? way.data.kind === "command" : at === "ribbon" ? way.data.kind === "ribbon" : way.data.kind === "menu" && atPlace(way.data.at, at)) && offered(offers, way, about)).map((way): Line => {
     const { data } = way;
     return {
       id: way.id, label: pair(data.name ?? data.invokes.name), icon: data.icon, order: data.order,

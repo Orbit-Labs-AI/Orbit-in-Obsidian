@@ -1,0 +1,78 @@
+.orbit-split {
+  display: flex;
+  flex: 1 1 0;
+  flex-direction: column;
+  min-height: 0;
+  overflow-y: auto;
+}
+
+.orbit-split > [data-orbit-pane] {
+  --orbit-share: 1;
+  flex: var(--orbit-share) 1 0;
+  min-height: 48px;
+  padding-block: 0;
+}
+
+.orbit-split > [data-orbit-pane] > .nav-files-container { padding-block: 0; }
+
+.orbit-split > :is([data-empty], [data-folded], [hidden]) {
+  display: none;
+}
+
+.orbit-split-head {
+  flex: none;
+  min-width: 0;
+  padding-inline: 5px;
+}
+
+.orbit-split-head > .orbit-root {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  min-height: 36px;
+  gap: 4px;
+}
+
+.orbit-split-height {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+}
+
+.orbit-split-head .orbit-button {
+  min-width: 0;
+  justify-content: flex-start;
+}
+
+.orbit-split-head .orbit-button-words {
+  overflow-wrap: anywhere;
+}
+
+.orbit-split > [role=separator] {
+  position: relative;
+  flex: 0 0 8px;
+  cursor: row-resize;
+  touch-action: none;
+  outline-offset: -2px;
+}
+
+.orbit-split > [role=separator]::before {
+  content: "";
+  position: absolute;
+  inset: 0 12px;
+  margin: auto;
+  height: 1px;
+  background: var(--background-modifier-border);
+}
+
+.orbit-split > [role=separator]:is(:hover, :focus-visible, :active)::before {
+  height: 2px;
+  background: var(--interactive-accent);
+}
+
+@media (pointer: coarse) {
+  .orbit-split > [role=separator] { flex-basis: 44px; }
+  .orbit-split-head :is(.orbit-unfolding-action, .orbit-button) { min-height: 44px; min-width: 44px; }
+}

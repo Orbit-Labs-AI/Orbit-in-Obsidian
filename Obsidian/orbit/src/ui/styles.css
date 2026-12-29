@@ -69,4 +69,5 @@
 @import "../modules/layout/styles.css";
 @import "../modules/review/styles.css";
 @import "../modules/diagram/styles.css";
+@import "../modules/split/sidebar.css";
 @import "../modules/mention/buttons.css";

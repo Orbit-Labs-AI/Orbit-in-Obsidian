@@ -1,0 +1,745 @@
+import assert from "node:assert/strict";
+import { mkdir, readFile, rename, unlink, writeFile } from "node:fs/promises";
+import { join } from "node:path";
+import { openOrbitApp } from "../../e2e/app.ts";
+import { Hand, pastFirstPage, walk } from "../../e2e/hand.ts";
+
+const [scenario = "ground", shots] = process.argv.slice(2);
+assert.ok(["ground", "menus", "looks", "native", "solo", "solo-private", "takeover", "team", "scale", "manager", "hidden", "mobile", "legacy"].includes(scenario), scenario);
+const seedFiles: Record<string, string> = {
+  ...scenario === "hidden" && { ".claude/notes.md": "# Guide", ".git/internal.md": "# Not a note" },
+  ...scenario === "team" && { "Collaboration/team/guide.md": "# Guide" },
+  ...(scenario === "team" || scenario === "solo-private") && { "Private/brief.md": "# Private" },
+  "Notes/plan.md": "# Q4 Plan\n",
+  "Notes/2026-12-28-brief.md": "# Brief\n",
+  "Drafts/idea.md": "# Draft idea\n",
+  ".split-explorer": "/Drafts/legacy-agent.md\n",
+  "Drafts/legacy-agent.md": "# Legacy agent note\n",
+};
+const session = await openOrbitApp({ name: "split-" + scenario, deadlineMs: 90_000, seedFiles });
+if (scenario === "scale") {
+  await Promise.all(Array.from({ length: 25 }, async (_, lane) => {
+    for (let f = lane; f < 500; f += 25) {
+      const dir = join(session.vault, "Group-" + String(f).padStart(3, "0"));
+      await mkdir(dir, { recursive: true });
+      for (let i = 0; i < 40; i++) await writeFile(join(dir, "note-" + i + ".md"), "# Note\n");
+    }
+  }));
+}
+const hand = new Hand((method, params) => session.host.cdp!.send(method, params), shots && join(shots, scenario + "-"));
+const ready = async () => {
+  await hand.until("Orbit kernel", () => !!(window as any).app?.plugins?.plugins?.orbit?.running);
+  console.log("Obsidian", await hand.run(() => (window as any).require("electron").ipcRenderer.sendSync("version")));
+};
+const settle = () => hand.run(async () => {
+  await new Promise(requestAnimationFrame);
+  await Promise.allSettled(document.getAnimations().filter(a => Number.isFinite(a.effect?.getComputedTiming().endTime)).map(a => a.finished));
+});
+const steps: [string, () => Promise<void>][] = [];
+const step = (name: string, work: () => Promise<void>) => steps.push([name, work]);
+
+const sidebar = async () => {
+  try {
+    await hand.until("3 panes inside Files", () => document.querySelectorAll('[data-type="file-explorer"] [data-orbit-pane]').length === 3);
+  } catch (error) {
+    console.log("Problems", await hand.run(() => {
+      const app = (window as any).app, { orbit } = app.plugins.plugins.orbit.running;
+      return [orbit.problems.map((p: any) => [p.where, p.error?.message]), app.workspace.layoutReady,
+        document.querySelector('[data-type="file-explorer"]')?.querySelector(".orbit-split")?.outerHTML.slice(0, 500)];
+    }));
+    throw error;
+  }
+};
+const turn = (on: boolean) => hand.run(async on => {
+  const { orbit } = (window as any).app.plugins.plugins.orbit.running;
+  await orbit.me.call(orbit.named("runtime.switch-module"), { module: "split", on, for: "device" }, { press: orbit.press() });
+  await orbit.still();
+}, on);
+const ordinary = () => hand.until("only the native Files list", () =>
+  !document.querySelector(".orbit-split") && document.querySelectorAll(".nav-files-container").length === 1 &&
+  document.querySelector(".nav-files-container .nav-folder-title[data-path=Notes]"));
+const setting = (set: Record<string, unknown>) => hand.run(async set => {
+  const { orbit } = (window as any).app.plugins.plugins.orbit.running;
+  await orbit.me.call(orbit.named("config.update"), { set, for: "device" });
+  await orbit.still();
+}, set);
+
+if (scenario === "solo-private") {
+  step("a solo vault keeps both choices inside Private across a rename and restart", async () => {
+    await sidebar();
+    const paths = ["Private/brief.md", "Private/plan.md"];
+    const keepsBoth = () => hand.until("both files in the Agent section and no mark at the old path", async paths => {
+      const { orbit } = (window as any).app.plugins.plugins.orbit.running;
+      const sections = await Promise.all([...paths, "Notes/plan.md"].map(async path =>
+        (await orbit.me.call(orbit.named("split.inspect-path"), { path })).out.section));
+      return sections.join() === "agent,agent,human";
+    }, paths);
+    const mode = await hand.run(async () => {
+      const app = (window as any).app, { orbit } = app.plugins.plugins.orbit.running;
+      await orbit.me.call(orbit.named("split.switch-section"), { paths: ["Private/brief.md", "Notes/plan.md"], section: "agent" });
+      await app.fileManager.renameFile(app.vault.getFileByPath("Notes/plan.md"), "Private/plan.md");
+      return orbit.me.workspace.kind;
+    });
+    assert.equal(mode, "solo");
+    await keepsBoth();
+    await session.relaunch();
+    await ready();
+    await sidebar();
+    await keepsBoth();
+    await hand.run(() => {
+      const item = document.querySelector<HTMLElement>('[data-orbit-pane="agent"] [data-path="Private"]');
+      if (item?.parentElement?.classList.contains("is-collapsed")) item.click();
+    });
+    await settle();
+    await hand.picture("restart");
+  });
+} else if (scenario === "takeover") {
+  step("take over folders, folds and a named device snapshot once without changing old files", async () => {
+    await sidebar();
+    const state = await hand.run(async () => {
+      const app = (window as any).app, { vault } = app;
+      const { orbit } = app.plugins.plugins.orbit.running;
+      const old = vault.configDir + "/plugins/orbit-split-explorer";
+      await vault.adapter.mkdir(old);
+      await vault.adapter.write(old + "/data.json", JSON.stringify({ switcher: "Notes = book\n\nDrafts = pencil" }));
+      app.saveLocalStorage("split-explorer-sections", { v: 1, folded: ["middle"], sizes: { upper: 50, middle: 30, agent: 20 } });
+      app.saveLocalStorage("split-explorer-scope", { upper: "Notes" });
+      await vault.adapter.mkdir(".split-explorer-history");
+      const file = ".split-explorer-history/2026-12-cafe1234.jsonl";
+      const original = JSON.stringify({ v: 1, id: "draft-cafe1234-1", device: "cafe1234", type: "snapshot", name: "Before review",
+        time: "2026-12-25T10:00:00.000Z", state: { vault: null, device: ["/Notes/plan.md"], properties: {} } }) + "\n";
+      await vault.adapter.write(file, original);
+      const result = (await orbit.me.call(orbit.named("split.take-over"), {}, { press: orbit.press() })).out;
+      const panes = (await orbit.me.call(orbit.named("split.list-panes"), {})).out.panes;
+      const upper = panes.find((r: any) => r.pane.id === "upper"), middle = panes.find((r: any) => r.pane.id === "middle");
+      await orbit.still();
+      return { result, scope: upper.activeScope, icons: upper.pane.folders, folded: middle.collapsed, unchanged: await vault.adapter.read(file) === original };
+    });
+    assert.deepEqual(state.result.left, []);
+    assert.deepEqual(state.icons, [{ path: "Notes", icon: "book" }]);
+    assert.equal(state.scope, "Notes");
+    assert.equal(state.folded, true);
+    assert.ok(state.unchanged);
+    await hand.run(() => (window as any).app.saveLocalStorage("split-explorer-scope", { upper: "Drafts" }));
+    await session.relaunch();
+    await ready();
+    await sidebar();
+    const kept = await hand.run(async () => {
+      const { orbit } = (window as any).app.plugins.plugins.orbit.running;
+      const again = (await orbit.me.call(orbit.named("split.take-over"), {}, { press: orbit.press() })).out;
+      const panes = (await orbit.me.call(orbit.named("split.list-panes"), {})).out.panes;
+      const rows = (await orbit.me.call(orbit.named("split.list-history"), {})).out.entries;
+      return { again, scope: panes.find((r: any) => r.pane.id === "upper").activeScope, names: rows.map((r: any) => r.summary) };
+    });
+    assert.equal(state.result.taken, 3);
+    assert.deepEqual(kept, { again: state.result, scope: "Notes", names: ["Before review"] });
+    await settle();
+    await hand.picture("restored");
+    await hand.run(() => {
+      const { orbit } = (window as any).app.plugins.plugins.orbit.running;
+      void orbit.me.call(orbit.named("split.open-history"), {});
+    });
+    await hand.until("snapshot in section history", () => document.querySelector(".orbit-dialog")?.textContent?.includes("Before review"));
+    await settle();
+    await hand.picture("history");
+  });
+} else if (scenario === "legacy") {
+  step("the old Agent and middle tabs lead to native Files without destroying their saved state", async () => {
+    for (const pane of ["agent", "middle"]) {
+      await hand.run(async pane => {
+        const app = (window as any).app, leaf = app.workspace.getLeftLeaf(true);
+        await leaf.setViewState({ type: "split-explorer-" + pane, active: true, state: { splitPane: pane, sortOrder: "alphabeticalReverse" } });
+        await app.workspace.revealLeaf(leaf);
+        (window as any).oldTab = leaf;
+      }, pane);
+      await hand.press("old " + pane + " tab", "Open Files");
+      await sidebar();
+      await hand.until("Files is visible", () => document.querySelector(".orbit-split")?.clientHeight);
+      const old = await hand.run(() => (window as any).oldTab.getViewState());
+      assert.equal(old.type, "split-explorer-" + pane);
+      const state = old.state;
+      assert.equal(state.splitPane, pane);
+      assert.equal(state.sortOrder, "alphabeticalReverse");
+    }
+  });
+} else if (scenario === "mobile") {
+  step("Obsidian mobile: Files remains usable on phone and tablet in both orientations", async () => {
+    const size = (width: number, height: number) => session.host.cdp!.send("Emulation.setDeviceMetricsOverride",
+      { width, height, deviceScaleFactor: 1, mobile: true });
+    await size(390, 844);
+    await session.host.cdp!.send("Emulation.setTouchEmulationEnabled", { enabled: true, maxTouchPoints: 2 });
+    await hand.run(() => { setTimeout(() => (window as any).app.emulateMobile(true), 0); });
+    await new Promise(done => setTimeout(done, 2500));
+    await hand.until("mobile Files is ready", () => (window as any).app?.isMobile && (window as any).app.workspace.layoutReady);
+    await ready();
+    await pastFirstPage(hand);
+    if (await hand.run(() => document.body.innerText.includes("Keep as copy"))) await hand.press("keep isolated profile", "Keep as copy");
+    for (const [width, height] of [[390, 844], [820, 1180], [1180, 820], [620, 820]] as const) {
+      await hand.run(() => (window as any).app.workspace.leftSplit.collapse());
+      await settle();
+      await size(width, height);
+      await hand.until("new viewport", width => screen.width === width, width);
+      await new Promise(done => setTimeout(done, 600));
+      await hand.run(async () => {
+        const { workspace } = (window as any).app;
+        await workspace.revealLeaf(workspace.getLeavesOfType("file-explorer")[0]);
+        if (workspace.leftSplit.collapsed) workspace.leftSplit.expand();
+      });
+      await sidebar();
+      await settle();
+      await hand.until("Files visible after resizing", () => document.querySelector(".orbit-split")?.clientWidth);
+      const fit = await hand.run(() => {
+        const list = document.querySelector<HTMLElement>(".orbit-split")!;
+        const box = list.getBoundingClientRect();
+        const top = list.querySelector(".orbit-split-head button")!.getBoundingClientRect();
+        return { left: box.left, width: box.width, right: box.right, height: box.height,
+          button: top.height, overflow: list.scrollWidth - list.clientWidth };
+      });
+      console.log("Mobile", width, fit);
+      await hand.picture(String(width));
+      assert.ok(fit.left >= -1 && fit.width > 0 && fit.right <= width + 1 && fit.overflow <= 2 && fit.button >= 44);
+    }
+    await hand.clickOn("#orbit-split-head-middle button");
+    await hand.until("only Files folded", () => document.querySelector('[data-orbit-pane="middle"][data-folded]') &&
+      document.querySelectorAll("[data-orbit-pane][data-folded]").length === 1);
+  });
+} else if (scenario === "hidden") {
+  step("opt-in dot folders are native, protected folders stay out, and switching off forgets only the listing", async () => {
+    await sidebar();
+    const has = (path: string) => hand.run(path => !!(window as any).app.vault.getAbstractFileByPath(path), path);
+    assert.equal(await has(".claude/notes.md"), false);
+    await setting({ "split.show-hidden": true });
+    await hand.until("dot folder in Agent", () => document.querySelector('[data-orbit-pane="agent"] [data-path=".claude"]'));
+    await hand.clickOn('[data-orbit-pane="agent"] .nav-folder-title[data-path=".claude"]');
+    await hand.until("dot child in Agent", () => document.querySelector('[data-orbit-pane="agent"] [data-path=".claude/notes.md"]'));
+    assert.equal(await has(".split-explorer"), false);
+    assert.equal(await has(".obsidian"), false);
+    assert.equal(await has(".git/internal.md"), false);
+    await turn(false);
+    await hand.until("dot folder left the index", () => !(window as any).app.vault.getAbstractFileByPath(".claude"));
+    assert.equal(await readFile(join(session.vault, ".claude/notes.md"), "utf8"), "# Guide");
+  });
+} else if (scenario === "manager") {
+  const belongs = (name: string) => hand.until(name + " owns Notes", name => {
+    const body = document.querySelector('[data-orbit-pane] .nav-folder-title[data-path="Notes"]')?.closest("[data-orbit-pane]");
+    return body?.previousElementSibling?.textContent?.includes(name);
+  }, name);
+  const editName = async (name: string) => {
+    await hand.until("name field", () => document.querySelector(".orbit-dialog .orbit-plain-field-input"));
+    await hand.run(() => document.querySelector<HTMLInputElement>(".orbit-dialog .orbit-plain-field-input")!.select());
+    await hand.type(name);
+  };
+  step("assign a folder to a new pane, rename it, move it up and hide it", async () => {
+    await sidebar();
+    await hand.press("empty pane opens manager", "Pinned");
+    await hand.press("create", "Add pane");
+    await editName("Reading");
+    await hand.clickOn('.orbit-dialog button[role="combobox"]');
+    await hand.press("folder", "Notes");
+    await hand.key("Escape", "Escape", 27);
+    await hand.picture("editor");
+    await hand.press("save", "Save");
+    await belongs("Reading");
+    await hand.press("rename", "Reading");
+    await editName("Reference");
+    await hand.press("save", "Save");
+    await belongs("Reference");
+    await hand.picture("list");
+    await hand.press("reorder", "Move up");
+    await hand.until("Reference above Agent", () =>
+      document.querySelectorAll<HTMLElement>(".orbit-split-head")[2]?.innerText?.includes("Reference"));
+    await hand.press("hide", "Hide on this device", "left", 2);
+    await belongs("Files");
+    await hand.key("Escape", "Escape", 27);
+    await hand.until("closed", () => !document.querySelector(".orbit-dialog"));
+  });
+  step("the pane menu collapses its native folders", async () => {
+    await hand.clickOn('[data-orbit-pane="middle"] .nav-folder-title[data-path="Notes"]');
+    await hand.until("Notes opened", () => document.querySelector('[data-path="Notes/plan.md"]')?.getClientRects().length);
+    await hand.press("options", "Pane options", "left", 1);
+    await hand.press("collapse", "Collapse all");
+    await hand.until("Notes closed", () => !document.querySelector('[data-path="Notes/plan.md"]')?.getClientRects().length);
+  });
+} else if (scenario === "solo" || scenario === "team") {
+  for (const language of ["en", "zh"]) step(scenario + ": " + language + " sidebar fits in both themes", async () => {
+    if (language === "zh") {
+      await hand.run(() => localStorage.setItem("language", "zh"));
+      await session.relaunch();
+      await ready();
+    }
+    await sidebar();
+    const team = await hand.run(() => (window as any).app.plugins.plugins.orbit.running.orbit.me.workspace.kind);
+    assert.equal(team, scenario);
+    if (scenario === "team") {
+      const state = await hand.run(async language => {
+        const { orbit } = (window as any).app.plugins.plugins.orbit.running;
+        const path = "Private/brief.md";
+        const op = language === "en" ? "split.switch-section" : "split.mark-kind";
+        const choice = language === "en" ? { section: "agent" } : { kind: "audit" };
+        await orbit.me.call(orbit.named(op), { paths: [path], scope: "vault", ...choice });
+        const inspected = (await orbit.me.call(orbit.named("split.inspect-path"), { path })).out;
+        const sharedCount = [...orbit.me.all(orbit.part("split").of.collections.find((c: { id: string }) => c.id === "split.places")!)].length;
+        return { section: inspected.section, kind: inspected.kind, sharedCount };
+      }, language);
+      if (language === "en") assert.equal(state.section, "agent");
+      else assert.equal(state.kind, "audit");
+      assert.equal(state.sharedCount, 0);
+      await hand.picture(language + "-device-only");
+    } else {
+      await hand.run(async () => {
+        const { orbit } = (window as any).app.plugins.plugins.orbit.running;
+        await orbit.me.call(orbit.named("split.update-pane"), { action: "update", pane: "upper", folders: [{ path: "Notes", icon: "folder" }] });
+      });
+      await hand.until("Notes moved into Pinned", () => document.querySelector('[data-orbit-pane="upper"] [data-path="Notes"]'));
+    }
+    for (const dark of [false, true]) {
+      await hand.run(dark => (window as any).app.changeTheme(dark ? "obsidian" : "moonstone"), dark);
+      for (const width of [1100, 760, 360]) {
+        await session.host.cdp!.send("Emulation.setDeviceMetricsOverride", { width, height: 820, deviceScaleFactor: 1, mobile: width === 360 });
+        await hand.run(width => {
+          const split = (window as any).app.workspace.leftSplit;
+          split.expand();
+          const dock = document.querySelector<HTMLElement>(".workspace-split.mod-left-split")!;
+          dock.style.width = (width === 760 ? 180 : 250) + "px";
+        }, width);
+        await settle();
+        const fit = await hand.run(() => {
+          const area = document.querySelector<HTMLElement>(".orbit-split")!;
+          const box = area.getBoundingClientRect();
+          return { width: box.width, left: box.left, right: box.right, extra: area.scrollWidth - area.clientWidth, text: area.innerText.slice(0, 180) };
+        });
+        console.log({ viewport: width, ...fit });
+        await hand.picture(language + "-" + (dark ? "dark" : "light") + "-" + width);
+        assert.ok(fit.width > 0 && (width !== 760 || fit.width <= 200) && fit.left >= -1 && fit.right <= width + 1 && fit.extra <= 2);
+        if (scenario === "solo") assert.doesNotMatch(fit.text, /Team|member|团队|成员/);
+      }
+    }
+  });
+} else if (scenario === "scale") {
+  step("20,000 files stay virtual and a scrolled open folder follows an outside change", async () => {
+    await sidebar();
+    const native = () => hand.run(() => {
+      const a = (window as any).app, v = a.workspace.getLeavesOfType("file-explorer")[0].view;
+      const times = Array.from({ length: 40 }, () => {
+        const start = performance.now();
+        v.getSortedFolderItems(a.vault.getRoot());
+        return performance.now() - start;
+      }).sort((a, b) => a - b);
+      return { median: times[20], rows: document.querySelectorAll(".nav-files-container .tree-item-self").length };
+    });
+    const on = await native();
+    console.log({ on });
+    assert.ok(on.rows < 120, String(on.rows));
+    await hand.run(() => {
+      const el = document.querySelector<HTMLElement>('[data-orbit-pane="middle"]')!;
+      el.scrollTop = Math.floor(el.scrollHeight * .6);
+    });
+    await settle();
+    const focus = await hand.run(() => {
+      const el = document.querySelector<HTMLElement>('[data-orbit-pane="middle"]')!;
+      const top = el.getBoundingClientRect().top;
+      const row = [...el.querySelectorAll<HTMLElement>(".nav-folder-title")].find(el => el.getBoundingClientRect().top >= top + 10)!;
+      row.click();
+      return row.dataset.path!;
+    });
+    await hand.until("scrolled folder opens", p => document.querySelector(`[data-path="${p}/note-0.md"]`), focus);
+    await hand.run(() => {
+      const w = window as any, view = w.app.workspace.getLeavesOfType("file-explorer")[0].view;
+      const seen: string[] = [], sort = view.getSortedFolderItems;
+      view.getSortedFolderItems = function(folder: any) {
+        seen.push(folder.path);
+        return sort.call(this, folder);
+      };
+      w.takeSorts = () => { view.getSortedFolderItems = sort; return seen; };
+    });
+    const path = focus + "/aaa.md";
+    await writeFile(join(session.vault, path), "# Changed");
+    await hand.until("new row remains in the scrolled folder", p => {
+      const el = document.querySelector<HTMLElement>('[data-orbit-pane="middle"]')!;
+      return el.scrollTop > 100 && el.querySelector(`[data-path="${p}"]`);
+    }, path);
+    await hand.picture("outside");
+    await settle();
+    const sorts = await hand.run(() => (window as any).takeSorts()) as string[];
+    console.log("Folders listed for one file", sorts.length, [...new Set(sorts)].slice(0, 10));
+    await turn(false);
+    await settle();
+    const off = await native();
+    console.log({ off });
+    assert.ok(on.median! <= off.median! + 0.3, "root listing regression");
+    await hand.run(() => {
+      const w = window as any, app = w.app;
+      w.slices = [];
+      const main = app.workspace.getLeavesOfType("file-explorer")[0].view, sort = main.sort;
+      main.sort = function() {
+        const start = performance.now();
+        try { return sort.call(main); }
+        finally { w.slices.push(["original", "sort", performance.now() - start]); }
+      };
+      const reg = app.viewRegistry, create = reg.getViewCreatorByType;
+      reg.getViewCreatorByType = function(type: string) {
+        const make = create.call(this, type);
+        if (type !== "file-explorer") return make;
+        return (leaf: unknown) => {
+          const view = make(leaf);
+          for (const method of ["load", "sort"]) {
+            const fn = view[method];
+            view[method] = function(...args: unknown[]) {
+              const start = performance.now();
+              try { return fn.apply(this, args); }
+              finally { w.slices.push([this.tree.id, method, performance.now() - start, Object.keys(this.fileItems).length]); }
+            };
+          }
+          return view;
+        };
+      };
+    });
+    await turn(true);
+    await sidebar();
+    const times = await hand.run(() => (window as any).slices);
+    console.log("Native drawing", times);
+    const loads = (times as [string, string, number, number][]).filter(([, event]) => event === "load");
+    assert.equal(loads.length, 2);
+    for (const [name, , , count] of loads) assert.ok(count < 120, name + " copied unrelated native items");
+    await hand.run(() => { delete (window as any).app.viewRegistry.getViewCreatorByType; });
+    assert.deepEqual([...new Set(sorts)], [focus]);
+  });
+} else if (scenario === "native") {
+  step("the Files sidebar opens directly in panes with native folder and note rows", async () => {
+    await sidebar();
+    await settle();
+    await hand.picture("initial");
+    const sizes = await hand.run(() => {
+      const box = document.querySelector(".orbit-split")!;
+      return { heads: box.closest(".workspace-leaf")!.querySelectorAll(".nav-header").length,
+        shell: box.clientHeight, sizes: [...box.children].map(el => [el.className, el.clientHeight]) };
+    });
+    console.log("Files", sizes);
+    assert.equal(sizes.heads, 1);
+    assert.ok(sizes.shell > 300);
+    const folder = (pane: string, path: string) => `[data-orbit-pane="${pane}"] .nav-folder-title[data-path="${path}"]`;
+    const expect = async (selector: string) => hand.until(selector, selector => !!document.querySelector(selector)?.getClientRects().length, selector);
+    await expect(folder("middle", "Notes"));
+    await expect(folder("agent", "Drafts"));
+    await hand.clickOn(folder("agent", "Drafts"));
+    await settle();
+    await expect('[data-orbit-pane="agent"] .nav-file-title[data-path="Drafts/legacy-agent.md"]');
+    await hand.picture("expanded");
+    await hand.press("Agent note", "legacy-agent", "right");
+    await hand.until("native rename and Orbit switch appear side by side", () => {
+      const labels = [...document.querySelectorAll<HTMLElement>(".menu .menu-item")].map(e => e.innerText);
+      return labels.some(t => /Rename/.test(t)) && labels.some(t => /Switch.*Human/.test(t));
+    });
+    await hand.picture("agent-menu");
+    await hand.key("Escape", "Escape", 27);
+  });
+  step("the open native lists follow an outside creation, rename, move and deletion", async () => {
+    const expect = async (path: string, exists: boolean) => hand.until(path + " " + exists, (path, exists) =>
+      Boolean(document.querySelector(`[data-orbit-pane="middle"] .tree-item-self[data-path="${path}"]`)?.getClientRects().length) === exists, path, exists);
+    const file = "Notes/outside.md";
+    await hand.clickOn('[data-orbit-pane="middle"] .nav-folder-title[data-path="Notes"]');
+    await expect("Notes/plan.md", true);
+    await writeFile(join(session.vault, file), "Created externally");
+    await expect(file, true);
+    await rename(join(session.vault, file), join(session.vault, "Notes/new-name.md"));
+    await expect(file, false);
+    await expect("Notes/new-name.md", true);
+    await rename(join(session.vault, "Notes/new-name.md"), join(session.vault, "Moved.md"));
+    await expect("Notes/new-name.md", false);
+    await expect("Moved.md", true);
+    await writeFile(join(session.vault, "Moved.md"), "---\nworkspace: agent\n---\nEdited outside");
+    await expect("Moved.md", false);
+    await hand.until("metadata moves the note to Agent", () =>
+      document.querySelector('[data-orbit-pane="agent"] .nav-file-title[data-path="Moved.md"]')?.getClientRects().length);
+    await unlink(join(session.vault, "Moved.md"));
+    await hand.until("no stale row", () => !document.querySelector('.nav-file-title[data-path="Moved.md"]'));
+    await expect("Moved.md", false);
+  });
+  step("a real selection of two notes opens both native and Orbit menu actions", async () => {
+    const rows = await hand.run(() => [...document.querySelectorAll('[data-orbit-pane="middle"] .nav-file-title')].map(row => {
+      const rect = row.getBoundingClientRect();
+      return { x: rect.left + 60, y: rect.top + rect.height / 2 };
+    }));
+    assert.equal(rows.length, 2);
+    await hand.click(rows[0]!.x, rows[0]!.y);
+    for (const type of ["mousePressed", "mouseReleased"]) {
+      await session.host.cdp!.send("Input.dispatchMouseEvent", {
+        type, ...rows[1]!, button: "left", modifiers: 8, clickCount: 1,
+      });
+    }
+    await hand.click(rows[1]!.x, rows[1]!.y, "right");
+    await hand.until("multiple items menu", () => document.querySelector(".menu .menu-item"));
+    const labels = await hand.run(() => [...document.querySelectorAll<HTMLElement>(".menu .menu-item")].map(el => el.innerText));
+    await hand.picture("multi");
+    await hand.key("Escape", "Escape", 27);
+    assert.ok(labels.some(t => /Switch to Agent/.test(t)) && labels.some(t => /2 (files|items)|Move 2/i.test(t)), labels.join(", "));
+  });
+  step("the divider resizes only; unified and split return to the same sidebar", async () => {
+    const height = () => hand.run(() => document.querySelector('[data-orbit-pane="middle"]')!.clientHeight);
+    const before = await height();
+    await hand.run(() => document.querySelector<HTMLElement>('.orbit-split [role="separator"]:not([hidden])')!.focus());
+    await hand.key("ArrowDown", "ArrowDown", 40);
+    await hand.until("divider announces the new proportion", () => [...document.querySelectorAll(".orbit-split-height")].some(e => e.textContent?.includes("%")));
+    await hand.until("taller Files pane", before => document.querySelector('[data-orbit-pane="middle"]')!.clientHeight > before, before);
+    const after = await height();
+    assert.ok(after - before <= 17);
+    assert.equal(await hand.run(() => document.querySelectorAll('[data-orbit-pane][data-folded]').length), 0);
+    const drag = async (touch: boolean, delta: number) => {
+      const { x, y } = await hand.run(() => {
+        const rect = document.querySelector('.orbit-split [role="separator"]:not([hidden])')!.getBoundingClientRect();
+        return { x: rect.left + 50, y: rect.top + rect.height / 2 };
+      });
+      const events = touch ? ["touchStart", "touchMove", "touchEnd"] : ["mousePressed", "mouseMoved", "mouseReleased"];
+      for (const [i, type] of events.entries()) {
+        const point = { x, y: y + (i ? delta : 0) };
+        if (touch) await session.host.cdp!.send("Input.dispatchTouchEvent", { type, touchPoints: i === 2 ? [] : [point] });
+        else await session.host.cdp!.send("Input.dispatchMouseEvent", { type, ...point, button: "left", buttons: i === 2 ? 0 : 1, clickCount: 1 });
+      }
+    };
+    await drag(false, -28);
+    await hand.until("mouse adjusted height", h => Math.abs(document.querySelector('[data-orbit-pane="middle"]')!.clientHeight - h) <= 2, after - 28);
+    await drag(true, 28);
+    await hand.until("touch adjusted height", h => Math.abs(document.querySelector('[data-orbit-pane="middle"]')!.clientHeight - h) <= 2, after);
+    const toggle = () => hand.run(() => (window as any).app.commands.executeCommandById("orbit:split.toggle-unified"));
+    await toggle();
+    await hand.until("native Files", () => !document.querySelector('[data-orbit-pane]') && document.querySelectorAll('.nav-files-container').length === 1);
+    await toggle();
+    await sidebar();
+    await settle();
+    console.log("Height", before, after, await height(), await hand.run(() =>
+      [...document.querySelectorAll<HTMLElement>("[data-orbit-pane]")].map(e => [e.clientHeight, e.getAttribute("style"), e.innerText.slice(0, 100)])));
+    await hand.until("restored height", h => Math.abs((document.querySelector('[data-orbit-pane="middle"]')?.clientHeight ?? 0) - h) <= 1, after);
+  });
+  step("two lists and plain Files are live choices; switching off restores Files immediately", async () => {
+    await setting({ "split.layout": "lists" });
+    await hand.until("one list per section", () => document.querySelectorAll("[data-orbit-pane]").length === 2);
+    await setting({ "split.layout": "single" });
+    await ordinary();
+    await setting({ "split.layout": "panes" });
+    await sidebar();
+    await turn(false);
+    await ordinary();
+    await turn(true);
+    await sidebar();
+  });
+  step("a missing view factory leaves plain Files intact and gives one explanation", async () => {
+    await turn(false);
+    await ordinary();
+    await hand.run(() => {
+      const app = (window as any).app;
+      app.viewRegistry.getViewCreatorByType = undefined;
+    });
+    try {
+      await turn(true);
+      await hand.until("fallback", () => document.body.innerText.includes("Split view is unavailable"));
+      await ordinary();
+    } finally {
+      await hand.run(() => { delete (window as any).app.viewRegistry.getViewCreatorByType; });
+    }
+  });
+} else if (scenario === "looks") {
+  for (const language of ["en", "zh"]) step("history in " + language + " fits light and dark from 360 to 1100 pixels", async () => {
+    await hand.run(lang => localStorage.setItem("language", lang), language);
+    await session.relaunch();
+    await ready();
+    await hand.run(async () => {
+      const app = (window as any).app, { orbit } = app.plugins.plugins.orbit.running;
+      await orbit.me.call(orbit.named("split.create-snapshot"), { name: "Reading" });
+      app.commands.executeCommandById("orbit:split.open-history");
+    });
+    await hand.until("localized history dialog", zh => [...document.querySelectorAll<HTMLElement>(".orbit-dialog")]
+      .some(el => el.innerText.includes(zh ? "恢复快照" : "Restoring replaces")), language === "zh");
+    for (const dark of [false, true]) {
+      await hand.run(dark => (window as any).app.changeTheme(dark ? "obsidian" : "moonstone"), dark);
+      for (const width of [1100, 760, 360]) {
+        await session.host.cdp!.send("Emulation.setDeviceMetricsOverride", { width, height: 820, deviceScaleFactor: 1, mobile: width === 360 });
+        await settle();
+        const overflow = await hand.run(() => {
+          const dialog = document.querySelector<HTMLElement>(".orbit-dialog")!;
+          const rect = dialog.getBoundingClientRect();
+          const body = dialog.querySelector<HTMLElement>(".orbit-dialog-body")!;
+          return Math.max(body.scrollWidth - body.clientWidth, rect.right - innerWidth, -rect.left);
+        });
+        assert.ok(overflow <= 2, "horizontal overflow: " + overflow);
+        await hand.picture(language + "-" + (dark ? "dark" : "light") + "-" + width);
+      }
+    }
+  });
+} else if (scenario === "ground") {
+  step("Obsidian reads the dot file once at startup and ignores late edits without writing it", async () => {
+    const file = join(session.vault, ".split-explorer");
+    const expect = (path: string, section: string, kind: string | null) =>
+      hand.until(path + " " + section + " " + kind, async (path, section, kind) => {
+        const { orbit } = (window as any).app.plugins.plugins.orbit.running;
+        const { out } = await orbit.me.call(orbit.named("split.inspect-path"), { path });
+        return out.section === section && out.kind === kind;
+      }, path, section, kind);
+    await expect("Drafts/legacy-agent.md", "agent", null);
+    assert.equal(await readFile(file, "utf8"), seedFiles[".split-explorer"]);
+    const edited = "/Notes\nrecord: /Notes\nrecord: !/Notes/plan.md\n";
+    await writeFile(file, edited);
+    await new Promise(resolve => setTimeout(resolve, 400));
+    await expect("Drafts/legacy-agent.md", "agent", null);
+    await expect("Notes/plan.md", "human", null);
+    assert.equal(await readFile(file, "utf8"), edited);
+  });
+  step("the active note receives the section commands and the native picker", async () => {
+    const commands = await hand.run(async () => {
+      const app = (window as any).app;
+      await app.workspace.getLeaf("tab").openFile(app.vault.getAbstractFileByPath("Notes/plan.md"));
+      return Object.keys(app.commands.commands).filter(id => id.startsWith("orbit:split.") || id.includes("move-file"));
+    });
+    console.log("Registered:", commands.join(", "));
+    assert.equal(commands.filter(c => c.startsWith("orbit:split.")).length, 13);
+    const press = async (id: string) => assert.ok(await hand.run(id =>
+      (window as any).app.commands.executeCommandById("orbit:split." + id), id), id);
+    const selected = (section: string) => hand.until("active note is " + section, async section => {
+      const { orbit } = (window as any).app.plugins.plugins.orbit.running;
+      const { out } = await orbit.me.call(orbit.named("split.inspect-path"), { path: "Notes/plan.md" });
+      return out.section === section;
+    }, section);
+    await press("move-to-agent");
+    await selected("agent");
+    await press("undo-last-change");
+    await selected("human");
+    await press("move-to-agent");
+    await selected("agent");
+    await press("move-to-human");
+    await selected("human");
+    await press("open-folder-picker");
+    await hand.until("native file move prompt", () => !!document.querySelector(".prompt input"));
+    await hand.key("Escape", "Escape", 27);
+    await press("create-snapshot");
+    await hand.until("snapshot available", async () => {
+      const { orbit } = (window as any).app.plugins.plugins.orbit.running;
+      return (await orbit.me.call(orbit.named("split.list-history"), {})).out.entries.some((e: { source: string }) => e.source === "snapshot");
+    });
+    await press("open-history");
+    await hand.until("history explains what stays unchanged", () => [...document.querySelectorAll<HTMLElement>(".orbit-dialog")].some(el => el.innerText.includes(".split-explorer")));
+    await hand.picture("history");
+    await hand.key("Escape", "Escape", 27);
+  });
+  step("native folder renames carry child sections and marks", async () => {
+    await hand.run(async () => {
+      const app = (window as any).app, { orbit } = app.plugins.plugins.orbit.running;
+      const paths = ["Notes/plan.md"];
+      await orbit.me.call(orbit.named("split.switch-section"), { paths, section: "agent" });
+      await orbit.me.call(orbit.named("split.mark-kind"), { paths, kind: "record" });
+      await app.fileManager.renameFile(app.vault.getAbstractFileByPath("Notes"), "Papers");
+    });
+    await hand.until("only the renamed note has the assignment", async () => {
+      const { orbit } = (window as any).app.plugins.plugins.orbit.running;
+      const inspect = async (path: string) => (await orbit.me.call(orbit.named("split.inspect-path"), { path })).out;
+      const after = await inspect("Papers/plan.md"), before = await inspect("Notes/plan.md");
+      return after.exists && after.section === "agent" && after.kind === "record" && before.section === "human" && !before.kind;
+    });
+  });
+} else {
+  step("the native folder menu marks, clears and restores inheritance", async () => {
+    const folder = "Notes";
+    const openMenu = async () => {
+      const at = await hand.run(folder => {
+        const row = document.querySelector<HTMLElement>(`.nav-folder-title[data-path="${folder}"]`)!;
+        const box = row.getBoundingClientRect();
+        return { x: box.left + 50, y: box.top + box.height / 2 };
+      }, folder);
+      await hand.click(at.x, at.y, "right");
+      await hand.until("Obsidian folder menu", () => document.querySelector(".menu .menu-item"));
+    };
+    const expect = (kind: string | null) => hand.until("folder mark " + kind, async kind => {
+      const { orbit } = (window as any).app.plugins.plugins.orbit.running;
+      return (await orbit.me.call(orbit.named("split.inspect-path"), { path: "Notes/plan.md" })).out.kind === kind;
+    }, kind);
+    await openMenu();
+    await hand.press("mark folder", "Mark as Agent log");
+    await expect("record");
+    await openMenu();
+    assert.ok(!await hand.run(() => [...document.querySelectorAll<HTMLElement>(".menu .menu-item")].some(e => e.innerText === "Mark as Agent log")));
+    await hand.picture("clear");
+    await hand.press("clear folder mark", "Clear mark and make ordinary");
+    await expect(null);
+    await openMenu();
+    await hand.press("inherit", "Use inherited kind");
+    await expect(null);
+  });
+  step("file/folder/files-multi menus offer dev.23 entries and hide Agent items when Agent pane is hidden", async () => {
+    const menuCheck = async () => hand.run(async () => {
+      const app = (window as any).app;
+      const notesFile = app.vault.getAbstractFileByPath("Notes/plan.md");
+      const notesFolder = app.vault.getAbstractFileByPath("Notes");
+      const draftFile = app.vault.getAbstractFileByPath("Drafts/idea.md");
+      const collect = (eventName: string, target: unknown) => {
+        const titles: string[] = [];
+        const fakeMenu: any = {
+          items: [],
+          sections: [],
+          addSections() { return fakeMenu; },
+          setSectionSubmenu() { return fakeMenu; },
+          addSeparator() { return fakeMenu; },
+          setNoIcon() { return fakeMenu; },
+          setUseNativeMenu() { return fakeMenu; },
+          addItem(cb: (item: any) => void) {
+            let title = "";
+            const item: any = {
+              setSection() { return item; },
+              setTitle(t: string) { title = t; return item; },
+              setIcon() { return item; },
+              setWarning() { return item; },
+              setDisabled() { return item; },
+              setChecked() { return item; },
+              setSubmenu() { return fakeMenu; },
+              onClick() { return item; },
+            };
+            cb(item);
+            if (title) titles.push(title);
+            return fakeMenu;
+          },
+        };
+        app.workspace.trigger(eventName, fakeMenu, target, "file-explorer");
+        return titles;
+      };
+      return {
+        file: collect("file-menu", notesFile),
+        folder: collect("file-menu", notesFolder),
+        multi: collect("files-menu", [notesFile, draftFile]),
+      };
+    });
+
+    const visibleMenus = await menuCheck();
+    const hasAgentEntry = (arr: string[]) => arr.some(t => t.includes("Agent") && (t.includes("Switch") || t.includes("切换")));
+    assert.ok(hasAgentEntry(visibleMenus.file), "file menu missing Agent switch: " + JSON.stringify(visibleMenus.file));
+    assert.ok(hasAgentEntry(visibleMenus.folder), "folder menu missing Agent switch: " + JSON.stringify(visibleMenus.folder));
+    assert.ok(hasAgentEntry(visibleMenus.multi), "files-multi menu missing Agent switch: " + JSON.stringify(visibleMenus.multi));
+    assert.ok(visibleMenus.folder.some(t => t.includes("New note") || t.includes("新建笔记")), "folder menu missing New note");
+    assert.ok(!visibleMenus.multi.some(t => t.includes("New note") || t.includes("新建笔记")), "files-multi must omit single-folder New note");
+
+    await hand.run(async () => {
+      const { orbit } = (window as any).app.plugins.plugins.orbit.running;
+      await orbit.me.call(orbit.named("split.update-pane"), { action: "hide", pane: "agent", scope: "device" });
+      await orbit.still();
+    });
+    await hand.until("Agent pane gone; its contents remain reachable", () =>
+      !document.querySelector('[data-orbit-pane="agent"]') && document.querySelector('[data-orbit-pane="middle"] [data-path="Orbit"]'));
+    const hiddenMenus = await menuCheck();
+    assert.ok(!hasAgentEntry(hiddenMenus.file), "file menu must hide Agent switch when Agent pane hidden: " + JSON.stringify(hiddenMenus.file));
+    assert.ok(!hasAgentEntry(hiddenMenus.folder), "folder menu must hide Agent switch when Agent pane hidden: " + JSON.stringify(hiddenMenus.folder));
+    assert.ok(!hasAgentEntry(hiddenMenus.multi), "files-multi menu must hide Agent switch when Agent pane hidden: " + JSON.stringify(hiddenMenus.multi));
+  });
+
+  step("settings page shows split live status summary card", async () => {
+    await hand.run(async () => {
+      const app = (window as any).app;
+      app.vault.setConfig("settingsPopoutWindow", false);
+      const { orbit } = app.plugins.plugins.orbit.running;
+      await orbit.me.call(orbit.named("config.open"), { page: "files" });
+    });
+    await hand.until("settings shows split status card", () => {
+      const text = document.body.innerText;
+      return text.includes("Current counts:") || text.includes("当前统计：");
+    });
+    await settle();
+    await hand.picture("settings");
+  });
+}
+
+await walk(session, hand, "split-" + scenario, ready, steps);

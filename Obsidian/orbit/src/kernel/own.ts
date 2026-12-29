@@ -78,6 +78,9 @@ export function personSettings(module: string, solo: boolean, person: string): s
   return solo ? `${module}@me` : person === "me" ? undefined : `${module}@${person}`;
 }
 
+export const revivalPair = (restore?: Change, edit?: Change) =>
+  restore?.set[GONE] === null && edit?.in === restore.in && edit.id === restore.id && !Object.hasOwn(edit.set, GONE);
+
 export interface UndoPlan { readonly act: Act; readonly keep: Set<string> }
 
 export function doings(store: Store, find: (name: string) => Collection<any> | undefined, check: (module: string, name: string, value: Json) => Json, solo: boolean): Map<string, Doing> {
@@ -87,7 +90,7 @@ export function doings(store: Store, find: (name: string) => Collection<any> | u
     const values = { [name]: value };
     if (tx.get(table, id)) tx.change(table, id, { values }); else if (value !== null) tx.create(table, { values }, { key: id });
   };
-  type Step = { readonly change: Change; readonly path: string; readonly before: Head[] | undefined };
+  type Step = { readonly change: Change; readonly revived?: boolean; readonly path: string; readonly before: Head[] | undefined };
   return new Map<string, Doing>([
     [agree.id, { do(tx, input: Of<typeof agree.input>) {
       const row = tx.need(questions, input.question);
@@ -99,10 +102,12 @@ export function doings(store: Store, find: (name: string) => Collection<any> | u
       async look({ act: id }) {
         const act = await store.log.find(id);
         if (!act) throw privateRead();
-        const steps = await Promise.all(act.do.map(async change => {
+        const steps = await Promise.all(act.do.map(async (change, i) => {
+          if (revivalPair(act.do[i - 1], change)) return [];
           const of = find(change.in);
           if (of && !store.has(of)) await store.load(of);
           if (change.made && change.in !== settings.id && change.in !== deviceSettings.id) return [{ change, path: GONE, before: [] as Head[] }];
+          if (revivalPair(change, act.do[i + 1])) return [{ change, path: GONE, before: await prior(store, change, GONE), revived: true }];
           return Promise.all(Object.keys(change.set).map(async path => ({ change, path, before: await prior(store, change, path) })));
         }));
         return { act, steps: steps.flat(), keep: new Set() };
@@ -111,7 +116,7 @@ export function doings(store: Store, find: (name: string) => Collection<any> | u
         const created: { of: Collection<any>; id: string; target: string }[] = [];
         let undone = 0;
         const kept: string[] = [], alternatives: string[] = [];
-        for (const { change, path, before } of steps) {
+        for (const { change, path, before, revived } of steps) {
           const of = find(change.in), id = change.id, target = `${change.in}/${id}/${path}`;
           const leave = () => { keep.add(change.in); kept.push(target); };
           if (!of || !before) { leave(); continue; }
@@ -126,7 +131,8 @@ export function doings(store: Store, find: (name: string) => Collection<any> | u
           if (old && !table.accepts(path, old.value)) { leave(); continue; }
           if (path === GONE && change.set[GONE] !== true) {
             const last = table.lastChanges(id).map(table.name), covered = old?.about?.["*"]?.map(table.name) ?? [];
-            if (!tx.get(of, id) || (change.made ? !last.every(same) : old?.value !== true || !equal(last.sort(), covered.sort()))) {
+            const untouched = change.made || revived ? last.length && last.every(same) : equal(last.sort(), covered.sort());
+            if (!tx.get(of, id) || !untouched || !change.made && old?.value !== true) {
               leave();
               if (!change.made) alternatives.push(target + ": keep / delete");
               continue;
@@ -162,12 +168,12 @@ export function doings(store: Store, find: (name: string) => Collection<any> | u
         let chosen = head?.stamp.act;
         if (!chosen && heads.length === 1) {
           const previous = await store.log.find(heads[0]!.stamp.act);
-          const options = previous?.do.find(c => c.in === input.of && c.id === input.key)?.over?.[path];
+          const options = previous?.do.find(c => c.in === input.of && c.id === input.key && Object.hasOwn(c.set, path))?.over?.[path];
           if (previous?.op === resolveConflict.id && options?.includes(input.take)) chosen = input.take;
         }
         if (!chosen || !table.get(input.key)) throw new Refusal("changed", "that alternative is no longer present");
         const act = await store.log.find(chosen);
-        const value = act?.do.find(c => c.in === input.of && c.id === input.key)?.set[path];
+        const value = act?.do.find(c => c.in === input.of && c.id === input.key && Object.hasOwn(c.set, path))?.set[path];
         if (value === undefined) throw new Refusal("on-its-way", "the original is not here");
         return { of, path, value, source: act!.op };
       },
