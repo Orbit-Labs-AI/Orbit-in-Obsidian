@@ -75,7 +75,7 @@ function buildNoteWays(
           data: { kind: "png", bytes: drawn.png },
           width: drawn.width,
           height: drawn.height,
-          says: drawn.title || (adapter.getLanguage().startsWith("zh") ? "示意图" : "Diagram"),
+          says: drawn.title || (adapter.paperLocale().startsWith("zh") ? "示意图" : "Diagram"),
         };
       },
     }),

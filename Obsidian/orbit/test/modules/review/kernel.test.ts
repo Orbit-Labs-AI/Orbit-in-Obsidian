@@ -340,12 +340,13 @@ test("detail item exposes state, competing notice and round history", { tags: ["
   const stopWatch = code.watch(submitted.review, stay, now => { shown = now; });
   const stopHist = code.parts.history!.rows!(submitted.review, stay, rows => { histRows = rows; });
   await world.run();
-  await new Promise(resolve => setTimeout(resolve, 10));
   assert.equal(shown?.fate, "here");
   if (shown?.fate === "here") {
     assert.equal(shown.values["title"], "Plan");
     assert.equal(shown.values["round"], 1);
     assert.equal(shown.state.mark, "in-review");
+    assert.doesNotMatch(shown.state.words.en, /[.]$/, "the dialog supplies its own full stop");
+    assert.doesNotMatch(shown.state.words.zh, /。$/, "the dialog supplies its own full stop");
   }
   assert.equal(histRows.length, 1);
   assert.equal(reviewKeyOf(submitted.file), submitted.review);

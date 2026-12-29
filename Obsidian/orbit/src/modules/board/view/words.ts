@@ -2,7 +2,7 @@ import { taskKind, type BoardField } from "../../../contracts/board.ts"
 import { estimateWords, priorities, type Priority } from "../../../contracts/task.ts"
 import { daysBetween, localDay } from "../../../shared/day.ts"
 import { closed } from "../../../shared/tasks.ts"
-import { fill, formatDay, type Words } from "../../../ui/index.ts"
+import { dayWords, fill, type Words } from "../../../ui/index.ts"
 import { closedAt, type Item } from "../tasks.ts"
 import { namesOf, pair, type Board } from "./board.ts"
 
@@ -22,13 +22,7 @@ export function noneOf(board: Pick<Board, "alone">, field: string | null | undef
   return pair(board.alone && "noneAlone" in meta ? meta.noneAlone : "none" in meta ? meta.none : taskKind.fields.project.none)
 }
 
-const NEAR = 7, FAR = 180
-export function dayWords(day: string, today: string): Words {
-  const away = daysBetween(today, day), at = new Date(`${day}T12:00:00`), year = Math.abs(away) > FAR && day.slice(0, 4) !== today.slice(0, 4)
-  if (Math.abs(away) < 2) return [formatDay(day, "zh", { base: today }), formatDay(day, "en", { base: today })]
-  const say = (locale: string) => new Intl.DateTimeFormat(locale, { month: "short", day: "numeric", ...away > 0 && away < NEAR && { weekday: "short" }, ...year && { year: "numeric" } }).format(at)
-  return [say("zh-CN"), say("en-GB")]
-}
+export { dayWords }
 
 const LONG = 60
 export const short = (title: string) => title.length > LONG ? `${title.slice(0, LONG).trimEnd()}…` : title
