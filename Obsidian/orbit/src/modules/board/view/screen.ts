@@ -1,14 +1,16 @@
-import { layouts, type Layout } from "../../../contracts/board.ts"
+import { layouts } from "../../../contracts/board.ts"
 import { createTask } from "../../../contracts/task.ts"
 import type { Screen, Stay } from "../../../kernel/index.ts"
 import {
-  AlertBar, Button, columns, component, derived, EmptyState, fill, find, FootLine, h, list, LoadingState, Page, PlainField, s, Segmented, sentence, state, type Child, type From, type Surface, type Words,
+  AlertBar, Button, component, derived, EmptyState, fill, find, FootLine, h, list, LoadingState, Page, PlainField, s, Segmented, sentence, state, type Child, type From, type Screens, type Surface, type Words,
 } from "../../../ui/index.ts"
 import { Board, pair, type Row } from "./board.ts"
-import { edit, finishing, steps } from "./change.ts"
+import { edit, steps } from "./change.ts"
 import { display, wordsOfDisplay } from "./display.ts"
 import { controls, filters, inEffect, wordsOfFilter } from "./find.ts"
-import { Rows, whens } from "./rows.ts"
+import { GuestLayout } from "./guest.ts"
+import { Lanes } from "./lanes.ts"
+import { Rows } from "./rows.ts"
 import { BoardTable } from "./table.ts"
 import { Trash, TrashFoot, words as trashWords, TRASH_STEP } from "./trash.ts"
 import { unsupportedLine, ViewHeading, ViewNews } from "./views.ts"
@@ -43,22 +45,23 @@ const Shown = component({
   props: { board: s.own<Board>(), rows: s.own<Rows>() }, words, role: "none", keys: [], states: { rest: ["列表", "The list"], loading: ["正在读取", "Loading"], empty: ["没有任务", "No tasks"] },
 }, ui => {
   const { board, rows } = ui.props.peek()
-  const today = derived(() => rows.today()), items = derived(() => rows.items())
-  const means = (row: Row, lane: string) => board.means(row.item, lane)
-  const move = (row: Row, lane: string, event: Event) => { const going = board.move(row.item, lane, event); return going === "ask" ? finishing(board, row.item)(board.from(row.key, event)) : going }
+  const today = derived(() => rows.today()), items = derived(() => rows.items()), given = derived(() => rows.entries(items.value, board.asked.value, null))
+  const lanes = new Lanes(rows)
   const nothing = (): Child => board.tasks.value!.items.length === 0 ? h(First, { board })
     : board.layout.value === "today" ? h(EmptyState, { reason: words.nothing, primary: { label: words.open, onPress: () => board.show("list") } })
     : h(EmptyState, { reason: words.fits, kind: "filtered", primary: { label: words.clear, onPress: () => board.clear() } })
   return () => {
     const { value: shown } = board.shown, layout = board.layout.value, view = board.asked.value
-    if (!shown || !board.code.value) return h(LoadingState, { shape: layout === "columns" ? "cards" : "rows", count: 8 })
+    if (!shown || !board.code.value || !board.guests.value) return h(LoadingState, { shape: layout === "columns" ? "cards" : "rows", count: 8 })
     const drawn = layout === "today" ? today.value : items.value
     if (!drawn.length) return nothing()
+    const guest = board.guest.value
+    if (guest) return h(GuestLayout, { key: guest.id, board, guest, rows: given })
     const entries = rows.entries(drawn, view, null)
     if (layout === "table") return h(BoardTable, { key: entries.place, board, entries })
-    if (layout !== "columns") { const own = { ...entries, key: entries.place }; return list<Row>(own) }
-    const by = view.group ?? "status"
-    return columns<Row>({ ...entries, lanes: rows.lanes(), lane: rows.lane, by, part: rows.part, parts: whens, ...by !== "project" && { group: rows.project, groups: rows.projects.value }, widths: board.widths, means, onMove: move })
+    if (layout === "columns") return lanes.draw(entries)
+    const own = { ...entries, key: entries.place }
+    return list<Row>(own)
   }
 })
 
@@ -67,7 +70,7 @@ const Foot = component({
   props: { board: s.own<Board>() }, words, role: "none", keys: [], states: { rest: ["平时", "At rest"] },
 }, () => ({ board }) => {
   const shown = board.shown.value, today = board.layout.value === "today", { hidden } = shown ?? {}, view = board.view.value, later = board.tasks.value?.items.reduce((sum, item) => sum + Number(item.today === "later"), 0) ?? 0
-  const extra = !today && unsupportedLine(view)
+  const extra = !today && unsupportedLine(board), guest = board.guest.value, closed = !guest || guest.data.takes.includes("closed"), lists = !!guest || board.layout.value === "list" || board.layout.value === "table"
   if (!shown || !hidden) return h(FootLine, {}, extra)
   const { all } = board.deleted.value, trash = all > 0 && h(Button, { key: "trash", icon: "trash-2", label: fill(trashWords.deleted, { n: all }), onPress: () => { board.trash.value = TRASH_STEP } })
   if (!board.tasks.value!.items.length) return h(FootLine, {}, [trash, extra])
@@ -76,9 +79,9 @@ const Foot = component({
   const parts = [hidden.done && fill(words.done, { n: hidden.done }), hidden.canceled && fill(words.canceled, { n: hidden.canceled }), hidden.archived && fill(words.away, { n: hidden.archived }), left && fill(words.filtered, { n: left }), hidden.search && fill(words.searched, { n: hidden.search, words: view.search ?? "" })].filter(one => typeof one === "object")
   return h(FootLine, {}, [
     sentence(parts.length ? fill(words.hiding, { n: shown.count, parts: [parts.map(one => one[0]).join("，"), parts.map(one => one[1]).join(", ")] }) : fill(words.shown, { n: shown.count }), {}),
-    hidden.done > 0 ? h(Button, { label: words.showDone, onPress: () => board.set({ done: "all" }) }) : (board.layout.value === "list" || board.layout.value === "table") && view.done === "all" && h(Button, { label: words.hideDone, onPress: () => board.set({ done: undefined }) }),
-    hidden.canceled > 0 ? h(Button, { label: words.showCanceled, onPress: () => board.set({ showCanceled: true }) }) : (board.layout.value === "list" || board.layout.value === "table") && view.showCanceled && h(Button, { label: words.hideCanceled, onPress: () => board.set({ showCanceled: undefined }) }),
-    hidden.archived > 0 ? h(Button, { label: words.showArchived, onPress: () => board.set({ showArchived: true }) }) : view.showArchived && h(Button, { label: words.hideArchived, onPress: () => board.set({ showArchived: undefined }) }),
+    closed && (hidden.done > 0 ? h(Button, { label: words.showDone, onPress: () => board.set({ done: "all" }) }) : lists && view.done === "all" && h(Button, { label: words.hideDone, onPress: () => board.set({ done: undefined }) })),
+    closed && (hidden.canceled > 0 ? h(Button, { label: words.showCanceled, onPress: () => board.set({ showCanceled: true }) }) : lists && view.showCanceled && h(Button, { label: words.hideCanceled, onPress: () => board.set({ showCanceled: undefined }) })),
+    closed && (hidden.archived > 0 ? h(Button, { label: words.showArchived, onPress: () => board.set({ showArchived: true }) }) : view.showArchived && h(Button, { label: words.hideArchived, onPress: () => board.set({ showArchived: undefined }) })),
     trash,
     (view.search !== undefined || view.filters !== undefined) && h(Button, { label: words.clear, onPress: () => board.clear() }),
     extra,
@@ -124,7 +127,7 @@ const BoardPage = component({
 }, ui => {
   const { board } = ui.props.peek(), { ground, life } = board.surface, rows = new Rows(board), typed = state(board.view.peek().search ?? ""), layout = state<string>(board.layout.peek())
   life.effect(() => { layout.value = board.layout.value })
-  life.effect(() => { if (layout.value !== board.layout.peek()) board.show(layout.value as Layout) })
+  life.effect(() => { if (layout.value !== board.layout.peek()) board.show(layout.value) })
   life.effect(() => { const search = board.view.value.search ?? ""; if (search.trim() !== typed.peek().trim()) typed.value = search })
   life.effect(() => { if (typed.value.trim() !== (board.view.peek().search ?? "").trim()) board.search(typed.value) })
 
@@ -139,13 +142,16 @@ const BoardPage = component({
     if (event.key === "/") { take(); find(el); return }
     if (event.key === "f") { take(); filters(board)({ ...from, at: el.querySelector(".orbit-page-tools") ?? at }); return }
     const id = at.closest<HTMLElement>("[data-id]")?.dataset["id"], item = id && rows.items().find(row => row.key === id)?.item
-    if (event.key === "n") { take(); void board.create({ project: item ? item.project : undefined }); return }
+    if (event.key === "n") { take(); void board.create(item && item.project ? { project: item.project } : {}); return }
     if (!item) return
     const opens = event.key === "s" ? (board.stepsOf(item).some(step => !step.destroys) ? steps(board, item) : undefined) : KEYS[event.key] && (event.key !== "a" || board.people) && board.mayField(item, KEYS[event.key]!) ? edit(board, item, KEYS[event.key]!) : undefined
     if (opens) { take(); opens(from) }
   })
 
-  const options = Object.entries(layouts).map(([id, name]) => ({ id, label: pair(name) }))
+  const options = derived(() => {
+    const guests = (board.guests.value ?? []).filter(({ data }) => !data.level || data.layout === board.layout.value).map(({ data }) => [data.layout, data.name] as const)
+    return [...Object.entries(layouts), ...guests].map(([id, name]) => ({ id, label: pair(name) }))
+  })
   const date = derived((): Words => { const day = new Date(`${board.today.value}T12:00:00`), at = (locale: string) => new Intl.DateTimeFormat(locale, { month: "long", day: "numeric", weekday: "long" }).format(day); return [at("zh-CN"), at("en")] })
   return () => {
     if (board.trash.value) return h(Page, { title: trashWords.title, tools: h(Button, { label: trashWords.back, icon: "arrow-left", onPress: () => { board.trash.value = 0 } }), foot: h(TrashFoot, { board }) }, h(Trash, { board }))
@@ -161,14 +167,14 @@ const BoardPage = component({
         some && !today && h(Button, { label: wordsOfDisplay, icon: "sliders-horizontal", onPress: display(board) }),
         h(Button, { label: words.create, icon: "plus", tone: "main", onPress: () => board.create() }),
       ],
-      controls: some ? [h(Segmented, { label: words.layout, value: layout, options }), !today && found.length > 0 && found] : [],
+      controls: some ? [h(Segmented, { label: words.layout, value: layout, options: options.value }), !today && found.length > 0 && found] : [],
       ...who && { gathers: who },
       foot: h(Foot, { board }),
     }, h(Faults, { board }), h(Shown, { board, rows }))
   }
 })
 
-export const draw = (surface: Surface<Screen, Stay>, device: string) => {
-  const board = new Board(surface, device)
+export const draw = (surface: Surface<Screen, Stay>, ...given: ConstructorParameters<typeof Board> extends [unknown, ...infer More] ? More : never) => {
+  const board = new Board(surface, ...given)
   return () => h(BoardPage, { board })
 }

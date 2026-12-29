@@ -28,8 +28,8 @@ const L = zh
       empty: "名字不能为空。",
       long: "最多 40 个字符，现在有 41 个。",
       advanced: "高级",
-      statusWaitingOne: "iPad 是你的吗？",
-      elsewhereUnknown: "状态未知",
+      statusWaitingOne: "“iPad”是你的吗？",
+      elsewhereUnknown: "不知道它是否还接受“iPad”",
       oldRecords: "早先 Personal 版的记录",
       wrote: "是我写的",
       takeBack: "收回",
@@ -53,7 +53,7 @@ const L = zh
       long: "At most 40 characters. This has 41.",
       advanced: "Advanced",
       statusWaitingOne: "Is iPad yours?",
-      elsewhereUnknown: "State unknown",
+      elsewhereUnknown: "Orbit can’t tell whether it still lets iPad in",
       oldRecords: "Records from the earlier Personal version",
       wrote: "I wrote that",
       takeBack: "Take it back",
@@ -249,7 +249,7 @@ const steps: [string, () => Promise<void>][] = [
       assert.deepEqual(offered[0], { words: ["AlphainO"], buttons: [L.rename] });
       assert.deepEqual([offered[1]!.words[1], offered[1]!.buttons], [L.thisDevice, [L.rename]]);
       const statusHidden = await hand.run(() => {
-        const item = document.querySelector<HTMLElement>(".orbit-status-item");
+        const item = document.querySelector<HTMLElement>("[data-status-id='identity.status']");
         return !item || item.style.display === "none" || item.textContent?.trim() === "";
       });
       assert.equal(statusHidden, true, "status bar item stays hidden when alone");
@@ -348,7 +348,7 @@ const steps: [string, () => Promise<void>][] = [
       await hand.until(
         "live status bar shows waiting iPad",
         expected => {
-          const el = document.querySelector<HTMLElement>(".orbit-status-item");
+          const el = document.querySelector<HTMLElement>("[data-status-id='identity.status']");
           return Boolean(el && el.style.display !== "none" && el.textContent?.includes(expected) && el.dataset["tone"] === "attention");
         },
         L.statusWaitingOne,

@@ -26,6 +26,7 @@ export class Seat {
   disk = new Disk();
   local = new Disk();
   secrets = projection();
+  readonly clock = new Time();
   host!: ThisDevice;
   orbit!: Orbit;
   identity!: IdentityReads;
@@ -72,7 +73,7 @@ export class Seat {
     return thisDeviceOf(this.secrets, async (_id, why) => { this.renewCalls.push(why); });
   }
 
-  async open(options: { readonly settle?: boolean } = {}): Promise<void> {
+  async open(options: { readonly settle?: boolean; readonly renewOnCopy?: boolean } = {}): Promise<void> {
     this.host = await this.#makeHost();
     this.person = (await personOf(this.secrets, this.called || undefined, this.language)).id;
     const { host } = this;
@@ -81,8 +82,8 @@ export class Seat {
       {
         disk: this.disk,
         local: this.local,
-        clock: new Time(),
-        device: { id: host.id },
+        clock: this.clock,
+        device: options.renewOnCopy ? host : { id: host.id },
         hash: async text => hash(text),
         random: length => Array.from({ length }, () => "0123456789abcdefghijklmnopqrstuvwxyz"[this.#random(36)]).join(""),
       },

@@ -63,25 +63,31 @@ export const SettingTodoRow = component({
 export const SettingItemRow = component({
   id: "setting-item",
   name: ["设置条目行", "Settings item"],
-  purpose: ["设置页里的设备、账号、规则等条目。", "One item on a settings page, such as a device, account, or folder rule."],
+  purpose: ["设置页里的设备、账号、规则等条目；操作放不下时移到文字下面。", "One item on a settings page, such as a device, account, or folder rule. What can be done goes below the words where it does not fit beside them."],
   props: {
+    /** What it is about, as `data-id`: the view finds the row by it and can put the focus on it. */
+    id: s.optional(s.text()),
     icon: s.optional(s.icon()),
     name: s.words(),
     beside: s.optional(s.words()),
     waits: s.preset(s.flag(), false),
+    /** Sentences below it, such as what is still to be done. */
+    notes: s.preset(s.own<readonly Words[]>(), []),
     children: s.optional(s.slot()),
   },
   words: {},
   role: "group",
   keys: [],
   states: { rest: ["平时", "At rest"] },
-}, ui => ({ icon, name, beside, waits, children }) =>
-  createElement("div", ui.at(undefined, { waits }),
+}, ui => ({ id, icon, name, beside, waits, notes, children }) =>
+  createElement("div", { ...ui.at(undefined, { waits, id }), role: "group", "aria-labelledby": ui.id("name"), tabIndex: id === undefined ? undefined : -1 },
     icon && createElement("span", ui.at("icon"), createElement(Icon, { name: icon })),
-    createElement("div", ui.at("main"),
-      createElement("span", ui.at("name"), ui.say(name)),
-      beside && createElement("span", ui.at("beside", { waits }), ui.say(beside))),
-    children && createElement("div", ui.at("acts"), children)));
+    createElement("div", ui.at("body"),
+      createElement("div", ui.at("main"),
+        createElement("span", { ...ui.at("name"), id: ui.id("name") }, ui.say(name)),
+        beside && createElement("span", ui.at("beside", { waits }), ui.say(beside))),
+      children && createElement("div", ui.at("acts"), children),
+      notes.map((note, index) => createElement("p", { ...ui.at("note"), key: index }, ui.say(note))))));
 
 export const SettingListEditor = component({
   id: "setting-list-editor",
