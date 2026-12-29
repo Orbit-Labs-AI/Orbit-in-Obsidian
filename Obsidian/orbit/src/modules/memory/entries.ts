@@ -6,6 +6,7 @@ import { addDays, localDay } from "../../shared/day.ts";
 import { holdsSecret } from "../../shared/secret.ts";
 import { checkWholeRead } from "../../shared/whole-text.ts";
 import { fold, refuse, Subjects } from "./about.ts";
+import type { teamEntries } from "./team.ts";
 import type { CheckSources } from "./looks.ts";
 
 type Kept = { readonly text?: string | undefined; readonly details?: string | undefined; readonly about?: readonly string[] | undefined; readonly sources?: readonly Source[] | undefined };
@@ -20,7 +21,7 @@ function checkSecret({ text = "", details = "", about = [], sources = [] }: Kept
   if ([text, details, ...about, ...sources.flatMap(({ at, title, words }) => [at, title, words ?? ""])].some(holdsSecret)) refuse("secret");
 }
 /** A second version that nobody has chosen between would vanish with the next write. */
-function checkVersions({ $ }: Memory, fields?: readonly string[]): void {
+export function checkVersions({ $ }: Memory, fields?: readonly string[]): void {
   if ($.open.some(one => one.is === "other-value" && (!fields || fields.includes(one.field.split("/", 1)[0]!)))) refuse("two-versions");
 }
 export const tracesOf = (text: string, sources: readonly SourceKept[]): string[] => [traceOf(text), ...sources.flatMap(({ at, words }) => words ? [traceOf(words, at)] : [])];
@@ -31,7 +32,11 @@ export async function checkUndo({ do: changes }: Act, eye: Eye) {
   for (const { in: of, id } of changes) if (of === entries.id && eye.fate(entries, id as MemoryKey) === "unknown") throw missing();
 }
 
-export function entryWrites(context: Context, check: CheckSources) {
+export function entryWrites(context: Context, check: CheckSources, publicSources: ReturnType<typeof teamEntries>["publicSources"]) {
+  function sharedOnly(tx: Tx, sources: readonly Source[]) {
+    if (sources.length !== publicSources(tx.visible, sources).length) refuse("private-source");
+  }
+  const subject = (one: string, shared: boolean) => shared && one === "person:me" ? "person:" + context.me : one;
   const today = () => localDay(context.now()) as Day;
   function seen(tx: Tx, key: MemoryKey): Memory {
     const row = tx.visible.get(entries, key) && tx.get(entries, key);
@@ -92,6 +97,7 @@ export function entryWrites(context: Context, check: CheckSources) {
       checkSecret({ text: words, details, about, sources });
       if (shared && tx.by.agent) refuse("own-act");
       if (shared && context.workspace.kind === "solo") refuse("alone");
+      if (shared) sharedOnly(tx, sources);
       const there = sameThere(tx, words, !shared, { since, until }) ?? takenBefore(tx, sources);
       if (there) return { entry: there.key, already: true };
       checkTaken(tx, words, sources);
@@ -100,7 +106,7 @@ export function entryWrites(context: Context, check: CheckSources) {
       const subjects = about.length ? new Subjects(tx.visible, context.me) : null;
       return {
         entry: tx.create(entries, {
-          text: words, about: about.map(one => subjects!.resolve(one)), sources, always, lent: false,
+          text: words, about: about.map(one => subject(subjects!.resolve(one), shared)), sources, always, lent: false,
           ...(details !== undefined && { details }), ...(since && { since }), ...(until && { until }),
         }, { private: !shared }), already: false,
       };
@@ -109,6 +115,7 @@ export function entryWrites(context: Context, check: CheckSources) {
     updateEntry(tx: Tx, { entry, set, detailsDigest }: Of<typeof updateEntry.input>) {
       const row = seen(tx, entry), { text, details, about, since = row.since, until = row.until, sources } = set;
       checkVersions(row, Object.keys(set));
+      if (!row.$.private && sources?.add) sharedOnly(tx, sources.add);
       const words = text === undefined ? undefined : sentenceOf(text);
       if (set.since !== undefined || set.until !== undefined) checkDays(since, until);
       checkSecret({ text: words, details, about: about?.add, sources: sources?.add });
@@ -117,7 +124,7 @@ export function entryWrites(context: Context, check: CheckSources) {
         const read = checkWholeRead(row.details.length, row.details.digest, 0, detailsDigest);
         if (read !== "ok") refuse(read === "unread" ? "unread" : "details-changed");
       }
-      const subjects = about && new Subjects(tx.visible, context.me), resolved = (all?: readonly string[]) => all?.map(one => subjects!.resolve(one));
+      const subjects = about && new Subjects(tx.visible, context.me), resolved = (all?: readonly string[]) => all?.map(one => subject(subjects!.resolve(one), !row.$.private));
       const { add, remove, order } = about ?? {};
       tx.change(entries, entry, {
         ...set, ...(words !== undefined && { text: words }),
@@ -131,7 +138,8 @@ export function entryWrites(context: Context, check: CheckSources) {
       if (until && until < since) refuse("backwards");
       if (row.since && row.since > last) refuse("not-before");
       checkSecret({ text: words, details, about, sources });
-      const isPrivate = row.$.private, subjects = about && new Subjects(tx.visible, context.me), resolved = about?.map(one => subjects!.resolve(one));
+      const isPrivate = row.$.private, subjects = about && new Subjects(tx.visible, context.me), resolved = about?.map(one => subject(subjects!.resolve(one), !isPrivate));
+      if (!isPrivate) sharedOnly(tx, sources);
       // An entry that says so already can take in where it comes from, but no other details and no other end.
       const there = details === undefined && until === undefined ? sameThere(tx, words, isPrivate, { since }) : undefined;
       if (!row.until || row.until > last) tx.change(entries, entry, { until: last });
@@ -181,6 +189,7 @@ export function entryWrites(context: Context, check: CheckSources) {
             const next = updated.get(lookOf(one))!;
             return [lookOf(next), next];
           })).values()];
+          if (!row.$.private) sharedOnly(tx, add.filter(one => !one.gone));
           checkSecret({ sources: add });
           checkTaken(tx, row.text, add);
           tx.change(entries, key, { sources: { remove, add, order: [...order.values()] } });
