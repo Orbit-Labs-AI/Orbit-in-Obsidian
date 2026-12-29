@@ -9,6 +9,7 @@ import { documentModule } from "../contracts/document.ts";
 import { editorModule } from "../contracts/editor.ts";
 import { exportModule } from "../contracts/export.ts";
 import { guardModule } from "../contracts/guard.ts";
+import { inboxModule } from "../contracts/inbox.ts";
 import { projectModule } from "../contracts/project.ts";
 import { syncModule } from "../contracts/sync.ts";
 import { taskModule } from "../contracts/task.ts";
@@ -26,6 +27,7 @@ export const modules: readonly Module[] = [
   { of: editorModule, load: () => import("./editor/index.ts") },
   { of: exportModule, load: () => import("./export/settings.ts") },
   { of: guardModule, load: () => import("./guard/index.ts") },
+  { of: inboxModule, load: () => import("./inbox/index.ts") },
   { of: projectModule, load: () => import("./project/index.ts") },
   { of: syncModule, load: () => import("./sync/index.ts") },
   { of: taskModule, load: () => import("./task/index.ts") },

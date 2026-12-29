@@ -1,7 +1,8 @@
 import {
-  byPerson, collection, command, contract, dialog, digest, either, flag, json, key, list, maybe, one, operation, shape, text, whole, writes,
+  byPerson, collection, command, contract, dialog, digest, either, flag, give, json, key, list, maybe, one, operation, shape, text, whole, writes,
 } from "../kernel/index.ts";
 import type { Key, Name, Of, Rec } from "../kernel/index.ts";
+import { waiting } from "./inbox.ts";
 
 export type ThreadKey = Key<"thread">;
 export type CommentKey = Key<"comment">;
@@ -253,6 +254,7 @@ export const commentModule = contract({
         "personal/orbit-personal/command/comment-structure",
       ],
     }),
+    give(waiting, { id: "comment.waiting", feature: "inbox.comment-relevance", data: {} }),
     commentWindowDialog,
   ],
   labels: {
