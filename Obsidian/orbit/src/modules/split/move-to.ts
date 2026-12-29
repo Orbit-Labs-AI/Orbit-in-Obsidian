@@ -39,7 +39,7 @@ export function folderChoices(engine: SplitEngine, stay: Stay, paths: readonly s
       refused = W.here;
     } else if (folder && (engine.isStoreRoot(folder) || engine.isProtected(folder))) {
       refused = W.protected;
-    } else if (engine.gate.team) {
+    } else if (engine.gate.waitingForRights) {
       refused = [refusals["rights-unknown"].zh, refusals["rights-unknown"].en];
     } else if (!(isArchive && roots.some(path => !inArchive(path, archive!)))) {
       const may = stay.may(moveFiles, { paths: roots, into: folder });

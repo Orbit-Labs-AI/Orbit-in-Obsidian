@@ -3,6 +3,7 @@ import {
   operation, orNull, property, service, setting, settingsPart, shape, signal, text, view, way, whole, writes,
 } from "../kernel/index.ts";
 import type { Files, Json, Key, Of, Operation, Words } from "../kernel/index.ts";
+import { touching, type Touch } from "./access-touches.ts";
 import { deviceTakers, taken } from "./transfer.ts";
 import {
   continueMove, copyFiles, fileSection as sectionType, keepMove, moveFiles, moves, takeOver, undoLast, undoMove, vaultPath as pathText,
@@ -963,12 +964,17 @@ export const expandAll = operation({
   says: ({ open }, lang) => lang === "zh" ? `${open ? "展开" : "收起"}一栏的所有文件夹` : `${open ? "Expand" : "Collapse"} all folders of a pane`,
 });
 
+export function newItemPath(folder: string, kind: "note" | "folder", name?: string, number?: number) {
+  const label = name?.trim() || "Untitled";
+  return (folder ? folder + "/" : "") + label + (number ? " " + number : "") + (kind === "note" && !label.includes(".") ? ".md" : "");
+}
+
 export interface FileTouch { readonly does: "move" | "copy" | "create"; readonly path: string; readonly into: string }
 export function touchesOf(asked: { readonly operation: Operation; readonly input: unknown }): readonly FileTouch[] {
   if (!asked.input) return [];
   if (asked.operation === createInPane) {
-    const { folder, name } = asked.input as Of<typeof createInPane.input>;
-    return folder === undefined ? [] : [{ does: "create", path: name ?? "", into: folder }];
+    const { folder, kind, name } = asked.input as Of<typeof createInPane.input>;
+    return folder === undefined ? [] : [{ does: "create", path: newItemPath(folder, kind, name), into: folder }];
   }
   const does = asked.operation === moveFiles ? "move" : asked.operation === copyFiles ? "copy" : null;
   if (!does) return [];
@@ -976,7 +982,12 @@ export function touchesOf(asked: { readonly operation: Operation; readonly input
   return paths.map(path => ({ does, path, into }));
 }
 
-
+const fileChanges = <I>(operation: Operation<I>) => touching(operation, input =>
+  touchesOf({ operation, input }).flatMap<Touch>(({ does, path, into }) => {
+    if (does === "create") return [{ does, path }];
+    if (does === "copy") return [{ does, path, into }];
+    return [{ does: "edit", path }, { does, path, into }];
+  }));
 
 export const dialogPaneManager = dialog({
   id: "split.pane-manager", feature: "split.manage-panes",
@@ -1019,6 +1030,8 @@ export const splitModule = contract({
   ],
   properties: [workspaceProperty],
   gives: [
+    fileChanges(copyFiles),
+    fileChanges(createInPane),
     command(createSnapshot, { replaces: replaces("save-split") }),
     dialogHistory,
     visibilityMenu("audit", false), visibilityMenu("record", false),
@@ -1035,6 +1048,7 @@ export const splitModule = contract({
     visibilityMenu("audit", true), visibilityMenu("record", true),
     menuSwitchAgent,
     menuSwitchHuman,
+    fileChanges(moveFiles),
     dialogMoveTo,
     command(switchSection, {
       id: "split.move-to-agent", name: { zh: "把这个文件换到 Agent 分区", en: "Put this file into the Agent file section" },
