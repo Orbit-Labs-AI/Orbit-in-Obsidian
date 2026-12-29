@@ -412,7 +412,7 @@ export const docmodelModule = contract({
   what: { en: "Reads notes as blocks and is the only one that writes into them, exactly where it was meant.", zh: "按块读取笔记，并作为唯一的写入途径，只改指定的位置。" },
   collections: [intents],
   signals: [blocksChanged],
-  operations: { dropIntent, getBlocks, getExcerpt, getOutline, patchNote, keepIntent },
+  operations: { dropIntent, getExcerpt, getBlocks, getOutline, patchNote, keepIntent },
   points: [growingAnswers, managedNotes, noteMoments, noteRegions],
   gives: [
     give(growingAnswers, { id: "docmodel.growing", feature: "docmodel.drafts", data: {} }),
