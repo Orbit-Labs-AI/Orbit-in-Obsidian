@@ -25,6 +25,7 @@ import {
   duplicateKeyError,
   invalidKeyError,
   limitError,
+  makeError,
   notMappingError,
   renameConflictError,
   resolveLimits,
@@ -79,223 +80,111 @@ export type {
 };
 
 function precheckText(rest: string, limits: YamlLimits): YamlError | null {
-  if (rest.length > limits.maxChars) {
-    return limitError("limit-chars", rest.length, limits.maxChars);
-  }
+  if (rest.length > limits.maxChars) return limitError("limit-chars", rest.length, limits.maxChars);
   let lines = 1;
-  let consumed = 0;
-  let flowDepth = 0;
-  let aliasCount = 0;
-  let atLineStart = true;
-  let leadingSpaces = 0;
-  let prevScalarMarker = false;
-  const indentStack: number[] = [];
+  for (const line of rest.matchAll(/\r\n?|\n/g)) {
+    if (line.index + line[0].length < rest.length && ++lines > limits.maxLines) {
+      return limitError("limit-lines", lines, limits.maxLines, lines);
+    }
+  }
 
-  for (const tok of new Lexer().lex(rest)) {
-    if (tok === "\u0002" || tok === "\u0018") {
-      prevScalarMarker = false;
+  const indents: number[] = [];
+  let line = 1, spaces = 0, flow = 0, aliases = 0;
+  let first = true, scalar = false;
+  for (const token of new Lexer().lex(rest)) {
+    if (!scalar && (token === "\u0002" || token === "\u0018")) continue;
+    if (!scalar && token === "\u001f") {
+      scalar = true;
       continue;
     }
-    if (tok === "\u001f") {
-      prevScalarMarker = true;
+    if (!scalar && /^(?:\r\n?|\n)$/.test(token)) {
+      first = true;
+      spaces = 0;
+      line++;
       continue;
     }
-    const isScalarTok = prevScalarMarker;
-    prevScalarMarker = false;
-    const tokStart = consumed;
-    consumed += tok.length;
-
-    if (!isScalarTok) {
-      if (tok === "\n" || tok === "\r\n" || tok === "\r") {
-        if (consumed < rest.length) {
-          lines++;
-          if (lines > limits.maxLines) {
-            return limitError("limit-lines", lines, limits.maxLines, lines);
-          }
-        }
-        atLineStart = true;
-        leadingSpaces = 0;
-        continue;
-      }
-      if (atLineStart && tok.charCodeAt(0) === 32 && /^ +$/.test(tok)) {
-        leadingSpaces += tok.length;
-        continue;
-      }
-      if (tok.charCodeAt(0) === 35) {
-        atLineStart = false;
-        continue;
-      }
-      if (atLineStart && flowDepth === 0) {
-        atLineStart = false;
-        while (indentStack.length > 0 && indentStack[indentStack.length - 1]! >= leadingSpaces) {
-          indentStack.pop();
-        }
-        indentStack.push(leadingSpaces);
-        if (indentStack.length > limits.maxDepth + 2) {
-          return limitError("limit-depth", indentStack.length - 1, limits.maxDepth, lines);
-        }
-      } else {
-        atLineStart = false;
-      }
-      if (tok === "[" || tok === "{") {
-        flowDepth++;
-        if (flowDepth > limits.maxDepth) {
-          return limitError("limit-depth", flowDepth, limits.maxDepth, lines);
-        }
-      } else if (tok === "]" || tok === "}") {
-        if (flowDepth > 0) flowDepth--;
-      } else if (tok.charCodeAt(0) === 42 && tok.length > 1) {
-        aliasCount++;
-        if (aliasCount > limits.maxAliases) {
-          return limitError("limit-aliases", aliasCount, limits.maxAliases, lines);
-        }
-      } else if (tok.charCodeAt(0) === 34 || tok.charCodeAt(0) === 39) {
-        for (let i = 0; i < tok.length; i++) {
-          const ch = tok.charCodeAt(i);
-          if (ch === 10 || ch === 13) {
-            if (ch === 13 && tok.charCodeAt(i + 1) === 10) i++;
-            if (tokStart + i + 1 < rest.length) {
-              lines++;
-              if (lines > limits.maxLines) {
-                return limitError("limit-lines", lines, limits.maxLines, lines);
-              }
-            }
-          }
-        }
-      }
+    if (first && !scalar && /^ +$/.test(token)) {
+      spaces += token.length;
       continue;
     }
-
-    if (atLineStart && flowDepth === 0) {
-      atLineStart = false;
-      while (indentStack.length > 0 && indentStack[indentStack.length - 1]! >= leadingSpaces) {
-        indentStack.pop();
-      }
-      indentStack.push(leadingSpaces);
-      if (indentStack.length > limits.maxDepth + 2) {
-        return limitError("limit-depth", indentStack.length - 1, limits.maxDepth, lines);
-      }
-    } else {
-      atLineStart = false;
+    if (first && !flow && (scalar || !token.startsWith("#"))) {
+      while (indents.length && indents.at(-1)! >= spaces) indents.pop();
+      indents.push(spaces);
+      if (indents.length > limits.maxDepth + 2) return limitError("limit-depth", indents.length - 1, limits.maxDepth, line);
     }
-
-    for (let i = 0; i < tok.length; i++) {
-      const ch = tok.charCodeAt(i);
-      if (ch === 10 || ch === 13) {
-        if (ch === 13 && tok.charCodeAt(i + 1) === 10) i++;
-        if (tokStart + i + 1 < rest.length) {
-          lines++;
-          if (lines > limits.maxLines) {
-            return limitError("limit-lines", lines, limits.maxLines, lines);
-          }
-        }
-      }
+    first = false;
+    if (scalar || token.startsWith('"') || token.startsWith("'")) {
+      for (const _ of token.matchAll(/\r\n?|\n/g)) line++;
+    } else if (token === "[" || token === "{") {
+      if (++flow > limits.maxDepth) return limitError("limit-depth", flow, limits.maxDepth, line);
+    } else if (token === "]" || token === "}") {
+      if (flow) flow--;
+    } else if (token.startsWith("*") && token.length > 1 && ++aliases > limits.maxAliases) {
+      return limitError("limit-aliases", aliases, limits.maxAliases, line);
     }
+    scalar = false;
   }
   return null;
 }
 
 function keyToString(node: unknown): string {
-  if (isScalar(node)) {
-    const v = node.value;
-    if (v === null || v === undefined) return "";
-    return typeof v === "string" ? v : String(v);
-  }
-  if (node && typeof node === "object" && "toString" in node && typeof node.toString === "function") {
-    return String(node.toString());
-  }
-  return String(node);
+  return isScalar(node) ? String(node.value ?? "") : "";
 }
 
-function mapKeyToString(k: unknown): string {
-  if (typeof k === "string") return k;
-  if (k === null || k === undefined) return "";
-  if (typeof k === "number" || typeof k === "boolean") return String(k);
-  if (Array.isArray(k)) return `[ ${k.map(mapKeyToString).join(", ")} ]`;
-  if (k instanceof Map) {
-    const parts: string[] = [];
-    for (const [mk, mv] of k.entries()) {
-      parts.push(`${mapKeyToString(mk)}: ${mapKeyToString(mv)}`);
-    }
-    return `{ ${parts.join(", ")} }`;
-  }
-  return String(k);
-}
+function validateAst(doc: Document, lineCounter: LineCounter, limits: YamlLimits) {
+  const anchors = new Map<string, Node>();
+  const active = new Set<Node>();
+  let keys = 0;
 
-function validateAst(
-  doc: Document,
-  lineCounter: LineCounter,
-  limits: YamlLimits,
-): { readonly error: YamlError | null; readonly hasAnchors: boolean } {
-  const root = doc.contents;
-  if (!root) return { error: null, hasAnchors: false };
-  let totalKeys = 0;
-  let aliasCount = 0;
-  let hasAnchors = false;
-  const anchors = new Set<string>();
-  const stack: Array<{ readonly node: Node; readonly depth: number }> = [{ node: root as Node, depth: 0 }];
-
-  while (stack.length > 0) {
-    const current = stack.pop()!;
-    const node = current.node;
-    if (current.depth > limits.maxDepth) {
-      const pos = node.range ? lineCounter.linePos(node.range[0]) : null;
-      return { error: limitError("limit-depth", current.depth, limits.maxDepth, pos?.line ?? null), hasAnchors };
+  function visit(node: Node | null, depth: number): YamlError | null {
+    if (!node) return null;
+    const { line, col } = lineCounter.linePos(node.range?.[0] ?? 0);
+    if (depth > limits.maxDepth) return limitError("limit-depth", depth, limits.maxDepth, line);
+    if (isAlias(node)) {
+      const target = anchors.get(node.source);
+      if (!target) return unresolvedAliasError(node.source, line, col);
+      if (active.has(target)) {
+        return makeError("recursive-alias", line, col,
+          `Line ${line} refers back to the value that contains it. Remove this circular reference first.`,
+          `第 ${line} 行引用了包含它自身的值，请先移除循环引用。`);
+      }
+      return null;
     }
-    const anchor = (node as { anchor?: string }).anchor;
-    if (typeof anchor === "string" && anchor.length > 0) {
-      anchors.add(anchor);
-      hasAnchors = true;
+    if ((isScalar(node) && node.value !== null && typeof node.value === "object") ||
+        /^tag:yaml.org,2002:(?:set|omap|pairs)$/.test(node.tag ?? "")) {
+      return makeError("invalid-value", line, col,
+        `Line ${line} has a special YAML type. Use a plain date, text, number or list instead.`,
+        `第 ${line} 行使用了特殊的 YAML 类型。请改用普通日期、文本、数字或列表。`);
     }
+    if (node.anchor) anchors.set(node.anchor, node);
+    active.add(node);
     if (isMap(node)) {
       const seen = new Set<string>();
-      const toPush: Array<{ readonly node: Node; readonly depth: number }> = [];
       for (const item of node.items) {
-        if (!isPair(item)) continue;
-        totalKeys++;
-        if (totalKeys > limits.maxKeys) {
-          const kRange = (item.key as Node | null)?.range;
-          const pos = kRange ? lineCounter.linePos(kRange[0]) : null;
-          return { error: limitError("limit-keys", totalKeys, limits.maxKeys, pos?.line ?? null), hasAnchors };
+        const at = lineCounter.linePos((item.key as Node | null)?.range?.[0] ?? 0);
+        if (!isScalar(item.key)) {
+          return makeError("invalid-key", at.line, at.col,
+            `Line ${at.line} uses a list, mapping or reference as a property name. Use a single name instead.`,
+            `第 ${at.line} 行的属性名是列表、映射或引用。请改用单个名称。`);
         }
-        const kStr = keyToString(item.key);
-        if (seen.has(kStr)) {
-          const kRange = (item.key as Node | null)?.range;
-          const pos = kRange ? lineCounter.linePos(kRange[0]) : null;
-          return { error: duplicateKeyError(kStr, pos?.line ?? null, pos?.col ?? null), hasAnchors };
-        }
-        seen.add(kStr);
-        if (item.key && typeof item.key === "object") {
-          toPush.push({ node: item.key as Node, depth: current.depth + 1 });
-        }
-        if (item.value && typeof item.value === "object") {
-          toPush.push({ node: item.value as Node, depth: current.depth + 1 });
-        }
-      }
-      for (let i = toPush.length - 1; i >= 0; i--) {
-        stack.push(toPush[i]!);
+        if (++keys > limits.maxKeys) return limitError("limit-keys", keys, limits.maxKeys, at.line);
+        const key = keyToString(item.key);
+        if (seen.has(key)) return duplicateKeyError(key, at.line, at.col);
+        seen.add(key);
+        const error = visit(item.key, depth + 1) ?? visit(item.value as Node | null, depth + 1);
+        if (error) return error;
       }
     } else if (isSeq(node)) {
-      for (let i = node.items.length - 1; i >= 0; i--) {
-        const item = node.items[i];
-        if (item && typeof item === "object") {
-          stack.push({ node: item as Node, depth: current.depth + 1 });
-        }
-      }
-    } else if (isAlias(node)) {
-      hasAnchors = true;
-      if (!anchors.has(node.source)) {
-        const pos = node.range ? lineCounter.linePos(node.range[0]) : null;
-        return { error: unresolvedAliasError(node.source, pos?.line ?? null, pos?.col ?? null), hasAnchors };
-      }
-      aliasCount++;
-      if (aliasCount > limits.maxAliases) {
-        const pos = node.range ? lineCounter.linePos(node.range[0]) : null;
-        return { error: limitError("limit-aliases", aliasCount, limits.maxAliases, pos?.line ?? null), hasAnchors };
+      for (const item of node.items) {
+        const error = visit(item as Node | null, depth + 1);
+        if (error) return error;
       }
     }
+    active.delete(node);
+    return null;
   }
-  return { error: null, hasAnchors };
+
+  return { error: visit(doc.contents as Node | null, 0), hasAnchors: anchors.size > 0 };
 }
 
 function toSafeValue(raw: unknown, seen = new WeakMap<object, YamlValue>()): YamlValue {
@@ -316,7 +205,7 @@ function toSafeValue(raw: unknown, seen = new WeakMap<object, YamlValue>()): Yam
     const obj = Object.create(null) as YamlMap;
     seen.set(raw, obj);
     for (const [k, v] of raw.entries()) {
-      obj[mapKeyToString(k)] = toSafeValue(v, seen);
+      obj[String(k ?? "")] = toSafeValue(v, seen);
     }
     return obj;
   }

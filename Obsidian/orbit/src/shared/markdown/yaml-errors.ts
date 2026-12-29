@@ -46,6 +46,13 @@ export const KNOWN_OBSIDIAN_DIFFERENCES: readonly KnownObsidianDifference[] = Ob
     reason: "Delimiter slicing belongs to the Markdown note parser; yaml.ts faithfully parses the properties text passed to it.",
   }),
   Object.freeze({
+    id: "explicit-object-tags",
+    sample: "a: !!timestamp 2026-04-20\n",
+    obsidianBehavior: "An explicit timestamp is a Date, serialized as an ISO timestamp.",
+    orbitBehavior: "Refuses special object types such as timestamps and binary data. Plain dates remain text.",
+    reason: "Converting these objects to property maps would lose their values.",
+  }),
+  Object.freeze({
     id: "synthetic-position-metadata",
     sample: "title: Hello\n",
     obsidianBehavior: "Attaches a synthetic 'position' object onto cached frontmatter.",
@@ -64,6 +71,7 @@ export type YamlErrorCode =
   | "unclosed-quote"
   | "unclosed-collection"
   | "bad-indent"
+  | "recursive-alias"
   | "unresolved-alias"
   | "alias-conflict"
   | "comment-unsafe"

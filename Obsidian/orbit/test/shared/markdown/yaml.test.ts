@@ -95,6 +95,7 @@ describe("Rule 1: parsed property values match Obsidian 1.16.2", () => {
     assert.ok(ids.has("inline-sequence-indicator-on-key-line"));
     assert.ok(ids.has("frontmatter-delimiter-trailing-newline-on-keep-chomp"));
     assert.ok(ids.has("synthetic-position-metadata"));
+    assert.ok(ids.has("explicit-object-tags"));
     for (const diff of KNOWN_OBSIDIAN_DIFFERENCES) {
       assert.ok(diff.reason.length > 20, diff.id);
       assert.ok(diff.obsidianBehavior.length > 10, diff.id);
@@ -143,6 +144,32 @@ describe("Rule 1: parsed property values match Obsidian 1.16.2", () => {
     assert.equal(res.entries[1]?.endLine, 5);
   });
 
+  it("refuses recursive aliases before conversion, including nested cycles but not shadowed anchors", () => {
+    for (const input of ["a: &a [*a]", "a: &a {b: *a}", "a: &a {b: &b [*a]}", "a: &x 7\nb: &x [*x]"]) {
+      for (const result of [readYaml(input), parseYamlValue(input)]) {
+        assert.equal(result.ok, false, input);
+        if (!result.ok) assert.equal(result.error.code, "recursive-alias");
+      }
+    }
+    const valid = readYaml("a: &x [ &x 1, *x ]\nz: *x");
+    assert.ok(valid.ok);
+    assert.deepEqual(valid.values.a, [1, 1]);
+    assert.equal(valid.values.z, 1);
+  });
+
+  it("refuses aliases and collections as keys at any depth, and tags that would lose a typed value", () => {
+    for (const input of ["a: &k old\nb: &k new\n*k : ink", "x: &k name\n*k : age", "[a,b]: one", "m: { [x]: y }"]) {
+      const result = readYaml(input);
+      assert.ok(!result.ok, input);
+      assert.equal(result.error.code, "invalid-key");
+    }
+    for (const input of ["a: !!timestamp 2026-04-20", "a: !!binary YQ=="]) {
+      const result = readYaml(input);
+      assert.ok(!result.ok, input);
+      assert.equal(result.error.code, "invalid-value");
+    }
+  });
+
   it("never prints collection-key warnings to the console when reading notes", () => {
     const warnings: string[] = [];
     const origWarn = console.warn;
@@ -151,8 +178,8 @@ describe("Rule 1: parsed property values match Obsidian 1.16.2", () => {
     };
     try {
       const res = readYaml("{ a: 5 }: 1\n");
-      assert.equal(res.ok, true);
-      if (res.ok) assert.equal(res.values["{ a: 5 }"], 1);
+      assert.equal(res.ok, false);
+      if (!res.ok) assert.equal(res.error.code, "invalid-key");
       assert.deepEqual(warnings, []);
     } finally {
       console.warn = origWarn;
