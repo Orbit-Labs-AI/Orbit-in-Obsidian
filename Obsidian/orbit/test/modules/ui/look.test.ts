@@ -185,6 +185,19 @@ test("where Obsidian lets nobody change its theme, the files stand ready and a s
   assert.deepEqual([obsidian.files.get(css), obsidian.files.get(manifest), obsidian.config["cssTheme"]], [carried["theme.css"], carried["manifest.json"], undefined]);
 });
 
+test("a file where the theme folder should be is refused in one sentence, and nothing changes", { tags: ["ui.look"] }, async () => {
+  const one = await device();
+  one.obsidian.files.set(".obsidian/themes", "This is a file where Obsidian has a folder.");
+  const before = one.obsidian.state();
+  const { code, says } = await one.refused("orbit");
+  assert.equal(code, "failed");
+  assert.match(says.en, /nothing has changed/);
+  assert.match(says.zh, /原有设置保持不变/);
+  assert.deepEqual(one.obsidian.state(), before);
+  assert.equal(one.obsidian.files.get(".obsidian/themes"), "This is a file where Obsidian has a folder.");
+  assert.deepEqual(one.reported, []);
+});
+
 test("files that somebody has changed stay, on every device and after every update; ours are renewed", { tags: ["ui.look"] }, async () => {
   const one = await device({ own: "Minimal" });
   await one.set("orbit");

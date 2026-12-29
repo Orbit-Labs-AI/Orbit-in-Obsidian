@@ -14,7 +14,7 @@ import { personOf, poll, settled, showPoll, type Who } from "./poll.ts";
 
 export const answer = (row: Decision, result: Outcome | null = standing(row)): string[] =>
   result?.words ? [result.words] : result?.options.flatMap((id, at) => row.options.find(one => one.id === id)?.words ?? result.chosen?.[at] ?? []) ?? [];
-export const stateOf = (row: Decision, replaced: boolean): DecisionState => replaced ? "replaced" : standing(row) ? "decided" : "open";
+export const stateOf = (row: Decision, replaced: boolean): DecisionState => replaced ? "replaced" : row.missingPack ? "incomplete" : standing(row) ? "decided" : "open";
 const fold = (words: string) => words.normalize("NFKC").toLowerCase();
 const rank = { urgent: 0, high: 1, medium: 2, low: 3, none: 4 };
 

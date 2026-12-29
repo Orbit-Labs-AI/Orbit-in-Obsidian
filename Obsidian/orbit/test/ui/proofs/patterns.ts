@@ -1282,13 +1282,14 @@ export const patterns: readonly Proof[] = [
       await screen.type("正在回复");
       const afterWrite = await screen.run(async () => {
         const { late } = (window as unknown as { thrWrite: { late: Map<string, () => void> } }).thrWrite;
+        const s = document.querySelector<HTMLElement>("#thr-write")!, before = s.scrollHeight - s.clientHeight;
         for (const put of [...late.values()]) put();
         await new Promise(r => requestAnimationFrame(() => requestAnimationFrame(r)));
-        const s = document.querySelector<HTMLElement>("#thr-write")!;
-        return { top: Math.round(s.scrollTop), max: s.scrollHeight - s.clientHeight, text: document.querySelector<HTMLTextAreaElement>("#thr-write textarea")!.value };
+        return { top: Math.round(s.scrollTop), before, max: s.scrollHeight - s.clientHeight, bodies: [...s.querySelectorAll<HTMLElement>(".orbit-thread-entry-body")].map(body => body.textContent?.length ?? 0), text: document.querySelector<HTMLTextAreaElement>("#thr-write textarea")!.value };
       });
       assert.equal(afterWrite.text, "正在回复");
-      assert.ok(afterWrite.max > 200, `late bodies did not expand: ${JSON.stringify(afterWrite)}`);
+      assert.ok(afterWrite.bodies.length === 5 && afterWrite.bodies.every(length => length > 100), `late bodies did not fill: ${JSON.stringify(afterWrite)}`);
+      assert.ok(afterWrite.max > afterWrite.before + 100, `late bodies did not expand: ${JSON.stringify(afterWrite)}`);
       assert.equal(afterWrite.top, 0, `writing in composer must release opening hold: ${JSON.stringify(afterWrite)}`);
 
       const opened = await screen.run(async () => {
@@ -1297,7 +1298,8 @@ export const patterns: readonly Proof[] = [
         stand("thr-wrote");
         for (const put of [...late.values()]) put();
         await new Promise(r => requestAnimationFrame(() => requestAnimationFrame(r)));
-        return Math.round(document.querySelector<HTMLElement>("#thr-wrote")!.scrollTop);
+        const s = document.querySelector<HTMLElement>("#thr-wrote")!, entry = s.querySelector<HTMLElement>('[data-id="m1"]')!.getBoundingClientRect(), frame = s.getBoundingClientRect();
+        return { top: Math.round(s.scrollTop), offset: Math.round(entry.top - frame.top) };
       });
       const where = await screen.run(() => {
         const box = document.querySelector<HTMLElement>("#thr-wrote textarea")!.getBoundingClientRect();
@@ -1309,8 +1311,8 @@ export const patterns: readonly Proof[] = [
         await new Promise(r => requestAnimationFrame(() => requestAnimationFrame(r)));
         return Math.round(document.querySelector<HTMLElement>("#thr-wrote")!.scrollTop);
       });
-      assert.ok(opened > 100, `the hold did not keep the opening place once the bodies came: ${opened}`);
-      assert.equal(afterWrote, opened, `writing after the bodies came must leave the view where it was: ${afterWrote} instead of ${opened}`);
+      assert.ok(opened.top > 0 && Math.abs(opened.offset) <= 2, `the hold did not keep the opening place once the bodies came: ${JSON.stringify(opened)}`);
+      assert.equal(afterWrote, opened.top, `writing after the bodies came must leave the view where it was: ${afterWrote} instead of ${opened.top}`);
     },
   },
   {

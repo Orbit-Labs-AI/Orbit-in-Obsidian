@@ -39,9 +39,18 @@ export const page: Draw = (screen, stay) => {
     const again = follow(stay, syncHeld, () => ({ offset: offset.peek() }), next => { held.value = next; }, nothing);
     follow(stay, guardStatus, () => ({}), next => { waiting.value = next.waiting; }, () => { waiting.value = []; });
     const checks = state<Of<typeof listCrossings.output>["rows"]>([]);
+    let scheduled = false, asked = 0;
+    const maintains = () => stay.workspace.kind === "team" && stay.role() === "maintainer";
     const review = () => {
-      if (stay.workspace.kind !== "team" || stay.role() !== "maintainer") { checks.value = []; return; }
-      void stay.call(listCrossings, {}).then(({ out }) => { if (stay.role() === "maintainer") checks.value = out.rows; }, busy);
+      if (!maintains()) { checks.value = []; return; }
+      if (scheduled || surface.life.ended) return;
+      scheduled = true;
+      surface.life.frame(() => {
+        scheduled = false;
+        const at = ++asked;
+        if (surface.life.ended || !maintains()) return;
+        void stay.call(listCrossings, {}).then(({ out }) => { if (at === asked && !surface.life.ended && maintains()) checks.value = out.rows; }, error => { if (at === asked && !surface.life.ended && maintains()) busy(error); });
+      });
     };
     surface.life.own(stay.rights(review));
     stay.on(syncChanged, review);
