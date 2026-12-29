@@ -128,14 +128,17 @@ await walk(session, hand, "identity day", ready, [
     await hand.press("trust iPad", "是我的");
     await hand.until("iPad trusted", () => [...document.querySelectorAll<HTMLElement>(".orbit-setting-item, .orbit-setting-item-row")].some(el => el.textContent?.includes("iPad") && /已确认|已互相确认|只在这里确认过/.test(el.textContent ?? "")));
     const allowed = () => hand.until("agent allowed again", () => {
-      const row = [...document.querySelectorAll<HTMLElement>(".orbit-setting-item, .orbit-setting-item-row")].find(el => el.innerText.includes("港口 AlphainO"));
+      const row = [...document.querySelectorAll<HTMLElement>(".orbit-setting-item, .orbit-setting-item-row")]
+        .find(el => el.querySelector<HTMLElement>(".orbit-setting-item-name")?.innerText.trim() === "港口 AlphainO");
       return Boolean(row && /已允许|可以请它做事/.test(row.innerText));
     });
-    const toggleAt = () => hand.run(() => {
-      const row = [...document.querySelectorAll<HTMLElement>(".orbit-setting-item, .orbit-setting-item-row")].find(el => el.innerText.includes("港口 AlphainO"));
+    const toggleAt = () => hand.run(async () => {
+      const row = [...document.querySelectorAll<HTMLElement>(".orbit-setting-item, .orbit-setting-item-row")]
+        .find(el => el.querySelector<HTMLElement>(".orbit-setting-item-name")?.innerText.trim() === "港口 AlphainO");
       const btn = row && [...row.querySelectorAll<HTMLElement>("button")].find(b => ["停止接受", "开始接受"].includes(b.innerText.trim()));
       if (!btn) return null;
-      btn.scrollIntoView({ block: "nearest" });
+      btn.scrollIntoView({ block: "center" });
+      await new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)));
       const rect = btn.getBoundingClientRect();
       return { x: rect.left + rect.width / 2, y: rect.top + rect.height / 2, label: btn.innerText.trim() };
     });
