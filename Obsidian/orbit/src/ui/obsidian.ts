@@ -3,7 +3,7 @@ import { Component, MarkdownRenderer, Platform, PopoverSuggest, Scope, TFile, TF
 import { canRegisterPath } from "../contracts/document.ts";
 import { formatDeviceKey, type GuideDeviceHotkeys, type GuidePlatform } from "../shared/guide/index.ts";
 import type { Ground } from "./component.ts";
-import type { Clock } from "./draft.ts";
+import type { Clock, Keep } from "./draft.ts";
 import type { GuideHelp } from "./guide-help.ts";
 import type { Host } from "./host.ts";
 import { keyboardPx, watchInput } from "./layers.ts";
@@ -17,6 +17,23 @@ const HIGHER = ".menu, .suggestion-container, .notice-container, .tooltip";
 const NAVBAR = ".mobile-navbar", BARS = `${NAVBAR}, .mobile-toolbar`, DIALOG = ".modal, .prompt", FRONT = `${DIALOG}, .menu, .suggestion-container, .notice, ${BARS}`;
 const PRESSES = ".clickable-icon, .modal-close-button, .vertical-tab-nav-item, .checkbox-container, .menu-item, .suggestion-item, .tree-item-self, .notice, .mobile-navbar-action, .mobile-toolbar-option";
 
+export function vaultKeep(app: App, report: (error: unknown) => void): Keep {
+  return {
+    read(key) {
+      try { return app.loadLocalStorage(KEPT + key) ?? null; } catch (error) { report(error); return undefined; }
+    },
+    write(key, value) {
+      try {
+        app.saveLocalStorage(KEPT + key, value);
+        if (JSON.stringify(app.loadLocalStorage(KEPT + key)) === JSON.stringify(value)) return true;
+        throw new Error(`This device did not keep ${key}`);
+      } catch (error) {
+        report(error);
+        return false;
+      }
+    },
+  };
+}
 /**
  * Obsidian as the program around the interface. Its memory says nothing when it is full, so what was written is read again. Taken from it: its icons, its memory of this device and its Scope, without
  * which it would get every key before us. Not taken: Modal, which closes on the Escape of an input method and cannot be
@@ -121,21 +138,7 @@ export function obsidianHost(app: App, around: { readonly language: Host["langua
     },
     clock: around.clock,
     report: (error, pressed) => around.report(error, pressed),
-    keep: {
-      read(key) {
-        try { return app.loadLocalStorage(KEPT + key) as unknown; } catch (error) { around.report(error); return null; }
-      },
-      write(key, value) {
-        try {
-          app.saveLocalStorage(KEPT + key, value);
-          if (JSON.stringify(app.loadLocalStorage(KEPT + key)) === JSON.stringify(value)) return true;
-          throw new Error(`This device did not keep ${key}`);
-        } catch (error) {
-          around.report(error);
-          return false;
-        }
-      },
-    },
+    keep: vaultKeep(app, first.report),
     icon: name => getIcon(name),
     keys(win, alone, take) {
       const scope = alone ? new Scope() : new Scope(app.scope);

@@ -1,10 +1,10 @@
-import { test } from "node:test";
+import { test, type TestContext } from "node:test";
 import assert from "node:assert/strict";
 import { Work } from "../../../src/kernel/work.ts";
-import { settingsParts, updateSettings, type Line, type Lines as PartLines } from "../../../src/kernel/index.ts";
+import { settingsParts, updateSettings, type Line, type Lines as PartLines, type Revision } from "../../../src/kernel/index.ts";
 import { diagnostic } from "../../../src/contracts/system.ts";
-import { clearCopies, getAccount } from "../../../src/contracts/forge-act.ts";
-import { accountPart, connectGitHub, disconnectGitHub, forgeModule, readGitHub } from "../../../src/contracts/forge.ts";
+import { clearCopies, getAccount, news, pulls, rememberCheck, requests } from "../../../src/contracts/forge-act.ts";
+import { accountPart, connectGitHub, connection, disconnectGitHub, forgeModule, readGitHub } from "../../../src/contracts/forge.ts";
 import { domHost } from "../../ui/dom-host.ts";
 import { Pages } from "../../ui/shell/pages.ts";
 import { repo, response } from "./fake-github.ts";
@@ -235,53 +235,131 @@ test("a connected GitHub account offers switch account beside disconnect and tel
   assert.deepEqual(item().acts?.map(act => act.name), [{ zh: "连接 GitHub", en: "Connect GitHub" }]);
 });
 
-test("the connect dialog wraps both steps in a SettingSheet, keeps the replacement notice when switching, and discards a cancelled ticket", { tags: ["forge.settings"] }, async t => {
-  const { device, world, change, account } = await setup({ team: true });
+async function signInDialog(t: TestContext, { device, world }: Awaited<ReturnType<typeof setup>>) {
+  const dom = domHost(), pages = new Pages(device.orbit, dom.host);
+  t.after(() => { pages.end(); dom.dispose(); });
+  const el = dom.win.document.createElement("div");
+  let closed = false;
+  const close = pages.open(el, forgeModule, connectGitHub, { input: {}, close: () => { closed = true; close(); } });
+  const flush = async () => {
+    await world.run(world.now + 200);
+    dom.flushFrames();
+    assert.equal(dom.errors.length, 0);
+  };
+  await flush();
+  const submit = async (value: string) => {
+    const input = el.querySelector<HTMLInputElement>("input");
+    assert.ok(input);
+    input.value = value;
+    input.dispatchEvent(new dom.win.Event("input", { bubbles: true }));
+    await flush();
+    const connect = [...el.querySelectorAll("button")].find(button => button.textContent?.includes("Connect to github.com"));
+    assert.ok(connect);
+    assert.equal(connect.getAttribute("data-tone"), "main");
+    assert.equal(connect.hasAttribute("data-blocked"), false);
+    connect.click();
+    await flush();
+  };
+  return { el, submit, flush, close, closed: () => closed };
+}
+
+test("the sign-in dialog closes after a retry reconnects the same login", { tags: ["forge.settings"] }, async t => {
+  const it = await setup();
+  t.after(() => it.device.close());
+  await it.change(token);
+  const dialog = await signInDialog(t, it);
+  let attempts = 0;
+  it.fake.intercept = (url, _, reply) => url.pathname === "/user" && ++attempts === 1 ? response(503) : reply;
+  await dialog.submit(token);
+  assert.equal(dialog.closed(), false);
+  assert.match(dialog.el.textContent ?? "", /Orbit will retry/);
+  await it.world.run();
+  assert.equal(attempts, 2);
+  assert.equal((await it.account())?.login, "alice");
+  assert.equal(dialog.closed(), true, "a new connection closes the dialog even when the login did not change");
+});
+
+test("the sign-in sheet only names the connected account before switching, not during either confirmation", { tags: ["forge.settings"] }, async t => {
+  const it = await setup({ team: true });
+  const { device, change, account, raw } = it;
   t.after(() => device.close());
   const first = await change(token);
   assert.ok("ticket" in first);
   await change({ accept: first.ticket });
   assert.equal((await account())?.login, "alice");
-  const dom = domHost(), pages = new Pages(device.orbit, dom.host);
-  t.after(() => { pages.end(); dom.dispose(); });
-  const el = dom.win.document.createElement("div");
-  const close = pages.open(el, forgeModule, connectGitHub, { input: {} });
-  await world.run();
-  dom.flushFrames();
-  assert.equal(dom.errors.length, 0);
+  const { el, submit, flush, close } = await signInDialog(t, it);
   assert.ok(el.querySelector(".orbit-setting-sheet"));
-  const notice = "Connected @alice; a new account clears the old account’s copies.";
-  assert.ok(el.textContent?.includes(notice));
+  assert.match(el.textContent ?? "", /Connected @alice/);
   assert.ok(el.textContent?.includes("This token will go only to https://api.github.com."));
-  const input = el.querySelector<HTMLInputElement>("input");
-  assert.ok(input);
-  input.value = "synthetic-second-entry";
-  input.dispatchEvent(new dom.win.Event("input", { bubbles: true }));
-  await world.run();
-  dom.flushFrames();
-  const connect = [...el.querySelectorAll("button")].find(button => button.textContent?.includes("Connect to github.com"));
-  assert.ok(connect);
-  assert.equal(connect.getAttribute("data-tone"), "main");
-  assert.equal(connect.hasAttribute("data-blocked"), false);
-  connect.click();
-  await world.run();
-  dom.flushFrames();
-  assert.equal(dom.errors.length, 0);
-  const text = el.textContent ?? "";
-  assert.ok(text.includes("GitHub verified @bob on github.com."));
-  assert.ok(text.includes(notice));
-  const use = [...el.querySelectorAll("button")].find(button => button.textContent?.includes("Use another account"));
-  const accept = [...el.querySelectorAll("button")].find(button => button.textContent?.includes("Connect as @bob"));
-  assert.ok(use && accept);
-  assert.equal(accept.getAttribute("data-tone"), "main");
-  assert.equal([...el.querySelectorAll("button")].filter(button => button.getAttribute("data-tone") === "main").length, 1);
-  use.click();
-  await world.run();
-  dom.flushFrames();
-  assert.ok(el.querySelector("input"));
-  assert.ok(!el.textContent?.includes("@bob"));
+  for (let attempt = 0; attempt < 2; attempt++) {
+    await submit("synthetic-second-entry");
+    assert.equal(await account(), null);
+    assert.equal(raw.size, 0);
+    assert.ok(el.textContent?.includes("GitHub verified @bob on github.com."));
+    assert.doesNotMatch(el.textContent ?? "", /Connected @alice/);
+    const use = [...el.querySelectorAll("button")].find(button => button.textContent?.includes("Use another account"));
+    const accept = [...el.querySelectorAll("button")].find(button => button.textContent?.includes("Connect as @bob"));
+    assert.ok(use && accept);
+    assert.equal(accept.getAttribute("data-tone"), "main");
+    assert.equal([...el.querySelectorAll("button")].filter(button => button.getAttribute("data-tone") === "main").length, 1);
+    use.click();
+    await flush();
+    assert.ok(el.querySelector("input"));
+    assert.doesNotMatch(el.textContent ?? "", /@bob|Connected @alice/);
+  }
   assert.equal(await account(), null);
   close();
+});
+
+async function seedAlerts(it: Awaited<ReturnType<typeof setup>>) {
+  const { me, world, device } = it;
+  const revision = me().get(connection, "connection:github")!.revision;
+  const point = { repository: repo, number: 1 }, at = new Date(world.now).toISOString();
+  const save = async (connection: number) => {
+    for (const rows of [
+      { requests: [{ ...point, title: "Review", author: "ada", at }] },
+      { news: [{ ...point, title: "Merged", kind: "merged" as const, at }] },
+      { pulls: [{ ...point, state: "open", decision: "", checks: "", head: "abc", looked: at }] },
+    ]) {
+      const expect = [requests, news, pulls].flatMap(of => [
+        JSON.stringify([of.id, "", {}, ""]) as Revision, ...[...me().all(of)].map(row => row.$.revision),
+      ]);
+      await world.finish(me().call(rememberCheck, { connection, ...rows }, { press: device.orbit.press(), expect }));
+    }
+  };
+  const stored = () => {
+    assert.deepEqual(device.orbit.problems.filter(p => p.where.startsWith("forge")).map(p => [p.where, String(p.error)]), []);
+    return [requests, news, pulls].map(of => [...me().all(of)].map(row => row.connection));
+  };
+  await save(revision);
+  assert.deepEqual(stored(), [[revision], [revision], [revision]]);
+  return { stored, save, revision };
+}
+
+test("switching accounts deletes all three alert caches and late checks cannot restore the old account", { tags: ["forge.alerts"] }, async t => {
+  const it = await setup();
+  t.after(() => it.device.close());
+  await it.change(token);
+  const { stored, save, revision } = await seedAlerts(it);
+  await it.change("synthetic-second-entry");
+  assert.equal((await it.account())?.login, "bob");
+  assert.deepEqual(stored(), [[], [], []]);
+  const current = it.me().get(connection, "connection:github")!.revision;
+  await save(current);
+  await save(revision);
+  assert.deepEqual(stored(), [[current], [current], [current]]);
+});
+
+test("restart finishes deleting alert caches after a disconnect interrupted before cleanup", { tags: ["forge.alerts"] }, async t => {
+  const it = await setup();
+  await it.change(token);
+  const { stored } = await seedAlerts(it);
+  const { device, world, me } = it;
+  await world.finish(me().call(disconnectGitHub, {}, { press: device.orbit.press() }).then(() => device.cut("killed")));
+  await it.begin();
+  t.after(() => device.close());
+  assert.equal(await it.account(), null);
+  assert.deepEqual(stored(), [[], [], []]);
 });
 
 test("the connect dialog names a custom GitHub host in its primary action and hides the computer sign-in there", { tags: ["forge.settings"] }, async t => {
@@ -316,23 +394,20 @@ test("the connect dialog names a custom GitHub host in its primary action and hi
   enterprise.close();
 });
 
-test("a changed event while the connect dialog is open on the connected account keeps it open", { tags: ["forge.settings"] }, async t => {
-  const { device, world, change, read } = await setup();
-  t.after(() => device.close());
-  await change(token);
-  const dom = domHost(), pages = new Pages(device.orbit, dom.host);
-  t.after(() => { pages.end(); dom.dispose(); });
-  const el = dom.win.document.createElement("div");
-  const close = pages.open(el, forgeModule, connectGitHub, { input: {} });
-  await world.run();
-  dom.flushFrames();
-  assert.equal(dom.errors.length, 0);
+test("the open sign-in dialog ignores refreshes but drops its account notice after disconnect", { tags: ["forge.settings"] }, async t => {
+  const it = await setup();
+  t.after(() => it.device.close());
+  await it.change(token);
+  const { el, closed, close, flush } = await signInDialog(t, it);
+  await it.read();
+  await flush();
+  assert.equal(closed(), false);
   assert.ok(el.querySelector(".orbit-setting-sheet"));
-  await read();
-  await world.run();
-  dom.flushFrames();
-  assert.equal(dom.errors.length, 0);
-  assert.ok(el.querySelector(".orbit-setting-sheet"), "the dialog stays open while the connected account is unchanged");
-  assert.ok(el.querySelector("input"), "the token field is still there after the changed event");
+  assert.ok(el.querySelector("input"));
+  assert.match(el.textContent ?? "", /Connected @alice/);
+  await it.change(null);
+  await flush();
+  assert.equal(closed(), false);
+  assert.doesNotMatch(el.textContent ?? "", /Connected @alice/);
   close();
 });

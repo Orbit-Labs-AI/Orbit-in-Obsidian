@@ -417,7 +417,13 @@ export interface ContributedNotePanels {
   readonly code: NotePanelsCode;
 }
 
+export interface EditorDraftCheckpoints {
+  list(): readonly DraftRecord[];
+  remove(key: DraftKey): void;
+}
+
 export interface EditorDraftPort {
+  attachCheckpoints?(checkpoints: EditorDraftCheckpoints): void;
   get(key: DraftKey): Promise<DraftRecord | undefined>;
   put(draft: DraftRecord): Promise<void>;
   delete(key: DraftKey): Promise<void>;
