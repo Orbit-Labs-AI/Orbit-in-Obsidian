@@ -38,7 +38,7 @@ export class Table {
   readonly #fields: Map<string, Type<any>>;
   #ordered: string[] | undefined;
   #last: (Stamp & { read: number }) | undefined;
-  #shared: Stamp | undefined;
+  #shared: Stamp | undefined | null;
   missing: (id: string) => readonly { device: string; since: string }[] = () => NONE;
 
   constructor(of: AnyCollection, order = new Order()) {
@@ -74,11 +74,19 @@ export class Table {
   }
   #track(stamp: Stamp): void {
     this.#last = { ...stamp, read: (this.#last?.read ?? 0) + 1 };
-    if (!this.#order.personal.has(stamp.act)) this.#shared = stamp;
+    if (this.#shared !== null) this.#trackShared(stamp);
+  }
+  #trackShared(stamp: Stamp): void {
+    if (!this.#order.personal.has(stamp.act) && (!this.#shared || created(this.#shared, stamp) < 0)) this.#shared = stamp;
   }
   get last(): Stamp | undefined { return this.newest(); }
   newest(scope?: "shared"): Stamp | undefined {
-    return scope === "shared" ? this.#shared : this.#last;
+    if (!scope) return this.#last;
+    if (this.#shared === null) {
+      this.#shared = undefined;
+      for (const row of this.rows.values()) this.#trackShared(this.#shown(row, row.last));
+    }
+    return this.#shared;
   }
   accepts(path: string, value: unknown): boolean {
     if (path === GONE) return value === true || value === null;
@@ -124,6 +132,7 @@ export class Table {
       row.tips.push(chosen);
     }
     if (twin) {
+      if (this.#shared && this.name(this.#shared.act) === this.name(chosen.act)) this.#shared = null;
       row.last = [...row.tips, ...row.heads.get(GONE)?.map(h => h.stamp) ?? []].map(this.#order.stamp).reduce(this.#later, chosen);
     } else row.last = this.#later(row.last, chosen);
     this.#track(this.#shown(row, chosen));
