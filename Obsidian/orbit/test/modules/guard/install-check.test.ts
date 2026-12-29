@@ -111,6 +111,12 @@ test("orbit install preflight allows enabled legacy plugins and refuses unsuppor
       await writeFile(path.join(folder, "manifest.json"), JSON.stringify({ id: "orbit-identity", name: "Orbit Personal", version: "0.0.9" }));
       await writeFile(path.join(vault, ".obsidian", "community-plugins.json"), JSON.stringify(["orbit-identity"]));
     }],
+    ["legacy-personal-identity-name", async (vault: string) => {
+      const folder = path.join(vault, ".obsidian", "plugins", "orbit-identity");
+      await mkdir(folder, { recursive: true });
+      await writeFile(path.join(folder, "manifest.json"), JSON.stringify({ id: "orbit-identity", name: "Orbit in Obsidian Personal", version: "0.0.9" }));
+      await writeFile(path.join(vault, ".obsidian", "community-plugins.json"), JSON.stringify(["orbit-identity"]));
+    }],
     ["real-personal-store", async (vault: string) => {
       const folder = path.join(vault, "Collaboration");
       await mkdir(folder, { recursive: true });
