@@ -1,13 +1,20 @@
-import { transferHost, transferModule } from "../../contracts/transfer.ts";
+import { setDevice, transferHost, transferModule } from "../../contracts/transfer.ts";
 import { implement } from "../../kernel/index.ts";
+import { deviceReports } from "./devices.ts";
 
 export default implement(transferModule, context => {
-  const host = context.use(transferHost);
+  const host = () => context.use(transferHost);
   return {
+    async alarms(caller) {
+      if (context.has(transferHost) && host().versions) {
+        await caller.call(setDevice, {});
+      }
+    },
     operations: {
-      inspect: () => host.inspect(),
-      open() { host.open(); return { shown: true }; },
-      handback: { async run() { await host.handback(); return {}; } },
+      ...deviceReports(context),
+      inspect: () => host().inspect(),
+      open() { host().open(); return { shown: true }; },
+      handback: { async run() { await host().handback(); return {}; } },
     },
   };
 });
