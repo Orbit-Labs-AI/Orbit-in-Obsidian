@@ -243,7 +243,6 @@ export interface DeviceTaker {
   /** `<module>.take-over`, silent about words: `left` names what stays, it never quotes it. */
   readonly take: Operation<Record<string, never>, Taken>;
 }
-/** Whoever finds something of his on this device gives an operation that takes it. `transfer` calls each once after the switch, and again when the person asks. */
 export const deviceTakers = point<DeviceTaker>({
   id: "transfer.device-takers", feature: "transfer.plugin-takeover", name: { zh: "接管这台设备上的旧内容", en: "Takes over what lies on this device" },
 });
@@ -381,7 +380,6 @@ export type OldPlace = {
 
 /** Declared here, built by the pieces. Whoever does one moves it into `transferModule`, since a declaration without a handler does not compile. */
 export const transferToBuild = {
-  points: [deviceTakers],
   collections: [things],
   operations: { keepBoth, retry },
   gives: [moveDialog, moveLine],
@@ -393,7 +391,7 @@ export const transferModule = contract({
   what: { zh: "检查旧版插件并在重新加载后切换到新版。", en: "Check legacy plugins and switch to the new Orbit on reload." },
   alarms: true,
   collections: [orbitDevices, personalDevices, remarks, runs],
-  points: [oldKinds], signals: [transferChanged], uses: [oldDevice],
+  points: [oldKinds, deviceTakers], signals: [transferChanged], uses: [oldDevice],
   operations: {
     checkFormat, inspect, listDevices, listRemarks, open: openTransfer, saveRemarks, saveRun, setDevice, start, status: transferStatus, stop, updateRemark,
   },

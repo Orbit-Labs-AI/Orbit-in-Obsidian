@@ -52,10 +52,9 @@ export function legacyVault(app: App, who: () => { readonly me: string; readonly
     get ids() {
       const keys = [
         ...this.edition === "personal" ? [] : ["orbit-identity-device"],
-        ...this.edition === "team" ? [] : ["orbit-personal-device"],
-        "orbit-notify-device-id",
+        ...this.edition === "team" ? [] : ["orbit-personal-device", "orbit-notify-device-id"],
       ];
-      return [...new Set(keys.map(key => entries(key)[key]).filter((id): id is string => typeof id === "string" && UUID.test(id)))];
+      return [...new Set(keys.map(key => app.loadLocalStorage(key)).filter((id): id is string => typeof id === "string" && UUID.test(id)))];
     },
     entries,
     async file(plugin, path) {
@@ -81,25 +80,35 @@ export function legacyVault(app: App, who: () => { readonly me: string; readonly
     },
   });
   const local = forDevice();
+  const marker = async (path: string) => {
+    const raw = await read(path);
+    return raw === null ? null : JSON.parse(raw) as unknown;
+  };
+  const stores = async () => {
+    const account = who();
+    if (!account) return null;
+    const personalMarker = await marker("Orbit/store.json");
+    const personal = plain(personalMarker) && personalMarker.schema === 1 && personalMarker.layout === 1 && personalMarker.store === "orbit-personal";
+    const teamMarker = account.team ? await marker("Collaboration/store.json") : null;
+    const team = account.team && (plain(teamMarker) && teamMarker.schema === 1 && teamMarker.layout === 2 ||
+      await adapter.exists("Agent/collaboration/events") || await adapter.exists("Collaboration/log/events"));
+    return team || personal ? { team, personal } : null;
+  };
   const old: OldVersion = {
     read,
     async devices() {
-      if (who()?.team && !local.login) return [];
-      return local.ids.map(device => ({ device, login: local.login, build: "", seen: null }));
+      const found = await stores(), login = local.login;
+      const reports = (edition: "team" | "personal", login: string | null) =>
+        forDevice(edition).ids.map(device => ({ device, login, build: "", seen: null }));
+      return [
+        ...found?.team && login ? reports("team", login) : [],
+        ...found?.personal ? reports("personal", null) : [],
+      ];
     },
     async records(signal) {
-      const account = who();
-      if (!account) return null;
-      const marker = async (path: string) => {
-        const raw = await read(path);
-        return raw === null ? null : JSON.parse(raw) as unknown;
-      };
-      const personalMarker = await marker("Orbit/store.json");
-      const personal = plain(personalMarker) && personalMarker.schema === 1 && personalMarker.layout === 1 && personalMarker.store === "orbit-personal";
-      const teamMarker = account.team ? await marker("Collaboration/store.json") : null;
-      const team = account.team && (plain(teamMarker) && teamMarker.schema === 1 && teamMarker.layout === 2 ||
-        await adapter.exists("Agent/collaboration/events") || await adapter.exists("Collaboration/log/events"));
-      if (!team && !personal) return null;
+      const found = await stores();
+      if (!found) return null;
+      const { team, personal } = found;
       const roster = team ? await marker("Collaboration/team/members.json") : null;
       const people = plain(roster) && Array.isArray(roster.members) ? roster.members.flatMap((member: unknown) =>
         plain(member) && typeof member.id === "string" && GITHUB_LOGIN.test(member.id) ?

@@ -51,21 +51,15 @@ test("an explicit import preserves the source, retries once per record and keeps
   deepStrictEqual([...source.values()], ["我的记录", "not a record"]);
 });
 
-test("a mixed vault reads Personal notification data only for the recognized source, never from arbitrary plugin paths", { tags: ["transfer.personal-device-id"] }, async t => {
+test("a mixed vault reads Personal notification data only for the recognized source, never from arbitrary plugin paths", { tags: ["transfer.personal-device-id"] }, async () => {
   const teamId = "99999999-9999-9999-9999-999999999999", soloId = "88888888-8888-8888-8888-888888888888";
-  const here: Record<string, string> = { "local-orbit-identity-device": teamId, "local-orbit-personal-device": soloId };
-  const saved = Object.getOwnPropertyDescriptor(globalThis, "localStorage");
-  t.after(() => {
-    if (saved) Object.defineProperty(globalThis, "localStorage", saved);
-    else Reflect.deleteProperty(globalThis, "localStorage");
-  });
-  Object.defineProperty(globalThis, "localStorage", { configurable: true, value: { ...here, getItem: (name: string) => JSON.stringify(here[name]) } });
+  const here: Record<string, string> = { "orbit-identity-device": teamId, "orbit-personal-device": soloId };
   const files = new Map([
     ["Orbit/store.json", JSON.stringify({ schema: 1, layout: 1, store: "orbit-personal" })],
     ["Collaboration/store.json", JSON.stringify({ schema: 1, layout: 2 })],
     [".obsidian/plugins/orbit-notify/data.json", "earlier-notices"],
   ]);
-  const app = { appId: "local", vault: { configDir: ".obsidian", adapter: {
+  const app = { loadLocalStorage: (key: string) => here[key], vault: { configDir: ".obsidian", adapter: {
     stat: async (path: string) => files.has(path) ? { type: "file", size: files.get(path)!.length } : null,
     read: async (path: string) => files.get(path), exists: async (path: string) => files.has(path),
   } } } as unknown as Parameters<typeof legacyVault>[0];
@@ -74,6 +68,8 @@ test("a mixed vault reads Personal notification data only for the recognized sou
   const mixed = (await source.records(new AbortController().signal))!.host.device!;
   equal(mixed.edition, "mixed");
   deepStrictEqual(mixed.ids, [teamId, soloId]);
+  const devices = async () => (await source.devices()).map(({ device, login }) => [device, login]);
+  deepStrictEqual(await devices(), [[teamId, "ada"], [soloId, null]]);
   await rejects(mixed.file("orbit-sync", "device.json"), { code: "forbidden" });
   await rejects(mixed.file("orbit-sync", "../signers-pin.json"), { code: "forbidden" });
   equal(await mixed.file("orbit-notify", "data.json"), "earlier-notices");
@@ -82,6 +78,7 @@ test("a mixed vault reads Personal notification data only for the recognized sou
   files.delete("Orbit/store.json");
   const team = (await source.records(new AbortController().signal))!.host.device!;
   deepStrictEqual(team.ids, [teamId]);
+  deepStrictEqual(await devices(), [[teamId, "ada"]]);
   await rejects(team.file("orbit-notify", "data.json"), { code: "forbidden" });
 });
 

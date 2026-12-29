@@ -1,7 +1,7 @@
 import { Refusal, type Gesture, type Of, type Stay } from "../../kernel/index.ts";
-import { devicePlaces, listRemarks, start, stop, transferStatus, updateRemark, type DeviceSummary, type LegacyEdition } from "../../contracts/transfer.ts";
+import { devicePlaces, deviceTakers, listRemarks, start, stop, transferStatus, updateRemark, type DeviceSummary, type DeviceTaker, type LegacyEdition, type Taken } from "../../contracts/transfer.ts";
 import {
-  ActionRow, AlertBar, asWritten, Button, Disclosure, fill, h, openDialog, PropertyList, SettingIntro, SettingSheet, state,
+  ActionRow, AlertBar, asWritten, Button, Disclosure, fill, h, openDialog, pair, PropertyList, SettingIntro, SettingSheet, state,
   type From, type Host, type Property, type Words,
 } from "../../ui/index.ts";
 import { translateHotkeys } from "./commands.ts";
@@ -148,6 +148,8 @@ export function openSwitch(
   const reviewed = state<Of<typeof listRemarks.output> | null>(null);
   const result = state<Of<typeof start.output> | null>(null);
   const importing = state(false);
+  const takers = state<readonly DeviceTaker[]>([]);
+  const localResults = state<ReadonlyMap<string, Taken>>(new Map());
   const check = async (after?: NonNullable<Of<typeof listRemarks.output>["next"]>) => {
     if (!session) return;
     const { out } = await session.stay.call(listRemarks, { ...(after && { after }), most: 20 });
@@ -165,10 +167,25 @@ export function openSwitch(
     try { await work(from); }
     catch (error) { actionError.value = wordsOf(error); }
   };
+  const confirm = (event: unknown) => {
+    const press = session?.pressed(event);
+    if (!press) throw new Refusal("person-only", { zh: "请在本窗口确认。", en: "Confirm in this window." });
+    return press;
+  };
+  const deviceRows = () => !session || sleeping || !history.value?.store ? null : takers.value.map(({ name, take }) => {
+    const report = localResults.value.get(take.id);
+    return [
+      h(Button, { key: take.id, label: pair(name), onPress: invoke(async ({ event }) => {
+        const { out } = await session.stay.call(take, {}, { press: confirm(event) });
+        localResults.value = new Map(localResults.peek()).set(take.id, out);
+      }) }),
+      report && h(SettingIntro, { text: fill(["已导入 {n} 项。原文件保持不变。", "Imported {n}. The original files are unchanged."], { n: report.taken }) }),
+      ...report?.left.map(({ what, why }) => h(AlertBar, { key: what, tone: "warn", text: fill(["{path}：{reason}", "{path}: {reason}"], { path: asWritten(what), reason: pair(why) }) })) ?? [],
+    ];
+  });
   const bring = (trial: boolean) => invoke(async ({ event }) => {
     if (!session || importing.peek()) return;
-    const press = session.pressed(event);
-    if (!press) throw new Refusal("person-only", { zh: "请在本窗口确认。", en: "Confirm in this window." });
+    const press = confirm(event);
     importing.value = true;
     try {
       const { out } = await session.stay.call(start, { trial }, { press });
@@ -198,7 +215,7 @@ export function openSwitch(
           await loadHistory();
         }) }) : [
           h(Button, { label: ["只检查", "Check only"], onPress: bring(true) }),
-          report && !report.run && h(Button, { label: ["导入旧记录", "Import records"], tone: "main", onPress: bring(false) }),
+          report && !report.run && h(Button, { label: ["导入旧记录", "Import records"], tone: sleeping && (offered.value || needsReload.value) ? "quiet" : "main", onPress: bring(false) }),
         ]),
       notes && notes.remarks.length > 0 && h(Disclosure, { label: ["需要核对", "Needs review"], place: "transfer.review", folds: [{
         id: "issues", says: fill(["需要核对（{n}）", "Needs review ({n})"], { n: status.looks }),
@@ -319,7 +336,7 @@ export function openSwitch(
           act: h(
             ActionRow,
             { label: ["切换插件", "Switch plugins"] },
-            sleeping && offered.value && h(Button, {
+            sleeping && offered.value && !needsReload.value && h(Button, {
               label: ["切换并重新加载", "Switch and reload"],
               tone: "main",
               onPress: run,
@@ -339,6 +356,7 @@ export function openSwitch(
         h(SettingIntro, { text: intro.value }),
         shownProblem && h(AlertBar, { tone: "warn", text: shownProblem }),
         historyRows(),
+        deviceRows(),
         h(Disclosure, { label: ["详细信息", "Details"], place: "transfer.details", folds: [{
           id: "plugins", says: [installedCount.value + " 个旧插件", installedCount.value + " legacy plugins"],
           draw: () => h(PropertyList, { label: ["接管详情", "Takeover details"], properties: info.value }),
@@ -350,5 +368,11 @@ export function openSwitch(
     },
   });
 
+  if (layer && session && !sleeping) {
+    let offers: readonly DeviceTaker[] = [];
+    const allowed = () => { takers.value = offers.filter(one => session.stay.may(one.take, {}).yes); };
+    layer.life.own(session.stay.items(deviceTakers, items => { offers = items.map(item => item.data); allowed(); }));
+    layer.life.own(session.stay.rights(allowed));
+  }
   if (layer) void refresh().catch(error => { problem.value = wordsOf(error); });
 }
