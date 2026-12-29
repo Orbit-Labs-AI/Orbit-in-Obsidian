@@ -19,11 +19,11 @@ export type { Around, Meant, TrashReads };
 
 export interface WindowInput {
   readonly embedded?: true;
+  readonly missingComment?: true;
   readonly on?: Key | null;
   readonly selected?: boolean | null;
   readonly thread?: ThreadKey | null;
   readonly comment?: CommentKey | null;
-  readonly missingComment?: true;
   readonly selection?: SelectionKey | null;
   readonly anchor?: AnchorKey | null;
 }
@@ -131,7 +131,7 @@ function windowOf(around: Around, surface: Surface<any, Stay>, input: WindowInpu
     return [
       env.barrier.value && h(AlertBar, { key: "read-only", tone: "warn", text: both(env.barrier.value) }),
       input.missingComment && !openThread && h(AlertBar, { key: "missing-comment", text: words.missingComment }),
-      openThread ? threadDrawer.draw(openThread) : writing.value ? passageSet.drawDraft(writing.value, show) : on.value && noteDrawer(on.value),
+      env.item.value?.is === "missing" ? null : openThread ? threadDrawer.draw(openThread) : writing.value ? passageSet.drawDraft(writing.value, show) : on.value && noteDrawer(on.value),
     ];
   };
 }

@@ -1,10 +1,11 @@
-import type { Comment, SelectionKey, SelectionRow, Thread, ThreadKey } from "../../../contracts/comment.ts";
+import { resolveThread, type Comment, type SelectionKey, type SelectionRow, type Thread, type ThreadKey } from "../../../contracts/comment.ts";
 import type { drafts } from "../../../contracts/editor.ts";
 import type { Key, Rec } from "../../../kernel/index.ts";
 import {
   ActionRow, AlertBar, asWritten, Disclosure, fill, h, ItemLink, list, Native, sentence, Time, UnfoldingAction,
   type Child, type Fact, type Live, type Words,
 } from "../../../ui/index.ts";
+import { mayResolveAll } from "../items.ts";
 import { standingOf } from "../rules.ts";
 import { writeKey, type CommentEnv } from "../thread/ground.ts";
 import type { ThreadProjection, ThreadRemoval } from "../thread/remove.ts";
@@ -116,7 +117,12 @@ export function createNoteDrawer(options: NoteViewOptions): (requested: Key) => 
       }
     }
     const resolved = visibleThreads.filter(({ row }) => standingOf(row).is === "resolved");
-    const open = visibleThreads.filter(one => !resolved.includes(one)), scope = privacy(aboutKey);
+    const open = visibleThreads.filter(one => !resolved.includes(one)), scope = privacy(aboutKey), item = env.item.value;
+    const ready = item?.is === "open" && mayResolveAll(stay, stay.by, item.resolveAll) ? open.map(({ row }) => row).filter(row => canWrite(row)) : [];
+    const resolveAll = () => env.attempt(async () => {
+      const [first, ...others] = ready;
+      if (first) await stay.call(resolveThread, { thread: first.thread, also: others.map(row => row.thread) }, { expect: ready.map(row => row.$.revision) });
+    });
     const folds = [...unsent(aboutKey), ...fold("resolved", words.resolved, resolved.length, false, () => talks("resolved", words.resolved, resolved)), ...trashed(goneThreads, goneComments)];
     return [
       env.trouble(),
@@ -143,6 +149,7 @@ export function createNoteDrawer(options: NoteViewOptions): (requested: Key) => 
                   )(element, own),
               }),
       open.length > 0 && talks("open", words.open, open),
+      ready.length > 1 && h(UnfoldingAction, { key: "resolve-all", icon: "check-check", words: "shown", label: words.resolveAll, onPress: resolveAll }),
       folds.length > 0 && h(Disclosure, { key: "rest", label: words.back, place: "comment.rest", folds }),
     ];
   };
