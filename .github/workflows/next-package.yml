@@ -2,18 +2,19 @@ name: Build next package
 
 on:
   push:
-    branches: [next]
-  workflow_dispatch:
+    branches: [ci/package]
 
 permissions:
   contents: read
 
 concurrency:
-  group: next-package-${{ github.ref }}
+  group: next-package-${{ github.sha }}
   cancel-in-progress: false
 
 jobs:
   package:
+    if: >-
+      !github.event.deleted && !github.event.forced
     name: Build and stage next package
     runs-on: ubuntu-latest
     timeout-minutes: 6
@@ -41,3 +42,7 @@ jobs:
           path: ${{ runner.temp }}/orbit-next/
           if-no-files-found: error
           retention-days: 7
+
+  app:
+    needs: [package]
+    uses: ./.github/workflows/windows-app.yml
