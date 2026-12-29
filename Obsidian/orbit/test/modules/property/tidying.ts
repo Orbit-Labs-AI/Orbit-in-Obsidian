@@ -12,7 +12,7 @@ import { PropertyDesk } from "./desk.ts";
 
 export const settings = { scheme: "four" as Scheme };
 let context: Context;
-const gate = contract({ id: "gate", name: { en: "Gate", zh: "门" }, what: { en: "Closes notes to agents.", zh: "不让智能体改笔记。" } });
+const gate = contract({ id: "gate", guards: true, name: { en: "Gate", zh: "门" }, what: { en: "Closes notes to agents.", zh: "不让智能体改笔记。" } });
 
 /** The real kernel, docmodel, rules and tidying over notes in memory. */
 export class TidyDesk extends PropertyDesk {
@@ -28,11 +28,14 @@ export class TidyDesk extends PropertyDesk {
     }, kind, world, [guard, ...more]);
     this.closed = closed;
   }
+  override async open() {
+    const orbit = await super.open();
+    await this.world.finish(orbit.part(gate.id).start());
+    return orbit;
+  }
   override async start(texts: Readonly<Record<string, string>> = {}) {
     settings.scheme = "four";
-    await super.start(texts);
-    await this.world.finish(this.orbit.part(gate.id).start());
-    return this;
+    return super.start(texts);
   }
   async done<O, P>(call: Call<O, P>): Promise<O> { return (await this.world.finish(call)).out; }
   async look(input: Of<typeof listChanges["input"]> = {}): Promise<Look> { return this.done(this.orbit.me.call(listChanges, input)); }
