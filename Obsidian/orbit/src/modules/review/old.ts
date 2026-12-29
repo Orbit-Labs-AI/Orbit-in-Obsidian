@@ -111,7 +111,7 @@ export const oldReviews: OldKind<typeof reviews> = {
       if (!text.includes("orbit_review") && !text.includes("Agent 撰写") && !(source.edition === "personal" && /^status:.*review/m.test(text))) continue;
       const raw = text.replace(/^\uFEFF/, "").replace(/\r\n?/g, "\n"), header = properties.exec(raw)?.[1];
       const props = header ? readYaml(header).values : {}, where = oldLineIn(raw), line = where ? raw.slice(where.from, where.to) : "";
-      const mine = source.edition === "personal" || source.private(path);
+      const mine = source.private(path);
       const problem = { private: mine, unread: true, remark: { is: "damaged", says: unread, path, words: text } };
       if (!props) { yield problem; continue; }
       const solo = source.edition === "personal", legacy = props.origin === "agent" && Object.hasOwn(props, "orbit_reviewers");

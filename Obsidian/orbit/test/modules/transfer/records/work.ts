@@ -12,7 +12,7 @@ const name = { en: "Bring tasks over", zh: "接管任务" };
 const read = operation({ id: "transfer.run", feature: "transfer.import-task-list", name, what: name, does: "reach", imports: true, agent: "never", input: shape({}), says: () => "run" });
 const of = contract({ id: "transfer", name, points: [oldKinds], operations: { read } });
 
-export async function setup(store: string, world = new World(), person = "keeper", reverse = false, also: readonly string[] = []) {
+export async function setup(store: string, world = new World(), person = "keeper", reverse = false, also: readonly string[] = [], services: Setup["services"] = []) {
   const state = oldStore(store), { host, expected } = state, notices: string[] = [];
   const request = { edition: expected.edition as "team" | "personal" | "mixed", missingFields: [], dryRun: false };
   let ties: TieSources;
@@ -27,7 +27,7 @@ export async function setup(store: string, world = new World(), person = "keeper
       result = await recordMigrator(host, turn, reverse ? kinds.toReversed() : kinds)(request);
     } } } };
   }) }) }], person, { privacy: { tell: words => { notices.push(words.en); } } });
-  device.setup = (): Setup => ({ person, workspace: { kind: host.workspace, name: "" } });
+  device.setup = (): Setup => ({ person, services, workspace: { kind: host.workspace, name: "" } });
   const orbit = await device.open();
   if (host.workspace === "team") orbit.setRole("maintainer");
   async function run() {

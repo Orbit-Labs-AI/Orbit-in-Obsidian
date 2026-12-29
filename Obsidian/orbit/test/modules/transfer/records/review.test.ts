@@ -1,6 +1,11 @@
 import { deepStrictEqual, equal, ok } from "node:assert/strict";
-import { test } from "node:test";
-import { evaluateReview, reviews, type Review } from "../../../../src/contracts/review.ts";
+import { test, type TestContext } from "node:test";
+import { ensureFile, fileRegister, type FileRegister } from "../../../../src/contracts/document.ts";
+import { privateFolder } from "../../../../src/contracts/guard.ts";
+import { approveReview, checkReview, evaluateReview, reopenReview, reviews, reviewKeyOf, reviseReview, sendBackReview, submitReview, versionOf, type Review } from "../../../../src/contracts/review.ts";
+import { files as vaultFiles, offer, updateSettings, type Operation } from "../../../../src/kernel/index.ts";
+import { World } from "../../../kit/world/world.ts";
+import { VaultFiles } from "../../document/harness.ts";
 import { setup } from "./work.ts";
 
 const id = "40000000-0000-4000-8000-000000000009";
@@ -34,14 +39,87 @@ test("a review follows the decision's page, not its copied green line; each vote
   await device.close();
 });
 
-test("a Personal note awaiting review needs no additional property and stays private on import", { tags: ["review.legacy"] }, async t => {
+async function importNotes(t: TestContext, team: boolean, notes: Record<string, string>) {
+  const world = new World(), vault = new VaultFiles(() => world.now, () => {});
+  for (const [path, text] of Object.entries(notes)) vault.seed(path, text);
+  const person = team ? "gh-ada" : "owner";
+  const { files, host, request, orbit, device, run } = await setup(team ? "team-dev23" : "personal-0.0.12", world, person, false, team ? [...all, "guard"] : all, [offer(vaultFiles, vault.service)]);
+  t.after(() => device.close());
+  files.clear();
+  const call = async <I, O>(op: Operation<I, O>, input: NoInfer<I>) => (await world.finish(orbit.me.call(op, input, { press: orbit.press() }))).out;
+  if (team) {
+    request.edition = "mixed";
+    await world.finish(orbit.part("guard").start());
+    await call(updateSettings, { for: "team", set: { [privateFolder.id]: "Private" } });
+  }
+  await world.finish(orbit.part("document").start());
+  let register!: FileRegister;
+  const stop = orbit.me.items(fileRegister, items => { if (items[0]?.code) register = items[0].code; });
+  t.after(stop);
+  await world.finish(orbit.still());
+  for (const [path, text] of Object.entries(notes)) {
+    files.set(path, Buffer.from(text));
+    await call(ensureFile, { path });
+  }
+  host.file = path => register.keyOf(path, orbit.me) ?? null;
+  host.private = path => register.privacy(path, orbit.me) !== "shared";
+  host.person = login => login === "me" ? person : login;
+  await run();
+  const row = (path: string) => orbit.me.get(reviews, reviewKeyOf(host.file(path, "")!))!;
+  return { call, row, count: () => [...orbit.me.all(reviews)].length };
+}
+
+test("a solo vault can act on each imported Personal review without creating another review", { tags: ["review.legacy"] }, async t => {
+  const waiting = "Docs/Waiting.md", sent = "Docs/Changes.md", approved = "Docs/Approved.md";
+  const notes = {
+    [waiting]: "---\nstatus: review\n---\nDraft",
+    [sent]: "---\nstatus: review\norbit_review: changes-requested\n---\nReturned",
+    [approved]: "---\norbit_review: approved\norbit_reviewed: 2026-09-04\n---\nEarlier version",
+  };
+  const { call, row, count } = await importNotes(t, false, notes);
+  equal(count(), 3);
+  deepStrictEqual([waiting, sent, approved].map(path => evaluateReview(row(path)).state), ["waiting", "sent-back", "approved"]);
+  const version = versionOf(notes[waiting]);
+  await t.test("approve", async () => {
+    equal((await call(approveReview, { path: waiting, version })).state, "approved");
+    equal((await call(checkReview, { path: waiting })).approvedVersion, version);
+  });
+  await t.test("send back", async () => {
+    equal((await call(sendBackReview, { path: waiting, version, reason: "Adjust dates" })).state, "sent-back");
+  });
+  await t.test("submit", async () => {
+    equal((await call(submitReview, { path: waiting })).state, "waiting");
+  });
+  await t.test("revise", async () => {
+    equal((await call(reviseReview, { path: sent })).state, "revised");
+  });
+  await t.test("reopen", async () => {
+    equal((await call(reopenReview, { path: approved })).state, "waiting");
+  });
+  equal(count(), 3);
+});
+
+test("with private storage enabled in a team, shared Personal notes keep live shared review keys and private notes stay private", { tags: ["review.legacy"] }, async t => {
+  const path = "Docs/Personal.md", hidden = "Private/Own.md", text = "---\norbit_review: pending\n---\nDraft";
+  const { call, row, count } = await importNotes(t, true, { [path]: text, [hidden]: text });
+  equal(count(), 2);
+  equal(row(hidden).$.private, true);
+  const key = row(path).review;
+  equal((await call(submitReview, { path })).review, key);
+  equal((await call(approveReview, { path, version: versionOf(text) })).review, key);
+  equal(row(path).$.private, false);
+  equal((await call(checkReview, { path })).approved, true);
+  equal(count(), 2);
+});
+
+test("a Personal note awaiting review needs no additional property and takes its storage scope from the note", { tags: ["review.legacy"] }, async t => {
   const { files, device, orbit, run } = await setup("personal-0.0.12", undefined, "me", false, all);
   t.after(() => device.close());
   files.set("Waiting.md", Buffer.from("---\nstatus: review\n---\n"));
   await run();
   const row = [...orbit.me.all(reviews)].find(one => one.file === "file:Waiting.md");
   ok(row);
-  equal(row.$.private, true);
+  equal(row.$.private, false);
   equal(evaluateReview(row).state, "waiting");
 });
 
@@ -93,7 +171,7 @@ test("pre-dev.17 and unnumbered review lines keep rounds, names and missing date
   await device.close();
 });
 
-test("Personal's review and date stay personal with no list of reviewers", { tags: ["review.legacy"] }, async () => {
+test("a Personal review keeps its date without a list of reviewers", { tags: ["review.legacy"] }, async () => {
   const { device, files, orbit, run } = await setup("personal-0.0.12", undefined, "me", false, all);
   files.set("Done.md", Buffer.from("---\norbit_review: approved\norbit_reviewed: 2026-09-04\n---\n"));
   await run();
