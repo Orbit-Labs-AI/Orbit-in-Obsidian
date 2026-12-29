@@ -1,9 +1,9 @@
-import { comments, openThread, threads, type ThreadKey } from "../../contracts/comment.ts";
+import { comments, openThread, projectThread, threads, type ThreadKey } from "../../contracts/comment.ts";
 import { act } from "../../contracts/detail.ts";
 import { limits, type Found, type WaitingSource } from "../../contracts/inbox.ts";
 import type { Eye, Key, Watch } from "../../kernel/index.ts";
 import { authorOf, samePerson, writtenAt } from "../../shared/author.ts";
-import { projectThread, standingOf } from "./rules.ts";
+import { standingOf } from "./rules.ts";
 import { replyIn } from "./window/sending.ts";
 
 export type NameOfTarget = (on: Key) => string | null | Promise<string | null>;

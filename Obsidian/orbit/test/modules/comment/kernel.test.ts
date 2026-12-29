@@ -3,7 +3,7 @@ import test from "node:test";
 import {
   commentModule, commentOf, comments, commentWindowDialog, createComment, deleteComment, deleteThread,
   deleted as commentDeletedEvent, openNew, openThread, reopenThread, replyTo, resolveThread, restoreComment,
-  restoreThread, restored as commentRestoredEvent, threadOf, threads,
+  restoreThread, restored as commentRestoredEvent, threadOf, threads, visibleComment, visibleThread,
   type CommentKey, type ThreadKey,
 } from "../../../src/contracts/comment.ts";
 import { createCommentModule, default as defaultCommentModule, type CommentOptions, type CommentWindow } from "../../../src/modules/comment/index.ts";
@@ -1294,12 +1294,17 @@ test("restoring a covered reply opens nothing; any writer can restore a thread o
     for (const who of all) {
       await restart(who);
       assert.ok(viewOf(who, thread).deletedThread);
+      assert.equal(visibleThread(who.device.orbit.me, thread), undefined);
+      assert.equal(visibleComment(who.device.orbit.me, comment), undefined);
       await assert.rejects(who.call(openThread, { thread }), refused("missing"));
       await assert.rejects(who.call(replyTo, { thread, text: "Still hidden" }), refused("missing"));
     }
     await bringBackThread(all[2]!, thread);
     await meet();
-    for (const who of all) assert.equal(viewOf(who, thread).visible.length, 2);
+    for (const who of all) {
+      assert.equal(viewOf(who, thread).visible.length, 2);
+      assert.equal(visibleComment(who.device.orbit.me, comment)?.said.text, "Hidden reply");
+    }
   }
 });
 

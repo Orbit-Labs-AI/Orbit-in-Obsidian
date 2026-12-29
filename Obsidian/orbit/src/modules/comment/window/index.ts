@@ -1,6 +1,6 @@
 import { moveAnchor, passages, type AnchorKey, type Anchors, type Evidence, type PassageRow } from "../../../contracts/anchor.ts";
 import {
-  addPassage, commentRefusals, comments, deleteComment, deleteThread, mostPassages, openNew, reopenThread, resolveThread, restoreComment, restoreThread, selections, setSelection, threads,
+  addPassage, commentRefusals, comments, deleteComment, deleteThread, mostPassages, openNew, orderByMade, projectThread, reopenThread, resolveThread, restoreComment, restoreThread, selections, setSelection, threads,
   type CommentKey, type CommentPassages, type NotePassage, type SelectionKey, type SelectionRow, type ThreadKey,
 } from "../../../contracts/comment.ts";
 import type { FileKey } from "../../../contracts/document.ts";
@@ -12,7 +12,7 @@ import {
 } from "../../../ui/index.ts";
 import type { TargetPrivacy } from "../../../shared/privacy.ts";
 import {
-  authorPerson, canRestoreComment, checkDeleteRight, checkDeleteThreadRight, creditFor, linesOf, myIdsFor, orderByMade, projectThread, standingOf,
+  authorPerson, canRestoreComment, checkDeleteRight, checkDeleteThreadRight, creditFor, linesOf, myIdsFor, standingOf,
   type CommentIdentity,
 } from "../rules.ts";
 import { firstWords } from "./preview.ts";
