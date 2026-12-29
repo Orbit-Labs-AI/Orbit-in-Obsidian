@@ -444,12 +444,67 @@ test("if Obsidian ends while the first window stands open, it comes once more an
   } finally { await run.close(); }
 });
 
-test("first window never opens over a dialog that is already open", { tags: ["config.first-start"] }, async () => {
+test("first window never opens over an Orbit dialog that is already open", { tags: ["config.first-start"] }, async () => {
   const run = await bootFirstWindow({ alreadyOpen: true });
   try {
     assert.equal(run.firstSheet(), null);
     assert.deepEqual(run.dialogTitles(), ["Other"]);
   } finally { await run.close(); }
+});
+
+test("first window waits while an Obsidian modal (such as trust or settings) is open, then opens once it closes", { tags: ["config.first-start"] }, async () => {
+  const world = new World(13);
+  const mac = new Device(world, [
+    { of: config, load: async () => import("../../../src/modules/config/main.ts") },
+    { of: guideStub, load: async () => ({ default: implement(guideStub, () => ({})) }) },
+  ], "ada", { privacy: { tell() {} } });
+  const env = domHost(), life = new AbortController();
+  const modal = env.dom.document.createElement("div");
+  modal.className = "modal";
+  env.dom.document.body.append(modal);
+  const observers: Array<() => void> = [];
+  (env.win as unknown as Record<string, unknown>)["MutationObserver"] = class {
+    #cb: () => void;
+    constructor(cb: () => void) { this.#cb = cb; observers.push(cb); }
+    observe() {}
+    disconnect() { const i = observers.indexOf(this.#cb); if (i >= 0) observers.splice(i, 1); }
+  };
+  const hostWithFront = { ...env.host, front: () => ({ elements: [], presses: "", bars: [], dialog: env.dom.document.querySelector(".modal, .prompt") !== null }) };
+  Object.defineProperty(hostWithFront, "home", { get: () => ({ ...env.ground, host: hostWithFront }) });
+  let orbit!: Orbit;
+  const ui = {
+    host: hostWithFront,
+    get here() { return hostWithFront.home; },
+    stay: (signal: AbortSignal) => orbit.stay(orbit.me, signal),
+    pressed: () => orbit.press(),
+    open: async () => {},
+    lines: () => [],
+    note: { peek: () => null },
+  } as unknown as Screens;
+  orbit = await world.finish(Orbit.open(mac.host(), mac.modules, {
+    ...mac.setup(),
+    services: [
+      offer(surroundings, { dark: false, form: "computer" } as Surroundings),
+      offer(screens, { for: () => ui }),
+      offer(settingsTab, tab),
+    ],
+  }));
+  try {
+    orbit.me.items(startsWithOrbit, () => {});
+    await world.finish(orbit.still());
+    env.flushFrames();
+    assert.equal(env.dom.document.querySelector(".orbit-setting-sheet"), null, "does not open over Obsidian modal");
+
+    modal.remove();
+    for (const cb of [...observers]) cb();
+    await world.finish(orbit.still());
+    env.flushFrames();
+    assert.ok(env.dom.document.querySelector(".orbit-setting-sheet"), "opens once Obsidian modal closes");
+  } finally {
+    life.abort();
+    await world.finish(orbit.close());
+    env.dispose();
+  }
 });
 
 test("coming from dev.23 (installed old plugins or old store) is no first start, and a failure checking it keeps the window closed and reports", { tags: ["config.first-start"] }, async () => {

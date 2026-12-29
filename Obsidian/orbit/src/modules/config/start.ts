@@ -129,13 +129,32 @@ const dismissedByPerson = (reason: string) =>
   reason === "done" || reason === "closed" || reason === "escape" || reason === "back" || reason === "outside";
 
 const covered = (ui: Screens) => Boolean(ui.host?.home && typeof ui.host.front === "function" && isCovered(ui.host.home));
+const HOST_MODAL = ".modal, .prompt";
 
-/** Everything runs already; the page only tells, and waits for nobody. It stands in the first window unless another dialog is already open. */
+async function waitForHostModal(ui: Screens, signal: AbortSignal): Promise<boolean> {
+  if (!covered(ui)) return true;
+  const win = ui.host.home.win.peek();
+  const doc = win?.document;
+  if (!doc?.body || !doc.querySelector(HOST_MODAL) || typeof win.MutationObserver !== "function") return false;
+  return await new Promise<boolean>(resolve => {
+    const done = (ok: boolean) => { observer.disconnect(); signal.removeEventListener("abort", onAbort); resolve(ok); };
+    const onAbort = () => done(false);
+    const observer = new win.MutationObserver(() => {
+      if (signal.aborted) return done(false);
+      if (!doc.querySelector(HOST_MODAL)) done(!covered(ui));
+    });
+    signal.addEventListener("abort", onAbort, { once: true });
+    observer.observe(doc.body, { childList: true, subtree: true });
+    if (!doc.querySelector(HOST_MODAL)) done(!covered(ui));
+  });
+}
+
+/** Everything runs already; the page only tells, and waits for nobody. It stands in the first window once any Obsidian modal from enabling it has closed, and never over another open dialog. */
 export async function firstStart(ui: Screens, me: Stay, stay: SettingsStay, form: Surroundings["form"]) {
   if (me.me === "unclaimed") return;
   const allModules = await firstOf(stay.modules);
   const lines = firstLines(stay, allModules, await firstOf(stay.parts));
-  if (stay.signal.aborted || covered(ui)) return;
+  if (stay.signal.aborted || !(await waitForHostModal(ui, stay.signal))) return;
   const guideSetting = allModules.filter(({ state }) => state !== "off").flatMap(({ settings = [] }) => settings).find(({ id }) => id === moduleGuides.id);
   const guideOn = Boolean(guideSetting && stay.setting(guideSetting));
   const welcome = lines.length === 0 && guideOn && !(await cameFromEarlier(me));
