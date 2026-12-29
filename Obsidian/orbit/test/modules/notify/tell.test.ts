@@ -4,7 +4,7 @@ import { reminded, type Reminded } from "../../../src/contracts/calendar.ts";
 import { commentModule, createComment } from "../../../src/contracts/comment.ts";
 import { showing } from "../../../src/contracts/detail.ts";
 import { inboxModule, listWaiting } from "../../../src/contracts/inbox.ts";
-import { here, notifyModule, rememberTold, thisDevice, told } from "../../../src/contracts/notify.ts";
+import { comments, here, notifyModule, rememberTold, thisDevice, told } from "../../../src/contracts/notify.ts";
 import { banners, type Banner, type BannerState } from "../../../src/contracts/services.ts";
 import { contract, implement, offer, updateSettings, type Context, type Module, type Setup } from "../../../src/kernel/index.ts";
 import { createCommentModule } from "../../../src/modules/comment/index.ts";
@@ -112,6 +112,22 @@ test("a refused submission releases receipts and retries outstanding matters onl
   accept(true);
   await world.finish(device.orbit.me.call(rememberTold, { told: [], refused: false }));
   assert.equal(sent.length, 2);
+  await device.close();
+});
+
+test("a team can choose either value for each kind, never the lock screen preview", async () => {
+  const world = new World(129);
+  class Team extends Device {
+    override setup(): Setup { return { ...super.setup(), workspace: { kind: "team", name: "Harbour" } }; }
+  }
+  const device = new Team(world, [notify], "lin");
+  const orbit = await device.open();
+  for (const setting of notifyModule.settings) {
+    if (setting.at === "notify/kinds") assert.deepEqual("locks" in setting && setting.locks, [true, false], setting.id);
+    else if (setting.id === "notify.system-banners") assert.equal(setting.for, "device");
+  }
+  await world.finish(orbit.me.call(updateSettings, { set: { [comments.id]: false }, for: "team" }));
+  assert.equal(orbit.stay(orbit.me, new AbortController().signal).setting(comments), false);
   await device.close();
 });
 
