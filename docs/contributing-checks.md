@@ -46,7 +46,7 @@ Local hooks do not intercept reverts, cherry-picks, clean merges, untracked file
 
 The publisher advances `ci/next` to the newest published `next` at most once every half hour. Pushing `ci/next` runs `.github/workflows/verify.yml` as read-only Linux checks (`Verify`) and cancels any older `ci/next` run; if the commit no longer matches `next` at checkout, the run skips the stale commit. Each run divides the package tests into four parts; `Verify` checks their `round.json` reports against the same commit and rejects missing or duplicate files. The first run also covers the full baseline of the existing plugin suites, and later runs select legacy tests for all changes since the previous `ci/next` commit.
 
-- `Fast checks` runs `node scripts/ci.mjs --phase fast` on `ubuntu-latest` with Node.js 26 and a 6-minute timeout. It checks the commit range, docs, registry, boundaries, budgets, and reproducible builds, and writes the `test_groups`, `test_mode`, and `windows_checks` outputs.
+- `Fast checks` runs `node scripts/ci.mjs --phase fast` on `ubuntu-latest` with Node.js 26 and a 6-minute timeout. It checks the commit range, docs, registry, boundaries, craft, budgets, and reproducible builds, and writes the `test_groups`, `test_mode`, and `windows_checks` outputs.
 - `Tests (<group>)` runs the four Linux test parts (`1`, `2`, `3`, `4`) in parallel from `test_groups` when `test_mode` is `full`.
 - `Verify` confirms every required job succeeded.
 

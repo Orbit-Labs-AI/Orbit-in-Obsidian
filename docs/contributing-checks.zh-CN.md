@@ -46,7 +46,7 @@
 
 发布流程每半小时最多将 `ci/next` 分支推进一次，指向最新发布的 `next`。推送 `ci/next` 会以只读 Linux 检查（`Verify`）运行 `.github/workflows/verify.yml`，并取消 `ci/next` 上尚未结束的旧运行；若检出时该提交已与 `next` 不符，则跳过这次过期的运行。每次运行将插件包测试分为四组；`Verify` 核对四份 `round.json` 报告是否对应同一提交，如有文件遗漏或重复则检查失败。首次运行还会覆盖现有旧版插件套件的完整基线，此后根据自上次 `ci/next` 提交以来的全部改动选择旧版测试。
 
-- `Fast checks` 在 `ubuntu-latest`（Node.js 26、超时 6 分钟）上运行 `node scripts/ci.mjs --phase fast`，检查提交范围、文档、注册表、边界、体积预算与可复现构建，并写入 `test_groups`、`test_mode` 和 `windows_checks` 输出。
+- `Fast checks` 在 `ubuntu-latest`（Node.js 26、超时 6 分钟）上运行 `node scripts/ci.mjs --phase fast`，检查提交范围、文档、注册表、边界、代码健康、体积预算与可复现构建，并写入 `test_groups`、`test_mode` 和 `windows_checks` 输出。
 - 当 `test_mode` 为 `full` 时，`Tests (<group>)` 依据 `test_groups` 并行运行四个 Linux 测试部分（`1`、`2`、`3`、`4`）。
 - `Verify` 汇总所有必选任务结果。
 
