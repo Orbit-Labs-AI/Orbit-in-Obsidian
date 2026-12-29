@@ -1,11 +1,4 @@
 @layer orbit.parts {
-  .orbit-loading-state {
-    position: relative;
-    display: grid;
-    gap: 10px;
-    inline-size: 100%;
-  }
-
   .orbit-loading-state-track {
     position: relative;
     inline-size: 100%;
@@ -13,13 +6,6 @@
     overflow: hidden;
     background: var(--orbit-line);
     border-radius: 1px;
-  }
-
-  .orbit-loading-state-fill {
-    display: block;
-    block-size: 100%;
-    background: var(--orbit-here);
-    transition: inline-size var(--orbit-quick);
   }
 
   .orbit-loading-state-track:not([data-determinate]) > .orbit-loading-state-fill {
@@ -58,12 +44,6 @@
     border-bottom: 1px solid var(--orbit-line);
   }
 
-  .orbit-loading-state-meta {
-    display: flex;
-    flex-wrap: wrap;
-    gap: 8px;
-  }
-
   .orbit-loading-state-bar {
     display: block;
     block-size: 0.9em;
@@ -89,9 +69,4 @@
     color: var(--orbit-soft);
     font-size: var(--orbit-side);
   }
-
-  .orbit-loading-state-count {
-    font-variant-numeric: tabular-nums;
-  }
-
 }

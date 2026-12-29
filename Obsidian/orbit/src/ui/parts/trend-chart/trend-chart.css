@@ -8,14 +8,11 @@
     flex-wrap: wrap;
   }
 
-  .orbit-trend-chart-legend {
-    display: flex;
-    flex-wrap: wrap;
-    align-items: baseline;
+  .orbit-trend-chart-legend,
+  .orbit-trend-chart-readout {
     gap: 4px 12px;
     margin-block-end: 4px;
     font-size: var(--orbit-small);
-    font-variant-numeric: tabular-nums;
   }
 
   .orbit-trend-chart-legend-item {
@@ -30,20 +27,8 @@
     opacity: 0.45;
   }
 
-  .orbit-trend-chart-legend-val {
-    flex: none;
-    color: var(--orbit-soft);
-  }
-
   .orbit-trend-chart-readout {
-    display: flex;
-    flex-wrap: wrap;
-    align-items: baseline;
-    gap: 4px 12px;
     min-block-size: 1.8em;
-    margin-block-end: 4px;
-    font-size: var(--orbit-small);
-    font-variant-numeric: tabular-nums;
   }
 
   .orbit-trend-chart-swatch {
@@ -66,23 +51,5 @@
   .orbit-trend-chart-empty,
   .orbit-trend-chart-loading {
     padding-block: 24px;
-  }
-
-  .orbit-trend-chart-table th,
-  .orbit-trend-chart-table td {
-    padding: 6px 8px;
-    border-block-end: 1px solid var(--orbit-line);
-    text-align: start;
-    overflow-wrap: anywhere;
-  }
-
-  .orbit-trend-chart-table tr[data-selected] th,
-  .orbit-trend-chart-table tr[data-selected] td {
-    background: var(--orbit-near);
-  }
-
-  .orbit-trend-chart-table th[data-num],
-  .orbit-trend-chart-table td[data-num] {
-    text-align: end;
   }
 }
