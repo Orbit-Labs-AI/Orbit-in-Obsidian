@@ -19,6 +19,8 @@ import { contract, give, implement, type Draw, type Key, type Module } from "../
 
 export interface StandIn {
   readonly asked: { readonly request: string; readonly ask: Handoff["ask"] }[];
+  /** Who pays; a walk changes it to see that nobody asks on terms he hasn't seen. */
+  account: string;
   say(whole: string): void;
   finish(): void;
 }
@@ -31,7 +33,7 @@ const standIn = contract({ id: "standin", gives: [
 const driver = implement(standIn, context => {
   let writer: Promise<Answering> | undefined, now: { draft: Draft; end(why: Promise<Why | null>): void } | undefined;
   context.items(answering, ([item]) => { writer = item?.load(); });
-  const page: StandIn = { asked: [], say: whole => now?.draft.say(whole), finish: () => now?.end(now.draft.finish()) };
+  const page: StandIn = { asked: [], account: "nobody", say: whole => now?.draft.say(whole), finish: () => now?.end(now.draft.finish()) };
   Object.assign(globalThis, { standIn: page });
   let view: Draw | undefined;
   context.items(requestsView, ([item]) => { view = item?.code?.draw; });
@@ -52,7 +54,7 @@ const driver = implement(standIn, context => {
     },
   };
   return { gives: { "standin.on-task": onTask, "standin.driver": {
-    terms: async ({ ask: { wish } }) => ({ model: wish.model ?? "stand-in", thinking: wish.thinking, account: "nobody", destination: "nowhere.example", seal: "s" }),
+    terms: async ({ ask: { wish } }) => ({ model: wish.model ?? "stand-in", thinking: wish.thinking, account: page.account, destination: "nowhere.example", seal: "s" }),
     async run(handoff: Handoff) {
       const draft = (await writer!).begin(handoff);
       page.asked.push({ request: handoff.request, ask: handoff.ask });

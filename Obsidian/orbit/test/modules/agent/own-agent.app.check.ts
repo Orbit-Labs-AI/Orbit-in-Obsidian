@@ -91,7 +91,7 @@ const comment: Steps = [
     });
     await hand.until("the box", () => !!document.querySelector('[role="dialog"] .orbit-composer .cm-content') && document.activeElement?.classList.contains("cm-content"));
     await mention("how many boats pay?");
-    await hand.until("the line", shows, "Asks AlphainO");
+    await hand.until("the line", shows, " · on ");
     await hand.press("send", "Comment");
     asking = await next();
     assert.ok(asking.body.includes("how many boats pay?"), "the question isn't in what was sent: " + asking.body.slice(0, 600));
@@ -220,7 +220,7 @@ const task: Steps = [
     await hand.clickOn(BOX);
     await hand.until("the caret", selector => !!document.activeElement?.closest(selector), BOX);
     await mention("how many boats pay?");
-    await hand.until("the line", shows, "Asks AlphainO");
+    await hand.until("the line", shows, " · on ");
     await hand.picture("1-before-send");
     await hand.press("send", "Comment");
     asking = await next();

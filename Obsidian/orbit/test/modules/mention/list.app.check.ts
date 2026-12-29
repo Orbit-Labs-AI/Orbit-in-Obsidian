@@ -33,7 +33,10 @@ const listed = async (label: string, test: (rows: readonly string[]) => boolean)
   throw new Error(`${label}: ${JSON.stringify(is)}`);
 };
 const letters = async (text: string) => { for (const one of text) await hand.type(one); };
-const key = (name: "ArrowDown" | "ArrowRight" | "Enter" | "Escape" | "Backspace", modifiers = 0) => hand.key(name, name, { ArrowDown: 40, ArrowRight: 39, Enter: 13, Escape: 27, Backspace: 8 }[name], modifiers);
+const key = (name: "ArrowDown" | "ArrowRight" | "Enter" | "Escape" | "Backspace" | "Tab", modifiers = 0) => hand.key(name, name, { ArrowDown: 40, ArrowRight: 39, Enter: 13, Escape: 27, Backspace: 8, Tab: 9 }[name], modifiers);
+const inField = () => document.activeElement === document.querySelector('[role="dialog"] .orbit-composer .cm-content');
+const terms = () => (window as any).asked.map(({ terms: { model, account } }: any) => [model, account]);
+const byline = () => document.querySelectorAll<HTMLElement>('[role="dialog"] [data-entry]')[1]!.innerText;
 const clear = async () => { await hand.key("a", "KeyA", 65, process.platform === "darwin" ? 4 : 2); await key("Backspace"); await at("empty", "", words); };
 const look = async (night: boolean, language: "en" | "zh", width: number) => {
   await send("Emulation.setDeviceMetricsOverride", { width, height: width < 500 ? 740 : 800, deviceScaleFactor: 1, mobile: width < 500 });
@@ -82,7 +85,7 @@ const list: readonly (readonly [string, () => Promise<void>])[] = [
     await listed("narrowed", all => all[0]?.startsWith("AlphainO") === true && all.length < more.length + 1);
     await key("Enter");
     await at("name", "How many? @AlphainO ", words);
-    await line("strip", asks ? "Asks AlphainO; model: its own setting" : "AlphainO can’t work now, so it won’t be asked.");
+    await line("strip", asks ? "AlphainO · Small · on your Sample account" : "AlphainO can’t work now, so it won’t be asked.");
     await listed("closed", all => !all.length);
   }],
   ["Escape and a blank close the list and keep what was typed", async () => {
@@ -149,24 +152,79 @@ const choosing: typeof list = [
     await listed("open", all => all.length > 0);
     await key("Enter");
     await letters("How many boats?");
-    await line("asks", "Asks AlphainO; model:");
+    await line("asks", "AlphainO · Small · on your Sample account");
+    await hand.press("unfold", "Thinking level and destination");
+    await hand.until("where the words go", shows, "Thinking: its own setting. The words go to nowhere.example.");
+    await pictures("strip-open");
+    await hand.press("fold", "Thinking level and destination");
     await pictures("strip");
     await hand.press("take out", "Don’t ask it, keep only the name");
     await hand.until("only named", shows, "AlphainO is only named.");
     await hand.press("ask again", "Ask it");
-    await line("asks", "Asks AlphainO; model:");
+    await line("asks", "AlphainO · Small · on your Sample account");
   }],
   ["the model for this one request is chosen in the line", async () => {
     const open = await hand.run(() => { const { left, top, width, height } = document.querySelector('[role="dialog"] .orbit-composer-strip .orbit-editable-word')!.getBoundingClientRect(); return { x: left + width / 2, y: top + height / 2 }; });
     await hand.click(open.x, open.y);
     await hand.until("the models", shows, "Large");
     await hand.picture("models");
-    const small = await hand.run(() => { const all = [...document.querySelectorAll<HTMLElement>("[role=radio], [role=option], [role=menuitemradio]")].filter(one => one.innerText.trim() === "Small" && one.getClientRects().length); const { left, top, width, height } = all.at(-1)!.getBoundingClientRect(); return { x: left + width / 2, y: top + height / 2 }; });
-    await hand.click(small.x, small.y);
-    await line("chosen", "Asks AlphainO; model: Small");
+    const large = await hand.run(() => { const all = [...document.querySelectorAll<HTMLElement>("[role=radio], [role=option], [role=menuitemradio]")].filter(one => one.innerText.trim() === "Large" && one.getClientRects().length); const { left, top, width, height } = all.at(-1)!.getBoundingClientRect(); return { x: left + width / 2, y: top + height / 2 }; });
+    await hand.click(large.x, large.y);
+    await line("chosen", "AlphainO · Large · on your Sample account");
+    await hand.until("the field again", inField);
+    await letters(" And @al");
+    await listed("open", all => all.length > 0);
+    await key("Enter");
+    await letters("again?");
+    await line("the same for the second name", "AlphainO · Large · on your Sample account");
+    await hand.picture("twice");
     await hand.press("send", "Comment");
     await hand.until("the answer", shows, "Twelve boats.");
-    assert.deepEqual(await hand.run(() => (window as any).asked.map((ask: any) => ask.wish.model)), ["sample/small"]);
+    assert.deepEqual(await hand.run(() => (window as any).asked.map((ask: any) => ask.wish.model)), ["sample/large"]);
+    assert.deepEqual(await hand.run(terms), [["sample/large", "account:home"]]);
+  }],
+];
+const typing: typeof list = [
+  ["by keyboard alone: @, choose, change the model, pick again, take the first name out, send", async () => {
+    await clear();
+    await letters("@al");
+    await listed("open", all => all.length > 0);
+    await key("Enter");
+    await letters("how many ");
+    await line("its own setting", "AlphainO · Small · on your Sample account");
+    for (let turn = 0; turn < 8 && !await hand.run(() => document.activeElement?.matches(".orbit-composer-strip .orbit-editable-word, .orbit-composer-strip .orbit-editable-word *")); turn++) await key("Tab");
+    await key("Enter");
+    await hand.until("the models", shows, "Large");
+    for (let turn = 0; turn < 4 && await hand.run(() => (document.activeElement as HTMLElement).innerText.trim()) !== "Large"; turn++) await key("ArrowDown");
+    await key("Enter");
+    await line("chosen", "AlphainO · Large · on your Sample account");
+    await hand.until("the field again", inField);
+    await letters("or @al");
+    await listed("open", all => all.length > 0);
+    await key("Enter");
+    await letters("boats?");
+    await at("two names", "@AlphainO how many or @AlphainO boats?", words);
+    await line("both", "AlphainO · Large · on your Sample account");
+    await hand.key("Home", "Home", 36);
+    for (let sign = 0; sign < "@AlphainO ".length; sign++) await hand.key("Delete", "Delete", 46);
+    await at("one name", "how many or @AlphainO boats?", words);
+    await line("the choice stays", "AlphainO · Large · on your Sample account");
+  }],
+  ["an account that changes unseen is shown first, and nothing goes out on the old one", async () => {
+    await hand.run(() => { (window as any).account = "account:work"; });
+    const mod = process.platform === "darwin" ? 4 : 2;
+    await key("Enter", mod);
+    await hand.until("said", shows, "so nothing was sent. Look at them");
+    await line("the line names the other account", "AlphainO · Large · on your Sample account “Work”");
+    assert.deepEqual(await hand.run(() => [(window as any).asked.length, document.querySelectorAll('[role="dialog"] [data-entry]').length]), [0, 0]);
+    assert.equal(await hand.run(words), "how many or @AlphainO boats?");
+    await pictures("changed");
+    await hand.run(field => document.querySelector<HTMLElement>(field)!.focus(), '[role="dialog"] .orbit-composer .cm-content');
+    await key("Enter", mod);
+    await hand.until("the answer", shows, "Twelve boats.");
+    assert.deepEqual(await hand.run(terms), [["sample/large", "account:work"]]);
+    assert.match(await hand.run(byline), /alphaino/i);
+    await hand.picture("answered");
   }],
 ];
 const sending: typeof list = [
@@ -174,7 +232,7 @@ const sending: typeof list = [
     await hand.press("send", "Comment");
     await hand.until("the answer", () => document.querySelectorAll('[role="dialog"] [data-entry]').length === 2 && document.body.innerText.includes("Twelve boats."));
     assert.deepEqual(await hand.run(() => (window as any).asked.map((ask: any) => ask.wish.model)), [null]);
-    assert.equal(await hand.run(() => document.querySelector('[role="dialog"] .orbit-shown .orbit-pick-chip')?.textContent), "@AlphainO");
+    assert.match(await hand.run(byline), /alphaino/i);
     await pictures("thread");
   }],
   ["what broke off after the words says so at its comment, and one press asks", async () => {
@@ -187,10 +245,20 @@ const sending: typeof list = [
     await hand.press("reply", "Reply");
     await hand.until("not asked yet", shows, "AlphainO: not asked yet.");
     assert.equal(await hand.run(() => (window as any).asked.length), 1);
+    await hand.until("what it would run on", shows, "AlphainO · Small · on your Sample account");
     await pictures("unasked");
-    await hand.run(() => { (window as any).changing = false; });
-    await hand.press("ask now", "Ask now");
-    await hand.until("the second answer", () => document.querySelectorAll('[role="dialog"] [data-entry]').length === 4 && !document.body.innerText.includes("not asked yet"));
+    await hand.run(() => { Object.assign(window, { changing: false, account: "account:work" }); });
+    await look(false, "zh", 360);
+    await hand.press("ask now", "现在请求");
+    await hand.until("the reason", shows, "按下时还没有显示当前的模型、账号和去向");
+    await hand.until("the other account", shows, "AlphainO · Small · 用你的 Sample 账号“Work”");
+    assert.equal(await hand.run(() => (window as any).asked.length), 1);
+    await hand.picture("unasked-changed");
+    await hand.press("ask now", "现在请求");
+    await hand.until("the second answer", () => document.querySelectorAll('[role="dialog"] [data-entry]').length === 4 && !document.body.innerText.includes("还没有请求"));
+    assert.deepEqual((await hand.run(terms)).at(-1), ["sample/small", "account:work"]);
+    await look(false, "en", 1100);
+    await send("Emulation.clearDeviceMetricsOverride");
     assert.equal(await hand.run(() => (window as any).asked.length), 2);
   }],
   ["a pasted name in a reply asks nobody", async () => {
@@ -204,4 +272,4 @@ const sending: typeof list = [
     assert.equal(await hand.run(() => (window as any).asked.length), 2);
   }],
 ];
-await walk(session, hand, which, async () => {}, which === "choose" ? [list[0]!, ...choosing] : which === "send" ? [list[0]!, ...sending] : list);
+await walk(session, hand, which, async () => {}, which === "choose" ? [list[0]!, ...choosing] : which === "keys" ? [list[0]!, ...typing] : which === "send" ? [list[0]!, ...sending] : list);

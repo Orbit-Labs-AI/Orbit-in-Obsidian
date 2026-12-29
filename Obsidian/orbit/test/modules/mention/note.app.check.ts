@@ -1,4 +1,4 @@
-// An agent's name in the text of a note, in the real Obsidian: node test/modules/mention/note.app.check.ts ask|still|big|line|asked
+// An agent's name in the text of a note, in the real Obsidian: node test/modules/mention/note.app.check.ts ask|still|big|line|asked|cut
 import assert from "node:assert/strict";
 import { resolve } from "node:path";
 import { openOrbitApp } from "../../e2e/app.ts";
@@ -8,7 +8,7 @@ const [which = "ask"] = process.argv.slice(2), shots = process.env["ORBIT_SHOTS_
 const session = await openOrbitApp({ name: `note-${which}`, deadlineMs: 120_000, seedFiles: {
   [NOTE]: "# Harbour fees\n\nTwelve boats lie here.\n\n\n\nThe harbour closes at ten.\n", "Notes/Tide.md": "# Tide\n",
 } });
-await installWith(session.pluginDir, resolve(import.meta.dirname, ["line", "asked", "big"].includes(which) ? "note.modules.ts" : "../agent/stand-in.modules.ts"));
+await installWith(session.pluginDir, resolve(import.meta.dirname, ["line", "asked", "big", "cut"].includes(which) ? "note.modules.ts" : "../agent/stand-in.modules.ts"));
 const send = (method: string, params?: Record<string, unknown>) => session.host.cdp!.send(method, params), hand = new Hand(send, shots && `${shots}/note-${which}-`);
 
 const COMMAND = process.platform === "darwin" ? 4 : 2, wait = (ms: number) => new Promise(done => setTimeout(done, ms));
@@ -23,7 +23,7 @@ const waits = async (count: number) => {
 };
 const requests = () => hand.run(() => {
   const { orbit } = (window as any).app.plugins.plugins.orbit.running, { of } = orbit.part("agent");
-  return [...orbit.me.all(of.collections.find((one: any) => one.id === "agent.requests"))].map(({ state }: any) => state as string);
+  return [...orbit.me.all(of.collections.find((one: any) => one.id === "agent.requests"))].map(({ state, request }: any) => state === "working" && (window as any).standIn.asked.at(-1)?.request !== request ? "not begun" : state as string);
 });
 const states = async (...wanted: string[]) => {
   let is: readonly string[] = [];
@@ -44,6 +44,7 @@ const pick = async (before: string, after: string) => {
   await enter();
   await letters(after);
 };
+const lined = () => hand.until("the terms", shows, "on the account ");
 const body = (...paragraphs: string[]) => `# Harbour fees\n\nTwelve boats lie here.\n\n${paragraphs.join("\n\n")}\n\nThe harbour closes at ten.\n`;
 
 const ask: readonly (readonly [string, () => Promise<void>])[] = [
@@ -52,6 +53,7 @@ const ask: readonly (readonly [string, () => Promise<void>])[] = [
     await caret(4);
     await pick("", "how many boats pay?");
     await waits(1);
+    await lined();
     const lines = await hand.run(() => [".orbit-pick-chip", ".orbit-note-pick-action"].map(one => document.querySelector(one)!.getBoundingClientRect()).map(({ top, bottom }) => (top + bottom) / 2));
     assert.ok(Math.abs(lines[0]! - lines[1]!) < 6, `Ask stands in the line of the name: ${lines}`);
     await hand.picture("1-waits");
@@ -80,6 +82,7 @@ const ask: readonly (readonly [string, () => Promise<void>])[] = [
     await enter(); await enter();
     await pick("- ", "and at night?");
     await waits(1);
+    await lined();
     await hand.clickOn(".orbit-note-pick-action");
     await states("answered", "working");
     await enter(); await enter(); await enter();
@@ -200,13 +203,24 @@ const line: readonly (readonly [string, () => Promise<void>])[] = [
     await caret(4);
     await pick("", "how many boats pay?");
     await waits(1);
-    await hand.until("the line", shows, "Asks AlphainO");
+    await hand.until("the line", shows, "AlphainO · stand-in · on the account nobody");
     await pictures("line");
   }],
+  ["terms that change unseen are shown first: nothing goes out, and the name waits again", async () => {
+    await hand.run(() => { (window as any).standIn.account = "somebody"; });
+    await caret(4);
+    await enter(COMMAND);
+    await hand.until("the reason", shows, "so nothing was sent. Look at them");
+    await hand.until("the new terms", shows, "AlphainO · stand-in · on the account somebody");
+    await waits(1);
+    await states();
+    assert.equal(await hand.run(() => (window as any).standIn.asked.length), 0);
+    await pictures("terms");
+  }],
   ["the model that is chosen there goes with the request, once", async () => {
-    await hand.press("the model", "its own setting", "left", 0);
+    await hand.press("the model", "stand-in", "left", 0);
     await hand.press("a model", "Large");
-    await hand.until("the choice", shows, "model: Large");
+    await hand.until("the choice", shows, "AlphainO · Large");
     await caret(4);
     await enter(COMMAND);
     await states("working");
@@ -229,6 +243,7 @@ const asked: readonly (readonly [string, () => Promise<void>])[] = [
     await open();
     await caret(4);
     await pick("", "how many boats pay?");
+    await lined();
     await enter(COMMAND);
     await states("working");
     await say("Nine of the");
@@ -256,4 +271,91 @@ const asked: readonly (readonly [string, () => Promise<void>])[] = [
   }],
 ];
 
-await walk(session, hand, `a name in a note: ${which}`, () => hand.until("the kernel runs", () => !!(window as any).app?.plugins?.plugins?.orbit?.running), { ask, still, big, line, asked }[which as "ask"]);
+const ASKED = "@AlphainO how many boats pay?", ANSWER = "Nine of the twelve boats pay.", WITHOUT = "# Harbour fees\n\nTwelve boats lie here.\n\nThe harbour closes at ten.\n";
+const box = () => hand.run(() => [...document.querySelectorAll<HTMLElement>(".orbit-note-panel")].filter(one => one.getClientRects().length).map(one => one.innerText));
+const restart = async () => {
+  await hand.run(async () => { const { plugins } = (window as any).app; await plugins.plugins.orbit.running.orbit.still(); await plugins.disablePlugin("orbit"); await plugins.enablePlugin("orbit"); });
+  await hand.until("the kernel runs", () => !!(window as any).app?.plugins?.plugins?.orbit?.running);
+};
+const takeOut = (words: string) => hand.run((words: string) => {
+  const { editor } = (window as any).app.workspace.activeEditor, from = editor.getValue().indexOf(words);
+  editor.setSelection(editor.offsetToPos(from), editor.offsetToPos(from + words.length));
+  editor.focus();
+}, words).then(() => hand.key("Backspace", "Backspace", 8));
+const cut: readonly (readonly [string, () => Promise<void>])[] = [
+  ["the paragraph is cut while the agent works: the box stays where it stood, and the words go on growing", async () => {
+    await open();
+    await caret(4);
+    await pick("", "how many boats pay?");
+    await lined();
+    await enter(COMMAND);
+    await states("working");
+    await say("Nine of the");
+    await hand.until("the growing words", shows, "Nine of the");
+    await takeOut(`${ASKED}\n\n`);
+    await wait(500);
+    assert.equal(await text(), WITHOUT);
+    const [one, more] = await box();
+    assert.ok(one?.includes("Working") && one.includes("Nine of the") && more === undefined, one);
+    const [before, panel, after] = await hand.run(() => {
+      const line = (words: string) => [...document.querySelectorAll<HTMLElement>(".cm-line")].find(one => one.innerText.includes(words))!.getBoundingClientRect().top;
+      return [line("Twelve boats"), document.querySelector(".orbit-note-panel")!.getBoundingClientRect().top, line("The harbour closes")];
+    });
+    assert.ok(before! < panel! && panel! < after!, `${before} ${panel} ${after}`);
+    await pictures("cut-working");
+  }],
+  ["the answer is written nowhere; the box says why, shows it and copies it", async () => {
+    await answer(ANSWER);
+    await states("failed");
+    await hand.until("the answer", shows, ANSWER);
+    await hand.until("the question", shows, `What was asked: “${ASKED}”`);
+    assert.equal(await text(), WITHOUT);
+    const [one] = await box();
+    assert.ok(one!.includes("The passage of the question can’t be found"), one);
+    assert.ok(!one!.includes("Insert"), one);
+    await hand.run(() => { navigator.clipboard.writeText = async words => { (window as any).copied = words; }; });
+    await hand.press("the answer", "Copy the answer");
+    await hand.until("the copy", (words: string) => (window as any).copied === words, ANSWER);
+    await wait(300);
+    await pictures("cut-kept");
+  }],
+  ["another note and back, and a restart of Orbit, keep the box", async () => {
+    await open("Notes/Tide.md");
+    await wait(400);
+    assert.deepEqual(await box(), []);
+    await open();
+    await hand.until("the answer after coming back", shows, ANSWER);
+    await restart();
+    await hand.until("the answer after the restart", shows, ANSWER);
+    assert.equal((await box()).length, 1);
+    assert.equal(await text(), WITHOUT);
+    await pictures("cut-restarted");
+  }],
+  ["Hide puts it away for good, and the text stays as it was", async () => {
+    await hand.press("the box", "Hide");
+    await hand.until("no box", () => !document.querySelector(".orbit-note-panel"));
+    await restart();
+    await wait(1000);
+    assert.deepEqual([await box(), await text()], [[], WITHOUT]);
+  }],
+  ["only the name is cut: the rest of the paragraph stays, and the answer goes below it with one press", async () => {
+    await caret(2);
+    await enter(); await enter();
+    await pick("", "how many boats pay?");
+    await lined();
+    await enter(COMMAND);
+    await states("failed", "working");
+    await takeOut("@AlphainO ");
+    await answer(ANSWER);
+    await states("failed", "failed");
+    await hand.until("the answer", shows, ANSWER);
+    assert.ok(!(await text()).includes(ANSWER));
+    await pictures("cut-name");
+    await hand.press("the answer", "Insert below the paragraph");
+    await states("failed", "answered");
+    assert.equal(await text(), body("how many boats pay?", ANSWER));
+    await hand.until("no box", () => !document.querySelector(".orbit-note-panel"));
+  }],
+];
+
+await walk(session, hand, `a name in a note: ${which}`, () => hand.until("the kernel runs", () => !!(window as any).app?.plugins?.plugins?.orbit?.running), { ask, still, big, line, asked, cut }[which as "ask"]);
