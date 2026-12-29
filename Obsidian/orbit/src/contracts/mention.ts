@@ -10,7 +10,7 @@ import { createTask, priorities, tasks, updateTask } from "./task.ts";
 import { registeredFiles } from "./document.ts";
 import { chats, turns } from "./alphaino.ts";
 import {
-  addressKey, asked, askFields, canonical, deviceAddress, linkTo, sameAddress, sha256, stops, toAgent, toPerson, type Address, type AgentRef, type Ask, type CannotAsk, type Chosen, type Handle, type Instruction,
+  addressKey, asked, askFields, canonical, deviceAddress, linkTo, sameAddress, stops, toAgent, toPerson, type Address, type AgentRef, type Ask, type CannotAsk, type Chosen, type Handle, type Instruction,
   type Name, type Picked, type Recipient, type RequestKey, type Span, type Stopped, type Target, type TermsShown, type Wish,
 } from "./ask.ts";
 import { readLink } from "./links.ts";

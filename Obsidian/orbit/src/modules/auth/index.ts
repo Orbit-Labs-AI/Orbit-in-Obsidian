@@ -1,12 +1,14 @@
 import {
   accounts, authModule, checkAccount, createAccount, deleteAccount, finishRemoval, keyUsers, otherWays, updateAccount, type AccountKey, type OtherWay, type Standing,
 } from "../../contracts/auth.ts";
+import { programsHere, type ProgramsHere } from "../../contracts/crew.ts";
 import { net, secrets } from "../../contracts/services.ts";
 import { implement, Refusal, type Look } from "../../kernel/index.ts";
 import { screens } from "../../ui/host.ts";
 import { drawKeyEntry, drawRemove, drawRename } from "./dialogs.ts";
 import { keyEntryFor } from "./entry.ts";
 import { keychain } from "./keychain.ts";
+import { programWays } from "./programs.ts";
 import { ask, looksLikeKey, otherWay, ownServer, providerAt, waysOf, type Answer, type Provider } from "./providers.ts";
 import { keyGuardFor } from "./use.ts";
 import { noKeychain, standingOf, troubleWith, type Account } from "./words.ts";
@@ -18,6 +20,7 @@ type Found = Answer | "missing" | "another" | "keychain";
 
 export default implement(authModule, async context => {
   const chain = keychain(() => context.use(secrets));
+  let programs: ProgramsHere | undefined;
   let others: (look: Look) => readonly OtherWay[] = () => [];
   const at = (id: string, look: Look = context): Provider | undefined => {
     const own = providerAt(id) ? undefined : others(look).find(one => one.provider === id), keyAt = own?.keyAt;
@@ -79,11 +82,12 @@ export default implement(authModule, async context => {
 
   await new Promise<void>(ready => {
     context.items(otherWays, items => {
-      const lists = items.map(({ module, code }) => ({ code, own: module === "model" }));
-      others = look => lists.flatMap(({ code, own }) => (code?.(look) ?? []).map(({ keyAt, ...way }) => ({ ...way, ...(own && keyAt !== undefined && { keyAt }) })));
+      const servers = items.find(one => one.module === "model")?.code;
+      others = look => servers?.(look) ?? [];
       ready();
     });
   });
+  context.items(programsHere, items => { programs = items.find(one => one.module === "agent")?.code; });
   context.items(keyUsers, items => {
     for (const { module, code } of items) if (module === "model" && code && !told.has(code)) { told.add(code); code(guard.keys); }
   });
@@ -92,7 +96,8 @@ export default implement(authModule, async context => {
     operations: {
       listWays(_, eye) {
         const rows = staying(eye), accountsAt = (provider: string) => rows.filter(one => one.provider === provider).length, closed = blocked();
-        return { ways: [...waysOf(closed, accountsAt), ...others(eye).map(one => otherWay(one, closed, accountsAt))], blocked: closed };
+        const hosted = waysOf(closed, accountsAt), local = programs ? programWays(programs.list(eye), hosted) : [];
+        return { ways: [...hosted, ...local, ...others(eye).map(one => otherWay(one, closed, accountsAt))], blocked: closed };
       },
       listAccounts: ({ provider }, eye) => ({
         accounts: [...eye.all(accounts)].filter(one => provider === undefined || one.provider === provider).map(row => ({

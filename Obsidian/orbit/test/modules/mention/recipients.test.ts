@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { test } from "node:test";
 import {
-  addressKey, asks, choiceOf, digestOf, linkTo, recipients, requestKey, sameAddress, sha256, TRIGGER,
+  addressKey, asks, choiceOf, digestOf, linkTo, recipients, requestKey, sameAddress, TRIGGER,
   type Address, type AgentRef, type Ask, type Choice, type Instruction, type Picked, type Recipient, type Target,
 } from "../../../src/contracts/mention.ts";
 import { Names, read, written, type Look } from "../../../src/modules/mention/names.ts";

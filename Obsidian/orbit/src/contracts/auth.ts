@@ -1,6 +1,8 @@
 import {
   collection, contract, dialog, flag, give, key, list, maybe, moment, one, operation, orNull, point, shape, text, whole, writes, type Gesture, type Look, type Of, type Speaker,
 } from "../kernel/index.ts";
+import { requests } from "./agent.ts";
+import { programs } from "./crew.ts";
 import { supplies } from "./door.ts";
 import { net, secrets, surroundings } from "./services.ts";
 
@@ -148,7 +150,7 @@ export const otherWays = point<Record<never, never>, (look: Look) => readonly Ot
 
 export const authModule = contract({
   id: "auth", name: { zh: "账号", en: "Accounts" }, what: { zh: "连接模型服务商，把密钥保存在钥匙串里。", en: "Connects model providers and keeps the keys in the keychain." },
-  collections: [accounts],
+  collections: [accounts], reads: [programs, requests],
   operations: { checkAccount, createAccount, deleteAccount, finishRemoval, listAccounts, listWays, updateAccount },
   points: [keyEntry, keyUsers, otherWays],
   gives: [
